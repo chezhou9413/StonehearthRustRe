@@ -1,0 +1,198 @@
+use std::sync::Arc;
+
+use sh_assets::defs::{CropCatalog, ResourceCatalog};
+use sh_assets::vanilla::jobs::{JobEquipment, JobBenefits, TaskGroupMask};
+
+use crate::{Citizen, GameWorld, JobId};
+
+//各王国的职业能力和前置路线都只在加载定义时解析一次。
+pub(crate) struct JobLevels {
+    pub protection_period: u32,
+    work: [Vec<JobWork>; 3],
+    parents: [Vec<Option<(JobId, u8)>>; 3],
+}
+
+//派工、接诊和工作经验直接按职业、等级与作物编号查表。
+pub(crate) struct JobWork {
+    benefits: Arc<[JobBenefits]>,
+    pub is_combat: bool,
+    pub panic: Option<sh_assets::vanilla::jobs::JobPanic>,
+    pub default_stance: sh_assets::vanilla::jobs::CombatStance,
+    pub groups: TaskGroupMask,
+    pub melee: sh_assets::vanilla::jobs::JobMelee,
+    pub default_equipment: [Vec<JobEquipment>; crate::GearSlot::COUNT],
+    pub gear: Vec<crate::equipment::Upgrade>,
+    pub level_cap: Option<u8>,
+    pub craft_xp: Vec<Option<u32>>,
+    pub harvest_xp: Vec<u32>,
+    pub protection_xp: u32,
+}
+
+impl JobLevels {
+    //复用资源目录中的逐级数据，未开放职业没有额外效果。
+    pub(crate) fn compile(resources: &ResourceCatalog, crops: &CropCatalog) -> Self {
+        let jobs = resources.vanilla.as_ref().map(|v| &v.jobs);
+        //把游戏秒折算为固定步数，暂停与加速都沿用模拟时钟。
+        let protection_period = resources.vanilla.as_ref().map_or(0, |v| {
+            let ticks = u64::from(v.constants.experience.town_protection_seconds) * crate::calendar::TICKS_PER_HOUR;
+            ticks.div_ceil(3600) as u32
+        });
+        let work = std::array::from_fn(|kingdom| JobId::all(resources).map(|job| {
+            let def = jobs.and_then(|catalog| catalog.get(kingdom as u8, job.catalog_alias(catalog)));
+            let level_cap = def.filter(|d| job != JobId::Worker && !d.no_levels).map(|d| d.max_level);
+            let groups = def.map(|d| d.task_groups).unwrap_or_default();
+            let is_combat = def.is_some_and(|d| d.is_combat);
+            let default_stance = def.map(|d| d.default_stance).unwrap_or_default();
+            let mut craft_xp = Vec::new();
+            if let Some(d) = def.filter(|d| d.is_crafter && !d.no_levels) {
+                craft_xp = (0..=d.max_level).map(|level| d.xp_rewards.get(&format!("craft_level_{level}")).copied()).collect();
+            }
+            let mut harvest_xp = Vec::new();
+            if groups.has(TaskGroupMask::FARMING) && let Some(d) = def {
+                let rewards = &d.xp_rewards;
+                let base = rewards.get("base_exp_per_harvest").copied().unwrap_or_default();
+                harvest_xp = crops.items.iter().map(|crop| {
+                    //农夫的南瓜和玉米奖励使用短标识，完整标识优先。
+                    rewards.get(&crop.uri).or_else(|| {
+                        let name = crop.uri.strip_prefix("stonehearth:crops:")?;
+                        rewards.get(&format!("stonehearth:{name}"))
+                    }).copied().unwrap_or(base)
+                }).collect();
+            }
+            let benefits = def.map(|d| d.benefits.clone()).unwrap_or_default();
+            let protection_xp = def.and_then(|d| d.xp_rewards.get("town_protection")).copied().unwrap_or_default();
+            let gear = def.map(|d| crate::equipment::Upgrade::compile(resources, d)).unwrap_or_default();
+            let mut default_equipment: [Vec<JobEquipment>; crate::GearSlot::COUNT] = Default::default();
+            if let Some(d) = def {
+                for item in &d.military_gear {
+                    if let Some(slot) = crate::GearSlot::recognize(&item.slot) {
+                        default_equipment[slot as usize].push(item.clone());
+                    }
+                }
+            }
+            let melee = def.map(|d| d.melee.clone()).unwrap_or_default();
+            JobWork { benefits, is_combat, panic: def.and_then(|d| d.panic), default_stance, groups, melee, default_equipment, gear,
+                level_cap, craft_xp, harvest_xp, protection_xp }
+        }).collect());
+        let parents = std::array::from_fn(|kingdom| compile_parents(resources, kingdom as u8));
+        Self { work, parents, protection_period }
+    }
+}
+
+//核对每条可选分支是否能回到工人，禁止错误的别名、循环或不可达到的等级开放转职。
+fn compile_parents(resources: &ResourceCatalog, kingdom: u8) -> Vec<Option<(JobId, u8)>> {
+    let Some(jobs) = resources.vanilla.as_ref().map(|v| &v.jobs) else { return vec![None; JobId::count(resources)] };
+    let edges: Vec<_> = JobId::all(resources).map(|job| {
+        if job == JobId::Worker { return None; }
+        let def = jobs.get(kingdom, job.catalog_alias(jobs)).filter(|d| d.display_order > 0)?;
+        let parent = def.parent_job.as_deref().and_then(|key| JobId::by_alias(resources, key));
+        let Some(parent) = parent else {
+            log::error!("王国 {kingdom} 职业 {} 的前置职业无效：{:?}", def.job_alias, def.parent_job);
+            return None;
+        };
+        if parent == JobId::Worker { return Some((parent, 0)); }
+        let level = def.parent_level_requirement.max(1);
+        if !jobs.get(kingdom, parent.catalog_alias(jobs)).is_some_and(|p| {
+            p.display_order > 0 && level <= if p.no_levels { 1 } else { p.max_level }
+        }) {
+            log::error!("王国 {kingdom} 职业 {} 要求的 {} {level} 级不可达", def.job_alias, parent.key());
+            return None;
+        }
+        Some((parent, level))
+    }).collect();
+    //缓存每条父链的可达性，深层职业树只需沿每条边走一次。
+    let mut reachable = vec![None; edges.len()];
+    reachable[JobId::Worker.index()] = Some(true);
+    let mut path = Vec::new();
+    for job in JobId::all(resources) {
+        let mut i = job.index();
+        while reachable[i].is_none() {
+            reachable[i] = Some(false);
+            path.push(i);
+            let Some((parent, _)) = edges[i] else { break };
+            i = parent.index();
+        }
+        let valid = reachable[i] == Some(true);
+        for index in path.drain(..) {
+            if !valid && edges[index].is_some() {
+                log::error!("王国 {kingdom} 职业编号 {index} 的前置路线循环或不可达");
+            }
+            reachable[index] = Some(valid);
+        }
+    }
+    edges.into_iter().zip(reachable).map(|(edge, ok)| edge.filter(|_| ok == Some(true))).collect()
+}
+
+impl GameWorld {
+    //若居民不能担任前置职业，直接从工人起步，仍需满足目标职业自身的限制。
+    pub fn promotion_parent(&self, c: &Citizen, target: JobId) -> Option<(JobId, u8)> {
+        let edge = self.job_levels.parents[self.player_kingdom(c.owner) as usize][target.index()]?;
+        Some(if c.allows_job(edge.0) { edge } else { (JobId::Worker, 0) })
+    }
+
+    //正式派工和压力场景从同一张职业表选取装备。
+    pub(crate) fn gear_choices(&self, owner: u8, job: JobId) -> &[crate::equipment::Upgrade] {
+        &self.job_levels.work[self.player_kingdom(owner) as usize][job.index()].gear
+    }
+
+    //居民所属王国决定职业分工，借调只改变服务对象。
+    #[inline]
+    pub(crate) fn job_work(&self, c: &Citizen) -> &JobWork {
+        &self.job_levels.work[self.player_kingdom(c.owner) as usize][c.job.index()]
+    }
+
+    //升级装备替换同槽自带物，双手武器锁住副手时也隐藏原配盾牌。
+    pub fn issued_gear(&self, c: &Citizen, slot: crate::GearSlot) -> Option<&JobEquipment> {
+        if c.golem.is_some() || c.gear.slot(slot).is_some()
+            || slot == crate::GearSlot::LeftArm && c.gear.offhand_locked() { return None; }
+        let choices = &self.job_work(c).default_equipment[slot as usize];
+        if choices.len() <= 1 { return choices.first(); }
+        //同槽多选时由地图种子和居民编号确定，存读档和联机无需另存随机状态。
+        let draw = (self.world_seed ^ c.id).wrapping_mul(2654435761);
+        let index = (u64::from(draw) * choices.len() as u64) >> 32;
+        Some(&choices[index as usize])
+    }
+
+    //基础职业按等级占一半分数，进阶职业再加一半。无等级的工人不计等级分。
+    pub(crate) fn normalized_job_level(&self, c: &Citizen) -> f32 {
+        let kingdom = self.player_kingdom(c.owner) as usize;
+        let job = c.job.index();
+        let advanced = self.job_levels.parents[kingdom][job].is_some_and(|(parent, _)| parent != JobId::Worker);
+        let level = self.job_levels.work[kingdom][job].level_cap.filter(|&n| n > 0).map_or(0.0, |cap| {
+            f32::from(c.job_level.min(cap)) / f32::from(cap)
+        });
+        (level + f32::from(u8::from(advanced))) * 0.5
+    }
+
+    //转职、升级、载入存档和客机同步后按当前等级查询，派生效果无需写入存档。
+    #[inline]
+    pub(crate) fn job_benefits(&self, c: &Citizen) -> JobBenefits {
+        if c.golem.is_some() { return JobBenefits::NONE; }
+        self.benefits_at(c.owner, c.job, c.job_level)
+    }
+
+    //创建居民和转职前按归属、职业与等级查询数值。
+    #[inline]
+    pub(crate) fn benefits_at(&self, owner: u8, job: JobId, level: u8) -> JobBenefits {
+        let levels = &self.job_levels.work[self.player_kingdom(owner) as usize][job.index()].benefits;
+        levels.get(level as usize).or_else(|| levels.last()).copied().unwrap_or(JobBenefits::NONE)
+    }
+
+    //内容包切换后同时替换物品、作物目录和职业表，防止两代定义混用。
+    pub fn replace_resources(&mut self, resources: Arc<ResourceCatalog>, crops: Arc<CropCatalog>,
+                             recipe_book: crate::crafting::RecipeBook) {
+        self.workshops.resize_with(JobId::count(&resources), Default::default);
+        self.job_levels = JobLevels::compile(&resources, &crops);
+        self.equipment_dirty = true;
+        self.resources = resources;
+        self.crops = crops;
+        self.recipe_book = recipe_book;
+        self.crop_growth.invalidate_rates();
+        for c in &mut self.citizens { c.refresh_trait_effects(&self.resources); }
+        for i in 0..self.players.len() {
+            let owner = self.players[i].player_id;
+            self.sync_town_shrine(owner);
+            self.refresh_recipe_preferences(owner);
+        }
+    }
+}

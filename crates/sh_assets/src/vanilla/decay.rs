@@ -1,0 +1,65 @@
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use crate::defs::{ResourceDef, ResourceId};
+use crate::error::{AssetError, Result};
+use crate::manifest::ModRegistry;
+use crate::vfs::ModVfs;
+
+//生食、烹饪原料与腐坏物都可能有腐败规则，能否分餐由食物定义独立决定。
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct DecaySpec {
+    pub initial: [u32; 2],
+    pub rotten: Option<ResourceId>,
+    pub flies: bool,
+    pub trigger: Option<u32>,
+    pub model: Option<String>,
+    #[serde(skip)]
+    pub description: Option<String>,
+    #[serde(skip)]
+    alias: Option<String>,
+}
+
+impl DecaySpec {
+    //原版只设一档临近变质状态，部分物品仅替换描述。
+    pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, path: &str) -> Option<Box<Self>> {
+        let data = doc.pointer("/entity_data/stonehearth:food_decay")?;
+        let initial = &data["initial_decay"];
+        let interval = if initial.is_null() {
+            [10, 10]
+        } else if let Some(duration) = initial.as_str() {
+            [super::constants::parse_duration_hours(duration).unwrap_or_default() as u32; 2]
+        } else {
+            ["min", "max"].map(|key| initial[key].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0))
+        };
+        let stage = &data["decay_stages"]["decay_1"];
+        let model = stage["model_variant"].as_str()
+            .and_then(|name| super::items::variant_qb_path(vfs, registry, doc, path, name));
+        Some(Box::new(Self {
+            initial: interval,
+            alias: data["rotten_entity_alias"].as_str().map(str::to_owned),
+            rotten: None,
+            flies: doc["components"]["effect_list"]["default"] == "stonehearth:effects:rotten_food",
+            trigger: stage["trigger_decay_value"].as_u64().and_then(|n| u32::try_from(n).ok()),
+            model,
+            description: stage["description"].as_str().map(crate::i18n::resolve_text),
+        }))
+    }
+
+    //物品目录完整后再绑定腐坏形态，模拟时直接使用编号。
+    pub(super) fn bind(items: &mut [ResourceDef], ids: &HashMap<String, ResourceId>) -> Result<()> {
+        for item in items {
+            let Some(spec) = &mut item.meta.decay else { continue };
+            let [lo, hi] = spec.initial;
+            if lo == 0 || lo > hi {
+                return Err(AssetError::Definition(format!("{} 的腐败初值区间无效", item.uri)));
+            }
+            if let Some(alias) = spec.alias.take() {
+                spec.rotten = Some(*ids.get(&alias).ok_or_else(|| AssetError::Definition(
+                    format!("{} 的腐坏形态 {alias} 未注册为物品", item.uri)))?);
+            }
+        }
+        Ok(())
+    }
+}

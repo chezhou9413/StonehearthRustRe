@@ -1,0 +1,281 @@
+use std::collections::{HashMap, VecDeque};
+
+use egui::{ColorImage, Context, TextureHandle, TextureOptions, TextureWrapMode};
+use sh_assets::AssetDatabase;
+use sh_assets::defs::{CropId, ResourceId};
+
+use crate::portrait_renderer::PortraitRenderer;
+
+mod status;
+
+type PortraitCacheKey = (sh_sim::CitizenRace, sh_sim::OutfitStyle, usize, bool);
+
+//常驻 GPU 的肖像纹理上限，连续重掷时自动淘汰最久条目避免显存膨胀。
+const MAX_PORTRAIT_TEXTURES: usize = 96;
+
+//界面常驻贴图与按路径共享的图标缓存。
+pub struct UiTextures {
+    pub(crate) sleep: status::StatusEffect,
+    pub(crate) whistle: status::StatusEffect,
+    pub(crate) alert: status::StatusEffect,
+    pub build_menu: TextureHandle,
+    crop_fallow: TextureHandle,
+    berry: TextureHandle,
+    //当前局内生效的王国 UI 皮肤（对应原版 rayyas_children/ui 与 northern_alliance/ui 动态主题覆盖）。
+    active_kingdom: sh_sim::KingdomKind,
+    //物品、作物、家具和建筑预览共用，缺图也只查询一次。
+    dynamic_icons: HashMap<String, Option<TextureHandle>>,
+    //平铺背景需要独立的纹理采样设置。
+    repeat_icons: HashMap<String, Option<TextureHandle>>,
+    //按种族、装束与外观编号缓存人物肖像（支持三大派系服饰与全部精细外观组合）。
+    citizen_portraits: HashMap<PortraitCacheKey, Option<TextureHandle>>,
+    portrait_order: VecDeque<PortraitCacheKey>,
+    portrait_renderer: PortraitRenderer,
+}
+
+//将原版基础 UI 贴图按当前派系映射到瑞亚之子/北方联盟主题覆写路径（对齐原版 ui/manifest.json）。
+fn kingdom_ui_override(kingdom: sh_sim::KingdomKind, vfs_path: &str) -> &str {
+    match (kingdom, vfs_path) {
+        (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/game/start_menu/images/dock.png") => "rayyas_children/ui/start_menu/dock.png",
+        (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/game/start_menu/images/town.png") => "rayyas_children/ui/start_menu/town.png",
+        (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/game/unit_frame/images/bg_border.png") => "rayyas_children/ui/unit_frame/bg_border.png",
+        (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/game/unit_frame/images/command_button_bg.png") => "rayyas_children/ui/unit_frame/command_button_bg.png",
+        (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/root/css/images/input/checkbox.png") => "rayyas_children/ui/input/checkbox.png",
+        (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/root/css/images/gui/button.png") => "rayyas_children/ui/gui/button.png",
+        (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/root/css/images/gui/panel.png") => "rayyas_children/ui/gui/panel.png",
+        (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/root/css/images/gui/title.png") => "rayyas_children/ui/gui/title.png",
+        (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/root/css/images/gui/well.png") => "rayyas_children/ui/gui/well.png",
+        (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/root/css/images/gui/well2.png") => "rayyas_children/ui/gui/well2.png",
+        (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/root/css/images/gui/tab.png") => "rayyas_children/ui/gui/tab.png",
+        (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/root/css/images/gui/tab_active.png") => "rayyas_children/ui/gui/tab_active.png",
+        (sh_sim::KingdomKind::NorthernAlliance, "stonehearth/ui/game/start_menu/images/dock.png") => "northern_alliance/ui/start_menu/dock.png",
+        (sh_sim::KingdomKind::NorthernAlliance, "stonehearth/ui/game/start_menu/images/town.png") => "northern_alliance/ui/start_menu/town.png",
+        (sh_sim::KingdomKind::NorthernAlliance, "stonehearth/ui/game/unit_frame/images/bg_border.png") => "northern_alliance/ui/unit_frame/bg_border.png",
+        (sh_sim::KingdomKind::NorthernAlliance, "stonehearth/ui/game/unit_frame/images/command_button_bg.png") => "northern_alliance/ui/unit_frame/command_button_bg.png",
+        (sh_sim::KingdomKind::NorthernAlliance, "stonehearth/ui/root/css/images/input/checkbox.png") => "northern_alliance/ui/input/checkbox.png",
+        (sh_sim::KingdomKind::NorthernAlliance, "stonehearth/ui/root/css/images/gui/button.png") => "northern_alliance/ui/gui/button.png",
+        (sh_sim::KingdomKind::NorthernAlliance, "stonehearth/ui/root/css/images/gui/panel.png") => "northern_alliance/ui/gui/panel.png",
+        (sh_sim::KingdomKind::NorthernAlliance, "stonehearth/ui/root/css/images/gui/title.png") => "northern_alliance/ui/gui/title.png",
+        (sh_sim::KingdomKind::NorthernAlliance, "stonehearth/ui/root/css/images/gui/well.png") => "northern_alliance/ui/gui/well.png",
+        (sh_sim::KingdomKind::NorthernAlliance, "stonehearth/ui/root/css/images/gui/well2.png") => "northern_alliance/ui/gui/well2.png",
+        (sh_sim::KingdomKind::NorthernAlliance, "stonehearth/ui/root/css/images/gui/tab.png") => "northern_alliance/ui/gui/tab.png",
+        (sh_sim::KingdomKind::NorthernAlliance, "stonehearth/ui/root/css/images/gui/tab_active.png") => "northern_alliance/ui/gui/tab_active.png",
+        _ => vfs_path,
+    }
+}
+
+impl UiTextures {
+    //从虚拟文件系统加载常驻界面贴图。
+    pub fn load(ctx: &Context, assets: &AssetDatabase) -> Result<Self, String> {
+        let read_image = |path: &str| -> Result<image::RgbaImage, String> {
+            let bytes = assets.read_media(path)
+                .map_err(|e| format!("读取原版 UI 贴图 {path} 失败: {e}"))?;
+            image::load_from_memory(&bytes)
+                .map(|img| img.into_rgba8())
+                .map_err(|e| format!("解码 PNG 贴图 {path} 失败: {e}"))
+        };
+        let load = |name: &str, path: &str| -> Result<TextureHandle, String> {
+            let img = read_image(path)?;
+            let size = [img.width() as usize, img.height() as usize];
+            let color_image = ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+            Ok(ctx.load_texture(name, color_image, TextureOptions::LINEAR))
+        };
+
+        let berry_path = "stonehearth/entities/food/berries/berry_basket/berry_basket.png";
+        let berry = load("res_berry", berry_path)?;
+        Ok(Self {
+            sleep: status::StatusEffect::load(assets, "stonehearth/data/rigs/entities/humans/effects/sleep.json", &load)?,
+            whistle: status::StatusEffect::load(assets, "stonehearth/data/rigs/entities/humans/effects/whistle.json", &load)?,
+            alert: status::StatusEffect::load(assets, &assets.vanilla.constants.melee.taunt_effect, &load)?,
+            build_menu: load("ui_build", "stonehearth/ui/game/start_menu/images/build.png")?,
+            crop_fallow: load("ui_crop_fallow", "stonehearth/services/server/farming/data/fallow.png")?,
+            active_kingdom: sh_sim::KingdomKind::Ascendancy,
+            dynamic_icons: HashMap::from([(berry_path.to_owned(), Some(berry.clone()))]),
+            berry,
+            repeat_icons: HashMap::new(),
+            citizen_portraits: HashMap::new(),
+            portrait_order: VecDeque::with_capacity(MAX_PORTRAIT_TEXTURES),
+            portrait_renderer: PortraitRenderer::new(),
+        })
+    }
+
+    //切换当前局内 UI 主题派系（主菜单与开局页面保持默认原版主题）。
+    pub fn set_ui_kingdom(&mut self, kingdom: sh_sim::KingdomKind) {
+        self.active_kingdom = kingdom;
+    }
+
+    //休耕时直接用常驻图，作物图标在窗口首次显示时读取。
+    pub fn crop_icon(&mut self, ctx: &Context, assets: &AssetDatabase, crop: Option<CropId>) -> TextureHandle {
+        crop.and_then(|id| assets.crops.get(id).icon_path.as_deref())
+            .and_then(|path| self.get_or_load_icon(ctx, assets, path))
+            .unwrap_or_else(|| self.crop_fallow.clone())
+    }
+
+    //只为可见的物品加载贴图，避免启动时解压整个物品目录。
+    pub fn resource_icon(&mut self, ctx: &Context, assets: &AssetDatabase, res: ResourceId) -> TextureHandle {
+        assets.resources.get(res).icon_path.as_deref()
+            .and_then(|path| self.get_or_load_icon(ctx, assets, path))
+            .unwrap_or_else(|| self.berry.clone())
+    }
+
+    //首次使用时解码并上传图标，切换模组时随界面纹理统一重建。
+    pub fn get_or_load_icon(
+        &mut self,
+        ctx: &Context,
+        assets: &AssetDatabase,
+        vfs_path: &str,
+    ) -> Option<TextureHandle> {
+        self.load_icon_variant(ctx, assets, vfs_path, 0)
+    }
+
+    //锁定菜单完全去色，未学专长去色四分之三，分别缓存并保留透明通道。
+    pub fn load_icon_variant(
+        &mut self,
+        ctx: &Context,
+        assets: &AssetDatabase,
+        vfs_path: &str,
+        grayscale: u8,
+    ) -> Option<TextureHandle> {
+        let resolved = kingdom_ui_override(self.active_kingdom, vfs_path);
+        let gray_key;
+        let key = if grayscale > 0 {
+            gray_key = format!("{resolved}#gray{grayscale}");
+            &gray_key
+        } else {
+            resolved
+        };
+        if let Some(entry) = self.dynamic_icons.get(key) {
+            return entry.clone();
+        }
+        let loaded = assets.read_media(resolved)
+            .or_else(|_| if resolved != vfs_path { assets.read_media(vfs_path) } else { Err(sh_assets::error::AssetError::NotFound(resolved.to_owned())) })
+            .inspect_err(|e| log::warn!("读取图标 {resolved} 失败，{e}")).ok()
+            .and_then(|bytes| {
+                //原版对话前景也使用没有魔数的 TGA 图标。
+                if resolved.ends_with(".tga") {
+                    image::load_from_memory_with_format(&bytes, image::ImageFormat::Tga)
+                } else {
+                    image::load_from_memory(&bytes)
+                }.inspect_err(|e| log::warn!("解码图标 {vfs_path} 失败，{e}")).ok()
+            })
+            .map(|image| {
+                let mut img = image.into_rgba8();
+                if grayscale > 0 {
+                    let gray = grayscale as f32 / 100.0;
+                    for pixel in img.pixels_mut() {
+                        let [r, g, b, a] = pixel.0;
+                        let luminance = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
+                        let channel = |v: u8| (v as f32 * (1.0 - gray) + luminance * gray).round() as u8;
+                        pixel.0 = [channel(r), channel(g), channel(b), a];
+                    }
+                }
+                let size = [img.width() as usize, img.height() as usize];
+                let color_image = ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+                ctx.load_texture(format!("dyn_{key}"), color_image, TextureOptions::LINEAR)
+            });
+        self.dynamic_icons.insert(key.to_owned(), loaded.clone());
+        loaded
+    }
+
+    //缓存原版 CSS 的悬停亮度，保留 PNG 的透明度和原色层次。
+    pub fn bright_icon(&mut self, ctx: &Context, assets: &AssetDatabase, path: &str) -> Option<TextureHandle> {
+        let resolved = kingdom_ui_override(self.active_kingdom, path);
+        let key = format!("brightness(1.4):{resolved}");
+        self.dynamic_icons.entry(key.clone()).or_insert_with(|| {
+            let data = assets.read_media(resolved)
+                .or_else(|_| assets.read_media(path))
+                .ok()?;
+            let mut img = image::load_from_memory(&data).ok()?.to_rgba8();
+            for pixel in img.pixels_mut() {
+                for c in &mut pixel.0[..3] {
+                    *c = (f32::from(*c) * 1.4).round().min(255.0) as u8;
+                }
+            }
+            let size = [img.width() as usize,img.height() as usize];
+            Some(ctx.load_texture(key,ColorImage::from_rgba_unmultiplied(size,img.as_raw()),TextureOptions::LINEAR))
+        }).clone()
+    }
+
+    //加载按原图尺寸平铺的背景纹理。
+    pub fn get_or_load_repeat_icon(
+        &mut self,
+        ctx: &Context,
+        assets: &AssetDatabase,
+        vfs_path: &str,
+    ) -> Option<TextureHandle> {
+        if let Some(entry) = self.repeat_icons.get(vfs_path) {
+            return entry.clone();
+        }
+        let opts = TextureOptions {
+            wrap_mode: TextureWrapMode::Repeat,
+            ..TextureOptions::LINEAR
+        };
+        let loaded = assets.read_media(vfs_path).ok().and_then(|bytes| {
+            let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+            let size = [img.width() as usize, img.height() as usize];
+            let color_image = ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+            Some(ctx.load_texture(format!("rep_{vfs_path}"), color_image, opts))
+        });
+        self.repeat_icons.insert(vfs_path.to_string(), loaded.clone());
+        loaded
+    }
+
+    //预设使用原图，自定义建筑首次滚动到可见区时才渲染。
+    pub fn template_icon(&mut self, ctx: &Context, assets: &AssetDatabase,
+                         bp: &sh_assets::building_template::CompiledBlueprint) -> Option<TextureHandle> {
+        if let Some(path) = &bp.preview_png { return self.get_or_load_icon(ctx, assets, path); }
+        let key = crate::ui_build_templates::template_key(bp);
+        if let Some(icon) = self.dynamic_icons.get(&key) { return icon.clone(); }
+        let icon = self.portrait_renderer.render_blueprint(ctx, assets, bp);
+        self.dynamic_icons.insert(key, icon.clone());
+        icon
+    }
+
+    //删除后释放对应的缩略图。
+    pub fn forget_template(&mut self, id: &str) {
+        self.dynamic_icons.remove(&crate::ui_build_templates::custom_key(id));
+    }
+
+    //话题模型只在首次出现时绘制，天气贴图和物品图标沿用原有缓存。
+    pub fn subject_icon(&mut self, ctx: &Context, assets: &AssetDatabase, path: &str) -> Option<TextureHandle> {
+        if !path.ends_with(".qb") {
+            return self.get_or_load_icon(ctx, assets, path);
+        }
+        if let Some(cached) = self.dynamic_icons.get(path) { return cached.clone(); }
+        let image = self.portrait_renderer.render_subject(ctx, assets, path);
+        self.dynamic_icons.insert(path.to_owned(), image.clone());
+        image
+    }
+
+    //缓存包含种族、派系服饰、具体外观与特质胡须的四分之三正面肖像。
+    pub fn get_or_render_member_portrait(
+        &mut self,
+        ctx: &Context,
+        assets: &AssetDatabase,
+        race: sh_sim::CitizenRace,
+        outfit_style: sh_sim::OutfitStyle,
+        appearance_id: usize,
+        epic_beard: bool,
+    ) -> Option<TextureHandle> {
+        let key = (race, outfit_style, appearance_id, epic_beard);
+        if let Some(entry) = self.citizen_portraits.get(&key) {
+            return entry.clone();
+        }
+        let rendered = self.portrait_renderer.render(
+            ctx,
+            assets,
+            race,
+            outfit_style,
+            appearance_id,
+            epic_beard,
+        );
+        if self.citizen_portraits.len() >= MAX_PORTRAIT_TEXTURES
+            && let Some(evicted) = self.portrait_order.pop_front()
+        {
+            self.citizen_portraits.remove(&evicted);
+        }
+        self.portrait_order.push_back(key);
+        self.citizen_portraits.insert(key, rendered.clone());
+        rendered
+    }
+}

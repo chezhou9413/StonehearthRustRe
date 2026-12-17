@@ -1,0 +1,8 @@
+{
+  "fuel": "wood resource",
+  "alarm_jitter_minutes": 5,
+  "seats": [[5, 1], [-4, 0], [1, 5], [1, -4], [4, 4], [4, -3], [-3, 3], [-2, -3]],
+  "breathing_weight": 29,
+  "warm_hands_weight": 51,
+  "sit_weight": 20
+}

@@ -1,0 +1,76 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": { "scale": 0.055 },
+    "model_variants": {
+      "default": {
+        "models": [
+          "file(weapon.qb)"
+        ]
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "mainhand",
+      "render_type": "attach_to_bone",
+      "ilevel": 20,
+      "roles": [
+        "gunner_job"
+      ],
+      "required_job_level": 1,
+      "equip_effect": "stonehearth:effects:weapon_level_up"
+    },
+    "stonehearth:promotion_talisman": {
+      "job": "gunner:jobs:gunner"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "铜雀手铳",
+      "description": "枪手的转职信物。短小轻便，拔枪快，适合守住窄巷。 伤害 29，射程 23，穿甲 0%。需要步兵 2 级。",
+      "icon": "/gunner/icons/sparrow.png",
+      "category": "tools",
+      "material_tags": [
+        "crafted",
+        "ranged_weapon",
+        "stockpile_tool"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 18,
+      "rarity": "common",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:weapon_data": {
+      "base_ranged_damage": 29,
+      "range": 23,
+      "projectile_speed": 54,
+      "projectile_start_offset": {
+        "x": 0.35,
+        "y": 1.65,
+        "z": -1.7
+      },
+      "projectile_end_offset": {
+        "x": 0,
+        "y": 1.5,
+        "z": 0
+      }
+    },
+    "sh_core:ranged_attack": {
+      "animation": "file(fire.json)",
+      "projectile": "/gunner/entities/round.json",
+      "active_frames": [
+        10
+      ],
+      "effect": "file(shot.json)",
+      "impact": "/gunner/effects/impact.json",
+      "pierce": 0
+    }
+  }
+}

@@ -1,0 +1,142 @@
+use super::GameSettings;
+use crate::ui::{ManagementPanel, ToolMode};
+use winit::keyboard::{KeyCode, ModifiersState};
+
+//根据当前工具和选区分发设计器操作，放置家具也共用旋转键。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BuildKey {
+    Tool(ToolMode),
+    Fixtures(u8),
+    Templates,
+    Level(bool),
+    Rotate(i32),
+    Foundation(bool),
+    Remove,
+    Blocks(usize),
+    CycleWall,
+    DropWalls,
+    Slope(usize),
+}
+
+//全局指令与设计器指令可以共用组合键，优先响应当前界面。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Command {
+    Panel(ManagementPanel),
+    Map(ToolMode),
+    Alert,
+    Designer(BuildKey),
+}
+
+//第一列是持久化标识。原版未分配的建筑键仍留空，上下楼沿用现有的翻页键。
+pub(crate) type Binding = (&'static str, &'static str, &'static str, Command);
+use Command::*;
+use BuildKey::*;
+
+pub(crate) const GLOBAL: &[Binding] = &[
+    ("town", "城镇总览", "I", Panel(ManagementPanel::Town)),
+    ("citizens", "居民面板", "C", Panel(ManagementPanel::Citizens)),
+    ("build", "建造面板", "B", Panel(ManagementPanel::Build)),
+    ("furniture", "家具放置", "P", Panel(ManagementPanel::Furniture)),
+    ("harvest", "采集资源", "H", Map(ToolMode::Harvest)),
+    ("mine", "挖掘隧道", "M", Map(ToolMode::MineTunnel)),
+    ("stockpile", "划定堆场", "O", Map(ToolMode::Stockpile)),
+    ("town_alert", "城镇警报", "R", Alert),
+];
+
+pub(crate) const BUILD: &[Binding] = &[
+    ("build:visup", "上一楼层", "PageUp", Designer(Level(true))),
+    ("build:visdown", "下一楼层", "PageDown", Designer(Level(false))),
+    ("build:rotate:left", "向左旋转", ",", Designer(Rotate(1))),
+    ("build:rotate:right", "向右旋转", ".", Designer(Rotate(-1))),
+    ("build:sink_template", "下沉地基", "Shift+,", Designer(Foundation(true))),
+    ("build:raise_template", "抬高地基", "Shift+.", Designer(Foundation(false))),
+    ("build:erase", "移除构件", "", Designer(Remove)),
+    ("build:decoration", "装饰列表", "", Designer(Fixtures(3))),
+    ("build:furniture", "家具列表", "", Designer(Fixtures(2))),
+    ("build:door", "门列表", "", Designer(Fixtures(0))),
+    ("build:window", "窗列表", "", Designer(Fixtures(1))),
+    ("build:templates", "模板库", "", Designer(Templates)),
+    ("build:pointer", "指针", "", Designer(Tool(ToolMode::Select))),
+    ("build:room", "房间", "", Designer(Tool(ToolMode::BuildCustomRoom))),
+    ("build:wall", "独立墙体", "", Designer(Tool(ToolMode::BuildCustomWall))),
+    ("build:splitwall", "分割墙体", "", Designer(Tool(ToolMode::BuildSplitWall))),
+    ("build:roof", "屋顶", "", Designer(Tool(ToolMode::BuildRoof))),
+    ("build:blocks", "自由方块", "", Designer(Tool(ToolMode::BuildBlocks))),
+    ("build:paint", "涂刷", "", Designer(Tool(ToolMode::BuildPaint))),
+    ("build:hole", "挖孔", "", Designer(Tool(ToolMode::BuildEraser))),
+    ("build:stairs", "楼梯", "", Designer(Tool(ToolMode::BuildStairs))),
+    ("build:road", "道路", "", Designer(Tool(ToolMode::BuildRoad))),
+    ("build:floor", "独立地板", "", Designer(Tool(ToolMode::BuildCustomFloor))),
+    ("build:blocksRadio", "普通方块", "", Designer(Blocks(0))),
+    ("build:roofRadio", "屋顶块", "", Designer(Blocks(1))),
+    ("build:wallRadio", "墙体块", "", Designer(Blocks(2))),
+    ("build:wallRadioCycle", "墙体块朝向", "", Designer(CycleWall)),
+    ("build:roofDropWalls", "生成山墙", "", Designer(DropWalls)),
+    ("build:roofFront", "屋顶前坡", "", Designer(Slope(0))),
+    ("build:roofBack", "屋顶后坡", "", Designer(Slope(1))),
+    ("build:roofLeft", "屋顶左坡", "", Designer(Slope(2))),
+    ("build:roofRight", "屋顶右坡", "", Designer(Slope(3))),
+];
+
+//录制与游戏指令共用物理键名。保留系统功能键和编辑器已有的撤销、重做。
+pub(crate) fn combination(code: KeyCode, mods: ModifiersState) -> Option<String> {
+    use KeyCode::*;
+    if mods.super_key() || (mods.control_key() && !mods.alt_key() && matches!(code, KeyZ | KeyY)) {
+        return None;
+    }
+    let key = match code {
+        PageUp => "PageUp",
+        PageDown => "PageDown",
+        Comma => ",",
+        Period => ".",
+        F1 => "F1", F2 => "F2", F3 => "F3", F4 => "F4", F5 => "F5",
+        F6 => "F6", F7 => "F7", F8 => "F8", F9 => "F9", F10 => "F10",
+        Digit0 => "0", Digit1 => "1", Digit2 => "2", Digit3 => "3", Digit4 => "4",
+        Digit5 => "5", Digit6 => "6", Digit7 => "7", Digit8 => "8", Digit9 => "9",
+        _ => super::key_name_from_code(code)?,
+    };
+    let mut combo = String::new();
+    if mods.control_key() { combo.push_str("Ctrl+"); }
+    if mods.alt_key() { combo.push_str("Alt+"); }
+    if mods.shift_key() { combo.push_str("Shift+"); }
+    combo.push_str(key);
+    Some(combo)
+}
+
+impl GameSettings {
+    //空字符串表示玩家主动清除了默认键。
+    pub(crate) fn binding(&self, row: Binding, alternate: bool) -> &str {
+        if alternate {
+            self.secondary_hotkeys.get(row.0).map_or("", String::as_str)
+        } else {
+            self.hotkeys.get(row.0).map_or(row.2, String::as_str)
+        }
+    }
+
+    //设置界面和游戏内使用同一套组合键比较。
+    pub(crate) fn matches_key(&self, row: Binding, combo: &str) -> bool {
+        !combo.is_empty() && [false, true].into_iter().any(|alt| self.binding(row, alt).eq_ignore_ascii_case(combo))
+    }
+
+    //组合主键和备用键，保留清空两个键的状态。
+    fn build_keys(&self, command: BuildKey) -> Option<String> {
+        let row = *BUILD.iter().find(|row| row.3 == Designer(command)).expect("建筑按钮缺少快捷键名称");
+        match (self.binding(row, false), self.binding(row, true)) {
+            ("", "") => None,
+            (key, "") | ("", key) => Some(key.to_owned()),
+            (a, b) => Some(format!("{a} / {b}")),
+        }
+    }
+
+    //悬停工具按钮时只显示已分配的按键。
+    pub(crate) fn build_tip(&self, command: BuildKey) -> Option<String> {
+        self.build_keys(command).map(|keys| format!("快捷键  {keys}"))
+    }
+
+    //放置预览与选区共用当前的旋转提示。
+    pub(crate) fn rotation_hint(&self) -> String {
+        let left = self.build_keys(Rotate(1));
+        let right = self.build_keys(Rotate(-1));
+        format!("左转 [{}]，右转 [{}]", left.as_deref().unwrap_or("未设"), right.as_deref().unwrap_or("未设"))
+    }
+}

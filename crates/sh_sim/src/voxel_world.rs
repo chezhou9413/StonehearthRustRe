@@ -1,0 +1,1532 @@
+pub(crate) mod scenery;
+mod landmark_color;
+mod vanilla_gen;
+
+pub use vanilla_gen::{FEAT_H, FEAT_W, FEATURE_BLOCK_SIZE, FeatureCell, VanillaWorldBlueprint};
+
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+use glam::{IVec2, IVec3, Vec3};
+use rayon::prelude::*;
+use sh_assets::palette::{BiomeKind, BiomePalette};
+
+pub const CHUNK_SIZE: usize = 16;
+pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
+//选址大图为十二乘八块，落地区从所选位置展开五乘五块。
+pub const MAP_TILE: usize = 256;
+pub const SETTLEMENT_WIDTH: usize = MAP_TILE * 5;
+pub const OVERVIEW_SIZE: [usize; 2] = [12 * MAP_TILE, 8 * MAP_TILE];
+
+// 每体素 8 位导航与环境遮蔽位掩码（零哈希表寻路热路径核心）
+pub const NAV_TERRAIN_SOLID: u8 = 1 << 0;
+pub const NAV_BUILT_SOLID: u8 = 1 << 1;
+pub const NAV_SCAFFOLD: u8 = 1 << 2;
+pub const NAV_LADDER: u8 = 1 << 3;
+pub const NAV_ENTITY_BLOCKED: u8 = 1 << 4;
+pub const NAV_ROAD: u8 = 1 << 5;
+pub const NAV_PORTAL: u8 = 1 << 6;
+pub const NAV_SHELTERED: u8 = 1 << 7;
+
+// 地形体素材质类型（直接对应原版温带生物群系色板）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum VoxelMaterial {
+    Air = 0,
+    Bedrock = 1,
+    Rock1 = 2,
+    Rock2 = 3,
+    Rock3 = 4,
+    Rock4 = 5,
+    Rock5 = 6,
+    Rock6 = 7,
+    SoilLight = 8,
+    SoilDark = 9,
+    Dirt = 10,
+    DirtEdge = 11,
+    Grass = 12,
+    GrassEdge1 = 13,
+    GrassEdge2 = 14,
+    GrassHills = 15,
+    GrassHillsEdge1 = 16,
+    GrassHillsEdge2 = 17,
+    WaterShallow = 18,
+    WaterDeep = 19,
+    Clay = 20,
+    CopperVein = 21,
+    TinVein = 22,
+    IronVein = 23,
+    SilverVein = 24,
+    GoldVein = 25,
+    CoalVein = 26,
+}
+
+impl VoxelMaterial {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Bedrock,
+            2 => Self::Rock1,
+            3 => Self::Rock2,
+            4 => Self::Rock3,
+            5 => Self::Rock4,
+            6 => Self::Rock5,
+            7 => Self::Rock6,
+            8 => Self::SoilLight,
+            9 => Self::SoilDark,
+            10 => Self::Dirt,
+            11 => Self::DirtEdge,
+            12 => Self::Grass,
+            13 => Self::GrassEdge1,
+            14 => Self::GrassEdge2,
+            15 => Self::GrassHills,
+            16 => Self::GrassHillsEdge1,
+            17 => Self::GrassHillsEdge2,
+            18 => Self::WaterShallow,
+            19 => Self::WaterDeep,
+            20 => Self::Clay,
+            21 => Self::CopperVein,
+            22 => Self::TinVein,
+            23 => Self::IronVein,
+            24 => Self::SilverVein,
+            25 => Self::GoldVein,
+            26 => Self::CoalVein,
+            _ => Self::Air,
+        }
+    }
+
+    #[inline]
+    pub fn is_air(self) -> bool {
+        self == VoxelMaterial::Air
+    }
+
+    #[inline]
+    pub fn is_water(self) -> bool {
+        matches!(self, VoxelMaterial::WaterShallow | VoxelMaterial::WaterDeep)
+    }
+
+    #[inline]
+    pub fn is_solid(self) -> bool {
+        !self.is_air() && !self.is_water()
+    }
+
+    // 从原版生物群系调色板查询材质对应的 sRGB 颜色
+    pub fn color_srgb(self, palette: &BiomePalette) -> [u8; 3] {
+        match self {
+            VoxelMaterial::Air => [0, 0, 0],
+            VoxelMaterial::Bedrock => palette.bedrock,
+            VoxelMaterial::Rock1 => palette.rock_layers[0],
+            VoxelMaterial::Rock2 => palette.rock_layers[1],
+            VoxelMaterial::Rock3 => palette.rock_layers[2],
+            VoxelMaterial::Rock4 => palette.rock_layers[3],
+            VoxelMaterial::Rock5 => palette.rock_layers[4],
+            VoxelMaterial::Rock6 => palette.rock_layers[5],
+            VoxelMaterial::SoilLight => palette.soil_light,
+            VoxelMaterial::SoilDark => palette.soil_dark,
+            VoxelMaterial::Dirt => palette.dirt,
+            VoxelMaterial::DirtEdge => palette.dirt_edge,
+            VoxelMaterial::Grass => palette.grass,
+            VoxelMaterial::GrassEdge1 => palette.grass_edge_1,
+            VoxelMaterial::GrassEdge2 => palette.grass_edge_2,
+            VoxelMaterial::GrassHills => palette.grass_hills,
+            VoxelMaterial::GrassHillsEdge1 => palette.grass_hills_edge_1,
+            VoxelMaterial::GrassHillsEdge2 => palette.grass_hills_edge_2,
+            VoxelMaterial::WaterShallow => palette.water_shallow,
+            VoxelMaterial::WaterDeep => palette.water_deep,
+            VoxelMaterial::Clay => [182, 114, 78],
+            VoxelMaterial::CopperVein => [186, 110, 68],
+            VoxelMaterial::TinVein => [166, 174, 180],
+            VoxelMaterial::IronVein => [138, 96, 82],
+            VoxelMaterial::SilverVein => [204, 212, 224],
+            VoxelMaterial::GoldVein => [228, 188, 68],
+            VoxelMaterial::CoalVein => [54, 54, 58],
+        }
+    }
+
+    #[inline]
+    pub fn specularity(self) -> f32 {
+        if self.is_water() {
+            1.0
+        } else if matches!(
+            self,
+            VoxelMaterial::Grass
+                | VoxelMaterial::GrassEdge1
+                | VoxelMaterial::GrassEdge2
+                | VoxelMaterial::GrassHills
+                | VoxelMaterial::GrassHillsEdge1
+                | VoxelMaterial::GrassHillsEdge2
+        ) {
+            -1.0
+        } else {
+            0.0
+        }
+    }
+}
+
+// 压缩体素分块存储（全空与地下纯岩块仅占 2 字节，大幅降低 1280×1280 地图内存占用）
+enum ChunkVoxels {
+    Empty,
+    Uniform(VoxelMaterial),
+    Dense(Box<[VoxelMaterial; CHUNK_VOLUME]>),
+}
+
+// 压缩导航位图分块存储
+enum ChunkNav {
+    Empty,
+    Uniform(u8),
+    Dense(Box<[u8; CHUNK_VOLUME]>),
+}
+
+// 16x16x16 地形体素分块（内嵌扁平导航位图与拓扑脏标记）
+pub struct VoxelChunk {
+    pub coord: IVec3,
+    voxels: ChunkVoxels,
+    landmark_colors: Option<Box<[Option<[u8; 3]>; CHUNK_VOLUME]>>,
+    nav_flags: ChunkNav,
+    solid_count: u16,
+    pub dirty: bool,
+    pub nav_dirty: bool,
+}
+
+impl VoxelChunk {
+    fn new(coord: IVec3) -> Self {
+        Self {
+            coord,
+            voxels: ChunkVoxels::Empty,
+            landmark_colors: None,
+            nav_flags: ChunkNav::Empty,
+            solid_count: 0,
+            dirty: true,
+            nav_dirty: true,
+        }
+    }
+
+    #[inline]
+    pub fn idx(x: usize, y: usize, z: usize) -> usize {
+        x + z * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        matches!(self.voxels, ChunkVoxels::Empty)
+    }
+
+    // 批量拷贝分块内某一行 16 格体素材质（用于高速贪婪网格构建）
+    #[inline]
+    pub fn fill_row(&self, y: usize, z: usize, dst: &mut [VoxelMaterial]) {
+        match &self.voxels {
+            ChunkVoxels::Empty => dst.fill(VoxelMaterial::Air),
+            ChunkVoxels::Uniform(mat) => dst.fill(*mat),
+            ChunkVoxels::Dense(buf) => {
+                let start = (y * CHUNK_SIZE + z) * CHUNK_SIZE;
+                dst.copy_from_slice(&buf[start..start + CHUNK_SIZE]);
+            }
+        }
+    }
+
+    // 压缩均匀分块（将全部材质/导航位相同的 4KB 数组折叠为 2 字节 Uniform）
+    pub fn compact(&mut self) {
+        if let ChunkVoxels::Dense(buf) = &self.voxels {
+            let first = buf[0];
+            if buf.iter().all(|&m| m == first) {
+                self.voxels = if first.is_air() {
+                    ChunkVoxels::Empty
+                } else {
+                    ChunkVoxels::Uniform(first)
+                };
+            }
+        }
+        if let ChunkNav::Dense(buf) = &self.nav_flags {
+            let first = buf[0];
+            if buf.iter().all(|&f| f == first) {
+                self.nav_flags = if first == 0 {
+                    ChunkNav::Empty
+                } else {
+                    ChunkNav::Uniform(first)
+                };
+            }
+        }
+    }
+
+    #[inline]
+    pub fn get_local(&self, x: usize, y: usize, z: usize) -> VoxelMaterial {
+        match &self.voxels {
+            ChunkVoxels::Empty => VoxelMaterial::Air,
+            ChunkVoxels::Uniform(mat) => *mat,
+            ChunkVoxels::Dense(buf) => buf[Self::idx(x, y, z)],
+        }
+    }
+
+    fn ensure_dense_voxels(&mut self) -> &mut [VoxelMaterial; CHUNK_VOLUME] {
+        let fill = match self.voxels {
+            ChunkVoxels::Dense(ref mut buf) => return buf,
+            ChunkVoxels::Empty => VoxelMaterial::Air,
+            ChunkVoxels::Uniform(mat) => mat,
+        };
+        self.voxels = ChunkVoxels::Dense(Box::new([fill; CHUNK_VOLUME]));
+        match &mut self.voxels {
+            ChunkVoxels::Dense(buf) => buf,
+            _ => unreachable!(),
+        }
+    }
+
+    fn ensure_dense_nav(&mut self) -> &mut [u8; CHUNK_VOLUME] {
+        let fill = match self.nav_flags {
+            ChunkNav::Dense(ref mut buf) => return buf,
+            ChunkNav::Empty => 0,
+            ChunkNav::Uniform(flag) => flag,
+        };
+        self.nav_flags = ChunkNav::Dense(Box::new([fill; CHUNK_VOLUME]));
+        match &mut self.nav_flags {
+            ChunkNav::Dense(buf) => buf,
+            _ => unreachable!(),
+        }
+    }
+
+    #[inline]
+    pub fn set_local(&mut self, x: usize, y: usize, z: usize, mat: VoxelMaterial) {
+        let i = Self::idx(x, y, z);
+        let old = self.get_local(x, y, z);
+        if mat == old {
+            return;
+        }
+        if let Some(colors) = &mut self.landmark_colors { colors[i] = None; }
+        self.ensure_dense_voxels()[i] = mat;
+        if old.is_solid() != mat.is_solid() {
+            if mat.is_solid() {
+                self.solid_count += 1;
+                self.ensure_dense_nav()[i] |= NAV_TERRAIN_SOLID;
+            } else {
+                self.solid_count -= 1;
+                self.ensure_dense_nav()[i] &= !NAV_TERRAIN_SOLID;
+            }
+        }
+    }
+
+    //全实心分块不含站位，被包在山体内时也不用提交几何。
+    pub fn fully_solid(&self) -> bool {
+        usize::from(self.solid_count) == CHUNK_VOLUME
+    }
+
+    //水面、梯子和后加的结构也可能提供站位。
+    pub(crate) fn untouched_air(&self) -> bool {
+        matches!(self.voxels, ChunkVoxels::Empty) && matches!(self.nav_flags, ChunkNav::Empty)
+    }
+
+    #[inline]
+    pub fn nav_local(&self, x: usize, y: usize, z: usize) -> u8 {
+        match &self.nav_flags {
+            ChunkNav::Empty => 0,
+            ChunkNav::Uniform(flag) => *flag,
+            ChunkNav::Dense(buf) => buf[Self::idx(x, y, z)],
+        }
+    }
+
+    #[inline]
+    fn set_nav_local(&mut self, lidx: usize, val: u8) {
+        self.ensure_dense_nav()[lidx] = val;
+    }
+
+    fn mask_nav_flags(&mut self, keep_mask: u8) {
+        match &mut self.nav_flags {
+            ChunkNav::Empty => {}
+            ChunkNav::Uniform(flag) => {
+                *flag &= keep_mask;
+                if *flag == 0 {
+                    self.nav_flags = ChunkNav::Empty;
+                }
+            }
+            ChunkNav::Dense(buf) => {
+                for f in buf.iter_mut() {
+                    *f &= keep_mask;
+                }
+            }
+        }
+    }
+}
+
+// 射线与体素世界的精确碰撞结果
+#[derive(Debug, Clone, Copy)]
+pub struct VoxelRayHit {
+    pub cell: IVec3,
+    pub normal: IVec3,
+    pub distance: f32,
+}
+
+//实体可以重叠。墓室和石墙同时遮挡视线，普通家具及采集物只占据通行格。
+#[derive(Default)]
+struct Occupancy {
+    movement: u8,
+    opaque: u8,
+    harvest: u8,
+}
+
+//分块地形、实体占地和导航标记共用同一格坐标。
+pub struct VoxelWorld {
+    pub chunks_x: usize,
+    pub chunks_y: usize,
+    pub chunks_z: usize,
+    pub water_level: i32,
+    chunks: Vec<VoxelChunk>,
+    dirty_range: Range<usize>,
+    surface_cache: Vec<i32>,
+    // 有顶盖的地下开挖空格，供地下视图增量读取
+    interior_cells: HashSet<IVec3>,
+    interior_revision: u64,
+    // 扁平 3D 实体碰撞引用计数层与门体 O(1) 索引（格位 -> (家具ID, 城镇归属, 是否上锁)）
+    pub(crate) scenery_footprints: Vec<(IVec2, IVec2)>,
+    entity_occupancy: HashMap<usize, Occupancy>,
+    pub door_cells: HashMap<IVec3, (u32, u8, bool)>,
+    pub nav_revision: u64,
+    nav_changes: Vec<usize>,
+}
+
+impl VoxelWorld {
+    //预览和世界生成共用同一张地形蓝图。
+    pub fn generate_from_blueprint(
+        chunks_x: usize,
+        chunks_y: usize,
+        chunks_z: usize,
+        bp: &VanillaWorldBlueprint,
+        landing_offset: IVec2,
+    ) -> Self {
+        let size_x = chunks_x * CHUNK_SIZE;
+        let size_y = (chunks_y * CHUNK_SIZE) as i32;
+        let size_z = chunks_z * CHUNK_SIZE;
+        let profile = bp.profile;
+        let seed = bp.seed;
+        let biome = bp.biome;
+        let water_level = profile.water_level();
+
+        // 1. 生成原版 terrain_detailer 多层悬崖岩突与平原 1 格凹谷缓坡高度图
+        let detailed_heights = bp.build_detailed_heightmap(size_x, size_z, landing_offset);
+
+        // 2. 按原版 landscaper 16×16 特征格下挖自然湖泊/沙漠绿洲盆地（水面低于岸沿 1 格，深浅分层）
+        let cell_count = size_x * size_z;
+        let mut solid_heights = vec![0i32; cell_count];
+        let mut water_tops = vec![0i32; cell_count];
+        let mut water_is_deep = vec![false; cell_count];
+        solid_heights
+            .par_chunks_mut(size_x)
+            .zip(water_tops.par_chunks_mut(size_x))
+            .zip(water_is_deep.par_chunks_mut(size_x))
+            .enumerate()
+            .for_each(|(z, ((s_row, w_row), d_row))| {
+                let wz = z as i32 + landing_offset.y;
+                let row_off = z * size_x;
+                for x in 0..size_x {
+                    let wx = x as i32 + landing_offset.x;
+                    let h = detailed_heights[row_off + x].clamp(2, size_y - 4);
+                    let feat = bp.feature_at(wx, wz);
+                    if feat.is_water() {
+                        let lake_top = bp.micro_elevation_at(wx, wz).clamp(4, size_y - 3);
+                        // 若邻近丘陵岩突凸入水体边缘，保留凸崖实体，仅在平缓盆地内下挖湖底
+                        if h <= lake_top {
+                            let deep = matches!(feat, FeatureCell::WaterDeep);
+                            let depth = if deep { profile.water_depth[1] } else { profile.water_depth[0] };
+                            s_row[x] = (lake_top - depth - 1).clamp(2, size_y - 4);
+                            w_row[x] = (lake_top - 1).clamp(2, size_y - 3);
+                            d_row[x] = deep;
+                            continue;
+                        }
+                    }
+                    s_row[x] = h;
+                }
+            });
+
+        // 3. O(W*H) 线性距离变换计算每格到阶梯/水岸边界距离（精确对齐 ring_tesselation 8 / 4+6 / 3+5 宽幅双环亮边）
+        let max_ring = profile
+            .rings
+            .dirt_edge_1
+            .max(profile.rings.grass_edge_1.saturating_add(profile.rings.grass_edge_2))
+            .max(profile.rings.grass_hills_edge_1.saturating_add(profile.rings.grass_hills_edge_2))
+            .saturating_add(2);
+        let edge_dists = compute_edge_distance_field(&solid_heights, &water_tops, size_x, size_z, max_ring);
+
+        // 4. 并行填充所有 16×16×16 Chunk（严格按原版 height_map_renderer 划分地层、2 格水平土带、6 层裸岩与草环）
+        let plains_max = profile.plains_max();
+        let foothills_max = profile.foothills_max();
+        let foothill_step = profile.foothills.step_size.max(1);
+        let grass_e1 = profile.rings.grass_edge_1;
+        let grass_e2 = grass_e1.saturating_add(profile.rings.grass_edge_2);
+        let hills_e1 = profile.rings.grass_hills_edge_1;
+        let hills_e2 = hills_e1.saturating_add(profile.rings.grass_hills_edge_2);
+        let dirt_e1 = profile.rings.dirt_edge_1;
+
+        let tops: Vec<i32> = (0..chunks_x * chunks_z)
+            .map(|i| {
+                let x0 = (i % chunks_x) * CHUNK_SIZE;
+                let z0 = (i / chunks_x) * CHUNK_SIZE;
+                let mut hi = 0i32;
+                for r in z0..z0 + CHUNK_SIZE {
+                    let off = r * size_x + x0;
+                    for c in 0..CHUNK_SIZE {
+                        hi = hi.max(solid_heights[off + c]).max(water_tops[off + c]);
+                    }
+                }
+                hi
+            })
+            .collect();
+
+        let total_chunks = chunks_x * chunks_y * chunks_z;
+        let chunks: Vec<VoxelChunk> = (0..total_chunks)
+            .into_par_iter()
+            .map(|idx| {
+                let cy = idx / (chunks_x * chunks_z);
+                let rem = idx % (chunks_x * chunks_z);
+                let cz = rem / chunks_x;
+                let cx = rem % chunks_x;
+
+                let mut chunk = VoxelChunk::new(IVec3::new(cx as i32, cy as i32, cz as i32));
+                let base_x = cx * CHUNK_SIZE;
+                let base_y = (cy * CHUNK_SIZE) as i32;
+                if base_y > tops[cx + cz * chunks_x] {
+                    return chunk;
+                }
+                let base_z = cz * CHUNK_SIZE;
+
+                for lz in 0..CHUNK_SIZE {
+                    let wz = base_z + lz;
+                    let world_z = wz as i32 + landing_offset.y;
+                    for lx in 0..CHUNK_SIZE {
+                        let wx = base_x + lx;
+                        let world_x = wx as i32 + landing_offset.x;
+                        let col = wx + wz * size_x;
+                        let solid_h = solid_heights[col];
+                        let water_top = water_tops[col];
+                        let is_deep_water = water_is_deep[col];
+                        let edge_dist = edge_dists[col];
+                        let is_mountain = solid_h > foothills_max;
+                        let is_foothill = solid_h > plains_max && !is_mountain;
+                        let under_rock = bp.underground_rock_at(world_x, world_z);
+
+                        for ly in 0..CHUNK_SIZE {
+                            let wy = base_y + ly as i32;
+                            let mat = if wy == 0 {
+                                VoxelMaterial::Bedrock
+                            } else if wy < solid_h {
+                                if is_mountain || wy < under_rock {
+                                    // 山体与地下岩面以下按原版 rock_layer_1..6 高程带分层并分布 6 种矿脉
+                                    let band = profile.rock_layer_index(wy);
+                                    if let Some(ore) = sample_ore_vein(seed, world_x, wy, world_z, band as i32) {
+                                        ore
+                                    } else {
+                                        rock_material(band)
+                                    }
+                                } else if is_clay_pocket(seed, biome, world_x, wy, world_z, solid_h, water_top > 0 || solid_h <= plains_max) {
+                                    VoxelMaterial::Clay
+                                } else if ((wy / 2) & 1) == 0 {
+                                    // 原版 height_map_renderer 标志性 2 格宽水平浅/深土层条纹
+                                    VoxelMaterial::SoilLight
+                                } else {
+                                    VoxelMaterial::SoilDark
+                                }
+                            } else if wy == solid_h {
+                                if water_top > solid_h {
+                                    if edge_dist <= dirt_e1 {
+                                        VoxelMaterial::DirtEdge
+                                    } else {
+                                        VoxelMaterial::Dirt
+                                    }
+                                } else if is_mountain {
+                                    rock_material(profile.rock_layer_index(wy))
+                                } else if is_foothill {
+                                    // 原版规则：仅完整丘陵台阶顶面铺草，悬崖细化出的中间岩架保持裸露土层条带
+                                    if (solid_h - plains_max) % foothill_step == 0 {
+                                        if edge_dist <= hills_e1 {
+                                            VoxelMaterial::GrassHillsEdge1
+                                        } else if edge_dist <= hills_e2 {
+                                            VoxelMaterial::GrassHillsEdge2
+                                        } else {
+                                            VoxelMaterial::GrassHills
+                                        }
+                                    } else if ((wy / 2) & 1) == 0 {
+                                        VoxelMaterial::SoilLight
+                                    } else {
+                                        VoxelMaterial::SoilDark
+                                    }
+                                } else if solid_h < plains_max {
+                                    // 平原下沉泥土/沙地盆地（含 1 格可通行步阶边沿）
+                                    if edge_dist <= dirt_e1 {
+                                        VoxelMaterial::DirtEdge
+                                    } else {
+                                        VoxelMaterial::Dirt
+                                    }
+                                } else if edge_dist <= grass_e1 {
+                                    VoxelMaterial::GrassEdge1
+                                } else if edge_dist <= grass_e2 {
+                                    VoxelMaterial::GrassEdge2
+                                } else {
+                                    VoxelMaterial::Grass
+                                }
+                            } else if wy <= water_top {
+                                if !is_deep_water && wy == water_top {
+                                    VoxelMaterial::WaterShallow
+                                } else {
+                                    VoxelMaterial::WaterDeep
+                                }
+                            } else {
+                                continue;
+                            };
+                            chunk.set_local(lx, ly, lz, mat);
+                        }
+                    }
+                }
+                chunk.compact();
+                chunk
+            })
+            .collect();
+
+        Self {
+            chunks_x,
+            chunks_y,
+            chunks_z,
+            water_level,
+            chunks,
+            dirty_range: 0..total_chunks,
+            surface_cache: solid_heights,
+            interior_cells: HashSet::new(),
+            interior_revision: 0,
+            scenery_footprints: Vec::new(),
+            entity_occupancy: HashMap::new(),
+            door_cells: HashMap::new(),
+            nav_revision: 1,
+            nav_changes: Vec::new(),
+        }
+    }
+
+    // 生成供 500 人压力测试使用的超大规模超平坦草原世界（全场可通行可建造，带柔和棋盘格草坪边界）
+    pub fn generate_superflat(chunks_x: usize, chunks_y: usize, chunks_z: usize) -> Self {
+        let size_x = chunks_x * CHUNK_SIZE;
+        let size_y = (chunks_y * CHUNK_SIZE) as i32;
+        let size_z = chunks_z * CHUNK_SIZE;
+        let surface_h = 6i32.min(size_y - 4);
+        let water_level = 1i32;
+        let heights = vec![surface_h; size_x * size_z];
+        let cx = (size_x / 2) as i32;
+        let cz = (size_z / 2) as i32;
+
+        let total_chunks = chunks_x * chunks_y * chunks_z;
+        let chunks: Vec<VoxelChunk> = (0..total_chunks)
+            .into_par_iter()
+            .map(|cidx| {
+                let cy = cidx / (chunks_x * chunks_z);
+                let rem = cidx % (chunks_x * chunks_z);
+                let cz_c = rem / chunks_x;
+                let cx_c = rem % chunks_x;
+                let mut chunk = VoxelChunk::new(IVec3::new(cx_c as i32, cy as i32, cz_c as i32));
+                let wy_base = (cy * CHUNK_SIZE) as i32;
+                if wy_base > surface_h {
+                    return chunk;
+                }
+                for lz in 0..CHUNK_SIZE {
+                    let wz = cz_c * CHUNK_SIZE + lz;
+                    for lx in 0..CHUNK_SIZE {
+                        let wx = cx_c * CHUNK_SIZE + lx;
+                        let dx = (wx as i32 - cx).abs();
+                        let dz = (wz as i32 - cz).abs();
+                        let on_avenue = (dx <= 2 && dz <= 105) || (dz <= 2 && dx <= 105);
+                        let grass_mat = if on_avenue {
+                            VoxelMaterial::DirtEdge
+                        } else if ((wx / 16) + (wz / 16)) % 2 == 0 {
+                            VoxelMaterial::Grass
+                        } else {
+                            VoxelMaterial::GrassEdge2
+                        };
+                        for ly in 0..CHUNK_SIZE {
+                            let wy = wy_base + ly as i32;
+                            let mat = if wy == 0 {
+                                VoxelMaterial::Bedrock
+                            } else if wy < surface_h {
+                                if ((wx + wy as usize + wz) & 1) == 0 && wy >= surface_h - 2 {
+                                    VoxelMaterial::SoilLight
+                                } else {
+                                    VoxelMaterial::SoilDark
+                                }
+                            } else if wy == surface_h {
+                                grass_mat
+                            } else {
+                                continue;
+                            };
+                            chunk.set_local(lx, ly, lz, mat);
+                        }
+                    }
+                }
+                chunk.compact();
+                chunk
+            })
+            .collect();
+
+        Self {
+            chunks_x,
+            chunks_y,
+            chunks_z,
+            water_level,
+            chunks,
+            dirty_range: 0..total_chunks,
+            surface_cache: heights,
+            interior_cells: HashSet::new(),
+            interior_revision: 0,
+            scenery_footprints: Vec::new(),
+            entity_occupancy: HashMap::new(),
+            door_cells: HashMap::new(),
+            nav_revision: 1,
+            nav_changes: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub fn size_x(&self) -> i32 {
+        (self.chunks_x * CHUNK_SIZE) as i32
+    }
+
+    #[inline]
+    pub fn size_y(&self) -> i32 {
+        (self.chunks_y * CHUNK_SIZE) as i32
+    }
+
+    #[inline]
+    pub fn size_z(&self) -> i32 {
+        (self.chunks_z * CHUNK_SIZE) as i32
+    }
+
+    #[inline]
+    pub fn in_bounds(&self, x: i32, y: i32, z: i32) -> bool {
+        x >= 0 && y >= 0 && z >= 0 && x < self.size_x() && y < self.size_y() && z < self.size_z()
+    }
+
+    #[inline]
+    fn chunk_index(&self, cx: usize, cy: usize, cz: usize) -> usize {
+        cx + cz * self.chunks_x + cy * self.chunks_x * self.chunks_z
+    }
+
+    pub fn buried_chunk(&self, chunk: &VoxelChunk) -> bool {
+        if !chunk.fully_solid() { return false; }
+        [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z].into_iter().all(|d| {
+            let p = chunk.coord + d;
+            p.y < 0 || (p.min_element() >= 0 && p.x < self.chunks_x as i32 && p.z < self.chunks_z as i32 && p.y < self.chunks_y as i32
+                && self.chunks[self.chunk_index(p.x as usize,p.y as usize,p.z as usize)].fully_solid())
+        })
+    }
+
+    //返回分块视图供绘制与导航复用。
+    pub fn chunks(&self) -> &[VoxelChunk] {
+        &self.chunks
+    }
+
+    //给渲染器提供可能需要重建的分块范围。
+    pub fn dirty_chunk_range(&self) -> Range<usize> {
+        self.dirty_range.clone()
+    }
+
+    //清除本次已上传的分块标记。
+    pub fn finish_chunk_sync(&mut self) {
+        for chunk in &mut self.chunks[self.dirty_range.clone()] {
+            chunk.dirty = false;
+        }
+        self.dirty_range = 0..0;
+    }
+
+    //把本次编辑的分块纳入渲染器的检查范围。
+    fn mark_chunk_dirty(&mut self, idx: usize) {
+        self.chunks[idx].dirty = true;
+        self.dirty_range = if self.dirty_range.is_empty() {
+            idx..idx + 1
+        } else {
+            self.dirty_range.start.min(idx)..self.dirty_range.end.max(idx + 1)
+        };
+    }
+
+    //地形剖面改变时请求一个分块重建显示网格。
+    pub fn invalidate_chunk_mesh(&mut self, coord: IVec3) {
+        if coord.min_element() >= 0 && (coord.x as usize) < self.chunks_x
+            && (coord.y as usize) < self.chunks_y && (coord.z as usize) < self.chunks_z
+        {
+            let index = self.chunk_index(coord.x as usize, coord.y as usize, coord.z as usize);
+            self.mark_chunk_dirty(index);
+        }
+    }
+
+    //换季或重新载入世界时重建全部地形网格。
+    pub fn mark_all_dirty(&mut self) {
+        self.dirty_range = 0..self.chunks.len();
+        for chunk in &mut self.chunks {
+            chunk.dirty = true;
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, x: i32, y: i32, z: i32) -> VoxelMaterial {
+        if !self.in_bounds(x, y, z) {
+            return VoxelMaterial::Air;
+        }
+        let cx = (x as usize) / CHUNK_SIZE;
+        let cy = (y as usize) / CHUNK_SIZE;
+        let cz = (z as usize) / CHUNK_SIZE;
+        let lx = (x as usize) % CHUNK_SIZE;
+        let ly = (y as usize) % CHUNK_SIZE;
+        let lz = (z as usize) % CHUNK_SIZE;
+        self.chunks[self.chunk_index(cx, cy, cz)].get_local(lx, ly, lz)
+    }
+
+    //查询开挖出的地下空间及其变更序号，供地下视图读取。
+    pub fn interior(&self) -> (&HashSet<IVec3>, u64) {
+        (&self.interior_cells, self.interior_revision)
+    }
+
+    //修改体素并同步维护地表、地下空间与相邻分块。
+    pub fn set_voxel(&mut self, pos: IVec3, mat: VoxelMaterial) -> bool {
+        if !self.in_bounds(pos.x, pos.y, pos.z) || pos.y == 0 {
+            return false;
+        }
+        let previous = self.get(pos.x, pos.y, pos.z);
+        if previous == mat {
+            return false;
+        }
+
+        let cx = (pos.x as usize) / CHUNK_SIZE;
+        let cy = (pos.y as usize) / CHUNK_SIZE;
+        let cz = (pos.z as usize) / CHUNK_SIZE;
+        let lx = (pos.x as usize) % CHUNK_SIZE;
+        let ly = (pos.y as usize) % CHUNK_SIZE;
+        let lz = (pos.z as usize) % CHUNK_SIZE;
+
+        let idx = self.chunk_index(cx, cy, cz);
+        self.chunks[idx].set_local(lx, ly, lz, mat);
+
+        self.mark_chunk_dirty(idx);
+        //草皮换泥土等同类非水换材只影响本块的表面颜色；深浅水切换会改变可站立/游泳属性，必须刷新导航
+        if previous.is_solid() == mat.is_solid() && !previous.is_water() && !mat.is_water() {
+            return true;
+        }
+        let column = pos.x as usize + pos.z as usize * self.size_x() as usize;
+        let old_surface = self.surface_cache[column];
+        if mat.is_solid() {
+            self.surface_cache[column] = self.surface_cache[column].max(pos.y);
+        } else if previous.is_solid() && self.surface_cache[column] == pos.y {
+            self.surface_cache[column] = (0..pos.y).rev()
+                .find(|&y| self.get(pos.x, y, pos.z).is_solid())
+                .unwrap_or(0);
+        }
+        let new_surface = self.surface_cache[column];
+        let mut changed = false;
+        if new_surface > old_surface {
+            for y in old_surface + 1..new_surface {
+                if self.get(pos.x, y, pos.z).is_air() {
+                    changed |= self.interior_cells.insert(IVec3::new(pos.x, y, pos.z));
+                }
+            }
+        } else if new_surface < old_surface {
+            for y in new_surface + 1..=old_surface {
+                changed |= self.interior_cells.remove(&IVec3::new(pos.x, y, pos.z));
+            }
+        }
+        if mat.is_air() && pos.y < new_surface {
+            changed |= self.interior_cells.insert(pos);
+        } else {
+            changed |= self.interior_cells.remove(&pos);
+        }
+        if changed { self.interior_revision += 1; }
+        self.refresh_shelter_column(pos.x, pos.z);
+        self.mark_nav_dirty_around(pos);
+
+        let (cx_n, cy_n, cz_n) = (self.chunks_x, self.chunks_y, self.chunks_z);
+        if lx == 0 && cx > 0 { self.mark_chunk_dirty(idx - 1); }
+        if lx == CHUNK_SIZE - 1 && cx + 1 < cx_n { self.mark_chunk_dirty(idx + 1); }
+        if ly == 0 && cy > 0 { self.mark_chunk_dirty(idx - cx_n * cz_n); }
+        if ly == CHUNK_SIZE - 1 && cy + 1 < cy_n { self.mark_chunk_dirty(idx + cx_n * cz_n); }
+        if lz == 0 && cz > 0 { self.mark_chunk_dirty(idx - cx_n); }
+        if lz == CHUNK_SIZE - 1 && cz + 1 < cz_n { self.mark_chunk_dirty(idx + cx_n); }
+        true
+    }
+
+    // O(1) 查询某列最高实心表面 Y 坐标
+    #[inline]
+    pub fn surface_y(&self, x: i32, z: i32) -> Option<i32> {
+        if x < 0 || z < 0 || x >= self.size_x() || z >= self.size_z() {
+            return None;
+        }
+        let sx = self.size_x() as usize;
+        Some(self.surface_cache[x as usize + z as usize * sx])
+    }
+
+    #[inline]
+    fn occupancy_idx(&self, x: i32, y: i32, z: i32) -> usize {
+        let sx = self.size_x() as usize;
+        let sz = self.size_z() as usize;
+        x as usize + z as usize * sx + y as usize * sx * sz
+    }
+
+    //实体占地的上界不包含在内。
+    pub fn add_collision_box(&mut self, min: IVec3, max_exclusive: IVec3) {
+        self.update_collision(min, max_exclusive, true, false);
+    }
+
+    //释放已移除的实体占地，保留同格其他物体。
+    pub fn remove_collision_box(&mut self, min: IVec3, max_exclusive: IVec3) {
+        self.update_collision(min, max_exclusive, false, false);
+    }
+
+    //仅在格子从空闲变为占用或反向变化时通知寻路系统。
+    pub(crate) fn update_collision(&mut self, min: IVec3, end: IVec3, present: bool, opaque: bool) {
+        let lo = min.max(IVec3::ZERO);
+        let hi = end.min(IVec3::new(self.size_x(), self.size_y(), self.size_z()));
+        for y in lo.y..hi.y {
+            for z in lo.z..hi.z {
+                for x in lo.x..hi.x {
+                    let idx = self.occupancy_idx(x, y, z);
+                    if present {
+                        let count = self.entity_occupancy.entry(idx).or_default();
+                        count.movement = count.movement.saturating_add(1);
+                        if opaque { count.opaque = count.opaque.saturating_add(1); }
+                        if count.movement != 1 { continue; }
+                    } else {
+                        let Some(count) = self.entity_occupancy.get_mut(&idx) else { continue };
+                        if opaque {
+                            if count.opaque == 0 { continue; }
+                            count.opaque -= 1;
+                        } else if count.movement == count.opaque { continue; }
+                        count.movement -= 1;
+                        if count.movement != 0 { continue; }
+                        if count.harvest == 0 { self.entity_occupancy.remove(&idx); }
+                    }
+                    self.set_nav_flag(IVec3::new(x, y, z), NAV_ENTITY_BLOCKED, present);
+                }
+            }
+        }
+    }
+
+    //低矮草本只占用放置空间，和树干、岩石共用逐格记录，不改变寻路阻挡。
+    pub(crate) fn update_harvest_space(&mut self, min: IVec3, max: IVec3, present: bool) {
+        let lo = min.max(IVec3::ZERO);
+        let hi = max.min(IVec3::new(self.size_x(), self.size_y(), self.size_z()));
+        for y in lo.y..hi.y {
+            for z in lo.z..hi.z {
+                for x in lo.x..hi.x {
+                    let idx = self.occupancy_idx(x, y, z);
+                    if present {
+                        let count = self.entity_occupancy.entry(idx).or_default();
+                        count.harvest += 1;
+                    } else {
+                        let count = self.entity_occupancy.get_mut(&idx).expect("采集物占地应已登记");
+                        count.harvest -= 1;
+                        if count.harvest == 0 && count.movement == 0 { self.entity_occupancy.remove(&idx); }
+                    }
+                }
+            }
+        }
+    }
+
+    //同一列的矿洞、地表和楼板分别查询。
+    pub(crate) fn harvest_at(&self, p: IVec3) -> bool {
+        self.in_bounds(p.x, p.y, p.z) && self.entity_occupancy.get(&self.occupancy_idx(p.x, p.y, p.z))
+            .is_some_and(|count| count.harvest > 0)
+    }
+
+    //读档或网络同步时清空占地，保留地形实心位。
+    pub fn reset_structure_and_entity_nav_flags(&mut self) {
+        self.entity_occupancy.clear();
+        self.nav_changes.clear();
+        self.nav_changes.extend(0..self.chunks.len());
+        self.interior_cells.clear();
+        self.interior_revision = self.interior_revision.wrapping_add(1);
+        for chunk in &mut self.chunks {
+            chunk.mask_nav_flags(NAV_TERRAIN_SOLID | NAV_SHELTERED);
+            chunk.nav_dirty = true;
+        }
+        self.nav_revision = self.nav_revision.wrapping_add(1);
+    }
+
+    // 读取单格 8 位导航位掩码（越界视为地形实心阻挡）
+    #[inline]
+    pub fn nav_flags(&self, x: i32, y: i32, z: i32) -> u8 {
+        if !self.in_bounds(x, y, z) {
+            return NAV_TERRAIN_SOLID;
+        }
+        let cx = (x as usize) / CHUNK_SIZE;
+        let cy = (y as usize) / CHUNK_SIZE;
+        let cz = (z as usize) / CHUNK_SIZE;
+        let lx = (x as usize) % CHUNK_SIZE;
+        let ly = (y as usize) % CHUNK_SIZE;
+        let lz = (z as usize) % CHUNK_SIZE;
+        self.chunks[self.chunk_index(cx, cy, cz)].nav_local(lx, ly, lz)
+    }
+
+    #[inline]
+    fn set_nav_flag(&mut self, cell: IVec3, bit: u8, enable: bool) {
+        if !self.in_bounds(cell.x, cell.y, cell.z) {
+            return;
+        }
+        let cx = (cell.x as usize) / CHUNK_SIZE;
+        let cy = (cell.y as usize) / CHUNK_SIZE;
+        let cz = (cell.z as usize) / CHUNK_SIZE;
+        let lx = (cell.x as usize) % CHUNK_SIZE;
+        let ly = (cell.y as usize) % CHUNK_SIZE;
+        let lz = (cell.z as usize) % CHUNK_SIZE;
+        let cidx = self.chunk_index(cx, cy, cz);
+        let lidx = VoxelChunk::idx(lx, ly, lz);
+        let prev = self.chunks[cidx].nav_local(lx, ly, lz);
+        let next = if enable { prev | bit } else { prev & !bit };
+        if next != prev {
+            self.chunks[cidx].set_nav_local(lidx, next);
+            if bit != NAV_SHELTERED {
+                self.mark_nav_dirty_around(cell);
+            }
+        }
+    }
+
+    //同一模拟步连续建造的格子只登记一次分块，跨块边界由拓扑索引另外更新。
+    fn mark_nav_dirty_around(&mut self, cell: IVec3) {
+        let x = cell.x as usize / CHUNK_SIZE;
+        let z = cell.z as usize / CHUNK_SIZE;
+        //一格变动会影响本列下方两格的净空和上方一格的支撑。
+        let first = (cell.y - 2).max(0) as usize / CHUNK_SIZE;
+        let last = ((cell.y + 1) as usize / CHUNK_SIZE).min(self.chunks_y - 1);
+        for y in first..=last {
+            let i = self.chunk_index(x, y, z);
+            if !self.chunks[i].nav_dirty {
+                self.chunks[i].nav_dirty = true;
+                self.nav_changes.push(i);
+            }
+        }
+        self.nav_revision = self.nav_revision.wrapping_add(1);
+    }
+
+    // 自顶向下刷新单列遮蔽标志，对全空/全实心压缩分块整块跳过，避免无谓解压 4KB 稠密表
+    fn refresh_shelter_column(&mut self, x: i32, z: i32) {
+        if x < 0 || z < 0 || x >= self.size_x() || z >= self.size_z() {
+            return;
+        }
+        let cx = (x as usize) / CHUNK_SIZE;
+        let cz = (z as usize) / CHUNK_SIZE;
+        let lx = (x as usize) % CHUNK_SIZE;
+        let lz = (z as usize) % CHUNK_SIZE;
+        let mut covered = false;
+        for cy in (0..self.chunks_y).rev() {
+            let cidx = self.chunk_index(cx, cy, cz);
+            match &self.chunks[cidx].nav_flags {
+                ChunkNav::Empty => {
+                    if !covered {
+                        continue;
+                    }
+                }
+                ChunkNav::Uniform(v) => {
+                    let is_solid = (*v & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID)) != 0;
+                    if is_solid {
+                        covered = true;
+                        if (*v & NAV_SHELTERED) == 0 {
+                            continue;
+                        }
+                    } else if ((*v & NAV_SHELTERED) != 0) == covered {
+                        continue;
+                    }
+                }
+                ChunkNav::Dense(_) => {}
+            }
+            let base_y = (cy * CHUNK_SIZE) as i32;
+            for ly in (0..CHUNK_SIZE).rev() {
+                let y = base_y + ly as i32;
+                let f = self.chunks[cidx].nav_local(lx, ly, lz);
+                let is_solid = (f & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID)) != 0;
+                let desired = if is_solid {
+                    covered = true;
+                    false
+                } else {
+                    covered
+                };
+                let next = if desired { f | NAV_SHELTERED } else { f & !NAV_SHELTERED };
+                if next != f {
+                    let lidx = VoxelChunk::idx(lx, ly, lz);
+                    self.chunks[cidx].set_nav_local(lidx, next);
+                }
+                let _ = y;
+            }
+        }
+    }
+
+    //首次构图覆盖全部分块，之后只交接实际发生变更的分块编号。
+    pub(crate) fn take_nav_changes(&mut self, first: bool) -> Vec<usize> {
+        let mut indices = std::mem::take(&mut self.nav_changes);
+        if first {
+            indices.clear();
+            indices.extend(0..self.chunks.len());
+        }
+        for &i in &indices { self.chunks[i].nav_dirty = false; }
+        indices
+    }
+
+    // 登记/移除已建成的建筑方块、道路、门窗洞口、木质脚手架与攀爬木梯
+    pub fn add_built_solid(&mut self, cell: IVec3) {
+        self.set_nav_flag(cell, NAV_BUILT_SOLID, true);
+        self.refresh_shelter_column(cell.x, cell.z);
+    }
+
+    pub fn remove_built_solid(&mut self, cell: IVec3) {
+        self.set_nav_flag(cell, NAV_BUILT_SOLID | NAV_ROAD, false);
+        self.refresh_shelter_column(cell.x, cell.z);
+    }
+
+    pub fn set_road_cell(&mut self, cell: IVec3, enable: bool) {
+        self.set_nav_flag(cell, NAV_ROAD, enable);
+    }
+
+    pub fn set_portal_cell(&mut self, cell: IVec3, enable: bool) {
+        self.set_nav_flag(cell, NAV_PORTAL, enable);
+    }
+
+    //每个门洞格分别记录所属门和锁定状态，开锁或拆门只释放自己的阻挡。
+    pub(crate) fn door_cell(&mut self, p: IVec3, id: u32, owner: u8, locked: bool, present: bool) {
+        if !self.in_bounds(p.x, p.y, p.z) { return; }
+        let previous = self.door_cells.get(&p).copied();
+        if !present && previous.is_none_or(|(other, _, _)| other != id) { return; }
+        if present {
+            self.door_cells.insert(p, (id, owner, locked));
+        } else {
+            self.door_cells.remove(&p);
+        }
+        self.set_portal_cell(p, present);
+        let blocked = present && locked;
+        if previous.is_some_and(|(_, _, old)| old) != blocked {
+            if blocked { self.add_collision_box(p, p + IVec3::ONE); }
+            else { self.remove_collision_box(p, p + IVec3::ONE); }
+        }
+    }
+
+    //搬迁物品时，目标格可与自己的旧碰撞区重合，地形和别的物件仍要避开。
+    pub(crate) fn blocked_for_move(&self, p: IVec3, own: usize) -> bool {
+        if !self.in_bounds(p.x, p.y, p.z) { return true; }
+        if self.nav_flags(p.x, p.y, p.z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID) != 0 { return true; }
+        let idx = self.occupancy_idx(p.x, p.y, p.z);
+        self.entity_occupancy.get(&idx).is_some_and(|count| count.movement as usize > own)
+    }
+
+    pub fn add_built_scaffold(&mut self, cell: IVec3) {
+        self.set_nav_flag(cell, NAV_SCAFFOLD, true);
+    }
+
+    pub fn remove_built_scaffold(&mut self, cell: IVec3) {
+        self.set_nav_flag(cell, NAV_SCAFFOLD, false);
+    }
+
+    pub fn add_built_ladder(&mut self, cell: IVec3) {
+        self.set_nav_flag(cell, NAV_LADDER, true);
+    }
+
+    pub fn remove_built_ladder(&mut self, cell: IVec3) {
+        self.set_nav_flag(cell, NAV_LADDER, false);
+    }
+
+    #[inline]
+    pub fn is_ladder(&self, x: i32, y: i32, z: i32) -> bool {
+        (self.nav_flags(x, y, z) & NAV_LADDER) != 0
+    }
+
+    #[inline]
+    pub fn is_road(&self, x: i32, y: i32, z: i32) -> bool {
+        (self.nav_flags(x, y, z) & NAV_ROAD) != 0
+    }
+
+    #[inline]
+    pub fn is_portal(&self, x: i32, y: i32, z: i32) -> bool {
+        (self.nav_flags(x, y, z) & NAV_PORTAL) != 0
+    }
+
+    #[inline]
+    pub fn is_sheltered(&self, x: i32, y: i32, z: i32) -> bool {
+        (self.nav_flags(x, y, z) & NAV_SHELTERED) != 0
+    }
+
+    #[inline]
+    pub fn is_solid_support(&self, x: i32, y: i32, z: i32) -> bool {
+        if !self.in_bounds(x, y, z) {
+            return false;
+        }
+        (self.nav_flags(x, y, z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_SCAFFOLD)) != 0
+    }
+
+    //施工梯和脚手架会撤走，不能充当家具的永久支撑面。
+    pub fn fixture_support_at(&self, p: IVec3) -> bool {
+        self.in_bounds(p.x, p.y, p.z) && self.nav_flags(p.x, p.y, p.z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID) != 0
+    }
+
+    // 判断指定格是否被地形实心块、已建成建筑方块或实体碰撞盒阻挡
+    #[inline]
+    pub fn is_blocked(&self, x: i32, y: i32, z: i32) -> bool {
+        if !self.in_bounds(x, y, z) {
+            return true;
+        }
+        (self.nav_flags(x, y, z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_ENTITY_BLOCKED)) != 0
+    }
+
+    // 判断该列地表是否为干燥陆地（支持高海拔山地湖泊，不依赖全局单一水平面高度）
+    #[inline]
+    pub fn is_dry_ground(&self, x: i32, z: i32) -> bool {
+        self.surface_y(x, z)
+            .is_some_and(|y| y > 0 && !self.get(x, y + 1, z).is_water())
+    }
+
+    // 判断指定格是否属于 1 格深可涉水区（原版浅水可通行但减速、寻路权重提高）
+    #[inline]
+    pub fn is_shallow_water_stand(&self, x: i32, y: i32, z: i32) -> bool {
+        self.in_bounds(x, y, z)
+            && self.get(x, y, z) == VoxelMaterial::WaterShallow
+            && self.get(x, y - 1, z).is_solid()
+    }
+
+    // 判断指定格是否属于可游泳的水体表层（原版允许 0.35x 游速渡水避免孤岛软锁）
+    #[inline]
+    pub fn is_deep_water_swim(&self, x: i32, y: i32, z: i32) -> bool {
+        self.in_bounds(x, y + 1, z)
+            && self.get(x, y, z).is_water()
+            && self.get(x, y + 1, z).is_air()
+            && !self.get(x, y - 1, z).is_solid()
+    }
+
+    //检查十五格内的遮蔽。镂空屋顶允许借用四邻的顶盖，隔墙的屋檐不算。
+    pub fn has_roof(&self, cell: IVec3) -> bool {
+        let covered = |p: IVec3| {
+            self.is_sheltered(p.x, p.y, p.z) && (1..=15).any(|dy| {
+                self.in_bounds(p.x, p.y + dy, p.z)
+                    && self.nav_flags(p.x, p.y + dy, p.z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID) != 0
+            })
+        };
+        covered(cell) || [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].into_iter().any(|dir| {
+            let p = cell + dir;
+            !self.is_blocked(p.x, p.y, p.z) && covered(p)
+        })
+    }
+
+    //居民可涉浅水或在深水表层游泳，站板、梯子和门洞允许两格净空。
+    #[inline]
+    pub fn is_walkable(&self, x: i32, y: i32, z: i32) -> bool {
+        self.walkable_with_support(x, y, z, NAV_SCAFFOLD, NAV_LADDER)
+    }
+
+    //验收撤离路线时扣除临时站板，只有手动搭好的木梯能继续使用。
+    pub(crate) fn walkable_after_teardown(&self, p: IVec3, fixed_ladder: bool) -> bool {
+        self.walkable_with_support(p.x, p.y, p.z, 0, if fixed_ladder { NAV_LADDER } else { 0 })
+    }
+
+    //楼板、有效梯段和门洞只需留出两格净空，其他位置还要让出头顶一格。
+    #[inline]
+    fn clearance(foot: u8, support: u8, scaffold: u8, ladder: u8) -> i32 {
+        if foot & (ladder | NAV_PORTAL) != 0 || support & (NAV_BUILT_SOLID | scaffold) != 0 { 2 } else { 3 }
+    }
+
+    //家具落成前按寻路实际使用的净空检查附近居民和已预约的工位。
+    pub(crate) fn stand_clearance(&self, p: IVec3) -> i32 {
+        Self::clearance(self.nav_flags(p.x, p.y, p.z), self.nav_flags(p.x, p.y - 1, p.z), NAV_SCAFFOLD, NAV_LADDER)
+    }
+
+    //支撑与梯子分别影响落脚和头顶净空。
+    #[inline]
+    fn walkable_with_support(&self, x: i32, y: i32, z: i32, scaffold: u8, ladder: u8) -> bool {
+        if y <= 0 || !self.in_bounds(x, y + 2, z) {
+            return false;
+        }
+        let foot_flags = self.nav_flags(x, y, z);
+        if (foot_flags & (NAV_BUILT_SOLID | NAV_ENTITY_BLOCKED)) != 0 {
+            return false;
+        }
+        let foot = self.get(x, y, z);
+        let swimming = foot.is_water() && self.get(x, y + 1, z).is_air();
+        if !(foot.is_air() || foot == VoxelMaterial::WaterShallow || swimming) {
+            return false;
+        }
+        let on_ladder = (foot_flags & ladder) != 0;
+        let support_flags = self.nav_flags(x, y - 1, z);
+        if !on_ladder && !swimming && (support_flags & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | scaffold)) == 0 {
+            return false;
+        }
+        let head1_flags = self.nav_flags(x, y + 1, z);
+        if (head1_flags & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_ENTITY_BLOCKED)) != 0 {
+            return false;
+        }
+        if Self::clearance(foot_flags, support_flags, scaffold, ladder) == 2 {
+            return true;
+        }
+        let head2_flags = self.nav_flags(x, y + 2, z);
+        (head2_flags & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_ENTITY_BLOCKED)) == 0
+    }
+
+    // 判定两点之间是否存在实心地形或建筑遮挡（水体透明可穿透，供远程射击与炮塔 LOS 检测）
+    pub fn has_line_of_sight(&self, from: Vec3, to: Vec3) -> bool {
+        let delta = to - from;
+        let dist = delta.length();
+        if dist <= 0.6 {
+            return true;
+        }
+        match self.raycast_solid(from, delta / dist, dist - 0.35) {
+            None => true,
+            Some(hit) => hit.distance >= dist - 0.5,
+        }
+    }
+
+    // 仅检测实心地形与建筑阻挡（忽略水体，用于视线与弹丸碰撞）
+    pub fn raycast_solid(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<VoxelRayHit> {
+        self.raycast_inner(origin, dir, max_dist, true, |_| false, |_| false)
+    }
+
+    // 3D DDA 网格射线检测，命中第一个非空气体素（含水面，用于鼠标拾取）
+    pub fn raycast(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<VoxelRayHit> {
+        self.raycast_visible(origin, dir, max_dist, |_| false, |_| false)
+    }
+
+    //按当前视图分别剔除隐藏的地形和建筑方块。
+    pub fn raycast_visible(&self, origin: Vec3, dir: Vec3, max_dist: f32, hidden: impl Fn(IVec3) -> bool, hidden_building: impl Fn(IVec3) -> bool) -> Option<VoxelRayHit> {
+        self.raycast_inner(origin, dir, max_dist, false, hidden, hidden_building)
+    }
+
+    fn raycast_inner(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max_dist: f32,
+        solid_only: bool,
+        hidden: impl Fn(IVec3) -> bool,
+        hidden_building: impl Fn(IVec3) -> bool,
+    ) -> Option<VoxelRayHit> {
+        let dir = dir.normalize_or_zero();
+        if dir.length_squared() < 1e-6 {
+            return None;
+        }
+
+        let mut cell = IVec3::new(
+            origin.x.floor() as i32,
+            origin.y.floor() as i32,
+            origin.z.floor() as i32,
+        );
+        let step = IVec3::new(
+            if dir.x >= 0.0 { 1 } else { -1 },
+            if dir.y >= 0.0 { 1 } else { -1 },
+            if dir.z >= 0.0 { 1 } else { -1 },
+        );
+
+        let inv = Vec3::new(
+            if dir.x.abs() > 1e-7 { 1.0 / dir.x } else { f32::INFINITY },
+            if dir.y.abs() > 1e-7 { 1.0 / dir.y } else { f32::INFINITY },
+            if dir.z.abs() > 1e-7 { 1.0 / dir.z } else { f32::INFINITY },
+        );
+        let t_delta = Vec3::new(inv.x.abs(), inv.y.abs(), inv.z.abs());
+
+        let next_boundary = |o: f32, c: i32, s: i32| -> f32 {
+            if s > 0 { (c + 1) as f32 - o } else { o - c as f32 }
+        };
+        let mut t_max = Vec3::new(
+            next_boundary(origin.x, cell.x, step.x) * t_delta.x,
+            next_boundary(origin.y, cell.y, step.y) * t_delta.y,
+            next_boundary(origin.z, cell.z, step.z) * t_delta.z,
+        );
+
+        let mut normal = IVec3::ZERO;
+        let mut dist = 0.0;
+        while dist <= max_dist {
+            if self.in_bounds(cell.x, cell.y, cell.z) {
+                let mat = self.get(cell.x, cell.y, cell.z);
+                let hit_terrain = if solid_only { mat.is_solid() } else { !mat.is_air() };
+                let flags = self.nav_flags(cell.x, cell.y, cell.z);
+                let opaque = solid_only && flags & NAV_ENTITY_BLOCKED != 0 && self.entity_occupancy
+                    .get(&self.occupancy_idx(cell.x, cell.y, cell.z)).is_some_and(|count| count.opaque > 0);
+                if opaque || (hit_terrain && !hidden(cell))
+                    || (flags & NAV_BUILT_SOLID != 0 && !hidden_building(cell))
+                {
+                    return Some(VoxelRayHit { cell, normal, distance: dist });
+                }
+            }
+            if t_max.x < t_max.y && t_max.x < t_max.z {
+                dist = t_max.x;
+                t_max.x += t_delta.x;
+                cell.x += step.x;
+                normal = IVec3::new(-step.x, 0, 0);
+            } else if t_max.y < t_max.z {
+                dist = t_max.y;
+                t_max.y += t_delta.y;
+                cell.y += step.y;
+                normal = IVec3::new(0, -step.y, 0);
+            } else {
+                dist = t_max.z;
+                t_max.z += t_delta.z;
+                cell.z += step.z;
+                normal = IVec3::new(0, 0, -step.z);
+            }
+        }
+        None
+    }
+}
+
+// 宏观地貌类别（严格对应原版石炉 water / plains / foothills / mountains 四类地貌）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerrainKind {
+    Water,
+    Plains,
+    Foothills,
+    Mountains,
+}
+
+// 单个世界柱面的原版石炉地形采样结果（同时驱动 3D 地形生成与 2D 选址大地图）
+#[derive(Debug, Clone, Copy)]
+pub struct StonehearthColumn {
+    pub elevation: i32,
+    pub kind: TerrainKind,
+    pub forest_density: u8,
+}
+
+// 从已生成的原版世界蓝图 O(1) 查询任意世界坐标的高程、地貌与林木密度
+pub(crate) fn sample_blueprint_column(bp: &VanillaWorldBlueprint, wx: i32, wz: i32) -> StonehearthColumn {
+    let elev = bp.micro_elevation_at(wx, wz);
+    let feat = bp.feature_at(wx, wz);
+    if feat.is_water() {
+        let depth = if matches!(feat, FeatureCell::WaterDeep) {
+            bp.profile.water_depth[1]
+        } else {
+            bp.profile.water_depth[0]
+        };
+        return StonehearthColumn {
+            elevation: elev - depth - 1,
+            kind: TerrainKind::Water,
+            forest_density: 0,
+        };
+    }
+    StonehearthColumn {
+        elevation: elev,
+        kind: bp.terrain_kind_of(elev),
+        forest_density: feat.forest_density(),
+    }
+}
+
+#[inline]
+fn rock_material(band: usize) -> VoxelMaterial {
+    match band {
+        0 => VoxelMaterial::Rock1,
+        1 => VoxelMaterial::Rock2,
+        2 => VoxelMaterial::Rock3,
+        3 => VoxelMaterial::Rock4,
+        4 => VoxelMaterial::Rock5,
+        _ => VoxelMaterial::Rock6,
+    }
+}
+
+// 两遍 Chamfer 线性距离场：O(W*H) 快速算出每格到任意高程台阶或水岸边界的曼哈顿距离（最大 max_d）
+fn compute_edge_distance_field(
+    heights: &[i32],
+    water_tops: &[i32],
+    sx: usize,
+    sz: usize,
+    max_d: u8,
+) -> Vec<u8> {
+    let mut dist = vec![max_d; sx * sz];
+    for z in 0..sz {
+        for x in 0..sx {
+            let idx = x + z * sx;
+            let h = heights[idx];
+            let wet = water_tops[idx] > 0;
+            let boundary = x == 0
+                || z == 0
+                || x + 1 == sx
+                || z + 1 == sz
+                || heights[idx - 1] != h
+                || heights[idx + 1] != h
+                || heights[idx - sx] != h
+                || heights[idx + sx] != h
+                || (water_tops[idx - 1] > 0) != wet
+                || (water_tops[idx + 1] > 0) != wet
+                || (water_tops[idx - sx] > 0) != wet
+                || (water_tops[idx + sx] > 0) != wet;
+            if boundary {
+                dist[idx] = 1;
+            }
+        }
+    }
+    for z in 0..sz {
+        for x in 0..sx {
+            let idx = x + z * sx;
+            let mut d = dist[idx];
+            if x > 0 {
+                d = d.min(dist[idx - 1].saturating_add(1));
+            }
+            if z > 0 {
+                d = d.min(dist[idx - sx].saturating_add(1));
+            }
+            dist[idx] = d.min(max_d);
+        }
+    }
+    for z in (0..sz).rev() {
+        for x in (0..sx).rev() {
+            let idx = x + z * sx;
+            let mut d = dist[idx];
+            if x + 1 < sx {
+                d = d.min(dist[idx + 1].saturating_add(1));
+            }
+            if z + 1 < sz {
+                d = d.min(dist[idx + sx].saturating_add(1));
+            }
+            dist[idx] = d.min(max_d);
+        }
+    }
+    dist
+}
+
+#[inline]
+fn hash3d_u32(x: i32, y: i32, z: i32, seed: u32) -> u32 {
+    let mut n = seed
+        ^ (x as u32).wrapping_mul(374_761_393)
+        ^ (y as u32).wrapping_mul(668_265_263)
+        ^ (z as u32).wrapping_mul(2_147_483_647);
+    n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
+    n ^ (n >> 16)
+}
+
+#[inline]
+fn is_clay_pocket(
+    seed: u32,
+    biome: BiomeKind,
+    wx: i32,
+    wy: i32,
+    wz: i32,
+    h: i32,
+    low_soil: bool,
+) -> bool {
+    let hsh = hash3d_u32(wx / 4, wy / 2, wz / 4, seed ^ 0x9E37_79B9);
+    match biome {
+        BiomeKind::Desert => wy >= h - 3 && (hsh % 7) == 0,
+        _ => low_soil && wy >= h - 2 && (hsh % 6) == 0,
+    }
+}
+
+#[inline]
+fn sample_ore_vein(seed: u32, wx: i32, wy: i32, wz: i32, band: i32) -> Option<VoxelMaterial> {
+    let hsh = hash3d_u32(wx / 3, wy / 2, wz / 3, seed ^ 0x517C_C1B7);
+    if (hsh % 37) != 0 {
+        return None;
+    }
+    let kind = (hsh >> 8) % 100;
+    let ore = if band <= 1 {
+        if kind < 42 {
+            VoxelMaterial::CoalVein
+        } else if kind < 74 {
+            VoxelMaterial::CopperVein
+        } else if kind < 92 {
+            VoxelMaterial::TinVein
+        } else {
+            VoxelMaterial::IronVein
+        }
+    } else if band <= 3 {
+        if kind < 26 {
+            VoxelMaterial::CoalVein
+        } else if kind < 52 {
+            VoxelMaterial::CopperVein
+        } else if kind < 70 {
+            VoxelMaterial::TinVein
+        } else if kind < 92 {
+            VoxelMaterial::IronVein
+        } else {
+            VoxelMaterial::SilverVein
+        }
+    } else if kind < 38 {
+        VoxelMaterial::IronVein
+    } else if kind < 72 {
+        VoxelMaterial::SilverVein
+    } else {
+        VoxelMaterial::GoldVein
+    };
+    Some(ore)
+}

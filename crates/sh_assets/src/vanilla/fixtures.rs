@@ -1,0 +1,148 @@
+use glam::{IVec3, Vec3};
+
+use super::items::FurnitureSpec;
+use crate::defs::ResourceCatalog;
+
+const MIDDLE: Vec3 = Vec3::new(0.5, 0.0, 0.5);
+
+//门扇和守卫装置共用可破坏物件模板中的耐久与维修工时。
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct FixtureDurability {
+    pub health: f32,
+    pub work_units: u32,
+}
+
+impl FixtureDurability {
+    //模板省略维修工时的物件每轮使用一次扳手。
+    pub(super) fn read(doc: &serde_json::Value) -> Option<Self> {
+        let siege = doc["entity_data"].get("stonehearth:siege_object")?;
+        let health = doc["components"]["stonehearth:attributes"]["max_health"]["value"].as_f64()? as f32;
+        let units = siege.get("repair_work_units").map_or(Some(1), |v| v.as_u64())?;
+        let work_units = u32::try_from(units).ok()?;
+        (health.is_finite() && health > 0.0 && work_units > 0).then_some(Self { health, work_units })
+    }
+}
+
+//门扇的感应范围、锁定命令和动画表来自叠加各层模板后的实体组件。
+#[derive(Debug, Clone)]
+pub struct DoorSpec {
+    pub radius: f32,
+    pub lockable: bool,
+    pub durability: Option<FixtureDurability>,
+    pub rig: String,
+}
+
+impl DoorSpec {
+    //只有带感应器的门会自动开合，普通门不提供锁定命令。
+    pub(super) fn read(doc: &serde_json::Value) -> Option<Self> {
+        let c = &doc["components"];
+        let sensor = c["stonehearth:door"]["sensor"].as_str()?;
+        let radius = c["sensor_list"]["sensors"][sensor]["radius"].as_f64()? as f32;
+        let rig = c["render_info"]["animation_table"].as_str()?.trim_start_matches('/').to_owned();
+        if !rig.contains('/') {
+            log::warn!("门骨架没有资源包目录，无法读取动作 {rig}");
+            return None;
+        }
+        let lockable = c["stonehearth:commands"]["commands"].as_array()
+            .is_some_and(|commands| commands.iter().any(|cmd| cmd == "stonehearth:commands:toggle_lock"));
+        let durability = FixtureDurability::read(doc);
+        if durability.is_none() && doc["entity_data"].get("stonehearth:siege_object").is_some() {
+            log::error!("门扇 {rig} 的耐久或维修工时无效");
+            return None;
+        }
+        Some(Self { radius, lockable, rig, durability })
+    }
+
+    //动作和声音共用同一份开关门效果声明。
+    pub fn effect(&self, action: &str) -> String {
+        let folder = self.rig.rsplit_once('/').unwrap().0;
+        format!("{folder}/effects/{action}.json")
+    }
+}
+
+//建筑配件沿墙的朝向以负 Z 为零度。
+pub fn wall_rotation(normal: IVec3) -> Option<i32> {
+    match normal {
+        IVec3::NEG_Z => Some(0),
+        IVec3::NEG_X => Some(90),
+        IVec3::Z => Some(180),
+        IVec3::X => Some(270),
+        _ => None,
+    }
+}
+
+//从原版配件的角度取得朝向玩家的面。
+pub fn wall_normal(degrees: i32) -> IVec3 {
+    [IVec3::NEG_Z, IVec3::NEG_X, IVec3::Z, IVec3::X][(degrees.rem_euclid(360) / 90) as usize]
+}
+
+//绕竖轴作整格旋转，负方向的半开区间按最后一格计算。
+pub(super) fn rotate(p: Vec3, degrees: i32) -> Vec3 {
+    match degrees.rem_euclid(360) {
+        90 => Vec3::new(p.z, p.y, -p.x),
+        180 => Vec3::new(-p.x, p.y, -p.z),
+        270 => Vec3::new(-p.z, p.y, p.x),
+        _ => p,
+    }
+}
+
+impl ResourceCatalog {
+    //偶数宽度的配件以格线为轴，奇数宽度以格心为轴。物品和蓝图共用相同偏移。
+    pub fn fixture_position(&self, uri: &str, center: Vec3, yaw: f32) -> Vec3 {
+        let Some(spec) = self.find(uri).and_then(|id| self.get(id).meta.furniture.as_ref()) else { return center };
+        spec.fixture_position(center, yaw)
+    }
+}
+
+impl FurnitureSpec {
+    //已解析的家具和机关直接按摆放角度换算模型原点。
+    pub fn fixture_position(&self, center: Vec3, yaw: f32) -> Vec3 {
+        let angle = (yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
+        let origin = rotate(self.region_origin, angle);
+        center + origin - self.grid_origin(angle) - MIDDLE
+    }
+
+    //原版取最近整数时负半格归到大的一侧。木窗的切口在零度和一百八十度都是 [-1, 1)。
+    fn grid_origin(&self, degrees: i32) -> Vec3 {
+        (rotate(self.region_origin, degrees) - MIDDLE + Vec3::splat(0.5)).floor()
+    }
+
+    //围绕原版区域原点转向，再把各格中心对齐到放置点。偶数宽度不能只交换长和宽。
+    pub fn rotated_regions(&self, degrees: i32) -> impl Iterator<Item = (IVec3, IVec3)> + '_ {
+        let shift = rotate(MIDDLE, degrees) - MIDDLE - self.grid_origin(degrees);
+        self.regions.iter().map(move |&(lo, hi)| {
+            let a = (rotate(lo.as_vec3(), degrees) + shift).as_ivec3();
+            let b = (rotate((hi - IVec3::ONE).as_vec3(), degrees) + shift).as_ivec3();
+            (a.min(b), a.max(b) + IVec3::ONE)
+        })
+    }
+
+    //支撑面取旋转后整体包围盒的底面或背面，上界不占格。
+    pub fn fixture_bounds(&self, degrees: i32) -> (IVec3, IVec3) {
+        self.rotated_regions(degrees).reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b))).unwrap()
+    }
+
+    //碰撞检测只检查各方盒真正占据的格子，保留床身和椅背之间的空隙。
+    pub fn fixture_cells(&self, degrees: i32) -> impl Iterator<Item = IVec3> + '_ {
+        self.rotated_regions(degrees).flat_map(|(lo, hi)| {
+            (lo.y..hi.y).flat_map(move |y| (lo.z..hi.z).flat_map(move |z|
+                (lo.x..hi.x).map(move |x| IVec3::new(x, y, z))))
+        })
+    }
+
+    //相邻一格的放置面需完整承托整个底部或背板。
+    pub fn fixture_support(&self, degrees: i32, normal: IVec3) -> impl Iterator<Item = IVec3> {
+        let (mut lo, mut hi) = self.fixture_bounds(degrees);
+        for axis in 0..3 {
+            if normal[axis] == 1 {
+                hi[axis] = lo[axis];
+                lo[axis] -= 1;
+            } else if normal[axis] == -1 {
+                lo[axis] = hi[axis];
+                hi[axis] += 1;
+            }
+        }
+        (lo.y..hi.y).flat_map(move |y| (lo.z..hi.z).flat_map(move |z|
+            (lo.x..hi.x).map(move |x| IVec3::new(x, y, z))))
+    }
+}

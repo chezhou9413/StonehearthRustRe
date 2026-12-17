@@ -1,0 +1,34 @@
+{
+  "constants": {
+    "inventory": {
+      "STOCKPILE_MAX_SIDE": 20
+    },
+    "health": {
+      "SURVIVALIST_GUTS_SUBTRACTION": 1,
+      "GUTS_ON_RESCUE": 0.1
+    },
+    "combat": {
+      "HEALING_NEAR_DISTANCE": 8,
+      "PARTY_DEFENSE_RADIUS": 12,
+      "PARTY_ARRIVAL_DISTANCE": 1.5,
+      "JOIN_COMBAT_DISTANCE": 2,
+      "JOIN_COMBAT_STOP_DISTANCE": 1,
+      "REPAIR_STOP_DISTANCE": 3,
+      "RETALIATION_WINDOW_MS": 5000,
+      "TOWN_THREAT_THRESHOLD": 0.05,
+      "THREAT_ESCAPED_MS": 10000,
+      "GLOBAL_ATTACK_RECOVERY_MS": 1000,
+      "HIT_STUN_FALLBACK_MS": 1000,
+      "PANIC_FLEE_DISTANCE": 16,
+      "PANIC_MIN_AVOIDANCE_DISTANCE": 16,
+      "PANIC_MAX_AVOIDANCE_DISTANCE": 32,
+      "PANIC_MIN_PATH": 1.5,
+      "PANIC_FLEE_WEIGHT": 5,
+      "PANIC_COWER_WEIGHT": 1,
+      "PANIC_COWER_LOOPS": 20,
+      "ALERT_STOP_MIN": 2,
+      "ALERT_STOP_MAX": 6,
+      "KITE_RANGE_MARGIN": 1
+    }
+  }
+}

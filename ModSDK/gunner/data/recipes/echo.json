@@ -1,0 +1,30 @@
+{
+  "type": "recipe",
+  "effort": 24,
+  "work_units": 8,
+  "recipe_name": "双响连铳",
+  "description": "每轮连续发射两枚弹丸，分别判定命中与护甲。适合对付轻甲敌人。 伤害 25 × 2，射程 29，穿甲 12%。需要枪手 3 级。",
+  "flavor": "第一声惊起乌鸦，第二声盖过它们的叫嚷。",
+  "portrait": "/gunner/icons/echo.png",
+  "workshop": "stonehearth:blacksmith:workbench",
+  "level_requirement": 4,
+  "ingredients": [
+    {
+      "uri": "stonehearth:refined:iron_ingot",
+      "count": 3
+    },
+    {
+      "uri": "stonehearth:refined:bronze_ingot",
+      "count": 1
+    },
+    {
+      "uri": "stonehearth:refined:leather_bolt",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "gunner:weapons:echo"
+    }
+  ]
+}

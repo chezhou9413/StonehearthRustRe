@@ -1,0 +1,236 @@
+pub mod draft;
+mod blocks;
+mod extrude;
+mod design;
+pub mod roof;
+mod portal;
+mod fixtures;
+pub(crate) use fixtures::check_geometry;
+pub mod tools;
+mod structure;
+mod layout;
+mod rooms;
+mod room_split;
+mod remove;
+mod relocate;
+mod rotate;
+mod stairs;
+mod walls;
+mod wall_selection;
+mod materials;
+pub mod handles;
+mod levels;
+mod support;
+mod contacts;
+
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use glam::IVec3;
+use serde::{Deserialize, Serialize};
+use sh_assets::building_template::{
+    BlueprintFixture, BlueprintVoxel, BuildMaterial, BuildVoxelKind, CompiledBlueprint, TemplateMeta,
+    WallView,
+};
+
+pub use draft::BuildingDraft;
+pub use rooms::apply_room_stroke;
+pub use roof::{RoofStyle, apply_roof_stroke};
+pub(crate) use tools::color_brush;
+pub use tools::{
+    apply_blocks_stroke, apply_eyedropper_click, apply_floor_stroke,
+    apply_paint_stroke,
+    apply_wall_stroke,
+};
+
+// 持久化自定义建筑模板文件的磁盘 JSON 结构
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SavedTemplateVoxel {
+    structure: u32,
+    local: [i32; 3],
+    color: [f32; 3],
+    kind: BuildVoxelKind,
+    mat: BuildMaterial,
+    wall: WallView,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SavedTemplateFixture {
+    quality: Option<u8>,
+    uri: String,
+    local_pos: [i32; 3],
+    rotation_deg: i32,
+    #[serde(default)]
+    wall_mounted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SavedTemplateFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    design: Option<sh_assets::building_template::design::Design>,
+    id: String,
+    display_name: String,
+    size: [i32; 3],
+    sunk_floor: bool,
+    voxels: Vec<SavedTemplateVoxel>,
+    fixtures: Vec<SavedTemplateFixture>,
+}
+
+// 返回自定义建筑模板存储目录
+pub fn custom_templates_dir(project_root: &Path) -> PathBuf {
+    project_root.join("saves").join("templates")
+}
+
+// 将当前编排完成的草图导出为可复用的玩家自定义建筑模板
+pub fn save_custom_template(
+    project_root: &Path,
+    bp: &CompiledBlueprint,
+) -> Result<PathBuf, String> {
+    let doc = SavedTemplateFile {
+        design: bp.design.clone(),
+        id: String::new(),
+        display_name: bp.display_name.clone(),
+        size: bp.size.to_array(),
+        sunk_floor: bp.sunk_floor,
+        voxels: bp
+            .voxels
+            .iter()
+            .map(|v| SavedTemplateVoxel {
+                local: v.local.to_array(),
+                color: v.color,
+                kind: v.kind,
+                mat: v.mat,
+                wall: v.wall,
+                structure: v.structure,
+            })
+            .collect(),
+        fixtures: bp
+            .fixtures
+            .iter()
+            .map(|f| SavedTemplateFixture {
+                quality: f.quality,
+                uri: f.uri.clone(),
+                local_pos: f.local_pos.to_array(),
+                rotation_deg: f.rotation_deg,
+                wall_mounted: f.wall_mounted,
+            })
+            .collect(),
+    };
+    write_template(project_root, doc)
+}
+
+//同名设计各自保留独立文件标识。
+fn write_template(project_root: &Path, mut doc: SavedTemplateFile) -> Result<PathBuf, String> {
+    let dir = custom_templates_dir(project_root);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建建筑模板目录失败: {e}"))?;
+    let safe_stem: String = doc
+        .display_name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| format!("读取模板保存时间失败，{e}"))?.as_nanos();
+    doc.id = format!("custom_{}_{}", safe_stem.trim_matches('_'), stamp);
+    let path = dir.join(format!("{}.json", doc.id));
+    let json = serde_json::to_string_pretty(&doc).map_err(|e| format!("序列化模板失败: {e}"))?;
+    let mut file = fs::File::create_new(&path).map_err(|e| format!("创建模板文件失败，{e}"))?;
+    file.write_all(json.as_bytes()).map_err(|e| format!("写入模板文件失败，{e}"))?;
+    Ok(path)
+}
+
+//只接受单个文件名，允许玩家为副本使用空格、括号和中文。
+fn valid_template_stem(id: &str) -> bool {
+    !matches!(id, "" | "." | "..") && !id.contains(['/', '\\', ':', '\0'])
+}
+
+//删除列表实际载入的文件，副本中保存的旧编号不能用于定位原件。
+pub fn delete_custom_template(project_root: &Path, template_id: &str) -> Result<(), String> {
+    if !valid_template_stem(template_id) {
+        return Err("无效的模板编号".to_string());
+    }
+    let path = custom_templates_dir(project_root).join(format!("{template_id}.json"));
+    fs::remove_file(&path).map_err(|e| format!("删除模板文件失败，{e}"))
+}
+
+//以文件名区分同名和复制的模板，保证选择、缩略图和删除操作指向同一份文件。
+pub fn load_saved_templates(project_root: &Path) -> Vec<CompiledBlueprint> {
+    let dir = custom_templates_dir(project_root);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            log::warn!("读取建筑模板目录 {} 失败，{e}", dir.display());
+            return Vec::new();
+        }
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let p = match entry {
+            Ok(entry) => entry.path(),
+            Err(e) => { log::warn!("读取建筑模板目录项失败，{e}"); continue; }
+        };
+        if p.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(stem) = p.file_stem().and_then(|s| s.to_str()).filter(|id| valid_template_stem(id)) else {
+            log::warn!("无法识别建筑模板文件名 {}", p.display());
+            continue;
+        };
+        let raw = match fs::read_to_string(&p) {
+            Ok(raw) => raw,
+            Err(e) => { log::warn!("读取建筑模板 {} 失败，{e}", p.display()); continue; }
+        };
+        let doc = match serde_json::from_str::<SavedTemplateFile>(&raw) {
+            Ok(doc) => doc,
+            Err(e) => { log::warn!("解析建筑模板 {} 失败，{e}", p.display()); continue; }
+        };
+        let voxels: Vec<BlueprintVoxel> = doc
+            .voxels
+            .into_iter()
+            .map(|v| BlueprintVoxel {
+                local: IVec3::from_array(v.local),
+                color: v.color,
+                kind: v.kind,
+                mat: v.mat,
+                wall: v.wall,
+                structure: v.structure,
+            })
+            .collect();
+        let material_voxels = BuildMaterial::counts(voxels.iter().map(|v| v.mat));
+        out.push(CompiledBlueprint {
+            design: doc.design,
+            id: stem.to_owned(),
+            display_name: doc.display_name,
+            preview_png: None,
+            size: IVec3::from_array(doc.size),
+            sunk_floor: doc.sunk_floor,
+            voxels,
+            fixtures: doc
+                .fixtures
+                .into_iter()
+                .map(|f| BlueprintFixture {
+                    quality: f.quality,
+                    uri: f.uri,
+                    local_pos: IVec3::from_array(f.local_pos),
+                    rotation_deg: f.rotation_deg,
+                    wall_mounted: f.wall_mounted,
+                })
+                .collect(),
+            material_voxels,
+            meta: TemplateMeta {
+                required_kingdom: None,
+                required_city_tier: 1,
+                required_job: None,
+                category_key: "custom".to_string(),
+                category_ordinal: 99,
+                mod_name: "自定义模板".to_string(),
+                is_custom: true,
+                file_stem: Some(stem.to_owned()),
+            },
+        });
+    }
+    out.sort_by(|a, b| a.display_name.cmp(&b.display_name).then_with(|| a.id.cmp(&b.id)));
+    out
+}

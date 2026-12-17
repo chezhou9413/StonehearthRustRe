@@ -1,0 +1,119 @@
+{
+  "type": "job",
+  "enabled": true,
+  "job_id": "gunner",
+  "display_order": 22,
+  "alias": "gunner:jobs:gunner",
+  "display_name": "枪手",
+  "description": "擅长越过前排火力支援的远程士兵。交战时屏息凝神，依靠不同火器压制轻甲或击穿重甲。",
+  "requirements": "步兵达到 2 级，并备有一把由铁匠制作的铜雀手铳。",
+  "talisman_uri": "gunner:weapons:sparrow",
+  "default_stance": "aggressive",
+  "equipment": {
+    "mainhand": "gunner:weapons:sparrow",
+    "torso": "file(coat.json)",
+    "helmet": "file(hat.json)"
+  },
+  "abilities": "file(training.json)",
+  "roles": [
+    "gunner_job",
+    "ranged_combat",
+    "combat"
+  ],
+  "task_groups": [
+    "stonehearth:task_groups:common_tasks",
+    "stonehearth:task_groups:restock",
+    "stonehearth:task_groups:rescue"
+  ],
+  "xp_rewards": {
+    "town_protection": 1
+  },
+  "icon": "/gunner/icons/gunner.png",
+  "parent_job": "stonehearth:jobs:footman",
+  "parent_level_requirement": 2,
+  "max_level": 6,
+  "level_data": {
+    "1": {
+      "title": "哨兵",
+      "perks": [
+        {
+          "level": 1,
+          "id": "gunner_focus",
+          "name": "屏息凝神",
+          "description": "开启战技后，6 秒内造成的伤害提高 25%。可在人物页切换自动施放。",
+          "type": "gunner_perk",
+          "icon": "/gunner/icons/focus.png"
+        }
+      ]
+    },
+    "2": {
+      "title": "巡枪手",
+      "perks": [
+        {
+          "level": 2,
+          "id": "gunner_sights",
+          "name": "校准准星",
+          "description": "射程增加 3 格。可以换装松鸦卡宾枪。",
+          "type": "apply_buff",
+          "icon": "/gunner/icons/sights.png",
+          "buff_name": "file(perks/sights.json)"
+        }
+      ]
+    },
+    "3": {
+      "title": "火枪兵",
+      "perks": [
+        {
+          "level": 3,
+          "id": "gunner_volley",
+          "name": "齐射操练",
+          "description": "武器基础伤害提高 10%。可以换装双响连铳。",
+          "type": "apply_buff",
+          "icon": "/gunner/icons/volley.png",
+          "buff_name": "file(perks/volley.json)"
+        }
+      ]
+    },
+    "4": {
+      "title": "精锐火枪兵",
+      "perks": [
+        {
+          "level": 4,
+          "id": "gunner_bore",
+          "name": "破甲弹",
+          "description": "忽略目标 10% 的护甲，与武器穿甲效果叠加。",
+          "type": "apply_buff",
+          "icon": "/gunner/icons/bore.png",
+          "buff_name": "file(perks/bore.json)"
+        }
+      ]
+    },
+    "5": {
+      "title": "鹰眼射手",
+      "perks": [
+        {
+          "level": 5,
+          "id": "gunner_scope",
+          "name": "高地观察",
+          "description": "射程再增加 4 格。可以换装鹰眼长铳。",
+          "type": "apply_buff",
+          "icon": "/gunner/icons/scope.png",
+          "buff_name": "file(perks/scope.json)"
+        }
+      ]
+    },
+    "6": {
+      "title": "铜翼神射手",
+      "perks": [
+        {
+          "level": 6,
+          "id": "gunner_marksman",
+          "name": "一击定局",
+          "description": "向生命不高于 30% 的敌人射击时，最终伤害提高 25%。",
+          "type": "gunner_perk",
+          "icon": "/gunner/icons/marksman.png"
+        }
+      ]
+    }
+  }
+}

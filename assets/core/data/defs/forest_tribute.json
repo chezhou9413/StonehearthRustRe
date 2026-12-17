@@ -1,0 +1,5 @@
+{
+  "encounters": "stonehearth/data/gm/campaigns/game_events/arcs/trigger/game_events/encounters",
+  "tribute_fraction": [0.125, 0.25],
+  "gold_variation": [0.01, 0.08]
+}

@@ -1,0 +1,252 @@
+use glam::Vec3;
+use sh_sim::{AnimState, Citizen, CitizenTask, CraftOrder, GameWorld, HeldTool, HostileUnit, JobId};
+use sh_sim::nav::FastIdMap;
+
+mod flight;
+pub(crate) use flight::FlightPose;
+
+//渲染仅保留两次模拟采样之间所需的数值，不复制居民任务或寻路队列。
+#[derive(Clone, Copy)]
+pub struct Pose {
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub anim_state: AnimState,
+    pub anim_time: f32,
+    pub prev_anim_state: AnimState,
+    pub prev_anim_time: f32,
+    pub anim_blend: f32,
+}
+
+impl Pose {
+    //自定义射击剪辑只参与开火及持械待机，混合时也要检查上一动作。
+    pub(crate) fn uses_weapon_clip(state: AnimState) -> bool {
+        matches!(state, AnimState::BowShot | AnimState::CombatIdle | AnimState::ArcherIdle)
+    }
+
+    //居民的身体、手持工具和搬运物共用同一组动作时间。
+    pub fn citizen(c: &Citizen) -> Self {
+        //防御准备时已转向来袭者，剪辑起手前维持戒备姿势。
+        let waiting = c.anim_state.is_defense() && c.anim_time < 0.0;
+        let prev_waiting = c.prev_anim_state.is_defense() && c.prev_anim_time < 0.0;
+        Self {
+            pos: c.pos, yaw: c.yaw,
+            anim_state: if waiting { c.combat_idle_anim() } else { c.anim_state },
+            anim_time: if waiting { 0.0 } else { c.anim_time },
+            prev_anim_state: if prev_waiting { c.combat_idle_anim() } else { c.prev_anim_state },
+            prev_anim_time: if prev_waiting { 0.0 } else { c.prev_anim_time },
+            anim_blend: c.anim_blend,
+        }
+    }
+
+    // 旅人与居民共享原版人形骨骼动作状态与计时
+    pub fn traveler(t: &sh_sim::Traveler) -> Self {
+        Self {
+            pos: t.pos,
+            yaw: t.yaw,
+            anim_state: t.anim_state,
+            anim_time: t.anim_time,
+            prev_anim_state: t.anim_state,
+            prev_anim_time: t.anim_time,
+            anim_blend: 1.0,
+        }
+    }
+
+    //动物和怪物的移动只需一个动作时钟。
+    pub fn moving(pos: [f32; 3], yaw: f32, time: f32, moving: bool) -> Self {
+        let state = if moving { AnimState::Walk } else { AnimState::Idle };
+        Self { pos: Vec3::from_array(pos), yaw, anim_state: state, anim_time: time,
+            prev_anim_state: state, prev_anim_time: time, anim_blend: 1.0 }
+    }
+
+    //避险沿用移动时钟，攻击从起手开始计时。
+    pub fn hostile(m: &HostileUnit) -> Self {
+        let mut pose = Self::moving(m.pos, m.yaw, m.anim_time, m.moving);
+        if let Some(state) = m.panic {
+            pose.anim_state = if state.destination.is_some() { AnimState::Panic } else { AnimState::Cower };
+        } else if m.attack_anim_timer > 0.0 {
+            let (state, atk_window) = m.melee_pose.unwrap_or_else(|| (AnimState::MeleeSwing, m.kind.attack_anim_duration()));
+            if state.is_defense() && m.attack_anim_timer > atk_window { return pose; }
+            pose.anim_state = state;
+            pose.anim_time = (atk_window - m.attack_anim_timer).max(0.0);
+        }
+        pose
+    }
+
+    //狗头人的弓借用人形普通射击，武器指定的出箭帧更早。拉弓与收势分别映射，模型和声音共用剪辑时间。
+    pub(crate) fn align_bow(mut self, m: &HostileUnit, world: &GameWorld) -> Self {
+        if self.anim_state != AnimState::BowShot { return self; }
+        let data = world.resources.vanilla.as_ref().expect("射击动作需要职业表");
+        let weapon = m.ranged(data).expect("射击动作需要远程主手");
+        let shot = weapon.action(m.id, m.swing_count);
+        let release = data.constants.archery.normal.release[0];
+        let end = shot.clip.end;
+        self.anim_time = if self.anim_time <= shot.release {
+            self.anim_time * release / shot.release
+        } else {
+            release + (self.anim_time - shot.release) * (end - release) / (end - shot.release)
+        };
+        self
+    }
+}
+
+//工匠站定并开始操作后，声音与画面才切换到制作状态。
+pub(crate) fn craft_action<'a>(
+    world: &'a GameWorld, c: &Citizen, previous_slot: Option<usize>,
+) -> Option<(JobId, usize, &'a CraftOrder)> {
+    let CitizenTask::CraftWork { job, order_id, elapsed, .. } = c.task else { return None };
+    if elapsed <= 0.0 || !c.path.is_empty() || c.is_incapacitated() || !matches!(
+        c.anim_state, AnimState::Work | AnimState::Wrench | AnimState::Fiddle | AnimState::Saw
+            | AnimState::Chisel | AnimState::HerbalistGrind | AnimState::GeomancerWork
+    ) {
+        return None;
+    }
+    let queue = &world.workshops[job.index()].orders;
+    let slot = previous_slot.filter(|&s| queue.get(s).is_some_and(|o| o.id == order_id))
+        .or_else(|| queue.iter().position(|o| o.id == order_id))?;
+    let order = &queue[slot];
+    (order.owner == c.owner && order.assigned_to == Some(c.id)).then_some((job, slot, order))
+}
+
+//普通工作锤的手部动画为双倍速，台面和声轨按实际操作时间推进。
+pub(crate) fn craft_age(c: &Citizen, anim_time: f32) -> f32 {
+    if c.held_tool == Some(HeldTool::Hammer) { anim_time * 0.5 } else { anim_time }
+}
+
+//工作台的模型、光源与粒子共用工匠、本批订单及插值后的动作时间。
+#[derive(Clone, Copy)]
+pub(crate) struct BenchMotion {
+    pub batch: (u32, u32, u32),
+    pub age: f32,
+}
+
+//单机固定步和联机快照共用前一帧的轻量姿态缓存。
+#[derive(Default)]
+pub struct RenderMotion {
+    previous: FastIdMap<Pose>,
+    previous_flights: FastIdMap<Vec3>,
+    launch_points: FastIdMap<(Vec3, f32)>,
+    flight_turns: FastIdMap<Vec<(Vec3, f32)>>,
+    endings: Vec<flight::Ending>,
+    impacts: Vec<(f32, sh_sim::CombatEffect)>,
+    pub(crate) flights: Vec<FlightPose>,
+    pub(crate) burning_hostiles: Vec<(u32, Vec3, f32)>,
+    pub(crate) burning_wildlife: Vec<(u32, Vec3, f32)>,
+    citizens: FastIdMap<usize>,
+    hostiles: FastIdMap<usize>,
+    benches: FastIdMap<BenchMotion>,
+    crafts: FastIdMap<(u32, u32)>,
+    previous_time: Option<f32>,
+    last_effect_time: Option<f32>,
+    pub fraction: f32,
+}
+
+impl RenderMotion {
+    //居民位置与在岗工匠共用一次遍历，治疗光环不必为每条轨道重新查找目标。
+    pub(crate) fn sync_actors(&mut self, world: &GameWorld) {
+        self.citizens.clear();
+        self.benches.clear();
+        self.crafts.clear();
+        for (index, c) in world.citizens.iter().enumerate() {
+            self.citizens.insert(c.id, index);
+            let Some((_, _, order)) = craft_action(world, c, None) else { continue };
+            self.crafts.insert(c.id, (order.id, order.completed));
+            let Some(bench) = order.bench_id.filter(|_| order.on_bench()) else { continue };
+            let age = craft_age(c, self.sample(c.id, Pose::citizen(c)).anim_time);
+            self.benches.insert(bench, BenchMotion { batch: (c.id, order.id, order.completed), age });
+        }
+    }
+
+    //同一帧内挂点和模型按相同的插值比例跟随角色。
+    pub(crate) fn citizen_position(&self, citizens: &[Citizen], id: u32) -> Option<Vec3> {
+        let citizen = &citizens[*self.citizens.get(&id)?];
+        Some(self.sample(id, Pose::citizen(citizen)).pos)
+    }
+
+    //目标在快照中换位或被移除时，治疗挂点仍按原编号寻找存活的队员。
+    pub(crate) fn hostile_position(&self, hostiles: &[HostileUnit], id: u32) -> Option<Vec3> {
+        let unit = &hostiles[*self.hostiles.get(&id)?];
+        Some(self.sample(id, Pose::hostile(unit)).pos)
+    }
+
+    //工匠离开或中断制作时，台面立即回到待机轨。
+    pub(crate) fn bench(&self, id: u32) -> Option<BenchMotion> {
+        self.benches.get(&id).copied()
+    }
+
+    //没有固定设备的手工作业也要按工匠和批次区分。
+    pub(crate) fn craft_batch(&self, id: u32) -> Option<(u32, u32)> {
+        self.crafts.get(&id).copied()
+    }
+
+    //在推进下一模拟步或应用网络增量前采样，实体增删按唯一编号匹配。
+    pub fn capture(&mut self, world: &GameWorld) {
+        self.previous_time = Some(world.sim_time);
+        let prev = &mut self.previous;
+        prev.clear();
+        prev.extend(world.citizens.iter().map(|c| (c.id, Pose::citizen(c))));
+        prev.extend(world.travelers.iter().map(|t| (t.id, Pose::traveler(t))));
+        prev.extend(world.hostiles.iter().map(|m| (m.id, Pose::hostile(m))));
+        prev.extend(world.wild_critters.iter().map(|a| (a.id, Pose::moving(a.pos, a.yaw, a.anim_time, a.moving))));
+        prev.extend(world.livestock.iter().map(|a| (a.id, Pose::moving(a.pos, a.yaw, a.anim_time, a.moving))));
+        //出手恰好落在步末时，下一帧可能连走多步。保留尚未显示的起点供拖尾接续。
+        if let Some(time) = self.last_effect_time {
+            self.launch_points.retain(|_, (_, at)| *at >= time);
+        }
+        self.previous_flights.clear();
+        self.previous_flights.extend(world.projectiles.iter().map(|p| (p.id, Vec3::from_array(p.pos))));
+    }
+
+    //火光、场景着色与角色使用同一条显示时间线。
+    pub fn display_time(&self, now: f32) -> f32 {
+        self.previous_time.map_or(now, |old| old + (now - old) * self.fraction)
+    }
+
+    //粒子寿命按实际显示的模拟时间推进，暂停或网络停顿会同步定格。
+    pub fn effect_delta(&mut self, now: f32) -> f32 {
+        let time = self.display_time(now);
+        self.last_effect_time.replace(time).map_or(0.0, |last| (time - last).max(0.0))
+    }
+
+    //紧急解困直接跳到终点，短距离也不做行走插值。
+    pub fn snap(&mut self, id: u32) {
+        self.previous.remove(&id);
+    }
+
+    //沿最短角度转身，动作重启时从零开始，传送直接使用新位置。
+    pub fn sample(&self, id: u32, now: Pose) -> Pose {
+        self.interpolate(id, now, self.fraction)
+    }
+
+    //被飞行物击败的单位只插值到接触时刻，画面播放命中后不再绘制。
+    pub(crate) fn sample_before_impact(&self, id: u32, mut now: Pose, at: f32, display_time: f32) -> Option<Pose> {
+        if display_time >= at { return None; }
+        let begin = self.previous_time?;
+        if at <= begin { return None; }
+        let fraction = ((display_time - begin) / (at - begin)).clamp(0.0, 1.0);
+        if let Some(old) = self.previous.get(&id)
+            && old.anim_state == now.anim_state && old.anim_time == now.anim_time
+        {
+            now.anim_time += at - begin;
+        }
+        Some(self.interpolate(id, now, fraction))
+    }
+
+    //角色与短暂停留的离场姿态沿用相同的转身和动作过渡。
+    fn interpolate(&self, id: u32, mut now: Pose, t: f32) -> Pose {
+        let Some(old) = self.previous.get(&id) else { return now; };
+        if old.pos.distance_squared(now.pos) > 64.0 { return now; }
+        now.pos = old.pos.lerp(now.pos, t);
+        let turn = (now.yaw - old.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        now.yaw = old.yaw + turn * t;
+        let same = old.anim_state == now.anim_state;
+        let time = if same && old.anim_time <= now.anim_time && (now.anim_time - old.anim_time) < 1.0 {
+            old.anim_time
+        } else if now.anim_time < 0.3 { 0.0 } else { now.anim_time };
+        now.anim_time = time + (now.anim_time - time) * t;
+        let prev_time = if same { old.prev_anim_time } else { old.anim_time };
+        now.prev_anim_time = prev_time + (now.prev_anim_time - prev_time) * t;
+        let blend = if same { old.anim_blend } else { 0.0 };
+        now.anim_blend = blend + (now.anim_blend - blend) * t;
+        now
+    }
+}

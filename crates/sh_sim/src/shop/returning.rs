@@ -1,0 +1,121 @@
+mod notice;
+mod quote;
+
+use crate::storage::{CarriedItem, ItemQuality};
+use crate::{GameWorld, ResourceId};
+use serde::{Deserialize, Serialize};
+
+//承诺时不扣货。商人回来后先收齐整批，等玩家作最后决定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Phase {
+    Offer,
+    Waiting,
+    Ready,
+    Short,
+}
+
+//同城可以同时等候多位商人，按公告编号分别答复。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct ReturnTrade {
+    key: String,
+    want: ResourceId,
+    count: u32,
+    days: u32,
+    reward: ResourceId,
+    amount: u32,
+    timeout: f32,
+    phase: Phase,
+    hours: f32,
+    bulletin: u32,
+    held: Vec<CarriedItem>,
+}
+
+impl ReturnTrade {
+    //回访只取未被其他工作占用的整件，货量不足则全部留在原处。
+    fn arrive(&mut self, world: &mut GameWorld, owner: u8) {
+        self.phase = Phase::Short;
+        self.hours = self.timeout;
+        if world.owned_count(owner, self.want) >= self.count {
+            for _ in 0..self.count {
+                let item = world.take_owned_item(owner, self.want).expect("回访收货和可用物品数量不符");
+                self.held.push(item);
+            }
+            self.phase = Phase::Ready;
+            world.equipment_dirty = true;
+            world.refresh_player_summaries();
+        }
+        self.post(world, owner);
+    }
+
+    //未成交的原物连同品质、署名、食物到期时间一起放回城镇。
+    fn refund(self, world: &mut GameWorld, owner: u8) {
+        if !self.held.is_empty() { world.deliver_trader_goods(owner, self.held, 0..=20); }
+    }
+
+    //交付时才创建报酬，已预交的货物随本次成交一起消耗。
+    fn complete(self, world: &mut GameWorld, owner: u8) {
+        let id = self.reward;
+        let mut items = Vec::new();
+        for _ in 0..self.amount {
+            let food = crate::scheduler::fresh_food(world, id);
+            items.push(CarriedItem { food, ..CarriedItem::new(id, ItemQuality::Normal, 1) });
+        }
+        world.deliver_trader_goods(owner, items, 1..=3);
+    }
+}
+
+impl GameWorld {
+    //保留回访商人暂存的实物身份，拒绝交易时仍可原样退回。
+    pub(crate) fn return_trade_items(&self) -> impl Iterator<Item = &CarriedItem> {
+        self.towns.iter().flat_map(|town| &town.caravans.offers).flat_map(|offer| &offer.held)
+    }
+
+    //每小时更新等待公告，回访当天检查库存，首访和回访的答复窗口分别倒计时。
+    pub(super) fn step_return_trades(&mut self, owner: u8, hours: f32) {
+        let mut trades = std::mem::take(&mut self.town_mut(owner).caravans.offers);
+        for i in (0..trades.len()).rev() {
+            let trade = &mut trades[i];
+            let before = trade.hours.ceil();
+            trade.hours -= hours;
+            if trade.hours > 0.0 {
+                if trade.phase == Phase::Waiting && trade.hours.ceil() != before {
+                    trade.update_notice(self, owner);
+                }
+                continue;
+            }
+            self.bulletins.retain(|b| b.id != trade.bulletin);
+            if trade.phase == Phase::Waiting {
+                trade.arrive(self, owner);
+            } else {
+                trades.remove(i).refund(self, owner);
+            }
+        }
+        self.town_mut(owner).caravans.offers = trades;
+    }
+
+    //报价和回访使用不同的公告编号，重复点击不会重复扣货或发奖。
+    pub(crate) fn reply_return_trade(&mut self, owner: u8, id: u32, choice: u8) {
+        let offers = &mut self.town_mut(owner).caravans.offers;
+        let Some(i) = offers.iter().position(|t| t.bulletin == id && t.phase != Phase::Waiting) else { return };
+        let mut trade = offers.remove(i);
+        self.bulletins.retain(|b| b.id != id);
+        match (trade.phase, choice) {
+            (Phase::Offer, 0) => {
+                trade.hours = trade.days as f32 * 24.0;
+                trade.phase = Phase::Waiting;
+                trade.post(self, owner);
+                self.town_mut(owner).caravans.offers.push(trade);
+            }
+            (Phase::Ready, 0) => trade.complete(self, owner),
+            _ => trade.refund(self, owner),
+        }
+    }
+
+    //城镇注销或并入其他城镇时，先退回商人保管的实物。
+    pub(crate) fn cancel_return_trades(&mut self, owner: u8) {
+        for trade in std::mem::take(&mut self.town_mut(owner).caravans.offers) {
+            self.bulletins.retain(|b| b.id != trade.bulletin);
+            trade.refund(self, owner);
+        }
+    }
+}

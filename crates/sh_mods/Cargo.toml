@@ -1,0 +1,12 @@
+[package]
+name = "sh_mods"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sh_mod_api.workspace = true
+sh_assets = { path = "../sh_assets" }
+sh_sim = { path = "../sh_sim" }
+glam.workspace = true
+log.workspace = true

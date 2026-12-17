@@ -1,0 +1,547 @@
+use glam::Vec3;
+use sh_assets::vanilla::raids::wild::Kind;
+use std::collections::VecDeque;
+
+use crate::campaigns::{
+    CampKind, EnemyCamp, TitanGaryStage,
+};
+use crate::combat::{EquippedGear, HostileUnit, MonsterKind};
+use crate::ecology::BulletinKind;
+use crate::embark::{CitizenGender, GameModeKind};
+use crate::entity::{AnimState, Citizen, CitizenRace, CitizenTask, APPEARANCE_PRESETS};
+use crate::jobs::{JobId, WorkOrderFlags};
+use crate::resources::SimEvent;
+use crate::survival::{BubbleKind, compute_town_net_worth, upsert_thought};
+use crate::world::GameWorld;
+
+//营地编号、成员、回营点和任务指定的出发点。普通营地仍由集结点选取落脚格。
+pub(crate) type CampRaider = (u32, MonsterKind, [f32; 3], Option<[f32; 3]>);
+
+// 原版战役事件 ID 常量表（与 BulletinItem.ref_id 对应）
+pub const EVT_GOBLIN_SHAKEDOWN: u32 = 210;
+pub const EVT_CHIEF_DEATH: u32 = 211;
+pub const EVT_SCOUT_WARNING: u32 = 212;
+pub const EVT_AMBERSTONE_1: u32 = 220;
+pub const EVT_AMBERSTONE_CANCEL: u32 = 221;
+pub const EVT_HESTIA: u32 = 231;
+pub const EVT_DRAGONBORN: u32 = 232;
+pub const EVT_TITAN_GONG_PROMPT: u32 = 240;
+
+pub(crate) const P_HERALD_ERDENE: &str = "stonehearth/data/gm/campaigns/town_progression/arcs/trigger/town_progression/encounters/images/herald_erdene.png";
+const P_REFUGEE: &str = "stonehearth/data/gm/campaigns/goblin_war/arcs/challenge/forward_scouts/encounters/images/refugee.png";
+const P_ERDENE: &str = "stonehearth/data/gm/campaigns/goblin_war/arcs/climax/ogo_invasion/encounters/images/erdene.png";
+
+impl GameWorld {
+    // 推送带原版 NPC 肖像与角色名的剧情弹窗公告
+    pub fn push_story_bulletin(
+        &mut self,
+        kind: BulletinKind,
+        title: String,
+        message: String,
+        speaker: &str,
+        portrait: &str,
+        ref_id: Option<u32>,
+        choices: Vec<String>,
+    ) {
+        self.campaigns.last_story_offer_day = self.calendar.total_day();
+        self.push_bulletin(kind, title, message, ref_id, choices);
+        if let Some(last) = self.bulletins.first_mut() {
+            last.speaker_name = Some(speaker.to_string());
+            last.portrait_path = Some(portrait.to_string());
+        }
+    }
+
+    //开拓队在首个完整昼夜后才接收自发的支线任务和敌袭。
+    pub(crate) fn opening_day_complete(&self) -> bool {
+        self.is_camp_placed && (self.calendar.elapsed_days > 1
+            || (self.calendar.elapsed_days == 1 && self.calendar.hour >= 8.0))
+    }
+
+    //任务预算随战役状态存档，读档和切换速度都不会重复发出邀请。
+    pub(crate) fn can_offer_story(&self) -> bool {
+        self.opening_day_complete() && self.campaigns.last_story_offer_day != self.calendar.total_day()
+    }
+
+    //在营地外围生成驻军。
+    pub fn spawn_enemy_camp(&mut self, kind: CampKind, custom_name: &str, dist: f32) -> Option<u32> {
+        if kind == CampKind::UndeadCrypt { return self.place_crypt(custom_name); }
+        if kind == CampKind::GoblinWolfOutpost {
+            return self.place_scout_camp(custom_name, Some([dist as u32, (dist * 1.24).ceil() as u32]));
+        }
+        let Some(center) = self.encounter_origin(dist) else {
+            self.campaigns.last_story_offer_day = self.calendar.total_day();
+            return None;
+        };
+        Some(self.place_enemy_camp(kind, custom_name, center, kind.initial_garrison()))
+    }
+
+    //首领事件按自己的队伍组成选择驻军，一般据点沿用预设。
+    pub(crate) fn place_enemy_camp(&mut self, kind: CampKind, custom_name: &str, center: [f32; 3],
+        garrison: Vec<(MonsterKind, Option<&'static str>)>) -> u32 {
+        let camp_id = self.alloc_entity_id();
+        let props = kind.build_props();
+        let reward_gold = match kind {
+            CampKind::GoblinRaidCamp => 280,
+            CampKind::GoblinWolfOutpost => 320,
+            CampKind::OgoInvasionCamp => 950,
+            CampKind::KoboldOutpost => 480,
+            CampKind::OrcWarchiefFortress => 1600,
+            CampKind::UndeadCrypt | CampKind::Wild(_) => 0,
+            CampKind::ForestWildsLair => 360,
+            CampKind::TitanRift | CampKind::Khan(_) => 0,
+        };
+
+        self.enemy_camps.push(EnemyCamp {
+            id: camp_id,
+            kind,
+            name: custom_name.to_string(),
+            center,
+            props,
+            raid_timer: 0.0,
+            crypt: None,
+            raid_interval: if kind == CampKind::TitanRift { crate::calendar::SIM_SECONDS_PER_HOUR / 360.0 } else { 75.0 },
+            peaceful_truce: false,
+            reward_gold,
+            stores: Vec::new(),
+            stolen_loot: Vec::new(),
+        });
+
+        self.wave_counter += 1;
+        let wid = self.wave_counter;
+        let nw = self
+            .players
+            .first()
+            .map_or_else(|| compute_town_net_worth(self), |p| p.net_worth);
+        self.spawn_camp_treasure(kind, camp_id, center, nw, false);
+        for (idx, (mk, cname)) in garrison.into_iter().enumerate() {
+            let a = (idx as f32) * 1.25;
+            let rad = if idx == 0 { 0.8 } else { 3.2 };
+            let [mx, my, mz] = self.formation_ground(center, a.cos() * rad, a.sin() * rad).unwrap_or(center);
+            let mid = self.alloc_entity_id();
+            let template = (kind == CampKind::GoblinWolfOutpost).then(|| {
+                let spec = &self.resources.vanilla.as_ref().expect("前锋营地需要战役数据").tribute.aftermath.outpost;
+                match mk {
+                    MonsterKind::GoblinWolfTrainer => spec.trainer_template.clone(),
+                    MonsterKind::GoblinWorker => spec.worker_template.clone(),
+                    _ => unreachable!("前锋驻军只包含工人与驯狼师"),
+                }
+            });
+            let (tuned_hp, armor, stats) = self.monster_tuned_stats(mk, template.as_deref(), mid, nw);
+            self.hostiles.push(HostileUnit {
+                id: mid,
+                kind: mk,
+                pos: [mx, my, mz],
+                yaw: (self.camp_center.x - mx).atan2(self.camp_center.z - mz),
+                hp: tuned_hp,
+                max_hp: tuned_hp,
+                attack_cd: 0.8,
+                target_citizen: None, siege_aim: None,
+                raiding: false,
+                spawn_pos: [mx, my, mz],
+                wave_id: wid,
+                target_town: None,
+                camp_id: Some(camp_id),
+                healing_target: None,
+                custom_name: cname.map(str::to_string),
+                anim_time: (idx as f32) * 0.4,
+                moving: false,
+                attack_anim_timer: 0.0,
+                melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(), template, guard: None,
+                armor, stats,
+                buffs: Default::default(),
+                carried_loot: None, defeated_by: None,
+                swing_count: 0,
+                patrol_timer: (idx as f32) * 1.1,
+                repath_timer: 0.0,
+                path: VecDeque::new(),
+            });
+        }
+        camp_id
+    }
+
+    //每帧推进原版战役、城镇晋升邀约、北境狩猎与敌营结算。
+    pub fn step_campaigns(&mut self, dt: f32) {
+        self.step_titan_crisis(dt);
+        self.step_active_quests(dt);
+        self.step_ceremonies();
+        self.step_town_bonuses();
+        self.step_reembark_invitations();
+        self.step_farewells();
+        self.step_story_visits(dt);
+        self.step_town_story();
+        self.step_northern_alliance_hunt();
+        self.step_amberstone();
+
+        //据点各自派兵。主墓室控制亡灵事件，普通营地需同时清理守卫和构件。
+        let mut cleared_camps: Vec<(u32, CampKind, String, [f32; 3], u32)> = Vec::new();
+        let mut spawn_raiders: Vec<CampRaider> = Vec::new();
+        self.step_tribute(&mut spawn_raiders);
+        self.step_scout_warning();
+        self.step_scout_camps(dt, &mut spawn_raiders);
+        self.step_goblin_invasion();
+        self.step_orc_war();
+        self.step_wild(dt, &mut spawn_raiders);
+        self.step_crypts();
+        for camp in &mut self.enemy_camps {
+            if camp.kind == CampKind::UndeadCrypt {
+                if camp.crypt.is_none() {
+                    cleared_camps.push((camp.id, camp.kind, camp.name.clone(), camp.center, camp.reward_gold));
+                }
+                continue;
+            }
+            //袭扰营地跟随火塘存亡，侦察任务只要求消灭弓手，宝箱只由巨僵尸看守。
+            if let CampKind::Wild(kind) = camp.kind {
+                let clear = match kind {
+                    Kind::Thieves | Kind::Raiders => camp.alive_props() == 0,
+                    Kind::Scouts | Kind::Chest => !self.hostiles.iter().any(|h| h.camp_id == Some(camp.id)
+                        && h.hp > 0.0 && (kind == Kind::Chest || h.kind == MonsterKind::KoboldArcher)),
+                    _ => unreachable!("游荡队伍没有营地"),
+                };
+                if clear { cleared_camps.push((camp.id, camp.kind, camp.name.clone(), camp.center, 0)); }
+                continue;
+            }
+            let alive_guards = self.hostiles.iter().any(|h| h.camp_id == Some(camp.id) && h.hp > 0.0)
+                || spawn_raiders.iter().any(|r| r.0 == camp.id);
+            let alive_props = camp.alive_props() > 0;
+            //摧毁传送营火会立刻终止盗虫生成，幸存守卫仍留在原地。
+            let clear = !alive_props && (!alive_guards || camp.kind == CampKind::TitanRift);
+            if clear {
+                cleared_camps.push((camp.id, camp.kind, camp.name.clone(), camp.center, camp.reward_gold));
+                continue;
+            }
+            if matches!(camp.kind, CampKind::TitanRift | CampKind::GoblinWolfOutpost | CampKind::Khan(_)) { continue; }
+            if !camp.peaceful_truce && self.game_mode != GameModeKind::Peaceful {
+                //酋长营地的袭扰由战役控制，不能叠加普通营地的无限出兵。
+                if alive_guards && self.campaigns.tribute.camp != Some(camp.id) {
+                    camp.raid_timer += dt;
+                    if camp.raid_timer >= camp.raid_interval && self.hostiles.len() < 26 {
+                        camp.raid_timer = 0.0;
+                        spawn_raiders.push((camp.id, camp.kind.raid_unit(), camp.center, None));
+                    }
+                }
+            }
+        }
+        //营地援军不借用最近一次挑战或外部袭击的波次。
+        if !spawn_raiders.is_empty() { self.wave_counter += 1; }
+        for (cid, mk, center, assigned) in spawn_raiders {
+            let Some(pos) = assigned.or_else(|| self.formation_ground(center, 2.0, 2.0)) else { continue; };
+            let mid = self.alloc_entity_id();
+            let template = assigned.and_then(|_| self.assign_raid_member(cid, mid, pos));
+            let nw = self
+                .players
+                .first()
+                .map_or_else(|| compute_town_net_worth(self), |p| p.net_worth);
+            let (tuned_hp, armor, stats) = self.monster_tuned_stats(mk, template.as_deref(), mid, nw);
+            self.hostiles.push(HostileUnit {
+                id: mid,
+                kind: mk,
+                pos,
+                yaw: 0.0,
+                hp: tuned_hp,
+                max_hp: tuned_hp,
+                attack_cd: 0.6,
+                target_citizen: None, siege_aim: None,
+                raiding: true,
+                spawn_pos: center,
+                wave_id: self.wave_counter,
+                target_town: assigned.map(|_| 0),
+                camp_id: Some(cid),
+                healing_target: None,
+                custom_name: None,
+                anim_time: 0.0,
+                moving: false,
+                attack_anim_timer: 0.0,
+                melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(), template, guard: None,
+                armor, stats,
+                buffs: Default::default(),
+                carried_loot: None, defeated_by: None,
+                swing_count: 0,
+                patrol_timer: 0.0,
+                repath_timer: 0.0,
+                path: VecDeque::new(),
+            });
+        }
+        //先登记当帧实际出发的队员，再更新命令和移除空队，避免清掉尚未完成登记的小队。
+        self.step_raid_orders();
+        for (cid, kind, name, center, reward) in cleared_camps {
+            //退还营地保管的实物。墓室倒塌时，剩余构件留在原位，后续不再触发守卫和宝箱。
+            let Some(index) = self.enemy_camps.iter().position(|c| c.id == cid) else { continue };
+            let mut camp = self.enemy_camps.remove(index);
+            let stolen = std::mem::take(&mut camp.stolen_loot);
+            if kind == CampKind::TitanRift { self.damage_titan(8.0); }
+            if matches!(kind, CampKind::UndeadCrypt | CampKind::Wild(Kind::Scouts)) && camp.alive_props() > 0 {
+                self.campaigns.crypt_ruins.push(camp);
+            }
+            let worth = self.players.first().map_or_else(|| compute_town_net_worth(self), |p| p.net_worth);
+            self.spawn_camp_treasure(kind, cid, center, worth, true);
+            for item in stolen {
+                crate::scheduler::drop_carried(self, Vec3::from_array(center).floor().as_ivec3(), item);
+            }
+            let quest_id = self.close_camp_quest(cid).unwrap_or(0);
+            self.set_player_gold(0, self.player_gold(0).saturating_add(reward));
+            self.campaigns.camps_cleared += 1;
+            self.events.push(SimEvent::Combat(crate::CombatEffect::Defeat {
+                pos: Vec3::from_array(center), actor: None,
+            }));
+            self.events.push(SimEvent::QuestCompleted {
+                owner: 0, quest_id,
+                pos: Vec3::from_array(center),
+                is_epic: matches!(
+                    kind,
+                    CampKind::OgoInvasionCamp | CampKind::OrcWarchiefFortress
+                ),
+            });
+            self.on_camp_cleared(kind, &name, reward);
+            if !matches!(kind, CampKind::Khan(_)) { self.reveal_camp_treasure(cid); }
+        }
+    }
+
+    //野外墓穴落地后登记任务，找不到合适的地面时不发送通知。
+    pub(crate) fn spawn_wild_crypt(&mut self) -> Option<u32> {
+        let camp_id = self.place_crypt(CampKind::UndeadCrypt.label())?;
+        let bid = self.push_story_bulletin_at(
+            BulletinKind::Alert,
+            "荒野出现亡灵墓穴".into(),
+            "荒野中发现了一座古老的墓穴。夜里会有骷髅和僵尸出没，天亮后它们会消散。攻击主墓室时要当心死灵法师和守卫。".into(),
+            "营地哨兵",
+            P_REFUGEE,
+            None,
+            Vec::new(),
+            None,
+        );
+        self.register_camp_quest(
+            camp_id,
+            &format!("ambient_undead_crypt_{camp_id}"),
+            "净化荒野亡灵墓穴".into(),
+            "摧毁主墓室，阻止亡灵再次出现。无需拆除外围的墓碑和围栏。".into(),
+            "营地哨兵",
+            P_REFUGEE,
+            Some(bid),
+        );
+        Some(camp_id)
+    }
+
+    //敌方营地被剿灭后的剧情推进与奖励发放。
+    fn on_camp_cleared(&mut self, kind: CampKind, name: &str, reward_gold: u32) {
+        match kind {
+            CampKind::Wild(kind) => {
+                let message = match kind {
+                    Kind::Thieves | Kind::Raiders => "营火已熄灭，营地不再派出袭扰队。存放的物资可以搬回城镇。",
+                    Kind::Scouts => "侦察弓手已被消灭。",
+                    Kind::Chest => "巨僵尸已倒下，可以派居民去开箱了。",
+                    _ => unreachable!("游荡队伍没有营地"),
+                };
+                self.push_bulletin(BulletinKind::LevelUp, name.into(), message.into(), None, Vec::new());
+            }
+            CampKind::UndeadCrypt => {
+                self.push_bulletin(
+                    BulletinKind::LevelUp,
+                    "主墓室已被摧毁".into(),
+                    "这座墓穴不会再出现新的亡灵。小心仍在附近的守卫。".into(),
+                    None, Vec::new(),
+                );
+            }
+            CampKind::GoblinRaidCamp => {
+                *self.crafted_items.entry("iron_ingot".into()).or_insert(0) += 4;
+                self.push_story_bulletin(
+                    BulletinKind::LevelUp,
+                    "胜利！哥布林掠夺营地已彻底剿灭".into(),
+                    format!("酋长营地已清剿，获得 {reward_gold} 金币与 4 块精铁锭。"),
+                    "先驱·埃尔德内",
+                    P_ERDENE,
+                    None,
+                    Vec::new(),
+                );
+            }
+            CampKind::GoblinWolfOutpost => {
+                self.push_bulletin(BulletinKind::LevelUp, format!("已清剿{name}"),
+                    format!("本座哨站已肃清，获得 {reward_gold} 金币。"), None, Vec::new());
+            }
+            //脚本生成的普通营地独立结算，不替代奥戈远征的结局。
+            CampKind::OgoInvasionCamp => {
+                self.push_bulletin(BulletinKind::LevelUp, format!("已清剿{name}"),
+                    format!("营地已经肃清，获得 {reward_gold} 金币。"), None, Vec::new());
+            }
+            CampKind::Khan(_) => {
+                self.push_bulletin(BulletinKind::LevelUp, format!("已清剿{name}"),
+                    "营地剩余的守军和设施已被清除。".into(), None, Vec::new());
+            }
+            CampKind::TitanRift => {
+                self.push_bulletin(BulletinKind::LevelUp, "腐化传送营火已熄灭".into(),
+                    "这个据点无法再派出盗虫，泰坦失去了 8 点生命。".into(), None, Vec::new());
+            }
+            _ => {
+                self.push_bulletin(
+                    BulletinKind::LevelUp,
+                    format!("已摧毁敌方据点：{name}"),
+                    format!("成功肃清驻军并彻底夷平该据点建筑，缴获战利品 {reward_gold} 金币！"),
+                    None,
+                    Vec::new(),
+                );
+            }
+        }
+    }
+
+    //开发指令可直接在营地触发决战。
+    pub fn ring_orc_titan_gong(&mut self) {
+        self.summon_titan_at(None, self.camp_center, false);
+    }
+
+    //风暴先到，泰坦在二十游戏分钟后出现在地图北侧或南侧。
+    pub(crate) fn summon_titan_at(&mut self, source: Option<u32>, pos: Vec3, slayer: bool) {
+        if matches!(self.campaigns.titan_gary, TitanGaryStage::Active | TitanGaryStage::Defeated) { return; }
+        self.campaigns.titan_gary = TitanGaryStage::Active;
+        self.campaigns.titan.summoner_id = source;
+        self.advance_gong_letter();
+        self.start_titan_crisis();
+        self.unlock_titan_wards(0);
+        self.set_weather(crate::ecology::WeatherKind::Titanstorm);
+        self.events.push(SimEvent::TitanSummoned { pos, slayer });
+        self.open_titan_quest(pos);
+    }
+
+    // 处理原版剧情分支选择（返回 true 表示已由战役引擎接管）
+    pub fn resolve_campaign_choice(&mut self, event_id: u32, choice_idx: u8) -> bool {
+        match event_id {
+            EVT_AMBERSTONE_1 | 222..=229 | 233..=239 => self.answer_clan_dialog(event_id, choice_idx),
+            EVT_AMBERSTONE_CANCEL => self.cancel_charging(),
+            EVT_HESTIA => self.resolve_hestia_visit(choice_idx),
+            EVT_DRAGONBORN => self.resolve_dragonborn_visit(choice_idx),
+            EVT_TITAN_GONG_PROMPT => self.advance_gong_letter(),
+            _ => false,
+        }
+    }
+
+    //定居事件按原版 3∶3∶2 的权重生成石匠、弓箭手或工人。
+    pub(crate) fn spawn_rabbit_clan_ally(&mut self, name: &str) -> (u32, String) {
+        let (job, level) = match self.next_rand_u32() % 8 {
+            0..=2 => (JobId::Mason, 5),
+            3..=5 => (JobId::Archer, 5),
+            _ => (JobId::Worker, 1),
+        };
+        let worker = job == JobId::Worker;
+        let limits = sh_assets::vanilla::crops_ecology::AttrDistribution {
+            allocated_min: if worker { 4 } else { 5 }, allocated_max: if worker { 7 } else { 9 },
+            mind_min: 2, mind_max: 7, body_min: if worker { 3 } else { 1 }, body_max: 4,
+            spirit_min: if worker { 3 } else { 1 }, spirit_max: 7,
+        };
+        self.add_rabbit_ally(name, job, level, limits)
+    }
+
+    //按邀请指定的职业和属性分布迎接一名氏族居民。
+    pub(crate) fn add_rabbit_ally(&mut self, name: &str, job: JobId, level: u8,
+        limits: sh_assets::vanilla::crops_ecology::AttrDistribution) -> (u32, String) {
+        let (mind, body, spirit) = crate::embark::roll_attributes(limits, || self.next_rand_u32());
+        let id = self.alloc_entity_id();
+        let cx = self.camp_center.x as i32;
+        let cz = self.camp_center.z as i32;
+        let cy = self.terrain.surface_y(cx, cz).unwrap_or(13) + 1;
+        let r = self.next_rand_u32();
+        let gender = if r % 2 == 0 { CitizenGender::Female } else { CitizenGender::Male };
+        let name = if name.is_empty() { self.roll_kingdom_citizen_name(self.kingdom, gender) } else { name.to_owned() };
+        let (traits, extra_traits) = self.immigrant_traits(gender);
+        let work_speed = 1.0;
+        let move_speed = crate::embark::RosterMember::move_speed_for_body(body);
+        let mut hist = vec![0u8; self.workshops.len()];
+        hist[JobId::Worker.index()] = 1;
+        hist[job.index()] = level;
+        let mut c = Citizen {
+            id,
+            owner: 0,
+            name: name.to_string(),
+            role: job.label().to_string(),
+            race: CitizenRace::Rabbit,
+            outfit_style: Self::default_kingdom_outfit(self.kingdom),
+            job,
+            job_level: level,
+            job_xp: 0.0,
+            attributes: self.roll_attributes(),
+            protection_ticks: vec![0; hist.len()],
+            job_levels_history: hist,
+            allowed_jobs: None,
+            work_orders: WorkOrderFlags::default(),
+            working_for: None,
+            saved_work_orders: Default::default(),
+            promotion_order: None,
+            gender,
+            mind,
+            body,
+            spirit,
+            trait_effects: crate::entity::TraitEffects::collect(&self.resources, &traits, &extra_traits),
+            traits,
+            work_speed,
+            appearance_id: (r as usize) % APPEARANCE_PRESETS.len(),
+            golem: None,
+            home_cell: glam::IVec3::new(cx, cy, cz),
+            pos: Vec3::new(cx as f32 + 2.0, cy as f32, cz as f32 + 2.0),
+            yaw: 0.0,
+            anim_state: AnimState::Idle,
+            anim_time: 0.0,
+            prev_anim_state: AnimState::Idle,
+            prev_anim_time: 0.0,
+            anim_blend: 1.0,
+            path: VecDeque::new(),
+            move_speed,
+            idle_timer: 0.2,
+            path_fail_streak: 0,
+            idle_rounds: 0,
+            carrying: None,
+            carrying_quality: Default::default(),
+            carrying_maker: None,
+            carrying_component: None,
+            carrying_food: Default::default(),
+            carrying_voxels: 0,
+            carrying_reserve: None,
+            backpack: Vec::new(),
+            craft_pack: Vec::new(),
+            haul_stops: Vec::new(),
+            held_tool: None,
+            task: CitizenTask::Idle,
+            party: None,
+            hp: 140.0,
+            max_hp: 140.0,
+            guts_ticks: 0,
+            guts: self.resources.max_guts(),
+            rescue_reserved_by: None,
+            rescue_requested: false,
+            recuperating_on_ground: false,
+            gear: EquippedGear::default(),
+            attack_cd: 0.0,
+            cleric: Default::default(),
+            food_energy: self.resources.meal_rules().initial,
+            sleepiness: self.resources.sleep_rules().initial_sleepiness(id),
+            happiness: 85.0,
+            morale_target: 85.0,
+            journal: Default::default(),
+            environment: Default::default(),
+            teleport_day: None,
+            thoughts: Vec::new(),
+            bubble: Some((BubbleKind::ChatPositive, 5.0)),
+            extra_traits,
+            social_satisfaction: self.resources.social_rules().human.initial(id),
+            prayer_need: 0,
+            social_timer: 0.0,
+            prayer_timer: 1.0,
+            preferences: crate::survival::ItemPreferences::generate(&self.resources, self.world_seed ^ id.wrapping_mul(2654435761)),
+            last_appeal_pos: [0.0; 3],
+            last_appeal_score: 0.0,
+            conversation: None,
+            buffs: Default::default(),
+            melee: Default::default(),
+            attack_recovery: 0.0,
+            courage_pulse: None,
+            tonic_cd_hours: 0.0,
+        };
+        if let Some((cell, pos)) = self.town_arrival(0) {
+            c.home_cell = cell.floor().as_ivec3();
+            c.pos = pos;
+        }
+        c.reset_vitals(self);
+        upsert_thought(&mut c, "amberstone_ally", "很高兴代表琥珀石氏族加入这座友好城镇！", 18, 24.0);
+        self.init_personality(&mut c);
+        self.citizens.push(c);
+        self.spawn_animal_companions(self.citizens.len() - 1);
+        self.refresh_player_summaries();
+        (id, format!("{}级{}{}", level, job.label(), name))
+    }
+}

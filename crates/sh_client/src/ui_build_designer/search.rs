@@ -1,0 +1,109 @@
+use crate::ui_build::BuildDrawer;
+use egui::{Context, Id, Rect};
+
+pub(crate) mod results;
+use results::Step;
+
+const TEMPLATES_SEARCH_ID: &str = "build_designer_search_templates";
+const FIXTURES_SEARCH_ID: &str = "build_designer_search_fixtures";
+
+//返回侧栏搜索输入框的稳定控件标识。
+pub(crate) fn id(drawer: BuildDrawer) -> Id {
+    match drawer {
+        BuildDrawer::Templates => Id::new(TEMPLATES_SEARCH_ID),
+        BuildDrawer::Fixtures(tab) => Id::new((FIXTURES_SEARCH_ID, tab)),
+        BuildDrawer::Materials => Id::new("build_designer_search_materials"),
+        _ => unreachable!("该建筑面板没有搜索框"),
+    }
+}
+
+//返回侧栏搜索图标的检索方式提示文本。
+pub(crate) fn hint(drawer: BuildDrawer) -> &'static str {
+    match drawer {
+        BuildDrawer::Templates => "Ctrl+F 搜索模板。可组合建筑名、派系、配件和品质。",
+        BuildDrawer::Fixtures(_) => "Ctrl+F 搜索配件。可组合名称、分类、品质、“可再放”、“需补”、“占用”和“可制作”。",
+        BuildDrawer::Materials => "Ctrl+F 搜索当前构件的画刷。可输入名称或色号，例如 #5A3D2D。左侧显示各原料匹配数量。",
+        _ => "",
+    }
+}
+
+//先让输入法完成选字。上下键和翻页键交给结果列表，左右键仍用于编辑文字。
+pub(crate) fn capture(ui: &egui::Ui, id: Id, query: &str) -> Option<Step> {
+    use egui::{Event, ImeEvent, Key, Modifiers};
+    let ime = id.with("preedit");
+    if !ui.memory(|m| m.has_focus(id)) {
+        ui.data_mut(|d| d.remove::<bool>(ime));
+        return None;
+    }
+    let mut composing = ui.data(|d| d.get_temp::<bool>(ime).unwrap_or_default());
+    let mut editing = false;
+    ui.input(|input| {
+        for event in &input.events {
+            match event {
+                Event::Ime(event) => {
+                    editing = true;
+                    match event {
+                        ImeEvent::Preedit(text) => composing = !text.is_empty(),
+                        ImeEvent::Commit(_) | ImeEvent::Disabled => composing = false,
+                        ImeEvent::Enabled => {}
+                    }
+                }
+                Event::Text(_) | Event::Paste(_) | Event::Cut
+                    | Event::Key { key: Key::Backspace | Key::Delete, pressed: true, .. } => editing = true,
+                _ => {}
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(ime, composing));
+    let layer = ui.layer_id();
+    if editing || composing || !ui.is_enabled() || ui.ctx().is_context_menu_open()
+        || ui.memory(|m| m.any_popup_open() || !m.allows_interaction(layer)) { return None; }
+
+    let can_accept = !query.trim().is_empty() || results::has_cursor(ui.ctx(), id);
+    ui.input_mut(|input| {
+        if !input.modifiers.is_none() { return None; }
+        for (key, step) in [(Key::ArrowUp, Step::Previous), (Key::ArrowDown, Step::Next),
+                           (Key::PageUp, Step::PageUp), (Key::PageDown, Step::PageDown)] {
+            if input.consume_key(Modifiers::NONE, key) { return Some(step); }
+        }
+        if can_accept {
+            let pressed = input.events.iter().any(|e| matches!(e,
+                Event::Key { key: Key::Enter, pressed: true, repeat: false, .. }));
+            if input.consume_key(Modifiers::NONE, Key::Enter) && pressed { return Some(Step::Accept); }
+        }
+        None
+    })
+}
+
+//计算当前帧 Ctrl+F 应命中的可见可搜索侧栏面板。
+pub(super) fn target(
+    ctx: &Context,
+    drawers: &[BuildDrawer],
+    templates: Option<Rect>,
+    fixtures: Option<(u8, Rect)>,
+    materials: Option<Rect>,
+) -> Option<BuildDrawer> {
+    let (blocked, focused) = ctx.memory(|m| {
+        (m.top_modal_layer().is_some() || m.any_popup_open(), m.focused())
+    });
+    if blocked || ctx.is_context_menu_open() {
+        return None;
+    }
+
+    let visible = |drawer: BuildDrawer| match drawer {
+        BuildDrawer::Templates => templates,
+        BuildDrawer::Fixtures(tab) => fixtures.filter(|(active, _)| *active == tab).map(|(_, r)| r),
+        _ => None,
+    };
+    let mut options = drawers.iter().rev().copied().filter(|&drawer| visible(drawer).is_some());
+    //其他输入框持有焦点时保留其快捷键，搜索框之间允许按鼠标位置切换。
+    let current = if let Some(focus) = focused {
+        Some(options.clone().find(|&drawer| focus == id(drawer))?)
+    } else { None };
+    let hovered = ctx.pointer_hover_pos().and_then(|p| {
+        //紧凑色板没有输入框，明确指向色板时才优先打开放大检索。
+        if materials.is_some_and(|r| r.contains(p)) { return Some(BuildDrawer::Materials); }
+        options.clone().find(|&drawer| visible(drawer).is_some_and(|r| r.contains(p)))
+    });
+    hovered.or(current).or_else(|| options.next()).or_else(|| materials.map(|_| BuildDrawer::Materials))
+}

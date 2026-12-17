@@ -1,0 +1,622 @@
+use std::collections::HashMap;
+
+use glam::{Mat4, Quat, Vec3};
+use sh_assets::AssetDatabase;
+use sh_assets::rig::{BonePose, RigAnimation, RigSkeleton};
+use std::ops::Range;
+
+use crate::model_cache::RiggedPart;
+mod body;
+
+//生物的共用骨架、动作和按骨骼拆分的网格。
+pub struct RiggedCreature {
+    pub rig: RigSkeleton,
+    pub parts: Vec<RiggedPart>,
+    base: Range<usize>,
+    variants: Vec<Vec<Range<usize>>>,
+    pub anim_idle: RigAnimation,
+    pub anim_combat_idle: Option<RigAnimation>,
+    pub anim_run: RigAnimation,
+    pub anim_attack: Option<RigAnimation>,
+    pub melee: HashMap<sh_sim::AnimState, RigAnimation>,
+    pub pet_actions: HashMap<&'static str, (RigAnimation, bool)>,
+}
+
+impl RiggedCreature {
+    //按稳定的实体编号逐组选取外观，读档、联机和离场前最后一帧使用同一组合。
+    pub fn hostile_parts(&self, id: u32) -> impl Iterator<Item = usize> + '_ {
+        let mut index = id as usize;
+        self.base.clone().chain(self.variants.iter().flat_map(move |group| {
+            let parts = group[index % group.len()].clone();
+            index /= group.len();
+            parts
+        }))
+    }
+
+    //按移动、接敌与攻击状态采样单个骨骼或挂点。
+    #[inline]
+    pub fn sample_bone_matrix(
+        &self,
+        entity_mat: Mat4,
+        bone_name: &str,
+        anim_time: f32,
+        moving: bool,
+        attacking: bool,
+        in_combat: bool,
+    ) -> Mat4 {
+        let (anim, looping) = self.motion_clip(moving, attacking, in_combat);
+        self.sample_clip(entity_mat, bone_name, anim, anim_time, looping)
+    }
+
+    //敌军身体、手持物和头顶效果共用动作和播放时刻。
+    pub fn hostile_clip<'a>(&'a self, m: &sh_sim::HostileUnit, pose: &crate::motion::Pose,
+        job: Option<(&'a RigAnimation, f32, bool, bool)>) -> (&'a RigAnimation, f32, bool) {
+        //受击覆盖搬运和攻击。没有受击剪辑的物种原地待机，不能误播攻击。
+        if pose.anim_state == sh_sim::AnimState::CombatHit {
+            return match self.melee.get(&pose.anim_state) {
+                Some(clip) => (clip, pose.anim_time, false),
+                None => (&self.anim_idle, pose.anim_time, true),
+            };
+        }
+        if let Some((clip, time, looping, _)) = job { return (clip, time, looping); }
+        if (m.melee_pose.is_some() || m.panic.is_some()) && let Some(clip) = self.melee.get(&pose.anim_state) {
+            return (clip, pose.anim_time, m.panic.is_some());
+        }
+        let in_combat = m.target_citizen.is_some() || m.siege_aim.is_some();
+        let (clip, looping) = self.motion_clip(m.moving, m.attack_anim_timer > 0.0, in_combat);
+        (clip, pose.anim_time, looping)
+    }
+
+    //基础攻击优先于跑动，静止时按交战状态选择待机动作。
+    fn motion_clip(&self, moving: bool, attacking: bool, in_combat: bool) -> (&RigAnimation, bool) {
+        if attacking && let Some(atk) = &self.anim_attack {
+            (atk, false)
+        } else if moving {
+            (&self.anim_run, true)
+        } else if in_combat && let Some(cidle) = &self.anim_combat_idle {
+            (cidle, true)
+        } else {
+            (&self.anim_idle, true)
+        }
+    }
+
+    //演出和常规移动共用骨骼原点及缺省姿态。
+    pub fn sample_clip(&self, entity_mat: Mat4, bone_name: &str, anim: &RigAnimation, anim_time: f32, looping: bool) -> Mat4 {
+        let pose = anim
+            .sample_bone_mode(bone_name, anim_time, looping)
+            .unwrap_or_else(|| BonePose {
+                pos: self
+                    .rig
+                    .bones
+                    .get(bone_name)
+                    .copied()
+                    .unwrap_or(self.rig.root_pivot)
+                    - self.rig.root_pivot,
+                rot: Quat::IDENTITY,
+                scale: Vec3::ONE,
+            });
+        entity_mat * Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pose.pos)
+    }
+
+    // 保持对非战斗生物（野生动物/牧场牲畜）的简洁采样入口
+    #[inline]
+    pub fn sample_part_matrix(
+        &self,
+        entity_mat: Mat4,
+        bone_name: &str,
+        anim_time: f32,
+        moving: bool,
+        attacking: bool,
+    ) -> Mat4 {
+        self.sample_bone_matrix(entity_mat, bone_name, anim_time, moving, attacking, false)
+    }
+}
+
+// 按原版实体 JSON 的 animation_table 映射每个生物 .qb 到真实骨骼与动画文件
+pub fn creature_rig_spec(
+    qb_path: &str,
+) -> Option<(&'static str, &'static str, &'static str, Option<&'static str>)> {
+    if qb_path.contains("/pets/jacko/") || qb_path.contains("/pets/koda/") {
+        let rig = if qb_path.contains("/pets/jacko/") {
+            "stonehearth/data/rigs/entities/pets/jacko/jacko.json"
+        } else {
+            "stonehearth/data/rigs/entities/pets/koda/koda.json"
+        };
+        return Some((
+            rig,
+            "stonehearth/data/rigs/entities/pets/kitten/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/pets/kitten/animations/run.json",
+            None,
+        ));
+    }
+    //各物种使用实体的 animation_table，蛋仍以静态模型绘制。
+    if qb_path.contains("/pets/") && !qb_path.contains("/egg/") {
+        macro_rules! pet_rig {
+            ($species:literal) => {
+                if qb_path.contains(concat!("/pets/", $species, "/")) {
+                    return Some((
+                        concat!("stonehearth/data/rigs/entities/pets/", $species, "/", $species, ".json"),
+                        concat!("stonehearth/data/rigs/entities/pets/", $species, "/animations/idle_breathe.json"),
+                        concat!("stonehearth/data/rigs/entities/pets/", $species, "/animations/run.json"),
+                        None,
+                    ));
+                }
+            };
+        }
+        pet_rig!("kitten");
+        pet_rig!("mammoth");
+        pet_rig!("collie");
+        pet_rig!("dragon_whelp_copper");
+        pet_rig!("dragon_whelp_fire");
+        pet_rig!("dragon_whelp_ice");
+        pet_rig!("dragon_whelp_nature");
+    }
+    if qb_path.ends_with("/herald_untz.qb") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/goblins/goblin/goblin.json",
+            "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/happy_idle_breathe.json",
+            "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/happy_run.json",
+            Some("stonehearth/data/rigs/entities/monster/goblins/goblin/animations/emote_applaud.json"),
+        ));
+    }
+    if qb_path.ends_with("/herald_sasha.qb") {
+        return Some((
+            "stonehearth/data/rigs/entities/rabbit_biped/skeletons/rabbit_biped.json",
+            "stonehearth/data/rigs/entities/rabbit_biped/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/rabbit_biped/animations/run.json",
+            Some("stonehearth/data/rigs/entities/rabbit_biped/animations/emote_applaud_upward.json"),
+        ));
+    }
+    if qb_path.ends_with("/herald_erdene.qb") {
+        return Some((
+            "stonehearth/data/rigs/entities/humans/skeletons/female.json",
+            "stonehearth/data/rigs/entities/humans/animations/female/idle_breathe.json",
+            "stonehearth/data/rigs/entities/humans/animations/female/run.json",
+            Some("stonehearth/data/rigs/entities/humans/animations/female/emote_dance_handsup.json"),
+        ));
+    }
+    if qb_path.contains("/corrupt_beetle/") {
+        return Some((
+            "stonehearth/data/rigs/entities/corruption/corrupt_beetle/corrupt_beetle.json",
+            "stonehearth/data/rigs/entities/critters/beetle/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/beetle/animations/run.json",
+            Some("stonehearth/data/rigs/entities/critters/beetle/animations/combat_bite.json"),
+        ));
+    }
+    if qb_path.contains("/beetle/") || qb_path.contains("/bitsy_ant/") || qb_path.contains("/doodles/") {
+        return Some((
+            "stonehearth/data/rigs/entities/critters/beetle/beetle.json",
+            "stonehearth/data/rigs/entities/critters/beetle/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/beetle/animations/run.json",
+            None,
+        ));
+    }
+    if qb_path.contains("/npc/hestia/") || qb_path.contains("/npc/dragonborn/") {
+        return if qb_path.ends_with("emma.qb") || qb_path.ends_with("lily.qb") {
+            Some((
+                "stonehearth/data/rigs/entities/humans/skeletons/female.json",
+                "stonehearth/data/rigs/entities/humans/animations/female/idle_breathe.json",
+                "stonehearth/data/rigs/entities/humans/animations/female/run.json",
+                Some("stonehearth/data/rigs/entities/humans/animations/female/emote_reservation.json"),
+            ))
+        } else {
+            Some((
+                "stonehearth/data/rigs/entities/humans/skeletons/male.json",
+                "stonehearth/data/rigs/entities/humans/animations/male/idle_breathe.json",
+                "stonehearth/data/rigs/entities/humans/animations/male/run.json",
+                qb_path.contains("/npc/hestia/").then_some("stonehearth/data/rigs/entities/humans/animations/male/emote_reservation.json"),
+            ))
+        };
+    }
+    if qb_path.contains("/red_fox_wolf/") {
+        return Some((
+            "stonehearth/data/rigs/entities/critters/red_fox_wolf/red_fox_wolf.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/run.json",
+            None,
+        ));
+    }
+    if qb_path.contains("/rabbit/")
+        || qb_path.contains("/red_fox/")
+        || qb_path.contains("/racoon/")
+        || qb_path.contains("/squirrel/")
+    {
+        return Some((
+            "stonehearth/data/rigs/entities/critters/rabbit/rabbit.json",
+            "stonehearth/data/rigs/entities/critters/rabbit/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/rabbit/animations/run.json",
+            None,
+        ));
+    }
+    if qb_path.contains("/deer/") || qb_path.contains("/deer_horned/") {
+        return Some((
+            "stonehearth/data/rigs/entities/critters/deer/deer.json",
+            "stonehearth/data/rigs/entities/critters/deer/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/deer/animations/run.json",
+            None,
+        ));
+    }
+    if qb_path.contains("/sheep/") {
+        return Some((
+            "stonehearth/data/rigs/entities/critters/sheep/sheep.json",
+            "stonehearth/data/rigs/entities/critters/sheep/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/sheep/animations/run.json",
+            None,
+        ));
+    }
+    //未孵化的鸟蛋用静态模型，幼鸟用自己的骨架和啄食动画。
+    if qb_path.contains("/poyo/egg/") { return None; }
+    if qb_path.contains("/poyo/young/") || qb_path.contains("/poyo_sandy/young_sandy/") {
+        return Some((
+            "stonehearth/data/rigs/entities/critters/poyo_young/poyo_young.json",
+            "stonehearth/data/rigs/entities/critters/poyo_young/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/poyo_young/animations/run.json",
+            None,
+        ));
+    }
+    if qb_path.contains("/poyo/") {
+        return Some((
+            "stonehearth/data/rigs/entities/critters/poyo/poyo.json",
+            "stonehearth/data/rigs/entities/critters/poyo/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/poyo/animations/run.json",
+            None,
+        ));
+    }
+    if qb_path.contains("/corrupt_wolf/") {
+        return Some((
+            "stonehearth/data/rigs/entities/corruption/corrupt_wolf/corrupt_wolf.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/run.json",
+            Some("stonehearth/data/rigs/entities/critters/wolf/animations/combat_scratch.json"),
+        ));
+    }
+    if qb_path.contains("/corrupt_zilla/") {
+        return Some((
+            "stonehearth/data/rigs/entities/corruption/corrupt_zilla/corrupt_zilla.json",
+            "stonehearth/data/rigs/entities/monster/forest/alligator/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/monster/forest/alligator/animations/run.json",
+            Some("stonehearth/data/rigs/entities/monster/forest/alligator/animations/bite.json"),
+        ));
+    }
+    if qb_path.contains("/corrupt_hearthling/") {
+        return Some((
+            "stonehearth/data/rigs/entities/corruption/corrupt_hearthling/corrupt_hearthling.json",
+            "stonehearth/data/rigs/entities/humans/animations/male/idle_breathe.json",
+            "stonehearth/data/rigs/entities/humans/animations/male/run.json",
+            Some("stonehearth/data/rigs/entities/humans/animations/male/combat_1h_heal_short.json"),
+        ));
+    }
+    if qb_path.contains("/alligator/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/forest/alligator/alligator.json",
+            "stonehearth/data/rigs/entities/monster/forest/alligator/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/monster/forest/alligator/animations/run.json",
+            Some("stonehearth/data/rigs/entities/monster/forest/alligator/animations/bite.json"),
+        ));
+    }
+    if qb_path.contains("/little_stone_golem/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/forest/little_stone_golem/little_stone_golem.json",
+            "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/run.json",
+            Some("stonehearth/data/rigs/entities/monster/goblins/goblin/animations/combat_1h_forehand.json"),
+        ));
+    }
+    if qb_path.contains("/boar/") {
+        return Some((
+            "stonehearth/data/rigs/entities/critters/boar/boar.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/run.json",
+            Some("stonehearth/data/rigs/entities/critters/wolf/animations/combat_bite.json"),
+        ));
+    }
+    if qb_path.contains("/jacko/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/forest/jacko/jacko.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/run.json",
+            Some("stonehearth/data/rigs/entities/critters/wolf/animations/combat_scratch.json"),
+        ));
+    }
+    if qb_path.contains("/ostrich/") || qb_path.contains("/duckduck/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/avian/ostrich/ostrich.json",
+            "stonehearth/data/rigs/entities/monster/avian/ostrich/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/monster/avian/ostrich/animations/run.json",
+            Some("stonehearth/data/rigs/entities/monster/avian/ostrich/animations/combat_bite.json"),
+        ));
+    }
+    if qb_path.contains("/monsters/mammoth/mammoth/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/mammoth/mammoth/mammoth.json",
+            "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breath.json",
+            "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/walk.json",
+            Some("stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/bite.json"),
+        ));
+    }
+    if qb_path.contains("/wolf/") || qb_path.contains("/goblin_wolf/") || qb_path.contains("/kobold_wolf/") {
+        return Some((
+            "stonehearth/data/rigs/entities/critters/wolf/wolf.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/run.json",
+            Some("stonehearth/data/rigs/entities/critters/wolf/animations/combat_bite.json"),
+        ));
+    }
+    if qb_path.contains("/wolf_skeleton/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/undead/wolf_skeleton/wolf_skeleton.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/run.json",
+            Some("stonehearth/data/rigs/entities/critters/wolf/animations/combat_bite.json"),
+        ));
+    }
+    if qb_path.contains("/cougar/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/forest/cougar/cougar.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/critters/wolf/animations/run.json",
+            Some("stonehearth/data/rigs/entities/critters/wolf/animations/combat_bite.json"),
+        ));
+    }
+    if qb_path.contains("/kobolds/kobold/") || qb_path.contains("/kobolds/outfits/") {
+        return Some((
+            "stonehearth/data/rigs/entities/humans/skeletons/male.json",
+            "stonehearth/data/rigs/entities/humans/animations/male/idle_breathe.json",
+            "stonehearth/data/rigs/entities/humans/animations/male/run.json",
+            Some("stonehearth/data/rigs/entities/humans/animations/male/archer_1h_shoot.json"),
+        ));
+    }
+    if qb_path.contains("/goblins/goblin/") || qb_path.contains("/goblins/outfits/") || qb_path.contains("/undead/necromancer/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/goblins/goblin/goblin.json",
+            "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/run.json",
+            Some("stonehearth/data/rigs/entities/monster/goblins/goblin/animations/combat_1h_forehand.json"),
+        ));
+    }
+    if qb_path.contains("/ogres/ogre/") || qb_path.contains("/ogres/tank_outfit/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/ogre/ogre.json",
+            "stonehearth/data/rigs/entities/monster/ogre/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/monster/ogre/animations/run.json",
+            Some("stonehearth/data/rigs/entities/monster/ogre/animations/combat_1h_forehand.json"),
+        ));
+    }
+    if qb_path.contains("/entling/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/forest/entling/entling.json",
+            "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/run.json",
+            Some("stonehearth/data/rigs/entities/monster/goblins/goblin/animations/combat_1h_forehand.json"),
+        ));
+    }
+    if qb_path.contains("/entling_mage/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/forest/entling_mage/entling_mage.json",
+            "stonehearth/data/rigs/entities/monster/forest/entling_mage/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/monster/forest/entling_mage/animations/run.json",
+            Some("stonehearth/data/rigs/entities/monster/forest/entling_mage/animations/combat_attack_range.json"),
+        ));
+    }
+    if qb_path.contains("/stone_golem/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/forest/stone_golem/stone_golem.json",
+            "stonehearth/data/rigs/entities/monster/forest/stone_golem/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/monster/forest/stone_golem/animations/run.json",
+            Some("stonehearth/data/rigs/entities/monster/forest/stone_golem/animations/combat_smash.json"),
+        ));
+    }
+    if qb_path.contains("/zilla/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/forest/zilla/zilla.json",
+            "stonehearth/data/rigs/entities/monster/forest/alligator/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/monster/forest/alligator/animations/run.json",
+            Some("stonehearth/data/rigs/entities/monster/forest/alligator/animations/bite.json"),
+        ));
+    }
+    if qb_path.contains("/loot_chest_fake/") {
+        return Some((
+            "stonehearth/data/rigs/entities/monster/evil/loot_chest_fake/loot_chest_fake.json",
+            "stonehearth/data/rigs/entities/monster/evil/loot_chest_fake/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/monster/evil/loot_chest_fake/animations/run.json",
+            Some("stonehearth/data/rigs/entities/monster/evil/loot_chest_fake/animations/combat_attack.json"),
+        ));
+    }
+    if qb_path.contains("/corrupt_squid/") {
+        return Some((
+            "stonehearth/data/rigs/entities/titan/corrupt_squid/corrupt_squid.json",
+            "stonehearth/data/rigs/entities/titan/corrupt_squid/animations/idle_breathe.json",
+            "stonehearth/data/rigs/entities/titan/corrupt_squid/animations/idle_breathe.json",
+            Some("stonehearth/data/rigs/entities/titan/corrupt_squid/animations/cast.json"),
+        ));
+    }
+    if qb_path.contains("/orcs/orc/") || qb_path.contains("/orcs/warchief_outfit/")
+        || qb_path.contains("/undead/skeleton/")
+        || qb_path.contains("/undead/zombie/")
+        || qb_path.contains("/undead/wight/")
+    {
+        return Some((
+            "stonehearth/data/rigs/entities/humans/skeletons/male.json",
+            "stonehearth/data/rigs/entities/humans/animations/male/idle_breathe.json",
+            "stonehearth/data/rigs/entities/humans/animations/male/run.json",
+            Some("stonehearth/data/rigs/entities/humans/animations/male/combat_1h_forehand.json"),
+        ));
+    }
+    None
+}
+
+//按骨骼枢轴拆分原版生物模型并加载对应的动作。
+pub fn build_rigged_creature(
+    device: &wgpu::Device,
+    assets: &AssetDatabase,
+    qb_path: &str,
+) -> Option<RiggedCreature> {
+    let (rig_path, idle_path, run_path, atk_path) = if qb_path == MonsterKind::BuildingTentacle.qb_path()
+        || qb_path == MonsterKind::SnaringTentacle.qb_path() {
+        let rules = &assets.vanilla.tentacles;
+        let idle = rules.idle.clip.path.as_str();
+        (rules.table.as_str(), idle, idle, None)
+    } else {
+        creature_rig_spec(qb_path)?
+    };
+    let choices = assets.vanilla.monsters_gm.body_variants.get(qb_path);
+    let rig_path = choices.map_or(rig_path, |body| body.rig.as_str());
+    let rig = assets.load_rig(rig_path).ok()?;
+    let anim_idle = assets.load_animation("idle", idle_path).ok()?;
+    let anim_run = assets.load_animation("run", run_path).ok()?;
+    let anim_attack = atk_path.and_then(|p| assets.load_animation("attack", p).ok());
+    //人形敌人的攻击和防御按实际骨架加载，动物沿用各自的咬击、抓挠等动作。
+    let mut melee = HashMap::new();
+    //远程动作按射手和施法者的主手查找。
+    use sh_sim::MonsterKind;
+    let templates: &[MonsterKind] = if qb_path.contains("/kobolds/kobold/") {
+        &[MonsterKind::KoboldArcher, MonsterKind::KoboldThief]
+    } else if qb_path.contains("/corrupt_hearthling/") {
+        &[MonsterKind::CorruptHearthling]
+    } else { &[] };
+    if qb_path.contains("/orcs/orc/") && let Some(spell) = MonsterKind::OrcCleric.tuning(&assets.vanilla)
+        .and_then(|def| def.moves.healing(0)) {
+        match assets.load_animation("combat_heal", &spell.clip.path) {
+            Ok(clip) => { melee.insert(sh_sim::AnimState::ClericCast, clip); }
+            Err(err) => log::warn!("兽人牧师动作 {} 读取失败，{err}", spell.clip.path),
+        }
+    }
+    let rules = &assets.vanilla.constants.melee;
+    let mut hit_stun = match idle_path.rsplit_once('/').map(|(dir, _)| dir) {
+        Some("stonehearth/data/rigs/entities/humans/animations/male") => Some(&rules.human_hit_stun),
+        Some("stonehearth/data/rigs/entities/monster/goblins/goblin/animations") => Some(&rules.goblin_hit_stun),
+        _ => None,
+    };
+    //按实际动作表匹配，借用同一动画目录的不同物种仍可播放各自的剪辑。
+    for def in assets.vanilla.monsters_gm.monsters.values().filter(|d| d.moves.rig_table.as_deref() == Some(rig_path)) {
+        hit_stun = def.moves.hit_stun.as_ref();
+        for (motion, clip) in def.moves.clips() {
+            let state = sh_sim::world_gameplay::strikes::animation(motion);
+            if melee.contains_key(&state) { continue; }
+            match assets.load_animation(motion.effect(), &clip.path) {
+                Ok(clip) => { melee.insert(state, clip); }
+                Err(err) => log::warn!("怪物模型 {qb_path} 的动作 {} 读取失败，{err}", clip.path),
+            }
+        }
+    }
+    if let Some(clip) = hit_stun {
+        match assets.load_animation("hit_stun", &clip.path) {
+            Ok(anim) => { melee.insert(sh_sim::AnimState::CombatHit, anim); }
+            Err(err) => log::warn!("怪物模型 {qb_path} 的受击动作 {} 读取失败，{err}", clip.path),
+        }
+    }
+    for shot in templates.iter().filter_map(|kind| kind.tuning(&assets.vanilla)).flat_map(|def| def.moves.shots()) {
+        let state = sh_sim::AnimState::enemy_shot(shot.motion);
+        if melee.contains_key(&state) { continue; }
+        let path = &shot.clip.path;
+        match assets.load_animation("ranged", path) {
+            Ok(clip) => { melee.insert(state, clip); }
+            Err(err) => log::warn!("怪物模型 {qb_path} 无法读取远程动作 {path}，{err}"),
+        }
+    }
+    if let Some((folder, _)) = idle_path.rsplit_once('/') && matches!(folder,
+        "stonehearth/data/rigs/entities/humans/animations/male"
+        | "stonehearth/data/rigs/entities/monster/goblins/goblin/animations"
+        | "stonehearth/data/rigs/entities/monster/ogre/animations")
+    {
+        use sh_sim::AnimState;
+        use sh_assets::vanilla::jobs::{DefenseMotion, MeleeMotion};
+        for (state, name) in [
+            (AnimState::MeleeSwing, MeleeMotion::Forehand.effect()),
+            (AnimState::MeleeBackhand, MeleeMotion::Backhand.effect()),
+            (AnimState::MeleeTwoHanded, MeleeMotion::TwoHanded.effect()),
+            (AnimState::Dodge, DefenseMotion::Dodge.effect()),
+            (AnimState::Parry, DefenseMotion::Parry.effect()),
+            (AnimState::ShieldBlock, DefenseMotion::Block.effect()),
+            (AnimState::Panic, "run_panic"),
+            (AnimState::Cower, "cower"),
+        ] {
+            if melee.contains_key(&state) { continue; }
+            let path = format!("{folder}/{name}.json");
+            //食人魔等没有专用逃跑动作的骨架继续使用自己的跑步剪辑。
+            if state == AnimState::Panic && !assets.vfs.contains_file(&path) { continue; }
+            match assets.load_animation(name, &path) {
+                Ok(clip) => { melee.insert(state, clip); }
+                Err(err) => log::warn!("怪物模型 {qb_path} 无法读取动作 {path}，{err}"),
+            }
+        }
+    }
+    //宠物的动作名由效果表映射到具体动画，部分物种共用其它骨架的动画目录。
+    let mut pet_actions = HashMap::new();
+    if (idle_path.contains("/pets/") || idle_path.contains("/critters/") || idle_path.contains("/avian/ostrich/"))
+        && let Some((root, _)) = idle_path.rsplit_once('/')
+        && let Some((folder, _)) = rig_path.rsplit_once('/')
+    {
+        for name in ["sleep", "eat", "emote_cute", "sit_on_ground", "idle_look_around"] {
+            let effect = format!("{folder}/effects/{name}.json");
+            if !assets.vfs.contains_file(&effect) { continue; }
+            let doc = match assets.registry.load_merged_json(&assets.vfs, &effect) {
+                Ok(doc) => doc,
+                Err(e) => { log::warn!("宠物效果读取失败 {effect}，{e}"); continue; }
+            };
+            let track = &doc["tracks"]["animation"];
+            let Some(file) = track["animation"].as_str() else { continue };
+            let path = format!("{root}/{file}");
+            if !assets.vfs.contains_file(&path) { continue; }
+            match assets.load_animation(name, &path) {
+                Ok(clip) => { pet_actions.insert(name, (clip, track["loop"].as_bool().unwrap_or(false))); }
+                Err(e) => log::warn!("宠物动作读取失败 {path}，{e}"),
+            }
+        }
+    }
+    let combat_idle_path = if qb_path.contains("/kobolds/kobold/") || qb_path.contains("/kobolds/outfits/") {
+        Some("stonehearth/data/rigs/entities/humans/animations/male/archer_combat_1h_idle.json")
+    } else if qb_path.contains("/goblins/goblin/")
+        || qb_path.contains("/undead/necromancer/")
+        || qb_path.contains("/entling/")
+        || qb_path.contains("/little_stone_golem/")
+    {
+        Some("stonehearth/data/rigs/entities/monster/goblins/goblin/animations/combat_1h_idle.json")
+    } else if qb_path.contains("/ogres/ogre/") || qb_path.contains("/ogres/tank_outfit/") {
+        Some("stonehearth/data/rigs/entities/monster/ogre/animations/combat_1h_idle.json")
+    } else if qb_path.contains("/orcs/orc/") || qb_path.contains("/orcs/warchief_outfit/")
+        || qb_path.contains("/undead/skeleton/")
+        || qb_path.contains("/undead/zombie/")
+        || qb_path.contains("/undead/wight/")
+        || qb_path.contains("/corrupt_hearthling/")
+    {
+        Some("stonehearth/data/rigs/entities/humans/animations/male/combat_1h_idle.json")
+    } else if qb_path.contains("/wolf/")
+        || qb_path.contains("/goblin_wolf/")
+        || qb_path.contains("/corrupt_wolf/")
+        || qb_path.contains("/kobold_wolf/")
+        || qb_path.contains("/wolf_skeleton/")
+        || qb_path.contains("/cougar/")
+        || qb_path.contains("/boar/")
+        || qb_path.contains("/forest/jacko/")
+    {
+        Some("stonehearth/data/rigs/entities/critters/wolf/animations/idle_breathe.json")
+    } else {
+        None
+    };
+    let anim_combat_idle = combat_idle_path.and_then(|p| assets.load_animation("combat_idle", p).ok());
+    let mut parts = Vec::new();
+    let base = body::append(device, assets, &rig, qb_path, &mut parts)?;
+    let mut variants = Vec::new();
+    if let Some(choices) = choices {
+        for group in &choices.groups {
+            let mut options = Vec::with_capacity(group.len());
+            for path in group {
+                options.push(body::append(device, assets, &rig, path, &mut parts)?);
+            }
+            variants.push(options);
+        }
+    }
+    Some(RiggedCreature {
+        rig,
+        parts,
+        base,
+        variants,
+        anim_idle,
+        anim_combat_idle,
+        pet_actions,
+        anim_run,
+        anim_attack,
+        melee,
+    })
+}

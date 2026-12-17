@@ -1,0 +1,73 @@
+use crate::entity::{AnimState, CitizenTask};
+use crate::scheduler::{adjacent_preferred_cells, interrupt_citizen_task};
+use crate::world::GameWorld;
+
+//按原版五十至七十分钟的间隔累积需求，只在夜间空闲时挑选可达的雕像。
+pub(super) fn consider(world: &mut GameWorld, i: usize, hour: f32, hours: f32) {
+    let c = &mut world.citizens[i];
+    if !c.has_trait_uri("stonehearth:traits:cultist") { return; }
+    let night = !(6.0..20.0).contains(&hour);
+    if !night && matches!(c.task, CitizenTask::Pray { .. }) {
+        interrupt_citizen_task(world, i, false);
+        return;
+    }
+    c.prayer_timer -= hours;
+    if c.prayer_timer > 0.0 { return; }
+    c.prayer_need = (c.prayer_need + 1).min(72);
+    world.citizens[i].prayer_timer = (50.0 + 20.0 * world.next_rand_f32()) / 60.0;
+    let c = &world.citizens[i];
+    if !night || c.prayer_need < 72 || !super::social::available(world, c)
+        || c.conversation.is_some() || !c.path.is_empty() || !c.backpack.is_empty()
+    {
+        return;
+    }
+    let start = c.cell_pos();
+    let targets: Vec<_> = world.furniture.iter().filter(|f| {
+        f.built && f.uri == "stonehearth:rabbit:statue" && (f.cell - start).abs().max_element() <= 100
+    }).filter_map(|f| {
+        let goals = adjacent_preferred_cells(&world.terrain, f.cell);
+        world.topology.any_connected(start, &goals).then_some((f.id, f.cell, goals))
+    }).collect();
+    if targets.is_empty() { return; }
+    let (statue, cell, goals) = &targets[world.next_rand_u32() as usize % targets.len()];
+    let Some(mut path) = crate::pathfinder::find_path_to_any(&world.terrain, start, goals) else { return };
+    let distance = 5 + (world.next_rand_u32() % 3) as i32;
+    while path.last().is_some_and(|p| (*p - *cell).length_squared() < distance * distance) {
+        path.pop();
+    }
+    let action = if world.next_rand_u32() % 2 == 0 { AnimState::Reservation } else { AnimState::ClericHeal };
+    let c = &mut world.citizens[i];
+    c.path = path.into();
+    c.task = CitizenTask::Pray { statue: *statue, action, played: 0 };
+    c.held_tool = None;
+}
+
+//移走雕像和中断动作都保留需求，正常结束才重置。
+pub(crate) fn perform(world: &mut GameWorld, i: usize, statue: u32, action: AnimState, played: u8) {
+    let Some(f) = world.furniture.iter().find(|f| f.id == statue && f.built) else {
+        interrupt_citizen_task(world, i, false);
+        return;
+    };
+    let c = &world.citizens[i];
+    let d = f.pos - c.pos;
+    if d.length_squared() > 81.0 || world.town(c.owner).town_alert {
+        interrupt_citizen_task(world, i, false);
+        return;
+    }
+    let c = &mut world.citizens[i];
+    c.yaw = d.x.atan2(d.z);
+    let frames = match action {
+        AnimState::ClericHeal if c.gender == crate::embark::CitizenGender::Female => 141.0,
+        AnimState::ClericHeal => 211.0,
+        _ => 151.0,
+    };
+    if played > 0 && c.anim_state == action && c.anim_time < frames / 30.0 { return; }
+    if played >= 2 {
+        c.prayer_need = 0;
+        c.task = CitizenTask::Idle;
+        c.set_anim(AnimState::Idle, true);
+    } else {
+        c.set_anim(action, true);
+        c.task = CitizenTask::Pray { statue, action, played: played + 1 };
+    }
+}

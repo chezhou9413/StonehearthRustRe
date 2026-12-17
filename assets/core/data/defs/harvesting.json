@@ -1,0 +1,5 @@
+{
+  "harvest_radius": 220,
+  "clearing_radius": 240,
+  "demand_limit": 40
+}

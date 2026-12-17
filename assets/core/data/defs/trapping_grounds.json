@@ -1,0 +1,10 @@
+{
+  "components": {
+    "stonehearth:trapping_grounds": {
+      "placement_attempts": 5,
+      "clearance_radius": 1,
+      "max_spawn_distance": 15,
+      "threat_distance": 16
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": {
+      "scale": 0.055
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "file(iconic.qb)"
+        ]
+      }
+    }
+  }
+}

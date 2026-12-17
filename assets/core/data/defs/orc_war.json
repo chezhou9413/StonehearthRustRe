@@ -1,0 +1,35 @@
+{
+  "campaign": "orc_war",
+  "arc": "old_khan",
+  "titan_campaign": "titan_gary",
+  "titan_arc": "game_events",
+  "check_hours": 1,
+  "default_filler": "stonehearth:resources:wood:oak_log",
+  "camps": {
+    "green": "绿锣营地 · 狗头人斥候",
+    "blue": "蓝锣营地 · 哥布林护卫",
+    "red": "红锣营地 · 食人魔",
+    "purple": "紫锣营地 · 兽人骑士",
+    "warchief": "老可汗战酋营地"
+  },
+  "units": {
+    "stonehearth:monster_tuning:kobolds:kobold_archer": "archer",
+    "stonehearth:monster_tuning:kobolds:kobold_archer_scout": "scout",
+    "stonehearth:monster_tuning:kobolds:kobold_archer_elite": "elite",
+    "stonehearth:monster_tuning:kobolds:kobold_archer_master": "master",
+    "stonehearth:monster_tuning:kobolds:kobold_archer_general": "general",
+    "stonehearth:monster_tuning:kobolds:kobold_thief": "kobold_thief",
+    "stonehearth:monster_tuning:kobolds:wolf": "kobold_wolf",
+    "stonehearth:monster_tuning:orcs:worker": "worker",
+    "stonehearth:monster_tuning:orcs:footman": "footman",
+    "stonehearth:monster_tuning:orcs:thief": "thief",
+    "stonehearth:monster_tuning:orcs:knight": "knight",
+    "stonehearth:monster_tuning:orcs:cleric": "cleric",
+    "stonehearth:monster_tuning:orcs:warchief_boss": "warchief",
+    "stonehearth:monster_tuning:ogres:tank": "tank",
+    "stonehearth:monster_tuning:ogres:door_breaker": "breaker",
+    "stonehearth:monster_tuning:goblins:guard": "guard",
+    "stonehearth:monster_tuning:goblins:worker": "goblin_worker",
+    "stonehearth:monster_tuning:goblins:wolf": "wolf"
+  }
+}

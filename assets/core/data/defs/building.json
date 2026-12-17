@@ -1,0 +1,44 @@
+{
+  "ascendancy": {
+    "material": "Wood",
+    "wall": "stonehearth:build:brushes:wall:plastered_wall",
+    "roof": "stonehearth:build:brushes:roof:thatch_peaked_roof",
+    "door": "stonehearth:portals:wooden_door",
+    "window": "stonehearth:portals:wooden_window_frame"
+  },
+  "rayyas_children": {
+    "material": "ClayBrick",
+    "wall": "stonehearth:build:brushes:wall:gray_clay_wall",
+    "roof": "stonehearth:build:brushes:roof:clay_slat_roof",
+    "door": "stonehearth:construction:red_clay_door",
+    "window": "stonehearth:construction:red_clay_window_frame"
+  },
+  "northern_alliance": {
+    "material": "Stone",
+    "wall": "stonehearth:build:brushes:wall:cobblestone_wall",
+    "roof": "stonehearth:build:brushes:roof:blue_slate_peaked_roof",
+    "door": "stonehearth:portals:stone_door",
+    "window": "stonehearth:portals:stone_window_frame"
+  },
+  "wall_heights": [4, 5, 6, 8],
+  "default_wall_height": 6,
+  "fixtures": {
+    "doors": { "title": "门和大门", "groups": [{ "category": "door", "label": "门" }] },
+    "windows": { "title": "窗户", "groups": [{ "category": "window", "label": "窗" }] },
+    "furniture": {
+      "title": "家具与工坊",
+      "groups": [
+        { "category": "workshops", "label": "工坊" },
+        { "category": "furniture", "label": "家具" },
+        { "category": "storage", "label": "储物" }
+      ]
+    },
+    "decoration": {
+      "title": "装饰与照明",
+      "groups": [
+        { "category": "decoration", "label": "装饰" },
+        { "category": "construction", "label": "建筑构件" }
+      ]
+    }
+  }
+}

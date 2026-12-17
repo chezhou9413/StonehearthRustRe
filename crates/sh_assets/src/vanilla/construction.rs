@@ -1,0 +1,197 @@
+use crate::building_template::BuildMaterial;
+use crate::defs::{ResourceCatalog, ResourceId};
+use crate::error::{AssetError, Result};
+use crate::manifest::ModRegistry;
+use crate::vfs::ModVfs;
+use serde_json::Value;
+use super::{MaterialMask, MaterialRegistry, VanillaConstants};
+
+mod completion;
+pub use completion::{CelebrationAction, CompletionRules};
+
+pub const WORK_EFFECT: &str = "stonehearth/data/rigs/entities/humans/effects/work.json";
+
+//核心包给出施工参数和实际分区实体，摆放权限沿用各实体合并后的定义。
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConstructionSettings {
+    voxels_per_worker: usize,
+    reserve_stand_at: usize,
+    foundation_dig_seconds: f32,
+    template_slide_checks: u8,
+    stockpile: String,
+    field: String,
+    pasture: String,
+    trapping_grounds: String,
+}
+
+//工地划分许可时使用当前可施工范围，体积较小时允许共用站位。
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct WorkPermits {
+    pub voxels_per_worker: usize,
+    pub reserve_stand_at: usize,
+}
+
+//建筑避开分区，独立物品按分区类型判断能否摆放。
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct PlacementRules {
+    pub template_slide_checks: u8,
+    pub stockpile_max_side: u8,
+    pub stockpile_allows_items: bool,
+    pub field_allows_items: bool,
+    pub pasture_allows_items: bool,
+    pub trapping_allows_items: bool,
+}
+
+//城镇等级决定一轮施工的高度和格数，锤击时间取自人物动作。
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct ConstructionRules {
+    pub permits: WorkPermits,
+    pub foundation_dig_seconds: f32,
+    pub placement: PlacementRules,
+    pub completion: CompletionRules,
+    pub rate: [usize; 3],
+    pub height: [i32; 3],
+    pub distance: i32,
+    pub speed: f32,
+    pub duration: f32,
+    pub hammer_cues: Vec<f32>,
+}
+
+impl ConstructionRules {
+    //两端在加载时编译同一份施工参数，模拟循环只查定长表。
+    pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, constants: &Value) -> Result<Self> {
+        let settings: ConstructionSettings = registry.definition(vfs, "sh_core:construction")?;
+        let foundation_dig_seconds = settings.foundation_dig_seconds;
+        if !foundation_dig_seconds.is_finite() || foundation_dig_seconds <= 0.0 {
+            return Err(AssetError::Definition("sh_core:construction 的 foundation_dig_seconds 必须是有限正数".into()));
+        }
+        let permits = WorkPermits {
+            voxels_per_worker: settings.voxels_per_worker, reserve_stand_at: settings.reserve_stand_at,
+        };
+        if permits.voxels_per_worker == 0 || permits.reserve_stand_at == 0 || settings.template_slide_checks == 0 {
+            return Err(AssetError::Definition("sh_core:construction 的每人施工格数、独占工位门槛和贴边检查次数必须大于零".into()));
+        }
+        let allows_items = |uri: &str| -> Result<bool> {
+            let zone = registry.load_merged_json(vfs, uri)?;
+            zone["entity_data"]["stonehearth:designation"]["allow_placed_items"].as_bool()
+                .ok_or_else(|| AssetError::Definition(format!("{uri} 的分区定义需要布尔值 allow_placed_items")))
+        };
+        let placement = PlacementRules {
+            template_slide_checks: settings.template_slide_checks,
+            stockpile_max_side: constants["inventory"]["STOCKPILE_MAX_SIDE"].as_u64()
+                .and_then(|n| u8::try_from(n).ok()).filter(|n| *n > 0)
+                .ok_or_else(|| AssetError::Definition("堆场边长上限必须为 1 到 255 之间的整数".into()))?,
+            stockpile_allows_items: allows_items(&settings.stockpile)?,
+            field_allows_items: allows_items(&settings.field)?,
+            pasture_allows_items: allows_items(&settings.pasture)?,
+            trapping_allows_items: allows_items(&settings.trapping_grounds)?,
+        };
+        let tiers = |name: &str| -> Result<[i32; 3]> {
+            let values = &constants["building"][name];
+            let tier = |key: &str| values[key].as_u64().and_then(|v| i32::try_from(v).ok())
+                .filter(|&n| n > 0)
+                .ok_or_else(|| AssetError::Definition(format!("building.{name}.{key} 必须是正整数")));
+            Ok([tier("TIER_1")?, tier("TIER_2")?, tier("TIER_3")?])
+        };
+        let distance = constants["construction"]["MAX_DEFAULT_MULTI_BLOCK_DISTANCE"].as_u64()
+            .and_then(|v| i32::try_from(v).ok()).filter(|&n| n > 0 && n.checked_mul(n).is_some())
+            .ok_or_else(|| AssetError::Definition("施工连续铺设距离必须是可安全平方的正整数".into()))?;
+        let effect = registry.load_merged_json(vfs, WORK_EFFECT)?;
+        let animation = &effect["tracks"]["animation"];
+        let speed = animation["speed"].as_f64().unwrap_or(1.0) as f32;
+        let file = animation["animation"].as_str()
+            .ok_or_else(|| AssetError::Definition("人物 work 效果缺少动画文件".into()))?;
+        let path = format!("stonehearth/data/rigs/entities/humans/animations/male/{file}");
+        let duration = crate::rig::load_animation(vfs, registry, file, &path)?.duration_sec() / speed;
+        if !duration.is_finite() || duration <= 0.0 {
+            return Err(AssetError::Definition(format!("{path} 的施工动作时长或速度无效")));
+        }
+        //同一时间的声音和扬尘只需一次通知。模组错开两条轨道时按各自的时点触发。
+        let tracks = effect["tracks"].as_object()
+            .ok_or_else(|| AssetError::Definition(format!("{WORK_EFFECT} 缺少动作轨道")))?;
+        let mut hammer_cues = Vec::new();
+        for (name, track) in tracks {
+            if track["type"] != "sound_effect" && !track["cubemitter"].is_string() { continue; }
+            let start = crate::rig::effect_start_seconds(track);
+            if track.get("start_time").is_some_and(|t| !t.is_number()) || !start.is_finite() || start < 0.0 {
+                return Err(AssetError::Definition(format!("{WORK_EFFECT} 的 {name}.start_time 必须是非负毫秒数")));
+            }
+            if start <= duration { hammer_cues.push(start); }
+        }
+        hammer_cues.sort_by(f32::total_cmp);
+        hammer_cues.dedup();
+        let completion = CompletionRules::load(vfs, registry)?;
+        Ok(Self { permits, placement, completion, foundation_dig_seconds, rate: tiers("build_rate")?.map(|v| v as usize),
+            height: tiers("build_height")?, distance, speed, duration, hammer_cues })
+    }
+}
+
+//资源包中的四种建材按枚举顺序编成定长表，避免工人在派工和送货时解析名称。
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct BuildingResource {
+    pub id: ResourceId,
+    pub candidates: Vec<ResourceId>,
+    #[serde(skip)]
+    pub mask: MaterialMask,
+    pub stacks: u32,
+    pub auto_job: Option<String>,
+    #[serde(skip)]
+    pub name: String,
+    #[serde(skip)]
+    pub icon: String,
+    #[serde(skip)]
+    pub builder_icon: String,
+    #[serde(skip)]
+    pub builder_icon_hover: String,
+    #[serde(skip)]
+    pub sound: Option<String>,
+}
+
+impl BuildingResource {
+    //按建材标签预编译可交付的整件种类，余料格数必须能用十六位整数保存。
+    pub(crate) fn load(constants: &VanillaConstants, resources: &ResourceCatalog,
+                       materials: &MaterialRegistry) -> Result<[Self; 4]> {
+        let [wood, stone, clay, brick] = BuildMaterial::ALL.map(|mat| {
+            let tag = mat.resource_tag();
+            let rule = constants.stack_rules.get(tag)
+                .ok_or_else(|| AssetError::Definition(format!("缺少建材定义 {tag}")))?;
+            if rule.stacks - 1 > u32::from(u16::MAX) {
+                return Err(AssetError::Definition(format!("{tag} 的 stacks 不能超过 65536")));
+            }
+            let id = resources.find(&rule.default_resource_uri).ok_or_else(||
+                AssetError::Definition(format!("{tag} 引用的默认资源 {} 未注册", rule.default_resource_uri)))?;
+            let (mask, _) = materials.query_mask(tag).filter(|(_, extra)| extra.is_empty())
+                .ok_or_else(|| AssetError::Definition(format!("建材标签 {tag} 没有对应的基础材质")))?;
+            let candidates = resources.ids().filter(|&kind| {
+                kind == id || resources.get(kind).meta.material_mask.contains_all(mask)
+            }).collect();
+            let name = rule.name.clone().ok_or_else(|| AssetError::Definition(format!("{tag} 缺少 name")))?;
+            let icon = rule.icon.clone().ok_or_else(|| AssetError::Definition(format!("{tag} 缺少 icon")))?;
+            let builder_icon = rule.builder_icon.clone().ok_or_else(||
+                AssetError::Definition(format!("{tag} 缺少 builder_icon")))?;
+            let builder_icon_hover = rule.builder_icon_hover.clone().ok_or_else(||
+                AssetError::Definition(format!("{tag} 缺少 builder_icon_hover")))?;
+            Ok(Self { id, mask, candidates, stacks: rule.stacks, auto_job: rule.auto_queue_crafter_job.clone(),
+                name, icon, builder_icon, builder_icon_hover, sound: rule.builder_sound_uri.clone() })
+        });
+        Ok([wood?, stone?, clay?, brick?])
+    }
+}
+
+impl ResourceCatalog {
+    //施工工位、动作和城镇等级共用已编译的规则。
+    pub fn construction_rules(&self) -> &ConstructionRules {
+        &self.vanilla.as_ref().expect("施工规则尚未编译").constants.construction
+    }
+
+    //建筑模拟和界面只在资源编译完成后读取建材。
+    pub fn building_resource(&self, mat: BuildMaterial) -> &BuildingResource {
+        &self.vanilla.as_ref().expect("建筑资源尚未编译").construction[mat as usize]
+    }
+
+    //每种原料独立向上取整，不足整件的部分作为余料保留。
+    pub fn building_costs(&self, voxels: [u32; 4]) -> [u32; 4] {
+        BuildMaterial::ALL.map(|mat| voxels[mat as usize].div_ceil(self.building_resource(mat).stacks))
+    }
+}

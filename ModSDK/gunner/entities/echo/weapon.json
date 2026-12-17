@@ -1,0 +1,74 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": { "scale": 0.055 },
+    "model_variants": {
+      "default": {
+        "models": [
+          "file(weapon.qb)"
+        ]
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "mainhand",
+      "render_type": "attach_to_bone",
+      "ilevel": 40,
+      "roles": [
+        "gunner_job"
+      ],
+      "required_job_level": 3,
+      "equip_effect": "stonehearth:effects:weapon_level_up"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "双响连铳",
+      "description": "每轮连续发射两枚弹丸，分别判定命中与护甲。适合对付轻甲敌人。 伤害 25 × 2，射程 29，穿甲 12%。需要枪手 3 级。",
+      "icon": "/gunner/icons/echo.png",
+      "category": "weapons",
+      "material_tags": [
+        "crafted",
+        "ranged_weapon",
+        "stockpile_weapon"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 52,
+      "rarity": "rare",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:weapon_data": {
+      "base_ranged_damage": 25,
+      "range": 29,
+      "projectile_speed": 62,
+      "projectile_start_offset": {
+        "x": 0.35,
+        "y": 1.65,
+        "z": -2.1
+      },
+      "projectile_end_offset": {
+        "x": 0,
+        "y": 1.5,
+        "z": 0
+      }
+    },
+    "sh_core:ranged_attack": {
+      "animation": "file(fire.json)",
+      "projectile": "/gunner/entities/round.json",
+      "active_frames": [
+        11,
+        19
+      ],
+      "effect": "file(shot.json)",
+      "impact": "/gunner/effects/impact.json",
+      "pierce": 0.12
+    }
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": { "scale": 0.055 },
+    "model_variants": {
+      "default": {
+        "models": [
+          "file(weapon.qb)"
+        ]
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "mainhand",
+      "render_type": "attach_to_bone",
+      "ilevel": 50,
+      "roles": [
+        "gunner_job"
+      ],
+      "required_job_level": 5,
+      "equip_effect": "stonehearth:effects:weapon_level_up"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "鹰眼长铳",
+      "description": "远程重击。瞄准和装填耗时较长，能穿透更多护甲。 伤害 66，射程 42，穿甲 32%。需要枪手 5 级。",
+      "icon": "/gunner/icons/falcon.png",
+      "category": "weapons",
+      "material_tags": [
+        "crafted",
+        "ranged_weapon",
+        "stockpile_weapon"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 83,
+      "rarity": "rare",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:weapon_data": {
+      "base_ranged_damage": 66,
+      "range": 42,
+      "projectile_speed": 88,
+      "projectile_start_offset": {
+        "x": 0.35,
+        "y": 1.65,
+        "z": -2.9
+      },
+      "projectile_end_offset": {
+        "x": 0,
+        "y": 1.5,
+        "z": 0
+      }
+    },
+    "sh_core:ranged_attack": {
+      "animation": "file(fire.json)",
+      "projectile": "/gunner/entities/round.json",
+      "active_frames": [
+        19
+      ],
+      "effect": "file(shot.json)",
+      "impact": "/gunner/effects/impact.json",
+      "pierce": 0.32
+    }
+  }
+}

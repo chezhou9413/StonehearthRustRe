@@ -1,0 +1,55 @@
+use std::collections::HashMap;
+
+use super::HarvestDemand;
+use crate::{GameWorld, ResourceId};
+
+//同类采集点共用产物和评分，节点仍保留玩家标记时的顺序。
+#[derive(Default)]
+pub(crate) struct HarvestChoices {
+    nodes: Vec<(usize, usize)>,
+    products: Vec<(Vec<ResourceId>, u8)>,
+}
+
+impl HarvestChoices {
+    //按城镇分组，每种植株只解析一次固定产物。收起整株时只考虑移栽物。
+    pub(crate) fn collect(world: &GameWorld, owner: u8, marked: &[usize]) -> Self {
+        let mut groups = HashMap::new();
+        let mut choices = Self::default();
+        for &idx in marked {
+            let node = &world.harvest_nodes[idx];
+            if node.harvest_owner != Some(owner) { continue; }
+            let group = *groups.entry((node.kind, node.uproot)).or_insert_with(|| {
+                let ids = if node.uproot {
+                    node.transplant_item(&world.resources, world.biome, owner).into_iter().collect()
+                } else {
+                    node.kind.harvest_products(&world.resources, world.biome).collect()
+                };
+                choices.products.push((ids, 0));
+                choices.products.len() - 1
+            });
+            choices.nodes.push((idx, group));
+        }
+        choices
+    }
+
+    //每位工人只复核各类产物的剩余需求，不为每个节点重新查询库存。
+    pub(crate) fn rank(&mut self, world: &GameWorld, owner: u8, region: u32, demand: &mut HarvestDemand) {
+        let limit = u32::from(world.resources.harvesting.demand_limit);
+        for (products, score) in &mut self.products {
+            let mut need = 0;
+            for &id in products.iter() {
+                need = need.max(demand.need(world, owner, region, id));
+                if need >= limit { break; }
+            }
+            *score = need.min(limit) as u8;
+        }
+    }
+
+    //只遍历本城下令的采集点。
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (usize, u8)> + '_ {
+        self.nodes.iter().map(|&(idx, group)| (idx, self.products[group].1))
+    }
+
+    //本轮没有本城待分配的采集点。
+    pub(crate) fn is_empty(&self) -> bool { self.nodes.is_empty() }
+}

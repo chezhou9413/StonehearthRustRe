@@ -1,0 +1,14 @@
+{
+  "tracks": {
+    "sound": {
+      "track": {
+        "mixintypes": { "items": "override" },
+        "items": [
+          "stonehearth:sounds:titanslayer_charged_loop_01",
+          "stonehearth:sounds:titanslayer_charged_loop_02",
+          "stonehearth:sounds:titanslayer_charged_loop_03"
+        ]
+      }
+    }
+  }
+}

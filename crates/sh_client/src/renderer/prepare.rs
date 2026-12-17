@@ -1,0 +1,377 @@
+use std::collections::HashSet;
+
+use glam::{IVec3, Vec3};
+use sh_assets::AssetDatabase;
+use sh_assets::building_template::BlueprintFixture;
+use sh_sim::{ConstructionPhase, GameWorld, ResourceId};
+
+use crate::camera::Frustum;
+use crate::model_cache::ModelCache;
+use crate::motion::{Pose, RenderMotion};
+use super::{FurniturePreview, TemplateGhost, VulkanRenderer};
+
+//可见居民只采样一次插值姿态，后续多个骨骼部件沿用同一份数据。
+pub(super) struct VisibleCitizen {
+    pub index: usize,
+    pub pose: Pose,
+    pub template: usize,
+    pub carry: Option<ResourceId>,
+    pub grabbed: Option<glam::Mat4>,
+    pub main: bool,
+}
+
+//区分仍在模拟中的实体和命中前暂留渲染的已移除实体。
+#[derive(Clone, Copy)]
+pub(super) enum CreatureRef {
+    Active(usize),
+    Removed(usize),
+}
+
+impl CreatureRef {
+    //按来源从活动列表或命中前缓存列表取得只读引用。
+    pub(super) fn get<'a, T>(self, active: &'a [T], removed: &'a [(T, f32)]) -> &'a T {
+        match self {
+            Self::Active(index) => &active[index],
+            Self::Removed(index) => &removed[index].0,
+        }
+    }
+}
+
+//列表跨帧保留容量。视觉筛选不会改变模拟层的工作、移动或时间推进。
+#[derive(Default)]
+pub(super) struct MovingObjects {
+    pub citizens: Vec<VisibleCitizen>,
+    pub site_items: Vec<(IVec3, ResourceId, f32)>,
+    sleeping_beds: HashSet<u32>,
+    patients: HashSet<u32>,
+    pub travelers: Vec<(usize, Pose, usize)>,
+    pub hostiles: Vec<(CreatureRef, Pose)>,
+    pub wildlife: Vec<(CreatureRef, Pose)>,
+    pub livestock: Vec<(usize, Pose)>,
+}
+
+impl VulkanRenderer {
+    //仅已放到台面上的材料可见，室内剖切和矿井切层与工位保持一致。
+    pub(super) fn ingredient_surface(
+        &self, world: &GameWorld, assets: &AssetDatabase, order: &sh_sim::CraftOrder,
+    ) -> Option<(IVec3, Vec3, f32)> {
+        if !order.on_bench() { return None; }
+        let (cell, pos, yaw) = if let Some(id) = order.bench_id {
+            let f = world.furniture.iter().find(|f| f.id == id)?;
+            if !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { return None; }
+            (f.cell, f.work_surface(&world.resources), f.yaw)
+        } else {
+            let cell = order.supply_cell?;
+            //临时工位的原料在地面，生成的成品和完工效果同高。
+            let height = if order.products.is_empty() { 0.0 } else { 1.0 };
+            (cell, cell.as_vec3() + Vec3::new(0.5, height, 0.5), 0.0)
+        };
+        self.mining_cut.entity_visible(cell).then_some((cell, pos, yaw))
+    }
+
+    //先筛选再按需准备网格。手持物和正在放置的预览优先，工坊备料与地面实物共享上传预算。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_models(
+        &mut self, world: &GameWorld, motion: &RenderMotion, assets: &AssetDatabase,
+        models: &mut ModelCache, main: &Frustum, shadow: Option<&Frustum>,
+        preview: Option<&FurniturePreview>, template: Option<&TemplateGhost<'_>>, draft: &[BlueprintFixture],
+    ) {
+        let device = &self.device;
+        let cut = &self.mining_cut;
+        self.scene.collect(world, cut, main, shadow);
+        let mut resources = 6;
+        let mut appearances = 8;
+        self.moving.citizens.clear();
+        self.moving.sleeping_beds.clear();
+        self.moving.patients.clear();
+        let delay = world.resources.sleep_rules().behavior.model_variant_delay as f32
+            * sh_sim::calendar::SIM_SECONDS_PER_HOUR / 3600.0;
+        //抓举点可能高出地面十几格，先准备触手模型再按居民的实际位置裁剪。
+        let display_time = motion.display_time(world.sim_time);
+        for t in &world.campaigns.titan.tentacles {
+            models.ensure_rigged_creature(device, assets, t.kind().qb_path());
+        }
+        for (index, citizen) in world.citizens.iter().enumerate() {
+            if citizen.anim_state == sh_sim::AnimState::SleepFlat {
+                self.moving.patients.insert(citizen.id);
+            } else if let sh_sim::CitizenTask::Sleep { bed_id: Some(id), approach: Some(_), .. } = citizen.task
+                && (citizen.anim_state == sh_sim::AnimState::Sleep
+                    || (citizen.anim_state == sh_sim::AnimState::GoToSleep && citizen.anim_time >= delay))
+            {
+                self.moving.sleeping_beds.insert(id);
+            }
+            if !cut.entity_visible(citizen.pos.floor().as_ivec3()) { continue; }
+            let mut pose = motion.sample(citizen.id, Pose::citizen(citizen));
+            let grabbed = models.captive_transform(world, citizen.id, display_time).map(|(carry, age)| {
+                pose.pos = carry.w_axis.truncate();
+                pose.anim_state = sh_sim::AnimState::CarriedPanic;
+                pose.anim_time = age;
+                pose.anim_blend = 1.0;
+                carry
+            });
+            let center = pose.pos + Vec3::Y * 1.6;
+            let in_main = main.intersects_sphere(center, 2.6);
+            if !in_main && !shadow.is_some_and(|s| s.intersects_sphere(center, 2.6)) { continue; }
+            let template = models.citizen_template(device, assets, world, citizen, &mut appearances);
+            let rig_kind = models.citizen_templates[template].rig_kind;
+            let carry = citizen.displayed_item(&world.resources, pose.anim_time).or_else(|| {
+                models.reserve_model(world, citizen.carrying_reserve.as_deref()?)
+            });
+            self.moving.citizens.push(VisibleCitizen { index, pose, template, carry, grabbed, main: in_main });
+            if resources > 0 && let Some(kind) = carry {
+                if let Some(qb) = citizen.held_variant(world) {
+                    if models.entity_mesh(qb).is_none() && models.ensure_qb_mesh(device, assets, qb) {
+                        resources -= 1;
+                    }
+                } else if models.ensure_resource_mesh(device, assets, kind) {
+                    resources -= 1;
+                }
+            }
+            for (qb, mode, _) in crate::citizen_models::equipment_parts(
+                world, citizen, rig_kind, pose.anim_state, carry.is_some(),
+            ) {
+                if resources == 0 { break; }
+                if models.ensure_equipment_mesh(device, assets, qb, mode) { resources -= 1; }
+            }
+        }
+        // 筛选并缓存可见旅人（复用对应性别与外观的人类预设模板）
+        self.moving.travelers.clear();
+        for (index, traveler) in world.travelers.iter().enumerate() {
+            if traveler.stage == sh_sim::traveler::VisitStage::Sleeping {
+                self.moving.sleeping_beds.insert(traveler.bed_id);
+            }
+            if !cut.entity_visible(traveler.pos.floor().as_ivec3()) { continue; }
+            let pose = motion.sample(traveler.id, Pose::traveler(traveler));
+            let center = pose.pos + Vec3::Y * 1.6;
+            if !main.intersects_sphere(center, 2.6) && !shadow.is_some_and(|s| s.intersects_sphere(center, 2.6)) {
+                continue;
+            }
+            let tpl = models.traveler_template(device, assets, traveler);
+            self.moving.travelers.push((index, pose, tpl));
+        }
+        for order in world.workshops.iter().flat_map(|q| &q.orders).filter(|o| o.laid > 0 || !o.products.is_empty()) {
+            if resources == 0 { break; }
+            let Some((_, p, _)) = self.ingredient_surface(world, assets, order) else { continue; };
+            if !main.intersects_sphere(p, 1.5)
+                && !shadow.is_some_and(|s| s.intersects_sphere(p, 1.5)) { continue; }
+            for item in order.worktop_items() {
+                if resources == 0 { break; }
+                if models.ensure_resource_mesh(device, assets, item.resource_id()) { resources -= 1; }
+            }
+        }
+        for &i in &self.scene.items.visible {
+            if resources == 0 { break; }
+            let item = &world.dropped_items[i];
+            if let Some(qb) = world.decay_stage(item.kind, item.food).and_then(|d| d.model.as_deref()) {
+                if !models.has_entity_mesh(qb) && models.ensure_qb_mesh(device, assets, qb) { resources -= 1; }
+            } else if models.ensure_resource_mesh(device, assets, item.kind) { resources -= 1; }
+        }
+
+        let mut furnishings = 2;
+        let mut request = |models: &mut ModelCache, uri: &str| {
+            if furnishings > 0 && !models.has_entity_mesh(uri) {
+                models.ensure_entity_mesh(device, assets, uri);
+                furnishings -= 1;
+            }
+            furnishings > 0
+        };
+        for prop in &world.props {
+            if let Some(uri) = &prop.hearth_uri {
+                request(models, uri);
+            }
+        }
+        self.scene.doors.visible_gate = world.campaigns.visits.dragon_gate().and_then(|gate| {
+            let pos = Vec3::from_array(gate.gate);
+            let center = pos + Vec3::Y * 2.0;
+            if !cut.entity_visible(pos.floor().as_ivec3()) || !(main.intersects_sphere(center, 3.5)
+                || shadow.is_some_and(|s| s.intersects_sphere(center, 3.5))) { return None; }
+            request(models, sh_sim::campaigns_visitors::DragonGuard::GATE_URI);
+            Some((gate.gate_id, pos))
+        });
+        if let Some(p) = preview { request(models, &p.uri); }
+        if let Some(t) = template {
+            for fx in &t.bp.fixtures {
+                if !request(models, &fx.uri) { break; }
+            }
+        }
+        for fx in draft {
+            let pos = fx.local_pos.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+            if main.intersects_sphere(pos, 3.0) && !request(models, &fx.uri) { break; }
+        }
+        //配件交接完成后保留落地实物，使用蓝图的楼层和矿井剖切范围。
+        self.moving.site_items.clear();
+        let mut request_more = true;
+        for &i in &self.scene.furniture.visible {
+            let f = &world.furniture[i];
+            let delivered = !f.built && f.delivery == sh_sim::installation::Delivery::OnSite;
+            if !request_more && !delivered { continue; }
+            if !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { continue; }
+            if request_more { request_more = request(models, &f.uri); }
+            if delivered && world.terrain.fixture_support_at(f.cell - IVec3::Y)
+                && let Some(kind) = models.reserve_model(world, &f.uri) {
+                self.moving.site_items.push((f.cell, kind, f.yaw));
+                if resources > 0 && models.ensure_resource_mesh(device, assets, kind) { resources -= 1; }
+            }
+        }
+        for site in &world.buildings {
+            if self.edited_site == Some(site.id) && site.phase == ConstructionPhase::Designing { continue; }
+            if site.phase == ConstructionPhase::Completed || !main.intersects_aabb(
+                site.origin.as_vec3() - Vec3::ONE, (site.origin + site.size).as_vec3() + Vec3::ONE,
+            ) { continue; }
+            for fx in &site.fixtures {
+                if fx.placed || !cut.entity_visible(fx.cell) { continue; }
+                let delivered = fx.delivered_to_site();
+                if !delivered && !request_more { continue; }
+                if !self.building_cut.planned_fixture_visible(site.id, fx.cell, assets.catalog.get(&fx.uri)) { continue; }
+                if request_more { request_more = request(models, &fx.uri); }
+                //墙挂件没有可摆放成品的地面，交付后由安装轮廓变色提示。
+                if !delivered || fx.wall_mounted { continue; }
+                let kind = fx.delivered.map(|item| item.resource_id())
+                    .or_else(|| models.reserve_model(world, fx.delivered_reserve.as_deref()?));
+                if let Some(kind) = kind {
+                    self.moving.site_items.push((fx.cell, kind, fx.yaw));
+                    if resources > 0 && models.ensure_resource_mesh(device, assets, kind) { resources -= 1; }
+                }
+            }
+        }
+        if !self.moving.sleeping_beds.is_empty() || !self.moving.patients.is_empty() {
+            for &i in &self.scene.furniture.visible {
+                if furnishings == 0 { break; }
+                let f = &world.furniture[i];
+                if let Some(qb) = self.moving.bed_model(world, f)
+                    && !models.has_entity_mesh(qb) && self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri))
+                {
+                    models.ensure_qb_mesh(device, assets, qb);
+                    furnishings -= 1;
+                }
+            }
+        }
+        self.moving.prepare_creatures(world, motion, cut, device, assets, models, main, shadow);
+    }
+}
+
+impl MovingObjects {
+    //仅实际使用的床切换被褥，保留原家具的比例、轮廓和选中标识。
+    pub(super) fn bed_model<'a>(&self, world: &'a GameWorld, f: &sh_sim::PlacedFurniture) -> Option<&'a str> {
+        if !f.is_bed || !f.built || !(self.sleeping_beds.contains(&f.id)
+            || f.occupant_citizen.is_some_and(|id| self.patients.contains(&id))) { return None; }
+        let id = world.resources.find(&f.uri)?;
+        world.resources.get(id).meta.furniture.as_ref()?.mounted_qb.as_deref()
+    }
+
+    //可见动物、怪物与防守装置优先加载骨架，同时纳入阴影视锥与地下剖面裁剪。
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_creatures(
+        &mut self, world: &GameWorld, motion: &RenderMotion, cut: &crate::map_marks::MiningCut,
+        device: &wgpu::Device, assets: &AssetDatabase, models: &mut ModelCache,
+        main: &Frustum, shadow: Option<&Frustum>,
+    ) {
+        let display_time = motion.display_time(world.sim_time);
+        let visible_sphere = |center: Vec3, radius: f32| -> bool {
+            main.intersects_sphere(center, radius)
+                || shadow.is_some_and(|s| s.intersects_sphere(center, radius))
+        };
+        let mut budget = 4;
+        let mut request = |path: &str| {
+            if budget == 0 || models.has_rigged_creature(path) { return; }
+            budget -= 1;
+            models.ensure_rigged_creature(device, assets, path);
+            if models.rigged_creature(path).is_none() {
+                models.ensure_qb_mesh(device, assets, path);
+            }
+        };
+        self.hostiles.clear();
+        let active_hostiles = world.hostiles.iter().enumerate()
+            .map(|(i, m)| (CreatureRef::Active(i), m, motion.sample(m.id, Pose::hostile(m))));
+        let removed_hostiles = world.flight_removals.hostiles.iter().enumerate().filter_map(|(i, (m, at))| {
+            motion.sample_before_impact(m.id, Pose::hostile(m), *at, display_time)
+                .map(|pose| (CreatureRef::Removed(i), m, pose))
+        });
+        for (slot, m, pose) in active_hostiles.chain(removed_hostiles) {
+            if m.kind.is_tentacle() && world.campaigns.titan.tentacles.iter().any(|t| t.unit == m.id) { continue; }
+            if m.kind != sh_sim::MonsterKind::TitanGary && !cut.entity_visible(pose.pos.floor().as_ivec3()) { continue; }
+            let radius = if m.kind == sh_sim::MonsterKind::TitanGary { 120.0 } else if m.kind.is_boss() { 5.0 } else { 2.5 };
+            if !visible_sphere(pose.pos + Vec3::Y * 1.5, radius) { continue; }
+            self.hostiles.push((slot, pose.align_bow(m, world)));
+            request(m.kind.qb_path_for_biome(world.biome));
+            if let Some(outfit) = world.expedition_outfit(m) { request(outfit); }
+        }
+        if world.scout_wolves().any(|(p, _, _)| visible_sphere(Vec3::from_array(p) + Vec3::Y, 3.0)) {
+            request(sh_sim::MonsterKind::GoblinWolf.qb_path());
+        }
+        for visitor in world.campaigns.visits.actors().chain(world.campaigns.titan.guests()) {
+            if visible_sphere(Vec3::from_array(visitor.position) + Vec3::Y, 3.0) {
+                request(visitor.qb);
+            }
+        }
+        self.wildlife.clear();
+        let active_wildlife = world.wild_critters.iter().enumerate().map(|(i, w)| {
+            (CreatureRef::Active(i), w, motion.sample(w.id, Pose::moving(w.pos, w.yaw, w.anim_time, w.moving)))
+        });
+        let removed_wildlife = world.flight_removals.wildlife.iter().enumerate().filter_map(|(i, (w, at))| {
+            let now = Pose::moving(w.pos, w.yaw, w.anim_time, w.moving);
+            motion.sample_before_impact(w.id, now, *at, display_time)
+                .map(|pose| (CreatureRef::Removed(i), w, pose))
+        });
+        for (slot, w, pose) in active_wildlife.chain(removed_wildlife) {
+            if !cut.entity_visible(pose.pos.floor().as_ivec3()) { continue; }
+            if !visible_sphere(pose.pos + Vec3::Y * 0.6, 1.8) { continue; }
+            self.wildlife.push((slot, pose));
+            request(w.qb_path(world));
+        }
+        //猎物已经离开野生动物列表，单独按猎夹位置预取其骨架。
+        for trap in world.trapping_zones.iter().flat_map(|z| &z.traps) {
+            if let Some(animal) = trap.caught && cut.entity_visible(trap.cell)
+                && visible_sphere(trap.cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5), 1.8) {
+                request(animal.kind.wild_model(world));
+            }
+        }
+        self.livestock.clear();
+        for (i, l) in world.livestock.iter().enumerate() {
+            let pose = motion.sample(l.id, Pose::moving(l.pos, l.yaw, l.anim_time, l.moving));
+            if !cut.entity_visible(pose.pos.floor().as_ivec3()) { continue; }
+            if !visible_sphere(pose.pos + Vec3::Y * 0.8, 1.8) { continue; }
+            self.livestock.push((i, pose));
+            request(l.qb_path(world));
+        }
+        drop(request);
+        for &(slot, _) in &self.hostiles {
+            if budget == 0 { break; }
+            let m = slot.get(&world.hostiles, &world.flight_removals.hostiles);
+            for (model, _) in world.hostile_gear(m) {
+                if models.ensure_equipment_mesh(device, assets, model, 0) {
+                    budget -= 1;
+                    if budget == 0 { break; }
+                }
+            }
+        }
+        let camps = world.camp_scenery().flat_map(|camp| {
+            camp.props.iter().enumerate().filter_map(move |(index, p)| {
+                if p.hp <= 0.0 { return None; }
+                let pos = camp.prop_world_pos(&world.terrain, index);
+                (cut.entity_visible(pos.floor().as_ivec3()) && visible_sphere(pos + Vec3::Y * 2.0, 14.0))
+                    .then_some(p.qb_path.as_str())
+            })
+        });
+        let has_turret = world.defenses.iter().any(|d| {
+            d.is_turret && visible_sphere(Vec3::from_array(d.pos) + Vec3::Y, 3.0)
+        });
+        let has_clamp = world.defenses.iter().any(|d| {
+            !d.is_turret && visible_sphere(Vec3::from_array(d.pos) + Vec3::Y * 0.5, 3.0)
+        });
+        let has_critter_trap = world.trapping_zones.iter().any(|tz| !tz.traps.is_empty());
+        for path in camps
+            .chain(has_turret.then_some(super::STRUCTURE_MODEL))
+            .chain(has_clamp.then_some(super::CLAMP_TRAP_MODEL))
+            .chain([true, false].into_iter().filter(|_| has_critter_trap).map(|armed| world.trapping_model(armed)))
+            .chain(world.pasture_zones.iter().filter(|p| !p.feed_piles.is_empty())
+                .filter_map(|p| p.definition(&world.resources).map(|d| d.feed_model.as_str())))
+        {
+            if budget == 0 { break; }
+            if !models.has_entity_mesh(path) {
+                models.ensure_qb_mesh(device, assets, path);
+                budget -= 1;
+            }
+        }
+    }
+}

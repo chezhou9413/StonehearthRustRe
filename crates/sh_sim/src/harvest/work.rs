@@ -1,0 +1,183 @@
+use glam::IVec3;
+use sh_assets::vanilla::materials::MaterialMask;
+
+use crate::calendar::SIM_SECONDS_PER_HOUR;
+use crate::scheduler::place_owned_resource;
+use crate::town::journal::JournalEvent;
+use crate::{AnimState, CitizenTask, GameWorld, HarvestKind, HeldTool, SimEvent, TownBannerBuff};
+
+impl GameWorld {
+    //植株生成时确定周期，同一株在历次采摘后沿用相同的浮动量。
+    pub(crate) fn renewal_period(&mut self, kind: HarvestKind) -> Option<f32> {
+        let base = kind.regrow_duration_in(&self.resources, self.biome)?;
+        let spread = kind.landscape(&self.resources, self.biome).map_or(0.0, |e| e.renewal_spread);
+        let seconds = (spread * 3600.0).round() as u32;
+        let extra = if seconds == 0 { 0 } else { 1 + self.next_rand_u32() % seconds };
+        Some(base + extra as f32 * SIM_SECONDS_PER_HOUR / 3600.0)
+    }
+
+    //按原版三段动作的帧数和速度推进。返回真时由派工器在本轮结束后移除采集点。
+    pub(crate) fn step_harvest(&mut self, i: usize, idx: usize, elapsed: f32, dt: f32) -> bool {
+        let node = &self.harvest_nodes[idx];
+        let (node_id, kind, pos) = (node.id, node.kind, node.pos);
+        let (anim, tool, frames, speed) = if kind.uses_chop_anim() {
+            (AnimState::Chop, Some(HeldTool::Axe), 35.0, 1.0)
+        } else if kind.uses_pickaxe() {
+            (AnimState::Work, Some(HeldTool::Pickaxe), 24.0, 2.0)
+        } else {
+            (AnimState::Fiddle, None, 100.0, 1.0)
+        };
+        let worker = &self.citizens[i];
+        let now = elapsed + dt * worker.effective_work_speed(&self.resources);
+        let duration = frames / (30.0 * speed);
+        //到达和真正收取时复核落脚点，封路或地形变化后不能隔墙继续清障。
+        if (elapsed == 0.0 || now >= duration)
+            && !crate::scheduler::collect_adjacent_cells_for_node(&self.terrain, node).contains(&worker.cell_pos()) {
+            crate::scheduler::interrupt_citizen_task(self, i, false);
+            return false;
+        }
+        let worker = &mut self.citizens[i];
+        let dir = pos - worker.pos;
+        if dir.x * dir.x + dir.z * dir.z > 1e-4 { worker.yaw = dir.x.atan2(dir.z); }
+        worker.set_anim(anim, false);
+        worker.held_tool = tool;
+        worker.anim_time = now * speed;
+        if (kind.uses_chop_anim() && elapsed < 0.2 && now >= 0.2) || (kind.uses_pickaxe() && now >= duration) {
+            self.events.push(SimEvent::HarvestHit { pos: worker.pos, yaw: worker.yaw, citizen_id: worker.id, kind });
+        }
+        if now < duration {
+            worker.task = CitizenTask::Harvest { node_id, swing_timer: now };
+            return false;
+        }
+
+        //一次动作只发放一次产物。中断时保留已扣的耐久，重新派工不重复发放。
+        let uproot = node.uproot;
+        let item = if uproot {
+            node.transplant_item(&self.resources, self.biome, worker.work_player())
+        } else {
+            kind.drop_resource(&self.resources, self.biome)
+                .or_else(|| kind.landscape(&self.resources, self.biome)?.guaranteed.first().copied())
+        };
+        let cost = if uproot {
+            let owner = worker.work_player();
+            let stand = worker.cell_pos();
+            let cost = node.durability;
+            let cell = self.harvest_drop_cell(stand, 0, 2);
+            let index = place_owned_resource(self, item.expect("收起的植株必须有对应实物"), cell, None, Some(owner));
+            self.dropped_items[index].marked_for_loot = true;
+            cost
+        } else {
+            self.collect_harvest(i, idx)
+        };
+        let node = &mut self.harvest_nodes[idx];
+        node.durability -= cost;
+        if node.durability > 0.0 {
+            self.citizens[i].task = CitizenTask::Harvest { node_id, swing_timer: now - duration };
+            return false;
+        }
+
+        if uproot {
+            self.events.push(SimEvent::ItemPickedUp { pos });
+        } else {
+            let berry_sound = kind.landscape(&self.resources, self.biome).is_some_and(|e| e.berry_sound);
+            self.events.push(SimEvent::HarvestComplete { pos, kind, berry_sound });
+        }
+        let remove = uproot || node.clear_permanently || node.renewal_period.is_none();
+        if let Some(period) = node.renewal_period.filter(|_| !remove) {
+            node.depleted = true;
+            node.regrow_timer = period;
+            self.harvest_index.set_marked(node, None);
+        } else {
+            if let Some((min, max)) = node.collision_bounds() {
+                self.terrain.remove_collision_box(min, max);
+            }
+            if kind.is_tree() {
+                self.journal_note(i, JournalEvent::Chop, "");
+            } else if matches!(kind, HarvestKind::EvilRoot | HarvestKind::Bramble(_)) {
+                self.reward_titan_harvest(i, kind);
+            }
+        }
+        if !kind.uses_chop_anim() && !kind.uses_pickaxe() {
+            crate::world_gameplay::traits::plant_contact(self, i);
+            if let Some(item) = item {
+                let name = self.resources.get(item).display_name.clone();
+                self.journal_note(i, JournalEvent::Gather, &name);
+            }
+        }
+        let worker = &mut self.citizens[i];
+        worker.held_tool = None;
+        worker.task = CitizenTask::Idle;
+        worker.idle_timer = 0.05;
+        remove
+    }
+
+    //伴生种子单独抽取，活力旗只降低产出木材时的耐久消耗。
+    fn collect_harvest(&mut self, i: usize, idx: usize) -> f32 {
+        let node = &self.harvest_nodes[idx];
+        let owner = node.harvest_owner.expect("采集任务须有下令城镇");
+        let kind = node.kind;
+        let stand = self.citizens[i].cell_pos();
+        let renewable = node.renewal_period.is_some();
+        //普通植株和地标共用完整的掉落组，概率产物和固定产物分别落地。
+        let resources = self.resources.clone();
+        if let Some(table) = kind.landscape(&resources, self.biome).and_then(|e| e.loot.as_ref()) {
+            let (items, _) = self.draw_owned_loot(owner, table);
+            self.drop_gathered_items(owner, stand, items);
+        }
+        let Some(item) = kind.drop_resource(&self.resources, self.biome) else { return 1.0; };
+        let p = if renewable {
+            if self.terrain.get(stand.x, stand.y, stand.z).is_air() && self.harvest_space_free(stand) { stand }
+            else { self.harvest_drop_cell(stand, 0, 2) }
+        } else {
+            self.harvest_drop_cell(stand, 0, 4)
+        };
+        place_owned_resource(self, item, p, None, Some(owner));
+        if kind.is_tree() && self.town(owner).has_banner(TownBannerBuff::Vitality)
+            && self.resources.get(item).meta.material_mask.intersects(MaterialMask(MaterialMask::WOOD)) {
+            1.0 / 1.3333
+        } else {
+            1.0
+        }
+    }
+
+    //采矿和植株的额外产物散落在工人身边，归下达任务的城镇。
+    pub(crate) fn drop_gathered_items(&mut self, owner: u8, stand: IVec3, items: Vec<crate::ResourceId>) {
+        for item in items {
+            let cell = self.harvest_drop_cell(stand, 1, 3);
+            place_owned_resource(self, item, cell, None, Some(owner));
+            if self.resources.get(item).meta.equipment.is_some() { self.equipment_dirty = true; }
+        }
+    }
+
+    //牧场和猎场可能位于营地边界，落点按作业位置选择，物品归属跟随作业城镇。
+    pub(crate) fn drop_animal_products(&mut self, owner: u8, stand: IVec3, kind: crate::ResourceId, count: usize) {
+        for _ in 0..count {
+            let cell = self.harvest_drop_cell(stand, 0, 2);
+            place_owned_resource(self, kind, cell, None, Some(owner));
+        }
+    }
+
+    //已经检查过站位，落货时再避开植株、散货和仓位。
+    fn harvest_space_free(&self, p: IVec3) -> bool {
+        !self.is_plot_blocked_by_obstacle(p)
+            && !self.dropped_items.iter().any(|d| d.cell == p)
+            && !self.stockpile_slots.iter().any(|s| s.cell == p)
+    }
+
+    //在工人能到达的同层地面上按产物范围分散放置，避开正在施工的格子。
+    fn harvest_drop_cell(&mut self, stand: IVec3, min: i32, max: i32) -> IVec3 {
+        let region = self.topology.region_of(stand);
+        let mut first = None;
+        for p in self.placement_cells(stand, min, max) {
+            if (region != 0 && self.topology.region_of(p) != region)
+                || !self.terrain.is_walkable(p.x, p.y, p.z)
+                || !self.terrain.get(p.x, p.y, p.z).is_air() || self.construction_at(p) { continue; }
+            first.get_or_insert(p);
+            if self.harvest_space_free(p) { return p; }
+        }
+        //同层空地用尽后，从工人脚下沿台阶寻找可达的干地。
+        crate::scheduler::drop_cells(self, stand, 1, None).into_iter()
+            .find(|&p| (region == 0 || self.topology.region_of(p) == region) && self.harvest_space_free(p))
+            .or(first).unwrap_or(stand)
+    }
+}

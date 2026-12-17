@@ -1,0 +1,238 @@
+use super::{Delivery, ItemSource, StockSelection};
+use crate::storage::ItemQuality;
+use crate::{GameWorld, ResourceId};
+use glam::IVec3;
+use serde::{Deserialize, Serialize};
+
+//房主确认实际创建的蓝图，并按预约后的同品质余量决定是否保持放置工具。
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct PlacementReceipt {
+    pub furniture_id: Option<u32>,
+    pub more_items: bool,
+}
+
+//位置冲突时可继续选址，缺货或超过城镇上限时结束本次放置。
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum PlacementError { InvalidLocation, Unavailable, LimitReached, GolemLimit, Denied, MoveUnavailable }
+
+impl PlacementError {
+    //本机与联机共用相同的失败提示。
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::InvalidLocation => "这里没有足够的空间或支撑，请换一个位置。",
+            Self::Unavailable => "所选物品已用完或被预约，请重新选择。",
+            Self::LimitReached => "本城这类机关的名额已满，待安装的物品和已开工的建筑配件也占用名额。",
+            Self::GolemLimit => "魔像部署名额已满，待安装的魔像也占用名额。请收起魔像或提升地术师等级。",
+            Self::Denied => "当前房间不允许立即放置。",
+            Self::MoveUnavailable => "该家具已被取走、占用或无法搬迁，请重新选择。",
+        }
+    }
+}
+
+pub type PlacementResult = Result<PlacementReceipt, PlacementError>;
+
+//仅在下单时使用本次查到的下标，预约完成后由蓝图编号关联实物。
+enum PlacementStock {
+    Ground(usize),
+    Container { furniture: usize, slot: usize },
+    Reserve { key: String, cell: IVec3 },
+}
+
+impl GameWorld {
+    //同一份货源规则用于挑选最近的实物和判断可否继续放置。
+    fn placement_sources(&self, owner: u8, rid: ResourceId, selected: Option<StockSelection>)
+        -> impl Iterator<Item = (IVec3, PlacementStock)> + '_ {
+        let accepts = move |source, quality| match selected {
+            Some(StockSelection::Exact(item)) => item == source,
+            Some(StockSelection::Quality(q)) => q == quality,
+            None => true,
+        };
+        let ground = self.dropped_items.iter().enumerate()
+            .filter(move |(_, d)| d.kind == rid && d.reserved_by.is_none() && self.intact_unit(d)
+                && accepts(ItemSource::Ground(d.id), d.quality) && self.drop_owner(d) == owner)
+            .map(|(index, d)| (d.cell, PlacementStock::Ground(index)));
+        let boxes = self.ready_box_units(owner).filter(move |lot| lot.kind == rid)
+            .filter_map(move |lot| {
+                let f = &self.furniture[lot.furniture];
+                let maker = f.storage.as_ref()?.items[lot.slot].maker;
+                let source = ItemSource::Container(f.id, lot.quality, maker);
+                accepts(source, lot.quality).then_some((f.cell, PlacementStock::Container {
+                    furniture: lot.furniture, slot: lot.slot,
+                }))
+            });
+        ground.chain(boxes)
+    }
+
+    //账本只提供普通品质，指定货位时不能改从营地领取。
+    fn placement_account(&self, owner: u8, rid: ResourceId, selected: Option<StockSelection>) -> Option<String> {
+        if matches!(selected, None | Some(StockSelection::Quality(ItemQuality::Normal))) {
+            return self.free_fixture_account(owner, rid).map(|(key, _)| key);
+        }
+        None
+    }
+
+    //返回优先货源和当前是否能送达。手动放置允许提前预约，自动补建等工人能走通再领货。
+    fn placement_stock(&self, owner: u8, rid: ResourceId, target: &crate::PlacedFurniture,
+        selected: Option<StockSelection>) -> Option<(PlacementStock, bool)> {
+        let mut sources = self.placement_sources(owner, rid, selected).peekable();
+        let account = self.placement_account(owner, rid, selected);
+        if sources.peek().is_none() && account.is_none() { return None; }
+        let stands = self.installation_stands(target);
+        let geomancer = self.resources.get(rid).meta.summon_stone;
+        let crew: Vec<_> = self.citizens.iter().filter(|c| c.work_player() == owner && !c.is_incapacitated()
+            && (!geomancer || c.job == crate::JobId::Geomancer) && crate::ai::JobCapabilities::for_citizen(self, c).place)
+            .map(|c| self.topology.region_of(c.cell_pos())).filter(|&r| r != 0).collect();
+        let mut regions = Vec::new();
+        for p in stands {
+            let region = self.topology.region_of(p);
+            if region != 0 && !regions.contains(&region) { regions.push(region); }
+        }
+        //暂无工人时仍可预先下单。同样可达时仍选离落点最近的实物。
+        let rank = |goals: Vec<IVec3>| goals.into_iter().map(|p| self.topology.region_of(p))
+            .filter(|r| regions.contains(r)).map(|r| u8::from(!crew.contains(&r))).min().unwrap_or(2);
+        let ground = |p| rank(crate::scheduler::adjacent_preferred_cells(&self.terrain, p));
+        let mut best = None;
+        for (pos, stock) in sources {
+            let distance = (pos - target.cell).length_squared();
+            if matches!(best, Some(((0, d), _)) if d <= distance) { continue; }
+            let access = match stock {
+                PlacementStock::Ground(_) | PlacementStock::Reserve { .. } => ground(pos),
+                PlacementStock::Container { furniture, .. } => rank(self.installation_stands(&self.furniture[furniture])),
+            };
+            let score = (access, distance);
+            if best.as_ref().is_none_or(|(old, _)| score < *old) { best = Some((score, stock)); }
+        }
+        //只有营地的普通库存更容易送达，或确实没有实物时才兑现账本。
+        if !matches!(best, Some(((0, _), _)))
+            && let Some(key) = account
+            && let Some(player) = self.players.iter().find(|p| p.player_id == owner && p.is_camp_placed)
+            && let Some(cell) = crate::scheduler::drop_cells(self, glam::Vec3::from_array(player.camp_center)
+                .floor().as_ivec3(), 1, Some(owner)).into_iter().next()
+        {
+            let access = ground(cell);
+            if best.as_ref().is_none_or(|((old, _), _)| access < *old) {
+                return Some((PlacementStock::Reserve { key, cell }, access == 0));
+            }
+        }
+        best.map(|((access, _), stock)| (stock, access == 0))
+    }
+
+    //本地和网络请求都从物品定义读取碰撞信息，普通放置只创建搬运安装任务。
+    pub fn submit_placement(&mut self, owner: u8, uri: String, cell: IVec3, yaw: f32,
+        instant: bool, selected: Option<StockSelection>) -> PlacementResult {
+        let rid = self.resources.find(&uri).ok_or(PlacementError::Unavailable)?;
+        if self.resources.get(rid).meta.open_loot { return Err(PlacementError::Unavailable); }
+        let spec = self.resources.get(rid).meta.furniture.as_ref().ok_or(PlacementError::Unavailable)?;
+        if !instant && spec.hide_placement_ui { return Err(PlacementError::Unavailable); }
+        let blocks = spec.blocks_walk;
+        if instant {
+            if selected.is_some() || (owner != 0 && !self.mp_settings.game_speed_anarchy) {
+                return Err(PlacementError::Denied);
+            }
+            let meta = &self.resources.get(rid).meta;
+            if !yaw.is_finite() || !self.terrain.in_bounds(cell.x, cell.y, cell.z)
+                || ((meta.summon_stone || meta.golem.is_some() || meta.geomancy.is_some())
+                    && (!self.installation_cell_allowed(rid, cell, yaw, None, None)
+                        || self.installation_blocker(rid, cell, yaw).is_some())) {
+                return Err(PlacementError::InvalidLocation);
+            }
+            if let Some(species) = self.sapling_species(rid) {
+                if !self.installation_cell_allowed(rid, cell, yaw, None, None) { return Err(PlacementError::InvalidLocation); }
+                self.plant_sapling(owner, species, cell, yaw);
+                return Ok(PlacementReceipt { furniture_id: None, more_items: true });
+            }
+            use crate::geomancy::InstallationEffect;
+            let furniture_id = match self.activate_geomancer_stone(owner, &uri, cell, yaw, None) {
+                InstallationEffect::Rejected => return Err(PlacementError::InvalidLocation),
+                InstallationEffect::Consumed => None,
+                InstallationEffect::Installed => {
+                    let id = self.dev_instant_place_furniture(owner, uri, cell, yaw, blocks);
+                    Some(id)
+                }
+            };
+            self.refresh_town_caps(owner);
+            return Ok(PlacementReceipt { furniture_id, more_items: true });
+        }
+        if let Some(error) = self.placement_limit(owner, rid) { return Err(error); }
+        let id = self.order_installation(owner, rid, cell, yaw, blocks, selected)?;
+        let more_items = !matches!(selected, Some(StockSelection::Exact(_))) && self.placement_limit(owner, rid).is_none() &&
+            (self.placement_sources(owner, rid, selected).next().is_some()
+                || self.placement_account(owner, rid, selected).is_some());
+        Ok(PlacementReceipt { furniture_id: Some(id), more_items })
+    }
+
+    //预约地面实物或箱内货位，保留数量、品质与作者。
+    fn order_installation(&mut self, owner: u8, rid: ResourceId, cell: IVec3, yaw: f32,
+        blocks: bool, selected: Option<StockSelection>) -> Result<u32, PlacementError> {
+        if !self.installation_cell_allowed(rid, cell, yaw, None, None) {
+            return Err(PlacementError::InvalidLocation);
+        }
+        let uri = self.resources.get(rid).uri.clone();
+        let target = crate::PlacedFurniture::new(0, uri, cell, yaw, false, blocks, None);
+        let (source, _) = self.placement_stock(owner, rid, &target, selected).ok_or(PlacementError::Unavailable)?;
+        let id = self.place_furniture_blueprint(owner, target.uri, cell, yaw, blocks);
+        self.reserve_installation(self.furniture.len() - 1, rid, source);
+        Ok(id)
+    }
+
+    //只在原件移走、占地释放后验证地面。炮身瞄准方向不影响底座朝向。
+    pub(crate) fn request_gizmo_replacement(&mut self, old: &crate::PlacedFurniture, kind: ResourceId) {
+        if !self.installation_cell_allowed(kind, old.cell, old.yaw, None, Some(IVec3::Y)) { return; }
+        self.place_furniture_blueprint(old.owner, old.uri.clone(), old.cell, old.yaw, old.blocks_walk);
+        let target = self.furniture.last_mut().expect("补建蓝图已登记");
+        target.building_id = old.building_id;
+        target.delivery = Delivery::AwaitingReplacement;
+    }
+
+    //同一轮内，同城同款缺货只查一次。每笔成功预约都会立刻从后续候选里扣除。
+    pub(crate) fn supply_gizmo_replacements(&mut self) {
+        let mut missing = Vec::new();
+        for index in 0..self.furniture.len() {
+            let f = &self.furniture[index];
+            if f.delivery != Delivery::AwaitingReplacement || self.dismantling_fixture(f) { continue; }
+            let kind = f.gizmo.expect("战损补建必须对应机关").kind;
+            let key = (f.owner, kind);
+            if missing.contains(&key) { continue; }
+            match self.placement_stock(f.owner, kind, f, None) {
+                None => missing.push(key),
+                Some((_, false)) => continue,
+                Some((source, true)) => {
+                    self.reserve_installation(index, kind, source);
+                    self.rev_world_state = self.rev_world_state.wrapping_add(1);
+                }
+            }
+        }
+    }
+
+    //新下单和补建共用实物预约，品质和制作者来自这次领到的成品。
+    fn reserve_installation(&mut self, index: usize, kind: ResourceId, source: PlacementStock) {
+        let id = self.furniture[index].id;
+        let (source, quality, maker) = match source {
+            PlacementStock::Reserve { key, cell } => {
+                let owner = self.furniture[index].owner;
+                *self.reserve_entry(owner, &key) -= 1;
+                let at = crate::scheduler::place_owned_resource(self, kind, cell, None, Some(owner));
+                let item = &mut self.dropped_items[at];
+                item.reserved_by = Some(id);
+                (ItemSource::Ground(item.id), item.quality, item.maker)
+            }
+            PlacementStock::Ground(index) => {
+                let item = &mut self.dropped_items[index];
+                item.reserved_by = Some(id);
+                (ItemSource::Ground(item.id), item.quality, item.maker)
+            }
+            PlacementStock::Container { furniture, slot } => {
+                let container = &mut self.furniture[furniture];
+                let st = container.storage.as_mut().unwrap();
+                let unit = st.take_unit_at(slot, &self.resources);
+                st.installation_claims.push((id, unit));
+                (ItemSource::Container(container.id, unit.quality, unit.maker), unit.quality, unit.maker)
+            }
+        };
+        let target = &mut self.furniture[index];
+        target.delivery = Delivery::Waiting(source);
+        target.quality = quality;
+        target.maker = maker;
+        self.ledger.mark_dirty();
+    }
+}

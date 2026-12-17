@@ -1,0 +1,124 @@
+use glam::{IVec3, Vec3};
+use sh_assets::vanilla::{VanillaData, raids::wild::Kind};
+
+use crate::{CampKind, CampaignState, EnemyCamp, GameWorld, VoxelWorld};
+
+impl EnemyCamp {
+    //采用实体布局的营地在放置时固定高度，挖掘后仍能按原位置移除碰撞。
+    pub fn has_layout(&self) -> bool {
+        matches!(self.kind, CampKind::UndeadCrypt | CampKind::GoblinWolfOutpost
+            | CampKind::Wild(Kind::Thieves | Kind::Raiders | Kind::Scouts))
+    }
+
+    //索敌先按整座营地的范围筛选，再检查各个构件。
+    pub(crate) fn layout_radius(&self, data: &VanillaData) -> f32 {
+        (match self.kind {
+            CampKind::UndeadCrypt => data.crypt.radius,
+            CampKind::GoblinWolfOutpost => data.tribute.aftermath.outpost.radius,
+            CampKind::Wild(kind) => data.raid_parties.wild.sites[&kind].radius,
+            _ => unreachable!("只有实体布局的营地才有布局半径"),
+        }) as f32
+    }
+
+    //烛台在墓室倒塌后熄灭，不单独作为攻击目标或视线遮挡。
+    pub fn is_decoration(&self, data: &VanillaData, part: usize) -> bool {
+        self.kind == CampKind::UndeadCrypt && data.crypt.parts[part].candle
+    }
+
+    //绑定各构件所在地面的高度并登记占地，选址阶段已核对这些格子。
+    pub(crate) fn install_layout(&mut self, terrain: &mut VoxelWorld, data: &VanillaData) {
+        let origin = Vec3::from_array(self.center).floor().as_ivec3();
+        for prop in &mut self.props {
+            let [x, _, z] = prop.offset;
+            let y = terrain.surface_y(origin.x + x as i32, origin.z + z as i32).expect("营地构件需要地面");
+            prop.offset[1] = (y + 1) as f32 - self.center[1];
+        }
+        self.sync_layout(terrain, data, None, true);
+    }
+
+    //查询世界坐标下的占地，独立保留栏杆之间和门洞内的空格。
+    pub fn piece_boxes<'a>(&self, data: &'a VanillaData, part: usize)
+        -> impl Iterator<Item = (IVec3, IVec3)> + use<'a>
+    {
+        let base = (Vec3::from_array(self.center) + Vec3::from_array(self.props[part].offset)).floor().as_ivec3();
+        let piece = match self.kind {
+            CampKind::UndeadCrypt => &data.crypt.parts[part].piece,
+            CampKind::GoblinWolfOutpost => data.tribute.aftermath.outpost.pieces()[part],
+            CampKind::Wild(kind) => data.raid_parties.wild.sites[&kind].fire.as_ref().expect("野外营地需要火塘"),
+            _ => unreachable!("只有实体布局的营地才有构件碰撞"),
+        };
+        piece.bounds.iter().map(move |&(lo, hi)| (base + lo, base + hi))
+    }
+
+    //构件被毁和烛台熄灭都只释放自身的碰撞盒。
+    pub(crate) fn set_camp_piece(&self, terrain: &mut VoxelWorld, data: &VanillaData, part: usize, present: bool) {
+        for (lo, hi) in self.piece_boxes(data, part) {
+            terrain.update_collision(lo, hi, present, !self.is_decoration(data, part));
+        }
+    }
+
+    //增量快照只更新实际改变的构件。主墓室清场后转入遗迹的围栏不重复占地。
+    pub(crate) fn sync_layout(&self, terrain: &mut VoxelWorld, data: &VanillaData, other: Option<&Self>, present: bool) {
+        for (part, piece) in self.props.iter().enumerate() {
+            if piece.hp <= 0.0 { continue; }
+            if let Some(camp) = other && self.kind == camp.kind && self.center == camp.center
+                && camp.props.get(part).is_some_and(|p| p.hp > 0.0 && p.offset == piece.offset) { continue; }
+            self.set_camp_piece(terrain, data, part, present);
+        }
+    }
+
+    //从攻击者一侧寻找最近的墙面，留在外侧以免最后一段飞行被目标自身截断。
+    pub(crate) fn piece_contact(&self, data: &VanillaData, part: usize, from: Vec3) -> Vec3 {
+        let anchor = Vec3::from_array(self.center) + Vec3::from_array(self.props[part].offset);
+        let mut point = anchor;
+        let mut distance = f32::INFINITY;
+        for (lo, hi) in self.piece_boxes(data, part) {
+            let lo = lo.as_vec3();
+            let hi = hi.as_vec3();
+            let candidate = Vec3::new(
+                from.x.clamp(lo.x - 0.01, hi.x + 0.01),
+                from.y.clamp(lo.y, (hi.y - 1.5).max(lo.y)),
+                from.z.clamp(lo.z - 0.01, hi.z + 0.01),
+            );
+            let d2 = candidate.distance_squared(from);
+            if d2 < distance {
+                point = candidate;
+                distance = d2;
+            }
+        }
+        point
+    }
+}
+
+impl GameWorld {
+    //仍有敌情的营地和清剿后留下的建筑共用渲染和命中查询。
+    pub fn camp_scenery(&self) -> impl Iterator<Item = &EnemyCamp> {
+        self.enemy_camps.iter().chain(&self.campaigns.crypt_ruins)
+    }
+
+    //读档和开发指令清场分别重建或移除全部营地占地。
+    pub(crate) fn sync_all_camp_layouts(&mut self, present: bool) {
+        for camp in self.enemy_camps.iter().chain(&self.campaigns.crypt_ruins)
+            .filter(|c| c.has_layout()) {
+            let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+            camp.sync_layout(&mut self.terrain, data, None, present);
+        }
+    }
+
+    //客机在替换世界状态前比较新旧营地，避免每次同步都重做寻路区域。
+    pub fn sync_remote_camp_layouts(&mut self, incoming: &[EnemyCamp], campaigns: &CampaignState) {
+        let previous = self.enemy_camps.iter().chain(&self.campaigns.crypt_ruins)
+            .filter(|camp| camp.has_layout());
+        let current = incoming.iter().chain(&campaigns.crypt_ruins)
+            .filter(|camp| camp.has_layout());
+        let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+        for camp in previous.clone() {
+            let other = current.clone().find(|c| c.id == camp.id);
+            camp.sync_layout(&mut self.terrain, data, other, false);
+        }
+        for camp in current {
+            let other = previous.clone().find(|c| c.id == camp.id);
+            camp.sync_layout(&mut self.terrain, data, other, true);
+        }
+    }
+}

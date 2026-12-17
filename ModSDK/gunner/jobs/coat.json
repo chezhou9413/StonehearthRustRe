@@ -1,0 +1,35 @@
+{
+  "type": "entity",
+  "components": {
+    "model_variants": {
+      "default": {
+        "layer": "clothing",
+        "transparent": false,
+        "models": [
+          "file(coat.qb)"
+        ]
+      },
+      "female": {
+        "layer": "clothing",
+        "transparent": false,
+        "models": [
+          "file(coat_female.qb)"
+        ]
+      }
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "torso",
+      "ilevel": 5,
+      "no_drop": true
+    }
+  },
+  "entity_data": {
+    "stonehearth:combat:armor_data": {
+      "base_damage_reduction": 4
+    },
+    "stonehearth:catalog": {
+      "display_name": "铜翼哨队长衣",
+      "icon": "/gunner/icons/coat.png"
+    }
+  }
+}

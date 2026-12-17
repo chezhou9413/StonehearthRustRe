@@ -1,0 +1,17 @@
+{
+  "calorie_interval_seconds": [1801, 3600],
+  "priority": [0.4, 1.0],
+  "hunger_step": 0.33,
+  "mealtime_threshold": 0.02,
+  "recent_meal_discount": 0.1,
+  "ground_radius": [3, 5],
+  "default_effect_loops": 3,
+  "camp_food": {
+    "bug_meat_stew": "stonehearth:food:bug_meat_stew",
+    "hearty_stew": "stonehearth:food:bug_meat_stew",
+    "cake_layered": "stonehearth:food:cake_layered",
+    "layered_cake": "stonehearth:food:cake_layered",
+    "corn_bread": "stonehearth:food:corn_bread",
+    "jerky": "stonehearth:rabbit_jerky"
+  }
+}

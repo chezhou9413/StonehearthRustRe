@@ -1,0 +1,9 @@
+{
+  "type": "buff",
+  "axis": "buff",
+  "modifiers": {
+    "multiplicative_target_armor_modifier": {
+      "add": -0.1
+    }
+  }
+}

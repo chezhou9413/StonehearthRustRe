@@ -1,0 +1,94 @@
+use serde::{Deserialize, Serialize};
+use sh_assets::i18n::{resolve_text, t};
+
+use super::{GameWorld, GoblinWarStage, MonsterKind, SIM_SECONDS_PER_HOUR, Tribute};
+use crate::{BulletinKind, campaigns_step::{EVT_CHIEF_DEATH, EVT_SCOUT_WARNING}};
+
+//酋长遗言和旅人预警可以同时留在列表，各自保存页号和公告编号。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(super) struct Aftermath {
+    speaker: String,
+    camp: Option<[f32; 3]>,
+    last_words: Option<(u32, usize)>,
+    traveller: Option<(u32, usize)>,
+    warning_at: Option<f32>,
+}
+
+impl Tribute {
+    //对话框只跟随同一封来信的下一页。
+    pub(crate) fn aftermath_bulletin(&self, event: u32) -> Option<u32> {
+        match event {
+            EVT_CHIEF_DEATH => self.aftermath.last_words,
+            EVT_SCOUT_WARNING => self.aftermath.traveller,
+            _ => None,
+        }.map(|(id, _)| id)
+    }
+}
+
+impl GameWorld {
+    //提前保存角色名，避免酋长从世界移除后遗言中出现未替换的语言占位符。
+    pub(super) fn remember_chief(&mut self, id: u32) {
+        let boss = self.hostiles.iter().find(|h| h.camp_id == Some(id) && h.kind == MonsterKind::GoblinChieftain)
+            .expect("掠夺营地驻军包含酋长");
+        let story = &mut self.campaigns.tribute.aftermath;
+        story.speaker = boss.custom_name.clone().unwrap_or_else(|| boss.kind.label().to_owned());
+        story.camp = Some(boss.pos);
+    }
+
+    //酋长死亡立刻结束第一幕，剩余的营地建筑和清剿奖励单独结算。
+    pub(super) fn on_chief_death(&mut self) {
+        self.campaigns.tribute.recall_raids();
+        if let Some(id) = self.campaigns.tribute.camp { self.release_raid_stores(id); }
+        self.campaigns.goblin_war = GoblinWarStage::ForwardScoutsPending;
+        let rules = &self.resources.vanilla.as_ref().unwrap().tribute.aftermath;
+        let due = self.sim_time + rules.warning_hours * SIM_SECONDS_PER_HOUR;
+        self.campaigns.tribute.aftermath.warning_at = Some(due);
+        self.post_chief_page(EVT_CHIEF_DEATH, 0);
+    }
+
+    //预警和下一幕计时同时开始，不要求玩家先读完来信。
+    pub(crate) fn step_scout_warning(&mut self) {
+        let story = &mut self.campaigns.tribute.aftermath;
+        let Some(at) = story.warning_at else { return };
+        if self.sim_time < at { return; }
+        story.warning_at = None;
+        let hours = self.resources.vanilla.as_ref().unwrap().tribute.aftermath.camp_hours;
+        self.campaigns.tribute.scouts.next_at = Some(at + hours * SIM_SECONDS_PER_HOUR);
+        self.post_chief_page(EVT_SCOUT_WARNING, 0);
+    }
+
+    //两段对白从挂载包读取立绘、正文和原有的下一页或确认按钮。
+    fn post_chief_page(&mut self, event: u32, index: usize) {
+        let rules = &self.resources.vanilla.as_ref().unwrap().tribute.aftermath;
+        let lines = if event == EVT_CHIEF_DEATH { &rules.death } else { &rules.warning };
+        let story = &self.campaigns.tribute.aftermath;
+        let next = if let Some(line) = lines.get(index) {
+            let text = |key: &str| resolve_text(key).replace("[name(i18n_data.boss)]", &story.speaker);
+            let title = text(&line.title);
+            let message = text(&line.message);
+            let name = text(&line.dialog_title);
+            let portrait = line.portrait.trim_start_matches('/').to_owned();
+            let focus = if event == EVT_CHIEF_DEATH { story.camp } else { Some(self.camp_center.to_array()) };
+            let id = self.push_bulletin(BulletinKind::Quest, title, message, Some(event), vec![t(&line.choice)]);
+            let b = &mut self.bulletins[0];
+            b.portrait_path = Some(portrait);
+            b.speaker_name = Some(name);
+            b.focus_pos = focus;
+            Some((id, index))
+        } else { None };
+        let story = &mut self.campaigns.tribute.aftermath;
+        if event == EVT_CHIEF_DEATH { story.last_words = next; }
+        else { story.traveller = next; }
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
+    //已翻过的旧页不能再次提交，也不能替另一封信确认。
+    pub(crate) fn reply_chief_page(&mut self, id: u32, event: u32) {
+        let story = &self.campaigns.tribute.aftermath;
+        let page = if event == EVT_CHIEF_DEATH { story.last_words } else { story.traveller };
+        if let Some((current, index)) = page && current == id {
+            self.bulletins.retain(|b| b.id != id);
+            self.post_chief_page(event, index + 1);
+        }
+    }
+}

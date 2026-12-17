@@ -1,0 +1,22 @@
+{
+  "tracks": {
+    "flint_1": {
+      "type": "sound_effect",
+      "duration": 300,
+      "start_time": 500,
+      "min_distance": 20,
+      "falloff": 5,
+      "volume": 40,
+      "track": "stonehearth:sounds:flint_01_sound"
+    },
+    "flint_2": {
+      "type": "sound_effect",
+      "duration": 300,
+      "start_time": 2000,
+      "min_distance": 20,
+      "falloff": 5,
+      "volume": 40,
+      "track": "stonehearth:sounds:flint_02_sound"
+    }
+  }
+}

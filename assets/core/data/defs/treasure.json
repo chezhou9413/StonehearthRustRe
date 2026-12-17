@@ -1,0 +1,32 @@
+{
+  "currency": "stonehearth:loot:gold",
+  "lucky_pot": "stonehearth:weather:lucky:pot_of_gold",
+  "scatter": [1, 3],
+  "camps": {
+    "goblin_raid": {
+      "encounter": "stonehearth/data/gm/campaigns/goblin_war/arcs/trigger/raidcamp/encounters/goblin_raiding_camp_1.json"
+    },
+    "goblin_scouts": {
+      "encounter": "stonehearth/data/gm/campaigns/goblin_war/arcs/challenge/forward_scouts/encounters/create_scout_camp.json"
+    },
+    "kobold_outpost": {
+      "encounter": "stonehearth/data/gm/campaigns/orc_war/arcs/trigger/old_khan/encounters/create_green_tier_camp.json"
+    },
+    "orc_blue": {
+      "encounter": "stonehearth/data/gm/campaigns/orc_war/arcs/trigger/old_khan/encounters/create_blue_tier_camp.json"
+    },
+    "orc_red": {
+      "encounter": "stonehearth/data/gm/campaigns/orc_war/arcs/trigger/old_khan/encounters/create_red_tier_camp.json"
+    },
+    "orc_purple": {
+      "encounter": "stonehearth/data/gm/campaigns/orc_war/arcs/trigger/old_khan/encounters/create_purple_tier_camp.json"
+    },
+    "orc_warchief": {
+      "encounter": "stonehearth/data/gm/campaigns/orc_war/arcs/trigger/old_khan/encounters/create_warchief_boss_camp.json"
+    },
+    "undead_crypt": {
+      "encounter": "stonehearth:mixins:encounter:crypt_loot_chest",
+      "on_clear": true
+    }
+  }
+}

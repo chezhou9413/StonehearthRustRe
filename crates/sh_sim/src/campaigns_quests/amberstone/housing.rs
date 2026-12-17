@@ -1,0 +1,105 @@
+use crate::PlacedFurniture;
+use super::{BulletinKind, GameWorld, State, EVT_AMBERSTONE_1, P_BUNNY_ENVOY};
+
+//每座基座独立记录可分配的床位，面板和入住确认共用同一份判定。
+pub struct ClanHousing {
+    pub pedestal: u32,
+    pub pos: glam::Vec3,
+    pub beds: Vec<u32>,
+    pub unreachable: Vec<(u32, glam::Vec3)>,
+    pub has_entry: bool,
+    pub required: usize,
+    pub appeal: f32,
+    pub min_appeal: f32,
+    pub radius: i32,
+}
+
+impl ClanHousing {
+    //床位和环境必须在同一处达标。
+    pub fn ready(&self) -> bool {
+        self.beds.len() >= self.required && self.appeal >= self.min_appeal
+    }
+}
+
+impl GameWorld {
+    //已打包、准备拆除或正在搬迁的设施不能用于接待新居民。
+    fn clan_fixture_in_place(&self, f: &PlacedFurniture) -> bool {
+        f.owner == 0 && f.built && !f.should_restock && !self.dismantling_fixture(f)
+            && !self.fixture_relocating(f.id)
+    }
+
+    //只有从迁入点走得到的空床才计入，记录其余空床供玩家定位。
+    pub fn amberstone_housing_at(&self, base: &PlacedFurniture) -> Option<ClanHousing> {
+        let h = &self.resources.vanilla.as_ref()?.amberstone.housing;
+        if base.uri != h.pedestal || !self.clan_fixture_in_place(base) { return None; }
+        let entry = self.arrival_ground(0).map(|(_, _, region)| region);
+        let mut beds = Vec::new();
+        let mut unreachable = Vec::new();
+        for bed in self.furniture.iter().filter(|f| {
+            f.is_bed && !f.for_travelers && f.owner_citizen.is_none()
+                && f.occupant_citizen.is_none() && f.reserved_by.is_none()
+                && (f.cell - base.cell).abs().max_element() <= h.radius
+                && self.clan_fixture_in_place(f) && !self.traveler_has_bed(f.id)
+        }) {
+            if entry.is_some_and(|region| self.installation_stands(bed).into_iter()
+                .any(|p| self.topology.region_of(p) == region)) {
+                beds.push(bed.id);
+            } else {
+                unreachable.push((bed.id, bed.pos));
+            }
+        }
+        Some(ClanHousing {
+            pedestal: base.id, pos: base.pos, beds, unreachable, has_entry: entry.is_some(), required: h.residents.len(), radius: h.radius,
+            appeal: crate::survival::local_appeal_score(self, base.pos), min_appeal: h.min_appeal,
+        })
+    }
+
+    //优先选择能立即入住的基座，尚未达标时显示床位最齐、魅力最高的一处。
+    pub fn amberstone_housing(&self) -> Option<ClanHousing> {
+        self.furniture.iter().filter_map(|f| self.amberstone_housing_at(f)).max_by(|a, b| {
+            a.ready().cmp(&b.ready())
+                .then_with(|| a.beds.len().min(a.required).cmp(&b.beds.len().min(b.required)))
+                .then_with(|| a.appeal.total_cmp(&b.appeal))
+        })
+    }
+
+    //接受邀请时赠送一次基座，后续复查只更新安置进度。
+    pub(super) fn offer_housing(&mut self) {
+        self.clan_loot("21_residents_spawn_a");
+        let h = &self.resources.vanilla.as_ref().expect("氏族定义尚未加载").amberstone.housing;
+        let text = format!("放置氏族赠送的基座，在 {} 格内准备 {} 张从营地能走到的空闲居民床，并把基座处的魅力提高到 {}。打开城镇战役页可查看进度和位置。",
+            h.radius, h.residents.len(), h.min_appeal);
+        self.clan_message(BulletinKind::Quest, "琥珀石氏族想在此定居",
+            &text, P_BUNNY_ENVOY, None, Vec::new(), Some(self.camp_center.to_array()));
+    }
+
+    //基座达标后由代表来信，等待玩家确认。
+    pub(super) fn check_clan_housing(&mut self) {
+        if self.amberstone_housing().is_some_and(|home| home.ready()) {
+            self.begin_clan_dialog(EVT_AMBERSTONE_1, "21_residents_outro_a");
+        }
+    }
+
+    //来信期间可能有居民占床或搬走设施，确认时重新核对并绑定两位新住户。
+    pub(super) fn settle_rabbit_families(&mut self) {
+        if self.campaigns.rabbit_residents_settled { return; }
+        self.topology.ensure_fresh(&mut self.terrain);
+        let Some(home) = self.amberstone_housing().filter(ClanHousing::ready) else {
+            self.campaigns.amberstone = State::Housing;
+            self.clan_note("安置条件有变化", "请检查基座、空闲居民床、通往床边的道路和周围的魅力。条件满足后，氏族会再次来信。", P_BUNNY_ENVOY);
+            return;
+        };
+        let names = self.resources.vanilla.as_ref().expect("氏族定义尚未加载").amberstone.housing.residents.clone();
+        let mut arrivals = Vec::new();
+        for (name, bed) in names.iter().zip(home.beds) {
+            let (id, label) = self.spawn_rabbit_clan_ally(name);
+            let bed = self.furniture.iter_mut().find(|f| f.id == bed).expect("定居时床位应仍在原处");
+            bed.owner_citizen = Some(id);
+            arrivals.push(label);
+        }
+        self.campaigns.rabbit_residents_settled = true;
+        self.refresh_town_caps(0);
+        self.clan_note("琥珀石氏族定居", &format!("{}已加入城镇，并分配了床位。", arrivals.join("和")), P_BUNNY_ENVOY);
+        self.wait_for_clan(22.0, 28.0);
+    }
+}

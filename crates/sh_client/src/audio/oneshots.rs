@@ -1,0 +1,122 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::{Cue, MAX_SFX_VOICES, PcmVoice, cached_pcm};
+
+//短音所属的界面或场景作用域。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scope {
+    Ui,
+    World,
+    Work,
+}
+
+//一次性声音的采样、播放时点和并发限制。
+pub(super) struct Shot {
+    pub bytes: Arc<[u8]>,
+    pub gain: [f32; 2],
+    pub delay: f32,
+    pub duration: Option<f32>,
+    pub limit: Option<(Cue, usize)>,
+    pub door: Option<u32>,
+    pub scope: Scope,
+}
+
+//只有短音需要记录门和同类并发数。
+struct ScopedVoice {
+    scope: Scope,
+    voice: PcmVoice,
+    delay: f32,
+    cue: Option<Cue>,
+    door: Option<u32>,
+}
+
+//WinMM混音线程使用的短音播放器。
+#[derive(Default)]
+pub(super) struct ShortSounds {
+    voices: Vec<ScopedVoice>,
+}
+
+impl ShortSounds {
+    //按限流与声道预算加入新的短音。
+    pub(super) fn play(
+        &mut self,
+        cache: &mut HashMap<usize, Arc<[f32]>>,
+        shot: Shot,
+        paused: bool,
+    ) {
+        let Shot { bytes, gain, delay, duration, limit, door, scope } = shot;
+        if let Some((cue, cap)) = limit
+            && self.voices.iter().filter(|v| v.cue == Some(cue)).count() >= cap {
+            return;
+        }
+
+        //暂停时界面与场景使用独立预算，正常播放时共用总声道上限。
+        let in_budget = |entry: &ScopedVoice| !paused || (entry.scope == Scope::Ui) == (scope == Scope::Ui);
+        let replace_index = if self.voices.len() >= MAX_SFX_VOICES
+            && (!paused || self.voices.iter().filter(|v| in_budget(v)).count() >= MAX_SFX_VOICES) {
+            //过载时优先舍弃最轻的声音，同音量下替换最早的一路。
+            let level = |g: [f32; 2]| g[0].max(g[1]);
+            let Some((quietest, entry)) = self
+                .voices
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| in_budget(v))
+                .min_by(|(_, a), (_, b)| level(a.voice.gain).total_cmp(&level(b.voice.gain)))
+            else {
+                return;
+            };
+            if level(entry.voice.gain) > level(gain) {
+                return;
+            }
+            Some(quietest)
+        } else {
+            None
+        };
+
+        let Some(pcm) = cached_pcm(&bytes, cache) else {
+            return;
+        };
+        if let Some(index) = replace_index {
+            self.voices.remove(index);
+        }
+
+        let voice = PcmVoice::new(pcm, gain, duration);
+        self.voices.push(ScopedVoice { scope, voice, delay, cue: limit.map(|(cue, _)| cue), door });
+    }
+
+    //只用画面实际推进的模拟秒数扣除开播前的延迟。
+    pub(super) fn advance(&mut self, dt: f32) {
+        for entry in &mut self.voices {
+            if entry.delay > 0.0 {
+                entry.delay -= dt;
+            }
+        }
+    }
+
+    //混音时保留尚未到达动作时点的声音，界面反馈不随场景暂停。
+    pub(super) fn mix(&mut self, out: &mut [f32], volume: f32, paused: bool) {
+        self.voices.retain_mut(|entry| {
+            if entry.delay > 1e-4 || (paused && entry.scope != Scope::Ui) {
+                return true;
+            }
+            !entry.voice.mix_into(out, volume)
+        });
+    }
+
+    //停止指定门或全部门的短音。
+    pub(super) fn stop_door(&mut self, id: Option<u32>) {
+        self.voices
+            .retain(|entry| entry.door.is_none() || id.is_some_and(|i| entry.door != Some(i)));
+    }
+
+    //清空场景短音并仅保留界面短音。
+    pub(super) fn clear_world(&mut self) {
+        self.voices.retain(|entry| entry.scope == Scope::Ui);
+    }
+
+    //换包时清掉依赖工地、工作台和门定义的旧声轨。
+    pub(super) fn clear_work(&mut self) {
+        self.voices.retain(|entry| entry.scope != Scope::Work);
+    }
+}

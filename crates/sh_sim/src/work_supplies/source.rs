@@ -1,0 +1,129 @@
+use crate::nav::FailureCooldowns;
+use crate::pathfinder::find_path_to_any;
+use crate::storage::{CarriedItem, ItemQuality};
+use crate::world::GameWorld;
+use glam::IVec3;
+use sh_assets::defs::ResourceId;
+
+mod candidates;
+pub(crate) use candidates::visit as visit_sources;
+pub(crate) use candidates::Offer;
+
+//货源使用实体编号，搬运途中仓库和地上物资都可能发生变化。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Source {
+    Ground(u32),
+    Container(u32, ItemQuality),
+}
+
+impl Source {
+    //交接前按现有货源的实际占地复核站位，搬迁前的旧坐标不能继续取件。
+    pub(crate) fn contact(self, world: &GameWorld, owner: u8, feet: IVec3) -> Option<glam::Vec3> {
+        match self {
+            Self::Ground(id) => world.dropped_items.iter()
+                .find(|d| d.id == id && world.drop_owner(d) == owner && crate::hauling::within_haul_reach(feet, d.cell))
+                .map(|d| d.pos),
+            Self::Container(id, _) => world.furniture.iter()
+                .find(|f| f.id == id && f.built && f.owner == owner && !f.should_restock
+                    && !world.dismantling_fixture(f) && !world.fixture_relocating(id) && world.installation_stands(f).contains(&feet))
+                .map(|f| f.pos),
+        }
+    }
+}
+
+//材料交接时只从抵达的单个货源取一单位，并保留其品质。
+pub(crate) fn take_unit(world: &mut GameWorld, source: Source, kind: ResourceId, who: u32) -> Option<CarriedItem> {
+    take_unit_of_quality(world, source, kind, who, None, 0)
+}
+
+//到达后核对预约的品质和余量，防止同箱的整料与余料互换。
+pub(crate) fn take_unit_of_quality(
+    world: &mut GameWorld, source: Source, kind: ResourceId, who: u32, quality: Option<ItemQuality>, build_voxels: u16,
+) -> Option<CarriedItem> {
+    let item = match source {
+        Source::Ground(id) => {
+            let at = world
+                .dropped_items
+                .iter()
+                .position(|d| d.id == id && d.kind == kind && d.reserved_by == Some(who) && quality.is_none_or(|q| q == d.quality)
+                    && d.build_voxels == build_voxels && (build_voxels > 0 || world.intact_unit(d)))?;
+            let d = world.dropped_items.swap_remove(at);
+            world.spatial.layout.items += 1;
+            if let Some(slot) = d.stored_slot {
+                world.stockpile_slots[slot].occupied_by = None;
+            }
+            d.as_carried()
+        }
+        Source::Container(id, grade) => {
+            if quality.is_some_and(|q| q != grade) { return None; }
+            let meta = &world.resources.get(kind).meta;
+            let st = world
+                .furniture
+                .iter_mut()
+                .find(|f| f.id == id && f.built)?
+                .storage
+                .as_mut()?;
+            let mut matching = st.items.iter().enumerate().filter(|(_, it)| {
+                it.resource_id() == kind && it.stacks_left > 0 && grade == it.quality
+                    && it.build_voxels == build_voxels && !it.food.expired(world.tick_count)
+                    && (it.stacks_left > 1 || meta.food.as_ref().is_none_or(|spec| it.food.portions == it.food.full_portions(spec)))
+            });
+            //同柜同品质的预约按件核销。临期货先出，耐久物品仍取首个匹配货位。
+            let (at, _) = if meta.decay.is_some() {
+                matching.min_by_key(|(_, it)| it.food.expiry_order())
+            } else {
+                matching.next()
+            }?;
+            st.take_unit_at(at, &world.resources)
+        }
+    };
+    world.ledger.mark_dirty();
+    Some(item)
+}
+
+//在本城寻找符合要求的最近货源，只有实际派发时才执行寻路。
+pub(crate) fn route_to_source(
+    world: &mut GameWorld,
+    i: usize,
+    accepts: impl Fn(ResourceId) -> bool,
+) -> Option<(Source, ResourceId, Vec<IVec3>)> {
+    route_with_quality(world, i, world.citizens[i].owner, None, false, accepts).map(|(s, k, _, _, path)| (s, k, path))
+}
+
+//建材先用余料。配件只在可达货源中优先用普通品，选定后锁定实物的品质。
+pub(crate) fn route_with_quality(
+    world: &mut GameWorld, i: usize, owner: u8, grades: Option<[u32; 4]>, allow_fragments: bool,
+    accepts: impl Fn(ResourceId) -> bool,
+) -> Option<(Source, ResourceId, u16, ItemQuality, Vec<IVec3>)> {
+    //转职可在睡眠或用餐时发起，路径起点要与离开床椅后的站位一致。
+    let start = world.departure_cell(i)?;
+    let who = world.citizens[i].id;
+    let mut best = None;
+    visit_sources(world, owner, allow_fragments, |kind, grade| {
+        grades.is_none_or(|allowed| allowed[grade as usize - 1] > 0) && accepts(kind)
+    }, |offer| {
+        let distance = (offer.voxels == 0, grades.map(|_| offer.grade), (offer.cell - start).length_squared());
+        let id = offer.id();
+        if best.as_ref().is_some_and(|(d, _, _, _, _, _, _)| *d <= distance)
+            || world.cooldowns.is_cooling(FailureCooldowns::pack_id(8, id), world.tick_count) {
+            return false;
+        }
+        let mut goals = offer.stands(world);
+        goals.retain(|p| world.topology.are_connected(start, *p));
+        if !goals.is_empty() {
+            best = Some((distance, offer.source, offer.kind, goals, id, offer.voxels, offer.grade));
+        }
+        false
+    });
+    let (_, source, kind, goals, id, voxels, grade) = best?;
+    let Some(path) = find_path_to_any(&world.terrain, start, &goals) else {
+        world
+            .cooldowns
+            .mark_failed(FailureCooldowns::pack_id(8, id), world.tick_count);
+        return None;
+    };
+    if let Source::Ground(id) = source {
+        world.dropped_items.iter_mut().find(|d| d.id == id)?.reserved_by = Some(who);
+    }
+    Some((source, kind, voxels, grade, path))
+}

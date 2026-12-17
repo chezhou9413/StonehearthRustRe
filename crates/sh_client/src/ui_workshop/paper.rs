@@ -1,0 +1,231 @@
+use super::{RecipeView, RequirementLink, WorkshopPage, label};
+use crate::ui_assets::UiTextures;
+use crate::ui_game_skin::control_font;
+use crate::ui_hud::skin;
+use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, vec2};
+use sh_assets::AssetDatabase;
+use sh_sim::{CraftOrder, CraftOrderMode, JobId, ResolvedRecipe, ResourceId};
+
+mod pickup;
+
+const INK: Color32 = Color32::from_rgb(45, 34, 20);
+
+//纸面上的文字使用深色油墨，过长时按本列可用宽度缩放。
+fn ink(ui: &Ui, rect: Rect, text: &str, size: f32, color: Color32) {
+    let line = ui.painter().layout_no_wrap(text.to_owned(), control_font(size), color);
+    let scale = (rect.width() / line.size().x.max(1.0)).min(1.0);
+    ui.painter().with_clip_rect(ui.clip_rect().intersect(rect)).text(
+        rect.center(), Align2::CENTER_CENTER, text, control_font((size * scale).max(12.0)), color,
+    );
+}
+
+//职业、净值和工作量围绕成品大图排布，下半张纸在说明过长时单独滚动。
+pub(super) fn draw(
+    ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rect, view: &RecipeView<'_>, rec: &ResolvedRecipe,
+    page: &WorkshopPage, source: Option<&CraftOrder>,
+) -> Option<RequirementLink> {
+    let at = |x, y, w, h| Rect::from_min_size(rect.min + vec2(x, y), vec2(w, h));
+    skin::picture(ui, tex, assets, "stonehearth/ui/game/show_workshop/images/crafterDetailsBackground.png",
+        at(0.0, 0.0, 415.0, 570.0));
+    ink(ui, at(25.0, 9.0, 350.0, 50.0), &rec.name, 30.0, INK);
+    if !rec.icon_path.is_empty() && let Some(image) = tex.get_or_load_icon(ui.ctx(), assets, &rec.icon_path) {
+        skin::icon(ui, &image, at(85.0, 70.0, 200.0, 200.0), Color32::WHITE);
+    }
+    let mut products: Vec<(ResourceId, u32)> = Vec::new();
+    for &(id, count) in &rec.produces {
+        if let Some((_, n)) = products.iter_mut().find(|(rid, _)| *rid == id) {
+            *n += count;
+        } else {
+            products.push((id, count));
+        }
+    }
+    let product_text = products.iter().map(|&(id, n)| {
+        format!("{} ×{n}", view.world.resources.get(id).display_name)
+    }).collect::<Vec<_>>().join("、");
+    if !products.is_empty() {
+        ui.interact(at(85.0, 70.0, 200.0, 200.0), ui.id().with("product"), Sense::hover())
+            .on_hover_text(format!("每批产出　{product_text}"));
+    }
+    let mut y = 70.0;
+    if let Some(&(id, _)) = products.first() && let Some(spec) = &view.world.resources.get(id).meta.equipment {
+        let classes: Vec<_> = JobId::all(&view.world.resources).filter(|&job| view.world.job_definition(view.owner, job)
+            .is_some_and(|def| def.roles.iter().any(|role| spec.roles.contains(role)))).collect();
+        let tip = classes.iter().map(|job| job.localized_label()).collect::<Vec<_>>().join("、");
+        let step = (180.0 / classes.len().max(1) as f32).min(50.0);
+        for (index, &job) in classes.iter().enumerate() {
+            let slot = at(38.0 - step * 0.5, 65.0 + index as f32 * step, step, step);
+            skin::picture(ui, tex, assets, job.icon_path(), slot);
+            ui.interact(slot, ui.id().with(("class", job)), Sense::hover())
+                .on_hover_text(format!("可装备职业　{tip}"));
+        }
+        if spec.required_job_level > 0 {
+            let level = at(6.0, 65.0 + classes.len() as f32 * step, 65.0, 28.0);
+            ink(ui, level, &format!("Lv.{}", spec.required_job_level), 18.0, INK);
+            ui.interact(level, ui.id().with("equip_level"), Sense::hover())
+                .on_hover_text(format!("穿戴需要职业等级 {}", spec.required_job_level));
+        }
+        for (name, value) in [("damage", spec.base_damage), ("armor", spec.base_armor)] {
+            if value <= 0.0 { continue; }
+            let path = format!("stonehearth/ui/game/show_workshop/images/stat_{name}_bg.png");
+            skin::picture(ui, tex, assets, &path, at(304.0, y, 64.0, 66.0));
+            skin::caption(ui, at(304.0, y + 9.0, 64.0, 30.0), Align2::CENTER_CENTER, &value.to_string(), 22.0, Color32::WHITE);
+            skin::caption(ui, at(304.0, y + 37.0, 64.0, 20.0), Align2::CENTER_CENTER, &label(&format!("{name}_stat")), 13.0, Color32::WHITE);
+            y += 66.0;
+        }
+    }
+    let property = |appeal: bool| {
+        let mut values = Vec::new();
+        let mut shown = false;
+        for &(id, n) in &products {
+            let meta = &view.world.resources.get(id).meta;
+            let value = if appeal { meta.appeal } else { meta.net_worth_gold as f32 };
+            shown |= value != 0.0;
+            values.push(if n > 1 { format!("{value}×{n}") } else { value.to_string() });
+        }
+        shown.then(|| values.join(", "))
+    };
+    for (name, value) in [
+        ("net_worth", property(false)), ("appeal", property(true)), ("effort", rec.effort.map(|v| v.to_string())),
+    ] {
+        let Some(value) = value else { continue; };
+        let path = format!("stonehearth/ui/game/show_workshop/images/stat_{name}_icon.png");
+        let tag = at(276.0, y, 104.0, 39.0);
+        ui.painter().rect_filled(tag, 13.0, Color32::from_rgb(218, 213, 187));
+        ui.painter().rect_stroke(tag, 13.0, (3.0, Color32::BLACK), egui::StrokeKind::Inside);
+        skin::picture(ui, tex, assets, &path, at(282.0, y + 4.0, 30.0, 31.0));
+        ink(ui, at(313.0, y, 61.0, 39.0), &value, 17.0, Color32::BLACK);
+        ui.interact(tag, ui.id().with(name), Sense::hover())
+            .on_hover_text(format!("{}　{value}", label(&format!("tooltip_{name}_stat"))));
+        y += 41.0;
+    }
+    let top = (y + 3.0).max(300.0);
+    let mut target = None;
+    skin::region(ui, at(26.0, top, 348.0, 535.0 - top), |ui| {
+        egui::ScrollArea::vertical().id_salt(("detail", rec.job, &rec.id, page.source_order)).show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                if let Some(order) = source {
+                    let amount = match order.mode {
+                        CraftOrderMode::Make(_) if order.awaiting_final_pickup() => "成品待取".to_owned(),
+                        CraftOrderMode::Make(n) => format!("剩余 {} 批", n.saturating_sub(order.completed)),
+                        CraftOrderMode::Maintain(n) => format!("维持 {n} 件"),
+                    };
+                    ui.label(RichText::new(format!("工单 #{} · {amount}", order.id)).size(16.0).strong().color(INK));
+                    super::outputs::on_bench(ui, view, order, INK);
+                }
+                if !source.is_some_and(CraftOrder::awaiting_final_pickup) {
+                    let batch = source.and_then(|o| view.world.workshops[rec.job.index()].supply_batch(o.id));
+                    let title = if source.is_some() && batch.is_none() {
+                        "下一批原料".to_owned()
+                    } else {
+                        label("craft_ingredients")
+                    };
+                    ui.label(RichText::new(title).size(21.0).color(INK));
+                    target = ingredients(ui, tex, assets, view, rec, page, source, batch);
+                    if let Some(issue) = view.world.workshop_pickup_issue(rec, batch.or(source), view.sources)
+                        && let Some(link) = pickup::notice(ui, &issue) {
+                        target = Some(link);
+                    }
+                }
+                ui.add_space(6.0);
+                if products.len() > 1 || products.first().is_some_and(|(_, n)| *n > 1) {
+                    ui.label(RichText::new(format!("每批产出　{product_text}")).size(15.0).color(INK));
+                }
+                ui.label(RichText::new(&rec.description).size(16.0).color(INK));
+                if !rec.flavor.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(&rec.flavor).size(15.0).italics().color(Color32::from_rgb(103, 78, 49)));
+                }
+            });
+        });
+    });
+    target
+}
+
+//普通配方显示可领总量，工单显示本批已备和可分到的数量。
+fn ingredients(
+    ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, view: &RecipeView<'_>, rec: &ResolvedRecipe,
+    page: &WorkshopPage, source: Option<&CraftOrder>, batch: Option<&CraftOrder>,
+) -> Option<RequirementLink> {
+    let missing = view.world.ingredient_shortages(view.owner, &rec.ingredients, batch, view.stock);
+    let feedback = ui.id().with(("harvest_feedback", rec.job, &rec.id, page.source_order));
+    let mut target = None;
+    let mut has_multiple = false;
+    for (line, row) in rec.ingredients.chunks(5).enumerate() {
+        let (r, _) = ui.allocate_exact_size(vec2(65.0 * row.len() as f32, 75.0), Sense::hover());
+        for (col, ing) in row.iter().enumerate() {
+            let index = line * 5 + col;
+            let slot = Rect::from_min_size(r.min + vec2(65.0 * col as f32, 0.0), vec2(65.0, 75.0));
+            let count = if source.is_some() { ing.amount.saturating_sub(missing[index]) }
+                else { view.world.ingredient_count(view.owner, ing, view.stock) };
+            let have = if count > 999 { label("too_many_symbol") } else { count.to_string() };
+            let color = if missing[index] > 0 { Color32::from_rgb(120, 25, 25) } else { Color32::from_rgb(3, 98, 3) };
+            let choices = ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice());
+            let sources = view.supplier_count(rec, choices);
+            has_multiple |= sources > 1;
+            let path = ing.material_icon.as_deref().or_else(|| choices.iter().max_by_key(|id| view.stock[id.0 as usize])
+                .and_then(|&id| view.world.resources.get(id).icon_path.as_deref()));
+            let icon = Rect::from_center_size(slot.center_top() + vec2(0.0, 25.0), Vec2::splat(50.0));
+            if let Some(texture) = path.and_then(|path| tex.get_or_load_icon(ui.ctx(), assets, path)) {
+                skin::icon(ui, &texture, icon, Color32::WHITE);
+            } else {
+                ink(ui, icon, &ing.label, 15.0, INK);
+            }
+            if sources > 1 {
+                let badge = Rect::from_min_size(slot.right_top() + vec2(-22.0, 2.0), vec2(20.0, 16.0));
+                ui.painter().rect_filled(badge, 2.0, Color32::from_rgba_unmultiplied(45, 34, 20, 220));
+                ui.painter().rect_stroke(badge, 2.0, (1.0, Color32::from_rgb(210, 172, 90)), egui::StrokeKind::Inside);
+                let tag = if sources > 9 { "9+".to_owned() } else { sources.to_string() };
+                ui.painter().text(
+                    badge.center(),
+                    Align2::CENTER_CENTER,
+                    tag,
+                    control_font(11.0),
+                    Color32::from_rgb(255, 224, 130),
+                );
+            }
+            let number = Rect::from_min_max(slot.min + vec2(0.0, 50.0), slot.max);
+            ink(ui, number, &format!("{have}/{}", ing.amount), 16.0, color);
+            let key = ui.id().with(("ingredient", rec.job, &rec.id, index, page.source_order));
+            let resp = ui.interact(slot, key, Sense::click());
+            let gather = sources == 0 && !choices.is_empty();
+            if (sources > 0 || gather) && resp.hovered() {
+                ui.painter().rect_stroke(
+                    slot.shrink(1.0),
+                    3.0,
+                    (1.5, Color32::from_rgb(138, 96, 36)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            //不能制作的原料只在点击时查询地图，失败时保留当前工单和已填数量。
+            if gather && crate::ui_build_designer::list_clicked(&resp) {
+                match super::links::locate_ingredient(view.world, view.owner, choices) {
+                    Ok(source) => {
+                        target = Some(RequirementLink::Ingredient(source));
+                        ui.data_mut(|d| d.remove_temp::<(f64, String)>(feedback));
+                    }
+                    Err(reason) => {
+                        let until = ui.input(|i| i.time) + 4.0;
+                        let message = format!("{} · {reason}", ing.label);
+                        ui.data_mut(|d| d.insert_temp(feedback, (until, message)));
+                    }
+                }
+            }
+            let resp = if gather { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+            if let Some(next) = view.ingredient_link(tex, assets, resp, rec, page, source, index, sources) {
+                target = Some(RequirementLink::Craft(next));
+            }
+        }
+    }
+    if let Some((until, message)) = ui.data(|d| d.get_temp::<(f64, String)>(feedback))
+        && ui.input(|i| i.time) < until {
+        ui.label(RichText::new(message).size(14.0).color(Color32::from_rgb(120, 25, 25)));
+    }
+    if has_multiple {
+        ui.label(
+            RichText::new("左键查看首选制作 · 右键原料格选择其他方式")
+                .size(12.0)
+                .color(Color32::from_rgb(103, 78, 49)),
+        );
+    }
+    target
+}

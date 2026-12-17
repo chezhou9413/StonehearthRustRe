@@ -1,0 +1,26 @@
+{
+  "type": "recipe",
+  "effort": 14,
+  "work_units": 4,
+  "recipe_name": "铜雀手铳",
+  "description": "枪手的转职信物。短小轻便，拔枪快，适合守住窄巷。 伤害 29，射程 23，穿甲 0%。需要步兵 2 级。",
+  "flavor": "铜雀立在扳机上，谁也别想悄悄溜过。",
+  "portrait": "/gunner/icons/sparrow.png",
+  "workshop": "stonehearth:blacksmith:workbench",
+  "level_requirement": 1,
+  "ingredients": [
+    {
+      "uri": "stonehearth:refined:copper_ingot",
+      "count": 2
+    },
+    {
+      "material": "wood",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "gunner:weapons:sparrow"
+    }
+  ]
+}

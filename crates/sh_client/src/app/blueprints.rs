@@ -1,0 +1,263 @@
+use glam::IVec3;
+use sh_assets::building_template::CompiledBlueprint;
+use sh_sim::{BlueprintMode, BlueprintPayload, ConnectionState, PlayerCommand};
+
+use super::RunningState;
+use crate::audio::SfxKind;
+use crate::ui::{SelectedTarget, ToolMode};
+use crate::ui_build::{SiteEdit, SiteEditAction};
+
+//记录提交的是模板还是哪一次草图编辑，客机收到回执后才交付草图。
+#[derive(Clone, Copy)]
+pub(super) enum Submission {
+    Template { instant: bool },
+    Start,
+    Draft { revision: u64, start: bool },
+    Revision { id: u32, revision: u64, start: bool },
+}
+
+//等待房主时记住交互目标，延迟回执不接管玩家刚切换的工具或模板。
+pub(super) struct Pending {
+    source: Submission,
+    tool: ToolMode,
+    selected: Option<SelectedTarget>,
+    template: Option<egui::Id>,
+}
+
+//预设按目录下标定位，自定义模板按文件名定位。重新排序不影响正在等待的落图。
+fn template_choice(state: &RunningState) -> Option<egui::Id> {
+    let ui = &state.ui_state;
+    (state.tool == ToolMode::PlaceTemplate).then(|| egui::Id::new((
+        ui.selected_template_idx, &ui.selected_custom_template, ui.placement_rot_steps.rem_euclid(4), ui.template_sunk,
+    )))
+}
+
+//改图草稿和普通手绘草图独立保存。放弃时只丢弃尚未提交的改动。
+pub(super) fn edit_site(state: &mut RunningState, action: SiteEditAction, brushes: &sh_assets::building_template::BrushCatalog) {
+    if state.pending_blueprint.is_some() { return; }
+    state.clear_marquee();
+    match action {
+        SiteEditAction::Open(id) => {
+            if state.ui_state.site_edit.is_none() {
+                let draft = state.world.buildings.iter().find(|s| s.id == id && s.owner == state.world.viewer)
+                    .ok_or("找不到自己的蓝图").and_then(|site| crate::build_editor::BuildingDraft::from_site(site, brushes));
+                let draft = match draft {
+                    Ok(draft) => draft,
+                    Err(reason) => {
+                        state.ui_state.custom_build.notice = Some((state.egui_ctx.input(|i| i.time) + 3.0, reason.into()));
+                        state.audio.play_ui(SfxKind::BuildError);
+                        return;
+                    }
+                };
+                let previous = Box::new(std::mem::replace(&mut state.ui_state.active_draft, draft));
+                state.ui_state.site_edit = Some(SiteEdit { id, previous });
+            }
+            state.ui_state.activate_tool(&mut state.tool, ToolMode::Select);
+            state.ui_state.custom_build.name_edit = None;
+            state.ui_state.custom_build.drawers.clear();
+            state.ui_state.show_build_panel = true;
+            state.ui_state.active_draft.mesh_dirty = true;
+            state.selected = None;
+            state.audio.play_ui(SfxKind::BuildButton);
+        }
+        SiteEditAction::Plan => place_draft(state, false),
+        SiteEditAction::Cancel => {
+            if let Some(id) = restore_draft(state) {
+                state.selected = state.world.buildings.iter().any(|s| s.id == id).then_some(SelectedTarget::Building(id));
+                state.tool = ToolMode::Select;
+                state.audio.play_ui(SfxKind::UiCancel);
+            }
+        }
+    }
+}
+
+//编辑器共用一个预览网格，切回手绘图后重新上传原有模型。
+fn restore_draft(state: &mut RunningState) -> Option<u32> {
+    let edit = state.ui_state.site_edit.take()?;
+    state.clear_marquee();
+    state.ui_state.active_draft = *edit.previous;
+    state.ui_state.active_draft.mesh_dirty = true;
+    state.ui_state.custom_build.name_edit = None;
+    Some(edit.id)
+}
+
+//重新读取后取消过期预览，仍存在的自定义模板由文件标识重新定位。
+pub(super) fn reload_templates(state: &mut RunningState) {
+    state.template_preview = None;
+    let ui = &mut state.ui_state;
+    ui.saved_templates = crate::build_editor::load_saved_templates(&state.project_root);
+    ui.template_index.invalidate_saved();
+    if let Some(id) = &ui.selected_custom_template
+        && !ui.saved_templates.iter().any(|bp| bp.id == *id)
+    {
+        ui.selected_custom_template = None;
+        ui.blueprint_problem = None;
+        if state.tool == ToolMode::PlaceTemplate { state.tool = ToolMode::Select; }
+    }
+}
+
+//在本地副本上改名，不带入施工进度、工人预约或脚手架。
+pub(super) fn save_template(state: &mut RunningState, site_id: Option<u32>, name: String) {
+    let design = if let Some(id) = site_id {
+        state.world.buildings.iter().find(|s| s.id == id && s.owner == state.world.viewer
+            && s.phase != sh_sim::ConstructionPhase::Demolishing)
+            .ok_or_else(|| "无法保存，工地已不存在或正在拆除".to_owned())
+            .map(|site| site.to_blueprint())
+    } else {
+        state.ui_state.active_draft.compile(&state.world)
+            .ok_or_else(|| "无法保存空白草图".to_owned())
+            .map(|(_, bp)| bp)
+    };
+    let result = design.and_then(|mut bp| {
+        bp.display_name.clone_from(&name);
+        crate::build_editor::save_custom_template(&state.project_root, &bp)
+    });
+    let (message, sound) = match result {
+        Ok(_) => {
+            reload_templates(state);
+            (format!("已保存模板「{name}」"), SfxKind::BuildSave)
+        }
+        Err(err) => (err, SfxKind::BuildError),
+    };
+    state.ui_state.custom_build.notice = Some((state.egui_ctx.input(|i| i.time) + 2.5, message));
+    state.audio.play_ui(sound);
+}
+
+//保留草图原有世界标高，提交失败时仍可继续编辑。
+pub(super) fn place_draft(state: &mut RunningState, start: bool) {
+    let draft = &state.ui_state.active_draft;
+    if let Some((origin, bp)) = draft.compile(&state.world) {
+        let unsupported = state.world.unsupported_cells(&bp, origin);
+        if let Some(p) = unsupported.first() {
+            let message = format!("有 {} 格未连接支撑，首处在 ({}, {}, {})", unsupported.len(), p.x, p.y, p.z);
+            state.ui_state.active_draft.unsupported = unsupported;
+            state.ui_state.active_draft.feedback = Some(message);
+            state.audio.play_ui(SfxKind::BuildError);
+            return;
+        }
+        let source = if let Some(edit) = &state.ui_state.site_edit {
+            Submission::Revision { id: edit.id, revision: draft.revision, start }
+        } else { Submission::Draft { revision: draft.revision, start } };
+        submit(state, &bp, origin, source);
+    }
+}
+
+//已落地的模板由所属玩家单独确认，房主会按当前地形重新检查。
+pub(super) fn start(state: &mut RunningState, site_id: u32) {
+    if state.pending_blueprint.is_some() { return; }
+    let auto_queue = state.settings.building_auto_queue_crafters;
+    if state.remote_client.is_some() {
+        send(state, Submission::Start, PlayerCommand::StartBuildingConstruction { site_id, auto_queue });
+    } else {
+        let result = state.world.start_building_construction(0, site_id, auto_queue).map_err(str::to_owned);
+        finish(state, Submission::Start, result, true);
+    }
+}
+
+//直接开工与提交图纸共用一条指令，避免图纸已保存却没有真正开始施工。
+pub(super) fn submit(state: &mut RunningState, bp: &CompiledBlueprint, origin: IVec3, source: Submission) {
+    if state.pending_blueprint.is_some() { return; }
+    let build = BlueprintMode::Start { auto_queue: state.settings.building_auto_queue_crafters };
+    let (replace, mode) = match source {
+        Submission::Template { instant } => (None, if instant { BlueprintMode::Instant } else { BlueprintMode::Plan }),
+        Submission::Revision { id, start, .. } => (Some(id), if start { build } else { BlueprintMode::Plan }),
+        Submission::Draft { start: false, .. } => (None, BlueprintMode::Plan),
+        Submission::Draft { start: true, .. } => (None, if state.ui_state.dev_god_mode { BlueprintMode::Instant } else { build }),
+        Submission::Start => unreachable!("已有蓝图无需提交图纸"),
+    };
+    if state.remote_client.is_some() {
+        send(state, source, PlayerCommand::PlaceBlueprint {
+            bp: Box::new(BlueprintPayload::from_compiled(bp)), origin: origin.to_array(), replace, mode,
+        });
+    } else {
+        let result = state.world.submit_blueprint(0, replace, bp, origin, mode).map_err(str::to_owned);
+        finish(state, source, result, true);
+    }
+}
+
+//同一时间只等待一份回执。网络未连接时立即保留设计并提示原因。
+fn send(state: &mut RunningState, source: Submission, command: PlayerCommand) {
+    if let Some(remote) = state.remote_client.as_ref().filter(|r| r.state == ConnectionState::Connected) {
+        remote.send_command(command);
+        state.pending_blueprint = Some(Pending {
+            source, tool: state.tool, selected: state.selected, template: template_choice(state),
+        });
+    } else {
+        finish(state, source, Err("尚未连接到房主".to_owned()), true);
+    }
+}
+
+//断线或房主拒绝落位时，保留玩家的设计与失败原因。
+pub(super) fn receive_confirmation(state: &mut RunningState) {
+    let Some(pending) = &state.pending_blueprint else { return };
+    let result = match &mut state.remote_client {
+        Some(r) if r.state == ConnectionState::Connected => r.blueprint_result.take(),
+        _ => Some(Err("与房主的连接已断开".to_owned())),
+    };
+    if let Some(result) = result {
+        let same_target = pending.tool == state.tool && pending.selected == state.selected
+            && pending.template == template_choice(state);
+        let source = pending.source;
+        state.pending_blueprint = None;
+        finish(state, source, result, same_target);
+    }
+}
+
+//只选中真实创建的建筑，后续编辑过的草图继续保留。
+fn finish(state: &mut RunningState, source: Submission, result: Result<u32, String>, same_target: bool) {
+    let draft_changed = match source {
+        Submission::Draft { revision, .. } | Submission::Revision { revision, .. } =>
+            state.ui_state.active_draft.revision != revision,
+        _ => false,
+    };
+    let id = match result {
+        Ok(id) => id,
+        Err(problem) => {
+            if !same_target || draft_changed || matches!(source, Submission::Start) {
+                if same_target && matches!(source, Submission::Start) { state.ui_state.show_build_panel = true; }
+                state.ui_state.custom_build.notice = Some((state.egui_ctx.input(|i| i.time) + 5.0, problem));
+            } else if matches!(source, Submission::Template { .. }) {
+                state.ui_state.blueprint_problem = Some(problem);
+            } else {
+                state.ui_state.active_draft.feedback = Some(problem);
+            }
+            state.audio.play_ui(SfxKind::BuildError);
+            return;
+        }
+    };
+    let started = match source {
+        Submission::Start => {
+            if same_target { state.ui_state.custom_build.notice = None; }
+            state.audio.play_ui(SfxKind::BuildSubmit);
+            return;
+        }
+        Submission::Template { instant } => {
+            if same_target { state.ui_state.blueprint_problem = None; }
+            instant
+        }
+        Submission::Draft { start, .. } | Submission::Revision { start, .. } => {
+            if draft_changed {
+                let message = if start { "已按提交时的设计开工，后续改动仍保留在草图中" }
+                    else { "已保存提交时的蓝图，后续改动仍保留在草图中" };
+                state.ui_state.custom_build.notice = Some((state.egui_ctx.input(|i| i.time) + 5.0, message.into()));
+                return;
+            }
+            if matches!(source, Submission::Revision { .. }) {
+                restore_draft(state);
+            } else {
+                state.ui_state.active_draft.finish_design();
+                state.ui_state.custom_build.name_edit = None;
+            }
+            start
+        }
+    };
+    if same_target {
+        state.selected = Some(SelectedTarget::Building(id));
+        state.tool = ToolMode::Select;
+    }
+    if started {
+        state.audio.play_ui(SfxKind::BuildSubmit);
+    } else if !matches!(source, Submission::Template { .. }) {
+        state.audio.play_ui(SfxKind::BuildSave);
+    }
+}

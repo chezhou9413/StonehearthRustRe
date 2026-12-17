@@ -1,0 +1,213 @@
+use crate::{Citizen, GameWorld, GearSlot, HostileUnit, JobId, MonsterKind};
+use crate::embark::GameModeKind;
+use sh_assets::vanilla::{MonsterTuningDef, VanillaData, jobs::{FlightSpec, RangedWeapon}};
+
+//一轮选敌共用主手和职业加成，只有近战距离随目标半径变化。
+pub(crate) struct AttackReach {
+    base: f32,
+    pub launch: Option<FlightSpec>,
+}
+
+impl AttackReach {
+    //近战可触及目标外沿，远程按发射点到目标中心的射程计算。
+    pub fn against(&self, radius: f32) -> f32 {
+        if self.launch.is_some() { self.base } else { self.base + radius }
+    }
+}
+
+//创建遭遇时固定数值，改换目标、城镇净值变化和读档都不重算。
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct EnemyStats {
+    pub power: f32,
+    pub pierce: f32,
+    pub courage: f32,
+    pub reward: f32,
+}
+
+impl EnemyStats {
+    //难度加成先作用于武器和固有防护，再叠加肌力与穿戴装备。
+    fn evaluate(kind: MonsterKind, id: u32, def: &MonsterTuningDef, worth: u32, mode: GameModeKind,
+        data: &VanillaData) -> (f32, f32, Self) {
+        let factors = def.difficulty[match mode {
+            GameModeKind::Peaceful => 0, GameModeKind::Normal => 1, GameModeKind::Hard => 2,
+        }];
+        let rules = &data.constants.battle;
+        let weapon = def.moves.ranged(id).map(|w| w.damage).or_else(|| def.moves.melee(id).map(|w| w.damage));
+        let power = match weapon {
+            Some(base) => base * factors.weapon + def.muscle.evaluate(worth) * rules.muscle_factor + rules.muscle_base,
+            None => kind.attack_damage(),
+        };
+        let stats = Self {
+            power, pierce: 1.0 - def.target_armor, courage: def.courage.evaluate(worth),
+            reward: def.exp_reward.evaluate(worth).floor(),
+        };
+        (def.max_health.evaluate(worth) * factors.health, def.defense(id, factors.armor), stats)
+    }
+}
+
+//出场模板确定后只查一次主手，之后仅在到期或恢复时查表。
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) enum GearPulse {
+    #[default]
+    Equip,
+    Inactive,
+    Waiting { next: u64, expires: u64 },
+}
+
+impl HostileUnit {
+    //按游戏分钟计算恢复间隔，满血不暂停时钟，死亡后不再触发。
+    pub(crate) fn advance_gear_pulse(&mut self, data: &VanillaData, now: u64) {
+        match self.gear_pulse {
+            GearPulse::Inactive => return,
+            GearPulse::Waiting { next, expires } if now < next && now < expires => return,
+            _ => {}
+        }
+        let Some(rule) = self.tuning(data).and_then(|def| def.moves.recovery(self.id)) else {
+            self.gear_pulse = GearPulse::Inactive;
+            return;
+        };
+        let ticks = |minutes: f32| (minutes * crate::calendar::TICKS_PER_HOUR as f32 / 60.0).round().max(1.0) as u64;
+        let interval = ticks(rule.minutes);
+        let apply = if let GearPulse::Waiting { next, expires } = self.gear_pulse {
+            if now >= expires {
+                self.gear_pulse = GearPulse::Inactive;
+                rule.on_expiry
+            } else {
+                self.gear_pulse = GearPulse::Waiting { next: next + interval, expires };
+                true
+            }
+        } else {
+            let expires = rule.duration_minutes.map_or(u64::MAX, |minutes| now + ticks(minutes));
+            self.gear_pulse = GearPulse::Waiting { next: now + interval, expires };
+            rule.immediate
+        };
+        if apply {
+            let amount = if rule.percentage { self.max_hp * rule.amount } else { rule.amount };
+            self.hp = (self.hp + amount).min(self.max_hp);
+        }
+    }
+
+    //索敌、追击和起手判断使用同一件装备的射程或近战距离。
+    pub(crate) fn range(&self, data: &VanillaData) -> f32 {
+        if let Some(def) = self.tuning(data) {
+            if let Some(ranged) = def.moves.ranged(self.id) { return ranged.range; }
+            if let Some(melee) = def.moves.melee(self.id) { return melee.range; }
+        }
+        self.kind.special_range()
+    }
+
+    //编队指定专属模板时，同步替换通用出场属性和外观引用。
+    pub(crate) fn assign_template(&mut self, def: &MonsterTuningDef, worth: u32, mode: GameModeKind, data: &VanillaData) {
+        self.template = Some(def.key.clone());
+        (self.max_hp, self.armor, self.stats) = EnemyStats::evaluate(self.kind, self.id, def, worth, mode, data);
+        self.hp = self.max_hp;
+    }
+}
+
+//战斗、狩猎和人物面板共用当前穿戴与职业等级。
+impl GameWorld {
+    //普通敌军采用遭遇模板，泰坦和触手保留剧情专用的生命和伤害流程。
+    pub(crate) fn monster_tuned_stats(&self, kind: MonsterKind, template: Option<&str>, id: u32, worth: u32) -> (f32, f32, EnemyStats) {
+        let data = self.resources.vanilla.as_ref().expect("敌军出场需要怪物模板");
+        match kind {
+            MonsterKind::TitanGary => (500.0, 0.0, EnemyStats::default()),
+            MonsterKind::BuildingTentacle => (data.tentacles.siege.health, 0.0, EnemyStats::default()),
+            MonsterKind::SnaringTentacle => (data.tentacles.trap.health, 0.0, EnemyStats::default()),
+            _ => {
+                let key = template.or_else(|| kind.tuning_key()).expect("普通敌军缺少战斗模板");
+                EnemyStats::evaluate(kind, id, &data.monsters_gm.monsters[key], worth, self.game_mode, data)
+            }
+        }
+    }
+
+    //面板显示实战使用的武器和肌力合计值。
+    pub fn hostile_power(&self, m: &HostileUnit) -> f32 {
+        m.stats.power
+    }
+
+    //战士选敌、居民避险和战斗配乐都使用遭遇实际指定的敌人。
+    pub fn hostile_menace(&self, m: &HostileUnit) -> f32 {
+        self.hostile_perception(m).0
+    }
+
+    //在同一次模板查询中取得威慑、感知范围和实体半径。
+    pub(crate) fn hostile_perception(&self, m: &HostileUnit) -> (f32, f32, f32) {
+        let data = self.resources.vanilla.as_ref().expect("敌方威慑需要怪物模板");
+        let sight = data.constants.battle.monster_sight;
+        match m.kind {
+            crate::MonsterKind::TitanGary => (140.0, sight, 0.5),
+            crate::MonsterKind::BuildingTentacle => (data.tentacles.siege.menace, sight, 0.5),
+            crate::MonsterKind::SnaringTentacle => (data.tentacles.trap.menace, sight, 0.5),
+            _ => {
+                let def = m.tuning(data).expect("敌人缺少威慑模板");
+                (def.menace, def.moves.sight.unwrap_or(sight), def.moves.radius)
+            }
+        }
+    }
+
+    //职业与受击状态只调整武器的基础伤害，肌力加成随后计入。
+    pub fn attack_power(&self, c: &Citizen) -> f32 {
+        let base = c.gear.slot(GearSlot::MainHand).map_or_else(
+            || self.issued_gear(c, GearSlot::MainHand).map_or(0.0, |item| item.stats.damage),
+            |item| item.atk,
+        );
+        let rules = &self.resources.vanilla.as_ref().expect("尚未加载战斗参数").constants.battle;
+        let power = base * (1.0 + self.job_benefits(c).battle.damage + c.buffs.temper_damage())
+            + c.muscle(&self.resources) * rules.muscle_factor + rules.muscle_base;
+        power * self.campaigns.attack_mult()
+    }
+
+    //领到的装备替换同槽默认装备，双手装备占用的副手不提供护甲。
+    pub fn defense(&self, c: &Citizen) -> f32 {
+        let armor: f32 = GearSlot::ALL.into_iter().map(|slot| {
+            if slot == GearSlot::LeftArm && c.gear.offhand_locked() { return 0.0; }
+            c.gear.slot(slot).map_or_else(|| self.issued_gear(c, slot).map_or(0.0, |item| item.stats.armor), |item| item.def)
+        }).sum();
+        (armor * (1.0 + self.job_benefits(c).battle.armor)).round().max(0.0)
+    }
+
+    //主手实物优先于职业配发，只有声明射击动作的装备才会替换职业招式。
+    fn main_attack(&self, c: &Citizen) -> (f32, Option<&RangedWeapon>) {
+        let (range, item) = if let Some(item) = c.gear.slot(GearSlot::MainHand) {
+            (item.range, Some(item.resource))
+        } else if let Some(item) = self.issued_gear(c, GearSlot::MainHand) {
+            (item.stats.range, item.resource)
+        } else {
+            return (0.0, None);
+        };
+        let weapon = item.and_then(|id| self.resources.vanilla.as_ref()?.constants.archery.weapons.get(&id));
+        (range, weapon)
+    }
+
+    //动画、音轨与穿甲结算使用相同的武器定义。
+    pub fn ranged_weapon(&self, c: &Citizen) -> Option<&RangedWeapon> {
+        if self.resources.vanilla.as_ref()?.constants.archery.weapons.is_empty() { return None; }
+        self.main_attack(c).1
+    }
+
+    //选位和实际出手使用相同的发射点、受击高度和弹速。
+    pub(crate) fn attack_reach(&self, c: &Citizen) -> AttackReach {
+        let rules = &self.resources.vanilla.as_ref().expect("尚未加载战斗参数").constants;
+        let (range, weapon) = self.main_attack(c);
+        let launch = if let Some(weapon) = weapon {
+            Some(weapon.flight)
+        } else if c.job == JobId::Archer {
+            Some(c.gear.slot(GearSlot::MainHand)
+                .and_then(|item| self.resources.get(item.resource).meta.equipment.as_ref()?.projectile)
+                .unwrap_or(rules.archery.bow))
+        } else { None };
+        let bonus = if launch.is_some() { self.job_benefits(c).battle.range } else { rules.battle.human_reach };
+        AttackReach { base: range + bonus, launch }
+    }
+
+    //面板没有指定目标，按原版默认的半格半径展示近战距离。
+    pub fn attack_range(&self, c: &Citizen) -> f32 {
+        self.attack_reach(c).against(0.5)
+    }
+
+    //面板和投射物命中时查询当前职业提供的护甲忽略比例。
+    pub fn armor_pierce(&self, c: &Citizen) -> f32 {
+        let job = (-self.job_benefits(c).battle.target_armor).clamp(0.0, 1.0);
+        self.ranged_weapon(c).map_or(job, |weapon| 1.0 - (1.0 - job) * (1.0 - weapon.pierce))
+    }
+}

@@ -1,0 +1,15 @@
+{
+  "tracks": {
+    "sound": {
+      "track": {
+        "type": "one_of",
+        "items": [
+          "stonehearth:sounds:shepherd_whistle_01",
+          "stonehearth:sounds:shepherd_whistle_02",
+          "stonehearth:sounds:shepherd_whistle_03",
+          "stonehearth:sounds:shepherd_whistle_04"
+        ]
+      }
+    }
+  }
+}

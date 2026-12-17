@@ -1,0 +1,80 @@
+use super::{FurniturePreview, RunningState, ToolMode};
+use egui::{Color32, Context, FontId, LayerId, Pos2, Rect, vec2};
+
+//和占地、模型共用落点。鼠标在窗口上方时不画地图提示。
+pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option<(String, Color32)>) {
+    let tool = state.tool;
+    if !matches!(tool, ToolMode::PlaceTemplate | ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_)
+        | ToolMode::BuildPortal | ToolMode::BuildFixture) || !state.pointer_in_world()
+        || state.right_dragging || state.middle_dragging {
+        return (None, None);
+    }
+    let ready = Color32::from_rgb(163, 237, 226);
+    let attention = Color32::from_rgb(255, 218, 139);
+    let ui = &state.ui_state;
+    if tool == ToolMode::PlaceTemplate {
+        let Some(ghost) = state.template_preview.as_ref().and_then(|p| p.drawing()) else { return (None, None) };
+        let bp = ghost.bp;
+        let angle = ui.placement_rot_steps.rem_euclid(4) * 90;
+        let floor = if bp.sunk_floor { " · 下沉" } else { "" };
+        let title = format!("{}  {}×{} · {angle}°{floor}", bp.display_name, bp.size.x, bp.size.z);
+        let hint = if let Some(reason) = &ui.blueprint_problem {
+            (format!("{title}\n{reason}"), Color32::LIGHT_RED)
+        } else if state.pending_blueprint.is_some() {
+            (format!("{title}\n等待房主确认"), attention)
+        } else if ui.template_adjusted {
+            (format!("{title}\n已贴边调整位置"), attention)
+        } else { (title, ready) };
+        return (None, Some(hint));
+    }
+
+    let draft = matches!(tool, ToolMode::BuildPortal | ToolMode::BuildFixture);
+    let f = if draft {
+        match state.draft_fixture() {
+            Ok(f) => FurniturePreview {
+                uri: f.uri, cell: f.local_pos, yaw: (f.rotation_deg as f32).to_radians(), problem: None,
+            },
+            Err(reason) => return (None, Some((reason.to_owned(), Color32::LIGHT_RED))),
+        }
+    } else {
+        let Some(f) = state.furniture_target() else { return (None, None) };
+        f
+    };
+    let catalog = &state.world.resources;
+    let hint = catalog.find(&f.uri).map(|id| {
+        let entry = catalog.get(id);
+        let angle = (f.yaw.to_degrees().round() as i32).rem_euclid(360);
+        let action = if matches!(tool, ToolMode::MoveFurniture(_)) { "搬迁 " } else { "" };
+        let mut title = format!("{action}{}  {angle}°", entry.display_name);
+        if let Some(spec) = &entry.meta.furniture {
+            let (min, end) = spec.fixture_bounds(angle);
+            let size = end - min;
+            title.push_str(&format!(" · {}×{}", size.x, size.z));
+        }
+        if let Some(reason) = f.problem {
+            (format!("{title}\n{reason}"), Color32::LIGHT_RED)
+        } else if !draft && state.pending_placement.is_some() {
+            (format!("{title}\n等待房主确认"), attention)
+        } else { (title, ready) }
+    });
+    (Some(f), hint)
+}
+
+//优先放在指针右上，靠近窗口边缘时翻到另一侧并限制在可见区域内，不接管鼠标输入。
+pub(super) fn draw(ctx: &Context, bounds: Rect, pos: Pos2, text: String, color: Color32) {
+    let clip = bounds.intersect(ctx.screen_rect());
+    let outer = clip.shrink(2.0);
+    let area = outer.shrink(5.0);
+    if area.width() < 72.0 || area.height() < 30.0 || !clip.contains(pos) { return; }
+    let painter = ctx.layer_painter(LayerId::background()).with_clip_rect(clip);
+    let galley = painter.layout(text, FontId::proportional(16.0), color, area.width().min(320.0));
+    let size = galley.size();
+    let mut origin = pos + vec2(20.0, -size.y - 17.0);
+    if origin.x + size.x > area.right() { origin.x = pos.x - size.x - 20.0; }
+    if origin.y < area.top() { origin.y = pos.y + 24.0; }
+    origin.x = origin.x.min(area.right() - size.x).max(area.left());
+    origin.y = origin.y.min(area.bottom() - size.y).max(area.top());
+    let frame = Rect::from_min_size(origin, size).expand(5.0).intersect(outer);
+    painter.rect_filled(frame, 3.0, Color32::from_black_alpha(212));
+    painter.with_clip_rect(frame.shrink(3.0)).galley(origin, galley, color);
+}

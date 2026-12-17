@@ -1,0 +1,146 @@
+use serde::{Deserialize, Serialize};
+use crate::calendar::SIM_SECONDS_PER_HOUR;
+use crate::campaigns_tribute::pillage::Warband;
+use crate::embark::GameModeKind;
+use crate::{BulletinKind, CitizenRace, GameWorld, GearSlot};
+use sh_assets::vanilla::raids::AmbientRaids;
+
+mod formation;
+pub(crate) mod forest;
+
+//活跃队伍与下一波生成器各自推进，允许多个城镇同时遇袭。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Raid {
+    pub(super) band: Warband,
+    pillage: [i32; 2],
+    sighting: String,
+    cleanup: f32,
+    departure: [u32; 2],
+    leaving: Vec<(u32, f32)>,
+}
+
+impl GameWorld {
+    //职业能力、默认装备和实际穿戴共同构成军力，同槽换装只计一次。
+    pub fn town_military_strength(&self, owner: u8) -> u32 {
+        let mut score = 0;
+        for c in self.citizens.iter().filter(|c| c.owner == owner && c.race != CitizenRace::Construct) {
+            if let Some(job) = self.job_definition(owner, c.job) {
+                score += job.military_abilities;
+                for slot in GearSlot::ALL {
+                    if let Some(item) = self.issued_gear(c, slot) { score += item.score; }
+                }
+            }
+            for item in c.gear.slots.iter().flatten() {
+                let contribution = self.resources.find(&item.uri)
+                    .and_then(|id| self.resources.get(id).meta.equipment.as_ref())
+                    .map_or_else(|| (item.atk + item.def).floor() as u32, |e| e.military_score);
+                score += contribution;
+            }
+        }
+        score
+    }
+
+    //和平模式没有自然袭击生成器。
+    pub(crate) fn raid_rules(&self) -> Option<&AmbientRaids> {
+        let mode = match self.game_mode {
+            GameModeKind::Peaceful => return None,
+            GameModeKind::Normal => 0,
+            GameModeKind::Hard => 1,
+        };
+        self.resources.vanilla.as_ref()?.monsters_gm.raids[mode].as_ref()
+    }
+
+    //生成器决定档位，队伍在等待节点结束后才检查实际出发时段。
+    pub(crate) fn step_ambient_threats(&mut self, dt: f32) {
+        let Some(rules) = self.raid_rules() else { return };
+        let [first, start] = rules.before_first;
+        let interval = rules.interval;
+        let generator_modifier = rules.generator_modifier;
+        if !self.campaigns.raiders.is_empty() {
+            let data = self.resources.vanilla.clone().expect("野外队伍需要战役数据");
+            let mut raids = std::mem::take(&mut self.campaigns.raiders);
+            raids.retain_mut(|r| {
+                if self.sim_time >= r.cleanup {
+                    return r.band.depart(self, &mut r.leaving, r.departure);
+                }
+                self.tick_count % 5 != 0 || r.band.step(self, Some(r.pillage), &r.sighting, &data.tribute, false)
+            });
+            self.campaigns.raiders = raids;
+        }
+        for i in 0..self.players.len() {
+            let p = &self.players[i];
+            if !p.is_camp_placed || !p.online { continue; }
+            let owner = p.player_id;
+            self.step_forest_tribute(owner, generator_modifier);
+            if let Some((tier, left)) = self.town(owner).raid_pending {
+                let left = left - dt / SIM_SECONDS_PER_HOUR;
+                self.town_mut(owner).raid_pending = (left > 0.0).then_some((tier, left));
+                if left <= 0.0 { self.send_ambient_party(owner, tier, None); }
+            }
+            let remaining = match self.town(owner).raid_hours_left {
+                Some(hours) => hours,
+                None => {
+                    //到达同一开局节点后，野外事件和进攻队伍各自计时。
+                    let gate = first[0] + first[1] * self.next_rand_f32();
+                    if owner == 0 { self.campaigns.wild.remaining = Some(gate); }
+                    gate + start[0] + start[1] * self.next_rand_f32()
+                }
+            } - dt / SIM_SECONDS_PER_HOUR;
+            if remaining > 0.0 {
+                self.town_mut(owner).raid_hours_left = Some(remaining);
+                continue;
+            }
+            let delay = interval[0] + interval[1] * self.next_rand_f32();
+            self.town_mut(owner).raid_hours_left = Some(delay);
+            self.spawn_ambient_raid_for(owner, false);
+        }
+    }
+
+    //手动召袭同样使用发令城镇的档位，单独反馈未满足的条件。
+    pub(crate) fn summon_ambient_raid(&mut self, owner: u8) {
+        self.spawn_ambient_raid_for(owner, true);
+    }
+
+    //原版各档门槛彼此重叠，先判定所有可用档，再从中按权重抽取。
+    fn spawn_ambient_raid_for(&mut self, owner: u8, manual: bool) {
+        let Some(rules) = self.raid_rules() else { return };
+        let bands = rules.bands;
+        let hard = self.game_mode == GameModeKind::Hard;
+        let days = self.calendar.elapsed_days;
+        let pop = self.citizens.iter().filter(|c| c.owner == owner && c.race != CitizenRace::Construct).count() as u32;
+        let value = if hard { pop } else { self.town_military_strength(owner) };
+        let weights = bands.map(|b| {
+            let main = days >= b.days && (b.minimum..=b.maximum).contains(&value);
+            let early = b.earlier.is_some_and(|(lo, hi)| (lo..=hi).contains(&value));
+            if main || early { b.weight } else { 0 }
+        });
+        let total: u32 = weights.iter().sum();
+        let metric = if hard { format!("人口 {pop}，已过 {days} 天") } else { format!("军力 {value}") };
+        if total == 0 {
+            if manual {
+                let id = self.push_bulletin(BulletinKind::Info, "当前没有可召来的袭击".into(),
+                    format!("本城{metric}，尚不符合任何袭击档位。首档下限为 {}。", bands[0].minimum), None, Vec::new());
+                if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) { b.recipient = Some(owner); }
+            }
+            return;
+        }
+        let mut roll = self.next_rand_u32() % total;
+        let Some(tier) = weights.iter().position(|&weight| {
+            if roll < weight { return true; }
+            roll -= weight;
+            false
+        }) else { return };
+        if manual {
+            self.send_ambient_party(owner, tier, Some(metric));
+        } else {
+            let delay = self.resources.vanilla.as_ref().unwrap().raid_parties.tiers[tier].delay;
+            self.town_mut(owner).raid_pending = Some((tier, delay));
+        }
+    }
+
+    //没有击杀者的战利品归受袭城镇，野外遭遇沿用主城。
+    pub(crate) fn raid_loot_owner(&self, wave: u32) -> Option<u8> {
+        self.campaigns.raiders.iter().find(|r| r.band.wave == wave).map(|r| r.band.owner)
+            .or_else(|| self.campaigns.wild.contains(wave).then_some(0))
+    }
+}

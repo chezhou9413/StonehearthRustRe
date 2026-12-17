@@ -1,0 +1,420 @@
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use crate::defs::{ResourceCatalog, ResourceId};
+use crate::i18n::resolve_text;
+use crate::manifest::ModRegistry;
+use crate::vfs::ModVfs;
+use super::materials::MaterialRegistry;
+use super::treasure::{LootTable, TableReader};
+
+mod creatures;
+mod difficulty;
+pub use creatures::BodyVariants;
+pub use difficulty::MonsterModifiers;
+
+//任务引用可能指向文件或目录，统一解析为怪物索引使用的相对路径。
+pub(super) fn template_key(registry: &ModRegistry, vfs: &ModVfs, uri: &str) -> crate::error::Result<String> {
+    let path = registry.resolve_uri(uri, "")?;
+    let file = registry.entity_json_path_in(vfs, &path);
+    file.strip_prefix("stonehearth/data/monster_tuning/").and_then(|p| p.strip_suffix(".json"))
+        .map(str::to_owned).ok_or_else(|| crate::error::AssetError::Definition(format!("怪物模板路径无效 {uri} → {file}")))
+}
+
+//怪物出场时按发起遭遇的城镇净值确定的属性。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ScaledNumber {
+    pub base: f32,
+    pub increase_by: f32,
+    pub per_net_worth: f32,
+    pub max_val: f32,
+}
+
+impl ScaledNumber {
+    //净值每跨过一档增加一次，固定属性直接使用基础值。
+    pub fn evaluate(&self, net_worth: u32) -> f32 {
+        if self.per_net_worth <= 0.0 || self.increase_by == 0.0 {
+            return self.base;
+        }
+        let steps = (net_worth as f32 / self.per_net_worth).floor();
+        (self.base + steps * self.increase_by).min(self.max_val)
+    }
+}
+
+//怪物模板和直接出场的实体共用战斗属性、动作与掉落。
+#[derive(Debug, Clone)]
+pub struct MonsterTuningDef {
+    pub key: String,
+    pub display_name: String,
+    pub max_health: ScaledNumber,
+    pub muscle: ScaledNumber,
+    pub exp_reward: ScaledNumber,
+    pub menace: f32,
+    pub courage: ScaledNumber,
+    pub target_armor: f32,
+    pub difficulty: [MonsterModifiers; 3],
+    pub speed: f32,
+    pub armor: f32,
+    pub armor_multiplier: f32,
+    pub scale: Option<f32>,
+    pub moves: super::enemy_moves::EnemyMoves,
+    pub loot_drops: Option<LootTable>,
+}
+
+//商队选货池按货单顺序匹配，联机校验保留货单内部顺序。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ShopOfferRule {
+    pub items: Vec<ResourceId>,
+    pub price_multiplier: f32,
+    pub min_qty: u32,
+    pub max_qty: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShopEncounterDef {
+    pub campaign: String,
+    pub key: String,
+    pub name: String,
+    pub title: String,
+    pub shopkeeper_level: u8,
+    pub shopkeeper_gold: u32,
+    pub entries: Vec<ShopOfferRule>,
+}
+
+// Game Master 有向图战役节点定义
+#[derive(Debug, Clone)]
+pub struct GmEncounterDef {
+    pub arc_key: String,
+    pub key: String,
+    pub encounter_type: String,
+    pub in_edge: String,
+    pub raw: Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct GmArcDef {
+    pub phase: String,
+    pub key: String,
+    pub encounters: Vec<GmEncounterDef>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GmCampaignDef {
+    pub category: String,
+    pub key: String,
+    pub can_start: Option<Value>,
+    pub arcs: Vec<GmArcDef>,
+}
+
+// 全量原版怪物模板、36 家商队与 GM 有向图战役索引
+#[derive(Debug, Clone, Default)]
+pub struct MonstersAndGmCatalog {
+    pub monsters: HashMap<String, MonsterTuningDef>,
+    pub body_variants: HashMap<String, BodyVariants>,
+    pub shops: Vec<ShopEncounterDef>,
+    pub campaigns: Vec<GmCampaignDef>,
+    pub raids: [Option<super::raids::AmbientRaids>; 2],
+}
+
+impl MonstersAndGmCatalog {
+    //先登记战斗形态，再解析引用这些单位的遭遇和袭击。
+    pub(super) fn load(reader: &TableReader<'_>, materials: &MaterialRegistry) -> crate::error::Result<Self> {
+        let (vfs, registry, resources) = (reader.vfs, reader.registry, reader.resources);
+        let mut out = Self::default();
+        let creatures: creatures::Creatures = registry.definition(vfs, "sh_core:creature_combat")?;
+        out.load_monsters(reader, &creatures.templates)?;
+        creatures.load_entities(reader, &mut out)?;
+        for template in creatures.templates.keys() {
+            if !out.monsters.contains_key(template) {
+                return Err(crate::error::AssetError::Definition(format!("sh_core:creature_combat 引用了未加载的模板 {template}")));
+            }
+        }
+        out.load_gm_campaigns(vfs, registry, resources, materials);
+        for (index, hard) in [false, true].into_iter().enumerate() {
+            match super::raids::AmbientRaids::load(vfs, registry, hard) {
+                Ok(rules) => out.raids[index] = Some(rules),
+                Err(err) => log::error!("加载环境袭击规则失败，困难模式={hard}，{err}"),
+            }
+        }
+        Ok(out)
+    }
+
+    //同一物种的不同任务模板从核心包取得对应的原版实体。
+    fn load_monsters(&mut self, reader: &TableReader<'_>, rigs: &HashMap<String, String>) -> crate::error::Result<()> {
+        let (vfs, registry) = (reader.vfs, reader.registry);
+        let modes = [
+            difficulty::Difficulty::load(vfs, registry, "peaceful")?,
+            difficulty::Difficulty::load(vfs, registry, "normal")?,
+            difficulty::Difficulty::load(vfs, registry, "hard")?,
+        ];
+        let files = vfs.list_files("stonehearth", "data/monster_tuning", "json");
+        for path in files {
+            let doc = registry.load_merged_json(vfs, &path)?;
+            if doc.get("type").and_then(|v| v.as_str()) != Some("monster_tuning") {
+                continue;
+            }
+            let Some(attrs) = doc.get("attributes") else {
+                continue;
+            };
+            let key = path
+                .strip_prefix("stonehearth/data/monster_tuning/")
+                .unwrap_or(&path)
+                .trim_end_matches(".json")
+                .to_string();
+            let display_name = doc
+                .pointer("/unit_info/display_name")
+                .and_then(|v| v.as_str())
+                .map(resolve_text)
+                .unwrap_or_else(|| key.rsplit('/').next().unwrap_or(&key).to_string());
+
+            let max_health = parse_scaled(attrs.get("max_health"), 100.0);
+            let muscle = parse_scaled(attrs.get("muscle"), 10.0);
+            let exp_reward = parse_scaled(attrs.get("exp_reward"), 0.0);
+            let menace = attrs.get("menace").and_then(|v| v.as_f64()).unwrap_or(10.0) as f32;
+            let courage = parse_scaled(attrs.get("courage"), 100.0);
+            let target_armor = attrs.get("multiplicative_target_armor_modifier").map(|v| {
+                v.as_f64().map(|n| n as f32).filter(|n| n.is_finite() && *n >= 0.0)
+                    .ok_or_else(|| crate::error::AssetError::Definition(format!("{key} 的目标护甲倍率无效")))
+            }).transpose()?.unwrap_or(1.0);
+            let difficulty = std::array::from_fn(|i| modes[i].for_template(&key));
+            let speed = attrs.get("speed").and_then(|v| v.as_f64()).unwrap_or(80.0) as f32;
+            let armor = attrs
+                .get("additive_armor_modifier")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0) as f32;
+            let armor_multiplier = attrs["multiplicative_armor_modifier"].as_f64().unwrap_or(1.0) as f32;
+            let scale = doc["scale"].as_f64().map(|n| n as f32);
+            //战役和普通战斗都要保留空奖、分组、次数与嵌套战利品袋。
+            let loot_drops = doc.get("loot_drops").map(|table| reader.read(&path, table)).transpose()?;
+
+            let entity = rigs.get(&key).map(String::as_str);
+            let moves = super::enemy_moves::EnemyMoves::read(vfs, registry, &key, &doc, entity)
+                .map_err(|err| crate::error::AssetError::Definition(format!("怪物模板 {key} 的动作定义无效，{err}")))?;
+            self.monsters.insert(
+                key.clone(),
+                MonsterTuningDef {
+                    key,
+                    display_name,
+                    max_health,
+                    muscle,
+                    exp_reward,
+                    menace,
+                    courage,
+                    target_armor,
+                    difficulty,
+                    speed,
+                    armor,
+                    armor_multiplier,
+                    scale,
+                    moves,
+                    loot_drops,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    fn load_gm_campaigns(&mut self, vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog, materials: &MaterialRegistry) {
+        // 加载原版基础战役及拉亚之子、北方联盟阵营专属 GM 战役索引（共 15 套完整战役）
+        let gm_indices = [
+            ("stonehearth:data:gm_index", "stonehearth/data/gm/gm_index.json"),
+            ("rayyas_children:data:gm_index", "rayyas_children/data/gm/gm_index.json"),
+            ("northern_alliance:data:gm_index", "northern_alliance/data/gm/gm_index.json"),
+        ];
+        let mut seen_campaigns: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (idx_uri, idx_base) in gm_indices {
+            let Ok(index_doc) = registry.load_merged_json(vfs, idx_uri) else {
+                continue;
+            };
+            let Some(cats) = index_doc.get("campaigns").and_then(|v| v.as_object()) else {
+                continue;
+            };
+            for (cat_name, camp_map) in cats {
+                let Some(cmap) = camp_map.as_object() else {
+                    continue;
+                };
+                for (ckey, cpath_val) in cmap {
+                    let Some(cpath) = cpath_val.as_str() else {
+                        continue;
+                    };
+                    let Ok(resolved_cp) = registry.resolve_uri(cpath, idx_base) else {
+                        continue;
+                    };
+                    if !seen_campaigns.insert(resolved_cp.clone()) {
+                        continue;
+                    }
+                    let Ok(cdoc) = registry.load_merged_json(vfs, &resolved_cp) else {
+                        continue;
+                    };
+                    let can_start = cdoc.get("can_start").cloned();
+                    let mut arcs = Vec::new();
+                    if let Some(arcs_obj) = cdoc.get("arcs").and_then(|v| v.as_object()) {
+                        for (phase_name, phase_map) in arcs_obj {
+                            let Some(pmap) = phase_map.as_object() else {
+                                continue;
+                            };
+                            for (akey, apath_val) in pmap {
+                                let Some(apath) = apath_val.as_str() else {
+                                    continue;
+                                };
+                                let Ok(resolved_ap) = registry.resolve_uri(apath, &resolved_cp) else {
+                                    continue;
+                                };
+                                let Ok(adoc) = registry.load_merged_json(vfs, &resolved_ap) else {
+                                    continue;
+                                };
+                                let mut encounters = Vec::new();
+                                if let Some(emap) = adoc.get("encounters").and_then(|v| v.as_object()) {
+                                    for (ekey, epath_val) in emap {
+                                        let Some(epath) = epath_val.as_str() else {
+                                            continue;
+                                        };
+                                        let Ok(resolved_ep) = registry.resolve_uri(epath, &resolved_ap) else {
+                                            continue;
+                                        };
+                                        let Ok(edoc) = registry.load_merged_json(vfs, &resolved_ep) else {
+                                            continue;
+                                        };
+                                        let etype = edoc
+                                            .get("encounter_type")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("")
+                                            .to_string();
+                                        let in_edge = edoc
+                                            .get("in_edge")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or(ekey.as_str())
+                                            .to_string();
+                                        if etype == "shop"
+                                            && let Some(shop) = parse_shop_encounter(ckey, &in_edge, &edoc, resources, materials)
+                                        {
+                                            self.shops.push(shop);
+                                        }
+                                        encounters.push(GmEncounterDef {
+                                            arc_key: akey.clone(),
+                                            key: ekey.clone(),
+                                            encounter_type: etype,
+                                            in_edge,
+                                            raw: edoc,
+                                        });
+                                    }
+                                }
+                                arcs.push(GmArcDef {
+                                    phase: phase_name.clone(),
+                                    key: akey.clone(),
+                                    encounters,
+                                });
+                            }
+                        }
+                    }
+                    self.campaigns.push(GmCampaignDef {
+                        category: cat_name.clone(),
+                        key: ckey.clone(),
+                        can_start,
+                        arcs,
+                    });
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn parse_scaled(val: Option<&Value>, default_base: f32) -> ScaledNumber {
+    let Some(v) = val else {
+        return ScaledNumber {
+            base: default_base,
+            increase_by: 0.0,
+            per_net_worth: 0.0,
+            max_val: default_base,
+        };
+    };
+    if let Some(n) = v.as_f64() {
+        let f = n as f32;
+        return ScaledNumber {
+            base: f,
+            increase_by: 0.0,
+            per_net_worth: 0.0,
+            max_val: f,
+        };
+    }
+    let base = v.get("base").and_then(|x| x.as_f64()).unwrap_or(default_base as f64) as f32;
+    let increase_by = v
+        .pointer("/net_worth_effect/increase_by")
+        .and_then(|x| x.as_f64())
+        .unwrap_or(0.0) as f32;
+    let per_net_worth = v
+        .pointer("/net_worth_effect/per")
+        .and_then(|x| x.as_f64())
+        .unwrap_or(0.0) as f32;
+    let max_val = v.get("max").and_then(|x| x.as_f64()).unwrap_or(base as f64) as f32;
+    ScaledNumber {
+        base,
+        increase_by,
+        per_net_worth,
+        max_val,
+    }
+}
+
+//逐项对照可售目录，预先解析每条货单的匹配列表，来访时只掷库存和品质。
+fn parse_shop_encounter(
+    campaign: &str,
+    key: &str,
+    doc: &Value,
+    resources: &ResourceCatalog,
+    materials: &MaterialRegistry,
+) -> Option<ShopEncounterDef> {
+    let info = doc.get("shop_info")?;
+    let name = info
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(resolve_text)
+        .unwrap_or_else(|| key.to_string());
+    let title = info
+        .get("title")
+        .and_then(|v| v.as_str())
+        .map(resolve_text)
+        .unwrap_or_default();
+    let inv = info.get("inventory")?;
+    let shopkeeper_level = inv.get("shopkeeper_level").and_then(|v| v.as_u64()).unwrap_or(1) as u8;
+    let shopkeeper_gold = inv.get("shopkeeper_gold").and_then(|v| v.as_u64()).unwrap_or(700) as u32;
+    let overall = inv["overall_price_multiplier"].as_f64().unwrap_or(1.0);
+    let eligible: Vec<_> = resources.ids().filter(|&id| {
+        let m = &resources.get(id).meta;
+        m.shop_buyable && m.shopkeeper_level <= shopkeeper_level && match &inv["rarity"] {
+            Value::String(s) => s == &m.rarity,
+            Value::Array(values) => values.iter().any(|v| v.as_str() == Some(m.rarity.as_str())),
+            _ => matches!(m.rarity.as_str(), "junk" | "common" | "uncommon" | "rare"),
+        }
+    }).collect();
+
+    let mut entries = Vec::new();
+    if let Some(arr) = inv.get("entries").and_then(|v| v.as_array()) {
+        for e in arr {
+            let min_qty = e.pointer("/quantity/min").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            let max_qty = e.pointer("/quantity/max").and_then(|v| v.as_u64()).unwrap_or(3) as u32;
+            let explicit: Vec<_> = e["items"].as_array().into_iter().flatten()
+                .filter_map(|val| resources.find(val.as_str()?)).collect();
+            let items = eligible.iter().copied().filter(|id| {
+                explicit.contains(id) || e["items_matching"].as_object().is_some_and(|map| {
+                    map.values().any(|rule| super::items::matches_shop_filter(rule, &resources.get(*id).meta, materials))
+                })
+            }).collect();
+            entries.push(ShopOfferRule {
+                items,
+                price_multiplier: e["price_multiplier"].as_f64().unwrap_or(overall) as f32,
+                min_qty,
+                max_qty: max_qty.max(min_qty),
+            });
+        }
+    }
+    Some(ShopEncounterDef {
+        campaign: campaign.to_owned(),
+        key: key.to_string(),
+        name,
+        title,
+        shopkeeper_level,
+        shopkeeper_gold,
+        entries,
+    })
+}

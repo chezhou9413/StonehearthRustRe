@@ -1,0 +1,70 @@
+use super::{FlightSpec, JobClip, ProjectileKind};
+use crate::defs::{ResourceCatalog, ResourceId};
+use crate::error::{AssetError, Result};
+use crate::manifest::ModRegistry;
+use crate::vfs::ModVfs;
+use std::collections::BTreeMap;
+
+//自定义远程主手以同一段动画驱动出手、声音和收势，物品编号同时标识飞行外观。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RangedWeapon {
+    pub item: ResourceId,
+    pub flight: FlightSpec,
+    pub projectile: String,
+    pub clip: JobClip,
+    pub release: Vec<f32>,
+    pub effect: String,
+    pub impact: String,
+    pub pierce: f32,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Attack {
+    animation: String,
+    projectile: String,
+    active_frames: Vec<u32>,
+    effect: String,
+    impact: String,
+    #[serde(default)]
+    pierce: f32,
+}
+
+impl RangedWeapon {
+    //加载时解析和核对帧号与资源，模拟过程中只查已编译的装备表。
+    pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog) -> Result<BTreeMap<ResourceId, Self>> {
+        let mut weapons = BTreeMap::new();
+        for item in &resources.items {
+            let Some(eq) = &item.meta.equipment else { continue };
+            let Some(mut flight) = eq.projectile else { continue };
+            if !matches!(eq.slot.as_str(), "mainhand" | "weapon") { continue; }
+            let doc = registry.load_merged_json(vfs, &item.uri)?;
+            let Some(data) = doc["entity_data"].get("sh_core:ranged_attack") else { continue };
+            let invalid = |why: &str| AssetError::Definition(format!("{} 的远程攻击无效，{why}", item.uri));
+            let spec: Attack = serde_json::from_value(data.clone()).map_err(|e| invalid(&e.to_string()))?;
+            if !(0.0..=1.0).contains(&spec.pierce) || eq.range <= 0.0 || eq.base_damage <= 0.0 {
+                return Err(invalid("穿甲比例须在 0 到 1 之间，伤害与射程必须为正"));
+            }
+            for path in [&spec.effect, &spec.impact, &spec.projectile] {
+                registry.load_merged_json(vfs, path)?;
+            }
+            let path = registry.resolve_uri(&spec.animation, "")?;
+            let end = super::animation_seconds(vfs, registry, &path)?;
+            let mut release = Vec::new();
+            for frame in spec.active_frames {
+                let at = frame as f32 / crate::rig::FRAMES_PER_SECOND;
+                if at <= release.last().copied().unwrap_or(0.0) || at > end {
+                    return Err(invalid("出手帧必须逐个递增，并在动作时长内"));
+                }
+                release.push(at);
+            }
+            if release.is_empty() { return Err(invalid("缺少出手帧")); }
+            flight.kind = ProjectileKind::Weapon(item.id);
+            weapons.insert(item.id, Self {
+                item: item.id, flight, projectile: spec.projectile, clip: JobClip { path, end },
+                release, effect: spec.effect, impact: spec.impact, pierce: spec.pierce,
+            });
+        }
+        Ok(weapons)
+    }
+}

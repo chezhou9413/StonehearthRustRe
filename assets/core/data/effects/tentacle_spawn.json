@@ -1,0 +1,16 @@
+{
+  "tracks": {
+    "sound": {
+      "track": {
+        "mixintypes": { "items": "override" },
+        "items": [
+          "stonehearth:sounds:tentacle_spawn_1",
+          "stonehearth:sounds:tentacle_spawn_02",
+          "stonehearth:sounds:tentacle_spawn_03",
+          "stonehearth:sounds:tentacle_spawn_04",
+          "stonehearth:sounds:tentacle_spawn_05"
+        ]
+      }
+    }
+  }
+}

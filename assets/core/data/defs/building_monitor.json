@@ -1,0 +1,5 @@
+{
+  "blocked_seconds": 30,
+  "material_effect": "stonehearth:effects:attention_effect",
+  "blocked_effect": "stonehearth:effects:building_attention_effect"
+}

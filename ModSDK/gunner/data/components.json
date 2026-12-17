@@ -1,0 +1,15 @@
+[
+  {
+    "id": "gunner:record",
+    "entity": "citizen",
+    "subject": "gunner:jobs:gunner",
+    "automatic": true,
+    "defaults": {
+      "numbers": {
+        "auto": 25,
+        "hits": 0,
+        "kills": 0
+      }
+    }
+  }
+]

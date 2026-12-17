@@ -1,0 +1,42 @@
+# 本机安装、玩家扩展与运行数据
+/asset_paths.json
+/settings.json
+/mods_config.json
+/mods/
+/logs/
+/saves/
+/locales/*.json
+*.shsave
+*.shsave.tmp
+*.smod
+*.log
+
+# 原版资源只读挂载，只跟踪项目内置词典
+/assets/base/*
+!/assets/base/locales/
+/assets/base/locales/*
+!/assets/base/locales/en.json
+!/assets/base/locales/zh-CN.json
+
+# Rust 编译缓存、发行目录和本机二进制
+target/
+/dist/
+/ModSDK/source/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.zip
+*.7z
+
+# 编辑器与本机凭据
+/.idea/
+/.vscode/
+.DS_Store
+Thumbs.db
+.env
+.env.*
+*.pem
+*.pfx
+*.key

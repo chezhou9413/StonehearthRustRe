@@ -1,0 +1,9 @@
+{
+  "type": "buff",
+  "axis": "buff",
+  "modifiers": {
+    "multiplicative_dmg_modifier": {
+      "add": 0.1
+    }
+  }
+}

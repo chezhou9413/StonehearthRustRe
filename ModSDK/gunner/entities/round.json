@@ -1,0 +1,18 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": {
+      "scale": 0.045
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "file(round.qb)"
+        ]
+      }
+    },
+    "effect_list": {
+      "default": "/gunner/effects/trail.json"
+    }
+  }
+}

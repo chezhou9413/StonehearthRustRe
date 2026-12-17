@@ -1,0 +1,205 @@
+mod gpu;
+mod landmarks;
+mod mining;
+mod ruler;
+mod terrain;
+mod zones;
+
+pub use gpu::MarkRenderer;
+pub(crate) use landmarks::TerrainPreviews;
+pub use mining::{mining_preview, mining_zones};
+pub use ruler::draw_ruler;
+pub use terrain::MiningCut;
+pub use zones::{FARM, PASTURE, STOCK, TRAP, zone_marks, zone_preview};
+
+use bytemuck::{Pod, Zeroable};
+use glam::{IVec2, IVec3, Vec3};
+
+//各面的起始角、两个面内坐标轴与外法线。
+const FACES: [(IVec3, IVec3, IVec3, IVec3); 6] = [
+    (IVec3::Y, IVec3::X, IVec3::Z, IVec3::Y),
+    (IVec3::ZERO, IVec3::Z, IVec3::X, IVec3::NEG_Y),
+    (IVec3::X, IVec3::Z, IVec3::Y, IVec3::X),
+    (IVec3::ZERO, IVec3::Y, IVec3::Z, IVec3::NEG_X),
+    (IVec3::Z, IVec3::Y, IVec3::X, IVec3::Z),
+    (IVec3::ZERO, IVec3::X, IVec3::Y, IVec3::NEG_Z),
+];
+
+//两条沿地面坐标轴标注的量尺。
+#[derive(Clone, Copy)]
+pub struct DragRuler {
+    pub start: IVec2,
+    pub end: IVec2,
+    pub height: f32,
+    pub min_side: i32,
+    pub depth: Option<i32>,
+}
+
+//每个面以两个向量描述。低四位按左、右、前、后标边，第五位表示朝向三角形。
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct MarkFace {
+    origin: [f32; 3],
+    pub striped: u32,
+    u: [f32; 3],
+    pub edges: u32,
+    v: [f32; 3],
+    width: f32,
+    fill: [u8; 4],
+    line: [u8; 4],
+}
+
+impl MarkFace {
+    //构造有独立面色、线色及可见外边的面片。
+    fn new(origin: Vec3, u: Vec3, v: Vec3, edges: u32, paint: Paint) -> Self {
+        Self {
+            origin: origin.to_array(),
+            u: u.to_array(),
+            v: v.to_array(),
+            striped: u32::from(paint.striped),
+            edges,
+            width: paint.width,
+            fill: paint.fill,
+            line: paint.line,
+        }
+    }
+}
+
+//地面标记和空间选区使用的 RGBA 顶点色与边宽。
+#[derive(Clone, Copy)]
+pub struct Paint {
+    fill: [u8; 4],
+    line: [u8; 4],
+    width: f32,
+    striped: bool,
+}
+
+impl Paint {
+    //宽度为零的立体轮廓使用屏幕空间线宽。
+    pub fn new(rgb: [u8; 3], fill: u8, line: u8, width: f32) -> Self {
+        let [r, g, b] = rgb;
+        Self {
+            fill: [r, g, b, fill],
+            line: [r, g, b, line],
+            width,
+            striped: false,
+        }
+    }
+
+    //规划条纹每格重复，标记面透过一半、边线保持原色。
+    pub fn designation(rgb: [u8; 3], alpha: u8) -> Self {
+        let mut paint = Self::new(rgb, alpha / 2, alpha, 0.25);
+        paint.striped = true;
+        paint
+    }
+}
+
+//被地形遮挡仍可见的淡色通道先画，其余标记使用场景深度。
+#[derive(Default)]
+pub struct MapMarks {
+    pub(crate) through: Vec<MarkFace>,
+    pub(crate) visible: Vec<MarkFace>,
+}
+
+impl MapMarks {
+    //只画选区的外表面。相邻格的共面部分不描边，内凹转角仍保留边线。
+    fn voxel_shell(&mut self, cells: impl Iterator<Item = IVec3>, contains: impl Fn(IVec3) -> bool,
+        visible: Paint, through: Option<Paint>, offset: f32) {
+        for p in cells {
+            for (corner, u, v, n) in FACES {
+                if contains(p + n) { continue; }
+                let mut edges = 0;
+                for (i, tangent) in [-u, u, -v, v].into_iter().enumerate() {
+                    let side = p + tangent;
+                    if !contains(side) || contains(side + n) { edges |= 1 << i; }
+                }
+                let origin = (p + corner).as_vec3() + n.as_vec3() * offset;
+                let (u, v) = (u.as_vec3(), v.as_vec3());
+                if let Some(paint) = through {
+                    self.through.push(MarkFace::new(origin, u, v, edges, paint));
+                }
+                self.visible.push(MarkFace::new(origin, u, v, edges, visible));
+            }
+        }
+    }
+
+    //按删除前后消失的体素并集绘制外轮廓，保留空洞和相邻房间的共墙。
+    pub fn removal_faces(cells: &std::collections::HashSet<IVec3>) -> Vec<MarkFace> {
+        let mut marks = Self::default();
+        marks.voxel_shell(cells.iter().copied(), |p| cells.contains(&p),
+            Paint::new([255, 0, 0], 56, 255, 0.09), None, 0.006);
+        marks.visible
+    }
+
+    //成片受阻区域只生成外表面，保留门洞与内凹的边缘。
+    pub fn blocked_site(cells: &[IVec3]) -> Self {
+        let set = cells.iter().copied().collect::<std::collections::HashSet<_>>();
+        let mut marks = Self::default();
+        marks.voxel_shell(set.iter().copied(), |p| set.contains(&p),
+            Paint::new([255, 0, 0], 108, 255, 0.09),
+            Some(Paint::new([255, 0, 0], 30, 155, 0.07)), 0.006);
+        marks
+    }
+
+    //按场景红色闪烁材质的五秒周期逐渐提亮，遮挡处保留淡色外轮廓。
+    pub fn flash_site(&mut self, shell: &Self, elapsed: f32) {
+        let red = (32.0 + 32.0 * (elapsed * 200.0 % 1000.0) / 250.0) as u8;
+        let tint = |mut face: MarkFace| {
+            face.fill[0] = red;
+            face.line[0] = red.saturating_add(95);
+            face
+        };
+        self.visible.extend(shell.visible.iter().copied().map(tint));
+        self.through.extend(shell.through.iter().copied().map(tint));
+    }
+
+    //受阻的结构体素在墙后也保留淡红色轮廓。
+    pub fn construction_issue(&mut self, cell: glam::IVec3) {
+        let p = cell.as_vec3();
+        let style = Paint::new([255, 65, 53], 75, 236, 0.12);
+        let faint = Paint::new([255, 65, 53], 12, 100, 0.07);
+        for (u, v, normal) in [(Vec3::X, Vec3::Z, Vec3::Y), (Vec3::Y, Vec3::Z, Vec3::X), (Vec3::X, Vec3::Y, Vec3::Z)] {
+            for offset in [Vec3::ZERO, normal] {
+                self.visible.push(MarkFace::new(p + offset, u, v, 15, style));
+                self.through.push(MarkFace::new(p + offset, u, v, 15, faint));
+            }
+        }
+    }
+
+    //在草图命中面上包住实际选中的格子，略微外扩避免与墙面深度冲突。
+    pub fn draft_box(&mut self, min: glam::IVec3, max: glam::IVec3, paint: Paint) {
+        let p = min.as_vec3() - Vec3::splat(0.006);
+        let size = (max - min + glam::IVec3::ONE).as_vec3() + Vec3::splat(0.012);
+        for (corner, u, v, _) in FACES {
+            self.visible.push(MarkFace::new(p + corner.as_vec3() * size, u.as_vec3() * size, v.as_vec3() * size, 15, paint));
+        }
+    }
+
+    //按原版占地框的半透明黑线和前向箭头标注已旋转的半开包围盒。
+    pub fn fixture_footprint(&mut self, min: IVec3, end: IVec3, degrees: i32, invalid: bool) {
+        let front = sh_assets::vanilla::fixtures::wall_normal(degrees).as_vec3();
+        let right = Vec3::Y.cross(front);
+        let size = (end - min).as_vec3().with_y(0.0);
+        let base = min.as_vec3() + Vec3::Y * 0.01;
+        let border = if invalid { Paint::new([255, 55, 38], 38, 235, 0.15) }
+            else { Paint::new([0; 3], 0, 128, 0.15) };
+        self.visible.push(MarkFace::new(base, Vec3::X * size.x, Vec3::Z * size.z, 15, border));
+        let depth = size.dot(front.abs());
+        let center = base + size * 0.5 + front * (depth * 0.5 + 0.15);
+        let ink = if invalid { Paint::new([255, 85, 50], 225, 0, 0.0) }
+            else { Paint::new([0; 3], 128, 0, 0.0) };
+        self.visible.push(MarkFace::new(center - right * 0.7, right * 1.4, front * 0.8, 16, ink));
+    }
+
+    //在同一高度绘制矩形，边掩码可去掉与同区域邻格之间的接缝。
+    pub fn ground(&mut self, min: IVec2, max: IVec2, y: f32, edges: u32, paint: Paint) {
+        let size = (max - min + IVec2::ONE).as_vec2();
+        self.visible.push(MarkFace::new(
+            Vec3::new(min.x as f32, y, min.y as f32),
+            Vec3::X * size.x,
+            Vec3::Z * size.y,
+            edges,
+            paint,
+        ));
+    }
+}

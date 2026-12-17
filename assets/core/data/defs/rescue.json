@@ -1,0 +1,21 @@
+{
+  "camp_radius": 2,
+  "fall_seconds": 2.65,
+  "guts_loss_on_collapse": 8.0,
+  "guts_loss_per_hour": 1.0,
+  "pickup_seconds": 1.5,
+  "putdown_seconds": 0.5,
+  "triage": {
+    "revival_guts_ratio": 0.9,
+    "near_revival_base": 0.7,
+    "near_revival_level_weight": 0.3,
+    "standard_base": 0.2,
+    "standard_level_weight": 0.55
+  },
+  "own_bed_guts_per_hour": 1.0,
+  "other_bed_guts_per_hour": 0.75,
+  "ground_guts_per_hour": 0.5,
+  "stabilized_health": 0.15,
+  "bed_wake_health": 0.5,
+  "ground_wake_health": 0.5
+}

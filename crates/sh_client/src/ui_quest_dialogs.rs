@@ -1,0 +1,503 @@
+use egui::{Align2, Area, Color32, Context, FontId, Id, Order, Pos2, Rect, RichText, Sense, Vec2};
+use sh_assets::AssetDatabase;
+use sh_sim::{GameWorld, PlayerCommand, QuestObjective};
+
+mod choice;
+mod delivery;
+mod dispatch;
+pub(crate) use choice::TownChoice;
+mod proclamation;
+
+use crate::audio::SfxKind;
+use crate::ui::{UiActions, UiState};
+use crate::ui_assets::UiTextures;
+use crate::ui_game_skin::{
+    VanillaBarStyle, WindowPosition, border_image, control_font, fitted_area,
+    skin_button, vanilla_progress_bar,
+};
+use crate::ui_shell_kit::{
+    paint_gui_title, paint_gui_well, paint_gui_window, paint_icon_contain, paint_outlined_text,
+    sh_clipped_child, sh_close_button, sh_scrolling_child, ui_icon_contain,
+};
+
+//任务窗口和公告定位同一个目标，移动或消失的目标优先使用当前世界状态。
+pub(crate) fn quest_focus(world: &GameWorld, quest: &sh_sim::ActiveQuest) -> Option<[f32; 3]> {
+    match quest.objective {
+        QuestObjective::DefeatCamp { camp_id, .. } => world.scout_cage(camp_id).map(|(pos, _)| pos)
+            .or_else(|| world.enemy_camps.iter().find(|c| c.id == camp_id).map(|c| c.center)),
+        QuestObjective::EndGoblinWar => world.expedition_focus(),
+        QuestObjective::KhanChallenge => world.khan_leader().map(|m| m.pos),
+        _ => None,
+    }.or(quest.focus_pos)
+}
+
+//任务横幅在建筑模式中使用紧凑行，保留定位和淡入淡出。
+pub fn draw_quest_feedback_banner(
+    ctx: &Context,
+    tex: &mut UiTextures,
+    assets: &AssetDatabase,
+    ui_state: &mut UiState,
+    notices: Option<&mut crate::ui_build_designer::Notices>,
+    actions: &mut UiActions,
+) {
+    let Some(banner) = ui_state.quest_banner.clone() else {
+        return;
+    };
+    let screen = ctx.screen_rect();
+    let enter = (banner.age / 0.25).clamp(0.0, 1.0);
+    let ease_in = 1.0 - (1.0 - enter).powi(3);
+    let exit = ((banner.duration - banner.age) / 0.45).clamp(0.0, 1.0);
+    let alpha = (ease_in * exit).clamp(0.0, 1.0);
+    if alpha <= 0.01 {
+        return;
+    }
+    if screen.width() < 120.0 {
+        return;
+    }
+    let bar_w = (screen.width() - 24.0).clamp(120.0, 500.0).min(screen.width());
+    let bar_h = 64.0_f32;
+    let icon_protrude = 18.0;
+    let target_y = screen.top() + 68.0;
+    let pos = Pos2::new(
+        screen.center().x - bar_w * 0.5,
+        target_y - (1.0 - ease_in) * 28.0,
+    );
+    let is_warn = banner.accent_rgb[0] > 200 && banner.accent_rgb[1] < 130;
+    let bg_path = if is_warn {
+        "stonehearth/ui/game/bulletin/bulletin_notification/images/alert_bg_red.png"
+    } else {
+        "stonehearth/ui/game/bulletin/bulletin_notification/images/alert_bg.png"
+    };
+    let icon_path = if is_warn {
+        "stonehearth/ui/game/bulletin/bulletin_notification/images/alert_icon.png"
+    } else if banner.accent_rgb[1] > 220 {
+        "stonehearth/ui/game/bulletin/bulletin_notification/images/lvlup_icon.png"
+    } else {
+        "stonehearth/ui/game/bulletin/bulletin_notification/images/quest_icon.png"
+    };
+    if let Some(rows) = notices {
+        let response = rows.row(ctx, tex, assets, Id::new("sh_quest_feedback_banner"), icon_path,
+            &banner.title, &banner.subtitle, is_warn, alpha, 1.0);
+        if let Some(pos) = banner.focus_pos && response.on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("点击定位镜头").clicked() {
+            actions.focus_pos = Some(pos);
+            actions.extra_sfx.push(SfxKind::UiFocus);
+        }
+        return;
+    }
+    let tint = Color32::from_rgba_unmultiplied(255, 255, 255, (255.0 * alpha) as u8);
+    let fill = if is_warn {
+        Color32::from_rgba_unmultiplied(0x51, 0x2a, 0x25, (242.0 * alpha) as u8)
+    } else {
+        Color32::from_rgba_unmultiplied(0x31, 0x2f, 0x2f, (242.0 * alpha) as u8)
+    };
+    let tx_a = (255.0 * alpha) as u8;
+
+    Area::new(Id::new("sh_quest_feedback_banner"))
+        .order(Order::Foreground)
+        .fixed_pos(pos)
+        .movable(false)
+        .constrain(false)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            let (area_r, _) = ui.allocate_exact_size(Vec2::new(bar_w, bar_h + icon_protrude), Sense::hover());
+            let box_r = Rect::from_min_max(Pos2::new(area_r.left(), area_r.top() + icon_protrude), area_r.max);
+            ui.painter().rect_filled(box_r.shrink(4.0), 0.0, fill);
+            if let Some(bg) = tex.get_or_load_icon(ctx, assets, bg_path) {
+                let cuts = [10.0, 10.0, 10.0, 14.0];
+                border_image(ui.painter(), box_r, &bg, cuts, cuts, 6.0, tint);
+            }
+            if let Some(ic) = tex.get_or_load_icon(ctx, assets, icon_path) {
+                let ic_r = Rect::from_center_size(Pos2::new(box_r.center().x, box_r.top() + 3.0), Vec2::splat(42.0));
+                paint_icon_contain(ui.painter(), ic_r, &ic, tint);
+            }
+            let title_col = if is_warn {
+                Color32::from_rgba_unmultiplied(0xff, 0xc0, 0x00, tx_a)
+            } else {
+                Color32::from_rgba_unmultiplied(0xff, 0xd0, 0x41, tx_a)
+            };
+            let text_right = if banner.focus_pos.is_some() {
+                (box_r.right() - 94.0).max(box_r.left() + 30.0)
+            } else {
+                (box_r.right() - 14.0).max(box_r.left() + 30.0)
+            };
+            let text_clip = Rect::from_min_max(
+                Pos2::new(box_r.left() + 14.0, box_r.top() + 14.0),
+                Pos2::new(text_right, box_r.bottom() - 6.0),
+            );
+            let tp = ui.painter().with_clip_rect(text_clip);
+            let avail_w = text_clip.width().max(1.0);
+            let title_w = tp.layout_no_wrap(banner.title.clone(), control_font(16.0), title_col).size().x;
+            let title_size = if title_w > avail_w { (16.0 * (avail_w / title_w)).clamp(11.0, 16.0) } else { 16.0 };
+            let sub_col = Color32::from_rgba_unmultiplied(0xe8, 0xe0, 0xce, tx_a);
+            let sub_w = tp.layout_no_wrap(banner.subtitle.clone(), FontId::proportional(11.8), sub_col).size().x;
+            let sub_size = if sub_w > avail_w { (11.8 * (avail_w / sub_w)).clamp(9.5, 11.8) } else { 11.8 };
+            paint_outlined_text(
+                &tp,
+                Pos2::new(text_clip.center().x, box_r.top() + 26.0),
+                Align2::CENTER_CENTER,
+                &banner.title,
+                control_font(title_size),
+                title_col,
+                1.1,
+            );
+            paint_outlined_text(
+                &tp,
+                Pos2::new(text_clip.center().x, box_r.top() + 47.0),
+                Align2::CENTER_CENTER,
+                &banner.subtitle,
+                FontId::proportional(sub_size),
+                sub_col,
+                1.0,
+            );
+            if let Some(fpos) = banner.focus_pos {
+                let btn_r = Rect::from_min_size(Pos2::new(box_r.right() - 86.0, box_r.top() + 20.0), Vec2::new(72.0, 26.0));
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(btn_r));
+                if skin_button(&mut child, tex, assets, "定位镜头", btn_r.size(), false).clicked() {
+                    actions.focus_pos = Some(fpos);
+                    actions.extra_sfx.push(SfxKind::UiFocus);
+                }
+            }
+        });
+}
+
+mod immigration;
+pub use immigration::draw_immigration_report_dialog;
+
+//定居宣言和晋升诏书各自使用独立窗口，试炼与普通交付共用任务窗口。
+pub fn draw_town_upgrade_and_success_dialogs(
+    ctx: &Context,
+    tex: &mut UiTextures,
+    assets: &AssetDatabase,
+    world: &GameWorld,
+    ui_state: &mut UiState,
+    owner: u8,
+    actions: &mut UiActions,
+) {
+    if ui_state.show_city_tier_dialog {
+        choice::draw(ctx, tex, assets, world, ui_state, owner, actions);
+    }
+    if let Some(tier) = ui_state.town_tier_success_tier {
+        proclamation::draw(ctx, tex, assets, world, ui_state, owner, tier, actions);
+    }
+}
+
+//按任务类型进入交付、派遣或实时进度窗口。
+pub fn draw_active_quest_dialog(
+    ctx: &Context,
+    tex: &mut UiTextures,
+    assets: &AssetDatabase,
+    world: &GameWorld,
+    ui_state: &mut UiState,
+    owner: u8,
+    tool: &mut crate::ui::ToolMode,
+    actions: &mut UiActions,
+) {
+    let Some(qid) = ui_state.active_quest_id else {
+        return;
+    };
+    let Some(quest) = world.campaigns.active_quests.iter().find(|q| q.id == qid) else {
+        ui_state.active_quest_id = None;
+        return;
+    };
+    let full_uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    if let QuestObjective::DispatchSelection { mission } = quest.objective {
+        if owner == 0 {
+            dispatch::draw(ctx, tex, assets, world, ui_state, quest, mission, actions);
+        } else {
+            ui_state.active_quest_id = None;
+        }
+        return;
+    }
+    if matches!(quest.objective, QuestObjective::Deliver { .. } | QuestObjective::TownUpgradeTrial { .. }) {
+        let recipient = match quest.objective {
+            QuestObjective::TownUpgradeTrial { owner, .. } => owner,
+            _ => 0,
+        };
+        if owner != recipient {
+            ui_state.active_quest_id = None;
+            return;
+        }
+        delivery::draw(ctx, tex, assets, world, ui_state, owner, quest, tool, actions);
+        return;
+    }
+    let bg_path = if matches!(quest.objective, QuestObjective::DispatchTimer { .. }) {
+        "stonehearth/ui/game/bulletin/bulletin_dialog/dispatch_quest_dialog/images/requirementBg.png"
+    } else {
+        "stonehearth/ui/game/bulletin/bulletin_dialog/delivery_quest_dialog/images/requirementBg.png"
+    };
+
+    let submit_key = Id::new(("quest_submit", owner, quest.id));
+    let pending = submit_pending(ctx, submit_key, world);
+    fitted_area(ctx, "sh_active_quest_dialog", Vec2::new(600.0, 480.0), WindowPosition::Centered, |ui, win_r| {
+        paint_gui_window(ui.painter(), ctx, tex, assets, win_r, 1.0);
+        let close_r = Rect::from_min_size(Pos2::new(win_r.right() - 42.0, win_r.top() + 12.0), Vec2::splat(26.0));
+        paint_quest_title(
+            ui.painter(),
+            ctx,
+            tex,
+            assets,
+            Rect::from_min_size(win_r.min + Vec2::new(14.0, 8.0), Vec2::new(win_r.width() - 28.0, 38.0)),
+            close_r.left(),
+            &quest.title,
+            16.5,
+        );
+        if sh_close_button(ui, ctx, tex, assets, close_r) {
+            ui_state.active_quest_id = None;
+            actions.extra_sfx.push(SfxKind::BulletinPageUp);
+            return;
+        }
+
+        let content_frame = Rect::from_min_max(win_r.min + Vec2::new(20.0, 56.0), win_r.max - Vec2::new(20.0, 60.0));
+        if let Some(bg) = tex.get_or_load_icon(ctx, assets, bg_path) {
+            ui.painter().image(bg.id(), content_frame, full_uv, Color32::WHITE);
+        } else {
+            paint_gui_well(ui.painter(), ctx, tex, assets, content_frame);
+        }
+
+        ui.push_id(quest.id, |ui| sh_scrolling_child(ui, content_frame.shrink2(Vec2::new(30.0, 22.0)), |ui| {
+            ui.horizontal_top(|ui| {
+                if !quest.portrait_path.is_empty()
+                    && let Some(ic) = tex.get_or_load_icon(ctx, assets, &quest.portrait_path)
+                {
+                    ui_icon_contain(ui, &ic, Vec2::splat(78.0));
+                    ui.add_space(10.0);
+                }
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(&quest.speaker_name)
+                            .font(control_font(16.0))
+                            .color(Color32::from_rgb(0xff, 0xc0, 0x00)),
+                    );
+                    ui.label(
+                        RichText::new(&quest.description)
+                            .size(13.5)
+                            .color(Color32::from_rgb(236, 228, 210)),
+                    );
+                });
+            });
+            ui.add_space(12.0);
+
+            match &quest.objective {
+                QuestObjective::EndGoblinWar | QuestObjective::KhanChallenge => {
+                    let khan = matches!(quest.objective, QuestObjective::KhanChallenge);
+                    let progress = if khan { world.khan_status() } else { world.expedition_progress() };
+                    ui.label(RichText::new(progress).font(control_font(15.0)).color(Color32::from_rgb(255, 204, 93)));
+                    let data = world.resources.vanilla.as_ref().unwrap();
+                    let item = if khan {
+                        if let Some(leader) = world.khan_leader() && leader.hp > 0.0 && !world.hostile_at_truce(leader) {
+                            ui.label(format!("首领生命值 {:.0} / {:.0}", leader.hp, leader.max_hp));
+                            quest_parties(ui, tex, assets, world, ui_state, owner, actions, leader.pos, Some(leader.id), "进攻首领");
+                        }
+                        let gong = world.challenge_gong();
+                        if let Some(id) = gong.and_then(|c| c.recipes[world.kingdom as usize]) {
+                            let recipe = data.recipes.get(id);
+                            let parts = recipe.ingredients.iter().map(|i| format!("{} × {}", i.display_label, i.count))
+                                .collect::<Vec<_>>().join("、");
+                            ui.label(format!("铁匠 {} 级 · {}\n需要 {parts}", recipe.level_requirement, recipe.recipe_name));
+                            ui.label("可从狗头人弓手身上或上一级营地取得帽子。");
+                        }
+                        gong.map(|c| c.item)
+                    } else {
+                        let spec = &data.tribute.aftermath.invasion;
+                        ui.label(format!("山岳的视野有 {:.0} 格。让风铃位于开阔处，避开遮挡。", spec.sight));
+                        world.resources.find(&spec.chime)
+                    };
+                    if let Some(rid) = item && owner == 0 && world.installation_stock(owner, &world.resources.get(rid).uri) > 0
+                        && skin_button(ui, tex, assets, if khan { "摆放战锣" } else { "摆放山岳风铃" },
+                            Vec2::new(154.0, 36.0), false).clicked()
+                    {
+                        let counts = world.available_fixture_counts(owner);
+                        if let Some(i) = counts[rid.0 as usize].iter().position(|&n| n > 0) {
+                            let quality = sh_sim::storage::ItemQuality::from_u8(i as u8 + 1);
+                            actions.place_stored_item = Some((rid, sh_sim::installation::StockSelection::Quality(quality)));
+                            ui_state.active_quest_id = None;
+                            actions.clicked_ui = true;
+                        }
+                    }
+                }
+                QuestObjective::EndTitanstorm => {
+                    ui.label(RichText::new(world.titan_progress()).font(control_font(15.0)).color(Color32::from_rgb(236, 156, 255)));
+                    ui.label("采集邪根或击杀触手削弱 10 点，营火与巨蜥各 8 点，狼 5 点，腐化居民 4 点，盗虫 2 点。巨弩命中削弱 100 点。");
+                }
+                QuestObjective::DefeatCamp { camp_id, .. } => {
+                    let g = world.hostiles.iter().filter(|h| h.camp_id == Some(*camp_id) && h.hp > 0.0).count();
+                    let p = world.enemy_camps.iter().find(|c| c.id == *camp_id).map_or(0, |c| c.alive_props());
+                    if let Some((pos, minutes)) = world.scout_cage(*camp_id) {
+                        let clock = format!("狼群将在 {} 小时 {:02} 分后醒来", minutes / 60, minutes % 60);
+                        ui.label(RichText::new(clock).font(control_font(16.0)).color(Color32::from_rgb(255, 204, 93)));
+                        quest_parties(ui, tex, assets, world, ui_state, owner, actions, pos, None, "破笼");
+                        ui.add_space(6.0);
+                    }
+                    ui.label(
+                        RichText::new(format!("清剿目标：剩余敌军 {g} 名 · 营地建筑 {p} 处"))
+                            .font(control_font(15.0))
+                            .color(Color32::from_rgb(255, 168, 92)),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("击败全部守军并摧毁营地核心后，将自动判定讨伐成功并送达战利品！")
+                            .size(13.0)
+                            .color(Color32::from_rgb(228, 220, 204)),
+                    );
+                }
+                QuestObjective::DispatchSelection { .. } | QuestObjective::Deliver { .. }
+                | QuestObjective::TownUpgradeTrial { .. } => unreachable!(),
+                QuestObjective::DispatchTimer { remaining_hours, total_hours, .. } => {
+                    let frac = (1.0 - *remaining_hours / total_hours.max(1.0)).clamp(0.0, 1.0);
+                    ui.label(
+                        RichText::new(format!("外派协作进行中：剩余 {remaining_hours:.1} / {total_hours:.0} 游戏小时"))
+                            .font(control_font(15.0))
+                            .color(Color32::from_rgb(0xff, 0xd0, 0x41)),
+                    );
+                    ui.add_space(8.0);
+                    vanilla_progress_bar(
+                        ui,
+                        tex,
+                        assets,
+                        Vec2::new(ui.available_width().min(460.0), 22.0),
+                        frac,
+                        VanillaBarStyle::Meter,
+                        Some(&format!("{:.0}%", frac * 100.0)),
+                    );
+                }
+                QuestObjective::HuntHerd { remaining_hours, .. } => {
+                    ui.label(
+                        RichText::new(format!("迁徙兽群仍在营地附近活动（剩余 {remaining_hours:.1} 小时）"))
+                            .font(control_font(15.0))
+                            .color(Color32::from_rgb(0xff, 0xd0, 0x41)),
+                    );
+                }
+            }
+        }));
+
+        let foot_r = Rect::from_min_max(Pos2::new(win_r.left() + 20.0, win_r.bottom() - 52.0), win_r.max - Vec2::new(20.0, 12.0));
+        sh_clipped_child(ui, foot_r, |ui| {
+            ui.horizontal(|ui| {
+                if let Some(fp) = quest_focus(world, quest)
+                    && skin_button(ui, tex, assets, "定位镜头", Vec2::new(108.0, 36.0), false).clicked()
+                {
+                    actions.focus_pos = Some(glam::Vec3::from_array(fp));
+                    actions.extra_sfx.push(SfxKind::UiFocus);
+                }
+                if quest.can_abandon {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let abort = ui.add_enabled_ui(!pending, |ui| icon_skin_button(
+                            ui,
+                            tex,
+                            assets,
+                            "stonehearth/ui/common/images/cross.png",
+                            "放弃委托",
+                            Vec2::new(124.0, 36.0),
+                            false,
+                        )).inner;
+                        if abort.clicked() {
+                            mark_submitted(ctx, submit_key, world);
+                            actions.player_commands.push(PlayerCommand::AbandonQuest { quest_id: quest.id });
+                            ui_state.active_quest_id = None;
+                            actions.clicked_ui = true;
+                        }
+                    });
+                }
+            });
+        });
+    });
+}
+
+//从任务窗口下达小队命令，移动中的首领按编号追踪，狼笼按地面位置锁定。
+fn quest_parties(ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
+    ui_state: &mut UiState, owner: u8, actions: &mut UiActions, pos: [f32; 3], target_id: Option<u32>, task: &str) {
+    ui.horizontal_wrapped(|ui| {
+        let mut available = false;
+        for (i, party) in world.town(owner).parties.iter().enumerate() {
+            let idx = i as u8;
+            if !world.citizens.iter().any(|c| c.owner == owner && c.party == Some(idx)
+                && c.job.is_combat() && !c.is_incapacitated()) { continue; }
+            available = true;
+            let label = format!("派{}{task}", party.name);
+            if skin_button(ui, tex, assets, &label, Vec2::new(150.0, 36.0), false).clicked() {
+                actions.player_commands.push(PlayerCommand::SetPartyOrder {
+                    party_idx: idx, citizen_id: None, order_kind: 2, target_pos: pos, target_id,
+                });
+                ui_state.selected_party_idx = idx;
+                ui_state.active_quest_id = None;
+                actions.focus_pos = Some(glam::Vec3::from_array(pos));
+                actions.extra_sfx.push(SfxKind::BannerGrab);
+                actions.clicked_ui = true;
+            }
+        }
+        if !available { ui.label("先在战斗面板将可出战的士兵编入小队。"); }
+    });
+}
+
+//按当前世界快照生成提交标记，避免同一模拟帧内重复提交任务命令。
+type WorldStamp = (u32, u64, u64);
+
+fn world_stamp(world: &GameWorld) -> WorldStamp {
+    (world.world_seed, world.rev_world_state, world.tick_count)
+}
+
+//检查当前任务或宣言是否已在同一快照提交过命令。
+fn submit_pending(ctx: &Context, key: Id, world: &GameWorld) -> bool {
+    ctx.data(|d| d.get_temp::<WorldStamp>(key)) == Some(world_stamp(world))
+}
+
+//记录当前任务或宣言的提交快照，世界状态推进后自动失效。
+fn mark_submitted(ctx: &Context, key: Id, world: &GameWorld) {
+    ctx.data_mut(|d| d.insert_temp(key, world_stamp(world)));
+}
+
+//标题文字按关闭按钮左侧可用宽度缩放并裁切，避免遮挡关闭按钮。
+#[allow(clippy::too_many_arguments)]
+fn paint_quest_title(
+    painter: &egui::Painter,
+    ctx: &Context,
+    tex: &mut UiTextures,
+    assets: &AssetDatabase,
+    rect: Rect,
+    close_left: f32,
+    title: &str,
+    max_font: f32,
+) {
+    paint_gui_title(painter, ctx, tex, assets, rect, "", max_font, 1.0);
+    let clip_right = (close_left - 8.0).min(rect.right() - 8.0).max(rect.left() + 16.0);
+    let clip = Rect::from_min_max(Pos2::new(rect.left() + 10.0, rect.top()), Pos2::new(clip_right, rect.bottom()));
+    let max_w = (clip_right - (rect.left() + 14.0)).max(20.0);
+    let measured = painter
+        .layout_no_wrap(title.to_owned(), control_font(max_font), Color32::from_rgb(0xff, 0xc0, 0x00))
+        .size()
+        .x;
+    let font_size = if measured > max_w {
+        (max_font * (max_w / measured.max(1.0))).clamp(12.0, max_font)
+    } else {
+        max_font
+    };
+    let clipped = painter.with_clip_rect(clip.intersect(painter.clip_rect()));
+    paint_outlined_text(
+        &clipped,
+        Pos2::new(rect.left() + 14.0, rect.center().y - 1.5),
+        Align2::LEFT_CENTER,
+        title,
+        control_font(font_size),
+        Color32::from_rgb(0xff, 0xc0, 0x00),
+        1.5,
+    );
+}
+
+//带原版左侧小图标（checkmark.png / cross.png）的石质按钮。
+fn icon_skin_button(
+    ui: &mut egui::Ui,
+    tex: &mut UiTextures,
+    assets: &AssetDatabase,
+    icon_path: &str,
+    label: &str,
+    size: Vec2,
+    selected: bool,
+) -> egui::Response {
+    let resp = skin_button(ui, tex, assets, &format!("     {label}"), size, selected);
+    if let Some(ic) = tex.get_or_load_icon(ui.ctx(), assets, icon_path) {
+        let ir = Rect::from_center_size(Pos2::new(resp.rect.left() + 20.0, resp.rect.center().y), Vec2::splat(28.0));
+        paint_icon_contain(ui.painter(), ir, &ic, Color32::WHITE);
+    }
+    resp
+}

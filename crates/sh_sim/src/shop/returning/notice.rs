@@ -1,0 +1,59 @@
+use super::{Phase, ReturnTrade};
+use crate::{BulletinKind, GameWorld, KingdomKind};
+use sh_assets::i18n::{resolve_text, t};
+
+impl ReturnTrade {
+    //按当前阶段从原版商队事件中解析标题和正文，保留正文中的强调标记。
+    fn text(&self, world: &GameWorld, owner: u8) -> (String, String) {
+        let data = world.resources.vanilla.as_ref().expect("回访商人缺少战役数据");
+        let schedule = data.caravans.schedule(world.player_kingdom(owner) == KingdomKind::RayyasChildren);
+        let entry = data.monsters_gm.campaigns[schedule.campaign_index]
+            .encounter_by_edge(&self.key).expect("回访商人缺少遭遇定义");
+        let definition = &entry["script_info"]["data"];
+        let (title, body) = match self.phase {
+            Phase::Offer => ("title", "trade_details"),
+            Phase::Waiting => ("waiting_title", "waiting_text"),
+            Phase::Ready => ("return_title", "return_greetings_positive"),
+            Phase::Short => ("return_title", "return_greetings_negative"),
+        };
+        let hours = self.hours.ceil() as u32;
+        let (left, unit) = if hours >= 48 { (hours / 24, "days") } else { (hours, "hours") };
+        let period = t(&format!("stonehearth.data.gm.campaigns.trader.returning_trader_encounter.{unit}"));
+        let town = &world.players.iter().find(|p| p.player_id == owner).unwrap().town_name;
+        let reward = &world.resources.get(self.reward).display_name;
+        let format_line = |key: &str| {
+            let mut line = resolve_text(definition[key].as_str().expect("商人公告缺少文本"));
+            for (id, value) in [
+                ("hour_counter", left.to_string()), ("period", period.clone()),
+                ("want_number", self.count.to_string()), ("want_item", world.resources.get(self.want).display_name.clone()),
+                ("num_days", self.days.to_string()), ("reward_number", self.amount.to_string()),
+                ("reward_item", reward.clone()), ("town_name", town.clone()),
+            ] {
+                line = line.replace(&format!("[str(i18n_data.{id})]"), &value);
+            }
+            line
+        };
+        (format_line(title), format_line(body))
+    }
+
+    //待回访的通知只有关闭入口，报价和交货分别需要一次确认。
+    pub(super) fn post(&mut self, world: &mut GameWorld, owner: u8) {
+        let (title, body) = self.text(world, owner);
+        let choices = match self.phase {
+            Phase::Offer | Phase::Ready => vec![t("stonehearth.ui.game.common.accept"), t("stonehearth.ui.game.common.decline")],
+            Phase::Waiting => Vec::new(),
+            Phase::Short => vec![t("stonehearth.ui.game.common.ok")],
+        };
+        self.bulletin = world.push_bulletin(BulletinKind::TradeOffer, title, body, None, choices);
+        world.bulletins[0].recipient = Some(owner);
+    }
+
+    //原地改动剩余时间，保留公告的已读状态。
+    pub(super) fn update_notice(&self, world: &mut GameWorld, owner: u8) {
+        let (title, body) = self.text(world, owner);
+        if let Some(notice) = world.bulletins.iter_mut().find(|b| b.id == self.bulletin) {
+            notice.title = title;
+            notice.message = body;
+        }
+    }
+}

@@ -1,0 +1,30 @@
+{
+  "type": "recipe",
+  "effort": 29,
+  "work_units": 10,
+  "recipe_name": "鹰眼长铳",
+  "description": "远程重击。瞄准和装填耗时较长，能穿透更多护甲。 伤害 66，射程 42，穿甲 32%。需要枪手 5 级。",
+  "flavor": "瞄镜的镜盖里刻着哨所到每块界石的距离。",
+  "portrait": "/gunner/icons/falcon.png",
+  "workshop": "stonehearth:blacksmith:workbench",
+  "level_requirement": 5,
+  "ingredients": [
+    {
+      "uri": "stonehearth:refined:steel_ingot",
+      "count": 3
+    },
+    {
+      "uri": "stonehearth:refined:gold_ingot",
+      "count": 1
+    },
+    {
+      "material": "wood",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "gunner:weapons:falcon"
+    }
+  ]
+}

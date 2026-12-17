@@ -1,0 +1,109 @@
+use sh_assets::vanilla::{goblin_tribute::{Raid, Role}, raids::wild::{Kind, Sorties}};
+use super::mission::Source;
+
+use super::{CampRaider, GameWorld, GoblinWarStage, MonsterKind, Rules, Stage};
+use crate::treasure::TreasureSource;
+
+impl GameWorld {
+    //拒交或撤回承诺时才生成讨伐入口，确认威胁和重复点击不会重复发任务。
+    pub(super) fn end_truce(&mut self, id: u32) {
+        let Some(camp) = self.enemy_camps.iter_mut().find(|c| c.id == id && c.peaceful_truce) else { return };
+        camp.peaceful_truce = false;
+        if self.is_blue_tribute() { return; }
+        let (speaker, portrait) = self.faction_herald_identity(0);
+        self.register_camp_quest(id, "goblin_act1", "讨伐哥布林掠夺营地".into(),
+            "击败酋长即可夺回失窃物资。肃清剩余守卫并摧毁建筑可领取悬赏。".into(), speaker, portrait, None);
+    }
+
+    //第一队随玩家确认出发，后续各队按原版生成器的间隔与时段选取成员。
+    pub(super) fn tribute_raid(&mut self, done: u8, rules: &Rules, waves: &mut Vec<CampRaider>) {
+        let Some(camp) = self.enemy_camps.iter().find(|c| Some(c.id) == self.campaigns.tribute.camp) else {
+            self.stop_tribute();
+            return;
+        };
+        let (id, center) = (camp.id, camp.center);
+        let has_space = camp.stolen_loot.len() < camp.stores.len();
+        let hour = self.calendar.hour;
+        let available: Vec<_> = rules.raids.iter().enumerate().filter(|(_, r)| {
+            (has_space || !r.mission.require_free_stockpile_space)
+                && !r.denied_hours.is_some_and(|[start, end]| (start as f32..end as f32).contains(&hour))
+        }).collect();
+        let (index, raid) = available[self.loot_count([0, available.len() as u32 - 1]) as usize];
+        self.campaigns.tribute.raid_runs[index] += 1;
+        let run = self.campaigns.tribute.raid_runs[index];
+        if self.queue_raid_members(id, center, raid, run, waves) {
+            self.new_raid_party(id, Source::Chief(index), rules.cleanup_hours);
+        }
+        if done + 1 >= rules.raid_count {
+            self.wait_tribute(Stage::Leaving, rules.move_hours);
+        } else {
+            let [base, spread] = rules.raid_delay;
+            let delay = base + self.next_rand_f32() * spread;
+            self.wait_tribute(Stage::Raids(done + 1), delay);
+        }
+    }
+
+    //谈判期间停止派遣，回营时仍按出发营地存入赃物。
+    pub(crate) fn send_wild_raid(&mut self, id: u32, kind: Kind, index: usize, rules: &Sorties, waves: &mut Vec<CampRaider>) {
+        let Some(camp) = self.enemy_camps.iter().find(|c| c.id == id) else { return };
+        let raid = &rules.missions[index].1;
+        if self.campaigns.tribute.invasion.parley || camp.peaceful_truce || camp.alive_props() == 0
+            || raid.mission.require_free_stockpile_space && camp.stolen_loot.len() >= camp.stores.len() { return; }
+        if self.queue_raid_members(id, camp.center, raid, 1, waves) {
+            self.new_raid_party(id, Source::Wild(kind, index), [rules.cleanup, 0.0]);
+        }
+    }
+
+    //确定落脚格后再建队，同一帧从其他营地出发的成员不计入本队。
+    fn queue_raid_members(&mut self, id: u32, center: [f32; 3], raid: &Raid, run: u8, waves: &mut Vec<CampRaider>) -> bool {
+        let before = waves.len();
+        for group in &raid.units {
+            let kind = match group.role {
+                Role::Thief => MonsterKind::GoblinThief,
+                Role::Ninja => MonsterKind::GoblinNinjaThief,
+                Role::Marauder => MonsterKind::GoblinBannerman,
+                Role::Guard => MonsterKind::GoblinGuard,
+                Role::Thug => MonsterKind::GoblinRaider,
+                Role::Wolf => MonsterKind::GoblinWolf,
+            };
+            let multiplier = group.scale_cap.map_or(1, |cap| run.min(cap));
+            let count = self.loot_count(group.counts.map(|n| u32::from(n) * u32::from(multiplier)));
+            let [dx, dz] = group.offset;
+            let origin = glam::IVec3::new(dx, 0, dz);
+            //只有固定地点的队伍先用指定格，其他成员取同片地面上的相邻空格。
+            let radius = group.radius.map_or(1, i32::from);
+            let cells = self.placement_cells(origin, 1, radius);
+            let mut placed = 0;
+            for cell in group.radius.is_none().then_some(origin).into_iter().chain(cells) {
+                if placed == count { break; }
+                let Some(pos) = self.formation_ground(center, cell.x as f32, cell.z as f32) else { continue };
+                if pos == center || waves.iter().any(|w| w.3 == Some(pos)) { continue; }
+                waves.push((id, kind, center, Some(pos)));
+                placed += 1;
+            }
+            if placed < count {
+                log::warn!("营地 {id} 的 {kind:?} 缺少连通落脚格，只能派出 {placed}/{count} 名成员");
+            }
+        }
+        waves.len() > before
+    }
+
+    //撤营带走驻军、远征队和营地宝箱，不发剿灭奖励，也不推进至前锋狼群。
+    pub(super) fn depart_tribute_camp(&mut self, id: u32, rules: &Rules) {
+        self.close_tribute_letter();
+        self.enemy_camps.retain(|c| c.id != id);
+        for h in self.hostiles.extract_if(.., |h| h.camp_id == Some(id)) {
+            self.enemy_memory.remove(&h.id);
+        }
+        self.campaigns.tribute.parties.retain(|p| p.camp != id);
+        self.close_camp_quest(id);
+        if let Some(i) = self.furniture.iter().position(|f|
+            matches!(f.treasure, Some(TreasureSource::Camp { id: source, .. }) if source == id)) {
+            self.remove_furniture_raw(i);
+        }
+        self.prune_bulletins();
+        self.campaigns.goblin_war = GoblinWarStage::NotStarted;
+        self.campaigns.tribute.camp = None;
+        self.wait_tribute(Stage::NewCamp, rules.return_hours);
+    }
+}

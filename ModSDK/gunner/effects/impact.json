@@ -1,0 +1,14 @@
+{
+  "tracks": {
+    "chip": {
+      "type": "cubemitter",
+      "cubemitter": "/gunner/effects/chip.json",
+      "loop": false
+    },
+    "dust": {
+      "type": "cubemitter",
+      "cubemitter": "/gunner/effects/dust.json",
+      "loop": false
+    }
+  }
+}

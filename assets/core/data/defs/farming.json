@@ -1,0 +1,8 @@
+{
+  "hoe_frames": 20,
+  "harvest_frames": 100,
+  "urgent_rot_hours": 24.0,
+  "row_steps": 8,
+  "bonus_increment": 2,
+  "drop_radius": 5
+}

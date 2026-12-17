@@ -1,0 +1,490 @@
+use std::collections::{HashMap, HashSet};
+
+use glam::{IVec3, Vec3};
+use rayon::prelude::*;
+use sh_assets::defs::ResourceId;
+
+use crate::building::PlacedFurniture;
+use crate::entity::{AnimState, Citizen, CitizenTask, HaulSource, HaulStop};
+use crate::work_supplies::CraftDelivery;
+mod loose;
+mod offers;
+mod reopen;
+mod spoilage;
+pub(crate) use spoilage::reconcile_haul_stock;
+pub(crate) use loose::advance_loose;
+mod transfer;
+pub(crate) use offers::HaulOffers;
+pub(crate) use transfer::{advance_pickup, advance_delivery, finish_pickup, finish_delivery, hold, recheck, release_trip,
+    reroute, skip_pickup};
+use crate::pathfinder::find_path_to_any;
+use crate::resources::{StockpileFilter, StockpileSlot};
+use crate::scheduler::adjacent_preferred_cells;
+use crate::world::GameWorld;
+
+// 用高位标志区分家具箱柜/输入箱目标与普通堆场格（低位存储 world.furniture 下标）
+pub(crate) const CONTAINER_DEST_FLAG: usize = 1 << 30;
+
+#[inline]
+pub(crate) fn is_container_slot(slot_idx: usize) -> bool {
+    (slot_idx & CONTAINER_DEST_FLAG) != 0
+}
+
+#[inline]
+pub(crate) fn encode_container_slot(furn_idx: usize) -> usize {
+    CONTAINER_DEST_FLAG | furn_idx
+}
+
+#[inline]
+pub(crate) fn decode_container_idx(slot_idx: usize) -> usize {
+    slot_idx & !CONTAINER_DEST_FLAG
+}
+
+//展示层使用稳定的实体编号，不向玩家界面暴露内部货位下标。
+pub enum DeliveryLocation {
+    Cabinet(u32),
+    Stockpile(u32),
+    Ground,
+}
+
+impl GameWorld {
+    //普通搬运和工匠送货都只使用公开仓储。输出箱只允许工匠投递。
+    pub(crate) fn public_cabinet(&self, f: &PlacedFurniture) -> bool {
+        self.resources.find(&f.uri).and_then(|id| self.resources.get(id).meta.storage.as_ref())
+            .is_some_and(|s| s.public)
+    }
+
+    //按在途货物和当前预约定位交货点，改送期间不沿用上一次的目的地。
+    pub fn delivery_location(&self, c: &Citizen) -> Option<(Vec3, DeliveryLocation)> {
+        let kind = c.displayed_item(&self.resources, c.anim_time)?;
+        let center = |cell: IVec3| cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        let (slot, owner) = match c.task {
+            CitizenTask::HaulDeliver { slot_idx } | CitizenTask::PuttingDown { slot_idx, .. } => (slot_idx, c.work_player()),
+            CitizenTask::CraftDelivery(CraftDelivery::Storage(slot)) => (slot, c.owner),
+            CitizenTask::DropHarvest { target: Some(cell) } | CitizenTask::HaulLoose { target: Some(cell) }
+            | CitizenTask::CraftDelivery(CraftDelivery::Ground(cell)) =>
+                return Some((center(cell), DeliveryLocation::Ground)),
+            _ => return None,
+        };
+        let cell = reserved_destination(self, slot, c.id, owner, kind)?;
+        if is_container_slot(slot) {
+            let f = &self.furniture[decode_container_idx(slot)];
+            Some((f.pos, DeliveryLocation::Cabinet(f.id)))
+        } else {
+            Some((center(cell), DeliveryLocation::Stockpile(self.stockpile_slots[slot].zone_id)))
+        }
+    }
+}
+
+//同一个堆场的空货位共享收货规则和距离下界。
+struct OpenStockpile {
+    zone_id: u32,
+    owner: u8,
+    filter: StockpileFilter,
+    min: Vec3,
+    max: Vec3,
+    slots: Vec<(usize, bool)>,
+}
+
+//按堆场收集这一轮可用的货位，另记格内是否有尚未搬走的散货。
+fn open_stockpiles(world: &GameWorld) -> Vec<OpenStockpile> {
+    let loose: HashSet<_> = world
+        .dropped_items
+        .iter()
+        .filter(|it| it.stored_slot.is_none() && world.stockpile_lookup.contains_key(&it.cell))
+        .map(|it| it.cell)
+        .collect();
+    let zone_indices: HashMap<_, _> = world
+        .stockpile_zones
+        .iter()
+        .enumerate()
+        .map(|(idx, zone)| (zone.id, idx))
+        .collect();
+    let mut zones: Vec<_> = world
+        .stockpile_zones
+        .iter()
+        .map(|zone| OpenStockpile {
+            zone_id: zone.id,
+            owner: zone.owner,
+            filter: zone.filter,
+            min: Vec3::splat(f32::INFINITY),
+            max: Vec3::splat(f32::NEG_INFINITY),
+            slots: Vec::new(),
+        })
+        .collect();
+    for (idx, slot) in world.stockpile_slots.iter().enumerate() {
+        if !slot.is_available() || !world.terrain.is_walkable(slot.cell.x, slot.cell.y, slot.cell.z)
+            || world.construction_at(slot.cell) {
+            continue;
+        }
+        let zone = &mut zones[zone_indices[&slot.zone_id]];
+        let pos = slot.cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        zone.min = zone.min.min(pos);
+        zone.max = zone.max.max(pos);
+        zone.slots.push((idx, loose.contains(&slot.cell)));
+    }
+    zones.retain(|zone| !zone.slots.is_empty());
+    zones
+}
+
+
+//返回是否只能给输入箱补货。私有仓库和已匹配的输入箱不能作为普通货源。
+fn restock_source(public: bool, output: bool, input: bool, matches: bool) -> Option<bool> {
+    if output {
+        Some(false)
+    } else if !public {
+        None
+    } else if !matches {
+        Some(false)
+    } else if input {
+        None
+    } else {
+        Some(true)
+    }
+}
+
+//可接收物资的已建成箱柜和输入箱。
+struct OpenContainer {
+    owner: u8,
+    furn_idx: usize,
+    cell: IVec3,
+    stands: Vec<IVec3>,
+    is_input_bin: bool,
+}
+
+//箱柜按旋转后的体积查找可交接的外沿。
+fn open_containers(world: &GameWorld, closed: &HashSet<u32>) -> Vec<OpenContainer> {
+    world
+        .furniture
+        .iter()
+        .enumerate()
+        .filter_map(|(furn_idx, f)| {
+            let st = f.storage.as_ref()?;
+            if !f.built || closed.contains(&f.id) || st.is_output_box || st.free_slots() == 0
+                || (st.single_filter && st.input_filter.is_none()) || !world.public_cabinet(f) {
+                return None;
+            }
+            Some(OpenContainer {
+                owner: f.owner,
+                furn_idx,
+                cell: f.cell,
+                stands: world.installation_stands(f),
+                is_input_bin: st.is_input_bin,
+            })
+        })
+        .collect()
+}
+
+//背包剩余空间足够放入一件主货时，返回余下可装的顺路件数上限
+fn trip_limit(capacity: usize, packed: usize, max_extra: usize) -> Option<usize> {
+    let extra_room = capacity.checked_sub(packed)?.checked_sub(1)?;
+    Some(extra_room.min(max_extra))
+}
+
+impl Citizen {
+    //一趟至少装下主件。初次派工和途中改派都按接手者的实际背包核算顺路件数。
+    pub(crate) fn extra_pickups(&self, world: &GameWorld) -> Option<usize> {
+        let constants = world.resources.vanilla.as_ref().map(|v| &v.constants);
+        let capacity = self.golem_spec(world).map_or_else(
+            || constants.map_or(4, |c| c.backpack_capacity), |spec| spec.backpack_capacity);
+        trip_limit(capacity, self.backpack.len(), constants.map_or(3, |c| c.restock_max_extra))
+    }
+
+    //已拿到手的物品不再占用货源。顺路物资在转成当前目标前保持独立预约。
+    pub(crate) fn haul_sources(&self) -> impl Iterator<Item = HaulSource> + '_ {
+        let current = match self.task {
+            CitizenTask::HaulPickup { source, .. } | CitizenTask::PickingUp { source, .. }
+                if self.carrying.is_none() => Some(source),
+            _ => None,
+        };
+        current.into_iter().chain(self.haul_stops.iter().filter_map(|s| s.source))
+    }
+}
+
+//箱柜的装卸范围按实际轮廓计算，地面货位用正交相邻格。
+pub(crate) fn destination_stands(world: &GameWorld, slot: usize, target: IVec3) -> Vec<IVec3> {
+    if is_container_slot(slot) {
+        world.furniture.get(decode_container_idx(slot))
+            .map_or_else(Vec::new, |f| world.installation_stands(f))
+    } else { adjacent_preferred_cells(&world.terrain, target) }
+}
+
+//到达和交付瞬间都必须能在当前位置接触目标。
+pub(crate) fn reaches_destination(world: &GameWorld, slot: usize, stand: IVec3, target: IVec3) -> bool {
+    if is_container_slot(slot) {
+        destination_stands(world, slot, target).contains(&stand)
+    } else { within_haul_reach(stand, target) }
+}
+
+//交接物资时只能站在同格或高度相近的正交邻格。
+pub(crate) fn within_haul_reach(stand: IVec3, target: IVec3) -> bool {
+    let delta = (stand - target).abs();
+    stand == target || (delta.x + delta.z == 1 && delta.y <= 1)
+}
+
+
+//普通搬运和工坊送货都要核对目标城镇、货位预约与当前过滤器。
+pub(crate) fn reserved_destination(world: &GameWorld, idx: usize, cid: u32, owner: u8, kind: ResourceId) -> Option<IVec3> {
+    if is_container_slot(idx) {
+        let f = world.furniture.get(decode_container_idx(idx))?;
+        let st = f.storage.as_ref()?;
+        //普通搬运派单时已排除输出箱，工匠可以为自己的成品预约输出箱。
+        return (f.owner == owner && f.built && !f.should_restock && world.public_cabinet(f) && !world.dismantling_fixture(f)
+            && !world.fixture_relocating(f.id) && st.reserved_slots > 0 && st.items.len() + st.installation_claims.len() < st.capacity
+            && st.accepts(kind, &world.resources)).then_some(f.cell);
+    }
+    let slot = world.stockpile_slots.get(idx)?;
+    (slot.reserved_by == Some(cid)
+        && slot.occupied_by.is_none()
+        && world.terrain.is_walkable(slot.cell.x, slot.cell.y, slot.cell.z)
+        && !world.construction_at(slot.cell)
+        && world
+            .stockpile_zones
+            .iter()
+            .any(|z| z.id == slot.zone_id && z.owner == owner && z.filter.accepts(kind, &world.resources)))
+    .then_some(slot.cell)
+}
+
+pub(crate) fn release_dest_lock(
+    slots: &mut [StockpileSlot],
+    furniture: &mut [PlacedFurniture],
+    idx: usize,
+    cid: u32,
+) {
+    if is_container_slot(idx) {
+        if let Some(st) = furniture
+            .get_mut(decode_container_idx(idx))
+            .and_then(|f| f.storage.as_mut())
+        {
+            st.reserved_slots = st.reserved_slots.saturating_sub(1);
+        }
+    } else if let Some(slot) = slots.get_mut(idx)
+        && slot.reserved_by == Some(cid)
+    {
+        slot.reserved_by = None;
+    }
+}
+
+
+//按站位反查可接收货物的货位或箱柜，供失去原目的地的搬运工重新寻路。
+#[derive(Default)]
+struct ReceivingStands {
+    goals: Vec<IVec3>,
+    slots: HashMap<IVec3, Vec<usize>>,
+}
+
+impl ReceivingStands {
+    //同类物资共享一次站位枚举。已有散货的格子不能再接收手上的物资。
+    fn new(world: &GameWorld, zones: &[OpenStockpile], containers: &[OpenContainer], kind: ResourceId, owner: u8) -> Self {
+        let mut stands = Self::default();
+        for oc in containers.iter().filter(|oc| oc.owner == owner) {
+            if let Some(st) = &world.furniture[oc.furn_idx].storage
+                && st.free_slots() > 0
+                && st.accepts(kind, &world.resources)
+            {
+                let enc = encode_container_slot(oc.furn_idx);
+                for &cell in &oc.stands {
+                    let slots = stands.slots.entry(cell).or_default();
+                    if slots.is_empty() {
+                        stands.goals.push(cell);
+                    }
+                    slots.push(enc);
+                }
+            }
+        }
+        for zone in zones.iter().filter(|zone| zone.owner == owner && zone.filter.accepts(kind, &world.resources)) {
+            for &(idx, has_loose_item) in &zone.slots {
+                if has_loose_item {
+                    continue;
+                }
+                for cell in adjacent_preferred_cells(&world.terrain, world.stockpile_slots[idx].cell) {
+                    let slots = stands.slots.entry(cell).or_default();
+                    if slots.is_empty() {
+                        stands.goals.push(cell);
+                    }
+                    slots.push(idx);
+                }
+            }
+        }
+        stands
+    }
+}
+
+//为改送主货位同仓或同箱的背包货物补充独立预约，不匹配品种留待下一轮改送。
+fn reserve_extra_for_pack(
+    world: &mut GameWorld,
+    zones: &[OpenStockpile],
+    idx: usize,
+    slot_idx: usize,
+    dest_stand: IVec3,
+) {
+    if world.citizens[idx].backpack.is_empty() {
+        return;
+    }
+    if is_container_slot(slot_idx) {
+        let fidx = decode_container_idx(slot_idx);
+        let extra = world.furniture.get(fidx).and_then(|f| f.storage.as_ref()).map_or(0, |st| {
+            let wanted = world.citizens[idx]
+                .backpack
+                .iter()
+                .filter(|it| st.accepts(it.resource_id(), &world.resources))
+                .count();
+            wanted.min(st.free_slots())
+        });
+        if extra > 0 {
+            world.furniture[fidx].storage.as_mut().unwrap().reserved_slots += extra;
+            for _ in 0..extra {
+                world.citizens[idx].haul_stops.push(HaulStop { source: None, slot_idx });
+            }
+        }
+        return;
+    }
+    let main_cell = world.stockpile_slots[slot_idx].cell;
+    let zone_id = world.stockpile_slots[slot_idx].zone_id;
+    let Some(zone) = zones.iter().find(|z| z.zone_id == zone_id) else {
+        return;
+    };
+    let wanted = world.citizens[idx]
+        .backpack
+        .iter()
+        .filter(|it| zone.filter.accepts(it.resource_id(), &world.resources))
+        .count();
+    if wanted == 0 {
+        return;
+    }
+    let mut extra: Vec<(i32, usize)> = zone
+        .slots
+        .iter()
+        .filter_map(|&(s, has_loose)| {
+            if s == slot_idx || has_loose || !world.stockpile_slots[s].is_available() {
+                return None;
+            }
+            let cell = world.stockpile_slots[s].cell;
+            let stands = adjacent_preferred_cells(&world.terrain, cell);
+            if stands.is_empty() || !world.topology.any_connected(dest_stand, &stands) {
+                return None;
+            }
+            Some(((cell - main_cell).length_squared(), s))
+        })
+        .collect();
+    if extra.len() > wanted {
+        extra.select_nth_unstable(wanted);
+        extra.truncate(wanted);
+    }
+    extra.sort_unstable();
+    let cid = world.citizens[idx].id;
+    for (_, s) in extra {
+        world.stockpile_slots[s].reserved_by = Some(cid);
+        world.citizens[idx].haul_stops.push(HaulStop { source: None, slot_idx: s });
+    }
+}
+
+//优先为已经抱起物资的居民找可达货位或箱柜，多人同到一个站位时逐个确认预约。
+pub(crate) fn reroute_cargo(world: &mut GameWorld, carriers: &[(usize, ResourceId)], budget: &mut usize) {
+    let count = carriers.len().min(*budget);
+    if count == 0 {
+        return;
+    }
+    let carriers = &carriers[..count];
+    let zones = open_stockpiles(world);
+    let containers = open_containers(world, &world.unavailable_cabinets());
+    let mut targets = HashMap::new();
+    for &(idx, kind) in carriers {
+        let owner = world.citizens[idx].work_player();
+        targets
+            .entry((owner, kind))
+            .or_insert_with(|| ReceivingStands::new(world, &zones, &containers, kind, owner));
+    }
+    let paths: Vec<_> = carriers
+        .par_iter()
+        .map(|&(idx, kind)| {
+            let stands = &targets[&(world.citizens[idx].work_player(), kind)];
+            find_path_to_any(&world.terrain, world.citizens[idx].cell_pos(), &stands.goals)
+        })
+        .collect();
+    *budget -= count;
+    let mut assigned = Vec::new();
+    let mut undeliverable = Vec::new();
+    for (&(idx, kind), path) in carriers.iter().zip(paths) {
+        if let Some(path) = path {
+            let stand = path.last().copied().unwrap_or_else(|| world.citizens[idx].cell_pos());
+            let slots = &targets[&(world.citizens[idx].work_player(), kind)].slots[&stand];
+            let found_slot = slots.iter().copied().find(|&s| {
+                if is_container_slot(s) {
+                    world
+                        .furniture
+                        .get(decode_container_idx(s))
+                        .and_then(|f| f.storage.as_ref())
+                        .is_some_and(|st| st.free_slots() > 0)
+                } else {
+                    world.stockpile_slots[s].is_available()
+                }
+            });
+            if let Some(slot_idx) = found_slot {
+                let cid = world.citizens[idx].id;
+                if is_container_slot(slot_idx) {
+                    if let Some(st) = world
+                        .furniture
+                        .get_mut(decode_container_idx(slot_idx))
+                        .and_then(|f| f.storage.as_mut())
+                    {
+                        st.reserved_slots += 1;
+                    }
+                } else {
+                    world.stockpile_slots[slot_idx].reserved_by = Some(cid);
+                }
+                let citizen = &mut world.citizens[idx];
+                citizen.path = path.into();
+                citizen.task = CitizenTask::HaulDeliver { slot_idx };
+                citizen.path_fail_streak = 0;
+                citizen.idle_rounds = 0;
+                assigned.push((idx, slot_idx, stand));
+            }
+        } else {
+            undeliverable.push(idx);
+        }
+    }
+    //先落实每名改送者的主货位，再把同仓或同箱余量分给背包中的匹配货物。
+    for (idx, slot_idx, stand) in assigned {
+        reserve_extra_for_pack(world, &zones, idx, slot_idx, stand);
+    }
+    //所有货位都不可达时保留手中物资，由居民本人寻找空地并逐件放下。
+    for idx in undeliverable {
+        let c = &mut world.citizens[idx];
+        c.task = CitizenTask::HaulLoose { target: None };
+        c.held_tool = None;
+        c.set_anim(AnimState::CarryIdle, false);
+    }
+}
+
+//重试延时使用游戏分钟，倍速不改变再次补货的日历时刻。
+pub(crate) fn retry_at(world: &GameWorld) -> f32 {
+    let minutes = world.resources.vanilla.as_ref().map_or(10.0, |v| v.constants.restock_failed_delay_mins);
+    world.sim_time + minutes * crate::calendar::SIM_SECONDS_PER_HOUR / 60.0
+}
+
+//筛选变化或收起箱柜时，普通搬运按件核对预约与货源，工匠只核对当前一件成品。
+pub(crate) fn filter_changed(world: &mut GameWorld, id: u32) {
+    for i in 0..world.citizens.len() {
+        match world.citizens[i].task {
+            CitizenTask::CraftDelivery(dest @ crate::work_supplies::CraftDelivery::Storage(slot)) => {
+                if is_container_slot(slot) && world.furniture[decode_container_idx(slot)].id == id {
+                    dest.recheck(world, i);
+                }
+            }
+            CitizenTask::HaulPickup { slot_idx, .. } | CitizenTask::PickingUp { slot_idx, .. }
+            | CitizenTask::HaulDeliver { slot_idx } | CitizenTask::PuttingDown { slot_idx, .. } => {
+                let destination = is_container_slot(slot_idx)
+                    && world.furniture[decode_container_idx(slot_idx)].id == id;
+                if destination || world.citizens[i].haul_sources()
+                    .any(|s| matches!(s, HaulSource::Box { id: from, .. } if from == id)) {
+                    recheck(world, i, slot_idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(index) = world.furniture.iter().position(|f| f.id == id) {
+        world.cabinet_opened(index);
+    }
+}

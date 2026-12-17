@@ -1,0 +1,141 @@
+use glam::{IVec3, Vec3};
+use sh_assets::vanilla::orc_war::Group;
+
+use super::{Chapter, GameWorld, Progress, Role, Rules, Stage, Tier};
+use crate::campaigns_tribute::scouts::prop;
+use crate::{CampKind, HostileUnit, MonsterKind, SimEvent};
+
+//行动和动画使用已有的种族控制器，具体数值和服装来自该成员的调校。
+pub(crate) fn kind(role: Role) -> MonsterKind {
+    match role {
+        Role::Archer | Role::Scout | Role::Elite | Role::Master | Role::General => MonsterKind::KoboldArcher,
+        Role::KoboldThief => MonsterKind::KoboldThief,
+        Role::KoboldWolf => MonsterKind::KoboldWolf,
+        Role::Worker => MonsterKind::OrcWorker,
+        Role::Footman => MonsterKind::OrcFootman,
+        Role::Knight => MonsterKind::OrcKnight,
+        Role::Cleric => MonsterKind::OrcCleric,
+        Role::Thief => MonsterKind::OrcThief,
+        Role::Warchief => MonsterKind::OrcWarchief,
+        Role::Tank => MonsterKind::OgreTank,
+        Role::Breaker => MonsterKind::OgreDestroyer,
+        Role::Guard => MonsterKind::GoblinGuard,
+        Role::GoblinWorker => MonsterKind::GoblinWorker,
+        Role::Wolf => MonsterKind::GoblinWolf,
+    }
+}
+
+impl Progress {
+    //已结束的营地仍可清剿，守军保持各自的驻防半径。
+    pub(crate) fn guard_tier(&self, id: u32) -> Option<Tier> {
+        self.units.get(&id).map(|&(_, tier)| tier)
+    }
+}
+
+impl GameWorld {
+    //按原版分组位置布置队员，先完成整队选址，避免生成缺失首领的营地。
+    pub(super) fn khan_positions(&mut self, center: [f32; 3], groups: &[Group]) -> Option<Vec<(Role, [f32; 3])>> {
+        let origin = Vec3::from_array(center).floor().as_ivec3();
+        let region = self.topology.region_of(origin);
+        if region == 0 { return None; }
+        let mut members = Vec::new();
+        for group in groups {
+            let [x, z] = group.offset;
+            let anchor = origin + IVec3::new(x, 0, z);
+            let goal = members.len() + self.loot_count(group.counts) as usize;
+            for p in self.placement_cells(anchor, 0, group.radius) {
+                if members.len() == goal { break; }
+                let Some((pos, area)) = self.encounter_ground(p.x, p.z) else { continue };
+                if area != region || members.iter().any(|&(_, at)| pos == at)
+                    || self.is_plot_blocked_by_obstacle(Vec3::from_array(pos).floor().as_ivec3()) { continue; }
+                members.push((group.role, pos));
+            }
+            if members.len() != goal { return None; }
+        }
+        Some(members)
+    }
+
+    //由营地和袭扰队共用，首领依实体编号区分，避免同类驻军的死亡推进剧情。
+    pub(super) fn place_khan_units(&mut self, tier: Tier, wave: u32, members: Vec<(Role, [f32; 3])>, rules: &Rules) -> u32 {
+        let worth = self.players.first().map_or_else(|| super::compute_town_net_worth(self), |p| p.net_worth);
+        let mut leader = None;
+        let data = self.resources.vanilla.as_ref().expect("兽人战役需要怪物模板");
+        for (h, (role, pos)) in self.hostiles.iter_mut().filter(|h| h.wave_id == wave).zip(members) {
+            leader.get_or_insert(h.id);
+            let unit = &rules.units[&role];
+            h.pos = pos;
+            h.spawn_pos = pos;
+            h.yaw = (self.camp_center.x - pos[0]).atan2(self.camp_center.z - pos[2]);
+            h.assign_template(&data.monsters_gm.monsters[&unit.template], worth, self.game_mode, data);
+            self.campaigns.khan.units.insert(h.id, (role, tier));
+        }
+        leader.expect("战役编队至少有一名成员")
+    }
+
+    //兵营、物资与宝箱各自使用原版营地部件的偏移。
+    pub(super) fn establish_khan_camp(&mut self, tier: Tier, rules: &Rules) {
+        let spec = &rules.camps[&tier];
+        let mut offsets = vec![spec.groups[0].offset];
+        offsets.extend(spec.props.iter().map(|p| p.offset));
+        offsets.extend(spec.stores.iter().filter(|s| s.initial.is_some()).map(|s| s.offset));
+        let site = self.campaign_camp_site(spec.distance, spec.radius, &offsets)
+            .and_then(|p| Some((p, self.khan_positions(p, &spec.groups)?)));
+        let Some((center, members)) = site else {
+            self.campaigns.khan.due = Some(self.khan_deadline(spec.retry));
+            log::warn!("{}没有可供驻军和建筑落地的连通地面，将按原版选址计时器重试", spec.name);
+            return;
+        };
+        let guards = members.iter().map(|&(role, _)| (kind(role), None)).collect();
+        let id = self.place_enemy_camp(CampKind::Khan(tier), &spec.name, center, guards);
+        let camp = self.enemy_camps.last_mut().unwrap();
+        camp.props = spec.props.iter().map(prop).collect();
+        camp.peaceful_truce = spec.neutral;
+        let boss = self.place_khan_units(tier, self.wave_counter, members, rules);
+        self.install_raid_stores(id, &spec.stores);
+        let state = &mut self.campaigns.khan;
+        state.boss = Some(boss);
+        state.camp = Some(id);
+        state.sent = 0;
+        self.set_orc_stage(Stage::Challenge(tier), None);
+        if tier != Tier::Warchief { self.post_khan(Chapter::Begin(tier), center); }
+    }
+
+    //停止当前营地的出兵，保留其他驻军和仍在路上的队伍。
+    pub(super) fn end_khan_camp(&mut self, tier: Tier) {
+        self.close_khan_chapter(Chapter::Begin(tier));
+        let state = &mut self.campaigns.khan;
+        state.raid_at = None;
+        state.boss = None;
+        if let Some(id) = state.camp.take() {
+            self.release_raid_stores(id);
+            self.reveal_camp_treasure(id);
+        }
+    }
+
+    //装备和帽子由单位模板结算，只有当前营地首领会触发战后剧情。
+    pub(crate) fn resolve_khan_casualty(&mut self, id: u32, pos: Vec3) -> bool {
+        if self.campaigns.khan.units.remove(&id).is_none() { return false; }
+        let data = self.resources.vanilla.clone().expect("兽人战役需要剧情数据");
+        let rules = &data.orc_war;
+        if self.campaigns.khan.boss == Some(id) && let Stage::Challenge(tier) = self.campaigns.orc_war {
+            if tier == Tier::Blue {
+                self.finish_blue_camp(rules);
+            } else {
+                self.end_khan_camp(tier);
+                self.set_orc_stage(Stage::Debrief(tier), None);
+                let chapter = if tier == Tier::Warchief { Chapter::Defeated } else { Chapter::Victory(tier) };
+                self.post_khan(chapter, pos.to_array());
+            }
+            self.events.push(SimEvent::QuestCompleted { owner: 0, quest_id: id, pos, is_epic: tier == Tier::Warchief });
+        }
+        true
+    }
+
+    //同一角色在战役营地和野外袭击中使用相同的衣装。
+    pub(crate) fn khan_outfit(&self, h: &HostileUnit) -> Option<&str> {
+        let data = self.resources.vanilla.as_ref()?;
+        let role = self.campaigns.khan.units.get(&h.id).map(|&(role, _)| role)
+            .or_else(|| data.raid_parties.profiles.get(h.template.as_ref()?)?.orc)?;
+        data.orc_war.units[&role].outfit.as_deref()
+    }
+}

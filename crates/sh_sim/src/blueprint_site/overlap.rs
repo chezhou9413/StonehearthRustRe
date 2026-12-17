@@ -1,0 +1,159 @@
+use glam::{IVec2, IVec3};
+use sh_assets::{building_template::BlueprintFixture, vanilla::items::FurnitureSpec};
+
+use crate::{ConstructionPhase, GameWorld, PropKind};
+
+//采用包含两端的地面范围做初筛，最终碰撞只看实际占用的格子。
+#[derive(Clone, Copy)]
+pub(crate) struct Area {
+    pub min: IVec2,
+    pub max: IVec2,
+}
+
+impl Area {
+    //两个矩形只在共同范围内检查，避免枚举远处的牧场或猎场。
+    fn intersect(self, min: IVec2, max: IVec2) -> Option<Self> {
+        let area = Self { min: self.min.max(min), max: self.max.min(max) };
+        area.min.cmple(area.max).all().then_some(area)
+    }
+
+    //分区占据地面上第一格，上层走廊或挑檐可以从它上方经过。
+    fn blocked(self, y: i32, test: impl Fn(IVec3) -> bool) -> bool {
+        (self.min.y..=self.max.y).any(|z| (self.min.x..=self.max.x).any(|x| test(IVec3::new(x, y, z))))
+    }
+}
+
+impl GameWorld {
+    //清障和送货共享墙体、楼板、配件以及即将挖空的地面范围。
+    pub(crate) fn site_occupies(&self, site: &crate::ConstructionSite, cell: IVec3) -> bool {
+        if site.plan.has_footprint() { return site.plan.protected(cell); }
+        let (lo, hi) = site.bounds_xz();
+        let xz = IVec2::new(cell.x, cell.z);
+        let inside = xz.cmpge(lo).all() && xz.cmple(hi).all();
+        if inside && site.excavation.iter().any(|e| !e.done && e.cell + IVec3::Y == cell) { return true; }
+        //正在砌筑的建筑在恢复派工前按真实结构和旋转后的配件占地检查。
+        if inside && site.voxels.iter().any(|v| v.world_cell == cell) { return true; }
+        site.fixtures.iter().any(|f| {
+            let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
+            !f.placed && self.fixture_cells(&f.uri, f.cell, angle).any(|p| p == cell)
+        })
+    }
+
+    //送货只避开施工会占据的格子，室内未占用的地面和其他楼层仍可收货。
+    pub(crate) fn construction_at(&self, cell: IVec3) -> bool {
+        for site in &self.buildings {
+            if !matches!(site.work_phase(), ConstructionPhase::Clearing | ConstructionPhase::Building
+                | ConstructionPhase::PlacingFixtures) { continue; }
+            if self.site_occupies(site, cell) { return true; }
+            if site.scaffolds.iter().any(|s| !s.removed && s.reserved_by.is_some() && s.cell == cell)
+                || site.ladders.iter().any(|l| !l.removed && (l.built || l.reserved_by.is_some()) && l.cell == cell) {
+                return true;
+            }
+        }
+        self.furniture.iter().any(|f| !f.built && f.covers_cell(&self.resources, cell))
+    }
+
+    //模板的结构与独立物品共用分区位置，按原版分区定义分别检查摆放权限。
+    pub(crate) fn zone_placement_error(&self, area: Area, structure: bool,
+        test: impl Fn(IVec3) -> bool) -> Option<&'static str> {
+        let rules = self.resources.construction_rules().placement;
+        let overlaps = |p: IVec3| {
+            let xz = IVec2::new(p.x, p.z);
+            xz.cmpge(area.min).all() && xz.cmple(area.max).all() && test(p)
+        };
+        if (structure || !rules.stockpile_allows_items) && self.stockpile_slots.iter().any(|s| overlaps(s.cell)) {
+            return Some("占地内有仓储堆场");
+        }
+        if (structure || !rules.field_allows_items) && self.farm_plots.iter().any(|p| overlaps(p.cell)) {
+            return Some("占地内有农田");
+        }
+        if structure || !rules.pasture_allows_items {
+            for zone in &self.pasture_zones {
+                if let Some(a) = area.intersect(zone.min_xz.into(), zone.max_xz.into())
+                    && a.blocked(zone.center.y, &test) { return Some("占地内有牧场"); }
+            }
+        }
+        if structure || !rules.trapping_allows_items {
+            for zone in &self.trapping_zones {
+                if let Some(a) = area.intersect(zone.min_xz, zone.max_xz)
+                    && a.blocked(zone.floor_y, &test) { return Some("占地内有猎场"); }
+            }
+        }
+        None
+    }
+
+    //设计中的门窗可能伸出主体边界，支架和未安装的配件需在结构包围盒之外另查。
+    pub(crate) fn site_placement_error(&self, area: Area, replacing: Option<u32>,
+        test: impl Fn(IVec3) -> bool) -> Option<&'static str> {
+        for site in &self.buildings {
+            if replacing == Some(site.id) { continue; }
+            if site.scaffolds.iter().any(|s| !s.removed && (s.built || s.reserved_by.is_some()) && test(s.cell))
+                || site.ladders.iter().any(|l| !l.removed && (l.built || l.reserved_by.is_some()) && test(l.cell)) {
+                return Some("与在用的脚手架或施工梯重叠");
+            }
+            let (lo, hi) = site.bounds_xz();
+            if area.intersect(lo, hi).is_some() && site.voxels.iter().any(|v| test(v.world_cell)) {
+                return Some("与另一栋房屋或蓝图重叠");
+            }
+            for f in site.fixtures.iter().filter(|f| !f.placed) {
+                let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
+                if self.fixture_cells(&f.uri, f.cell, angle).any(&test) {
+                    return Some("与工地预留的配件位置重叠");
+                }
+            }
+        }
+        for prop in &self.props {
+            let cell = prop.pos.floor().as_ivec3();
+            let (radius, h) = match prop.kind { PropKind::CampStandard => (0, 4), PropKind::Firepit => (1, 2) };
+            let center = IVec2::new(cell.x, cell.z);
+            if let Some(a) = area.intersect(center - IVec2::splat(radius), center + IVec2::splat(radius))
+                && (cell.y..cell.y + h).any(|y| a.blocked(y, &test)) { return Some("占地内有营地设施"); }
+        }
+        None
+    }
+
+    //树木长大时也要给预定的工地、未安装的家具和田垄留出空间。
+    pub(crate) fn tree_growth_overlaps_plan(&self, min: IVec3, max: IVec3) -> bool {
+        let area = Area { min: IVec2::new(min.x, min.z), max: IVec2::new(max.x - 1, max.z - 1) };
+        let contains = |p: IVec3| p.cmpge(min).all() && p.cmplt(max).all();
+        self.zone_placement_error(area, false, contains).is_some()
+            || self.site_placement_error(area, None, contains).is_some()
+            || self.furniture.iter().any(|f| {
+                let Some(shape) = f.shape(&self.resources) else { return contains(f.cell) };
+                let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
+                shape.rotated_regions(angle).any(|(lo, hi)| {
+                    (f.cell + lo).cmplt(max).all() && (f.cell + hi).cmpgt(min).all()
+                })
+            })
+    }
+
+    //独立家具和手绘配件按旋转后的分段碰撞盒检查，搬迁时排除原物件与本次订单。
+    pub(crate) fn item_placement_error(&self, spec: &FurnitureSpec, cell: IVec3, angle: i32,
+        replacing: Option<u32>, moving: Option<u32>, pending: Option<u32>) -> Option<&'static str> {
+        let (lo, hi) = spec.fixture_bounds(angle);
+        let (min, max) = (cell + lo, cell + hi);
+        let area = Area { min: IVec2::new(min.x, min.z), max: IVec2::new(max.x - 1, max.z - 1) };
+        let contains = |p: IVec3| p.cmpge(min).all() && p.cmplt(max).all()
+            && spec.rotated_regions(angle).any(|(a, b)| (p - cell).cmpge(a).all() && (p - cell).cmplt(b).all());
+        if let Some(e) = self.zone_placement_error(area, false, contains) { return Some(e); }
+        if let Some(e) = self.site_placement_error(area, replacing, contains) { return Some(e); }
+        for f in self.furniture.iter().filter(|f| Some(f.id) != moving && Some(f.id) != pending) {
+            let blocked = if let Some(other) = f.shape(&self.resources) {
+                let yaw = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
+                other.rotated_regions(yaw).any(|(a, b)| {
+                    let (a, b) = (f.cell + a, f.cell + b);
+                    a.cmplt(max).all() && b.cmpgt(min).all() && spec.rotated_regions(angle)
+                        .any(|(lo, hi)| a.cmplt(cell + hi).all() && b.cmpgt(cell + lo).all())
+                })
+            } else { contains(f.cell) };
+            if blocked { return Some("与已有家具或工作台重叠"); }
+        }
+        None
+    }
+
+    //草图中的坐标已是世界坐标。原址改图时只忽略当前工地。
+    pub fn draft_item_error(&self, f: &BlueprintFixture, replacing: Option<u32>) -> Option<&'static str> {
+        let spec = self.resources.find(&f.uri).and_then(|id| self.resources.get(id).meta.furniture.as_ref())?;
+        self.item_placement_error(spec, f.local_pos, f.rotation_deg, replacing, None, None)
+    }
+}

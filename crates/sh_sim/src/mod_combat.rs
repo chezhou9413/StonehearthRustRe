@@ -1,0 +1,252 @@
+use std::collections::BTreeMap;
+use serde::{Serialize, Deserialize};
+use sh_assets::native::{Point, abi};
+use crate::GameWorld;
+
+mod damage;
+mod skills;
+mod targeting;
+
+//实体类型参与存档键，宿主不向 DLL 返回世界内存地址。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unit {
+    pub enemy: bool,
+    pub id: u32,
+}
+
+impl Unit {
+    //居民和敌人使用各自的编号空间。
+    pub fn citizen(id: u32) -> Self { Self { enemy: false, id } }
+    //敌方状态不能转移到同编号的居民。
+    pub fn hostile(id: u32) -> Self { Self { enemy: true, id } }
+
+    //种类与 SELECT 使用相同的 ABI 编码。
+    pub fn kind(self) -> u32 { if self.enemy { abi::ENTITY_HOSTILE } else { abi::ENTITY_CITIZEN } }
+    //与居民状态一样，持久键不包含运行期内存地址。
+    fn key(self) -> u64 { (u64::from(self.kind()) << 32) | u64::from(self.id) }
+}
+
+//定时状态记录最后一位施加者，叠层刷新时保留下一次脉冲的节拍。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Active {
+    owner: u8,
+    source: u32,
+    stacks: u32,
+    until: u64,
+    next: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    focus: Vec<Focus>,
+    statuses: BTreeMap<usize, Active>,
+    cooldowns: BTreeMap<usize, u64>,
+}
+
+//每个包只更新自己的集火建议，同分时先登记的建议优先。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Focus {
+    pub namespace: String,
+    pub target: u32,
+    pub priority: i32,
+    pub until: u64,
+}
+
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct State {
+    units: BTreeMap<u64, Entry>,
+    #[serde(skip)] revision: u64,
+    #[serde(skip)] due: u64,
+}
+
+//只为有人订阅的事件复制标识与数值，不在命中和状态循环中执行事件 DLL。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Notice {
+    pub point: Point,
+    pub subject: String,
+    pub owner: u8,
+    pub actor: u32,
+    pub input: f64,
+    pub args: [f64; 4],
+    pub pos: [f32; 3],
+}
+
+impl State {
+    //按受影响的角色同步，客户端不自行计算伤害或移除持续效果。
+    pub(crate) fn changes(&mut self, current: &Self) -> Vec<(u64, Option<Entry>)> {
+        let mut delta = Vec::new();
+        if self.revision == current.revision { return delta; }
+        self.units.retain(|key, _| {
+            if current.units.contains_key(key) { return true; }
+            delta.push((*key, None));
+            false
+        });
+        for (&key, row) in &current.units {
+            if self.units.get(&key) != Some(row) {
+                delta.push((key, Some(row.clone())));
+                self.units.insert(key, row.clone());
+            }
+        }
+        self.revision = current.revision;
+        delta
+    }
+
+    //应用服务端已确认的最终状态。
+    pub(crate) fn apply(&mut self, delta: Vec<(u64, Option<Entry>)>) {
+        for (key, row) in delta {
+            if let Some(row) = row { self.units.insert(key, row); } else { self.units.remove(&key); }
+        }
+    }
+
+    //只在选敌时读取仍有效的建议，不覆盖玩家命令。
+    pub fn focus(&self, actor: u32, now: u64) -> Option<u32> {
+        let row = self.units.get(&Unit::citizen(actor).key())?;
+        row.focus.iter().filter(|f| f.until > now).min_by_key(|f| std::cmp::Reverse(f.priority)).map(|f| f.target)
+    }
+
+    //返回剩余层数与有效模拟步数。
+    pub fn status(&self, target: Unit, slot: usize, tick: u64) -> (u32, u64) {
+        self.units.get(&target.key()).and_then(|r| r.statuses.get(&slot))
+            .map_or((0, 0), |s| (s.stacks, s.until.saturating_sub(tick)))
+    }
+
+    //技能冷却与普通攻击恢复分别记录。
+    pub fn wait(&self, id: u32, slot: usize, tick: u64) -> u64 {
+        self.units.get(&Unit::citizen(id).key()).and_then(|r| r.cooldowns.get(&slot))
+            .map_or(0, |until| until.saturating_sub(tick))
+    }
+}
+
+impl GameWorld {
+    //战斗索引在本轮内有效，玩家命令也能选中本步刚创建的对象。
+    fn unit_index(&self, unit: Unit) -> Option<usize> {
+        if unit.enemy {
+            self.spatial.battle_hostiles.get(unit.id).filter(|&j| self.hostiles.get(j).is_some_and(|m| m.id == unit.id))
+                .or_else(|| self.hostiles.iter().position(|m| m.id == unit.id))
+        } else {
+            self.spatial.battle_citizens.get(unit.id).filter(|&i| self.citizens.get(i).is_some_and(|c| c.id == unit.id))
+                .or_else(|| self.citizens.iter().position(|c| c.id == unit.id))
+        }
+    }
+
+    //敌人必须仍处于敌对状态，居民不能已经倒地。
+    fn active_unit(&self, unit: Unit) -> Option<usize> {
+        let i = self.unit_index(unit)?;
+        let alive = if unit.enemy {
+            let m = &self.hostiles[i];
+            m.hp > 0.0 && m.kind != crate::MonsterKind::TitanGary && !self.hostile_at_truce(m)
+        } else { self.citizens[i].hp > 0.0 && !self.citizens[i].is_incapacitated() };
+        alive.then_some(i)
+    }
+
+    //为主动操作与通知提供当前目标位置。
+    fn unit_pos(&self, unit: Unit, i: usize) -> glam::Vec3 {
+        if unit.enemy { glam::Vec3::from_array(self.hostiles[i].pos) } else { self.citizens[i].pos }
+    }
+
+    //按命名空间替换或撤销建议，冷却和状态独立保留。
+    pub fn set_combat_focus(&mut self, id: u32, order: Focus) {
+        let key = Unit::citizen(id).key();
+        let state = &mut self.mod_state.battle;
+        if order.target == 0 {
+            let Some(row) = state.units.get_mut(&key) else { return };
+            let Some(i) = row.focus.iter().position(|f| f.namespace == order.namespace) else { return };
+            row.focus.remove(i);
+            if row.focus.is_empty() && row.cooldowns.is_empty() && row.statuses.is_empty() { state.units.remove(&key); }
+        } else {
+            state.due = state.due.min(order.until);
+            let orders = &mut state.units.entry(key).or_default().focus;
+            if let Some(current) = orders.iter_mut().find(|f| f.namespace == order.namespace) { *current = order; }
+            else { orders.push(order); }
+        }
+        self.battle_changed();
+    }
+
+    //全量存档与客机增量共用同一版号。
+    fn battle_changed(&mut self) {
+        self.mod_state.battle.revision = self.mod_state.battle.revision.wrapping_add(1);
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
+    //层数到顶仍可刷新时限，但不会把脉冲推迟到效果结束以后。
+    pub fn set_mod_status(&mut self, owner: u8, source: u32, target: Unit, slot: usize, remove: bool) {
+        let Some(i) = self.active_unit(target) else { return };
+        let def = &self.resources.abilities.statuses[slot];
+        let state = &mut self.mod_state.battle;
+        let key = target.key();
+        let (operation, value) = if remove {
+            let Some(row) = state.units.get_mut(&key) else { return };
+            let Some(old) = row.statuses.remove(&slot) else { return };
+            if row.focus.is_empty() && row.statuses.is_empty() && row.cooldowns.is_empty() { state.units.remove(&key); }
+            (abi::STATUS_CLEARED, old)
+        } else {
+            let statuses = &mut state.units.entry(key).or_default().statuses;
+            let old = statuses.get(&slot);
+            let operation = if old.is_some() { abi::STATUS_REFRESHED } else { abi::STATUS_GAINED };
+            let stacks = old.map_or(1, |s| s.stacks.saturating_add(1)).min(def.max_stacks.map_or(1, |n| n.get()));
+            let next = old.and_then(|s| s.next).or_else(|| def.pulse.as_ref().map(|p| self.tick_count + u64::from(p.interval.get())));
+            let active = Active { owner, source, stacks, until: self.tick_count + u64::from(def.ticks.get()), next };
+            statuses.insert(slot, active);
+            state.due = state.due.min(active.until).min(next.unwrap_or(u64::MAX));
+            (operation, active)
+        };
+        self.status_event(target, i, slot, value, operation);
+        self.battle_changed();
+    }
+
+    //状态事件以目标为主体，移除时保留原施加者与最后层数。
+    fn status_event(&mut self, unit: Unit, i: usize, slot: usize, s: Active, op: u32) {
+        if self.resources.native.hooks(Point::StatusChanged).is_empty() { return; }
+        self.mod_state.battle_events.push(Notice {
+            point: Point::StatusChanged, subject: self.resources.abilities.statuses[slot].id.clone(),
+            actor: unit.id, owner: s.owner, input: op.into(), pos: self.unit_pos(unit, i).to_array(),
+            args: [unit.kind().into(), s.source.into(), s.stacks.into(), s.until.saturating_sub(self.tick_count) as f64],
+        });
+    }
+
+    //在最近一次到期前直接跳过。读档后第一次执行时重建截止步。
+    pub(crate) fn advance_mod_statuses(&mut self) {
+        let now = self.tick_count;
+        let state = &self.mod_state.battle;
+        if state.units.is_empty() || state.due > now && !now.is_multiple_of(200) { return; }
+        let mut changed = false;
+        let mut due = u64::MAX;
+        let mut updates = Vec::new();
+        let mut units = std::mem::take(&mut self.mod_state.battle.units);
+        units.retain(|key, row| {
+            let unit = Unit { enemy: *key >> 32 == u64::from(abi::ENTITY_HOSTILE), id: *key as u32 };
+            let Some(i) = self.unit_index(unit) else { changed = true; return false };
+            row.focus.retain(|f| {
+                if f.until <= now { changed = true; return false; }
+                due = due.min(f.until);
+                true
+            });
+            row.cooldowns.retain(|_, end| {
+                if *end <= now { changed = true; return false; }
+                due = due.min(*end);
+                true
+            });
+            row.statuses.retain(|&slot, s| {
+                let pulse = s.next.is_some_and(|t| t <= now);
+                let expired = s.until <= now;
+                if pulse || expired { updates.push((unit, i, slot, *s, pulse, expired)); }
+                if expired { return false; }
+                if pulse {
+                    s.next = self.resources.abilities.statuses[slot].pulse.as_ref().map(|p| now + u64::from(p.interval.get()));
+                }
+                due = due.min(s.until).min(s.next.unwrap_or(u64::MAX));
+                true
+            });
+            !row.focus.is_empty() || !row.cooldowns.is_empty() || !row.statuses.is_empty()
+        });
+        self.mod_state.battle.units = units;
+        self.mod_state.battle.due = due;
+        if changed || !updates.is_empty() { self.battle_changed(); }
+        for (unit, i, slot, s, pulse, expired) in updates {
+            if pulse && let Some(p) = &self.resources.abilities.statuses[slot].pulse {
+                self.mod_pulse(unit, i, s, p.hp as f32 * s.stacks as f32);
+            }
+            if expired { self.status_event(unit, i, slot, s, abi::STATUS_EXPIRED); }
+        }
+    }
+}

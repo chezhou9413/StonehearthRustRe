@@ -1,0 +1,222 @@
+pub mod building_template;
+pub mod catalog;
+pub mod color_map;
+pub mod cubemitter;
+pub mod defs;
+pub mod error;
+pub mod event_rules;
+pub mod components;
+pub mod abilities;
+pub mod gameplay;
+pub mod i18n;
+pub mod logger;
+pub mod manifest;
+pub mod mod_manager;
+pub mod native;
+pub mod palette;
+pub mod paths;
+pub mod qb;
+pub mod rig;
+pub mod vanilla;
+pub mod settlement_events;
+pub mod vfs;
+
+pub use crate::paths::AssetPaths;
+use std::sync::Arc;
+
+use crate::building_template::{BrushCatalog, CompiledBlueprint, load_all_preset_templates};
+use crate::catalog::EntityCatalog;
+use crate::color_map::ColorRemap;
+use crate::cubemitter::{CubemitterDef, load_cubemitter};
+use crate::defs::{CropCatalog, ResourceCatalog};
+use crate::error::Result;
+use crate::manifest::{ModRegistry, ModSummary};
+use crate::mod_manager::{DiscoveredMod, ModConfig, ModIssue, discover_all_mods, reconcile_config, validate_load_order};
+use crate::palette::{AllBiomePalettes, BiomeKind, BiomePalette, Season, load_all_biome_palettes};
+use crate::qb::{QbModel, parse_qb};
+use crate::rig::{RigAnimation, RigSkeleton, load_animation, load_rig};
+use crate::vanilla::VanillaData;
+use crate::vanilla::materials::MaterialRegistry;
+use crate::vfs::ModVfs;
+
+// 统一的资产与 Mod 数据库入口，为模拟层与渲染层提供只读资产访问
+pub struct AssetDatabase {
+    pub building: gameplay::BuildingRules,
+    pub building_monitor: gameplay::BuildingMonitor,
+    pub vfs: Arc<ModVfs>,
+    pub registry: ModRegistry,
+    pub discovered_mods: Vec<DiscoveredMod>,
+    pub mod_config: ModConfig,
+    pub mod_issues: Vec<ModIssue>,
+    pub biome_palettes: AllBiomePalettes,
+    pub catalog: EntityCatalog,
+    pub brushes: BrushCatalog,
+    pub building_templates: Vec<CompiledBlueprint>,
+    pub resources: Arc<ResourceCatalog>,
+    pub crops: Arc<CropCatalog>,
+    pub vanilla: Arc<VanillaData>,
+}
+
+impl AssetDatabase {
+    //客户端与独立服务端共用项目目录、外部主包以及模组配置。
+    pub fn open(paths: &AssetPaths, language: &str) -> Result<Self> {
+        let cfg = ModConfig::load(&paths.root)?;
+        let (db, locales) = Self::open_with_config(paths, language, &cfg)?;
+        locales.commit();
+        Ok(db)
+    }
+
+    //重载过程中先切换词典，保证物品、作物和配方在解析时就使用对应语言。
+    pub fn open_with_config(
+        paths: &AssetPaths, language: &str, cfg: &ModConfig,
+    ) -> Result<(Self, i18n::LocaleUpdate)> {
+        let discovered_mods = discover_all_mods(paths)?;
+        let mut mod_config = reconcile_config(&discovered_mods, cfg);
+        let (order, issues) = mod_manager::auto_sort_active_order(&discovered_mods, &mod_config.active_order);
+        if !issues.is_empty() { return Err(error::AssetError::Definition(issues.join("，"))); }
+        mod_config.active_order = order;
+        let mut mod_issues = validate_load_order(&discovered_mods, &mod_config.active_order);
+        for issue in &mod_issues {
+            match issue.severity {
+                crate::mod_manager::ModIssueSeverity::Error => log::error!("{}", issue.message),
+                crate::mod_manager::ModIssueSeverity::Warning => log::warn!("{}", issue.message),
+            }
+        }
+        if let Some(issue) = mod_issues.iter().find(|i| i.severity == crate::mod_manager::ModIssueSeverity::Error) {
+            return Err(error::AssetError::Definition(issue.message.clone()));
+        }
+        native::source::check_build(&discovered_mods, &mod_config, &mut mod_issues)?;
+        let vfs = Arc::new(ModVfs::open_ordered(paths, &discovered_mods, &mod_config.active_order)?);
+        let mut registry = ModRegistry::build(&vfs)?;
+        let native = Arc::new(native::NativeMods::load(&vfs, &mut registry, &mod_config)?);
+        let locales = i18n::prepare(paths, &vfs, &registry, language)?;
+        let biome_palettes = load_all_biome_palettes(&vfs, &registry)?;
+        let mut materials = MaterialRegistry::load(&vfs, &registry);
+        let mut resources_raw = ResourceCatalog::load_with_materials(&vfs, &registry, &mut materials)?;
+        resources_raw.native = native;
+        resources_raw.active_mods = mod_config.versions(&discovered_mods);
+        resources_raw.settlement_events = settlement_events::load(&vfs, &registry)?;
+        for node in &resources_raw.settlement_events {
+            if let settlement_events::EventAction::Native { handler } = &node.action
+                && !resources_raw.native.hooks(native::Point::Story).iter().any(|h| h.def.id == *handler) {
+                return Err(error::AssetError::InvalidEvent(format!("{} 缺少剧情处理器 {handler}", node.id)));
+            }
+        }
+        let brushes = BrushCatalog::load(&vfs, &registry)?;
+        let building_monitor = registry.definition(&vfs, "sh_core:building_monitor")?;
+        let mut building_templates = load_all_preset_templates(&vfs, &registry, &brushes);
+        let constants = vanilla::constants::VanillaConstants::load(&vfs, &registry, &resources_raw)?;
+        let treasure = vanilla::treasure::TreasureRules::load(&vfs, &registry, &resources_raw)?;
+        let reader = vanilla::treasure::TableReader {
+            vfs: &vfs, registry: &registry, resources: &resources_raw, currency: &treasure.currency,
+        };
+        let crops = Arc::new(CropCatalog::load(&reader, &constants)?);
+        resources_raw.event_rules = event_rules::load(&vfs, &registry, &resources_raw, &crops, &mut mod_issues);
+        let vanilla = Arc::new(VanillaData::load(&vfs, &registry, &resources_raw, &crops, materials, constants, treasure)?);
+        resources_raw.mod_work = native::WorkPlan::compile(&resources_raw, &vanilla)?;
+        resources_raw.components = components::load(&vfs, &registry, &resources_raw, &vanilla)?;
+        resources_raw.abilities = abilities::Catalog::load(&vfs, &registry, &resources_raw, &vanilla)?;
+        resources_raw.mod_schedule = native::automation::Schedule::compile(&resources_raw)?;
+        //在加载时把组件匹配编译为标记，制作和落地时只读取对应的物品定义。
+        for d in resources_raw.components.values().filter(|d| d.entity == components::Kind::Object) {
+            if d.subject.is_empty() {
+                for item in &mut resources_raw.items { item.tracked_object = true; }
+                break;
+            }
+            let id = resources_raw.find(&d.subject).expect("组件物品已校验");
+            resources_raw.items[id.0 as usize].tracked_object = true;
+        }
+        //已编译生长链的树苗和种子在库存中开放栽种入口。
+        for (&id, &species) in &vanilla.landmarks.saplings {
+            if vanilla.landmarks.flora[usize::from(species)].node.transplant == Some(id) { continue; }
+            let spec = resources_raw.items[id.0 as usize].meta.furniture.as_mut().expect("植株已检查过放置定义");
+            spec.hide_placement_ui = false;
+            spec.hide_move_ui = true;
+            spec.hide_undeploy_ui = true;
+        }
+        vanilla::geomancy::compile_shapes(&mut resources_raw, &vanilla.landmarks)?;
+        let catalog = EntityCatalog::from_resources(&resources_raw);
+        let building = gameplay::BuildingRules::load(&vfs, &registry, &brushes, &catalog, &resources_raw)?;
+        building_templates.push(building_template::starter_cabin(&brushes, &vfs, &registry, &building));
+        resources_raw.vanilla = Some(Arc::clone(&vanilla));
+        resources_raw.definition_stamp = registry.definition_stamp(&vfs, &resources_raw, &building, &brushes, &crops)?;
+        let resources = Arc::new(resources_raw);
+        log::info!(
+            "资产与模组加载完成：已启用 {}/{} 个模组（诊断问题 {} 项）",
+            mod_config.active_order.len(),
+            discovered_mods.len(),
+            mod_issues.len()
+        );
+        let db = Self {
+            building,
+            building_monitor,
+            vfs,
+            registry,
+            discovered_mods,
+            mod_config,
+            mod_issues,
+            biome_palettes,
+            catalog,
+            brushes,
+            building_templates,
+            resources,
+            crops,
+            vanilla,
+        };
+        Ok((db, locales))
+    }
+
+    pub fn palette(&self, biome: BiomeKind, season: Season) -> &BiomePalette {
+        self.biome_palettes.get(biome, season)
+    }
+
+    pub fn mod_summaries(&self) -> &[ModSummary] {
+        self.registry.summaries()
+    }
+
+    //界面、音效、字体和光标都先应用已启用模组的文件覆盖。
+    pub fn read_media(&self, path: &str) -> Result<Vec<u8>> {
+        self.vfs.read_bytes(self.registry.override_path(path.trim_start_matches('/')))
+    }
+
+    //按模组别名与文件覆盖加载体素模型。
+    pub fn load_qb(&self, uri: &str) -> Result<QbModel> {
+        let vfs_path = self.registry.resolve_uri(uri, "")?;
+        let bytes = self.vfs.read_bytes(&vfs_path)?;
+        parse_qb(&vfs_path, &bytes)
+    }
+
+    // 加载骨骼骨架
+    pub fn load_rig(&self, uri: &str) -> Result<RigSkeleton> {
+        load_rig(&self.vfs, &self.registry, uri)
+    }
+
+    // 加载骨骼关键帧动画
+    pub fn load_animation(&self, name: &str, uri: &str) -> Result<RigAnimation> {
+        load_animation(&self.vfs, &self.registry, name, uri)
+    }
+
+    // 加载原版 Cubemitter 粒子 JSON 定义
+    pub fn load_cubemitter(&self, uri: &str) -> Result<CubemitterDef> {
+        load_cubemitter(&self.vfs, &self.registry, uri)
+    }
+
+    // 构建颜色映射表
+    pub fn build_color_remap(
+        &self,
+        color_map_uri: &str,
+        material_map_paths: &[&str],
+    ) -> Result<ColorRemap> {
+        ColorRemap::build(&self.vfs, &self.registry, color_map_uri, material_map_paths)
+    }
+
+    // 加载单个 color_map 的占位色表，供上层缓存复用
+    pub fn load_color_map_entries(&self, color_map_uri: &str) -> Result<Vec<([u8; 3], String)>> {
+        ColorRemap::load_color_map_entries(&self.vfs, &self.registry, color_map_uri)
+    }
+
+    // 加载单个 material_map 的材质色表，供上层缓存复用
+    pub fn load_material_map_entries(&self, mat_path: &str) -> Result<Vec<(String, [u8; 3])>> {
+        ColorRemap::load_material_map_entries(&self.vfs, &self.registry, mat_path)
+    }
+}

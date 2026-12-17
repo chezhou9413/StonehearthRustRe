@@ -1,0 +1,13 @@
+[package]
+name = "sh_server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam.workspace = true
+log.workspace = true
+sh_assets = { path = "../sh_assets" }
+sh_net = { path = "../sh_net" }
+sh_mods = { path = "../sh_mods" }
+sh_sim = { path = "../sh_sim" }

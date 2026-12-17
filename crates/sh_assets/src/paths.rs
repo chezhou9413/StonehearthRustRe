@@ -1,0 +1,118 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::error::{AssetError, Result};
+
+//项目数据和外部安装分开，模组配置、存档与日志都留在项目目录。
+pub struct AssetPaths {
+    pub root: PathBuf,
+    pub game_pack: Option<PathBuf>,
+}
+
+//路径文件只负责选择数据源，不参与模组启停配置的读写。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PathConfig {
+    game_assets: PathBuf,
+}
+
+impl AssetPaths {
+    //取出客户端和服务端共用的路径参数，保留原有的项目位置和服务器选项。
+    pub fn take_game_assets_arg(args: &mut Vec<String>) -> Result<Option<PathBuf>> {
+        let mut path = None;
+        let mut i = 0;
+        while i < args.len() {
+            let value = if args[i] == "--game-assets" {
+                args.remove(i);
+                if i >= args.len() || args[i].starts_with("--") {
+                    return Err(AssetError::Mount("--game-assets 后需要安装目录或主资源包路径".into()));
+                }
+                args.remove(i)
+            } else if args[i].starts_with("--game-assets=") {
+                args.remove(i)["--game-assets=".len()..].to_owned()
+            } else {
+                i += 1;
+                continue;
+            };
+            if value.trim().is_empty() || path.is_some() {
+                return Err(AssetError::Mount("--game-assets 只接受一个非空路径".into()));
+            }
+            path = Some(PathBuf::from(value));
+        }
+        Ok(path)
+    }
+
+    //启动时只解析一次，后续重载沿用相同的主包和同目录的扩展包。
+    pub fn resolve(root: PathBuf, cli: Option<PathBuf>) -> Result<Self> {
+        let (source, explicit) = if let Some(path) = cli {
+            ("命令行 --game-assets", Some(path))
+        } else if let Some(path) = std::env::var_os("STONEHEARTH_STEAM_DIR") {
+            ("环境变量 STONEHEARTH_STEAM_DIR", Some(PathBuf::from(path)))
+        } else {
+            ("asset_paths.json", configured_path(&root)?)
+        };
+        let game_pack = if let Some(path) = explicit {
+            let pack = resolve_pack(&path).ok_or_else(|| AssetError::Mount(format!(
+                "{source} 指定的路径 {} 无效，需提供包含 mods/stonehearth.smod 的安装目录、mods 目录或主 .smod 文件",
+                path.display()
+            )))?;
+            log::info!("使用{source}指定的只读资源包 {}", pack.display());
+            Some(pack)
+        } else {
+            let pack = detect_game_pack();
+            if let Some(path) = &pack {
+                log::info!("自动发现只读资源包 {}", path.display());
+            } else if root.join("assets/base/manifest.json").is_file() {
+                log::info!("使用本机提供的项目基础目录");
+            } else {
+                return Err(AssetError::Mount("未找到 stonehearth.smod，请在 asset_paths.json 中配置 game_assets，或使用 --game-assets 指定安装目录".into()));
+            }
+            pack
+        };
+        Ok(Self { root, game_pack })
+    }
+
+    //只查找当前安装所属库的可选翻译包，避免与另一个安装混用。
+    pub(crate) fn workshop_translation(&self) -> Option<PathBuf> {
+        let library = self.game_pack.as_ref()?.parent()?.parent()?.parent()?.parent()?;
+        let path = library.join("workshop/content/253250/1359505430/chinese_translation.smod");
+        path.is_file().then_some(path)
+    }
+}
+
+//缺少配置时保留自动发现；明确填写的错误路径不再静默改用其他安装。
+fn configured_path(root: &Path) -> Result<Option<PathBuf>> {
+    let path = root.join("asset_paths.json");
+    let raw = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(AssetError::Io { path, source }),
+    };
+    let config: PathConfig = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+        .map_err(|source| AssetError::Json { uri: path.display().to_string(), source })?;
+    if config.game_assets.as_os_str().is_empty() {
+        return Err(AssetError::Mount("asset_paths.json 中的 game_assets 不能为空".into()));
+    }
+    Ok(Some(root.join(config.game_assets)))
+}
+
+//目录入口只寻找主资源包，不扫描或启用安装目录中的调试模组。
+fn resolve_pack(path: &Path) -> Option<PathBuf> {
+    if path.is_file() && path.extension().is_some_and(|s| s.eq_ignore_ascii_case("smod")) {
+        return Some(path.to_path_buf());
+    }
+    if !path.is_dir() { return None; }
+    ["mods/stonehearth.smod", "stonehearth.smod"].into_iter()
+        .map(|rel| path.join(rel)).find(|p| p.is_file())
+}
+
+//沿用未配置时的常见 Steam 库位置。
+fn detect_game_pack() -> Option<PathBuf> {
+    [
+        r"E:\steam", r"D:\steam", r"C:\Program Files (x86)\Steam",
+        r"D:\SteamLibrary", r"E:\SteamLibrary",
+    ].into_iter().map(|dir| Path::new(dir).join("steamapps/common/Stonehearth/mods/stonehearth.smod"))
+        .find(|p| p.is_file())
+}

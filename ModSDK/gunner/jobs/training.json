@@ -1,0 +1,11 @@
+{
+  "type": "entity",
+  "components": {
+    "stonehearth:equipment_piece": {
+      "injected_buffs": [
+        "stonehearth:buffs:combat_basics"
+      ],
+      "military_score": 20
+    }
+  }
+}

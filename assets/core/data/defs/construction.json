@@ -1,0 +1,10 @@
+{
+  "voxels_per_worker": 8,
+  "reserve_stand_at": 16,
+  "foundation_dig_seconds": 0.65,
+  "template_slide_checks": 10,
+  "stockpile": "stonehearth:stockpile",
+  "field": "stonehearth:farmer:field",
+  "pasture": "stonehearth:shepherd:shepherd_pasture",
+  "trapping_grounds": "stonehearth:trapper:trapping_grounds"
+}

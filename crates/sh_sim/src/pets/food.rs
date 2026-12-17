@@ -1,0 +1,86 @@
+use std::collections::{HashMap, HashSet};
+
+use super::{CritterKind, GameWorld, IVec3, MaterialMask, PetAction, ResourceCatalog, ResourceId, Source};
+use crate::pathfinder::find_path_to_any;
+use crate::scheduler::adjacent_or_self_cells;
+use crate::storage::FoodState;
+use sh_assets::vanilla::animal_products::PetDiet;
+
+//认主、走动、进食和交流按同一物种索引读取已编译的属性。
+pub(super) fn pet_profile(kind: CritterKind, resources: &ResourceCatalog) -> &PetDiet {
+    let pets = &resources.vanilla.as_ref().expect("驯养动物需要物种定义").animal_products.pet_diets;
+    match kind {
+        CritterKind::Rabbit => &pets.rabbit,
+        CritterKind::Fox => &pets.fox,
+        CritterKind::Raccoon => &pets.raccoon,
+        CritterKind::Squirrel => &pets.squirrel,
+        CritterKind::Beetle => &pets.beetle,
+        CritterKind::BitsyAnt => &pets.bitsy_ant,
+        CritterKind::ShopPet(id, _) => &resources.get(id).meta.pet.as_ref().expect("商队宠物缺少物种定义").profile,
+        CritterKind::Koda => &pets.koda,
+        CritterKind::Jacko => &pets.jacko,
+        CritterKind::CopperWhelp => &pets.copper_whelp,
+        CritterKind::Deer => &pets.deer,
+        CritterKind::Caribou => &pets.caribou,
+        CritterKind::Doodles => &pets.doodles,
+        _ => unreachable!("未登记为宠物的物种 {kind:?}"),
+    }
+}
+
+//同柜同品种同品质的餐篮可互换，按总份数分流正在赶来的宠物。
+struct FoodSource {
+    cell: IVec3,
+    cabinet: Option<usize>,
+    portions: u32,
+    order: (bool, u64),
+    sequence: usize,
+}
+
+impl GameWorld {
+    //宠物只避让同伴，不占用居民或工坊的预约。到达时仍按当下实物扣除一份。
+    pub(super) fn pet_meal(&self, owner: u8, start: IVec3, diet: MaterialMask) -> Option<(PetAction, Vec<IVec3>)> {
+        let mut offers = HashMap::new();
+        let mut add = |source: Source, kind: ResourceId, cell, cabinet, food: FoodState, portions| {
+            let Some(spec) = &self.resources.get(kind).meta.food else { return };
+            if spec.satisfaction <= 0.0 || !spec.diet.contains_all(diet) { return; }
+            let order = food.meal_order(spec);
+            let sequence = offers.len();
+            let offer = offers.entry((source, kind)).or_insert(FoodSource { cell, cabinet, portions: 0, order, sequence });
+            offer.portions += portions;
+            offer.order = offer.order.min(order);
+        };
+        for d in &self.dropped_items {
+            if d.reserved_by.is_none() && d.food.portions > 0 && d.build_voxels == 0
+                && !d.food.expired(self.tick_count) && self.drop_owner(d) == owner {
+                add(Source::Ground(d.id), d.kind, d.cell, None, d.food, u32::from(d.food.portions));
+            }
+        }
+        for lot in self.free_box_meals(owner).filter(|lot| !lot.opened_reserved) {
+            let f = &self.furniture[lot.furniture];
+            add(Source::Container(f.id, lot.quality), lot.kind, f.cell, Some(lot.furniture), lot.meal_food(self), lot.portions);
+        }
+        for w in &self.wild_critters {
+            if let Some(PetAction::Meal { source, kind, .. }) = w.pet.map(|p| p.action)
+                && let Some(offer) = offers.get_mut(&(source, kind)) {
+                offer.portions = offer.portions.saturating_sub(1);
+            }
+        }
+        let mut candidates: Vec<_> = offers.into_iter().filter(|(_, offer)| offer.portions > 0).collect();
+        candidates.sort_unstable_by_key(|(_, offer)| ((offer.cell - start).length_squared(), offer.order, offer.sequence));
+        //优先最近的食物，同距离先吃开封、临期的餐篮。路径失败后尝试其他地点。
+        let mut tried = HashSet::new();
+        for ((source, kind), offer) in candidates {
+            let cell = offer.cell;
+            if !tried.insert((cell, offer.cabinet)) { continue; }
+            let goals = match offer.cabinet {
+                Some(idx) => self.installation_stands(&self.furniture[idx]),
+                None => adjacent_or_self_cells(&self.terrain, cell),
+            };
+            if self.topology.any_connected(start, &goals)
+                && let Some(path) = find_path_to_any(&self.terrain, start, &goals) {
+                return Some((PetAction::Meal { source, kind, cell }, path));
+            }
+        }
+        None
+    }
+}

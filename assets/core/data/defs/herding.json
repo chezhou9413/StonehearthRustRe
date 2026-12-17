@@ -1,0 +1,10 @@
+{
+  "whistle_distance": 5.0,
+  "follow_distance": 3.0,
+  "lost_distance": 24.0,
+  "wait_seconds": 25.0,
+  "lead_speed_cap": 50.0,
+  "lead_speed_gap": 5.0,
+  "care_buff": "stonehearth:buffs:shepherd:compassionate_shepherd",
+  "stench_buff": "stonehearth:buffs:shepherd:stenched"
+}

@@ -1,0 +1,132 @@
+use super::{GameWorld, TitanGaryStage, GONG, HOUR, SLAYER, SimEvent};
+use sh_assets::vanilla::orc_war::Replacement;
+use crate::BulletinKind;
+use crate::campaigns_step::EVT_TITAN_GONG_PROMPT;
+
+//战锣和巨弩都由落地的实物触发，发起风暴的装置会留在原地。
+impl GameWorld {
+    //城镇快捷入口优先选已放好的战锣，尚未放置的库存物品不能召唤。
+    pub fn titan_summoner(&self) -> Option<u32> {
+        if matches!(self.campaigns.titan_gary, TitanGaryStage::Active | TitanGaryStage::Defeated)
+            || self.weather == crate::WeatherKind::Titanstorm { return None; }
+        [GONG, SLAYER].into_iter().find_map(|uri| self.furniture.iter()
+            .find(|f| f.owner == 0 && f.built && f.uri == uri).map(|f| f.id))
+    }
+
+    //物品选中面板和服务端共同使用召唤锁定状态。
+    pub fn summoner_locked(&self, id: u32) -> bool {
+        self.campaigns.titan.summoner_id == Some(id)
+            || self.campaigns.titan.transforming.iter().flatten().any(|&(target, _)| target == id)
+            || self.furniture.iter().any(|f| f.id == id && f.is_patch_stone(&self.resources))
+    }
+
+    //收到命令时再核对领主、落地状态和召唤来源。
+    pub(crate) fn summon_from_furniture(&mut self, id: u32) {
+        if self.titan_summoner().is_none() { return; }
+        let Some(source) = self.furniture.iter().find(|f| f.id == id && f.owner == 0
+            && f.built && matches!(f.uri.as_str(), GONG | SLAYER)) else { return };
+        self.summon_titan_at(Some(id), source.pos, source.uri == SLAYER);
+    }
+
+    //胜利时会单独发放友谊之锣，不能靠迟答委托再领一次。
+    pub(crate) fn grant_orc_gong(&mut self) {
+        if self.campaigns.titan_gary == TitanGaryStage::Defeated { return; }
+        let rules = &self.resources.vanilla.as_ref().unwrap().orc_war;
+        self.campaigns.titan.next_gong_check = self.sim_time + HOUR * rules.gong_check;
+        self.give_town_gifts(0, &[(rules.gong.clone(), 1)], 0);
+    }
+
+    //每种召唤物只选一件，优先在原位置净化。没有部署时在落营点交付成品。
+    pub(super) fn begin_titan_replacements(&mut self) {
+        let data = self.resources.vanilla.clone().unwrap();
+        let rules = &data.orc_war.recruitment;
+        for (i, change) in [&rules.cleanse, &rules.monument].into_iter().enumerate() {
+            let old = self.resources.get(change.old);
+            if let Some(f) = self.furniture.iter().find(|f| f.owner == 0 && f.built && f.uri == old.uri) {
+                self.campaigns.titan.transforming[i] = Some((f.id, self.sim_time + change.switch_seconds));
+                self.events.push(SimEvent::TitanRelic { pos: f.pos, slayer: i == 1 });
+            } else {
+                let key = old.key.clone();
+                if self.take_owned_item(0, change.old).is_none() && self.reserve_count(0, &key) > 0 {
+                    *self.reserve_entry(0, &key) -= 1;
+                }
+                self.deliver_titan_relic(change);
+            }
+        }
+    }
+
+    //库存和地图散件都走本城的落营交付，避免发给其他玩家。
+    fn deliver_titan_relic(&mut self, change: &Replacement) {
+        let radius = self.resources.vanilla.as_ref().unwrap().embark.gift_radius;
+        self.land_supplies(0, radius, &[(change.new, 1, crate::storage::ItemQuality::Normal)]);
+        self.ledger.mark_dirty();
+    }
+
+    //模型切换跟随原版特效中的切换点，存档只需记录选中的实体和到期时间。
+    pub(super) fn step_titan_replacements(&mut self) {
+        for i in 0..2 {
+            let Some((id, at)) = self.campaigns.titan.transforming[i] else { continue };
+            if self.sim_time < at { continue; }
+            self.campaigns.titan.transforming[i] = None;
+            let data = self.resources.vanilla.clone().unwrap();
+            let rules = &data.orc_war.recruitment;
+            let change = [&rules.cleanse, &rules.monument][i];
+            if let Some(f) = self.furniture.iter_mut().find(|f| f.id == id) {
+                let item = self.resources.get(change.new);
+                f.sync_occupancy(&mut self.terrain, &self.resources, false);
+                f.uri = item.uri.clone();
+                f.blocks_walk = item.meta.furniture.as_ref().unwrap().blocks_walk;
+                f.init_storage(&self.resources);
+                f.sync_occupancy(&mut self.terrain, &self.resources, true);
+                self.ledger.mark_dirty();
+            } else {
+                self.deliver_titan_relic(change);
+            }
+            self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        }
+    }
+
+    //拿到战锣后每五个游戏分钟检查落地情况，首次部署后给出两页说明。
+    pub(super) fn step_gong_letter(&mut self) {
+        if self.campaigns.titan_gary != TitanGaryStage::GongReady || self.campaigns.titan.gong_explained
+            || self.sim_time < self.campaigns.titan.next_gong_check { return; }
+        let rules = &self.resources.vanilla.as_ref().unwrap().orc_war;
+        self.campaigns.titan.next_gong_check = self.sim_time + HOUR * rules.gong_check;
+        let Some(gong) = self.furniture.iter().find(|f| f.owner == 0 && f.built && f.uri == rules.gong) else { return };
+        self.campaigns.titan.gong_explained = true;
+        self.gong_instructions(gong.pos.to_array(), false);
+    }
+
+    //说明不代替召唤命令，玩家可以先去布置城防。
+    fn gong_instructions(&mut self, pos: [f32; 3], second: bool) {
+        let data = self.resources.vanilla.clone().unwrap();
+        let tree = &data.orc_war.instructions;
+        let first = &tree.nodes[&tree.start_node].bulletin;
+        let page = if second {
+            let next = first.choices.values().next().unwrap().next_node.as_ref().unwrap();
+            &tree.nodes[next].bulletin
+        } else { first };
+        let choices = page.choices.keys().map(|key| sh_assets::i18n::t(&key.replace(':', "."))).collect();
+        let title = sh_assets::i18n::resolve_text(&page.title);
+        let message = sh_assets::i18n::resolve_text(&page.message[0]);
+        let id = self.push_bulletin(BulletinKind::Quest, title, message, Some(EVT_TITAN_GONG_PROMPT), choices);
+        let b = &mut self.bulletins[0];
+        b.recipient = Some(0);
+        b.focus_pos = Some(pos);
+        b.speaker_name = Some(sh_assets::i18n::resolve_text(&page.dialog_title));
+        b.portrait_path = (!page.portrait.is_empty()).then(|| page.portrait.trim_start_matches('/').to_owned());
+        self.campaigns.titan.gong_page = Some((id, second));
+    }
+
+    //公告按实际页码衔接，风暴开始时关闭尚未读完的说明。
+    pub(crate) fn advance_gong_letter(&mut self) -> bool {
+        let Some((id, second)) = self.campaigns.titan.gong_page.take() else { return false };
+        if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
+            b.resolved = true;
+            if !second && self.campaigns.titan_gary != TitanGaryStage::Active && let Some(pos) = b.focus_pos {
+                self.gong_instructions(pos, true);
+            }
+        }
+        true
+    }
+}

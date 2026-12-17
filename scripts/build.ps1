@@ -1,0 +1,29 @@
+#Requires -Version 7.0
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$target = Join-Path $env:LOCALAPPDATA 'StonehearthRustRe\target'
+$triple = rustc --print host-tuple
+if ($LASTEXITCODE -ne 0 -or $triple -notlike 'x86_64-pc-windows-*') {
+    throw '请使用 Windows x64 Rust 工具链'
+}
+
+# 两个工作区都编译完成后，再同步客户端、服务端和原生模组。
+foreach ($manifest in 'Cargo.toml', 'ModSDK/Cargo.toml') {
+    cargo build --workspace --locked --release --target $triple --target-dir $target --manifest-path (Join-Path $root $manifest)
+    if ($LASTEXITCODE -ne 0) { throw "编译失败 $manifest" }
+}
+
+$release = Join-Path $target "$triple/release"
+$files = [ordered]@{
+    'sh_core.dll'   = 'assets/core/bin/sh_core.dll'
+    'sh_gunner.dll' = 'ModSDK/gunner/bin/sh_gunner.dll'
+    'sh_patch.exe'  = 'ModSDK/tools/sh_patch.exe'
+    'sh_server.exe' = 'sh_server.exe'
+    'sh_client.exe' = 'StonehearthRustRe.exe'
+}
+foreach ($entry in $files.GetEnumerator()) {
+    $dest = Join-Path $root $entry.Value
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $release $entry.Key) -Destination $dest -Force
+    Write-Host "已生成 $($entry.Value)"
+}

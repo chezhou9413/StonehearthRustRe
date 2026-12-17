@@ -1,0 +1,14 @@
+{
+  "pickup_radius": 16,
+  "next_pickup_steps": 32,
+  "undeploy_rating": 1.0,
+  "novel_bonus": 0.25,
+  "scarce_bonus": 0.25,
+  "loot_bonus": 0.5,
+  "item_weight": 0.5,
+  "worker_distance_weight": 0.25,
+  "storage_distance_weight": 0.10,
+  "extra_items_weight": 0.15,
+  "input_priority": [0.5, 1.0],
+  "storage_priority": [0.0, 0.8]
+}

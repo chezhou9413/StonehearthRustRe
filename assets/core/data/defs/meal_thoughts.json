@@ -1,0 +1,16 @@
+{
+  "flavors": [
+    ["UNPALATABLE"],
+    ["RAW", "BLAND"],
+    ["RAW"],
+    ["RAW", "TASTY"],
+    ["COOKED", "BLAND"],
+    ["COOKED"],
+    ["COOKED", "TASTY"]
+  ],
+  "item_quality": [
+    "stonehearth:thoughts:eating:ate_item_quality_fine",
+    "stonehearth:thoughts:eating:ate_item_quality_excellent",
+    "stonehearth:thoughts:eating:ate_item_quality_masterwork"
+  ]
+}

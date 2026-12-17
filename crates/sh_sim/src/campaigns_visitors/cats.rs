@@ -1,0 +1,174 @@
+use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
+
+use super::Visits;
+use crate::combat::defense::Response;
+use crate::pathfinder::find_path_to_any;
+use crate::scheduler::adjacent_preferred_cells;
+use crate::world_gameplay::step_along_voxel_path;
+use crate::{BulletinKind, CritterKind, GameWorld, MonsterKind};
+
+mod guardian;
+
+//猫只在来访期间占用场景位置。离开目标与最晚离开时间随存档保留。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(super) struct Cat {
+    id: u32,
+    until: f32,
+    leaving: Option<IVec3>,
+    guardian: Option<Guardian>,
+}
+
+//杰克只变身一次，守护期间用独立的生命和抓击计时。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Guardian {
+    hp: f32,
+    max_hp: f32,
+    motion: crate::AnimState,
+    next_thought: f32,
+    attack_end: f32,
+    next_attack: f32,
+    strike: Option<Swipe>,
+    target: Option<u32>,
+    destination: Option<Vec3>,
+}
+
+//抓击在接触前可以被目标格挡，换目标和收势不改变已经挥出的爪击。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Swipe {
+    victim: u32,
+    at: f32,
+    power: f32,
+    defense: Response,
+}
+
+impl Visits {
+    //选中来客时显示剩余交谈次数或守护情况。
+    pub fn cat_status(&self, id: u32) -> Option<String> {
+        let cat = self.cats.iter().flatten().find(|c| c.id == id)?;
+        Some(if cat.leaving.is_some() { "正在离开城镇".into() }
+            else if let Some(g) = cat.guardian { format!("守护城镇 · 生命 {:.0}/{:.0}", g.hp.max(0.0), g.max_hp) }
+            else if self.cats[1].is_some_and(|k| k.id == id) { format!("寻找聊天伙伴 · 还想交谈 {} 次", self.koda_chats) }
+            else { "在城镇附近守候".into() })
+    }
+
+    //表现层按同一个变身状态选取模型、动作和光环。
+    pub fn guarding_cat(&self) -> Option<u32> {
+        self.cats[0].filter(|c| c.guardian.is_some()).map(|c| c.id)
+    }
+
+    //守护形态结束或开始离场后不再吸引攻击。
+    pub(crate) fn guardian_target(&self) -> Option<u32> {
+        let cat = self.cats[0]?;
+        (cat.leaving.is_none() && cat.guardian?.hp > 0.0).then_some(cat.id)
+    }
+
+    //命中前已核验守护形态和实体编号，扣除实际穿透护甲的伤害。
+    pub(crate) fn hurt_guardian(&mut self, damage: f32) {
+        let guardian = self.cats[0].as_mut().and_then(|c| c.guardian.as_mut()).expect("杰克必须处于守护形态");
+        guardian.hp = (guardian.hp - damage).max(0.0);
+    }
+
+    //抓击命中后让原动作继续播放至收势。
+    pub fn cat_attack(&self, now: f32) -> Option<crate::AnimState> {
+        let cat = self.cats[0]?;
+        let g = cat.guardian?;
+        (cat.leaving.is_none() && g.hp > 0.0 && g.attack_end > now).then_some(g.motion)
+    }
+}
+
+//脚底坐标按水平取整、竖直就近取层，避免跨台阶时落进实心方块。
+fn standing_cell(pos: Vec3) -> IVec3 {
+    IVec3::new(pos.x.floor() as i32, pos.y.round() as i32, pos.z.floor() as i32)
+}
+
+impl GameWorld {
+    //受击与外观共用变身实体的战斗定义。
+    pub fn guardian_form(&self) -> &sh_assets::vanilla::MonsterTuningDef {
+        MonsterKind::Jacko.tuning(self.resources.vanilla.as_ref().expect("守护兽需要原版数据"))
+            .expect("核心包缺少杰克的守护形态")
+    }
+
+    //按原版两种来客的独立上限与期限登记，不占用居民的宠物名额。
+    pub(super) fn visit_cat(&mut self, index: usize, now: f32) {
+        let radius = 15.0 + self.next_rand_f32() * 35.0;
+        let Some(pos) = self.origin_reachable_by(radius, |c| c.owner == 0) else { return };
+        let (kind, days, note) = if index == 0 {
+            (CritterKind::Jacko, 7.0, "镇上发生战斗时，它会化身守护兽。")
+        } else {
+            self.campaigns.visits.koda_chats = self.citizens.iter().filter(|c| c.owner == 0).count().min(10);
+            (CritterKind::Koda, 4.0, "它会找居民聊天，聊够了就会告辞。")
+        };
+        let id = self.spawn_story_pet(kind, pos);
+        self.campaigns.visits.cat_seen[index] = true;
+        self.campaigns.visits.cats[index] = Some(Cat { id, until: now + days * 24.0, leaving: None, guardian: None });
+        self.push_story_bulletin_at(BulletinKind::Info, format!("{}造访营地", kind.label()),
+            format!("它最多会停留 {days} 天。{note}"), "营地居民", "", None, Vec::new(), Some(pos));
+    }
+
+    //战斗结束或交谈次数用完时走向城外，四小时内走不到才直接离开。
+    pub(super) fn step_visiting_cats(&mut self, now: f32, dt: f32) {
+        for index in 0..2 {
+            let Some(mut cat) = self.campaigns.visits.cats[index] else { continue };
+            let Some(wi) = self.wild_critters.iter().position(|w| w.id == cat.id) else {
+                self.campaigns.visits.cats[index] = None;
+                if index == 1 { self.campaigns.visits.koda_chats = 0; }
+                continue;
+            };
+            let at = standing_cell(Vec3::from_array(self.wild_critters[wi].pos));
+            let dead = cat.guardian.is_some_and(|g| g.hp <= 0.0);
+            if dead || cat.leaving.is_some_and(|dest| dest == at || now >= cat.until) {
+                self.wild_critters.swap_remove(wi);
+                self.campaigns.visits.cats[index] = None;
+                if index == 1 { self.campaigns.visits.koda_chats = 0; }
+                continue;
+            }
+            //出爪前先推进上一段动作，起手当步保留第零帧。
+            if index == 0 { self.wild_critters[wi].anim_time += dt; }
+            if let Some(goal) = cat.leaving {
+                if self.wild_critters[wi].path.is_empty() && goal.x >= 0 {
+                    let (next_goal, path) = crate::traveler::departure::reroute(self, at, goal);
+                    cat.leaving = Some(next_goal);
+                    self.wild_critters[wi].path = path.into();
+                }
+            } else {
+                let finished = now >= cat.until || if index == 1 {
+                    if self.campaigns.visits.koda_chats > 0 { self.step_koda_chat(wi, dt); }
+                    self.campaigns.visits.koda_chats == 0
+                } else if let Some(g) = &mut cat.guardian {
+                    if self.town(0).in_combat() {
+                        self.protect_with_jacko(g, wi, now, dt);
+                        false
+                    } else { true }
+                } else {
+                    self.wait_with_jacko(wi, dt);
+                    false
+                };
+                if finished {
+                    let (goal, path) = crate::traveler::departure::route(self, at);
+                    let w = &mut self.wild_critters[wi];
+                    w.pet = None;
+                    w.path = path.into();
+                    cat.until = now + 4.0;
+                    cat.leaving = Some(goal);
+                }
+            }
+            let speed = if cat.guardian.is_some() { self.guardian_form().speed * crate::animal_work::SPEED_UNIT } else { 3.0 };
+            let w = &mut self.wild_critters[wi];
+            w.moving = !w.path.is_empty() && step_along_voxel_path(&self.terrain, &mut w.pos, &mut w.yaw, &mut w.path, speed, dt);
+            self.campaigns.visits.cats[index] = Some(cat);
+        }
+    }
+
+    //变身前在营地周围等候，交战事件到达后再前往遇袭地点。
+    fn wait_with_jacko(&mut self, wi: usize, dt: f32) {
+        let w = &mut self.wild_critters[wi];
+        let p = Vec3::from_array(w.pos);
+        w.idle_timer -= dt;
+        if p.distance_squared(self.camp_center) > 36.0 && w.path.is_empty() && w.idle_timer <= 0.0 {
+            let cells = adjacent_preferred_cells(&self.terrain, standing_cell(self.camp_center));
+            if let Some(path) = find_path_to_any(&self.terrain, standing_cell(p), &cells) { w.path = path.into(); }
+            w.idle_timer = 4.0;
+        }
+    }
+}

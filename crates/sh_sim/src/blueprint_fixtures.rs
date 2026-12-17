@@ -1,0 +1,266 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use glam::IVec3;
+use sh_assets::building_template::{BuildMaterial, CompiledBlueprint};
+
+use crate::building::{ConstructionPhase, SiteFixture};
+use crate::crafting::ResolvedRecipe;
+use crate::storage::ItemQuality;
+use crate::{CitizenTask, GameWorld, ResourceId};
+
+//安装时普通品质和未指定品质都能用任意成品。精良、优秀、大师仍需同级实物。
+impl SiteFixture {
+    //实物和营地领出的成品都只占用一个安装位置。
+    pub fn delivered_to_site(&self) -> bool {
+        self.delivered.is_some() || self.delivered_reserve.is_some()
+    }
+
+    //保留原始品质供另存，分单和预约按真正限制安装的品质分组。
+    pub fn requested_quality(&self) -> Option<ItemQuality> {
+        self.quality.filter(|q| *q != ItemQuality::Normal)
+    }
+}
+
+//实际库存与高品质工地的未领需求分开统计，搬运中的实物已经从可领库存扣除。
+pub struct FixtureSupply {
+    specific: BTreeMap<ResourceId, [u32; 4]>,
+    stock: Vec<[u32; 4]>,
+}
+
+impl FixtureSupply {
+    //配件目录直接展示实物数量，按图纸分配时再核对指定品质的需求。
+    pub fn counts(&self) -> &[[u32; 4]] { &self.stock }
+
+    //普通和未指定品质共用零号栏，其他品质分别按实物核对。
+    pub fn quality_slot(quality: Option<u8>) -> usize {
+        match quality.map(ItemQuality::from_u8) {
+            Some(q) if q != ItemQuality::Normal => q as usize,
+            _ => 0,
+        }
+    }
+
+    //新图纸先给在建工地留出指定品质，再从本图纸指定品质用完后的余量中满足普通需求。
+    pub fn for_design(&self, id: ResourceId, needs: &[u32; 5]) -> [u32; 5] {
+        let mut supply = [0; 5];
+        for (i, amount) in self.available(id, None).into_iter().enumerate() {
+            supply[i + 1] = amount;
+            supply[0] += amount.saturating_sub(needs[i + 1]);
+        }
+        supply
+    }
+
+    //先满足指定品质，再按不限品质的需求统计总缺口。
+    pub fn design_shortage(&self, id: ResourceId, needs: &[u32; 5]) -> u32 {
+        needs.iter().zip(self.for_design(id, needs)).map(|(&need, have)| need.saturating_sub(have)).sum()
+    }
+
+    //先保留各工地指定品质的需求，再用其余实物满足不限品质的格子。
+    pub(crate) fn for_restock(&self, id: ResourceId, needs: &[u32; 5], moving: [u32; 4]) -> [u32; 5] {
+        let mut supply = [0; 5];
+        let other = self.specific.get(&id).copied().unwrap_or_default();
+        for i in 0..4 {
+            let amount = self.stock[id.0 as usize][i] + moving[i];
+            supply[i + 1] = amount;
+            supply[0] += amount.saturating_sub(other[i] + needs[i + 1]);
+        }
+        supply
+    }
+
+    //合并补单时所有在建工地的指定品质已计入同一份需求。
+    pub(crate) fn for_town(world: &GameWorld, owner: u8) -> Self {
+        Self { specific: BTreeMap::new(), stock: world.available_fixture_counts(owner) }
+    }
+
+    //普通项目要给本图纸的指定品质配件留足库存，其他工地的预约由 available 处理。
+    pub fn unrestricted(&self, id: ResourceId, needs: &[u32; 5]) -> u32 {
+        self.available(id, None).into_iter().zip(&needs[1..])
+            .map(|(n, &reserved)| n.saturating_sub(reserved)).sum()
+    }
+
+    //真正规定了品质的取件只能用这一栏，普通需求要给其他工地的指定品质留足库存。
+    pub fn available(&self, id: ResourceId, required: Option<ItemQuality>) -> [u32; 4] {
+        let stock = self.stock[id.0 as usize];
+        if let Some(q) = required.filter(|q| *q != ItemQuality::Normal) {
+            let mut selected = [0; 4];
+            let i = q as usize - 1;
+            selected[i] = stock[i];
+            return selected;
+        }
+        let Some(needs) = self.specific.get(&id) else { return stock };
+        std::array::from_fn(|i| stock[i].saturating_sub(needs[i]))
+    }
+}
+
+impl ResolvedRecipe {
+    //原版按配方第一项产物登记可订购的配件，旧式工单使用摆件实体标识。
+    pub fn building_product(&self, resources: &sh_assets::defs::ResourceCatalog) -> Option<ResourceId> {
+        self.placeable_uri.as_deref().and_then(|uri| resources.find(uri))
+            .or_else(|| self.produces.first().filter(|(_, n)| *n > 0).map(|&(id, _)| id))
+    }
+}
+
+impl GameWorld {
+    //配件可跨蓝图和旧楼板安装。将被开挖的地形及临时脚手架不计作永久支撑。
+    pub(crate) fn fixture_plan_error(&self, bp: &CompiledBlueprint, origin: IVec3,
+        structure: &HashSet<IVec3>, excavation: &HashSet<IVec3>) -> Option<&'static str> {
+        let mut occupied = HashMap::new();
+        for (index, f) in bp.fixtures.iter().enumerate() {
+            let pos = origin + f.local_pos;
+            let Some(id) = self.resources.find(&f.uri) else { return Some("蓝图引用了未登记的配件"); };
+            let Some(spec) = self.resources.get(id).meta.furniture.as_ref() else {
+                //施工计划按单格摆件处理没有家具区域的随房物品，依赖正下方的楼板。
+                if !structure.contains(&(f.local_pos - IVec3::Y)) { return Some("随房摆件需要蓝图中的楼板支撑"); }
+                continue;
+            };
+            if f.wall_mounted && spec.portal_cut.is_some() {
+                if structure.is_empty() { return Some("开孔门窗需要安装在蓝图墙体上"); }
+                continue;
+            }
+            let mut external = false;
+            for d in spec.fixture_support(f.rotation_deg, f.support_normal()) {
+                let p = f.local_pos + d;
+                if structure.contains(&p) { continue; }
+                external = true;
+                if !self.terrain.fixture_support_at(origin + p) || excavation.contains(&p) {
+                    return Some(if f.wall_mounted { "配件背后缺少完整墙面" } else { "配件底部缺少连续的地面或楼板" });
+                }
+            }
+            if !external { continue; }
+            if (f.wall_mounted && !spec.placeable_on_walls) || (!f.wall_mounted && !spec.placeable_on_ground) {
+                return Some("配件不能安装在这个方向的表面");
+            }
+            for d in spec.fixture_cells(f.rotation_deg) {
+                let cell = pos + d;
+                if self.terrain.is_blocked(cell.x, cell.y, cell.z) || structure.contains(&(f.local_pos + d)) {
+                    return Some("配件与地形、已有物件或建筑结构相交");
+                }
+                if occupied.insert(cell, index).is_some_and(|other| other != index) {
+                    return Some("配件组合中有重叠的物件");
+                }
+            }
+        }
+        None
+    }
+
+    //领料和安装时复查现场，原来的楼板可能已被拆掉。
+    pub(crate) fn fixture_supported(&self, f: &SiteFixture) -> bool {
+        let Some(id) = self.resources.find(&f.uri) else { return false; };
+        let Some(spec) = self.resources.get(id).meta.furniture.as_ref() else {
+            return self.terrain.fixture_support_at(f.cell - IVec3::Y);
+        };
+        if f.wall_mounted && spec.portal_cut.is_some() { return true; }
+        let angle = (f.yaw.to_degrees() / 90.0).round() as i32 * 90;
+        let normal = if f.wall_mounted { sh_assets::vanilla::fixtures::wall_normal(angle) } else { IVec3::Y };
+        spec.fixture_support(angle, normal).all(|d| self.terrain.fixture_support_at(f.cell + d))
+    }
+
+    //只有携带本工序预约的工人可作为在途配件的定位目标。
+    pub fn fixture_carrier(&self, site_id: u32, idx: usize, fixture: &SiteFixture) -> Option<&crate::entity::Citizen> {
+        let who = fixture.reserved_by?;
+        self.citizens.iter().find(|c| c.id == who && matches!(c.task, CitizenTask::WorkSupply(trip)
+            if trip.fixture_job() == Some((site_id, idx))))
+    }
+
+    //工人已预约了货源或正把配件送往工地时，这一件不再占用其他可领库存。
+    pub fn fixture_on_way(&self, site_id: u32, idx: usize, fixture: &SiteFixture) -> bool {
+        self.fixture_carrier(site_id, idx, fixture).is_some()
+    }
+
+    //短键和完整标识指向同一件配件时只分配一次库存，未登记的标识保留原文供玩家排查。
+    pub fn fixture_group<'a>(&'a self, uri: &'a str) -> &'a str {
+        self.resources.find(uri).map_or(uri, |id| self.resources.get(id).uri.as_str())
+    }
+
+    //只计尚未有人领取的配件，收起明细时无需按品种和品质分组。
+    pub fn pending_fixtures<'a>(&'a self, site: &'a crate::ConstructionSite,
+        mut grouped: Option<&mut BTreeMap<&'a str, [u32; 5]>>) -> u32 {
+        if site.phase == ConstructionPhase::Demolishing { return 0; }
+        let mut count = 0;
+        for (idx, f) in site.fixtures.iter().enumerate() {
+            if f.placed || f.delivered_to_site()
+                || self.fixture_on_way(site.id, idx, f) { continue; }
+            count += 1;
+            if let Some(rows) = grouped.as_deref_mut() {
+                rows.entry(self.fixture_group(&f.uri)).or_default()[f.requested_quality().map_or(0, |q| q as usize)] += 1;
+            }
+        }
+        count
+    }
+
+    //造价栏会单独分配选中图纸的需求，排除该工地避免重复扣减。派工时检查全城。
+    pub fn fixture_supply(&self, owner: u8, exclude: Option<u32>) -> FixtureSupply {
+        let mut specific = BTreeMap::<ResourceId, [u32; 4]>::new();
+        for site in self.buildings.iter().filter(|s| s.owner == owner && Some(s.id) != exclude && !s.free_build
+            && matches!(s.phase, ConstructionPhase::Clearing | ConstructionPhase::Building | ConstructionPhase::PlacingFixtures)) {
+            for (idx, f) in site.fixtures.iter().enumerate() {
+                let Some(quality) = f.requested_quality() else { continue };
+                if f.placed || f.delivered_to_site()
+                    || self.fixture_on_way(site.id, idx, f) { continue; }
+                if let Some(id) = self.resources.find(&f.uri) {
+                    specific.entry(id).or_default()[quality as usize - 1] += 1;
+                }
+            }
+        }
+        FixtureSupply { specific, stock: self.available_fixture_counts(owner) }
+    }
+
+    //自动下单和造价栏只使用建材定义指定的工坊。
+    pub fn building_crafter(&self, mat: BuildMaterial) -> Option<crate::JobId> {
+        let alias = self.resources.building_resource(mat).auto_job.as_deref()?;
+        crate::JobId::by_alias(&self.resources, alias)
+    }
+
+    //多份配方优先选择本城能立即接手的工匠。缺少人手或等级不足时仍可提前排单。
+    pub fn blueprint_recipe(&self, owner: u8, rid: ResourceId, crafter: Option<crate::JobId>) -> Option<&ResolvedRecipe> {
+        let jobs = crate::JobId::crafters(&self.resources).filter(|&job| crafter.is_none_or(|required| job == required));
+        jobs.flat_map(|job| self.workshop_recipes(owner, job))
+            .filter(|r| r.building_product(&self.resources) == Some(rid))
+            .min_by_key(|rec| {
+                let active = self.available_crafter_level(owner, rec.job).is_some_and(|n| n >= rec.min_level);
+                (self.workshops[rec.job.index()].paused(owner), !active, rec.min_level)
+            })
+    }
+
+    //开工按整张图纸的需求登记定量工单，库存与已有工单不减少本次订购量，返回各工坊未能排入的批数。
+    pub(crate) fn order_blueprint_fixtures(&mut self, index: usize) -> Vec<(crate::JobId, u32)> {
+        let site = &self.buildings[index];
+        let owner = site.owner;
+        let units = self.resources.building_costs(site.remaining_voxels());
+        let mut items = BTreeMap::<(ResourceId, Option<ItemQuality>), u32>::new();
+        for f in &site.fixtures {
+            if let Some(id) = self.resources.find(&f.uri) { *items.entry((id, f.requested_quality())).or_default() += 1; }
+        }
+        //按工坊累计未能排入的批数，供上层缺单提示。
+        let mut skipped = vec![0u32; self.workshops.len()];
+        //先按建材每件能铺的格数向上取整，只有原料定义指定了职业才向该工坊下单。
+        for mat in BuildMaterial::ALL {
+            let n = units[mat as usize];
+            if n == 0 { continue; }
+            let rule = self.resources.building_resource(mat);
+            let Some(alias) = &rule.auto_job else { continue };
+            let Some(job) = self.building_crafter(mat) else {
+                log::warn!("建材 {} 指定的职业 {alias} 未注册，无法自动下单", mat.resource_tag());
+                continue;
+            };
+            let rid = rule.id;
+            if let Some((recipe_id, batches)) = self.blueprint_recipe(owner, rid, Some(job))
+                .map(|r| (r.id.clone(), r.batches_for(rid, n)))
+            {
+                let queued = self.enqueue_building_batches(owner, job, &recipe_id, batches);
+                skipped[job.index()] += batches - queued;
+            }
+        }
+        //同一物品按图纸品质分单。配方每完成一次扣一批，产出品质由工匠决定。
+        for ((id, _), n) in items {
+            if let Some((job, recipe_id, batches)) = self.blueprint_recipe(owner, id, None)
+                .map(|r| (r.job, r.id.clone(), r.batches_for(id, n)))
+            {
+                let queued = self.enqueue_building_batches(owner, job, &recipe_id, batches);
+                skipped[job.index()] += batches - queued;
+            }
+        }
+        crate::JobId::crafters(&self.resources).filter_map(|job| {
+            let count = skipped[job.index()];
+            (count > 0).then_some((job, count))
+        }).collect()
+    }
+}

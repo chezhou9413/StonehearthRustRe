@@ -1,0 +1,9 @@
+{
+  "tracks": {
+    "spark": {
+      "type": "cubemitter",
+      "cubemitter": "/gunner/effects/tracer.json",
+      "loop": true
+    }
+  }
+}

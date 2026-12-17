@@ -1,0 +1,60 @@
+use super::{GpuMesh, RiggedPart, fixture::{animation_path, parts}};
+use glam::{Mat4, Vec3};
+use sh_assets::AssetDatabase;
+use sh_assets::catalog::CatalogEntry;
+use sh_assets::rig::{RigAnimation, RigSkeleton};
+
+//设备独立播放工作轨，工匠离开后回到待机轨。
+pub(crate) struct WorkshopModel {
+    pub parts: Vec<RiggedPart>,
+    origin: Vec3,
+    idle: RigAnimation,
+    work: Option<RigAnimation>,
+}
+
+impl WorkshopModel {
+    //只有工作轨与待机轨不同时才重置动作时间。
+    pub fn transform(&self, bone: &str, work_time: Option<f32>, time: f32) -> Mat4 {
+        let (clip, t) = match (&self.work, work_time) {
+            (Some(work), Some(t)) => (work, t),
+            _ => (&self.idle, time),
+        };
+        let pose = clip.sample_bone(bone, t).expect("工位部件缺少动画姿态");
+        Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pose.pos - self.origin)
+    }
+
+    //只有静止帧的设备待机时直接使用合并网格。
+    pub fn moving(&self, active: bool) -> bool {
+        self.idle.frames.len() > 2 || (active && self.work.is_some())
+    }
+}
+
+//从合并后的骨架表路径找到所在目录，磨坊和陶轮可以共用同一套动作。
+fn load_rig(
+    assets: &AssetDatabase, origin: Vec3, path: &str, idle_effect: Option<&str>, work_effect: Option<&str>,
+) -> Result<(RigSkeleton, WorkshopModel), String> {
+    let rig = assets.load_rig(path).map_err(|e| e.to_string())?;
+    let (folder, _) = path.rsplit_once('/').ok_or_else(|| format!("工位骨架没有目录 {path}"))?;
+    let idle_path = animation_path(assets, idle_effect
+        .ok_or_else(|| format!("工位骨架 {path} 缺少待机效果"))?, folder)?;
+    let idle = assets.load_animation("idle", &idle_path).map_err(|e| e.to_string())?;
+    let work = work_effect.map(|uri| animation_path(assets, uri, folder)).transpose()?
+        .filter(|uri| *uri != idle_path)
+        .map(|uri| assets.load_animation("work", &uri)).transpose().map_err(|e| e.to_string())?;
+    Ok((rig, WorkshopModel { parts: Vec::new(), origin, idle, work }))
+}
+
+//预览网格采用待机首帧，施工、旋转与实际工作时不会因模型重新居中而错位。
+pub(super) fn load(
+    device: &wgpu::Device, assets: &AssetDatabase, entry: &CatalogEntry,
+    rig_path: Option<&str>, idle: Option<&str>, work: Option<&str>,
+) -> Result<(GpuMesh, Option<WorkshopModel>), String> {
+    let Some(path) = rig_path else {
+        return parts(device, assets, entry, None, &[]).map(|(mesh, _)| (mesh, None));
+    };
+    let (rig, mut model) = load_rig(assets, entry.model_origin / entry.scale, path, idle, work)?;
+    let clips: Vec<_> = std::iter::once(&model.idle).chain(&model.work).collect();
+    let (mesh, bodies) = parts(device, assets, entry, Some(&rig), &clips)?;
+    model.parts = bodies;
+    Ok((mesh, Some(model)))
+}

@@ -1,0 +1,2422 @@
+mod area;
+mod draft_tools;
+mod draft_arrows;
+mod draft_drag;
+mod draft_remove;
+mod draft_stroke;
+mod expedition;
+mod placement;
+mod placement_hint;
+mod restock;
+mod cursors;
+mod input;
+mod picking;
+mod blueprints;
+mod template_preview;
+mod map_preview;
+mod mods;
+mod saves;
+mod shortcuts;
+mod stairs;
+#[cfg(target_os = "windows")]
+mod window_size;
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Instant;
+
+use glam::{IVec2, IVec3, Mat4, Vec2, Vec3};
+use sh_assets::{AssetDatabase, AssetPaths};
+use sh_assets::building_template::BrushCache;
+use sh_net::{HostNetworkServer, RemoteClientSession};
+use sh_mods::ModRuntime;
+use sh_sim::installation::{ItemSource, StockSelection};
+use sh_sim::{
+    EmbarkConfig, GameWorld, KingdomKind, PlayerCommand, SaveSlotMeta, SimEvent,
+    StressColonyInit, StressScenario, VoxelRayHit, list_save_slots,
+};
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
+use winit::event_loop::ActiveEventLoop;
+use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::window::{Fullscreen, Window, WindowId};
+
+use crate::audio::{AudioEngine, BgmTrack, SfxKind};
+use crate::camera::OrbitCamera;
+use crate::model_cache::ModelCache;
+use crate::renderer::{FurniturePreview, OverlayBox, VulkanRenderer};
+use crate::settings::GameSettings;
+use crate::stress_bench::{StressBenchPhase, StressBenchState};
+use crate::ui::{
+    CraftQueueOp, ScreenState, SelectedTarget, ToolMode, UiState, build_ui,
+};
+use crate::ui_game_skin::configure_egui_style;
+use crate::ui_assets::UiTextures;
+use crate::ui_settlement::SettlementMapCache;
+use crate::vfx::ParticleSystem;
+use picking::pick_world_target;
+
+
+// 后台异步世界生成结果（区分常规开拓与 500 人超平坦压测模式）
+struct LoadedWorldPayload {
+    world: GameWorld,
+    stress_init: Option<(StressColonyInit, f32)>,
+}
+
+//开局和读档共用异步加载界面。读档失败时保留之前的世界和界面。
+struct AsyncWorldLoader {
+    title: String,
+    progress: Arc<Mutex<(f32, String)>>,
+    rx: mpsc::Receiver<Result<LoadedWorldPayload, String>>,
+    restore_from: Option<ScreenState>,
+    ready_payload: Option<LoadedWorldPayload>,
+    display_progress: f32,
+    elapsed: f32,
+    bg_seed: usize,
+}
+
+//应用生命周期内固定外部路径，重载仅更新选中的模组。
+pub struct GameApp {
+    paths: AssetPaths,
+    assets: Option<AssetDatabase>,
+    state: Option<RunningState>,
+}
+
+struct RunningState {
+    project_root: PathBuf,
+    window: Arc<Window>,
+    renderer: VulkanRenderer,
+    egui_ctx: egui::Context,
+    egui_winit: egui_winit::State,
+    ui_textures: UiTextures,
+    game_cursors: cursors::GameCursors,
+    ui_state: UiState,
+    stress_bench: StressBenchState,
+    settings: GameSettings,
+    embark: EmbarkConfig,
+    map_cache: SettlementMapCache,
+    loader: Option<AsyncWorldLoader>,
+    shell_time: f32,
+    audio: AudioEngine,
+    particles: ParticleSystem,
+    scripts: ModRuntime,
+    world: GameWorld,
+    camera: OrbitCamera,
+    models: ModelCache,
+    screen: ScreenState,
+    tool: ToolMode,
+    selected: Option<SelectedTarget>,
+    hover_hit: Option<VoxelRayHit>,
+    drag_start_cell: Option<IVec3>,
+    drag_current_xz: Option<IVec2>,
+    keys_down: HashSet<KeyCode>,
+    modifiers: ModifiersState,
+    world_input_rect: egui::Rect,
+    pointer_gesture: input::PointerGesture,
+    last_cursor: Option<(DeviceId, PhysicalPosition<f64>)>,
+    drag_start_cursor: Vec2,
+    drag_start_normal: IVec3,
+    paint_cells: HashSet<IVec3>,
+    last_paint_cell: Option<IVec3>,
+    draft_arrows: draft_arrows::Arrows,
+    draft_drag: Option<draft_drag::Drag>,
+    last_draft_click: Option<(Instant, IVec3, IVec3, Vec2)>,
+    mine_brush_width: i32,
+    right_dragging: bool,
+    right_drag_dist: f32,
+    middle_dragging: bool,
+    last_frame: Instant,
+    motion: crate::motion::RenderMotion,
+    dt_smooth: f32,
+    fps_smooth: f32,
+    // 联机双模句柄（房主直开 Listen Server / 客机连接独立服务端或好友房间）与存档列表缓存
+    host_server: Option<HostNetworkServer>,
+    remote_client: Option<RemoteClientSession>,
+    save_slots: Vec<SaveSlotMeta>,
+    last_autosave_day: u32,
+    save_job: Option<saves::PendingSave>,
+    pending_host_after_load: bool,
+    brush_cache: BrushCache,
+    template_preview: Option<template_preview::TemplatePreview>,
+    removal_preview: Option<draft_remove::RemovalPreview>,
+    pending_blueprint: Option<blueprints::Pending>,
+    pending_placement: Option<placement::Pending>,
+}
+
+impl GameApp {
+    //保存启动时已经验证过的挂载位置。
+    pub fn new(paths: AssetPaths) -> Self {
+        Self {
+            paths,
+            assets: None,
+            state: None,
+        }
+    }
+}
+
+impl ApplicationHandler for GameApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.state.is_some() {
+            return;
+        }
+
+        let settings = GameSettings::load(&self.paths.root);
+        let assets = match AssetDatabase::open(&self.paths, &settings.language) {
+            Ok(db) => db,
+            Err(err) => {
+                let msg = format!("初始化资产基座失败: {err}");
+                log::error!("{msg}");
+                crate::write_crash_log(&msg);
+                event_loop.exit();
+                return;
+            }
+        };
+
+        let attrs = Window::default_attributes()
+            .with_title("Stonehearth Rust Re · Vulkan")
+            .with_visible(false)
+            .with_inner_size(LogicalSize::new(1440.0, 860.0));
+        let window = Arc::new(event_loop.create_window(attrs).expect("创建原生窗口失败"));
+        #[cfg(target_os = "windows")]
+        window_size::fit_work_area(&window);
+        if settings.fullscreen {
+            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        window.set_visible(true);
+
+        let embark = EmbarkConfig::new(20261210u32, settings.default_colony_scale);
+        let mut world = GameWorld::menu_world(&embark, assets.resources.clone(), assets.crops.clone());
+
+        let mut renderer = match VulkanRenderer::new(window.clone(), &assets) {
+            Ok(r) => r,
+            Err(err) => {
+                let msg = format!("初始化 Vulkan 渲染器失败: {err}");
+                log::error!("{msg}");
+                crate::write_crash_log(&msg);
+                event_loop.exit();
+                return;
+            }
+        };
+
+        let models = match ModelCache::load(&renderer.device, &assets) {
+            Ok(m) => m,
+            Err(err) => {
+                let msg = format!("加载核心模型/动画失败: {err}");
+                log::error!("{msg}");
+                crate::write_crash_log(&msg);
+                event_loop.exit();
+                return;
+            }
+        };
+
+        let particles = match ParticleSystem::load(&renderer.device, &assets, &models) {
+            Ok(p) => p,
+            Err(err) => {
+                let msg = format!("加载原版 Cubemitter 特效失败: {err}");
+                log::error!("{msg}");
+                crate::write_crash_log(&msg);
+                event_loop.exit();
+                return;
+            }
+        };
+
+        renderer.sync_dirty_chunks(&mut world, &assets);
+
+        let egui_ctx = egui::Context::default();
+        let (ui_textures,game_cursors) = match configure_egui_style(&egui_ctx, &assets).and_then(|()| {
+            Ok((UiTextures::load(&egui_ctx,&assets)?,cursors::GameCursors::load(event_loop,&assets)?))
+        }) {
+            Ok(t) => t,
+            Err(err) => {
+                let msg = format!("加载原版 UI 失败: {err}");
+                log::error!("{msg}");
+                crate::write_crash_log(&msg);
+                event_loop.exit();
+                return;
+            }
+        };
+
+        let egui_winit = egui_winit::State::new(
+            egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            &window,
+            Some(window.scale_factor() as f32),
+            None,
+            Some(renderer.device.limits().max_texture_dimension_2d as usize),
+        );
+
+        let audio = AudioEngine::new(&assets, &settings);
+        let scripts = ModRuntime::load(&assets);
+        let size = window.inner_size();
+        let aspect = size.width.max(1) as f32 / size.height.max(1) as f32;
+        let mut camera = OrbitCamera::new(world.camp_center, aspect);
+        camera.pan_speed_mult = settings.camera_pan_speed;
+        camera.rot_speed_mult = settings.camera_rot_speed;
+        camera.zoom_speed_mult = settings.camera_zoom_speed;
+        renderer.shadows_enabled = settings.shadows_enabled;
+        renderer.post_effects = [settings.ssao, settings.bloom, settings.smaa];
+
+        let save_slots = list_save_slots(&self.paths.root);
+        let saved_templates = crate::build_editor::load_saved_templates(&self.paths.root);
+        let last_autosave_day = world.calendar.total_day();
+        let brush_cache = assets.brushes.cache();
+        self.assets = Some(assets);
+        let mut ui_state = UiState::default();
+        ui_state.saved_templates = saved_templates;
+        self.state = Some(RunningState {
+            project_root: self.paths.root.clone(),
+            window,
+            renderer,
+            egui_ctx,
+            egui_winit,
+            ui_textures,
+            game_cursors,
+            ui_state,
+            stress_bench: StressBenchState::default(),
+            settings,
+            embark,
+            map_cache: SettlementMapCache::default(),
+            loader: None,
+            shell_time: 0.0,
+            audio,
+            particles,
+            scripts,
+            world,
+            camera,
+            models,
+            screen: ScreenState::Title,
+            // 严格按原版默认进入为普通选择模式
+            tool: ToolMode::Select,
+            selected: None,
+            hover_hit: None,
+            drag_start_cell: None,
+            drag_current_xz: None,
+            keys_down: HashSet::new(),
+            modifiers: ModifiersState::empty(),
+            world_input_rect: egui::Rect::NOTHING,
+            pointer_gesture: Default::default(),
+            last_cursor: None,
+            drag_start_cursor: Vec2::ZERO,
+            drag_start_normal: IVec3::Y,
+            paint_cells: HashSet::new(),
+            last_paint_cell: None,
+            draft_arrows: Default::default(),
+            draft_drag: None,
+            last_draft_click: None,
+            mine_brush_width: 1,
+            right_dragging: false,
+            right_drag_dist: 0.0,
+            middle_dragging: false,
+            last_frame: Instant::now(),
+            motion: Default::default(),
+            dt_smooth: 1.0 / 60.0,
+            fps_smooth: 60.0,
+            host_server: None,
+            remote_client: None,
+            save_slots,
+            last_autosave_day,
+            save_job: None,
+            pending_host_after_load: false,
+            brush_cache,
+            template_preview: None,
+            removal_preview: None,
+            pending_blueprint: None,
+            pending_placement: None,
+        });
+    }
+
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: DeviceId,
+        event: DeviceEvent,
+    ) {
+        let Some(state) = self.state.as_mut() else { return; };
+        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            state.camera_mouse_motion(dx as f32, dy as f32);
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let (Some(state), Some(assets)) = (self.state.as_mut(), self.assets.as_mut()) else {
+            return;
+        };
+
+        //录制快捷键时优先交给设置窗口，Esc 只取消录制。
+        if state.ui_state.show_settings_panel && state.ui_state.hotkey_capturing.is_some()
+            && let WindowEvent::KeyboardInput { event: key, is_synthetic, .. } = &event
+            && key.state == ElementState::Pressed
+        {
+            if !is_synthetic && !key.repeat && let PhysicalKey::Code(code) = key.physical_key {
+                crate::ui_settings::controls::capture(&mut state.ui_state, code, state.modifiers);
+            }
+            return;
+        }
+
+        //F11 控制实时日志，F12 控制开发者工具栏。
+        if let WindowEvent::KeyboardInput { event: key, is_synthetic, .. } = &event
+            && key.state == ElementState::Pressed
+            && !is_synthetic
+            && !key.repeat
+        {
+            match key.physical_key {
+                PhysicalKey::Code(KeyCode::F11) => {
+                    state.ui_state.show_dev_log = !state.ui_state.show_dev_log;
+                    state.audio.play_ui(if state.ui_state.show_dev_log {
+                        SfxKind::UiMenuOpen
+                    } else {
+                        SfxKind::UiMenuClose
+                    });
+                    return;
+                }
+                PhysicalKey::Code(KeyCode::F12) => {
+                    state.settings.dev_mode = !state.settings.dev_mode;
+                    state.settings.save(&state.project_root);
+                    state.audio.play_ui(if state.settings.dev_mode {
+                        SfxKind::UiMenuOpen
+                    } else {
+                        SfxKind::UiMenuClose
+                    });
+                    log::info!(
+                        "开发者模式已{}（快捷键 F12）",
+                        if state.settings.dev_mode { "开启" } else { "关闭" }
+                    );
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if let WindowEvent::KeyboardInput { event: key, is_synthetic, .. } = &event
+            && key.physical_key == PhysicalKey::Code(KeyCode::Escape)
+            && key.state == ElementState::Pressed && state.handles_escape()
+        {
+            if !is_synthetic && !key.repeat {
+                state.dismiss_top_layer();
+            }
+            return;
+        }
+        if let WindowEvent::MouseInput { button, state: edge, .. } = &event {
+            match state.button_owner(*button, *edge) {
+                Some(input::PointerOwner::Map) => {
+                    state.game_mouse_button(assets, *button, *edge);
+                    return;
+                }
+                Some(input::PointerOwner::Ui) => {}
+                None => return,
+            }
+        }
+        if let WindowEvent::MouseWheel { delta, .. } = &event
+            && state.pointer_in_world()
+        {
+            state.scroll_world(*delta);
+            return;
+        }
+        let egui_resp = state.egui_winit.on_window_event(&state.window, &event);
+
+        match event {
+            WindowEvent::CloseRequested if state.screen == ScreenState::InGame => {
+                state.reset_world_input();
+                state.ui_state.quit_request.get_or_insert(crate::ui_settings::QuitTarget::Desktop);
+                state.window.request_redraw();
+            }
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Focused(false) => {
+                state.reset_world_input();
+                state.modifiers = ModifiersState::empty();
+                state.pointer_gesture = Default::default();
+                state.last_cursor = None;
+            }
+            WindowEvent::ModifiersChanged(modifiers) => state.modifiers = modifiers.state(),
+            WindowEvent::Resized(new_size) => {
+                state.world_input_rect = egui::Rect::NOTHING;
+                state.renderer.resize(new_size.width, new_size.height);
+                state.camera.set_aspect(new_size.width, new_size.height);
+            }
+            WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    if event.state == ElementState::Released {
+                        state.keys_down.remove(&code);
+                    } else if !is_synthetic && !event.repeat {
+                        state.press_game_key(code, egui_resp.consumed, assets);
+                    }
+                }
+            }
+            WindowEvent::CursorMoved { device_id, position } => {
+                let previous = state.cursor_pixels();
+                state.last_cursor = Some((device_id, position));
+                if state.tool == ToolMode::BuildPaint && state.drag_start_cell.is_some()
+                    && let Some(start) = previous && state.pointer_in_world()
+                    && !state.keys_down.contains(&KeyCode::Space)
+                {
+                    state.paint_to_cursor(start);
+                }
+            }
+            WindowEvent::CursorLeft { .. } => state.pointer_left_window(),
+            WindowEvent::ScaleFactorChanged { .. } => state.world_input_rect = egui::Rect::NOTHING,
+            WindowEvent::RedrawRequested => {
+                if tick_and_render(state, assets, &self.paths) {
+                    event_loop.exit();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(state) = &self.state {
+            state.window.request_redraw();
+        }
+    }
+}
+
+
+// 启动后台多线程异步世界生成任务并切换到原版加载画卷
+fn begin_async_embark_loading(state: &mut RunningState, assets: &AssetDatabase) {
+    let cfg = state.embark.clone();
+    let title = if cfg.town_name.trim().is_empty() {
+        "晨光壁炉".to_string()
+    } else {
+        cfg.town_name.clone()
+    };
+    let resources = assets.resources.clone();
+    let crops = assets.crops.clone();
+    let progress = Arc::new(Mutex::new((0.03_f32, "正在启动生态世界生成引擎...".to_string())));
+    let progress_worker = progress.clone();
+    let (tx, rx) = mpsc::channel();
+
+    std::thread::spawn(move || {
+        let new_world = GameWorld::new_from_embark(&cfg, resources, crops, |p, stage| {
+            if let Ok(mut g) = progress_worker.lock() {
+                *g = (p, stage.to_string());
+            }
+        });
+        let _ = tx.send(Ok(LoadedWorldPayload {
+            world: new_world,
+            stress_init: None,
+        }));
+    });
+
+    state.stress_bench.reset();
+    state.loader = Some(AsyncWorldLoader {
+        title,
+        progress,
+        rx,
+        ready_payload: None,
+        restore_from: None,
+        display_progress: 0.04,
+        elapsed: 0.0,
+        bg_seed: (state.embark.world_seed as usize) % 7,
+    });
+    state.screen = ScreenState::Loading;
+    state.shell_time = 0.0;
+    state.selected = None;
+    state.clear_marquee();
+    state.ui_state.show_esc_menu = false;
+    state.ui_state.show_settings_panel = false;
+    state.ui_state.show_mods_panel = false;
+    state.ui_state.show_about_panel = false;
+    state.audio.play_ui(SfxKind::UiEmbark);
+}
+
+// 启动后台超平坦压力测试世界生成任务（支持 500 人殖民地与 500v500 军团大战两种场景）
+fn begin_async_stress_loading(
+    state: &mut RunningState,
+    assets: &AssetDatabase,
+    scenario: StressScenario,
+) {
+    let resources = assets.resources.clone();
+    let crops = assets.crops.clone();
+    let templates = assets.building_templates.clone();
+    let (init_stage, loader_title, bg_seed) = match scenario {
+        StressScenario::Colony500 => (
+            "正在初始化 500 人超平坦压力测试...",
+            "压测超级殖民地（500 人）",
+            2,
+        ),
+        StressScenario::Battle500v500 => (
+            "正在初始化 500v500 军团大战压测...",
+            "压测史诗大战（500 对 500）",
+            4,
+        ),
+    };
+    let progress = Arc::new(Mutex::new((0.03_f32, init_stage.to_string())));
+    let progress_worker = progress.clone();
+    let (tx, rx) = mpsc::channel();
+
+    std::thread::spawn(move || {
+        let t0 = Instant::now();
+        let report = |p: f32, stage: &'static str| {
+            if let Ok(mut g) = progress_worker.lock() {
+                *g = (p, stage.to_string());
+            }
+        };
+        let (new_world, init) = match scenario {
+            StressScenario::Colony500 => {
+                GameWorld::new_stress_colony(resources, crops, &templates, report)
+            }
+            StressScenario::Battle500v500 => {
+                GameWorld::new_stress_battle(resources, crops, report)
+            }
+        };
+        let gen_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        let _ = tx.send(Ok(LoadedWorldPayload {
+            world: new_world,
+            stress_init: Some((init, gen_ms)),
+        }));
+    });
+
+    state.stress_bench.reset();
+    state.loader = Some(AsyncWorldLoader {
+        title: loader_title.to_string(),
+        progress,
+        rx,
+        ready_payload: None,
+        restore_from: None,
+        display_progress: 0.04,
+        elapsed: 0.0,
+        bg_seed,
+    });
+    state.screen = ScreenState::Loading;
+    state.shell_time = 0.0;
+    state.selected = None;
+    state.clear_marquee();
+    state.ui_state.show_esc_menu = false;
+    state.ui_state.show_settings_panel = false;
+    state.ui_state.show_mods_panel = false;
+    state.ui_state.show_about_panel = false;
+    state.audio.play_ui(SfxKind::UiEmbark);
+}
+
+// 将用户设置实时应用到音频、Vulkan 渲染器、窗口全屏状态与镜头灵敏度
+fn apply_live_settings(state: &mut RunningState) {
+    sh_assets::i18n::set_language(&state.settings.language);
+    state.audio.apply_settings(&state.settings);
+    state.renderer.shadows_enabled = state.settings.shadows_enabled;
+    state.renderer.post_effects = [state.settings.ssao, state.settings.bloom, state.settings.smaa];
+    state.camera.pan_speed_mult = state.settings.camera_pan_speed;
+    state.camera.rot_speed_mult = state.settings.camera_rot_speed;
+    state.camera.zoom_speed_mult = state.settings.camera_zoom_speed;
+    let is_fs = state.window.fullscreen().is_some();
+    if state.settings.fullscreen && !is_fs {
+        state.window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+    } else if !state.settings.fullscreen && is_fs {
+        state.window.set_fullscreen(None);
+    }
+}
+
+//选中库中或地面的实物，下一次点击指定安装位置。
+fn begin_stored_placement(state: &mut RunningState, kind: sh_sim::ResourceId, source: StockSelection) {
+    let def = state.world.resources.get(kind);
+    if def.meta.furniture.is_none() { return; }
+    state.ui_state.selected_furniture_uri = Some(def.uri.clone());
+    state.ui_state.selected_furniture_source = Some(source);
+    state.ui_state.placement_notice = None;
+    state.ui_state.placement_rot_steps = 0;
+    state.ui_state.show_town_panel = false;
+    state.ui_state.show_furniture_panel = false;
+    state.ui_state.open_submenu = None;
+    state.selected = None;
+    state.tool = ToolMode::PlaceFurniture;
+    state.audio.play_ui(SfxKind::BulletinPopup);
+}
+
+//拖动期间始终在起点水平面上投影，越过悬崖时不会跳到后排地面。
+fn pick_marquee_xz(world: &GameWorld, origin: Vec3, dir: Vec3, height: f32) -> Option<IVec2> {
+    if dir.y.abs() < 1e-5 {
+        return None;
+    }
+    let distance = (height - origin.y) / dir.y;
+    if distance < 0.0 {
+        return None;
+    }
+    let point = origin + dir * distance;
+    Some(IVec2::new(
+        (point.x.floor() as i32).clamp(0, world.terrain.size_x() - 1),
+        (point.z.floor() as i32).clamp(0, world.terrain.size_z() - 1),
+    ))
+}
+
+// 在按下时重新命中地形和世界实体，避免用到上一帧的悬停格。
+fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
+    let Some(cursor) = state.cursor_pixels() else { return };
+    let Some((ray_o, ray_d)) = state.cursor_ray() else { return };
+    state.hover_hit = state.pointer_terrain_hit(ray_o, ray_d);
+    state.renderer.scene.sync(&state.world, assets, &state.models);
+
+    match state.tool {
+        ToolMode::BuildRemove => {
+            state.drag_start_cell = state.removal_target().map(|(p, _)| p);
+            state.drag_start_cursor = cursor;
+        }
+        ToolMode::BuildEraser | ToolMode::BuildPaint => state.begin_draft_edit(ray_o, ray_d),
+        ToolMode::BuildStairs => {
+            state.drag_start_cell = state.draft_cell(ray_o, ray_d).or_else(|| state.hover_hit.map(|h| h.cell));
+            state.drag_start_cursor = cursor;
+        }
+        ToolMode::Select => {
+            if state.ui_state.editing_draft(state.tool, state.selected) && state.begin_draft_drag(assets, cursor, (ray_o, ray_d)) { return; }
+            state.ui_state.active_draft.select_part(None);
+            state.ui_state.custom_build.close_drawer(crate::ui_build::BuildDrawer::Materials);
+            state.ui_state.open_submenu = None;
+            state.selected = pick_world_target(&state.world, assets, &state.renderer, &state.models,
+                state.motion.display_time(state.world.sim_time), ray_o, ray_d, state.hover_hit, state.camera.far);
+            if let Some(SelectedTarget::DroppedItem(id)) = state.selected
+                && let Some(d) = state.world.dropped_items.iter().find(|d| d.id == id)
+                && d.reserved_by.is_none() && state.world.drop_owner(d) == state.remote_client.as_ref().map_or(0, |r| r.local_player_id)
+                && state.world.resources.get(d.kind).meta.furniture.is_some()
+                && !state.world.can_use_seed(state.world.drop_owner(d), d.kind)
+                && state.world.resources.tonics().find(d.kind).is_none()
+            {
+                begin_stored_placement(state, d.kind, StockSelection::Exact(ItemSource::Ground(id)));
+            } else if state.selected.is_some() {
+                state.audio.play_ui(SfxKind::UiClick);
+            }
+        }
+        ToolMode::PlaceCampBanner => {
+            if let Some(hit) = state.hover_hit {
+                let ground = hit.cell + hit.normal;
+                if hit.normal == IVec3::Y && state.world.camp_hearth_cell(ground).is_ok() {
+                    let cell = ground.to_array();
+                    let cmd = if state.world.viewer == 0 {
+                        PlayerCommand::PlaceCampBanner {
+                            cell,
+                            banner_style: state.world.pending_embark.as_ref().map_or(0, |p| p.banner_buff_idx),
+                        }
+                    } else {
+                        PlayerCommand::PlaceGuestCamp {
+                            cell,
+                            loadout_key: state.embark.loadout_key.clone(), roster_seed: state.embark.world_seed,
+                        }
+                    };
+                    dispatch_player_command(state, cmd);
+                    if state.world.viewer == 0 && state.world.is_camp_placed {
+                        state.tool = ToolMode::Select;
+                        state.audio.play_ui(SfxKind::UiConfirm);
+                    }
+                } else {
+                    state.audio.play_ui(SfxKind::UiCancel);
+                }
+            }
+        }
+        ToolMode::Harvest
+        | ToolMode::MineTunnel
+        | ToolMode::MineCustom
+        | ToolMode::LootItem
+        | ToolMode::ClearItem
+        | ToolMode::Stockpile
+        | ToolMode::Farm
+        | ToolMode::ZoneTrapping
+        | ToolMode::ZonePasture
+        | ToolMode::BuildCustomRoom
+        | ToolMode::BuildCustomWall
+        | ToolMode::BuildCustomFloor
+        | ToolMode::BuildBlocks
+        | ToolMode::BuildRoad
+        | ToolMode::BuildRoof
+        | ToolMode::Cancel => {
+            // 单击树冠或石体时以该资源所占格为起点。
+            let resource_cell = if matches!(state.tool, ToolMode::Harvest | ToolMode::ClearItem | ToolMode::Cancel)
+                && let Some(SelectedTarget::HarvestNode(id)) = pick_world_target(&state.world, assets, &state.renderer,
+                    &state.models, state.motion.display_time(state.world.sim_time), ray_o, ray_d, state.hover_hit, state.camera.far)
+            {
+                state.world.harvest_node(id).map(|node| node.cell - IVec3::Y)
+            } else {
+                None
+            };
+            let start = if state.tool.is_building_draft_tool() && state.ui_state.active_draft.base_ground_y.is_some() {
+                draft_brush_cell(state)
+            } else { resource_cell.or_else(|| {
+                let hit = state.hover_hit?;
+                let cell = hit.cell;
+                if !matches!(state.tool, ToolMode::MineTunnel | ToolMode::MineCustom) && hit.normal != IVec3::Y {
+                    return None;
+                }
+                Some(cell)
+            }) };
+            if let Some(cell) = start {
+                state.drag_start_cell = Some(cell);
+                state.drag_current_xz = Some(IVec2::new(cell.x, cell.z));
+                state.drag_start_cursor = cursor;
+                state.drag_start_normal = state.hover_hit.map_or(IVec3::Y, |hit| hit.normal);
+                if state.tool.is_building_draft_tool() {
+                    state.draft_drag = Some(draft_drag::Drag::drawing(state.tool, state.ui_state.active_draft.revision));
+                }
+            }
+        }
+        ToolMode::BuildLadder => {
+            if let Some(hit) = state.hover_hit {
+                if state.world.ladder_column(hit.cell, IVec2::new(hit.normal.x, hit.normal.z)).is_none() {
+                    state.audio.play_ui(SfxKind::UiCancel);
+                    return;
+                }
+                dispatch_player_command(
+                    state,
+                    PlayerCommand::PlaceStandaloneLadder {
+                        hit_cell: hit.cell.to_array(),
+                        normal_xz: [hit.normal.x, hit.normal.z],
+                    },
+                );
+                state.audio.play_ui(SfxKind::UiConfirm);
+            }
+        }
+        ToolMode::Teleport(citizen_id) => {
+            let Some(hit) = state.hover_hit.filter(|h| h.normal == IVec3::Y) else { return; };
+            let cell = hit.cell + hit.normal;
+            if state.world.teleport_target(state.world.viewer, citizen_id, cell).is_none() {
+                state.audio.play_ui(SfxKind::UiCancel);
+                return;
+            }
+            dispatch_player_command(state, PlayerCommand::TeleportCitizen { citizen_id, cell: cell.to_array() });
+            state.tool = ToolMode::Select;
+            state.audio.play_ui(SfxKind::UiConfirm);
+        }
+        ToolMode::PartyDefend | ToolMode::PartyAttack | ToolMode::PartyMove => {
+            let target = pick_world_target(&state.world, assets, &state.renderer, &state.models,
+                state.motion.display_time(state.world.sim_time), ray_o, ray_d, state.hover_hit, state.camera.far);
+            let entity = match (state.tool, target) {
+                (ToolMode::PartyAttack, Some(SelectedTarget::Hostile(id))) => state.world.hostiles.iter()
+                    .find(|m| m.id == id).map(|m| (id, m.pos)),
+                (ToolMode::PartyDefend, Some(SelectedTarget::Citizen(id))) => state.world.citizens.iter()
+                    .find(|c| c.id == id && c.owner == state.world.viewer).map(|c| (id, c.pos.to_array())),
+                _ => None,
+            };
+            let ground = state.hover_hit.map(|hit| ((hit.cell + hit.normal).as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array());
+            if let Some(target_pos) = entity.map(|(_, p)| p).or(ground) {
+                let party_idx = state.ui_state.selected_party_idx;
+                let citizen_id = state.ui_state.ordering_citizen.take();
+                let order_kind = match state.tool {
+                    ToolMode::PartyDefend => 1,
+                    ToolMode::PartyAttack => 2,
+                    _ => 4,
+                };
+                dispatch_player_command(state, PlayerCommand::SetPartyOrder {
+                    party_idx, citizen_id, order_kind, target_pos, target_id: entity.map(|(id, _)| id),
+                });
+                state.selected = Some(citizen_id.map(SelectedTarget::Citizen).unwrap_or(SelectedTarget::Party(party_idx)));
+                state.tool = ToolMode::Select;
+                state.audio.play_ui(SfxKind::BannerGrab);
+            }
+        }
+        ToolMode::SignalPing => {
+            if let Some(hit) = state.hover_hit {
+                let pos = (hit.cell + hit.normal).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+                dispatch_player_command(state, PlayerCommand::SendSignalPing { pos: pos.to_array() });
+                state.tool = ToolMode::Select;
+                state.audio.play_ui(SfxKind::BannerGrab);
+            }
+        }
+        ToolMode::BuildSplitWall => {
+            if let Some(cell) = state.draft_cell(ray_o, ray_d) {
+                let result = state.ui_state.active_draft.split_wall(
+                    cell, assets, &mut state.brush_cache, &state.ui_state.custom_build.column_brush,
+                );
+                state.audio.play_ui(if result.is_ok() { SfxKind::BuildDrag } else { SfxKind::BuildError });
+                state.ui_state.active_draft.feedback = Some(result.unwrap_or_else(|msg| msg).into());
+            }
+        }
+        ToolMode::BuildEyedropper => {
+            if let Some(cell) = state.draft_cell(ray_o, ray_d)
+                && let Some(brush_uri) = crate::build_editor::apply_eyedropper_click(&state.ui_state.active_draft, cell, assets)
+            {
+                state.choose_building_brush(assets, brush_uri);
+            }
+        }
+        ToolMode::PlaceTemplate => template_preview::place_template(state, assets),
+        ToolMode::BuildFixture | ToolMode::BuildPortal => match state.draft_fixture() {
+            Ok(fixture) => {
+                let portal = state.ui_state.active_draft.place_fixture(fixture, &state.world.resources);
+                state.audio.play_ui(if portal { SfxKind::BuildWindow } else { SfxKind::BuildDecor });
+            }
+            Err(reason) => {
+                state.ui_state.active_draft.feedback = Some(reason.into());
+                state.audio.play_ui(SfxKind::BuildError);
+            }
+        },
+        ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) => {
+            let Some(target) = state.furniture_target() else {
+                placement::show_error(state, sh_sim::installation::PlacementError::InvalidLocation.message());
+                return;
+            };
+            if let Some(problem) = target.problem {
+                placement::show_error(state, problem);
+                return;
+            }
+            placement::submit(state, target.cell, target.yaw);
+        }
+        ToolMode::Place => {
+            if let Some(hit) = state.hover_hit {
+                let target = hit.cell + hit.normal;
+                dispatch_player_command(
+                    state,
+                    PlayerCommand::PlaceStoneVoxel {
+                        cell: target.to_array(),
+                    },
+                );
+                state.audio.play_ui(SfxKind::DropWood);
+            }
+        }
+    }
+}
+
+// 尺子、地面预览和提交共用含起止格在内的边长。
+fn clamped_marquee_end(tool: ToolMode, start: IVec2, raw_end: IVec2) -> IVec2 {
+    let max_side = match tool {
+        ToolMode::Farm => 11,
+        ToolMode::Harvest | ToolMode::ZoneTrapping | ToolMode::ZonePasture => 50,
+        ToolMode::MineTunnel | ToolMode::MineCustom => 40,
+        ToolMode::BuildCustomRoom
+        | ToolMode::BuildCustomWall
+        | ToolMode::BuildCustomFloor
+        | ToolMode::BuildBlocks
+        | ToolMode::BuildRoad
+        | ToolMode::BuildRoof => 32,
+        _ => return raw_end,
+    };
+    let limit = IVec2::splat(max_side - 1);
+    let mut delta = (raw_end - start).clamp(-limit, limit);
+    if tool == ToolMode::BuildCustomWall {
+        if delta.x.abs() >= delta.y.abs() {
+            delta.y = 0;
+        } else {
+            delta.x = 0;
+        }
+    }
+    start + delta
+}
+
+//释放鼠标时提交玩家实际看到的选区。
+fn finish_left_drag(state: &mut RunningState, assets: &AssetDatabase) {
+    if matches!(state.tool, ToolMode::BuildPaint | ToolMode::BuildEraser) {
+        state.finish_draft_edit(assets);
+        return;
+    }
+    let area = state.active_area();
+    state.clear_marquee();
+    let Some(area) = area else { return };
+    let (a, b) = (area.start, area.end);
+    if matches!(state.tool, ToolMode::ZoneTrapping | ToolMode::ZonePasture) {
+        if state.world.animal_zone_center(a, b, state.tool == ToolMode::ZoneTrapping).is_none() {
+            state.audio.play_ui(SfxKind::UiCancel);
+            return;
+        }
+        let (a, b) = (a.to_array(), b.to_array());
+        let cmd = if state.tool == ToolMode::ZonePasture {
+            PlayerCommand::CreatePastureRect { a, b }
+        } else {
+            PlayerCommand::CreateTrappingRect { a, b }
+        };
+        dispatch_player_command(state, cmd);
+        return;
+    }
+
+    if state.tool == ToolMode::Farm {
+        dispatch_player_command(
+            state,
+            PlayerCommand::CreateFarmRect {
+                a: a.to_array(),
+                b: b.to_array(),
+            },
+        );
+        return;
+    }
+
+    let mut dispatched = true;
+    match state.tool {
+        ToolMode::Harvest => {
+            dispatch_player_command(
+                state,
+                PlayerCommand::MarkHarvestRect {
+                    a: a.to_array(),
+                    b: b.to_array(),
+                },
+            );
+        }
+        ToolMode::MineTunnel | ToolMode::MineCustom if state.subtracting_mine() => {
+            dispatch_player_command(
+                state,
+                PlayerCommand::SubtractMiningVolume {
+                    min: area.min.to_array(),
+                    max: area.max.to_array(),
+                },
+            );
+        }
+        ToolMode::MineTunnel | ToolMode::MineCustom => {
+            let depth = area.max.y - area.min.y + 1;
+            dispatch_player_command(
+                state,
+                PlayerCommand::CreateMiningRect {
+                    a: a.to_array(),
+                    b: b.to_array(),
+                    top_y: area.max.y,
+                    depth,
+                    is_tunnel: state.tool == ToolMode::MineTunnel,
+                },
+            );
+        }
+        ToolMode::LootItem => {
+            dispatch_player_command(
+                state,
+                PlayerCommand::LootItemsRect {
+                    a: a.to_array(),
+                    b: b.to_array(),
+                },
+            );
+        }
+        ToolMode::ClearItem => {
+            dispatch_player_command(
+                state,
+                PlayerCommand::ClearItemsRect {
+                    a: a.to_array(),
+                    b: b.to_array(),
+                },
+            );
+        }
+        ToolMode::Stockpile => {
+            dispatch_player_command(
+                state,
+                PlayerCommand::CreateStockpileRect {
+                    a: a.to_array(),
+                    b: b.to_array(),
+                    floor_y: area.min.y + 1,
+                },
+            );
+            return;
+        }
+        ToolMode::Cancel => {
+            dispatch_player_command(
+                state,
+                PlayerCommand::CancelAllTasksRect {
+                    a: a.to_array(),
+                    b: b.to_array(),
+                },
+            );
+        }
+        _ => dispatched = false,
+    }
+    if dispatched {
+        state.audio.play_ui(SfxKind::UiConfirm);
+    }
+}
+
+
+//单机和客机共用同一事件播放入口，声音按镜头所观察的位置衰减。
+fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
+    let events = &state.world.events;
+    //连续轨道先同步本帧的终点和流量，离散的一次性动作在推进后触发。
+    for &event in events {
+        match event {
+            SimEvent::Teleported { citizen_id, .. } => state.motion.snap(citizen_id),
+            SimEvent::FlightStart { .. } | SimEvent::FlightTurn { .. } | SimEvent::FlightEnd { .. } | SimEvent::FlightImpact { .. } => {
+                state.motion.record_flight(event);
+            }
+            SimEvent::Waterfall { pos, drop, mass } if !state.world.paused => {
+                state.particles.emit_waterfall(pos, drop, mass, state.camera.eye_position());
+            }
+            _ => {}
+        }
+    }
+    let delta = state.motion.effect_delta(state.world.sim_time);
+    let elapsed = if state.world.paused { 0.0 } else { delta };
+    state.audio.advance_scene(elapsed);
+    let display_time = state.motion.display_time(state.world.sim_time);
+    state.motion.sample_flights(&state.world, display_time, elapsed);
+    state.motion.sync_actors(&state.world);
+    state.particles.track_actor_effects(&state.models, &state.motion, &state.world, elapsed);
+    let right = state.camera.flat_right();
+    let local_pid = state.remote_client.as_ref().map_or(0, |r| r.local_player_id);
+    state.audio.set_listener(state.camera.target, right, local_pid);
+    //先按接触时点挂上本帧的命中轨道，和飞行末段一起推进。
+    state.motion.present_impacts(display_time, |at, effect| {
+        let delay = (elapsed - (display_time - at)).max(0.0);
+        state.particles.combat_effect(effect, delay);
+        state.audio.handle_sim_event(SimEvent::Combat(effect), state.camera.target, right);
+    });
+    state.particles.update(
+        elapsed,
+        &state.motion,
+        &state.world,
+        state.world.slayer_position().and_then(|pos| {
+            let crisis = &state.world.campaigns.titan;
+            (state.world.weather == sh_sim::WeatherKind::Titanstorm).then_some((pos,
+                if crisis.firing > 0.0 { 2 } else if crisis.ready() { 1 } else { 0 }))
+        }),
+        state.world.weather_events.rainbow,
+        state.world.is_dark_for_lamps(),
+        &state.camera,
+    );
+    for &event in events {
+        if matches!(event, SimEvent::Waterfall { .. } | SimEvent::FlightStart { .. }
+            | SimEvent::FlightTurn { .. } | SimEvent::FlightEnd { .. } | SimEvent::FlightImpact { .. }) { continue; }
+        //新区域由房主回传编号，仅为实际划区的玩家选中并播放放置音。
+        match event {
+            SimEvent::StockpileCreated { owner, zone_id } | SimEvent::FarmCreated { owner, zone_id }
+            | SimEvent::AnimalZoneCreated { owner, zone_id, .. } => {
+                if owner == local_pid {
+                    if let Some(id) = zone_id {
+                        state.selected = Some(match event {
+                            SimEvent::StockpileCreated { .. } => {
+                                state.ui_state.stockpile_contents = false;
+                                SelectedTarget::StockpileZone(id)
+                            }
+                            SimEvent::AnimalZoneCreated { pasture: true, .. } => SelectedTarget::PastureZone(id),
+                            SimEvent::AnimalZoneCreated { pasture: false, .. } => SelectedTarget::TrappingZone(id),
+                            _ => SelectedTarget::FarmZone(id),
+                        });
+                        state.ui_state.open_submenu = None;
+                        state.audio.play_ui(SfxKind::PlaceStructure);
+                    } else {
+                        if matches!(event, SimEvent::StockpileCreated { .. }) {
+                            state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
+                                title: "未能划定堆场".into(),
+                                subtitle: "请在同一层连续的空地或已建好的楼板上重新框选。".into(),
+                                accent_rgb: [254, 193, 117], age: 0.0, duration: 3.8, focus_pos: None,
+                            });
+                        }
+                        //划区前后人员可能变化，只向发起人提示当前缺少的职业。
+                        let required = match event {
+                            SimEvent::FarmCreated { .. } => Some(sh_sim::JobId::Farmer),
+                            SimEvent::AnimalZoneCreated { pasture: false, .. } => Some(sh_sim::JobId::Trapper),
+                            _ => None,
+                        };
+                        if let Some(job) = required && state.world.job_staff_stats(owner, job).0 == 0 {
+                            state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
+                                title: "未能划定区域".into(),
+                                subtitle: format!("本城需要至少一名在职{}。借调和远征中的居民不计入。", job.localized_label()),
+                                accent_rgb: [254, 193, 117], age: 0.0, duration: 3.8, focus_pos: None,
+                            });
+                            if matches!((job, state.tool),
+                                (sh_sim::JobId::Farmer, ToolMode::Farm) | (sh_sim::JobId::Trapper, ToolMode::ZoneTrapping)) {
+                                state.tool = ToolMode::Select;
+                            }
+                        }
+                        state.audio.play_ui(SfxKind::UiCancel);
+                    }
+                }
+                continue;
+            }
+            SimEvent::FarmChangeRejected { owner, zone_id, reason } => {
+                if owner == local_pid {
+                    use sh_sim::farming::FarmChangeError;
+                    let zone = state.world.farm_zones.iter().find(|z| z.id == zone_id && z.owner == owner);
+                    let subtitle = match reason {
+                        FarmChangeError::MissingField => "农田已撤销或不属于本城，请重新选择。".to_owned(),
+                        FarmChangeError::MissingCrop => "当前内容包找不到这种作物，请重新选种。".to_owned(),
+                        FarmChangeError::SeedRequired => "需要先使用对应种子解锁这种作物。".to_owned(),
+                        FarmChangeError::LevelRequired(level) => format!("需要至少一名 Lv.{level} 农夫才能播种。"),
+                    };
+                    state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
+                        title: zone.map_or_else(|| "农田操作未生效".into(), |z| format!("{} · 未能改种", z.name)),
+                        subtitle, accent_rgb: [254, 193, 117], age: 0.0, duration: 3.8,
+                        focus_pos: state.world.farm_plots.iter().find(|p| p.zone_id == zone_id && p.owner == owner)
+                            .map(|p| p.world_center()),
+                    });
+                    state.audio.play_ui(SfxKind::UiCancel);
+                }
+                continue;
+            }
+            SimEvent::TownTonicResult { owner, item, success } => {
+                if owner == local_pid && let Some(tonic) = state.world.resources.tonics().find(item) {
+                    let name = &state.world.resources.get(item).display_name;
+                    let title = if success { format!("已使用 · {name}") } else { format!("未能使用 · {name}") };
+                    let subtitle = if success {
+                        crate::ui_hud::tonics::description(state.world.resources.tonics(), tonic)
+                    } else {
+                        "本城没有可用的对应补剂或没有适用的居民，本次未消耗库存。".into()
+                    };
+                    state.audio.play_ui(if success { SfxKind::UiConfirm } else { SfxKind::UiCancel });
+                    state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
+                        title, subtitle, accent_rgb: if success { [173, 230, 135] } else { [254, 193, 117] },
+                        focus_pos: None, age: 0.0, duration: 3.8,
+                    });
+                }
+                continue;
+            }
+            SimEvent::CropSeedUsed { owner, crop, success } => {
+                if owner == local_pid {
+                    let def = state.world.crops.get(crop);
+                    let (title, subtitle) = if success {
+                        ("已解锁", "可在农田选择这种作物。以后播种无需再消耗种子。")
+                    } else if state.world.crop_known(owner, &def.key) {
+                        ("已经学会", "本次没有消耗种子。")
+                    } else {
+                        ("未能解锁", "指定种子已被占用或移走，请查看本城可用库存。")
+                    };
+                    state.audio.play_ui(if success { SfxKind::UiConfirm } else { SfxKind::UiCancel });
+                    state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
+                        title: format!("{title} · {}", def.display_name),
+                        subtitle: subtitle.to_owned(),
+                        accent_rgb: if success { [173, 230, 135] } else { [254, 193, 117] },
+                        focus_pos: None, age: 0.0, duration: 3.8,
+                    });
+                }
+                continue;
+            }
+            SimEvent::TownAlertToggled { owner, .. } | SimEvent::ShopTraded { owner, .. }
+            | SimEvent::TownTierUp { owner, .. } | SimEvent::QuestFailed { owner, .. } if owner != local_pid => continue,
+            //除城镇晋升外，当前战役的任务与结算都归主城。
+            SimEvent::QuestCompleted { .. } if local_pid != 0 => continue,
+            SimEvent::QuestAccepted { quest_id, .. } if !state.world.bulletins.iter()
+                .any(|b| b.quest_id == Some(quest_id) && b.visible_for(local_pid)) => continue,
+            _ => {}
+        }
+        match event {
+            SimEvent::CitizenEmote { citizen_id, action, pos } => {
+                if let Some(c) = state.world.citizens.iter().find(|c| c.id == citizen_id) {
+                    state.particles.citizen_emote_effect(&state.models, &state.world, c, pos, action);
+                }
+            }
+            SimEvent::HarvestHit { pos, yaw, citizen_id, kind } => {
+                if let Some(c) = state.world.citizens.iter().find(|c| c.id == citizen_id) {
+                    state.particles.harvest_impact(&state.models, &state.world, c, pos, yaw, kind);
+                }
+            }
+            _ => state.particles.handle_sim_event(event),
+        }
+        state.audio.handle_sim_event(event, state.camera.target, right);
+        //任务接取和晋升由公告栏展示。
+        match event {
+            SimEvent::QuestCompleted { pos, is_epic, .. } => {
+                state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
+                    title: if is_epic {
+                        "★ 史诗伟业达成！全城欢庆！".to_string()
+                    } else {
+                        "★ 任务圆满完成！奖励已送达营地".to_string()
+                    },
+                    subtitle: "战利品、金币或配方解锁已生效，居民士气大振".to_string(),
+                    accent_rgb: if is_epic { [112, 242, 134] } else { [252, 218, 108] },
+                    focus_pos: Some(pos),
+                    age: 0.0,
+                    duration: if is_epic { 4.6 } else { 3.8 },
+                });
+            }
+            SimEvent::QuestFailed { .. } => {
+                state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
+                    title: "委托已终止或过期".to_string(),
+                    subtitle: "下次商队或使者造访时可重新接取新委托".to_string(),
+                    accent_rgb: [228, 108, 86],
+                    focus_pos: None,
+                    age: 0.0,
+                    duration: 3.2,
+                });
+            }
+            SimEvent::TitanSummoned { pos, slayer } => {
+                state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
+                    title: if slayer { "琥珀石巨弩唤醒了腐化泰坦！" } else { "兽人战锣敲响，腐化泰坦苏醒！" }.into(),
+                    subtitle: "泰坦风暴席卷大地，请立刻准备泰坦结界与屠泰坦巨弩！".to_string(),
+                    accent_rgb: [224, 96, 246],
+                    focus_pos: Some(pos),
+                    age: 0.0,
+                    duration: 5.2,
+                });
+            }
+            _ => {}
+        }
+    }
+    //晋升诏书在公告列表里暂存时仍沿用旧等级音乐，确认后才切换。
+    let pending = state.world.bulletins.iter().filter(|b| b.visible_for(local_pid)).filter_map(|b| {
+        if let sh_sim::BulletinKind::CityTierAchieved { tier } = b.kind { Some(tier) } else { None }
+    }).min();
+    state.audio.set_pending_tier(pending);
+    state.audio.sync_world_audio(&state.world, &state.motion, assets, local_pid);
+}
+
+//普通退出与存档成功后的退出共用同一套场景清理，保存失败时不会释放世界。
+fn leave_session(state: &mut RunningState, assets: &AssetDatabase, target: crate::ui_settings::QuitTarget) -> bool {
+    if target == crate::ui_settings::QuitTarget::Desktop {
+        state.settings.save(&state.project_root);
+        return true;
+    }
+    if let Some(mut h) = state.host_server.take() {
+        h.shutdown();
+    }
+    if let Some(mut r) = state.remote_client.take() {
+        r.disconnect();
+    }
+    state.pending_host_after_load = false;
+    state.save_slots = list_save_slots(&state.project_root);
+    state.screen = ScreenState::Title;
+    state.loader = None;
+    state.stress_bench.reset();
+    //主菜单允许重排模组编号，先释放旧城镇中的实物、工单和模型引用。
+    state.world = GameWorld::menu_world(&state.embark, assets.resources.clone(), assets.crops.clone());
+    state.renderer.scene = Default::default();
+    state.renderer.mining_cut = Default::default();
+    state.renderer.building_cut = Default::default();
+    state.motion = Default::default();
+    state.particles.reset_world_emitters();
+    state.renderer.reset_titan();
+    state.template_preview = None;
+    state.pending_blueprint = None;
+    state.pending_placement = None;
+    state.selected = None;
+    state.tool = ToolMode::Select;
+    state.reset_world_input();
+    state.ui_state = UiState {
+        title_splash_skipped: true,
+        title_fade: 1.0,
+        saved_templates: std::mem::take(&mut state.ui_state.saved_templates),
+        scanned_mods: state.ui_state.scanned_mods.take(),
+        ..UiState::default()
+    };
+    state.audio.set_bgm_track(BgmTrack::Title, assets);
+    false
+}
+
+//按当前资源视图处理模拟、输入和渲染。
+fn tick_and_render(
+    state: &mut RunningState,
+    assets: &mut AssetDatabase,
+    paths: &AssetPaths,
+) -> bool {
+    state.audio.poll_device(assets, state.screen == ScreenState::InGame);
+    if let Some(target) = saves::poll(state) {
+        return leave_session(state, assets, target);
+    }
+    if state.renderer.config.width == 0 || state.renderer.config.height == 0 {
+        return false;
+    }
+
+    let now = Instant::now();
+    let frame_secs = (now - state.last_frame).as_secs_f32().max(0.0002);
+    let raw_dt = frame_secs.min(0.25);
+    state.last_frame = now;
+    state.dt_smooth = state.dt_smooth * 0.75 + raw_dt * 0.25;
+    let cam_dt = state.dt_smooth;
+    state.fps_smooth = state.fps_smooth * 0.92 + (1.0 / frame_secs) * 0.08;
+    state.shell_time += raw_dt;
+
+    // 驱动开局各界面平滑动效计时器（标题淡入、故事逐字浮现与三层画框渐显、物资切换、地图重掷）
+    if state.screen == ScreenState::Title && state.ui_state.title_splash_skipped {
+        state.ui_state.title_fade = (state.ui_state.title_fade + raw_dt / 0.45).min(1.0);
+    }
+    if state.screen == ScreenState::SelectStory {
+        state.ui_state.story_step_time += raw_dt;
+        let (t_bg, t_cit, t_mon) = match state.ui_state.story_step {
+            crate::ui::StoryStep::PickKingdom => (0.0_f32, 0.0_f32, 0.0_f32),
+            crate::ui::StoryStep::PickBiome => (0.0, 0.52, 0.0),
+            crate::ui::StoryStep::PickGameMode => (0.82, 0.84, 0.0),
+            crate::ui::StoryStep::Ready => (1.0, 1.0, 1.0),
+        };
+        let rate = (raw_dt * 3.2).min(1.0);
+        state.ui_state.story_pic_bg_alpha += (t_bg - state.ui_state.story_pic_bg_alpha) * rate;
+        state.ui_state.story_pic_cit_alpha += (t_cit - state.ui_state.story_pic_cit_alpha) * rate;
+        state.ui_state.story_pic_mon_alpha += (t_mon - state.ui_state.story_pic_mon_alpha) * rate;
+    }
+    if state.screen == ScreenState::SelectSettlement {
+        state.ui_state.settlement_roll_anim = (state.ui_state.settlement_roll_anim + raw_dt * 4.5).min(1.0);
+    }
+    if state.screen == ScreenState::InGame {
+        if state.ui_state.show_immigration_dialog {
+            state.ui_state.immigration_anim_t = (state.ui_state.immigration_anim_t + raw_dt).min(10.0);
+        }
+        if let Some(banner) = &mut state.ui_state.quest_banner {
+            banner.age += raw_dt;
+            if banner.age >= banner.duration {
+                state.ui_state.quest_banner = None;
+            }
+        }
+    }
+
+    // 轮询后台异步世界生成线程，驱动平滑加载进度条并在就绪后无缝进入 3D 世界
+    let mut loading_progress = 0.0_f32;
+    let mut loading_stage = String::new();
+    let mut loading_title = state.embark.town_name.clone();
+    let mut loading_bg_seed = 0usize;
+    let mut finished_payload: Option<LoadedWorldPayload> = None;
+    let mut load_error = None;
+    if state.screen == ScreenState::Loading
+        && let Some(loader) = state.loader.as_mut()
+    {
+        loader.elapsed += raw_dt;
+        loading_title = loader.title.clone();
+        if loader.ready_payload.is_none() {
+            match loader.rx.try_recv() {
+                Ok(Ok(payload)) => loader.ready_payload = Some(payload),
+                Ok(Err(reason)) => load_error = Some(reason),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => load_error = Some("后台地图加载线程异常退出".into()),
+            }
+        }
+        let (target_p, stage) = loader
+            .progress
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| (0.5, "正在构建世界...".to_string()));
+        let effective_target = if loader.ready_payload.is_some() { 1.0 } else { target_p.min(0.94) };
+        let step_rate = if loader.ready_payload.is_some() { 0.85 } else { 0.65 };
+        loader.display_progress = (loader.display_progress + raw_dt * step_rate).min(effective_target);
+        loading_progress = loader.display_progress;
+        loading_stage = if loader.ready_payload.is_some() && loader.display_progress > 0.95 {
+            "正在上传 Vulkan 地形分块网格...".to_string()
+        } else {
+            stage
+        };
+        loading_bg_seed = loader.bg_seed;
+
+        if loader.ready_payload.is_some() && (loader.restore_from.is_some()
+            || (loader.display_progress >= 0.995 && loader.elapsed >= 1.15)) {
+            finished_payload = loader.ready_payload.take();
+        }
+    }
+    if let Some(reason) = load_error {
+        let from = state.loader.take().and_then(|l| l.restore_from);
+        state.screen = from.unwrap_or(ScreenState::Title);
+        state.pending_host_after_load = false;
+        state.ui_state.show_save_panel = true;
+        state.ui_state.save_feedback = Some(reason.clone());
+        log::error!("载入地图失败，{reason}");
+        state.audio.play_ui(SfxKind::UiCancel);
+    }
+    if let Some(payload) = finished_payload {
+        let restored = state.loader.take().is_some_and(|l| l.restore_from.is_some());
+        if restored {
+            state.selected = None;
+            state.template_preview = None;
+            state.pending_blueprint = None;
+            state.pending_placement = None;
+            state.ui_state = UiState {
+                saved_templates: std::mem::take(&mut state.ui_state.saved_templates),
+                scanned_mods: state.ui_state.scanned_mods.take(),
+                ..UiState::default()
+            };
+        }
+        state.audio.reset_world_audio();
+        state.world = payload.world;
+        state.world.town_mut(0).auto_rescue = state.settings.auto_rescue;
+        state.renderer.scene = Default::default();
+        state.last_autosave_day = state.world.calendar.total_day();
+        state.motion = Default::default();
+        state.renderer.mining_cut = Default::default();
+        state.renderer.building_cut = Default::default();
+        state.world.terrain.mark_all_dirty();
+        let t_up = Instant::now();
+        state.renderer.sync_dirty_chunks(&mut state.world, assets);
+        state.renderer.sync_dirty_buildings(&mut state.world,Default::default(),state.camera.eye_position());
+        let upload_ms = t_up.elapsed().as_secs_f32() * 1000.0;
+        state.particles.reset_world_emitters();
+        state.renderer.reset_titan();
+        if let Some((stress_init, gen_ms)) = payload.stress_init {
+            match stress_init.scenario {
+                StressScenario::Colony500 => state.camera.set_stress_overview(state.world.camp_center),
+                StressScenario::Battle500v500 => state.camera.set_stress_battle_overview(state.world.camp_center),
+            }
+            state.stress_bench.begin(stress_init, gen_ms, upload_ms);
+        } else {
+            state.stress_bench.reset();
+            state.camera.reset(state.world.camp_center);
+        }
+        state.scripts = ModRuntime::load(assets);
+        if restored {
+            state.scripts.fire_world_loaded(&mut state.world);
+        } else {
+            state.scripts.fire_world_init(&mut state.world);
+        }
+        state.ui_state.vision = Default::default();
+        state.tool = if state.world.is_camp_placed {
+            ToolMode::Select
+        } else {
+            ToolMode::PlaceCampBanner
+        };
+        state.reset_world_input();
+        state.screen = ScreenState::InGame;
+        state.audio.play_ui(SfxKind::LoadingSuccess);
+        state.audio.sync_world_audio(&state.world, &state.motion, assets, 0);
+    }
+
+    match state.screen {
+        ScreenState::InGame => {
+            state.camera.observe_titan(&state.world);
+            state.update_camera_input(cam_dt);
+        }
+        _ => {
+            state.camera.orbit_demo(cam_dt, state.world.camp_center);
+            state.hover_hit = None;
+        }
+    }
+
+    state.camera.update(cam_dt, &state.world.terrain);
+    if state.screen == ScreenState::InGame {
+        state.update_world_pointer();
+        state.preview_drag(assets);
+    }
+    let report_modal_open = state.stress_bench.phase == StressBenchPhase::ReportOpen;
+    if state.pending_host_after_load && state.screen == ScreenState::InGame {
+        state.pending_host_after_load = false;
+        state.world.mp_settings.allow_remote_connections = true;
+        state.world.mp_settings.room_name = state.ui_state.mp_host_room_name.clone();
+        state.world.mp_settings.server_port = state.ui_state.mp_host_port;
+        state.world.mp_settings.max_players = state.ui_state.mp_host_max_players.clamp(2, 8);
+        state.world.mp_settings.game_speed_anarchy = state.ui_state.mp_host_anarchy;
+        match HostNetworkServer::bind(state.ui_state.mp_host_port) {
+            Ok(srv) => {
+                state.host_server = Some(srv);
+                state.ui_state.mp_status_error = None;
+            }
+            Err(e) => {
+                state.ui_state.mp_status_error = Some(e);
+            }
+        }
+    }
+
+    // 若作为客机连接远程服务器/好友直开房，由网络同步与插值驱动画面，不重复本地模拟
+    let mut remote_snapshot_world: Option<GameWorld> = None;
+    if let Some(remote) = state.remote_client.as_mut() {
+        remote_snapshot_world = remote.poll(
+            &mut state.world,
+            raw_dt,
+            state.camera.target,
+            &assets.resources,
+            &assets.crops,
+            |world| state.motion.capture(world),
+        );
+        state.motion.fraction = remote.pose_fraction();
+        if let Some((id, error)) = remote.rejected_promotion.take() {
+            state.ui_state.promotion_citizen_id = Some(id);
+            state.ui_state.promotion_stamp_anim = None;
+            state.ui_state.promotion_error = Some(error);
+            state.audio.play_ui(SfxKind::UiCancel);
+        }
+        if let Some(err) = remote.last_error.clone() {
+            state.ui_state.mp_status_error = Some(err);
+        }
+    }
+    blueprints::receive_confirmation(state);
+    restock::receive_confirmation(state);
+    placement::receive_confirmation(state);
+    if let Some(mut synced_world) = remote_snapshot_world {
+        state.renderer.sync_dirty_chunks(&mut synced_world, assets);
+        let my_pid = state.remote_client.as_ref().map_or(1, |r| r.local_player_id);
+        let my_camp = synced_world
+            .players
+            .iter()
+            .find(|p| p.player_id == my_pid)
+            .map(|p| Vec3::from_array(p.camp_center))
+            .unwrap_or(synced_world.camp_center);
+        state.audio.reset_world_audio();
+        state.world = synced_world;
+        dispatch_player_command(state, PlayerCommand::SetAutoRescue { enabled: state.settings.auto_rescue });
+        state.ui_state.active_shop_trader_id = None;
+        state.ui_state.shop = Default::default();
+        state.renderer.scene = Default::default();
+        state.particles.reset_world_emitters();
+        state.renderer.reset_titan();
+        state.motion = Default::default();
+        state.camera.reset(my_camp);
+        state.tool = ToolMode::Select;
+        if state.world.players.iter().any(|p| p.player_id == my_pid && !p.is_camp_placed) {
+            let seed = state.world.world_seed.wrapping_add(u32::from(my_pid));
+            state.embark = state.world.guest_roster(my_pid, seed);
+            state.tool = ToolMode::PlaceCampBanner;
+        }
+        state.screen = ScreenState::InGame;
+        state.ui_state.show_mp_join_modal = false;
+        state.audio.play_ui(SfxKind::LoadingSuccess);
+        state.audio.sync_world_audio(&state.world, &state.motion, assets, my_pid);
+    }
+
+    let is_remote_client = state.remote_client.is_some();
+    //客机打开菜单时房主仍在推进世界，只有本地模拟停下和读档等待才冻结场景声。
+    let local_game = state.screen == ScreenState::InGame && !is_remote_client;
+    let menu_open = state.ui_state.show_esc_menu || state.ui_state.show_settings_panel || report_modal_open
+        || state.ui_state.show_save_panel || state.ui_state.quit_request.is_some();
+    if state.screen == ScreenState::Loading || (local_game && menu_open) {
+        state.audio.suspend_world();
+    }
+    if local_game && !menu_open {
+        if let Some(host) = state.host_server.as_mut() {
+            host.poll_commands(&mut state.world);
+        }
+        let t_sim = Instant::now();
+        let sim_ticks = state.scripts.advance(&mut state.world, raw_dt, |world| state.motion.capture(world));
+        state.motion.fraction = state.world.tick_fraction();
+        let sim_ms = t_sim.elapsed().as_secs_f32() * 1000.0;
+
+        if let Some(host) = state.host_server.as_mut() {
+            host.broadcast(&mut state.world, raw_dt);
+        }
+
+        present_world_events(state, assets);
+        state.scripts.update_toasts(raw_dt);
+
+        //完成本帧的模组结算后，再采集每日存档快照。
+        let cur_day = state.world.calendar.total_day();
+        if state.settings.autosave_enabled
+            && cur_day > state.last_autosave_day
+            && state.stress_bench.phase == StressBenchPhase::Inactive
+            && state.save_job.is_none()
+        {
+            state.last_autosave_day = cur_day;
+            saves::start(state, format!("autosave_v{}", sh_sim::SAVE_FORMAT_VERSION), true);
+        }
+
+        if state.stress_bench.record_frame(
+            frame_secs,
+            sim_ticks,
+            sim_ms,
+            state.renderer.stats,
+            &state.world.events,
+            &state.world,
+        ) {
+            state.world.paused = true;
+            state.audio.play_ui(SfxKind::LoadingSuccess);
+        }
+        //网络、画面和统计都读取完本帧事件后再清空，保留缓冲容量。
+        state.world.events.clear();
+    } else if is_remote_client && state.screen == ScreenState::InGame {
+        present_world_events(state, assets);
+        state.world.events.clear();
+    } else if state.stress_bench.copied_feedback_timer > 0.0 {
+        state.stress_bench.copied_feedback_timer =
+            (state.stress_bench.copied_feedback_timer - raw_dt).max(0.0);
+    }
+
+    if let Some(zone) = state.world.mining_zones.first() {
+        state.ui_state.vision.note_mining_zone(zone.min.y,state.world.terrain.size_y());
+    }
+    let probe = if state.ui_state.vision.appeal_enabled && state.pointer_in_world() {
+        state.hover_hit.map(|hit|hit.cell)
+    } else { None };
+    state.ui_state.vision.probe.update(&state.world, probe);
+    let (handles, hovered_handle) = state.draft_handles(assets);
+    let drag_ruler = if state.tool == ToolMode::BuildStairs { state.stair_area() }
+        else { state.drag_start_cell.filter(|_| state.tool != ToolMode::Select).and_then(|_| state.active_area()) }
+        .map(|area| area.ruler(state.tool));
+    let zoom = if state.screen == ScreenState::InGame { state.settings.hud_zoom() } else { 1.0 };
+    let previous_density = state.egui_ctx.pixels_per_point();
+    state.egui_ctx.set_zoom_factor(zoom);
+    let raw_input = state.egui_winit.take_egui_input(&state.window);
+    let previous_workshop = state.ui_state.show_workshop_panel.then_some(state.ui_state.workshop_job);
+    //重新打开设计器时接着编辑原来的草图，避免对未更新的工地直接开工或拆除。
+    if state.ui_state.show_build_panel && state.tool == ToolMode::Select
+        && let Some(SelectedTarget::Building(id)) = state.selected
+        && state.ui_state.revising_site(id)
+    {
+        state.selected = None;
+    }
+    let mut ui_actions = Default::default();
+    state.ui_state.save_busy = state.save_job.is_some();
+    let stats = state.renderer.stats;
+    let local_player_id = state.remote_client.as_ref().map_or(0, |r| r.local_player_id);
+    if state.screen == ScreenState::InGame {
+        state.sync_selected_animal();
+        let placed = if local_player_id == 0 { Some(state.world.is_camp_placed) } else {
+            state.world.players.iter().find(|p| p.player_id == local_player_id).map(|p| p.is_camp_placed)
+        };
+        match placed {
+            Some(false) => state.tool = ToolMode::PlaceCampBanner,
+            Some(true) if state.tool == ToolMode::PlaceCampBanner => {
+                state.tool = ToolMode::Select;
+                state.audio.play_ui(SfxKind::UiConfirm);
+            }
+            _ => {}
+        }
+    }
+    template_preview::update_preview(state, assets);
+    let preview_tool = state.tool;
+    //炉火预览和指针提示复用同一落点，避免一帧内重复搜索地表。
+    let camp = if preview_tool == ToolMode::PlaceCampBanner && state.pointer_in_world()
+        && !state.right_dragging && !state.middle_dragging {
+        state.hover_hit.map(|hit| {
+            if hit.normal != IVec3::Y { return Err("请指向地面上表面"); }
+            state.world.camp_hearth_cell(hit.cell + hit.normal)
+        })
+    } else { None };
+    let (mut furn_preview, placement_tip) = if let Some(result) = camp {
+        let hint = match result {
+            Ok(_) => ("左键放置营旗和炉火".to_owned(), egui::Color32::from_rgb(163, 237, 226)),
+            Err(text) => (text.to_owned(), egui::Color32::LIGHT_RED),
+        };
+        (None, Some(hint))
+    } else if state.screen == ScreenState::InGame {
+        placement_hint::preview(state)
+    } else { (None, None) };
+    let host_port = state.host_server.as_ref().map(|h| h.port());
+    let remote_status = state
+        .remote_client
+        .as_ref()
+        .map(|r| (r.state, r.server_addr.as_str(), r.rtt_ms));
+    let hover_cell = state.hover_hit.map(|h| h.cell);
+    let mut full_output = state.egui_ctx.run(raw_input, |ctx| {
+        if state.screen == ScreenState::InGame {
+            state.draft_arrows.draw(ctx, assets, state.camera.view_proj(), &handles, hovered_handle);
+            if let Some(hint) = state.ui_state.custom_build.wall_hint {
+                let draft = &state.ui_state.active_draft;
+                if state.tool == ToolMode::Select && state.ui_state.editing_draft(state.tool, state.selected)
+                    && draft.selected_structure == Some(hint.owner) && draft.revision == hint.revision
+                    && ctx.input(|i| i.time) < hint.until {
+                    state.draft_arrows.wall_normal(ctx, assets, state.camera.view_proj(), hint);
+                } else {
+                    state.ui_state.custom_build.wall_hint = None;
+                }
+            }
+            if let Some(drag) = &state.draft_drag && let Some(pos) = ctx.pointer_hover_pos() {
+                let tip = if let Some(reason) = drag.error {
+                    Some((reason.to_string(), egui::Color32::LIGHT_RED))
+                } else {
+                    state.ui_state.draft_preview.as_ref().and_then(|draft| draft.selected_heights()).map(|(lo, hi)| {
+                        let label = if lo == hi { format!("墙高 {lo} 格") } else { format!("墙高 {lo}–{hi} 格") };
+                        (label, egui::Color32::WHITE)
+                    })
+                };
+                if let Some((text, color)) = tip {
+                    placement_hint::draw(ctx, state.world_input_rect, pos, text, color);
+                }
+            }
+            crate::world_overlays::draw_world_overlays(
+                ctx,
+                &mut state.ui_textures,
+                assets,
+                &state.models,
+                &state.world,
+                &state.camera,
+                &state.motion,
+                &state.renderer.mining_cut,
+                state.selected,
+            );
+        }
+        ui_actions = build_ui(
+            ctx,
+            &mut state.ui_textures,
+            assets,
+            &state.scripts,
+            &mut state.settings,
+            &mut state.embark,
+            &mut state.map_cache,
+            &mut state.ui_state,
+            &mut state.stress_bench,
+            &mut state.audio,
+            state.screen,
+            state.shell_time,
+            loading_progress,
+            &loading_stage,
+            &loading_title,
+            loading_bg_seed,
+            &mut state.world,
+            &state.camera,
+            &mut state.tool,
+            state.selected,
+            hover_cell,
+            drag_ruler,
+            &state.renderer.gpu_name,
+            state.fps_smooth,
+            stats,
+            assets.mod_summaries(),
+            &state.save_slots,
+            local_player_id,
+            host_port,
+            remote_status,
+        );
+        state.world_input_rect = if state.screen == ScreenState::InGame { ctx.available_rect() } else { egui::Rect::NOTHING };
+        if preview_tool == state.tool && let Some((text, color)) = &placement_tip
+            && let Some(pos) = ctx.pointer_hover_pos() {
+            placement_hint::draw(ctx, state.world_input_rect, pos, text.clone(), *color);
+        }
+    });
+    //缩放或跨屏后重算静止指针的位置，下一次点击就能命中新布局。
+    if previous_density != full_output.pixels_per_point
+        && let Some((device_id, position)) = state.last_cursor
+    {
+        let movement = WindowEvent::CursorMoved { device_id, position };
+        let _ = state.egui_winit.on_window_event(&state.window, &movement);
+    }
+    let cursor_icon = full_output.platform_output.cursor_icon;
+    state
+        .egui_winit
+        .handle_platform_output(&state.window, std::mem::take(&mut full_output.platform_output));
+
+    //直接切换职业时旧工坊立即隐藏，只有收起整个窗口才播放关窗声。
+    let workshop = state.ui_state.show_workshop_panel.then_some(state.ui_state.workshop_job);
+    if previous_workshop != workshop {
+        if let Some(job) = previous_workshop {
+            state.ui_state.workshop_pages.entry(job).or_default().cancel_sorting();
+            if workshop.is_none() {
+                state.audio.play_ui(SfxKind::WorkshopClose(job));
+                ui_actions.closed_menu = false;
+            }
+        }
+        if let Some(job) = workshop {
+            state.audio.play_ui(SfxKind::WorkshopOpen(job));
+            ui_actions.opened_menu = false;
+        }
+        ui_actions.clicked_ui = false;
+        ui_actions.small_click = false;
+    }
+    for sound in ui_actions.sfx.drain(..) {
+        state.audio.play_ui(sound);
+    }
+    if ui_actions.clicked_ui {
+        state.audio.play_ui(SfxKind::UiClick);
+    }
+    if ui_actions.small_click {
+        state.audio.play_ui(SfxKind::UiSmallClick);
+    }
+    if ui_actions.opened_menu {
+        state.audio.play_ui(SfxKind::UiMenuOpen);
+    }
+    if ui_actions.closed_menu {
+        state.audio.play_ui(SfxKind::UiMenuClose);
+    }
+    if ui_actions.submenu_select {
+        state.audio.play_ui(SfxKind::UiSubmenuSelect);
+    }
+    if ui_actions.play_reroll {
+        state.audio.play_ui(SfxKind::UiReroll);
+    }
+    if ui_actions.play_paper {
+        state.audio.play_ui(SfxKind::UiPaperMenu);
+    }
+    if ui_actions.play_jobs_open {
+        state.audio.play_ui(SfxKind::JobsOpen);
+    }
+    if ui_actions.play_jobs_close {
+        state.audio.play_ui(SfxKind::JobsClose);
+    }
+    if ui_actions.play_prom_scroll_open {
+        state.audio.play_ui(SfxKind::PromScrollOpen);
+    }
+    if ui_actions.play_prom_stamp {
+        state.audio.play_ui(SfxKind::PromStamp);
+    }
+    if ui_actions.play_banner_grab {
+        state.audio.play_ui(SfxKind::BannerGrab);
+    }
+    for sfx in ui_actions.extra_sfx {
+        state.audio.play_ui(sfx);
+    }
+    if let Some(step) = ui_actions.play_story_writing {
+        let sfx = match step {
+            1 => SfxKind::StoryWriting1,
+            2 => SfxKind::StoryWriting2,
+            _ => SfxKind::StoryWriting3,
+        };
+        state.audio.play_ui(sfx);
+    }
+    if let Some(speed) = ui_actions.playback_speed {
+        state.set_playback_speed(speed);
+    }
+    if ui_actions.save_settings {
+        apply_live_settings(state);
+        state.settings.save(&state.project_root);
+        if state.screen == ScreenState::InGame && state.world.town(local_player_id).auto_rescue != state.settings.auto_rescue {
+            dispatch_player_command(state, PlayerCommand::SetAutoRescue { enabled: state.settings.auto_rescue });
+        }
+    }
+    if ui_actions.test_audio {
+        state.audio.play_ui(SfxKind::UiConfirm);
+    }
+    if ui_actions.start_new_story || ui_actions.start_host_story {
+        state.pending_host_after_load = ui_actions.start_host_story;
+        state.embark.reembark_crew = None;
+        state.embark.roster_kingdom = None;
+        state.embark.colony_scale = state.settings.default_colony_scale;
+        state.ui_state.story_step = crate::ui::StoryStep::PickKingdom;
+        state.ui_state.story_step_time = 0.0;
+        state.ui_state.story_pic_bg_alpha = 0.0;
+        state.ui_state.story_pic_cit_alpha = 0.0;
+        state.ui_state.story_pic_mon_alpha = 0.0;
+        state.ui_state.story_popup = None;
+        state.ui_state.story_biome_warning = false;
+        state.ui_state.settlement_pinned = false;
+        state.screen = ScreenState::SelectStory;
+        state.ui_state.show_mods_panel = false;
+        state.ui_state.show_settings_panel = false;
+        state.ui_state.show_about_panel = false;
+        state.audio.play_ui(SfxKind::StoryWriting1);
+    }
+    if ui_actions.start_trial {
+        //试玩独立生成名册和物资，避免继承上一次选图、远征队和难度。
+        let mut cfg = EmbarkConfig::new(state.embark.world_seed, state.settings.default_colony_scale);
+        cfg.apply_kingdom(KingdomKind::Ascendancy, assets.resources.vanilla.as_deref());
+        cfg.game_mode = sh_sim::GameModeKind::Peaceful;
+        state.embark = cfg;
+    }
+    if ui_actions.quick_embark || ui_actions.start_trial {
+        state.pending_host_after_load = false;
+        state.embark.reembark_crew = None;
+        state.embark.colony_scale = state.settings.default_colony_scale;
+        state.embark.ensure_roster_matches_kingdom(assets.resources.vanilla.as_deref());
+        begin_async_embark_loading(state, assets);
+    }
+    if let Some(scenario) = ui_actions.start_stress_test {
+        begin_async_stress_loading(state, assets, scenario);
+    }
+    if ui_actions.finish_stress_test {
+        state.stress_bench.finish(&state.world);
+        state.world.paused = true;
+        state.audio.play_ui(SfxKind::LoadingSuccess);
+    }
+    if ui_actions.reopen_stress_report {
+        state.stress_bench.phase = StressBenchPhase::ReportOpen;
+        state.world.paused = true;
+    }
+    if ui_actions.resume_stress_roam {
+        state.stress_bench.phase = StressBenchPhase::FreeRoam;
+        state.world.paused = false;
+    }
+    if ui_actions.goto_story {
+        state.screen = ScreenState::SelectStory;
+    }
+    if ui_actions.goto_roster {
+        state.embark.ensure_roster_matches_kingdom(assets.resources.vanilla.as_deref());
+        state.ui_state.crew_picker.crews = sh_sim::list_reembark_crews(&state.project_root, &assets.resources);
+        state.screen = ScreenState::SelectRoster;
+    }
+    if ui_actions.goto_loadout {
+        state.screen = ScreenState::SelectLoadout;
+    }
+    if ui_actions.goto_settlement {
+        state.ui_state.settlement_pinned = false;
+        state.ui_state.settlement_roll_anim = 0.0;
+        state.screen = ScreenState::SelectSettlement;
+        state.audio.play_ui(SfxKind::UiPaperMenu);
+    }
+    if ui_actions.begin_embark_loading {
+        begin_async_embark_loading(state, assets);
+    }
+    if ui_actions.exit_app || ui_actions.back_to_menu {
+        let target = if ui_actions.exit_app { crate::ui_settings::QuitTarget::Desktop } else { crate::ui_settings::QuitTarget::Menu };
+        //回到主菜单时仍要提交本帧的界面纹理更新。
+        if leave_session(state, assets, target) { return true; }
+    }
+    if ui_actions.reset_camera {
+        state.camera.reset(state.world.camp_center);
+    }
+    if let Some(target_pos) = ui_actions.focus_pos {
+        if state.camera.is_titan_focus(target_pos) {
+            state.camera.focus_titan(target_pos, &state.world);
+        } else {
+            if let Some(node) = state.world.titan_root_at(target_pos) {
+                state.ui_state.vision.focus_root(node.cell.y);
+            }
+            state.camera.focus_on(target_pos);
+        }
+    }
+    if ui_actions.clear_selection {
+        state.selected = None;
+    } else if let Some(sel) = ui_actions.select_target {
+        state.selected = Some(sel);
+    }
+    if let Some((kind, source)) = ui_actions.place_stored_item { begin_stored_placement(state, kind, source); }
+    if let Some(node_id) = ui_actions.uproot_plant {
+        dispatch_player_command(state, PlayerCommand::UprootPlant { node_id });
+        state.audio.play_ui(SfxKind::UiConfirm);
+    }
+    if let Some(nid) = ui_actions.request_harvest_node {
+        dispatch_player_command(state, PlayerCommand::HarvestNodeControl { node_id: nid, mark: true });
+        state.audio.play_ui(SfxKind::UiConfirm);
+    }
+    if let Some(nid) = ui_actions.cancel_harvest_node {
+        dispatch_player_command(state, PlayerCommand::HarvestNodeControl { node_id: nid, mark: false });
+        state.audio.play_ui(SfxKind::UiCancel);
+    }
+    if let Some((zid, filter)) = ui_actions.update_stockpile_filter {
+
+        dispatch_player_command(
+            state,
+            PlayerCommand::SetZoneConfig {
+                zone_kind: 0,
+                zone_id: zid,
+                mask: filter.mask,
+                sub_opt: 0,
+                crop_key: None,
+                delete: false,
+            },
+        );
+    }
+    if let Some(zid) = ui_actions.remove_stockpile_zone {
+        dispatch_player_command(
+            state,
+            PlayerCommand::SetZoneConfig {
+                zone_kind: 0,
+                zone_id: zid,
+                mask: 0,
+                sub_opt: 0,
+                crop_key: None,
+                delete: true,
+            },
+        );
+        if state.selected == Some(SelectedTarget::StockpileZone(zid)) {
+            state.selected = None;
+        }
+        state.audio.play_ui(SfxKind::UiCancel);
+    }
+    if let Some((zid, crop)) = ui_actions.set_farm_crop {
+        let crop_key = crop.map(|cid| state.world.crops.get(cid).key.clone());
+        dispatch_player_command(
+            state,
+            PlayerCommand::SetZoneConfig {
+                zone_kind: 1,
+                zone_id: zid,
+                mask: 0,
+                sub_opt: 0,
+                crop_key,
+                delete: false,
+            },
+        );
+    }
+    if let Some(zid) = ui_actions.remove_farm_zone {
+        dispatch_player_command(
+            state,
+            PlayerCommand::SetZoneConfig {
+                zone_kind: 1,
+                zone_id: zid,
+                mask: 0,
+                sub_opt: 0,
+                crop_key: None,
+                delete: true,
+            },
+        );
+        if state.selected == Some(SelectedTarget::FarmZone(zid)) {
+            state.selected = None;
+        }
+        if state.ui_state.show_crop_palette_for == Some(zid) {
+            state.ui_state.show_crop_palette_for = None;
+        }
+    }
+    if ui_actions.refresh_saved_templates {
+        blueprints::reload_templates(state);
+    }
+    expedition::process(state, ui_actions.export_reembark, ui_actions.recover_reembark);
+    if let Some(del_id) = ui_actions.delete_custom_template {
+        match crate::build_editor::delete_custom_template(&state.project_root, &del_id) {
+            Ok(()) => {
+                let deleted = crate::ui_build_templates::custom_key(&del_id);
+                state.ui_state.custom_build.recent_templates.retain(|id| id != &deleted);
+                state.ui_textures.forget_template(&del_id);
+                blueprints::reload_templates(state);
+                state.ui_state.custom_build.notice = Some((state.egui_ctx.input(|i| i.time) + 2.5, "已删除自定义模板".into()));
+                state.audio.play_ui(SfxKind::BuildButton);
+            }
+            Err(err) => {
+                state.ui_state.custom_build.notice = Some((state.egui_ctx.input(|i| i.time) + 2.5, err));
+                state.audio.play_ui(SfxKind::BuildError);
+            }
+        }
+    }
+    if let Some(brush) = ui_actions.building_brush {
+        state.choose_building_brush(assets, brush);
+    }
+    if ui_actions.change_roof.is_some() || ui_actions.change_wall_height != 0 || ui_actions.hollow_stairs.is_some() {
+        let terrain = &state.world.terrain;
+        let draft = &mut state.ui_state.active_draft;
+        let result = if let Some(hollow) = ui_actions.hollow_stairs {
+            draft.hollow_stairs(hollow, terrain, assets, &mut state.brush_cache)
+        } else if let Some(cfg) = ui_actions.change_roof {
+            draft.change_roof(cfg, terrain, assets, &mut state.brush_cache)
+        } else {
+            draft.change_wall_height(ui_actions.change_wall_height, terrain, assets, &mut state.brush_cache)
+        };
+        if let Err(reason) = result {
+            draft.feedback = Some(reason.into());
+            state.audio.play_ui(SfxKind::BuildError);
+        }
+    }
+    if let Some((site, name)) = ui_actions.save_building_template {
+        blueprints::save_template(state, site, name);
+    }
+    if let Some(action) = ui_actions.site_edit { blueprints::edit_site(state, action, &assets.brushes); }
+    if ui_actions.commit_build_draft { blueprints::place_draft(state, true); }
+    if let Some(id) = ui_actions.start_blueprint { blueprints::start(state, id); }
+    if let Some(bid) = ui_actions.remove_building {
+        dispatch_player_command(
+            state,
+            PlayerCommand::BuildingControl { site_id: bid, op: 1 },
+        );
+        if state.selected == Some(SelectedTarget::Building(bid)) {
+            state.selected = None;
+        }
+        state.audio.play_ui(SfxKind::BuildButton);
+    }
+    if let Some(fid) = ui_actions.remove_furniture {
+        dispatch_player_command(
+            state,
+            PlayerCommand::FurnitureControl {
+                furniture_id: fid,
+                op: 0,
+                cell: [0, 0, 0],
+                yaw: 0.0,
+                target_id: 0,
+            },
+        );
+        if state.selected == Some(SelectedTarget::Furniture(fid)) {
+            state.selected = None;
+        }
+        state.audio.play_ui(SfxKind::UiCancel);
+    }
+    if let Some((cid, request)) = ui_actions.promote_citizen {
+        if state.remote_client.is_some() {
+            dispatch_player_command(
+                state,
+                PlayerCommand::PromoteCitizen {
+                    citizen_id: cid,
+                    request,
+                },
+            );
+            state.ui_state.promotion_error = None;
+            if state.ui_state.promotion_stamp_anim.is_none() {
+                state.ui_state.promotion_citizen_id = None;
+            }
+        } else {
+            match state.world.request_promotion(0, cid, request) {
+                Ok(()) => {
+                    state.ui_state.promotion_error = None;
+                    //盖章动画自然收尾时关闭窗口，撤回委任时直接关闭。
+                    if state.ui_state.promotion_stamp_anim.is_none() {
+                        state.ui_state.promotion_citizen_id = None;
+                    }
+                }
+                Err(err) => {
+                    state.ui_state.promotion_citizen_id = Some(cid);
+                    state.ui_state.promotion_error = Some(err);
+                    state.ui_state.promotion_stamp_anim = None;
+                    state.audio.play_ui(SfxKind::UiCancel);
+                }
+            }
+        }
+    }
+    if let Some((cid, race)) = ui_actions.set_citizen_race {
+        dispatch_player_command(
+            state,
+            PlayerCommand::SetCitizenRace {
+                citizen_id: cid,
+                race_idx: race as u8,
+            },
+        );
+    }
+    if let Some((cid, outfit)) = ui_actions.set_citizen_outfit {
+        dispatch_player_command(
+            state,
+            PlayerCommand::SetCitizenOutfit {
+                citizen_id: cid,
+                outfit_idx: outfit as u8,
+            },
+        );
+    }
+    if let Some((cid, flags)) = ui_actions.set_citizen_work_orders {
+        dispatch_player_command(
+            state,
+            PlayerCommand::SetCitizenWorkOrders {
+                citizen_id: cid,
+                haul: flags.haul,
+                mine: flags.mine,
+                build: flags.build,
+                job: flags.job,
+            },
+        );
+    }
+    if let Some((job, recipe_id, mode)) = ui_actions.enqueue_craft {
+        let (maintain, count) = match mode {
+            sh_sim::CraftOrderMode::Make(c) => (false, c),
+            sh_sim::CraftOrderMode::Maintain(c) => (true, c),
+        };
+        dispatch_player_command(
+            state,
+            PlayerCommand::EnqueueCraft {
+                job_idx: job.index(),
+                recipe_id,
+                maintain,
+                count,
+            },
+        );
+    }
+    if let Some((request, confirmed)) = ui_actions.craft_plan {
+        dispatch_player_command(state, PlayerCommand::ConfirmCraftPlan { request, confirmed });
+    }
+    if let Some((job, op)) = ui_actions.craft_queue_action {
+        let job_idx = job.index();
+        match op {
+            CraftQueueOp::TogglePause => dispatch_player_command(
+                state,
+                PlayerCommand::CraftQueueOp { job_idx, op: 0, order_id: 0 },
+            ),
+            CraftQueueOp::PlaceAt { order, target } => dispatch_player_command(
+                state,
+                PlayerCommand::CraftQueuePlaceAt {
+                    job_idx,
+                    order_id: order,
+                    target_id: target,
+                },
+            ),
+            CraftQueueOp::SetPaused { order, paused } => dispatch_player_command(
+                state,
+                PlayerCommand::SetCraftOrderPaused { job_idx, order_id: order, paused },
+            ),
+            CraftQueueOp::Remove(id) => dispatch_player_command(
+                state,
+                PlayerCommand::CraftQueueOp { job_idx, op: 3, order_id: id },
+            ),
+        }
+    }
+    if ui_actions.toggle_town_alert {
+        state.toggle_town_alert();
+    }
+    if let Some(hour) = ui_actions.set_time_of_day {
+        dispatch_player_command(state, PlayerCommand::SetTimeOfDay { hour });
+        let local_pid = state.remote_client.as_ref().map_or(0, |r| r.local_player_id);
+        state.audio.sync_world_audio(&state.world, &state.motion, assets, local_pid);
+    }
+    if let Some(act_id) = ui_actions.trigger_mod_action && state.remote_client.is_none() {
+        state.scripts.trigger_action(&act_id, &mut state.world);
+        state.audio.play_ui(SfxKind::UiConfirm);
+    }
+    if let Some(season) = ui_actions.new_season {
+        let sidx = sh_sim::Season::ALL.iter().position(|s| *s == season).unwrap_or(0) as u8;
+        dispatch_player_command(state, PlayerCommand::SetSeason { season_idx: sidx });
+        state.renderer.sync_dirty_chunks(&mut state.world, assets);
+        let local_pid = state.remote_client.as_ref().map_or(0, |r| r.local_player_id);
+        state.audio.sync_world_audio(&state.world, &state.motion, assets, local_pid);
+    }
+
+    // 执行全部统一权威玩家指令（若为客机则经网络上报服务端，单人/房主直接本地执行）
+    for cmd in ui_actions.player_commands {
+        dispatch_player_command(state, cmd);
+    }
+
+    // 联机开房、开关房间监听与连接独立服务端/好友房间
+    if ui_actions.start_host_multiplayer {
+        state.embark.ensure_roster_matches_kingdom(assets.resources.vanilla.as_deref());
+        state.pending_host_after_load = true;
+        begin_async_embark_loading(state, assets);
+    }
+    if ui_actions.toggle_host_server {
+        if let Some(mut h) = state.host_server.take() {
+            h.shutdown();
+            state.world.mp_settings.allow_remote_connections = false;
+        } else {
+            state.world.mp_settings.allow_remote_connections = true;
+            let port = state.world.mp_settings.server_port;
+            match HostNetworkServer::bind(port) {
+                Ok(srv) => {
+                    state.host_server = Some(srv);
+                    state.ui_state.mp_status_error = None;
+                }
+                Err(e) => state.ui_state.mp_status_error = Some(e),
+            }
+        }
+    }
+    if let Some((addr, pname, tname, kidx)) = ui_actions.connect_remote_server {
+        let kingdom = KingdomKind::ALL.get(kidx as usize).copied().unwrap_or(KingdomKind::Ascendancy);
+        let catalog = sh_net::SessionCatalog::capture(&assets.resources, &assets.crops);
+        match RemoteClientSession::connect(addr, pname, tname, kingdom, catalog) {
+            Ok(client) => {
+                state.remote_client = Some(client);
+                state.ui_state.mp_status_error = None;
+            }
+            Err(e) => {
+                state.ui_state.mp_status_error = Some(e);
+            }
+        }
+    }
+
+    //每帧处理一个明确的存档操作，失败时保留窗口和旧世界。
+    let save_result = if ui_actions.save_before_quit {
+        saves::before_quit(state)
+    } else if ui_actions.save_new_slot {
+        saves::manual(state, None)
+    } else if let Some(slot) = ui_actions.save_overwrite_slot {
+        saves::manual(state, Some(slot))
+    } else if let Some(slot) = ui_actions.load_save_slot {
+        saves::load(state, assets, slot)
+    } else if let Some(slot) = ui_actions.delete_save_slot {
+        saves::delete(state, slot)
+    } else {
+        Ok(())
+    };
+    if let Err(e) = save_result {
+        saves::report_error(state, e);
+    }
+
+    // 模组管理器目录浏览、生成标准示例 Mod 与保存/热重载完整流程
+    if ui_actions.open_mods_folder {
+        let dir = state.project_root.join("mods");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+    }
+    if ui_actions.open_logs_folder {
+        let dir = sh_assets::logger::logs_dir().unwrap_or_else(|| state.project_root.join("logs"));
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+    }
+    let mod_result = if ui_actions.rescan_mods || ui_actions.create_sample_mod {
+        Some(mods::scan(state, assets, paths, ui_actions.create_sample_mod))
+    } else {
+        ui_actions.reload_mods.as_ref().map(|cfg| mods::apply(state, assets, paths, cfg))
+    };
+    if let Some(result) = mod_result {
+        match result {
+            Ok(()) => state.audio.play_ui(SfxKind::UiConfirm),
+            Err(err) => {
+                sh_assets::logger::push_log(sh_assets::logger::LogLevel::Error, "mods", err.clone());
+                if state.ui_state.show_mods_panel {
+                    state.ui_state.mod_reload_error = Some(err);
+                    state.ui_state.mod_detail_tab = 1;
+                } else {
+                    state.ui_state.save_feedback = Some(err);
+                }
+                state.audio.play_ui(SfxKind::UiCancel);
+            }
+        }
+    }
+
+    //执行开发者调试动作
+    if !ui_actions.dev_actions.is_empty() {
+        let mut need_chunk_sync = false;
+        for act in ui_actions.dev_actions {
+            if matches!(act, sh_sim::DevAction::SetSeason(_)) {
+                need_chunk_sync = true;
+            }
+            let summary = state.world.execute_dev_action(act);
+            sh_assets::logger::push_log(sh_assets::logger::LogLevel::Info, "dev", summary);
+        }
+        if need_chunk_sync {
+            state.renderer.sync_dirty_chunks(&mut state.world, assets);
+            let local_pid = state.remote_client.as_ref().map_or(0, |r| r.local_player_id);
+            state.audio.sync_world_audio(&state.world, &state.motion, assets, local_pid);
+        }
+    }
+    if state.screen != ScreenState::InGame || preview_tool != state.tool {
+        furn_preview = None;
+        template_preview::update_preview(state, assets);
+    }
+    let cuts = if state.mining_view() { state.world.mining_zones.as_slice() } else { &[] };
+    state.renderer.mining_cut.update(&mut state.world.terrain, cuts,state.ui_state.vision.mode);
+    state.renderer.sync_dirty_chunks(&mut state.world, assets);
+    state.renderer.sync_dirty_buildings(&mut state.world,state.ui_state.vision.building,state.camera.eye_position());
+    let editing = state.ui_state.editing_draft(state.tool, state.selected) && state.screen == ScreenState::InGame;
+    state.renderer.edited_site = state.ui_state.site_edit.as_ref().filter(|_| editing).map(|edit| edit.id);
+    if editing {
+        let showing = state.ui_state.draft_preview.as_mut().unwrap_or(&mut state.ui_state.active_draft);
+        state.renderer.sync_draft_mesh(showing);
+    }
+    if state.screen == ScreenState::InGame { state.models.sync_landscape(&state.renderer.device, assets, state.world.biome, state.world.season); }
+    state.renderer.scene.sync(&state.world, assets, &state.models);
+    if state.screen == ScreenState::InGame {
+        state.renderer.scene.doors.update(&state.world, &state.motion, &state.audio);
+        state.renderer.scene.building_alerts.update(&state.world, assets, now, &state.audio);
+    }
+    let fixture_valid = furn_preview.as_ref().is_some_and(|f| f.problem.is_none());
+    let (hovered, draft_hit) = state.update_cursor_shape(assets, cursor_icon, hovered_handle.is_some(), fixture_valid);
+    let selection = crate::renderer::EntitySelection { hovered,
+        selected: if state.screen == ScreenState::InGame { state.selected } else { None } };
+    let mut map_marks = state.build_map_marks(hovered, assets, furn_preview.as_ref(), draft_hit);
+    if state.ui_state.vision.appeal_enabled { state.ui_state.vision.probe.draw_tiles(&mut map_marks); }
+    let ladder_preview = state.hover_hit.filter(|_| state.screen == ScreenState::InGame && state.tool == ToolMode::BuildLadder).and_then(|hit| {
+        let normal = IVec2::new(hit.normal.x, hit.normal.z);
+        state.world.ladder_column(hit.cell, normal).map(|(base, height)| (base, normal, height))
+    });
+    let party_banner_preview = state.hover_hit.filter(|_| state.screen == ScreenState::InGame).and_then(|hit| {
+        let cell = hit.cell + hit.normal;
+        let marker = match state.tool {
+            ToolMode::PartyDefend | ToolMode::PartyAttack | ToolMode::PartyMove => state.ui_state.selected_party_idx,
+            ToolMode::Teleport(id) if hit.normal == IVec3::Y
+                && state.world.teleport_target(state.world.viewer, id, cell).is_some() => 0,
+            _ => return None,
+        };
+        Some((marker, cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)))
+    });
+    let overlays = build_overlays(state, camp);
+    state.renderer.activity_overlays.prepare(&state.renderer.device,&state.renderer.queue,
+        (state.screen == ScreenState::InGame).then_some(&state.world),&state.camera,&state.models,
+        Vec2::new(state.renderer.config.width as f32,state.renderer.config.height as f32),&state.renderer.mining_cut, &state.renderer.scene);
+    match state.renderer.render_frame(
+        &state.world,
+        &state.motion,
+        assets,
+        &state.camera,
+        &mut state.models,
+        &mut state.particles,
+        selection,
+        furn_preview.as_ref(),
+        ladder_preview,
+        party_banner_preview,
+        state.template_preview.as_ref().and_then(template_preview::TemplatePreview::drawing),
+        editing.then(|| state.ui_state.draft_preview.as_ref().unwrap_or(&state.ui_state.active_draft)),
+        &overlays,
+        &map_marks,
+        &state.ui_state.vision,
+        full_output,
+        &state.egui_ctx,
+    ) {
+        Ok(()) => {}
+        Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+            let sz = state.window.inner_size();
+            state.renderer.resize(sz.width, sz.height);
+        }
+        Err(err) => log::error!("Vulkan 渲染帧错误: {err}"),
+    }
+    if let Some((name, pos)) = state.renderer.take_titan_cue() {
+        state.audio.titan_action(name, pos);
+    }
+    false
+}
+
+// 360° 任意方向贴地框选 + 预设原版建筑 3D 实时蓝图预览
+// 统一派发玩家权威操作（客机经网络发给服务端，单人/房主直接本地执行）
+fn dispatch_player_command(state: &mut RunningState, cmd: PlayerCommand) {
+    if let PlayerCommand::BuildingControl { site_id, op: op @ (2 | 3) } = cmd {
+        restock::submit(state, site_id, op);
+        return;
+    }
+    if let Some(remote) = state.remote_client.as_ref() {
+        remote.send_command(cmd);
+    } else {
+        state.world.apply_player_command(0, cmd);
+    }
+}
+
+//按当前工具绘制营地占地或单格放置光标。
+fn build_overlays(state: &RunningState, camp: Option<Result<IVec3, &'static str>>) -> Vec<OverlayBox> {
+    let mut overlays = Vec::new();
+    if state.screen != ScreenState::InGame {
+        return overlays;
+    }
+
+    //单个实体落址保留紧贴目标面的光标，区域工具由地图标记管线绘制。
+    if matches!(
+        state.tool,
+        ToolMode::PlaceCampBanner | ToolMode::Place
+    )
+        && let Some(hit) = state.hover_hit
+    {
+        let base = (hit.cell + hit.normal).as_vec3();
+        if state.tool == ToolMode::PlaceCampBanner {
+            let Some(hearth) = camp else { return overlays; };
+            if let Ok(h) = hearth {
+                for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        overlays.push(OverlayBox {
+                            transform: Mat4::from_translation(h.as_vec3() + Vec3::new(dx as f32, 0.0, dz as f32)),
+                            color: [0.95, 0.78, 0.22, 0.36],
+                        });
+                    }
+                }
+            }
+            overlays.push(OverlayBox {
+                transform: Mat4::from_translation(base),
+                color: if hearth.is_ok() { [0.30, 0.85, 1.0, 0.45] } else { [1.0, 0.12, 0.07, 0.62] },
+            });
+        } else {
+            overlays.push(OverlayBox {
+                transform: Mat4::from_translation(base),
+                color: [0.35, 0.88, 1.0, 0.28],
+            });
+        }
+    }
+
+    overlays
+}
+
+//建筑量尺、按下与松开都使用当前楼层的同一平面，画屋顶时使用墙顶。
+fn draft_brush_cell(state: &RunningState) -> Option<IVec3> {
+    let draft = &state.ui_state.active_draft;
+    let floor = draft.base_ground_y? + draft.floor_offset;
+    let y = if state.tool == ToolMode::BuildRoof {
+        draft.roof_plane(floor, state.ui_state.custom_build.wall_height)
+    } else { floor };
+    let (origin, dir) = state.cursor_ray()?;
+    let xz = pick_marquee_xz(&state.world, origin, dir, (y + 1) as f32)?;
+    Some(IVec3::new(xz.x, y, xz.y))
+}

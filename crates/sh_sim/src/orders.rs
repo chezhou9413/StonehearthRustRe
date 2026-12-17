@@ -1,0 +1,238 @@
+use std::collections::BTreeMap;
+
+use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
+use sh_assets::vanilla::jobs::CombatStance;
+
+use crate::{Citizen, CitizenTask, GameWorld, PartyOrder};
+
+mod formation;
+mod patrol;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Assignment {
+    order: PartyOrder,
+    target: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Patrol {
+    object: u32,
+    corners: Vec<IVec3>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TownOrders {
+    personal: BTreeMap<u32, Assignment>,
+    patrols: BTreeMap<u32, Patrol>,
+    visited: BTreeMap<u32, u64>,
+}
+
+impl TownOrders {
+    //单人命令生效期间保留原小队成员身份。
+    pub fn personal_order(&self, id: u32) -> Option<PartyOrder> {
+        self.personal.get(&id).map(|a| a.order)
+    }
+
+    pub(crate) fn has_orders(&self) -> bool {
+        !self.personal.is_empty()
+    }
+}
+
+impl GameWorld {
+    //护理、狩猎和战斗都按居民当前的有效姿态行动。
+    pub fn combat_stance(&self, c: &Citizen) -> CombatStance {
+        self.combat_role(c).1
+    }
+
+    //发怒只改变平民的临时姿态，战斗职业仍服从本职开关和明确的作战命令。
+    pub(crate) fn combat_role(&self, c: &Citizen) -> (bool, CombatStance) {
+        let job = self.job_work(c);
+        let stance = if !job.is_combat && c.buffs.has(crate::buffs::BuffKind::Furious) {
+            CombatStance::Aggressive
+        } else if job.is_combat && !(c.work_orders.job && self.town(c.owner).work_enabled.job) {
+            CombatStance::Defensive
+        } else {
+            job.default_stance
+        };
+        (job.is_combat, stance)
+    }
+
+    //驻防工具、守卫和牧师都以旗帜所在格为中心，向四边各延伸相同格数。
+    pub fn defense_radius(&self) -> i32 {
+        self.resources.vanilla.as_ref().expect("驻防需要战斗规则").constants.battle.defense_radius
+    }
+
+    //按地面投影计算越界距离的平方，不因岗楼或坡地的高度把同一防区切开。
+    pub(crate) fn outside_defense_sq(center: Vec3, radius: f32, pos: Vec3) -> f32 {
+        let delta = (center.floor() - pos.floor()).abs();
+        let x = (delta.x - radius).max(0.0);
+        let z = (delta.z - radius).max(0.0);
+        x * x + z * z
+    }
+
+    //由服务端核实编队、施令者和目标的归属。
+    pub(crate) fn issue_order(&mut self, owner: u8, index: u8, citizen: Option<u32>,
+        kind: u8, position: [f32; 3], target: Option<u32>)
+    {
+        let p = Vec3::from_array(position);
+        if !p.is_finite() || index as usize >= crate::PARTY_COUNT { return; }
+        if kind != 0 && !self.terrain.in_bounds(p.x as i32, p.y as i32, p.z as i32) { return; }
+        let mut order = match kind {
+            0 => PartyOrder::None,
+            1 => PartyOrder::Defend(position),
+            2 => PartyOrder::Attack(position),
+            3 => PartyOrder::Patrol(position),
+            4 => PartyOrder::Move(position),
+            _ => return,
+        };
+        if let Some(id) = target {
+            order = match order {
+                PartyOrder::Defend(_) if Some(id) != citizen => {
+                    let Some(c) = self.citizens.iter().find(|c| c.id == id && c.owner == owner) else { return; };
+                    PartyOrder::Defend(c.pos.to_array())
+                }
+                PartyOrder::Attack(_) => {
+                    let Some(m) = self.hostiles.iter().find(|h| h.id == id && h.hp > 0.0) else { return; };
+                    PartyOrder::Attack(m.pos)
+                }
+                _ => return,
+            };
+        }
+        if let Some(id) = citizen {
+            let Some(i) = self.citizens.iter().position(|c| c.owner == owner && c.id == id
+                && (c.job.is_combat() || c.party.is_some())) else { return };
+            if kind == 0 {
+                if self.town_mut(owner).orders.personal.remove(&id).is_none() { return; }
+                self.join_party_order(i);
+            } else {
+                self.release_party_order(i);
+                let commands = &mut self.town_mut(owner).orders;
+                commands.patrols.remove(&id);
+                commands.personal.insert(id, Assignment { order, target });
+            }
+            self.interrupt_order_task(i);
+        } else {
+            self.issue_party_order(owner, index, order, target);
+        }
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
+    //接到新指令时交还旧路径、巡逻点或护理预约。
+    fn interrupt_order_task(&mut self, i: usize) {
+        if matches!(self.citizens[i].task, CitizenTask::Fight { .. } | CitizenTask::MoveTo | CitizenTask::Idle
+            | CitizenTask::PatrolDuty { .. } | CitizenTask::ClericCare { .. }) {
+            crate::scheduler::interrupt_citizen_task(self, i, false);
+            self.citizens[i].idle_timer = 0.0;
+        }
+    }
+
+    //跟随目标消失或停战时清掉对应命令，其他队伍的旗帜不受影响。
+    pub(crate) fn refresh_orders(&mut self) {
+        let follow = |order: PartyOrder, id: u32| match order {
+            PartyOrder::Attack(_) => self.hostiles.iter().find(|m| m.id == id && m.hp > 0.0
+                && !self.campaigns.tribute.goblin_neutral(m) && !m.camp_id.is_some_and(|camp|
+                    self.enemy_camps.iter().any(|e| e.id == camp && e.peaceful_truce))).map(|m| PartyOrder::Attack(m.pos)),
+            PartyOrder::Defend(_) => self.citizens.iter().find(|c| c.id == id).map(|c| PartyOrder::Defend(c.pos.to_array())),
+            _ => None,
+        };
+        for player in &self.players {
+            let owner = player.player_id;
+            let town = &mut self.towns[owner as usize];
+            town.orders.personal.retain(|&id, a| {
+                let Some(c) = self.citizens.iter().find(|c| c.owner == owner && c.id == id) else { return false; };
+                if c.is_incapacitated() || !(c.job.is_combat() || c.party.is_some()) { return false; }
+                if let Some(target) = a.target {
+                    let Some(order) = follow(a.order, target) else { return false; };
+                    a.order = order;
+                }
+                true
+            });
+            for party in &mut town.parties {
+                if let Some(id) = party.target_id {
+                    if let Some(order) = follow(party.order, id) { party.order = order; }
+                    else { party.clear_order(); }
+                }
+            }
+        }
+        if self.tick_count % 20 == 0 { self.refresh_patrols(); }
+    }
+
+    //先到的队员可恢复自由工作，不用等其他人到齐。
+    pub(crate) fn current_order(&self, c: &Citizen) -> (PartyOrder, Option<u32>) {
+        let town = self.town(c.owner);
+        if let Some(a) = town.orders.personal.get(&c.id) { return (a.order, a.target); }
+        if let Some(p) = c.party.and_then(|i| town.parties.get(i as usize)) && p.has_order_for(c.id) {
+            return (p.order, p.target_id);
+        }
+        (PartyOrder::None, None)
+    }
+
+    //名册和服务端共用入队条件，普通居民也允许手动编队。
+    pub fn can_join_party(&self, c: &Citizen) -> bool {
+        c.golem.is_none() && !self.on_expedition(c)
+            && !matches!(c.task, CitizenTask::CollectTool(_) | CitizenTask::Promoting { .. } | CitizenTask::DepartTown { .. })
+    }
+
+    //调队后领取新队伍的有效指令，新队待命时保留可继续执行的个人指令。
+    pub(crate) fn assign_party_member(&mut self, owner: u8, id: u32, party: Option<u8>) {
+        if party.is_some_and(|p| usize::from(p) >= crate::PARTY_COUNT) { return; }
+        let Some(i) = self.citizens.iter().position(|c| c.id == id && c.owner == owner) else { return };
+        let c = &self.citizens[i];
+        if c.party == party || (party.is_some() && !self.can_join_party(c)) { return; }
+        let ordered = party.is_some_and(|p| self.town(owner).parties[p as usize].order != PartyOrder::None);
+        let keep_personal = !ordered && (party.is_some() || c.job.is_combat()) && self.town(owner).orders.personal.contains_key(&id);
+        if !keep_personal { self.interrupt_order_task(i); }
+        self.detach_party(i);
+        if !keep_personal { self.finish_personal_order(i); }
+        self.citizens[i].party = party;
+        self.join_party_order(i);
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
+    //远行前留下成品，同时解除外借和编队。
+    pub(crate) fn clear_expedition_duties(&mut self, i: usize) {
+        crate::work_supplies::drop_craft_pack(self, i);
+        self.citizens[i].working_for = None;
+        self.clear_party_duties(i);
+    }
+
+    //转为生产职业时保留外借关系，交回原职业的所有指令。
+    pub(crate) fn clear_party_duties(&mut self, i: usize) {
+        self.finish_personal_order(i);
+        self.detach_party(i);
+    }
+
+    //离开编队后原队可以重新选出领队。
+    fn detach_party(&mut self, i: usize) {
+        let (owner, id) = (self.citizens[i].owner, self.citizens[i].id);
+        self.release_party_order(i);
+        self.citizens[i].party = None;
+        let town = self.town_mut(owner);
+        town.orders.patrols.remove(&id);
+        for party in &mut town.parties {
+            if party.patrol_leader == Some(id) { party.patrol_leader = None; }
+        }
+    }
+
+    //交回个人指令不影响任何仍在执行的队令。
+    pub(crate) fn finish_personal_order(&mut self, index: usize) {
+        let c = &self.citizens[index];
+        self.towns[c.owner as usize].orders.personal.remove(&c.id);
+    }
+
+    //个人改令、离队和行军结束都只移除本人的队令。
+    fn release_party_order(&mut self, i: usize) {
+        let c = &self.citizens[i];
+        if let Some(p) = c.party {
+            self.towns[c.owner as usize].parties[p as usize].release_member(c.id);
+        }
+    }
+
+    //正常到达不会像手动取消那样重领旧队令。
+    pub(crate) fn finish_position_order(&mut self, i: usize) {
+        self.finish_personal_order(i);
+        self.release_party_order(i);
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+}

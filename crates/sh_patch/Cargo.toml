@@ -1,0 +1,13 @@
+[package]
+name = "sh_patch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sh_assets = { path = "../sh_assets" }
+serde.workspace = true
+serde_json.workspace = true
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"

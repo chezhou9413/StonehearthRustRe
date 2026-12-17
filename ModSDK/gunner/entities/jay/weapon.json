@@ -1,0 +1,73 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": { "scale": 0.055 },
+    "model_variants": {
+      "default": {
+        "models": [
+          "file(weapon.qb)"
+        ]
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "mainhand",
+      "render_type": "attach_to_bone",
+      "ilevel": 30,
+      "roles": [
+        "gunner_job"
+      ],
+      "required_job_level": 2,
+      "equip_effect": "stonehearth:effects:weapon_level_up"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "松鸦卡宾枪",
+      "description": "中程单发。黄铜护圈包着胡桃木枪身，兼顾火力与射速。 伤害 37，射程 31，穿甲 10%。需要枪手 2 级。",
+      "icon": "/gunner/icons/jay.png",
+      "category": "weapons",
+      "material_tags": [
+        "crafted",
+        "ranged_weapon",
+        "stockpile_weapon"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 34,
+      "rarity": "common",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:weapon_data": {
+      "base_ranged_damage": 37,
+      "range": 31,
+      "projectile_speed": 68,
+      "projectile_start_offset": {
+        "x": 0.35,
+        "y": 1.65,
+        "z": -2.3
+      },
+      "projectile_end_offset": {
+        "x": 0,
+        "y": 1.5,
+        "z": 0
+      }
+    },
+    "sh_core:ranged_attack": {
+      "animation": "file(fire.json)",
+      "projectile": "/gunner/entities/round.json",
+      "active_frames": [
+        12
+      ],
+      "effect": "file(shot.json)",
+      "impact": "/gunner/effects/impact.json",
+      "pierce": 0.1
+    }
+  }
+}

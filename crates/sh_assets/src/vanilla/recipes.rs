@@ -1,0 +1,398 @@
+mod grants;
+
+pub(super) use grants::{check_grants, recipe_grant, recipe_grants};
+use std::collections::{BTreeMap, HashMap};
+
+use serde_json::Value;
+
+use crate::defs::{ResourceCatalog, ResourceId};
+use crate::i18n::resolve_text;
+use crate::manifest::ModRegistry;
+use crate::vanilla::jobs::JobCatalog;
+use crate::vanilla::materials::MaterialRegistry;
+use std::sync::Arc;
+use crate::vfs::ModVfs;
+
+// 配方编号句柄（2 字节 Copy）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RecipeId(pub u16);
+
+// 单个配方原料要求（支持按具体物品 URI 或按材质标签位掩码匹配）
+#[derive(Debug, Clone)]
+pub enum RecipeIngredientMatcher {
+    Exact(ResourceId),
+    Material(Arc<[ResourceId]>),
+}
+
+#[derive(Debug, Clone)]
+pub struct VanillaIngredient {
+    pub matcher: RecipeIngredientMatcher,
+    pub count: u16,
+    pub display_label: String,
+    pub material: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct VanillaRecipeDef {
+    pub id: RecipeId,
+    pub key: String,
+    pub full_id: String,
+    pub kingdom_mask: u8,
+    pub job_alias: String,
+    pub category_key: String,
+    pub category_name: String,
+    pub category_ordinal: i32,
+    pub ordinal: i32,
+    pub recipe_name: String,
+    pub description: String,
+    pub flavor: String,
+    pub work_effect: String,
+    pub icon_path: Option<String>,
+    pub portrait_path: Option<String>,
+    pub level_requirement: u8,
+    pub manual_unlock: bool,
+    pub workshop_uri: Option<String>,
+    pub effort: Option<f32>,
+    pub work_units: f32,
+    pub ingredients: Vec<VanillaIngredient>,
+    pub produces: Vec<(ResourceId, u16)>,
+}
+
+//按王国和职业索引原版与模组配方。
+#[derive(Debug, Clone, Default)]
+pub struct RecipeCatalog {
+    pub recipes: Vec<VanillaRecipeDef>,
+    by_kingdom_job: [HashMap<String, Vec<RecipeId>>; 3],
+    pub workshop_equivalents: BTreeMap<String, Vec<String>>,
+}
+
+impl RecipeCatalog {
+    //按王国校验实际开放的配方。共用文件的工匠也可能有各自的经验表。
+    pub(super) fn validate_experience(&self, jobs: &JobCatalog) -> crate::error::Result<()> {
+        for (kingdom, book) in self.by_kingdom_job.iter().enumerate() {
+            for (alias, ids) in book {
+                let job = &jobs.by_kingdom[kingdom][alias];
+                if job.no_levels { continue; }
+                for &id in ids {
+                    let recipe = self.get(id);
+                    let key = format!("craft_level_{}", recipe.level_requirement);
+                    if recipe.level_requirement > job.max_level || !job.xp_rewards.contains_key(&key) {
+                        return Err(crate::error::AssetError::Definition(format!(
+                            "王国 {kingdom} 的 {alias} 配方 {} 要求 {} 级，职业上限 {} 级，需定义 xp_rewards.{key}",
+                            recipe.full_id, recipe.level_requirement, job.max_level)));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    //合并各王国的配方目录，为共享的制作流程编译物品和材质索引。
+    pub fn load(
+        vfs: &ModVfs,
+        registry: &ModRegistry,
+        resources: &ResourceCatalog,
+        materials: &MaterialRegistry,
+        jobs: &JobCatalog,
+    ) -> Self {
+        let mut cat = Self::default();
+        let mut by_path_idx = HashMap::<_, usize>::new();
+
+        for kidx in 0..3usize {
+            let kbit = 1u8 << kidx;
+            let mut job_list: Vec<&crate::vanilla::jobs::VanillaJobDef> =
+                jobs.by_kingdom[kidx].values().collect();
+            job_list.sort_by(|a, b| a.job_alias.cmp(&b.job_alias));
+
+            for jdef in job_list {
+                let Some(list_path) = jdef.recipe_list_path.as_deref() else {
+                    continue;
+                };
+                let job_recipes = cat.by_kingdom_job[kidx].entry(jdef.job_alias.clone()).or_default();
+                let merged = match registry.load_merged_json(vfs, list_path) {
+                    Ok(doc) => doc,
+                    Err(e) => { log::warn!("读取职业 {} 的配方清单 {list_path} 失败，{e}", jdef.job_alias); continue; }
+                };
+                let Some(craft_cats) = merged.get("craftable_recipes").and_then(Value::as_object) else {
+                    log::warn!("配方清单 {list_path} 缺少有效的 craftable_recipes");
+                    continue;
+                };
+
+                let mut cat_entries: Vec<(i32, &String, &Value)> = craft_cats
+                    .iter()
+                    .map(|(k, v)| (v.get("ordinal").and_then(|x| x.as_i64()).unwrap_or(50) as i32, k, v))
+                    .collect();
+                cat_entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+
+                for (cat_ord, cat_key, cat_val) in cat_entries {
+                    let cat_name = cat_val
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(resolve_text)
+                        .unwrap_or_else(|| cat_key.clone());
+                    let Some(rec_map) = cat_val.get("recipes").and_then(|v| v.as_object()) else {
+                        continue;
+                    };
+                    let mut rec_entries: Vec<(&String, &Value)> = rec_map.iter().collect();
+                    rec_entries.sort_by(|a, b| a.0.cmp(b.0));
+
+                    for (rkey, rval) in rec_entries {
+                        let Some(rpath) = rval.get("recipe").and_then(|v| v.as_str()) else {
+                            continue;
+                        };
+                        let resolved_rpath = match registry.resolve_uri(rpath, list_path) {
+                            Ok(path) => path,
+                            Err(e) => { log::warn!("无法解析 {list_path} 的配方 {rkey}，{e}"); continue; }
+                        };
+                        //同一文件可被不同职业或配方键引用，工匠默认动作也可能因王国而异。
+                        let identity = (resolved_rpath.clone(), jdef.job_alias.clone(), rkey.clone(), jdef.work_effect.clone());
+                        if let Some(&existing_idx) = by_path_idx.get(&identity) {
+                            cat.recipes[existing_idx].kingdom_mask |= kbit;
+                            let rid = cat.recipes[existing_idx].id;
+                            if !job_recipes.contains(&rid) {
+                                job_recipes.push(rid);
+                            }
+                            continue;
+                        }
+                        if let Some(mut rdef) = parse_recipe_file(
+                            vfs,
+                            registry,
+                            resources,
+                            materials,
+                            jdef,
+                            cat_key,
+                            &cat_name,
+                            cat_ord,
+                            rkey,
+                            &resolved_rpath,
+                            kbit,
+                        ) {
+                            let idx = cat.recipes.len();
+                            let rid = RecipeId(idx as u16);
+                            rdef.id = rid;
+                            by_path_idx.insert(identity, idx);
+                            job_recipes.push(rid);
+                            cat.recipes.push(rdef);
+                        }
+                    }
+                }
+            }
+        }
+
+        //配方要求基础工位时只接受实体明示的替代品，包括琥珀石底座和瑞亚升级窑。
+        let workshops: std::collections::BTreeSet<_> = cat.recipes.iter()
+            .filter_map(|r| r.workshop_uri.as_deref()).collect();
+        for uri in workshops {
+            let doc = match registry.load_merged_json(vfs, uri) {
+                Ok(doc) => doc,
+                Err(e) => {
+                    log::warn!("无法读取工位 {uri} 的替代关系，原因是 {e}");
+                    continue;
+                }
+            };
+            if let Some(names) = doc.pointer("/entity_data/stonehearth:workshop/equivalents").and_then(Value::as_array) {
+                cat.workshop_equivalents.insert(uri.to_owned(), names.iter()
+                    .filter_map(Value::as_str).map(str::to_owned).collect());
+            }
+        }
+        cat
+    }
+
+    //只对比参与结算的字段，语言、图标与配方说明不影响联机。
+    pub(crate) fn simulation_data(&self) -> impl serde::Serialize + '_ {
+        let rows: Vec<_> = self.recipes.iter().map(|r| {
+            let ingredients: Vec<_> = r.ingredients.iter().map(|i| {
+                let ids = match &i.matcher {
+                    RecipeIngredientMatcher::Exact(id) => std::slice::from_ref(id),
+                    RecipeIngredientMatcher::Material(group) => group.as_ref(),
+                };
+                (&i.material, ids, i.count)
+            }).collect();
+            (&r.full_id, r.kingdom_mask, &r.job_alias, r.level_requirement, r.manual_unlock, &r.workshop_uri,
+                &r.work_effect, r.effort, r.work_units, ingredients, &r.produces)
+        }).collect();
+        (rows, &self.workshop_equivalents)
+    }
+
+    #[inline]
+    pub fn get(&self, id: RecipeId) -> &VanillaRecipeDef {
+        &self.recipes[id.0 as usize]
+    }
+
+    //未声明清单与主动清空配方是两种不同的状态。
+    pub fn recipes_for(&self, kingdom: usize, job_alias: &str) -> Option<&[RecipeId]> {
+        self.by_kingdom_job.get(kingdom)?.get(job_alias).map(Vec::as_slice)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn parse_recipe_file(
+    vfs: &ModVfs,
+    registry: &ModRegistry,
+    resources: &ResourceCatalog,
+    materials: &MaterialRegistry,
+    job: &super::jobs::VanillaJobDef,
+    cat_key: &str,
+    cat_name: &str,
+    cat_ord: i32,
+    recipe_key: &str,
+    vfs_path: &str,
+    kingdom_mask: u8,
+) -> Option<VanillaRecipeDef> {
+    let doc = registry.load_merged_json(vfs, vfs_path).ok()?;
+    let recipe_name = doc
+        .get("recipe_name")
+        .and_then(|v| v.as_str())
+        .map(resolve_text)
+        .unwrap_or_else(|| recipe_key.to_string());
+    let description = doc
+        .get("description")
+        .and_then(|v| v.as_str())
+        .map(resolve_text)
+        .unwrap_or_default();
+    let portrait_path = doc
+        .get("portrait")
+        .and_then(|v| v.as_str())
+        .and_then(|s| registry.resolve_uri(s, vfs_path).ok())
+        .filter(|p| vfs.contains_file(p));
+
+    let level_requirement = doc.get("level_requirement").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
+    let manual_unlock = doc.get("manual_unlock").and_then(|v| v.as_bool()).unwrap_or(false);
+    let workshop_uri = doc
+        .get("workshop")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    let effort = doc.get("effort").and_then(Value::as_f64).map(|v| v as f32);
+    let flavor = doc.get("flavor").and_then(Value::as_str).map(resolve_text).unwrap_or_default();
+    let job_alias = &job.job_alias;
+    let work_effect = doc.get("work_effect").and_then(Value::as_str)
+        .or(job.work_effect.as_deref()).unwrap_or_default().to_owned();
+    let work_units = doc.get("work_units").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+    let ordinal = doc.get("ordinal").and_then(|v| v.as_i64()).unwrap_or(100) as i32;
+
+    let mut produces = Vec::new();
+    if let Some(arr) = doc.get("produces").and_then(|v| v.as_array()) {
+        for p in arr {
+            let Some(item_uri) = p.get("item").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let count = p.get("count").and_then(|v| v.as_u64()).unwrap_or(1).max(1) as u16;
+            if let Some(rid) = resources.find(item_uri) {
+                produces.push((rid, count));
+            }
+        }
+    }
+    if produces.is_empty() {
+        return None;
+    }
+
+    let mut ingredients = Vec::new();
+    if let Some(arr) = doc.get("ingredients").and_then(|v| v.as_array()) {
+        for ing in arr {
+            let count = ing.get("count").and_then(|v| v.as_u64()).unwrap_or(1).max(1) as u16;
+            if let Some(uri) = ing.get("uri").and_then(|v| v.as_str()) {
+                let Some(rid) = resources.find(uri) else {
+                    return None;
+                };
+                let label = resources.get(rid).display_name.clone();
+                ingredients.push(VanillaIngredient {
+                    matcher: RecipeIngredientMatcher::Exact(rid),
+                    material: None,
+                    count,
+                    display_label: label,
+                });
+            } else if let Some(mat_expr) = ing.get("material").and_then(|v| v.as_str()) {
+                //只在加载时求交集。候选按物品编号升序，运行时直接二分匹配。
+                let Some((mask, extra_tags)) = materials.query_mask(mat_expr) else {
+                    log::warn!("配方 {vfs_path} 引用了未注册的材质 {mat_expr}");
+                    return None;
+                };
+                let candidates: Arc<[ResourceId]> = resources.ids().filter(|&id| {
+                    let meta = &resources.get(id).meta;
+                    meta.material_mask.contains_all(mask)
+                        && extra_tags.iter().all(|tag| meta.extra_tags.contains(tag))
+                }).collect();
+                if candidates.is_empty() {
+                    log::warn!("配方 {vfs_path} 缺少同时满足 {mat_expr} 的物品");
+                    return None;
+                }
+                let label = localize_material_expr(mat_expr);
+                ingredients.push(VanillaIngredient {
+                    matcher: RecipeIngredientMatcher::Material(candidates),
+                    material: Some(mat_expr.to_owned()),
+                    count,
+                    display_label: label,
+                });
+            } else {
+                log::warn!("配方 {vfs_path} 包含无法识别的原料");
+                return None;
+            }
+        }
+    }
+
+    let icon_path = portrait_path
+        .clone()
+        .or_else(|| resources.get(produces[0].0).icon_path.clone());
+    let job_short = job_alias.rsplit(':').next().unwrap_or(job_alias);
+    let full_id = if job_alias.starts_with("stonehearth:jobs:") {
+        format!("{job_short}:{recipe_key}")
+    } else {
+        format!("{job_alias}:{recipe_key}")
+    };
+
+    Some(VanillaRecipeDef {
+        id: RecipeId(0),
+        key: recipe_key.to_string(),
+        full_id,
+        kingdom_mask,
+        job_alias: job_alias.to_string(),
+        category_key: cat_key.to_string(),
+        category_name: cat_name.to_string(),
+        category_ordinal: cat_ord,
+        ordinal,
+        recipe_name,
+        description,
+        flavor,
+        work_effect,
+        icon_path,
+        portrait_path,
+        level_requirement,
+        manual_unlock,
+        workshop_uri,
+        effort,
+        work_units,
+        ingredients,
+        produces,
+    })
+}
+
+fn localize_material_expr(expr: &str) -> String {
+    let key = expr
+        .split_whitespace()
+        .find(|t| *t != "resource")
+        .unwrap_or(expr)
+        .to_ascii_lowercase();
+    let i18n_key = format!("stonehearth.ui.data.constants.{key}_resource_name");
+    let tr = crate::i18n::t(&i18n_key);
+    if tr != i18n_key {
+        return tr;
+    }
+    match key.as_str() {
+        "wood" => "任意木材".to_string(),
+        "stone" => "任意石料".to_string(),
+        "clay" => "任意黏土".to_string(),
+        "clay_brick" => "黏土砖".to_string(),
+        "fiber" => "任意植物纤维".to_string(),
+        "thread" => "纱线".to_string(),
+        "cloth" => "布匹".to_string(),
+        "leather" => "皮革".to_string(),
+        "pelt" => "毛皮".to_string(),
+        "herb" => "任意草药".to_string(),
+        "food" | "raw_food" => "食材".to_string(),
+        "meat" => "肉类".to_string(),
+        "ingot" => "金属锭".to_string(),
+        "ore" => "矿石".to_string(),
+        _ => expr.to_string(),
+    }
+}

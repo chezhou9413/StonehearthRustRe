@@ -1,0 +1,61 @@
+{
+  "native": { "library": "bin/sh_core.dll", "defs": "data/native.json" },
+  "info": {
+    "name": "Stonehearth Rust 核心玩法",
+    "namespace": "sh_core",
+    "author": "StonehearthRustRe",
+    "description": "项目的基础物品、建筑选材、工坊、搬运规则和城镇事件。扩展可通过清单补丁或原生 DLL 调整这些内容。",
+    "version": 2,
+    "dependencies": ["stonehearth"]
+  },
+  "overrides": {
+    "stonehearth/data/rigs/entities/monster/mammoth/mammoth/effects/combat_1h_forehand.json": "stonehearth/data/rigs/entities/monster/mammoth/mammoth/effects/bite.json",
+    "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breathe.json": "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breath.json"
+  },
+  "mixintos": {
+    "stonehearth/data/horde/particles/titan/corrupt_squid/death/corrupt_squid.explosion_main.rays.cubemitter.json": "file(data/effects/particle_cube.json)",
+    "stonehearth/data/horde/particles/titan/corrupt_squid/death/corrupt_squid.explosion_aftermath.rays.cubemitter.json": "file(data/effects/particle_cube.json)",
+    "stonehearth/data/constants.json": "file(data/defs/combat.json)",
+    "stonehearth:trapper:trapping_grounds": "file(data/defs/trapping_grounds.json)",
+    "stonehearth/data/rigs/entities/humans/effects/light_fire.json": "file(data/effects/light_fire.json)",
+    "stonehearth/data/rigs/entities/humans/effects/whistle.json": "file(data/effects/shepherd_whistle.json)",
+    "stonehearth/data/rigs/entities/corruption/tentacle/effects/spawn.json": "file(data/effects/tentacle_spawn.json)",
+    "stonehearth/data/rigs/entities/gizmos/titan_slayer/effects/charged.json": "file(data/effects/charged_loop.json)"
+  },
+  "aliases": {
+    "resources": "file(data/defs/resources.json)",
+    "embark": "file(data/defs/embark.json)",
+    "careers": "file(data/defs/careers.json)",
+    "hauling": "file(data/defs/hauling.json)",
+    "harvesting": "file(data/defs/harvesting.json)",
+    "farming": "file(data/defs/farming.json)",
+    "herding": "file(data/defs/herding.json)",
+    "animal_products": "file(data/defs/animal_products.json)",
+    "animal_work": "file(data/defs/animal_work.json)",
+    "labor": "file(data/defs/labor.json)",
+    "meals": "file(data/defs/meals.json)",
+    "meal_thoughts": "file(data/defs/meal_thoughts.json)",
+    "creature_combat": "file(data/defs/creature_combat.json)",
+    "forest_tribute": "file(data/defs/forest_tribute.json)",
+    "titan_tentacles": "file(data/defs/titan_tentacles.json)",
+    "sleep": "file(data/defs/sleep.json)",
+    "health": "file(data/defs/health.json)",
+    "rescue": "file(data/defs/rescue.json)",
+    "tonics": "file(data/defs/tonics.json)",
+    "town_bonuses": "file(data/defs/town_bonuses.json)",
+    "firepit": "file(data/defs/firepit.json)",
+    "goblin_tribute": "file(data/defs/goblin_tribute.json)",
+    "amberstone": "file(data/defs/amberstone.json)",
+    "orc_war": "file(data/defs/orc_war.json)",
+    "workshop": "file(data/defs/workshop.json)",
+    "shop": "file(data/defs/shop.json)",
+    "recipe_unlocks": "file(data/defs/recipe_unlocks.json)",
+    "treasure": "file(data/defs/treasure.json)",
+    "building": "file(data/defs/building.json)",
+    "starter_cabin": "file(data/defs/starter_cabin.json)",
+    "construction": "file(data/defs/construction.json)",
+    "building_monitor": "file(data/defs/building_monitor.json)",
+    "building_completion": "file(data/defs/building_completion.json)",
+    "settlement_events": "file(data/settlement_events.json)"
+  }
+}

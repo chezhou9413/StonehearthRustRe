@@ -1,0 +1,12 @@
+{
+  "restock":      { "order": "haul",  "priority": [0.20, 0.70] },
+  "harvest":      { "order": "haul",  "priority": [0.60, 0.80] },
+  "farming_harvest": { "order": "job", "priority": [0.48, 0.56] },
+  "clearing":     { "order": "haul",  "priority": [0.60, 0.80] },
+  "placement":    { "order": "haul",  "priority": [0.40, 0.93] },
+  "common_tasks": { "order": "haul",  "priority": [0.16, 0.16] },
+  "build":        { "order": "build", "priority": [0.40, 0.56] },
+  "mining":       { "order": "mine",  "priority": [0.40, 0.40] },
+  "harvest_resource": [0.50, 1.00],
+  "clear_item": [0.00, 0.50]
+}

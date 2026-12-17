@@ -1,0 +1,170 @@
+use glam::{IVec3, Vec3};
+
+use super::{FarmPlotState, dispatch, work};
+use crate::ai::JobCapabilities;
+use crate::nav::FailureCooldowns;
+use crate::pathfinder::{find_path, find_path_to_any};
+use crate::scheduler::{drop_cells, fresh_food, place_owned_resource};
+use crate::storage::ItemQuality;
+use crate::work_supplies::placement;
+use crate::{AnimState, CitizenTask, GameWorld, ResourceId, SimEvent};
+
+//增产专长从第二株开始生效，整轮采收使用同一增量。
+pub(crate) fn increment(world: &GameWorld, i: usize) -> u16 {
+    let c = &world.citizens[i];
+    let rules = &world.resources.farming;
+    if world.job_benefits(c).harvest_bonus { rules.bonus_increment } else { 1 }
+}
+
+//收获篮按整轮结算经验，每株独立掉落附产物。枯株不再产出主产品。
+pub(super) fn gather(world: &mut GameWorld, i: usize, plot_idx: usize, increment: u16) {
+    let plot = &mut world.farm_plots[plot_idx];
+    let (pos, owner, cell) = (plot.world_center(), plot.owner, plot.cell);
+    let crop = match plot.state {
+        FarmPlotState::Mature { crop, .. } | FarmPlotState::Withered { crop } => crop,
+        _ => return,
+    };
+    let state = std::mem::replace(&mut plot.state, FarmPlotState::TilledEmpty);
+    world.crop_growth.replace(plot_idx, state, plot.state);
+    world.farm_requests[owner as usize] = true;
+    let crops = world.crops.clone();
+    let def = crops.get(crop);
+    if let Some(table) = &def.harvest_loot { world.drop_loot_table(owner, cell, table); }
+    //每株都触发园艺爱好，清理枯株没有产物也不发新篮经验。
+    crate::world_gameplay::traits::plant_contact(world, i);
+    if matches!(state, FarmPlotState::Withered { .. }) { return; }
+    let kind = def.drop_resource;
+    let first = world.citizens[i].carrying.is_none();
+    if first {
+        let food = fresh_food(world, kind);
+        let c = &mut world.citizens[i];
+        c.carrying = Some(kind);
+        c.carrying_quality = ItemQuality::Normal;
+        c.carrying_maker = None;
+        c.carrying_component = None;
+        c.carrying_voxels = 0;
+        c.carrying_food = food;
+        world.award_crop_xp(i, crop);
+    }
+    let spec = world.resources.get(kind).meta.food.as_ref();
+    world.citizens[i].carrying_food.add_harvest(if first { 1 } else { increment }, spec);
+    world.events.push(SimEvent::FarmCropHarvested { pos, crop, owner, citizen_id: world.citizens[i].id });
+}
+
+//原版在下一次追加将达到或超过容量时停手。没有堆叠组件的树苗一次只取一株。
+pub(super) fn cannot_add(world: &GameWorld, i: usize, increment: u16) -> bool {
+    let c = &world.citizens[i];
+    c.carrying.is_some_and(|kind| {
+        c.carrying_quality != ItemQuality::Normal
+            || c.carrying_maker.is_some()
+            || c.carrying_voxels > 0
+            || c.carrying_food.harvest_stacks == 0
+            || c.carrying_food.harvest_stacks.saturating_add(increment)
+                >= world.resources.get(kind).meta.max_stacks
+    })
+}
+
+//相邻作物采完后，尚有余量的篮子可带到有同类产物的下一块田继续采收。
+fn another_field(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool {
+    let c = &world.citizens[i];
+    let Some(carrying) = c.carrying else { return false };
+    if !JobCapabilities::for_citizen(world, c).harvest_field {
+        return false;
+    }
+    let (start, owner) = (c.cell_pos(), c.owner);
+    let jobs = dispatch::FieldJobs::collect(world, Some((owner, carrying)));
+    let Some((idx, kind, goals)) = dispatch::pick_field(world, c, &jobs, true) else {
+        return false;
+    };
+    let amount = increment(world, i);
+    if goals.contains(&start) {
+        return work::begin(world, i, idx, kind, amount, Vec::new());
+    }
+    *budget -= 1;
+    let Some(path) = find_path_to_any(&world.terrain, start, &goals) else {
+        let cell = world.farm_plots[idx].cell;
+        world.cooldowns.mark_failed(FailureCooldowns::pack_cell(3, cell), world.tick_count);
+        return false;
+    };
+    work::begin(world, i, idx, kind, amount, path)
+}
+
+//卸货避开水域、障碍和堆场，散货占格交给通用落物搜索核对。
+fn clean_drop_cell(world: &GameWorld, cell: IVec3) -> bool {
+    world.terrain.is_walkable(cell.x, cell.y, cell.z)
+        && world.terrain.get(cell.x, cell.y, cell.z).is_air()
+        && !world.is_plot_blocked_by_obstacle(cell)
+        && !world.stockpile_lookup.contains_key(&cell)
+}
+
+//只有可以为本城搬运的居民才会把收获物带往货位。
+fn can_deliver(world: &GameWorld, i: usize) -> bool {
+    let c = &world.citizens[i];
+    c.working_for.is_none() && c.hand_owner() == c.owner && !world.town(c.owner).town_alert
+        && world.current_order(c).0 == crate::PartyOrder::None && JobCapabilities::for_citizen(world, c).haul
+}
+
+//不能直接送仓时才在田边寻找卸货位置，半篮留到下一轮决定去向。
+pub(super) fn finish(world: &mut GameWorld, i: usize, full: bool, budget: &mut usize) {
+    world.citizens[i].path.clear();
+    if full && *budget > 0 && !can_deliver(world, i) {
+        let span = u32::from(world.resources.farming.drop_radius) + 1;
+        let start = world.citizens[i].cell_pos();
+        let owner = world.citizens[i].hand_owner();
+        let mut delta = || {
+            let steps = (world.next_rand_u32() % span) as i32;
+            if world.next_rand_f32() < 0.5 { -steps } else { steps }
+        };
+        let p = start + IVec3::new(delta(), 0, delta());
+        let same_town = world.players.len() <= 1
+            || world.territory_at(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)) == owner;
+        if p != start && same_town && placement::ground_free(world, i, p) && world.topology.are_connected(start, p) {
+            *budget -= 1;
+            if let Some(path) = find_path(&world.terrain, start, p) { world.citizens[i].path = path.into(); }
+        }
+    }
+    world.citizens[i].task = CitizenTask::DropHarvest { target: None };
+    world.citizens[i].set_anim(AnimState::CarryIdle, true);
+}
+
+//拆田或紧急中断时立即交还手中作物，常规卸货通过放货任务执行。
+pub(crate) fn put_down(world: &mut GameWorld, i: usize) {
+    let (stand, front, owner) = {
+        let c = &world.citizens[i];
+        let stand = c.cell_pos();
+        let front = stand + IVec3::new(c.yaw.sin().round() as i32, 0, c.yaw.cos().round() as i32);
+        (stand, front, c.hand_owner())
+    };
+    let Some(item) = world.citizens[i].take_hand_cargo() else { return };
+    //优先面前的空格，收获区拥挤时沿用通用落物搜索，归属始终跟随这篮收获。
+    let center = if clean_drop_cell(world, front)
+        && (world.players.len() <= 1 || world.territory_at(front.as_vec3() + Vec3::new(0.5, 0.0, 0.5)) == owner)
+    { front } else { stand };
+    let cell = drop_cells(world, center, 1, Some(owner)).first().copied().unwrap_or(stand);
+    let at = place_owned_resource(world, item.resource_id(), cell, None, Some(owner));
+    let drop = &mut world.dropped_items[at];
+    drop.quality = item.quality;
+    drop.maker = item.maker;
+    drop.component_id = item.component_id.or(drop.component_id);
+    drop.food = item.food;
+    drop.build_voxels = item.build_voxels;
+}
+
+//有同类农活时带上半篮继续采摘。常规卸货与搬运共用站位预约、放下动作和交接前复核。
+pub(crate) fn step_drop(world: &mut GameWorld, i: usize, budget: &mut usize) -> Option<ResourceId> {
+    let Some(kind) = world.citizens[i].carrying else {
+        let c = &mut world.citizens[i];
+        c.task = CitizenTask::Idle;
+        c.idle_timer = 0.01;
+        c.set_anim(AnimState::Idle, false);
+        return None;
+    };
+    if !cannot_add(world, i, increment(world, i)) && (*budget == 0 || another_field(world, i, budget)) {
+        return None;
+    }
+    if can_deliver(world, i) { return Some(kind); }
+    let target = placement::drop_target(world, i);
+    world.citizens[i].task = CitizenTask::DropHarvest { target };
+    crate::hauling::advance_loose(world, i, target, budget);
+    None
+}

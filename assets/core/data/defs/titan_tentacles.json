@@ -1,0 +1,8 @@
+{
+  "trap": "stonehearth/data/gm/campaigns/titan_gary/arcs/trigger/titan_gary/encounters/spawn_tentacle_traps.json",
+  "siege": "stonehearth/data/gm/campaigns/titan_gary/arcs/trigger/titan_gary/encounters/destroy_building.json",
+  "retaliation": "stonehearth/data/gm/campaigns/titan_gary/arcs/trigger/titan_gary/encounters/damage_titan_slightly.json",
+  "debuff": "stonehearth:buffs:tentacle_snared",
+  "placement_tries": 100,
+  "search_radius": 3
+}

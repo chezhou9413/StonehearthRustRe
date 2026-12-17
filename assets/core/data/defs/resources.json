@@ -1,0 +1,122 @@
+{
+   "type": "index",
+   "resources": {
+      "wood": {
+         "uri": "stonehearth:resources:wood:oak_log",
+         "display_name": "木材",
+         "category": "wood",
+         "qb": "stonehearth/entities/resources/wood/oak_log/oak_log.qb",
+         "icon": "stonehearth/entities/resources/wood/oak_log/log.png",
+         "scale": 0.10,
+         "ordinal": 1
+      },
+      "stone": {
+         "uri": "stonehearth:resources:stone:hunk_of_stone",
+         "display_name": "石料",
+         "category": "stone",
+         "qb": "stonehearth/entities/resources/stone/hunk_of_stone/hunk_of_stone.qb",
+         "icon": "stonehearth/entities/resources/stone/stone.png",
+         "scale": 0.10,
+         "ordinal": 2
+      },
+      "berry": {
+         "uri": "stonehearth:food:berries:berry_basket",
+         "display_name": "浆果",
+         "category": "food",
+         "qb": "stonehearth/entities/food/berries/berry_basket/berry_basket.qb",
+         "icon": "stonehearth/entities/food/berries/berry_basket/berry_basket.png",
+         "scale": 0.10,
+         "ordinal": 3
+      },
+      "fiber": {
+         "uri": "stonehearth:resources:fiber:silkweed_bundle",
+         "display_name": "纤维",
+         "category": "fiber",
+         "qb": "stonehearth/entities/resources/fiber/silkweed_bundle/silkweed_bundle.qb",
+         "icon": "stonehearth/entities/resources/fiber/silkweed_bundle/silkweed_bundle.png",
+         "scale": 0.10,
+         "ordinal": 4
+      },
+      "turnip": {
+         "uri": "stonehearth:food:turnip:turnip_basket",
+         "display_name": "萝卜篮",
+         "category": "food",
+         "qb": "stonehearth/entities/food/turnip/turnip_basket/turnip_basket.qb",
+         "icon": "stonehearth/entities/food/turnip/turnip_basket/turnip_basket.png",
+         "scale": 0.10,
+         "ordinal": 5
+      },
+      "carrot": {
+         "uri": "stonehearth:food:carrot:carrot_basket",
+         "display_name": "胡萝卜篮",
+         "category": "food",
+         "qb": "stonehearth/entities/food/carrot/carrot_basket/carrot_basket.qb",
+         "icon": "stonehearth/entities/food/carrot/carrot_basket/carrot_basket.png",
+         "scale": 0.10,
+         "ordinal": 6
+      },
+      "pumpkin": {
+         "uri": "stonehearth:food:pumpkin:pumpkin_basket",
+         "display_name": "南瓜篮",
+         "category": "food",
+         "qb": "stonehearth/entities/food/pumpkin/pumpkin_basket/pumpkin_basket.qb",
+         "icon": "stonehearth/entities/food/pumpkin/pumpkin_basket/pumpkin_basket.png",
+         "scale": 0.10,
+         "ordinal": 7
+      },
+      "corn": {
+         "uri": "stonehearth:food:corn:corn_basket",
+         "display_name": "玉米篮",
+         "category": "food",
+         "qb": "stonehearth/entities/food/corn/corn_basket/corn_basket.qb",
+         "icon": "stonehearth/entities/food/corn/corn_basket/corn_basket.png",
+         "scale": 0.10,
+         "ordinal": 8
+      },
+      "wheat": {
+         "uri": "stonehearth:food:wheat:wheat_bale",
+         "display_name": "小麦捆",
+         "category": "food",
+         "qb": "stonehearth/entities/food/wheat_bale/wheat_bale.qb",
+         "icon": "stonehearth/entities/food/wheat_bale/wheat_bale.png",
+         "scale": 0.10,
+         "ordinal": 9
+      },
+      "golem_harvesting": {
+         "uri": "stonehearth:monsters:golems:golem_harvesting",
+         "golem": true,
+         "ordinal": 10
+      },
+      "golem_mining": {
+         "uri": "stonehearth:monsters:golems:golem_mining",
+         "golem": true,
+         "ordinal": 11
+      },
+      "golem_restocking": {
+         "uri": "stonehearth:monsters:golems:golem_restocking",
+         "golem": true,
+         "ordinal": 12
+      },
+      "golem_restocking_auto": {
+         "uri": "stonehearth:monsters:golems:golem_restocking:auto",
+         "golem": true,
+         "ordinal": 13
+      },
+      "mystery_chest": {
+         "uri": "stonehearth:decoration:loot_chest",
+         "ordinal": 14
+      },
+      "lucky_pot": {
+         "uri": "stonehearth:weather:lucky:pot_of_gold",
+         "ordinal": 15
+      },
+      "goblin_skull_trophy": {
+         "uri": "stonehearth:monsters:goblins:skull_trophy",
+         "ordinal": 16
+      },
+      "goblin_boss_banner": {
+         "uri": "stonehearth:monsters:goblins:boss_banner",
+         "ordinal": 17
+      }
+   }
+}

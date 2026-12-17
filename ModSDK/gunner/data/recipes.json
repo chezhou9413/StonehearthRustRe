@@ -1,0 +1,22 @@
+{
+  "craftable_recipes": {
+    "gunner_arms": {
+      "name": "铜翼火器",
+      "ordinal": 6,
+      "recipes": {
+        "gunner_sparrow": {
+          "recipe": "file(recipes/sparrow.json)"
+        },
+        "gunner_jay": {
+          "recipe": "file(recipes/jay.json)"
+        },
+        "gunner_echo": {
+          "recipe": "file(recipes/echo.json)"
+        },
+        "gunner_falcon": {
+          "recipe": "file(recipes/falcon.json)"
+        }
+      }
+    }
+  }
+}

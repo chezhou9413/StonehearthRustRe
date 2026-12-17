@@ -1,0 +1,602 @@
+use std::collections::HashMap;
+
+use glam::{IVec2, IVec3, Vec3};
+use sh_assets::building_template::{BuildMaterial, BuildVoxelKind, CompiledBlueprint, WallView};
+
+use crate::storage::{ContainerStorage, ItemQuality};
+
+// 建筑工地的原版生命周期：规划蓝图 -> 清障 -> 砌筑（支持暂停）-> 安装门窗家具 -> 拆脚手架 -> 竣工
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ConstructionPhase {
+    Designing,
+    Clearing,
+    Building,
+    PlacingFixtures,
+    TeardownScaffolding,
+    Demolishing,
+    Completed,
+    Paused,
+}
+
+impl ConstructionPhase {
+    //竣工和拆房都先撤人，再拆除临时通道。
+    pub fn evacuating(self) -> bool {
+        matches!(self, Self::TeardownScaffolding | Self::Demolishing)
+    }
+
+    //工地面板显示的当前阶段。
+    pub fn label(self) -> &'static str {
+        match self {
+            ConstructionPhase::Designing => "规划蓝图（请确认开始建造）",
+            ConstructionPhase::Clearing => "清理地基障碍中",
+            ConstructionPhase::Building => "消耗建材砌筑中",
+            ConstructionPhase::PlacingFixtures => "安装门窗与家具中",
+            ConstructionPhase::TeardownScaffolding => "竣工收尾中",
+            ConstructionPhase::Demolishing => "正在拆除",
+            ConstructionPhase::Completed => "已竣工",
+            ConstructionPhase::Paused => "施工已暂停",
+        }
+    }
+}
+
+// 建筑蓝图中的单个实体方块
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SiteVoxel {
+    pub structure: u32,
+    pub world_cell: IVec3,
+    pub color: [f32; 3],
+    pub kind: BuildVoxelKind,
+    pub mat: BuildMaterial,
+    pub wall: WallView,
+    pub placed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_by: Option<u32>,
+    pub skip_until: f32,
+}
+
+//按实际工作面搭建的木质脚手架格。
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ScaffoldCell {
+    pub cell: IVec3,
+    pub normal_xz: IVec2,
+    pub is_top_of_col: bool,
+    pub built: bool,
+    pub removed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_by: Option<u32>,
+    pub skip_until: f32,
+}
+
+// 供居民上下攀爬脚手架的木梯格
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LadderCell {
+    pub cell: IVec3,
+    pub normal_xz: IVec2,
+    pub built: bool,
+    pub removed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_by: Option<u32>,
+    pub skip_until: f32,
+}
+
+// 建筑蓝图配套的门窗与室内外家具
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SiteFixture {
+    pub quality: Option<ItemQuality>,
+    pub delivered: Option<crate::storage::CarriedItem>,
+    pub delivered_reserve: Option<String>,
+    pub uri: String,
+    pub cell: IVec3,
+    pub yaw: f32,
+    pub wall_mounted: bool,
+    pub placed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_by: Option<u32>,
+    pub skip_until: f32,
+}
+
+// 世界中的一座建筑工地/已竣工建筑
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ConstructionSite {
+    pub owner: u8,
+    pub id: u32,
+    pub name: String,
+    pub origin: IVec3,
+    pub size: IVec3,
+    pub sunk_floor: bool,
+    //仅保留原始设计参数，工人的施工进度和预约不写入模板。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design: Option<sh_assets::building_template::design::Design>,
+    pub phase: ConstructionPhase,
+    //开工时刻和实际完成的施工工序用于判断是否举行竣工庆祝。
+    pub(crate) started_at: f32,
+    pub(crate) demolition_time: f32,
+    pub(crate) plan_steps: u32,
+    //由工地体素和地面重新推导，存档和联机不用携带整张依赖图。
+    #[serde(skip)]
+    pub(crate) plan: crate::build_scheduler::plan::Plan,
+    pub(crate) unveil: Option<crate::build_scheduler::completion::Unveil>,
+    pub voxels: Vec<SiteVoxel>,
+    pub scaffolds: Vec<ScaffoldCell>,
+    pub ladders: Vec<LadderCell>,
+    pub fixtures: Vec<SiteFixture>,
+    pub clear_nodes: Vec<u32>,
+    pub excavation: Vec<crate::mining::MiningCell>,
+    #[serde(skip)]
+    pub mesh_dirty: bool,
+    pub free_build: bool,
+    pub missing_reason: Option<String>,
+    #[serde(default)]
+    pub paused_resume_phase: Option<ConstructionPhase>,
+    #[serde(default)]
+    pub unreachable_cells: Vec<IVec3>,
+}
+
+impl ConstructionSite {
+    //展示进度和计算物资时沿用暂停前的工序，派工仍检查当前状态。
+    pub fn work_phase(&self) -> ConstructionPhase {
+        if self.phase == ConstructionPhase::Paused {
+            self.paused_resume_phase.unwrap_or(self.phase)
+        } else { self.phase }
+    }
+
+    //每个构件单独取整，正在建造或拆除时只统计仍在原位的格子。
+    pub(crate) fn net_worth(&self, resources: &sh_assets::defs::ResourceCatalog) -> u32 {
+        let multiplier = resources.vanilla.as_ref().map_or(2.0, |v| v.constants.structure_worth);
+        let mut areas = Vec::<u32>::new();
+        for v in self.voxels.iter().filter(|v| v.placed) {
+            let id = v.structure as usize;
+            if areas.len() <= id { areas.resize(id + 1, 0); }
+            areas[id] += 1;
+        }
+        areas.into_iter().filter(|&n| n != 0)
+            .map(|n| (f64::from(n) * multiplier).powf(0.7).round() as u32).sum()
+    }
+
+    //原版模板与手绘图纸都已保留独立墙段。压缩编号时不再把转角柱拆成新构件。
+    pub fn from_blueprint(id: u32, bp: &CompiledBlueprint, origin: IVec3) -> Self {
+        let mut voxels = Vec::with_capacity(bp.voxels.len());
+
+        let mut structures = HashMap::new();
+        for v in &bp.voxels {
+            let wc = origin + v.local;
+            let next = structures.len() as u32;
+            let structure = *structures.entry(v.structure).or_insert(next);
+            voxels.push(SiteVoxel {
+                structure,
+                world_cell: wc,
+                color: v.color,
+                kind: v.kind,
+                mat: v.mat,
+                wall: v.wall,
+                placed: false,
+                reserved_by: None,
+                skip_until: 0.0,
+            });
+        }
+
+        let fixtures: Vec<SiteFixture> = bp
+            .fixtures
+            .iter()
+            .map(|f| SiteFixture {
+                quality: f.quality.map(ItemQuality::from_u8),
+                delivered: None,
+                delivered_reserve: None,
+                uri: f.uri.clone(),
+                cell: origin + f.local_pos,
+                yaw: (f.rotation_deg as f32).to_radians(),
+                wall_mounted: f.wall_mounted,
+                placed: false,
+                reserved_by: None,
+                skip_until: 0.0,
+            })
+            .collect();
+
+        //施工编号压缩后仍可找回每段墙所属的原房间，房间和屋面的编辑编号保持不变。
+        let mut design = bp.design.clone();
+        if let Some(plan) = &mut design {
+            let mut parts = std::mem::take(&mut plan.parts);
+            for (original, compact) in structures {
+                if let Some(part) = parts.remove(&original) { plan.parts.insert(compact, part); }
+            }
+        }
+        Self {
+            id,
+            owner: 0,
+            name: bp.display_name.clone(),
+            origin,
+            size: bp.size,
+            sunk_floor: bp.sunk_floor,
+            design,
+            phase: ConstructionPhase::Designing,
+            started_at: 0.0,
+            demolition_time: 0.0,
+            plan_steps: 0,
+            plan: Default::default(),
+            unveil: None,
+            voxels,
+            scaffolds: Vec::new(),
+            ladders: Vec::new(),
+            fixtures,
+            clear_nodes: Vec::new(),
+            excavation: Vec::new(),
+            mesh_dirty: true,
+            free_build: false,
+            missing_reason: None,
+            paused_resume_phase: None,
+            unreachable_cells: Vec::new(),
+        }
+    }
+
+    //复原可用于开工检查及保存模板的设计，不包含施工进度、搬运和支架。
+    pub fn to_blueprint(&self) -> CompiledBlueprint {
+        use sh_assets::building_template::{BlueprintFixture, BlueprintVoxel};
+        CompiledBlueprint {
+            id: self.id.to_string(),
+            display_name: self.name.clone(),
+            design: self.design.clone(),
+            preview_png: None,
+            size: self.size,
+            sunk_floor: self.sunk_floor,
+            material_voxels: BuildMaterial::counts(self.voxels.iter().map(|v| v.mat)),
+            voxels: self.voxels.iter().map(|v| BlueprintVoxel {
+                local: v.world_cell - self.origin,
+                color: v.color, kind: v.kind, mat: v.mat, wall: v.wall, structure: v.structure,
+            }).collect(),
+            fixtures: self.fixtures.iter().map(|f| BlueprintFixture {
+                quality: f.quality.map(|q| q as u8),
+                uri: f.uri.clone(), local_pos: f.cell - self.origin,
+                rotation_deg: (f.yaw.to_degrees().round() as i32).rem_euclid(360),
+                wall_mounted: f.wall_mounted,
+            }).collect(),
+            meta: Default::default(),
+        }
+    }
+
+    //只统计还没砌好的结构，实际材料保存在工人手上或货源中。
+    pub fn remaining_voxels(&self) -> [u32; 4] {
+        if let Some(remaining) = self.plan.remaining_materials() { return remaining; }
+        let mut counts = [0u32; 4];
+        for v in self.voxels.iter().filter(|v| !v.placed) {
+            counts[v.mat as usize] += 1;
+        }
+        counts
+    }
+
+    // 返回当前尚未砌筑的最低楼层 Y 坐标
+    pub fn active_build_y(&self) -> Option<i32> {
+        self.voxels
+            .iter()
+            .filter(|v| !v.placed)
+            .map(|v| v.world_cell.y)
+            .min()
+    }
+
+    pub fn placed_voxel_count(&self) -> usize {
+        self.voxels.iter().filter(|v| v.placed).count()
+    }
+
+    //等待临时梯子和脚手架都清理完才正式竣工。
+    pub(crate) fn has_supports(&self) -> bool {
+        self.scaffolds.iter().any(|s| s.built && !s.removed)
+            || self.ladders.iter().any(|l| l.built && !l.removed)
+    }
+
+    //只统计已经搭好、尚未拆除的支架和临时木梯。
+    pub fn active_support_counts(&self) -> (usize, usize) {
+        let scaffolds = self.scaffolds.iter().filter(|s| s.built && !s.removed).count();
+        let ladders = self.ladders.iter().filter(|l| l.built && !l.removed).count();
+        (scaffolds, ladders)
+    }
+
+    pub fn placed_fixture_count(&self) -> usize {
+        self.fixtures.iter().filter(|f| f.placed).count()
+    }
+
+    pub fn bounds_xz(&self) -> (IVec2, IVec2) {
+        (
+            IVec2::new(self.origin.x, self.origin.z),
+            IVec2::new(self.origin.x + self.size.x - 1, self.origin.z + self.size.z - 1),
+        )
+    }
+
+    pub fn center_world(&self) -> Vec3 {
+        Vec3::new(
+            self.origin.x as f32 + self.size.x as f32 * 0.5,
+            self.origin.y as f32 + self.size.y as f32 * 0.5,
+            self.origin.z as f32 + self.size.z as f32 * 0.5,
+        )
+    }
+}
+
+// 原版灯具照明开关策略（对齐 stonehearth:lamp -> light_policy）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum LampMode {
+    #[default]
+    None,
+    WhenDark,
+    AlwaysOn,
+    ManualOff,
+}
+
+//陷阱接触后还要等合拢动作结束，炮台出膛后直接等待下一轮。
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum GizmoPhase { Ready, Closing, Cooldown }
+
+//机关在动作生效帧只结算一次，收势与冷却沿用同一开始时刻。
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GizmoState {
+    pub kind: sh_assets::defs::ResourceId,
+    pub started: Option<f32>,
+    pub target: Option<u32>,
+    pub yaw: f32,
+    //出手后保留当前目标供下一轮比较，防御仅针对本次夹击。
+    pub(crate) phase: GizmoPhase,
+    pub(crate) response: crate::combat::defense::Response,
+}
+
+//结界的下一次脉冲随摆放实体保存，重新安装时再从头计时。
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TitanWard {
+    pub kind: sh_assets::defs::ResourceId,
+    pub(crate) next_pulse: Option<f32>,
+}
+
+//放置在世界中的家具、门窗、装饰、箱柜或工坊实体
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PlacedFurniture {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component_id: Option<std::num::NonZeroU32>,
+    pub delivery: crate::installation::Delivery,
+    pub should_restock: bool,
+    pub owner: u8,
+    pub id: u32,
+    pub uri: String,
+    pub cell: IVec3,
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub built: bool,
+    pub blocks_walk: bool,
+    pub building_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_by: Option<u32>,
+    pub quality: ItemQuality,
+    pub maker: Option<u32>,
+    pub owner_citizen: Option<u32>,
+    pub occupant_citizen: Option<u32>,
+    #[serde(default)]
+    pub for_travelers: bool,
+    pub locked: bool,
+    //可破坏的门扇与结界不占用炮台和陷阱名额。
+    pub door_work_units: Option<u32>,
+    pub titan_ward: Option<TitanWard>,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub storage: Option<ContainerStorage>,
+    //可用次数随安装实物保存，动作参数从当前物品定义取值。
+    #[serde(default)]
+    pub max_ammo: u32,
+    #[serde(default)]
+    pub ammo: u32,
+    #[serde(default)]
+    pub siege_is_turret: bool,
+    #[serde(default)]
+    pub gizmo: Option<GizmoState>,
+    #[serde(default)]
+    pub stall_cooldown_hours: f32,
+    #[serde(default)]
+    pub lamp_mode: LampMode,
+    //只有带火塘组件的家具才需要工人添柴或提供围坐位置。
+    pub fire: crate::firepit::FireState,
+    //按原版家具的床位组件判定能否入住、养伤和接待旅人。
+    pub is_bed: bool,
+    pub safety_point: bool,
+    //场景宝箱与普通储物箱分开，后者才参与仓储调度。
+    pub treasure: Option<crate::treasure::TreasureSource>,
+}
+
+impl PlacedFurniture {
+    //整栋模板和单独摆放的设施共用物品定义。
+    pub(crate) fn init_storage(&mut self, catalog: &sh_assets::defs::ResourceCatalog) {
+        let low = self.uri.split_once(':').map_or(self.uri.as_str(), |(_, name)| name).to_ascii_lowercase();
+        if let Some(def) = catalog.find(&self.uri).map(|id| catalog.get(id)) {
+            if def.meta.open_loot {
+                self.treasure = Some(crate::treasure::TreasureSource::World);
+                if let Some(data) = &catalog.vanilla
+                    && let Some(health) = data.treasure.objects[&self.uri].health {
+                    self.hp = health;
+                    self.max_hp = health;
+                }
+                return;
+            }
+            self.is_bed = def.meta.furniture.as_ref().is_some_and(|spec| spec.is_bed);
+            self.safety_point = def.meta.furniture.as_ref().is_some_and(|spec| spec.safety_point);
+            if let Some(door) = def.meta.furniture.as_ref().and_then(|spec| spec.door.as_ref()?.durability) {
+                self.max_hp = door.health;
+                self.hp = door.health;
+                self.door_work_units = Some(door.work_units);
+            }
+            if let Some(ward) = &def.meta.titan_ward {
+                self.max_hp = ward.durability.health;
+                self.hp = self.max_hp;
+                self.titan_ward = Some(TitanWard { kind: def.id, next_pulse: None });
+            }
+            if let Some(spec) = def.meta.storage.as_ref() {
+                self.storage = Some(ContainerStorage::new_with_flags(
+                    spec.capacity,
+                    spec.is_input_bin,
+                    spec.is_output_box,
+                    spec.single_filter,
+                ));
+            }
+            if let Some(sg) = def.meta.siege_gizmo.as_ref() {
+                self.max_ammo = sg.max_uses;
+                self.ammo = self.max_ammo;
+                self.siege_is_turret = sg.is_turret;
+                self.gizmo = Some(GizmoState {
+                    kind: def.id, started: None, target: None, yaw: self.yaw,
+                    phase: GizmoPhase::Ready, response: Default::default(),
+                });
+                self.max_hp = sg.max_health;
+                self.hp = self.max_hp;
+            }
+        }
+        if self.storage.is_none()
+            && ["chest", "crate", "urn", "input_bin", "output_box"].iter().any(|part| low.contains(part))
+        {
+            let input = low.contains("input_bin");
+            let output = low.contains("output_box") || low.contains("output_crate");
+            self.storage = Some(ContainerStorage::new_with_flags(
+                if input { 16 } else { 32 },
+                input,
+                output,
+                input,
+            ));
+        }
+        self.fire = crate::firepit::FireState::from_entity(catalog, &self.uri);
+        if let Some(lamp) = catalog.find(&self.uri).and_then(|id| catalog.get(id).meta.lamp.as_ref()) {
+            self.lamp_mode = if lamp.is_firepit || lamp.light_policy == "always_on" {
+                LampMode::AlwaysOn
+            } else if lamp.light_policy == "manual" {
+                LampMode::ManualOff
+            } else {
+                LampMode::WhenDark
+            };
+        } else if self.is_fire_source() {
+            self.lamp_mode = LampMode::AlwaysOn;
+        } else if low.contains("lamp") || low.contains("lantern") || low.contains("torch") || low.contains("candle") {
+            self.lamp_mode = LampMode::WhenDark;
+        }
+    }
+
+    //只检查命名空间之后的物品名，防止 stonehearth 前缀命中炉火。
+    pub fn is_fire_source(&self) -> bool {
+        let name = self.uri.split_once(':').map_or(self.uri.as_str(), |(_, name)| name);
+        self.fire.is_pit() || name.contains("firepit") || name.contains("hearth") || name.contains("brazier")
+    }
+
+    //按灯具策略和当前天色判断是否点亮。
+    #[inline]
+    pub fn is_lamp_lit(&self, is_dark: bool) -> bool {
+        if self.fire.is_pit() { return self.built && self.fire.is_lit(); }
+        self.built
+            && match self.lamp_mode {
+                LampMode::AlwaysOn => true,
+                LampMode::WhenDark => is_dark,
+                LampMode::None | LampMode::ManualOff => false,
+            }
+    }
+
+    //台面材料与完工效果共用原版桌面落点。
+    pub fn work_surface(&self, catalog: &sh_assets::defs::ResourceCatalog) -> Vec3 {
+        let offset = catalog.find(&self.uri)
+            .and_then(|id| catalog.get(id).meta.furniture.as_ref()?.workshop.as_ref()?.drop_offset)
+            .unwrap_or(Vec3::Y);
+        self.pos + glam::Quat::from_rotation_y(self.yaw) * offset
+    }
+
+    //以家具锚点旋转局部体素，操作格和碰撞格共用朝向。
+    pub(crate) fn rotate_offset(&self, p: IVec3) -> IVec3 {
+        let turns = (self.yaw / std::f32::consts::FRAC_PI_2).round() as i32;
+        match turns.rem_euclid(4) {
+            1 => IVec3::new(p.z, p.y, -p.x),
+            2 => IVec3::new(-p.x, p.y, -p.z),
+            3 => IVec3::new(-p.z, p.y, p.x),
+            _ => p,
+        }
+    }
+
+    //原版机关由物品组件和放置标签共同识别。
+    #[inline]
+    pub fn is_siege_gizmo(&self) -> bool {
+        self.gizmo.is_some()
+    }
+
+    //机关在整段动作和冷却期间保持占用，避免搬运或补给中断动作。
+    pub fn gizmo_in_action(&self) -> bool {
+        self.gizmo.is_some_and(|g| g.started.is_some())
+    }
+
+    //可供敌人攻击并由工程师维护的防御设施。
+    pub fn is_repairable(&self) -> bool {
+        self.door_work_units.is_some() || self.titan_ward.is_some() || self.is_siege_gizmo()
+    }
+
+    //门扇和结界只修复损伤。机关还能补充使用次数，耗尽时不受常规补给门槛限制。
+    #[inline]
+    pub fn needs_engineer_service(&self, threshold: u32) -> bool {
+        self.built && self.hp > 0.0 && !self.should_restock
+            && ((self.is_repairable() && self.hp < self.max_hp)
+                || (self.is_siege_gizmo() && (self.ammo == 0
+                    || self.max_ammo.saturating_sub(self.ammo) >= threshold)))
+    }
+
+    #[inline]
+    pub fn is_market_stall(&self) -> bool {
+        self.uri.to_ascii_lowercase().contains("market_stall")
+    }
+
+    //用蓝图位置初始化家具实体。
+    pub fn new(
+        id: u32,
+        uri: String,
+        cell: IVec3,
+        yaw: f32,
+        built: bool,
+        blocks_walk: bool,
+        building_id: Option<u32>,
+    ) -> Self {
+        Self {
+            id,
+            delivery: Default::default(),
+            should_restock: false,
+            owner: 0,
+            uri,
+            cell,
+            pos: Vec3::new(cell.x as f32 + 0.5, cell.y as f32, cell.z as f32 + 0.5),
+            yaw,
+            built,
+            blocks_walk,
+            building_id,
+            reserved_by: None,
+            quality: ItemQuality::Normal,
+            maker: None,
+            component_id: None,
+            owner_citizen: None,
+            occupant_citizen: None,
+            for_travelers: false,
+            locked: false,
+            door_work_units: None,
+            titan_ward: None,
+            hp: 100.0,
+            max_hp: 100.0,
+            storage: None,
+            max_ammo: 0,
+            ammo: 0,
+            siege_is_turret: false,
+            gizmo: None,
+            stall_cooldown_hours: 0.0,
+            lamp_mode: LampMode::None,
+            fire: crate::firepit::FireState::None,
+            is_bed: false,
+            safety_point: false,
+            treasure: None,
+        }
+    }
+}
+
+//居民执行的清障、建造与脚手架工序。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum BuildWorkKind {
+    BuildLadder { site_id: u32, idx: usize },
+    BuildScaffold { site_id: u32, idx: usize },
+    BuildVoxel { site_id: u32, idx: usize },
+    DigFoundation { site_id: u32, idx: usize },
+    PlaceSiteFixture { site_id: u32, idx: usize },
+    TeardownScaffold { site_id: u32, idx: usize },
+    TeardownLadder { site_id: u32, idx: usize },
+    BuildStandaloneFurniture { furn_id: u32 },
+    BuildStandaloneLadder { ladder_id: u32, segment: usize },
+    TeardownStandaloneLadder { ladder_id: u32, segment: usize },
+    ClearSiteItem { site_id: u32, item_id: u32 },
+}

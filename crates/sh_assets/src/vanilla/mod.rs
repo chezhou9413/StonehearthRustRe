@@ -1,0 +1,238 @@
+pub mod amberstone;
+pub mod constants;
+pub mod health;
+pub mod shop;
+pub mod construction;
+pub mod conversation;
+pub mod animal_products;
+pub mod trapping;
+pub mod pasture;
+pub mod crops_ecology;
+pub mod farming;
+pub mod items;
+pub mod fixtures;
+pub mod geomancy;
+pub mod jobs;
+pub mod labor;
+pub mod journal;
+pub mod proclamation;
+pub mod materials;
+pub mod meals;
+pub mod firepit;
+pub mod goblin_tribute;
+pub mod crypt;
+pub mod decay;
+pub mod sleep;
+pub mod social;
+pub mod terrain;
+pub mod landscape_entities;
+pub mod landmarks;
+pub mod monsters_gm;
+pub mod enemy_moves;
+pub mod tentacles;
+pub mod mood;
+pub mod appeal;
+pub mod orc_war;
+pub mod raids;
+pub mod recipes;
+pub mod traits_thoughts;
+pub mod tonics;
+pub mod town_bonuses;
+pub mod town_trials;
+pub mod treasure;
+pub mod workshop;
+pub mod weather;
+
+use crate::defs::{CropCatalog, ResourceCatalog, ResourceId};
+use crate::manifest::ModRegistry;
+use crate::vfs::ModVfs;
+
+//将个人需求和工作效用映射到核心包指定的优先级区间。
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(try_from = "[f32; 2]")]
+pub struct NeedPriority([f32; 2]);
+
+impl TryFrom<[f32; 2]> for NeedPriority {
+    type Error = &'static str;
+
+    //只允许归一化的升序区间，两个端点相等时优先级固定。
+    fn try_from([min, max]: [f32; 2]) -> Result<Self, Self::Error> {
+        if !(0.0..=1.0).contains(&min) || !(min..=1.0).contains(&max) {
+            return Err("任务优先级应是 0 到 1 之间的升序区间");
+        }
+        Ok(Self([min, max]))
+    }
+}
+
+impl NeedPriority {
+    //按当前需求强度在区间内线性插值。
+    pub fn score(&self, severity: f32) -> f32 {
+        let [min, max] = self.0;
+        min + (max - min) * severity.clamp(0.0, 1.0)
+    }
+}
+
+//男女角色分别按动作轨道的速度和骨骼帧数计算时长。
+fn human_effect_seconds(vfs: &ModVfs, registry: &ModRegistry, effect: &str) -> crate::error::Result<[f32; 2]> {
+    use crate::error::AssetError;
+    let path = format!("stonehearth/data/rigs/entities/humans/effects/{effect}.json");
+    let doc = registry.load_merged_json(vfs, &path)?;
+    let track = &doc["tracks"]["animation"];
+    let file = track["animation"].as_str()
+        .ok_or_else(|| AssetError::Definition(format!("{path} 缺少动画轨道")))?;
+    let speed = track["speed"].as_f64().unwrap_or(1.0) as f32;
+    let mut seconds = [0.0; 2];
+    for (gender, dir) in ["male", "female"].into_iter().enumerate() {
+        let uri = format!("stonehearth/data/rigs/entities/humans/animations/{dir}/{file}");
+        let duration = crate::rig::load_animation(vfs, registry, file, &uri)?.duration_sec() / speed;
+        if !duration.is_finite() || duration <= 0.0 {
+            return Err(AssetError::Definition(format!("{uri} 的时长或播放速度无效")));
+        }
+        seconds[gender] = duration;
+    }
+    Ok(seconds)
+}
+
+pub use constants::VanillaConstants;
+pub use crops_ecology::{
+    BiomeEcologyConfig, BiomeSeasonConfig, EcologyCatalog, KingdomStartConfig, LoadoutPackDef,
+    PastureAnimalDef,
+};
+pub use trapping::TrappingConfigDef;
+pub use items::{
+    ConsumableHealSpec, EquipmentSpec, FoodSpec, FurnitureSpec, ItemMeta, SiegeGizmoSpec,
+    StorageSpec,
+};
+pub use jobs::{JobCatalog, JobPerkDef, TaskGroupMask, VanillaJobDef};
+pub use materials::{MaterialMask, MaterialRegistry, StockpileFilterCategory, StockpileFilterGroup};
+pub use monsters_gm::{
+    GmArcDef, GmCampaignDef, GmEncounterDef, MonsterTuningDef, MonstersAndGmCatalog,
+    ShopEncounterDef,
+};
+pub use recipes::{RecipeCatalog, RecipeId, RecipeIngredientMatcher, VanillaIngredient, VanillaRecipeDef};
+pub use traits_thoughts::{ThoughtId, TraitsAndThoughtsCatalog, VanillaThoughtDef, VanillaTraitDef};
+
+// 从原版 .smod 与 Mod JSON 预编译的全部玩法静态数据库
+#[derive(Debug, Clone)]
+pub struct VanillaData {
+    pub constants: VanillaConstants,
+    pub firepit: firepit::FirepitRules,
+    pub tribute: goblin_tribute::Rules,
+    pub crypt: crypt::CryptRules,
+    pub amberstone: amberstone::Rules,
+    pub orc_war: orc_war::Rules,
+    pub raid_parties: raids::Parties,
+    pub tentacles: tentacles::TentacleRules,
+    pub embark: crate::gameplay::EmbarkRules,
+    pub tutorial_bench: ResourceId,
+    pub construction: [construction::BuildingResource; 4],
+    pub conversation: conversation::ConversationCatalog,
+    pub terrain: [terrain::TerrainProfile; 3],
+    pub landmarks: landmarks::Landmarks,
+    pub treasure: treasure::TreasureRules,
+    pub animal_products: animal_products::AnimalProducts,
+    pub landscape_entities: [Vec<Option<landscape_entities::LandscapeEntity>>; 3],
+    pub materials: MaterialRegistry,
+    pub jobs: JobCatalog,
+    pub promotion: jobs::PromotionClips,
+    pub geomancer_cast: geomancy::CastClips,
+    pub labor: labor::LaborRules,
+    pub tonics: tonics::Tonics,
+    pub recipes: RecipeCatalog,
+    pub ecology: EcologyCatalog,
+    pub traits_thoughts: TraitsAndThoughtsCatalog,
+    pub meal_thoughts: meals::MealThoughts,
+    pub journal: journal::JournalCatalog,
+    pub monsters_gm: MonstersAndGmCatalog,
+    pub caravans: shop::CaravanRules,
+    pub town_bonuses: town_bonuses::TownBonuses,
+    pub town_trials: Vec<town_trials::TownTrials>,
+}
+
+impl VanillaData {
+    //从资源包建立客户端与服务端共用的玩法数据。
+    pub fn load(
+        vfs: &std::sync::Arc<ModVfs>,
+        registry: &ModRegistry,
+        resources: &ResourceCatalog,
+        crops: &CropCatalog,
+        materials: MaterialRegistry,
+        constants: VanillaConstants,
+        treasure: treasure::TreasureRules,
+    ) -> crate::error::Result<Self> {
+        let (embark, tutorial_bench) = crate::gameplay::EmbarkRules::load(vfs, registry, resources)?;
+        let firepit = firepit::FirepitRules::load(vfs, registry, resources, &materials)?;
+        let construction = construction::BuildingResource::load(&constants, resources, &materials)?;
+        let jobs = JobCatalog::load(vfs, registry, resources)?;
+        let recipes = RecipeCatalog::load(vfs, registry, resources, &materials, &jobs);
+        recipes.validate_experience(&jobs)?;
+        let reader = treasure::TableReader { vfs, registry, resources, currency: &treasure.currency };
+        let ecology = EcologyCatalog::load(&reader, crops)?;
+        ecology.validate_loadouts()?;
+        ecology.validate_animal_zones(&constants.social)?;
+        let traits_thoughts = TraitsAndThoughtsCatalog::load(vfs, registry, &jobs)?;
+        let meal_thoughts = meals::MealThoughts::load(vfs, registry, &constants.meals, &traits_thoughts)?;
+        constants.mood.appeal.validate(&traits_thoughts)?;
+        constants.sleep.health.validate_thoughts(&traits_thoughts)?;
+        let monsters_gm = MonstersAndGmCatalog::load(&reader, &materials)?;
+        let caravans = shop::CaravanRules::load(&monsters_gm, &reader)?;
+        let animal_products = animal_products::AnimalProducts::load(&reader, &materials)?;
+        let town_trials = town_trials::load(&monsters_gm, &ecology, &reader, &jobs)?;
+        let crypt = crypt::CryptRules::load(&reader, &monsters_gm)?;
+        let tribute = goblin_tribute::Rules::load(&monsters_gm, &reader, &materials)?;
+        let amberstone = amberstone::Rules::load(&reader, &materials, &monsters_gm, &jobs, &traits_thoughts)?;
+        let orc_war = orc_war::Rules::load(&monsters_gm, &reader, &recipes, &jobs)?;
+        let raid_parties = raids::Parties::load(&reader, &monsters_gm, &orc_war, &materials)?;
+        let tentacles = tentacles::TentacleRules::load(vfs, registry)?;
+
+        let mut landmarks = landmarks::Landmarks::load(vfs, &reader);
+        landmarks.compile_saplings(crops, &reader)?;
+
+        log::info!(
+            "原版数据预编译完成：物品 {}，作物 {}，配方 {}，特质 {}，想法 {}，怪物 {}，商店 {}，战役 {}",
+            resources.len(),
+            crops.len(),
+            recipes.recipes.len(),
+            traits_thoughts.traits.len(),
+            traits_thoughts.thoughts.len(),
+            monsters_gm.monsters.len(),
+            monsters_gm.shops.len(),
+            monsters_gm.campaigns.len(),
+        );
+
+        Ok(Self {
+            embark,
+            tutorial_bench,
+            conversation: conversation::ConversationCatalog::load(vfs)?,
+            landmarks,
+            landscape_entities: crate::palette::BiomeKind::ALL.map(|b| landscape_entities::load(&reader, b)),
+            treasure,
+            animal_products,
+            terrain: crate::palette::BiomeKind::ALL.map(|b| terrain::TerrainProfile::load(vfs, b)),
+            constants,
+            firepit,
+            tribute,
+            crypt,
+            amberstone,
+            orc_war,
+            construction,
+            materials,
+            jobs,
+            promotion: jobs::PromotionClips::load(vfs, registry)?,
+            geomancer_cast: geomancy::CastClips::load(vfs, registry)?,
+            labor: registry.definition(vfs, "sh_core:labor")?,
+            tonics: tonics::Tonics::load(vfs, registry, resources)?,
+            recipes,
+            ecology,
+            traits_thoughts,
+            meal_thoughts,
+            journal: journal::JournalCatalog::load(vfs, registry),
+            monsters_gm,
+            caravans,
+            raid_parties,
+            tentacles,
+            town_bonuses: town_bonuses::TownBonuses::load(vfs, registry)?,
+            town_trials,
+        })
+    }
+}

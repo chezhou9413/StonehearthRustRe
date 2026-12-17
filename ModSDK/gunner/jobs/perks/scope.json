@@ -1,0 +1,9 @@
+{
+  "type": "buff",
+  "axis": "buff",
+  "modifiers": {
+    "additive_weapon_range_modifier": {
+      "add": 4
+    }
+  }
+}

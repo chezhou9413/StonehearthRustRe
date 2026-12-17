@@ -1,0 +1,31 @@
+{
+  "tracks": {
+    "flame": {
+      "type": "cubemitter",
+      "cubemitter": "/gunner/effects/flash.json",
+      "loop": false
+    },
+    "smoke": {
+      "type": "cubemitter",
+      "cubemitter": "/gunner/effects/powder.json",
+      "loop": false
+    },
+    "burst": {
+      "type": "cubemitter",
+      "cubemitter": "/gunner/effects/blast.json",
+      "loop": false
+    },
+    "shot_0": {
+      "type": "sound_effect",
+      "track": "/gunner/effects/falcon.ogg",
+      "start_time": 633,
+      "volume": 76
+    },
+    "lock": {
+      "type": "sound_effect",
+      "track": "/gunner/effects/lock.ogg",
+      "start_time": 967,
+      "volume": 43
+    }
+  }
+}

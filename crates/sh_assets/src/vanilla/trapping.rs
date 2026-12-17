@@ -1,0 +1,229 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{constants::parse_duration_hours, jobs, pasture::Model, treasure::TableReader};
+use crate::error::{AssetError, Result};
+use crate::manifest::merge_json;
+use crate::palette::BiomeKind;
+
+const GROUNDS: &str = "stonehearth:trapper:trapping_grounds";
+
+//伴宠和猎场共同使用核心包中登记的物种。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Species {
+    Rabbit, Fox, Raccoon, Squirrel, Beetle, BitsyAnt, Doodles, Deer, Caribou,
+}
+
+//按原版实体的动作时长推进张望和进食，外观不影响联机结算。
+#[derive(Debug, Clone, Serialize)]
+pub struct Animal {
+    pub catch_chance: f32,
+    pub trigger_on_failure: f32,
+    pub look_seconds: f32,
+    pub eat_seconds: f32,
+    #[serde(skip)]
+    pub scale: f32,
+    #[serde(skip)]
+    model: Model,
+}
+
+impl Animal {
+    //骨架可以借用另一种动物的动画目录，例如红狐沿用狼的动作。
+    fn load(reader: &TableReader<'_>, uri: &str, doc: &Value, overrides: &Value) -> Result<Self> {
+        let (registry, vfs) = (reader.registry, reader.vfs);
+        let invalid = |key: &str| AssetError::Definition(format!("猎场动物 {uri} 的 {key} 无效"));
+        let bait = &doc["entity_data"]["stonehearth:bait_trap"];
+        let chance = |key: &str| bait[key].as_f64().filter(|p| (0.0..=1.0).contains(p))
+            .map(|p| p as f32).ok_or_else(|| invalid(key));
+        let info = &doc["components"]["render_info"];
+        let rig = registry.resolve_uri(info["animation_table"].as_str().ok_or_else(|| invalid("animation_table"))?, "")?;
+        let table = registry.load_merged_json(vfs, &rig)?;
+        let root = registry.resolve_uri(table["animation_root"].as_str().ok_or_else(|| invalid("animation_root"))?, "")?;
+        let duration = |name: &str| -> Result<f32> {
+            let effect = registry.load_merged_json(vfs, &format!("{rig}/effects/{name}.json"))?;
+            let track = &effect["tracks"]["animation"];
+            let clip = track["animation"].as_str().ok_or_else(|| invalid(name))?;
+            let speed = track["speed"].as_f64().unwrap_or(1.0) as f32;
+            let seconds = jobs::animation_seconds(vfs, registry, &format!("{root}/{clip}"))? / speed;
+            if !seconds.is_finite() || seconds <= 0.0 { return Err(invalid(name)); }
+            Ok(seconds)
+        };
+        let model = doc["components"]["model_variants"]["default"]["models"][0].as_str()
+            .ok_or_else(|| invalid("model_variants"))?;
+        let path = registry.resolve_uri(model, "")?;
+        if !vfs.contains_file(&path) { return Err(AssetError::NotFound(path)); }
+        let scale = info["scale"].as_f64().unwrap_or(0.10) as f32;
+        if !scale.is_finite() || scale <= 0.0 { return Err(invalid("scale")); }
+        Ok(Self {
+            catch_chance: chance("catch_chance")?,
+            trigger_on_failure: chance("trigger_trap_on_failure_chance")?,
+            look_seconds: duration("idle_look_around")?,
+            eat_seconds: duration("eat")?,
+            model: Model::load(vfs, registry, path, overrides)?,
+            scale,
+        })
+    }
+
+    //野外、驯养后和猎场中使用同一组群系外观。
+    pub fn model(&self, biome: BiomeKind) -> &str {
+        self.model.path(biome)
+    }
+}
+
+//按物种固定顺序累加权重，不受 JSON 键顺序影响。
+#[derive(Debug, Clone, Serialize)]
+pub struct SpawnTable {
+    entries: Vec<(Species, u32)>,
+}
+
+impl SpawnTable {
+    //零权重表示群系移除了原有候选。
+    fn load(node: &Value, sources: &[(Species, &str, &Value)], name: &str) -> Result<Self> {
+        let invalid = |key: &str| AssetError::Definition(format!("猎场 {name} 的物种或权重无效，{key}"));
+        let weights = node.as_object().ok_or_else(|| invalid("trappable_animal_weights"))?;
+        let mut entries = Vec::new();
+        let mut total = 0u32;
+        for key in weights.keys() {
+            if !sources.iter().any(|s| s.1 == key) { return Err(invalid(key)); }
+        }
+        for &(kind, uri, doc) in sources {
+            let Some(raw) = weights.get(uri) else { continue };
+            let weight = raw.as_u64().and_then(|v| u32::try_from(v).ok()).ok_or_else(|| invalid(uri))?;
+            if weight == 0 { continue; }
+            if doc["entity_data"]["stonehearth:bait_trap"]["can_trap"] != true { return Err(invalid(uri)); }
+            total = total.checked_add(weight).ok_or_else(|| invalid(uri))?;
+            entries.push((kind, total));
+        }
+        if entries.is_empty() { return Err(invalid("至少需要一个正权重")); }
+        Ok(Self { entries })
+    }
+
+    //用乘积高位映射累计权重，避开线性同余随机数的低位周期。
+    pub fn choose(&self, roll: u32) -> Species {
+        let total = self.entries.last().expect("猎场候选已校验").1;
+        let target = ((u64::from(roll) * u64::from(total)) >> 32) as u32;
+        self.entries[self.entries.partition_point(|entry| entry.1 <= target)].0
+    }
+
+    //面板列出当前群系仍有机会出现的物种。
+    pub fn species(&self) -> impl Iterator<Item = Species> + '_ {
+        self.entries.iter().map(|entry| entry.0)
+    }
+}
+
+//一个群系内所有猎场共享的设置，时间统一用游戏小时表示。
+#[derive(Debug, Clone, Serialize)]
+pub struct TrappingConfigDef {
+    pub max_traps: usize,
+    pub min_distance_between_traps: i32,
+    pub placement_attempts: u8,
+    pub clearance_radius: i32,
+    pub max_spawn_distance: i32,
+    pub threat_distance: i32,
+    pub check_interval_hours: f32,
+    pub critters: SpawnTable,
+    pub bugs: SpawnTable,
+    regular: [f32; 2],
+    rock: [f32; 2],
+}
+
+impl TrappingConfigDef {
+    //校验容量、间距和时间，确保计数能写入存档并通过网络同步。
+    fn load(doc: &Value, sources: &[(Species, &str, &Value)], biome: BiomeKind) -> Result<Self> {
+        let data = &doc["components"]["stonehearth:trapping_grounds"];
+        let invalid = |key: &str| AssetError::Definition(format!("{}狩猎区的 {key} 无效", biome.label()));
+        let positive = |key: &str| data[key].as_u64().and_then(|n| u8::try_from(n).ok())
+            .filter(|n| *n > 0).ok_or_else(|| invalid(key));
+        let hours = |node: &Value, key: &str| node[key].as_str().and_then(parse_duration_hours)
+            .filter(|v| v.is_finite() && *v > 0.0).ok_or_else(|| invalid(key));
+        let interval = |kind: &str| -> Result<[f32; 2]> {
+            let node = &data["terrain_spawn_intervals"][kind];
+            let lo = hours(node, "spawn_interval_min")?;
+            let hi = hours(node, "spawn_interval_max")?;
+            if hi < lo { return Err(invalid(kind)); }
+            Ok([lo, hi])
+        };
+        let table = |key: &str| SpawnTable::load(&data["trappable_animal_weights"][key], sources,
+            &format!("{} {key}", biome.label()));
+        Ok(Self {
+            max_traps: usize::from(positive("max_traps")?),
+            placement_attempts: positive("placement_attempts")?,
+            clearance_radius: i32::from(positive("clearance_radius")?),
+            max_spawn_distance: i32::from(positive("max_spawn_distance")?),
+            threat_distance: i32::from(positive("threat_distance")?),
+            min_distance_between_traps: data["min_distance_between_traps"].as_i64()
+                .and_then(|n| i32::try_from(n).ok()).filter(|n| *n > 0).ok_or_else(|| invalid("min_distance_between_traps"))?,
+            check_interval_hours: hours(data, "check_traps_interval")?,
+            regular: interval("default")?,
+            rock: interval("rock")?,
+            critters: table("critters")?,
+            bugs: table("bugs")?,
+        })
+    }
+
+    //划区时保存占地最多的地表类型，不随每次诱饵位置改变。
+    pub fn interval(&self, rocky: bool) -> [f32; 2] {
+        if rocky { self.rock } else { self.regular }
+    }
+}
+
+//群系清单仅作用于对应地图。
+#[derive(Debug, Clone, Serialize)]
+pub struct Catalog {
+    grounds: [TrappingConfigDef; 3],
+    animals: Vec<Animal>,
+    pub snare_regions: Vec<(glam::IVec3, glam::IVec3)>,
+    #[serde(skip)]
+    pub models: [String; 2],
+}
+
+impl Catalog {
+    //复用产物目录已经合并的物种定义，提前解析骨架、外观和概率。
+    pub(super) fn load(reader: &TableReader<'_>, sources: &[(Species, &str, &Value)]) -> Result<Self> {
+        let load = |uri: &str| reader.registry.load_merged_json(reader.vfs, uri);
+        let base = load(GROUNDS)?;
+        let desert = load("stonehearth/data/biome/desert/manifest.json")?;
+        let arctic = load("stonehearth/data/biome/arctic/manifest.json")?;
+        let overlay = |manifest: &Value, biome: BiomeKind| {
+            let mut doc = base.clone();
+            if let Some(key) = manifest["mixintos"].get(GROUNDS) {
+                let path = key.as_str().ok_or_else(|| AssetError::Definition(format!("{}猎场混入文件无效", biome.label())))?;
+                merge_json(&mut doc, load(path)?);
+            }
+            TrappingConfigDef::load(&doc, sources, biome)
+        };
+        let mut animals = Vec::with_capacity(sources.len());
+        for &(kind, uri, doc) in sources {
+            assert_eq!(kind as usize, animals.len());
+            animals.push(Animal::load(reader, uri, doc, &desert["overrides"])?);
+        }
+        let grounds = [
+            TrappingConfigDef::load(&base, sources, BiomeKind::Temperate)?,
+            overlay(&desert, BiomeKind::Desert)?,
+            overlay(&arctic, BiomeKind::Arctic)?,
+        ];
+        let snare = load("stonehearth:trapper:snare_trap")?;
+        let snare_regions = super::items::collision_regions(snare.pointer("/components/region_collision_shape/region"));
+        if snare_regions.is_empty() {
+            return Err(AssetError::Definition("猎夹缺少可用的碰撞区域".into()));
+        }
+        let model = |key: &str| -> Result<String> {
+            let path = snare["components"]["model_variants"][key]["models"][0].as_str()
+                .ok_or_else(|| AssetError::Definition(format!("猎场模型缺少 {key} 外观")))?;
+            let path = reader.registry.resolve_uri(path, "")?;
+            if !reader.vfs.contains_file(&path) { return Err(AssetError::NotFound(path)); }
+            Ok(path)
+        };
+        Ok(Self { grounds, animals, snare_regions, models: [model("default")?, model("sprung")?] })
+    }
+
+    //选址、派工与界面使用同一套群系参数。
+    pub fn rules(&self, biome: BiomeKind) -> &TrappingConfigDef {
+        &self.grounds[biome as usize]
+    }
+
+    //按物种直接取得捕获率与动作参数。
+    pub fn animal(&self, species: Species) -> &Animal {
+        &self.animals[species as usize]
+    }
+}

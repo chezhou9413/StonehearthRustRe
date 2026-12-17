@@ -1,0 +1,34 @@
+{
+  "statuses": [
+    {
+      "id": "gunner:steady",
+      "label": "屏息凝神",
+      "ticks": 120,
+      "dealt_pct": 25
+    }
+  ],
+  "skills": [
+    {
+      "id": "gunner:focus",
+      "label": "屏息凝神",
+      "job": "gunner:jobs:gunner",
+      "target": "caster",
+      "min_level": 1,
+      "range": 0,
+      "apply": [
+        "steady"
+      ],
+      "cooldown_ticks": 360,
+      "recovery_ticks": 12,
+      "visual": "aim",
+      "ai": {
+        "priority": 25,
+        "priority_from": {
+          "component": "record",
+          "field": "auto"
+        },
+        "avoid_refresh": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,214 @@
+use std::collections::BTreeSet;
+
+use sh_assets::palette::{BiomeKind, Season};
+
+use super::{FarmPlotCell, FarmPlotState};
+use crate::calendar::{FIXED_TICK_DT, TICKS_PER_HOUR};
+use crate::{CitizenTask, CropDef, CropId, GameWorld, MAX_TOWNS, SimEvent};
+
+//记录本阶段的起止模拟步，保留小数以免多阶段累积舍入误差。
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GrowthDeadline {
+    start: f64,
+    pub(super) due: f64,
+}
+
+impl GrowthDeadline {
+    //阶段开始时锁定天气和城镇倍率，基础时长使用模拟秒。
+    pub(crate) fn after(start: f64, duration: f32, rate: f32) -> Self {
+        Self { start, due: start + f64::from(duration) / f64::from(FIXED_TICK_DT) / f64::from(rate) }
+    }
+
+    //播种时按当前群系的适宜季调整首阶段，后续自然推进采用作物基础周期。
+    pub(super) fn sow(now: u64, def: &CropDef, biome: BiomeKind, season: Season, rate: f32) -> Self {
+        Self::after(now as f64, def.stage_duration / def.growth_rate_in_biome(biome, season), rate)
+    }
+
+    //原版重新计时时先扣去自上次计时开始后经过的时间，再对余时应用新倍率。
+    pub(crate) fn recalculate(&mut self, now: f64, duration: f32, rate: f32) {
+        let left = (self.start + f64::from(duration) / f64::from(FIXED_TICK_DT) - now).max(0.0);
+        self.start = now;
+        self.due = now + left / f64::from(rate);
+    }
+
+    //树苗只需比较到期步，界面查看时才换算小时。
+    pub(crate) fn due_by(self, tick: u64) -> bool {
+        self.due <= tick as f64
+    }
+
+    //树苗和农田面板都按模拟步读取当前阶段余时。
+    pub(crate) fn remaining_hours(self, tick: u64) -> f32 {
+        ((self.due - tick as f64).max(0.0) / TICKS_PER_HOUR as f64) as f32
+    }
+}
+
+impl FarmPlotState {
+    //永久保鲜的成熟作物、枯株和空田都不占用计时队列。
+    fn due_tick(self) -> Option<u64> {
+        match self {
+            Self::Growing { timer, .. } | Self::Mature { rot_remaining: Some(timer), .. } =>
+                Some(timer.due.ceil() as u64),
+            _ => None,
+        }
+    }
+
+    //自然成熟与催熟都从成熟模型所在阶段开始逐期计时。
+    fn mature(def: &CropDef, start: f64, rate: f32) -> Self {
+        let rot_remaining = def.rot_stage.map(|_| GrowthDeadline::after(start, def.stage_duration, rate));
+        Self::Mature { crop: def.id, stage: def.mature_stage(), rot_remaining }
+    }
+}
+
+//同一步按田格下标结算。索引由田格派生，不写进存档和网络包。
+#[derive(Default, Debug)]
+pub(crate) struct GrowthIndex {
+    due: BTreeSet<(u64, usize)>,
+    rates: Option<(BiomeKind, Season, [f32; MAX_TOWNS])>,
+    recalculate: bool,
+}
+
+impl GrowthIndex {
+    //换包、转移归属和繁茂日生效时，按当前阶段重新计时。
+    pub(crate) fn invalidate_rates(&mut self) {
+        self.recalculate = true;
+    }
+
+    //读档、重连和撤田重排后从现有田格恢复到期顺序。
+    pub(crate) fn rebuild(&mut self, plots: &[FarmPlotCell]) {
+        self.due.clear();
+        for (i, plot) in plots.iter().enumerate() {
+            if let Some(at) = plot.state.due_tick() { self.due.insert((at, i)); }
+        }
+    }
+
+    //替换作物或收到联机差分时同步旧条目，只改预约无需重排。
+    pub(crate) fn replace(&mut self, i: usize, old: FarmPlotState, new: FarmPlotState) {
+        let (before, after) = (old.due_tick(), new.due_tick());
+        if before == after { return; }
+        if let Some(at) = before { self.due.remove(&(at, i)); }
+        if let Some(at) = after { self.due.insert((at, i)); }
+    }
+}
+
+impl GameWorld {
+    //恢复快照时以存档季节和各城加成为基准，重建索引不改写已经保存的起止时间。
+    pub(crate) fn restore_plant_timers(&mut self) {
+        self.crop_growth.rebuild(&self.farm_plots);
+        let rates = std::array::from_fn(|i| self.towns[i].crop_growth_mult());
+        self.crop_growth.rates = Some((self.biome, self.season, rates));
+        self.crop_growth.recalculate = false;
+    }
+
+    //农夫完成播种后才开始生长。
+    pub(super) fn sow_plot(&mut self, i: usize, crop: CropId) {
+        let rate = self.crop_clock_rate() * self.town(self.farm_plots[i].owner).crop_growth_mult();
+        let timer = GrowthDeadline::sow(self.tick_count, self.crops.get(crop), self.biome, self.season, rate);
+        let state = FarmPlotState::Growing { crop, stage: 0, timer };
+        self.crop_growth.replace(i, self.farm_plots[i].state, state);
+        self.farm_plots[i].state = state;
+    }
+
+    //灾害、动物啃食和催熟会使在途农活失效，只撤销指向此格的任务。
+    fn replace_field_crop(&mut self, i: usize, state: FarmPlotState) {
+        if let Some(id) = self.farm_plots[i].reserved_by
+            && let Some(worker) = self.citizens.iter().position(|c| c.id == id
+                && matches!(c.task, CitizenTask::FarmWork { plot_idx, .. } if plot_idx == i))
+        {
+            crate::scheduler::interrupt_citizen_task(self, worker, false);
+        }
+        let plot = &mut self.farm_plots[i];
+        self.crop_growth.replace(i, plot.state, state);
+        plot.state = state;
+        plot.reserved_by = None;
+        self.farm_requests[plot.owner as usize] = true;
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
+    //保留耕地和选种，通知本城农夫补种。
+    pub(crate) fn clear_field_crop(&mut self, i: usize) {
+        self.replace_field_crop(i, FarmPlotState::TilledEmpty);
+    }
+
+    //催熟从现在开始计算可收获时间。
+    pub(crate) fn force_crop_mature(&mut self, i: usize, crop: CropId) {
+        let rate = self.crop_clock_rate() * self.town(self.farm_plots[i].owner).crop_growth_mult();
+        let state = FarmPlotState::mature(self.crops.get(crop), self.tick_count as f64, rate);
+        self.replace_field_crop(i, state);
+    }
+
+    //普通换天供下一阶段取样。适宜季切换、繁茂日和城镇生长加成才影响当前计时。
+    fn refresh_growth_rates(&mut self, base: f32) {
+        let rates = std::array::from_fn(|i| self.towns[i].crop_growth_mult());
+        let current = (self.biome, self.season, rates);
+        let previous = self.crop_growth.rates.replace(current).unwrap_or(current);
+        let reset = std::mem::take(&mut self.crop_growth.recalculate) || previous.0 != self.biome;
+        if !reset && previous == current { return; }
+        let changed = std::array::from_fn(|i| reset || rates[i] != previous.2[i]);
+        if changed.contains(&true) { self.recalculate_saplings(base, &changed); }
+        for (_, i) in std::mem::take(&mut self.crop_growth.due) {
+            let plot = &mut self.farm_plots[i];
+            let (crop, timer) = match &mut plot.state {
+                FarmPlotState::Growing { crop, timer, .. }
+                | FarmPlotState::Mature { crop, rot_remaining: Some(timer), .. } => (*crop, timer),
+                _ => unreachable!("无生长计时的田格进入到期队列"),
+            };
+            let def = self.crops.get(crop);
+            let owner = plot.owner as usize;
+            if changed[owner] || def.is_preferred_in_biome(self.biome, previous.1) != def.is_preferred_in_biome(self.biome, self.season) {
+                let duration = def.stage_duration / def.growth_rate_in_biome(self.biome, self.season);
+                timer.recalculate(self.tick_count as f64, duration, base * rates[owner]);
+            }
+            self.crop_growth.due.insert((timer.due.ceil() as u64, i));
+        }
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
+    //预约不会冻结生长和枯萎。未到期时无需扫描农田或改写田格。
+    pub(crate) fn step_crop_growth(&mut self, base: f32) {
+        if self.crop_growth.due.is_empty() && self.growing_saplings.is_empty() {
+            self.crop_growth.rates = None;
+            self.crop_growth.recalculate = false;
+            return;
+        }
+        self.refresh_growth_rates(base);
+        let now = self.tick_count;
+        while let Some(&(at, i)) = self.crop_growth.due.first() && at <= now {
+            self.crop_growth.due.pop_first();
+            let plot = &mut self.farm_plots[i];
+            let rate = base * self.towns[plot.owner as usize].crop_growth_mult();
+            plot.state = match plot.state {
+                FarmPlotState::Growing { crop, mut stage, mut timer } => {
+                    let def = self.crops.get(crop);
+                    while timer.due_by(now) && stage < def.mature_stage() {
+                        stage += 1;
+                        if stage < def.mature_stage() {
+                            timer = GrowthDeadline::after(timer.due, def.stage_duration, rate);
+                        }
+                    }
+                    let mature = stage >= def.mature_stage();
+                    self.events.push(SimEvent::FarmCropGrown { pos: plot.world_center(), crop, mature });
+                    if mature {
+                        self.farm_requests[plot.owner as usize] = true;
+                        FarmPlotState::mature(def, timer.due, rate)
+                    } else {
+                        FarmPlotState::Growing { crop, stage, timer }
+                    }
+                }
+                FarmPlotState::Mature { crop, stage, rot_remaining: Some(timer) } => {
+                    let def = self.crops.get(crop);
+                    let stage = stage + 1;
+                    if Some(stage) == def.rot_stage {
+                        self.farm_requests[plot.owner as usize] = true;
+                        FarmPlotState::Withered { crop }
+                    } else {
+                        let next = GrowthDeadline::after(timer.due, def.stage_duration, rate);
+                        FarmPlotState::Mature { crop, stage, rot_remaining: Some(next) }
+                    }
+                }
+                _ => unreachable!("空田或枯株不应触发生长"),
+            };
+            if let Some(next) = plot.state.due_tick() { self.crop_growth.due.insert((next, i)); }
+            self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        }
+    }
+}

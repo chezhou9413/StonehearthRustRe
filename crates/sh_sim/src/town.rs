@@ -1,0 +1,227 @@
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use sh_assets::defs::ResourceCatalog;
+
+use crate::campaigns::TownBannerBuff;
+use crate::combat::CombatParty;
+use crate::ecology::TownProgression;
+use crate::embark::KingdomKind;
+use crate::multiplayer::PlayerId;
+use crate::survival::DailyImmigrationReport;
+use crate::world::GameWorld;
+
+pub const MAX_TOWNS: usize = 8;
+
+pub mod journal;
+mod combat;
+pub(crate) mod safety;
+mod scores;
+mod saplings;
+pub use saplings::GrowingSapling;
+mod seeds;
+pub use seeds::SeedStock;
+pub use scores::{FoodLocation, TownScores, InventoryLine};
+
+//单个玩家的独立城镇状态（8 人联机各自独立警报、等级、旗帜祝福、农作物与配方解锁、编队与每日报告）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TownState {
+    pub owner: PlayerId,
+    pub town_alert: bool,
+    pub(crate) combat: combat::TownCombat,
+    pub(crate) safety: safety::Alert,
+    //只决定之后倒地的居民是否主动求救，单人指令另行保留。
+    pub auto_rescue: bool,
+    //全镇工作许可独立于每位居民的个人分工。
+    pub work_enabled: crate::WorkOrderFlags,
+    //已获接诊、正在前往病床或卧床等待送药的居民，按登记次序保存。
+    pub medic_requests: Vec<u32>,
+    pub town_progression: TownProgression,
+    pub(crate) town_step: Option<(crate::campaigns_town::TownStep, f32)>,
+    pub(crate) serial: u8,
+    pub banner_buff: TownBannerBuff,
+    pub scores: TownScores,
+    pub journal: Vec<journal::JournalDay>,
+    pub peak_population: u32,
+    pub(crate) last_full_notice: Option<f32>,
+    pub daily_report: Option<DailyImmigrationReport>,
+    pub last_daily_report_day: u32,
+    //本城自然袭击剩余游戏小时，未安营和离线期间暂停。
+    pub raid_hours_left: Option<f32>,
+    pub(crate) forest: crate::campaigns_raids::forest::Schedule,
+    //已抽到的档位等待独立推进，按任务入口记录需要缩放的出击次数。
+    pub(crate) raid_pending: Option<(usize, f32)>,
+    pub(crate) raid_runs: std::collections::BTreeMap<String, u32>,
+    pub cheer_day: Option<crate::buffs::BuffKind>,
+    pub(crate) cheer_expires: u64,
+    pub(crate) next_cheer_pulse: Option<u64>,
+    pub parties: [CombatParty; 4],
+    pub orders: crate::orders::TownOrders,
+    //工坊见闻只用于配方相关的偏好。实际派工仍检查在任人数和等级。
+    pub(crate) known_crafters: crate::jobs::JobSet,
+    pub unlocked_recipes: HashSet<String>,
+    pub unlocked_crops: HashSet<String>,
+    pub(crate) visits: crate::traveler::VisitSchedule,
+    pub(crate) farewell: Option<crate::reembark::Farewell>,
+    pub(crate) hunting: crate::campaigns_quests::hunting::Hunting,
+    pub(crate) caravans: crate::shop::Caravans,
+    pub turret_count: u16,
+    pub trap_count: u16,
+}
+
+impl TownState {
+    //战斗音乐和守护来客共用本城居民实际参与的战斗。
+    pub fn in_combat(&self) -> bool {
+        self.combat.active()
+    }
+
+    //每个城镇单独保存警戒命令和交战状态。
+    pub fn new(owner: PlayerId) -> Self {
+        Self {
+            owner,
+            town_alert: false,
+            combat: Default::default(),
+            safety: Default::default(),
+            auto_rescue: false,
+            work_enabled: crate::WorkOrderFlags::default(),
+            medic_requests: Vec::new(),
+            town_progression: TownProgression::default(),
+            town_step: None,
+            serial: 0,
+            banner_buff: TownBannerBuff::None,
+            scores: TownScores::default(),
+            journal: Vec::new(),
+            peak_population: 0,
+            last_full_notice: None,
+            daily_report: None,
+            last_daily_report_day: 1,
+            raid_hours_left: None,
+            forest: Default::default(),
+            raid_pending: None,
+            raid_runs: Default::default(),
+            cheer_day: None,
+            cheer_expires: 0,
+            next_cheer_pulse: None,
+            parties: CombatParty::default_parties(),
+            orders: Default::default(),
+            known_crafters: Default::default(),
+            unlocked_recipes: HashSet::new(),
+            unlocked_crops: HashSet::new(),
+            visits: Default::default(),
+            farewell: None,
+            hunting: Default::default(),
+            caravans: Default::default(),
+            turret_count: 0,
+            trap_count: 0,
+        }
+    }
+
+    //按派系初始化开局默认可种植作物清单（来自 initial_crops.json）
+    pub fn init_kingdom_crops(&mut self, resources: &ResourceCatalog, kingdom: KingdomKind) {
+        self.unlocked_crops.clear();
+        let kidx = KingdomKind::ALL.iter().position(|&k| k == kingdom).unwrap_or(0);
+        if let Some(vanilla) = &resources.vanilla {
+            self.unlocked_crops
+                .extend(vanilla.ecology.kingdoms[kidx].initial_crops.iter().cloned());
+        }
+    }
+}
+
+impl GameWorld {
+    //读取指定玩家的城镇状态，越界安全回落至 0 号主城
+    #[inline]
+    pub fn town(&self, owner: PlayerId) -> &TownState {
+        &self.towns[(owner as usize).min(MAX_TOWNS - 1)]
+    }
+
+    //获取指定玩家城镇的可变引用
+    #[inline]
+    pub fn town_mut(&mut self, owner: PlayerId) -> &mut TownState {
+        &mut self.towns[(owner as usize).min(MAX_TOWNS - 1)]
+    }
+
+    //查询指定城镇当前最高农夫等级（未有农夫时为 0）
+    pub fn max_farmer_level(&self, owner: PlayerId) -> u8 {
+        self.job_staff_stats(owner, crate::jobs::JobId::Farmer).1
+    }
+
+    //无官方王国数据时沿用基础作物目录。
+    pub fn crop_known(&self, owner: PlayerId, key: &str) -> bool {
+        self.resources.vanilla.is_none() || self.town(owner).unlocked_crops.contains(key)
+    }
+
+    //发出选种指令和农夫实际播种时共用种子与等级要求。
+    pub(crate) fn check_crop(&self, owner: PlayerId, crop: sh_assets::defs::CropId)
+        -> Result<(), crate::farming::FarmChangeError>
+    {
+        use crate::farming::FarmChangeError;
+        let def = self.crops.get(crop);
+        if !self.crop_known(owner, &def.key) { return Err(FarmChangeError::SeedRequired); }
+        if self.max_farmer_level(owner) < def.level_requirement {
+            return Err(FarmChangeError::LevelRequired(def.level_requirement));
+        }
+        Ok(())
+    }
+
+    //校验指定城镇是否满足该作物的种子解锁与农夫等级条件。
+    pub fn is_crop_available_for(&self, owner: PlayerId, crop: sh_assets::defs::CropId) -> bool {
+        self.check_crop(owner, crop).is_ok()
+    }
+
+    //种子只供未学会对应作物的城镇使用。
+    pub fn can_use_seed(&self, owner: PlayerId, id: crate::ResourceId) -> bool {
+        self.resources.get(id).meta.unlock_crop.as_ref().is_some_and(|crop| {
+            self.crops.find(crop).is_some() && !self.crop_known(owner, crop)
+        })
+    }
+
+    //地图命令只取点中的那一包，库存命令按所选品质领一包。已被预约的种子不可使用。
+    pub(crate) fn use_crop_seed(&mut self, owner: PlayerId, key: &str, source: crate::installation::StockSelection) {
+        let Some(kind) = self.resources.find(key) else { return };
+        let Some(key) = self.resources.get(kind).meta.unlock_crop.clone() else { return };
+        let Some(crop) = self.crops.find(&key) else { return };
+        if self.crop_known(owner, &key) {
+            self.events.push(crate::SimEvent::CropSeedUsed { owner, crop, success: false });
+            return;
+        }
+        let success = self.consume_selected_item(owner, kind, source);
+        if success {
+            self.unlock_crop_for(owner, &key);
+        }
+        self.events.push(crate::SimEvent::CropSeedUsed { owner, crop, success });
+    }
+
+    //种子与剧情奖励共用城镇解锁记录。
+    pub fn unlock_crop_for(&mut self, owner: PlayerId, crop_key: &str) -> bool {
+        let changed = self.town_mut(owner).unlocked_crops.insert(crop_key.to_string());
+        if changed {
+            self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        }
+        changed
+    }
+
+    //单张配方在首次学会时才发通知。
+    pub fn unlock_recipe_for(&mut self, owner: PlayerId, recipe_key: &str) -> bool {
+        self.unlock_recipes_for(owner, [recipe_key.to_owned()])
+    }
+
+    //同一批传授只更新一次世界版本，外族专属和默认开放的配方不计入远征传承。
+    pub(crate) fn unlock_recipes_for(&mut self, owner: PlayerId, ids: impl IntoIterator<Item = String>) -> bool {
+        let mut changed = false;
+        for id in ids {
+            if let Some(job) = self.learnable_recipe_job(owner, &id) {
+                let town = self.town_mut(owner);
+                if town.unlocked_recipes.insert(id) {
+                    town.known_crafters.insert(job);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.rev_world_state = self.rev_world_state.wrapping_add(1);
+            self.refresh_recipe_preferences(owner);
+            self.reconsider_workshops(owner);
+        }
+        changed
+    }
+}

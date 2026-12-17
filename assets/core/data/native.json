@@ -1,0 +1,15 @@
+[
+  {
+    "id": "sh_core:strength_mining",
+    "target": "mining_yield",
+    "phase": "postfix",
+    "method": "strength_mining",
+    "params": [2, 0, 0, 0]
+  },
+  {
+    "id": "sh_core:career_threshold",
+    "target": "career_threshold",
+    "phase": "postfix",
+    "method": "career_threshold"
+  }
+]

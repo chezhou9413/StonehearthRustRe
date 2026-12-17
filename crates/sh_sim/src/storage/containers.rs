@@ -1,0 +1,247 @@
+use serde::{Deserialize, Serialize};
+use sh_assets::defs::{ResourceCatalog, ResourceId};
+
+// 物品品质星级（严格对应原版 NORMAL=1, FINE=2, EXCELLENT=3, MASTERWORK=4）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum ItemQuality {
+    #[default]
+    Normal = 1,
+    Fine = 2,
+    Excellent = 3,
+    Masterwork = 4,
+}
+
+impl ItemQuality {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            2 => Self::Fine,
+            3 => Self::Excellent,
+            4 => Self::Masterwork,
+            _ => Self::Normal,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "普通",
+            Self::Fine => "精良",
+            Self::Excellent => "优秀",
+            Self::Masterwork => "大师",
+        }
+    }
+
+    //先按品质对每件物品的价值取整，库存与商人共用该数值。
+    pub fn net_worth(self, resources: &ResourceCatalog, base: u32) -> u32 {
+        self.adjust_worth(resources, f64::from(base)) as u32
+    }
+
+    //商店先套商品倍率，精良品按品质取整后才进位到五金币。
+    pub(crate) fn adjust_worth(self, resources: &ResourceCatalog, base: f64) -> f64 {
+        if self == Self::Normal { return base; }
+        let bonus = resources.workshop_rules().quality_worth_bonus[self as usize - 1];
+        (base * (1.0 + bonus)).round()
+    }
+
+    //库存评分只给没有标价的物品一分，显式标价为零的物品保持零分。
+    pub(crate) fn inventory_score(self, resources: &ResourceCatalog, meta: &sh_assets::vanilla::items::ItemMeta) -> u32 {
+        if !meta.counts_toward_net_worth { return 0; }
+        if !meta.has_gold_value { return 1; }
+        self.net_worth(resources, meta.net_worth_gold)
+    }
+
+    //品质改善负美观值时最多抵消到零，原版对负数也按加半取下整。
+    pub fn appeal(self, resources: &ResourceCatalog, base: f32) -> f32 {
+        if self == Self::Normal { return base; }
+        let bonus = resources.workshop_rules().quality_appeal_bonus[self as usize - 1];
+        let adjusted = if base < 0.0 { (base + base.abs() * bonus).min(0.0) } else { base * (1.0 + bonus) };
+        (adjusted + 0.5).floor()
+    }
+
+    //已摆放物品先按品质计分，植物再套用观察者所在城镇的加成。
+    pub fn placed_appeal(self, resources: &ResourceCatalog, id: ResourceId, plant_mult: f32) -> f32 {
+        let meta = &resources.get(id).meta;
+        let value = self.appeal(resources, meta.appeal);
+        if plant_mult != 1.0 && meta.raw_category == "plants" {
+            (value * plant_mult + 0.5).floor()
+        } else { value }
+    }
+}
+
+//按固定模拟步记录保质期。零截止时间表示物品没有腐败规则。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoodState {
+    pub expires_at: u64,
+    pub portions: u16,
+    //田间装篮时的实际收获量。非农产品没有这项记录。
+    pub harvest_stacks: u16,
+}
+
+impl FoodState {
+    //在原版整数区间抽取腐败初值，首次扣减与全城下一个整点对齐。
+    pub(crate) fn fresh_in_biome(meta: &sh_assets::vanilla::ItemMeta, tick: u64, rate: f32, roll: f32) -> Self {
+        use crate::calendar::TICKS_PER_HOUR;
+        let portions = meta.food.as_ref().map_or(0, |spec| spec.servings);
+        let expires_at = meta.decay.as_ref().filter(|_| rate > 0.0).map_or(0, |rule| {
+            let [min, max] = rule.initial;
+            let value = min + ((roll * (max - min + 1) as f32) as u32).min(max - min);
+            let hours = (value as f32 / rate).ceil() as u64;
+            (tick / TICKS_PER_HOUR + hours) * TICKS_PER_HOUR
+        });
+        Self { portions, harvest_stacks: 0, expires_at }
+    }
+
+    //显示阶段和模拟都按整小时计算，不让模型在小时中途提前切换。
+    pub fn decaying(self, tick: u64, rate: f32, trigger: u32) -> bool {
+        use crate::calendar::TICKS_PER_HOUR;
+        if self.expires_at == 0 || tick >= self.expires_at { return false; }
+        let hours = (self.expires_at / TICKS_PER_HOUR) - (tick / TICKS_PER_HOUR);
+        hours as f32 * rate <= trigger as f32
+    }
+
+    //一篮可以未装满就离开农田，是否开封按装篮时能分出的餐数判断。
+    pub fn full_portions(self, spec: &sh_assets::vanilla::items::FoodSpec) -> u16 {
+        if self.harvest_stacks == 0 { spec.servings } else { self.harvest_stacks.div_ceil(spec.stacks_per_serving) }
+    }
+
+    //期限为零表示永久保鲜，排在所有有期限的物品之后。
+    pub(crate) fn expiry_order(self) -> u64 {
+        self.expires_at.wrapping_sub(1)
+    }
+
+    //相同口味先吃开封的餐篮，再看保质期。
+    pub(crate) fn meal_order(self, spec: &sh_assets::vanilla::items::FoodSpec) -> (bool, u64) {
+        (self.portions >= self.full_portions(spec), self.expiry_order())
+    }
+
+    //追加同类收获时保留第一株确定的保质期。
+    pub(crate) fn add_harvest(&mut self, count: u16, food: Option<&sh_assets::vanilla::items::FoodSpec>) {
+        self.harvest_stacks += count;
+        if let Some(spec) = food { self.portions = self.full_portions(spec); }
+    }
+
+    //无保质期的物品不参与腐败扫描。
+    pub fn expired(self, tick: u64) -> bool {
+        self.expires_at != 0 && tick >= self.expires_at
+    }
+}
+
+//自制品保留工匠姓名，商队精良品保留原产城镇。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemAuthor {
+    Crafter(String),
+    Town(String),
+}
+
+//背包或箱柜中的物品数量和每件内的食物份数分别保存。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CarriedItem {
+    //只有保存过组件的实物才需要跨搬运的身份。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component_id: Option<std::num::NonZeroU32>,
+    pub kind_idx: u16,
+    pub quality: ItemQuality,
+    //指向制作时刻写下的署名，普通品质和无署名物品为空。
+    pub maker: Option<u32>,
+    pub stacks_left: u16,
+    pub food: FoodState,
+    //施工和拆除的余料记录可砌格数。零表示一件未开封的物品。
+    pub build_voxels: u16,
+}
+
+impl CarriedItem {
+    #[inline]
+    pub fn new(kind: ResourceId, quality: ItemQuality, stacks_left: u16) -> Self {
+        Self {
+            kind_idx: kind.0,
+            component_id: None,
+            quality,
+            maker: None,
+            stacks_left: stacks_left.max(1),
+            food: FoodState::default(),
+            build_voxels: 0,
+        }
+    }
+
+    #[inline]
+    pub fn resource_id(self) -> ResourceId {
+        ResourceId(self.kind_idx)
+    }
+}
+
+// 家具箱柜/输入箱/工坊输出箱的运行时储物组件（支持容量上限、输入箱优先级与多级材质过滤）
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ContainerStorage {
+    pub capacity: usize,
+    pub is_input_bin: bool,
+    #[serde(default)]
+    pub is_output_box: bool,
+    pub single_filter: bool,
+    //输入箱可选目录超过 64 项，用单个目录下标表示选择。
+    pub input_filter: Option<u16>,
+    pub filter_mask: u64,
+    pub all_allowed: bool,
+    pub items: Vec<CarriedItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub installation_claims: Vec<(u32, CarriedItem)>,
+    pub reserved_slots: usize,
+}
+
+impl ContainerStorage {
+    pub fn new(capacity: usize, is_input_bin: bool) -> Self {
+        Self::new_with_flags(capacity, is_input_bin, false, is_input_bin)
+    }
+
+    //输入箱等待玩家选择目标原料，输出箱与普通箱柜默认全收。
+    pub fn new_with_flags(capacity: usize, is_input_bin: bool, is_output_box: bool, single_filter: bool) -> Self {
+        Self {
+            capacity,
+            is_input_bin,
+            is_output_box,
+            single_filter,
+            input_filter: None,
+            filter_mask: if is_input_bin || single_filter { 0 } else { u64::MAX },
+            all_allowed: !is_input_bin && !single_filter,
+            items: Vec::new(),
+            installation_claims: Vec::new(),
+            reserved_slots: 0,
+        }
+    }
+
+    //从已核对过的货位取一整件。开过的食物留在原堆，只取后面的完整份。
+    pub(crate) fn take_unit_at(&mut self, slot: usize, catalog: &ResourceCatalog) -> CarriedItem {
+        let mut unit = CarriedItem { stacks_left: 1, ..self.items[slot] };
+        if let Some(food) = catalog.get(unit.resource_id()).meta.food.as_ref() {
+            unit.food.portions = unit.food.full_portions(food);
+        }
+        self.items[slot].stacks_left -= 1;
+        if self.items[slot].stacks_left == 0 { self.items.swap_remove(slot); }
+        unit
+    }
+
+    //食物每件独立占槽，保留各自的保质期和剩余份数。
+    pub fn push_unit(&mut self, item: CarriedItem) -> bool {
+        if self.items.len() + self.installation_claims.len() >= self.capacity {
+            return false;
+        }
+        self.items.push(CarriedItem {
+            stacks_left: 1,
+            ..item
+        });
+        true
+    }
+
+    #[inline]
+    pub fn free_slots(&self) -> usize {
+        self.capacity.saturating_sub(self.items.len() + self.installation_claims.len() + self.reserved_slots)
+    }
+
+    //单选输入箱使用细分类标签，普通箱与地面堆场使用相同的分类掩码。
+    pub fn accepts(&self, kind: ResourceId, catalog: &ResourceCatalog) -> bool {
+        if self.single_filter {
+            let Some(index) = self.input_filter else { return false; };
+            return catalog.get(kind).meta.input_filters.binary_search(&index).is_ok();
+        }
+        self.all_allowed || crate::resources::StockpileFilter { mask: self.filter_mask }.accepts(kind, catalog)
+    }
+}

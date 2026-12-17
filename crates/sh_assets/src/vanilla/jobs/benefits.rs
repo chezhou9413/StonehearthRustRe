@@ -1,0 +1,173 @@
+use std::sync::Arc;
+
+use serde_json::Value;
+
+use crate::error::{AssetError, Result};
+use crate::manifest::ModRegistry;
+use crate::vfs::ModVfs;
+use super::{BattleBenefits, ClericBenefits};
+
+//当前职业到达指定等级后的累计效果。名额和概率取最近一次授予的数值。
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct JobBenefits {
+    pub cleric: ClericBenefits,
+    pub battle: BattleBenefits,
+    pub speed: f32,
+    pub diligence: f32,
+    pub willpower: f32,
+    pub social_loss: f32,
+    pub patients: u16,
+    pub golems: u16,
+    pub turrets: u16,
+    pub traps: u16,
+    pub tame_chance: f32,
+    pub harvest_bonus: bool,
+    pub extra_loot: bool,
+    pub enhanced: bool,
+    pub survivalist: bool,
+    pub extra_harvest: bool,
+    pub quick_search: bool,
+    pub healing_bonus: bool,
+}
+
+impl JobBenefits {
+    //未获得专长时，社交消耗保持原速。
+    pub const NONE: Self = Self {
+        cleric: ClericBenefits::NONE, battle: BattleBenefits::NONE,
+        speed: 0.0, diligence: 0.0, willpower: 0.0, social_loss: 1.0, patients: 0, golems: 0,
+        turrets: 0, traps: 0, tame_chance: 0.0,
+        harvest_bonus: false, extra_loot: false, enhanced: false, survivalist: false,
+        extra_harvest: false, quick_search: false, healing_bonus: false,
+    };
+
+    //在内容包合并后一次性展开职业各级能力，空等级继承上一级。
+    pub(super) fn compile(vfs: &ModVfs, registry: &ModRegistry, job: &str, doc: &Value, max: u8, base: BattleBenefits)
+        -> Result<Arc<[Self]>>
+    {
+        let mut earned = Self { battle: base, ..Self::NONE };
+        if let Some(initial) = doc.get("initial_num_siege_weapons") {
+            earned.placement_slots(job, initial)?;
+        }
+        //牧师转职即有接诊名额，后续等级只在授予新名额时覆盖。
+        if let Some(initial) = doc.get("initial_num_attended_hearthlings") {
+            earned.patients = initial.as_u64().and_then(|n| u16::try_from(n).ok()).ok_or_else(||
+                AssetError::Definition(format!("{job} 的 initial_num_attended_hearthlings 必须是 0 至 65535 的整数")))?;
+        }
+        //战斗专长由职业角色决定，扩展职业也能通过等级表获得攻防和射程加成。
+        let combat = doc["roles"].as_array().is_some_and(|roles| roles.iter().any(|role| role == "combat"));
+        let levels = &doc["level_data"];
+        let mut table = Vec::with_capacity(max as usize + 1);
+        for level in 0..=max {
+            if let Some(perks) = levels[level.to_string()]["perks"].as_array() {
+                for perk in perks {
+                    earned.apply_perk(job, perk)?;
+                    if combat && !job.ends_with(":cleric")
+                        && matches!(perk["type"].as_str(), Some("apply_buff" | "apply_chained_buff"))
+                    {
+                        earned.battle.apply(registry, vfs, perk)?;
+                    }
+                    if job.ends_with(":cleric") && matches!(perk["type"].as_str(), Some("apply_buff" | "apply_chained_buff")) {
+                        earned.cleric.apply(registry, vfs, perk)?;
+                    }
+                    if perk["type"] == "apply_buff" && matches!(job.rsplit(':').next(),
+                        Some("farmer" | "shepherd" | "trapper" | "herbalist" | "engineer"))
+                    {
+                        let uri = perk["buff_name"].as_str().ok_or_else(||
+                            AssetError::Definition(format!("{job} 的 {level} 级属性天赋缺少 buff_name")))?;
+                        earned.add_buff(registry, vfs, uri)?;
+                    }
+                }
+            }
+            table.push(earned);
+        }
+        Ok(table.into())
+    }
+
+    //同一职业的新档位替换旧名额，未提供的类别不贡献名额。
+    fn placement_slots(&mut self, job: &str, data: &Value) -> Result<()> {
+        let slots = data.as_object().ok_or_else(||
+            AssetError::Definition(format!("{job} 的城镇放置名额必须是对象")))?;
+        let count = |tag: &str| -> Result<u16> {
+            let Some(n) = slots.get(tag) else { return Ok(0) };
+            n.as_u64().and_then(|v| u16::try_from(v).ok()).ok_or_else(||
+                AssetError::Definition(format!("{job} 的 {tag} 名额必须是 0 至 65535 的整数")))
+        };
+        self.turrets = count("turret")?;
+        self.traps = count("trap")?;
+        Ok(())
+    }
+
+    //按天赋类型读取数值，按稳定标识识别由模拟端执行的专长。
+    fn apply_perk(&mut self, job: &str, perk: &Value) -> Result<()> {
+        match perk["type"].as_str() {
+            Some("increase_max_placeable_siege" | "increase_max_placeable_traps") => {
+                self.placement_slots(job, &perk["max_num_siege_weapons"])?;
+            }
+            Some("increase_max_golems") => {
+                self.golems = perk["max_num_golems"].as_u64()
+                    .and_then(|n| u16::try_from(n).ok()).ok_or_else(||
+                        AssetError::Definition(format!("{job} 的 max_num_golems 必须是 0 至 65535 的整数")))?;
+            }
+            Some("increase_attended_hearthlings") => {
+                self.patients = perk["max_num_attended_hearthlings"].as_u64()
+                    .and_then(|n| u16::try_from(n).ok()).ok_or_else(||
+                        AssetError::Definition(format!("{job} 的 max_num_attended_hearthlings 必须是 0 至 65535 的整数")))?;
+            }
+            Some("set_tame_beast_percentage") => {
+                let value = perk["tame_beast_percentage"].as_f64().filter(|n| (0.0..=100.0).contains(n))
+                    .ok_or_else(|| AssetError::Definition(format!("{job} 的 tame_beast_percentage 必须在 0 至 100 之间")))?;
+                self.tame_chance = (value / 100.0) as f32;
+            }
+            _ => {}
+        }
+        match perk["id"].as_str() {
+            Some("farmer_harvest_increase") => self.harvest_bonus = true,
+            Some("trapper_efficient_rendering") => self.extra_loot = true,
+            Some("trapper_critter_enhancement") => self.enhanced = true,
+            Some("trapper_master_survivalist") => self.survivalist = true,
+            Some("shepherd_extra_bonuses") => self.extra_harvest = true,
+            Some("shepherd_improved_find_rate") => self.quick_search = true,
+            Some("increase_healing_item_effect_50_percent") => self.healing_bonus = true,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    //速度、勤勉和意志在基础属性上相加，独处效果按比例减少社交消耗。
+    fn add_buff(&mut self, registry: &ModRegistry, vfs: &ModVfs, uri: &str) -> Result<()> {
+        let doc = registry.load_merged_json(vfs, uri)?;
+        let modifiers = &doc["modifiers"];
+        for (stat, total) in [("speed", &mut self.speed), ("diligence", &mut self.diligence),
+                              ("willpower", &mut self.willpower)] {
+            if let Some(delta) = parse_modifier(modifiers, uri, stat, "add")? {
+                *total += delta;
+            }
+        }
+        if let Some(factor) = parse_modifier(modifiers, uri, "social_loss_amount", "multiply")? {
+            self.social_loss *= factor;
+        }
+        Ok(())
+    }
+}
+
+//读取并校验增益定义里的单个数值修正
+pub(in crate::vanilla) fn parse_modifier(
+    modifiers: &Value,
+    uri: &str,
+    stat: &str,
+    op: &str,
+) -> Result<Option<f32>> {
+    let Some(raw) = modifiers.get(stat).and_then(|entry| entry.get(op)) else {
+        return Ok(None);
+    };
+    let Some(value) = raw
+        .as_f64()
+        .map(|number| number as f32)
+        .filter(|number| number.is_finite() && (op != "multiply" || *number >= 0.0))
+    else {
+        return Err(AssetError::Definition(format!(
+            "增益定义 {uri} 的字段 modifiers.{stat}.{op} 数值无效"
+        )));
+    };
+    Ok(Some(value))
+}

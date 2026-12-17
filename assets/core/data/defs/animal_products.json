@@ -1,0 +1,16 @@
+{
+  "sheep": "stonehearth:sheep",
+  "poyo": "stonehearth:poyo",
+  "rabbit": "stonehearth:rabbit",
+  "fox": "stonehearth:red_fox_wolf",
+  "raccoon": "stonehearth:racoon",
+  "squirrel": "stonehearth:squirrel",
+  "beetle": "stonehearth:beetle",
+  "bitsy_ant": "stonehearth:bitsy_ant",
+  "doodles": "stonehearth:doodles",
+  "deer": "stonehearth:deer",
+  "caribou": "stonehearth:deer_horned",
+  "boar": "stonehearth:monsters:forest:boar",
+  "duckduck": "stonehearth:monsters:avian:duckduck",
+  "ostrich": "stonehearth:monsters:avian:ostrich"
+}

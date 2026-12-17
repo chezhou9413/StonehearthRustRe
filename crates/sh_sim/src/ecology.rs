@@ -1,0 +1,584 @@
+use std::collections::VecDeque;
+use glam::IVec3;
+use serde::{Deserialize, Serialize};
+use sh_assets::defs::ResourceCatalog;
+use sh_assets::palette::{BiomeKind, Season};
+use sh_assets::vanilla::pasture::Stage;
+use sh_assets::vanilla::trapping::Species;
+
+pub use sh_assets::vanilla::weather::WeatherKind;
+
+//野生小动物（支持自由游荡、猎人实地陷阱捕获）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CritterKind {
+    Rabbit,
+    Fox,
+    Deer,
+    Raccoon,
+    Squirrel,
+    Beetle,
+    BitsyAnt,
+    Jacko,
+    Koda,
+    CopperWhelp,
+    ShopPet(sh_assets::defs::ResourceId, u8),
+    Grazing(LivestockKind),
+    Caribou,
+    Boar,
+    Doodles,
+    DuckDuck,
+    Ostrich,
+}
+
+impl From<Species> for CritterKind {
+    //核心包登记的伴宠和猎场动物对应同一种世界实体。
+    fn from(species: Species) -> Self {
+        match species {
+            Species::Rabbit => Self::Rabbit,
+            Species::Fox => Self::Fox,
+            Species::Raccoon => Self::Raccoon,
+            Species::Squirrel => Self::Squirrel,
+            Species::Beetle => Self::Beetle,
+            Species::BitsyAnt => Self::BitsyAnt,
+            Species::Doodles => Self::Doodles,
+            Species::Deer => Self::Deer,
+            Species::Caribou => Self::Caribou,
+        }
+    }
+}
+
+impl CritterKind {
+    //有实体目录的野生物种共用外观、捕获和动作参数。
+    pub(crate) fn species(self) -> Option<Species> {
+        Some(match self {
+            Self::Rabbit => Species::Rabbit,
+            Self::Fox => Species::Fox,
+            Self::Raccoon => Species::Raccoon,
+            Self::Squirrel => Species::Squirrel,
+            Self::Beetle => Species::Beetle,
+            Self::BitsyAnt => Species::BitsyAnt,
+            Self::Doodles => Species::Doodles,
+            Self::Deer => Species::Deer,
+            Self::Caribou => Species::Caribou,
+            _ => return None,
+        })
+    }
+
+    //供动物面板和猎场的候选提示使用。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rabbit => "野兔",
+            Self::Fox => "红狐",
+            Self::Deer => "梅花鹿",
+            Self::Caribou => "驯鹿",
+            Self::Doodles => "涂鸦虫",
+            Self::DuckDuck => "巨鸭",
+            Self::Ostrich => "鸵鸟",
+            Self::Boar => "野猪",
+            Self::Raccoon => "小浣熊",
+            Self::Squirrel => "松鼠",
+            Self::Beetle => "甲虫",
+            Self::BitsyAnt => "小蚂蚁",
+            Self::Jacko => "守护猫 · 杰克",
+            Self::Koda => "来访猫 · 科达",
+            Self::CopperWhelp => "铜色幼龙",
+            Self::ShopPet(..) => "宠物",
+            Self::Grazing(kind) => kind.label(),
+        }
+    }
+
+    //商店带来的宠物直接读取目录登记的实体模型。
+    pub fn qb_path(self, resources: &sh_assets::defs::ResourceCatalog) -> &str {
+        match self {
+            Self::Rabbit | Self::Fox | Self::Deer | Self::Caribou | Self::Doodles
+            | Self::Raccoon | Self::Squirrel | Self::Beetle | Self::BitsyAnt => {
+                let animals = &resources.vanilla.as_ref().expect("野生动物需要物种目录").animal_products.trapping;
+                animals.animal(self.species().unwrap()).model(BiomeKind::Temperate)
+            }
+            Self::Boar => "stonehearth/entities/monsters/forest/boar/boar.qb",
+            Self::DuckDuck => crate::combat::MonsterKind::DuckDuck.qb_path(),
+            Self::Ostrich => crate::combat::MonsterKind::Ostrich.qb_path(),
+            Self::Jacko => "stonehearth/entities/pets/jacko/jacko.qb",
+            Self::Koda => "stonehearth/entities/pets/koda/koda.qb",
+            Self::CopperWhelp => "stonehearth/entities/pets/dragon_whelp_copper/dragon_whelp_copper.qb",
+            Self::ShopPet(id, model) => &resources.get(id).meta.pet.as_ref().unwrap().models[model as usize],
+            Self::Grazing(kind) => kind.pasture_definition(resources).stages.adult.default_model(),
+        }
+    }
+    //野生和被捕的动物按同一群系和季节选取外观。
+    pub fn wild_model(self, world: &crate::GameWorld) -> &str {
+        match self {
+            Self::Doodles if world.biome == BiomeKind::Arctic && world.season == Season::Winter =>
+                "stonehearth/entities/critters/doodles/doodles_winter.qb",
+            kind if let Some(species) = kind.species() => world.trapping_catalog().animal(species).model(world.biome),
+            _ => self.qb_path(&world.resources),
+        }
+    }
+
+    //放归的幼畜沿用牧场中的实体比例。
+    pub fn render_scale(self, resources: &ResourceCatalog, growth_left: f32) -> f32 {
+        match self {
+            Self::Rabbit | Self::Fox | Self::Deer | Self::Caribou | Self::Doodles
+            | Self::Raccoon | Self::Squirrel | Self::Beetle | Self::BitsyAnt => {
+                let animals = &resources.vanilla.as_ref().expect("野生动物需要物种目录").animal_products.trapping;
+                animals.animal(self.species().unwrap()).scale
+            }
+            Self::Boar => 0.12,
+            Self::Koda => 0.075,
+            Self::DuckDuck | Self::Ostrich => 0.10,
+            Self::Jacko => 0.15,
+            Self::CopperWhelp => 0.1,
+            Self::ShopPet(..) => 0.1,
+            Self::Grazing(kind) => kind.pasture_definition(resources).stages.stage(growth_left).scale,
+        }
+    }
+}
+
+//首次命中后才分配狩猎状态。灼烧单独记住来源城镇，持续伤害不依赖弓手还在场。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct HuntState {
+    pub hp: f32,
+    pub buffs: crate::buffs::BuffSet,
+    pub burn_owner: u8,
+}
+
+//出城找到的动物和牧场放归的牲畜只接受所属城镇认领，期限随动物一起保存。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct PastureVisit {
+    pub owner: u8,
+    pub released: bool,
+    pub expires_at: f32,
+}
+
+impl PastureVisit {
+    //引种和放归共用原版离场状态的时长。
+    pub(crate) fn new(world: &crate::GameWorld, owner: u8, released: bool) -> Self {
+        let hours = world.resources.vanilla.as_ref().expect("牧场需要动物定义").animal_products.release_hours;
+        Self { owner, released, expires_at: world.sim_time + hours * crate::calendar::SIM_SECONDS_PER_HOUR }
+    }
+}
+
+//野外动物共享移动数据，收养、牧场和节日任务各自保留状态。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WildCritter {
+    pub id: u32,
+    pub kind: CritterKind,
+    pub growth_left: f32,
+    pub wool_left: f32,
+    pub pos: [f32; 3],
+    pub yaw: f32,
+    pub wander_target: [f32; 3],
+    #[serde(default)]
+    pub pet_of: Option<u32>,
+    pub pet: Option<crate::PetState>,
+    pub(crate) identity: Option<Box<crate::pets::PetIdentity>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) handler: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pasture_visit: Option<PastureVisit>,
+    pub(crate) lure: Option<crate::trapping::Visit>,
+    //只在波约日落下和离场期间保留动作状态。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) poultry: Option<crate::wildlife::PoyoVisit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) hunt: Option<Box<HuntState>>,
+    pub idle_timer: f32,
+    #[serde(default)]
+    pub anim_time: f32,
+    #[serde(default)]
+    pub moving: bool,
+    #[serde(skip)]
+    pub path: VecDeque<IVec3>,
+}
+
+impl WildCritter {
+    //选中猎物后直接读取身上的箭袋状态，未受击的动物不分配状态集合。
+    pub fn hunt_buffs(&self) -> Option<&crate::buffs::BuffSet> {
+        self.hunt.as_ref().map(|state| &state.buffs)
+    }
+
+    //客户端用同一份状态驱动持续火光，状态结束时原有粒子自然消散。
+    pub fn burn_age(&self, time: f32) -> Option<f32> {
+        self.hunt_buffs()?.burn_age(time)
+    }
+
+    //放归的波约鸟蛋在孵化前仍然不能自主行动。
+    pub fn is_egg(&self, resources: &ResourceCatalog) -> bool {
+        self.growth_left > 0.0 && self.pasture_stage(resources).is_some_and(|stage| stage.animal.is_none())
+    }
+
+    //野生畜种与牧场使用同一成长定义。
+    pub fn pasture_stage<'a>(&self, resources: &'a ResourceCatalog) -> Option<&'a Stage> {
+        let CritterKind::Grazing(kind) = self.kind else { return None };
+        Some(kind.pasture_definition(resources).stages.stage(self.growth_left))
+    }
+
+    //放归幼畜保留成长阶段，极地涂鸦虫在冬季切换越冬外观。
+    pub fn qb_path<'a>(&self, world: &'a crate::GameWorld) -> &'a str {
+        match self.kind {
+            CritterKind::Jacko if world.campaigns.visits.guarding_cat() == Some(self.id) =>
+                "stonehearth/entities/monsters/forest/jacko/jacko.qb",
+            CritterKind::Grazing(kind) => kind.pasture_definition(&world.resources).stages.stage(self.growth_left)
+                .model(self.id, self.wool_left > 0.0, world.biome),
+            kind => kind.wild_model(world),
+        }
+    }
+}
+
+// 牧羊人牧场牲畜种类（绵羊剪毛、波约鸟产蛋、驯化兔繁殖）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LivestockKind {
+    Sheep = 0,
+    Poyo = 1,
+    Rabbit = 2,
+}
+
+impl LivestockKind {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Poyo,
+            2 => Self::Rabbit,
+            _ => Self::Sheep,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sheep => "绵羊",
+            Self::Poyo => "波约鸟",
+            Self::Rabbit => "家兔",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PastureZone {
+    pub id: u32,
+    pub owner: u8,
+    pub min_xz: [i32; 2],
+    pub max_xz: [i32; 2],
+    pub animal_kind: Option<LivestockKind>,
+    pub center: IVec3,
+    pub max_animals: u32,
+    //记录本轮繁育的起止模拟步，存档和客机按同一时刻计算剩余时间。
+    pub(crate) breeding: Option<std::ops::Range<u64>>,
+    pub(crate) stray_timer: f32,
+    //栏内出现不连通的区域时，散料按投喂地点保留各自的剩余份数。
+    pub feed_piles: Vec<crate::animal_work::FeedPile>,
+}
+
+//每只牲畜独立计时、进食和恢复副产物。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LivestockAnimal {
+    pub id: u32,
+    pub pasture_id: u32,
+    pub kind: LivestockKind,
+    pub pos: [f32; 3],
+    pub yaw: f32,
+    //距离产出还有多少游戏小时，羊毛成熟后保持为零直至剪毛。
+    pub renewal_left: f32,
+    pub growth_left: f32,
+    pub hp: u8,
+    pub cold_left: f32,
+    pub cold_pulse: f32,
+    pub calories: f32,
+    pub care_hours: f32,
+    pub(crate) burn_timer: f32,
+    pub(crate) social: crate::pets::AnimalSocial,
+    pub stray: bool,
+    pub(crate) activity: crate::animal_work::HerdAction,
+    #[serde(default)]
+    pub idle_timer: f32,
+    #[serde(default)]
+    pub anim_time: f32,
+    #[serde(default)]
+    pub moving: bool,
+    #[serde(default)]
+    pub slaughter_marked: bool,
+    #[serde(skip)]
+    pub path: VecDeque<IVec3>,
+}
+
+impl LivestockAnimal {
+    //模拟、估值与客户端共用当前成长阶段。
+    pub fn stage<'a>(&self, resources: &'a ResourceCatalog) -> &'a Stage {
+        self.kind.pasture_definition(resources).stages.stage(self.growth_left)
+    }
+
+    //剪过的绵羊在羊毛长回之前使用短毛模型。
+    pub fn qb_path<'a>(&self, world: &'a crate::GameWorld) -> &'a str {
+        self.stage(&world.resources).model(self.id, self.renewal_left > 0.0, world.biome)
+    }
+}
+
+//商队在来访时确定商品、品质、库存和该商品的价格倍率。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShopItemOffer {
+    pub key: String,
+    pub name: String,
+    pub icon_path: String,
+    pub base_value: u32,
+    pub price_multiplier: f32,
+    pub stock: u32,
+    pub is_talisman_job: Option<u8>,
+    #[serde(default)]
+    pub quality: crate::storage::ItemQuality,
+}
+
+impl ShopItemOffer {
+    //原版先套单项或全店倍率和品质，再向上取整到五金币。
+    pub fn buy_price(&self, resources: &sh_assets::defs::ResourceCatalog) -> u32 {
+        let base = f64::from(self.base_value) * resources.shop_rules().sale_multiplier * f64::from(self.price_multiplier);
+        let cost = self.quality.adjust_worth(resources, base);
+        ((cost / 5.0).ceil() as u32).max(1).saturating_mul(5)
+    }
+
+}
+
+//事件商店在玩家打开对话后一直保留到关窗，已付款的货物随会话存档。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraderVisit {
+    pub id: u32,
+    pub owner: u8,
+    pub shop_name: String,
+    pub shopkeeper_gold: u32,
+    pub remaining_hours: f32,
+    pub opened: bool,
+    pub escrow: Vec<crate::storage::CarriedItem>,
+    pub items: Vec<ShopItemOffer>,
+}
+
+//二级选择炉火，三级选择派系纪念碑。
+#[derive(Debug, Clone, Copy)]
+pub struct TownUpgradeChoiceSpec {
+    pub path_id: u8,
+    pub name: &'static str,
+    pub subtitle: &'static str,
+    pub description: &'static str,
+    pub buff_summary: &'static str,
+    pub icon_path: &'static str,
+}
+
+// 原版城镇等级（Tier 1 营地 -> Tier 2 小镇 -> Tier 3 宏伟城邦）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TownProgression {
+    pub tier: u8,
+    pub shrine_blessing: String,
+    pub tier2_hearth: Option<u8>,
+    pub tier3_shrine: Option<u8>,
+    pub trade_spent: u32,
+    pub trade_earned: u32,
+    pub next_bonus_day: u32,
+    pub glory_level: u16,
+    pub glory_wave: Option<u32>,
+    pub reembark_hour: Option<f32>,
+    pub reembark_met_mer: bool,
+}
+
+impl Default for TownProgression {
+    fn default() -> Self {
+        Self {
+            tier: 1,
+            shrine_blessing: "开拓者篝火（基础）".to_string(),
+            tier2_hearth: None,
+            tier3_shrine: None,
+            trade_spent: 0,
+            trade_earned: 0,
+            next_bonus_day: 0,
+            glory_level: 0,
+            glory_wave: None,
+            reembark_hour: None,
+            reembark_met_mer: false,
+        }
+    }
+}
+
+impl TownProgression {
+    //根据派系返回本次可以选择的三条路线。
+    pub fn upgrade_choices(
+        kingdom: crate::embark::KingdomKind,
+        target_tier: u8,
+    ) -> [TownUpgradeChoiceSpec; 3] {
+        use crate::embark::KingdomKind;
+        if target_tier == 3 {
+            match kingdom {
+                KingdomKind::Ascendancy => [
+                    TownUpgradeChoiceSpec {
+                        path_id: 0,
+                        name: "席德之路边神龛",
+                        subtitle: "信仰与安宁之光",
+                        description: "由石匠制作路边神龛，在城镇中建成并供奉。",
+                        buff_summary: "三项属性各 +1 · 解锁祭祀装饰配方",
+                        icon_path: "stonehearth/entities/decoration/roadside_shrine/roadside_shrine.png",
+                    },
+                    TownUpgradeChoiceSpec {
+                        path_id: 1,
+                        name: "行会大师雕像",
+                        subtitle: "匠魂与商旅荣耀",
+                        description: "由石匠制作行会大师雕像，在城镇中建成。",
+                        buff_summary: "工匠品质加成 · 解锁行会专属配方",
+                        icon_path: "stonehearth/entities/decoration/craftsman_statue/craftsman_statue.png",
+                    },
+                    TownUpgradeChoiceSpec {
+                        path_id: 2,
+                        name: "勇武守护者雕像",
+                        subtitle: "铁血与守卫之誓",
+                        description: "由石匠制作勇武守护者雕像，在城镇中建成。",
+                        buff_summary: "解锁勇武路线的专属制作配方",
+                        icon_path: "stonehearth/entities/decoration/valor_statue/valor_statue.png",
+                    },
+                ],
+                KingdomKind::RayyasChildren => [
+                    TownUpgradeChoiceSpec {
+                        path_id: 0,
+                        name: "灵猴圣龛纪念碑",
+                        subtitle: "绿洲和谐与欢愉",
+                        description: "由陶工制作灵猴圣龛纪念碑，在城镇中建成。",
+                        buff_summary: "三项属性各 +1 · 解锁祭祀装饰配方",
+                        icon_path: "rayyas_children/entities/decoration/monkey_shrine_monument/monkey_shrine_monument.png",
+                    },
+                    TownUpgradeChoiceSpec {
+                        path_id: 1,
+                        name: "沙漠商驿纪念碑",
+                        subtitle: "瑞亚陶艺与商路核心",
+                        description: "由陶工制作沙漠商驿纪念碑，在城镇中建成。",
+                        buff_summary: "工匠品质加成 · 解锁行会专属配方",
+                        icon_path: "rayyas_children/entities/decoration/trading_post_monument/trading_post_monument.png",
+                    },
+                    TownUpgradeChoiceSpec {
+                        path_id: 2,
+                        name: "异域珍宝纪念碑",
+                        subtitle: "沙海护卫与远征威名",
+                        description: "由陶工制作异域珍宝纪念碑，在城镇中建成。",
+                        buff_summary: "解锁勇武路线的专属制作配方",
+                        icon_path: "rayyas_children/entities/decoration/exotic_trade_monument/exotic_trade_monument.png",
+                    },
+                ],
+                KingdomKind::NorthernAlliance => [
+                    TownUpgradeChoiceSpec {
+                        path_id: 0,
+                        name: "牡鹿神龛",
+                        subtitle: "森林与雪原之灵",
+                        description: "由石匠制作牡鹿神龛，在城镇中建成。",
+                        buff_summary: "三项属性各 +1 · 解锁祭祀装饰配方",
+                        icon_path: "northern_alliance/entities/decoration/shrine_stag/shrine_stag.png",
+                    },
+                    TownUpgradeChoiceSpec {
+                        path_id: 1,
+                        name: "灵兔神龛",
+                        subtitle: "巧手与灵捷传承",
+                        description: "由石匠制作灵兔神龛，在城镇中建成。",
+                        buff_summary: "工匠品质加成 · 解锁行会专属配方",
+                        icon_path: "northern_alliance/entities/decoration/shrine_hare/shrine_hare.png",
+                    },
+                    TownUpgradeChoiceSpec {
+                        path_id: 2,
+                        name: "苍狼神龛",
+                        subtitle: "寒原猎群与铁血战魂",
+                        description: "由石匠制作苍狼神龛，在城镇中建成。",
+                        buff_summary: "居民体魄 +2 · 解锁苍狼专属配方",
+                        icon_path: "northern_alliance/entities/decoration/shrine_wolf/shrine_wolf.png",
+                    },
+                ],
+            }
+        } else {
+            let (ic0, ic1, ic2, n0, n1, n2) = match kingdom {
+                KingdomKind::Ascendancy => (
+                    "stonehearth/entities/decoration/hearth_bunny/hearth_bunny.png",
+                    "stonehearth/entities/decoration/hearth_stump/hearth_stump.png",
+                    "stonehearth/entities/decoration/hearth_fountain/hearth_fountain.png",
+                    "欢庆之炉（玉兔炉火）",
+                    "巧匠之炉（古木炉火）",
+                    "荣耀之炉（圣泉炉火）",
+                ),
+                KingdomKind::RayyasChildren => (
+                    "rayyas_children/entities/decoration/hearth_lamp/hearth_lamp.png",
+                    "rayyas_children/entities/decoration/hearth_urn/hearth_urn.png",
+                    "rayyas_children/entities/decoration/hearth_box/hearth_box.png",
+                    "欢庆之炉（鎏金提灯）",
+                    "巧匠之炉（秘陶圣瓮）",
+                    "荣耀之炉（沙漠珍匣）",
+                ),
+                KingdomKind::NorthernAlliance => (
+                    "northern_alliance/entities/decoration/hearth_ice/hearth_ice.png",
+                    "northern_alliance/entities/decoration/hearth_wolf/hearth_wolf.png",
+                    "northern_alliance/entities/decoration/hearth_magma/hearth_magma.png",
+                    "欢庆之炉（霜晶圣炉）",
+                    "巧匠之炉（冰狼圣炉）",
+                    "荣耀之炉（熔岩圣炉）",
+                ),
+            };
+            [
+                TownUpgradeChoiceSpec {
+                    path_id: 0,
+                    name: n0,
+                    subtitle: "丰饶宴席与全城欢腾",
+                    description: "以富足美食与幸福生活闻名遐迩，点燃令所有炉民心驰神往的欢庆炉火。",
+                    buff_summary: "幸福值计入净值 · 每日清晨欢庆祝福",
+                    icon_path: ic0,
+                },
+                TownUpgradeChoiceSpec {
+                    path_id: 1,
+                    name: n1,
+                    subtitle: "巨富商都与传世杰作",
+                    description: "汇聚万千财富与精湛工艺，点燃象征无上匠心的巧匠圣炉。",
+                    buff_summary: "每日 18 时获得 5% 利息（上限 300）· 金币净值 +50%",
+                    icon_path: ic1,
+                },
+                TownUpgradeChoiceSpec {
+                    path_id: 2,
+                    name: n2,
+                    subtitle: "百战精锐与不朽荣光",
+                    description: "以钢铁防线与百战老兵威震四方，点燃昭示无敌武勇的荣耀圣炉。",
+                    buff_summary: "解锁荣耀挑战 · 每级增加 100 净值",
+                    icon_path: ic2,
+                },
+            ]
+        }
+    }
+}
+
+// 原版右侧通知栏条目（对齐 bulletin_list / bulletin_notification：消息/警报/升级/任务/商店/每日报告）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BulletinKind {
+    Info,
+    Alert,
+    LevelUp,
+    Profession { job: crate::JobId, level: u8, promotion: bool },
+    Quest,
+    Shop,
+    Immigration,
+    CityTier,
+    CityTierAchieved { tier: u8 },
+    TradeOffer,
+    Reembark,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BulletinItem {
+    pub recipient: Option<u8>,
+    pub id: u32,
+    pub kind: BulletinKind,
+    pub title: String,
+    pub message: String,
+    pub day: u32,
+    //横幅出现与玩家确认是两个独立状态，各用一位记录本地和七位客机。
+    pub shown_to: u8,
+    pub continued_from: Option<u32>,
+    pub(crate) town_letter: Option<crate::campaigns_town::TownLetter>,
+    pub(crate) forest_letter: Option<Box<crate::campaigns_raids::forest::Letter>>,
+    pub handled_by: u8,
+    pub ref_id: Option<u32>,
+    pub choices: Vec<String>,
+    pub resolved: bool,
+    #[serde(default)]
+    pub portrait_path: Option<String>,
+    #[serde(default)]
+    pub speaker_name: Option<String>,
+    #[serde(default)]
+    pub focus_pos: Option<[f32; 3]>,
+    pub zoom_to_citizen: Option<u32>,
+    pub expires_at: Option<f32>,
+    #[serde(default)]
+    pub quest_id: Option<u32>,
+}

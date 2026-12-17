@@ -1,0 +1,25 @@
+{
+  "geomancer_unlocks": [
+    "mason:golem_parts",
+    "potter:golem_parts",
+    "blacksmith:golem_pick",
+    "weaver:golem_backpack"
+  ],
+  "titan_ward_unlocks": [
+    "carpenter:titan_ward_wood",
+    "mason:titan_ward_stone",
+    "potter:titan_ward_clay"
+  ],
+  "level_quality_bonus": 0.4,
+  "groggy_speed_multiplier": 0.75,
+  "guild_quality_chances": [
+    [[1, 1.0]],
+    [[1, 1.0]],
+    [[1, 0.90], [2, 0.10]],
+    [[1, 0.90], [2, 0.10]],
+    [[1, 0.70], [2, 0.15], [3, 0.10], [4, 0.05]],
+    [[1, 0.70], [2, 0.15], [3, 0.10], [4, 0.05]]
+  ],
+  "delivery_wait_minutes": 2,
+  "output_box_distance_factor": 0.5
+}

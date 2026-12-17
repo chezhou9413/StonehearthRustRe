@@ -1,0 +1,14 @@
+{
+  "first_level_xp": 250,
+  "additional_level_xp": 115,
+  "promotion_retry_minutes": 5,
+  "golem_move_speed": 4.8,
+  "golem_work_speed": 1.35,
+  "herbalist_heal_multiplier": 1.5,
+  "cleric_heal_range": 12.0,
+  "abundant_shearing": 2,
+  "improved_search_multiplier": 2.0,
+  "survivalist_loss_multiplier": 0.25,
+  "trapper_loot_rolls": 2,
+  "enhanced_capture_bonus": 0.25
+}

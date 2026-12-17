@@ -1,0 +1,11 @@
+[package]
+name = "sh_gunner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sh_mod_api.workspace = true

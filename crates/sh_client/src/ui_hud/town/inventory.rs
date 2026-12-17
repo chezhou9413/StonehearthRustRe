@@ -1,0 +1,228 @@
+mod locate;
+mod tooltip;
+
+use super::{FULL_TIP, GOLD, skin};
+use crate::ui::{UiActions, UiState};
+use crate::ui_assets::UiTextures;
+use crate::ui_game_skin::skin_tab;
+use crate::ui_shell_kit::ui_icon_contain;
+use egui::{Align2, Color32, CursorIcon, Id, Rect, Sense, StrokeKind, TextWrapMode, Ui, Vec2, pos2, vec2};
+use sh_assets::AssetDatabase;
+use sh_sim::installation::StockSelection;
+use sh_sim::storage::ItemQuality;
+use sh_sim::{CraftOutput, GameWorld, JobId, PlayerCommand, ResourceId};
+use sh_sim::town::InventoryLine;
+use std::collections::BTreeMap;
+
+//筛选和总量固定显示。滚动只影响物品格，单次汇总本城库存并支持定位货源。
+pub(super) fn draw(
+    ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, state: &mut UiState,
+    owner: u8, actions: &mut UiActions,
+) {
+    let area = ui.available_rect_before_wrap();
+    let avail_w = area.width().max(1.0);
+    let base_id = ui.id();
+    let sort_id = base_id.with(("food_sort_expiring", owner));
+    let mut sort_expiring = ui.data(|d| d.get_temp::<bool>(sort_id).unwrap_or(false));
+    let header_bottom = draw_header(ui, tex, assets, area, state, actions, sort_id, &mut sort_expiring);
+    let town = world.town(owner);
+    let full = town.inventory_full();
+    let footer_top = (area.bottom() - 34.0).max(area.top());
+    let footer = Rect::from_min_max(pos2(area.left(), footer_top), area.max);
+    let body_top = (header_bottom + 3.0).min(footer.top());
+    let body = Rect::from_min_max(pos2(area.left(), body_top), pos2(area.right(), footer.top()));
+    let cap_color = if full { Color32::LIGHT_RED } else { GOLD };
+    let label = format!("物品总数  {} / {}", town.scores.items, town.inventory_capacity());
+    let gold = format!("金币  {}", world.shop_gold(owner));
+    let split = footer.left() + avail_w * 0.62;
+    let left = Rect::from_min_max(footer.min, pos2(split - 3.0, footer.bottom()));
+    let right = Rect::from_min_max(pos2(split + 3.0, footer.top()), footer.max);
+    skin::fitted_caption(ui, left, Align2::LEFT_CENTER, &label, 22.0, 14.0, cap_color);
+    skin::fitted_caption(ui, right, Align2::RIGHT_CENTER, &gold, 20.0, 14.0, GOLD);
+    ui.interact(footer, base_id.with("capacity"), Sense::hover()).on_hover_text(if full { FULL_TIP.to_owned() }
+        else { format!("历史最高人口 {} 人。每人增加 150 件，最低上限 1200 件。箱柜只提供存放位置。", town.peak_population) });
+    let q = state.town_inv_search.trim().to_lowercase();
+    let filter = state.town_inv_filter;
+    let food_sort = filter == 3 && sort_expiring;
+    let lines = world.inventory_lines(owner);
+    if body.height() <= 0.0 { return; }
+    skin::region(ui, body, |ui| {
+        let inner_w = ui.available_width().max(1.0);
+        let inner_h = ui.available_height().max(0.0);
+        egui::ScrollArea::vertical()
+            .id_salt(("inventory", filter, &q, food_sort))
+            .max_width(inner_w).max_height(inner_h)
+            .min_scrolled_width(0.0).min_scrolled_height(0.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+            ui.set_max_width(ui.available_width());
+            ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
+            let mut any = false;
+            for placeable in [false, true] {
+                let mut entries: Vec<_> = lines.iter().filter(|&(&(id, _), _)| {
+                    let def = world.resources.get(id);
+                    def.meta.furniture.is_some() == placeable && !(filter == 1 && placeable) && !(filter == 2 && !placeable)
+                        && (filter != 3 || def.meta.food.is_some()) && (filter != 4 || def.meta.equipment.is_some())
+                        && (q.is_empty() || def.display_name.to_lowercase().contains(&q) || def.key.to_lowercase().contains(&q))
+                }).collect();
+                if entries.is_empty() { continue; }
+                if food_sort {
+                    entries.sort_by_key(|&(&(id, quality), stock)| (stock.expires_first.unwrap_or(u64::MAX), id, quality));
+                }
+                any = true;
+                ui.strong(if placeable { "可放置成品" } else { "物资" });
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+                    for (&(id, quality), stock) in entries {
+                        let seed = stock.physical_available > 0 && world.can_use_seed(owner, id);
+                        let tonic = world.resources.tonics().find(id).filter(|_| stock.physical_available > 0);
+                        let can_place = !seed && placeable && stock.available > 0;
+                        let can_locate = !stock.drops.is_empty() || !stock.containers.is_empty();
+                        let interactive = seed || tonic.is_some() || can_place || can_locate;
+                        let sense = if interactive { Sense::click() } else { Sense::hover() };
+                        let (_, r) = ui.allocate_space(Vec2::splat(72.0));
+                        if !ui.is_rect_visible(r) { continue; }
+                        let mut response = ui.interact(r, base_id.with(("inv_item", owner, id, quality)), sense);
+                        let def = world.resources.get(id);
+                        skin::border(ui, tex, assets, "stonehearth/ui/root/css/images/gui/well2.png", r, [7.0, 11.0, 7.0, 14.0]);
+                        if response.hovered() { ui.painter().rect_filled(r.shrink(4.0), 0.0, Color32::from_white_alpha(38)); }
+                        let tint = if placeable && !can_place && !seed { Color32::from_gray(150) } else { Color32::WHITE };
+                        skin::icon(ui, &tex.resource_icon(ui.ctx(), assets, id), r.shrink(4.0), tint);
+                        crate::ui_hud::item::badge(ui, tex, assets, Rect::from_min_size(r.min, Vec2::splat(27.0)), quality);
+                        let hours = stock.hours_left(world.tick_count);
+                        if filter == 3 {
+                            if let Some(h) = hours.filter(|&h| h <= 24) {
+                                let badge = Rect::from_min_size(r.right_top() + vec2(-45.0, 4.0), vec2(41.0, 19.0));
+                                ui.painter().rect_filled(badge, 3.0, Color32::from_rgb(124, 51, 26));
+                                skin::fitted_caption(ui, badge, Align2::CENTER_CENTER, &format!("{h}小时"), 13.0, 10.0, GOLD);
+                            }
+                            let color = if stock.food_portions > 0 { Color32::WHITE } else { Color32::LIGHT_GRAY };
+                            skin::fitted_caption(ui, r.shrink(4.0), Align2::RIGHT_BOTTOM, &format!("{}份", stock.food_portions), 16.0, 11.0, color);
+                        } else {
+                            skin::caption(ui, r.shrink(4.0), Align2::RIGHT_BOTTOM, &stock.count.to_string(), 16.0, Color32::WHITE);
+                        }
+
+                        let primary = response.clicked();
+                        let secondary = response.secondary_clicked();
+                        if !response.hovered() && !primary && !secondary { continue; }
+                        let targets = locate::targets(assets, world, owner, stock);
+                        if primary && tonic.is_some() && ui.input(|i| i.modifiers.shift) {
+                            actions.player_commands.push(PlayerCommand::UseTownTonic {
+                                item_key: def.key.clone(), source: sh_sim::TonicSource::Stock(StockSelection::Quality(quality)),
+                            });
+                            actions.clicked_ui = true;
+                        } else if seed && primary {
+                            let source = StockSelection::Quality(quality);
+                            actions.player_commands.push(PlayerCommand::UseCropSeed { item_key: def.key.clone(), source });
+                            actions.clicked_ui = true;
+                        } else if can_place && primary {
+                            let source = StockSelection::Quality(quality);
+                            actions.place_stored_item = Some((id, source));
+                        } else if can_locate && (secondary || (primary && !seed && !can_place)) {
+                            locate::locate_next(ui, owner, id, quality, &targets, state, actions);
+                        }
+
+                        let current_idx = locate::current_locate_index(ui, owner, id, quality, &targets);
+                        if current_idx.is_some() {
+                            ui.painter().rect_stroke(r.shrink(3.0), 0.0, (1.5, GOLD), StrokeKind::Inside);
+                        }
+                        if interactive {
+                            response = response.on_hover_cursor(CursorIcon::PointingHand);
+                        }
+                        let hint = tonic.map(|t| crate::ui_hud::tonics::description(world.resources.tonics(), t));
+                        tooltip::show(response, &def.display_name, quality, placeable, seed, hint, can_place, stock, hours, &targets, current_idx);
+                    }
+                });
+            }
+            if filter == 0 || filter == 1 { any |= reserves(ui, tex, assets, world, owner, &q, &lines); }
+            if !any { ui.weak("暂无匹配库存"); }
+        });
+    });
+}
+
+//按可用宽度排布顶栏分类、搜索框与食物页临期排序按钮，返回实际底边。
+fn draw_header(
+    ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, area: Rect,
+    state: &mut UiState, actions: &mut UiActions, sort_id: Id, sort_expiring: &mut bool,
+) -> f32 {
+    let avail_w = area.width().max(1.0);
+    let tabs = if avail_w >= 441.0 {
+        [(0, "全部", 73.0), (1, "物资", 73.0), (2, "可放置成品", 137.0), (3, "食物", 73.0), (4, "装备", 73.0)]
+    } else {
+        [(0, "全部", 58.0), (1, "物资", 58.0), (2, "成品", 58.0), (3, "食物", 58.0), (4, "装备", 58.0)]
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+        for (idx, label, width) in tabs {
+            if skin_tab(ui, tex, assets, label, vec2(width, 36.0), state.town_inv_filter == idx).clicked() {
+                state.town_inv_filter = idx;
+                actions.small_click = true;
+            }
+        }
+        if state.town_inv_filter == 3 {
+            let sort = egui::Button::new("临期优先").selected(*sort_expiring);
+            if ui.add_sized(vec2(90.0, 30.0), sort).on_hover_text("同一分类内按剩余保质期从短到长排列").clicked() {
+                *sort_expiring = !*sort_expiring;
+                ui.data_mut(|d| d.insert_temp(sort_id, *sort_expiring));
+                actions.small_click = true;
+            }
+        }
+        let space = ui.available_width();
+        let width = if space < 110.0 { avail_w } else { space };
+        ui.add(egui::TextEdit::singleline(&mut state.town_inv_search).hint_text("搜索物品名")
+            .desired_width((width - 12.0).clamp(1.0, 194.0)));
+    }).response.rect.bottom()
+}
+
+//职业信物复用本城各品质可领取数量，图标和名称来自所属王国的物品目录。
+fn reserves(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, owner: u8,
+    q: &str, lines: &BTreeMap<(ResourceId, ItemQuality), InventoryLine>) -> bool {
+    let mut other = Vec::new();
+    let mut add_other = |(key, count): (&String, &u32)| {
+        if *count == 0 || world.resources.find(key).is_some() || world.camp_food_resource(key).is_some()
+            || key.starts_with("unlocked:") || key.starts_with("talisman:") { return; }
+        let recipe = sh_sim::ALL_RECIPES.iter().find_map(|r| match r.output {
+            CraftOutput::Item { key: k, label, placeable_uri, .. } if k == key => Some((label, placeable_uri)),
+            _ => None,
+        });
+        if recipe.and_then(|(_, uri)| uri).and_then(|uri| world.resources.find(uri)).is_none() {
+            other.push((recipe.map_or(key.as_str(), |(label, _)| label).to_owned(), *count));
+        }
+    };
+    if owner == 0 { world.crafted_items.iter().for_each(&mut add_other); }
+    else if let Some(player) = world.players.iter().find(|p| p.player_id == owner) { player.reserve_items.iter().for_each(add_other); }
+    other.retain(|(name, _)| name.to_lowercase().contains(q));
+    let mut any = !other.is_empty();
+    if any {
+        ui.heading("其他成品");
+        other.sort_unstable();
+        for (name, count) in other { ui.label(format!("{name}　×{count}")); }
+    }
+    let mut staff = vec![(0_u32, 0_u8); world.workshops.len()];
+    for c in world.citizens.iter().filter(|c| c.owner == owner) {
+        let entry = &mut staff[c.job.index()];
+        entry.0 += 1;
+        entry.1 = entry.1.max(c.job_level);
+    }
+    let mut show_heading = true;
+    for job in JobId::all(&world.resources) {
+        let Some(def) = world.job_definition(owner, job).filter(|d| d.display_order > 0) else { continue };
+        let Some(id) = def.talisman_resource else { continue };
+        let name = &world.resources.get(id).display_name;
+        if !q.is_empty() && !name.to_lowercase().contains(q) && !def.display_name.to_lowercase().contains(q) { continue; }
+        if show_heading {
+            ui.heading("职业信物");
+            show_heading = false;
+            any = true;
+        }
+        let count = lines.range((id, ItemQuality::Normal)..=(id, ItemQuality::Masterwork))
+            .map(|(_, stock)| stock.available).sum::<u32>();
+        let (n, level) = staff[job.index()];
+        ui.horizontal_wrapped(|ui| {
+            ui_icon_contain(ui, &tex.resource_icon(ui.ctx(), assets, id), Vec2::splat(28.0));
+            ui.label(format!("{name}　可领取 {count}"));
+            ui.weak(format!("{} · 在职 {n} 人 · 最高 {level} 级", def.display_name));
+        });
+    }
+    any
+}

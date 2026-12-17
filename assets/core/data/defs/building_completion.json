@@ -1,0 +1,24 @@
+{
+  "min_plan_nodes": 10,
+  "min_game_hours": 6,
+  "nearby_margin": 2,
+  "gather_radius": [4, 15],
+  "gather_timeout_seconds": 30,
+  "celebration_seconds": 7,
+  "walk_radius": [4, 20],
+  "rounds": 3,
+  "support_interval_ms": 100,
+  "supports_per_batch": 10,
+  "refund_percent": 70,
+  "debris_section_width": 8,
+  "debris_seconds": 3,
+  "emotes": [
+    "emote_confetti",
+    "emote_dance_handsup",
+    "emote_dance_shuffle",
+    "emote_dance_themonkey",
+    "emote_laugh",
+    "emote_applaud",
+    "emote_applaud_upward"
+  ]
+}

@@ -1,0 +1,151 @@
+use crate::error::{AssetError, Result};
+use crate::manifest::ModRegistry;
+use crate::rig::FRAMES_PER_SECOND;
+use crate::vfs::ModVfs;
+use serde_json::Value;
+use super::{ArrowRules, JobClip, RangedWeapon};
+use crate::defs::ResourceId;
+
+//主动帧按原动画时间计，双发的两个时点属于同一个动作。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ShotAction {
+    pub id: u64,
+    pub priority: u32,
+    pub level: u8,
+    pub effect: String,
+    pub release: Vec<f32>,
+    pub clip: JobClip,
+    pub cooldown: f32,
+}
+
+//由武器或箭袋指定的飞行实体，客户端和服务端共用稳定的编号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+pub enum ProjectileKind {
+    #[default]
+    Arrow,
+    FireArrow,
+    SlowArrow,
+    Bolt,
+    TurnipBullet,
+    CorruptionBeam,
+    Weapon(ResourceId),
+}
+
+impl ProjectileKind {
+    pub const ALL: [Self; 6] = [Self::Arrow, Self::FireArrow, Self::SlowArrow, Self::Bolt,
+        Self::TurnipBullet, Self::CorruptionBeam];
+
+    //箭袋未指定替换实体时沿用主手，武器本身缺省时使用普通箭。
+    pub(super) fn read(data: &Value, uri: &str) -> Result<Option<Self>> {
+        let Some(value) = data.get("projectile_uri") else { return Ok(None) };
+        let kind = Self::ALL.into_iter().find(|kind| value == kind.entity_uri())
+            .ok_or_else(|| AssetError::Definition(format!("{uri} 的飞行实体未登记，{value}")))?;
+        Ok(Some(kind))
+    }
+
+    //由实体定义选择模型和常驻效果。
+    pub fn entity_uri(self) -> &'static str {
+        match self {
+            Self::Arrow => "stonehearth:weapons:arrow",
+            Self::FireArrow => "stonehearth:weapons:fire_arrow",
+            Self::SlowArrow => "stonehearth:weapons:arrow:slow_arrow",
+            Self::Bolt => "stonehearth:weapons:bolt",
+            Self::TurnipBullet => "stonehearth:weapons:turnip_bullet",
+            Self::CorruptionBeam => "stonehearth:weapons:corruption_beam:projectile",
+            Self::Weapon(_) => unreachable!("模组投射物通过装备定义查询"),
+        }
+    }
+}
+
+//模型的起始位置在角色局部坐标中，目标偏移沿世界竖直方向。
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct FlightSpec {
+    pub kind: ProjectileKind,
+    pub start: [f32; 3],
+    pub height: f32,
+    pub speed: f32,
+}
+
+//三种职业动作与不同飞行实体在加载时读入，模拟只访问已编译的数值。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Archery {
+    pub weapons: std::collections::BTreeMap<ResourceId, RangedWeapon>,
+    pub can_kite: bool,
+    pub arrows: ArrowRules,
+    pub normal: ShotAction,
+    pub fast: ShotAction,
+    pub double: ShotAction,
+    pub bow: FlightSpec,
+    pub turret: FlightSpec,
+}
+
+impl FlightSpec {
+    //人形动作采用原版通用出手点，机械装置由各自的动画定义给出位置。
+    pub(crate) fn read(doc: &Value, uri: &str) -> Result<Self> {
+        let data = &doc["entity_data"]["stonehearth:combat:weapon_data"];
+        let invalid = || AssetError::Definition(format!("{uri} 的飞行速度或起止坐标无效"));
+        let number = |v: &Value| v.as_f64().map(|n| n as f32).filter(|n| n.is_finite()).ok_or_else(invalid);
+        let speed = number(&data["projectile_speed"])?;
+        if speed <= 0.0 { return Err(invalid()); }
+        let start = if let Some(p) = data.get("projectile_start_offset") {
+            [number(&p["x"])?, number(&p["y"])?, number(&p["z"])?]
+        } else { [-0.2, 1.5, -1.0] };
+        let height = if let Some(p) = data.get("projectile_end_offset") {
+            if number(&p["x"])? != 0.0 || number(&p["z"])? != 0.0 { return Err(invalid()); }
+            number(&p["y"])?
+        } else { 1.5 };
+        let kind = ProjectileKind::read(data, uri)?.unwrap_or(ProjectileKind::Arrow);
+        Ok(Self { start, height, speed, kind })
+    }
+}
+
+impl Archery {
+    //沿职业等级表中的能力引用读取动画、事件帧和冷却时间。
+    pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &crate::defs::ResourceCatalog) -> Result<Self> {
+        let read = |uri: &str| registry.load_merged_json(vfs, uri);
+        let job = read("stonehearth:jobs:archer")?;
+        let abilities = read(job["abilities"].as_str()
+            .ok_or_else(|| AssetError::Definition("弓箭手职业缺少能力表".into()))?)?;
+        let action = |id: &str| -> Result<ShotAction> {
+            let invalid = || AssetError::Definition(format!("弓箭手能力 {id} 的等级、动作或生效帧无效"));
+            let perk = job["level_data"].as_object().ok_or_else(invalid)?.values()
+                .flat_map(|l| l["perks"].as_array().into_iter().flatten())
+                .find(|p| p["id"] == id).ok_or_else(invalid)?;
+            let level = perk["level"].as_u64().and_then(|n| u8::try_from(n).ok()).ok_or_else(invalid)?;
+            let ability = read(perk["equipment"].as_str().ok_or_else(invalid)?)?;
+            let attack = &ability["entity_data"]["stonehearth:combat:ranged_attacks"][0];
+            let id = super::action_id(attack["name"].as_str().ok_or_else(invalid)?);
+            let priority = attack["priority"].as_u64().and_then(|p| p.try_into().ok()).ok_or_else(invalid)?;
+            let effect = attack["effect"].as_str().ok_or_else(invalid)?;
+            let effect = format!("stonehearth/data/rigs/entities/humans/effects/{effect}.json");
+            let clip = JobClip::from_effect(vfs, registry, "humans/animations/male", &read(&effect)?)?;
+            let cooldown = attack["cooldown"].as_f64().map(|ms| (ms / 1000.0) as f32)
+                .filter(|n| n.is_finite() && *n >= 0.0).ok_or_else(invalid)?;
+            let frames = match attack.get("active_frames") {
+                Some(list) => list.as_array().ok_or_else(invalid)?.as_slice(),
+                None => std::slice::from_ref(&attack["active_frame"]),
+            };
+            let mut release = Vec::with_capacity(frames.len());
+            for f in frames {
+                let at = f.as_u64().ok_or_else(invalid)? as f32 / FRAMES_PER_SECOND;
+                if at <= release.last().copied().unwrap_or(0.0) || at > clip.end { return Err(invalid()); }
+                release.push(at);
+            }
+            if release.is_empty() { return Err(invalid()); }
+            Ok(ShotAction { id, priority, level, effect, release, clip, cooldown })
+        };
+        let flight = |uri: &str| FlightSpec::read(&read(uri)?, uri);
+        let primary = job["equipment"]["mainhand"].as_str()
+            .ok_or_else(|| AssetError::Definition("弓箭手职业缺少起始主手装备".into()))?;
+        Ok(Self {
+            weapons: RangedWeapon::load(vfs, registry, resources)?,
+            can_kite: super::BattleRules::can_kite(&abilities),
+            arrows: ArrowRules::load(vfs, registry, resources)?,
+            normal: action("archer_default_shot")?,
+            fast: action("archer_speed_shot")?,
+            double: action("archer_double_shot")?,
+            bow: flight(primary)?,
+            turret: flight("stonehearth:gizmos:small_turret:weapon")?,
+        })
+    }
+}

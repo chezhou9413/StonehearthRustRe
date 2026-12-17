@@ -1,0 +1,11 @@
+{
+  "regeneration_interval_seconds": [1801, 3600],
+  "pain_limits": [0.25, 0.5, 0.75, 0.99],
+  "pain_thoughts": [
+    "stonehearth:thoughts:health:pain_severe",
+    "stonehearth:thoughts:health:pain_moderate",
+    "stonehearth:thoughts:health:pain_mild",
+    "stonehearth:thoughts:health:pain_scratched"
+  ],
+  "despair_repetitions": 3
+}

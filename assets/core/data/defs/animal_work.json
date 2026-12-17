@@ -1,0 +1,9 @@
+{
+  "pickup_seconds": 1.18,
+  "action_frames": 100,
+  "feed_gather_below": 5.0,
+  "pet_energy_limit": 30.0,
+  "pet_meal_seconds": 2.0,
+  "pet_search_minutes": 15.0,
+  "pet_speed": 3.0
+}

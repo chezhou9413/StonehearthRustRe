@@ -1,0 +1,270 @@
+//! 石炉原生模组 ABI 1。只跨边界借用字节串和定长数值，不传递 Rust 容器或所有权。
+use std::{ffi::c_void, marker::PhantomData};
+
+pub const CONTINUE: i32 = 0;
+pub const SKIP: i32 = 1;
+pub const ERROR: i32 = -1;
+pub const PREFIX: u32 = 1;
+pub const POSTFIX: u32 = 2;
+pub const EVENT: u32 = 3;
+pub const SKIPPED: u32 = 1;
+pub const STRENGTH: u32 = 2;
+pub const LOADED: u32 = 4;
+
+//世界命令的两段文本和一个整数由宿主当场复制。只读查询立即返回。
+pub const LOG: u32 = 1;
+pub const NOTIFY: u32 = 2;
+pub const GET: u32 = 3;
+pub const SET: u32 = 4;
+pub const DROP: u32 = 5;
+pub const QUERY: u32 = 6;
+pub const SEASON: u32 = 7;
+pub const CITIZEN: u32 = 8;
+pub const CAMP: u32 = 9;
+pub const GONG: u32 = 10;
+pub const PATCH_DEF: u32 = 11;
+pub const AFTER: u32 = 12;
+pub const BULLETIN: u32 = 13;
+pub const PUT_TEXT: u32 = 14;
+
+//按宿主能力级别扩展服务号，保留原调用帧布局。
+pub const API_LEVEL: u32 = 6;
+pub const SELECT: u32 = 15;
+pub const FIELD: u32 = 16;
+pub const SELECT_NTH: u32 = 17;
+pub const TAKE: u32 = 18;
+pub const CHANGE_GOLD: u32 = 19;
+pub const AWARD_XP: u32 = 20;
+pub const START_WORK: u32 = 21;
+pub const CANCEL_WORK: u32 = 22;
+pub const CAN_WORK: u32 = 23;
+pub const CANCEL_TIMER: u32 = 24;
+pub const ENQUEUE_CRAFT: u32 = 25;
+pub const UNLOCK_RECIPE: u32 = 26;
+pub const TOWN_BULLETIN: u32 = 27;
+//工作预览只返回状态，不执行寻路或占用货源。
+pub const WORK_STATUS: u32 = 28;
+//仅在工作完成回调中追加实物产出。
+pub const WORK_PRODUCT: u32 = 29;
+pub const WORK_READY: i64 = 1;
+pub const WORK_UNAVAILABLE: i64 = 2;
+pub const WORK_ROLE: i64 = 3;
+pub const WORK_NO_STATION: i64 = 4;
+pub const WORK_BUSY: i64 = 5;
+pub const WORK_BLOCKED: i64 = 6;
+pub const WORK_MISSING_INPUT: i64 = 7;
+pub const WORK_MANUAL: i64 = 8;
+pub const WORK_DISABLED: i64 = 9;
+pub const WORK_OFF_SHIFT: i64 = 10;
+pub const WORK_COOLDOWN: i64 = 11;
+pub const WORK_LIMIT: i64 = 12;
+pub const WORK_SATISFIED: i64 = 13;
+pub const WORK_CONDITION: i64 = 14;
+
+//组件服务使用当前选中的实体。跨包名称只读。
+pub const COMP_HAS: u32 = 30;
+pub const COMP_ATTACH: u32 = 31;
+pub const COMP_REMOVE: u32 = 32;
+pub const COMP_GET: u32 = 33;
+pub const COMP_SET: u32 = 34;
+pub const COMP_ADD: u32 = 35;
+pub const COMP_TEXT: u32 = 36;
+pub const ENTITY_CITIZEN: u32 = 1;
+pub const ENTITY_BUILDING: u32 = 2;
+pub const ENTITY_FURNITURE: u32 = 3;
+pub const ENTITY_OBJECT: u32 = 4;
+pub const COMP_ATTACHED: u32 = 1;
+pub const COMP_UPDATED: u32 = 2;
+pub const COMP_REMOVED: u32 = 3;
+//自动派工查询只读，参数为工作局部名与本城居民编号。
+pub const AUTO_STATUS: u32 = 37;
+pub const AUTO_PRIORITY: u32 = 38;
+pub const AUTO_WAIT: u32 = 39;
+//战斗与分步工作的命令、查询和事件参数。
+pub const CAST_SKILL: u32 = 40;
+pub const SKILL_STATUS: u32 = 41;
+pub const SKILL_WAIT: u32 = 42;
+pub const STATUS_APPLY: u32 = 43;
+pub const STATUS_REMOVE: u32 = 44;
+pub const STATUS_STACKS: u32 = 45;
+pub const STATUS_WAIT: u32 = 46;
+pub const WORK_GOTO: u32 = 47;
+pub const WORK_MOVE: u32 = 48;
+pub const WORK_ABORT: u32 = 49;
+//每个模组可为选中的本城居民登记一个有期限的集火目标。
+pub const COMBAT_FOCUS: u32 = 50;
+pub const ENTITY_HOSTILE: u32 = 5;
+pub const STATUS_GAINED: u32 = 1;
+pub const STATUS_REFRESHED: u32 = 2;
+pub const STATUS_CLEARED: u32 = 3;
+pub const STATUS_EXPIRED: u32 = 4;
+pub const HIT_MELEE: u32 = 1;
+pub const HIT_PROJECTILE: u32 = 2;
+pub const HIT_SKILL: u32 = 3;
+pub const HIT_PERIODIC: u32 = 4;
+pub const HIT_OTHER: u32 = 5;
+pub const SKILL_READY: i64 = 1;
+pub const SKILL_UNAVAILABLE: i64 = 2;
+pub const SKILL_ROLE: i64 = 3;
+pub const SKILL_COOLDOWN: i64 = 4;
+pub const SKILL_TARGET: i64 = 5;
+pub const SKILL_RANGE: i64 = 6;
+pub const SKILL_BLOCKED: i64 = 7;
+pub const SKILL_SILENCED: i64 = 8;
+pub const SKILL_RECOVERY: i64 = 9;
+pub const INVALID: i64 = i64::MIN;
+
+//绘制阶段的界面命令。文本使用 UTF-8，控件状态按窗口与局部键隔离。
+pub const UI_LABEL: u32 = 100;
+pub const UI_HEADING: u32 = 101;
+pub const UI_BUTTON: u32 = 102;
+pub const UI_CHECKBOX: u32 = 103;
+pub const UI_SLIDER: u32 = 104;
+pub const UI_INPUT: u32 = 105;
+pub const UI_PROGRESS: u32 = 106;
+pub const UI_SEPARATOR: u32 = 107;
+pub const UI_IMAGE: u32 = 108;
+pub const UI_ACTION: u32 = 109;
+pub const UI_SPACE: u32 = 110;
+pub const UI_COLOR: u32 = 111;
+pub const UI_SECTION: u32 = 112;
+pub const UI_OPEN: u32 = 113;
+pub const UI_ICON_BUTTON: u32 = 114;
+pub const UI_CAN_ACTION: u32 = 115;
+pub const UI_TOOLTIP: u32 = 116;
+pub const UI_COMBO: u32 = 117;
+pub const UI_RESET: u32 = 118;
+pub const UI_REMOTE: u32 = 8;
+
+//长度按 UTF-8 字节数计算，指针只在当前回调内有效。
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Text<'a> {
+    ptr: *const u8,
+    len: usize,
+    borrow: PhantomData<&'a str>,
+}
+
+impl<'a> From<&'a str> for Text<'a> {
+    fn from(value: &'a str) -> Self {
+        Self { ptr: value.as_ptr(), len: value.len(), borrow: PhantomData }
+    }
+}
+
+impl<'a> Text<'a> {
+    //调用方须保证字符串在借用期间保持有效。
+    pub unsafe fn read(self) -> Option<&'a str> {
+        if self.len == 0 { return Some(""); }
+        if self.ptr.is_null() || self.len > isize::MAX as usize { return None; }
+        std::str::from_utf8(unsafe { std::slice::from_raw_parts(self.ptr, self.len) }).ok()
+    }
+}
+
+pub type Service = unsafe extern "C" fn(*mut c_void, u32, Text<'_>, Text<'_>, i64) -> i64;
+pub type ReadText = unsafe extern "C" fn(*mut c_void, Text<'_>, *mut u8, usize) -> usize;
+pub type Handler = unsafe extern "C" fn(*mut Call<'_>) -> i32;
+pub type Bind = unsafe extern "C" fn(u32, Text<'_>) -> Option<Handler>;
+
+//每次调用使用独立栈帧。宿主只采纳允许该阶段写入的字段。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Call<'a> {
+    pub phase: u32,
+    pub flags: u32,
+    pub owner: u32,
+    pub actor: u32,
+    pub tick: u64,
+    pub pos: [f32; 3],
+    pub level: u32,
+    pub input: f64,
+    pub result: f64,
+    pub args: [f64; 4],
+    pub params: [f64; 4],
+    pub subject: Text<'a>,
+    pub id: Text<'a>,
+    pub context: *mut c_void,
+    pub service: Option<Service>,
+    pub read: Option<ReadText>,
+}
+
+impl<'a> Call<'a> {
+    //构造一次无额外分配的调用。
+    pub fn new(subject: &'a str, input: f64) -> Self {
+        Self { phase: EVENT, flags: 0, owner: 0, actor: 0, tick: 0, pos: [0.0; 3],
+            level: 0, input, result: input, args: [0.0; 4], params: [0.0; 4], subject: subject.into(), id: "".into(),
+            context: std::ptr::null_mut(), service: None, read: None }
+    }
+
+    //读取宿主复制的文本。@ 访问控件，冒号访问选中对象，其余键访问本包状态。
+    pub unsafe fn read_string(&self, key: &str) -> Option<String> {
+        let read = self.read?;
+        let len = unsafe { read(self.context, key.into(), std::ptr::null_mut(), 0) };
+        let mut out = vec![0; len];
+        if len > 0 && unsafe { read(self.context, key.into(), out.as_mut_ptr(), len) } != len { return None; }
+        String::from_utf8(out).ok()
+    }
+
+    //按本城居民编号选中，失败后没有选中对象。
+    pub unsafe fn select_citizen(&self, id: u32) -> bool {
+        unsafe { self.send(SELECT, "citizen", "", id.into()) == 1 }
+    }
+
+    //按事件传来的种类和编号重新选择本城实体。
+    pub unsafe fn select_entity(&self, kind: u32, id: u32) -> bool {
+        let name = match kind {
+            ENTITY_CITIZEN => "citizen", ENTITY_BUILDING => "building",
+            ENTITY_FURNITURE => "furniture", ENTITY_OBJECT => "object",
+            ENTITY_HOSTILE => "hostile", _ => return false,
+        };
+        unsafe { self.send(SELECT, name, "", id.into()) == 1 }
+    }
+
+    //查询当前实体的组件，可用完整名称读取其他包的数据。
+    pub unsafe fn has_component(&self, name: &str) -> bool {
+        unsafe { self.send(COMP_HAS, name, "", 0) == 1 }
+    }
+
+    //读取组件数值，未挂载或字段不存在时返回空值。
+    pub unsafe fn component(&self, name: &str, field: &str) -> Option<i64> {
+        let value = unsafe { self.send(COMP_GET, name, field, 0) };
+        (value != INVALID).then_some(value)
+    }
+
+    //按目录身份选中物品、作物、职业或本包工作。
+    pub unsafe fn select_def(&self, kind: &str, key: &str) -> bool {
+        unsafe { self.send(SELECT, kind, key, 0) == 1 }
+    }
+
+    //目录遍历从零开始，配方需要指定职业别名。
+    pub unsafe fn select_nth(&self, kind: &str, job: &str, index: usize) -> bool {
+        let Ok(n) = i64::try_from(index) else { return false };
+        unsafe { self.send(SELECT_NTH, kind, job, n) == 1 }
+    }
+
+    //无效字段与合法的零值分开表示。
+    pub unsafe fn field(&self, name: &str) -> Option<i64> {
+        let value = unsafe { self.send(FIELD, name, "", 0) };
+        (value != INVALID).then_some(value)
+    }
+
+    //仅在宿主发起的回调中调用，不得保存上下文或从其他线程使用。
+    pub unsafe fn send(&self, op: u32, a: &str, b: &str, n: i64) -> i64 {
+        let Some(service) = self.service else { return INVALID };
+        unsafe { service(self.context, op, a.into(), b.into(), n) }
+    }
+}
+
+//只公开作者列出的函数，检查版本入口与帧长度。独立插件不得让异常越过 ABI 边界。
+#[macro_export]
+macro_rules! handlers {
+    ($($name:literal => $function:path),+ $(,)?) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn sh_mod_bind_v1(size: u32, name: $crate::Text<'_>) -> Option<$crate::Handler> {
+            if size as usize != std::mem::size_of::<$crate::Call>() { return None; }
+            match unsafe { name.read() }? {
+                $($name => Some($function),)+
+                _ => None,
+            }
+        }
+    };
+}

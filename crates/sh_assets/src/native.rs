@@ -1,0 +1,175 @@
+use crate::error::{AssetError, Result};
+use serde::{Deserialize, Serialize};
+pub use sh_mod_api as abi;
+use abi::{Call, Handler};
+
+mod load;
+mod work;
+pub mod automation;
+pub use work::WorkPlan;
+pub mod source;
+mod order;
+pub use order::{PatchOrder, patch_order};
+
+//只有本包清单可以声明可执行文件，数据补丁不能指定其他包的加载路径。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeManifest {
+    pub library: String,
+    pub defs: String,
+    #[serde(default)] pub min_api: u32,
+}
+
+//固定入口在载入时转成数组下标，热路径不做字符串查找。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(usize)]
+pub enum Point {
+    Experience, CareerThreshold, Damage, CraftTime, MiningYield, CraftYield, Promotion,
+    Definition, WorldInit, DayStart, DayPhase, SlowTick, HarvestComplete, ItemDelivered,
+    CropPlanted, CropGrown, CropHarvested, BuildingPlaced, BuildingCompleted,
+    FurnitureBuilt, SeasonChanged, CitizenPromoted, CraftCompleted,
+    CitizenLevelUp, GearEquipped, TownTierUp, TownAlertToggled, ShopTraded,
+    QuestAccepted, QuestCompleted, QuestFailed, WeatherChanged, ClericHealed, Work,
+    Story, Timer, Action, ComponentChanged, WorkPlanner, AttackDamage, SkillCast, StatusChanged, CombatHit, CombatPlanner, WorkStep, Ui,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase { Prefix, Postfix, #[default] Event }
+
+//工时使用固定模拟步，取料和移动耗时单独计算。
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkDef {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub steps: Vec<WorkStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub auto: Option<automation::AutoWork>,
+    pub ticks: std::num::NonZeroU32,
+    #[serde(default)] pub min_level: u8,
+    #[serde(default)] pub animation: WorkAnimation,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub station: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub inputs: Vec<WorkItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub outputs: Vec<WorkItem>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkItem {
+    pub item: String,
+    pub count: std::num::NonZeroU32,
+}
+
+//每个步骤可覆盖时长与动作，结束时由本包处理器选择下一步。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkStep {
+    pub id: String,
+    #[serde(default)] pub ticks: Option<std::num::NonZeroU32>,
+    #[serde(default)] pub animation: Option<WorkAnimation>,
+    #[serde(default)] pub handler: Option<String>,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkAnimation { #[default] Fiddle, Work, Saw }
+
+//同一 DLL 可通过多份 Def 在不同阶段复用同一处理器。
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Binding {
+    pub id: String,
+    pub target: Point,
+    pub method: String,
+    #[serde(default)] pub phase: Phase,
+    #[serde(default)] pub priority: i32,
+    #[serde(default)] pub before: Vec<String>,
+    #[serde(default)] pub after: Vec<String>,
+    #[serde(default)] pub subject: String,
+    #[serde(default)] pub params: [f64; 4],
+    #[serde(default)] pub label: String,
+    #[serde(default)] pub description: String,
+    #[serde(default)] pub panel: String,
+    #[serde(default)] pub remote: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub work: Option<WorkDef>,
+}
+
+//宿主保留库句柄，回调只能通过仍在使用的内容目录调用。
+#[derive(Debug)]
+pub struct Hook {
+    pub namespace: String,
+    pub def: Binding,
+    handler: Handler,
+}
+
+impl Hook {
+    //每次仅拷贝固定大小的参数，插件不会得到宿主对象的所有权。
+    pub fn invoke(&self, call: &mut Call<'_>) -> i32 {
+        let mut frame = *call;
+        frame.id = self.def.id.as_str().into();
+        frame.params = self.def.params;
+        frame.phase = match self.def.phase {
+            Phase::Prefix => abi::PREFIX, Phase::Postfix => abi::POSTFIX, Phase::Event => abi::EVENT,
+        };
+        let code = unsafe { (self.handler)(&mut frame) };
+        if (code != abi::CONTINUE && !(code == abi::SKIP && self.def.phase == Phase::Prefix))
+            || !frame.input.is_finite() || !frame.result.is_finite() {
+            log::error!("原生回调 {} 返回无效结果，状态码 {code}", self.def.id);
+            return abi::ERROR;
+        }
+        call.input = frame.input;
+        call.result = frame.result;
+        code
+    }
+}
+
+//入口表和动态库由资源快照共同持有，切换数据后等待最后一个旧引用释放。
+#[derive(Debug, Default)]
+pub struct NativeMods {
+    groups: Vec<Vec<Hook>>,
+    libraries: Vec<libloading::Library>,
+    work_slots: std::collections::HashMap<String, std::collections::HashMap<String, usize>>,
+    pub packages: Vec<(String, String, u64)>,
+    pub stamp: u64,
+}
+
+impl NativeMods {
+    //返回已经排好序的回调，空表不分配内存。
+    #[inline]
+    pub fn hooks(&self, point: Point) -> &[Hook] {
+        self.groups.get(point as usize).map_or(&[], Vec::as_slice)
+    }
+
+    //工作只允许本包发起或取消，模拟步中直接按已解析的序号访问。
+    pub fn work_slot(&self, ns: &str, key: &str) -> Option<usize> {
+        self.work_slots.get(ns)?.get(key).copied()
+    }
+
+    //为界面显示实际顺序，避免另做一套排序。
+    pub fn bindings(&self) -> impl Iterator<Item = &Hook> {
+        self.groups.iter().flatten()
+    }
+
+    //前置可修改输入或替代计算，第一次替代后跳过剩余前置。后置按确定顺序组成结果链。
+    #[inline]
+    pub fn numeric(&self, point: Point, mut call: Call<'_>, subject: &str, original: impl FnOnce(f64) -> f64) -> f64 {
+        let hooks = self.hooks(point);
+        if hooks.is_empty() { return original(call.input); }
+        let accepts = |h: &Hook| h.def.subject.is_empty() || h.def.subject == subject;
+        let mut i = 0;
+        while i < hooks.len() && hooks[i].def.phase == Phase::Prefix {
+            let h = &hooks[i];
+            if call.flags & abi::SKIPPED == 0 && accepts(h) && h.invoke(&mut call) == abi::SKIP {
+                call.flags |= abi::SKIPPED;
+            }
+            i += 1;
+        }
+        if call.flags & abi::SKIPPED == 0 { call.result = original(call.input); }
+        for h in &hooks[i..] {
+            if accepts(h) { h.invoke(&mut call); }
+        }
+        call.result
+    }
+}
+
+//将错误定位到具体模组、入口或排序约束。
+fn invalid(text: impl Into<String>) -> AssetError { AssetError::Definition(text.into()) }

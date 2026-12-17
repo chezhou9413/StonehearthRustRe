@@ -1,0 +1,221 @@
+use glam::{IVec3, Vec3};
+use sh_assets::{defs::ResourceCatalog, vanilla::{fixtures::wall_normal, items::FurnitureSpec}};
+
+use crate::{GameWorld, ResourceId, VoxelWorld, building::PlacedFurniture};
+
+//实体朝向以弧度保存，放置区域按最接近的九十度取整。
+fn degrees(yaw: f32) -> i32 {
+    ((yaw / std::f32::consts::FRAC_PI_2).round() as i32).rem_euclid(4) * 90
+}
+
+impl PlacedFurniture {
+    //从实体找回用于放置、通行和搬迁的原版区域。
+    pub(crate) fn shape<'a>(&self, catalog: &'a ResourceCatalog) -> Option<&'a FurnitureSpec> {
+        catalog.find(&self.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
+    }
+
+    //坐卧位置跟随家具实际渲染轴心和朝向，偶数宽度的床也能对齐格线。
+    pub(crate) fn mounted_position(&self, catalog: &ResourceCatalog) -> Vec3 {
+        let offset = self.shape(catalog).map_or(Vec3::ZERO, |spec| spec.mount_offset);
+        catalog.fixture_position(&self.uri, self.pos, self.yaw) + glam::Quat::from_rotation_y(self.yaw) * offset
+    }
+
+    //按原版椅子定义判断可坐的家具，搬迁或已有使用者的座位不可预约。
+    pub(crate) fn free_chair(&self, owner: u8, catalog: &ResourceCatalog) -> bool {
+        self.built && self.owner == owner && !self.should_restock && self.reserved_by.is_none()
+            && self.occupant_citizen.is_none() && self.shape(catalog).is_some_and(|s| s.is_chair)
+    }
+
+    //待安装蓝图和不阻挡行走的摆件也占用对应的地形格。
+    pub(crate) fn covers_cell(&self, catalog: &ResourceCatalog, p: IVec3) -> bool {
+        let Some(spec) = self.shape(catalog) else { return self.cell == p; };
+        let d = p - self.cell;
+        spec.rotated_regions(degrees(self.yaw)).any(|(lo, hi)| d.cmpge(lo).all() && d.cmplt(hi).all())
+    }
+
+    //双扇门和城门的每个开口格都随门锁一起切换。
+    pub(crate) fn sync_door(&self, terrain: &mut VoxelWorld, catalog: &ResourceCatalog, present: bool) {
+        if let Some(spec) = self.shape(catalog).filter(|s| s.door.is_some()) {
+            for d in spec.fixture_cells(degrees(self.yaw)) {
+                terrain.door_cell(self.cell + d, self.id, self.owner, self.locked, present);
+            }
+        }
+    }
+
+    //安装和拆除按相同顺序登记所有碰撞盒。读档重建导航也使用这组形状。
+    pub(crate) fn sync_occupancy(&self, terrain: &mut VoxelWorld, catalog: &ResourceCatalog, present: bool) {
+        if !self.built { return; }
+        let spec = self.shape(catalog);
+        if spec.is_some_and(|s| s.is_portal) {
+            self.sync_door(terrain, catalog, present);
+        } else if self.blocks_walk {
+            let mut apply = |lo, hi| {
+                if present { terrain.add_collision_box(self.cell + lo, self.cell + hi); }
+                else { terrain.remove_collision_box(self.cell + lo, self.cell + hi); }
+            };
+            if let Some(s) = spec {
+                for (lo, hi) in s.rotated_regions(degrees(self.yaw)) { apply(lo, hi); }
+            } else {
+                apply(IVec3::ZERO, IVec3::new(1, 2, 1));
+            }
+        }
+    }
+
+    //原位转向或短距离搬迁只扣除该实体已登记的阻挡次数。
+    fn occupied_count(&self, spec: &FurnitureSpec, p: IVec3) -> usize {
+        if !self.built || !(if spec.is_portal { spec.door.is_some() && self.locked } else { self.blocks_walk }) {
+            return 0;
+        }
+        let q = p - self.cell;
+        spec.rotated_regions(degrees(self.yaw))
+            .filter(|&(lo, hi)| q.cmpge(lo).all() && q.cmplt(hi).all()).count()
+    }
+}
+
+impl GameWorld {
+    //实体障碍已经过放置检查，仍需清除的是能穿过的矮植株。
+    pub(crate) fn installation_plants(&self, f: &PlacedFurniture) -> impl Iterator<Item = IVec3> + '_ {
+        let angle = degrees(f.yaw);
+        let cell = f.cell;
+        f.shape(&self.resources).into_iter()
+            .flat_map(move |s| s.fixture_cells(angle).map(move |d| cell + d))
+            .filter(|&p| self.is_plot_blocked_by_obstacle(p))
+    }
+
+    //按旋转后的各段占地标记，同一列其他楼层和家具中间的空隙不受影响。
+    pub(crate) fn clear_installation_plants(&mut self, f: &PlacedFurniture) {
+        let cells: Vec<_> = self.installation_plants(f).collect();
+        if !cells.is_empty() {
+            self.clear_matching_harvest(f.owner, |node| cells.contains(&node.cell));
+        }
+    }
+
+    //选中面板和服务端都要求本城的门已装好并且确有上锁命令。
+    pub fn can_lock_door(&self, owner: u8, f: &PlacedFurniture) -> bool {
+        f.built && f.owner == owner && f.shape(&self.resources).and_then(|s| s.door.as_ref())
+            .is_some_and(|door| door.lockable)
+    }
+
+    //床位窗口与房主在提交时共用检查，正在赴床、治疗和留宿的预约不能被覆盖。
+    pub fn bed_change_problem(&self, owner: u8, f: &PlacedFurniture) -> Option<&'static str> {
+        if f.owner != owner || !f.is_bed { return Some("只能分配本城的床位"); }
+        if !f.built { return Some("安装完成后才能分配床位"); }
+        if f.should_restock { return Some("正在收起，取消后才能分配床位"); }
+        if self.dismantling_fixture(f) { return Some("房屋正在拆除"); }
+        if self.fixture_relocating(f.id) { return Some("床正在搬迁，安装完成后才能重新分配"); }
+        if self.traveler_has_bed(f.id) { return Some("旅客已预订，退房后才能重新分配"); }
+        if f.occupant_citizen.is_some() || f.reserved_by.is_some() { return Some("床位已被占用或预约，请等居民离床"); }
+        None
+    }
+
+    //悬停与提交共用完整占地。服务器从朝向检查允许的安装面，客户端还须匹配鼠标命中的面。
+    pub fn installation_cell_allowed(&self, kind: ResourceId, cell: IVec3, yaw: f32,
+        moving: Option<u32>, face: Option<IVec3>) -> bool {
+        self.installation_fits(kind, cell, yaw, moving, face, None)
+    }
+
+    //施法前场地可能已改变，只忽略这笔订单自身占用的区域。
+    pub(crate) fn installation_fits(&self, kind: ResourceId, cell: IVec3, yaw: f32,
+        moving: Option<u32>, face: Option<IVec3>, pending: Option<u32>) -> bool {
+        self.installation_problem(kind, cell, yaw, moving, face, pending).is_none()
+    }
+
+    //预览需要具体原因。施工复核时忽略本单占地，搬迁时扣除旧位置自身的碰撞。
+    pub fn installation_problem(&self, kind: ResourceId, cell: IVec3, yaw: f32,
+        moving: Option<u32>, face: Option<IVec3>, pending: Option<u32>) -> Option<&'static str> {
+        let meta = &self.resources.get(kind).meta;
+        let Some(spec) = &meta.furniture else { return Some("此物品不能安装") };
+        if !yaw.is_finite() { return Some("朝向无效"); }
+        if !self.terrain.in_bounds(cell.x, cell.y, cell.z) { return Some("已超出地图范围"); }
+        let angle = degrees(yaw);
+        let source = if let Some(id) = moving {
+            let Some(f) = self.furniture.iter().find(|f| f.id == id && f.built) else { return Some("原家具已不在场上") };
+            if f.cell == cell && degrees(f.yaw) == angle { return Some("请移动位置或调整朝向"); }
+            if f.occupant_citizen.is_some() || self.traveler_has_bed(id) { return Some("家具正被使用"); }
+            if self.summoner_locked(id) { return Some("召唤进行中，暂时无法搬迁"); }
+            if self.ceremony_monument(id) { return Some("晋升庆典进行中，请等纪念碑完成升级"); }
+            Some(f)
+        } else { None };
+        let supported = |n| face.is_none_or(|normal| normal == n)
+            && spec.fixture_support(angle, n).all(|d| self.terrain.fixture_support_at(cell + d));
+        if meta.terrain_shape.is_some() {
+            //地标以中心地格为锚点，允许跨越坑洼，地下画刷不参与地面碰撞。
+            if !spec.placeable_on_ground || face.is_some_and(|n| n != IVec3::Y)
+                || !self.terrain.get(cell.x, cell.y - 1, cell.z).is_solid() { return Some("请将地标中心对准实心地面"); }
+        } else if !(spec.placeable_on_ground && supported(IVec3::Y)
+            || spec.placeable_on_walls && supported(wall_normal(angle))) {
+            return Some(if spec.placeable_on_walls && (!spec.placeable_on_ground || face.is_some_and(|n| n.y == 0)) {
+                "请对准有足够支撑的墙面"
+            } else { "需要完整、平坦的地面支撑" });
+        }
+        for d in spec.fixture_cells(angle) {
+            let p = cell + d;
+            let blocked = if let Some(f) = source {
+                self.terrain.blocked_for_move(p, f.occupied_count(spec, p))
+            } else { self.terrain.is_blocked(p.x, p.y, p.z) };
+            if blocked { return Some("占地内有障碍，或空间不足"); }
+        }
+        self.item_placement_error(spec, cell, angle, None, moving, pending)
+    }
+
+    //目的地蓝图已认领的家具不能再供居民入住或供访客使用。
+    pub(crate) fn fixture_relocating(&self, id: u32) -> bool {
+        self.furniture.iter().any(|bp| !bp.built && bp.delivery == super::Delivery::Relocating(id))
+    }
+
+    //从可站立的出口里优先选空格，距离相同时按坐标稳定选择。
+    pub(crate) fn closest_exit(&self, i: usize, preferred: IVec3, cells: Vec<IVec3>) -> Option<IVec3> {
+        cells.into_iter().min_by_key(|p| {
+            let occupied = self.citizens.iter().enumerate().any(|(j, c)| j != i && c.cell_pos() == *p);
+            (occupied, (*p - preferred).length_squared(), p.to_array())
+        })
+    }
+
+    //起身和规划下一段路使用同一格。原路被封时沿整件床椅外围找最近的出口。
+    pub(crate) fn departure_cell(&self, i: usize) -> Option<IVec3> {
+        let c = &self.citizens[i];
+        let Some((id, stand)) = c.task.mounted_at() else { return Some(c.cell_pos()); };
+        if self.terrain.is_walkable(stand.x, stand.y, stand.z) { return Some(stand); }
+        let cells = match self.furniture.iter().find(|f| f.id == id) {
+            Some(f) => self.installation_stands(f),
+            None => crate::scheduler::adjacent_or_self_cells(&self.terrain, c.cell_pos()),
+        };
+        self.closest_exit(i, stand, cells)
+    }
+
+    //先回到床椅旁的落脚点，再放下随身物品或转交下一项任务。
+    pub(crate) fn leave_furniture(&mut self, i: usize) -> bool {
+        let Some(cell) = self.departure_cell(i) else { return false; };
+        self.citizens[i].pos = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        true
+    }
+
+    //从完整占地的外围卸货，避免家具安装后把工人困在床身或工作台里。
+    pub(crate) fn installation_stands(&self, f: &PlacedFurniture) -> Vec<IVec3> {
+        let Some(spec) = f.shape(&self.resources) else {
+            return crate::scheduler::adjacent_preferred_cells(&self.terrain, f.cell);
+        };
+        let (lo, hi) = spec.fixture_bounds(degrees(f.yaw));
+        let meta = self.resources.find(&f.uri).map(|id| &self.resources.get(id).meta);
+        let landmark = meta.is_some_and(|m| m.terrain_shape.is_some());
+        let (lo, hi) = (f.cell + lo, f.cell + hi);
+        let mut stands = Vec::new();
+        let mut add = |x, z| {
+            let start = stands.len();
+            crate::scheduler::try_push_stand_cell(&self.terrain, x, z, lo.y, &mut stands);
+            if start == stands.len() && spec.placeable_on_walls {
+                crate::scheduler::try_push_stand_cell(&self.terrain, x, z, lo.y - 2, &mut stands);
+            }
+        };
+        for x in lo.x..hi.x { add(x, lo.z - 1); add(x, hi.z); }
+        for z in lo.z..hi.z { add(lo.x - 1, z); add(hi.x, z); }
+        if landmark {
+            for x in [lo.x - 1, hi.x] { add(x, lo.z - 1); add(x, hi.z); }
+            for x in lo.x - 2..hi.x + 2 { add(x, lo.z - 2); add(x, hi.z + 1); }
+            for z in lo.z - 1..hi.z + 1 { add(lo.x - 2, z); add(hi.x + 1, z); }
+        }
+        if stands.is_empty() && !f.blocks_walk && !meta.is_some_and(|m| m.summon_stone || m.golem.is_some())
+            && self.terrain.is_walkable(f.cell.x, f.cell.y, f.cell.z) { stands.push(f.cell); }
+        stands
+    }
+}

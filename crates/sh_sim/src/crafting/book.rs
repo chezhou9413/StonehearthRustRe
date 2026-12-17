@@ -1,0 +1,189 @@
+use super::{ResolvedRecipe, from_static_recipe, from_vanilla_def, recipes_for_job};
+use crate::{GameWorld, JobId, KingdomKind, ResourceId};
+use sh_assets::defs::ResourceCatalog;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+//每个阵营的工坊保持目录顺序，派工用编号直接定位相同的配方。
+#[derive(Default)]
+struct JobRecipes {
+    rows: Vec<Arc<ResolvedRecipe>>,
+    index: HashMap<String, usize>,
+}
+
+//同一份数据文件被多个阵营使用时只解析一次。
+pub struct RecipeBook {
+    jobs: [Vec<JobRecipes>; 3],
+    producers: [HashMap<ResourceId, Vec<Arc<ResolvedRecipe>>>; 3],
+    consumers: [Vec<Vec<JobId>>; 3],
+}
+
+impl RecipeBook {
+    //按实际职业清单编译，保留同名配方在不同阵营下的不同用料。
+    pub(crate) fn compile(resources: &ResourceCatalog) -> Self {
+        let catalog = resources.vanilla.as_ref().map(|data| &data.recipes);
+        let defs: Vec<_> = catalog.into_iter().flat_map(|v| &v.recipes)
+            .map(|d| from_vanilla_def(resources, d).map(Arc::new)).collect();
+        let jobs: [Vec<_>; 3] = std::array::from_fn(|kingdom| JobId::all(resources).map(|job| {
+            let alias = job.alias(resources);
+            let mut list = JobRecipes::default();
+            if let Some(ids) = catalog.and_then(|cat| cat.recipes_for(kingdom, alias)) {
+                for id in ids {
+                    let Some(rec) = &defs[id.0 as usize] else { continue };
+                    if rec.job == job && !list.index.contains_key(&rec.id) {
+                        list.index.insert(rec.id.clone(), list.rows.len());
+                        list.rows.push(rec.clone());
+                    }
+                }
+            } else if job.is_crafter() {
+                for r in recipes_for_job(job) {
+                    let rec = from_static_recipe(resources, r);
+                    list.index.insert(rec.id.clone(), list.rows.len());
+                    list.rows.push(Arc::new(rec));
+                }
+            }
+            list
+        }).collect());
+        //主产物和副产物都能用于补料，同批的同一品种只登记一次。
+        let producers = std::array::from_fn(|kingdom| {
+            let mut index = HashMap::<ResourceId, Vec<Arc<ResolvedRecipe>>>::new();
+            for job in JobId::crafters(resources) {
+                for rec in &jobs[kingdom][job.index()].rows {
+                    for (i, &(id, _)) in rec.produces.iter().enumerate() {
+                        if !rec.produces[..i].iter().any(|&(other, _)| other == id) {
+                            index.entry(id).or_default().push(rec.clone());
+                        }
+                    }
+                }
+            }
+            index
+        });
+        //配方指定的物品和可替换材质都能唤醒本王国相应职业的工坊。
+        let consumers = std::array::from_fn(|kingdom| {
+            let mut users = vec![Vec::new(); resources.len()];
+            for job in JobId::crafters(resources) {
+                for rec in &jobs[kingdom][job.index()].rows {
+                    for ing in &rec.ingredients {
+                        for &id in ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice()) {
+                            let list = &mut users[id.0 as usize];
+                            if list.last() != Some(&job) { list.push(job); }
+                        }
+                    }
+                }
+            }
+            users
+        });
+        Self { jobs, producers, consumers }
+    }
+
+    //按阵营和职业一起查找，不能用别的工坊编号提交同名订单。
+    fn get(&self, kingdom: KingdomKind, job: JobId, id: &str) -> Option<&Arc<ResolvedRecipe>> {
+        let list = self.jobs[kingdom as usize].get(job.index())?;
+        list.rows.get(*list.index.get(id)?)
+    }
+}
+
+impl ResolvedRecipe {
+    //已经领取的实物和占用的工位必须仍然适用，不能用同名的另一份配方直接结算。
+    fn accepts_batch(&self, other: &Self) -> bool {
+        self.ingredients == other.ingredients && self.produces == other.produces
+            && self.workshop_uri == other.workshop_uri && self.talisman_job == other.talisman_job
+            && self.output_key == other.output_key && self.reserve_yield == other.reserve_yield
+    }
+}
+
+impl GameWorld {
+    //入库通知按王国、品种直接查表，不在每次交货时扫描配方。
+    pub(crate) fn workshop_consumers(&self, owner: u8, item: ResourceId) -> &[JobId] {
+        &self.recipe_book.consumers[self.player_kingdom(owner) as usize][item.0 as usize]
+    }
+
+    //房主和客机的配方分别使用所属城镇阵营。
+    pub fn player_kingdom(&self, owner: u8) -> KingdomKind {
+        self.players.iter().find(|p| p.player_id == owner).map_or(self.kingdom, |p| p.kingdom())
+    }
+
+    //城镇保存带职业的完整配方编号。成品名与其他工坊的同名配方不能作为凭据。
+    fn recipe_unlocked(&self, owner: u8, rec: &ResolvedRecipe) -> bool {
+        !rec.manual_unlock || self.town(owner).unlocked_recipes.contains(&rec.id)
+    }
+
+    //剧情与远征只授予本城王国目录中需要单独学习的配方。
+    pub(crate) fn learnable_recipe_job(&self, owner: u8, id: &str) -> Option<JobId> {
+        let kingdom = self.player_kingdom(owner);
+        JobId::crafters(&self.resources).find(|&job| self.recipe_book.get(kingdom, job, id)
+            .is_some_and(|r| r.manual_unlock && r.source_id.is_some()))
+    }
+
+    //界面只借用当前城镇可见的配方，搜索时不复制图标路径和原料列表。
+    pub fn workshop_recipes(&self, owner: u8, job: JobId) -> impl Iterator<Item = &ResolvedRecipe> {
+        self.recipe_book.jobs[self.player_kingdom(owner) as usize][job.index()].rows.iter()
+            .map(AsRef::as_ref).filter(move |r| self.recipe_unlocked(owner, r))
+    }
+
+    //阵营目录随内容包重建，建城后解锁的配方每次按当前玩家权限筛选。
+    pub fn workshop_producers(&self, owner: u8, item: ResourceId) -> impl Iterator<Item = &ResolvedRecipe> {
+        self.recipe_book.producers[self.player_kingdom(owner) as usize].get(&item)
+            .into_iter().flatten().map(AsRef::as_ref).filter(move |r| self.recipe_unlocked(owner, r))
+    }
+
+    //派工、下单和交付共用权限与配方数据。
+    pub fn workshop_recipe(&self, owner: u8, job: JobId, id: &str) -> Option<&Arc<ResolvedRecipe>> {
+        self.recipe_book.get(self.player_kingdom(owner), job, id).filter(|r| self.recipe_unlocked(owner, r))
+    }
+
+    //接收居民时按房主王国的已知配方交接工单，无法接手的批次在原城仍存在时退料。
+    pub(crate) fn inherit_workshops(&mut self, former: u8) {
+        let mut returned = Vec::new();
+        for job in JobId::crafters(&self.resources) {
+            let queue = &self.workshops[job.index()];
+            let incompatible: Vec<_> = queue.visible_orders(former).filter_map(|order| {
+                let key = &order.recipe_id;
+                let old = self.workshop_recipe(former, job, key);
+                let next = self.workshop_recipe(0, job, key);
+                if matches!((old, next), (Some(a), Some(b)) if a.accepts_batch(b)) { return None; }
+                Some((order.id, old.map_or_else(|| key.clone(), |r| r.name.clone())))
+            }).collect();
+            for (id, name) in incompatible {
+                crate::work_supplies::cancel_order(self, job, id);
+                returned.push(name);
+            }
+            let queue = &mut self.workshops[job.index()];
+            let paused = queue.paused(former);
+            for order in queue.orders.iter_mut().filter(|o| o.owner == former) {
+                order.owner = 0;
+                if paused && order.parent_id.is_none() { order.paused = true; }
+            }
+        }
+        //原城的账面材料也包含刚从工单退回的份额。
+        if let Some(player) = self.players.iter_mut().find(|p| p.player_id == former) {
+            for (key, units) in std::mem::take(&mut player.reserve_items) {
+                let entry = self.crafted_items.entry(key).or_default();
+                *entry = entry.saturating_add(units);
+            }
+        }
+        if !returned.is_empty() {
+            self.push_bulletin(crate::BulletinKind::Info, "部分工单无法交接".into(),
+                format!("本城尚未学会下列配方或用料、产物、工位不同，已退回原料或成品。\n{}", returned.join("、")),
+                None, Vec::new());
+            self.bulletins[0].recipient = Some(0);
+        }
+    }
+
+    //热更新前检查队列，避免已领取的材料被用来完成另一份配方。
+    pub fn prepare_recipe_book(&self, resources: &ResourceCatalog) -> Result<RecipeBook, String> {
+        let book = RecipeBook::compile(resources);
+        for job in JobId::all(&self.resources) {
+            for order in &self.workshops[job.index()].orders {
+                let kingdom = self.player_kingdom(order.owner);
+                let current = self.recipe_book.get(kingdom, job, &order.recipe_id);
+                let next = book.get(kingdom, job, &order.recipe_id);
+                if !matches!((current, next), (Some(a), Some(b)) if a.accepts_batch(b) && a.manual_unlock == b.manual_unlock)
+                {
+                    return Err(format!("订单 {} 的配方 {} 已变化，请先完成或取消该订单。", order.id, order.recipe_id));
+                }
+            }
+        }
+        Ok(book)
+    }
+}

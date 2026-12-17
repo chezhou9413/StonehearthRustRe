@@ -1,0 +1,440 @@
+use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::io::{BufWriter, Read, Write};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use flate2::{Compression, Crc};
+use flate2::read::DeflateDecoder;
+use flate2::write::DeflateEncoder;
+use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
+use sh_assets::defs::{CropCatalog, ResourceCatalog};
+
+use crate::campaigns::{CampaignState, EnemyCamp};
+use crate::combat::HostileUnit;
+use crate::ecology::{BulletinItem, TownProgression, TraderVisit, WeatherKind};
+use crate::embark::EmbarkConfig;
+use crate::entity::Citizen;
+use crate::multiplayer::{ConnectedPlayer, MultiplayerSettings};
+use crate::save_types::WorldDomainSnapshot;
+use crate::survival::compute_town_net_worth;
+use crate::town::{MAX_TOWNS, TownState};
+use crate::voxel_world::VoxelMaterial;
+use crate::world::GameWorld;
+
+//单文件原子存档头包括魔数、格式版本和压缩载荷的校验值。
+pub const SAVE_MAGIC: [u8; 4] = *b"SHSV";
+pub const SAVE_FORMAT_VERSION: u32 = 76;
+const MAX_META_BYTES: usize = 256 * 1024;
+const MAX_DECOMPRESSED_SAVE_BYTES: u64 = 256 * 1024 * 1024;
+
+//压缩和读取共用 flate2 的 IEEE CRC32 实现。
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = Crc::new();
+    crc.update(bytes);
+    crc.sum()
+}
+
+//存档列表只读取文件头部的元数据区，载入时才解压世界载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaveSlotMeta {
+    pub slot_id: String,
+    pub version: u32,
+    pub town_name: String,
+    pub kingdom_idx: u8,
+    pub biome_idx: u8,
+    pub season_idx: u8,
+    pub day: u32,
+    pub clock_text: String,
+    pub date_text: String,
+    pub workers: usize,
+    pub crafters: usize,
+    pub soldiers: usize,
+    pub citizen_count: usize,
+    pub net_worth: u32,
+    pub town_tier: u8,
+    pub saved_unix_secs: u64,
+    pub is_autosave: bool,
+    #[serde(default)]
+    pub mods: Vec<sh_assets::mod_manager::ModVersion>,
+}
+
+//任务、在途物品和预约来自同一次模拟快照，读档时无需再次领取或归还物资。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedWorldBlob {
+    meta: SaveSlotMeta,
+    catalog: sh_assets::defs::CatalogKeys,
+    rule_progress: HashMap<String, u32>,
+    mod_state: crate::ModState,
+    //扩展产生的后续事件只交给下一模拟步，不重放声音或网络通知。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pending_mod_events: Vec<crate::SimEvent>,
+    sim_time: f32,
+    tick_count: u64,
+    tick_accum: f32,
+    time_scale: f32,
+    paused: bool,
+    rng_state: u32,
+    next_entity_id: u32,
+    next_order_id: u32,
+    dispatch_cursor: usize,
+    job_requests: [crate::jobs::JobSet; crate::MAX_TOWNS],
+    farm_requests: [bool; MAX_TOWNS],
+    cooldowns: crate::nav::FailureCooldowns,
+    survival_sample_timer: f32,
+    raid_timer: f32,
+    wave_counter: u32,
+    water_mass: Vec<(IVec3, u8)>,
+    water_queue: VecDeque<IVec3>,
+    water_tick_accum: f32,
+    water_ticks: u64,
+    wetting: Vec<(IVec3, u64)>,
+    terrain_patches: Vec<crate::geomancy::TerrainPatch>,
+    world_seed: u32,
+    game_mode_idx: u8,
+    landing_norm: [f32; 2],
+    is_camp_placed: bool,
+    pending_embark: Option<crate::world::PendingEmbarkData>,
+    gold: u32,
+    calendar: crate::calendar::GameCalendar,
+    weather_idx: u8,
+    weather_forecast: [u8; 3],
+    weather_events: crate::weather_events::WeatherEvents,
+    camp_center: [f32; 3],
+    town_progression: TownProgression,
+    tutorial: crate::tutorial::IntroTutorial,
+    towns: Vec<TownState>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    remote_crews: HashMap<u8, crate::ReEmbarkCrew>,
+    journal_deck: crate::town::journal::JournalDeck,
+    mp_settings: MultiplayerSettings,
+    players: Vec<ConnectedPlayer>,
+    voxel_diffs: Vec<([i32; 3], u8, Option<[u8; 3]>)>,
+    citizens: Vec<Citizen>,
+    domain: WorldDomainSnapshot,
+    hostiles: Vec<HostileUnit>,
+    melee_strikes: Vec<crate::melee::MeleeStrike>,
+    enemy_memory: crate::nav::FastIdMap<crate::combat::defense::EnemyMemory>,
+    enemy_camps: Vec<EnemyCamp>,
+    campaigns: CampaignState,
+    gm: crate::gm::GmGraphRunner,
+    wild_critters: Vec<crate::ecology::WildCritter>,
+    wildlife: crate::wildlife::Wildlife,
+    #[serde(default)]
+    travelers: Vec<crate::traveler::Traveler>,
+    traders: Vec<TraderVisit>,
+    bulletins: Vec<BulletinItem>,
+    pending_trades: Vec<crate::multiplayer::PlayerTradeOffer>,
+}
+
+mod slots;
+pub use slots::{delete_save_slot, list_save_slots, new_slot_id, saves_dir};
+use slots::validate_slot;
+
+//列表只读文件头，读档时从同一文件的当前位置继续读取压缩数据。
+fn read_save_header(path: &Path) -> Result<(SaveSlotMeta, u32, fs::File), String> {
+    let mut file = fs::File::open(path).map_err(|e| format!("打开存档失败: {e}"))?;
+    let mut hdr = [0u8; 16];
+    file.read_exact(&mut hdr).map_err(|e| format!("读取存档头失败: {e}"))?;
+    if hdr[0..4] != SAVE_MAGIC {
+        return Err("不是有效的单文件存档格式，请新建地图".into());
+    }
+    let ver = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
+    if ver != SAVE_FORMAT_VERSION {
+        return Err(format!("存档格式为 {ver}，当前格式为 {SAVE_FORMAT_VERSION}，请新建地图。"));
+    }
+    let meta_len = u32::from_le_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]) as usize;
+    let payload_crc = u32::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15]]);
+    if meta_len == 0 || meta_len > MAX_META_BYTES {
+        return Err("存档头元数据长度非法".into());
+    }
+    let mut meta_bytes = vec![0u8; meta_len];
+    file.read_exact(&mut meta_bytes).map_err(|e| format!("读取存档元数据失败: {e}"))?;
+    let meta: SaveSlotMeta =
+        serde_json::from_slice(&meta_bytes).map_err(|e| format!("解析存档元数据失败: {e}"))?;
+    Ok((meta, payload_crc, file))
+}
+
+//主线程只采集自有数据，序列化和压缩由写入线程执行。
+pub fn prepare_save_payload(
+    world: &GameWorld,
+    slot_id: &str,
+    is_autosave: bool,
+) -> SavedWorldBlob {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    //最近城镇卡的统计口径与主城面板一致，只含房主自己的居民。
+    let (mut workers, mut crafters, mut soldiers) = (0, 0, 0);
+    for citizen in world.citizens.iter().filter(|citizen| citizen.owner == 0) {
+        if citizen.job.is_combat() {
+            soldiers += 1;
+        } else if citizen.job.is_crafter() {
+            crafters += 1;
+        } else {
+            workers += 1;
+        }
+    }
+    let meta = SaveSlotMeta {
+        slot_id: slot_id.to_string(),
+        version: SAVE_FORMAT_VERSION,
+        town_name: world.town_name.clone(),
+        kingdom_idx: world.kingdom as u8,
+        biome_idx: world.biome as u8,
+        season_idx: world.season as u8,
+        day: world.calendar.total_day(),
+        clock_text: world.calendar.clock_text(),
+        date_text: world.calendar.formatted_date(world.season),
+        workers,
+        crafters,
+        soldiers,
+        citizen_count: world.citizens.len(),
+        net_worth: compute_town_net_worth(world),
+        town_tier: world.town_progression.tier,
+        saved_unix_secs: now,
+        is_autosave,
+        mods: world.resources.active_mods.clone(),
+    };
+
+    SavedWorldBlob {
+        meta,
+        catalog: sh_assets::defs::CatalogKeys::capture(&world.resources, &world.crops),
+        rule_progress: world.rule_progress.clone(),
+        mod_state: world.mod_state.clone(),
+        pending_mod_events: world.pending_mod_events.clone(),
+        sim_time: world.sim_time,
+        tick_count: world.tick_count,
+        tick_accum: world.tick_accum,
+        time_scale: world.time_scale,
+        paused: world.paused,
+        dispatch_cursor: world.dispatch_cursor,
+        job_requests: world.job_requests.clone(),
+        farm_requests: world.farm_requests,
+        cooldowns: world.cooldowns.clone(),
+        survival_sample_timer: world.survival_sample_timer,
+        rng_state: world.rng_state,
+        next_entity_id: world.next_entity_id,
+        next_order_id: world.next_order_id,
+        raid_timer: world.raid_timer,
+        wave_counter: world.wave_counter,
+        water_mass: world.water_mass.iter().map(|(&cell, &mass)| (cell, mass)).collect(),
+        water_queue: world.water_queue.clone(),
+        water_tick_accum: world.water_tick_accum,
+        water_ticks: world.water_ticks,
+        wetting: world.wetting.iter().map(|(&p, &time)| (p, time)).collect(),
+        terrain_patches: world.terrain_patches.clone(),
+        world_seed: world.world_seed,
+        game_mode_idx: world.game_mode as u8,
+        landing_norm: world.landing_norm,
+        is_camp_placed: world.is_camp_placed,
+        gold: world.gold,
+        pending_embark: world.pending_embark.clone(),
+        calendar: world.calendar.clone(),
+        weather_idx: world.weather as u8,
+        weather_forecast: world.weather_forecast.map(|w| w as u8),
+        weather_events: world.weather_events,
+        camp_center: world.camp_center.to_array(),
+        town_progression: world.town_progression.clone(),
+        tutorial: world.tutorial,
+        towns: world.towns.to_vec(),
+        remote_crews: world.remote_crews.clone(),
+        journal_deck: world.journal_deck.clone(),
+        mp_settings: world.mp_settings.clone(),
+        players: world.players.clone(),
+        voxel_diffs: world
+            .voxel_diffs
+            .iter()
+            .map(|(c, m)| (c.to_array(), *m as u8, world.terrain.landmark_color(*c)))
+            .collect(),
+        citizens: world.citizens.clone(),
+        domain: world.capture_domain_snapshot(),
+        hostiles: world.hostiles.clone(),
+        melee_strikes: world.melee_strikes.clone(),
+        enemy_memory: world.enemy_memory.clone(),
+        enemy_camps: world.enemy_camps.clone(),
+        campaigns: world.campaigns.clone(),
+        gm: world.gm.clone(),
+        wild_critters: world.wild_critters.clone(),
+        wildlife: world.wildlife.clone(),
+        travelers: world.travelers.clone(),
+        traders: world.traders.clone(),
+        bulletins: world.bulletins.clone(),
+        pending_trades: world.pending_trades.clone(),
+    }
+}
+
+//先在内存中分批压缩并校验，临时文件落盘后再提交。
+pub fn write_save_files_atomic(
+    project_root: &Path,
+    blob: &SavedWorldBlob,
+) -> Result<(), String> {
+    let meta = &blob.meta;
+    let slot_id = &meta.slot_id;
+    validate_slot(slot_id)?;
+    let dir = saves_dir(project_root);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建存档目录失败: {e}"))?;
+
+    let meta_bytes = serde_json::to_vec(meta).map_err(|e| format!("序列化存档头失败: {e}"))?;
+    if meta_bytes.len() > MAX_META_BYTES { return Err("存档头元数据超过大小上限".into()); }
+    let mut writer = BufWriter::new(DeflateEncoder::new(Vec::with_capacity(64 * 1024), Compression::fast()));
+    serde_json::to_writer(&mut writer, blob).map_err(|e| format!("序列化存档载荷失败: {e}"))?;
+    let enc = writer.into_inner().map_err(|e| format!("提交存档压缩数据失败，{e}"))?;
+    let payload_compressed = enc.finish().map_err(|e| format!("压缩存档载荷失败: {e}"))?;
+    let payload_crc = crc32_ieee(&payload_compressed);
+
+    let sav_tmp = dir.join(format!("{slot_id}.shsave.tmp"));
+    let sav_dst = dir.join(format!("{slot_id}.shsave"));
+    let mut file = fs::File::create(&sav_tmp).map_err(|e| format!("创建存档临时文件失败: {e}"))?;
+    file.write_all(&SAVE_MAGIC).map_err(|e| format!("写入存档头失败: {e}"))?;
+    file.write_all(&SAVE_FORMAT_VERSION.to_le_bytes()).map_err(|e| format!("写入版本号失败: {e}"))?;
+    file.write_all(&(meta_bytes.len() as u32).to_le_bytes()).map_err(|e| format!("写入头长度失败: {e}"))?;
+    file.write_all(&payload_crc.to_le_bytes()).map_err(|e| format!("写入校验和失败: {e}"))?;
+    file.write_all(&meta_bytes).map_err(|e| format!("写入元数据失败: {e}"))?;
+    file.write_all(&payload_compressed).map_err(|e| format!("写入压缩主体失败: {e}"))?;
+    file.sync_all().map_err(|e| format!("刷新存档落盘失败: {e}"))?;
+    drop(file);
+    fs::rename(&sav_tmp, &sav_dst).map_err(|e| format!("提交存档文件失败: {e}"))?;
+    Ok(())
+}
+
+//先校验压缩数据和内容目录，再按存档恢复世界。
+pub fn load_world_from_slot(
+    project_root: &Path,
+    slot_id: &str,
+    resources: Arc<ResourceCatalog>,
+    crops: Arc<CropCatalog>,
+) -> Result<GameWorld, String> {
+    validate_slot(slot_id)?;
+    let path = saves_dir(project_root).join(format!("{slot_id}.shsave"));
+    let (meta, expected_crc, mut file) = read_save_header(&path)?;
+    if meta.slot_id != slot_id {
+        return Err("存档头槽位名称与选中槽位不一致".into());
+    }
+    let mut payload = Vec::new();
+    file.read_to_end(&mut payload).map_err(|e| format!("读取存档文件失败: {e}"))?;
+    drop(file);
+    if payload.is_empty() {
+        return Err("存档文件不完整，缺少主体数据".into());
+    }
+    let actual_crc = crc32_ieee(&payload);
+    if actual_crc != expected_crc {
+        return Err(format!("存档文件已损坏（CRC32 校验不匹配：{actual_crc:#010x} != {expected_crc:#010x}）"));
+    }
+    let mut raw = Vec::new();
+    DeflateDecoder::new(payload.as_slice()).take(MAX_DECOMPRESSED_SAVE_BYTES + 1)
+        .read_to_end(&mut raw).map_err(|e| format!("解压存档失败: {e}"))?;
+    drop(payload);
+    if raw.len() as u64 > MAX_DECOMPRESSED_SAVE_BYTES {
+        return Err("存档解压体积超过安全上限".into());
+    }
+    let blob: SavedWorldBlob =
+        serde_json::from_slice(&raw).map_err(|e| format!("解析存档内容失败: {e}"))?;
+
+    drop(raw);
+    if blob.meta.slot_id != slot_id || blob.meta.version != SAVE_FORMAT_VERSION {
+        return Err("存档主体元数据校验失败".into());
+    }
+    //物品和作物在多个子系统中以数字编号保存，不能用重排后的模组目录解释。
+    blob.catalog
+        .check(&resources, &crops)
+        .map_err(|e| format!("与存档相比，{e}。请核对存档的模组清单和顺序。"))?;
+    let cfg = EmbarkConfig::from_snapshot(blob.world_seed, blob.meta.town_name, blob.landing_norm,
+        blob.meta.kingdom_idx, blob.meta.biome_idx, blob.game_mode_idx, blob.meta.season_idx)
+        .map_err(|e| format!("存档{e}"))?;
+
+    let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops);
+    world.gold = blob.gold;
+    world.is_camp_placed = blob.is_camp_placed;
+    world.pending_embark = blob.pending_embark;
+    world.calendar = blob.calendar;
+    world.time_scale = blob.time_scale;
+    world.paused = blob.paused;
+    world.weather = WeatherKind::from_index(blob.weather_idx);
+    world.weather_forecast = blob.weather_forecast.map(WeatherKind::from_index);
+    world.weather_events = blob.weather_events;
+    world.camp_center = Vec3::from_array(blob.camp_center);
+    world.town_progression = blob.town_progression;
+    world.tutorial = blob.tutorial;
+    for (i, t) in blob.towns.into_iter().take(MAX_TOWNS).enumerate() {
+        world.towns[i] = t;
+    }
+    world.remote_crews = blob.remote_crews;
+    world.journal_deck = blob.journal_deck;
+    world.mp_settings = blob.mp_settings;
+    world.players = blob.players;
+    //存档恢复城镇归属，网络连接不能随存档复活。
+    for player in &mut world.players {
+        player.online = player.is_host;
+    }
+
+    for (cell, mat_u8, color) in blob.voxel_diffs {
+        let c = IVec3::from_array(cell);
+        let mat = VoxelMaterial::from_u8(mat_u8);
+        world.terrain.set_voxel(c, mat);
+        world.terrain.set_landmark_color(c, color);
+        world.voxel_diffs.insert(c, mat);
+    }
+
+    //重建门洞时需要知道龙王营地的闸门是否已被击毁。
+    world.campaigns = blob.campaigns;
+    world.mod_state = blob.mod_state;
+    world.apply_domain_snapshot(blob.domain);
+
+    world.rule_progress = blob.rule_progress;
+    world.pending_mod_events = blob.pending_mod_events;
+    world.sim_time = blob.sim_time;
+    world.tick_count = blob.tick_count;
+    world.rng_state = blob.rng_state;
+    world.next_order_id = blob.next_order_id;
+    world.raid_timer = blob.raid_timer;
+    world.wave_counter = blob.wave_counter;
+    //原版读档时销毁在途飞行物，附属于它们的防御预约随之结束。
+    world.projectiles.clear();
+    world.water_mass = blob.water_mass.into_iter().collect();
+    world.water_queue = blob.water_queue;
+    world.water_queued = world.water_queue.iter().copied().collect();
+    world.water_tick_accum = blob.water_tick_accum;
+    world.water_ticks = blob.water_ticks;
+    world.wetting = blob.wetting.into_iter().collect();
+    world.terrain_patches = blob.terrain_patches;
+    world.next_entity_id = blob.next_entity_id;
+    world.dispatch_cursor = blob.dispatch_cursor;
+    world.job_requests = blob.job_requests;
+    world.farm_requests = blob.farm_requests;
+    world.cooldowns = blob.cooldowns;
+    world.survival_sample_timer = blob.survival_sample_timer;
+    world.tick_accum = blob.tick_accum;
+    world.citizens = blob.citizens;
+    //只在读档时移除非持久的受击状态，联机快照仍传递正在生效的怒气。
+    let hothead = world.resources.vanilla.as_ref().expect("读档需要战斗定义").constants.battle.hothead;
+    for c in &mut world.citizens {
+        c.refresh_trait_effects(&world.resources);
+        c.buffs.active.retain(|b| match b.kind {
+            crate::buffs::BuffKind::Furious => hothead.keep_furious,
+            crate::buffs::BuffKind::Winded => hothead.keep_winded,
+            _ => true,
+        });
+    }
+    for i in 0..world.players.len() {
+        world.sync_town_shrine(world.players[i].player_id);
+    }
+    world.wild_critters = blob.wild_critters;
+    world.wildlife = blob.wildlife;
+    world.travelers = blob.travelers;
+    world.hostiles = blob.hostiles;
+    world.melee_strikes = blob.melee_strikes;
+    world.enemy_memory = blob.enemy_memory;
+    world.enemy_camps = blob.enemy_camps;
+    world.gm = blob.gm;
+    world.traders = blob.traders;
+    world.bulletins = blob.bulletins;
+    world.pending_trades = blob.pending_trades;
+    world.topology.ensure_fresh(&mut world.terrain);
+    world.terrain.mark_all_dirty();
+    world.refresh_player_summaries();
+    Ok(world)
+}

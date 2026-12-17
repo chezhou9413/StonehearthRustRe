@@ -1,0 +1,8 @@
+{
+  "visit_hours": 36,
+  "cunning_stock_multiplier": 2,
+  "cunning_gold_multiplier": 2,
+  "cunning_resale_multiplier": 1.5,
+  "shelf_delivery_radius": [1, 5],
+  "caravan_delivery_radius": [1, 7]
+}

@@ -1,0 +1,113 @@
+use std::collections::{HashMap, HashSet};
+
+use glam::{IVec2, IVec3, Vec3};
+use sh_assets::building_template::BuildVoxelKind;
+use sh_assets::catalog::CatalogEntry;
+use sh_sim::{ConstructionSite, PlacedFurniture};
+
+use super::BuildingVision;
+use crate::map_marks::MiningCut;
+
+//缓存每栋建筑实际隐藏的体素，显示网格、蓝图和点选共用相同结果。
+#[derive(Default)]
+pub struct BuildingCut {
+    sites: HashMap<u32, SiteCut>,
+}
+
+#[derive(Default)]
+struct SiteCut {
+    key: Option<(BuildingVision, IVec2, u64)>,
+    hidden: HashSet<IVec3>,
+}
+
+impl BuildingCut {
+    //移除已经拆掉的工地遮罩。
+    pub fn retain(&mut self, alive: &HashSet<u32>) {
+        self.sites.retain(|id, _| alive.contains(id));
+    }
+
+    //相机越过建筑墙面或地形视图改变时才重算遮罩。
+    pub fn update(
+        &mut self,
+        site: &ConstructionSite,
+        mode: BuildingVision,
+        eye: Vec3,
+        ground: &MiningCut,
+    ) -> bool {
+        let cut = self.sites.entry(site.id).or_default();
+        let min = IVec2::new(site.origin.x, site.origin.z);
+        let max = min + IVec2::new(site.size.x, site.size.z) - IVec2::ONE;
+        let camera = if mode == BuildingVision::Xray {
+            IVec2::new(eye.x.floor() as i32, eye.z.floor() as i32)
+                .clamp(min - IVec2::ONE, max + IVec2::ONE)
+        } else {
+            IVec2::ZERO
+        };
+        let key = Some((mode, camera, ground.visibility_revision));
+        if key == cut.key {
+            return false;
+        }
+        cut.key = key;
+        cut.hidden.clear();
+        if mode == BuildingVision::Normal && ground.unrestricted() {
+            return true;
+        }
+        for v in &site.voxels {
+            let cell = v.world_cell;
+            let keep = ground.entity_visible(cell)
+                && match (mode, v.kind) {
+                    (BuildingVision::Normal, _) => true,
+                    (_, BuildVoxelKind::Roof) => false,
+                    (BuildingVision::Flat, BuildVoxelKind::Wall | BuildVoxelKind::Column) => {
+                        v.wall.base
+                    }
+                    (BuildingVision::Xray, BuildVoxelKind::Wall | BuildVoxelKind::Column) => {
+                        let [nx, nz] = v.wall.normal;
+                        let delta = camera - IVec2::new(cell.x, cell.z);
+                        i32::from(nx) * delta.x + i32::from(nz) * delta.y <= 0
+                    }
+                    _ => true,
+                };
+            if !keep {
+                cut.hidden.insert(cell);
+            }
+        }
+        true
+    }
+
+    //返回当前网格生成与施工蓝图使用的隐藏格。
+    pub fn cells(&self, id: u32) -> &HashSet<IVec3> {
+        &self.sites[&id].hidden
+    }
+
+    //射线只在碰到现有建筑方块时查询该格是否隐藏。
+    pub fn hidden(&self, cell: IVec3) -> bool {
+        self.sites.values().any(|s| s.hidden.contains(&cell))
+    }
+
+    //门窗和壁挂配件随所在墙面显隐，室内可移动家具保留在视野内。
+    pub fn fixture_visible(&self, f: &PlacedFurniture, entry: Option<&CatalogEntry>) -> bool {
+        f.building_id.is_none_or(|id| self.planned_fixture_visible(id, f.cell, entry))
+    }
+
+    //规划中的门窗与最终安装的实体共用墙体剖切规则。
+    pub fn planned_fixture_visible(&self, id: u32, cell: IVec3, entry: Option<&CatalogEntry>) -> bool {
+        let Some(site) = self.sites.get(&id) else {
+            return true;
+        };
+        if !entry.is_some_and(|e| e.is_portal || e.is_wall_mounted) {
+            return true;
+        }
+        match site.key.map(|k| k.0) {
+            Some(BuildingVision::Flat) => false,
+            Some(BuildingVision::Xray) => {
+                ![IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
+                    .iter()
+                    .any(|&side| {
+                        (0..=1).any(|dy| site.hidden.contains(&(cell + side + IVec3::Y * dy)))
+                    })
+            }
+            _ => true,
+        }
+    }
+}

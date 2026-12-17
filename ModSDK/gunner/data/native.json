@@ -1,0 +1,42 @@
+[
+  {
+    "id": "gunner:panel",
+    "target": "ui",
+    "panel": "citizen",
+    "method": "panel",
+    "subject": "gunner:jobs:gunner",
+    "label": "枪手 · 射击记录"
+  },
+  {
+    "id": "gunner:order",
+    "target": "action",
+    "method": "order",
+    "remote": true,
+    "params": [
+      25,
+      0,
+      0,
+      0
+    ],
+    "label": "射击指令"
+  },
+  {
+    "id": "gunner:hit",
+    "target": "combat_hit",
+    "subject": "gunner:jobs:gunner",
+    "method": "hit"
+  },
+  {
+    "id": "gunner:marksman",
+    "target": "attack_damage",
+    "subject": "gunner:jobs:gunner",
+    "method": "marksman",
+    "phase": "postfix",
+    "params": [
+      6,
+      0.3,
+      1.25,
+      0
+    ]
+  }
+]

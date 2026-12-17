@@ -1,0 +1,29 @@
+{
+  "campaign": "goblin_war",
+  "arc": "goblin_army",
+  "scouts": "army_forward_scouts",
+  "invasion": "ogos_army",
+  "expedition": {
+    "chime": "stonehearth:mountains_windchime",
+    "mountain": "stonehearth:monsters:ogres:ogre",
+    "retry_hours": 3
+  },
+  "camp_distance": 44,
+  "orders": {
+    "stockpiles": ["general_stockpile", "wood_stockpile"],
+    "theft_thought": "stonehearth:thoughts:town:theft:petty_theft",
+    "rally_radius": 25,
+    "rally_hours": 3,
+    "retry_minutes": [60, 70],
+    "smash_actions": 3,
+    "sight_radius": 18,
+    "intercept_radius": 12,
+    "depart_range": [5, 30]
+  },
+  "initial_value": 50,
+  "growth": 1.2,
+  "attempts": 4,
+  "max_per_draw": 10,
+  "exempt_materials": ["food", "food_container", "money", "gold"],
+  "exempt_categories": ["trophy"]
+}

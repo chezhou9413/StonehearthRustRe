@@ -1,0 +1,30 @@
+{
+  "type": "recipe",
+  "effort": 19,
+  "work_units": 6,
+  "recipe_name": "松鸦卡宾枪",
+  "description": "中程单发。黄铜护圈包着胡桃木枪身，兼顾火力与射速。 伤害 37，射程 31，穿甲 10%。需要枪手 2 级。",
+  "flavor": "林间的巡逻队把蓝羽刻在枪托上。",
+  "portrait": "/gunner/icons/jay.png",
+  "workshop": "stonehearth:blacksmith:workbench",
+  "level_requirement": 2,
+  "ingredients": [
+    {
+      "uri": "stonehearth:refined:iron_ingot",
+      "count": 2
+    },
+    {
+      "uri": "stonehearth:refined:copper_ingot",
+      "count": 1
+    },
+    {
+      "material": "wood",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "gunner:weapons:jay"
+    }
+  ]
+}

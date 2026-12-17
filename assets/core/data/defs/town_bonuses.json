@@ -1,0 +1,24 @@
+{
+  "deity": "stonehearth:buffs:deity_town_bonus:stat_buff",
+  "wolf": "northern_alliance:buffs:valor_town_bonus:strength_buff",
+  "mining_double_chance": 0.5,
+  "growth_multiplier": 3,
+  "fast_minutes": 30,
+  "vigil_minutes": 60,
+  "poultry_minutes": [15, 25],
+  "poultry_height": 50,
+  "poultry_gravity": 25,
+  "poultry_depart_hours": 4,
+  "days": {
+    "peasant": { "buff": "stonehearth:buffs:deity_town_bonus:peasant_day:individual", "weight": 1 },
+    "racing": { "buff": "stonehearth:buffs:deity_town_bonus:racing_day:individual", "weight": 1 },
+    "health": { "buff": "stonehearth:buffs:deity_town_bonus:health_day:individual", "weight": 1 },
+    "hero": { "buff": "stonehearth:buffs:deity_town_bonus:hero_day:individual", "weight": 1 },
+    "wisdom": { "buff": "stonehearth:buffs:deity_town_bonus:wisdom_day:individual", "weight": 1 },
+    "muse": { "buff": "stonehearth:buffs:deity_town_bonus:muse_day:individual", "weight": 1 },
+    "jungle": { "buff": "stonehearth:buffs:deity_town_bonus:jungle_day", "weight": 1 },
+    "fast": { "buff": "stonehearth:buffs:deity_town_bonus:fast_day", "weight": 1 },
+    "vigil": { "buff": "stonehearth:buffs:deity_town_bonus:vigil_day", "weight": 1 },
+    "poultry": { "buff": "stonehearth:buffs:deity_town_bonus:poultry_day", "weight": 0.05 }
+  }
+}

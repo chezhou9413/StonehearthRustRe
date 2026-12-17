@@ -1,0 +1,153 @@
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
+
+use sh_assets::AssetDatabase;
+use sh_sim::save::{delete_save_slot, list_save_slots, load_world_from_slot, new_slot_id, prepare_save_payload, write_save_files_atomic};
+
+use super::{AsyncWorldLoader, LoadedWorldPayload, RunningState, ScreenState, SfxKind};
+use crate::ui_settings::QuitTarget;
+
+//所有写操作串行提交，避免并发覆盖临时文件或在同一帧复制多个完整世界。
+pub(super) struct PendingSave {
+    slot: String,
+    automatic: bool,
+    task: JoinHandle<Result<(), String>>,
+}
+
+impl PendingSave {
+    //文件提交和线程退出都成功才向用户确认。
+    fn finish(self) -> Result<(), String> {
+        self.task.join().map_err(|_| "后台存档线程异常退出".to_string())?
+    }
+}
+
+//关闭窗口时等待正在写入的存档，避免程序退出留下半份文件。
+impl Drop for RunningState {
+    fn drop(&mut self) {
+        if let Some(job) = self.save_job.take() && let Err(e) = job.finish() {
+            log::error!("退出时提交存档失败，{e}");
+        }
+    }
+}
+
+//即使游戏时间停止也接收写入结果。只有当前请求仍有效且写入成功才能离开。
+pub(super) fn poll(state: &mut RunningState) -> Option<QuitTarget> {
+    if !state.save_job.as_ref().is_some_and(|job| job.task.is_finished()) { return None; }
+    let job = state.save_job.take().unwrap();
+    let (automatic, slot) = (job.automatic, job.slot.clone());
+    let leaving = std::mem::take(&mut state.ui_state.quit_saving);
+    match job.finish() {
+        Ok(()) => {
+            if leaving { return state.ui_state.quit_request.take(); }
+            state.save_slots = list_save_slots(&state.project_root);
+            if !automatic || state.ui_state.selected_save_slot.as_ref() == Some(&slot) {
+                state.ui_state.save_mod_review = None;
+            }
+            if !automatic {
+                state.ui_state.selected_save_slot = Some(slot.clone());
+                state.ui_state.save_confirmation = None;
+                state.ui_state.focus_saved_slot = true;
+                state.ui_state.new_save_name.clear();
+                state.ui_state.save_feedback = Some(format!("已保存 {slot}"));
+                state.audio.play_ui(SfxKind::UiConfirm);
+            }
+        }
+        Err(e) => {
+            log::error!("写入存档 {slot} 失败，{e}");
+            let source = if automatic { "自动存档" } else { "保存" };
+            report_error(state, format!("{source}失败，{e}"));
+        }
+    }
+    None
+}
+
+//保存失败时保留地图并显示原因，玩家可另选位置或继续游戏。
+pub(super) fn report_error(state: &mut RunningState, error: String) {
+    let ui = &mut state.ui_state;
+    ui.quit_request = None;
+    ui.quit_saving = false;
+    ui.show_esc_menu = false;
+    ui.save_confirmation = None;
+    ui.save_mod_review = None;
+    ui.save_feedback = Some(error);
+    ui.show_save_panel = true;
+    state.audio.play_ui(SfxKind::UiCancel);
+}
+
+//在模拟步之间只采集一次快照，写线程不借用正在运行的世界。
+pub(super) fn start(state: &mut RunningState, slot: String, automatic: bool) {
+    let blob = prepare_save_payload(&state.world, &slot, automatic);
+    let root = state.project_root.clone();
+    let task = std::thread::spawn(move || write_save_files_atomic(&root, &blob));
+    if !automatic { state.ui_state.save_feedback = Some(format!("正在保存 {slot}…")); }
+    state.save_job = Some(PendingSave { slot, automatic, task });
+}
+
+//只有明确点击覆盖时才能复用已有名称。客机不持有完整模拟数据。
+pub(super) fn manual(state: &mut RunningState, overwrite: Option<String>) -> Result<(), String> {
+    if state.remote_client.is_some() { return Err("联机存档由房主保存".into()); }
+    if state.save_job.is_some() { return Err("正在写入存档，请稍候".into()); }
+    let slot = match overwrite {
+        Some(slot) => slot,
+        None => new_slot_id(&state.project_root, &state.ui_state.new_save_name)?,
+    };
+    start(state, slot, false);
+    Ok(())
+}
+
+//退出前新建独立存档，不复用存档窗口里尚未提交的名字，也不覆盖玩家选中的存档。
+pub(super) fn before_quit(state: &mut RunningState) -> Result<(), String> {
+    if state.remote_client.is_some() { return Err("联机存档由房主保存".into()); }
+    if state.save_job.is_some() { return Err("已有存档正在写入，请稍候".into()); }
+    let slot = new_slot_id(&state.project_root, "")?;
+    start(state, slot, false);
+    state.ui_state.quit_saving = true;
+    Ok(())
+}
+
+//读取或删除时避免碰到正在提交的同一槽位。
+fn check_available(state: &RunningState, slot: &str) -> Result<(), String> {
+    if state.save_job.as_ref().is_some_and(|job| job.slot.eq_ignore_ascii_case(slot)) {
+        return Err("这个存档仍在写入，请稍候".into());
+    }
+    Ok(())
+}
+
+//只有实际删除成功才移除列表项。
+pub(super) fn delete(state: &mut RunningState, slot: String) -> Result<(), String> {
+    check_available(state, &slot)?;
+    delete_save_slot(&state.project_root, &slot)?;
+    state.save_slots = list_save_slots(&state.project_root);
+    state.ui_state.selected_save_slot = None;
+    state.ui_state.save_confirmation = None;
+    state.ui_state.save_feedback = Some(format!("已删除 {slot}"));
+    Ok(())
+}
+
+//后台解压和重建地形，完成前保留当前世界。失败时回到发起操作的界面。
+pub(super) fn load(state: &mut RunningState, assets: &AssetDatabase, slot: String) -> Result<(), String> {
+    check_available(state, &slot)?;
+    if state.remote_client.is_some() || state.host_server.as_ref().is_some_and(|h| h.peer_count() > 0) {
+        return Err("联机中不能替换当前地图，请先退出房间".into());
+    }
+    let root = state.project_root.clone();
+    let resources = assets.resources.clone();
+    let crops = assets.crops.clone();
+    let title = state.save_slots.iter().find(|m| m.slot_id == slot)
+        .map(|m| m.town_name.clone()).unwrap_or_else(|| slot.clone());
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = load_world_from_slot(&root, &slot, resources, crops)
+            .map(|world| LoadedWorldPayload { world, stress_init: None });
+        let _ = tx.send(result);
+    });
+    state.loader = Some(AsyncWorldLoader {
+        title, rx, ready_payload: None, restore_from: Some(state.screen),
+        progress: Arc::new(Mutex::new((0.85, "正在读取存档并重建地图…".into()))),
+        display_progress: 0.0, elapsed: 0.0, bg_seed: 0,
+    });
+    state.screen = ScreenState::Loading;
+    state.ui_state.show_save_panel = false;
+    state.reset_world_input();
+    Ok(())
+}

@@ -1,0 +1,46 @@
+{
+  "vegetable_tags": "food_container raw_food vegetable",
+  "carrots": {
+    "title": "夜访者的胡萝卜",
+    "items": [
+      { "kind": "item", "key": "stonehearth:food:carrot:carrot_basket", "label": "胡萝卜篮", "count": 5 }
+    ]
+  },
+  "trade": {
+    "title": "兜帽旅者的蔬菜",
+    "items": [
+      { "kind": "vegetables", "count": 5 }
+    ]
+  },
+  "heirbloom": {
+    "title": "传家花纤维",
+    "items": [
+      { "kind": "item", "key": "stonehearth:resources:fiber:heirbloom_bundle", "label": "传家花纤维", "count": 10 }
+    ]
+  },
+  "relief": {
+    "title": "重建家园",
+    "items": [
+      { "kind": "item", "key": "stonehearth:portals:wooden_door", "label": "木门", "count": 10 }
+    ]
+  },
+  "bandages": {
+    "title": "救治伤者",
+    "items": [
+      { "kind": "item", "key": "stonehearth:consumables:healing_tonic:small", "label": "小型治疗药水", "count": 8 }
+    ]
+  },
+  "rescue": {
+    "title": "救助逃亡者",
+    "items": [
+      { "kind": "item", "key": "stonehearth:consumables:healing_tonic:small", "label": "小型治疗药水", "count": 2 },
+      { "kind": "item", "key": "stonehearth:consumables:light_bandage", "label": "轻型绷带", "count": 2 }
+    ]
+  },
+  "housing": {
+    "pedestal": "stonehearth:amberstone:keystone_pedestal",
+    "radius": 10,
+    "min_appeal": 3.0,
+    "residents": ["琥珀·绒耳", "琥珀·霜尾"]
+  }
+}
