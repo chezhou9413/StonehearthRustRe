@@ -142,6 +142,7 @@ impl GameWorld {
     //延长保留已有梯节，切换为搭建时中止正在执行的拆除动作。
     pub fn place_standalone_ladder(&mut self, owner: u8, wall: IVec3, normal: IVec2) -> Option<u32> {
         let (base, height, extend_idx) = self.ladder_plan(owner, wall, normal)?;
+        self.labor_requests[owner as usize].ladder += 1;
         if let Some(idx) = extend_idx {
             if self.standalone_ladders[idx].teardown {
                 self.interrupt_ladder_worker(idx);
@@ -177,6 +178,7 @@ impl GameWorld {
         self.interrupt_ladder_worker(idx);
         if self.standalone_ladders[idx].built.iter().any(|&b| b) {
             self.standalone_ladders[idx].teardown = true;
+            self.labor_requests[owner as usize].ladder += 1;
         } else {
             self.standalone_ladders.remove(idx);
         }

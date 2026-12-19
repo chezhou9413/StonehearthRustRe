@@ -68,6 +68,11 @@ fn rank<T, const N: usize>(mut choices: [(T, Option<f32>); N]) -> impl Iterator<
 }
 
 impl Labor {
+    //尚未查询搬运的城镇会在首次建表时直接读到最新预约。
+    pub fn invalidate_boxes(&mut self, owner: u8) {
+        if let Some(offers) = &mut self.offers { offers.invalidate_boxes(owner); }
+    }
+
     //空城、无物资或没有在建项目时跳过相应的候选查询。
     pub fn collect(world: &GameWorld, haul: bool, mut build_search: BuildSearch) -> Self {
         let mine = world.mining_zones.iter().any(|z| !z.paused
@@ -86,8 +91,9 @@ impl Labor {
     }
 
     //工人等候前一层完工或货物解锁时，先短暂等待再闲逛。
-    pub fn busy(&self) -> bool {
-        self.mine || self.build || self.place || self.ladders || self.egress
+    pub fn busy(&self, caps: JobCapabilities) -> bool {
+        self.mine && caps.mine || (self.build || self.egress) && caps.build || self.place && caps.place
+            || self.ladders && caps.common || self.haul && caps.haul
     }
 
     //先排工作组，再按需寻找材料和工位。不能开工时继续尝试下一组。
@@ -143,7 +149,7 @@ impl Labor {
         //已确定有更高分的采集任务时，省去整趟箱柜和货位的搜索。
         let mut delivery = if caps.haul && self.haul && gathering.is_none_or(|s| s < rules.restock.priority.score(1.0)) {
             let offers = self.offers.get_or_insert_with(|| HaulOffers::new(world));
-            offers.plan(world, i).map(|plan| (&*offers, plan))
+            offers.plan(world, i).map(|plan| (offers, plan))
         } else { None };
         let hauling = delivery.as_ref().map(|(_, plan)| rules.restock.priority.score(plan.rating));
         let mut harvest = harvest;

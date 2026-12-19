@@ -24,6 +24,7 @@ impl GameWorld {
         let mark = !self.furniture[idx].should_restock;
         self.furniture[idx].should_restock = mark;
         if mark {
+            self.request_hauling(owner);
             if self.furniture[idx].storage.is_some() { crate::hauling::filter_changed(self, id); }
             crate::work_supplies::release_workbench(self, id);
             crate::survival_tasks::redirect_furniture_users(self, |target| target == id);

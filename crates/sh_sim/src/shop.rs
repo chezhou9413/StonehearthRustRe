@@ -78,12 +78,8 @@ impl GameWorld {
     pub(crate) fn withdraw_lot(&mut self, lot: StoredLot, n: u32) {
         match lot {
             StoredLot::Ground(idx) => {
-                let item = self.dropped_items.swap_remove(idx);
-                self.spatial.layout.items += 1;
+                let item = self.remove_ground_item(idx);
                 self.workshop_item_used(self.drop_owner(&item), item.kind);
-                if let Some(slot) = item.stored_slot {
-                    self.stockpile_slots[slot].occupied_by = None;
-                }
             }
             StoredLot::Box(fi, idx) => {
                 let st = self.furniture[fi].storage.as_mut().unwrap();

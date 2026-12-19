@@ -4,11 +4,25 @@ use sh_assets::vanilla::fixtures::DoorSpec;
 
 use super::{GpuMesh, MeshData, RiggedPart, append_mesh, build_qb_matrix_mesh};
 
-//床架、被褥和预览共用模型朝向，床位偏移仍按摆放角度计算。
+//灯罩色板和体素用同一套线性颜色转换，生成网格时区分透光玻璃与灯架。
+pub(super) fn lamp_glass(assets: &AssetDatabase) -> Result<Vec<([f32; 3], f32)>, String> {
+    use sh_assets::color_map::{parse_hex_rgb, srgb_to_linear};
+    let light = assets.registry.load_merged_json(&assets.vfs, "sh_core:lantern_light")
+        .map_err(|e| e.to_string())?;
+    let palette = light["glass"].as_object().ok_or("灯光定义缺少灯罩色板")?;
+    palette.iter().map(|(hex, value)| {
+        let color = parse_hex_rgb(hex).map_err(|e| e.to_string())?;
+        let power = value.as_f64().filter(|&v| v >= 0.0 && v <= f32::MAX as f64)
+            .ok_or_else(|| format!("灯罩颜色 {hex} 的发光强度无效"))?;
+        Ok((srgb_to_linear(color), power as f32))
+    }).collect()
+}
+
+//蓝图和手动摆放共用床椅朝向。餐桌与椅子同属一类，只有座椅需要转向。
 pub(crate) fn fixture_transform(entry: Option<&CatalogEntry>, pos: Vec3, yaw: f32) -> Mat4 {
     let scale = entry.map_or(0.1, |e| e.scale);
-    let yaw = if entry.is_some_and(|e| e.category == sh_assets::catalog::CatalogCategory::Bed) {
-        crate::motion::bed_yaw(yaw)
+    let yaw = if entry.is_some_and(|e| e.is_chair || e.category == sh_assets::catalog::CatalogCategory::Bed) {
+        crate::motion::mounted_yaw(yaw)
     } else { yaw };
     Mat4::from_scale_rotation_translation(Vec3::splat(scale), glam::Quat::from_rotation_y(yaw), pos)
 }

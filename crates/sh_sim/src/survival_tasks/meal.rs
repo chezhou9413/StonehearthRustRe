@@ -156,6 +156,7 @@ pub(crate) fn take_physical_portion(
 ) -> Option<(FoodState, ItemQuality)> {
     let spec = world.resources.get(kind).meta.food.as_ref()?;
     let now = world.tick_count;
+    let mut empty_ground = None;
     let food = if let Source::Ground(id) = source {
         let at = world.dropped_items.iter().position(|it| it.id == id && it.reserved_by == reservation
             && it.cell == food_cell && it.kind == kind && world.drop_owner(it) == owner
@@ -164,11 +165,7 @@ pub(crate) fn take_physical_portion(
         let food = (it.food, it.quality);
         it.food.portions -= 1;
         it.reserved_by = None;
-        if it.food.portions == 0 {
-            if let Some(slot) = it.stored_slot { world.stockpile_slots[slot].occupied_by = None; }
-            world.dropped_items.swap_remove(at);
-            world.spatial.layout.items += 1;
-        }
+        if it.food.portions == 0 { empty_ground = Some(at); }
         food
     } else {
         let Source::Container(id, quality) = source else { return None };
@@ -189,9 +186,9 @@ pub(crate) fn take_physical_portion(
         }
         food
     };
-    if food.0.portions == food.0.full_portions(spec) {
-        world.workshop_item_used(owner, kind);
-    }
+    let intact = food.0.portions == food.0.full_portions(spec);
+    if let Some(index) = empty_ground { world.remove_ground_item(index); }
+    if intact { world.workshop_item_used(owner, kind); }
     world.ledger.mark_dirty();
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     Some(food)

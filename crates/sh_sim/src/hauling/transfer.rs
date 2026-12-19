@@ -241,9 +241,7 @@ fn grab(world: &mut GameWorld, i: usize, source: HaulSource, slot: usize) -> Opt
             take_unit_of_quality(world, Source::Container(id, quality), kind, cid, Some(quality), voxels),
         HaulSource::Ground(id) => {
             let idx = world.dropped_items.iter().position(|it| it.id == id)?;
-            let item = world.dropped_items.swap_remove(idx);
-            world.spatial.layout.items += 1;
-            if let Some(s) = item.stored_slot { world.stockpile_slots[s].occupied_by = None; }
+            let item = world.remove_ground_item(idx);
             world.ledger.mark_dirty();
             Some(item.as_carried())
         }

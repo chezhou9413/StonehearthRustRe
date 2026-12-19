@@ -1,0 +1,12 @@
+{
+  "tracks": {
+    "mixintypes": {
+      "cubemitter_glow": "remove",
+      "cubemitter_glow2": "remove",
+      "center cubemitter_glow": "remove",
+      "fire_glow": "remove",
+      "glow": "remove",
+      "glow_extreme": "remove"
+    }
+  }
+}

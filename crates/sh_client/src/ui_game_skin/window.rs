@@ -182,32 +182,31 @@ pub(crate) fn fitted_modal_at(
     };
     let response = modal.show(ctx, |ui| {
         let (viewport, _) = ui.allocate_exact_size(size * scale, Sense::hover());
-        let layer = egui::LayerId::new(ui.layer_id().order, id.with("canvas"));
-        ctx.set_sublayer(ui.layer_id(), layer);
-        ctx.set_transform_layer(layer, egui::emath::TSTransform::new(viewport.min.to_vec2(), scale));
         let rect = Rect::from_min_size(Pos2::ZERO, size);
-        let mut canvas = ui.new_child(
-            UiBuilder::new()
-                .layer_id(layer)
-                .max_rect(rect)
-                .sense(Sense::click_and_drag()),
-        );
-        canvas.set_clip_rect(rect);
-        canvas.set_min_size(size);
-        //命中区域在缩放后的子层，保存位置和鼠标位移使用屏幕坐标。
-        if matches!(position, WindowPosition::TitleDrag(_)) {
-            let mut handle = title_bar(rect);
-            handle.max.x -= 47.0;
-            let drag = canvas.interact(handle, id.with("title_drag"), Sense::drag())
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if drag.dragged_by(egui::PointerButton::Primary) {
-                let pos = viewport.min + ctx.input(|i| i.pointer.delta());
-                let pos = pos.max(screen.min).min((screen.max - viewport.size()).max(screen.min));
-                ctx.data_mut(|d| d.insert_temp(id.with("position"), pos));
-                ctx.request_repaint();
+        //滚轮按最上层 Area 命中。缩放画布须登记自己的区域，否则只会命中外层遮罩。
+        let area = Area::new(id.with("canvas")).order(ui.layer_id().order)
+            .fixed_pos(rect.min).default_size(size).constrain_to(rect)
+            .sense(Sense::click_and_drag()).fade_in(false);
+        ctx.set_sublayer(ui.layer_id(), area.layer());
+        ctx.set_transform_layer(area.layer(), egui::emath::TSTransform::new(viewport.min.to_vec2(), scale));
+        area.show(ctx, |canvas| {
+            canvas.set_clip_rect(rect);
+            canvas.set_min_size(size);
+            //标题在画布内命中，窗口位置和鼠标位移使用屏幕坐标。
+            if matches!(position, WindowPosition::TitleDrag(_)) {
+                let mut handle = title_bar(rect);
+                handle.max.x -= 47.0;
+                let drag = canvas.interact(handle, id.with("title_drag"), Sense::drag())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if drag.dragged_by(egui::PointerButton::Primary) {
+                    let pos = viewport.min + ctx.input(|i| i.pointer.delta());
+                    let pos = pos.max(screen.min).min((screen.max - viewport.size()).max(screen.min));
+                    ctx.data_mut(|d| d.insert_temp(id.with("position"), pos));
+                    ctx.request_repaint();
+                }
             }
-        }
-        contents(&mut canvas, rect);
+            contents(canvas, rect);
+        });
     });
     response.is_top_modal && response.should_close()
 }

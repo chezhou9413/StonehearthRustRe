@@ -1,4 +1,4 @@
-use egui::{Align, Align2, Color32, Context, Frame, Layout, Pos2, Rect, ScrollArea, Sense, UiBuilder};
+use egui::{Align, Align2, Color32, Context, Frame, Layout, Pos2, Rect, ScrollArea, Sense, Ui, UiBuilder, vec2};
 use serde::Deserialize;
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::{current_language, resolve_text, t};
@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use crate::ui::{AboutTab, UiActions, UiState};
 use crate::ui_assets::UiTextures;
-use crate::ui_game_skin::{border_image, skin_tab};
-use crate::ui_shell_kit::{Stage1080, sh_clipped_child};
+use crate::ui_game_skin::{border_image, skin_button, skin_tab};
+use crate::ui_shell_kit::{Stage1080, paint_icon_contain, sh_clipped_child};
 
 mod notices;
 
@@ -75,6 +75,44 @@ fn load_attributions(assets: &AssetDatabase) -> Result<String, String> {
         .replace("&nbsp;", " "))
 }
 
+//二维码和群号同屏显示，复制时只写入数字。
+fn draw_feedback(
+    ui: &mut Ui,
+    tex: &mut UiTextures,
+    assets: &AssetDatabase,
+    stage: Stage1080,
+    actions: &mut UiActions,
+) {
+    const GROUP: &str = "386067624";
+    let top = ui.max_rect().center_top();
+    let center = |y| top + vec2(0.0, y * stage.scale);
+    let label = |y, size, text: &str, color| {
+        ui.painter().text(center(y), Align2::CENTER_CENTER, text, stage.font(size), color);
+    };
+    label(34.0, 36.0, &t("ui.about.feedback_title"), Color32::from_rgb(255, 229, 87));
+    label(84.0, 24.0, &t("ui.about.feedback_join"), Color32::WHITE);
+    if let Some(qr) = tex.feedback_qr(ui.ctx()) {
+        let rect = Rect::from_center_size(center(358.0), vec2(480.0, 480.0) * stage.scale);
+        paint_icon_contain(ui.painter(), rect, &qr, Color32::WHITE);
+    } else {
+        label(358.0, 24.0, &t("ui.about.feedback_qr_error"), Color32::WHITE);
+    }
+    label(646.0, 38.0, &format!("{}  {GROUP}", t("ui.about.qq_group")), Color32::WHITE);
+
+    let id = ui.id().with("qq_group_copied_until");
+    let now = ui.input(|input| input.time);
+    let copied = ui.data(|data| data.get_temp::<f64>(id).is_some_and(|until| now < until));
+    let text = t(if copied { "ui.about.group_copied" } else { "ui.about.copy_group" });
+    let size = vec2(280.0, 60.0) * stage.scale;
+    sh_clipped_child(ui, Rect::from_center_size(center(722.0), size), |ui| {
+        if skin_button(ui, tex, assets, &text, size, copied).clicked() {
+            ui.ctx().copy_text(GROUP.to_owned());
+            ui.data_mut(|data| data.insert_temp(id, now + 2.0));
+            actions.small_click = true;
+        }
+    });
+}
+
 //复用原版窗口和页签，分别记录各页滚动位置。
 pub(super) fn draw_about(
     ctx: &Context,
@@ -122,7 +160,9 @@ pub(super) fn draw_about(
             let body = stage.rect(450.0, 111.0, 960.0, 780.0);
             sh_clipped_child(ui, body, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                if state.about_tab == AboutTab::Credits {
+                if state.about_tab == AboutTab::Feedback {
+                    draw_feedback(ui, tex, assets, stage, actions);
+                } else if state.about_tab == AboutTab::Credits {
                     let id = egui::Id::new(("stonehearth_credits", current_language()));
                     let rows = ctx.data_mut(|data| {
                         data.get_temp_mut_or_insert_with(id, || {
@@ -165,23 +205,24 @@ pub(super) fn draw_about(
             });
             let mut tabs = ui.new_child(
                 UiBuilder::new()
-                    .max_rect(stage.rect(475.0, 944.0, 910.0, 62.0))
+                    .max_rect(stage.rect(408.0, 944.0, 1044.0, 62.0))
                     .layout(Layout::left_to_right(Align::TOP)),
             );
-            tabs.spacing_mut().item_spacing.x = 10.0 * s;
+            tabs.spacing_mut().item_spacing.x = 12.0 * s;
             for (tab, key) in [
                 (AboutTab::Version, "ui.about.version"),
                 (AboutTab::Permissions, "ui.about.permissions"),
                 (AboutTab::License, "ui.about.open_source"),
                 (AboutTab::Original, "ui.about.original"),
                 (AboutTab::Credits, "ui.about.credits"),
+                (AboutTab::Feedback, "ui.about.feedback"),
             ] {
                 if skin_tab(
                     &mut tabs,
                     tex,
                     assets,
                     &t(key),
-                    egui::vec2(174.0, 53.0) * s,
+                    vec2(164.0, 53.0) * s,
                     state.about_tab == tab,
                 )
                 .clicked()

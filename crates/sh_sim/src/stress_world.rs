@@ -179,6 +179,7 @@ impl GameWorld {
             farm_lookup: HashSet::new(),
             dispatch_cursor: 0,
             job_requests: Default::default(),
+            labor_requests: Default::default(),
             next_entity_id: 1,
             next_order_id: 1,
             rng_state: seed,

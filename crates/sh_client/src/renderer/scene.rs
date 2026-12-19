@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Mat4, Vec3};
 use sh_assets::AssetDatabase;
 use sh_sim::{CHUNK_SIZE, GameWorld, HarvestKind};
 
@@ -100,8 +100,9 @@ impl Layer {
 //绘制、悬停和点击共用同一份布局。更换地图或模组时整体丢弃。
 #[derive(Default)]
 pub(crate) struct SceneIndex {
+    pub(super) atmosphere: super::atmosphere::Atmosphere,
     //复用可见角色的骨骼矩阵和实例列表，切换世界或模组时随场景释放。
-    pub(super) matrices: Vec<Vec<glam::Mat4>>,
+    pub(super) matrices: Vec<super::animation::BodyFrame>,
     pub(super) body_parts: Vec<Vec<crate::mesh::InstanceRaw>>,
     pub(super) active_bodies: Vec<usize>,
     pub(super) resource_batches: Vec<Vec<crate::mesh::InstanceRaw>>,
@@ -109,8 +110,10 @@ pub(crate) struct SceneIndex {
     pub(super) furniture_batches: Vec<Vec<crate::mesh::InstanceRaw>>,
     pub(super) buildings: super::buildings::Buildings,
     pub nodes: Layer,
+    pub(super) node_models: Vec<Mat4>,
     pub items: Layer,
     pub furniture: Layer,
+    pub(super) fixture_models: Vec<Mat4>,
     pub(super) furniture_by_id: HashMap<u32, usize>,
     pub terrain_previews: crate::map_marks::TerrainPreviews,
     pub pending_landmarks: Vec<(usize, sh_sim::ResourceId)>,
@@ -128,7 +131,7 @@ impl SceneIndex {
     //场景边界既覆盖绘制使用的球体，也覆盖鼠标拾取的碰撞体。
     pub fn sync(&mut self, world: &GameWorld, assets: &AssetDatabase, models: &ModelCache) {
         let layout = &world.spatial.layout;
-        self.nodes.sync(&world.harvest_nodes, layout.nodes, models.landscape_revision(), |node| {
+        if self.nodes.sync(&world.harvest_nodes, layout.nodes, models.landscape_revision(), |node| {
             let r = match node.kind {
                 HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } => models.harvest_radius(node),
                 HarvestKind::OakTree(_) => 15.0 * node.scale,
@@ -140,7 +143,11 @@ impl SceneIndex {
                     .max((max.as_vec3() - center).abs().max_element())
             });
             (center, radius)
-        });
+        }) {
+            //采空和高亮只改变网格与颜色。首次进入镜头或阴影范围时再计算变换。
+            self.node_models.clear();
+            self.node_models.resize(world.harvest_nodes.len(), Mat4::ZERO);
+        }
         if self.items.sync(&world.dropped_items, layout.items, models.resource_revision, |item| {
             let mesh = models.resource_mesh(item.kind);
             let scale = world.resources.get(item.kind).iconic_scale;
@@ -157,6 +164,7 @@ impl SceneIndex {
             (world.resources.fixture_position(&f.uri, f.pos, f.yaw), radius.max(3.0))
         }) {
             self.lights.clear();
+            self.fixture_models.clear();
             self.furniture_by_id.clear();
             self.marked_furniture.clear();
             self.pending_landmarks.clear();
@@ -167,13 +175,14 @@ impl SceneIndex {
             }).collect();
             for (i, f) in world.furniture.iter().enumerate() {
                 self.furniture_by_id.insert(f.id, i);
+                let pos = world.resources.fixture_position(&f.uri, f.pos, f.yaw);
+                self.fixture_models.push(crate::model_cache::fixture_transform(assets.catalog.get(&f.uri), pos, f.yaw));
                 let kind = world.resources.find(&f.uri);
                 if !f.built && let Some(id) = kind && world.resources.get(id).meta.terrain_shape.is_some() {
                     self.pending_landmarks.push((i, id));
                 }
                 let spec = kind.and_then(|id| world.resources.get(id).meta.furniture.as_ref());
                 if f.should_restock || moving.contains(&f.id) {
-                    let pos = world.resources.fixture_position(&f.uri, f.pos, f.yaw);
                     let height = spec.map_or(1, |s| s.collision_max.y.max(1));
                     self.marked_furniture.push((i, pos + Vec3::Y * height as f32));
                 }

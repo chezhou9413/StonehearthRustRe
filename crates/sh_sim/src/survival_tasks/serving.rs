@@ -45,11 +45,7 @@ fn take_ground_food(world: &mut GameWorld, id: u32, kind: ResourceId, cid: u32, 
             && world.drop_owner(d) == owner && d.build_voxels == 0
             && d.food.portions > 0 && !d.food.expired(now)
     })?;
-    let d = world.dropped_items.swap_remove(at);
-    if let Some(slot) = d.stored_slot {
-        world.stockpile_slots[slot].occupied_by = None;
-    }
-    world.spatial.layout.items += 1;
+    let d = world.remove_ground_item(at);
     let item = d.as_carried();
     Some((item, d.pos))
 }

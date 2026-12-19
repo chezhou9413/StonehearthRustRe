@@ -152,8 +152,8 @@ impl GameWorld {
                 return;
             }
         }
-        let item = self.dropped_items.swap_remove(i);
-        self.stockpile_slots[item.stored_slot.unwrap()].occupied_by = None;
+        let item = self.remove_ground_item(i);
+        let h = &mut self.hostiles[hi];
         if h.kind.is_thief() {
             h.carried_loot = Some(item.as_carried());
             member.action = Some((Action::Pickup, self.sim_time));

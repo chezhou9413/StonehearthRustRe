@@ -1,7 +1,44 @@
-use glam::IVec3;
+use glam::{IVec2, IVec3};
 
-use super::{ConstructionSite, Front, NONE, Plan};
+use super::{ConstructionSite, Front, NONE, Plan, SiteVoxel, VoxelWorld};
 use crate::GameWorld;
+
+impl Plan {
+    //永久支撑只依赖本格和相邻一格。远处地形变化时保留本构件的检查结果。
+    fn refresh_support(&mut self, terrain: &VoxelWorld, voxels: &[SiteVoxel]) {
+        if self.support_revision == Some(terrain.nav_revision) { return; }
+        self.support_revision = Some(terrain.nav_revision);
+        let mut inspected = 0;
+        for &i in &self.active {
+            let piece = &mut self.pieces[i];
+            let lo = IVec2::new(piece.lo.x, piece.lo.z) - IVec2::ONE;
+            let hi = IVec2::new(piece.hi.x, piece.hi.z) + IVec2::ONE;
+            let revision = terrain.nav_area_revision(lo, hi);
+            if piece.support_revision == Some(revision) { continue; }
+            piece.support_revision = Some(revision);
+            for &idx in &piece.remaining {
+                let v = &voxels[idx];
+                self.infill[idx].supported = super::super::structural_support(terrain, v.world_cell, v.kind);
+            }
+            inspected += piece.remaining.len();
+        }
+        sh_assets::profile::count("重查施工支撑格数", inspected);
+    }
+
+    //锤路和站立净空都落在目标两格内。通行、取料和工位预约仍按工人实时筛选。
+    pub(in crate::build_scheduler) fn voxel_stands(&mut self, terrain: &VoxelWorld, idx: usize, target: IVec3) -> Vec<IVec3> {
+        let center = IVec2::new(target.x, target.z);
+        let radius = IVec2::splat(2);
+        let revision = terrain.nav_area_revision(center - radius, center + radius);
+        if let Some((old, goals)) = self.stands.get(&idx) && *old == revision {
+            sh_assets::profile::count("复用施工工位", 1);
+            return goals.clone();
+        }
+        let goals = super::super::stations::voxel_stands(terrain, target);
+        self.stands.insert(idx, (revision, goals.clone()));
+        goals
+    }
+}
 
 //同一轮派工不改变地形，工序与支点只检查一次。每领一份工单就更新名额和工位。
 pub(in crate::build_scheduler) struct WorkFront {
@@ -12,14 +49,16 @@ pub(in crate::build_scheduler) struct WorkFront {
 
 impl WorkFront {
     //只登记已具备永久支撑的砌块。脚手架可以提供工位，不能代替承重墙。
-    pub(in crate::build_scheduler) fn collect(world: &GameWorld, site: &ConstructionSite) -> Self {
+    pub(in crate::build_scheduler) fn collect(world: &mut GameWorld, index: usize) -> Self {
+        let site = &mut world.buildings[index];
+        site.plan.refresh_support(&world.terrain, &site.voxels);
+        let site = &world.buildings[index];
         let plan = &site.plan;
         let rules = world.resources.construction_rules();
         let height = rules.height[world.city_tier(site.owner).clamp(1, 3) as usize - 1];
         let ready = |idx: usize| {
             let v = &site.voxels[idx];
             v.reserved_by.is_none() && v.skip_until <= world.sim_time && plan.can_close(idx)
-                && super::super::structural_support(&world.terrain, v.world_cell, v.kind)
         };
         let mut available = vec![0; plan.pieces.len()];
         let mut candidates = Vec::new();
@@ -31,7 +70,7 @@ impl WorkFront {
                 let v = &site.voxels[idx];
                 if v.reserved_by.is_some() {
                     slots = slots.saturating_sub(1);
-                } else if ready(idx) {
+                } else if plan.infill[idx].supported && ready(idx) {
                     let p = v.world_cell;
                     let primary = if p.y > top { Front::Reserve } else { Front::Primary };
                     let above = plan.neighbor(idx, p - IVec3::Y).is_some_and(|j| !site.voxels[j].placed);
@@ -43,7 +82,9 @@ impl WorkFront {
         }
         for &idx in &plan.exposed {
             if !ready(idx) { continue; }
-            let p = site.voxels[idx].world_cell;
+            let v = &site.voxels[idx];
+            let p = v.world_cell;
+            if !super::super::structural_support(&world.terrain, p, v.kind) { continue; }
             let below = (1..=3).find_map(|dy| plan.cells.get(&(p - IVec3::Y * dy)).copied().filter(|&j| j != NONE));
             let reserve = p.y > plan.work_band(idx, height).0 || below.is_some_and(|j| !site.voxels[j].placed);
             let priority = if reserve { Front::Reserve } else { Front::Extra };

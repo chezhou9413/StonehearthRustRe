@@ -27,7 +27,10 @@ fn bright(uv: vec2<f32>) -> vec3<f32> {
     let peak = max(max(c.r, c.g), c.b);
     //火焰和闪电即使低于场景亮度阈值也保留材质泛光，同一高光只计算一次。
     let particle = textureSampleLevel(glow_tex, bilinear, uv, 0.0).rgb;
-    return min(max(particle, c * smoothstep(0.76, 1.36, peak)), vec3<f32>(4.0));
+    //灯芯和夕照比同亮度的白墙更容易散出柔光，避免雪地和天空整片发白。
+    let warmth = smoothstep(0.08, 0.62, c.r - c.b);
+    let energy = smoothstep(0.86 - 0.21 * warmth, 1.42 - 0.20 * warmth, peak);
+    return min(max(particle, c * energy), vec3<f32>(4.0));
 }
 
 @fragment
@@ -41,11 +44,11 @@ fn bright_fs(screen: Screen) -> @location(0) vec4<f32> {
 
 //高斯模糊分两个方向。双线性插值可合并相邻抽样。
 fn blur(tex: texture_2d<f32>, uv: vec2<f32>, d: vec2<f32>) -> vec3<f32> {
-    var c = textureSampleLevel(tex, bilinear, uv, 0.0).rgb * 0.227027;
-    c += (textureSampleLevel(tex, bilinear, uv - d * 1.384615, 0.0).rgb
-        + textureSampleLevel(tex, bilinear, uv + d * 1.384615, 0.0).rgb) * 0.316216;
-    c += (textureSampleLevel(tex, bilinear, uv - d * 3.230769, 0.0).rgb
-        + textureSampleLevel(tex, bilinear, uv + d * 3.230769, 0.0).rgb) * 0.070270;
+    var c = textureSampleLevel(tex, bilinear, uv, 0.0).rgb * 0.204;
+    c += (textureSampleLevel(tex, bilinear, uv - d * 1.46, 0.0).rgb
+        + textureSampleLevel(tex, bilinear, uv + d * 1.46, 0.0).rgb) * 0.294;
+    c += (textureSampleLevel(tex, bilinear, uv - d * 3.38, 0.0).rgb
+        + textureSampleLevel(tex, bilinear, uv + d * 3.38, 0.0).rgb) * 0.104;
     return c;
 }
 
@@ -98,9 +101,11 @@ fn compose_fs(screen: Screen) -> @location(0) vec4<f32> {
     if flags.x != 0u { c *= occlusion(p); }
     if flags.y != 0u {
         let d = vec2<f32>(0.0, 1.0 / f32(textureDimensions(glow_tex).y));
-        c += blur(glow_tex, screen.uv, d) * 0.26;
+        c += blur(glow_tex, screen.uv, d) * 0.30;
     }
-    return vec4<f32>(c, 1.0);
+    //仅压缩高光，避免半浮点颜色转入显示缓冲时直接截平灯罩与明亮窗框。
+    let excess = max(c - 0.82, vec3<f32>(0.0));
+    return vec4<f32>(c - excess + excess / (1.0 + excess / 0.18), 1.0);
 }
 
 //在感知亮度上检测左侧与上侧边缘，去掉相邻强边附近的细碎变化。

@@ -25,6 +25,9 @@ fn heading(ui: &mut Ui, text: &str, scale: f32) {
 fn versions(ui: &mut Ui, assets: &AssetDatabase, s: f32) {
     heading(ui, &format!("{}  v{}", t("ui.about.title"), env!("CARGO_PKG_VERSION")), s);
     paragraph(ui, &t("ui.about.summary"), s);
+    heading(ui, &t("ui.about.performance_title"), s);
+    paragraph(ui, &t("ui.about.performance_note"), s);
+    paragraph(ui, &t("ui.about.performance_thanks"), s);
     heading(ui, &t("ui.about.compatibility"), s);
     for (key, value) in [
         ("ui.about.save", sh_sim::SAVE_FORMAT_VERSION),
@@ -105,6 +108,6 @@ pub(super) fn draw(ui: &mut Ui, assets: &AssetDatabase, tab: AboutTab, s: f32) {
         }
         AboutTab::License => license(ui, s),
         AboutTab::Original => original(ui, assets, s),
-        AboutTab::Credits => unreachable!("制作名单按可见行绘制"),
+        AboutTab::Credits | AboutTab::Feedback => unreachable!("制作名单和反馈群单独绘制"),
     }
 }

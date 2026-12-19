@@ -77,10 +77,9 @@ pub(super) fn advance(world: &mut GameWorld, worker: usize, site_id: u32, item_i
         interrupt_citizen_task(world, worker, true);
         return;
     };
-    let item = world.dropped_items.swap_remove(index);
+    let item = world.remove_ground_item(index);
     world.citizens[worker].pick_up_item(item.as_carried(), item.pos);
     world.events.push(SimEvent::ItemPickedUp { pos: item.pos });
-    world.spatial.layout.items += 1;
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
 }
 

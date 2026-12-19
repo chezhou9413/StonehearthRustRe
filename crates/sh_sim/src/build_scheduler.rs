@@ -378,10 +378,9 @@ fn collect_exterior_ground_cells(terrain: &VoxelWorld, site: &ConstructionSite, 
     perim
 }
 
-//同轮共享待装家具、几何工位和同区无工可派的结果，工位预约仍逐人核对。
+//同轮共享待装家具、施工顺序和同区无工可派的结果，工位预约仍逐人核对。
 #[derive(Default)]
 pub(crate) struct BuildSearch {
-    stands: crate::pathfinder::FastMap<IVec3, Vec<IVec3>>,
     fronts: crate::pathfinder::FastMap<u32, plan::WorkFront>,
     workers: monitor::WorkerRegions,
     regions: crate::pathfinder::FastMap<(u32, u32), bool>,
@@ -439,10 +438,9 @@ pub(crate) fn reuse_material(world: &mut GameWorld, worker: usize, kind: crate::
         if search.waiting.contains(&key) { continue; }
         site.prepare_plan(&world.terrain, &world.resources);
         let mut available = compatible;
-        let site = &world.buildings[index];
         let mut check = monitor::AccessCheck::new(&mut search.workers, site.owner, false);
-        let front = search.fronts.entry(site.id).or_insert_with(|| plan::WorkFront::collect(world, site));
-        if let Some((idx, goals)) = pick_buildable_voxel(world, site, pos, front, &mut search.stands,
+        let front = search.fronts.entry(key.0).or_insert_with(|| plan::WorkFront::collect(world, index));
+        if let Some((idx, goals)) = pick_buildable_voxel(world, index, pos, front,
             &mut available, &mut check, None) {
             return Some(reserve_voxel(world, index, idx, who, goals));
         }
@@ -604,9 +602,8 @@ pub(crate) fn pick_next_build_job(world: &mut GameWorld, worker_idx: usize, sear
                 //缺少某种材料时继续查找同一工地其他可施工结构。
                 let mut available = [None; 4];
                 let mut check = monitor::AccessCheck::new(&mut search.workers, owner, false);
-                let site = &world.buildings[s_idx];
-                let front = search.fronts.entry(site_id).or_insert_with(|| plan::WorkFront::collect(world, site));
-                let picked = pick_buildable_voxel(world, site, citizen_pos, front, &mut search.stands,
+                let front = search.fronts.entry(site_id).or_insert_with(|| plan::WorkFront::collect(world, s_idx));
+                let picked = pick_buildable_voxel(world, s_idx, citizen_pos, front,
                     &mut available, &mut check, Some(&mut pickups));
                 if let Some((v_idx, goals)) = picked {
                     return Some(reserve_voxel(world, s_idx, v_idx, citizen_id, goals));
@@ -846,10 +843,10 @@ fn pick_fixtures(world: &mut GameWorld, site_idx: usize, who: u32, start: IVec3,
 
 //取料前按工序分散人手，带料工人就近续砌，先用已有通道再考虑搭架。
 fn pick_buildable_voxel(
-    world: &GameWorld, site: &ConstructionSite, feet: Vec3, work: &mut plan::WorkFront,
-    stands: &mut crate::pathfinder::FastMap<IVec3, Vec<IVec3>>,
+    world: &mut GameWorld, index: usize, feet: Vec3, work: &mut plan::WorkFront,
     available: &mut [Option<Access>; 4], check: &mut monitor::AccessCheck<'_>, mut pickups: Option<&mut Pickups>,
 ) -> Option<(usize, Vec<IVec3>)> {
+    let site = &world.buildings[index];
     let start = feet.floor().as_ivec3().with_y(feet.y.round() as i32);
     let mut candidates = Vec::new();
     for (idx, front) in work.candidates(site) {
@@ -872,8 +869,9 @@ fn pick_buildable_voxel(
     for group in [front, rest] {
         group.sort_unstable();
         for &(_, _, _, _, _, idx) in group.iter() {
-            let target = site.voxels[idx].world_cell;
-            let mut goals = stands.entry(target).or_insert_with(|| stations::voxel_stands(&world.terrain, target)).clone();
+            let target = world.buildings[index].voxels[idx].world_cell;
+            let mut goals = world.buildings[index].plan.voxel_stands(&world.terrain, idx, target);
+            let site = &world.buildings[index];
             site.plan.retreat.avoid_inside(target, &mut goals);
             let supply = pickups.as_deref_mut().filter(|_| !site.free_build)
                 .map(|sources| (sources, Need::Material(site.voxels[idx].mat)));

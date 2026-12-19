@@ -162,7 +162,7 @@ impl GameWorld {
         //网络会交换删除并在同一批次插入新实体，不能只比较数组长度。
         let layout = &mut self.spatial.layout;
         let nodes_replaced = delta.harvest_nodes.as_ref().is_some_and(|d| d.changes_cells(
-            &self.harvest_nodes, |n| (n.id, n.kind, n.cell, n.pos, n.scale),
+            &self.harvest_nodes, |n| (n.id, n.kind, n.cell, n.pos, n.scale, n.yaw),
         ));
         if nodes_replaced { layout.nodes += 1; }
         if delta.dropped_items.as_ref().is_some_and(|d| d.changes_cells(
@@ -207,7 +207,10 @@ impl GameWorld {
             d.apply(&mut self.harvest_nodes)?;
             if nodes_replaced { self.rebuild_harvest_index(); }
         }
-        if let Some(d) = delta.dropped_items { d.apply(&mut self.dropped_items)?; }
+        if let Some(d) = delta.dropped_items {
+            self.spatial.cargo.take();
+            d.apply(&mut self.dropped_items)?;
+        }
         if let Some(d) = delta.stockpile_zones { d.apply(&mut self.stockpile_zones)?; }
         if let Some(d) = delta.stockpile_slots { d.apply(&mut self.stockpile_slots)?; }
         if let Some(d) = delta.farm_zones { d.apply(&mut self.farm_zones)?; }
@@ -270,7 +273,10 @@ impl GameWorld {
         }
         if let Some(d) = delta.pasture_zones { d.apply(&mut self.pasture_zones)?; }
         if let Some(d) = delta.defenses { d.apply(&mut self.defenses)?; }
-        if let Some(d) = delta.terrain_visibility { d.apply(&mut self.terrain_visibility)?; }
+        if let Some(d) = delta.terrain_visibility {
+            d.apply(&mut self.terrain_visibility)?;
+            self.spatial.layout.sight += 1;
+        }
         for (idx, queue) in delta.workshops {
             *self.workshops.get_mut(idx).ok_or("城镇同步的工坊编号无效")? = queue;
         }

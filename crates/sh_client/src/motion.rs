@@ -16,8 +16,8 @@ pub(crate) fn citizen_mood(world: &GameWorld, c: &Citizen) -> Option<usize> {
     }
 }
 
-//家具零度朝负 Z，床板和躺卧剪辑的头端都在模型负 Z，绕各自的原点转向床头。
-pub(crate) fn bed_yaw(yaw: f32) -> f32 {
+//床椅零度朝负 Z，模型和乘坐者正面朝正 Z。只在绘制时转换，保留蓝图角度和挂点。
+pub(crate) fn mounted_yaw(yaw: f32) -> f32 {
     yaw + std::f32::consts::PI
 }
 
@@ -47,10 +47,10 @@ impl Pose {
         //防御准备时已转向来袭者，剪辑起手前维持戒备姿势。
         let waiting = c.anim_state.is_defense() && c.anim_time < 0.0;
         let prev_waiting = c.prev_anim_state.is_defense() && c.prev_anim_time < 0.0;
-        let in_bed = c.anim_state == AnimState::SleepFlat
+        let mounted = matches!(c.anim_state, AnimState::SleepFlat | AnimState::SitChair | AnimState::EatChair)
             || matches!(c.task, CitizenTask::Sleep { bed_id: Some(_), approach: Some(_), .. });
         Self {
-            pos: c.pos, yaw: if in_bed { bed_yaw(c.yaw) } else { c.yaw },
+            pos: c.pos, yaw: if mounted { mounted_yaw(c.yaw) } else { c.yaw },
             anim_state: if waiting { c.combat_idle_anim() } else { c.anim_state },
             anim_time: if waiting { 0.0 } else { c.anim_time },
             prev_anim_state: if prev_waiting { c.combat_idle_anim() } else { c.prev_anim_state },
@@ -71,11 +71,12 @@ impl Pose {
         self
     }
 
-    //旅人和居民共用床铺朝向与睡眠动画。
+    //旅人和居民共用床椅朝向。
     pub fn traveler(t: &sh_sim::Traveler) -> Self {
+        let mounted = t.stage == sh_sim::traveler::VisitStage::Sleeping || t.anim_state == AnimState::SitChair;
         Self {
             pos: t.pos,
-            yaw: if t.stage == sh_sim::traveler::VisitStage::Sleeping { bed_yaw(t.yaw) } else { t.yaw },
+            yaw: if mounted { mounted_yaw(t.yaw) } else { t.yaw },
             anim_state: t.anim_state,
             anim_time: t.anim_time,
             prev_anim_state: t.anim_state,

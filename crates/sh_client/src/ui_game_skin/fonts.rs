@@ -92,6 +92,8 @@ pub fn configure_egui_style(ctx: &Context, read: impl Fn(&str) -> sh_assets::err
         style.visuals.selection.bg_fill = Color32::from_rgb(143, 120, 70);
         style.spacing.scroll = egui::style::ScrollStyle::solid();
         style.spacing.scroll.bar_width = 16.0;
+        //只有一个可滚动方向的列表也接受普通滚轮，横向栏无需按住 Shift。
+        style.always_scroll_the_only_direction = true;
     });
     Ok(())
 }

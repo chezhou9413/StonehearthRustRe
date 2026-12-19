@@ -1,4 +1,10 @@
-// 全局帧、大气天空、雪景覆盖与最多 48 盏彩色动态点光源参数
+//壁灯的安装面和局部墙段，普通光源的尺寸为零。
+struct WallShadow {
+    plane: vec4<f32>,
+    bounds: vec4<f32>,
+}
+
+//全局帧、大气天空、雪景覆盖与最多 48 盏彩色动态点光源参数
 struct FrameUniforms {
     view_proj: mat4x4<f32>,
     inv_view_proj: mat4x4<f32>,
@@ -14,8 +20,13 @@ struct FrameUniforms {
     weather_extra: vec4<f32>,    // x=冬季积雪覆盖(0..1), y=高度雾浓度, z=夜晚系数(0..1), w=晴朗太阳可见度(0..1)
     point_lights_pos: array<vec4<f32>, 48>, // xyz=世界坐标, w=照明半径
     point_lights_col: array<vec4<f32>, 48>, // rgb=光源颜色, w=光照强度
-    terrain_sight: vec4<u32>, // 视野步长、每行字数、地图宽度和深度
+    light_walls: array<WallShadow, 48>,
+    terrain_size: vec2<u32>,
+    sight_step: f32,
+    sight_blend: f32,
     static_instances: u32,
+    tile_scale: vec2<f32>,
+    light_tiles: array<vec4<u32>, 64>, // 前两项为列掩码，后两项为行掩码
 }
 
 @group(0) @binding(0)
@@ -28,23 +39,13 @@ var shadow_map: texture_depth_2d;
 var shadow_sampler: sampler_comparison;
 
 @group(0) @binding(3)
-var<storage, read> sight_words: array<vec2<u32>>;
+var sight: texture_2d<f32>;
 
 @group(0) @binding(4)
 var<storage, read> skyline: array<u32>;
 
-//视野只调节地图内的光照，场外泰坦和远距离大气雾保持独立。
-fn terrain_light(pos: vec3<f32>) -> f32 {
-    let grid = frame.terrain_sight;
-    if grid.x == 0u || any(pos.xz < vec2<f32>(0.0)) || any(pos.xz >= vec2<f32>(grid.zw)) {
-        return 1.0;
-    }
-    let tile = vec2<u32>(pos.xz) / vec2<u32>(grid.x);
-    let bits = sight_words[tile.y * grid.y + tile.x / 32u];
-    let mask = 1u << (tile.x % 32u);
-    if (bits.x & mask) != 0u { return 1.0; }
-    return select(0.43, 0.75, (bits.y & mask) != 0u);
-}
+@group(0) @binding(5)
+var sight_sampler: sampler;
 
 struct VertexIn {
     @location(0) position: vec3<f32>,
@@ -98,8 +99,10 @@ fn fs_sky(in: SkyVsOut) -> @location(0) vec4<f32> {
     let sun_vis = clamp(frame.weather_extra.w, 0.0, 1.0);
 
     // 天顶与地平线大气梯度
-    let zenith = frame.sky_color.rgb * mix(0.68, 0.36, night);
-    let horizon = mix(frame.sky_color.rgb * 1.24, frame.sun_color.rgb * 0.92, 0.22 * (1.0 - night));
+    let dusk = 4.0 * night * (1.0 - night) * sun_vis;
+    let zenith = frame.sky_color.rgb * mix(0.68, 0.36, night) + vec3<f32>(0.035, 0.012, 0.085) * dusk;
+    let horizon = mix(frame.sky_color.rgb * 1.19, frame.sun_color.rgb, 0.24 * (1.0 - night))
+        + vec3<f32>(0.17, 0.064, 0.055) * dusk;
     let grad = pow(clamp(elev, 0.0, 1.0), 0.58);
     var rgb = mix(horizon, zenith, grad);
     if elev < 0.0 {
@@ -206,68 +209,113 @@ fn vs_main(in: VertexIn, inst: InstanceIn, @builtin(instance_index) instance: u3
     return out;
 }
 
-// 3x3 PCF 软阴影采样（当 shadows_enabled 关闭即 sun_dir.w < 0.5 时立即跳过采样）
+//背光面没有直射光，投影范围外也无需采样阴影图。
 fn sample_shadow(light_pos: vec4<f32>, ndotl: f32) -> f32 {
-    if frame.sun_dir.w < 0.5 {
+    if frame.sun_dir.w < 0.5 || ndotl <= 0.0 {
         return 1.0;
     }
     let proj = light_pos.xyz / light_pos.w;
     let uv = vec2<f32>(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
-    let in_bounds = uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0
-        && proj.z >= 0.0 && proj.z <= 1.0;
+    let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    if edge >= 0.5 || proj.z < 0.0 || proj.z > 1.0 { return 1.0; }
 
     let bias = max(0.0020 * (1.0 - ndotl), 0.0008);
-    let depth = clamp(proj.z - bias, 0.0, 1.0);
-    let clamped_uv = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0));
-    let texel = 1.0 / 2048.0;
+    let depth = max(proj.z - bias, 0.0);
+    let texel = 1.0 / f32(textureDimensions(shadow_map).x);
 
     var sum = 0.0;
     for (var y = -1; y <= 1; y = y + 1) {
         for (var x = -1; x <= 1; x = x + 1) {
             let offset = vec2<f32>(f32(x), f32(y)) * texel;
-            sum += textureSampleCompareLevel(shadow_map, shadow_sampler, clamped_uv + offset, depth);
+            sum += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, depth);
         }
     }
-    return select(1.0, sum / 9.0, in_bounds);
+    //在阴影图最外圈逐渐减弱阴影，镜头平移时不露出投影边框。
+    return mix(sum / 9.0, 1.0, smoothstep(0.435, 0.5, edge));
 }
 
-// 累加场景中距离最近的最多 48 盏彩色动态点光源（火光/灯笼/锻炉/魔法水晶）
-fn accumulate_point_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    let pl_count = u32(frame.point_light_meta.x);
+//将灯芯到受光点的连线投到有限墙面上。墙角外的光可以绕过墙沿，半影随离墙距离展开。
+fn wall_visibility(wall: WallShadow, to_light: vec3<f32>) -> f32 {
+    let behind = dot(wall.plane.xyz, to_light) - wall.plane.w;
+    if wall.bounds.z == 0.0 || behind <= 0.0 { return 1.0; }
+    let gap = max(wall.plane.w, 0.08);
+    let scale = gap / (gap + behind);
+    let side = to_light.x * wall.plane.z - to_light.z * wall.plane.x;
+    let local = vec2<f32>(side, -to_light.y);
+    let edge = abs(local * scale - wall.bounds.xy) - wall.bounds.zw;
+    let softness = 0.08 + 0.36 * (1.0 - scale);
+    let cover = 1.0 - smoothstep(-softness, softness, max(edge.x, edge.y));
+    //实墙内一格衰减到零，延伸到空地的两侧逐渐放宽过渡。
+    let outside = max(abs(side - wall.bounds.x) - wall.bounds.z, 0.0);
+    return 1.0 - cover * smoothstep(0.0, 0.85 + 0.48 * outside, behind);
+}
+
+//只遍历当前分区内的光源，按原顺序累加，球体和壁灯遮挡仍逐像素判断。
+fn accumulate_point_lights(pixel: vec2<f32>, world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let night_glow = frame.point_light_meta.y;
-    if pl_count == 0u || night_glow <= 0.01 {
+    if frame.point_light_meta.x == 0.0 || night_glow <= 0.01 {
         return vec3<f32>(0.0);
     }
+    let tile = min(vec2<u32>(pixel * frame.tile_scale), vec2<u32>(63u));
+    let bits = frame.light_tiles[tile.x].xy & frame.light_tiles[tile.y].zw;
+    if (bits.x | bits.y) == 0u { return vec3<f32>(0.0); }
     var accum = vec3<f32>(0.0);
-    for (var i = 0u; i < pl_count; i = i + 1u) {
-        let pl = frame.point_lights_pos[i];
-        let to_light = pl.xyz - world_pos;
-        let d2 = dot(to_light, to_light);
-        let r2 = pl.w * pl.w;
-        if d2 < r2 {
+    for (var word = 0u; word < 2u; word++) {
+        var mask = bits[word];
+        while mask != 0u {
+            let i = word * 32u + firstTrailingBit(mask);
+            mask &= mask - 1u;
+            let pl = frame.point_lights_pos[i];
+            let to_light = pl.xyz - world_pos;
+            let d2 = dot(to_light, to_light);
+            let r2 = pl.w * pl.w;
+            if d2 >= r2 { continue; }
+            let visibility = wall_visibility(frame.light_walls[i], to_light);
             let d = sqrt(d2);
-            let atten = 1.0 - (d / pl.w);
+            let u = d2 / r2;
+            let atten = (1.0 - u) * (1.0 - u) / (1.0 + 4.0 * u);
             let ldir = to_light / max(d, 0.001);
-            let ndl = 0.35 + 0.65 * max(dot(n, ldir), 0.0);
+            let ndl = 0.12 + 0.88 * max((dot(n, ldir) + 0.20) / 1.20, 0.0);
             let col = frame.point_lights_col[i];
-            accum += col.rgb * (atten * atten * ndl * col.w);
+            accum += col.rgb * (atten * ndl * col.w * visibility);
         }
     }
-    return accum * night_glow;
+    //多盏灯重叠处渐缓增亮，保留桌面和木纹的层次。
+    let peak = max(accum.r, max(accum.g, accum.b)) * night_glow;
+    return accum * (night_glow / (1.0 + 0.24 * max(peak - 1.0, 0.0)));
 }
 
-// 计算距离雾与指数高度雾混合系数
-fn compute_fog(world_pos: vec3<f32>) -> f32 {
-    let dist = length(frame.camera_pos.xyz - world_pos);
-    let lin = clamp((dist - frame.fog_params.x) / max(frame.fog_params.y - frame.fog_params.x, 1.0), 0.0, 1.0);
-    let base_fog = lin * lin * 0.68;
-    let h_density = frame.weather_extra.y;
-    if h_density <= 0.001 {
-        return base_fog;
+//按世界坐标平滑采样，限制在有效视野格的中心范围内，地图边缘不混入空白纹素。
+fn exploration_mist(pos: vec2<f32>) -> f32 {
+    let size = vec2<f32>(frame.terrain_size);
+    if frame.sight_step == 0.0 || any(pos < vec2<f32>(0.0)) || any(pos >= size) { return 0.0; }
+    let last = ceil(size / frame.sight_step) - 0.5;
+    let tile = clamp(pos / frame.sight_step, vec2<f32>(0.5), last);
+    let levels = textureSampleLevel(sight, sight_sampler, tile / vec2<f32>(textureDimensions(sight)), 0.0).rg;
+    let light = mix(levels.r, levels.g, frame.sight_blend);
+    var mist = 1.0 - smoothstep(0.0, 1.0, light);
+    //只在明暗交界处打散笔直的网格线，已探索区域的亮度保持稳定。
+    let edge = abs(light - 0.58) * light * (1.0 - light);
+    if edge > 0.003 {
+        mist += field_noise(pos * 0.115 + vec2<f32>(frame.fog_params.z * 0.018, 0.0)).x * edge * 1.25;
     }
-    let height_factor = exp(-max(world_pos.y - 10.0, 0.0) * 0.045);
-    let exp_fog = 1.0 - exp(-dist * h_density * height_factor);
-    return clamp(max(base_fog, exp_fog * 0.82), 0.0, 0.88);
+    return clamp(mist, 0.0, 1.0);
+}
+
+//探索雾保留地形，远景叠加随昼夜变色的薄雾，近景不被雾色冲淡。
+fn atmosphere(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
+    let veil = exploration_mist(world_pos.xz);
+    let night = frame.weather_extra.z;
+    let horizon = mix(frame.sky_color.rgb, frame.sun_color.rgb, 0.16 * (1.0 - night));
+    let luma = dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let faded = mix(lit, vec3<f32>(luma), 0.40 * veil) * (1.0 - 0.60 * veil);
+    let haze = horizon * vec3<f32>(0.074, 0.063, 0.092) * veil;
+    let dist = length(frame.camera_pos.xyz - world_pos);
+    let far_fog = smoothstep(frame.fog_params.x, frame.fog_params.y, dist) * 0.68;
+    let height_factor = exp(-max(world_pos.y - 10.0, 0.0) * 0.038);
+    let low_fog = (1.0 - exp(-max(dist - 8.0, 0.0) * frame.weather_extra.y * height_factor)) * 0.78;
+    let fog = far_fog + (1.0 - far_fog) * low_fog;
+    return mix(faded + haze, horizon * 1.05, min(fog, 0.88));
 }
 
 // 实体表面使用材质色、冬季积雪、面法线与顶点环境遮蔽着色
@@ -286,7 +334,7 @@ fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
     //高度表的高十六位包含已砌屋顶，蓝图和脚手架不挡雪。
     let snow_amt = frame.weather_extra.x;
     if snow_amt > 0.0 && n.y > 0.0 && spec <= 0.5 {
-        let dims = frame.terrain_sight.zw;
+        let dims = frame.terrain_size;
         let cell = min(vec2<u32>(max(in.world_pos.xz, vec2<f32>(0.0))), dims - vec2<u32>(1u));
         let height = f32(skyline[cell.y * dims.x + cell.x] >> 16u) + 1.0;
         if abs(in.world_pos.y - height) < 2.0 {
@@ -297,7 +345,7 @@ fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
     // 晴朗/大风白昼地表缓慢流动的体素块状云影
     var cloud_shadow = 1.0;
     let cs_strength = frame.point_light_meta.w;
-    if cs_strength > 0.005 {
+    if ndotl > 0.0 && cs_strength > 0.005 {
         let t = frame.fog_params.z * 0.014;
         let p1 = in.world_pos.xz * 0.018 + vec2<f32>(t * 1.15, t * 0.28);
         let p2 = in.world_pos.xz * 0.0095 - vec2<f32>(t * 0.32, t * 0.65);
@@ -308,20 +356,27 @@ fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
     }
 
     let hemi_factor = n.y * 0.5 + 0.5;
-    let ambient = mix(frame.ground_color.rgb, frame.sky_color.rgb, hemi_factor) * 0.62 * ao;
-    let direct = frame.sun_color.rgb * ndotl * mix(0.34, 1.0, shadow) * cloud_shadow * 0.92;
+    //斜阳照到的面偏蜜色，背光面保留天光和地面反射，夜里用淡蓝紫衬托灯火。
+    let night = frame.weather_extra.z;
+    let amber = (1.0 - night) * frame.weather_extra.w * (1.0 - 0.68 * l.y);
+    let sky_fill = frame.sky_color.rgb + vec3<f32>(0.03, 0.008, 0.046) * night;
+    let bounce = frame.ground_color.rgb + frame.sun_color.rgb * vec3<f32>(0.102, 0.058, 0.037);
+    let ambient = mix(bounce, sky_fill, hemi_factor) * 0.64 * ao;
+    let sunlight = frame.sun_color.rgb * mix(vec3<f32>(1.0), vec3<f32>(1.15, 1.01, 0.86), amber);
+    let direct = sunlight * ndotl * mix(0.31, 1.0, shadow) * cloud_shadow * 0.92;
 
     var lit = base_color * (ambient + direct);
-    lit += base_color * accumulate_point_lights(in.world_pos, n);
+    lit += base_color * accumulate_point_lights(in.clip_pos.xy, in.world_pos, n);
 
     if frame.point_light_meta.z > 0.01 {
         lit += base_color * vec3<f32>(0.62, 0.74, 0.96) * frame.point_light_meta.z;
     }
 
-    lit = mix(lit, lit + vec3<f32>(0.22, 0.24, 0.12), in.tint.a);
+    //只有点亮灯具的玻璃发光。灯架仍按表面法线受光，泛光使用场景自身的亮区。
+    let emission = max(in.tint.a, 0.0) * max(spec - 1.0, 0.0);
+    lit += base_color * vec3<f32>(1.0, 0.82, 0.58) * emission;
 
-    let fog = compute_fog(in.world_pos);
-    let final_rgb = mix(lit * terrain_light(in.world_pos), frame.sky_color.rgb * 1.08, fog);
+    let final_rgb = atmosphere(lit, in.world_pos);
 
     if frame.fog_params.w > 0.0 {
         let gray = vec3<f32>(dot(final_rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
@@ -335,16 +390,53 @@ fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
 
 @group(1) @binding(0) var opaque_depth: texture_depth_2d;
 
-// 半透明动态波纹水体着色（双波法线扰动、菲涅耳天空反射、太阳镜面闪光与河床透视）
+//一次整数散列得到两条独立的水纹斜率，格点跨区块连续。
+fn cell_noise(cell: vec2<f32>) -> vec2<f32> {
+    let p = bitcast<vec2<u32>>(vec2<i32>(cell));
+    var h = p.x * 0x8da6b343u ^ p.y * 0xd8163841u;
+    h = (h ^ (h >> 16u)) * 0x7feb352du;
+    h = h ^ (h >> 15u);
+    return vec2<f32>(f32(h & 65535u), f32(h >> 16u)) * (2.0 / 65535.0) - 1.0;
+}
+
+//在格点之间缓慢流动，采样位置固定在世界坐标，镜头移动不会拖着水纹走。
+fn field_noise(p: vec2<f32>) -> vec2<f32> {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = mix(cell_noise(i), cell_noise(i + vec2<f32>(1.0, 0.0)), u.x);
+    let b = mix(cell_noise(i + vec2<f32>(0.0, 1.0)), cell_noise(i + vec2<f32>(1.0)), u.x);
+    return mix(a, b, u.y);
+}
+
+//河床深度决定水色，视线穿过的水量决定透明度，岸边和半浸物体都有浅色水线。
 @fragment
 fn fs_water(in: MainVsOut) -> @location(0) vec4<f32> {
+    let pixel = in.clip_pos.xy;
+    let bed_z = textureLoad(opaque_depth, vec2<i32>(pixel), 0);
+    let ndc = pixel / vec2<f32>(textureDimensions(opaque_depth)) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
+    let bed = frame.inv_view_proj * vec4<f32>(ndc, bed_z, 1.0);
+    let column = in.world_pos - bed.xyz / max(bed.w, 0.00001);
+    let thickness = length(column);
+    let top = max(in.world_normal.y, 0.0);
+    let depth = mix(thickness, max(column.y, 0.0), top);
+    let deep = 1.0 - exp2(-0.62 * depth);
+
+    //近处保留四分之一格的色块，远处淡出小波纹和碎光，避免缩放时闪烁。
+    let eye = frame.camera_pos.xyz - in.world_pos;
+    let detail = (1.0 - smoothstep(32.0, 105.0, length(eye))) * top;
+    let tile = (floor(in.world_pos.xz * 4.0) + 0.5) * 0.25;
+    let p = mix(in.world_pos.xz, tile, detail);
     let t = frame.fog_params.z;
-    let w1 = sin(in.world_pos.x * 1.45 + t * 2.1) * cos(in.world_pos.z * 1.25 - t * 1.6);
-    let w2 = cos(in.world_pos.x * 0.85 - in.world_pos.z * 1.15 + t * 1.4);
-    let ripple = vec3<f32>(w1 * 0.07, 0.0, w2 * 0.07);
-    let n = normalize(in.world_normal + ripple);
+    let large = field_noise(p * 0.38 + t * vec2<f32>(0.085, -0.06));
+    var fine = vec2<f32>(0.0);
+    if detail > 0.0 {
+        fine = field_noise(p.yx * vec2<f32>(1.35, 1.72) + t * vec2<f32>(0.24, 0.31)) * detail;
+    }
+    let slope = (0.052 * large + 0.032 * fine) * top;
+    let n = normalize(in.world_normal + vec3<f32>(slope.x, 0.0, slope.y));
     let l = normalize(frame.sun_dir.xyz);
-    let v = normalize(frame.camera_pos.xyz - in.world_pos);
+    let v = normalize(eye);
 
     let ndotl = max(dot(n, l), 0.0);
     let shadow = sample_shadow(in.light_space_pos, ndotl);
@@ -352,26 +444,20 @@ fn fs_water(in: MainVsOut) -> @location(0) vec4<f32> {
     let ambient = mix(frame.ground_color.rgb, frame.sky_color.rgb, hemi) * 0.65;
     let direct = frame.sun_color.rgb * ndotl * mix(0.42, 1.0, shadow) * 0.88;
 
-    let fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-    let water_base = in.color * (1.0 + (w1 + w2) * 0.045);
-    let h = normalize(l + v);
-    let spec_pow = pow(max(dot(n, h), 0.0), 64.0);
-    let specular = frame.sun_color.rgb * spec_pow * 0.72 * shadow;
+    let skim = 1.0 - clamp(dot(n, v), 0.0, 1.0);
+    let shallow = in.color * vec3<f32>(1.08, 1.12, 0.90) + vec3<f32>(0.048, 0.095, 0.026);
+    let basin = in.color * vec3<f32>(0.36, 0.53, 0.73);
+    let base = mix(shallow, basin, deep) * (1.0 + 0.074 * large.x + 0.055 * fine.y);
+    let shore = (1.0 - smoothstep(0.04, 0.38, thickness)) * (0.76 + fine.x * 0.24) * top;
+    let water = mix(base, vec3<f32>(0.49, 0.82, 0.83), shore * 0.63);
+    var lit = water * (ambient + direct + 0.72 * accumulate_point_lights(pixel, in.world_pos, n));
+    lit = mix(lit, frame.sky_color.rgb, skim * skim * 0.15 * top);
+    let fleck = smoothstep(0.56, 0.88, fine.x) * smoothstep(0.08, 0.55, large.y);
+    lit += frame.sun_color.rgb * (fleck * shadow * ndotl * 0.16);
 
-    var lit = water_base * (ambient + direct) + specular;
-    lit = mix(lit, frame.sky_color.rgb * 1.12, fresnel * 0.42);
-    lit += water_base * accumulate_point_lights(in.world_pos, n) * 0.8;
-
-    let fog = compute_fog(in.world_pos);
-    let final_rgb = mix(lit * terrain_light(in.world_pos), frame.sky_color.rgb * 1.08, fog);
-    //还原同一视线上河床的位置，浅滩、深水和半浸没的物体各自使用实际光程。
-    let pixel = in.clip_pos.xy;
-    let bed_z = textureLoad(opaque_depth, vec2<i32>(pixel), 0);
-    let ndc = pixel / vec2<f32>(textureDimensions(opaque_depth)) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
-    let bed = frame.inv_view_proj * vec4<f32>(ndc, bed_z, 1.0);
-    let thickness = distance(bed.xyz / max(bed.w, 0.00001), in.world_pos);
-    let absorption = 1.0 - exp(-0.37 * thickness);
-    let alpha = clamp(0.18 + 0.62 * absorption + fresnel * 0.22, 0.18, 0.93);
+    let final_rgb = atmosphere(lit, in.world_pos);
+    let absorption = 1.0 - exp2(-0.58 * thickness);
+    let alpha = min(0.94, 0.20 + 0.72 * absorption + 0.21 * shore + 0.08 * skim * skim);
 
     if frame.fog_params.w > 0.0 {
         let gray = vec3<f32>(dot(final_rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));

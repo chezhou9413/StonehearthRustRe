@@ -88,6 +88,7 @@ impl GameWorld {
         for id in snap.known_ores { self.reveal_ore(id)?; }
         self.water_work = Default::default();
         self.spatial.layout.nodes += 1;
+        self.spatial.layout.sight += 1;
         self.spatial.layout.items += 1;
         self.spatial.layout.plots += 1;
         self.spatial.layout.furniture += 1;

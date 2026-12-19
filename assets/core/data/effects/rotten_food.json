@@ -1,0 +1,9 @@
+{
+  "tracks": {
+    "sound": {
+      "volume": 2.5,
+      "min_distance": 3.5,
+      "falloff": 1
+    }
+  }
+}

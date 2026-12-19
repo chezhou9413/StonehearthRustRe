@@ -95,15 +95,11 @@ pub(super) fn steal(world: &mut GameWorld, thieves: Vec<(usize, [f32; 3])>, near
     if picks.is_empty() { return; }
     picks.sort_unstable();
     for (i, mi) in picks.into_iter().rev() {
-        let it = world.dropped_items.swap_remove(i);
-        if let Some(slot) = it.stored_slot.and_then(|idx| world.stockpile_slots.get_mut(idx)) {
-            slot.occupied_by = None;
-        }
+        let it = world.remove_ground_item(i);
         let thief = &mut world.hostiles[mi];
         thief.carried_loot = Some(it.as_carried());
         thief.path.clear();
         thief.repath_timer = 0.0;
     }
-    world.spatial.layout.items += 1;
     world.ledger.mark_dirty();
 }

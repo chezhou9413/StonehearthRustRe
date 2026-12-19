@@ -1,0 +1,82 @@
+use crate::pathfinder::FastMap;
+use crate::resources::{DroppedItem, StockpileSlot};
+use crate::{GameWorld, ResourceId};
+use std::collections::BTreeSet;
+
+//散货按原数组顺序派发，堆场物资按区域和品种分组。预约、过期和失败冷却在派工时核对。
+#[derive(Default)]
+pub(crate) struct GroundCargo {
+    pub(super) loose: BTreeSet<usize>,
+    pub(super) stored: FastMap<(u32, ResourceId), BTreeSet<usize>>,
+}
+
+impl GroundCargo {
+    //同一堆场的实物归属随区域变化，索引不保存城镇编号。
+    pub(crate) fn add(&mut self, i: usize, item: &DroppedItem, slots: &[StockpileSlot]) {
+        if let Some(s) = item.stored_slot {
+            self.stored.entry((slots[s].zone_id, item.kind)).or_default().insert(i);
+        } else {
+            self.loose.insert(i);
+        }
+    }
+
+    //原地入库时转移原有下标，不改变实物编号。
+    pub(crate) fn store(&mut self, i: usize, zone: u32, kind: ResourceId) {
+        self.loose.remove(&i);
+        self.stored.entry((zone, kind)).or_default().insert(i);
+    }
+
+    //清掉最后一件货时也撤销整个品种的记录。
+    fn remove(&mut self, i: usize, item: &DroppedItem, slots: &[StockpileSlot]) {
+        if let Some(s) = item.stored_slot {
+            let key = (slots[s].zone_id, item.kind);
+            let entries = self.stored.get_mut(&key).expect("堆场货物应已登记");
+            entries.remove(&i);
+            if entries.is_empty() { self.stored.remove(&key); }
+        } else {
+            self.loose.remove(&i);
+        }
+    }
+}
+
+impl GameWorld {
+    //读档、删区或联机替换物品后，第一次查询才建立目录。普通掉落和取件只改动相关下标。
+    pub(super) fn ground_cargo(&self) -> &GroundCargo {
+        self.spatial.cargo.get_or_init(|| {
+            let mut cargo = GroundCargo::default();
+            for (i, item) in self.dropped_items.iter().enumerate() {
+                cargo.add(i, item, &self.stockpile_slots);
+            }
+            sh_assets::profile::count("搬运索引重建件数", self.dropped_items.len());
+            cargo
+        })
+    }
+
+    //只有输入箱可以要求将已经入库的实物再次搬走。
+    pub(crate) fn has_ground_cargo(&self, input: bool) -> bool {
+        let cargo = self.ground_cargo();
+        cargo.loose.iter().any(|&i| self.dropped_items[i].ready_for_haul(self.sim_time))
+            || input && cargo.stored.values().flatten().any(|&i| {
+                let item = &self.dropped_items[i];
+                item.reserved_by.is_none() && item.haul_retry_at <= self.sim_time
+            })
+    }
+
+    //取件、消耗和劫掠共用交换删除，同步尾项的新下标并释放原货位。
+    pub(crate) fn remove_ground_item(&mut self, i: usize) -> DroppedItem {
+        let item = self.dropped_items.swap_remove(i);
+        if let Some(cargo) = self.spatial.cargo.get_mut() {
+            cargo.remove(i, &item, &self.stockpile_slots);
+            if let Some(last) = self.dropped_items.get(i) {
+                cargo.remove(self.dropped_items.len(), last, &self.stockpile_slots);
+                cargo.add(i, last, &self.stockpile_slots);
+            }
+        }
+        if let Some(s) = item.stored_slot {
+            self.stockpile_slots[s].occupied_by = None;
+            self.request_hauling(self.drop_owner(&item));
+        }
+        self.spatial.layout.items += 1;
+        item
+    }
+}

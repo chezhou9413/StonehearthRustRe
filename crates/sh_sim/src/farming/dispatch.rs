@@ -76,11 +76,6 @@ impl FieldJobs {
         jobs
     }
 
-    //供调度器判断本轮是否有农活等待分配。
-    pub(crate) fn is_empty(&self) -> bool {
-        self.work.iter().all(Vec::is_empty)
-    }
-
     //成熟和枯萎地块按采收派工，空田才需要能翻土播种的农夫。
     pub(crate) fn priority(&self, owner: u8, harvest_only: bool) -> Option<f32> {
         let town = owner as usize;

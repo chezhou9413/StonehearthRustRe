@@ -6,6 +6,7 @@ impl GameWorld {
     //出现匹配的新仓位后，撤销无处交货的等待，不动其他城镇和已有预约。
     fn retry_matching_cargo(&mut self, owner: u8, allow_stored: bool,
         accepts: impl Fn(&GameWorld, ResourceId) -> bool) {
+        self.request_hauling(owner);
         for idx in 0..self.dropped_items.len() {
             let item = &self.dropped_items[idx];
             if item.haul_retry_at <= self.sim_time || item.reserved_by.is_some()

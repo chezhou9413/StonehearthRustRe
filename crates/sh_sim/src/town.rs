@@ -74,6 +74,11 @@ pub struct TownState {
 }
 
 impl TownState {
+    //联机每次同步城镇时只比较稀疏的据点探索记录。
+    pub fn same_scouting(&self, other: &Self) -> bool {
+        self.scouted_terrain == other.scouted_terrain
+    }
+
     //战斗音乐和守护来客共用本城居民实际参与的战斗。
     pub fn in_combat(&self) -> bool {
         self.combat.active()

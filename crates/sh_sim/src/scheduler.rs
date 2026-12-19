@@ -1,12 +1,13 @@
 mod labor;
 mod mining;
+mod paths;
 mod recall;
 
 use labor::Work;
+pub(crate) use recall::LaborRequests;
 use std::collections::{BTreeSet, HashSet};
 
 use glam::{IVec3, Vec3};
-use rayon::prelude::*;
 use sh_assets::defs::ResourceId;
 
 use crate::ai::JobCapabilities;
@@ -21,7 +22,6 @@ use crate::entity::HaulSource;
 use crate::hauling::{self, HaulOffers, is_container_slot, reroute_cargo, reserved_destination};
 use crate::jobs::JobId;
 use crate::nav::FailureCooldowns;
-use crate::pathfinder::{find_path, find_path_to_any};
 use crate::resources::{DroppedItem, HarvestNode};
 use crate::storage::CarriedItem;
 use crate::voxel_world::VoxelWorld;
@@ -695,6 +695,7 @@ pub fn step_citizens_and_jobs(
     *pathfind_budget = return_budget + pending.len();
     if *pathfind_budget == 0 || (pending.is_empty() && deliver_path_requests.is_empty() && idle_citizens.is_empty()
         && world.job_requests.iter().all(|jobs| jobs.is_empty()) && !world.farm_requests.contains(&true)
+        && world.labor_requests.iter().all(LaborRequests::is_empty)
         && !world.unfinished_buildings().any(|s| s.plan.request_workers)) {
         return;
     }
@@ -737,21 +738,9 @@ pub fn step_citizens_and_jobs(
     let has_furniture_items = world.furniture.iter().any(|f| {
         if !f.built { return false; }
         if f.should_restock { return f.reserved_by.is_none(); }
-        f.storage.as_ref().is_some_and(|st| {
-            !st.items.is_empty() && (st.is_output_box || (has_open_input_bin && !st.is_input_bin)
-                || (!st.all_allowed && st.items.iter().any(|it| !st.accepts(it.resource_id(), &world.resources))))
-        })
+        f.storage.as_ref().is_some_and(|st| st.can_supply_haul(world, has_open_input_bin))
     });
-    let has_haul_items = has_furniture_items || world
-        .dropped_items
-        .iter()
-        .any(|it| {
-            it.ready_for_haul(world.sim_time)
-                || (has_open_input_bin
-                    && it.stored_slot.is_some()
-                    && it.reserved_by.is_none()
-                    && it.haul_retry_at <= world.sim_time)
-        });
+    let has_haul_items = has_furniture_items || world.has_ground_cargo(has_open_input_bin);
     let has_free_slots = world.stockpile_slots.iter().any(|s| s.is_available())
         || world
             .furniture
@@ -772,14 +761,12 @@ pub fn step_citizens_and_jobs(
     } else {
         fields::FieldJobs::default()
     };
-    let has_farm_work = !farm_jobs.is_empty();
     let has_ready_traps = world.trapping_zones.iter().any(crate::TrappingZone::needs_patrol);
     let has_downed_ally = world
         .citizens
         .iter()
         .enumerate().any(|(j, c)| c.is_incapacitated() && c.rescue_requested && c.rescue_reserved_by.is_none()
             && crate::survival_tasks::recovery_bed(world, j).is_none());
-    let town_is_busy = labor.busy() || has_farm_work || has_haul_items || has_marked_nodes;
 
     //普通派工从上次让出时间的位置接续。
     if !idle_citizens.is_empty() {
@@ -935,7 +922,15 @@ pub fn step_citizens_and_jobs(
                     true
                 }
             };
-            if assigned { continue 'worker; }
+            if assigned {
+                //派工期间只有领料任务会改变共享箱柜的可用库存，搬运自身在预约时按件扣减。
+                match work {
+                    Work::Equipment | Work::Heal | Work::Craft | Work::Mod | Work::Herd(_) => labor.invalidate_boxes(owner),
+                    Work::Fire => labor.invalidate_boxes(c_owner),
+                    _ => {}
+                }
+                continue 'worker;
+            }
         }
         if notice.is_some() {
             if pending.len() >= *pathfind_budget { recall::defer(world, c_idx, caps); }
@@ -944,7 +939,10 @@ pub fn step_citizens_and_jobs(
         if pending.len() >= *pathfind_budget { continue; }
 
         //空闲工作只使用本轮尚未领到常规任务的居民。
-        if caps.mod_work && mod_work.assign(world, c_idx, sh_assets::native::automation::Stage::Idle) { continue; }
+        if caps.mod_work && mod_work.assign(world, c_idx, sh_assets::native::automation::Stage::Idle) {
+            labor.invalidate_boxes(owner);
+            continue;
+        }
         //散货少、空闲人多时，把尚未出发的拾取任务交给离货更近的居民。
         let c_idx = if caps.haul && labor.haul {
             handoff_nearer_pickup(world, c_idx, &mut pending).unwrap_or(c_idx)
@@ -952,8 +950,10 @@ pub fn step_citizens_and_jobs(
             c_idx
         };
         if matches!(world.citizens[c_idx].task, CitizenTask::AdmireFire { .. }) { continue; }
-        //工地层间交接时先错峰短等，再考虑闲逛。
-        if town_is_busy && world.citizens[c_idx].idle_rounds < 5 {
+        //只为自己能接的工种短等。满仓、停工和无关工种等到新通知再派工。
+        let busy = labor.busy(caps) || field.is_some()
+            || (caps.harvest || caps.clear) && has_marked_nodes && !world.town(c_owner).inventory_full();
+        if busy && world.citizens[c_idx].idle_rounds < 5 {
             world.citizens[c_idx].idle_rounds = world.citizens[c_idx].idle_rounds.saturating_add(1);
             world.citizens[c_idx].idle_timer = 0.16 + world.next_rand_f32() * 0.28;
             continue;
@@ -1024,40 +1024,9 @@ fn resolve_pending_jobs(
     sh_assets::profile::count("并行派工人次", pending.len());
     *pathfind_budget = pathfind_budget.saturating_sub(pending.len());
 
-    let terrain_ref = &world.terrain;
-    let results: Vec<(PendingAssignment, Option<Vec<IVec3>>)> = pending
-        .into_par_iter()
-        .map(|job| {
-            let _resident = if sh_assets::profile::enabled() {
-                sh_assets::profile::citizen(world.citizens[job.worker()].id, "派工寻路")
-            } else { None };
-            let path = match &job {
-                //空手工人的下一站是货源。先预约工位，取到材料后才计算前往工地的路径。
-                PendingAssignment::BuildWork { citizen_idx, kind, .. }
-                    if world.citizens[*citizen_idx].carrying.is_none()
-                        && crate::work_supplies::needs_build_delivery(world, *kind) => Some(Vec::new()),
-                PendingAssignment::BuildWork { start, goals, .. }
-                | PendingAssignment::EvacuateRoof { start, goals, .. } => world.site_path(*start, goals),
-                PendingAssignment::HaulPickup { start, goals, .. }
-                | PendingAssignment::HaulDeliver { start, goals, .. }
-                | PendingAssignment::Harvest { start, goals, .. }
-                | PendingAssignment::FarmWork { start, goals, .. }
-                | PendingAssignment::MineWork { start, goals, .. }
-                | PendingAssignment::TrapPatrol { start, goals, .. }
-                | PendingAssignment::RunToSafety { start, goals, .. } => {
-                    find_path_to_any(terrain_ref, *start, goals)
-                }
-                PendingAssignment::Patrol { start, goal, .. }
-                | PendingAssignment::Wander { start, goal, .. } => {
-                    find_path(terrain_ref, *start, *goal)
-                }
-            };
-            (job, path)
-        })
-        .collect();
-
+    let results = paths::resolve(world, &pending);
     let fail_scale = world.time_scale.max(1.0);
-    for (job, path_opt) in results {
+    for (job, path_opt) in pending.into_iter().zip(results) {
         if path_opt.is_none() { sh_assets::profile::count("派工寻路失败", 1); }
         match job {
             PendingAssignment::HaulPickup { citizen_idx, source, slot_idx, .. } => {
@@ -1590,8 +1559,13 @@ pub(crate) fn place_owned_resource(
     world.ledger.mark_dirty();
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     let index = world.dropped_items.len() - 1;
+    if let Some(cargo) = world.spatial.cargo.get_mut() {
+        cargo.add(index, &world.dropped_items[index], &world.stockpile_slots);
+    }
     if stored_slot.is_none() { world.stock_ground_item(index); }
-    world.workshop_stock_added(world.drop_owner(&world.dropped_items[index]), kind);
+    let owner = world.drop_owner(&world.dropped_items[index]);
+    if world.dropped_items[index].stored_slot.is_none() { world.request_hauling(owner); }
+    world.workshop_stock_added(owner, kind);
     index
 }
 

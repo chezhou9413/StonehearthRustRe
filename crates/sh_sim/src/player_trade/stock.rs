@@ -100,13 +100,9 @@ fn take_drops(
     let mut drops = Vec::with_capacity(from_drops.len() + to_drops.len());
     drops.extend(from_drops.into_iter().map(|idx| (idx, false)));
     drops.extend(to_drops.into_iter().map(|idx| (idx, true)));
-    if !drops.is_empty() { world.spatial.layout.items += 1; }
     drops.sort_unstable_by_key(|d| std::cmp::Reverse(d.0));
     for (idx, is_to) in drops {
-        let d = world.dropped_items.swap_remove(idx);
-        if let Some(slot) = d.stored_slot {
-            world.stockpile_slots[slot].occupied_by = None;
-        }
+        let d = world.remove_ground_item(idx);
         let item = d.as_carried();
         if is_to { to_items.push(item); } else { from_items.push(item); }
     }

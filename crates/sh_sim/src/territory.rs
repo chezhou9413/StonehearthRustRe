@@ -115,12 +115,8 @@ impl GameWorld {
         }
         let at = self.dropped_items.iter().position(|d| d.kind == kind && d.reserved_by.is_none()
             && self.drop_owner(d) == owner && self.intact_unit(d))?;
-        let d = self.dropped_items.swap_remove(at);
-        self.spatial.layout.items += 1;
+        let d = self.remove_ground_item(at);
         self.workshop_item_used(owner, kind);
-        if let Some(slot) = d.stored_slot {
-            self.stockpile_slots[slot].occupied_by = None;
-        }
         self.ledger.mark_dirty();
         Some(d.as_carried())
     }

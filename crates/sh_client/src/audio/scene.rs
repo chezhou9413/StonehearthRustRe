@@ -23,7 +23,7 @@ enum Entity {
     Traveler(u32),
     Guest(u32),
     Prop(u32),
-    Item(u32),
+    RottenFood,
     Portal(u32),
     Furniture(u32),
 }
@@ -647,8 +647,9 @@ impl Scene {
         for camp in world.known_enemy_camps().filter(|c| c.kind == sh_sim::CampKind::TitanRift && c.alive_props() > 0) {
             add(Entity::Portal(camp.id), Cue::Portal, camp.center.into(), None);
         }
-        for item in world.rotten_items() {
-            add(Entity::Item(item.id), Cue::Flies, item.pos, None);
+        //腐坏物共用一条环境音，跟随最近一堆的位置，换堆时延续采样进度。
+        if let Some(item) = world.rotten_items().min_by_key(|item| item.pos.distance_squared(self.listener).to_bits()) {
+            add(Entity::RottenFood, Cue::Flies, item.pos, None);
         }
         for prop in &world.props {
             if prop.kind == PropKind::Firepit && prop.fire.is_lit() {

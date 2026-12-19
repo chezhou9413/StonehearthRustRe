@@ -15,6 +15,16 @@ pub use window::{WindowPosition, game_modal, game_window};
 
 const BORDER: [f32; 4] = [9.0, 9.0, 9.0, 13.0];
 
+//先扣除另一侧滚动条的占位，只在内容确实超出的方向接收滚轮。
+pub(crate) fn scroll_axes(content: Vec2, view: Vec2, bar: f32) -> [bool; 2] {
+    let horizontal = content.x > view.x;
+    let vertical = content.y > view.y;
+    [
+        horizontal || (vertical && content.x > view.x - bar),
+        vertical || (horizontal && content.y > view.y - bar),
+    ]
+}
+
 //鼠标进入一个可操作项时只播一次，停留期间不重复触发。
 pub(crate) fn hover_sound(response: &egui::Response, actions: &mut crate::ui::UiActions) {
     let hovered = response.hovered();

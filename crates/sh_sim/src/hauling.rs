@@ -8,6 +8,7 @@ use crate::building::PlacedFurniture;
 use crate::entity::{AnimState, Citizen, CitizenTask, HaulSource, HaulStop};
 use crate::work_supplies::CraftDelivery;
 mod loose;
+mod ground;
 mod offers;
 mod reopen;
 mod spoilage;
@@ -15,6 +16,7 @@ pub(crate) use spoilage::reconcile_haul_stock;
 pub(crate) use loose::advance_loose;
 mod transfer;
 pub(crate) use offers::HaulOffers;
+pub(crate) use ground::GroundCargo;
 pub(crate) use transfer::{advance_pickup, advance_delivery, finish_pickup, finish_delivery, hold, recheck, release_trip,
     reroute, skip_pickup};
 use crate::resources::{StockpileFilter, StockpileSlot};
@@ -101,6 +103,14 @@ impl OpenStockpile {
             nearest.push(key);
         }
         nearest.into_sorted_vec().into_iter().map(|(_, i)| i).collect()
+    }
+}
+
+impl crate::storage::ContainerStorage {
+    //输出箱和不符合当前筛选的货物可以直接搬走，普通库存只为输入箱补货。
+    pub(crate) fn can_supply_haul(&self, world: &GameWorld, input: bool) -> bool {
+        !self.items.is_empty() && (self.is_output_box || input && !self.is_input_bin
+            || !self.all_allowed && self.items.iter().any(|it| !self.accepts(it.resource_id(), &world.resources)))
     }
 }
 
@@ -392,8 +402,8 @@ pub(crate) fn reroute_cargo(world: &mut GameWorld, carriers: &[(usize, ResourceI
     let _timing = sh_assets::profile::subsystem("退料配送", concat!(module_path!(), "::reroute_cargo"));
     if carriers.is_empty() || *budget == 0 { return; }
     let mut loose = vec![0u8; world.stockpile_slots.len()];
-    for item in &world.dropped_items {
-        if item.stored_slot.is_none() && let Some(&slot) = world.stockpile_lookup.get(&item.cell) {
+    for &i in &world.ground_cargo().loose {
+        if let Some(&slot) = world.stockpile_lookup.get(&world.dropped_items[i].cell) {
             loose[slot] = loose[slot].saturating_add(1);
         }
     }

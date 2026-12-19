@@ -3,10 +3,15 @@ pub(crate) mod display;
 mod buildings;
 pub(crate) mod scene;
 mod prepare;
+mod animation;
 mod rescue;
 mod doors;
 mod titan;
 mod post;
+mod atmosphere;
+mod light_tiles;
+mod wall_shadow;
+use wall_shadow::WallShadow;
 pub(crate) use selection::EntitySelection;
 use selection::{SelectionInstances, SelectionRenderer};
 use crate::ui::SelectedTarget;
@@ -41,6 +46,7 @@ use crate::vfx::ParticleSystem;
 const STRUCTURE_MODEL: &str = "stonehearth/entities/gizmos/turnip_shooter/turnip_shooter.qb";
 const CLAMP_TRAP_MODEL: &str = "stonehearth/entities/gizmos/clamp_trap/clamp_trap.qb";
 
+//与场景着色器的帧参数逐项对齐，光照分区和主视图共用一次上传。
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct FrameUniforms {
@@ -58,9 +64,14 @@ struct FrameUniforms {
     weather_extra: [f32; 4],
     point_lights_pos: [[f32; 4]; 48],
     point_lights_col: [[f32; 4]; 48],
-    terrain_sight: [u32; 4],
+    light_walls: [WallShadow; 48],
+    terrain_size: [u32; 2],
+    sight_step: f32,
+    sight_blend: f32,
     static_instances: u32,
-    padding: [u32; 3],
+    padding: u32,
+    tile_scale: [f32; 2],
+    light_tiles: [[u32; 4]; light_tiles::SIDE],
 }
 
 //模型的顶点、索引和可见范围。
@@ -196,9 +207,8 @@ pub struct VulkanRenderer {
     depth_view: wgpu::TextureView,
     shadow_view: wgpu::TextureView,
     frame_buffer: wgpu::Buffer,
-    sight_buffer: wgpu::Buffer,
+    sight_texture: wgpu::Texture,
     skyline_buffer: wgpu::Buffer,
-    sight_words: Vec<[u32; 2]>,
     shadow_frame_bind_group: wgpu::BindGroup,
     frame_bind_group: wgpu::BindGroup,
     instance_buffer: wgpu::Buffer,
@@ -206,7 +216,7 @@ pub struct VulkanRenderer {
     instance_staging: Vec<InstanceRaw>,
     harvest_buckets: Vec<Vec<InstanceRaw>>,
     //跨帧复用点光源候选缓冲。
-    light_cands: Vec<(f32, [f32; 4], [f32; 4])>,
+    light_cands: Vec<(f32, [f32; 4], [f32; 4], Option<(usize, ResourceId)>)>,
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     main_pipeline: wgpu::RenderPipeline,
@@ -331,10 +341,10 @@ impl VulkanRenderer {
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
                     },
                     count: None,
                 },
@@ -348,16 +358,28 @@ impl VulkanRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
 
         //即使模组把视野步长缩至一格，换地图时也可以复用同一组绑定。
         let width = sh_sim::voxel_world::SETTLEMENT_WIDTH;
-        let sight_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let sight_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("terrain_sight"),
-            size: (width.div_ceil(32) * width * std::mem::size_of::<[u32; 2]>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+            size: wgpu::Extent3d { width: width as u32, height: width as u32, depth_or_array_layers: 1 },
+            format: wgpu::TextureFormat::Rg8Unorm,
+            dimension: wgpu::TextureDimension::D2,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            mip_level_count: 1, sample_count: 1, view_formats: &[],
+        });
+        let sight_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
         });
         let skyline_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("skyline"),
@@ -383,11 +405,15 @@ impl VulkanRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: sight_buffer.as_entire_binding(),
+                    resource: wgpu::BindingResource::TextureView(&sight_texture.create_view(&Default::default())),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: skyline_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&sight_sampler),
                 },
             ],
         });
@@ -441,9 +467,8 @@ impl VulkanRenderer {
             depth_view,
             shadow_view,
             frame_buffer,
-            sight_buffer,
+            sight_texture,
             skyline_buffer,
-            sight_words: Vec::new(),
             shadow_frame_bind_group,
             frame_bind_group,
             instance_buffer,
@@ -580,7 +605,8 @@ impl VulkanRenderer {
 
         let scene_time = motion.display_time(world.sim_time);
         let lighting = world.calendar.lighting_sample(world.biome, world.season);
-        let w_mult = world.weather.light_intensity_mult();
+        let [w_mult, height_fog_density, sun_vis, cloud_shadow] =
+            self.scene.atmosphere.weather(world.weather, lighting.night_factor);
         let sky_rgb = [
             lighting.sky_color[0] * w_mult,
             lighting.sky_color[1] * w_mult,
@@ -594,7 +620,9 @@ impl VulkanRenderer {
         let sun_dir = lighting.sun_dir;
         let shadow_extent = (camera.distance * 1.45).clamp(72.0, 195.0);
         let light_vp = build_snapped_light_vp(camera.target, sun_dir, shadow_extent);
-        let main_frustum = camera.frustum();
+        let projection = camera.proj_matrix();
+        let view_proj = projection * camera.view_matrix();
+        let main_frustum = Frustum::from_view_proj(view_proj);
         let shadow_frustum = self.shadows_enabled.then(|| Frustum::from_view_proj(light_vp));
         self.prepare_models(
             world, motion, assets, models, &main_frustum, shadow_frustum.as_ref(),
@@ -607,11 +635,16 @@ impl VulkanRenderer {
         let models = &*models;
         self.titan.update(world, scene_time, models.rigged_creature(titan_qb), particles);
 
-        // 收集距离镜头最近的最多 48 盏已点亮动态点光源（按光源材质区分火焰橙/暖灯金/锻炉红/魔法青蓝）
+        //灯具可以在画面外，只要光照范围与视野相交就参与排序。
+        let light_time = sh_assets::profile::system("动态灯光筛选与分区");
         self.light_cands.clear();
+        let mut add_light = |p: Vec3, radius: f32, color, mount| {
+            if main_frustum.intersects_sphere(p, radius) {
+                self.light_cands.push((p.distance_squared(camera.target), p.extend(radius).to_array(), color, mount));
+            }
+        };
         for light in &particles.effect_lights {
-            let p = light.offset;
-            self.light_cands.push((p.distance_squared(camera.target), [p.x, p.y, p.z, light.radius], light.color));
+            add_light(light.offset, light.radius, light.color, None);
         }
         let flicker = 1.0 + (scene_time * 7.3).sin() * 0.055 + (scene_time * 13.1).cos() * 0.035;
         let is_dark = world.is_dark_for_lamps();
@@ -621,14 +654,14 @@ impl VulkanRenderer {
                 let rotation = glam::Quat::from_rotation_y(prop.yaw);
                 for light in particles.lights(uri) {
                     let p = prop.pos + rotation * light.offset;
-                    self.light_cands.push((p.distance_squared(camera.target), [p.x, p.y, p.z, light.radius * flicker], light.color));
+                    add_light(p, light.radius * flicker, light.color, None);
                 }
             }
         }
         for camp in world.known_enemy_camps().filter(|c| c.kind == sh_sim::CampKind::TitanRift && c.alive_props() > 0) {
             for light in particles.lights("stonehearth:decoration:corrupt:firepit_titan") {
                 let p = Vec3::from_array(camp.center) + light.offset;
-                self.light_cands.push((p.distance_squared(camera.target), [p.x, p.y, p.z, light.radius * flicker], light.color));
+                add_light(p, light.radius * flicker, light.color, None);
             }
         }
         self.scene.visible_lamps.clear();
@@ -636,21 +669,24 @@ impl VulkanRenderer {
             let f = &world.furniture[i];
             if !f.built { continue; }
             let lit = f.is_lamp_lit(is_dark);
+            let entry = assets.catalog.get(&f.uri);
             //切层时灯光和已发出的粒子跟随灯具显隐，镜头外的灯仍能照亮画面。
             let pos = if lit {
                 if !self.mining_cut.entity_visible(f.cell)
-                    || !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { continue; }
+                    || !self.building_cut.fixture_visible(f, entry) { continue; }
                 self.scene.visible_lamps.insert(f.id);
                 world.resources.fixture_position(&f.uri, f.pos, f.yaw)
             } else { f.pos };
             let workshop = particles.workshop_lights(motion, f);
             if workshop.is_some() || lit || f.titan_ward.is_some() {
                 let lights = workshop.unwrap_or_else(|| particles.lights(&f.uri));
+                let rotation = Quat::from_rotation_y(f.yaw);
+                let mount = entry.filter(|e| e.is_wall_mounted).and_then(|e| e.resource_id).map(|id| (i, id));
                 if workshop.is_some() || !lights.is_empty() {
-                    let rotation = glam::Quat::from_rotation_y(f.yaw);
+                    let pulse = if workshop.is_some() || f.is_fire_source() { flicker } else { 1.0 };
                     for light in lights {
                         let p = pos + rotation * light.offset;
-                        self.light_cands.push((p.distance_squared(camera.target), [p.x, p.y, p.z, light.radius * flicker], light.color));
+                        add_light(p, light.radius * pulse, light.color, mount);
                     }
                     continue;
                 }
@@ -667,17 +703,24 @@ impl VulkanRenderer {
                 } else {
                     (10.5, [1.15, 0.90, 0.54, 0.96])
                 };
-                self.light_cands.push((p.distance_squared(camera.target), [p.x, p.y, p.z, rad], col));
+                add_light(p, rad, col, mount);
             }
         }
+        sh_assets::profile::count("候选点光源数", self.light_cands.len());
         self.light_cands.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut point_lights_pos = [[0.0_f32; 4]; 48];
         let mut point_lights_col = [[0.0_f32; 4]; 48];
+        let mut light_walls = [WallShadow::default(); 48];
         let pl_count = self.light_cands.len().min(48);
-        for (i, &(_, pos, col)) in self.light_cands.iter().take(48).enumerate() {
+        for (i, &(_, pos, col, mount)) in self.light_cands.iter().take(48).enumerate() {
             point_lights_pos[i] = pos;
             point_lights_col[i] = col;
+            if let Some((index, id)) = mount {
+                light_walls[i] = WallShadow::measure(world, index, id, pos);
+            }
         }
+        let light_tiles = light_tiles::project(&point_lights_pos[..pl_count], view_proj, projection, camera.near);
+        drop(light_time);
         let night_glow = (0.18 + lighting.night_factor * 1.05).clamp(0.0, 1.25);
         //落雷事件同时驱动地面闪光和雷声。
         let lightning = particles.lightning;
@@ -685,29 +728,13 @@ impl VulkanRenderer {
             && vision.building == crate::terrain_vision::BuildingVision::Normal {
             world.snow_amount()
         } else { 0.0 };
-        let height_fog_density = match world.weather {
-            sh_sim::WeatherKind::Foggy => 0.011,
-            sh_sim::WeatherKind::Blizzard | sh_sim::WeatherKind::Sandstorm | sh_sim::WeatherKind::Titanstorm => 0.0085,
-            sh_sim::WeatherKind::Rain | sh_sim::WeatherKind::Thunderstorm | sh_sim::WeatherKind::Snow | sh_sim::WeatherKind::Sandy => 0.004,
-            _ => 0.0012,
-        };
-        let sun_vis = match world.weather {
-            sh_sim::WeatherKind::Sunny | sh_sim::WeatherKind::Lucky | sh_sim::WeatherKind::Windy => 1.0,
-            sh_sim::WeatherKind::RainSunny | sh_sim::WeatherKind::SnowSunny | sh_sim::WeatherKind::Cloudy => 0.55,
-            _ => 0.12,
-        };
-        let view_proj = camera.view_proj();
         let inv_view_proj = view_proj.inverse();
-        //视野变化时才上传压缩位图，地形网格和模型实例无需重新生成。
-        let (upload, step, stride) = world.sync_terrain_sight(&mut self.sight_words);
-        if upload {
-            self.queue.write_buffer(&self.sight_buffer, 0, bytemuck::cast_slice(&self.sight_words));
-        }
+        let (sight_step, sight_blend) = self.scene.atmosphere.sight(world, &self.queue, &self.sight_texture);
         let mut frame_u = FrameUniforms {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: inv_view_proj.to_cols_array_2d(),
             light_view_proj: light_vp.to_cols_array_2d(),
-            camera_pos: [camera.eye_position().x, camera.eye_position().y, camera.eye_position().z, 1.0],
+            camera_pos: camera.eye_position().extend(1.0).to_array(),
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, if self.shadows_enabled { 1.0 } else { 0.0 }],
             sun_color: [sun_rgb[0], sun_rgb[1], sun_rgb[2], 1.0],
             sky_color: [sky_rgb[0], sky_rgb[1], sky_rgb[2], 1.0],
@@ -718,19 +745,19 @@ impl VulkanRenderer {
                 1.0,
             ],
             fog_params: [240.0, 680.0, scene_time, f32::from(u8::from(vision.appeal_enabled))],
-            point_light_meta: [
-                pl_count as f32,
-                night_glow,
-                lightning,
-                crate::clouds::ground_cloud_shadow_strength(world.weather, lighting.night_factor),
-            ],
+            point_light_meta: [pl_count as f32, night_glow, lightning, cloud_shadow],
             grass_colors: models.grass_colors(),
             weather_extra: [snow_cover, height_fog_density, lighting.night_factor, sun_vis],
             point_lights_pos,
             point_lights_col,
-            terrain_sight: [step, stride, world.terrain.size_x() as u32, world.terrain.size_z() as u32],
+            light_walls,
+            terrain_size: [world.terrain.size_x() as u32, world.terrain.size_z() as u32],
+            sight_step,
+            sight_blend,
             static_instances: 0,
-            padding: [0; 3],
+            padding: 0,
+            tile_scale: [light_tiles::SIDE as f32 / self.config.width as f32, light_tiles::SIDE as f32 / self.config.height as f32],
+            light_tiles,
         };
 
         self.instance_staging.clear();
@@ -824,9 +851,10 @@ impl VulkanRenderer {
         for bucket in harvest_buckets.iter_mut() { bucket.clear(); }
         for &index in &self.scene.nodes.visible {
             let node = &world.harvest_nodes[index];
-            let model = Mat4::from_translation(node.pos)
-                * Mat4::from_rotation_y(node.yaw)
-                * Mat4::from_scale(Vec3::splat(node.scale));
+            let model = &mut self.scene.node_models[index];
+            if model.w_axis.w == 0.0 {
+                *model = Mat4::from_scale_rotation_translation(Vec3::splat(node.scale), Quat::from_rotation_y(node.yaw), node.pos);
+            }
             let b_idx = models.harvest_batch(node);
             let tint = vision.probe.tint(node.cell, [1.0, 1.0, 1.0, 0.0]);
             harvest_buckets[b_idx].push(InstanceRaw {
@@ -834,7 +862,7 @@ impl VulkanRenderer {
                 tint,
             });
             if let Some(color) = selection.item_color(SelectedTarget::HarvestNode(node.id), tint) {
-                highlighted.push(models.harvest_batch_mesh(b_idx), model, color);
+                highlighted.push(models.harvest_batch_mesh(b_idx), *model, color);
             }
         }
         for (i, instances) in harvest_buckets.iter().enumerate() {
@@ -986,19 +1014,21 @@ impl VulkanRenderer {
         let fixtures = self.scene.furniture.visible.iter().filter_map(|&index| {
             let f = &world.furniture[index];
             if !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { return None; }
-            let pos = world.resources.fixture_position(&f.uri, f.pos, f.yaw);
+            let mat = self.scene.fixture_models[index];
             let variant = self.moving.bed_model(world, f).filter(|path| models.entity_mesh(path).is_some());
             let staged = !f.built && f.delivery == sh_sim::installation::Delivery::OnSite;
-            Some((f.id, f.uri.as_str(), pos, f.cell, f.yaw, f.built, staged, variant, f.gizmo.map(|g| (f, g.kind))))
+            Some((f.id, f.uri.as_str(), mat, f.cell, f.built, staged, variant, f.gizmo.map(|g| (f, g.kind))))
         });
         //剧情闸门和城内门使用相同的模型原点、骨架、开关效果及阴影。
         let gate = self.scene.doors.visible_gates.iter().map(|&(id, pos)| {
-            (id, sh_sim::campaigns_visitors::DragonGuard::GATE_URI, pos, pos.floor().as_ivec3(), 0.0, true, false, None, None)
+            let uri = sh_sim::campaigns_visitors::DragonGuard::GATE_URI;
+            let mat = crate::model_cache::fixture_transform(assets.catalog.get(uri), pos, 0.0);
+            (id, uri, mat, pos.floor().as_ivec3(), true, false, None, None)
         });
-        for (id, uri, pos, cell, yaw, built, staged, variant, gizmo) in fixtures.chain(gate) {
-            let mat = crate::model_cache::fixture_transform(assets.catalog.get(uri), pos, yaw);
+        for (id, uri, mat, cell, built, staged, variant, gizmo) in fixtures.chain(gate) {
             let tint = if built {
-                vision.probe.tint(cell, [1.0, 1.0, 1.0, 0.0])
+                let lit = f32::from(self.scene.visible_lamps.contains(&id));
+                vision.probe.tint(cell, [1.0, 1.0, 1.0, lit])
             } else if staged {
                 [0.54, 0.96, 0.67, 0.46]
             } else {
@@ -1196,6 +1226,8 @@ impl VulkanRenderer {
         //单份餐食和其他按路径加载的实体共用模型缓存与绘制批次。
         let mut equip_buckets: HashMap<(&str, u8), Vec<InstanceRaw>> = HashMap::new();
         struct PreparedCitizen<'a> {
+            root: Mat4,
+            reused: bool,
             in_main: bool,
             tpl_idx: usize,
             highlight: Option<[f32; 4]>,
@@ -1203,10 +1235,13 @@ impl VulkanRenderer {
             tools: [Option<(HeldTool, Mat4)>; 2],
             equips: Vec<(&'a str, u8, Mat4)>,
         }
-        let prep_one = |(visible, part_mats): (&prepare::VisibleCitizen, &mut Vec<Mat4>)| -> PreparedCitizen<'_> {
+        //用两格高的角色估计投影高度，随分辨率和视场角调整细节层级。
+        let height_scale = self.config.height as f32 / (0.5 * camera.fov_y).tan();
+        let depth = view_proj.row(3);
+        let prep_one = |(visible, body): (&prepare::VisibleCitizen, &mut animation::BodyFrame)| -> PreparedCitizen<'_> {
             let citizen = &world.citizens[visible.index];
             let _resident = sh_assets::profile::citizen(citizen.id, "骨骼动画");
-            let pose = visible.pose;
+            let mut pose = visible.pose;
             let in_main = visible.main;
             let tpl_idx = visible.template;
             let tpl = &models.citizen_templates[tpl_idx];
@@ -1224,9 +1259,14 @@ impl VulkanRenderer {
             {
                 world.ranged_weapon(citizen).and_then(|weapon| models.flights[&weapon.flight.kind].shot.as_ref())
             } else { None };
-            part_mats.clear();
-            part_mats.extend(tpl.parts.iter().map(|part|
-                models.sample_armed_part(rig_kind, &pose, entity_mat, &part.bone_name, shot)));
+            let pixels = if in_main {
+                height_scale / depth.dot((pose.pos + Vec3::Y).extend(1.0)).max(camera.near)
+            } else { 0.0 };
+            let reused = body.reuse(citizen.id, tpl_idx, &mut pose, pixels, highlight.is_some() || visible.grabbed.is_some());
+            if !reused {
+                body.parts.clear();
+                body.parts.extend(tpl.parts.iter().map(|part| models.local_bone(rig_kind, &pose, &part.bone_name, shot)));
+            }
             let carry = visible.carry.map(|id| {
                 let mat = if pose.anim_state == sh_sim::AnimState::Promote
                     && pose.anim_time >= citizen.promotion_clip(&world.resources).main_hand
@@ -1258,6 +1298,8 @@ impl VulkanRenderer {
                 _ => None,
             }.map(|item| (item, models.sample_citizen_part_matrix_for(rig_kind, &pose, entity_mat, "offHand")));
             PreparedCitizen {
+                root: entity_mat,
+                reused,
                 in_main,
                 tpl_idx,
                 highlight,
@@ -1268,7 +1310,7 @@ impl VulkanRenderer {
         };
         let visible = &self.moving.citizens;
         let matrices = &mut self.scene.matrices;
-        if matrices.len() < visible.len() { matrices.resize_with(visible.len(), Vec::new); }
+        if matrices.len() < visible.len() { matrices.resize_with(visible.len(), Default::default); }
         let prepared: Vec<PreparedCitizen<'_>> = if visible.len() >= 128 {
             visible.par_iter().zip(matrices.par_iter_mut()).map(prep_one).collect()
         } else {
@@ -1276,12 +1318,15 @@ impl VulkanRenderer {
         };
 
         let mut visible_citizens = 0usize;
-        for (prep, matrices) in prepared.into_iter().zip(matrices.iter()) {
+        let mut reused = 0;
+        for (prep, body) in prepared.into_iter().zip(matrices.iter()) {
+            reused += usize::from(prep.reused);
             if prep.in_main {
                 visible_citizens += 1;
             }
             let tpl = &models.citizen_templates[prep.tpl_idx];
-            for (part, &mat) in tpl.parts.iter().zip(matrices) {
+            for (part, &local) in tpl.parts.iter().zip(&body.parts) {
+                let mat = prep.root * local;
                 if let Some(color) = prep.highlight {
                     highlighted.push(&models.body.meshes[part.mesh], mat, color);
                 }
@@ -1325,7 +1370,8 @@ impl VulkanRenderer {
             }
         }
 
-        // 渲染来访旅人实体（复用对应外观模板并支持真实骨骼动画与选中描边）
+        sh_assets::profile::count("居民骨骼复用人次", reused);
+        //旅人沿用相应的外观模板和选中描边。
         for &(t_idx, pose, tpl_idx) in &self.moving.travelers {
             let traveler = &world.travelers[t_idx];
             let tpl = &models.citizen_templates[tpl_idx];
@@ -1786,6 +1832,19 @@ impl VulkanRenderer {
 
         //云层和透明粒子共用场景实例缓冲，保留各材质的网格及混合方式。
         particles.collect_instances(&self.mining_cut, &self.scene.visible_lamps);
+        if !water_draws.is_empty() {
+            let residents = self.moving.citizens.iter()
+                .filter(|v| v.main && v.grabbed.is_none()
+                    && !matches!(v.pose.anim_state, sh_sim::AnimState::Carried | sh_sim::AnimState::CarriedPanic))
+                .map(|v| (world.citizens[v.index].id, v.pose.pos));
+            let visitors = self.moving.travelers.iter()
+                .filter(|(_, pose, _)| main_frustum.intersects_sphere(pose.pos, 1.5))
+                .map(|&(index, pose, _)| (world.travelers[index].id, pose.pos));
+            particles.collect_water(
+                world, camera, &main_frustum, &self.mining_cut, scene_time, lighting.night_factor,
+                residents.chain(visitors),
+            );
+        }
         self.sky_clouds.collect_instances(
             scene_time,
             camera.target,
@@ -1983,11 +2042,8 @@ impl VulkanRenderer {
             }
 
         }
-        if !water_draws.is_empty() {
-            self.post.copy_depth(&mut encoder, &self.depth);
-        }
         {
-            //在同一颜色和深度附件上继续绘制透明物体。
+            //水面、透明预览和地图标记都不写深度，水面可同时采样只读深度附件。
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water_and_effects"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1996,7 +2052,7 @@ impl VulkanRenderer {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth_view,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    depth_ops: None,
                     stencil_ops: None,
                 }),
                 timestamp_writes: None, occlusion_query_set: None,

@@ -947,6 +947,9 @@ impl GameWorld {
                         if delete {
                             self.mining_zones.remove(idx);
                         } else {
+                            if sub_opt == 0 && self.mining_zones[idx].paused {
+                                self.labor_requests[sender as usize].mine += self.resources.construction_rules().miners_per_zone;
+                            }
                             self.mining_zones[idx].paused = sub_opt != 0;
                         }
                         self.rev_world_state = self.rev_world_state.wrapping_add(1);

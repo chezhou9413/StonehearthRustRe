@@ -24,7 +24,7 @@ pub(super) struct TreeLayout {
     pub(super) nodes: Vec<(Node, Vec2)>,
     pub(super) canvas_size: Vec2,
     pub(super) step_x: f32,
-    pub(super) scrollable: bool,
+    pub(super) scroll_axes: [bool; 2],
 }
 
 //先按展开顺序给叶子排位，再从叶子向根节点居中。层数增加时不会消耗调用栈。
@@ -54,7 +54,7 @@ fn branches(children: &[Vec<JobId>]) -> Vec<Node> {
 }
 
 //职业顺序和父级取自居民所属王国，保证最小节点间距并在超出视口时交由滚动区承载。
-pub(super) fn layout(world: &GameWorld, citizen: &Citizen, view_size: Vec2) -> TreeLayout {
+pub(super) fn layout(world: &GameWorld, citizen: &Citizen, view_size: Vec2, bar: f32) -> TreeLayout {
     let mut children = vec![Vec::new(); world.workshops.len()];
     let mut ordered: Vec<_> = JobId::all(&world.resources).filter_map(|job| {
         let def = world.job_definition(citizen.owner, job)?;
@@ -72,6 +72,10 @@ pub(super) fn layout(world: &GameWorld, citizen: &Citizen, view_size: Vec2) -> T
     let span_x = (max_x - min_x).max(0.0);
     let max_depth = nodes.iter().map(|n| n.depth).max().unwrap_or(0);
 
+    //按节点最小间距决定滚动方向，再在剩余空间内排版，避免横向滚动条挤出一条空的纵向滚动区。
+    let minimum = vec2(span_x * MIN_STEP_X + PAD_X * 2.0, max_depth as f32 * MIN_STEP_Y + PAD_TOP + PAD_BOTTOM);
+    let scroll_axes = crate::ui_game_skin::scroll_axes(minimum, view_size, bar);
+    let view_size = view_size - vec2(f32::from(scroll_axes[1]), f32::from(scroll_axes[0])) * bar;
     let step_x = if span_x > 0.0 {
         ((view_size.x - PAD_X * 2.0) / span_x).clamp(MIN_STEP_X, MAX_STEP_X)
     } else {
@@ -101,6 +105,6 @@ pub(super) fn layout(world: &GameWorld, citizen: &Citizen, view_size: Vec2) -> T
         nodes: placed,
         canvas_size: vec2(canvas_w, canvas_h),
         step_x,
-        scrollable: canvas_w > view_size.x + 1.0 || canvas_h > view_size.y + 1.0,
+        scroll_axes,
     }
 }

@@ -132,6 +132,7 @@ impl SpatialLayer {
 //场景索引按版本和数组长度更新。插入、移动、拾取标记变更时更新版本，单独删除由长度变化识别。
 #[derive(Default)]
 pub struct LayoutRevisions {
+    pub sight: u64,
     pub buildings: u64,
     pub nodes: u64,
     pub items: u64,
@@ -178,6 +179,8 @@ pub struct SpatialGrid {
     pub citizens: SpatialLayer,
     pub hostiles: SpatialLayer,
     pub loose_items: SpatialLayer,
+    //服务端派工按物品变化更新散货和堆场目录。
+    pub(crate) cargo: std::sync::OnceLock<crate::hauling::GroundCargo>,
     pub furniture: SpatialLayer,
     pub(crate) appeal_items: Option<(u64, usize)>,
     //地面餐食按物品布局维护下标，份数、归属、预订和过期状态在取餐时判断。

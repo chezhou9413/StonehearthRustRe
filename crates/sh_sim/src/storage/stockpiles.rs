@@ -7,6 +7,7 @@ use std::collections::HashSet;
 impl GameWorld {
     //删区、读档或联机替换货位列表后，重新绑定每一层的仓位下标。
     pub(crate) fn rebuild_stockpile_lookup(&mut self) {
+        self.spatial.cargo.take();
         self.stockpile_lookup.clear();
         self.stockpile_lookup.extend(self.stockpile_slots.iter().enumerate().map(|(i, s)| (s.cell, i)));
     }
@@ -88,6 +89,7 @@ impl GameWorld {
         d.stored_slot = Some(si);
         d.marked_for_loot = false;
         d.haul_retry_at = 0.0;
+        if let Some(cargo) = self.spatial.cargo.get_mut() { cargo.store(index, zone.id, d.kind); }
         true
     }
 

@@ -22,6 +22,8 @@ pub(crate) struct Plan {
     active: BTreeSet<usize>,
     exposed: BTreeSet<usize>,
     infill: Vec<Infill>,
+    support_revision: Option<u64>,
+    stands: FastMap<usize, (u64, Vec<IVec3>)>,
     slot: Vec<usize>,
     remaining_by_material: [u32; 4],
     pieces: Vec<Piece>,
@@ -42,6 +44,7 @@ pub(crate) struct Plan {
 struct Infill {
     core: bool,
     waiting: u8,
+    supported: bool,
 }
 
 //常规工位优先，人员充足时接做相邻构件，主工序无空位才跨段补位。
@@ -54,12 +57,14 @@ fn covers(p: IVec3) -> impl Iterator<Item = IVec3> {
         .flat_map(move |d| [p + d + IVec3::Y, p + d + IVec3::Y * 2])
 }
 
+//相连构件共享工序、可施工高度和支撑检查范围。
 #[derive(Debug, Default, Clone, PartialEq)]
 struct Piece {
     lo: IVec3,
     hi: IVec3,
     depth: u32,
     remaining: Vec<usize>,
+    support_revision: Option<u64>,
     levels: Vec<usize>,
     suspended: bool,
     pending: usize,
@@ -443,6 +448,8 @@ impl Plan {
     pub(super) fn placed(&mut self, idx: usize, voxels: &[SiteVoxel]) {
         let voxel = &voxels[idx];
         self.request_workers = true;
+        self.stands.remove(&idx);
+        self.support_revision = None;
         if self.infill[idx].core {
             for p in covers(voxel.world_cell) {
                 if let Some(&j) = self.cells.get(&p) && j != NONE { self.infill[j].waiting -= 1; }

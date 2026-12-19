@@ -13,9 +13,10 @@ use crate::error::{AssetError, Result};
 use crate::mod_manager::DiscoveredMod;
 use crate::paths::AssetPaths;
 
-//原版挂载仅提供表现资源、词典和建筑蓝图。玩法 JSON 即使在外部包里存在也不可见。
+//原版挂载提供表现资源、词典、建筑蓝图和署名声明，玩法定义仍由核心模组提供。
 fn external_asset(rel: &str) -> bool {
     match rel.rsplit_once('.').map(|(_, ext)| ext) {
+        Some("html") => rel == "ui/shell/about/attributions.html",
         Some("json") => ["locales/", "data/saved_objects/", "data/rigs/", "data/effects/",
             "data/horde/", "data/materials/", "data/models/", "data/sounds/", "data/debug_shapes/",
             "renderers/"].iter().any(|prefix| rel.starts_with(prefix)),

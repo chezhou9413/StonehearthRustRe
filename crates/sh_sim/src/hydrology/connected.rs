@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, VecDeque};
-use glam::IVec3;
+use glam::{IVec2, IVec3};
 use super::{GameWorld, HORIZ, MAX_WATER_MASS, blocked, enqueue_neighbors, enqueue_water, get_mass, set_mass};
 
 //每个 16³ 区块用 512 字节记录访问状态，跨水文步保留队列和位图。
@@ -56,10 +56,21 @@ fn head(world: &GameWorld, p: IVec3) -> i32 {
 const PORTS: usize = 32;
 const PRESSURE_LIMIT: usize = 256;
 
+//只保留上一次在单个水文步内完成的连通搜索，跨步中的地形变化不会污染复用结果。
+struct Channel {
+    base: IVec3,
+    lo: IVec2,
+    hi: IVec2,
+    revision: u64,
+    cost: usize,
+}
+
 //记录暗渠两端的水位和还没搜索完的水柱。
 #[derive(Default)]
 pub(super) struct Survey {
     seen: Visited,
+    channel: Option<Channel>,
+    caps: Vec<IVec3>,
     queue: VecDeque<IVec3>,
     ascent: Option<IVec3>,
     descent: Option<IVec3>,
@@ -69,15 +80,15 @@ pub(super) struct Survey {
 }
 
 impl Survey {
-    //开放水面只参与交换，有顶水柱才向下逐层探查侧面通道。
-    fn surface(&mut self, world: &GameWorld, cap: IVec3) {
+    //水路不变时也要读取最新水位，保留原来的同高接口顺序。
+    fn surface(&mut self, world: &GameWorld, cap: IVec3) -> bool {
         let h = head(world, cap);
         Self::keep(&mut self.high, -h, cap);
         let covered = blocked(world, cap + IVec3::Y);
-        if covered { self.descent = Some(cap); }
         if !covered || get_mass(world, cap) < MAX_WATER_MASS {
             Self::keep(&mut self.low, h, cap);
         }
+        covered
     }
 
     //接口列表始终按水位排序，超出本轮交换量的部分留给后续水文步。
@@ -89,12 +100,43 @@ impl Survey {
         }
     }
 
-    //按格推进竖井和暗渠，深井可以在任意一层暂停。
+    //水格增删、深浅分类变化和施工都会更新局部导航版本。复用时仍计入相同的水文额度。
     pub fn scan(&mut self, world: &GameWorld, base: IVec3, budget: &mut usize) -> bool {
-        if self.root.is_none() {
+        let fresh = self.root.is_none();
+        let before = *budget;
+        if fresh {
+            if let Some(c) = &self.channel && c.base == base && c.cost <= before
+                && world.terrain.nav_area_revision(c.lo, c.hi) == c.revision {
+                *budget -= c.cost;
+                sh_assets::profile::count("水路复用格数", c.cost);
+                for i in 0..self.caps.len() { self.surface(world, self.caps[i]); }
+                return true;
+            }
+            self.channel = None;
+            self.seen.clear();
+            self.caps.clear();
             self.root = Some(base);
             self.queue.push_back(base);
         }
+        if !self.advance(world, budget, fresh) { return false; }
+        if fresh && before - *budget > self.caps.len() && !self.caps.is_empty() {
+            //访问位图以 16 格分页。外扩一格，连通区相邻新开的入口也能使缓存失效。
+            let mut lo = IVec2::MAX;
+            let mut hi = IVec2::MIN;
+            for &[x, _, z] in self.seen.pages.keys() {
+                let p = IVec2::new(x, z) * 16;
+                lo = lo.min(p - IVec2::ONE);
+                hi = hi.max(p + IVec2::splat(16));
+            }
+            self.channel = Some(Channel {
+                base, lo, hi, revision: world.terrain.nav_area_revision(lo, hi), cost: before - *budget,
+            });
+        }
+        true
+    }
+
+    //按格推进竖井和暗渠，开放水面只参与交换，有顶水柱才向下探查侧面通道。
+    fn advance(&mut self, world: &GameWorld, budget: &mut usize, fresh: bool) -> bool {
         while *budget > 0 {
             if let Some(p) = self.descent.take() {
                 *budget -= 1;
@@ -112,7 +154,10 @@ impl Survey {
             if get_mass(world, p) == 0 || !self.seen.insert(p) { continue; }
             let above = p + IVec3::Y;
             if get_mass(world, above) > 0 { self.ascent = Some(above); }
-            else { self.surface(world, p); }
+            else {
+                if fresh { self.caps.push(p); }
+                if self.surface(world, p) { self.descent = Some(p); }
+            }
         }
         self.ascent.is_none() && self.descent.is_none() && self.queue.is_empty()
     }
@@ -123,7 +168,7 @@ impl Survey {
             || self.descent == Some(p) || self.ascent == Some(p)) { self.clear(); }
     }
 
-    //下一轮从最新地形重新获取接口。
+    //清空本轮的水头。完成的连通区保留位图供相同入口复用。
     pub fn clear(&mut self) {
         self.root = None;
         self.queue.clear();
@@ -131,7 +176,7 @@ impl Survey {
         self.descent = None;
         self.high.clear();
         self.low.clear();
-        self.seen.clear();
+        if self.channel.is_none() { self.seen.clear(); }
     }
 
     //开放水面从相邻水柱一起抽水，先抽高处，同一高度轮流抽。
@@ -228,7 +273,7 @@ pub(super) fn equalize(world: &mut GameWorld, channels: &[IVec3]) {
             continue;
         }
         if scan.root.is_some_and(|root| root != cell) || budget == 0 {
-            if !scan.seen.contains(cell) { enqueue_water(world, cell); }
+            if scan.root.is_none() || !scan.seen.contains(cell) { enqueue_water(world, cell); }
             continue;
         }
         if !scan.scan(world, cell, &mut budget) {

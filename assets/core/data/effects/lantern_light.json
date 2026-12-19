@@ -1,0 +1,6 @@
+{
+  "radius": { "start": { "kind": "CONSTANT", "values": [11.5] } },
+  "color": { "start": { "kind": "CONSTANT", "values": [1.0, 0.63, 0.31] } },
+  "intensity": { "over_lifetime": { "kind": "CONSTANT", "values": [1.25] } },
+  "glass": { "#9f956f": 3.7, "#837b5a": 3.25 }
+}

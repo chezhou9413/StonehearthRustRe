@@ -256,6 +256,7 @@ impl GameWorld {
             || node.transplant_item(&self.resources, self.biome, owner).is_none() { return; }
         node.uproot = true;
         self.harvest_index.set_marked(node, Some(owner));
+        self.labor_requests[owner as usize].harvest += 1;
     }
 
     //移除已经解除通行碰撞的采集物并释放占地。
@@ -289,6 +290,7 @@ impl GameWorld {
         if node.harvest_owner.is_none() { self.harvest_index.set_marked(node, Some(owner)); }
         if node.clear_permanently { return; }
         node.clear_permanently = true;
+        self.labor_requests[node.harvest_owner.unwrap() as usize].clear += 1;
         if let Some(id) = node.reserved_by && let Some(i) = self.citizens.iter().position(|c| c.id == id) {
             self.interrupt_disabled_work(i);
         }

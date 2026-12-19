@@ -287,6 +287,8 @@ impl RemoteClientSession {
         for (current, previous) in d.towns.iter().zip(&world.towns) {
             current.story.visits.sync_dragon_gate(&previous.story.visits, &mut world.terrain);
         }
+        let viewer = world.viewer as usize;
+        if !world.towns[viewer].same_scouting(&d.towns[viewer]) { world.spatial.layout.sight += 1; }
         world.towns = d.towns;
         world.town_progression = d.town_progression;
         world.mp_settings = d.mp_settings;

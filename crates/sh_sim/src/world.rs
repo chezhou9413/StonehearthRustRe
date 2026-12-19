@@ -180,6 +180,8 @@ pub struct GameWorld {
     pub dispatch_cursor: usize,
     //每座城只保留一份等待重新派工的职业集合，由下一轮派工取走。
     pub(crate) job_requests: [crate::jobs::JobSet; crate::MAX_TOWNS],
+    //本轮额外通知的闲工人数。实际工作与预约仍由采集点、矿区和货物保存。
+    pub(crate) labor_requests: [crate::scheduler::LaborRequests; MAX_TOWNS],
     pub(crate) next_entity_id: u32,
     pub(crate) next_order_id: u32,
     pub(crate) rng_state: u32,
@@ -369,6 +371,7 @@ impl GameWorld {
             farm_lookup: HashSet::new(),
             dispatch_cursor: 0,
             job_requests: Default::default(),
+            labor_requests: Default::default(),
             next_entity_id: 1,
             next_order_id: 1,
             rng_state,
@@ -827,6 +830,7 @@ impl GameWorld {
         let node = &mut self.harvest_nodes[i];
         if !node.can_harvest(&self.resources) || node.harvest_owner.is_some() { return false; }
         self.harvest_index.set_marked(node, Some(owner));
+        self.labor_requests[owner as usize].harvest += 1;
         true
     }
 
@@ -859,6 +863,7 @@ impl GameWorld {
                 marked += 1;
             }
         }
+        self.labor_requests[owner as usize].harvest += marked;
         marked
     }
 
@@ -897,6 +902,8 @@ impl GameWorld {
         let previous = std::mem::replace(&mut zone.filter, filter);
         if previous == filter { return; }
         if filter.mask & !previous.mask != 0 { self.stockpile_opened(owner, filter); }
+        else { self.request_hauling(owner); }
+        self.spatial.cargo.take();
         for item in &mut self.dropped_items {
             if filter.accepts(item.kind, &self.resources) {
                 continue;
@@ -971,13 +978,16 @@ impl GameWorld {
                 self.storage_removed(i);
             }
         }
-        for item in &mut self.dropped_items {
+        for i in 0..self.dropped_items.len() {
+            let item = &mut self.dropped_items[i];
             let Some(idx) = item.stored_slot else { continue };
             item.stored_slot = remap[idx];
             if item.stored_slot.is_none() {
                 let zone = self.stockpile_slots[idx].zone_id;
-                item.harvest_owner = Some(self.stockpile_zones.iter().find(|z| z.id == zone).expect("货位所属堆场").owner);
+                let owner = self.stockpile_zones.iter().find(|z| z.id == zone).expect("货位所属堆场").owner;
+                item.harvest_owner = Some(owner);
                 item.haul_retry_at = 0.0;
+                self.request_hauling(owner);
             }
         }
         self.stockpile_zones.retain(|zone| remaining.contains(&zone.id));
@@ -1266,6 +1276,7 @@ impl GameWorld {
         self.clear_installation_plants(&furn);
         furn.init_storage(&self.resources);
         self.furniture.push(furn);
+        self.labor_requests[owner as usize].install += 1;
         self.spatial.layout.furniture += 1;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
         id

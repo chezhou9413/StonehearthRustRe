@@ -1562,12 +1562,11 @@ impl GameWorld {
         self.step_trapping(sim_hours);
         self.step_pet_needs(sim_hours);
         self.avoid_wildlife_threats();
-        let handlers: HashMap<u32, u32> = self.citizens.iter().filter_map(|c| {
-            if let CitizenTask::AnimalWork(work) = c.task { work.animal().map(|id| (c.id, id)) } else { None }
-        }).collect();
+        let mut handlers: Option<HashMap<u32, u32>> = None;
         let mut critter_repath_reqs: Vec<(usize, IVec3, Vec<IVec3>)> = Vec::new();
         let mut departing = Vec::new();
-        for (wi, w) in self.wild_critters.iter_mut().enumerate() {
+        for wi in 0..self.wild_critters.len() {
+            let w = &mut self.wild_critters[wi];
             if w.kind == CritterKind::Jacko { continue; }
             w.anim_time += dt;
             if w.hunt.is_some() && !w.available_to_hunt() { w.hunt = None; }
@@ -1610,6 +1609,10 @@ impl GameWorld {
                 continue;
             }
             if let Some(handler) = w.handler {
+                //没有待认领的野生动物时，无需逐个查看居民的工作。
+                let handlers = handlers.get_or_insert_with(|| self.citizens.iter().filter_map(|c| {
+                    if let CitizenTask::AnimalWork(work) = c.task { work.animal().map(|id| (c.id, id)) } else { None }
+                }).collect());
                 if handlers.get(&handler) == Some(&w.id) {
                     //吹哨前停在原地，认领后由家畜的跟随逻辑接管。
                     w.moving = false;
@@ -1637,12 +1640,18 @@ impl GameWorld {
                 w.moving = false;
                 w.idle_timer -= dt;
                 if w.idle_timer <= 0.0 {
-                    w.idle_timer = 2.6 + ((w.id % 4) as f32);
+                    let id = w.id;
+                    w.idle_timer = 2.6 + ((id % 4) as f32);
+                    //城镇共享视野外的普通猎物暂缓闲逛。逃离、受击、孵化和引诱已按原时钟处理。
+                    if w.hunt.is_none() && !self.wildlife_in_view(&self.wild_critters[wi]) {
+                        sh_assets::profile::count("野生动物休息", 1);
+                        continue;
+                    }
                     let start = IVec3::new(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
                     let mut goals = Vec::with_capacity(5);
                     for attempt in 0..5 {
-                        let ang = (w.id as f32) * 1.7 + self.sim_time * 0.43 + (attempt as f32) * 1.3;
-                        let dist = 5.0 + ((w.id + attempt) % 6) as f32;
+                        let ang = (id as f32) * 1.7 + self.sim_time * 0.43 + (attempt as f32) * 1.3;
+                        let dist = 5.0 + ((id + attempt) % 6) as f32;
                         let gx = (p.x + ang.cos() * dist)
                             .clamp(16.0, (self.terrain.size_x() - 16) as f32) as i32;
                         let gz = (p.z + ang.sin() * dist)

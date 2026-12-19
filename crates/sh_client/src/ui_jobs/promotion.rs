@@ -121,7 +121,7 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
     let view_rect = Rect::from_min_max(pos2(inner.left(), bar_rect.bottom() + 4.0), inner.max);
 
     let stamping = state.promotion_stamp_anim.is_some_and(|(id, _, _)| id == c.id);
-    let tree = layout(world, c, view_rect.size());
+    let tree = layout(world, c, view_rect.size(), ui.spacing().scroll.allocated_width());
     //切换居民后若旧选中职业不在当前居民职业树中，回退到其当前职业避免错位。
     if !stamping && !tree.nodes.iter().any(|(n, _)| n.job == state.promotion_selected_job) {
         state.promotion_selected_job = c.job;
@@ -144,7 +144,7 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
         }
     });
     skin::region(ui, locate_rect, |ui| {
-        let tip = if tree.scrollable {
+        let tip = if tree.scroll_axes.contains(&true) {
             "将职业树滚动并居中定位到当前选中的职业节点"
         } else {
             "定位当前选中的职业节点"
@@ -180,7 +180,7 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
     let half_node = NODE_SIZE * 0.5;
 
     skin::region(ui, view_rect, |ui| {
-        egui::ScrollArea::both()
+        egui::ScrollArea::new(tree.scroll_axes)
             .id_salt(("promotion_tree_scroll", c.id))
             .auto_shrink([false, false])
             .show(ui, |ui| {

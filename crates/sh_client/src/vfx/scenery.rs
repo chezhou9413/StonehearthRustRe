@@ -134,7 +134,6 @@ impl ParticleSystem {
         let fire_defs = &self.fire_def_indices;
         let idx_forge_coals = self.idx_forge_coals;
         let idx_torch_fire = self.idx_torch_fire;
-        let idx_lamp_glow = self.idx_lamp_glow;
 
         for item in world.rotten_items() {
             let pos = item.pos;
@@ -279,13 +278,8 @@ impl ParticleSystem {
                             pos + Vec3::Y * 0.85,
                             0.45,
                         ));
-                    } else {
-                        let (idx, y, scale) = if f.uri.contains("torch") {
-                            (idx_torch_fire, 1.35, 0.42)
-                        } else {
-                            (idx_lamp_glow, 1.15, 0.36)
-                        };
-                        out.push(ActiveEmitter::new(idx, pos + Vec3::Y * y, scale));
+                    } else if f.uri.contains("torch") {
+                        out.push(ActiveEmitter::new(idx_torch_fire, pos + Vec3::Y * 1.35, 0.42));
                     }
                 },
             );

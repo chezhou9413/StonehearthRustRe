@@ -2,7 +2,7 @@ use crate::mesh::{InstanceRaw, VoxelVertex};
 
 pub const SHADOW_MAP_SIZE: u32 = 2048;
 
-//保留主深度纹理，用于水面深度快照和屏幕空间遮蔽。
+//水面和屏幕空间遮蔽直接读取不透明场景的深度。
 pub fn create_depth_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("main_depth"),
@@ -15,8 +15,7 @@ pub fn create_depth_texture(device: &wgpu::Device, width: u32, height: u32) -> w
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
-            | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     })
 }

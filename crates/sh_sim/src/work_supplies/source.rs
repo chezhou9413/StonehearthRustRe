@@ -55,12 +55,7 @@ pub(super) fn move_unit(
                 .iter()
                 .position(|d| d.id == id && d.kind == kind && d.reserved_by == Some(who) && quality.is_none_or(|q| q == d.quality)
                     && d.build_voxels == build_voxels && (build_voxels > 0 || world.intact_unit(d)))?;
-            let d = world.dropped_items.swap_remove(at);
-            world.spatial.layout.items += 1;
-            if let Some(slot) = d.stored_slot {
-                world.stockpile_slots[slot].occupied_by = None;
-            }
-            d.as_carried()
+            world.remove_ground_item(at).as_carried()
         }
         Source::Container(id, grade) => {
             if quality.is_some_and(|q| q != grade) { return None; }

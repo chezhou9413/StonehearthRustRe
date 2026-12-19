@@ -1,0 +1,10 @@
+{
+  "tracks": {
+    "mixintypes": { "light2": "remove", "glow2": "remove" },
+    "bright2": {
+      "mixintypes": { "cubemitter": "remove", "loop": "remove" },
+      "type": "light",
+      "light": "file(lantern_light.json)"
+    }
+  }
+}

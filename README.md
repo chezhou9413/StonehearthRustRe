@@ -18,6 +18,12 @@ An unofficial Rust reimplementation for Windows x64. Building requires no game d
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 反馈问题时附上主菜单左下角的版本号、复现步骤和截图。出现闪退时，请在再次启动前保存安装目录里的 `logs/Player.log`。分享日志前先移除私人信息。性能问题可附上同一次采集的 `profile-*.json` 和 `profile-*.jsonl`。
 
+### 试玩版更新公告 · 大型城镇性能优化
+
+居民派工、搬运和寻路会共享计算结果，施工和水流会复用未变化区域的记录。夜间灯光按屏幕区域计算，远处居民的日常动画按画面大小分级更新。
+
+特别感谢 Alviun 在《石炉》模组 [All Of the Compute（AOC）](https://steamcommunity.com/sharedfiles/filedetails/?id=3783969029) 中公开的[优化方案](https://github.com/Alviun/all-of-the-compute)，尤其是减少重复寻路、仓储筛选和水体计算的思路。试玩版已内置这些优化，无需另装 AOC。
+
 ### 更新已安装的试玩版
 
 关闭客户端和独立服务端，直接运行新的安装包。向导会显示当前 Windows 用户已安装的版本、安装包版本和覆盖位置。核对路径后选择「覆盖更新」即可，无需先卸载。版本号相同时可选择「同版本修复」，安装包版本较低时会另行提示确认降级。

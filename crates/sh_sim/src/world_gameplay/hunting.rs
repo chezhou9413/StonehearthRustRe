@@ -41,7 +41,13 @@ impl GameWorld {
     //按编号分批观察。交战后数组可能已重排，只为有观察需求的批次重建一次附近索引。
     pub(super) fn avoid_wildlife_threats(&mut self) {
         if self.tick_count % 5 != 0 || self.wild_critters.is_empty() { return; }
-        let mut indexed = false;
+        let mut residents_indexed = false;
+        let mut hostiles_indexed = false;
+        let mut hunters = [false; crate::MAX_TOWNS];
+        for player in &self.players {
+            hunters[player.player_id as usize] = self.hostile_to_animals(player.player_id);
+        }
+        let may_hunt = hunters.contains(&true);
         let mut nearby = Vec::new();
         for i in 0..self.wild_critters.len() {
             let w = &self.wild_critters[i];
@@ -50,13 +56,19 @@ impl GameWorld {
             let data = self.resources.vanilla.as_ref().expect("动物避险需要物种目录");
             let Some(rules) = w.kind.hunt_species(&data.animal_products).and_then(|s| s.avoidance) else { continue };
             let pos = Vec3::from_array(w.pos);
-            if !indexed {
+            //不躲避中立居民的物种只检查有狩猎行为的王国。没有威胁的一方不重建索引。
+            let watch_towns = (rules.avoid_neutral || may_hunt) && !self.citizens.is_empty();
+            if !watch_towns && self.hostiles.is_empty() { continue; }
+            if watch_towns && !residents_indexed {
                 self.index_active_citizens();
+                residents_indexed = true;
+            }
+            if !hostiles_indexed && !self.hostiles.is_empty() {
                 self.spatial.hostiles.reset(self.terrain.size_x(), self.terrain.size_z());
                 for (j, h) in self.hostiles.iter().enumerate() {
                     if h.hp > 0.0 { self.spatial.hostiles.insert(j, h.pos[0] as i32, h.pos[2] as i32); }
                 }
-                indexed = true;
+                hostiles_indexed = true;
             }
             let radius = rules.max_distance.min(rules.sight);
             let mut best = 0.0;
@@ -69,18 +81,22 @@ impl GameWorld {
                     threat = Some(at);
                 }
             };
-            self.spatial.citizens.query_radius(pos, radius, &mut nearby);
-            for &j in &nearby {
-                let c = &self.citizens[j];
-                if pos.distance_squared(c.pos) > radius * radius || self.on_expedition(c)
-                    || !(rules.avoid_neutral || self.hostile_to_animals(c.owner)) { continue; }
-                consider(c.pos, self.citizen_menace(c));
+            if watch_towns {
+                self.spatial.citizens.query_radius(pos, radius, &mut nearby);
+                for &j in &nearby {
+                    let c = &self.citizens[j];
+                    if pos.distance_squared(c.pos) > radius * radius || self.on_expedition(c)
+                        || !(rules.avoid_neutral || hunters[c.owner as usize]) { continue; }
+                    consider(c.pos, self.citizen_menace(c));
+                }
             }
-            self.spatial.hostiles.query_radius(pos, radius, &mut nearby);
-            for &j in &nearby {
-                let h = &self.hostiles[j];
-                let at = Vec3::from_array(h.pos);
-                if pos.distance_squared(at) <= radius * radius { consider(at, self.hostile_menace(h)); }
+            if hostiles_indexed {
+                self.spatial.hostiles.query_radius(pos, radius, &mut nearby);
+                for &j in &nearby {
+                    let h = &self.hostiles[j];
+                    let at = Vec3::from_array(h.pos);
+                    if pos.distance_squared(at) <= radius * radius { consider(at, self.hostile_menace(h)); }
+                }
             }
             if let Some(at) = threat { self.flee_wildlife(i, at); }
         }

@@ -113,10 +113,8 @@ impl LivestockAnimal {
         }
     }
 
-    //休息后在栏内选取一处通行点。
+    //轮到闲逛时只在本栏内选取一处通行点。
     fn wander(&mut self, p: &PastureZone, terrain: &crate::VoxelWorld, now: f32) {
-        if !self.path.is_empty() || self.idle_timer > 0.0 { return; }
-        self.idle_timer = 3.2 + (self.id % 4) as f32;
         let hash = self.id.wrapping_mul(1103515245) ^ (now * 10.0) as u32;
         let x = p.min_xz[0] + (hash % (p.max_xz[0] - p.min_xz[0] + 1) as u32) as i32;
         let z = p.min_xz[1] + ((hash >> 5) % (p.max_xz[1] - p.min_xz[1] + 1) as u32) as i32;
@@ -168,11 +166,12 @@ impl GameWorld {
             self.follow_shepherd(i, pi, dt);
             return;
         }
-        if a.activity == HerdAction::Waiting {
-            //牧羊人离开城镇或失去任务后，原地等待的动物应恢复自由行动。
-            if self.citizens.iter().any(|c| matches!(c.task, crate::entity::CitizenTask::AnimalWork(w)
-                if w.pasture == a.pasture_id && w.animal() == Some(a.id))) { return; }
-            a.stop_for(HerdAction::Roam);
+        //本步开始时已统一解除失效的牧羊人预约。
+        if a.activity == HerdAction::Waiting { return; }
+        if !check_stray && !a.stray && a.activity == HerdAction::Roam && a.path.is_empty()
+            && a.calories > stats.hungry && a.idle_timer > dt {
+            a.idle_timer -= dt;
+            return;
         }
         let zone = &mut self.pasture_zones[pi];
         let cell = Vec3::from_array(a.pos).floor().as_ivec3();
@@ -191,8 +190,17 @@ impl GameWorld {
                 a.stop_for(HerdAction::Roam);
             }
             if a.slaughter_marked { return; }
-            a.wander(zone, &self.terrain, self.sim_time);
+            if a.path.is_empty() && a.idle_timer <= 0.0 {
+                a.idle_timer = 3.2 + (a.id % 4) as f32;
+                let pos = Vec3::from_array(a.pos);
+                if !self.terrain_visible(pos) {
+                    sh_assets::profile::count("牧场动物休息", 1);
+                    return;
+                }
+                self.livestock[i].wander(&self.pasture_zones[pi], &self.terrain, self.sim_time);
+            }
         }
+        let a = &mut self.livestock[i];
         if !a.path.is_empty() {
             let speed = a.movement_speed(&self.resources, 0.0);
             a.moving = step_along_voxel_path(&self.terrain, &mut a.pos, &mut a.yaw, &mut a.path, speed, dt);

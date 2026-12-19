@@ -2,6 +2,7 @@ mod tracks;
 mod traits;
 mod debris;
 mod waterfall;
+mod surface;
 mod emission;
 mod geometry;
 mod weather;
@@ -90,10 +91,10 @@ pub struct ParticleSystem {
     idx_tonic_strength: usize,
     idx_talisman: usize,
     idx_torch_fire: usize,
-    idx_lamp_glow: usize,
     idx_forge_coals: usize,
     weather: weather::WeatherEffects,
     waterfalls: waterfall::Waterfalls,
+    surface: surface::WaterSurface,
     debris: Vec<debris::Debris>,
     combat: crate::combat_vfx::CombatVisuals,
     active_emitters: Vec<ActiveEmitter>,
@@ -130,12 +131,13 @@ impl ParticleSystem {
         };
 
         //仅供没有独立灯光轨道的炉具使用，营地火塘读取实体的完整效果。
+        let flame = push(&mut defs, "stonehearth/data/horde/particles/fire/fire_red/fire.red.main.cubemitter.json")?;
+        let embers = push(&mut defs, "stonehearth/data/horde/particles/fire/fire_red/fire.red.embers.cubemitter.json")?;
         let fire_def_indices = vec![
             (push(&mut defs, "stonehearth/data/horde/particles/fire/fire_red/fire.red.base.cubemitter.json")?, 0.25),
             (push(&mut defs, "stonehearth/data/horde/particles/fire/fire_red/fire.red.base_dense.cubemitter.json")?, 0.30),
-            (push(&mut defs, "stonehearth/data/horde/particles/fire/fire_red/fire.red.main.cubemitter.json")?, 0.30),
-            (push(&mut defs, "stonehearth/data/horde/particles/fire/fire_red/fire.red.glow.cubemitter.json")?, 0.55),
-            (push(&mut defs, "stonehearth/data/horde/particles/fire/fire_red/fire.red.embers.cubemitter.json")?, 0.35),
+            (flame, 0.30),
+            (embers, 0.35),
         ];
 
         let waterfall = [
@@ -162,9 +164,8 @@ impl ParticleSystem {
         let idx_tonic_energy = push_or(&mut defs, "stonehearth/data/horde/particles/buff/tonic/buff_tonic_energy_large.cubemitter.json", idx_level_up);
         let idx_tonic_strength = push_or(&mut defs, "stonehearth/data/horde/particles/buff/tonic/buff_tonic_strength_large.cubemitter.json", idx_level_up);
         let idx_talisman = push_or(&mut defs, "stonehearth/data/horde/particles/talisman/talisman.cubemitter.json", idx_level_up);
-        let idx_torch_fire = push_or(&mut defs, "stonehearth/data/horde/particles/fire/torch/torch_fire.cubemitter.json", fire_def_indices[2].0);
-        let idx_lamp_glow = push_or(&mut defs, "stonehearth/data/horde/particles/lamp/lamp_glow.cubemitter.json", fire_def_indices[3].0);
-        let idx_forge_coals = push_or(&mut defs, "stonehearth/data/horde/particles/fire/forge_coals.cubemitter.json", fire_def_indices[4].0);
+        let idx_torch_fire = push_or(&mut defs, "stonehearth/data/horde/particles/fire/torch/torch_fire.cubemitter.json", flame);
+        let idx_forge_coals = push_or(&mut defs, "stonehearth/data/horde/particles/fire/forge_coals.cubemitter.json", embers);
 
         let effects = tracks::SceneEffects::load(assets, models, &mut defs);
         Ok(Self {
@@ -190,10 +191,10 @@ impl ParticleSystem {
             idx_tonic_strength,
             idx_talisman,
             idx_torch_fire,
-            idx_lamp_glow,
             idx_forge_coals,
             weather: Default::default(),
             waterfalls: Default::default(),
+            surface: Default::default(),
             debris: Vec::new(),
             combat: Default::default(),
             active_emitters: Vec::new(),
@@ -291,6 +292,7 @@ impl ParticleSystem {
         self.geometry.reset();
         self.weather = Default::default();
         self.waterfalls.clear();
+        self.surface = Default::default();
         self.debris.clear();
         self.combat = Default::default();
         self.active_emitters.clear();

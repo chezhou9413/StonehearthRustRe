@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use egui::{Align2, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{Citizen, CitizenRace, CitizenTask, GameWorld, PlayerCommand, WorkOrderFlags};
@@ -166,14 +164,14 @@ pub(super) fn draw(
     let area = ui.available_rect_before_wrap();
     let multi = world.players.len() > 1;
     let state_id = ui.make_persistent_id("citizen_roster_state");
-    let mut view = ui.data(|d| d.get_temp::<RosterViewState>(state_id)).unwrap_or_default();
+    let mut view = ui.data_mut(|d| d.remove_temp::<RosterViewState>(state_id)).unwrap_or_default();
     if !multi && view.column == 7 { view.column = 0; }
     if view.last_owner != Some(owner) {
         view.query.clear();
         view.idle_only = false;
         view.pending_reposition = true;
         view.last_owner = Some(owner);
-        view.displayed_ids.clear();
+        view.order.clear();
         view.top_anchor = None;
         view.pointer_anchor = None;
         view.last_scroll_y = 0.0;
@@ -185,29 +183,25 @@ pub(super) fn draw(
     let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
     skin::well(ui, tex, assets, body);
 
-    let all_entries: Vec<_> = world.citizens.iter()
-        .filter(|c| c.owner == owner && c.race != CitizenRace::Construct)
-        .map(|citizen| RowEntry {
-            citizen,
-            options: flags(citizen.work_options(world)),
-            job_label: world.job_label(citizen),
-            activity: citizen.status_text(&world.resources),
-        })
-        .collect();
-    let total_count = all_entries.len();
-    let idle_count = all_entries.iter().filter(|e| is_idle_or_standby(e.citizen)).count();
+    let labels = vec![std::cell::OnceCell::new(); world.workshops.len()];
+    let mut entries = Vec::with_capacity(world.citizens.len());
+    let mut idle_count = 0;
+    for c in world.citizens.iter().filter(|c| c.owner == owner && c.race != CitizenRace::Construct) {
+        idle_count += usize::from(is_idle_or_standby(c));
+        entries.push(RowEntry::new(c, &labels[c.job.index()]));
+    }
+    let total_count = entries.len();
 
     let mut filter_changed = std::mem::take(&mut view.pending_reposition);
     let (bar_changed, count_rect) = draw_toolbar(ui, tex, assets, toolbar, idle_count, &mut view, actions);
     filter_changed |= bar_changed;
 
     let terms: Vec<String> = view.query.split_whitespace().map(str::to_lowercase).collect();
-    let mut entries: Vec<_> = all_entries
-        .into_iter()
-        .filter(|e| (!view.idle_only || is_idle_or_standby(e.citizen)) && matches_query(e, &terms))
-        .collect();
-    let matched_count = entries.len();
     let filtered = !terms.is_empty() || view.idle_only;
+    if filtered {
+        entries.retain(|e| (!view.idle_only || is_idle_or_standby(e.citizen)) && matches_query(e, world, &terms));
+    }
+    let matched_count = entries.len();
     let count_color = if matched_count == 0 && total_count > 0 {
         Color32::from_rgb(255, 196, 102)
     } else if filtered {
@@ -284,13 +278,10 @@ pub(super) fn draw(
     //按窗口缩放层坐标判定表体与滚动条命中，避免缩放下误判并防操作滚动条时重排跳行。
     let pointer_in_body = ui.rect_contains_pointer(body_inner);
     let popup_open = ui.memory(|m| m.any_popup_open());
-    if !sort_changed && !filter_changed && !view.displayed_ids.is_empty() && (pointer_in_body || popup_open) {
-        keep_displayed_order(&mut entries, &view.displayed_ids);
-    } else {
-        sort(&mut entries, world, view.column, view.reverse);
-    }
+    let hold = !sort_changed && !filter_changed && !view.order.is_empty() && (pointer_in_body || popup_open);
+    let ids_changed = update_order(&entries, world, &mut view, hold);
     let target_scroll = compute_scroll_target(
-        &entries,
+        ids_changed,
         &view,
         chosen.map(|c| c.id),
         body_inner.height().max(ROW_H),
@@ -333,7 +324,7 @@ pub(super) fn draw(
         }
         let output = scroll.show_rows(ui, ROW_H, entries.len(), |ui, rows| {
             for row in rows {
-                let entry = &entries[row];
+                let entry = &entries[view.order[row].1];
                 let c = entry.citizen;
                 ui.push_id(c.id, |ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
@@ -366,7 +357,7 @@ pub(super) fn draw(
                         if ui.rect_contains_pointer(stats) { state.tutorial_stats_seen = true; }
                     }
                     skin::picture(ui, tex, assets, mood_icon(c.mood_band(&world.resources)), icon(5));
-                    let activity = &entry.activity;
+                    let activity = entry.activity(world);
                     skin::fitted_caption(ui, cell(r, 6).shrink(3.0), Align2::LEFT_CENTER, activity, 16.0, 12.5, Color32::WHITE);
                     let over_mood = ui.rect_contains_pointer(cell(r, 5));
                     if response.clicked() {
@@ -398,6 +389,7 @@ pub(super) fn draw(
                         choose_player(ui, tex, assets, world, owner, Some(c), response, actions);
                     }
                     let active = flags(c.town_work_orders(world));
+                    let options = entry.options(world);
                     for j in 0..4 {
                         let slot = cell(r, 8 + j);
                         if !active[j] {
@@ -405,7 +397,7 @@ pub(super) fn draw(
                         }
                         let rect = Rect::from_center_size(slot.center(), Vec2::splat(32.0));
                         let mut sub = ui.new_child(egui::UiBuilder::new().id_salt((c.id, j)).max_rect(rect));
-                        work_checkbox(&mut sub, tex, assets, world, c, j, entry.options[j], "", actions);
+                        work_checkbox(&mut sub, tex, assets, world, c, j, options[j], "", actions);
                     }
                 });
             }
@@ -419,8 +411,6 @@ pub(super) fn draw(
         view.pending_reposition = true;
         ui.ctx().request_repaint();
     }
-    view.displayed_ids.clear();
-    view.displayed_ids.extend(entries.iter().map(|e| e.citizen.id));
     view.top_anchor = new_top_anchor;
     view.pointer_anchor = new_pointer_anchor;
     view.last_scroll_y = scroll_y;

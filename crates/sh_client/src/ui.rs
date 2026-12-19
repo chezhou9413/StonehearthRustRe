@@ -84,7 +84,7 @@ pub enum SettingsTab {
     Controls,
 }
 
-//关于窗口分别显示试玩版与原版的声明。
+//关于窗口的声明、制作名单和玩家反馈入口。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AboutTab {
     Version,
@@ -92,6 +92,7 @@ pub enum AboutTab {
     License,
     Original,
     Credits,
+    Feedback,
 }
 
 //工坊制作队列操作。

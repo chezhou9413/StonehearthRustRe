@@ -14,6 +14,25 @@ use sh_sim::{CraftOutput, GameWorld, JobId, PlayerCommand, ResourceId};
 use sh_sim::town::InventoryLine;
 use std::collections::BTreeMap;
 
+//整组只占一次布局空间。按滚动裁剪范围直接定位可见行，间隔不响应点击。
+fn visible_cells(ui: &mut Ui, count: usize) -> impl Iterator<Item = (usize, Rect)> + use<> {
+    const SIZE: f32 = 72.0;
+    const GAP: f32 = 4.0;
+    const STRIDE: f32 = SIZE + GAP;
+    let width = ui.available_width();
+    let columns = ((width + GAP) / STRIDE).floor().max(1.0) as usize;
+    let rows = count.div_ceil(columns);
+    let (_, area) = ui.allocate_space(vec2(width, rows as f32 * STRIDE - GAP));
+    let clip = ui.clip_rect();
+    let first = ((clip.top() - area.top()) / STRIDE).floor() as usize;
+    let end = ((clip.bottom() - area.top()) / STRIDE).ceil() as usize;
+    let range = first.min(rows) * columns..(end.min(rows) * columns).min(count);
+    range.map(move |i| {
+        let offset = vec2((i % columns) as f32, (i / columns) as f32) * STRIDE;
+        (i, Rect::from_min_size(area.min + offset, Vec2::splat(SIZE)))
+    })
+}
+
 //筛选和总量固定显示。滚动只影响物品格，单次汇总本城库存并支持定位货源。
 pub(super) fn draw(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, state: &mut UiState,
@@ -41,11 +60,21 @@ pub(super) fn draw(
     skin::fitted_caption(ui, right, Align2::RIGHT_CENTER, &gold, 20.0, 14.0, GOLD);
     ui.interact(footer, base_id.with("capacity"), Sense::hover()).on_hover_text(if full { FULL_TIP.to_owned() }
         else { format!("历史最高人口 {} 人。每人增加 150 件，最低上限 1200 件。箱柜只提供存放位置。", town.peak_population) });
+    if body.height() <= 0.0 || !ui.is_rect_visible(body) { return; }
     let q = state.town_inv_search.trim().to_lowercase();
     let filter = state.town_inv_filter;
     let food_sort = filter == 3 && sort_expiring;
     let lines = world.inventory_lines(owner);
-    if body.height() <= 0.0 { return; }
+    let mut groups = [Vec::new(), Vec::new()];
+    for (&(id, quality), stock) in &lines {
+        let def = world.resources.get(id);
+        let placeable = def.meta.furniture.is_some();
+        if filter == 1 && placeable || filter == 2 && !placeable
+            || filter == 3 && def.meta.food.is_none() || filter == 4 && def.meta.equipment.is_none()
+            || !q.is_empty() && !def.display_name.to_lowercase().contains(&q) && !def.key.to_lowercase().contains(&q)
+        { continue; }
+        groups[usize::from(placeable)].push((id, quality, stock));
+    }
     skin::region(ui, body, |ui| {
         let inner_w = ui.available_width().max(1.0);
         let inner_h = ui.available_height().max(0.0);
@@ -58,30 +87,22 @@ pub(super) fn draw(
             ui.set_max_width(ui.available_width());
             ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
             let mut any = false;
-            for placeable in [false, true] {
-                let mut entries: Vec<_> = lines.iter().filter(|&(&(id, _), _)| {
-                    let def = world.resources.get(id);
-                    def.meta.furniture.is_some() == placeable && !(filter == 1 && placeable) && !(filter == 2 && !placeable)
-                        && (filter != 3 || def.meta.food.is_some()) && (filter != 4 || def.meta.equipment.is_some())
-                        && (q.is_empty() || def.display_name.to_lowercase().contains(&q) || def.key.to_lowercase().contains(&q))
-                }).collect();
+            for (placeable, mut entries) in [false, true].into_iter().zip(groups) {
                 if entries.is_empty() { continue; }
                 if food_sort {
-                    entries.sort_by_key(|&(&(id, quality), stock)| (stock.expires_first.unwrap_or(u64::MAX), id, quality));
+                    entries.sort_unstable_by_key(|&(id, quality, stock)| (stock.expires_first.unwrap_or(u64::MAX), id, quality));
                 }
                 any = true;
                 ui.strong(if placeable { "可放置成品" } else { "物资" });
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(4.0);
-                    for (&(id, quality), stock) in entries {
+                ui.scope(|ui| {
+                    for (i, r) in visible_cells(ui, entries.len()) {
+                        let (id, quality, stock) = entries[i];
                         let seed = stock.physical_available > 0 && world.can_use_seed(owner, id);
                         let tonic = world.resources.tonics().find(id).filter(|_| stock.physical_available > 0);
                         let can_place = !seed && placeable && stock.available > 0;
                         let can_locate = !stock.drops.is_empty() || !stock.containers.is_empty();
                         let interactive = seed || tonic.is_some() || can_place || can_locate;
                         let sense = if interactive { Sense::click() } else { Sense::hover() };
-                        let (_, r) = ui.allocate_space(Vec2::splat(72.0));
-                        if !ui.is_rect_visible(r) { continue; }
                         let mut response = ui.interact(r, base_id.with(("inv_item", owner, id, quality)), sense);
                         let def = world.resources.get(id);
                         skin::border(ui, tex, assets, "stonehearth/ui/root/css/images/gui/well2.png", r, [7.0, 11.0, 7.0, 14.0]);
@@ -191,7 +212,7 @@ fn reserves(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &G
     };
     if owner == 0 { world.crafted_items.iter().for_each(&mut add_other); }
     else if let Some(player) = world.players.iter().find(|p| p.player_id == owner) { player.reserve_items.iter().for_each(add_other); }
-    other.retain(|(name, _)| name.to_lowercase().contains(q));
+    if !q.is_empty() { other.retain(|(name, _)| name.to_lowercase().contains(q)); }
     let mut any = !other.is_empty();
     if any {
         ui.heading("其他成品");

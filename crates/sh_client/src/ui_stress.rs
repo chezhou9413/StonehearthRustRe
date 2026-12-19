@@ -362,7 +362,8 @@ pub fn draw_stress_report_modal(
             //在小窗口或放大 HUD 时沿原报告画布滚动，底部四个操作始终可达。
             ui.set_min_size(viewport);
             ui.set_max_size(viewport);
-            egui::ScrollArea::both()
+            let axes = crate::ui_game_skin::scroll_axes(Vec2::new(win_w, win_h), viewport, ui.spacing().scroll.allocated_width());
+            egui::ScrollArea::new(axes)
                 .id_salt("performance_report")
                 .max_width(viewport.x)
                 .max_height(viewport.y)

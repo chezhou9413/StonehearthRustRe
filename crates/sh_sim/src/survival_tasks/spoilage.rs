@@ -49,6 +49,7 @@ fn ground(world: &mut GameWorld, interrupted: &mut Vec<u32>) -> bool {
                 std::num::NonZeroU32::new(world.alloc_entity_id())
             } else { None };
             let item = &mut world.dropped_items[i];
+            if item.stored_slot.is_some() { world.spatial.cargo.take(); }
             item.kind = rotten.resource_id();
             item.quality = rotten.quality;
             item.maker = None;
@@ -57,8 +58,7 @@ fn ground(world: &mut GameWorld, interrupted: &mut Vec<u32>) -> bool {
             item.reserved_by = None;
             item.haul_retry_at = 0.0;
         } else {
-            let item = world.dropped_items.swap_remove(i);
-            if let Some(slot) = item.stored_slot { world.stockpile_slots[slot].occupied_by = None; }
+            world.remove_ground_item(i);
         }
         changed = true;
     }

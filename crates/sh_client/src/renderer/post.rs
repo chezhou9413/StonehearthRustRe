@@ -7,7 +7,6 @@ pub const SCENE_FORMAT: Format = Format::Rgba16Float;
 struct Targets {
     color: gpu::TextureView,
     particle_glow: gpu::TextureView,
-    opaque: gpu::Texture,
     water: gpu::BindGroup,
     bright: gpu::TextureView,
     blur: gpu::TextureView,
@@ -17,13 +16,14 @@ struct Targets {
     groups: [gpu::BindGroup; 6],
 }
 
+//渲染管线和显示选项跨帧保留，切换分辨率时只更换中间纹理。
 pub(super) struct Post {
     water_layout: gpu::BindGroupLayout,
     pipelines: [gpu::RenderPipeline; 6],
     tables: [gpu::TextureView; 2],
     sampler: gpu::Sampler,
     settings: gpu::Buffer,
-    gamma: bool,
+    flags: [u32; 4],
     targets: Targets,
 }
 
@@ -86,9 +86,10 @@ impl Post {
             mag_filter: gpu::FilterMode::Linear, min_filter: gpu::FilterMode::Linear,
             ..Default::default()
         });
-        let settings = device.create_buffer(&gpu::BufferDescriptor {
-            label: Some("post_options"), size: 16,
-            usage: gpu::BufferUsages::UNIFORM | gpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+        let flags = [1, 1, 1, u32::from(!output.is_srgb())];
+        let settings = device.create_buffer_init(&gpu::util::BufferInitDescriptor {
+            label: Some("post_options"), contents: bytemuck::cast_slice(&flags),
+            usage: gpu::BufferUsages::UNIFORM | gpu::BufferUsages::COPY_DST,
         });
         let water_layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
             label: Some("water_opaque_depth"),
@@ -102,7 +103,7 @@ impl Post {
             }],
         });
         let targets = Targets::new(device, depth, depth_view, &water_layout, &pipelines, &tables, &sampler, &settings);
-        Ok(Self { water_layout, pipelines, tables, sampler, settings, gamma: !output.is_srgb(), targets })
+        Ok(Self { water_layout, pipelines, tables, sampler, settings, flags, targets })
     }
 
     //保留管线和查询表，只更新窗口相关的贴图。
@@ -118,15 +119,14 @@ impl Post {
     //仅接收材质声明的泛光，和场景颜色共用深度及分辨率。
     pub fn particle_glow(&self) -> &gpu::TextureView { &self.targets.particle_glow }
 
-    //在透明物体进入场景前保留河床深度。
-    pub fn copy_depth(&self, encoder: &mut gpu::CommandEncoder, depth: &gpu::Texture) {
-        encoder.copy_texture_to_texture(depth.as_image_copy(), self.targets.opaque.as_image_copy(), depth.size());
-    }
-
     //所有后处理都在游戏界面之前完成，文字与按钮不参与边缘检测和泛光。
-    pub fn draw(&self, queue: &gpu::Queue, encoder: &mut gpu::CommandEncoder, output: &gpu::TextureView, options: [bool; 3]) {
+    pub fn draw(&mut self, queue: &gpu::Queue, encoder: &mut gpu::CommandEncoder, output: &gpu::TextureView, options: [bool; 3]) {
         let [ao, glow, aa] = options;
-        queue.write_buffer(&self.settings, 0, bytemuck::cast_slice(&[ao as u32, glow as u32, aa as u32, self.gamma as u32]));
+        let flags = [ao as u32, glow as u32, aa as u32, self.flags[3]];
+        if self.flags != flags {
+            self.flags = flags;
+            queue.write_buffer(&self.settings, 0, bytemuck::cast_slice(&flags));
+        }
         let t = &self.targets;
         let views = [&t.bright, &t.blur, &t.composed, &t.edges, &t.weights, output];
         for (i, view) in views.into_iter().enumerate() {
@@ -168,11 +168,9 @@ impl Targets {
         let composed = make("composed", Format::Rgba8UnormSrgb, 1);
         let edges = make("smaa_edges", Format::Rg8Unorm, 1);
         let weights = make("smaa_weights", Format::Rgba8Unorm, 1);
-        let opaque = device.create_texture(&texture("opaque_depth", w, h, Format::Depth32Float,
-            Usage::COPY_DST | Usage::TEXTURE_BINDING));
         let water = device.create_bind_group(&gpu::BindGroupDescriptor {
             label: Some("riverbed"), layout: water_layout,
-            entries: &[view_entry(0, &opaque.create_view(&Default::default()))],
+            entries: &[view_entry(0, depth_view)],
         });
         let bind = |i: usize, entries: &[gpu::BindGroupEntry]| device.create_bind_group(&gpu::BindGroupDescriptor {
             label: Some("scene_post"), layout: &pipelines[i].get_bind_group_layout(0), entries,
@@ -187,6 +185,6 @@ impl Targets {
             bind(4, &[view_entry(3, &edges), view_entry(4, &tables[0]), view_entry(5, &tables[1]), linear()]),
             bind(5, &[view_entry(0, &composed), view_entry(7, &weights), linear(), flags()]),
         ];
-        Self { color, particle_glow, opaque, water, bright, blur, composed, edges, weights, groups }
+        Self { color, particle_glow, water, bright, blur, composed, edges, weights, groups }
     }
 }

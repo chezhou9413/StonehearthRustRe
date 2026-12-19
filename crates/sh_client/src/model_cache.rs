@@ -171,6 +171,7 @@ pub struct ModelCache {
     pub scaffold_top: GpuMesh,
     pub ladder_segment: GpuMesh,
     entity_meshes: HashMap<String, Option<Arc<GpuMesh>>>,
+    lamp_glass: Vec<([f32; 3], f32)>,
     pub(crate) flights: HashMap<sh_sim::ProjectileKind, flight::Visual>,
     pub(crate) gizmo_models: HashMap<ResourceId, gizmo::GizmoModel>,
     pub(crate) workshop_models: HashMap<String, workshop::WorkshopModel>,
@@ -597,6 +598,7 @@ impl ModelCache {
             scaffold_top,
             ladder_segment,
             entity_meshes,
+            lamp_glass: fixture::lamp_glass(assets)?,
             flights,
             gizmo_models: HashMap::new(),
             workshop_models: HashMap::new(),
@@ -817,6 +819,12 @@ impl ModelCache {
     //自定义远程主手的第一帧兼作持枪待机，身体和握点按相同进度混合。
     pub fn sample_armed_part(&self, rig_kind: CitizenRigKind, citizen: &crate::motion::Pose,
         entity_mat: Mat4, bone_name: &str, shot: Option<&RigAnimation>) -> Mat4 {
+        entity_mat * self.local_bone(rig_kind, citizen, bone_name, shot)
+    }
+
+    //将动作和过渡混合到模型局部空间，移动时可复用同一姿态。
+    pub(crate) fn local_bone(&self, rig_kind: CitizenRigKind, citizen: &crate::motion::Pose,
+        bone_name: &str, shot: Option<&RigAnimation>) -> Mat4 {
         let rig = &self.rigs[rig_kind as usize];
         let fallback_pose = || sh_assets::rig::BonePose {
             pos: rig
@@ -862,7 +870,7 @@ impl ModelCache {
             cur
         };
 
-        entity_mat * Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pose.pos)
+        Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pose.pos)
     }
 
     //装备变体已由实体定义选定，同一模型按所用骨架的头部或躯干枢轴缓存。
@@ -994,10 +1002,21 @@ impl ModelCache {
             self.entity_meshes.insert(uri.to_owned(), mesh);
             return ready;
         }
-        if entry.is_portal {
+        let lamp = entry.resource_id.is_some_and(|id| assets.resources.get(id).meta.lamp.is_some());
+        if entry.is_portal || lamp {
             let mesh = fixture::preview_mesh(assets, entry)
-                .map(|data| Arc::new(GpuMesh::upload(device, &data, uri)))
-                .inspect_err(|err| log::warn!("加载门窗 {uri} 失败，{err}")).ok();
+                .map(|mut data| {
+                    //材质值 0 和 1 已用于普通表面，超过 1 的部分记录玻璃自发光强度。
+                    if lamp {
+                        for v in &mut data.vertices {
+                            if let Some((_, power)) = self.lamp_glass.iter().find(|(rgb, _)| *rgb == v.color) {
+                                v.ao_spec[1] = 1.0 + power;
+                            }
+                        }
+                    }
+                    Arc::new(GpuMesh::upload(device, &data, uri))
+                })
+                .inspect_err(|err| log::warn!("加载配件 {uri} 失败，{err}")).ok();
             let ready = mesh.is_some();
             self.entity_meshes.insert(uri.to_owned(), mesh);
             return ready;

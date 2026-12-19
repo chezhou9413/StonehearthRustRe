@@ -104,6 +104,24 @@ impl UiTextures {
         self.active_kingdom = kingdom;
     }
 
+    //首次查看反馈群时，只上传分享卡中的方形二维码和四周留白。
+    pub fn feedback_qr(&mut self, ctx: &Context) -> Option<TextureHandle> {
+        const KEY: &str = "embedded:qq_feedback";
+        if let Some(icon) = self.dynamic_icons.get(KEY) {
+            return icon.clone();
+        }
+        let icon = image::load_from_memory(include_bytes!("../assets/qq_feedback.jpg"))
+            .inspect_err(|err| log::error!("解码反馈群二维码失败，{err}"))
+            .ok()
+            .map(|card| {
+                let qr = card.crop_imm(160, 705, 960, 960).into_rgb8();
+                let size = [qr.width() as usize, qr.height() as usize];
+                ctx.load_texture(KEY, ColorImage::from_rgb(size, qr.as_raw()), TextureOptions::LINEAR)
+            });
+        self.dynamic_icons.insert(KEY.to_owned(), icon.clone());
+        icon
+    }
+
     //休耕时直接用常驻图，作物图标在窗口首次显示时读取。
     pub fn crop_icon(&mut self, ctx: &Context, assets: &AssetDatabase, crop: Option<CropId>) -> TextureHandle {
         crop.and_then(|id| assets.crops.get(id).icon_path.as_deref())

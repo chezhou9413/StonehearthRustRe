@@ -63,7 +63,10 @@ impl GameWorld {
             *explored |= now;
         }
         self.spatial.next_visible = next;
-        if changed { self.rev_world_state = self.rev_world_state.wrapping_add(1); }
+        if changed {
+            self.spatial.layout.sight += 1;
+            self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        }
     }
 
     //地形光照与目标判定共用分辨率。
@@ -107,21 +110,28 @@ impl GameWorld {
         }
         known.clear();
         known.extend(rows.iter().enumerate().filter_map(|(i, &bits)| (bits != 0).then_some((i as u32, bits))));
+        self.spatial.layout.sight += 1;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
-    //渲染共享视野时叠加本城的战役探索记录。客机选择营地期间仍能查看整张地形。
-    pub fn sync_terrain_sight(&self, words: &mut Vec<[u32; 2]>) -> (bool, u32, u32) {
+    //客机选址期间保持全图可见。切换城镇后需要重新叠加当地的战役探索记录。
+    pub fn terrain_sight_revision(&self) -> Option<(u8, u64)> {
         if self.terrain_visibility.is_empty()
             || self.viewer != 0 && self.players.iter().any(|p| p.player_id == self.viewer && !p.is_camp_placed)
         {
-            words.clear();
-            return (false, 0, 0);
+            return None;
         }
+        Some((self.viewer, self.spatial.layout.sight))
+    }
+
+    //合并共享视野和本城探索记录，只返回实际变化的行段。
+    pub fn sync_terrain_sight(&self, words: &mut Vec<[u32; 2]>) -> (std::ops::Range<usize>, u32, usize) {
         let (step, stride) = self.visibility_grid();
+        let stride = stride as usize;
         let mut known = self.town(self.viewer).scouted_terrain.iter().peekable();
-        let mut changed = words.len() != self.terrain_visibility.len();
+        let first = words.len() != self.terrain_visibility.len();
         words.resize(self.terrain_visibility.len(), [0, 0]);
+        let mut rows = if first { 0..words.len() / stride } else { 0..0 };
         for (i, (dst, &src)) in words.iter_mut().zip(&self.terrain_visibility).enumerate() {
             let mut bits = src;
             if let Some(&(_, mask)) = known.next_if(|&&(index, _)| index as usize == i) {
@@ -129,10 +139,11 @@ impl GameWorld {
             }
             if *dst != bits {
                 *dst = bits;
-                changed = true;
+                if rows.is_empty() { rows.start = i / stride; }
+                if !first { rows.end = i / stride + 1; }
             }
         }
-        (changed, step, stride)
+        (rows, step, stride)
     }
 
     //索引与着色器一致。地图外的坐标不能卷入相邻行。

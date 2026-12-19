@@ -6,7 +6,7 @@ use sh_sim::{AnimState, CitizenTask, GameWorld, nav::FastIdMap};
 
 use super::prepare::VisibleCitizen;
 use crate::model_cache::ModelCache;
-use crate::motion::bed_yaw;
+use crate::motion::mounted_yaw;
 
 //伤员相对救援者横向躺卧。只取挂点的旋转与位置，身体尺寸仍由伤员自己的骨架决定。
 pub(super) fn attach(world: &GameWorld, models: &ModelCache, visible: &mut [VisibleCitizen],
@@ -36,7 +36,7 @@ pub(super) fn attach(world: &GameWorld, models: &ModelCache, visible: &mut [Visi
             } else if let Some(id) = bed_id {
                 let Some(&slot) = furniture.get(&id) else { continue; };
                 let bed = &world.furniture[slot];
-                (bed.mounted_position(&world.resources), bed_yaw(bed.yaw), weight)
+                (bed.mounted_position(&world.resources), mounted_yaw(bed.yaw), weight)
             } else {
                 (dest_cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5), pose.yaw - FRAC_PI_2, weight)
             };
