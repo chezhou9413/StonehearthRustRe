@@ -6,14 +6,14 @@ use super::Pit;
 use crate::embark::CitizenGender;
 use crate::scheduler::interrupt_citizen_task;
 use crate::work_supplies::face;
-use crate::{AnimState, CitizenTask, GameWorld};
+use crate::{AnimState, GameWorld};
 
 //同一个落脚格只能由一位居民使用，行走途中也保留位置。
 #[derive(Clone, Copy)]
 pub(crate) struct Seat {
     owner: u8,
     pit: u32,
-    cell: IVec3,
+    pub(crate) cell: IVec3,
 }
 
 //围坐点与火塘同层，隔墙、悬空和梯子上的点不参与选择。
@@ -25,24 +25,16 @@ fn available(world: &GameWorld, pit: Pit, cell: IVec3) -> bool {
 }
 
 //有空闲居民时统一计算这一轮可用的位置。
-pub(crate) fn seats(world: &GameWorld) -> Vec<Seat> {
+pub(crate) fn seats(world: &GameWorld, occupied: &HashSet<IVec3>) -> Vec<Seat> {
     let mut free = Vec::new();
     let offsets = &world.resources.vanilla.as_ref().expect("围炉需要火塘定义").firepit.seats;
     for pit in world.firepits().filter(|p| p.state.is_lit()) {
         for &[dx, dz] in offsets {
             let cell = pit.pos.floor().as_ivec3() + IVec3::new(dx, 0, dz);
-            if available(world, pit, cell) {
+            if !occupied.contains(&cell) && available(world, pit, cell) {
                 free.push(Seat { owner: pit.owner, pit: pit.id, cell });
             }
         }
-    }
-    if !free.is_empty() {
-        let mut occupied = HashSet::new();
-        for c in &world.citizens {
-            if let CitizenTask::AdmireFire { seat, .. } = c.task { occupied.insert(seat); }
-            if c.path.is_empty() { occupied.insert(c.cell_pos()); }
-        }
-        free.retain(|s| !occupied.contains(&s.cell));
     }
     free
 }

@@ -55,7 +55,7 @@ pub(crate) fn crafting_appeal(world: &mut GameWorld, i: usize) {
     add_vanilla_thought(c, catalog, &level.thought_crafting, "工作环境", 0, f32::MAX);
 }
 
-//采集、播种、收获和摆放植物共用原版可叠加的想法。
+//采集、播种、收获和摆放植物共用可叠加的想法。
 pub(crate) fn plant_contact(world: &mut GameWorld, i: usize) {
     let c = &mut world.citizens[i];
     if c.has_trait_uri("stonehearth:traits:green_thumb") {

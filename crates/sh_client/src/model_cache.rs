@@ -51,7 +51,7 @@ pub struct RiggedPart {
     pub mesh: GpuMesh,
 }
 
-// 居民骨骼族类（用于匹配原版独立骨架、动作目录、装备枢轴与渲染缩放）
+//居民骨骼族类（用于匹配独立骨架、动作目录、装备枢轴与渲染缩放）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum CitizenRigKind {
@@ -142,12 +142,12 @@ pub fn harvest_bucket(kind: HarvestKind, depleted: bool) -> usize {
     }
 }
 
-//全部原版体素模型与骨骼动画缓存
+//全部体素模型与骨骼动画缓存
 pub struct ModelCache {
     pub camp_standard: GpuMesh,
     //三大派系各自对应的基础营地旗帜与 3 种升级建城旗帜（[kingdom][0=营地旗,1=活力,2=力量,3=巧思]）。
     camp_banners: [[Option<GpuMesh>; 4]; 3],
-    //原版 4 支战斗小队的 3D 战术旗帜模型（party_command_marker_1..4.qb）。
+    //4 支战斗小队的 3D 战术旗帜模型（party_command_marker_1..4.qb）。
     party_banners: [Option<GpuMesh>; 4],
     pub firepit: GpuMesh,
     pub oak_trees: HashMap<(Season, u8), GpuMesh>,
@@ -365,7 +365,7 @@ impl ModelCache {
             mason_hammer, pestle, mortar,
         ];
 
-        // 加载原版脚手架立柱/顶板与攀爬木梯单节模型（均归一化到中心对齐 [-5..5, 0..H, -5..5]）
+        //将脚手架和木梯的单节模型居中并统一底面高度。
         let (scaffold_body, scaffold_top) = load_scaffolding_meshes(device, assets)?;
         let ladder_segment = load_centered_qb_mesh(
             device,
@@ -624,7 +624,7 @@ impl ModelCache {
         })
     }
 
-    // 返回指定战斗小队（0..4）对应的原版 3D 战术旗帜网格，缺失时回退营地主旗
+    //返回指定战斗小队（0..4）对应的 3D 战术旗帜网格，缺失时回退营地主旗
     pub fn party_banner_mesh(&self, party_idx: usize) -> &GpuMesh {
         self.party_banners
             .get(party_idx)
@@ -732,7 +732,7 @@ impl ModelCache {
     //账本配件从营地到工地使用同一个模型，保留原账目供中断时退还。
     pub(crate) fn reserve_model(&mut self, world: &sh_sim::GameWorld, key: &str) -> Option<ResourceId> {
         if let Some(&id) = self.reserve_models.get(key) { return Some(id); }
-        let id = world.reserve_resource(key)?;
+        let id = world.resources.find(key)?;
         self.reserve_models.insert(key.to_owned(), id);
         Some(id)
     }
@@ -780,7 +780,7 @@ impl ModelCache {
         if let Some((clip, looping)) = bank.get(&state) {
             return (clip, *looping, true);
         }
-        // 非人类骨架缺失专属剪辑时，优先在同族骨架内按动作语义回退，绝不跨骨架借用人类骨位导致肢体错位
+        //缺少动作时只在同族骨架中查找替代剪辑。
         if matches!(rig_kind, CitizenRigKind::Rabbit | CitizenRigKind::Goblin | CitizenRigKind::Golem | CitizenRigKind::GolemBeetle) {
             let alt = match state {
                 AnimState::PickupFromTable if rig_kind == CitizenRigKind::GolemBeetle => Some(AnimState::CarryPickupMid),
@@ -828,64 +828,47 @@ impl ModelCache {
         entity_mat: Mat4,
         bone_name: &str,
     ) -> Mat4 {
-        self.sample_armed_part(rig_kind, citizen, entity_mat, bone_name, None)
+        entity_mat * self.citizen_bones(rig_kind, citizen, None)(bone_name)
     }
 
-    //自定义远程主手的第一帧兼作持枪待机，身体和握点按相同进度混合。
-    pub fn sample_armed_part(&self, rig_kind: CitizenRigKind, citizen: &crate::motion::Pose,
-        entity_mat: Mat4, bone_name: &str, shot: Option<&RigAnimation>) -> Mat4 {
-        entity_mat * self.local_bone(rig_kind, citizen, bone_name, shot)
-    }
-
-    //将动作和过渡混合到模型局部空间，移动时可复用同一姿态。
-    pub(crate) fn local_bone(&self, rig_kind: CitizenRigKind, citizen: &crate::motion::Pose,
-        bone_name: &str, shot: Option<&RigAnimation>) -> Mat4 {
+    //每名居民只选择一次动作和过渡剪辑，身体、装备与手中物品共用当前帧。
+    pub(crate) fn citizen_bones<'a>(&'a self, rig_kind: CitizenRigKind, citizen: &crate::motion::Pose,
+        shot: Option<&'a RigAnimation>) -> impl Fn(&str) -> Mat4 + 'a {
         let rig = &self.rigs[rig_kind as usize];
-        let fallback_pose = || sh_assets::rig::BonePose {
-            pos: rig
-                .bones
-                .get(bone_name)
-                .copied()
-                .unwrap_or(rig.root_pivot)
-                - rig.root_pivot,
-            rot: glam::Quat::IDENTITY,
-            scale: Vec3::ONE,
-        };
-
-        let sample = |state, time| {
-            if let Some(shot) = shot
-                && crate::motion::Pose::uses_weapon_clip(state)
-            {
-                let t = if state == AnimState::BowShot { time } else { 0.0 };
-                return shot.sample_bone_mode(bone_name, t, false).unwrap_or_else(fallback_pose);
-            }
-            let (clip, looping, has_clip) = match self.variations[rig_kind as usize].clip(citizen, state) {
-                Some(clip) => (clip, true, true),
-                None => self.anim_for_state(rig_kind, state),
-            };
-            let pose = clip.sample_bone_mode(bone_name, time, looping).unwrap_or_else(fallback_pose);
-            if !has_clip {
-                crate::combat_pose::arm_pose(rig, state, time, bone_name, pose)
+        let prepare = |state, mut time| {
+            //自定义射击剪辑的首帧兼作持械待机。
+            let (clip, looping, has_clip) = if let Some(shot) = shot.filter(|_| crate::motion::Pose::uses_weapon_clip(state)) {
+                if state != AnimState::BowShot { time = 0.0; }
+                (shot, false, true)
+            } else if let Some(clip) = self.variations[rig_kind as usize].clip(citizen, state) {
+                (clip, true, true)
             } else {
-                pose
+                self.anim_for_state(rig_kind, state)
+            };
+            let frame = clip.sample_frame(time, looping);
+            move |bone: &str| {
+                let pose = frame(bone).unwrap_or_else(|| sh_assets::rig::BonePose {
+                    pos: rig.bones.get(bone).copied().unwrap_or(rig.root_pivot) - rig.root_pivot,
+                    ..Default::default()
+                });
+                if has_clip { pose } else { crate::combat_pose::arm_pose(rig, state, time, bone, pose) }
             }
         };
-        let cur = sample(citizen.anim_state, citizen.anim_time);
-
-        let pose = if citizen.anim_blend < 0.999 {
-            let prev = sample(citizen.prev_anim_state, citizen.prev_anim_time);
+        let current = prepare(citizen.anim_state, citizen.anim_time);
+        let transition = (citizen.anim_blend < 0.999).then(|| {
             let t = citizen.anim_blend.clamp(0.0, 1.0);
-            let smooth = t * t * (3.0 - 2.0 * t);
-            sh_assets::rig::BonePose {
-                pos: prev.pos.lerp(cur.pos, smooth),
-                rot: prev.rot.slerp(cur.rot, smooth),
-                scale: prev.scale.lerp(cur.scale, smooth),
+            (prepare(citizen.prev_anim_state, citizen.prev_anim_time), t * t * (3.0 - 2.0 * t))
+        });
+        move |bone| {
+            let mut pose = current(bone);
+            if let Some((previous, smooth)) = &transition {
+                let prev = previous(bone);
+                pose.pos = prev.pos.lerp(pose.pos, *smooth);
+                pose.rot = prev.rot.slerp(pose.rot, *smooth);
+                pose.scale = prev.scale.lerp(pose.scale, *smooth);
             }
-        } else {
-            cur
-        };
-
-        Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pose.pos)
+            Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pose.pos)
+        }
     }
 
     //装备变体已由实体定义选定，同一模型按所用骨架的头部或躯干枢轴缓存。
@@ -1072,7 +1055,7 @@ impl ModelCache {
         self.rigged_creatures.contains_key(qb_path)
     }
 
-    // 按需加载并缓存动物/怪物/Boss 的原版逐骨骼动画模板
+    //按需加载并缓存动物/怪物/Boss 的逐骨骼动画模板
     pub fn ensure_rigged_creature(
         &mut self,
         device: &wgpu::Device,
@@ -1090,13 +1073,7 @@ impl ModelCache {
         self.rigged_creatures.get(qb_path).and_then(|c| c.as_ref())
     }
 
-    // 采样居民右手 mainHand 骨骼挂点变换矩阵（供原版斧头/矿镐/全职业工具与武器握持）
-    #[inline]
-    pub fn sample_citizen_hand_matrix_for(&self, rig_kind: CitizenRigKind, citizen: &crate::motion::Pose, entity_mat: Mat4) -> Mat4 {
-        self.sample_citizen_part_matrix_for(rig_kind, citizen, entity_mat, "mainHand")
-    }
-
-    // 采样居民怀抱物品的 carry 骨骼挂点变换矩阵
+    //采样居民怀抱物品的挂点。
     #[inline]
     pub fn sample_citizen_carry_matrix_for(&self, rig_kind: CitizenRigKind, citizen: &crate::motion::Pose, entity_mat: Mat4) -> Mat4 {
         self.sample_citizen_part_matrix_for(rig_kind, citizen, entity_mat, "carry")
@@ -1137,7 +1114,7 @@ fn load_static_qb_mesh(
     Ok(GpuMesh::upload(device, &combined, label))
 }
 
-// 加载 .qb 并将水平中心对齐到 (0, 0)、底面贴齐 y = 0（保证 200+ 种原版家具/梯子放置位置精准不偏移）
+//将模型的水平中心移到原点，底面贴齐 y = 0。
 fn load_centered_qb_mesh(
     device: &wgpu::Device,
     assets: &AssetDatabase,
@@ -1182,7 +1159,7 @@ fn centered_qb_data(assets: &AssetDatabase, uri: &str) -> Result<MeshData, Strin
     Ok(raw)
 }
 
-// 从原版 scaffolding.qb 中拆出立柱格 (scaffold_0_0_0) 与顶部踏板格 (scaffold_0_top_0)
+//从 scaffolding.qb 中拆出立柱格 (scaffold_0_0_0) 与顶部踏板格 (scaffold_0_top_0)
 fn load_scaffolding_meshes(
     device: &wgpu::Device,
     assets: &AssetDatabase,

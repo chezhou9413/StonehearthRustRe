@@ -106,7 +106,7 @@ impl GameWorld {
         }
     }
 
-    //先在根部上方七格内尝试，拥挤时按原版扩大两次范围。
+    //先在根部上方七格内尝试，拥挤时按扩大两次范围。
     fn spread_bramble(&mut self, root: IVec3) {
         for (min, max) in [(0, 7), (6, 18), (12, 29)] {
             for _ in 0..2 {

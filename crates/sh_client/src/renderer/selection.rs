@@ -11,7 +11,7 @@ pub(crate) struct EntitySelection {
 }
 
 impl EntitySelection {
-    //选中对象也持有原版高亮请求，沿用所属方的颜色。
+    //选中对象也持有高亮请求，沿用所属方的颜色。
     pub fn color(self, target: SelectedTarget) -> Option<[f32; 4]> {
         if self.hovered != Some(target) && self.selected != Some(target) {
             return None;
@@ -102,7 +102,7 @@ impl<'a> SelectionInstances<'a> {
     }
 }
 
-//在深度测试后的几何蒙版上画原版两物理像素的内轮廓。
+//在深度测试后的几何蒙版上画两物理像素的内轮廓。
 pub(super) struct SelectionRenderer {
     mask: wgpu::RenderPipeline,
     composite: wgpu::RenderPipeline,

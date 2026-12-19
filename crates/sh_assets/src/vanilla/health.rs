@@ -6,7 +6,7 @@ use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::vfs::ModVfs;
 
-//原版观察器脚本中的计时间隔和疼痛分段，数值与对应想法由核心包指定。
+//观察器脚本中的计时间隔和疼痛分段，数值与对应想法由核心包指定。
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HealthBehavior {
@@ -41,7 +41,7 @@ impl CareClips {
     }
 }
 
-//受伤和治疗状态共用原版图标，联机只比较影响结算的内容。
+//受伤和治疗状态共用图标，联机只比较影响结算的内容。
 #[derive(Debug, Clone)]
 pub struct CareIcons {
     pub injured: String,
@@ -74,7 +74,7 @@ pub struct HealthRules {
 }
 
 impl HealthRules {
-    //按原版状态定义解析速度、意志力、治疗冷却和动作权重。
+    //按状态定义解析速度、意志力、治疗冷却和动作权重。
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, constants: &Value, injury: f32) -> Result<Self> {
         let behavior: HealthBehavior = registry.definition(vfs, "sh_core:health")?;
         let [min, max] = behavior.regeneration_interval_seconds;

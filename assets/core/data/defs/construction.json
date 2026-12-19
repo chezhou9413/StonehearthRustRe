@@ -1,6 +1,7 @@
 {
   "voxels_per_worker": 8,
   "reserve_stand_at": 16,
+  "masonry_reach": { "radius": 3, "up": 4, "through_one_block": true },
   "ladder_rungs_per_cycle": 2,
   "miners_per_zone": 4,
   "mine_continue_distance": 8,

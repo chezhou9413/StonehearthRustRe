@@ -54,7 +54,7 @@ pub(super) fn put_down(
             }
             (None, Some(key)) => {
                 fixture.requested_quality().is_none()
-                    && world.reserve_resource(key) == Some(id)
+                    && world.resources.find(key) == Some(id)
             }
             _ => false,
         };

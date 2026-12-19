@@ -141,7 +141,7 @@ impl PastureZone {
         Some((progress, left as f32 / TICKS_PER_HOUR as f32))
     }
 
-    //原版按登记数量判断繁育条件，已认领的在途牲畜、幼畜和蛋都在册。
+    //按登记数量判断繁育条件，已认领的在途牲畜、幼畜和蛋都在册。
     pub(super) fn can_breed(&self, count: u32) -> bool {
         count >= 2 && count < self.max_animals
     }

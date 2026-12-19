@@ -14,7 +14,7 @@ use crate::protocol::{
     TickDeltaPacket, WorldSnapshotPacket, read_packet,
 };
 
-// 单个联机客机连接句柄（独立读线程 + 独立写通道，完全不阻塞模拟主循环）
+//每个客机使用独立的读线程和写通道。
 struct PeerSlot {
     tx_out: Outbox,
     camera_focus: Vec3,
@@ -132,7 +132,7 @@ impl HostNetworkServer {
                         continue;
                     }
                     if let Err(reason) = catalog.check(&world.resources, &world.crops) {
-                        let _ = stream_tx.send(ServerPacket::Kicked(format!("与客机相比，房主目录{reason}。请核对模组和顺序。")));
+                        let _ = stream_tx.send(ServerPacket::Kicked(format!("联机校验未通过，{reason}")));
                         continue;
                     }
                     let Some(pid) = world.add_remote_player(player_name, town_name, kingdom) else {
@@ -184,6 +184,14 @@ impl HostNetworkServer {
                                 log::warn!("客机 {player_id} 的远征回执发送失败");
                                 self.disconnect_peer(world, player_id);
                             }
+                        }
+                    }
+                    ClientPacket::Command(sh_sim::PlayerCommand::PlaceGuestCamp { cell, loadout_key, members, turns }) => {
+                        if let Some(peer) = self.peers.get(&player_id)
+                            && let Err(reason) = world.place_guest_camp(player_id, glam::IVec3::from_array(cell), &loadout_key, members, turns)
+                            && peer.tx_out.send(ServerPacket::CampDeclined(reason.into())).is_err()
+                        {
+                            log::warn!("无法向玩家 {player_id} 发送落营失败原因");
                         }
                     }
                     ClientPacket::Command(sh_sim::PlayerCommand::PromoteCitizen { citizen_id, request }) => {
@@ -433,30 +441,47 @@ impl Drop for HostNetworkServer {
     }
 }
 
-// 为每条接入连接启动独立读写线程，先完成 Hello 握手再派发到模拟层
+//接收首个入房请求，校验通过后将连接交给房主分配玩家编号。
 fn spawn_peer_io(mut read_stream: TcpStream, tx_in: Sender<PeerInbound>) {
-    let Ok(write_stream) = read_stream.try_clone() else { return };
+    let write_stream = match read_stream.try_clone() {
+        Ok(stream) => stream,
+        Err(err) => {
+            log::warn!("无法创建联机发送通道，{err}");
+            return;
+        }
+    };
     let (tx_pid, rx_pid) = mpsc::channel::<PlayerId>();
     let tx_out = Outbox::start(write_stream, tx_pid);
 
-    // 读线程：握手阶段设置 5 秒读超时，防止恶意空连耗尽线程
+    //只限制首包读取时间，避免没有发送入房请求的空连接占用线程。
     thread::spawn(move || {
         let _ = read_stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-        let Ok(ClientPacket::Hello {
-            protocol_version,
-            catalog,
-            player_name,
-            town_name,
-            kingdom_idx,
-        }) = read_packet::<ClientPacket>(&mut read_stream)
-        else {
+        let request = match read_packet::<ClientPacket>(&mut read_stream) {
+            Ok(packet) => packet,
+            Err(err) => {
+                use std::io::ErrorKind;
+                log::warn!("读取联机入房请求失败，{err}");
+                let reason = match err.kind() {
+                    ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset => return,
+                    ErrorKind::TimedOut | ErrorKind::WouldBlock => "房主等待入房请求超时，请检查网络连接。",
+                    _ => "房主无法解析入房请求，请确认双方使用同一版游戏。",
+                };
+                let _ = tx_out.send(ServerPacket::Kicked(reason.into()));
+                return;
+            }
+        };
+        let ClientPacket::Hello { protocol_version, catalog, player_name, town_name, kingdom_idx } = request else {
+            let _ = tx_out.send(ServerPacket::Kicked("联机首包不是入房请求。".into()));
             return;
         };
         let _ = read_stream.set_read_timeout(None);
         if protocol_version != NET_PROTOCOL_VERSION {
-            let _ = tx_out.send(ServerPacket::Kicked("客户端与服务端联机协议版本不一致".into()));
+            let _ = tx_out.send(ServerPacket::Kicked(format!(
+                "联机协议不一致，房主为 {NET_PROTOCOL_VERSION}，客机为 {protocol_version}。请安装同一版游戏。"
+            )));
             return;
         }
+        log::info!("收到联机入房请求，正在校验模组和玩法数据");
         if tx_in
             .send(PeerInbound::Connected {
                 stream_tx: tx_out,
@@ -469,9 +494,11 @@ fn spawn_peer_io(mut read_stream: TcpStream, tx_in: Sender<PeerInbound>) {
         {
             return;
         }
-        let Ok(assigned_pid) = rx_pid.recv_timeout(std::time::Duration::from_secs(5)) else {
+        //写线程在发送欢迎包后通知编号，拒绝或停服时通道关闭，不提前放弃仍在处理的请求。
+        let Ok(assigned_pid) = rx_pid.recv() else {
             return;
         };
+        log::info!("已允许玩家 {assigned_pid} 加入，正在发送初始地图");
 
         loop {
             match read_packet::<ClientPacket>(&mut read_stream) {

@@ -42,7 +42,7 @@ pub(in crate::ui_bulletins) fn measure_choice_height(ctx: &Context, label: &str,
     (galley.size().y + 20.0).max(48.0)
 }
 
-//绘制可自动换行的原版皮肤按钮，短文案沿用单行按钮，长文案换行显示不裁字。
+//绘制可自动换行的皮肤按钮，短文案沿用单行按钮，长文案换行显示不裁字。
 pub(in crate::ui_bulletins) fn choice_button(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     label: &str, width: f32, height: f32, selected: bool,

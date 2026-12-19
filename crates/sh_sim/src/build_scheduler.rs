@@ -10,6 +10,8 @@ use crate::world::GameWorld;
 mod access;
 mod clearance;
 mod ground;
+mod hammer;
+use hammer::hammer_path;
 mod masonry;
 mod monitor;
 mod pickup;
@@ -371,7 +373,7 @@ fn exterior_ground(terrain: &VoxelWorld, site: &ConstructionSite) -> Vec<IVec3> 
     perim
 }
 
-//搭梯、拆架按距参考点由近及远选择出口。
+//搭梯和拆架时优先选择离基准点近的出口。
 fn collect_exterior_ground_cells(terrain: &VoxelWorld, site: &ConstructionSite, ref_cell: IVec3) -> Vec<IVec3> {
     let mut perim = exterior_ground(terrain, site);
     perim.sort_by_key(|p| (p.x - ref_cell.x).abs() + (p.z - ref_cell.z).abs());
@@ -428,7 +430,8 @@ pub(crate) fn reuse_material(world: &mut GameWorld, worker: usize, kind: crate::
     if materials.is_empty() { return None; }
     let mut available = vec![Some(Access::Empty); world.resources.building_materials().len()];
     for mat in materials { available[mat.slot()] = Some(Access::Ready); }
-    let region = world.topology.region_of(c.cell_pos());
+    let start = c.cell_pos();
+    let region = world.topology.region_of(start);
     search.rank_sites(world, c);
     for slot in 0..search.nearby.len() {
         let index = search.nearby[slot].0;
@@ -442,6 +445,10 @@ pub(crate) fn reuse_material(world: &mut GameWorld, worker: usize, kind: crate::
         if let Some((idx, goals)) = pick_buildable_voxel(world, index, pos, front,
             &mut available, &mut check, None) {
             return Some(reserve_voxel(world, index, idx, who, goals));
+        }
+        //余料留在手上，先接通下一段工位。搭梯搭架不消耗砌筑材料。
+        if let Some(job) = access::pick(world, index, who, start, &mut check.blocked, access::Target::Voxel) {
+            return Some(job);
         }
         search.waiting.insert(key);
     }
@@ -849,7 +856,7 @@ fn pick_buildable_voxel(
     let site = &world.buildings[index];
     let start = feet.floor().as_ivec3().with_y(feet.y.round() as i32);
     let mut candidates = Vec::new();
-    for (idx, front) in work.candidates(site) {
+    for (idx, front) in work.candidates(site, pickups.is_some() && !site.free_build) {
         let v = &site.voxels[idx];
         let mat = v.mat.slot();
         //复用余料时全部材质已按手持物填好，只有空手的工人需要查库存。
@@ -860,10 +867,10 @@ fn pick_buildable_voxel(
         if *stock != Access::Ready { continue; }
         let distance = (v.world_cell - start).length_squared();
         //隔墙目标虽然直线距离短，仍可能要下梯再绕行。带料时优先选脚下确实能砌的格子。
-        let near = pickups.is_none() && within_build_reach(start, v.world_cell)
+        let near = pickups.is_none() && hammer::in_range(start, v.world_cell, site.plan.reach)
             && stations::contact(world, index, BuildWorkKind::BuildVoxel { site_id: site.id, idx }, start).is_some();
-        let priority = if pickups.is_none() { distance } else { v.world_cell.y };
-        candidates.push((!near, front, priority, !site.plan.is_core(idx), distance, idx));
+        //先铺平低层，再按就地可砌、构件工序和距离分散工人。悬挑件仍可从上侧接入。
+        candidates.push((v.world_cell.y, !near, front, !site.plan.is_core(idx), distance, idx));
     }
     let first = candidates.len().min(24);
     if candidates.len() > first { candidates.select_nth_unstable(first); }
@@ -888,42 +895,6 @@ fn pick_buildable_voxel(
     None
 }
 
-//工人从相邻楼板、脚手架或梯子施工，举锤范围按脚部所在格计算。
-fn within_build_reach(stand: IVec3, target: IVec3) -> bool {
-    let d = target - stand;
-    (-1..=3).contains(&d.y) && d.x * d.x + d.z * d.z <= 4
-}
-
-//横向两格、向下一格至向上三格，按相对位置定位锤路。
-fn hammer_index(d: IVec3) -> usize {
-    ((d.y + 1) * 25 + (d.z + 2) * 5 + d.x + 2) as usize
-}
-
-//把手到目标中心的射线只算一次。每次挥锤仍要核对中间格的实时地形和墙体。
-pub(crate) fn hammer_path(terrain: &VoxelWorld, stand: IVec3, target: IVec3) -> bool {
-    use std::sync::LazyLock;
-    static PATHS: LazyLock<[Vec<IVec3>; 125]> = LazyLock::new(|| {
-        let mut paths = std::array::from_fn(|_| Vec::new());
-        let hand = Vec3::new(0.5, 1.25, 0.5);
-        for end in hammer_stands(IVec3::ZERO).map(|p| -p) {
-            let offsets = &mut paths[hammer_index(end)];
-            let delta = end.as_vec3() + Vec3::splat(0.5) - hand;
-            VoxelWorld::trace_cells(hand, delta.normalize_or_zero(), delta.length(), |cell| {
-                if cell == end { return true; }
-                offsets.push(cell);
-                false
-            });
-        }
-        paths
-    });
-    if !within_build_reach(stand, target) { return false; }
-    PATHS[hammer_index(target - stand)].iter().all(|&offset| {
-        let p = stand + offset;
-        terrain.get(p.x, p.y, p.z).is_air()
-            && terrain.nav_flags(p.x, p.y, p.z) & crate::voxel_world::NAV_BUILT_SOLID == 0
-    })
-}
-
 //地板从地面或梁柱展开，墙和屋檐必须与已成形的结构相接。
 fn structural_support(terrain: &VoxelWorld, cell: IVec3, kind: BuildVoxelKind) -> bool {
     fixed_support(terrain, cell, kind, true)
@@ -946,26 +917,15 @@ pub(crate) fn fixed_support(terrain: &VoxelWorld, cell: IVec3, kind: BuildVoxelK
     })
 }
 
-//半径两格的圆盘只有十三个位置，现有工位和计划搭设的站板共用相同范围。
-fn hammer_stands(target: IVec3) -> impl Iterator<Item = IVec3> {
-    const ROW: [(i32, i32); 13] = [
-        (0, 0), (1, 0), (-1, 0), (0, 1), (0, -1),
-        (1, 1), (-1, 1), (1, -1), (-1, -1),
-        (2, 0), (-2, 0), (0, 2), (0, -2),
-    ];
-    [0, -1, 1, -2, -3].into_iter().flat_map(move |dy|
-        ROW.into_iter().map(move |(x, z)| target + IVec3::new(x, dy, z)))
-}
-
 //先枚举能站立并且锤路畅通的工作面，断开的楼层也能据此找到接梯位置。
 fn work_stations(terrain: &VoxelWorld, target: IVec3) -> impl Iterator<Item = IVec3> + '_ {
-    hammer_stands(target).filter(move |&p| terrain.is_walkable(p.x, p.y, p.z) && hammer_path(terrain, p, target))
+    hammer::stands(target, hammer::TOOL).filter(move |&p| terrain.is_walkable(p.x, p.y, p.z) && hammer_path(terrain, p, target))
 }
 
 //直接派工只允许选中与当前工人连通的工位。
 fn site_reach_cells(world: &GameWorld, start: IVec3, target: IVec3) -> Vec<IVec3> {
     let home = world.topology.region_of(start);
     if home == 0 { return Vec::new(); }
-    hammer_stands(target).filter(|&p| world.topology.region_of(p) == home
+    hammer::stands(target, hammer::TOOL).filter(|&p| world.topology.region_of(p) == home
         && world.terrain.is_walkable(p.x, p.y, p.z) && hammer_path(&world.terrain, p, target)).collect()
 }

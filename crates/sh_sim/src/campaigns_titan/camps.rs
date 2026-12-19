@@ -37,7 +37,7 @@ impl GameWorld {
             }
         }
 
-        //原版每座营火独立产生盗虫，首小时抑制刷新，先核实营火是否尚存。
+        //每座营火独立产生盗虫，首小时抑制刷新，先核实营火是否尚存。
         self.recall_titan_thieves();
         for i in 0..self.enemy_camps.len() {
             let camp = &mut self.enemy_camps[i];

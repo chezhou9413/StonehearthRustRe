@@ -207,6 +207,9 @@ fn draw_campaigns(
         sh_sim::TitanGaryStage::Defeated => "风暴平息，居民长期心情 +12",
     };
     ui.label(format!("• 哥布林战争：{gw}"));
+    if let Some((n, total)) = world.tribute_raid_progress(owner) {
+        ui.label(format!("  酋长已派出 {n} / {total} 波掠夺队"));
+    }
     ui.label(format!("• 老可汗兽人战争：{ow}"));
     let relations = match c.amberstone_progress.stage {
         0 => "初遇", 1 => "往来", 10 => "朋友", 20 => "结盟",

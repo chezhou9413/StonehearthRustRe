@@ -129,7 +129,6 @@ impl GameWorld {
             flight_removals: Default::default(),
             melee_strikes: Vec::new(),
             enemy_memory: Default::default(),
-            defenses: Vec::new(),
             weather: WeatherKind::Sunny,
             terrain_visibility: Vec::new(),
             weather_forecast: [WeatherKind::Sunny; 3],
@@ -188,7 +187,7 @@ impl GameWorld {
         (world, cx, camp_y, cz)
     }
 
-    // 构建 704×704 巨大超平坦殖民地，自动规划 500 小人、12 座原版建筑、16 块大农田与外环丰茂采摘林矿
+    //构建 704×704 巨大超平坦殖民地，自动规划 500 小人、12 座建筑、16 块大农田与外环丰茂采摘林矿
     pub fn new_stress_colony(
         resources: Arc<ResourceCatalog>,
         crops: Arc<CropCatalog>,
@@ -199,7 +198,7 @@ impl GameWorld {
         let (mut world, cx, camp_y, cz) =
             Self::new_superflat_stress_base(44, 2, "压测超级殖民地", 0x57A5_5001, resources, crops);
 
-        // 1. 中央广场营火、旗帜、6 座大型仓储区与起始原木石料物资
+        //在广场周围布置营地、仓库和起始材料。
         on_progress(0.24, "正在规划中央广场与六座大型仓储堆场...");
         world.populate_camp_props(0, IVec3::new(cx, camp_y, cz), IVec3::new(cx, camp_y, cz + 5), 0);
         let stockpiles = [
@@ -219,7 +218,7 @@ impl GameWorld {
             }
         }
 
-        // 2. 东西两翼 16 块大型农田（每块 11×11，自动分配多种原版农作物）
+        //东西两侧的农田轮流种植不同作物。
         on_progress(0.42, "正在划定 16 块大型农田并分配轮作作物...");
         let crop_count = world.crops.len().max(1);
         let mut farm_idx = 0usize;
@@ -242,7 +241,7 @@ impl GameWorld {
             }
         }
 
-        // 3. 南北大道两侧自动摆放 12 座原版预设建筑并启动脚手架建造
+        //沿南北大道放置建筑并启动施工。
         on_progress(0.60, "正在南北大道布局 12 座原版预设建筑蓝图...");
         let mut buildings_placed = 0usize;
         if !templates.is_empty() {
@@ -274,7 +273,7 @@ impl GameWorld {
             }
         }
 
-        // 4. 外环布置丰茂橡树林、浆果园、丝绸草与岩石矿带并自动标选大规模采摘砍伐任务
+        //在外围放置资源并下达采集和砍伐指令。
         on_progress(0.76, "正在外围环带生成林木浆果矿带并下达全员采集令...");
         world.populate_stress_harvest_ring(cx, cz);
         let harvest_marked_initial = world.mark_harvest_rect(
@@ -283,7 +282,7 @@ impl GameWorld {
             IVec2::new(cx + 188, cz + 188),
         );
 
-        // 5. 分区集结 500 名专业开拓居民（采集、农耕、建造搬运均衡配比，首帧即全员开工）
+        //按采集、农耕和施工分组安排居民。
         on_progress(0.90, "正在集结 500 名开拓居民并分配工种...");
         world.spawn_stress_citizens(cx, cz, 500);
 

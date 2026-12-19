@@ -389,7 +389,7 @@ pub fn load_world_from_slot(
     world.next_order_id = blob.next_order_id;
     world.raid_timer = blob.raid_timer;
     world.wave_counter = blob.wave_counter;
-    //原版读档时销毁在途飞行物，附属于它们的防御预约随之结束。
+    //读档时销毁在途飞行物，附属于它们的防御预约随之结束。
     world.projectiles.clear();
     world.water_mass = blob.water_mass.into_iter().collect();
     world.water_queue = blob.water_queue;

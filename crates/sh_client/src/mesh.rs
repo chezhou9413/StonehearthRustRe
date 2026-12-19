@@ -299,7 +299,7 @@ pub fn build_chunk_mesh(
                         continue;
                     };
 
-                    // 只有四角 AO 完全均匀（无渐变阴影）才进行跨格矩形合并，确保 AO 过渡零失真
+                    //只合并四角环境遮蔽值相同的面，保留阴影渐变。
                     let uniform_ao = cell.ao_levels[0] == cell.ao_levels[1]
                         && cell.ao_levels[1] == cell.ao_levels[2]
                         && cell.ao_levels[2] == cell.ao_levels[3];
@@ -362,7 +362,7 @@ pub fn build_chunk_mesh(
     (mesh, water_mesh)
 }
 
-// 为单个原版 .qb 矩阵生成局部网格（转换到 Y-up 右手系：wx=qx, wy=qy, wz=-qz）
+//为单个 .qb 矩阵生成局部网格（转换到 Y-up 右手系：wx=qx, wy=qy, wz=-qz）
 pub fn build_qb_matrix_mesh(matrix: &QbMatrix, pivot_world: Vec3) -> MeshData {
     let mut mesh = MeshData::default();
     let [sx, sy, sz] = matrix.size;

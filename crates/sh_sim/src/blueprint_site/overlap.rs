@@ -53,7 +53,7 @@ impl GameWorld {
         self.furniture.iter().any(|f| !f.built && f.covers_cell(&self.resources, cell))
     }
 
-    //模板的结构与独立物品共用分区位置，按原版分区定义分别检查摆放权限。
+    //模板的结构与独立物品共用分区位置，按分区定义分别检查摆放权限。
     pub(crate) fn zone_placement_error(&self, area: Area, structure: bool,
         test: impl Fn(IVec3) -> bool) -> Option<&'static str> {
         let rules = self.resources.construction_rules().placement;

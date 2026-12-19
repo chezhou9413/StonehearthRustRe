@@ -139,7 +139,7 @@ fn draw_thought_row(ui: &mut Ui, world: &GameWorld, c: &Citizen, filter: Thought
     let p = ui.painter().with_clip_rect(label_rect.intersect(ui.clip_rect()));
     paint_outlined_text(&p, pos2(label_left, cy), Align2::LEFT_CENTER, &fitted, label_font, Color32::WHITE, 1.0);
 
-    //仅当原版定义提供明确总时长时在底部独立槽位绘制剩余时长条。
+    //仅当定义提供明确总时长时在底部独立槽位绘制剩余时长条。
     if !is_permanent(thought.remaining_hours) {
         if let Some(total) = thought_def(world, &thought.key).and_then(|d| d.duration_hours).filter(|&h| h > 0.0) {
             let ratio = (thought.remaining_hours / total).clamp(0.0, 1.0);

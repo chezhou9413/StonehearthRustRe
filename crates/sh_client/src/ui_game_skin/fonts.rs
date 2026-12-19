@@ -10,7 +10,7 @@ pub fn blueprint_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("stonehearth_blueprint".into()))
 }
 
-//晋升诏书中的城镇署名使用原版手写体。
+//晋升诏书中的城镇署名使用手写体。
 pub fn script_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("stonehearth_script".into()))
 }
@@ -39,7 +39,7 @@ pub fn configure_egui_style(ctx: &Context, read: impl Fn(&str) -> sh_assets::err
         fonts.font_data.insert(name.into(), FontData::from_owned(bytes).into());
     }
     let fallback = fonts.families[&FontFamily::Proportional].clone();
-    // 原版 Grobold（数字/标题/按钮）与 Autour One（正文/英文名）排在首位，中文无缝回退到系统黑体，防止中文字体覆盖原版数字字形
+    //优先使用 Grobold 和 Autour One，中文字形从系统黑体取用。
     let mut proportional = vec!["autour_one".to_owned()];
     let mut controls = vec!["grobold".to_owned()];
     if let Some(path) = [

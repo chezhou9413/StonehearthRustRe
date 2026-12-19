@@ -2,7 +2,7 @@ use super::VulkanRenderer;
 use std::sync::Arc;
 use winit::window::Window;
 
-//先建立交换链和原版画卷，加载完定义后再创建三维场景。
+//先建立交换链和画卷，加载完定义后再创建三维场景。
 pub(crate) struct Display {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -61,7 +61,7 @@ impl Display {
             format: output_format,
             width: size.width.max(1),
             height: size.height.max(1),
-            // 严格使用 Vulkan Fifo 垂直同步，彻底杜绝 Windows 桌面合成下 AutoVsync/Mailbox 偶发白/黑屏闪烁
+            //使用 FIFO 垂直同步，避免窗口合成时闪屏。
             present_mode: wgpu::PresentMode::Fifo,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],

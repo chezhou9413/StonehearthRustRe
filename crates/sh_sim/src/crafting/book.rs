@@ -1,4 +1,4 @@
-use super::{ResolvedRecipe, from_static_recipe, from_vanilla_def, recipes_for_job};
+use super::{ResolvedRecipe, from_vanilla_def};
 use crate::{GameWorld, JobId, KingdomKind, ResourceId};
 use sh_assets::defs::ResourceCatalog;
 use std::collections::HashMap;
@@ -34,12 +34,6 @@ impl RecipeBook {
                         list.index.insert(rec.id.clone(), list.rows.len());
                         list.rows.push(rec.clone());
                     }
-                }
-            } else if job.is_crafter(resources) {
-                for r in recipes_for_job(job) {
-                    let rec = from_static_recipe(resources, r);
-                    list.index.insert(rec.id.clone(), list.rows.len());
-                    list.rows.push(Arc::new(rec));
                 }
             }
             list

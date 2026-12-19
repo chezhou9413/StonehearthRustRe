@@ -40,7 +40,7 @@ impl ArrowMenu {
         Some((&self.commands[index], self.commands[(index + 1) % self.commands.len()].mode))
     }
 
-    //按原版装备切换组件的序号绑定指令，拒绝重复能力或错配的指令参数。
+    //按装备切换组件的序号绑定指令，拒绝重复能力或错配的指令参数。
     fn load(vfs: &ModVfs, registry: &ModRegistry, data: &Value, uri: &str) -> Result<Self> {
         let invalid = || AssetError::Definition(format!("{uri} 的箭袋选项、序号或默认指令无效"));
         let entries = data["swap_options"].as_object().ok_or_else(invalid)?;
@@ -82,7 +82,7 @@ pub struct ArrowStatus {
     pub icon: String,
 }
 
-//职业状态由原版能力引用，物品目录按已编译编号查找切换菜单。
+//职业状态由能力引用，物品目录按已编译编号查找切换菜单。
 #[derive(Debug, Clone, Serialize)]
 pub struct ArrowRules {
     pub menus: BTreeMap<ResourceId, ArrowMenu>,
@@ -97,7 +97,7 @@ pub struct ArrowRules {
     pub pulse_on_destroy: bool,
 }
 
-//原版指令和状态的图标都相对于各自定义文件解析。
+//指令和状态的图标都相对于各自定义文件解析。
 fn icon_path(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, uri: &str) -> Result<String> {
     let icon = doc["icon"].as_str().ok_or_else(|| AssetError::Definition(format!("{uri} 缺少图标")))?;
     let path = registry.resolve_uri(icon, "")?;

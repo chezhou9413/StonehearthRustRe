@@ -72,7 +72,7 @@ struct TitanTransition {
     elapsed: f32,
 }
 
-// 丝滑阻尼轨道相机（平滑速度惯性 + 9点均值地形跟随 + 原始鼠标旋转 + 超大视距）
+//围绕目标旋转并随地形高度平滑移动的相机。
 pub struct OrbitCamera {
     pub target: Vec3,
     pub yaw: f32,
@@ -179,7 +179,7 @@ impl OrbitCamera {
         Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin()).normalize()
     }
 
-    // 键盘平移：引入指数速度平滑，消除起停顿挫感
+    //按指数平滑键盘平移速度。
     pub fn pan_keyboard(&mut self, forward_axis: f32, right_axis: f32, dt: f32) {
         if forward_axis != 0.0 || right_axis != 0.0 {
             self.transition = None;
@@ -211,7 +211,7 @@ impl OrbitCamera {
             .clamp(0.22, 1.40);
     }
 
-    // 窗口接管输入时消除未释放按键留下的移动惯性。
+    //窗口接管输入时清除残余的移动惯性。
     pub fn stop_keyboard_motion(&mut self) {
         self.move_velocity = Vec3::ZERO;
         self.yaw_velocity = 0.0;
@@ -239,7 +239,7 @@ impl OrbitCamera {
         self.desired_distance = (self.desired_distance * factor).clamp(10.0, 280.0);
     }
 
-    // 分离 XZ 与 Y 阻尼，并对周围 9 点采样平滑地表高度，彻底消除过悬崖时的上下抖动
+    //水平和垂直方向分别平滑，用周围九点的高度减轻跨越悬崖时的抖动。
     //只在泰坦的生死状态切换时转场，读档和暂停不会重新夺取镜头。
     pub fn observe_titan(&mut self, world: &sh_sim::GameWorld) {
         let live = world.hostiles.iter()

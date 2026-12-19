@@ -121,7 +121,7 @@ impl BuildMaterial {
     }
 }
 
-//墙体在原版视图中的水平朝向，以及展平后是否保留该格。
+//墙体在视图中的水平朝向，以及展平后是否保留该格。
 #[derive(Debug, Default, Clone, PartialEq, Copy, Serialize, Deserialize)]
 pub struct WallView {
     pub normal: [i8; 2],
@@ -162,13 +162,19 @@ pub struct BlueprintFixture {
 }
 
 impl BlueprintFixture {
+    //识别可作为墙面挂点的蓝图窗框。
+    pub fn window_frame(&self, catalog: &crate::defs::ResourceCatalog) -> Option<crate::vanilla::fixtures::WindowFrame> {
+        if !self.wall_mounted { return None; }
+        catalog.get(catalog.find(&self.uri)?).meta.furniture.as_ref()?.window_frame(self.local_pos, self.rotation_deg)
+    }
+
     //墙上物件的正面由安装方向决定，地面物件即使旋转也始终由下方承托。
     pub fn support_normal(&self) -> IVec3 {
         if self.wall_mounted { crate::vanilla::fixtures::wall_normal(self.rotation_deg) } else { IVec3::Y }
     }
 }
 
-// 建筑模板所属派系、解锁城镇等级、解锁职业与自定义来源元数据（对齐原版 building_templates_index.json）
+//建筑模板的所属派系、解锁条件和来源。
 #[derive(Debug, Clone, Default)]
 pub struct TemplateMeta {
     pub required_kingdom: Option<String>,
@@ -181,7 +187,7 @@ pub struct TemplateMeta {
     pub file_stem: Option<String>,
 }
 
-// 编译完成的建筑蓝图（适用于原版预设模板与玩家自定义房间/墙体/地板）
+//编译完成的建筑蓝图（适用于预设模板与玩家自定义房间/墙体/地板）
 #[derive(Debug, Clone)]
 pub struct CompiledBlueprint {
     pub design: Option<design::Design>,
@@ -433,7 +439,7 @@ pub fn load_all_preset_templates(vfs: &ModVfs, registry: &ModRegistry, catalog: 
                 let Some(tmpls) = cat_val.get("templates").and_then(|v| v.as_object()) else {
                     continue;
                 };
-                // 先遍历 *_new 再遍历其他键，按 (派系页签, 基础名) 去重，避免三派系间相互覆盖或加载旧版 building1
+                //优先读取 *_new 模板，按派系和基础名称去重。
                 let mut keys: Vec<&String> = tmpls.keys().collect();
                 keys.sort_by(|a, b| {
                     b.ends_with("_new")
@@ -586,7 +592,7 @@ fn localize_preset_template_name(base_id: &str) -> Option<String> {
     Some(zh.to_string())
 }
 
-// 解析原版 building2 JSON 模板（RoomData / RoofData / WallData / BlocksData / RoadData / StairsData / FixtureData）
+//解析 building2 模板的结构和配件。
 fn compile_building2_template(
     vfs: &ModVfs,
     registry: &ModRegistry,
@@ -762,7 +768,7 @@ fn compile_building2_template(
     Some(bp)
 }
 
-//将每段原版墙的柱子、墙身和门窗开孔归到同一构件。
+//将每段墙的柱子、墙身和门窗开孔归到同一构件。
 fn emit_wall_map(
     vfs: &ModVfs,
     registry: &ModRegistry,
@@ -935,7 +941,7 @@ fn emit_roof_data(
     let mat = brushes.material(roof_brush, BuildVoxelKind::Roof);
     let mut edits = Vec::new();
     let mut wall_edits = Vec::new();
-    //原版山墙遮罩保留了九宫格铺瓦后的颜色。重叠构件的无色遮罩不属于瓦面。
+    //山墙遮罩保留了九宫格铺瓦后的颜色。重叠构件的无色遮罩不属于瓦面。
     let mut colors = HashMap::new();
     if !flat && let Some(boxes) = val.pointer("/wall_map/total_mask").and_then(Value::as_array) {
         for region in boxes {
@@ -975,7 +981,7 @@ fn emit_roof_data(
     }
 }
 
-//用原版台阶形状逐格着色，模板端点与手绘采用同一规则。
+//用台阶形状逐格着色，模板端点与手绘采用同一规则。
 fn emit_stairs_data(
     vfs: &ModVfs,
     registry: &ModRegistry,
@@ -1062,7 +1068,7 @@ pub fn compile_custom_room(
     let column_mat = brushes.material(col_brush, BuildVoxelKind::Column);
     let wall_mat = brushes.material(wall_brush, BuildVoxelKind::Wall);
 
-    // 1. 地板（y = 0）
+    //在基准高度铺设地板。
     for z in 0..d {
         for x in 0..w {
             let col = brushes.sample_color(vfs, registry, floor_brush, x, 0, z, [0.24, 0.16, 0.10]);
@@ -1070,7 +1076,7 @@ pub fn compile_custom_room(
         }
     }
 
-    // 2. 门洞位置（位于前墙 z = d - 1 中央，宽 3 高 4 匹配原版 wooden_door）
+    //在前墙中央预留三格宽、四格高的木门洞。
     let door_x = w / 2;
     let has_door = with_door && w >= 5 && h >= 4;
     if has_door {
@@ -1083,7 +1089,7 @@ pub fn compile_custom_room(
         });
     }
 
-    // 3. 四周墙体与四角木柱（y = 1..=h）
+    //围墙四角使用木柱。
     for y in 1..=h {
         for z in 0..d {
             for x in 0..w {

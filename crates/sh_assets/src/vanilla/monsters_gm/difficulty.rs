@@ -20,7 +20,7 @@ impl Default for MonsterModifiers {
     }
 }
 
-//原版按模板选择整条难度覆盖，没有专属条目时采用该难度的默认条目。
+//按模板选择整条难度覆盖，没有专属条目时采用该难度的默认条目。
 #[derive(Default)]
 pub(super) struct Difficulty {
     common: MonsterModifiers,

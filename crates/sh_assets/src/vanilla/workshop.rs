@@ -11,7 +11,7 @@ use crate::vfs::ModVfs;
 
 type QualityTable = Vec<Vec<(u8, f32)>>;
 
-//原版由工匠、城镇加成和送货动作脚本提供的参数。
+//由工匠、城镇加成和送货动作脚本提供的参数。
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkshopSettings {
@@ -24,7 +24,7 @@ pub struct WorkshopSettings {
     pub output_box_distance_factor: f32,
 }
 
-//原版计时器按基础时长加一次均匀随机浮动，单位为游戏分钟。
+//计时器按基础时长加一次均匀随机浮动，单位为游戏分钟。
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct WorkshopDelay {
     pub minutes: f32,
@@ -88,7 +88,7 @@ fn minutes(name: &str, text: &str) -> Result<f32> {
 }
 
 impl WorkshopRules {
-    //复用已经合并补丁的原版常量，避免在核心包里再维护一套相同数值。
+    //复用已经合并补丁的常量，避免在核心包里再维护一套相同数值。
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, constants: &Value) -> Result<Self> {
         let settings: WorkshopSettings = registry.definition(vfs, "sh_core:workshop")?;
         if !settings.groggy_speed_multiplier.is_finite() || settings.groggy_speed_multiplier <= 0.0 {
@@ -146,7 +146,7 @@ impl WorkshopRules {
         })
     }
 
-    //旧式配方按动作次数计算，未专门设定的动作使用原版默认时长。
+    //旧式配方按动作次数计算，未专门设定的动作使用默认时长。
     pub fn unit_seconds(&self, effect: &str) -> f32 {
         self.effect_seconds.get(effect).copied().unwrap_or(self.default_seconds)
     }

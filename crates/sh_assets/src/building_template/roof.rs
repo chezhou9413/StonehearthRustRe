@@ -8,7 +8,7 @@ use crate::color_map::srgb_to_linear;
 use crate::error::{AssetError, Result};
 use crate::qb::{QbMatrix, QbModel};
 
-//原版矩阵按名称分区。不同材质的矩阵顺序并不相同，最后四块专供凹角。
+//矩阵按名称分区。不同材质的矩阵顺序并不相同，最后四块专供凹角。
 const NAMES: [&str; 13] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "1c", "3c", "7c", "9c"];
 const DIRS: [IVec2; 4] = [IVec2::NEG_X, IVec2::X, IVec2::NEG_Y, IVec2::Y];
 
@@ -45,7 +45,7 @@ impl RoofGrid {
         }))
     }
 
-    //单格涂色只参考中心图案的顶面，镂空处不覆盖原有涂料。
+    //单格涂色只取中心图案的顶面，镂空处保留原有涂料。
     pub(super) fn paint(&self, x: i32, z: i32) -> Option<[f32; 3]> {
         let m = &self.model.matrices[self.slots[4].unwrap()];
         let u = x.rem_euclid(m.size[0] as i32) as u32;
@@ -113,7 +113,7 @@ fn axis(turns: u8) -> IVec2 {
 }
 
 impl BrushCache {
-    //预设模板和手绘草图共用原版九宫格。限高是屋脊相对檐口的高度，包含最后一级。
+    //预设模板和手绘草图共用九宫格。限高是屋脊相对檐口的高度，包含最后一级。
     pub fn roof_surface(&self, brush: &str, cfg: &RoofConfig, turns: u8, cells: &HashSet<IVec2>) -> RoofSurface {
         let mut surface = RoofSurface::default();
         let grid = self.roof_grids.get(brush);

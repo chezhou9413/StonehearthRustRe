@@ -164,7 +164,7 @@ pub struct PastureVisit {
 }
 
 impl PastureVisit {
-    //引种和放归共用原版离场状态的时长。
+    //引种和放归共用离场状态的时长。
     pub(crate) fn new(world: &crate::GameWorld, owner: u8, released: bool) -> Self {
         let hours = world.resources.vanilla.as_ref().expect("牧场需要动物定义").animal_products.release_hours;
         Self { owner, released, expires_at: world.sim_time + hours * crate::calendar::SIM_SECONDS_PER_HOUR }
@@ -375,7 +375,7 @@ pub struct ShopItemOffer {
 }
 
 impl ShopItemOffer {
-    //原版先套单项或全店倍率和品质，再向上取整到五金币。
+    //先套单项或全店倍率和品质，再向上取整到五金币。
     pub fn buy_price(&self, resources: &sh_assets::defs::ResourceCatalog) -> u32 {
         let base = f64::from(self.base_value) * resources.shop_rules().sale_multiplier * f64::from(self.price_multiplier);
         let cost = self.quality.adjust_worth(resources, base);
@@ -411,7 +411,7 @@ pub struct TownUpgradeChoiceSpec {
     pub icon_path: &'static str,
 }
 
-// 原版城镇等级（Tier 1 营地 -> Tier 2 小镇 -> Tier 3 宏伟城邦）
+//城镇等级（Tier 1 营地 -> Tier 2 小镇 -> Tier 3 宏伟城邦）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TownProgression {
     pub tier: u8,
@@ -590,7 +590,7 @@ impl TownProgression {
     }
 }
 
-// 原版右侧通知栏条目（对齐 bulletin_list / bulletin_notification：消息/警报/升级/任务/商店/每日报告）
+//通知栏中的消息和交互入口。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BulletinKind {
     Info,
@@ -625,6 +625,9 @@ pub struct BulletinItem {
     pub resolved: bool,
     #[serde(default)]
     pub portrait_path: Option<String>,
+    //仅用于定位实际来袭队伍，不作为玩家看到的波次。
+    #[serde(default)]
+    pub raid_wave: Option<u32>,
     #[serde(default)]
     pub speaker_name: Option<String>,
     #[serde(default)]

@@ -49,7 +49,7 @@ impl TownCeremony {
             Stage::Gathering { .. } | Stage::Showing { .. })).map(|u| u.target)
     }
 
-    //原版设施效果在 switch 事件时切换模型，随后开始计时和燃放烟花。
+    //设施效果在 switch 事件时切换模型，随后开始计时和燃放烟花。
     fn celebrate(&mut self, world: &mut GameWorld) {
         if let Some(u) = self.upgrade.filter(|u| u.tier >= 2) {
             let uri = world.town_trial(self.owner, u.tier, u.path).new_facility_uri.clone();
@@ -72,7 +72,7 @@ impl TownCeremony {
         let [base, spread] = rules.duration_hours;
         let fireworks = rules.fireworks.then_some(world.sim_time);
         let end = world.sim_time + (base + spread * world.next_rand_f32()) * HOUR;
-        //庆祝开始时七成居民想交谈，保留原版的随机社交值，让谈话错开。
+        //庆祝开始时七成居民想交谈，保留随机社交值，让谈话错开。
         let max = f32::from(world.resources.social_rules().human.maximum);
         for i in 0..world.citizens.len() {
             let c = &world.citizens[i];
@@ -165,7 +165,7 @@ impl GameWorld {
         self.start_ceremony(owner, pos, None);
     }
 
-    //按原版庆典恢复到场前的饱食、睡意和社交需求，不解除伤病或战斗任务。
+    //按庆典恢复到场前的饱食、睡意和社交需求，不解除伤病或战斗任务。
     fn start_ceremony(&mut self, owner: u8, pos: Vec3, upgrade: Option<Upgrade>) {
         let mut party = TownCeremony {
             owner, center: pos, upgrade, guests: Vec::new(), next_invite: self.sim_time,

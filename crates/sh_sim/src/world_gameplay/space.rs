@@ -67,7 +67,7 @@ impl Environment {
 }
 
 impl GameWorld {
-    //原版自动灯在天黑或天气表指定的暗天点亮。
+    //自动灯在天黑或天气表指定的暗天点亮。
     pub fn is_dark_for_lamps(&self) -> bool {
         self.calendar.is_night || self.dark_weather()
     }
@@ -119,13 +119,13 @@ pub(super) fn sample(world: &mut GameWorld, i: usize, dt: f32, catalog: Option<&
     if let Some(score) = average {
         update_space(c, score, catalog);
     }
-    //原版默认关闭黑暗心情惩罚，话题观察仍然生效。
+    //默认关闭黑暗心情惩罚，话题观察仍然生效。
     if check_dark && in_darkness(world, feet, sleeping) {
         world.encounter_subject(i, TalkSubject::Darkness);
     }
 }
 
-//用原版互斥阈值替换上次的感受，隐藏中性项。
+//用互斥阈值替换上次的感受，隐藏中性项。
 fn update_space(c: &mut Citizen, score: f32, catalog: Option<&TraitsAndThoughtsCatalog>) {
     let limit = |key: &str, default| {
         catalog.and_then(|cat| cat.get_thought(cat.find_thought(key)?).max_threshold).unwrap_or(default)

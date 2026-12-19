@@ -131,7 +131,7 @@ pub fn draw_mod_toasts(
         });
 }
 
-// 石炉原版画风三栏模组管理器（左：未启用 Mod，中：启用与加载顺序，右：羊皮纸详情/依赖诊断/原生 DLL）
+//并排显示可用模组、加载顺序和模组详情。
 pub fn draw_mods_panel(
     ctx: &Context,
     tex: &mut UiTextures,
@@ -363,7 +363,7 @@ pub fn draw_mods_panel(
                 actions.small_click = true;
             }
 
-            // 中栏：已启用与加载顺序（原版石炉上下左右箭头按钮）
+            //中栏：已启用与加载顺序（上下左右箭头按钮）
             let mut move_op: Option<(usize, isize)> = None;
             let mut to_disable: Option<String> = None;
             skin::region(ui, r_active.shrink(8.0), |ui| {
@@ -482,7 +482,7 @@ pub fn draw_mods_panel(
                 actions.small_click = true;
             }
 
-            // 右栏：石炉原版页签（羊皮纸详情 / 依赖诊断 / 原生 DLL）
+            //切换模组详情、依赖诊断和原生库信息。
             skin::region(ui, r_detail.shrink(8.0), |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
@@ -501,7 +501,7 @@ pub fn draw_mods_panel(
 
                 match ui_state.mod_detail_tab {
                     0 => {
-                        // 原版石炉模组页的羊皮纸卷轴详情卡
+                        //模组页的羊皮纸卷轴详情卡
                         if let Some(tile) = tex.get_or_load_repeat_icon(ctx, assets, ICON_PARCHMENT) {
                             let rep = tab_body.size() / tile.size_vec2();
                             ui.painter().image(tile.id(), tab_body, Rect::from_min_size(Pos2::ZERO, rep), Color32::WHITE);
@@ -731,7 +731,7 @@ pub fn draw_mods_panel(
                 }
             });
 
-            // 底部石炉原版九宫格按钮条
+            //模组管理窗口的底部按钮。
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;

@@ -101,7 +101,7 @@ impl CaravanRules {
     }
 }
 
-//核心包提供商队接待、狡黠旗帜和交货范围，原版常量表提供的参数不重复配置。
+//核心包提供商队接待、狡黠旗帜和交货范围，常量表提供的参数不重复配置。
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShopSettings {

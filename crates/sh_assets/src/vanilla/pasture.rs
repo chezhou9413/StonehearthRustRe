@@ -37,7 +37,7 @@ pub(super) struct Model {
 }
 
 impl Model {
-    //原版清单以带前导斜线的完整资源路径作为覆盖键。
+    //清单中的覆盖键使用带前导斜线的完整资源路径。
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, base: String, overrides: &Value) -> Result<Self> {
         let desert = if let Some(uri) = overrides.get(format!("/{base}")).and_then(Value::as_str) {
             let path = registry.resolve_uri(uri, "")?;

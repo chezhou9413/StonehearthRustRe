@@ -6,7 +6,7 @@ use crate::resources::SimEvent;
 use crate::{CitizenRace, CombatEffect, FarmPlotState, GameWorld, HostileUnit, MonsterKind};
 
 impl GameWorld {
-    //原版高频事件每次四选一，前一轮的触手不会挡住新一轮。
+    //高频事件每次四选一，前一轮的触手不会挡住新一轮。
     pub(super) fn spawn_titan_incident(&mut self, owner: u8) {
         let choice = self.next_rand_u32() % 4;
         self.show_titan_cast();

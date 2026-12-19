@@ -14,7 +14,7 @@ pub struct JournalActivity {
     pub generic_weights: BTreeMap<String, u32>,
 }
 
-//从原版日志索引提取触发事件、个性组和各王国的导师名。
+//从日志索引提取触发事件、个性组和各王国的导师名。
 #[derive(Default, Clone, Debug)]
 pub struct JournalCatalog {
     pub personalities: Vec<String>,

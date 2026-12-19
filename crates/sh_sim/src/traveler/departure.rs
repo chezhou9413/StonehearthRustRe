@@ -32,7 +32,7 @@ pub(crate) fn sample_ring(world: &mut GameWorld, center: IVec2, radius: i32) -> 
     }
 }
 
-//原版城外事件要求落脚点周围十五格见方地面连续、平整且无积水。
+//城外事件要求落脚点周围十五格见方地面连续、平整且无积水。
 pub(crate) fn flat_ground(world: &GameWorld, cell: IVec3) -> bool {
     let y = cell.y - 1;
     let level = |x, z| world.terrain.surface_y(x, z) == Some(y);
@@ -44,7 +44,7 @@ pub(crate) fn flat_ground(world: &GameWorld, cell: IVec3) -> bool {
         level(x, z) && !world.terrain.get(x, cell.y, z).is_water()))
 }
 
-//原版在全部城镇边缘向外二十至六十四格选平地，搜索失败时改在身边五至三十格内找落脚点。
+//在全部城镇边缘向外二十至六十四格选平地，搜索失败时改在身边五至三十格内找落脚点。
 pub(crate) fn route(world: &mut GameWorld, start: IVec3) -> (IVec3, Vec<IVec3>) {
     //没有可达点时留在原地，交给一小时离场计时器处理。
     choose(world, start, true).unwrap_or_else(|| (IVec3::splat(-1), Vec::new()))

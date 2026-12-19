@@ -4,7 +4,7 @@ use sh_assets::i18n::resolve_text;
 use sh_assets::vanilla::goblin_tribute::{Army, Invasion, Rank};
 
 use super::{GameWorld, MonsterKind, Rules, SIM_SECONDS_PER_HOUR, Tribute};
-use crate::{BulletinKind, HostileUnit};
+use crate::HostileUnit;
 
 //部队只记录实际生成的波次，避免脚本和其他战役的同类角色触发终幕。
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -147,7 +147,7 @@ impl GameWorld {
         unit.goblin_neutral(&self.towns)
             || unit.camp_id.is_some_and(|id| self.enemy_camps.iter().any(|c| c.id == id && c.peaceful_truce))
     }
-    //原版销毁任务按游戏秒错开离场。阵亡者仍交给战斗结算，离场不发击杀奖励。
+    //销毁任务按游戏秒错开离场。阵亡者仍交给战斗结算，离场不发击杀奖励。
     pub(crate) fn depart_wave(&mut self, owner: u8, wave: u32, leaving: &mut Vec<(u32, f32)>, delay: [u32; 2]) -> bool {
         if leaving.is_empty() {
             let ids: Vec<_> = self.hostiles.iter().filter(|h| h.wave_id == wave).map(|h| h.id).collect();
@@ -177,7 +177,7 @@ impl GameWorld {
 }
 
 impl Warband {
-    //战役和野外队伍共用原版首次受阻超时。
+    //战役和野外队伍共用首次受阻超时。
     pub(crate) fn new(owner: u8, wave: u32, destination: IVec3, now: f32, rules: &Invasion) -> Self {
         Self { owner, wave, destination, retry_at: Some(now + rules.retry_hours * SIM_SECONDS_PER_HOUR), sighted: false }
     }
@@ -209,9 +209,7 @@ impl Warband {
         let Some(cell) = lead else { return world.hostiles.iter().any(|h| h.wave_id == self.wave) };
         if let Some(pos) = seen {
             self.sighted = true;
-            world.push_bulletin_for(self.owner, BulletinKind::Alert, resolve_text(sighting), String::new(), None, Vec::new());
-            world.bulletins[0].focus_pos = Some(pos);
-            world.rev_world_state = world.rev_world_state.wrapping_add(1);
+            world.announce_raid(self.owner, self.wave, None, resolve_text(sighting), String::new(), pos);
         }
         let Some(mut radius) = pillage else { return true };
         let invasion = &rules.aftermath.invasion;

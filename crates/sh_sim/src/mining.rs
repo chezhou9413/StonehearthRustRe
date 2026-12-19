@@ -71,7 +71,7 @@ impl MiningZone {
     }
 
     //保留已挖位置的索引，回填时可直接恢复该格，不再创建重叠矿区。
-    pub(crate) fn pending_at(&self, cell: IVec3) -> Option<usize> {
+    pub fn pending_at(&self, cell: IVec3) -> Option<usize> {
         self.index.get(&cell).copied().filter(|&i| !self.cells[i].done)
     }
 
@@ -182,7 +182,7 @@ impl MiningZone {
 
 const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
 
-// 玩家手动放置的独立木梯（对照 start_menu build_ladder，支持 MAX_LENGTH=40 与工人逐节拆除）
+//玩家指定位置、由工人逐节搭建和拆除的木梯。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StandaloneLadder {
     pub id: u32,

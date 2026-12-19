@@ -2,7 +2,7 @@ use glam::{IVec3, Vec3};
 
 use crate::{AnimState, Citizen, CitizenRace, CitizenTask, GameWorld, SimEvent};
 
-//原版五段男女动画使用相同的帧数，动作播放结束后才切换位置。
+//五段男女动画使用相同的帧数，动作播放结束后才切换位置。
 const ACTIONS: [(AnimState, u16); 5] = [
     (AnimState::WatchUp, 150),
     (AnimState::DanceHandsUp, 100),

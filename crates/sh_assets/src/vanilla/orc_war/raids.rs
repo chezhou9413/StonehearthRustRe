@@ -21,7 +21,7 @@ pub struct Raids {
 }
 
 impl Raids {
-    //原版基础编队里有零人的空组，只有实际启用的组需要选取调校。
+    //基础编队里有零人的空组，只有实际启用的组需要选取调校。
     pub(super) fn load(arc: &GmArcDef, key: &str, units: &BTreeMap<String, Role>) -> Result<Self> {
         let generator = &scene(arc, &format!("generate_{key}_tier_raids"))?["generator_info"];
         let edge = generator["spawn_edge"].as_str().ok_or_else(|| invalid(key))?;

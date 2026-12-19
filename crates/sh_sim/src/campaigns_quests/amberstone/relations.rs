@@ -44,7 +44,7 @@ impl GameWorld {
         }
     }
 
-    //原版在邀请发出时推进阶段。拒绝研修仍可收到下一阶段的来信。
+    //在邀请发出时推进阶段。拒绝研修仍可收到下一阶段的来信。
     fn check_clan_stage(&mut self, owner: u8) {
         let p = &self.towns[owner as usize].story.amberstone_progress;
         let (stage, event, intro) = match (p.stage, p.reputation) {

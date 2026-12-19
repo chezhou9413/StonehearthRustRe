@@ -278,7 +278,7 @@ pub fn draw_furniture_catalog_window(
             }
             if ordered { ui.label("木匠工作台已下单，由勾选“建造”的居民取件安装。"); }
             ui.add_space(6.0);
-            //扣除凹槽边框内边距后计算列数与格宽，保证窄屏与图标严格落在分配区域内。
+            //先扣除凹槽边距，再按可用宽度分配列数和格宽。
             const HEADER_H: f32 = 32.0;
             const PAD_X: f32 = 8.0;
             const PAD_Y: f32 = 8.0;

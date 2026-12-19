@@ -24,7 +24,7 @@ pub struct UiTextures {
     pub(crate) extra_workshops: Arc<[(JobId, Option<String>)]>,
     crop_fallow: TextureHandle,
     berry: TextureHandle,
-    //当前局内生效的王国 UI 皮肤（对应原版 rayyas_children/ui 与 northern_alliance/ui 动态主题覆盖）。
+    //当前王国的界面主题。
     active_kingdom: sh_sim::KingdomKind,
     //物品、作物、家具和建筑预览共用，缺图也只查询一次。
     dynamic_icons: HashMap<String, Option<TextureHandle>>,
@@ -36,7 +36,7 @@ pub struct UiTextures {
     portrait_renderer: PortraitRenderer,
 }
 
-//将原版基础 UI 贴图按当前派系映射到瑞亚之子/北方联盟主题覆写路径（对齐原版 ui/manifest.json）。
+//按当前派系替换界面贴图。
 fn kingdom_ui_override(kingdom: sh_sim::KingdomKind, vfs_path: &str) -> &str {
     match (kingdom, vfs_path) {
         (sh_sim::KingdomKind::RayyasChildren, "stonehearth/ui/game/start_menu/images/dock.png") => "rayyas_children/ui/start_menu/dock.png",
@@ -103,7 +103,7 @@ impl UiTextures {
         })
     }
 
-    //切换当前局内 UI 主题派系（主菜单与开局页面保持默认原版主题）。
+    //切换当前局内 UI 主题派系（主菜单与开局页面保持默认主题）。
     pub fn set_ui_kingdom(&mut self, kingdom: sh_sim::KingdomKind) {
         self.active_kingdom = kingdom;
     }
@@ -174,7 +174,7 @@ impl UiTextures {
             .or_else(|_| if resolved != vfs_path { assets.read_media(vfs_path) } else { Err(sh_assets::error::AssetError::NotFound(resolved.to_owned())) })
             .inspect_err(|e| log::warn!("读取图标 {resolved} 失败，{e}")).ok()
             .and_then(|bytes| {
-                //原版对话前景也使用没有魔数的 TGA 图标。
+                //对话前景也使用没有魔数的 TGA 图标。
                 if resolved.ends_with(".tga") {
                     image::load_from_memory_with_format(&bytes, image::ImageFormat::Tga)
                 } else {
@@ -200,7 +200,7 @@ impl UiTextures {
         loaded
     }
 
-    //缓存原版 CSS 的悬停亮度，保留 PNG 的透明度和原色层次。
+    //缓存 CSS 的悬停亮度，保留 PNG 的透明度和原色层次。
     pub fn bright_icon(&mut self, ctx: &Context, assets: &AssetDatabase, path: &str) -> Option<TextureHandle> {
         let resolved = kingdom_ui_override(self.active_kingdom, path);
         let key = format!("brightness(1.4):{resolved}");

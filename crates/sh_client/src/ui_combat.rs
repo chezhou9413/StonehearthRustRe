@@ -47,7 +47,7 @@ pub fn draw_original_party_editor(
                 actions.closed_menu = true;
             }
 
-            // 顶部 4 支彩色小队页签（带原版 party_1..4.png 彩盾图标与成员数/活跃旗帜提示）
+            //顶部 4 支彩色小队页签（带 party_1..4.png 彩盾图标与成员数/活跃旗帜提示）
             let tab_y = win_r.top() + 54.0;
             for i in 0..PARTY_COUNT {
                 let pinfo = &world.town(world.viewer).parties[i];
@@ -97,7 +97,7 @@ pub fn draw_original_party_editor(
                 }
             }
 
-            // 战术旗帜指令条（完整对齐原版：驻防旗 / 进攻旗 / 行军旗 / 撤旗 / 移除全员 / 演练敌袭）
+            //显示小队战旗和撤员指令。
             let cmd_y = tab_y + 44.0;
             let cmd_r = Rect::from_min_size(Pos2::new(win_r.left() + 18.0, cmd_y), Vec2::new(win_r.width() - 36.0, 44.0));
             paint_gui_well(ui.painter(), ctx, tex, assets, cmd_r);

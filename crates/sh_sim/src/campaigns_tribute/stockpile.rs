@@ -13,7 +13,7 @@ fn loose_in_zone(world: &GameWorld, index: usize, zone: u32) -> bool {
 }
 
 impl GameWorld {
-    //原版预置物从横纵偏移一格处开始摆放，空格与实物分开排列，依次接收后续物资。
+    //预置物从横纵偏移一格处开始摆放，空格与实物分开排列，依次接收后续物资。
     pub(crate) fn install_raid_stores(&mut self, id: u32, stores: &[CampStockpile]) {
         let i = self.enemy_camps.iter().position(|c| c.id == id).unwrap();
         let center = self.enemy_camps[i].center;

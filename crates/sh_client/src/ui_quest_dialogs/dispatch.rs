@@ -15,7 +15,7 @@ fn sanitize_crew(world: &GameWorld, owner: u8, mission: sh_sim::ClanDispatch, sa
     valid
 }
 
-//派遣面板保留原版 565×550 画布、职业图标和底部确认区。
+//派遣面板保留 565×550 画布、职业图标和底部确认区。
 pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     state: &mut UiState, quest: &sh_sim::ActiveQuest, mission: sh_sim::ClanDispatch, actions: &mut UiActions)
 {

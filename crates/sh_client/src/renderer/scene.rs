@@ -116,6 +116,7 @@ pub(crate) struct SceneIndex {
     pub(super) fixture_models: Vec<Mat4>,
     pub(super) furniture_by_id: HashMap<u32, usize>,
     pub terrain_previews: crate::map_marks::TerrainPreviews,
+    pub mining_shells: crate::map_marks::MiningShells,
     pub pending_landmarks: Vec<(usize, sh_sim::ResourceId)>,
     pub doors: super::doors::Doors,
     pub building_alerts: crate::activity_overlays::BuildingAlerts,
@@ -156,7 +157,7 @@ impl SceneIndex {
         }) {
             self.marked_items.clear();
             self.marked_items.extend(world.dropped_items.iter().enumerate()
-                .filter_map(|(i, item)| item.marked_for_loot.then_some(i)));
+                .filter_map(|(i, item)| item.loot_requested_by.map(|_| i)));
         }
         if self.furniture.sync(&world.furniture, layout.furniture, 0, |f| {
             let size = assets.catalog.get(&f.uri).map_or(Vec3::ZERO, |entry| entry.footprint_xz.as_vec3());

@@ -7,7 +7,7 @@ use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{border_image, control_font};
 use crate::ui_shell_kit::paint_outlined_text;
 
-//原版用现实时间补间血条。伤害立刻生效，黄色残条排队回落。
+//用现实时间补间血条。伤害立刻生效，黄色残条排队回落。
 #[derive(Default)]
 pub(crate) struct StormMeter {
     start: Option<f64>,

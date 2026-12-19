@@ -36,7 +36,7 @@ impl Notices {
                     let cuts = [10.0, 10.0, 10.0, 14.0];
                     border_image(ui.painter(), r, &frame, cuts, cuts.map(|v| v * scale), 10.0, Color32::WHITE);
                 }
-                if let Some(image) = tex.get_or_load_icon(ctx, assets, icon) {
+                if let Some(image) = tex.subject_icon(ctx, assets, icon) {
                     let center = r.left_center() + vec2(27.0 * scale, 0.0);
                     let badge = Rect::from_center_size(center, Vec2::splat(32.0 * pulse * scale));
                     super::skin::icon(ui, &image, badge, Color32::WHITE);

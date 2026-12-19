@@ -44,7 +44,7 @@ impl Progress {
 }
 
 impl GameWorld {
-    //原版时限中的加号表示额外随机时长。
+    //时限中的加号表示额外随机时长。
     fn khan_deadline(&mut self, [base, extra]: [f32; 2]) -> f32 {
         self.sim_time + (base + self.next_rand_f32() * extra) * HOUR
     }
@@ -61,7 +61,7 @@ impl GameWorld {
         self.furniture.iter().any(|f| f.owner == owner && f.built && f.uri == uri)
     }
 
-    //与原版等待节点一样，达到条件后队伍会继续集结，收起锣不会取消已触发的营地。
+    //集结开始后，收起锣不会取消已经触发的营地。
     fn check_khan_stage(&mut self, owner: u8, rules: &Rules) {
         let next_check = self.sim_time + rules.check_hours * HOUR;
         match self.towns[owner as usize].story.orc_war {

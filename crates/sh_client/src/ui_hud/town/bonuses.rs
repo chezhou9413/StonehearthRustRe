@@ -8,7 +8,7 @@ use sh_sim::{GameWorld, TitanGaryStage, TownBannerBuff, TownProgression};
 
 const MUTED: Color32 = Color32::from_rgb(214, 198, 170);
 
-//按原版加成说明中的段落和项目符号排版。
+//按加成说明中的段落和项目符号排版。
 fn bonus(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, icon: &str, title: &str, desc: &str) {
     ui.horizontal(|ui| {
         let (slot, _) = ui.allocate_exact_size(Vec2::splat(54.0), Sense::hover());

@@ -4,7 +4,7 @@ use sh_assets::defs::{ResourceCatalog, ResourceId};
 use super::{SubjectMemory, TalkSubject};
 use crate::{GameWorld, JobId};
 
-//偏好对应原版的三个固定分组，挚爱和喜欢给出同样的正面谈话态度。
+//偏好分三组，挚爱和喜欢在交谈中都表示赞同。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Preference { Love, Like, Dislike }
 
@@ -72,7 +72,7 @@ impl ItemPreferences {
         Ok(())
     }
 
-    //从原版可选物品中不重复抽取，先揭晓净值最低的两件喜欢物品。
+    //从可选物品中不重复抽取，先揭晓净值最低的两件喜欢物品。
     pub(crate) fn generate(resources: &ResourceCatalog, mut seed: u32) -> Self {
         let mut pool: Vec<_> = resources.items.iter().filter(|item| item.meta.likeable).map(|item| item.id).collect();
         let mut prefs = Self::default();

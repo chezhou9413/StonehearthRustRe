@@ -107,7 +107,7 @@ pub(in crate::vanilla) fn bonuses(vfs: &ModVfs, registry: &ModRegistry, piece: &
     Ok((result, recovery))
 }
 
-//原版双手装备通过负装等的附属件占用副手，该占位件没有可掉落的实物。
+//双手装备通过负装等的附属件占用副手，该占位件没有可掉落的实物。
 pub(super) fn blocks_offhand(vfs: &ModVfs, registry: &ModRegistry, piece: &Value) -> Result<bool> {
     for (uri, enabled) in piece["additional_equipment"].as_object().into_iter().flatten() {
         if enabled != true { continue; }

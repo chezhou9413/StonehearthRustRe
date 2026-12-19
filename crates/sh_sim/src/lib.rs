@@ -49,6 +49,8 @@ mod equipment;
 mod attributes;
 pub mod farming;
 pub mod firepit;
+#[cfg(test)]
+mod gameplay_tests;
 pub mod gm;
 mod harvest;
 pub use harvest::HarvestBlock;
@@ -106,13 +108,12 @@ pub use campaigns::{
     TitanGaryStage, TownBannerBuff,
 };
 pub use combat::{
-    CombatParty, CombatProjectile, DefenseStructure, EquippedGear, GearSlot, GearSlotItem,
+    CombatParty, CombatProjectile, EquippedGear, GearSlot, GearSlotItem,
     HostileUnit, MonsterKind, PARTY_COLORS, PARTY_COUNT, PARTY_NAMES, PartyOrder, ProjectileKind,
 };
 pub use crafting::{
-    ALL_RECIPES, CraftIngredient, CraftOrder, CraftOrderMode, CraftOutput, CraftPlan, CraftRecipe, CraftRequest, PlannedCraft,
-    RecipeCategory, ResolvedIngredient, ResolvedRecipe, WorkshopQueue, craft_key_for_uri,
-    recipes_for_job, roll_item_quality, workshop_matches,
+    CraftOrder, CraftOrderMode, CraftPlan, CraftRequest, PlannedCraft,
+    RecipeCategory, ResolvedIngredient, ResolvedRecipe, WorkshopQueue, roll_item_quality, workshop_matches,
 };
 pub use dev_ops::{DevAction, DevUnit};
 pub use ecology::{

@@ -113,7 +113,7 @@ pub(crate) struct DoorModel {
 }
 
 impl DoorModel {
-    //按原版关门姿态制作待安装模型，开、关两个动作分别读取自己的帧数。
+    //待安装模型使用关门姿态，开关动作各自读取帧数。
     pub(super) fn load(device: &wgpu::Device, assets: &AssetDatabase, entry: &CatalogEntry, spec: &DoorSpec)
         -> Result<(GpuMesh, Self), String> {
         let rig = assets.load_rig(&spec.rig).map_err(|e| e.to_string())?;

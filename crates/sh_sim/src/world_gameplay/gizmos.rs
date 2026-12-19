@@ -39,7 +39,7 @@ impl GameWorld {
         }
     }
 
-    //只在新一轮出手前查附近敌人。保持当前目标时使用原版换人阈值，平分按稳定编号决定。
+    //只在新一轮出手前查附近敌人。保持当前目标时使用换人阈值，平分按稳定编号决定。
     fn gizmo_target(&self, pos: Vec3, state: GizmoState, spec: &SiegeGizmoSpec, nearby: &mut Vec<usize>) -> Option<u32> {
         if self.hostiles.is_empty() { return None; }
         let last = state.target;
@@ -203,7 +203,7 @@ impl GameWorld {
         self.request_repair(index);
     }
 
-    //原版在整段夹击结束后对原目标触发一次强制受击，格挡只影响先前的接触结算。
+    //夹击结束时对原目标结算强制受击，格挡只影响此前的接触伤害。
     fn finish_clamp(&mut self, state: &mut GizmoState, spec: &SiegeGizmoSpec, dt: f32) -> bool {
         let elapsed = self.sim_time - state.started.expect("夹击已开始") - spec.duration;
         if elapsed < 0.0 { return false; }
@@ -255,7 +255,7 @@ impl GameWorld {
         } else { 0.0 };
         let target = &mut self.hostiles[j];
         target.hp -= damage * target.buffs.trap_damage_multiplier();
-        self.events.push(SimEvent::Combat(crate::CombatEffect::body_impact(Vec3::from_array(target.pos))));
+        self.events.push(SimEvent::Combat(crate::CombatEffect::TrapTrigger { pos: target.pos.into() }));
         if target.hp <= 0.0 {
             target.defeated_by = Some(source);
         }

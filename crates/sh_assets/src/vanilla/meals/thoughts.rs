@@ -24,7 +24,7 @@ pub struct MealThoughts {
 }
 
 impl MealThoughts {
-    //核心包定义口味组合，原版常量和特质给出具体想法。
+    //核心包定义口味组合，常量和特质给出具体想法。
     pub(in crate::vanilla) fn load(
         vfs: &ModVfs, registry: &ModRegistry, meals: &MealRules, catalog: &TraitsAndThoughtsCatalog,
     ) -> Result<Self> {

@@ -75,7 +75,7 @@ impl TerrainShape {
             && (feet.y..feet.y + clearance).contains(&p.y))
     }
 
-    //颜色先查原版地形表，再用遮罩确定彩色体素的底材。
+    //颜色先查地形表，再用遮罩确定彩色体素的底材。
     pub fn compile(effect: &Geomancy, data: &Landmarks) -> Result<Self> {
         let mut groups = BTreeMap::<(&str, Option<[u8; 3]>), Vec<IVec3>>::new();
         let mut markers = Vec::new();

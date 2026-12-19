@@ -79,7 +79,7 @@ pub(super) fn hours(v: &Value) -> Result<[f32; 2]> {
     Ok([parse(base)?, parse(extra)?])
 }
 
-//从原版事件入口读取相同出口下的所有变体。
+//从事件入口读取相同出口下的所有变体。
 struct Scenes<'a>(&'a crate::vanilla::GmArcDef);
 
 impl Scenes<'_> {

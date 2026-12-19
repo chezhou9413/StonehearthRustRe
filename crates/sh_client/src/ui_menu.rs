@@ -159,7 +159,7 @@ fn row_width(items: &[Item]) -> f32 {
     items.iter().map(|item| icon_size(item).x + 4.0).sum()
 }
 
-//提示位置按原版教程各子步骤的上下边距绘制。
+//提示位置按教程各子步骤的上下边距绘制。
 fn tutorial_hint(ui: &egui::Ui, rect: Rect, command: Command) {
     let (title, description, margin) = match command {
         Command::Menu(StartSubMenu::Harvest) => ("打开“采集与挖掘”", "从附近的树木和植物中采集资源。", -250.0),
@@ -249,7 +249,7 @@ fn root_active(command: Command, state: &UiState, tool: ToolMode, world: &GameWo
 pub(crate) fn activate(command: Command, state: &mut UiState, tool: &mut ToolMode, actions: &mut UiActions) {
     match command {
         Command::Panel(ManagementPanel::Party(idx)) => {
-            // 对齐原版防卫底栏：点击小队徽章直接选中该战斗小队并唤出左下角战术战旗控制条
+            //点击徽章选中小队，并在左下角显示战旗指令。
             state.activate_tool(tool, ToolMode::Select);
             state.selected_party_idx = idx;
             actions.select_target = Some(crate::ui::SelectedTarget::Party(idx));

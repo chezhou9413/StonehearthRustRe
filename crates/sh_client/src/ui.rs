@@ -43,7 +43,7 @@ use crate::ui_shell::{draw_story_screen, draw_title_screen};
 use crate::ui_stress::{draw_stress_hud, draw_stress_report_modal};
 use crate::ui_workshop::draw_original_workshop_window;
 
-// 完整原版开局与游戏主界面状态机
+//完整开局与游戏主界面状态机
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenState {
     Title,
@@ -55,7 +55,7 @@ pub enum ScreenState {
     InGame,
 }
 
-// 故事书原版渐进阶段（依次选派系 -> 选生态 -> 选难度 -> 可点击红字重选并开始故事）
+//故事书渐进阶段（依次选派系 -> 选生态 -> 选难度 -> 可点击红字重选并开始故事）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum StoryStep {
     #[default]
@@ -73,7 +73,7 @@ pub enum StoryPickerTab {
     GameMode,
 }
 
-//设置页签按原版顺序排列。
+//设置页签按顺序排列。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsTab {
     #[default]
@@ -104,7 +104,9 @@ pub enum CraftQueueOp {
     Remove(u32),
 }
 
-// 原版左下角 unit_frame 选中的世界对象
+pub(crate) mod ownership;
+
+//左下角选中框对应的世界对象。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectedTarget {
     Citizen(u32),
@@ -124,6 +126,8 @@ pub enum SelectedTarget {
     Furniture(u32),
     DroppedItem(u32),
     Party(u8),
+    AlliedParty(PlayerId, u8),
+    Signal(u32),
 }
 
 impl SelectedTarget {
@@ -231,17 +235,21 @@ pub struct UiState {
     pub show_mp_join_modal: bool,
     pub mp_modal_tab: u8,
     pub mp_join_addr: String,
+    pub mp_join_port: String,
+    pub mp_pending: Option<sh_net::client::PendingConnection>,
     pub mp_player_name: String,
     pub mp_town_name: String,
     pub mp_join_kingdom: u8,
     pub mp_status_error: Option<String>,
     pub mp_host_room_name: String,
+    pub mp_host_name: String,
     pub mp_host_port: u16,
     pub mp_host_max_players: u8,
     pub mp_host_anarchy: bool,
     pub show_mp_menu: bool,
     pub show_mp_settings: bool,
     pub mp_selected_player: Option<PlayerId>,
+    pub mp_reveal_selected: bool,
     pub show_chat_window: bool,
     pub chat_input: String,
     pub chat_read_count: usize,
@@ -391,18 +399,22 @@ impl Default for UiState {
             placement_rot_steps: 0,
             show_mp_join_modal: false,
             mp_modal_tab: 0,
-            mp_join_addr: format!("127.0.0.1:{DEFAULT_SERVER_PORT}"),
+            mp_join_addr: "127.0.0.1".into(),
+            mp_join_port: DEFAULT_SERVER_PORT.to_string(),
+            mp_pending: None,
             mp_player_name: "开拓者".to_string(),
             mp_town_name: "黎明壁炉".to_string(),
             mp_join_kingdom: 0,
             mp_status_error: None,
             mp_host_room_name: "石炉开拓房间".to_string(),
+            mp_host_name: "房主".to_string(),
             mp_host_port: DEFAULT_SERVER_PORT,
             mp_host_max_players: 4,
             mp_host_anarchy: false,
             show_mp_menu: false,
             show_mp_settings: false,
             mp_selected_player: None,
+            mp_reveal_selected: false,
             show_chat_window: false,
             chat_input: String::new(),
             chat_read_count: 0,
@@ -545,7 +557,7 @@ pub struct UiActions {
     pub start_host_multiplayer: bool,
     pub start_host_story: bool,
     pub toggle_host_server: bool,
-    pub connect_remote_server: Option<(String, String, String, u8)>,
+    pub connect_remote_server: Option<(sh_net::client::PendingConnection, String, String, u8)>,
     pub save_before_quit: bool,
     pub save_new_slot: bool,
     pub save_overwrite_slot: Option<String>,
@@ -621,7 +633,7 @@ pub fn build_ui(
     match screen {
         ScreenState::Title => {
             draw_title_screen(ctx, tex, assets, scripts, audio, ui_state, embark, gpu_name, mods, save_slots, shell_time, &mut actions);
-            draw_title_multiplayer_modal(ctx, tex, assets, ui_state, embark, &mut actions);
+            draw_title_multiplayer_modal(ctx, tex, assets, ui_state, embark, remote_status.map(|r| r.0), &mut actions);
             draw_original_save_view(ctx, tex, assets, save_slots, &mut settings.autosave_enabled, false, false, ui_state, &mut actions);
             draw_settings_window(ctx, tex, assets, audio, settings, ui_state, screen, &mut actions);
             draw_mods_panel(ctx, tex, assets, scripts, ui_state, &mut actions);
@@ -637,7 +649,7 @@ pub fn build_ui(
             return actions;
         }
         ScreenState::SelectRoster => {
-            draw_roster_screen(ctx, tex, assets, ui_state, embark, &mut actions);
+            draw_roster_screen(ctx, tex, assets, ui_state, embark, remote_status.is_some(), &mut actions);
             draw_quit_confirm(ctx, tex, assets, ui_state, screen, &mut actions, can_save);
             return actions;
         }
@@ -681,6 +693,9 @@ pub fn build_ui(
                     &mut ui_state.placement_rot_steps, &mut actions);
             }
             draw_original_chat_window(ctx, tex, assets, world, ui_state, tool, &mut actions);
+            if let Some((until, reason)) = &ui_state.placement_notice && ctx.input(|i| i.time) < *until {
+                crate::ui_game_skin::tool_tip(ctx, ctx.screen_rect(), "无法落营", reason);
+            }
         }
         draw_original_multiplayer_menu(ctx, tex, assets, world, ui_state, local_player_id, host_listening_port, &mut actions);
         draw_original_save_view(ctx, tex, assets, save_slots, &mut settings.autosave_enabled, true, remote_status.is_some(), ui_state, &mut actions);

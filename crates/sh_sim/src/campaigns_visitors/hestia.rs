@@ -51,7 +51,7 @@ impl HestiaVisit {
         }))
     }
 
-    //欢迎阶段使用原版呼吸和手势的抽取区间，解除问候行为后允许自由交谈。
+    //欢迎阶段使用呼吸和手势的抽取区间，解除问候行为后允许自由交谈。
     fn advance(&mut self, world: &mut GameWorld, owner: u8, rules: &Rules, dt: f32, age: f32) {
         let home = world.player_camp(owner);
         let greeting = self.chapter == Chapter::Greeting && age < rules.greetings;

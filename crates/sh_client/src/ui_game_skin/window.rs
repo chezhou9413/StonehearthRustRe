@@ -6,7 +6,7 @@ use sh_assets::AssetDatabase;
 use super::{BORDER, border_image, control_font, outlined};
 use crate::ui_assets::UiTextures;
 
-//固定面板使用原版屏幕锚点，带标题把手的窗口单独记录拖动后的位置。
+//固定面板使用屏幕锚点，带标题把手的窗口单独记录拖动后的位置。
 pub enum WindowPosition {
     Fixed(Pos2),
     TitleDrag(Pos2),

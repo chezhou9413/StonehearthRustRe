@@ -38,7 +38,7 @@ pub(crate) struct EnemyMemory {
     pub cooldowns: Vec<(u64, f32)>,
 }
 
-//各类模型使用的原版剪辑长度。
+//各类模型使用的剪辑长度。
 impl MonsterKind {
     //部分兽人和亡灵共用人类骨架，动物继续使用物种专属动作。
     pub(crate) fn melee_clip_end(self, clip: MeleeClips) -> Option<f32> {
@@ -125,7 +125,7 @@ impl GameWorld {
         }
     }
 
-    //原版允许提前两百毫秒准备。成功后立即转身，剪辑和声画轨道等到预定的起手时刻。
+    //允许提前两百毫秒准备。成功后立即转身，剪辑和声画轨道等到预定的起手时刻。
     pub(crate) fn advance_response(
         &mut self, actor: Defender, from: Vec3, remaining: f32, dt: f32, clock_offset: f32, response: &mut Response,
     ) {

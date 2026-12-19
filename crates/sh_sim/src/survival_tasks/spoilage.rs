@@ -5,7 +5,7 @@ use crate::storage::{CarriedItem, ItemQuality};
 use crate::{CitizenTask, GameWorld, JobId, ResourceId};
 
 impl GameWorld {
-    //原版每小时腐败量由全局常量与当前群系倍率共同决定。
+    //每小时腐败量由全局常量与当前群系倍率共同决定。
     pub fn decay_per_hour(&self) -> f32 {
         let data = self.resources.vanilla.as_ref().expect("腐败规则尚未加载");
         data.constants.meals.decay_per_hour * data.ecology.biome(self.biome).decay_multiplier

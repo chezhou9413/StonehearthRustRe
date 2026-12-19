@@ -39,7 +39,7 @@ impl RunningState {
                 } else {
                     PlayerCommand::PlaceGuestCamp {
                         cell, turns,
-                        loadout_key: self.embark.loadout_key.clone(), roster_seed: self.embark.world_seed,
+                        loadout_key: self.embark.loadout_key.clone(), members: self.embark.guest_members(),
                     }
                 };
                 dispatch_player_command(self, cmd);

@@ -19,7 +19,7 @@ pub enum BgmTrack {
 }
 
 impl BgmTrack {
-    //取出已合并王国模组覆盖的曲表，仅在缺少整个王国定义时使用原版默认王国。
+    //取出已合并王国模组覆盖的曲表，仅在缺少整个王国定义时使用默认王国。
     fn info(self, music: &Value) -> &Value {
         match self {
             Self::Title => &music["title"],

@@ -60,7 +60,7 @@ impl BiomeKind {
     }
 
     pub fn default_season(self) -> Season {
-        // 对齐原版三群系默认开局季节：温带夏、沙漠秋、极地冬
+        //温带、沙漠和极地分别从夏、秋、冬季开始。
         match self.climate {
             Climate::Temperate => Season::Summer,
             Climate::Desert => Season::Autumn,
@@ -68,7 +68,7 @@ impl BiomeKind {
         }
     }
 
-    //原版三生态各季持续月数（每月7天，全年12月84天）。
+    //三生态各季持续月数（每月7天，全年12月84天）。
     pub fn season_months(self, season: Season) -> u8 {
         match (self.climate, season) {
             (Climate::Temperate, _) => 3,
@@ -80,7 +80,7 @@ impl BiomeKind {
         }
     }
 
-    //原版各生态与季节对应的气候特色摘要（与 temperate/desert/arctic.json 对齐）。
+    //各群系的季节气候简介。
     pub fn season_hint(self, season: Season) -> &'static str {
         match (self.climate, season) {
             (Climate::Temperate, Season::Spring) => "温和多雨的春雨季，作物与林木萌发生长，适合农耕起步。",
@@ -139,7 +139,7 @@ impl BiomeKind {
     }
 }
 
-// 季节枚举，与原版 *_generation_data.json 对应
+//地图生成时可选的季节。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Season {
     Spring,
@@ -170,7 +170,7 @@ impl Season {
     pub const ALL: [Season; 4] = [Season::Spring, Season::Summer, Season::Autumn, Season::Winter];
 }
 
-// 单个生态单个季节的地形材质色板（直接从原版 JSON 加载）
+//单个生态单个季节的地形材质色板（直接从 JSON 加载）
 #[derive(Debug, Clone)]
 pub struct BiomePalette {
     pub bedrock: [u8; 3],

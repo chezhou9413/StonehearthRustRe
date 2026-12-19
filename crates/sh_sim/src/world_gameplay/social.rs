@@ -47,7 +47,12 @@ pub(crate) fn available(world: &GameWorld, c: &Citizen) -> bool {
     matches!(c.task, CitizenTask::Idle) && free(world, c)
 }
 
-//只允许打断原版列出的低优先级活动，保留玩家下达的移动和其他专职工作。
+//围炉时可以和同座火塘旁的居民交谈，不必先让出位置。
+fn resting(c: &Citizen) -> bool {
+    c.path.is_empty() && matches!(c.task, CitizenTask::Idle | CitizenTask::AdmireFire { .. })
+}
+
+//只打断可让出的低优先级活动，保留玩家下达的移动和专职工作。
 pub(crate) fn interruptible(world: &GameWorld, c: &Citizen) -> bool {
     c.conversation.is_none() && free(world, c) && matches!(c.task,
         CitizenTask::Idle | CitizenTask::Harvest { .. } | CitizenTask::HaulPickup { .. }
@@ -72,7 +77,7 @@ fn teaches(world: &GameWorld, teacher: &Citizen, student: &Citizen) -> bool {
 //释放交谈的移动和气泡，不影响抢占任务的新路径及动作。
 fn end(c: &mut Citizen) {
     let Some(chat) = c.conversation.take() else { return };
-    if matches!(c.task, CitizenTask::Idle) {
+    if matches!(c.task, CitizenTask::Idle | CitizenTask::AdmireFire { .. }) {
         if chat.stage == Stage::Move { c.path.clear(); }
         c.set_anim(AnimState::Idle, true);
     }
@@ -115,7 +120,23 @@ impl GameWorld {
             social_period(self.world_seed, self.citizens[i].id, rules.loss_seconds)
         };
         self.citizens[i].social_timer += interval * SIM_SECONDS_PER_HOUR - dt;
-        need < rules.talk
+        need < rules.talk || need < f32::from(rules.refill) && resting(&self.citizens[i])
+    }
+
+    //休息时先找附近同样有空的伙伴，围炉者留在原位，普通闲聊不打断工作。
+    fn resting_partner(&self, i: usize) -> Option<usize> {
+        let a = &self.citizens[i];
+        let range = f32::from(self.resources.labor_rules().wander_radius[1]);
+        self.citizens.iter().enumerate().filter_map(|(j, b)| {
+            if i == j || b.owner != a.owner || !resting(b) || b.conversation.is_some() || !free(self, b) { return None; }
+            let distance = (b.cell_pos() - a.cell_pos()).length_squared();
+            match (a.task, b.task) {
+                (CitizenTask::AdmireFire { pit, .. }, CitizenTask::AdmireFire { pit: other, .. }) if pit == other => {}
+                (CitizenTask::Idle, CitizenTask::Idle) if distance as f32 <= range * range => {}
+                _ => return None,
+            }
+            visible(self, a, b).then_some((distance, j))
+        }).min().map(|(_, j)| j)
     }
 
     //合作城镇随机排序，每个城镇先抽至多十人，再从够近且有空的居民中选一位。
@@ -142,13 +163,21 @@ impl GameWorld {
     //先确定双方都能说话，再释放采集、搬运和施工的预留。
     fn start_conversation(&mut self, i: usize) {
         let a = &self.citizens[i];
-        if !interruptible(self, a) || a.has_trait_uri("stonehearth:traits:loner") { return; }
-        let utility = 1.0 - a.social_satisfaction / self.resources.social_rules().talk;
-        if !matches!(a.task, CitizenTask::Idle) && utility < crate::ai::active_task_band(&a.task) { return; }
-        let Some(j) = self.conversation_partner(i) else { return };
+        if a.conversation.is_some() || !free(self, a) || a.has_trait_uri("stonehearth:traits:loner") { return; }
+        let by_fire = matches!(a.task, CitizenTask::AdmireFire { .. });
+        let j = if resting(a) && let Some(j) = self.resting_partner(i) {
+            j
+        } else {
+            let talk = self.resources.social_rules().talk;
+            if a.social_satisfaction >= talk || !interruptible(self, a) { return; }
+            let utility = 1.0 - a.social_satisfaction / talk;
+            if !matches!(a.task, CitizenTask::Idle) && utility < crate::ai::active_task_band(&a.task) { return; }
+            let Some(j) = self.conversation_partner(i) else { return };
+            j
+        };
         let subject = self.choose_subject(i);
         for (idx, other) in [(i, j), (j, i)] {
-            interrupt_citizen_task(self, idx, false);
+            if !by_fire { interrupt_citizen_task(self, idx, false); }
             let (id, pos) = (self.citizens[other].id, self.citizens[other].pos);
             let teacher = teaches(self, &self.citizens[other], &self.citizens[idx]).then_some(id);
             let c = &mut self.citizens[idx];
@@ -164,7 +193,7 @@ impl GameWorld {
         self.say(i, j, Stage::Greeting);
     }
 
-    //按当前数值和原版最低补充值取较大值，再在此值至上限之间抽取。
+    //按当前数值和最低补充值取较大值，再在此值至上限之间抽取。
     pub(crate) fn social_refill(&mut self, current: f32, maximum: u16) -> f32 {
         let min = current.ceil().clamp(f32::from(self.resources.social_rules().refill), f32::from(maximum)) as u32;
         (min + (self.next_rand_u32() >> 8) % (u32::from(maximum) - min + 1)) as f32
@@ -239,7 +268,8 @@ impl GameWorld {
                 continue;
             };
             if !a.initiator { continue; }
-            if !available(self, &self.citizens[i]) || !available(self, &self.citizens[j])
+            let talking = |c: &Citizen| available(self, c) || resting(c) && free(self, c);
+            if !talking(&self.citizens[i]) || !talking(&self.citizens[j])
                 || !self.advance_dialogue(i, j, dt)
             {
                 end(&mut self.citizens[i]);

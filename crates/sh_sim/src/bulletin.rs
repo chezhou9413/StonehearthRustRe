@@ -14,12 +14,12 @@ impl BulletinItem {
     //带选项或任务的战役来信必须保留对话入口，不能按一次性警报处理。
     pub fn is_alert(&self) -> bool {
         self.kind == BulletinKind::Alert && self.choices.is_empty() && self.quest_id.is_none()
-            && self.portrait_path.is_none()
+            && (self.raid_wave.is_some() || self.portrait_path.is_none())
     }
 
     //日报、任务、来访商店和剧情对话会一直等到玩家查看或右键收起。
     pub fn sticky(&self) -> bool {
-        if self.is_town_donation() || self.forest_gifts().is_some() { return false; }
+        if self.is_alert() || self.is_town_donation() || self.forest_gifts().is_some() { return false; }
         self.quest_id.is_some() || !self.choices.is_empty()
             || matches!(self.kind, BulletinKind::Immigration | BulletinKind::Shop | BulletinKind::CityTier
                 | BulletinKind::CityTierAchieved { .. } | BulletinKind::Reembark)
@@ -35,6 +35,34 @@ impl BulletinItem {
 }
 
 impl GameWorld {
+    //普通袭击按城镇累计，酋长派出的掠夺队使用本次剧情的出发次序。
+    pub(crate) fn announce_raid(&mut self, owner: u8, wave: u32, progress: Option<(u8, u8)>,
+        title: String, message: String, pos: [f32; 3]) {
+        let mut units = self.hostiles.iter().filter(|h| h.wave_id == wave && h.hp > 0.0);
+        let Some(lead) = units.next() else { return };
+        let mut kind = lead.kind;
+        let mut count = 1;
+        for h in units {
+            count += 1;
+            if h.kind.is_boss() { kind = h.kind; }
+        }
+        let number = if let Some((n, total)) = progress {
+            format!("哥布林掠夺 · 第 {n}/{total} 波")
+        } else {
+            let town = self.town_mut(owner);
+            town.raid_number += 1;
+            format!("第 {} 波", town.raid_number)
+        };
+        let mut detail = format!("{} · 发现时共 {count} 名敌人", kind.localized_label());
+        if !message.is_empty() { detail.push('\n'); detail.push_str(&message); }
+        self.push_bulletin_for(owner, BulletinKind::Alert, format!("{number} · {title}"), detail, None, Vec::new());
+        let b = &mut self.bulletins[0];
+        b.raid_wave = Some(wave);
+        b.portrait_path = Some(kind.qb_path_for_biome(self.biome).to_owned());
+        b.focus_pos = Some(pos);
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
     //单独投递剧情和任务，旁观的盟友不接收也不能代为答复。
     pub(crate) fn push_bulletin_for(&mut self, owner: u8, kind: BulletinKind, title: String,
         message: String, ref_id: Option<u32>, choices: Vec<String>) -> u32 {

@@ -30,7 +30,7 @@ pub struct Speech {
     pub response: Option<f32>,
 }
 
-//原版对话表的分组以动作名数组为叶节点，空字符串代表无声回应。
+//对话表的分组以动作名数组为叶节点，空字符串代表无声回应。
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Group {
@@ -115,7 +115,7 @@ impl ConversationRig {
         Ok(Self { groups, actions })
     }
 
-    //按组内原有顺序和权重抽取动作，保留原版的空回应。
+    //按组内原有顺序和权重抽取动作，保留空回应。
     pub fn pick(&self, group: &str, roll: u32) -> Option<&Speech> {
         let choices = &self.groups[group];
         let name = &choices[roll as usize % choices.len()];

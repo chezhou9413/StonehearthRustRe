@@ -112,7 +112,7 @@ impl RiggedCreature {
     }
 }
 
-// 按原版实体 JSON 的 animation_table 映射每个生物 .qb 到真实骨骼与动画文件
+//按实体 JSON 的 animation_table 映射每个生物 .qb 到真实骨骼与动画文件
 pub fn creature_rig_spec(
     qb_path: &str,
 ) -> Option<(&'static str, &'static str, &'static str, Option<&'static str>)> {
@@ -421,7 +421,7 @@ pub fn creature_rig_spec(
     None
 }
 
-//按骨骼枢轴拆分原版生物模型并加载对应的动作。
+//按骨骼枢轴拆分生物模型并加载对应的动作。
 pub fn build_rigged_creature(
     device: &wgpu::Device,
     assets: &AssetDatabase,

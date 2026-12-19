@@ -106,7 +106,7 @@ impl RunningState {
             }
         }
         for site in self.world.unfinished_buildings().filter(|s| !s.unreachable_cells.is_empty()) {
-            if self.renderer.scene.building_alerts.mark(&mut marks, site, self.last_frame) { continue; }
+            if scene.building_alerts.mark(&mut marks, site, self.last_frame) { continue; }
             if self.selected == Some(SelectedTarget::Building(site.id)) {
                 for &p in &site.unreachable_cells { marks.construction_issue(p); }
             }
@@ -127,12 +127,12 @@ impl RunningState {
         if mine_tool && let Some(hit) = self.hover_hit {
             marks.draft_box(hit.cell, hit.cell, Paint::new([255, 224, 98], 24, 255, 0.08));
         }
-        map_marks::mining_zones(&mut marks, &self.world.mining_zones, &frustum, cut,
+        let clip = cut.clip_height();
+        scene.mining_shells.draw(&mut marks, &self.world.mining_zones, &frustum, clip,
             |id| options.mining || overview || mine_tool || highlighted(SelectedTarget::MiningZone(id)));
 
         //驻防绘制实际防区，进攻和行军标记目标位置。
-        for (pi, party) in self.world.town(self.world.viewer).parties.iter().enumerate() {
-            let Some(pos) = party.banner_position() else { continue; };
+        for (target, player, party, pos) in crate::ui::ownership::flags(&self.world) {
             let cell = pos.floor().as_ivec3();
             if !cut.entity_visible(cell) { continue; }
             let radius = match party.order {
@@ -141,8 +141,8 @@ impl RunningState {
                 sh_sim::PartyOrder::Move(_) | sh_sim::PartyOrder::Patrol(_) => 2,
                 sh_sim::PartyOrder::None => continue,
             };
-            let sel = self.selected == Some(SelectedTarget::Party(pi as u8))
-                || hovered == Some(SelectedTarget::Party(pi as u8));
+            let sel = highlighted(target);
+            let color = if self.world.players.len() > 1 { player.color_rgb } else { party.color_rgb };
             let fill_a = if sel { 46 } else { 22 };
             let line_a = if sel { 245 } else { 175 };
             let c = IVec2::new(cell.x, cell.z);
@@ -151,7 +151,7 @@ impl RunningState {
                 c + IVec2::splat(radius),
                 pos.y + 0.03,
                 15,
-                Paint::new(party.color_rgb, fill_a, line_a, if sel { 0.22 } else { 0.14 }),
+                Paint::new(color, fill_a, line_a, if sel { 0.22 } else { 0.14 }),
             );
         }
         //点名敌人时隐藏地面旗帜和区域预览。
@@ -207,6 +207,7 @@ impl RunningState {
                     &mut marks,
                     area.min,
                     area.max,
+                    clip,
                     self.tool == ToolMode::MineCustom,
                     self.subtracting_mine(),
                 );

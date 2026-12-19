@@ -4,7 +4,7 @@ use sh_assets::i18n::resolve_text;
 use sh_assets::vanilla::{VanillaData, raids::wild::Kind};
 
 use super::{GameWorld, MonsterKind, Rules, SIM_SECONDS_PER_HOUR, Tribute};
-use crate::{BulletinKind, HostileUnit, VoxelWorld};
+use crate::{HostileUnit, VoxelWorld};
 
 //模拟端记录动作起点，客户端从同一时钟采样骨骼。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,7 +24,7 @@ impl Action {
 //任务索引在所属的营地内解析，绿锣队伍使用自己的撤退地点。
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(super) enum Source {
-    Chief(usize),
+    Chief(usize, u8),
     Outpost,
     Wild(Kind, usize),
     Khan(IVec3),
@@ -193,7 +193,7 @@ impl Party {
     //野外营地固定使用出发时选定的队伍和任务时限。
     fn mission<'a>(&self, data: &'a VanillaData) -> Option<&'a sh_assets::vanilla::goblin_tribute::Mission> {
         Some(match self.source {
-            Source::Chief(i) => &data.tribute.raids[i].mission,
+            Source::Chief(i, _) => &data.tribute.raids[i].mission,
             Source::Outpost => &data.tribute.aftermath.outpost.raid,
             Source::Wild(kind, i) => &data.raid_parties.wild.sites[&kind].raids.as_ref().unwrap().missions[i].1.mission,
             Source::Khan(_) => return None,
@@ -284,9 +284,11 @@ impl Party {
             if !self.sighted && let Some(mission) = mission && world.raid_visible(owner, pos) {
                 self.sighted = true;
                 let b = &mission.sighted_bulletin;
-                world.push_bulletin_for(owner, BulletinKind::Alert, resolve_text(&b.title), resolve_text(&b.message), None, Vec::new());
-                world.bulletins[0].focus_pos = Some(pos.to_array());
-                world.rev_world_state = world.rev_world_state.wrapping_add(1);
+                let progress = match self.source {
+                    Source::Chief(_, n) => Some((n, rules.raid_count)),
+                    _ => None,
+                };
+                world.announce_raid(owner, h.wave_id, progress, resolve_text(&b.title), resolve_text(&b.message), pos.to_array());
             }
             if world.hostiles[hi].carried_loot.is_some() {
                 if let Some(i) = ci && !world.enemy_camps[i].stores.is_empty() {

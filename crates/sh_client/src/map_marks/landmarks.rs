@@ -13,7 +13,7 @@ pub(crate) struct TerrainPreviews {
 }
 
 impl TerrainPreviews {
-    //待施法订单和鼠标共用原版轮廓色，无法落地时标红。
+    //待施法订单和鼠标共用轮廓色，无法落地时标红。
     pub(crate) fn draw(&mut self, marks: &mut MapMarks, world: &GameWorld, kind: ResourceId,
         cell: IVec3, degrees: i32, owner: Option<u8>) {
         let meta = &world.resources.get(kind).meta;

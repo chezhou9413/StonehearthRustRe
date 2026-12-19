@@ -148,7 +148,8 @@ impl DraftSnapshot {
             }
         }
 
-        //普通配件按实际剩余表面判定承托，与新体素重叠的留给几何检查报错。
+        //只保留仍由墙面或有效窗框承托的挂件。
+        let windows: Vec<_> = self.fixtures.iter().filter_map(|f| f.window_frame(&assets.resources)).collect();
         self.fixtures.retain(|f| {
             let Some(spec) = assets.resources.find(&f.uri).and_then(|id| assets.resources.get(id).meta.furniture.as_ref())
                 else { return true };
@@ -157,7 +158,7 @@ impl DraftSnapshot {
                 return true;
             }
             spec.fixture_support(f.rotation_deg, f.support_normal())
-                .all(|d| super::fixtures::supported(&self.voxels, terrain, f.local_pos + d))
+                .all(|d| super::fixtures::supported(&self.voxels, terrain, f.local_pos + d, f.support_normal(), spec, &windows))
         });
         Ok(())
     }
@@ -209,6 +210,7 @@ impl BuildingDraft {
                 return Err("门窗位置已有配件");
             }
             if !(f.wall_mounted && other.portal_cut.is_some())
+                && !(spec.is_window && other.placeable_on_windows && f.support_normal().abs() == normal.abs())
                 && other.fixture_support(f.rotation_deg, f.support_normal()).any(|d| cuts.contains(&(f.local_pos + d)))
             {
                 return Err("开洞会让已有配件失去支撑，请先移开配件");

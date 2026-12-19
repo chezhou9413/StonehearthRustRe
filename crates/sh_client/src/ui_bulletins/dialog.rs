@@ -15,7 +15,7 @@ use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{WindowPosition, border_image, control_font, fitted_area, hover_sound, skin_button};
 use crate::ui_shell_kit::{paint_icon_contain, paint_outlined_text, sh_clipped_child, sh_close_button};
 
-//原版 textillate 以十五毫秒为单位，逐字延迟系数为一点五。
+//textillate 以十五毫秒为单位，逐字延迟系数为一点五。
 const DELAY: f32 = 0.015 * 1.5;
 const FADE: f32 = 1.0;
 const BUTTON_FADE: f32 = 0.3;
@@ -89,14 +89,14 @@ pub(super) fn collection_caption(p: &TributeProgress) -> String {
         format!("{round}    酋长将在 {hours:.1} 个游戏小时后回来")
     } else if p.due {
         format!("{round}    酋长已返回，凑齐后即可交付")
-    } else { round }
+    } else { format!("{round}    酋长正在等候答复 · 可交付 / 所需") }
 }
 
 //物品使用独立的图标、名称和数量区域，长名字缩小后也不会遮挡缺口。
 fn tribute_rows(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, p: &TributeProgress) {
     let ctx = ui.ctx().clone();
     let gold = Color32::from_rgb(255, 212, 111);
-    let tracking = p.preparing_hours.is_some() || p.due;
+    let tracking = p.round.is_some() || p.due;
     ui.add(egui::Label::new(RichText::new(collection_caption(p)).size(16.0).color(gold)).wrap());
     let row_w = ui.available_width().clamp(200.0, 526.0);
     for &(id, current, count) in &p.items {
@@ -105,7 +105,9 @@ fn tribute_rows(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world
         let image = Rect::from_min_size(row.min + vec2(12.0, 1.0), Vec2::splat(30.0));
         paint_icon_contain(ui.painter(), image, &icon, Color32::WHITE);
         let name = &world.resources.get(id).display_name;
-        let amount = if tracking { format!("{current} / {count}") } else { format!("× {count}") };
+        let amount = if !tracking { format!("× {count}") }
+            else if current < count { format!("{current} / {count}  缺 {}", count - current) }
+            else { format!("{current} / {count}") };
         let measure = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), control_font(16.0), gold).size().x;
         let avail_name = (row.width() - measure(&amount) - 72.0).max(40.0);
         let size = (16.0 * (avail_name / measure(name).max(1.0)).min(1.0)).clamp(11.0, 16.0);
@@ -260,7 +262,7 @@ pub(super) fn draw(
             if let Some(bg) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/root/css/images/gui/rpg_dialog_bg.png") {
                 border_image(ui.painter(), frame, &bg, [13.0; 4], [13.0; 4], 6.0, Color32::WHITE);
             }
-            if let Some(path) = &b.portrait_path && let Some(ic) = tex.get_or_load_icon(ctx, assets, path) {
+            if let Some(path) = &b.portrait_path && let Some(ic) = tex.subject_icon(ctx, assets, path) {
                 let portrait = Rect::from_min_size(
                     frame.right_top() - vec2(200.0, 205.0 - portrait_offset),
                     Vec2::splat(200.0),
@@ -407,12 +409,14 @@ pub(super) fn draw(
                         let w = if stacked { ui.available_width() } else { widths[index] };
                         let h = if stacked { stacked_heights[index] } else { 48.0 };
                         let action = tribute.as_ref().filter(|_| index == 0);
-                        let disabled = action.is_some_and(|p| p.due && !p.payable());
+                        let short_gold = index == 0 && world.extortion_cost(b).is_some_and(|price| world.player_gold(world.viewer) < price);
+                        let disabled = short_gold || action.is_some_and(|p| p.due && !p.payable());
                         let mut response = ui
                             .add_enabled_ui(!disabled, |ui| choice_button(ui, tex, assets, label, w, h, false))
                             .inner;
                         if disabled {
-                            response = response.on_disabled_hover_text("库存中可交付的完整物品不足");
+                            response = response.on_disabled_hover_text(if short_gold { "本城金币不足，暂时无法支付" }
+                                else { "库存中可交付的完整物品不足" });
                         } else {
                             hover_sound(&response, actions);
                         }

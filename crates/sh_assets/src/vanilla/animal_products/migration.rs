@@ -158,7 +158,7 @@ impl HuntCampaign {
             .unwrap_or_else(|| panic!("找不到存档中的狩猎任务 {key}"))
     }
 
-    //按乘积高位抽取一条任务，保留原版先抽签再检查地形与农田的顺序。
+    //按乘积高位抽取一条任务，保留先抽签再检查地形与农田的顺序。
     pub fn choose(&self, roll: u32) -> &Migration {
         let total = self.migrations.last().expect("至少一条有效迁徙路线").cumulative_weight;
         let n = ((u64::from(roll) * u64::from(total)) >> 32) as u32;

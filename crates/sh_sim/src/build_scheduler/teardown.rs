@@ -92,7 +92,7 @@ fn restore_shared_supports(world: &mut super::GameWorld, stands: &HashSet<IVec3>
 //楼板、梯架拆掉后，散货沿原列落到下一层承重面。保留实物编号、品质、预约和城镇归属。
 pub(super) fn settle_drops(world: &mut super::GameWorld, stands: &HashSet<IVec3>, first_new: u32) {
     restore_shared_supports(world, stands);
-    world.settle_ground_items(stands, first_new);
+    world.settle_opened_floors(stands, first_new);
 }
 
 //一个支架实体占多格。材质消散和声音只在实体撤走时触发一次。

@@ -5,7 +5,7 @@ use sh_assets::AssetDatabase;
 
 use crate::ui_assets::UiTextures;
 
-// 原版石炉 1920×1080 逻辑画布坐标映射器（保持 16:9 完整比例与原版 .less 像素坐标精准对齐）
+//将 1920×1080 画布等比映射到窗口。
 #[derive(Clone, Copy)]
 pub struct Stage1080 {
     pub screen: Rect,
@@ -51,7 +51,7 @@ impl Stage1080 {
         Self { screen, rect, scale }
     }
 
-    //换算原版的间距和尺寸。
+    //换算间距和尺寸。
     #[inline]
     pub fn px(&self, v: f32) -> f32 {
         v * self.scale
@@ -63,7 +63,7 @@ impl Stage1080 {
         FontId::proportional(px_1080 * self.scale)
     }
 
-    //换算原版画布中的位置。
+    //换算画布中的位置。
     #[inline]
     pub fn pos(&self, x: f32, y: f32) -> Pos2 {
         Pos2::new(self.rect.left() + x * self.scale, self.rect.top() + y * self.scale)
@@ -75,7 +75,7 @@ impl Stage1080 {
         Rect::from_min_size(self.pos(x, y), Vec2::new(w * self.scale, h * self.scale))
     }
 
-    // 绘制原版 .newGameFlowBackground 暗青渐变底色（#344a49 -> #1b302f -> #000000）
+    //绘制开局界面的暗青色渐变背景。
     pub fn paint_backdrop(&self, painter: &Painter) {
         let mut mesh = egui::Mesh::default();
         let top = Color32::from_rgb(0x34, 0x4a, 0x49);
@@ -97,7 +97,7 @@ impl Stage1080 {
         painter.add(egui::Shape::mesh(mesh));
     }
 
-    // 将 1920×1080 原版手绘底图完整铺入画布（位于控件之下，永不遮挡按钮与文本）
+    //将 1920×1080 手绘底图完整铺入画布（位于控件之下，永不遮挡按钮与文本）
     pub fn paint_canvas(&self, painter: &Painter, tex: &TextureHandle) {
         painter.image(
             tex.id(),
@@ -108,7 +108,7 @@ impl Stage1080 {
     }
 }
 
-// 绘制原版石炉九宫格边框贴图（border-image 等价实现，缩放时四角与边框绝不变形）
+//按九宫格绘制边框，缩放时保持四角尺寸。
 pub fn paint_nine_slice(
     painter: &Painter,
     rect: Rect,
@@ -146,7 +146,7 @@ pub fn paint_nine_slice(
     }
 }
 
-// 在指定矩形内创建严格裁剪的子布局（防止文本、图标或子控件溢出羊皮纸/木框边界）
+//将子控件裁剪到指定矩形内。
 //按给定矩形建立独立子容器并裁切溢出绘制，为每个子容器分配稳定唯一 ID。
 pub fn sh_clipped_child(ui: &mut Ui, rect: Rect, add_contents: impl FnOnce(&mut Ui)) {
     let salt = ui.next_auto_id();
@@ -172,7 +172,7 @@ pub fn sh_scrolling_child(ui: &mut Ui, rect: Rect, add_contents: impl FnOnce(&mu
         });
 }
 
-// 按 UTF-8 字符数安全截断前缀（用于原版石炉故事书 textillate 打字机逐字浮现动效）
+//按 UTF-8 字符数安全截断前缀（用于故事书 textillate 打字机逐字浮现动效）
 pub fn reveal_chars(text: &str, max_chars: usize) -> &str {
     if max_chars == 0 {
         return "";
@@ -183,7 +183,7 @@ pub fn reveal_chars(text: &str, max_chars: usize) -> &str {
     }
 }
 
-//开局页面和游戏内控件共用原版八向硬描边文字绘制。
+//开局页面和游戏内控件共用八向硬描边文字绘制。
 pub fn paint_outlined_text(
     painter: &Painter,
     pos: Pos2,
@@ -197,7 +197,7 @@ pub fn paint_outlined_text(
     crate::ui_game_skin::outlined_with_width(painter, pos, align, text, font, color, edge, outline);
 }
 
-// 保持原始像素宽高比将贴图居中缩放绘制在目标矩形内（等价 CSS object-fit: contain，杜绝任何图标拉伸变形）
+//在目标矩形内等比缩放贴图并居中。
 pub fn paint_icon_contain(painter: &Painter, rect: Rect, tex: &TextureHandle, tint: Color32) {
     let sz = tex.size_vec2();
     if sz.x <= 0.0 || sz.y <= 0.0 || !rect.is_positive() {
@@ -230,7 +230,7 @@ pub fn title_flat_button(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, asset
     flat_button(ui, ctx, tex, assets, rect, label, 40.0 * scale, scale, true, false)
 }
 
-//原版红按钮悬停时只改变文字颜色，禁用时使用专用灰色边框。
+//红按钮悬停时只改变文字颜色，禁用时使用专用灰色边框。
 #[allow(clippy::too_many_arguments)]
 fn flat_button(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
     rect: Rect, label: &str, font_size: f32, scale: f32, enabled: bool, last: bool) -> egui::Response {
@@ -255,7 +255,7 @@ fn flat_button(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets: &AssetD
     response
 }
 
-//绘制原版绿底木框按钮，边框图的灰色中心在网页中由 CSS 底色填充。
+//绘制绿底木框按钮，边框图的灰色中心在网页中由 CSS 底色填充。
 #[allow(clippy::too_many_arguments)]
 pub fn sh_green_button(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
     rect: Rect, label: &str, font_size: f32, scale: f32) -> egui::Response {
@@ -275,7 +275,7 @@ pub fn sh_green_button(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets:
     response
 }
 
-// 绘制原版 .gui .window 面板背景（gui/panel.png）
+//绘制 .gui .window 面板背景（gui/panel.png）
 pub fn paint_gui_window(
     painter: &Painter,
     ctx: &Context,
@@ -293,7 +293,7 @@ pub fn paint_gui_window(
     }
 }
 
-// 绘制原版 .gui .title 标题栏（gui/title.png）
+//绘制 .gui .title 标题栏（gui/title.png）
 pub fn paint_gui_title(
     painter: &Painter,
     ctx: &Context,
@@ -321,7 +321,7 @@ pub fn paint_gui_title(
     );
 }
 
-// 绘制原版凹陷列表底框（gui/well.png）
+//绘制凹陷列表底框（gui/well.png）
 pub fn paint_gui_well(
     painter: &Painter,
     ctx: &Context,
@@ -337,7 +337,7 @@ pub fn paint_gui_well(
     }
 }
 
-// 绘制原版羊皮纸卷轴背景（parchment.png 平铺 + 细边框）
+//绘制羊皮纸卷轴背景（parchment.png 平铺 + 细边框）
 pub fn paint_parchment_bg(
     painter: &Painter,
     ctx: &Context,
@@ -354,7 +354,7 @@ pub fn paint_parchment_bg(
     painter.rect_stroke(rect, 2.0, Stroke::new(1.5_f32, Color32::from_rgb(138, 108, 68)), egui::StrokeKind::Inside);
 }
 
-// 原版窗口右上角关闭叉按钮（懒加载 close_button.png）
+//窗口右上角关闭叉按钮（懒加载 close_button.png）
 pub fn sh_close_button(
     ui: &mut Ui,
     ctx: &Context,
@@ -375,7 +375,7 @@ pub fn sh_close_button(
     resp.clicked()
 }
 
-// 绘制原版四角金色选中高亮（.highlightBorderBox / highlight_*.png）
+//绘制四角金色选中高亮（.highlightBorderBox / highlight_*.png）
 pub fn paint_highlight_corners(
     painter: &Painter,
     ctx: &Context,

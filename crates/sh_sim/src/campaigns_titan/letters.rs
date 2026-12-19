@@ -50,7 +50,7 @@ impl GameWorld {
         self.towns[owner as usize].story.titan.letters.charging_at = Some(self.sim_time + HOUR * 70.0 / 60.0);
     }
 
-    //首次就绪与再次就绪使用不同的原版节点。
+    //首次就绪与再次就绪使用不同的节点。
     pub(super) fn slayer_ready_letter(&mut self, owner: u8) {
         let t = &mut self.towns[owner as usize].story.titan.letters;
         let name = if t.ready_once { "52_slayer_ready_again_dialog" } else { "52_slayer_ready_dialog" };

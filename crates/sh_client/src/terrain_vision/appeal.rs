@@ -9,7 +9,7 @@ use crate::map_marks::{MapMarks, Paint};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::control_font;
 
-//鼠标周围真实摆放的物件及其各自的原版魅力值。
+//鼠标周围真实摆放的物件及其各自的魅力值。
 #[derive(Default)]
 pub struct AppealProbe {
     sources: Vec<(IVec3, f32)>,
@@ -119,7 +119,7 @@ impl AppealProbe {
         }
     }
 
-    //贡献魅力的实体在热图灰阶背景上着原版正负分组色。
+    //贡献魅力的实体在热图灰阶背景上着正负分组色。
     pub fn tint(&self, cell: IVec3, normal: [f32; 4]) -> [f32; 4] {
         self.highlights.get(&cell).copied().unwrap_or(normal)
     }

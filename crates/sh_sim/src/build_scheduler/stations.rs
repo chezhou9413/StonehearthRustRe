@@ -1,7 +1,7 @@
 use glam::IVec3;
 use sh_assets::vanilla::items::FurnitureSpec;
 
-use super::{BuildWorkKind, ConstructionSite, GameWorld, VoxelWorld, hammer_path, work_stations};
+use super::{BuildWorkKind, ConstructionSite, GameWorld, VoxelWorld, hammer, hammer_path, work_stations};
 use crate::building::SiteFixture;
 use crate::pathfinder::FastSet;
 
@@ -41,8 +41,9 @@ fn outside_voxel(feet: IVec3, target: IVec3) -> bool {
 }
 
 //初次派工和工人领料回程按同样的距离、净空和遮挡挑选工位。
-pub(super) fn voxel_stands(terrain: &VoxelWorld, target: IVec3) -> Vec<IVec3> {
-    work_stations(terrain, target).filter(|&p| outside_voxel(p, target)).collect()
+pub(super) fn voxel_stands(terrain: &VoxelWorld, target: IVec3, reach: sh_assets::vanilla::construction::HammerReach) -> Vec<IVec3> {
+    hammer::stands(target, reach).filter(|&p| outside_voxel(p, target) && terrain.is_walkable(p.x, p.y, p.z)
+        && hammer::allows(terrain, p, target, reach)).collect()
 }
 
 //优先站在墙线与家具占地之外。狭窄工地仍允许从尚未封闭的内部施工。
@@ -119,7 +120,7 @@ pub(crate) fn contact(world: &GameWorld, index: usize, kind: BuildWorkKind, feet
         }
         BuildWorkKind::BuildVoxel { idx, .. } => {
             let target = site.voxels[idx].world_cell;
-            (outside_voxel(feet, target) && hammer_path(&world.terrain, feet, target)).then_some(target)
+            (outside_voxel(feet, target) && hammer::allows(&world.terrain, feet, target, site.plan.reach)).then_some(target)
         }
         BuildWorkKind::PlaceSiteFixture { idx, .. } => {
             let f = &site.fixtures[idx];
@@ -139,7 +140,7 @@ pub(crate) fn route(world: &GameWorld, index: usize, kind: BuildWorkKind, start:
     let goals = match kind {
         BuildWorkKind::DigFoundation { idx, .. } => world.mining_stand_goals(site.excavation[idx].cell),
         BuildWorkKind::BuildVoxel { idx, .. } => {
-            let mut goals = voxel_stands(&world.terrain, site.voxels[idx].world_cell);
+            let mut goals = voxel_stands(&world.terrain, site.voxels[idx].world_cell, site.plan.reach);
             site.plan.retreat.avoid_inside(site.voxels[idx].world_cell, &mut goals);
             goals.retain(|&p| world.topology.are_connected(start, p));
             site.filter_stands(world, idx, &mut goals);

@@ -56,7 +56,7 @@ pub struct EnemyMelee {
 }
 
 impl EnemyMelee {
-    //原版没有指定臂展时按一格计算，居民默认半径为半格。
+    //没有指定臂展时按一格计算，居民默认半径为半格。
     fn read(key: &str, rig: Option<&AttackRig>, item: &Value, uri: &str) -> Result<Option<Self>> {
         let weapon = &item["entity_data"]["stonehearth:combat:weapon_data"];
         let Some(reach) = weapon.get("reach") else { return Ok(None) };

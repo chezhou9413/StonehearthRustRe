@@ -48,7 +48,7 @@ impl DragonGuard {
         self.page != Page::Failed
     }
 
-    //原版闸门切口宽高各四格，守军可穿行，迎面来袭的亡灵会触发破门伤害。
+    //闸门切口宽高各四格，守军可穿行，迎面来袭的亡灵会触发破门伤害。
     pub(crate) fn set_gate(&self, terrain: &mut crate::voxel_world::VoxelWorld, present: bool) {
         let center = Vec3::from_array(self.gate).floor().as_ivec3();
         for dx in -2..2 {

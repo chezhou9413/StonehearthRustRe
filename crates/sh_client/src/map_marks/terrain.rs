@@ -9,7 +9,7 @@ type Rows = HashMap<IVec3, Box<[u16; CHUNK_SIZE * CHUNK_SIZE]>>;
 //真实矿区、切层与地下视图共用的可见体素集合。
 #[derive(Default)]
 pub struct MiningCut {
-    stamps: Vec<(u32, usize)>,
+    designated_cells: Vec<IVec3>,
     masks: Rows,
     mode: TerrainMode,
     passage: Rows,
@@ -22,18 +22,14 @@ impl MiningCut {
     //登记发生视觉变化的分块及其接缝，保留模拟中的原始地形。
     pub fn update(&mut self, terrain: &mut VoxelWorld, zones: &[MiningZone], mode: TerrainMode) {
         self.update_view(terrain, mode);
-        if self
-            .stamps
-            .iter()
-            .copied()
-            .eq(zones.iter().map(|z| (z.id, z.remaining_count())))
-        {
-            return;
-        }
-        self.stamps = zones.iter().map(|z| (z.id, z.remaining_count())).collect();
+        //同一批里回填和挖除的数量可能相等，地形剖面要与选框使用相同的实际格子。
+        let cells = zones.iter().flat_map(|z| &z.cells).filter(|c| !c.done).map(|c| c.cell);
+        if self.designated_cells.iter().copied().eq(cells.clone()) { return; }
+        self.designated_cells.clear();
+        self.designated_cells.extend(cells);
         let old = std::mem::take(&mut self.masks);
-        for cell in zones.iter().flat_map(|z| &z.cells).filter(|c| !c.done) {
-            insert(&mut self.masks, cell.cell);
+        for &cell in &self.designated_cells {
+            insert(&mut self.masks, cell);
         }
         dirty_neighbors(terrain, &old, &self.masks);
     }
@@ -114,7 +110,7 @@ impl MiningCut {
         self.mode == TerrainMode::Normal
     }
 
-    //实体以其脚下的格子判定是否在原版地下空间或水平切面内。
+    //实体以其脚下的格子判定是否在地下空间或水平切面内。
     pub fn entity_visible(&self, cell: IVec3) -> bool {
         match self.mode {
             TerrainMode::Normal => true,

@@ -52,7 +52,7 @@ fn limits(value: &Value) -> Result<(u32, u32)> {
 }
 
 impl AmbientRaids {
-    //按生成器边名绑定编队，保留原版可同时入选多档的权重。
+    //按生成器边名绑定编队，保留可同时入选多档的权重。
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, hard: bool) -> Result<Self> {
         let mode = if hard { "hard" } else { "normal" };
         let doc = registry.load_merged_json(vfs, &format!("stonehearth/data/game_mode/{mode}/{mode}.json"))?;

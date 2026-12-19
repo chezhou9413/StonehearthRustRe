@@ -78,7 +78,7 @@ pub fn tool_tip(ctx: &Context, screen: Rect, title: &str, instructions: &str) {
     painter.galley(pos, body, Color32::WHITE);
 }
 
-//按屏幕实际字号与字形特性绘制原版石炉描边：亮边黑字用 1px 浮雕底光，中文用锐利细描边，纯 ASCII/Grobold 数值用完整八向描边。
+//根据字形和屏幕字号选择浮雕、细描边或数字描边。
 pub(crate) fn outlined(painter: &Painter, pos: Pos2, align: Align2, text: &str, font: FontId, color: Color32, edge: Color32) {
     let default_px = if edge == Color32::TRANSPARENT {
         0.0
@@ -120,7 +120,7 @@ pub(crate) fn outlined_with_width(
             && (edge.r() > 110 || edge.g() > 110 || edge.b() > 110);
         let has_non_ascii = !text.is_ascii();
         if is_light_bevel {
-            //金属/金色按钮上的黑字仅保留 1px 下方浮雕高光，杜绝八向亮晕把中文笔画糊成一团。
+            //金属和金色按钮上的黑字只保留下方一像素的高光，避免中文笔画重叠。
             let dy = (1.0 * layer.scaling).clamp(1.0, 1.5);
             paint(egui::Shape::galley_with_override_text_color(
                 origin + vec2(0.0, dy),
@@ -138,7 +138,7 @@ pub(crate) fn outlined_with_width(
                 ));
             }
         } else {
-            //纯 ASCII / 原版 Grobold 数值保持完整八方向硬黑描边。
+            //纯 ASCII /  Grobold 数值保持完整八方向硬黑描边。
             let d = (outline_px * layer.scaling).clamp(1.0, 2.5);
             for (dx, dy) in [
                 (-d, -d), (0.0, -d), (d, -d),
@@ -156,7 +156,7 @@ pub(crate) fn outlined_with_width(
     paint(egui::Shape::galley(origin, galley, color));
 }
 
-// 原版石炉进度条配色与样式（对齐 base.less .ui-progressbar / citizens.less .expBar / unit_frame.less / titanstorm.less）
+//进度条的配色和边框。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum VanillaBarStyle {
     Meter,
@@ -166,7 +166,7 @@ pub enum VanillaBarStyle {
     Danger,
 }
 
-// 使用原版石炉硬黑边凹槽与 progressbar/meter.png 九宫格绘制进度条（无圆角现代样式）
+//使用硬黑边凹槽与 progressbar/meter.png 九宫格绘制进度条（无圆角现代样式）
 #[allow(clippy::too_many_arguments)]
 pub fn paint_vanilla_progress_bar(
     painter: &Painter,
@@ -262,7 +262,7 @@ pub fn paint_vanilla_progress_bar(
     }
 }
 
-// 流式排版版原版石炉进度条控件（直接替代默认蓝色 egui::ProgressBar）
+//流式排版版进度条控件（直接替代默认蓝色 egui::ProgressBar）
 pub fn vanilla_progress_bar(
     ui: &mut Ui,
     tex: &mut UiTextures,
@@ -279,7 +279,7 @@ pub fn vanilla_progress_bar(
     resp
 }
 
-//按钮和页签各自使用原版边框宽度、背景取样和文字色。
+//按钮和页签各自使用边框宽度、背景取样和文字色。
 fn control(
     ui: &mut Ui,
     tex: &mut UiTextures,
@@ -360,7 +360,7 @@ fn control(
     response
 }
 
-//绘制金属按钮，激活状态切换为原版金色素材。
+//绘制金属按钮，激活状态切换为金色素材。
 pub fn skin_button(
     ui: &mut Ui,
     tex: &mut UiTextures,
@@ -383,7 +383,7 @@ pub enum SkinButtonStyle {
     Blue,
 }
 
-//按石炉原版按钮九宫格贴图与描边字绘制多配色按钮，紧凑尺寸自动收缩字号防止中文裁切。
+//按按钮九宫格贴图与描边字绘制多配色按钮，紧凑尺寸自动收缩字号防止中文裁切。
 pub fn skin_button_variant(
     ui: &mut Ui,
     tex: &mut UiTextures,
@@ -456,7 +456,7 @@ pub fn skin_button_variant(
     response
 }
 
-//石炉原版九宫格按钮底框 + 居中图标（用于模组排序箭头、文件夹与快捷工具图标）。
+//九宫格按钮底框 + 居中图标（用于模组排序箭头、文件夹与快捷工具图标）。
 #[allow(clippy::too_many_arguments)]
 pub fn skin_icon_button(
     ui: &mut Ui,
@@ -515,7 +515,7 @@ pub fn skin_icon_button(
     response.on_hover_text(tip)
 }
 
-//绘制石炉原版分类小标题条（flatTitle.png 凹槽木纹底 + 金色黑描边字）。
+//绘制分类小标题条（flatTitle.png 凹槽木纹底 + 金色黑描边字）。
 pub fn skin_section_bar(
     ui: &mut Ui,
     tex: &mut UiTextures,
@@ -584,7 +584,7 @@ pub(crate) fn selection_frame(ui: &Ui, rect: Rect, selected: bool) {
     painter.rect_stroke(layer.inverse() * snapped, 0.0, egui::Stroke::new(width, color), egui::StrokeKind::Inside);
 }
 
-//绘制原版选项页签。
+//绘制选项页签。
 pub fn skin_tab(
     ui: &mut Ui,
     tex: &mut UiTextures,

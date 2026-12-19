@@ -3,7 +3,7 @@ use sh_sim::{DayLighting, WeatherKind};
 
 use crate::mesh::InstanceRaw;
 
-// 单朵原版风格 3D 分层积云团参数（由多层扁平体素方块叠加构成，随风缓慢横穿天幕）
+//随风移动的分层体素云团。
 struct CloudCluster {
     base_x: f32,
     base_z: f32,
@@ -15,7 +15,7 @@ struct CloudCluster {
     seed: u32,
 }
 
-// 原版石炉天幕体素云层生成器（支持晴朗/多云/雨雪/雷暴/沙尘暴形态、昼夜色温与地平线淡入淡出）
+//根据天气生成云层，按昼夜和地平线距离调整颜色与透明度。
 pub struct SkyCloudLayer {
     clusters: Vec<CloudCluster>,
 }
@@ -154,7 +154,7 @@ impl SkyCloudLayer {
     }
 }
 
-// 计算当前天气与昼夜下地表流动云影强度（严格对齐原版 cloudy/rain 的 hide_cloud_shadows）
+//根据天气和时段计算地面的云影强度。
 pub fn ground_cloud_shadow_strength(weather: WeatherKind, night_factor: f32) -> f32 {
     let base = match weather {
         WeatherKind::Sunny => 0.24,

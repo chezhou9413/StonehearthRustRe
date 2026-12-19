@@ -65,7 +65,7 @@ impl TerrainVision {
         }
     }
 
-    //按原版按钮的顺序轮换建筑呈现方式。
+    //按按钮的顺序轮换建筑呈现方式。
     pub fn cycle_buildings(&mut self) {
         self.building = match self.building {
             BuildingVision::Normal => BuildingVision::Xray,

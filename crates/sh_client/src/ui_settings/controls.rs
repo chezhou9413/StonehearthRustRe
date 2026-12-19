@@ -86,7 +86,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, dr
     }
 }
 
-//原版冲突弹窗允许替换、保留两边或取消这次录制。
+//冲突弹窗允许替换、保留两边或取消这次录制。
 pub(super) fn dialog(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, draft: &mut GameSettings,
                      state: &mut UiState, actions: &mut UiActions) {
     let Some(edit) = &state.hotkey_capturing else { return };

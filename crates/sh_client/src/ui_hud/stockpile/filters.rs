@@ -16,7 +16,7 @@ fn bit_range(first: usize, end: usize) -> u64 {
     (1u64 << stop) - (1u64 << start)
 }
 
-//原版选中框由九块 4 像素贴图拼成，边条和底色按原图大小平铺。
+//选中框由九块 4 像素贴图拼成，边条和底色按原图大小平铺。
 fn selected_tile(ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, r: Rect) {
     let x = [r.left(), r.left() + 4.0, r.right() - 4.0, r.right()];
     let y = [r.top(), r.top() + 4.0, r.bottom() - 4.0, r.bottom()];
@@ -33,7 +33,7 @@ fn selected_tile(ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, r: Rect)
     }
 }
 
-//输入箱与普通仓储共用原版 54 像素的分类图标。
+//输入箱与普通仓储共用 54 像素的分类图标。
 fn category(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rect,
             cat: &StockpileFilterCategory, on: bool, single: bool, index: usize) -> bool {
     let response = ui.interact(rect, ui.id().with(("filter", index)), Sense::click());
@@ -99,7 +99,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
         .show(ui, |ui| {
             if groups.is_empty() {
                 if single { ui.label("未加载输入箱筛选目录"); return; }
-                //未加载原版目录时沿用模拟层的粗分类。
+                //未加载物品目录时使用模拟层的粗分类。
                 egui::Grid::new("storage_categories").num_columns(2).show(ui, |ui| {
                     for (i, label) in StockpileFilter::LABELS.iter().enumerate() {
                         let bit = 1u64 << i;

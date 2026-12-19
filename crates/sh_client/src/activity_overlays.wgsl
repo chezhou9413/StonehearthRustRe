@@ -21,7 +21,7 @@ struct SpritePixel {
     @builtin(frag_depth) depth: f32,
 }
 
-//原版半透明边缘使用远面深度，实心部分随场景遮挡。
+//半透明边缘使用远面深度，实心部分随场景遮挡。
 @fragment
 fn fs_main(input: SpriteVertex) -> SpritePixel {
     let color = textureSample(maps,pixels,input.uv,input.layer);

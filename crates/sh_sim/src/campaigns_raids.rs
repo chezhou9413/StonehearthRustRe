@@ -111,7 +111,7 @@ impl GameWorld {
         self.spawn_ambient_raid_for(owner, true);
     }
 
-    //原版各档门槛彼此重叠，先判定所有可用档，再从中按权重抽取。
+    //各档门槛彼此重叠，先判定所有可用档，再从中按权重抽取。
     fn spawn_ambient_raid_for(&mut self, owner: u8, manual: bool) {
         let Some(rules) = self.raid_rules() else { return };
         let bands = rules.bands;

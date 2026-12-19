@@ -34,7 +34,7 @@ impl SiegeSlots {
 }
 
 impl GameWorld {
-    //原版按在职居民登记名额，短暂昏迷不会清掉职业专长。
+    //按在职居民登记名额，短暂昏迷不会清掉职业专长。
     pub fn siege_slots(&self, owner: u8) -> SiegeSlots {
         let mut slots = SiegeSlots::default();
         for c in &self.citizens {
@@ -58,9 +58,6 @@ impl GameWorld {
                     slots.reserve(spec.is_turret, spec.disposable_limit.is_some());
                 }
             }
-        }
-        if owner == 0 {
-            for d in &self.defenses { slots.reserve(d.is_turret, false); }
         }
         slots
     }

@@ -10,7 +10,7 @@ use crate::vanilla::treasure::{LootTable, TableReader};
 use crate::vanilla::{MaterialRegistry, MonstersAndGmCatalog, constants::parse_duration_hours, crypt, orc_war};
 use super::{Departure, Party, parties::{Profile, party}, wild::hours};
 
-//原版脚本中的抽取比例由核心包提供，其他门槛、计时和奖励取自遭遇节点。
+//脚本中的抽取比例由核心包提供，其他门槛、计时和奖励取自遭遇节点。
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Source {
@@ -39,7 +39,7 @@ pub struct Rules {
     pub departure: Departure,
 }
 
-//原版要求材料标签全部匹配，木制家具和武器不能充当木料。
+//要求材料标签全部匹配，木制家具和武器不能充当木料。
 fn matching(reader: &TableReader<'_>, materials: &MaterialRegistry, info: &Value) -> Result<Vec<ResourceId>> {
     let tags = info["materials"].as_array().ok_or_else(|| invalid("log_check.materials"))?
         .iter().map(Value::as_str).collect::<Option<Vec<_>>>().ok_or_else(|| invalid("log_check.materials"))?;

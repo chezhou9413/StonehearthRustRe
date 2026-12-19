@@ -2,7 +2,7 @@ use super::{CraftOrder, CraftOrderMode, ResolvedRecipe, WorkshopQueue};
 use crate::{GameWorld, JobId};
 
 impl CraftOrder {
-    //主单和并行批次各自持有材料、工位和未交付成品，绝不复制已有实物。
+    //主单和并行批次分别持有材料、工位和未交付成品。
     pub(super) fn new(owner: u8, id: u32, recipe_id: String, mode: CraftOrderMode, parent_id: Option<u32>) -> Self {
         Self {
             owner, id, recipe_id, mode, paused: false, parent_id, completed: 0, progress: 0.0,

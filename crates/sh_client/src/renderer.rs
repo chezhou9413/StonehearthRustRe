@@ -43,9 +43,6 @@ use crate::pipeline::{
 };
 use crate::vfx::ParticleSystem;
 
-const STRUCTURE_MODEL: &str = "stonehearth/entities/gizmos/turnip_shooter/turnip_shooter.qb";
-const CLAMP_TRAP_MODEL: &str = "stonehearth/entities/gizmos/clamp_trap/clamp_trap.qb";
-
 //与场景着色器的帧参数逐项对齐，光照分区和主视图共用一次上传。
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -834,9 +831,8 @@ impl VulkanRenderer {
             push_bucket(&mut self.instance_staging, &[instance], mesh, &mut main_draws, &mut shadow_draws);
         }
 
-        // 2b. 原版 4 支战斗小队的 3D 战术旗帜实景模型与放置预览虚影（party_command_marker_1..4.qb）
-        for (pi, party) in world.town(world.viewer).parties.iter().enumerate() {
-            let Some(pos) = party.banner_position() else { continue; };
+        //绘制小队战旗和放置预览。
+        for (target, _, party, pos) in crate::ui::ownership::flags(world) {
             let cell = pos.floor().as_ivec3();
             if !self.mining_cut.entity_visible(cell) { continue; }
             if !main_frustum.intersects_sphere(pos + Vec3::Y * 1.5, 3.0)
@@ -845,8 +841,8 @@ impl VulkanRenderer {
                 continue;
             }
             let mat = Mat4::from_translation(pos) * Mat4::from_scale(Vec3::splat(0.11));
-            let mesh = models.party_banner_mesh(pi);
-            if let Some(color) = selection.color(SelectedTarget::Party(pi as u8)) {
+            let mesh = models.party_banner_mesh(party.index as usize);
+            if let Some(color) = selection.color(target) {
                 highlighted.push(mesh, mat, color);
             }
             let inst = [InstanceRaw {
@@ -894,7 +890,7 @@ impl VulkanRenderer {
             push_bucket(&mut self.instance_staging, instances, mesh, &mut main_draws, &mut shadow_draws);
         }
 
-        // 4. 农田耕地垄/沟渠 + 全部在田作物实例化合批
+        //合并田垄、沟渠和作物的绘制批次。
         let mut plantable_dirt_bucket: Vec<InstanceRaw> = Vec::new();
         let mut furrow_dirt_bucket: Vec<InstanceRaw> = Vec::new();
         let mut crop_buckets: HashMap<(CropId, u8), Vec<InstanceRaw>> = HashMap::new();
@@ -971,7 +967,7 @@ impl VulkanRenderer {
                 }
                 let yaw = (s.normal_xz.x as f32).atan2(s.normal_xz.y as f32);
                 let mat = Mat4::from_translation(p) * Mat4::from_rotation_y(yaw) * Mat4::from_scale(Vec3::splat(0.1));
-                //施工预览和建成的站板共用朝向、尺寸与原版模型。
+                //施工预览和建成的站板共用朝向、尺寸和模型。
                 if !s.built {
                     planned.push(&models.scaffold_top, mat, [0.52, 0.9, 1.0, 0.47]);
                     continue;
@@ -1215,7 +1211,7 @@ impl VulkanRenderer {
             });
         }
 
-        //同批物品使用原版工作台的统一落点和物品自身的模型比例。
+        //同批物品使用工作台的统一落点和物品自身的模型比例。
         for order in world.workshops.iter().flat_map(|w| &w.orders).filter(|o| o.laid > 0 || !o.products.is_empty()) {
             let Some((cell, base, yaw)) = Self::ingredient_surface(
                 &self.building_cut, &self.mining_cut, &self.scene.furniture_by_id, world, assets, order,
@@ -1259,13 +1255,11 @@ impl VulkanRenderer {
             tools: [Option<(HeldTool, Mat4)>; 2],
             equips: Vec<(&'a str, u8, Mat4)>,
         }
-        //用两格高的角色估计投影高度，随分辨率和视场角调整细节层级。
-        let height_scale = self.config.height as f32 / (0.5 * camera.fov_y).tan();
-        let depth = view_proj.row(3);
+        //近景、远景和阴影共用显示时间，缩放镜头不改变动作进度。
         let prep_one = |(visible, body): (&prepare::VisibleCitizen, &mut animation::BodyFrame)| -> PreparedCitizen<'_> {
             let citizen = &world.citizens[visible.index];
             let _resident = sh_assets::profile::citizen(citizen.id, "骨骼动画");
-            let mut pose = visible.pose;
+            let pose = visible.pose;
             let in_main = visible.main;
             let tpl_idx = visible.template;
             let tpl = &models.citizen_templates[tpl_idx];
@@ -1283,21 +1277,20 @@ impl VulkanRenderer {
             {
                 world.ranged_weapon(citizen).and_then(|weapon| models.flights[&weapon.flight.kind].shot.as_ref())
             } else { None };
-            let pixels = if in_main {
-                height_scale / depth.dot((pose.pos + Vec3::Y).extend(1.0)).max(camera.near)
-            } else { 0.0 };
-            let reused = body.reuse(citizen.id, tpl_idx, &mut pose, pixels, highlight.is_some() || visible.grabbed.is_some());
+            let local = models.citizen_bones(rig_kind, &pose, shot);
+            let reused = body.reuse(citizen.id, tpl_idx, &pose);
             if !reused {
                 body.parts.clear();
-                body.parts.extend(tpl.parts.iter().map(|part| models.local_bone(rig_kind, &pose, &part.bone_name, shot)));
+                body.parts.extend(tpl.parts.iter().map(|part| local(&part.bone_name)));
             }
+            let attachment = |bone: &str| entity_mat * local(bone);
             let carry = visible.carry.map(|id| {
                 let mat = if pose.anim_state == sh_sim::AnimState::Promote
                     && pose.anim_time >= citizen.promotion_clip(&world.resources).main_hand
                 {
-                    models.sample_citizen_hand_matrix_for(rig_kind, &pose, entity_mat)
+                    attachment("mainHand")
                 } else {
-                    models.sample_citizen_carry_matrix_for(rig_kind, &pose, entity_mat)
+                    attachment("carry")
                 };
                 (id, citizen.held_variant(world), mat)
             });
@@ -1308,19 +1301,18 @@ impl VulkanRenderer {
                 world, citizen, rig_kind, pose.anim_state, carry.is_some(),
             ) {
                 if models.equipment_mesh(qb, mode).is_some() {
-                    let mat = models.sample_armed_part(rig_kind, &pose, entity_mat, bone, shot);
-                    equips.push((qb, mode, mat));
+                    equips.push((qb, mode, attachment(bone)));
                 }
             }
             let tool = citizen.held_tool
                 .filter(|t| !matches!(t, HeldTool::Blade | HeldTool::Bow | HeldTool::Mace))
-                .map(|tool| (tool, models.sample_citizen_hand_matrix_for(rig_kind, &pose, entity_mat)));
+                .map(|tool| (tool, attachment("mainHand")));
             //凿刻和研磨都有独立的副手工具，跟随副手骨骼运动。
             let offhand = match citizen.held_tool {
                 Some(HeldTool::MasonHammer) => Some(HeldTool::Chisel),
                 Some(HeldTool::Pestle) => Some(HeldTool::Mortar),
                 _ => None,
-            }.map(|item| (item, models.sample_citizen_part_matrix_for(rig_kind, &pose, entity_mat, "offHand")));
+            }.map(|item| (item, attachment("offHand")));
             PreparedCitizen {
                 root: entity_mat,
                 reused,
@@ -1403,8 +1395,9 @@ impl VulkanRenderer {
                 * Mat4::from_rotation_y(pose.yaw)
                 * Mat4::from_scale(Vec3::splat(tpl.render_scale));
             let hl = selection.color(SelectedTarget::Traveler(traveler.id));
+            let local = models.citizen_bones(tpl.rig_kind, &pose, None);
             for part in &tpl.parts {
-                let mat = models.sample_citizen_part_matrix_for(tpl.rig_kind, &pose, entity_mat, &part.bone_name);
+                let mat = entity_mat * local(&part.bone_name);
                 if let Some(color) = hl {
                     highlighted.push(&models.body.meshes[part.mesh], mat, color);
                 }
@@ -1628,24 +1621,6 @@ impl VulkanRenderer {
                 model: Mat4::from_rotation_translation(rotation, p).to_cols_array_2d(),
                 tint: [1.0, 1.0, 1.0, 0.0],
             });
-        }
-        // 工程师自动箭塔与捕兽夹实景模型（按 is_turret 区分 turnip_shooter.qb 与 clamp_trap.qb）
-        for def in &world.defenses {
-            let p = Vec3::from_array(def.pos);
-            if !self.mining_cut.entity_visible(p.floor().as_ivec3()) { continue; }
-            if main_frustum.intersects_sphere(p + Vec3::new(0.0, 1.0, 0.0), 3.0)
-                || shadow_frustum.as_ref().is_some_and(|s| s.intersects_sphere(p + Vec3::new(0.0, 1.0, 0.0), 3.0))
-            {
-                let (model_path, scale) = if def.is_turret { (STRUCTURE_MODEL, 0.11) } else { (CLAMP_TRAP_MODEL, 0.10) };
-                let mat = Mat4::from_translation(p) * Mat4::from_scale(Vec3::splat(scale));
-                creature_buckets
-                    .entry(model_path)
-                    .or_default()
-                    .push(InstanceRaw {
-                        model: mat.to_cols_array_2d(),
-                        tint: [1.0, 1.0, 1.0, 0.0],
-                    });
-            }
         }
         //触发后的猎夹保留实际猎物，空夹仅切换模型。
         for tz in &world.trapping_zones {
@@ -1927,9 +1902,9 @@ impl VulkanRenderer {
                 tint: col,
             });
         }
-        for party in &world.town(world.viewer).parties {
-            if let Some(fp) = party.banner_position() {
-                let c = party.color_rgb;
+        for (_, player, party, fp) in crate::ui::ownership::flags(world) {
+            if self.mining_cut.entity_visible(fp.floor().as_ivec3()) {
+                let c = if world.players.len() > 1 { player.color_rgb } else { party.color_rgb };
                 let col = [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 0.85];
                 self.instance_staging.push(InstanceRaw {
                     model: (Mat4::from_translation(fp) * Mat4::from_scale(Vec3::new(0.28, 3.6, 0.28))).to_cols_array_2d(),
@@ -1993,7 +1968,7 @@ impl VulkanRenderer {
                 label: Some("vulkan_frame_encoder"),
             });
 
-        // Pass 1：阴影深度图（关闭阴影时完全跳过通道，零深度清空与零绘制开销）
+        //关闭阴影时跳过深度图绘制。
         if self.shadows_enabled {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow_pass"),

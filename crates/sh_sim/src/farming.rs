@@ -52,7 +52,7 @@ pub enum FarmWorkKind {
     Harvest,
 }
 
-// 农田内的单个网格地块（严格按原版偶数行为可种植垄、奇数行为过道沟渠）
+//偶数行为种植垄，奇数行为沟渠。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FarmPlotCell {
     pub owner: u8,

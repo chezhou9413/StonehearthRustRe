@@ -130,7 +130,7 @@ fn edge_fs(screen: Screen) -> @location(0) vec2<f32> {
     return step(vec2<f32>(max(0.05, 0.5 * max(local.x, local.y))), d);
 }
 
-//每次跨两个像素，按末端的交叉形态从原版搜索表恢复实际距离。
+//每次跨两个像素，按末端的交叉形态从搜索表恢复实际距离。
 fn search_line(uv: vec2<f32>, axis: vec2<f32>, side: vec2<f32>, positive: bool, vertical: bool) -> f32 {
     let direction = select(-1.0, 1.0, positive);
     var distance_px = select(-0.25, 1.25, positive);

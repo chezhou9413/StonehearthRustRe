@@ -1,0 +1,7 @@
+{
+  "components": {
+    "stonehearth:entity_forms": {
+      "placeable_on_windows": true
+    }
+  }
+}

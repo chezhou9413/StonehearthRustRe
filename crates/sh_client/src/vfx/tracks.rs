@@ -40,7 +40,7 @@ impl EmitterTrack {
     }
 }
 
-//骨骼上的循环灯光保留原版强度曲线，提交给渲染器时只携带本帧的采样值。
+//骨骼上的循环灯光保留强度曲线，提交给渲染器时只携带本帧的采样值。
 pub(crate) struct Light {
     pub offset: Vec3,
     pub radius: f32,
@@ -166,7 +166,7 @@ pub(super) struct SceneEffects {
     pub slayer: [Tracks; 3],
 }
 
-//原版相对路径从图形资源目录解析，绝对路径保留资源包名。
+//相对路径从图形资源目录解析，绝对路径保留资源包名。
 fn asset_path(path: &str) -> String {
     if path.starts_with('/') || path.contains("/data/horde/") {
         path.trim_start_matches('/').to_owned()
@@ -219,7 +219,7 @@ impl Tracks {
                     bone: track["bone"].as_str().map(str::to_owned),
                     looping: track["loop"].as_bool().unwrap_or(defs[def].loops),
                 };
-                //原版地术与治疗效果的双手轨道同名，解析后只保留了副手记录。
+                //地术与治疗效果的双手轨道同名，解析后只保留了副手记录。
                 if (uri.ends_with("/cast_geomancer.json") || uri.ends_with("/work_geomancer.json")
                     || uri == "stonehearth:effects:heal:in_progress_cast")
                     && emitter.bone.as_deref() == Some("offHand")
@@ -452,7 +452,7 @@ impl SceneEffects {
                 let Some(effect) = &visual.effect else { return (kind, Tracks::default()) };
                 let mut tracks = load(effect, Vec3::ZERO);
                 for track in &mut tracks.emitters {
-                    //原版效果朝负 Z，网格转换后朝正 Z。挂点坐标已经随网格转换。
+                    //效果朝负 Z，网格转换后朝正 Z。挂点坐标已经随网格转换。
                     let turn = Quat::from_rotation_y(std::f32::consts::PI);
                     track.rotation = turn * track.rotation;
                     track.offset = turn * track.offset;

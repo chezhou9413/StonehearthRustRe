@@ -20,7 +20,7 @@ impl GameWorld {
         (lo + u64::from(self.next_rand_u32()) % (hi - lo + 1)) as usize
     }
 
-    //按原版 loot_table 逐组结算，整套发放和按权重抽取使用相同的物品数量规则。
+    //按 loot_table 逐组结算，整套发放和按权重抽取使用相同的物品数量规则。
     pub(super) fn roll_clan_loot(&mut self, encounter: &str) -> Vec<(String, usize)> {
         let Some(entries) = self.clan_encounter(encounter).and_then(|e| {
             let info = format!("{}_info", e["encounter_type"].as_str()?);

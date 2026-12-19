@@ -24,6 +24,12 @@ fn load_core_assets() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| format!("{} · {e}", progress.stage))?;
     assert_eq!(db.mod_config.active_order, CORE_ORDER);
     assert!(db.mod_issues.is_empty(), "本体加载诊断 {:#?}", db.mod_issues);
+    //客机可能使用不同的语言或未安装汉化包，显示文字不应影响联机。
+    {
+        let (guest, _) = AssetDatabase::load(&paths, "en", Some(&config), None, &mut progress)?;
+        assert_eq!(db.resources.definition_stamp, guest.resources.definition_stamp, "切换语言改变了联机校验值");
+        println!("中英文联机校验值一致 {:016x}", db.resources.definition_stamp);
+    }
 
     //关于页和环境效果按需读取，主菜单加载成功时这些跨包引用仍可能缺失。
     progress.stage(82, "核对声明、环境音和灯光挂点");

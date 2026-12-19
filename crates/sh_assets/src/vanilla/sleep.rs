@@ -89,7 +89,7 @@ impl RescueRules {
     }
 }
 
-//游戏常量直接沿用原版字段，便于内容包对单项打补丁。
+//保留游戏常量的字段名，允许内容包逐项覆盖。
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub struct SleepThresholds {
@@ -133,7 +133,7 @@ pub struct SleepRules {
     pub ground: [f32; 2],
 }
 
-//仅支持原版的线性勤勉公式，避免在派工时解释表达式。
+//仅支持线性勤勉公式，避免在派工时解释表达式。
 fn duration_coefficients(doc: &Value) -> Result<[f32; 3]> {
     let error = || AssetError::Definition("sleep_duration 需要“基础分钟数 - 系数 * diligence”和正的 min".into());
     let equation = doc["equation"].as_str().ok_or_else(error)?;
@@ -147,7 +147,7 @@ fn duration_coefficients(doc: &Value) -> Result<[f32; 3]> {
 }
 
 impl SleepRules {
-    //合并原版居民、特质、状态和动作数据，检查阈值顺序。
+    //合并居民、特质、状态和动作数据，检查阈值顺序。
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, c: &Value, human: &Value) -> Result<Self> {
         let behavior: SleepBehavior = registry.definition(vfs, "sh_core:sleep")?;
         let t: SleepThresholds = serde_json::from_value(c["sleep"].clone())

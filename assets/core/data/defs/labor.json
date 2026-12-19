@@ -7,6 +7,8 @@
   "trapping": [0.08, 0.24],
   "repairing": [0.08, 0.16],
   "simple_labor": [0.08, 0.08],
+  "wander_radius": [2, 5],
+  "wander_speed": 0.5,
   "restock":      { "order": "haul",  "priority": [0.20, 0.70] },
   "harvest":      { "order": "haul",  "priority": [0.60, 0.80] },
   "farming_harvest": { "order": "job", "priority": [0.48, 0.56] },

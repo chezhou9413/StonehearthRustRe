@@ -147,13 +147,13 @@ fn citizen_cue(world: &GameWorld, c: &Citizen, workshop: &WorkshopAudio) -> Opti
         AnimState::BowShot => Some(Cue::BowShot),
         AnimState::BowFast => Some(Cue::BowFast),
         AnimState::BowDouble => Some(Cue::BowDouble),
-        //战斗中的居民近战动作按对应原版效果音轨播放。
+        //战斗中的居民近战动作按对应效果音轨播放。
         AnimState::MeleeSwing if matches!(c.task, CitizenTask::Fight { .. }) => Some(Cue::MeleeSwing),
         AnimState::MeleeTwoHanded if matches!(c.task, CitizenTask::Fight { .. }) => Some(Cue::MeleeTwoHanded),
         AnimState::MeleeBackhand if matches!(c.task, CitizenTask::Fight { .. }) => Some(Cue::MeleeBackhand),
         AnimState::MeleeSpin if matches!(c.task, CitizenTask::Fight { .. }) => Some(Cue::MeleeSpin),
         AnimState::PowerSpike if matches!(c.task, CitizenTask::Fight { .. }) => Some(Cue::PowerSpike),
-        //居民防御动作不限当前任务，按各自原版效果音轨播放。
+        //居民防御动作不限当前任务，按各自效果音轨播放。
         AnimState::ShieldBlock => Some(Cue::Block),
         AnimState::Parry => Some(Cue::Parry),
         AnimState::Dodge => Some(Cue::Dodge),
@@ -444,7 +444,7 @@ impl Scene {
         let mut started = HashMap::with_capacity(previous.len());
         let mut add = |entity: Entity, cue: Cue, pos: Vec3, anim_time: Option<f32>| {
             let Some(layers) = self.effects.get(&cue) else { return };
-            //树精法师正手音轨起始晚于短动作结束，起手或重播时按原版延迟排程一次，避免被收招截断。
+            //树精法师正手音轨起始晚于短动作结束，起手或重播时按延迟排程一次，避免被收招截断。
             if matches!(cue, Cue::EntlingMageForehand | Cue::EntlingMageBackhand) {
                 let at = anim_time.unwrap_or(0.0).max(0.0);
                 let prev = previous.remove(&(entity, cue));
@@ -639,7 +639,7 @@ impl Scene {
                 add(Entity::Animal(w.id), Cue::Animal(dir, action), pose.pos, Some(pose.anim_time));
             }
         }
-        //原版家畜只有兔子的奔跑效果带声音，认领后仍由同一实体播放。
+        //家畜只有兔子的奔跑效果带声音，认领后仍由同一实体播放。
         for a in world.livestock.iter().filter(|a| a.moving && a.kind == sh_sim::LivestockKind::Rabbit) {
             let pose = motion.sample(a.id, crate::motion::Pose::moving(a.pos, a.yaw, a.anim_time, true));
             add(Entity::Animal(a.id), Cue::Animal("critters/rabbit", "run"), pose.pos, Some(pose.anim_time));

@@ -74,7 +74,7 @@ impl ParticleSystem {
         }
     }
 
-    //原版先决定阵风种类，再从屏幕内抽三个朝上的无遮挡地面候选。
+    //先决定阵风种类，再从屏幕内抽三个朝上的无遮挡地面候选。
     fn try_gust(&mut self, world: &GameWorld, camera: &OrbitCamera) {
         let i = usize::from(self.rand_f32() >= 0.5);
         let size = [IVec3::new(6, 5, 6), IVec3::new(5, 4, 30)][i];

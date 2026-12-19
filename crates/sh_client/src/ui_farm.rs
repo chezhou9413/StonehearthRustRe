@@ -225,7 +225,7 @@ pub fn draw_crop_palette(
     };
     state.viewed_farm = Some(id);
 
-    //小窗口时收缩弹窗高度以维持 1:1 清晰列表滚动，大屏保持原版 488×613 尺寸。
+    //小窗口时收缩弹窗高度以维持 1:1 清晰列表滚动，大屏保持 488×613 尺寸。
     let screen = ctx.screen_rect();
     let (_, _, dock) = crate::ui_menu::dock_geometry(screen);
     let max_w = (screen.width() - 24.0).max(320.0);

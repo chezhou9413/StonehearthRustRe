@@ -260,8 +260,9 @@ pub struct DroppedItem {
     pub harvest_owner: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserved_by: Option<u32>,
-    // 玩家指定拾取的散货在搬起前显示原版拾取标记
-    pub marked_for_loot: bool,
+    //拾取优先级标记归下令玩家，货物本身的归属不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loot_requested_by: Option<u8>,
     // 寻路失败后暂缓派发这件散货，给居民处理其他物资的机会
     pub(crate) haul_retry_at: f32,
 }
@@ -350,7 +351,7 @@ impl StockpileSlot {
     }
 }
 
-// 城镇库存计数汇总（按 ResourceId 扁平数组统计，自动兼容任意外部 Mod 新增资源）
+//按资源编号统计城镇库存。
 #[derive(Debug, Clone, Default)]
 pub struct TownInventory {
     pub counts: Vec<usize>,

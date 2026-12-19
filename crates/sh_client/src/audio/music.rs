@@ -24,7 +24,7 @@ pub(super) struct Playlist {
 }
 
 impl Playlist {
-    //原版用空曲名配合淡入时长表示将当前声道渐弱到静音。
+    //用空曲名配合淡入时长表示将当前声道渐弱到静音。
     pub(super) fn silence(fade_ms: u64) -> Self {
         Self { tracks: VecDeque::new(), fade_ms }
     }

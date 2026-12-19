@@ -7,7 +7,7 @@ use crate::survival::add_vanilla_thought;
 use crate::{BulletinKind, GameWorld, MonsterKind, SimEvent, WeatherKind};
 use super::HOUR;
 
-//名字来自本机风暴脚本，原版脚本有二十九个称号编号，语言包只给出了前二十八个。
+//名字来自本机风暴脚本，脚本有二十九个称号编号，语言包只给出了前二十八个。
 const NAMES: &[&str] = &[
     "Ad'rakath", "A'esh", "Agreligos", "Ahrimar", "Ahrra", "Ak'ampos", "Asak'kuul", "Azhim",
     "Babin'ahab", "Baelas", "Balahnin", "Baroaricha", "Caea-tha", "Cthaj", "Dav'geil", "Div-Eash",
@@ -26,7 +26,7 @@ const TITLES: &[&str] = &[
 ];
 
 impl GameWorld {
-    //原版只向召唤者的游戏主持器发送召唤事件，其他城镇共享天气和战场。
+    //召唤事件只发送给发起者，所有城镇共享天气和战场。
     pub(super) fn open_titan_quest(&mut self, owner: u8, pos: Vec3) {
         let name = NAMES[self.next_rand_u32() as usize % NAMES.len()];
         let title = TITLES[self.next_rand_u32() as usize % TITLES.len()];
@@ -46,7 +46,7 @@ impl GameWorld {
         if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == bid) { b.quest_id = Some(id); }
     }
 
-    //原版泰坦在地图外演出，中心高度比旗帜低半个身高，同步更新任务与公告定位。
+    //泰坦在地图外演出，中心高度比旗帜低半个身高，同步更新任务与公告定位。
     pub(super) fn reveal_titan(&mut self) {
         self.campaigns.titan.spawn_at = None;
         let pos = if let Some(boss) = self.hostiles.iter().find(|h| h.kind == MonsterKind::TitanGary && h.hp > 0.0) {

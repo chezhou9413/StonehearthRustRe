@@ -3,7 +3,7 @@ use crate::scheduler::{drop_carried_for, interrupt_citizen_task};
 use crate::{AnimState, Citizen, CitizenTask, GameWorld, JobId, ResourceCatalog, ResourceId};
 use glam::Vec3;
 
-//原版取放动作首尾间隔为 36 帧，人物动画每秒 30 帧。
+//取放动作首尾间隔为 36 帧，人物动画每秒 30 帧。
 pub(crate) const TRANSFER_TIME: f32 = 36.0 / 30.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

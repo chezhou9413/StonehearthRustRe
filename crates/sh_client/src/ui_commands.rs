@@ -99,7 +99,7 @@ impl ToolMode {
         )
     }
 
-    //标题和操作说明对应地图命令激活时的原版 tip_popup。
+    //标题和操作说明对应地图命令激活时的 tip_popup。
     pub fn tip(self) -> Option<(&'static str, &'static str)> {
         let exit = "右键退出当前工具";
         Some(match self {

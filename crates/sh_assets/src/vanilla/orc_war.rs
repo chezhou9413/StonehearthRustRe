@@ -30,7 +30,7 @@ impl Tier {
     }
 }
 
-//原版每级要求在场的战锣和解锁下一阶段用的来信。
+//每级要求在场的战锣和解锁下一阶段用的来信。
 #[derive(Clone, Debug, Serialize)]
 pub struct Challenge {
     pub gong: String,
@@ -94,7 +94,7 @@ struct Definition {
     units: BTreeMap<String, Role>,
 }
 
-//按入口取合并后的原版定义，缺失目标时直接指出战役节点。
+//按入口取合并后的定义，缺失目标时直接指出战役节点。
 fn scene<'a>(arc: &'a GmArcDef, edge: &str) -> Result<&'a Value> {
     arc.encounters.iter().find(|e| e.in_edge == edge).map(|e| &e.raw)
         .ok_or_else(|| invalid(&format!("{}.{edge}", arc.key)))

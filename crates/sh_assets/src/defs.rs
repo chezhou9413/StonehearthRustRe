@@ -61,7 +61,7 @@ pub struct ResourceDef {
     pub meta: ItemMeta,
 }
 
-// 全量资源与物品定义注册表（融合原版实体别名与 resources.json/外部 Mod mixintos）
+//合并实体别名和模组补丁后的物品目录。
 #[derive(Debug, Clone)]
 pub struct ResourceCatalog {
     pub hauling: crate::gameplay::HaulingRules,
@@ -203,7 +203,7 @@ pub struct CropDef {
     pub display_name: String,
     pub description: String,
     pub icon_path: Option<String>,
-    //作物在田时按原版实体价值逐株计分。
+    //作物在田时按实体价值逐株计分。
     pub field_worth: f64,
     pub field_appeal: f32,
     pub stage_qb_paths: Vec<String>,

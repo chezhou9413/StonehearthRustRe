@@ -73,7 +73,7 @@ impl GameWorld {
         &ecology.kingdoms[self.player_kingdom(owner) as usize].trapping_options
     }
 
-    //使用原版默认和已触发的两种外观。
+    //使用默认和已触发的两种外观。
     pub fn trapping_model(&self, armed: bool) -> &str {
         &self.trapping_catalog().models[usize::from(!armed)]
     }

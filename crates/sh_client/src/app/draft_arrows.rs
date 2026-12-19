@@ -5,7 +5,7 @@ use sh_assets::AssetDatabase;
 
 use crate::build_editor::handles::{Handle, Operation};
 
-//从原版 OBJ 读取建筑手柄，顶点按渲染脚本缩放到世界单位。
+//从 OBJ 读取建筑手柄，顶点按渲染脚本缩放到世界单位。
 struct Arrow {
     points: Vec<Vec3>,
     faces: Vec<[usize; 3]>,
@@ -46,7 +46,7 @@ impl Arrow {
         Ok(Self { points, faces })
     }
 
-    //和原版常显材质一样独立于地形深度，按相机投影和三角面深度绘制明暗。
+    //和常显材质一样独立于地形深度，按相机投影和三角面深度绘制明暗。
     fn draw(&self, ctx: &Context, vp: Mat4, center: Vec3, rotation: Quat, rgb: [u8; 3], hovered: bool) {
         let screen = ctx.screen_rect();
         let size = Vec2::new(screen.width(), screen.height());
@@ -86,7 +86,7 @@ pub(super) struct Arrows {
 }
 
 impl Arrows {
-    //方向提示和拖动手柄共用同一份原版箭头模型。
+    //方向提示和拖动手柄共用同一份箭头模型。
     fn model(&mut self, assets: &AssetDatabase, name: &'static str) -> Option<&Arrow> {
         self.models.entry(name).or_insert_with(|| match Arrow::load(assets, name) {
             Ok(model) => Some(model),
@@ -102,7 +102,7 @@ impl Arrows {
         }
     }
 
-    //颜色和朝向对应原版选择控件的移动、垂直位移、墙高、山墙和拉伸。
+    //用颜色和朝向区分移动、调高、山墙和拉伸控件。
     pub fn draw(&mut self, ctx: &Context, assets: &AssetDatabase, vp: Mat4, handles: &[Handle], hover: Option<usize>) {
         use Operation::*;
         for (i, &h) in handles.iter().enumerate() {

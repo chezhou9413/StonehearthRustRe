@@ -22,7 +22,7 @@ impl BulletinItem {
         self.town_letter.as_ref().is_some_and(|l| matches!(l.scene.as_str(), DONATION | CARAVAN_GIFT))
     }
 
-    //读取本封信的原版头像偏移量。
+    //读取本封信的头像偏移量。
     pub fn portrait_offset(&self) -> i32 {
         self.town_letter.as_ref().map_or(0, |letter| letter.portrait_offset)
     }

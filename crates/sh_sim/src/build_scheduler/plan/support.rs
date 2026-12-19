@@ -132,11 +132,11 @@ impl Plan {
     //查出覆盖范围内阻止支架提前拆除的最高依赖轮次。
     fn scaffold_reduction_round(&self, cell: IVec3) -> Option<u32> {
         let masonry = self.pieces.iter()
-            .filter(|p| support_work::scaffold_covers_box(cell, p.lo, p.hi))
+            .filter(|p| support_work::scaffold_covers_box(cell, p.lo, p.hi, self.reach.radius))
             .map(|p| p.depth)
             .max();
         let fixture = self.fixture_edges.iter().enumerate()
-            .filter(|(_, edges)| edges.iter().any(|&e| support_work::scaffold_covers(cell, e)))
+            .filter(|(_, edges)| edges.iter().any(|&e| support_work::scaffold_covers(cell, e, super::super::hammer::TOOL.radius)))
             .map(|(i, _)| self.fixture_round(i))
             .max();
         match (masonry, fixture) {

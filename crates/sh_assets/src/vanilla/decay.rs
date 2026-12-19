@@ -22,7 +22,7 @@ pub struct DecaySpec {
 }
 
 impl DecaySpec {
-    //原版只设一档临近变质状态，部分物品仅替换描述。
+    //临近变质只有一档，部分物品只替换描述。
     pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, path: &str) -> Option<Box<Self>> {
         let data = doc.pointer("/entity_data/stonehearth:food_decay")?;
         let initial = &data["initial_decay"];

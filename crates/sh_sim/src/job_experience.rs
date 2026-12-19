@@ -46,7 +46,7 @@ impl GameWorld {
         if at_post { c.melee.post_tick = Some(self.tick_count); }
     }
 
-    //原版在值勤结束时逐段发奖。累计时间恰好等于门槛时保留到下一段，不加好奇心。
+    //在值勤结束时逐段发奖。累计时间恰好等于门槛时保留到下一段，不加好奇心。
     pub(crate) fn finish_protection(&mut self, i: usize) {
         let period = self.job_levels.protection_period;
         let c = &mut self.citizens[i];
@@ -72,7 +72,6 @@ impl GameWorld {
             return self.wild_critters.iter().find(|w| w.id == source).map(|w| (town.owner, w.pos.into()));
         }
         self.furniture.iter().find(|f| f.id == source).map(|f| (f.owner, f.pos))
-            .or_else(|| self.defenses.iter().find(|d| d.id == source).map(|d| (0, glam::Vec3::from_array(d.pos))))
     }
 
     //参战想法独立于经验。见过敌人或在击杀双方附近的同城居民只参与一次结算。

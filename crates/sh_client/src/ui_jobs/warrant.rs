@@ -39,7 +39,7 @@ fn fitted_font_size(
     }
 }
 
-//委任状只写年月日，英文日期按原版使用序数词。
+//委任状只写年月日，英文日期按使用序数词。
 fn date(world: &GameWorld) -> String {
     let date = &world.calendar;
     let mut day = date.day.to_string();

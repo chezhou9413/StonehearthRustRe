@@ -36,10 +36,8 @@ pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.strong(party.kingdom.short_label());
-                    if ui.small_button("重选队员").clicked() {
-                        let mut next = world.guest_roster(owner, party.world_seed.wrapping_add(1));
-                        next.set_loadout(&party.loadout_key);
-                        *party = next;
+                    if ui.small_button("编辑队伍").clicked() {
+                        actions.goto_roster = true;
                         actions.small_click = true;
                     }
                 });
@@ -47,8 +45,9 @@ pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                     for title in ["开拓者", "心智", "体魄", "精神"] { ui.label(RichText::new(title).size(14.0)); }
                     ui.end_row();
                     for member in &party.roster {
-                        ui.label(RichText::new(&member.name).size(14.0)).on_hover_text(
-                            member.traits.iter().map(|t| t.label()).collect::<Vec<_>>().join("、"));
+                        let traits = crate::ui_roster::trait_rows(member, assets).into_iter().map(|t| t.0).collect::<Vec<_>>().join("、");
+                        ui.add(egui::Label::new(RichText::new(&member.name).size(14.0)).truncate())
+                            .on_hover_text(format!("{}\n{traits}", member.name));
                         for stat in [member.mind, member.body, member.spirit] { ui.label(stat.to_string()); }
                         ui.end_row();
                     }
@@ -69,13 +68,25 @@ pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
         });
 }
 
-// 标题界面「多人联机」开房/加入服务器弹窗（支持直开房 Listen Server 与独立服务端 sh_server 双模式）
+//允许直接粘贴穿透地址。裸 IPv6 保留完整地址，带端口的 IPv6 使用方括号。
+fn split_join_address(state: &mut UiState) {
+    let addr = state.mp_join_addr.trim();
+    if let Some((host, port)) = addr.rsplit_once([':', '：'])
+        && (!host.contains(':') || host.ends_with(']'))
+    {
+        state.mp_join_port = port.trim().to_owned();
+        state.mp_join_addr = host.trim().to_owned();
+    }
+}
+
+//标题界面的开房和加入服务器弹窗。
 pub fn draw_title_multiplayer_modal(
     ctx: &Context,
     tex: &mut UiTextures,
     assets: &AssetDatabase,
     ui_state: &mut UiState,
     embark: &mut EmbarkConfig,
+    remote: Option<ConnectionState>,
     actions: &mut UiActions,
 ) {
     if !ui_state.show_mp_join_modal {
@@ -114,15 +125,22 @@ pub fn draw_title_multiplayer_modal(
 
             sh_scrolling_child(ui, body_r.shrink(14.0), |ui| {
                 if ui_state.mp_modal_tab == 0 {
+                    let pending = ui_state.mp_pending.is_some() || remote.is_some();
+                    if pending { ui.disable(); }
                     ui.label(
-                        RichText::new("可连接朋友直开的联机房间，或连接独立部署的 sh_server.exe 无头服务端。")
+                        RichText::new("填写域名或 IP 和端口，也可粘贴 play.example.com:27550。内网穿透请填公网端口。")
                             .size(13.0)
                             .color(Color32::from_rgb(220, 212, 192)),
                     );
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(t("ui.mp.server_addr")).size(14.0).color(Color32::WHITE));
-                        ui.add(egui::TextEdit::singleline(&mut ui_state.mp_join_addr).desired_width(260.0));
+                        if ui.add(egui::TextEdit::singleline(&mut ui_state.mp_join_addr)
+                            .hint_text("play.example.com").desired_width(290.0)).lost_focus() {
+                            split_join_address(ui_state);
+                        }
+                        ui.label(RichText::new("端口").size(14.0).color(Color32::WHITE));
+                        ui.add(egui::TextEdit::singleline(&mut ui_state.mp_join_port).desired_width(74.0));
                     });
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -146,13 +164,21 @@ pub fn draw_title_multiplayer_modal(
                     });
                     ui.add_space(16.0);
                     let btn_r = ui.allocate_exact_size(Vec2::new(220.0, 42.0), Sense::hover()).0;
-                    if sh_green_button(ui, ctx, tex, assets, btn_r, &t("ui.mp.connect_btn"), 15.0, 0.88).clicked() {
-                        actions.connect_remote_server = Some((
-                            ui_state.mp_join_addr.trim().to_string(),
-                            ui_state.mp_player_name.trim().to_string(),
-                            ui_state.mp_town_name.trim().to_string(),
-                            ui_state.mp_join_kingdom,
-                        ));
+                    let caption = match remote {
+                        Some(ConnectionState::Connecting) => "等待房主确认…".to_owned(),
+                        Some(ConnectionState::Connected) => "正在接收地图…".to_owned(),
+                        _ if pending => "正在连接…".to_owned(),
+                        _ => t("ui.mp.connect_btn").to_string(),
+                    };
+                    if sh_green_button(ui, ctx, tex, assets, btn_r, &caption, 15.0, 0.88).clicked() {
+                        split_join_address(ui_state);
+                        match sh_net::client::PendingConnection::start(&ui_state.mp_join_addr, &ui_state.mp_join_port) {
+                            Ok(request) => {
+                                ui_state.mp_pending = Some(request);
+                                ui_state.mp_status_error = None;
+                            }
+                            Err(error) => ui_state.mp_status_error = Some(error),
+                        }
                         actions.clicked_ui = true;
                     }
                     if let Some(err) = &ui_state.mp_status_error {
@@ -161,14 +187,16 @@ pub fn draw_title_multiplayer_modal(
                     }
                 } else {
                     ui.label(
-                        RichText::new("房主直开模式：本机作为权威主机（0ms 延迟），朋友可输入你的 IP:端口 随时加入！")
+                        RichText::new("房主直开时，朋友可通过你的域名或 IP 和端口加入房间。")
                             .size(13.0)
                             .color(Color32::from_rgb(220, 212, 192)),
                     );
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(t("ui.mp.room_name")).size(14.0).color(Color32::WHITE));
-                        ui.add(egui::TextEdit::singleline(&mut ui_state.mp_host_room_name).desired_width(240.0));
+                        ui.add(egui::TextEdit::singleline(&mut ui_state.mp_host_room_name).desired_width(202.0));
+                        ui.label("房主昵称");
+                        ui.add(egui::TextEdit::singleline(&mut ui_state.mp_host_name).desired_width(172.0).char_limit(24));
                     });
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -258,7 +286,7 @@ pub fn draw_title_multiplayer_modal(
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         let btn_r = ui.allocate_exact_size(Vec2::new(220.0, 42.0), Sense::hover()).0;
-                        if sh_green_button(ui, ctx, tex, assets, btn_r, &t("ui.mp.host_btn"), 15.0, 0.88).clicked() {
+                        if sh_green_button(ui, ctx, tex, assets, btn_r, "选择队伍并开房", 15.0, 0.88).clicked() {
                             actions.start_host_multiplayer = true;
                             ui_state.show_mp_join_modal = false;
                             actions.clicked_ui = true;
@@ -277,6 +305,16 @@ pub fn draw_title_multiplayer_modal(
     if dismiss {
         ui_state.show_mp_join_modal = false;
         actions.closed_menu = true;
+    }
+    if !ui_state.show_mp_join_modal || ui_state.mp_modal_tab != 0 {
+        ui_state.mp_pending = None;
+    } else if ui_state.mp_pending.as_ref().is_some_and(|request| request.ready()) {
+        actions.connect_remote_server = Some((
+            ui_state.mp_pending.take().unwrap(),
+            ui_state.mp_player_name.trim().to_owned(),
+            ui_state.mp_town_name.trim().to_owned(),
+            ui_state.mp_join_kingdom,
+        ));
     }
 }
 
@@ -378,7 +416,7 @@ pub fn draw_multiplayer_hud_badges(
     top
 }
 
-// 原版石炉联机菜单窗口（严格对照 multiplayer_menu.html：彩色小人栏、玩家城镇表、贸易/踢出/设置）
+//显示房间成员、城镇及可用的管理操作。
 #[allow(clippy::too_many_arguments)]
 pub fn draw_original_multiplayer_menu(
     ctx: &Context,
@@ -413,7 +451,7 @@ pub fn draw_original_multiplayer_menu(
                 actions.closed_menu = true;
             }
 
-            // 顶部 #partybar：每个玩家的原版彩色小人剪影 + 一键开启/关闭房主监听
+            //顶部 #partybar：每个玩家的彩色小人剪影 + 一键开启/关闭房主监听
             let bar_r = Rect::from_min_size(Pos2::new(win_r.left() + 18.0, win_r.top() + 54.0), Vec2::new(win_r.width() - 36.0, 46.0));
             paint_gui_well(ui.painter(), ctx, tex, assets, bar_r);
             let p = ui.painter();
@@ -445,6 +483,10 @@ pub fn draw_original_multiplayer_menu(
                         let sel = ui_state.mp_selected_player == Some(pl.player_id);
                         let row_r = ui.allocate_exact_size(Vec2::new(list_r.width() - 24.0, 56.0), Sense::click()).0;
                         let resp = ui.interact(row_r, ui.id().with(("mp_row", pl.player_id)), Sense::click());
+                        if sel && ui_state.mp_reveal_selected {
+                            resp.scroll_to_me(Some(egui::Align::Center));
+                            ui_state.mp_reveal_selected = false;
+                        }
                         let bg = if sel {
                             Color32::from_rgba_unmultiplied(112, 92, 54, 210)
                         } else {
@@ -473,7 +515,7 @@ pub fn draw_original_multiplayer_menu(
                             row_r.min + Vec2::new(46.0, 34.0),
                             Align2::LEFT_TOP,
                             format!(
-                                "{} · {} · 居民 {} · 净值 {} · Tier {} · 延迟 {}ms",
+                                "{} · {} · 居民 {} · 净值 {} · {} 级城镇 · 延迟 {}ms",
                                 if pl.online { "在线" } else { "离线" },
                                 pl.kingdom().short_label(),
                                 pl.citizen_count,
@@ -614,7 +656,7 @@ pub fn draw_original_multiplayer_menu(
     }
 }
 
-// 原版左下/右下聊天窗口（对齐 chat.html：时间 + 玩家色彩名 + 文本 + 输入框）
+//显示联机消息并按玩家颜色绘制昵称。
 pub fn draw_original_chat_window(
     ctx: &Context,
     tex: &mut UiTextures,

@@ -15,7 +15,7 @@ impl GameWorld {
             "击败酋长即可夺回失窃物资。肃清剩余守卫并摧毁建筑可领取悬赏。".into(), speaker, portrait, None);
     }
 
-    //第一队随玩家确认出发，后续各队按原版生成器的间隔与时段选取成员。
+    //第一队随玩家确认出发，后续各队按生成器的间隔与时段选取成员。
     pub(super) fn tribute_raid(&mut self, owner: u8, done: u8, rules: &Rules, waves: &mut Vec<CampRaider>) {
         let Some(camp) = self.enemy_camps.iter().find(|c| Some(c.id) == self.towns[owner as usize].story.tribute.camp) else {
             self.stop_tribute(owner);
@@ -33,11 +33,13 @@ impl GameWorld {
             return;
         }
         let (index, raid) = available[self.loot_count([0, available.len() as u32 - 1]) as usize];
-        self.towns[owner as usize].story.tribute.raid_runs[index] += 1;
-        let run = self.towns[owner as usize].story.tribute.raid_runs[index];
-        if self.queue_raid_members(id, center, raid, run, waves) {
-            self.new_raid_party(owner, id, Source::Chief(index), rules.cleanup_hours);
+        let run = self.towns[owner as usize].story.tribute.raid_runs[index] + 1;
+        if !self.queue_raid_members(id, center, raid, run, waves) {
+            self.wait_tribute(owner, Stage::Raids(done), rules.check_hours);
+            return;
         }
+        self.towns[owner as usize].story.tribute.raid_runs[index] = run;
+        self.new_raid_party(owner, id, Source::Chief(index, done + 1), rules.cleanup_hours);
         if done + 1 >= rules.raid_count {
             self.wait_tribute(owner, Stage::Leaving, rules.move_hours);
         } else {

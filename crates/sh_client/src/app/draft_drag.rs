@@ -196,7 +196,7 @@ impl RunningState {
                     let (lo, hi) = s.fixture_bounds(f.rotation_deg);
                     (f.local_pos + lo, f.local_pos + hi)
                 });
-            self.fixture_surface(origin, dir, opening)
+            self.fixture_surface(origin, dir, opening, &f.uri)
         } else { None };
         let drag = self.draft_drag.as_mut().unwrap();
         let key = hit.as_ref().map(|h| (h.cell, h.normal));
@@ -218,7 +218,7 @@ impl RunningState {
         }
     }
 
-    //超过原版的五像素阈值才框选，移出起始平面时保留最后一次有效范围。
+    //超过五像素阈值才框选，移出起始平面时保留最后一次有效范围。
     fn preview_block_rect(&mut self, start: IVec3, normal: IVec3, assets: &AssetDatabase) {
         if !self.pointer_in_world() || !self.cursor_pixels().is_some_and(|p| p.distance(self.drag_start_cursor) > 5.0) { return; }
         let Some((origin, dir)) = self.cursor_ray() else { return };

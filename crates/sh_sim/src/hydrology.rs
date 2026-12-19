@@ -252,7 +252,7 @@ pub(crate) fn notify_air_opened(world: &mut GameWorld, cell: IVec3) {
     enqueue_neighbors(world, cell);
 }
 
-//原版在施工实心块处直接扣除被占用的水格，邻水会在开挖和拆墙后重新流入。
+//在施工实心块处直接扣除被占用的水格，邻水会在开挖和拆墙后重新流入。
 pub(crate) fn terrain_changed(world: &mut GameWorld, cell: IVec3, mat: VoxelMaterial, prior: u8) {
     world.water_work.irrigation.changed(cell);
     world.water_work.wetting.disturb(cell);

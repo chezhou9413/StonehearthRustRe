@@ -27,7 +27,7 @@ pub enum JobId {
     Extension { slot: usize, crafter: bool, combat: bool },
 }
 
-// 原版居民名册中的 4 项工作开关（搬运 / 挖掘 / 建造 / 本职）
+//居民名册中的 4 项工作开关（搬运 / 挖掘 / 建造 / 本职）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkOrderFlags {
     pub haul: bool,
@@ -203,7 +203,7 @@ impl JobId {
         matches!(self, JobId::Footman | JobId::Archer | JobId::Knight | JobId::Cleric)
     }
 
-    // 映射到原版 jobs/index.json 中的规范化职业别名
+    //返回职业在目录中的完整别名。
     pub fn vanilla_alias(self) -> &'static str {
         match self {
             JobId::Worker => "stonehearth:jobs:worker",
@@ -251,7 +251,7 @@ impl JobId {
         }
     }
 
-    // 真实原版 3D 职业服装体素模型路径（转职后实时换装）
+    //按职业选择服装模型。
     pub fn outfit_qb_path(self) -> &'static str {
         match self {
             JobId::Worker => "stonehearth/jobs/worker/worker_outfit/worker_outfit.qb",

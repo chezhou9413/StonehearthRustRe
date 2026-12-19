@@ -1,6 +1,6 @@
 use crate::entity::{Citizen, CitizenTask};
 
-// 原版石炉 AI 效用分层（[0.0..1.0]，高优先级可安全抢占低优先级日常杂务）
+//AI 效用分层（[0.0..1.0]，高优先级可安全抢占低优先级日常杂务）
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub struct TaskUtilityBand(pub f32);
 

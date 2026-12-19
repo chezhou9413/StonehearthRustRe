@@ -5,6 +5,31 @@ use crate::defs::ResourceCatalog;
 
 const MIDDLE: Vec3 = Vec3::new(0.5, 0.0, 0.5);
 
+//窗框只在墙的正反两面提供挂点，宽度按旋转后的实际开口计算。
+#[derive(Clone, Copy, Debug)]
+pub struct WindowFrame {
+    pub min: IVec3,
+    pub end: IVec3,
+    pub axis: IVec3,
+}
+
+impl WindowFrame {
+    //切口的上界不占格。
+    pub fn contains(self, cell: IVec3) -> bool {
+        cell.cmpge(self.min).all() && cell.cmplt(self.end).all()
+    }
+
+    //保持鼠标命中的高度，沿墙面将窗帘中心线对齐窗框。
+    pub fn align(self, hit: IVec3, normal: IVec3, spec: &FurnitureSpec) -> IVec3 {
+        let Some(angle) = wall_rotation(normal) else { return hit };
+        if self.axis != normal.abs() { return hit; }
+        let (lo, hi) = spec.fixture_bounds(angle);
+        let along = normal.cross(IVec3::Y).abs();
+        let center = (self.min + self.end - lo - hi) / 2;
+        hit + along * (center - hit)
+    }
+}
+
 //门扇和守卫装置共用可破坏物件模板中的耐久与维修工时。
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 pub struct FixtureDurability {
@@ -71,7 +96,7 @@ pub fn wall_rotation(normal: IVec3) -> Option<i32> {
     }
 }
 
-//从原版配件的角度取得朝向玩家的面。
+//从配件的角度取得朝向玩家的面。
 pub fn wall_normal(degrees: i32) -> IVec3 {
     [IVec3::NEG_Z, IVec3::NEG_X, IVec3::Z, IVec3::X][(degrees.rem_euclid(360) / 90) as usize]
 }
@@ -95,6 +120,13 @@ impl ResourceCatalog {
 }
 
 impl FurnitureSpec {
+    //已安装的窗和草图上的窗使用相同的格子范围。
+    pub fn window_frame(&self, cell: IVec3, angle: i32) -> Option<WindowFrame> {
+        if !self.is_window { return None; }
+        let (min, end) = self.fixture_bounds(angle);
+        Some(WindowFrame { min: cell + min, end: cell + end, axis: wall_normal(angle).abs() })
+    }
+
     //已解析的家具和机关直接按摆放角度换算模型原点。
     pub fn fixture_position(&self, center: Vec3, yaw: f32) -> Vec3 {
         let angle = (yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
@@ -102,12 +134,12 @@ impl FurnitureSpec {
         center + origin - self.grid_origin(angle) - MIDDLE
     }
 
-    //原版取最近整数时负半格归到大的一侧。木窗的切口在零度和一百八十度都是 [-1, 1)。
+    //取最近整数时负半格归到大的一侧。木窗的切口在零度和一百八十度都是 [-1, 1)。
     fn grid_origin(&self, degrees: i32) -> Vec3 {
         (rotate(self.region_origin, degrees) - MIDDLE + Vec3::splat(0.5)).floor()
     }
 
-    //围绕原版区域原点转向，再把各格中心对齐到放置点。偶数宽度不能只交换长和宽。
+    //围绕区域原点转向，再把各格中心对齐到放置点。偶数宽度不能只交换长和宽。
     pub fn rotated_regions(&self, degrees: i32) -> impl Iterator<Item = (IVec3, IVec3)> + '_ {
         let shift = rotate(MIDDLE, degrees) - MIDDLE - self.grid_origin(degrees);
         self.regions.iter().map(move |&(lo, hi)| {

@@ -67,7 +67,7 @@ fn hours(data: &Value, key: &str) -> Result<f32> {
         .ok_or_else(|| AssetError::Definition(format!("社交时长 {key} 无效")))
 }
 
-//仅编译原版的基础消耗加精神系数，居民属性变化后直接按两项求值。
+//仅编译基础消耗加精神系数，居民属性变化后直接按两项求值。
 fn social_loss(data: &Value) -> Result<[f32; 2]> {
     let invalid = || AssetError::Definition("social_loss_amount 需要“基础消耗 + 系数 * spirit”".into());
     let equation = data["equation"].as_str().ok_or_else(invalid)?;
@@ -78,7 +78,7 @@ fn social_loss(data: &Value) -> Result<[f32; 2]> {
     Ok([parse(base)?, parse(coefficient)?])
 }
 
-//原版计时器的附加时长在一秒到上限之间取整数，固定间隔不带后半段。
+//计时器的附加时长在一秒到上限之间取整数，固定间隔不带后半段。
 fn loss_interval(text: &str) -> Result<[u16; 2]> {
     let (base, extra) = match text.split_once('+') {
         Some((a, b)) if !b.contains('+') => (parse_duration_hours(a.trim()), parse_duration_hours(b.trim())),
@@ -96,7 +96,7 @@ fn loss_interval(text: &str) -> Result<[u16; 2]> {
 }
 
 impl SocialRules {
-    //解析基础实体、特质覆盖和原版社交常量，派工时只查数值。
+    //解析基础实体、特质覆盖和社交常量，派工时只查数值。
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, constants: &Value, human: &Value) -> Result<Self> {
         let critter = registry.load_merged_json(vfs, "stonehearth/mixins/critter/critter.json")?;
         let outgoing = registry.load_merged_json(vfs, "stonehearth:traits:gregarious")?;
@@ -152,7 +152,7 @@ impl SocialRules {
     }
 }
 
-//原版未声明半径的实体不增加交谈间距。
+//未声明半径的实体不增加交谈间距。
 pub(super) fn entity_radius(doc: &Value) -> f32 {
     doc.pointer("/entity_data/stonehearth:entity_radius").and_then(Value::as_f64).unwrap_or(0.0) as f32
 }

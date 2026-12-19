@@ -45,7 +45,7 @@ struct Access<'a> {
 }
 
 impl ConstructionSite {
-    //搭架的投影和落锤各向外延伸两格。已有梯架能向外接长，也要算入工区。
+    //砌筑站位最远在墙外三格，搭架还需保留一格接入位置。已有梯架也计入工区。
     fn access_area(&self) -> (IVec3, IVec3) {
         let mut lo = self.origin;
         let mut hi = self.origin + self.size - IVec3::ONE;

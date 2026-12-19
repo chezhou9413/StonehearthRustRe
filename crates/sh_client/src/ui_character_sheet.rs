@@ -20,7 +20,7 @@ pub(crate) mod pet;
 
 const IMAGES: &str = "stonehearth/ui/game/character_sheets/citizen_character_sheet/images";
 
-//读取人物档案的原版语言条目。
+//读取人物档案的语言条目。
 fn text(key: &str) -> String {
     t(&format!("stonehearth.ui.game.citizen_character_sheet.{key}"))
 }
@@ -38,7 +38,7 @@ pub(crate) fn trait_tooltip(response: egui::Response, resident: &str, label: &st
     });
 }
 
-//按原版控件尺寸绘制档案素材。
+//按控件尺寸绘制档案素材。
 fn image(ui: &egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase, name: &str, rect: Rect) {
     if let Some(img) = tex.get_or_load_icon(ui.ctx(), assets, &format!("{IMAGES}/{name}.png")) {
         let height = if name == "thoughts_parchment" { rect.height() * 1.02 } else { rect.height() };

@@ -45,7 +45,7 @@ impl ClanDispatch {
     }
 }
 
-//中文对白按原版节点和选项编号排列，转场及奖励由战役文件决定。
+//中文对白按节点和选项编号排列，转场及奖励由战役文件决定。
 pub(super) fn page(name: &str, node: &str, world: &GameWorld, owner: u8) -> Page {
     let title = match name {
         "00_sighting_intro" | "00_sighting_intro_rc_na" => "夜里的访客",

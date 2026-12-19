@@ -16,7 +16,7 @@ pub use subjects::TalkSubject;
 pub use preferences::{ItemPreferences, Preference};
 
 
-// 居民饥饿等级（对齐 constants.json -> hunger_levels）
+//居民的饥饿等级。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum HungerLevel {
     #[default]
@@ -28,7 +28,7 @@ pub enum HungerLevel {
 }
 
 impl HungerLevel {
-    //按居民的实际热量上限和原版饥饿界线划分状态。
+    //按居民的实际热量上限和饥饿界线划分状态。
     pub fn from_energy(energy: f32, maximum: f32, rules: &sh_assets::vanilla::meals::MealRules) -> Self {
         if energy >= maximum {
             Self::Sated
@@ -54,7 +54,7 @@ impl HungerLevel {
     }
 }
 
-// 居民心情档位（严格对齐原版 15 / 35 / 65 / 85 五档阈值与工速/移速修正）
+//居民的心情档位影响工作和移动速度。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MoodBand {
     Depressed,
@@ -197,7 +197,7 @@ pub enum BubbleKind {
     Alert,
 }
 
-//原版闹钟在早上七点五十九分触发，报告保留十个游戏小时。
+//闹钟在早上七点五十九分触发，报告保留十个游戏小时。
 pub const DAILY_REPORT_HOURS: std::ops::Range<f32> = (7.0 + 59.0 / 60.0)..(17.0 + 59.0 / 60.0);
 
 //保留发布时的城名、日期和两项分数，答复前不随库存变化。
@@ -223,7 +223,7 @@ impl DailyImmigrationReport {
         ((value * scale).round() / scale).round() as u32
     }
 
-    // 原版公式: math.floor(50 + math.max((n-7)/math.max((51-n)/10, 1), 0) * 150)
+    //按当前人口计算下一名居民所需的粮食分数。
     pub fn vanilla_food_target(num_citizens: usize) -> u32 {
         let n = num_citizens as f64;
         let denom = ((51.0 - n) / 10.0).max(1.0);
@@ -231,7 +231,7 @@ impl DailyImmigrationReport {
         Self::significant((50.0 + extra).floor().max(50.0), 2)
     }
 
-    // 原版公式: math.max(math.max(n-6, 0.5)*550 + math.max(n-9, 0)*100, (n^1.94 - 18*n)*100 + math.min(9300, 1000*n))
+    //按当前人口取两条净值曲线中的较大值。
     pub fn vanilla_net_worth_target(num_citizens: usize) -> u32 {
         let n = num_citizens as f64;
         let a = (n - 6.0).max(0.5) * 550.0 + (n - 9.0).max(0.0) * 100.0;
@@ -421,7 +421,7 @@ pub fn happiness_pressure(citizen: &Citizen, vanilla: Option<&sh_assets::vanilla
     if diff < 0.0 { -speed } else { speed }
 }
 
-// 估算城镇净值（建筑体素 + 家具 + 库存原料 + 成品 + 金币，对齐原版 net_worth 口径）
+//统计建筑、家具、库存和金币的净值。
 pub fn compute_town_net_worth(world: &GameWorld) -> u32 {
     world.players.iter().find(|p| p.player_id == 0).map_or(world.gold, |p| p.net_worth)
 }
@@ -454,7 +454,7 @@ pub fn local_appeal_score(world: &GameWorld, pos: glam::Vec3) -> f32 {
     local_appeal_score_personal(world, pos, None)
 }
 
-//场景任务需要总分，居民的美观想法则按原版采样分母和偏好加成归一化。
+//场景任务需要总分，居民的美观想法则按采样分母和偏好加成归一化。
 pub fn local_appeal_score_personal(world: &GameWorld, pos: glam::Vec3, prefs: Option<&mut ItemPreferences>) -> f32 {
     sample_appeal(world, world.territory_at(pos), pos, prefs, None)
 }

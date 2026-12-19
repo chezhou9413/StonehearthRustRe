@@ -77,7 +77,7 @@ pub(super) fn launch(next_id: &mut u32, events: &mut Vec<SimEvent>, pos: Vec3, a
     id
 }
 
-//原版动作沿局部负 Z 朝前，模拟的零朝向为正 Z。
+//动作沿局部负 Z 朝前，模拟的零朝向为正 Z。
 pub(super) fn origin(spec: FlightSpec, feet: Vec3, yaw: f32) -> Vec3 {
     let [x, y, z] = spec.start;
     feet + Quat::from_rotation_y(yaw) * Vec3::new(-x, y, -z)

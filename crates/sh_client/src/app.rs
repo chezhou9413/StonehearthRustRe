@@ -153,6 +153,7 @@ struct RunningState {
     tool: ToolMode,
     selected: Option<SelectedTarget>,
     hover_hit: Option<VoxelRayHit>,
+    hovered_order: Option<SelectedTarget>,
     drag_start_cell: Option<IVec3>,
     drag_current_xz: Option<IVec2>,
     keys_down: HashSet<KeyCode>,
@@ -272,10 +273,11 @@ impl GameApp {
             camera,
             models,
             screen: ScreenState::Title,
-            // 严格按原版默认进入为普通选择模式
+            //进入地图时使用选择工具。
             tool: ToolMode::Select,
             selected: None,
             hover_hit: None,
+            hovered_order: None,
             drag_start_cell: None,
             drag_current_xz: None,
             keys_down: HashSet::new(),
@@ -316,7 +318,7 @@ impl GameApp {
 }
 
 impl ApplicationHandler for GameApp {
-    //窗口创建后先显示原版加载画卷，主菜单等待模组装配完成。
+    //窗口创建后先显示加载画卷，主菜单等待模组装配完成。
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.state.is_some() || self.boot.is_some() { return; }
         match loading::Boot::start(event_loop, &self.paths) {
@@ -527,7 +529,7 @@ fn advance_frame(event_loop: &ActiveEventLoop, state: &mut RunningState, assets:
     if quit { event_loop.exit(); }
 }
 
-// 启动后台多线程异步世界生成任务并切换到原版加载画卷
+//启动后台多线程异步世界生成任务并切换到加载画卷
 fn begin_async_embark_loading(state: &mut RunningState, assets: &AssetDatabase) {
     let cfg = state.embark.clone();
     let title = if cfg.town_name.trim().is_empty() {
@@ -742,7 +744,7 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
             state.selected = pick_world_target(state, assets, ray_o, ray_d, state.hover_hit);
             if let Some(SelectedTarget::DroppedItem(id)) = state.selected
                 && let Some(d) = state.world.dropped_items.iter().find(|d| d.id == id)
-                && d.reserved_by.is_none() && state.world.drop_owner(d) == state.remote_client.as_ref().map_or(0, |r| r.local_player_id)
+                && d.loot_requested_by.is_none() && d.reserved_by.is_none() && state.world.drop_owner(d) == state.world.viewer
                 && state.world.resources.get(d.kind).meta.furniture.is_some()
                 && !state.world.can_use_seed(state.world.drop_owner(d), d.kind)
                 && state.world.resources.tonics().find(d.kind).is_none()
@@ -1273,6 +1275,7 @@ fn leave_session(state: &mut RunningState, assets: &AssetDatabase, target: crate
     }
     if let Some(mut r) = state.remote_client.take() {
         r.disconnect();
+        state.embark = EmbarkConfig::new(state.embark.world_seed, state.settings.default_colony_scale);
     }
     state.pending_host_after_load = false;
     state.save_slots = list_save_slots(&state.project_root);
@@ -1503,6 +1506,10 @@ fn tick_and_render(
         state.pending_host_after_load = false;
         state.world.mp_settings.allow_remote_connections = true;
         state.world.mp_settings.room_name = state.ui_state.mp_host_room_name.clone();
+        let host_name = state.ui_state.mp_host_name.trim();
+        if !host_name.is_empty() && let Some(host) = state.world.players.iter_mut().find(|p| p.is_host) {
+            host.display_name = host_name.to_owned();
+        }
         state.world.mp_settings.server_port = state.ui_state.mp_host_port;
         state.world.mp_settings.max_players = state.ui_state.mp_host_max_players.clamp(2, 8);
         state.world.mp_settings.game_speed_anarchy = state.ui_state.mp_host_anarchy;
@@ -1517,7 +1524,15 @@ fn tick_and_render(
         }
     }
 
-    // 若作为客机连接远程服务器/好友直开房，由网络同步与插值驱动画面，不重复本地模拟
+    //关闭加入窗口或切换到开房时取消尚未完成的握手，防止延迟到达的地图覆盖本地开局。
+    if state.screen == ScreenState::Title
+        && (!state.ui_state.show_mp_join_modal || state.ui_state.mp_modal_tab != 0)
+        && let Some(mut remote) = state.remote_client.take()
+    {
+        remote.disconnect();
+    }
+
+    //客机由网络同步与插值驱动画面，不重复本地模拟。
     let mut remote_snapshot_world: Option<GameWorld> = None;
     if let Some(remote) = state.remote_client.as_mut() {
         remote_snapshot_world = remote.poll(
@@ -1535,9 +1550,25 @@ fn tick_and_render(
             state.ui_state.promotion_error = Some(error);
             state.audio.play_ui(SfxKind::UiCancel);
         }
-        if let Some(err) = remote.last_error.clone() {
+        if let Some(err) = remote.last_error.take() {
+            log::warn!("联机失败，{err}");
             state.ui_state.mp_status_error = Some(err);
+            //选人或选物资时断线也要退回加入窗口，不能继续用已失效的客机会话落营。
+            if matches!(state.screen, ScreenState::SelectRoster | ScreenState::SelectLoadout) {
+                let reason = state.ui_state.mp_status_error.take();
+                leave_session(state, assets, crate::ui_settings::QuitTarget::Menu);
+                state.ui_state.mp_status_error = reason;
+                state.ui_state.show_mp_join_modal = true;
+                remote_snapshot_world = None;
+            } else if state.screen == ScreenState::Title {
+                state.remote_client = None;
+                remote_snapshot_world = None;
+            }
         }
+    }
+    if let Some(reason) = state.remote_client.as_mut().and_then(|r| r.rejected_camp.take())
+        && state.tool == ToolMode::PlaceCampBanner {
+        placement::show_error(state, &reason);
     }
     blueprints::receive_confirmation(state);
     restock::receive_confirmation(state);
@@ -1562,16 +1593,28 @@ fn tick_and_render(
         state.motion = Default::default();
         state.camera.reset(my_camp);
         state.tool = ToolMode::Select;
+        state.screen = ScreenState::InGame;
         if state.world.players.iter().any(|p| p.player_id == my_pid && !p.is_camp_placed) {
             let seed = state.world.world_seed.wrapping_add(u32::from(my_pid));
             state.embark = state.world.guest_roster(my_pid, seed);
+            state.embark.biome = state.world.biome;
+            state.ui_state.selected_roster_idx = 0;
             state.ui_state.placement_rot_steps = 0;
-            state.tool = ToolMode::PlaceCampBanner;
+            state.screen = ScreenState::SelectRoster;
         }
-        state.screen = ScreenState::InGame;
         state.ui_state.show_mp_join_modal = false;
         state.audio.play_ui(SfxKind::LoadingSuccess);
         state.audio.sync_world_audio(&state.world, &state.motion, assets, my_pid);
+    }
+
+    //确认落营与重新编辑可能交错到达，已落营时以房主的名册为准。
+    if matches!(state.screen, ScreenState::SelectRoster | ScreenState::SelectLoadout)
+        && let Some(remote) = &state.remote_client
+        && state.world.players.iter().any(|p| p.player_id == remote.local_player_id && p.is_camp_placed)
+    {
+        state.screen = ScreenState::InGame;
+        state.tool = ToolMode::Select;
+        state.reset_world_input();
     }
 
     let is_remote_client = state.remote_client.is_some();
@@ -1583,10 +1626,11 @@ fn tick_and_render(
     if state.screen == ScreenState::Loading || (local_game && menu_open) {
         state.audio.suspend_world();
     }
+    //房主打开菜单只暂停模拟，仍需处理客机的握手和断开。
+    if local_game && let Some(host) = state.host_server.as_mut() {
+        host.poll_commands(&mut state.world);
+    }
     if local_game && !menu_open {
-        if let Some(host) = state.host_server.as_mut() {
-            host.poll_commands(&mut state.world);
-        }
         let t_sim = Instant::now();
         let sim_ticks = state.scripts.advance(&mut state.world, raw_dt, |world| state.motion.capture(world));
         state.motion.fraction = state.world.tick_fraction();
@@ -1669,6 +1713,7 @@ fn tick_and_render(
             Some(false) => state.tool = ToolMode::PlaceCampBanner,
             Some(true) if state.tool == ToolMode::PlaceCampBanner => {
                 state.tool = ToolMode::Select;
+                state.ui_state.placement_notice = None;
                 state.audio.play_ui(SfxKind::UiConfirm);
             }
             _ => {}
@@ -1694,6 +1739,7 @@ fn tick_and_render(
         placement_hint::preview(state)
     } else { (None, None) };
     let host_port = state.host_server.as_ref().map(|h| h.port());
+    let show_owner = state.tool == ToolMode::Select && state.pointer_in_world();
     let remote_status = state
         .remote_client
         .as_ref()
@@ -1731,6 +1777,15 @@ fn tick_and_render(
                 if let Some((text, color)) = tip {
                     placement_hint::draw(ctx, state.world_input_rect, pos, text, color);
                 }
+            }
+            if show_owner
+                && let Some(player) = state.hovered_order.and_then(|t| t.command_owner(&state.world))
+                && let Some(pos) = ctx.pointer_hover_pos()
+            {
+                let [r, g, b] = player.color_rgb;
+                placement_hint::draw(ctx, state.world_input_rect, pos,
+                    format!("{} · {}", player.display_name, player.town_name),
+                    egui::Color32::from_rgb(r.max(108), g.max(108), b.max(108)));
             }
             crate::world_overlays::draw_world_overlays(
                 ctx,
@@ -1928,15 +1983,27 @@ fn tick_and_render(
     if ui_actions.goto_story {
         state.screen = ScreenState::SelectStory;
     }
-    if ui_actions.goto_roster {
+    if ui_actions.start_host_multiplayer {
+        state.pending_host_after_load = true;
+        state.embark.reembark_crew = None;
+        state.embark.colony_scale = state.settings.default_colony_scale;
+        state.ui_state.selected_roster_idx = 0;
+    }
+    if ui_actions.goto_roster || ui_actions.start_host_multiplayer {
         state.embark.ensure_roster_matches_kingdom(assets.resources.vanilla.as_deref());
-        state.ui_state.crew_picker.crews = sh_sim::list_reembark_crews(&state.project_root, &assets.resources);
+        if !is_remote_client {
+            state.ui_state.crew_picker.crews = sh_sim::list_reembark_crews(&state.project_root, &assets.resources);
+        }
         state.screen = ScreenState::SelectRoster;
     }
     if ui_actions.goto_loadout {
         state.screen = ScreenState::SelectLoadout;
     }
-    if ui_actions.goto_settlement {
+    if ui_actions.goto_settlement && is_remote_client {
+        state.screen = ScreenState::InGame;
+        state.tool = ToolMode::PlaceCampBanner;
+        state.reset_world_input();
+    } else if ui_actions.goto_settlement {
         state.ui_state.settlement_pinned = false;
         state.ui_state.settlement_roll_anim = 0.0;
         state.screen = ScreenState::SelectSettlement;
@@ -2251,11 +2318,6 @@ fn tick_and_render(
     }
 
     // 联机开房、开关房间监听与连接独立服务端/好友房间
-    if ui_actions.start_host_multiplayer {
-        state.embark.ensure_roster_matches_kingdom(assets.resources.vanilla.as_deref());
-        state.pending_host_after_load = true;
-        begin_async_embark_loading(state, assets);
-    }
     if ui_actions.toggle_host_server {
         if let Some(mut h) = state.host_server.take() {
             h.shutdown();
@@ -2272,15 +2334,16 @@ fn tick_and_render(
             }
         }
     }
-    if let Some((addr, pname, tname, kidx)) = ui_actions.connect_remote_server {
+    if let Some((pending, pname, tname, kidx)) = ui_actions.connect_remote_server {
         let kingdom = KingdomKind::ALL.get(kidx as usize).copied().unwrap_or(KingdomKind::Ascendancy);
         let catalog = sh_net::SessionCatalog::capture(&assets.resources, &assets.crops);
-        match RemoteClientSession::connect(addr, pname, tname, kingdom, catalog) {
+        match RemoteClientSession::connect(pending, pname, tname, kingdom, catalog) {
             Ok(client) => {
                 state.remote_client = Some(client);
                 state.ui_state.mp_status_error = None;
             }
             Err(e) => {
+                log::warn!("联机连接失败，{e}");
                 state.ui_state.mp_status_error = Some(e);
             }
         }
@@ -2375,6 +2438,7 @@ fn tick_and_render(
     }
     let fixture_valid = matches!(camp, Some(Ok(_))) || furn_preview.as_ref().is_some_and(|f| f.problem.is_none());
     let (hovered, draft_hit) = state.update_cursor_shape(assets, cursor_icon, hovered_handle.is_some(), fixture_valid);
+    state.hovered_order = hovered;
     let selection = crate::renderer::EntitySelection { hovered,
         selected: if state.screen == ScreenState::InGame { state.selected } else { None } };
     let mut map_marks = state.build_map_marks(hovered, assets, furn_preview.as_ref(), draft_hit);
@@ -2439,7 +2503,7 @@ fn tick_and_render(
     false
 }
 
-// 360° 任意方向贴地框选 + 预设原版建筑 3D 实时蓝图预览
+//360° 任意方向贴地框选 + 预设建筑 3D 实时蓝图预览
 // 统一派发玩家权威操作（客机经网络发给服务端，单人/房主直接本地执行）
 fn dispatch_player_command(state: &mut RunningState, cmd: PlayerCommand) {
     if let PlayerCommand::BuildingControl { site_id, op: op @ (2 | 3) } = cmd {

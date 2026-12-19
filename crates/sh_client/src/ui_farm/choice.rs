@@ -49,7 +49,7 @@ pub(super) fn draw_choice_row(
     };
     let lock_color = Color32::from_rgb(242, 154, 118);
 
-    //短名称保持原版 19px 单行描边；超宽时自动换行，不再硬切后半截。
+    //短名称保持 19px 单行描边；超宽时自动换行，不再硬切后半截。
     let single_w = ui
         .painter()
         .layout_no_wrap(row.name.to_owned(), control_font(19.0), name_color)

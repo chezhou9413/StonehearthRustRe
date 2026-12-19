@@ -108,7 +108,7 @@ impl TaskGroupMask {
     }
 }
 
-// 职业等级天赋条目（结构化存储原版 level_data.perks）
+//职业等级天赋条目（结构化存储 level_data.perks）
 #[derive(Debug, Clone)]
 pub struct JobPerkDef {
     pub icon_path: Option<String>,
@@ -267,7 +267,7 @@ pub(super) fn read_task_groups(doc: &Value, job_alias: &str) -> crate::error::Re
             } else if s.ends_with(":restock") {
                 mask |= TaskGroupMask::RESTOCK;
             } else if s.ends_with(":placement") {
-                //原版同一职业任务组授予安装和点火资格，名册可分别控制这两项工作。
+                //安装和点火属于同一个任务组，名册可分别控制。
                 mask |= TaskGroupMask::PLACEMENT | TaskGroupMask::LIGHT_FIRE;
             } else if s.ends_with(":build") {
                 mask |= TaskGroupMask::BUILD;
@@ -343,7 +343,7 @@ fn parse_job_def(
         .filter(|p| vfs.contains_file(p));
 
     let parent_job = doc.get("parent_job").and_then(|v| v.as_str()).map(|s| s.to_string());
-    // 原版规则（promotion_tree.js）：前置为普通工人时永不要求工人等级，避免瑞亚陶工、北方联盟弓手/厨师继承基类等级导致开局软锁
+    //从工人直接转职时不检查工人等级，以免继承其他派系的等级限制。
     let parent_level_requirement = if parent_job.as_deref() == Some("stonehearth:jobs:worker") {
         0
     } else {

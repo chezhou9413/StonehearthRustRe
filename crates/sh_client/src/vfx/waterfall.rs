@@ -8,7 +8,7 @@ mod landing;
 mod particles;
 use landing::probe_landing;
 
-//原版 waterfall_renderer 按重力二十五计算水流从源头落到下方水面的时间。
+//waterfall_renderer 按重力二十五计算水流从源头落到下方水面的时间。
 const GRAVITY: f32 = 25.0;
 //水文步长与固定步/帧插值抖动之和，用于跨连续水文步衔接喷流而不留缝隙。
 const STEP: f64 = WATER_TICK as f64;

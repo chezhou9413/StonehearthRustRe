@@ -39,7 +39,7 @@ impl Default for JournalMemory {
     }
 }
 
-//事件用原版个人日志的活动分类，正文在客户端按语言读取。
+//事件用个人日志的活动分类，正文在客户端按语言读取。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JournalEvent {
     Starving,
@@ -69,7 +69,7 @@ impl JournalEvent {
             | Self::Panic | Self::Wounded | Self::Death)
     }
 
-    //事件名对应原版活动文件中的触发标识。
+    //事件名对应活动文件中的触发标识。
     fn trigger(self) -> &'static str {
         match self {
             Self::Starving => "starving",
@@ -124,7 +124,7 @@ pub struct JournalEntry {
 }
 
 impl JournalEntry {
-    //人物面板和城镇日志共用原版语言键及落笔时的替换词。
+    //人物面板和城镇日志共用语言键及落笔时的替换词。
     pub fn localized(&self) -> (String, String) {
         let title = sh_assets::i18n::resolve_text(&self.title);
         let body = sh_assets::i18n::resolve_text(&self.text)
@@ -167,7 +167,7 @@ impl GameWorld {
         }
     }
 
-    //先结算生活评分。未通过原版记录概率的活动在当天不再抽取。
+    //先结算生活评分。未通过记录概率的活动在当天不再抽取。
     pub(crate) fn journal_note(&mut self, i: usize, event: JournalEvent, detail: &str) {
         use JournalEvent::*;
         let c = &mut self.citizens[i];

@@ -7,7 +7,7 @@ use crate::manifest::ModRegistry;
 use crate::qb::QbModel;
 use crate::vfs::ModVfs;
 
-// 体素颜色重映射表（由原版 color_map + material_map 合成）
+//体素颜色重映射表（由 color_map + material_map 合成）
 #[derive(Debug, Clone, Default)]
 pub struct ColorRemap {
     // 原色 RGB -> 替换色 RGB
@@ -74,7 +74,7 @@ impl ColorRemap {
         Self { table }
     }
 
-    // 根据原版 color_map URI 与一组 material_map 路径构建颜色映射
+    //按调色板和材质映射路径构建颜色映射。
     pub fn build(
         vfs: &ModVfs,
         registry: &ModRegistry,

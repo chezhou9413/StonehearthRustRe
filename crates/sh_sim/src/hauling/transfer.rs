@@ -2,7 +2,7 @@ use super::{decode_container_idx, destination_stands, is_container_slot, reaches
     release_dest_lock, reserved_destination};
 use crate::entity::{AnimState, Citizen, CitizenTask, HaulSource, HaulStop};
 use crate::pathfinder::find_path_to_any;
-use crate::scheduler::{adjacent_preferred_cells, place_owned_resource};
+use crate::scheduler::{adjacent_or_self_cells, place_owned_resource};
 use crate::storage::CarriedItem;
 use crate::work_supplies::{Source, TRANSFER_TIME, carry_animation, face, take_unit_of_quality};
 use crate::{GameWorld, ResourceId, SimEvent};
@@ -65,7 +65,7 @@ fn pickup(world: &GameWorld, i: usize, source: HaulSource, slot: usize) -> Optio
         HaulSource::Ground(id) => {
             let d = world.dropped_items.iter().find(|d| d.id == id && d.reserved_by == Some(c.id))?;
             if d.stored_slot.is_some() && !input || world.drop_owner(d) != owner || d.food.expired(world.tick_count) { return None; }
-            (d.kind, d.pos, adjacent_preferred_cells(&world.terrain, d.cell))
+            (d.kind, d.pos, adjacent_or_self_cells(&world.terrain, d.cell))
         }
         HaulSource::Deployed { id, kind } => {
             let f = world.furniture.iter().find(|f| f.id == id && f.owner == owner && f.built

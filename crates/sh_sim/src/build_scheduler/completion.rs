@@ -6,7 +6,7 @@ use super::{AnimState, CitizenTask, ConstructionPhase, GameWorld, SimEvent, coll
 use crate::calendar::{FIXED_TICK_DT, SIM_SECONDS_PER_HOUR};
 use crate::pathfinder::find_path_to_any;
 
-//撤场和庆祝使用原版的实时倒计时，工期则按游戏日历计算。
+//撤场和庆祝使用实时倒计时，工期则按游戏日历计算。
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Unveil {
     gathering: bool,
@@ -99,7 +99,7 @@ pub(crate) fn dismiss(world: &mut GameWorld, id: u32) {
     }
 }
 
-//原版揭幕前把结构和临时支架上的散料移至本城落脚点。已有预约的物资保留原取货位置。
+//揭幕前把结构和临时支架上的散料移至本城落脚点。已有预约的物资保留原取货位置。
 fn recover_materials(world: &mut GameWorld, index: usize) {
     let site = &world.buildings[index];
     let owner = site.owner;

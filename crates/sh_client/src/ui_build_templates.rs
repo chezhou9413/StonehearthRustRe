@@ -152,7 +152,7 @@ pub fn paper_btn(ui: &mut Ui, label: &str, active: bool, min_size: Vec2) -> egui
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-//原版工具和原料按钮在指针移入时切换到专用图案。
+//工具和原料按钮在指针移入时切换到专用图案。
 #[allow(clippy::too_many_arguments)]
 pub fn paper_icon_btn(
     ui: &mut Ui,

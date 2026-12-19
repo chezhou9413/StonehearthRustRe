@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-// 面向 u32 实体编号的轻量快速哈希器（消除 SipHash 在热点查表时的开销）
+//按整数实体编号计算索引哈希。
 #[derive(Default)]
 pub struct FastIdHasher {
     state: u64,
@@ -50,7 +50,7 @@ impl EntityIndex {
         self.by_id.clear();
     }
 
-    // O(1) 从 Vec 中 swap_remove 指定下标并同步修复尾部元素索引
+    //交换移除后更新原尾部元素的索引。
     pub fn swap_remove_at<T>(&mut self, vec: &mut Vec<T>, idx: usize, id_fn: impl Fn(&T) -> u32) -> T {
         let removed_id = id_fn(&vec[idx]);
         self.by_id.remove(&removed_id);

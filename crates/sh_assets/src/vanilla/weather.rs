@@ -5,7 +5,7 @@ use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::vfs::ModVfs;
 
-// 原版全部 14 种天气状态（对齐 stonehearth/data/weather/*/*.json：含雾天/幸运日/太阳雨/晴雪/扬沙/泰坦风暴）
+//天气状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum WeatherKind {
     #[default]

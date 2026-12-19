@@ -42,7 +42,7 @@ impl TitanScene {
         self.state = State::default();
     }
 
-    //按原版五百点生命值折算五十点重击阈值。巨弩命中优先使用专属动作。
+    //按五百点生命值折算五十点重击阈值。巨弩命中优先使用专属动作。
     pub fn update(&mut self, world: &GameWorld, time: f32, rig: Option<&RiggedCreature>, particles: &mut ParticleSystem) {
         let state = &mut self.state;
         let titan = world.hostiles.iter().find(|m| m.kind == MonsterKind::TitanGary);

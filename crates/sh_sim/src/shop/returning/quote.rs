@@ -51,7 +51,7 @@ impl GameWorld {
         missing.or(Some((goods[0].0, goods[0].2)))
     }
 
-    //按本次遭遇的报酬表抽取不同品种。原版在报价价值已高于需求时把数量加到上限。
+    //按本次遭遇的报酬表抽取不同品种。在报价价值已高于需求时把数量加到上限。
     fn trade_reward(&mut self, data: &Value, want: ResourceId, count: u32) -> Option<(ResourceId, u32)> {
         let options: Vec<_> = data["rewards"].as_object()?.iter().filter_map(|(uri, range)| {
             let reward = self.resources.find(uri)?;

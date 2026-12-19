@@ -135,7 +135,7 @@ fn topics(reader: &TableReader<'_>, uri: &str) -> Result<Vec<Subject>> {
 }
 
 impl Rules {
-    //选项顺序与原版语言键一致，启动时校验所有翻页和最终出口。
+    //选项按语言键排列，加载时检查翻页和对话出口。
     pub(super) fn load(reader: &TableReader<'_>) -> Result<Self> {
         let read = |path: &str| reader.registry.load_merged_json(reader.vfs, path);
         let scene = |name: &str| read(&format!("stonehearth/data/gm/campaigns/hestia/arcs/trigger/hestia/encounters/{name}.json"));

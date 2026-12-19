@@ -4,10 +4,15 @@ use sh_sim::PLAYER_COLORS;
 
 use super::{IMAGES, Notice};
 
-//每种警示按城镇原色预合成，运行中只传入图集层号。
+//普通指令保留单人原色，联机使用同一前景和发令玩家的底色。
+pub(super) fn order_layer(image: u32, owner: Option<u8>) -> u32 {
+    image * (PLAYER_COLORS.len() as u32 + 1) + owner.map_or(0, |id| 1 + u32::from(id))
+}
+
+//工地警示自带底色，紧接在普通指令图层之后。
 pub(super) fn layer(kind: Notice, owner: u8) -> u32 {
     let group = match kind { Notice::Material => 0, Notice::Blocked => 1 };
-    (IMAGES.len() + group * PLAYER_COLORS.len() + usize::from(owner) % PLAYER_COLORS.len()) as u32
+    order_layer(IMAGES.len() as u32, None) + (group * PLAYER_COLORS.len() + usize::from(owner)) as u32
 }
 
 //图集与普通界面共用资源覆盖，解码失败时指出原始路径。
@@ -53,7 +58,7 @@ fn append(pixels: &mut Vec<u8>, bg: &RgbaImage, fg: &RgbaImage, color: [u8; 3]) 
 pub(super) fn load(assets: &AssetDatabase) -> Result<(wgpu::Extent3d, Vec<u8>), String> {
     let background = read(assets, "stonehearth/data/horde/materials/thoughts/default_overlay.png")?;
     let (width, height) = background.dimensions();
-    let layers = IMAGES.len() + 2 * PLAYER_COLORS.len();
+    let layers = IMAGES.len() * (1 + PLAYER_COLORS.len()) + 2 * PLAYER_COLORS.len();
     let mut pixels = Vec::with_capacity((width * height * 4) as usize * layers);
     for name in IMAGES {
         let foreground = read(assets, &format!("stonehearth/data/horde/materials/{name}.png"))?;
@@ -61,6 +66,7 @@ pub(super) fn load(assets: &AssetDatabase) -> Result<(wgpu::Extent3d, Vec<u8>), 
             return Err(format!("活动标记 {name} 与底图尺寸不匹配"));
         }
         append(&mut pixels, &background, &foreground, [255; 3]);
+        for color in PLAYER_COLORS { append(&mut pixels, &background, &foreground, color); }
     }
     let rules = &assets.building_monitor;
     for uri in [&rules.material_effect, &rules.blocked_effect] {

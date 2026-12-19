@@ -7,7 +7,7 @@ use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::vfs::ModVfs;
 
-//原版骨骼动画和按帧触发的效果使用同一采样率。
+//骨骼动画和按帧触发的效果使用同一采样率。
 pub const FRAMES_PER_SECOND: f32 = 30.0;
 
 //让模拟、声轨和粒子使用完全相同的动作时间点，资源里的单位是毫秒。
@@ -157,29 +157,34 @@ impl RigAnimation {
         self.tracks.get(bone).is_some_and(|track| track.iter().all(Option::is_some))
     }
 
-    //按时间采样骨骼姿态，非循环动画停在最后一帧。
-    pub fn sample_bone_mode(&self, bone_name: &str, time_sec: f32, looping: bool) -> Option<BonePose> {
-        let track = self.tracks.get(bone_name)?;
-        let count = track.len();
-        if count == 1 { return track[0]; }
-        let span = (count - 1) as f32;
-        let frame_f = if looping {
-            (time_sec * self.fps).rem_euclid(span)
+    //整副骨架共用相邻关键帧和插值进度，只在确定显示时间时算一次循环位置。
+    pub fn sample_frame(&self, time_sec: f32, looping: bool) -> impl Fn(&str) -> Option<BonePose> + '_ {
+        let (index, fraction) = if self.frame_count <= 1 {
+            (0, 0.0)
         } else {
-            (time_sec * self.fps).clamp(0.0, span)
+            let span = (self.frame_count - 1) as f32;
+            let frame = time_sec * self.fps;
+            let frame = if looping { frame.rem_euclid(span) } else { frame.clamp(0.0, span) };
+            let index = (frame.floor() as usize).min(self.frame_count - 2);
+            (index, frame - index as f32)
         };
-        let idx0 = (frame_f.floor() as usize).min(count - 2);
-        let idx1 = idx0 + 1;
-        let frac = frame_f - idx0 as f32;
+        move |bone_name| {
+            let track = self.tracks.get(bone_name)?;
+            let p0 = track[index]?;
+            if fraction == 0.0 { return Some(p0); }
+            let p1 = track[index + 1].unwrap_or(p0);
+            Some(BonePose {
+                pos: p0.pos.lerp(p1.pos, fraction),
+                rot: p0.rot.slerp(p1.rot, fraction),
+                scale: p0.scale.lerp(p1.scale, fraction),
+            })
+        }
+    }
 
-        let p0 = track[idx0]?;
-        if frac == 0.0 { return Some(p0); }
-        let p1 = track[idx1].unwrap_or(p0);
-        Some(BonePose {
-            pos: p0.pos.lerp(p1.pos, frac),
-            rot: p0.rot.slerp(p1.rot, frac),
-            scale: p0.scale.lerp(p1.scale, frac),
-        })
+    //单独查询挂点时沿用完整骨架的插值规则。
+    #[inline]
+    pub fn sample_bone_mode(&self, bone_name: &str, time_sec: f32, looping: bool) -> Option<BonePose> {
+        self.sample_frame(time_sec, looping)(bone_name)
     }
 
     //循环采样工位和角色部件。

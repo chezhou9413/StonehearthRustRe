@@ -23,7 +23,7 @@ impl AnimalCareRules {
         let number = |key: &str| effects[key].as_f64().map(|n| n as f32)
             .filter(|n| n.is_finite() && *n >= 0.0)
             .ok_or_else(|| AssetError::Definition(format!("attribute_effects.{key} 必须为非负有限数")));
-        //原版属性组件在实体和全局默认表都未声明该属性时返回零。
+        //属性组件在实体和全局默认表都未声明该属性时返回零。
         let default_reproduction_rate = match constants["attributes"]["defaults"].get("reproduction_rate_multiplier") {
             Some(value) => value.as_f64().map(|n| n as f32).filter(|n| n.is_finite() && *n >= 0.0)
                 .ok_or_else(|| AssetError::Definition("默认繁育倍率必须为非负有限数".into()))?,

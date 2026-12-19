@@ -38,7 +38,7 @@ pub(crate) fn stamp(mut hash: u64, bytes: &[u8]) -> u64 {
 }
 
 impl NativeMods {
-    //先核对包、清单与排序，再执行加载期 Def 生成。原版素材包永不加载扩展。
+    //先核对包、清单与排序，再执行加载期 Def 生成。素材包永不加载扩展。
     pub(crate) fn load(vfs: &ModVfs, registry: &mut ModRegistry, cfg: &ModConfig,
         progress: &mut crate::loading::Progress) -> Result<Self> {
         let mut out = Self { stamp: 0xcbf29ce484222325, ..Default::default() };

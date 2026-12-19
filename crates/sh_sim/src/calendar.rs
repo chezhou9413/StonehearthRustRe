@@ -1,7 +1,7 @@
 use glam::Vec3;
 use sh_assets::palette::{BiomeKind, Climate, Season};
 
-// 原版日历换算：ticks_per_second=9 => 1 游戏小时 = 32.4 模拟秒；固定 20Hz 步进 = 0.05s
+//每个游戏小时对应 32.4 模拟秒。
 pub const SIM_SECONDS_PER_HOUR: f32 = 32.4;
 pub const FIXED_TICK_DT: f32 = 0.05;
 //预报、农时估算和实际换天使用同一时刻。
@@ -15,7 +15,7 @@ pub const MONTHS_PER_YEAR: u8 = 12;
 pub const DAYS_PER_YEAR: u32 = 84;
 pub const VANILLA_START_YEAR: u32 = 1000;
 
-// 昼夜光照采样输出（严格对照原版 sky_settings.json 关键帧插值）
+//按天空关键帧插值得到当前光照。
 #[derive(Debug, Clone, Copy)]
 pub struct DayLighting {
     pub sun_dir: Vec3,
@@ -25,7 +25,7 @@ pub struct DayLighting {
     pub night_factor: f32,
 }
 
-// 原版石炉日历与昼夜时钟（对应 calendar_constants.json：每周7天/每年84天，白昼 06:00..22:00）
+//记录日期和昼夜时间。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GameCalendar {
     pub elapsed_days: u32,
@@ -168,7 +168,7 @@ impl GameCalendar {
         self.hour
     }
 
-    // 自开局以来的累计总天数（第 1 天起单调递增，彻底消除按 30 天跨月跳变的偏差）
+    //开局当天记为第一天，跨月时继续累计。
     pub fn total_day(&self) -> u32 {
         self.elapsed_days + 1
     }
@@ -203,7 +203,7 @@ impl GameCalendar {
         let dusk_w = (1.0 - ((h - 20.15).abs() / 1.45)).clamp(0.0, 1.0);
         let twilight = dawn_w.max(dusk_w);
 
-        // 太阳/月亮天穹轨迹平滑插值（彻底消除黄昏/破晓 180 度瞬跳造成的整屏闪烁）
+        //在破晓和黄昏平滑过渡日月方位。
         let day_t = ((h - 5.0) / 16.0).clamp(0.0, 1.0);
         let day_elev = (day_t * std::f32::consts::PI).sin().max(0.22);
         let day_az = (day_t - 0.5) * 2.3;
@@ -219,7 +219,7 @@ impl GameCalendar {
         // 日月交替瞬间轻微压低直射权重避免阴影交错跳变
         let crossover_fade = 1.0 - (4.0 * blend * (1.0 - blend)) * 0.45;
 
-        // 白昼生态×季节基础色（保持原版明朗体素色调）
+        //白昼生态×季节基础色（保持明朗体素色调）
         let (day_sky, day_sun) = match (biome.climate, season) {
             (Climate::Desert, Season::Summer) => ([0.72, 0.85, 0.96], [1.0, 0.94, 0.78]),
             (Climate::Desert, _) => ([0.66, 0.83, 0.95], [1.0, 0.95, 0.82]),

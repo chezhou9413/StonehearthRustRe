@@ -194,9 +194,4 @@ impl GameWorld {
                 && p.y >= -1 && p.y <= site.size.y + 1
         })
     }
-
-    //返回覆盖该坐标的第一栋建筑编号。
-    pub fn building_at(&self, cell: IVec3) -> Option<u32> {
-        self.buildings_at(cell).next().map(|site| site.id)
-    }
 }

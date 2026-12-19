@@ -34,7 +34,7 @@ impl Tile {
         tile
     }
 
-    //原版仅向东、向南检查相连的障碍，超过允许规模即停止。
+    //仅向东、向南检查相连的障碍，超过允许规模即停止。
     fn can_overwrite(&self, x: usize, z: usize, left: &mut usize) -> bool {
         if x >= SIDE || z >= SIDE || self.habitat[z * SIDE + x] != Habitat::Occupied { return true; }
         if *left == 0 { return false; }

@@ -6,7 +6,7 @@ use serde_json::Value;
 #[derive(Debug, Clone)]
 pub struct WorkshopSpec {
     pub job_alias: String,
-    //保留原版相邻区域的分组，只有恰好两格宽的区域需要居中。
+    //保留相邻区域的分组，只有恰好两格宽的区域需要居中。
     pub stands: Vec<Vec<IVec3>>,
     pub drop_offset: Option<Vec3>,
     pub idle_effect: Option<String>,

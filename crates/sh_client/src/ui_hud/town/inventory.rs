@@ -10,7 +10,7 @@ use egui::{Align2, Color32, CursorIcon, Id, Rect, Sense, StrokeKind, TextWrapMod
 use sh_assets::AssetDatabase;
 use sh_sim::installation::StockSelection;
 use sh_sim::storage::ItemQuality;
-use sh_sim::{CraftOutput, GameWorld, JobId, PlayerCommand, ResourceId};
+use sh_sim::{GameWorld, JobId, PlayerCommand, ResourceId};
 use sh_sim::town::InventoryLine;
 use std::collections::BTreeMap;
 
@@ -202,13 +202,7 @@ fn reserves(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &G
     let mut add_other = |(key, count): (&String, &u32)| {
         if *count == 0 || world.resources.find(key).is_some() || world.camp_food_resource(key).is_some()
             || key.starts_with("unlocked:") || key.starts_with("talisman:") { return; }
-        let recipe = sh_sim::ALL_RECIPES.iter().find_map(|r| match r.output {
-            CraftOutput::Item { key: k, label, placeable_uri, .. } if k == key => Some((label, placeable_uri)),
-            _ => None,
-        });
-        if recipe.and_then(|(_, uri)| uri).and_then(|uri| world.resources.find(uri)).is_none() {
-            other.push((recipe.map_or(key.as_str(), |(label, _)| label).to_owned(), *count));
-        }
+        other.push((key.clone(), *count));
     };
     if owner == 0 { world.crafted_items.iter().for_each(&mut add_other); }
     else if let Some(player) = world.players.iter().find(|p| p.player_id == owner) { player.reserve_items.iter().for_each(add_other); }

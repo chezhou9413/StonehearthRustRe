@@ -66,7 +66,6 @@ pub struct WorldDomainDelta {
     buildings: Option<ListChanges<ConstructionSite>>,
     furniture: Option<ListChanges<PlacedFurniture>>,
     pasture_zones: Option<ListChanges<PastureZone>>,
-    defenses: Option<ListChanges<DefenseStructure>>,
     terrain_visibility: Option<ListChanges<[u32; 2]>>,
     new_ores: Vec<u32>,
     workshops: Vec<(usize, WorkshopQueue)>,
@@ -137,7 +136,6 @@ impl WorldDomainSnapshot {
             }),
             furniture: ListChanges::collect(&mut self.furniture, &world.furniture, Clone::clone),
             pasture_zones: ListChanges::collect(&mut self.pasture_zones, &world.pasture_zones, Clone::clone),
-            defenses: ListChanges::collect(&mut self.defenses, &world.defenses, Clone::clone),
             terrain_visibility: ListChanges::collect(&mut self.terrain_visibility, &world.terrain_visibility, Clone::clone),
             workshops,
             crafted_items,
@@ -152,7 +150,7 @@ impl WorldDomainSnapshot {
             || delta.farm_plots.is_some() || delta.growing_saplings.is_some() || delta.mining_zones.is_some()
             || delta.standalone_ladders.is_some() || delta.trapping_zones.is_some()
             || delta.buildings.is_some() || delta.furniture.is_some()
-            || delta.pasture_zones.is_some() || delta.defenses.is_some() || delta.terrain_visibility.is_some();
+            || delta.pasture_zones.is_some() || delta.terrain_visibility.is_some();
         any.then_some(delta)
     }
 }
@@ -168,7 +166,7 @@ impl GameWorld {
         ));
         if nodes_replaced { layout.nodes += 1; }
         if delta.dropped_items.as_ref().is_some_and(|d| d.changes_cells(
-            &self.dropped_items, |i| (i.kind, i.pos, i.marked_for_loot),
+            &self.dropped_items, |i| (i.kind, i.pos, i.loot_requested_by),
         )) {
             layout.items += 1;
         }
@@ -274,7 +272,6 @@ impl GameWorld {
             d.apply(&mut self.furniture)?;
         }
         if let Some(d) = delta.pasture_zones { d.apply(&mut self.pasture_zones)?; }
-        if let Some(d) = delta.defenses { d.apply(&mut self.defenses)?; }
         if let Some(d) = delta.terrain_visibility {
             d.apply(&mut self.terrain_visibility)?;
             self.spatial.layout.sight += 1;

@@ -179,7 +179,7 @@ impl GameWorld {
             return self.siege_position(crate::combat::SiegeTarget::Guardian(id));
         }
         self.furniture.iter().find(|f| f.id == id && f.built && f.hp > 0.0 && f.gizmo.is_some())
-            .map(|f| f.pos).or_else(|| self.defenses.iter().find(|d| d.id == id && d.hp > 0.0).map(|d| d.pos.into()))
+            .map(|f| f.pos)
     }
 
     //只在实际受击时判断战斗职业的勇气。纯嘲讽和持续灼烧不算新的攻击。

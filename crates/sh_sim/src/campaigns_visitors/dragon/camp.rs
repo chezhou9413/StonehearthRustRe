@@ -87,7 +87,7 @@ impl GameWorld {
         None
     }
 
-    //按原版地标颜色写入土层、石墙与金矿，清除城内天然障碍，保留原有基岩。
+    //按地标颜色写入土层、石墙与金矿，清除城内天然障碍，保留原有基岩。
     pub(super) fn place_dragon_castle(&mut self, owner: u8) -> Option<([f32; 3], [f32; 3], [f32; 3], [f32; 3])> {
         let (anchor, enemy) = self.dragon_site(owner)?;
         let data = self.resources.vanilla.clone()?;

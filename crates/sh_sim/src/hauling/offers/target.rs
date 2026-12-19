@@ -1,16 +1,16 @@
 use super::{HaulOffers, HaulSource, Pickup};
 use crate::hauling::{decode_container_idx, encode_container_slot, is_container_slot};
 use crate::nav::FailureCooldowns;
-use crate::scheduler::adjacent_preferred_cells;
+use crate::scheduler::adjacent_or_self_cells;
 use crate::GameWorld;
 use glam::IVec3;
 
 impl HaulOffers {
-    //每个货位至多四个正交交接点，四邻均受阻时使用格子本身。
+    //货位本身和四邻都能交接，矿道口的邻格可能属于另一片连通区。
     fn reachable(&self, world: &GameWorld, slot: usize, region: u32) -> bool {
         region != 0 && self.regions[slot].get_or_init(|| {
-            let mut ids = [0; 4];
-            for (id, pos) in ids.iter_mut().zip(adjacent_preferred_cells(&world.terrain, world.stockpile_slots[slot].cell)) {
+            let mut ids = [0; 5];
+            for (id, pos) in ids.iter_mut().zip(adjacent_or_self_cells(&world.terrain, world.stockpile_slots[slot].cell)) {
                 *id = world.topology.region_of(pos);
             }
             ids
@@ -78,7 +78,7 @@ impl HaulOffers {
         zone.nearest(world, slot, limit, |i| self.reachable(world, i, region))
     }
 
-    //原版先查地面，再查公共箱柜。只在最初货源周围搜索，不随每次拾取继续扩张范围。
+    //先查地面，再查公共箱柜。只在最初货源周围搜索，不随每次拾取继续扩张范围。
     pub(super) fn nearby(&self, world: &GameWorld, feet: IVec3, main: &Pickup, slot: usize, slots: &[usize]) -> Vec<(usize, usize)> {
         let dest = is_container_slot(slot).then(|| &world.furniture[decode_container_idx(slot)]);
         let target = dest.and_then(|f| f.storage.as_ref());

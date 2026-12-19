@@ -14,7 +14,7 @@ use sh_sim::{
 };
 
 //客户端与服务端在进入同一世界前核对协议。
-pub const NET_PROTOCOL_VERSION: u32 = 6;
+pub const NET_PROTOCOL_VERSION: u32 = 7;
 //常规姿态快照的发送间隔，以实际时间计。
 pub const SNAPSHOT_SECS: f32 = 0.10;
 const MAX_PACKET_BYTES: usize = 8 * 1024 * 1024;
@@ -324,7 +324,7 @@ pub struct WorldSnapshotPacket {
     pub pending_trades: Vec<PlayerTradeOffer>,
 }
 
-// 10Hz 增量状态推送包（紧凑量化动作 + 本帧新增地形差分 + 战斗/聊天/信号/事件）
+//增量包携带动作、地形变化和本帧事件。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TickDeltaPacket {
     pub weather_events: sh_sim::weather_events::WeatherEvents,
@@ -400,6 +400,7 @@ pub enum ServerPacket {
     },
     ExportedCrew(Result<sh_sim::ReEmbarkCrew, String>),
     PromotionDeclined { citizen_id: u32, reason: String },
+    CampDeclined(String),
     BlueprintPlaced(Result<u32, String>),
     BuildingRestocked { site_id: u32, result: Result<String, String> },
     FurniturePlaced(sh_sim::installation::PlacementResult),

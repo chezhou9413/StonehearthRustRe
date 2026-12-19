@@ -15,7 +15,7 @@ const ICON_ERR: &str = "stonehearth/ui/game/bulletin/bulletin_dialog/city_tier_d
 const ICON_WARN: &str = "stonehearth/ui/game/bulletin/bulletin_notification/images/alert_icon.png";
 const ICON_INFO: &str = "stonehearth/ui/game/bulletin/bulletin_notification/images/info_icon.png";
 
-// 石炉原版画风实时开发者日志控制台（四级过滤、模块页签、搜索、重复折叠计数、详情区、复制与导出）
+//筛选和查看日志，支持复制与导出。
 pub fn draw_dev_log_window(
     ctx: &Context,
     tex: &mut UiTextures,
@@ -41,7 +41,7 @@ pub fn draw_dev_log_window(
         |ui, tex| {
             let entries = logger::snapshot_logs();
 
-            // 顶部石炉原版过滤按钮、复选框、搜索框与导出操作
+            //日志筛选、搜索和导出控件。
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
                 if skin_button_variant(
@@ -120,7 +120,7 @@ pub fn draw_dev_log_window(
                 }
             });
 
-            // 石炉原版页签式模块分类条
+            //按模块切换日志。
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;

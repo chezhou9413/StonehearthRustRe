@@ -93,7 +93,7 @@ pub struct Flight {
     pub brush: String,
 }
 
-//原版屋顶的快捷样式。
+//屋顶的快捷样式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum RoofStyle {
     Peaked,
@@ -116,7 +116,7 @@ impl RoofStyle {
     }
 }
 
-//原版屋面坡向、坡长、挑檐、限高和山墙起坡高度。
+//屋面坡向、坡长、挑檐、限高和山墙起坡高度。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoofConfig {
     pub style: RoofStyle,
@@ -150,7 +150,7 @@ impl Default for RoofConfig {
 }
 
 impl RoofConfig {
-    //原版默认向前后落坡，关闭所有坡面时不再生成山墙。
+    //默认向前后落坡，关闭所有坡面时不再生成山墙。
     pub fn apply_style(&mut self, style: RoofStyle) {
         let slopes = matches!(style, RoofStyle::Peaked | RoofStyle::Gable);
         self.style = style;

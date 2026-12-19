@@ -862,7 +862,7 @@ impl AudioEngine {
         }
     }
 
-    //界面反馈不受镜头位置影响，逐条成就使用原版各分支共用的通过提示音。
+    //界面反馈不受镜头位置影响，逐条成就使用各分支共用的通过提示音。
     pub fn play_ui(&mut self, kind: SfxKind) {
         let cooldown = if matches!(kind, SfxKind::BuildPaint | SfxKind::BuildDrag) { 0.0 } else { 0.04 };
         self.play_internal(kind, 0.72, cooldown, None, Scope::Ui);
@@ -935,7 +935,7 @@ impl AudioEngine {
             | SimEvent::GolemUndeployed { .. } => return,
             SimEvent::TonicUsed { pos, .. } => (SfxKind::HealAura, pos, 0.85, 0.25),
             SimEvent::TownAlertToggled { active, .. } => {
-                //对齐原版 stonehearth_client.js：城镇警报使用 scenarios:redalert / redalert_off。
+                //城镇警报的开启和解除分别播放不同音效。
                 self.play_ui(if active {
                     SfxKind::BulletinRedAlert
                 } else {
@@ -1068,7 +1068,7 @@ impl AudioEngine {
                 return;
             }
             SimEvent::QuestAccepted { .. } => {
-                //原版接取委托由对话选项的 action_click 触发，不再额外叠放木工确认音。
+                //接取委托由对话选项的 action_click 触发，不再额外叠放木工确认音。
                 return;
             }
             SimEvent::QuestCompleted { is_epic, .. } => {
@@ -1133,7 +1133,7 @@ impl AudioEngine {
         };
         let cmd = if let Some(variants) = self.clips.get(&sample) {
             let index = choose_index(variants.len());
-            //原版按正在播放的音轨计数，九个刷漆采样各自允许两路，拖动声只播一路。
+            //按正在播放的音轨计数，九个刷漆采样各自允许两路，拖动声只播一路。
             let limit = match kind {
                 SfxKind::BuildPaint => Some((Cue::BuildPaint(index), 2)),
                 SfxKind::BuildDrag => Some((Cue::BuildDrag, 1)),

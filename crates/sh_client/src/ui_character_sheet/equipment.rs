@@ -27,7 +27,7 @@ const CARD_GAP_X: f32 = 8.0;
 const CARD_GAP_Y: f32 = 6.0;
 const SECTION_GOLD: Color32 = Color32::from_rgb(252, 224, 134);
 
-//按原版品质配色区分装备名称与装饰条。
+//按品质配色区分装备名称与装饰条。
 fn quality_color(quality: ItemQuality) -> Color32 {
     match quality {
         ItemQuality::Normal => Color32::WHITE,

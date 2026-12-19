@@ -6,17 +6,17 @@ use sh_assets::building_template::{
 
 use crate::embark::KingdomKind;
 
-// 玩家唯一标识（0 为房主/单人主镇，1..7 为联机客机玩家，完全对齐原版 8 人上限）
+//房主或单人城镇使用编号 0，客机使用其余编号。
 pub type PlayerId = u8;
 
-// 原版联机常量（对齐 stonehearth/data/constants.json -> multiplayer）
+//联机人数和房间设置的边界。
 pub const MAX_MULTIPLAYER_PLAYERS: u8 = 8;
 pub const MAX_CHAT_HISTORY_SIZE: usize = 128;
 pub const MAX_CHAT_MESSAGE_SIZE: usize = 1024;
 pub const MAX_SIGNAL_EFFECT_SECS: f32 = 5.0;
 pub const DEFAULT_SERVER_PORT: u16 = 27550;
 
-// 8 种高辨识度原版玩家旗帜配色
+//按玩家编号分配的旗帜颜色。
 pub const PLAYER_COLORS: [[u8; 3]; 8] = [
     [66, 152, 238],  // 1: 晴空蓝
     [224, 78, 72],   // 2: 朱砂红
@@ -28,7 +28,7 @@ pub const PLAYER_COLORS: [[u8; 3]; 8] = [
     [234, 114, 178], // 8: 樱花粉
 ];
 
-// 原版连接状态枚举（DISCONNECTED=0, CONNECTING=1, CONNECTED=2）
+//联机连接状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ConnectionState {
     #[default]
@@ -37,7 +37,7 @@ pub enum ConnectionState {
     Connected = 2,
 }
 
-// 原版 multiplayer_settings.html 联机房间设置项
+//房主可以调整的房间选项。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MultiplayerSettings {
     pub allow_remote_connections: bool,
@@ -59,7 +59,7 @@ impl Default for MultiplayerSettings {
     }
 }
 
-// 联机玩家与城镇摘要（对应原版 multiplayer_menu 行条目）
+//房间成员及其城镇摘要。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectedPlayer {
     pub player_id: PlayerId,
@@ -110,7 +110,7 @@ impl ConnectedPlayer {
     }
 }
 
-// 联机聊天记录（对齐原版 chat.html）
+//房间内的聊天记录。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub id: u32,
@@ -121,7 +121,7 @@ pub struct ChatMessage {
     pub text: String,
 }
 
-// 地图联机信号标记（对齐原版 signal_ping 5 秒倒计时光柱）
+//带过期时间的地图信号。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MapSignalPing {
     pub id: u32,
@@ -132,7 +132,7 @@ pub struct MapSignalPing {
     pub ttl: f32,
 }
 
-// 玩家间双栏交易单（对齐原版 trade_menu.html）
+//记录交易双方各自的报价。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerTradeOffer {
     pub id: u32,
@@ -446,7 +446,7 @@ pub enum PlayerCommand {
     PlaceGuestCamp {
         cell: [i32; 3],
         loadout_key: String,
-        roster_seed: u32,
+        members: Vec<crate::embark::GuestMember>,
         turns: u8,
     },
     PlaceCampBanner {

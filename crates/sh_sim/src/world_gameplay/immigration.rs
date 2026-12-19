@@ -108,7 +108,7 @@ impl GameWorld {
         best_by_region.into_iter().map(|(region, _, goal)| (goal, region)).collect()
     }
 
-    //先保留离营地二十至三十格的入城路线。地形受限时按原版缩至一至七格。
+    //先保留离营地二十至三十格的入城路线。地形受限时按缩至一至七格。
     fn near_immigration_route(&mut self, center: IVec2, goal: IVec3, region: u32) -> Option<(Vec3, Vec<IVec3>)> {
         for (min, max) in [(20, 30), (1, 7)] {
             let mut candidates = Vec::new();

@@ -16,7 +16,7 @@ impl GameWorld {
         Some(base + extra as f32 * SIM_SECONDS_PER_HOUR / 3600.0)
     }
 
-    //按原版三段动作的帧数和速度推进。返回真时由派工器在本轮结束后移除采集点。
+    //按三段动作的帧数和速度推进。返回真时由派工器在本轮结束后移除采集点。
     pub(crate) fn step_harvest(&mut self, i: usize, idx: usize, elapsed: f32, dt: f32) -> bool {
         let node = &self.harvest_nodes[idx];
         let (node_id, kind, pos) = (node.id, node.kind, node.pos);

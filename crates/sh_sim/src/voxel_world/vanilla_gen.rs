@@ -6,7 +6,7 @@ use sh_assets::vanilla::terrain::{DetailFnParams, TerrainProfile};
 
 use super::{MAP_TILE, OVERVIEW_SIZE, TerrainKind};
 
-// 原版石炉世界网格常量：单瓦片 256×256，宏块 32×32（8×8/瓦片），地貌格 16×16（16×16/瓦片）
+//世界网格常量：单瓦片 256×256，宏块 32×32（8×8/瓦片），地貌格 16×16（16×16/瓦片）
 pub const MACRO_BLOCK_SIZE: usize = 32;
 pub use sh_assets::vanilla::landmarks::vegetation::FEATURE_BLOCK_SIZE;
 pub const TILES_X: usize = OVERVIEW_SIZE[0] / MAP_TILE; // 12
@@ -16,7 +16,7 @@ pub const MICRO_H: usize = TILES_Z * (MAP_TILE / MACRO_BLOCK_SIZE) + 1; // 65
 pub const FEAT_W: usize = (MICRO_W - 1) * 2; // 192
 pub const FEAT_H: usize = (MICRO_H - 1) * 2; // 128
 
-// 原版 valley_shapes.json 的 11 种 3×3 宏块盆地模板（0=凹陷泥土/沙谷，1=常规平原）
+//盆地模板中 0 表示下陷，1 表示保留平原。
 const VALLEY_SHAPES: [[u8; 9]; 11] = [
     [1, 0, 1, 0, 0, 1, 1, 1, 1],
     [0, 0, 1, 0, 0, 1, 1, 1, 1],
@@ -31,7 +31,7 @@ const VALLEY_SHAPES: [[u8; 9]; 11] = [
     [1, 0, 0, 0, 0, 0, 0, 0, 0],
 ];
 
-// 原版 filter_fns.lua 的 10 阶 0.125 截止低通归一化滤波器核（用于地下岩层、盆地、水域岸距与森林团块平滑）
+//十阶低通滤波器，截止频率为 0.125，用于平滑岩层、盆地、岸线和林区。
 const KERNEL_0125_10: [f32; 11] = [
     0.007_748_333,
     0.021_857_538,
@@ -46,7 +46,7 @@ const KERNEL_0125_10: [f32; 11] = [
     0.007_748_333,
 ];
 
-// 16×16 特征格标记（由原版 landscaper.lua 逐层标记：水域 -> 树木 -> 浆果 -> 植物 -> 岩石）
+//每个 16×16 特征格记录水域、植被和岩石的分布。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FeatureCell {
     #[default]
@@ -80,7 +80,7 @@ impl FeatureCell {
     }
 }
 
-// 整张 12×8 瓦片（3072×2048 体素）的原版石炉世界蓝图，2D 选址图与 3D 地形严格共用同一份数据
+//选址图和三维地形共用的世界蓝图。
 #[derive(Debug, Clone)]
 pub struct VanillaWorldBlueprint {
     pub seed: u32,
@@ -104,7 +104,7 @@ impl VanillaWorldBlueprint {
         let centroids = terrain_elevations(profile);
         let mtn_centroids = mountain_elevations(profile);
 
-        // 1. 生成 97×65 连续 Simplex 噪声宏块高度图
+        //使用单纯形噪声生成宏块高度图。
         let m_base = profile.foothills_max() as f32;
         let m_max = profile.peak() as f32;
         let noise_range = (m_max - m_base) * 2.0;
@@ -126,14 +126,14 @@ impl VanillaWorldBlueprint {
             }
         }
 
-        // 2. _match_plains_percentile：平移高度图，使恰好 plains_percentage% 落于 foothills.height_max 以下
+        //按目标平原占比调整高度图的基准值。
         let p_alt = percentile_altitude(&raw_micro, profile.plains_percentage);
         let alt_diff = p_alt - profile.foothills_max() as f32;
         for v in &mut raw_micro {
             *v -= alt_diff;
         }
 
-        // 3. _accentuate_mountains：以平滑幂指数将高出山基的峰峦拉升至目标山地峰高
+        //以幂函数拉伸山地高差。
         let p99 = percentile_altitude(&raw_micro, 99.0);
         let raw_m_range = (p99 - m_base).max(1.0);
         let target_m_range = (m_max - 0.5 * profile.mountains.step_size as f32 - m_base).max(1.0);
@@ -145,7 +145,7 @@ impl VanillaWorldBlueprint {
             }
         }
 
-        // 4. _quantize：低于 plains_max 统一归平到 plains_max，其余按原版 NonUniformQuantizer 吸附台阶
+        //平原统一到基准高度，山地吸附到相应台阶。
         let plains_max = profile.plains_max();
         let mut micro_map = vec![plains_max; MICRO_W * MICRO_H];
         for (dst, &src) in micro_map.iter_mut().zip(raw_micro.iter()) {
@@ -156,7 +156,7 @@ impl VanillaWorldBlueprint {
             };
         }
 
-        // 5. _postprocess：剔除单格尖凸、填平孤坑、扩展 2×2 山峰、最后在平坦草原刻入 3×3 盆地模板
+        //修平突刺和孤坑，扩展山峰后再在平原中刻出盆地。
         remove_juts_micro(&mut micro_map);
         fill_holes_micro(&mut micro_map);
         grow_peaks_micro(&mut micro_map);
@@ -164,10 +164,10 @@ impl VanillaWorldBlueprint {
             add_plains_valleys(&mut micro_map, profile, &mut rng);
         }
 
-        // 6. generate_underground_micro_map：由地表山脉平滑导出地下岩面高程，保证丘陵崖壁保持暖色土层
+        //平滑山脉高度以确定地下岩面。
         let underground_micro_map = generate_underground_micro(&micro_map, profile, &mtn_centroids);
 
-        // 7. 将 97×65 宏块映射为 192×128 特征格高程图（与原版半宏块交错对齐）
+        //以半个宏块为间隔，将宏块高度插值到特征格。
         let mut elevation_map = vec![plains_max; FEAT_W * FEAT_H];
         for fz in 0..FEAT_H {
             let mz = fz.div_ceil(2).min(MICRO_H - 1);
@@ -177,7 +177,7 @@ impl VanillaWorldBlueprint {
             }
         }
 
-        // 8. 原版 landscaper.lua 特征标记顺序：水域 -> 林木（含沙漠绿洲/极地湖岸聚林） -> 浆果 -> 散生植物 -> 岩石堆
+        //依次标记水域、林木、浆果、散生植物和岩石堆。
         let mut feature_map = vec![FeatureCell::None; FEAT_W * FEAT_H];
         mark_water_bodies(&elevation_map, &mut feature_map, profile, seed);
         mark_trees(&elevation_map, &mut feature_map, vegetation, &mut rng);
@@ -249,7 +249,7 @@ impl VanillaWorldBlueprint {
         }
     }
 
-    // 为选定的 5×5 落地区（1280×1280）执行原版 terrain_detailer.lua 多层悬崖块状岩突细化
+    //只细化选中落地区的悬崖岩突。
     pub fn build_detailed_heightmap(&self, size_x: usize, size_z: usize, offset: IVec2) -> Vec<i32> {
         let mut tile_map = vec![0i32; size_x * size_z];
         for z in 0..size_z {
@@ -266,7 +266,7 @@ impl VanillaWorldBlueprint {
 }
 
 // -----------------------------------------------------------------------------
-// 原版 terrain_detailer.lua 多层悬崖岩突与平原 1 格自然缓坡步阶
+//生成分层岩突和平原的一格缓坡。
 // -----------------------------------------------------------------------------
 
 fn apply_terrain_detailer(
@@ -329,7 +329,7 @@ fn apply_terrain_detailer(
         let kind = terrain_kind(profile, old_alt);
 
         if kind != TerrainKind::Plains && cnt > 1 {
-            // 对齐 terrain_detailer.lua：丘陵与山地凸角不额外凸出，保持棱角利落
+            //丘陵和山地的凸角保持原轮廓。
             continue;
         }
         let (step_size, depth_cfg, height_cfg, depth_val, drop_h) = match kind {
@@ -398,7 +398,7 @@ fn apply_terrain_detailer(
         }
     }
 
-    // 第 2..=max_layers 层级联阶梯岩突（还原沙漠 6 层广袤峡谷阶梯与温带双层岩架）
+    //逐层生成悬崖台阶的岩突。
     for layer in 2..=max_layers {
         for &idx in &edge_indices {
             if depth_map[idx] < layer {
@@ -470,7 +470,7 @@ fn set_protrusion(
     }
     let idx = z as usize * w + x as usize;
     if altitude > tile_map[idx] || !traversed[idx] {
-        // 仅向外凸出抬升低处，绝不侵蚀更高台阶本身
+        //只抬高低处，保留较高台阶的轮廓。
         if altitude > tile_map[idx] {
             tile_map[idx] = altitude;
             traversed[idx] = true;
@@ -558,7 +558,7 @@ fn detail_inset_fn(seed: u32, x: i32, y: i32) -> i32 {
 }
 
 // -----------------------------------------------------------------------------
-// 原版 micro_map_generator.lua 后处理与地下岩层图
+//处理局部高程和地下岩层。
 // -----------------------------------------------------------------------------
 
 #[inline]
@@ -628,7 +628,7 @@ fn percentile_altitude(values: &[f32], percentile: f32) -> f32 {
     sorted[idx]
 }
 
-// _remove_juts：消除三面夹击的单格突刺，形成石炉标志性的整洁直角矩形地貌
+//削去三面被包围的单格突刺。
 fn remove_juts_micro(map: &mut [i32]) {
     for j in 1..MICRO_H - 1 {
         for i in 1..MICRO_W - 1 {
@@ -720,7 +720,7 @@ fn grow_peaks_micro(map: &mut [i32]) {
     }
 }
 
-// _add_plains_valleys：在开阔平原上按原版 11 种 3×3 模板刻出下沉 2 格的泥土/沙地盆地
+//在开阔平原上按 11 种 3×3 模板刻出下沉 2 格的泥土/沙地盆地
 fn add_plains_valleys(map: &mut [i32], profile: TerrainProfile, rng: &mut LcgRng) {
     let plains_max = profile.plains_max();
     let valley_h = profile.valley_level();
@@ -829,7 +829,7 @@ fn generate_underground_micro(
 }
 
 // -----------------------------------------------------------------------------
-// 原版 landscaper.lua：16×16 特征格水域、林木（绿洲/湖岸聚林）、浆果、植物与岩石标记
+//依照水域和植被分布为特征格分配地貌。
 // -----------------------------------------------------------------------------
 
 fn is_flat_elev(elev: &[i32], x: usize, z: usize, radius: usize) -> bool {
@@ -856,7 +856,7 @@ fn mark_water_bodies(
     seed: u32,
 ) {
     let wc = profile.water_noise;
-    // 1. 构建平坦度掩码并 10 阶低通平滑，把湖泊自然推离悬崖边沿
+    //平滑平坦度掩码，让湖泊远离悬崖边缘。
     let mut raw_mod = vec![0.0f32; FEAT_W * FEAT_H];
     for z in 0..FEAT_H {
         for x in 0..FEAT_W {
@@ -869,7 +869,7 @@ fn mark_water_bodies(
     }
     let modifier = filter_2d_0125(&raw_mod, FEAT_W, FEAT_H);
 
-    // 2. 用原版水体 Simplex 噪声标记浅水区域（沙漠自动形成稀疏绿洲，温带/极地形成成片湖泊）
+    //按群系的噪声阈值标记浅水区。
     for z in 1..FEAT_H - 1 {
         for x in 1..FEAT_W - 1 {
             let idx = x + z * FEAT_W;
@@ -896,7 +896,7 @@ fn mark_water_bodies(
         }
     }
 
-    // 3. _remove_juts（填平三面环水的细半岛）与 _remove_ponds（去除单格 16×16 零碎水坑）
+    //填平三面环水的细半岛并去掉孤立水坑。
     for z in 1..FEAT_H - 1 {
         for x in 1..FEAT_W - 1 {
             let idx = x + z * FEAT_W;
@@ -926,7 +926,7 @@ fn mark_water_bodies(
         }
     }
 
-    // 4. _add_deep_water：8 邻域全为水体且同高程的中心格升级为深水
+    //八个相邻格水位一致时将中心格标为深水。
     let shallow_copy = feature_map.to_vec();
     for z in 1..FEAT_H - 1 {
         for x in 1..FEAT_W - 1 {
@@ -1076,7 +1076,7 @@ fn mark_scattered(
 }
 
 // -----------------------------------------------------------------------------
-// 边界归一化 2D 10 阶 0.125 滤波器 & 真正 2D Simplex 噪声（对齐 Radiant C++）
+//边界归一化滤波与二维单纯形噪声。
 // -----------------------------------------------------------------------------
 
 fn filter_2d_0125(src: &[f32], w: usize, h: usize) -> Vec<f32> {
@@ -1123,7 +1123,7 @@ fn filter_2d(src: &[f32], w: usize, h: usize, kernel: &[f32]) -> Vec<f32> {
     dst
 }
 
-// 对齐 stonehearth/lib/math/simplex_noise.lua: proportional_simplex_noise
+//按比例采样单纯形噪声。
 // 最高频受 bandlimit 约束，每增加一倍频向下拓展 2 倍波长；persistence = persistence_ratio^(1/octaves)
 pub fn proportional_simplex_noise(
     octaves: u8,
@@ -1153,7 +1153,7 @@ pub fn proportional_simplex_noise(
         freq *= 2.0;
         amp *= persistence;
     }
-    // 将 [-1, 1] 归一化到原版 [-0.5, +0.5] 区间（适度保留峰谷张力使绿洲/湖泊比例对齐原版）
+    //将噪声从 [-1, 1] 缩放到 [-0.5, 0.5]。
     let raw = ((total / amp_sum.max(1e-5)) * 0.56).clamp(-0.5, 0.5);
     mean + raw * range
 }
@@ -1244,7 +1244,7 @@ impl LcgRng {
         }
     }
 
-    // Box-Muller 高斯采样（对应原版 rng:get_gaussian）
+    //用 Box-Muller 变换采样正态分布。
     fn gaussian(&mut self, mean: f32, std_dev: f32) -> f32 {
         let u1 = self.next_f32().max(1e-6);
         let u2 = self.next_f32();

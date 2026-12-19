@@ -186,7 +186,7 @@ impl GameWorld {
         pet.action = PetAction::Chat { friend, stage: next, left };
     }
 
-    //原版动物在对话结束时恢复社交满足感，居民获得对应想法。
+    //动物在对话结束时恢复社交满足感，居民获得对应想法。
     fn finish_pet_chat(&mut self, wi: usize, i: usize, pet: &mut PetState, rebuff: bool) {
         let friend = self.citizens[i].id;
         let own = self.wild_critters[wi].pet_of == Some(friend);

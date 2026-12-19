@@ -73,7 +73,7 @@ impl ParticleSystem {
             let casting = c.anim_state == sh_sim::AnimState::CastGeomancer;
             let healing = c.anim_state == sh_sim::AnimState::ClericCast
                 && matches!(c.task, sh_sim::CitizenTask::ClericCare { casting: true, .. });
-            //原版跳起、横扫与招架轨道以角色脚底和朝向为基准。
+            //跳起、横扫与招架轨道以角色脚底和朝向为基准。
             let ground = match c.anim_state {
                 sh_sim::AnimState::LightFire => Some(CitizenEffect::LightFire),
                 sh_sim::AnimState::MeleeSpin => Some(CitizenEffect::Spin),
@@ -210,7 +210,7 @@ impl ParticleSystem {
             let Some(pose) = pose else { continue };
             if pose.anim_state != state { continue; }
             let base = Mat4::from_translation(pose.pos) * Mat4::from_rotation_y(pose.yaw);
-            //原版发射器朝负 Z，怪物行进方向在模型空间为正 Z。
+            //发射器朝负 Z，怪物行进方向在模型空间为正 Z。
             let facing = Mat4::from_rotation_y(std::f32::consts::PI);
             if let Some(kind) = ground {
                 bind(m.id, kind, base * facing, pose.anim_time);

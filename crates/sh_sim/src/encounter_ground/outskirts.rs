@@ -11,7 +11,7 @@ fn xz(cell: IVec3) -> IVec2 {
     IVec2::new(cell.x, cell.z)
 }
 
-//按原版的方形外扩距离计算到最近边界的间隔。
+//按方形外扩距离计算到最近边界的间隔。
 fn distance(point: IVec2, (lo, hi): (IVec2, IVec2)) -> i32 {
     (point - point.clamp(lo, hi)).abs().max_element()
 }
@@ -75,7 +75,7 @@ pub(crate) struct OutskirtsSearch {
 }
 
 impl OutskirtsSearch {
-    //城外事件沿用原版七百次上限。
+    //城外事件沿用七百次上限。
     pub(crate) fn new() -> Self {
         Self { remaining: MAX_POINTS, visible: None, strips: Arc::default() }
     }

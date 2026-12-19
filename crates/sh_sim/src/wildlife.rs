@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use crate::ecology::{CritterKind, WildCritter};
@@ -23,7 +23,7 @@ pub(crate) struct Wildlife {
     pub searches: HashMap<u32, crate::animal_work::Search>,
 }
 
-//按原版实体别名区分无角鹿、有角鹿和鸟类等野外形态。
+//按实体别名区分无角鹿、有角鹿和鸟类等野外形态。
 fn species(uri: &str) -> Option<CritterKind> {
     use CritterKind::*;
     Some(match uri {
@@ -43,6 +43,35 @@ fn species(uri: &str) -> Option<CritterKind> {
 }
 
 impl GameWorld {
+    //挖空地面或拆掉楼板后，动物从落点重新找路。空降中的波约沿用自己的落地动作。
+    pub(crate) fn settle_animals(&mut self, stands: Option<&HashSet<IVec3>>) {
+        let land = |pos: &mut [f32; 3], stationary: bool| {
+            let cell = Vec3::from_array(*pos).floor().as_ivec3();
+            //道路中断或读档后没有开挖事件，只检查已停步的动物，避免打断跨阶。
+            if !stands.map_or(stationary, |cells| cells.contains(&cell))
+                || self.terrain.is_ladder(cell.x, cell.y, cell.z)
+                || self.terrain.is_deep_water_swim(cell.x, cell.y, cell.z) { return false; }
+            let y = self.terrain.landing_y(cell);
+            if y == cell.y { return false; }
+            pos[1] = y as f32;
+            true
+        };
+        for w in &mut self.wild_critters {
+            if w.is_falling_poyo() || !land(&mut w.pos, w.path.is_empty()) { continue; }
+            w.path.clear();
+            w.moving = false;
+            w.escaping = false;
+            w.idle_timer = 0.0;
+            if let Some(pet) = &mut w.pet { pet.landed(); }
+        }
+        for a in &mut self.livestock {
+            if !land(&mut a.pos, a.path.is_empty()) { continue; }
+            a.path.clear();
+            a.moving = false;
+            a.idle_timer = 0.0;
+        }
+    }
+
     //千分比的整数部分直接结算，仅在存在小数部分时推进随机状态。
     pub(crate) fn animal_rolls(&mut self, rate: u16) -> u16 {
         rate / 1000 + u16::from(rate % 1000 != 0 && self.next_rand_u32() % 1000 < u32::from(rate % 1000))
@@ -61,6 +90,7 @@ impl GameWorld {
         self.wildlife.poll += dt;
         if self.wildlife.poll < 1.0 { return; }
         self.wildlife.poll %= 1.0;
+        self.settle_animals(None);
         self.step_eggs();
         self.discover_scenery();
     }

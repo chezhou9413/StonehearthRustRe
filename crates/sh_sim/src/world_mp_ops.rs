@@ -90,7 +90,7 @@ impl GameWorld {
             .clamp(28.0, (self.terrain.size_x() - 28) as f32) as i32;
         let base_cz = (self.camp_center.z + angle.sin() * radius)
             .clamp(28.0, (self.terrain.size_z() - 28) as f32) as i32;
-        // 螺旋搜索干燥可行走陆地（绝不落水或卡在悬崖中）
+        //沿螺旋向外寻找干燥且可行走的陆地。
         let (mut cx, mut cz, mut cy) = (
             base_cx,
             base_cz,
@@ -143,22 +143,25 @@ impl GameWorld {
         Some(pid)
     }
 
-    //服务端与客端按相同种子生成五人名册，不接受客户端写入属性数值。
+    //首次入房时按玩家自己的派系生成名册。
     pub fn guest_roster(&self, owner: u8, seed: u32) -> EmbarkConfig {
-        let mut party = EmbarkConfig::new(seed, 5);
-        party.apply_kingdom(self.player_kingdom(owner), self.resources.vanilla.as_deref());
-        party
+        EmbarkConfig::guest(seed, self.player_kingdom(owner), self.resources.vanilla.as_deref())
     }
 
     //只准在本人未落营时从本王国可用的物资包中选择一次。
-    fn place_guest_camp(&mut self, owner: u8, cell: IVec3, key: &str, seed: u32, turns: u8) {
-        let Some(player) = self.players.iter().find(|p| p.player_id == owner && owner != 0 && !p.is_camp_placed) else { return };
+    pub fn place_guest_camp(&mut self, owner: u8, cell: IVec3, key: &str, members: Vec<crate::embark::GuestMember>,
+        turns: u8) -> Result<(), &'static str> {
+        let player = self.players.iter().find(|p| p.player_id == owner && owner != 0 && !p.is_camp_placed)
+            .ok_or("当前玩家没有待放置的营地")?;
         let kingdom = player.kingdom();
-        let Ok(hearth) = self.camp_hearth_cell(cell, turns) else { return };
-        let packs = self.resources.vanilla.as_ref()
-            .map(|v| v.ecology.loadouts_by_kingdom[player.kingdom_idx as usize].as_slice()).unwrap_or_default();
-        if !packs.iter().any(|p| p.key == key) { return; }
-        let party = self.guest_roster(owner, seed);
+        let hearth = self.camp_hearth_cell(cell, turns)?;
+        let data = self.resources.vanilla.as_deref().ok_or("缺少开局物资定义")?;
+        if !data.ecology.loadouts_by_kingdom[player.kingdom_idx as usize].iter().any(|p| p.key == key) {
+            return Err("选择的开局物资不属于当前派系");
+        }
+        let mut party = EmbarkConfig::new(self.world_seed, 5);
+        party.kingdom = kingdom;
+        party.replay_guest(members, data)?;
         let camp = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
         if let Some(p) = self.players.iter_mut().find(|p| p.player_id == owner) {
             p.is_camp_placed = true;
@@ -183,9 +186,10 @@ impl GameWorld {
         self.spawn_animal_companions(first);
         self.push_chat(owner, "已在地图上竖起建城旗帜。".into());
         self.refresh_player_summaries();
+        Ok(())
     }
 
-    // 写入联机聊天消息（按原版 MAX_CHAT_HISTORY_SIZE=128 裁剪）
+    //追加聊天消息并按历史上限裁剪。
     pub fn push_chat(&mut self, sender_id: PlayerId, raw_text: String) {
         let text: String = raw_text.trim().chars().take(MAX_CHAT_MESSAGE_SIZE).collect();
         if text.is_empty() {
@@ -212,7 +216,7 @@ impl GameWorld {
         self.events.push(SimEvent::ChatReceived);
     }
 
-    // 发送世界信号光柱（原版 5 秒倒计时）
+    //发送世界信号光柱（ 5 秒倒计时）
     pub fn push_signal_ping(&mut self, sender_id: PlayerId, pos: Vec3) {
         let (sender_name, color_rgb) = self
             .players
@@ -372,6 +376,7 @@ impl GameWorld {
                 }
                 for item in &mut self.dropped_items {
                     if item.harvest_owner == Some(target) { item.harvest_owner = Some(0); }
+                    if item.loot_requested_by == Some(target) { item.loot_requested_by = Some(0); }
                 }
                 for b in &mut self.buildings {
                     if b.owner == target { b.owner = 0; }
@@ -466,7 +471,7 @@ impl GameWorld {
         }
     }
 
-    // 统一权威指令执行入口（单人/房主直开/独立服务端严格共用）
+    //单人、房主和独立服务端共用的指令入口。
     pub fn apply_player_command(&mut self, sender: PlayerId, cmd: PlayerCommand) {
         //客机接到首份快照时可能尚未落营，先同步本人城镇的救援偏好。
         let preference = matches!(cmd, PlayerCommand::SetAutoRescue { .. });
@@ -516,7 +521,7 @@ impl GameWorld {
                 self.place_standalone_ladder(sender, IVec3::from_array(hit_cell), IVec2::from_array(normal_xz));
             }
             PlayerCommand::LootItemsRect { a, b } => {
-                self.loot_items_rect(IVec2::from_array(a), IVec2::from_array(b));
+                self.loot_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b));
             }
             PlayerCommand::ClearItemsRect { a, b } => {
                 self.clear_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b));
@@ -770,8 +775,10 @@ impl GameWorld {
             PlayerCommand::PlaceStandaloneFurniture { source, uri, cell, yaw, instant } => {
                 let _ = self.submit_placement(sender, uri, IVec3::from_array(cell), yaw, instant, source);
             }
-            PlayerCommand::PlaceGuestCamp { cell, loadout_key, roster_seed, turns } => {
-                self.place_guest_camp(sender, IVec3::from_array(cell), &loadout_key, roster_seed, turns);
+            PlayerCommand::PlaceGuestCamp { cell, loadout_key, members, turns } => {
+                if let Err(reason) = self.place_guest_camp(sender, IVec3::from_array(cell), &loadout_key, members, turns) {
+                    log::warn!("玩家 {sender} 选址失败，{reason}");
+                }
             }
             PlayerCommand::PlaceCampBanner { cell, banner_style, turns } => {
                 if sender == 0 && !self.is_camp_placed {
@@ -982,7 +989,7 @@ impl GameWorld {
                         && st.fuel.is_none()
                     {
                         if st.single_filter {
-                            //零表示清空，其他值是原版输入箱目录从一开始的序号。
+                            //零表示清空，其他值是输入箱目录从一开始的序号。
                             let selected = sub_opt.checked_sub(1);
                             if mask != 0 || selected.is_some_and(|index| self.resources.vanilla.as_ref()
                                 .is_none_or(|v| v.materials.input_box_filter(index).is_none()))
@@ -1019,7 +1026,7 @@ impl GameWorld {
         self.ledger.mark_dirty();
     }
 
-    // 记录体素地形差分（仅活跃联机服务端推入 pending_net_voxel_diffs，杜绝单机内存泄漏）
+    //仅在联机服务端运行时积累待发送的地形变化。
     pub fn record_voxel_diff(&mut self, cell: IVec3, mat: VoxelMaterial) {
         self.voxel_diffs.insert(cell, mat);
         if self.net_broadcast_active {

@@ -30,6 +30,7 @@ struct Definition {
     orders: Orders,
     camp_distance: f32,
     initial_value: f64,
+    extortion_gold: u32,
     growth: f64,
     attempts: u8,
     max_per_draw: u16,
@@ -150,6 +151,7 @@ pub struct Rules {
     pub check_hours: f32,
     pub camp_distance: f32,
     pub initial_value: f64,
+    pub extortion_gold: u32,
     pub growth: f64,
     pub attempts: u8,
     pub max_per_draw: u16,
@@ -180,7 +182,7 @@ pub(super) fn invalid(key: &str) -> AssetError {
     AssetError::Definition(format!("战役节点的 {key} 缺失或无效"))
 }
 
-//原版使用包含首尾的抽样范围。
+//使用包含首尾的抽样范围。
 pub(super) fn range<T: TryFrom<u64> + PartialOrd>(v: &Value, key: &str) -> Result<[T; 2]> {
     let read = |name: &str| v[name].as_u64().and_then(|n| T::try_from(n).ok()).ok_or_else(|| invalid(key));
     let (min, max) = (read("min")?, read("max")?);
@@ -248,7 +250,7 @@ impl Rules {
             Some(v) => v.as_f64().ok_or_else(|| invalid("initial_tribute_value"))?,
             None => d.initial_value,
         };
-        if initial_value <= 0.0 || d.growth <= 0.0 || d.attempts == 0 || d.max_per_draw == 0 || d.camp_distance <= 0.0 {
+        if initial_value <= 0.0 || d.extortion_gold == 0 || d.growth <= 0.0 || d.attempts == 0 || d.max_per_draw == 0 || d.camp_distance <= 0.0 {
             return Err(invalid("sh_core:goblin_tribute"));
         }
         let exempt = d.exempt_materials.iter().map(|s| materials.query_mask(s).ok_or_else(|| invalid(s)))
@@ -291,7 +293,7 @@ impl Rules {
             orders: d.orders, stockpiles, cleanup_hours, aftermath, motions: Motions::load(reader)?,
             threshold: range(&intro["threshold"], "threshold")?,
             check_hours: hours(&intro["interval"], "interval")?,
-            camp_distance: d.camp_distance, initial_value, growth: d.growth,
+            camp_distance: d.camp_distance, initial_value, extortion_gold: d.extortion_gold, growth: d.growth,
             attempts: d.attempts, max_per_draw: d.max_per_draw, values, fillers,
             collect_hours: hours(&info["duration"], "shakedown.duration")?,
             next_hours: wait("wait_for_next_shakedown")?,

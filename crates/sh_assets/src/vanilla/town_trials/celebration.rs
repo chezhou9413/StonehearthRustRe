@@ -75,7 +75,7 @@ impl<'a> Guests<'a> {
         Self { default_gender, emotes, ..Self::default() }
     }
 
-    //人口表未登记指定性别时，沿用原版同一角色的默认性别。
+    //人口表未登记指定性别时，沿用同一角色的默认性别。
     fn guest(&mut self, entry: &Value, reader: &TableReader<'_>) -> Result<usize> {
         let invalid = || AssetError::Definition(format!("庆典嘉宾定义无效 {entry}"));
         let faction = entry["faction"].as_str().ok_or_else(invalid)?;

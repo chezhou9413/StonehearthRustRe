@@ -94,7 +94,7 @@ impl GameWorld {
             .expect("核心包缺少杰克的守护形态")
     }
 
-    //按原版两种来客的独立上限与期限登记，不占用居民的宠物名额。
+    //按两种来客的独立上限与期限登记，不占用居民的宠物名额。
     pub(super) fn visit_cat(&mut self, owner: u8, index: usize, now: f32) {
         let rules = self.resources.vanilla.as_ref().expect("访客猫需要战役定义").visits.cats;
         let [min, max] = rules.spawn_range;

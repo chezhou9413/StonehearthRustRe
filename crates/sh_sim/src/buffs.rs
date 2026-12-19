@@ -188,7 +188,7 @@ impl BuffSet {
         due
     }
 
-    //治疗光环的短时生效记录按原版隐藏，不占状态栏。
+    //治疗光环的短时生效记录按隐藏，不占状态栏。
     pub fn visible(&self) -> impl Iterator<Item = &ActiveBuff> {
         self.active.iter().filter(|b| !matches!(b.kind, BuffKind::ClericHealing(_)))
     }

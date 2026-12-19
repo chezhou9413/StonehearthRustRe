@@ -166,7 +166,7 @@ impl CubemitterDef {
     }
 }
 
-//按原版轨道的时间单位加载发射、运动与尺寸曲线。
+//按轨道的时间单位加载发射、运动与尺寸曲线。
 pub fn load_cubemitter(vfs: &ModVfs, registry: &ModRegistry, uri: &str) -> Result<CubemitterDef> {
     let doc = registry.load_merged_json(vfs, uri)?;
     let shape = &doc["mesh"];
@@ -174,7 +174,7 @@ pub fn load_cubemitter(vfs: &ModVfs, registry: &ModRegistry, uri: &str) -> Resul
         file: file.to_owned(),
         matrix: shape["matrix"].as_str().unwrap_or_default().to_owned(),
     });
-    //原版雪花和少数方块轨道将部分偏移量保存成字符串。
+    //雪花和少数方块轨道将部分偏移量保存成字符串。
     let mut mesh_offset = [0.0; 3];
     for (index, axis) in ["x", "y", "z"].into_iter().enumerate() {
         let Some(v) = shape["offset"].get(axis) else { continue };
@@ -190,7 +190,7 @@ pub fn load_cubemitter(vfs: &ModVfs, registry: &ModRegistry, uri: &str) -> Resul
     let duration_sec =
         (doc.get("duration").and_then(Value::as_f64).unwrap_or(1000.0) as f32 / 1000.0).max(0.001);
     let loops = doc.get("loops").and_then(Value::as_bool).unwrap_or(false);
-    //泛光和加法混合是原版材质中两条独立的渲染通道。
+    //泛光和加法混合是材质中两条独立的渲染通道。
     let material = doc["material"].as_str().ok_or_else(|| AssetError::Definition(format!("粒子 {uri} 缺少材质")))?;
     let path = if material.starts_with("materials/") { format!("stonehearth/data/horde/{material}") }
         else { material.to_owned() };

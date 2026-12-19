@@ -167,7 +167,7 @@ impl GameWorld {
                     && !self.dropped_items.iter().any(|d| d.cell == *p)
             }).unwrap_or(origin);
             let index = crate::scheduler::place_owned_resource(self, item, cell, None, Some(owner));
-            self.dropped_items[index].marked_for_loot = true;
+            self.dropped_items[index].loot_requested_by = Some(owner);
             if self.resources.get(item).meta.equipment.is_some() { self.equipment_dirty = true; }
         }
         (count, gold)

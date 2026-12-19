@@ -64,7 +64,7 @@ impl GameWorld {
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
-    //确认出发后原版销毁邀请生成器，原城不再每月派遣一支队伍。
+    //确认出发后销毁邀请生成器，原城不再每月派遣一支队伍。
     pub(super) fn finish_reembark(&mut self, owner: u8) {
         let city = &mut self.town_mut(owner).town_progression;
         city.reembark_hour = None;

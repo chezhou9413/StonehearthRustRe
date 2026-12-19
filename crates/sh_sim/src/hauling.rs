@@ -20,7 +20,7 @@ pub(crate) use ground::GroundCargo;
 pub(crate) use transfer::{advance_pickup, advance_delivery, finish_pickup, finish_delivery, hold, recheck, release_trip,
     reroute, skip_pickup};
 use crate::resources::{StockpileFilter, StockpileSlot};
-use crate::scheduler::adjacent_preferred_cells;
+use crate::scheduler::adjacent_or_self_cells;
 use crate::world::GameWorld;
 
 // 用高位标志区分家具箱柜/输入箱目标与普通堆场格（低位存储 world.furniture 下标）
@@ -233,7 +233,7 @@ pub(crate) fn destination_stands(world: &GameWorld, slot: usize, target: IVec3) 
     if is_container_slot(slot) {
         world.furniture.get(decode_container_idx(slot))
             .map_or_else(Vec::new, |f| world.installation_stands(f))
-    } else { adjacent_preferred_cells(&world.terrain, target) }
+    } else { adjacent_or_self_cells(&world.terrain, target) }
 }
 
 //到达和交付瞬间都必须能在当前位置接触目标。
@@ -325,7 +325,7 @@ impl ReceivingStands {
                 if has_loose_item != 0 {
                     continue;
                 }
-                for cell in adjacent_preferred_cells(&world.terrain, world.stockpile_slots[idx].cell) {
+                for cell in adjacent_or_self_cells(&world.terrain, world.stockpile_slots[idx].cell) {
                     let slots = stands.slots.entry(cell).or_default();
                     if slots.is_empty() {
                         stands.goals.push(cell);
@@ -388,7 +388,7 @@ fn reserve_extra_for_pack(
         .filter(|it| zone.filter.accepts(it.resource_id(), &world.resources))
         .count();
     let extra = zone.nearest(world, slot_idx, wanted, |s| {
-        let stands = adjacent_preferred_cells(&world.terrain, world.stockpile_slots[s].cell);
+        let stands = adjacent_or_self_cells(&world.terrain, world.stockpile_slots[s].cell);
         world.topology.any_connected(dest_stand, &stands)
     });
     let cid = world.citizens[idx].id;

@@ -11,9 +11,11 @@ use sh_assets::vanilla::VanillaData;
 mod landing;
 mod props;
 mod population;
+mod guest;
+pub use guest::GuestMember;
 pub(crate) use population::{distribution, roll_attributes, roll_traits};
 
-// 原版三大可游玩派系（优势王国 / 瑞亚之子 / 北方联盟）
+//三大可游玩派系（优势王国 / 瑞亚之子 / 北方联盟）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KingdomKind {
     Ascendancy,
@@ -21,7 +23,7 @@ pub enum KingdomKind {
     NorthernAlliance,
 }
 
-//原版随机数取一到一百，严格小于四十和八十时分别添加前后缀。
+//从 1 到 100 取随机数，分别以小于 40 和小于 80 判定前缀与后缀。
 pub fn generate_town_name(data: &sh_assets::vanilla::KingdomStartConfig, mut rng: impl FnMut() -> u32) -> String {
     let [prefix, base, suffix] = &data.town_pieces;
     if prefix.is_empty() || base.is_empty() || suffix.is_empty() {
@@ -133,7 +135,7 @@ impl KingdomKind {
         }
     }
 
-    //各派系原版人口预设肤色分布（优势王国偏白/麦/棕，瑞亚之子偏麦/深棕，北方联盟偏白/麦）。
+    //各派系人口预设肤色分布（优势王国偏白/麦/棕，瑞亚之子偏麦/深棕，北方联盟偏白/麦）。
     pub fn preferred_skin_pool(self) -> &'static [u8] {
         match self {
             KingdomKind::Ascendancy => &[0, 0, 1, 2],
@@ -142,7 +144,7 @@ impl KingdomKind {
         }
     }
 
-    //各派系原版人口发色倾向（北方联盟更多金/红/银白，瑞亚之子更多黑/棕）。
+    //各派系人口发色倾向（北方联盟更多金/红/银白，瑞亚之子更多黑/棕）。
     pub fn preferred_hair_pool(self) -> &'static [u8] {
         match self {
             KingdomKind::Ascendancy => &[0, 1, 2, 3, 4, 5],
@@ -160,7 +162,7 @@ impl KingdomKind {
     }
 }
 
-// 原版三大游戏难度模式（和平 / 普通 / 困难）
+//三大游戏难度模式（和平 / 普通 / 困难）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GameModeKind {
     Peaceful,
@@ -205,7 +207,7 @@ impl GameModeKind {
 
 }
 
-// 原版开局物资包（Loadout）
+//开局物资包（Loadout）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum LoadoutKind {
     FoodForDays,
@@ -321,7 +323,7 @@ impl LoadoutKind {
     }
 }
 
-// 居民性别（对应原版 male/female 独立 .qb 身体与发型模型）
+//居民性别
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CitizenGender {
     Male,
@@ -337,7 +339,7 @@ impl CitizenGender {
     }
 }
 
-// 原版居民性格特质（复用原版 data/traits/*/*.png 图标，并在模拟层赋予实际行动力/效率加成）
+//开局可选的居民特质。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TraitId {
     GreenThumb,
@@ -464,7 +466,7 @@ impl TraitId {
     }
 }
 
-//记录重掷时保留的姓名与四项外观选项（对应原版 select_roster 独立锁）。
+//重掷时保留的姓名和外观选项。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RosterLocks {
     pub name: bool,
@@ -563,6 +565,7 @@ pub struct EmbarkConfig {
     pub banner_buff_idx: u8,
     pub reembark_crew: Option<crate::reembark::ReEmbarkCrew>,
     prime_traits: std::collections::HashSet<String>,
+    guest_rolls: Vec<guest::GuestRoll>,
     rng: u32,
 }
 
@@ -606,6 +609,7 @@ impl EmbarkConfig {
             banner_buff_idx: 0,
             reembark_crew: None,
             prime_traits: Default::default(),
+            guest_rolls: Vec::new(),
             rng: seed.wrapping_mul(1664525).wrapping_add(1013904223),
         }
     }
@@ -666,7 +670,7 @@ impl EmbarkConfig {
                 continue;
             }
             let role = self.roster[i].role.clone();
-            let mut m = self.roll_member_for_gender_vanilla(&role, None, vanilla);
+            let mut m = self.roll_slot(i, &role, None, vanilla);
             m.outfit_style = default_outfit;
             self.roster[i] = m;
         }
@@ -687,14 +691,14 @@ impl EmbarkConfig {
         }
     }
 
-    //重掷属性并将已锁定的选项保留到同一居民位置（传入原版数据时按派系属性分配区间与姓名库生成）。
+    //重掷属性并将已锁定的选项保留到同一居民位置（传入数据时按派系属性分配区间与姓名库生成）。
     pub fn reroll_one_with_vanilla(&mut self, idx: usize, vanilla: Option<&sh_assets::vanilla::VanillaData>) {
         let Some(old) = self.roster.get(idx) else { return };
         if old.locked { return; }
         let locks = old.option_locks;
         let role = old.role.clone();
         let gender = locks.any_appearance_locked().then_some(old.gender);
-        let mut next = self.roll_member_for_gender_vanilla(&role, gender, vanilla);
+        let mut next = self.roll_slot(idx, &role, gender, vanilla);
         let old = &self.roster[idx];
         if locks.name { next.name.clone_from(&old.name); }
         if locks.hair { next.hair_style = old.hair_style; }
@@ -705,7 +709,7 @@ impl EmbarkConfig {
         self.roster[idx] = next;
     }
 
-    //全队重掷（带原版派系配置）。
+    //全队重掷（带派系配置）。
     pub fn reroll_unlocked_with_vanilla(&mut self, vanilla: Option<&sh_assets::vanilla::VanillaData>) {
         for i in 0..self.roster.len() {
             self.reroll_one_with_vanilla(i, vanilla);
@@ -713,7 +717,7 @@ impl EmbarkConfig {
         self.roster_kingdom = Some(self.kingdom);
     }
 
-    //按原版 *_population.json 的 attribute_distribution 点数池、肤色偏好与姓名库生成居民。
+    //按派系的属性分配、肤色偏好和姓名库生成居民。
     pub fn roll_member_for_gender_vanilla(
         &mut self,
         role: &str,
@@ -742,24 +746,6 @@ impl EmbarkConfig {
             m.skin_color = kc.preferred_skin_indices[(self.next_u32() as usize) % kc.preferred_skin_indices.len()];
         }
         m
-    }
-
-    //重掷属性并将已锁定的选项保留到同一居民位置。
-    pub fn reroll_one(&mut self, idx: usize) {
-        let Some(old) = self.roster.get(idx) else { return };
-        if old.locked { return; }
-        let locks = old.option_locks;
-        let role = old.role.clone();
-        let gender = locks.any_appearance_locked().then_some(old.gender);
-        let mut next = self.roll_member_for_gender(&role, gender, None);
-        let old = &self.roster[idx];
-        if locks.name { next.name.clone_from(&old.name); }
-        if locks.hair { next.hair_style = old.hair_style; }
-        if locks.face_hair { next.face_hair = old.face_hair; }
-        if locks.skin_color { next.skin_color = old.skin_color; }
-        if locks.hair_color { next.hair_color = old.hair_color; }
-        next.option_locks = locks;
-        self.roster[idx] = next;
     }
 
     //外观骰子只改变当前性别模型上尚未锁定的选项。
@@ -870,7 +856,7 @@ impl EmbarkConfig {
         }
     }
 
-    // 根据 2D 选址大地图点击位置换算为与 3D 世界一致的绝对坐标偏移（使所选地形与进入后的 3D 地形严格对应）
+    //把选址图上的落点换算成世界坐标偏移。
     pub fn landing_world_offset(&self) -> IVec2 {
         let origin = |axis: usize| {
             let cell = ((self.landing_norm[axis].clamp(0.0, 1.0) * (OVERVIEW_SIZE[axis] / 16) as f32) as usize).min(OVERVIEW_SIZE[axis] / 16 - 1);
@@ -880,7 +866,7 @@ impl EmbarkConfig {
     }
 }
 
-// 选址地图单点资源星级评价（0..=4，严格对应原版 select_settlement.html 4 枚图标刻度与 en.json 文案）
+//用零到四格表示落点的资源丰度。
 #[derive(Debug, Clone, Copy)]
 pub struct SiteRatings {
     pub terrain_label: &'static str,
@@ -923,7 +909,7 @@ impl SiteRatings {
     }
 }
 
-// 供 2D 选址大地图直接上传 egui 纹理的实时等高线地形预览图（严格 3:2 比例，与 3D 世界共用原版蓝图）
+//从世界蓝图生成选址地图的等高线预览。
 pub struct WorldMapPreview {
     pub width: usize,
     pub height: usize,
@@ -970,7 +956,7 @@ impl WorldMapPreview {
             }
         }
 
-        // 严格对齐原版 biome.lua + map.js：水域 #1CBFFF、平原泥土盆地 vs 草地、丘陵两阶、6 层山岩与林木点阵
+        //按地形高度、水域和植被绘制选址地图。
         let tree_rgb: [u8; 3] = match biome.climate {
             Climate::Temperate => [38, 72, 44],
             Climate::Desert => [94, 122, 58],
@@ -1014,7 +1000,7 @@ impl WorldMapPreview {
                     TerrainKind::Mountains => palette.rock_layers[profile.rock_layer_index(elev)],
                 };
 
-                // 叠加原版 map.js 的森林树冠斑块（沙漠绿洲环湖聚林、极地冰湖针叶林、温带森林清晰可见）
+                //在地图上叠加树冠，绿洲和冰湖周围沿岸聚林。
                 let fd = forest[i];
                 if fd > 0 && !contour {
                     let pat = ((px * 7 + py * 13) ^ (px * 3)) & 7;
@@ -1059,7 +1045,7 @@ impl WorldMapPreview {
         }
     }
 
-    // 评估所选落脚点周边区域的原版地形类型（平原/丘陵/山地/山峰/水域）与 0..=4 级资源评价
+    //评估所选落脚点周边区域的地形类型（平原/丘陵/山地/山峰/水域）与 0..=4 级资源评价
     pub fn evaluate_site(&self, norm: [f32; 2]) -> SiteRatings {
         let cx = ((norm[0].clamp(0.06, 0.94)) * self.width as f32) as i32;
         let cy = ((norm[1].clamp(0.06, 0.94)) * self.height as f32) as i32;
@@ -1161,7 +1147,7 @@ impl WorldMapPreview {
             ),
         };
 
-        //与原版选址概览一致，树木补偿稀疏化，丘陵和山地分别计算兽群与矿藏。
+        //按树木密度、丘陵和山地分布估计林木、兽群和矿藏。
         let score = |density: f32| (density * 4.0).round().clamp(0.0, 4.0) as u8;
         let veg = score(forest_avg * 1.25);
         let wild = score(wildlife_density(plains_r, hill_r, mtn_r));

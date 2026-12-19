@@ -258,7 +258,7 @@ pub fn create_overlay_pipeline(
     })
 }
 
-//云层和碎块保留日照，原版粒子按材质分别选择透明度、加法和泛光。
+//云层和碎块保留日照，粒子按材质分别选择透明度、加法和泛光。
 #[derive(Clone, Copy)]
 pub(crate) enum ParticleLayer {
     Shaded,

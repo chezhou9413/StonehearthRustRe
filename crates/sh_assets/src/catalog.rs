@@ -4,7 +4,7 @@ use glam::{IVec3, Vec3};
 
 use crate::defs::{ResourceCatalog, ResourceId};
 
-// 家具、门窗、围栏与装饰物件分类（用于原版放置目录筛选）
+//家具、门窗、围栏与装饰物件分类（用于放置目录筛选）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CatalogCategory {
     Bed,
@@ -43,7 +43,7 @@ impl CatalogCategory {
     }
 }
 
-// 单个可放置原版家具/建筑配件的动态元数据
+//单个可放置家具/建筑配件的动态元数据
 #[derive(Debug, Clone)]
 pub struct CatalogEntry {
     pub resource_id: Option<ResourceId>,

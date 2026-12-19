@@ -209,7 +209,7 @@ pub fn draw_stress_hud(
                 actions.finish_stress_test = true;
             }
 
-            // 原版进度条（progressbar/background.png + meter.png）
+            //进度条（progressbar/background.png + meter.png）
             let bar_r = Rect::from_min_size(
                 Pos2::new(rect.left() + 14.0, rect.top() + 42.0),
                 Vec2::new(panel_w - 28.0, 18.0),
@@ -328,7 +328,7 @@ pub fn draw_stress_hud(
         });
 }
 
-// 500 人压力测试最终原版石炉风格性能报告弹窗（gui/panel.png + title.png + section.png + well.png + 金角标）
+//汇总并显示压力场景的性能数据。
 #[allow(clippy::too_many_arguments)]
 pub fn draw_stress_report_modal(
     ctx: &Context,
@@ -371,7 +371,7 @@ pub fn draw_stress_report_modal(
                 .show(ui, |ui| {
                     let (win_rect, _) = ui.allocate_exact_size(Vec2::new(win_w, win_h), Sense::hover());
 
-                    // 1. 原版主窗体与金色标题条
+                    //绘制窗口和标题栏。
                     paint_gui_window(ui.painter(), ctx, tex, assets, win_rect, 1.0);
                     let modal_title = match bench.init.scenario {
                         StressScenario::Colony500 => format!(
@@ -397,7 +397,7 @@ pub fn draw_stress_report_modal(
                         1.0,
                     );
 
-                    // 2. 第一行：四张核心指标卡（使用原版 gui/section.png + FPS/TPS 四角金标）
+                    //显示四项核心指标。
                     let pad = 18.0;
                     let gap = 12.0;
                     let card_w = (win_w - pad * 2.0 - gap * 3.0) / 4.0;
@@ -497,7 +497,7 @@ pub fn draw_stress_report_modal(
                         );
                     }
 
-                    // 3. 第二行：原版凹槽 FPS / TPS 实时波动曲线（gui/well.png）
+                    //绘制帧率和模拟速度曲线。
                     let chart_r = Rect::from_min_size(
                         Pos2::new(win_rect.left() + pad, row1_y + card_h + 12.0),
                         Vec2::new(win_w - pad * 2.0, 172.0),
@@ -509,7 +509,7 @@ pub fn draw_stress_report_modal(
                     }
                     draw_fps_tps_chart(ui.painter(), chart_r.shrink(12.0), bench, gpu_name);
 
-                    // 4. 第三行：原版四列 500 人殖民地采摘 / 种植 / 建造产出统计（gui/well2.png + 原版图标）
+                    //汇总采集、农耕和施工产出。
                     let tasks_top = chart_r.bottom() + 12.0;
                     let tasks_r = Rect::from_min_max(
                         Pos2::new(win_rect.left() + pad, tasks_top),
@@ -725,7 +725,7 @@ pub fn draw_stress_report_modal(
     }
 }
 
-// 在原版凹槽内绘制 FPS（暖金）与 TPS（翠绿）时间序列折线图
+//在凹槽内绘制 FPS（暖金）与 TPS（翠绿）时间序列折线图
 fn draw_fps_tps_chart(painter: &egui::Painter, rect: Rect, bench: &StressBenchState, gpu_name: &str) {
     let p = painter.with_clip_rect(rect);
     let header_y = rect.top() + 10.0;

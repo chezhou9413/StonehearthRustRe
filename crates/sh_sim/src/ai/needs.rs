@@ -13,7 +13,7 @@ enum Need {
     Mod(bool),
 }
 
-//原版每个热量区间占一段相同的评分范围，贪吃只会拉长最上面一段。
+//每个热量区间占一段相同的评分范围，贪吃只会拉长最上面一段。
 fn hunger_score(c: &Citizen, rules: &MealRules) -> f32 {
     let energy = c.food_energy;
     if energy <= rules.starving { return 1.0; }
@@ -45,7 +45,7 @@ fn meal_threshold(c: &Citizen, rules: &MealRules, hour: f32, tick: u64) -> f32 {
     threshold
 }
 
-//按原版个人需求任务组的区间比较效用，先找到可行行动再中断手头工作。
+//按个人需求任务组的区间比较效用，先找到可行行动再中断手头工作。
 pub(crate) fn try_daily_needs(world: &mut GameWorld, i: usize, meals: &MealRules, sleep: &SleepRules, hour: f32) {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::try_daily_needs"));
     let c = &world.citizens[i];

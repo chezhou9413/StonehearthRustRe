@@ -63,7 +63,7 @@ impl BuildingDraft {
         self.set_stairs(Some(id), shape, &stairs.brush, terrain, assets, cache)
     }
 
-    //原版镂空复选框对应自承重踏步，保留斜向相邻格之间的支撑。
+    //镂空复选框对应自承重踏步，保留斜向相邻格之间的支撑。
     pub fn hollow_stairs(&mut self, hollow: bool, terrain: &sh_sim::VoxelWorld, assets: &AssetDatabase, cache: &mut BrushCache)
         -> Result<(), &'static str>
     {

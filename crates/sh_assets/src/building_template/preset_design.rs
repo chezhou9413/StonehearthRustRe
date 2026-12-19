@@ -42,7 +42,7 @@ pub(super) fn layers<'a>(data: &'a Map<String, Value>, name: &str) -> Option<Vec
     Some(ordered)
 }
 
-//原版门窗切口相对配件，配件则相对所属房间。保留被切去的墙格以便取下配件时回填。
+//门窗切口相对配件，配件则相对所属房间。保留被切去的墙格以便取下配件时回填。
 pub(super) struct PresetDesign {
     pub plan: Design,
     pub cuts: HashSet<IVec3>,
@@ -51,7 +51,7 @@ pub(super) struct PresetDesign {
 }
 
 impl PresetDesign {
-    //原版切口已经按配件的最终方向旋转过。
+    //切口已经按配件的最终方向旋转过。
     pub fn new(data: &Map<String, Value>, origins: &HashMap<i64, IVec3>) -> Self {
         let mut cuts = HashSet::new();
         for f in data.values().filter(|f| f["__classname"] == "stonehearth:FixtureData" && f["removed"] != true) {
@@ -180,7 +180,7 @@ impl PresetDesign {
     }
 }
 
-//原版区域盒不包含上界。
+//区域盒不包含上界。
 fn each_cell(lo: IVec3, hi: IVec3, mut visit: impl FnMut(IVec3)) {
     for y in lo.y..hi.y {
         for z in lo.z..hi.z {

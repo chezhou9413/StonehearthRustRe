@@ -17,7 +17,7 @@ const P_BUNNY_ENVOY: &str = "stonehearth/data/gm/campaigns/amberstone/images/amb
 const P_BUNNY_CLAN: &str = "stonehearth/data/gm/campaigns/amberstone/images/gen_bunny_1.png";
 
 impl GameWorld {
-    // 返回当前派系对应的先驱名称与原版官方立绘路径
+    //按派系获取先驱的名称和立绘路径。
     pub(crate) fn faction_herald_identity(&self, owner: u8) -> (&'static str, &'static str) {
         match self.player_kingdom(owner) {
             KingdomKind::Ascendancy => ("皇家先驱·哈罗德", P_HERALD_HAROLD),
@@ -26,7 +26,7 @@ impl GameWorld {
         }
     }
 
-    // 推送带原版立绘与可选地图定位坐标的剧情公告，返回公告 ID
+    //推送带立绘与可选地图定位坐标的剧情公告，返回公告 ID
     pub fn push_story_bulletin_at(
         &mut self,
         owner: u8,

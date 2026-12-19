@@ -31,7 +31,7 @@ fn sample_box(size: Vec3, inner: Vec3, u: Vec3) -> Vec3 {
     pos
 }
 
-//原版局部坐标以 XY 为底面，朝负 Z 发射，方向随后由效果和挂点共同变换。
+//局部坐标以 XY 为底面，朝负 Z 发射，方向随后由效果和挂点共同变换。
 fn origin_point(shape: OriginShape, u: Vec3) -> Vec3 {
     let ring = |radius: f32, inner: f32, arc: f32| {
         let theta = (u.y - 0.5) * arc;

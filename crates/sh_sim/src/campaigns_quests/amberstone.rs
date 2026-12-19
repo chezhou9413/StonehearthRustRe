@@ -38,7 +38,7 @@ enum Request {
     Borrow(JobId),
 }
 
-//探索章节的阶段号与原版计数器相同，来访间隔与居民外派分别计时。
+//来访间隔与居民外派分别计时。
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Progress {
     pub reputation: u32,
@@ -82,7 +82,7 @@ impl Progress {
 }
 
 impl GameWorld {
-    //蔬菜要求同时满足三种原版材料标签，熟食和果篮不能抵用。
+    //蔬菜要求同时满足三种材料标签，熟食和果篮不能抵用。
     pub(crate) fn is_vegetable_basket(&self, id: ResourceId) -> bool {
         self.resources.vanilla.as_ref().expect("氏族定义尚未加载")
             .amberstone.vegetable_baskets[id.0 as usize]

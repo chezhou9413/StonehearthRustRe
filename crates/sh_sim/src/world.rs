@@ -13,7 +13,7 @@ use crate::building::{ConstructionPhase, ConstructionSite, PlacedFurniture};
 use crate::calendar::{FIXED_TICK_DT, GameCalendar};
 use crate::campaigns::{CampaignState, EnemyCamp};
 use crate::combat::{
-    CombatProjectile, DefenseStructure, EquippedGear, HostileUnit, citizen_max_hp,
+    CombatProjectile, EquippedGear, HostileUnit, citizen_max_hp,
 };
 use crate::crafting::WorkshopQueue;
 use crate::ecology::{
@@ -127,8 +127,7 @@ pub struct GameWorld {
     pub flight_removals: crate::world_gameplay::FlightRemovals,
     pub(crate) melee_strikes: Vec<crate::melee::MeleeStrike>,
     pub(crate) enemy_memory: crate::nav::FastIdMap<crate::combat::defense::EnemyMemory>,
-    pub defenses: Vec<DefenseStructure>,
-    // 天气与未来 3 日权威预报队列、野生动物、牧场畜牧、来访商队、城镇等级、公告栏与每日报告
+    //当前天气和未来三日的预报。
     pub weather: WeatherKind,
     //每个字对覆盖横向 32 个区域，分别存当前可见与历史探索。
     pub(crate) terrain_visibility: Vec<[u32; 2]>,
@@ -325,7 +324,6 @@ impl GameWorld {
             flight_removals: Default::default(),
             melee_strikes: Vec::new(),
             enemy_memory: Default::default(),
-            defenses: Vec::new(),
             weather: WeatherKind::Sunny,
             terrain_visibility: Vec::new(),
             weather_forecast: [WeatherKind::Sunny; 3],
@@ -410,7 +408,7 @@ impl GameWorld {
             })
     }
 
-    // 根据开局配置生成完整自然地形并等待玩家点击选定 3D 营地旗帜落点（对齐原版落营流程）
+    //生成落地区地形，等待玩家放置营地旗帜。
     pub fn new_from_embark(
         cfg: &EmbarkConfig,
         resources: Arc<ResourceCatalog>,
@@ -475,7 +473,7 @@ impl GameWorld {
         crate::embark::roll_attributes(dist, || self.next_rand_u32())
     }
 
-    // 按当前王国原版姓名池生成居民姓名
+    //按当前王国姓名池生成居民姓名
     pub fn roll_kingdom_citizen_name(&mut self, kingdom: KingdomKind, gender: CitizenGender) -> String {
         let kidx = KingdomKind::ALL.iter().position(|k| *k == kingdom).unwrap_or(0);
         let r = self.next_rand_u32() as usize;
@@ -1424,7 +1422,7 @@ impl GameWorld {
                 item.maker = f.maker;
                 item.component_id = f.component_id.or(item.component_id);
             } else {
-                *self.reserve_entry(f.owner, &crate::crafting::craft_key_for_uri(&f.uri)) += 1;
+                *self.reserve_entry(f.owner, &f.uri) += 1;
             }
             self.empty_removed_storage(f);
             self.ledger.mark_dirty();
@@ -1695,7 +1693,7 @@ impl GameWorld {
             self.cooldowns.prune(self.tick_count);
         }
 
-        // 2. 推进原版生态日历（32.4s/h，84天/年，每日 04:30 按持久化三日队列切换天气）
+        //推进日历并按预报队列切换天气。
         let season_starts = self.season_starts();
         if self.calendar.hour + dt / crate::calendar::SIM_SECONDS_PER_HOUR >= 24.0 {
             self.close_journal_day();
@@ -1729,7 +1727,7 @@ impl GameWorld {
         self.step_extended_gameplay(dt);
         self.step_mechanical();
 
-        // 4. 刷新连通域拓扑与外露矿区前沿，再以恒定配额派发居民寻路与作业
+        //刷新连通域和矿区前沿后派工。
         self.topology.ensure_fresh(&mut self.terrain);
         self.step_workshop_handoffs();
         let large_colony = self.citizens.len() >= 200;
@@ -1740,12 +1738,6 @@ impl GameWorld {
         let mut failed = std::mem::take(&mut self.failed_scratch);
         step_citizens_and_jobs(self, dt, &mut pathfind_budget, &mut failed);
         self.failed_scratch = failed;
-        if !self.spatial.opened_floors.is_empty() {
-            let mut floors = std::mem::take(&mut self.spatial.opened_floors);
-            self.settle_ground_items(&floors, self.next_entity_id);
-            floors.clear();
-            self.spatial.opened_floors = floors;
-        }
         if !self.resources.event_rules.is_empty() && self.events.len() > first_event {
             self.apply_event_rules(first_event);
         }

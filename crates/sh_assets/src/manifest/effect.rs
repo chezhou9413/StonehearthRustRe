@@ -1,7 +1,7 @@
 use serde::{Deserialize, Deserializer, de::{MapAccess, Visitor}};
 use serde_json::{Map, Value};
 
-//原版机关在 tracks 内连续声明多个 sound，先保留各段再交给常规引用展开和补丁合并。
+//机关在 tracks 内连续声明多个 sound，先保留各段再交给常规引用展开和补丁合并。
 #[derive(Deserialize)]
 struct Effect {
     #[serde(default, deserialize_with = "read_tracks")]

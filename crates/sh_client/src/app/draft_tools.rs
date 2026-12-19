@@ -8,13 +8,13 @@ use crate::map_marks::{MapMarks, Paint};
 
 //按射线穿过网格面的先后次序拾取，保留命中面用于墙体和楼板开孔。
 pub(super) fn surface_hit(draft: &BuildingDraft, origin: Vec3, dir: Vec3, far: f32) -> Option<VoxelRayHit> {
-    hit_with_opening(draft, origin, dir, far, None)
+    hit_with_opening(draft, origin, dir, far, None, &[])
 }
 
 //移动门窗期间把原洞口纳入墙面拾取，不改动正在编辑的草图。
-pub(super) fn hit_with_opening(draft: &BuildingDraft, origin: Vec3, dir: Vec3, far: f32,
-    opening: Option<(IVec3, IVec3)>) -> Option<VoxelRayHit> {
-    if draft.voxels.is_empty() && opening.is_none() { return None; }
+fn hit_with_opening(draft: &BuildingDraft, origin: Vec3, dir: Vec3, far: f32,
+    opening: Option<(IVec3, IVec3)>, windows: &[sh_assets::vanilla::fixtures::WindowFrame]) -> Option<VoxelRayHit> {
+    if draft.voxels.is_empty() && opening.is_none() && windows.is_empty() { return None; }
     let mut cell = origin.floor().as_ivec3();
     let step = dir.signum().as_ivec3();
     let mut next = Vec3::splat(f32::INFINITY);
@@ -34,6 +34,7 @@ pub(super) fn hit_with_opening(draft: &BuildingDraft, origin: Vec3, dir: Vec3, f
         next[axis] += stride[axis];
         if draft.voxels.get(&cell).is_some_and(|v| draft.visible_voxel(cell, v, ceiling))
             || opening.is_some_and(|(lo, hi)| cell.cmpge(lo).all() && cell.cmplt(hi).all())
+            || windows.iter().any(|w| w.contains(cell))
         {
             let mut normal = IVec3::ZERO;
             normal[axis] = -step[axis];
@@ -112,19 +113,29 @@ impl RunningState {
     }
 
     //优先拾取前方的蓝图，射线落到已有墙面或地面时按同一个表面计算支撑和朝向。
-    pub(super) fn fixture_surface(&self, origin: Vec3, dir: Vec3, opening: Option<(IVec3, IVec3)>) -> Option<VoxelRayHit> {
-        hit_with_opening(&self.ui_state.active_draft, origin, dir, self.draft_ray_limit(), opening)
-            .or_else(|| self.hover_hit.filter(|hit| self.world.terrain.fixture_support_at(hit.cell)))
+    pub(super) fn fixture_surface(&self, origin: Vec3, dir: Vec3, opening: Option<(IVec3, IVec3)>, uri: &str) -> Option<VoxelRayHit> {
+        let draft = &self.ui_state.active_draft;
+        let catalog = &self.world.resources;
+        let mut surface = self.hover_hit.filter(|hit| self.world.terrain.fixture_support_at(hit.cell));
+        let mut windows = Vec::new();
+        if catalog.find(uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()).is_some_and(|s| s.placeable_on_windows) {
+            let ceiling = draft.ceiling();
+            windows.extend(draft.fixtures.iter().filter(|f| draft.visible_fixture(f, ceiling))
+                .filter_map(|f| f.window_frame(catalog)));
+            surface = self.window_hit(origin, dir).or(surface);
+        }
+        let limit = surface.map_or(self.draft_ray_limit(), |h| h.distance.min(self.draft_ray_limit()));
+        hit_with_opening(draft, origin, dir, limit, opening, &windows).or(surface)
     }
 
     //预览与点击使用同一个落点，开孔门窗只切除当前蓝图的墙格。
     pub(super) fn draft_fixture(&self) -> Result<sh_assets::building_template::BlueprintFixture, &'static str> {
         let (o, d) = self.cursor_ray().ok_or("请指向要放置配件的结构")?;
         let draft = &self.ui_state.active_draft;
-        let hit = self.fixture_surface(o, d, None).ok_or("请指向地面、楼板或墙面")?;
         let uri = if self.tool == ToolMode::BuildPortal { draft.portal_uri.as_str() } else {
             self.ui_state.selected_furniture_uri.as_deref().ok_or("请先选择配件")?
         };
+        let hit = self.fixture_surface(o, d, None, uri).ok_or("请指向地面、楼板或墙面")?;
         draft.fixture_at(hit, uri, self.ui_state.placement_rot_steps * 90,
             &self.world, self.ui_state.site_edit.as_ref().map(|edit| edit.id))
     }

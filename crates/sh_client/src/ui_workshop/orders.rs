@@ -185,7 +185,7 @@ pub(super) fn sidebar(
     }
 }
 
-//详情行使用原版底图与工匠头像。详细进度和实际库存可在悬停时查看。
+//详情行使用底图与工匠头像。详细进度和实际库存可在悬停时查看。
 fn detail(
     ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, row: Rect,
     view: &RecipeView<'_>, order: &CraftOrder, deleting: bool,

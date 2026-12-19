@@ -3,7 +3,7 @@ use sh_assets::AssetDatabase;
 use sh_sim::{Citizen, buffs::BuffKind};
 use crate::ui_assets::UiTextures;
 
-//使用对应状态的原版图标，持续时间由模拟状态给出。
+//使用对应状态的图标，持续时间由模拟状态给出。
 pub(super) fn icon(kind: BuffKind, resources: &sh_assets::defs::ResourceCatalog) -> &str {
     match kind {
         BuffKind::Furious => "stonehearth/data/buffs/hothead/furious_buff.png",

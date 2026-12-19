@@ -14,7 +14,7 @@ use sh_sim::{BulletinItem, BulletinKind, GameWorld, PlayerCommand};
 const INK: Color32 = Color32::from_rgb(44, 28, 12);
 const ACCENT_INK: Color32 = Color32::from_rgb(122, 48, 16);
 
-//原版卷轴用深色强调交易双方的物品和数量，普通段落在同一行内自然换行。
+//卷轴用深色强调交易双方的物品和数量，普通段落在同一行内自然换行。
 fn message(ui: &mut Ui, text: &str) {
     let mut layout = LayoutJob::default();
     let mut rest = text;
@@ -34,7 +34,7 @@ fn message(ui: &mut Ui, text: &str) {
     ui.label(layout);
 }
 
-//通用公告使用原版右侧窗口、卷轴和自适应底部选择栏。只关窗不会替玩家答复商人。
+//通用公告使用右侧窗口、卷轴和自适应底部选择栏。只关窗不会替玩家答复商人。
 pub(super) fn draw(
     ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     b: &BulletinItem, state: &mut UiState, actions: &mut UiActions,

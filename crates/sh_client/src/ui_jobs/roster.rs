@@ -17,7 +17,7 @@ const ROW_H: f32 = 46.0;
 mod filter;
 use filter::*;
 
-//原版表头和暂停按钮均按搬运、建造、挖掘、本职排列。
+//表头和暂停按钮均按搬运、建造、挖掘、本职排列。
 fn flags(f: WorkOrderFlags) -> [bool; 4] { [f.haul, f.build, f.mine, f.job] }
 
 //悬停表头时按当前核心包说明这个开关管哪些工作。

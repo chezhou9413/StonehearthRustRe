@@ -53,7 +53,7 @@ pub(super) fn gather(world: &mut GameWorld, i: usize, plot_idx: usize, increment
     world.events.push(SimEvent::FarmCropHarvested { pos, crop, owner, citizen_id: world.citizens[i].id });
 }
 
-//原版在下一次追加将达到或超过容量时停手。没有堆叠组件的树苗一次只取一株。
+//在下一次追加将达到或超过容量时停手。没有堆叠组件的树苗一次只取一株。
 pub(super) fn cannot_add(world: &GameWorld, i: usize, increment: u16) -> bool {
     let c = &world.citizens[i];
     c.carrying.is_some_and(|kind| {

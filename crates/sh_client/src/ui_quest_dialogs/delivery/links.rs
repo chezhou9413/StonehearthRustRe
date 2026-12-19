@@ -53,7 +53,7 @@ pub(super) fn follow(ctx: &Context, world: &GameWorld, owner: u8, kind: &Need, p
                 actions.extra_sfx.push(SfxKind::UiFocus);
                 return Ok(());
             }
-            let id = world.reserve_resource(key).ok_or("当前内容包中没有对应的物品定义")?;
+            let id = world.resources.find(key).ok_or("当前内容包中没有对应的物品定义")?;
             let def = world.resources.get(id);
             if monument && world.installation_stock(owner, &def.uri) > 0 {
                 panel(state, tool, actions, ManagementPanel::Furniture);

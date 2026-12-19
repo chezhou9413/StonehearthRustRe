@@ -110,7 +110,7 @@ fn card(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, data: &Choice
     row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-//正式定居、选择炉火和选择纪念碑共用原版宣言，只有首次定居显示命名区。
+//正式定居、选择炉火和选择纪念碑共用宣言，只有首次定居显示命名区。
 pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     state: &mut UiState, owner: u8, actions: &mut UiActions) {
     let Some(b) = world.bulletins.iter().find(|b| b.kind == BulletinKind::CityTier && b.visible_for(owner) && b.quest_id.is_none()) else {

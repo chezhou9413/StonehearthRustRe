@@ -2,7 +2,7 @@ use crate::entity::{AnimState, CitizenTask};
 use crate::scheduler::{adjacent_preferred_cells, collect_adjacent_cells_for_node, interrupt_citizen_task};
 use crate::world::GameWorld;
 
-//按原版五十至七十分钟的间隔累积需求，只在夜间空闲时挑选可达的雕像。
+//按五十至七十分钟的间隔累积需求，只在夜间空闲时挑选可达的雕像。
 pub(super) fn consider(world: &mut GameWorld, i: usize, hour: f32, hours: f32) {
     let c = &mut world.citizens[i];
     if !c.has_trait_uri("stonehearth:traits:cultist") { return; }

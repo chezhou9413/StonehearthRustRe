@@ -47,7 +47,7 @@ impl TrappingZone {
         } else if let Some(p) = self.pending_trap {
             if available(p) { return Ok((1, p)); }
         } else {
-            //原版先等城镇库存腾出空间，随后在所有到期猎夹中寻找最近的目标。
+            //先等城镇库存腾出空间，随后在所有到期猎夹中寻找最近的目标。
             if world.town(self.owner).inventory_full() { return Err(PatrolAccess::InventoryFull); }
             if let Some(site) = self.traps.iter().filter(|t| available(t.cell))
                 .min_by_key(|t| (t.cell - start).length_squared()) {

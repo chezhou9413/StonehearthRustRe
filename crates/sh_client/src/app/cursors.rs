@@ -9,7 +9,7 @@ use winit::window::CustomCursor;
 use super::{RunningState, pick_world_target};
 use crate::ui::{ScreenState, SelectedTarget, ToolMode};
 
-//保留原版 CUR 中的热点和透明掩码，以系统光标延迟跟随鼠标。
+//保留 CUR 中的热点和透明掩码，以系统光标延迟跟随鼠标。
 pub(super) struct GameCursors {
     cursors: HashMap<&'static str, CustomCursor>,
     current: Option<(&'static str, egui::CursorIcon)>,
@@ -83,7 +83,7 @@ impl GameCursors {
 }
 
 impl RunningState {
-    //只覆盖原版箭头、指向手和地图工具光标，文本编辑及窗口拉伸仍由窗口后端处理。
+    //只覆盖箭头、指向手和地图工具光标，文本编辑及窗口拉伸仍由窗口后端处理。
     pub(super) fn update_cursor_shape(
         &mut self,
         assets: &AssetDatabase,

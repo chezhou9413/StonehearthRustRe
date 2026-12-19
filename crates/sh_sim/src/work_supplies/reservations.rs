@@ -66,7 +66,7 @@ impl GameWorld {
     pub(super) fn free_ingredient_account(&self, owner: u8, key: &str) -> u32 {
         let count = self.reserve_count(owner, key);
         if count == 0 { return 0; }
-        let Some(id) = self.reserve_resource(key) else { return count };
+        let Some(id) = self.resources.find(key) else { return count };
         let mut available = 0;
         self.visit_free_fixture_accounts(owner, id, |k, n| {
             if k == key { available = n; }

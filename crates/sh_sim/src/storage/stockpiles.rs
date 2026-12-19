@@ -86,7 +86,7 @@ impl GameWorld {
         slot.reserved_by = None;
         let d = &mut self.dropped_items[index];
         d.stored_slot = Some(si);
-        d.marked_for_loot = false;
+        d.loot_requested_by = None;
         d.haul_retry_at = 0.0;
         if let Some(cargo) = self.spatial.cargo.get_mut() { cargo.store(index, zone.id, d.kind); }
         true
@@ -112,9 +112,10 @@ impl GameWorld {
         }
     }
 
-    //拆除和采矿共用落物结算。共用楼板或地形仍有永久支撑的货位保持不变。
-    pub(crate) fn settle_ground_items(&mut self, stands: &HashSet<IVec3>, first_new: u32) {
+    //拆除和采矿按失去支撑的格子结算，保留共用楼板上的货位。
+    pub(crate) fn settle_opened_floors(&mut self, stands: &HashSet<IVec3>, first_new: u32) {
         self.remove_unsupported_snares(stands);
+        self.settle_animals(Some(stands));
         let lost: HashSet<_> = stands.iter().filter_map(|cell| {
             let &index = self.stockpile_lookup.get(cell)?;
             (!self.terrain.fixture_support_at(*cell - IVec3::Y)).then_some(index)
@@ -125,14 +126,14 @@ impl GameWorld {
             let d = &mut self.dropped_items[i];
             if d.stored_slot.is_some() || (d.id < first_new && !stands.contains(&d.cell)) { continue; }
             let p = d.cell;
-            let mut y = p.y;
-            while y > 1 && !self.terrain.is_solid_support(p.x, y - 1, p.z)
-                && !self.terrain.is_blocked(p.x, y - 1, p.z) { y -= 1; }
+            let y = self.terrain.landing_y(p);
             if y == p.y { continue; }
             d.cell.y = y;
             d.pos.y = y as f32;
             d.haul_retry_at = 0.0;
-            self.stock_ground_item(i);
+            if !self.stock_ground_item(i) {
+                self.request_hauling(self.drop_owner(&self.dropped_items[i]));
+            }
             moved = true;
         }
         if moved {

@@ -351,7 +351,7 @@ impl GameWorld {
         self.request_workshop(owner, job);
     }
 
-    //同一署名只存一次。原版只在精良及以上品质的物品上刻下工匠当时的姓名。
+    //精良及以上品质的物品记录制作时的工匠姓名，同一署名只存一次。
     fn stamp_item(&mut self, worker: usize, quality: ItemQuality) -> Option<u32> {
         if quality == ItemQuality::Normal { return None; }
         Some(self.record_author(crate::storage::ItemAuthor::Crafter(self.citizens[worker].name.clone())))
@@ -532,7 +532,7 @@ impl GameWorld {
     }
 
     //标记框内散货，保留正在接货的居民和货位预约。
-    pub fn loot_items_rect(&mut self, a: IVec2, b: IVec2) -> usize {
+    pub fn loot_items_rect(&mut self, owner: u8, a: IVec2, b: IVec2) -> usize {
         let min_x = a.x.min(b.x);
         let max_x = a.x.max(b.x);
         let min_z = a.y.min(b.y);
@@ -545,8 +545,8 @@ impl GameWorld {
                 && item.cell.z >= min_z
                 && item.cell.z <= max_z
             {
-                if !item.marked_for_loot {
-                    item.marked_for_loot = true;
+                if item.loot_requested_by.is_none() {
+                    item.loot_requested_by = Some(owner);
                     self.spatial.layout.items += 1;
                     item.haul_retry_at = 0.0;
                     count += 1;
@@ -565,8 +565,9 @@ impl GameWorld {
         let max_z = a.y.max(b.y);
 
         for item in &mut self.dropped_items {
-            if item.marked_for_loot && (min_x..=max_x).contains(&item.cell.x) && (min_z..=max_z).contains(&item.cell.z) {
-                item.marked_for_loot = false;
+            if item.loot_requested_by.is_some_and(|id| owner.is_none_or(|o| o == id))
+                && (min_x..=max_x).contains(&item.cell.x) && (min_z..=max_z).contains(&item.cell.z) {
+                item.loot_requested_by = None;
                 self.spatial.layout.items += 1;
                 count += 1;
             }
@@ -671,7 +672,7 @@ impl GameWorld {
         });
     }
 
-    // 调整时间（如在原版时钟弹框点击跳转清晨/正午/黄昏/夜晚便于观察昼夜循环）
+    //将游戏时钟跳转到指定时刻。
     pub fn set_time_of_day(&mut self, hour: f32) {
         if let Some(is_night) = self.calendar.set_hour(hour) {
             self.events.push(SimEvent::DayPhaseChanged { is_night });

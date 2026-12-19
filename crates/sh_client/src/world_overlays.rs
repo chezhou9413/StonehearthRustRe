@@ -11,7 +11,7 @@ use crate::ui_assets::UiTextures;
 
 mod conversation;
 
-// 原版石炉玩家居民红心血量精灵（0..8 扇形缺口 + 满血）
+//玩家居民红心血量精灵（0..8 扇形缺口 + 满血）
 const PLAYER_HEARTS: [&str; 10] = [
     "stonehearth/data/horde/materials/thoughts/health/hearts/heart_0_8.png",
     "stonehearth/data/horde/materials/thoughts/health/hearts/heart_1_8.png",
@@ -25,7 +25,7 @@ const PLAYER_HEARTS: [&str; 10] = [
     "stonehearth/data/horde/materials/thoughts/health/hearts/heart_full.png",
 ];
 
-// 原版石炉倒地濒死/毅力空心血量精灵（hearts_empty）
+//倒地濒死/毅力空心血量精灵（hearts_empty）
 const GUTS_HEARTS: [&str; 10] = [
     "stonehearth/data/horde/materials/thoughts/health/hearts_empty/heart_0_8.png",
     "stonehearth/data/horde/materials/thoughts/health/hearts_empty/heart_1_8.png",
@@ -39,7 +39,7 @@ const GUTS_HEARTS: [&str; 10] = [
     "stonehearth/data/horde/materials/thoughts/health/hearts_empty/heart_full.png",
 ];
 
-// 原版石炉敌对怪物/NPC 银白心血量精灵（hearts_white）
+//敌对怪物/NPC 银白心血量精灵（hearts_white）
 const NPC_HEARTS: [&str; 10] = [
     "stonehearth/data/horde/materials/thoughts/health/hearts_white/heart_0_8.png",
     "stonehearth/data/horde/materials/thoughts/health/hearts_white/heart_1_8.png",
@@ -62,7 +62,7 @@ const ICON_SLEEPY: &str = "stonehearth/data/horde/materials/thoughts/sleepy.png"
 const THOUGHT_LIKE: &str = "stonehearth/data/horde/materials/thoughts/thought_like_empty_512.png";
 const THOUGHT_LOVE: &str = "stonehearth/data/horde/materials/thoughts/thought_love_empty_512.png";
 
-// 原版 53×90 心形贴图内部有效非透明区域（y=20..68），裁切留白后紧凑贴合头顶
+//53×90 心形贴图内部有效非透明区域（y=20..68），裁切留白后紧凑贴合头顶
 const HEART_UV: Rect = Rect::from_min_max(Pos2::new(0.0, 20.0 / 90.0), Pos2::new(1.0, 68.0 / 90.0));
 const FULL_UV: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
 
@@ -122,7 +122,7 @@ pub fn draw_world_overlays(
     let eye = camera.eye_position();
     let max_dist2 = 95.0_f32 * 95.0;
 
-    // 1. 居民头顶原版红心/毅力空心血量、倒地救援提示、工坊制作进度与原版思绪/对话气泡
+    //在居民头顶显示健康、救援、制作进度和交谈气泡。
     for c in &world.citizens {
         let mut pose = motion.sample(c.id, Pose::citizen(c));
         if !cut.entity_visible(pose.pos.floor().as_ivec3()) {
@@ -136,7 +136,7 @@ pub fn draw_world_overlays(
         if d2 > max_dist2 && !is_sel {
             continue;
         }
-        // 对齐原版 ATTOVERCOG 骨骼高度（站立 3.60 格稳居发型/头盔上方，绝不遮挡五官）
+        //气泡锚点位于发型和头盔上方。
         let head_height = if c.is_incapacitated() { 1.95 } else { 3.60 };
         let Some(anchor) = project_to_screen(vp, pose.pos + Vec3::Y * head_height, screen) else {
             continue;
@@ -245,7 +245,7 @@ pub fn draw_world_overlays(
             stack_y += 10.0;
         }
 
-        //睡眠和吹哨按原版动作挂点投影，使用模型的实际朝向和缩放。
+        //睡眠和吹哨按动作挂点投影，使用模型的实际朝向和缩放。
         let effect = match pose.anim_state {
             sh_sim::AnimState::Sleep if !c.is_incapacitated() && !c.task.resting_from_injury() => Some(&textures.sleep),
             sh_sim::AnimState::Whistle => Some(&textures.whistle),
@@ -284,7 +284,7 @@ pub fn draw_world_overlays(
             let alpha = (remaining / 0.35).clamp(0.0, 1.0);
             let tint = Color32::from_rgba_unmultiplied(255, 255, 255, (alpha * 255.0).round() as u8);
             let bubble_side = (38.0 * px_scale).clamp(26.0, 50.0);
-            // 当同时有血量红心时按原版 thought_bubble_base 向右上方微移，避免重叠
+            //当同时有血量红心时按 thought_bubble_base 向右上方微移，避免重叠
             let shift_x = if heart_shown_w > 0.0 { heart_shown_w * 0.45 } else { 0.0 };
             let tail_anchor = Pos2::new(anchor.x + shift_x, anchor.y - stack_y);
             draw_vanilla_bubble(
@@ -447,7 +447,7 @@ pub fn draw_world_overlays(
         }
     }
 
-    // 3. 选中施工建筑的建造进度条
+    //在选中的建筑上方显示施工进度。
     if let Some(SelectedTarget::Building(bid)) = selected
         && let Some(site) = world.buildings.iter().find(|b| b.id == bid)
         && !matches!(site.phase, ConstructionPhase::Completed | ConstructionPhase::Demolishing)
@@ -509,15 +509,12 @@ pub fn draw_world_overlays(
         }
     }
 
-    // 5. 已插下的战斗小队 3D 战术旗帜悬浮标识（无缺字 emoji，纯清晰中文标签与小队配色条）
-    for (pi, party) in world.town(world.viewer).parties.iter().enumerate() {
-        let Some(pos) = party.banner_position() else {
-            continue;
-        };
+    //用小队颜色标出地图上的战旗。
+    for (target, player, party, pos) in crate::ui::ownership::flags(world) {
         if !cut.entity_visible(pos.floor().as_ivec3()) {
             continue;
         }
-        let is_sel = selected == Some(SelectedTarget::Party(pi as u8));
+        let is_sel = selected == Some(target);
         if pos.distance_squared(eye) > 130.0 * 130.0 && !is_sel {
             continue;
         }
@@ -529,8 +526,10 @@ pub fn draw_world_overlays(
                 sh_sim::PartyOrder::Patrol(_) => "巡逻",
                 sh_sim::PartyOrder::None => continue,
             };
-            let label = format!("{} · {order_tag}", party.name);
-            let col = Color32::from_rgb(party.color_rgb[0], party.color_rgb[1], party.color_rgb[2]);
+            let (label, [r, g, b]) = if world.players.len() > 1 {
+                (format!("{} · {} · {order_tag}", player.display_name, party.name), player.color_rgb)
+            } else { (format!("{} · {order_tag}", party.name), party.color_rgb) };
+            let col = Color32::from_rgb(r, g, b);
             let galley = painter.layout_no_wrap(label, FontId::proportional(11.5), Color32::WHITE);
             let rect = Rect::from_center_size(anchor, galley.size() + EguiVec2::new(14.0, 5.0));
             painter.rect_filled(rect, 4.0, Color32::from_rgba_unmultiplied(22, 22, 26, 222));
@@ -549,7 +548,19 @@ pub fn draw_world_overlays(
         }
     }
 
-    // 6. 敌方营地名牌/停火徽标、受损可破坏建筑银白心血量与来访旅人金色名牌
+    for ping in &world.signal_pings {
+        let pos = Vec3::from_array(ping.pos) + Vec3::Y * 5.0;
+        if let Some(anchor) = project_to_screen(vp, pos, screen) {
+            let [r, g, b] = ping.color_rgb;
+            let label = painter.layout_no_wrap(format!("{} · 信号", ping.sender_name), FontId::proportional(13.0), Color32::WHITE);
+            let rect = Rect::from_center_size(anchor, label.size() + EguiVec2::new(12.0, 6.0));
+            painter.rect_filled(rect, 3.0, Color32::from_black_alpha(205));
+            painter.rect_stroke(rect, 3.0, Stroke::new(1.5_f32, Color32::from_rgb(r, g, b)), egui::StrokeKind::Outside);
+            painter.galley(rect.min + EguiVec2::new(6.0, 3.0), label, Color32::WHITE);
+        }
+    }
+
+    //敌方营地名牌、停火徽标和来访旅人名牌。
     for camp in world.known_enemy_camps() {
         let base = Vec3::from_array(camp.center);
         if !cut.entity_visible(base.floor().as_ivec3()) || base.distance_squared(eye) > 130.0 * 130.0 {
@@ -628,7 +639,7 @@ pub fn draw_world_overlays(
     }
 }
 
-// 绘制原版 8 扇区心形血量精灵，并可选附加小队色标棱块
+//绘制 8 扇区心形血量精灵，并可选附加小队色标棱块
 #[allow(clippy::too_many_arguments)]
 fn draw_heart_sprite(
     ctx: &egui::Context,
@@ -722,7 +733,7 @@ fn draw_vanilla_bubble(
                 BubbleKind::ChatNeutral => SPEECH_NEU,
                 _ => SPEECH_NEG,
             };
-            // 原版对话气泡尖角位于底部 x=0.56 处，令尖角准确指向居民头顶
+            //对话气泡尖角位于底部 x=0.56 处，令尖角准确指向居民头顶
             let rect = Rect::from_min_size(
                 Pos2::new(tail_anchor.x - side * 0.56, tail_anchor.y - side),
                 EguiVec2::splat(side),
@@ -741,7 +752,7 @@ fn draw_vanilla_bubble(
                 BubbleKind::Hungry => (THOUGHT_BG, ICON_HUNGRY, 0.46_f32),
                 _ => (THOUGHT_BG, ICON_SLEEPY, 0.44_f32),
             };
-            // 原版 thought_empty_512.png 底部云点位于 x=0.56，云框居中于 (0.46, 0.34)
+            //thought_empty_512.png 底部云点位于 x=0.56，云框居中于 (0.46, 0.34)
             let rect = Rect::from_min_size(
                 Pos2::new(tail_anchor.x - side * 0.56, tail_anchor.y - side),
                 EguiVec2::splat(side),
@@ -758,7 +769,7 @@ fn draw_vanilla_bubble(
     }
 }
 
-//已呼救的伤员显示原版请求图标，其他阶段用颜色区分。
+//已呼救的伤员显示请求图标，其他阶段用颜色区分。
 fn draw_rescue_badge(
     painter: &egui::Painter,
     center: Pos2,

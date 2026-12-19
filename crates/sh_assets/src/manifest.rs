@@ -159,7 +159,7 @@ impl ModRegistry {
             }
         }
 
-        // 第二阶段：别名全齐后将 overrides 与 mixintos 统一展开到规范 VFS 路径，同时保留原始别名键
+        //别名收齐后再展开覆盖和合并路径，同时保留原始别名键。
         for (ns, src, dst) in raw_overrides {
             let src_ref = resolve_manifest_ref(&ns, &src, &reg.namespaces);
             let dst_ref = resolve_manifest_ref(&ns, &dst, &reg.namespaces);
@@ -239,8 +239,10 @@ impl ModRegistry {
         }).collect();
         let fixtures: Vec<_> = resources.items.iter().filter_map(|def| {
             let f = def.meta.furniture.as_ref()?;
-            (f.is_bed || f.is_chair || f.safety_point).then_some((&def.uri, f.is_bed, f.is_chair, f.safety_point, f.mount_offset.to_array(), &f.mounted_qb,
-                f.bed_score, f.shelter_threshold, f.footprint.to_array()))
+            (f.is_bed || f.is_chair || f.safety_point || f.is_window || f.placeable_on_windows).then_some((
+                &def.uri, f.is_bed, f.is_chair, f.safety_point, f.mount_offset.to_array(), &f.mounted_qb,
+                f.bed_score, f.shelter_threshold, f.footprint.to_array(), f.is_window, f.placeable_on_windows,
+                f.portal_cut.map(|(lo, hi)| (lo.to_array(), hi.to_array()))))
         }).collect();
         let lamps: Vec<_> = resources.items.iter().filter_map(|def| {
             let lamp = def.meta.lamp.as_ref()?;
@@ -312,8 +314,10 @@ impl ModRegistry {
             .map(|(kingdom, packs)| {
                 let content: Vec<_> = packs.iter().map(|pack| (&pack.key, pack.items.iter()
                     .map(|item| (item.resource, item.amount, item.gold)).collect::<Vec<_>>())).collect();
+                //按固定猎物编号校验顺序和等级，名称与图标由各端的本地资源决定。
+                let trapping = kingdom.trapping_options.each_ref().map(|option| (option.ordinal, option.level));
                 (kingdom.starting_talisman, kingdom.starting_resource, content, &kingdom.pet_names,
-                    &kingdom.trapping_options, kingdom.hostile_to_animals)
+                    trapping, kingdom.hostile_to_animals)
             }).collect();
         //怪物表使用散列索引，按模板标识排序后再纳入联机校验。
         let mut enemy_moves: Vec<_> = vanilla.monsters_gm.monsters.values().map(|d| (&d.key, (
@@ -517,7 +521,7 @@ impl ModRegistry {
     }
 }
 
-//原版部分职业定义允许尾逗号。仅替换字符串外、值与闭合括号之间的逗号，保留报错行列。
+//部分职业定义允许尾逗号。仅替换字符串外、值与闭合括号之间的逗号，保留报错行列。
 fn normalize_game_commas(text: &mut String) {
     let mut quoted = false;
     let mut previous = None;
@@ -635,7 +639,7 @@ pub fn resolve_file_expr_ns(
     normalize_vfs_path(&format!("{base_dir}/{inner}"))
 }
 
-// 规范化 VFS 路径，消除 `.` 与 `..`
+//解析虚拟路径中的 `.` 和 `..`。
 pub fn normalize_vfs_path(path: &str) -> String {
     let replaced = path.replace('\\', "/");
     let mut parts: Vec<&str> = Vec::new();
@@ -651,7 +655,7 @@ pub fn normalize_vfs_path(path: &str) -> String {
     parts.join("/")
 }
 
-// 深度合并 JSON 对象（严格遵循 Stonehearth mixin/mixinto 规则：数组追加，支持 mixintypes remove/override）
+//递归合并对象并追加数组，按 mixintypes 处理删除和覆盖。
 pub fn merge_json(base: &mut Value, overlay: Value) {
     match (base, overlay) {
         (Value::Object(base_map), Value::Object(mut overlay_map)) => {

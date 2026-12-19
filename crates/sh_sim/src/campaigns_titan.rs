@@ -193,7 +193,7 @@ impl GameWorld {
         }
     }
 
-    //与原版实体组件相同，每五分钟蓄能五点，播放完发射动作后由 1% 重启。
+    //每五分钟蓄能五点，发射动作结束后从 1% 重新蓄能。
     fn step_slayer(&mut self, owner: u8, dt: f32) {
         if self.slayer_position(owner).is_none() { return; }
         let c = &mut self.towns[owner as usize].story.titan;
@@ -235,7 +235,7 @@ impl GameWorld {
         }
     }
 
-    //让客户端按原版动作播放施法及其声音。
+    //让客户端按动作播放施法及其声音。
     fn show_titan_cast(&mut self) {
         if let Some(boss) = self.hostiles.iter_mut().find(|m| m.kind == MonsterKind::TitanGary) {
             boss.attack_anim_timer = boss.kind.attack_anim_duration();

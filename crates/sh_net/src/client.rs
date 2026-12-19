@@ -1,9 +1,10 @@
 use std::collections::VecDeque;
-use std::net::TcpStream;
+mod connection;
+pub use connection::PendingConnection;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use glam::{IVec3, Vec3};
 use sh_assets::defs::{CropCatalog, ResourceCatalog};
 use sh_assets::palette::Season;
@@ -34,6 +35,7 @@ pub struct RemoteClientSession {
     pub restock_result: Option<(u32, Result<String, String>)>,
     pub furniture_result: Option<sh_sim::installation::PlacementResult>,
     pub rejected_promotion: Option<(u32, String)>,
+    pub rejected_camp: Option<String>,
     pub exported_crew: Option<Result<sh_sim::ReEmbarkCrew, String>>,
     pub recovered_crew: Option<sh_sim::ReEmbarkCrew>,
     tx_out: Sender<ClientPacket>,
@@ -47,21 +49,15 @@ pub struct RemoteClientSession {
 }
 
 impl RemoteClientSession {
-    // 发起异步 TCP_NODELAY 连接并发送 Hello 握手包
+    //主界面确认仍要加入后才发送握手包。
     pub fn connect(
-        server_addr: String,
+        pending: PendingConnection,
         player_name: String,
         town_name: String,
         kingdom: KingdomKind,
         catalog: crate::SessionCatalog,
     ) -> Result<Self, String> {
-        let stream = TcpStream::connect_timeout(
-            &server_addr
-                .parse()
-                .map_err(|e| format!("服务器地址格式无效 ({server_addr}): {e}"))?,
-            Duration::from_secs(4),
-        )
-        .map_err(|e| format!("连接服务器 {server_addr} 失败: {e}"))?;
+        let (server_addr, stream) = pending.finish()?;
         let _ = stream.set_nodelay(true);
         let mut write_stream = stream.try_clone().map_err(|e| e.to_string())?;
         let mut read_stream = stream;
@@ -77,24 +73,44 @@ impl RemoteClientSession {
             kingdom_idx: kingdom as u8,
         });
 
+        let failures = tx_in.clone();
         thread::spawn(move || {
             while let Ok(pkt) = rx_out.recv() {
-                if write_packet(&mut write_stream, &pkt).is_err() {
+                if let Err(err) = write_packet(&mut write_stream, &pkt) {
+                    let stage = if matches!(pkt, ClientPacket::Hello { .. }) { "入房请求" } else { "联机数据" };
+                    let _ = failures.send(ServerPacket::Kicked(format!("发送{stage}失败，{err}")));
+                    break;
+                }
+                if matches!(pkt, ClientPacket::Disconnect) {
                     break;
                 }
             }
+            let _ = write_stream.shutdown(std::net::Shutdown::Both);
         });
 
         thread::spawn(move || {
+            let mut stage = "等待房主确认入房";
             loop {
                 match read_packet::<ServerPacket>(&mut read_stream) {
                     Ok(pkt) => {
-                        if tx_in.send(pkt).is_err() {
+                        match &pkt {
+                            ServerPacket::Welcome { .. } => stage = "接收初始地图",
+                            ServerPacket::WorldSnapshot(_) => stage = "同步世界",
+                            _ => {}
+                        }
+                        //房主发出拒绝原因后会关闭连接，不能再把正常关闭当成第二次错误。
+                        let terminal = matches!(pkt, ServerPacket::Kicked(_));
+                        if tx_in.send(pkt).is_err() || terminal {
                             break;
                         }
                     }
-                    Err(e) => {
-                        let _ = tx_in.send(ServerPacket::Kicked(format!("与服务器连接已断开: {e}")));
+                    Err(err) => {
+                        let reason = if err.kind() == std::io::ErrorKind::UnexpectedEof {
+                            format!("{stage}时连接关闭，未收到完整回复。请查看房主联机日志。")
+                        } else {
+                            format!("{stage}失败，{err}")
+                        };
+                        let _ = tx_in.send(ServerPacket::Kicked(reason));
                         break;
                     }
                 }
@@ -113,6 +129,7 @@ impl RemoteClientSession {
             restock_result: None,
             furniture_result: None,
             rejected_promotion: None,
+            rejected_camp: None,
             exported_crew: None,
             recovered_crew: None,
             tx_out,
@@ -151,6 +168,7 @@ impl RemoteClientSession {
         let _ = self.tx_out.send(ClientPacket::Command(cmd));
     }
 
+    //主动退出后不再处理连接中残留的包。
     pub fn disconnect(&mut self) {
         let _ = self.tx_out.send(ClientPacket::Disconnect);
         self.state = ConnectionState::Disconnected;
@@ -166,6 +184,9 @@ impl RemoteClientSession {
         crops: &Arc<CropCatalog>,
         mut before_delta: impl FnMut(&GameWorld),
     ) -> Option<GameWorld> {
+        if self.state == ConnectionState::Disconnected {
+            return None;
+        }
         self.pose_age += dt;
         let mut rebuilt_world = None;
 
@@ -235,6 +256,7 @@ impl RemoteClientSession {
                         self.recovered_crew = Some(crew);
                     }
                 }
+                ServerPacket::CampDeclined(reason) => self.rejected_camp = Some(reason),
                 ServerPacket::PromotionDeclined { citizen_id, reason } => {
                     self.rejected_promotion = Some((citizen_id, reason));
                 }
@@ -252,6 +274,7 @@ impl RemoteClientSession {
                     }
                     self.last_error = Some(reason);
                     self.state = ConnectionState::Disconnected;
+                    break;
                 }
             }
         }

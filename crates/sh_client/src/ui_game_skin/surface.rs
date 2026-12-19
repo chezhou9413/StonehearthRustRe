@@ -18,7 +18,7 @@ fn tiled(start: f32, end: f32, tile: f32, mut draw: impl FnMut(f32, f32, f32, f3
     }
 }
 
-//四角、重复的四条边以及居中放大的背景来自同一张原版 PNG。
+//四角、重复的四条边以及居中放大的背景来自同一张 PNG。
 pub(crate) fn border_image(
     painter: &Painter,
     rect: Rect,

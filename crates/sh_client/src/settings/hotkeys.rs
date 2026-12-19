@@ -27,7 +27,7 @@ pub(crate) enum Command {
     Designer(BuildKey),
 }
 
-//第一列是持久化标识。原版未分配的建筑键仍留空，上下楼沿用现有的翻页键。
+//第一列是持久化标识。没有默认绑定的建筑按键留空，上下楼使用翻页键。
 pub(crate) type Binding = (&'static str, &'static str, &'static str, Command);
 use Command::*;
 use BuildKey::*;

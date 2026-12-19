@@ -373,16 +373,8 @@ impl MovingObjects {
                     .then_some(p.qb_path.as_str())
             })
         });
-        let has_turret = world.defenses.iter().any(|d| {
-            d.is_turret && visible_sphere(Vec3::from_array(d.pos) + Vec3::Y, 3.0)
-        });
-        let has_clamp = world.defenses.iter().any(|d| {
-            !d.is_turret && visible_sphere(Vec3::from_array(d.pos) + Vec3::Y * 0.5, 3.0)
-        });
         let has_critter_trap = world.trapping_zones.iter().any(|tz| !tz.traps.is_empty());
         for path in camps
-            .chain(has_turret.then_some(super::STRUCTURE_MODEL))
-            .chain(has_clamp.then_some(super::CLAMP_TRAP_MODEL))
             .chain([true, false].into_iter().filter(|_| has_critter_trap).map(|armed| world.trapping_model(armed)))
             .chain(world.pasture_zones.iter().filter(|p| !p.feed_piles.is_empty())
                 .filter_map(|p| p.definition(&world.resources).map(|d| d.feed_model.as_str())))

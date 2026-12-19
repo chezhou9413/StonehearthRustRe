@@ -14,7 +14,7 @@ pub(super) struct Flash {
 }
 
 impl Flash {
-    //原版晋升和净化都从两条颜色曲线之间取样。
+    //晋升和净化都从两条颜色曲线之间取样。
     pub(super) fn read(light: &Value, track: &Value, offset: Vec3) -> Option<Self> {
         let colors = &light["color"]["over_lifetime"]["values"];
         let duration = light["duration"].as_f64()? as f32 / 1000.0;

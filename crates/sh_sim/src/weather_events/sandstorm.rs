@@ -7,7 +7,7 @@ use crate::embark::GameModeKind;
 use crate::farming::FarmPlotState;
 use crate::{GameWorld, VoxelWorld};
 
-//原版脚本从负十二点五到正十二点五，首尾都生成一条沙带。
+//脚本从负十二点五到正十二点五，首尾都生成一条沙带。
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Sandstorm {
     pub fronts: [Option<Vec3>; 26],

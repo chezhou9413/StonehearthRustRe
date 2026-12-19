@@ -3,7 +3,7 @@ use crate::storage::ItemQuality;
 use crate::{GameWorld, ResourceId, TownBannerBuff};
 use std::collections::BTreeMap;
 
-//原版让建城旗帜以信物形态随行，转化目标来自旗帜实体自己的配置。
+//让建城旗帜以信物形态随行，转化目标来自旗帜实体自己的配置。
 fn banner_token(world: &GameWorld, owner: u8) -> Option<ResourceId> {
     let uri = match world.town(owner).banner_buff {
         TownBannerBuff::None => return None,
@@ -15,7 +15,7 @@ fn banner_token(world: &GameWorld, owner: u8) -> Option<ResourceId> {
     world.resources.find(banner.meta.reembark_version.as_deref()?)
 }
 
-//按原版物品栏将可出售货物、金币和特殊传承合并。每种特殊传承同档最多列一件。
+//按物品栏将可出售货物、金币和特殊传承合并。每种特殊传承同档最多列一件。
 pub fn crew_supplies(world: &GameWorld, owner: u8) -> BTreeMap<(String, ItemQuality), u32> {
     let mut items: BTreeMap<_, _> = world.sale_counts(owner).into_iter()
         .map(|((key, quality), n)| ((key.to_owned(), quality), n)).collect();
@@ -58,7 +58,7 @@ pub(super) fn validate(world: &GameWorld, owner: u8, items: &[ReEmbarkItem]) -> 
     Ok(())
 }
 
-//原版在散场后按清单重新查找可出售库存。旗帜和友谊锣本体不在此清单中。
+//在散场后按清单重新查找可出售库存。旗帜和友谊锣本体不在此清单中。
 pub(super) fn settle(world: &mut GameWorld, owner: u8, items: Vec<ReEmbarkItem>) {
     for row in items {
         if row.key == GOLD_BAG {

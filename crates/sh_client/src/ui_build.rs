@@ -10,7 +10,7 @@ use sh_assets::AssetDatabase;
 use sh_assets::building_template::{BuildMaterial, BuildVoxelKind};
 use sh_sim::{GameWorld, KingdomKind};
 
-// 材质画刷面板的六大建筑部件页签（对应原版 material_list.html）
+//建筑部件的材质画刷页签。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum MaterialStructureTab {
     #[default]

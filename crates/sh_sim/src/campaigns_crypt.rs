@@ -25,7 +25,7 @@ impl GameWorld {
         self.calendar.elapsed_days as f32 * 24.0 + self.calendar.hour
     }
 
-    //墓室、围栏与墓碑全部使用原版布局，在能走到所有构件的位置建立据点。
+    //墓室、围栏与墓碑全部使用布局，在能走到所有构件的位置建立据点。
     pub(crate) fn place_crypt(&mut self, owner: u8, name: &str) -> Option<u32> {
         let data = self.resources.vanilla.clone().expect("墓穴需要战役数据");
         let rules = &data.crypt;

@@ -71,7 +71,7 @@ fn matches_term(view: &RecipeView<'_>, rec: &ResolvedRecipe, term: &str) -> bool
         })
 }
 
-//按原版分类顺序、等级和本地化名称排列，搜索过滤后再同步选中配方，避免右侧残留已隐藏配方。
+//按分类顺序、等级和本地化名称排列，搜索过滤后再同步选中配方，避免右侧残留已隐藏配方。
 pub(super) fn matching<'a>(view: &RecipeView<'a>, state: &mut WorkshopPage) -> Vec<&'a ResolvedRecipe> {
     let query = state.search.trim().to_lowercase();
     let mut recipes: Vec<_> = view.world.workshop_recipes(view.owner, view.job)

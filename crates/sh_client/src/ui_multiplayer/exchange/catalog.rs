@@ -1,44 +1,120 @@
 use std::collections::HashMap;
-use egui::{Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, FontId, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{GameWorld, shop::encode_sale_key, storage::ItemQuality};
-use crate::{ui::UiActions, ui_assets::UiTextures, ui_build_designer::{card_clicked, scrolled_since_press}, ui_hud::skin::fitted_caption};
+use crate::{ui::UiActions, ui_assets::UiTextures, ui_build_designer::{card_clicked, scrolled_since_press},
+    ui_game_skin::{SkinButtonStyle, skin_button_variant}, ui_hud::skin};
+use super::{Filters, GOLD, SHORT};
 
-const ROW_H: f32 = 44.0;
-const GOLD: Color32 = Color32::from_rgb(232, 194, 82);
-const RED: Color32 = Color32::from_rgb(220, 74, 74);
-const RED_TEXT: Color32 = Color32::from_rgb(255, 132, 132);
-const MUTED: Color32 = Color32::from_rgb(164, 170, 182);
+const CELL: f32 = 52.0;
+const MUTED: Color32 = Color32::from_rgb(178, 171, 158);
 
-//每行只对应一种物品和一个品质，提交时才生成交易标识。
-struct CatalogRow { def_idx: usize, quality: ItemQuality, stock: u32, selected: u32 }
+//同种商品分品质保留库存和报价，筛选只影响上面的库存。
+struct CatalogRow { def_idx: usize, quality: ItemQuality, stock: u32, selected: u32, visible: bool }
 
-//绘制单边交易商品清单，支持多关键词过滤、分品质展示与虚拟化滚动。
-pub(super) fn draw(
-    ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
-    owner: u8, items: &mut Vec<(String, u32)>, search: &str, selected_only: bool, actions: &mut UiActions,
-) {
-    let rows = collect_rows(world, owner, items, search, selected_only);
+//两块货架共用一次库存查询。补货或预约改变库存时仍能从报价中移除缺货品。
+pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
+    owner: u8, items: &mut Vec<(String, u32)>, filter: &mut Filters, actions: &mut UiActions) -> bool {
+    let rows = collect_rows(world, owner, items, &filter.search);
+    let available: Vec<_> = rows.iter().filter(|r| r.visible && r.stock > r.selected).collect();
+    let chosen: Vec<_> = rows.iter().filter(|r| r.selected > 0).collect();
+    let area = ui.available_rect_before_wrap();
+    let height = area.height() - 76.0;
+    let stock = Rect::from_min_size(area.min, vec2(area.width(), height * 0.58));
+    let offer = Rect::from_min_max(stock.left_bottom() + vec2(0.0, 76.0), area.max);
+    for (rect, list, bottom) in [(stock, &available, false), (offer, &chosen, true)] {
+        ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(33, 30, 28));
+        skin::region(ui, rect.shrink(3.0), |ui| {
+            grid(ui, tex, assets, world, list, bottom, filter, actions);
+        });
+    }
+
+    let local = owner == world.viewer;
+    let current = rows.iter().find(|r| filter.selected == Some((r.def_idx, r.quality))
+        && (r.selected > 0 || r.visible));
+    let mut next = None;
+    for (i, adding) in [true, false].into_iter().enumerate() {
+        let rect = Rect::from_min_size(stock.left_bottom() + vec2(0.0, 4.0 + i as f32 * 35.0), vec2(area.width(), 32.0));
+        let label = match (local, adding) {
+            (true, true) => "交付", (false, true) => "索取",
+            (true, false) => "撤回", (false, false) => "取消",
+        };
+        let text = if adding {
+            current.map(|r| format!("{} · {}", world.resources.items[r.def_idx].display_name, r.quality.label()))
+                .unwrap_or_else(|| "选择库存中的物品".to_owned())
+        } else {
+            format!("{} · {} 件", if local { "我方交付" } else { "我方收到" },
+                chosen.iter().map(|r| u64::from(r.selected)).sum::<u64>())
+        };
+        let caption = Rect::from_min_max(rect.min, rect.max - vec2(219.0, 0.0));
+        skin::fitted_caption(ui, caption, Align2::LEFT_CENTER, &text, 15.0, 11.0, if adding { Color32::WHITE } else { GOLD });
+        let enabled = current.is_some_and(|r| if adding { r.stock > r.selected } else { r.selected > 0 });
+        skin::region(ui, Rect::from_min_max(rect.right_top() - vec2(214.0, 0.0), rect.max), |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.add_enabled_ui(enabled, |ui| {
+                    for (n, title) in [(1, format!("{label} 1")), (10, format!("{label} 10")),
+                        (u32::MAX, if adding { "全部" } else { "移除" }.to_owned())] {
+                        let style = if adding { SkinButtonStyle::Green } else { SkinButtonStyle::Warn };
+                        if skin_button_variant(ui, tex, assets, &title, vec2(68.0, 31.0), style).clicked()
+                            && let Some(r) = current {
+                            next = Some(if adding { r.selected.saturating_add(n).min(r.stock) } else { r.selected.saturating_sub(n) });
+                        }
+                    }
+                });
+            });
+        });
+    }
+    if let (Some(r), Some(n)) = (current, next) {
+        set_count(items, &encode_sale_key(&world.resources.items[r.def_idx].uri, r.quality), n);
+        actions.small_click = true;
+    }
+    chosen.iter().all(|r| r.selected <= r.stock)
+}
+
+//按可见行绘制图标，选中键不随滚动、排序或同名货物的品质变化。
+fn grid(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
+    rows: &[&CatalogRow], bottom: bool, filter: &mut Filters, actions: &mut UiActions) {
     if rows.is_empty() {
-        let msg = if !search.trim().is_empty() { "无匹配商品" } else if selected_only { "暂无已选商品" } else { "暂无可交易商品" };
-        ui.painter().text(ui.available_rect_before_wrap().center(), Align2::CENTER_CENTER, msg, FontId::proportional(14.0), MUTED);
+        let label = if bottom { "尚未加入报价" } else if filter.search.is_empty() { "没有剩余库存" } else { "没有匹配的库存" };
+        ui.painter().text(ui.available_rect_before_wrap().center(), Align2::CENTER_CENTER, label, FontId::proportional(14.0), MUTED);
         return;
     }
-    let step = if ui.input(|i| i.modifiers.shift) { 5 } else { 1 };
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = 4.0;
-        ScrollArea::vertical().id_salt(("exchange_catalog", owner)).auto_shrink([false, false]).show_rows(ui, ROW_H, rows.len(), |ui, range| {
+    let cols = (((ui.available_width() - 14.0) / CELL) as usize).max(1);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ScrollArea::vertical().id_salt(("trade_grid", bottom)).auto_shrink([false, false])
+        .show_rows(ui, CELL, rows.len().div_ceil(cols), |ui, range| {
             let scrolled = scrolled_since_press(ui, ui.cursor().top());
-            let width = (ui.available_width() - 2.0).max(200.0);
-            for row in &rows[range] {
-                draw_row(ui, tex, assets, world, row, width, step, scrolled, items, actions);
+            for line in range {
+                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), CELL), Sense::hover());
+                for (i, r) in rows[line * cols..].iter().take(cols).enumerate() {
+                    let def = &world.resources.items[r.def_idx];
+                    let rect = Rect::from_min_size(row.min + vec2(i as f32 * CELL, 0.0), vec2(CELL, CELL)).shrink(2.0);
+                    let key = (r.def_idx, r.quality);
+                    let resp = ui.interact(rect, ui.id().with((bottom, key)), Sense::click());
+                    if card_clicked(&resp, scrolled) {
+                        filter.selected = Some(key);
+                        actions.small_click = true;
+                    }
+                    let shortage = r.stock < r.selected;
+                    let (bg, fg) = quality_colors(r.quality as u8);
+                    let border = if shortage { SHORT } else if filter.selected == Some(key) { GOLD }
+                        else if resp.hovered() { Color32::WHITE } else { bg };
+                    ui.painter().rect(rect, 2.0, bg.gamma_multiply(0.6), Stroke::new(2.0_f32, border), StrokeKind::Inside);
+                    skin::icon(ui, &tex.resource_icon(ui.ctx(), assets, def.id), rect.shrink(5.0), Color32::WHITE);
+                    let count = if bottom { r.selected } else { r.stock - r.selected };
+                    let badge = Rect::from_min_max(rect.min + vec2(3.0, 29.0), rect.max - vec2(2.0, 2.0));
+                    ui.painter().rect_filled(badge, 1.0, Color32::from_black_alpha(182));
+                    skin::fitted_caption(ui, badge, Align2::RIGHT_CENTER, &count.to_string(), 14.0, 10.0, if shortage { SHORT } else { fg });
+                    resp.on_hover_text(format!("{} · {}\n可用 {} 件 · 已选 {} 件{}", def.display_name, r.quality.label(),
+                        r.stock, r.selected, if shortage { "\n库存不足，请减少报价" } else { "" }));
+                }
             }
         });
-    });
 }
 
 //汇总可用或已选商品并按名称、品质与资源键执行多关键词过滤。
-fn collect_rows(world: &GameWorld, owner: u8, items: &[(String, u32)], search: &str, selected_only: bool) -> Vec<CatalogRow> {
+fn collect_rows(world: &GameWorld, owner: u8, items: &[(String, u32)], search: &str) -> Vec<CatalogRow> {
     let selected: HashMap<_, _> = items.iter().filter_map(|(k, n)| Some((world.trade_item(k)?, *n))).collect();
     let terms: Vec<_> = search.split_whitespace().map(str::to_lowercase).collect();
     let stocks = world.trade_stock(owner);
@@ -49,12 +125,12 @@ fn collect_rows(world: &GameWorld, owner: u8, items: &[(String, u32)], search: &
         for (i, stock) in counts.into_iter().enumerate() {
             let quality = ItemQuality::from_u8((i + 1) as u8);
             let chosen = selected.get(&(def.id, quality)).copied().unwrap_or(0);
-            if chosen == 0 && (selected_only || stock == 0) { continue; }
-            if !terms.is_empty() {
+            if chosen == 0 && stock == 0 { continue; }
+            let visible = terms.is_empty() || {
                 let text = format!("{} {} {} {}", def.display_name, def.key, def.uri, quality.label()).to_lowercase();
-                if !terms.iter().all(|term| text.contains(term)) { continue; }
-            }
-            rows.push(CatalogRow { def_idx, quality, stock, selected: chosen });
+                terms.iter().all(|term| text.contains(term))
+            };
+            rows.push(CatalogRow { def_idx, quality, stock, selected: chosen, visible });
         }
     }
     rows.sort_by_key(|row| {
@@ -62,62 +138,6 @@ fn collect_rows(world: &GameWorld, owner: u8, items: &[(String, u32)], search: &
         (def.ordinal, def.display_name.as_str(), row.quality)
     });
     rows
-}
-
-//绘制单行商品卡片及右侧数量增减、全选或归零操作按钮。
-#[allow(clippy::too_many_arguments)]
-fn draw_row(
-    ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
-    row: &CatalogRow, width: f32, step: u32, scrolled: bool, items: &mut Vec<(String, u32)>, actions: &mut UiActions,
-) {
-    let def = &world.resources.items[row.def_idx];
-    let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
-    let (over, picked) = (row.selected > row.stock, row.selected > 0);
-    let (fill, stroke) = if over { (Color32::from_rgba_unmultiplied(150, 36, 36, 90), Stroke::new(1.5_f32, RED)) }
-        else if picked { (Color32::from_rgba_unmultiplied(160, 128, 36, 65), Stroke::new(1.5_f32, GOLD)) }
-        else { (Color32::from_rgba_unmultiplied(34, 38, 46, 210), Stroke::new(1.0_f32, Color32::from_rgb(62, 68, 78))) };
-    ui.painter().rect(rect, CornerRadius::same(5), fill, stroke, StrokeKind::Inside);
-    let icon_rect = Rect::from_min_size(pos2(rect.left() + 6.0, rect.center().y - 16.0), vec2(32.0, 32.0));
-    ui.painter().image(tex.resource_icon(ui.ctx(), assets, def.id).id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-    let cy = rect.center().y - 12.0;
-    let all_rect = Rect::from_min_size(pos2(rect.right() - 40.0, cy), vec2(34.0, 24.0));
-    let inc_rect = Rect::from_min_size(pos2(all_rect.left() - 28.0, cy), vec2(24.0, 24.0));
-    let qty_rect = Rect::from_min_size(pos2(inc_rect.left() - 40.0, cy), vec2(38.0, 24.0));
-    let dec_rect = Rect::from_min_size(pos2(qty_rect.left() - 26.0, cy), vec2(24.0, 24.0));
-    let (mid_left, mid_right) = (icon_rect.right() + 8.0, (dec_rect.left() - 8.0).max(icon_rect.right() + 48.0));
-    let accent_fg = if over { RED_TEXT } else if picked { GOLD } else { Color32::WHITE };
-    let _ = fitted_caption(ui, Rect::from_min_max(pos2(mid_left, rect.top() + 3.0), pos2(mid_right, rect.top() + 24.0)), Align2::LEFT_CENTER, &def.display_name, 15.0, 11.0, accent_fg);
-    let (badge_bg, badge_fg) = quality_colors(row.quality as u8);
-    let galley = ui.painter().layout_no_wrap(row.quality.label().to_owned(), FontId::proportional(11.0), badge_fg);
-    let badge_w = (galley.size().x + 8.0).clamp(32.0, 74.0);
-    let badge_rect = Rect::from_min_max(pos2(mid_left, rect.top() + 25.0), pos2((mid_left + badge_w).min(mid_right), rect.bottom() - 4.0));
-    ui.painter().rect_filled(badge_rect, CornerRadius::same(3), badge_bg);
-    ui.painter().galley(badge_rect.center() - galley.size() * 0.5, galley, badge_fg);
-    let stock_rect = Rect::from_min_max(pos2(badge_rect.right() + 6.0, badge_rect.top()), pos2(mid_right, badge_rect.bottom()));
-    let stock_text = if over { format!("可用 {} · 超 {}", row.stock, row.selected - row.stock) } else { format!("可用 {}", row.stock) };
-    let _ = fitted_caption(ui, stock_rect, Align2::LEFT_CENTER, &stock_text, 12.0, 10.0, if over { RED_TEXT } else { MUTED });
-    ui.painter().rect_filled(qty_rect, CornerRadius::same(4), if over { Color32::from_rgba_unmultiplied(120, 24, 24, 180) } else if picked { Color32::from_rgba_unmultiplied(92, 74, 22, 160) } else { Color32::from_rgba_unmultiplied(24, 27, 34, 180) });
-    let _ = fitted_caption(ui, qty_rect, Align2::CENTER_CENTER, &row.selected.to_string(), 13.0, 10.0, if picked { accent_fg } else { MUTED });
-    ui.interact(Rect::from_min_max(rect.min, pos2(dec_rect.left(), rect.bottom())), ui.id().with(("item", def.id, row.quality)), Sense::hover())
-        .on_hover_text(format!("{}（{}）\n可用 {} 件，已选 {} 件", def.display_name, row.quality.label(), row.stock, row.selected));
-    let (row_id, btn_border, clear) = (ui.id().with((def.id, row.quality)), Color32::from_rgb(112, 118, 132), row.selected >= row.stock);
-    let (all_label, all_accent, all_target) = if clear { ("清", if over { RED } else { GOLD }, 0) } else { ("全", GOLD, row.stock) };
-    let mut next = None;
-    if action_button(ui, row_id.with("dec"), dec_rect, "-", picked, btn_border, scrolled) { next = Some(row.selected.saturating_sub(step)); }
-    if action_button(ui, row_id.with("inc"), inc_rect, "+", row.selected < row.stock, btn_border, scrolled) { next = Some(row.selected.saturating_add(step).min(row.stock)); }
-    if action_button(ui, row_id.with("all"), all_rect, all_label, true, all_accent, scrolled) { next = Some(all_target); }
-    if let Some(count) = next { set_count(items, &encode_sale_key(&def.uri, row.quality), count); actions.small_click = true; }
-}
-
-//绘制数量操作按钮并在防滚动误触的点击时返回真。
-fn action_button(ui: &mut Ui, id: Id, rect: Rect, label: &str, enabled: bool, accent: Color32, scrolled: bool) -> bool {
-    let mut response = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
-    if enabled { response = response.on_hover_cursor(CursorIcon::PointingHand); }
-    let fill = if !enabled { Color32::from_rgb(38, 40, 46) } else if response.is_pointer_button_down_on() { Color32::from_rgb(92, 98, 114) } else if response.hovered() { Color32::from_rgb(76, 82, 96) } else { Color32::from_rgb(56, 60, 70) };
-    let (border, fg) = if enabled { (accent, Color32::WHITE) } else { (Color32::from_rgb(70, 74, 82), Color32::from_rgb(120, 124, 132)) };
-    ui.painter().rect(rect, CornerRadius::same(4), fill, Stroke::new(1.0_f32, border), StrokeKind::Inside);
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.0), fg);
-    enabled && card_clicked(&response, scrolled)
 }
 
 //更新指定商品的选中数量，归零时从列表中移除。

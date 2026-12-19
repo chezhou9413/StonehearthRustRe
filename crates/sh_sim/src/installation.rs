@@ -87,14 +87,6 @@ impl GameWorld {
         self.physical_units(owner, id).saturating_add(reserve)
     }
 
-    //成品账本可能按配方键或摆件实体名登记。
-    pub fn reserve_resource(&self, key: &str) -> Option<ResourceId> {
-        self.resources.find(key).or_else(|| crate::crafting::ALL_RECIPES.iter().find_map(|recipe| match recipe.output {
-            crate::crafting::CraftOutput::Item { key: k, placeable_uri: Some(uri), .. } if k == key => self.resources.find(uri),
-            _ => None,
-        }))
-    }
-
     //按工人真实领货的顺序分摊预约，避免不同遍历顺序把预约扣在不同账上。
     pub(crate) fn visit_free_accounts<'a>(&'a self, owner: u8, mut add: impl FnMut(&'a str, Option<ResourceId>, u32)) {
         let remote = if owner == 0 {
@@ -118,7 +110,7 @@ impl GameWorld {
         }
         let count = |(key, n): (&'a String, &u32)| {
             let free = *n - claims.get(key).copied().unwrap_or(0);
-            if free > 0 { add(key, self.reserve_resource(key), free); }
+            if free > 0 { add(key, self.resources.find(key), free); }
         };
         match remote {
             Some(items) => items.iter().for_each(count),
@@ -157,15 +149,14 @@ impl GameWorld {
         })
     }
 
-    //配方键、实体名和资源键依次核算，同名键只算一次，不能串用其他物品的短名。
+    //账本可按物品短键或完整别名登记，同名时只算一次。
     fn visit_fixture_accounts(&self, owner: u8, id: ResourceId, mut visit: impl FnMut(&str, u32)) {
         let def = self.resources.get(id);
-        let crafted = crate::crafting::craft_key_for_uri(&def.uri);
-        let keys = [crafted.as_str(), def.uri.as_str(), def.key.as_str()];
+        let keys = [def.key.as_str(), def.uri.as_str()];
         for (i, &key) in keys.iter().enumerate() {
             if keys[..i].contains(&key) { continue; }
             let n = self.reserve_count(owner, key);
-            if n == 0 || self.reserve_resource(key) != Some(id) { continue; }
+            if n == 0 || self.resources.find(key) != Some(id) { continue; }
             visit(key, n);
         }
     }

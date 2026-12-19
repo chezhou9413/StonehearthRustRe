@@ -155,7 +155,7 @@ impl ColonyLiveSnapshot {
     }
 }
 
-// 500 人压力测试核心性能采集器（精准统计耗时、FPS/1%Low、TPS、单帧模拟耗时、渲染批次与三线产出）
+//记录压力场景的帧率、模拟速度、绘制批次和居民产出。
 pub struct StressBenchState {
     pub phase: StressBenchPhase,
     pub init: StressColonyInit,
@@ -407,7 +407,7 @@ impl StressBenchState {
             self.snapshot = ColonyLiveSnapshot::capture(world);
             self.live_fps = self.win_frames as f32 / self.win_time;
             self.live_tps = self.win_ticks as f32 / self.win_time;
-            // 按实际执行的模拟步数计算单 Tick 耗时，杜绝高帧率零模拟帧稀释统计
+            //用实际执行的模拟步数计算平均耗时，排除没有推进模拟的帧。
             self.live_sim_ms = self.win_sim_ms / self.win_ticks.max(1) as f32;
             self.fps_chart.push(self.live_fps);
             self.tps_chart.push(self.live_tps);
@@ -424,7 +424,7 @@ impl StressBenchState {
         false
     }
 
-    // 结束采样、定格全部统计快照并弹出原版性能报告
+    //结束采样、定格全部统计快照并弹出性能报告
     pub fn finish(&mut self, world: &GameWorld) {
         if self.win_time > 0.05 && self.win_frames > 0 {
             self.fps_chart.push(self.win_frames as f32 / self.win_time);

@@ -14,7 +14,7 @@ pub(crate) struct Visit {
     phase: Phase,
 }
 
-//原版偷吃任务先到达、张望和进食，未被捕获的动物随后跑开。
+//偷吃任务先到达、张望和进食，未被捕获的动物随后跑开。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Phase {
     Approach,
@@ -54,7 +54,7 @@ impl WildCritter {
 }
 
 impl GameWorld {
-    //原版在设置第一处和每次尝试后独立抽取下一个间隔。
+    //在设置第一处和每次尝试后独立抽取下一个间隔。
     pub(super) fn next_lure_interval(&mut self, rocky: bool) -> f32 {
         let [min, max] = self.trapping_rules().interval(rocky);
         min + (max - min) * self.next_rand_f32()

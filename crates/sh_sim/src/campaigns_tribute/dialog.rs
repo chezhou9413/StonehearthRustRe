@@ -4,7 +4,7 @@ use sh_assets::vanilla::goblin_tribute::{Exit, Rules};
 use super::{GameWorld, Stage};
 use crate::{BulletinKind, SimEvent, campaigns_step::EVT_GOBLIN_SHAKEDOWN};
 
-//索要、备货和收取使用原版收集任务的三组按钮。
+//索要、备货和收取使用收集任务的三组按钮。
 fn options(stage: &Stage) -> Vec<String> {
     let common = |key: &str| t(&format!("stonehearth.ui.game.common.{key}"));
     let quest = |key: &str| t(&format!("stonehearth.ui.game.bulletin.collection_quest.{key}"));

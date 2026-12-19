@@ -16,7 +16,7 @@ pub struct JobPanic {
 }
 
 impl JobPanic {
-    //原版胆怯行为包同时包含受击观察和视野避险。
+    //胆怯行为包同时包含受击观察和视野避险。
     pub(in crate::vanilla) fn read(item: &Value) -> Result<Option<Self>> {
         let Some(packs) = item.pointer("/components/stonehearth:equipment_piece/injected_ai/ai_packs")
             .and_then(Value::as_array) else { return Ok(None) };
@@ -35,7 +35,7 @@ fn health_fraction(value: &Value) -> Result<f32> {
         .ok_or_else(|| AssetError::Definition("恐慌生命阈值必须在 0 到 1 之间".into()))
 }
 
-//人类模板覆盖观察距离，其他职业沿用原版观察器的默认范围。
+//人类模板覆盖观察距离，其他职业沿用观察器的默认范围。
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct PanicRules {
     pub threshold: f32,

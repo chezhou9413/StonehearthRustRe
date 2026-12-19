@@ -86,7 +86,7 @@ impl GameWorld {
                             if book > 0 { plan.reserve.push((entry.to_owned(), book)); }
                             needed -= book;
                         };
-                        if let Some(id) = self.reserve_resource(key) {
+                        if let Some(id) = self.resources.find(key) {
                             self.visit_free_fixture_accounts(owner, id, allocate);
                             available = available.saturating_add(stock[id.0 as usize]);
                             plan.take(&mut stock, id, needed);

@@ -5,9 +5,11 @@ use sh_sim::{VoxelRayHit, VoxelWorld};
 
 use super::{BuildingDraft, draft::DraftVoxel};
 
-//配件的支撑面可以横跨草图和场景中已有的固定表面。
-pub(super) fn supported(voxels: &HashMap<IVec3, DraftVoxel>, terrain: &VoxelWorld, p: IVec3) -> bool {
-    voxels.contains_key(&p) || terrain.fixture_support_at(p)
+//挂件可以横跨墙体与同向窗框，其他配件仍需要完整的墙面或底面。
+pub(super) fn supported(voxels: &HashMap<IVec3, DraftVoxel>, terrain: &VoxelWorld, p: IVec3,
+    normal: IVec3, spec: &sh_assets::vanilla::items::FurnitureSpec, windows: &[sh_assets::vanilla::fixtures::WindowFrame]) -> bool {
+    voxels.contains_key(&p) || terrain.supports_fixture(p, normal, spec)
+        || spec.placeable_on_windows && windows.iter().any(|w| w.axis == normal.abs() && w.contains(p))
 }
 
 //楼板被移除时，之前被挡住的挑檐也需要重新检查地图边界和家具占地。
@@ -21,15 +23,17 @@ pub(crate) fn check_geometry(voxels: &HashMap<IVec3, DraftVoxel>, fixtures: &[Bl
 
 //用安装后的实际碰撞区域检查配件与整座草图。门窗占开口内部，普通配件须有完整的背板或底面。
 fn check_fixtures<'a>(voxels: &HashMap<IVec3, DraftVoxel>,
-    fixtures: impl IntoIterator<Item = &'a BlueprintFixture>, terrain: &VoxelWorld, catalog: &ResourceCatalog,
+    fixtures: impl IntoIterator<Item = &'a BlueprintFixture> + Clone, terrain: &VoxelWorld, catalog: &ResourceCatalog,
 ) -> Result<(), &'static str> {
+    let windows: Vec<_> = fixtures.clone().into_iter().filter_map(|f| f.window_frame(catalog)).collect();
     let mut occupied = HashSet::new();
     for f in fixtures {
         let spec = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
             .ok_or("缺少配件的摆放数据")?;
         let normal = f.support_normal();
         if !(f.wall_mounted && spec.portal_cut.is_some())
-            && !spec.fixture_support(f.rotation_deg, normal).all(|d| supported(voxels, terrain, f.local_pos + d))
+            && !spec.fixture_support(f.rotation_deg, normal).all(|d|
+                supported(voxels, terrain, f.local_pos + d, normal, spec, &windows))
         {
             return Err(if f.wall_mounted { "背后的墙面不足以承托整件配件" } else { "家具底部需要连续的地面或楼板" });
         }
@@ -67,8 +71,13 @@ impl BuildingDraft {
         } else {
             return Err("这件家具只能放在水平表面");
         };
+        let mut backing = hit.cell;
+        if spec.placeable_on_windows && let Some(frame) = self.fixtures.iter().filter_map(|f| f.window_frame(catalog))
+            .find(|w| w.contains(hit.cell)).or_else(|| terrain.window_at(hit.cell)) {
+            backing = frame.align(hit.cell, hit.normal, spec);
+        }
         let f = BlueprintFixture {
-            local_pos: hit.cell + hit.normal, uri: uri.into(), rotation_deg: angle,
+            local_pos: backing + hit.normal, uri: uri.into(), rotation_deg: angle,
             quality: self.fixture_quality, wall_mounted: hit.normal.y == 0,
         };
         check_fixtures(&self.voxels, self.fixtures.iter().chain([&f]), terrain, catalog)?;

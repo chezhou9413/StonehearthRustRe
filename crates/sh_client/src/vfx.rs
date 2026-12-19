@@ -67,7 +67,7 @@ impl ActiveEmitter {
     }
 }
 
-// 原版 Stonehearth Cubemitter 特效引擎（区分 Alpha 半透明粒子与 Additive 发光粒子）
+//Stonehearth Cubemitter 特效引擎（区分 Alpha 半透明粒子与 Additive 发光粒子）
 pub struct ParticleSystem {
     defs: Vec<CubemitterDef>,
     pub(crate) geometry: geometry::Geometry,
@@ -229,7 +229,7 @@ impl ParticleSystem {
         });
     }
 
-    //按居民表情动作的帧时间采样双手或头部位置，纸屑和爱心沿各自的原版轨道播放。
+    //按居民表情动作的帧时间采样双手或头部位置，纸屑和爱心沿各自的轨道播放。
     pub fn citizen_emote_effect(&mut self, models: &crate::model_cache::ModelCache, world: &sh_sim::GameWorld, citizen: &sh_sim::Citizen,
                               pos: Vec3, action: sh_sim::AnimState) {
         use crate::model_cache::CitizenRigKind;
@@ -364,7 +364,7 @@ impl ParticleSystem {
             SimEvent::BuildingDemolished { .. } => {}
             SimEvent::BuildingDebris { pos, first, offset, size, color } => self.scatter(pos, first, offset, size, color),
             SimEvent::CitizenPromoted { pos, .. } => {
-                //换装瞬间在居民脚下启动原版的上升、辉光和螺旋三条轨道。
+                //换装瞬间在居民脚下启动上升、辉光和螺旋三条轨道。
                 self.effects.level_up.attach(&mut self.active_emitters, pos, 0.0, false);
             }
             SimEvent::CryptGuards { pos } => {

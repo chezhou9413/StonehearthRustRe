@@ -7,7 +7,7 @@
     return vec4(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);
 }
 
-//原版先补上同色形体中横向夹在两像素间的窄缝。
+//先补上同色形体中横向夹在两像素间的窄缝。
 fn repaired(p: vec2<i32>, largest: vec2<i32>) -> vec4<f32> {
     let at = clamp(p, vec2(0), largest);
     let center = textureLoad(selections, at, 0);

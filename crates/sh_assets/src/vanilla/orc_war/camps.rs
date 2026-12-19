@@ -50,7 +50,7 @@ fn integer(v: &Value, key: &str) -> Result<i32> {
 }
 
 impl Group {
-    //原版首领位置有的使用平面坐标，有的使用世界坐标。
+    //首领位置有的使用平面坐标，有的使用世界坐标。
     pub(super) fn load(member: &Value, units: &BTreeMap<String, Role>, boss: bool) -> Result<Self> {
         let uri = member["tuning"].as_str().ok_or_else(|| invalid("orc_war.tuning"))?;
         let role = *units.get(uri).ok_or_else(|| invalid(uri))?;

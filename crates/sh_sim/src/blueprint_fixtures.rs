@@ -91,7 +91,7 @@ impl FixtureSupply {
 }
 
 impl ResolvedRecipe {
-    //原版按配方第一项产物登记可订购的配件，旧式工单使用摆件实体标识。
+    //按配方第一项产物登记可订购的配件，旧式工单使用摆件实体标识。
     pub fn building_product(&self, resources: &sh_assets::defs::ResourceCatalog) -> Option<ResourceId> {
         self.placeable_uri.as_deref().and_then(|uri| resources.find(uri))
             .or_else(|| self.produces.first().filter(|(_, n)| *n > 0).map(|&(id, _)| id))
@@ -123,9 +123,11 @@ impl GameWorld {
             let mut external = false;
             for d in spec.fixture_support(f.rotation_deg, f.support_normal()) {
                 let p = f.local_pos + d;
-                if structure.contains(&p) { continue; }
+                if structure.contains(&p) || spec.placeable_on_windows && bp.fixtures.iter()
+                    .filter_map(|frame| frame.window_frame(&self.resources))
+                    .any(|w| w.axis == f.support_normal().abs() && w.contains(p)) { continue; }
                 external = true;
-                if !self.terrain.fixture_support_at(origin + p) || excavation.contains(&p) {
+                if !self.terrain.supports_fixture(origin + p, f.support_normal(), spec) || excavation.contains(&p) {
                     return Some(if f.wall_mounted { "配件背后缺少完整墙面" } else { "配件底部缺少连续的地面或楼板" });
                 }
             }
@@ -156,7 +158,7 @@ impl GameWorld {
         };
         if f.wall_mounted && spec.portal_cut.is_some() { return true; }
         let normal = if f.wall_mounted { sh_assets::vanilla::fixtures::wall_normal(angle) } else { IVec3::Y };
-        spec.fixture_support(angle, normal).all(|d| self.terrain.fixture_support_at(f.cell + d))
+        spec.fixture_support(angle, normal).all(|d| self.terrain.supports_fixture(f.cell + d, normal, spec))
     }
 
     //只有携带本工序预约的工人可作为在途配件的定位目标。

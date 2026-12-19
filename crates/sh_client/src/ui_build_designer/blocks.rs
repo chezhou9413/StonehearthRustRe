@@ -6,7 +6,7 @@ use super::*;
 use crate::audio::SfxKind;
 use crate::ui_build::WallHint;
 
-//原版的三个单选项共用一份方块材质。只有选中墙块时才可以依次切换四个朝向。
+//三个单选项共用一份方块材质。只有选中墙块时才可以依次切换四个朝向。
 pub(super) fn draw(layout: &Layout, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
                    state: &mut UiState, selected: Option<BlockKind>, actions: &mut UiActions, bounds: Rect) {
     let draft = &mut state.active_draft;

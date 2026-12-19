@@ -108,6 +108,13 @@ pub(super) fn show_error(state: &mut RunningState, reason: &str) {
 }
 
 impl RunningState {
+    //窗帘拾取可见的窗框表面，墙体和地形仍会挡住后面的窗。
+    pub(super) fn window_hit(&self, origin: glam::Vec3, dir: glam::Vec3) -> Option<sh_sim::VoxelRayHit> {
+        let limit = self.hover_hit.map_or(self.camera.far, |h| h.distance);
+        self.world.terrain.raycast_window(origin, dir, limit, |p|
+            self.renderer.mining_cut.entity_visible(p) && !self.renderer.building_cut.hidden(&self.world, p))
+    }
+
     //指针、模型预览和下单共用同一个安装面，只有地面家具采用键盘旋转。
     pub(super) fn furniture_target(&self) -> Option<super::FurniturePreview> {
         let moving = match self.tool {
@@ -123,11 +130,17 @@ impl RunningState {
             Some(f) => f.uri.as_str(),
             None => self.ui_state.selected_furniture_uri.as_deref()?,
         };
-        let hit = self.hover_hit?;
-        let cell = hit.cell + hit.normal;
         let kind = self.world.resources.find(uri)?;
         let meta = &self.world.resources.get(kind).meta;
         let spec = meta.furniture.as_ref()?;
+        let hit = if spec.placeable_on_windows {
+            let (origin, dir) = self.cursor_ray()?;
+            self.window_hit(origin, dir).or(self.hover_hit)?
+        } else { self.hover_hit? };
+        let backing = if spec.placeable_on_windows && let Some(frame) = self.world.terrain.window_at(hit.cell) {
+            frame.align(hit.cell, hit.normal, spec)
+        } else { hit.cell };
+        let cell = backing + hit.normal;
         let yaw = if spec.placeable_on_walls && hit.normal.y == 0 {
             (wall_rotation(hit.normal)? as f32).to_radians()
         } else {

@@ -1,4 +1,3 @@
-use crate::crafting::{ALL_RECIPES, CraftOutput};
 use crate::ecology::TraderVisit;
 use crate::storage::ItemQuality;
 use crate::world::GameWorld;
@@ -56,13 +55,7 @@ impl GameWorld {
             }
             def.meta.net_worth_gold
         } else {
-            ALL_RECIPES
-                .iter()
-                .find_map(|r| match r.output {
-                    CraftOutput::Item { key: k, .. } if k == key => Some(r.worth),
-                    _ => None,
-                })
-                .or_else(|| offer.map(|it| it.base_value))?
+            offer?.base_value
         };
         if worth == 0 {
             return None;

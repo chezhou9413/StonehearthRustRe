@@ -142,7 +142,7 @@ pub fn discover_all_mods(paths: &AssetPaths) -> crate::error::Result<Vec<Discove
     discover_extensions(paths, discover_base(paths)?)
 }
 
-//原版命名空间沿用既有标识，清单和玩法只从核心模组加载。
+//命名空间沿用既有标识，清单和玩法只从核心模组加载。
 fn discover_builtin(paths: &AssetPaths, namespace: &str, media: PathBuf) -> crate::error::Result<DiscoveredMod> {
     let path = paths.root.join("assets/core/definitions").join(format!("{namespace}.zip"));
     let mut pack = scan_smod_file(&path, true);

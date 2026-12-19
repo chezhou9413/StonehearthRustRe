@@ -14,6 +14,7 @@
     "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breathe.json": "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breath.json"
   },
   "mixintos": {
+    "stonehearth:decoration:curtains": "file(data/defs/curtains.json)",
     "stonehearth:effects:rotten_food": "file(data/effects/rotten_food.json)",
     "stonehearth:effects:lamp_effect_wall": "file(data/effects/lantern.json)",
     "stonehearth:effects:lamp_effect_wall_iron": "file(data/effects/lantern.json)",

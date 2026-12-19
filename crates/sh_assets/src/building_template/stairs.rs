@@ -1,7 +1,7 @@
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 
-//原版楼梯的水平范围为左闭右开。高度是上升限制，实际台阶数还取决于纵深和踏步间距。
+//楼梯的水平范围为左闭右开。高度是上升限制，实际台阶数还取决于纵深和踏步间距。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StairShape {
     pub min: IVec3,
@@ -12,7 +12,7 @@ pub struct StairShape {
     pub style: StairStyle,
 }
 
-//实心、下方掏空、只留上表面分别对应原版的三种布尔裁剪。
+//楼梯可选实心、掏空下方或只留上表面。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StairStyle { Block, Free, Skeletal }
 

@@ -16,7 +16,7 @@ impl GameWorld {
                 .is_some_and(|s| !s.hide_placement_ui && !s.hide_undeploy_ui)
     }
 
-    //按原版切换入库标记，居民真正拿起家具时才解除原位置的碰撞。
+    //按切换入库标记，居民真正拿起家具时才解除原位置的碰撞。
     pub fn undeploy_furniture(&mut self, owner: u8, id: u32) -> bool {
         let Some(idx) = self.furniture.iter().position(|f| f.id == id && self.can_undeploy(owner, f)) else {
             return false;

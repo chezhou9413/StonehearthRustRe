@@ -23,7 +23,7 @@ fn default_prop_hp() -> f32 {
     180.0
 }
 
-// 原版石炉敌方实体营地类型
+//敌方实体营地类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CampKind {
     GoblinRaidCamp,
@@ -57,7 +57,7 @@ impl CampKind {
         }
     }
 
-    // 生成该营地的原版 .qb 实体建筑群布局（核心建筑耐久高于外围栅栏与墓碑）
+    //生成该营地的 .qb 实体建筑群布局（核心建筑耐久高于外围栅栏与墓碑）
     pub fn build_props(self) -> Vec<CampProp> {
         let p = |path: &str, ox: f32, oz: f32, yaw: f32, scale: f32, hp: f32| CampProp {
             qb_path: path.to_string(),
@@ -222,7 +222,7 @@ impl EnemyCamp {
     }
 }
 
-// 原版开局建城旗帜祝福（town_progression）
+//开局建城旗帜祝福（town_progression）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TownBannerBuff {
     #[default]

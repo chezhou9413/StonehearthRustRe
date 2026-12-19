@@ -30,7 +30,7 @@ pub struct FoodSpec {
     pub serving_name: Option<String>,
     //餐盘、切片等单份模型，整件食用时沿用物品本身。
     pub serving_qb: Option<String>,
-    //原版食物容器有分餐动作，整件食用的物品没有。
+    //食物容器有分餐动作，整件食用的物品没有。
     pub serving_effect: Option<String>,
     pub servings: u16,
     pub stacks_per_serving: u16,
@@ -78,6 +78,8 @@ pub struct FurnitureSpec {
     pub model_origin: Vec3,
     pub placeable_on_ground: bool,
     pub placeable_on_walls: bool,
+    pub placeable_on_windows: bool,
+    pub is_window: bool,
     pub hide_placement_ui: bool,
     pub hide_move_ui: bool,
     pub hide_undeploy_ui: bool,
@@ -149,7 +151,7 @@ pub struct PetSpec {
     pub models: Vec<String>,
 }
 
-//物品实体的原版数值和行为配置。
+//物品实体的数值和行为配置。
 #[derive(Debug, Clone, Default)]
 pub struct ItemMeta {
     pub pet: Option<PetSpec>,
@@ -569,7 +571,7 @@ fn parse_from_vanilla_alias(
         .unwrap_or(1) as u8;
 
     let appeal = super::appeal::entity_value(&root_doc);
-    //原版目录只把有正美观值、仍在使用的地面或墙面摆件列入个人偏好。
+    //仅将仍在使用且美观值为正的地面或墙面摆件列入个人偏好。
     let likeable = appeal > 0.0
         && root_doc.pointer("/entity_data/stonehearth:catalog/deprecated").and_then(Value::as_bool) != Some(true)
         && root_doc.pointer("/components/stonehearth:entity_forms").is_some_and(|forms| {
@@ -597,6 +599,9 @@ fn parse_from_vanilla_alias(
         _ => placed_qb,
     };
     let mut furniture = parse_furniture_spec(&root_doc, ghost_doc.as_ref(), placed_qb, alias, &root_path, open_loot);
+    if let Some(spec) = &mut furniture {
+        spec.is_window = spec.portal_cut.is_some() && spec.door.is_none() && tag_strings.iter().any(|t| t == "window");
+    }
     if let Some(spec) = &mut furniture
         && let Some(variant) = root_doc.pointer("/components/stonehearth:mount/mounted_model_variant").and_then(Value::as_str)
     {
@@ -662,7 +667,7 @@ fn parse_from_vanilla_alias(
             input_filters: Vec::new(),
             net_worth_gold: nw_val.unwrap_or(0) as u32,
             has_gold_value: nw_val.is_some(),
-            // 原版规则：基础资源类（原木/石料/黏土/矿石/纤维）不计入城镇净值
+            //规则：基础资源类（原木/石料/黏土/矿石/纤维）不计入城镇净值
             counts_toward_net_worth: raw_cat != "resources",
             appeal,
             likeable,
@@ -863,7 +868,7 @@ fn parse_furniture_spec(
     let raw_regions = root_doc.pointer("/components/region_collision_shape/region")
         .or_else(|| ghost_doc.and_then(|g| g.pointer("/components/region_collision_shape/region")));
     let mut regions = if open_loot {
-        //原版宝箱按半格中心描述奇数宽度，碰撞、点选与朝向共用一组半开区间。
+        //宝箱按半格中心描述奇数宽度，碰撞、点选与朝向共用一组半开区间。
         raw_regions?.as_array()?.iter().filter_map(|b| {
             let point = |key| extract_vec3(b.get(key)).map(|v| (v + Vec3::splat(0.5)).floor().as_ivec3());
             Some((point("min")?, point("max")?))
@@ -894,6 +899,8 @@ fn parse_furniture_spec(
         model_origin,
         placeable_on_ground,
         placeable_on_walls,
+        placeable_on_windows: placeable_on_walls && ef["placeable_on_windows"] == true,
+        is_window: false,
         hide_placement_ui: open_loot || ef["hide_placement_ui"].as_bool().unwrap_or(false),
         hide_move_ui: open_loot || ef["hide_move_ui"].as_bool().unwrap_or(false),
         hide_undeploy_ui: open_loot || ef["hide_undeploy_ui"].as_bool().unwrap_or(false),
@@ -917,7 +924,7 @@ fn parse_furniture_spec(
     })
 }
 
-//原版装备军力按件取整，显式分值优先于物品等级和基础攻防。
+//装备军力按件取整，显式分值优先于物品等级和基础攻防。
 pub(crate) fn equipment_military_score(doc: &Value) -> u32 {
     let ep = &doc["components"]["stonehearth:equipment_piece"];
     ep["military_score"].as_f64()
@@ -935,7 +942,7 @@ pub(super) fn equipment_level(root_doc: &Value) -> f32 {
         .and_then(Value::as_f64).unwrap_or(0.0) as f32
 }
 
-//角色标签允许数组和以空白分隔的原版写法。
+//角色标签允许数组和以空白分隔的写法。
 fn parse_equipment_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, root_path: &str,
     qb_path: &str) -> crate::error::Result<Option<EquipmentSpec>> {
     let Some(ep) = root_doc.pointer("/components/stonehearth:equipment_piece") else { return Ok(None) };
@@ -1019,7 +1026,7 @@ pub(super) fn extract_vec3(v: Option<&Value>) -> Option<Vec3> {
     ))
 }
 
-//原版门窗用二维矩形描述切口，墙厚由安装面决定。上界不占格。
+//门窗切口用二维矩形描述，上界不占格，墙厚由安装面决定。
 fn portal_cut_bounds(cutter: &Value) -> Option<(IVec2, IVec2)> {
     let point = |v: &Value| -> Option<IVec2> {
         Some(IVec2::new(v["x"].as_i64()? as i32, v["y"].as_i64()? as i32))

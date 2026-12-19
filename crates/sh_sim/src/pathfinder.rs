@@ -157,7 +157,7 @@ impl PathSearch {
     }
 }
 
-// 按原版 NavGrid 通行规则执行高速 3D A* 寻路（直搜失败时自动回退粗网格分层引导路径）
+//先用 A* 直接寻路，必要时沿粗网格分段搜索。
 pub fn find_path(world: &VoxelWorld, start: IVec3, goal: IVec3) -> Option<Vec<IVec3>> {
     find_path_to_any(world, start, &[goal])
 }
@@ -318,7 +318,7 @@ fn hierarchical_fallback(
     }
     macro_chain.reverse();
 
-    // 沿粗网格路标分段拼接完整可达路径，只有真正抵达最终目标集合时才返回，杜绝半途截断和隔空作业
+    //沿粗网格路标拼接路径，只有到达目标格才返回成功。
     let mut stitched = Vec::new();
     let mut seg_start = start;
     let step_stride = (macro_chain.len() / 5).max(3);

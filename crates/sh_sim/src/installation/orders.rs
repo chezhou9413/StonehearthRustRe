@@ -212,7 +212,8 @@ impl GameWorld {
             self.reserve_installation(index, self.dropped_items[drop].kind, PlacementStock::Ground(drop));
             self.labor_requests[owner as usize].install += 1;
         } else {
-            self.dropped_items[drop].marked_for_loot = true;
+            let owner = self.drop_owner(&self.dropped_items[drop]);
+            self.dropped_items[drop].loot_requested_by = Some(owner);
         }
     }
 

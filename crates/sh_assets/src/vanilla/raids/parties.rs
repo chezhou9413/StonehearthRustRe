@@ -45,7 +45,7 @@ pub struct Tier {
     pub choices: Vec<Party>,
 }
 
-//队伍用原版入口名记录累计出现次数和活跃任务。
+//队伍用入口名记录累计出现次数和活跃任务。
 #[derive(Debug, Clone, Serialize)]
 pub struct Party {
     pub key: String,
@@ -133,7 +133,7 @@ pub(super) fn position(v: &Value, key: &str) -> Result<[i32; 2]> {
     Ok([axis("x")?, axis(if v.get("z").is_some() { "z" } else { "y" })?])
 }
 
-//环境袭击和树精追讨共用原版掠夺任务的编队、出发位置和目击警报。
+//环境袭击和树精追讨共用掠夺任务的编队、出发位置和目击警报。
 pub(super) fn party(reader: &TableReader<'_>, gm: &MonstersAndGmCatalog, orcs: &orc_war::Rules,
     profiles: &mut BTreeMap<String, Profile>, key: &str, weight: u32, mission: &Value) -> Result<Party> {
     let info = &mission["create_mission_info"];
@@ -159,7 +159,7 @@ pub(super) fn party(reader: &TableReader<'_>, gm: &MonstersAndGmCatalog, orcs: &
 }
 
 impl Parties {
-    //读取实际连接到生成器的任务，保留原版候选权重。
+    //读取实际连接到生成器的任务，保留候选权重。
     pub(in crate::vanilla) fn load(reader: &TableReader<'_>, gm: &MonstersAndGmCatalog, orcs: &orc_war::Rules,
         materials: &crate::vanilla::MaterialRegistry) -> Result<Self> {
         let encounter = |name: &str| reader.registry.load_merged_json(reader.vfs, &format!("{ROOT}/{name}.json"));

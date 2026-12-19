@@ -10,7 +10,7 @@ const GOLD: Color32 = Color32::from_rgb(255, 192, 0);
 const WARNING: Color32 = Color32::from_rgb(235, 76, 54);
 const IMAGES: &str = "stonehearth/ui/game/bulletin/bulletin_dialog/delivery_quest_dialog/images";
 
-//按原版需求类别显示等级、全员阈值、交易统计和纪念碑名称。
+//按需求类别显示等级、全员阈值、交易统计和纪念碑名称。
 fn caption(req: &Need, p: &RequirementProgress) -> (String, String) {
     let label = |key: &str| t(&format!("stonehearth.ui.game.bulletin.delivery_quest.{key}"));
     let mut amount = format!("{} / {}", p.current, p.target);
@@ -63,7 +63,7 @@ fn row(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWo
     let mut custom = None;
     match &req.kind {
         Need::CraftedItem { key, .. } => {
-            if let Some(res) = world.reserve_resource(key) {
+            if let Some(res) = world.resources.find(key) {
                 let item = world.resources.get(res);
                 name.clone_from(&item.display_name);
                 if item.meta.material_mask.intersects(MaterialMask(MaterialMask::HEALING_ITEM)) {

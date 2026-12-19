@@ -184,7 +184,7 @@ impl GameWorld {
 
     //统计成品账本与实体库存中某关键物品的合计数量
     pub fn count_quest_item(&self, owner: u8, key: &str) -> u32 {
-        let Some(id) = self.reserve_resource(key) else { return self.reserve_count(owner, key) };
+        let Some(id) = self.resources.find(key) else { return self.reserve_count(owner, key) };
         let free = self.free_fixture_account(owner, id).map_or(0, |(_, n)| n);
         free.saturating_add(self.owned_count(owner, id))
     }
@@ -602,7 +602,7 @@ impl GameWorld {
         self.push_bulletin_for(owner, BulletinKind::CityTierAchieved { tier: target_tier }, title, blessing, None, Vec::new());
     }
 
-    //建旗、炉火和纪念碑分别由原版城镇发展想法提供四天幸福度。
+    //建旗、炉火和纪念碑分别由城镇发展想法提供四天幸福度。
     pub(crate) fn grant_town_progression_thought(&mut self, owner: u8, tier: u8) {
         let (key, label, bonus) = match tier {
             1 => ("stonehearth:thoughts:town:progression:outpost", "前哨建立", 10),

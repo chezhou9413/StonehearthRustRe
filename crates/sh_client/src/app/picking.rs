@@ -7,6 +7,14 @@ impl super::RunningState {
     //离开视野时取消追踪，认领和放归时保留同一个体的选中框。
     pub(super) fn sync_selected_unit(&mut self) {
         let id = match self.selected {
+            Some(SelectedTarget::Signal(id)) => {
+                if !self.world.signal_pings.iter().any(|p| p.id == id) { self.selected = None; }
+                return;
+            }
+            Some(target @ SelectedTarget::AlliedParty(..)) => {
+                if !crate::ui::ownership::flags(&self.world).any(|(t, ..)| t == target) { self.selected = None; }
+                return;
+            }
             Some(SelectedTarget::CampProp(id)) => {
                 if !self.world.props.iter().any(|p| p.id == id) { self.selected = None; }
                 return;
@@ -105,6 +113,12 @@ pub(super) fn pick_world_target(
         return Some(SelectedTarget::Hostile(id));
     }
     let limit = ground.map_or(state.camera.far, |hit| hit.distance);
+    if !aiming && state.tool == crate::ui::ToolMode::Select && let Some(cursor) = state.cursor_pixels() {
+        let clip = state.camera.view_proj() * (origin + dir * limit).extend(1.0);
+        if let Some(target) = renderer.activity_overlays.pick(cursor, clip.z / clip.w) {
+            return Some(target);
+        }
+    }
     let within_ray = |min, max| ray_box_hit(origin, dir, min, max).is_some_and(|t| t <= limit);
     let mut nearest = limit;
     let mut selected = None;
@@ -116,15 +130,15 @@ pub(super) fn pick_world_target(
             selected = Some(target);
         }
     };
-    for (pi, party) in world.town(world.viewer).parties.iter().enumerate() {
-        if let Some(pos) = party.banner_position()
-            && renderer.mining_cut.entity_visible(pos.floor().as_ivec3())
-        {
-            consider(
-                SelectedTarget::Party(pi as u8),
-                ray_sphere_hit(origin, dir, pos + Vec3::Y * 1.4, 1.35),
-            );
+    for (target, _, _, pos) in crate::ui::ownership::flags(world) {
+        if renderer.mining_cut.entity_visible(pos.floor().as_ivec3()) {
+            consider(target, ray_sphere_hit(origin, dir, pos + Vec3::Y * 1.4, 1.35));
         }
+    }
+    for ping in &world.signal_pings {
+        let pos = Vec3::from_array(ping.pos);
+        consider(SelectedTarget::Signal(ping.id),
+            ray_box_hit(origin, dir, pos - Vec3::splat(0.35), pos + Vec3::new(0.35, 14.0, 0.35)));
     }
     //猎夹和夹中动物共用猎场入口，地形遮挡和剖面规则与实体渲染一致。
     for zone in &world.trapping_zones {
@@ -268,6 +282,12 @@ pub(super) fn pick_world_target(
         {
             return Some(SelectedTarget::Building(site.id));
         }
+        if let Some(zone) = world.mining_zones.iter().find(|z| {
+            hit.cell.cmpge(z.min).all() && hit.cell.cmple(z.max).all()
+                && z.pending_at(hit.cell).is_some()
+        }) {
+            return Some(SelectedTarget::MiningZone(zone.id));
+        }
         if hit.normal != IVec3::Y || !renderer.mining_cut.entity_visible(hit.cell + IVec3::Y) {
             return None;
         }
@@ -296,18 +316,6 @@ pub(super) fn pick_world_target(
                             && hit.cell.z <= z.max_xz.y
                     })
                     .map(|z| SelectedTarget::TrappingZone(z.id))
-            })
-            .or_else(|| {
-                world
-                    .mining_zones
-                    .iter()
-                    .find(|z| {
-                        hit.cell.x >= z.min.x
-                            && hit.cell.x <= z.max.x
-                            && hit.cell.z >= z.min.z
-                            && hit.cell.z <= z.max.z
-                    })
-                    .map(|z| SelectedTarget::MiningZone(z.id))
             })
     })
 }

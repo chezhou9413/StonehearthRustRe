@@ -41,7 +41,7 @@ impl GameWorld {
         self.post_scout_letter(owner, Story::Khan(chapter), focus, None);
     }
 
-    //各级锣只解锁自己的配方。已有的摆放物会在下一次原版条件检查中生效。
+    //各级锣只解锁自己的配方。已有的摆放物会在下一次条件检查中生效。
     fn unlock_khan_challenge(&mut self, owner: u8, tier: Tier, rules: &Rules) {
         if let Some((recipe, title)) = &rules.challenges[&tier].unlock && self.unlock_recipe_for(owner, recipe) {
             let name = &rules.camps[&tier].name;

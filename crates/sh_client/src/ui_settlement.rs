@@ -105,7 +105,7 @@ pub fn draw_settlement_screen(
 
     Stage1080::show_page(ctx, "embark_settlement", |ui, stage| {
             let s = stage.scale;
-            // 1. 原版暗青渐变 + 1920×1080 select_settlement/images/bg.png 制图桌底图（含左下双骰、右卷轴与罗盘）
+            //绘制选址桌面背景。
             stage.paint_backdrop(ui.painter());
             if let Some(bg) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/shell/select_settlement/images/bg.png") {
                 stage.paint_canvas(ui.painter(), &bg);
@@ -180,7 +180,7 @@ pub fn draw_settlement_screen(
                 }
             }
 
-            // 3. 底部左下双骰区：重新生成地图（覆盖在 bg.png 原版双骰上）
+            //左下角的骰子用于重新生成地图。
             let regen_r = stage.rect(56.0, 900.0, 410.0, 114.0);
             let regen_resp = ui.allocate_rect(regen_r, Sense::click());
             let regen_h = ui.ctx().animate_bool(regen_resp.id.with("regen_map_h"), regen_resp.hovered());
@@ -261,7 +261,7 @@ pub fn draw_settlement_screen(
                 actions.closed_menu = true;
             }
 
-            // 4. 右上方原版 #startSeasonSection 开局季节单选区（按生态展示真实月数、推荐标记与气候说明）
+            //按群系显示开局季节、持续时间和气候说明。
             let biome_cfg = assets.resources.vanilla.as_ref().map(|v| v.ecology.biome(embark.biome));
             let def_season = biome_cfg
                 .map(|b| b.default_starting_season)
@@ -344,7 +344,7 @@ pub fn draw_settlement_screen(
                     ui.label(RichText::new(r.terrain_desc).size(stage.px(17.5)).color(sub_ink));
                 });
 
-                // 原版 3 行 4 格评级（按当前生态展示对应的林木、野生动物与矿脉特色说明）
+                //3 行 4 格评级（按当前生态展示对应的林木、野生动物与矿脉特色说明）
                 let (veg_desc, wild_desc, min_desc) = match embark.biome.climate {
                     Climate::Desert => (
                         "金合欢、仙人掌果与沙漠丝草，木材稀缺但绿洲珍贵。",

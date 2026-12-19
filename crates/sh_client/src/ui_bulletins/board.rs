@@ -23,7 +23,7 @@ const IMAGES: &str = "stonehearth/ui/game/bulletin/bulletin_notification/images"
 const GOLD_ICON: &str = "stonehearth/ui/game/bulletin/bulletin_dialog/delivery_quest_dialog/images/gold.png";
 const BUTTON_BORDER: [f32; 4] = [9.0, 9.0, 9.0, 13.0];
 
-//窗口与横幅共用原版两百毫秒的脉冲动画。
+//窗口与横幅共用两百毫秒的脉冲动画。
 pub(crate) fn pulse(age: f32) -> f32 {
     let phase = (age / 0.2).clamp(0.0, 1.0) * std::f32::consts::PI;
     1.5 - 0.5 * phase.cos().abs()
@@ -96,8 +96,16 @@ pub(super) fn linked_quest<'a>(world: &'a GameWorld, b: &BulletinItem) -> Option
     world.campaigns.active_quests.iter().find(|q| q.bulletin_id == Some(b.id))
 }
 
+//警报只追踪视野内的存活成员，队伍离开视野后仍可查看最后一次报告的位置。
+fn raid_target(world: &GameWorld, b: &BulletinItem) -> Option<(u32, glam::Vec3)> {
+    let wave = b.raid_wave?;
+    world.hostiles.iter().find(|h| h.wave_id == wave && h.hp > 0.0 && world.hostile_in_view(h))
+        .map(|h| (h.id, glam::Vec3::from_array(h.pos)))
+}
+
 //解析公告或关联任务的实时定位坐标，优先活体居民与当前营地目标。
 pub(super) fn bulletin_focus_pos(world: &GameWorld, b: &BulletinItem) -> Option<glam::Vec3> {
+    if let Some((_, pos)) = raid_target(world, b) { return Some(pos); }
     if let Some(id) = b.zoom_to_citizen
         && let Some(c) = world.citizens.iter().find(|c| c.id == id)
     {
@@ -113,6 +121,12 @@ pub(super) fn focus_bulletin(world: &GameWorld, b: &BulletinItem, actions: &mut 
         && world.citizens.iter().any(|c| c.id == id)
     {
         actions.focus_citizen(world, id);
+        return true;
+    }
+    if let Some((id, pos)) = raid_target(world, b) {
+        actions.select_target = Some(crate::ui::SelectedTarget::Hostile(id));
+        actions.focus_pos = Some(pos);
+        actions.extra_sfx.push(SfxKind::UiFocus);
         return true;
     }
     if let Some(pos) = bulletin_focus_pos(world, b) {
@@ -242,7 +256,7 @@ pub(super) fn draw_notifications(
             0.5 + 0.5 * ((age - 4.0) * std::f32::consts::TAU).cos()
         } else { 1.0 };
         let response = if let Some(rows) = notices.as_deref_mut() {
-            let path = format!("{IMAGES}/{}_icon.png", icon(b));
+            let path = b.portrait_path.clone().unwrap_or_else(|| format!("{IMAGES}/{}_icon.png", icon(b)));
             let message = preview_text(&b.message, 120);
             rows.row(ctx, tex, assets, Id::new(("sh_notice", b.id)), &path, &b.title, &message,
                 alert, alpha, pulse(age)).on_hover_cursor(CursorIcon::PointingHand)
@@ -292,8 +306,8 @@ fn banner(
                 let cuts = [10.0, 10.0, 10.0, 14.0];
                 border_image(ui.painter(), frame, &image, cuts, cuts.map(|v| v * zoom), 10.0, Color32::WHITE);
             }
-            let symbol = format!("{IMAGES}/{}_icon.png", icon(b));
-            if let Some(image) = tex.get_or_load_icon(ctx, assets, &symbol) {
+            let symbol = b.portrait_path.clone().unwrap_or_else(|| format!("{IMAGES}/{}_icon.png", icon(b)));
+            if let Some(image) = tex.subject_icon(ctx, assets, &symbol) {
                 let offset = vec2(272.0, if alert { -25.0 } else { -12.0 });
                 let rect = Rect::from_min_size(frame.min + offset * zoom, Vec2::splat(45.0 * zoom));
                 paint_icon_contain(ui.painter(), rect, &image, Color32::WHITE);

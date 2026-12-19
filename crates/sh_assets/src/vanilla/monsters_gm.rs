@@ -107,7 +107,7 @@ pub struct GmCampaignDef {
     pub arcs: Vec<GmArcDef>,
 }
 
-// 全量原版怪物模板、36 家商队与 GM 有向图战役索引
+//全量怪物模板、36 家商队与 GM 有向图战役索引
 #[derive(Debug, Clone, Default)]
 pub struct MonstersAndGmCatalog {
     pub monsters: HashMap<String, MonsterTuningDef>,
@@ -140,7 +140,7 @@ impl MonstersAndGmCatalog {
         Ok(out)
     }
 
-    //同一物种的不同任务模板从核心包取得对应的原版实体。
+    //同一物种的不同任务模板从核心包取得对应的实体。
     fn load_monsters(&mut self, reader: &TableReader<'_>, rigs: &HashMap<String, String>) -> crate::error::Result<()> {
         let (vfs, registry) = (reader.vfs, reader.registry);
         let modes = [
@@ -216,7 +216,7 @@ impl MonstersAndGmCatalog {
     }
 
     fn load_gm_campaigns(&mut self, vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog, materials: &MaterialRegistry) {
-        // 加载原版基础战役及拉亚之子、北方联盟阵营专属 GM 战役索引（共 15 套完整战役）
+        //加载基础战役及拉亚之子、北方联盟阵营专属 GM 战役索引（共 15 套完整战役）
         let gm_indices = [
             ("stonehearth:data:gm_index", "stonehearth/data/gm/gm_index.json"),
             ("rayyas_children:data:gm_index", "rayyas_children/data/gm/gm_index.json"),

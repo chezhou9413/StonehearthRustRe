@@ -7,11 +7,7 @@ mod attributes;
 pub(crate) use attributes::EnemyStats;
 pub(crate) mod defense;
 
-//原版战斗与生命常量，主动休养的生命比例由睡眠规则读取。
-pub const HEALTH_INJURED_PCT: f32 = 0.30;
-pub const HEALTH_SEVERE_PCT: f32 = 0.20;
-
-// 4 支原版战斗小队（红/蓝/绿/紫，对应 start_menu/images/party_1..4.png）
+//战斗小队按红、蓝、绿、紫的顺序编号。
 pub const PARTY_COUNT: usize = 4;
 
 pub const PARTY_NAMES: [&str; PARTY_COUNT] = ["赤红小队", "蔚蓝小队", "翡翠小队", "紫罗兰小队"];
@@ -23,7 +19,7 @@ pub const PARTY_COLORS: [[u8; 3]; PARTY_COUNT] = [
     [176, 96, 224],
 ];
 
-// 小队战术指令（对齐原版 4 类清晰区分：驻防拴绳 / 攻击移动 / 强制行军 / 编队巡逻）
+//小队的驻防、进攻、行军和巡逻指令。
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub enum PartyOrder {
     #[default]
@@ -117,7 +113,7 @@ impl CombatParty {
     }
 }
 
-// 原版 5 装备槽位（主手武器、躯干护甲/工装、头盔/帽饰、副手盾牌、饰品）
+//5 装备槽位（主手武器、躯干护甲/工装、头盔/帽饰、副手盾牌、饰品）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum GearSlot {
@@ -200,7 +196,7 @@ impl GearSlotItem {
     }
 }
 
-// 居民已穿戴的 5 槽位装备集合（完整同步旧版攻防汇总字段，兼顾渲染与存档）
+//居民各部位的装备和攻防合计。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EquippedGear {
     // 离职时归还实际领用的那一档品质
@@ -269,7 +265,7 @@ impl EquippedGear {
     }
 }
 
-// 原版全系敌对怪物与战役 Boss（全部对应已验证的 stonehearth 原版 .qb 模型）
+//敌对单位和战役首领的种类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MonsterKind {
     // 哥布林战争线（goblin_war）
@@ -715,7 +711,7 @@ impl MonsterKind {
         }
     }
 
-    // 返回原版怪物攻击骨骼动画完整播放窗口（秒），与客户端动作采样同步
+    //返回怪物攻击骨骼动画完整播放窗口（秒），与客户端动作采样同步
     pub fn attack_anim_duration(self) -> f32 {
         match self {
             Self::KoboldArcher | Self::KoboldThief | Self::CorruptHearthling => 1.45,
@@ -915,17 +911,6 @@ pub struct CombatProjectile {
     pub kind: ProjectileKind,
     #[serde(default)]
     pub shooter_id: u32,
-}
-
-// 工程师自动箭塔/尖刺陷阱防御工事
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DefenseStructure {
-    pub id: u32,
-    pub is_turret: bool,
-    pub pos: [f32; 3],
-    pub ammo: u32,
-    pub fire_cd: f32,
-    pub hp: f32,
 }
 
 //累计等级从一开始，每个职业首次就职时的一级不计入升级次数。

@@ -8,7 +8,7 @@ use crate::storage::{ContainerStorage, ItemQuality};
 mod index;
 pub(crate) use index::BuildingIndex;
 
-// 建筑工地的原版生命周期：规划蓝图 -> 清障 -> 砌筑（支持暂停）-> 安装门窗家具 -> 拆脚手架 -> 竣工
+//从规划到竣工的施工阶段，配件安装完毕后再拆架。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ConstructionPhase {
     Designing,
@@ -156,7 +156,7 @@ impl ConstructionSite {
         } else { self.phase }
     }
 
-    //原版模板与手绘图纸都已保留独立墙段。压缩编号时不再把转角柱拆成新构件。
+    //模板与手绘图纸都已保留独立墙段。压缩编号时不再把转角柱拆成新构件。
     pub fn from_blueprint(id: u32, bp: &CompiledBlueprint, origin: IVec3) -> Self {
         let mut voxels = Vec::with_capacity(bp.voxels.len());
 
@@ -316,7 +316,7 @@ impl ConstructionSite {
     }
 }
 
-// 原版灯具照明开关策略（对齐 stonehearth:lamp -> light_policy）
+//灯具的点亮和熄灭条件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum LampMode {
     #[default]
@@ -407,7 +407,7 @@ pub struct PlacedFurniture {
     pub lamp_mode: LampMode,
     //只有带火塘组件的家具才需要工人添柴或提供围坐位置。
     pub fire: crate::firepit::FireState,
-    //按原版家具的床位组件判定能否入住、养伤和接待旅人。
+    //按家具的床位组件判定能否入住、养伤和接待旅人。
     pub is_bed: bool,
     pub safety_point: bool,
     //场景宝箱与普通储物箱分开，后者才参与仓储调度。
@@ -533,7 +533,7 @@ impl PlacedFurniture {
             }
     }
 
-    //台面材料与完工效果共用原版桌面落点。
+    //台面材料与完工效果共用桌面落点。
     pub fn work_surface(&self, catalog: &sh_assets::defs::ResourceCatalog) -> Vec3 {
         let offset = catalog.find(&self.uri)
             .and_then(|id| catalog.get(id).meta.furniture.as_ref()?.workshop.as_ref()?.drop_offset)
@@ -552,7 +552,7 @@ impl PlacedFurniture {
         }
     }
 
-    //原版机关由物品组件和放置标签共同识别。
+    //机关由物品组件和放置标签共同识别。
     #[inline]
     pub fn is_siege_gizmo(&self) -> bool {
         self.gizmo.is_some()

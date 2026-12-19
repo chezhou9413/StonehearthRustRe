@@ -63,7 +63,7 @@ impl GameWorld {
         self.ledger.mark_dirty();
     }
 
-    //模型切换跟随原版特效中的切换点，存档只需记录选中的实体和到期时间。
+    //模型切换跟随特效中的切换点，存档只需记录选中的实体和到期时间。
     pub(super) fn step_titan_replacements(&mut self, owner: u8) {
         for i in 0..2 {
             let Some((id, at)) = self.towns[owner as usize].story.titan.transforming[i] else { continue };

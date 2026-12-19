@@ -12,7 +12,7 @@ impl GameWorld {
 
     //指定货物必须已经进入本城公共仓储或交易暂存区。
     pub(crate) fn trial_stored_item(&self, owner: u8, uri: &str) -> u32 {
-        let Some(id) = self.reserve_resource(uri) else { return 0 };
+        let Some(id) = self.resources.find(uri) else { return 0 };
         if !self.resources.get(id).meta.shop_sellable { return 0; }
         self.trial_units(owner, true, |kind| kind == id)
     }

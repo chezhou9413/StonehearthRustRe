@@ -34,7 +34,7 @@ impl BulletinItem {
 }
 
 impl GameWorld {
-    //来信按原版节点播放，文字和赠礼在发出时确定。
+    //来信按节点播放，文字和赠礼在发出时确定。
     pub(super) fn forest_page(&mut self, owner: u8, previous: Option<u32>, letter: Letter, rules: &Rules) {
         let page = match &letter {
             Letter::Introduction(_) => "introduction",

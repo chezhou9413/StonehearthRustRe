@@ -19,7 +19,7 @@ pub struct ResourceStackRule {
     pub auto_queue_crafter_job: Option<String>,
 }
 
-// 从原版核心 JSON 编译的全局玩法常数表
+//从核心 JSON 编译的全局玩法常数表
 #[derive(Debug, Clone)]
 pub struct VanillaConstants {
     // 历法常数（ticks_per_second=9 => 1游戏小时=32.4s，每月7天，每年84天）
@@ -182,11 +182,11 @@ impl VanillaConstants {
         if let Some(tps) = doc.get("ticks_per_second").and_then(|v| v.as_f64()) {
             let tps = (tps as f32).max(1.0);
             self.ticks_per_second = tps;
-            // 原版 1 游戏秒 = 1 毫秒/9 => 1 小时 = 3600 * 81 / 1000 = 291.6? 实测 calendar_service 按 ticks_per_second=9 -> 32.4s/h
+            //按日历定义将作物生长用的游戏时间换算为模拟秒。
             let secs_per_min = doc.get("seconds_per_minute").and_then(|v| v.as_f64()).unwrap_or(60.0) as f32;
             let mins_per_hour = doc.get("minutes_per_hour").and_then(|v| v.as_f64()).unwrap_or(60.0) as f32;
             self.sim_secs_per_hour = (secs_per_min * mins_per_hour) / (tps * 12.345679);
-            // 按原版精确公式：32.4 秒 = 1 游戏小时
+            //默认时钟每个游戏小时使用 32.4 模拟秒。
             if (tps - 9.0).abs() < 0.01 {
                 self.sim_secs_per_hour = 32.4;
             }
@@ -280,7 +280,7 @@ impl VanillaConstants {
     }
 }
 
-// 解析原版时长字符串（如 "10m", "2h", "30s", "1d", "45m+5m"）为游戏分钟数
+//解析时长字符串（如 "10m", "2h", "30s", "1d", "45m+5m"）为游戏分钟数
 pub fn parse_duration_minutes(raw: &str) -> Option<f32> {
     let head = raw.split('+').next()?.trim().to_ascii_lowercase();
     if let Some(v) = head.strip_suffix('d').and_then(|s| s.parse::<f32>().ok()) {
@@ -300,7 +300,7 @@ pub fn parse_duration_minutes(raw: &str) -> Option<f32> {
     None
 }
 
-// 解析原版时长字符串为游戏小时数
+//解析时长字符串为游戏小时数
 pub fn parse_duration_hours(raw: &str) -> Option<f32> {
     parse_duration_minutes(raw).map(|m| m / 60.0)
 }

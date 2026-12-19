@@ -29,7 +29,7 @@ enum RequirementLink {
     Pickup(glam::IVec3, Option<crate::ui::SelectedTarget>),
 }
 
-//工坊按钮和提示沿用当前语言的原版文案。
+//工坊按钮和提示沿用当前语言的文案。
 fn label(name: &str) -> String {
     sh_assets::i18n::t(&format!("stonehearth.ui.game.show_workshop.{name}"))
 }

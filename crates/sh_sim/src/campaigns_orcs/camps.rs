@@ -33,7 +33,7 @@ impl Progress {
 }
 
 impl GameWorld {
-    //按原版分组位置布置队员，先完成整队选址，避免生成缺失首领的营地。
+    //按分组位置布置队员，先完成整队选址，避免生成缺失首领的营地。
     pub(super) fn khan_positions(&mut self, center: [f32; 3], groups: &[Group]) -> Option<Vec<(Role, [f32; 3])>> {
         let origin = Vec3::from_array(center).floor().as_ivec3();
         let region = self.topology.region_of(origin);
@@ -73,7 +73,7 @@ impl GameWorld {
         leader.expect("战役编队至少有一名成员")
     }
 
-    //兵营、物资与宝箱各自使用原版营地部件的偏移。
+    //兵营、物资与宝箱各自使用营地部件的偏移。
     pub(super) fn establish_khan_camp(&mut self, owner: u8, tier: Tier, rules: &Rules) {
         let spec = &rules.camps[&tier];
         let mut offsets = vec![spec.groups[0].offset];

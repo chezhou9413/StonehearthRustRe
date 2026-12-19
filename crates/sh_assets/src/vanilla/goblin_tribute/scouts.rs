@@ -4,7 +4,7 @@ use serde_json::Value;
 use super::{Definition, Dialog, LootTable, Outpost, Result, TableReader, dialog, invalid, parse_duration_hours};
 use crate::vanilla::{GmCampaignDef, raids::duration};
 
-//遗言与旅人预警都是直线对话，读包时按原版选项实际指向排列。
+//遗言与旅人预警都是直线对话，读包时按选项实际指向排列。
 #[derive(Clone, Debug, Deserialize)]
 pub struct Speech {
     pub title: String,
@@ -66,7 +66,7 @@ fn speeches(scene: &Value, key: &str) -> Result<Vec<Speech>> {
 }
 
 impl Aftermath {
-    //按入口绑定原版节点，分支对白可以同时指向事件和下一页。
+    //按入口绑定节点，分支对白可以同时指向事件和下一页。
     pub(super) fn load(reader: &TableReader<'_>, gm: &super::MonstersAndGmCatalog,
         campaign: &GmCampaignDef, def: &Definition, death: &Value) -> Result<Self> {
         let find = |key: &str| campaign.arcs.iter().find(|a| a.key == key).ok_or_else(|| invalid(key));

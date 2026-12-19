@@ -7,7 +7,7 @@ use crate::{ui_assets::UiTextures, ui_game_skin::control_font, ui_shell_kit::pai
 const IMAGES: &str = "stonehearth/ui/game/character_sheets/citizen_character_sheet/images";
 const GOLD: Color32 = Color32::from_rgb(188, 160, 88);
 
-//按原版分组顺序绘制偏好，已发现的物品按实体标识降序排在前面。
+//按分组顺序绘制偏好，已发现的物品按实体标识降序排在前面。
 pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, c: &Citizen) {
     ui.label(RichText::new(format!("{}的物品偏好", c.name)).color(GOLD).font(control_font(23.0)));
     ui.add_space(10.0);

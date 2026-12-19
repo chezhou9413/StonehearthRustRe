@@ -11,20 +11,20 @@ use crate::ui_shell_kit::{Stage1080, paint_icon_contain, sh_clipped_child};
 
 mod notices;
 
-//保存原版名单各节标题、赞助者及制作人员姓名。
+//保存名单各节标题、赞助者及制作人员姓名。
 #[derive(Deserialize)]
 struct Credits {
     sections: Vec<Section>,
 }
 
-//原版每个条目依次给出姓名和可选职务。
+//每个条目依次给出姓名和可选职务。
 #[derive(Deserialize)]
 struct Section {
     title: String,
     entries: Vec<Vec<String>>,
 }
 
-//只翻译原版名单的本地化键，保留姓名和众筹署名的原始拼写。
+//只翻译名单的本地化键，保留姓名和众筹署名的原始拼写。
 fn load_credits(assets: &AssetDatabase) -> Result<Vec<(bool, String)>, String> {
     let bytes = assets.read_media("stonehearth/ui/shell/about/credits.json").map_err(|err| err.to_string())?;
     let credits: Credits = serde_json::from_slice(&bytes).map_err(|err| err.to_string())?;
@@ -113,7 +113,7 @@ fn draw_feedback(
     });
 }
 
-//复用原版窗口和页签，分别记录各页滚动位置。
+//复用窗口和页签，分别记录各页滚动位置。
 pub(super) fn draw_about(
     ctx: &Context,
     tex: &mut UiTextures,

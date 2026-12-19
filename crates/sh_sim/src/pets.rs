@@ -85,6 +85,14 @@ pub struct PetState {
 }
 
 impl PetState {
+    //落地后从新位置找食物或跟随主人，不再走向悬空的旧目标。
+    pub(crate) fn landed(&mut self) {
+        self.next_search = 0.0;
+        if !matches!(self.action, PetAction::Eating(_) | PetAction::Sleeping(_)) {
+            self.action = PetAction::Follow;
+        }
+    }
+
     //新认主的宠物处于清醒、饱腹状态，特质伴宠在放生时需要同时解除特质。
     pub(crate) fn new(resources: &ResourceCatalog, id: u32, companion: bool) -> Self {
         Self {

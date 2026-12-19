@@ -51,7 +51,7 @@ fn point(v: &Value, second: &str) -> Result<[i32; 2]> {
     Ok([axis("x")?, axis(second)?])
 }
 
-//把原版的半格坐标绕构件原点旋转，再与地形格心对齐。各块保持独立，保留门洞和墙角。
+//把半格坐标绕构件原点旋转，再与地形格心对齐。各块保持独立，保留门洞和墙角。
 fn collision(doc: &Value, uri: &str, yaw: f32) -> Result<Vec<(IVec3, IVec3)>> {
     let shape = &doc["components"]["region_collision_shape"];
     if shape.is_null() { return Ok(Vec::new()); }

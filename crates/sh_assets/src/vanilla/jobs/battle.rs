@@ -13,7 +13,7 @@ pub struct HealingItem {
     pub range: f32,
 }
 
-//职业未指定姿态时沿用原版的被动状态。
+//职业未指定姿态时沿用被动状态。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CombatStance {
@@ -56,7 +56,7 @@ impl HotheadRules {
         };
         let (furious_hours, furious_damage) = values(on_hit, &furious)?;
         let (winded_hours, winded_damage) = values(cooldown, &winded)?;
-        //原版只销毁明确标为不持久的状态，销毁时不触发自然到期的冷却。
+        //仅移除明确标为不持久的状态，不触发自然到期的冷却。
         Ok(Self {
             furious_hours, furious_damage, keep_furious: furious["persistent"] != false,
             winded_hours, winded_damage, keep_winded: winded["persistent"] != false,
@@ -221,7 +221,7 @@ impl BattleBenefits {
         target_armor: 0.0, range: 0.0, speed: 0.0, aura: None,
     };
 
-    //同一等级里可能有同名天赋，原版用增益的完整标识关联替换关系。
+    //同一等级里可能有同名天赋，用增益的完整标识关联替换关系。
     pub(super) fn apply(&mut self, registry: &ModRegistry, vfs: &ModVfs, perk: &Value) -> Result<()> {
         let uri = |key: &str| perk[key].as_str().ok_or_else(||
             AssetError::Definition(format!("战斗天赋 {} 缺少 {key}", perk["id"])));

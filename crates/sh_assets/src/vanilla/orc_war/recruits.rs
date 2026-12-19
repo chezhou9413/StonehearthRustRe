@@ -40,7 +40,7 @@ pub struct Recruitment {
     pub surnames: Vec<String>,
 }
 
-//保留原版加入事件中的标识，装载时检查人口表、职业和装备。
+//保留加入事件中的标识，装载时检查人口表、职业和装备。
 #[derive(Deserialize)]
 struct Arrival {
     population: String,
@@ -89,7 +89,7 @@ impl Arrival {
 }
 
 impl Replacement {
-    //原版脚本的两端都要能被仓储和摆放系统识别。
+    //脚本的两端都要能被仓储和摆放系统识别。
     fn load(arc: &GmArcDef, reader: &TableReader<'_>, key: &str) -> Result<Self> {
         let data = &scene(arc, key)?["script_info"]["data"];
         let item = |field: &str| {

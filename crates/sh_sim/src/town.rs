@@ -54,6 +54,9 @@ pub struct TownState {
     //已抽到的档位等待独立推进，按任务入口记录需要缩放的出击次数。
     pub(crate) raid_pending: Option<(usize, f32)>,
     pub(crate) raid_runs: std::collections::BTreeMap<String, u32>,
+    //面向本城玩家的敌袭序号，与全局战斗编队编号分开。
+    #[serde(default)]
+    pub(crate) raid_number: u32,
     pub cheer_day: Option<crate::buffs::BuffKind>,
     pub(crate) cheer_expires: u64,
     pub(crate) next_cheer_pulse: Option<u64>,
@@ -109,6 +112,7 @@ impl TownState {
             forest: Default::default(),
             raid_pending: None,
             raid_runs: Default::default(),
+            raid_number: 0,
             cheer_day: None,
             cheer_expires: 0,
             next_cheer_pulse: None,

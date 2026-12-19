@@ -31,7 +31,7 @@ pub struct CrewPicker {
     invite: Option<(u32, u8, u32)>,
 }
 
-//读取原版远征对话框文案。
+//读取远征对话框文案。
 fn label(key: &str) -> String {
     t(&format!("stonehearth.ui.game.bulletin.reembarkation.{key}"))
 }
@@ -92,7 +92,7 @@ impl CrewPicker {
         });
     }
 
-    //保留原版窗口尺寸，缩放和标题拖动由通用窗口处理。
+    //保留窗口尺寸，缩放和标题拖动由通用窗口处理。
     pub fn draw(
         &mut self, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, owner: u8,
         feedback: Option<&str>, actions: &mut UiActions,

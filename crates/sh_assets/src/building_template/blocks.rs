@@ -2,7 +2,7 @@ use glam::IVec3;
 
 use super::{BuildVoxelKind, WallView};
 
-//原版自由方块共用方块色板，类别决定剖视时是否作为屋面或某个方向的墙面处理。
+//自由方块共用方块色板，类别决定剖视时是否作为屋面或某个方向的墙面处理。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BlockKind {
     #[default]
@@ -12,7 +12,7 @@ pub enum BlockKind {
 }
 
 impl BlockKind {
-    //原版建筑编辑器的东侧朝负 X，北侧朝负 Z。
+    //建筑编辑器的东侧朝负 X，北侧朝负 Z。
     pub(super) fn from_preset(code: i64) -> Option<Self> {
         match code {
             0 => Some(Self::Solid),

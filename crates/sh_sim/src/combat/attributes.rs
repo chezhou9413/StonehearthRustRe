@@ -200,7 +200,7 @@ impl GameWorld {
         AttackReach { base: range + bonus, launch }
     }
 
-    //面板没有指定目标，按原版默认的半格半径展示近战距离。
+    //面板没有指定目标，按默认的半格半径展示近战距离。
     pub fn attack_range(&self, c: &Citizen) -> f32 {
         self.attack_reach(c).against(0.5)
     }

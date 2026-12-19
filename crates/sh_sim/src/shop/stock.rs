@@ -7,7 +7,7 @@ use glam::Vec3;
 use serde_json::Value;
 use sh_assets::vanilla::monsters_gm::ShopEncounterDef;
 
-//按原版事件边权重选择，不把王国同名商店合并。
+//按事件边权重选择，不把王国同名商店合并。
 fn weighted<'a>(options: &[(&'a str, f32)], roll: f32) -> Option<&'a str> {
     let mut point = roll * options.iter().map(|(_, w)| w).sum::<f32>();
     for &(key, weight) in options {

@@ -2,7 +2,7 @@ use super::{OpenContainer, OpenStockpile, decode_container_idx, is_container_slo
     open_containers, open_stockpiles, restock_source};
 use crate::entity::{CitizenTask, HaulSource, HaulStop};
 use crate::pathfinder::FastMap;
-use crate::scheduler::adjacent_preferred_cells;
+use crate::scheduler::adjacent_or_self_cells;
 use crate::{GameWorld, ResourceId};
 use glam::IVec3;
 
@@ -44,7 +44,7 @@ impl Pickup {
     //从箱柜外沿或散货旁取件，货源和目的地都要与工人连通。
     fn goals(&self, world: &GameWorld, feet: IVec3) -> Vec<IVec3> {
         let mut goals = match self.source {
-            HaulSource::Ground(_) => adjacent_preferred_cells(&world.terrain, self.cell),
+            HaulSource::Ground(_) => adjacent_or_self_cells(&world.terrain, self.cell),
             HaulSource::Box { .. } | HaulSource::Deployed { .. } => world.installation_stands(&world.furniture[self.index]),
         };
         goals.retain(|p| world.topology.are_connected(feet, *p));
@@ -66,7 +66,7 @@ pub(crate) struct HaulOffers {
     boxes: FastMap<u8, BoxStock>,
     //本轮工人共享最近货位和各货位的交接连通域，预约变化按命中时的状态复核。
     destinations: FastMap<(usize, u32, bool), Option<(usize, f32)>>,
-    regions: Vec<std::cell::OnceCell<[u32; 4]>>,
+    regions: Vec<std::cell::OnceCell<[u32; 5]>>,
     ranking: Ranking,
 }
 
@@ -169,7 +169,7 @@ impl HaulOffers {
             let item = &world.dropped_items[index];
             pickups.push(Pickup { source: HaulSource::Ground(item.id), index, owner, kind: item.kind, cell: item.cell,
                 accepts_input: accepts_input(owner, item.kind), input_only: item.stored_slot.is_some(),
-                rating: rating(owner, item.kind, item.marked_for_loot) });
+                rating: rating(owner, item.kind, item.loot_requested_by.is_some()) });
         }
         //收起家具也要先分配货位，同时排除拆除中、宝箱和地形石等无法取走的实体。
         for (index, f) in world.furniture.iter().enumerate() {
@@ -240,12 +240,12 @@ impl HaulOffers {
         }
     }
 
-    //距离超出原版搜索长度后不再获得近距离加分。
+    //距离超出搜索长度后不再获得近距离加分。
     fn proximity(&self, distance: f32) -> f32 {
         1.0 - (distance / self.distance_sq).min(1.0)
     }
 
-    //原版先合并物资、整趟效率与居民路程评分，再分别映射到输入箱和普通补货的优先级。
+    //先合并物资、整趟效率与居民路程评分，再分别映射到输入箱和普通补货的优先级。
     pub(crate) fn plan(&mut self, world: &GameWorld, i: usize) -> Option<HaulPlan> {
         let _timing = sh_assets::profile::function(concat!(module_path!(), "::plan"));
         let rules = world.resources.hauling;
@@ -273,6 +273,9 @@ impl HaulOffers {
                 n += 1;
                 let p = &self.pickups[idx];
                 if input && !p.accepts_input || !input && p.input_only { continue; }
+                //矿坑分层后先排除不可达的货源，免去逐件遍历整座堆场。
+                let goals = p.goals(world, feet);
+                if goals.is_empty() { continue; }
                 let Some((slot, distance)) = self.destination(world, feet, idx, input) else { continue; };
                 let p = &self.pickups[idx];
                 let score = base + rules.storage_distance_weight * self.proximity(distance);
@@ -281,8 +284,6 @@ impl HaulOffers {
                     capacity.entry(slot).or_insert_with(|| self.extra_slots(world, slot, feet, limit)).as_slice()
                 };
                 if priority(score + rules.extra_items_weight * extra_fraction(slots.len(), self.max_extra)) <= high { continue; }
-                let goals = p.goals(world, feet);
-                if goals.is_empty() { continue; }
                 let extras = if slots.is_empty() { Vec::new() } else { self.nearby(world, feet, p, slot, slots) };
                 let rating = priority(score + rules.extra_items_weight * extra_fraction(extras.len(), self.max_extra));
                 if rating > high {

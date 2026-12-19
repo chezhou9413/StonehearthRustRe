@@ -15,7 +15,7 @@ impl BasePack {
         Ok(Self { manifest, pack })
     }
 
-    //启动阶段只允许从原版主包读取画卷和字体。
+    //启动阶段只允许从主包读取画卷和字体。
     pub fn media(&self, path: &str) -> Result<Vec<u8>> {
         self.pack.read_rel_bytes(path.strip_prefix("stonehearth/").expect("启动资源应来自主包"))
     }

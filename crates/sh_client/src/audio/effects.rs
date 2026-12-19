@@ -272,7 +272,7 @@ pub(super) fn load(
     for (index, action) in assets.vanilla.constants.engineer.actions.iter().enumerate() {
         definitions.push((Cue::Wrench(index), action.effect.to_owned()));
     }
-    //只登记带声音轨的物种动作，声音候选、距离和并发上限均取自原版效果。
+    //只登记带声音轨的物种动作，声音候选、距离和并发上限均取自效果。
     for (rig, action) in [
         ("monster/goblins/goblin", "work"),
         ("golems/golem_beetle", "carry_pickup"), ("golems/golem_beetle", "carry_putdown"),

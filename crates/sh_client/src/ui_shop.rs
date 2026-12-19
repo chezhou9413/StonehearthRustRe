@@ -37,7 +37,7 @@ struct Offer<'a> {
 mod quote;
 use quote::{draw_summary, TradeQuote};
 
-//查询原版商店按钮与提示。
+//查询商店按钮与提示。
 fn label(key: &str) -> String {
     t(&format!("stonehearth.ui.game.bulletin.shop.{key}"))
 }
@@ -109,7 +109,7 @@ impl ShopUi {
         self.search[1].clear();
     }
 
-    //列表按原版名称排序后分组，同一品种不同品质独立成交。
+    //列表按名称排序后分组，同一品种不同品质独立成交。
     fn contents(
         &mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
         world: &GameWorld, trader: &TraderVisit, actions: &mut UiActions,
@@ -298,7 +298,7 @@ impl Offer<'_> {
         query.is_empty() || self.name.to_lowercase().contains(query) || self.key.to_lowercase().contains(query)
     }
 
-    //品质、单价、余量和选框分别使用原版物品栏中的位置。
+    //品质、单价、余量和选框分别使用物品栏中的位置。
     fn tile(
         &self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
         world: &GameWorld, rect: Rect, selected: bool,

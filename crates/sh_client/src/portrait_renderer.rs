@@ -9,7 +9,7 @@ use sh_assets::color_map::ColorRemap;
 use sh_assets::qb::QbModel;
 use sh_sim::{CitizenRace, HumanAppearanceSpec, OutfitStyle};
 
-//对齐原版 portrait_renderer_service 的 128×128 肖像分辨率与 3/4 正面俯角。
+//肖像采用 128×128 画布和略微俯视的三分之四正面视角。
 const PORTRAIT_W: usize = 128;
 const PORTRAIT_H: usize = 128;
 const CAMERA_YAW: f32 = 0.36;
@@ -314,7 +314,7 @@ impl PortraitRenderer {
         let ezy = sp;
         let ezz = cp * cyw;
 
-        //三面光照对齐原版暖白主光 + 环境光：顶面最亮、正面自然还原肤色、右侧冷灰压暗显立体。
+        //顶面和正面使用暖光，背光侧偏冷。
         let faces = [
             FaceBasis::new((0.5 * ez.0, 0.5 * ez.1, 0.5 * ezz), ex, ey, ezx, ezy, [1.02, 1.01, 1.00]),
             FaceBasis::new((0.5 * ey.0, 0.5 * ey.1, 0.5 * ezy), ex, ez, ezx, ezz, [1.10, 1.08, 1.05]),

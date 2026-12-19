@@ -105,7 +105,7 @@ impl GameWorld {
         });
     }
 
-    //原版先在旗帜四至十五格内集合，后来空闲的同城居民可在庆典中途加入。
+    //先在旗帜四至十五格内集合，后来空闲的同城居民可在庆典中途加入。
     fn gather_farewell(&mut self, owner: u8, party: &Farewell) {
         if self.town(owner).town_alert { return; }
         let center = party.banner.floor().as_ivec3();
@@ -145,7 +145,7 @@ impl GameWorld {
         }
     }
 
-    //到达后播放原版七种庆祝动作，在两段动作间慢走换位。
+    //到达后播放七种庆祝动作，在两段动作间慢走换位。
     pub(crate) fn join_farewell(&mut self, i: usize, next: f32, budget: &mut usize) {
         let c = &self.citizens[i];
         let town = self.town(c.owner);

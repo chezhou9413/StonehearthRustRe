@@ -31,7 +31,7 @@ pub const NAV_SHELTERED: u8 = 1 << 7;
 //占地实体可能透明，有候选时仍交给精确射线判断。
 const SIGHT_CANDIDATES: u8 = NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_ENTITY_BLOCKED;
 
-// 地形体素材质类型（直接对应原版温带生物群系色板）
+//地形体素的材质分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum VoxelMaterial {
@@ -112,7 +112,7 @@ impl VoxelMaterial {
         !self.is_air() && !self.is_water()
     }
 
-    // 从原版生物群系调色板查询材质对应的 sRGB 颜色
+    //从生物群系调色板查询材质对应的 sRGB 颜色
     pub fn color_srgb(self, palette: &BiomePalette) -> [u8; 3] {
         match self {
             VoxelMaterial::Air => [0, 0, 0],
@@ -402,6 +402,7 @@ pub struct VoxelWorld {
     pub(crate) known_ores: Vec<u32>,
     entity_occupancy: HashMap<usize, Occupancy>,
     pub door_cells: HashMap<IVec3, (u32, u8, bool)>,
+    pub(crate) window_cells: HashMap<IVec3, sh_assets::vanilla::fixtures::WindowFrame>,
     pub nav_revision: u64,
     //楼层之间共享通道，按水平分块记录整列最后一次通行变化。
     nav_columns: Vec<u64>,
@@ -424,10 +425,10 @@ impl VoxelWorld {
         let profile = bp.profile;
         let water_level = profile.water_level();
 
-        // 1. 生成原版 terrain_detailer 多层悬崖岩突与平原 1 格凹谷缓坡高度图
+        //细化悬崖和缓坡高度。
         let detailed_heights = bp.build_detailed_heightmap(size_x, size_z, landing_offset);
 
-        // 2. 按原版 landscaper 16×16 特征格下挖自然湖泊/沙漠绿洲盆地（水面低于岸沿 1 格，深浅分层）
+        //按特征格挖出湖盆，水面比岸边低一格。
         let cell_count = size_x * size_z;
         let mut solid_heights = vec![0i32; cell_count];
         let mut water_tops = vec![0i32; cell_count];
@@ -460,7 +461,7 @@ impl VoxelWorld {
                 }
             });
 
-        // 3. O(W*H) 线性距离变换计算每格到阶梯/水岸边界距离（精确对齐 ring_tesselation 8 / 4+6 / 3+5 宽幅双环亮边）
+        //用线性距离变换计算到台阶和岸边的距离，供地形边缘着色。
         let max_ring = profile
             .rings
             .dirt_edge_1
@@ -469,7 +470,7 @@ impl VoxelWorld {
             .saturating_add(2);
         let edge_dists = compute_edge_distance_field(&solid_heights, &water_tops, size_x, size_z, max_ring);
 
-        // 4. 并行填充所有 16×16×16 Chunk（严格按原版 height_map_renderer 划分地层、2 格水平土带、6 层裸岩与草环）
+        //按高程并行填充各区块的土层、岩层和草地。
         let plains_max = profile.plains_max();
         let foothills_max = profile.foothills_max();
         let foothill_step = profile.foothills.step_size.max(1);
@@ -535,7 +536,7 @@ impl VoxelWorld {
                                     //先填连续岩层，矿脉在所有区块完成后统一铺设。
                                     rock_material(profile.rock_layer_index(wy))
                                 } else if ((wy / 2) & 1) == 0 {
-                                    // 原版 height_map_renderer 标志性 2 格宽水平浅/深土层条纹
+                                    //每两格交替使用深浅土层。
                                     VoxelMaterial::SoilLight
                                 } else {
                                     VoxelMaterial::SoilDark
@@ -550,7 +551,7 @@ impl VoxelWorld {
                                 } else if is_mountain {
                                     rock_material(profile.rock_layer_index(wy))
                                 } else if is_foothill {
-                                    // 原版规则：仅完整丘陵台阶顶面铺草，悬崖细化出的中间岩架保持裸露土层条带
+                                    //规则：仅完整丘陵台阶顶面铺草，悬崖细化出的中间岩架保持裸露土层条带
                                     if (solid_h - plains_max) % foothill_step == 0 {
                                         if edge_dist <= hills_e1 {
                                             VoxelMaterial::GrassHillsEdge1
@@ -613,6 +614,7 @@ impl VoxelWorld {
             known_ores: Vec::new(),
             entity_occupancy: HashMap::new(),
             door_cells: HashMap::new(),
+            window_cells: HashMap::new(),
             nav_revision: 1,
             nav_columns: vec![1; chunks_x * chunks_z],
             nav_changes: Vec::new(),
@@ -699,6 +701,7 @@ impl VoxelWorld {
             known_ores: Vec::new(),
             entity_occupancy: HashMap::new(),
             door_cells: HashMap::new(),
+            window_cells: HashMap::new(),
             nav_revision: 1,
             nav_columns: vec![1; chunks_x * chunks_z],
             nav_changes: Vec::new(),
@@ -1216,6 +1219,32 @@ impl VoxelWorld {
         (self.nav_flags(x, y, z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_SCAFFOLD)) != 0
     }
 
+    //支撑消失时只沿当前列下落，不能越过洞顶、楼板或实体。
+    pub(crate) fn landing_y(&self, p: IVec3) -> i32 {
+        let mut y = p.y;
+        while y > 1 && !self.is_solid_support(p.x, y - 1, p.z) && !self.is_blocked(p.x, y - 1, p.z) {
+            y -= 1;
+        }
+        y
+    }
+
+    //窗框供墙面挂件使用，不改变地形承重、通行或战斗视线。
+    pub fn window_at(&self, cell: IVec3) -> Option<sh_assets::vanilla::fixtures::WindowFrame> {
+        self.window_cells.get(&cell).copied()
+    }
+
+    //挂件只能由同一墙面上的窗框承托，不能从侧面或顶部悬挂。
+    pub fn supports_fixture(&self, p: IVec3, normal: IVec3, spec: &sh_assets::vanilla::items::FurnitureSpec) -> bool {
+        self.fixture_support_at(p)
+            || spec.placeable_on_windows && self.window_at(p).is_some_and(|w| w.axis == normal.abs())
+    }
+
+    //只对允许挂在窗框上的物件拾取窗洞。
+    pub fn raycast_window(&self, origin: Vec3, dir: Vec3, limit: f32, visible: impl Fn(IVec3) -> bool) -> Option<VoxelRayHit> {
+        if self.window_cells.is_empty() { return None; }
+        Self::trace_cells(origin, dir, limit, |p| self.window_cells.contains_key(&p) && visible(p))
+    }
+
     //施工梯和脚手架会撤走，不能充当家具的永久支撑面。
     pub fn fixture_support_at(&self, p: IVec3) -> bool {
         self.in_bounds(p.x, p.y, p.z) && self.nav_flags(p.x, p.y, p.z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID) != 0
@@ -1237,7 +1266,7 @@ impl VoxelWorld {
             .is_some_and(|y| y > 0 && !self.get(x, y + 1, z).is_water())
     }
 
-    // 判断指定格是否属于 1 格深可涉水区（原版浅水可通行但减速、寻路权重提高）
+    //判断指定格是否属于 1 格深可涉水区（浅水可通行但减速、寻路权重提高）
     #[inline]
     pub fn is_shallow_water_stand(&self, x: i32, y: i32, z: i32) -> bool {
         self.in_bounds(x, y, z)
@@ -1245,7 +1274,7 @@ impl VoxelWorld {
             && self.get(x, y - 1, z).is_solid()
     }
 
-    // 判断指定格是否属于可游泳的水体表层（原版允许 0.35x 游速渡水避免孤岛软锁）
+    //判断当前格是否位于可游泳的水面。
     #[inline]
     pub fn is_deep_water_swim(&self, x: i32, y: i32, z: i32) -> bool {
         self.in_bounds(x, y + 1, z)
@@ -1476,7 +1505,7 @@ impl VoxelWorld {
     }
 }
 
-// 宏观地貌类别（严格对应原版石炉 water / plains / foothills / mountains 四类地貌）
+//水域、平原、丘陵和山地四类地貌。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerrainKind {
     Water,
@@ -1498,7 +1527,7 @@ fn rock_material(band: usize) -> VoxelMaterial {
     }
 }
 
-// 两遍 Chamfer 线性距离场：O(W*H) 快速算出每格到任意高程台阶或水岸边界的曼哈顿距离（最大 max_d）
+//扫描两遍，计算到台阶或水岸的曼哈顿距离并限制最大值。
 fn compute_edge_distance_field(
     heights: &[i32],
     water_tops: &[i32],

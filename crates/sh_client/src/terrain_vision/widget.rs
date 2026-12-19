@@ -196,7 +196,7 @@ pub fn draw(
     }
 }
 
-//贴图在按钮实际矩形中居中显示，悬停亮度使用原版样式数值。
+//贴图在按钮实际矩形中居中显示，悬停亮度使用样式数值。
 fn image_control(
     ui: &mut egui::Ui,
     tex: &mut UiTextures,

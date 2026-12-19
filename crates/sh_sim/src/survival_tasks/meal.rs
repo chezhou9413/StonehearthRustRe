@@ -22,7 +22,7 @@ pub(crate) fn food_rating(c: &crate::entity::Citizen, tags: MaterialMask, qualit
     if unpalatable(c, tags) { 0 } else { quality }
 }
 
-//在可达货源中按口味品质、已开封、保质期与距离挑选餐食，主选无路时顺延其他货源。
+//按口味、开封状态、保质期与距离择餐，首选受阻后合并搜索其他取餐点。
 pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::try_begin_eat"));
     let c = &world.citizens[i];
@@ -44,6 +44,12 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
         }
         return true;
     }
+    //低处受困时不反复搜索同一片高地。居民移动或梯段接通后，下次需求检查立即重新寻路。
+    if let Some(&(from, nav, until)) = world.spatial.blocked_meals.get(&cid)
+        && from == start && nav == world.terrain.nav_revision && world.tick_count < until {
+        return false;
+    }
+    world.spatial.blocked_meals.remove(&cid);
     let revision = (world.spatial.layout.items, world.dropped_items.len());
     if world.spatial.meal_revision != Some(revision) {
         world.spatial.meal_items.clear();
@@ -79,32 +85,30 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
     }
     //评分相同时用原始顺序决定先后，结果与散列表遍历顺序无关。
     let mut candidates: Vec<_> = sources.into_values().collect();
+    let mut has_food = !candidates.is_empty();
     candidates.sort_unstable_by_key(|cand| cand.0);
-    let mut chosen = None;
-    for (_, cell, ground, container, kind) in candidates {
+    let meals = candidates.into_iter().map(|(_, cell, ground, container, kind)| {
         let goals = match container {
             Some((idx, _)) => world.installation_stands(&world.furniture[idx]),
             None => adjacent_or_self_cells(&world.terrain, cell),
         };
-        if !world.topology.any_connected(start, &goals) { continue; }
-        if let Some(path) = world.site_path(start, &goals) {
-            let source = container.map(|(idx, q)| (world.furniture[idx].id, q));
-            chosen = Some((cell, ground, source, Some(kind), path));
-            break;
-        }
-    }
+        let source = container.map(|(idx, q)| (world.furniture[idx].id, q));
+        ((cell, ground, source, kind), goals)
+    });
+    let mut chosen = super::needs_path(world, start, meals)
+        .map(|((cell, ground, source, kind), path)| (cell, ground, source, Some(kind), path));
     if chosen.is_none() {
         //营地口粮按实际余量扣除已在途的取餐人数，避免多人争抢最后一份。
         let camp_stock: u64 = world.resources.meal_rules().camp_food.iter()
             .filter(|(_, id)| world.resources.get(*id).meta.food.as_ref().is_some_and(|s| s.satisfaction > 0.0))
             .map(|(k, _)| u64::from(world.reserve_count(owner, k)))
             .sum();
-        if camp_stock == 0 { return false; }
         let camp_reserved = world.citizens.iter().filter(|other| {
             other.id != cid && other.owner == owner && other.carrying.is_none()
                 && matches!(other.task, CitizenTask::SeekFood { food_item_id: None, container: None, resource: None, .. })
         }).count() as u64;
         if camp_stock > camp_reserved {
+            has_food = true;
             let camp = world.meal_camp_cell(owner);
             let goals = adjacent_or_self_cells(&world.terrain, camp);
             if world.topology.any_connected(start, &goals)
@@ -114,7 +118,13 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
             }
         }
     }
-    let Some((food_cell, food_item_id, container, resource, path)) = chosen else { return false };
+    let Some((food_cell, food_item_id, container, resource, path)) = chosen else {
+        if has_food {
+            world.spatial.blocked_meals.insert(cid, (start, world.terrain.nav_revision,
+                world.tick_count + crate::nav::FAILED_TARGET_COOLDOWN_TICKS));
+        }
+        return false;
+    };
     interrupt_citizen_task(world, i, false);
     crate::survival_tasks::drop_held_item_now(world, i);
     let now = world.tick_count;

@@ -16,7 +16,7 @@ enum Waypoint {
 pub struct PatrolRoute(Vec<Waypoint>);
 
 impl PatrolRoute {
-    //空路线恢复原版仓库和设施巡逻。
+    //空路线恢复仓库和设施巡逻。
     pub(super) fn is_empty(&self) -> bool { self.0.is_empty() }
 }
 

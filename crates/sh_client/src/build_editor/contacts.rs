@@ -38,7 +38,7 @@ impl BuildingDraft {
 
     //按挂件朝向区分共墙两侧的归属，多段同向墙共用的转角柱归两侧共同承托。
     pub(super) fn wall_face_supporters(&self, backing: IVec3, normal: IVec3) -> Vec<u32> {
-        let Some(v) = self.voxels.get(&backing) else { return Vec::new() };
+        let Some(v) = self.voxels.get(&backing).or_else(|| self.layout.portal_fill.get(&backing)) else { return Vec::new() };
         let mut owners = Vec::new();
         let mut push = |id: u32| {
             if !owners.contains(&id) { owners.push(id); }

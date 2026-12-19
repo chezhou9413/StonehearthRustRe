@@ -56,7 +56,7 @@ pub fn well(ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rect) {
     );
 }
 
-//日志和分析器共用原版搜索图标与凹槽，输入长名称时只滚动文字区域。
+//日志和分析器共用搜索图标与凹槽，输入长名称时只滚动文字区域。
 pub fn search(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, query: &mut String, hint: &str, width: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 34.0), Sense::hover());
     well(ui, tex, assets, rect);
@@ -69,7 +69,7 @@ pub fn search(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, query: 
     });
 }
 
-//文字与边界对齐，使用原版石炉硬黑描边确保数字与标题在深色及浅色面板上均清晰锐利。
+//文字与边界对齐，使用硬黑描边确保数字与标题在深色及浅色面板上均清晰锐利。
 pub fn caption(ui: &Ui, rect: Rect, alignment: Align2, text: &str, size: f32, color: Color32) {
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     crate::ui_game_skin::outlined(

@@ -55,7 +55,7 @@ impl BuildingDraft {
             let Some(spec) = assets.resources.find(&f.uri).and_then(|id| assets.resources.get(id).meta.furniture.as_ref())
                 else { return true };
             spec.fixture_support(f.rotation_deg, IVec3::Y)
-                .all(|d| super::fixtures::supported(&next.voxels, terrain, f.local_pos + d))
+                .all(|d| next.voxels.contains_key(&(f.local_pos + d)) || terrain.fixture_support_at(f.local_pos + d))
         });
         let before = self.fixtures.len();
         self.finish_part_edit(next, root, terrain, assets, cache)?;

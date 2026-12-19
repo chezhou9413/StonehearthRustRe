@@ -39,7 +39,7 @@ pub struct BiomeEcologyConfig {
 }
 
 impl BiomeEcologyConfig {
-    //按季节返回该生态对应的原版季节配置。
+    //按季节返回该生态对应的季节配置。
     pub fn season_config(&self, season: Season) -> &BiomeSeasonConfig {
         &self.seasons[season as usize]
     }
@@ -122,7 +122,7 @@ pub struct LoadoutEntryDef {
     pub display_name: String,
 }
 
-//单个派系开局物资包定义（含原版说明、提示、印章与插图）。
+//单个派系开局物资包定义（含说明、提示、印章与插图）。
 #[derive(Debug, Clone)]
 pub struct LoadoutPackDef {
     pub key: String,
@@ -141,7 +141,7 @@ impl LoadoutPackDef {
     }
 }
 
-//牧场动物、饲料和地面食物各自提供对应的原版数据。
+//牧场动物、饲料和地面食物各自提供对应的数据。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PastureAnimalDef {
     pub uri: String,

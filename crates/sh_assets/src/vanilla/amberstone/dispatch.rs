@@ -3,7 +3,7 @@ use super::{JobCatalog, Rules, TableReader, TraitsAndThoughtsCatalog};
 use crate::error::{AssetError, Result};
 use crate::vanilla::{GmCampaignDef, ThoughtId, constants::wait_hours, jobs::parse_modifier};
 
-//空席位接受任意职业，限定席位按原版清单顺序分配。
+//空席位接受任意职业，限定席位按清单顺序分配。
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Seat {
     pub job: Option<String>,
@@ -30,7 +30,7 @@ pub struct Visit {
     pub icon: String,
 }
 
-//原版借调使用单个职业条件，联合委托提供有序的席位，每项单独校验。
+//借调使用单个职业条件，联合委托提供有序的席位，每项单独校验。
 #[derive(Deserialize)]
 struct Quest {
     required_job: Option<String>,

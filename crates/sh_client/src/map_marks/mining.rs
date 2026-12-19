@@ -1,72 +1,76 @@
-use super::{FACES, MapMarks, MarkFace, MiningCut, Paint};
+use std::collections::HashSet;
+
+use super::{FACES, MapMarks, MarkFace, Paint};
 use crate::camera::Frustum;
-use glam::{IVec3, Vec3};
+use glam::IVec3;
 use sh_sim::MiningZone;
 
 const GOLD: [u8; 3] = [255, 255, 0];
 
-
-//固定隧道用深度测试，自定义刷印在遮挡处另有淡色边线。
-pub fn mining_preview(marks: &mut MapMarks, min: IVec3, max: IVec3, custom: bool, subtract: bool) {
-    let min = min.as_vec3() - Vec3::splat(0.001);
-    let size = max.as_vec3() + Vec3::splat(1.001) - min;
-    let color = if subtract { [255, 0, 0] } else { GOLD };
+//所有面共用整数格角点，贴地面靠管线的深度偏移防闪，转角不会因各自外推而裂开。
+fn mining_box(marks: &mut MapMarks, min: IVec3, max: IVec3, paint: Paint, hidden: Option<Paint>) {
+    let size = max - min + IVec3::ONE;
     for (corner, u, v, _) in FACES {
-        let origin = min + corner.as_vec3() * size;
-        let (u, v) = (u.as_vec3() * size, v.as_vec3() * size);
-        if custom {
-            marks.through.push(MarkFace::new(
-                origin,
-                u,
-                v,
-                15,
-                Paint::new(color, 6, 24, 0.0),
-            ));
+        let origin = (min + corner * size).as_vec3();
+        let (u, v) = ((u * size).as_vec3(), (v * size).as_vec3());
+        if let Some(faint) = hidden {
+            marks.through.push(MarkFace::new(origin, u, v, 15, faint));
         }
-        let paint = if custom {
-            Paint::new(color, 24, 192, 0.0)
-        } else {
-            Paint::new(color, 16, 128, 0.0)
-        };
         marks.visible.push(MarkFace::new(origin, u, v, 15, paint));
     }
 }
 
-//只绘制尚待挖掘的并集外壳，连续共面的体素之间不画线。
-pub fn mining_zones(
-    marks: &mut MapMarks,
-    zones: &[MiningZone],
-    frustum: &Frustum,
-    cut: &MiningCut,
-    visible: impl Fn(u32) -> bool,
-) {
-    let clip = cut.clip_height();
-    for zone in zones.iter().filter(|z| visible(z.id)) {
-        let mut max = zone.max;
-        if let Some(height) = clip {
-            max.y = max.y.min(height);
+//拖动选框与已下达的挖掘区域共用切层高度，自定义刷在遮挡处保留淡色轮廓。
+pub(crate) fn mining_preview(marks: &mut MapMarks, min: IVec3, mut max: IVec3,
+    clip: Option<i32>, custom: bool, subtract: bool) {
+    if let Some(height) = clip { max.y = max.y.min(height); }
+    if max.y < min.y { return; }
+    let color = if subtract { [255, 0, 0] } else { GOLD };
+    let (fill, line) = if custom { (24, 192) } else { (16, 128) };
+    mining_box(marks, min, max, Paint::new(color, fill, line, 0.0),
+        custom.then(|| Paint::new(color, 6, 24, 0.0)));
+}
+
+//保留实际可见的待挖格，预约变化不需要重建轮廓，同格数的剪裁和回填也能识别。
+#[derive(Default)]
+pub(crate) struct MiningShells {
+    cells: Vec<IVec3>,
+    shell: MapMarks,
+}
+
+impl MiningShells {
+    //只在可见形状变化时生成并集外壳，避免每帧按整块包围盒分配空间和重复查邻格。
+    pub(crate) fn draw(&mut self, marks: &mut MapMarks, zones: &[MiningZone], frustum: &Frustum,
+        clip: Option<i32>, visible: impl Fn(u32) -> bool) {
+        let height = clip.unwrap_or(i32::MAX);
+        let cells = zones.iter().filter(|z| {
+            if !visible(z.id) || z.min.y > height { return false; }
+            let max = z.max.with_y(z.max.y.min(height));
+            frustum.intersects_aabb(z.min.as_vec3(), (max + IVec3::ONE).as_vec3())
+        }).flat_map(|z| &z.cells).filter(|c| !c.done && c.cell.y <= height).map(|c| c.cell);
+        if !self.cells.iter().copied().eq(cells.clone()) {
+            self.cells.clear();
+            self.cells.extend(cells);
+            self.rebuild();
         }
-        if max.y < zone.min.y
-            || !frustum.intersects_aabb(zone.min.as_vec3(), (max + IVec3::ONE).as_vec3())
-        {
-            continue;
+        marks.visible.extend_from_slice(&self.shell.visible);
+        marks.through.extend_from_slice(&self.shell.through);
+    }
+
+    //完整长方体只画六个面。不规则矿区保留内凹边缘，紧邻或交叠的矿区共用轮廓。
+    fn rebuild(&mut self) {
+        self.shell.visible.clear();
+        self.shell.through.clear();
+        if self.cells.is_empty() { return; }
+        let occupied: HashSet<_> = self.cells.iter().copied().collect();
+        let (min, max) = occupied.iter().fold((IVec3::MAX, IVec3::MIN),
+            |(lo, hi), &p| (lo.min(p), hi.max(p)));
+        let paint = Paint::new(GOLD, 40, 192, 0.0);
+        let faint = Some(Paint::new(GOLD, 8, 24, 0.0));
+        if (max - min + IVec3::ONE).as_i64vec3().element_product() == occupied.len() as i64 {
+            mining_box(&mut self.shell, min, max, paint, faint);
+        } else {
+            self.shell.voxel_shell(occupied.iter().copied(), |p| occupied.contains(&p), paint, faint, 0.0);
         }
-        let size = max - zone.min + IVec3::ONE;
-        let index = |p: IVec3| {
-            let q = p - zone.min;
-            ((q.y * size.z + q.z) * size.x + q.x) as usize
-        };
-        let mut occupied = vec![false; (size.x * size.y * size.z) as usize];
-        let remaining = zone.cells.iter().filter(|c| !c.done && c.cell.y <= max.y);
-        for cell in remaining.clone() {
-            occupied[index(cell.cell)] = true;
-        }
-        //紧邻或交叠的矿区共用外轮廓，区内先查紧凑索引。
-        let contains = |p: IVec3| {
-            (p.cmpge(zone.min).all() && p.cmple(max).all() && occupied[index(p)])
-                || (clip.is_none_or(|y| p.y <= y) && cut.designated(p))
-        };
-        marks.voxel_shell(remaining.map(|cell| cell.cell), contains, Paint::new(GOLD, 40, 192, 0.0),
-            Some(Paint::new(GOLD, 8, 24, 0.0)), 0.001);
     }
 }

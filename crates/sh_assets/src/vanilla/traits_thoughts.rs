@@ -31,7 +31,7 @@ pub struct VanillaTraitDef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
 pub struct ThoughtId(pub u16);
 
-// 原版想法定义（来自 data/happiness/thoughts.json）
+//居民想法的触发和心情数据。
 #[derive(Debug, Clone)]
 pub struct VanillaThoughtDef {
     pub id: ThoughtId,
@@ -210,7 +210,7 @@ impl TraitsAndThoughtsCatalog {
         }
     }
 
-    // 递归解析原版 thoughts.json 的任意嵌套分类（如 town:safety、traits:charismatic、titan:roots）
+    //递归读取嵌套分类下的想法。
     fn parse_thought_category(&mut self, cat_prefix: &str, cat_val: &Value) {
         let Some(obj) = cat_val.as_object() else {
             return;

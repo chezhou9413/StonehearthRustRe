@@ -100,7 +100,7 @@ impl GameWorld {
         })
     }
 
-    //在原版距离内寻找不重叠且各个目标都能从城镇步行到达的地面。
+    //在距离内寻找不重叠且各个目标都能从城镇步行到达的地面。
     pub(crate) fn campaign_camp_site(&mut self, owner: u8, distance: [u32; 2], radius: u32, pieces: &[[i32; 2]]) -> Option<[f32; 3]> {
         self.find_camp_site(owner, distance, radius, pieces, |_, _| true)
     }

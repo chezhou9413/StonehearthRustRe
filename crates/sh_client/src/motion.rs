@@ -5,7 +5,7 @@ use sh_sim::nav::FastIdMap;
 mod flight;
 pub(crate) use flight::FlightPose;
 
-//原版将低落的两档和愉快的两档分别映射到同一套动作和脚步声。
+//将低落的两档和愉快的两档分别映射到同一套动作和脚步声。
 pub(crate) fn citizen_mood(world: &GameWorld, c: &Citizen) -> Option<usize> {
     use sh_sim::{CitizenRace, MoodBand};
     if matches!(c.race, CitizenRace::Construct | CitizenRace::Goblin) { return None; }

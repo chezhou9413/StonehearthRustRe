@@ -186,6 +186,8 @@ pub struct SpatialGrid {
     //地面餐食按物品布局维护下标，份数、归属、预订和过期状态在取餐时判断。
     pub(crate) meal_revision: Option<(u64, usize)>,
     pub(crate) meal_items: Vec<usize>,
+    //有餐食却走不到时，按居民记录出发格、通行版本和下次检查时间。
+    pub(crate) blocked_meals: super::FastIdMap<(glam::IVec3, u64, u64)>,
     pub(crate) appeal_furniture: Option<(u64, usize)>,
     //床位和座椅共用已安装且未搬迁的索引，占用情况在使用时核对。
     pub(crate) rest_revision: Option<(u64, usize)>,

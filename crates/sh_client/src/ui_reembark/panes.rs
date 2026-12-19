@@ -5,7 +5,7 @@ use crate::ui_hud::item;
 use egui::{Align2, Color32, Rect, Sense, Ui, Vec2, vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::reembark::{GOLD_BAG, GOLD_PER_BAG, cargo_talisman};
-use sh_sim::{Citizen, CraftOutput, GameWorld};
+use sh_sim::{Citizen, GameWorld};
 
 const GOLD: Color32 = Color32::from_rgb(255, 192, 0);
 
@@ -209,12 +209,8 @@ fn cargo_icon(ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &Gam
         skin::icon(ui, &tex.resource_icon(ui.ctx(), assets, id), r.shrink(5.0), Color32::WHITE);
         world.resources.get(id).display_name.clone()
     } else {
-        let label = sh_sim::ALL_RECIPES.iter().find_map(|r| match r.output {
-            CraftOutput::Item { key: k, label, .. } if k == key.0 => Some(label),
-            _ => None,
-        }).unwrap_or(&key.0);
-        skin::caption(ui, r.shrink(5.0), Align2::CENTER_CENTER, label, 13.0, GOLD);
-        label.to_owned()
+        skin::caption(ui, r.shrink(5.0), Align2::CENTER_CENTER, &key.0, 13.0, GOLD);
+        key.0.clone()
     };
     item::badge(ui, tex, assets, Rect::from_min_size(r.min, Vec2::splat(26.0)), key.1);
     name

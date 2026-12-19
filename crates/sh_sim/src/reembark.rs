@@ -195,7 +195,7 @@ fn assemble_crew(
                 } else { c.work_orders },
                 social_satisfaction: c.social_satisfaction,
                 gear: {
-                    //署名索引只在原城有效，原版远征档案不保存物品作者。
+                    //署名索引只在原城有效，远征档案不保存物品作者。
                     let mut gear = c.gear.clone();
                     gear.promotion_tool_maker = None;
                     gear.promotion_component = None;

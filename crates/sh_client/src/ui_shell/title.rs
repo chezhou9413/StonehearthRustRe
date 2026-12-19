@@ -69,7 +69,7 @@ pub fn draw_title_screen(
             ui.painter().image(art.id(), rect, uv, Color32::WHITE);
         }
 
-        //原版以屏幕右边定位标题与菜单，宽屏上的插画仍贴左下角。
+        //以屏幕右边定位标题与菜单，宽屏上的插画仍贴左下角。
         let x = screen.right() - 794.0 * s;
         let offset = if let Some(slot) = save_slots.first() {
             recent::draw(ui, ctx, tex, assets, stage, x, slot, state, actions);
@@ -198,7 +198,7 @@ pub fn draw_title_screen(
             }
         }
 
-        //快速开局与压力场景保留在版本徽标下，不占用原版游戏模式按钮。
+        //快速开局和压力场景放在版本徽标下方。
         let badge = Rect::from_min_size(
             screen.left_bottom() + egui::vec2(10.0, -70.0) * s,
             egui::vec2(178.0, 68.0) * s,

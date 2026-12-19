@@ -55,7 +55,7 @@ impl CitizenVisualKey {
     }
 }
 
-// 规范化原版服装/异族体素的骨骼名（剥离如 torso_140 数字后缀，并将耳/眉/帽/尾挂到对应父骨）
+//规范化服装/异族体素的骨骼名（剥离如 torso_140 数字后缀，并将耳/眉/帽/尾挂到对应父骨）
 pub fn map_citizen_bone_name(raw: &str) -> String {
     let base = strip_numeric_suffix(raw);
     let norm = normalize_bone_name(base);
@@ -78,7 +78,7 @@ fn strip_numeric_suffix(name: &str) -> &str {
     name
 }
 
-// 按种族、性别、职业与装束风格优先选择最契合的原版 .qb 服装候选表
+//按种族、性别、职业与装束风格优先选择最契合的 .qb 服装候选表
 fn outfit_qb_candidates(key: CitizenVisualKey) -> Vec<String> {
     let mut list = Vec::with_capacity(6);
     let f = key.is_female;

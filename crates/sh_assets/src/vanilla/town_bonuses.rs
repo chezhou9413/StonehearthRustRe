@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-//清晨抽取时按原版顺序累加权重，运行中直接按枚举下标读取定义。
+//清晨抽取时按顺序累加权重，运行中直接按枚举下标读取定义。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[repr(usize)]

@@ -19,7 +19,7 @@ use crate::ui_shell_kit::{
 };
 
 //名册卡片和详情页使用相同的特质列表，扩展特质从已挂载资源表读取名称和图标。
-fn trait_rows<'a>(m: &'a RosterMember, assets: &'a AssetDatabase) -> Vec<(&'a str, &'a str, Option<&'a str>)> {
+pub(crate) fn trait_rows<'a>(m: &'a RosterMember, assets: &'a AssetDatabase) -> Vec<(&'a str, &'a str, Option<&'a str>)> {
     let mut rows: Vec<(&'a str, &'a str, Option<&'a str>)> = Vec::with_capacity(m.traits.len() + m.extra_traits.len());
     for &t in &m.traits {
         rows.push((t.label(), t.description(), Some(t.icon_path())));
@@ -34,26 +34,27 @@ fn trait_rows<'a>(m: &'a RosterMember, assets: &'a AssetDatabase) -> Vec<(&'a st
     rows
 }
 
-//按原版开局名册的手绘桌面坐标排列居民。
+//按开局名册的手绘桌面坐标排列居民。
 pub fn draw_roster_screen(
     ctx: &Context,
     tex: &mut UiTextures,
     assets: &AssetDatabase,
     ui_state: &mut UiState,
     embark: &mut EmbarkConfig,
+    guest: bool,
     actions: &mut UiActions,
 ) {
     let full_uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
 
     Stage1080::show_page(ctx, "embark_roster", |ui, stage| {
             let s = stage.scale;
-            // 1. 原版暗青渐变 + 1920×1080 select_roster/images/bg.png 桌面底图
+            //绘制名册桌面背景。
             stage.paint_backdrop(ui.painter());
             if let Some(bg) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/shell/select_roster/images/bg.png") {
                 stage.paint_canvas(ui.painter(), &bg);
             }
 
-            // 2. 顶部标题、派系属性摘要与返回主菜单绿按钮
+            //显示标题、派系摘要和返回按钮。
             let faction_hint = match embark.kingdom {
                 sh_sim::KingdomKind::Ascendancy => "意志 ≥ 2",
                 sh_sim::KingdomKind::RayyasChildren => "心智 ≥ 2",
@@ -78,7 +79,11 @@ pub fn draw_roster_screen(
                 actions.small_click = true;
             }
             ui.scope_builder(egui::UiBuilder::new().max_rect(stage.rect(860.0, 14.0, 520.0, 48.0)), |ui| {
-                ui_state.crew_picker.select(ui, embark);
+                if guest {
+                    ui.label(RichText::new("联机开局 · 确认队伍和物资后，在房主的地图落营").color(Color32::WHITE));
+                } else {
+                    ui_state.crew_picker.select(ui, embark);
+                }
             });
 
             //新人和远征队员共用同一套卡片位置，远征队占用末尾的名额。
@@ -120,7 +125,7 @@ pub fn draw_roster_screen(
                 actions.play_reroll = true;
             }
 
-            // 4. 右上角原版 #customizePanel（严格收入实测右上羊皮框 x=1154..1830, y=125..454）
+            //将外观选项限制在右上方的羊皮框内。
             let mut randomize_sel = false;
             let sel_idx = ui_state.selected_roster_idx;
             if let Some(m) = embark.roster[..newcomers].get_mut(sel_idx) {
@@ -171,7 +176,7 @@ pub fn draw_roster_screen(
                     actions.small_click = true;
                 }
 
-                // 性别切换原版大图标按钮（带悬停微微上浮反馈）
+                //性别切换大图标按钮（带悬停微微上浮反馈）
                 let fem_r = stage.rect(1182.0, 298.0, 58.0, 62.0);
                 let male_r = stage.rect(1256.0, 298.0, 58.0, 62.0);
                 let fem_resp = ui.allocate_rect(fem_r, Sense::click());
@@ -210,7 +215,7 @@ pub fn draw_roster_screen(
                     actions.small_click = true;
                 }
 
-                // 原版单个居民随机外观骰子（严格位于 y=368..426 <= 454）
+                //随机生成当前居民的外观。
                 let is_female = m.gender == CitizenGender::Female;
                 let rand_r = stage.rect(1174.0, 368.0, 162.0, 58.0);
                 let can_randomize = !m.locked && !m.option_locks.all_appearance_locked(m.gender);
@@ -235,7 +240,7 @@ pub fn draw_roster_screen(
                     randomize_sel = true;
                 }
 
-                //右侧原版四项独立淡蓝定制格（发型 / 面部胡须 / 肤色 / 发色），全部收拢在 x=1352..1822, y=190..366 内。
+                //在右侧排列发型、胡须、肤色和发色四项设置。
                 let hair_count = if is_female {
                     HumanAppearanceSpec::FEMALE_HAIR_COUNT
                 } else {
@@ -343,7 +348,9 @@ pub fn draw_roster_screen(
                     ui.horizontal(|ui| {
                         let scales = [5usize, 20, 50];
                         let cur_idx = scales.iter().position(|&v| v == embark.colony_scale).unwrap_or(0);
-                        if ui.small_button(format!("规模：{}人", embark.colony_scale)).clicked() {
+                        if guest {
+                            ui.label(format!("队伍：{}人", embark.colony_scale));
+                        } else if ui.small_button(format!("规模：{}人", embark.colony_scale)).clicked() {
                             embark.colony_scale = scales[(cur_idx + 1) % scales.len()];
                             actions.small_click = true;
                         }
@@ -373,7 +380,7 @@ pub fn draw_roster_screen(
                     );
                 });
 
-                // 5. 右下角原版 #traitDescriptions（严格裁剪并支持滚动，完全位于 x=1155..1831, y=472..931 内）
+                //在右下角滚动显示特质说明。
                 let traits_rect = stage.rect(1174.0, 488.0, 638.0, 428.0);
                 sh_clipped_child(ui, traits_rect, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -443,23 +450,25 @@ pub fn draw_roster_screen(
                 actions.play_reroll = true;
             }
 
-            // 7. 底部按钮（完全位于羊皮框下方 y>=954，绝不遮挡任何边框）
-            if sh_green_button(ui, ctx, tex, assets, stage.rect(54.0, 1000.0, 212.0, 60.0), "◀ 返回故事", 21.0 * s, s).clicked() {
+            //客机已加入共享地图，不能通过故事书重选世界。
+            if !guest && sh_green_button(ui, ctx, tex, assets, stage.rect(54.0, 1000.0, 212.0, 60.0), "◀ 返回故事", 21.0 * s, s).clicked() {
                 actions.goto_story = true;
                 actions.closed_menu = true;
             }
+            let invalid = guest && embark.roster.iter().any(|m| m.name.trim().is_empty()
+                || m.name.chars().count() > 40 || m.name.chars().any(char::is_control));
             if sh_flat_button(
                 ui,
                 ctx,
                 tex,
                 assets,
                 stage.rect(1601.0, 951.0, 274.0, 78.0),
-                "接受名册",
+                if invalid { "姓名限 1–40 字" } else { "接受名册" },
                 28.0 * s,
                 s,
-                true,
+                !invalid,
             )
-            .clicked()
+            .clicked() && !invalid
             {
                 actions.goto_loadout = true;
                 actions.extra_sfx.push(crate::audio::SfxKind::UiEmbark);
@@ -497,7 +506,7 @@ fn draw_roster_entry_card(
     }
     let p = ui.painter();
 
-    // 原版名片暖褐底色（#AA9C7A，悬停柔和提亮）与深框（#535046）
+    //名片暖褐底色（#AA9C7A，悬停柔和提亮）与深框（#535046）
     let bg_col = Color32::from_rgb(
         (0xaa as f32 + hover_t * 14.0) as u8,
         (0x9c as f32 + hover_t * 14.0) as u8,
@@ -534,7 +543,7 @@ fn draw_roster_entry_card(
         cp.image(pt.id(), port_r.shrink(3.0 * scale), full_uv, Color32::WHITE);
     }
 
-    // 严格对照原版 select_roster.less：stats_bg.png (192×54) 按 85% 原生比例绘制，Grobold 2px 描边数字右对齐于各徽章右下角
+    //让属性数值靠齐徽章右下角。
     let stat_origin = Pos2::new(rect.left() + 161.0 * scale, rect.top() + 57.0 * scale);
     let stats_img_r = Rect::from_min_size(stat_origin, Vec2::new(170.0 * scale, 47.8 * scale));
     if let Some(sbg) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/shell/select_roster/images/stats_bg.png") {
@@ -564,7 +573,7 @@ fn draw_roster_entry_card(
         );
     }
 
-    // 分隔线与底部特质图标排（原版特质贴图为 60×40 的 3:2 横图，按原始宽高比等比绘制杜绝压扁）
+    //特质图标保持 3:2 的宽高比。
     let line_y = rect.top() + 138.0 * scale;
     p.line_segment(
         [Pos2::new(rect.left() + 148.0 * scale, line_y), Pos2::new(rect.right() - 16.0 * scale, line_y)],

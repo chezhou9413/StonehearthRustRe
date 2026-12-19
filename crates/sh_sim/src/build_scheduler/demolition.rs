@@ -144,7 +144,7 @@ impl Removal {
     }
 }
 
-//建筑拆除与竣工使用相同的现实时间间隔，最后保留原版的碎块消散时间。
+//建筑拆除与竣工使用相同的现实时间间隔，最后保留碎块消散时间。
 pub(super) fn advance(world: &mut GameWorld, index: usize) {
     let rules = &world.resources.construction_rules().completion;
     let site = &mut world.buildings[index];

@@ -3,7 +3,7 @@ use crate::{BulletinKind, GameWorld, KingdomKind};
 use sh_assets::i18n::{resolve_text, t};
 
 impl ReturnTrade {
-    //按当前阶段从原版商队事件中解析标题和正文，保留正文中的强调标记。
+    //按当前阶段从商队事件中解析标题和正文，保留正文中的强调标记。
     fn text(&self, world: &GameWorld, owner: u8) -> (String, String) {
         let data = world.resources.vanilla.as_ref().expect("回访商人缺少战役数据");
         let schedule = data.caravans.schedule(world.player_kingdom(owner) == KingdomKind::RayyasChildren);

@@ -15,7 +15,7 @@ pub fn checkbox(
     choice(ui, tex, assets, label, value, false)
 }
 
-//单选框切换为指定选项，保留原版单选框的独立图案。
+//单选框切换为指定选项，保留单选框的独立图案。
 pub fn radio(
     ui: &mut Ui,
     tex: &mut UiTextures,
@@ -32,7 +32,7 @@ pub fn radio(
     response
 }
 
-//选择控件按 input.less 的顺序裁剪各个状态，图集每行显示为 32 像素。
+//按控件状态裁剪图集，每行显示为 32 像素。
 fn choice(
     ui: &mut Ui,
     tex: &mut UiTextures,

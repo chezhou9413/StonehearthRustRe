@@ -100,7 +100,7 @@ impl HarvestNode {
 }
 
 impl GameWorld {
-    //原版放置搜索从范围内随机一格开始，沿行回绕一周并跳过内圈。
+    //放置搜索从范围内随机一格开始，沿行回绕一周并跳过内圈。
     pub(crate) fn placement_cells(&mut self, origin: IVec3, min: i32, max: i32) -> impl Iterator<Item = IVec3> + use<> {
         let width = max * 2 + 1;
         let x = (self.next_rand_f32() * width as f32) as i32;

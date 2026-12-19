@@ -74,7 +74,8 @@ impl MarkRenderer {
             split: 0,
             end: 0,
             visible: pipeline(wgpu::CompareFunction::LessEqual),
-            through: pipeline(wgpu::CompareFunction::Always),
+            //同一片半透明面只混合一次，淡色仅保留在确实被挡住的像素上。
+            through: pipeline(wgpu::CompareFunction::Greater),
         }
     }
 
@@ -111,7 +112,7 @@ impl MarkRenderer {
         usize::from(self.split > 0) + usize::from(self.end > self.split)
     }
 
-    //先画贯穿标记，再让地形遮挡高对比度外壳。
+    //先画被遮挡的淡色部分，再画深度测试通过的外壳。
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, frame: &wgpu::BindGroup) {
         if self.end == 0 {
             return;

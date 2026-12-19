@@ -1,7 +1,7 @@
 use glam::IVec3;
 
-use super::{Access, Column, SIDES, Target, hammer_path};
-use crate::build_scheduler::{hammer_stands, stations};
+use super::{Access, Column, SIDES, Target};
+use crate::build_scheduler::{hammer, stations};
 use crate::nav::topology::can_step_between;
 use crate::pathfinder::{FastMap, FastSet};
 use crate::voxel_world::{NAV_SCAFFOLD, NAV_LADDER};
@@ -40,6 +40,7 @@ impl Access<'_> {
         let mut disconnected = FastMap::default();
         let mut regions = FastSet::default();
         let mut candidate_stands = Vec::new();
+        let reach = if kind == Target::Voxel { self.site.plan.reach } else { hammer::TOOL };
         'job: for &idx in targets {
             let edges = match kind {
                 Target::Fixture => self.site.plan.fixture_edges[idx].as_slice(),
@@ -50,7 +51,7 @@ impl Access<'_> {
             regions.clear();
             candidate_stands.clear();
             for &target in edges {
-                for stand in hammer_stands(target) {
+                for stand in hammer::stands(target, reach) {
                     let d = stand - target;
                     if kind == Target::Voxel && d.x == 0 && d.z == 0 && d.y > -3 { continue; }
                     if kind == Target::Foundation && (d.x.abs() + d.z.abs() != 1
@@ -59,7 +60,7 @@ impl Access<'_> {
                     if region == home || terrain.is_blocked(stand.x, stand.y, stand.z)
                         || terrain.is_blocked(stand.x, stand.y + 1, stand.z)
                         || footprint.as_ref().is_some_and(|(strict, inside)| *strict && inside(stand))
-                        || !hammer_path(terrain, stand, target) { continue; }
+                        || !hammer::allows(terrain, stand, target, reach) { continue; }
                     if busy.contains(&stand) { continue 'job; }
                     if region != 0 {
                         //已有工人在接通这片楼面，整件工作都能借用该入口，不再从另一面起梯。

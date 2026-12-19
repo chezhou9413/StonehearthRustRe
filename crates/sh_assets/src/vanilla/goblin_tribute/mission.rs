@@ -72,7 +72,7 @@ impl Mission {
     }
 }
 
-//原版行动脚本中的等待和破坏次数由核心包指定。
+//行动脚本中的等待和破坏次数由核心包指定。
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Orders {
     stockpiles: Vec<String>,

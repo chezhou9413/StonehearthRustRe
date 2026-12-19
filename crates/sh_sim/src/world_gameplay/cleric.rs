@@ -161,7 +161,7 @@ impl GameWorld {
                 target.buffs.apply_attribute(kind, aura.duration * SIM_SECONDS_PER_HOUR, source, aura.amount);
             }
             if let Some(aura) = healing.filter(within) {
-                //原版只在首次添加时回血，重复施加不续期。施法者的脉冲仍取决于目标是否带有效果。
+                //首次施加时回血，重复施加不续期。脉冲仍取决于目标是否带有效果。
                 let kind = BuffKind::ClericHealing(aura.effect_id);
                 if target.buffs.has(kind) {
                     pulse = true;

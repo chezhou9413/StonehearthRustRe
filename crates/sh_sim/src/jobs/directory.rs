@@ -81,7 +81,7 @@ impl JobId {
         self.vanilla_alias()
     }
 
-    //缺少原版数据时静态职业仍可使用自身标识。
+    //内置职业可直接返回别名，扩展职业从加载的目录查找。
     pub fn alias(self, resources: &ResourceCatalog) -> &str {
         if !matches!(self, Self::Extension { .. }) { return self.vanilla_alias(); }
         resources.vanilla.as_ref().map_or("", |v| self.catalog_alias(&v.jobs))

@@ -118,7 +118,7 @@ pub(crate) fn draw_list(
                         let can_focus = bulletin_focus_pos(world, b).is_some();
                         let meta = row_meta(b, world, owner, active);
                         let (response, locate) = ui.push_id(b.id, |ui| {
-                            bulletin_row(ui, tex, assets, icon(b), &b.title, &meta, kind, active, can_focus)
+                            bulletin_row(ui, tex, assets, b, &meta, kind, active, can_focus)
                         }).inner;
                         hover_sound(&response, actions);
                         if response.clicked() {
@@ -184,6 +184,10 @@ fn row_meta(b: &BulletinItem, world: &GameWorld, owner: u8, active: bool) -> Str
     } else if b.unshown_for(owner) {
         tags.push("新".to_owned());
     }
+    if let Some(wave) = b.raid_wave {
+        let count = world.hostiles.iter().filter(|h| h.wave_id == wave && h.hp > 0.0 && world.hostile_in_view(h)).count();
+        tags.push(if count > 0 { format!("视野内 {count} 名敌人") } else { "视野内已无该队敌人".to_owned() });
+    }
     if !b.resolved && !b.choices.is_empty() {
         tags.push(format!("{} 项选择", b.choices.len()));
     }
@@ -200,14 +204,14 @@ fn row_meta(b: &BulletinItem, world: &GameWorld, owner: u8, active: bool) -> Str
 //列表保留左侧四十像素图标栏，标题较长时换行，可定位条目在右侧提供快捷按钮。
 #[allow(clippy::too_many_arguments)]
 fn bulletin_row(
-    ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, kind: &str,
-    title: &str, meta: &str, category: BulletinFilter, active: bool, can_focus: bool,
+    ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, b: &BulletinItem,
+    meta: &str, category: BulletinFilter, active: bool, can_focus: bool,
 ) -> (egui::Response, Option<egui::Response>) {
     let w = ui.available_width();
     let locate_space = if can_focus { 66.0 } else { 0.0 };
     let text_w = (w - 50.0 - locate_space).max(40.0);
     let color = if category == BulletinFilter::Alert { Color32::LIGHT_RED } else { Color32::WHITE };
-    let text = ui.painter().layout(title.to_owned(), control_font(16.0), color, text_w);
+    let text = ui.painter().layout(b.title.clone(), control_font(16.0), color, text_w);
     let meta_galley = (!meta.is_empty()).then(|| {
         let meta_color = if active { Color32::from_rgb(255, 212, 111) } else { Color32::from_rgb(198, 184, 152) };
         ui.painter().layout(meta.to_owned(), control_font(12.5), meta_color, text_w)
@@ -224,8 +228,8 @@ fn bulletin_row(
     } else if response.hovered() {
         ui.painter().rect_filled(rect, 0.0, Color32::from_white_alpha(26));
     }
-    let path = format!("stonehearth/ui/game/bulletin/bulletin_list/images/row_{kind}.png");
-    if let Some(image) = tex.get_or_load_icon(ui.ctx(), assets, &path) {
+    let path = b.portrait_path.clone().unwrap_or_else(|| format!("stonehearth/ui/game/bulletin/bulletin_list/images/row_{}.png", icon(b)));
+    if let Some(image) = tex.subject_icon(ui.ctx(), assets, &path) {
         let symbol = Rect::from_center_size(rect.left_center() + vec2(20.0, 0.0), Vec2::splat(34.0));
         paint_icon_contain(ui.painter(), symbol, &image, Color32::WHITE);
     }

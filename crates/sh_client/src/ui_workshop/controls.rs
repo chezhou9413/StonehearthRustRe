@@ -119,7 +119,7 @@ pub(super) fn options(
     }
 }
 
-//原版只有定量制作的减号会从一跳到材料所能支持的最大批数。
+//定量制作的数量为一时，再按减号跳到材料允许的最大批数。
 fn quantities(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, view: &RecipeView<'_>, recipe: &ResolvedRecipe,
     state: &mut WorkshopPage, actions: &mut UiActions,

@@ -81,7 +81,7 @@ pub(crate) fn find_seat(world: &mut GameWorld, i: usize) -> Option<u32> {
     None
 }
 
-//从原版漫步范围内选一处干燥空地，避开其他居民当前站位、用餐目的地、自然障碍与施工区。
+//从漫步范围内选一处干燥空地，避开其他居民当前站位、用餐目的地、自然障碍与施工区。
 fn find_ground(world: &mut GameWorld, i: usize, start: IVec3) {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::find_ground"));
     let cid = world.citizens[i].id;
@@ -231,7 +231,7 @@ fn sit(world: &mut GameWorld, i: usize, fi: usize) -> bool {
     true
 }
 
-//落座后按原版动作时长和品质播放进食循环。
+//落座后按动作时长和品质播放进食循环。
 pub(super) fn step(world: &mut GameWorld, i: usize, dt: f32, data: &VanillaData) {
     let CitizenTask::Eat { food, mut remaining, food_quality, item_quality, chair_id, seat_approach, .. } = world.citizens[i].task else { return };
     if direct_meal_invalid(world, i, food) {

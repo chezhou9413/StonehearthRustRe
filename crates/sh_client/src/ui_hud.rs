@@ -61,6 +61,8 @@ pub fn draw_original_unit_frame(
     let mut care_tip = None;
     let mut active_citizen = None;
     let mut arrow_command = None;
+    let player = target.command_owner(world);
+    let remote = player.is_some_and(|p| p.player_id != owner);
     let (name, details, activity, portrait, buttons) = match target {
         SelectedTarget::Citizen(id) => {
             let Some(c) = world.citizens.iter().find(|c| c.id == id) else {
@@ -153,9 +155,7 @@ pub fn draw_original_unit_frame(
                 };
                 (tip.to_owned(), tex.get_or_load_icon(ctx, assets, &format!("stonehearth/entities/corruption/{file}.png")))
             };
-            let status = if node.harvest_owner.is_some_and(|id| id != owner) {
-                "其他城镇正在处理".to_owned()
-            } else if node.depleted && node.uproot {
+            let status = if node.depleted && node.uproot {
                 format!("约 {:.1} 游戏小时后再生并收起", node.regrow_timer / sh_sim::calendar::SIM_SECONDS_PER_HOUR)
             } else if node.depleted && !node.clear_permanently {
                 format!("约 {:.1} 游戏小时后再生", node.regrow_timer / sh_sim::calendar::SIM_SECONDS_PER_HOUR)
@@ -164,7 +164,7 @@ pub fn draw_original_unit_frame(
             } else if let Some(id) = node.reserved_by
                 && let Some(c) = world.citizens.iter().find(|c| c.id == id) {
                 format!("{} · {}", c.name, c.status_text(&world.resources))
-            } else if let Some(reason) = world.harvest_block(owner, node) {
+            } else if !remote && let Some(reason) = world.harvest_block(owner, node) {
                 let prefix = if node.harvest_owner.is_some() { "已标记 · " } else { "" };
                 format!("{prefix}{}", harvest_issue(reason))
             } else if node.harvest_owner.is_some() {
@@ -199,7 +199,8 @@ pub fn draw_original_unit_frame(
                 .or_else(|| world.campaigns.titan.tentacles.iter().find(|t| t.unit == id).map(|t| t.objective(world)))
                 .unwrap_or_else(|| "游荡敌对生物".to_owned());
             (
-                format!("{}{}", m.kind.label(), if m.kind.is_boss() { " [首领]" } else { "" }),
+                format!("{}{}", m.custom_name.clone().unwrap_or_else(|| m.kind.localized_label()),
+                    if m.kind.is_boss() { " [首领]" } else { "" }),
                 format!(
                     "生命 {:.0}/{:.0} · 攻击 {:.0} · 护甲 {:.0} · 威慑 {:.0}",
                     m.hp.max(0.0),
@@ -209,7 +210,7 @@ pub fn draw_original_unit_frame(
                     world.hostile_menace(m)
                 ),
                 if m.hit_stunned() { format!("硬直 {:.1} 秒 · {camp_info}", m.attack_anim_timer) } else { camp_info },
-                None,
+                tex.subject_icon(ctx, assets, m.kind.qb_path_for_biome(world.biome)),
                 0,
             )
         }
@@ -400,7 +401,8 @@ pub fn draw_original_unit_frame(
             (
                 def.display_name.clone(),
                 detail,
-                if d.reserved_by.is_some() { "已被工人预约搬运" } else if seed { "可使用种子解锁作物" }
+                if d.reserved_by.is_some() { "已被工人预约搬运" } else if d.loot_requested_by.is_some() { "已标记拾取" }
+                else if remote { "其他城镇的物资" } else if seed { "可使用种子解锁作物" }
                 else if tonic.is_some() && world.drop_owner(d) == owner { "可使用补剂，效果覆盖本城居民" }
                 else if placeable { "可点击右侧直接放置" } else { "等待搬入仓储区或使用" }.to_owned(),
                 Some(tex.resource_icon(ctx, assets, d.kind)),
@@ -549,7 +551,7 @@ pub fn draw_original_unit_frame(
                 && let Some(recipe) = world.workshop_recipe(b.owner, job, &order.recipe_id) {
                 production = Some((order, recipe));
             }
-            if b.built && let Some(st) = &b.storage && st.fuel.is_none() {
+            if !remote && b.built && let Some(st) = &b.storage && st.fuel.is_none() {
                 stockpile::draw_window(ctx, tex, assets, state, world, owner, stockpile::Store::Box(b, st), actions);
             }
             let mut detail = item.map_or("家具", |e| e.category.label()).to_owned();
@@ -683,6 +685,31 @@ pub fn draw_original_unit_frame(
             )
             }
         }
+        SelectedTarget::PastureZone(id) | SelectedTarget::TrappingZone(id)
+        | SelectedTarget::FarmZone(id) | SelectedTarget::StockpileZone(id) if remote => {
+            let (label, details) = match target {
+                SelectedTarget::PastureZone(_) => {
+                    let Some(z) = world.pasture_zones.iter().find(|z| z.id == id) else { return };
+                    let count = world.livestock.iter().filter(|a| a.pasture_id == id).count();
+                    ("牧场".to_owned(), format!("牲畜 {count} / {}", z.max_animals))
+                }
+                SelectedTarget::TrappingZone(_) => {
+                    let Some(z) = world.trapping_zones.iter().find(|z| z.id == id) else { return };
+                    ("猎场".to_owned(), format!("已布置 {} 个陷阱", z.traps.len()))
+                }
+                SelectedTarget::FarmZone(_) => {
+                    let Some(z) = world.farm_zones.iter().find(|z| z.id == id) else { return };
+                    (z.name.clone(), format!("农田 · {} × {} 格", z.size_xz.x, z.size_xz.y))
+                }
+                _ => {
+                    let Some(z) = world.stockpile_zones.iter().find(|z| z.id == id) else { return };
+                    let slots = world.stockpile_slots.iter().filter(|s| s.zone_id == id);
+                    let used = slots.clone().filter(|s| s.occupied_by.is_some()).count();
+                    (z.name.clone(), format!("堆场 · 已用 {used} / {} 格", slots.count()))
+                }
+            };
+            (label, details, "队友的区域 · 点击玩家名查看详情".to_owned(), None, 0)
+        }
         SelectedTarget::PastureZone(_) | SelectedTarget::TrappingZone(_) => {
             crate::ui_animal_zones::draw(ctx, tex, assets, state, tool, world, owner, target, actions);
             return;
@@ -712,24 +739,32 @@ pub fn draw_original_unit_frame(
             }
             return;
         }
-        SelectedTarget::Party(idx) => {
+        SelectedTarget::Signal(id) => {
+            let Some(ping) = world.signal_pings.iter().find(|p| p.id == id) else { return };
+            ("地图信号".to_owned(), format!("{} 发出的信号", ping.sender_name),
+                format!("约 {:.0} 秒后消失", ping.ttl.ceil()), None, 0)
+        }
+        SelectedTarget::Party(idx) | SelectedTarget::AlliedParty(_, idx) => {
             let pidx = (idx as usize).min(sh_sim::PARTY_COUNT - 1);
-            let party = &world.town(owner).parties[pidx];
-            let count = world.citizens.iter().filter(|c| c.owner == owner && c.party == Some(pidx as u8)).count();
+            let leader = if let SelectedTarget::AlliedParty(id, _) = target { id } else { owner };
+            let party = &world.town(leader).parties[pidx];
+            let count = world.citizens.iter().filter(|c| c.owner == leader && c.party == Some(idx)).count();
             let icon_path = format!("stonehearth/ui/game/start_menu/images/party_{}.png", pidx + 1);
             (
                 party.name.clone(),
                 if party.pending_count() > 0 {
                     format!("{} · {}/{} 人执行队令", party.order_label(), party.pending_count(), count)
                 } else { format!("编制成员 {count} 人 · {}", party.order_label()) },
-                "使用上方战旗快捷下达驻防、进攻、行军或撤旗指令，点击右侧管理小队成员".to_owned(),
+                if remote { "队友的战旗 · 点击玩家名查看详情" }
+                else { "使用上方战旗快捷下达驻防、进攻、行军或撤旗指令，点击右侧管理小队成员" }.to_owned(),
                 tex.get_or_load_icon(ctx, assets, &icon_path),
                 1 + usize::from(party.order.target_pos().is_some()),
             )
         }
     };
+    let buttons = if remote { 0 } else { buttons };
     let screen = ctx.screen_rect();
-    //原版在排版后依据活动、描述和命令宽度扩展选中框。
+    //在排版后依据活动、描述和命令宽度扩展选中框。
     let measure = |text: &str, size| ctx.fonts(|f| {
         f.layout_no_wrap(text.to_owned(), crate::ui_game_skin::control_font(size), Color32::WHITE).size().x
     });
@@ -809,7 +844,7 @@ pub fn draw_original_unit_frame(
                 skin::icon(ui, &t, portrait_rect, Color32::WHITE);
             }
             let x = portrait_rect.right() + 3.0;
-            // 原版红心血量气泡与可视血条（居民重伤时显示红色意志/救援条，怪物与正常居民显示红心+数值+血条）
+            //红心血量气泡与可视血条（居民重伤时显示红色意志/救援条，怪物与正常居民显示红心+数值+血条）
             let health_info: Option<(f32, f32, bool, bool)> = match target {
                 SelectedTarget::Citizen(id) => world
                     .citizens
@@ -843,9 +878,27 @@ pub fn draw_original_unit_frame(
                 [32.0, 4.0, 32.0, 4.0],
             );
             let name_color = item::name_color(ui, tex, assets, name_box, quality, maker);
-            let name_space = name_box.shrink2(egui::vec2(23.0, 2.0));
-            skin::caption(ui, name_space, Align2::LEFT_CENTER, &name, 22.0, name_color);
-            if measure(&name, 22.0) > name_box.width() - 46.0 {
+            let mut name_space = name_box.shrink2(egui::vec2(23.0, 2.0));
+            if let Some(p) = player {
+                let mut tag = name_space.shrink2(egui::vec2(0.0, 3.0));
+                tag.min.x = tag.right() - (measure(&p.display_name, 16.0) + 26.0).min(tag.width() * 0.48);
+                name_space.max.x = tag.left() - 6.0;
+                let [r, g, b] = p.color_rgb;
+                let response = ui.interact(tag, ui.id().with("owner"), Sense::click())
+                    .on_hover_text(format!("{} · {}\n点击查看玩家", p.display_name, p.town_name));
+                ui.painter().rect_filled(tag, 3.0, Color32::from_gray(if response.hovered() { 66 } else { 34 }));
+                ui.painter().circle_filled(tag.left_center() + egui::vec2(8.0, 0.0), 4.5, Color32::from_rgb(r, g, b));
+                tag.min.x += 14.0;
+                skin::fitted_caption(ui, tag, Align2::CENTER_CENTER, &p.display_name, 16.0, 11.0, Color32::WHITE);
+                if response.clicked() {
+                    state.mp_selected_player = Some(p.player_id);
+                    state.mp_reveal_selected = true;
+                    state.show_mp_menu = true;
+                    actions.opened_menu = true;
+                }
+            }
+            skin::fitted_caption(ui, name_space, Align2::LEFT_CENTER, &name, 22.0, 13.0, name_color);
+            if measure(&name, 22.0) > name_space.width() {
                 ui.interact(name_space, ui.id().with("entity_name"), Sense::hover()).on_hover_text(&name);
             }
             if let Some((cur_v, max_v, is_downed, is_hostile)) = health_info {
@@ -949,6 +1002,11 @@ pub fn draw_original_unit_frame(
                 egui::pos2(x, details_rect.bottom()),
                 egui::pos2((frame.right() - span - 12.0).max(x), frame.bottom() - 9.0),
             );
+            if remote {
+                skin::fitted_caption(ui, status_rect, Align2::LEFT_CENTER, &activity, 15.0, 11.0, Color32::LIGHT_GREEN);
+                ui.interact(status_rect, ui.id().with("ally_activity"), Sense::hover()).on_hover_text(&activity);
+                return;
+            }
             if let Some((order, recipe)) = production {
                 item::progress(ui, tex, assets, world, status_rect, order, recipe);
             } else if let Some(service) = &service {
@@ -1623,7 +1681,7 @@ pub fn draw_original_unit_frame(
                         }
                     }
                 }
-                // 第 5 键：原版小队彩盾图标（选中居民时点选所属小队，已选小队时打开编组窗口）
+                //第 5 键：小队彩盾图标（选中居民时点选所属小队，已选小队时打开编组窗口）
                 let shield_r = Rect::from_min_size(bar_r.min + egui::vec2(4.0 * 45.0 + 4.0, 0.0), Vec2::new(40.0, 44.0));
                 let p_icon = format!("stonehearth/ui/game/start_menu/images/party_{}.png", pidx + 1);
                 if let Some(t) = tex.get_or_load_icon(ctx, assets, &p_icon) {

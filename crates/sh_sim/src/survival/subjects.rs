@@ -5,7 +5,7 @@ use crate::{CritterKind, GameWorld, WeatherKind};
 
 use crate::calendar::SIM_SECONDS_PER_HOUR;
 
-//物品、宠物和天气沿用已有的目录编号，其他话题由原版的独立模型表示。
+//物品、宠物和天气沿用已有的目录编号，其他话题由独立模型表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TalkSubject {
     Item(ResourceId),
@@ -22,7 +22,7 @@ pub enum TalkSubject {
 }
 
 impl TalkSubject {
-    //从原版特质指定的实体别名解析固定话题。
+    //从特质指定的实体别名解析固定话题。
     fn from_uri(uri: &str, resources: &ResourceCatalog) -> Option<Self> {
         if let Some(name) = uri.strip_prefix("stonehearth:subjects:weather:") {
             return WeatherKind::ALL.into_iter()
@@ -76,7 +76,7 @@ impl GameWorld {
         views
     }
 
-    //保留原版兔子雕像作为完全没有活跃话题时的默认选项。
+    //保留兔子雕像作为完全没有活跃话题时的默认选项。
     pub(crate) fn choose_subject(&mut self, i: usize) -> TalkSubject {
         let mut active: Vec<_> = self.citizens[i].preferences.subjects.iter()
             .filter(|m| self.sim_time - m.last_time <= self.resources.social_rules().memory_hours * SIM_SECONDS_PER_HOUR)

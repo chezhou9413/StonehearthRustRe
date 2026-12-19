@@ -13,7 +13,7 @@ use crate::vfs::ModVfs;
 pub(crate) use table::TableReader;
 pub use table::{LootTable, Reward};
 
-//核心包只指向原版遭遇，奖励内容随遭遇与物品定义一起合并。
+//核心包只指向遭遇，奖励内容随遭遇与物品定义一起合并。
 #[derive(Deserialize)]
 struct Sources {
     currency: String,

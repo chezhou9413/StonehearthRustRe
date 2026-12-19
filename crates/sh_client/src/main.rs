@@ -65,7 +65,7 @@ use winit::event_loop::{ControlFlow, EventLoop};
 
 use crate::app::GameApp;
 
-//先去掉资源选项，保留旧版启动方式中的项目根目录位置参数。
+//先处理资源选项，剩余的位置参数指定项目根目录。
 fn resolve_project_root(args: &[String]) -> PathBuf {
     if let Some(arg) = args.first() {
         return PathBuf::from(arg);

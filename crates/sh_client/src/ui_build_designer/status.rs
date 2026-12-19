@@ -384,7 +384,7 @@ pub(super) fn draw(
             actions.sfx.push(BuildDrawer::Costs.sound());
         }
         if !expanded { return; }
-        //造价明细和标题共用原版展开纸张，预留右侧纸边，避免文字覆盖地图。
+        //造价明细和标题共用展开纸张，预留右侧纸边，避免文字覆盖地图。
         let list = block(10.0, 107.0, 346.0, r.height() - 107.0 - 16.0);
         let mut costs = costs::Costs {
             world, site: selected_site, owner: stock_owner, local: stock_owner == owner, free_build,

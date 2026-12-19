@@ -97,7 +97,7 @@ impl GameWorld {
     //账本出库同时更新实物配方和只记账的成品配方。
     pub(crate) fn consume_reserve(&mut self, owner: u8, key: &str, count: u32) {
         *self.reserve_entry(owner, key) -= count;
-        if let Some(kind) = self.reserve_resource(key) {
+        if let Some(kind) = self.resources.find(key) {
             self.workshop_item_used(owner, kind);
         }
         for job in JobId::crafters(&self.resources) {

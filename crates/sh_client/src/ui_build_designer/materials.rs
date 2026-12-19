@@ -155,7 +155,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     let start = header.min + vec2(6.0, 6.0);
     let tab_step = if !expanded && available.len() > 3 { 48.0 } else { 58.0 };
     let mut locate_now = false;
-    //构件类型决定可见范围，页签始终按原版界面的顺序排布。
+    //构件类型决定可见范围，页签始终按界面的顺序排布。
     for (n, tab) in Tab::ALL.into_iter().filter(|tab| available.contains(tab)).enumerate() {
         let rect = Rect::from_min_size(start + vec2(n as f32 * tab_step, 0.0), vec2(tab_step - 2.0, 40.0));
         let response = ui.interact(rect, ui.id().with(("structure", tab)), Sense::click());

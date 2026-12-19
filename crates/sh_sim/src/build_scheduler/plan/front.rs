@@ -25,16 +25,16 @@ impl Plan {
         sh_assets::profile::count("重查施工支撑格数", inspected);
     }
 
-    //锤路和站立净空都落在目标两格内。通行、取料和工位预约仍按工人实时筛选。
+    //按实际砌筑半径检查工位缓存，通行、取料和预约仍按工人实时筛选。
     pub(in crate::build_scheduler) fn voxel_stands(&mut self, terrain: &VoxelWorld, idx: usize, target: IVec3) -> Vec<IVec3> {
         let center = IVec2::new(target.x, target.z);
-        let radius = IVec2::splat(2);
+        let radius = IVec2::splat(self.reach.radius);
         let revision = terrain.nav_area_revision(center - radius, center + radius);
         if let Some((old, goals)) = self.stands.get(&idx) && *old == revision {
             sh_assets::profile::count("复用施工工位", 1);
             return goals.clone();
         }
-        let goals = super::super::stations::voxel_stands(terrain, target);
+        let goals = super::super::stations::voxel_stands(terrain, target, self.reach);
         self.stands.insert(idx, (revision, goals.clone()));
         goals
     }
@@ -45,6 +45,7 @@ pub(in crate::build_scheduler) struct WorkFront {
     candidates: Vec<(usize, Front, Front)>,
     available: Vec<usize>,
     claims: Vec<(usize, IVec3)>,
+    unpaid: Vec<u32>,
 }
 
 impl WorkFront {
@@ -91,14 +92,16 @@ impl WorkFront {
             candidates.push((idx, priority, priority));
         }
         let claims = site.claims(world).collect();
-        Self { candidates, available, claims }
+        let unpaid = world.site_materials(site).unpaid();
+        Self { candidates, available, claims, unpaid }
     }
 
     //用当前预约数决定补位顺序，保留各工人的材料、距离和通行条件。
-    pub(in crate::build_scheduler) fn candidates<'a>(&'a self, site: &'a ConstructionSite)
+    pub(in crate::build_scheduler) fn candidates<'a>(&'a self, site: &'a ConstructionSite, collecting: bool)
         -> impl Iterator<Item = (usize, Front)> + 'a {
         self.candidates.iter().filter_map(move |&(idx, primary, extra)| {
-            if site.voxels[idx].reserved_by.is_some() { return None; }
+            let v = &site.voxels[idx];
+            if v.reserved_by.is_some() || (collecting && self.unpaid[v.mat.slot()] == 0) { return None; }
             let tier = if self.available[site.plan.group[idx]] == 0 { extra } else { primary };
             Some((idx, tier))
         })

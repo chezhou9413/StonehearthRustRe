@@ -45,7 +45,7 @@ impl GameWorld {
         true
     }
 
-    //消灭追兵和上交药品共用原版回礼。
+    //消灭追兵和上交药品共用回礼。
     pub(super) fn step_pursuit(&mut self, owner: u8) {
         let wave = self.towns[owner as usize].story.amberstone_progress.pursuit_wave;
         if self.hostiles.iter().any(|m| m.wave_id == wave && m.hp > 0.0 && m.kind == MonsterKind::KoboldArcher) { return; }

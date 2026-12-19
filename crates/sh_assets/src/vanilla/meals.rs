@@ -9,7 +9,7 @@ use crate::vfs::ModVfs;
 mod thoughts;
 pub use thoughts::MealThoughts;
 
-//每日进食、重复菜品、换菜与饥饿的营养分值取自同一套原版常量。
+//每日进食、重复菜品、换菜与饥饿的营养分值取自同一套常量。
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub struct Nutrition {
@@ -26,7 +26,7 @@ pub struct Nutrition {
     pub malnourishment_penalty: i8,
 }
 
-//原版进食动作和饮食组件中的行为参数由核心包提供。
+//进食动作和饮食组件中的行为参数由核心包提供。
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MealBehavior {
@@ -40,7 +40,7 @@ pub struct MealBehavior {
     camp_food: std::collections::BTreeMap<String, String>,
 }
 
-//原版居民属性、热量常量和进食动画在加载时一次编译。
+//居民属性、热量常量和进食动画在加载时一次编译。
 #[derive(Clone, Debug, Serialize)]
 pub struct MealRules {
     pub behavior: MealBehavior,

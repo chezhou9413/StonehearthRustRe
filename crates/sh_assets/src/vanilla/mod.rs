@@ -115,7 +115,7 @@ pub use monsters_gm::{
 pub use recipes::{RecipeCatalog, RecipeId, RecipeIngredientMatcher, VanillaIngredient, VanillaRecipeDef};
 pub use traits_thoughts::{ThoughtId, TraitsAndThoughtsCatalog, VanillaThoughtDef, VanillaTraitDef};
 
-// 从原版 .smod 与 Mod JSON 预编译的全部玩法静态数据库
+//由核心定义和模组补丁编译的玩法数据。
 #[derive(Debug, Clone)]
 pub struct VanillaData {
     pub constants: VanillaConstants,
@@ -169,6 +169,11 @@ impl VanillaData {
     ) -> crate::error::Result<Self> {
         let (embark, tutorial_bench) = crate::gameplay::EmbarkRules::load(vfs, registry, resources)?;
         let firepit = firepit::FirepitRules::load(vfs, registry, resources, &materials)?;
+        let labor: labor::LaborRules = registry.definition(vfs, "sh_core:labor")?;
+        let [min, max] = labor.wander_radius;
+        if min == 0 || min > max || !(0.0 < labor.wander_speed && labor.wander_speed <= 1.0) {
+            return Err(crate::error::AssetError::Definition("散步半径须为正数且下限不大于上限，速度倍率应大于零且不超过一".into()));
+        }
         let construction = construction::BuildingMaterials::load(&constants, resources, &materials)?;
         let jobs = JobCatalog::load(vfs, registry, resources)?;
         let recipes = RecipeCatalog::load(vfs, registry, resources, &materials, &jobs)?;
@@ -248,7 +253,7 @@ impl VanillaData {
             jobs,
             promotion: jobs::PromotionClips::load(vfs, registry)?,
             geomancer_cast: geomancy::CastClips::load(vfs, registry)?,
-            labor: registry.definition(vfs, "sh_core:labor")?,
+            labor,
             tonics: tonics::Tonics::load(vfs, registry, resources)?,
             recipes,
             ecology,

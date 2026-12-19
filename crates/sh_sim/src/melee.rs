@@ -145,7 +145,7 @@ impl GameWorld {
         }
     }
 
-    //扣除护甲后取整。明确指定最低伤害的动作允许零伤害，其余微量伤害按原版随机取零或一。
+    //扣除护甲后取整。明确指定最低伤害的动作允许零伤害，其余微量伤害按随机取零或一。
     pub(crate) fn damage_after_armor(&mut self, power: f32, armor: f32, minimum: Option<f32>) -> f32 {
         let damage = (power - armor).round();
         if let Some(floor) = minimum && damage <= floor { return floor; }

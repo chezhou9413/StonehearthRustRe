@@ -189,7 +189,7 @@ impl GameWorld {
         };
         let Some(area) = action.area else { return };
         if self.hostiles.is_empty() { return; }
-        //没有指定波及半径时，原版沿用主目标的最大近战距离。
+        //没有指定波及半径时，沿用主目标的最大近战距离。
         let radius = action.radius.unwrap_or_else(|| self.attack_reach(&self.citizens[i]).against(body) + 2.0);
         if area.taunt_chance > 0.0 {
             self.events.push(SimEvent::Combat(CombatEffect::TauntShout { pos, radius }));

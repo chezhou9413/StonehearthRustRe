@@ -18,7 +18,7 @@ impl GameWorld {
                         let p = origin + IVec3::new(x, y, z);
                         let old = self.terrain.get(p.x, p.y, p.z);
                         if old.is_solid() {
-                            //原版按矿带和地形是否相交结算，重复命中同种矿石仍消耗召唤石。
+                            //按矿带和地形是否相交结算，重复命中同种矿石仍消耗召唤石。
                             placed |= self.cast_cell(p, mat, None) || old == mat;
                         }
                     }

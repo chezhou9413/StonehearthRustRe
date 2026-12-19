@@ -40,7 +40,7 @@ pub enum Geomancy {
     Vein { tag: String, count: [u32; 2], length: [u32; 2], radius: i32, lode: [u32; 2] },
 }
 
-//原版地标采用以放置点为原点的三轴偏移。
+//地标采用以放置点为原点的三轴偏移。
 fn axes(v: &Value) -> IVec3 {
     IVec3::from_array(["x", "y", "z"].map(|axis| v[axis].as_i64().unwrap_or(0) as i32))
 }

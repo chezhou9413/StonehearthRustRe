@@ -15,14 +15,14 @@ pub(super) struct Dialog {
     gifts: Vec<(String, usize)>,
 }
 
-//原版头像使用相对于对话文件的路径。
+//头像路径相对于对话文件解析。
 fn portrait_path(uri: &str) -> String {
     let file = uri.rsplit('/').next().unwrap_or(uri).trim_end_matches(')');
     format!("stonehearth/data/gm/campaigns/amberstone/images/{file}")
 }
 
 impl GameWorld {
-    //以原版剧情入口定位对话、物资表及阵地布局。
+    //以剧情入口定位对话、物资表及阵地布局。
     pub(super) fn clan_encounter(&self, name: &str) -> Option<&Value> {
         self.resources.vanilla.as_ref()?.monsters_gm.campaigns.iter().find(|c| c.key == "amberstone")?
             .arcs.iter().flat_map(|a| &a.encounters).find(|e| e.in_edge == name).map(|e| &e.raw)
@@ -151,7 +151,7 @@ impl GameWorld {
         }
     }
 
-    //按原版选项编号绑定本地化回复和出口，和平模式只隐藏迎击追兵的选项。
+    //按选项编号绑定本地化回复和出口，和平模式只隐藏迎击追兵的选项。
     fn clan_page(&mut self, owner: u8, mut dialog: Dialog, page: &str) -> bool {
         let name = dialog.encounter.as_str();
         let Some(scene) = self.clan_encounter(name) else { return false };

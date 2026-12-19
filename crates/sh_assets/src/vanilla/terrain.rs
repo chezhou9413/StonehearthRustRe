@@ -141,21 +141,16 @@ impl TerrainProfile {
         self.plains_max() + self.foothills.step_size
     }
 
-    // 丘陵顶层高程（同时也是原版 mountains.height_base）
+    //丘陵顶层高程（同时也是 mountains.height_base）
     pub fn foothills_max(self) -> i32 {
         self.plains_max() + self.foothills.step_size * self.foothills.step_count
-    }
-
-    // 首级裸岩山地台阶高程（foothills_max + mountains.step_size）
-    pub fn mountain_base(self) -> i32 {
-        self.foothills_max() + self.mountains.step_size
     }
 
     pub fn peak(self) -> i32 {
         self.foothills_max() + self.mountains.step_size * self.mountains.step_count
     }
 
-    // 严格对齐原版 height_map_renderer.lua:20-34 的 6 层岩层高程映射
+    //按高程确定六层岩石中的层号。
     pub fn rock_layer_index(self, wy: i32) -> usize {
         let mbase = self.foothills_max();
         let mstep = self.mountains.step_size.max(1);

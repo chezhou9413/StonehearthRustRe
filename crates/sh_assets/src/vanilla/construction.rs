@@ -18,6 +18,7 @@ pub const MINE_EFFECT: &str = "stonehearth/data/rigs/entities/humans/effects/min
 struct ConstructionSettings {
     voxels_per_worker: usize,
     reserve_stand_at: usize,
+    masonry_reach: HammerReach,
     ladder_rungs_per_cycle: std::num::NonZeroUsize,
     miners_per_zone: std::num::NonZeroUsize,
     mine_continue_distance: u8,
@@ -26,6 +27,15 @@ struct ConstructionSettings {
     field: String,
     pasture: String,
     trapping_grounds: String,
+}
+
+//砌筑的水平半径、向上高度和能否隔一格已建结构挥锤。
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HammerReach {
+    pub radius: i32,
+    pub up: i32,
+    pub through_one_block: bool,
 }
 
 //工地划分许可时使用当前可施工范围，体积较小时允许共用站位。
@@ -50,6 +60,7 @@ pub struct PlacementRules {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ConstructionRules {
     pub permits: WorkPermits,
+    pub masonry_reach: HammerReach,
     pub ladder_rungs_per_cycle: usize,
     pub miners_per_zone: usize,
     pub mine_continue_distance: u8,
@@ -88,6 +99,10 @@ impl ConstructionRules {
     //两端在加载时编译同一份施工参数，模拟循环只查定长表。
     pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, constants: &Value) -> Result<Self> {
         let settings: ConstructionSettings = registry.definition(vfs, "sh_core:construction")?;
+        let masonry_reach = settings.masonry_reach;
+        if !(1..=3).contains(&masonry_reach.radius) || !(1..=4).contains(&masonry_reach.up) {
+            return Err(AssetError::Definition("sh_core:construction 的砌筑半径须为 1 到 3 格，向上高度须为 1 到 4 格".into()));
+        }
         let permits = WorkPermits {
             voxels_per_worker: settings.voxels_per_worker, reserve_stand_at: settings.reserve_stand_at,
         };
@@ -142,7 +157,7 @@ impl ConstructionRules {
         hammer_cues.sort_by(f32::total_cmp);
         hammer_cues.dedup();
         let completion = CompletionRules::load(vfs, registry)?;
-        Ok(Self { permits, placement, completion, mine_speed, mine_duration, ladder_rungs_per_cycle: settings.ladder_rungs_per_cycle.get(),
+        Ok(Self { permits, masonry_reach, placement, completion, mine_speed, mine_duration, ladder_rungs_per_cycle: settings.ladder_rungs_per_cycle.get(),
             mine_reach_up: mining("MAX_REACH_UP", 0)?, mine_reach_down: mining("MAX_REACH_DOWN", 0)?,
             mine_cell_width, mine_cell_height: mining("Y_CELL_SIZE", 4)?,
             mine_max_length: mining("MAX_LENGTH", mine_cell_width)?,

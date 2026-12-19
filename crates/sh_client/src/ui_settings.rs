@@ -12,7 +12,7 @@ pub(crate) mod controls;
 mod quit;
 pub use quit::{QuitTarget, draw_quit_confirm};
 
-//按原版 settingsDiv 布局，内容在窗内滚动，五个页签紧贴窗框下沿。
+//按 settingsDiv 布局，内容在窗内滚动，五个页签紧贴窗框下沿。
 pub fn draw_settings_window(
     ctx: &Context,
     tex: &mut UiTextures,

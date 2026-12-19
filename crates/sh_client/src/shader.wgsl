@@ -484,7 +484,7 @@ fn fs_overlay(in: MainVsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.color * in.tint.rgb, in.tint.a);
 }
 
-//场景颜色和原版粒子泛光在同一深度测试下输出。
+//场景颜色和粒子泛光在同一深度测试下输出。
 struct ParticleOut {
     @location(0) color: vec4<f32>,
     @location(1) glow: vec4<f32>,
@@ -501,7 +501,7 @@ fn fs_particle_shaded(in: MainVsOut) -> ParticleOut {
     return ParticleOut(vec4<f32>(rgb, in.tint.a), vec4<f32>(0.0));
 }
 
-//原版发射器用粒子颜色曲线着色，体素模型只提供形状。
+//发射器用粒子颜色曲线着色，体素模型只提供形状。
 @fragment
 fn fs_particle(in: MainVsOut) -> ParticleOut {
     let gray = dot(in.tint.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));

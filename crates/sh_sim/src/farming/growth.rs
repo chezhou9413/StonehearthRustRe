@@ -24,7 +24,7 @@ impl GrowthDeadline {
         Self::after(now as f64, def.stage_duration / def.growth_rate_in_biome(biome, season), rate)
     }
 
-    //原版重新计时时先扣去自上次计时开始后经过的时间，再对余时应用新倍率。
+    //重新计时时先扣去自上次计时开始后经过的时间，再对余时应用新倍率。
     pub(crate) fn recalculate(&mut self, now: f64, duration: f32, rate: f32) {
         let left = (self.start + f64::from(duration) / f64::from(FIXED_TICK_DT) - now).max(0.0);
         self.start = now;

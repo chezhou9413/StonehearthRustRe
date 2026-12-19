@@ -243,7 +243,7 @@ impl AssetDatabase {
         load_animation(&self.vfs, &self.registry, name, uri)
     }
 
-    // 加载原版 Cubemitter 粒子 JSON 定义
+    //加载 Cubemitter 粒子 JSON 定义
     pub fn load_cubemitter(&self, uri: &str) -> Result<CubemitterDef> {
         load_cubemitter(&self.vfs, &self.registry, uri)
     }

@@ -9,7 +9,7 @@ fn degrees(yaw: f32) -> i32 {
 }
 
 impl PlacedFurniture {
-    //从实体找回用于放置、通行和搬迁的原版区域。
+    //从实体找回用于放置、通行和搬迁的区域。
     pub(crate) fn shape<'a>(&self, catalog: &'a ResourceCatalog) -> Option<&'a FurnitureSpec> {
         catalog.find(&self.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
     }
@@ -30,7 +30,7 @@ impl PlacedFurniture {
         catalog.fixture_position(&self.uri, self.pos, self.yaw) + glam::Quat::from_rotation_y(self.yaw) * offset
     }
 
-    //按原版椅子定义判断可坐的家具，搬迁或已有使用者的座位不可预约。
+    //按椅子定义判断可坐的家具，搬迁或已有使用者的座位不可预约。
     pub(crate) fn free_chair(&self, owner: u8, catalog: &ResourceCatalog) -> bool {
         self.built && self.owner == owner && !self.should_restock && self.reserved_by.is_none()
             && self.occupant_citizen.is_none() && self.shape(catalog).is_some_and(|s| s.is_chair)
@@ -56,7 +56,12 @@ impl PlacedFurniture {
     pub(crate) fn sync_occupancy(&self, terrain: &mut VoxelWorld, catalog: &ResourceCatalog, present: bool) {
         if !self.built { return; }
         let spec = self.shape(catalog);
-        if spec.is_some_and(|s| s.is_portal) {
+        if let Some(s) = spec && let Some(frame) = s.window_frame(self.cell, degrees(self.yaw)) {
+            for d in s.fixture_cells(degrees(self.yaw)) {
+                if present { terrain.window_cells.insert(self.cell + d, frame); }
+                else { terrain.window_cells.remove(&(self.cell + d)); }
+            }
+        } else if spec.is_some_and(|s| s.is_portal) {
             self.sync_door(terrain, catalog, present);
         } else if self.blocks_walk {
             let mut apply = |lo, hi| {
@@ -148,7 +153,7 @@ impl GameWorld {
             Some(f)
         } else { None };
         let supported = |n| face.is_none_or(|normal| normal == n)
-            && spec.fixture_support(angle, n).all(|d| self.terrain.fixture_support_at(cell + d));
+            && spec.fixture_support(angle, n).all(|d| self.terrain.supports_fixture(cell + d, n, spec));
         if meta.terrain_shape.is_some() {
             //地标以中心地格为锚点，允许跨越坑洼，地下画刷不参与地面碰撞。
             if !spec.placeable_on_ground || face.is_some_and(|n| n != IVec3::Y)

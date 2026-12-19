@@ -195,7 +195,7 @@ fn buttons(
     }
 }
 
-//按原版羊皮纸的八百乘七百二十布局绘制，每日审核和实时预览沿用同一套分项。
+//按羊皮纸的八百乘七百二十布局绘制，每日审核和实时预览沿用同一套分项。
 pub fn draw_immigration_report_dialog(
     ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     state: &mut UiState, owner: u8, actions: &mut UiActions,

@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use sh_assets::building_template::BuildVoxelKind;
 
 use crate::building::{ConstructionSite, PlacedFurniture};
-use crate::combat::DefenseStructure;
 use crate::crafting::WorkshopQueue;
 use crate::ecology::{LivestockAnimal, PastureZone};
 use crate::entity::WorldProp;
@@ -46,7 +45,6 @@ pub struct WorldDomainSnapshot {
     workshops: Vec<WorkshopQueue>,
     pasture_zones: Vec<PastureZone>,
     livestock: Vec<LivestockAnimal>,
-    defenses: Vec<DefenseStructure>,
     terrain_visibility: Vec<[u32; 2]>,
     known_ores: Vec<u32>,
 }
@@ -79,7 +77,6 @@ impl GameWorld {
             workshops: self.workshops.clone(),
             pasture_zones: self.pasture_zones.clone(),
             livestock: self.livestock.clone(),
-            defenses: self.defenses.clone(),
             terrain_visibility: self.terrain_visibility.clone(),
             known_ores: self.terrain.known_ores.clone(),
         }
@@ -131,7 +128,6 @@ impl GameWorld {
         self.workshops = snap.workshops;
         self.pasture_zones = snap.pasture_zones;
         self.livestock = snap.livestock;
-        self.defenses = snap.defenses;
         self.terrain_visibility = snap.terrain_visibility;
         self.rebuild_zone_indexes();
         self.rebuild_map_occupancy();
@@ -195,6 +191,7 @@ impl GameWorld {
             }
         }
         terrain.door_cells.clear();
+        terrain.window_cells.clear();
         for g in self.towns.iter().filter_map(|t| t.story.visits.dragon_gate()) {
             g.set_gate(terrain, true);
         }

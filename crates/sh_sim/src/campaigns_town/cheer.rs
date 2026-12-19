@@ -9,7 +9,7 @@ fn ticks(minutes: f32) -> u64 {
 }
 
 impl Citizen {
-    //原版周期回血要求居民仍有生命且意志已经恢复。
+    //周期回血要求居民仍有生命且意志已经恢复。
     fn recover_health_day(&mut self, resources: &ResourceCatalog) {
         if self.hp > 0.0 && self.guts >= resources.max_guts() && !self.is_incapacitated() {
             self.hp = (self.hp + resources.town_bonuses().recovery.amount).min(self.max_hp);

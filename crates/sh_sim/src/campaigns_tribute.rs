@@ -147,6 +147,17 @@ impl GameWorld {
         })
     }
 
+    //记录酋长实际派出的队伍数，最后一波出发后保留进度直到撤营。
+    pub fn tribute_raid_progress(&self, owner: u8) -> Option<(u8, u8)> {
+        let total = self.resources.vanilla.as_ref()?.tribute.raid_count;
+        let sent = match self.towns[owner as usize].story.tribute.stage {
+            Stage::Raids(n) => n,
+            Stage::Leaving => total,
+            _ => return None,
+        };
+        Some((sent, total))
+    }
+
     //战役面板区分首次邀请、停火、撤离和交战。
     pub fn tribute_status(&self, owner: u8) -> &'static str {
         if self.game_mode == GameModeKind::Peaceful { return "和平模式下不会出现掠夺营地"; }

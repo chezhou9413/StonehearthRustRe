@@ -72,7 +72,7 @@ pub struct VanillaRecipeDef {
     pub produces: Vec<(ResourceId, u16)>,
 }
 
-//按王国和职业索引原版与模组配方。
+//按王国和职业索引已加载的配方。
 #[derive(Debug, Clone, Default)]
 pub struct RecipeCatalog {
     pub recipes: Vec<VanillaRecipeDef>,

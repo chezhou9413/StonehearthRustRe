@@ -6,7 +6,7 @@ use crate::world::GameWorld;
 
 use super::visible;
 
-//原版按态度等概率抽取表达方式，随后才从组内挑选具体动作。
+//按态度等概率抽取表达方式，随后才从组内挑选具体动作。
 const POSITIVE: &[&str] = &["reaction/positive/happy", "reaction/positive/cheering",
     "reaction/positive/dancing", "reaction/positive/affirmative"];
 const NEUTRAL: &[&str] = &["reaction/neutral/interest", "reaction/neutral/boredom"];
@@ -180,6 +180,8 @@ impl GameWorld {
         let (next, other) = if a.speaking { (j, i) } else { (i, j) };
         match a.stage {
             Stage::Greeting if a.speaking => self.say(j, i, Stage::Greeting),
+            Stage::Greeting if matches!(self.citizens[i].task, crate::CitizenTask::AdmireFire { .. }) =>
+                self.say(i, j, Stage::Subject),
             Stage::Greeting => return self.approach(i, j),
             Stage::Move => self.say(i, j, Stage::Subject),
             Stage::Subject => {

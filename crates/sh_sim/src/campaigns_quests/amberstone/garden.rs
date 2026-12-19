@@ -2,7 +2,7 @@ use glam::IVec3;
 use crate::HarvestKind;
 use super::{BulletinKind, GameWorld, HOODED};
 
-//原版营地布局沿地面两个轴展开，所有植物都按各自的朝向落地。
+//营地布局沿地面两个轴展开，所有植物都按各自的朝向落地。
 impl GameWorld {
     //先寻找能容纳整片植物的空地，再加入采集、寻路和场景索引。
     pub(super) fn plant_clan_garden(&mut self, owner: u8, sugar: bool) {

@@ -4,7 +4,7 @@ use glam::{IVec2, IVec3, Vec3};
 use rayon::prelude::*;
 
 use crate::combat::{
-    CombatProjectile, CombatTarget, DefenseStructure, EquippedGear,
+    CombatTarget, EquippedGear,
     HostileUnit, MonsterKind,
 };
 use crate::ecology::{
@@ -61,7 +61,7 @@ impl GameWorld {
         }
     }
 
-    //名册成员和新移民获得开拓精神，期满后由原版想法表切换到安居阶段。
+    //名册成员和新移民获得开拓精神，期满后由想法表切换到安居阶段。
     pub(crate) fn add_pioneer(&mut self, mut c: Citizen) {
         add_vanilla_thought(&mut c, self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts),
             "stonehearth:thoughts:town:founding:pioneering_spirit", "开拓精神", 12, 72.0);
@@ -84,7 +84,7 @@ impl GameWorld {
             let start = c.cell_pos();
             let mut offset = start - IVec3::new(2, 0, 2);
             if let Some(y) = self.terrain.surface_y(offset.x, offset.z) { offset.y = y + 1; }
-            //原版偏移落在障碍或断崖时，先选附近可达格，再选主人身边。
+            //偏移落在障碍或断崖时，先选附近可达格，再选主人身边。
             let cell = crate::scheduler::adjacent_or_self_cells(&self.terrain, offset).into_iter()
                 .chain(crate::scheduler::adjacent_preferred_cells(&self.terrain, start))
                 .find(|&p| self.topology.are_connected(start, p)).unwrap_or(start);
@@ -127,6 +127,7 @@ impl GameWorld {
                 choices,
                 resolved: false,
                 portrait_path: None,
+                raid_wave: None,
                 speaker_name: None,
                 focus_pos: None,
                 zoom_to_citizen: None,
@@ -159,7 +160,7 @@ impl GameWorld {
         self.signal_pings.retain(|p| p.ttl > 0.0);
         self.step_terrain_visibility();
 
-        // 统一使用原版单一日历时钟换算（1 游戏小时 = 32.4 模拟秒）
+        //统一使用单一日历时钟换算（1 游戏小时 = 32.4 模拟秒）
         let sim_hours = scaled_dt / crate::calendar::SIM_SECONDS_PER_HOUR;
         self.step_terrain_patches(scaled_dt);
         crate::hydrology::step_water_hydrology(self, scaled_dt);
@@ -192,7 +193,7 @@ impl GameWorld {
         let base_happiness = self.happiness_baseline();
         let thoughts_cat = Some(&vanilla.traits_thoughts);
 
-        //原版腐败服务按整游戏小时批量更新。
+        //腐败服务按整游戏小时批量更新。
         if self.tick_count % crate::calendar::TICKS_PER_HOUR == 0 {
             crate::survival_tasks::spoil_food(self);
             self.decay_mod_needs();
@@ -492,48 +493,6 @@ impl GameWorld {
         self.step_ambient_threats(dt);
 
         let truce_camps: Vec<_> = self.enemy_camps.iter().filter(|c| c.peaceful_truce).map(|c| c.id).collect();
-        let archery = &self.resources.vanilla.as_ref().expect("飞行物需要职业表").constants.archery;
-        //固定防御设施共用原版模型的出手点。
-        let mut trap_hits = Vec::new();
-        for def in &mut self.defenses {
-            def.fire_cd = (def.fire_cd - dt).max(0.0);
-            if def.fire_cd > 0.0 || self.hostiles.is_empty() {
-                continue;
-            }
-            let dpos = Vec3::from_array(def.pos);
-            let eye = flight::origin(archery.turret, dpos, 0.0);
-            let range = if def.is_turret { 18.0 } else { 2.4 };
-            if let Some((j, m)) = self.hostiles.iter_mut().enumerate().find(|(_, m)| {
-                let mp = Vec3::from_array(m.pos);
-                m.hp > 0.0 && !m.goblin_neutral(&self.towns) && !m.camp_id.is_some_and(|id| truce_camps.contains(&id))
-                    && mp.distance(dpos) <= range
-                    && (!def.is_turret || self.terrain.has_line_of_sight(eye, mp + Vec3::Y * archery.turret.height))
-            }) {
-                def.fire_cd = if def.is_turret { 1.4 } else { 1.8 };
-                if def.is_turret {
-                    self.events.push(SimEvent::Combat(crate::CombatEffect::TurretFire { from: dpos, to: Vec3::from_array(m.pos) }));
-                    let (vel, defense) = flight::aim(archery.turret, eye, Vec3::from_array(m.pos));
-                    let launched_at = self.sim_time - dt;
-                    self.projectiles.push(CombatProjectile {
-                        id: flight::launch(&mut self.next_entity_id, &mut self.events, eye, launched_at),
-                        launched_at,
-                        pos: eye.to_array(),
-                        vel, defense,
-                        target: CombatTarget::Monster(m.id),
-                        attack: crate::combat::ProjectileAttack::Turret { damage: 24.0 },
-                        target_height: archery.turret.height,
-                        kind: archery.turret.kind,
-                        shooter_id: def.id,
-                    });
-                } else {
-                    m.hp -= 26.0;
-                    if m.hp <= 0.0 { m.defeated_by = Some(def.id); }
-                    else { trap_hits.push((j, def.id)); }
-                    self.events.push(SimEvent::Combat(crate::CombatEffect::TrapTrigger { pos: Vec3::from_array(m.pos) }));
-                }
-            }
-        }
-
         //机关和飞行物共用本步的目标索引，结算结束前不重排单位。
         self.spatial.battle_hostiles.rebuild(&self.hostiles, |m| m.id);
         self.spatial.battle_menace.clear();
@@ -565,10 +524,6 @@ impl GameWorld {
             self.spatial.battle_citizens.rebuild(&self.citizens, |c| c.id);
         }
         self.advance_mod_statuses();
-        for (j, source) in trap_hits {
-            self.enemy_panic_on_hit(j, source);
-            self.stun_trap_target(j, dt);
-        }
         self.step_gizmo_actions(dt);
         self.index_hunts();
         for i in 0..self.players.len() {
@@ -1021,7 +976,7 @@ impl GameWorld {
                     if objective.is_some() && d2 > if is_locked { 18.0 * 18.0 } else { 12.0 * 12.0 } {
                         return;
                     }
-                    //每个敌人独立累计威胁。四格内按同一距离评分，当前目标享有原版换人阈值。
+                    //每个敌人独立累计威胁。四格内按同一距离评分，当前目标享有换人阈值。
                     let extra = aggro.and_then(|table| table.get(&id)).copied().unwrap_or_default();
                     let mut threat = base + extra;
                     if let Some((center, radius)) = zone {
@@ -1387,7 +1342,7 @@ impl GameWorld {
         let mut defeated_at = crate::nav::FastIdMap::default();
         self.advance_projectiles(&mut projectiles, dt, &truce_camps, &mut defeated_at);
         self.projectiles = projectiles;
-        //原版灼烧直接改变生命，不走武器击杀的经验和参战通知。
+        //灼烧直接改变生命，不走武器击杀的经验和参战通知。
         let arrows = &self.resources.vanilla.as_ref().expect("战斗需要职业表").constants.archery.arrows;
         for m in &mut self.hostiles {
             if m.hp > 0.0 && !m.goblin_neutral(&self.towns)
@@ -1562,7 +1517,7 @@ impl GameWorld {
         }
     }
 
-    // 3. 生态野生动物、牧场畜牧、来访商队、城镇等级晋升与 GM 剧情遭遇
+    //推进动物、商队、城镇发展和剧情事件。
     fn step_ecology_and_traders(&mut self, dt: f32, sim_hours: f32) {
         let _timing = sh_assets::profile::subsystem("生态与商人", concat!(module_path!(), "::step_ecology_and_traders"));
         self.reveal_wildlife(dt);
@@ -1769,18 +1724,29 @@ impl GameWorld {
         Ok(next_tier)
     }
 
-    // 触发原版 GM 战役随机遭遇弹窗（哥布林勒索/学者赠礼/商队委托）
+    //随机勒索收取金币，常规酋长剧情按实物清单收取。
+    pub fn extortion_cost(&self, b: &BulletinItem) -> Option<u32> {
+        if b.kind != BulletinKind::Quest || b.ref_id != Some(101) { return None; }
+        Some(self.resources.vanilla.as_ref()?.tribute.extortion_gold)
+    }
+
+    //触发哥布林勒索、学者赠礼或商队委托。
     pub(crate) fn trigger_gm_encounter(&mut self, owner: u8) {
         let roll = self.next_rand_u32() % 3;
         match roll {
             0 => {
+                let Some(data) = self.resources.vanilla.as_ref() else { return };
+                let price = data.tribute.extortion_gold;
+                let portrait = data.tribute.letters["shakedown"].bulletin.portrait.trim_start_matches('/').to_owned();
                 self.push_bulletin_for(owner,
                     BulletinKind::Quest,
                     "哥布林酋长的勒索信".to_string(),
-                    "哥布林酋长派信使索要 120 金币“过路费”，否则将派劫掠小队进攻营地！".to_string(),
+                    format!("哥布林酋长派信使索要 <strong>{price} 金币</strong>作为过路费，拒绝后他会派掠夺队进攻营地。"),
                     Some(101),
-                    vec!["交出 120 金币破财免灾".into(), "断然拒绝并准备迎战！".into()],
+                    vec![format!("交出 {price} 金币"), "拒绝并准备迎战".into()],
                 );
+                self.bulletins[0].portrait_path = Some(portrait);
+                self.bulletins[0].speaker_name = Some(MonsterKind::GoblinChieftain.localized_label());
             }
             1 => {
                 self.push_bulletin_for(owner,
@@ -1813,6 +1779,11 @@ impl GameWorld {
         if b.expires_at.is_some_and(|deadline| self.sim_time >= deadline) {
             self.bulletins.remove(idx);
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
+            return;
+        }
+        let cost = self.extortion_cost(&b);
+        if b.ref_id == Some(101) && b.kind == BulletinKind::Quest && choice_idx == 0
+            && cost.is_none_or(|price| self.player_gold(sender) < price) {
             return;
         }
         self.bulletins[idx].shown_to |= 1 << sender;
@@ -1860,7 +1831,7 @@ impl GameWorld {
                 self.keep_quest_bulletin(bulletin_id);
                 return;
             }
-            // 条件未满足（例如金币或物资不足）时统一回滚公告关闭状态，杜绝任何剧情永久软锁
+            //条件不足时保持公告可操作，允许玩家稍后提交。
             if !matches!(eid, 101..=103) {
                 //失败反馈会在队列开头插入新公告，按编号恢复原有选择。
                 if let Some(original) = self.bulletins.iter_mut().find(|b| b.id == bulletin_id) {
@@ -1871,15 +1842,16 @@ impl GameWorld {
             }
         }
         match (b.ref_id, choice_idx) {
-            (Some(101), 0) if self.player_gold(sender) >= 120 => {
-                self.set_player_gold(sender, self.player_gold(sender) - 120);
+            (Some(101), 0) => {
+                let Some(price) = cost else { return };
+                self.set_player_gold(sender, self.player_gold(sender) - price);
                 self.events.push(SimEvent::QuestCompleted {
                     owner: sender, quest_id: 0,
                     pos: self.player_camp(sender),
                     is_epic: false,
                 });
             }
-            (Some(101), _) => {
+            (Some(101), 1) => {
                 self.summon_ambient_raid(sender);
                 self.events.push(SimEvent::QuestAccepted {
                     owner: sender, quest_id: 0,
@@ -1915,26 +1887,6 @@ impl GameWorld {
             }
             _ => {}
         }
-    }
-
-    //直接放置的机关和普通家具共用本城的职业名额。
-    pub fn place_defense_structure(&mut self, pos: Vec3, is_turret: bool) {
-        let (used, max) = self.siege_slots(0).counts(is_turret);
-        if used >= max {
-            let label = if is_turret { "防御炮台" } else { "机械陷阱" };
-            let note = format!("本城{label}名额已用 {used}/{max}，包含待安装的物品和建筑配件。");
-            self.push_bulletin(BulletinKind::Info, format!("{label}已达部署上限"), note, None, Vec::new());
-            return;
-        }
-        let id = self.alloc_entity_id();
-        self.defenses.push(DefenseStructure {
-            id,
-            is_turret,
-            pos: pos.to_array(),
-            ammo: 30,
-            fire_cd: 0.0,
-            hp: 150.0,
-        });
     }
 
     //从安装点唤醒魔像，保留具体物品编号、模型与分工。

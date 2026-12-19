@@ -38,7 +38,7 @@ pub enum Reward {
     Bag(LootTable),
 }
 
-//原版允许省略次数、给出固定次数或指定首尾都包含的区间。
+//允许省略次数、给出固定次数或指定首尾都包含的区间。
 fn rolls(data: &Value, source: &str) -> Result<[u32; 2]> {
     let count = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| AssetError::Definition(format!("{source} 的 num_rolls 不是非负整数")));

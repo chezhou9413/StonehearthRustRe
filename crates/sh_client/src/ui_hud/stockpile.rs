@@ -100,7 +100,7 @@ fn confirm(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, check: Rec
     });
 }
 
-//原版仓储窗口为 560 × 515。小屏幕上向上避让底部操作栏，可按标题拖动。
+//仓储窗口为 560 × 515。小屏幕上向上避让底部操作栏，可按标题拖动。
 pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
                          state: &mut UiState, world: &GameWorld, player: u8, store: Store<'_>, actions: &mut UiActions) {
     let own = store.owner() == player;

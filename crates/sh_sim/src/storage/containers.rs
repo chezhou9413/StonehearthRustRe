@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sh_assets::defs::{ResourceCatalog, ResourceId};
 
-// 物品品质星级（严格对应原版 NORMAL=1, FINE=2, EXCELLENT=3, MASTERWORK=4）
+//物品品质从普通到杰作依次编号。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum ItemQuality {
@@ -50,7 +50,7 @@ impl ItemQuality {
         self.net_worth(resources, meta.net_worth_gold)
     }
 
-    //品质改善负美观值时最多抵消到零，原版对负数也按加半取下整。
+    //品质改善负美观值时最多抵消到零，对负数也按加半取下整。
     pub fn appeal(self, resources: &ResourceCatalog, base: f32) -> f32 {
         if self == Self::Normal { return base; }
         let bonus = resources.workshop_rules().quality_appeal_bonus[self as usize - 1];
@@ -78,7 +78,7 @@ pub struct FoodState {
 }
 
 impl FoodState {
-    //在原版整数区间抽取腐败初值，首次扣减与全城下一个整点对齐。
+    //随机设置初始新鲜度，首次扣减与全城下一个整点对齐。
     pub(crate) fn fresh_in_biome(meta: &sh_assets::vanilla::ItemMeta, tick: u64, rate: f32, roll: f32) -> Self {
         use crate::calendar::TICKS_PER_HOUR;
         let portions = meta.food.as_ref().map_or(0, |spec| spec.servings);

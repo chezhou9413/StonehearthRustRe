@@ -14,7 +14,7 @@ pub enum Species {
     Rabbit, Fox, Raccoon, Squirrel, Beetle, BitsyAnt, Doodles, Deer, Caribou,
 }
 
-//按原版实体的动作时长推进张望和进食，外观不影响联机结算。
+//按实体的动作时长推进张望和进食，外观不影响联机结算。
 #[derive(Debug, Clone, Serialize)]
 pub struct Animal {
     pub catch_chance: f32,

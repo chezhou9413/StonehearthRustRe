@@ -16,7 +16,7 @@ pub(crate) fn badge(ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect:
     skin::picture(ui, tex, assets, &format!("stonehearth/ui/common/images/quality_{key}.png"), rect);
 }
 
-//原版选中框按品质改变名称颜色，同时在名称左侧放置宝石。
+//选中框按品质改变名称颜色，同时在名称左侧放置宝石。
 pub(super) fn name_color(
     ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, name_box: Rect, quality: ItemQuality, maker: Option<&ItemAuthor>,
 ) -> Color32 {
@@ -33,7 +33,7 @@ pub(super) fn name_color(
     color
 }
 
-//按制造者与产地分别使用原版署名句式。
+//按制造者与产地分别使用署名句式。
 pub(crate) fn signature(author: &ItemAuthor) -> String {
     let (key, name) = match author {
         ItemAuthor::Crafter(name) => ("crafted_by", name),
@@ -50,7 +50,7 @@ pub(crate) fn description(quality: ItemQuality, maker: Option<&ItemAuthor>) -> S
     if let Some(name) = maker { format!("{grade} · {}", signature(name)) } else { grade }
 }
 
-//工位工作时用原版绿条、配方图和百分比替代署名，长配方名可以悬停查看。
+//工位工作时用绿条、配方图和百分比替代署名，长配方名可以悬停查看。
 pub(super) fn progress(
     ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, rect: Rect,
     order: &CraftOrder, recipe: &ResolvedRecipe,

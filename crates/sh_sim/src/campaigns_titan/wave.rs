@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::{GameWorld, MonsterKind, VoxelWorld, buffs::BuffKind};
 use super::HOUR;
 
-//原版从 -12.5 迭代到 12.5，中央两个波头分别位于中线左右五格。
+//中央两个波头分列中线左右，各距中线五格。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StormWave {
     pub fronts: [Option<Vec3>; 26],

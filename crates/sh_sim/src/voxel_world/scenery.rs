@@ -18,7 +18,7 @@ pub(crate) struct Site {
 }
 
 impl Site {
-    //原版场景内坐标从一开始，取中心后转为世界坐标。
+    //场景内坐标从一开始，取中心后转为世界坐标。
     pub(crate) fn center(self, terrain: &VoxelWorld, size: IVec2) -> IVec3 {
         let p = self.origin + (size / 2 - IVec2::ONE).max(IVec2::ZERO);
         IVec3::new(p.x, terrain.surface_y(p.x, p.y).expect("地标中心必须位于地图内") + 1, p.y)

@@ -10,7 +10,7 @@ use super::{DefenseAction, DefenseMotion, JobClip, animation_seconds};
 const ATTACKS: &str = "stonehearth:combat:melee_attacks";
 pub(in crate::vanilla) const UNDEAD_INFECTION: &str = "stonehearth:buffs:undead_infection";
 
-//攻击和防御在原版共用按动作名索引的冷却表。
+//攻击和防御共用按动作名索引的冷却表。
 pub(in crate::vanilla) fn action_id(name: &str) -> u64 {
     name.bytes().fold(0xcbf29ce484222325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
 }
@@ -71,7 +71,7 @@ pub struct MeleeRules {
 }
 
 impl MeleeRules {
-    //按原版效果的动画轨道计算动作总长，不用冷却时间代替播放时长。
+    //按效果的动画轨道计算动作总长，不用冷却时间代替播放时长。
     pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, constants: &Value) -> Result<Self> {
         let clip = |name: &str| -> Result<MeleeClips> {
             let path = format!("stonehearth/data/rigs/entities/humans/effects/{name}.json");
@@ -105,7 +105,7 @@ impl MeleeRules {
         let infection_effect = infection["effect"].as_str().ok_or_else(|| invalid("effect"))?.to_owned();
         let number = |key: &str| constants["combat"][key].as_f64().map(|x| x as f32).filter(|x| x.is_finite())
             .ok_or_else(|| AssetError::Definition(format!("战斗常量 {key} 无效")));
-        //人形和哥布林职业共用各自的骨架，缺少受击效果的物种按原版计时。
+        //同族职业共用骨架，未指定受击效果时使用默认时长。
         let hit_stun = |rig: &str, dir: &str| {
             let effect = registry.load_merged_json(vfs, &format!("stonehearth/data/rigs/entities/{rig}/effects/hit_stun.json"))?;
             JobClip::from_effect(vfs, registry, dir, &effect)
@@ -190,7 +190,7 @@ impl MeleeAction {
             let frame = action["active_frame"].as_u64().ok_or_else(|| invalid("active_frame"))?;
             let cooldown = action["cooldown"].as_u64().ok_or_else(|| invalid("cooldown"))?;
             let priority = action["priority"].as_u64().and_then(|x| x.try_into().ok()).ok_or_else(|| invalid("priority"))?;
-            //原版近战脚本从动作外层读半径和额外目标数，内层提供每次受击的数值。
+            //近战脚本从动作外层读半径和额外目标数，内层提供每次受击的数值。
             let radius = action.get("aoe_range").map(|v| v.as_f64().filter(|n| *n > 0.0)
                 .map(|n| n as f32).ok_or_else(|| invalid("aoe_range"))).transpose()?;
             let limit = action.get("aoe_target_limit").map(|v| v.as_u64().map(|n| n as usize)

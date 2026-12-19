@@ -25,7 +25,7 @@ pub enum IntroTutorial {
 }
 
 impl IntroTutorial {
-    //原版教程索引只为优势王国定义了开局引导。
+    //教程索引只为优势王国定义了开局引导。
     pub fn new(kingdom: KingdomKind) -> Self {
         if kingdom == KingdomKind::Ascendancy { Self::Invitation } else { Self::Inactive }
     }

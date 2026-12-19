@@ -94,7 +94,7 @@ fn pick_trait<'a>(
     None
 }
 
-//原版区间 1 到 2 的整数高斯分布关于 1.5 对称，两个结果等概率。
+//区间 1 到 2 的整数高斯分布关于 1.5 对称，两个结果等概率。
 pub(crate) fn roll_traits(
     gender: CitizenGender, vanilla: Option<&VanillaData>, primes: Option<&mut std::collections::HashSet<String>>,
     mut random: impl FnMut() -> u32,

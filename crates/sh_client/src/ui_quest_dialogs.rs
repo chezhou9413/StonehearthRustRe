@@ -475,7 +475,7 @@ fn paint_quest_title(
     );
 }
 
-//带原版左侧小图标（checkmark.png / cross.png）的石质按钮。
+//带左侧小图标（checkmark.png / cross.png）的石质按钮。
 fn icon_skin_button(
     ui: &mut egui::Ui,
     tex: &mut UiTextures,

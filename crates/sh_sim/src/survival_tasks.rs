@@ -108,7 +108,34 @@ pub(crate) fn redirect_furniture_users(world: &mut GameWorld, affected: impl Fn(
     }
 }
 
-//睡觉和救援优先本人专床，主动就医按原版休养动作寻找最近的可用床，并返回到床边的精确路径。
+//先按需求排序直达首选目标。首选路线受阻时，所有备选共用一次寻路，同一站位保留优先级最高的目标。
+fn needs_path<T: Copy>(world: &GameWorld, start: IVec3, candidates: impl Iterator<Item = (T, Vec<IVec3>)>)
+    -> Option<(T, Vec<IVec3>)> {
+    let region = world.topology.region_of(start);
+    if region == 0 { return None; }
+    let mut accessible = candidates.filter_map(|(target, mut stands)| {
+        stands.retain(|&p| world.topology.region_of(p) == region);
+        (!stands.is_empty()).then_some((target, stands))
+    });
+    let (first, mut goals) = accessible.next()?;
+    if let Some(path) = world.site_path(start, &goals) { return Some((first, path)); }
+    goals.clear();
+    let mut targets = crate::pathfinder::FastMap::default();
+    for (target, stands) in accessible {
+        for p in stands {
+            if let std::collections::hash_map::Entry::Vacant(entry) = targets.entry(p) {
+                entry.insert(target);
+                goals.push(p);
+            }
+        }
+    }
+    if goals.is_empty() { return None; }
+    let path = world.site_path(start, &goals)?;
+    let end = path.last().copied().unwrap_or(start);
+    Some((targets[&end], path))
+}
+
+//睡觉和救援优先使用专属床位，主动就医则寻找最近的可用床位。
 fn available_bed(world: &mut GameWorld, start: IVec3, user: usize, for_injury: bool,
     releasing: Option<u32>) -> Option<(u32, IVec3, Vec<IVec3>)> {
     world.sync_rest_fixtures();
@@ -133,16 +160,9 @@ fn available_bed(world: &mut GameWorld, start: IVec3, user: usize, for_injury: b
     }
     //按床位优先级、距离与床位编号排序，确保平局结果稳定。
     candidates.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
-    for (_, _, _, f) in candidates {
-        let stands = world.installation_stands(f);
-        if !world.topology.any_connected(start, &stands) {
-            continue;
-        }
-        if let Some(path) = world.site_path(start, &stands) {
-            return Some((f.id, f.cell, path));
-        }
-    }
-    None
+    let beds = candidates.into_iter().map(|(_, _, _, f)| ((f.id, f.cell), world.installation_stands(f)));
+    let ((id, cell), path) = needs_path(world, start, beds)?;
+    Some((id, cell, path))
 }
 
 //选床和中断旧任务可能改变布局，登记时从最新的床椅表定位。
@@ -261,6 +281,7 @@ fn permanent_death(world: &mut GameWorld, dead_idx: usize, cause: DeathCause) {
         world.release_trailing_animals(dead_idx);
     }
     world.wildlife.searches.remove(&world.citizens[dead_idx].id);
+    world.spatial.blocked_meals.remove(&world.citizens[dead_idx].id);
     world.stop_work(dead_idx);
     crate::work_supplies::drop_craft_pack(world, dead_idx);
     world.clear_party_duties(dead_idx);

@@ -16,7 +16,7 @@ pub struct JobText {
     pub perk_icon: String,
 }
 
-//加载时展开原版翻译标识，职业包直接填写的文字保留原样。
+//加载时展开翻译标识，职业包直接填写的文字保留原样。
 pub(super) fn text_key(raw: &str) -> String {
     if let Some(key) = raw.strip_prefix("i18n(").and_then(|s| s.strip_suffix(')')) {
         key.replace(':', ".")

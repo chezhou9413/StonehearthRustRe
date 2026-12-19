@@ -14,7 +14,7 @@ use crate::storage::CarriedItem;
 use crate::survival::{BubbleKind, HungerLevel, MoodBand, ThoughtEntry};
 use sh_assets::vanilla::meals::MealRules;
 
-// 可选原版石炉居民种族（人类、琥珀石兔人族、友善兽人族、归化哥布林）
+//可选居民种族（人类、琥珀石兔人族、友善兽人族、归化哥布林）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum CitizenRace {
@@ -116,7 +116,7 @@ pub struct WorldProp {
     pub scale: f32,
 }
 
-// 居民外观模板（支持原版男/女双性别 16 套共享模板，实现 Vulkan GPU Instancing 批量绘制）
+//居民共享的外观模板。
 #[derive(Debug, Clone, Copy)]
 pub struct CitizenAppearance {
     pub is_female: bool,
@@ -241,7 +241,7 @@ pub const APPEARANCE_PRESETS: [CitizenAppearance; 16] = [
     },
 ];
 
-//人类精细外观配置（兼容原版发型、面部胡须、肤色、发色、瞳色五项独立自定义，并位压缩进 appearance_id）。
+//人类精细外观配置（兼容发型、面部胡须、肤色、发色、瞳色五项独立自定义，并位压缩进 appearance_id）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HumanAppearanceSpec {
     pub is_female: bool,
@@ -347,7 +347,7 @@ impl HumanAppearanceSpec {
         }
     }
 
-    //返回对应原版人类发型体素路径（0 表示无发型/光头）。
+    //按发型编号查找模型，零表示光头。
     pub fn hair_model_path(self) -> Option<&'static str> {
         if self.is_female {
             match self.hair_style % Self::FEMALE_HAIR_COUNT {
@@ -374,7 +374,7 @@ impl HumanAppearanceSpec {
         }
     }
 
-    //返回对应原版男性面部胡须/浓眉体素路径。
+    //按外观选项查找胡须和眉毛模型。
     pub fn face_hair_model_path(self) -> Option<&'static str> {
         if self.is_female {
             return None;
@@ -419,7 +419,7 @@ impl HumanAppearanceSpec {
     }
 }
 
-// 居民原版骨骼动画状态（完整覆盖搬运、进食、睡眠、倒地、社交、游泳、工坊专职与战斗动作）
+//居民骨骼动画状态（完整覆盖搬运、进食、睡眠、倒地、社交、游泳、工坊专职与战斗动作）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum AnimState {
@@ -542,7 +542,7 @@ impl AnimState {
         matches!(self, Self::CarryPickup | Self::CarryPickupMid | Self::CarryPickupHigh)
     }
 
-    //客户端和模拟端共用原版交谈动作的文件名，动作都只播放一遍。
+    //客户端和模拟端共用交谈动作的文件名，动作都只播放一遍。
     pub const CONVERSATION_ANIMS: &'static [(Self, &'static str, bool)] = &[
         (Self::Talk, "talk_generic.json", false),
         (Self::WatchPet, "emote_watch_pet.json", false),
@@ -946,7 +946,7 @@ impl CitizenTask {
     }
 }
 
-// 居民当前手持的原版专职工具（对应原版 attach_item_effect -> mainHand / offHand）
+//居民当前持有的职业工具。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum HeldTool {
@@ -989,7 +989,7 @@ impl HeldTool {
     }
 }
 
-// 城镇居民实体（带跨动作姿态平滑混合，彻底消除切换抽帧）
+//居民状态和动作过渡数据。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Citizen {
     pub id: u32,
@@ -1068,7 +1068,7 @@ pub struct Citizen {
     pub gear: EquippedGear,
     pub attack_cd: f32,
     pub cleric: crate::world_gameplay::cleric::ClericState,
-    // 生存与心情系统（原版饱食度/困倦度/社交/士气/想法/偏好/对话/气泡）
+    //生存与心情系统（饱食度/困倦度/社交/士气/想法/偏好/对话/气泡）
     pub food_energy: f32,
     pub sleepiness: f32,
     pub happiness: f32,
@@ -1114,7 +1114,7 @@ impl Citizen {
         if traits.iter().any(|t| t == "stonehearth:traits:glutton") { 1.2 } else { 1.0 }
     }
 
-    //原版饥饿阈值使用热量绝对值，只有上限和进度条按体质换算。
+    //饥饿阈值使用热量绝对值，只有上限和进度条按体质换算。
     pub fn max_food_energy(&self, rules: &MealRules) -> f32 {
         if self.has_trait_uri("stonehearth:traits:glutton") { rules.maximum * rules.glutton_max } else { rules.maximum }
     }
@@ -1154,7 +1154,7 @@ impl Citizen {
         self.morale_target = 60.0;
     }
 
-    // 统一查询是否拥有某原版特质（同时兼容 16 核心枚举与 42 全量 URI 表）
+    //统一查询是否拥有某特质（同时兼容 16 核心枚举与 42 全量 URI 表）
     pub fn has_trait_uri(&self, uri: &str) -> bool {
         if self.extra_traits.iter().any(|u| u == uri) {
             return true;
@@ -1162,7 +1162,7 @@ impl Citizen {
         self.traits.iter().any(|t| t.uri() == uri)
     }
 
-    // 原版 10 项派生属性（base_human.json + 职业 Perk 增益 + 实时 Buff 叠加）
+    //根据居民基础值、职业专长和当前状态计算派生属性。
     #[inline]
     fn luck_multiplier(&self) -> f32 {
         if self.buffs.has(crate::buffs::BuffKind::Lucky) { 1.2 } else { 1.0 }
@@ -1377,7 +1377,7 @@ impl Citizen {
         lock > 0.0 && self.anim_time < lock
     }
 
-    // 返回该居民在战斗待命时的原版戒备姿态（弓手/持盾/单手）
+    //返回该居民在战斗待命时的戒备姿态（弓手/持盾/单手）
     pub fn combat_idle_anim(&self) -> AnimState {
         if self.job == JobId::Archer {
             AnimState::ArcherIdle

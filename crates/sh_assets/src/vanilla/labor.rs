@@ -33,6 +33,8 @@ pub struct LaborRules {
     pub trapping: NeedPriority,
     pub repairing: NeedPriority,
     pub simple_labor: NeedPriority,
+    pub wander_radius: [u8; 2],
+    pub wander_speed: f32,
     pub restock: LaborGroup,
     pub harvest: LaborGroup,
     pub farming_harvest: LaborGroup,

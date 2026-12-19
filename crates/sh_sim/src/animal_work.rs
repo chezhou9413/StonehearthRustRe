@@ -10,7 +10,7 @@ use crate::scheduler::interrupt_citizen_task;
 use crate::work_supplies::Source;
 use crate::GameWorld;
 
-//原版速度属性按居民基础速度换算为每秒移动的格数。
+//速度属性按居民基础速度换算为每秒移动的格数。
 pub(crate) const SPEED_UNIT: f32 = 2.95 / 77.0;
 
 mod dispatch;
@@ -180,7 +180,7 @@ fn release_target(world: &mut GameWorld, work: AnimalWork, who: u32) {
     }
 }
 
-//剪毛和玩家标记的收获必须在同一只动物身旁完整播放原版动作。
+//剪毛和玩家标记的收获必须在同一只动物身旁完整播放动作。
 fn harvest(world: &mut GameWorld, i: usize, pasture: u32, animal: u32, shear: bool) {
     let c = &mut world.citizens[i];
     let (who, owner) = (c.id, c.owner);

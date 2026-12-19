@@ -4,7 +4,7 @@ use sh_assets::AssetDatabase;
 use super::{BD3, BuildKey, Layout, PAPER_BORDER, UiActions, UiState, UiTextures, line, paper_btn, skin};
 use crate::{audio::SfxKind, build_editor::RoofStyle};
 
-//原版纸面勾选框为二十五像素，文字和图标共用同一个点击范围。
+//纸面勾选框为二十五像素，文字和图标共用同一个点击范围。
 fn option(layout: &Layout, key: BuildKey, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rect,
           label: &str, value: &mut bool, enabled: bool) -> bool {
     let mut response = ui.interact(rect, ui.id().with(label), if enabled { Sense::click() } else { Sense::hover() });
@@ -29,7 +29,7 @@ fn option(layout: &Layout, key: BuildKey, ui: &mut Ui, tex: &mut UiTextures, ass
     changed
 }
 
-//先显示原版山墙和四向坡面，额外的数值控制展开后在下方独占两行。
+//先显示山墙和四向坡面，额外的数值控制展开后在下方独占两行。
 pub(super) fn draw(layout: &Layout, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
                    state: &mut UiState, editing: bool, actions: &mut UiActions) -> f32 {
     let draft = &mut state.active_draft;

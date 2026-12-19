@@ -137,7 +137,7 @@ fn cell_in_use(world: &GameWorld, top: IVec3) -> bool {
 
 //判断支架是否仍服务于未完成的砌筑或配件。
 fn scaffold_needed(site: &ConstructionSite, cell: IVec3) -> bool {
-    let near = |target: IVec3| scaffold_covers(cell, target);
+    let near = |target: IVec3| scaffold_covers(cell, target, super::hammer::TOOL.radius);
     site.needs_scaffold(cell)
         || site.fixtures.iter().enumerate().any(|(i, f)| !f.placed
             && site.plan.fixture_edges.get(i).map_or_else(
@@ -220,16 +220,16 @@ fn in_use(world: &GameWorld, site: &ConstructionSite, p: IVec3) -> bool {
 }
 
 //拆架判断和竣工工序计数共用同一覆盖范围。
-pub(super) fn scaffold_covers(scaffold: IVec3, target: IVec3) -> bool {
+pub(super) fn scaffold_covers(scaffold: IVec3, target: IVec3, radius: i32) -> bool {
     let d = target - scaffold;
-    d.x.abs() <= 2 && d.z.abs() <= 2 && d.y >= 0
+    d.x.abs() <= radius && d.z.abs() <= radius && d.y >= 0
 }
 
 //长方体构件内部连续，包围盒与覆盖范围相交即存在对应体素。
-pub(super) fn scaffold_covers_box(scaffold: IVec3, lo: IVec3, hi: IVec3) -> bool {
+pub(super) fn scaffold_covers_box(scaffold: IVec3, lo: IVec3, hi: IVec3, radius: i32) -> bool {
     hi.y >= scaffold.y
-        && lo.x <= scaffold.x + 2 && hi.x >= scaffold.x - 2
-        && lo.z <= scaffold.z + 2 && hi.z >= scaffold.z - 2
+        && lo.x <= scaffold.x + radius && hi.x >= scaffold.x - radius
+        && lo.z <= scaffold.z + radius && hi.z >= scaffold.z - radius
 }
 
 //从上往下拆掉不再服务于砌筑或安装的部分。不可达的立柱不影响别处的撤架。

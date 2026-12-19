@@ -32,7 +32,7 @@ pub(super) fn format_duration_detail(hours: f32) -> String {
     if rem < 0.5 { format!("{days} 天") } else { format!("{days} 天 {rem:.1} 小时") }
 }
 
-//按原版目录查询想法定义。
+//从想法目录查找指定条目。
 pub(super) fn thought_def<'a>(world: &'a GameWorld, key: &str) -> Option<&'a VanillaThoughtDef> {
     let cat = &world.resources.vanilla.as_ref()?.traits_thoughts;
     Some(cat.get_thought(cat.find_thought(key)?))
@@ -131,7 +131,7 @@ fn duration_label(ui: &mut Ui, thought: &ThoughtEntry, total: Option<f32>) {
     ui.label(RichText::new(duration_line).size(12.5).color(Color32::from_gray(220)));
 }
 
-//绘制心情总览与分项构成提示，全部数值直接取自模拟与原版配置。
+//从居民状态和心情定义读取总分和分项提示。
 pub(super) fn summary_tooltip_ui(ui: &mut Ui, world: &GameWorld, c: &Citizen, summary: &MoraleSummary<'_>, mood_banner: Option<(&str, &str)>) {
     ui.set_max_width(340.0);
     let band = c.mood_band(&world.resources);

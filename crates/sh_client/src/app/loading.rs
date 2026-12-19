@@ -90,7 +90,7 @@ impl Art {
     }
 }
 
-//使用固定的原版画卷，不让正在加载的模组替换自己的错误提示。
+//使用固定的画卷，不让正在加载的模组替换自己的错误提示。
 fn page(ctx: &Context, percent: u8, detail: &str, texture: impl FnMut(&'static str) -> Option<TextureHandle>) {
     crate::ui_settlement::loading_page(ctx, percent as f32 / 100.0, &format!("载入游戏内容  {percent}%"), Some(detail), 0, texture);
 }
@@ -107,12 +107,12 @@ pub(super) struct Boot {
 }
 
 impl Boot {
-    //先显示原版界面，再开始读取玩家模组。
+    //先显示界面，再开始读取玩家模组。
     pub fn start(event_loop: &ActiveEventLoop, paths: &AssetPaths) -> Result<Self, String> {
         let settings = GameSettings::load(&paths.root);
         let attrs = Window::default_attributes().with_title("Stonehearth Rust Re · Vulkan")
             .with_visible(false).with_inner_size(LogicalSize::new(1440.0, 860.0));
-        //初始加载窗口与正式游戏共用内嵌资源，快捷方式无需引用原版程序。
+        //初始加载窗口与正式游戏共用内嵌资源，快捷方式无需引用程序。
         #[cfg(target_os = "windows")]
         let attrs = {
             use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};

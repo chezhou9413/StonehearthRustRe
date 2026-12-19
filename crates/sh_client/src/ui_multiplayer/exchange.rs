@@ -17,7 +17,7 @@ const SHORT: Color32 = Color32::from_rgb(255, 134, 125);
 #[derive(Default)]
 struct Filters {
     search: String,
-    selected_only: bool,
+    selected: Option<(usize, sh_sim::storage::ItemQuality)>,
 }
 
 //已发出的提案和收到的提案只读，另存一份本地草稿。
@@ -56,7 +56,7 @@ pub(crate) fn draw_player_trade_window(ctx: &Context, tex: &mut UiTextures, asse
         return;
     };
     let screen = ctx.available_rect();
-    let size = vec2((screen.width() - 32.0).clamp(820.0, 1020.0), (screen.height() - 48.0).clamp(498.0, 735.0));
+    let size = vec2((screen.width() - 32.0).clamp(900.0, 1020.0), (screen.height() - 48.0).clamp(600.0, 735.0));
     let title = format!("与「{}」交易", town.town_name);
     let trade = &mut state.trade;
     let offers: Vec<_> = world.pending_trades.iter().filter(|t| t.accepted.is_none() && (
@@ -87,8 +87,13 @@ pub(crate) fn draw_player_trade_window(ctx: &Context, tex: &mut UiTextures, asse
                 ui.painter().rect_filled(rect, 5.0, Color32::from_black_alpha(96));
                 region(ui, rect.shrink(9.0), |ui| {
                     ui.push_id(("trade_side", owner, trade.active, checking), |ui| {
-                        let title = if index == 0 { "我方交付" } else { "我方收到" };
-                        ui.label(RichText::new(title).size(17.0).strong().color(GOLD));
+                        let Some(p) = world.players.iter().find(|p| p.player_id == owner) else { return };
+                        let direction = if index == 0 { "我方交付" } else { "我方收到" };
+                        let title = format!("{} · {}{}  ｜  {direction}", p.town_name, p.display_name, if index == 0 { "（你）" } else { "" });
+                        let (heading, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), egui::Sense::hover());
+                        let [r, g, b] = p.color_rgb;
+                        ui.painter().rect_filled(Rect::from_min_size(heading.min, vec2(5.0, 22.0)), 1.0, Color32::from_rgb(r, g, b));
+                        fitted_caption(ui, heading.shrink2(vec2(10.0, 0.0)), Align2::LEFT_CENTER, &title, 17.0, 12.0, GOLD);
                         ui.add_space(5.0);
                         if checking {
                             let offer = pending.unwrap_or(draft);
@@ -98,14 +103,14 @@ pub(crate) fn draw_player_trade_window(ctx: &Context, tex: &mut UiTextures, asse
                         } else {
                             let (goods, gold) = if index == 0 { (&mut draft.offered_items, &mut draft.offered_gold) }
                                 else { (&mut draft.requested_items, &mut draft.requested_gold) };
-                            edit_side(ui, tex, assets, world, owner, &mut trade.filters[index], goods, gold, actions);
+                            supplied &= edit_side(ui, tex, assets, world, owner, &mut trade.filters[index], goods, gold, actions);
                         }
                     });
                 });
             }
             let offer = pending.unwrap_or(draft);
             let problem = world.trade_balances(offer).err().or_else(|| (!supplied).then_some("可用物品不足，请查看红色条目"));
-            let tip = if !checking { "Shift 加减 5 件 · 全选后可一键清空" }
+            let tip = if !checking { "选中图标后增减 1 件、10 件或全部 · 下方为本次报价" }
                 else if pending.is_none() { "请核对两栏清单，发送后等待对方确认" }
                 else if offer.from_player == local { "等待对方答复，成交前可撤回" }
                 else { "接受后立即交割，物品送至双方营地" };
@@ -129,7 +134,7 @@ pub(crate) fn draw_player_trade_window(ctx: &Context, tex: &mut UiTextures, asse
                             close = true;
                         }
                     } else if trade.reviewing {
-                        if button("发送提案", SkinButtonStyle::Green, problem.is_none()) {
+                        if button("发送交易请求", SkinButtonStyle::Green, problem.is_none()) {
                             actions.player_commands.push(PlayerCommand::SendTradeOffer {
                                 to_player: other, offered_items: std::mem::take(&mut draft.offered_items),
                                 offered_gold: std::mem::take(&mut draft.offered_gold),
@@ -184,21 +189,27 @@ fn tabs(ui: &mut Ui, local: PlayerId, trade: &mut TradeUi, offers: &[&PlayerTrad
     });
 }
 
-//金币和筛选固定在各栏上方，两个滚动区分别处理自己的选货操作。
+//库存和报价独立滚动，金币与本次出价始终留在各栏底部。
 fn edit_side(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, owner: u8,
-    filter: &mut Filters, goods: &mut Vec<(String, u32)>, gold: &mut u32, actions: &mut UiActions) {
+    filter: &mut Filters, goods: &mut Vec<(String, u32)>, gold: &mut u32, actions: &mut UiActions) -> bool {
     let balance = world.player_gold(owner);
     ui.horizontal(|ui| {
-        ui.colored_label(GOLD, "金币");
-        ui.add(egui::DragValue::new(gold).range(0..=balance).clamp_existing_to_range(false));
-        ui.colored_label(if *gold > balance { SHORT } else { Color32::WHITE }, format!("可用 {balance}"));
+        ui.colored_label(GOLD, "库存");
+        ui.add(egui::TextEdit::singleline(&mut filter.search).desired_width(ui.available_width() - 12.0).hint_text("搜索物品或品质"));
     });
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let width = ui.available_width() - 134.0;
-        ui.add(egui::TextEdit::singleline(&mut filter.search).desired_width(width).hint_text("搜索物品或品质"));
-        ui.checkbox(&mut filter.selected_only, format!("仅已选（{}）", goods.len()));
+    let area = ui.available_rect_before_wrap();
+    let mut supplied = true;
+    region(ui, Rect::from_min_max(area.min + vec2(0.0, 4.0), area.max - vec2(0.0, 39.0)), |ui| {
+        supplied = catalog::draw(ui, tex, assets, world, owner, goods, filter, actions);
     });
-    ui.add_space(6.0);
-    catalog::draw(ui, tex, assets, world, owner, goods, &filter.search, filter.selected_only, actions);
+    region(ui, Rect::from_min_max(area.left_bottom() - vec2(0.0, 32.0), area.max), |ui| {
+        ui.horizontal(|ui| {
+            ui.colored_label(GOLD, "金币");
+            if ui.add_enabled(*gold > 0, egui::Button::new("−")).clicked() { *gold -= 1; }
+            ui.add(egui::DragValue::new(gold).range(0..=balance).clamp_existing_to_range(false));
+            if ui.add_enabled(*gold < balance, egui::Button::new("+")).clicked() { *gold += 1; }
+            ui.colored_label(if *gold > balance { SHORT } else { Color32::WHITE }, format!("可用 {balance}"));
+        });
+    });
+    supplied
 }

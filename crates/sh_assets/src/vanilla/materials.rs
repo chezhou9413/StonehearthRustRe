@@ -130,7 +130,7 @@ pub struct MaterialRegistry {
 }
 
 impl MaterialRegistry {
-    // 初始化 64 位高频材质映射并加载原版堆场与输入箱过滤表
+    //初始化 64 位高频材质映射并加载堆场与输入箱过滤表
     pub fn load(vfs: &ModVfs, registry: &ModRegistry) -> Self {
         let mut reg = Self::default();
         reg.register_core_bits();
@@ -335,7 +335,7 @@ fn load_filter_groups(
     groups.into_iter().map(|(_, g)| g).collect()
 }
 
-//二级过滤按原版的小数序号排序，组内通用项排在具体品种前。
+//二级过滤按小数序号排序，组内通用项排在具体品种前。
 fn parse_filter_cat(
     vfs: &ModVfs,
     registry: &ModRegistry,

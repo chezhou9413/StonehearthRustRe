@@ -144,7 +144,7 @@ pub(super) fn draw(layout: &Layout, panels: &Panels, ctx: &Context, tex: &mut Ui
     }
 }
 
-//工坊、家具、储物和装饰按原版分类分行，数量和品质徽章分开绘制。
+//工坊、家具、储物和装饰按分类分行，数量和品质徽章分开绘制。
 pub(super) fn fixtures(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
             choices: &FixtureChoices, state: &mut UiState, tool: &mut ToolMode, actions: &mut UiActions, tab_idx: u8) {
     let tabs = &assets.building.fixtures;

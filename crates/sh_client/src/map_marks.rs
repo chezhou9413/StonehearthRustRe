@@ -7,7 +7,7 @@ mod zones;
 
 pub use gpu::MarkRenderer;
 pub(crate) use landmarks::TerrainPreviews;
-pub use mining::{mining_preview, mining_zones};
+pub(crate) use mining::{MiningShells, mining_preview};
 pub use ruler::draw_ruler;
 pub use terrain::MiningCut;
 pub use zones::{FARM, PASTURE, STOCK, TRAP, zone_marks, zone_preview};
@@ -176,7 +176,7 @@ impl MapMarks {
         }
     }
 
-    //按原版占地框的半透明黑线和前向箭头标注已旋转的半开包围盒。
+    //按占地框的半透明黑线和前向箭头标注已旋转的半开包围盒。
     pub fn fixture_footprint(&mut self, min: IVec3, end: IVec3, degrees: i32, invalid: bool) {
         let front = sh_assets::vanilla::fixtures::wall_normal(degrees).as_vec3();
         let right = Vec3::Y.cross(front);

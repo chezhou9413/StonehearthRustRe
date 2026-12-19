@@ -25,7 +25,7 @@ pub struct Handle {
 }
 
 impl BuildingDraft {
-    //按墙段或构件包围盒摆放原版箭头，墙高箭头相对中点向右三格、向上一格。
+    //按墙段或构件包围盒摆放箭头，墙高箭头相对中点向右三格、向上一格。
     pub fn handles(&self, assets: &AssetDatabase, shift: bool) -> Vec<Handle> {
         use Operation::*;
         let mut result = Vec::new();

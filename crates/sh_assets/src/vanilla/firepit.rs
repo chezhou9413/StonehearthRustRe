@@ -32,7 +32,7 @@ pub struct FirepitRules {
 }
 
 impl FirepitRules {
-    //原版烤手与呼吸在响应帧切换动作，点火和坐下则播放完整动画。
+    //烤手与呼吸在响应帧切换动作，点火和坐下则播放完整动画。
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog,
                        materials: &MaterialRegistry) -> Result<Self> {
         let d: Definition = registry.definition(vfs, "sh_core:firepit")?;

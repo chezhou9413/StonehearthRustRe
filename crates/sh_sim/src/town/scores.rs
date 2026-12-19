@@ -7,7 +7,7 @@ use crate::TownBannerBuff;
 use crate::farming::FarmPlotState;
 use crate::installation::Delivery;
 use crate::storage::{CarriedItem, ItemQuality};
-use crate::{ALL_RECIPES, CitizenRace, CitizenTask, CraftOutput, GameWorld, ResourceId};
+use crate::{CitizenRace, CitizenTask, GameWorld, ResourceId};
 
 //分城保存基础净值的三项来源。物品件数包含已摆放家具，箱柜只增加货位。
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -191,7 +191,7 @@ impl GameWorld {
         });
         self.visit_reserves(|player, key, n, stored| {
             if player != owner || n == 0 || key.starts_with("unlocked:") { return; }
-            let resource = self.reserve_resource(key);
+            let resource = self.resources.find(key);
             if stored && let Some(kind) = self.camp_food_resource(key) {
                 //营地可领数量在扣除取餐预约后单列，先移除通用账本中已经合计的同一笔。
                 if let Some(id) = resource && let Some(line) = lines.get_mut(&(id, ItemQuality::Normal)) {
@@ -279,7 +279,7 @@ impl GameWorld {
             for item in c.packed_items().filter(|it| it.build_voxels == 0 && it.stacks_left > 0) {
                 lines.entry((item.resource_id(), item.quality)).or_default().in_transit += u32::from(item.stacks_left);
             }
-            if let Some(key) = &c.carrying_reserve && let Some(id) = self.reserve_resource(key) {
+            if let Some(key) = &c.carrying_reserve && let Some(id) = self.resources.find(key) {
                 lines.entry((id, ItemQuality::Normal)).or_default().in_transit += 1;
             }
         }
@@ -314,20 +314,15 @@ impl GameWorld {
             if n == 0 || key.starts_with("unlocked:") { return; }
             let score = &mut scores[owner as usize];
             score.items += n;
-            if let Some(id) = self.reserve_resource(key) {
+            if let Some(id) = self.resources.find(key).or_else(|| {
+                let job = crate::reembark::cargo_talisman(&self.resources, key)?;
+                self.physical_talisman_res(owner, job)
+            }) {
                 score.add_item_worth(&self.resources, id, ItemQuality::Normal, n);
-            } else {
-                let talisman = crate::reembark::cargo_talisman(&self.resources, key);
-                let value = ALL_RECIPES.iter().find_map(|r| match r.output {
-                    CraftOutput::Item { key: k, .. } if k == key => Some(f64::from(r.worth)),
-                    CraftOutput::Talisman(j) if Some(j) == talisman => Some(f64::from(r.worth)),
-                    _ => None,
-                }).unwrap_or(0.0);
-                score.inventory += value * f64::from(n);
             }
         });
         for (score, worth) in scores.iter_mut().zip(self.spatial.buildings.worth) { score.buildings = worth; }
-        //原版取整块田当前选择的作物单价，换种时留在地里的植株仍计入数量。
+        //取整块田当前选择的作物单价，换种时留在地里的植株仍计入数量。
         let mut fields: HashMap<_, _> = self.farm_zones.iter().filter_map(|z| {
             Some((z.id, (z.owner, self.crops.get(z.crop?).field_worth, 0u32)))
         }).collect();

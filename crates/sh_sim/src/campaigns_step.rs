@@ -17,7 +17,7 @@ use crate::world::GameWorld;
 //营地编号、成员、回营点和任务指定的出发点。普通营地仍由集结点选取落脚格。
 pub(crate) type CampRaider = (u32, MonsterKind, [f32; 3], Option<[f32; 3]>);
 
-// 原版战役事件 ID 常量表（与 BulletinItem.ref_id 对应）
+//战役事件 ID 常量表（与 BulletinItem.ref_id 对应）
 pub const EVT_GOBLIN_SHAKEDOWN: u32 = 210;
 pub const EVT_CHIEF_DEATH: u32 = 211;
 pub const EVT_SCOUT_WARNING: u32 = 212;
@@ -143,7 +143,7 @@ impl GameWorld {
         camp_id
     }
 
-    //每帧推进原版战役、城镇晋升邀约、北境狩猎与敌营结算。
+    //每帧推进战役、城镇晋升邀约、北境狩猎与敌营结算。
     pub fn step_campaigns(&mut self, dt: f32) {
         let mut online = [false; crate::MAX_TOWNS];
         for p in self.players.iter().filter(|p| p.is_camp_placed) {
@@ -411,7 +411,7 @@ impl GameWorld {
         self.events.push(SimEvent::TitanSummoned { pos, slayer });
     }
 
-    // 处理原版剧情分支选择（返回 true 表示已由战役引擎接管）
+    //处理剧情分支选择（返回 true 表示已由战役引擎接管）
     pub fn resolve_campaign_choice(&mut self, owner: u8, event_id: u32, choice_idx: u8) -> bool {
         match event_id {
             EVT_AMBERSTONE_1 | 222..=229 | 233..=239 => self.answer_clan_dialog(owner, event_id, choice_idx),
@@ -423,7 +423,7 @@ impl GameWorld {
         }
     }
 
-    //定居事件按原版 3∶3∶2 的权重生成石匠、弓箭手或工人。
+    //定居事件按 3∶3∶2 的权重生成石匠、弓箭手或工人。
     pub(crate) fn spawn_rabbit_clan_ally(&mut self, owner: u8, name: &str) -> (u32, String) {
         let (job, level) = match self.next_rand_u32() % 8 {
             0..=2 => (JobId::Mason, 5),

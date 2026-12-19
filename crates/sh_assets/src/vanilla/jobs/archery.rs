@@ -82,11 +82,10 @@ pub struct Archery {
     pub fast: ShotAction,
     pub double: ShotAction,
     pub bow: FlightSpec,
-    pub turret: FlightSpec,
 }
 
 impl FlightSpec {
-    //人形动作采用原版通用出手点，机械装置由各自的动画定义给出位置。
+    //人形动作采用通用出手点，机械装置由各自的动画定义给出位置。
     pub(crate) fn read(doc: &Value, uri: &str) -> Result<Self> {
         let data = &doc["entity_data"]["stonehearth:combat:weapon_data"];
         let kind = ProjectileKind::read(data, uri)?.unwrap_or(ProjectileKind::Arrow);
@@ -145,7 +144,6 @@ impl Archery {
             if release.is_empty() { return Err(invalid()); }
             Ok(ShotAction { id, priority, level, effect, release, clip, cooldown })
         };
-        let flight = |uri: &str| FlightSpec::read(&read(uri)?, uri);
         let primary = job["equipment"]["mainhand"].as_str()
             .ok_or_else(|| AssetError::Definition("弓箭手职业缺少起始主手装备".into()))?;
         Ok(Self {
@@ -155,8 +153,7 @@ impl Archery {
             normal: action("archer_default_shot")?,
             fast: action("archer_speed_shot")?,
             double: action("archer_double_shot")?,
-            bow: flight(primary)?,
-            turret: flight("stonehearth:gizmos:small_turret:weapon")?,
+            bow: FlightSpec::read(&read(primary)?, primary)?,
         })
     }
 }

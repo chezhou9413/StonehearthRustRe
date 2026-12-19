@@ -14,7 +14,7 @@ pub enum ClanDispatch {
     Workshop,
 }
 
-//原版按顺序匹配席位，没有指定职业的席位接受任意合格居民。
+//按顺序匹配席位，没有指定职业的席位接受任意合格居民。
 fn matches_slot(world: &GameWorld, seat: &Seat, c: &Citizen) -> bool {
     seat.job.as_deref().is_none_or(|job| job == c.job.alias(&world.resources) && c.job_level >= seat.job_level)
 }

@@ -4,7 +4,7 @@ use sh_sim::AnimState;
 
 use crate::mesh::{MeshData, build_unit_box_mesh};
 
-// 缺失原版剪辑时的程序兜底姿态：包含倒地放平与肩关节摆臂，杜绝异族倒地仍直立
+//缺少动作剪辑时，根据姿势调整身体倾角和肩部摆动。
 pub fn arm_pose(rig: &RigSkeleton, action: AnimState, time: f32, bone: &str, mut pose: BonePose) -> BonePose {
     if matches!(action, AnimState::Incapacitated | AnimState::KnockoutFall | AnimState::SleepFlat) {
         let fall = if action == AnimState::KnockoutFall {

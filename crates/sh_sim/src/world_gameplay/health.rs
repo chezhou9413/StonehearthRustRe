@@ -4,7 +4,7 @@ use sh_assets::vanilla::{VanillaData, health::CareClips};
 use crate::{AnimState, Citizen, CitizenRace, CitizenTask, GameWorld, HumanAppearanceSpec};
 use crate::survival::add_vanilla_thought;
 
-//擦伤在原版中隐藏，倒地使用意志和救援状态。
+//擦伤不显示图标，倒地时显示意志和救援状态。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Injury {
     Injured,
@@ -90,7 +90,7 @@ impl GameWorld {
         }
     }
 
-    //有工作先接单，只在原本要闲逛时按原版权重选择待机动作。
+    //优先接单，闲逛时按权重选择待机动作。
     pub(crate) fn idle_despair(&mut self, i: usize) -> bool {
         let c = &self.citizens[i];
         if !c.can_despair(&self.resources) || self.town(c.owner).town_alert { return false; }

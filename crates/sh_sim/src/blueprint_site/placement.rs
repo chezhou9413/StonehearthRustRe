@@ -65,7 +65,7 @@ impl TemplateFootprint {
         Ok(Self { structure, fixtures, removed, groups, bottom, min, max })
     }
 
-    //边界先于世界坐标加法检查，原版模板的部分挂件会突出主体尺寸。
+    //边界先于世界坐标加法检查，模板的部分挂件会突出主体尺寸。
     fn fits(&self, world: &GameWorld, origin: IVec3) -> bool {
         let size = IVec3::new(world.terrain.size_x(), world.terrain.size_y(), world.terrain.size_z());
         origin.cmpge(IVec3::ZERO).all() && origin.cmplt(size).all()
@@ -115,7 +115,7 @@ impl TemplateFootprint {
 }
 
 impl GameWorld {
-    //实际提交和确认开工只接受指定位置，绝不在服务端替玩家移动蓝图。
+    //服务端只在玩家指定的位置放置蓝图。
     pub(super) fn check_blueprint(&self, bp: &CompiledBlueprint, origin: IVec3, replacing: Option<u32>) -> Result<(), &'static str> {
         let shape = TemplateFootprint::new(self, bp)?;
         if !shape.fits(self, origin) { return Err("建筑超出地图边界"); }
@@ -123,7 +123,7 @@ impl GameWorld {
         shape.support(self, bp, origin)
     }
 
-    //原版贴边放置只沿鼠标移动的主轴回找，另一轴和高度沿用上个落点。
+    //贴边放置只沿鼠标移动的主轴回找，另一轴和高度沿用上个落点。
     pub fn template_origin(&self, bp: &CompiledBlueprint, shape: &TemplateFootprint,
         origin: IVec3, previous: Option<IVec3>) -> Result<IVec3, &'static str> {
         if !shape.fits(self, origin) { return Err("建筑超出地图边界"); }

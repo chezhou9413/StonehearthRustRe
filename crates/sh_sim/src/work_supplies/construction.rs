@@ -195,6 +195,13 @@ pub(crate) fn prepare_build(
         interrupt_citizen_task(world, i, false);
         return false;
     }
+    //同批工人依次锁定货源，前面的人已带够收尾材料时让出目标，无需再从仓库取一整件。
+    let supply = world.site_materials(site);
+    let slot = mat.slot();
+    if supply.held[slot] + supply.collecting[slot] >= supply.remaining[slot] {
+        interrupt_citizen_task(world, i, false);
+        return false;
+    }
     if *budget == 0 { return false; }
     begin(
         world,

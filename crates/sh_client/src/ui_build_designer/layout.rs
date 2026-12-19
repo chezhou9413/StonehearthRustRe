@@ -119,7 +119,7 @@ impl<'a> Layout<'a> {
         Rect::from_min_size(pos2(x, bottom - height), vec2(PANEL_WIDTH, height))
     }
 
-    //在原版系统菜单下展开模板。两侧各自分配可用高度，切换清单不挤掉另一侧。
+    //在系统菜单下展开模板。两侧各自分配可用高度，切换清单不挤掉另一侧。
     pub fn panels(&self, drawers: &[BuildDrawer], materials: Option<Rect>) -> Panels {
         let costs = drawers.contains(&BuildDrawer::Costs);
         let tab = drawers.iter().find_map(|d| match d {
@@ -232,7 +232,7 @@ pub(super) fn paper_controls(ui: &mut Ui) {
     visuals.widgets.active.bg_fill = PAPER_BORDER;
 }
 
-//原版蓝图纸外框为一像素黑线，内框为三像素蓝灰线。
+//蓝图纸外框为一像素黑线，内框为三像素蓝灰线。
 pub(super) fn paper_frame(ui: &Ui, body: Rect, fill: Color32) {
     ui.painter().rect_filled(body, 0.0, fill);
     ui.painter().rect_stroke(body, 0.0, (1.0, Color32::BLACK), egui::StrokeKind::Inside);

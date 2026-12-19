@@ -4,7 +4,7 @@ use serde_json::Value;
 use super::{Dialog, LootTable, Result, TableReader, dialog, invalid, parse_duration_hours, range};
 use crate::vanilla::raids::duration;
 
-//原版观察器和行军脚本中指定的对象与超时，放在核心包中供扩展替换。
+//观察器和行军脚本中指定的对象与超时，放在核心包中供扩展替换。
 #[derive(Deserialize)]
 pub(super) struct Settings {
     chime: String,
@@ -12,7 +12,7 @@ pub(super) struct Settings {
     retry_hours: f32,
 }
 
-//编队按原版调校标识分类，避免根据队员名称或生成顺序辨认首领。
+//编队按调校标识分类，避免根据队员名称或生成顺序辨认首领。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Rank {
     #[serde(rename = "stonehearth:monster_tuning:goblins:ogo_boss")]
@@ -126,7 +126,7 @@ impl Army {
     }
 }
 
-//原版赠礼页用 result 表示收下，转成同一个对话处理器可以识别的出口。
+//赠礼页用 result 表示收下，转成同一个对话处理器可以识别的出口。
 fn donation(doc: &Value) -> Result<Dialog> {
     let mut nodes = doc["nodes"].clone();
     let choices = nodes.pointer_mut("/simple_message/bulletin/choices").and_then(Value::as_object_mut)

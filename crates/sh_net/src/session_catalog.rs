@@ -23,11 +23,18 @@ impl SessionCatalog {
     //先定位模组或物品差异，再检查同版本下的实际玩法定义。
     pub fn check(&self, resources: &ResourceCatalog, crops: &CropCatalog) -> Result<(), String> {
         if self.mods != resources.active_mods {
-            return Err("启用的模组、版本或加载顺序不同".into());
+            let index = self.mods.iter().zip(&resources.active_mods).take_while(|(a, b)| a == b).count();
+            let entry = |mods: &[ModVersion]| mods.get(index)
+                .map_or_else(|| "无".to_owned(), |m| format!("{} v{}", m.namespace, m.version));
+            return Err(format!(
+                "第 {} 个模组不一致，房主为 {}，客机为 {}。请核对启用列表、版本和加载顺序。",
+                index + 1, entry(&resources.active_mods), entry(&self.mods)
+            ));
         }
         self.catalog.check(resources, crops)?;
         if self.definition_stamp != resources.definition_stamp {
-            return Err("核心玩法或定义脚本的结果不同，请检查本机数据和补丁".into());
+            log::warn!("联机玩法数据校验值不同，房主 {:016x}，客机 {:016x}", resources.definition_stamp, self.definition_stamp);
+            return Err("玩法数据校验值不同，请确认双方使用同一安装包、模组文件和源码补丁。".into());
         }
         Ok(())
     }

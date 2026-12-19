@@ -16,7 +16,7 @@ pub struct ZoneVisibility {
     pub trapping: bool,
 }
 
-// 持久化用户游戏设置（保存至项目根目录 settings.json，对标原版石炉设置面板）
+//保存在项目根目录 settings.json 中的游戏设置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GameSettings {
@@ -87,7 +87,7 @@ impl GameSettings {
     pub fn default_hotkeys() -> HashMap<String, String> {
         hotkeys::GLOBAL.iter().map(|&(id, _, key, _)| (id.to_owned(), key.to_owned())).collect()
     }
-    //100% 对应原版 CSS 像素，系统 DPI 在窗口后端应用一次。
+    //缩放为 100% 时使用逻辑像素，窗口后端统一处理系统 DPI。
     pub fn hud_zoom(&self) -> f32 {
         f32::from(self.hud_scale_percent.clamp(75, 150)) / 100.0
     }

@@ -218,14 +218,17 @@ pub fn step_citizens_and_jobs(
             } else if world.terrain.is_shallow_water_stand(cur_cell.x, cur_cell.y, cur_cell.z) {
                 0.6
             } else if world.terrain.is_road(cur_cell.x, cur_cell.y, cur_cell.z) {
-                // 原版道路提速 +20%，巧思之旗将道路加成放大 3 倍（+60%）
+                //道路提速 +20%，巧思之旗将道路加成放大 3 倍（+60%）
                 1.0 + 0.20 * world.town(world.citizens[i].owner).road_speed_bonus_mult()
             } else {
                 1.0
             };
             let banner_mult = world.campaigns.move_speed_mult();
-            //原版庆祝状态在动作之间慢步移动。
+            //闲逛和前往火塘用步行，接到工作后恢复正常速度。
+            let strolling = matches!(world.citizens[i].task, CitizenTask::Idle | CitizenTask::AdmireFire { .. })
+                && world.citizens[i].conversation.is_none() && world.citizens[i].carrying.is_none();
             let pace = match world.citizens[i].task {
+                _ if strolling => world.resources.labor_rules().wander_speed,
                 CitizenTask::Celebrate { round: 1.., .. } => world.resources.construction_rules().completion.walk_speed,
                 CitizenTask::VictoryParty { .. } if world.party_strolling(world.citizens[i].owner) =>
                     world.resources.construction_rules().completion.walk_speed,
@@ -302,7 +305,7 @@ pub fn step_citizens_and_jobs(
                 );
                 let delta = target - world.citizens[i].pos;
                 let flat_dist = Vec3::new(delta.x, 0.0, delta.z).length();
-                // 使用连续垂直位移而非四舍五入格坐标判定爬梯，消除过半格时 Climb 与 CarryWalk 反复横跳抽搐
+                //用连续的高度变化判断爬梯，避免跨过半格时反复切换搬运和攀爬动作。
                 let is_vertical_climb = delta.y.abs() > 1e-4 && flat_dist <= 0.15;
                 if is_vertical_climb {
                     climb_dir = if delta.y > 0.0 { 1 } else { -1 };
@@ -368,6 +371,8 @@ pub fn step_citizens_and_jobs(
                     AnimState::Panic
                 } else if patrolling || lead_speed.is_some() {
                     AnimState::PatrolWalk
+                } else if strolling {
+                    AnimState::Walk
                 } else {
                     //普通寻路使用跑步动作，位移仍按居民的实际速度结算。
                     AnimState::Run
@@ -377,7 +382,7 @@ pub fn step_citizens_and_jobs(
             continue;
         }
 
-        // 脚手架/矿道支撑消失致居民悬空时，仅向正下方扫描最近实心面落脚，严禁调用 surface_y 穿墙瞬移至山顶
+        //脚下失去支撑时只向下找落点，保留头顶的洞穴和楼板。
         let cur_c = world.citizens[i].cell_pos();
         if !world.terrain.is_ladder(cur_c.x, cur_c.y, cur_c.z)
             && !world.terrain.is_solid_support(cur_c.x, cur_c.y - 1, cur_c.z)
@@ -422,6 +427,7 @@ pub fn step_citizens_and_jobs(
             }
             CitizenTask::LightFire(job) => job.step(world, i, pathfind_budget),
             CitizenTask::AdmireFire { pit, seat } => {
+                if world.citizens[i].conversation.is_some() { continue; }
                 if crate::firepit::rest_by_fire(world, i, pit, seat) { idle_citizens.push(i); }
             }
             CitizenTask::Pray { statue, action, played } => {
@@ -529,7 +535,7 @@ pub fn step_citizens_and_jobs(
                             world, i, job, order_id, workbench_pos, pathfind_budget,
                         ) else { continue; };
                         workbench_pos = chosen;
-                        //原版的制作进度随工位保留，换人不再计算一次工速。
+                        //制作进度随工位保留，换人不再计算一次工速。
                         duration = batch_seconds.unwrap_or_else(|| recipe.duration_for(&world.citizens[i], world));
                         if batch_seconds.is_none() && !recipe.unattended_times.is_empty() {
                             world.begin_processing(i, job, order_id, duration, &recipe.unattended_times);
@@ -658,6 +664,14 @@ pub fn step_citizens_and_jobs(
     }
 
     world.finish_harvest_removals(&destroyed_nodes);
+    //同一步开挖的地面先结算落点和通路，避免按已挖掉的矿层预约货物。
+    if !world.spatial.opened_floors.is_empty() {
+        let mut floors = std::mem::take(&mut world.spatial.opened_floors);
+        world.settle_opened_floors(&floors, world.next_entity_id);
+        floors.clear();
+        world.spatial.opened_floors = floors;
+        world.topology.ensure_fresh(&mut world.terrain);
+    }
     sh_assets::profile::count("待派工人次", idle_citizens.len());
     sh_assets::profile::count("待送货人次", deliver_path_requests.len());
     sh_assets::profile::count("待退料人次", stranded_cargo.len());
@@ -980,13 +994,19 @@ pub fn step_citizens_and_jobs(
         }
     }
 
-    let mut seats = if wander_candidates.is_empty() { Vec::new() } else { crate::firepit::seats(world) };
+    let mut occupied = HashSet::new();
+    if !wander_candidates.is_empty() {
+        for c in &world.citizens {
+            occupied.insert(c.cell_pos());
+            if let Some(&goal) = c.path.back() { occupied.insert(goal); }
+        }
+    }
+    let mut seats = if wander_candidates.is_empty() { Vec::new() } else { crate::firepit::seats(world, &occupied) };
     for c_idx in wander_candidates {
         if pending.len() >= *pathfind_budget {
             break;
         }
         let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "巡逻与休闲");
-        let home = world.citizens[c_idx].home_cell;
         let start = world.citizens[c_idx].cell_pos();
         if let Some((leader, goal)) = world.patrol_waypoint(c_idx) {
             pending.push(PendingAssignment::Patrol { citizen_idx: c_idx, start, goal, leader });
@@ -998,32 +1018,51 @@ pub fn step_citizens_and_jobs(
         }
         if world.idle_despair(c_idx) { continue; }
         if !seats.is_empty() && let Some((pit, goal)) = crate::firepit::choose(world, c_idx, &mut seats) {
+            occupied.insert(goal);
             pending.push(PendingAssignment::Wander { citizen_idx: c_idx, start, goal, next_wait: 0.0, fire: Some(pit) });
             continue;
         }
-        let ox = (world.next_rand_f32() * 30.0 - 15.0).round() as i32;
-        let oz = (world.next_rand_f32() * 30.0 - 15.0).round() as i32;
         let next_wait = 2.0 + world.next_rand_f32() * 4.5;
-        let tx = home.x + ox;
-        let tz = home.z + oz;
-
-        if let Some(ty) = world.terrain.surface_y(tx, tz)
-            && ty > world.terrain.water_level
-            && world.terrain.is_walkable(tx, ty + 1, tz)
-        {
+        if let Some(goal) = wander_goal(world, c_idx, &occupied) {
+            occupied.insert(goal);
+            seats.retain(|s| s.cell != goal);
             pending.push(PendingAssignment::Wander {
                 citizen_idx: c_idx,
                 start,
-                goal: IVec3::new(tx, ty + 1, tz),
+                goal,
                 next_wait,
                 fire: None,
             });
         } else {
-            world.citizens[c_idx].idle_timer = 1.5;
+            world.citizens[c_idx].idle_timer = next_wait;
         }
     }
 
     resolve_pending_jobs(world, pending, pathfind_budget, failed_this_frame);
+}
+
+//优先在住处附近散步。身处矿洞或楼层时沿脚下的地面选点，避开梯口和他人的落脚点。
+fn wander_goal(world: &mut GameWorld, i: usize, occupied: &HashSet<IVec3>) -> Option<IVec3> {
+    let c = &world.citizens[i];
+    let start = c.cell_pos();
+    let [min, max] = world.resources.labor_rules().wander_radius.map(i32::from);
+    let home = c.home_cell;
+    let offset = home - start;
+    let near_home = offset.abs().max_element() <= max && world.topology.are_connected(start, home);
+    let origin = if near_home { home } else { start };
+    for p in world.placement_cells(origin, min, max) {
+        for y in [p.y, p.y + 1, p.y - 1] {
+            let goal = p.with_y(y);
+            if (goal - start).abs().max_element() < min || occupied.contains(&goal)
+                || !near_home && offset.abs().max_element() > max && (goal - home).length_squared() > offset.length_squared()
+                || !world.topology.are_connected(start, goal)
+                || !world.terrain.is_walkable(goal.x, y, goal.z)
+                || world.terrain.is_ladder(goal.x, y, goal.z) || world.terrain.is_portal(goal.x, y, goal.z)
+                || !world.terrain.get(goal.x, y, goal.z).is_air() { continue; }
+            return Some(goal);
+        }
+    }
+    None
 }
 
 //统一消耗本帧的寻路名额，并按派工顺序提交寻路结果。
@@ -1235,14 +1274,15 @@ fn resolve_pending_jobs(
                     world.citizens[citizen_idx].path_fail_streak = 0;
                     world.citizens[citizen_idx].idle_timer = next_wait;
                 } else {
-                    on_citizen_path_failed(world, citizen_idx, fail_scale, failed_this_frame);
+                    //闲逛失败不影响接工资格，也不对同一座位逐帧重新寻路。
+                    world.citizens[citizen_idx].idle_timer = next_wait.max(1.5);
                 }
             }
         }
     }
 }
 
-// 寻路失败时的指数退避与高空滞留脱困：按实际墙钟倍率退避并标记本帧已失败，杜绝 100x 单帧重复空跑 A* 拖垮帧率
+//寻路失败后逐次延长等待，同一帧的后续模拟步跳过本次失败的目标。
 fn on_citizen_path_failed(
     world: &mut GameWorld,
     c_idx: usize,
@@ -1426,8 +1466,9 @@ pub(crate) fn adjacent_preferred_cells(terrain: &VoxelWorld, center: IVec3) -> V
     cells
 }
 
+//同格和四邻都可以交接散货，取货、送货和改派按同一范围选点。
 pub(crate) fn adjacent_or_self_cells(terrain: &VoxelWorld, center: IVec3) -> Vec<IVec3> {
-    let mut cells = Vec::new();
+    let mut cells = Vec::with_capacity(5);
     if terrain.is_walkable(center.x, center.y, center.z) {
         cells.push(center);
     }
@@ -1568,7 +1609,7 @@ pub(crate) fn place_owned_resource(
         stored_slot,
         harvest_owner,
         reserved_by: None,
-        marked_for_loot: false,
+        loot_requested_by: None,
         haul_retry_at: 0.0,
     });
     world.ledger.mark_dirty();

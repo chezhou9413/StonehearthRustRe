@@ -76,7 +76,7 @@ pub(super) fn stand_up(world: &mut GameWorld, i: usize) {
     t.anim_time = 0.0;
 }
 
-//原版行程随机插入新景点，依次跳过不可达目标。
+//行程随机插入新景点，依次跳过不可达目标。
 pub(super) fn visit(world: &mut GameWorld, i: usize) {
     stand_up(world, i);
     let start = world.travelers[i].pos.floor().as_ivec3();
@@ -106,7 +106,7 @@ pub(super) fn visit(world: &mut GameWorld, i: usize) {
     world.travelers[i].activity_timer = (1.0 + world.next_rand_f32() / 3.0) * crate::calendar::SIM_SECONDS_PER_HOUR;
 }
 
-//抵达后先尝试货架和空座，普通景点按原版动作表观赏。
+//抵达后先尝试货架和空座，普通景点按动作表观赏。
 fn arrive(world: &mut GameWorld, i: usize, fi: usize, cell: IVec3) {
     let f = &world.furniture[fi];
     let Some(rid) = world.resources.find(&f.uri) else { return };

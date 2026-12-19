@@ -21,6 +21,7 @@
     "depart_range": [5, 30]
   },
   "initial_value": 50,
+  "extortion_gold": 120,
   "growth": 1.2,
   "attempts": 4,
   "max_per_draw": 10,
