@@ -17,7 +17,6 @@ mod transfer;
 pub(crate) use offers::HaulOffers;
 pub(crate) use transfer::{advance_pickup, advance_delivery, finish_pickup, finish_delivery, hold, recheck, release_trip,
     reroute, skip_pickup};
-use crate::pathfinder::find_path_to_any;
 use crate::resources::{StockpileFilter, StockpileSlot};
 use crate::scheduler::adjacent_preferred_cells;
 use crate::world::GameWorld;
@@ -83,18 +82,38 @@ struct OpenStockpile {
     filter: StockpileFilter,
     min: Vec3,
     max: Vec3,
-    slots: Vec<(usize, bool)>,
+    slots: Vec<(usize, u8)>,
 }
 
-//按堆场收集这一轮可用的货位，另记格内是否有尚未搬走的散货。
-fn open_stockpiles(world: &GameWorld) -> Vec<OpenStockpile> {
-    let loose: HashSet<_> = world
-        .dropped_items
-        .iter()
-        .filter(|it| it.stored_slot.is_none() && world.stockpile_lookup.contains_key(&it.cell))
-        .map(|it| it.cell)
-        .collect();
-    let zone_indices: HashMap<_, _> = world
+impl OpenStockpile {
+    //只维护背包还能装下的最近货位，确定更远的格子无需生成站位或检查连通性。
+    fn nearest(&self, world: &GameWorld, main: usize, limit: usize, reachable: impl Fn(usize) -> bool) -> Vec<usize> {
+        if limit == 0 { return Vec::new(); }
+        let center = world.stockpile_slots[main].cell;
+        let mut nearest = std::collections::BinaryHeap::new();
+        for &(idx, loose) in &self.slots {
+            let slot = &world.stockpile_slots[idx];
+            if idx == main || loose != 0 || !slot.is_available() { continue; }
+            let key = ((slot.cell - center).length_squared(), idx);
+            if nearest.len() == limit && key >= *nearest.peek().unwrap() { continue; }
+            if !reachable(idx) { continue; }
+            if nearest.len() == limit { nearest.pop(); }
+            nearest.push(key);
+        }
+        nearest.into_sorted_vec().into_iter().map(|(_, i)| i).collect()
+    }
+}
+
+//收货格必须能落脚，工地占用的空格也不能派人送货。
+fn can_receive(world: &GameWorld, slot: &StockpileSlot) -> bool {
+    slot.is_available() && world.terrain.is_walkable(slot.cell.x, slot.cell.y, slot.cell.z)
+        && !world.construction_at(slot.cell)
+}
+
+//按堆场收集这一轮可用的货位。同格有多件散货时，搬起其中一件也不能原地入库。
+fn open_stockpiles(world: &GameWorld, loose: &[u8]) -> Vec<OpenStockpile> {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::open_stockpiles"));
+    let zone_indices: crate::pathfinder::FastMap<_, _> = world
         .stockpile_zones
         .iter()
         .enumerate()
@@ -113,15 +132,12 @@ fn open_stockpiles(world: &GameWorld) -> Vec<OpenStockpile> {
         })
         .collect();
     for (idx, slot) in world.stockpile_slots.iter().enumerate() {
-        if !slot.is_available() || !world.terrain.is_walkable(slot.cell.x, slot.cell.y, slot.cell.z)
-            || world.construction_at(slot.cell) {
-            continue;
-        }
+        if loose[idx] > 1 || !can_receive(world, slot) { continue; }
         let zone = &mut zones[zone_indices[&slot.zone_id]];
         let pos = slot.cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
         zone.min = zone.min.min(pos);
         zone.max = zone.max.max(pos);
-        zone.slots.push((idx, loose.contains(&slot.cell)));
+        zone.slots.push((idx, loose[idx]));
     }
     zones.retain(|zone| !zone.slots.is_empty());
     zones
@@ -271,6 +287,7 @@ pub(crate) fn release_dest_lock(
 struct ReceivingStands {
     goals: Vec<IVec3>,
     slots: HashMap<IVec3, Vec<usize>>,
+    bounds: (IVec3, IVec3),
 }
 
 impl ReceivingStands {
@@ -294,7 +311,7 @@ impl ReceivingStands {
         }
         for zone in zones.iter().filter(|zone| zone.owner == owner && zone.filter.accepts(kind, &world.resources)) {
             for &(idx, has_loose_item) in &zone.slots {
-                if has_loose_item {
+                if has_loose_item != 0 {
                     continue;
                 }
                 for cell in adjacent_preferred_cells(&world.terrain, world.stockpile_slots[idx].cell) {
@@ -306,7 +323,18 @@ impl ReceivingStands {
                 }
             }
         }
+        stands.bounds = stands.goals.iter().fold((IVec3::MAX, IVec3::MIN), |(lo, hi), &p| (lo.min(p), hi.max(p)));
         stands
+    }
+
+    //普通退料直接查询本批已有的站位表，跨层和远距离任务仍使用工地通道与分层寻路。
+    fn route(&self, world: &GameWorld, start: IVec3) -> Option<Vec<IVec3>> {
+        let (lo, hi) = self.bounds;
+        if self.goals.len() > 16 && lo.y >= start.y - 1 && hi.y <= start.y + 1 {
+            return crate::pathfinder::receiving_path(&world.terrain, start, self.bounds, &self.goals,
+                |cell| self.slots.contains_key(&cell));
+        }
+        world.site_path(start, &self.goals)
     }
 }
 
@@ -339,7 +367,6 @@ fn reserve_extra_for_pack(
         }
         return;
     }
-    let main_cell = world.stockpile_slots[slot_idx].cell;
     let zone_id = world.stockpile_slots[slot_idx].zone_id;
     let Some(zone) = zones.iter().find(|z| z.zone_id == zone_id) else {
         return;
@@ -349,31 +376,12 @@ fn reserve_extra_for_pack(
         .iter()
         .filter(|it| zone.filter.accepts(it.resource_id(), &world.resources))
         .count();
-    if wanted == 0 {
-        return;
-    }
-    let mut extra: Vec<(i32, usize)> = zone
-        .slots
-        .iter()
-        .filter_map(|&(s, has_loose)| {
-            if s == slot_idx || has_loose || !world.stockpile_slots[s].is_available() {
-                return None;
-            }
-            let cell = world.stockpile_slots[s].cell;
-            let stands = adjacent_preferred_cells(&world.terrain, cell);
-            if stands.is_empty() || !world.topology.any_connected(dest_stand, &stands) {
-                return None;
-            }
-            Some(((cell - main_cell).length_squared(), s))
-        })
-        .collect();
-    if extra.len() > wanted {
-        extra.select_nth_unstable(wanted);
-        extra.truncate(wanted);
-    }
-    extra.sort_unstable();
+    let extra = zone.nearest(world, slot_idx, wanted, |s| {
+        let stands = adjacent_preferred_cells(&world.terrain, world.stockpile_slots[s].cell);
+        world.topology.any_connected(dest_stand, &stands)
+    });
     let cid = world.citizens[idx].id;
-    for (_, s) in extra {
+    for s in extra {
         world.stockpile_slots[s].reserved_by = Some(cid);
         world.citizens[idx].haul_stops.push(HaulStop { source: None, slot_idx: s });
     }
@@ -381,31 +389,40 @@ fn reserve_extra_for_pack(
 
 //优先为已经抱起物资的居民找可达货位或箱柜，多人同到一个站位时逐个确认预约。
 pub(crate) fn reroute_cargo(world: &mut GameWorld, carriers: &[(usize, ResourceId)], budget: &mut usize) {
-    let count = carriers.len().min(*budget);
-    if count == 0 {
-        return;
+    let _timing = sh_assets::profile::subsystem("退料配送", concat!(module_path!(), "::reroute_cargo"));
+    if carriers.is_empty() || *budget == 0 { return; }
+    let mut loose = vec![0u8; world.stockpile_slots.len()];
+    for item in &world.dropped_items {
+        if item.stored_slot.is_none() && let Some(&slot) = world.stockpile_lookup.get(&item.cell) {
+            loose[slot] = loose[slot].saturating_add(1);
+        }
     }
-    let carriers = &carriers[..count];
-    let zones = open_stockpiles(world);
+    let zones = open_stockpiles(world, &loose);
     let containers = open_containers(world, &world.unavailable_cabinets());
     let mut targets = HashMap::new();
+    let mut requests = Vec::with_capacity(carriers.len().min(*budget));
+    let mut undeliverable = Vec::new();
     for &(idx, kind) in carriers {
+        if requests.len() == *budget { break; }
         let owner = world.citizens[idx].work_player();
-        targets
+        let stands = targets
             .entry((owner, kind))
             .or_insert_with(|| ReceivingStands::new(world, &zones, &containers, kind, owner));
+        //没有可收货的仓位时直接安排就近放下，不消耗建造和接梯的寻路名额。
+        if stands.goals.is_empty() { undeliverable.push(idx); }
+        else { requests.push((idx, kind)); }
     }
-    let paths: Vec<_> = carriers
+    let paths: Vec<_> = requests
         .par_iter()
         .map(|&(idx, kind)| {
             let stands = &targets[&(world.citizens[idx].work_player(), kind)];
-            find_path_to_any(&world.terrain, world.citizens[idx].cell_pos(), &stands.goals)
+            let _resident = sh_assets::profile::citizen(world.citizens[idx].id, "退料寻路");
+            stands.route(world, world.citizens[idx].cell_pos())
         })
         .collect();
-    *budget -= count;
+    *budget -= requests.len();
     let mut assigned = Vec::new();
-    let mut undeliverable = Vec::new();
-    for (&(idx, kind), path) in carriers.iter().zip(paths) {
+    for ((idx, kind), path) in requests.into_iter().zip(paths) {
         if let Some(path) = path {
             let stand = path.last().copied().unwrap_or_else(|| world.citizens[idx].cell_pos());
             let slots = &targets[&(world.citizens[idx].work_player(), kind)].slots[&stand];

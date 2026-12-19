@@ -119,6 +119,7 @@ fn step_water_stones(world: &mut GameWorld) {
 
 //加速时间时保留小数余量，同一帧可以结算多次。
 pub(crate) fn step_water_hydrology(world: &mut GameWorld, dt: f32) {
+    let _timing = sh_assets::profile::subsystem("水体", concat!(module_path!(), "::step_water_hydrology"));
     world.water_tick_accum += dt;
     while world.water_tick_accum >= WATER_TICK {
         world.water_tick_accum -= WATER_TICK;

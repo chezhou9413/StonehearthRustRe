@@ -66,10 +66,15 @@ impl GameWorld {
         self.citizens.push(c);
     }
 
-    //只在居民首次加入时生成伴宠，读档和日常跟随不会重复生成。
+    //只对新加入的居民检查伴宠特性。
     pub(crate) fn spawn_animal_companions(&mut self, first: usize) {
+        self.spawn_companions_for(first..self.citizens.len());
+    }
+
+    //居民首次获得伴宠特性时，在身边生成对应的宠物。
+    pub(crate) fn spawn_companions_for(&mut self, residents: std::ops::Range<usize>) {
         use sh_assets::vanilla::animal_products::Companion;
-        for i in first..self.citizens.len() {
+        for i in residents {
             let c = &self.citizens[i];
             if !c.has_trait_uri("stonehearth:traits:animal_companion") { continue; }
             let owner = c.id;
@@ -143,6 +148,7 @@ impl GameWorld {
 
     // 每帧推进 4 大核心系统：生存与每日移民、实时战斗与怪物、天气/生态/牧场、商队/事件与信号衰变
     pub(crate) fn step_extended_gameplay(&mut self, scaled_dt: f32) {
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::step_extended_gameplay"));
         // 地图信号光柱倒计时
         for ping in &mut self.signal_pings {
             ping.ttl -= scaled_dt;
@@ -153,12 +159,16 @@ impl GameWorld {
         let sim_hours = scaled_dt / crate::calendar::SIM_SECONDS_PER_HOUR;
         self.step_terrain_patches(scaled_dt);
         crate::hydrology::step_water_hydrology(self, scaled_dt);
-        self.step_survival_and_daily(scaled_dt, sim_hours);
+        if self.tick_count % 5 == 1 { self.update_firepits(); }
+        //炮楼工人只参与施工，昼夜与灯火照常推进，长时间快进不会消耗口粮或触发睡眠。
+        if !self.tower_test { self.step_survival_and_daily(scaled_dt, sim_hours); }
         self.refresh_orders();
         self.step_auras_and_care(scaled_dt, sim_hours);
         crate::traveler::step_travelers(self, scaled_dt, sim_hours);
-        self.step_campaigns(scaled_dt);
-        crate::gm::GmGraphRunner::step(self);
+        if !self.tower_test {
+            self.step_campaigns(scaled_dt);
+            crate::gm::GmGraphRunner::step(self);
+        }
         self.step_combat_and_monsters(scaled_dt);
         //同一轮内的箭矢、近战和装置都已结算，最后一击能打断触手。
         if !self.campaigns.titan.tentacles.is_empty() { self.step_tentacles(); }
@@ -167,8 +177,8 @@ impl GameWorld {
 
     //推进生存需求、环境感受、交谈与每日移民报告。
     fn step_survival_and_daily(&mut self, dt: f32, sim_hours: f32) {
+        let _timing = sh_assets::profile::subsystem("生存与心情", concat!(module_path!(), "::step_survival_and_daily"));
         let hour = self.calendar.hour_f32();
-        if self.tick_count % 5 == 1 { self.update_firepits(); }
         let campaign_bonus = self.campaigns.morale_bonus();
         let vanilla = self.resources.vanilla.clone().expect("居民生活需要已加载的进食规则");
         let meals = &vanilla.constants.meals;
@@ -187,6 +197,7 @@ impl GameWorld {
         self.survival_sample_timer += dt;
         let do_env_sample = self.survival_sample_timer >= 2.0;
         if do_env_sample {
+            let _timing = sh_assets::profile::system("救护与天气心情");
             self.survival_sample_timer = 0.0;
             self.refresh_medic_requests();
             crate::survival_tasks::dispatch_urgent_care(self);
@@ -194,30 +205,8 @@ impl GameWorld {
             traits::empathy(&mut self.citizens, &self.resources, thoughts_cat);
         }
 
-        //用餐和睡眠共用已落地的家具索引，每步只遍历一次搬迁蓝图。
-        let needs_furn_map = self.citizens.iter().any(|c| {
-            matches!(
-                c.task,
-                CitizenTask::Eat { chair_id: Some(_), .. } | CitizenTask::Sleep { bed_id: Some(_), .. }
-            )
-        });
-        let furn_by_id: HashMap<u32, usize> = if needs_furn_map {
-            let mut placed = HashMap::with_capacity(self.furniture.len());
-            let mut moving = Vec::new();
-            for (i, f) in self.furniture.iter().enumerate() {
-                if f.built {
-                    placed.insert(f.id, i);
-                } else if let crate::installation::Delivery::Relocating(id) = f.delivery {
-                    moving.push(id);
-                }
-            }
-            for id in moving { placed.remove(&id); }
-            placed
-        } else {
-            HashMap::new()
-        };
-
         for i in 0..self.citizens.len() {
+            let _resident = sh_assets::profile::citizen(self.citizens[i].id, "生存");
             let c = &self.citizens[i];
             if c.environment.critical_alert.is_some() && c.hp > c.max_hp * sleep.health.alert_ratio {
                 self.clear_critical_alert(i);
@@ -323,8 +312,8 @@ impl GameWorld {
             let task = self.citizens[i].task;
             if matches!(task, CitizenTask::Eat { .. } | CitizenTask::Sleep { .. } | CitizenTask::AwaitExit { .. }) {
                 match task {
-                    CitizenTask::Eat { .. } => dining::step(self, i, dt, &furn_by_id, &vanilla),
-                    CitizenTask::Sleep { .. } => sleep::step(self, i, dt, &furn_by_id, sleep),
+                    CitizenTask::Eat { .. } => dining::step(self, i, dt, &vanilla),
+                    CitizenTask::Sleep { .. } => sleep::step(self, i, dt, sleep),
                     CitizenTask::AwaitExit { .. } if do_mood_tick => crate::survival_tasks::finish_personal_activity(self, i),
                     _ => {}
                 }
@@ -338,13 +327,13 @@ impl GameWorld {
                 continue;
             }
 
-            //常规寻路按居民编号错开，热量或困意改变时立即重算。
-            if do_mood_tick || hourly || cycles > 0 {
+            //困意仍在整点结算，常规需求沿用个人时隙，避免全城同时找床。饥饿仍立即响应。
+            if do_mood_tick || cycles > 0 {
                 crate::ai::try_daily_needs(self, i, meals, sleep, hour);
             }
 
-            //定期更新城镇感受和周围环境。
-            if do_env_sample {
+            //每人仍然每两秒采一次环境，按数组位置把同批移民均摊到各模拟步。
+            if (self.tick_count + i as u64).is_multiple_of(40) {
                 let cpos = self.citizens[i].pos;
                 if self.city_tier(self.citizens[i].owner) > 1 || campaign_bonus > 0 {
                     self.encounter_subject(i, crate::survival::TalkSubject::Town);
@@ -355,6 +344,7 @@ impl GameWorld {
 
                 //移动达到采样间距后重采环境，同时更新遇见过的物品话题。
                 if cpos.distance_squared(Vec3::from_array(self.citizens[i].last_appeal_pos)) >= appeal_rules.sample_distance.powi(2) {
+                    self.sync_appeal_index();
                     let mut prefs = std::mem::take(&mut self.citizens[i].preferences);
                     let mut items = Vec::new();
                     let appeal = crate::survival::sample_appeal(self, self.citizens[i].owner, cpos, Some(&mut prefs), Some(&mut items));
@@ -477,6 +467,7 @@ impl GameWorld {
 
     //按出手和命中的先后结算战斗、机关、治疗及双方移动。
     fn step_combat_and_monsters(&mut self, dt: f32) {
+        let _timing = sh_assets::profile::subsystem("战斗", concat!(module_path!(), "::step_combat_and_monsters"));
         self.refresh_gear_requests();
 
         //按城镇独立推进普通和困难模式的自然袭击。
@@ -590,6 +581,7 @@ impl GameWorld {
         let mut available_for_support = Vec::new();
         let safety_radius = constants.healing.safety_radius;
         for i in 0..self.citizens.len() {
+            let _resident = sh_assets::profile::citizen(self.citizens[i].id, "战斗");
             let previous_cd = self.citizens[i].attack_cd;
             self.citizens[i].attack_cd = (previous_cd - dt).max(0.0);
             //只有完整收势才开始公共恢复，防御、硬直和治疗不触发。
@@ -862,7 +854,6 @@ impl GameWorld {
         let sites = self.siege_sites();
         let guardian = self.guardian_opponent();
         let mut objectives = vec![None; self.hostiles.len()];
-        let mut hostile_repath_reqs = Vec::new();
         let camp_centers: Vec<_> = self
             .players
             .iter()
@@ -892,9 +883,19 @@ impl GameWorld {
             }};
             Some((Vec3::from_array(m.spawn_pos), radius))
         };
-        for (mi, m) in self.hostiles.iter_mut().enumerate() {
+        let targeting = sh_assets::profile::system("敌方索敌与追击");
+        let target_info = |id, owner, pos: Vec3, menace| awareness::Target {
+            id, owner, pos, grid: pos.floor(), region: self.topology.region_of(standing_cell(pos)), menace,
+        };
+        let residents: Vec<_> = self.citizens.iter().zip(&menace).map(|(c, &threat)| {
+            (!c.is_incapacitated()).then(|| target_info(c.id, c.owner, c.pos, threat))
+        }).collect();
+        //敌人只改自己的追击状态和目标槽位，按原顺序收集寻路请求，伤害仍在后面顺序结算。
+        let enemies = self.hostiles.par_iter_mut().zip(hostile_targets.par_iter_mut())
+            .zip(objectives.par_iter_mut()).enumerate().with_min_len(16);
+        let hostile_repath_reqs: Vec<_> = enemies.map_init(Vec::new, |nearby, (mi, ((m, target_slot), objective_slot))| {
             if m.hp <= 0.0 || m.panic.is_some() || m.hit_stunned() || m.kind == MonsterKind::TitanGary
-                || m.healing_target.is_some() || m.casting_heal() { continue; }
+                || m.healing_target.is_some() || m.casting_heal() { return None; }
             let pos = Vec3::from_array(m.pos);
             let home = Vec3::from_array(m.spawn_pos);
             let start = standing_cell(pos);
@@ -903,7 +904,7 @@ impl GameWorld {
             let shooting = ranged.map(|w| ranged::FiringArea::enemy(w, zone));
             if tribute.goblin_neutral(m) {
                 if m.active_shot(ranged).is_some() { m.cancel_aim(); }
-                continue;
+                return None;
             }
             let truce = m.camp_id.is_some_and(|id| truce_camps.contains(&id));
             let range = m.range(data);
@@ -926,31 +927,33 @@ impl GameWorld {
                     && let Some(site) = sites.iter().copied().chain(objective).chain(guardian.map(|g| g.site))
                         .find(|s| s.target == aim)
                 {
-                    objectives[mi] = Some(site);
-                    continue;
+                    *objective_slot = Some(site);
+                    return None;
                 }
                 if engage && let Some(i) = m.target_citizen.and_then(|id| self.spatial.battle_citizens.get(id))
-                    && !self.citizens[i].is_incapacitated()
+                    && residents[i].is_some()
                 {
-                    hostile_targets[mi] = Some(i);
-                    continue;
+                    *target_slot = Some(i);
+                    return None;
                 }
                 //目标已离场时空过余下的出手帧，撤退和停战才主动收弓。
-                if engage { continue; }
+                if engage { return None; }
                 m.cancel_aim();
             }
             if engage {
-                let aggro = self.enemy_memory.get(&m.id).map(|memory| &memory.aggro);
+                let aggro = self.enemy_memory.get(&m.id).map(|memory| &memory.aggro).filter(|a| !a.is_empty());
+                let grid = pos.floor();
                 let region = self.topology.region_of(start);
                 let sight = self.spatial.battle_sight[mi];
                 let locked = m.target_citizen.and_then(|id| self.spatial.battle_citizens.get(id));
                 let mut best = f32::INFINITY;
                 let mut defending = false;
                 let mut pursuing_guardian = false;
-                let mut consider = |i: Option<usize>, id: u32, owner: u8, at: Vec3, cell: IVec3, base: f32, reach: f32| {
+                let mut consider = |i: Option<usize>, candidate: &awareness::Target, reach: f32| {
+                    let awareness::Target { id, owner, pos: at, menace: base, .. } = *candidate;
                     let d2 = at.distance_squared(pos);
                     let is_locked = m.target_citizen == Some(id);
-                    let distance = pos.floor().distance_squared(at.floor());
+                    let distance = grid.distance_squared(candidate.grid);
                     if !is_locked && distance > sight * sight { return; }
                     //堆场小队只响应附近拦截，避免一出营就被远处的居民引走。
                     if order.is_some() && (intercept.is_some_and(|limit| d2 > limit)
@@ -970,7 +973,7 @@ impl GameWorld {
                     let local = m.target_town.is_none_or(|town| town == owner) || d2 <= reach * reach || extra > 0.0;
                     if (defending && !local) || (defending == local
                         && (score > best || (score == best && target.is_some_and(|idx| i.is_none_or(|n| idx < n))))) { return; }
-                    let connected = region != 0 && region == self.topology.region_of(cell);
+                    let connected = region != 0 && region == candidate.region;
                     if !connected && (if shooting.is_some() { distance } else { d2 }) > reach * reach { return; }
                     //已经锁定的居民可以绕墙追击。新目标或隔断地形上的远程目标必须有直视通路。
                     if (!is_locked || !connected) && !combat_sight(&self.terrain, pos, at) { return; }
@@ -981,18 +984,17 @@ impl GameWorld {
                 };
                 //先评当前目标，再只为超过切换门槛的附近居民检测视线。
                 let mut resident = |i: usize| {
-                    let c = &self.citizens[i];
-                    if !c.is_incapacitated() { consider(Some(i), c.id, c.owner, c.pos, c.cell_pos(), menace[i], range); }
+                    if let Some(c) = &residents[i] { consider(Some(i), c, range); }
                 };
                 if let Some(i) = locked { resident(i); }
-                self.spatial.citizens.query_radius(pos.floor(), sight, &mut nearby);
-                for &i in &nearby {
+                self.spatial.citizens.query_radius(grid, sight, nearby);
+                for &i in nearby.iter() {
                     if Some(i) != locked { resident(i); }
                 }
                 if let Some(g) = guardian && !m.kind.is_tentacle() && !m.defending() {
                     let site = g.site;
                     let reach = if shooting.is_some() { range } else { range - 0.5 + g.radius };
-                    consider(None, g.id, site.owner, site.pos, standing_cell(site.pos), g.menace, reach);
+                    consider(None, &target_info(g.id, site.owner, site.pos, g.menace), reach);
                     if pursuing_guardian {
                         if m.target_citizen != Some(g.id) {
                             m.target_citizen = Some(g.id);
@@ -1004,14 +1006,14 @@ impl GameWorld {
                             None => pos.distance_squared(site.pos) <= reach * reach && combat_sight(&self.terrain, pos, site.pos),
                         };
                         if can_attack {
-                            objectives[mi] = Some(site);
+                            *objective_slot = Some(site);
                             m.path.clear();
                             m.repath_timer = 0.0;
                         } else if m.repath_timer <= dt {
                             m.repath_timer = 1.0 + (m.id % 10) as f32 * 0.12;
-                            hostile_repath_reqs.push((mi, start, None, false, zone, Some((site.pos, reach))));
+                            return Some((mi, start, None, false, zone, Some((site.pos, reach))));
                         }
-                        continue;
+                        return None;
                     }
                 }
             }
@@ -1019,25 +1021,25 @@ impl GameWorld {
                 let citizen = target.map(|i| self.citizens[i].pos);
                 let siege = m.nearby_objective(&self.terrain, &sites, range, breaker, citizen, objective, shooting);
                 if let Some(site) = siege {
-                    objectives[mi] = Some(site);
+                    *objective_slot = Some(site);
                     m.target_citizen = None;
                     m.path.clear();
                     m.repath_timer = 0.0;
-                    continue;
+                    return None;
                 }
             }
-            hostile_targets[mi] = target;
+            *target_slot = target;
             let target_id = target.map(|i| self.citizens[i].id);
             if target_id != m.target_citizen {
                 m.path.clear();
                 m.repath_timer = 0.0;
                 m.target_citizen = target_id;
             }
-            if m.kind == MonsterKind::TitanGary || m.kind.is_tentacle() || m.repath_timer > dt { continue; }
+            if m.kind == MonsterKind::TitanGary || m.kind.is_tentacle() || m.repath_timer > dt { return None; }
             let mut goal_opt: Option<IVec3> = None;
             if let Some((goal, _, busy)) = order && target.is_none() {
-                if busy { m.path.clear(); continue; }
-                if start == goal { m.path.clear(); continue; }
+                if busy { m.path.clear(); return None; }
+                if start == goal { m.path.clear(); return None; }
                 goal_opt = Some(goal);
             } else if thief_fleeing {
                 // 哥布林窃贼得手后抱赃直奔最近敌营交赃
@@ -1069,9 +1071,9 @@ impl GameWorld {
             } else if let Some(i) = target {
                 let c = &self.citizens[i];
                 if let Some(area) = shooting {
-                    if area.can_shoot(&self.terrain, pos, c.pos) { continue; }
+                    if area.can_shoot(&self.terrain, pos, c.pos) { return None; }
                 } else if pos.distance_squared(c.pos) <= range * range && combat_sight(&self.terrain, pos, c.pos) {
-                    continue;
+                    return None;
                 }
                 goal_opt = Some(c.cell_pos());
             } else if let Some(site) = objective {
@@ -1107,16 +1109,18 @@ impl GameWorld {
             }
             let breach = breaker && engage && objective.is_none() && !sites.is_empty();
             let castle = objective.map(|site| (site.pos, range));
-            if goal_opt.is_none() && !breach && castle.is_none() { continue; }
+            if goal_opt.is_none() && !breach && castle.is_none() { return None; }
             m.repath_timer = 1.0 + (m.id % 10) as f32 * 0.12;
-            if goal_opt.is_some() && m.path.back() == goal_opt.as_ref() { continue; }
+            if goal_opt.is_some() && m.path.back() == goal_opt.as_ref() { return None; }
             let goal = goal_opt.filter(|&g| self.topology.are_connected(start, g));
             if goal.is_some() || breach || castle.is_some() || (shooting.is_some() && target.is_some()) {
-                hostile_repath_reqs.push((mi, start, goal, breach, zone, castle));
+                Some((mi, start, goal, breach, zone, castle))
             } else {
                 m.path.clear();
+                None
             }
-        }
+        }).flatten_iter().collect();
+        drop(targeting);
         let stands = if hostile_repath_reqs.iter().any(|req| req.3) { self.siege_stands() } else { Vec::new() };
         let hostile_paths: Vec<_> = hostile_repath_reqs.par_iter().map(|&(mi, start, goal, breach, zone, castle)| {
             let m = &self.hostiles[mi];
@@ -1388,7 +1392,11 @@ impl GameWorld {
         }
 
         self.update_town_combat(dt, &mut nearby);
-        //清理阵亡怪物，结算战利品、窃贼携赃返还与参战士兵的经验。
+        self.resolve_fallen_hostiles(&defeated_at);
+    }
+
+    //清理阵亡怪物，结算战利品、窃贼携赃返还与参战士兵的经验。
+    pub(crate) fn resolve_fallen_hostiles(&mut self, defeated_at: &crate::nav::FastIdMap<f32>) {
         let mut dead_rewards = Vec::new();
         let waiting_for_death = self.campaigns.titan.death_at.is_some_and(|t| self.sim_time < t);
         //保留存活顺序，把飞行命中移除的单位移交给显示层，不复制寻路队列。
@@ -1554,6 +1562,7 @@ impl GameWorld {
 
     // 3. 生态野生动物、牧场畜牧、来访商队、城镇等级晋升与 GM 剧情遭遇
     fn step_ecology_and_traders(&mut self, dt: f32, sim_hours: f32) {
+        let _timing = sh_assets::profile::subsystem("生态与商人", concat!(module_path!(), "::step_ecology_and_traders"));
         self.reveal_wildlife(dt);
         //先推进猎场的观察和进食，再处理仍在场的动物移动。
         self.step_trapping(sim_hours);

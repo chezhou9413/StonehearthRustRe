@@ -6,6 +6,8 @@ mod preset_design;
 mod brushes;
 mod roof;
 mod blocks;
+mod tower;
+pub use tower::TowerLayout;
 pub use blocks::BlockKind;
 pub use brushes::{BrushCatalog, BrushDef};
 pub use roof::RoofSurface;

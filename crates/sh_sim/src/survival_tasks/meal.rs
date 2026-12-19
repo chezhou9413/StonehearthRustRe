@@ -1,11 +1,10 @@
-use std::collections::HashMap;
+use crate::pathfinder::FastMap;
 
 use glam::IVec3;
 use sh_assets::defs::ResourceId;
 use sh_assets::vanilla::MaterialMask;
 
 use crate::entity::CitizenTask;
-use crate::pathfinder::find_path_to_any;
 use crate::scheduler::{adjacent_or_self_cells, interrupt_citizen_task};
 use crate::storage::{FoodState, ItemQuality};
 use crate::survival::BubbleKind;
@@ -25,6 +24,7 @@ pub(crate) fn food_rating(c: &crate::entity::Citizen, tags: MaterialMask, qualit
 
 //在可达货源中按口味品质、已开封、保质期与距离挑选餐食，主选无路时顺延其他货源。
 pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::try_begin_eat"));
     let c = &world.citizens[i];
     let Some(start) = world.departure_cell(i) else { return false };
     let (owner, cid) = (c.owner, c.id);
@@ -44,7 +44,14 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
         }
         return true;
     }
-    let mut sources = HashMap::new();
+    let revision = (world.spatial.layout.items, world.dropped_items.len());
+    if world.spatial.meal_revision != Some(revision) {
+        world.spatial.meal_items.clear();
+        world.spatial.meal_items.extend(world.dropped_items.iter().enumerate().filter_map(|(idx, item)|
+            world.resources.get(item.kind).meta.food.is_some().then_some(idx)));
+        world.spatial.meal_revision = Some(revision);
+    }
+    let mut sources = FastMap::default();
     let mut sequence = 0usize;
     let mut consider = |cell: IVec3, kind: ResourceId, food: FoodState, ground, container: Option<(usize, ItemQuality)>| {
         if food.portions == 0 || food.expired(world.tick_count) { return; }
@@ -60,7 +67,8 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
         let best = sources.entry(key).or_insert(candidate);
         if rank < best.0 { *best = candidate; }
     };
-    for it in &world.dropped_items {
+    for &idx in &world.spatial.meal_items {
+        let it = &world.dropped_items[idx];
         if it.build_voxels == 0 && it.food.portions > 0 && it.reserved_by.is_none() && world.drop_owner(it) == owner {
             consider(it.cell, it.kind, it.food, Some(it.id), None);
         }
@@ -79,7 +87,7 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
             None => adjacent_or_self_cells(&world.terrain, cell),
         };
         if !world.topology.any_connected(start, &goals) { continue; }
-        if let Some(path) = find_path_to_any(&world.terrain, start, &goals) {
+        if let Some(path) = world.site_path(start, &goals) {
             let source = container.map(|(idx, q)| (world.furniture[idx].id, q));
             chosen = Some((cell, ground, source, Some(kind), path));
             break;
@@ -91,6 +99,7 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
             .filter(|(_, id)| world.resources.get(*id).meta.food.as_ref().is_some_and(|s| s.satisfaction > 0.0))
             .map(|(k, _)| u64::from(world.reserve_count(owner, k)))
             .sum();
+        if camp_stock == 0 { return false; }
         let camp_reserved = world.citizens.iter().filter(|other| {
             other.id != cid && other.owner == owner && other.carrying.is_none()
                 && matches!(other.task, CitizenTask::SeekFood { food_item_id: None, container: None, resource: None, .. })
@@ -99,7 +108,7 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
             let camp = world.meal_camp_cell(owner);
             let goals = adjacent_or_self_cells(&world.terrain, camp);
             if world.topology.any_connected(start, &goals)
-                && let Some(path) = find_path_to_any(&world.terrain, start, &goals)
+                && let Some(path) = world.site_path(start, &goals)
             {
                 chosen = Some((camp, None, None, None, path));
             }

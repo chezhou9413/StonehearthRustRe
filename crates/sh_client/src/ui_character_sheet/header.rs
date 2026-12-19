@@ -2,7 +2,7 @@ use egui::{Align2, Color32, Rect, Sense, Ui, vec2};
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::{Citizen, GameWorld, JobId, PlayerCommand};
 
-use super::{image, text};
+use super::{image, text, trait_tooltip};
 use crate::ui::{ToolMode, UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::control_font;
@@ -128,7 +128,8 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         let rect = at(22.0 + count as f32 * 66.0, 257.0, 60.0, 60.0);
         if let Some(icon) = tex.get_or_load_icon(ui.ctx(), assets, path) {
             paint_icon_contain(ui.painter(), rect, &icon, Color32::WHITE);
-            ui.interact(rect, ui.id().with(("trait", count)), Sense::hover()).on_hover_text(format!("{label}\n{tip}"));
+            let response = ui.interact(rect, ui.id().with(("trait", count)), Sense::hover());
+            trait_tooltip(response, &c.name, label, tip);
             count += 1;
         }
     };

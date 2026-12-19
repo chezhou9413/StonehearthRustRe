@@ -6,6 +6,7 @@ use serde::Deserialize;
 use crate::error::{AssetError, Result};
 
 //项目数据和外部安装分开，模组配置、存档与日志都留在项目目录。
+#[derive(Clone)]
 pub struct AssetPaths {
     pub root: PathBuf,
     pub game_pack: Option<PathBuf>,

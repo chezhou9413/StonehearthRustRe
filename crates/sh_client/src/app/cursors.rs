@@ -187,7 +187,7 @@ impl RunningState {
                 ToolMode::Stockpile => {
                     !flat || !self.world.stockpile_cell_allowed(hit.cell + IVec3::Y)
                         || !self.renderer.mining_cut.supports_zone_mark(hit.cell)
-                        || self.renderer.building_cut.hidden(hit.cell)
+                        || self.renderer.building_cut.hidden(&self.world, hit.cell)
                 }
                 ToolMode::Farm => !flat || self.world.farm_floor(hit.cell.x, hit.cell.z).is_none(),
                 ToolMode::ZoneTrapping | ToolMode::ZonePasture => {

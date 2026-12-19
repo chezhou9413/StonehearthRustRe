@@ -13,6 +13,7 @@ mod ground;
 mod masonry;
 mod monitor;
 mod pickup;
+mod retreat;
 use pickup::{Access, Need, Pickups};
 pub(crate) mod stations;
 mod support_work;
@@ -23,18 +24,27 @@ pub(crate) mod plan;
 
 //清障、砌筑和配件完成后，先让附近居民撤出，再分批拆除施工支架。
 pub fn update_construction_phases(world: &mut GameWorld) {
-    for index in (0..world.buildings.len()).rev() {
+    let _timing = sh_assets::profile::subsystem("建筑推进", concat!(module_path!(), "::update_construction_phases"));
+    let revision = world.terrain.nav_revision;
+    //倒序推进，竣工和拆除只移走当前项，前面尚未处理的下标保持有效。
+    for slot in (0..world.spatial.buildings.open.len()).rev() {
+        let index = world.spatial.buildings.open[slot];
         let site = &mut world.buildings[index];
+        if world.tick_count % 10 == 1 && matches!(site.phase,
+            ConstructionPhase::Building | ConstructionPhase::PlacingFixtures) {
+            site.watch_exits(&world.terrain, &world.topology, &world.citizens);
+        }
         match site.phase {
             ConstructionPhase::Clearing => ground::advance(world, index),
             //停工不撤掉已经派出的采集指令，每模拟秒同步一次仍需清理的位置。
             ConstructionPhase::Paused if site.work_phase() == ConstructionPhase::Clearing
                 && world.tick_count % 20 == 1 => ground::advance(world, index),
-            ConstructionPhase::Building if site.voxels.iter().all(|v| v.placed) => {
+            ConstructionPhase::Building if site.placed_voxel_count() == site.voxels.len() => {
                 if site.fixtures.iter().any(|f| !f.placed) {
                     site.unreachable_cells.clear();
                     site.missing_reason = None;
                     site.phase = ConstructionPhase::PlacingFixtures;
+                    site.plan.request_workers = true;
                     world.rev_world_state = world.rev_world_state.wrapping_add(1);
                 } else {
                     completion::begin(world, index);
@@ -46,10 +56,12 @@ pub fn update_construction_phases(world: &mut GameWorld) {
             _ => {}
         }
     }
+    world.spatial.foundation_revision = Some(revision);
 }
 
 //居民到位后依次完成取件、挥锤或安装动作。
 pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, budget: &mut usize) {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::step_citizen_build_work"));
     let CitizenTask::BuildWork {
         stand,
         kind,
@@ -121,7 +133,7 @@ pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, bud
         | BuildWorkKind::TeardownScaffold { .. }) && feet != stand {
         if *budget == 0 { return; }
         *budget -= 1;
-        if let Some(path) = crate::pathfinder::find_path(&world.terrain, feet, stand) {
+        if let Some(path) = world.site_path(feet, &[stand]) {
             world.citizens[c_idx].path = path.into();
         } else { crate::scheduler::interrupt_citizen_task(world, c_idx, true); }
         return;
@@ -142,19 +154,20 @@ pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, bud
     } else {
         let digging = matches!(kind, BuildWorkKind::DigFoundation { .. });
         let rules = world.resources.construction_rules();
-        let c = &mut world.citizens[c_idx];
         if !digging && elapsed > 0.0 {
             //只提交这一模拟步实际跨过的时点。暂停、改道和等待让路期间不预排声效。
             let end = if remaining <= elapsed { rules.duration } else { swing_timer + elapsed };
             for &at in &rules.hammer_cues {
                 if at > end { break; }
                 if swing_timer > 0.0 && at <= swing_timer { continue; }
-                let is_stone = matches!(kind, BuildWorkKind::BuildVoxel { site_id, idx } if world.buildings.iter()
-                    .find(|s| s.id == site_id).is_some_and(|s| s.voxels[idx].mat != sh_assets::building_template::BuildMaterial::Wood));
+                let is_stone = matches!(kind, BuildWorkKind::BuildVoxel { site_id, idx } if world.building(site_id)
+                    .is_some_and(|s| s.voxels[idx].mat != sh_assets::building_template::BuildMaterial::Wood));
+                let c = &world.citizens[c_idx];
                 world.events.push(SimEvent::BuildHammerHit { pos: c.pos, yaw: c.yaw, at, is_stone });
             }
         }
         //从动作第一帧面向工位挥锤。音轨和扬尘由同一动作时间触发。
+        let c = &mut world.citizens[c_idx];
         if swing_timer == 0.0 || c.anim_state != AnimState::Work {
             c.set_anim(AnimState::Work, true);
         }
@@ -175,7 +188,10 @@ pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, bud
     }
 
     if let BuildWorkKind::BuildVoxel { site_id, idx } = kind {
-        if masonry::finish(world, site_id, idx, c_idx) { return; }
+        if masonry::finish(world, site_id, idx, c_idx, budget) { return; }
+    } else if let BuildWorkKind::BuildLadder { site_id, idx } | BuildWorkKind::BuildScaffold { site_id, idx } = kind {
+        let ladder = matches!(kind, BuildWorkKind::BuildLadder { .. });
+        if support_work::finish(world, site_id, idx, c_idx, ladder) { return; }
     } else {
         complete_build_work(world, kind, c_idx, budget);
     }
@@ -190,7 +206,7 @@ fn complete_build_work(world: &mut GameWorld, kind: BuildWorkKind, c_idx: usize,
     let owner = world.citizens[c_idx].work_player();
     match kind {
         BuildWorkKind::DigFoundation { site_id, idx } => {
-            if let Some(cut) = world.buildings.iter_mut().find(|s| s.id == site_id).and_then(|s| s.excavation.get_mut(idx)) {
+            if let Some(cut) = world.building_mut(site_id).and_then(|s| s.excavation.get_mut(idx)) {
                 let cell = cut.cell;
                 cut.done = true;
                 cut.reserved_by = None;
@@ -199,12 +215,11 @@ fn complete_build_work(world: &mut GameWorld, kind: BuildWorkKind, c_idx: usize,
         }
         BuildWorkKind::BuildStandaloneLadder { ladder_id, segment } => world.finish_ladder_work(ladder_id, segment, c_idx, false),
         BuildWorkKind::TeardownStandaloneLadder { ladder_id, segment } => world.finish_ladder_work(ladder_id, segment, c_idx, true),
-        BuildWorkKind::BuildLadder { site_id, idx } => support_work::finish(world, site_id, idx, c_idx, true),
-        BuildWorkKind::BuildScaffold { site_id, idx } => support_work::finish(world, site_id, idx, c_idx, false),
-        BuildWorkKind::BuildVoxel { .. } | BuildWorkKind::ClearSiteItem { .. } =>
-            unreachable!("砌筑与清障搬运由各自的工序结算"),
+        BuildWorkKind::BuildVoxel { .. } | BuildWorkKind::ClearSiteItem { .. }
+        | BuildWorkKind::BuildLadder { .. } | BuildWorkKind::BuildScaffold { .. } =>
+            unreachable!("砌筑、搭架与清障搬运由各自的工序结算"),
         BuildWorkKind::PlaceSiteFixture { site_id, idx } => {
-            let Some(site) = world.buildings.iter().position(|s| s.id == site_id) else { return; };
+            let Some(site) = world.building_index(site_id) else { return; };
             let f = &world.buildings[site].fixtures[idx];
             let who = world.citizens[c_idx].id;
             if !world.fixture_supported(f) {
@@ -225,14 +240,25 @@ fn complete_build_work(world: &mut GameWorld, kind: BuildWorkKind, c_idx: usize,
                 world.buildings[site].fixtures[idx].reserved_by = None;
                 return;
             }
-            let plant = world.resources.find(&f.uri).is_some_and(|id| world.resources.get(id).meta.raw_category == "plants");
+            let meta = world.resources.find(&f.uri).map(|id| &world.resources.get(id).meta);
+            let plant = meta.is_some_and(|m| m.raw_category == "plants");
+            if let Some(spec) = meta.and_then(|m| m.furniture.as_ref()).filter(|s| s.blocks_walk && !s.is_portal) {
+                let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
+                let target = f.cell;
+                let cells: Vec<_> = spec.fixture_cells(angle).map(|p| p + target).collect();
+                if !world.buildings[site].safe_change(&world.terrain, &world.citizens,
+                    retreat::Change::Close(&cells), Some(target)) {
+                    release_build_lock(world, kind, who, true);
+                    return;
+                }
+            }
             let (pos, furniture_id) = world.finish_site_fixture(site, idx);
             if plant { crate::world_gameplay::traits::plant_contact(world, c_idx); }
             world.events.push(SimEvent::FurnitureBuilt { pos, owner: world.buildings[site].owner, furniture_id });
         }
         BuildWorkKind::TeardownScaffold { site_id, idx } => support_work::remove(world, site_id, idx, c_idx),
         BuildWorkKind::TeardownLadder { site_id, idx } => {
-            if let Some(site) = world.buildings.iter_mut().find(|s| s.id == site_id)
+            if let Some(site) = world.building_mut(site_id)
                 && let Some(lad) = site.ladders.get_mut(idx)
             {
                 lad.removed = true;
@@ -252,56 +278,78 @@ fn complete_build_work(world: &mut GameWorld, kind: BuildWorkKind, c_idx: usize,
     }
 }
 
-//先按连通区筛出能走到的出口，再从中挑选近处的落脚点。
-pub fn rooftop_evacuation_goals(world: &GameWorld, c_cell: IVec3) -> Option<Vec<IVec3>> {
-    for site in &world.buildings {
-        if !site.phase.evacuating() {
-            continue;
-        }
-        if !needs_exit(&world.terrain, site, c_cell) {
-            continue;
-        }
-        let mut goals = collect_exterior_ground_cells(&world.terrain, site, c_cell);
-        goals.retain(|p| world.topology.are_connected(c_cell, *p));
-        goals.truncate(16);
-        if !goals.is_empty() {
-            return Some(goals);
-        }
+//封口避让与撤场优先于派工。暂时没有任务的高处居民也沿现有通道回到地面。
+pub(crate) fn rooftop_evacuation_goals(world: &GameWorld, c: &crate::entity::Citizen, idle: bool,
+    search: &mut BuildSearch) -> Option<Vec<IVec3>> {
+    let c_cell = c.cell_pos();
+    let mut support = None;
+    for site in world.unfinished_buildings() {
+        let active = matches!(site.work_phase(), ConstructionPhase::Building | ConstructionPhase::PlacingFixtures);
+        if !(active && site.leaving_site(&world.terrain, c)
+            || (site.phase.evacuating() || idle && active)
+                && support.get_or_insert_with(|| ExitCheck::new(&world.terrain, c_cell)).required(&world.terrain, site)) { continue; }
+        let region = world.topology.region_of(c_cell);
+        if region == 0 { return None; }
+        let exits = search.exits.entry((site.id, region)).or_insert_with(|| {
+            let mut cells = exterior_ground(&world.terrain, site);
+            cells.retain(|&p| world.topology.region_of(p) == region);
+            cells
+        });
+        if exits.is_empty() { continue; }
+        //相同距离按外圈的原始枚举顺序取舍，避免改变撤离目标。
+        let mut order: Vec<_> = exits.iter().enumerate().map(|(i, p)|
+            ((p.x - c_cell.x).abs() + (p.z - c_cell.z).abs(), i)).collect();
+        if order.len() > 16 { order.select_nth_unstable(16); order.truncate(16); }
+        order.sort_unstable();
+        return Some(order.into_iter().map(|(_, i)| exits[i]).collect());
     }
     None
 }
 
 //低处支架和梯子也可能是唯一落脚点，撤离派工与收架必须检查同一组位置。
 fn needs_exit(terrain: &VoxelWorld, site: &ConstructionSite, cell: IVec3) -> bool {
-    let (mn, mx) = site.bounds_xz();
-    let below = cell - IVec3::Y;
-    if terrain.nav_flags(below.x, below.y, below.z) & crate::voxel_world::NAV_SCAFFOLD != 0
-        && site.scaffolds.iter().any(|s| s.built && !s.removed && s.cell == below) { return true; }
-    if terrain.is_ladder(cell.x, cell.y, cell.z) && !terrain.is_solid_support(below.x, below.y, below.z)
-        && site.ladders.iter().any(|l| l.built && !l.removed && l.cell == cell) { return true; }
-    if cell.x < mn.x || cell.x > mx.x || cell.z < mn.y || cell.z > mx.y { return false; }
-    let high = cell.y >= site.origin.y + 3;
-    let evacuate = if site.phase == ConstructionPhase::Demolishing {
-        high || !terrain.get(cell.x, below.y - 1, cell.z).is_solid()
-    } else {
-        high && !site.plan.exits.reachable(terrain, cell)
-    };
-    evacuate
-        && site.voxels.iter().any(|v| v.placed && v.world_cell == below)
+    ExitCheck::new(terrain, cell).required(terrain, site)
 }
 
-//沿外墙向外检查三圈，包括窄巷和贴地铺设的道路，按居民到出口的距离排序。
-fn collect_exterior_ground_cells(terrain: &VoxelWorld, site: &ConstructionSite, ref_cell: IVec3) -> Vec<IVec3> {
+//检查多处工地时，居民当前依赖的梯子和脚手架只查一次。
+struct ExitCheck {
+    cell: IVec3,
+    scaffold: bool,
+    ladder: bool,
+}
+
+impl ExitCheck {
+    //判断撤除支撑后当前格还能否站立。
+    fn new(t: &VoxelWorld, cell: IVec3) -> Self {
+        let scaffold = t.nav_flags(cell.x, cell.y - 1, cell.z) & crate::voxel_world::NAV_SCAFFOLD != 0;
+        let ladder = t.is_ladder(cell.x, cell.y, cell.z) && !t.walkable_after_teardown(cell, false);
+        Self { cell, scaffold, ladder }
+    }
+
+    //先检查临时支撑，墙外的梯架也需要撤离。
+    fn required(&self, terrain: &VoxelWorld, site: &ConstructionSite) -> bool {
+        let cell = self.cell;
+        let below = cell - IVec3::Y;
+        if self.scaffold && site.scaffolds.iter().any(|s| s.built && !s.removed && s.cell == below) { return true; }
+        if self.ladder && site.ladders.iter().any(|l| l.built && !l.removed && l.cell == cell) { return true; }
+        let (mn, mx) = site.bounds_xz();
+        if cell.x < mn.x || cell.x > mx.x || cell.z < mn.y || cell.z > mx.y { return false; }
+        let high = cell.y >= site.origin.y + 2;
+        let evacuate = if site.phase == ConstructionPhase::Demolishing {
+            high || !terrain.get(cell.x, below.y - 1, cell.z).is_solid()
+        } else {
+            high && !site.plan.exits.reachable(terrain, cell)
+        };
+        evacuate && site.plan.built_at(&site.voxels, below)
+    }
+}
+
+//沿外墙向外检查三圈，包括窄巷和贴地铺设的道路。
+fn exterior_ground(terrain: &VoxelWorld, site: &ConstructionSite) -> Vec<IVec3> {
     let (mn, mx) = site.bounds_xz();
     let mut perim = Vec::new();
     let mut consider = |x: i32, z: i32| {
-        let Some(y) = terrain.surface_y(x, z) else { return; };
-        if !terrain.is_dry_ground(x, z) { return; }
-        let paved = terrain.nav_flags(x, y + 1, z) & crate::voxel_world::NAV_BUILT_SOLID != 0;
-        let feet = y + 1 + i32::from(paved);
-        if terrain.is_walkable(x, feet, z) {
-            perim.push(IVec3::new(x, feet, z));
-        }
+        if let Some(p) = retreat::ground(terrain, x, z) { perim.push(p); }
     };
     for margin in 1..=3 {
         for x in mn.x - margin..=mx.x + margin {
@@ -313,41 +361,83 @@ fn collect_exterior_ground_cells(terrain: &VoxelWorld, site: &ConstructionSite, 
             consider(mx.x + margin, z);
         }
     }
+    perim
+}
+
+//搭梯、拆架按距参考点由近及远选择出口。
+fn collect_exterior_ground_cells(terrain: &VoxelWorld, site: &ConstructionSite, ref_cell: IVec3) -> Vec<IVec3> {
+    let mut perim = exterior_ground(terrain, site);
     perim.sort_by_key(|p| (p.x - ref_cell.x).abs() + (p.z - ref_cell.z).abs());
     perim
 }
 
-//取料前后都优先选择本城附近的工地，按与建筑边界的距离排序。
-fn nearby_sites(world: &GameWorld, owner: u8, pos: Vec3) -> Vec<(usize, f32)> {
-    let mut sites = world.buildings.iter().enumerate().filter(|(_, site)| site.owner == owner
-        && matches!(site.phase, ConstructionPhase::Clearing | ConstructionPhase::Building | ConstructionPhase::PlacingFixtures))
-        .map(|(idx, site)| {
-            let min = site.origin.as_vec3();
-            let max = min + site.size.as_vec3();
-            (idx, pos.distance_squared(pos.clamp(min, max)))
-        }).collect::<Vec<_>>();
-    sites.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-    sites
+//同轮共享待装家具、几何工位和同区无工可派的结果，工位预约仍逐人核对。
+#[derive(Default)]
+pub(crate) struct BuildSearch {
+    stands: crate::pathfinder::FastMap<IVec3, Vec<IVec3>>,
+    workers: monitor::WorkerRegions,
+    regions: crate::pathfinder::FastMap<(u32, u32), bool>,
+    exits: crate::pathfinder::FastMap<(u32, u32), Vec<IVec3>>,
+    waiting: crate::pathfinder::FastSet<(u32, u32, Option<crate::ResourceId>)>,
+    waiting_fixtures: crate::pathfinder::FastSet<(u32, u32, bool)>,
+    pub(crate) installations: Vec<usize>,
+    worker: Option<u32>,
+    nearby: Vec<(usize, f32)>,
 }
 
-//有余料时直接寻找能继续砌筑的工位，不为换一面墙先回仓再取同一件货。
-pub(crate) fn reuse_material(world: &mut GameWorld, worker: usize, kind: crate::ResourceId)
+impl BuildSearch {
+    //同一工人查找安装和砌筑任务时只按距离排一次序。
+    fn rank_sites(&mut self, world: &GameWorld, worker: &crate::Citizen) {
+        if self.worker == Some(worker.id) { return; }
+        self.worker = Some(worker.id);
+        self.nearby.clear();
+        let owner = worker.work_player();
+        let region = world.topology.region_of(worker.cell_pos());
+        for &i in &world.spatial.buildings.open {
+            let site = &world.buildings[i];
+            if site.owner != owner || !matches!(site.phase, ConstructionPhase::Clearing
+                | ConstructionPhase::Building | ConstructionPhase::PlacingFixtures) { continue; }
+            //工地附近可能已有断开的屋顶。按连通区公用筛选结果，接梯救援走独立通道。
+            //清障还要清运工区外的物品，读档后的首次派工需要先恢复真实占地。
+            if site.phase != ConstructionPhase::Clearing && site.plan.has_footprint()
+                && !*self.regions.entry((site.id, region)).or_insert_with(|| site.has_access_region(world, region)) {
+                sh_assets::profile::count("跳过不连通工区", 1);
+                continue;
+            }
+            let min = site.origin.as_vec3();
+            let max = min + site.size.as_vec3();
+            self.nearby.push((i, worker.pos.distance_squared(worker.pos.clamp(min, max))));
+        }
+        self.nearby.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    }
+}
+
+//整料和余料都按工地认可的材质续工，未开封的整料仍在首次落锤时结算。
+pub(crate) fn reuse_material(world: &mut GameWorld, worker: usize, kind: crate::ResourceId, search: &mut BuildSearch)
     -> Option<(BuildWorkKind, Vec3, Vec<IVec3>)> {
     let c = &world.citizens[worker];
-    let (who, owner, pos) = (c.id, c.work_player(), c.pos);
+    let (who, pos) = (c.id, c.pos);
     let compatible = sh_assets::building_template::BuildMaterial::ALL.map(|mat| {
         Some(if world.matches_build_material(kind, mat) { Access::Ready } else { Access::Empty })
     });
-    for (index, _) in nearby_sites(world, owner, pos) {
+    if !compatible.contains(&Some(Access::Ready)) { return None; }
+    let region = world.topology.region_of(c.cell_pos());
+    search.rank_sites(world, c);
+    for slot in 0..search.nearby.len() {
+        let index = search.nearby[slot].0;
         let site = &mut world.buildings[index];
         if site.free_build || site.phase != ConstructionPhase::Building { continue; }
-        let Some(y) = site.active_build_y() else { continue; };
+        let key = (site.id, region, Some(kind));
+        if search.waiting.contains(&key) { continue; }
         site.prepare_plan(&world.terrain, &world.resources);
         let mut available = compatible;
-        if let Some((idx, goals)) = pick_buildable_voxel(world, &world.buildings[index], y, pos, world.sim_time,
-            &mut available, &mut monitor::AccessCheck::default(), None) {
+        let site = &world.buildings[index];
+        let mut check = monitor::AccessCheck::new(&mut search.workers, site.owner, false);
+        if let Some((idx, goals)) = pick_buildable_voxel(world, site, pos, &mut search.stands,
+            &mut available, &mut check, None) {
             return Some(reserve_voxel(world, index, idx, who, goals));
         }
+        search.waiting.insert(key);
     }
     None
 }
@@ -363,14 +453,15 @@ fn reserve_voxel(world: &mut GameWorld, index: usize, idx: usize, who: u32, goal
 }
 
 //独立家具只要求安装资格。需要地术师的物品仍由在职地术师接单。
-fn pick_installation(world: &mut GameWorld, worker_idx: usize) -> Option<(BuildWorkKind, Vec3, Vec<IVec3>)> {
+fn pick_installation(world: &mut GameWorld, worker_idx: usize, pending: &[usize]) -> Option<(BuildWorkKind, Vec3, Vec<IVec3>)> {
     let worker = &world.citizens[worker_idx];
     let (citizen_id, citizen_pos, owner) = (worker.id, worker.pos, worker.work_player());
     let geomancer = worker.job == crate::JobId::Geomancer;
     let start = worker.cell_pos();
     let mut best_furn = None;
     let mut best_distance = f32::INFINITY;
-    for (idx, f) in world.furniture.iter().enumerate() {
+    for &idx in pending {
+        let f = &world.furniture[idx];
         if f.owner != owner || f.built || f.reserved_by.is_some() { continue; }
         if world.cooldowns.is_cooling(crate::nav::FailureCooldowns::pack_cell(5, f.cell), world.tick_count) { continue; }
         if !geomancer && f.requires_geomancer(&world.resources) { continue; }
@@ -401,48 +492,77 @@ fn pick_installation(world: &mut GameWorld, worker_idx: usize) -> Option<(BuildW
 //撤离工地的临时通道先于日常劳作，独立梯子不占用施工组的任务。
 pub(crate) fn pick_egress(world: &mut GameWorld, worker_idx: usize)
     -> Option<(BuildWorkKind, Vec3, Vec<IVec3>)> {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::pick_egress"));
     let worker = &world.citizens[worker_idx];
     let (who, start, owner) = (worker.id, worker.cell_pos(), worker.work_player());
-    for index in 0..world.buildings.len() {
-        let site = &world.buildings[index];
-        if site.owner == owner && site.phase.evacuating() && !site.unreachable_cells.is_empty()
-            && let Some(job) = access::egress(world, index, who, start) {
+    let region = world.topology.region_of(start);
+    if region == 0 { return None; }
+    //每次巡查撤离情况或地形变化后重算。只复用无可派梯段的结果，成功预约后仍能接其他楼层。
+    let check = (world.terrain.nav_revision, world.tick_count.saturating_sub(1) / 10);
+    for slot in 0..world.spatial.buildings.open.len() {
+        let index = world.spatial.buildings.open[slot];
+        let site = &mut world.buildings[index];
+        if site.owner != owner || !site.needs_rescue() { continue; }
+        let retreat = &mut site.plan.retreat;
+        if retreat.check != check {
+            retreat.check = check;
+            retreat.waiting.clear();
+        } else if retreat.waiting.contains(&region) {
+            continue;
+        }
+        if let Some(job) = access::egress(world, index, who, start) {
             return Some(job);
         }
+        world.buildings[index].plan.retreat.waiting.push(region);
     }
     None
 }
 
 //具备安装资格的居民也能送装门窗和建筑内家具。搭设临时通道仍需建造资格。
-pub(crate) fn pick_placement(world: &mut GameWorld, worker_idx: usize, can_build: bool)
+pub(crate) fn pick_placement(world: &mut GameWorld, worker_idx: usize, can_build: bool, search: &mut BuildSearch)
     -> Option<(BuildWorkKind, Vec3, Vec<IVec3>)> {
-    if let Some(job) = pick_installation(world, worker_idx) { return Some(job); }
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::pick_placement"));
+    if let Some(job) = pick_installation(world, worker_idx, &search.installations) { return Some(job); }
     let worker = &world.citizens[worker_idx];
     let (who, start, owner) = (worker.id, worker.cell_pos(), worker.work_player());
     let mut pickups = Pickups::new(owner);
-    for (index, _) in nearby_sites(world, owner, worker.pos) {
+    search.rank_sites(world, worker);
+    let region = world.topology.region_of(start);
+    for &(index, _) in &search.nearby {
         let site = &mut world.buildings[index];
         if !matches!(site.phase, ConstructionPhase::Building | ConstructionPhase::PlacingFixtures)
-            || !site.fixtures.iter().any(|f| !f.placed && f.reserved_by.is_none()) { continue; }
+            || site.fixtures.is_empty() { continue; }
+        //派工期间只会增加预约。不同连通区、能搭梯和只能安装的工人分别判断。
+        let key = (site.id, region, can_build);
+        if search.waiting_fixtures.contains(&key) { continue; }
+        if !site.fixtures.iter().any(|f| !f.placed && f.reserved_by.is_none() && f.skip_until <= world.sim_time) {
+            search.waiting_fixtures.insert(key);
+            continue;
+        }
         let building = site.phase == ConstructionPhase::Building;
         site.prepare_plan(&world.terrain, &world.resources);
-        if let Some(job) = pick_fixtures(world, index, who, start, building, &mut pickups, can_build) {
+        let mut check = monitor::AccessCheck::new(&mut search.workers, owner, true);
+        if let Some(job) = pick_fixtures(world, index, who, start, building, &mut pickups, can_build, &mut check) {
             return Some(job);
         }
+        search.waiting_fixtures.insert(key);
     }
     None
 }
 
 //建造组负责场地清理、地基、主体和工地支架。
-pub(crate) fn pick_next_build_job(world: &mut GameWorld, worker_idx: usize)
+pub(crate) fn pick_next_build_job(world: &mut GameWorld, worker_idx: usize, search: &mut BuildSearch)
     -> Option<(BuildWorkKind, Vec3, Vec<IVec3>)> {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::pick_next_build_job"));
     let worker = &world.citizens[worker_idx];
     let (citizen_id, citizen_pos, owner) = (worker.id, worker.pos, worker.work_player());
     let start = worker.cell_pos();
     let now = world.sim_time;
     //一次派工内复用货源查询。下一位工人再根据刚刚产生的预约重新核算。
     let mut pickups = Pickups::new(owner);
-    for (s_idx, _) in nearby_sites(world, owner, citizen_pos) {
+    search.rank_sites(world, worker);
+    for slot in 0..search.nearby.len() {
+        let s_idx = search.nearby[slot].0;
         let phase = world.buildings[s_idx].phase;
         let site_id = world.buildings[s_idx].id;
 
@@ -451,45 +571,46 @@ pub(crate) fn pick_next_build_job(world: &mut GameWorld, worker_idx: usize)
                 let mut held = std::collections::HashSet::new();
                 if let Some(job) = clearance::pick(world, s_idx, citizen_id, start, &mut held) { return Some(job); }
                 let site = &world.buildings[s_idx];
-                if !site.clear_nodes.is_empty() { continue; }
-                //等货物先离开将被挖掉的地面，其他位置仍允许并行开挖。
-                let mut nearest = f32::INFINITY;
-                let mut next = None;
-                for (idx, cut) in site.excavation.iter().enumerate() {
-                    if cut.done || cut.reserved_by.is_some() || held.contains(&cut.cell) { continue; }
-                    let target = cut.cell.as_vec3() + Vec3::splat(0.5);
-                    let distance = citizen_pos.distance_squared(target);
-                    if distance >= nearest { continue; }
-                    let goals = crate::mining::mining_stand_goals(&world.terrain, cut.cell);
-                    if world.topology.any_connected(start, &goals) {
-                        nearest = distance;
-                        next = Some((idx, target, goals));
-                    }
-                }
-                if let Some((idx, target, goals)) = next {
+                if let Some((idx, target, goals)) = ground::pick_cut(world, site, start, citizen_pos, &held) {
                     world.buildings[s_idx].unreachable_cells.clear();
                     world.buildings[s_idx].missing_reason = None;
                     world.buildings[s_idx].excavation[idx].reserved_by = Some(citizen_id);
                     return Some((BuildWorkKind::DigFoundation { site_id, idx }, target, goals));
                 }
+                //全城都到不了的开挖面才需临时通道，等待搬货和采集时不重复搭架。
+                if site.clear_nodes.is_empty() && !site.unreachable_cells.is_empty() {
+                    let blocked: std::collections::HashSet<_> = site.unreachable_cells.iter().copied().collect();
+                    let mut targets: Vec<_> = site.excavation.iter().enumerate().filter_map(|(i, c)|
+                        (!c.done && c.reserved_by.is_none() && blocked.contains(&c.cell) && !held.contains(&c.cell)
+                            && crate::mining::can_dig(&world.terrain, c.cell)).then_some(i)).collect();
+                    if let Some(job) = access::pick(world, s_idx, citizen_id, start, &mut targets, access::Target::Foundation) {
+                        return Some(job);
+                    }
+                }
             }
             ConstructionPhase::Building => {
+                let key = (site_id, world.topology.region_of(start), None);
+                if search.waiting.contains(&key) { continue; }
                 world.buildings[s_idx].prepare_plan(&world.terrain, &world.resources);
-                let Some(active_y) = world.buildings[s_idx].active_build_y() else {
-                    continue;
-                };
-
                 //缺少某种材料时继续查找同一工地其他可施工结构。
                 let mut available = [None; 4];
-                let mut check = monitor::AccessCheck::default();
-                let picked = pick_buildable_voxel(world, &world.buildings[s_idx], active_y, citizen_pos, now,
+                let mut check = monitor::AccessCheck::new(&mut search.workers, owner, false);
+                let site = &world.buildings[s_idx];
+                let picked = pick_buildable_voxel(world, site, citizen_pos, &mut search.stands,
                     &mut available, &mut check, Some(&mut pickups));
                 if let Some((v_idx, goals)) = picked {
                     return Some(reserve_voxel(world, s_idx, v_idx, citizen_id, goals));
                 }
-                if let Some(job) = access::pick(world, s_idx, citizen_id, start, &check.blocked, false) { return Some(job); }
-                if let Some(job) = support_work::reduce(world, s_idx, citizen_id, start) { return Some(job); }
+                if let Some(job) = access::pick(world, s_idx, citizen_id, start, &mut check.blocked, access::Target::Voxel) {
+                    return Some(job);
+                }
+                //只在等建材时回收闲置支架。有人在接梯或还有受阻工作面时保留高层通道。
+                let building_access = world.buildings[s_idx].building_access();
+                if !building_access && check.blocked.is_empty() && available.contains(&Some(Access::Empty))
+                    && let Some(job) = support_work::reduce(world, s_idx, citizen_id, start) { return Some(job); }
+                search.waiting.insert(key);
                 let site_ro = &world.buildings[s_idx];
+                if building_access { continue; }
                 //等待中的工人可能马上补上支撑，只在所有剩余体素都无支撑时报告具体位置。
                 if available.iter().all(Option::is_none)
                     && !site_ro.voxels.iter().any(|v| !v.placed && (v.reserved_by.is_some() || v.skip_until > now))
@@ -567,7 +688,7 @@ pub fn release_build_lock(world: &mut GameWorld, kind: BuildWorkKind, citizen_id
     match kind {
         BuildWorkKind::ClearSiteItem { item_id, .. } => clearance::release(world, item_id, citizen_id, backoff),
         BuildWorkKind::DigFoundation { site_id, idx } => {
-            if let Some(c) = world.buildings.iter_mut().find(|s| s.id == site_id).and_then(|s| s.excavation.get_mut(idx))
+            if let Some(c) = world.building_mut(site_id).and_then(|s| s.excavation.get_mut(idx))
                 && c.reserved_by == Some(citizen_id) { c.reserved_by = None; }
         }
         BuildWorkKind::BuildStandaloneLadder { ladder_id, .. }
@@ -578,7 +699,7 @@ pub fn release_build_lock(world: &mut GameWorld, kind: BuildWorkKind, citizen_id
         }
         BuildWorkKind::BuildLadder { site_id, idx }
         | BuildWorkKind::TeardownLadder { site_id, idx } => {
-            if let Some(site) = world.buildings.iter_mut().find(|s| s.id == site_id)
+            if let Some(site) = world.building_mut(site_id)
                 && let Some(l) = site.ladders.get_mut(idx)
                 && l.reserved_by == Some(citizen_id)
             {
@@ -588,7 +709,7 @@ pub fn release_build_lock(world: &mut GameWorld, kind: BuildWorkKind, citizen_id
         }
         BuildWorkKind::BuildScaffold { site_id, idx }
         | BuildWorkKind::TeardownScaffold { site_id, idx } => {
-            if let Some(site) = world.buildings.iter_mut().find(|s| s.id == site_id)
+            if let Some(site) = world.building_mut(site_id)
                 && let Some(s) = site.scaffolds.get_mut(idx)
                 && s.reserved_by == Some(citizen_id)
             {
@@ -597,7 +718,7 @@ pub fn release_build_lock(world: &mut GameWorld, kind: BuildWorkKind, citizen_id
             }
         }
         BuildWorkKind::BuildVoxel { site_id, idx } => {
-            if let Some(site) = world.buildings.iter_mut().find(|s| s.id == site_id)
+            if let Some(site) = world.building_mut(site_id)
                 && let Some(v) = site.voxels.get_mut(idx)
                 && v.reserved_by == Some(citizen_id)
             {
@@ -606,7 +727,7 @@ pub fn release_build_lock(world: &mut GameWorld, kind: BuildWorkKind, citizen_id
             }
         }
         BuildWorkKind::PlaceSiteFixture { site_id, idx } => {
-            if let Some(site) = world.buildings.iter_mut().find(|s| s.id == site_id)
+            if let Some(site) = world.building_mut(site_id)
                 && let Some(f) = site.fixtures.get_mut(idx)
                 && f.reserved_by == Some(citizen_id)
             {
@@ -630,17 +751,19 @@ pub fn release_build_lock(world: &mut GameWorld, kind: BuildWorkKind, citizen_id
 
 //门窗边框或室内地板建成即可送装，缺少配件时其余结构照常施工。
 fn pick_fixtures(world: &mut GameWorld, site_idx: usize, who: u32, start: IVec3, building: bool,
-                 pickups: &mut Pickups, can_build: bool)
+                 pickups: &mut Pickups, can_build: bool, check: &mut monitor::AccessCheck<'_>)
     -> Option<(BuildWorkKind, Vec3, Vec<IVec3>)> {
     let site = &world.buildings[site_idx];
     let mut best = None;
     let mut best_dist = i32::MAX;
-    let mut check = monitor::AccessCheck::placement();
     let mut missing = None;
     let mut unsupported = Vec::new();
     for (idx,f) in site.fixtures.iter().enumerate() {
         if f.placed || f.reserved_by.is_some() || f.skip_until > world.sim_time { continue; }
-        if building && !site.plan.fixture_ready(idx) { continue; }
+        //主体施工期间先装不挡路的门窗和挂件，实心家具等楼板和屋顶完工后再进场。
+        if building && (!site.plan.fixture_ready(idx) || world.resources.find(&f.uri)
+            .and_then(|id| world.resources.get(id).meta.furniture.as_ref())
+            .is_some_and(|s| s.blocks_walk && !s.is_portal)) { continue; }
         let dist = (f.cell-start).length_squared();
         if dist >= best_dist { continue; }
         if !world.fixture_supported(f) {
@@ -657,7 +780,7 @@ fn pick_fixtures(world: &mut GameWorld, site_idx: usize, who: u32, start: IVec3,
                 continue;
             };
             let need = Need::Fixture(id, f.requested_quality());
-            match check.stocked(world, site.owner, start, pickups, need) {
+            match check.stocked(world, start, pickups, need) {
                 Access::Ready => Some(need),
                 Access::Blocked(_) => continue,
                 Access::Empty => {
@@ -669,27 +792,39 @@ fn pick_fixtures(world: &mut GameWorld, site_idx: usize, who: u32, start: IVec3,
             }
         };
         let mut goals = stations::fixture_stands(world, site, idx, start);
-        check.filter(world, site.owner, start, idx, &mut goals, need.map(|n| (&mut *pickups, n)));
+        check.filter(world, start, idx, &mut goals, need.map(|n| (&mut *pickups, n)));
         if goals.is_empty() { continue; }
         best_dist = dist;
         best = Some((idx, goals));
     }
-    if let Some((idx, goals)) = best {
+    if let Some((idx, mut goals)) = best {
+        //先确认取货和工位连通，再避开邻近床柜的占地，免得两名安装工互相挡住。
+        stations::prefer_clear(site, &mut goals);
         monitor::set_issue(world, site_idx, Vec::new(), None);
         let s = &mut world.buildings[site_idx];
         s.fixtures[idx].reserved_by = Some(who);
         return Some((BuildWorkKind::PlaceSiteFixture { site_id: s.id, idx }, s.fixtures[idx].cell.as_vec3()+Vec3::splat(0.5),goals));
     }
-    if can_build && let Some(job) = access::pick(world, site_idx, who, start, &check.blocked, true) { return Some(job); }
+    if !building && can_build && let Some(job) = access::pick(world, site_idx, who, start, &mut check.blocked, access::Target::Fixture) {
+        return Some(job);
+    }
     if !building {
         let blocked = check.unreachable();
         let (cells, reason) = if !unsupported.is_empty() {
             (unsupported, Some("配件缺少支撑，请补齐底面或背后的墙面".into()))
         } else if let Some((cell, reason)) = check.pickup_issue(world) {
             (vec![cell], Some(reason))
-        } else if !blocked.is_empty() {
-            let cells = blocked.iter().map(|&i| world.buildings[site_idx].fixtures[i].cell).collect();
-            (cells, Some("配件位置需要可达的工位".into()))
+        } else if let Some(&first) = blocked.first() {
+            let site = &world.buildings[site_idx];
+            if site.building_access() {
+                //前一名工人已接下通道任务，其他人本轮找不到工位不代表断路。
+                (Vec::new(), None)
+            } else {
+                let f = &site.fixtures[first];
+                let name = world.resources.find(&f.uri).map_or(f.uri.as_str(), |id| world.resources.get(id).display_name.as_str());
+                let cells = blocked.iter().map(|&i| site.fixtures[i].cell).collect();
+                (cells, Some(format!("「{name}」没有可达的安装位置")))
+            }
         } else {
             (Vec::new(), missing)
         };
@@ -699,48 +834,48 @@ fn pick_fixtures(world: &mut GameWorld, site_idx: usize, who: u32, start: IVec3,
 }
 
 
-//挑出最近的施工候选格，再按距离和蓝图顺序检查站位。
+//取料前按工序分散人手，带料工人就近续砌，先用已有通道再考虑搭架。
 fn pick_buildable_voxel(
-    world: &GameWorld, site: &ConstructionSite, active_y: i32, feet: Vec3, now: f32,
-    available: &mut [Option<Access>; 4], check: &mut monitor::AccessCheck, mut pickups: Option<&mut Pickups>,
+    world: &GameWorld, site: &ConstructionSite, feet: Vec3, stands: &mut crate::pathfinder::FastMap<IVec3, Vec<IVec3>>,
+    available: &mut [Option<Access>; 4], check: &mut monitor::AccessCheck<'_>, mut pickups: Option<&mut Pickups>,
 ) -> Option<(usize, Vec<IVec3>)> {
-    let start = feet.floor().as_ivec3();
-    let rules = world.resources.construction_rules();
-    let height = rules.height[world.city_tier(site.owner).clamp(1, 3) as usize - 1];
-    let permits = site.plan.permits(&site.voxels, height, rules.permits.voxels_per_worker);
+    let start = feet.floor().as_ivec3().with_y(feet.y.round() as i32);
     let mut candidates = Vec::new();
-    for (idx, v) in site.voxels.iter().enumerate() {
-        if v.placed || v.reserved_by.is_some() || v.skip_until > now || !site.plan.ready(idx)
+    for (idx, front) in site.work_front(world) {
+        let v = &site.voxels[idx];
+        if v.reserved_by.is_some() || v.skip_until > world.sim_time
             || !structural_support(&world.terrain, v.world_cell, v.kind) { continue; }
-        let (top, slots) = permits[site.plan.group[idx]];
-        if slots == 0 || v.world_cell.y > top { continue; }
         let mat = v.mat as usize;
         //复用余料时四种材质已按手持物填好，只有空手的工人需要查库存。
         let stock = available[mat].get_or_insert_with(|| match pickups.as_deref_mut() {
-            Some(sources) if !site.free_build => check.stocked(world, site.owner, start, sources, Need::Material(v.mat)),
+            Some(sources) if !site.free_build => check.stocked(world, start, sources, Need::Material(v.mat)),
             _ => Access::Ready,
         });
         if *stock != Access::Ready { continue; }
-        candidates.push((idx, v.world_cell.y - active_y, v.world_cell.as_vec3().distance_squared(feet)));
+        let distance = (v.world_cell - start).length_squared();
+        let near = pickups.is_none() && within_build_reach(start, v.world_cell);
+        let priority = if pickups.is_none() { distance } else { v.world_cell.y };
+        candidates.push((!near, front, priority, !site.plan.is_core(idx), distance, idx));
     }
-    let compare = |a: &(usize, i32, f32), b: &(usize, i32, f32)| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)).then(a.0.cmp(&b.0));
     let first = candidates.len().min(24);
-    if candidates.len() > first { candidates.select_nth_unstable_by(first, compare); }
+    if candidates.len() > first { candidates.select_nth_unstable(first); }
     let (front, rest) = candidates.split_at_mut(first);
     for group in [front, rest] {
-        group.sort_unstable_by(compare);
-        for &(idx, _, _) in group.iter() {
+        group.sort_unstable();
+        for &(_, _, _, _, _, idx) in group.iter() {
             let target = site.voxels[idx].world_cell;
-            let mut goals = stations::voxel_stands(&world.terrain, target);
+            let mut goals = stands.entry(target).or_insert_with(|| stations::voxel_stands(&world.terrain, target)).clone();
+            site.plan.retreat.avoid_inside(target, &mut goals);
             let supply = pickups.as_deref_mut().filter(|_| !site.free_build)
                 .map(|sources| (sources, Need::Material(site.voxels[idx].mat)));
-            check.filter(world, site.owner, start, idx, &mut goals, supply);
+            check.filter(world, start, idx, &mut goals, supply);
             if goals.is_empty() { continue; }
             //暂时有人占用时等待工位，不将其误报成断路或搭建多余的脚手架。
-            if site.plan.work_band(idx, height).1 >= rules.permits.reserve_stand_at {
-                goals.retain(|&p| site.stand_available(&world.citizens, idx, p));
+            site.filter_stands(world, idx, &mut goals);
+            if !goals.is_empty() {
+                stations::prefer_clear(site, &mut goals);
+                return Some((idx, goals));
             }
-            if !goals.is_empty() { return Some((idx, goals)); }
         }
     }
     None
@@ -752,12 +887,34 @@ fn within_build_reach(stand: IVec3, target: IVec3) -> bool {
     (-1..=3).contains(&d.y) && d.x * d.x + d.z * d.z <= 4
 }
 
-//工具与目标之间要有能挥锤的空间，门窗能从边框任意一侧安装。
+//横向两格、向下一格至向上三格，按相对位置定位锤路。
+fn hammer_index(d: IVec3) -> usize {
+    ((d.y + 1) * 25 + (d.z + 2) * 5 + d.x + 2) as usize
+}
+
+//把手到目标中心的射线只算一次。每次挥锤仍要核对中间格的实时地形和墙体。
 pub(crate) fn hammer_path(terrain: &VoxelWorld, stand: IVec3, target: IVec3) -> bool {
+    use std::sync::LazyLock;
+    static PATHS: LazyLock<[Vec<IVec3>; 125]> = LazyLock::new(|| {
+        let mut paths = std::array::from_fn(|_| Vec::new());
+        let hand = Vec3::new(0.5, 1.25, 0.5);
+        for end in hammer_stands(IVec3::ZERO).map(|p| -p) {
+            let offsets = &mut paths[hammer_index(end)];
+            let delta = end.as_vec3() + Vec3::splat(0.5) - hand;
+            VoxelWorld::trace_cells(hand, delta.normalize_or_zero(), delta.length(), |cell| {
+                if cell == end { return true; }
+                offsets.push(cell);
+                false
+            });
+        }
+        paths
+    });
     if !within_build_reach(stand, target) { return false; }
-    let hand = stand.as_vec3() + Vec3::new(0.5,1.25,0.5);
-    let delta = target.as_vec3() + Vec3::splat(0.5) - hand;
-    terrain.raycast_visible(hand, delta.normalize_or_zero(), delta.length(), |c| c == target, |c| c == target).is_none()
+    PATHS[hammer_index(target - stand)].iter().all(|&offset| {
+        let p = stand + offset;
+        terrain.get(p.x, p.y, p.z).is_air()
+            && terrain.nav_flags(p.x, p.y, p.z) & crate::voxel_world::NAV_BUILT_SOLID == 0
+    })
 }
 
 //地板从地面或梁柱展开，墙和屋檐必须与已成形的结构相接。
@@ -782,15 +939,26 @@ pub(crate) fn fixed_support(terrain: &VoxelWorld, cell: IVec3, kind: BuildVoxelK
     })
 }
 
+//半径两格的圆盘只有十三个位置，现有工位和计划搭设的站板共用相同范围。
+fn hammer_stands(target: IVec3) -> impl Iterator<Item = IVec3> {
+    const ROW: [(i32, i32); 13] = [
+        (0, 0), (1, 0), (-1, 0), (0, 1), (0, -1),
+        (1, 1), (-1, 1), (1, -1), (-1, -1),
+        (2, 0), (-2, 0), (0, 2), (0, -2),
+    ];
+    [0, -1, 1, -2, -3].into_iter().flat_map(move |dy|
+        ROW.into_iter().map(move |(x, z)| target + IVec3::new(x, dy, z)))
+}
+
 //先枚举能站立并且锤路畅通的工作面，断开的楼层也能据此找到接梯位置。
 fn work_stations(terrain: &VoxelWorld, target: IVec3) -> impl Iterator<Item = IVec3> + '_ {
-    [0, -1, 1, -2, -3].into_iter().flat_map(move |dy| (-2..=2).flat_map(move |dz|
-        (-2..=2).map(move |dx| target + IVec3::new(dx, dy, dz))))
-        .filter(move |&p| within_build_reach(p, target) && terrain.is_walkable(p.x, p.y, p.z)
-            && hammer_path(terrain, p, target))
+    hammer_stands(target).filter(move |&p| terrain.is_walkable(p.x, p.y, p.z) && hammer_path(terrain, p, target))
 }
 
 //直接派工只允许选中与当前工人连通的工位。
 fn site_reach_cells(world: &GameWorld, start: IVec3, target: IVec3) -> Vec<IVec3> {
-    work_stations(&world.terrain, target).filter(|&p| world.topology.are_connected(start, p)).collect()
+    let home = world.topology.region_of(start);
+    if home == 0 { return Vec::new(); }
+    hammer_stands(target).filter(|&p| world.topology.region_of(p) == home
+        && world.terrain.is_walkable(p.x, p.y, p.z) && hammer_path(&world.terrain, p, target)).collect()
 }

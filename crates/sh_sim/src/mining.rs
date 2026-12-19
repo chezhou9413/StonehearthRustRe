@@ -220,36 +220,21 @@ pub fn mining_stand_goals(terrain: &VoxelWorld, target: IVec3) -> Vec<IVec3> {
     let mut goals = Vec::new();
     if !can_dig(terrain, target) { return goals; }
     const HORIZ: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-    let bottom_clear = !is_solid_obstacle(terrain, target - IVec3::Y);
     for dy in [-1, 0, 1, -2, -3, -4] {
-        //从坑沿向下挖时，目标正上方必须留出工具落点。
-        if dy == 1 && is_solid_obstacle(terrain, target + IVec3::Y) {
-            continue;
-        }
         for (dx, dz) in HORIZ {
             let g = target + IVec3::new(dx, dy, dz);
-            if !terrain.is_walkable(g.x, g.y, g.z) || !has_mining_support(terrain, g) {
-                continue;
+            if terrain.is_walkable(g.x, g.y, g.z) && has_mining_support(terrain, g) && clear_swing(terrain, target, g) {
+                goals.push(g);
             }
-            //向上触及要求目标侧面或底面无阻挡，且站位上方到目标高度之间无实心隔断。
-            if dy < 0 {
-                let side_clear = !is_solid_obstacle(terrain, IVec3::new(target.x + dx, target.y, target.z + dz));
-                if !side_clear && !bottom_clear {
-                    continue;
-                }
-                let mut blocked = false;
-                for cy in (g.y + 1)..target.y {
-                    if is_solid_obstacle(terrain, IVec3::new(g.x, cy, g.z)) {
-                        blocked = true;
-                        break;
-                    }
-                }
-                if blocked {
-                    continue;
-                }
-            }
-            goals.push(g);
         }
     }
     goals
+}
+
+//现有落脚点和计划搭设的地基站板使用相同的挥镐净空。
+pub(crate) fn clear_swing(terrain: &VoxelWorld, target: IVec3, stand: IVec3) -> bool {
+    if stand.y > target.y { return !is_solid_obstacle(terrain, target + IVec3::Y); }
+    if stand.y == target.y { return true; }
+    (!is_solid_obstacle(terrain, stand.with_y(target.y)) || !is_solid_obstacle(terrain, target - IVec3::Y))
+        && (stand.y + 1..target.y).all(|y| !is_solid_obstacle(terrain, stand.with_y(y)))
 }

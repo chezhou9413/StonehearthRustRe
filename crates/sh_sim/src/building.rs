@@ -5,6 +5,9 @@ use sh_assets::building_template::{BuildMaterial, BuildVoxelKind, CompiledBluepr
 
 use crate::storage::{ContainerStorage, ItemQuality};
 
+mod index;
+pub(crate) use index::BuildingIndex;
+
 // 建筑工地的原版生命周期：规划蓝图 -> 清障 -> 砌筑（支持暂停）-> 安装门窗家具 -> 拆脚手架 -> 竣工
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ConstructionPhase {
@@ -67,11 +70,17 @@ pub struct ScaffoldCell {
     pub skip_until: f32,
 }
 
-// 供居民上下攀爬脚手架的木梯格
+//供居民上下攀爬脚手架的木梯格。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LadderCell {
     pub cell: IVec3,
     pub normal_xz: IVec2,
+    //接梯期间记录要接通的楼面格，连通区编号会随施工改变。
+    #[serde(skip)]
+    pub(crate) landing: Option<IVec3>,
+    //只在接梯工单内沿用计划高度，中断或读档后按真实梯顶重新选路。
+    #[serde(skip)]
+    pub(crate) target_y: i32,
     pub built: bool,
     pub removed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -115,6 +124,9 @@ pub struct ConstructionSite {
     //由工地体素和地面重新推导，存档和联机不用携带整张依赖图。
     #[serde(skip)]
     pub(crate) plan: crate::build_scheduler::plan::Plan,
+    //由实际砌块恢复，存档与联机只保留原始结构。
+    #[serde(skip)]
+    value: index::BuildingValue,
     pub(crate) unveil: Option<crate::build_scheduler::completion::Unveil>,
     pub voxels: Vec<SiteVoxel>,
     pub scaffolds: Vec<ScaffoldCell>,
@@ -124,6 +136,9 @@ pub struct ConstructionSite {
     pub excavation: Vec<crate::mining::MiningCell>,
     #[serde(skip)]
     pub mesh_dirty: bool,
+    //正常砌筑只记录本帧变动的世界高度，读档、拆除和替换图纸仍整栋重建。
+    #[serde(skip)]
+    pub changed_rows: Vec<i32>,
     pub free_build: bool,
     pub missing_reason: Option<String>,
     #[serde(default)]
@@ -138,19 +153,6 @@ impl ConstructionSite {
         if self.phase == ConstructionPhase::Paused {
             self.paused_resume_phase.unwrap_or(self.phase)
         } else { self.phase }
-    }
-
-    //每个构件单独取整，正在建造或拆除时只统计仍在原位的格子。
-    pub(crate) fn net_worth(&self, resources: &sh_assets::defs::ResourceCatalog) -> u32 {
-        let multiplier = resources.vanilla.as_ref().map_or(2.0, |v| v.constants.structure_worth);
-        let mut areas = Vec::<u32>::new();
-        for v in self.voxels.iter().filter(|v| v.placed) {
-            let id = v.structure as usize;
-            if areas.len() <= id { areas.resize(id + 1, 0); }
-            areas[id] += 1;
-        }
-        areas.into_iter().filter(|&n| n != 0)
-            .map(|n| (f64::from(n) * multiplier).powf(0.7).round() as u32).sum()
     }
 
     //原版模板与手绘图纸都已保留独立墙段。压缩编号时不再把转角柱拆成新构件。
@@ -213,6 +215,7 @@ impl ConstructionSite {
             demolition_time: 0.0,
             plan_steps: 0,
             plan: Default::default(),
+            value: Default::default(),
             unveil: None,
             voxels,
             scaffolds: Vec::new(),
@@ -221,6 +224,7 @@ impl ConstructionSite {
             clear_nodes: Vec::new(),
             excavation: Vec::new(),
             mesh_dirty: true,
+            changed_rows: Vec::new(),
             free_build: false,
             missing_reason: None,
             paused_resume_phase: None,
@@ -263,16 +267,11 @@ impl ConstructionSite {
         counts
     }
 
-    // 返回当前尚未砌筑的最低楼层 Y 坐标
-    pub fn active_build_y(&self) -> Option<i32> {
-        self.voxels
-            .iter()
-            .filter(|v| !v.placed)
-            .map(|v| v.world_cell.y)
-            .min()
-    }
-
+    //派工与进度面板共用计划的剩余数量，未恢复计划的工地按实际砌块统计。
     pub fn placed_voxel_count(&self) -> usize {
+        if let Some(left) = self.plan.remaining_materials() {
+            return self.voxels.len() - left.into_iter().sum::<u32>() as usize;
+        }
         self.voxels.iter().filter(|v| v.placed).count()
     }
 
@@ -280,6 +279,12 @@ impl ConstructionSite {
     pub(crate) fn has_supports(&self) -> bool {
         self.scaffolds.iter().any(|s| s.built && !s.removed)
             || self.ladders.iter().any(|l| l.built && !l.removed)
+    }
+
+    //搭设中的通道尚未写入寻路网格，等待下一节落成再判定是否断路。
+    pub(crate) fn building_access(&self) -> bool {
+        self.ladders.iter().any(|l| !l.built && l.reserved_by.is_some())
+            || self.scaffolds.iter().any(|s| !s.built && s.reserved_by.is_some())
     }
 
     //只统计已经搭好、尚未拆除的支架和临时木梯。

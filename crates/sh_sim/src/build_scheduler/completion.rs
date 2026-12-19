@@ -44,7 +44,9 @@ pub(super) fn begin(world: &mut GameWorld, index: usize) {
     //每份计划都先检查工坊。脚手架搭设属于砌筑，接梯和中途拆架按依赖轮次单独计数。
     let support = site.plan.support_steps(&site.ladders, &site.scaffolds);
     site.plan_steps += 1 + site.plan.rounds + support;
-    site.plan = Default::default();
+    //施工工序已经结束，楼上的工人仍需沿刚才的通道下楼。
+    let retreat = std::mem::take(&mut site.plan).retreat;
+    site.plan.retreat = retreat;
     let celebrate = site.plan_steps > rules.min_plan_nodes
         && world.sim_time - site.started_at > rules.min_game_hours * SIM_SECONDS_PER_HOUR;
     site.phase = ConstructionPhase::TeardownScaffolding;
@@ -75,7 +77,7 @@ pub(super) fn begin(world: &mut GameWorld, index: usize) {
     for (i, start) in guests {
         if goals.is_empty() { break; }
         if !world.topology.are_connected(start, root) { continue; }
-        let Some(path) = find_path_to_any(&world.terrain, start, &goals) else { continue };
+        let Some(path) = world.site_path(start, &goals) else { continue };
         let goal = path.last().copied().unwrap_or(start);
         goals.retain(|p| *p != goal);
         crate::survival_tasks::drop_held_item_now(world, i);
@@ -128,19 +130,24 @@ pub(super) fn clear_supports(world: &mut GameWorld, index: usize) -> bool {
     //拆楼时连低处悬空的地板也会消失，住户和过路人都要先离开。
     let demolishing = site.phase == ConstructionPhase::Demolishing;
     if !demolishing { site.check_exits(&world.terrain, &world.citizens, &world.standalone_ladders); }
-    let mut above = world.citizens.iter().map(|c| c.cell_pos())
-        .filter(|&p| super::needs_exit(&world.terrain, site, p));
+    let mut above = world.citizens.iter().map(|c| (c.id, c.cell_pos()))
+        .filter(|&(_, p)| super::needs_exit(&world.terrain, site, p));
     let mut blocked = Vec::new();
+    let mut stranded = None;
     let mut exiting = false;
     if let Some(first) = above.next() {
-        let exits = collect_exterior_ground_cells(&world.terrain, site, first);
-        for feet in std::iter::once(first).chain(above) {
-            if !world.topology.any_connected(feet, &exits) { blocked.push(feet); }
+        let exits = collect_exterior_ground_cells(&world.terrain, site, first.1);
+        for (id, feet) in std::iter::once(first).chain(above) {
+            if !world.topology.any_connected(feet, &exits) {
+                stranded.get_or_insert(id);
+                blocked.push(feet);
+            }
         }
         exiting = demolishing || site.has_supports();
     } else if demolishing && !site.has_supports() {
         exiting = super::demolition::layer_in_use(site, &world.citizens);
     }
+    site.plan.retreat.stranded = stranded;
     let reason = if !blocked.is_empty() { Some("撤离路线受阻，等待接梯") }
         else if exiting && demolishing { Some("等待居民下楼") } else { None };
     if blocked != site.unreachable_cells || site.missing_reason.as_deref() != reason {
@@ -189,11 +196,9 @@ pub(super) fn advance(world: &mut GameWorld, index: usize) {
         let cleared = (previous / interval) as u32 != (state.elapsed / interval) as u32 && clear_supports(world, index);
         if done {
             if state.celebrate { dismiss(world, id); state.celebrate = false; }
-            let site = &mut world.buildings[index];
             if cleared {
-                site.phase = ConstructionPhase::Completed;
-                site.unveil = None;
-                site.plan = Default::default();
+                world.complete_building(index);
+                let site = &world.buildings[index];
                 world.events.push(SimEvent::BuildingCompleted { pos: site.center_world(), site_id: site.id, owner: site.owner });
                 world.rev_world_state = world.rev_world_state.wrapping_add(1);
                 world.ledger.mark_dirty();
@@ -237,7 +242,7 @@ fn stroll(world: &mut GameWorld, index: usize, i: usize) {
 
 //揭幕前面向建筑，到场后按动作实际时长交替庆祝和走动。
 pub(crate) fn participate(world: &mut GameWorld, i: usize, site_id: u32, round: u8, budget: &mut usize) {
-    let Some(index) = world.buildings.iter().position(|s| s.id == site_id && s.phase == ConstructionPhase::TeardownScaffolding) else {
+    let Some(index) = world.building_index(site_id).filter(|&i| world.buildings[i].phase == ConstructionPhase::TeardownScaffolding) else {
         world.citizens[i].task = CitizenTask::Idle;
         return;
     };

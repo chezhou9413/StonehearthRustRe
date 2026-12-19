@@ -100,6 +100,7 @@ impl TaskGroupMask {
     pub const HEALING: u32 = 1 << 15;
     pub const CLEAR_ITEM: u32 = 1 << 16;
     pub const FARMING_HARVEST: u32 = 1 << 17;
+    pub const LIGHT_FIRE: u32 = 1 << 18;
 
     #[inline]
     pub fn has(self, bit: u32) -> bool {
@@ -264,7 +265,8 @@ pub(super) fn read_task_groups(doc: &Value, job_alias: &str) -> crate::error::Re
             } else if s.ends_with(":restock") {
                 mask |= TaskGroupMask::RESTOCK;
             } else if s.ends_with(":placement") {
-                mask |= TaskGroupMask::PLACEMENT;
+                //原版同一职业任务组授予安装和点火资格，名册可分别控制这两项工作。
+                mask |= TaskGroupMask::PLACEMENT | TaskGroupMask::LIGHT_FIRE;
             } else if s.ends_with(":build") {
                 mask |= TaskGroupMask::BUILD;
             } else if s.ends_with(":mining") {

@@ -1,6 +1,6 @@
 use sh_assets::{AssetDatabase, AssetPaths};
 use sh_assets::defs::CatalogKeys;
-use sh_assets::mod_manager::{ModConfig, ModIssueSeverity, create_sample_mod_scaffold, discover_all_mods, reconcile_config};
+use sh_assets::mod_manager::{ ModIssueSeverity, create_sample_mod_scaffold, discover_all_mods, reconcile_config};
 use sh_mods::ModRuntime;
 
 use super::RunningState;
@@ -47,17 +47,30 @@ pub(super) fn scan(
     Ok(())
 }
 
+//扫描和应用失败时保留错误，原有模组配置和世界不被替换。
+pub(super) fn feedback(state: &mut RunningState, result: Result<(), String>) {
+    use crate::audio::SfxKind;
+    match result {
+        Ok(()) => state.audio.play_ui(SfxKind::UiConfirm),
+        Err(err) => {
+            sh_assets::logger::push_log(sh_assets::logger::LogLevel::Error, "mods", err.clone());
+            if state.ui_state.show_mods_panel {
+                state.ui_state.mod_reload_error = Some(err);
+                state.ui_state.mod_detail_tab = 1;
+            } else {
+                state.ui_state.save_feedback = Some(err);
+            }
+            state.audio.play_ui(SfxKind::UiCancel);
+        }
+    }
+}
+
 //全部检查通过才保存和切换。失败时词典自动还原，当前世界仍引用原有资源。
-pub(super) fn apply(
-    state: &mut RunningState, assets: &mut AssetDatabase, paths: &AssetPaths, cfg: &ModConfig,
-) -> Result<(), String> {
-    let (db, locales) = AssetDatabase::open_with_config(paths, &state.settings.language, cfg)
-        .map_err(|err| err.to_string())?;
+pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded: super::loading::Loaded) -> Result<(), String> {
+    let (db, locales) = loaded;
+    super::loading::draw_reload(state, assets, 80, "检查世界与联机内容兼容性");
     if let Some(issue) = db.mod_issues.iter().find(|i| i.severity == ModIssueSeverity::Error) {
         return Err(issue.message.clone());
-    }
-    if let Some(ns) = cfg.active_order.iter().find(|ns| !db.mod_config.active_order.contains(ns)) {
-        return Err(format!("应用时已找不到模组 {ns}，请重新扫描。"));
     }
     if state.remote_client.is_some() || state.host_server.is_some() {
         sh_net::SessionCatalog::capture(&state.world.resources, &state.world.crops)
@@ -70,10 +83,13 @@ pub(super) fn apply(
     }
     let recipe_book = state.world.prepare_recipe_book(&db.resources)?;
     let scripts = ModRuntime::load(&db);
+    super::loading::draw_reload(state, assets, 85, "加载模型与骨骼动画");
     let models = ModelCache::load(&state.renderer.device, &db)?;
+    super::loading::draw_reload(state, assets, 91, "加载特效、界面与活动标记");
     let particles = crate::vfx::ParticleSystem::load(&state.renderer.device, &db, &models)?;
     let textures = UiTextures::load(&state.egui_ctx, &db)?;
     let activity_overlays = state.renderer.prepare_activity_overlays(&db)?;
+    super::loading::draw_reload(state, assets, 97, "保存加载顺序并切换内容");
     db.mod_config.save(&state.project_root)?;
     locales.commit();
 
@@ -117,5 +133,6 @@ pub(super) fn apply(
     state.ui_state.mod_draft_config = Some(assets.mod_config.clone());
     state.ui_state.scanned_mods = None;
     state.ui_state.save_mod_review = None;
+    log::info!(target: "mods", "[100%] 已应用模组配置");
     Ok(())
 }

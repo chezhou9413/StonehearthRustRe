@@ -105,7 +105,7 @@ impl RunningState {
                 marks.construction_issue(p);
             }
         }
-        for site in self.world.buildings.iter().filter(|s| !s.unreachable_cells.is_empty()) {
+        for site in self.world.unfinished_buildings().filter(|s| !s.unreachable_cells.is_empty()) {
             if self.renderer.scene.building_alerts.mark(&mut marks, site, self.last_frame) { continue; }
             if self.selected == Some(SelectedTarget::Building(site.id)) {
                 for &p in &site.unreachable_cells { marks.construction_issue(p); }

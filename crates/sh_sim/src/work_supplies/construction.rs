@@ -143,8 +143,8 @@ impl GameWorld {
 //派工时检查该工序的实物是否已经送达。
 pub(crate) fn needs_build_delivery(world: &GameWorld, kind: BuildWorkKind) -> bool {
     match kind {
-        BuildWorkKind::BuildVoxel { site_id, .. } => world.buildings.iter().any(|s| s.id == site_id && !s.free_build),
-        BuildWorkKind::PlaceSiteFixture { site_id, idx } => world.buildings.iter().find(|s| s.id == site_id).is_some_and(|s| {
+        BuildWorkKind::BuildVoxel { site_id, .. } => world.building(site_id).is_some_and(|s| !s.free_build),
+        BuildWorkKind::PlaceSiteFixture { site_id, idx } => world.building(site_id).is_some_and(|s| {
             !s.free_build && s.fixtures.get(idx).is_some_and(|f| !f.delivered_to_site())
         }),
         _ => false,

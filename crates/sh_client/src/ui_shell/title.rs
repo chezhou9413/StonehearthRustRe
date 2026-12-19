@@ -8,7 +8,8 @@ use sh_sim::{EmbarkConfig, KingdomKind, SaveSlotMeta, StressScenario};
 
 use super::about::draw_about;
 use crate::audio::AudioEngine;
-use crate::ui::{UiActions, UiState};
+use crate::stress_bench::ConstructionTest;
+use crate::ui::{AboutTab, DebugScene, UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_shell_kit::{Stage1080, paint_outlined_text, sh_flat_button};
 
@@ -189,7 +190,7 @@ pub fn draw_title_screen(
                 match idx {
                     0 => {
                         state.show_about_panel = true;
-                        state.about_tab = 0;
+                        state.about_tab = AboutTab::Version;
                     }
                     1 => state.show_settings_panel = true,
                     _ => actions.exit_app = true,
@@ -219,10 +220,19 @@ pub fn draw_title_screen(
         }
         paint_outlined_text(
             ui.painter(),
-            badge.left_center() + egui::vec2(72.0 * s, 0.0),
+            badge.left_center() + egui::vec2(72.0 * s, -10.0 * s),
             Align2::LEFT_CENTER,
             "客户端工具",
             stage.font(18.0),
+            Color32::WHITE,
+            s,
+        );
+        paint_outlined_text(
+            ui.painter(),
+            badge.left_center() + egui::vec2(72.0 * s, 11.0 * s),
+            Align2::LEFT_CENTER,
+            concat!("v", env!("CARGO_PKG_VERSION")),
+            stage.font(16.0),
             Color32::WHITE,
             s,
         );
@@ -266,13 +276,16 @@ pub fn draw_title_screen(
                     actions.quick_embark = true;
                     ui.memory_mut(|m| m.close_popup());
                 }
-                if crate::ui_game_skin::skin_button(ui, tex, assets, "殖民地压测 (500人)", size, false).clicked() {
-                    actions.start_stress_test = Some(StressScenario::Colony500);
-                    ui.memory_mut(|m| m.close_popup());
-                }
-                if crate::ui_game_skin::skin_button(ui, tex, assets, "大战压测 (500v500)", size, false).clicked() {
-                    actions.start_stress_test = Some(StressScenario::Battle500v500);
-                    ui.memory_mut(|m| m.close_popup());
+                for (label, scene) in [
+                    ("建造测试 (20人)", DebugScene::Construction(ConstructionTest::Inn)),
+                    ("炮楼压测 (50人)", DebugScene::Construction(ConstructionTest::Tower)),
+                    ("殖民地压测 (500人)", DebugScene::Stress(StressScenario::Colony500)),
+                    ("大战压测 (500v500)", DebugScene::Stress(StressScenario::Battle500v500)),
+                ] {
+                    if crate::ui_game_skin::skin_button(ui, tex, assets, label, size, false).clicked() {
+                        actions.start_debug_scene = Some(scene);
+                        ui.memory_mut(|m| m.close_popup());
+                    }
                 }
                 if crate::ui_game_skin::skin_button(ui, tex, assets, "实时日志 [F11]", size, false).clicked() {
                     state.show_dev_log = true;

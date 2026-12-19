@@ -41,7 +41,7 @@ impl GameWorld {
 
     //送货只避开施工会占据的格子，室内未占用的地面和其他楼层仍可收货。
     pub(crate) fn construction_at(&self, cell: IVec3) -> bool {
-        for site in &self.buildings {
+        for site in self.unfinished_buildings() {
             if !matches!(site.work_phase(), ConstructionPhase::Clearing | ConstructionPhase::Building
                 | ConstructionPhase::PlacingFixtures) { continue; }
             if self.site_occupies(site, cell) { return true; }
@@ -85,7 +85,13 @@ impl GameWorld {
     //设计中的门窗可能伸出主体边界，支架和未安装的配件需在结构包围盒之外另查。
     pub(crate) fn site_placement_error(&self, area: Area, replacing: Option<u32>,
         test: impl Fn(IVec3) -> bool) -> Option<&'static str> {
-        for site in &self.buildings {
+        let mut candidates = self.building_candidates(area.min, area.max);
+        //未竣工的外挑配件和梯架可能越出主体占地。
+        candidates.extend_from_slice(&self.spatial.buildings.open);
+        candidates.sort_unstable();
+        candidates.dedup();
+        for i in candidates {
+            let site = &self.buildings[i];
             if replacing == Some(site.id) { continue; }
             if site.scaffolds.iter().any(|s| !s.removed && (s.built || s.reserved_by.is_some()) && test(s.cell))
                 || site.ladders.iter().any(|l| !l.removed && (l.built || l.reserved_by.is_some()) && test(l.cell)) {

@@ -497,6 +497,12 @@ pub fn draw_settlement_screen(
 #[allow(clippy::too_many_arguments)]
 pub fn draw_loading_screen(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, progress: f32,
     stage_text: &str, _town_name: &str, _loading_time: f32, bg_seed: usize) {
+    loading_page(ctx, progress, stage_text, None, bg_seed, |path| tex.get_or_load_icon(ctx, assets, path));
+}
+
+//世界生成与模组加载共用原版画卷、字体、进度框和九宫格填充。
+pub(crate) fn loading_page(ctx: &Context, progress: f32, stage_text: &str, details: Option<&str>,
+    bg_seed: usize, mut texture: impl FnMut(&'static str) -> Option<TextureHandle>) {
     let screen = ctx.screen_rect();
     let stage = Stage1080::from_screen(screen);
     let s = stage.scale;
@@ -506,24 +512,35 @@ pub fn draw_loading_screen(ctx: &Context, tex: &mut UiTextures, assets: &AssetDa
         p.rect_filled(screen, 0.0, Color32::BLACK);
         for (path, alpha) in [("stonehearth/ui/shell/loading_screen/images/bg.jpg", 255),
             (LOADING_BACKGROUNDS[bg_seed % LOADING_BACKGROUNDS.len()], 128)] {
-            if let Some(art) = tex.get_or_load_icon(ctx, assets, path) {
+            if let Some(art) = texture(path) {
                 let fit = screen.size() / art.size_vec2();
                 let dest = Rect::from_center_size(screen.center(), art.size_vec2()*fit.x.min(fit.y));
                 p.image(art.id(), dest, uv, Color32::from_white_alpha(alpha));
             }
         }
         let frame = Rect::from_center_size(screen.center(), Vec2::new(409.0,93.0)*s);
-        if let Some(texture) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/shell/loading_screen/images/progress_frame.png") {
+        if let Some(texture) = texture("stonehearth/ui/shell/loading_screen/images/progress_frame.png") {
             p.image(texture.id(), frame, uv, Color32::WHITE);
         }
         let bar = Rect::from_min_size(frame.min + egui::vec2(15.0,11.0)*s, egui::vec2(380.0,50.0)*s);
         let width = bar.width()*progress.clamp(0.0,1.0);
-        if width > 0.0 && let Some(meter) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/root/css/images/progressbar/meter.png") {
+        if width > 0.0 && let Some(meter) = texture("stonehearth/ui/root/css/images/progressbar/meter.png") {
             let fill = Rect::from_min_size(bar.min, Vec2::new(width,bar.height()));
             paint_nine_slice(p, fill, &meter, [5.0,5.0,5.0,10.0], s, Color32::WHITE);
         }
         paint_outlined_text(p, frame.center_top()+egui::vec2(0.0,24.0*s), Align2::CENTER_TOP, stage_text,
             crate::ui_game_skin::control_font(18.0*s), Color32::WHITE, s);
+        if let Some(detail) = details {
+            let galley = p.layout(detail.to_owned(), stage.font(23.0), Color32::WHITE, 1100.0*s);
+            let area = Rect::from_center_size(frame.center_bottom() + egui::vec2(0.0, 120.0*s),
+                egui::vec2(1130.0*s, 220.0*s));
+            let pos = egui::pos2(area.center().x - galley.size().x/2.0, area.top()+10.0*s);
+            let text = p.with_clip_rect(area);
+            for delta in [egui::vec2(-s, 0.0), egui::vec2(s, 0.0), egui::vec2(0.0, s), egui::vec2(0.0, -s)] {
+                text.galley_with_override_text_color(pos + delta, galley.clone(), Color32::BLACK);
+            }
+            text.galley(pos, galley, Color32::WHITE);
+        }
         paint_outlined_text(p, screen.center_bottom()-egui::vec2(0.0,70.0*s), Align2::CENTER_BOTTOM,
             LOADING_TIPS[bg_seed % LOADING_TIPS.len()], stage.font(22.0), Color32::WHITE, 1.5*s);
     });

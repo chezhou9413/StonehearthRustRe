@@ -138,7 +138,7 @@ pub(super) fn load(state: &mut RunningState, assets: &AssetDatabase, slot: Strin
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let result = load_world_from_slot(&root, &slot, resources, crops)
-            .map(|world| LoadedWorldPayload { world, stress_init: None });
+            .map(|world| LoadedWorldPayload { world, debug_init: None });
         let _ = tx.send(result);
     });
     state.loader = Some(AsyncWorldLoader {

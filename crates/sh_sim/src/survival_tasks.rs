@@ -19,7 +19,6 @@ pub(crate) use medicine::{step_medication, try_dispatch_medic, reroute_medic};
 use crate::building::PlacedFurniture;
 use crate::ecology::BulletinKind;
 use crate::entity::{AnimState, CitizenTask};
-use crate::pathfinder::find_path_to_any;
 use crate::scheduler::interrupt_citizen_task;
 use crate::survival::BubbleKind;
 use crate::world::GameWorld;
@@ -143,7 +142,7 @@ fn available_bed(world: &GameWorld, start: IVec3, user: usize, for_injury: bool)
         if !world.topology.any_connected(start, &stands) {
             continue;
         }
-        if let Some(path) = find_path_to_any(&world.terrain, start, &stands) {
+        if let Some(path) = world.site_path(start, &stands) {
             return Some((f.id, f.cell, path));
         }
     }

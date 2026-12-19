@@ -459,7 +459,42 @@ pub fn local_appeal_score_personal(world: &GameWorld, pos: glam::Vec3, prefs: Op
     sample_appeal(world, world.territory_at(pos), pos, prefs, None)
 }
 
-//居民走进新区域时同时记录见到的物品。单独对餐桌、卧室或工作地点打分时不记录话题。
+impl GameWorld {
+    //只有居民需要重新观察周围时才刷新索引，增删或移动物件会使对应图层失效。
+    pub(crate) fn sync_appeal_index(&mut self) {
+        let grid = &mut self.spatial;
+        let size = (self.terrain.size_x(), self.terrain.size_z());
+        let fixtures = Some((grid.layout.furniture, self.furniture.len()));
+        if grid.appeal_furniture != fixtures {
+            grid.furniture.reset(size.0, size.1);
+            for (i, f) in self.furniture.iter().enumerate() {
+                grid.furniture.insert(i, f.pos.x.floor() as i32, f.pos.z.floor() as i32);
+            }
+            grid.appeal_furniture = fixtures;
+        }
+        let items = Some((grid.layout.items, self.dropped_items.len()));
+        if grid.appeal_items != items {
+            grid.loose_items.reset(size.0, size.1);
+            for (i, item) in self.dropped_items.iter().enumerate() {
+                grid.loose_items.insert(i, item.pos.x.floor() as i32, item.pos.z.floor() as i32);
+            }
+            grid.appeal_items = items;
+        }
+    }
+}
+
+//保持原数组顺序，物品偏好和加分在索引更新前后完全一致。
+fn nearby<'a, T>(layer: &crate::nav::SpatialLayer, current: bool, entries: &'a [T], eye: glam::Vec3, radius: f32)
+    -> impl Iterator<Item = &'a T> {
+    let mut indices = Vec::new();
+    if current {
+        layer.query_radius(eye, radius, &mut indices);
+        indices.sort_unstable();
+    }
+    entries.iter().take(if current { 0 } else { entries.len() }).chain(indices.into_iter().map(|i| &entries[i]))
+}
+
+//居民、访客和场所任务按同一个半径统计家具与物资。
 pub(crate) fn sample_appeal(
     world: &GameWorld,
     owner: u8,
@@ -467,6 +502,7 @@ pub(crate) fn sample_appeal(
     mut prefs: Option<&mut ItemPreferences>,
     mut seen: Option<&mut Vec<ResourceId>>,
 ) -> f32 {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::sample_appeal"));
     let plant_mult = world.town(owner).plant_appeal_mult();
     let rules = &world.resources.mood_rules().appeal;
     let radius_squared = (rules.radius * rules.radius) as f32;
@@ -474,7 +510,9 @@ pub(crate) fn sample_appeal(
     let mut loved = None;
     let mut liked = Vec::new();
     let eye = if prefs.is_some() { pos + glam::Vec3::Y * 2.0 } else { pos };
-    for f in &world.furniture {
+    let grid = &world.spatial;
+    let fixtures = grid.appeal_furniture == Some((grid.layout.furniture, world.furniture.len()));
+    for f in nearby(&grid.furniture, fixtures, &world.furniture, eye, rules.radius as f32) {
         if !f.built {
             continue;
         }
@@ -514,7 +552,8 @@ pub(crate) fn sample_appeal(
         //住房任务单独核算陈设，不把附近的树林算作房间装饰。
         score += world.corruption_appeal(eye, radius_squared);
     }
-    for item in &world.dropped_items {
+    let items = grid.appeal_items == Some((grid.layout.items, world.dropped_items.len()));
+    for item in nearby(&grid.loose_items, items, &world.dropped_items, eye, rules.radius as f32) {
         if item.pos.distance_squared(eye) <= radius_squared {
             let def = world.resources.get(item.kind);
             if def.meta.appeal < 0.0 {

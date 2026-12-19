@@ -1,4 +1,4 @@
-# 战斗技能、状态与战术 · API 6
+# 战斗技能、状态与战术
 
 [铜翼哨队 · 枪手](gunner/README.md) 展示远程主手、战斗专长、战绩组件和人物面板。[战斗定义](gunner/data/combat.json) 提供屏息凝神，[DLL](gunner/src/lib.rs) 读取当前武器、记录命中和击杀，并为六级枪手调整伤害。
 
@@ -19,7 +19,7 @@
 
 ## 编写战斗定义
 
-清单顶层添加 `"combat_defs": "file(data/combat.json)"`。数据包可独立定义效果和自动技能。需要自定义逻辑时再配置 `native`，并将 `min_api` 设为 6。技能和状态的 `id` 都使用本包完整标识，`label` 填显示名。引用状态可用本包局部名或其他包的完整标识。
+清单顶层添加 `"combat_defs": "file(data/combat.json)"`。数据包可独立定义效果和自动技能。需要自定义逻辑时，在清单中配置[原生入口](README.md#原生入口)。技能和状态的 `id` 都使用本包完整标识，`label` 填显示名。引用状态可用本包局部名或其他包的完整标识。
 
 ```json
 {
@@ -84,7 +84,7 @@
 
 ## 事件和数值补丁
 
-- `combat_planner` 在存在敌人的世界每秒模拟时间按城镇执行一次，按可选职业 `subject` 过滤，`input` 为本城匹配人数。示例遍历可见敌人并调用 `COMBAT_FOCUS`。多包建议取较高优先级，同分保留先登记者。玩家点名优先。建议不能绕过防区、姿态、威胁和可达性判断。
+- `combat_planner` 在存在敌人的世界每秒模拟时间按城镇执行一次，按可选职业 `subject` 过滤，`input` 为本城匹配人数。处理器可以遍历可见敌人并调用 `COMBAT_FOCUS`。多包建议取较高优先级，同分保留先登记者。玩家点名优先。建议不能绕过防区、姿态、威胁和可达性判断。
 - `skill_cast` 的 `subject` 为完整技能名，`actor` 为施法者，`input` 为主目标编号，`args` 依次是目标类型、是否自动、冷却步数、波及半径。
 - `status_changed` 的 `subject` 为完整状态名，`actor` 为目标。`input` 是 `STATUS_GAINED`、`STATUS_REFRESHED`、`STATUS_CLEARED` 或 `STATUS_EXPIRED`。`args` 依次是目标类型、原施加者、层数、剩余步数。移除时记录移除前的层数。
 - `combat_hit` 在扣血后通知。`subject` 为关联居民职业，`actor` 为受击者，`input` 为实际损失生命。`args` 依次是来源编号、伤害类型、目标类型和剩余生命。目标可能已经离场，应重新检查选择结果。通知在固定步统一派发，处理通知引发的新战斗事件留到后续模拟步。

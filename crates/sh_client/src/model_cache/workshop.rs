@@ -25,7 +25,7 @@ impl WorkshopModel {
 
     //只有静止帧的设备待机时直接使用合并网格。
     pub fn moving(&self, active: bool) -> bool {
-        self.idle.frames.len() > 2 || (active && self.work.is_some())
+        self.idle.frame_count > 2 || (active && self.work.is_some())
     }
 }
 

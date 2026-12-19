@@ -12,7 +12,10 @@ use crate::survival::{compute_town_morale, compute_town_net_worth, upsert_though
 use crate::voxel_world::VoxelMaterial;
 use crate::world::GameWorld;
 
-// RimWorld 风格开发者动作枚举（可从开发者动作面板一键触发，并完整记录日志）
+mod units;
+pub use units::DevUnit;
+
+//开发者面板提交给模拟层的调试指令。
 #[derive(Debug, Clone)]
 pub enum DevAction {
     AddGold(u32),
@@ -23,6 +26,11 @@ pub enum DevAction {
     HealAndBuffAll,
     LevelUpCitizen(u32),
     LevelUpAllCitizens,
+    MaxCitizenExperience(u32),
+    MaxAllExperience,
+    ForceJob(u32, JobId),
+    AddTrait(u32, String),
+    KillUnit(DevUnit),
     FinishAllBuildings,
     FinishAllFurniture,
     MatureAllCrops,
@@ -57,6 +65,9 @@ impl GameWorld {
     // 执行单条开发者调试指令并返回人类可读执行摘要（写入统一日志）
     pub fn execute_dev_action(&mut self, action: DevAction) -> String {
         match action {
+            DevAction::ForceJob(id, job) => self.dev_force_job(id, job),
+            DevAction::AddTrait(id, uri) => self.dev_add_trait(id, uri),
+            DevAction::KillUnit(target) => self.dev_kill_unit(target),
             DevAction::AddGold(amount) => {
                 self.gold = self.gold.saturating_add(amount);
                 self.refresh_player_summaries();
@@ -114,28 +125,28 @@ impl GameWorld {
                 }
                 format!("已将全部 {} 名居民恢复至满血、满饱食、满心情", self.citizens.len())
             }
-            DevAction::LevelUpCitizen(cid) => {
-                if let Some(i) = self.citizens.iter().position(|c| c.id == cid) {
-                    if self.can_gain_level(i) {
-                        self.raise_job_level(i);
-                        let c = &self.citizens[i];
-                        format!("居民 {} 已升至 Lv.{}", c.name, c.job_level)
-                    } else {
-                        format!("居民 {} 的当前职业不能继续升级", self.citizens[i].name)
-                    }
-                } else {
-                    format!("未找到居民 ID={cid}")
+            DevAction::LevelUpCitizen(cid) | DevAction::MaxCitizenExperience(cid) => {
+                let Some(i) = self.citizens.iter().position(|c| c.id == cid) else {
+                    return format!("未找到居民 ID={cid}");
+                };
+                let to_max = matches!(action, DevAction::MaxCitizenExperience(_));
+                if !self.dev_level_job(i, to_max) {
+                    return format!("居民 {} 的当前职业不能继续升级", self.citizens[i].name);
                 }
-                }
-            DevAction::LevelUpAllCitizens => {
+                let c = &self.citizens[i];
+                format!("居民 {} 的{}已升至 {} 级", c.name, self.job_display_name(c.owner, c.job), c.job_level)
+            }
+            DevAction::LevelUpAllCitizens | DevAction::MaxAllExperience => {
+                let to_max = matches!(action, DevAction::MaxAllExperience);
                 let mut count = 0;
                 for i in 0..self.citizens.len() {
-                    if self.can_gain_level(i) {
-                        self.raise_job_level(i);
-                        count += 1;
-                    }
+                    if self.dev_level_job(i, to_max) { count += 1; }
                 }
-                format!("已将 {count} 名居民提升 1 级职业等级")
+                if to_max {
+                    format!("已将 {count} 名居民的当前职业升至满级，跳过 {} 名无需升级的居民", self.citizens.len() - count)
+                } else {
+                    format!("已将 {count} 名居民提升 1 级职业等级")
+                }
             }
             DevAction::FinishSingleBuilding(site_id) => {
                 let done = self.dev_instant_finish_building(site_id);
@@ -303,12 +314,13 @@ impl GameWorld {
 
     // 上帝模式单座建筑瞬间竣工（砌完所有体素、放齐门窗家具、拆除全部脚手架与木梯）
     pub fn dev_instant_finish_building(&mut self, site_id: u32) -> bool {
-        let Some(idx) = self.buildings.iter().position(|b| b.id == site_id) else {
+        let Some(idx) = self.building_index(site_id) else {
             return false;
         };
         if matches!(self.buildings[idx].phase, ConstructionPhase::Completed | ConstructionPhase::Demolishing) {
             return false;
         }
+        crate::build_scheduler::cancel_site_jobs(self, site_id);
         for i in 0..self.buildings[idx].voxels.len() {
             let v = &mut self.buildings[idx].voxels[i];
             if v.placed { continue; }
@@ -321,26 +333,21 @@ impl GameWorld {
         let center;
         {
             let site = &mut self.buildings[idx];
-            for s in &mut site.scaffolds {
+            for s in &site.scaffolds {
                 if s.built && !s.removed {
                     self.terrain.remove_built_scaffold(s.cell);
                 }
-                s.removed = true;
-                s.reserved_by = None;
             }
-            for l in &mut site.ladders {
+            for l in &site.ladders {
                 if l.built && !l.removed {
                     self.terrain.remove_built_ladder(l.cell);
                 }
-                l.removed = true;
-                l.reserved_by = None;
             }
-            site.phase = ConstructionPhase::Completed;
-            site.plan = Default::default();
-            site.missing_reason = None;
             site.mesh_dirty = true;
             center = site.center_world();
         }
+        self.recount_building(idx);
+        self.complete_building(idx);
         for i in 0..self.buildings[idx].fixtures.len() {
             if !self.buildings[idx].fixtures[i].placed { self.finish_site_fixture(idx, i); }
         }

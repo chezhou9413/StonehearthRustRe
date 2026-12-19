@@ -37,7 +37,6 @@ use crate::building::BuildWorkKind;
 use crate::entity::CitizenTask;
 use crate::jobs::JobId;
 use crate::build_scheduler::stations;
-use crate::pathfinder::find_path_to_any;
 use crate::scheduler::{adjacent_preferred_cells, interrupt_citizen_task};
 use crate::world::GameWorld;
 use glam::{IVec3, Vec3};
@@ -178,7 +177,7 @@ fn begin(
     };
     let camp_path = if account && let Some((_, goals)) = camp_pickup(world, owner)
         && world.topology.any_connected(start, &goals) {
-        let path = find_path_to_any(&world.terrain, start, &goals);
+        let path = world.site_path(start, &goals);
         //营地通路刚被堵住时，改去找实物也要占用一次寻路预算。
         if path.is_none() {
             if *budget == 0 { return; }

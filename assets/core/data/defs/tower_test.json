@@ -1,0 +1,65 @@
+{
+  "name": "赤脊十层炮楼",
+  "stone": [144, 147, 150],
+  "trim": [83, 96, 116],
+  "band": [171, 66, 45],
+  "planks": [167, 120, 74],
+  "steps": [211, 167, 102],
+  "door": "stonehearth:portals:stone_door",
+  "window": "stonehearth:portals:stone_window_frame",
+  "lamp": "stonehearth:decoration:stone_wall_lantern",
+  "turret": "stonehearth:gizmos:small_turret",
+  "brazier": "stonehearth:decoration:tower_brazier",
+  "floors": [
+    [
+      "stonehearth:containers:large_crate", null, "stonehearth:containers:stone_chest",
+      null, null,
+      "stonehearth:containers:stone_chest", null, "stonehearth:containers:large_crate"
+    ],
+    [
+      "stonehearth:carpenter:workbench", "stonehearth:containers:large_crate", "stonehearth:mason:workbench",
+      "stonehearth:weaver:workbench", "stonehearth:potter:workbench",
+      "stonehearth:containers:small_crate", "stonehearth:furniture:writing_desk", "stonehearth:containers:small_crate"
+    ],
+    [
+      "stonehearth:engineer:workbench", "stonehearth:containers:stone_chest", "stonehearth:blacksmith:workbench",
+      "stonehearth:containers:large_crate", "stonehearth:containers:large_crate",
+      "stonehearth:blacksmith:workbench", "stonehearth:containers:stone_chest", "stonehearth:engineer:workbench"
+    ],
+    [
+      "stonehearth:cook:oven", "stonehearth:cook:workbench", "stonehearth:cook:oven",
+      "stonehearth:containers:large_crate", "stonehearth:containers:large_crate",
+      "stonehearth:furniture:stone_table", "stonehearth:cook:workbench", "stonehearth:furniture:stone_table"
+    ],
+    [
+      "stonehearth:furniture:bench", "stonehearth:furniture:dining_table", "stonehearth:furniture:bench",
+      "stonehearth:furniture:dining_table", "stonehearth:furniture:dining_table",
+      "stonehearth:furniture:bench", "stonehearth:furniture:dining_table", "stonehearth:furniture:bench"
+    ],
+    [
+      "stonehearth:furniture:comfy_bed", "stonehearth:herbalist:workbench", "stonehearth:furniture:comfy_bed",
+      "stonehearth:containers:leather_bound_chest", "stonehearth:containers:leather_bound_chest",
+      "stonehearth:furniture:comfy_bed", "stonehearth:furniture:dresser", "stonehearth:furniture:comfy_bed"
+    ],
+    [
+      "stonehearth:furniture:comfy_bed", "stonehearth:furniture:dresser", "stonehearth:furniture:comfy_bed",
+      "stonehearth:furniture:comfy_bed", "stonehearth:furniture:comfy_bed",
+      "stonehearth:furniture:comfy_bed", "stonehearth:furniture:dresser", "stonehearth:furniture:comfy_bed"
+    ],
+    [
+      "stonehearth:furniture:comfy_bed", "stonehearth:containers:leather_bound_chest", "stonehearth:furniture:comfy_bed",
+      "stonehearth:furniture:comfy_bed", "stonehearth:furniture:comfy_bed",
+      "stonehearth:furniture:comfy_bed", "stonehearth:containers:leather_bound_chest", "stonehearth:furniture:comfy_bed"
+    ],
+    [
+      "stonehearth:furniture:comfy_bed", "stonehearth:furniture:writing_desk", "stonehearth:furniture:comfy_bed",
+      "stonehearth:furniture:dresser", "stonehearth:furniture:dresser",
+      "stonehearth:furniture:comfy_bed", "stonehearth:furniture:writing_desk", "stonehearth:furniture:comfy_bed"
+    ],
+    [
+      "stonehearth:furniture:stone_bench", "stonehearth:furniture:writing_desk", "stonehearth:furniture:stone_bench",
+      "stonehearth:furniture:stone_table", "stonehearth:furniture:stone_table",
+      "stonehearth:containers:stone_chest", "stonehearth:engineer:workbench", "stonehearth:containers:stone_chest"
+    ]
+  ]
+}

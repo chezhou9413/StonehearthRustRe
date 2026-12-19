@@ -58,7 +58,7 @@ impl BuildingAlerts {
         self.last = Some(now);
         let delay = Duration::from_secs(u64::from(assets.building_monitor.blocked_seconds.get()));
         let mut inventory = HashMap::new();
-        for site in world.buildings.iter().filter(|s| monitored(s)) {
+        for site in world.unfinished_buildings().filter(|s| monitored(s)) {
             let clearing = site.phase == ConstructionPhase::Clearing;
             //清障和撤离阶段不检查砌筑缺料，避免未来建材缺口盖住当前受阻提示。
             let supply = if clearing || site.phase.evacuating() { Default::default() } else { world.site_materials(site) };
@@ -108,7 +108,7 @@ impl BuildingAlerts {
 
     //每帧按当前工地位置投影，断路恢复后仍缺料的工地保留无声标记。
     pub fn visible<'a>(&'a self, world: &'a GameWorld) -> impl Iterator<Item = (&'a ConstructionSite, Notice)> + 'a {
-        world.buildings.iter().filter(|s| monitored(s)).filter_map(|site| {
+        world.unfinished_buildings().filter(|s| monitored(s)).filter_map(|site| {
             let record = self.sites.get(&site.id)?;
             if record.blocked && !site.unreachable_cells.is_empty() {
                 Some((site, Notice::Blocked))

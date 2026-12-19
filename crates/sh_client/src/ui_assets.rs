@@ -147,6 +147,7 @@ impl UiTextures {
         if let Some(entry) = self.dynamic_icons.get(key) {
             return entry.clone();
         }
+        let _timing = sh_assets::profile::subsystem("界面图标首次载入", concat!(module_path!(), "::load_icon_variant"));
         let loaded = assets.read_media(resolved)
             .or_else(|_| if resolved != vfs_path { assets.read_media(vfs_path) } else { Err(sh_assets::error::AssetError::NotFound(resolved.to_owned())) })
             .inspect_err(|e| log::warn!("读取图标 {resolved} 失败，{e}")).ok()

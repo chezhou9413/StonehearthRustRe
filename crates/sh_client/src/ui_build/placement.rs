@@ -276,7 +276,7 @@ pub fn draw_furniture_catalog_window(
                     crate::ui_tutorial::highlight(ui, search.response.rect, "清空搜索框", "在库存中查找木匠工作台。", 80.0);
                 }
             }
-            if ordered { ui.label("已安排摆放木匠工作台，等待居民搬运安装。"); }
+            if ordered { ui.label("木匠工作台已下单，由勾选“建造”的居民取件安装。"); }
             ui.add_space(6.0);
             //扣除凹槽边框内边距后计算列数与格宽，保证窄屏与图标严格落在分配区域内。
             const HEADER_H: f32 = 32.0;

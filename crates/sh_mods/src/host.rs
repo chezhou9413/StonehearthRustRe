@@ -97,7 +97,6 @@ impl<'a> Host<'a> {
     //拒绝无法识别的命令和跨包定时器，避免用错误的职业或营地替代。
     fn handle(&mut self, op: u32, a: &str, b: &str, n: i64) -> Option<i64> {
         let cmd = match op {
-            LOG => { log::info!("[{}] {a}", self.ns); return Some(1); }
             QUERY => return self.query(a, b),
             FIELD if a == "stock" => return Some(self.available(self.view.item()?).into()),
             COMP_ATTACH | COMP_REMOVE | COMP_SET | COMP_ADD | COMP_TEXT => return self.view.write_component(op, a, b, n),

@@ -152,6 +152,8 @@ pub struct GameWorld {
     pub(crate) terrain_patches: Vec<crate::geomancy::TerrainPatch>,
     pub(crate) installation_site_revision: Option<u64>,
     pub season: Season,
+    //只在本地炮楼压测期间生效，不写入存档或联机状态。
+    pub(crate) tower_test: bool,
     pub paused: bool,
     pub time_scale: f32,
     pub sim_time: f32,
@@ -169,7 +171,7 @@ pub struct GameWorld {
     pub cooldowns: FailureCooldowns,
     pub(crate) failed_scratch: Vec<bool>,
     pub rev_world_state: u64,
-    pub(crate) stockpile_lookup: HashMap<IVec3, usize>,
+    pub(crate) stockpile_lookup: crate::pathfinder::FastMap<IVec3, usize>,
     pub(crate) farm_lookup: HashSet<(i32, i32)>,
     pub dispatch_cursor: usize,
     //每座城只保留一份等待重新派工的职业集合，由下一轮派工取走。
@@ -339,6 +341,7 @@ impl GameWorld {
             terrain_patches: Vec::new(),
             installation_site_revision: None,
             season: cfg.starting_season,
+            tower_test: false,
             paused: false,
             time_scale: 1.0,
             sim_time: 0.0,
@@ -356,7 +359,7 @@ impl GameWorld {
             cooldowns: FailureCooldowns::default(),
             failed_scratch: Vec::new(),
             rev_world_state: 1,
-            stockpile_lookup: HashMap::new(),
+            stockpile_lookup: Default::default(),
             farm_lookup: HashSet::new(),
             dispatch_cursor: 0,
             job_requests: Default::default(),
@@ -1426,13 +1429,14 @@ impl GameWorld {
 
     //清障期间暂停后重新核对地形与植株，只恢复现场作业，不重复提交工坊订单。
     pub fn toggle_building_pause(&mut self, owner: u8, site_id: u32) -> bool {
-        let Some(index) = self.buildings.iter().position(|b| b.id == site_id && b.owner == owner) else {
+        let Some(index) = self.building_index(site_id).filter(|&i| self.buildings[i].owner == owner) else {
             return false;
         };
         let site = &mut self.buildings[index];
         match site.phase {
             ConstructionPhase::Paused => {
                 site.phase = site.paused_resume_phase.take().unwrap_or(ConstructionPhase::Building);
+                site.plan.request_workers = true;
                 site.missing_reason = None;
                 site.unreachable_cells.clear();
                 if site.phase == ConstructionPhase::Clearing {
@@ -1456,22 +1460,6 @@ impl GameWorld {
             }
             _ => false,
         }
-    }
-
-    // 查询指定世界体素格所属的建筑 ID
-    pub fn building_at(&self, cell: IVec3) -> Option<u32> {
-        for site in &self.buildings {
-            if cell.x >= site.origin.x
-                && cell.x < site.origin.x + site.size.x
-                && cell.z >= site.origin.z
-                && cell.z < site.origin.z + site.size.z
-                && cell.y >= site.origin.y - 1
-                && cell.y <= site.origin.y + site.size.y + 1
-            {
-                return Some(site.id);
-            }
-        }
-        None
     }
 
     //登记待安装的实体，并标记落点上的植株供工人清理。
@@ -1805,6 +1793,7 @@ impl GameWorld {
     pub fn tick_observed(
         &mut self, raw_dt: f32, mut before_tick: impl FnMut(&Self), mut after_tick: impl FnMut(&mut Self),
     ) -> usize {
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::tick_observed"));
         if self.paused || !self.is_camp_placed {
             return 0;
         }
@@ -1819,12 +1808,16 @@ impl GameWorld {
             self.step_one_tick();
             after_tick(self);
             ticks += 1;
-            if ticks >= 24 || (ticks >= 1 && frame_start.elapsed().as_millis() >= 12) {
-                break;
-            }
+            //模拟积压时预留渲染时间，避免刚做完一个重步又挤进第二个。剩余时间留到下一帧。
+            if self.tick_accum < FIXED_TICK_DT { break; }
+            let elapsed = frame_start.elapsed().as_micros();
+            if ticks >= 24 || elapsed + elapsed / ticks as u128 > 12_000 { break; }
         }
         ticks
     }
+
+    //已到期而尚未执行的完整模拟步。
+    pub fn pending_ticks(&self) -> u32 { (self.tick_accum / FIXED_TICK_DT) as u32 }
 
     //当前显示帧位于最近两个固定步之间的比例。
     pub fn tick_fraction(&self) -> f32 {
@@ -1833,6 +1826,7 @@ impl GameWorld {
 
     //执行一次确定性模拟步。
     pub fn step_one_tick(&mut self) {
+        let _timing = sh_assets::profile::subsystem("固定模拟步", concat!(module_path!(), "::step_one_tick"));
         let dt = FIXED_TICK_DT;
         self.tick_count += 1;
         self.sim_time += dt;
@@ -1850,7 +1844,7 @@ impl GameWorld {
             &self.resources,
             &self.dropped_items,
             &self.furniture,
-            &self.buildings,
+            self.spatial.buildings.worth.iter().sum(),
             self.gold,
         );
         if stock_changed || self.tick_count % 20 == 1 { self.refresh_player_summaries(); }
@@ -1877,7 +1871,7 @@ impl GameWorld {
         if let Some(next_season) = nat_season {
             self.set_season(next_season);
         }
-        if crossed_weather_hour {
+        if crossed_weather_hour && !self.tower_test {
             let today_weather = self.weather_forecast[0];
             let next_roll = self.forecast_for_day(3, season_starts);
             self.weather_forecast[0] = self.weather_forecast[1];

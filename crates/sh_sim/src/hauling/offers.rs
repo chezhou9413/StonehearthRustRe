@@ -2,6 +2,7 @@ use super::{OpenContainer, OpenStockpile, decode_container_idx, encode_container
     open_containers, open_stockpiles, restock_source};
 use crate::entity::{CitizenTask, HaulSource, HaulStop};
 use crate::nav::FailureCooldowns;
+use crate::pathfinder::FastMap;
 use crate::scheduler::adjacent_preferred_cells;
 use crate::{GameWorld, ResourceId};
 use glam::IVec3;
@@ -42,15 +43,20 @@ impl Pickup {
 }
 
 //一批工人共享候选货物与空间索引，实际预约按工人所在连通区计算。
+#[derive(Default)]
 pub(crate) struct HaulOffers {
     zones: Vec<OpenStockpile>,
     containers: Vec<OpenContainer>,
     pickups: Vec<Pickup>,
-    buckets: HashMap<(u8, i32, i32), Vec<usize>>,
+    buckets: std::cell::OnceCell<FastMap<(u8, i32, i32), Vec<usize>>>,
     distance_sq: f32,
     max_extra: usize,
     input_owners: HashSet<u8>,
     box_owners: HashSet<u8>,
+    //本轮工人共享最近货位和各货位的交接连通域，预约变化按命中时的状态复核。
+    destinations: FastMap<(usize, u32), Option<(usize, f32)>>,
+    regions: Vec<std::cell::OnceCell<[u32; 4]>>,
+    ranked: Vec<(usize, f32)>,
 }
 
 //评分期间不占用物资和货位，确定本次派工后才整趟预约。
@@ -83,9 +89,13 @@ fn extra_fraction(selected: usize, max_extra: usize) -> f32 {
 impl HaulOffers {
     //统计本城已入公共仓库的件数，收起命令按独立评分参与派工。
     pub(crate) fn new(world: &GameWorld) -> Self {
-        let zones = open_stockpiles(world);
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::new"));
         let closed = world.unavailable_cabinets();
         let containers = open_containers(world, &closed);
+        //仓库满载或仅剩工地封住的格子时，无需反复统计全城散货和箱内库存。
+        if containers.is_empty() && !world.stockpile_slots.iter().any(|s| super::can_receive(world, s)) {
+            return Self::default();
+        }
         let input_owners: HashSet<_> = containers.iter().filter(|c| c.is_input_bin).map(|c| c.owner).collect();
         let constants = world.resources.vanilla.as_ref().map(|v| &v.constants);
         let (novel, plenty, length) = constants.map_or((0, 50, 1000.0), |c|
@@ -93,26 +103,45 @@ impl HaulOffers {
         let rules = world.resources.hauling;
         let public: Vec<_> = world.furniture.iter().map(|f|
             f.built && f.storage.is_some() && world.public_cabinet(f)).collect();
-        let mut stored = HashMap::<_, u32>::new();
-        for d in world.dropped_items.iter().filter(|d| d.stored_slot.is_some()) {
-            *stored.entry((world.drop_owner(d), d.kind)).or_default() += 1;
+        //一趟遍历完成库存计数、散货占位与货源收集。按物品编号直接读写各城的计数。
+        let mut stored: Vec<Vec<u32>> = Vec::new();
+        let mut add = |owner: u8, kind: ResourceId, units: u32| {
+            let owner = usize::from(owner);
+            if owner >= stored.len() { stored.resize_with(owner + 1, Vec::new); }
+            let counts = &mut stored[owner];
+            if counts.is_empty() { counts.resize(world.resources.len(), 0); }
+            let n = &mut counts[usize::from(kind.0)];
+            *n = n.saturating_add(units);
+        };
+        let mut loose = vec![0u8; world.stockpile_slots.len()];
+        let mut ground = Vec::new();
+        for (index, item) in world.dropped_items.iter().enumerate() {
+            let owner = world.drop_owner(item);
+            if item.stored_slot.is_some() {
+                add(owner, item.kind, 1);
+                if !input_owners.contains(&owner) { continue; }
+            } else if let Some(&slot) = world.stockpile_lookup.get(&item.cell) {
+                loose[slot] = loose[slot].saturating_add(1);
+            }
+            if item.reserved_by.is_none() && item.haul_retry_at <= world.sim_time && !item.food.expired(world.tick_count) {
+                ground.push((index, owner));
+            }
         }
+        let zones = open_stockpiles(world, &loose);
+        if zones.is_empty() && containers.is_empty() { return Self::default(); }
         for (idx, f) in world.furniture.iter().enumerate() {
             if !public[idx] { continue; }
             for it in &f.storage.as_ref().unwrap().items {
-                let n = stored.entry((f.owner, it.resource_id())).or_default();
-                *n = n.saturating_add(u32::from(it.stacks_left));
+                add(f.owner, it.resource_id(), u32::from(it.stacks_left));
             }
         }
-        let rating = |owner, kind, loot| {
-            let n = stored.get(&(owner, kind)).copied().unwrap_or(0);
+        let rating = |owner: u8, kind: ResourceId, loot| {
+            let n = stored.get(usize::from(owner)).and_then(|v| v.get(usize::from(kind.0))).copied().unwrap_or(0);
             rules.item_score(n, novel, plenty, loot)
         };
-        let mut pickups = Vec::new();
-        for (index, item) in world.dropped_items.iter().enumerate() {
-            if item.reserved_by.is_some() || item.haul_retry_at > world.sim_time || item.food.expired(world.tick_count) { continue; }
-            let owner = world.drop_owner(item);
-            if item.stored_slot.is_some() && !input_owners.contains(&owner) { continue; }
+        let mut pickups = Vec::with_capacity(ground.len());
+        for (index, owner) in ground {
+            let item = &world.dropped_items[index];
             pickups.push(Pickup { source: HaulSource::Ground(item.id), index, owner, kind: item.kind, cell: item.cell,
                 input_only: item.stored_slot.is_some(), rating: rating(owner, item.kind, item.marked_for_loot) });
         }
@@ -146,17 +175,25 @@ impl HaulOffers {
                 pickups.push(Pickup { source, index: lot.furniture, owner, kind: lot.kind, cell: f.cell, input_only, rating: rating(owner, lot.kind, false) });
             }
         }
-        let radius = world.resources.hauling.pickup_radius;
-        let mut buckets = HashMap::<_, Vec<_>>::new();
-        for (i, p) in pickups.iter().enumerate() {
-            buckets.entry((p.owner, p.cell.x.div_euclid(radius), p.cell.z.div_euclid(radius))).or_default().push(i);
-        }
-        Self { zones, containers, pickups, buckets, input_owners, box_owners, distance_sq: length * length,
-            max_extra: constants.map_or(3, |c| c.restock_max_extra) }
+        let regions = (0..world.stockpile_slots.len()).map(|_| std::cell::OnceCell::new()).collect();
+        Self { zones, containers, pickups, input_owners, box_owners, distance_sq: length * length,
+            regions, max_extra: constants.map_or(3, |c| c.restock_max_extra), ..Self::default() }
     }
 
-    //输入箱和普通仓储各选最近的可达目的地。堆场还要排除被其他散货占用的格子。
-    fn destination(&self, world: &GameWorld, feet: IVec3, p: &Pickup, input: bool) -> Option<(usize, f32)> {
+    //每个货位至多四个正交交接点，四邻均受阻时使用格子本身。
+    fn reachable(&self, world: &GameWorld, slot: usize, region: u32) -> bool {
+        region != 0 && self.regions[slot].get_or_init(|| {
+            let mut ids = [0; 4];
+            for (id, pos) in ids.iter_mut().zip(adjacent_preferred_cells(&world.terrain, world.stockpile_slots[slot].cell)) {
+                *id = world.topology.region_of(pos);
+            }
+            ids
+        }).contains(&region)
+    }
+
+    //输入箱的空位和过滤器会变动，单独检查。堆场按货源和工人所在连通域复用候选。
+    fn destination(&mut self, world: &GameWorld, feet: IVec3, idx: usize, input: bool) -> Option<(usize, f32)> {
+        let p = &self.pickups[idx];
         let mut best = None;
         let mut nearest = f32::INFINITY;
         for oc in &self.containers {
@@ -171,22 +208,33 @@ impl HaulOffers {
             best = Some(encode_container_slot(oc.furn_idx));
         }
         if !input {
+            let region = world.topology.region_of(feet);
+            if let Some(&cached) = self.destinations.get(&(idx, region)) {
+                match cached {
+                    Some((s, d)) if world.stockpile_slots[s].is_available() => {
+                        if d < nearest { return Some((s, d)); }
+                        return best.map(|slot| (slot, nearest));
+                    }
+                    None => return best.map(|slot| (slot, nearest)),
+                    _ => {}
+                }
+            }
+            let mut stock = None;
             let pos = p.cell.as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5);
             for zone in &self.zones {
                 if zone.owner != p.owner || !zone.filter.accepts(p.kind, &world.resources)
-                    || pos.distance_squared(pos.clamp(zone.min, zone.max)) >= nearest { continue; }
+                    || stock.is_some_and(|(_, d)| pos.distance_squared(pos.clamp(zone.min, zone.max)) >= d) { continue; }
                 for &(idx, loose) in &zone.slots {
                     let s = &world.stockpile_slots[idx];
-                    if !s.is_available() || loose && (s.cell != p.cell || !matches!(p.source, HaulSource::Ground(_))
-                        || world.dropped_items.iter().any(|d| d.cell == s.cell && d.id != p.source.id())) { continue; }
+                    if !s.is_available() || loose == 1
+                        && (s.cell != p.cell || !matches!(p.source, HaulSource::Ground(_))) { continue; }
                     let dist = (s.cell - p.cell).length_squared() as f32;
-                    if dist >= nearest { continue; }
-                    let stands = adjacent_preferred_cells(&world.terrain, s.cell);
-                    if stands.is_empty() || !world.topology.any_connected(feet, &stands) { continue; }
-                    best = Some(idx);
-                    nearest = dist;
+                    if stock.is_some_and(|(_, d)| dist >= d) || !self.reachable(world, idx, region) { continue; }
+                    stock = Some((idx, dist));
                 }
             }
+            self.destinations.insert((idx, region), stock);
+            if let Some((slot, d)) = stock && d < nearest { return Some((slot, d)); }
         }
         best.map(|slot| (slot, nearest))
     }
@@ -198,34 +246,15 @@ impl HaulOffers {
             let st = world.furniture[decode_container_idx(slot)].storage.as_ref().unwrap();
             return vec![slot; limit.min(st.free_slots().saturating_sub(1))];
         }
+        let region = world.topology.region_of(feet);
         let main = &world.stockpile_slots[slot];
-        let mut slots = Vec::new();
-        for zone in &self.zones {
-            if zone.zone_id != main.zone_id { continue; }
-            for &(i, loose) in &zone.slots {
-                let s = &world.stockpile_slots[i];
-                if i != slot && !loose && s.is_available() {
-                    let stands = adjacent_preferred_cells(&world.terrain, s.cell);
-                    if !stands.is_empty() && world.topology.any_connected(feet, &stands) {
-                        slots.push(((s.cell - main.cell).length_squared(), i));
-                    }
-                }
-            }
-            break;
-        }
-        if slots.len() > limit {
-            slots.select_nth_unstable(limit);
-            slots.truncate(limit);
-        }
-        slots.sort_unstable();
-        slots.into_iter().map(|(_, idx)| idx).collect()
+        let zone = self.zones.iter().find(|zone| zone.zone_id == main.zone_id).unwrap();
+        zone.nearest(world, slot, limit, |i| self.reachable(world, i, region))
     }
 
     //原版先查地面，再查公共箱柜。只在最初货源周围搜索，不随每次拾取继续扩张范围。
     fn nearby(&self, world: &GameWorld, feet: IVec3, main: &Pickup, slot: usize,
-              stock: &HashMap<HaulSource, usize>, limit: usize) -> Vec<(usize, usize)> {
-        let slots = self.extra_slots(world, slot, feet, limit);
-        if slots.is_empty() { return Vec::new(); }
+              stock: &HashMap<HaulSource, usize>, slots: &[usize]) -> Vec<(usize, usize)> {
         let dest = is_container_slot(slot).then(|| &world.furniture[decode_container_idx(slot)]);
         let target = dest.and_then(|f| f.storage.as_ref());
         let filter = if target.is_none() {
@@ -233,10 +262,18 @@ impl HaulOffers {
         } else { None };
         let mut candidates = Vec::new();
         let radius = world.resources.hauling.pickup_radius;
+        //首个能顺路取货的任务才建立索引，本轮后续工人共享。
+        let buckets = self.buckets.get_or_init(|| {
+            let mut buckets = FastMap::<_, Vec<_>>::default();
+            for (i, p) in self.pickups.iter().enumerate() {
+                buckets.entry((p.owner, p.cell.x.div_euclid(radius), p.cell.z.div_euclid(radius))).or_default().push(i);
+            }
+            buckets
+        });
         let origin = main.cell;
         for x in origin.x.div_euclid(radius)-1..=origin.x.div_euclid(radius)+1 {
             for z in origin.z.div_euclid(radius)-1..=origin.z.div_euclid(radius)+1 {
-                let Some(entries) = self.buckets.get(&(main.owner, x, z)) else { continue; };
+                let Some(entries) = buckets.get(&(main.owner, x, z)) else { continue; };
                 for &idx in entries {
                     let p = &self.pickups[idx];
                     let d = (p.cell - origin).length_squared();
@@ -250,9 +287,15 @@ impl HaulOffers {
                 }
             }
         }
-        candidates.sort_unstable();
+        if candidates.is_empty() { return Vec::new(); }
+        //先检查能装下的最近几件。只有遇到断路，才给剩余候选排序。
+        let nearest = slots.len().min(candidates.len());
+        if nearest < candidates.len() { candidates.select_nth_unstable(nearest); }
+        candidates[..nearest].sort_unstable();
         let mut extra = Vec::new();
-        for (_, _, idx, units) in candidates {
+        for pos in 0..candidates.len() {
+            if pos == nearest { candidates[nearest..].sort_unstable(); }
+            let (_, _, idx, units) = candidates[pos];
             if self.pickups[idx].goals(world, feet).is_empty() { continue; }
             for _ in 0..units {
                 extra.push((idx, slots[extra.len()]));
@@ -263,39 +306,61 @@ impl HaulOffers {
     }
 
     //原版先合并物资、整趟效率与居民路程评分，再分别映射到输入箱和普通补货的优先级。
-    pub(crate) fn plan(&self, world: &GameWorld, i: usize) -> Option<HaulPlan> {
+    pub(crate) fn plan(&mut self, world: &GameWorld, i: usize) -> Option<HaulPlan> {
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::plan"));
         let rules = world.resources.hauling;
         let worker = &world.citizens[i];
         let (feet, owner) = (worker.cell_pos(), worker.work_player());
+        if !self.zones.iter().any(|z| z.owner == owner) && !self.containers.iter().any(|c| c.owner == owner) {
+            return None;
+        }
         let limit = worker.extra_pickups(world)?;
         //只有本轮能从箱柜出货的城镇，需要逐人复核工匠和其他搬运者新占用的份额。
         let stock = if self.box_owners.contains(&owner) { box_stock(world, owner) } else { HashMap::new() };
-        let proximity = |dist: f32| 1.0 - (dist / self.distance_sq).min(1.0);
-        let mut ranked = Vec::new();
+        let distance_sq = self.distance_sq;
+        let proximity = |dist: f32| 1.0 - (dist / distance_sq).min(1.0);
+        let mut ranked = std::mem::take(&mut self.ranked);
+        ranked.clear();
         for (idx, p) in self.pickups.iter().enumerate() {
             if p.owner != owner || p.available(world, &stock) == 0
                 || world.cooldowns.is_cooling(FailureCooldowns::pack_id(2, p.source.id()), world.tick_count) { continue; }
             let score = rules.item_weight * p.rating + rules.worker_distance_weight * proximity((p.cell - feet).length_squared() as f32);
             ranked.push((idx, score));
         }
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        //先取高分的一小批。评分上界还不足以结束搜索时才排序余下部分，候选总数不截断。
+        let compare = |a: &(usize, f32), b: &(usize, f32)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
+        let mut sorted = 32.min(ranked.len());
+        if sorted < ranked.len() { ranked.select_nth_unstable_by(sorted, compare); }
+        ranked[..sorted].sort_unstable_by(compare);
         let mut best = None;
         let mut high = -1.0;
+        //一名工人评分期间不会预约货位。多件货指向同一空位时，只找一次相邻空位。
+        let mut capacity = FastMap::default();
         for input in [true, false] {
             if input && !self.input_owners.contains(&owner) { continue; }
             let [minimum, maximum] = if input { rules.input_priority } else { rules.storage_priority };
             let priority = |s: f32| minimum + (maximum - minimum) * s;
             let max_fill = extra_fraction(limit, self.max_extra);
-            for &(idx, base) in &ranked {
+            for n in 0..ranked.len() {
+                if n == sorted {
+                    if priority(ranked[n].1 + rules.storage_distance_weight + rules.extra_items_weight * max_fill) <= high { break; }
+                    ranked[n..].sort_unstable_by(compare);
+                    sorted = ranked.len();
+                }
+                let (idx, base) = ranked[n];
                 if priority(base + rules.storage_distance_weight + rules.extra_items_weight * max_fill) <= high { break; }
+                if !input && self.pickups[idx].input_only { continue; }
+                let Some((slot, distance)) = self.destination(world, feet, idx, input) else { continue; };
                 let p = &self.pickups[idx];
-                if !input && p.input_only { continue; }
-                let Some((slot, distance)) = self.destination(world, feet, p, input) else { continue; };
                 let score = base + rules.storage_distance_weight * proximity(distance);
                 if priority(score + rules.extra_items_weight * max_fill) <= high { continue; }
+                let slots = if limit == 0 { &[][..] } else {
+                    capacity.entry(slot).or_insert_with(|| self.extra_slots(world, slot, feet, limit)).as_slice()
+                };
+                if priority(score + rules.extra_items_weight * extra_fraction(slots.len(), self.max_extra)) <= high { continue; }
                 let goals = p.goals(world, feet);
                 if goals.is_empty() { continue; }
-                let extras = if limit == 0 { Vec::new() } else { self.nearby(world, feet, p, slot, &stock, limit) };
+                let extras = if slots.is_empty() { Vec::new() } else { self.nearby(world, feet, p, slot, &stock, slots) };
                 let rating = priority(score + rules.extra_items_weight * extra_fraction(extras.len(), self.max_extra));
                 if rating > high {
                     high = rating;
@@ -303,6 +368,7 @@ impl HaulOffers {
                 }
             }
         }
+        self.ranked = ranked;
         best
     }
 

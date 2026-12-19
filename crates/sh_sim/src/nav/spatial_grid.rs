@@ -46,6 +46,29 @@ impl SpatialLayer {
         self.buckets[bucket].push(idx);
     }
 
+    //单点查询直接借用所在桶，空城不分配网格。
+    pub(crate) fn at(&self, x: i32, z: i32) -> &[usize] {
+        if self.buckets.is_empty() { return &[]; }
+        &self.buckets[self.bucket_at(x, z)]
+    }
+
+    //合并矩形相交的桶，跨桶对象只返回一次，结果保持原数组顺序。
+    pub(crate) fn in_rect(&self, lo: glam::IVec2, hi: glam::IVec2) -> Vec<usize> {
+        if self.buckets.is_empty() { return Vec::new(); }
+        let a = self.bucket_at(lo.x, lo.y);
+        let b = self.bucket_at(hi.x, hi.y);
+        if a == b { return self.buckets[a].clone(); }
+        let mut out = Vec::new();
+        for row in a / self.grid_w..=b / self.grid_w {
+            for col in a % self.grid_w..=b % self.grid_w {
+                out.extend_from_slice(&self.buckets[row * self.grid_w + col]);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     //移除单格登记的编号，最后一个编号离开时一并注销空桶。
     pub(crate) fn remove(&mut self, id: usize, x: i32, z: i32) {
         let bucket = self.bucket_at(x, z);
@@ -92,6 +115,7 @@ impl SpatialLayer {
 //场景索引按版本和数组长度更新。插入、移动、拾取标记变更时更新版本，单独删除由长度变化识别。
 #[derive(Default)]
 pub struct LayoutRevisions {
+    pub buildings: u64,
     pub nodes: u64,
     pub items: u64,
     pub plots: u64,
@@ -102,8 +126,11 @@ pub struct LayoutRevisions {
 #[derive(Default)]
 pub struct SpatialGrid {
     pub layout: LayoutRevisions,
+    pub(crate) buildings: crate::building::BuildingIndex,
     //同一步的挖掘与地术施法结束后统一检查失去支撑的货位。
     pub(crate) opened_floors: std::collections::HashSet<glam::IVec3>,
+    //各在建工地上次核对地基时的地形版本。
+    pub(crate) foundation_revision: Option<u64>,
     //战斗结算前重建一次，同一步内的飞行物和动作按实体编号共用。
     pub(crate) battle_citizens: super::EntityIndex,
     pub(crate) battle_hostiles: super::EntityIndex,
@@ -122,10 +149,17 @@ pub struct SpatialGrid {
     pub hostiles: SpatialLayer,
     pub loose_items: SpatialLayer,
     pub furniture: SpatialLayer,
+    pub(crate) appeal_items: Option<(u64, usize)>,
+    //地面餐食按物品布局维护下标，份数、归属、预订和过期状态在取餐时判断。
+    pub(crate) meal_revision: Option<(u64, usize)>,
+    pub(crate) meal_items: Vec<usize>,
+    pub(crate) appeal_furniture: Option<(u64, usize)>,
+    //床位和座椅共用已安装且未搬迁的索引，占用情况在使用时核对。
+    pub(crate) rest_revision: Option<(u64, usize)>,
+    pub(crate) rest_fixtures: std::collections::HashMap<u32, usize>,
+    pub(crate) chairs: Vec<usize>,
+    pub(crate) conversation_ids: super::EntityIndex,
     //采集点以稳定的实体编号登记，交换删除不会让同一桶中的其他采集点失效。
     pub harvest_nodes: SpatialLayer,
     pub wild_critters: SpatialLayer,
-}
-
-impl SpatialGrid {
 }

@@ -92,7 +92,7 @@ impl GameWorld {
     ) -> (Self, StressColonyInit) {
         on_progress(0.12, "正在铺设 384×384 超平坦军团会战草原...");
         let (mut world, cx, camp_y, cz) =
-            Self::new_superflat_stress_base(24, "500v500 史诗大战", 0x57A5_B500, resources, crops);
+            Self::new_superflat_stress_base(24, 2, "500v500 史诗大战", 0x57A5_B500, resources, crops);
         world.towns[0].town_step = None;
         world.campaigns.banner_buff = TownBannerBuff::Strength;
         world.towns[0].banner_buff = TownBannerBuff::Strength;

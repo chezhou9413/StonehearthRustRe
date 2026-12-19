@@ -218,10 +218,17 @@ impl GameWorld {
 
     //只由发起者推进一次。双方任意一人离开、遇险或切换任务时解除配对。
     pub(super) fn step_conversations(&mut self, dt: f32) {
+        let _timing = sh_assets::profile::subsystem("居民社交", concat!(module_path!(), "::step_conversations"));
+        //一次建立交谈双方的对应关系，避免每对居民都从头寻找对方。
+        let ids = &mut self.spatial.conversation_ids;
+        ids.clear();
+        for (i, c) in self.citizens.iter().enumerate() {
+            if c.conversation.is_some() { ids.insert(c.id, i); }
+        }
         for i in 0..self.citizens.len() {
             let Some(a) = self.citizens[i].conversation else { continue };
-            let Some(j) = self.citizens.iter().position(|p| p.id == a.partner_id
-                && p.conversation.is_some_and(|b| b.partner_id == self.citizens[i].id)) else {
+            let Some(j) = self.spatial.conversation_ids.get(a.partner_id).filter(|&j|
+                self.citizens[j].conversation.is_some_and(|b| b.partner_id == self.citizens[i].id)) else {
                 end(&mut self.citizens[i]);
                 continue;
             };

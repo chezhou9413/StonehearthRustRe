@@ -147,7 +147,8 @@ fn in_transit(world: &mut GameWorld, interrupted: &mut Vec<u32>, clear_benches: 
         }
     }
     //工地图纸只要求品种和品质，失效后保留安装位置供下一件实物补上。
-    for site in &mut world.buildings {
+    for &index in &world.spatial.buildings.open {
+        let site = &mut world.buildings[index];
         for fixture in &mut site.fixtures {
             if let Some(item) = fixture.delivered.filter(|item| item.food.expired(now)) {
                 fixture.delivered = None;
@@ -242,6 +243,7 @@ fn reconcile_meals(world: &mut GameWorld, affected: &HashSet<u32>) {
 
 //先结算变质，再释放搬运和制作预约，避免任务中断将过期物资重新放回库存。
 pub(crate) fn spoil_food(world: &mut GameWorld) {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::spoil_food"));
     release_expired_placements(world);
     let mut interrupted = Vec::new();
     let mut changed = ground(world, &mut interrupted);

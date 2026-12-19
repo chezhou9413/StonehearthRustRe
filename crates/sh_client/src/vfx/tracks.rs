@@ -406,10 +406,9 @@ impl SceneEffects {
                     workshops.insert(item.uri.clone(), tracks);
                 }
             }
-            if let Some(lamp) = &item.meta.lamp && let Some(effect) = &lamp.light_effect {
-                //火塘的照明判定点在地面上一格，火焰和光源轨道以实体原点为准。
-                let origin = if lamp.is_firepit { Vec3::ZERO } else { lamp.light_origin };
-                lamps.insert(item.uri.clone(), load(effect, origin));
+            if let Some(effect) = item.meta.lamp.as_ref().and_then(|lamp| lamp.light_effect.as_deref()) {
+                //light_origin 只用于照明范围判定，灯焰和点光源轨道相对于灯具模型定位。
+                lamps.insert(item.uri.clone(), load(effect, Vec3::ZERO));
             }
             if item.uri.contains("fountain") || item.uri.contains(":decoration:hearth:") || item.uri.ends_with(":blessed")
                 || item.meta.titan_ward.is_some()

@@ -159,6 +159,15 @@ pub fn draw_settings_window(
                                         state.show_dev_log = true;
                                         actions.opened_menu = true;
                                     }
+                                    if skin_button(ui, tex, assets, "打开 Player.log", vec2(174.0, 48.0), false).clicked() {
+                                        actions.open_player_log = true;
+                                        actions.small_click = true;
+                                    }
+                                    if skin_button(ui, tex, assets, "性能分析器", vec2(152.0, 48.0), false)
+                                        .on_hover_text("采集耗时与导出报告 [Ctrl+F11]").clicked() {
+                                        state.show_profiler = true;
+                                        actions.opened_menu = true;
+                                    }
                                     if screen == ScreenState::InGame
                                         && skin_button(ui, tex, assets, "时间与季节", vec2(158.0, 48.0), false)
                                             .clicked()
@@ -217,6 +226,7 @@ pub fn draw_settings_window(
                                         ("切换地层剖面", "\\"),
                                         ("调节地层高度", "[ ] 每次五格，Ctrl + [ ] 每次一格"),
                                         ("打开 / 关闭实时日志控制台", "F11"),
+                                        ("打开 / 隐藏性能分析器", "Ctrl+F11"),
                                         ("开关开发者模式工具栏", "F12"),
                                         ("选择 / 退出当前工具", "鼠标右键 / Esc"),
                                     ] {

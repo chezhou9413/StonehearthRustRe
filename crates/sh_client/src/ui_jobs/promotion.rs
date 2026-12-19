@@ -81,6 +81,37 @@ fn job_status_tag(world: &GameWorld, c: &Citizen, job: JobId, option: &Promotion
     ("未满足条件", Color32::LIGHT_RED)
 }
 
+//按职业树顺序列出可见分支，屏幕外的模组职业也能直接定位。
+fn job_picker(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
+    c: &Citizen, tree: &layout::TreeLayout, selected: JobId) -> Option<JobId> {
+    let button = skin_button_variant(ui, tex, assets, "全部职业", ui.available_size(), SkinButtonStyle::Blue);
+    let id = button.id.with(("job_picker", c.id));
+    if button.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(id));
+    }
+    let mut picked = None;
+    egui::popup_below_widget(ui, id, &button, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        ui.set_width(244.0);
+        ui.spacing_mut().interact_size.y = 26.0;
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        egui::ScrollArea::vertical().max_height(316.0).show_rows(ui, 26.0, tree.nodes.len(), |ui, rows| {
+            for (node, _) in &tree.nodes[rows] {
+                let name = world.job_display_name(c.owner, node.job);
+                let row = match node.parent {
+                    Some(parent) => format!("{name}　（{}分支）", world.job_display_name(c.owner, parent)),
+                    None => name.to_owned(),
+                };
+                let label = egui::RichText::new(&row).size(15.0);
+                if ui.selectable_label(node.job == selected, label).on_hover_text(row).clicked() {
+                    picked = Some(node.job);
+                    ui.memory_mut(|m| m.close_popup());
+                }
+            }
+        });
+    });
+    picked
+}
+
 //悬停时只预览前置路线，点击才更改委任状。
 fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Rect, world: &GameWorld,
     c: &Citizen, options: &[PromotionOption], state: &mut UiState) -> JobId {
@@ -95,10 +126,6 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
     if !stamping && !tree.nodes.iter().any(|(n, _)| n.job == state.promotion_selected_job) {
         state.promotion_selected_job = c.job;
     }
-    let selected_job = state
-        .promotion_stamp_anim
-        .filter(|(id, _, _)| *id == c.id)
-        .map_or(state.promotion_selected_job, |(_, j, _)| j);
     let teach_carpenter = !stamping && crate::ui_tutorial::step(world) == sh_sim::tutorial::IntroTutorial::Carpenter;
 
     //点击定位按钮将选中职业滚回视野中心。
@@ -106,7 +133,16 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
     ui.painter().rect_stroke(bar_rect, 3.0, Stroke::new(1.0_f32, Color32::from_rgb(92, 79, 58)), StrokeKind::Inside);
     let locate_w = 88.0;
     let locate_rect = Rect::from_min_size(pos2(bar_rect.right() - locate_w - 4.0, bar_rect.top() + 3.0), vec2(locate_w, 24.0));
+    let picker_rect = locate_rect.translate(vec2(-locate_w - 4.0, 0.0));
     let mut locate_selected = false;
+    skin::region(ui, picker_rect, |ui| {
+        if stamping { ui.disable(); }
+        if let Some(job) = job_picker(ui, tex, assets, world, c, &tree, state.promotion_selected_job) {
+            state.promotion_selected_job = job;
+            state.promotion_error = None;
+            locate_selected = true;
+        }
+    });
     skin::region(ui, locate_rect, |ui| {
         let tip = if tree.scrollable {
             "将职业树滚动并居中定位到当前选中的职业节点"
@@ -128,15 +164,13 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
         ui.ctx().data_mut(|d| d.insert_temp(focus_id, Some(c.id)));
     }
 
+    let selected_job = state.promotion_stamp_anim.filter(|(id, _, _)| *id == c.id)
+        .map_or(state.promotion_selected_job, |(_, j, _)| j);
     let current_name = world.job_title(c);
     let selected_name = world.job_display_name(c.owner, selected_job);
     let (sel_tag, sel_color) = job_status_tag(world, c, selected_job, &options[selected_job.index()]);
-    let summary = if tree.scrollable {
-        format!("当前：{current_name}  |  已选：{selected_name}（{sel_tag}）  ·  可滚动浏览全部职业")
-    } else {
-        format!("当前：{current_name}  |  已选：{selected_name}（{sel_tag}）")
-    };
-    let summary_rect = Rect::from_min_max(pos2(bar_rect.left() + 8.0, bar_rect.top()), pos2(locate_rect.left() - 6.0, bar_rect.bottom()));
+    let summary = format!("当前：{current_name}  |  已选：{selected_name}（{sel_tag}）");
+    let summary_rect = Rect::from_min_max(pos2(bar_rect.left() + 8.0, bar_rect.top()), pos2(picker_rect.left() - 6.0, bar_rect.bottom()));
     if skin::fitted_caption(ui, summary_rect, Align2::LEFT_CENTER, &summary, 14.0, 11.0, sel_color) {
         ui.interact(summary_rect, ui.id().with(("tree_summary", c.id)), Sense::hover()).on_hover_text(&summary);
     }

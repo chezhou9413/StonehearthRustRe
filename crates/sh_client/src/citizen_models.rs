@@ -5,9 +5,7 @@ use sh_assets::qb::{QbMatrix, QbModel};
 use sh_assets::rig::{RigSkeleton, normalize_bone_name};
 use sh_sim::{Citizen, CitizenRace, GameWorld, GearSlot, HumanAppearanceSpec, JobId, OutfitStyle};
 
-use crate::mesh::{MeshData, build_qb_matrix_mesh};
-use crate::model_cache::{CitizenRigKind, CitizenTemplate, RiggedPart};
-use crate::renderer::GpuMesh;
+use crate::model_cache::{BodyMeshes, CitizenRigKind, CitizenTemplate};
 
 mod equipment;
 pub(crate) use equipment::{equipment_parts, weapons_drawn};
@@ -233,6 +231,7 @@ fn build_golem_template(
     rig: &RigSkeleton,
     rig_kind: CitizenRigKind,
     key: CitizenVisualKey,
+    meshes: &mut BodyMeshes,
 ) -> Result<CitizenTemplate, String> {
     let item = assets.resources.get(key.golem.ok_or("石构助手没有对应的物品编号")?);
     let path = item.meta.furniture.as_ref().ok_or_else(|| format!("{} 缺少部署模型", item.uri))?.placed_qb.as_str();
@@ -242,21 +241,7 @@ fn build_golem_template(
         let bone = normalize_bone_name(strip_numeric_suffix(&m.name)).to_owned();
         grouped.entry(bone).or_default().push(m);
     }
-    let mut parts = Vec::with_capacity(grouped.len());
-    for (bone_name, matrices) in grouped {
-        let pivot = rig.bones.get(&bone_name).copied().unwrap_or(rig.root_pivot);
-        let mut combined = MeshData::default();
-        for m in &matrices {
-            let sub = build_qb_matrix_mesh(m, pivot);
-            let base = combined.vertices.len() as u32;
-            combined.vertices.extend_from_slice(&sub.vertices);
-            combined.indices.extend(sub.indices.iter().map(|i| i + base));
-        }
-        if !combined.indices.is_empty() {
-            let mesh = GpuMesh::upload(device, &combined, &format!("{}_{bone_name}", item.key));
-            parts.push(RiggedPart { bone_name, mesh });
-        }
-    }
+    let parts = meshes.bind(device, rig, grouped);
     Ok(CitizenTemplate { rig_kind, render_scale: item.scale, parts })
 }
 
@@ -267,6 +252,7 @@ pub fn build_citizen_variant(
     rig: &RigSkeleton,
     rig_kind: CitizenRigKind,
     key: CitizenVisualKey,
+    meshes: &mut BodyMeshes,
 ) -> Result<CitizenTemplate, String> {
     let mut grouped: HashMap<String, Vec<QbMatrix>> = HashMap::new();
     let push_mat = |map: &mut HashMap<String, Vec<QbMatrix>>, m: QbMatrix| {
@@ -290,7 +276,7 @@ pub fn build_citizen_variant(
     let mut outfit_bones: HashSet<String> = HashSet::new();
 
     match key.race {
-        CitizenRace::Construct => return build_golem_template(device, assets, rig, rig_kind, key),
+        CitizenRace::Construct => return build_golem_template(device, assets, rig, rig_kind, key, meshes),
         CitizenRace::Human => {
             let spec = key
                 .human_spec
@@ -456,20 +442,6 @@ pub fn build_citizen_variant(
         }
     }
 
-    let mut parts = Vec::with_capacity(grouped.len());
-    for (bone_name, matrices) in grouped {
-        let pivot = rig.bones.get(&bone_name).copied().unwrap_or(rig.root_pivot);
-        let mut combined = MeshData::default();
-        for m in &matrices {
-            let sub = build_qb_matrix_mesh(m, pivot);
-            let base = combined.vertices.len() as u32;
-            combined.vertices.extend_from_slice(&sub.vertices);
-            combined.indices.extend(sub.indices.iter().map(|i| i + base));
-        }
-        if !combined.indices.is_empty() {
-            let mesh = GpuMesh::upload(device, &combined, &format!("cit_var_{bone_name}"));
-            parts.push(RiggedPart { bone_name, mesh });
-        }
-    }
+    let parts = meshes.bind(device, rig, grouped);
     Ok(CitizenTemplate { rig_kind, render_scale: 0.1, parts })
 }

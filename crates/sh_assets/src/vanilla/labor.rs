@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use super::{NeedPriority, TaskGroupMask};
 use crate::defs::ResourceCatalog;
 
-//工作开关和任务组不是一一对应的，独立梯子、采集和家具安装默认归搬运。
+//多个职业任务组可以共用一个名册开关。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkOrderTag {
@@ -31,6 +31,7 @@ pub struct LaborRules {
     pub clearing: LaborGroup,
     pub placement: LaborGroup,
     pub common_tasks: LaborGroup,
+    pub light_fire: WorkOrderTag,
     pub build: LaborGroup,
     pub mining: LaborGroup,
     pub harvest_resource: NeedPriority,
@@ -39,7 +40,7 @@ pub struct LaborRules {
 
 impl LaborRules {
     //名册和派工通过同一张表将职业能力映射到个人与城镇开关。
-    pub fn orders(&self) -> [(u32, WorkOrderTag); 8] {
+    pub fn orders(&self) -> [(u32, WorkOrderTag); 9] {
         [
             (TaskGroupMask::RESTOCK, self.restock.order),
             (TaskGroupMask::HARVEST, self.harvest.order),
@@ -47,6 +48,7 @@ impl LaborRules {
             (TaskGroupMask::CLEAR_ITEM, self.clearing.order),
             (TaskGroupMask::PLACEMENT, self.placement.order),
             (TaskGroupMask::COMMON_TASKS, self.common_tasks.order),
+            (TaskGroupMask::LIGHT_FIRE, self.light_fire),
             (TaskGroupMask::BUILD, self.build.order),
             (TaskGroupMask::MINING, self.mining.order),
         ]

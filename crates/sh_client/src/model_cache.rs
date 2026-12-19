@@ -17,12 +17,14 @@ use crate::creature_models::{RiggedCreature, build_rigged_creature};
 use crate::mesh::{MeshData, build_qb_matrix_mesh};
 use crate::renderer::GpuMesh;
 
+mod body;
+pub(crate) use body::BodyMeshes;
 mod workshop;
 mod tentacles;
 mod fixture;
 mod gizmo;
 pub(crate) mod flight;
-pub(crate) use fixture::preview_mesh;
+pub(crate) use fixture::{fixture_transform, preview_mesh};
 
 //泥土模型的体素单位和避免与地形重面的微小抬升。
 pub(crate) const FARM_SOIL_SCALE: f32 = 0.1;
@@ -108,7 +110,7 @@ impl CitizenRigKind {
 pub struct CitizenTemplate {
     pub rig_kind: CitizenRigKind,
     pub render_scale: f32,
-    pub parts: Vec<RiggedPart>,
+    pub parts: Vec<body::BodyPart>,
 }
 
 //同一种资源的满株和空株分别合批。氏族赠送的植物不随本地群系替换。
@@ -182,6 +184,7 @@ pub struct ModelCache {
     pub rigs: [RigSkeleton; CitizenRigKind::COUNT],
     anims: [HashMap<AnimState, (RigAnimation, bool)>; CitizenRigKind::COUNT],
     pub citizen_templates: Vec<CitizenTemplate>,
+    pub(crate) body: BodyMeshes,
     traveler_templates: [Option<usize>; APPEARANCE_PRESETS.len()],
     pub citizen_variant_map: HashMap<CitizenVisualKey, usize>,
 }
@@ -547,11 +550,12 @@ impl ModelCache {
             }
         }
 
+        let mut body = BodyMeshes::default();
         let mut citizen_templates = Vec::with_capacity(APPEARANCE_PRESETS.len());
         let mut citizen_variant_map = HashMap::new();
         for (idx, preset) in APPEARANCE_PRESETS.iter().enumerate() {
             let rk = if preset.is_female { CitizenRigKind::HumanFemale } else { CitizenRigKind::HumanMale };
-            citizen_templates.push(build_citizen_template(device, assets, &rigs[rk as usize], idx, preset, false)?);
+            citizen_templates.push(build_citizen_template(device, assets, &rigs[rk as usize], &mut body, preset, false)?);
             citizen_variant_map.insert(
                 CitizenVisualKey {
                     race: sh_sim::CitizenRace::Human,
@@ -622,6 +626,7 @@ impl ModelCache {
             rigs,
             anims,
             citizen_templates,
+            body,
             traveler_templates: [None; APPEARANCE_PRESETS.len()],
             citizen_variant_map,
         })
@@ -647,7 +652,7 @@ impl ModelCache {
         *budget -= 1;
         let rk = CitizenRigKind::for_model(key);
         let rig = &self.rigs[rk as usize];
-        let idx = match build_citizen_variant(device, assets, rig, rk, key) {
+        let idx = match build_citizen_variant(device, assets, rig, rk, key, &mut self.body) {
             Ok(tpl) if !tpl.parts.is_empty() => {
                 self.citizen_templates.push(tpl);
                 self.citizen_templates.len() - 1
@@ -666,7 +671,7 @@ impl ModelCache {
         let preset = &APPEARANCE_PRESETS[base];
         let rig = &self.rigs[self.citizen_templates[base].rig_kind as usize];
         let idx = self.citizen_templates.len();
-        let index = match build_citizen_template(device, assets, rig, idx, preset, true) {
+        let index = match build_citizen_template(device, assets, rig, &mut self.body, preset, true) {
             Ok(tpl) => { self.citizen_templates.push(tpl); idx }
             Err(e) => { log::warn!("加载旅商服装失败，{e}"); base }
         };
@@ -1224,7 +1229,7 @@ fn build_citizen_template(
     device: &wgpu::Device,
     assets: &AssetDatabase,
     rig: &RigSkeleton,
-    template_idx: usize,
+    meshes: &mut BodyMeshes,
     appearance: &CitizenAppearance,
     trader: bool,
 ) -> Result<CitizenTemplate, String> {
@@ -1303,27 +1308,7 @@ fn build_citizen_template(
         push_matrix(&mut grouped, m);
     }
 
-    let mut parts = Vec::with_capacity(grouped.len());
-    for (bone_name, matrices) in grouped {
-        let pivot = rig
-            .bones
-            .get(&bone_name)
-            .copied()
-            .unwrap_or(rig.root_pivot);
-        let mut combined = MeshData::default();
-        for m in &matrices {
-            let sub = build_qb_matrix_mesh(m, pivot);
-            append_mesh(&mut combined, &sub);
-        }
-        if !combined.indices.is_empty() {
-            let mesh = GpuMesh::upload(
-                device,
-                &combined,
-                &format!("citizen_tpl_{template_idx}_{bone_name}"),
-            );
-            parts.push(RiggedPart { bone_name, mesh });
-        }
-    }
+    let parts = meshes.bind(device, rig, grouped);
 
     let rig_kind = if appearance.is_female { CitizenRigKind::HumanFemale } else { CitizenRigKind::HumanMale };
     Ok(CitizenTemplate { rig_kind, render_scale: 0.1, parts })

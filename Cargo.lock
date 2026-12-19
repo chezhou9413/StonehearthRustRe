@@ -1648,6 +1648,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "object"
+version = "0.37.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff76201f031d8863c38aa7f905eca4f53abbfa15f609db4277d44cd8938f33fe"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1928,6 +1937,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
+name = "rustc-demangle"
+version = "0.1.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
+
+[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2065,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "sh_assets"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "glam",
  "libloading",
@@ -2079,7 +2094,7 @@ dependencies = [
 
 [[package]]
 name = "sh_client"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "bytemuck",
  "egui",
@@ -2089,8 +2104,10 @@ dependencies = [
  "image",
  "log",
  "naga",
+ "object",
  "pollster",
  "rayon",
+ "rustc-demangle",
  "serde",
  "serde_json",
  "sh_assets",
@@ -2105,18 +2122,18 @@ dependencies = [
 
 [[package]]
 name = "sh_core"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "sh_mod_api",
 ]
 
 [[package]]
 name = "sh_mod_api"
-version = "0.2.0"
+version = "0.1.0"
 
 [[package]]
 name = "sh_mods"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "glam",
  "log",
@@ -2127,7 +2144,7 @@ dependencies = [
 
 [[package]]
 name = "sh_net"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "flate2",
  "glam",
@@ -2140,7 +2157,7 @@ dependencies = [
 
 [[package]]
 name = "sh_patch"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2152,7 +2169,7 @@ dependencies = [
 
 [[package]]
 name = "sh_server"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "glam",
  "log",
@@ -2164,7 +2181,7 @@ dependencies = [
 
 [[package]]
 name = "sh_sim"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "flate2",
  "glam",

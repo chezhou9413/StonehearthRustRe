@@ -36,6 +36,7 @@ fn point(event: &SimEvent) -> Option<Point> {
 impl ModRuntime {
     //世界命令产生的二次事件留到下一步，避免插件递归触发。
     pub fn advance(&mut self, world: &mut GameWorld, dt: f32, before: impl FnMut(&GameWorld)) -> usize {
+        let _timing = sh_assets::profile::subsystem("模拟与模组", concat!(module_path!(), "::advance"));
         self.actions(world);
         let slow = !self.native.hooks(Point::SlowTick).is_empty();
         let planners = !self.native.hooks(Point::WorkPlanner).is_empty();
@@ -111,6 +112,7 @@ impl ModRuntime {
 
     //每个计划器按城镇批量更新组件，派工热路径不调用 DLL。
     fn plan_towns(&mut self, world: &mut GameWorld, point: Point) {
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::plan_towns"));
         let native = self.native.clone();
         for hook in native.hooks(point) {
             let job = &hook.def.subject;

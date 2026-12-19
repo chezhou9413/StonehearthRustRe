@@ -1,11 +1,11 @@
 {
-  "native": { "library": "bin/sh_core.dll", "defs": "data/native.json" },
+  "native": { "library": "bin/sh_core.dll", "defs": "data/native.json", "min_api": 1 },
   "info": {
     "name": "Stonehearth Rust 核心玩法",
     "namespace": "sh_core",
     "author": "StonehearthRustRe",
     "description": "项目的基础物品、建筑选材、工坊、搬运规则和城镇事件。扩展可通过清单补丁或原生 DLL 调整这些内容。",
-    "version": 2,
+    "version": 1,
     "dependencies": ["stonehearth"]
   },
   "overrides": {
@@ -13,6 +13,9 @@
     "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breathe.json": "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breath.json"
   },
   "mixintos": {
+    "stonehearth/data/rigs/entities/monster/forest/entling/effects/combat_1h_forehand.json": "file(data/effects/entling_attack.json)",
+    "stonehearth/data/rigs/entities/monster/forest/entling/effects/combat_1h_backhand.json": "file(data/effects/entling_attack.json)",
+    "stonehearth/data/rigs/entities/monster/forest/entling/effects/combat_1h_parry.json": "file(data/effects/entling_attack.json)",
     "stonehearth/data/horde/particles/titan/corrupt_squid/death/corrupt_squid.explosion_main.rays.cubemitter.json": "file(data/effects/particle_cube.json)",
     "stonehearth/data/horde/particles/titan/corrupt_squid/death/corrupt_squid.explosion_aftermath.rays.cubemitter.json": "file(data/effects/particle_cube.json)",
     "stonehearth/data/constants.json": "file(data/defs/combat.json)",
@@ -53,6 +56,7 @@
     "treasure": "file(data/defs/treasure.json)",
     "building": "file(data/defs/building.json)",
     "starter_cabin": "file(data/defs/starter_cabin.json)",
+    "tower_test": "file(data/defs/tower_test.json)",
     "construction": "file(data/defs/construction.json)",
     "building_monitor": "file(data/defs/building_monitor.json)",
     "building_completion": "file(data/defs/building_completion.json)",

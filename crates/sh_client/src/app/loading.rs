@@ -1,0 +1,207 @@
+use super::{ActiveEventLoop, Arc, AssetDatabase, AssetPaths, GameSettings, Instant, LogicalSize, RunningState, Window, mpsc};
+use crate::renderer::display::{Display, UiSurface};
+use crate::ui_game_skin::configure_egui_style;
+use egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use sh_assets::{i18n::LocaleUpdate, loading::{BasePack, Progress}, mod_manager::ModConfig};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use winit::event::WindowEvent;
+use winit::window::Fullscreen;
+
+pub(super) type Loaded = (AssetDatabase, LocaleUpdate);
+
+//仅保留最近几个阶段供画面展示，完整顺序和耗时保存在日志中。
+struct Status {
+    percent: u8,
+    lines: Vec<String>,
+}
+
+//只在加载期间创建线程。主线程继续处理窗口、绘制画卷和关闭请求。
+pub(super) struct Job {
+    status: Arc<Mutex<Status>>,
+    result: mpsc::Receiver<Result<Loaded, String>>,
+    pub failed: Option<String>,
+}
+
+impl Job {
+    //启动、读档前应用模组和管理器热重载共用同一条加载路径。
+    pub fn start(paths: &AssetPaths, language: String, cfg: Option<ModConfig>, base: Option<BasePack>) -> Result<Self, String> {
+        let paths = paths.clone();
+        let status = Arc::new(Mutex::new(Status { percent: 1, lines: vec!["读取模组目录".into()] }));
+        let sender = status.clone();
+        let (tx, result) = mpsc::channel();
+        std::thread::Builder::new().name("sh-mod-loader".into()).spawn(move || {
+            let mut update = |percent, text: &str| {
+                let mut s = sender.lock().unwrap();
+                s.percent = percent;
+                if s.lines.len() == 3 { s.lines.remove(0); }
+                s.lines.push(text.to_owned());
+            };
+            let mut progress = Progress::new(&mut update);
+            let result = AssetDatabase::load(&paths, &language, cfg.as_ref(), base, &mut progress)
+                .map_err(|e| format!("{} · {e}", progress.stage));
+            let _ = tx.send(result);
+        }).map_err(|e| format!("无法创建模组加载线程，{e}"))?;
+        Ok(Self { status, result, failed: None })
+    }
+
+    //失败后保留现场等玩家查看，不重复执行 DLL。
+    pub fn poll(&mut self) -> Option<Result<Loaded, String>> {
+        if self.failed.is_some() { return None; }
+        match self.result.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("模组加载线程异常退出，请查看 Player.log".into())),
+        }
+    }
+
+    //当前步骤排在首行，快速完成的小包也可回看。
+    fn text(&self) -> (u8, String) {
+        let s = self.status.lock().unwrap();
+        let detail = match &self.failed {
+            Some(err) => format!("加载失败 · F11 打开日志 · R 重试 · C 仅本次加载本体 · Esc 退出\n{err}"),
+            None => s.lines.iter().rev().cloned().collect::<Vec<_>>().join("\n"),
+        };
+        (s.percent, detail)
+    }
+}
+
+//仅在首次启动时缓存画卷，游戏中的重载使用已有界面纹理。
+pub(super) struct Art {
+    base: Option<BasePack>,
+    textures: HashMap<&'static str, Option<TextureHandle>>,
+}
+
+impl Art {
+    //首次绘制在主包交给工作线程前完成。
+    pub fn draw(&mut self, ctx: &Context, surface: UiSurface<'_>, window: &Window, percent: u8, text: &str) {
+        let size = window.inner_size();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.width as f32, size.height as f32));
+        let input = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
+        let output = ctx.run(input, |ctx| {
+            page(ctx, percent, text, |path| self.textures.entry(path).or_insert_with(|| {
+                let bytes = self.base.as_ref()?.media(path).inspect_err(|e| log::error!("{e}")).ok()?;
+                let img = image::load_from_memory(&bytes).inspect_err(|e| log::error!("{path} 解码失败，{e}")).ok()?.into_rgba8();
+                let pixels = ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+                Some(ctx.load_texture(path, pixels, TextureOptions::LINEAR))
+            }).clone());
+        });
+        surface.loading(ctx, output);
+    }
+}
+
+//使用固定的原版画卷，不让正在加载的模组替换自己的错误提示。
+fn page(ctx: &Context, percent: u8, detail: &str, texture: impl FnMut(&'static str) -> Option<TextureHandle>) {
+    crate::ui_settlement::loading_page(ctx, percent as f32 / 100.0, &format!("载入游戏内容  {percent}%"), Some(detail), 0, texture);
+}
+
+//启动成功后移交设备、窗口和字体，不再创建第二个交换链。
+pub(super) struct Boot {
+    pub window: Arc<Window>,
+    pub settings: GameSettings,
+    pub display: Display,
+    pub ctx: Context,
+    pub art: Art,
+    pub job: Job,
+}
+
+impl Boot {
+    //先显示原版界面，再开始读取玩家模组。
+    pub fn start(event_loop: &ActiveEventLoop, paths: &AssetPaths) -> Result<Self, String> {
+        let settings = GameSettings::load(&paths.root);
+        let attrs = Window::default_attributes().with_title("Stonehearth Rust Re · Vulkan")
+            .with_visible(false).with_inner_size(LogicalSize::new(1440.0, 860.0));
+        let window = Arc::new(event_loop.create_window(attrs).map_err(|e| e.to_string())?);
+        #[cfg(target_os = "windows")]
+        super::window_size::fit_work_area(&window);
+        if settings.fullscreen { window.set_fullscreen(Some(Fullscreen::Borderless(None))); }
+        let mut display = Display::new(window.clone())?;
+        let base = BasePack::open(paths).map_err(|e| e.to_string())?;
+        let ctx = Context::default();
+        configure_egui_style(&ctx, |path| base.media(path))?;
+        let mut art = Art { base: Some(base), textures: HashMap::new() };
+        window.set_visible(true);
+        art.draw(&ctx, display.ui_surface(), &window, 1, "读取本体和模组清单");
+        let job = Job::start(paths, settings.language.clone(), None, art.base.take())?;
+        Ok(Self { window, settings, display, ctx, art, job })
+    }
+
+    //加载失败保留原因，允许玩家修正文件后主动重试。
+    pub fn event(&mut self, event_loop: &ActiveEventLoop, paths: &AssetPaths, event: WindowEvent) -> Option<Loaded> {
+        use winit::{event::ElementState, keyboard::{KeyCode, PhysicalKey}};
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+                self.display.config.width = size.width;
+                self.display.config.height = size.height;
+                self.display.surface.configure(&self.display.device, &self.display.config);
+                self.window.request_redraw();
+            }
+            WindowEvent::KeyboardInput { event: key, .. } if !key.repeat && key.state == ElementState::Pressed => {
+                match key.physical_key {
+                    PhysicalKey::Code(KeyCode::F11) => {
+                        if let Err(e) = super::diagnostics::open_file() { log::error!("打开日志失败，{e}"); }
+                    }
+                    PhysicalKey::Code(KeyCode::Escape) => event_loop.exit(),
+                    PhysicalKey::Code(code @ (KeyCode::KeyR | KeyCode::KeyC)) if self.job.failed.is_some() => {
+                        //仅在玩家明确选择时临时停用扩展，不写入玩家配置。
+                        let config = (code == KeyCode::KeyC).then(|| {
+                            log::info!(target: "mods", "玩家选择仅本次加载本体");
+                            ModConfig { active_order: sh_assets::mod_manager::CORE_ORDER.map(str::to_owned).into(),
+                                ..Default::default() }
+                        });
+                        match Job::start(paths, self.settings.language.clone(), config, None) {
+                            Ok(job) => self.job = job,
+                            Err(e) => { log::error!("{e}"); self.job.failed = Some(e); }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                if let Some(result) = self.job.poll() {
+                    match result {
+                        Ok(loaded) => return Some(loaded),
+                        Err(e) => {
+                            log::error!(target: "mods", "{e}");
+                            self.job.failed = Some(e);
+                        }
+                    }
+                }
+                let (percent, text) = self.job.text();
+                self.art.draw(&self.ctx, self.display.ui_surface(), &self.window, percent, &text);
+            }
+            _ => {}
+        }
+        if self.job.failed.is_none() {
+            event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
+            self.window.request_redraw();
+        } else {
+            event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
+        }
+        None
+    }
+}
+
+//重载阶段不推进模拟，避免新旧词典被同一帧混用。
+pub(super) fn draw_reload(state: &mut RunningState, assets: &AssetDatabase, percent: u8, text: &str) {
+    let input = state.egui_winit.take_egui_input(&state.window);
+    let output = state.egui_ctx.run(input, |ctx| {
+        page(ctx, percent, text, |path| state.ui_textures.get_or_load_icon(ctx, assets, path))
+    });
+    state.renderer.ui_surface().loading(&state.egui_ctx, output);
+}
+
+//应用失败时丢弃待加载的目录，保留当前世界和原模组配置。
+pub(super) fn reload(state: &mut RunningState, assets: &mut AssetDatabase) {
+    let job = state.mod_job.as_mut().unwrap();
+    if let Some(loaded) = job.poll() {
+        state.mod_job = None;
+        let result = loaded.and_then(|db| super::mods::apply(state, assets, db));
+        super::mods::feedback(state, result);
+        state.last_frame = Instant::now();
+    } else {
+        let (percent, detail) = job.text();
+        draw_reload(state, assets, percent, &detail);
+    }
+}

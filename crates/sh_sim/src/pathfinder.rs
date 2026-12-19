@@ -13,7 +13,7 @@ const MAX_COARSE_NODES: usize = 450;
 
 // 面向 IVec3 的轻量整数哈希器（比默认 SipHash 快约 4~5 倍，大幅降低 3D A* 寻路 CPU 耗时）
 #[derive(Default)]
-struct FastCoordHasher {
+pub(crate) struct FastCoordHasher {
     state: u64,
 }
 
@@ -32,6 +32,11 @@ impl Hasher for FastCoordHasher {
                 .bitxor(b as u64)
                 .wrapping_mul(0x517cc1b727220a95);
         }
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.write_i32(i as i32);
     }
 
     #[inline]
@@ -56,8 +61,8 @@ impl BitXorExt for u64 {
 }
 
 type FastHashBuilder = BuildHasherDefault<FastCoordHasher>;
-type FastMap<K, V> = HashMap<K, V, FastHashBuilder>;
-type FastSet<K> = HashSet<K, FastHashBuilder>;
+pub(crate) type FastMap<K, V> = HashMap<K, V, FastHashBuilder>;
+pub(crate) type FastSet<K> = HashSet<K, FastHashBuilder>;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct OpenNode {
@@ -81,13 +86,22 @@ impl PartialOrd for OpenNode {
     }
 }
 
+//同层相邻的 8×8 格共用一次定位，完整坐标和搜索序号防止槽位冲突造成误命中。
+struct CostTile {
+    origin: IVec3,
+    epoch: u32,
+    cells: [(u8, u8); 64],
+}
+
 //每个寻路线程复用自己的队列和查找表，通行结果仅在一次只读搜索中有效。
 #[derive(Default)]
 struct PathSearch {
     goals: FastSet<IVec3>,
     open: BinaryHeap<OpenNode>,
     reached: FastMap<IVec3, (i32, IVec3)>,
-    walkable: FastMap<IVec3, bool>,
+    walkable: Vec<CostTile>,
+    roads: bool,
+    epoch: u32,
     coarse_open: BinaryHeap<OpenNode>,
     coarse_came: FastMap<(i32, i32), (i32, (i32, i32), IVec3)>,
 }
@@ -98,16 +112,35 @@ thread_local! {
 
 impl PathSearch {
     //不同任务复用同一条线程上的搜索空间，旧目标和通行缓存只在一次寻路内有效。
-    fn reset(&mut self) {
+    fn reset(&mut self, world: &VoxelWorld) {
+        self.roads = world.has_roads();
         self.goals.clear();
         self.open.clear();
         self.reached.clear();
-        self.walkable.clear();
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 { self.walkable.clear(); }
+        if self.walkable.is_empty() {
+            self.walkable.resize_with(256, || CostTile {
+                origin: IVec3::ZERO, epoch: self.epoch.wrapping_sub(1), cells: [(0, 0); 64],
+            });
+        }
     }
 
-    //同一次搜索中，相邻节点共享同一格的净空、支撑与碰撞判定。
-    fn can_stand(&mut self, world: &VoxelWorld, cell: IVec3) -> bool {
-        *self.walkable.entry(cell).or_insert_with(|| world.is_walkable(cell.x, cell.y, cell.z))
+    //同一体素的正交与对角代价只计算一次。道路、水面和梯段仍按实际前进方向收费。
+    #[inline]
+    fn costs(&mut self, world: &VoxelWorld, cell: IVec3) -> Option<(u8, u8)> {
+        let origin = IVec3::new(cell.x >> 3, cell.y, cell.z >> 3);
+        let slot = (origin.x + origin.z * 17 + origin.y * 67) as usize & 255;
+        let tile = &mut self.walkable[slot];
+        if tile.epoch != self.epoch || tile.origin != origin {
+            tile.origin = origin;
+            tile.epoch = self.epoch;
+            tile.cells.fill((0, 0));
+        }
+        //两项步价都大于零，(0,0) 表示未查，(0,1) 表示不可走。
+        let costs = &mut tile.cells[((cell.z & 7) * 8 + (cell.x & 7)) as usize];
+        if costs.1 == 0 { *costs = world.walk_costs(cell).unwrap_or((0, 1)); }
+        (costs.0 != 0).then_some(*costs)
     }
 
     //用一次查表记录较短路径的代价和前驱，等代价时保留先到的前驱。
@@ -118,7 +151,7 @@ impl PathSearch {
             self.open.push(OpenNode {
                 pos: next,
                 g_score: cost,
-                f_score: cost + aabb_heuristic(next, min, max),
+                f_score: cost + aabb_heuristic(next, min, max, self.roads),
             });
         }
     }
@@ -144,11 +177,40 @@ pub(crate) fn find_path_hostile_to_any(world: &VoxelWorld, start: IVec3, goals: 
 
 // 多目标 3D A* 寻路：对任意数量目标格采用 O(1) 目标包围盒启发值，长距离自动启用 8×8 粗网格分层引导
 pub fn find_path_to_any(world: &VoxelWorld, start: IVec3, goals: &[IVec3]) -> Option<Vec<IVec3>> {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::find_path_to_any"));
     SEARCH.with_borrow_mut(|search| {
         if let Some(p) = search_path(search, world, start, goals, false) {
             return Some(p);
         }
         hierarchical_fallback(search, world, start, goals, false)
+    })
+}
+
+//工位全部高于一步台阶时，从楼面同时沿梯子往回找工人，避免先搜遍楼下的空地。
+pub(crate) fn find_build_path(world: &VoxelWorld, start: IVec3, goals: &[IVec3]) -> Option<Vec<IVec3>> {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::find_build_path"));
+    if goals.is_empty() { return None; }
+    if goals.iter().any(|p| p.y <= start.y + 1) || !world.is_walkable(start.x, start.y, start.z) {
+        return find_path_to_any(world, start, goals);
+    }
+    SEARCH.with_borrow_mut(|search| {
+        search.reset(world);
+        for &p in goals {
+            if search.costs(world, p).is_some() { search.visit(p, p, 0, start, start); }
+        }
+        if search_open(search, world, (start, start), true, |_, _| true, |_, p| p == start).is_none() {
+            return hierarchical_fallback(search, world, start, goals, false);
+        }
+        //反向搜索的前驱就是工人下一步要走的格子，根节点为选中的真实工位。
+        let mut path = Vec::new();
+        let mut at = start;
+        loop {
+            let next = search.reached[&at].1;
+            if next == at { break; }
+            path.push(next);
+            at = next;
+        }
+        Some(path)
     })
 }
 
@@ -160,6 +222,7 @@ fn hierarchical_fallback(
     goals: &[IVec3],
     hostile: bool,
 ) -> Option<Vec<IVec3>> {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::hierarchical_fallback"));
     let target = goals
         .iter()
         .copied()
@@ -295,12 +358,12 @@ pub(crate) fn pasture_path(world: &VoxelWorld, start: IVec3, goals: &[IVec3], zo
 //搜索时同时限制候选目标、中途落脚点和斜向行走需要的两侧空地。
 fn search_inside(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, goals: &[IVec3],
                  inside: impl Fn(IVec3) -> bool) -> Option<Vec<IVec3>> {
-    search.reset();
+    search.reset(world);
     let mut goal_min = IVec3::splat(i32::MAX);
     let mut goal_max = IVec3::splat(i32::MIN);
 
     for &g in goals {
-        if inside(g) && search.can_stand(world, g) && search.goals.insert(g) {
+        if inside(g) && search.costs(world, g).is_some() && search.goals.insert(g) {
             goal_min = goal_min.min(g);
             goal_max = goal_max.max(g);
         }
@@ -312,12 +375,23 @@ fn search_inside(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, goal
         |s, cell| s.goals.contains(&cell))
 }
 
+//仓库已经枚举并校验了目标格，复用同一张表和原有远途分层引导。
+pub(crate) fn receiving_path(world: &VoxelWorld, start: IVec3, bounds: (IVec3, IVec3), goals: &[IVec3],
+    accepts: impl Fn(IVec3) -> bool) -> Option<Vec<IVec3>> {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::receiving_path"));
+    SEARCH.with_borrow_mut(|search| {
+        search.reset(world);
+        search_stands(search, world, start, bounds, |_, _| true, |_, p| accepts(p))
+            .or_else(|| hierarchical_fallback(search, world, start, goals, false))
+    })
+}
+
 //只检查实际走得到的候选位置，不预先枚举目标附近的每个体素。
 pub(crate) fn path_to_stand(world: &VoxelWorld, start: IVec3, bounds: (IVec3, IVec3), hostile: bool,
                             accepts: impl Fn(IVec3) -> bool) -> Option<Vec<IVec3>> {
     let (lo, hi) = bounds;
     SEARCH.with_borrow_mut(|search| {
-        search.reset();
+        search.reset(world);
         search_stands(search, world, start, bounds, |_, p| !hostile || !world.is_portal(p.x, p.y, p.z), |_, cell| {
             cell.cmpge(lo).all() && cell.cmple(hi).all()
                 && (cell != start || world.is_walkable(cell.x, cell.y, cell.z)) && accepts(cell)
@@ -330,7 +404,7 @@ pub(crate) fn nearby_path(world: &VoxelWorld, start: IVec3, allowed_step: impl F
                           accepts: impl Fn(IVec3) -> bool) -> Option<Vec<IVec3>> {
     let extent = IVec3::new(world.size_x(), world.size_y(), world.size_z());
     SEARCH.with_borrow_mut(|search| {
-        search.reset();
+        search.reset(world);
         search_stands(search, world, start, (IVec3::ZERO, extent), allowed_step, |_, cell| {
             (cell != start || world.is_walkable(cell.x, cell.y, cell.z)) && accepts(cell)
         })
@@ -341,18 +415,18 @@ pub(crate) fn nearby_path(world: &VoxelWorld, start: IVec3, allowed_step: impl F
 fn search_stands(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, bounds: (IVec3, IVec3),
                  allowed_step: impl Fn(IVec3, IVec3) -> bool,
                  arrived: impl Fn(&PathSearch, IVec3) -> bool) -> Option<Vec<IVec3>> {
+    search.visit(start, start, 0, bounds.0, bounds.1);
+    let end = search_open(search, world, bounds, false, allowed_step, arrived)?;
+    if end == start { return Some(vec![start]); }
+    Some(reconstruct_path(&search.reached, start, end))
+}
+
+//两个方向共用通行规则和搜索预算。道路与水域费用始终按工人实际走入的格子计算。
+fn search_open(search: &mut PathSearch, world: &VoxelWorld, bounds: (IVec3, IVec3), reverse: bool,
+               allowed_step: impl Fn(IVec3, IVec3) -> bool,
+               arrived: impl Fn(&PathSearch, IVec3) -> bool) -> Option<IVec3> {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::search_open"));
     let (goal_min, goal_max) = bounds;
-    if arrived(search, start) {
-        return Some(vec![start]);
-    }
-
-    search.reached.insert(start, (0, start));
-    search.open.push(OpenNode {
-        f_score: aabb_heuristic(start, goal_min, goal_max),
-        g_score: 0,
-        pos: start,
-    });
-
     const ORTHO_DIRS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
     const DIAG_DIRS: [(i32, i32); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
 
@@ -361,29 +435,27 @@ fn search_stands(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, boun
         if current.g_score > search.reached[&current.pos].0 {
             continue;
         }
-        if current.pos != start && arrived(search, current.pos) {
-            return Some(reconstruct_path(&search.reached, start, current.pos));
+        if arrived(search, current.pos) {
+            sh_assets::profile::count("寻路展开节点", expanded);
+            return Some(current.pos);
         }
         expanded += 1;
         if expanded > MAX_EXPANDED_NODES {
             break;
         }
 
-        // 垂直木梯攀爬（+Y 上梯 / -Y 下梯）
+        let from = if reverse { search.costs(world, current.pos) } else { None };
+        //上下攀爬木梯。
         let cur_on_ladder = world.is_ladder(current.pos.x, current.pos.y, current.pos.z);
         for dy in [1, -1] {
             let ny = current.pos.y + dy;
-            if !(cur_on_ladder || world.is_ladder(current.pos.x, ny, current.pos.z)) {
-                continue;
-            }
+            if !(cur_on_ladder || world.is_ladder(current.pos.x, ny, current.pos.z)) { continue; }
             let next = IVec3::new(current.pos.x, ny, current.pos.z);
-            if !allowed_step(current.pos, next) || !search.can_stand(world, next) {
-                continue;
-            }
+            if !allowed_step(current.pos, next) || search.costs(world, next).is_none() { continue; }
             search.visit(next, current.pos, current.g_score + 12, goal_min, goal_max);
         }
 
-        // 正交 4 方向：允许平走、上 1 格台阶或下 1 格台阶；脚手架与梯子处多层可站一并展开
+        //正交方向同时检查平地、台阶和多层梯架。
         let up_headroom = !world.is_blocked(current.pos.x, current.pos.y + 2, current.pos.z);
         let cy = current.pos.y;
         let mut level_open = [false; 4];
@@ -399,28 +471,15 @@ fn search_stands(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, boun
 
             for (ny, headroom_ok) in candidates {
                 let next = IVec3::new(nx, ny, nz);
-                if !headroom_ok || !allowed_step(current.pos, next) || !search.can_stand(world, next) {
-                    continue;
-                }
-                if ny == cy {
-                    level_open[side] = true;
-                }
-                let road_discount = if world.is_road(nx, ny, nz) { 2 } else { 0 };
-                let water_extra = if world.is_deep_water_swim(nx, ny, nz) {
-                    55
-                } else if world.is_shallow_water_stand(nx, ny, nz) {
-                    28
-                } else {
-                    0
-                };
-                let step_cost = 10 - road_discount
-                    + if ny != cy { 5 } else { 0 }
-                    + water_extra;
+                if !headroom_ok || !allowed_step(current.pos, next) { continue; }
+                let Some(costs) = search.costs(world, next) else { continue };
+                if ny == cy { level_open[side] = true; }
+                let step_cost = i32::from(from.unwrap_or(costs).0) + if ny != cy { 5 } else { 0 };
                 search.visit(next, current.pos, current.g_score + step_cost, goal_min, goal_max);
             }
         }
 
-        // 对角 4 方向：仅允许同高度平地，且两侧正交邻格均必须完全可通行
+        //对角移动要求两侧正交邻格都能平走。
         for (dx, dz) in DIAG_DIRS {
             let side_x = if dx > 0 { 0 } else { 1 };
             let side_z = if dz > 0 { 2 } else { 3 };
@@ -430,33 +489,28 @@ fn search_stands(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, boun
             let nx = current.pos.x + dx;
             let nz = current.pos.z + dz;
             let next = IVec3::new(nx, cy, nz);
-            if !allowed_step(current.pos, next) || !search.can_stand(world, next) {
-                continue;
-            }
-            let road_discount = if world.is_road(nx, cy, nz) { 3 } else { 0 };
-            let water_extra = if world.is_deep_water_swim(nx, cy, nz) {
-                70
-            } else if world.is_shallow_water_stand(nx, cy, nz) {
-                36
-            } else {
-                0
-            };
-            let step_cost = 14 - road_discount + water_extra;
+            if !allowed_step(current.pos, next) { continue; }
+            let Some(costs) = search.costs(world, next) else { continue };
+            let step_cost = i32::from(from.unwrap_or(costs).1);
             search.visit(next, current.pos, current.g_score + step_cost, goal_min, goal_max);
         }
     }
 
+    sh_assets::profile::count("寻路展开节点", expanded);
+    sh_assets::profile::count("无路径搜索", 1);
     None
 }
 
-//按最低真实步价（含道路折扣：正交 8、对角 11）估算目标包围盒的可采纳下界。
+//按地图实际最低步价估算目标距离。台阶能同时缩短水平和垂直距离。
 #[inline]
-fn aabb_heuristic(p: IVec3, mn: IVec3, mx: IVec3) -> i32 {
+fn aabb_heuristic(p: IVec3, mn: IVec3, mx: IVec3, roads: bool) -> i32 {
     let dx = (mn.x - p.x).max(0).max(p.x - mx.x);
     let dy = (mn.y - p.y).max(0).max(p.y - mx.y);
     let dz = (mn.z - p.z).max(0).max(p.z - mx.z);
-    let horizontal = 8 * dx.max(dz) + 3 * dx.min(dz);
-    (horizontal + 5 * dy).max(12 * dy)
+    let (step, diagonal_extra) = if roads { (8, 3) } else { (10, 4) };
+    let horizontal = step * dx.max(dz) + diagonal_extra * dx.min(dz);
+    //爬梯每格需 12，改走台阶同时前进一格至少再付 step + 5 - 12。
+    (horizontal + 5 * dy).max(12 * dy + (step - 7) * (dx + dz))
 }
 
 //从终点回溯到起点，按居民行走顺序返回途经格。

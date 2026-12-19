@@ -21,16 +21,20 @@ fn vacate_site_furniture(world: &mut GameWorld, site_id: u32) {
 impl GameWorld {
     //已进入拆除流程的建筑不再接受床位和座位预约。
     pub(crate) fn dismantling_fixture(&self, f: &crate::building::PlacedFurniture) -> bool {
-        f.building_id.is_some_and(|id| self.buildings.iter()
-            .any(|site| site.id == id && site.phase == ConstructionPhase::Demolishing))
+        f.building_id.and_then(|id| self.building(id)).is_some_and(|site| site.phase == ConstructionPhase::Demolishing)
     }
 
     //玩家取消空蓝图时立即撤销，有实体的工程先清支架，再由上向下拆除。
     pub(crate) fn start_demolition(&mut self, id: u32) {
-        let Some(index) = self.buildings.iter().position(|s| s.id == id) else { return; };
+        let Some(index) = self.building_index(id) else { return; };
         if self.buildings[index].phase == ConstructionPhase::Demolishing { return; }
         super::cancel_site_jobs(self, id);
         //先标记整栋建筑，换座和重选食物时排除其中的全部家具。
+        if self.buildings[index].phase == ConstructionPhase::Completed {
+            let open = &mut self.spatial.buildings.open;
+            open.insert(open.partition_point(|&i| i < index), index);
+            self.spatial.layout.buildings += 1;
+        }
         self.buildings[index].phase = ConstructionPhase::Demolishing;
         vacate_site_furniture(self, id);
         let site = &mut self.buildings[index];
@@ -53,7 +57,7 @@ impl GameWorld {
     //城镇清除和剧情摧毁需要在当前操作内释放占地。
     pub fn remove_building(&mut self, id: u32) {
         self.start_demolition(id);
-        if let Some(index) = self.buildings.iter().position(|s| s.id == id) { dismantle(self, index, Removal::Immediate); }
+        if let Some(index) = self.building_index(id) { dismantle(self, index, Removal::Immediate); }
     }
 }
 
@@ -110,7 +114,7 @@ fn open_exit(world: &GameWorld, site: &ConstructionSite) -> Option<Removal> {
         if let Some((_, p)) = c.build_stand() { protect(p); }
         for &p in &c.path { protect(p); }
     }
-    for b in &world.buildings {
+    for b in world.unfinished_buildings() {
         for l in &b.ladders {
             if !l.removed && (l.built || l.reserved_by.is_some()) { protect(l.cell); }
         }
@@ -147,6 +151,7 @@ pub(super) fn advance(world: &mut GameWorld, index: usize) {
     if site.debris_settling() {
         if site.demolition_time >= rules.debris_seconds {
             world.buildings.remove(index);
+            world.rebuild_building_index();
             world.rev_world_state = world.rev_world_state.wrapping_add(1);
         }
         return;
@@ -163,25 +168,30 @@ pub(super) fn advance(world: &mut GameWorld, index: usize) {
 
 //解绑门窗和家具时保留原物品质、箱内物品和已送达的配件。
 fn dismantle(world: &mut GameWorld, index: usize, mode: Removal) {
-    let mut site = world.buildings.remove(index);
+    let site = &mut world.buildings[index];
+    let (id, owner) = (site.id, site.owner);
     let first_new = world.next_entity_id;
     let mut stands = HashSet::new();
     if matches!(mode, Removal::Immediate) {
         stands = site.temporary_stands();
-        super::teardown::remove(&mut world.terrain, &mut world.events, &mut site, usize::MAX);
+        super::teardown::remove(&mut world.terrain, &mut world.events, site, usize::MAX);
     }
-    for f in site.fixtures.drain(..) {
-        if let Some(key) = f.delivered_reserve { *world.reserve_entry(site.owner, &key) += 1; }
-        if let Some(item) = f.delivered { crate::scheduler::drop_carried_for(world, f.cell, item, Some(site.owner)); }
+    for f in std::mem::take(&mut site.fixtures) {
+        if let Some(key) = f.delivered_reserve { *world.reserve_entry(owner, &key) += 1; }
+        if let Some(item) = f.delivered { crate::scheduler::drop_carried_for(world, f.cell, item, Some(owner)); }
     }
-    let fixtures: Vec<_> = world.furniture.iter().filter(|f| f.building_id == Some(site.id)).map(|f| f.id).collect();
+    let fixtures: Vec<_> = world.furniture.iter().filter(|f| f.building_id == Some(id)).map(|f| f.id).collect();
     for id in fixtures { world.remove_furniture(id); }
-    remove_structures(world, &mut site, &mode, &mut stands);
+    remove_structures(world, index, &mode, &mut stands);
     super::teardown::settle_drops(world, &stands, first_new);
-    if !matches!(mode, Removal::Immediate) {
+    if matches!(mode, Removal::Immediate) {
+        world.buildings.remove(index);
+        world.rebuild_building_index();
+    } else {
+        world.recount_building(index);
+        let site = &mut world.buildings[index];
         if site.debris_settling() { site.demolition_time = 0.0; }
         site.mesh_dirty = true;
-        world.buildings.insert(index, site);
     }
     world.ledger.mark_dirty();
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
@@ -196,7 +206,9 @@ struct Structure {
 }
 
 //从底边最高的构件开始，一次只取同一标高的一批。
-fn remove_structures(world: &mut GameWorld, site: &mut ConstructionSite, mode: &Removal, stands: &mut HashSet<IVec3>) {
+fn remove_structures(world: &mut GameWorld, index: usize, mode: &Removal, stands: &mut HashSet<IVec3>) {
+    let site = &world.buildings[index];
+    let (free, owner) = (site.free_build, site.owner);
     let rules = &world.resources.construction_rules().completion;
     let percent = usize::from(rules.refund_percent);
     let width = rules.debris_section_width;
@@ -213,7 +225,9 @@ fn remove_structures(world: &mut GameWorld, site: &mut ConstructionSite, mode: &
     let (lo, hi) = site.bounds_xz();
     let mut shared_solids = HashSet::new();
     let mut shared_roads = HashSet::new();
-    for other in &world.buildings {
+    for i in world.building_candidates(lo, hi) {
+        if i == index { continue; }
+        let other = &world.buildings[i];
         let (olo, ohi) = other.bounds_xz();
         if ohi.x < lo.x || olo.x > hi.x || ohi.y < lo.y || olo.y > hi.y { continue; }
         for v in other.voxels.iter().filter(|v| v.placed) {
@@ -222,7 +236,9 @@ fn remove_structures(world: &mut GameWorld, site: &mut ConstructionSite, mode: &
         }
     }
     let mut sections = debris::Sections::default();
-    site.voxels.retain(|v| {
+    //拆层期间保持建筑下标稳定，只暂时取出待筛选的体素。
+    let mut voxels = std::mem::take(&mut world.buildings[index].voxels);
+    voxels.retain(|v| {
         let s = groups.get_mut(&v.structure).unwrap();
         match mode {
             Removal::Layer if s.min.y != layer => return true,
@@ -243,8 +259,9 @@ fn remove_structures(world: &mut GameWorld, site: &mut ConstructionSite, mode: &
         sections.add(v.structure, s.min, width, p, v.color);
         false
     });
+    world.buildings[index].voxels = voxels;
     sections.emit(&mut world.events);
-    if site.free_build { return; }
+    if free { return; }
     let mut refunds = BTreeMap::<i32, [usize; 4]>::new();
     for s in groups.values() {
         if s.removed == [0; 4] { continue; }
@@ -265,7 +282,7 @@ fn remove_structures(world: &mut GameWorld, site: &mut ConstructionSite, mode: &
             while at.y < max_y && world.terrain.is_solid_support(at.x, at.y, at.z) { at.y += 1; }
             while at.y > 1 && !world.terrain.is_solid_support(at.x, at.y - 1, at.z)
                 && !world.terrain.is_blocked(at.x, at.y - 1, at.z) { at.y -= 1; }
-            world.drop_build_material(site.owner, at, mat, amounts[i]);
+            world.drop_build_material(owner, at, mat, amounts[i]);
         }
     }
 }

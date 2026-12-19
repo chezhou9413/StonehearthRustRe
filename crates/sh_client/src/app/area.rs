@@ -116,7 +116,7 @@ impl RunningState {
                 for x in min.x..=max.x {
                     let support = IVec3::new(x, start.y, z);
                     if !self.renderer.mining_cut.supports_zone_mark(support)
-                        || self.renderer.building_cut.hidden(support) { return None; }
+                        || self.renderer.building_cut.hidden(&self.world, support) { return None; }
                 }
             }
         } else if matches!(

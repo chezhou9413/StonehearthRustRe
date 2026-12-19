@@ -160,8 +160,8 @@ pub(super) fn pick_world_target(
         if !renderer.mining_cut.entity_visible(drop.cell) { continue; }
         let def = world.resources.get(drop.kind);
         let mesh = models.resource_mesh(drop.kind);
-        let min = drop.pos + mesh.model_min * def.scale;
-        let max = (drop.pos + mesh.model_max * def.scale).max(min + Vec3::splat(0.45));
+        let min = drop.pos + mesh.model_min * def.iconic_scale;
+        let max = (drop.pos + mesh.model_max * def.iconic_scale).max(min + Vec3::splat(0.45));
         consider(SelectedTarget::DroppedItem(drop.id), ray_box_hit(origin, dir, min, max));
     }
     for index in renderer.scene.furniture.ray_candidates(within_ray) {
@@ -179,9 +179,8 @@ pub(super) fn pick_world_target(
     }
 
     //未安装的配件按实际显示的碰撞区选中蓝图，纯家具组合也能改图或开工。
-    for building in &world.buildings {
+    for building in world.unfinished_buildings() {
         if renderer.edited_site == Some(building.id) && building.phase == sh_sim::ConstructionPhase::Designing { continue; }
-        if building.phase == sh_sim::ConstructionPhase::Completed { continue; }
         for f in building.fixtures.iter().filter(|f| !f.placed && renderer.mining_cut.entity_visible(f.cell)) {
             let entry = assets.catalog.get(&f.uri);
             if !renderer.building_cut.planned_fixture_visible(building.id, f.cell, entry) { continue; }
@@ -197,7 +196,7 @@ pub(super) fn pick_world_target(
         if ray_box_hit(origin, dir, min, max).is_none() {
             continue;
         }
-        for voxel in building.voxels.iter().filter(|v| !v.placed && !renderer.building_cut.hidden(v.world_cell) && renderer.mining_cut.entity_visible(v.world_cell)) {
+        for voxel in building.voxels.iter().filter(|v| !v.placed && !renderer.building_cut.hidden(world, v.world_cell) && renderer.mining_cut.entity_visible(v.world_cell)) {
             let cell = voxel.world_cell.as_vec3();
             consider(
                 SelectedTarget::Building(building.id),
@@ -209,17 +208,15 @@ pub(super) fn pick_world_target(
         let hit = ground?;
         //点在堆场楼板上优先打开堆场，点墙体仍然选中建筑。
         if hit.normal == IVec3::Y && renderer.mining_cut.supports_zone_mark(hit.cell)
-            && !renderer.building_cut.hidden(hit.cell)
+            && !renderer.building_cut.hidden(world, hit.cell)
             && let Some(id) = world.stockpile_zone_at(hit.cell + IVec3::Y)
         {
             return Some(SelectedTarget::StockpileZone(id));
         }
-        if let Some(id) = world.building_at(hit.cell)
-            && let Some(site) = world.buildings.iter().find(|b| b.id == id)
-            && site.voxels.iter().any(|v|v.placed && v.world_cell == hit.cell)
-            && !renderer.building_cut.hidden(hit.cell)
+        if !renderer.building_cut.hidden(world, hit.cell)
+            && let Some(site) = world.buildings_at(hit.cell).find(|b| b.voxels.iter().any(|v| v.placed && v.world_cell == hit.cell))
         {
-            return Some(SelectedTarget::Building(id));
+            return Some(SelectedTarget::Building(site.id));
         }
         if hit.normal != IVec3::Y || !renderer.mining_cut.entity_visible(hit.cell + IVec3::Y)
             || world.terrain.surface_y(hit.cell.x, hit.cell.z) != Some(hit.cell.y)

@@ -43,6 +43,9 @@ impl RunningState {
             ui.mod_draft_config = None;
             ui.mod_reload_error = None;
             SfxKind::UiMenuClose
+        } else if ui.show_profiler {
+            ui.show_profiler = false;
+            SfxKind::UiMenuClose
         } else if ui.show_dev_log {
             ui.show_dev_log = false;
             SfxKind::UiMenuClose
@@ -366,6 +369,7 @@ fn close_front_window(ctx: &egui::Context, state: &mut UiState) -> bool {
         ("stonehearth_furniture_catalog", &mut state.show_furniture_panel),
         ("sh_party_editor", &mut state.show_party_editor),
         ("sh_dev_log_window", &mut state.show_dev_log),
+        ("sh_profiler", &mut state.show_profiler),
         ("sh_dev_actions_palette", &mut state.show_dev_actions),
         ("sh_dev_inspector", &mut state.show_dev_inspector),
         ("sh_native_panel", &mut state.mod_panel_open),

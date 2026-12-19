@@ -1,5 +1,5 @@
 use super::{GameWorld, HaulOffers, JobCapabilities, PendingAssignment, pick_harvest_node, pick_nearest_mine_cell};
-use crate::build_scheduler::{pick_egress, pick_next_build_job, pick_placement};
+use crate::build_scheduler::{BuildSearch, pick_egress, pick_next_build_job, pick_placement};
 use crate::building::ConstructionPhase;
 
 //各城共享本轮的候选目录，每个居民再按所属城镇、开关和可达范围做选择。
@@ -8,6 +8,7 @@ pub(super) struct Labor {
     pub haul: bool,
     mine: bool,
     build: bool,
+    pub(super) build_search: BuildSearch,
     place: bool,
     ladders: bool,
     egress: bool,
@@ -38,17 +39,19 @@ fn rank(mut choices: [(Chore, Option<f32>); 6]) -> impl Iterator<Item = Chore> {
 
 impl Labor {
     //空城、无物资或没有在建项目时跳过相应的候选查询。
-    pub fn collect(world: &GameWorld, haul: bool) -> Self {
+    pub fn collect(world: &GameWorld, haul: bool, mut build_search: BuildSearch) -> Self {
         let mine = world.mining_zones.iter().any(|z| !z.paused && z.exposed_indices.iter()
             .any(|&ci| z.cells.get(ci).is_some_and(|c| !c.done && c.reserved_by.is_none())));
-        let build = world.buildings.iter().any(|b| matches!(b.phase, ConstructionPhase::Clearing | ConstructionPhase::Building)
+        let build = world.unfinished_buildings().any(|b| matches!(b.phase, ConstructionPhase::Clearing | ConstructionPhase::Building)
             || b.phase == ConstructionPhase::PlacingFixtures && !b.unreachable_cells.is_empty());
-        let place = world.furniture.iter().any(|f| !f.built && f.reserved_by.is_none())
-            || world.buildings.iter().any(|b| matches!(b.phase, ConstructionPhase::Building | ConstructionPhase::PlacingFixtures)
+        build_search.installations.extend(world.furniture.iter().enumerate()
+            .filter_map(|(i, f)| (!f.built && f.reserved_by.is_none()).then_some(i)));
+        let place = !build_search.installations.is_empty()
+            || world.unfinished_buildings().any(|b| matches!(b.phase, ConstructionPhase::Building | ConstructionPhase::PlacingFixtures)
                 && b.fixtures.iter().any(|f| !f.placed && f.reserved_by.is_none()));
         let ladders = world.standalone_ladders.iter().any(|l| l.reserved_by.is_none() && (l.teardown || l.built.contains(&false)));
-        let egress = world.buildings.iter().any(|b| b.phase.evacuating() && !b.unreachable_cells.is_empty());
-        Self { offers: None, haul, mine, build, place, ladders, egress }
+        let egress = world.unfinished_buildings().any(|b| b.needs_rescue());
+        Self { offers: None, haul, mine, build, build_search, place, ladders, egress }
     }
 
     //工人等候前一层完工或货物解锁时，先短暂等待再闲逛。
@@ -59,6 +62,7 @@ impl Labor {
     //只对选中的任务写入预约。优先项受阻时继续尝试同一居民有资格做的其他工作。
     pub fn assign(&mut self, world: &mut GameWorld, i: usize, caps: JobCapabilities, choices: &crate::harvest::HarvestChoices)
         -> Option<PendingAssignment> {
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::assign"));
         let worker = &world.citizens[i];
         let (start, pos, who, owner) = (worker.cell_pos(), worker.pos, worker.id, worker.work_player());
         let build = |(kind, target_pos, goals)| PendingAssignment::BuildWork {
@@ -97,8 +101,8 @@ impl Labor {
                     let (source, slot_idx, goals) = offers.reserve(world, i, plan);
                     return Some(PendingAssignment::HaulPickup { citizen_idx: i, source, slot_idx, start, goals });
                 }
-                Chore::Install => pick_placement(world, i, caps.build),
-                Chore::Construct => pick_next_build_job(world, i),
+                Chore::Install => pick_placement(world, i, caps.build, &mut self.build_search),
+                Chore::Construct => pick_next_build_job(world, i, &mut self.build_search),
                 Chore::Excavate => {
                     let Some((zone_id, cell, goals)) = pick_nearest_mine_cell(world, owner, start, pos, who) else { continue };
                     return Some(PendingAssignment::MineWork { citizen_idx: i, zone_id, cell, start, goals });

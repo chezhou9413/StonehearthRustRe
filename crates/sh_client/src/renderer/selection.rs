@@ -1,7 +1,7 @@
 use super::{GpuMesh, InstancedDraw};
 use crate::mesh::{InstanceRaw, VoxelVertex};
 use crate::ui::SelectedTarget;
-use glam::Mat4;
+use glam::{Mat4, Vec2, Vec4};
 
 //悬停和主动选择各保留一个引用，相同实体只画一次。
 #[derive(Clone, Copy)]
@@ -33,32 +33,68 @@ impl EntitySelection {
 //使用主场景的最终模型矩阵，只收集当前真正高亮的几何实例。
 #[derive(Default)]
 pub(super) struct SelectionInstances<'a> {
-    groups: Vec<(&'a GpuMesh, Vec<InstanceRaw>)>,
+    groups: Vec<(&'a GpuMesh, std::ops::Range<u32>, Vec<InstanceRaw>)>,
 }
 
 impl<'a> SelectionInstances<'a> {
     //同网格的建筑体素、居民部件或地块合在一个绘制批次。
     pub fn push(&mut self, mesh: &'a GpuMesh, model: Mat4, color: [f32; 4]) {
+        self.push_range(mesh, 0..mesh.index_count, model, color);
+    }
+
+    //合批后的建筑仅提交选中楼栋的索引范围，邻楼不参与描边。
+    pub fn push_range(&mut self, mesh: &'a GpuMesh, indices: std::ops::Range<u32>, model: Mat4, color: [f32; 4]) {
         let instance = InstanceRaw {
             model: model.to_cols_array_2d(),
             tint: color,
         };
-        if let Some((_, instances)) = self.groups.iter_mut().find(|(m, _)| std::ptr::eq(*m, mesh)) {
+        if let Some((_, _, instances)) = self.groups.iter_mut().find(|(m, r, _)| std::ptr::eq(*m, mesh) && *r == indices) {
             instances.push(instance);
         } else {
-            self.groups.push((mesh, vec![instance]));
+            self.groups.push((mesh, indices, vec![instance]));
         }
+    }
+
+    //只在高亮模型的投影范围内合成轮廓，给两像素描边和一像素补缝留出边缘。
+    pub fn scissor(&self, view_proj: Mat4, width: u32, height: u32) -> Option<[u32; 4]> {
+        let screen = Vec2::new(width as f32, height as f32);
+        let mut lo = Vec2::splat(f32::INFINITY);
+        let mut hi = Vec2::splat(f32::NEG_INFINITY);
+        for (mesh, _, instances) in &self.groups {
+            let (a, b) = (mesh.model_min, mesh.model_max);
+            for instance in instances {
+                let m = view_proj * Mat4::from_cols_array_2d(&instance.model);
+                for x in [a.x, b.x] {
+                    for y in [a.y, b.y] {
+                        for z in [a.z, b.z] {
+                            let p = m * Vec4::new(x, y, z, 1.0);
+                            //包围盒穿过相机平面时，角点投影无法包住全部可见部分。
+                            if p.w <= 0.0 { return Some([0, 0, width, height]); }
+                            let pixel = (Vec2::new(p.x, -p.y) / p.w + Vec2::ONE) * 0.5 * screen;
+                            lo = lo.min(pixel);
+                            hi = hi.max(pixel);
+                        }
+                    }
+                }
+            }
+        }
+        let start = (lo.floor() - Vec2::splat(3.0)).max(Vec2::ZERO);
+        let end = (hi.ceil() + Vec2::splat(3.0)).min(screen);
+        if start.cmpge(end).any() { return None; }
+        let size = end - start;
+        Some([start.x as u32, start.y as u32, size.x as u32, size.y as u32])
     }
 
     //把蒙版实例追加到当帧的公共实例缓冲。
     pub fn append(self, staging: &mut Vec<InstanceRaw>) -> Vec<InstancedDraw<'a>> {
         self.groups
             .into_iter()
-            .map(|(mesh, instances)| {
+            .map(|(mesh, indices, instances)| {
                 let start = staging.len() as u32;
                 staging.extend(instances);
                 InstancedDraw {
                     mesh,
+                    indices,
                     instances: start..staging.len() as u32,
                 }
             })
@@ -206,7 +242,7 @@ impl SelectionRenderer {
         (self.view, self.texture_bind) = Self::target(device, &self.texture_layout, width, height);
     }
 
-    //先用实际场景深度留下可见像素，再叠加轮廓；没有选中模型的帧直接跳过。
+    //先用场景深度留下可见像素，再在相同的裁剪框内叠加轮廓。
     pub fn draw(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -215,10 +251,8 @@ impl SelectionRenderer {
         frame: &wgpu::BindGroup,
         instances: &wgpu::Buffer,
         draws: &[InstancedDraw<'_>],
+        [x, y, width, height]: [u32; 4],
     ) {
-        if draws.is_empty() {
-            return;
-        }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("selection_mask"),
@@ -239,12 +273,13 @@ impl SelectionRenderer {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.mask);
+            pass.set_scissor_rect(x, y, width, height);
             pass.set_bind_group(0, frame, &[]);
             pass.set_vertex_buffer(1, instances.slice(..));
             for draw in draws {
                 pass.set_vertex_buffer(0, draw.mesh.vertex_buffer.slice(..));
                 pass.set_index_buffer(draw.mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..draw.mesh.index_count, 0, draw.instances.clone());
+                pass.draw_indexed(draw.indices.clone(), 0, draw.instances.clone());
             }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -262,6 +297,7 @@ impl SelectionRenderer {
             occlusion_query_set: None,
         });
         pass.set_pipeline(&self.composite);
+        pass.set_scissor_rect(x, y, width, height);
         pass.set_bind_group(0, &self.texture_bind, &[]);
         pass.draw(0..3, 0..1);
     }

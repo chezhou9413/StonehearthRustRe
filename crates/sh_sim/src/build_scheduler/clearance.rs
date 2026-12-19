@@ -69,7 +69,7 @@ pub(super) fn advance(world: &mut GameWorld, worker: usize, site_id: u32, item_i
         c.set_anim(AnimState::CarryIdle, false);
         return;
     }
-    let site = world.buildings.iter().find(|s| s.id == site_id && s.owner == owner && s.phase == ConstructionPhase::Clearing);
+    let site = world.building(site_id).filter(|s| s.owner == owner && s.phase == ConstructionPhase::Clearing);
     let Some(index) = world.dropped_items.iter().position(|d| d.id == item_id && d.reserved_by == Some(who)
         && d.stored_slot.is_none() && world.drop_owner(d) == owner
         && site.is_some_and(|s| world.site_occupies(s, d.cell))

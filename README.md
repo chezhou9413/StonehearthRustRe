@@ -8,6 +8,22 @@
 
 An unofficial Rust reimplementation for Windows x64. Building requires no game data. Playing or hosting requires your own Stonehearth installation. See [Build and run](#build-and-run) for the short English guide.
 
+## 参加试玩
+
+**[下载最新版 Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [反馈问题](https://github.com/chezhou9413/StonehearthRustRe/issues)
+
+在发布页的「Assets」下选择文件名以 `win64-Setup.exe` 结尾的安装包。首次试玩请新建地图，旧开发版存档与本次首测不兼容。
+
+1. 准备 Windows x64 和本机安装的 Stonehearth，运行试玩版安装包。向导中先选择含有 `mods/stonehearth.smod` 的原版目录，再单独选择试玩版安装目录。
+2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
+3. 反馈问题时附上主菜单左下角的版本号、复现步骤和截图。出现闪退时，请在再次启动前保存安装目录里的 `logs/Player.log`。分享日志前先移除私人信息。性能问题可附上同一次采集的 `profile-*.json` 和 `profile-*.jsonl`。
+
+### 更新已安装的试玩版
+
+关闭客户端和独立服务端，直接运行新的安装包。向导会显示当前 Windows 用户已安装的版本、安装包版本和覆盖位置。核对路径后选择「覆盖更新」即可，无需先卸载。版本号相同时可选择「同版本修复」，安装包版本较低时会另行提示确认降级。
+
+更新会替换程序、核心玩法和 Mod SDK，保留存档、个人设置、玩家模组和信任配置。更新前请备份重要存档。主菜单「关于 → 版本声明」列出当前存档格式、联机协议、模组接口等级和核心模组版本，便于排查兼容性问题。
+
 ## 从源码开始
 
 准备 Git、PowerShell 7 和支持 Rust 2024 的 Windows x64 稳定版 Rust 工具链。使用 MSVC 工具链时请安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载和 Windows SDK。
@@ -19,6 +35,8 @@ pwsh -File .\scripts\build.ps1
 ```
 
 [构建脚本](scripts/build.ps1)依次编译主工作区和 ModSDK，把客户端、服务端、核心玩法 DLL、枪手示例 DLL 和源码补丁工具放到各自的运行目录。编译缓存位于 `%LOCALAPPDATA%\StonehearthRustRe\target`。重新构建前请关闭正在使用这些文件的程序。
+
+工程目录、接口维护和安装包制作见[开发指南](CONTRIBUTING.md)。
 
 ### 指定原版安装
 
@@ -62,4 +80,6 @@ pwsh -File .\scripts\build.ps1
 
 ## 参与和许可
 
-请阅读[贡献指南](CONTRIBUTING.md)和[行为准则](CODE_OF_CONDUCT.md)。项目原创代码、文档、核心定义和自制示例资源采用 [MIT 许可](LICENSE)。Stonehearth 的名称、原版代码和游戏资源归相应权利人所有。仓库中的资源路径用于本机挂载，第三方依赖沿用各自的许可证。
+请阅读[贡献指南](CONTRIBUTING.md)和[行为准则](CODE_OF_CONDUCT.md)。项目原创代码、文档、核心定义和自制示例资源采用 MIT 许可。可阅读[中文参考译文](LICENSE.zh-CN.txt)和[英文许可原文](LICENSE)。分发项目副本或实质性部分时请保留原版权及许可声明。
+
+Stonehearth 的名称、原版代码和游戏资源归相应权利人所有。项目的 MIT 许可不授予分发原版资源的权利。第三方依赖和外部模组沿用各自的许可。主菜单「关于」中可分别查看 Rust 版的权限说明、开源声明和原版第三方声明。

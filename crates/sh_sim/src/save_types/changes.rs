@@ -10,9 +10,14 @@ struct ListChanges<T> {
 impl<T: Clone + PartialEq> ListChanges<T> {
     //基准只保存上一批已发送的数据。未变化的条目不再复制，也不参与序列化。
     fn collect(sent: &mut Vec<T>, current: &[T], copy: fn(&T) -> T) -> Option<Self> {
+        Self::collect_by(sent, current, copy, T::eq)
+    }
+
+    //只复制需要传给客机的变化行。
+    fn collect_by(sent: &mut Vec<T>, current: &[T], copy: fn(&T) -> T, same: fn(&T, &T) -> bool) -> Option<Self> {
         let mut rows = Vec::new();
         for (i, entry) in current.iter().enumerate() {
-            if sent.get(i) == Some(entry) { continue; }
+            if sent.get(i).is_some_and(|old| same(old, entry)) { continue; }
             let item = copy(entry);
             if i < sent.len() { sent[i].clone_from(&item); } else { sent.push(item.clone()); }
             rows.push((i, item));
@@ -116,7 +121,12 @@ impl WorldDomainSnapshot {
             mining_zones: ListChanges::collect(&mut self.mining_zones, &world.mining_zones, MiningZone::snapshot),
             standalone_ladders: ListChanges::collect(&mut self.standalone_ladders, &world.standalone_ladders, Clone::clone),
             trapping_zones: ListChanges::collect(&mut self.trapping_zones, &world.trapping_zones, Clone::clone),
-            buildings: ListChanges::collect(&mut self.buildings, &world.buildings, Clone::clone),
+            //竣工后改建先进入拆除阶段。常态只需同步名称和城镇归属。
+            buildings: ListChanges::collect_by(&mut self.buildings, &world.buildings, Clone::clone, |a, b| {
+                if a.phase == crate::ConstructionPhase::Completed && b.phase == a.phase {
+                    a.id == b.id && a.owner == b.owner && a.name == b.name
+                } else { a == b }
+            }),
             furniture: ListChanges::collect(&mut self.furniture, &world.furniture, Clone::clone),
             pasture_zones: ListChanges::collect(&mut self.pasture_zones, &world.pasture_zones, Clone::clone),
             defenses: ListChanges::collect(&mut self.defenses, &world.defenses, Clone::clone),
@@ -161,7 +171,7 @@ impl GameWorld {
                     zone.traps.iter().map(|t| t.cell).ne(old.traps.iter().map(|t| t.cell)))
             })
         });
-        let occupancy = traps_moved || delta.props.is_some() || delta.standalone_ladders.is_some() || delta.buildings.is_some()
+        let mut occupancy = traps_moved || delta.props.is_some() || delta.standalone_ladders.is_some()
             || delta.harvest_nodes.as_ref().is_some_and(|d| d.changes_cells(
                 &self.harvest_nodes, |n| (n.cell, n.kind),
             ))
@@ -171,9 +181,6 @@ impl GameWorld {
         let slots = delta.stockpile_slots.as_ref().is_some_and(|d| d.changes_cells(&self.stockpile_slots, |s| s.cell));
         let plots = delta.farm_plots.as_ref().is_some_and(|d| d.changes_cells(&self.farm_plots, |p| (p.cell, p.zone_id)));
         if plots { layout.plots += 1; }
-        if let Some(sites) = &mut delta.buildings {
-            for (_, site) in &mut sites.rows { site.mesh_dirty = true; }
-        }
         if let Some(zones) = &mut delta.mining_zones {
             for (_, zone) in &mut zones.rows { zone.refresh_frontier(&self.terrain); }
         }
@@ -210,7 +217,32 @@ impl GameWorld {
         if let Some(d) = delta.mining_zones { d.apply(&mut self.mining_zones)?; }
         if let Some(d) = delta.standalone_ladders { d.apply(&mut self.standalone_ladders)?; }
         if let Some(d) = delta.trapping_zones { d.apply(&mut self.trapping_zones)?; }
-        if let Some(d) = delta.buildings { d.apply(&mut self.buildings)?; }
+        if let Some(mut d) = delta.buildings {
+            let layout_changed = d.changes_cells(&self.buildings, |s| {
+                (s.id, s.origin, s.size, s.owner, s.phase == crate::ConstructionPhase::Completed)
+            });
+            occupancy |= d.len != self.buildings.len();
+            for (i, site) in &mut d.rows {
+                let old = self.buildings.get(*i);
+                site.recount_structure(&self.resources);
+                if !layout_changed { self.spatial.buildings.replace_value(&self.buildings[*i], site); }
+                if site.work_phase() == crate::ConstructionPhase::Clearing { site.reserve_clearing_cells(&self.resources); }
+                let geometry = old.is_none_or(|prev| prev.id != site.id || prev.origin != site.origin || prev.size != site.size
+                    || prev.voxels.len() != site.voxels.len()
+                    || prev.voxels.iter().zip(&site.voxels).any(|(a, b)| a.placed != b.placed
+                        || a.world_cell != b.world_cell || a.kind != b.kind || a.color != b.color || a.wall != b.wall));
+                site.mesh_dirty = geometry || old.is_some_and(|prev| prev.mesh_dirty || !prev.changed_rows.is_empty());
+                //工单预约和取料不会改变碰撞，砌筑与拆架才更新通行。
+                occupancy |= geometry || old.is_some_and(|prev| {
+                    prev.ladders.iter().filter(|l| l.built && !l.removed).map(|l| l.cell)
+                            .ne(site.ladders.iter().filter(|l| l.built && !l.removed).map(|l| l.cell))
+                        || prev.scaffolds.iter().filter(|s| s.built && !s.removed).map(|s| s.cell)
+                            .ne(site.scaffolds.iter().filter(|s| s.built && !s.removed).map(|s| s.cell))
+                });
+            }
+            d.apply(&mut self.buildings)?;
+            if layout_changed { self.rebuild_building_index(); }
+        }
         if let Some(d) = delta.furniture { d.apply(&mut self.furniture)?; }
         if let Some(d) = delta.pasture_zones { d.apply(&mut self.pasture_zones)?; }
         if let Some(d) = delta.defenses { d.apply(&mut self.defenses)?; }

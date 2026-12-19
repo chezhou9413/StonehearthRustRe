@@ -1,18 +1,38 @@
-use std::collections::{HashMap, HashSet};
-
 use glam::IVec3;
 use sh_assets::vanilla::VanillaData;
 
 use crate::embark::CitizenGender;
 use crate::entity::{AnimState, Citizen, CitizenTask};
 use crate::installation::Delivery;
-use crate::pathfinder::find_path_to_any;
+use crate::pathfinder::{FastSet, find_path_to_any};
 use crate::scheduler::try_push_stand_cell;
 use crate::survival::sample_appeal;
 use crate::world::GameWorld;
 use crate::ResourceId;
 
 use super::meal_thoughts;
+
+impl GameWorld {
+    //只在布局变化后第一次用餐或就寝时找出可用的床椅，保留原家具顺序。
+    pub(super) fn sync_rest_fixtures(&mut self) {
+        let grid = &mut self.spatial;
+        let revision = Some((grid.layout.furniture, self.furniture.len()));
+        if grid.rest_revision == revision { return; }
+        let moving: FastSet<_> = self.furniture.iter().filter_map(|f| match f.delivery {
+            Delivery::Relocating(id) if !f.built => Some(id),
+            _ => None,
+        }).collect();
+        grid.chairs.clear();
+        grid.rest_fixtures.clear();
+        for (idx, f) in self.furniture.iter().enumerate() {
+            if !f.built || moving.contains(&f.id) { continue; }
+            if f.shape(&self.resources).is_some_and(|s| s.is_chair) { grid.chairs.push(idx); }
+            else if !f.is_bed { continue; }
+            grid.rest_fixtures.insert(f.id, idx);
+        }
+        grid.rest_revision = revision;
+    }
+}
 
 //整件直接食用的食物必须仍在手中且未过期，避免食物离手后重复进食。
 fn direct_meal_invalid(world: &GameWorld, i: usize, food: Option<ResourceId>) -> bool {
@@ -23,30 +43,29 @@ fn direct_meal_invalid(world: &GameWorld, i: usize, food: Option<ResourceId>) ->
     c.carrying != food || c.carrying_food.portions == 0 || c.carrying_food.expired(world.tick_count)
 }
 
-//优先选还没人走向的空座，抵达前允许其他居民使用，也允许玩家搬走家具。
+//前往餐椅的任务就是预约。换座、改派或中断后，其他居民即可选择原座位。
 pub(crate) fn find_seat(world: &mut GameWorld, i: usize) -> Option<u32> {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::find_seat"));
     world.citizens[i].path.clear();
+    world.sync_rest_fixtures();
     let c = &world.citizens[i];
     let start = c.cell_pos();
-    if c.food_energy > world.resources.meal_rules().chair_threshold {
-        let approaching: HashSet<_> = world.citizens.iter().filter_map(|other| match other.task {
+    if !world.spatial.chairs.is_empty() && c.food_energy > world.resources.meal_rules().chair_threshold {
+        let approaching: FastSet<_> = world.citizens.iter().filter_map(|other| match other.task {
             CitizenTask::Eat { chair_id: Some(id), seat_approach: None, .. } if other.id != c.id => Some(id),
             _ => None,
         }).collect();
-        let moving: HashSet<_> = world.furniture.iter().filter_map(|f| match f.delivery {
-            Delivery::Relocating(id) if !f.built => Some(id),
-            _ => None,
-        }).collect();
         let mut chairs = Vec::new();
-        for (idx, f) in world.furniture.iter().enumerate() {
-            if moving.contains(&f.id) || !f.free_chair(c.owner, &world.resources) || world.dismantling_fixture(f) {
+        for &idx in &world.spatial.chairs {
+            let f = &world.furniture[idx];
+            if approaching.contains(&f.id) || !f.free_chair(c.owner, &world.resources) || world.dismantling_fixture(f) {
                 continue;
             }
-            chairs.push((approaching.contains(&f.id), f.pos.distance_squared(c.pos).to_bits(), f.id, idx));
+            chairs.push((f.pos.distance_squared(c.pos).to_bits(), f.id, idx));
         }
         chairs.sort_unstable();
         //连通区只能排除明确不可达的座位。精确寻路失败后继续试下一张椅子。
-        for (_, _, id, idx) in chairs {
+        for (_, id, idx) in chairs {
             let goals = world.installation_stands(&world.furniture[idx]);
             if world.topology.any_connected(start, &goals)
                 && let Some(path) = find_path_to_any(&world.terrain, start, &goals)
@@ -62,16 +81,22 @@ pub(crate) fn find_seat(world: &mut GameWorld, i: usize) -> Option<u32> {
 
 //从原版漫步范围内选一处干燥空地，避开其他居民当前站位、用餐目的地、自然障碍与施工区。
 fn find_ground(world: &mut GameWorld, i: usize, start: IVec3) {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::find_ground"));
     let cid = world.citizens[i].id;
     let [near, far] = world.resources.meal_rules().behavior.ground_radius;
-    let mut occupied = HashSet::new();
+    let mut occupied = FastSet::default();
+    //只登记选餐范围内的落点，远处居民仍可能正向这片空地走来。
+    let mut occupy = |p: IVec3| {
+        let distance = (p.x - start.x).pow(2) + (p.z - start.z).pow(2);
+        if (near * near..=far * far).contains(&distance) { occupied.insert(p); }
+    };
     for c in &world.citizens {
         if c.id == cid { continue; }
-        occupied.insert(c.cell_pos());
+        occupy(c.cell_pos());
         if let CitizenTask::Eat { .. } = c.task
             && let Some(&dest) = c.path.back()
         {
-            occupied.insert(dest);
+            occupy(dest);
         }
     }
     let terrain = &world.terrain;
@@ -158,6 +183,7 @@ impl Citizen {
 
 //座位失效或途中断路时端着当前餐食换位置，不重新取餐。
 pub(crate) fn reseat(world: &mut GameWorld, i: usize) {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::reseat"));
     let CitizenTask::Eat { food, chair_id, seat_approach, remaining, .. } = world.citizens[i].task else { return };
     if direct_meal_invalid(world, i, food) {
         crate::survival_tasks::reroute_meal(world, i);
@@ -208,14 +234,17 @@ fn sit(world: &mut GameWorld, i: usize, fi: usize) -> bool {
 }
 
 //落座后按原版动作时长和品质播放进食循环。
-pub(super) fn step(world: &mut GameWorld, i: usize, dt: f32, furniture: &HashMap<u32, usize>, data: &VanillaData) {
+pub(super) fn step(world: &mut GameWorld, i: usize, dt: f32, data: &VanillaData) {
     let CitizenTask::Eat { food, mut remaining, food_quality, item_quality, chair_id, seat_approach, .. } = world.citizens[i].task else { return };
     if direct_meal_invalid(world, i, food) {
         crate::survival_tasks::reroute_meal(world, i);
         return;
     }
     let meals = &data.constants.meals;
-    let chair = chair_id.and_then(|id| furniture.get(&id).copied());
+    let chair = chair_id.and_then(|id| {
+        world.sync_rest_fixtures();
+        world.spatial.rest_fixtures.get(&id).copied()
+    });
     if chair_id.is_some() {
         let c = &world.citizens[i];
         let available = chair.filter(|&fi| {

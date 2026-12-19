@@ -56,6 +56,7 @@ impl GameWorld {
         fixture.placed = true;
         fixture.reserved_by = None;
         site.missing_reason = None;
+        site.unreachable_cells.clear();
         let pos = furniture.pos;
         //随建筑栽下的树苗从实际交付起作为植株管理，不再额外保留一件家具。
         if let Some(species) = self.resources.find(&furniture.uri).and_then(|rid| self.sapling_species(rid)) {
@@ -144,7 +145,7 @@ impl GameWorld {
             let crate::CitizenTask::WorkSupply(trip) = c.task else { return None };
             if trip.has_physical_reservation() { return None; }
             let (site, idx) = trip.fixture_job()?;
-            let fixture = self.buildings.iter().find(|s| s.id == site)?.fixtures.get(idx)?;
+            let fixture = self.building(site)?.fixtures.get(idx)?;
             self.resources.find(&fixture.uri)
         })
     }

@@ -96,7 +96,7 @@ pub fn draw_original_citizens_window(
                                             if let Some(img) = tex.get_or_load_icon(ctx, assets, tr.icon_path.as_deref().unwrap()) {
                                                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(42.0), Sense::hover());
                                                 skin::icon(ui, &img, r, Color32::WHITE);
-                                                resp.on_hover_text(format!("{}\n{}", tr.display_name, tr.description));
+                                                crate::ui_character_sheet::trait_tooltip(resp, &c.name, &tr.display_name, &tr.description);
                                             }
                                         }
                                     });

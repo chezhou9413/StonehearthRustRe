@@ -171,7 +171,7 @@ fn progress(ui: &mut Ui, step: IntroTutorial, world: &GameWorld, state: &mut UiS
         CraftBench => craft_bench(ui, world, state, tool, actions),
         PlaceBench => {
             if let Some(f) = world.tutorial_pending_bench() {
-                ui.label(if f.reserved_by.is_some() { "工人正在安装工作台" } else { "工作台等待派工" });
+                ui.label(if f.reserved_by.is_some() { "工人正在安装工作台" } else { "等待勾选“建造”的居民接单" });
                 locate(ui, SelectedTarget::Furniture(f.id), f.pos, actions);
             } else if let Some((site, fixture)) = world.tutorial_bench_site() {
                 if site.phase == ConstructionPhase::Paused {

@@ -189,7 +189,7 @@ impl GameWorld {
     //造价栏会单独分配选中图纸的需求，排除该工地避免重复扣减。派工时检查全城。
     pub fn fixture_supply(&self, owner: u8, exclude: Option<u32>) -> FixtureSupply {
         let mut specific = BTreeMap::<ResourceId, [u32; 4]>::new();
-        for site in self.buildings.iter().filter(|s| s.owner == owner && Some(s.id) != exclude && !s.free_build
+        for site in self.unfinished_buildings().filter(|s| s.owner == owner && Some(s.id) != exclude && !s.free_build
             && matches!(s.phase, ConstructionPhase::Clearing | ConstructionPhase::Building | ConstructionPhase::PlacingFixtures)) {
             for (idx, f) in site.fixtures.iter().enumerate() {
                 let Some(quality) = f.requested_quality() else { continue };

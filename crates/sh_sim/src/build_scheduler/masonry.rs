@@ -18,15 +18,29 @@ impl Citizen {
 }
 
 impl ConstructionSite {
-    //同一施工块内检查实际站位。不同层的同一列可以各自施工。
-    pub(super) fn stand_available(&self, workers: &[Citizen], idx: usize, stand: IVec3) -> bool {
-        workers.iter().all(|c| {
-            let Some((BuildWorkKind::BuildVoxel { site_id, idx: other }, pos)) = c.build_stand() else {
-                return true;
-            };
-            //同一砌块只发一份预约，送料回程仍可沿用自己的工位。
-            pos != stand || site_id != self.id || other == idx || self.plan.group[other] != self.plan.group[idx]
-        })
+    //按工单逐个排除冲突，不让两名工人互相站在对方待砌的位置。领料途中同样保留工位。
+    pub(super) fn filter_stands(&self, world: &GameWorld, idx: usize, goals: &mut Vec<IVec3>) {
+        let target = self.voxels[idx].world_cell;
+        let mut taken = Vec::new();
+        for c in &world.citizens {
+            let Some((BuildWorkKind::BuildVoxel { site_id, idx: other }, stand)) = c.build_stand() else { continue; };
+            if site_id != self.id || other == idx { continue; }
+            if blocks(&world.terrain, target, stand) {
+                goals.clear();
+                return;
+            }
+            let cell = self.voxels[other].world_cell;
+            goals.retain(|&p| !blocks(&world.terrain, cell, p));
+            if goals.is_empty() { return; }
+            if goals.contains(&stand) { taken.push(stand); }
+        }
+        if taken.is_empty() { return; }
+        //只有狭窄的小构件确实没有其他落脚点时，才允许共享工位。
+        let rules = world.resources.construction_rules();
+        let height = rules.height[world.city_tier(self.owner).clamp(1, 3) as usize - 1];
+        if self.plan.work_band(idx, height).1 >= rules.permits.reserve_stand_at || goals.iter().any(|p| !taken.contains(p)) {
+            goals.retain(|p| !taken.contains(p));
+        }
     }
 
     //薄墙和立柱沿同一列自下向上砌，楼板从选定格向周围铺开。
@@ -36,7 +50,7 @@ impl ConstructionSite {
         let (lo, hi) = self.plan.bounds(idx);
         let available = |i: usize| {
             let v = &self.voxels[i];
-            !v.placed && v.reserved_by.is_none() && !occupied(v.world_cell)
+            !v.placed && v.reserved_by.is_none() && self.plan.can_close(i) && !occupied(v.world_cell)
         };
         if lo.x == hi.x || lo.z == hi.z {
             let (top, _) = self.plan.work_band(idx, height);
@@ -55,32 +69,51 @@ impl ConstructionSite {
                     let dist = (p - origin).length_squared();
                     if dist == 0 || dist > radius * radius { continue; }
                     if let Some(i) = self.plan.neighbor(idx, p) && available(i) {
-                        nearby.push((dist, i));
+                        nearby.push((dist, !self.plan.is_core(i), i));
                     }
                 }
             }
             nearby.sort_unstable();
-            out.extend(nearby.into_iter().take(limit - 1).map(|(_, i)| i));
+            out.extend(nearby.into_iter().take(limit - 1).map(|(_, _, i)| i));
         }
         out
     }
 }
 
 impl GameWorld {
-    //并行寻路可能选中同一站位，依派工次序确认本轮的独占位置。
-    pub(crate) fn can_start_build_at(&self, kind: BuildWorkKind, stand: IVec3) -> bool {
-        let BuildWorkKind::BuildVoxel { site_id, idx } = kind else { return true; };
-        let Some(site) = self.buildings.iter().find(|s| s.id == site_id) else { return false; };
-        let rules = self.resources.construction_rules();
-        let height = rules.height[self.city_tier(site.owner).clamp(1, 3) as usize - 1];
-        site.plan.work_band(idx, height).1 < rules.permits.reserve_stand_at
-            || site.stand_available(&self.citizens, idx, stand)
+    //同一轮派工逐个落定预约。首选位置被占时，在已确认可达的候选里就近另选。
+    pub(crate) fn claim_build_stand(&self, kind: BuildWorkKind, start: IVec3, goals: &mut Vec<IVec3>,
+        preferred: Option<IVec3>) -> Option<IVec3> {
+        if let BuildWorkKind::BuildVoxel { site_id, idx } = kind {
+            let site = self.building(site_id)?;
+            site.filter_stands(self, idx, goals);
+        }
+        preferred.filter(|p| goals.contains(p)).or_else(|| goals.iter().copied().min_by_key(|p| (*p - start).length_squared()))
     }
 }
 
+//砌墙或封顶前按寻路的实际净空避开居民和已预约的施工点。
+fn blocks(terrain: &crate::VoxelWorld, cell: IVec3, feet: IVec3) -> bool {
+    cell.x == feet.x && cell.z == feet.z && (0..terrain.stand_clearance(feet)).contains(&(cell.y - feet.y))
+}
+
+//空闲居民挡住最后一个砌块时，请他离开墙线，正在工作的居民仍按自己的任务移动。
+fn clear_stand(world: &mut GameWorld, index: usize, target: IVec3, budget: &mut usize) {
+    let site = &world.buildings[index];
+    let Some(other) = world.citizens.iter().enumerate().position(|(i, c)|
+        blocks(&world.terrain, target, c.cell_pos()) && world.may_step_aside(i, site.owner)) else { return; };
+    let start = world.citizens[other].cell_pos();
+    let mut goals = super::stations::voxel_stands(&world.terrain, target);
+    goals.retain(|&p| world.topology.are_connected(start, p)
+        && !world.citizens.iter().any(|c| c.cell_pos() == p || c.build_stand().is_some_and(|(_, q)| p == q)));
+    super::stations::prefer_clear(site, &mut goals);
+    if !goals.is_empty() { world.step_aside(other, &goals, budget); }
+}
+
 //一轮只结算实际砌好的格子，仍能在原处继续挥锤时不重新排队寻路。
-pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: usize) -> bool {
-    let Some(index) = world.buildings.iter().position(|s| s.id == site_id) else { return false; };
+pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: usize, budget: &mut usize) -> bool {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::finish"));
+    let Some(index) = world.building_index(site_id) else { return false; };
     let tier = world.city_tier(world.buildings[index].owner).clamp(1, 3) as usize - 1;
     let rules = world.resources.construction_rules();
     let duration = rules.duration;
@@ -93,12 +126,18 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
     primary.reserved_by = None;
     let (origin, kind, mat) = (primary.world_cell, primary.kind, primary.mat);
     site.prepare_plan(&world.terrain, &world.resources);
+    if !site.plan.can_close(idx) { return false; }
     let occupied = |cell| world.citizens.iter().any(|c| {
-        let covers = |feet| cell == feet || cell == feet + IVec3::Y;
+        let covers = |feet| blocks(&world.terrain, cell, feet);
         covers(c.cell_pos()) || c.build_stand().is_some_and(|(_, pos)| covers(pos))
     });
-    if !site.plan.ready(idx) || !super::hammer_path(&world.terrain, stand, origin)
-        || !super::structural_support(&world.terrain, origin, kind) || occupied(origin) {
+    if occupied(origin) {
+        site.voxels[idx].skip_until = world.sim_time + 0.5;
+        if *budget > 0 { clear_stand(world, index, origin, budget); }
+        return false;
+    }
+    if !super::hammer_path(&world.terrain, stand, origin)
+        || !super::structural_support(&world.terrain, origin, kind) {
         site.voxels[idx].skip_until = world.sim_time + 0.5;
         return false;
     }
@@ -108,18 +147,30 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
         world.citizens[worker].build_capacity(world.resources.building_resource(mat).stacks) as usize
     };
     if capacity == 0 { return false; }
-    let batch = site.batch(idx, rules.height[tier], rules.distance, rate.saturating_add(1), occupied);
-    let mut placed = Vec::new();
-    for &i in batch.iter().take(rate.min(capacity)) {
-        let v = &mut site.voxels[i];
-        v.placed = true;
-        site.plan.placed(i, v);
-        placed.push((v.world_cell, v.kind == BuildVoxelKind::Road));
+    //从备用工作面接入时仅砌有实支撑的这一格，其余砌块仍按原工序逐步解锁。
+    let batch = if site.plan.ready(idx) {
+        site.batch(idx, rules.height[tier], rules.distance, rate.saturating_add(1), occupied)
+    } else { vec![idx] };
+    //成批砌墙也不能一起封掉两条出口。整批有风险时仅尝试本工单的第一格。
+    let mut cells: Vec<_> = batch.iter().take(rate.min(capacity)).map(|&i| site.voxels[i].world_cell).collect();
+    if cells.len() > 1 && !site.safe_change(&world.terrain, &world.citizens, super::retreat::Change::Close(&cells), None) {
+        cells.truncate(1);
+    }
+    if cells.len() == 1 && !site.safe_change(&world.terrain, &world.citizens, super::retreat::Change::Close(&cells), Some(origin)) {
+        site.voxels[idx].skip_until = world.sim_time + 0.5;
+        return false;
+    }
+    let count = cells.len();
+    let structure = site.voxels[idx].structure;
+    world.spatial.buildings.built(site, structure, count as u32, &world.resources);
+    for &i in &batch[..count] {
+        site.voxels[i].placed = true;
+        site.plan.placed(i, &site.voxels);
     }
     if !site.free_build {
         let c = &mut world.citizens[worker];
         //一件最多 65536 格。本轮已砌至少一格，剩余格数可由余料字段保存。
-        c.carrying_voxels = (capacity - placed.len()) as u16;
+        c.carrying_voxels = (capacity - count) as u16;
         if c.carrying_voxels == 0 {
             c.carrying = None;
             c.carrying_maker = None;
@@ -128,19 +179,27 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
             c.carrying_food = Default::default();
         }
     }
-    site.mesh_dirty = true;
+    if !site.mesh_dirty {
+        for p in &cells {
+            if !site.changed_rows.contains(&p.y) { site.changed_rows.push(p.y); }
+        }
+    }
     site.missing_reason = None;
-    for (p, road) in placed {
+    for &p in &cells {
         if !world.terrain.get(p.x, p.y, p.z).is_air() {
             world.set_terrain_voxel(p, VoxelMaterial::Air);
         }
         world.terrain.add_built_solid(p);
-        if road { world.terrain.set_road_cell(p + IVec3::Y, true); }
+        if kind == BuildVoxelKind::Road { world.terrain.set_road_cell(p + IVec3::Y, true); }
+    }
+    for p in cells {
+        world.buildings[index].attach_stand(&world.terrain, p + IVec3::Y);
     }
     world.ledger.mark_dirty();
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     world.encounter_subject(worker, crate::survival::TalkSubject::Building);
 
+    if count < rate { return false; }
     let Some(&next) = batch.get(rate) else { return false; };
     let site = &mut world.buildings[index];
     let v = &mut site.voxels[next];

@@ -4,6 +4,7 @@ pub use sh_mod_api as abi;
 use abi::{Call, Handler};
 
 mod load;
+mod services;
 mod work;
 pub mod automation;
 pub use work::WorkPlan;
@@ -110,7 +111,8 @@ impl Hook {
         frame.phase = match self.def.phase {
             Phase::Prefix => abi::PREFIX, Phase::Postfix => abi::POSTFIX, Phase::Event => abi::EVENT,
         };
-        let code = unsafe { (self.handler)(&mut frame) };
+        let _span = crate::profile::hook(&self.def.id);
+        let code = services::invoke(self, &mut frame);
         if (code != abi::CONTINUE && !(code == abi::SKIP && self.def.phase == Phase::Prefix))
             || !frame.input.is_finite() || !frame.result.is_finite() {
             log::error!("原生回调 {} 返回无效结果，状态码 {code}", self.def.id);

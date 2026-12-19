@@ -8,6 +8,7 @@ mod pets;
 pub use pets::PetState;
 pub mod building;
 mod blueprint_site;
+pub use blueprint_site::TemplateFootprint;
 mod blueprint_fixtures;
 pub use blueprint_fixtures::FixtureSupply;
 mod blueprint_restock;
@@ -111,7 +112,7 @@ pub use crafting::{
     RecipeCategory, ResolvedIngredient, ResolvedRecipe, WorkshopQueue, craft_key_for_uri,
     recipes_for_job, roll_item_quality, workshop_matches,
 };
-pub use dev_ops::DevAction;
+pub use dev_ops::{DevAction, DevUnit};
 pub use ecology::{
     BulletinItem, BulletinKind, CritterKind, LivestockAnimal, LivestockKind, PastureZone,
     ShopItemOffer, TownProgression, TownUpgradeChoiceSpec, TraderVisit, WeatherKind, WildCritter,

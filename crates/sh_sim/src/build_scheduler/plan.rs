@@ -1,9 +1,10 @@
-use std::{cmp::Reverse, collections::{BinaryHeap, HashMap, HashSet, VecDeque}};
+use std::{cmp::Reverse, collections::{BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque}};
 
 use glam::IVec3;
 use sh_assets::{building_template::BuildVoxelKind, defs::ResourceCatalog};
 
 use crate::building::{ConstructionSite, SiteFixture, SiteVoxel};
+use crate::pathfinder::FastMap;
 use crate::voxel_world::{NAV_BUILT_SOLID, NAV_TERRAIN_SOLID, VoxelWorld};
 
 mod support;
@@ -15,14 +16,39 @@ const NONE: usize = usize::MAX;
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct Plan {
     pub(super) group: Vec<usize>,
+    active: BTreeSet<usize>,
+    exposed: BTreeSet<usize>,
+    infill: Vec<Infill>,
+    slot: Vec<usize>,
     remaining_by_material: [u32; 4],
     pieces: Vec<Piece>,
     fixtures: Vec<Vec<usize>>,
     pub(super) fixture_edges: Vec<Vec<IVec3>>,
-    cells: HashMap<IVec3, usize>,
+    cells: FastMap<IVec3, usize>,
+    pub(super) footprint: (IVec3, IVec3),
     pub(super) rounds: u32,
     pub(super) exits: super::teardown::Exits,
+    pub(super) retreat: super::retreat::Retreat,
+    pub(crate) request_workers: bool,
     pub(super) gather_root: Option<IVec3>,
+    pub(super) no_access: Option<super::access::NoAccess>,
+}
+
+//被四面包围的砌块需要从上方收口。一个盖板可能同时占用多个柱芯的工位。
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Infill {
+    core: bool,
+    waiting: u8,
+}
+
+//常规工位优先，人员充足时接做相邻构件，主工序无空位才跨段补位。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Front { Primary, Extra, Reserve }
+
+//保留中心上方的锤路和相邻楼面上两格高的站位，砌完即释放。
+fn covers(p: IVec3) -> impl Iterator<Item = IVec3> {
+    [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].into_iter()
+        .flat_map(move |d| [p + d + IVec3::Y, p + d + IVec3::Y * 2])
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -30,7 +56,7 @@ struct Piece {
     lo: IVec3,
     hi: IVec3,
     depth: u32,
-    remaining: usize,
+    remaining: Vec<usize>,
     levels: Vec<usize>,
     suspended: bool,
     pending: usize,
@@ -51,7 +77,7 @@ struct Neighbors {
 }
 
 //原版先按结构和材质分离长方体。墙、端柱与楼板分开，门窗洞口不能跨越。
-fn prisms(voxels: &[SiteVoxel], cells: &HashMap<IVec3, usize>) -> (Vec<usize>, Vec<Neighbors>) {
+fn prisms(voxels: &[SiteVoxel], cells: &FastMap<IVec3, usize>) -> (Vec<usize>, Vec<Neighbors>) {
     let mut order: Vec<_> = (0..voxels.len()).collect();
     order.sort_unstable_by_key(|&i| {
         let p = voxels[i].world_cell;
@@ -123,17 +149,35 @@ fn dependencies(nodes: &[Neighbors]) -> Vec<Vec<usize>> {
 }
 
 impl ConstructionSite {
+    //按本城当前施工能力取得可派工格，工位和材料预约在派工时再确认。
+    pub(super) fn work_front(&self, world: &crate::GameWorld) -> impl Iterator<Item = (usize, Front)> + '_ {
+        let rules = world.resources.construction_rules();
+        let height = rules.height[world.city_tier(self.owner).clamp(1, 3) as usize - 1];
+        self.plan.candidates(&self.voxels, height, rules.permits.voxels_per_worker)
+    }
+
+    //仅在支架附近相交的未完构件中检查是否仍有砌筑需求。
+    pub(super) fn needs_scaffold(&self, p: IVec3) -> bool {
+        self.plan.pieces.iter().any(|piece| !piece.remaining.is_empty()
+            && super::support_work::scaffold_covers_box(p, piece.lo, piece.hi)
+            && piece.remaining.iter().any(|&i| super::support_work::scaffold_covers(p, self.voxels[i].world_cell)))
+    }
+
     //开挖结束后从真实地形计算支点，读档时从已完成的砌块恢复剩余依赖。
     pub(crate) fn prepare_plan(&mut self, terrain: &VoxelWorld, resources: &ResourceCatalog) {
         if !self.plan.group.is_empty() || self.voxels.is_empty() && self.plan.fixture_edges.len() == self.fixtures.len() { return; }
-        let cells: HashMap<_, _> = self.voxels.iter().enumerate().map(|(i,v)| (v.world_cell, i)).collect();
+        let cells: FastMap<_, _> = self.voxels.iter().enumerate().map(|(i,v)| (v.world_cell, i)).collect();
         let (group, mut nodes) = prisms(&self.voxels, &cells);
         let mut remaining_by_material = [0; 4];
+        let mut slot = vec![0; self.voxels.len()];
         let mut pieces = vec![Piece { lo: IVec3::MAX, hi: IVec3::MIN, depth: 1, ..Piece::default() }; nodes.len()];
         for (idx, v) in self.voxels.iter().enumerate() {
             let i = group[idx];
-            pieces[i].remaining += usize::from(!v.placed);
-            remaining_by_material[v.mat as usize] += u32::from(!v.placed);
+            if !v.placed {
+                slot[idx] = pieces[i].remaining.len();
+                pieces[i].remaining.push(idx);
+                remaining_by_material[v.mat as usize] += 1;
+            }
             let p = v.world_cell;
             pieces[i].lo = pieces[i].lo.min(p);
             pieces[i].hi = pieces[i].hi.max(p);
@@ -200,7 +244,7 @@ impl ConstructionSite {
             pieces[i].suspended = !nodes[i].ground_below && !deps.iter().any(|j| nodes[i].below.contains(j));
             for &j in deps {
                 pieces[j].unlock.push(i);
-                if pieces[j].remaining > 0 { pieces[i].pending += 1; }
+                if !pieces[j].remaining.is_empty() { pieces[i].pending += 1; }
             }
         }
         //同轮独立的长方体只算一道砌筑工序，工人数量与每次挥锤的格数不影响庆典。
@@ -214,6 +258,18 @@ impl ConstructionSite {
             }
         }
         let mut rounds = pieces.iter().map(|p| p.depth).max().unwrap_or(0);
+        //只约束有下承面的实心部位。悬挂构件仍可从上方接入，门窗预留格不算墙。
+        let mut infill = vec![Infill::default(); self.voxels.len()];
+        for (i, v) in self.voxels.iter().enumerate().filter(|(_, v)| !v.placed) {
+            let p = v.world_cell;
+            let below = p - IVec3::Y;
+            if !terrain.fixture_support_at(below) && (pieces[group[i]].suspended || !cells.contains_key(&below)) { continue; }
+            if !SIDES.iter().all(|&d| cells.contains_key(&(p + d)) || terrain.fixture_support_at(p + d)) { continue; }
+            infill[i].core = true;
+            for q in covers(p) {
+                if let Some(&j) = cells.get(&q) { infill[j].waiting += 1; }
+            }
+        }
         let fixtures: Vec<_> = self.fixtures.iter().map(|f| fixture_support(f, resources, &cells, &group)).collect();
         rounds += fixtures.iter().map(|deps| deps.iter().map(|&j| pieces[j].depth).max().unwrap_or(0))
             .collect::<HashSet<_>>().len() as u32;
@@ -253,12 +309,20 @@ impl ConstructionSite {
             edges.sort_unstable_by_key(|p| ((*p - f.cell).length_squared(), p.y, p.z, p.x));
             fixture_edges.push(edges);
         }
-        self.plan = Plan { group, pieces, remaining_by_material, fixtures, fixture_edges, cells, rounds, ..Plan::default() };
+        let active = pieces.iter().enumerate().filter_map(|(i, p)|
+            (p.pending == 0 && !p.remaining.is_empty()).then_some(i)).collect();
+        self.plan = Plan { group, active, infill, slot, pieces, remaining_by_material, fixtures, fixture_edges, cells, rounds, ..Plan::default() };
+        self.plan.update_footprint();
+        for (i, v) in self.voxels.iter().enumerate() {
+            if !v.placed && !self.plan.ready(i) && super::structural_support(terrain, v.world_cell, v.kind) {
+                self.plan.exposed.insert(i);
+            }
+        }
     }
 }
 
 //门窗按旋转后的上下沿和两侧边框等待砌筑，跨层或跨房间的框体可能属于多个施工块。
-fn fixture_support(f: &SiteFixture, resources: &ResourceCatalog, cells: &HashMap<IVec3, usize>,
+fn fixture_support(f: &SiteFixture, resources: &ResourceCatalog, cells: &FastMap<IVec3, usize>,
                    group: &[usize]) -> Vec<usize> {
     let mut deps = Vec::new();
     let mut add = |p: IVec3| {
@@ -282,13 +346,19 @@ fn fixture_support(f: &SiteFixture, resources: &ResourceCatalog, cells: &HashMap
 }
 
 impl Plan {
+    //派工和同一锤连砌的格子都不能封住尚未填实的墙芯。
+    pub(super) fn can_close(&self, idx: usize) -> bool { self.infill[idx].waiting == 0 }
+
+    //同层优先填实内部，工人仍需找到真实工位并消耗建材。
+    pub(super) fn is_core(&self, idx: usize) -> bool { self.infill[idx].core }
+
     //施工块上下界均包含端点，墙体的长轴决定脚手架可以架在哪一侧。
     pub(super) fn bounds(&self, idx: usize) -> (IVec3, IVec3) {
         let piece = &self.pieces[self.group[idx]];
         (piece.lo, piece.hi)
     }
 
-    //同一构件内可并行砌筑，其他构件须等所有前置工序落成。
+    //前置构件全部完成后才允许整批砌筑，提前露出的边缘逐格验算支撑。
     pub(super) fn ready(&self, idx: usize) -> bool {
         self.pieces[self.group[idx]].pending == 0
     }
@@ -296,39 +366,80 @@ impl Plan {
     //无直接承托的独立配件留到主体完工后安装。
     pub(super) fn fixture_ready(&self, idx: usize) -> bool {
         let deps = &self.fixtures[idx];
-        !deps.is_empty() && deps.iter().all(|&i| self.pieces[i].remaining == 0)
+        !deps.is_empty() && deps.iter().all(|&i| self.pieces[i].remaining.is_empty())
     }
 
-    //门窗和预留通道只阻止搭架，不会被选作待砌的结构。
-    pub(crate) fn protected(&self, cell: IVec3) -> bool { self.cells.contains_key(&cell) }
+    //按实际预留格计算边界，包含突出建筑的配件和门前净空。
+    fn update_footprint(&mut self) {
+        self.footprint = self.cells.keys().fold((IVec3::MAX, IVec3::MIN),
+            |(lo, hi), &p| (lo.min(p), hi.max(p)));
+    }
+
+    //货位和脚手架常在别的街区，先排除整座建筑再查格子。
+    pub(crate) fn protected(&self, cell: IVec3) -> bool {
+        let (lo, hi) = self.footprint;
+        cell.cmpge(lo).all() && cell.cmple(hi).all() && self.cells.contains_key(&cell)
+    }
 
     //清障时只登记工地占地，地基挖好后再计算完整的结构依赖。
     pub(crate) fn reserve_footprint(&mut self, cells: impl Iterator<Item = IVec3>) {
+        self.request_workers = true;
         self.cells.clear();
         self.cells.extend(cells.map(|p| (p, NONE)));
+        self.update_footprint();
     }
 
     //读档后施工索引由派工重建，不能将尚未重建的区域误判成空地。
     pub(crate) fn has_footprint(&self) -> bool { !self.cells.is_empty() }
+
+    //撤离判定只需查询脚下的一格。未建立施工索引的拆除工地仍按实际砌块判断。
+    pub(super) fn built_at(&self, voxels: &[SiteVoxel], cell: IVec3) -> bool {
+        if self.group.is_empty() { return voxels.iter().any(|v| v.placed && v.world_cell == cell); }
+        self.cells.get(&cell).is_some_and(|&idx| idx != NONE && voxels[idx].placed)
+    }
 
     //只允许同一连续实体内部的砌筑，墙洞和独立柱不能被批量跨过。
     pub(super) fn neighbor(&self, idx: usize, cell: IVec3) -> Option<usize> {
         self.cells.get(&cell).copied().filter(|&at| at != NONE && self.group[at] == self.group[idx])
     }
 
-    //每个构件只清点当前施工高度内的体积，已预约但仍在取料的工人也占名额。
-    pub(super) fn permits(&self, voxels: &[SiteVoxel], height: i32, per_worker: usize) -> Vec<(i32, usize)> {
-        let mut slots = self.pieces.iter().map(|p| {
-            let (top, n) = Self::band(p, height);
-            (top, n.div_ceil(per_worker))
-        }).collect::<Vec<_>>();
-        for (idx, v) in voxels.iter().enumerate() {
-            if v.reserved_by.is_some() {
-                let n = &mut slots[self.group[idx]].1;
-                *n = n.saturating_sub(1);
+    //落锤后只更新直接相连的未完格，斜屋面和楼梯还可以从下侧棱边接入。
+    fn expose_neighbors(&mut self, p: IVec3, voxels: &[SiteVoxel]) {
+        let mut expose = |cell: IVec3, diagonal: bool| {
+            let Some(&i) = self.cells.get(&cell) else { return; };
+            if i == NONE || voxels[i].placed || self.ready(i) { return; }
+            if !diagonal || matches!(voxels[i].kind, BuildVoxelKind::Roof | BuildVoxelKind::Stairs) {
+                self.exposed.insert(i);
             }
+        };
+        expose(p + IVec3::Y, false);
+        expose(p - IVec3::Y, false);
+        for side in SIDES {
+            expose(p + side, false);
+            expose(p + side + IVec3::Y, true);
         }
-        slots
+    }
+
+    //备用面只取已接触永久结构的边缘，不因别处的取料、搭架或重试停掉整个工地。
+    fn candidates<'a>(&'a self, voxels: &'a [SiteVoxel], height: i32, per_worker: usize)
+        -> impl Iterator<Item = (usize, Front)> + 'a {
+        let active = self.active.iter().flat_map(move |&i| {
+            let p = &self.pieces[i];
+            let (top, n) = Self::band(p, height);
+            let limit = n.div_ceil(per_worker);
+            let full = p.remaining.iter().filter(|&&idx| voxels[idx].reserved_by.is_some()).take(limit).count() == limit;
+            p.remaining.iter().copied().map(move |idx| {
+                let cell = voxels[idx].world_cell;
+                let reserve = cell.y > top || full && self.neighbor(idx, cell - IVec3::Y).is_some_and(|j| !voxels[j].placed);
+                (idx, if reserve { Front::Reserve } else if full { Front::Extra } else { Front::Primary })
+            })
+        });
+        active.chain(self.exposed.iter().map(move |&i| {
+            let p = voxels[i].world_cell;
+            let below = (1..=3).find_map(|dy| self.cells.get(&(p - IVec3::Y * dy)).copied().filter(|&j| j != NONE));
+            let reserve = p.y > self.work_band(i, height).0 || below.is_some_and(|j| !voxels[j].placed);
+            (i, if reserve { Front::Reserve } else { Front::Extra })
+        })).filter(move |&(i, _)| self.can_close(i))
     }
 
     //脚手架和工位独占都使用当前施工范围。
@@ -338,8 +449,8 @@ impl Plan {
 
     //分段沿构件底部起算，进入下一段前先做完余下的格子。
     fn band(piece: &Piece, height: i32) -> (i32, usize) {
-        if piece.suspended || piece.remaining == 0 || piece.levels.len() <= height as usize {
-            return (piece.hi.y, piece.remaining);
+        if piece.suspended || piece.remaining.is_empty() || piece.levels.len() <= height as usize {
+            return (piece.hi.y, piece.remaining.len());
         }
         let bottom = piece.levels.iter().position(|&n| n != 0).unwrap_or(0);
         let start = bottom / height as usize * height as usize;
@@ -352,19 +463,35 @@ impl Plan {
         (!self.group.is_empty()).then_some(self.remaining_by_material)
     }
 
-    //最后一块落地才唤醒后续楼板、屋顶或悬挂件。
-    pub(super) fn placed(&mut self, idx: usize, voxel: &SiteVoxel) {
+    //最后一块落地时将相邻构件从局部接入转为整块可施工。
+    pub(super) fn placed(&mut self, idx: usize, voxels: &[SiteVoxel]) {
+        let voxel = &voxels[idx];
+        self.request_workers = true;
+        if self.infill[idx].core {
+            for p in covers(voxel.world_cell) {
+                if let Some(&j) = self.cells.get(&p) && j != NONE { self.infill[j].waiting -= 1; }
+            }
+        }
+        self.exposed.remove(&idx);
         self.remaining_by_material[voxel.mat as usize] -= 1;
         let i = self.group[idx];
         let piece = &mut self.pieces[i];
         piece.levels[(voxel.world_cell.y - piece.lo.y) as usize] -= 1;
-        self.pieces[i].remaining -= 1;
-        if self.pieces[i].remaining == 0 {
+        let slot = self.slot[idx];
+        piece.remaining.swap_remove(slot);
+        if let Some(&moved) = piece.remaining.get(slot) { self.slot[moved] = slot; }
+        if piece.remaining.is_empty() {
+            self.active.remove(&i);
             for n in 0..self.pieces[i].unlock.len() {
                 let j = self.pieces[i].unlock[n];
                 self.pieces[j].pending -= 1;
+                if self.pieces[j].pending == 0 && !self.pieces[j].remaining.is_empty() {
+                    for k in &self.pieces[j].remaining { self.exposed.remove(k); }
+                    self.active.insert(j);
+                }
             }
         }
+        self.expose_neighbors(voxel.world_cell, voxels);
     }
 
 }

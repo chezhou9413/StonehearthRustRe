@@ -52,8 +52,8 @@
 
 - 组件面板先用 `select_entity` 选择 `actor` 对应的实体，再用 `COMP_HAS`、`COMP_GET` 和 `read_string(":component/组件名/字段名")` 读取数据。参见 [枪手面板](gunner/src/lib.rs) 的 `panel` 和 [组件查询](Components.md)。改变状态时通过 `UI_ACTION` 把操作交给模拟端。
 - [自动派工](Automation.md) 使用 `AUTO_PRIORITY` 查询权重，`AUTO_WAIT` 查询剩余冷却步数，`AUTO_STATUS` 获取当前条件。后者可能扫描货源与工位，适合玩家展开详情后按需查询。`work_automatic` 可区分自动与手动任务。
-- API 3 可以用 `WORK_STATUS` 区分缺料、断路、无工位和工位占用。工作台列表按实体编号排序。向服务端传递编号，列表序号只用于绘制。示例中的 `pick_station` 在工位集合发生变化时重新初始化选择。
-- `SELECT`、`SELECT_NTH`、`FIELD`、`CAN_WORK`、`UI_COMBO` 和 `UI_RESET` 需要 API 2。示例 `send(UI_COMBO, "style", "粗加工\n精加工", 0)` 返回选中项。只在希望重置时调用 `UI_RESET`。
+- 用 `WORK_STATUS` 区分缺料、断路、无工位和工位占用。工作台按实体编号排序。将编号传给服务端，列表序号只用于绘制。工位集合变化时重新检查选中的编号。
+- 用 `SELECT`、`SELECT_NTH` 和 `FIELD` 读取对象，调用 `CAN_WORK` 判断可否开工。`send(UI_COMBO, "style", "粗加工\n精加工", 0)` 返回选中项。需要重置选择时调用 `UI_RESET`。
 - 用 `read_string("@name")` 取得本窗口 `name` 输入框里的内容。用 `read_string("memo")` 取本包已同步的持久文本。C 端先以空缓冲和容量 0 调用 `read` 取得长度，再提供足够的缓冲复制字节。
 - `args[0]` 给出可用宽度。`owner` 是本地玩家。`flags & UI_REMOTE` 表示客机。只在当前绘制回调内调用宿主接口，控件状态留在本机。希望跨存档保留的值请由操作回调写入。
 - 仅当控件被点击时提交 `UI_ACTION`。宿主在回调成功后发送。操作名是同包 `action` 的局部 ID，例如 `sign`。文本最多 4096 个 UTF-8 字节，整数限制在可无损转换成双精度的正负 2^53 范围内。

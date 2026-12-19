@@ -1,6 +1,6 @@
-# 玩法 API 6
+# 玩法查询、工作与事件
 
-宿主使用 `sh_mod_bind_v1`，保留 ABI 1 的调用帧和原有服务号。依赖本页功能时，在清单的 `native` 中写入 `"min_api": 6`。宿主在加载 DLL 前检查最低等级。
+DLL 的声明、绑定和调用约定见[原生入口](README.md#原生入口)。本页说明各类回调可以读取的数据和可以提交的操作。
 
 ## 从枪手开始
 
@@ -19,7 +19,7 @@
 
 ## 查询和选择对象
 
-`QUERY` 的 `a` 填查询名。`api_level` 返回 6，`ticks_per_second` 返回每个模拟秒的步数。`town_citizens`、`gold`、`tier`、`alert` 属于执行城镇。`stock` 的 `b` 填物品短键或 URI，返回本城可领取的实物数量，排除已预约货物。`can_learn` 的 `b` 填配方 ID，返回本城是否能学习。`citizens`、`inventory` 等旧统计保留原有口径，扣料请使用 `stock`。
+`QUERY` 的 `a` 填查询名。`api_level` 返回宿主提供的接口等级，`ticks_per_second` 返回每个模拟秒的步数。`town_citizens`、`gold`、`tier`、`alert` 属于执行城镇。`stock` 的 `b` 填物品短键或 URI，返回本城可领取的实物数量，排除已预约货物。`can_learn` 的 `b` 填配方 ID，返回本城是否能学习。检查可用材料时使用 `stock`。
 
 `SELECT` 按标识选取，`SELECT_NTH` 按从 0 开始的序号选取。成功返回 1，找不到时返回 0 并清空选择。选择只在本次回调中有效。保存居民编号和稳定标识，避免用目录序号跨存档引用。
 

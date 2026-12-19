@@ -53,6 +53,21 @@ fn compatible(first: &VanillaTraitDef, next: &VanillaTraitDef) -> bool {
         && !next.excludes.contains(&first.uri)
 }
 
+impl crate::Citizen {
+    //手动添加特性时，与随机生成共用同组和双向互斥规则。
+    pub fn trait_conflict(&self, data: &VanillaData, next: &VanillaTraitDef) -> Option<&'static str> {
+        if self.race == crate::CitizenRace::Construct { return Some("石构助手没有性格特性"); }
+        if self.has_trait_uri(&next.uri) { return Some("已拥有"); }
+        let gender = if self.gender == CitizenGender::Female { "female" } else { "male" };
+        if next.gender.as_deref().is_some_and(|g| g != gender) { return Some("性别不符"); }
+        let mut current = self.traits.iter().map(|t| t.uri()).chain(self.extra_traits.iter().map(String::as_str));
+        if current.any(|uri| data.traits_thoughts.get_trait(uri).is_some_and(|old| !compatible(old, next))) {
+            return Some("与已有特性互斥");
+        }
+        None
+    }
+}
+
 //先抽特质组再抽成员。不符合性别和互斥条件时移除该候选，重新参与组间抽取。
 fn pick_trait<'a>(
     all: &'a [VanillaTraitDef], gender: &str, embarking: bool, first: Option<&VanillaTraitDef>,

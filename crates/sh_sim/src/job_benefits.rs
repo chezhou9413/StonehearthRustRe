@@ -185,6 +185,7 @@ impl GameWorld {
         self.job_levels = JobLevels::compile(&resources, &crops);
         self.equipment_dirty = true;
         self.resources = resources;
+        self.spatial.rest_revision = None;
         self.crops = crops;
         self.recipe_book = recipe_book;
         self.crop_growth.invalidate_rates();

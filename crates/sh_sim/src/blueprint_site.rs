@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use glam::IVec3;
 use sh_assets::building_template::{BuildVoxelKind, CompiledBlueprint};
@@ -9,6 +9,8 @@ use crate::{BlueprintMode, GameWorld, SimEvent};
 
 mod overlap;
 mod placement;
+mod support;
+pub use placement::TemplateFootprint;
 
 //按加载后的配件占地计算世界格，未定义区域的摆件仅占锚点。
 fn occupied_cells<'a>(resources: &'a sh_assets::defs::ResourceCatalog, uri: &str, cell: IVec3, angle: i32)
@@ -42,43 +44,15 @@ impl GameWorld {
         for f in &bp.fixtures {
             removed.extend(self.fixture_cells(&f.uri, f.local_pos, f.rotation_deg));
         }
-        self.unsupported_after_excavation(bp, origin, &removed)
-    }
-
-    //只排除工地会挖走的实际格子。同一列中间保留的山体也能承托上层建筑。
-    fn unsupported_after_excavation(&self, bp: &CompiledBlueprint, origin: IVec3, removed: &HashSet<IVec3>) -> Vec<IVec3> {
-        let mut pending = HashMap::with_capacity(bp.voxels.len());
-        let mut stack = Vec::new();
-        for v in &bp.voxels {
-            let p = v.local + origin;
-            let ground = !removed.contains(&(v.local - IVec3::Y));
-            if crate::build_scheduler::fixed_support(&self.terrain, p, v.kind, ground) {
-                stack.push(p);
-            } else {
-                pending.insert(p, v.kind);
-            }
-        }
-        while let Some(p) = stack.pop() {
-            for d in [IVec3::Y, IVec3::NEG_Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
-                let q = p + d;
-                if pending.remove(&q).is_some() { stack.push(q); }
-                if d.y == 0 {
-                    let slope = q + IVec3::Y;
-                    if matches!(pending.get(&slope), Some(BuildVoxelKind::Roof | BuildVoxelKind::Stairs)) {
-                        pending.remove(&slope);
-                        stack.push(slope);
-                    }
-                }
-            }
-        }
-        let mut cells: Vec<_> = pending.into_keys().collect();
+        let groups = support::SupportGroups::new(bp, &removed);
+        let mut cells: Vec<_> = groups.unsupported(&self.terrain, origin).collect();
         cells.sort_unstable_by_key(|p| (p.y, p.z, p.x));
         cells
     }
 
     //只有所属城镇可以动工或覆盖设计，所有检查都在分配工人和派发订单之前完成。
     fn own_plan(&self, owner: u8, id: u32) -> Result<usize, &'static str> {
-        let index = self.buildings.iter().position(|b| b.id == id && b.owner == owner)
+        let index = self.building_index(id).filter(|&i| self.buildings[i].owner == owner)
             .ok_or("没有找到自己的蓝图")?;
         if self.buildings[index].phase != crate::ConstructionPhase::Designing {
             return Err("建筑已开工或正在拆除，无法重新提交蓝图");
@@ -146,11 +120,14 @@ impl GameWorld {
         site.owner = owner;
         let index = if let Some(i) = index {
             self.buildings[i] = site;
+            self.rebuild_building_index();
             i
         } else {
             self.events.push(SimEvent::BuildingPlaced { site_id: id, pos: site.center_world(), owner: site.owner });
+            let i = self.buildings.len();
             self.buildings.push(site);
-            self.buildings.len() - 1
+            self.register_blueprint(i);
+            i
         };
         match mode {
             BlueprintMode::Plan => self.rev_world_state = self.rev_world_state.wrapping_add(1),

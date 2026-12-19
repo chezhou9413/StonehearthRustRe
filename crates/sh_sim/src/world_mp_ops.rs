@@ -365,6 +365,7 @@ impl GameWorld {
                 for b in &mut self.buildings {
                     if b.owner == target { b.owner = 0; }
                 }
+                self.spatial.buildings.worth[0] += std::mem::take(&mut self.spatial.buildings.worth[target as usize]);
                 for f in &mut self.furniture {
                     if f.owner == target { f.owner = 0; }
                 }

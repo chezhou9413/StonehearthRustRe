@@ -1,10 +1,10 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use serde_json::Value;
 use sh_assets::AssetDatabase;
 
-use super::{MIX_FRAMES, MIX_RATE, MIX_SAMPLES, OggVoice, choose_index, read_clip};
+use super::{MIX_FRAMES, MIX_RATE, MIX_SAMPLES, OggVoice, choose_index};
 
 //曲表的一段可以是单独的开场、循环主题或播完后重新选曲的候选列表。
 struct Track {
@@ -29,22 +29,33 @@ impl Playlist {
         Self { tracks: VecDeque::new(), fade_ms }
     }
 
-    //解析声音配置中的普通曲表和战斗开场队列。
-    pub(super) fn load(
+}
+
+//保持曲目原序。切换场景时丢弃旧接收端，迟到的曲目不会覆盖新曲表。
+pub(super) struct PendingPlaylist {
+    tracks: Vec<(Track, Vec<String>)>,
+    loading: Option<mpsc::Receiver<Vec<(String, Arc<[u8]>)>>>,
+    fade_ms: u64,
+}
+
+impl PendingPlaylist {
+    //主线程只选曲和解析模组覆盖，首次遇到的压缩音轨在后台读取。
+    pub(super) fn prepare(
         assets: &AssetDatabase,
-        media: &mut HashMap<String, Arc<[u8]>>,
+        media: &HashMap<String, Arc<[u8]>>,
         info: &Value,
         default_fade_ms: u64,
     ) -> Result<Self, String> {
         let entries = info["playlist"].as_array().map(Vec::as_slice)
             .unwrap_or_else(|| std::slice::from_ref(info));
-        let mut tracks = VecDeque::new();
+        let mut tracks = Vec::new();
+        let mut missing = Vec::new();
         for entry in entries {
             let fade_ms = entry["fade_in"].as_u64().unwrap_or(default_fade_ms);
             let looped = entry["loop"].as_bool().unwrap_or(false);
             let track = &entry["track"];
             let uris = match track {
-                Value::String(uri) if uri.is_empty() => return Ok(Self::silence(fade_ms)),
+                Value::String(uri) if uri.is_empty() => return Ok(Self { tracks: Vec::new(), loading: None, fade_ms }),
                 Value::String(uri) => vec![uri.as_str()],
                 Value::Array(list) => list.iter().filter_map(Value::as_str).collect(),
                 _ => return Err("曲表缺少有效的 track 字段".to_owned()),
@@ -53,26 +64,62 @@ impl Playlist {
                 return Err("曲表没有可选曲目".to_owned());
             }
             //循环主题只用一首，避免同时解压其余数个天气或战斗音轨。
-            let clips: Vec<_> = if looped {
-                let uri = uris[choose_index(uris.len())];
-                read_clip(assets, media, uri).into_iter().collect()
-            } else {
-                uris.iter().filter_map(|uri| read_clip(assets, media, uri)).collect()
-            };
-            if clips.is_empty() {
-                return Err(format!("无法读取曲表 {uris:?}"));
+            let chosen = if looped { std::slice::from_ref(&uris[choose_index(uris.len())]) } else { &uris[..] };
+            let mut paths = Vec::with_capacity(chosen.len());
+            for uri in chosen {
+                match assets.registry.resolve_uri(uri, "") {
+                    Ok(path) => {
+                        if !media.contains_key(&path) && !missing.contains(&path) { missing.push(path.clone()); }
+                        paths.push(path);
+                    }
+                    Err(err) => log::warn!("无法解析音频 {uri}，原因是 {err}"),
+                }
             }
-            tracks.push_back(Track {
-                clips,
+            if paths.is_empty() { return Err(format!("无法解析曲表 {uris:?}")); }
+            tracks.push((Track {
+                clips: Vec::with_capacity(paths.len()),
                 repeat_list: track.is_array() && !looped,
                 looped,
                 volume: entry["volume"].as_f64().unwrap_or(100.0) as f32 * 0.01,
                 fade_ms,
                 previous: None,
-            });
+            }, paths));
         }
-        let fade_ms = tracks.front().ok_or("播放队列为空")?.fade_ms;
-        Ok(Self { tracks, fade_ms })
+        let fade_ms = tracks.first().ok_or("播放队列为空")?.0.fade_ms;
+        let loading = if missing.is_empty() { None } else {
+            let (tx, rx) = mpsc::channel();
+            let vfs = Arc::clone(&assets.vfs);
+            rayon::spawn(move || {
+                let clips = missing.into_iter().filter_map(|path| match vfs.read_bytes(&path) {
+                    Ok(bytes) => Some((path, Arc::from(bytes))),
+                    Err(err) => {
+                        log::warn!("无法读取音频 {path}，原因是 {err}");
+                        None
+                    }
+                }).collect();
+                let _ = tx.send(clips);
+            });
+            Some(rx)
+        };
+        Ok(Self { tracks, loading, fade_ms })
+    }
+
+    //全数就绪后一次性切换，读盘期间混音线程继续播放原曲。
+    pub(super) fn poll(&mut self, media: &mut HashMap<String, Arc<[u8]>>) -> Option<Result<Playlist, String>> {
+        if let Some(rx) = &self.loading {
+            match rx.try_recv() {
+                Ok(clips) => media.extend(clips),
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => return Some(Err("曲表读取线程已退出".into())),
+            }
+        }
+        let mut playlist = Playlist::silence(self.fade_ms);
+        for (mut track, paths) in self.tracks.drain(..) {
+            track.clips.extend(paths.iter().filter_map(|path| media.get(path).cloned()));
+            if track.clips.is_empty() { return Some(Err(format!("无法读取曲表 {paths:?}"))); }
+            playlist.tracks.push_back(track);
+        }
+        Some(Ok(playlist))
     }
 }
 

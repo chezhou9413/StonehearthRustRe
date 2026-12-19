@@ -1,4 +1,6 @@
 mod selection;
+pub(crate) mod display;
+mod buildings;
 pub(crate) mod scene;
 mod prepare;
 mod doors;
@@ -7,24 +9,24 @@ mod post;
 pub(crate) use selection::EntitySelection;
 use selection::{SelectionInstances, SelectionRenderer};
 use crate::ui::SelectedTarget;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
-use std::sync::Arc;
+
 
 use bytemuck::{Pod, Zeroable};
 use glam::{IVec3, Mat4, Quat, Vec3};
 use rayon::prelude::*;
 use sh_assets::AssetDatabase;
 use sh_sim::{
-    CHUNK_SIZE, ConstructionPhase, CropId, FarmPlotState, GameWorld, HeldTool,
+    ConstructionPhase, CropId, FarmPlotState, GameWorld, HeldTool,
     PropKind, ResourceId,
 };
 use wgpu::util::DeviceExt;
-use winit::window::Window;
+
 
 use crate::camera::{Frustum, OrbitCamera};
 use crate::mesh::{
-    InstanceRaw, MeshData, build_chunk_mesh, build_draft_mesh, build_site_mesh,
+    InstanceRaw, MeshData, build_chunk_mesh, build_draft_mesh,
     build_unit_box_mesh,
 };
 use crate::model_cache::{FARM_SOIL_LIFT, FARM_SOIL_SCALE, ModelCache, harvest_bucket};
@@ -57,6 +59,7 @@ struct FrameUniforms {
     point_lights_col: [[f32; 4]; 48],
 }
 
+//模型的顶点、索引和可见范围。
 pub struct GpuMesh {
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
@@ -68,17 +71,52 @@ pub struct GpuMesh {
 }
 
 impl GpuMesh {
+    //静态模型只上传一次，保留紧凑的顶点和索引缓冲。
     pub fn upload(device: &wgpu::Device, data: &MeshData, label: &str) -> Self {
+        Self::allocate(device, data, label, wgpu::BufferUsages::empty())
+    }
+
+    //地形和建筑需要在施工过程中写入，首次分配仍按实际网格大小申请。
+    fn allocate(device: &wgpu::Device, data: &MeshData, label: &str, extra: wgpu::BufferUsages) -> Self {
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some(&format!("{label}_vb")),
             contents: bytemuck::cast_slice(&data.vertices),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | extra,
         });
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some(&format!("{label}_ib")),
             contents: bytemuck::cast_slice(&data.indices),
-            usage: wgpu::BufferUsages::INDEX,
+            usage: wgpu::BufferUsages::INDEX | extra,
         });
+        let mut mesh = Self {
+            vertex_buffer, index_buffer, index_count: 0,
+            model_min: Vec3::ZERO, model_max: Vec3::ZERO, model_height: 0.0,
+        };
+        mesh.measure(data);
+        mesh
+    }
+
+    //开挖和砌筑时复用已有显存，只有对应缓冲放不下时才扩容。
+    fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, data: &MeshData) {
+        let write = |buffer: &mut wgpu::Buffer, bytes: &[u8]| {
+            let size = bytes.len() as u64;
+            if size > buffer.size() {
+                *buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("construction_mesh"),
+                    size: size.next_power_of_two().min(device.limits().max_buffer_size),
+                    usage: buffer.usage(),
+                    mapped_at_creation: false,
+                });
+            }
+            queue.write_buffer(buffer, 0, bytes);
+        };
+        write(&mut self.vertex_buffer, bytemuck::cast_slice(&data.vertices));
+        write(&mut self.index_buffer, bytemuck::cast_slice(&data.indices));
+        self.measure(data);
+    }
+
+    //裁剪范围和绘制数量始终取自本次几何数据，不能使用扩容后的缓冲长度。
+    fn measure(&mut self, data: &MeshData) {
         let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
         for vertex in &data.vertices {
             let point = Vec3::from_array(vertex.position);
@@ -86,22 +124,11 @@ impl GpuMesh {
             max = max.max(point);
         }
         if data.vertices.is_empty() { min = Vec3::ZERO; max = Vec3::ZERO; }
-        Self {
-            vertex_buffer,
-            index_buffer,
-            index_count: data.indices.len() as u32,
-            model_min: min,
-            model_max: max,
-            model_height: max.y - min.y,
-        }
+        self.index_count = data.indices.len() as u32;
+        self.model_min = min;
+        self.model_max = max;
+        self.model_height = max.y - min.y;
     }
-}
-
-struct ChunkRenderEntry {
-    aabb_min: Vec3,
-    aabb_max: Vec3,
-    mesh: Option<GpuMesh>,
-    water_mesh: Option<GpuMesh>,
 }
 
 pub struct OverlayBox {
@@ -132,11 +159,21 @@ pub struct RenderStats {
     pub visible_citizens: usize,
     pub visible_hostiles: usize,
     pub draw_calls: usize,
+    //主线程每帧用于本地模拟、界面、网格同步和渲染提交的毫秒数。
+    pub phase_ms: [f32; 4],
 }
 
 struct InstancedDraw<'a> {
     mesh: &'a GpuMesh,
     instances: Range<u32>,
+    indices: Range<u32>,
+}
+
+impl<'a> InstancedDraw<'a> {
+    //默认绘制整个模型，建筑轮廓可以单独指定网格中的一段。
+    fn new(mesh: &'a GpuMesh, instances: Range<u32>) -> Self {
+        Self { mesh, instances, indices: 0..mesh.index_count }
+    }
 }
 
 // 纯 Vulkan 硬件实例化渲染器（地形 + 采集节点 + 掉落与怀抱物品 + 500 居民 + 3D 粒子 + 堆场叠加）
@@ -161,9 +198,8 @@ pub struct VulkanRenderer {
     instance_capacity: usize,
     instance_staging: Vec<InstanceRaw>,
     harvest_buckets: Vec<Vec<InstanceRaw>>,
-    // 跨帧复用渲染暂存缓冲，避免每帧重复分配点光源、粒子与存活建筑集合
+    //跨帧复用点光源候选缓冲。
     light_cands: Vec<(f32, [f32; 4], [f32; 4])>,
-    alive_buildings_scratch: std::collections::HashSet<u32>,
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     main_pipeline: wgpu::RenderPipeline,
@@ -177,10 +213,9 @@ pub struct VulkanRenderer {
     pub(crate) scene: scene::SceneIndex,
     moving: prepare::MovingObjects,
     titan: titan::TitanScene,
-    chunk_entries: Vec<ChunkRenderEntry>,
-    building_meshes: HashMap<u32, GpuMesh>,
+    terrain_meshes: BTreeMap<usize, GpuMesh>,
+    water_meshes: BTreeMap<usize, GpuMesh>,
     pub(crate) edited_site: Option<u32>,
-    blueprint_meshes: HashMap<u32, GpuMesh>,
     draft_preview_mesh: Option<GpuMesh>,
     sky_clouds: crate::clouds::SkyCloudLayer,
     highlight_box: GpuMesh,
@@ -204,62 +239,11 @@ impl VulkanRenderer {
         crate::activity_overlays::ActivityOverlays::new(&self.device, &self.queue, assets, post::SCENE_FORMAT)
     }
 
-    //初始化窗口渲染设备和场景资源。
-    pub fn new(window: Arc<Window>, assets: &AssetDatabase) -> Result<Self, String> {
-        let size = window.inner_size();
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN,
-            ..Default::default()
-        });
-
-        let surface = instance
-            .create_surface(window)
-            .map_err(|e| format!("创建 Vulkan 窗口表面失败: {e}"))?;
-
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        }))
-        .ok_or_else(|| "未检测到可用的 Vulkan 显卡适配器，请确认已安装最新 Vulkan 驱动".to_string())?;
-
-        let info = adapter.get_info();
-        if info.backend != wgpu::Backend::Vulkan {
-            return Err(format!("预期使用 Vulkan 后端，实际返回 {:?}", info.backend));
-        }
-
-        let (device, queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("stonehearth_vulkan_device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
-                memory_hints: wgpu::MemoryHints::Performance,
-            },
-            None,
-        ))
-        .map_err(|e| format!("请求 Vulkan 逻辑设备失败: {e}"))?;
-
-        let caps = surface.get_capabilities(&adapter);
-        let output_format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
-            .unwrap_or(caps.formats[0]);
-
+    //沿用加载画面的设备和纹理，创建场景资源。
+    pub fn new(display: display::Display, assets: &AssetDatabase) -> Result<Self, String> {
+        let display::Display { device, queue, surface, config, gpu_name, egui_renderer } = display;
+        let output_format = config.format;
         let format = post::SCENE_FORMAT;
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: output_format,
-            width: size.width.max(1),
-            height: size.height.max(1),
-            // 严格使用 Vulkan Fifo 垂直同步，彻底杜绝 Windows 桌面合成下 AutoVsync/Mailbox 偶发白/黑屏闪烁
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-        };
-        surface.configure(&device, &config);
         let activity_overlays = crate::activity_overlays::ActivityOverlays::new(&device,&queue,assets,format)?;
 
         let depth = create_depth_texture(&device, config.width, config.height);
@@ -393,15 +377,13 @@ impl VulkanRenderer {
         let initial_cap = 24576usize;
         let instance_buffer = create_instance_buffer(&device, initial_cap);
         let highlight_box = GpuMesh::upload(&device, &build_unit_box_mesh(0.02), "highlight_box");
-        let egui_renderer = egui_wgpu::Renderer::new(&device, output_format, None, 1, false);
-
         Ok(Self {
             activity_overlays,
             device,
             queue,
             surface,
             config,
-            gpu_name: info.name,
+            gpu_name,
             stats: RenderStats::default(),
             shadows_enabled: true,
             post_effects: [true; 3],
@@ -417,7 +399,6 @@ impl VulkanRenderer {
             instance_staging: Vec::with_capacity(initial_cap),
             harvest_buckets: Vec::new(),
             light_cands: Vec::with_capacity(64),
-            alive_buildings_scratch: std::collections::HashSet::with_capacity(32),
             shadow_pipeline,
             sky_pipeline,
             main_pipeline,
@@ -431,10 +412,9 @@ impl VulkanRenderer {
             scene: Default::default(),
             moving: Default::default(),
             titan: titan::TitanScene::load(assets)?,
-            chunk_entries: Vec::new(),
-            building_meshes: HashMap::new(),
+            terrain_meshes: BTreeMap::new(),
+            water_meshes: BTreeMap::new(),
             edited_site: None,
-            blueprint_meshes: HashMap::new(),
             draft_preview_mesh: None,
             sky_clouds: crate::clouds::SkyCloudLayer::new(),
             highlight_box,
@@ -442,10 +422,12 @@ impl VulkanRenderer {
         })
     }
 
+    //窗口尺寸实际变化时重建交换链及深度、选中和后处理资源。
     pub fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 || (width == self.config.width && height == self.config.height) {
             return;
         }
+        let _timing = sh_assets::profile::subsystem("窗口尺寸调整", concat!(module_path!(), "::resize"));
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
@@ -455,53 +437,38 @@ impl VulkanRenderer {
         self.selection_renderer.resize(&self.device, width, height);
     }
 
+    //只保留有可绘制表面的分块，按原分块顺序提交地形和透明水面。
     pub fn sync_dirty_chunks(&mut self, world: &mut GameWorld, assets: &AssetDatabase) {
-        let total = world.terrain.chunks().len();
-        if self.chunk_entries.len() != total {
-            self.chunk_entries = world
-                .terrain
-                .chunks()
-                .iter()
-                .map(|c| {
-                    let min = (c.coord * CHUNK_SIZE as i32).as_vec3();
-                    ChunkRenderEntry {
-                        aabb_min: min,
-                        aabb_max: min + Vec3::splat(CHUNK_SIZE as f32),
-                        mesh: None,
-                        water_mesh: None,
-                    }
-                })
-                .collect();
+        let _timing = sh_assets::profile::subsystem("地形网格", concat!(module_path!(), "::sync_dirty_chunks"));
+        let dirty = world.terrain.dirty_chunks();
+        if dirty.is_empty() { return; }
+        let full = dirty.len() == world.terrain.chunks().len();
+        if full {
+            self.terrain_meshes.clear();
+            self.water_meshes.clear();
         }
-
-        let range = world.terrain.dirty_chunk_range();
-        if range.is_empty() {
-            return;
-        }
-
         let palette = assets.palette(world.biome, sh_assets::palette::Season::Spring);
-        let rebuilt: Vec<(usize, MeshData, MeshData)> = range
-            .into_par_iter()
-            .filter_map(|idx| {
+        let rebuilt: Vec<_> = dirty.par_iter()
+            .filter_map(|&idx| {
                 let chunk = &world.terrain.chunks()[idx];
-                chunk.dirty.then(|| {
-                    let (solid, water) = build_chunk_mesh(world, chunk, palette, &self.mining_cut);
-                    (idx, solid, water)
-                })
+                let (solid, water) = build_chunk_mesh(world, chunk, palette, &self.mining_cut);
+                (!full || !solid.indices.is_empty() || !water.indices.is_empty()).then_some((idx, solid, water))
             })
             .collect();
 
-        for (idx, solid_data, water_data) in rebuilt {
-            self.chunk_entries[idx].mesh = if solid_data.indices.is_empty() {
-                None
-            } else {
-                Some(GpuMesh::upload(&self.device, &solid_data, &format!("chunk_{idx}")))
-            };
-            self.chunk_entries[idx].water_mesh = if water_data.indices.is_empty() {
-                None
-            } else {
-                Some(GpuMesh::upload(&self.device, &water_data, &format!("chunk_w_{idx}")))
-            };
+        for (idx, solid, water) in rebuilt {
+            for (cache, data, label) in [
+                (&mut self.terrain_meshes, solid, "terrain_chunk"),
+                (&mut self.water_meshes, water, "water_chunk"),
+            ] {
+                if data.indices.is_empty() {
+                    cache.remove(&idx);
+                } else if let Some(mesh) = cache.get_mut(&idx) {
+                    mesh.update(&self.device, &self.queue, &data);
+                } else {
+                    cache.insert(idx, GpuMesh::allocate(&self.device, &data, label, wgpu::BufferUsages::COPY_DST));
+                }
+            }
         }
         world.terrain.finish_chunk_sync();
     }
@@ -520,33 +487,10 @@ impl VulkanRenderer {
         };
     }
 
-    //同步发生砌筑变化或显示状态变化的建筑网格（复用存活集合，避免每帧分配 HashSet）。
+    //建筑缓存在换图时随场景一起释放。
     pub fn sync_dirty_buildings(&mut self, world: &mut GameWorld, mode: crate::terrain_vision::BuildingVision, eye: Vec3) {
-        self.alive_buildings_scratch.clear();
-        self.alive_buildings_scratch.extend(world.buildings.iter().map(|b| b.id));
-        if self.building_meshes.len() > self.alive_buildings_scratch.len()
-            || self.blueprint_meshes.len() > self.alive_buildings_scratch.len()
-            || self.building_meshes.keys().any(|id| !self.alive_buildings_scratch.contains(id))
-            || self.blueprint_meshes.keys().any(|id| !self.alive_buildings_scratch.contains(id))
-        {
-            let alive = &self.alive_buildings_scratch;
-            self.building_cut.retain(alive);
-            self.building_meshes.retain(|id, _| alive.contains(id));
-            self.blueprint_meshes.retain(|id, _| alive.contains(id));
-        }
-        for site in &mut world.buildings {
-            let view_changed = self.building_cut.update(site,mode,eye,&self.mining_cut);
-            if !site.mesh_dirty && !view_changed {
-                continue;
-            }
-            site.mesh_dirty = false;
-            let hidden = self.building_cut.cells(site.id);
-            for (placed, cache) in [(true, &mut self.building_meshes), (false, &mut self.blueprint_meshes)] {
-                let data = build_site_mesh(site, hidden, placed);
-                if data.indices.is_empty() { cache.remove(&site.id); }
-                else { cache.insert(site.id, GpuMesh::upload(&self.device, &data, "construction_surface")); }
-            }
-        }
+        let _timing = sh_assets::profile::subsystem("建筑网格", concat!(module_path!(), "::sync_dirty_buildings"));
+        self.scene.buildings.sync(world, &self.device, &self.queue, &mut self.building_cut, &self.mining_cut, mode, eye);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -570,19 +514,8 @@ impl VulkanRenderer {
         egui_output: egui::FullOutput,
         egui_ctx: &egui::Context,
     ) -> Result<(), wgpu::SurfaceError> {
-        //最小化、切屏或重建交换链时，字体和页面贴图的增量仍需上传，否则后续帧不会重发。
-        for (id, delta) in &egui_output.textures_delta.set {
-            self.egui_renderer.update_texture(&self.device, &self.queue, *id, delta);
-        }
-        let frame_tex = match self.surface.get_current_texture() {
-            Ok(frame) => frame,
-            Err(error) => {
-                for id in &egui_output.textures_delta.free {
-                    self.egui_renderer.free_texture(id);
-                }
-                return Err(error);
-            }
-        };
+        let _timing = sh_assets::profile::subsystem("渲染提交", concat!(module_path!(), "::render_frame"));
+        let frame_tex = self.ui_surface().begin(&egui_output)?;
         let color_view = frame_tex
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -640,21 +573,30 @@ impl VulkanRenderer {
                 self.light_cands.push((p.distance_squared(camera.target), [p.x, p.y, p.z, light.radius * flicker], light.color));
             }
         }
+        self.scene.visible_lamps.clear();
         for &i in &self.scene.lights {
             let f = &world.furniture[i];
             if !f.built { continue; }
+            let lit = f.is_lamp_lit(is_dark);
+            //切层时灯光和已发出的粒子跟随灯具显隐，镜头外的灯仍能照亮画面。
+            let pos = if lit {
+                if !self.mining_cut.entity_visible(f.cell)
+                    || !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { continue; }
+                self.scene.visible_lamps.insert(f.id);
+                world.resources.fixture_position(&f.uri, f.pos, f.yaw)
+            } else { f.pos };
             let workshop = particles.workshop_lights(motion, f);
-            if workshop.is_some() || f.is_lamp_lit(is_dark) || f.titan_ward.is_some() {
+            if workshop.is_some() || lit || f.titan_ward.is_some() {
                 let lights = workshop.unwrap_or_else(|| particles.lights(&f.uri));
                 if workshop.is_some() || !lights.is_empty() {
                     let rotation = glam::Quat::from_rotation_y(f.yaw);
                     for light in lights {
-                        let p = f.pos + rotation * light.offset;
+                        let p = pos + rotation * light.offset;
                         self.light_cands.push((p.distance_squared(camera.target), [p.x, p.y, p.z, light.radius * flicker], light.color));
                     }
                     continue;
                 }
-                let p = f.pos + Vec3::new(0.0, 1.25, 0.0);
+                let p = pos + Vec3::new(0.0, 1.25, 0.0);
                 let uri = f.uri.as_str();
                 let (rad, col) = if uri.contains("magic") || uri.contains("crystal") || uri.contains("geomancer") || uri.contains("summon") {
                     (11.5, [0.45, 0.88, 1.25, 1.05])
@@ -757,23 +699,20 @@ impl VulkanRenderer {
         let mut highlighted = SelectionInstances::default();
         let mut planned = SelectionInstances::default();
 
-        // 1. 地形分块与半透明水体分块视锥裁剪（水体不投射黑色实心阴影，保留河床光照）
+        //按网格的真实边界裁剪地形和水面，水面不投射实心阴影。
         let mut visible_chunks = 0usize;
-        for entry in &self.chunk_entries {
-            let in_main = main_frustum.intersects_aabb(entry.aabb_min, entry.aabb_max);
-            if in_main {
-                if let Some(mesh) = entry.mesh.as_ref() {
-                    visible_chunks += 1;
-                    main_draws.push(InstancedDraw { mesh, instances: 0..1 });
-                }
-                if let Some(wmesh) = entry.water_mesh.as_ref() {
-                    water_draws.push(InstancedDraw { mesh: wmesh, instances: 0..1 });
-                }
+        for mesh in self.terrain_meshes.values() {
+            if main_frustum.intersects_aabb(mesh.model_min, mesh.model_max) {
+                visible_chunks += 1;
+                main_draws.push(InstancedDraw::new(mesh, 0..1));
             }
-            if let Some(mesh) = entry.mesh.as_ref()
-                && shadow_frustum.as_ref().is_some_and(|s| s.intersects_aabb(entry.aabb_min, entry.aabb_max))
-            {
-                shadow_draws.push(InstancedDraw { mesh, instances: 0..1 });
+            if shadow_frustum.as_ref().is_some_and(|s| s.intersects_aabb(mesh.model_min, mesh.model_max)) {
+                shadow_draws.push(InstancedDraw::new(mesh, 0..1));
+            }
+        }
+        for mesh in self.water_meshes.values() {
+            if main_frustum.intersects_aabb(mesh.model_min, mesh.model_max) {
+                water_draws.push(InstancedDraw::new(mesh, 0..1));
             }
         }
 
@@ -915,24 +854,14 @@ impl VulkanRenderer {
             );
         }
 
-        // 4b. 已砌筑的建筑实体网格（按 AABB 主视锥与阴影视锥裁剪）、脚手架、木梯与全部家具实例化合批
-        for (&id, mesh) in &self.building_meshes {
-            let in_main = main_frustum.intersects_aabb(mesh.model_min, mesh.model_max);
-            if in_main {
-                main_draws.push(InstancedDraw { mesh, instances: 0..1 });
-                if let Some(color) = selection.color(SelectedTarget::Building(id)) {
-                    highlighted.push(mesh, Mat4::IDENTITY, color);
-                }
-            }
-            if shadow_frustum.as_ref().is_some_and(|s| s.intersects_aabb(mesh.model_min, mesh.model_max)) {
-                shadow_draws.push(InstancedDraw { mesh, instances: 0..1 });
-            }
-        }
+        //竣工街区与在建楼层共用主视锥和阴影裁剪。
+        self.scene.buildings.draw(&main_frustum, shadow_frustum.as_ref(), selection, &mut highlighted,
+            &mut main_draws, &mut shadow_draws);
 
         let mut scaf_body_bucket: Vec<InstanceRaw> = Vec::new();
         let mut scaf_top_bucket: Vec<InstanceRaw> = Vec::new();
         let mut ladder_bucket: Vec<InstanceRaw> = Vec::new();
-        for site in &world.buildings {
+        for site in world.unfinished_buildings() {
             for s in &site.scaffolds {
                 if s.removed || !s.built && s.reserved_by.is_none() || !self.mining_cut.entity_visible(s.cell) {
                     continue;
@@ -1004,7 +933,9 @@ impl VulkanRenderer {
         push_bucket(&mut self.instance_staging, &scaf_top_bucket, &models.scaffold_top, &mut main_draws, &mut shadow_draws);
         push_bucket(&mut self.instance_staging, &ladder_bucket, &models.ladder_segment, &mut main_draws, &mut shadow_draws);
 
-        let mut furn_buckets: HashMap<&str, Vec<InstanceRaw>> = HashMap::new();
+        let furniture_time = sh_assets::profile::system("家具与设备");
+        let mut furn_buckets: HashMap<&str, usize> = HashMap::new();
+        let batches = &mut self.scene.furniture_batches;
         let fixtures = self.scene.furniture.visible.iter().filter_map(|&index| {
             let f = &world.furniture[index];
             if !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { return None; }
@@ -1018,10 +949,7 @@ impl VulkanRenderer {
             (id, sh_sim::campaigns_visitors::DragonGuard::GATE_URI, pos, pos.floor().as_ivec3(), 0.0, true, false, None, None)
         });
         for (id, uri, pos, cell, yaw, built, staged, variant, gizmo) in fixtures.chain(gate) {
-            let scale = assets.catalog.get(uri).map(|e| e.scale).unwrap_or(0.1);
-            let mat = Mat4::from_translation(pos)
-                * Mat4::from_rotation_y(yaw)
-                * Mat4::from_scale(Vec3::splat(scale));
+            let mat = crate::model_cache::fixture_transform(assets.catalog.get(uri), pos, yaw);
             let tint = if built {
                 vision.probe.tint(cell, [1.0, 1.0, 1.0, 0.0])
             } else if staged {
@@ -1070,7 +998,13 @@ impl VulkanRenderer {
                 if let Some(mesh) = models.entity_mesh(uri) { planned.push(mesh, mat, tint); }
                 continue;
             }
-            furn_buckets.entry(uri).or_default().push(InstanceRaw {
+            let next = furn_buckets.len();
+            let slot = *furn_buckets.entry(uri).or_insert_with(|| {
+                if next == batches.len() { batches.push(Vec::new()); }
+                batches[next].clear();
+                next
+            });
+            batches[slot].push(InstanceRaw {
                 model: mat.to_cols_array_2d(),
                 tint,
             });
@@ -1078,8 +1012,7 @@ impl VulkanRenderer {
         //模板、拖动预览和施工中尚未安装的配件按完工时相同的格线对齐。
         let planned_transform = |uri: &str, center: Vec3, yaw: f32| {
             let pos = world.resources.fixture_position(uri, center, yaw);
-            let scale = assets.catalog.get(uri).map_or(0.1, |e| e.scale);
-            Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::from_rotation_y(yaw), pos)
+            crate::model_cache::fixture_transform(assets.catalog.get(uri), pos, yaw)
         };
         if let Some(template) = template {
             let tint = if template.valid { [0.60, 0.90, 1.0, 0.58] } else { [1.0, 0.28, 0.24, 0.68] };
@@ -1111,27 +1044,28 @@ impl VulkanRenderer {
             let color = if prev.problem.is_some() { [1.0, 0.23, 0.16, 0.68] } else { [0.35, 0.92, 1.0, 0.55] };
             if let Some(mesh) = models.entity_mesh(&prev.uri) { planned.push(mesh, mat, color); }
         }
-        for (uri, bucket) in furn_buckets {
+        for (uri, slot) in furn_buckets {
             if let Some(mesh) = models.entity_mesh(uri) {
-                push_bucket(&mut self.instance_staging, &bucket, mesh, &mut main_draws, &mut shadow_draws);
+                push_bucket(&mut self.instance_staging, &batches[slot], mesh, &mut main_draws, &mut shadow_draws);
             }
         }
+        drop(furniture_time);
 
-        // 5. 地面/仓库掉落物 + 居民怀抱中的物资，按实际出现的 ResourceId 稀疏合批
-        let mut res_bucket_idx: HashMap<u16, usize> = HashMap::new();
-        let mut res_buckets: Vec<(ResourceId, Vec<InstanceRaw>)> = Vec::new();
+        //物品用编译后的连续编号直接定位，清空和提交只访问可见的资源类型。
+        let items_time = sh_assets::profile::system("地面物资与配件");
+        let res_buckets = &mut self.scene.resource_batches;
+        let active_resources = &mut self.scene.active_resources;
+        for id in active_resources.drain(..) { res_buckets[id.0 as usize].clear(); }
+        res_buckets.resize_with(world.resources.len(), Vec::new);
         let mut push_res_instance = |kind: ResourceId, raw: InstanceRaw| {
-            let bidx = *res_bucket_idx.entry(kind.0).or_insert_with(|| {
-                let i = res_buckets.len();
-                res_buckets.push((kind, Vec::new()));
-                i
-            });
-            res_buckets[bidx].1.push(raw);
+            let bucket = &mut res_buckets[kind.0 as usize];
+            if bucket.is_empty() { active_resources.push(kind); }
+            bucket.push(raw);
         };
         let mut creature_buckets: HashMap<&str, Vec<InstanceRaw>> = HashMap::new();
         for &index in &self.scene.items.visible {
             let item = &world.dropped_items[index];
-            let r_scale = world.resources.get(item.kind).scale;
+            let r_scale = world.resources.get(item.kind).iconic_scale;
             let model = Mat4::from_translation(item.pos) * Mat4::from_scale(Vec3::splat(r_scale));
             let color = selection.item_color(SelectedTarget::DroppedItem(item.id), [1.0, 1.0, 1.0, 0.0]);
             if let Some(qb) = world.decay_stage(item.kind, item.food).and_then(|d| d.model.as_deref())
@@ -1159,7 +1093,7 @@ impl VulkanRenderer {
         for &(cell, kind, yaw) in &self.moving.site_items {
             let pos = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
             let model = Mat4::from_scale_rotation_translation(
-                Vec3::splat(world.resources.get(kind).scale), Quat::from_rotation_y(yaw), pos,
+                Vec3::splat(world.resources.get(kind).iconic_scale), Quat::from_rotation_y(yaw), pos,
             );
             push_res_instance(kind, InstanceRaw {
                 model: model.to_cols_array_2d(), tint: vision.probe.tint(cell, [1.0, 1.0, 1.0, 0.0]),
@@ -1171,7 +1105,7 @@ impl VulkanRenderer {
             let pos = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
             if !main_frustum.intersects_sphere(pos, 1.5)
                 && !shadow_frustum.as_ref().is_some_and(|s| s.intersects_sphere(pos, 1.5)) { continue; }
-            let model = Mat4::from_translation(pos) * Mat4::from_scale(Vec3::splat(world.resources.get(kind).scale));
+            let model = Mat4::from_translation(pos) * Mat4::from_scale(Vec3::splat(world.resources.get(kind).iconic_scale));
             push_res_instance(kind, InstanceRaw {
                 model: model.to_cols_array_2d(), tint: vision.probe.tint(cell, [1.0, 1.0, 1.0, 0.0]),
             });
@@ -1179,7 +1113,9 @@ impl VulkanRenderer {
 
         //同批物品使用原版工作台的统一落点和物品自身的模型比例。
         for order in world.workshops.iter().flat_map(|w| &w.orders).filter(|o| o.laid > 0 || !o.products.is_empty()) {
-            let Some((cell, base, yaw)) = self.ingredient_surface(world, assets, order) else { continue; };
+            let Some((cell, base, yaw)) = Self::ingredient_surface(
+                &self.building_cut, &self.mining_cut, &self.scene.furniture_by_id, world, assets, order,
+            ) else { continue; };
             if !main_frustum.intersects_sphere(base, 1.5)
                 && !shadow_frustum.as_ref().is_some_and(|s| s.intersects_sphere(base, 1.5)) { continue; }
             let table = Mat4::from_translation(base) * Mat4::from_rotation_y(yaw);
@@ -1188,17 +1124,22 @@ impl VulkanRenderer {
             let skip = usize::from(lifting);
             for item in order.worktop_items().skip(skip) {
                 let rid = item.resource_id();
-                let model = table * Mat4::from_scale(Vec3::splat(world.resources.get(rid).scale));
+                let model = table * Mat4::from_scale(Vec3::splat(world.resources.get(rid).iconic_scale));
                 push_res_instance(rid, InstanceRaw { model: model.to_cols_array_2d(), tint: vision.probe.tint(cell, [1.0, 1.0, 1.0, 0.0]) });
             }
         }
 
-        // 6. 居民与旅人骨骼部件合批 + carry 怀抱资源/伤员 + mainHand 全职业 17 种工具与 5 槽装备
-        let mut tpl_buckets: Vec<Vec<Vec<InstanceRaw>>> = models
-            .citizen_templates
-            .iter()
-            .map(|t| (0..t.parts.len()).map(|_| Vec::new()).collect())
-            .collect();
+        drop(items_time);
+        let citizens_time = sh_assets::profile::system("居民骨骼与装备");
+        //以共享网格为单位提交，服装和四肢相同的不同外观也可以一起绘制。
+        let buckets = &mut self.scene.body_parts;
+        let active_bodies = &mut self.scene.active_bodies;
+        for id in active_bodies.drain(..) { buckets[id].clear(); }
+        buckets.resize_with(models.body.meshes.len(), Vec::new);
+        let mut push_body = |id: usize, instance: InstanceRaw| {
+            if buckets[id].is_empty() { active_bodies.push(id); }
+            buckets[id].push(instance);
+        };
         let mut tool_buckets: [Vec<InstanceRaw>; HeldTool::COUNT] = std::array::from_fn(|_| Vec::new());
 
         // 若有伤员处于被抬行状态，预计算对应救援者的 carry 骨骼世界矩阵，使伤员精准贴合双臂不再穿地
@@ -1227,13 +1168,13 @@ impl VulkanRenderer {
             in_main: bool,
             tpl_idx: usize,
             highlight: Option<[f32; 4]>,
-            part_mats: Vec<Mat4>,
             carry: Option<(ResourceId, Option<&'a str>, Mat4)>,
             tools: [Option<(HeldTool, Mat4)>; 2],
             equips: Vec<(&'a str, u8, Mat4)>,
         }
-        let prep_one = |visible: &prepare::VisibleCitizen| -> PreparedCitizen<'_> {
+        let prep_one = |(visible, part_mats): (&prepare::VisibleCitizen, &mut Vec<Mat4>)| -> PreparedCitizen<'_> {
             let citizen = &world.citizens[visible.index];
+            let _resident = sh_assets::profile::citizen(citizen.id, "骨骼动画");
             let pose = visible.pose;
             let in_main = visible.main;
             let tpl_idx = visible.template;
@@ -1256,11 +1197,9 @@ impl VulkanRenderer {
             {
                 world.ranged_weapon(citizen).and_then(|weapon| models.flights[&weapon.flight.kind].shot.as_ref())
             } else { None };
-            let part_mats = tpl
-                .parts
-                .iter()
-                .map(|part| models.sample_armed_part(rig_kind, &pose, entity_mat, &part.bone_name, shot))
-                .collect();
+            part_mats.clear();
+            part_mats.extend(tpl.parts.iter().map(|part|
+                models.sample_armed_part(rig_kind, &pose, entity_mat, &part.bone_name, shot)));
             let carry = visible.carry.map(|id| {
                 let mat = if pose.anim_state == sh_sim::AnimState::Promote
                     && pose.anim_time >= citizen.promotion_clip(&world.resources).main_hand
@@ -1295,30 +1234,31 @@ impl VulkanRenderer {
                 in_main,
                 tpl_idx,
                 highlight,
-                part_mats,
                 carry,
                 tools: [tool, offhand],
                 equips,
             }
         };
         let visible = &self.moving.citizens;
+        let matrices = &mut self.scene.matrices;
+        if matrices.len() < visible.len() { matrices.resize_with(visible.len(), Vec::new); }
         let prepared: Vec<PreparedCitizen<'_>> = if visible.len() >= 128 {
-            visible.par_iter().map(prep_one).collect()
+            visible.par_iter().zip(matrices.par_iter_mut()).map(prep_one).collect()
         } else {
-            visible.iter().map(prep_one).collect()
+            visible.iter().zip(matrices.iter_mut()).map(prep_one).collect()
         };
 
         let mut visible_citizens = 0usize;
-        for prep in prepared {
+        for (prep, matrices) in prepared.into_iter().zip(matrices.iter()) {
             if prep.in_main {
                 visible_citizens += 1;
             }
             let tpl = &models.citizen_templates[prep.tpl_idx];
-            for (part_idx, (part, mat)) in tpl.parts.iter().zip(prep.part_mats).enumerate() {
+            for (part, &mat) in tpl.parts.iter().zip(matrices) {
                 if let Some(color) = prep.highlight {
-                    highlighted.push(&part.mesh, mat, color);
+                    highlighted.push(&models.body.meshes[part.mesh], mat, color);
                 }
-                tpl_buckets[prep.tpl_idx][part_idx].push(InstanceRaw {
+                push_body(part.mesh, InstanceRaw {
                     model: mat.to_cols_array_2d(),
                     tint: [1.0, 1.0, 1.0, 0.0],
                 });
@@ -1366,12 +1306,12 @@ impl VulkanRenderer {
                 * Mat4::from_rotation_y(pose.yaw)
                 * Mat4::from_scale(Vec3::splat(tpl.render_scale));
             let hl = selection.color(SelectedTarget::Traveler(traveler.id));
-            for (part_idx, part) in tpl.parts.iter().enumerate() {
+            for part in &tpl.parts {
                 let mat = models.sample_citizen_part_matrix_for(tpl.rig_kind, &pose, entity_mat, &part.bone_name);
                 if let Some(color) = hl {
-                    highlighted.push(&part.mesh, mat, color);
+                    highlighted.push(&models.body.meshes[part.mesh], mat, color);
                 }
-                tpl_buckets[tpl_idx][part_idx].push(InstanceRaw {
+                push_body(part.mesh, InstanceRaw {
                     model: mat.to_cols_array_2d(),
                     tint: [1.0, 0.98, 0.92, 0.0],
                 });
@@ -1384,14 +1324,14 @@ impl VulkanRenderer {
             }
         }
 
-        for (tpl_idx, part_buckets) in tpl_buckets.into_iter().enumerate() {
-            for (part_idx, instances) in part_buckets.into_iter().enumerate() {
-                let mesh = &models.citizen_templates[tpl_idx].parts[part_idx].mesh;
-                push_bucket(&mut self.instance_staging, &instances, mesh, &mut main_draws, &mut shadow_draws);
-            }
+        sh_assets::profile::count("居民部件绘制批次", active_bodies.len());
+        for &id in active_bodies.iter() {
+            push_bucket(&mut self.instance_staging, &buckets[id], &models.body.meshes[id], &mut main_draws, &mut shadow_draws);
         }
+        drop(citizens_time);
 
-        // 6b. 敌对怪物（含全系 Boss/泰坦与主手武器）、野生动物、牧场牲畜、防守工事与猎人实体捕兽夹
+        //敌对生物的骨骼、服装和主手武器。
+        let hostile_time = sh_assets::profile::system("敌方骨骼与装备");
         let mut rigged_buckets: HashMap<&str, Vec<Vec<InstanceRaw>>> = HashMap::new();
         let mut hostile_weapon_buckets: HashMap<&str, Vec<InstanceRaw>> = HashMap::new();
         let mut visible_hostiles = 0usize;
@@ -1484,11 +1424,12 @@ impl VulkanRenderer {
                 });
             }
         }
-        res_buckets.sort_by_key(|(rid, _)| rid.0);
-        for (rid, bucket) in &res_buckets {
+        drop(hostile_time);
+        active_resources.sort_unstable_by_key(|rid| rid.0);
+        for rid in active_resources.iter() {
             push_bucket(
                 &mut self.instance_staging,
-                bucket,
+                &res_buckets[rid.0 as usize],
                 models.resource_mesh(*rid),
                 &mut main_draws,
                 &mut shadow_draws,
@@ -1808,7 +1749,7 @@ impl VulkanRenderer {
         }
 
         //云层和透明粒子共用场景实例缓冲，保留各材质的网格及混合方式。
-        particles.collect_instances(&self.mining_cut);
+        particles.collect_instances(&self.mining_cut, &self.scene.visible_lamps);
         self.sky_clouds.collect_instances(
             scene_time,
             camera.target,
@@ -1817,21 +1758,21 @@ impl VulkanRenderer {
             &lighting,
             particles.geometry.shaded(),
         );
-        particles.geometry.stage(&mut self.instance_staging);
+        {
+            let _timing = sh_assets::profile::system("粒子实例合并");
+            particles.geometry.stage(&mut self.instance_staging);
+        }
 
         let mark_draws = self.mark_renderer.update(&self.device, &self.queue, map_marks);
         let ov_start = self.instance_staging.len() as u32;
         //施工中的建筑和待安装的配件共用半透明蓝图。
-        for site in &world.buildings {
+        for site in world.unfinished_buildings() {
             if self.edited_site == Some(site.id) && site.phase == ConstructionPhase::Designing { continue; }
-            if site.phase == ConstructionPhase::Completed {
-                continue;
-            }
             if !main_frustum.intersects_aabb(site.origin.as_vec3() - Vec3::ONE, (site.origin + site.size).as_vec3() + Vec3::ONE) { continue; }
             let target = SelectedTarget::Building(site.id);
             let tint = if site.phase == ConstructionPhase::Designing { [0.58, 0.88, 1.0, 0.55] }
                 else if selection.selected == Some(target) { [0.48, 0.82, 1.0, 0.38] } else { [0.52, 0.85, 1.0, 0.25] };
-            if let Some(mesh) = self.blueprint_meshes.get(&site.id) {
+            for mesh in self.scene.buildings.planned(site.id) {
                 planned.push(mesh, Mat4::IDENTITY, tint);
                 if let Some(color) = selection.color(target) { highlighted.push(mesh, Mat4::IDENTITY, color); }
             }
@@ -1888,10 +1829,7 @@ impl VulkanRenderer {
         }
         let ov_end = self.instance_staging.len() as u32;
         if ov_end > ov_start {
-            overlay_draws.push(InstancedDraw {
-                mesh: &self.highlight_box,
-                instances: ov_start..ov_end,
-            });
+            overlay_draws.push(InstancedDraw::new(&self.highlight_box, ov_start..ov_end));
         }
         if draft.is_some() && let Some(ref mesh) = self.draft_preview_mesh {
             let d_idx = self.instance_staging.len() as u32;
@@ -1899,14 +1837,15 @@ impl VulkanRenderer {
                 model: Mat4::IDENTITY.to_cols_array_2d(),
                 tint: [0.55, 0.90, 1.0, 0.42],
             });
-            overlay_draws.push(InstancedDraw {
-                mesh,
-                instances: d_idx..(d_idx + 1),
-            });
+            overlay_draws.push(InstancedDraw::new(mesh, d_idx..d_idx + 1));
         }
 
         overlay_draws.extend(planned.append(&mut self.instance_staging));
-        let selection_draws = highlighted.append(&mut self.instance_staging);
+        let selection_clip = highlighted.scissor(view_proj, self.config.width, self.config.height);
+        let selection_draws = if selection_clip.is_some() {
+            highlighted.append(&mut self.instance_staging)
+        } else { Vec::new() };
+        let upload_time = sh_assets::profile::system("场景实例上传");
         if self.instance_staging.len() > self.instance_capacity {
             self.instance_capacity = self.instance_staging.len().next_power_of_two();
             self.instance_buffer = create_instance_buffer(&self.device, self.instance_capacity);
@@ -1916,15 +1855,17 @@ impl VulkanRenderer {
             0,
             bytemuck::cast_slice(&self.instance_staging),
         );
+        drop(upload_time);
 
         let shadow_dc = if self.shadows_enabled { shadow_draws.len() } else { 0 };
         self.stats = RenderStats {
             visible_chunks,
-            total_chunks: self.chunk_entries.len(),
+            total_chunks: world.terrain.chunks().len(),
             visible_citizens,
             visible_hostiles,
             draw_calls: main_draws.len() + water_draws.len() + shadow_dc + overlay_draws.len()
                 + mark_draws + selection_draws.len() + usize::from(!selection_draws.is_empty()) + 1,
+            phase_ms: self.stats.phase_ms,
         };
 
         let mut encoder = self
@@ -1956,7 +1897,7 @@ impl VulkanRenderer {
                 if draw.mesh.index_count == 0 { continue; }
                 pass.set_vertex_buffer(0, draw.mesh.vertex_buffer.slice(..));
                 pass.set_index_buffer(draw.mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..draw.mesh.index_count, 0, draw.instances.clone());
+                pass.draw_indexed(draw.indices.clone(), 0, draw.instances.clone());
             }
         }
 
@@ -2002,7 +1943,7 @@ impl VulkanRenderer {
                 if draw.mesh.index_count == 0 { continue; }
                 pass.set_vertex_buffer(0, draw.mesh.vertex_buffer.slice(..));
                 pass.set_index_buffer(draw.mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..draw.mesh.index_count, 0, draw.instances.clone());
+                pass.draw_indexed(draw.indices.clone(), 0, draw.instances.clone());
             }
 
         }
@@ -2033,7 +1974,7 @@ impl VulkanRenderer {
                     if draw.mesh.index_count == 0 { continue; }
                     pass.set_vertex_buffer(0, draw.mesh.vertex_buffer.slice(..));
                     pass.set_index_buffer(draw.mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..draw.mesh.index_count, 0, draw.instances.clone());
+                    pass.draw_indexed(draw.indices.clone(), 0, draw.instances.clone());
                 }
             }
 
@@ -2044,7 +1985,7 @@ impl VulkanRenderer {
                 for draw in &overlay_draws {
                     pass.set_vertex_buffer(0, draw.mesh.vertex_buffer.slice(..));
                     pass.set_index_buffer(draw.mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..draw.mesh.index_count, 0, draw.instances.clone());
+                    pass.draw_indexed(draw.indices.clone(), 0, draw.instances.clone());
                 }
             }
 
@@ -2078,46 +2019,13 @@ impl VulkanRenderer {
         }
 
         self.activity_overlays.draw(&mut encoder, self.post.color(), &self.depth_view);
-        self.selection_renderer.draw(&mut encoder, self.post.color(), &self.depth_view, &self.frame_bind_group, &self.instance_buffer, &selection_draws);
+        if let Some(clip) = selection_clip {
+            self.selection_renderer.draw(&mut encoder, self.post.color(), &self.depth_view,
+                &self.frame_bind_group, &self.instance_buffer, &selection_draws, clip);
+        }
         self.post.draw(&self.queue, &mut encoder, &color_view, self.post_effects);
 
-        // Pass 3：原生纯 Rust egui UI（使用原版 Stonehearth 贴图素材）
-        //文字、裁剪区和绘制顶点都沿用该帧布局采用的像素密度。
-        let pixels_per_point = egui_output.pixels_per_point;
-        let tris = egui_ctx.tessellate(egui_output.shapes, pixels_per_point);
-        let screen_desc = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [self.config.width, self.config.height],
-            pixels_per_point,
-        };
-        self.egui_renderer
-            .update_buffers(&self.device, &self.queue, &mut encoder, &tris, &screen_desc);
-        {
-            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("egui_ui_pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &color_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            self.egui_renderer
-                .render(&mut pass.forget_lifetime(), &tris, &screen_desc);
-        }
-        self.queue.submit(std::iter::once(encoder.finish()));
-        for id in &egui_output.textures_delta.free {
-            self.egui_renderer.free_texture(id);
-        }
-        let suboptimal = frame_tex.suboptimal;
-        frame_tex.present();
-        if suboptimal {
-            self.surface.configure(&self.device, &self.config);
-        }
+        self.ui_surface().present(egui_ctx, egui_output, encoder, frame_tex, &color_view, wgpu::LoadOp::Load);
         Ok(())
     }
 }
@@ -2135,8 +2043,8 @@ fn push_bucket<'a>(
     let start = staging.len() as u32;
     staging.extend_from_slice(bucket);
     let end = staging.len() as u32;
-    main_draws.push(InstancedDraw { mesh, instances: start..end });
-    shadow_draws.push(InstancedDraw { mesh, instances: start..end });
+    main_draws.push(InstancedDraw::new(mesh, start..end));
+    shadow_draws.push(InstancedDraw::new(mesh, start..end));
 }
 
 fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {

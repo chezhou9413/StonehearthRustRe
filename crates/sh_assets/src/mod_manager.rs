@@ -138,6 +138,11 @@ struct ScanManifestInfo {
 
 //资源包和核心玩法都走清单解析，扩展包可以独立启停。
 pub fn discover_all_mods(paths: &AssetPaths) -> crate::error::Result<Vec<DiscoveredMod>> {
+    discover_extensions(paths, discover_base(paths)?)
+}
+
+//启动画面只依赖主资源，先单独验证并保留它的清单。
+pub(crate) fn discover_base(paths: &AssetPaths) -> crate::error::Result<DiscoveredMod> {
     let core = match &paths.game_pack {
         Some(path) => scan_smod_file(path, true),
         None => scan_dir_mod(&paths.root.join("assets/base"), true),
@@ -149,6 +154,11 @@ pub fn discover_all_mods(paths: &AssetPaths) -> crate::error::Result<Vec<Discove
         return Err(AssetError::Mount(format!("{} 声明的命名空间 {} 不是主包 stonehearth",
             core.source_path.display(), core.namespace)));
     }
+    Ok(core)
+}
+
+//读取本体与玩家扩展，按路径稳定排序。
+pub(crate) fn discover_extensions(paths: &AssetPaths, core: DiscoveredMod) -> crate::error::Result<Vec<DiscoveredMod>> {
     let gameplay = scan_dir_mod(&paths.root.join("assets/core"), true);
     if let Some(reason) = &gameplay.parse_error {
         return Err(AssetError::Mount(format!("{}，{reason}", gameplay.source_path.display())));

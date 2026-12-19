@@ -3,6 +3,16 @@ use glam::Vec3;
 use super::combat_sight;
 use crate::{Citizen, GameWorld, HostileUnit};
 
+//本轮索敌共用的位置与威胁。视野按脚下格取整，连通区域按站立高度确定。
+pub(super) struct Target {
+    pub id: u32,
+    pub owner: u8,
+    pub pos: Vec3,
+    pub grid: Vec3,
+    pub region: u32,
+    pub menace: f32,
+}
+
 impl HostileUnit {
     //战士和机关都优先集火受伤的高威胁目标，四格内不再按远近拉开差距。
     pub(crate) fn target_score(&self, threat: f32, distance_sq: f32, focus_max: f32) -> f32 {

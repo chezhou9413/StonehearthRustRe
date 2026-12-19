@@ -1,5 +1,4 @@
 use egui::{Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle};
-use sh_assets::AssetDatabase;
 
 //标题和按钮共用适合小字号的界面字体。
 pub fn control_font(size: f32) -> FontId {
@@ -22,7 +21,7 @@ pub fn drawing_font(size: f32) -> FontId {
 }
 
 //从用户游戏包读取界面字体。
-pub fn configure_egui_style(ctx: &Context, assets: &AssetDatabase) -> Result<(), String> {
+pub fn configure_egui_style(ctx: &Context, read: impl Fn(&str) -> sh_assets::error::Result<Vec<u8>>) -> Result<(), String> {
     ctx.options_mut(|options| options.zoom_with_keyboard = false);
     let mut fonts = FontDefinitions::default();
     for (name, path) in [
@@ -35,7 +34,7 @@ pub fn configure_egui_style(ctx: &Context, assets: &AssetDatabase) -> Result<(),
         ("roboto", "stonehearth/ui/root/css/fonts/roboto/Roboto-Regular.ttf"),
         ("grobold", "stonehearth/ui/root/css/fonts/grobold/grobold-webfont.ttf"),
     ] {
-        let bytes = assets.read_media(path)
+        let bytes = read(path)
             .map_err(|err| format!("读取字体 {path} 失败: {err}"))?;
         fonts.font_data.insert(name.into(), FontData::from_owned(bytes).into());
     }

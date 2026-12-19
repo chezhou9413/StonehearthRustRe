@@ -18,6 +18,7 @@ use crate::mesh::InstanceRaw;
 //粒子保留出生时的朝向和各轴随机量，离开发射器后按自身曲线运动。
 struct CubParticle {
     def_idx: usize,
+    lamp: Option<u32>,
     pos: Vec3,
     dir: Vec3,
     base_speed: f32,
@@ -91,7 +92,6 @@ pub struct ParticleSystem {
     idx_torch_fire: usize,
     idx_lamp_glow: usize,
     idx_forge_coals: usize,
-    particles: Vec<CubParticle>,
     weather: weather::WeatherEffects,
     waterfalls: waterfall::Waterfalls,
     debris: Vec<debris::Debris>,
@@ -192,7 +192,6 @@ impl ParticleSystem {
             idx_torch_fire,
             idx_lamp_glow,
             idx_forge_coals,
-            particles: Vec::with_capacity(1024),
             weather: Default::default(),
             waterfalls: Default::default(),
             debris: Vec::new(),
@@ -280,7 +279,7 @@ impl ParticleSystem {
         self.effect_lights.clear();
         self.relic_flashes = [None; 2];
         self.lightning = 0.0;
-        self.particles.clear();
+        self.geometry.reset();
         self.weather = Default::default();
         self.waterfalls.clear();
         self.debris.clear();
@@ -608,6 +607,7 @@ impl ParticleSystem {
         is_dark: bool,
         camera: &crate::camera::OrbitCamera,
     ) {
+        let _timing = sh_assets::profile::subsystem("粒子特效", concat!(module_path!(), "::update"));
         self.combat.advance(dt);
         self.step_relic_lights(dt);
         self.lightning = (self.lightning - dt * 2.0).max(0.0);
@@ -641,17 +641,22 @@ impl ParticleSystem {
         self.follow_visiting_cats(world);
         self.follow_flights(motion, dt);
         self.advance_debris(dt, world);
-        self.advance_emitters(dt, camera.eye_position());
-        self.advance_waterfalls(dt, world, camera.eye_position());
+        {
+            let _timing = sh_assets::profile::system("粒子发射");
+            self.advance_emitters(dt, camera.eye_position());
+            self.advance_waterfalls(dt, world, camera.eye_position());
+        }
 
         //瀑布按解析抛物线和地形阻挡推进，其他效果按各自的速度曲线运动。
-        for p in &mut self.particles {
+        let _movement = sh_assets::profile::system("粒子运动与回收");
+        self.geometry.advance(|p| {
             p.age += dt;
-            if p.age < 0.0 { continue; }
+            if p.age < 0.0 { return; }
             if let Some(layer) = self.waterfall.iter().position(|&id| id == p.def_idx) {
                 self.waterfalls.advance_particle(p, layer, dt, world);
-                continue;
+                return;
             }
+            if p.age >= p.max_age { return; }
             let def = &self.defs[p.def_idx];
             let t = (p.age / p.max_age).clamp(0.0, 1.0);
 
@@ -678,12 +683,12 @@ impl ParticleSystem {
                     p.age = p.max_age;
                 }
             }
-        }
-        self.particles.retain(|p| p.age < p.max_age);
+        });
     }
 
     //按材质与网格提交实例。切层使用粒子所在位置，避免用长条模型的端点判定可见性。
-    pub fn collect_instances(&mut self, cut: &crate::map_marks::MiningCut) {
+    pub fn collect_instances(&mut self, cut: &crate::map_marks::MiningCut, visible_lamps: &std::collections::HashSet<u32>) {
+        let _timing = sh_assets::profile::subsystem("粒子绘制准备", concat!(module_path!(), "::collect_instances"));
         self.geometry.clear();
         self.combat.collect(self.geometry.combat());
         Self::collect_debris(&self.debris, self.geometry.shaded());
@@ -703,13 +708,14 @@ impl ParticleSystem {
             }
         };
 
-        for p in &self.particles {
-            if p.age < 0.0 || (sliced && !cut.entity_visible(p.pos.floor().as_ivec3())) { continue; }
+        self.geometry.collect(|p| {
+            if p.age < 0.0 || (sliced && !cut.entity_visible(p.pos.floor().as_ivec3()))
+                || p.lamp.is_some_and(|id| !visible_lamps.contains(&id)) { return None; }
             let def = &self.defs[p.def_idx];
             let t = (p.age / p.max_age).clamp(0.0, 1.0);
             let rgba = def.sample_color_srgb(t, p.axis_rand[0], p.base_color);
             if rgba[3] <= 0.008 {
-                continue;
+                return None;
             }
 
             let scale_curve = def
@@ -721,12 +727,18 @@ impl ParticleSystem {
             let angle = |curve: &Option<sh_assets::cubemitter::ScalarCurve>, axis: usize| {
                 curve.as_ref().map_or(0.0, |c| c.sample(t, p.axis_rand[axis]).to_radians())
             };
-            let rot = if self.waterfall.contains(&p.def_idx) ||
-                (def.rot_x.is_none() && def.rot_y.is_none() && def.rot_z.is_none()) {
+            let rot = if self.waterfall.contains(&p.def_idx) {
                 p.base_rotation
             } else {
-                p.base_rotation * Quat::from_euler(glam::EulerRot::YXZ,
-                    angle(&def.rot_y, 1), angle(&def.rot_x, 0), angle(&def.rot_z, 2))
+                //火花等单轴旋转只需一组正余弦，多轴仍按原始顺序组合。
+                match (&def.rot_x, &def.rot_y, &def.rot_z) {
+                    (None, None, None) => p.base_rotation,
+                    (Some(x), None, None) => p.base_rotation * Quat::from_rotation_x(x.sample(t, p.axis_rand[0]).to_radians()),
+                    (None, Some(y), None) => p.base_rotation * Quat::from_rotation_y(y.sample(t, p.axis_rand[1]).to_radians()),
+                    (None, None, Some(z)) => p.base_rotation * Quat::from_rotation_z(z.sample(t, p.axis_rand[2]).to_radians()),
+                    _ => p.base_rotation * Quat::from_euler(glam::EulerRot::YXZ,
+                        angle(&def.rot_y, 1), angle(&def.rot_x, 0), angle(&def.rot_z, 2)),
+                }
             };
             //瀑布主水柱按落点水面裁切下端，避免拉伸体素穿过河床。
             let (pos, scale) = if p.def_idx == self.waterfall[0] {
@@ -735,7 +747,7 @@ impl ParticleSystem {
                 let bot_y = (p.pos.y - full_h * 0.5).max(p.base_speed);
                 let h = top_y - bot_y;
                 if h <= 0.001 {
-                    continue;
+                    return None;
                 }
                 (Vec3::new(p.pos.x, (top_y + bot_y) * 0.5, p.pos.z), Vec3::new(s, h, s))
             } else if p.def_idx == self.waterfall[3] {
@@ -755,7 +767,7 @@ impl ParticleSystem {
             if def.mesh.is_none() { offset -= Vec3::splat(0.5); }
             let model = Mat4::from_scale_rotation_translation(scale, rot, pos + rot * (scale * offset));
 
-            let inst = InstanceRaw {
+            Some(InstanceRaw {
                 model: model.to_cols_array_2d(),
                 tint: [
                     srgb_f32_to_lin(rgba[0]),
@@ -763,9 +775,7 @@ impl ParticleSystem {
                     srgb_f32_to_lin(rgba[2]),
                     rgba[3],
                 ],
-            };
-
-            self.geometry.push(p.def_idx, inst);
-        }
+            })
+        });
     }
 }

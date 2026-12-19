@@ -84,6 +84,16 @@ pub enum SettingsTab {
     Controls,
 }
 
+//关于窗口分别显示试玩版与原版的声明。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AboutTab {
+    Version,
+    Permissions,
+    License,
+    Original,
+    Credits,
+}
+
 //工坊制作队列操作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CraftQueueOp {
@@ -157,7 +167,7 @@ pub struct UiState {
     pub show_esc_menu: bool,
     pub quit_request: Option<QuitTarget>,
     pub show_about_panel: bool,
-    pub about_tab: u8,
+    pub about_tab: AboutTab,
     pub title_splash_skipped: bool,
     pub title_fade: f32,
     pub settings_tab: SettingsTab,
@@ -271,6 +281,7 @@ pub struct UiState {
     pub mod_detail_tab: u8,
     // 实时日志控制台开关、级别/分类筛选、搜索与选中项
     pub show_dev_log: bool,
+    pub show_profiler: bool,
     pub log_show_error: bool,
     pub log_show_warn: bool,
     pub log_show_info: bool,
@@ -284,6 +295,7 @@ pub struct UiState {
     pub show_dev_inspector: bool,
     pub dev_god_mode: bool,
     pub dev_action_search: String,
+    pub(crate) dev_units: crate::ui_dev_tools::UnitTools,
 }
 
 impl Default for UiState {
@@ -318,7 +330,7 @@ impl Default for UiState {
             show_esc_menu: false,
             quit_request: None,
             show_about_panel: false,
-            about_tab: 0,
+            about_tab: AboutTab::Version,
             title_splash_skipped: false,
             title_fade: 0.0,
             settings_tab: SettingsTab::default(),
@@ -425,6 +437,7 @@ impl Default for UiState {
             mod_search: String::new(),
             mod_detail_tab: 0,
             show_dev_log: false,
+            show_profiler: false,
             log_show_error: true,
             log_show_warn: true,
             log_show_info: true,
@@ -437,8 +450,16 @@ impl Default for UiState {
             show_dev_inspector: false,
             dev_god_mode: false,
             dev_action_search: String::new(),
+            dev_units: Default::default(),
         }
     }
+}
+
+//建造试验由玩家自行结束，计时压测仍生成性能报告。
+#[derive(Clone, Copy)]
+pub enum DebugScene {
+    Construction(crate::stress_bench::ConstructionTest),
+    Stress(StressScenario),
 }
 
 #[derive(Default)]
@@ -447,7 +468,7 @@ pub struct UiActions {
     pub start_new_story: bool,
     pub start_trial: bool,
     pub quick_embark: bool,
-    pub start_stress_test: Option<StressScenario>,
+    pub start_debug_scene: Option<DebugScene>,
     pub finish_stress_test: bool,
     pub reopen_stress_report: bool,
     pub resume_stress_roam: bool,
@@ -531,6 +552,7 @@ pub struct UiActions {
     pub open_mods_folder: bool,
     pub create_sample_mod: bool,
     pub open_logs_folder: bool,
+    pub open_player_log: bool,
     pub dev_actions: Vec<sh_sim::DevAction>,
 }
 
@@ -567,6 +589,7 @@ pub fn build_ui(
     host_listening_port: Option<u16>,
     remote_status: Option<(ConnectionState, &str, u16)>,
 ) -> UiActions {
+    let _timing = sh_assets::profile::subsystem("界面布局", "sh_client::ui::build_ui");
     let mut actions = UiActions::default();
     let can_save = screen == ScreenState::InGame && remote_status.is_none()
         && stress_bench.phase == crate::stress_bench::StressBenchPhase::Inactive;
@@ -583,7 +606,7 @@ pub fn build_ui(
             draw_original_save_view(ctx, tex, assets, save_slots, &mut settings.autosave_enabled, false, false, ui_state, &mut actions);
             draw_settings_window(ctx, tex, assets, audio, settings, ui_state, screen, &mut actions);
             draw_mods_panel(ctx, tex, assets, scripts, ui_state, &mut actions);
-            draw_dev_tools(ctx, tex, assets, world, screen, selected, hover_cell, fps, stats, settings, ui_state, &mut actions);
+            draw_dev_tools(ctx, tex, assets, world, screen, selected, remote_status.is_some(), hover_cell, fps, stats, settings, ui_state, &mut actions);
             draw_dev_log_window(ctx, tex, assets, ui_state, &mut actions);
             draw_quit_confirm(ctx, tex, assets, ui_state, screen, &mut actions, can_save);
             return actions;
@@ -724,8 +747,10 @@ pub fn build_ui(
     }
     let save_error = ui_state.reembark_feedback.as_ref().and_then(|r| r.as_ref().err()).map(String::as_str);
     ui_state.crew_picker.draw(ctx, tex, assets, world, local_player_id, save_error, &mut actions);
-    draw_original_save_view(ctx, tex, assets, save_slots, &mut settings.autosave_enabled, true, remote_status.is_some(), ui_state, &mut actions);
-    draw_stress_hud(ctx, tex, assets, stress_bench, world, &mut actions);
+    let construction_test = matches!(stress_bench.phase, crate::stress_bench::StressBenchPhase::Construction(..));
+    draw_original_save_view(ctx, tex, assets, save_slots, &mut settings.autosave_enabled, !construction_test,
+        remote_status.is_some(), ui_state, &mut actions);
+    draw_stress_hud(ctx, tex, assets, stress_bench, world, &mut ui_state.custom_build, &mut actions);
     draw_promotion_tree_modal(ctx, tex, assets, world, ui_state, &mut actions);
     if local_player_id == 0 && stress_bench.phase == crate::stress_bench::StressBenchPhase::Inactive {
         crate::ui_tutorial::draw(ctx, tex, assets, world, ui_state, tool, selected, &mut actions);
@@ -733,11 +758,11 @@ pub fn build_ui(
     draw_esc_menu(ctx, tex, assets, ui_state, &mut actions);
     draw_settings_window(ctx, tex, assets, audio, settings, ui_state, screen, &mut actions);
     draw_mods_panel(ctx, tex, assets, scripts, ui_state, &mut actions);
-    draw_dev_tools(ctx, tex, assets, world, screen, selected, hover_cell, fps, stats, settings, ui_state, &mut actions);
+    draw_dev_tools(ctx, tex, assets, world, screen, selected, remote_status.is_some(), hover_cell, fps, stats, settings, ui_state, &mut actions);
     draw_dev_log_window(ctx, tex, assets, ui_state, &mut actions);
     draw_calendar_controls(ctx, tex, assets, ui_state, world, &mut actions);
     draw_quit_confirm(ctx, tex, assets, ui_state, screen, &mut actions, can_save);
-    draw_stress_report_modal(ctx, tex, assets, stress_bench, world, gpu_name, &mut actions);
+    draw_stress_report_modal(ctx, tex, assets, stress_bench, gpu_name, &mut actions);
 
     actions
 }

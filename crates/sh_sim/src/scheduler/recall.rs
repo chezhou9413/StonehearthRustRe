@@ -32,21 +32,36 @@ pub(super) struct Notice {
     pub heal: bool,
     pub repair: bool,
     pub field: bool,
+    pub build: bool,
+    pub place: bool,
     pub harvest_only: bool,
 }
 
 //普通派工名单尚未轮转，按下标递增。每名居民至多加入一次。
-pub(super) fn collect(world: &mut GameWorld, idle: &mut Vec<usize>, failed: &[bool]) -> Vec<Notice> {
+pub(super) fn collect(world: &mut GameWorld, idle: &mut Vec<usize>, failed: &[bool], mut build_slots: usize) -> Vec<Notice> {
     let jobs = &world.job_requests;
     let fields = std::mem::take(&mut world.farm_requests);
-    if jobs.iter().all(|jobs| jobs.is_empty()) && !fields.contains(&true) { return Vec::new(); }
+    //同一城镇这一轮完成的砌块和梯段只通知一次，无寻路名额时留到下一步处理。
+    let mut sites = [false; crate::MAX_TOWNS];
+    if build_slots > 0 {
+        for &index in &world.spatial.buildings.open {
+            let site = &mut world.buildings[index];
+            if std::mem::take(&mut site.plan.request_workers)
+                && matches!(site.phase, crate::ConstructionPhase::Clearing | crate::ConstructionPhase::Building
+                    | crate::ConstructionPhase::PlacingFixtures) {
+                sites[site.owner as usize] = true;
+            }
+        }
+    }
+    if jobs.iter().all(|jobs| jobs.is_empty()) && !fields.contains(&true) && !sites.contains(&true) { return Vec::new(); }
     let ordinary = idle.len();
     let mut recalled = Vec::new();
     for (i, c) in world.citizens.iter().enumerate() {
         let owner = c.owner as usize;
         let notified = jobs[owner].contains(c.job);
         let on_patrol = matches!(c.task, CitizenTask::PatrolDuty { .. });
-        if (!notified && !fields[owner])
+        let construction = build_slots > 0 && sites[owner] && c.path_fail_streak == 0;
+        if (!notified && !fields[owner] && !construction)
             || !(on_patrol || matches!(c.task, CitizenTask::Idle | CitizenTask::AdmireFire { .. }))
             || failed.get(i).copied().unwrap_or(false) || idle[..ordinary].binary_search(&i).is_ok()
             || c.is_incapacitated() || c.conversation.is_some() || c.carrying.is_some()
@@ -61,9 +76,12 @@ pub(super) fn collect(world: &mut GameWorld, idle: &mut Vec<usize>, failed: &[bo
         let repair = notified && caps.repair;
         let animal = notified && ((c.job == JobId::Shepherd && caps.herd) || (c.job == JobId::Trapper && caps.trap));
         let field = fields[owner] && caps.harvest_field;
-        if !craft && !animal && !heal && !repair && !field { continue; }
+        let build = construction && caps.build;
+        let place = construction && caps.place;
+        if build || place { build_slots -= 1; }
+        if !craft && !animal && !heal && !repair && !field && !build && !place { continue; }
         if recalled.is_empty() { recalled.resize(world.citizens.len(), Notice::default()); }
-        recalled[i] = Notice { craft, animal, heal, repair, field, harvest_only: !caps.farm };
+        recalled[i] = Notice { craft, animal, heal, repair, field, build, place, harvest_only: !caps.farm };
         idle.push(i);
     }
     for notices in &mut world.job_requests { notices.clear(); }

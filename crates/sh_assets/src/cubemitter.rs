@@ -4,7 +4,8 @@ use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::vfs::ModVfs;
 
-#[derive(Debug, Clone, Copy)]
+//标量曲线的时间与取值。
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CurvePoint {
     pub t: f32,
     pub v: f32,
@@ -25,6 +26,8 @@ pub enum ScalarCurve {
 }
 
 impl ScalarCurve {
+    //按生命周期和粒子出生时的随机数取值。
+    #[inline]
     pub fn sample(&self, t: f32, r: f32) -> f32 {
         match self {
             ScalarCurve::Constant(v) => *v,
@@ -132,7 +135,8 @@ pub struct CubemitterDef {
 }
 
 impl CubemitterDef {
-    // 采样原版粒子在归一化生命周期 t 下的 sRGB RGBA 颜色
+    //采样粒子在归一化生命周期 t 下的颜色。
+    #[inline]
     pub fn sample_color_srgb(&self, t: f32, rand_r: f32, base: [f32; 4]) -> [f32; 4] {
         let mut rgb = if let Some(curve) = &self.color_rgb_curve {
             eval_rgb_curve(curve, t)
@@ -330,6 +334,9 @@ fn eval_curve(pts: &[CurvePoint], t: f32) -> f32 {
     if t <= pts[0].t {
         return pts[0].v;
     }
+    if let [a, b] = pts && a.t == 0.0 && b.t == 1.0 {
+        return if t <= 1.0 { a.v + (b.v - a.v) * t } else { b.v };
+    }
     for w in pts.windows(2) {
         if t <= w[1].t {
             let span = (w[1].t - w[0].t).max(1e-5);
@@ -445,13 +452,15 @@ pub fn parse_scalar(node: &Value) -> ScalarCurve {
         "RANDOM_BETWEEN" => {
             let a = vals.and_then(|v| v.first()).and_then(Value::as_f64).unwrap_or(0.0) as f32;
             let b = vals.and_then(|v| v.get(1)).and_then(Value::as_f64).unwrap_or(a as f64) as f32;
-            ScalarCurve::RandomBetween(a, b)
+            if a == b { ScalarCurve::Constant(a) } else { ScalarCurve::RandomBetween(a, b) }
         }
         "CURVE" => ScalarCurve::Curve(parse_points(vals)),
         "RANDOM_BETWEEN_CURVES" => {
             let c0 = vals.and_then(|v| v.first()).and_then(Value::as_array);
             let c1 = vals.and_then(|v| v.get(1)).and_then(Value::as_array);
-            ScalarCurve::RandomBetweenCurves(parse_points(c0), parse_points(c1))
+            //上下界重合时直接使用一条曲线，避免每帧重复插值。
+            let (a, b) = (parse_points(c0), parse_points(c1));
+            if a == b { ScalarCurve::Curve(a) } else { ScalarCurve::RandomBetweenCurves(a, b) }
         }
         _ => {
             let v = vals.and_then(|a| a.first()).and_then(Value::as_f64).unwrap_or(0.0) as f32;

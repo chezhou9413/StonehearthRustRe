@@ -1,0 +1,47 @@
+#Requires -Version 7.0
+param(
+    [switch]$Install,
+    [string]$Iscc = 'ISCC.exe'
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$compiler = (Get-Command -Name $Iscc -CommandType Application).Source
+$metadata = cargo metadata --no-deps --locked --format-version 1 --manifest-path "$root\Cargo.toml"
+if ($LASTEXITCODE -ne 0) { throw '无法读取工作区版本' }
+$version = ($metadata | ConvertFrom-Json).packages.Where({ $_.name -eq 'sh_client' }).version
+$setup = Join-Path "$root-Release" "StonehearthRustRe-$version-win64-Setup.exe"
+
+# 复用源码构建流程，确保程序、DLL 和安装包来自同一次构建。
+& "$PSScriptRoot\build.ps1"
+& $compiler /Q "/DSourceRoot=$root" "/DReleaseVersion=$version" "$PSScriptRoot\installer\StonehearthRustRe.iss"
+if ($LASTEXITCODE -ne 0) { throw "安装包编译失败，退出码 $LASTEXITCODE" }
+Write-Host "已生成 $setup"
+if (!$Install) { return }
+
+# 只升级当前用户登记的试玩版，继续使用原来的快捷方式和资源配置。
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\StonehearthRustRe_is1'
+$destination = [IO.Path]::TrimEndingDirectorySeparator((Get-ItemPropertyValue -LiteralPath $key -Name InstallLocation))
+if (!(Test-Path -LiteralPath "$destination\uninstall\unins000.exe")) {
+    throw "未找到已安装的试玩版，请检查安装记录 $destination"
+}
+$busy = Get-Process -Name StonehearthRustRe,sh_server,sh_patch -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and (Split-Path -Parent $_.Path) -in $destination,"$destination\ModSDK\tools" }
+if ($busy) { throw "请先关闭占用安装文件的程序 $($busy.Name -join '、')" }
+
+$log = Join-Path $env:LOCALAPPDATA 'StonehearthRustRe\install.log'
+$flags = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCLOSEAPPLICATIONS',
+    '/NORESTARTAPPLICATIONS', '/SP-', "/DIR=`"$destination`"", "/LOG=`"$log`"")
+$process = Start-Process -FilePath $setup -ArgumentList $flags -WindowStyle Hidden -Wait -PassThru
+if ($process.ExitCode -ne 0) { throw "覆盖安装失败，退出码 $($process.ExitCode)，日志 $log" }
+
+if ((Get-ItemPropertyValue -LiteralPath $key -Name DisplayVersion) -ne $version) {
+    throw "安装版本与 $version 不符，日志 $log"
+}
+foreach ($file in 'StonehearthRustRe.exe','sh_server.exe','assets\core\bin\sh_core.dll',
+    'ModSDK\gunner\bin\sh_gunner.dll','ModSDK\tools\sh_patch.exe') {
+    if ((Get-FileHash -LiteralPath "$root\$file").Hash -ne (Get-FileHash -LiteralPath "$destination\$file").Hash) {
+        throw "安装文件与构建结果不一致 $file"
+    }
+}
+Write-Host "已覆盖安装并校验 $version，安装位置 $destination"

@@ -53,12 +53,14 @@ pub(super) struct MovingObjects {
 impl VulkanRenderer {
     //仅已放到台面上的材料可见，室内剖切和矿井切层与工位保持一致。
     pub(super) fn ingredient_surface(
-        &self, world: &GameWorld, assets: &AssetDatabase, order: &sh_sim::CraftOrder,
+        building: &crate::terrain_vision::BuildingCut, mining: &crate::map_marks::MiningCut,
+        furniture: &std::collections::HashMap<u32, usize>,
+        world: &GameWorld, assets: &AssetDatabase, order: &sh_sim::CraftOrder,
     ) -> Option<(IVec3, Vec3, f32)> {
         if !order.on_bench() { return None; }
         let (cell, pos, yaw) = if let Some(id) = order.bench_id {
-            let f = world.furniture.iter().find(|f| f.id == id)?;
-            if !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { return None; }
+            let f = &world.furniture[*furniture.get(&id)?];
+            if !building.fixture_visible(f, assets.catalog.get(&f.uri)) { return None; }
             (f.cell, f.work_surface(&world.resources), f.yaw)
         } else {
             let cell = order.supply_cell?;
@@ -66,7 +68,7 @@ impl VulkanRenderer {
             let height = if order.products.is_empty() { 0.0 } else { 1.0 };
             (cell, cell.as_vec3() + Vec3::new(0.5, height, 0.5), 0.0)
         };
-        self.mining_cut.entity_visible(cell).then_some((cell, pos, yaw))
+        mining.entity_visible(cell).then_some((cell, pos, yaw))
     }
 
     //先筛选再按需准备网格。手持物和正在放置的预览优先，工坊备料与地面实物共享上传预算。
@@ -76,6 +78,7 @@ impl VulkanRenderer {
         models: &mut ModelCache, main: &Frustum, shadow: Option<&Frustum>,
         preview: Option<&FurniturePreview>, template: Option<&TemplateGhost<'_>>, draft: &[BlueprintFixture],
     ) {
+        let _timing = sh_assets::profile::subsystem("可见模型", concat!(module_path!(), "::prepare_models"));
         let device = &self.device;
         let cut = &self.mining_cut;
         self.scene.collect(world, cut, main, shadow);
@@ -151,7 +154,9 @@ impl VulkanRenderer {
         }
         for order in world.workshops.iter().flat_map(|q| &q.orders).filter(|o| o.laid > 0 || !o.products.is_empty()) {
             if resources == 0 { break; }
-            let Some((_, p, _)) = self.ingredient_surface(world, assets, order) else { continue; };
+            let Some((_, p, _)) = Self::ingredient_surface(
+                &self.building_cut, cut, &self.scene.furniture_by_id, world, assets, order,
+            ) else { continue; };
             if !main.intersects_sphere(p, 1.5)
                 && !shadow.is_some_and(|s| s.intersects_sphere(p, 1.5)) { continue; }
             for item in order.worktop_items() {
@@ -213,9 +218,9 @@ impl VulkanRenderer {
                 if resources > 0 && models.ensure_resource_mesh(device, assets, kind) { resources -= 1; }
             }
         }
-        for site in &world.buildings {
+        for site in world.unfinished_buildings() {
             if self.edited_site == Some(site.id) && site.phase == ConstructionPhase::Designing { continue; }
-            if site.phase == ConstructionPhase::Completed || !main.intersects_aabb(
+            if !main.intersects_aabb(
                 site.origin.as_vec3() - Vec3::ONE, (site.origin + site.size).as_vec3() + Vec3::ONE,
             ) { continue; }
             for fx in &site.fixtures {

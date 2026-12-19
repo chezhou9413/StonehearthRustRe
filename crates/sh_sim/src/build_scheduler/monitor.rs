@@ -21,27 +21,33 @@ impl GameWorld {
     }
 }
 
+//一轮派工内居民尚未移动，各工地按雇主和工种共享能到达的区域。
+pub(super) type WorkerRegions = crate::pathfinder::FastMap<(u8, bool), Vec<u32>>;
+
 //当前工人够不到的目标仍可尝试接梯。全城无人能到达时才报告断路。
-#[derive(Default)]
-pub(super) struct AccessCheck {
+pub(super) struct AccessCheck<'a> {
     pub blocked: Vec<usize>,
+    owner: u8,
     placing: bool,
     reachable: bool,
-    regions: Option<Vec<u32>>,
+    regions: &'a mut WorkerRegions,
     pickup: Option<(Need, IVec3)>,
 }
 
-impl AccessCheck {
-    //送装家具时按安装组的连通域找替班人选。
-    pub fn placement() -> Self {
-        Self { placing: true, ..Self::default() }
+impl<'a> AccessCheck<'a> {
+    //货源和受阻目标只属于当前工地，送装家具和主体施工分别核对人员。
+    pub fn new(regions: &'a mut WorkerRegions, owner: u8, placing: bool) -> Self {
+        Self { owner, placing, regions, blocked: Vec::new(), reachable: false, pickup: None }
     }
 
     //确有断路候选时才统计本城工人，按可达区域去重。
-    fn builders(&mut self, world: &GameWorld, owner: u8) -> &[u32] {
-        self.regions.get_or_insert_with(|| {
-            let mut ids: Vec<_> = world.site_worker_starts(owner, self.placing).map(|cell| world.topology.region_of(cell))
-                .filter(|&id| id != 0).collect();
+    fn builders(&mut self, world: &GameWorld) -> &[u32] {
+        self.regions.entry((self.owner, self.placing)).or_insert_with(|| {
+            let mut ids = Vec::new();
+            for cell in world.site_worker_starts(self.owner, self.placing) {
+                let id = world.topology.region_of(cell);
+                if id != 0 && ids.last() != Some(&id) { ids.push(id); }
+            }
             ids.sort_unstable();
             ids.dedup();
             ids
@@ -49,13 +55,13 @@ impl AccessCheck {
     }
 
     //全城都取不到的货物暂不逐格搜索施工站位，保留一个实际货源便于定位。
-    pub fn stocked(&mut self, world: &GameWorld, owner: u8, feet: IVec3, stock: &mut Pickups, need: Need) -> Access {
+    pub fn stocked(&mut self, world: &GameWorld, feet: IVec3, stock: &mut Pickups, need: Need) -> Access {
         let region = world.topology.region_of(feet);
         match stock.access(world, region, need) {
             Access::Ready => Access::Ready,
             Access::Empty => Access::Empty,
             Access::Blocked(cell) => {
-                if self.builders(world, owner).iter().any(|&other|
+                if self.builders(world).iter().any(|&other|
                     other != region && stock.access(world, other, need) == Access::Ready) {
                     return Access::Ready;
                 }
@@ -66,14 +72,14 @@ impl AccessCheck {
     }
 
     //同一工人必须能取货并抵达操作面。其他区域已有合适人选时留给对方。
-    pub fn filter(&mut self, world: &GameWorld, owner: u8, feet: IVec3, idx: usize,
+    pub fn filter(&mut self, world: &GameWorld, feet: IVec3, idx: usize,
                   goals: &mut Vec<IVec3>, mut supply: Option<(&mut Pickups, Need)>) {
         let region = world.topology.region_of(feet);
         let mut station = false;
         goals.retain(|&p| {
             let target = world.topology.region_of(p);
             if target == 0 { return false; }
-            if target != region && self.builders(world, owner).binary_search(&target).is_err() {
+            if target != region && self.builders(world).binary_search(&target).is_err() {
                 return false;
             }
             station = true;

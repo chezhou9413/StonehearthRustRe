@@ -198,8 +198,7 @@ impl ParticleSystem {
     pub(super) fn advance_waterfalls(&mut self, dt: f32, world: &GameWorld, camera_eye: Vec3) {
         if self.waterfalls.last_sim_time.is_some_and(|prev| world.sim_time < prev) {
             self.waterfalls.clear();
-            let wf = self.waterfall;
-            self.particles.retain(|p| !wf.contains(&p.def_idx));
+            self.geometry.remove_waterfalls(&self.waterfall);
         }
         let changed = self.waterfalls.last_sim_time != Some(world.sim_time);
         self.waterfalls.last_sim_time = Some(world.sim_time);

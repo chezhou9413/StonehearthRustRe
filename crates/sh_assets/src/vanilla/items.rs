@@ -424,6 +424,7 @@ fn parse_fallback_resource_entry(
         qb_path,
         icon_path,
         scale,
+        iconic_scale: scale,
         ordinal: ord,
         meta,
     })
@@ -441,7 +442,7 @@ fn parse_from_vanilla_alias(
     let root_path = registry.entity_json_path(&resolved).into_owned();
     let root_doc = registry.load_merged_json(vfs, alias).ok()?;
 
-    // 读取配套 iconic 与 ghost JSON（原版可搬运物品缩略模型在 iconic 中）
+    //读取物品形态和放置预览各自的资源定义。
     let iconic_path = root_doc
         .pointer("/components/stonehearth:entity_forms/iconic_form")
         .and_then(|v| v.as_str())
@@ -484,10 +485,16 @@ fn parse_from_vanilla_alias(
                 .as_ref()
                 .and_then(|g| extract_qb_path(vfs, registry, g, ghost_path.as_deref().unwrap_or(&root_path)))
         });
-    let iconic_qb = iconic_doc
-        .as_ref()
-        .and_then(|ic| extract_qb_path(vfs, registry, ic, iconic_path.as_deref().unwrap_or(&root_path)));
-    let qb_path = iconic_qb.or_else(|| placed_qb.clone())?;
+    let render_scale = |doc: &Value| doc.pointer("/components/render_info/scale").and_then(Value::as_f64);
+    let scale = render_scale(&root_doc).or_else(|| ghost_doc.as_ref().and_then(render_scale)).unwrap_or(0.1) as f32;
+    //物品模型默认每十个体素占一格，种子不能继承栽种后土堆的比例。
+    let (qb_path, iconic_scale) = if let (Some(doc), Some(path)) = (&iconic_doc, &iconic_path)
+        && let Some(qb) = extract_qb_path(vfs, registry, doc, path)
+    {
+        (qb, render_scale(doc).unwrap_or(0.1) as f32)
+    } else {
+        (placed_qb.clone()?, scale)
+    };
 
     let icon_path = extract_icon(vfs, registry, &root_doc, &root_path)
         .or_else(|| ghost_doc.as_ref().and_then(|g| extract_icon(vfs, registry, g, ghost_path.as_deref().unwrap_or(&root_path))))
@@ -534,12 +541,6 @@ fn parse_from_vanilla_alias(
         } else { vec![qb_path.clone()] };
         Some(PetSpec { profile, models })
     } else { None };
-
-    let scale = root_doc
-        .pointer("/components/render_info/scale")
-        .and_then(|v| v.as_f64())
-        .or_else(|| ghost_doc.as_ref().and_then(|g| g.pointer("/components/render_info/scale").and_then(|v| v.as_f64())))
-        .unwrap_or(0.10) as f32;
 
     let nw_val = root_doc
         .pointer("/entity_data/stonehearth:net_worth/value_in_gold")
@@ -630,6 +631,7 @@ fn parse_from_vanilla_alias(
         qb_path,
         icon_path,
         scale,
+        iconic_scale,
         ordinal: ord,
         meta: ItemMeta {
             pet,

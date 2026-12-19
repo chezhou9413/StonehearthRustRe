@@ -12,6 +12,7 @@ use sh_sim::{
 
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
+use crate::ui_character_sheet::{trait_description, trait_tooltip};
 use crate::ui_shell_kit::{
     Stage1080, paint_highlight_corners, paint_icon_contain, paint_nine_slice, paint_outlined_text,
     sh_clipped_child, sh_flat_button, sh_green_button, ui_icon_contain,
@@ -397,7 +398,7 @@ pub fn draw_roster_screen(
                                             .color(Color32::from_rgb(38, 26, 14)),
                                     );
                                     ui.label(
-                                        RichText::new(description)
+                                        RichText::new(trait_description(description, &m.name))
                                             .size(stage.px(17.5))
                                             .color(Color32::from_rgb(56, 44, 28)),
                                     );
@@ -577,8 +578,7 @@ fn draw_roster_entry_card(
         if let Some(ic) = icon.and_then(|path| tex.get_or_load_icon(ctx, assets, path)) {
             paint_icon_contain(ui.painter(), tr_r, &ic, Color32::WHITE);
         }
-        ui.allocate_rect(tr_r, Sense::hover())
-            .on_hover_text(format!("{name}\n{description}"));
+        trait_tooltip(ui.allocate_rect(tr_r, Sense::hover()), &m.name, name, description);
     }
 
     let name_rect = Rect::from_min_size(rect.min+egui::vec2(144.0,10.0)*scale, egui::vec2(284.0,43.0)*scale);

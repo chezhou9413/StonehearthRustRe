@@ -40,7 +40,7 @@ pub fn zone_marks(
     let mut cells = HashMap::new();
     for s in &world.stockpile_slots {
         let zone = SelectedTarget::StockpileZone(s.zone_id);
-        if let Some(paint) = paint_for(zone, STOCK) && !buildings.hidden(s.cell - IVec3::Y) {
+        if let Some(paint) = paint_for(zone, STOCK) && !buildings.hidden(world, s.cell - IVec3::Y) {
             cells.insert(s.cell, (zone, paint));
         }
     }

@@ -38,23 +38,49 @@ pub(super) fn thought_def<'a>(world: &'a GameWorld, key: &str) -> Option<&'a Van
     Some(cat.get_thought(cat.find_thought(key)?))
 }
 
+//只解析词典中的品质颜色和参数，居民名、菜名按原文插入。缺少事件对象时只展示想法标题和数值。
+fn thought_description(mut template: &str, food: Option<&str>, target: Option<&str>) -> Option<egui::text::LayoutJob> {
+    let mut job = egui::text::LayoutJob::default();
+    let normal = Color32::from_gray(232);
+    let mut append = |mut text: &str, color| -> Option<()> {
+        let style = egui::TextFormat::simple(FontId::proportional(12.5), color);
+        while let Some((prefix, arg)) = text.split_once("[str(") {
+            let (key, tail) = arg.split_once(")]")?;
+            let value = match key {
+                "foodname" => food?,
+                "target_name" | "species" | "pet_name" => target?,
+                _ => return None,
+            };
+            if !prefix.is_empty() { job.append(prefix, 0.0, style.clone()); }
+            job.append(value, 0.0, style.clone());
+            text = tail;
+        }
+        if !text.is_empty() { job.append(text, 0.0, style); }
+        Some(())
+    };
+    while let Some((prefix, tag)) = template.split_once("<font color='") {
+        let (hex, body) = tag.split_once("'>")?;
+        let (colored, tail) = body.split_once("</font>")?;
+        append(prefix, normal)?;
+        append(colored, Color32::from_hex(hex).ok()?)?;
+        template = tail;
+    }
+    append(template, normal)?;
+    Some(job)
+}
+
 //绘制单条想法的分项提示，包含说明、堆叠明细、剩余时长与后续状态。
 pub(super) fn thought_tooltip_ui(ui: &mut Ui, world: &GameWorld, thought: &ThoughtEntry, click_hint: Option<&str>) {
     ui.set_max_width(320.0);
     let color = if thought.mood_delta > 0 { POS_COLOR } else { NEG_COLOR };
     ui.label(RichText::new(&thought.label).strong().size(14.0).color(color));
     let def = thought_def(world, &thought.key);
-    let raw_tip = def.map(|d| d.tooltip.as_str()).filter(|s| !s.is_empty()).unwrap_or("");
     let servings = thought.meal.as_ref().map(|m| m.servings.as_slice()).unwrap_or_default();
-    let tip = if let Some(last) = servings.last() {
-        raw_tip.replace("[str(foodname)]", world.resources.get(last.food).serving_name())
-    } else if let Some(name) = &thought.conversation_target {
-        raw_tip.replace("[str(target_name)]", name).replace("[str(species)]", name)
-    } else {
-        raw_tip.to_owned()
-    };
-    if !tip.is_empty() && tip != thought.label {
-        ui.label(RichText::new(tip).size(12.5).color(Color32::from_gray(232)));
+    let food = servings.last().map(|last| world.resources.get(last.food).serving_name());
+    if let Some(def) = def.filter(|d| !d.tooltip.is_empty())
+        && let Some(tip) = thought_description(&def.tooltip, food, thought.conversation_target.as_deref())
+        && tip.text != thought.label {
+        ui.label(tip);
     }
     ui.separator();
 

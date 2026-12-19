@@ -28,4 +28,6 @@ sh_sim = { path = "../sh_sim" }
 sh_mods = { path = "../sh_mods" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader"] }
+object = { version = "0.37", default-features = false, features = ["read_core", "pe", "std"] }
+rustc-demangle = "0.1"

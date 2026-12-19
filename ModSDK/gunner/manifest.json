@@ -25,6 +25,6 @@
   "native": {
     "library": "bin/sh_gunner.dll",
     "defs": "data/native.json",
-    "min_api": 6
+    "min_api": 1
   }
 }

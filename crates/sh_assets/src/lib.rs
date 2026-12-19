@@ -10,11 +10,14 @@ pub mod abilities;
 pub mod gameplay;
 pub mod i18n;
 pub mod logger;
+pub mod loading;
+use loading::{BasePack, Progress};
 pub mod manifest;
 pub mod mod_manager;
 pub mod native;
 pub mod palette;
 pub mod paths;
+pub mod profile;
 pub mod qb;
 pub mod rig;
 pub mod vanilla;
@@ -31,7 +34,7 @@ use crate::cubemitter::{CubemitterDef, load_cubemitter};
 use crate::defs::{CropCatalog, ResourceCatalog};
 use crate::error::Result;
 use crate::manifest::{ModRegistry, ModSummary};
-use crate::mod_manager::{DiscoveredMod, ModConfig, ModIssue, discover_all_mods, reconcile_config, validate_load_order};
+use crate::mod_manager::{DiscoveredMod, ModConfig, ModIssue, reconcile_config, validate_load_order};
 use crate::palette::{AllBiomePalettes, BiomeKind, BiomePalette, Season, load_all_biome_palettes};
 use crate::qb::{QbModel, parse_qb};
 use crate::rig::{RigAnimation, RigSkeleton, load_animation, load_rig};
@@ -60,18 +63,33 @@ pub struct AssetDatabase {
 impl AssetDatabase {
     //客户端与独立服务端共用项目目录、外部主包以及模组配置。
     pub fn open(paths: &AssetPaths, language: &str) -> Result<Self> {
-        let cfg = ModConfig::load(&paths.root)?;
-        let (db, locales) = Self::open_with_config(paths, language, &cfg)?;
+        let mut headless = |_: u8, _: &str| {};
+        let mut progress = Progress::new(&mut headless);
+        let (db, locales) = Self::load(paths, language, None, None, &mut progress)?;
         locales.commit();
+        progress.stage(100, "服务端内容加载完成");
         Ok(db)
     }
 
-    //重载过程中先切换词典，保证物品、作物和配方在解析时就使用对应语言。
-    pub fn open_with_config(
-        paths: &AssetPaths, language: &str, cfg: &ModConfig,
-    ) -> Result<(Self, i18n::LocaleUpdate)> {
-        let discovered_mods = discover_all_mods(paths)?;
+    //先在独立目录内完成解析和绑定，调用者确认可切换后才提交词典。
+    pub fn load(paths: &AssetPaths, language: &str, cfg: Option<&ModConfig>, base: Option<BasePack>,
+        progress: &mut Progress) -> Result<(Self, i18n::LocaleUpdate)> {
+        progress.stage(2, "读取模组配置");
+        let saved;
+        let cfg = match cfg {
+            Some(draft) => draft,
+            None => { saved = ModConfig::load(&paths.root)?; &saved }
+        };
+        progress.stage(3, "扫描本体与玩家模组");
+        let base = match base { Some(base) => base, None => BasePack::open(paths)? };
+        let discovered_mods = mod_manager::discover_extensions(paths, base.manifest)?;
+        progress.stage(5, "检查依赖、冲突和加载顺序");
         let mut mod_config = reconcile_config(&discovered_mods, cfg);
+        for id in &cfg.active_order {
+            if !mod_config.active_order.iter().any(|m| m.eq_ignore_ascii_case(id)) {
+                return Err(error::AssetError::Definition(format!("找不到已启用的模组 {id}，请检查模组目录或重新选择模组。")));
+            }
+        }
         let (order, issues) = mod_manager::auto_sort_active_order(&discovered_mods, &mod_config.active_order);
         if !issues.is_empty() { return Err(error::AssetError::Definition(issues.join("，"))); }
         mod_config.active_order = order;
@@ -85,16 +103,21 @@ impl AssetDatabase {
         if let Some(issue) = mod_issues.iter().find(|i| i.severity == crate::mod_manager::ModIssueSeverity::Error) {
             return Err(error::AssetError::Definition(issue.message.clone()));
         }
+        progress.stage(7, "核对源码补丁与构建标识");
         native::source::check_build(&discovered_mods, &mod_config, &mut mod_issues)?;
-        let vfs = Arc::new(ModVfs::open_ordered(paths, &discovered_mods, &mod_config.active_order)?);
-        let mut registry = ModRegistry::build(&vfs)?;
-        let native = Arc::new(native::NativeMods::load(&vfs, &mut registry, &mod_config)?);
+        let vfs = Arc::new(ModVfs::open_ordered(paths, &discovered_mods, &mod_config.active_order, base.pack, progress)?);
+        let mut registry = ModRegistry::build(&vfs, progress)?;
+        let native = Arc::new(native::NativeMods::load(&vfs, &mut registry, &mod_config, progress)?);
+        progress.stage(35, format!("加载语言 · {language}"));
         let locales = i18n::prepare(paths, &vfs, &registry, language)?;
+        progress.stage(39, "地形配色与材质");
         let biome_palettes = load_all_biome_palettes(&vfs, &registry)?;
         let mut materials = MaterialRegistry::load(&vfs, &registry);
+        progress.stage(43, "物品、资源与配方");
         let mut resources_raw = ResourceCatalog::load_with_materials(&vfs, &registry, &mut materials)?;
         resources_raw.native = native;
         resources_raw.active_mods = mod_config.versions(&discovered_mods);
+        progress.stage(51, "剧情事件与建筑模板");
         resources_raw.settlement_events = settlement_events::load(&vfs, &registry)?;
         for node in &resources_raw.settlement_events {
             if let settlement_events::EventAction::Native { handler } = &node.action
@@ -105,6 +128,7 @@ impl AssetDatabase {
         let brushes = BrushCatalog::load(&vfs, &registry)?;
         let building_monitor = registry.definition(&vfs, "sh_core:building_monitor")?;
         let mut building_templates = load_all_preset_templates(&vfs, &registry, &brushes);
+        progress.stage(58, "作物、掉落与事件规则");
         let constants = vanilla::constants::VanillaConstants::load(&vfs, &registry, &resources_raw)?;
         let treasure = vanilla::treasure::TreasureRules::load(&vfs, &registry, &resources_raw)?;
         let reader = vanilla::treasure::TableReader {
@@ -112,7 +136,9 @@ impl AssetDatabase {
         };
         let crops = Arc::new(CropCatalog::load(&reader, &constants)?);
         resources_raw.event_rules = event_rules::load(&vfs, &registry, &resources_raw, &crops, &mut mod_issues);
+        progress.stage(63, "职业、战斗与世界规则");
         let vanilla = Arc::new(VanillaData::load(&vfs, &registry, &resources_raw, &crops, materials, constants, treasure)?);
+        progress.stage(70, "工作、组件、技能与派工");
         resources_raw.mod_work = native::WorkPlan::compile(&resources_raw, &vanilla)?;
         resources_raw.components = components::load(&vfs, &registry, &resources_raw, &vanilla)?;
         resources_raw.abilities = abilities::Catalog::load(&vfs, &registry, &resources_raw, &vanilla)?;
@@ -135,10 +161,12 @@ impl AssetDatabase {
             spec.hide_undeploy_ui = true;
         }
         vanilla::geomancy::compile_shapes(&mut resources_raw, &vanilla.landmarks)?;
+        progress.stage(74, "建筑规则与实体目录");
         let catalog = EntityCatalog::from_resources(&resources_raw);
         let building = gameplay::BuildingRules::load(&vfs, &registry, &brushes, &catalog, &resources_raw)?;
         building_templates.push(building_template::starter_cabin(&brushes, &vfs, &registry, &building));
         resources_raw.vanilla = Some(Arc::clone(&vanilla));
+        progress.stage(77, "核对定义与联机标识");
         resources_raw.definition_stamp = registry.definition_stamp(&vfs, &resources_raw, &building, &brushes, &crops)?;
         let resources = Arc::new(resources_raw);
         log::info!(

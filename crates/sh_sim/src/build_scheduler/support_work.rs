@@ -13,15 +13,25 @@ fn standalone_covers(ladder: &StandaloneLadder, p: IVec3) -> bool {
     ladder.base.x == p.x && ladder.base.z == p.z && p.y >= ladder.base.y && p.y < ladder.base.y + ladder.height
 }
 
-//支架或木梯必须有连续的下段或地基，施工期间新增的障碍也会使工单失效。
-fn can_build(terrain: &VoxelWorld, stand: IVec3, p: IVec3, ladder: bool) -> bool {
+//悬挑站板只能从脚下相连的永久结构或本工地尚未拆除的平台向外接一格。
+fn supported(terrain: &VoxelWorld, site: &ConstructionSite, stand: IVec3, p: IVec3, ladder: bool) -> bool {
+    if terrain.is_solid_support(p.x, p.y - 1, p.z) { return true; }
+    if ladder { return terrain.is_ladder(p.x, p.y - 1, p.z); }
+    let base = stand - IVec3::Y;
+    base.y == p.y && (base - p).length_squared() == 1 && !terrain.is_ladder(p.x, p.y - 1, p.z)
+        && (terrain.fixture_support_at(base) || site.scaffolds.iter()
+            .any(|s| s.cell == base && s.built && !s.removed && s.reserved_by.is_none()))
+}
+
+//落锤前同时复核支点、净空和挥锤路径。
+fn can_build(terrain: &VoxelWorld, site: &ConstructionSite, stand: IVec3, p: IVec3, ladder: bool) -> bool {
     terrain.is_walkable(stand.x, stand.y, stand.z)
         && terrain.in_bounds(p.x, p.y + if ladder { 2 } else { 3 }, p.z)
         && !terrain.is_blocked(p.x, p.y, p.z)
         && !terrain.is_blocked(p.x, p.y + 1, p.z)
         && (ladder || !terrain.is_blocked(p.x, p.y + 2, p.z))
         && terrain.nav_flags(p.x, p.y, p.z) & (NAV_LADDER | NAV_SCAFFOLD | NAV_PORTAL) == 0
-        && (terrain.is_solid_support(p.x, p.y - 1, p.z) || ladder && terrain.is_ladder(p.x, p.y - 1, p.z))
+        && supported(terrain, site, stand, p, ladder)
         && hammer_path(terrain, stand, p)
 }
 
@@ -29,7 +39,7 @@ fn can_build(terrain: &VoxelWorld, stand: IVec3, p: IVec3, ladder: bool) -> bool
 fn support_blocked(world: &GameWorld, site_id: u32, cell: IVec3) -> bool {
     let below = cell - IVec3::Y;
     world.standalone_ladders.iter().any(|l| standalone_covers(l, cell) || standalone_covers(l, below))
-        || world.buildings.iter().any(|b| {
+        || world.unfinished_buildings().any(|b| {
             let foreign = b.id != site_id;
             b.scaffolds.iter().any(|s| !s.removed && (
                 s.built && s.cell == below && (foreign || s.reserved_by.is_some())
@@ -48,26 +58,26 @@ pub(super) fn set_top(site: &mut ConstructionSite, p: IVec3, value: bool) {
     }
 }
 
-//任务抵达时重新确认预约，防止暂停、取消或改道后继续占用旧位置。
-pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: usize, ladder: bool) {
+//任务抵达时重新确认预约，只有梯段实际落成并接到下一节时才保留工人。
+pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: usize, ladder: bool) -> bool {
     let who = world.citizens[worker].id;
     let stand = world.citizens[worker].cell_pos();
-    let Some(index) = world.buildings.iter().position(|s| s.id == site_id) else { return; };
+    let Some(index) = world.building_index(site_id) else { return false; };
     let (cell, reserved_by, built, removed, phase) = {
         let site = &world.buildings[index];
         if ladder {
-            let Some(l) = site.ladders.get(idx) else { return; };
+            let Some(l) = site.ladders.get(idx) else { return false; };
             (l.cell, l.reserved_by, l.built, l.removed, site.phase)
         } else {
-            let Some(s) = site.scaffolds.get(idx) else { return; };
+            let Some(s) = site.scaffolds.get(idx) else { return false; };
             (s.cell, s.reserved_by, s.built, s.removed, site.phase)
         }
     };
-    if reserved_by != Some(who) { return; }
-    let active = matches!(phase, ConstructionPhase::Building | ConstructionPhase::PlacingFixtures)
+    if reserved_by != Some(who) { return false; }
+    let active = matches!(phase, ConstructionPhase::Clearing | ConstructionPhase::Building | ConstructionPhase::PlacingFixtures)
         || ladder && phase.evacuating();
     let blocked = !built && !removed && active
-        && (!can_build(&world.terrain, stand, cell, ladder) || support_blocked(world, site_id, cell));
+        && (!can_build(&world.terrain, &world.buildings[index], stand, cell, ladder) || support_blocked(world, site_id, cell));
     let site = &mut world.buildings[index];
     let (reserved, built, retry) = if ladder {
         let l = &mut site.ladders[idx];
@@ -77,12 +87,14 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
         (&mut s.reserved_by, &mut s.built, &mut s.skip_until)
     };
     *reserved = None;
-    if *built || removed || !active { return; }
+    if *built || removed || !active { return false; }
     if blocked {
         *retry = world.sim_time + 0.45;
-        return;
+        return false;
     }
     *built = true;
+    site.plan.request_workers = true;
+    site.plan.retreat.support_added();
     if ladder {
         world.terrain.add_built_ladder(cell);
     } else {
@@ -91,15 +103,17 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
         set_top(site, cell, !has_above);
         world.terrain.add_built_scaffold(cell);
     }
+    site.attach_stand(&world.terrain, if ladder { cell } else { cell + IVec3::Y });
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     world.events.push(SimEvent::ScaffoldChanged { pos: cell.as_vec3() + Vec3::splat(0.5) });
+    ladder && super::access::extend_ladder(world, index, idx, worker)
 }
 
 //检查指定站位格是否存在上段通道、其他工地预约、居民或其已排定的工位与路径。
 fn cell_in_use(world: &GameWorld, top: IVec3) -> bool {
     world.terrain.nav_flags(top.x, top.y, top.z) & (NAV_SCAFFOLD | NAV_LADDER) != 0
         || world.standalone_ladders.iter().any(|l| standalone_covers(l, top))
-        || world.buildings.iter().any(|b| {
+        || world.unfinished_buildings().any(|b| {
             b.scaffolds.iter().any(|s| s.cell == top && !s.removed && (s.built || s.reserved_by.is_some()))
                 || b.ladders.iter().any(|l| l.cell == top && !l.removed && (l.built || l.reserved_by.is_some()))
         })
@@ -110,7 +124,7 @@ fn cell_in_use(world: &GameWorld, top: IVec3) -> bool {
 //判断支架是否仍服务于未完成的砌筑或配件。
 fn scaffold_needed(site: &ConstructionSite, cell: IVec3) -> bool {
     let near = |target: IVec3| scaffold_covers(cell, target);
-    site.voxels.iter().any(|v| !v.placed && near(v.world_cell))
+    site.needs_scaffold(cell)
         || site.fixtures.iter().enumerate().any(|(i, f)| !f.placed
             && site.plan.fixture_edges.get(i).map_or_else(
                 || near(f.cell),
@@ -177,9 +191,18 @@ fn disconnects_platform(world: &GameWorld, site: &ConstructionSite, p: IVec3) ->
     false
 }
 
+//横向接出的栈道及其锚点留到撤场一起拆，避免中途切断唯一支撑。
+fn supports_span(terrain: &VoxelWorld, p: IVec3) -> bool {
+    SIDES.into_iter().any(|n| {
+        let side = p + n;
+        terrain.nav_flags(side.x, side.y, side.z) & NAV_SCAFFOLD != 0
+            && !terrain.is_solid_support(side.x, side.y - 1, side.z)
+    })
+}
+
 //平台上有人、通道还在使用或上段待搭时，都不能拆掉下面一节。
 fn in_use(world: &GameWorld, site: &ConstructionSite, p: IVec3) -> bool {
-    cell_in_use(world, p + IVec3::Y) || disconnects_platform(world, site, p)
+    cell_in_use(world, p + IVec3::Y) || supports_span(&world.terrain, p) || disconnects_platform(world, site, p)
 }
 
 //拆架判断和竣工工序计数共用同一覆盖范围。
@@ -206,7 +229,7 @@ pub(super) fn reduce(world: &mut GameWorld, index: usize, who: u32, feet: IVec3)
     }
     candidates.sort_unstable_by_key(|&(distance, idx, _)| (distance, idx));
     for (_, idx, cell) in candidates {
-        if scaffold_needed(site, cell) || cell_in_use(world, cell + IVec3::Y) { continue; }
+        if scaffold_needed(site, cell) || cell_in_use(world, cell + IVec3::Y) || supports_span(&world.terrain, cell) { continue; }
         let mut goals = site_reach_cells(world, feet, cell);
         goals.retain(|&p| p != cell + IVec3::Y);
         if goals.is_empty() || disconnects_platform(world, site, cell) { continue; }
@@ -219,14 +242,15 @@ pub(super) fn reduce(world: &mut GameWorld, index: usize, who: u32, feet: IVec3)
 
 //走到工位前可能已经有其他居民踏上站板，最后一次检查通过才移除通行标记。
 pub(super) fn remove(world: &mut GameWorld, site_id: u32, idx: usize, worker: usize) {
-    let Some(index) = world.buildings.iter().position(|s| s.id == site_id) else { return; };
+    let Some(index) = world.building_index(site_id) else { return; };
     let who = world.citizens[worker].id;
     let stand = world.citizens[worker].cell_pos();
+    let active = matches!(world.buildings[index].phase, ConstructionPhase::Building | ConstructionPhase::PlacingFixtures);
+    if active { world.buildings[index].prepare_plan(&world.terrain, &world.resources); }
     let site = &world.buildings[index];
     let Some(s) = site.scaffolds.get(idx) else { return; };
     if s.reserved_by != Some(who) { return; }
     let cell = s.cell;
-    let active = matches!(site.phase, ConstructionPhase::Building | ConstructionPhase::PlacingFixtures);
     if !s.built || s.removed || !active {
         world.buildings[index].scaffolds[idx].reserved_by = None;
         return;
@@ -236,6 +260,7 @@ pub(super) fn remove(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
         || !world.terrain.is_walkable(stand.x, stand.y, stand.z)
         || !hammer_path(&world.terrain, stand, cell);
     let site = &mut world.buildings[index];
+    let blocked = blocked || !site.safe_change(&world.terrain, &world.citizens, super::retreat::Change::Remove(cell), None);
     let s = &mut site.scaffolds[idx];
     s.reserved_by = None;
     if blocked { s.skip_until = world.sim_time + 0.45; return; }

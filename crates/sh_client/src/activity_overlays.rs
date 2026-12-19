@@ -196,7 +196,7 @@ impl ActivityOverlays {
             .filter(|item| item.stored_slot.is_none() && cut.entity_visible(item.cell))
         {
             let height =
-                (models.resource_mesh(item.kind).model_height + 4.0) * world.resources.get(item.kind).scale;
+                (models.resource_mesh(item.kind).model_height + 4.0) * world.resources.get(item.kind).iconic_scale;
             add(item.pos + Vec3::Y * height, -10.0, 5);
         }
         for &(index, anchor) in &scene.marked_furniture {

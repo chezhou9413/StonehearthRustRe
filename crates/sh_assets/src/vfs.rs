@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+
+mod archive;
+use archive::ArchiveCursor;
 
 use zip::ZipArchive;
 
@@ -14,7 +16,7 @@ use crate::paths::AssetPaths;
 //归档只保存文件索引和只读句柄，不向磁盘展开内容。
 enum AssetSource {
     Smod {
-        archive: Mutex<ZipArchive<File>>,
+        archive: ZipArchive<ArchiveCursor>,
         entries: HashMap<String, usize>,
     },
     Directory,
@@ -31,10 +33,11 @@ pub struct MountedPack {
 
 impl MountedPack {
     //从中央目录建索引，无需为每一项跳转到本地文件头。
-    fn open(m: &DiscoveredMod) -> Result<Self> {
+    pub(crate) fn open(m: &DiscoveredMod) -> Result<Self> {
         let path = &m.source_path;
         let source = if m.is_smod {
-            let file = File::open(path).map_err(|source| AssetError::Io { path: path.clone(), source })?;
+            let file = File::open(path).and_then(ArchiveCursor::new)
+                .map_err(|source| AssetError::Io { path: path.clone(), source })?;
             let archive = ZipArchive::new(file).map_err(|source| AssetError::Zip { archive: path.clone(), source })?;
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
             let prefix = format!("{}/", m.namespace);
@@ -53,7 +56,7 @@ impl MountedPack {
                 return Err(AssetError::Mount(format!("{} 缺少 manifest.json", path.display())));
             }
             log::info!("只读挂载 {}（{} 项）{}", m.namespace, entries.len(), path.display());
-            AssetSource::Smod { archive: Mutex::new(archive), entries }
+            AssetSource::Smod { archive, entries }
         } else {
             AssetSource::Directory
         };
@@ -81,7 +84,8 @@ impl MountedPack {
             }
             AssetSource::Smod { archive, entries } => {
                 let &index = entries.get(lowercase(&rel).as_ref()).ok_or_else(missing)?;
-                let mut zip = archive.lock().expect("ZIP 归档锁异常");
+                //ZipArchive 的目录由 Arc 共享，克隆只复制游标。
+                let mut zip = archive.clone();
                 let mut file = zip.by_index(index).map_err(|source| AssetError::Zip {
                     archive: self.source_path.clone(), source,
                 })?;
@@ -102,13 +106,12 @@ impl MountedPack {
     //复用已经打开的归档，只列出 locales 目录中的词典，并保留语言代码的大小写。
     pub(crate) fn locale_files(&self) -> Vec<String> {
         let AssetSource::Smod { archive, entries } = &self.source else { return Vec::new() };
-        let zip = archive.lock().expect("ZIP 归档锁异常");
         let mut files: Vec<_> = entries.iter().filter_map(|(rel, &i)| {
             let name = rel.strip_prefix("locales/")?;
             if name.contains('/') || !name.ends_with(".json") || name == "supported_languages.json" {
                 return None;
             }
-            let full = zip.name_for_index(i)?;
+            let full = archive.name_for_index(i)?;
             Some(full.rsplit(['/', '\\']).next()?.to_owned())
         }).collect();
         files.sort();
@@ -161,16 +164,19 @@ pub struct ModVfs {
 
 impl ModVfs {
     //各包按配置顺序挂载。核心玩法与社区扩展使用相同的命名空间和文件寻址规则。
-    pub(crate) fn open_ordered(paths: &AssetPaths, discovered: &[DiscoveredMod], active_order: &[String]) -> Result<Self> {
+    pub(crate) fn open_ordered(paths: &AssetPaths, discovered: &[DiscoveredMod], active_order: &[String],
+        base: MountedPack, progress: &mut crate::loading::Progress) -> Result<Self> {
         let mut vfs = Self {
             packs: Vec::with_capacity(active_order.len()),
             index_by_ns: HashMap::with_capacity(active_order.len()),
             external_core: paths.game_pack.is_some(),
         };
         let by_ns: HashMap<_, _> = discovered.iter().map(|m| (m.namespace.as_str(), m)).collect();
-        for ns in active_order {
+        let mut base = Some(base);
+        for (i, ns) in active_order.iter().enumerate() {
             let m = by_ns.get(ns.as_str()).ok_or_else(|| AssetError::Mount(format!("未找到已启用的模组 {ns}")))?;
-            let pack = MountedPack::open(m)?;
+            progress.stage(8 + (10 * i / active_order.len()) as u8, format!("挂载 {}/{} · {} ({ns})", i + 1, active_order.len(), m.display_name));
+            let pack = if ns == "stonehearth" { base.take().expect("主包不能重复挂载") } else { MountedPack::open(m)? };
             vfs.index_by_ns.insert(ns.clone(), vfs.packs.len());
             vfs.packs.push(pack);
         }

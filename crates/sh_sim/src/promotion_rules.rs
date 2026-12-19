@@ -41,8 +41,8 @@ impl GameWorld {
         })
     }
 
-    //在委任、取件和换装时都核对本人的资格。已预约的信物不再占用第二份库存。
-    pub(crate) fn promotion_qualification(&self, c: &Citizen, target: JobId) -> Result<Option<ResourceId>, String> {
+    //正常委任和调试转职共用居民状态与种族限制。
+    pub fn job_change_allowed(&self, c: &Citizen, target: JobId) -> Result<(), String> {
         if self.on_expedition(c) { return Err("远征队员已确定随行职业和装备".into()); }
         if c.race == CitizenRace::Construct { return Err("石构助手只能承担劳作任务".into()); }
         if !c.allows_job(target) {
@@ -52,6 +52,12 @@ impl GameWorld {
         }
         if c.is_incapacitated() { return Err("居民需要先恢复行动能力".into()); }
         if c.job == target { return Err("该居民已是当前职业".into()); }
+        Ok(())
+    }
+
+    //在委任、取件和换装时都核对本人的资格。已预约的信物不再占用第二份库存。
+    pub(crate) fn promotion_qualification(&self, c: &Citizen, target: JobId) -> Result<Option<ResourceId>, String> {
+        self.job_change_allowed(c, target)?;
         if target == JobId::Worker { return Ok(None); }
         let def = self.job_definition(c.owner, target).filter(|d| d.display_order > 0)
             .ok_or("该王国未开放此职业")?;
@@ -114,14 +120,20 @@ impl GameWorld {
                 if let Some(id) = self.check_promotion(c, job, ready + incoming)? {
                     self.assign_promotion(i, job, id, ready > 0);
                 } else {
-                    if self.departure_cell(i).is_none() {
-                        return Err("床椅周围没有可站立的出口，疏通后才能转职".into());
-                    }
-                    self.stop_for_promotion(i);
-                    self.complete_promotion(i, job, None);
+                    self.change_job_immediately(i, job)?;
                 }
                 Ok(())
             }
         }
+    }
+
+    //无需领取工具时，在原地结束旧任务并换装。
+    pub(crate) fn change_job_immediately(&mut self, i: usize, job: JobId) -> Result<(), String> {
+        if self.departure_cell(i).is_none() {
+            return Err("床椅周围没有可站立的出口，疏通后才能转职".into());
+        }
+        self.stop_for_promotion(i);
+        self.complete_promotion(i, job, None);
+        Ok(())
     }
 }

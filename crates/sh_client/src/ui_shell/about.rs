@@ -1,13 +1,15 @@
-use egui::{Align, Align2, Color32, Context, Frame, Layout, Pos2, Rect, RichText, ScrollArea, Sense, UiBuilder};
+use egui::{Align, Align2, Color32, Context, Frame, Layout, Pos2, Rect, ScrollArea, Sense, UiBuilder};
 use serde::Deserialize;
-use serde_json::Value;
 use sh_assets::AssetDatabase;
+use sh_assets::i18n::{current_language, resolve_text, t};
 use std::sync::Arc;
 
-use crate::ui::{UiActions, UiState};
+use crate::ui::{AboutTab, UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{border_image, skin_tab};
 use crate::ui_shell_kit::{Stage1080, sh_clipped_child};
+
+mod notices;
 
 //保存原版名单各节标题、赞助者及制作人员姓名。
 #[derive(Deserialize)]
@@ -22,37 +24,18 @@ struct Section {
     entries: Vec<Vec<String>>,
 }
 
-//展开制作人员名单里的本地化键。
-fn credit_text(value: &str, locale: &Value) -> String {
-    let Some(key) = value
-        .strip_prefix("i18n(stonehearth:")
-        .and_then(|key| key.strip_suffix(')'))
-    else {
-        return value.into();
-    };
-    let path = format!("/{}", key.replace('.', "/"));
-    locale
-        .pointer(&path)
-        .and_then(Value::as_str)
-        .unwrap_or(value)
-        .to_owned()
-}
-
-//保留原始分组顺序，让滚动列表只绘制眼下可见的行。
+//只翻译原版名单的本地化键，保留姓名和众筹署名的原始拼写。
 fn load_credits(assets: &AssetDatabase) -> Result<Vec<(bool, String)>, String> {
-    let load = |path| assets.read_media(path).map_err(|err| err.to_string());
-    let credits: Credits =
-        serde_json::from_slice(&load("stonehearth/ui/shell/about/credits.json")?).map_err(|err| err.to_string())?;
-    let locale: Value =
-        serde_json::from_slice(&load("stonehearth/locales/en.json")?).map_err(|err| err.to_string())?;
-    let mut rows = vec![(true, format!("Stonehearth · Rust {}", env!("CARGO_PKG_VERSION")))];
+    let bytes = assets.read_media("stonehearth/ui/shell/about/credits.json").map_err(|err| err.to_string())?;
+    let credits: Credits = serde_json::from_slice(&bytes).map_err(|err| err.to_string())?;
+    let mut rows = vec![(true, t("ui.about.original_credits"))];
     for section in credits.sections {
-        rows.push((true, credit_text(&section.title, &locale)));
+        rows.push((true, resolve_text(&section.title)));
         for entry in section.entries {
             let parts: Vec<_> = entry
-                .iter()
+                .into_iter()
+                .map(|part| if part.starts_with("i18n(") { resolve_text(&part) } else { part })
                 .filter(|part| !part.is_empty())
-                .map(|part| credit_text(part, &locale))
                 .collect();
             rows.push((false, parts.join(" - ")));
         }
@@ -66,7 +49,7 @@ fn load_attributions(assets: &AssetDatabase) -> Result<String, String> {
         .vfs
         .read_string("stonehearth/ui/shell/about/attributions.html")
         .map_err(|err| err.to_string())?;
-    let mut text = String::from("Stonehearth 使用了以下开源软件。\n\n");
+    let mut text = String::new();
     for segment in html.split('<') {
         let Some((tag, body)) = segment.split_once('>') else {
             text.push_str(segment);
@@ -92,7 +75,7 @@ fn load_attributions(assets: &AssetDatabase) -> Result<String, String> {
         .replace("&nbsp;", " "))
 }
 
-//绘制原版关于窗口、制作名单与开源声明页签。
+//复用原版窗口和页签，分别记录各页滚动位置。
 pub(super) fn draw_about(
     ctx: &Context,
     tex: &mut UiTextures,
@@ -139,13 +122,13 @@ pub(super) fn draw_about(
             let body = stage.rect(450.0, 111.0, 960.0, 780.0);
             sh_clipped_child(ui, body, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                if state.about_tab == 0 {
-                    let id = egui::Id::new("stonehearth_credits");
+                if state.about_tab == AboutTab::Credits {
+                    let id = egui::Id::new(("stonehearth_credits", current_language()));
                     let rows = ctx.data_mut(|data| {
                         data.get_temp_mut_or_insert_with(id, || {
                             Arc::new(
                                 load_credits(assets)
-                                    .unwrap_or_else(|err| vec![(false, format!("无法读取制作名单：{err}"))]),
+                                    .unwrap_or_else(|err| vec![(false, format!("{} · {err}", t("ui.about.credits_error")))]),
                             )
                         })
                         .clone()
@@ -174,44 +157,40 @@ pub(super) fn draw_about(
                             }
                         });
                 } else {
-                    let id = egui::Id::new("stonehearth_attributions");
-                    let text = ctx.data_mut(|data| {
-                        data.get_temp_mut_or_insert_with(id, || {
-                            Arc::new(
-                                load_attributions(assets).unwrap_or_else(|err| format!("无法读取开源声明：{err}")),
-                            )
-                        })
-                        .clone()
-                    });
                     ScrollArea::vertical()
-                        .id_salt("attributions")
+                        .id_salt(state.about_tab)
                         .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(text.as_str()).size(15.0 * s).color(Color32::WHITE));
-                        });
+                        .show(ui, |ui| notices::draw(ui, assets, state.about_tab, s));
                 }
             });
             let mut tabs = ui.new_child(
                 UiBuilder::new()
-                    .max_rect(stage.rect(745.0, 944.0, 370.0, 62.0))
+                    .max_rect(stage.rect(475.0, 944.0, 910.0, 62.0))
                     .layout(Layout::left_to_right(Align::TOP)),
             );
-            for (i, name) in ["制作名单", "开源声明"].iter().enumerate() {
+            tabs.spacing_mut().item_spacing.x = 10.0 * s;
+            for (tab, key) in [
+                (AboutTab::Version, "ui.about.version"),
+                (AboutTab::Permissions, "ui.about.permissions"),
+                (AboutTab::License, "ui.about.open_source"),
+                (AboutTab::Original, "ui.about.original"),
+                (AboutTab::Credits, "ui.about.credits"),
+            ] {
                 if skin_tab(
                     &mut tabs,
                     tex,
                     assets,
-                    name,
+                    &t(key),
                     egui::vec2(174.0, 53.0) * s,
-                    state.about_tab == i as u8,
+                    state.about_tab == tab,
                 )
                 .clicked()
                 {
-                    state.about_tab = i as u8;
+                    state.about_tab = tab;
                     actions.small_click = true;
                 }
             }
-            close_resp.on_hover_text("关闭").clicked()
+            close_resp.on_hover_text(t("ui.about.close")).clicked()
         });
     if response.inner || (response.is_top_modal && response.should_close()) {
         state.show_about_panel = false;

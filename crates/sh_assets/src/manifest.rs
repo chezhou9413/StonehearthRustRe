@@ -60,7 +60,7 @@ pub struct ModRegistry {
 
 impl ModRegistry {
     // 遍历已挂载的 Mod 执行两阶段清单解析（先收齐别名与命名空间，再规范化 overrides 与 mixintos）
-    pub fn build(vfs: &ModVfs) -> Result<Self> {
+    pub(crate) fn build(vfs: &ModVfs, progress: &mut crate::loading::Progress) -> Result<Self> {
         let mut reg = Self {
             summaries: Vec::new(),
             namespaces: HashSet::new(),
@@ -76,7 +76,8 @@ impl ModRegistry {
         let mut raw_overrides: Vec<(String, String, String)> = Vec::new();
         let mut raw_mixintos: Vec<(String, String, Vec<String>)> = Vec::new();
 
-        for mounted in vfs.mounted_packs() {
+        for (i, mounted) in vfs.mounted_packs().iter().enumerate() {
+            progress.stage(18 + (8 * i / vfs.mounted_packs().len()) as u8, format!("解析清单 · {}", mounted.namespace));
             let manifest_path = format!("{}/manifest.json", mounted.namespace);
             let raw_text = mounted.read_rel_string("manifest.json")?;
 

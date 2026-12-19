@@ -1,0 +1,16 @@
+{
+  "tracks": {
+    "sound": {
+      "track": {
+        "mixintypes": { "items": "override" },
+        "items": [
+          "stonehearth:sounds:entling_attack_01",
+          "stonehearth:sounds:entling_attack_02",
+          "stonehearth:sounds:entling_attack_03",
+          "stonehearth:sounds:entling_attack_04",
+          "stonehearth:sounds:entling_attack_05"
+        ]
+      }
+    }
+  }
+}

@@ -1,11 +1,9 @@
-use std::collections::HashSet;
-
 use glam::IVec3;
 use sh_assets::vanilla::items::FurnitureSpec;
 
 use super::{BuildWorkKind, ConstructionSite, GameWorld, VoxelWorld, hammer_path, work_stations};
 use crate::building::SiteFixture;
-use crate::pathfinder::find_path_to_any;
+use crate::pathfinder::FastSet;
 
 //工人领取物资、返回工地和落锤时必须仍持有同一项施工预约。
 pub(crate) fn assigned(world: &mut GameWorld, kind: BuildWorkKind, worker: usize) -> Option<usize> {
@@ -15,7 +13,7 @@ pub(crate) fn assigned(world: &mut GameWorld, kind: BuildWorkKind, worker: usize
     };
     let who = world.citizens[worker].id;
     let owner = world.citizens[worker].work_player();
-    let index = world.buildings.iter().position(|s| s.id == site_id && s.owner == owner)?;
+    let index = world.building_index(site_id).filter(|&i| world.buildings[i].owner == owner)?;
     if let BuildWorkKind::DigFoundation { idx, .. } = kind {
         let site = &world.buildings[index];
         let cut = site.excavation.get(idx)?;
@@ -47,6 +45,12 @@ pub(super) fn voxel_stands(terrain: &VoxelWorld, target: IVec3) -> Vec<IVec3> {
     work_stations(terrain, target).filter(|&p| outside_voxel(p, target)).collect()
 }
 
+//优先站在墙线与家具占地之外。狭窄工地仍允许从尚未封闭的内部施工。
+pub(super) fn prefer_clear(site: &ConstructionSite, goals: &mut Vec<IVec3>) {
+    let clear = |p: &IVec3| !site.plan.protected(*p) && !site.plan.protected(*p + IVec3::Y);
+    if goals.iter().any(clear) { goals.retain(clear); }
+}
+
 //实心摆件按落成后的通行净空避让，门窗与可通行装饰只检查身体范围。
 fn overlaps<'a>(terrain: &'a VoxelWorld, origin: IVec3, yaw: f32, spec: Option<&'a FurnitureSpec>) -> impl Fn(IVec3) -> bool + 'a {
     let angle = (yaw.to_degrees() / 90.0).round() as i32 * 90;
@@ -60,18 +64,17 @@ fn overlaps<'a>(terrain: &'a VoxelWorld, origin: IVec3, yaw: f32, spec: Option<&
     }
 }
 
-//实心家具和门窗安装时禁止站在自身区域内，地毯和壁挂等可通行配件在外部受阻时允许就地安装。
-fn blocks_install_stand(spec: Option<&FurnitureSpec>) -> bool {
-    spec.is_none_or(|s| s.blocks_walk || s.is_portal)
+//派工、搭架和落锤共用配件的旋转占地。可通行装饰在外侧受阻时允许就地安装。
+pub(super) fn fixture_footprint<'a>(world: &'a GameWorld, f: &SiteFixture) -> (bool, impl Fn(IVec3) -> bool + 'a) {
+    let spec = world.resources.find(&f.uri).and_then(|id| world.resources.get(id).meta.furniture.as_ref());
+    (spec.is_none_or(|s| s.blocks_walk || s.is_portal), overlaps(&world.terrain, f.cell, f.yaw, spec))
 }
 
 //优先使用当前工人能到达的外侧工位。只有外围不通时，才允许在可通行的装饰范围内安装。
 pub(super) fn fixture_stands(world: &GameWorld, site: &ConstructionSite, idx: usize, start: IVec3) -> Vec<IVec3> {
     let f = &site.fixtures[idx];
-    let spec = world.resources.find(&f.uri).and_then(|id| world.resources.get(id).meta.furniture.as_ref());
-    let inside = overlaps(&world.terrain, f.cell, f.yaw, spec);
-    let strict = blocks_install_stand(spec);
-    let mut seen = HashSet::new();
+    let (strict, inside) = fixture_footprint(world, f);
+    let mut seen = FastSet::default();
     let mut goals = Vec::new();
     let mut fallback = Vec::new();
     for &edge in &site.plan.fixture_edges[idx] {
@@ -84,7 +87,9 @@ pub(super) fn fixture_stands(world: &GameWorld, site: &ConstructionSite, idx: us
             }
         }
     }
+    site.plan.retreat.avoid_inside(f.cell, &mut goals);
     if !fallback.is_empty() && !world.topology.any_connected(start, &goals) {
+        site.plan.retreat.avoid_inside(f.cell, &mut fallback);
         goals.extend(fallback);
     }
     goals
@@ -118,8 +123,8 @@ pub(crate) fn contact(world: &GameWorld, index: usize, kind: BuildWorkKind, feet
         }
         BuildWorkKind::PlaceSiteFixture { idx, .. } => {
             let f = &site.fixtures[idx];
-            let spec = world.resources.find(&f.uri).and_then(|id| world.resources.get(id).meta.furniture.as_ref());
-            if blocks_install_stand(spec) && overlaps(&world.terrain, f.cell, f.yaw, spec)(feet) { return None; }
+            let (strict, inside) = fixture_footprint(world, f);
+            if strict && inside(feet) { return None; }
             site.plan.fixture_edges[idx].iter().copied()
                 .filter(|&p| hammer_path(&world.terrain, feet, p))
                 .min_by_key(|p| (*p - feet).length_squared())
@@ -135,17 +140,21 @@ pub(crate) fn route(world: &GameWorld, index: usize, kind: BuildWorkKind, start:
         BuildWorkKind::DigFoundation { idx, .. } => crate::mining::mining_stand_goals(&world.terrain, site.excavation[idx].cell),
         BuildWorkKind::BuildVoxel { idx, .. } => {
             let mut goals = voxel_stands(&world.terrain, site.voxels[idx].world_cell);
-            let rules = world.resources.construction_rules();
-            let height = rules.height[world.city_tier(site.owner).clamp(1, 3) as usize - 1];
-            if site.plan.work_band(idx, height).1 >= rules.permits.reserve_stand_at {
-                goals.retain(|&p| site.stand_available(&world.citizens, idx, p));
-            }
+            site.plan.retreat.avoid_inside(site.voxels[idx].world_cell, &mut goals);
+            goals.retain(|&p| world.topology.are_connected(start, p));
+            site.filter_stands(world, idx, &mut goals);
+            prefer_clear(site, &mut goals);
             goals
         }
-        BuildWorkKind::PlaceSiteFixture { idx, .. } => fixture_stands(world, site, idx, start),
+        BuildWorkKind::PlaceSiteFixture { idx, .. } => {
+            let mut goals = fixture_stands(world, site, idx, start);
+            goals.retain(|&p| world.topology.are_connected(start, p));
+            prefer_clear(site, &mut goals);
+            goals
+        }
         _ => return None,
     };
     if goals.is_empty() { return None; }
-    let path = find_path_to_any(&world.terrain, start, &goals)?;
+    let path = world.site_path(start, &goals)?;
     Some((path.last().copied().unwrap_or(start), path))
 }

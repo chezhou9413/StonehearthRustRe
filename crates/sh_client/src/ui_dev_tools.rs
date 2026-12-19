@@ -15,6 +15,9 @@ use crate::ui_game_skin::{
 use crate::ui_hud::skin;
 use crate::ui_shell_kit::{paint_gui_window, paint_outlined_text, sh_close_button};
 
+mod units;
+pub(crate) use units::UnitTools;
+
 const ICON_ALERT: &str = "stonehearth/ui/game/bulletin/bulletin_notification/images/alert_icon.png";
 const ICON_QUEST: &str = "stonehearth/ui/game/bulletin/bulletin_notification/images/quest_icon.png";
 const ICON_SEARCH: &str = "stonehearth/ui/game/modes/build_mode/building_templates/images/search_icon.png";
@@ -36,6 +39,7 @@ pub fn draw_dev_tools(
     world: &GameWorld,
     screen: ScreenState,
     selected: Option<SelectedTarget>,
+    remote: bool,
     hover_cell: Option<glam::IVec3>,
     fps: f32,
     stats: RenderStats,
@@ -44,13 +48,14 @@ pub fn draw_dev_tools(
     actions: &mut UiActions,
 ) {
     if !settings.dev_mode {
+        state.dev_units.reset();
         return;
     }
 
     let screen_r = ctx.screen_rect();
     let (errs, warns, _) = logger::counts();
     let in_game = screen == ScreenState::InGame;
-    let bar_w = if in_game { 694.0_f32 } else { 326.0_f32 }.min(screen_r.width() - 24.0);
+    let bar_w = if in_game { 790.0_f32 } else { 422.0_f32 }.min(screen_r.width() - 24.0);
     let bar_h = BAR_HEIGHT;
     let bar_pos = Pos2::new(screen_r.center().x - bar_w * 0.5, screen_r.top() + BAR_Y);
 
@@ -100,6 +105,12 @@ pub fn draw_dev_tools(
                     .clicked()
                     {
                         state.show_dev_log = !state.show_dev_log;
+                        actions.small_click = true;
+                    }
+                    if skin_button_variant(ui, tex, assets, "性能分析", Vec2::new(92.0, 31.0),
+                        if state.show_profiler { SkinButtonStyle::Gold } else { SkinButtonStyle::Metal })
+                        .on_hover_text("性能分析器 [Ctrl+F11]").clicked() {
+                        state.show_profiler = !state.show_profiler;
                         actions.small_click = true;
                     }
 
@@ -178,17 +189,21 @@ pub fn draw_dev_tools(
             });
         });
 
-    if in_game {
+    if in_game && settings.dev_mode && (state.show_dev_actions || state.show_dev_inspector) {
+        state.dev_units.select(selected, remote);
         if state.show_dev_actions {
             draw_dev_actions_palette(ctx, tex, assets, state, actions);
         }
         if state.show_dev_inspector {
             draw_dev_inspector(ctx, tex, assets, world, selected, hover_cell, fps, stats, state, actions);
         }
+        state.dev_units.dialog(ctx, tex, assets, world, actions);
+    } else {
+        state.dev_units.reset();
     }
 }
 
-// 石炉原版风格三栏可搜索开发者调试动作面板（全石炉九宫格按钮与 flatTitle 分类头）
+//按类别搜索调试指令，选中单位的操作固定显示在搜索栏旁。
 fn draw_dev_actions_palette(
     ctx: &Context,
     tex: &mut UiTextures,
@@ -214,10 +229,12 @@ fn draw_dev_actions_palette(
                 }
                 ui.add(
                     egui::TextEdit::singleline(&mut state.dev_action_search)
-                        .hint_text("搜索调试指令（例如：金币 / 泰坦 / 建筑 / 天气 / 居民）...")
+                        .hint_text("搜索调试指令（金币 / 经验 / 建筑 / 天气 / 居民）")
                         .desired_width(340.0),
                 );
+                state.dev_units.buttons(ui, tex, assets, actions);
             });
+            state.dev_units.feedback(ui);
             ui.add_space(6.0);
             let q = state.dev_action_search.trim().to_ascii_lowercase();
             let avail = ui.available_rect_before_wrap();
@@ -262,6 +279,7 @@ fn draw_dev_actions_palette(
                     add_btn(ui, tex, "生成 5 名新居民", SkinButtonStyle::Green, DevAction::SpawnCitizens(5));
                     add_btn(ui, tex, "全体满血满饱食满心情", SkinButtonStyle::Green, DevAction::HealAndBuffAll);
                     add_btn(ui, tex, "全体居民职业升 1 级", SkinButtonStyle::Gold, DevAction::LevelUpAllCitizens);
+                    add_btn(ui, tex, "全体居民一键满经验", SkinButtonStyle::Gold, DevAction::MaxAllExperience);
                 });
             });
 
@@ -368,6 +386,9 @@ fn draw_dev_inspector(
                         "FPS: {fps:.1} · 可见区块: {}/{} · DrawCalls: {}",
                         stats.visible_chunks, stats.total_chunks, stats.draw_calls
                     ));
+                    let [sim, panel, mesh, render] = stats.phase_ms;
+                    ui.small(format!("模拟 {sim:.1} · 界面 {panel:.1} · 网格 {mesh:.1} · 渲染 {render:.1} ms"))
+                        .on_hover_text("主线程每帧各项平均耗时。模拟只统计本机推进的时间，渲染包含等待画面和提交绘制的时间。");
                     ui.label(format!(
                         "模拟时间: {:.1}s · 第 {} 天 {} · 天气: {}",
                         world.sim_time,
@@ -385,6 +406,8 @@ fn draw_dev_inspector(
                     }
                     ui.add_space(6.0);
                     skin_section_bar(ui, tex, assets, "当前选中目标深度检视");
+                    ui.horizontal_wrapped(|ui| state.dev_units.buttons(ui, tex, assets, actions));
+                    state.dev_units.feedback(ui);
                     match selected {
                         Some(SelectedTarget::Citizen(id)) => {
                             if let Some(c) = world.citizens.iter().find(|c| c.id == id) {
@@ -411,6 +434,16 @@ fn draw_dev_inspector(
                                     }
                                     if skin_button_variant(ui, tex, assets, "测试重伤", Vec2::new(96.0, 32.0), SkinButtonStyle::Red).clicked() {
                                         actions.dev_actions.push(DevAction::KillCitizenOrHeal(id, false));
+                                        actions.small_click = true;
+                                    }
+                                });
+                                ui.add_enabled_ui(world.job_can_level(c), |ui| {
+                                    if skin_button_variant(ui, tex, assets, "一键满经验", Vec2::new(ui.available_width(), 32.0), SkinButtonStyle::Gold)
+                                        .on_hover_text("仅将选中居民的当前职业升至满级")
+                                        .on_disabled_hover_text("该居民的当前职业没有等级或已满级")
+                                        .clicked()
+                                    {
+                                        actions.dev_actions.push(DevAction::MaxCitizenExperience(id));
                                         actions.small_click = true;
                                     }
                                 });

@@ -4,7 +4,7 @@ use serde_json::Value;
 use sh_assets::{AssetDatabase, palette::BiomeKind};
 use sh_sim::{GameWorld, KingdomKind, WeatherKind};
 
-use super::{AudioEngine, MixerCmd, Scope, SfxKind, music::Playlist};
+use super::{AudioEngine, MixerCmd, Scope, SfxKind, music::{PendingPlaylist, Playlist}};
 
 //当前背景曲表。城镇使用本地王国、等级和昼夜选择，不用季节拼文件名。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +88,7 @@ impl AudioEngine {
     pub fn reset_world_audio(&mut self) {
         self.scene.clear(self.tx.as_ref());
         self.current_bgm = None;
+        self.pending_bgm = None;
         self.last_hour = None;
         self.pending_tier = None;
         self.combat_ends_at = None;
@@ -106,22 +107,12 @@ impl AudioEngine {
         }
         let info = track.info(&self.sound_constants["music"]);
         let fade_ms = self.sound_constants["default_fade_in"].as_u64().unwrap_or(0);
-        let playlist = match Playlist::load(assets, &mut self.media, info, fade_ms) {
-            Ok(list) => {
-                self.last_error = None;
-                list
-            }
-            Err(err) => {
-                let message = format!("{}无法播放，原因是 {err}", track.label());
-                log::error!("{message}");
-                self.last_error = Some(message);
-                Playlist::silence(fade_ms)
-            }
-        };
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(MixerCmd::SetBgm(playlist));
-        }
         self.current_bgm = Some(track);
+        match PendingPlaylist::prepare(assets, &self.media, info, fade_ms) {
+            Ok(pending) => self.pending_bgm = Some(pending),
+            Err(err) => self.finish_bgm(Err(err)),
+        }
+        self.poll_music();
     }
 
     //环境声与音乐各自淡入淡出，战斗中遵循空曲目的渐弱配置。
@@ -132,14 +123,45 @@ impl AudioEngine {
             None => &self.sound_constants["music"]["combat"]["ambient"],
         };
         let fade_ms = self.sound_constants["default_fade_in"].as_u64().unwrap_or(0);
-        let list = Playlist::load(assets, &mut self.media, info, fade_ms).unwrap_or_else(|err| {
-            log::warn!("环境声 {key:?} 无法播放，原因是 {err}");
-            Playlist::silence(fade_ms)
-        });
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(MixerCmd::SetAmbient(list));
-        }
         self.current_ambient = key;
+        match PendingPlaylist::prepare(assets, &self.media, info, fade_ms) {
+            Ok(pending) => self.pending_ambient = Some(pending),
+            Err(err) => self.finish_ambient(Err(err)),
+        }
+        self.poll_music();
+    }
+
+    //背景乐和环境声独立就绪，已缓存的曲目在请求当帧提交。
+    pub(super) fn poll_music(&mut self) {
+        if let Some(result) = self.pending_bgm.as_mut().and_then(|p| p.poll(&mut self.media)) {
+            self.finish_bgm(result);
+        }
+        if let Some(result) = self.pending_ambient.as_mut().and_then(|p| p.poll(&mut self.media)) {
+            self.finish_ambient(result);
+        }
+    }
+
+    //配乐读取失败时保留可在设置中查看的诊断。
+    fn finish_bgm(&mut self, result: Result<Playlist, String>) {
+        self.pending_bgm = None;
+        self.last_error = None;
+        let playlist = result.unwrap_or_else(|err| {
+            let message = format!("{}无法播放，原因是 {err}", self.current_bgm.unwrap().label());
+            log::error!("{message}");
+            self.last_error = Some(message);
+            Playlist::silence(self.sound_constants["default_fade_in"].as_u64().unwrap_or(0))
+        });
+        if let Some(tx) = &self.tx { let _ = tx.send(MixerCmd::SetBgm(playlist)); }
+    }
+
+    //天气变化只切换环境声道。
+    fn finish_ambient(&mut self, result: Result<Playlist, String>) {
+        self.pending_ambient = None;
+        let playlist = result.unwrap_or_else(|err| {
+            log::warn!("环境声 {:?} 无法播放，原因是 {err}", self.current_ambient);
+            Playlist::silence(self.sound_constants["default_fade_in"].as_u64().unwrap_or(0))
+        });
+        if let Some(tx) = &self.tx { let _ = tx.send(MixerCmd::SetAmbient(playlist)); }
     }
 
     //在进入相应的游戏小时后只提示一次，读档、战斗及跨日跳转不补播。
@@ -166,6 +188,7 @@ impl AudioEngine {
             return;
         }
         self.last_sync = now;
+        let _timing = sh_assets::profile::subsystem("场景音频", concat!(module_path!(), "::sync_world_audio"));
         self.last_played.retain(|_, time| now.duration_since(*time) < Duration::from_secs(1));
         self.scene.sync(world, motion, self.tx.as_ref());
 

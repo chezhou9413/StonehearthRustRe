@@ -39,7 +39,7 @@ impl ResourceCategory {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct ResourceId(pub u16);
 
-// 单个可采集/搬运/入库/建造/装备实体的 JSON 数据定义
+//物品的资源定义同时保留摆放后的实体和入库前的物品形态。
 #[derive(Debug, Clone)]
 pub struct ResourceDef {
     //只给组件定义能匹配的实物保留搬运前的编号。
@@ -51,7 +51,9 @@ pub struct ResourceDef {
     pub category: ResourceCategory,
     pub qb_path: String,
     pub icon_path: Option<String>,
+    //实体比例用于摆放后的模型，物品比例与上面的物品模型配套。
     pub scale: f32,
+    pub iconic_scale: f32,
     pub ordinal: i32,
     pub meta: ItemMeta,
 }

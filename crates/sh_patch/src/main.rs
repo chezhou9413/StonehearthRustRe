@@ -66,7 +66,7 @@ fn build() -> Result<()> {
     fs::create_dir(&dest).map_err(|e| format!("无法新建 {}，{e}", dest.display()))?;
     let src = dest.join("source");
     fs::create_dir(&src)?;
-    for name in ["Cargo.toml", "Cargo.lock", "crates"] {
+    for name in ["Cargo.toml", "Cargo.lock", "crates", "LICENSE", "LICENSE.zh-CN.txt"] {
         copy_tree(&template.join(name), &src.join(name))?;
     }
     println!("模组顺序  {}\n补丁校验  {stamp}", config.active_order.join(" → "));
@@ -81,7 +81,7 @@ fn build() -> Result<()> {
     let game = dest.join("game");
     fs::create_dir_all(game.join("mods"))?;
     fs::create_dir_all(game.join("assets/base"))?;
-    for name in ["assets/core", "assets/base/locales"] {
+    for name in ["assets/core", "assets/base/locales", "LICENSE", "LICENSE.zh-CN.txt"] {
         copy_tree(&root.join(name), &game.join(name))?;
     }
     for m in &all {

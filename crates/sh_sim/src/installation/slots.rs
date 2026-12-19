@@ -37,7 +37,7 @@ impl GameWorld {
             }
         }
         //暂停保留原工序的预约。装好后交给家具计数，撤销或拆除释放未安装的部分。
-        for site in &self.buildings {
+        for site in self.unfinished_buildings() {
             if site.owner != owner || !matches!(site.work_phase(), ConstructionPhase::Clearing
                 | ConstructionPhase::Building | ConstructionPhase::PlacingFixtures) { continue; }
             for f in &site.fixtures {

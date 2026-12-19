@@ -86,7 +86,7 @@ impl GameWorld {
         let owner = site.owner;
         let mut unpaid = [0u32; 4];
         let mut grouped = BTreeMap::new();
-        let others = self.buildings.iter().filter(|s| s.owner == owner && s.id != site.id
+        let others = self.unfinished_buildings().filter(|s| s.owner == owner && s.id != site.id
             && s.phase != ConstructionPhase::Paused && s.can_restock());
         for s in std::iter::once(site).chain(town.then_some(others).into_iter().flatten()) {
             sites += 1;
@@ -235,7 +235,7 @@ impl GameWorld {
         if owner != 0 && !self.players.iter().any(|p| p.player_id == owner && p.is_camp_placed) {
             return Err("请先完成落营".into());
         }
-        let site = self.buildings.iter().find(|s| s.id == site_id && s.owner == owner)
+        let site = self.building(site_id).filter(|s| s.owner == owner)
             .ok_or("未找到本城的工地")?;
         if !site.can_restock() { return Err("该工地已不接受补单".into()); }
         let plan = self.restock_plan(site, town);

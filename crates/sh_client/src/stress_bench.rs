@@ -5,11 +5,19 @@ use sh_sim::{
 
 use crate::renderer::RenderStats;
 
+//工地拆除后仍保留原关卡，方便按相同条件重新测试。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConstructionTest {
+    Inn,
+    Tower,
+}
+
 // 压力测试运行阶段状态机
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StressBenchPhase {
     #[default]
     Inactive,
+    Construction(u32, ConstructionTest),
     Running,
     ReportOpen,
     FreeRoam,
@@ -122,7 +130,7 @@ impl ColonyLiveSnapshot {
         }
         for b in &world.buildings {
             s.build_voxels_total += b.voxels.len();
-            s.build_voxels_placed += b.voxels.iter().filter(|v| v.placed).count();
+            s.build_voxels_placed += b.placed_voxel_count();
             if b.phase == ConstructionPhase::Completed {
                 s.buildings_completed += 1;
             }
@@ -157,7 +165,7 @@ pub struct StressBenchState {
     pub elapsed_secs: f32,
     pub frame_count: u64,
     pub total_sim_ticks: u64,
-    pub fps_samples: Vec<f32>,
+    fps_samples: Vec<f32>,
     pub fps_chart: Vec<f32>,
     pub tps_chart: Vec<f32>,
     pub sim_ms_sum: f64,
@@ -196,7 +204,7 @@ pub struct StressBenchState {
     medicine_guts: f64,
     pub combat_defenses: u32,
     pub hostiles_defeated_events: u32,
-    pub frozen_snapshot: Option<ColonyLiveSnapshot>,
+    pub snapshot: ColonyLiveSnapshot,
     pub copied_feedback_timer: f32,
     win_time: f32,
     win_frames: u32,
@@ -254,7 +262,7 @@ impl Default for StressBenchState {
             medicine_guts: 0.0,
             combat_defenses: 0,
             hostiles_defeated_events: 0,
-            frozen_snapshot: None,
+            snapshot: ColonyLiveSnapshot::default(),
             copied_feedback_timer: 0.0,
             win_time: 0.0,
             win_frames: 0,
@@ -270,9 +278,10 @@ impl StressBenchState {
     }
 
     // 压测地图就绪并上传 Vulkan 网格后启动 60 秒正式采样
-    pub fn begin(&mut self, init: StressColonyInit, world_gen_ms: f32, mesh_upload_ms: f32) {
+    pub fn begin(&mut self, init: StressColonyInit, world_gen_ms: f32, mesh_upload_ms: f32, world: &GameWorld) {
         *self = Self {
             phase: StressBenchPhase::Running,
+            snapshot: ColonyLiveSnapshot::capture(world),
             init,
             target_duration_secs: 60.0,
             world_gen_ms,
@@ -395,6 +404,8 @@ impl StressBenchState {
         self.win_ticks += sim_ticks as u64;
         self.win_sim_ms += sim_ms;
         if self.win_time >= 0.5 {
+            //界面与曲线同频更新，逐帧计时和产出事件仍全量记录。
+            self.snapshot = ColonyLiveSnapshot::capture(world);
             self.live_fps = self.win_frames as f32 / self.win_time;
             self.live_tps = self.win_ticks as f32 / self.win_time;
             // 按实际执行的模拟步数计算单 Tick 耗时，杜绝高帧率零模拟帧稀释统计
@@ -424,7 +435,8 @@ impl StressBenchState {
             self.win_ticks = 0;
             self.win_sim_ms = 0.0;
         }
-        self.frozen_snapshot = Some(ColonyLiveSnapshot::capture(world));
+        self.snapshot = ColonyLiveSnapshot::capture(world);
+        self.fps_samples.sort_unstable_by(f32::total_cmp);
         self.phase = StressBenchPhase::ReportOpen;
     }
 
@@ -444,12 +456,12 @@ impl StressBenchState {
         }
     }
 
+    //结算时已排序，反复查看报告不再复制采样历史。
     pub fn fps_min_max_low1(&self) -> (f32, f32, f32) {
         if self.fps_samples.is_empty() {
             return (0.0, 0.0, 0.0);
         }
-        let mut sorted = self.fps_samples.clone();
-        sorted.sort_by(|a, b| a.total_cmp(b));
+        let sorted = &self.fps_samples;
         let min_v = sorted[0];
         let max_v = sorted[sorted.len() - 1];
         let idx = ((sorted.len() as f32 * 0.01).floor() as usize).min(sorted.len() - 1);
@@ -532,10 +544,8 @@ impl StressBenchState {
     }
 
     //导出与结算面板相同的统计结果。
-    pub fn format_report_text(&self, gpu_name: &str, world: &GameWorld) -> String {
-        let snap = self
-            .frozen_snapshot
-            .unwrap_or_else(|| ColonyLiveSnapshot::capture(world));
+    pub fn format_report_text(&self, gpu_name: &str) -> String {
+        let snap = self.snapshot;
         let (fps_min, fps_max, fps_1p) = self.fps_min_max_low1();
         let (tps_min, tps_max) = self.tps_min_max();
         let medicine = self.medicine_summary().map_or_else(String::new, |line| format!("{line}\n"));

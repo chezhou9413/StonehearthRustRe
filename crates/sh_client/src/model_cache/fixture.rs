@@ -4,6 +4,15 @@ use sh_assets::vanilla::fixtures::DoorSpec;
 
 use super::{GpuMesh, MeshData, RiggedPart, append_mesh, build_qb_matrix_mesh};
 
+//床架、被褥和预览共用模型朝向，床位偏移仍按摆放角度计算。
+pub(crate) fn fixture_transform(entry: Option<&CatalogEntry>, pos: Vec3, yaw: f32) -> Mat4 {
+    let scale = entry.map_or(0.1, |e| e.scale);
+    let yaw = if entry.is_some_and(|e| e.category == sh_assets::catalog::CatalogCategory::Bed) {
+        crate::motion::bed_yaw(yaw)
+    } else { yaw };
+    Mat4::from_scale_rotation_translation(Vec3::splat(scale), glam::Quat::from_rotation_y(yaw), pos)
+}
+
 //家具的骨架目录决定动作文件位置，动作名由效果轨指定。
 pub(super) fn animation_path(assets: &AssetDatabase, effect: &str, folder: &str) -> Result<String, String> {
     let doc = assets.registry.load_merged_json(&assets.vfs, effect).map_err(|e| e.to_string())?;
@@ -66,11 +75,11 @@ fn combine(
         let pivot = rig.bones.get(bone).ok_or_else(|| format!("部件 {} 缺少配件骨骼", matrix.name))?;
         let mut part = build_qb_matrix_mesh(matrix, *pivot);
         if part.indices.is_empty() { continue; }
-        if clips.iter().any(|clip| clip.frames.is_empty() || clip.frames.iter().any(|frame| !frame.contains_key(bone))) {
+        if clips.iter().any(|clip| !clip.has_complete_track(bone)) {
             return Err(format!("配件动画缺少部件 {bone} 的关键帧"));
         }
         part_ready(bone, &part);
-        let pose = clips[0].frames[0][bone];
+        let pose = clips[0].sample_bone(bone, 0.0).expect("已校验配件骨骼轨道");
         let first = Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pose.pos - origin);
         for v in &mut part.vertices {
             v.position = first.transform_point3(v.position.into()).to_array();

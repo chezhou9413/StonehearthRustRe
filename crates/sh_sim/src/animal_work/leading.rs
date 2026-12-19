@@ -111,7 +111,7 @@ impl GameWorld {
     }
 
     //每帧同步牧羊人任务与动物占用，及时中断失效目标、牧场变更、失联或不可达路径。
-    pub(super) fn reconcile_animal_work(&mut self) {
+    pub(crate) fn reconcile_animal_work(&mut self) {
         for ci in 0..self.citizens.len() {
             let CitizenTask::AnimalWork(work) = self.citizens[ci].task else { continue };
             match self.check_animal_work(ci, work) {

@@ -122,16 +122,23 @@ impl GameWorld {
             let need = self.citizens[i].xp_to_next_level(&self.resources) as f32;
             if self.citizens[i].job_xp < need { break; }
             self.citizens[i].job_xp -= need;
-            self.raise_job_level(i);
+            self.raise_job_level(i, true);
         }
         if self.citizens[i].job_level >= max_level {
             self.citizens[i].job_xp = 0.0;
         }
     }
 
-    //工人和没有等级的职业不能累积经验。
-    pub(crate) fn can_gain_level(&self, i: usize) -> bool {
-        self.job_can_level(&self.citizens[i])
+    //调试时按当前职业的上限逐级结算。满经验保留升级事件，避免批量生成逐级公告。
+    pub(crate) fn dev_level_job(&mut self, i: usize, to_max: bool) -> bool {
+        let Some(limit) = self.next_job_limit(&self.citizens[i]) else { return false };
+        let current = self.citizens[i].job_level;
+        let target = if to_max { limit } else { current + 1 };
+        for _ in current..target {
+            self.raise_job_level(i, !to_max);
+        }
+        if target == limit { self.citizens[i].job_xp = 0.0; }
+        true
     }
 
     //检查居民当前职业是否还能继续升级。
@@ -145,7 +152,7 @@ impl GameWorld {
     }
 
     //工作、社会教学、外派和开发者指令共用逐级结算，保留受伤程度和生活需求。
-    pub(crate) fn raise_job_level(&mut self, i: usize) {
+    fn raise_job_level(&mut self, i: usize, announce: bool) {
         let before = self.job_benefits(&self.citizens[i]).cleric;
         let c = &mut self.citizens[i];
         c.job_level += 1;
@@ -162,7 +169,7 @@ impl GameWorld {
         self.citizens[i].cleric.refresh_auras(before, after);
         self.equipment_dirty = true;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
-        self.post_job_bulletin(i, false);
+        if announce { self.post_job_bulletin(i, false); }
     }
 
     //保留事件当时的职业、称号与等级，镜头跟随居民当前位置。

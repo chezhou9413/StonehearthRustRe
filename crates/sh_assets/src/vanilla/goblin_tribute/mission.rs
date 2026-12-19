@@ -32,7 +32,7 @@ impl Motions {
             let file = track["animation"].as_str().ok_or_else(|| invalid(&path))?;
             let mut clip = crate::rig::load_animation(reader.vfs, reader.registry, name, &format!("{root}/animations/{file}"))?;
             clip.fps *= track["speed"].as_f64().unwrap_or(1.0) as f32;
-            if clip.frames.is_empty() || !clip.fps.is_finite() || clip.fps <= 0.0 { return Err(invalid(&path)); }
+            if clip.frame_count == 0 || !clip.fps.is_finite() || clip.fps <= 0.0 { return Err(invalid(&path)); }
             Ok(clip)
         };
         let pickup = load("carry_pickup")?;

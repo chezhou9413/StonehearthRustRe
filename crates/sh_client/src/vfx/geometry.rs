@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use glam::Vec3;
+use rayon::prelude::*;
 use sh_assets::AssetDatabase;
 use sh_assets::cubemitter::{CubemitterDef, ParticleMesh};
 use sh_assets::qb::QbModel;
@@ -9,18 +10,42 @@ use sh_assets::qb::QbModel;
 use crate::mesh::{InstanceRaw, MeshData, build_qb_matrix_mesh, build_unit_box_mesh};
 use crate::pipeline::ParticleLayer;
 use crate::renderer::GpuMesh;
+use super::CubParticle;
+
+//每块独立更新和剔除，块数随发射量增长。
+const BLOCK_LEN: usize = 1024;
+
+//保留连续的粒子与对应的可见实例，空块回收给后续发射使用。
+#[derive(Default)]
+struct Block {
+    live: Vec<CubParticle>,
+    visible: Vec<InstanceRaw>,
+}
 
 //同一材质和形状的粒子共用一个绘制批次。
 #[derive(Default)]
 struct Batch {
     mesh: usize,
+    blocks: Vec<Block>,
     instances: Vec<InstanceRaw>,
     range: Range<u32>,
 }
 
-//发射器在加载时绑定批次，逐帧只按编号写入实例。
+impl Batch {
+    //小批次在当前线程直接处理。
+    fn for_each_block(&mut self, visit: impl Fn(&mut Block) + Send + Sync) {
+        if self.blocks.len() > 1 {
+            self.blocks.par_iter_mut().for_each(visit);
+        } else if let Some(block) = self.blocks.first_mut() {
+            visit(block);
+        }
+    }
+}
+
+//发射器在加载时绑定批次，粒子出生后留在同一批次直到消亡。
 pub(crate) struct Geometry {
     meshes: Vec<GpuMesh>,
+    spare: Vec<Block>,
     batches: [Vec<Batch>; ParticleLayer::ALL.len()],
     slots: Vec<(usize, usize)>,
 }
@@ -55,6 +80,7 @@ impl Geometry {
         let cube = GpuMesh::upload(device, &build_unit_box_mesh(0.0), "particle_cube");
         let mut geometry = Self {
             meshes: vec![cube],
+            spare: Vec::new(),
             batches: Default::default(),
             slots: Vec::with_capacity(defs.len()),
         };
@@ -95,7 +121,9 @@ impl Geometry {
 
     //清空上一帧的计数，保留实例缓冲容量。
     pub(super) fn clear(&mut self) {
-        for batch in self.batches.iter_mut().flatten() { batch.instances.clear(); }
+        for batch in self.batches.iter_mut().flatten() {
+            batch.instances.clear();
+        }
     }
 
     //云层与建筑碎块均使用受光方块。
@@ -108,19 +136,75 @@ impl Geometry {
         &mut self.batches[ParticleLayer::AddBloom as usize][0].instances
     }
 
-    //发射器编号与批次的对应关系只在加载时计算。
-    pub(super) fn push(&mut self, def: usize, instance: InstanceRaw) {
-        let (layer, slot) = self.slots[def];
-        self.batches[layer][slot].instances.push(instance);
+    //发射时就归入目标批次，后续帧只在批内移动，保留透明粒子的出生顺序。
+    pub(super) fn push(&mut self, p: CubParticle) {
+        let (layer, slot) = self.slots[p.def_idx];
+        let blocks = &mut self.batches[layer][slot].blocks;
+        if blocks.last().is_none_or(|block| block.live.len() == BLOCK_LEN) {
+            blocks.push(self.spare.pop().unwrap_or_default());
+        }
+        blocks.last_mut().unwrap().live.push(p);
     }
 
-    //场景与粒子共用同一次实例缓冲上传。
+    //仅在时间回退时撤下旧瀑布，普通场景切换直接释放全部粒子。
+    pub(super) fn remove_waterfalls(&mut self, ids: &[usize; 4]) {
+        for batch in self.batches.iter_mut().flatten() {
+            for block in &mut batch.blocks {
+                block.live.retain(|p| !ids.contains(&p.def_idx));
+            }
+        }
+    }
+
+    //切换世界时释放战斗高峰留下的缓存。
+    pub(super) fn reset(&mut self) {
+        for batch in self.batches.iter_mut().flatten() {
+            batch.blocks.clear();
+        }
+        self.spare.clear();
+    }
+
+    //运动和过期清理在同一次遍历中完成，少量粒子死亡不会搬移后面整批数据。
+    pub(super) fn advance(&mut self, step: impl Fn(&mut CubParticle) + Sync) {
+        for batch in self.batches.iter_mut().flatten() {
+            batch.for_each_block(|block| block.live.retain_mut(|p| {
+                step(p);
+                p.age < p.max_age
+            }));
+            batch.blocks.retain_mut(|block| {
+                if !block.live.is_empty() { return true; }
+                block.visible.clear();
+                self.spare.push(std::mem::take(block));
+                false
+            });
+        }
+    }
+
+    //各块独立生成可见实例，跳过不可见粒子，无需预填空实例或再次压缩。
+    pub(super) fn collect(&mut self, instance: impl Fn(&CubParticle) -> Option<InstanceRaw> + Sync) {
+        for batch in self.batches.iter_mut().flatten() {
+            batch.for_each_block(|block| {
+                block.visible.clear();
+                block.visible.extend(block.live.iter().filter_map(&instance));
+            });
+        }
+    }
+
+    //按原顺序汇总，战斗光带和碎块仍在各自批次最前面，每批只提交一次绘制。
     pub(crate) fn stage(&mut self, staging: &mut Vec<InstanceRaw>) {
+        let mut count = 0;
+        let mut visible = 0;
         for batch in self.batches.iter_mut().flatten() {
             let start = staging.len() as u32;
             staging.extend_from_slice(&batch.instances);
+            for block in &batch.blocks {
+                count += block.live.len();
+                visible += block.visible.len();
+                staging.extend_from_slice(&block.visible);
+            }
             batch.range = start..staging.len() as u32;
         }
+        sh_assets::profile::count("粒子更新后累计数量", count);
+        sh_assets::profile::count("可见粒子累计数量", visible);
     }
 
     //先绘制透明表面，再叠加光效。同一层只需切换一次管线。

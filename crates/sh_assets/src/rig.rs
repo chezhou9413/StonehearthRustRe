@@ -40,12 +40,13 @@ impl Default for BonePose {
     }
 }
 
-// 解析后的逐帧刚体骨骼动画（已转换到 Y-up 右手渲染系）
+//每根骨骼连续存放整条轨道，缺帧与静止姿态分开表示。
 #[derive(Debug, Clone)]
 pub struct RigAnimation {
     pub name: String,
     pub fps: f32,
-    pub frames: Vec<HashMap<String, BonePose>>,
+    pub frame_count: usize,
+    tracks: HashMap<String, Box<[Option<BonePose>]>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -106,7 +107,7 @@ pub fn load_rig(vfs: &ModVfs, registry: &ModRegistry, uri: &str) -> Result<RigSk
     Ok(RigSkeleton { root_pivot, bones })
 }
 
-// 加载逐帧动画 JSON
+//加载时把逐帧数据转为骨骼轨道，采样相邻关键帧只查一次骨骼名。
 pub fn load_animation(
     vfs: &ModVfs,
     registry: &ModRegistry,
@@ -120,47 +121,47 @@ pub fn load_animation(
         source,
     })?;
 
-    let mut frames = Vec::with_capacity(raw.frames.len());
-    for raw_frame in raw.frames {
-        let mut bone_map = HashMap::with_capacity(raw_frame.len());
+    let frame_count = raw.frames.len();
+    let mut tracks = HashMap::new();
+    for (index, raw_frame) in raw.frames.into_iter().enumerate() {
         for (bone_name, bf) in raw_frame {
-            bone_map.insert(
-                bone_name,
-                BonePose {
-                    pos: max_pos_to_world(bf.pos),
-                    rot: max_quat_to_world(bf.rot),
-                    scale: max_scale_to_world(bf.sca),
-                },
-            );
+            let track = tracks.entry(bone_name).or_insert_with(|| vec![None; frame_count].into_boxed_slice());
+            track[index] = Some(BonePose {
+                pos: max_pos_to_world(bf.pos),
+                rot: max_quat_to_world(bf.rot),
+                scale: max_scale_to_world(bf.sca),
+            });
         }
-        frames.push(bone_map);
     }
 
     Ok(RigAnimation {
         name: name.to_string(),
         fps: FRAMES_PER_SECOND,
-        frames,
+        frame_count,
+        tracks,
     })
 }
 
 impl RigAnimation {
+    //循环动画的尾帧和首帧重合。
     pub fn duration_sec(&self) -> f32 {
-        if self.frames.len() <= 1 {
+        if self.frame_count <= 1 {
             0.0
         } else {
-            (self.frames.len() - 1) as f32 / self.fps
+            (self.frame_count - 1) as f32 / self.fps
         }
     }
 
-    // 按时间采样骨骼姿态：原版动画首尾帧重合 (frames[0] == frames[last])，循环周期必须为 count - 1
+    //配件模型要求骨骼在每一帧都有姿态。
+    pub fn has_complete_track(&self, bone: &str) -> bool {
+        self.tracks.get(bone).is_some_and(|track| track.iter().all(Option::is_some))
+    }
+
+    //按时间采样骨骼姿态，非循环动画停在最后一帧。
     pub fn sample_bone_mode(&self, bone_name: &str, time_sec: f32, looping: bool) -> Option<BonePose> {
-        let count = self.frames.len();
-        if count == 0 {
-            return None;
-        }
-        if count == 1 {
-            return self.frames[0].get(bone_name).copied();
-        }
+        let track = self.tracks.get(bone_name)?;
+        let count = track.len();
+        if count == 1 { return track[0]; }
         let span = (count - 1) as f32;
         let frame_f = if looping {
             (time_sec * self.fps).rem_euclid(span)
@@ -171,8 +172,9 @@ impl RigAnimation {
         let idx1 = idx0 + 1;
         let frac = frame_f - idx0 as f32;
 
-        let p0 = self.frames[idx0].get(bone_name)?;
-        let p1 = self.frames[idx1].get(bone_name).unwrap_or(p0);
+        let p0 = track[idx0]?;
+        if frac == 0.0 { return Some(p0); }
+        let p1 = track[idx1].unwrap_or(p0);
         Some(BonePose {
             pos: p0.pos.lerp(p1.pos, frac),
             rot: p0.rot.slerp(p1.rot, frac),
@@ -180,6 +182,7 @@ impl RigAnimation {
         })
     }
 
+    //循环采样工位和角色部件。
     pub fn sample_bone(&self, bone_name: &str, time_sec: f32) -> Option<BonePose> {
         self.sample_bone_mode(bone_name, time_sec, true)
     }

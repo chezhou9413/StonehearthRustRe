@@ -25,6 +25,19 @@ fn text(key: &str) -> String {
     t(&format!("stonehearth.ui.game.citizen_character_sheet.{key}"))
 }
 
+//特质定义由所有居民共用，显示时才代入名册或档案中的当前姓名。
+pub(crate) fn trait_description(template: &str, resident: &str) -> String {
+    template.replace("[name(i18n_data.entity)]", resident)
+}
+
+//名册、居民列表和档案只在悬停时生成特质提示。
+pub(crate) fn trait_tooltip(response: egui::Response, resident: &str, label: &str, description: &str) {
+    response.on_hover_ui(|ui| {
+        ui.strong(label);
+        ui.label(trait_description(description, resident));
+    });
+}
+
 //按原版控件尺寸绘制档案素材。
 fn image(ui: &egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase, name: &str, rect: Rect) {
     if let Some(img) = tex.get_or_load_icon(ui.ctx(), assets, &format!("{IMAGES}/{name}.png")) {
@@ -261,7 +274,7 @@ pub fn draw_citizen_character_sheet(
                             if uri == companion.uri() { continue; }
                             if let Some(tr) = data.traits_thoughts.get_trait(uri) {
                                 ui.label(RichText::new(&tr.display_name).strong().color(Color32::GOLD))
-                                    .on_hover_text(&tr.description);
+                                    .on_hover_ui(|ui| { ui.label(trait_description(&tr.description, &c.name)); });
                             }
                         }
                     }

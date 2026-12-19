@@ -1,7 +1,7 @@
 use sh_assets::defs::{ResourceCatalog, ResourceId};
 use sh_assets::vanilla::MaterialMask;
 
-use crate::building::{ConstructionSite, PlacedFurniture};
+use crate::building::PlacedFurniture;
 use crate::resources::DroppedItem;
 use crate::storage::containers::{FoodState, ItemQuality};
 
@@ -55,9 +55,10 @@ impl TownInventoryLedger {
         resources: &ResourceCatalog,
         dropped_items: &[DroppedItem],
         furniture: &[PlacedFurniture],
-        buildings: &[ConstructionSite],
+        building_worth: u32,
         gold: u32,
     ) {
+        let _timing = sh_assets::profile::subsystem("库存统计", concat!(module_path!(), "::ensure_fresh"));
         let n_res = resources.len();
         if !self.dirty && self.total_by_res.len() == n_res {
             if self.net_worth_gold != gold {
@@ -147,9 +148,8 @@ impl TownInventoryLedger {
         self.stored_item_count += fragment_slots;
         item_worth_sum += furn_worth_sum;
 
-        let bld_worth = buildings.iter().map(|site| site.net_worth(resources)).sum();
         self.net_worth_items = item_worth_sum.round() as u32;
-        self.net_worth_buildings = bld_worth;
+        self.net_worth_buildings = building_worth;
         self.net_worth_gold = gold;
         self.total_net_worth = self.net_worth_items + self.net_worth_buildings + self.net_worth_gold;
     }

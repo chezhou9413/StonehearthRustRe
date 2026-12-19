@@ -39,12 +39,14 @@ pub(crate) fn stamp(mut hash: u64, bytes: &[u8]) -> u64 {
 
 impl NativeMods {
     //先核对包、清单与排序，再执行加载期 Def 生成。原版素材包永不加载扩展。
-    pub(crate) fn load(vfs: &ModVfs, registry: &mut ModRegistry, cfg: &ModConfig) -> Result<Self> {
+    pub(crate) fn load(vfs: &ModVfs, registry: &mut ModRegistry, cfg: &ModConfig,
+        progress: &mut crate::loading::Progress) -> Result<Self> {
         let mut out = Self { stamp: 0xcbf29ce484222325, ..Default::default() };
         out.groups.resize_with(Point::Ui as usize + 1, Vec::new);
         for summary in registry.summaries() {
             let Some(spec) = &summary.native else { continue };
             let ns = &summary.namespace;
+            progress.stage(27, format!("校验与绑定 · {ns} / {}", spec.library));
             if spec.min_api > abi::API_LEVEL {
                 return Err(invalid(format!("{ns} 要求模组 API {}，当前支持 {}", spec.min_api, abi::API_LEVEL)));
             }
@@ -86,6 +88,7 @@ impl NativeMods {
             out.libraries.push(library);
             out.packages.push((ns.clone(), spec.library.clone(), hash));
         }
+        progress.stage(30, "排列前置与后置补丁");
         super::order::sort(&mut out.groups)?;
         //排序后建立本包局部名索引，面板刷新和工作指令都无需扫描全部定义。
         for (slot, hook) in out.groups[Point::Work as usize].iter().enumerate() {
@@ -96,6 +99,7 @@ impl NativeMods {
         let raw = serde_json::to_vec(&(&out.packages, defs)).map_err(|e| invalid(e.to_string()))?;
         out.stamp = stamp(out.stamp, &raw);
         for hook in out.hooks(Point::Definition) {
+            progress.stage(32, format!("生成定义 · {}", hook.def.id));
             let target = &hook.def.subject;
             let source = registry.load_merged_json(vfs, target)?.to_string();
             let mut host = DefinitionHost { registry, vfs, patch: String::new(), cache: None };

@@ -6,6 +6,8 @@ use sh_assets::building_template::CompiledBlueprint;
 use sh_assets::defs::{CropCatalog, CropId, ResourceCatalog};
 use sh_assets::palette::{BiomeKind, Season};
 
+mod construction;
+
 use crate::calendar::GameCalendar;
 use crate::campaigns::CampaignState;
 use crate::combat::{EquippedGear, citizen_max_hp};
@@ -52,12 +54,13 @@ impl GameWorld {
     // 构造超平坦压测共用基础世界，统一初始化地形、营地中心与零干扰和平规则
     pub(crate) fn new_superflat_stress_base(
         chunks_xz: usize,
+        chunks_y: usize,
         town_name: &str,
         seed: u32,
         resources: Arc<ResourceCatalog>,
         crops: Arc<CropCatalog>,
     ) -> (Self, i32, i32, i32) {
-        let terrain = VoxelWorld::generate_superflat(chunks_xz, 2, chunks_xz);
+        let terrain = VoxelWorld::generate_superflat(chunks_xz, chunks_y, chunks_xz);
         let cx = terrain.size_x() / 2;
         let cz = terrain.size_z() / 2;
         let camp_y = terrain.surface_y(cx, cz).unwrap_or(6) + 1;
@@ -153,6 +156,7 @@ impl GameWorld {
             terrain_patches: Vec::new(),
             installation_site_revision: None,
             season: Season::Spring,
+            tower_test: false,
             paused: false,
             time_scale: 1.0,
             sim_time: 0.0,
@@ -170,7 +174,7 @@ impl GameWorld {
             cooldowns: FailureCooldowns::default(),
             failed_scratch: Vec::new(),
             rev_world_state: 1,
-            stockpile_lookup: HashMap::new(),
+            stockpile_lookup: Default::default(),
             farm_lookup: HashSet::new(),
             dispatch_cursor: 0,
             job_requests: Default::default(),
@@ -190,7 +194,7 @@ impl GameWorld {
     ) -> (Self, StressColonyInit) {
         on_progress(0.08, "正在铺设 704×704 超平坦草原基座...");
         let (mut world, cx, camp_y, cz) =
-            Self::new_superflat_stress_base(44, "压测超级殖民地", 0x57A5_5001, resources, crops);
+            Self::new_superflat_stress_base(44, 2, "压测超级殖民地", 0x57A5_5001, resources, crops);
 
         // 1. 中央广场营火、旗帜、6 座大型仓储区与起始原木石料物资
         on_progress(0.24, "正在规划中央广场与六座大型仓储堆场...");

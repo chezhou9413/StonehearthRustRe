@@ -104,11 +104,11 @@ pub(super) fn work_help(world: &GameWorld, site: &ConstructionSite) -> Option<Wo
     if world.town(site.owner).town_alert {
         return Some(alert);
     }
-    if placing {
-        return Some(WorkHelp::roster("暂无可用的安装工人", "请检查居民名册中的搬运分工，以及可接手配件的居民能否到场。"));
-    }
     if !world.town(site.owner).work_enabled.build {
         return Some(WorkHelp::roster("全镇建造已暂停", "在居民名册中右键点击“建造”列标题，恢复全镇建造。"));
+    }
+    if placing {
+        return Some(WorkHelp::roster("暂无可用的安装工人", "请在居民名册中开启“建造”，并检查安装工人能否到场。"));
     }
     let mut local = world.citizens.iter().filter(|c| c.owner == site.owner && c.work_options(world).build);
     if local.any(|c| c.work_player() == site.owner && !c.is_incapacitated() && !c.work_orders.build) {

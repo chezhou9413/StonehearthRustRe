@@ -649,6 +649,8 @@ pub struct AudioEngine {
     frames_written: Arc<AtomicU64>,
     current_bgm: Option<BgmTrack>,
     current_ambient: Option<(&'static str, bool)>,
+    pending_bgm: Option<music::PendingPlaylist>,
+    pending_ambient: Option<music::PendingPlaylist>,
     festival_until: Option<Instant>,
     combat_ends_at: Option<Instant>,
     last_sync: Instant,
@@ -937,6 +939,8 @@ impl AudioEngine {
             frames_written,
             current_bgm: None,
             current_ambient: None,
+            pending_bgm: None,
+            pending_ambient: None,
             festival_until: None,
             combat_ends_at: None,
             last_sync: Instant::now() - Duration::from_secs(1),
@@ -959,6 +963,7 @@ impl AudioEngine {
 
     //等待驱动回报实际结果，连接较慢时仍允许菜单和世界正常加载。
     pub fn poll_device(&mut self, assets: &AssetDatabase, in_world: bool) {
+        if self.pending_bgm.is_some() || self.pending_ambient.is_some() { self.poll_music(); }
         let Some(device) = self.opening.take() else { return };
         let result = match device.ready.try_recv() {
             Ok(result) => result,

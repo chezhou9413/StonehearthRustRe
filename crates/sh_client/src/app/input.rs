@@ -106,7 +106,7 @@ impl RunningState {
         let subtract = self.subtracting_mine();
         let ground = self.world.terrain.raycast_visible(origin, dir, self.camera.far,
             |cell| self.renderer.mining_cut.hidden_for_pointer(cell, subtract),
-            |cell| self.renderer.building_cut.hidden(cell));
+            |cell| self.renderer.building_cut.hidden(&self.world, cell));
         if self.tool == ToolMode::PartyAttack {
             self.pick_attack_surface(origin, dir, ground)
         } else {

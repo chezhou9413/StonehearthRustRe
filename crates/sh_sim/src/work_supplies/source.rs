@@ -1,5 +1,4 @@
 use crate::nav::FailureCooldowns;
-use crate::pathfinder::find_path_to_any;
 use crate::storage::{CarriedItem, ItemQuality};
 use crate::world::GameWorld;
 use glam::IVec3;
@@ -116,7 +115,7 @@ pub(crate) fn route_with_quality(
         false
     });
     let (_, source, kind, goals, id, voxels, grade) = best?;
-    let Some(path) = find_path_to_any(&world.terrain, start, &goals) else {
+    let Some(path) = world.site_path(start, &goals) else {
         world
             .cooldowns
             .mark_failed(FailureCooldowns::pack_id(8, id), world.tick_count);

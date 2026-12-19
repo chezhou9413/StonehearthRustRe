@@ -251,23 +251,24 @@ impl ParticleSystem {
             if !f.is_lamp_lit(is_dark) {
                 continue;
             }
+            let pos = world.resources.fixture_position(&f.uri, f.pos, f.yaw);
             let fire_source = f.is_fire_source();
             scenery.sync(
                 Slot::Lamp(f.id),
-                f.pos,
+                pos,
                 f.yaw,
                 &f.uri,
                 SlotState::Lamp(fire_source),
                 |out| {
                     if let Some(lamp) = effects.lamps.get(&f.uri)
-                        && lamp.attach(out, f.pos, f.yaw, true) {
+                        && lamp.attach(out, pos, f.yaw, true) {
                         return;
                     }
                     if fire_source {
                         for &(def, height) in fire_defs {
                             out.push(ActiveEmitter::new(
                                 def,
-                                f.pos + Vec3::Y * (height + 0.35),
+                                pos + Vec3::Y * (height + 0.35),
                                 0.52,
                             ));
                         }
@@ -277,7 +278,7 @@ impl ParticleSystem {
                     {
                         out.push(ActiveEmitter::new(
                             idx_forge_coals,
-                            f.pos + Vec3::Y * 0.85,
+                            pos + Vec3::Y * 0.85,
                             0.45,
                         ));
                     } else {
@@ -286,7 +287,7 @@ impl ParticleSystem {
                         } else {
                             (idx_lamp_glow, 1.15, 0.36)
                         };
-                        out.push(ActiveEmitter::new(idx, f.pos + Vec3::Y * y, scale));
+                        out.push(ActiveEmitter::new(idx, pos + Vec3::Y * y, scale));
                     }
                 },
             );

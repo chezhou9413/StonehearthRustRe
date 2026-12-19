@@ -131,7 +131,7 @@ impl GameWorld {
             for (_, it) in &order.supplies { carried(order.owner, it); }
             for it in &order.products { carried(order.owner, it); }
         }
-        for site in &self.buildings {
+        for site in self.unfinished_buildings() {
             for it in site.fixtures.iter().filter_map(|f| f.delivered.as_ref()) { carried(site.owner, it); }
         }
     }
@@ -158,7 +158,7 @@ impl GameWorld {
             for (key, n) in order.reserved_accounts() { add(order.owner, key, n, false); }
             for (_, key) in &order.reserve_supplies { add(order.owner, key, 1, false); }
         }
-        for site in &self.buildings {
+        for site in self.unfinished_buildings() {
             for key in site.fixtures.iter().filter_map(|f| f.delivered_reserve.as_deref()) {
                 add(site.owner, key, 1, false);
             }
@@ -324,9 +324,7 @@ impl GameWorld {
                 score.inventory += value * f64::from(n);
             }
         });
-        for site in &self.buildings {
-            scores[site.owner as usize].buildings += site.net_worth(&self.resources);
-        }
+        for (score, worth) in scores.iter_mut().zip(self.spatial.buildings.worth) { score.buildings = worth; }
         //原版取整块田当前选择的作物单价，换种时留在地里的植株仍计入数量。
         let mut fields: HashMap<_, _> = self.farm_zones.iter().filter_map(|z| {
             Some((z.id, (z.owner, self.crops.get(z.crop?).field_worth, 0u32)))

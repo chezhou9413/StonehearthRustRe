@@ -29,7 +29,7 @@ impl ConstructionSite {
     pub(super) fn check_exits(&mut self, terrain: &VoxelWorld, citizens: &[Citizen], ladders: &[crate::StandaloneLadder]) {
         if self.plan.exits.revision == Some(terrain.nav_revision) { return; }
         let (lo, hi) = self.bounds_xz();
-        if !citizens.iter().map(Citizen::cell_pos).any(|p| p.y >= self.origin.y + 3
+        if !citizens.iter().map(Citizen::cell_pos).any(|p| p.y >= self.origin.y + 2
             && p.x >= lo.x && p.x <= hi.x && p.z >= lo.y && p.z <= hi.y) { return; }
         let perm_ladder = |p: IVec3| terrain.is_ladder(p.x, p.y, p.z) && ladders.iter().any(|l| {
             l.base.x == p.x && l.base.z == p.z && p.y >= l.base.y
@@ -73,7 +73,8 @@ fn restore_shared_supports(world: &mut super::GameWorld, stands: &HashSet<IVec3>
             }
         }
     }
-    for site in &world.buildings {
+    for &index in &world.spatial.buildings.open {
+        let site = &world.buildings[index];
         for l in &site.ladders {
             if l.built && !l.removed && stands.contains(&l.cell)
                 && !world.terrain.is_ladder(l.cell.x, l.cell.y, l.cell.z)

@@ -13,6 +13,10 @@ pub const LOADED: u32 = 4;
 
 //世界命令的两段文本和一个整数由宿主当场复制。只读查询立即返回。
 pub const LOG: u32 = 1;
+pub const LOG_INFO: i64 = 0;
+pub const LOG_WARN: i64 = 1;
+pub const LOG_ERROR: i64 = 2;
+pub const LOG_DEBUG: i64 = 3;
 pub const NOTIFY: u32 = 2;
 pub const GET: u32 = 3;
 pub const SET: u32 = 4;
@@ -27,8 +31,8 @@ pub const AFTER: u32 = 12;
 pub const BULLETIN: u32 = 13;
 pub const PUT_TEXT: u32 = 14;
 
-//按宿主能力级别扩展服务号，保留原调用帧布局。
-pub const API_LEVEL: u32 = 6;
+//宿主提供的接口等级，对应模组清单中的 native.min_api。
+pub const API_LEVEL: u32 = 1;
 pub const SELECT: u32 = 15;
 pub const FIELD: u32 = 16;
 pub const SELECT_NTH: u32 = 17;
@@ -245,6 +249,11 @@ impl<'a> Call<'a> {
     pub unsafe fn field(&self, name: &str) -> Option<i64> {
         let value = unsafe { self.send(FIELD, name, "", 0) };
         (value != INVALID).then_some(value)
+    }
+
+    //仅在本次宿主回调内写日志，宿主自动附加包名和绑定标识。
+    pub unsafe fn log(&self, level: i64, message: &str) -> bool {
+        unsafe { self.send(LOG, message, "", level) == 1 }
     }
 
     //仅在宿主发起的回调中调用，不得保存上下文或从其他线程使用。

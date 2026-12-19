@@ -14,6 +14,7 @@ pub struct JobCapabilities {
     pub build: bool,
     pub place: bool,
     pub common: bool,
+    pub light_fire: bool,
     pub harvest: bool,
     pub clear: bool,
     pub regular_harvest: bool,
@@ -87,6 +88,7 @@ impl JobCapabilities {
             build: mask.has(TaskGroupMask::BUILD),
             common: mask.has(TaskGroupMask::COMMON_TASKS),
             place: mask.has(TaskGroupMask::PLACEMENT),
+            light_fire: mask.has(TaskGroupMask::LIGHT_FIRE),
             harvest: mask.has(TaskGroupMask::HARVEST | TaskGroupMask::FARMING_HARVEST),
             clear: mask.has(TaskGroupMask::HARVEST | TaskGroupMask::CLEAR_ITEM),
             regular_harvest: mask.has(TaskGroupMask::HARVEST),
@@ -160,7 +162,7 @@ impl Citizen {
         use crate::CitizenTask::*;
         match self.task {
             HaulPickup { .. } | PickingUp { .. } | HaulDeliver { .. } | PuttingDown { .. } | HaulLoose { .. } => !caps.haul,
-            LightFire(_) => !caps.place,
+            LightFire(_) => !caps.light_fire,
             MineWork { .. } => !caps.mine,
             BuildWork { kind, .. } => !caps.allows_build(kind),
             WorkSupply(trip) => match trip.build_stand() {

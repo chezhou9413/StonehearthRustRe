@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Vec3};
 use sh_assets::{AssetDatabase, building_template::CompiledBlueprint};
 
 use crate::mesh::{MeshData, build_template_mesh};
@@ -26,7 +26,7 @@ impl PortraitRenderer {
             let yaw = (f.rotation_deg as f32).to_radians();
             let center = f.local_pos.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
             let pos = assets.resources.fixture_position(&f.uri, center, yaw);
-            let transform = Mat4::from_scale_rotation_translation(Vec3::splat(entry.scale), Quat::from_rotation_y(yaw), pos);
+            let transform = crate::model_cache::fixture_transform(Some(entry), pos, yaw);
             let (_, instances) = placements.entry(&f.uri).or_insert_with(|| (entry, Vec::new()));
             instances.push(transform);
         }

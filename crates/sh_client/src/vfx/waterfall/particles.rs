@@ -66,7 +66,6 @@ impl ParticleSystem {
 
         let def_idx = self.waterfall[layer];
         let origin = if layer < 2 { bottom + Vec3::Y * drop } else { bottom };
-        self.particles.reserve(count - first_i);
         for i in first_i..count {
             let local_offset = ((1.0 - pending) + i as f32) / rate;
             let birth = (sub_start + local_offset).clamp(sub_start, sub_end);
@@ -112,8 +111,9 @@ impl ParticleSystem {
             let base_scale = def.scale_start.sample(0.0, scale_u);
             let base_color = def.color_start.sample(color_u);
             //瀑布粒子复用 dir 保存出生点、base_speed 保存落点水面高度。
-            self.particles.push(CubParticle {
+            self.geometry.push(CubParticle {
                 def_idx,
+                lamp: None,
                 pos: spawn_pos,
                 dir: spawn_pos,
                 base_speed: bottom.y,

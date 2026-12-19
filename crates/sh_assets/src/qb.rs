@@ -5,8 +5,8 @@ use crate::error::{AssetError, Result};
 const CODE_FLAG: u32 = 2;
 const NEXT_SLICE_FLAG: u32 = 6;
 
-// Qubicle (.qb) 单个体素矩阵部件
-#[derive(Debug, Clone)]
+//Qubicle 单个体素矩阵部件，颜色替换后的体素参与模型去重。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct QbMatrix {
     pub name: String,
     pub size: [u32; 3],

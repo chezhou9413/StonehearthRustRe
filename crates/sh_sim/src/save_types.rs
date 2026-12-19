@@ -106,6 +106,11 @@ impl GameWorld {
         self.standalone_ladders = snap.standalone_ladders;
         self.trapping_zones = snap.trapping_zones;
         self.buildings = snap.buildings;
+        for site in &mut self.buildings {
+            site.recount_structure(&self.resources);
+            site.mesh_dirty = true;
+        }
+        self.rebuild_building_index();
         self.furniture = snap.furniture;
         self.workshops = snap.workshops;
         self.pasture_zones = snap.pasture_zones;
@@ -159,7 +164,6 @@ impl GameWorld {
             }
         }
         for site in &mut self.buildings {
-            site.mesh_dirty = true;
             //清障中的工地还没有砌筑依赖图，读档或接收联机快照时只重建占地。
             if !site.plan.has_footprint() && site.work_phase() == crate::ConstructionPhase::Clearing {
                 site.reserve_clearing_cells(&self.resources);

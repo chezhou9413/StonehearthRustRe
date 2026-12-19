@@ -1,5 +1,31 @@
-use glam::IVec3;
+use std::{cmp::Reverse, collections::{BinaryHeap, HashSet}};
+use glam::{IVec3, Vec3};
+use crate::nav::FailureCooldowns;
 use crate::{ConstructionPhase, ConstructionSite, GameWorld};
+
+//从高处向下剥离地基，同层就近开挖，避免先掏空工人的上层落脚点。
+pub(super) fn pick_cut(world: &GameWorld, site: &ConstructionSite, start: IVec3, pos: Vec3,
+    held: &HashSet<IVec3>) -> Option<(usize, Vec3, Vec<IVec3>)> {
+    let region = world.topology.region_of(start);
+    if region == 0 || !site.clear_nodes.is_empty() { return None; }
+    let mut candidates = Vec::with_capacity(site.excavation.len());
+    let center = |cell: IVec3| cell.as_vec3() + Vec3::splat(0.5);
+    for (idx, cut) in site.excavation.iter().enumerate() {
+        if cut.done || cut.reserved_by.is_some() || held.contains(&cut.cell) { continue; }
+        //距离平方非负，浮点位序与距离同序。等距时沿用地基列表的先后顺序。
+        let distance = pos.distance_squared(center(cut.cell));
+        candidates.push(Reverse((-cut.cell.y, distance.to_bits(), idx)));
+    }
+    let mut nearest = BinaryHeap::from(candidates);
+    while let Some(Reverse((_, _, idx))) = nearest.pop() {
+        let cell = site.excavation[idx].cell;
+        if world.cooldowns.is_cooling(FailureCooldowns::pack_cell(5, cell), world.tick_count) { continue; }
+        let mut goals = crate::mining::mining_stand_goals(&world.terrain, cell);
+        goals.retain(|&p| world.topology.region_of(p) == region);
+        if !goals.is_empty() { return Some((idx, center(cell), goals)); }
+    }
+    None
+}
 
 //施工依赖被玩家撤销时保留草图，等玩家选择恢复，避免悄悄重发被取消的采集指令。
 pub(super) fn advance(world: &mut GameWorld, index: usize) {
@@ -16,12 +42,15 @@ pub(super) fn advance(world: &mut GameWorld, index: usize) {
         true
     });
     let mut changed = previous != site.clear_nodes.len();
-    for cut in &mut site.excavation {
-        let p = cut.cell;
-        if !cut.done && !world.terrain.get(p.x, p.y, p.z).is_solid() {
-            cut.done = true;
-            cut.reserved_by = None;
-            changed = true;
+    //工人开挖时直接标记完成，地形变化后才复核被采矿等其他作业提前挖走的格子。
+    if paused || world.spatial.foundation_revision != Some(world.terrain.nav_revision) {
+        for cut in &mut site.excavation {
+            let p = cut.cell;
+            if !cut.done && !world.terrain.get(p.x, p.y, p.z).is_solid() {
+                cut.done = true;
+                cut.reserved_by = None;
+                changed = true;
+            }
         }
     }
     if changed { world.rev_world_state = world.rev_world_state.wrapping_add(1); }
@@ -46,6 +75,7 @@ pub(super) fn advance(world: &mut GameWorld, index: usize) {
         site.missing_reason = None;
         site.unreachable_cells.clear();
         site.phase = ConstructionPhase::Building;
+        site.plan.request_workers = true;
         world.rev_world_state = world.rev_world_state.wrapping_add(1);
         return;
     }
@@ -69,8 +99,8 @@ pub(super) fn advance(world: &mut GameWorld, index: usize) {
 //清货和开挖可以同时推进，货物正下方的地基不能当成可派工目标。
 fn ground_problem(world: &GameWorld, site: &ConstructionSite, blocked: &mut Vec<IVec3>) -> Option<&'static str> {
     if site.excavation.iter().any(|c| !c.done && c.reserved_by.is_some()) { return None; }
-    let mut held = std::collections::HashSet::new();
-    let mut free = std::collections::HashSet::new();
+    let mut held = HashSet::new();
+    let mut free = HashSet::new();
     let feet: Vec<_> = world.builder_starts(site.owner).collect();
     for item in world.clearance_items(site) {
         held.insert(item.cell - IVec3::Y);

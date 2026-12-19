@@ -101,6 +101,20 @@ enum PendingAssignment {
     },
 }
 
+impl PendingAssignment {
+    //并行批次按派工时的居民编号统计路径耗时。
+    fn worker(&self) -> usize {
+        match *self {
+            Self::HaulPickup { citizen_idx, .. } | Self::HaulDeliver { citizen_idx, .. }
+            | Self::Harvest { citizen_idx, .. } | Self::FarmWork { citizen_idx, .. }
+            | Self::BuildWork { citizen_idx, .. } | Self::MineWork { citizen_idx, .. }
+            | Self::TrapPatrol { citizen_idx, .. } | Self::EvacuateRoof { citizen_idx, .. }
+            | Self::RunToSafety { citizen_idx, .. } | Self::Patrol { citizen_idx, .. }
+            | Self::Wander { citizen_idx, .. } => citizen_idx,
+        }
+    }
+}
+
 //推进居民的移动、采集、农作、运输和并行寻路。
 pub fn step_citizens_and_jobs(
     world: &mut GameWorld,
@@ -108,6 +122,7 @@ pub fn step_citizens_and_jobs(
     pathfind_budget: &mut usize,
     failed_this_frame: &mut [bool],
 ) {
+    let _timing = sh_assets::profile::subsystem("居民调度", concat!(module_path!(), "::step_citizens_and_jobs"));
     //取走家具会重排仓柜下标，统一寻路时再从居民任务读取当前货位。
     let mut deliver_path_requests: Vec<usize> = Vec::new();
     let mut stranded_cargo = Vec::new();
@@ -116,6 +131,7 @@ pub fn step_citizens_and_jobs(
     let mut destroyed_nodes = BTreeSet::new();
 
     for i in 0..world.citizens.len() {
+        let _resident = sh_assets::profile::citizen(world.citizens[i].id, "移动与执行");
         //本步未继续站岗时结清上一段，接敌、撤令和离开守卫点都走这里。
         if world.citizens[i].melee.post_tick.is_some_and(|tick| tick != world.tick_count) {
             world.finish_protection(i);
@@ -707,41 +723,57 @@ pub fn step_citizens_and_jobs(
     }
 
     world.finish_harvest_removals(&destroyed_nodes);
+    sh_assets::profile::count("待派工人次", idle_citizens.len());
+    sh_assets::profile::count("待送货人次", deliver_path_requests.len());
+    sh_assets::profile::count("待退料人次", stranded_cargo.len());
 
     if *pathfind_budget == 0 {
         return;
     }
-    //余料先匹配下一处可施工目标。保留独立的寻路名额，避免同一件货同时回库和施工。
+    //同批带料工人轮流先领新工位或退料，避免前面的居民反复占满寻路名额。
+    if stranded_cargo.len() > 1 {
+        let shift = world.tick_count as usize % stranded_cargo.len();
+        stranded_cargo.rotate_left(shift);
+    }
     let mut pending = Vec::with_capacity((*pathfind_budget).min(64));
+    let mut build_search = crate::build_scheduler::BuildSearch::default();
     stranded_cargo.retain(|&(citizen_idx, item)| {
         let c = &world.citizens[citizen_idx];
         if pending.len() >= *pathfind_budget { return true; }
         let start = c.cell_pos();
         //取消工地后手里仍有余料，也要先离开即将撤走的支架。
-        if let Some(goals) = rooftop_evacuation_goals(world, start) {
+        if let Some(goals) = rooftop_evacuation_goals(world, c, false, &mut build_search) {
             pending.push(PendingAssignment::EvacuateRoof { citizen_idx, start, goals });
             return false;
         }
-        if c.carrying_voxels == 0 || !c.backpack.is_empty()
-            || world.town(c.owner).town_alert || world.current_order(c).0 != crate::PartyOrder::None
+        if !c.backpack.is_empty() || world.town(c.owner).town_alert || world.current_order(c).0 != crate::PartyOrder::None
             || !JobCapabilities::for_citizen(world, c).build { return true; }
-        let Some((kind, target_pos, goals)) = crate::build_scheduler::reuse_material(world, citizen_idx, item) else {
-            return true;
-        };
-        pending.push(PendingAssignment::BuildWork { citizen_idx, kind, target_pos, start, goals });
-        false
+        //改道后仍可就近用掉手里的整料。实际寻路失败时先退出工位，不反复接同一单。
+        if c.path_fail_streak == 0
+            && let Some((kind, target_pos, goals)) = crate::build_scheduler::reuse_material(world, citizen_idx, item, &mut build_search) {
+            pending.push(PendingAssignment::BuildWork { citizen_idx, kind, target_pos, start, goals });
+            return false;
+        }
+        //高处没有下一单时先沿原通道下楼，避免在梯顶反复寻找放货空地。
+        if let Some(goals) = rooftop_evacuation_goals(world, &world.citizens[citizen_idx], true, &mut build_search) {
+            pending.push(PendingAssignment::EvacuateRoof { citizen_idx, start, goals });
+            return false;
+        }
+        true
     });
     let mut return_budget = *pathfind_budget - pending.len();
     reroute_cargo(world, &stranded_cargo, &mut return_budget);
     *pathfind_budget = return_budget + pending.len();
     if *pathfind_budget == 0 || (pending.is_empty() && deliver_path_requests.is_empty() && idle_citizens.is_empty()
-        && world.job_requests.iter().all(|jobs| jobs.is_empty()) && !world.farm_requests.contains(&true)) {
+        && world.job_requests.iter().all(|jobs| jobs.is_empty()) && !world.farm_requests.contains(&true)
+        && !world.unfinished_buildings().any(|s| s.plan.request_workers)) {
         return;
     }
     let mut budget = *pathfind_budget;
 
     // 送货回库优先停靠在目标货位的正交邻接格，面对货位自然放下
     for c_idx in deliver_path_requests {
+        let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "配送");
         if pending.len() >= budget {
             break;
         }
@@ -762,7 +794,7 @@ pub fn step_citizens_and_jobs(
         hauling::reroute(world, c_idx, slot_idx);
     }
 
-    let recalled = recall::collect(world, &mut idle_citizens, failed_this_frame);
+    let recalled = recall::collect(world, &mut idle_citizens, failed_this_frame, budget.saturating_sub(pending.len()));
     if idle_citizens.is_empty() || (pending.len() >= budget && recalled.is_empty()) {
         resolve_pending_jobs(world, pending, pathfind_budget, failed_this_frame);
         return;
@@ -796,7 +828,7 @@ pub fn step_citizens_and_jobs(
             .furniture
             .iter()
             .any(|f| f.built && !f.should_restock && f.storage.as_ref().is_some_and(|st| !st.is_output_box && st.free_slots() > 0));
-    let mut labor = labor::Labor::collect(world, has_haul_items && has_free_slots);
+    let mut labor = labor::Labor::collect(world, has_haul_items && has_free_slots, build_search);
     //本轮派工只变更预约，直到下一次模拟推进才移除采集点。
     let harvest_candidates: Vec<_> = world.harvest_index.marked_indices()
         .filter(|&i| world.harvest_nodes[i].reserved_by.is_none())
@@ -835,13 +867,14 @@ pub fn step_citizens_and_jobs(
     let mut harvest_demand = std::collections::HashMap::<u8, crate::harvest::HarvestDemand>::new();
     let mut fire_targets = world.unassigned_fires();
     for c_idx in idle_citizens {
+        let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "派工");
         //提前接单沿用常规派工的工坊优先级和寻路配额，不抢占其他居民的预约。
-        if let Some(notice) = recalled.get(c_idx).filter(|n| n.craft || n.field || n.animal || n.heal || n.repair) {
+        if let Some(notice) = recalled.get(c_idx).filter(|n| n.craft || n.field || n.animal || n.heal || n.repair || n.build || n.place) {
             let c = &world.citizens[c_idx];
             let (owner, start) = (c.owner, c.cell_pos());
             if !(matches!(c.task, CitizenTask::Idle | CitizenTask::AdmireFire { .. })
                 || (notice.heal && matches!(c.task, CitizenTask::PatrolDuty { .. })))
-                || rooftop_evacuation_goals(world, start).is_some() { continue; }
+                || rooftop_evacuation_goals(world, c, false, &mut labor.build_search).is_some() { continue; }
             if notice.heal && crate::survival_tasks::try_dispatch_medic(world, c_idx) { continue; }
             if notice.repair {
                 //已排队的并行寻路占用本步名额，配额用尽时保留维修通知。
@@ -863,14 +896,21 @@ pub fn step_citizens_and_jobs(
                 budget = *pathfind_budget;
                 if assigned { continue; }
             }
-            if !notice.field || !has_farm_work { continue; }
-            if pending.len() >= budget {
-                world.farm_requests[owner as usize] = true;
-                continue;
+            if notice.field && has_farm_work {
+                if pending.len() >= budget {
+                    world.farm_requests[owner as usize] = true;
+                    continue;
+                }
+                if let Some((plot_idx, kind, goals)) = farm_jobs.offer(world, c_idx, notice.harvest_only, &mut harvest_demand) {
+                    farm_jobs.reserve(world, plot_idx, c_idx, &mut harvest_demand);
+                    pending.push(PendingAssignment::FarmWork { citizen_idx: c_idx, plot_idx, kind, start, goals });
+                    continue;
+                }
             }
-            if let Some((plot_idx, kind, goals)) = farm_jobs.offer(world, c_idx, notice.harvest_only, &mut harvest_demand) {
-                farm_jobs.reserve(world, plot_idx, c_idx, &mut harvest_demand);
-                pending.push(PendingAssignment::FarmWork { citizen_idx: c_idx, plot_idx, kind, start, goals });
+            //只打断确实能接到工单的闲逛和休息，仍然尊重居民的建造与安装权限。
+            if (notice.build || notice.place) && pending.len() < budget {
+                let caps = JobCapabilities { build: notice.build, place: notice.place, ..Default::default() };
+                if let Some(job) = labor.assign(world, c_idx, caps, &no_choices) { pending.push(job); }
             }
             continue;
         }
@@ -886,8 +926,8 @@ pub fn step_citizens_and_jobs(
         let c_job = world.citizens[c_idx].job;
         let caps = JobCapabilities::for_citizen(world, &world.citizens[c_idx]);
 
-        // 0. 最高安全优先级：若居民正滞留在拆脚手架/已竣工的屋顶高处，立刻沿仍立着的木梯撤离至外围地面
-        if let Some(evac_goals) = rooftop_evacuation_goals(world, start) {
+        //封口避让和拆架撤离先于普通工作。
+        if let Some(evac_goals) = rooftop_evacuation_goals(world, &world.citizens[c_idx], false, &mut labor.build_search) {
             pending.push(PendingAssignment::EvacuateRoof {
                 citizen_idx: c_idx,
                 start,
@@ -943,8 +983,8 @@ pub fn step_citizens_and_jobs(
             if assigned || pending.len() >= budget { continue; }
         }
 
-        //点燃火塘属于安装任务，燃料和火塘都取自服务的城镇。
-        if caps.place && !fire_targets.is_empty()
+        //点火单独检查分工，燃料和火塘都取自服务的城镇。
+        if caps.light_fire && !fire_targets.is_empty()
             && crate::firepit::dispatch(world, c_idx, &mut fire_targets)
         {
             *pathfind_budget -= 1;
@@ -1035,7 +1075,11 @@ pub fn step_citizens_and_jobs(
             continue;
         }
         world.citizens[c_idx].idle_rounds = 0;
-        wander_candidates.push(c_idx);
+        if let Some(goals) = rooftop_evacuation_goals(world, &world.citizens[c_idx], true, &mut labor.build_search) {
+            pending.push(PendingAssignment::EvacuateRoof { citizen_idx: c_idx, start, goals });
+        } else {
+            wander_candidates.push(c_idx);
+        }
     }
 
     let mut seats = if wander_candidates.is_empty() { Vec::new() } else { crate::firepit::seats(world) };
@@ -1043,6 +1087,7 @@ pub fn step_citizens_and_jobs(
         if pending.len() >= budget {
             break;
         }
+        let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "巡逻与休闲");
         let home = world.citizens[c_idx].home_cell;
         let start = world.citizens[c_idx].cell_pos();
         if let Some((leader, goal)) = world.patrol_waypoint(c_idx) {
@@ -1090,22 +1135,31 @@ fn resolve_pending_jobs(
     pathfind_budget: &mut usize,
     failed_this_frame: &mut [bool],
 ) {
+    let _timing = sh_assets::profile::subsystem("并行寻路与提交", concat!(module_path!(), "::resolve_pending_jobs"));
     if pending.is_empty() { return; }
+    sh_assets::profile::count("并行派工人次", pending.len());
     *pathfind_budget = pathfind_budget.saturating_sub(pending.len());
 
     let terrain_ref = &world.terrain;
     let results: Vec<(PendingAssignment, Option<Vec<IVec3>>)> = pending
         .into_par_iter()
         .map(|job| {
+            let _resident = if sh_assets::profile::enabled() {
+                sh_assets::profile::citizen(world.citizens[job.worker()].id, "派工寻路")
+            } else { None };
             let path = match &job {
+                //空手工人的下一站是货源。先预约工位，取到材料后才计算前往工地的路径。
+                PendingAssignment::BuildWork { citizen_idx, kind, .. }
+                    if world.citizens[*citizen_idx].carrying.is_none()
+                        && crate::work_supplies::needs_build_delivery(world, *kind) => Some(Vec::new()),
+                PendingAssignment::BuildWork { start, goals, .. }
+                | PendingAssignment::EvacuateRoof { start, goals, .. } => world.site_path(*start, goals),
                 PendingAssignment::HaulPickup { start, goals, .. }
                 | PendingAssignment::HaulDeliver { start, goals, .. }
                 | PendingAssignment::Harvest { start, goals, .. }
                 | PendingAssignment::FarmWork { start, goals, .. }
-                | PendingAssignment::BuildWork { start, goals, .. }
                 | PendingAssignment::MineWork { start, goals, .. }
                 | PendingAssignment::TrapPatrol { start, goals, .. }
-                | PendingAssignment::EvacuateRoof { start, goals, .. }
                 | PendingAssignment::RunToSafety { start, goals, .. } => {
                     find_path_to_any(terrain_ref, *start, goals)
                 }
@@ -1120,6 +1174,7 @@ fn resolve_pending_jobs(
 
     let fail_scale = world.time_scale.max(1.0);
     for (job, path_opt) in results {
+        if path_opt.is_none() { sh_assets::profile::count("派工寻路失败", 1); }
         match job {
             PendingAssignment::HaulPickup { citizen_idx, source, slot_idx, .. } => {
                 if let Some(path) = path_opt {
@@ -1199,25 +1254,23 @@ fn resolve_pending_jobs(
                 citizen_idx,
                 kind,
                 target_pos,
-                ..
+                start,
+                mut goals,
             } => {
                 let cid = world.citizens[citizen_idx].id;
-                if let Some(path) = path_opt {
-                    let stand = path.last().copied().unwrap_or_else(|| world.citizens[citizen_idx].cell_pos());
-                    if !world.can_start_build_at(kind, stand) {
+                if let Some(mut path) = path_opt {
+                    let preferred = path.last().copied();
+                    let Some(stand) = world.claim_build_stand(kind, start, &mut goals, preferred) else {
                         release_build_lock(world, kind, cid, false);
                         continue;
-                    }
+                    };
                     let duration = match kind {
                         BuildWorkKind::DigFoundation { .. } => world.resources.construction_rules().foundation_dig_seconds,
                         _ => world.resources.construction_rules().duration,
                     };
-                    if world.citizens[citizen_idx].carrying.is_none()
-                        && crate::work_supplies::needs_build_delivery(world, kind) {
-                        world.citizens[citizen_idx].path.clear();
-                    } else {
-                        world.citizens[citizen_idx].path = path.into();
-                    }
+                    //带余料的工人临时换位时，沿用原工单，在下一步从脚下重新寻路。
+                    if preferred != Some(stand) { path.clear(); }
+                    world.citizens[citizen_idx].path = path.into();
                     world.citizens[citizen_idx].path_fail_streak = 0;
                     world.citizens[citizen_idx].idle_rounds = 0;
                     world.citizens[citizen_idx].task = CitizenTask::BuildWork {
@@ -1725,6 +1778,7 @@ fn pick_harvest_node(
     farm_clear: bool,
     candidates: &crate::harvest::HarvestChoices,
 ) -> Option<(usize, Vec<IVec3>, f32)> {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::pick_harvest_node"));
     let mut best = None;
     let limit = world.resources.harvesting.radius_squared(farm_clear);
     let rules = world.resources.labor_rules();

@@ -1,12 +1,10 @@
 # Stonehearth Rust 模组开发手册
 
-**当前支持 API 6，DLL 调用帧为 ABI 1。** 编写居民工作和生产结算可参考 [玩法接口](Gameplay.md)。让自定义职业主动选择工作可参考 [职业 AI 与自动派工](Automation.md)。给单件物品加署名、给居民记录成长、为家具和建筑保存数据可参考 [实体组件](Components.md)。
-
-适用于 Windows x64。安装目录里的 `assets/core` 是核心玩法包 `sh_core`，`mods/<命名空间>` 放扩展。核心包和扩展共用清单、定义合并、DLL 绑定与排序。资源包 `stonehearth` 和核心包固定启用。引擎负责模拟、渲染、联网和内容编译。
+本手册面向 Windows x64 模组开发者。核心玩法包位于 `assets/core`，扩展放在 `mods/<命名空间>`。引擎先加载原版资源包 `stonehearth` 和核心玩法包 `sh_core`，再按依赖关系和玩家设置加载扩展。
 
 ## 枪手示例
 
-1. 主菜单打开「模组管理」，点击「生成枪手示例」。已有同名目录时，生成器会保留自己的副本。
+1. 主菜单打开「模组管理」，点击「生成枪手示例」。如果 `mods/gunner` 已存在，生成器会拒绝覆盖。
 2. 核对来源后勾选「信任此模组的原生代码」，保存并热重载。新建地图后，由 1 级铁匠制作铜雀手铳，让 2 级步兵转职为枪手。
 3. 打开人物详情查看已装备火器的伤害、射程、穿甲和射击记录。可以手动开启屏息凝神，也可以让枪手自行决定施放时机。
 
@@ -30,7 +28,7 @@
 | 窗口、HUD、职业、人物和选中实体的面板 | [UI API](UI.md) | 客户端可见时 |
 | 其他有源码的函数和私有方法 | [源码补丁](SourcePatches.md) | 重新构建定制版 |
 
-本版使用 JSON Def 和原生 DLL，原版包中存在的 Lua 文件不会作为扩展入口执行。运行时没有 Lua 虚拟机。
+使用 JSON 定义内容，用原生 DLL 编写逻辑。引擎不执行资源包中的 Lua 脚本。
 
 ## 建立自己的包
 
@@ -50,15 +48,13 @@
 
 ## 原生入口
 
-Rust 使用 [sh_mod_api](sh_mod_api/src/lib.rs) 的 `handlers!` 宏。其他可输出 Windows x64 C ABI DLL 的语言可参照 [sh_mod.h](include/sh_mod.h)。DLL 导出 `sh_mod_bind_v1`，按宿主帧大小和 UTF-8 方法名返回处理器。动态加载只支持目录包。请把依赖 DLL 放在主 DLL 旁。
+在 [模组清单](gunner/manifest.json) 的 `native` 中指定 `library`、`defs` 和 `min_api`。前两项分别指向 DLL 和绑定表，路径相对于模组目录。将 `min_api` 设为编写模组时所用接口的最低等级。宿主在加载 DLL 前检查这个值。
 
-在游戏目录执行下面的命令可单独编译示例。Rust 工具链需支持 2024 Edition。
+- **Rust** 使用 [sh_mod_api](sh_mod_api/src/lib.rs) 的 `handlers!` 宏。接口等级见 `API_LEVEL`。
+- **C、C++ 和其他语言** 按 [C 头文件](include/sh_mod.h) 导出 `sh_mod_bind_v1`，按调用帧大小和 UTF-8 方法名返回处理器。接口等级见 `SH_API_LEVEL`。
+- **安装** 使用目录包，将依赖库放在主 DLL 旁。编译和替换流程见[枪手示例](gunner/README.md#重新编译)。
 
-```powershell
-cargo build --release --manifest-path .\ModSDK\Cargo.toml -p sh_gunner --target-dir "$env:LOCALAPPDATA\StonehearthModBuild"
-```
-
-关掉使用旧 DLL 的客户端和服务端，将编译目录下的 `release/sh_gunner.dll` 复制到自己模组的 `bin`。
+### 调用约定
 
 - `Call` 的 `id` 是 Def ID，`subject` 是目标名称、合并后的 JSON 或提交的文本。`owner`、`actor`、`pos`、`tick`、`level` 和 `args` 按入口提供，未提供时为零。`params` 取自 Def。
 - 字符串按 UTF-8 字节长度读取。不得保留帧、上下文、字符串和回调的指针，不得跨线程使用。不得让 panic 或外部语言异常跨过 C 边界。数值回调没有世界写入接口，可能由不同线程调用。
@@ -81,7 +77,7 @@ cargo build --release --manifest-path .\ModSDK\Cargo.toml -p sh_gunner --target-
 
 ### 定义、事件与命令
 
-- `definition` 的 Def 用 `subject` 指定已有定义。回调收到已合并的 JSON 文本，可调用一次 `send(PATCH_DEF, 补丁对象文本, "", 0)`。多个定义补丁能读取前序结果。API 2 还能通过 `read_string("命名空间:别名")` 读取其他已合并定义的 JSON，`read_string(":aliases")` 返回排序后的别名数组。
+- `definition` 用 `subject` 指定要修改的定义。回调接收已合并的 JSON，可调用一次 `send(PATCH_DEF, 补丁对象文本, "", 0)`。后续补丁能读取前序结果。用 `read_string("命名空间:别名")` 读取其他已合并的定义，用 `read_string(":aliases")` 获取排序后的别名。
 - [战斗接口](Combat.md) 提供 `combat_planner`、`combat_hit`、`skill_cast` 和 `status_changed`。工作定义可以指定 [`work_step` 处理器](WorkSteps.md) 控制下一步。
 - 世界事件有 `world_init`、`day_start`、`day_phase`、`slow_tick`、`harvest_complete`、`item_delivered`、`crop_planted`、`crop_grown`、`crop_harvested`、`building_placed`、`building_completed`、`furniture_built`、`season_changed`、`citizen_promoted`、`craft_completed`、`component_changed` 和 `work_planner`。恢复世界时 `world_init` 带 `LOADED`，避免重复发放开局奖励。低频回调每两秒模拟时间触发一次。
 - `story` 供 剧情节点 的 `{"type":"native","handler":"命名空间:处理器"}` 使用。`timer` 由 `AFTER` 预约，保存完整处理器 ID。按钮和表单使用 `action`。
@@ -99,7 +95,7 @@ cargo build --release --manifest-path .\ModSDK\Cargo.toml -p sh_gunner --target-
 | `SEASON` | 季节键 | | |
 | `CAMP` | 营地类型 | 名称 | |
 | `GONG` | | | |
-| `LOG` | 信息 | | |
+| `LOG` | 正文 | | 级别，0 为信息 |
 
 查询名支持 `citizens`、`farms`、`buildings`、`completed`、`day`、`hour`、`season`、`gold`、`tier`、`worth`、`morale`、`inventory`、`resources`、`crops`、`recipes`。计数器和持久文本会随存档和联机世界同步，切勿保存私密信息。
 
@@ -109,4 +105,12 @@ cargo build --release --manifest-path .\ModSDK\Cargo.toml -p sh_gunner --target-
 
 基础职业可由不同王国分别覆盖，跨王国应保持同一职业的工匠与战斗类型一致。职业数由实际目录决定。职业槽、队列和等级表会随目录分配。增加职业会增加每个居民的进度存储。已有任务组可以复用。在 `work` 中声明职业、工位、原料、产物、工时和结算入口。引擎会寻找货源，逐件取料、送达并执行工作。更换底层寻路算法或自行编排任意 AI 步骤仍需源码扩展。
 
-当前存档格式为 76，联机协议为 96。请使用匹配的客户端、服务端和模组组合新建地图。联机双方需相同的加载顺序、定义、DLL 和源码补丁版本。
+## 日志与诊断
+
+在定义、数值补丁、事件、工作和 UI 回调中，Rust 可以调用 `unsafe { f.log(LOG_WARN, "缺少工坊材料") }`。可用级别为 `LOG_INFO`、`LOG_WARN`、`LOG_ERROR` 和 `LOG_DEBUG`。C 接口把 `SH_LOG_INFO` 等级别作为 `SH_LOG` 的整数参数。
+
+宿主会记录完整的绑定标识。按 F11 打开日志窗口，可按 DLL 和标识筛选。系统设置中可以打开 `logs/Player.log`。独立服务端写入 `logs/Server.log`。上次运行的日志以 `.prev.log` 结尾。避免在逐帧回调中反复写日志。
+
+## 存档与联机
+
+扩展职业的标识和类型会与存档目录校对。联机时请使用匹配的客户端和服务端，并确保各端的模组顺序、定义、原生 DLL 和源码补丁一致。

@@ -62,11 +62,17 @@ impl Layer {
 
     //先剔除整块，再对余下对象做视锥和剖切检查。关闭阴影时不计算光源可见性。
     fn collect(&mut self, main: &Frustum, shadow: Option<&Frustum>, allowed: impl Fn(usize) -> bool) {
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::collect"));
         self.visible.clear();
         for group in &self.groups[..self.count] {
             let in_main = main.intersects_aabb(group.min, group.max);
             let in_shadow = shadow.filter(|s| s.intersects_aabb(group.min, group.max));
             if !in_main && in_shadow.is_none() { continue; }
+            if group.members.len() > 2 && ((in_main && main.contains_aabb(group.min, group.max))
+                || in_shadow.is_some_and(|s| s.contains_aabb(group.min, group.max))) {
+                self.visible.extend(group.members.iter().filter_map(|&(i, _, _)| allowed(i).then_some(i)));
+                continue;
+            }
             for &(i, center, radius) in &group.members {
                 if ((in_main && main.intersects_sphere(center, radius))
                     || in_shadow.is_some_and(|s| s.intersects_sphere(center, radius))) && allowed(i) {
@@ -94,15 +100,25 @@ impl Layer {
 //绘制、悬停和点击共用同一份布局。更换地图或模组时整体丢弃。
 #[derive(Default)]
 pub(crate) struct SceneIndex {
+    //复用可见角色的骨骼矩阵和实例列表，切换世界或模组时随场景释放。
+    pub(super) matrices: Vec<Vec<glam::Mat4>>,
+    pub(super) body_parts: Vec<Vec<crate::mesh::InstanceRaw>>,
+    pub(super) active_bodies: Vec<usize>,
+    pub(super) resource_batches: Vec<Vec<crate::mesh::InstanceRaw>>,
+    pub(super) active_resources: Vec<sh_sim::ResourceId>,
+    pub(super) furniture_batches: Vec<Vec<crate::mesh::InstanceRaw>>,
+    pub(super) buildings: super::buildings::Buildings,
     pub nodes: Layer,
     pub items: Layer,
     pub furniture: Layer,
+    pub(super) furniture_by_id: HashMap<u32, usize>,
     pub terrain_previews: crate::map_marks::TerrainPreviews,
     pub pending_landmarks: Vec<(usize, sh_sim::ResourceId)>,
     pub doors: super::doors::Doors,
     pub building_alerts: crate::activity_overlays::BuildingAlerts,
     pub(super) plots: Layer,
     pub(super) lights: Vec<usize>,
+    pub(super) visible_lamps: HashSet<u32>,
     pub marked_items: Vec<usize>,
     pub marked_furniture: Vec<(usize, Vec3)>,
     pub farm_centers: HashMap<u32, (Vec3, usize)>,
@@ -131,7 +147,7 @@ impl SceneIndex {
         });
         if self.items.sync(&world.dropped_items, layout.items, models.resource_revision, |item| {
             let mesh = models.resource_mesh(item.kind);
-            let scale = world.resources.get(item.kind).scale;
+            let scale = world.resources.get(item.kind).iconic_scale;
             let radius = mesh.model_min.abs().max(mesh.model_max.abs()).length() * scale;
             (item.pos, radius.max(1.5))
         }) {
@@ -145,6 +161,7 @@ impl SceneIndex {
             (world.resources.fixture_position(&f.uri, f.pos, f.yaw), radius.max(3.0))
         }) {
             self.lights.clear();
+            self.furniture_by_id.clear();
             self.marked_furniture.clear();
             self.pending_landmarks.clear();
             //搬迁图标显示在等候取件的原件上，目标蓝图沿用半透明预览。
@@ -153,6 +170,7 @@ impl SceneIndex {
                 _ => None,
             }).collect();
             for (i, f) in world.furniture.iter().enumerate() {
+                self.furniture_by_id.insert(f.id, i);
                 let kind = world.resources.find(&f.uri);
                 if !f.built && let Some(id) = kind && world.resources.get(id).meta.terrain_shape.is_some() {
                     self.pending_landmarks.push((i, id));

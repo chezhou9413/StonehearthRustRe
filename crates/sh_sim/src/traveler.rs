@@ -16,6 +16,12 @@ mod shelf;
 pub(crate) use admission::VisitSchedule;
 
 impl GameWorld {
+    //旅人提前离场时释放座位，移除旅人本身也会结束床位预约。
+    pub(crate) fn remove_traveler(&mut self, i: usize) -> Traveler {
+        attractions::stand_up(self, i);
+        self.travelers.remove(i)
+    }
+
     //住宿预约自旅客抵达起持续到睡醒，离场与送别不占床。
     pub fn traveler_has_bed(&self, bed_id: u32) -> bool {
         bed_id != 0 && self.travelers.iter().any(|t| t.stage != VisitStage::Leaving && t.bed_id == bed_id)
@@ -250,9 +256,8 @@ pub(crate) fn step_travelers(world: &mut GameWorld, dt: f32, sim_hours: f32) {
         match stage {
             VisitStage::Leaving => {
                 if world.travelers[i].stay_hours_left <= 0.0 || start == world.travelers[i].exit {
-                    let pos = world.travelers[i].pos;
+                    let pos = world.remove_traveler(i).pos;
                     world.events.push(crate::resources::SimEvent::TravelerDeparted { pos });
-                    world.travelers.remove(i);
                     continue;
                 }
             }

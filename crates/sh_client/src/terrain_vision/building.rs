@@ -22,8 +22,8 @@ struct SiteCut {
 
 impl BuildingCut {
     //移除已经拆掉的工地遮罩。
-    pub fn retain(&mut self, alive: &HashSet<u32>) {
-        self.sites.retain(|id, _| alive.contains(id));
+    pub fn retain(&mut self, world: &sh_sim::GameWorld) {
+        self.sites.retain(|&id, _| world.building_index(id).is_some());
     }
 
     //相机越过建筑墙面或地形视图改变时才重算遮罩。
@@ -44,7 +44,7 @@ impl BuildingCut {
             IVec2::ZERO
         };
         let key = Some((mode, camera, ground.visibility_revision));
-        if key == cut.key {
+        if key == cut.key && !site.mesh_dirty {
             return false;
         }
         cut.key = key;
@@ -81,8 +81,8 @@ impl BuildingCut {
     }
 
     //射线只在碰到现有建筑方块时查询该格是否隐藏。
-    pub fn hidden(&self, cell: IVec3) -> bool {
-        self.sites.values().any(|s| s.hidden.contains(&cell))
+    pub fn hidden(&self, world: &sh_sim::GameWorld, cell: IVec3) -> bool {
+        world.buildings_at(cell).any(|site| self.sites.get(&site.id).is_some_and(|s| s.hidden.contains(&cell)))
     }
 
     //门窗和壁挂配件随所在墙面显隐，室内可移动家具保留在视野内。

@@ -73,6 +73,7 @@ pub(crate) struct Requests {
 impl GameWorld {
     //库存、职业或道路变化时集中找出需要换装的居民，不在每个模拟步逐人清点仓库。
     pub(crate) fn refresh_gear_requests(&mut self) {
+        let _timing = sh_assets::profile::subsystem("装备需求", concat!(module_path!(), "::refresh_gear_requests"));
         if !self.equipment_dirty && !self.gear_requests.blocked_at.is_some_and(|r| r != self.terrain.nav_revision) {
             return;
         }

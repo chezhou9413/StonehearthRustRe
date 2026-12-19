@@ -1,6 +1,6 @@
 use glam::IVec3;
 use sh_assets::{AssetDatabase, building_template::CompiledBlueprint};
-use sh_sim::{GameWorld, VoxelRayHit};
+use sh_sim::{GameWorld, TemplateFootprint, VoxelRayHit};
 
 use super::{RunningState, blueprints::{self, Submission}};
 use crate::{audio::SfxKind, renderer::{GpuMesh, TemplateGhost}, ui::{ScreenState, ToolMode}};
@@ -33,6 +33,7 @@ impl Target {
 pub(super) struct TemplatePreview {
     key: (bool, usize, i32),
     bp: CompiledBlueprint,
+    footprint: Result<TemplateFootprint, &'static str>,
     mesh: Option<GpuMesh>,
     anchor: IVec3,
     wall_only: bool,
@@ -74,7 +75,8 @@ impl TemplatePreview {
         } else if hit.normal != IVec3::Y { return Err("请指向地面或楼板的上表面"); }
         if self.bp.sunk_floor && existing_floor { return Err("不能沉入已建楼板，请抬高地基"); }
         let previous = self.last_surface.map(|p| p - anchor);
-        let origin = world.template_origin(&self.bp, requested, previous)?;
+        let footprint = self.footprint.as_ref().map_err(|&reason| reason)?;
+        let origin = world.template_origin(&self.bp, footprint, requested, previous)?;
         if !self.wall_only { self.last_surface = Some(origin + anchor); }
         self.origin = Some(origin);
         Ok(origin != requested)
@@ -106,6 +108,7 @@ pub(super) fn update_preview(state: &mut RunningState, assets: &AssetDatabase) {
         let last_surface = state.template_preview.as_ref().filter(|p| (p.key.0, p.key.1) == (custom, index))
             .and_then(|p| p.last_surface);
         state.template_preview = Some(TemplatePreview {
+            footprint: TemplateFootprint::new(&state.world, &bp),
             key, bp, mesh, anchor: raw.placement_anchor(key.2), wall_only,
             checked: None, last_surface, origin: None, valid: false,
         });

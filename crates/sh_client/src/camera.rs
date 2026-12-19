@@ -45,7 +45,13 @@ impl Frustum {
         true
     }
 
-    // 判定球体是否在视锥内（用于居民/树木实体裁剪）
+    //对每个平面取最靠外的角，六面都通过就能整体接收分块。
+    #[inline]
+    pub fn contains_aabb(&self, min: Vec3, max: Vec3) -> bool {
+        self.intersects_aabb(max, min)
+    }
+
+    //判定球体是否与视锥相交。
     #[inline]
     pub fn intersects_sphere(&self, center: Vec3, radius: f32) -> bool {
         for p in &self.planes {
@@ -143,32 +149,16 @@ impl OrbitCamera {
         self.yaw_velocity = 0.0;
     }
 
-    // 压力测试初始高空俯瞰视角：完整收纳 500 人超级殖民地的广场、农田翼与建筑大道
-    pub fn set_stress_overview(&mut self, camp_center: Vec3) {
-        self.target = camp_center;
-        self.desired_target = camp_center;
-        self.yaw = std::f32::consts::FRAC_PI_4;
-        self.desired_yaw = std::f32::consts::FRAC_PI_4;
-        self.pitch = 0.72;
-        self.desired_pitch = 0.72;
-        self.distance = 142.0;
-        self.desired_distance = 142.0;
-        self.move_velocity = Vec3::ZERO;
-        self.yaw_velocity = 0.0;
-    }
-
-    // 500v500 军团大战压测初始高空俯瞰视角：将东西两军完整战线纳入同屏
-    pub fn set_stress_battle_overview(&mut self, battle_center: Vec3) {
-        self.target = battle_center;
-        self.desired_target = battle_center;
-        self.yaw = 0.58;
-        self.desired_yaw = 0.58;
-        self.pitch = 0.68;
-        self.desired_pitch = 0.68;
-        self.distance = 108.0;
-        self.desired_distance = 108.0;
-        self.move_velocity = Vec3::ZERO;
-        self.yaw_velocity = 0.0;
+    //按压测场景的范围直接切入全景，重测时清除上次的定位动画。
+    pub fn set_stress_overview(&mut self, center: Vec3, yaw: f32, pitch: f32, distance: f32) {
+        self.reset(center);
+        self.target = center;
+        self.yaw = yaw;
+        self.desired_yaw = yaw;
+        self.pitch = pitch;
+        self.desired_pitch = pitch;
+        self.distance = distance;
+        self.desired_distance = distance;
     }
 
     // 主菜单状态下缓缓围绕营地盘旋
@@ -285,7 +275,7 @@ impl OrbitCamera {
     }
 
     //按现实时间完成镜头移动，按键、拖动或缩放可随时接管。
-    pub fn update(&mut self, dt: f32, terrain: &VoxelWorld) {
+    pub fn update(&mut self, dt: f32, terrain: &VoxelWorld, keep_focus_height: bool) {
         if let Some(motion) = &mut self.transition {
             motion.elapsed += dt;
             let t = (motion.elapsed / 2.2).min(1.0);
@@ -308,8 +298,10 @@ impl OrbitCamera {
         self.desired_target.x = self.desired_target.x.clamp(margin, max_x);
         self.desired_target.z = self.desired_target.z.clamp(margin, max_z);
 
-        let avg_h = sample_smooth_terrain_height(terrain, self.desired_target.x, self.desired_target.z);
-        self.desired_target.y = avg_h.max(terrain.water_level as f32 + 0.5);
+        if !keep_focus_height {
+            let avg_h = sample_smooth_terrain_height(terrain, self.desired_target.x, self.desired_target.z);
+            self.desired_target.y = avg_h.max(terrain.water_level as f32 + 0.5);
+        }
 
         let smooth_xz = 1.0 - (-dt * 16.0).exp();
         let smooth_y = 1.0 - (-dt * 5.0).exp();

@@ -160,6 +160,7 @@ impl GameWorld {
                 InstallationEffect::Installed => {
                     let f = &mut self.furniture[fidx];
                     f.built = true;
+                    self.spatial.layout.furniture += 1;
                     f.sync_occupancy(&mut self.terrain, &self.resources, true);
                     self.workshop_installed(owner, &uri);
                     self.cabinet_opened(fidx);

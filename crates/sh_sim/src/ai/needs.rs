@@ -46,6 +46,7 @@ fn meal_threshold(c: &Citizen, rules: &MealRules, hour: f32, tick: u64) -> f32 {
 
 //按原版个人需求任务组的区间比较效用，先找到可行行动再中断手头工作。
 pub(crate) fn try_daily_needs(world: &mut GameWorld, i: usize, meals: &MealRules, sleep: &SleepRules, hour: f32) {
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::try_daily_needs"));
     let c = &world.citizens[i];
     //警戒、执行战术指令、倒地或被雷击定身时暂停个人需求，避免和集结或硬直反复打断。
     if world.town(c.owner).town_alert

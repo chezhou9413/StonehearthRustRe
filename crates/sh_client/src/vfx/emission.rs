@@ -133,7 +133,10 @@ impl ParticleSystem {
     //按发射时点在局部坐标中采样平移和旋转，再挂到对应的场景位置。
     fn emit_particles(&mut self, em: &ActiveEmitter, count: usize, frame_time: f32, delay: f32, interval: f32) {
         let def_idx = em.def_idx;
-        self.particles.reserve(count);
+        let lamp = match em.scene {
+            Some(super::scenery::Slot::Lamp(id)) => Some(id),
+            _ => None,
+        };
         for i in 0..count {
             let offset_time = delay + i as f32 * interval;
             let sample = Vec3::new(self.rand_f32(), self.rand_f32(), self.rand_f32());
@@ -146,15 +149,21 @@ impl ParticleSystem {
             let angles = sample_xyz(&def.rotation, t, axis_rand) * (std::f32::consts::PI / 180.0);
             let (origin, facing) = em.flight.as_ref().map_or((em.origin, em.rotation), |link|
                 link.sample(&self.flight_segments, frame_time + offset_time));
-            let rotation = facing * Quat::from_euler(glam::EulerRot::XYZ, angles.x, angles.y, angles.z);
+            let rotation = if angles == Vec3::ZERO { facing } else {
+                facing * Quat::from_euler(glam::EulerRot::XYZ, angles.x, angles.y, angles.z)
+            };
             let offset = facing * sample_xyz(&def.translation, t, axis_rand)
                 + rotation * origin_point(def.origin, sample);
             let theta = def.angle_deg.sample(t, axis_rand[0]).to_radians();
-            let dir = rotation * Vec3::new(theta.sin() * phi.cos(), theta.sin() * phi.sin(), -theta.cos());
+            let dir = if theta == 0.0 { rotation * Vec3::NEG_Z } else {
+                let (sin, cos) = theta.sin_cos();
+                let (y, x) = phi.sin_cos();
+                rotation * Vec3::new(sin * x, sin * y, -cos)
+            };
             let max_age = def.lifetime_sec.sample(t, age);
             if max_age <= 0.0 { continue; }
-            self.particles.push(CubParticle {
-                def_idx, pos: origin + offset, dir,
+            self.geometry.push(CubParticle {
+                def_idx, lamp, pos: origin + offset, dir,
                 base_speed: def.speed_start.sample(t, speed),
                 vel_extra: Vec3::ZERO,
                 //飞行轨道上的闪电片段沿出生位置的飞行段定向，转弯时保留前段姿态。

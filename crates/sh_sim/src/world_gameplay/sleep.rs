@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use glam::Vec3;
 use sh_assets::vanilla::sleep::SleepRules;
 
@@ -43,11 +41,12 @@ fn mount(world: &mut GameWorld, i: usize, pos: Vec3, yaw: f32) {
 
 //按出发时的计划区分就寝和就医。伤员抵达时再次核对接诊名额。
 pub(crate) fn begin(world: &mut GameWorld, i: usize, bed_id: Option<u32>, for_injury: bool) {
+    if bed_id.is_some() { world.sync_rest_fixtures(); }
     let c = &world.citizens[i];
     let rules = world.resources.sleep_rules();
-    let bed = bed_id.and_then(|id| world.furniture.iter().find(|bed| bed.id == id
-        && reserved_for(world, bed, c, for_injury) && !world.fixture_relocating(id)
-        && world.installation_stands(bed).contains(&c.cell_pos())));
+    let bed = bed_id.and_then(|id| world.spatial.rest_fixtures.get(&id))
+        .map(|&fi| &world.furniture[fi]).filter(|bed| reserved_for(world, bed, c, for_injury)
+            && world.installation_stands(bed).contains(&c.cell_pos()));
     let in_bed = bed_id.is_some();
     if in_bed && bed.is_none() {
         crate::survival_tasks::reroute_bed(world, i);
@@ -76,11 +75,12 @@ pub(crate) fn begin(world: &mut GameWorld, i: usize, bed_id: Option<u32>, for_in
 }
 
 //上床后核对床位与躺卧姿态，地铺要先从站姿躺下。未睡满就离开时按实际经过时间结算。
-pub(super) fn step(world: &mut GameWorld, i: usize, dt: f32, furniture: &HashMap<u32, usize>, rules: &SleepRules) {
+pub(super) fn step(world: &mut GameWorld, i: usize, dt: f32, rules: &SleepRules) {
+    world.sync_rest_fixtures();
     let c = &world.citizens[i];
     let CitizenTask::Sleep { in_bed, bed_id, approach, for_injury, .. } = c.task else { return };
     let bed = if in_bed {
-        bed_id.and_then(|id| furniture.get(&id)).map(|&fi| &world.furniture[fi])
+        bed_id.and_then(|id| world.spatial.rest_fixtures.get(&id)).map(|&fi| &world.furniture[fi])
     } else {
         None
     };

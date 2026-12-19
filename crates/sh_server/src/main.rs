@@ -11,7 +11,12 @@ use sh_sim::{DEFAULT_SERVER_PORT, EmbarkConfig, GameWorld};
 // 无头独立联机服务器（零 GPU/音频/窗口依赖，固定 20Hz 权威模拟 + 10Hz 压缩增量广播）
 fn main() -> Result<(), String> {
     let root = resolve_project_root();
-    sh_assets::logger::init_logger(&root);
+    let _log = sh_assets::logger::init_logger(&root, true);
+    serve(root).inspect_err(|e| log::error!("服务器异常退出，{e}"))
+}
+
+//服务端与房主共享内容加载和模拟入口。
+fn serve(root: PathBuf) -> Result<(), String> {
 
     let mut port = DEFAULT_SERVER_PORT;
     let mut max_players: u8 = 8;
@@ -57,12 +62,9 @@ fn main() -> Result<(), String> {
         }
     }
 
-    println!("[sh_server] 正在加载核心资产目录: {}", root.display());
+    log::info!("[sh_server] 正在加载核心资产目录: {}", root.display());
     let paths = AssetPaths::resolve(root, cli).map_err(|e| e.to_string())?;
-    let assets = AssetDatabase::open(&paths, "zh-CN").map_err(|e| {
-        log::error!("服务器加载资源失败，{e}");
-        e.to_string()
-    })?;
+    let assets = AssetDatabase::open(&paths, "zh-CN").map_err(|e| e.to_string())?;
 
     let mut cfg = EmbarkConfig::new(seed, 7);
     cfg.biome = biome;
@@ -71,7 +73,7 @@ fn main() -> Result<(), String> {
         &cfg,
         assets.resources.clone(),
         assets.crops.clone(),
-        |pct, stage| println!("[sh_server] 世界初始化 {:3.0}% - {stage}", pct * 100.0),
+        |pct, stage| log::info!("[sh_server] 世界初始化 {:3.0}% - {stage}", pct * 100.0),
     );
     world.mp_settings.allow_remote_connections = true;
     world.mp_settings.max_players = max_players;
@@ -105,11 +107,11 @@ fn main() -> Result<(), String> {
     scripts.fire_world_init(&mut world);
 
     let mut net = HostNetworkServer::bind(port).expect("启动独立服务器监听失败");
-    println!(
+    log::info!(
         "[sh_server] 已启动！端口: {port} | 房间: {room_name} | 上限: {max_players} 人 | 生态: {} | 种子: {seed}",
         biome.label()
     );
-    println!("[sh_server] 客户端可在首页「多人联机」输入 127.0.0.1:{port} 或服务器 IP:{port} 加入。");
+    log::info!("[sh_server] 客户端可在首页「多人联机」输入 127.0.0.1:{port} 或服务器 IP:{port} 加入。");
 
     let tick_dur = Duration::from_millis(50);
     let mut stat_timer = Instant::now();
@@ -129,7 +131,7 @@ fn main() -> Result<(), String> {
 
         if stat_timer.elapsed() >= Duration::from_secs(10) {
             let avg_ms = tick_ms_sum / (ticks_in_window.max(1) as f32);
-            println!(
+            log::info!(
                 "[sh_server] 第{}天 {} | 在线客机: {} | 总居民: {} | 怪物: {} | 天气: {} | 平均Tick: {:.2}ms",
                 world.calendar.day,
                 world.calendar.clock_text(),

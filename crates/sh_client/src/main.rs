@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod app;
 mod activity_overlays;
 mod build_editor;
@@ -15,6 +17,7 @@ mod combat_pose;
 mod combat_sound;
 mod pipeline;
 mod portrait_renderer;
+mod profiler;
 mod renderer;
 mod settings;
 mod stress_bench;
@@ -94,38 +97,15 @@ fn has_core_assets(dir: &Path) -> bool {
     dir.join("assets/core/manifest.json").is_file()
 }
 
-// 将致命启动错误或 panic 写入同级日志文件，避免双击运行时闪退无记录
-pub fn write_crash_log(msg: &str) {
-    let log_path = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("StonehearthRustRe.log")))
-        .unwrap_or_else(|| PathBuf::from("StonehearthRustRe.log"));
-    let _ = std::fs::write(&log_path, msg);
-}
-
-//启动失败时显示可定位到配置项的具体错误。
+//命令行和资源路径校验失败也写入本次启动记录。
 fn main() -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
-    let cli = AssetPaths::take_game_assets_arg(&mut args).map_err(|e| {
-        write_crash_log(&e.to_string());
-        e.to_string()
-    })?;
+    let cli = AssetPaths::take_game_assets_arg(&mut args);
     let project_root = resolve_project_root(&args);
-    sh_assets::logger::init_logger(&project_root);
-
-    std::panic::set_hook(Box::new(|info| {
-        let msg = format!("StonehearthRustRe 运行异常(panic):\n{info}\n");
-        sh_assets::logger::push_log(sh_assets::logger::LogLevel::Error, "panic", msg.clone());
-        eprintln!("{msg}");
-        write_crash_log(&msg);
-    }));
-
+    let _log = sh_assets::logger::init_logger(&project_root, false);
     log::info!("项目根目录 {}", project_root.display());
-    let paths = AssetPaths::resolve(project_root, cli).map_err(|e| {
-        log::error!("{e}");
-        write_crash_log(&e.to_string());
-        e.to_string()
-    })?;
+    let paths = cli.and_then(|cli| AssetPaths::resolve(project_root, cli))
+        .inspect_err(|e| log::error!("{e}")).map_err(|e| e.to_string())?;
 
     let event_loop = EventLoop::new().expect("创建事件循环失败");
     event_loop.set_control_flow(ControlFlow::Poll);

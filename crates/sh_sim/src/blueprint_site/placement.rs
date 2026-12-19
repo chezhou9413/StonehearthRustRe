@@ -3,33 +3,41 @@ use std::collections::{HashMap, HashSet};
 use glam::{IVec2, IVec3};
 use sh_assets::building_template::CompiledBlueprint;
 
-use super::overlap::Area;
+use super::{overlap::Area, support::SupportGroups};
 use crate::GameWorld;
 
 //结构和配件各自保留真实占格，贴边找位置时只平移查询坐标。
-struct Footprint {
+pub struct TemplateFootprint {
     structure: HashSet<IVec3>,
     fixtures: HashSet<IVec3>,
+    removed: HashSet<IVec3>,
+    groups: SupportGroups,
     bottom: HashMap<IVec2, i32>,
     min: IVec3,
     max: IVec3,
 }
 
-impl Footprint {
+impl TemplateFootprint {
     //横向尺寸用于粗筛，柱、挑檐和空心家具的空隙由逐格检查保留。
-    fn new(world: &GameWorld, bp: &CompiledBlueprint) -> Result<Self, &'static str> {
+    pub fn new(world: &GameWorld, bp: &CompiledBlueprint) -> Result<Self, &'static str> {
         let size = IVec3::new(world.terrain.size_x(), world.terrain.size_y(), world.terrain.size_z());
         if bp.voxels.is_empty() && bp.fixtures.is_empty() || bp.size.cmple(IVec3::ZERO).any() {
             return Err("蓝图没有可施工的结构或配件");
         }
         if bp.size.cmpgt(size).any() { return Err("建筑超出地图边界"); }
-        let mut plan = Self {
-            structure: HashSet::with_capacity(bp.voxels.len()), fixtures: HashSet::new(),
-            bottom: HashMap::new(), min: IVec3::ZERO, max: bp.size - IVec3::ONE,
+        let mut structure = HashSet::with_capacity(bp.voxels.len());
+        let mut fixtures = HashSet::new();
+        let mut bottom = HashMap::new();
+        let (mut min, mut max) = (IVec3::ZERO, bp.size - IVec3::ONE);
+        let mut include = |p: IVec3| {
+            min = min.min(p);
+            max = max.max(p);
+            let y = bottom.entry(IVec2::new(p.x, p.z)).or_insert(p.y);
+            *y = (*y).min(p.y);
         };
         for v in &bp.voxels {
-            if !plan.structure.insert(v.local) { return Err("同一位置有重复的建筑方块"); }
-            plan.include(v.local);
+            if !structure.insert(v.local) { return Err("同一位置有重复的建筑方块"); }
+            include(v.local);
         }
         for f in &bp.fixtures {
             let Some(id) = world.resources.find(&f.uri) else { return Err("蓝图引用了未登记的配件"); };
@@ -37,22 +45,19 @@ impl Footprint {
             if meta.open_loot { return Err("场景宝藏不能随房施工"); }
             if meta.golem.is_some() || meta.summon_stone { return Err("魔像和召唤石需要从放置物品窗口单独部署"); }
             if f.local_pos.cmple(-size).any() || f.local_pos.cmpge(size).any() { return Err("配件超出地图边界"); }
-            plan.min = plan.min.min(f.local_pos);
-            plan.max = plan.max.max(f.local_pos);
             for p in world.fixture_cells(&f.uri, f.local_pos, f.rotation_deg) {
-                plan.fixtures.insert(p);
-                plan.include(p);
+                fixtures.insert(p);
+                include(p);
             }
         }
-        Ok(plan)
-    }
-
-    //每列最低点用于水面和地基判断，不把最上格与最下格之间的空位当成实体。
-    fn include(&mut self, p: IVec3) {
-        self.min = self.min.min(p);
-        self.max = self.max.max(p);
-        let bottom = self.bottom.entry(IVec2::new(p.x, p.z)).or_insert(p.y);
-        *bottom = (*bottom).min(p.y);
+        for f in &bp.fixtures {
+            min = min.min(f.local_pos);
+            max = max.max(f.local_pos);
+        }
+        let mut removed = super::excavation_cells(bp.voxels.iter().map(|v| (v.local, v.kind)));
+        removed.extend(&fixtures);
+        let groups = SupportGroups::new(bp, &removed);
+        Ok(Self { structure, fixtures, removed, groups, bottom, min, max })
     }
 
     //边界先于世界坐标加法检查，原版模板的部分挂件会突出主体尺寸。
@@ -84,22 +89,20 @@ impl Footprint {
 
     //场地没有其他物件后再检查支撑。不可把将被工人挖去的地形算入支撑。
     fn support(&self, world: &GameWorld, bp: &CompiledBlueprint, origin: IVec3) -> Result<(), &'static str> {
-        let mut removed = super::excavation_cells(bp.voxels.iter().map(|v| (v.local, v.kind)));
-        removed.extend(&self.fixtures);
         //地基开挖不能移除基岩，预览和真正开工都应在扣料前说明原因。
-        if !bp.voxels.is_empty() && removed.iter().any(|p| {
+        if !bp.voxels.is_empty() && self.removed.iter().any(|p| {
             let q = origin + *p;
             q.y < world.terrain.size_y() && world.terrain.get(q.x, q.y, q.z) == crate::VoxelMaterial::Bedrock
         }) {
             return Err("地基需要挖除基岩，请抬高地基或更换位置");
         }
-        if !bp.fixtures.is_empty() && let Some(e) = world.fixture_plan_error(bp, origin, &self.structure, &removed) {
+        if !bp.fixtures.is_empty() && let Some(e) = world.fixture_plan_error(bp, origin, &self.structure, &self.removed) {
             return Err(e);
         }
         if self.bottom.iter().any(|(p, y)| world.terrain.get(origin.x + p.x, origin.y + y, origin.z + p.y).is_water()) {
             return Err("地基占用了水体");
         }
-        if !world.unsupported_after_excavation(bp, origin, &removed).is_empty() {
+        if self.groups.unsupported(&world.terrain, origin).next().is_some() {
             return Err("蓝图中有独立悬空的结构，请连接墙柱或地面");
         }
         Ok(())
@@ -109,15 +112,15 @@ impl Footprint {
 impl GameWorld {
     //实际提交和确认开工只接受指定位置，绝不在服务端替玩家移动蓝图。
     pub(super) fn check_blueprint(&self, bp: &CompiledBlueprint, origin: IVec3, replacing: Option<u32>) -> Result<(), &'static str> {
-        let shape = Footprint::new(self, bp)?;
+        let shape = TemplateFootprint::new(self, bp)?;
         if !shape.fits(self, origin) { return Err("建筑超出地图边界"); }
         if let Some(reason) = shape.obstruction(self, origin, replacing) { return Err(reason); }
         shape.support(self, bp, origin)
     }
 
     //原版贴边放置只沿鼠标移动的主轴回找，另一轴和高度沿用上个落点。
-    pub fn template_origin(&self, bp: &CompiledBlueprint, origin: IVec3, previous: Option<IVec3>) -> Result<IVec3, &'static str> {
-        let shape = Footprint::new(self, bp)?;
+    pub fn template_origin(&self, bp: &CompiledBlueprint, shape: &TemplateFootprint,
+        origin: IVec3, previous: Option<IVec3>) -> Result<IVec3, &'static str> {
         if !shape.fits(self, origin) { return Err("建筑超出地图边界"); }
         let Some(reason) = shape.obstruction(self, origin, None) else {
             shape.support(self, bp, origin)?;

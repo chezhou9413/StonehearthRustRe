@@ -5,6 +5,11 @@ use sh_sim::nav::FastIdMap;
 mod flight;
 pub(crate) use flight::FlightPose;
 
+//家具零度朝负 Z，床板和躺卧剪辑的头端都在模型负 Z，绕各自的原点转向床头。
+pub(crate) fn bed_yaw(yaw: f32) -> f32 {
+    yaw + std::f32::consts::PI
+}
+
 //渲染仅保留两次模拟采样之间所需的数值，不复制居民任务或寻路队列。
 #[derive(Clone, Copy)]
 pub struct Pose {
@@ -28,8 +33,10 @@ impl Pose {
         //防御准备时已转向来袭者，剪辑起手前维持戒备姿势。
         let waiting = c.anim_state.is_defense() && c.anim_time < 0.0;
         let prev_waiting = c.prev_anim_state.is_defense() && c.prev_anim_time < 0.0;
+        let in_bed = c.anim_state == AnimState::SleepFlat
+            || matches!(c.task, CitizenTask::Sleep { bed_id: Some(_), approach: Some(_), .. });
         Self {
-            pos: c.pos, yaw: c.yaw,
+            pos: c.pos, yaw: if in_bed { bed_yaw(c.yaw) } else { c.yaw },
             anim_state: if waiting { c.combat_idle_anim() } else { c.anim_state },
             anim_time: if waiting { 0.0 } else { c.anim_time },
             prev_anim_state: if prev_waiting { c.combat_idle_anim() } else { c.prev_anim_state },
@@ -38,11 +45,11 @@ impl Pose {
         }
     }
 
-    // 旅人与居民共享原版人形骨骼动作状态与计时
+    //旅人和居民共用床铺朝向与睡眠动画。
     pub fn traveler(t: &sh_sim::Traveler) -> Self {
         Self {
             pos: t.pos,
-            yaw: t.yaw,
+            yaw: if t.stage == sh_sim::traveler::VisitStage::Sleeping { bed_yaw(t.yaw) } else { t.yaw },
             anim_state: t.anim_state,
             anim_time: t.anim_time,
             prev_anim_state: t.anim_state,
@@ -143,6 +150,7 @@ pub struct RenderMotion {
 impl RenderMotion {
     //居民位置与在岗工匠共用一次遍历，治疗光环不必为每条轨道重新查找目标。
     pub(crate) fn sync_actors(&mut self, world: &GameWorld) {
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::sync_actors"));
         self.citizens.clear();
         self.benches.clear();
         self.crafts.clear();
@@ -180,6 +188,7 @@ impl RenderMotion {
 
     //在推进下一模拟步或应用网络增量前采样，实体增删按唯一编号匹配。
     pub fn capture(&mut self, world: &GameWorld) {
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::capture"));
         self.previous_time = Some(world.sim_time);
         let prev = &mut self.previous;
         prev.clear();

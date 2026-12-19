@@ -10,11 +10,10 @@ use crate::ui_game_skin::{
 };
 use crate::ui_hud::skin;
 
-const CATEGORIES: [&str; 9] = ["all", "mods", "native", "sim", "net", "render", "audio", "dev", "core"];
+const CATEGORIES: [&str; 11] = ["all", "mods", "native", "sim", "net", "render", "audio", "dev", "assets", "panic", "core"];
 const ICON_ERR: &str = "stonehearth/ui/game/bulletin/bulletin_dialog/city_tier_dialog/images/redXSmaller.png";
 const ICON_WARN: &str = "stonehearth/ui/game/bulletin/bulletin_notification/images/alert_icon.png";
 const ICON_INFO: &str = "stonehearth/ui/game/bulletin/bulletin_notification/images/info_icon.png";
-const ICON_SEARCH: &str = "stonehearth/ui/game/modes/build_mode/building_templates/images/search_icon.png";
 
 // 石炉原版画风实时开发者日志控制台（四级过滤、模块页签、搜索、重复折叠计数、详情区、复制与导出）
 pub fn draw_dev_log_window(
@@ -100,15 +99,7 @@ pub fn draw_dev_log_window(
 
                 checkbox(ui, tex, assets, "自动滚底", &mut state.log_auto_scroll);
 
-                let (sr, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                if let Some(ic) = tex.get_or_load_icon(ctx, assets, ICON_SEARCH) {
-                    skin::icon(ui, &ic, sr, Color32::WHITE);
-                }
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.log_search)
-                        .hint_text("过滤关键词...")
-                        .desired_width(154.0),
-                );
+                skin::search(ui, tex, assets, &mut state.log_search, "过滤关键词", 184.0);
 
                 if skin_button_variant(ui, tex, assets, "清空", Vec2::new(66.0, 32.0), SkinButtonStyle::Red).clicked() {
                     logger::clear_logs();
@@ -119,7 +110,11 @@ pub fn draw_dev_log_window(
                     ctx.copy_text(logger::export_all_text());
                     actions.small_click = true;
                 }
-                if skin_button_variant(ui, tex, assets, "打开 logs/", Vec2::new(98.0, 32.0), SkinButtonStyle::Metal).clicked() {
+                if skin_button_variant(ui, tex, assets, "Player.log", Vec2::new(108.0, 32.0), SkinButtonStyle::Metal).clicked() {
+                    actions.open_player_log = true;
+                    actions.small_click = true;
+                }
+                if skin_button_variant(ui, tex, assets, "日志目录", Vec2::new(98.0, 32.0), SkinButtonStyle::Metal).clicked() {
                     actions.open_logs_folder = true;
                     actions.small_click = true;
                 }
@@ -140,6 +135,8 @@ pub fn draw_dev_log_window(
                         "render" => "渲染",
                         "audio" => "音频",
                         "dev" => "开发",
+                        "assets" => "资源",
+                        "panic" => "异常",
                         _ => "核心",
                     };
                     if skin_tab(ui, tex, assets, lbl, Vec2::new(72.0, 30.0), active).clicked() {
@@ -185,19 +182,18 @@ pub fn draw_dev_log_window(
             skin::well(ui, tex, assets, detail_r);
 
             skin::region(ui, list_r.shrink(8.0), |ui| {
+                if filtered.is_empty() {
+                    ui.label(RichText::new("当前筛选条件下暂无日志记录。")
+                        .size(13.0).color(Color32::from_rgb(186, 178, 160)));
+                    return;
+                }
+                ui.spacing_mut().item_spacing.y = 2.0;
                 ScrollArea::vertical()
                     .id_salt("dev_log_scroll")
                     .stick_to_bottom(state.log_auto_scroll)
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        if filtered.is_empty() {
-                            ui.label(
-                                RichText::new("当前筛选条件下暂无日志记录。")
-                                    .size(13.0)
-                                    .color(Color32::from_rgb(186, 178, 160)),
-                            );
-                        }
-                        for (row_i, e) in filtered.iter().enumerate() {
+                    .show_rows(ui, 26.0, filtered.len(), |ui, range| {
+                        for row_i in range {
+                            let e = filtered[row_i];
                             let col = level_color(e.level);
                             let selected = state.log_selected_id == Some(e.id);
                             let (row_r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::click());
@@ -219,7 +215,8 @@ pub fn draw_dev_log_window(
                                 String::new()
                             };
                             let preview = e.message.lines().next().unwrap_or("");
-                            let line = format!("[{}] [{}] {preview}{repeat}", e.timestamp, e.category);
+                            let source = if e.category == "native" { &e.target } else { &e.category };
+                            let line = format!("[{}] [{source}] {preview}{repeat}", e.timestamp);
                             let tr = Rect::from_min_max(
                                 egui::pos2(ir.right() + 6.0, row_r.top()),
                                 egui::pos2(row_r.right() - 6.0, row_r.bottom()),
@@ -261,7 +258,7 @@ pub fn draw_dev_log_window(
                         ui.label(RichText::new(&e.message).size(13.0).color(Color32::from_rgb(240, 234, 222)));
                     });
                 } else {
-                    skin_section_bar(ui, tex, assets, "日志详情 · 自动落盘 logs/latest.log");
+                    skin_section_bar(ui, tex, assets, logger::file_error().unwrap_or("日志详情 · logs/Player.log"));
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new("点击上方任意日志行可查看完整正文、模块来源并一键复制。")

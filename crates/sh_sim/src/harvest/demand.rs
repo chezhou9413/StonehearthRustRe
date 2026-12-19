@@ -78,7 +78,7 @@ impl GameWorld {
     //先扣除各工地已领和预约的材料，再将全城剩余格数减去可复用余料。
     fn building_harvest_needs(&self, owner: u8, fragments: [u32; 4]) -> [u32; 4] {
         let mut total = [0u32; 4];
-        for site in &self.buildings {
+        for site in self.unfinished_buildings() {
             if site.owner != owner || site.free_build
                 || !matches!(site.phase, ConstructionPhase::Clearing | ConstructionPhase::Building) { continue; }
             for (want, remaining) in total.iter_mut().zip(self.site_materials(site).unpaid()) {

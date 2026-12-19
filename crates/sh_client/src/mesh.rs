@@ -452,21 +452,20 @@ pub fn build_unit_box_mesh(inflate: f32) -> MeshData {
     mesh
 }
 
-// 为整座建筑已砌筑体素构建面剔除 + 顶点 AO 合并网格（采用零哈希 3D 扁平数组，整栋楼仅需 1 次 Vulkan DrawCall）
-pub fn build_site_mesh(site: &ConstructionSite, hidden: &std::collections::HashSet<IVec3>, placed: bool) -> MeshData {
-    let cells: Vec<(IVec3, [f32; 3])> = site
-        .voxels
-        .iter()
+//上下各带一行邻格参与面剔除和环境遮蔽，只输出本段自己的表面。
+pub fn build_site_mesh(site: &ConstructionSite, hidden: &std::collections::HashSet<IVec3>, placed: bool,
+    rows: std::ops::Range<i32>, members: &[usize]) -> MeshData {
+    let cells: Vec<_> = members.iter().map(|&i| &site.voxels[i])
         .filter(|v| v.placed == placed && !hidden.contains(&v.world_cell))
         .map(|v| (v.world_cell, v.color))
         .collect();
-    build_colored_voxel_mesh(&cells)
+    build_colored_voxel_mesh(&cells, rows)
 }
 
 //模板的完整外表面只在选中模板或旋转时上传，移动光标只改变实例位置。
 pub fn build_template_mesh(bp: &sh_assets::building_template::CompiledBlueprint) -> MeshData {
     let cells: Vec<_> = bp.voxels.iter().map(|v| (v.local, v.color)).collect();
-    build_colored_voxel_mesh(&cells)
+    build_colored_voxel_mesh(&cells, ..)
 }
 
 //为持续编辑态建筑草图构建单批半透明蓝图预览网格（支持 HeightMenu 一键隐藏屋顶）
@@ -484,10 +483,11 @@ pub fn build_draft_mesh(draft: &crate::build_editor::BuildingDraft) -> MeshData 
             (cell, color)
         })
         .collect();
-    build_colored_voxel_mesh(&cells)
+    build_colored_voxel_mesh(&cells, ..)
 }
 
-fn build_colored_voxel_mesh(cells: &[(IVec3, [f32; 3])]) -> MeshData {
+//相邻格共用占用表，模板和草图直接输出全部高度。
+fn build_colored_voxel_mesh(cells: &[(IVec3, [f32; 3])], rows: impl std::ops::RangeBounds<i32>) -> MeshData {
     let mut mesh = MeshData::default();
     if cells.is_empty() {
         return mesh;
@@ -499,7 +499,7 @@ fn build_colored_voxel_mesh(cells: &[(IVec3, [f32; 3])]) -> MeshData {
         max_p = max_p.max(c);
     }
 
-    // 四周外扩 1 格哨兵边界，使全部 26 邻域与 AO 采样均无需越界分支判断
+    //四周留一格空边界，面和环境遮蔽采样都在网格内。
     let pad_origin = min_p - IVec3::ONE;
     let sx = (max_p.x - min_p.x + 3) as usize;
     let sy = (max_p.y - min_p.y + 3) as usize;
@@ -519,20 +519,24 @@ fn build_colored_voxel_mesh(cells: &[(IVec3, [f32; 3])]) -> MeshData {
         grid[idx_of(c)] = true;
     }
 
+    //每层只计算一次六个面的邻接偏移，避免每个顶点重复换算三维坐标。
+    let stride = |[x, y, z]: [i32; 3]| x as isize + y as isize * stride_y as isize + z as isize * stride_z as isize;
+    let sides = FACES.map(|face| (stride(face.normal), stride(face.u_axis), stride(face.v_axis)));
+    mesh.vertices.reserve(cells.len() * 8);
+    mesh.indices.reserve(cells.len() * 12);
     for &(p, color) in cells {
-        for face in &FACES {
-            let n = IVec3::new(face.normal[0], face.normal[1], face.normal[2]);
-            let pn = p + n;
-            if grid[idx_of(pn)] {
-                continue;
-            }
-            let u = IVec3::new(face.u_axis[0], face.u_axis[1], face.u_axis[2]);
-            let va = IVec3::new(face.v_axis[0], face.v_axis[1], face.v_axis[2]);
+        if !rows.contains(&p.y) { continue; }
+        let center = idx_of(p) as isize;
+        for (face, &(normal, u, v)) in FACES.iter().zip(&sides) {
+            let pn = center + normal;
+            if grid[pn as usize] { continue; }
+            let along_u = [grid[(pn - u) as usize], grid[(pn + u) as usize]];
+            let along_v = [grid[(pn - v) as usize], grid[(pn + v) as usize]];
             let mut aos = [1.0f32; 4];
             for (ci, &(su, sv)) in face.uv_signs.iter().enumerate() {
-                let s1 = grid[idx_of(pn + u * su)];
-                let s2 = grid[idx_of(pn + va * sv)];
-                let cn = grid[idx_of(pn + u * su + va * sv)];
+                let s1 = along_u[usize::from(su > 0)];
+                let s2 = along_v[usize::from(sv > 0)];
+                let cn = grid[(pn + u * su as isize + v * sv as isize) as usize];
                 aos[ci] = ao_level_to_f32(compute_ao_level(s1, s2, cn));
             }
             emit_scaled_quad(
@@ -569,6 +573,8 @@ fn ao_level_to_f32(level: u8) -> f32 {
     }
 }
 
+//按角点明暗选择三角形对角线，避免阴影接缝。
+#[inline]
 #[allow(clippy::too_many_arguments)]
 fn emit_scaled_quad(
     mesh: &mut MeshData,

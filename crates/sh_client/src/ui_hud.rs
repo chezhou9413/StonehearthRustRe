@@ -592,7 +592,7 @@ pub fn draw_original_unit_frame(
                     sh_sim::installation::Delivery::AwaitingReplacement => "等待同款成品，到货后自动安装",
                     sh_sim::installation::Delivery::Relocating(_) => "等待搬迁原件",
                     sh_sim::installation::Delivery::Waiting(_) if b.requires_geomancer(&world.resources) => "等待地术师放置",
-                    sh_sim::installation::Delivery::Waiting(_) => "等待搬运成品",
+                    sh_sim::installation::Delivery::Waiting(_) => "等待建造人员取件安装",
                     sh_sim::installation::Delivery::Carrying(id) if world.citizens.iter()
                         .any(|c| c.id == id && c.anim_state == sh_sim::AnimState::CastGeomancer
                             && c.anim_time >= c.geomancer_cast_seconds(&world.resources)) => "等待居民让出召唤位置",

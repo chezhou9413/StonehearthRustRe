@@ -50,7 +50,10 @@ impl GameWorld {
 
     //供派工和生产遍历本城所有可领物品。
     pub(crate) fn free_box_items(&self, owner: u8) -> impl Iterator<Item = BoxLot> + '_ {
-        self.box_items(owner, None, None, true)
+        //空柜无需逐人核对搬运、用餐和工坊预约。
+        self.furniture.iter().any(|f| f.built && f.owner == owner
+            && f.storage.as_ref().is_some_and(|st| !st.items.is_empty()))
+            .then(|| self.box_items(owner, None, None, true)).into_iter().flatten()
     }
 
     //箱柜标识全图唯一，同轮搬运的货源和收货点共用这组停用箱柜。

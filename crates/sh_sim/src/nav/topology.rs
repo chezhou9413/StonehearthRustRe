@@ -2,6 +2,7 @@ mod boundaries;
 
 use boundaries::Boundary;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use glam::IVec3;
 use rayon::prelude::*;
@@ -11,10 +12,10 @@ use crate::voxel_world::{CHUNK_SIZE, CHUNK_VOLUME, VoxelWorld};
 // 10 游戏分钟对应的固定 Tick 冷却（1 游戏小时 = 32.4s，10m = 5.4s = 108 ticks @ 20Hz）
 pub const FAILED_TARGET_COOLDOWN_TICKS: u64 = 108;
 
-// 单个 16x16x16 分块内的局部连通分量结果
+//分块连通分量与寻路共用，编号零表示无法站立。
 #[derive(Clone, Default)]
 struct ChunkRegions {
-    comp: Vec<u16>,
+    comp: Arc<[u16]>,
     comp_count: u16,
     base_id: u32,
 }
@@ -33,8 +34,9 @@ pub struct TopologyRegions {
 }
 
 impl TopologyRegions {
-    // 增量刷新所有发生导航变更的地形分块并合并跨块连通域
+    //按变动分块更新站位，只有跨块连通图改变时才重建全图并查集。
     pub fn ensure_fresh(&mut self, world: &mut VoxelWorld) {
+        let _timing = sh_assets::profile::subsystem("地形连通性", concat!(module_path!(), "::ensure_fresh"));
         let total = world.chunks_x * world.chunks_y * world.chunks_z;
         let first_build = self.chunk_data.len() != total
             || self.chunks_x != world.chunks_x
@@ -55,12 +57,21 @@ impl TopologyRegions {
 
         let dirty = world.take_nav_changes(first_build);
         let computed: Vec<_> = dirty.par_iter().map(|&i| (i, build_chunk_regions(world, i))).collect();
-        for (i, regions) in computed {
-            if regions.comp_count == 0 {
-                self.active.remove(&i);
-                self.links[i].clear();
+        let mut graph_changed = first_build;
+        for (i, mut regions) in computed {
+            world.install_stands(i, &regions.comp);
+            let old = &self.chunk_data[i];
+            if old.comp_count == regions.comp_count {
+                //挖低地基后站位可以改变，局部区域数量不变时仍沿用原编号区间。
+                regions.base_id = old.base_id;
             } else {
-                self.active.insert(i);
+                graph_changed = true;
+                if regions.comp_count == 0 {
+                    self.active.remove(&i);
+                    self.links[i].clear();
+                } else if old.comp_count == 0 {
+                    self.active.insert(i);
+                }
             }
             self.chunk_data[i] = regions;
         }
@@ -71,8 +82,13 @@ impl TopologyRegions {
             self.affected_faces(world, &dirty)
         };
         let changed: Vec<_> = faces.par_iter().map(|&i| (i, self.boundary_links(world, i))).collect();
-        for (i, links) in changed { self.links[i] = links; }
-        self.rebuild_global_union();
+        for (i, links) in changed {
+            if self.links[i] != links {
+                self.links[i] = links;
+                graph_changed = true;
+            }
+        }
+        if graph_changed { self.rebuild_global_union(); }
         self.last_nav_revision = world.nav_revision;
     }
 
@@ -95,7 +111,42 @@ impl TopologyRegions {
         self.global_ids[self.local_gid(cidx, lx, ly, lz) as usize]
     }
 
-    // O(1) 判定两格是否位于同一可通行连通分量内
+    //只展开含指定连通区的分块。边缘块按实际站位核对，避免隔墙或隔层误判为可达。
+    pub(crate) fn touches_box(&self, region: u32, lo: IVec3, hi: IVec3) -> bool {
+        if region == 0 { return false; }
+        let side = CHUNK_SIZE as i32;
+        let size = IVec3::new(self.chunks_x as i32, self.chunks_y as i32, self.chunks_z as i32) * side;
+        let lo = lo.max(IVec3::ZERO);
+        let hi = hi.min(size - IVec3::ONE);
+        if lo.cmpgt(hi).any() { return false; }
+        let first = lo / side;
+        let last = hi / side;
+        for cy in first.y..=last.y {
+            for cz in first.z..=last.z {
+                for cx in first.x..=last.x {
+                    let i = cx as usize + self.chunks_x * (cz as usize + self.chunks_z * cy as usize);
+                    let chunk = &self.chunk_data[i];
+                    if chunk.comp_count == 0 { continue; }
+                    let base = chunk.base_id as usize;
+                    let ids = &self.global_ids[base..=base + chunk.comp_count as usize];
+                    if !ids[1..].contains(&region) { continue; }
+                    let origin = IVec3::new(cx, cy, cz) * side;
+                    let a = (lo - origin).max(IVec3::ZERO);
+                    let b = (hi - origin).min(IVec3::splat(side - 1));
+                    for y in a.y..=b.y {
+                        for z in a.z..=b.z {
+                            let row = (y as usize * CHUNK_SIZE + z as usize) * CHUNK_SIZE;
+                            if chunk.comp[row + a.x as usize..=row + b.x as usize].iter()
+                                .any(|&local| local != 0 && ids[local as usize] == region) { return true; }
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    //判定两格是否位于同一可通行连通分量内。
     #[inline]
     pub fn are_connected(&self, a: IVec3, b: IVec3) -> bool {
         let ra = self.region_of(a);
@@ -260,7 +311,7 @@ fn build_chunk_regions(world: &VoxelWorld, cidx: usize) -> ChunkRegions {
     }
 
     ChunkRegions {
-        comp,
+        comp: comp.into(),
         comp_count: next_id,
         base_id: 0,
     }
