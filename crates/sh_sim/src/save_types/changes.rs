@@ -72,6 +72,7 @@ pub struct WorldDomainDelta {
     workshops: Vec<(usize, WorkshopQueue)>,
     mod_counters: Option<HashMap<String, i64>>,
     mod_components: Vec<(u64, Option<crate::mod_components::Fields>)>,
+    mod_needs: Vec<(u32, Option<Vec<u32>>)>,
     work_cooldowns: Option<std::collections::BTreeMap<u32, std::collections::BTreeMap<usize, u64>>>,
     mod_battle: Vec<(u64, Option<crate::mod_combat::Entry>)>,
     mod_text: Option<std::collections::BTreeMap<String, String>>,
@@ -104,6 +105,7 @@ impl WorldDomainSnapshot {
             new_ores: ores.to_vec(),
             mod_battle: self.mod_battle.changes(&world.mod_state.battle),
             mod_components: self.mod_components.changes(&world.mod_state.components),
+            mod_needs: self.mod_needs.changes(&world.mod_state.needs),
             mod_counters: (self.mod_counters != world.mod_counters).then(|| {
                 self.mod_counters.clone_from(&world.mod_counters);
                 self.mod_counters.clone()
@@ -142,7 +144,7 @@ impl WorldDomainSnapshot {
             maker_names,
         };
         let any = !delta.new_ores.is_empty() || !delta.mod_battle.is_empty() || delta.work_cooldowns.is_some()
-            || !delta.mod_components.is_empty() || delta.mod_counters.is_some() || delta.mod_text.is_some()
+            || !delta.mod_components.is_empty() || !delta.mod_needs.is_empty() || delta.mod_counters.is_some() || delta.mod_text.is_some()
             || !delta.workshops.is_empty() || delta.maker_names.is_some() || delta.crafted_items.is_some()
             || delta.props.is_some() || delta.harvest_nodes.is_some()
             || delta.dropped_items.is_some() || delta.stockpile_zones.is_some()
@@ -281,6 +283,7 @@ impl GameWorld {
             *self.workshops.get_mut(idx).ok_or("城镇同步的工坊编号无效")? = queue;
         }
         if !delta.mod_components.is_empty() { self.mod_state.components.apply(delta.mod_components); }
+        self.mod_state.needs.apply(delta.mod_needs);
         if let Some(values) = delta.mod_counters { self.mod_counters = values; }
         self.mod_state.battle.apply(delta.mod_battle);
         if let Some(timers) = delta.work_cooldowns { self.mod_state.work_cooldowns = timers; }
@@ -292,7 +295,7 @@ impl GameWorld {
         }
         if plots {
             self.farm_lookup.clear();
-            self.farm_lookup.extend(self.farm_plots.iter().map(|p| (p.cell.x, p.cell.z)));
+            self.farm_lookup.extend(self.farm_plots.iter().map(|p| (p.cell, p.zone_id)));
         }
         if occupancy { self.rebuild_map_occupancy(); }
         self.ledger.mark_dirty();

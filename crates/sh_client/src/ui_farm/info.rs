@@ -53,7 +53,7 @@ pub(super) fn lock_reason(crop: &CropDef, staff: FarmerStaff) -> Option<String> 
 
 //返回当前生态下的适宜季节短文本，未限定季节时返回空串。
 pub(super) fn season_names(world: &GameWorld, crop: &CropDef) -> String {
-    let Some(list) = crop.preferred_by_biome.get(&world.biome) else {
+    let Some(list) = crop.preferred_by_biome.get(&world.biome).or_else(|| crop.preferred_by_biome.get(&world.biome.base())) else {
         return String::new();
     };
     list.iter().map(|s| s.label()).collect::<Vec<_>>().join("、")
@@ -61,7 +61,7 @@ pub(super) fn season_names(world: &GameWorld, crop: &CropDef) -> String {
 
 //整理当前生态与当前季节下的生长速率说明。
 pub(super) fn season_tooltip_line(world: &GameWorld, crop: &CropDef) -> (String, bool) {
-    let biome = world.biome.label();
+    let biome = world.resources.biome_label(world.biome);
     let cur = world.season.label();
     let preferred = crop.is_preferred_in_biome(world.biome, world.season);
     let names = season_names(world, crop);
@@ -206,6 +206,9 @@ pub(super) fn draw_slot_hover(
         ui.colored_label(COLOR_WARN, text);
     }
     if let Some(h) = stats.next_mature_hours { ui.label(format!("预计最早成熟 {}", duration(h))); }
+    if stats.renewing_cells > 0 {
+        ui.label(format!("留株再生 {} 株，其中 {} 株当季休眠", stats.renewing_cells, stats.dormant_cells));
+    }
     if let Some(h) = stats.first_rot_hours { ui.colored_label(COLOR_WARN, format!("预计最早枯萎 {}", duration(h))); }
     if world.town(zone.owner).inventory_full() && stats.mature_cells > 0 {
         ui.colored_label(COLOR_ERR, "满仓时不能装新篮，仍可续装半篮和清理枯株。");

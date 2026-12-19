@@ -23,8 +23,8 @@ impl GameWorld {
         for (item, count) in demand.fixtures {
             needs.push(Need { item, material: None, count });
         }
-        for mat in BuildMaterial::ALL {
-            let count = demand.materials[mat as usize];
+        for mat in self.resources.building_materials() {
+            let count = demand.materials[mat.slot()];
             if count > 0 {
                 needs.push(Need { item: self.resources.building_resource(mat).id, material: Some(mat), count });
             }

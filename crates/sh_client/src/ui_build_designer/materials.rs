@@ -50,7 +50,8 @@ fn select_tab(state: &mut UiState, tool: ToolMode, tab: Tab, assets: &AssetDatab
 fn resources(assets: &AssetDatabase, tab: Tab, sampled: Option<BuildMaterial>)
     -> impl Iterator<Item = BuildMaterial> + '_ {
     [BuildMaterial::Wood, BuildMaterial::ClayBrick, BuildMaterial::Stone, BuildMaterial::Clay]
-        .into_iter().filter(move |mat| sampled == Some(*mat) || !assets.brushes.palette(tab.kind(), *mat).is_empty())
+        .into_iter().chain(assets.brushes.materials().skip(BuildMaterial::CORE.len()))
+        .filter(move |mat| sampled == Some(*mat) || !assets.brushes.palette(tab.kind(), *mat).is_empty())
 }
 
 //同一原料下，吸管附带原料后缀的色号也与色板中对应的纯色匹配。

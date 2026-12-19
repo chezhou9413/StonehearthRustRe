@@ -1,4 +1,6 @@
 mod area;
+mod camp;
+mod combat_orders;
 mod draft_tools;
 mod draft_arrows;
 mod draft_drag;
@@ -238,7 +240,7 @@ impl GameApp {
         renderer.post_effects = [settings.ssao, settings.bloom, settings.smaa];
 
         let save_slots = list_save_slots(&self.paths.root);
-        let saved_templates = crate::build_editor::load_saved_templates(&self.paths.root);
+        let saved_templates = crate::build_editor::load_saved_templates(&self.paths.root, &world.resources);
         let last_autosave_day = world.calendar.total_day();
         let brush_cache = assets.brushes.cache();
         locales.commit();
@@ -713,6 +715,13 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
     let Some(cursor) = state.cursor_pixels() else { return };
     let Some((ray_o, ray_d)) = state.cursor_ray() else { return };
     state.hover_hit = state.pointer_terrain_hit(ray_o, ray_d);
+    if let Some(picker) = &mut state.ui_state.mod_picker {
+        if let Some(hit) = state.hover_hit && picker.add(hit.cell + IVec3::Y) {
+            let cmd = state.ui_state.mod_picker.take().unwrap().finish();
+            dispatch_player_command(state, cmd);
+        }
+        return;
+    }
     state.renderer.scene.sync(&state.world, assets, &state.models);
 
     match state.tool {
@@ -730,8 +739,7 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
             state.ui_state.active_draft.select_part(None);
             state.ui_state.custom_build.close_drawer(crate::ui_build::BuildDrawer::Materials);
             state.ui_state.open_submenu = None;
-            state.selected = pick_world_target(&state.world, assets, &state.renderer, &state.models,
-                state.motion.display_time(state.world.sim_time), ray_o, ray_d, state.hover_hit, state.camera.far);
+            state.selected = pick_world_target(state, assets, ray_o, ray_d, state.hover_hit);
             if let Some(SelectedTarget::DroppedItem(id)) = state.selected
                 && let Some(d) = state.world.dropped_items.iter().find(|d| d.id == id)
                 && d.reserved_by.is_none() && state.world.drop_owner(d) == state.remote_client.as_ref().map_or(0, |r| r.local_player_id)
@@ -744,32 +752,7 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
                 state.audio.play_ui(SfxKind::UiClick);
             }
         }
-        ToolMode::PlaceCampBanner => {
-            if let Some(hit) = state.hover_hit {
-                let ground = hit.cell + hit.normal;
-                if hit.normal == IVec3::Y && state.world.camp_hearth_cell(ground).is_ok() {
-                    let cell = ground.to_array();
-                    let cmd = if state.world.viewer == 0 {
-                        PlayerCommand::PlaceCampBanner {
-                            cell,
-                            banner_style: state.world.pending_embark.as_ref().map_or(0, |p| p.banner_buff_idx),
-                        }
-                    } else {
-                        PlayerCommand::PlaceGuestCamp {
-                            cell,
-                            loadout_key: state.embark.loadout_key.clone(), roster_seed: state.embark.world_seed,
-                        }
-                    };
-                    dispatch_player_command(state, cmd);
-                    if state.world.viewer == 0 && state.world.is_camp_placed {
-                        state.tool = ToolMode::Select;
-                        state.audio.play_ui(SfxKind::UiConfirm);
-                    }
-                } else {
-                    state.audio.play_ui(SfxKind::UiCancel);
-                }
-            }
-        }
+        ToolMode::PlaceCampBanner | ToolMode::MoveCampProp(_) => state.submit_camp(),
         ToolMode::Harvest
         | ToolMode::MineTunnel
         | ToolMode::MineCustom
@@ -788,8 +771,7 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
         | ToolMode::Cancel => {
             // 单击树冠或石体时以该资源所占格为起点。
             let resource_cell = if matches!(state.tool, ToolMode::Harvest | ToolMode::ClearItem | ToolMode::Cancel)
-                && let Some(SelectedTarget::HarvestNode(id)) = pick_world_target(&state.world, assets, &state.renderer,
-                    &state.models, state.motion.display_time(state.world.sim_time), ray_o, ray_d, state.hover_hit, state.camera.far)
+                && let Some(SelectedTarget::HarvestNode(id)) = pick_world_target(state, assets, ray_o, ray_d, state.hover_hit)
             {
                 state.world.harvest_node(id).map(|node| node.cell - IVec3::Y)
             } else {
@@ -843,31 +825,12 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
             state.audio.play_ui(SfxKind::UiConfirm);
         }
         ToolMode::PartyDefend | ToolMode::PartyAttack | ToolMode::PartyMove => {
-            let target = pick_world_target(&state.world, assets, &state.renderer, &state.models,
-                state.motion.display_time(state.world.sim_time), ray_o, ray_d, state.hover_hit, state.camera.far);
-            let entity = match (state.tool, target) {
-                (ToolMode::PartyAttack, Some(SelectedTarget::Hostile(id))) => state.world.hostiles.iter()
-                    .find(|m| m.id == id).map(|m| (id, m.pos)),
-                (ToolMode::PartyDefend, Some(SelectedTarget::Citizen(id))) => state.world.citizens.iter()
-                    .find(|c| c.id == id && c.owner == state.world.viewer).map(|c| (id, c.pos.to_array())),
+            let target = match state.tool {
+                ToolMode::PartyAttack => state.aim_enemy(assets, ray_o, ray_d).map(SelectedTarget::Hostile),
+                ToolMode::PartyDefend => pick_world_target(state, assets, ray_o, ray_d, state.hover_hit),
                 _ => None,
             };
-            let ground = state.hover_hit.map(|hit| ((hit.cell + hit.normal).as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array());
-            if let Some(target_pos) = entity.map(|(_, p)| p).or(ground) {
-                let party_idx = state.ui_state.selected_party_idx;
-                let citizen_id = state.ui_state.ordering_citizen.take();
-                let order_kind = match state.tool {
-                    ToolMode::PartyDefend => 1,
-                    ToolMode::PartyAttack => 2,
-                    _ => 4,
-                };
-                dispatch_player_command(state, PlayerCommand::SetPartyOrder {
-                    party_idx, citizen_id, order_kind, target_pos, target_id: entity.map(|(id, _)| id),
-                });
-                state.selected = Some(citizen_id.map(SelectedTarget::Citizen).unwrap_or(SelectedTarget::Party(party_idx)));
-                state.tool = ToolMode::Select;
-                state.audio.play_ui(SfxKind::BannerGrab);
-            }
+            state.issue_order(state.ui_state.selected_party_idx, state.ui_state.ordering_citizen, state.tool, target);
         }
         ToolMode::SignalPing => {
             if let Some(hit) = state.hover_hit {
@@ -904,7 +867,7 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
                 state.audio.play_ui(SfxKind::BuildError);
             }
         },
-        ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) => {
+        ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_) => {
             let Some(target) = state.furniture_target() else {
                 placement::show_error(state, sh_sim::installation::PlacementError::InvalidLocation.message());
                 return;
@@ -934,7 +897,7 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
 fn clamped_marquee_end(state: &RunningState, start: IVec2, raw_end: IVec2) -> IVec2 {
     let tool = state.tool;
     let max_side = match tool {
-        ToolMode::Farm => 11,
+        ToolMode::Farm => state.world.crops.underfarm.as_ref().map_or(11, |u| i32::from(u.max_side).max(11)),
         ToolMode::Harvest | ToolMode::ZoneTrapping | ToolMode::ZonePasture => 50,
         ToolMode::MineTunnel | ToolMode::MineCustom => state.world.resources.construction_rules().mine_max_length,
         ToolMode::BuildCustomRoom
@@ -988,6 +951,7 @@ fn finish_left_drag(state: &mut RunningState, assets: &AssetDatabase) {
             PlayerCommand::CreateFarmRect {
                 a: a.to_array(),
                 b: b.to_array(),
+                floor_y: area.min.y + 1,
             },
         );
         return;
@@ -1173,6 +1137,7 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
                         FarmChangeError::MissingField => "农田已撤销或不属于本城，请重新选择。".to_owned(),
                         FarmChangeError::MissingCrop => "当前内容包找不到这种作物，请重新选种。".to_owned(),
                         FarmChangeError::SeedRequired => "需要先使用对应种子解锁这种作物。".to_owned(),
+                        FarmChangeError::WrongField => "这种作物不能在当前农田中种植。".to_owned(),
                         FarmChangeError::LevelRequired(level) => format!("需要至少一名 Lv.{level} 农夫才能播种。"),
                     };
                     state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
@@ -1503,6 +1468,7 @@ fn tick_and_render(
         state.tool = if state.world.is_camp_placed {
             ToolMode::Select
         } else {
+            state.ui_state.placement_rot_steps = 0;
             ToolMode::PlaceCampBanner
         };
         state.reset_world_input();
@@ -1523,7 +1489,11 @@ fn tick_and_render(
     }
 
     let tower_view = matches!(state.stress_bench.phase, StressBenchPhase::Construction(_, ConstructionTest::Tower));
-    state.camera.update(cam_dt, &state.world.terrain, tower_view);
+    let slice = match state.ui_state.vision.mode {
+        crate::terrain_vision::TerrainMode::Slice(y) if state.screen == ScreenState::InGame => Some(y),
+        _ => None,
+    };
+    state.camera.update(cam_dt, &state.world.terrain, tower_view, slice);
     if state.screen == ScreenState::InGame {
         state.update_world_pointer();
         state.preview_drag(assets);
@@ -1595,6 +1565,7 @@ fn tick_and_render(
         if state.world.players.iter().any(|p| p.player_id == my_pid && !p.is_camp_placed) {
             let seed = state.world.world_seed.wrapping_add(u32::from(my_pid));
             state.embark = state.world.guest_roster(my_pid, seed);
+            state.ui_state.placement_rot_steps = 0;
             state.tool = ToolMode::PlaceCampBanner;
         }
         state.screen = ScreenState::InGame;
@@ -1706,16 +1677,16 @@ fn tick_and_render(
     template_preview::update_preview(state, assets);
     let preview_tool = state.tool;
     //炉火预览和指针提示复用同一落点，避免一帧内重复搜索地表。
-    let camp = if preview_tool == ToolMode::PlaceCampBanner && state.pointer_in_world()
+    let mut camp = if matches!(preview_tool, ToolMode::PlaceCampBanner | ToolMode::MoveCampProp(_)) && state.pointer_in_world()
         && !state.right_dragging && !state.middle_dragging {
-        state.hover_hit.map(|hit| {
-            if hit.normal != IVec3::Y { return Err("请指向地面上表面"); }
-            state.world.camp_hearth_cell(hit.cell + hit.normal)
-        })
+        state.hover_hit.map(|hit| state.camp_target(hit))
     } else { None };
     let (mut furn_preview, placement_tip) = if let Some(result) = camp {
         let hint = match result {
-            Ok(_) => ("左键放置营旗和炉火".to_owned(), egui::Color32::from_rgb(163, 237, 226)),
+            Ok(_) => {
+                let action = if preview_tool == ToolMode::PlaceCampBanner { "左键放置营旗和炉火" } else { "左键确认移动" };
+                (format!("{action}，{}", state.settings.rotation_hint()), egui::Color32::from_rgb(163, 237, 226))
+            }
             Err(text) => (text.to_owned(), egui::Color32::LIGHT_RED),
         };
         (None, Some(hint))
@@ -1728,9 +1699,15 @@ fn tick_and_render(
         .as_ref()
         .map(|r| (r.state, r.server_addr.as_str(), r.rtt_ms));
     let hover_cell = state.hover_hit.map(|h| h.cell);
+    if state.screen != ScreenState::InGame || state.tool != ToolMode::Select {
+        state.ui_state.mod_picker = None;
+    }
     let ui_start = Instant::now();
     let mut full_output = state.egui_ctx.run(raw_input, |ctx| {
         if state.screen == ScreenState::InGame {
+            if let Some(picker) = &state.ui_state.mod_picker {
+                picker.draw(ctx, state.camera.view_proj(), hover_cell.map(|p| p + IVec3::Y));
+            }
             state.draft_arrows.draw(ctx, assets, state.camera.view_proj(), &handles, hovered_handle);
             if let Some(hint) = state.ui_state.custom_build.wall_hint {
                 let draft = &state.ui_state.active_draft;
@@ -2263,6 +2240,12 @@ fn tick_and_render(
     }
 
     // 执行全部统一权威玩家指令（若为客机则经网络上报服务端，单人/房主直接本地执行）
+    if let Some(picker) = ui_actions.mod_picker && state.screen == ScreenState::InGame
+        && state.tool != ToolMode::PlaceCampBanner {
+        state.clear_marquee();
+        state.tool = ToolMode::Select;
+        state.ui_state.mod_picker = Some(picker);
+    }
     for cmd in ui_actions.player_commands {
         dispatch_player_command(state, cmd);
     }
@@ -2369,6 +2352,7 @@ fn tick_and_render(
     }
     if state.screen != ScreenState::InGame || preview_tool != state.tool {
         furn_preview = None;
+        camp = None;
         template_preview::update_preview(state, assets);
     }
     let mesh_start = Instant::now();
@@ -2389,7 +2373,7 @@ fn tick_and_render(
         state.renderer.scene.doors.update(&state.world, &state.motion, &state.audio);
         state.renderer.scene.building_alerts.update(&state.world, assets, now, &state.audio);
     }
-    let fixture_valid = furn_preview.as_ref().is_some_and(|f| f.problem.is_none());
+    let fixture_valid = matches!(camp, Some(Ok(_))) || furn_preview.as_ref().is_some_and(|f| f.problem.is_none());
     let (hovered, draft_hit) = state.update_cursor_shape(assets, cursor_icon, hovered_handle.is_some(), fixture_valid);
     let selection = crate::renderer::EntitySelection { hovered,
         selected: if state.screen == ScreenState::InGame { state.selected } else { None } };
@@ -2400,6 +2384,7 @@ fn tick_and_render(
         state.world.ladder_column(hit.cell, normal).map(|(base, height)| (base, normal, height))
     });
     let party_banner_preview = state.hover_hit.filter(|_| state.screen == ScreenState::InGame).and_then(|hit| {
+        if state.tool == ToolMode::PartyAttack && matches!(hovered, Some(SelectedTarget::Hostile(_))) { return None; }
         let cell = hit.cell + hit.normal;
         let marker = match state.tool {
             ToolMode::PartyDefend | ToolMode::PartyAttack | ToolMode::PartyMove => state.ui_state.selected_party_idx,
@@ -2423,6 +2408,7 @@ fn tick_and_render(
         &mut state.particles,
         selection,
         furn_preview.as_ref(),
+        camp.and_then(Result::ok),
         ladder_preview,
         party_banner_preview,
         state.template_preview.as_ref().and_then(template_preview::TemplatePreview::drawing),
@@ -2468,7 +2454,7 @@ fn dispatch_player_command(state: &mut RunningState, cmd: PlayerCommand) {
 }
 
 //按当前工具绘制营地占地或单格放置光标。
-fn build_overlays(state: &RunningState, camp: Option<Result<IVec3, &'static str>>) -> Vec<OverlayBox> {
+fn build_overlays(state: &RunningState, camp: Option<Result<crate::renderer::CampPreview, &'static str>>) -> Vec<OverlayBox> {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::build_overlays"));
     let mut overlays = Vec::new();
     if state.screen != ScreenState::InGame {
@@ -2476,32 +2462,13 @@ fn build_overlays(state: &RunningState, camp: Option<Result<IVec3, &'static str>
     }
 
     //单个实体落址保留紧贴目标面的光标，区域工具由地图标记管线绘制。
-    if matches!(
-        state.tool,
-        ToolMode::PlaceCampBanner | ToolMode::Place
-    )
-        && let Some(hit) = state.hover_hit
-    {
-        let base = (hit.cell + hit.normal).as_vec3();
-        if state.tool == ToolMode::PlaceCampBanner {
-            let Some(hearth) = camp else { return overlays; };
-            if let Ok(h) = hearth {
-                for dz in -1..=1 {
-                    for dx in -1..=1 {
-                        overlays.push(OverlayBox {
-                            transform: Mat4::from_translation(h.as_vec3() + Vec3::new(dx as f32, 0.0, dz as f32)),
-                            color: [0.95, 0.78, 0.22, 0.36],
-                        });
-                    }
-                }
-            }
+    if let Some(hit) = state.hover_hit {
+        let cell = hit.cell + hit.normal;
+        if let Some(result) = camp {
+            state.camp_overlays(cell, result, &mut overlays);
+        } else if state.tool == ToolMode::Place {
             overlays.push(OverlayBox {
-                transform: Mat4::from_translation(base),
-                color: if hearth.is_ok() { [0.30, 0.85, 1.0, 0.45] } else { [1.0, 0.12, 0.07, 0.62] },
-            });
-        } else {
-            overlays.push(OverlayBox {
-                transform: Mat4::from_translation(base),
+                transform: Mat4::from_translation(cell.as_vec3()),
                 color: [0.35, 0.88, 1.0, 0.28],
             });
         }

@@ -101,6 +101,7 @@ impl GameWorld {
             0,
             IVec3::new(cx - 44, camp_y, cz),
             IVec3::new(cx - 44, camp_y, cz + 5),
+            0,
         );
 
         on_progress(0.38, "正在武装 500 名全战职守军（骑士/步兵/弓手/牧师）...");

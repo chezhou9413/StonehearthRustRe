@@ -1,0 +1,9 @@
+{
+  "mixins": "stonehearth:blacksmith:forge",
+  "entity_data": {
+    "stonehearth:catalog": {
+      "display_name": "炼钢坩埚",
+      "description": "每炉消耗两单位燃料，搬运工会从城镇库存补充煤块。"
+    }
+  }
+}

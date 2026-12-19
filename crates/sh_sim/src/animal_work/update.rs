@@ -78,7 +78,8 @@ impl GameWorld {
             if zone.breeding.is_none() && zone.can_breed(count) {
                 //新生个体尚未加入本步的分组，但已经参与下一轮繁育计时。
                 let herd = rows.members(pasture_id).chain(newborn).map(|i| &self.livestock[i]);
-                zone.start_breeding(self.tick_count, count, herd, def, &resources);
+                let rate = resources.habitats.pastures[self.biome.slot as usize][zone.animal_kind.unwrap().index()].breeding;
+                zone.start_breeding(self.tick_count, count, herd, def, &resources, rate);
             }
         }
         self.herd_rows = rows;

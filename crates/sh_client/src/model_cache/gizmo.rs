@@ -10,7 +10,7 @@ pub(crate) struct GizmoModel {
     idle: RigAnimation,
     active: RigAnimation,
     spent: Option<RigAnimation>,
-    projectile: Option<(&'static str, String, bool)>,
+    projectile: Option<(String, String, bool)>,
     trigger: f32,
     scale: f32,
 }
@@ -34,11 +34,11 @@ impl GizmoModel {
             let rotating = spec.rotating.contains(&part.bone_name);
             (part, rotating)
         }).collect();
-        let projectile = if let (Some(bone), Some(launch)) = (&spec.attachment, spec.projectile) {
+        let projectile = if let (Some(bone), Some(launch)) = (&spec.attachment, &spec.projectile) {
             let effect = assets.registry.load_merged_json(&assets.vfs, &spec.idle).map_err(|e| e.to_string())?;
             let show_idle = effect["tracks"].as_object().is_some_and(|tracks| tracks.iter().any(|(name, t)|
                 !name.starts_with('_') && t["type"] == "attach_item_effect" && t["bone"] == bone.as_str()));
-            Some((launch.kind.entity_uri(), bone.clone(), show_idle))
+            Some((launch.entity.clone(), bone.clone(), show_idle))
         } else { None };
         Ok((mesh, Self {
             parts, origin: entry.model_origin / entry.scale, idle, active, spent, projectile,

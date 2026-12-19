@@ -333,7 +333,7 @@ impl BuildingRules {
         }
         for style in [&mut rules.ascendancy, &mut rules.rayyas_children, &mut rules.northern_alliance] {
             for (kind, name) in [(BuildVoxelKind::Wall, &style.wall), (BuildVoxelKind::Roof, &style.roof)] {
-                if !BuildMaterial::ALL.into_iter().any(|m| brushes.palette(kind, m).iter().any(|b| b.uri == *name)) {
+                if !brushes.materials().any(|m| brushes.palette(kind, m).iter().any(|b| b.uri == *name)) {
                     return Err(AssetError::Definition(format!("sh_core:building 引用了未加载的画刷 {name}")));
                 }
             }

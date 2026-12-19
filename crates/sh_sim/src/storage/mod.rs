@@ -1,4 +1,5 @@
 pub mod containers;
+pub mod fuel;
 pub mod ledger;
 mod stockpiles;
 

@@ -189,7 +189,7 @@ pub(super) fn select(size: IVec2, offset: IVec2, bp: &VanillaWorldBlueprint, cat
     let remaining = catalog.categories.iter().map(|c| {
         if c.limits.is_empty() { usize::MAX } else { c.limits[roll(&mut state, c.limits.len())] }
     }).collect();
-    let enabled = catalog.entries.iter().map(|s| s.supports(bp.biome) && s.weight > 0.0).collect();
+    let enabled = catalog.entries.iter().map(|s| s.supports(bp.biome, &bp.biome_id) && s.weight > 0.0).collect();
     let mut selection = Selection { catalog, remaining, enabled, state };
     let mut tiles = Vec::new();
     for z in 0..size.y / MAP_TILE as i32 {

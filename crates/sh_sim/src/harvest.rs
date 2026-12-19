@@ -39,7 +39,7 @@ impl HarvestIndex {
 
     //联机同步和采集结束共用这一处登记，计时变化不会重复排入队列。
     pub(crate) fn sync_activity(&mut self, node: &HarvestNode) {
-        if node.harvest_owner.is_some() && !node.depleted {
+        if node.harvest_owner.is_some() {
             self.marked.insert(node.id);
         } else {
             self.marked.remove(&node.id);
@@ -57,13 +57,14 @@ impl HarvestIndex {
         if owner.is_none() {
             node.reserved_by = None;
             node.clear_permanently = false;
+            node.plan = None;
             node.uproot = false;
         }
         self.sync_activity(node);
     }
 
     //只推进已经枯竭且可再生的植物。
-    pub(crate) fn step_regrow(&mut self, nodes: &mut [HarvestNode], dt: f32) {
+    pub(crate) fn step_regrow(&mut self, nodes: &mut [HarvestNode], dt: f32, requests: &mut [crate::scheduler::LaborRequests]) {
         self.regrowing.retain(|&id| {
             let node = &mut nodes[self.ids.get(id).expect("再生的采集点应存在")];
             node.regrow_timer -= dt;
@@ -71,8 +72,9 @@ impl HarvestIndex {
             node.depleted = false;
             node.durability = 1.0;
             node.regrow_timer = 0.0;
-            node.harvest_owner = None;
-            node.reserved_by = None;
+            if node.uproot && let Some(owner) = node.harvest_owner {
+                requests[owner as usize].harvest += 1;
+            }
             false
         });
     }
@@ -120,7 +122,7 @@ impl GameWorld {
     pub(crate) fn reserved_harvest(&self, id: u32, worker: &crate::Citizen) -> Option<usize> {
         self.harvest_index.ids.get(id).filter(|&i| {
             let node = &self.harvest_nodes[i];
-            node.reserved_by == Some(worker.id) && node.harvest_owner == Some(worker.work_player()) && !node.depleted
+            node.reserved_by == Some(worker.id) && node.harvest_owner == Some(worker.work_player()) && node.ready_for_work()
         })
     }
 
@@ -155,8 +157,8 @@ impl GameWorld {
                 if (min.y..max.y).any(|y| {
                     let p = IVec3::new(x, y, z);
                     self.is_plot_blocked_by_obstacle(p) || self.stockpile_lookup.contains_key(&p)
-                }) || self.farm_lookup.contains(&(x, z)) && self.terrain.surface_y(x, z)
-                    .is_some_and(|ground| (min.y..max.y).contains(&(ground + 1)))
+                        || self.farm_lookup.contains_key(&p)
+                })
                 {
                     return false;
                 }
@@ -230,6 +232,7 @@ impl GameWorld {
             harvest_owner: None,
             uproot: false,
             clear_permanently: false,
+            plan: None,
             reserved_by: None,
         };
         if let Some((start, end)) = collision {
@@ -249,14 +252,15 @@ impl GameWorld {
     }
 
     //收起整株与普通采摘共用派工和取消流程，服务端重新检查植株归属及预约。
-    pub(crate) fn request_uproot(&mut self, owner: u8, node_id: u32) {
+    pub(crate) fn request_uproot(&mut self, owner: u8, node_id: u32, target: Option<u32>) {
         let Some(i) = self.harvest_index.ids.get(node_id) else { return; };
         let node = &mut self.harvest_nodes[i];
         if node.harvest_owner.is_some() || node.reserved_by.is_some()
             || node.transplant_item(&self.resources, self.biome, owner).is_none() { return; }
         node.uproot = true;
+        node.plan = target.map(crate::resources::HarvestPlan::Transplant);
         self.harvest_index.set_marked(node, Some(owner));
-        self.labor_requests[owner as usize].harvest += 1;
+        if !node.depleted { self.labor_requests[owner as usize].harvest += 1; }
     }
 
     //移除已经解除通行碰撞的采集物并释放占地。
@@ -274,11 +278,12 @@ impl GameWorld {
             let (lo, hi) = node.occupied_bounds();
             self.terrain.update_harvest_space(lo, hi, false);
             for cell in node.footprint_cells() {
-                if self.farm_lookup.contains(&(cell.x, cell.y))
-                    && let Some(plot) = self.farm_plots.iter().find(|p| p.cell.x == cell.x
-                        && p.cell.z == cell.y && (lo.y..hi.y).contains(&p.cell.y))
-                {
-                    self.farm_requests[plot.owner as usize] = true;
+                for y in lo.y..hi.y {
+                    if let Some(id) = self.farm_zone_at(IVec3::new(cell.x, y, cell.y))
+                        && let Ok(i) = self.farm_zones.binary_search_by_key(&id, |z| z.id)
+                    {
+                        self.farm_requests[self.farm_zones[i].owner as usize] = true;
+                    }
                 }
             }
         }
@@ -287,6 +292,8 @@ impl GameWorld {
     //普通采集改成永久清障时，原采集者未必能接这项工作。
     pub(crate) fn mark_for_clearing(&mut self, index: usize, owner: u8) {
         let node = &mut self.harvest_nodes[index];
+        if !node.can_clear(owner) || node.uproot { return; }
+        node.plan = None;
         if node.harvest_owner.is_none() { self.harvest_index.set_marked(node, Some(owner)); }
         if node.clear_permanently { return; }
         node.clear_permanently = true;
@@ -296,32 +303,22 @@ impl GameWorld {
         }
     }
 
-    //仅清理实际穿过田垄的植株，枯竭的植物立即移除。
-    pub(crate) fn clear_harvest_obstacles(&mut self, owner: u8, min: IVec3, max: IVec3) {
-        self.clear_matching_harvest(owner, |node| {
-            let (start, end) = node.occupied_bounds();
-            start.cmple(max).all() && end.cmpgt(min).all()
-        });
+    //单株命令按编号派发，避免同一列不同高度的其他植株被误清。
+    pub(crate) fn request_clear_node(&mut self, owner: u8, id: u32) {
+        if let Some(i) = self.harvest_index.ids.get(id) {
+            self.mark_for_clearing(i, owner);
+        }
     }
 
     //返回仍需居民清理的障碍，供工地等待指定对象。
     pub(crate) fn clear_matching_harvest(&mut self, owner: u8, matches: impl Fn(&crate::HarvestNode) -> bool) -> Vec<u32> {
         let mut pending = Vec::new();
-        let mut removed = BTreeSet::new();
         for i in 0..self.harvest_nodes.len() {
             let node = &self.harvest_nodes[i];
             if !matches(node) { continue; }
-            if node.depleted {
-                if let Some((mn, mx)) = node.collision_bounds() {
-                    self.terrain.remove_collision_box(mn, mx);
-                }
-                removed.insert(node.id);
-            } else {
-                pending.push(node.id);
-                self.mark_for_clearing(i, owner);
-            }
+            pending.push(node.id);
+            self.mark_for_clearing(i, owner);
         }
-        self.finish_harvest_removals(&removed);
         pending
     }
 

@@ -1,12 +1,20 @@
 use crate::ui::SelectedTarget;
 use glam::{IVec3, Vec3};
 use sh_assets::AssetDatabase;
-use sh_sim::{GameWorld, HarvestKind, VoxelRayHit};
+use sh_sim::{HarvestKind, VoxelRayHit};
 
 impl super::RunningState {
     //离开视野时取消追踪，认领和放归时保留同一个体的选中框。
     pub(super) fn sync_selected_unit(&mut self) {
         let id = match self.selected {
+            Some(SelectedTarget::CampProp(id)) => {
+                if !self.world.props.iter().any(|p| p.id == id) { self.selected = None; }
+                return;
+            }
+            Some(SelectedTarget::HarvestNode(id)) => {
+                if self.world.harvest_node(id).is_none() { self.selected = None; }
+                return;
+            }
             Some(SelectedTarget::Hostile(id)) => {
                 if !self.world.hostiles.iter().any(|m| m.id == id && m.hp > 0.0 && self.world.hostile_in_view(m)) {
                     self.selected = None;
@@ -45,19 +53,58 @@ impl super::RunningState {
     }
 }
 
+//按画面中的插值位置拾取敌人。重叠时优先瞄准中心更靠近射线的目标，同线时取前方。
+pub(super) fn pick_hostile(
+    state: &super::RunningState, assets: &AssetDatabase, origin: Vec3, dir: Vec3, limit: f32,
+) -> Option<(u32, f32)> {
+    let world = &state.world;
+    let mut best = (f32::INFINITY, limit);
+    let mut picked = None;
+    for m in &world.hostiles {
+        if m.hp <= 0.0 || m.kind == sh_sim::MonsterKind::TitanGary || !world.hostile_in_view(m) { continue; }
+        let p = state.motion.sample(m.id, crate::motion::Pose::hostile(m)).pos;
+        if !state.renderer.mining_cut.entity_visible(p.floor().as_ivec3()) { continue; }
+        let (miss, distance) = if m.kind.is_tentacle()
+            && let Some(t) = world.campaigns.titan.tentacles.iter().find(|t| t.unit == m.id)
+            && let Some(frame) = state.models.tentacle_frame(t, &assets.vanilla.tentacles, state.motion.display_time(world.sim_time))
+        {
+            //触手各节按实际骨骼包围盒命中，局部射线保留世界距离。
+            let Some(hit) = frame.rig.parts.iter().filter_map(|part| {
+                let local = frame.bone(&part.bone_name).inverse();
+                ray_box_hit(local.transform_point3(origin), local.transform_vector3(dir),
+                    part.mesh.model_min, part.mesh.model_max)
+            }).min_by(f32::total_cmp) else { continue };
+            (0.0, hit)
+        } else {
+            let radius = if m.kind.is_boss() { 2.4 } else { 1.4 };
+            let center = p + Vec3::Y * radius;
+            let Some(hit) = ray_sphere_hit(origin, dir, center, radius) else { continue };
+            let delta = center - origin;
+            (delta.cross(dir).length_squared() / delta.length_squared().max(1.0), hit)
+        };
+        if distance <= limit && (miss, distance) < best {
+            best = (miss, distance);
+            picked = Some((m.id, distance));
+        }
+    }
+    picked
+}
+
 //按射线进入可见实体的距离择近，地形和已砌筑的建筑体素会遮挡其后的目标。
 pub(super) fn pick_world_target(
-    world: &GameWorld,
+    state: &super::RunningState,
     assets: &AssetDatabase,
-    renderer: &crate::renderer::VulkanRenderer,
-    models: &crate::model_cache::ModelCache,
-    display_time: f32,
     origin: Vec3,
     dir: Vec3,
     ground: Option<VoxelRayHit>,
-    far: f32,
 ) -> Option<SelectedTarget> {
-    let limit = ground.map_or(far, |hit| hit.distance);
+    let (world, renderer, models) = (&state.world, &state.renderer, &state.models);
+    let display_time = state.motion.display_time(world.sim_time);
+    let aiming = state.combat_selection().is_some();
+    if aiming && let Some(id) = state.aim_enemy(assets, origin, dir) {
+        return Some(SelectedTarget::Hostile(id));
+    }
+    let limit = ground.map_or(state.camera.far, |hit| hit.distance);
     let within_ray = |min, max| ray_box_hit(origin, dir, min, max).is_some_and(|t| t <= limit);
     let mut nearest = limit;
     let mut selected = None;
@@ -70,7 +117,7 @@ pub(super) fn pick_world_target(
         }
     };
     for (pi, party) in world.town(world.viewer).parties.iter().enumerate() {
-        if let Some(pos) = party.order.target_pos()
+        if let Some(pos) = party.banner_position()
             && renderer.mining_cut.entity_visible(pos.floor().as_ivec3())
         {
             consider(
@@ -98,25 +145,8 @@ pub(super) fn pick_world_target(
             ray_sphere_hit(origin, dir, center, 1.5),
         );
     }
-    for m in &world.hostiles {
-        if m.hp <= 0.0 || !world.hostile_in_view(m) { continue; }
-        let p = Vec3::from_array(m.pos);
-        if !renderer.mining_cut.entity_visible(p.floor().as_ivec3()) { continue; }
-        if m.kind == sh_sim::MonsterKind::TitanGary { continue; }
-        //沿每节触手的局部包围盒检测，射线不归一化才能继续用世界距离比较遮挡。
-        if m.kind.is_tentacle()
-            && let Some(t) = world.campaigns.titan.tentacles.iter().find(|t| t.unit == m.id)
-            && let Some(frame) = models.tentacle_frame(t, &assets.vanilla.tentacles, display_time) {
-            for part in &frame.rig.parts {
-                let local = frame.bone(&part.bone_name).inverse();
-                let hit = ray_box_hit(local.transform_point3(origin), local.transform_vector3(dir),
-                    part.mesh.model_min, part.mesh.model_max);
-                consider(SelectedTarget::Hostile(m.id), hit);
-            }
-            continue;
-        }
-        let radius = if m.kind.is_boss() { 2.4 } else { 1.4 };
-        consider(SelectedTarget::Hostile(m.id), ray_sphere_hit(origin, dir, p + Vec3::Y * radius, radius));
+    if !aiming && let Some((id, distance)) = pick_hostile(state, assets, origin, dir, limit) {
+        consider(SelectedTarget::Hostile(id), Some(distance));
     }
     for w in &world.wild_critters {
         if !world.wildlife_in_view(w) { continue; }
@@ -132,6 +162,14 @@ pub(super) fn pick_world_target(
     for t in &world.travelers {
         if !renderer.mining_cut.entity_visible(t.pos.floor().as_ivec3()) { continue; }
         consider(SelectedTarget::Traveler(t.id), ray_sphere_hit(origin, dir, t.pos + Vec3::Y * 1.4, 1.35));
+    }
+    //旗布会伸出旗杆的占地，以实际模型的局部包围盒判断，仍受地形遮挡。
+    for prop in &world.props {
+        if !renderer.mining_cut.entity_visible(prop.pos.floor().as_ivec3()) { continue; }
+        let Some(mesh) = models.camp_mesh(world, prop) else { continue };
+        let inv = glam::Quat::from_rotation_y(-prop.yaw);
+        let hit = ray_box_hit(inv * (origin - prop.pos), inv * dir, mesh.model_min * prop.scale, mesh.model_max * prop.scale);
+        consider(SelectedTarget::CampProp(prop.id), hit);
     }
     for lad in &world.standalone_ladders {
         if !renderer.mining_cut.entity_visible(lad.base) { continue; }
@@ -160,7 +198,11 @@ pub(super) fn pick_world_target(
             HarvestKind::Bramble(_) | HarvestKind::BerryBush | HarvestKind::GiftBerry | HarvestKind::Sugarbell => ray_sphere_hit(origin, dir, node.pos + Vec3::Y * 1.1, 1.3),
             HarvestKind::Silkweed => ray_sphere_hit(origin, dir, node.pos + Vec3::Y, 1.0),
         };
-        consider(SelectedTarget::HarvestNode(node.id), hit);
+        //矮草和采空后的残株也可点击根部所在的地格，优先命中前方的实际模型。
+        let root = ground.filter(|g| g.normal == IVec3::Y && g.cell + IVec3::Y == node.cell
+            && matches!(node.kind, HarvestKind::Flora { tree: false, .. })
+            && world.farm_zone_at(node.cell).is_none()).map(|g| g.distance);
+        consider(SelectedTarget::HarvestNode(node.id), hit.or(root));
     }
     // 拾取全部地面实体物品（含家具成品、原材料、食物与装备，仍以实际模型包围盒精确判定）
     for index in renderer.scene.items.ray_candidates(within_ray) {
@@ -226,27 +268,22 @@ pub(super) fn pick_world_target(
         {
             return Some(SelectedTarget::Building(site.id));
         }
-        if hit.normal != IVec3::Y || !renderer.mining_cut.entity_visible(hit.cell + IVec3::Y)
-            || world.terrain.surface_y(hit.cell.x, hit.cell.z) != Some(hit.cell.y)
-        {
+        if hit.normal != IVec3::Y || !renderer.mining_cut.entity_visible(hit.cell + IVec3::Y) {
             return None;
         }
-        world
-            .farm_zone_at(hit.cell)
-            .map(SelectedTarget::FarmZone)
-            .or_else(|| {
-                world
-                    .pasture_zones
-                    .iter()
-                    .find(|z| {
-                        hit.cell.y + 1 == z.center.y
-                            && hit.cell.x >= z.min_xz[0]
-                            && hit.cell.x <= z.max_xz[0]
-                            && hit.cell.z >= z.min_xz[1]
-                            && hit.cell.z <= z.max_xz[1]
-                    })
-                    .map(|z| SelectedTarget::PastureZone(z.id))
+        if let Some(id) = world.farm_zone_at(hit.cell + IVec3::Y) {
+            return Some(SelectedTarget::FarmZone(id));
+        }
+        if world.terrain.surface_y(hit.cell.x, hit.cell.z) != Some(hit.cell.y) { return None; }
+        world.pasture_zones.iter()
+            .find(|z| {
+                hit.cell.y + 1 == z.center.y
+                    && hit.cell.x >= z.min_xz[0]
+                    && hit.cell.x <= z.max_xz[0]
+                    && hit.cell.z >= z.min_xz[1]
+                    && hit.cell.z <= z.max_xz[1]
             })
+            .map(|z| SelectedTarget::PastureZone(z.id))
             .or_else(|| {
                 world
                     .trapping_zones

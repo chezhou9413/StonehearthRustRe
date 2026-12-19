@@ -2,6 +2,7 @@ mod approach;
 mod occupants;
 mod orders;
 mod placement;
+mod requirements;
 mod relocation;
 mod restock;
 mod slots;
@@ -35,6 +36,8 @@ pub enum Delivery {
     OnSite,
     //战损补建先保留原位和名额，领到同款成品后才进入搬运队列。
     AwaitingReplacement,
+    //移栽要等指定植株收起，不能改领仓库里的另一株。
+    AwaitingPlant(u32),
 }
 
 impl GameWorld {

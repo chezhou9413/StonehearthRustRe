@@ -32,7 +32,12 @@ impl LivestockKind {
     //选择前预览和入栏后的模拟读取同一份畜种定义。
     pub fn pasture_definition(self, resources: &ResourceCatalog) -> &PastureAnimalDef {
         let ecology = &resources.vanilla.as_ref().expect("牧场缺少已加载的物种目录").ecology;
-        &ecology.pasture_animals[ecology.pasture_indices[self as usize]]
+        &ecology.pasture_animals[ecology.pasture_indices[self.index()]]
+    }
+
+    //引种、繁育和收获共用当前群系的物种条件。
+    pub fn habitat(self, world: &crate::GameWorld) -> sh_assets::habitats::Rule {
+        world.resources.habitats.pastures[world.biome.slot as usize][self.index()]
     }
 }
 
@@ -154,7 +159,8 @@ impl PastureZone {
 
     //开轮时按全栏平均倍率确定周期。蛋没有属性组件，只计入分母。
     pub(super) fn start_breeding<'a>(&mut self, now: u64, count: u32, herd: impl Iterator<Item = &'a LivestockAnimal>,
-        def: &PastureAnimalDef, resources: &ResourceCatalog) {
+        def: &PastureAnimalDef, resources: &ResourceCatalog, breeding: u16) {
+        if breeding == 0 { return; }
         let rules = &resources.herding;
         let default_rate = resources.animal_care().default_reproduction_rate;
         let mut sum = 0.0;
@@ -167,7 +173,7 @@ impl PastureZone {
             sum += rate;
         }
         let seconds = (def.base_repro_hours * 3600.0 * sum / count as f32).round();
-        let hours = (seconds / 3600.0).max(def.min_repro_hours);
+        let hours = (seconds / 3600.0 / (f32::from(breeding) / 1000.0)).max(def.min_repro_hours);
         let ticks = (hours * TICKS_PER_HOUR as f32).ceil() as u64;
         self.breeding = Some(now..now + ticks);
     }

@@ -51,6 +51,7 @@ impl Expected {
 
     //只预估下一次采集动作必得的产物，随机种子与后续动作等实物落地再算。
     fn node(world: &GameWorld, c: &Citizen, node: &HarvestNode, items: &mut Vec<Self>) {
+        if node.depleted || node.transplant_target().is_some() { return; }
         let region = world.topology.region_of(c.cell_pos());
         let mut record = |id| {
             let portions = world.resources.get(id).meta.food.as_ref().map_or(0, |food| food.servings);

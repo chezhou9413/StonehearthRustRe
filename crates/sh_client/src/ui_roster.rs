@@ -66,7 +66,7 @@ pub fn draw_roster_screen(
                 &format!(
                     "自定义你的队伍 · {} · {}（{}）",
                     embark.kingdom.short_label(),
-                    embark.biome.label(),
+                    assets.resources.biome_label(embark.biome),
                     faction_hint
                 ),
                 stage.font(30.0),

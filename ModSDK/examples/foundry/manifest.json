@@ -1,0 +1,19 @@
+{
+  "info": {
+    "namespace": "foundry",
+    "name": "山谷铸造坊",
+    "description": "模组开发示例。增加一座使用煤块的坩埚、木炭配方和可选的山谷群系。",
+    "version": 1,
+    "dependencies": ["sh_core"]
+  },
+  "aliases": {
+    "blacksmith:crucible": "file(entities/crucible.json)",
+    "resources:charcoal": "file(entities/charcoal.json)"
+  },
+  "mixintos": {
+    "stonehearth/jobs/blacksmith/recipes/recipes.json": "file(recipes/index.json)",
+    "stonehearth/jobs/blacksmith/recipes/steel_ingot_recipe.json": "file(recipes/steel.json)"
+  },
+  "fuel_defs": "file(fuels.json)",
+  "biome_defs": "file(biomes/index.json)"
+}

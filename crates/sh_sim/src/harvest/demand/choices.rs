@@ -18,8 +18,11 @@ impl HarvestChoices {
         for &idx in marked {
             let node = &world.harvest_nodes[idx];
             if node.harvest_owner != Some(owner) { continue; }
-            let group = *groups.entry((node.kind, node.uproot)).or_insert_with(|| {
-                let ids = if node.uproot {
+            let unavailable = node.depleted || node.transplant_target().is_some();
+            let group = *groups.entry((node.kind, node.uproot, unavailable)).or_insert_with(|| {
+                let ids = if unavailable {
+                    Vec::new()
+                } else if node.uproot {
                     node.transplant_item(&world.resources, world.biome, owner).into_iter().collect()
                 } else {
                     node.kind.harvest_products(&world.resources, world.biome).collect()

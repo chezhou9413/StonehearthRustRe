@@ -22,7 +22,7 @@ pub(crate) fn prioritize_apprentices(world: &GameWorld, idle: &mut [usize]) {
     let mut slots = HashMap::<(u8, JobId), Vec<usize>>::new();
     for (slot, &i) in idle.iter().enumerate() {
         let c = &world.citizens[i];
-        if !c.job.is_crafter() || c.working_for.is_some() || !c.work_orders.job { continue; }
+        if !c.job.is_crafter(&world.resources) || c.working_for.is_some() || !c.work_orders.job { continue; }
         let queue = &world.workshops[c.job.index()];
         if queue.orders.is_empty() || queue.paused(c.owner) || !world.town(c.owner).work_enabled.job { continue; }
         if queue.orders.len() == 1 && queue.orders[0].products.is_empty() { continue; }
@@ -105,7 +105,8 @@ fn choose<'a>(world: &'a GameWorld, worker: usize, stock: &mut CraftDispatch, st
         let Some(recipe) = world.workshop_recipe(owner, job, &root.recipe_id) else { continue };
         //先接手停留在台面的物资，换人不丢进度，也不重复领料。
         for batch in queue.family(root.id) {
-            if batch.assigned_to.is_some() || !batch.on_bench() || !ready(world, batch) { continue; }
+            if batch.assigned_to.is_some() || !batch.on_bench() || batch.unattended_period().is_some()
+                || !ready(world, batch) { continue; }
             if batch.products.is_empty() && level < recipe.min_level { continue; }
             if let Some(pick) = stock.consider(world, start, batch, false, recipe) { return Some(pick); }
         }

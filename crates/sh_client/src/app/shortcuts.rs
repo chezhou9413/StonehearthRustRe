@@ -25,6 +25,7 @@ impl RunningState {
 
     //按工具、面板、选择、系统菜单的层次退回。
     pub(super) fn dismiss_top_layer(&mut self) {
+        if self.ui_state.mod_picker.take().is_some() { return; }
         if self.draft_drag.is_some() {
             self.clear_marquee();
             self.audio.play_ui(SfxKind::UiCancel);
@@ -189,7 +190,12 @@ impl RunningState {
     fn custom_shortcut(&mut self, code: KeyCode, assets: &AssetDatabase) -> bool {
         let Some(combo) = combination(code, self.modifiers) else { return false };
         let designing = self.ui_state.designing(self.tool);
-        let placing = matches!(self.tool, ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_));
+        let selected_prop = if self.tool == ToolMode::Select && !designing
+            && let Some(crate::ui::SelectedTarget::CampProp(id)) = self.selected {
+            Some(id)
+        } else { None };
+        let placing = selected_prop.is_some() || matches!(self.tool, ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_)
+            | ToolMode::MovePlant(_) | ToolMode::PlaceCampBanner | ToolMode::MoveCampProp(_));
         if designing || placing {
             let mut best = None;
             for &row in BUILD {
@@ -227,7 +233,10 @@ impl RunningState {
             }
             if let Some((_, key)) = best {
                 match key {
-                    BuildKey::Rotate(step) => self.rotate_building(step, assets),
+                    BuildKey::Rotate(step) => {
+                        if let Some(id) = selected_prop { self.rotate_camp_prop(id, step); }
+                        else { self.rotate_building(step, assets); }
+                    }
                     BuildKey::Foundation(sunk) => {
                         self.ui_state.template_sunk = Some(sunk);
                         self.audio.play_ui(SfxKind::BuildRotate);
@@ -240,6 +249,7 @@ impl RunningState {
                 return true;
             }
         }
+        if self.tool == ToolMode::PlaceCampBanner { return false; }
         let Some(row) = GLOBAL.iter().find(|&&r| self.settings.matches_key(r, &combo)) else { return false };
         match row.3 {
             Command::Panel(panel) => self.management_panel(panel),
@@ -256,11 +266,22 @@ impl RunningState {
         if consumed || !self.world_input_enabled() || self.popup_open() || self.egui_ctx.wants_keyboard_input() {
             return;
         }
-        //选址期间保留镜头移动、缩放和聊天，避免管理快捷键抢走营旗工具。
+        if let Some(picker) = &mut self.ui_state.mod_picker {
+            if code == Backspace { picker.undo(); return; }
+            if matches!(code, Enter | NumpadEnter) {
+                if picker.can_finish() {
+                    let cmd = self.ui_state.mod_picker.take().unwrap().finish();
+                    super::dispatch_player_command(self, cmd);
+                }
+                return;
+            }
+        }
+        //落营时只处理旋转、镜头和聊天，避免管理快捷键抢走营旗工具。
+        if self.custom_shortcut(code, assets) { return; }
         if self.tool == ToolMode::PlaceCampBanner {
             self.keys_down.insert(code);
             if !matches!(code, Home | KeyG | Equal | NumpadAdd | Minus | NumpadSubtract | Enter | NumpadEnter) { return; }
-        } else if self.custom_shortcut(code, assets) { return; }
+        }
         if self.modifiers.control_key() && !self.modifiers.alt_key() && !self.modifiers.super_key()
             && !self.modifiers.shift_key() && matches!(code, BracketLeft | BracketRight)
         {
@@ -318,6 +339,14 @@ impl RunningState {
         }
         self.keys_down.insert(code);
         match (code, self.modifiers.shift_key()) {
+            (Digit7 | Digit8 | Digit9 | Digit0, false) if self.ui_state.mod_picker.is_none()
+                && !self.ui_state.editing_draft(self.tool, self.selected) => {
+                let party = match code { Digit7 => 0, Digit8 => 1, Digit9 => 2, _ => 3 };
+                self.map_tool(ToolMode::Select);
+                self.ui_state.selected_party_idx = party;
+                self.ui_state.ordering_citizen = None;
+                self.selected = Some(crate::ui::SelectedTarget::Party(party));
+            }
             (Digit1, true) => self.command_menu(StartSubMenu::Bulletins),
             (KeyH, true) => self.command_menu(StartSubMenu::Harvest),
             (KeyL, true) => self.map_tool(ToolMode::LootItem),

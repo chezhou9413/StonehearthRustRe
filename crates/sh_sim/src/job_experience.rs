@@ -24,7 +24,7 @@ impl GameWorld {
         if c.job != recipe.job || c.job_level < recipe.min_level || !self.job_can_level(c) { return 0.0; }
         let Some(&Some(base)) = self.job_work(c).craft_xp.get(recipe.min_level as usize) else { return 0.0 };
         let divisor = f32::from(c.job_level.saturating_sub(recipe.min_level).max(1));
-        ((base as f32 + c.curiosity_bonus(&self.resources)) / divisor).round() * self.experience_multiplier(c)
+        ((base as f32 + c.curiosity_bonus(self)) / divisor).round() * self.experience_multiplier(c)
     }
 
     //成品逐件授予经验，批次中途升级后重算等级差。只记入城镇储备的配方按一次结算。
@@ -97,14 +97,15 @@ impl GameWorld {
 
     //智慧日对制作和其他职业的基础经验使用同一倍率。
     fn experience_multiplier(&self, c: &Citizen) -> f32 {
-        if c.buffs.has(BuffKind::Cheer(crate::buffs::CheerDay::Wisdom)) { self.resources.town_bonuses().wisdom_multiplier } else { 1.0 }
+        let wisdom = if c.buffs.has(BuffKind::Cheer(crate::buffs::CheerDay::Wisdom)) { self.resources.town_bonuses().wisdom_multiplier } else { 1.0 };
+        wisdom * self.mod_state.resident_effects(&self.resources, c).experience_rate()
     }
 
     //普通工作在职业倍率之后计入好奇心。
     pub(crate) fn award_experience(&mut self, i: usize, amount: f32, add_curiosity: bool) {
         if amount <= 0.0 { return; }
         let c = &self.citizens[i];
-        let bonus = if add_curiosity { c.curiosity_bonus(&self.resources) } else { 0.0 };
+        let bonus = if add_curiosity { c.curiosity_bonus(self) } else { 0.0 };
         self.credit_experience(i, amount * self.experience_multiplier(c) + bonus);
     }
 

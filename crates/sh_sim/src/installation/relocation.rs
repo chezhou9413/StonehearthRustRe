@@ -5,6 +5,30 @@ use super::{Delivery, ItemSource, PlacementError, PlacementReceipt, PlacementRes
 use crate::{GameWorld, building::PlacedFurniture, scheduler::adjacent_preferred_cells, storage::CarriedItem};
 
 impl GameWorld {
+    //可移动的野生植株必须有可重新栽种的实物，且未被其他工作认领。
+    pub fn movable_plant(&self, owner: u8, id: u32) -> Option<crate::ResourceId> {
+        let node = self.harvest_node(id)?;
+        if node.harvest_owner.is_some() || node.reserved_by.is_some() { return None; }
+        let item = node.transplant_item(&self.resources, self.biome, owner)?;
+        let spec = self.resources.get(item).meta.furniture.as_ref()?;
+        if spec.hide_move_ui || spec.hide_placement_ui { return None; }
+        self.sapling_species(item).map(|_| item)
+    }
+
+    //通过落点校验才同时预约原株和目的地，取件后沿用实物安装流程。
+    pub fn move_plant(&mut self, owner: u8, node: u32, cell: IVec3, yaw: f32) -> PlacementResult {
+        let item = self.movable_plant(owner, node).ok_or(PlacementError::MoveUnavailable)?;
+        if !self.installation_cell_allowed(item, cell, yaw, None, None) {
+            return Err(PlacementError::InvalidLocation);
+        }
+        let def = self.resources.get(item);
+        let blocks = def.meta.furniture.as_ref().unwrap().blocks_walk;
+        let id = self.place_furniture_blueprint(owner, def.uri.clone(), cell, yaw, blocks);
+        self.furniture.last_mut().unwrap().delivery = Delivery::AwaitingPlant(node);
+        self.request_uproot(owner, node, Some(id));
+        Ok(PlacementReceipt { furniture_id: Some(id), more_items: false })
+    }
+
     //使用中、已预约或绑定事件的家具不能搬迁。
     pub fn can_move_furniture(&self, owner: u8, f: &PlacedFurniture) -> bool {
         f.owner == owner && f.built && !f.should_restock && !f.gizmo_in_action() && f.reserved_by.is_none()

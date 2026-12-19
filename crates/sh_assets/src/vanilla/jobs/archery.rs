@@ -29,16 +29,22 @@ pub enum ProjectileKind {
     TurnipBullet,
     CorruptionBeam,
     Weapon(ResourceId),
+    Gizmo(ResourceId),
 }
 
 impl ProjectileKind {
     pub const ALL: [Self; 6] = [Self::Arrow, Self::FireArrow, Self::SlowArrow, Self::Bolt,
         Self::TurnipBullet, Self::CorruptionBeam];
 
+    //本体预置弹药由箭袋、主手和机关共用。
+    pub(in crate::vanilla) fn builtin(uri: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| uri == kind.entity_uri())
+    }
+
     //箭袋未指定替换实体时沿用主手，武器本身缺省时使用普通箭。
     pub(super) fn read(data: &Value, uri: &str) -> Result<Option<Self>> {
         let Some(value) = data.get("projectile_uri") else { return Ok(None) };
-        let kind = Self::ALL.into_iter().find(|kind| value == kind.entity_uri())
+        let kind = value.as_str().and_then(Self::builtin)
             .ok_or_else(|| AssetError::Definition(format!("{uri} 的飞行实体未登记，{value}")))?;
         Ok(Some(kind))
     }
@@ -52,7 +58,7 @@ impl ProjectileKind {
             Self::Bolt => "stonehearth:weapons:bolt",
             Self::TurnipBullet => "stonehearth:weapons:turnip_bullet",
             Self::CorruptionBeam => "stonehearth:weapons:corruption_beam:projectile",
-            Self::Weapon(_) => unreachable!("模组投射物通过装备定义查询"),
+            Self::Weapon(_) | Self::Gizmo(_) => unreachable!("模组投射物通过装备或机关定义查询"),
         }
     }
 }
@@ -83,6 +89,12 @@ impl FlightSpec {
     //人形动作采用原版通用出手点，机械装置由各自的动画定义给出位置。
     pub(crate) fn read(doc: &Value, uri: &str) -> Result<Self> {
         let data = &doc["entity_data"]["stonehearth:combat:weapon_data"];
+        let kind = ProjectileKind::read(data, uri)?.unwrap_or(ProjectileKind::Arrow);
+        Self::with_kind(data, uri, kind)
+    }
+
+    //机关可提供独立的弹药实体，弹道参数仍按共用的武器字段校验。
+    pub(in crate::vanilla) fn with_kind(data: &Value, uri: &str, kind: ProjectileKind) -> Result<Self> {
         let invalid = || AssetError::Definition(format!("{uri} 的飞行速度或起止坐标无效"));
         let number = |v: &Value| v.as_f64().map(|n| n as f32).filter(|n| n.is_finite()).ok_or_else(invalid);
         let speed = number(&data["projectile_speed"])?;
@@ -94,7 +106,6 @@ impl FlightSpec {
             if number(&p["x"])? != 0.0 || number(&p["z"])? != 0.0 { return Err(invalid()); }
             number(&p["y"])?
         } else { 1.5 };
-        let kind = ProjectileKind::read(data, uri)?.unwrap_or(ProjectileKind::Arrow);
         Ok(Self { start, height, speed, kind })
     }
 }

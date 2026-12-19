@@ -38,7 +38,7 @@ struct Member {
 
 //刚翻过的地和休耕地不能吸引饥饿兽群。
 fn growing(plot: &FarmPlotCell) -> bool {
-    matches!(plot.state, FarmPlotState::Growing { .. } | FarmPlotState::Mature { .. })
+    matches!(plot.state, FarmPlotState::Growing { .. } | FarmPlotState::Mature { .. } | FarmPlotState::Renewing { .. })
 }
 
 impl GameWorld {
@@ -96,7 +96,7 @@ impl GameWorld {
                 hunt.roll_left = self.hunt_delay(campaign.daily[hard]);
                 if self.next_rand_f32() < campaign.chance {
                     let plan = campaign.choose(self.next_rand_u32());
-                    if plan.biome.is_none_or(|b| self.biome as u8 == b)
+                    if plan.biome.is_none_or(|b| self.biome.slot == b)
                         && hunt.herds.iter().filter(|h| h.mission == plan.key).count() <= plan.active_limit
                         && (!plan.raid || self.farm_plots.iter().any(|p| p.owner == owner && growing(p)))
                     {

@@ -8,6 +8,7 @@ use sh_assets::vanilla::labor::LaborRules;
 pub(super) struct Labor {
     offers: Option<HaulOffers>,
     pub haul: bool,
+    hauling: [bool; crate::MAX_TOWNS],
     mine: bool,
     mine_search: mining::MineSearch,
     build: bool,
@@ -78,6 +79,15 @@ impl Labor {
         let mine = world.mining_zones.iter().any(|z| !z.paused
             && z.active.len() < world.resources.construction_rules().miners_per_zone
             && z.exposed_indices.iter().any(|&i| z.column_free(z.cells[i].cell)));
+        let mut hauling = [false; crate::MAX_TOWNS];
+        if haul && mine {
+            for c in &world.citizens {
+                if matches!(c.task, crate::CitizenTask::HaulPickup { .. } | crate::CitizenTask::PickingUp { .. }
+                    | crate::CitizenTask::HaulDeliver { .. } | crate::CitizenTask::PuttingDown { .. }) {
+                    hauling[c.work_player() as usize] = true;
+                }
+            }
+        }
         let build = world.unfinished_buildings().any(|b| matches!(b.phase, ConstructionPhase::Clearing | ConstructionPhase::Building)
             || b.phase == ConstructionPhase::PlacingFixtures && !b.unreachable_cells.is_empty());
         build_search.installations.extend(world.furniture.iter().enumerate()
@@ -87,7 +97,7 @@ impl Labor {
                 && b.fixtures.iter().any(|f| !f.placed && f.reserved_by.is_none()));
         let ladders = world.standalone_ladders.iter().any(|l| l.reserved_by.is_none() && (l.teardown || l.built.contains(&false)));
         let egress = world.unfinished_buildings().any(|b| b.needs_rescue());
-        Self { offers: None, haul, mine, mine_search: Default::default(), build, build_search, place, ladders, egress }
+        Self { offers: None, haul, hauling, mine, mine_search: Default::default(), build, build_search, place, ladders, egress }
     }
 
     //工人等候前一层完工或货物解锁时，先短暂等待再闲逛。
@@ -146,6 +156,18 @@ impl Labor {
             pick_harvest_node(world, start, pos, caps, false, choices)
         } else { None };
         let gathering = harvest.as_ref().map(|entry| entry.2);
+        let mut mining = (caps.mine && self.mine).then(|| rules.mining.priority.score(0.0));
+        let mut excavate = |world: &mut GameWorld| {
+            let (zone_id, cell, goals) = self.mine_search.pick(world, owner, start, who)?;
+            Some(PendingAssignment::MineWork { citizen_idx: i, zone_id, cell, start, goals })
+        };
+        //已有工人在运货而本城无人开挖，先让一名兼岗闲工接可达矿位，其他人照常评分。
+        if mining.is_some() && caps.haul && self.hauling[owner as usize] && gathering.is_none()
+            && !world.mining_zones.iter().any(|z| z.owner == owner && !z.active.is_empty())
+        {
+            if let Some(job) = excavate(world) { return Some(job); }
+            mining = None;
+        }
         //已确定有更高分的采集任务时，省去整趟箱柜和货位的搜索。
         let mut delivery = if caps.haul && self.haul && gathering.is_none_or(|s| s < rules.restock.priority.score(1.0)) {
             let offers = self.offers.get_or_insert_with(|| HaulOffers::new(world));
@@ -156,7 +178,7 @@ impl Labor {
         for choice in rank([
             (Chore::Harvest, gathering),
             (Chore::Deliver, hauling),
-            (Chore::Excavate, (caps.mine && self.mine).then(|| rules.mining.priority.score(0.0))),
+            (Chore::Excavate, mining),
         ]) {
             match choice {
                 Chore::Harvest => {
@@ -168,12 +190,10 @@ impl Labor {
                 Chore::Deliver => {
                     let (offers, plan) = delivery.take().unwrap();
                     let (source, slot_idx, goals) = offers.reserve(world, i, plan);
+                    self.hauling[owner as usize] = true;
                     return Some(PendingAssignment::HaulPickup { citizen_idx: i, source, slot_idx, start, goals });
                 }
-                Chore::Excavate => {
-                    let Some((zone_id, cell, goals)) = self.mine_search.pick(world, owner, start, who) else { continue };
-                    return Some(PendingAssignment::MineWork { citizen_idx: i, zone_id, cell, start, goals });
-                }
+                Chore::Excavate => if let Some(job) = excavate(world) { return Some(job); },
             }
         }
         None

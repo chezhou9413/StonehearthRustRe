@@ -12,6 +12,7 @@ pub struct GmGraphRunner {
     last_fired: HashMap<String, u32>,
     pending: HashMap<u32, String>,
     choices: HashMap<String, u8>,
+    pub(crate) deliveries: std::collections::BTreeSet<String>,
     #[serde(skip)]
     checked: Option<(u32, u8)>,
 }
@@ -72,8 +73,13 @@ impl GmGraphRunner {
             let new_offer = node.after.is_empty() && node.choice.is_none()
                 && !matches!(node.action, EventAction::Trader);
             if new_offer && !world.can_offer_story(owner) { continue; }
-            if new_offer { world.town_mut(owner).story.last_story_offer_day = today; }
             match &node.action {
+                EventAction::Merchant { merchant } => {
+                    if world.invite_merchant(owner, merchant, 0).is_none() { continue; }
+                }
+                EventAction::Delivery { quest } => {
+                    if world.start_mod_delivery(owner, quest).is_none() { continue; }
+                }
                 EventAction::Trader => {
                     //显式触发商店的事件使用手动选货表，常规商旅由各城自己计时。
                     if world.player_kingdom(owner) != crate::embark::KingdomKind::RayyasChildren {
@@ -101,6 +107,7 @@ impl GmGraphRunner {
                     }
                 }
             }
+            if new_offer { world.town_mut(owner).story.last_story_offer_day = today; }
             world.town_mut(owner).story.gm.last_fired.insert(node.id.clone(), day);
         }
     }
@@ -113,5 +120,15 @@ impl GmGraphRunner {
         self.choices.insert(node, index);
         self.checked = None;
         true
+    }
+}
+
+impl GameWorld {
+    //仅开放执行城镇的已知剧情节点。返回负一表示尚未触发或选择。
+    pub fn story_field(&self, owner: u8, key: &str, choice: bool) -> Option<i64> {
+        if !self.resources.settlement_events.iter().any(|n| n.id == key) { return None; }
+        let gm = &self.town(owner).story.gm;
+        Some(if choice { gm.choices.get(key).map_or(-1, |&n| n.into()) }
+            else { gm.last_fired.get(key).map_or(-1, |&n| n.into()) })
     }
 }

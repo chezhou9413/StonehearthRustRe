@@ -198,23 +198,6 @@ impl JobId {
         }
     }
 
-    //判断该职业是否拥有生产工单队列。
-    pub fn is_crafter(self) -> bool {
-        if let Self::Extension { crafter, .. } = self { return crafter; }
-        matches!(
-            self,
-            JobId::Carpenter
-                | JobId::Mason
-                | JobId::Potter
-                | JobId::Weaver
-                | JobId::Blacksmith
-                | JobId::Herbalist
-                | JobId::Cook
-                | JobId::Engineer
-                | JobId::Geomancer
-        )
-    }
-
     pub fn is_combat(self) -> bool {
         if let Self::Extension { combat, .. } = self { return combat; }
         matches!(self, JobId::Footman | JobId::Archer | JobId::Knight | JobId::Cleric)

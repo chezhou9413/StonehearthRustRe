@@ -29,7 +29,7 @@ impl GameWorld {
             (AnimState::Fiddle, None, 100.0 / 30.0, 1.0)
         };
         let worker = &self.citizens[i];
-        let now = elapsed + dt * worker.effective_work_speed(&self.resources);
+        let now = elapsed + dt * worker.effective_work_speed(self);
         //到达和真正收取时复核落脚点，封路或地形变化后不能隔墙继续清障。
         if (elapsed == 0.0 || now >= duration)
             && !crate::scheduler::collect_adjacent_cells_for_node(&self.terrain, node).contains(&worker.cell_pos()) {
@@ -54,19 +54,24 @@ impl GameWorld {
 
         //一次动作只发放一次产物。中断时保留已扣的耐久，重新派工不重复发放。
         let uproot = node.uproot;
-        let item = if uproot {
+        let item = if node.depleted {
+            None
+        } else if uproot {
             node.transplant_item(&self.resources, self.biome, worker.work_player())
         } else {
             kind.drop_resource(&self.resources, self.biome)
                 .or_else(|| kind.landscape(&self.resources, self.biome)?.guaranteed.first().copied())
         };
-        let cost = if uproot {
+        let cost = if node.depleted {
+            //采空后只拔除植株，不能再次结算果实或伴生掉落。
+            node.durability
+        } else if uproot {
             let owner = worker.work_player();
             let stand = worker.cell_pos();
             let cost = node.durability;
             let cell = self.harvest_drop_cell(stand, 0, 2);
             let index = place_owned_resource(self, item.expect("收起的植株必须有对应实物"), cell, None, Some(owner));
-            self.dropped_items[index].marked_for_loot = true;
+            self.supply_transplant(node_id, index);
             cost
         } else {
             self.collect_harvest(i, idx)

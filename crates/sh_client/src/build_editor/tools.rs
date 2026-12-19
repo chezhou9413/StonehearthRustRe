@@ -166,6 +166,9 @@ pub fn apply_paint_stroke(
     target_brush: &str,
 ) {
     let mut started = false;
+    //旧模板的自定义色按平面和立面区分默认材质，整笔只需各查一次。
+    let flat = assets.brushes.material_for_brush(target_brush, BuildVoxelKind::Floor);
+    let upright = assets.brushes.material_for_brush(target_brush, BuildVoxelKind::Wall);
     for &p in cells {
         let Some(dv) = draft.voxels.get(&p).filter(|v| v.brush != target_brush) else { continue };
         let color = if dv.kind == BuildVoxelKind::Roof {
@@ -179,7 +182,10 @@ pub fn apply_paint_stroke(
         if !started { draft.push_undo(); started = true; }
         let dv = draft.voxels.get_mut(&p).unwrap();
         dv.color = color;
-        dv.mat = assets.brushes.material_for_brush(target_brush, dv.kind);
+        dv.mat = match dv.kind {
+            BuildVoxelKind::Road | BuildVoxelKind::Floor | BuildVoxelKind::Block => flat,
+            _ => upright,
+        };
         dv.brush = target_brush.to_string();
         if let Some(roof) = draft.roofs.iter_mut().find(|r| r.structure == dv.structure) {
             roof.record_edit(p, dv, true);
@@ -209,11 +215,6 @@ pub(crate) fn color_brush(assets: &AssetDatabase, kind: BuildVoxelKind, mat: Bui
         return b.uri.clone();
     }
     let [r, g, b] = rgb;
-    let tag = match mat {
-        BuildMaterial::Wood => "wood",
-        BuildMaterial::Stone => "stone",
-        BuildMaterial::Clay => "clay",
-        BuildMaterial::ClayBrick => "clay_brick",
-    };
+    let tag = &assets.resources.building_resource(mat).tag;
     format!("#{r:02X}{g:02X}{b:02X}@{tag}")
 }

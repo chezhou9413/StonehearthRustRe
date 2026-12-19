@@ -20,6 +20,14 @@ impl Citizen {
         pickup.map(|p| p.kind).or(self.carrying)
     }
 
+    //候诊和取药阶段使用预约品质，交接后使用手中药品的实际品质。
+    fn treatment_grade(&self) -> crate::storage::ItemQuality {
+        match self.task {
+            CitizenTask::HealPatient { pickup: Some(pickup), .. } => pickup.grade,
+            _ => self.carrying_quality,
+        }
+    }
+
     //发药、改派和进度条使用同一名医护人员的动作时长。
     fn treatment_duration(&self, world: &GameWorld, kind: crate::ResourceId) -> f32 {
         let spec = world.resources.get(kind).meta.consumable_heal.as_ref().expect("已选择的药品应有治疗定义");
@@ -33,7 +41,7 @@ impl Citizen {
         let spec = world.resources.get(self.treatment_item()?).meta.consumable_heal.as_ref()?;
         let downed = patient.is_incapacitated();
         let missing = if downed { world.resources.max_guts() - patient.guts } else { patient.max_hp - patient.hp };
-        Some(spec.effect(downed, self.herbalist_heal_mult(world)).min(missing).max(0.0))
+        Some(spec.effect(self.treatment_grade() as u8, downed, self.herbalist_heal_mult(world)).min(missing).max(0.0))
     }
 
     //救援与包扎进度按实际任务剩余量计算，移动时不播放进度。

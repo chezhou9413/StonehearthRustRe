@@ -2,12 +2,18 @@ use glam::IVec3;
 use crate::{Citizen, CitizenTask, GameWorld, ResourceId, SimEvent};
 use crate::entity::MedicinePickup;
 use crate::pathfinder::find_path_to_any;
+use crate::storage::ItemQuality;
 use crate::work_supplies::{Offer, PickupTarget, Source, take_unit, visit_sources};
 
 //同一件药给不同病人使用时，只计算当前能恢复的属性。
 pub(super) fn effective(world: &GameWorld, medic: &Citizen, kind: ResourceId, downed: bool) -> bool {
+    effective_at(world, medic, kind, medic.treatment_grade(), downed)
+}
+
+//拣选前可能有多批同名药品，库存提示与派工按同一批实物的品质判定。
+fn effective_at(world: &GameWorld, medic: &Citizen, kind: ResourceId, grade: ItemQuality, downed: bool) -> bool {
     world.resources.get(kind).meta.consumable_heal.as_ref().is_some_and(|spec| {
-        spec.effect(downed, medic.herbalist_heal_mult(world)) > 0.0
+        spec.effect(grade as u8, downed, medic.herbalist_heal_mult(world)) > 0.0
     })
 }
 
@@ -49,7 +55,7 @@ impl MedicinePickup {
     //交接前检查同一件散货或同品质的箱内余量。
     pub(super) fn available(self, world: &GameWorld, c: &Citizen) -> bool {
         match self.source {
-            Source::Ground(id) => world.dropped_items.iter().any(|d| d.id == id && d.kind == self.kind
+            Source::Ground(id) => world.dropped_items.iter().any(|d| d.id == id && d.kind == self.kind && d.quality == self.grade
                 && d.reserved_by == Some(c.id) && world.drop_owner(d) == c.owner && world.intact_unit(d)),
             Source::Container(id, grade) => world.reserved_unit_in_box(c, id, self.kind, grade),
         }
@@ -97,7 +103,7 @@ pub(super) fn route(world: &GameWorld, i: usize, patient: usize, bed_id: Option<
     let multiplier = c.herbalist_heal_mult(world);
     for &offer in medicines.stock(world, c.owner) {
         let spec = world.resources.get(offer.kind).meta.consumable_heal.as_ref().unwrap();
-        let effect = spec.effect(downed, multiplier);
+        let effect = spec.effect(offer.grade as u8, downed, multiplier);
         if let Some(dose) = Dose::for_need(effect, missing) {
             let mut distance = (offer.cell - start).abs().element_sum();
             if bedside.is_some() { distance += (offer.cell - p.cell_pos()).abs().element_sum(); }
@@ -117,7 +123,7 @@ pub(super) fn route(world: &GameWorld, i: usize, patient: usize, bed_id: Option<
         let stand = path.last().copied().unwrap_or(start);
         if bedside.as_ref().is_some_and(|bed| !bed.contains(&stand)
             && find_path_to_any(&world.terrain, stand, bed).is_none()) { continue; }
-        return Some((MedicinePickup { source: offer.source, kind: offer.kind, stand }, path));
+        return Some((MedicinePickup { source: offer.source, kind: offer.kind, grade: offer.grade, stand }, path));
     }
     None
 }
@@ -172,12 +178,12 @@ impl GameWorld {
         }
         let downed = patient.is_incapacitated();
         let (mut has_item, mut reachable) = (false, false);
-        visit_sources(self, patient.owner, false, |kind, _| {
-            medics.iter().any(|(c, _)| effective(self, c, kind, downed))
+        visit_sources(self, patient.owner, false, |kind, grade| {
+            medics.iter().any(|(c, _)| effective_at(self, c, kind, grade, downed))
         }, |offer| {
             has_item = true;
             let goals = offer.stands(self);
-            reachable = medics.iter().any(|(c, start)| effective(self, c, offer.kind, downed)
+            reachable = medics.iter().any(|(c, start)| effective_at(self, c, offer.kind, offer.grade, downed)
                 && self.topology.any_connected(*start, &goals));
             reachable
         });

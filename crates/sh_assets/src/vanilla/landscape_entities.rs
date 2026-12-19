@@ -89,14 +89,14 @@ fn collect_guaranteed(table: &LootTable, items: &mut Vec<ResourceId>) {
 }
 
 //剧情和营地放置的树木与可再生植物从群系表选用实体。
-pub(super) fn load(reader: &TableReader<'_>, biome: BiomeKind, doc: &Value) -> Vec<Option<LandscapeEntity>> {
+pub(super) fn load(reader: &TableReader<'_>, biome: &crate::biomes::Biome, doc: &Value) -> Vec<Option<LandscapeEntity>> {
     let (registry, vfs) = (reader.registry, reader.vfs);
-    let path = biome.generation_json_path();
+    let path = &biome.generation;
     let table = &doc["landscape"]["placement_table"];
-    let trees = match biome {
-        BiomeKind::Temperate => ["oak:large", "juniper:medium", "pine:large"],
-        BiomeKind::Desert => ["acacia:large", "cactus:large", "acacia:small"],
-        BiomeKind::Arctic => ["snowy:pine:large", "snowy:juniper:medium", "silver:pine:medium"],
+    let trees = match biome.kind.climate {
+        crate::palette::Climate::Temperate => ["oak:large", "juniper:medium", "pine:large"],
+        crate::palette::Climate::Desert => ["acacia:large", "cactus:large", "acacia:small"],
+        crate::palette::Climate::Arctic => ["snowy:pine:large", "snowy:juniper:medium", "silver:pine:medium"],
     };
     let berry = if table.get("stonehearth:plants:pear_cactus").is_some() { "stonehearth:plants:pear_cactus" }
         else { doc.pointer("/landscape/berries/placement/uri").and_then(Value::as_str).unwrap_or("stonehearth:plants:berry_bush") };
@@ -123,9 +123,10 @@ pub(super) fn from_entity(reader: &TableReader<'_>,
         registry.resolve_uri(file, base).ok()
     };
     let switch = &entity["components"]["stonehearth:seasonal_model_switcher"];
-    let seasonal = BiomeKind::ALL.into_iter().filter_map(|biome| {
-        let key = format!("stonehearth:biome:{}", biome.key());
-        let variants = switch.get(&key).or_else(|| switch.get("*"))?;
+    let seasonal = reader.resources.biomes.iter().filter_map(|b| {
+        let biome = b.kind;
+        let key = &b.id;
+        let variants = switch.get(key).or_else(|| switch.get("*"))?;
         Some((biome, Season::ALL.map(|season| model(variants[season.key()].as_str()?))))
     }).collect();
     let renew = &entity["components"]["stonehearth:renewable_resource_node"];

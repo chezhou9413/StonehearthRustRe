@@ -1,0 +1,4 @@
+{
+  "mixins": "stonehearth/data/biome/temperate_generation_data.json",
+  "terrain": { "plains_percentage": 26 }
+}

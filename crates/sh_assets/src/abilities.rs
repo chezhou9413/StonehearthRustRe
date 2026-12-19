@@ -21,15 +21,21 @@ pub struct Status {
     #[serde(default)] pub max_stacks: Option<NonZeroU32>,
     #[serde(default)] pub dealt_pct: i32,
     #[serde(default)] pub taken_pct: i32,
+    #[serde(default)] pub resident: crate::needs::Modifiers,
     #[serde(default)] pub silence: bool,
     #[serde(default)] pub pulse: Option<Pulse>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+//定时修改生命和困意，百分比按本次结算时的上限换算。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pulse {
     pub interval: NonZeroU32,
-    pub hp: i32,
+    #[serde(default)] pub hp: i32,
+    #[serde(default)] pub hp_pct: i16,
+    #[serde(default)] pub sleepiness: i16,
+    #[serde(default)] pub sleepiness_pct: i16,
+    #[serde(default)] pub immediate: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,7 +114,10 @@ impl Catalog {
             let file: File = registry.definition(vfs, path)?;
             for status in file.statuses {
                 check_id(&status.id, &package.namespace, &status.label)?;
-                if status.pulse.as_ref().is_some_and(|p| p.hp == 0 || p.interval > status.ticks) {
+                if status.pulse.as_ref().is_some_and(|p| {
+                    (p.hp == 0 && p.hp_pct == 0 && p.sleepiness == 0 && p.sleepiness_pct == 0)
+                        || (!p.immediate && p.interval > status.ticks)
+                }) {
                     return Err(AssetError::Definition(format!("状态 {} 的脉冲必须有非零变化且能在到期前触发", status.id)));
                 }
                 if out.status_ids.insert(status.id.clone(), out.statuses.len()).is_some() {

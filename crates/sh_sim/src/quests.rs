@@ -1,4 +1,5 @@
 mod delivery;
+mod mod_delivery;
 
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -422,6 +423,7 @@ impl GameWorld {
         if !payment.ready { return false; }
         payment.pay(self, owner);
         let quest = self.campaigns.active_quests.remove(pos_idx);
+        self.finish_mod_delivery(owner, &quest.tag, true);
         if let Some(bid) = quest.bulletin_id
             && let Some(b) = self.bulletins.iter_mut().find(|b| b.id == bid)
         {
@@ -479,6 +481,7 @@ impl GameWorld {
             return false;
         };
         let q = self.campaigns.active_quests.remove(idx);
+        self.finish_mod_delivery(owner, &q.tag, false);
         if let QuestObjective::TownUpgradeTrial { .. } = q.objective {
             self.repeat_town_choice(owner);
         }
@@ -526,7 +529,9 @@ impl GameWorld {
             }
         }
         for (qid, owner, title) in expired {
-            self.campaigns.active_quests.retain(|q| q.id != qid);
+            let idx = self.campaigns.active_quests.iter().position(|q| q.id == qid).unwrap();
+            let quest = self.campaigns.active_quests.remove(idx);
+            self.finish_mod_delivery(owner, &quest.tag, false);
             self.events.push(SimEvent::QuestFailed { quest_id: qid, owner });
             self.push_bulletin_for(owner,
                 BulletinKind::Info,

@@ -43,7 +43,7 @@ impl GameWorld {
             if !near(pos) { continue; }
             let crop = match plot.state {
                 FarmPlotState::Growing { crop, .. } | FarmPlotState::Mature { crop, .. }
-                | FarmPlotState::Withered { crop } => crop,
+                | FarmPlotState::Renewing { crop, .. } | FarmPlotState::Withered { crop } => crop,
                 _ => continue,
             };
             let value = self.crops.get(crop).field_appeal;

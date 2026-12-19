@@ -113,7 +113,7 @@ impl ColonyLiveSnapshot {
                 | CitizenTask::PetChat { .. }
                 | CitizenTask::Pray { .. }
                 | CitizenTask::AdmireFire { .. }
-                | CitizenTask::Eat { .. }
+                | CitizenTask::Eat { .. } | CitizenTask::ConsumeNeed(_)
                 | CitizenTask::SeekFood { .. }
                 | CitizenTask::SeekBed { .. }
                 | CitizenTask::Sleep { .. }

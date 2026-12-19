@@ -18,6 +18,7 @@ pub struct BenchPlan {
 //配方查看的工位数量与可直接定位的台面。
 #[derive(Default)]
 pub struct BenchOverview {
+    pub unfueled: usize,
     pub free: usize,
     pub preparing: usize,
     pub busy: usize,
@@ -29,7 +30,7 @@ pub struct BenchOverview {
 impl BenchOverview {
     //无法到达的工作台单独计数，不计入空闲台面。
     pub fn total(&self) -> usize {
-        self.free + self.preparing + self.busy + self.unreachable
+        self.free + self.preparing + self.busy + self.unreachable + self.unfueled
     }
 }
 
@@ -41,26 +42,34 @@ impl GameWorld {
             && workshop_matches(&f.uri, uri, cat) && !self.fixture_relocating(f.id) && !self.dismantling_fixture(f))
     }
 
-    //工位列表按本包工作的要求筛选，并保留所有等效设备。
+    //普通工作允许等效设备。装填会改变底座本身，必须严格匹配原物品。
     pub fn mod_stations(&self, owner: u8, slot: usize) -> impl Iterator<Item = &PlacedFurniture> {
-        self.resources.mod_work[slot].station.into_iter().flat_map(move |kind|
-            self.workshop_fixtures(owner, &self.resources.get(kind).uri))
+        let plan = &self.resources.mod_work[slot];
+        plan.station.into_iter().flat_map(move |kind| self.workshop_fixtures(owner, &self.resources.get(kind).uri))
+            .filter(move |f| plan.load_gizmo.is_none() || self.resources.find(&f.uri) == plan.station)
     }
 
     //模组与普通工单共用等效工位和操作区。并列时按实体编号排序。
-    pub(crate) fn mod_station(&self, owner: u8, uri: &str, start: IVec3, pending: &[u32], target: Option<u32>) -> Result<u32, crate::WorkIssue> {
+    pub(crate) fn mod_station(&self, owner: u8, slot: usize, start: IVec3, pending: &[u32], target: Option<u32>) -> Result<u32, crate::WorkIssue> {
         use crate::WorkIssue;
         let plan = BenchPlan::collect(self);
         let mut failure = WorkIssue::NoStation;
         let mut best = None;
-        for f in self.workshop_fixtures(owner, uri) {
+        for f in self.mod_stations(owner, slot) {
             if target.is_some_and(|id| id != f.id) { continue; }
+            //未指定具体底座时只为耗尽的同型号机关补货，避免擅自消耗其他种类的弹药。
+            if target.is_none() && let Some(load) = self.resources.mod_work[slot].load_gizmo
+                && f.last_load != Some(load) { continue; }
             if matches!(failure, WorkIssue::NoStation) { failure = WorkIssue::Blocked; }
             let rank = ((f.cell - start).length_squared(), f.id);
             if best.is_some_and(|old| old <= rank) || self.bench_cooling(f.id)
                 || !self.topology.any_connected(start, &bench_goals(self, f, None).0) { continue; }
             if plan.load(f) != BenchLoad::Free || pending.contains(&f.id) || f.occupant_citizen.is_some() {
-                failure = WorkIssue::Busy;
+                if !matches!(failure, WorkIssue::MissingFuel) { failure = WorkIssue::Busy; }
+                continue;
+            }
+            if !f.has_fuel(&self.resources) {
+                failure = WorkIssue::MissingFuel;
                 continue;
             }
             best = Some(rank);
@@ -155,13 +164,15 @@ impl BenchPlan {
             let load = self.load(f);
             let blocked = world.bench_cooling(f.id) || staffed && !bench_goals(world, f, None).0.iter()
                 .any(|&p| regions.contains(&world.topology.region_of(p)));
+            let dry = !f.has_fuel(&world.resources);
             match (blocked, load) {
                 (true, _) => result.unreachable += 1,
+                (_, BenchLoad::Free) if dry => result.unfueled += 1,
                 (_, BenchLoad::Free) => result.free += 1,
                 (_, BenchLoad::Expected) => result.preparing += 1,
                 (_, BenchLoad::Busy) => result.busy += 1,
             }
-            let score = (blocked, load, f.id);
+            let score = (blocked, dry, load, f.id);
             if rank.is_some_and(|best| best <= score) { continue; }
             rank = Some(score);
             result.target = Some((f.id, f.cell));

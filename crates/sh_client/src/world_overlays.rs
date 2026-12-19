@@ -67,7 +67,7 @@ const HEART_UV: Rect = Rect::from_min_max(Pos2::new(0.0, 20.0 / 90.0), Pos2::new
 const FULL_UV: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
 
 // 将世界坐标投影到 egui 逻辑屏幕坐标（屏幕外或相机后方返回 None）
-fn project_to_screen(vp: Mat4, world_pos: Vec3, screen: Rect) -> Option<Pos2> {
+pub(crate) fn project_to_screen(vp: Mat4, world_pos: Vec3, screen: Rect) -> Option<Pos2> {
     let clip = vp * world_pos.extend(1.0);
     if clip.w <= 0.05 || clip.z < 0.0 || clip.z > clip.w {
         return None;
@@ -344,6 +344,12 @@ pub fn draw_world_overlays(
     //敌军受嘲讽时，即使没有受到伤害也要显示头顶提示。
     let taunt_duration = assets.vanilla.constants.melee.taunt_hours * sh_sim::calendar::SIM_SECONDS_PER_HOUR;
     let display_delay = world.sim_time - motion.display_time(world.sim_time);
+    let locked = match selected {
+        Some(SelectedTarget::Citizen(id)) => world.citizens.iter().find(|c| c.id == id && c.owner == world.viewer)
+            .and_then(|c| world.ordered_enemy(c)),
+        Some(SelectedTarget::Party(i)) => world.town(world.viewer).parties.get(i as usize).and_then(|p| p.attack_target()),
+        _ => None,
+    };
     for m in &world.hostiles {
         if m.hp <= 0.0 || !world.hostile_in_view(m) {
             continue;
@@ -353,7 +359,8 @@ pub fn draw_world_overlays(
             continue;
         }
         let d2 = pose.pos.distance_squared(eye);
-        let is_sel = selected == Some(SelectedTarget::Hostile(m.id));
+        let is_locked = locked == Some(m.id);
+        let is_sel = is_locked || selected == Some(SelectedTarget::Hostile(m.id));
         if d2 > max_dist2 && !m.kind.is_boss() && !is_sel {
             continue;
         }
@@ -402,7 +409,8 @@ pub fn draw_world_overlays(
         );
         let mut top = anchor.y - hh;
         if m.kind.is_boss() || is_sel {
-            let label = format!("{}  {:.0}/{:.0}", m.kind.localized_label(), m.hp.max(0.0), m.max_hp);
+            let prefix = if is_locked { "锁定 · " } else { "" };
+            let label = format!("{prefix}{}  {:.0}/{:.0}", m.kind.localized_label(), m.hp.max(0.0), m.max_hp);
             let fg = if m.kind.is_boss() {
                 Color32::from_rgb(255, 224, 132)
             } else {
@@ -503,7 +511,7 @@ pub fn draw_world_overlays(
 
     // 5. 已插下的战斗小队 3D 战术旗帜悬浮标识（无缺字 emoji，纯清晰中文标签与小队配色条）
     for (pi, party) in world.town(world.viewer).parties.iter().enumerate() {
-        let Some(pos) = party.order.target_pos() else {
+        let Some(pos) = party.banner_position() else {
             continue;
         };
         if !cut.entity_visible(pos.floor().as_ivec3()) {

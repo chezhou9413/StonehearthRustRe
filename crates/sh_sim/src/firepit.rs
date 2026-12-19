@@ -124,6 +124,18 @@ impl GameWorld {
         }
     }
 
+    //火塘搬迁后原站位失效，退还在途燃料并让居民从新址重新寻找生火和休息位置。
+    pub(crate) fn release_firepit_visitors(&mut self, id: u32) {
+        for i in 0..self.citizens.len() {
+            let using = match self.citizens[i].task {
+                CitizenTask::LightFire(job) => job.pit == id,
+                CitizenTask::AdmireFire { pit, .. } => pit == id,
+                _ => false,
+            };
+            if using { interrupt_citizen_task(self, i, false); }
+        }
+    }
+
     //一座火塘至多安排一名点火工。
     pub(crate) fn unassigned_fires(&self) -> Vec<Pit> {
         if !self.is_dark_for_lamps() { return Vec::new(); }

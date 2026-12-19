@@ -12,21 +12,23 @@ pub(crate) enum Command {
 }
 
 //图片保留安装包中的原始尺寸，快捷键文本只在悬停时显示。
-pub(super) struct Item {
-    pub image: &'static str,
+#[derive(Clone, Copy)]
+pub(super) struct Item<'a> {
+    pub image: &'a str,
     pub title: &'static str,
     pub key: &'static str,
     pub command: Command,
     pub job: Option<JobId>,
 }
 
-impl Item {
-    // 随当前语言包返回底栏与二级菜单按钮的本地化标题
-    pub fn localized_title(&self) -> String {
+impl Item<'_> {
+    //工坊显示当前王国的职业名称，其余按钮沿用底栏词条。
+    pub fn localized_title(&self, world: &sh_sim::GameWorld) -> String {
         if let Some(job) = self.job {
             return match self.command {
                 Command::Tool(ToolMode::Farm) => sh_assets::i18n::t("ui.dock.farm"),
                 Command::Tool(ToolMode::ZoneTrapping) => sh_assets::i18n::t("ui.dock.trapping"),
+                Command::Panel(ManagementPanel::Workshop(_)) => world.job_display_name(world.viewer, job).to_owned(),
                 _ => job.localized_label(),
             };
         }
@@ -125,7 +127,7 @@ pub(super) const ROOT: &[Item] = &[
 ];
 
 //按安装包中的顺序列出各组的命令。
-pub(super) fn submenu(menu: StartSubMenu) -> (&'static str, &'static [Item]) {
+pub(super) fn submenu(menu: StartSubMenu) -> (&'static str, &'static [Item<'static>]) {
     match menu {
         StartSubMenu::Place => (
             "放置",
@@ -183,10 +185,10 @@ pub(super) fn submenu(menu: StartSubMenu) -> (&'static str, &'static [Item]) {
             "防卫",
             &[
                 item!("town_defense", "城镇警戒", "R", Alert),
-                item!("party_1", "赤红小队", "", Panel(ManagementPanel::Party(0))),
-                item!("party_2", "蔚蓝小队", "", Panel(ManagementPanel::Party(1))),
-                item!("party_3", "翡翠小队", "", Panel(ManagementPanel::Party(2))),
-                item!("party_4", "紫罗兰小队", "", Panel(ManagementPanel::Party(3))),
+                item!("party_1", "赤红小队", "7", Panel(ManagementPanel::Party(0))),
+                item!("party_2", "蔚蓝小队", "8", Panel(ManagementPanel::Party(1))),
+                item!("party_3", "翡翠小队", "9", Panel(ManagementPanel::Party(2))),
+                item!("party_4", "紫罗兰小队", "0", Panel(ManagementPanel::Party(3))),
             ],
         ),
         StartSubMenu::Bulletins => ("公告", &[]),

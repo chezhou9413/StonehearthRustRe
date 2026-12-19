@@ -60,8 +60,9 @@ impl GearPickup {
     }
 }
 
-//同槽位先按装等，再按品质与路程选一件。不同槽位之间就近领取。
+//同槽按偏好、装等、品质与路程选一件。不同槽位之间就近领取。
 struct Choice {
+    priority: i16,
     kind: ResourceId,
     source: Option<Source>,
     grade: ItemQuality,
@@ -93,18 +94,19 @@ impl GameWorld {
         let mut consider = |u: &super::Upgrade, source, grade, cell: IVec3, stands: &dyn Fn() -> Vec<IVec3>| {
             let distance = (cell - start).length_squared();
             let best = &mut choices[u.slot as usize];
-            if best.as_ref().is_some_and(|b| (b.level, b.grade, -b.distance) >= (u.level, grade, -distance)) { return; }
+            let priority = self.gear_priority(c, u.kind);
+            if best.as_ref().is_some_and(|b| (b.priority, b.level, b.grade, -b.distance) >= (priority, u.level, grade, -distance)) { return; }
             let mut stands = stands();
             stands.retain(|&p| self.topology.are_connected(start, p));
             if stands.is_empty() { return; }
-            *best = Some(Choice { kind: u.kind, source, grade, level: u.level, cell, distance, stands });
+            *best = Some(Choice { kind: u.kind, source, grade, priority, level: u.level, cell, distance, stands });
         };
         visit_sources(self, c.owner, false, |id, _| self.upgrade_for(c, id).is_some(), |offer| {
             let u = self.upgrade_for(c, offer.kind).expect("货源已经通过职业筛选");
             consider(u, Some(offer.source), offer.grade, offer.cell, &|| offer.stands(self));
             false
         });
-        for u in self.job_work(c).gear.iter().filter(|entry| entry.improves(c)) {
+        for u in self.job_work(c).gear.iter().filter(|entry| entry.improves(self, c)) {
             if self.reserve_count(c.owner, &self.resources.get(u.kind).key) > 0
                 && let Some((cell, stands)) = camp_pickup(self, c.owner) {
                 consider(u, None, ItemQuality::Normal, cell, &|| stands.clone());

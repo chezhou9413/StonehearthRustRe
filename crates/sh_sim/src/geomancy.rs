@@ -155,8 +155,7 @@ impl GameWorld {
     fn patch_zone_blocked(&self, p: IVec3) -> bool {
         let rules = self.resources.construction_rules().placement;
         !rules.stockpile_allows_items && self.stockpile_zone_at(p).is_some()
-            || !rules.field_allows_items && self.farm_lookup.contains(&(p.x, p.z))
-                && self.farm_plots.iter().any(|plot| plot.cell == p)
+            || !rules.field_allows_items && self.farm_lookup.contains_key(&p)
             || !rules.pasture_allows_items && self.pasture_zones.iter().any(|zone| zone.contains(p))
             || !rules.trapping_allows_items && self.trapping_zones.iter().any(|zone| zone.contains(p))
     }

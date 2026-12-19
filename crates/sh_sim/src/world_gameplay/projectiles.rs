@@ -106,9 +106,10 @@ impl GameWorld {
                     let rules = &self.resources.vanilla.as_ref().expect("箭袋状态需要职业表").constants.archery.arrows;
                     let effect = archer::impact(&mut m.buffs, applied.filter(|_| m.hp > 0.0), shooter, feet, at, rules);
                     self.events.push(SimEvent::FlightImpact { at, effect });
-                    if matches!(attack, ProjectileAttack::Turret { .. }) {
+                    if let ProjectileAttack::Gizmo { kind, owner } = attack {
+                        self.gizmo_statuses(j, owner, shooter, kind);
                         *turret_hits.entry(shooter).or_default() += 1;
-                    } else {
+                    } else if !matches!(attack, ProjectileAttack::Turret { .. }) {
                         self.record_aggro(j, shooter, damage);
                     }
                     self.enemy_panic_on_hit(j, shooter);
@@ -132,11 +133,21 @@ impl GameWorld {
         //命中事件才消耗次数，飞行中被格挡、撞墙或目标先死亡都不扣。已毁炮台的编号不会转给补建蓝图。
         if !turret_hits.is_empty() {
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
+            let mut spent = Vec::new();
             for f in &mut self.furniture {
                 if f.siege_is_turret && let Some(hits) = turret_hits.get(&f.id) {
                     f.ammo -= *hits;
+                    if f.ammo == 0 && let Some(gizmo) = f.gizmo {
+                        if gizmo.disposable {
+                            spent.push(f.id);
+                        } else if let Some(base) = gizmo.reload_base {
+                            f.change_gizmo(self.resources.get(base));
+                            self.ledger.mark_dirty();
+                        }
+                    }
                 }
             }
+            self.remove_spent_gizmos(spent);
         }
     }
 
@@ -164,6 +175,7 @@ impl GameWorld {
                 Some((m.stats.power, 1.0 - armor, None))
             }
             ProjectileAttack::Turret { damage } => Some((damage, 0.0, None)),
+            ProjectileAttack::Gizmo { kind, .. } => Some((self.resources.get(kind).meta.siege_gizmo.as_ref()?.damage, 0.0, None)),
         }
     }
 }

@@ -198,6 +198,12 @@ impl HostNetworkServer {
                             let _ = peer.tx_out.send(ServerPacket::FurniturePlaced(placed));
                         }
                     }
+                    ClientPacket::Command(sh_sim::PlayerCommand::MovePlant { node_id, cell, yaw }) => {
+                        if let Some(peer) = self.peers.get(&player_id) {
+                            let placed = world.move_plant(player_id, node_id, glam::IVec3::from_array(cell), yaw);
+                            let _ = peer.tx_out.send(ServerPacket::FurniturePlaced(placed));
+                        }
+                    }
                     ClientPacket::Command(sh_sim::PlayerCommand::FurnitureControl { furniture_id, op: 1 | 5, cell, yaw, .. }) => {
                         if let Some(peer) = self.peers.get(&player_id) {
                             let placed = world.move_furniture(player_id, furniture_id, glam::IVec3::from_array(cell), yaw);
@@ -289,7 +295,7 @@ impl HostNetworkServer {
             changed.reverse();
             changed.dedup_by_key(|(p, _)| *p);
             let voxel_diffs: Vec<_> = changed.iter().map(|&(p, mat)| {
-                let mass = if mat.is_water() { sh_sim::hydrology::get_mass(world, p) } else { 0 };
+                let mass = if mat.is_water() { sh_sim::hydrology::stored_mass(world, p) } else { 0 };
                 (p.to_array(), mat as u8, mass, world.terrain.landmark_color(p))
             }).collect();
             changed.clear();
@@ -496,7 +502,7 @@ pub fn build_full_snapshot(world: &GameWorld) -> WorldSnapshotPacket {
         tick_count: world.tick_count,
         world_seed: world.world_seed,
         sim_time: world.sim_time,
-        biome_idx: world.biome as u8,
+        biome_idx: world.biome.slot,
         kingdom_idx: world.kingdom as u8,
         game_mode_idx: world.game_mode as u8,
         season_idx: world.season as u8,
@@ -522,7 +528,7 @@ pub fn build_full_snapshot(world: &GameWorld) -> WorldSnapshotPacket {
         voxel_diffs: world
             .voxel_diffs
             .iter()
-            .map(|(c, m)| (c.to_array(), *m as u8, if m.is_water() { sh_sim::hydrology::get_mass(world, *c) } else { 0 },
+            .map(|(c, m)| (c.to_array(), *m as u8, if m.is_water() { sh_sim::hydrology::stored_mass(world, *c) } else { 0 },
                 world.terrain.landmark_color(*c)))
             .collect(),
         citizens: world.citizens.iter().map(|c| NetCitizenMeta::from_citizen(c, world.resources.max_guts())).collect(),

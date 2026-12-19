@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use glam::{IVec3, Vec3};
-use sh_assets::building_template::{BuildMaterial, CompiledBlueprint, TowerLayout};
+use sh_assets::building_template::{CompiledBlueprint, TowerLayout};
 use sh_assets::defs::{CropCatalog, ResourceCatalog};
 
 use crate::scheduler::{drop_cells, place_owned_resource};
@@ -24,7 +24,7 @@ impl GameWorld {
         let (mut world, x, y, z) = Self::new_superflat_stress_base(8, chunks_y, "建造试验场", seed, resources, crops);
         world.tower_test = tower.is_some();
         let camp = IVec3::new(x, y, z);
-        world.populate_camp_props(0, camp, camp + IVec3::Z * 5);
+        world.populate_camp_props(0, camp, camp + IVec3::Z * 5, 0);
 
         progress(0.30, "正在集结建造工…");
         for i in 0..crew {
@@ -79,8 +79,8 @@ impl GameWorld {
         let site = &self.buildings[0];
         let crew = self.citizens.len();
         let mut stock = Vec::new();
-        let costs = self.resources.building_costs(site.remaining_voxels());
-        for (mat, count) in BuildMaterial::ALL.into_iter().zip(costs) {
+        let costs = self.resources.building_costs(&site.remaining_voxels(&self.resources));
+        for (mat, count) in self.resources.building_materials().zip(costs) {
             if count == 0 { continue; }
             let id = self.resources.building_resource(mat).id;
             stock.extend(std::iter::repeat_n((id, ItemQuality::Normal), count as usize + crew));

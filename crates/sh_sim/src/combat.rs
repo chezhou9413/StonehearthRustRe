@@ -68,6 +68,21 @@ pub struct CombatParty {
 }
 
 impl CombatParty {
+    //区分点名集火和沿途迎敌的地面命令。
+    pub fn order_label(&self) -> &'static str {
+        if self.attack_target().is_some() { "锁定攻击" } else { self.order.label() }
+    }
+
+    //点名攻击跟随敌人，地面命令和护卫才显示队旗。
+    pub fn attack_target(&self) -> Option<u32> {
+        self.target_id.filter(|_| matches!(self.order, PartyOrder::Attack(_)))
+    }
+
+    //点名时让出敌人身上的拾取区域。
+    pub fn banner_position(&self) -> Option<Vec3> {
+        self.order.target_pos().filter(|_| self.attack_target().is_none())
+    }
+
     //界面按实际仍在执行指令的人数显示队令进度。
     pub fn pending_count(&self) -> usize { self.destinations.len() }
 
@@ -603,12 +618,12 @@ impl MonsterKind {
     }
 
     pub fn qb_path(self) -> &'static str {
-        self.qb_path_for_biome(sh_assets::palette::BiomeKind::Temperate)
+        self.qb_path_for_biome(sh_assets::palette::BiomeKind::TEMPERATE)
     }
 
     //按群系选择模型，巨型树精与普通树精共用外观和骨架，体型由袭击模板决定。
     pub fn qb_path_for_biome(self, biome: sh_assets::palette::BiomeKind) -> &'static str {
-        let desert = biome == sh_assets::palette::BiomeKind::Desert;
+        let desert = biome.base() == sh_assets::palette::BiomeKind::DESERT;
         match self {
             Self::GoblinRaider
             | Self::GoblinGuard
@@ -877,6 +892,8 @@ pub(crate) enum ProjectileAttack {
     Archer,
     Enemy { pierce: f32 },
     Turret { damage: f32 },
+    //发射后的机关可能已耗尽或毁坏，命中时仍使用原型号及所属城镇。
+    Gizmo { kind: crate::ResourceId, owner: u8 },
 }
 
 //在途飞行物按出手时确定的目标与外观独立推进。

@@ -32,13 +32,18 @@ pub const BULLETIN: u32 = 13;
 pub const PUT_TEXT: u32 = 14;
 
 //宿主提供的接口等级，对应模组清单中的 native.min_api。
-pub const API_LEVEL: u32 = 1;
+pub const API_LEVEL: u32 = 3;
 pub const SELECT: u32 = 15;
 pub const FIELD: u32 = 16;
 pub const SELECT_NTH: u32 = 17;
 pub const TAKE: u32 = 18;
 pub const CHANGE_GOLD: u32 = 19;
 pub const AWARD_XP: u32 = 20;
+//对选中居民的本包需求提交有符号增量。
+pub const NEED_ADD: u32 = 200;
+//装备偏好按居民和物品指定，巡逻路线由本城小队编号指定。
+pub const GEAR_PRIORITY: u32 = 300;
+pub const PATROL_ROUTE: u32 = 301;
 pub const START_WORK: u32 = 21;
 pub const CANCEL_WORK: u32 = 22;
 pub const CAN_WORK: u32 = 23;
@@ -50,6 +55,15 @@ pub const TOWN_BULLETIN: u32 = 27;
 pub const WORK_STATUS: u32 = 28;
 //仅在工作完成回调中追加实物产出。
 pub const WORK_PRODUCT: u32 = 29;
+//方形区域水量、设备模式和农田生长修正。
+pub const WATER_VOLUME: u32 = 220;
+pub const WATER_DEVICE: u32 = 221;
+pub const FARM_MODIFIER: u32 = 222;
+//切换已安装配件的表现状态，或只读检查待放位置。
+pub const FIXTURE_STATE: u32 = 280;
+pub const FIXTURE_CAN_PLACE: u32 = 281;
+//为本城尚未选择畜种的牧场指定物种。
+pub const SET_PASTURE: u32 = 320;
 pub const WORK_READY: i64 = 1;
 pub const WORK_UNAVAILABLE: i64 = 2;
 pub const WORK_ROLE: i64 = 3;
@@ -64,6 +78,7 @@ pub const WORK_COOLDOWN: i64 = 11;
 pub const WORK_LIMIT: i64 = 12;
 pub const WORK_SATISFIED: i64 = 13;
 pub const WORK_CONDITION: i64 = 14;
+pub const WORK_MISSING_FUEL: i64 = 15;
 
 //组件服务使用当前选中的实体。跨包名称只读。
 pub const COMP_HAS: u32 = 30;
@@ -116,6 +131,24 @@ pub const SKILL_RANGE: i64 = 6;
 pub const SKILL_BLOCKED: i64 = 7;
 pub const SKILL_SILENCED: i64 = 8;
 pub const SKILL_RECOVERY: i64 = 9;
+//选中本城设备后启停，状态由 FIELD 的 machine_status 查询。
+pub const MACHINE_ENABLE: u32 = 240;
+pub const MACHINE_PULL: u32 = 241;
+//切换设备配方，最后一个参数为从零开始的配方序号。
+pub const MACHINE_RECIPE: u32 = 242;
+pub const MACHINE_IDLE: i64 = 0;
+pub const MACHINE_OFF: i64 = 1;
+pub const MACHINE_RUNNING: i64 = 2;
+pub const MACHINE_NO_POWER: i64 = 3;
+pub const MACHINE_NO_INPUT: i64 = 4;
+pub const MACHINE_NO_SPACE: i64 = 5;
+pub const MACHINE_SATISFIED: i64 = 6;
+pub const MACHINE_BUSY: i64 = 7;
+//商人和委托命令只能使用本包定义。
+pub const OPEN_MERCHANT: u32 = 260;
+pub const START_DELIVERY: u32 = 261;
+pub const SUBMIT_DELIVERY: u32 = 262;
+pub const ABANDON_DELIVERY: u32 = 263;
 pub const INVALID: i64 = i64::MIN;
 
 //绘制阶段的界面命令。文本使用 UTF-8，控件状态按窗口与局部键隔离。
@@ -138,6 +171,7 @@ pub const UI_CAN_ACTION: u32 = 115;
 pub const UI_TOOLTIP: u32 = 116;
 pub const UI_COMBO: u32 = 117;
 pub const UI_RESET: u32 = 118;
+pub const UI_MAP_PICK: u32 = 119;
 pub const UI_REMOTE: u32 = 8;
 
 //长度按 UTF-8 字节数计算，指针只在当前回调内有效。

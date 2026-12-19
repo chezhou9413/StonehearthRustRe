@@ -10,8 +10,19 @@ use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{self as skin, SkinButtonStyle, WindowPosition};
 pub use hint::highlight;
 
+//房主和访客共用选址时的鼠标旋转操作，和家具快捷键写入同一个角度。
+pub(super) fn camp_rotation(ui: &mut egui::Ui, steps: &mut i32, actions: &mut UiActions) {
+    for (label, step) in [("左转", 1), ("右转", -1)] {
+        if ui.button(label).clicked() {
+            *steps = (*steps + step).rem_euclid(4);
+            actions.small_click = true;
+            actions.clicked_ui = true;
+        }
+    }
+}
+
 //保留手动选址，也可让营旗直接落在附近合适的空地。两种方式提交相同的落营命令。
-pub(super) fn landing(ctx: &Context, assets: &AssetDatabase, world: &GameWorld, actions: &mut UiActions) {
+pub(super) fn landing(ctx: &Context, assets: &AssetDatabase, world: &GameWorld, steps: &mut i32, actions: &mut UiActions) {
     egui::Area::new(egui::Id::new("camp_guide")).movable(false)
         .anchor(egui::Align2::CENTER_TOP, vec2(0.0, 16.0)).show(ctx, |ui| {
             egui::Frame::NONE.fill(Color32::from_black_alpha(207)).inner_margin(10).show(ui, |ui| {
@@ -21,12 +32,15 @@ pub(super) fn landing(ctx: &Context, assets: &AssetDatabase, world: &GameWorld, 
                     ui.colored_label(Color32::from_rgb(122, 213, 255), "蓝色为营旗");
                     ui.colored_label(Color32::GOLD, "金色为炉火");
                     ui.label("左键确认落营");
+                    camp_rotation(ui, steps, actions);
                     let notice = ui.id().with(("camp_notice", world.world_seed));
                     if ui.button("推荐位置扎营").on_hover_text("在地图中心附近寻找能通往木材、能摆下小屋的平地并立即落营").clicked() {
                         actions.clicked_ui = true;
-                        if let Some(cell) = world.recommended_camp(&assets.building.starter_cabin) {
+                        let turns = steps.rem_euclid(4) as u8;
+                        if let Some(cell) = world.recommended_camp(&assets.building.starter_cabin, turns) {
                             actions.player_commands.push(sh_sim::PlayerCommand::PlaceCampBanner {
                                 cell: cell.to_array(),
+                                turns,
                                 banner_style: world.pending_embark.as_ref().map_or(0, |p| p.banner_buff_idx),
                             });
                             actions.focus_pos = Some(cell.as_vec3());

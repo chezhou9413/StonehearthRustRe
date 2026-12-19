@@ -247,11 +247,11 @@ impl VulkanRenderer {
                 }
             }
         }
-        if !self.moving.sleeping_beds.is_empty() || !self.moving.patients.is_empty() {
+        if !world.resources.fixtures.visuals.is_empty() || !self.moving.sleeping_beds.is_empty() || !self.moving.patients.is_empty() {
             for &i in &self.scene.furniture.visible {
                 if furnishings == 0 { break; }
                 let f = &world.furniture[i];
-                if let Some(qb) = self.moving.bed_model(world, f)
+                if let Some(qb) = self.moving.fixture_model(world, f)
                     && !models.has_entity_mesh(qb) && self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri))
                 {
                     models.ensure_qb_mesh(device, assets, qb);
@@ -264,9 +264,13 @@ impl VulkanRenderer {
 }
 
 impl MovingObjects {
-    //仅实际使用的床切换被褥，保留原家具的比例、轮廓和选中标识。
-    pub(super) fn bed_model<'a>(&self, world: &'a GameWorld, f: &sh_sim::PlacedFurniture) -> Option<&'a str> {
-        if !f.is_bed || !f.built || !(self.sleeping_beds.contains(&f.id)
+    //模组状态模型与床的被褥共用原家具的比例和坐标系。
+    pub(super) fn fixture_model<'a>(&self, world: &'a GameWorld, f: &sh_sim::PlacedFurniture) -> Option<&'a str> {
+        if !f.built { return None; }
+        if let Some(qb) = f.visual_state.and_then(|v| world.resources.fixtures.visuals[v as usize].model.as_deref()) {
+            return Some(qb);
+        }
+        if !f.is_bed || !(self.sleeping_beds.contains(&f.id)
             || f.occupant_citizen.is_some_and(|id| self.patients.contains(&id))) { return None; }
         let id = world.resources.find(&f.uri)?;
         world.resources.get(id).meta.furniture.as_ref()?.mounted_qb.as_deref()

@@ -1,8 +1,10 @@
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions, TextureWrapMode};
 use sh_assets::AssetDatabase;
 use sh_assets::defs::{CropId, ResourceId};
+use sh_sim::JobId;
 
 use crate::portrait_renderer::PortraitRenderer;
 
@@ -19,6 +21,7 @@ pub struct UiTextures {
     pub(crate) whistle: status::StatusEffect,
     pub(crate) alert: status::StatusEffect,
     pub build_menu: TextureHandle,
+    pub(crate) extra_workshops: Arc<[(JobId, Option<String>)]>,
     crop_fallow: TextureHandle,
     berry: TextureHandle,
     //当前局内生效的王国 UI 皮肤（对应原版 rayyas_children/ui 与 northern_alliance/ui 动态主题覆盖）。
@@ -88,6 +91,7 @@ impl UiTextures {
             whistle: status::StatusEffect::load(assets, "stonehearth/data/rigs/entities/humans/effects/whistle.json", &load)?,
             alert: status::StatusEffect::load(assets, &assets.vanilla.constants.melee.taunt_effect, &load)?,
             build_menu: load("ui_build", "stonehearth/ui/game/start_menu/images/build.png")?,
+            extra_workshops: extra_workshops(assets)?,
             crop_fallow: load("ui_crop_fallow", "stonehearth/services/server/farming/data/fallow.png")?,
             active_kingdom: sh_sim::KingdomKind::Ascendancy,
             dynamic_icons: HashMap::from([(berry_path.to_owned(), Some(berry.clone()))]),
@@ -297,4 +301,27 @@ impl UiTextures {
         self.citizen_portraits.insert(key, rendered.clone());
         rendered
     }
+}
+
+//按加载顺序读取各包的工坊按钮，职业目录决定哪些职业需要追加到原有底栏。
+fn extra_workshops(assets: &AssetDatabase) -> Result<Arc<[(JobId, Option<String>)]>, String> {
+    let resources = &assets.resources;
+    if !JobId::has_extra_workshops(resources) {
+        return Ok(Arc::from([]));
+    }
+    let mut icons = HashMap::new();
+    for package in assets.mod_summaries() {
+        let path = format!("{}/data/ui/start_menu.json", package.namespace);
+        if !assets.vfs.contains_file(&path) { continue; }
+        let menu = assets.registry.load_merged_json(&assets.vfs, &path).map_err(|e| e.to_string())?;
+        let Some(items) = menu["crafter_menu"]["items"].as_object() else { continue };
+        for item in items.values() {
+            let (Some(alias), Some(icon)) = (item["required_job"].as_str(), item["icon"].as_str()) else { continue };
+            let Some(job) = JobId::by_alias(resources, alias) else { continue };
+            let image = assets.registry.resolve_uri(icon, &path).map_err(|e| e.to_string())?;
+            icons.insert(job, image);
+        }
+    }
+    Ok(JobId::crafters(resources).skip(JobId::CRAFTERS.len())
+        .map(|job| (job, icons.remove(&job))).collect())
 }

@@ -35,7 +35,7 @@ impl RecipeBook {
                         list.rows.push(rec.clone());
                     }
                 }
-            } else if job.is_crafter() {
+            } else if job.is_crafter(resources) {
                 for r in recipes_for_job(job) {
                     let rec = from_static_recipe(resources, r);
                     list.index.insert(rec.id.clone(), list.rows.len());
@@ -87,6 +87,7 @@ impl ResolvedRecipe {
     //已经领取的实物和占用的工位必须仍然适用，不能用同名的另一份配方直接结算。
     fn accepts_batch(&self, other: &Self) -> bool {
         self.ingredients == other.ingredients && self.produces == other.produces
+            && self.unattended_times == other.unattended_times
             && self.workshop_uri == other.workshop_uri && self.talisman_job == other.talisman_job
             && self.output_key == other.output_key && self.reserve_yield == other.reserve_yield
     }

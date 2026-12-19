@@ -52,7 +52,7 @@ impl GameWorld {
             let source = super::ItemSource::Container(f.id, item.quality, item.maker);
             self.drop_installation_item(id, item, f.cell, f.owner, super::Delivery::Waiting(source));
         }
-        for item in storage.items {
+        for item in storage.items.into_iter().chain(storage.fuel.into_iter().flat_map(|bin| bin.items)) {
             drop_carried_for(self, f.cell, item, Some(f.owner));
         }
     }

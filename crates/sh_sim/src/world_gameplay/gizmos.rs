@@ -1,11 +1,12 @@
 use super::flight;
 use crate::building::{GizmoPhase, GizmoState};
-use crate::buffs::BuffKind;
 use crate::combat::defense::{Defender, Response};
 use crate::{CombatProjectile, GameWorld, HostileUnit, SimEvent};
 use glam::{Quat, Vec3};
 use sh_assets::vanilla::items::SiegeGizmoSpec;
 use sh_assets::vanilla::jobs::FlightSpec;
+
+mod status;
 
 impl GameWorld {
     //从武器定义的起点检查到弹药挂点，炮口伸进墙体时不能越墙出膛。
@@ -27,7 +28,8 @@ impl GameWorld {
         let feet = Vec3::from_array(m.pos);
         let delta = feet - pos;
         if delta.length_squared() > spec.range * spec.range { return false; }
-        if let Some(launch) = spec.projectile {
+        if let Some(projectile) = &spec.projectile {
+            let launch = projectile.flight;
             self.gizmo_muzzle(pos, spec, launch, delta.x.atan2(delta.z))
                 .is_some_and(|eye| self.terrain.has_line_of_sight(eye, feet + Vec3::Y * launch.height))
         } else {
@@ -38,15 +40,16 @@ impl GameWorld {
     }
 
     //只在新一轮出手前查附近敌人。保持当前目标时使用原版换人阈值，平分按稳定编号决定。
-    fn gizmo_target(&self, pos: Vec3, last: Option<u32>, spec: &SiegeGizmoSpec, nearby: &mut Vec<usize>) -> Option<u32> {
+    fn gizmo_target(&self, pos: Vec3, state: GizmoState, spec: &SiegeGizmoSpec, nearby: &mut Vec<usize>) -> Option<u32> {
         if self.hostiles.is_empty() { return None; }
+        let last = state.target;
         let rules = &self.resources.vanilla.as_ref().expect("机关索敌需要战斗参数").constants;
         self.spatial.hostiles.query_radius(pos, spec.range, nearby);
         let mut best = None;
         let mut top = rules.battle.min_menace;
         for &j in nearby.iter() {
             let m = &self.hostiles[j];
-            if m.hp <= 0.0 { continue; }
+            if m.hp <= 0.0 || self.gizmo_excludes(m, state.kind, spec) { continue; }
             let distance = pos.floor().distance_squared(Vec3::from_array(m.pos).floor());
             let mut score = m.target_score(self.spatial.battle_menace[j], distance, rules.melee.focus_max);
             if score <= rules.battle.min_menace { continue; }
@@ -65,6 +68,7 @@ impl GameWorld {
     pub(super) fn step_gizmo_actions(&mut self, dt: f32) {
         let resources = self.resources.clone();
         let mut nearby = Vec::new();
+        let mut spent = Vec::new();
         let mut flying = None;
         let now = self.sim_time;
         for index in 0..self.furniture.len() {
@@ -84,7 +88,7 @@ impl GameWorld {
             if state.started.is_none() && (self.hostiles.is_empty() || f.ammo == 0) { continue; }
             let meta = &resources.get(state.kind).meta;
             let spec = meta.siege_gizmo.as_ref().expect("机关缺少动作定义");
-            let pos = if spec.is_turret {
+            let pos = if spec.slot.is_turret {
                 meta.furniture.as_ref().expect("炮台缺少摆放信息").fixture_position(f.pos, f.yaw)
             } else { f.pos };
             let mut repairer = None;
@@ -96,11 +100,11 @@ impl GameWorld {
             let f = &self.furniture[index];
             if state.phase == GizmoPhase::Cooldown && state.started.is_some_and(|t| now - t >= spec.duration.max(spec.cooldown)) {
                 //同一步内只清点一次在途弹药。上一发未决时，不能重复使用最后一次射击机会。
-                pending = if spec.is_turret && !self.projectiles.is_empty() {
+                pending = if spec.slot.is_turret && !self.projectiles.is_empty() {
                     let shots = flying.get_or_insert_with(|| {
                         let mut shots = crate::nav::FastIdMap::<u32>::default();
                         for shot in &self.projectiles {
-                            if matches!(shot.attack, crate::combat::ProjectileAttack::Turret { .. }) {
+                            if matches!(shot.attack, crate::combat::ProjectileAttack::Gizmo { .. }) {
                                 *shots.entry(shot.shooter_id).or_default() += 1;
                             }
                         }
@@ -112,7 +116,7 @@ impl GameWorld {
                 state.started = None;
             }
             if state.started.is_none() {
-                let next = if f.ammo > 0 { self.gizmo_target(pos, state.target, spec, &mut nearby) } else { None };
+                let next = if f.ammo > 0 { self.gizmo_target(pos, state, spec, &mut nearby) } else { None };
                 let Some(target) = next else {
                     if pending == 0 && f.gizmo.is_some_and(|g| g.started.is_some()) { self.reset_gizmo(index, state); }
                     continue;
@@ -120,7 +124,7 @@ impl GameWorld {
                 state.started = Some(now);
                 state.target = Some(target);
                 state.phase = GizmoPhase::Ready;
-                state.response = if spec.is_turret { Response::None } else { Response::Incoming };
+                state.response = if spec.slot.is_turret { Response::None } else { Response::Incoming };
                 repairer = f.reserved_by;
                 self.rev_world_state = self.rev_world_state.wrapping_add(1);
                 self.events.push(SimEvent::GizmoAction { kind: state.kind, pos, yaw: f.yaw });
@@ -144,7 +148,8 @@ impl GameWorld {
             let launched_at = started + spec.trigger;
             let remaining = launched_at - now;
             let feet = Vec3::from_array(self.hostiles[j].pos);
-            if let Some(launch) = spec.projectile {
+            if let Some(projectile) = &spec.projectile {
+                let launch = projectile.flight;
                 let delta = feet - pos;
                 state.yaw = delta.x.atan2(delta.z);
                 if remaining <= 0.0 && let Some(eye) = self.gizmo_muzzle(pos, spec, launch, state.yaw) {
@@ -152,7 +157,7 @@ impl GameWorld {
                     self.projectiles.push(CombatProjectile {
                         id: flight::launch(&mut self.next_entity_id, &mut self.events, eye, launched_at),
                         launched_at, pos: eye.to_array(), vel, defense, target: crate::combat::CombatTarget::Monster(id),
-                        attack: crate::combat::ProjectileAttack::Turret { damage: spec.damage },
+                        attack: crate::combat::ProjectileAttack::Gizmo { kind: state.kind, owner: f.owner },
                         target_height: launch.height, kind: launch.kind, shooter_id: f.id,
                     });
                 }
@@ -160,11 +165,17 @@ impl GameWorld {
                 self.advance_response(Defender::Enemy(j), pos, remaining, dt.min(age), dt, &mut state.response);
                 if remaining <= 0.0 && !self.defended(Defender::Enemy(j), state.response, feet + Vec3::Y * 1.1) {
                     self.trigger_trap(index, j, state.kind, spec);
+                    if state.disposable && self.furniture[index].ammo == 0 {
+                        //耗尽后不会再播放合拢收势，接触时直接结算原本在收势结束时触发的硬直。
+                        self.stun_trap_target(j, (dt + remaining).max(0.0));
+                        spent.push(self.furniture[index].id);
+                        continue;
+                    }
                 }
             }
             if remaining <= 0.0 {
                 state.response = Response::None;
-                state.phase = if spec.is_turret { GizmoPhase::Cooldown } else { GizmoPhase::Closing };
+                state.phase = if spec.slot.is_turret { GizmoPhase::Cooldown } else { GizmoPhase::Closing };
                 //低帧率下一步可能同时跨过接触和收势。
                 if state.phase == GizmoPhase::Closing { self.finish_clamp(&mut state, spec, dt); }
             }
@@ -176,6 +187,7 @@ impl GameWorld {
                 crate::scheduler::interrupt_citizen_task(self, i, false);
             }
         }
+        self.remove_spent_gizmos(spent);
     }
 
     //退出交战时撤销瞄准和防御预约，恢复玩家摆放时的角度。
@@ -238,16 +250,16 @@ impl GameWorld {
         let source = self.furniture[index].id;
         self.furniture[index].ammo -= 1;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
-        let damage = self.damage_after_armor(spec.damage, self.hostiles[j].armor, None);
+        let damage = if spec.damage > 0.0 {
+            self.damage_after_armor(spec.damage, self.hostiles[j].armor, None)
+        } else { 0.0 };
         let target = &mut self.hostiles[j];
-        target.hp -= damage;
+        target.hp -= damage * target.buffs.trap_damage_multiplier();
         self.events.push(SimEvent::Combat(crate::CombatEffect::body_impact(Vec3::from_array(target.pos))));
         if target.hp <= 0.0 {
             target.defeated_by = Some(source);
-        } else if let Some(slow) = &spec.trap && (slow.chance >= 1.0 || self.next_rand_f32() < slow.chance) {
-            let duration = slow.minutes * crate::calendar::SIM_SECONDS_PER_HOUR / 60.0;
-            self.hostiles[j].buffs.apply(BuffKind::TrapSlow(kind), duration, source);
         }
+        self.gizmo_statuses(j, self.furniture[index].owner, source, kind);
         self.enemy_panic_on_hit(j, source);
     }
 }

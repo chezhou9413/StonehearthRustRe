@@ -3,6 +3,7 @@ mod building;
 mod widget;
 
 pub use building::BuildingCut;
+pub(crate) use widget::DOCK_WIDTH;
 pub use widget::draw;
 
 //建筑剖视依次切换完整外观、朝向镜头的敞开墙面和一格高的墙基。

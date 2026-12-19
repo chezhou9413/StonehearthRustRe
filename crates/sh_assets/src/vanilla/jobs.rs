@@ -174,11 +174,13 @@ pub struct VanillaJobDef {
     pub benefits: std::sync::Arc<[JobBenefits]>,
 }
 
-// 三大王国各自独立的职业树定义表
+//三个王国各有单独的职业树，工坊查询共用当前目录。
 #[derive(Debug, Clone, Default)]
 pub struct JobCatalog {
     pub by_kingdom: [HashMap<String, VanillaJobDef>; 3],
     pub extensions: Vec<(String, bool, bool)>,
+    //原有职业获得制作能力后，模拟端按固定槽位编译为位图。
+    pub added_workshops: std::sync::OnceLock<u32>,
     pub extra_crafters: std::sync::Arc<[(usize, bool)]>,
 }
 

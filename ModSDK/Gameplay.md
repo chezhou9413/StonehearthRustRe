@@ -55,7 +55,7 @@ unsafe {
 
 | 对象 | 整数字段 | 文本字段 |
 | --- | --- | --- |
-| 居民 | `id owner job level xp xp_next can_level highest_level mind body spirit hp max_hp energy sleepiness happiness incapacitated x y z work_remaining work_ticks work_station work_delivered work_required` | `name job status work work_phase` |
+| 居民 | `id owner job level xp xp_next can_level highest_level mind body spirit diligence diligence_bonus hp max_hp energy sleepiness happiness incapacitated x y z work_remaining work_ticks work_station work_delivered work_required` | `name job status work work_phase` |
 | 物品 | `index worth stock` | `name uri key icon` |
 | 作物 | `index min_level stages` | `name uri key icon description product` |
 | 职业 | `index combat crafter max_level staff highest_level recipes orders` | `uri name icon` |
@@ -100,9 +100,11 @@ unsafe {
 4. 正常完成时仅调用一次工作绑定。成功提交后，宿主统一消耗已送达的物品，并处理 `outputs` 和回调追加的产物。失败时退回材料。**请勿对 `inputs` 中的材料再次调用 `TAKE`。**
 5. `outputs` 声明固定实物。额外掉落可在工作回调中调用 `WORK_PRODUCT`。每行数量为 1 至 65535，经过 `craft_yield` 计算。可变品质、匠人署名、保质期与工坊制作共用规则，成品放在工作点附近并触发 `craft_completed`。职业经验由模组按需调用 `AWARD_XP` 发放。
 
+炮台装填用 `work.load_gizmo` 指定成品，必须提供空底座 `station` 和实物 `inputs`。这类工作按底座原物品精确匹配，完成后直接切换已放置的实体。详见[空底座和装填](Combat.md#空底座和装填)。
+
 工作可在 `work.auto` 中声明自动派工条件。`START_WORK` 是直接指令，仍检查居民、职业、工位和材料，不受自动安排的时段、优先级和库存目标限制。居民字段 `work_automatic` 表示当前工作是否由自动派工启动。
 
-`WORK_STATUS` 帮助窗口解释无法开始的原因。返回值为 `WORK_READY`、`WORK_UNAVAILABLE`、`WORK_ROLE`、`WORK_NO_STATION`、`WORK_BUSY`、`WORK_BLOCKED`、`WORK_MISSING_INPUT`，依次表示可开始、居民不可用、职业或等级不符、没有匹配设备、工位忙、通路受阻、材料不足。界面预览按连通区判断，不会锁定设备或执行完整寻路。服务端提交时重新核对，由 Rust 调度器按寻路预算推进。
+`WORK_STATUS` 帮助窗口解释无法开始的原因。返回值为 `WORK_READY`、`WORK_UNAVAILABLE`、`WORK_ROLE`、`WORK_NO_STATION`、`WORK_BUSY`、`WORK_BLOCKED`、`WORK_MISSING_INPUT`、`WORK_MISSING_FUEL`，依次表示可开始、居民不可用、职业或等级不符、没有匹配设备、工位忙、通路受阻、材料不足、[燃料不足](Fuel.md)。界面预览按连通区判断，不会锁定设备或执行完整寻路。服务端提交时重新核对，由 Rust 调度器按寻路预算推进。
 
 | 操作 | `a` | `b` | `n` |
 | --- | --- | --- | --- |
@@ -128,6 +130,21 @@ unsafe {
 
 按步骤安排动作、移动与结算见 [分步任务](WorkSteps.md)。施放技能、查询状态和处理战斗通知见 [战斗接口](Combat.md)。
 
+## 药品品质
+
+物品的 `entity_data.stonehearth:consumable` 可以用 `consumable_qualities` 为普通、精良、优秀、大师品质依次指定恢复量。数组最多四项。省略数组时，各品质沿用顶层值。缺档或 `null` 沿用最近的较低有效档位。选定档位后，未填写的字段继承顶层值，明确填写的 `0` 保持为零。
+
+```json
+{
+  "script": "stonehearth:consumables:scripts:heal_target",
+  "health_healed": 20,
+  "guts_healed": 1,
+  "consumable_qualities": [null, {"health_healed": 35}, {"health_healed": 60, "guts_healed": 0}]
+}
+```
+
+示例中精良药恢复 35 点生命或 1 点意志，优秀和大师药只恢复 60 点生命。生命和意志按患者是否倒地择一结算。未写顶层数值时生命默认为 0，`heal_target` 的意志默认为 1，其他脚本为 0。库存选药、预估疗效和结算使用实物品质。
+
 ## 事件参数
 
 标识可用于 `subject` 筛选。带有具体城镇的事件会填写 `owner`。只有订阅的事件才会投递给 DLL。
@@ -145,7 +162,7 @@ unsafe {
 | `gear_equipped` | `subject` 为穿戴物品 URI，`actor` 为居民编号 |
 | `cleric_healed` | `actor` 为接受治疗者编号，`input` 为实际恢复量，`args[0]` 为是否来自光环 |
 | `town_tier_up`、`town_alert_toggled` | 前者在 `level` 提供新阶级，后者在 `input` 提供警报开关 |
-| `shop_traded` | `subject` 为 `buy` 或 `sell`，`input` 为本次操作是否成功 |
+| `shop_traded` | `subject` 为 `buy` 或 `sell`，`input` 为本次操作是否成功。`actor` 为来访编号，`args` 含件数、总金额和物品序号，见[商人与委托](Encounters.md) |
 | `quest_accepted`、`quest_completed`、`quest_failed` | `actor` 为任务编号，完成时 `input` 为是否史诗任务。没有对应任务的剧情提示可能提供编号 0 |
 | `weather_changed` | `subject` 为天气翻译键，`input` 为天气序号 |
 

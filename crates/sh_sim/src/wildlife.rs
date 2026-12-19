@@ -38,11 +38,24 @@ fn species(uri: &str) -> Option<CritterKind> {
         "stonehearth:doodles" => Doodles,
         "stonehearth:monsters:avian:duckduck" => DuckDuck,
         "stonehearth:monsters:avian:ostrich" => Ostrich,
-        _ => { log::warn!("巢群中存在无法识别的野生动物 {uri}"); return None; }
+        _ => return None,
     })
 }
 
 impl GameWorld {
+    //千分比的整数部分直接结算，仅在存在小数部分时推进随机状态。
+    pub(crate) fn animal_rolls(&mut self, rate: u16) -> u16 {
+        rate / 1000 + u16::from(rate % 1000 != 0 && self.next_rand_u32() % 1000 < u32::from(rate % 1000))
+    }
+
+    //巢穴里的牧场动物直接使用成年阶段，野兔保留本体的狩猎和驯养行为。
+    fn nest_species(&self, uri: &str) -> Option<CritterKind> {
+        species(uri).or_else(|| {
+            let index = self.resources.habitats.species.iter().position(|s| s == uri)?;
+            Some(CritterKind::Grazing(crate::LivestockKind::from_u8(index as u8)))
+        })
+    }
+
     //孵化计时与野外场景发现共用一次轮询。
     pub(crate) fn reveal_wildlife(&mut self, dt: f32) {
         self.wildlife.poll += dt;
@@ -86,8 +99,13 @@ impl GameWorld {
             match &spec.kind {
                 ScenarioKind::Nest { animals, .. } => {
                     let uri = &animals[self.next_rand_u32() as usize % animals.len()];
-                    if let Some(kind) = species(uri) && let Some(cell) = self.wildlife_ground(target, |_| true) {
-                        self.spawn_critter(kind, cell);
+                    if let Some(kind) = self.nest_species(uri) {
+                        let rate = self.resources.habitats.wild[self.biome.slot as usize].get(uri).copied().unwrap_or(1000);
+                        if let Some(cell) = self.wildlife_ground(target, |_| true) {
+                            for _ in 0..self.animal_rolls(rate) { self.spawn_critter(kind, cell); }
+                        }
+                    } else {
+                        log::warn!("巢群中存在无法识别的野生动物 {uri}");
                     }
                 }
                 ScenarioKind::Cluster { species, .. } => {

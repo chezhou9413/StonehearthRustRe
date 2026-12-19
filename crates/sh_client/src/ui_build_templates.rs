@@ -1,6 +1,6 @@
 use egui::{Align2, Color32, Context, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use sh_assets::AssetDatabase;
-use sh_assets::building_template::{BuildMaterial, CompiledBlueprint};
+use sh_assets::building_template::CompiledBlueprint;
 use sh_sim::GameWorld;
 use std::cell::OnceCell;
 
@@ -55,8 +55,8 @@ impl TemplateIndex {
 
 //造价栏与模板共用本帧清点的库存，余料按可砌筑的格数抵扣。
 pub(crate) struct MaterialStock<'a> {
-    pub units: [u32; 4],
-    pub salvage: [u32; 4],
+    pub units: Vec<u32>,
+    pub salvage: Vec<u32>,
     world: &'a GameWorld,
     owner: u8,
     fixtures: OnceCell<sh_sim::FixtureSupply>,
@@ -75,13 +75,13 @@ impl<'a> MaterialStock<'a> {
     }
 
     //先用余料抵扣，再按各建材能铺设的格数向上取整。
-    fn required(&self, assets: &AssetDatabase, bp: &CompiledBlueprint) -> [u32; 4] {
-        assets.resources.building_costs(std::array::from_fn(|i| bp.material_voxels[i].saturating_sub(self.salvage[i])))
+    fn required(&self, assets: &AssetDatabase, bp: &CompiledBlueprint) -> Vec<u32> {
+        assets.resources.building_costs_after(&bp.material_voxels, &self.salvage)
     }
 
     //不同建材不能相互抵扣，按每种建材缺少的件数求和。
     fn missing(&self, assets: &AssetDatabase, bp: &CompiledBlueprint) -> u32 {
-        self.required(assets, bp).into_iter().zip(self.units).map(|(need, have)| need.saturating_sub(have)).sum()
+        self.required(assets, bp).into_iter().zip(self.units.iter().copied()).map(|(need, have)| need.saturating_sub(have)).sum()
     }
 }
 
@@ -168,7 +168,7 @@ pub fn paper_icon_btn(
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let hover;
     let image = if resp.hovered() && enabled
-        && let Some(rule) = assets.vanilla.construction.iter().find(|r| r.builder_icon == icon_path) {
+        && let Some(rule) = assets.vanilla.construction.rules.iter().find(|r| r.builder_icon == icon_path) {
         rule.builder_icon_hover.as_str()
     } else if resp.hovered() && enabled && icon_path.contains("/building_designer_3/") {
         hover = format!("{}_hover.png", icon_path.trim_end_matches(".png"));
@@ -335,7 +335,7 @@ fn draw_template_card(
         let footprint = if sort == TemplateSortMode::ShortageFirst {
             format!("建材缺 {} 件 · 配件缺 {} 件", row.material_missing, row.fixture_missing)
         } else if sort == TemplateSortMode::MaterialsFirst {
-            let total = assets.resources.building_costs(bp.material_voxels).into_iter().sum::<u32>();
+            let total = assets.resources.building_costs(&bp.material_voxels).into_iter().sum::<u32>();
             format!("建材 {total} 件 · 配件 {} 件", bp.fixtures.len())
         } else {
             format!("{}×{} 格 · 配件 {} 件", bp.size.x, bp.size.z, bp.fixtures.len())
@@ -368,10 +368,10 @@ fn draw_template_card(
             ui.colored_label(PAPER_GOLD, format!("还缺建材 {} 件、配件 {} 件", row.material_missing, row.fixture_missing));
         }
         let required = stock.required(assets, bp);
-        for mat in BuildMaterial::ALL {
-            let i = mat as usize;
-            if bp.material_voxels[i] == 0 { continue; }
-            let offset = bp.material_voxels[i].min(stock.salvage[i]);
+        for (mat, &cells) in assets.resources.building_materials().zip(&bp.material_voxels) {
+            let i = mat.slot();
+            if cells == 0 { continue; }
+            let offset = cells.min(stock.salvage[i]);
             let name = &assets.resources.building_resource(mat).name;
             let mut text = format!("{name}  需 {} 件 · 可领 {} 件", required[i], stock.units[i]);
             if offset > 0 { text.push_str(&format!(" · 余料抵 {offset} 格")); }

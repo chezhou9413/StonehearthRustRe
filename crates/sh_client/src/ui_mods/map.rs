@@ -1,0 +1,83 @@
+use egui::{Align2, Color32, Context, FontId, Stroke};
+use glam::{IVec3, Mat4, Vec3};
+use sh_sim::PlayerCommand;
+
+//选点草稿只存在本机，确认后走普通模组操作，由权威端复核。
+pub(crate) struct Picker {
+    action: String,
+    value: i64,
+    mode: Mode,
+    cells: Vec<IVec3>,
+}
+
+//单点和矩形自动提交，路线允许撤回最后一个点。
+#[derive(PartialEq)]
+enum Mode { Point, Area, Route }
+
+impl Picker {
+    //仅接收宿主能预览的几何类型。
+    pub fn new(action: String, mode: &str, value: i64) -> Option<Self> {
+        let mode = match mode {
+            "point" => Mode::Point,
+            "area" => Mode::Area,
+            "route" => Mode::Route,
+            _ => return None,
+        };
+        Some(Self { action, value, mode, cells: Vec::new() })
+    }
+
+    //命中地形的上一格与队伍移动指令采用相同坐标。
+    pub fn add(&mut self, cell: IVec3) -> bool {
+        if self.cells.len() == 64 || self.mode == Mode::Route && self.cells.last() == Some(&cell) {
+            return false;
+        }
+        self.cells.push(cell);
+        self.mode == Mode::Point || self.mode == Mode::Area && self.cells.len() == 2
+    }
+
+    //退回上一步，保留本次操作绑定。
+    pub fn undo(&mut self) { self.cells.pop(); }
+
+    //允许回车提前结束已经具备两个点的路线。
+    pub fn can_finish(&self) -> bool { self.mode == Mode::Route && self.cells.len() >= 2 }
+
+    //三种模式共用同一数据格式，巡逻接口可以直接接收路线文本。
+    pub fn finish(self) -> PlayerCommand {
+        let points: Vec<_> = self.cells.into_iter().map(|p| serde_json::json!({"cell":p.to_array()})).collect();
+        PlayerCommand::ModAction { id: self.action, text: serde_json::Value::Array(points).to_string(), value: self.value }
+    }
+
+    //沿地表投影选区和待提交的路段，镜头背后的点不参与连线。
+    pub fn draw(&self, ctx: &Context, vp: Mat4, hover: Option<IVec3>) {
+        let screen = ctx.screen_rect();
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let hint = match self.mode {
+            Mode::Point => "左键选择位置",
+            Mode::Area => "依次选择矩形两个对角",
+            Mode::Route => "左键添加路线点 · 退格撤回 · 回车提交",
+        };
+        let text = format!("{hint} · 右键取消  （{}）", self.cells.len());
+        let pos = screen.center_top() + egui::vec2(0., 82.);
+        let color = Color32::from_rgb(255, 220, 108);
+        let galley = painter.layout_no_wrap(text, FontId::proportional(16.), color);
+        let rect = Align2::CENTER_CENTER.anchor_size(pos, galley.size());
+        painter.rect_filled(rect.expand(6.), 4., Color32::from_black_alpha(200));
+        painter.galley(rect.min, galley, color);
+        let project = |cell: IVec3| crate::world_overlays::project_to_screen(vp,
+            cell.as_vec3() + Vec3::new(0.5, 0.05, 0.5), screen);
+        let mut previous = None;
+        let mut draw = |cell| {
+            let pt = project(cell);
+            if let Some(p) = pt {
+                if let Some(a) = previous { painter.line_segment([a, p], Stroke::new(2.5_f32, color)); }
+                painter.circle_filled(p, 4., color);
+            }
+            previous = pt;
+        };
+        if self.mode == Mode::Area && let (Some(&a), Some(b)) = (self.cells.first(), hover) {
+            for p in [a, IVec3::new(b.x, a.y, a.z), b, IVec3::new(a.x, a.y, b.z), a] { draw(p); }
+        } else {
+            for p in self.cells.iter().copied().chain(hover.filter(|_| self.cells.len() < 64)) { draw(p); }
+        }
+    }
+}

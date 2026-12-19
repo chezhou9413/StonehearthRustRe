@@ -5,13 +5,13 @@ use sh_sim::GameWorld;
 use super::items::Item;
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::control_font;
-use crate::ui_shell_kit::paint_outlined_text;
+use crate::ui_shell_kit::{paint_icon_contain, paint_outlined_text};
 
 pub(super) const UV: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
 
-//各按钮以图片原始尺寸布局，公告与作战小队的按钮比其他项窄。
+//公告和联机共用窄按钮尺寸，绘制和点击都按原图的宽高布局。
 pub(super) fn icon_size(item: &Item) -> Vec2 {
-    if item.image.contains("manage_bulletins") {
+    if item.image.ends_with("/manage_bulletins.png") || item.image.ends_with("/multiplayer_menu.png") {
         Vec2::new(49.0, 74.0)
     } else if item.image.contains("/party_") {
         Vec2::new(45.0, 75.0)
@@ -43,7 +43,7 @@ pub(super) fn command_button(
     } else {
         item.image
     };
-    let id = Id::new(("menu_icon", root, item.image));
+    let id = Id::new(("menu_icon", root, item.image, item.job));
     let scale = rect.width() / icon_size(item).x;
     let ctx = ui.ctx();
     let sense = if locked {
@@ -56,14 +56,9 @@ pub(super) fn command_button(
     let painter = ui.painter();
     if let Some(icon) = tex.load_icon_variant(ctx, assets, image, if locked { 100 } else { 0 }) {
         let tint = Color32::from_white_alpha(if locked { 128 } else { 255 });
-        painter.image(icon.id(), rect, UV, tint);
+        paint_icon_contain(painter, rect, &icon, tint);
         if hover > 0.0 {
-            painter.image(
-                icon.id(),
-                rect,
-                UV,
-                Color32::from_additive_luminance((102.0 * hover) as u8),
-            );
+            paint_icon_contain(painter, rect, &icon, Color32::from_additive_luminance((102.0 * hover) as u8));
         }
     }
     if arrow
@@ -110,9 +105,9 @@ pub(super) fn command_button(
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     };
     response.on_hover_ui(|ui| {
-        ui.strong(item.localized_title());
+        ui.strong(item.localized_title(world));
         if locked && let Some(job) = item.job {
-            ui.label(format!("需要一名在职{}", job.localized_label()));
+            ui.label(format!("需要一名在职{}", world.job_display_name(world.viewer, job)));
         } else if !item.key.is_empty() {
             ui.label(item.key);
         }

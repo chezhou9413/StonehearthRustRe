@@ -148,7 +148,7 @@ impl GameWorld {
             let Some(index) = self.harvest_index.ids.get(s.id) else { return false };
             let node = &self.harvest_nodes[index];
             if node.depleted { return false; }
-            if node.reserved_by.is_some() || node.clear_permanently { return true; }
+            if node.reserved_by.is_some() || node.clear_permanently || node.uproot { return true; }
             let HarvestKind::Flora { species, .. } = node.kind else { return false };
             let flora = &self.resources.vanilla.as_ref().unwrap().landmarks.flora;
             let Some(step) = flora[species as usize].growth else { return false };

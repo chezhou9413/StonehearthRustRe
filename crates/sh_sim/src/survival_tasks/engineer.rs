@@ -171,7 +171,7 @@ pub(crate) fn step_engineer_repair_siege(world: &mut GameWorld, i: usize, dt: f3
         return;
     };
     let f = &world.furniture[index];
-    if f.hp >= f.max_hp && f.ammo >= f.max_ammo {
+    if f.hp >= f.max_hp && f.ammo_serviced() {
         interrupt_citizen_task(world, i, false);
         return;
     }
@@ -214,7 +214,7 @@ pub(crate) fn step_engineer_repair_siege(world: &mut GameWorld, i: usize, dt: f3
         world.award_job_action(i, action);
         world.rev_world_state = world.rev_world_state.wrapping_add(1);
         let f = &world.furniture[index];
-        if f.hp >= f.max_hp && f.ammo == f.max_ammo {
+        if f.hp >= f.max_hp && f.ammo_serviced() {
             world.furniture[index].reserved_by = None;
             let c = &mut world.citizens[i];
             c.task = CitizenTask::Idle;

@@ -1,14 +1,12 @@
 use std::collections::{BTreeMap, HashSet};
-use sh_assets::building_template::BuildMaterial;
 use crate::entity::HaulSource;
 use crate::storage::ItemQuality;
 use crate::{BuildWorkKind, CitizenTask, GameWorld, ResourceId};
 
 //清点本城尚未入库的实物。已领到工地的物资由各工地自行抵扣。
-#[derive(Default)]
 pub(crate) struct Transit {
-    pub units: [u32; 4],
-    pub fragments: [u32; 4],
+    pub units: Vec<u32>,
+    pub fragments: Vec<u32>,
     pub items: BTreeMap<ResourceId, [u32; 4]>,
 }
 
@@ -18,19 +16,19 @@ impl Transit {
         if voxels == 0 {
             self.items.entry(kind).or_default()[grade as usize - 1] += count;
         }
-        for mat in BuildMaterial::ALL {
-            if !world.matches_build_material(kind, mat) { continue; }
+        for mat in world.resources.materials_for_item(kind) {
             if voxels > 0 {
-                self.fragments[mat as usize] += u32::from(voxels);
+                self.fragments[mat.slot()] += u32::from(voxels);
             } else {
-                self.units[mat as usize] += count;
+                self.units[mat.slot()] += count;
             }
         }
     }
 
     //工地在清点途中物资时同时汇总品质和可抵扣的建材格数。
     pub fn collect(world: &GameWorld, owner: u8) -> Self {
-        let mut moving = Self::default();
+        let slots = world.resources.building_materials().len();
+        let mut moving = Self { units: vec![0; slots], fragments: vec![0; slots], items: BTreeMap::new() };
         Self::visit(world, owner, |kind, grade, voxels, count| moving.add(world, kind, grade, voxels, count));
         moving
     }

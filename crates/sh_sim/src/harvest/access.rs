@@ -148,7 +148,8 @@ impl GameWorld {
         let mut best = None;
         let mut blocked = None;
         for node in &self.harvest_nodes {
-            if !node.can_harvest(&self.resources) || node.harvest_owner.is_some_and(|town| town != owner) { continue; }
+            if !node.can_harvest(&self.resources) || node.harvest_owner.is_some_and(|town| town != owner)
+                || node.transplant_target().is_some() { continue; }
             let marked = node.harvest_owner.is_some();
             if !marked && node.reserved_by.is_some() { continue; }
             let (pick, whole) = *kinds.entry(node.kind).or_insert_with(|| {

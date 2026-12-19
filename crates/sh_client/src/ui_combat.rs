@@ -37,7 +37,7 @@ pub fn draw_original_party_editor(
                 tex,
                 assets,
                 Rect::from_min_size(win_r.min + Vec2::new(14.0, 8.0), Vec2::new(win_r.width() - 28.0, 38.0)),
-                &format!("{} · {} ({})", t("ui.party.title"), party.name, party.order.label()),
+                &format!("{} · {} ({})", t("ui.party.title"), party.name, party.order_label()),
                 17.0,
                 1.0,
             );
@@ -187,8 +187,11 @@ pub fn draw_original_party_editor(
                                         .size(12.5)
                                         .color(Color32::WHITE),
                                 );
-                                if let Some(personal) = world.town(c.owner).orders.personal_order(c.id) {
-                                    ui.label(RichText::new(format!("个人指令 · {}", personal.label())).color(Color32::GOLD));
+                                if let Some((order, target)) = world.town(c.owner).orders.personal_order(c.id) {
+                                    let label = if matches!(order, sh_sim::PartyOrder::Attack(_)) && target.is_some() {
+                                        "锁定攻击"
+                                    } else { order.label() };
+                                    ui.label(RichText::new(format!("个人指令 · {label}")).color(Color32::GOLD));
                                 } else if party.has_order_for(c.id) {
                                     ui.label(RichText::new("执行队令").color(Color32::LIGHT_BLUE));
                                 } else if let CitizenTask::Fight { supporting: Some(id), .. } = c.task {

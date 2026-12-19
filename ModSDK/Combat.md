@@ -17,6 +17,58 @@
 
 基础射程、伤害、弹速、发射偏移和目标高度放在 `stonehearth:combat:weapon_data` 中。游戏沿用视线、射击位置、地形碰撞和目标防御判定。
 
+## 炮台与陷阱
+
+可放置实体通过 `components.stonehearth:siege_weapon` 声明机关，在 `entity_data.stonehearth:item_placement_limit.tag` 中填写 `turret` 或 `trap`。机关从 `components.stonehearth:equipment.items` 的第一件武器读取射程、伤害和动作。骨架和默认效果仍由放置实体的 `render_info.animation_table`、`effect_list.default` 指定。陷阱骨架还需提供 `effects/used.json`。
+
+炮台读取武器的 `stonehearth:combat:weapon_data.projectile_uri`。它可指向模组提供的飞行实体，该实体使用 `model_variants.default.models`、`render_info.scale`、`mob.model_origin` 和 `effect_list.default` 指定模型、比例、原点和飞行特效。开火动作的 `attach_item_effect` 轨道指定出膛挂点。弹丸接触目标或地形时，优先播放首个 `stonehearth:combat:ranged_attacks` 动作的 `hit_effect`，其次使用武器数据中的同名字段。
+
+下面的片段可用于已有陷阱。一次性机关按成功命中消耗次数，无法维修或补给。耗尽后会释放占地，若注销前尚有名额且原地仍可放置，城镇会预约同型号的实物补建。
+
+```json
+{
+  "components": {
+    "stonehearth:siege_weapon": { "disposable": true, "max_uses": 1 }
+  },
+  "entity_data": {
+    "stonehearth:item_placement_limit": { "tag": "trap", "default": 4 }
+  }
+}
+```
+
+一次性机关的 `default` 是必填的非负整数。各城分别统计一次性炮台与一次性陷阱，同类物品共用计数，以当前申请部署的物品上限为准。待安装实物和已开工图纸也占名额，搬迁只占一份。普通机关的名额仍由职业专长提供。
+
+### 空底座和装填
+
+通过[工位工作](Gameplay.md#工位寻路与原料)的 `load_gizmo` 指定装填后的炮台。空底座和炮台都须允许地面放置，占地、碰撞和区域原点相同，均不能兼作储物柜。底座没有攻击动作，成品须是非一次性炮台。同一底座可有多种弹药，每个成品只能对应一种底座。
+
+```json
+{
+  "id": "example:load_bolts", "target": "work", "method": "load_bolts",
+  "subject": "stonehearth:jobs:engineer", "label": "装填弩矢",
+  "work": {
+    "station": "example:empty_turret", "load_gizmo": "example:armed_turret",
+    "inputs": [{"item": "example:bolt_box", "count": 1}],
+    "ticks": 60, "animation": "fiddle", "auto": {"stage": "profession", "priority": 1}
+  }
+}
+```
+
+底座也占用普通炮台名额。首次通过 `START_WORK` 指定底座编号。完成工作后原地装填，保留实体编号、朝向、品质和耐久比例。弹药耗尽时还原空底座。省略编号时只选上一次装填型号相符的底座，声明了 `auto` 的工作可据此自动补充。维修只修复耐久，装填始终需要实物。
+
+### 命中状态
+
+`components.stonehearth:siege_weapon.hit_statuses` 接受下方战斗状态的完整标识。每项 `chance` 取 0 到 1。`avoid_refresh` 为真时，机关会跳过已有该状态的敌人。`status_area` 让命中状态传播给半径内、视线可达的敌人，可用正整数 `target_limit` 限制副目标数。按距离、实体编号选择副目标，每个目标独立判定概率。范围状态不复制直接伤害，也不重复扣弹。
+
+```json
+{
+  "hit_statuses": [{"status": "example:exposed", "chance": 0.8, "avoid_refresh": true}],
+  "status_area": {"radius": 6, "target_limit": 3}
+}
+```
+
+陷阱和炮台还支持动作或武器 `entity_data.stonehearth:buffs` 中的 `inflictable_debuffs.slow`。填写 `uri` 和 `chance`，状态实体提供 `icon`、`duration`、`modifiers.speed.multiply`。速度上限 `max: 0` 表示定身。时长如 `30m+20m` 代表基础 30 分钟，最多额外 20 分钟。`modifiers.multiplicative_dmg_received_modifier.add` 可填非负增伤比例。机关的 `target_exclusion_buffs` 中将同一状态 URI 设为 `true` 就会跳过已受该型号束缚的敌人。
+
 ## 编写战斗定义
 
 清单顶层添加 `"combat_defs": "file(data/combat.json)"`。数据包可独立定义效果和自动技能。需要自定义逻辑时，在清单中配置[原生入口](README.md#原生入口)。技能和状态的 `id` 都使用本包完整标识，`label` 填显示名。引用状态可用本包局部名或其他包的完整标识。
@@ -44,7 +96,9 @@
 
 - `ticks` 为有效模拟步数，`max_stacks` 默认 1。重复施加会增加层数并刷新期限，记录最后的施加者。到达上限也能刷新，下一次脉冲的时间保持不变。
 - 每一层的 `dealt_pct` 调整输出，`taken_pct` 调整承伤。同方向百分比相加，两个方向的倍率相乘，最低为零。`silence: true` 阻止使用这里定义的技能，普通攻击仍可执行。
-- `pulse.interval` 是正数步长，`hp` 每层每次变化的生命点数。正数治疗，负数造成持续伤害。到期步恰好有脉冲时仍结算一次。治疗不会使倒地单位复活。
+- `pulse.interval` 是正数步长，`hp` 和 `hp_pct` 表示每层变化的生命点数与最大生命百分数。正数治疗，负数造成持续伤害。居民还可使用 `sleepiness` 和 `sleepiness_pct` 调整困意。每次按当前上限换算后加上固定点数。至少一个变化量必须非零。
+- `pulse.immediate` 为真时首次获得就触发一次。刷新已有状态保留原脉冲时刻。到期步恰好有脉冲时仍结算一次。治疗不会使倒地单位复活。
+- 状态的 `resident` 可选填[居民属性修正](Needs.md#居民属性)，按层数累加，移除或到期后自动结束。
 
 ### 技能
 

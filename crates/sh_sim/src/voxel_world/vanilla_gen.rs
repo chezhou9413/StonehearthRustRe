@@ -84,6 +84,7 @@ impl FeatureCell {
 #[derive(Debug, Clone)]
 pub struct VanillaWorldBlueprint {
     pub seed: u32,
+    pub biome_id: String,
     pub biome: BiomeKind,
     pub profile: TerrainProfile,
     // 97×65 宏块（32×32 体素）地表高程图与地下岩面高程图
@@ -97,8 +98,8 @@ pub struct VanillaWorldBlueprint {
 impl VanillaWorldBlueprint {
     //按世界种子生成选址和落地共用的地形与植被标记。
     pub fn generate(seed: u32, biome: BiomeKind, data: &VanillaData) -> Self {
-        let profile = data.terrain[biome as usize];
-        let vegetation = &data.vegetation[biome as usize];
+        let profile = data.terrain[biome.slot as usize];
+        let vegetation = &data.vegetation[biome.slot as usize];
         let mut rng = LcgRng::new(seed ^ 0x5EED_CAFE);
         let centroids = terrain_elevations(profile);
         let mtn_centroids = mountain_elevations(profile);
@@ -185,6 +186,7 @@ impl VanillaWorldBlueprint {
 
         Self {
             seed,
+            biome_id: data.ecology.biome(biome).id.clone(),
             biome,
             profile,
             micro_map,

@@ -1,0 +1,8 @@
+[
+  {
+    "station": "foundry:blacksmith:crucible",
+    "capacity": 3,
+    "per_use": 2,
+    "fuels": [{ "item": "stonehearth:resources:coal:lump_of_coal", "units": 3 }]
+  }
+]

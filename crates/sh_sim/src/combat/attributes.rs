@@ -153,7 +153,7 @@ impl GameWorld {
         );
         let rules = &self.resources.vanilla.as_ref().expect("尚未加载战斗参数").constants.battle;
         let power = base * (1.0 + self.job_benefits(c).battle.damage + c.buffs.temper_damage())
-            + c.muscle(&self.resources) * rules.muscle_factor + rules.muscle_base;
+            + c.muscle(self) * rules.muscle_factor + rules.muscle_base;
         power * self.campaigns.attack_mult()
     }
 

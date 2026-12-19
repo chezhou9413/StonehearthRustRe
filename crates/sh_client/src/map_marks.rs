@@ -97,6 +97,7 @@ impl Paint {
 //被地形遮挡仍可见的淡色通道先画，其余标记使用场景深度。
 #[derive(Default)]
 pub struct MapMarks {
+    pub(crate) mining_grid: bool,
     pub(crate) through: Vec<MarkFace>,
     pub(crate) visible: Vec<MarkFace>,
 }

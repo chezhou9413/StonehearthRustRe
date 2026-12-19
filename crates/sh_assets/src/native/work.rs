@@ -7,6 +7,7 @@ pub struct WorkPlan {
     pub steps: Vec<super::WorkStep>,
     pub handlers: Vec<Option<usize>>,
     pub station: Option<ResourceId>,
+    pub load_gizmo: Option<ResourceId>,
     pub inputs: Vec<(ResourceId, u32)>,
     pub units: u32,
     pub outputs: Vec<(ResourceId, u32)>,
@@ -36,6 +37,12 @@ impl WorkPlan {
                 Ok(kind)
             }).transpose()?;
             let mut inputs = Vec::with_capacity(work.inputs.len());
+            let load_gizmo = work.load_gizmo.as_deref().map(|key| {
+                if station.is_none() || work.inputs.is_empty() {
+                    return Err(invalid(format!("装填工作 {} 必须指定底座和弹药", def.id)));
+                }
+                resources.find(key).ok_or_else(|| invalid(format!("工作 {} 找不到装填后的机关 {key}", def.id)))
+            }).transpose()?;
             let mut units = 0u32;
             for row in &work.inputs {
                 let kind = resources.find(&row.item).ok_or_else(||
@@ -70,7 +77,7 @@ impl WorkPlan {
                 }).transpose()?;
                 handlers.push(index);
             }
-            Ok(Self { station, inputs, units, outputs, steps: work.steps.clone(), handlers })
+            Ok(Self { station, load_gizmo, inputs, units, outputs, steps: work.steps.clone(), handlers })
         }).collect()
     }
 

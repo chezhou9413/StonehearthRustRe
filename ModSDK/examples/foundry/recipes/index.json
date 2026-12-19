@@ -1,0 +1,12 @@
+{
+  "craftable_recipes": {
+    "foundry": {
+      "ordinal": 2,
+      "name": "山谷铸造",
+      "recipes": {
+        "foundry_crucible": { "recipe": "file(crucible.json)" },
+        "foundry_charcoal": { "recipe": "file(charcoal.json)" }
+      }
+    }
+  }
+}

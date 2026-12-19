@@ -6,6 +6,28 @@ use sh_assets::AssetDatabase;
 use sh_sim::{GameWorld, ResolvedRecipe, work_supplies::BenchOverview};
 use crate::ui::SelectedTarget;
 
+//工位等待不受工匠速度影响，配方详情和悬停提示显示独立的时长区间。
+pub(super) fn unattended_text(recipe: &ResolvedRecipe) -> Option<String> {
+    if recipe.unattended_times.is_empty() { return None; }
+    let mut low = 0.0;
+    let mut high = 0.0;
+    for &[base, extra] in &recipe.unattended_times {
+        low += base;
+        high += base + extra;
+    }
+    let duration = |hours: f32| {
+        let minutes = (hours * 60.0).ceil() as u32;
+        match (minutes / 60, minutes % 60) {
+            (0, m) => format!("{m} 分钟"),
+            (h, 0) => format!("{h} 小时"),
+            (h, m) => format!("{h} 小时 {m} 分钟"),
+        }
+    };
+    let mut range = duration(low);
+    if high > low { range.push_str(&format!("至{}", duration(high))); }
+    Some(format!("工位自行加工 {range}，期间工匠可以离开。"))
+}
+
 //保留各类工位数量，等待空台的配方仍可先排入队列。
 pub(crate) fn bench_status(world: &GameWorld, recipe: &ResolvedRecipe, info: &BenchOverview) -> (String, bool) {
     let Some(uri) = recipe.workshop_uri.as_deref() else { return ("无需工作台".into(), true) };
@@ -14,6 +36,7 @@ pub(crate) fn bench_status(world: &GameWorld, recipe: &ResolvedRecipe, info: &Be
     let mut text = format!("{name}　空闲 {}/{}", info.free, info.total());
     if info.preparing > 0 { text.push_str(&format!(" · 备料 {}", info.preparing)); }
     if info.busy > 0 { text.push_str(&format!(" · 占用 {}", info.busy)); }
+    if info.unfueled > 0 { text.push_str(&format!(" · 缺燃料 {}", info.unfueled)); }
     if info.unreachable > 0 { text.push_str(&format!(" · 暂不可达 {}", info.unreachable)); }
     (text, info.free > 0)
 }
@@ -69,6 +92,7 @@ impl RecipeView<'_> {
         let job = self.world.job_display_name(self.owner, recipe.job);
         ui.label(format!("{job} {}　基础工时 {:.1} 游戏分钟", super::level_requirement(recipe.min_level),
             recipe.work_secs * 60.0 / sh_sim::calendar::SIM_SECONDS_PER_HOUR));
+        if let Some(text) = unattended_text(recipe) { ui.label(text); }
         if self.staff == 0 {
             ui.colored_label(Color32::LIGHT_RED, format!("本城尚无{job}"));
         } else {

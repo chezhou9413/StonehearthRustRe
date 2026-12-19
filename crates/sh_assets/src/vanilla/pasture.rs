@@ -49,7 +49,7 @@ impl Model {
 
     //选定个体外观后再按地形应用替换。
     pub(super) fn path(&self, biome: BiomeKind) -> &str {
-        if biome == BiomeKind::Desert && let Some(path) = &self.desert { return path; }
+        if biome.base() == BiomeKind::DESERT && let Some(path) = &self.desert { return path; }
         &self.base
     }
 }

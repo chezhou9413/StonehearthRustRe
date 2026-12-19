@@ -73,13 +73,13 @@ struct Palette {
 //加载期编好分组和反查表，派工和编辑草图时共用同一建材归属。
 #[derive(Debug, Clone, Default)]
 pub struct BrushCatalog {
-    palettes: [Palette; 4],
+    palettes: Vec<Palette>,
     cache: BrushCache,
 }
 
 impl BrushCatalog {
     //构件专用画刷排在通用色之前。屋面只使用自己的画刷。
-    pub fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Self> {
+    pub fn load(vfs: &ModVfs, registry: &ModRegistry, rules: &[crate::vanilla::construction::BuildingResource]) -> Result<Self> {
         let mut files = Vec::new();
         let doc = registry.load_json_sources(vfs, "stonehearth:build:brushes", &mut files)?;
         let mut sources = Vec::new();
@@ -88,8 +88,21 @@ impl BrushCatalog {
             sources.push(source);
         }
         let mut catalog = Self::default();
-        for material in BuildMaterial::ALL {
-            let tag = material.resource_tag();
+        for section in ["always_available", "column", "voxel", "wall", "roof", "pattern"] {
+            let Some(groups) = doc[section].as_object() else { continue };
+            for tag in groups.keys() {
+                if tag != "-no material-" && !rules.iter().any(|r| &r.tag == tag) {
+                    return Err(AssetError::Definition(format!("建筑画刷 {section} 引用了未登记的建材 {tag}")));
+                }
+            }
+        }
+        for (slot, rule) in rules.iter().enumerate() {
+            let material = BuildMaterial::at(slot);
+            let tag = rule.tag.as_str();
+            catalog.cache.tags.insert(tag.to_owned(), material);
+            if slot < BuildMaterial::CORE.len() {
+                catalog.cache.tags.insert(tag.trim_end_matches(" resource").to_owned(), material);
+            }
             let mut read = |key: &str, select: fn(&Source) -> &HashMap<String, Group>| {
                 let order: Vec<_> = sources.iter().filter_map(|s| select(s).get(tag)).collect();
                 catalog.read_group(vfs, registry, material, &doc[key][tag], &order, key)
@@ -102,7 +115,7 @@ impl BrushCatalog {
             for row in [&mut wall, &mut column, &mut voxel] { append(row, &shared); }
             let mut floor = voxel.clone();
             append(&mut floor, &read("pattern", |s| &s.pattern)?);
-            catalog.palettes[material as usize] = Palette { wall, column, floor, voxel, roof };
+            catalog.palettes.push(Palette { wall, column, floor, voxel, roof });
         }
         Ok(catalog)
     }
@@ -134,16 +147,23 @@ impl BrushCatalog {
                 let icon_path = meta["icon"].as_str().map(|p| registry.resolve_uri(p, "stonehearth/data/build/building_brushes.json")).transpose()?;
                 let key = uri.to_ascii_lowercase();
                 if meta["type"] == "flat" { self.cache.flat_roofs.insert(key.clone()); }
-                self.cache.materials.insert(key, material);
+                if self.cache.materials.insert(key, material).is_some_and(|old| old != material) {
+                    return Err(AssetError::Definition(format!("建筑画刷 {uri} 同时属于多种建材，请为每种建材使用独立的画刷标识")));
+                }
                 result.push(BrushDef { uri: uri.clone(), display_name, icon_path, color_srgb });
             }
         }
         Ok(result)
     }
 
+    //界面加载前可直接按画刷目录检查默认配置。
+    pub fn materials(&self) -> impl ExactSizeIterator<Item = BuildMaterial> + use<> {
+        (0..self.palettes.len()).map(BuildMaterial::at)
+    }
+
     //道路沿用楼板图案，楼梯沿用方块色板。
     pub fn palette(&self, kind: BuildVoxelKind, material: BuildMaterial) -> &[BrushDef] {
-        let p = &self.palettes[material as usize];
+        let Some(p) = self.palettes.get(material.slot()) else { return &[] };
         match kind {
             BuildVoxelKind::Wall => &p.wall,
             BuildVoxelKind::Column => &p.column,
@@ -161,12 +181,12 @@ impl BrushCatalog {
 
     //联机核对画刷顺序、所属材料和会影响造价与碰撞的屋面矩阵。
     pub(crate) fn simulation_data(&self) -> impl serde::Serialize + '_ {
-        self.palettes.each_ref().map(|p| {
+        self.palettes.iter().map(|p| {
             [&p.wall, &p.column, &p.floor, &p.voxel, &p.roof].map(|row| {
                 row.iter().map(|b| (&b.uri, self.is_flat_roof(&b.uri),
                     self.cache.roof_grids.get(&b.uri).map(|g| g.data()))).collect::<Vec<_>>()
             })
-        })
+        }).collect::<Vec<_>>()
     }
 
     //吸管采样的非标准颜色携带独立的原料标签。

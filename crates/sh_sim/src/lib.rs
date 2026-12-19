@@ -31,7 +31,9 @@ pub mod campaigns_visitors;
 mod campaigns_step;
 pub mod combat;
 mod orders;
+pub use orders::PatrolRoute;
 mod melee;
+pub mod mechanical;
 mod encounter_ground;
 pub mod promotion_pickup;
 mod promotion_rules;
@@ -135,6 +137,8 @@ pub use farming::{
 pub use jobs::{JobId, WorkOrderFlags};
 mod mod_state;
 pub mod mod_components;
+mod mod_needs;
+pub use mod_needs::ConsumeNeed;
 pub mod mod_combat;
 mod mod_work;
 pub use mod_work::{ModActivity, WorkIssue};

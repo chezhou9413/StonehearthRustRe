@@ -72,11 +72,18 @@ impl<'a> Service<'a> {
                     spec.radius, spec.damage));
             } else if let Some(units) = f.door_work_units {
                 ui.label(format!("耐久 {:.0}/{:.0} · 每轮维修需要 {units} 次扳手动作", f.hp, f.max_hp));
-            } else {
-                let (used, max) = world.siege_slots(f.owner).counts(f.siege_is_turret);
+            } else if let Some(gizmo) = f.gizmo {
+                let spec = world.resources.get(gizmo.kind).meta.siege_gizmo.as_ref().expect("已部署机关缺少定义");
+                let (used, max) = world.siege_slots(f.owner).counts_for(spec.slot);
                 let category = if f.siege_is_turret { "炮台" } else { "陷阱" };
-                ui.label(format!("{category}名额 {used}/{max} · 剩余次数 {}/{} · 耐久 {:.0}/{:.0}",
+                let prefix = if gizmo.disposable { "一次性" } else { "" };
+                ui.label(format!("{prefix}{category}名额 {used}/{max} · 剩余次数 {}/{} · 耐久 {:.0}/{:.0}",
                     f.ammo, f.max_ammo, f.hp, f.max_hp));
+                if gizmo.disposable {
+                    ui.weak("无法维修或补给，次数用尽时损毁");
+                } else if let Some(base) = gizmo.reload_base {
+                    ui.weak(format!("弹药耗尽后保留{}，等待重新装填", world.resources.get(base).display_name));
+                }
             }
             if progress.is_some() && let Some(c) = self.worker
                 && let CitizenTask::RepairSiege { remaining, .. } = c.task {

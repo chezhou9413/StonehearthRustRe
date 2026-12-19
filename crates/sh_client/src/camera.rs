@@ -275,7 +275,7 @@ impl OrbitCamera {
     }
 
     //按现实时间完成镜头移动，按键、拖动或缩放可随时接管。
-    pub fn update(&mut self, dt: f32, terrain: &VoxelWorld, keep_focus_height: bool) {
+    pub fn update(&mut self, dt: f32, terrain: &VoxelWorld, keep_focus_height: bool, slice: Option<i32>) {
         if let Some(motion) = &mut self.transition {
             motion.elapsed += dt;
             let t = (motion.elapsed / 2.2).min(1.0);
@@ -299,8 +299,10 @@ impl OrbitCamera {
         self.desired_target.z = self.desired_target.z.clamp(margin, max_z);
 
         if !keep_focus_height {
-            let avg_h = sample_smooth_terrain_height(terrain, self.desired_target.x, self.desired_target.z);
-            self.desired_target.y = avg_h.max(terrain.water_level as f32 + 0.5);
+            //切层隐藏的山体和水面均不参与抬高镜头。
+            let ceiling = slice.unwrap_or(terrain.size_y() - 1);
+            let avg_h = sample_smooth_terrain_height(terrain, self.desired_target.x, self.desired_target.z, ceiling);
+            self.desired_target.y = avg_h.max(terrain.water_level as f32 + 0.5).min((ceiling + 1) as f32);
         }
 
         let smooth_xz = 1.0 - (-dt * 16.0).exp();
@@ -355,8 +357,8 @@ impl OrbitCamera {
     }
 }
 
-// 9 点加权平均采样地形高度，过滤单格阶梯跳变
-fn sample_smooth_terrain_height(terrain: &VoxelWorld, fx: f32, fz: f32) -> f32 {
+//先裁去切面以上的高度，再用九点加权过滤单格阶梯跳变。
+fn sample_smooth_terrain_height(terrain: &VoxelWorld, fx: f32, fz: f32, ceiling: i32) -> f32 {
     let cx = fx.floor() as i32;
     let cz = fz.floor() as i32;
     const SAMPLES: [(i32, i32, f32); 9] = [
@@ -374,7 +376,7 @@ fn sample_smooth_terrain_height(terrain: &VoxelWorld, fx: f32, fz: f32) -> f32 {
     let mut weight = 0.0;
     for (dx, dz, w) in SAMPLES {
         if let Some(y) = terrain.surface_y(cx + dx, cz + dz) {
-            sum += (y + 1) as f32 * w;
+            sum += (y.min(ceiling) + 1) as f32 * w;
             weight += w;
         }
     }

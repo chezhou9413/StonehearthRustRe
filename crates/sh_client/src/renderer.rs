@@ -69,7 +69,7 @@ struct FrameUniforms {
     sight_step: f32,
     sight_blend: f32,
     static_instances: u32,
-    padding: u32,
+    mining_grid: u32,
     tile_scale: [f32; 2],
     light_tiles: [[u32; 4]; light_tiles::SIDE],
 }
@@ -149,6 +149,13 @@ impl GpuMesh {
 pub struct OverlayBox {
     pub transform: Mat4,
     pub color: [f32; 4],
+}
+
+//整套落营和单件搬迁都用服务端认可的地格和四向旋转步数预览。
+#[derive(Clone, Copy)]
+pub enum CampPreview {
+    Land { cell: IVec3, hearth: IVec3, turns: u8 },
+    Move { id: u32, cell: IVec3, turns: u8 },
 }
 
 //模板中的结构与配件分开绘制，仅含配件的蓝图没有结构网格。
@@ -587,6 +594,7 @@ impl VulkanRenderer {
         particles: &mut ParticleSystem,
         selection: EntitySelection,
         furn_preview: Option<&FurniturePreview>,
+        camp_preview: Option<CampPreview>,
         ladder_preview: Option<(IVec3, glam::IVec2, i32)>,
         party_banner_preview: Option<(u8, Vec3)>,
         template: Option<TemplateGhost<'_>>,
@@ -755,7 +763,7 @@ impl VulkanRenderer {
             sight_step,
             sight_blend,
             static_instances: 0,
-            padding: 0,
+            mining_grid: u32::from(map_marks.mining_grid),
             tile_scale: [light_tiles::SIDE as f32 / self.config.width as f32, light_tiles::SIDE as f32 / self.config.height as f32],
             light_tiles,
         };
@@ -790,9 +798,28 @@ impl VulkanRenderer {
             }
         }
 
-        //使用旗帜和炉火自身的王国及祝福模型。
+        //落营预览与实物共用模型、缩放和朝向，搬迁时保留原有的升级外观。
+        let camp_ghost = |cell: IVec3, turns: u8, scale: f32| {
+            Mat4::from_translation(cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5))
+                * Mat4::from_rotation_y(sh_sim::WorldProp::yaw_for(turns))
+                * Mat4::from_scale(Vec3::splat(scale))
+        };
+        if let Some(CampPreview::Land { cell, hearth, turns }) = camp_preview {
+            let kingdom = world.player_kingdom(world.viewer);
+            let buff = world.pending_embark.as_ref().map_or(sh_sim::TownBannerBuff::None,
+                |p| sh_sim::TownBannerBuff::from_style(p.banner_buff_idx));
+            for (kind, center) in [(PropKind::CampStandard, cell), (PropKind::Firepit, hearth)] {
+                planned.push(models.prop_mesh(kind, kingdom, buff), camp_ghost(center, turns, sh_sim::WorldProp::INITIAL_SCALE),
+                    [1.0, 1.0, 1.0, 0.75]);
+            }
+        }
         for prop in &world.props {
-            let cell=prop.pos.floor().as_ivec3();
+            let Some(mesh) = models.camp_mesh(world, prop) else { continue };
+            let cell = prop.pos.floor().as_ivec3();
+            if let Some(CampPreview::Move { id, cell: target, turns }) = camp_preview && id == prop.id {
+                planned.push(mesh, camp_ghost(target, turns, prop.scale), [1.0, 1.0, 1.0, 0.75]);
+                if target == cell { continue; }
+            }
             if !self.mining_cut.entity_visible(cell) { continue; }
             let model = Mat4::from_translation(prop.pos)
                 * Mat4::from_rotation_y(prop.yaw)
@@ -801,19 +828,15 @@ impl VulkanRenderer {
                 model: model.to_cols_array_2d(),
                 tint: vision.probe.tint(cell,[1.0,1.0,1.0,0.0]),
             };
-            if let Some(uri) = &prop.hearth_uri {
-                if let Some(mesh) = models.entity_mesh(uri) {
-                    push_bucket(&mut self.instance_staging, &[instance], mesh, &mut main_draws, &mut shadow_draws);
-                }
-            } else {
-                let mesh = models.prop_mesh(prop.kind, world.player_kingdom(prop.owner), world.displayed_banner(prop.owner));
-                push_bucket(&mut self.instance_staging, &[instance], mesh, &mut main_draws, &mut shadow_draws);
+            if let Some(color) = selection.item_color(SelectedTarget::CampProp(prop.id), instance.tint) {
+                highlighted.push(mesh, model, color);
             }
+            push_bucket(&mut self.instance_staging, &[instance], mesh, &mut main_draws, &mut shadow_draws);
         }
 
         // 2b. 原版 4 支战斗小队的 3D 战术旗帜实景模型与放置预览虚影（party_command_marker_1..4.qb）
         for (pi, party) in world.town(world.viewer).parties.iter().enumerate() {
-            let Some(pos) = party.order.target_pos() else { continue; };
+            let Some(pos) = party.banner_position() else { continue; };
             let cell = pos.floor().as_ivec3();
             if !self.mining_cut.entity_visible(cell) { continue; }
             if !main_frustum.intersects_sphere(pos + Vec3::Y * 1.5, 3.0)
@@ -892,7 +915,8 @@ impl VulkanRenderer {
             bucket.push(InstanceRaw { model: dirt_mat.to_cols_array_2d(), tint: [1.0, 1.0, 1.0, 0.0] });
             let (crop, stage) = match plot.state {
                 FarmPlotState::Growing { crop, stage, .. } => (crop, stage),
-                FarmPlotState::Mature { crop, .. } => (crop, world.crops.get(crop).mature_stage()),
+                FarmPlotState::Mature { crop, .. } | FarmPlotState::Renewing { crop, .. } =>
+                    (crop, world.crops.get(crop).mature_stage()),
                 FarmPlotState::Withered { crop } => (crop, world.crops.get(crop).mature_stage() + 1),
                 _ => continue,
             };
@@ -1015,7 +1039,7 @@ impl VulkanRenderer {
             let f = &world.furniture[index];
             if !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { return None; }
             let mat = self.scene.fixture_models[index];
-            let variant = self.moving.bed_model(world, f).filter(|path| models.entity_mesh(path).is_some());
+            let variant = self.moving.fixture_model(world, f).filter(|path| models.entity_mesh(path).is_some());
             let staged = !f.built && f.delivery == sh_sim::installation::Delivery::OnSite;
             Some((f.id, f.uri.as_str(), mat, f.cell, f.built, staged, variant, f.gizmo.map(|g| (f, g.kind))))
         });
@@ -1035,7 +1059,7 @@ impl VulkanRenderer {
                 [0.45, 0.85, 1.0, 0.42]
             };
             let highlight = selection.item_color(SelectedTarget::Furniture(id), tint);
-            if built && let Some((open, start)) = self.scene.doors.by_id.get(&id).and_then(|door| door.action)
+            if built && variant.is_none() && let Some((open, start)) = self.scene.doors.by_id.get(&id).and_then(|door| door.action)
                 && let Some(model) = models.door_models.get(uri)
                 && let Some(pose) = model.pose(open, scene_time - start)
             {
@@ -1047,7 +1071,7 @@ impl VulkanRenderer {
                 }
                 continue;
             }
-            if built && let Some((f, kind)) = gizmo && let Some(model) = models.gizmo_models.get(&kind) {
+            if built && variant.is_none() && let Some((f, kind)) = gizmo && let Some(model) = models.gizmo_models.get(&kind) {
                 model.visit(models, f, mat, scene_time, |mesh, transform| {
                     if let Some(color) = highlight { highlighted.push(mesh, transform, color); }
                     let raw = InstanceRaw { model: transform.to_cols_array_2d(), tint };
@@ -1055,7 +1079,7 @@ impl VulkanRenderer {
                 });
                 continue;
             }
-            if built && let Some(device) = models.workshop_models.get(uri) {
+            if built && variant.is_none() && let Some(device) = models.workshop_models.get(uri) {
                 let work = motion.bench(id).map(|b| b.age);
                 if device.moving(work.is_some()) {
                     for part in &device.parts {
@@ -1904,7 +1928,7 @@ impl VulkanRenderer {
             });
         }
         for party in &world.town(world.viewer).parties {
-            if let Some(fp) = party.order.target_pos() {
+            if let Some(fp) = party.banner_position() {
                 let c = party.color_rgb;
                 let col = [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 0.85];
                 self.instance_staging.push(InstanceRaw {

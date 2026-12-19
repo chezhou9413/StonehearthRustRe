@@ -23,7 +23,15 @@ pub struct ModSummary {
     pub native: Option<crate::native::NativeManifest>,
     pub event_rules: Option<String>,
     pub component_defs: Option<String>,
+    pub need_defs: Option<String>,
+    pub water_defs: Option<String>,
+    pub fixture_defs: Option<String>,
+    pub animal_defs: Option<String>,
+    pub fuel_defs: Option<String>,
+    pub biome_defs: Option<String>,
     pub combat_defs: Option<String>,
+    pub mechanical_defs: Option<String>,
+    pub encounter_defs: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -38,7 +46,15 @@ struct RawManifest {
     overrides: HashMap<String, String>,
     event_rules: Option<String>,
     component_defs: Option<String>,
+    need_defs: Option<String>,
+    water_defs: Option<String>,
+    fixture_defs: Option<String>,
+    animal_defs: Option<String>,
+    fuel_defs: Option<String>,
+    biome_defs: Option<String>,
     combat_defs: Option<String>,
+    mechanical_defs: Option<String>,
+    encounter_defs: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -121,7 +137,15 @@ impl ModRegistry {
                 reg.summaries.push(ModSummary {
                     native: manifest.native,
                     combat_defs: manifest.combat_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    mechanical_defs: manifest.mechanical_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    encounter_defs: manifest.encounter_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     component_defs: manifest.component_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    need_defs: manifest.need_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    water_defs: manifest.water_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    fixture_defs: manifest.fixture_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    animal_defs: manifest.animal_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    fuel_defs: manifest.fuel_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    biome_defs: manifest.biome_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     event_rules: manifest.event_rules.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     namespace: ns,
                     display_name,
@@ -200,8 +224,8 @@ impl ModRegistry {
         building: &crate::gameplay::BuildingRules, brushes: &crate::building_template::BrushCatalog,
         crops: &crate::defs::CropCatalog) -> Result<u64> {
         let items = self.load_merged_json(vfs, "sh_core:resources")?;
-        let materials = crate::building_template::BuildMaterial::ALL.map(|mat| resources.building_resource(mat));
         let vanilla = resources.vanilla.as_ref().expect("联机定义摘要在配方编译后生成");
+        let materials = &vanilla.construction.rules;
         //只比较会影响选货、报价和成交的定义，不把商店的本地化文字计入摘要。
         let mut shops: Vec<_> = vanilla.monsters_gm.shops.iter().map(|s|
             (s.campaign.as_str(), s.key.as_str(), s.shopkeeper_level, s.shopkeeper_gold, &s.entries)).collect();
@@ -241,16 +265,17 @@ impl ModRegistry {
                 f.satisfaction, f.chair_satisfaction, f.effect_loops, &f.serving_effect))
         }).collect();
         let decay: Vec<_> = resources.items.iter().filter_map(|def| Some((&def.uri, def.meta.decay.as_deref()?))).collect();
-        let biomes = vanilla.ecology.biomes.each_ref().map(|b| (
+        let biomes: Vec<_> = vanilla.ecology.biomes.iter().map(|b| (
+            &resources.biomes[b.biome.slot as usize].id, b.biome, b.default_starting_season as u8,
             b.decay_multiplier, b.growth_duration_multiplier, &b.weather, &b.mining_loot_by_kind,
             b.seasons.each_ref().map(|s| (s.start_day, &s.forecast)),
-        ));
+        )).collect();
         //按固定群系和季节顺序写入生长倍率，避免散列表顺序产生无关差异。
         let harvests: Vec<_> = crops.items.iter().map(|crop| {
-            let speeds = crate::palette::BiomeKind::ALL.map(|biome|
-                crate::palette::Season::ALL.map(|season| crop.growth_rate_in_biome(biome, season)));
+            let speeds: Vec<_> = resources.biomes.iter().map(|b|
+                crate::palette::Season::ALL.map(|season| crop.growth_rate_in_biome(b.kind, season))).collect();
             (&crop.uri, crop.drop_resource, crop.level_requirement, crop.stage_duration, crop.mature_stage(),
-                crop.rot_stage, crop.field_worth, crop.field_appeal, speeds, &crop.harvest_loot)
+                crop.rot_stage, crop.field_worth, crop.field_appeal, speeds, &crop.harvest_loot, &crop.renewal)
         }).collect();
         let initial = vanilla.ecology.kingdoms.each_ref().map(|kingdom|
             kingdom.initial_crops.iter().collect::<std::collections::BTreeSet<_>>());
@@ -282,7 +307,7 @@ impl ModRegistry {
         });
         let world = &vanilla.landmarks;
         let markers: Vec<_> = world.entities.iter().collect();
-        let scenery = (&world.categories, &world.entries, world.ore_density, &world.ores);
+        let scenery = (&world.categories, &world.entries, world.ore_density, &world.ores, &resources.mechanical);
         let starts: Vec<_> = vanilla.ecology.kingdoms.iter().zip(&vanilla.ecology.loadouts_by_kingdom)
             .map(|(kingdom, packs)| {
                 let content: Vec<_> = packs.iter().map(|pack| (&pack.key, pack.items.iter()
@@ -302,15 +327,15 @@ impl ModRegistry {
         let bytes = serde_json::to_vec(&(&items, (hauling, &resources.harvesting, &resources.farming,
             (&resources.herding, &resources.animal_work, &vanilla.constants.animal_care, &vanilla.animal_products,
                 &vanilla.ecology.pasture_animals, pets),
-            (&resources.careers, &vanilla.promotion, &vanilla.geomancer_cast, &c.hydrology),
+            (&resources.careers, &vanilla.promotion, &vanilla.geomancer_cast, &c.hydrology, &resources.water, &resources.fixtures, &resources.habitats),
             (&c.healing, &c.battle, &c.melee, (enemy_moves, &vanilla.monsters_gm.raids, &vanilla.raid_parties, &vanilla.tentacles), &c.cleric_spell, equipment, medicines, &c.archery, &c.engineer, gizmos, doors, wards),
             &vanilla.constants.experience,
-            (&vanilla.constants.shop, &vanilla.caravans, shops, trade_items),
-            &vanilla.labor, &vanilla.tonics, &crops.scoring, harvests, initial),
-            building, materials, brushes.simulation_data(),
+            (&vanilla.constants.shop, &vanilla.caravans, shops, trade_items, &resources.encounters),
+            &vanilla.labor, &vanilla.tonics, (&crops.scoring, &crops.underfarm), harvests, initial),
+            building, (materials, &resources.fuels), brushes.simulation_data(),
             &vanilla.constants.construction, (&vanilla.constants.workshop, &vanilla.constants.mood, &vanilla.constants.social,
                 vanilla.traits_thoughts.simulation_data()), vanilla.recipes.simulation_data(),
-            (&resources.settlement_events, &resources.components, &resources.abilities.skills, &resources.abilities.statuses, resources.native.stamp, crate::native::source::BUILD), &self.definition_patches, golems, stones, markers,
+            (&resources.settlement_events, &resources.components, &resources.needs, &resources.abilities.skills, &resources.abilities.statuses, resources.native.stamp, crate::native::source::BUILD), &self.definition_patches, golems, stones, markers,
             (scenery, &world.flora, &world.saplings, &vanilla.landscape_entities, &vanilla.vegetation, &vanilla.terrain),
             (&vanilla.treasure, (&vanilla.town_trials, &vanilla.town_bonuses, &vanilla.celebrations), &vanilla.embark, starts, promotions,
                 (&vanilla.constants.meals, &vanilla.meal_thoughts), servings, decay, biomes, &vanilla.constants.sleep, fixtures, &vanilla.firepit, lamps,

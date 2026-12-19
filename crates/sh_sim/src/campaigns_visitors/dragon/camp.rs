@@ -42,9 +42,10 @@ impl GameWorld {
         }
         for z in lo.y..=hi.y {
             for x in lo.x..=hi.x {
-                if !self.terrain.is_dry_ground(x, z) || self.farm_lookup.contains(&(x, z))
+                if !self.terrain.is_dry_ground(x, z)
                     || self.surface_stockpile_at(x, z)
-                    || self.terrain.surface_y(x, z).is_none_or(|y| (y + 1 - center.y).abs() > 3)
+                    || self.terrain.surface_y(x, z).is_none_or(|y| (y + 1 - center.y).abs() > 3
+                        || self.farm_lookup.contains_key(&IVec3::new(x, y + 1, z)))
                 {
                     return false;
                 }

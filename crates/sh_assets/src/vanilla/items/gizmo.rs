@@ -1,18 +1,85 @@
+use crate::defs::{ResourceCatalog, ResourceId};
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::rig::{FRAMES_PER_SECOND, load_animation};
-use crate::vanilla::constants::parse_duration_minutes;
-use crate::vanilla::jobs::FlightSpec;
+use crate::vanilla::constants::wait_hours;
+use crate::vanilla::jobs::{FlightSpec, ProjectileKind};
 use crate::vfs::ModVfs;
 use serde_json::Value;
 
 //陷阱状态保留来源物品，游戏时间和移动倍率由各自的状态定义决定。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct TrapEffect {
-    pub minutes: f32,
+    pub hours: [f32; 2],
     pub speed: f32,
+    pub taken: f32,
+    pub avoid_refresh: bool,
     pub chance: f32,
     pub icon: String,
+}
+
+//装载时把机关引用的战斗状态编译成槽位，命中时只查目录。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GizmoStatus {
+    status: String,
+    #[serde(skip_deserializing)] pub slot: usize,
+    pub chance: f32,
+    #[serde(default)] pub avoid_refresh: bool,
+}
+
+//范围仅传播命中状态，主目标只扣一次血，副目标单独检查墙壁。
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusArea {
+    pub radius: f32,
+    pub target_limit: Option<usize>,
+}
+
+//机关持有自己的弹药外观和命中特效，出膛后仍按同一物品编号绘制。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GizmoProjectile {
+    pub flight: FlightSpec,
+    pub entity: String,
+    pub impact: Option<String>,
+}
+
+impl GizmoProjectile {
+    //动作指定的命中特效优先于武器默认值。预置弹药没有独立特效时复用现有模型。
+    fn read(vfs: &ModVfs, registry: &ModRegistry, id: ResourceId, item: &str,
+        stats: &Value, action: &Value) -> Result<Self> {
+        let reference = |value: &Value| value.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+            .ok_or_else(|| AssetError::Definition(format!("{item} 的机关弹药或命中特效引用无效")));
+        let entity = stats.get("projectile_uri").map(reference).transpose()?
+            .unwrap_or_else(|| ProjectileKind::Arrow.entity_uri().to_owned());
+        let impact = action.get("hit_effect").or_else(|| stats.get("hit_effect")).map(reference).transpose()?;
+        let kind = if let Some(kind) = ProjectileKind::builtin(&entity) && impact.is_none() {
+            kind
+        } else {
+            let visual = registry.load_merged_json(vfs, &entity)?;
+            if let Some(effect) = visual.pointer("/components/effect_list/default").and_then(Value::as_str) {
+                registry.load_merged_json(vfs, effect)?;
+            }
+            if let Some(effect) = &impact { registry.load_merged_json(vfs, effect)?; }
+            ProjectileKind::Gizmo(id)
+        };
+        Ok(Self { flight: FlightSpec::with_kind(stats, item, kind)?, entity, impact })
+    }
+}
+
+//空炮座与装填后的炮台占用同一类名额。
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct SiegeSlot {
+    pub is_turret: bool,
+    pub disposable_limit: Option<usize>,
+}
+
+impl super::ItemMeta {
+    //安装和建造共用名额信息，空炮座尚未拥有攻击动作。
+    pub fn siege_slot(&self) -> Option<SiegeSlot> {
+        if self.turret_base { Some(SiegeSlot { is_turret: true, disposable_limit: None }) }
+        else { self.siege_gizmo.as_ref().map(|g| g.slot) }
+    }
 }
 
 //目录中每种机关只解析一次动作和状态。单个实例仅记录本次动作的目标与开始时间。
@@ -21,8 +88,9 @@ pub struct SiegeGizmoSpec {
     pub max_uses: u32,
     pub max_health: f32,
     pub work_units: u32,
-    pub is_turret: bool,
-    pub projectile: Option<FlightSpec>,
+    pub slot: SiegeSlot,
+    pub reload_base: Option<ResourceId>,
+    pub projectile: Option<GizmoProjectile>,
     pub range: f32,
     pub trap_reach: f32,
     pub damage: f32,
@@ -30,6 +98,8 @@ pub struct SiegeGizmoSpec {
     pub duration: f32,
     pub cooldown: f32,
     pub trap: Option<TrapEffect>,
+    pub hit_statuses: Vec<GizmoStatus>,
+    pub status_area: Option<StatusArea>,
     pub rig: String,
     pub idle: String,
     pub effect: String,
@@ -40,9 +110,45 @@ pub struct SiegeGizmoSpec {
 }
 
 impl SiegeGizmoSpec {
+    //所有模组完成状态注册后再解析跨包引用。
+    pub(crate) fn bind_statuses(resources: &mut ResourceCatalog) -> Result<()> {
+        for item in &mut resources.items {
+            let Some(spec) = &mut item.meta.siege_gizmo else { continue };
+            for effect in &mut spec.hit_statuses {
+                effect.slot = *resources.abilities.status_ids.get(&effect.status)
+                    .ok_or_else(|| AssetError::Definition(format!("{} 引用了未知机关状态 {}", item.uri, effect.status)))?;
+            }
+        }
+        Ok(())
+    }
+
+    //装填只改变同一底座的武器。占地必须完全一致，以免原地换装使建筑或道路失效。
+    pub(crate) fn bind_reloads(resources: &mut ResourceCatalog) -> Result<()> {
+        for work in &resources.mod_work {
+            let (Some(base), Some(loaded)) = (work.station, work.load_gizmo) else { continue };
+            let chassis = resources.get(base);
+            let weapon = resources.get(loaded);
+            let invalid = || AssetError::Definition(format!(
+                "无法将 {} 装填为 {}，需要相同占地的空底座和非一次性炮台", chassis.uri, weapon.uri));
+            let a = chassis.meta.furniture.as_ref().ok_or_else(invalid)?;
+            let b = weapon.meta.furniture.as_ref().ok_or_else(invalid)?;
+            let spec = weapon.meta.siege_gizmo.as_ref().ok_or_else(invalid)?;
+            if !spec.slot.is_turret || spec.slot.disposable_limit.is_some() || chassis.meta.siege_gizmo.is_some()
+                || chassis.meta.storage.is_some() || weapon.meta.storage.is_some()
+                || !a.placeable_on_ground || !b.placeable_on_ground || a.blocks_walk != b.blocks_walk
+                || a.regions != b.regions || a.region_origin != b.region_origin || a.footprint != b.footprint
+                || spec.reload_base.is_some_and(|other| other != base) {
+                return Err(invalid());
+            }
+            resources.items[usize::from(base.0)].meta.turret_base = true;
+            resources.items[usize::from(loaded.0)].meta.siege_gizmo.as_mut().unwrap().reload_base = Some(base);
+        }
+        Ok(())
+    }
+
     //沿用物品的放置标签，不按文件名猜测种类。
     pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, alias: &str,
-        scale: f32, furniture: Option<&super::FurnitureSpec>) -> Result<Option<Self>> {
+        id: ResourceId, scale: f32, furniture: Option<&super::FurnitureSpec>) -> Result<Option<Self>> {
         let components = &doc["components"];
         let data = &doc["entity_data"];
         let Some(siege) = components.get("stonehearth:siege_weapon") else { return Ok(None) };
@@ -52,6 +158,13 @@ impl SiegeGizmoSpec {
             _ => return Ok(None),
         };
         let invalid = |key: &str| AssetError::Definition(format!("{alias} 的机关定义缺少或无法识别 {key}"));
+        //一次性炮台与陷阱各自使用物品指定的固定名额，不计入职业提供的名额。
+        let disposable_limit = match siege.get("disposable") {
+            None | Some(Value::Bool(false)) => None,
+            Some(Value::Bool(true)) => Some(data["stonehearth:item_placement_limit"]["default"].as_u64()
+                .and_then(|v| usize::try_from(v).ok()).ok_or_else(|| invalid("item_placement_limit.default"))?),
+            Some(_) => return Err(invalid("disposable")),
+        };
         let units = |v: &Value, key: &str, initial: u32| -> Result<u32> {
             let Some(value) = v.get(key) else { return Ok(initial) };
             value.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0).ok_or_else(|| invalid(key))
@@ -91,28 +204,46 @@ impl SiegeGizmoSpec {
         let rotating = components["stonehearth:bone_transform"]["bones"].as_array().into_iter()
             .flatten().filter_map(Value::as_str).map(str::to_owned).collect();
         let (range, trap_reach, projectile) = if is_turret {
-            (sight.min(number(stats, "range")?), 0.0, Some(FlightSpec::read(&gear, item)?))
+            let shot = GizmoProjectile::read(vfs, registry, id, item, stats, action)?;
+            (sight.min(number(stats, "range")?), 0.0, Some(shot))
         } else {
             //接触距离还要加上实际目标的半径，并受观察范围限制。
             let reach = data["stonehearth:entity_reach"].as_f64().unwrap_or(1.0) as f32;
             (sight, reach + number(stats, "reach")? + 2.0, None)
         };
-        let trap = if let Some(slow) = action["inflictable_debuffs"].get("slow") {
+        let slow = action["inflictable_debuffs"].get("slow")
+            .or_else(|| info["stonehearth:buffs"]["inflictable_debuffs"].get("slow"));
+        let trap = if let Some(slow) = slow {
             let uri = slow["uri"].as_str().ok_or_else(|| invalid("slow.uri"))?;
             let status = registry.load_merged_json(vfs, uri)?;
-            let minutes = status["duration"].as_str().and_then(parse_duration_minutes)
-                .filter(|m| *m > 0.0).ok_or_else(|| invalid("duration"))?;
+            let hours = status["duration"].as_str().and_then(wait_hours).ok_or_else(|| invalid("duration"))?;
             let icon = registry.resolve_uri(status["icon"].as_str().ok_or_else(|| invalid("icon"))?, "")?;
-            let speed = number(&status["modifiers"]["speed"], "multiply")?;
-            Some(TrapEffect { minutes, speed, chance: number(slow, "chance")?, icon })
+            let modifiers = &status["modifiers"];
+            let speed = if modifiers["speed"]["max"].as_f64() == Some(0.0) { 0.0 }
+                else { number(&modifiers["speed"], "multiply")? };
+            let taken = modifiers.get("multiplicative_dmg_received_modifier")
+                .map(|v| number(v, "add")).transpose()?.unwrap_or(0.0);
+            let avoid_refresh = siege["target_exclusion_buffs"][uri] == true;
+            let chance = number(slow, "chance")?;
+            if chance > 1.0 { return Err(invalid("slow.chance")); }
+            Some(TrapEffect { hours, speed, taken, avoid_refresh, chance, icon })
         } else { None };
+        let hit_statuses: Vec<GizmoStatus> = siege.get("hit_statuses")
+            .map(|v| serde_json::from_value(v.clone())).transpose().map_err(|_| invalid("hit_statuses"))?.unwrap_or_default();
+        if hit_statuses.iter().any(|s| !(0.0..=1.0).contains(&s.chance)) {
+            return Err(invalid("hit_statuses.chance"));
+        }
+        let status_area: Option<StatusArea> = siege.get("status_area")
+            .map(|v| serde_json::from_value(v.clone())).transpose().map_err(|_| invalid("status_area"))?;
+        if status_area.is_some_and(|a| !a.radius.is_finite() || a.radius <= 0.0 || a.target_limit == Some(0)
+            || trap.is_none() && hit_statuses.is_empty()) { return Err(invalid("status_area")); }
         Ok(Some(Self {
             max_uses: units(siege, "max_uses", 10)?, max_health,
             work_units: units(&data["stonehearth:siege_object"], "repair_work_units", 1)?,
-            is_turret, projectile, range, trap_reach,
+            slot: SiegeSlot { is_turret, disposable_limit }, reload_base: None, projectile, range, trap_reach,
             damage: number(stats, if is_turret { "base_ranged_damage" } else { "base_damage" })?,
             trigger, duration, cooldown: number(action, "cooldown")? / 1000.0,
-            trap, rig, idle, effect, spent, rotating, attachment, release_offset,
+            trap, hit_statuses, status_area, rig, idle, effect, spent, rotating, attachment, release_offset,
         }))
     }
 }

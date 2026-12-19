@@ -5,7 +5,10 @@ use sh_sim::GameWorld;
 use super::area;
 use crate::ui::UiActions;
 use crate::ui_assets::UiTextures;
-//四档速度使用各自的选择态原图；右键可以选择观察用的高倍速。
+
+pub(super) const SPEED_WIDTH: f32 = 156.0;
+
+//四档速度使用各自的选择态原图，右键可以选择观察用的高倍速。
 pub(super) fn draw_speed_controls(
     ctx: &Context,
     tex: &mut UiTextures,
@@ -16,7 +19,7 @@ pub(super) fn draw_speed_controls(
 ) {
     let current = if world.paused { 0.0 } else { world.time_scale };
     let screen = ctx.screen_rect();
-    let origin = screen.right_bottom() - Vec2::new(156.0, 33.0) * scale;
+    let origin = screen.right_bottom() - Vec2::new(SPEED_WIDTH, 33.0) * scale;
     area("game_speed", origin).show(ctx, |ui| {
         let (all, _) = ui.allocate_exact_size(Vec2::new(152.0, 31.0) * scale, Sense::hover());
         for (i, (speed, file, tip)) in [

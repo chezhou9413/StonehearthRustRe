@@ -81,5 +81,17 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
             catalog.insert(d.id.clone(), d);
         }
     }
+    //配方先于组件目录加载，至此才能核对工匠及其数值字段。
+    for recipe in &vanilla.recipes.recipes {
+        let Some(rule) = &recipe.quality_scale else { continue };
+        if !catalog.get(&rule.component).is_some_and(|d| {
+            d.entity == Kind::Citizen && d.automatic
+                && (d.subject.is_empty() || d.subject == recipe.job_alias)
+                && d.defaults.numbers.contains_key(&rule.field)
+        }) {
+            return Err(AssetError::Definition(format!("配方 {} 的品质倍率需要自动居民组件 {} 的数值字段 {}",
+                recipe.full_id, rule.component, rule.field)));
+        }
+    }
     Ok(catalog)
 }

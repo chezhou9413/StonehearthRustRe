@@ -1,0 +1,9 @@
+{
+  "description": "将铁锭与木炭送至坩埚，每炉另需两单位燃料。",
+  "workshop": "foundry:blacksmith:crucible",
+  "mixintypes": { "ingredients": "override" },
+  "ingredients": [
+    { "uri": "stonehearth:refined:iron_ingot", "count": 1 },
+    { "uri": "foundry:resources:charcoal", "count": 1 }
+  ]
+}

@@ -84,6 +84,7 @@ pub(super) fn workbench(
     let fixed = order.filter(|o| o.on_bench());
     for f in world.workshop_fixtures(owner, req) {
         if fixed.is_some_and(|o| o.bench_id != Some(f.id)) { continue; }
+        if fixed.is_none_or(|o| o.products.is_empty()) && !f.has_fuel(&world.resources) { continue; }
         if fixed.is_none() && world.bench_cooling(f.id) { continue; }
         let load = if f.reserved_by.is_some() {
             BenchLoad::Busy
@@ -124,7 +125,7 @@ impl GameWorld {
     }
 
     //条目从前往工位开始独占该台，离开时留有材料或产品的工位仍属于原订单。
-    fn bench_claim(&self, id: u32, current: Option<u32>) -> Option<&CraftOrder> {
+    pub(crate) fn bench_claim(&self, id: u32, current: Option<u32>) -> Option<&CraftOrder> {
         self.workshops.iter().flat_map(|q| &q.orders).find(|o|
             o.bench_id == Some(id) && Some(o.id) != current
                 && (o.assigned_to.is_some() || o.on_bench()))
@@ -146,11 +147,12 @@ impl GameWorld {
 
     //人员变动后也检查已被用餐、休息或暂停打断的批次，退料时可能同时移除并行批次。
     pub(crate) fn release_unstaffed_batches(&mut self, owner: u8, job: JobId) {
-        if !job.is_crafter() || !self.workshops[job.index()].orders.iter()
+        if !job.is_crafter(&self.resources) || !self.workshops[job.index()].orders.iter()
             .any(|o| o.owner == owner && o.assigned_to.is_none() && o.on_bench()) { return; }
         self.topology.ensure_fresh(&mut self.terrain);
         let orphaned: Vec<_> = self.workshops[job.index()].orders.iter()
-            .filter(|o| o.owner == owner && o.assigned_to.is_none() && o.on_bench() && !self.craft_replacement(job, o))
+            .filter(|o| o.owner == owner && o.assigned_to.is_none() && o.on_bench()
+                && o.unattended_period().is_none() && !self.craft_replacement(job, o))
             .map(|o| o.id).collect();
         for id in orphaned {
             super::return_supplies(self, job, id);
@@ -183,6 +185,13 @@ impl GameWorld {
 
     //暂停、等待空闲工位和库存达标都无需显示警告。
     fn batch_status(&self, order: &CraftOrder, rec: &ResolvedRecipe, stock: &super::WorkshopStock) -> (String, bool) {
+        if let Some((_, until)) = order.unattended_period() {
+            let left = super::search::minutes_left(self, until);
+            let time = if left >= 1440 { format!("{} 天 {} 小时", left / 1440, left / 60 % 24) }
+                else if left >= 60 { format!("{} 小时 {} 分", left / 60, left % 60) }
+                else { format!("{left} 分钟") };
+            return (format!("工位自行加工中　还需 {time}，到时由工匠收尾"), false);
+        }
         if order.has_expired_items(self.tick_count) {
             return ("工位上的物品已过期，等待清理后再派工".into(), true);
         }

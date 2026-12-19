@@ -75,6 +75,7 @@ pub(super) struct Tracks {
 }
 
 pub(super) struct SceneEffects {
+    pub fixture_states: Vec<Option<Tracks>>,
     flights: HashMap<sh_sim::ProjectileKind, Tracks>,
     weapon_effects: HashMap<sh_sim::ProjectileKind, (Tracks, Tracks)>,
     pub gizmos: HashMap<sh_sim::ResourceId, Tracks>,
@@ -363,9 +364,14 @@ impl SceneEffects {
         let mut cache = HashMap::new();
         let mut load = |uri: &str, offset| Tracks::load(assets, defs, &mut cache, uri, offset);
         let mut lamps = HashMap::new();
+        let fixture_states = assets.resources.fixtures.visuals.iter()
+            .map(|v| v.effect.as_ref().map(|uri| load(uri, Vec3::ZERO))).collect();
         let mut fountains = HashMap::new();
         let mut workshops = HashMap::new();
         let mut gizmos = HashMap::new();
+        let mut weapon_effects: HashMap<_, _> = assets.vanilla.constants.archery.weapons.values().map(|w| {
+            (w.flight.kind, (load(&w.effect, Vec3::ZERO), load(&w.impact, Vec3::ZERO)))
+        }).collect();
         let mut wards = HashMap::new();
         let mut equip_tracks = Vec::new();
         let mut equip_effects = HashMap::new();
@@ -374,6 +380,10 @@ impl SceneEffects {
         for item in &assets.resources.items {
             if let Some(spec) = &item.meta.siege_gizmo {
                 gizmos.insert(item.id, load(&spec.effect, Vec3::ZERO));
+                //机关的开火轨由动作事件播放，飞行物只额外绑定命中特效。
+                if let Some(shot) = &spec.projectile && let Some(uri) = &shot.impact {
+                    weapon_effects.insert(shot.flight.kind, (Tracks::default(), load(uri, Vec3::ZERO)));
+                }
             }
             if let Some(spec) = &item.meta.titan_ward {
                 for (hit, uri) in [(false, &spec.area_effect), (true, &spec.target_effect)] {
@@ -428,7 +438,7 @@ impl SceneEffects {
         }
         let spell = &assets.vanilla.constants.cleric_spell;
         Self {
-            lamps, fountains, workshops, gizmos, equip_tracks, equip_effects, held_effects,
+            lamps, fountains, workshops, gizmos, equip_tracks, equip_effects, held_effects, fixture_states,
             cleric_cast: load(&spell.casting, Vec3::ZERO).cast_bones(),
             receiving: load(&spell.receiving, Vec3::ZERO),
             healed: load(&spell.healed, Vec3::ZERO),
@@ -437,9 +447,7 @@ impl SceneEffects {
             impact: load("stonehearth:effects:hit_sparks:hit_effect", Vec3::ZERO),
             burning: assets.vanilla.constants.archery.arrows.fire_effect.as_deref()
                 .map(|uri| load(uri, Vec3::ZERO)).unwrap_or_default(),
-            weapon_effects: assets.vanilla.constants.archery.weapons.values().map(|w| {
-                (w.flight.kind, (load(&w.effect, Vec3::ZERO), load(&w.impact, Vec3::ZERO)))
-            }).collect(),
+            weapon_effects,
             flights: models.flights.iter().map(|(&kind, visual)| {
                 let Some(effect) = &visual.effect else { return (kind, Tracks::default()) };
                 let mut tracks = load(effect, Vec3::ZERO);

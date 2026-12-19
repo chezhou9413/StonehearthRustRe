@@ -35,7 +35,7 @@ impl GameWorld {
     }
 
     //玩家请求推荐时，从选定地块中心向外找可达木材和能摆下开局小屋的平地。
-    pub fn recommended_camp(&self, cabin: &sh_assets::gameplay::StarterCabin) -> Option<IVec3> {
+    pub fn recommended_camp(&self, cabin: &sh_assets::gameplay::StarterCabin, turns: u8) -> Option<IVec3> {
         let rules = &self.resources.vanilla.as_ref()?.embark;
         let origin = self.camp_center.floor().as_ivec3();
         let search = (rules.citizen_radius[1] * 4).min(self.terrain.size_x().max(self.terrain.size_z()));
@@ -53,12 +53,16 @@ impl GameWorld {
             let region = self.topology.region_of(cell);
             if region == 0 { continue; }
             //在物资投放圈外留出整块平地，营旗和炉火之间留出通路。
-            let left = cell.x - cabin.width / 2;
-            let back = cell.z - rules.pack_radius[1] - cabin.depth;
-            let clear = |x, z| self.landing_ground(x, z).is_some_and(|p| p.y == cell.y && self.topology.region_of(p) == region);
-            if !(back..cell.z).all(|z| (left..left + cabin.width).all(|x| clear(x, z))) { continue; }
-            let Ok(hearth) = self.camp_hearth_cell(cell) else { continue };
-            if self.topology.region_of(hearth) != region || hearth.z < cell.z + 2 { continue; }
+            let rotation = sh_assets::building_template::GridTransform::new(i32::from(turns), cell);
+            let left = -cabin.width / 2;
+            let back = -rules.pack_radius[1] - cabin.depth;
+            let clear = |x, z| {
+                let p = rotation.point(IVec3::new(x, 0, z));
+                self.landing_ground(p.x, p.z) == Some(p) && self.topology.region_of(p) == region
+            };
+            if !(back..0).all(|z| (left..left + cabin.width).all(|x| clear(x, z))) { continue; }
+            let Ok(hearth) = self.camp_hearth_cell(cell, turns) else { continue };
+            if self.topology.region_of(hearth) != region || rotation.source(hearth).z < 2 { continue; }
             if wood.iter_mut().any(|(node, goals)| node.pos.distance_squared(cell.as_vec3()) < reach
                 && self.topology.any_connected(cell, goals.get_or_insert_with(||
                     crate::scheduler::collect_adjacent_cells_for_node(&self.terrain, node)))) {

@@ -112,6 +112,9 @@ impl ActiveBuff {
                 let a = &resources.vanilla.as_ref().expect("灼烧需要箭袋定义").constants.archery.arrows;
                 format!("{} · 每 {} 分钟损失 {} 点生命", self.kind.label(), a.pulse_minutes, a.pulse_damage)
             }
+            BuffKind::TrapSlow(_) if self.attribute_bonus != 0.0 =>
+                format!("{} · 移速变为原来的 {:.0}% · 承伤 {:+.0}%", self.kind.label(),
+                    self.slow_factor(resources) * 100.0, self.attribute_bonus * 100.0),
             BuffKind::CrippledSlow | BuffKind::TrapSlow(_) =>
                 format!("{} · 移速变为原来的 {:.0}%", self.kind.label(), self.slow_factor(resources) * 100.0),
             BuffKind::AmberstoneVisit => {
@@ -251,6 +254,12 @@ impl BuffSet {
     pub(crate) fn temper_damage(&self) -> f32 {
         self.active.iter().find(|b| matches!(b.kind, BuffKind::Furious | BuffKind::Winded))
             .map_or(0.0, |b| b.attribute_bonus)
+    }
+
+    //束缚期间的易伤随同一状态生效和到期。
+    pub(crate) fn trap_damage_multiplier(&self) -> f32 {
+        1.0 + self.active.iter().filter(|b| matches!(b.kind, BuffKind::TrapSlow(_)))
+            .map(|b| b.attribute_bonus).sum::<f32>()
     }
 
     //肌力光环先相加，补剂按最终属性乘算。

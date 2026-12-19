@@ -1,0 +1,10 @@
+{
+  "type": "recipe",
+  "recipe_name": "炼钢坩埚",
+  "level_requirement": 1,
+  "work_units": 6,
+  "effort": 20,
+  "work_effect": "work",
+  "ingredients": [{ "material": "stone resource", "count": 4 }],
+  "produces": [{ "item": "foundry:blacksmith:crucible" }]
+}

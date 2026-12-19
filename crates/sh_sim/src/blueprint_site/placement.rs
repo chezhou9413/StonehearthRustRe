@@ -25,6 +25,10 @@ impl TemplateFootprint {
             return Err("蓝图没有可施工的结构或配件");
         }
         if bp.size.cmpgt(size).any() { return Err("建筑超出地图边界"); }
+        let slots = world.resources.building_materials().len();
+        if bp.design.as_ref().is_some_and(|d| !d.valid_materials(slots)) {
+            return Err("建筑设计引用了未登记的建材");
+        }
         let mut structure = HashSet::with_capacity(bp.voxels.len());
         let mut fixtures = HashSet::new();
         let mut bottom = HashMap::new();
@@ -36,6 +40,7 @@ impl TemplateFootprint {
             *y = (*y).min(p.y);
         };
         for v in &bp.voxels {
+            if v.mat.slot() >= slots { return Err("蓝图引用了未登记的建材"); }
             if !structure.insert(v.local) { return Err("同一位置有重复的建筑方块"); }
             include(v.local);
         }
@@ -79,7 +84,7 @@ impl TemplateFootprint {
             |p| self.fixtures.contains(&(p - origin))) { return Some(reason); }
         let occupied = |p: IVec3| p.cmpge(lo).all() && p.cmple(hi).all()
             && (self.structure.contains(&(p - origin)) || self.fixtures.contains(&(p - origin)));
-        if let Some(reason) = world.site_placement_error(area, replacing, occupied) { return Some(reason); }
+        if let Some(reason) = world.site_placement_error(area, replacing, None, occupied) { return Some(reason); }
         for f in &world.furniture {
             let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
             if world.fixture_cells(&f.uri, f.cell, angle).any(occupied) { return Some("占地内已有家具或工作台"); }

@@ -55,7 +55,7 @@ impl WorkshopAudio {
         };
         let recipes = assets.vanilla.recipes.recipes.iter().map(|r| register(&r.work_effect)).collect();
         let defaults = std::array::from_fn(|kingdom| JobId::all(&assets.resources).map(|job| {
-            if !job.is_crafter() { return None; }
+            if !job.is_crafter(&assets.resources) { return None; }
             let desc = assets.vanilla.jobs.get(kingdom as u8, job.catalog_alias(&assets.vanilla.jobs))?;
             register(desc.work_effect.as_deref()?)
         }).collect());

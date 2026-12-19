@@ -5,7 +5,6 @@ use crate::scheduler::interrupt_citizen_task;
 use crate::world::GameWorld;
 use glam::{IVec3, Vec3};
 use sh_assets::building_template::BuildMaterial;
-use sh_assets::vanilla::MaterialMask;
 
 impl crate::entity::Citizen {
     //领料、取药和取餐在拾取时交接实物，按交接高度选动作。
@@ -37,28 +36,21 @@ impl crate::entity::Citizen {
     }
 }
 
-//列表、派工和领料都按建材资源标签接受同类替代品。
-pub(crate) fn build_material_source(world: &GameWorld, mat: BuildMaterial) -> (Option<crate::ResourceId>, MaterialMask) {
-    let rule = world.resources.building_resource(mat);
-    (Some(rule.id), rule.mask)
-}
-
 impl GameWorld {
     //整件和余料共用材质匹配，替代木料用剩后仍属于原来的物种。
     pub fn matches_build_material(&self, kind: crate::ResourceId, mat: BuildMaterial) -> bool {
-        let (exact, mask) = build_material_source(self, mat);
-        exact == Some(kind) || self.resources.get(kind).meta.material_mask.contains_all(mask)
+        self.resources.materials_for_item(kind).contains(&mat)
     }
 
     //按施工目标清点预约和手持建材。取走一件时从预约转入手持，不重复抵扣。
     pub fn site_materials(&self, site: &crate::building::ConstructionSite) -> SiteMaterials {
-        let mut supply = SiteMaterials { remaining: site.remaining_voxels(), ..SiteMaterials::default() };
+        let mut supply = SiteMaterials::new(site.remaining_voxels(&self.resources));
         if site.free_build { return supply; }
         for c in &self.citizens {
             let Some((BuildWorkKind::BuildVoxel { site_id, idx }, _)) = c.build_stand() else { continue; };
             if site.id != site_id || site.owner != c.work_player() { continue; }
             let Some(v) = site.voxels.get(idx).filter(|v| !v.placed && v.reserved_by == Some(c.id)) else { continue; };
-            let mat = v.mat as usize;
+            let mat = v.mat.slot();
             let per_unit = self.resources.building_resource(v.mat).stacks;
             if let Some(kind) = c.carrying {
                 if self.matches_build_material(kind, v.mat) { supply.held[mat] += c.build_capacity(per_unit); }
@@ -71,17 +63,21 @@ impl GameWorld {
 }
 
 //造价和缺料提示共用同一份格数，只有最终件数才向上取整。
-#[derive(Default)]
 pub struct SiteMaterials {
-    pub remaining: [u32; 4],
-    pub collecting: [u32; 4],
-    pub held: [u32; 4],
+    pub remaining: Vec<u32>,
+    pub collecting: Vec<u32>,
+    pub held: Vec<u32>,
 }
 
 impl SiteMaterials {
+    //按当前建材表给预约和手持数量分配相同的槽位。
+    pub fn new(remaining: Vec<u32>) -> Self {
+        Self { collecting: vec![0; remaining.len()], held: vec![0; remaining.len()], remaining }
+    }
+
     //扣掉已锁定货源的供给，未取货的普通派工不占材料。
-    pub fn unpaid(&self) -> [u32; 4] {
-        std::array::from_fn(|i| self.remaining[i].saturating_sub(self.collecting[i] + self.held[i]))
+    pub fn unpaid(&self) -> Vec<u32> {
+        self.remaining.iter().enumerate().map(|(i, &n)| n.saturating_sub(self.collecting[i] + self.held[i])).collect()
     }
 }
 
@@ -92,23 +88,19 @@ pub fn material_stock(world: &GameWorld, owner: u8, mat: BuildMaterial) -> u32 {
 
 impl GameWorld {
     //工地警示只判断本城尚可领取的整件和余料，与造价单、派工和仓柜预约一致。
-    pub fn building_material_presence(&self, owner: u8) -> [bool; 4] {
+    pub fn building_material_presence(&self, owner: u8) -> Vec<bool> {
         let (units, fragments) = self.building_material_stock(owner);
-        std::array::from_fn(|i| units[i] > 0 || fragments[i] > 0)
+        units.iter().zip(fragments).map(|(&n, extra)| n > 0 || extra > 0).collect()
     }
 
-    //建筑面板一次清点四种建材，整件和余料分别计数，箱内预约只结算一次。
-    pub fn building_material_stock(&self, owner: u8) -> ([u32; 4], [u32; 4]) {
-        let sources = BuildMaterial::ALL.map(|mat| build_material_source(self, mat));
-        let mut units = [0; 4];
-        let mut fragments = [0; 4];
+    //建筑面板一次清点全部建材，整件和余料分别计数，箱内预约只结算一次。
+    pub fn building_material_stock(&self, owner: u8) -> (Vec<u32>, Vec<u32>) {
+        let mut units = vec![0; self.resources.building_materials().len()];
+        let mut fragments = vec![0; units.len()];
         let mut count = |kind, whole: u32, voxels: u16| {
-            let tags = self.resources.get(kind).meta.material_mask;
-            for (i, &(exact, mask)) in sources.iter().enumerate() {
-                if exact == Some(kind) || tags.contains_all(mask) {
-                    fragments[i] += u32::from(voxels);
-                    units[i] += whole;
-                }
+            for mat in self.resources.materials_for_item(kind) {
+                fragments[mat.slot()] += u32::from(voxels);
+                units[mat.slot()] += whole;
             }
         };
         for item in &self.dropped_items {
@@ -124,10 +116,7 @@ impl GameWorld {
 
     //把实收的格数分成整件和最后一件余料，保留现场全部建材。
     pub(crate) fn drop_build_material(&mut self, owner: u8, center: IVec3, mat: BuildMaterial, voxels: usize) {
-        let Some(kind) = build_material_source(self, mat).0 else {
-            log::warn!("返还 {voxels} 格 {mat:?} 时未找到对应物品");
-            return;
-        };
+        let kind = self.resources.building_resource(mat).id;
         let size = self.resources.building_resource(mat).stacks as usize;
         let count = voxels.div_ceil(size);
         let cells = crate::scheduler::drop_cells(self, center, count, Some(owner));
@@ -207,7 +196,6 @@ pub(crate) fn prepare_build(
         return false;
     }
     if *budget == 0 { return false; }
-    let (exact, mask) = build_material_source(world, mat);
     begin(
         world,
         i,
@@ -217,7 +205,7 @@ pub(crate) fn prepare_build(
             target,
             remaining,
         },
-        Supply::Building(exact, mask),
+        Supply::Building(mat),
         budget,
     );
     false

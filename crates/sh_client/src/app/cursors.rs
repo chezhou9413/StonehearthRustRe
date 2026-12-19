@@ -28,6 +28,7 @@ impl GameCursors {
             "default",
             "hover",
             "over_selection",
+            "attack_cursor",
             "mine",
             "invalid",
             "harvest",
@@ -93,7 +94,7 @@ impl RunningState {
         use super::draft_drag::DraftHit;
         let in_world = self.screen == ScreenState::InGame && self.pointer_in_world();
         let picking = in_world && !over_handle && self.draft_drag.is_none()
-            && self.tool == ToolMode::Select
+            && matches!(self.tool, ToolMode::Select | ToolMode::PartyAttack)
             && !self.right_dragging
             && !self.middle_dragging
             && !self.keys_down.contains(&KeyCode::Space);
@@ -103,17 +104,10 @@ impl RunningState {
         } else { None };
         let hovered = if picking && draft_hit.is_none() {
             self.cursor_ray().and_then(|(origin, dir)| {
-                pick_world_target(
-                    &self.world,
-                    assets,
-                    &self.renderer,
-                    &self.models,
-                    self.motion.display_time(self.world.sim_time),
-                    origin,
-                    dir,
-                    self.hover_hit,
-                    self.camera.far,
-                )
+                if self.tool == ToolMode::PartyAttack {
+                    return self.aim_enemy(assets, origin, dir).map(SelectedTarget::Hostile);
+                }
+                pick_world_target(self, assets, origin, dir, self.hover_hit)
             })
         } else {
             None
@@ -150,6 +144,13 @@ impl RunningState {
     fn map_cursor(&self, hovered: Option<SelectedTarget>, fixture_valid: bool) -> &'static str {
         if self.middle_dragging || self.keys_down.contains(&KeyCode::Space) {
             return "camera_pan";
+        }
+        if let Some(SelectedTarget::Hostile(id)) = hovered
+            && (self.tool == ToolMode::PartyAttack || self.combat_selection().is_some())
+        {
+            return if self.world.hostiles.iter().any(|m| m.id == id && self.world.can_target_enemy(m)) {
+                "attack_cursor"
+            } else { "invalid" };
         }
         if self.tool == ToolMode::Select {
             return match hovered {
@@ -189,7 +190,9 @@ impl RunningState {
                         || !self.renderer.mining_cut.supports_zone_mark(hit.cell)
                         || self.renderer.building_cut.hidden(&self.world, hit.cell)
                 }
-                ToolMode::Farm => !flat || self.world.farm_floor(hit.cell.x, hit.cell.z).is_none(),
+                ToolMode::Farm => !flat || self.world.farm_cell(hit.cell + IVec3::Y).is_none()
+                    || !self.renderer.mining_cut.supports_zone_mark(hit.cell)
+                    || self.renderer.building_cut.hidden(&self.world, hit.cell),
                 ToolMode::ZoneTrapping | ToolMode::ZonePasture => {
                     !flat || self.world.animal_zone_floor(hit.cell.x, hit.cell.z, self.tool == ToolMode::ZoneTrapping) != Some(hit.cell.y + 1)
                 }
@@ -200,7 +203,8 @@ impl RunningState {
                 | ToolMode::BuildRoad
                 | ToolMode::BuildRoof => !flat,
                 ToolMode::PlaceTemplate => self.ui_state.blueprint_problem.is_some(),
-                ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) => !fixture_valid,
+                ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_)
+                | ToolMode::MoveCampProp(_) => !fixture_valid,
                 ToolMode::BuildLadder => self.world.ladder_column(hit.cell, glam::IVec2::new(hit.normal.x, hit.normal.z)).is_none(),
                 _ => false,
             };
@@ -232,7 +236,8 @@ impl RunningState {
             ToolMode::BuildRemove => "building_clear",
             ToolMode::BuildEraser => "cut_hole",
             ToolMode::BuildPaint | ToolMode::BuildEyedropper => "paint",
-            ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) | ToolMode::BuildFixture | ToolMode::BuildPortal => "decor",
+            ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_) | ToolMode::MoveCampProp(_)
+            | ToolMode::BuildFixture | ToolMode::BuildPortal => "decor",
             ToolMode::Place | ToolMode::BuildBlocks => "block",
         }
     }

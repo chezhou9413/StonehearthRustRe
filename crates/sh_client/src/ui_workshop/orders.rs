@@ -233,8 +233,11 @@ fn detail(
         skin::icon(ui, &portrait, at(355.0, 10.5, 65.0, 69.0), Color32::WHITE);
     }
     let (status, issue) = world.order_status(order, recipe, view.sources);
+    let processing = queue.family(order.id).any(|o| o.unattended_period().is_some());
     let (line, color) = if issue {
         (status.clone(), Color32::LIGHT_RED)
+    } else if processing {
+        (status.clone(), Color32::LIGHT_GREEN)
     } else if order.paused {
         let text = if products > 0 { format!("已暂停，待取 {products} 件") }
             else if active { format!("暂停接新批，{workers} 人收尾") }
@@ -252,7 +255,7 @@ fn detail(
         (label("crafting_status_queued"), Color32::from_rgb(215, 189, 133))
     };
     let notice = at(430.0, 0.0, end - 437.0, 90.0);
-    if issue || products > 0 || order.paused {
+    if issue || processing || products > 0 || order.paused {
         //工作台、工匠等级与原料缺口分行显示，长译名在删除按钮前换行。
         let mut job = egui::text::LayoutJob::simple(line, crate::ui_game_skin::control_font(16.0), color, notice.width());
         job.wrap.max_rows = 4;
@@ -271,7 +274,15 @@ fn detail(
         }
     };
     let mut progress = queue.family(order.id).filter(|o| o.assigned_to.is_some() || o.on_bench())
-        .map(|o| format!("{:.0}%", o.progress * 100.0)).collect::<Vec<_>>();
+        .map(|o| match o.unattended_period() {
+            Some((start, until)) => {
+                let elapsed = world.tick_count.min(until).saturating_sub(start);
+                format!("工位 {:.0}%", elapsed as f32 * 100.0 / (until - start) as f32)
+            }
+            None if !recipe.unattended_times.is_empty() && o.batch_seconds.is_some() =>
+                format!("收尾 {:.0}%", o.progress * 100.0),
+            None => format!("{:.0}%", o.progress * 100.0),
+        }).collect::<Vec<_>>();
     if progress.is_empty() { progress.push("0%".to_owned()); }
     format!("{}\n{done}　批次进度 {}\n{status}", recipe.name, progress.join("、"))
 }

@@ -28,11 +28,11 @@ pub struct NativeManifest {
 pub enum Point {
     Experience, CareerThreshold, Damage, CraftTime, MiningYield, CraftYield, Promotion,
     Definition, WorldInit, DayStart, DayPhase, SlowTick, HarvestComplete, ItemDelivered,
-    CropPlanted, CropGrown, CropHarvested, BuildingPlaced, BuildingCompleted,
-    FurnitureBuilt, SeasonChanged, CitizenPromoted, CraftCompleted,
+    CropPlanted, CropGrown, CropHarvested, FarmWaterChanged, BuildingPlaced, BuildingCompleted,
+    FurnitureBuilt, SeasonChanged, CitizenPromoted, CraftCompleted, CraftBatchCompleted,
     CitizenLevelUp, GearEquipped, TownTierUp, TownAlertToggled, ShopTraded,
     QuestAccepted, QuestCompleted, QuestFailed, WeatherChanged, ClericHealed, Work,
-    Story, Timer, Action, ComponentChanged, WorkPlanner, AttackDamage, SkillCast, StatusChanged, CombatHit, CombatPlanner, WorkStep, Ui,
+    Story, Timer, Action, ComponentChanged, WorkPlanner, AttackDamage, SkillCast, StatusChanged, CombatHit, CombatPlanner, WorkStep, NeedChanged, Ui,
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -49,6 +49,7 @@ pub struct WorkDef {
     #[serde(default)] pub min_level: u8,
     #[serde(default)] pub animation: WorkAnimation,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub station: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub load_gizmo: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub inputs: Vec<WorkItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub outputs: Vec<WorkItem>,
 }

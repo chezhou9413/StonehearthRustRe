@@ -71,7 +71,7 @@ fn templates<'a>(assets: &'a AssetDatabase, world: &GameWorld, owner: u8, state:
             TemplateSortMode::SmallFirst => (r.bp.size.x as usize).saturating_mul(r.bp.size.z as usize),
             TemplateSortMode::MaterialsFirst => assets
                 .resources
-                .building_costs(r.bp.material_voxels)
+                .building_costs(&r.bp.material_voxels)
                 .into_iter()
                 .map(|n| n as usize)
                 .sum(),

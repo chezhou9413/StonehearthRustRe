@@ -123,7 +123,10 @@ impl GameWorld {
                 for item in &order.products { keep(item); }
             }
             for f in &self.furniture {
-                if let Some(st) = &f.storage { for (_, item) in &st.installation_claims { keep(item); } }
+                if let Some(st) = &f.storage {
+                    for (_, item) in &st.installation_claims { keep(item); }
+                    if let Some(bin) = &st.fuel { for item in &bin.items { keep(item); } }
+                }
             }
             for c in &self.citizens {
                 if let crate::CitizenTask::Promoting { tool, .. } = c.task { keep(&tool); }

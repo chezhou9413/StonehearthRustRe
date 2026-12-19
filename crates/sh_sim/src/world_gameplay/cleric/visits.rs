@@ -200,8 +200,11 @@ impl GameWorld {
             crate::scheduler::interrupt_citizen_task(self, i, false);
             return true;
         };
+        //起手后锁定伤员，光环回血改变选人评分时不打断。生效时仍检查伤势、距离和视线。
+        if casting && c.anim_time < spell.active { return true; }
         let Some(j) = self.citizens.iter().position(|p| p.id == patient_id)
-            .filter(|&j| self.patient_score(c, &self.citizens[j], rules, area).is_some()) else {
+            .filter(|&j| if casting { self.can_receive_spell(&self.citizens[j]) }
+                else { self.patient_score(c, &self.citizens[j], rules, area).is_some() }) else {
             crate::scheduler::interrupt_citizen_task(self, i, false);
             return true;
         };
@@ -228,7 +231,6 @@ impl GameWorld {
             c.set_anim(AnimState::ClericCast, true);
             return true;
         }
-        if c.anim_time < spell.active { return true; }
         let finished = c.anim_time >= end;
         self.heal_citizen(i, j);
         if finished { self.finish_cleric_cast(i); }

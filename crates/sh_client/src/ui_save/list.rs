@@ -63,10 +63,6 @@ fn matches_save_filter(meta: &SaveSlotMeta, kind: SaveFilterKind, query: &str) -
         .get(meta.kingdom_idx as usize)
         .copied()
         .unwrap_or(KingdomKind::Ascendancy);
-    let b = BiomeKind::ALL
-        .get(meta.biome_idx as usize)
-        .copied()
-        .unwrap_or(BiomeKind::Temperate);
     let s = Season::ALL
         .get(meta.season_idx as usize)
         .copied()
@@ -76,7 +72,7 @@ fn matches_save_filter(meta: &SaveSlotMeta, kind: SaveFilterKind, query: &str) -
     let details = format!(
         "{} {} {}季 {} {} 第{}天 第 {} 天 tier{} tier {} v{} {}",
         k.short_label(),
-        b.label(),
+        meta.biome_label,
         s.label(),
         meta.clock_text,
         meta.date_text,
@@ -214,10 +210,6 @@ pub(super) fn draw_save_row(
         .get(meta.kingdom_idx as usize)
         .copied()
         .unwrap_or(KingdomKind::Ascendancy);
-    let b = BiomeKind::ALL
-        .get(meta.biome_idx as usize)
-        .copied()
-        .unwrap_or(BiomeKind::Temperate);
     let s = Season::ALL
         .get(meta.season_idx as usize)
         .copied()
@@ -251,7 +243,7 @@ pub(super) fn draw_save_row(
         format!(
             "{} · {} · {}季 · 居民 {} 人 · 城镇净值 {} · 槽位 {}",
             k.short_label(),
-            b.label(),
+            meta.biome_label,
             s.label(),
             meta.citizen_count,
             meta.net_worth,

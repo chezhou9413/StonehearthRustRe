@@ -3,7 +3,7 @@ use egui::{
     TextureHandle, TextureOptions, Vec2,
 };
 use sh_assets::AssetDatabase;
-use sh_assets::palette::{BiomeKind, Season};
+use sh_assets::palette::{BiomeKind, Climate, Season};
 use sh_sim::{EmbarkConfig, WorldMapPreview};
 
 use crate::ui::{UiActions, UiState};
@@ -270,7 +270,7 @@ pub fn draw_settlement_screen(
                 ui.painter(),
                 stage.pos(1482.5, 138.0),
                 Align2::CENTER_CENTER,
-                &format!("开局季节 · {}", embark.biome.label()),
+                &format!("开局季节 · {}", assets.resources.biome_label(embark.biome)),
                 crate::ui_game_skin::control_font(31.0 * s),
                 Color32::from_rgb(0xf5, 0xee, 0xd6),
                 (1.6 * s).max(1.0),
@@ -345,18 +345,18 @@ pub fn draw_settlement_screen(
                 });
 
                 // 原版 3 行 4 格评级（按当前生态展示对应的林木、野生动物与矿脉特色说明）
-                let (veg_desc, wild_desc, min_desc) = match embark.biome {
-                    BiomeKind::Desert => (
+                let (veg_desc, wild_desc, min_desc) = match embark.biome.climate {
+                    Climate::Desert => (
                         "金合欢、仙人掌果与沙漠丝草，木材稀缺但绿洲珍贵。",
                         "沙狐、沙鸡与荒漠羊群，可供诱捕与驯养。",
                         "赤岩沙丘富含黏土、铜锡与各类矿脉，极利瑞亚陶艺。",
                     ),
-                    BiomeKind::Arctic => (
+                    Climate::Arctic => (
                         "极地冷杉、松林与耐寒灌木，严冬需提前储备木材。",
                         "雪鹿、白兔与极地狐群，可供北境猎手弓箭射猎。",
                         "玄武岩雪峰蕴藏丰厚石料与铁矿，极利石匠筑城。",
                     ),
-                    BiomeKind::Temperate => (
+                    Climate::Temperate => (
                         "用于砍伐原木、采集浆果与丝绸草。",
                         "丰茂的草场与水域吸引野生动物栖息。",
                         "阶梯丘陵与层岩山体蕴藏石料与矿石。",
@@ -437,7 +437,7 @@ pub fn draw_settlement_screen(
                         RichText::new(format!(
                             "{} · {} · {} 人 · 地势平整 {}/5",
                             embark.kingdom.short_label(),
-                            embark.biome.label(),
+                            assets.resources.biome_label(embark.biome),
                             embark.colony_scale,
                             r.flat_score
                         ))

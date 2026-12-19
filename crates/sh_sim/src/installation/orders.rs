@@ -24,7 +24,7 @@ impl PlacementError {
             Self::LimitReached => "本城这类机关的名额已满，待安装的物品和已开工的建筑配件也占用名额。",
             Self::GolemLimit => "魔像部署名额已满，待安装的魔像也占用名额。请收起魔像或提升地术师等级。",
             Self::Denied => "当前房间不允许立即放置。",
-            Self::MoveUnavailable => "该家具已被取走、占用或无法搬迁，请重新选择。",
+            Self::MoveUnavailable => "原物已被取走、占用或无法搬迁，请重新选择。",
         }
     }
 }
@@ -131,7 +131,7 @@ impl GameWorld {
             }
             let meta = &self.resources.get(rid).meta;
             if !yaw.is_finite() || !self.terrain.in_bounds(cell.x, cell.y, cell.z)
-                || ((meta.summon_stone || meta.golem.is_some() || meta.geomancy.is_some())
+                || ((meta.summon_stone || meta.golem.is_some() || meta.geomancy.is_some() || self.resources.fixtures.rules.contains_key(&rid))
                     && (!self.installation_cell_allowed(rid, cell, yaw, None, None)
                         || self.installation_blocker(rid, cell, yaw).is_some())) {
                 return Err(PlacementError::InvalidLocation);
@@ -201,6 +201,18 @@ impl GameWorld {
                     self.rev_world_state = self.rev_world_state.wrapping_add(1);
                 }
             }
+        }
+    }
+
+    //整株离地后立刻交给原移栽单，不能被工坊或普通搬运抢先取走。
+    pub(crate) fn supply_transplant(&mut self, node: u32, drop: usize) {
+        if let Some(id) = self.harvest_node(node).and_then(crate::HarvestNode::transplant_target)
+            && let Some(index) = self.furniture.iter().position(|f| f.id == id && f.delivery == Delivery::AwaitingPlant(node)) {
+            let owner = self.furniture[index].owner;
+            self.reserve_installation(index, self.dropped_items[drop].kind, PlacementStock::Ground(drop));
+            self.labor_requests[owner as usize].install += 1;
+        } else {
+            self.dropped_items[drop].marked_for_loot = true;
         }
     }
 

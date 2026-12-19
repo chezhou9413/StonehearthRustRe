@@ -26,7 +26,7 @@ use crate::world::GameWorld;
 
 //单文件原子存档头包括魔数、格式版本和压缩载荷的校验值。
 pub const SAVE_MAGIC: [u8; 4] = *b"SHSV";
-pub const SAVE_FORMAT_VERSION: u32 = 3;
+pub const SAVE_FORMAT_VERSION: u32 = 6;
 const MAX_META_BYTES: usize = 256 * 1024;
 const MAX_DECOMPRESSED_SAVE_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -45,6 +45,7 @@ pub struct SaveSlotMeta {
     pub town_name: String,
     pub kingdom_idx: u8,
     pub biome_idx: u8,
+    pub biome_label: String,
     pub season_idx: u8,
     pub day: u32,
     pub clock_text: String,
@@ -171,7 +172,7 @@ pub fn prepare_save_payload(
     for citizen in world.citizens.iter().filter(|citizen| citizen.owner == 0) {
         if citizen.job.is_combat() {
             soldiers += 1;
-        } else if citizen.job.is_crafter() {
+        } else if citizen.job.is_crafter(&world.resources) {
             crafters += 1;
         } else {
             workers += 1;
@@ -182,7 +183,8 @@ pub fn prepare_save_payload(
         version: SAVE_FORMAT_VERSION,
         town_name: world.town_name.clone(),
         kingdom_idx: world.kingdom as u8,
-        biome_idx: world.biome as u8,
+        biome_idx: world.biome.slot,
+        biome_label: world.resources.biome_label(world.biome).into(),
         season_idx: world.season as u8,
         day: world.calendar.total_day(),
         clock_text: world.calendar.clock_text(),
@@ -339,7 +341,7 @@ pub fn load_world_from_slot(
         .check(&resources, &crops)
         .map_err(|e| format!("与存档相比，{e}。请核对存档的模组清单和顺序。"))?;
     let cfg = EmbarkConfig::from_snapshot(blob.world_seed, blob.meta.town_name, blob.landing_norm,
-        blob.meta.kingdom_idx, blob.meta.biome_idx, blob.game_mode_idx, blob.meta.season_idx)
+        blob.meta.kingdom_idx, blob.meta.biome_idx, blob.game_mode_idx, blob.meta.season_idx, &resources)
         .map_err(|e| format!("存档{e}"))?;
 
     let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops);

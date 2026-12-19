@@ -71,14 +71,15 @@ impl BuildingDraft {
             } else if same_origin {
                 continue;
             }
-            let brush = *floors.entry(id).or_insert_with(|| {
-                self.voxels.iter().filter(|(_, v)| v.structure == base && v.kind == Kind::Floor)
-                    .min_by_key(|(p, _)| (p.y, p.z, p.x)).map_or(floor, |(_, v)| v.brush.as_str())
+            let (brush, mat) = *floors.entry(id).or_insert_with(|| {
+                let brush = self.voxels.iter().filter(|(_, v)| v.structure == base && v.kind == Kind::Floor)
+                    .min_by_key(|(p, _)| (p.y, p.z, p.x)).map_or(floor, |(_, v)| v.brush.as_str());
+                (brush, assets.brushes.material_for_brush(brush, Kind::Floor))
             });
             let local = p - origin;
             let color = cache.sample_color(&assets.vfs, &assets.registry, brush, local.x, 0, local.z, [0.24, 0.16, 0.10]);
             next.voxels.insert(p, DraftVoxel {
-                structure: id, color, kind: Kind::Floor, mat: assets.brushes.material_for_brush(brush, Kind::Floor),
+                structure: id, color, kind: Kind::Floor, mat,
                 wall: WallView::default(), brush: brush.to_owned(),
             });
         }

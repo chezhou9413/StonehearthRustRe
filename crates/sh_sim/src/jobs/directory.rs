@@ -26,12 +26,47 @@ impl JobId {
             .map(|(n, (_, craft, combat))| Self::extension(n, *craft, *combat)))
     }
 
-    //只遍历已编译的工匠目录。未安装扩展工匠时不分配或复制附加表。
+    //按合并后的职业表登记兼任工匠的原有职业，热路径不再查询字符串。
+    fn added_workshops(resources: &ResourceCatalog) -> u32 {
+        let Some(data) = resources.vanilla.as_ref() else { return 0 };
+        let jobs = &data.jobs;
+        *jobs.added_workshops.get_or_init(|| {
+            let mut mask = 0;
+            for job in Self::ALL {
+                if !Self::CRAFTERS.contains(&job) && jobs.by_kingdom.iter().any(|book|
+                    book.get(job.vanilla_alias()).is_some_and(|def| def.recipe_list_path.is_some())) {
+                    mask |= 1 << job.index();
+                }
+            }
+            mask
+        })
+    }
+
+    //纯扩展职业和兼任生产的原有职业均需出现在工坊目录中。
+    pub fn has_extra_workshops(resources: &ResourceCatalog) -> bool {
+        Self::added_workshops(resources) != 0 ||
+            resources.vanilla.as_ref().is_some_and(|v| !v.jobs.extra_crafters.is_empty())
+    }
+
+    //派工与工坊界面遵循同一个职业目录。
+    pub fn is_crafter(self, resources: &ResourceCatalog) -> bool {
+        if let Self::Extension { crafter, .. } = self { return crafter; }
+        Self::CRAFTERS.contains(&self) || Self::added_workshops(resources) & (1 << self.index()) != 0
+    }
+
+    //保留默认职业排序，按编号追加新工坊。
     pub fn crafters(resources: &ResourceCatalog) -> impl Iterator<Item = Self> + Clone + use<> {
         let extra = resources.vanilla.as_ref().map(|v| &v.jobs.extra_crafters)
             .filter(|rows| !rows.is_empty()).cloned();
         let n = extra.as_ref().map_or(0, |rows| rows.len());
-        Self::CRAFTERS.into_iter().chain((0..n).map(move |i| {
+        let mut mask = Self::added_workshops(resources);
+        let added = std::iter::from_fn(move || {
+            if mask == 0 { return None; }
+            let index = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            Some(Self::ALL[index])
+        });
+        Self::CRAFTERS.into_iter().chain(added).chain((0..n).map(move |i| {
             let (slot, combat) = extra.as_ref().unwrap()[i];
             Self::extension(slot, true, combat)
         }))

@@ -130,14 +130,14 @@ pub struct VanillaData {
     pub tentacles: tentacles::TentacleRules,
     pub embark: crate::gameplay::EmbarkRules,
     pub tutorial_bench: ResourceId,
-    pub construction: [construction::BuildingResource; 4],
+    pub construction: construction::BuildingMaterials,
     pub conversation: conversation::ConversationCatalog,
-    pub terrain: [terrain::TerrainProfile; 3],
-    pub vegetation: [landmarks::vegetation::Vegetation; 3],
+    pub terrain: Vec<terrain::TerrainProfile>,
+    pub vegetation: Vec<landmarks::vegetation::Vegetation>,
     pub landmarks: landmarks::Landmarks,
     pub treasure: treasure::TreasureRules,
     pub animal_products: animal_products::AnimalProducts,
-    pub landscape_entities: [Vec<Option<landscape_entities::LandscapeEntity>>; 3],
+    pub landscape_entities: Vec<Vec<Option<landscape_entities::LandscapeEntity>>>,
     pub materials: MaterialRegistry,
     pub jobs: JobCatalog,
     pub promotion: jobs::PromotionClips,
@@ -169,7 +169,7 @@ impl VanillaData {
     ) -> crate::error::Result<Self> {
         let (embark, tutorial_bench) = crate::gameplay::EmbarkRules::load(vfs, registry, resources)?;
         let firepit = firepit::FirepitRules::load(vfs, registry, resources, &materials)?;
-        let construction = construction::BuildingResource::load(&constants, resources, &materials)?;
+        let construction = construction::BuildingMaterials::load(&constants, resources, &materials)?;
         let jobs = JobCatalog::load(vfs, registry, resources)?;
         let recipes = RecipeCatalog::load(vfs, registry, resources, &materials, &jobs)?;
         recipes.validate_experience(&jobs)?;
@@ -196,18 +196,22 @@ impl VanillaData {
 
         let mut landmarks = landmarks::Landmarks::load(vfs, &reader)?;
         landmarks.compile_saplings(crops, &reader)?;
-        let biomes = crate::palette::BiomeKind::ALL;
-        let [temperate, desert, arctic] = biomes.map(|b| registry.load_merged_json(vfs, b.generation_json_path()));
-        let profiles = [temperate?, desert?, arctic?];
-        let [temperate, desert, arctic] = biomes.map(|b| {
-            terrain::TerrainProfile::load(&profiles[b as usize], b.generation_json_path())
-        });
-        let terrain = [temperate?, desert?, arctic?];
-        let [temperate, desert, arctic] = biomes.map(|b| {
-            landmarks::vegetation::Vegetation::load(&reader, &mut landmarks, &profiles[b as usize], terrain[b as usize])
-        });
-        let vegetation = [temperate?, desert?, arctic?];
-        let landscape_entities = biomes.map(|b| landscape_entities::load(&reader, b, &profiles[b as usize]));
+        let mut terrain = Vec::new();
+        let mut vegetation = Vec::new();
+        let mut landscape_entities = Vec::new();
+        for biome in &resources.biomes {
+            let doc = registry.load_merged_json(vfs, &biome.generation)?;
+            let profile = terrain::TerrainProfile::load(&doc, &biome.generation)?;
+            terrain.push(profile);
+            vegetation.push(landmarks::vegetation::Vegetation::load(&reader, &mut landmarks, &doc, profile)?);
+            landscape_entities.push(landscape_entities::load(&reader, biome, &doc));
+        }
+        //野生植株不一定有独立的种子或农田配方，整株重栽仍应生成同一种可采集实体。
+        for (index, plant) in landmarks.flora.iter().enumerate() {
+            if let Some(item) = plant.node.transplant {
+                landmarks.saplings.insert(item, index as u16);
+            }
+        }
 
         log::info!(
             "原版数据预编译完成：物品 {}，作物 {}，配方 {}，特质 {}，想法 {}，怪物 {}，商店 {}，战役 {}",

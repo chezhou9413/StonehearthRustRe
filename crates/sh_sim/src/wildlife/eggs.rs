@@ -5,6 +5,13 @@ use crate::calendar::SIM_SECONDS_PER_HOUR as HOUR;
 use crate::ecology::{CritterKind, LivestockKind};
 use crate::{GameWorld, SimEvent};
 
+//本体鸟类保留原始随机掉落表，模组畜种使用群系指定的固定产物和周期。
+#[derive(Clone, Copy)]
+enum Output<'a> {
+    Bird(&'a sh_assets::vanilla::animal_products::Renewal),
+    Pasture((crate::ResourceId, u16)),
+}
+
 //每只成年鸟在激活时确定一次产蛋周期，入栏、放归和读档保留同一计时器。
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(super) struct EggClock {
@@ -68,9 +75,18 @@ impl GameWorld {
                 Some((w.id, w.pos, &products.eggs, None, w.pasture_visit.is_some_and(|v| v.released), None)),
             _ => None,
         });
-        let mut layers: Vec<_> = birds.chain(self.livestock.iter().enumerate().filter_map(|(index, a)| {
-            (a.kind == LivestockKind::Poyo && a.growth_left <= 0.0).then_some((a.id, a.pos, &products.eggs, Some(index), false, None))
-        })).collect();
+        //模组畜种与鸟类共用暂停、关怀和存档时钟，按个体编号统一结算。
+        let pasture = self.livestock.iter().enumerate().filter_map(|(index, a)| {
+            if a.growth_left > 0.0 { return None; }
+            let rule = if a.kind == LivestockKind::Poyo {
+                Output::Bird(&products.eggs)
+            } else {
+                Output::Pasture(a.kind.habitat(self).renewable?)
+            };
+            Some((a.id, a.pos, rule, Some(index), false, None))
+        });
+        let mut layers: Vec<_> = birds.map(|(id, pos, rule, index, inactive, owner)|
+            (id, pos, Output::Bird(rule), index, inactive, owner)).chain(pasture).collect();
         if layers.is_empty() {
             self.wildlife.eggs.clear();
             return;
@@ -80,7 +96,10 @@ impl GameWorld {
         let now = self.sim_time;
         for (id, point, rule, index, inactive, owner) in layers {
             if !self.wildlife.eggs.contains_key(&id) {
-                let interval = self.animal_renewal_hours(rule) * HOUR;
+                let interval = match rule {
+                    Output::Bird(rule) => self.animal_renewal_hours(rule),
+                    Output::Pasture((_, hours)) => f32::from(hours),
+                } * HOUR;
                 self.wildlife.eggs.insert(id, EggClock { interval, next: now + interval, paused: false, cared_for: false });
             }
             let paused = inactive || index.is_some_and(|i| self.livestock[i].malnourished(&self.resources));
@@ -97,10 +116,18 @@ impl GameWorld {
                 .find(|p| p.id == self.livestock[i].pasture_id).map(|p| p.owner)));
             let pos = Vec3::from_array(point);
             let cell = pos.floor().as_ivec3();
-            crate::scheduler::place_owned_resource(self, rule.product.item, cell, None, owner);
-            self.events.push(SimEvent::AnimalRenewed { pos });
-            if let Some(extra) = &rule.product.extra {
-                self.drop_animal_loot(owner, cell, extra);
+            let rate = index.map_or(1000, |i| self.livestock[i].kind.habitat(self).production);
+            let rolls = self.animal_rolls(rate);
+            let (item, extra) = match rule {
+                Output::Bird(rule) => (rule.product.item, rule.product.extra.as_ref()),
+                Output::Pasture((item, _)) => (item, None),
+            };
+            if rolls > 0 { self.events.push(SimEvent::AnimalRenewed { pos }); }
+            for _ in 0..rolls {
+                crate::scheduler::place_owned_resource(self, item, cell, None, owner);
+                if let Some(extra) = extra {
+                    self.drop_animal_loot(owner, cell, extra);
+                }
             }
         }
     }

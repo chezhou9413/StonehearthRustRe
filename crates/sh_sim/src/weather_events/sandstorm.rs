@@ -97,7 +97,7 @@ impl GameWorld {
 
         //和平模式保留作物受损概率。中断收割后，空垄可以再次播种。
         let affected: Vec<_> = self.farm_plots.iter().enumerate().filter_map(|(i, plot)| {
-            (matches!(plot.state, FarmPlotState::Growing { .. } | FarmPlotState::Mature { .. })
+            (matches!(plot.state, FarmPlotState::Growing { .. } | FarmPlotState::Mature { .. } | FarmPlotState::Renewing { .. })
                 && storm.touches(plot.world_center())).then_some(i)
         }).collect();
         for i in affected {

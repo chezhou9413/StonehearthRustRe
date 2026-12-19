@@ -803,6 +803,7 @@ pub fn draw_mods_panel(
 }
 
 mod widgets;
+pub(crate) mod map;
 
 //窗口位置和开关留在客户端，世界操作通过玩家指令提交给房主或独立服务端。
 pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, runtime: &ModRuntime,

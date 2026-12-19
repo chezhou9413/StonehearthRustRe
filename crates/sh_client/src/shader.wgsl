@@ -25,6 +25,7 @@ struct FrameUniforms {
     sight_step: f32,
     sight_blend: f32,
     static_instances: u32,
+    mining_grid: u32,
     tile_scale: vec2<f32>,
     light_tiles: array<vec4<u32>, 64>, // 前两项为列掩码，后两项为行掩码
 }
@@ -179,6 +180,7 @@ struct MainVsOut {
     @location(3) ao_spec: vec2<f32>,
     @location(4) light_space_pos: vec4<f32>,
     @location(5) tint: vec4<f32>,
+    @location(6) @interpolate(flat) terrain: u32,
 }
 
 @vertex
@@ -206,6 +208,7 @@ fn vs_main(in: VertexIn, inst: InstanceIn, @builtin(instance_index) instance: u3
     out.ao_spec = vec2<f32>(in.ao_spec.x, select(1.0, in.ao_spec.y, instance < frame.static_instances));
     out.light_space_pos = frame.light_view_proj * world_pos;
     out.tint = inst.tint;
+    out.terrain = select(0u, 1u, instance == 0u);
     return out;
 }
 
@@ -375,6 +378,16 @@ fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
     //只有点亮灯具的玻璃发光。灯架仍按表面法线受光，泛光使用场景自身的亮区。
     let emission = max(in.tint.a, 0.0) * max(spec - 1.0, 0.0);
     lit += base_color * vec3<f32>(1.0, 0.82, 0.58) * emission;
+
+    //只在地形实例上沿体素面描线。略去面法线所在轴，远处格子过小时渐隐。
+    if frame.mining_grid != 0u {
+        let pixel = max(fwidth(in.world_pos), vec3<f32>(0.0001));
+        let edge = abs(fract(in.world_pos + 0.5) - 0.5) / pixel;
+        let lines = (vec3<f32>(1.0) - smoothstep(vec3<f32>(0.25), vec3<f32>(1.05), edge))
+            * (vec3<f32>(1.0) - abs(n)) * (vec3<f32>(1.0) - smoothstep(vec3<f32>(0.1), vec3<f32>(0.28), pixel));
+        let grid = max(lines.x, max(lines.y, lines.z)) * f32(in.terrain);
+        lit = mix(lit, vec3<f32>(0.76, 0.86, 0.98), grid * 0.36);
+    }
 
     let final_rgb = atmosphere(lit, in.world_pos);
 

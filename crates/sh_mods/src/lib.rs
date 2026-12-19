@@ -31,7 +31,7 @@ impl ModRuntime {
         let native = assets.resources.native.clone();
         let listens = native.bindings().any(|h| matches!(h.def.target, Point::DayStart | Point::DayPhase
             | Point::HarvestComplete | Point::ItemDelivered | Point::CropPlanted | Point::CropGrown
-            | Point::CropHarvested | Point::BuildingPlaced | Point::BuildingCompleted
+            | Point::CropHarvested | Point::FarmWaterChanged | Point::BuildingPlaced | Point::BuildingCompleted
             | Point::FurnitureBuilt | Point::SeasonChanged | Point::CitizenPromoted | Point::CraftCompleted
             | Point::CitizenLevelUp | Point::GearEquipped | Point::TownTierUp | Point::TownAlertToggled | Point::ShopTraded
             | Point::QuestAccepted | Point::QuestCompleted | Point::QuestFailed | Point::WeatherChanged | Point::ClericHealed | Point::Work));

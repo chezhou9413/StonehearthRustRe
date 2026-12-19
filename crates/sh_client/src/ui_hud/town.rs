@@ -42,7 +42,7 @@ pub fn draw_original_town_window(
     let mut open = true;
     game_window(
         ctx, tex, assets, "stonehearth_town_overview", "城镇概览",
-        vec2(750.0, 650.0), WindowPosition::TitleDrag(pos2(600.0, 160.0)), &mut open,
+        vec2(750.0, 650.0), WindowPosition::CenteredDrag, &mut open,
         |ui, tex| {
             let body = ui.available_rect_before_wrap();
             let tabs = Rect::from_min_size(body.min + vec2(3.0, 96.0), vec2(body.width() - 6.0, 42.0));
@@ -108,7 +108,7 @@ pub(crate) fn town_mood(world: &GameWorld, owner: u8) -> MoodBand {
 fn header(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, body: Rect, world: &GameWorld, owner: u8) {
     let mut counts = [0usize; 3];
     for c in world.citizens.iter().filter(|c| c.owner == owner && c.race != CitizenRace::Construct) {
-        counts[if c.job.is_combat() { 2 } else if c.job.is_crafter() { 1 } else { 0 }] += 1;
+        counts[if c.job.is_combat() { 2 } else if c.job.is_crafter(&world.resources) { 1 } else { 0 }] += 1;
     }
     let n = counts.iter().sum::<usize>();
     let band = town_mood(world, owner);

@@ -6,7 +6,7 @@ use glam::{IVec2, IVec3, Vec3};
 use sh_assets::building_template::CompiledBlueprint;
 use sh_assets::defs::{CropCatalog, CropId, ResourceCatalog, ResourceId};
 use sh_assets::event_rules::Trigger;
-use sh_assets::palette::{BiomeKind, Season};
+use sh_assets::palette::{BiomeKind, Climate, Season};
 
 use crate::build_scheduler::update_construction_phases;
 use crate::building::{ConstructionPhase, ConstructionSite, PlacedFurniture};
@@ -90,6 +90,7 @@ pub struct GameWorld {
     pub growing_saplings: Vec<GrowingSapling>,
     pub buildings: Vec<ConstructionSite>,
     pub furniture: Vec<PlacedFurniture>,
+    pub(crate) mechanical: crate::mechanical::Networks,
     pub citizens: Vec<Citizen>,
     pub events: Vec<SimEvent>,
     pub mod_counters: HashMap<String, i64>,
@@ -176,7 +177,7 @@ pub struct GameWorld {
     pub(crate) failed_scratch: Vec<bool>,
     pub rev_world_state: u64,
     pub(crate) stockpile_lookup: crate::pathfinder::FastMap<IVec3, usize>,
-    pub(crate) farm_lookup: HashSet<(i32, i32)>,
+    pub(crate) farm_lookup: crate::pathfinder::FastMap<IVec3, u32>,
     pub dispatch_cursor: usize,
     //每座城只保留一份等待重新派工的职业集合，由下一轮派工取走。
     pub(crate) job_requests: [crate::jobs::JobSet; crate::MAX_TOWNS],
@@ -290,12 +291,15 @@ impl GameWorld {
             growing_saplings: Vec::new(),
             buildings: Vec::new(),
             furniture: Vec::new(),
+            mechanical: Default::default(),
             citizens: Vec::new(),
             events: Vec::new(),
             mod_counters: HashMap::new(),
             mod_state: Default::default(),
             pending_mod_events: Vec::new(),
-            calendar: GameCalendar::new_for_biome(cfg.biome, cfg.starting_season),
+            calendar: resources.vanilla.as_ref().map_or_else(
+                || GameCalendar::new_for_biome(cfg.biome, cfg.starting_season),
+                |v| GameCalendar::starting_on(v.ecology.biome(cfg.biome).season_config(cfg.starting_season).start_day)),
             viewer: 0,
             crafted_items: HashMap::new(),
             maker_names: Vec::new(),
@@ -368,7 +372,7 @@ impl GameWorld {
             failed_scratch: Vec::new(),
             rev_world_state: 1,
             stockpile_lookup: Default::default(),
-            farm_lookup: HashSet::new(),
+            farm_lookup: Default::default(),
             dispatch_cursor: 0,
             job_requests: Default::default(),
             labor_requests: Default::default(),
@@ -399,10 +403,10 @@ impl GameWorld {
                 let s = &v.ecology.biome(self.biome).seasons;
                 [s[0].start_day, s[1].start_day, s[2].start_day, s[3].start_day]
             })
-            .unwrap_or(match self.biome {
-                BiomeKind::Temperate => [0, 21, 42, 63],
-                BiomeKind::Desert => [0, 14, 42, 70],
-                BiomeKind::Arctic => [0, 7, 28, 35],
+            .unwrap_or(match self.biome.climate {
+                Climate::Temperate => [0, 21, 42, 63],
+                Climate::Desert => [0, 14, 42, 70],
+                Climate::Arctic => [0, 7, 28, 35],
             })
     }
 
@@ -492,8 +496,10 @@ impl GameWorld {
 
 impl GameWorld {
 
-    //选址提示和落营结算共用同一次地形判断，炉火从旗帜南侧开始找整块平地。
-    pub fn camp_hearth_cell(&self, cell: IVec3) -> Result<IVec3, &'static str> {
+    //选址提示和落营结算共用同一次地形判断，绕旗帜旋转整套搜索偏移。
+    pub fn camp_hearth_cell(&self, cell: IVec3, turns: u8) -> Result<IVec3, &'static str> {
+        if turns > 3 { return Err("朝向无效"); }
+        let rotation = sh_assets::building_template::GridTransform::new(i32::from(turns), cell);
         let (cx, cz) = (cell.x, cell.z);
         if cx < 12 || cz < 12 || cx >= self.terrain.size_x() - 12 || cz >= self.terrain.size_z() - 12 {
             return Err("离地图边缘太近，请往内侧移动");
@@ -509,8 +515,9 @@ impl GameWorld {
             for dz in -radius..=radius {
                 for dx in -radius..=radius {
                     if dx.abs().max(dz.abs()) != radius { continue; }
-                    let (x, z) = (cx + dx, cz + 5 + dz);
-                    if (x - cx).abs().max((z - cz).abs()) < 2 || z >= self.terrain.size_z() - 2 { continue; }
+                    let IVec3 { x, z, .. } = rotation.point(IVec3::new(dx, 0, 5 + dz));
+                    if (x - cx).abs().max((z - cz).abs()) < 2 || x < 2 || z < 2
+                        || x >= self.terrain.size_x() - 2 || z >= self.terrain.size_z() - 2 { continue; }
                     let Some(y) = self.terrain.surface_y(x, z) else { continue };
                     let hearth = IVec3::new(x, y + 1, z);
                     //炉火会占用九格，任一格悬空、积水或压住采集物都要换位置。
@@ -532,19 +539,19 @@ impl GameWorld {
     }
 
     //为每位玩家创建独立的旗帜和炉火，晋升时按所有者替换。
-    pub(crate) fn populate_camp_props(&mut self, owner: u8, banner: IVec3, hearth: IVec3) {
-        for (kind, cell, radius, height) in [(PropKind::CampStandard, banner, 0, 4), (PropKind::Firepit, hearth, 1, 2)] {
+    pub(crate) fn populate_camp_props(&mut self, owner: u8, banner: IVec3, hearth: IVec3, turns: u8) {
+        for (kind, cell) in [(PropKind::CampStandard, banner), (PropKind::Firepit, hearth)] {
             let id = self.alloc_entity_id();
-            self.terrain.add_collision_box(cell - IVec3::new(radius, 0, radius),
-                cell + IVec3::new(radius + 1, height, radius + 1));
+            let (min, end) = kind.bounds(cell);
+            self.terrain.add_collision_box(min, end);
             self.props.push(WorldProp {
                 id, owner, kind, hearth_uri: None,
                 fire: if kind == PropKind::Firepit {
                     crate::firepit::FireState::from_entity(&self.resources, "stonehearth:decoration:firepit")
                 } else { crate::firepit::FireState::None },
                 pos: cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5),
-                yaw: std::f32::consts::PI,
-                scale: 0.1,
+                yaw: WorldProp::yaw_for(turns),
+                scale: WorldProp::INITIAL_SCALE,
             });
         }
     }
@@ -554,7 +561,7 @@ impl GameWorld {
         let sx = self.terrain.size_x();
         let sz = self.terrain.size_z();
         let data = self.resources.vanilla.clone().expect("散布植被需要生态目录");
-        let vegetation = &data.vegetation[bp.biome as usize];
+        let vegetation = &data.vegetation[bp.biome.slot as usize];
         let step = FEATURE_BLOCK_SIZE as i32;
         let fx_min = landing_offset.x.div_euclid(step).clamp(0, FEAT_W as i32 - 1) as usize;
         let fx_max = (landing_offset.x + sx - 1).div_euclid(step).clamp(0, FEAT_W as i32 - 1) as usize;
@@ -840,7 +847,9 @@ impl GameWorld {
         let node = &mut self.harvest_nodes[i];
         if node.harvest_owner != Some(owner) { return false; }
         if node.clear_permanently { self.installation_site_revision = None; }
+        let target = node.transplant_target();
         self.harvest_index.set_marked(node, None);
+        if let Some(id) = target { self.remove_furniture(id); }
         true
     }
 
@@ -873,20 +882,13 @@ impl GameWorld {
         let max_x = a.x.max(b.x);
         let min_z = a.y.min(b.y);
         let max_z = a.y.max(b.y);
-        let mut cleared = 0usize;
-        for node in &mut self.harvest_nodes {
-            if node.harvest_owner.is_some_and(|id| owner.is_none_or(|o| id == o))
-                && node.cell.x >= min_x
-                && node.cell.x <= max_x
-                && node.cell.z >= min_z
-                && node.cell.z <= max_z
-            {
-                if node.clear_permanently { self.installation_site_revision = None; }
-                self.harvest_index.set_marked(node, None);
-                cleared += 1;
-            }
-        }
-        cleared
+        let orders: Vec<_> = self.marked_harvest_nodes().filter_map(|node| {
+            let town = node.harvest_owner?;
+            (owner.is_none_or(|id| id == town) && (min_x..=max_x).contains(&node.cell.x)
+                && (min_z..=max_z).contains(&node.cell.z)).then_some((town, node.id))
+        }).collect();
+        for &(town, id) in &orders { self.cancel_harvest_node(town, id); }
+        orders.len()
     }
 
     //地面分区按地表楼层互斥，地下和楼上的仓位不占用这块地。
@@ -1018,7 +1020,7 @@ impl GameWorld {
         let y = self.terrain.surface_y(x, z)?;
         let ground = self.terrain.get(x, y, z);
         (self.terrain.is_dry_ground(x, z) && (is_farmable_terrain(ground) || trapping && is_rock_material(ground))
-            && !self.surface_stockpile_at(x, z) && !self.farm_lookup.contains(&(x, z))
+            && !self.surface_stockpile_at(x, z) && !self.farm_lookup.contains_key(&IVec3::new(x, y + 1, z))
             && !self.animal_zone_at(IVec3::new(x, y + 1, z))).then_some(y + 1)
     }
 
@@ -1053,9 +1055,28 @@ impl GameWorld {
         rocky
     }
 
-    //只允许在干燥且上方无实体碰撞的草地和泥土上划田。
-    pub fn farm_floor(&self, x: i32, z: i32) -> Option<i32> {
-        let y = self.terrain.surface_y(x,z)?;
+    //地表沿用草地和泥土。矿洞地面须由作物表显式开放。
+    pub(crate) fn farm_soil_at(&self, cell: IVec3) -> bool {
+        let IVec3 { x, y, z } = cell;
+        let ground = self.terrain.get(x, y - 1, z);
+        if self.terrain.surface_y(x, z) == Some(y - 1) { return is_farmable_terrain(ground); }
+        self.crops.underfarm.as_ref().is_some_and(|u| {
+            u.rock && is_rock_material(ground) || u.dirt && is_farmable_terrain(ground) && !is_grass_material(ground)
+        })
+    }
+
+    //返回可用地块是否在地下，选框不得横跨地面和洞穴。
+    pub fn farm_cell(&self, cell: IVec3) -> Option<bool> {
+        let IVec3 { x, y, z } = cell;
+        if y <= 1 || !self.terrain.in_bounds(x, y, z) || !self.farm_soil_at(cell)
+            || !self.terrain.get(x, y, z).is_air() || self.terrain.is_blocked(x, y, z)
+            || self.stockpile_lookup.contains_key(&cell) || self.farm_lookup.contains_key(&cell)
+            || self.animal_zone_at(cell) { return None; }
+        let underground = self.terrain.surface_y(x, z)? > y - 1;
+        if underground {
+            return (self.terrain.is_walkable(x, y, z) && !self.terrain.is_ladder(x, y, z)
+                && !self.terrain.is_portal(x, y, z) && !self.construction_at(cell)).then_some(true);
+        }
         let blocked = self.props.iter().any(|p| {
             let px = p.pos.x.floor() as i32;
             let pz = p.pos.z.floor() as i32;
@@ -1064,35 +1085,34 @@ impl GameWorld {
                 PropKind::CampStandard => x == px && z == pz,
             }
         });
-        (self.terrain.is_dry_ground(x, z) && !self.surface_stockpile_at(x, z)
-            && !self.farm_lookup.contains(&(x,z)) && !self.animal_zone_at(IVec3::new(x, y + 1, z)) && !blocked
-            && is_farmable_terrain(self.terrain.get(x,y,z)) && !self.terrain.is_blocked(x,y+1,z))
-            .then_some(y+1)
+        (!blocked).then_some(false)
     }
 
     //为本城登记一块完整的矩形农田。
     pub fn create_farm_rect(&mut self, a: IVec2, b: IVec2) -> Option<u32> {
-        self.create_farm_rect_owned(0, a, b)
+        let y = self.terrain.surface_y(a.x, a.y)? + 1;
+        self.create_farm_rect_owned(0, a, b, y)
     }
 
     //服务器重新检查整块矩形，防止另一名玩家先占用了其中一格。
-    pub fn create_farm_rect_owned(&mut self, owner: u8, a: IVec2, b: IVec2) -> Option<u32> {
-        if self.farm_endpoint(a, b)? != b { return None; }
-        let y = self.farm_floor(a.x, a.y)?;
+    pub fn create_farm_rect_owned(&mut self, owner: u8, a: IVec2, b: IVec2, y: i32) -> Option<u32> {
+        let start = IVec3::new(a.x, y, a.y);
+        if self.farm_endpoint(start, b)? != b { return None; }
+        let underground = self.farm_cell(start)?;
         let min_x = a.x.min(b.x);
         let max_x = a.x.max(b.x);
         let min_z = a.y.min(b.y);
         let max_z = a.y.max(b.y);
 
-        //只有未阻塞选区的低矮植被需要在翻土前清理。
-        self.clear_harvest_obstacles(owner, IVec3::new(min_x, y, min_z), IVec3::new(max_x, y, max_z));
-
-        let zone_id = self.alloc_entity_id();
+        let zone_id = self.prepare_farm_clearance(owner, IVec3::new(min_x, y, min_z), IVec3::new(max_x, y, max_z))?;
         let zone_num = self.farm_zones.len() + 1;
         self.farm_zones.push(FarmZone {
             owner,
             id: zone_id,
-            name: format!("农田 #{zone_num}"),
+            name: format!("{} #{zone_num}", if underground { "地下农田" } else { "农田" }),
+            y,
+            underground,
+            water: Default::default(),
             crop: None,
             has_set_crop: false,
             origin_xz: IVec2::new(min_x, min_z),
@@ -1102,12 +1122,12 @@ impl GameWorld {
         self.spatial.layout.plots += 1;
         for z in min_z..=max_z {
             for x in min_x..=max_x {
-                self.farm_lookup.insert((x, z));
+                self.farm_lookup.insert(IVec3::new(x, y, z), zone_id);
                 self.farm_plots.push(FarmPlotCell {
                     owner,
                     zone_id,
                     cell: IVec3::new(x, y, z),
-                    is_furrow: (x - min_x) % 2 == 1,
+                    is_furrow: !underground && (x - min_x) % 2 == 1,
                     state: FarmPlotState::Untilled,
                     reserved_by: None,
                 });
@@ -1133,7 +1153,7 @@ impl GameWorld {
 
     //记录地形差分，挖开的承重格留到本步结束后统一处理。
     pub fn set_terrain_voxel(&mut self, cell: IVec3, mat: VoxelMaterial) -> bool {
-        let prior = crate::hydrology::get_mass(self, cell);
+        let prior = crate::hydrology::stored_mass(self, cell);
         let old = self.terrain.get(cell.x, cell.y, cell.z);
         if self.terrain.set_voxel(cell, mat) {
             if old.is_solid() && !mat.is_solid() { self.spatial.opened_floors.insert(cell + IVec3::Y); }
@@ -1159,10 +1179,11 @@ impl GameWorld {
             .is_some_and(|idx| self.set_field_choice(idx, crop).is_ok())
     }
 
-    //换种和休耕只撤回本田的播种预约，保留已长出的植株和进行中的采收。
+    //换种和休耕撤回播种预约，清除未结果的多年生植株，保留已成熟的最后一茬。
     pub(crate) fn set_field_choice(&mut self, idx: usize, crop: Option<CropId>) -> Result<(), crate::farming::FarmChangeError> {
         let zone_id = self.farm_zones[idx].id;
         if let Some(cid) = crop {
+            if !self.farm_zones[idx].allows(self, cid) { return Err(crate::farming::FarmChangeError::WrongField); }
             self.check_crop(self.farm_zones[idx].owner, cid)?;
         }
         if self.farm_zones[idx].crop != crop {
@@ -1172,6 +1193,7 @@ impl GameWorld {
                     crate::scheduler::interrupt_citizen_task(self, i, false);
                 }
             }
+            self.clear_unripe_perennials(zone_id);
             self.farm_zones[idx].crop = crop;
             if crop.is_some() { self.farm_requests[self.farm_zones[idx].owner as usize] = true; }
         }
@@ -1181,6 +1203,7 @@ impl GameWorld {
 
     //拆田前放下已采的货物，随后重排其余田地的预约下标。
     pub fn remove_farm_zone(&mut self, zone_id: u32) {
+        self.release_farm_clearance(zone_id);
         for i in 0..self.citizens.len() {
             if let CitizenTask::FarmWork { plot_idx, .. } = self.citizens[i].task
                 && self.farm_plots[plot_idx].zone_id == zone_id {
@@ -1192,7 +1215,7 @@ impl GameWorld {
         let mut kept = Vec::with_capacity(self.farm_plots.len());
         for plot in self.farm_plots.drain(..) {
             if plot.zone_id == zone_id {
-                self.farm_lookup.remove(&(plot.cell.x, plot.cell.z));
+                self.farm_lookup.remove(&plot.cell);
                 old_to_new.push(None);
             } else {
                 old_to_new.push(Some(kept.len()));
@@ -1210,12 +1233,9 @@ impl GameWorld {
         }
     }
 
-    // 查询指定格所属的农田 ID
+    //按作物所在高度查询农田，地面和地下允许使用相同的平面坐标。
     pub fn farm_zone_at(&self, cell: IVec3) -> Option<u32> {
-        self.farm_plots
-            .iter()
-            .find(|p| p.cell.x == cell.x && p.cell.z == cell.z)
-            .map(|p| p.zone_id)
+        self.farm_lookup.get(&cell).copied()
     }
 
     //按地表中心确定模板基准高度，供预置城镇建造使用。
@@ -1285,6 +1305,7 @@ impl GameWorld {
     //安全移除指定下标的家具并同步重映射所有箱柜搬运槽位下标，避免移除后越界崩溃
     pub(crate) fn remove_furniture_raw(&mut self, idx: usize) -> PlacedFurniture {
         let id = self.furniture[idx].id;
+        self.remove_patrol_flag(self.furniture[idx].owner, id);
         crate::work_supplies::release_workbench(self, id);
         let mut to_interrupt = Vec::new();
         let mut changed_sources = Vec::new();
@@ -1297,6 +1318,11 @@ impl GameWorld {
             }
             if let CitizenTask::ModWork { activity, .. } = c.task
                 && (activity.station == Some(id) || activity.box_pickup().is_some_and(|(source, _, _)| source == id)) {
+                to_interrupt.push(ci);
+                continue;
+            }
+            if let CitizenTask::ConsumeNeed(work) = c.task
+                && work.box_pickup().is_some_and(|(source, _, _)| source == id) {
                 to_interrupt.push(ci);
                 continue;
             }
@@ -1338,6 +1364,12 @@ impl GameWorld {
         }
         //原预约释放后再删除箱柜，防止占用数误扣到后一只箱子。
         let removed = self.furniture.remove(idx);
+        //尚未拔起的目标只需撤回预约，不能凭空退回一株实物。
+        if let crate::installation::Delivery::AwaitingPlant(node) = removed.delivery
+            && let Some(i) = self.harvest_index.ids.get(node)
+            && self.harvest_nodes[i].transplant_target() == Some(removed.id) {
+            self.harvest_index.set_marked(&mut self.harvest_nodes[i], None);
+        }
         self.remove_fixture_occupant(idx);
         removed.sync_occupancy(&mut self.terrain, &self.resources, false);
         //新下标生效后再剔除消失的取货点，避免释放相邻箱柜的容量。
@@ -1375,7 +1407,7 @@ impl GameWorld {
                 self.return_installation(furn_id, who);
             }
             let mut f = self.remove_furniture_raw(idx);
-            if matches!(f.delivery, crate::installation::Delivery::AwaitingReplacement
+            if matches!(f.delivery, crate::installation::Delivery::AwaitingReplacement | crate::installation::Delivery::AwaitingPlant(_)
                 | crate::installation::Delivery::Relocating(_) | crate::installation::Delivery::Carrying(_)) {
                 self.ledger.mark_dirty();
                 self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -1531,9 +1563,11 @@ impl GameWorld {
         None
     }
 
+    //季节切换时调整结果时间，落果同时撤回失效的采收任务。
     pub fn set_season(&mut self, season: Season) {
         if self.season != season {
-            self.season = season;
+            let old = std::mem::replace(&mut self.season, season);
+            self.change_fruiting_season(old);
             self.events.push(SimEvent::SeasonChanged { season });
         }
     }
@@ -1688,11 +1722,12 @@ impl GameWorld {
         let growth_rate = self.crop_clock_rate();
         self.step_crop_growth(growth_rate);
         self.step_growing_saplings(growth_rate);
-        self.harvest_index.step_regrow(&mut self.harvest_nodes, dt);
+        self.harvest_index.step_regrow(&mut self.harvest_nodes, dt, &mut self.labor_requests);
         update_construction_phases(self);
         self.mining_zones.retain(|z| z.remaining_count() > 0);
         self.step_weather_effects(dt);
         self.step_extended_gameplay(dt);
+        self.step_mechanical();
 
         // 4. 刷新连通域拓扑与外露矿区前沿，再以恒定配额派发居民寻路与作业
         self.topology.ensure_fresh(&mut self.terrain);

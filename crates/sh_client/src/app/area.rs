@@ -51,7 +51,7 @@ impl RunningState {
         let a = IVec2::new(start.x, start.z);
         let b = clamped_marquee_end(self, a, end);
         let b = match self.tool {
-            ToolMode::Farm => self.world.farm_endpoint(a, b)?,
+            ToolMode::Farm => self.world.farm_endpoint(start + IVec3::Y, b)?,
             ToolMode::Stockpile => self.world.stockpile_endpoint(start + IVec3::Y, b)?,
             _ => b,
         };
@@ -111,7 +111,7 @@ impl RunningState {
             if min.cmpgt(max).any() || high < low {
                 return None;
             }
-        } else if self.tool == ToolMode::Stockpile {
+        } else if matches!(self.tool, ToolMode::Stockpile | ToolMode::Farm) {
             //沿初始支撑面拖动，楼板和矿洞不借用地表高度。
             for z in min.y..=max.y {
                 for x in min.x..=max.x {
@@ -122,7 +122,7 @@ impl RunningState {
             }
         } else if matches!(
             self.tool,
-            ToolMode::Farm | ToolMode::ZoneTrapping | ToolMode::ZonePasture
+            ToolMode::ZoneTrapping | ToolMode::ZonePasture
         ) {
             //这些分区落在真实地表。剖开后无法用同一选框点选隐藏的上层地面。
             let cut = &self.renderer.mining_cut;

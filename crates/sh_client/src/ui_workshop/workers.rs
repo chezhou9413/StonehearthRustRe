@@ -64,7 +64,7 @@ impl RecipeView<'_> {
         ui.colored_label(color, format!("{}　{} 级　{reason}", c.name, c.job_level));
         if matches!(state, UnderLevel | Borrowed | Departing | Incapacitated) { return; }
         let world = self.world;
-        let minutes = recipe.duration_for(c, &world.resources) * 60.0 / sh_sim::calendar::SIM_SECONDS_PER_HOUR;
+        let minutes = recipe.duration_for(c, world) * 60.0 / sh_sim::calendar::SIM_SECONDS_PER_HOUR;
         let xp = if world.job_can_level(c) {
             let gain = world.craft_item_experience(c, recipe);
             let level_up = c.job_xp + gain >= c.xp_to_next_level(&world.resources) as f32;
@@ -74,7 +74,7 @@ impl RecipeView<'_> {
         } else { "已满级".to_owned() };
         ui.label(format!("新开一批需 {minutes:.1} 游戏分钟　{xp}"));
         if variable {
-            let chances = world.craft_quality_chances(c, recipe.min_level);
+            let chances = world.craft_quality_chances(c, recipe.min_level, recipe.source_id);
             let tiers = chances.iter().enumerate().skip(1).filter(|(_, p)| **p > 0.0)
                 .map(|(i, p)| format!("{} {:.1}%", ItemQuality::from_u8(i as u8 + 1).label(), p * 100.0))
                 .collect::<Vec<_>>();

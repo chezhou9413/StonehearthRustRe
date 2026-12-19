@@ -453,7 +453,7 @@ fn apply_world_snapshot(
     crops: Arc<CropCatalog>,
 ) -> Result<GameWorld, &'static str> {
     let cfg = EmbarkConfig::from_snapshot(snap.world_seed, snap.town_name, snap.landing_norm,
-        snap.kingdom_idx, snap.biome_idx, snap.game_mode_idx, snap.season_idx)?;
+        snap.kingdom_idx, snap.biome_idx, snap.game_mode_idx, snap.season_idx, &resources)?;
 
     let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops);
     world.sim_time = snap.sim_time;

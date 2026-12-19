@@ -12,7 +12,7 @@ use crate::building::{ConstructionSite, PlacedFurniture};
 use crate::combat::DefenseStructure;
 use crate::crafting::WorkshopQueue;
 use crate::ecology::{LivestockAnimal, PastureZone};
-use crate::entity::{PropKind, WorldProp};
+use crate::entity::WorldProp;
 use crate::farming::{FarmPlotCell, FarmZone};
 use crate::mining::{MiningZone, StandaloneLadder, TrappingZone};
 use crate::resources::{DroppedItem, HarvestNode, StockpileSlot, StockpileZone};
@@ -23,6 +23,7 @@ use crate::world::GameWorld;
 pub struct WorldDomainSnapshot {
     mod_counters: HashMap<String, i64>,
     mod_components: crate::mod_components::Store,
+    mod_needs: crate::mod_needs::State,
     mod_battle: crate::mod_combat::State,
     work_cooldowns: std::collections::BTreeMap<u32, std::collections::BTreeMap<usize, u64>>,
     mod_text: std::collections::BTreeMap<String, String>,
@@ -56,6 +57,7 @@ impl GameWorld {
         WorldDomainSnapshot {
             mod_counters: self.mod_counters.clone(),
             mod_components: self.mod_state.components.clone(),
+            mod_needs: self.mod_state.needs.clone(),
             mod_battle: self.mod_state.battle.clone(),
             work_cooldowns: self.mod_state.work_cooldowns.clone(),
             mod_text: self.mod_state.text.clone(),
@@ -85,6 +87,11 @@ impl GameWorld {
 
     //一次接管完整实体列表，只重建可由地图和实体推导的索引。
     pub fn apply_domain_snapshot(&mut self, snap: WorldDomainSnapshot) -> Result<(), &'static str> {
+        let slots = self.resources.building_materials().len();
+        if snap.buildings.iter().any(|s| s.voxels.iter().any(|v| v.mat.slot() >= slots)
+            || s.design.as_ref().is_some_and(|d| !d.valid_materials(slots))) {
+            return Err("建筑快照引用了未登记的建材");
+        }
         for id in snap.known_ores { self.reveal_ore(id)?; }
         self.water_work = Default::default();
         self.spatial.layout.nodes += 1;
@@ -94,6 +101,7 @@ impl GameWorld {
         self.spatial.layout.furniture += 1;
         self.mod_counters = snap.mod_counters;
         self.mod_state.components = snap.mod_components;
+        self.mod_state.needs = snap.mod_needs;
         self.mod_state.battle = snap.mod_battle;
         self.mod_state.work_cooldowns = snap.work_cooldowns;
         self.mod_state.text = snap.mod_text;
@@ -135,7 +143,7 @@ impl GameWorld {
     fn rebuild_zone_indexes(&mut self) {
         self.rebuild_stockpile_lookup();
         self.farm_lookup.clear();
-        self.farm_lookup.extend(self.farm_plots.iter().map(|p| (p.cell.x, p.cell.z)));
+        self.farm_lookup.extend(self.farm_plots.iter().map(|p| (p.cell, p.zone_id)));
         for zone in &mut self.mining_zones {
             zone.refresh_frontier(&self.terrain);
         }
@@ -146,13 +154,8 @@ impl GameWorld {
         let terrain = &mut self.terrain;
         terrain.reset_structure_and_entity_nav_flags();
         for prop in &self.props {
-            let cell = prop.pos.floor().as_ivec3();
-            match prop.kind {
-                PropKind::Firepit => terrain.add_collision_box(
-                    cell + IVec3::new(-1, 0, -1), cell + IVec3::new(2, 2, 2),
-                ),
-                PropKind::CampStandard => terrain.add_collision_box(cell, cell + IVec3::new(1, 4, 1)),
-            }
+            let (min, end) = prop.kind.bounds(prop.pos.floor().as_ivec3());
+            terrain.add_collision_box(min, end);
         }
         //可再生植物暂时枯竭时仍占地，岩堆按实际体积登记。
         for node in &self.harvest_nodes {

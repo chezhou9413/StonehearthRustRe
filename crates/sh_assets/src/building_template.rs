@@ -35,7 +35,7 @@ pub enum BuildVoxelKind {
     Road,
 }
 
-//建材类别按原版 resource_constants.json 区分生黏土和烧制后的陶砖。
+//四种基础建材保留既有编号，扩展项按合并后的资源标签排序。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum BuildMaterial {
     #[default]
@@ -43,48 +43,42 @@ pub enum BuildMaterial {
     Stone,
     Clay,
     ClayBrick,
+    Extra(u16),
 }
 
 impl BuildMaterial {
-    pub const ALL: [Self; 4] = [Self::Wood, Self::Stone, Self::Clay, Self::ClayBrick];
+    pub const CORE: [Self; 4] = [Self::Wood, Self::Stone, Self::Clay, Self::ClayBrick];
+    pub(crate) const TAGS: [&'static str; 4] = ["wood resource", "stone resource", "clay resource", "clay_brick resource"];
 
-    //原料标签用于读取同一份堆叠、补单、图标和声音定义。
-    pub fn resource_tag(self) -> &'static str {
+    //热路径只用目录下标，不解析材质表达式。
+    pub fn slot(self) -> usize {
         match self {
-            Self::Wood => "wood resource",
-            Self::Stone => "stone resource",
-            Self::Clay => "clay resource",
-            Self::ClayBrick => "clay_brick resource",
+            Self::Wood => 0,
+            Self::Stone => 1,
+            Self::Clay => 2,
+            Self::ClayBrick => 3,
+            Self::Extra(i) => Self::CORE.len() + usize::from(i),
         }
     }
 
-    //蓝图只记格数，展示和结算时按当前生效的每件格数换算。
-    pub fn counts(materials: impl Iterator<Item = Self>) -> [u32; 4] {
-        let mut voxels = [0; 4];
-        for mat in materials { voxels[mat as usize] += 1; }
+    //调用方只提供已经在加载期校验过的目录范围。
+    pub(crate) fn at(index: usize) -> Self {
+        Self::CORE.get(index).copied().unwrap_or_else(|| Self::Extra((index - Self::CORE.len()) as u16))
+    }
+
+    //独立蓝图只保存用到的下标范围。造价按生效目录逐项计算。
+    pub fn counts(materials: impl Iterator<Item = Self>) -> Vec<u32> {
+        let mut voxels = vec![0; Self::CORE.len()];
+        for mat in materials {
+            let i = mat.slot();
+            if i >= voxels.len() { voxels.resize(i + 1, 0); }
+            voxels[i] += 1;
+        }
         voxels
     }
 
-    //从色板的原料分组识别建材。
-
-    pub fn from_material_tag(tag: &str) -> Self {
-        let low = tag.to_ascii_lowercase();
-        if low.contains("clay_brick") {
-            Self::ClayBrick
-        } else if low.contains("clay") {
-            Self::Clay
-        } else if low.contains("stone") {
-            Self::Stone
-        } else {
-            Self::Wood
-        }
-    }
-
+    //未在色板登记的旧模板按原有画刷名称判断基础建材。
     pub fn from_brush(brush: &str, kind: BuildVoxelKind) -> Self {
-        //同一颜色能出现在多种纹理里，吸管采到的非色板颜色保留原料。
-        if brush.starts_with('#') && let Some((_, tag)) = brush.split_once('@') {
-            return Self::from_material_tag(tag);
-        }
         let low = brush.to_ascii_lowercase();
         if low == "clay resource" {
             Self::Clay
@@ -114,7 +108,6 @@ impl BuildMaterial {
         } else if low.contains("wood")
             || low.contains("timber")
             || low.contains("oak")
-            || low.contains("thatch")
             || low.contains("plaster")
             || low.contains("log")
             || low.contains("shingle")
@@ -199,7 +192,7 @@ pub struct CompiledBlueprint {
     pub sunk_floor: bool,
     pub voxels: Vec<BlueprintVoxel>,
     pub fixtures: Vec<BlueprintFixture>,
-    pub material_voxels: [u32; 4],
+    pub material_voxels: Vec<u32>,
     pub meta: TemplateMeta,
 }
 
@@ -247,7 +240,7 @@ impl CompiledBlueprint {
             sunk_floor: self.sunk_floor,
             voxels,
             fixtures,
-            material_voxels: self.material_voxels,
+            material_voxels: self.material_voxels.clone(),
             meta: self.meta.clone(),
         }
     }
@@ -300,6 +293,7 @@ pub struct BrushCache {
     models: HashMap<String, Option<std::sync::Arc<QbModel>>>,
     roof_grids: HashMap<String, roof::RoofGrid>,
     materials: HashMap<String, BuildMaterial>,
+    tags: HashMap<String, BuildMaterial>,
     flat_roofs: std::collections::HashSet<String>,
 }
 
@@ -324,7 +318,9 @@ impl BrushCache {
 
     //预设模板的色号和图案沿用设计器读到的材质，避免按外观误判。
     fn material(&self, brush: &str, kind: BuildVoxelKind) -> BuildMaterial {
-        self.materials.get(&brush.to_ascii_lowercase()).copied()
+        if brush.starts_with('#') && let Some((_, tag)) = brush.split_once('@')
+            && let Some(mat) = self.tags.get(tag) { return *mat; }
+        self.materials.get(brush).or_else(|| self.materials.get(&brush.to_ascii_lowercase())).copied()
             .unwrap_or_else(|| BuildMaterial::from_brush(brush, kind))
     }
 
@@ -633,6 +629,7 @@ fn compile_building2_template(
         match class {
             "stonehearth:RoomData" => {
                 let floor_brush = val.get("floor_brush").and_then(|v| v.as_str()).unwrap_or("");
+                let mat = brushes.material(floor_brush, BuildVoxelKind::Floor);
                 design.room(structure, val, origin, floor_brush);
                 let holes = parse_boxes(val.get("hole_region"));
                 let masks = parse_boxes(val.get("total_mask"));
@@ -653,7 +650,6 @@ fn compile_building2_template(
                                     z,
                                     [0.24, 0.16, 0.10],
                                 );
-                                let mat = brushes.material(floor_brush, BuildVoxelKind::Floor);
                                 voxel_map.insert(origin + lp, (col, BuildVoxelKind::Floor, mat, WallView::default(), structure));
                             }
                         }
@@ -666,6 +662,8 @@ fn compile_building2_template(
                 let normal = parse_ivec3(val.get("normal"));
                 let brush = val.get("brush").and_then(|v| v.as_str()).unwrap_or("");
                 let col_brush = val.get("column_brush").and_then(|v| v.as_str()).unwrap_or("#332B1F");
+                let column_mat = brushes.material(col_brush, BuildVoxelKind::Column);
+                let wall_mat = brushes.material(brush, BuildVoxelKind::Wall);
                 let height = val.get("height").and_then(|v| v.as_i64()).unwrap_or(5) as i32;
                 let p1 = parse_point2_xz(val.get("p1"));
                 let p2 = parse_point2_xz(val.get("p2"));
@@ -682,13 +680,12 @@ fn compile_building2_template(
                             }
                             let is_corner = (x == p1.x && z == p1.z) || (x == p2.x && z == p2.z);
                             let u = (x - x0) + (z - z0);
-                            let (b, kind) = if is_corner {
-                                (col_brush, BuildVoxelKind::Column)
+                            let (b, kind, mat) = if is_corner {
+                                (col_brush, BuildVoxelKind::Column, column_mat)
                             } else {
-                                (brush, BuildVoxelKind::Wall)
+                                (brush, BuildVoxelKind::Wall, wall_mat)
                             };
                             let col = brushes.sample_color(vfs, registry, b, u, y, 0, [0.38, 0.30, 0.22]);
-                            let mat = brushes.material(b, kind);
                             voxel_map.insert(origin + lp, (col, kind, mat, WallView::new(normal,y==0), structure));
                         }
                     }
@@ -794,6 +791,8 @@ fn emit_wall_map(
             let w_origin = parent_origin + parse_ivec3(w.get("origin"));
             let brush = w.get("brush").and_then(|v| v.as_str()).unwrap_or("");
             let col_brush = w.get("column_brush").and_then(|v| v.as_str()).unwrap_or("#332B1F");
+            let column_mat = brushes.material(col_brush, BuildVoxelKind::Column);
+            let wall_mat = brushes.material(brush, BuildVoxelKind::Wall);
             let p1 = parse_point2_xz(w.get("p1"));
             let p2 = parse_point2_xz(w.get("p2"));
             let holes = parse_boxes(w.get("hole_region"));
@@ -819,14 +818,13 @@ fn emit_wall_map(
                             }
                             let is_corner = (x == p1.x && z == p1.z) || (x == p2.x && z == p2.z);
                             let u = (x - mn.x) + (z - mn.z);
-                            let (b, kind) = if is_corner {
-                                (col_brush, BuildVoxelKind::Column)
+                            let (b, kind, mat) = if is_corner {
+                                (col_brush, BuildVoxelKind::Column, column_mat)
                             } else {
-                                (brush, BuildVoxelKind::Wall)
+                                (brush, BuildVoxelKind::Wall, wall_mat)
                             };
                             let col = brushes.sample_color(vfs, registry, b, u, y - mn.y, 0, [0.38, 0.30, 0.22]);
                             let base = roof_clip.is_none() && Some(y) == base_y;
-                            let mat = brushes.material(b, kind);
                             out.insert(w_origin + lp, (col, kind, mat, WallView::new(normal, base), structure));
                         }
                     }
@@ -1060,12 +1058,14 @@ pub fn compile_custom_room(
     let d = depth.clamp(4, 24);
     let h = wall_height.clamp(3, 9);
     let col_brush = "#332B1F";
+    let mat = brushes.material(floor_brush, BuildVoxelKind::Floor);
+    let column_mat = brushes.material(col_brush, BuildVoxelKind::Column);
+    let wall_mat = brushes.material(wall_brush, BuildVoxelKind::Wall);
 
     // 1. 地板（y = 0）
     for z in 0..d {
         for x in 0..w {
             let col = brushes.sample_color(vfs, registry, floor_brush, x, 0, z, [0.24, 0.16, 0.10]);
-            let mat = BuildMaterial::from_brush(floor_brush, BuildVoxelKind::Floor);
             voxel_map.insert(IVec3::new(x, 0, z), (col, BuildVoxelKind::Floor, mat, WallView::default(), 1));
         }
     }
@@ -1095,14 +1095,13 @@ pub fn compile_custom_room(
                     continue;
                 }
                 let is_corner = (x == 0 || x == w - 1) && (z == 0 || z == d - 1);
-                let (b, kind) = if is_corner {
-                    (col_brush, BuildVoxelKind::Column)
+                let (b, kind, mat) = if is_corner {
+                    (col_brush, BuildVoxelKind::Column, column_mat)
                 } else {
-                    (wall_brush, BuildVoxelKind::Wall)
+                    (wall_brush, BuildVoxelKind::Wall, wall_mat)
                 };
                 let col = brushes.sample_color(vfs, registry, b, x + z, y - 1, 0, [0.38, 0.30, 0.22]);
                 let normal=IVec3::new(i32::from(x==w-1)-i32::from(x==0),0,i32::from(z==d-1)-i32::from(z==0));
-                let mat = BuildMaterial::from_brush(b, kind);
                 let segment = if x == 0 { 3 } else if x == w - 1 { 4 } else if z == 0 { 5 } else { 6 };
                 voxel_map.insert(IVec3::new(x, y, z), (col, kind, mat, WallView::new(normal,y==1), segment));
             }
@@ -1122,7 +1121,6 @@ pub fn compile_custom_room(
         for (pos, color) in surface.tiles {
             voxel_map.insert(pos + IVec3::Y * base_y, (color, BuildVoxelKind::Roof, mat, WallView::default(), 2));
         }
-        let wall_mat = brushes.material(wall_brush, BuildVoxelKind::Wall);
         for (p, rise) in surface.rise {
             if !(0..w).contains(&p.x) || (p.y != 0 && p.y != d - 1) { continue; }
             let (normal, segment) = if p.y == 0 { (IVec3::NEG_Z, 7) } else { (IVec3::Z, 8) };

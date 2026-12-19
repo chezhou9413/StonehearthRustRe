@@ -15,6 +15,8 @@ pub(super) struct Host<'a> {
 
 #[derive(Default)]
 pub(super) struct Pending {
+    delivery: Option<(u32, bool)>,
+    pull: Option<(u32, ResourceId, u16)>,
     queue: Vec<Command>,
     costs: Vec<(ResourceId, u32)>,
     edits: sh_sim::mod_components::Edits,
@@ -25,6 +27,17 @@ pub(super) struct Pending {
 }
 
 enum Command {
+    Merchant(String, u32),
+    Delivery(String),
+    Need(u32, usize, i64),
+    GearPriority(u32, ResourceId, i16),
+    PatrolRoute(usize, sh_sim::PatrolRoute),
+    WaterDevice(String, u32, i8),
+    FixtureState(u32, Option<u16>),
+    Pasture(u32, u16),
+    FarmModifier(String, u32, u16),
+    Machine(u32, bool),
+    MachineRecipe(u32, u16),
     Number(String, i64), Text(String, String), Notify(String, String), Bulletin(String, String, Option<u8>),
     Drop(ResourceId, usize), Season(Season), Citizen(String, String), Camp(CampKind, String),
     Gong, Timer(u64, ModTimer), CancelTimer(String, u32, String),
@@ -62,6 +75,15 @@ impl<'a> Host<'a> {
         let w = self.world;
         Some(match key {
             "api_level" => API_LEVEL.into(),
+            "traders" => w.traders.iter().filter(|t| t.owner == self.owner).count() as i64,
+            "quests" => w.campaigns.active_quests.iter().filter(|q| q.owner == self.owner).count() as i64,
+            "story_day" | "story_choice" => w.story_field(self.owner, arg, key == "story_choice")?,
+            "delivery_completed" if w.resources.encounters.quests.contains_key(arg) =>
+                w.delivery_completed(self.owner, arg).into(),
+            "can_start_delivery" => w.can_start_delivery(self.owner, arg).into(),
+            "can_invite" => w.plan_merchant(self.owner, arg, 0).is_some().into(),
+            "biome" => i64::from(w.biome.slot),
+            "is_biome" => i64::from(w.resources.biomes[w.biome.slot as usize].id == arg),
             "ticks_per_second" => sh_sim::calendar::FIXED_TICK_DT.recip().round() as i64,
             "hostiles" => self.view.hostiles().len() as i64,
             "skills" => w.resources.abilities.skills.len() as i64,
@@ -77,6 +99,14 @@ impl<'a> Host<'a> {
             "alert" => w.town(self.owner).town_alert.into(),
             "citizens" => w.citizens.len() as i64,
             "farms" => w.farm_zones.len() as i64,
+            "town_farms" => w.farm_zones.iter().filter(|z| z.owner == self.owner).count() as i64,
+            "town_pastures" => w.pasture_zones.iter().filter(|p| p.owner == self.owner).count() as i64,
+            "species" => w.resources.habitats.species.len() as i64,
+            "pasture_allowed" => {
+                let index = w.resources.habitats.species.iter().position(|s| s == arg)?;
+                let kind = sh_sim::LivestockKind::from_u8(index as u8);
+                (kind.habitat(w).pasture && kind.pasture_definition(&w.resources).feed_resource.is_some()).into()
+            }
             "buildings" => w.buildings.len() as i64,
             "completed" => w.buildings.iter().filter(|b| b.phase == sh_sim::ConstructionPhase::Completed).count() as i64,
             "day" => i64::from(w.calendar.elapsed_days + 1),
@@ -97,7 +127,77 @@ impl<'a> Host<'a> {
     //拒绝无法识别的命令和跨包定时器，避免用错误的职业或营地替代。
     fn handle(&mut self, op: u32, a: &str, b: &str, n: i64) -> Option<i64> {
         let cmd = match op {
+            OPEN_MERCHANT => {
+                let key = self.key(a)?;
+                let Some(target) = self.world.plan_merchant(self.owner, &key, n.try_into().ok()?) else { return Some(0) };
+                if self.commands.queue.iter().any(|c| matches!(c, Command::Merchant(k, stall)
+                    if *k == key || target != 0 && *stall == target)) { return Some(0); }
+                Command::Merchant(key, target)
+            }
+            START_DELIVERY => {
+                let key = self.key(a)?;
+                if !self.world.can_start_delivery(self.owner, &key)
+                    || self.commands.queue.iter().any(|c| matches!(c, Command::Delivery(k) if *k == key)) { return Some(0); }
+                Command::Delivery(key)
+            }
+            SUBMIT_DELIVERY | ABANDON_DELIVERY => {
+                let key = self.key(a)?;
+                if !self.world.resources.encounters.quests.contains_key(&key) { return None; }
+                let Some(q) = self.world.campaigns.active_quests.iter().find(|q|
+                    q.owner == self.owner && q.tag == key && i64::from(q.id) == n) else { return Some(0) };
+                let submit = op == SUBMIT_DELIVERY;
+                if self.commands.delivery.is_some() || self.commands.pull.is_some() || !self.commands.costs.is_empty() || self.commands.gold.is_some()
+                    || submit && !self.world.quest_progress(self.owner, q).1 || !submit && !q.can_abandon { return Some(0); }
+                self.commands.delivery = Some((q.id, submit));
+                return Some(1);
+            }
+            TAKE | CHANGE_GOLD if self.commands.delivery.is_some() || self.commands.pull.is_some() => return Some(0),
+            MACHINE_PULL => {
+                let target = self.view.machine_id()?;
+                let kind = self.world.resources.find(a)?;
+                let count = n.try_into().ok()?;
+                if self.commands.pull.is_some() || self.commands.delivery.is_some() || !self.commands.costs.is_empty()
+                    || self.commands.gold.is_some() || !self.world.can_pull_storage(self.owner, target, kind, count) {
+                    return Some(0);
+                }
+                self.commands.pull = Some((target, kind, count));
+                return Some(1);
+            }
+            MACHINE_ENABLE if matches!(n, 0 | 1) => Command::Machine(self.view.machine_id()?, n == 1),
+            MACHINE_RECIPE => {
+                let recipe = u16::try_from(n).ok()?;
+                Command::MachineRecipe(self.view.machine_recipe(recipe)?, recipe)
+            }
             QUERY => return self.query(a, b),
+            SET_PASTURE => {
+                let w = self.world;
+                let Some(p) = w.pasture_zones.iter().find(|p| p.owner == self.owner && i64::from(p.id) == n
+                    && p.animal_kind.is_none()) else { return Some(0) };
+                let Some(index) = w.resources.habitats.species.iter().position(|s| s == a) else { return Some(0) };
+                let kind = sh_sim::LivestockKind::from_u8(index as u8);
+                if !kind.habitat(w).pasture || p.capacity_for(&w.resources, kind).is_none()
+                    || self.commands.queue.iter().any(|c| matches!(c, Command::Pasture(id, _) if *id == p.id)) {
+                    return Some(0);
+                }
+                Command::Pasture(p.id, index as u16)
+            }
+            WATER_VOLUME | FIXTURE_CAN_PLACE => return self.view.request(op, a, b, n),
+            FIXTURE_STATE => {
+                let id = n.try_into().ok()?;
+                let Some(state) = self.world.fixture_state(self.owner, self.ns, id, a) else { return Some(0) };
+                Command::FixtureState(id, state)
+            }
+            WATER_DEVICE => {
+                let id = a.parse().ok()?;
+                let mode = i8::try_from(n).ok()?;
+                if !self.world.can_set_water_device(self.owner, self.ns, id, mode) { return Some(0); }
+                Command::WaterDevice(self.ns.into(), id, mode)
+            }
+            FARM_MODIFIER if (1..=10000).contains(&n) => {
+                let id = a.parse().ok()?;
+                if !self.world.farm_zones.iter().any(|z| z.id == id && z.owner == self.owner) { return Some(0); }
+                Command::FarmModifier(self.ns.into(), id, n as u16)
+            }
             FIELD if a == "stock" => return Some(self.available(self.view.item()?).into()),
             COMP_ATTACH | COMP_REMOVE | COMP_SET | COMP_ADD | COMP_TEXT => return self.view.write_component(op, a, b, n),
             WORK_GOTO | WORK_MOVE | WORK_ABORT => return self.commands.step.as_mut()?.command(self.world, op, a, b, n),
@@ -148,6 +248,26 @@ impl<'a> Host<'a> {
                 let Some(value) = i64::from(old).checked_add(n).and_then(|v| u32::try_from(v).ok()) else { return Some(0) };
                 self.commands.gold = Some(value);
                 return Some(1);
+            }
+            NEED_ADD => {
+                let citizen = self.view.citizen()?;
+                if citizen.race == sh_sim::CitizenRace::Construct { return Some(0); }
+                let id = self.key(a)?;
+                let slot = self.world.resources.needs.iter().position(|d| d.id == id)?;
+                Command::Need(citizen.id, slot, n)
+            }
+            GEAR_PRIORITY => {
+                let citizen = self.view.citizen()?;
+                let item = self.world.resources.find(a)?;
+                if citizen.race == sh_sim::CitizenRace::Construct || self.world.resources.get(item).meta.equipment.is_none() {
+                    return Some(0);
+                }
+                Command::GearPriority(citizen.id, item, n.try_into().ok()?)
+            }
+            PATROL_ROUTE => {
+                let party = usize::try_from(n).ok()?;
+                let Some(route) = self.world.parse_patrol_route(self.owner, party, a) else { return Some(0); };
+                Command::PatrolRoute(party, route)
             }
             AWARD_XP if n > 0 => {
                 let citizen = self.view.citizen()?;
@@ -232,7 +352,7 @@ pub(super) unsafe extern "C" fn request(ctx: *mut std::ffi::c_void, op: u32, a: 
     let (Some(a), Some(b)) = (unsafe { a.read() }, unsafe { b.read() }) else { return INVALID };
     let result = host.handle(op, a, b, n);
     //任意一项支付或玩法操作未获批准，整组奖励、扣款和状态写入同时撤销。
-    if matches!(op, COMBAT_FOCUS | WORK_GOTO | WORK_MOVE | WORK_ABORT | CAST_SKILL | STATUS_APPLY | STATUS_REMOVE | COMP_ATTACH | COMP_REMOVE | COMP_SET | COMP_ADD | COMP_TEXT | TAKE | WORK_PRODUCT | CHANGE_GOLD | AWARD_XP | START_WORK | CANCEL_WORK | ENQUEUE_CRAFT | UNLOCK_RECIPE)
+    if matches!(op, GEAR_PRIORITY | PATROL_ROUTE | FIXTURE_STATE | NEED_ADD | WATER_DEVICE | FARM_MODIFIER | COMBAT_FOCUS | WORK_GOTO | WORK_MOVE | WORK_ABORT | CAST_SKILL | STATUS_APPLY | STATUS_REMOVE | COMP_ATTACH | COMP_REMOVE | COMP_SET | COMP_ADD | COMP_TEXT | TAKE | WORK_PRODUCT | CHANGE_GOLD | AWARD_XP | START_WORK | CANCEL_WORK | ENQUEUE_CRAFT | UNLOCK_RECIPE)
         && result != Some(1) { host.commands.rejected = true; }
     result.unwrap_or_else(|| {
         log::error!("[{}] 无效原生命令 {op}，参数 {a}", host.ns);
@@ -267,6 +387,12 @@ impl Pending {
     //命令按处理器内的提交顺序结算，后续处理器能读取已经提交的状态。
     pub fn commit(self, w: &mut GameWorld, rt: &mut ModRuntime, owner: u8) -> bool {
         if self.rejected || self.step.as_ref().is_some_and(|s| !s.accepts(w)) { return false; }
+        if let Some((id, kind, count)) = self.pull && !w.pull_storage(owner, id, kind, count) { return false; }
+        //交货由原有委托逻辑统一扣料发奖，避免同批次再通过物资命令支用同一份库存。
+        if let Some((id, submit)) = self.delivery {
+            let ok = if submit { w.complete_active_quest(owner, id) } else { w.abandon_active_quest(owner, id) };
+            if !ok { return false; }
+        }
         if (!self.costs.is_empty() || self.gold.is_some()) && !w.settle_mod_cost(owner, &self.costs, self.gold) {
             log::error!("模组结算时物资不足，已放弃本次提交");
             return false;
@@ -278,6 +404,12 @@ impl Pending {
         }
         for cmd in self.queue {
             match cmd {
+                Command::WaterDevice(ns, id, mode) => w.set_water_device(owner, &ns, id, mode),
+                Command::FixtureState(id, state) => w.set_fixture_state(owner, id, state),
+                Command::Pasture(zone_id, sub_opt) => w.apply_player_command(owner, PlayerCommand::SetZoneConfig {
+                    zone_kind: 2, zone_id, sub_opt, mask: 0, crop_key: None, delete: false,
+                }),
+                Command::FarmModifier(ns, id, rate) => w.set_farm_modifier(owner, id, ns, rate),
                 Command::Number(key, n) => { w.mod_counters.insert(key, n); }
                 Command::Text(key, text) => { w.mod_state.text.insert(key, text); }
                 Command::Timer(due, id) => w.mod_state.timers.entry(due).or_default().push(id),
@@ -286,6 +418,18 @@ impl Pending {
                     !list.is_empty()
                 }),
                 Command::Focus(id, order) => w.set_combat_focus(id, order),
+                Command::Machine(id, enabled) => w.set_machine_enabled(owner, id, enabled),
+                Command::MachineRecipe(id, recipe) => w.set_machine_recipe(owner, id, recipe),
+                Command::Merchant(key, target) => {
+                    if w.invite_merchant(owner, &key, target).is_none() {
+                        log::warn!("商人 {key} 的来访条件已经改变，未创建会话");
+                    }
+                }
+                Command::Delivery(key) => {
+                    if w.start_mod_delivery(owner, &key).is_none() {
+                        log::warn!("委托 {key} 的接取条件已经改变，未创建委托");
+                    }
+                }
                 Command::Cast(id, slot, target) => {
                     if !w.perform_mod_skill(owner, id, slot, target) {
                         log::warn!("居民 {id} 的技能目标或施放条件已经改变，跳过这次施放");
@@ -293,6 +437,9 @@ impl Pending {
                 }
                 Command::Status(source, target, slot, remove) => w.set_mod_status(owner, source, target, slot, remove),
                 Command::Experience(id, amount) => w.mod_experience(owner, id, amount),
+                Command::Need(id, slot, delta) => w.change_mod_need(owner, id, slot, delta),
+                Command::GearPriority(id, item, value) => w.set_gear_priority(owner, id, item, value),
+                Command::PatrolRoute(party, route) => w.set_patrol_route(owner, party, route),
                 Command::Work(id, slot, cancel, station) => w.set_mod_work(owner, id, slot, cancel, station),
                 Command::Craft(job, recipe_id, count) => w.apply_player_command(owner, PlayerCommand::EnqueueCraft {
                     job_idx: job.index(), recipe_id, count, maintain: false,

@@ -345,7 +345,7 @@ pub fn draw_original_workshop_window(
 pub fn workbench_job_for_uri(world: &GameWorld, uri: &str) -> Option<JobId> {
     let id = world.resources.find(uri)?;
     let alias = world.resources.get(id).meta.furniture.as_ref()?.workshop.as_ref()?.job_alias.as_str();
-    JobId::by_alias(&world.resources, alias).filter(|j| j.is_crafter())
+    JobId::by_alias(&world.resources, alias).filter(|j| j.is_crafter(&world.resources))
 }
 
 //配方与订单共用底部两个标签。

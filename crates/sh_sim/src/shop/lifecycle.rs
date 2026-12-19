@@ -7,6 +7,7 @@ impl GameWorld {
         let Some(ti) = self.traders.iter().position(|t| t.id == id && t.owner == owner) else { return };
         if self.traders[ti].opened == open { return; }
         if open {
+            if !self.valid_merchant(&self.traders[ti]) { return; }
             if self.traders.iter().any(|t| t.owner == owner && t.opened) { return; }
             self.traders[ti].opened = true;
         } else {
@@ -17,6 +18,10 @@ impl GameWorld {
     //商队来访后未获接待才会自行离开。
     pub(crate) fn step_trader_visits(&mut self, hours: f32) {
         for ti in (0..self.traders.len()).rev() {
+            if !self.valid_merchant(&self.traders[ti]) {
+                self.finish_visit(ti);
+                continue;
+            }
             let trader = &mut self.traders[ti];
             if trader.opened { continue; }
             trader.remaining_hours -= hours;

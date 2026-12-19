@@ -20,8 +20,7 @@ impl GameWorld {
             || !terrain.get(x, y, z).is_air() || !terrain.is_walkable(x, y, z)
             || terrain.is_ladder(x, y, z) || terrain.is_portal(x, y, z)
             || self.stockpile_lookup.contains_key(&cell) { return false; }
-        if self.animal_zone_at(cell) || terrain.surface_y(x, z) == Some(y - 1)
-            && self.farm_lookup.contains(&(x, z)) { return false; }
+        if self.animal_zone_at(cell) || self.farm_lookup.contains_key(&cell) { return false; }
         !self.construction_at(cell)
     }
 

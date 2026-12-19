@@ -120,9 +120,24 @@ pub enum SelectedTarget {
     TrappingZone(u32),
     MiningZone(u32),
     Building(u32),
+    CampProp(u32),
     Furniture(u32),
     DroppedItem(u32),
     Party(u8),
+}
+
+impl SelectedTarget {
+    //战术栏和右键快令都只接受本城的小队、战斗职业或已编队居民。
+    pub(crate) fn combat_party(self, world: &GameWorld, owner: PlayerId) -> Option<u8> {
+        match self {
+            Self::Party(index) if (index as usize) < sh_sim::PARTY_COUNT => Some(index),
+            Self::Citizen(id) => {
+                let c = world.citizens.iter().find(|c| c.id == id && c.owner == owner)?;
+                c.party.or_else(|| c.job.is_combat().then_some(0))
+            }
+            _ => None,
+        }
+    }
 }
 
 // 顶部任务接取/完成/移民迎新/晋升仪式动画提示横幅
@@ -277,6 +292,7 @@ pub struct UiState {
     pub mod_reload_error: Option<String>,
     pub mod_panel_open: bool,
     pub mod_windows: std::collections::HashSet<String>,
+    pub(crate) mod_picker: Option<crate::ui_mods::map::Picker>,
     pub mod_selected_ns: Option<String>,
     pub mod_search: String,
     pub mod_detail_tab: u8,
@@ -434,6 +450,7 @@ impl Default for UiState {
             mod_reload_error: None,
             mod_panel_open: false,
             mod_windows: Default::default(),
+            mod_picker: None,
             mod_selected_ns: None,
             mod_search: String::new(),
             mod_detail_tab: 0,
@@ -465,6 +482,7 @@ pub enum DebugScene {
 
 #[derive(Default)]
 pub struct UiActions {
+    pub(crate) mod_picker: Option<crate::ui_mods::map::Picker>,
     pub sfx: Vec<crate::audio::SfxKind>,
     pub start_new_story: bool,
     pub start_trial: bool,
@@ -657,9 +675,10 @@ pub fn build_ui(
         if !ui_state.show_esc_menu && !ui_state.show_settings_panel && !ui_state.show_save_panel
             && !ui_state.show_mp_menu && !ui_state.show_mods_panel {
             if local_player_id == 0 {
-                crate::ui_tutorial::landing(ctx, assets, world, &mut actions);
+                crate::ui_tutorial::landing(ctx, assets, world, &mut ui_state.placement_rot_steps, &mut actions);
             } else {
-                crate::ui_multiplayer::draw_guest_landing(ctx, tex, assets, world, local_player_id, embark, &mut actions);
+                crate::ui_multiplayer::draw_guest_landing(ctx, tex, assets, world, local_player_id, embark,
+                    &mut ui_state.placement_rot_steps, &mut actions);
             }
             draw_original_chat_window(ctx, tex, assets, world, ui_state, tool, &mut actions);
         }
@@ -695,16 +714,24 @@ pub fn build_ui(
         if let Some((until, reason)) = &ui_state.placement_notice && now < *until {
             crate::ui_game_skin::tool_tip(ctx, map, "无法放置物品", reason);
         } else if let Some((title, body)) = tool.tip() {
-            let mining;
-            let title = if matches!(*tool, ToolMode::MineTunnel | ToolMode::MineCustom)
+            if matches!(*tool, ToolMode::MineTunnel | ToolMode::MineCustom)
                 && let Some(p) = hover_cell
                 && let Some(name) = world.ore_name(world.terrain.get(p.x, p.y, p.z))
+                && let Some(pointer) = ctx.pointer_hover_pos()
             {
-                mining = format!("{title} · {name}");
-                mining.as_str()
-            } else { title };
+                //贴近实际命中格显示矿种，绘制层不参与鼠标命中。
+                let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, "ore_hint".into()));
+                let label = painter.layout_no_wrap(format!("{name} · 第 {} 层", p.y), egui::FontId::proportional(16.0), egui::Color32::GOLD);
+                let size = label.size() + egui::vec2(16.0, 8.0);
+                let mut pos = pointer + egui::vec2(20.0, 20.0);
+                if pos.x + size.x > map.right() { pos.x = pointer.x - size.x - 12.0; }
+                if pos.y + size.y > map.bottom() { pos.y = pointer.y - size.y - 12.0; }
+                painter.rect_filled(egui::Rect::from_min_size(pos, size), 3.0, egui::Color32::from_black_alpha(215));
+                painter.galley(pos + egui::vec2(8.0, 4.0), label, egui::Color32::GOLD);
+            }
             let placement;
-            let body = if matches!(*tool, ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_)) {
+            let body = if matches!(*tool, ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_)
+                | ToolMode::MovePlant(_) | ToolMode::MoveCampProp(_)) {
                 placement = format!("{}，{body}", settings.rotation_hint());
                 placement.as_str()
             } else { body };

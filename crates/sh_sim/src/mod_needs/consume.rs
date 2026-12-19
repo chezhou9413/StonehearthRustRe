@@ -1,0 +1,130 @@
+use crate::{AnimState, CitizenTask, GameWorld, ResourceCatalog, ResourceId, ai::TaskUtilityBand,
+    nav::FailureCooldowns, scheduler::interrupt_citizen_task, storage::ItemQuality,
+    work_supplies::{self, Source}};
+use serde::{Deserialize, Serialize};
+
+//到达货源才开始动作，最后一步才消耗。中断只需撤销预约。
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ConsumeNeed {
+    slot: usize,
+    supply: usize,
+    item: ResourceId,
+    source: Source,
+    elapsed: u32,
+}
+
+impl GameWorld {
+    //紧急和常规需求分别与进食、睡眠比较，缺货的紧急需求不阻塞常规需求。
+    pub(crate) fn need_scores(&self, i: usize) -> [Option<f32>; 2] {
+        let mut scores = [None; 2];
+        let c = &self.citizens[i];
+        for (slot, def) in self.resources.needs.iter().enumerate() {
+            if def.supplies.is_empty() { continue; }
+            let level = self.mod_need_level(c.id, slot);
+            if level > def.threshold { continue; }
+            let urgent = level <= def.critical;
+            if self.cooldowns.is_cooling(FailureCooldowns::pack_id(15 + u8::from(urgent), c.id), self.tick_count) { continue; }
+            scores[usize::from(urgent)] = Some(if urgent { TaskUtilityBand::EXHAUSTED_SLEEP } else { TaskUtilityBand::HUNGRY_MEAL });
+        }
+        scores
+    }
+
+    //按定义偏好、保质期和距离选一份未预约的完整实物。有可达路径才中断劳动。
+    pub(crate) fn begin_mod_need(&mut self, i: usize, urgent: bool) -> bool {
+        let c = &self.citizens[i];
+        let (owner, who) = (c.owner, c.id);
+        let Some(start) = self.departure_cell(i) else { return false; };
+        let mut wanted = Vec::new();
+        for (slot, def) in self.resources.needs.iter().enumerate() {
+            let level = self.mod_need_level(who, slot);
+            if level <= def.threshold && (level <= def.critical) == urgent {
+                wanted.extend(def.supplies.iter().enumerate().map(|(index, &(kind, _))| (kind, slot, index)));
+            }
+        }
+        let mut best = None;
+        work_supplies::visit_sources(self, owner, false, |kind, _| wanted.iter().any(|row| row.0 == kind), |offer| {
+            let &(_, slot, supply) = wanted.iter().find(|row| row.0 == offer.kind).unwrap();
+            let score = (slot, supply, offer.expiry_order, (offer.cell - start).length_squared(), offer.id());
+            if best.as_ref().is_some_and(|(old, _, _)| *old <= score)
+                || self.cooldowns.is_cooling(FailureCooldowns::pack_id(8, offer.id()), self.tick_count) { return false; }
+            let mut goals = offer.stands(self);
+            goals.retain(|p| self.topology.are_connected(start, *p));
+            if !goals.is_empty() { best = Some((score, offer, goals)); }
+            false
+        });
+        let Some(((slot, supply, ..), offer, goals)) = best else {
+            self.cooldowns.mark_failed(FailureCooldowns::pack_id(15 + u8::from(urgent), who), self.tick_count);
+            return false;
+        };
+        let Some(path) = self.site_path(start, &goals) else {
+            self.cooldowns.mark_failed(FailureCooldowns::pack_id(8, offer.id()), self.tick_count);
+            return false;
+        };
+        interrupt_citizen_task(self, i, false);
+        crate::survival_tasks::drop_held_item_now(self, i);
+        if let Source::Ground(id) = offer.source {
+            let Some(d) = self.dropped_items.iter_mut().find(|d| d.id == id && d.reserved_by.is_none()) else { return false; };
+            d.reserved_by = Some(who);
+        }
+        self.citizens[i].path = path.into();
+        self.citizens[i].task = CitizenTask::ConsumeNeed(ConsumeNeed {
+            slot, supply, item: offer.kind, source: offer.source, elapsed: 0,
+        });
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        true
+    }
+}
+
+impl ConsumeNeed {
+    //取用箱内货物与制作、搬运和其他居民共用逐件预约。
+    pub(crate) fn box_pickup(self) -> Option<(u32, ResourceId, ItemQuality)> {
+        let Source::Container(id, grade) = self.source else { return None; };
+        Some((id, self.item, grade))
+    }
+
+    //任务名随实际选择的消耗品变化。
+    pub(crate) fn label(self, resources: &ResourceCatalog) -> String {
+        let verb = if self.elapsed == 0 { "前往取用" } else { "正在使用" };
+        format!("{verb}{}", resources.get(self.item).display_name)
+    }
+
+    //地面物品直接持有锁，箱内预约在任务结束后自动失效。
+    pub(crate) fn release(self, world: &mut GameWorld, id: u32) {
+        work_supplies::release_source(world, Some((self.source, self.item)), id);
+        world.rev_world_state = world.rev_world_state.wrapping_add(1);
+    }
+
+    //仅在接触和结算时复查取用位置。撤销、救援和失去货源都不会提前消耗。
+    pub(crate) fn advance(self, world: &mut GameWorld, i: usize) {
+        let c = &world.citizens[i];
+        let (id, owner) = (c.id, c.owner);
+        let def = &world.resources.needs[self.slot];
+        let finished = self.elapsed + 1 >= def.consume_ticks;
+        if world.town(owner).town_alert || world.current_order(c).0 != crate::PartyOrder::None
+            || world.mod_need_level(id, self.slot) > def.threshold {
+            interrupt_citizen_task(world, i, false);
+            return;
+        }
+        if self.elapsed == 0 || finished {
+            let Some(pos) = self.source.contact(world, owner, c.cell_pos()) else {
+                interrupt_citizen_task(world, i, false);
+                return;
+            };
+            if self.elapsed == 0 {
+                work_supplies::face(&mut world.citizens[i], pos);
+                world.citizens[i].set_anim(AnimState::EatGround, true);
+            }
+        }
+        if !finished {
+            world.citizens[i].task = CitizenTask::ConsumeNeed(Self { elapsed: self.elapsed + 1, ..self });
+            return;
+        }
+        let restore = def.supplies[self.supply].1;
+        if self.box_pickup().is_none_or(|(box_id, kind, grade)| world.reserved_unit_in_box(&world.citizens[i], box_id, kind, grade))
+            && work_supplies::take_unit(world, self.source, self.item, id).is_some() {
+            world.workshop_item_used(owner, self.item);
+            world.update_need(i, self.slot, restore.into(), Some(self.item));
+        }
+        interrupt_citizen_task(world, i, false);
+    }
+}

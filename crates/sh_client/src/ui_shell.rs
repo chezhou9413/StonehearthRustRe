@@ -4,7 +4,6 @@ pub use title::draw_title_screen;
 
 use egui::{Align2, Color32, Context, Frame, Pos2, Rect, RichText, Sense, Vec2};
 use sh_assets::AssetDatabase;
-use sh_assets::palette::BiomeKind;
 use sh_sim::{EmbarkConfig, GameModeKind, KingdomKind};
 
 use crate::ui::{StoryPickerTab, StoryStep, UiActions, UiState};
@@ -172,7 +171,7 @@ pub fn draw_story_screen(
                             let p2_pre = "为了寻找新的土地与冒险，他们启程前往";
                             if ui_state.story_step >= StoryStep::PickGameMode {
                                 ui.label(RichText::new(p2_pre).size(stage.px(32.0)).color(ink));
-                                if story_crimson_link(ui, embark.biome.story_phrase(), stage.px(32.0), can_reopen) {
+                                if story_crimson_link(ui, if embark.biome.slot < 3 { embark.biome.story_phrase() } else { assets.resources.biome_label(embark.biome) }, stage.px(32.0), can_reopen) {
                                     ui_state.story_popup = Some(StoryPickerTab::Biome);
                                     actions.small_click = true;
                                 }
@@ -303,26 +302,35 @@ pub fn draw_story_screen(
                         }
                     }
                     StoryPickerTab::Biome => {
-                        for (i, b) in BiomeKind::ALL.iter().copied().enumerate() {
+                        let entries = &assets.resources.biomes;
+                        let pages = entries.len().div_ceil(3);
+                        let key = ui.id().with("biome_page");
+                        let mut page = ui.data(|d| d.get_temp::<usize>(key))
+                            .unwrap_or(usize::from(embark.biome.slot) / 3).min(pages - 1);
+                        if pages > 1 {
+                            let rect = stage.rect(910.0, pop_y + 9.0, 150.0, 36.0);
+                            if ui.put(rect, egui::Button::new(format!("下一页  {}/{}", page + 1, pages))).clicked() {
+                                page = (page + 1) % pages;
+                                ui.data_mut(|d| d.insert_temp(key, page));
+                            }
+                        }
+                        for (i, entry) in entries.iter().skip(page * 3).take(3).enumerate() {
+                            let b = entry.kind;
+                            let ecology = assets.vanilla.ecology.biome(b);
                             let r = stage.rect(start_x + i as f32 * (card_w + gap), start_y, card_w, card_h);
                             let name = if b == embark.kingdom.preferred_biome() {
-                                format!("{}（推荐）", b.label())
+                                format!("{}（推荐）", assets.resources.biome_label(b))
                             } else {
-                                b.label().to_string()
+                                assets.resources.biome_label(b).to_string()
                             };
-                            let def_s = assets
-                                .resources
-                                .vanilla
-                                .as_ref()
-                                .map(|v| v.ecology.biome(b).default_starting_season)
-                                .unwrap_or_else(|| b.default_season());
+                            let def_s = ecology.default_starting_season;
                             let full_desc = format!(
-                                "{}\n默认开局：{}季（{}个月）",
-                                b.description(),
+                                "{}\n默认开局：{}季（{}天）",
+                                if b.slot < 3 { b.description() } else { &ecology.description },
                                 def_s.label(),
-                                b.season_months(def_s),
+                                ecology.season_config(def_s).duration_days,
                             );
-                            if draw_story_picker_card(ui, ctx, tex, assets, r, s, b.card_image(), &name, &full_desc) {
+                            if draw_story_picker_card(ui, ctx, tex, assets, r, s, &entry.card, &name, &full_desc) {
                                 if !ready || b != embark.biome {
                                     embark.biome = b;
                                     embark.starting_season = def_s;
@@ -381,7 +389,7 @@ fn draw_biome_warning(
         paint_gui_title(ui.painter(), ctx, tex, assets, at(0.0,0.0,530.0,52.0), "非推荐生态", 24.0 * scale, scale);
         sh_clipped_child(ui, at(26.0,66.0,478.0,118.0), |ui| {
             ui.label(RichText::new(format!("「{}」最适应的生态是「{}」，前往「{}」定居将面临额外的生存挑战。是否继续？",
-                embark.kingdom.short_label(), embark.kingdom.preferred_biome().label(), embark.biome.label()))
+                embark.kingdom.short_label(), embark.kingdom.preferred_biome().label(), assets.resources.biome_label(embark.biome)))
                 .size(20.0 * scale).color(Color32::WHITE));
         });
         let confirm = sh_green_button(ui, ctx, tex, assets, at(55.0,198.0,190.0,52.0), "继续", 20.0 * scale, scale).clicked();

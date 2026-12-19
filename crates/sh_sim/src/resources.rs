@@ -56,7 +56,7 @@ impl HarvestKind {
         if let Self::Flora { species, .. } | Self::Boulder { species, .. } = self {
             return data.landmarks.flora.get(usize::from(species)).map(|f| &f.node);
         }
-        data.landscape_entities[biome as usize].get(self.landscape_index())?.as_ref()
+        data.landscape_entities[biome.slot as usize].get(self.landscape_index())?.as_ref()
     }
 
     //没有名称定义时按采集类型显示。
@@ -171,7 +171,14 @@ impl HarvestKind {
     }
 }
 
-// 世界中的自然采集节点（树、浆果丛、岩石、丝绸草）
+//农田撤销时恢复原采摘指令，移栽则把整株定向交付到指定蓝图。
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum HarvestPlan {
+    Farm { zone: u32, resume: bool },
+    Transplant(u32),
+}
+
+//世界中的天然采集点及人工栽种的植株。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HarvestNode {
     pub id: u32,
@@ -189,14 +196,31 @@ pub struct HarvestNode {
     pub uproot: bool,
     pub clear_permanently: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) plan: Option<HarvestPlan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserved_by: Option<u32>,
 }
 
 impl HarvestNode {
+    //有指定去处的整株在离地前就已预约，不能算进工坊预计收货。
+    pub fn transplant_target(&self) -> Option<u32> {
+        if let Some(HarvestPlan::Transplant(id)) = self.plan { Some(id) } else { None }
+    }
+
+    //永久清除和收起整株不能越过其他城镇的种植归属或工作标记。
+    pub fn can_clear(&self, owner: u8) -> bool {
+        self.planted_by.is_none_or(|id| id == owner) && self.harvest_owner.is_none_or(|id| id == owner)
+    }
+
     //野生植株可由任意城镇收起，人工栽种的植株只允许栽种者整株取走。
     pub fn transplant_item(&self, resources: &ResourceCatalog, biome: sh_assets::palette::BiomeKind, owner: u8) -> Option<ResourceId> {
-        if self.depleted || self.planted_by.is_some_and(|town| town != owner) { return None; }
+        if !self.can_clear(owner) { return None; }
         self.kind.landscape(resources, biome)?.transplant
+    }
+
+    //采空的植株可以预订移栽，等再生后才收起，避免重放刷新果实。
+    pub(crate) fn ready_for_work(&self) -> bool {
+        !self.depleted || self.clear_permanently
     }
 
     //种子和幼芽占地但尚无产物，与等待再生的成熟植株分开判断。
@@ -438,6 +462,7 @@ pub enum SimEvent {
     FarmSoilTilled { pos: Vec3 },
     FarmCropPlanted { pos: Vec3, crop: CropId },
     FarmCropGrown { owner: u8, pos: Vec3, crop: CropId, mature: bool },
+    FarmWaterChanged { owner: u8, zone: u32, pos: Vec3, volume: u32, flooded: u32 },
     FarmCropHarvested { pos: Vec3, crop: CropId, owner: u8, citizen_id: u32 },
     //记录落锤时的朝向和轨道起点，消息到达时居民可能已转身或离开。
     BuildHammerHit { pos: Vec3, yaw: f32, at: f32, is_stone: bool },
@@ -502,7 +527,7 @@ pub enum SimEvent {
     QuestAccepted { quest_id: u32, pos: Vec3, owner: u8 },
     QuestCompleted { quest_id: u32, pos: Vec3, is_epic: bool, owner: u8 },
     QuestFailed { quest_id: u32, owner: u8 },
-    ShopTraded { owner: u8, bought: bool, success: bool },
+    ShopTraded { owner: u8, bought: bool, success: bool, trader: u32, item: Option<ResourceId>, units: u32, gold: u32 },
     TitanSummoned { pos: Vec3, slayer: bool },
     ChatReceived,
     AnimalRenewed { pos: Vec3 },

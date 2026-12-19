@@ -11,6 +11,8 @@ const SOURCE_LIMIT: usize = 256;
 //按家具布局缓存干湿石，水压和蒸发共用本次世界的临时索引。
 #[derive(Default)]
 pub(crate) struct WaterWork {
+    pub(super) devices: super::devices::Network,
+    pub(crate) irrigation: crate::farming::IrrigationIndex,
     layout: Option<(u64, usize)>,
     sources: Vec<Stone>,
     cursor: usize,

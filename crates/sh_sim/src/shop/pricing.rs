@@ -45,6 +45,9 @@ impl GameWorld {
         if key.starts_with("unlocked:") {
             return None;
         }
+        if let Some(id) = &trader.merchant
+            && let Some(buys) = &self.resources.encounters.merchants.get(id)?.buys
+            && !buys.contains(&self.resources.find(key)?) { return None; }
         let offer = trader.items.iter().find(|it| it.key == key && it.quality == quality);
         let worth = if let Some(id) = self.resources.find(key) {
             let def = self.resources.get(id);

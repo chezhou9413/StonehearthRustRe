@@ -106,6 +106,11 @@ impl GameWorld {
         for (index, f) in bp.fixtures.iter().enumerate() {
             let pos = origin + f.local_pos;
             let Some(id) = self.resources.find(&f.uri) else { return Some("蓝图引用了未登记的配件"); };
+            if let Some(error) = self.fixture_requirement_error(id, pos, f.rotation_deg, |p| {
+                (structure.contains(&(p - origin)), excavation.contains(&(p - origin)))
+            }) {
+                return Some(error);
+            }
             let Some(spec) = self.resources.get(id).meta.furniture.as_ref() else {
                 //施工计划按单格摆件处理没有家具区域的随房物品，依赖正下方的楼板。
                 if !structure.contains(&(f.local_pos - IVec3::Y)) { return Some("随房摆件需要蓝图中的楼板支撑"); }
@@ -144,11 +149,12 @@ impl GameWorld {
     //领料和安装时复查现场，原来的楼板可能已被拆掉。
     pub(crate) fn fixture_supported(&self, f: &SiteFixture) -> bool {
         let Some(id) = self.resources.find(&f.uri) else { return false; };
+        let angle = (f.yaw.to_degrees() / 90.0).round() as i32 * 90;
+        if self.fixture_requirement_error(id, f.cell, angle, |_| (false, false)).is_some() { return false; }
         let Some(spec) = self.resources.get(id).meta.furniture.as_ref() else {
             return self.terrain.fixture_support_at(f.cell - IVec3::Y);
         };
         if f.wall_mounted && spec.portal_cut.is_some() { return true; }
-        let angle = (f.yaw.to_degrees() / 90.0).round() as i32 * 90;
         let normal = if f.wall_mounted { sh_assets::vanilla::fixtures::wall_normal(angle) } else { IVec3::Y };
         spec.fixture_support(angle, normal).all(|d| self.terrain.fixture_support_at(f.cell + d))
     }
@@ -224,7 +230,7 @@ impl GameWorld {
     pub(crate) fn order_blueprint_fixtures(&mut self, index: usize) -> Vec<(crate::JobId, u32)> {
         let site = &self.buildings[index];
         let owner = site.owner;
-        let units = self.resources.building_costs(site.remaining_voxels());
+        let units = self.resources.building_costs(&site.remaining_voxels(&self.resources));
         let mut items = BTreeMap::<(ResourceId, Option<ItemQuality>), u32>::new();
         for f in &site.fixtures {
             if let Some(id) = self.resources.find(&f.uri) { *items.entry((id, f.requested_quality())).or_default() += 1; }
@@ -232,13 +238,13 @@ impl GameWorld {
         //按工坊累计未能排入的批数，供上层缺单提示。
         let mut skipped = vec![0u32; self.workshops.len()];
         //先按建材每件能铺的格数向上取整，只有原料定义指定了职业才向该工坊下单。
-        for mat in BuildMaterial::ALL {
-            let n = units[mat as usize];
+        for mat in self.resources.building_materials() {
+            let n = units[mat.slot()];
             if n == 0 { continue; }
             let rule = self.resources.building_resource(mat);
             let Some(alias) = &rule.auto_job else { continue };
             let Some(job) = self.building_crafter(mat) else {
-                log::warn!("建材 {} 指定的职业 {alias} 未注册，无法自动下单", mat.resource_tag());
+                log::warn!("建材 {} 指定的职业 {alias} 未注册，无法自动下单", rule.tag);
                 continue;
             };
             let rid = rule.id;

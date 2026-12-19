@@ -81,10 +81,10 @@ impl GameWorld {
 
     //快捷补单和完整备料共用同一批施工目标，始终保留主动选中的暂停工地。
     pub(crate) fn restock_totals<'a>(&'a self, site: &'a ConstructionSite, town: bool)
-        -> (usize, [u32; 4], BTreeMap<&'a str, [u32; 5]>) {
+        -> (usize, Vec<u32>, BTreeMap<&'a str, [u32; 5]>) {
         let mut sites = 0;
         let owner = site.owner;
-        let mut unpaid = [0u32; 4];
+        let mut unpaid = vec![0u32; self.resources.building_materials().len()];
         let mut grouped = BTreeMap::new();
         let others = self.unfinished_buildings().filter(|s| s.owner == owner && s.id != site.id
             && s.phase != ConstructionPhase::Paused && s.can_restock());
@@ -180,13 +180,14 @@ impl GameWorld {
             }
         };
         let (stock, salvage) = self.building_material_stock(owner);
-        let need = self.resources.building_costs(std::array::from_fn(|i| unpaid[i].saturating_sub(salvage[i])));
-        let after = self.resources.building_costs(std::array::from_fn(|i| unpaid[i]
-            .saturating_sub(salvage[i]).saturating_sub(moving.fragments[i])));
-        for mat in BuildMaterial::ALL {
-            let i = mat as usize;
-            let net = after[i].saturating_sub(stock[i]).saturating_sub(moving.units[i]);
-            propose(self.resources.building_resource(mat).id, 0, need[i].saturating_sub(stock[i]), net, Some(mat));
+        for mat in self.resources.building_materials() {
+            let rule = self.resources.building_resource(mat);
+            let i = mat.slot();
+            let cells = unpaid[i].saturating_sub(salvage[i]);
+            let need = cells.div_ceil(rule.stacks).saturating_sub(stock[i]);
+            let net = cells.saturating_sub(moving.fragments[i]).div_ceil(rule.stacks)
+                .saturating_sub(stock[i]).saturating_sub(moving.units[i]);
+            propose(rule.id, 0, need, net, Some(mat));
         }
         let mut unknown = Vec::new();
         if !grouped.is_empty() {

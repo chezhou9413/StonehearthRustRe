@@ -39,7 +39,7 @@ fn check_stops(world: &mut GameWorld, i: usize, slot: usize, accepted: usize) {
     let extra_cap = if is_container_slot(slot) {
         world.furniture.get(decode_container_idx(slot))
             .and_then(|f| f.storage.as_ref())
-            .map_or(0, |st| st.capacity.saturating_sub(st.items.len() + st.installation_claims.len() + 1))
+            .map_or(0, |st| st.capacity.saturating_sub(st.used_slots() + 1))
     } else {
         usize::MAX
     };

@@ -217,3 +217,14 @@ pub struct Design {
     pub portal_fill: Vec<(IVec3, DraftVoxel)>,
     pub brush_edits: Vec<(IVec3, String)>,
 }
+
+impl Design {
+    //门窗和屋顶编辑中还保留未显示的方块，导入后也要能按原材质继续施工。
+    pub fn valid_materials(&self, slots: usize) -> bool {
+        self.portal_fill.iter().all(|(_, v)| v.mat.slot() < slots) && self.roofs.iter().all(|r| {
+            r.edits.iter().filter_map(|(_, v)| v.as_ref())
+                .chain(r.wall_edits.iter().filter_map(|(_, v)| v.as_ref()))
+                .all(|v| v.mat.slot() < slots)
+        })
+    }
+}

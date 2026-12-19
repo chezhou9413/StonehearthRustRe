@@ -200,9 +200,8 @@ impl BlueprintPayload {
 
     //接收端直接接管设计和家具标识，在转换体素时统计各类用料。
     pub fn into_compiled(self) -> CompiledBlueprint {
-        let mut material_voxels = [0; 4];
+        let material_voxels = BuildMaterial::counts(self.voxels.iter().map(|v| v.3));
         let voxels = self.voxels.into_iter().map(|(local, color, kind, mat, wall, structure)| {
-            material_voxels[mat as usize] += 1;
             BlueprintVoxel { local: IVec3::from_array(local), color, kind, mat, wall, structure }
         }).collect();
         let fixtures = self.fixtures.into_iter().map(|(uri, pos, rotation_deg, quality, wall_mounted)| {
@@ -240,6 +239,7 @@ pub enum PlayerCommand {
     CreateFarmRect {
         a: [i32; 2],
         b: [i32; 2],
+        floor_y: i32,
     },
     CreateMiningRect {
         a: [i32; 2],
@@ -447,10 +447,21 @@ pub enum PlayerCommand {
         cell: [i32; 3],
         loadout_key: String,
         roster_seed: u32,
+        turns: u8,
     },
     PlaceCampBanner {
         cell: [i32; 3],
         banner_style: u8,
+        turns: u8,
+    },
+    MoveCampProp {
+        id: u32,
+        cell: [i32; 3],
+        turns: u8,
+    },
+    RotateCampProp {
+        id: u32,
+        left: bool,
     },
     //操作 1 拆除，2 补当前工地，3 合并本城在建工程补单。数量由房主计算。
     BuildingControl {
@@ -469,6 +480,8 @@ pub enum PlayerCommand {
         mark: bool,
     },
     UprootPlant { node_id: u32 },
+    ClearHarvestNode { node_id: u32 },
+    MovePlant { node_id: u32, cell: [i32; 3], yaw: f32 },
     ReleasePet { animal_id: u32 },
     RenamePet { animal_id: u32, name: String },
     SetZoneConfig {

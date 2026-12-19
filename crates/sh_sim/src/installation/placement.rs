@@ -138,6 +138,7 @@ impl GameWorld {
         if !yaw.is_finite() { return Some("朝向无效"); }
         if !self.terrain.in_bounds(cell.x, cell.y, cell.z) { return Some("已超出地图范围"); }
         let angle = degrees(yaw);
+        if let Some(problem) = self.fixture_requirement_error(kind, cell, angle, |_| (false, false)) { return Some(problem); }
         let source = if let Some(id) = moving {
             let Some(f) = self.furniture.iter().find(|f| f.id == id && f.built) else { return Some("原家具已不在场上") };
             if f.cell == cell && degrees(f.yaw) == angle { return Some("请移动位置或调整朝向"); }
@@ -158,8 +159,10 @@ impl GameWorld {
                 "请对准有足够支撑的墙面"
             } else { "需要完整、平坦的地面支撑" });
         }
+        let planting = self.sapling_species(kind).is_some();
         for d in spec.fixture_cells(angle) {
             let p = cell + d;
+            if planting && self.is_plot_blocked_by_obstacle(p) { return Some("这里已有植株，请选择空地"); }
             let blocked = if let Some(f) = source {
                 self.terrain.blocked_for_move(p, f.occupied_count(spec, p))
             } else { self.terrain.is_blocked(p.x, p.y, p.z) };

@@ -14,7 +14,7 @@ fn matches(brush: &BrushDef, query: &str) -> bool {
 //只保留最近一次检索的索引，切换原料时直接显示同一批结果。
 pub(super) struct Matches {
     id: egui::Id,
-    rows: [Vec<usize>; 4],
+    rows: Vec<Vec<usize>>,
 }
 
 impl Matches {
@@ -25,11 +25,11 @@ impl Matches {
         let key = egui::Id::new("building_brush_matches");
         if let Some(previous) = ui.data(|d| d.get_temp::<std::sync::Arc<Self>>(key))
             && previous.id == id { return previous; }
-        let rows = BuildMaterial::ALL.map(|mat| {
+        let rows = assets.brushes.materials().map(|mat| {
             let extra = sample.filter(|_| current == mat);
             extra.into_iter().chain(assets.brushes.palette(tab.kind(), mat)).enumerate()
                 .filter_map(|(i, brush)| matches(brush, text).then_some(i)).collect()
-        });
+        }).collect();
         let results = std::sync::Arc::new(Self { id, rows });
         ui.data_mut(|d| d.insert_temp(key, results.clone()));
         results
@@ -37,7 +37,7 @@ impl Matches {
 
     //返回对应原料的匹配格下标。
     pub(super) fn rows(&self, material: BuildMaterial) -> &[usize] {
-        &self.rows[material as usize]
+        &self.rows[material.slot()]
     }
 }
 

@@ -11,13 +11,6 @@ use glam::{IVec3, Vec3};
 mod recheck;
 pub(crate) use recheck::{advance_pickup, recheck, skip_pickup};
 
-//寻找下一件顺路货源的调度结果。
-enum NextPickup {
-    Started,
-    WaitBudget,
-    Done,
-}
-
 //搬运石虫每种高度的动作长度不同，交接结束再移动，避免在动画中途滑走。
 pub(super) fn transfer_time(world: &GameWorld, i: usize, height: i32, pickup: bool) -> f32 {
     if world.citizens[i].golem.is_none() { return TRANSFER_TIME; }
@@ -171,7 +164,7 @@ fn continue_or_reroute_delivery(world: &mut GameWorld, i: usize, extra_slot: Opt
             .count();
         let max_deliverable = if is_container_slot(sample_slot) {
             let st = world.furniture[decode_container_idx(sample_slot)].storage.as_ref().unwrap();
-            accepted.min(st.capacity.saturating_sub(st.items.len() + st.installation_claims.len()))
+            accepted.min(st.capacity.saturating_sub(st.used_slots()))
         } else {
             accepted
         };
@@ -249,7 +242,8 @@ fn grab(world: &mut GameWorld, i: usize, source: HaulSource, slot: usize) -> Opt
 }
 
 //按搬运定义限制到下一件货的路程，所有候选共享一次寻路并立即清理失效站点。
-fn collect_next(world: &mut GameWorld, i: usize, slot_idx: usize, budget: &mut usize) -> NextPickup {
+fn collect_next(world: &mut GameWorld, i: usize, slot_idx: usize, budget: &mut usize) -> bool {
+    if *budget == 0 { return false; }
     let (feet, cid) = (world.citizens[i].cell_pos(), world.citizens[i].id);
     let stops = std::mem::take(&mut world.citizens[i].haul_stops);
     let mut valid_stops = Vec::with_capacity(stops.len());
@@ -280,12 +274,7 @@ fn collect_next(world: &mut GameWorld, i: usize, slot_idx: usize, budget: &mut u
         }
     }
     world.citizens[i].haul_stops = valid_stops;
-    if goals.is_empty() {
-        return NextPickup::Done;
-    }
-    if *budget == 0 {
-        return NextPickup::WaitBudget;
-    }
+    if goals.is_empty() { return false; }
     *budget -= 1;
     if let Some(path) = find_path_to_any(&world.terrain, feet, &goals)
         && path.len() <= world.resources.hauling.next_pickup_steps
@@ -302,18 +291,9 @@ fn collect_next(world: &mut GameWorld, i: usize, slot_idx: usize, budget: &mut u
         c.path = path.into();
         c.task = CitizenTask::HaulPickup { source, slot_idx: next_slot };
         c.set_anim(AnimState::Idle, true);
-        return NextPickup::Started;
+        return true;
     }
-    //未取到的额外物资不影响已到手的货物入库。
-    let mut kept = Vec::new();
-    for stop in std::mem::take(&mut world.citizens[i].haul_stops) {
-        if let Some(source) = stop.source {
-            release_source(world, source, cid);
-            release_dest_lock(&mut world.stockpile_slots, &mut world.furniture, stop.slot_idx, cid);
-        } else { kept.push(stop); }
-    }
-    world.citizens[i].haul_stops = kept;
-    NextPickup::Done
+    false
 }
 
 //石虫在动作开始时接手，普通居民在第十二帧接手。动画结束后再选择下一站。
@@ -348,16 +328,9 @@ pub(crate) fn finish_pickup(world: &mut GameWorld, i: usize, source: HaulSource,
         world.citizens[i].task = CitizenTask::PickingUp { source, slot_idx, remaining };
         return false;
     }
-    if world.citizens[i].haul_stops.iter().any(|s| s.source.is_some()) {
-        match collect_next(world, i, slot_idx, budget) {
-            NextPickup::Started => return false,
-            NextPickup::WaitBudget => {
-                world.citizens[i].task = CitizenTask::PickingUp { source, slot_idx, remaining: 0.0 };
-                return false;
-            }
-            NextPickup::Done => {}
-        }
-    }
+    //顺路取件不能让已拿到货的工人等在原地。无寻路名额时释放未取货的预约，先送已取的货。
+    if world.citizens[i].haul_stops.iter().any(|s| s.source.is_some())
+        && collect_next(world, i, slot_idx, budget) { return false; }
     continue_or_reroute_delivery(world, i, Some(slot_idx))
         .is_some_and(|next| !in_delivery_reach(world, i, next))
 }
@@ -391,11 +364,11 @@ fn put_down(world: &mut GameWorld, i: usize, slot: usize) -> Option<()> {
     if !reaches_destination(world, slot, c.cell_pos(), cell) { return None; }
     let pos = if is_container_slot(slot) {
         let f = &mut world.furniture[decode_container_idx(slot)];
-        let (box_owner, pos) = (f.owner, f.pos);
+        let pos = f.pos;
         let st = f.storage.as_mut()?;
         if !st.push_unit(item) { return None; }
         st.reserved_slots -= 1;
-        world.workshop_stock_added(box_owner, item.resource_id());
+        world.cabinet_delivery(decode_container_idx(slot), kind);
         pos
     } else {
         //运输途中可能有散货掉到预定货格，落地前只查一次，避免覆盖已有实物。

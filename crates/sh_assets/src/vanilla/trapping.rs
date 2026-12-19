@@ -198,9 +198,9 @@ impl Catalog {
             animals.push(Animal::load(reader, uri, doc, &desert["overrides"])?);
         }
         let grounds = [
-            TrappingConfigDef::load(&base, sources, BiomeKind::Temperate)?,
-            overlay(&desert, BiomeKind::Desert)?,
-            overlay(&arctic, BiomeKind::Arctic)?,
+            TrappingConfigDef::load(&base, sources, BiomeKind::TEMPERATE)?,
+            overlay(&desert, BiomeKind::DESERT)?,
+            overlay(&arctic, BiomeKind::ARCTIC)?,
         ];
         let snare = load("stonehearth:trapper:snare_trap")?;
         let snare_regions = super::items::collision_regions(snare.pointer("/components/region_collision_shape/region"));
@@ -219,7 +219,7 @@ impl Catalog {
 
     //选址、派工与界面使用同一套群系参数。
     pub fn rules(&self, biome: BiomeKind) -> &TrappingConfigDef {
-        &self.grounds[biome as usize]
+        &self.grounds[biome.climate as usize]
     }
 
     //按物种直接取得捕获率与动作参数。

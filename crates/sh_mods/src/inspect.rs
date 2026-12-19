@@ -9,7 +9,10 @@ use sh_sim::{Citizen, CitizenTask, GameWorld, JobId, crafting::ResolvedRecipe};
 //一次调用只借用当前世界，选中对象不穿过 DLL 边界，也不跨帧保留。
 #[derive(Clone, Copy)]
 enum Selected<'a> {
+    Trader(&'a sh_sim::ecology::TraderVisit),
+    Quest(&'a sh_sim::quests::ActiveQuest),
     Citizen(&'a Citizen),
+    Party(usize),
     Hostile(&'a sh_sim::HostileUnit),
     Skill(&'a sh_assets::abilities::Skill),
     Status(&'a sh_assets::abilities::Status),
@@ -17,6 +20,9 @@ enum Selected<'a> {
     Object(sh_sim::mod_components::Object),
     Item(&'a ResourceDef),
     Crop(&'a CropDef),
+    Farm(&'a sh_sim::FarmZone),
+    Pasture(&'a sh_sim::PastureZone),
+    Species(sh_sim::LivestockKind),
     Job(JobId),
     Work(usize, &'a sh_assets::native::Binding),
     Station(&'a sh_sim::PlacedFurniture),
@@ -52,6 +58,26 @@ impl<'a> Inspector<'a> {
     //操作失败时清空选择，避免后续命令误用上一个居民。
     pub fn request(&mut self, op: u32, a: &str, b: &str, n: i64) -> Option<i64> {
         match op {
+            sh_mod_api::WATER_VOLUME | sh_mod_api::FIXTURE_CAN_PLACE => {
+                let mut xyz = a.split(',');
+                let mut coord = || xyz.next()?.parse::<i32>().ok();
+                let p = glam::IVec3::new(coord()?, coord()?, coord()?);
+                if xyz.next().is_some() { return None; }
+                if op == sh_mod_api::FIXTURE_CAN_PLACE {
+                    let kind = self.world.resources.find(b)?;
+                    if !matches!(n, 0 | 90 | 180 | 270) { return None; }
+                    return Some(self.world.installation_cell_allowed(kind, p, (n as f32).to_radians(), None, None).into());
+                }
+                if !(0..=8).contains(&n) || !self.world.terrain.in_bounds(p.x, p.y, p.z) { return None; }
+                let radius = n as i32;
+                let mut volume = 0;
+                for z in p.z-radius..=p.z+radius {
+                    for x in p.x-radius..=p.x+radius {
+                        volume += i64::from(sh_sim::hydrology::stored_mass(self.world, glam::IVec3::new(x, p.y, z)));
+                    }
+                }
+                Some(volume)
+            }
             SELECT | SELECT_NTH => {
                 self.selection = self.select(op == SELECT_NTH, a, b, n);
                 Some(i64::from(self.selection.is_some()))
@@ -85,6 +111,14 @@ impl<'a> Inspector<'a> {
         let r = &w.resources;
         let index = || usize::try_from(n).ok();
         Some(match (kind, nth) {
+            ("trader", true) => Selected::Trader(w.traders.iter().filter(|t| t.owner == self.owner).nth(index()?)?),
+            ("trader", false) => Selected::Trader(w.traders.iter().find(|t| t.owner == self.owner
+                && if key.is_empty() { i64::from(t.id) == n } else { t.merchant.as_deref() == Some(key) })?),
+            ("quest", true) => Selected::Quest(w.campaigns.active_quests.iter()
+                .filter(|q| q.owner == self.owner).nth(index()?)?),
+            ("quest", false) => Selected::Quest(w.campaigns.active_quests.iter().find(|q| q.owner == self.owner
+                && if key.is_empty() { i64::from(q.id) == n } else { q.tag == key })?),
+            ("party", _) if index()? < sh_sim::PARTY_COUNT => Selected::Party(index()?),
             ("citizen", true) => Selected::Citizen(self.citizens.get_or_init(||
                 w.citizens.iter().filter(|c| c.owner == self.owner).collect()).get(index()?)?),
             ("citizen", false) => Selected::Citizen(w.citizens.iter().find(|c| c.owner == self.owner && i64::from(c.id) == n)?),
@@ -109,6 +143,14 @@ impl<'a> Inspector<'a> {
             ("item", true) => Selected::Item(r.items.get(index()?)?),
             ("item", false) => Selected::Item(r.get(r.find(key)?)),
             ("crop", true) => Selected::Crop(w.crops.items.get(index()?)?),
+            ("farm", true) => Selected::Farm(w.farm_zones.iter().filter(|f| f.owner == self.owner).nth(index()?)?),
+            ("pasture", true) => Selected::Pasture(w.pasture_zones.iter().filter(|p| p.owner == self.owner).nth(index()?)?),
+            ("pasture", false) => Selected::Pasture(w.pasture_zones.iter().find(|p| p.owner == self.owner && i64::from(p.id) == n)?),
+            ("species", true) if index()? < w.resources.habitats.species.len() =>
+                Selected::Species(sh_sim::LivestockKind::from_u8(n as u8)),
+            ("species", false) => Selected::Species(sh_sim::LivestockKind::from_u8(
+                r.habitats.species.iter().position(|s| s == key)? as u8)),
+            ("farm", false) => Selected::Farm(w.farm_zones.iter().find(|f| f.owner == self.owner && i64::from(f.id) == n)?),
             ("crop", false) => Selected::Crop(w.crops.items.iter().find(|c| c.uri == key || c.key == key)?),
             ("station", nth) => {
                 let slot = r.native.work_slot(self.ns, key)?;
@@ -158,6 +200,18 @@ impl<'a> Inspector<'a> {
         if let Some(Selected::Item(d)) = self.selection { Some(d.id) } else { None }
     }
 
+    //家具选择已经限制为本城已安装的实例。
+    pub(super) fn machine_id(&self) -> Option<u32> {
+        if let Some(Selected::Station(f)) = self.selection && f.mechanical.is_some() { Some(f.id) } else { None }
+    }
+
+    //切换配方前校验设备与选项，调用方无法引用其他设备的配方。
+    pub(super) fn machine_recipe(&self, index: u16) -> Option<u32> {
+        let Selected::Station(f) = self.selection? else { return None };
+        self.world.resources.mechanical.get(&f.mechanical.as_ref()?.kind)?.processes.get(usize::from(index))?;
+        Some(f.id)
+    }
+
     //写操作只能使用归属已验证的居民。
     pub(super) fn citizen(&self) -> Option<&'a Citizen> {
         if let Some(Selected::Citizen(c)) = self.selection { Some(c) } else { None }
@@ -168,12 +222,71 @@ impl<'a> Inspector<'a> {
         let w = self.world;
         let r = &w.resources;
         Some(match self.selection? {
+            Selected::Trader(t) => match key {
+                "id" => t.id.into(), "stall" => t.stall.unwrap_or(0).into(), "gold" => t.shopkeeper_gold.into(),
+                "open" => t.opened.into(), "minutes" => (t.remaining_hours * 60.0).ceil() as i64,
+                "offers" => t.items.len() as i64,
+                "offer_item" | "offer_stock" | "offer_price" | "offer_quality" => {
+                    let offer = t.items.get(usize::try_from(n).ok()?)?;
+                    match key {
+                        "offer_item" => r.find(&offer.key)?.0.into(),
+                        "offer_stock" => offer.stock.into(),
+                        "offer_quality" => offer.quality as i64,
+                        _ => offer.buy_price(r).into(),
+                    }
+                }
+                _ => return None,
+            },
+            Selected::Quest(q) => match key {
+                "id" => q.id.into(), "can_abandon" => q.can_abandon.into(), "gold" => q.reward.gold.into(),
+                "ready" => w.quest_progress(self.owner, q).1.into(),
+                "requirements" | "current" | "target" | "met" => {
+                    let (rows, _) = w.quest_progress(self.owner, q);
+                    if key == "requirements" { return Some(rows.len() as i64); }
+                    let row = rows.get(usize::try_from(n).ok()?)?;
+                    match key { "current" => row.current.into(), "target" => row.target.into(), _ => row.met.into() }
+                }
+                "minutes" => match &q.objective {
+                    sh_sim::quests::QuestObjective::Deliver { deadline_hours: Some(end), elapsed_hours, .. } =>
+                        ((end - elapsed_hours).max(0.0) * 60.0).ceil() as i64,
+                    _ => -1,
+                },
+                _ => return None,
+            },
+            Selected::Party(party) => match key {
+                "index" => party as i64,
+                "leader" => w.town(self.owner).parties[party].patrol_leader.unwrap_or(0).into(),
+                "patrol_points" => w.patrol_point_count(self.owner, party) as i64,
+                "patrol_x" | "patrol_y" | "patrol_z" | "patrol_flag" => {
+                    let (p, flag) = w.patrol_point(self.owner, party, n.try_into().ok()?)?;
+                    match key {
+                        "patrol_x" => p.x.into(), "patrol_y" => p.y.into(), "patrol_z" => p.z.into(),
+                        _ => flag.unwrap_or(0).into(),
+                    }
+                }
+                _ => return None,
+            },
             Selected::Citizen(c) => match key {
+                "party" => c.party.map_or(-1, i64::from),
+                "gear_priority" => w.gear_priority(c, r.find(arg)?).into(),
+                "gear_upgrade" => w.can_upgrade_gear(c, r.find(arg)?).into(),
+                "need_level" | "need_max" | "need_threshold" | "need_critical" => {
+                    if c.race == sh_sim::CitizenRace::Construct { return None; }
+                    let (slot, def) = r.needs.iter().enumerate().find(|(_, d)| d.id == arg)?;
+                    match key {
+                        "need_level" => w.mod_need_level(c.id, slot).into(),
+                        "need_max" => def.maximum.into(),
+                        "need_threshold" => def.threshold.into(),
+                        _ => def.critical.into(),
+                    }
+                }
                 "id" => c.id.into(), "owner" => c.owner.into(), "job" => c.job.index() as i64,
                 "level" => c.job_level.into(), "xp" => c.job_xp.floor() as i64,
                 "xp_next" => c.xp_to_next_level(r).into(), "can_level" => w.job_can_level(c).into(),
                 "highest_level" => c.highest_level_for(JobId::by_alias(r, arg)?).into(),
                 "mind" => c.mind.into(), "body" => c.body.into(), "spirit" => c.spirit.into(),
+                "diligence" => c.diligence(w).round() as i64,
+                "diligence_bonus" => w.mod_state.resident_effects(r, c).diligence.round() as i64,
                 "hp" => c.hp.round() as i64, "max_hp" => c.max_hp.round() as i64, "energy" => c.food_energy.round() as i64,
                 "sleepiness" => c.sleepiness.round() as i64, "happiness" => c.happiness.round() as i64,
                 "incapacitated" => c.is_incapacitated().into(),
@@ -240,8 +353,100 @@ impl<'a> Inspector<'a> {
                 "stages" => d.stage_qb_paths.len() as i64,
                 _ => return None,
             },
-            Selected::Station(f) => match key {
+            Selected::Species(k) => match key {
+                "index" => k.index() as i64, "pasture" => k.habitat(w).pasture.into(),
+                "spawn" => k.habitat(w).spawn.into(), "breeding" => k.habitat(w).breeding.into(),
+                "yield" => k.habitat(w).production.into(),
+                "renewal_hours" => k.habitat(w).renewable?.1.into(),
+                "minimum" => k.pasture_definition(r).min_population.into(),
+                _ => return None,
+            },
+            Selected::Pasture(p) => match key {
+                "id" => p.id.into(), "owner" => p.owner.into(),
+                "x" => p.center.x.into(), "y" => p.center.y.into(), "z" => p.center.z.into(),
+                "max" => p.max_animals.into(), "feed" => p.feed_portions().into(),
+                "count" | "hungry" | "young" => w.livestock.iter().filter(|a| a.pasture_id == p.id && match key {
+                    "hungry" => a.hungry(r), "young" => a.growth_left > 0.0, _ => true,
+                }).count() as i64,
+                _ => return None,
+            },
+            Selected::Farm(f) => match key {
                 "id" => f.id.into(), "owner" => f.owner.into(),
+                "x" => f.origin_xz.x.into(), "y" => f.y.into(), "z" => f.origin_xz.y.into(),
+                "width" => f.size_xz.x.into(), "depth" => f.size_xz.y.into(),
+                "flooded" => f.water.flooded.into(),
+                "water" => (*f.water.volume.get(usize::try_from(n).ok()?)?).into(),
+                "modifier" => f.water.modifiers.get(self.ns).copied().unwrap_or(1000).into(),
+                "growth" => (f.water.factor(&r.water, f.crop) * 1000.0).round() as i64,
+                _ => return None,
+            },
+            Selected::Station(f) => match key {
+                "water_mode" => f.water_device.mode.into(),
+                "water_moved" => f.water_device.moved.into(),
+                "water_device" => match r.water.devices.get(&r.find(&f.uri)?).map(|d| d.1) {
+                    None => 0, Some(sh_assets::water::Device::Pump { .. }) => 1,
+                    Some(sh_assets::water::Device::Gate { .. }) => 2,
+                },
+                "mechanical" => f.mechanical.is_some().into(),
+                "network_stock" | "network_room" | "shared_stock" => {
+                    let kind = r.find(arg)?;
+                    if key == "network_room" { w.network_room(f, kind).try_into().ok()? }
+                    else { w.network_units(f, kind, key == "shared_stock").try_into().ok()? }
+                }
+                "machine_recipes" => r.mechanical.get(&f.mechanical.as_ref()?.kind)?.processes.len() as i64,
+                "machine_recipe_product" | "machine_recipe_yield" | "machine_recipe_ticks" | "machine_recipe_power" => {
+                    let p = r.mechanical.get(&f.mechanical.as_ref()?.kind)?.processes.get(usize::try_from(n).ok()?)?;
+                    match key {
+                        "machine_recipe_product" => (p.product.0).0.into(),
+                        "machine_recipe_yield" => p.product.1.into(),
+                        "machine_recipe_ticks" => p.ticks.into(),
+                        _ => p.power.into(),
+                    }
+                }
+                "machine_recipe" | "machine_ticks" | "machine_power" | "machine_min_power" | "machine_maintain"
+                | "machine_product" | "machine_yield" | "machine_inputs" | "machine_input" | "machine_input_amount" => {
+                    let d = f.mechanical.as_ref()?;
+                    let p = r.mechanical.get(&d.kind)?.processes.get(usize::from(d.recipe))?;
+                    match key {
+                        "machine_recipe" => d.recipe.into(),
+                        "machine_ticks" => p.ticks.into(),
+                        "machine_power" => p.power.into(),
+                        "machine_min_power" => p.min_power.into(),
+                        "machine_maintain" => p.maintain.unwrap_or(0).into(),
+                        "machine_product" => (p.product.0).0.into(),
+                        "machine_yield" => p.product.1.into(),
+                        "machine_inputs" => p.inputs.len() as i64,
+                        "machine_input" => (p.inputs.get(usize::try_from(n).ok()?)?.0).0.into(),
+                        _ => p.inputs.get(usize::try_from(n).ok()?)?.1.into(),
+                    }
+                }
+                "machine_enabled" => f.mechanical.as_ref()?.enabled.into(),
+                "machine_status" => f.mechanical.as_ref()?.status,
+                "machine_progress" => f.mechanical.as_ref()?.progress.into(),
+                "machine_completed" => f.mechanical.as_ref()?.completed.try_into().ok()?,
+                "power_received" => f.mechanical.as_ref()?.received.into(),
+                "wheel_flow" => f.mechanical.as_ref()?.flow.into(),
+                "power_rated" => r.mechanical.get(&f.mechanical.as_ref()?.kind)?.output.into(),
+                "power_network" => f.mechanical.as_ref()?.network.into(),
+                "power_generated" => f.mechanical.as_ref()?.generated.into(),
+                "power_supply" => f.mechanical.as_ref()?.supply.try_into().ok()?,
+                "power_demand" => f.mechanical.as_ref()?.demand.try_into().ok()?,
+                "power_used" => f.mechanical.as_ref()?.used.try_into().ok()?,
+                "id" => f.id.into(), "owner" => f.owner.into(),
+                "fuel_ready" => f.has_fuel(r).into(),
+                "fuel_reserved" => w.fuel_reserved(f).into(),
+                "fuel_per_use" | "fuel_slots" | "fuel_capacity" | "fuel_units" | "fuel_available" | "fuel_value" => {
+                    let bin = f.storage.as_ref()?.fuel.as_ref()?;
+                    let rule = &r.fuels[&bin.station];
+                    match key {
+                        "fuel_per_use" => rule.per_use.into(),
+                        "fuel_slots" => f.storage.as_ref()?.used_slots() as i64,
+                        "fuel_capacity" => rule.capacity.into(),
+                        "fuel_units" => bin.units(rule).into(),
+                        "fuel_value" => rule.units.get(&sh_sim::ResourceId(n.try_into().ok()?)).copied().unwrap_or(0).into(),
+                        _ => i64::from(bin.units(rule)) - i64::from(w.fuel_reserved(f)),
+                    }
+                }
                 "object" => f.component_id.map_or(0, |id| id.get()).into(),
                 "building" => f.building_id.unwrap_or(0).into(), "reserved_by" => f.reserved_by.unwrap_or(0).into(),
                 "quality" => (f.quality as u8).into(), "hp" => f.hp.round() as i64, "max_hp" => f.max_hp.round() as i64,
@@ -266,7 +471,7 @@ impl<'a> Inspector<'a> {
                 _ => return None,
             },
             Selected::Job(j) => match key {
-                "index" => j.index() as i64, "combat" => j.is_combat().into(), "crafter" => j.is_crafter().into(),
+                "index" => j.index() as i64, "combat" => j.is_combat().into(), "crafter" => j.is_crafter(r).into(),
                 "max_level" => w.job_definition(self.owner, j)?.max_level.into(),
                 "staff" => w.job_staff_stats(self.owner, j).0 as i64,
                 "highest_level" => w.job_staff_stats(self.owner, j).1.into(),
@@ -287,10 +492,21 @@ impl<'a> Inspector<'a> {
 
     //静态字段直接借用目录中的字符串，只有居民状态需要生成显示文字。
     pub fn text(&self, key: &str) -> Option<Cow<'_, str>> {
+        if key == "biome" {
+            return Some(Cow::Borrowed(&self.world.resources.biomes[self.world.biome.slot as usize].id));
+        }
         if let Some(path) = key.strip_prefix("component/") { return self.component_text(path).map(Cow::Borrowed); }
         let w = self.world;
         let r = &w.resources;
         Some(Cow::Borrowed(match self.selection? {
+            Selected::Trader(t) => match key {
+                "name" => &t.shop_name, "merchant" => t.merchant.as_deref()?, _ => return None,
+            },
+            Selected::Quest(q) => match key {
+                "tag" => &q.tag, "name" => &q.title, "description" => &q.description,
+                "reward" => &q.reward.summary, _ => return None,
+            },
+            Selected::Party(party) => match key { "name" => &w.town(self.owner).parties[party].name, _ => return None },
             Selected::Citizen(c) => match key {
                 "name" => &c.name, "job" => c.job.alias(r),
                 "mainhand" => match c.gear.slot(sh_sim::GearSlot::MainHand) {
@@ -336,8 +552,27 @@ impl<'a> Inspector<'a> {
                 "description" => &d.description, "product" => &r.get(d.drop_resource).uri,
                 _ => return None,
             },
+            Selected::Species(k) => match key {
+                "uri" => &k.pasture_definition(r).uri,
+                "name" => &k.pasture_definition(r).display_name,
+                "feed" => &r.get(k.pasture_definition(r).feed_resource?).uri,
+                "product" => &r.get(k.habitat(w).product?).uri,
+                "renewable" => &r.get(k.habitat(w).renewable?.0).uri,
+                _ => return None,
+            },
+            Selected::Pasture(p) => match key {
+                "species" => &p.definition(r)?.uri,
+                "name" => &p.definition(r)?.display_name,
+                _ => return None,
+            },
+            Selected::Farm(f) => match key {
+                "name" => &f.name,
+                "crop" => &w.crops.get(f.crop?).uri,
+                _ => return None,
+            },
             Selected::Station(f) => match key {
                 "uri" => &f.uri, "name" => &r.get(r.find(&f.uri)?).display_name,
+                "visual_state" => &r.fixtures.visuals[f.visual_state? as usize].name,
                 "icon" => r.get(r.find(&f.uri)?).icon_path.as_deref()?,
                 _ => return None,
             },

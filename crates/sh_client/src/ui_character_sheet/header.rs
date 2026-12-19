@@ -67,6 +67,14 @@ fn health(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &Gam
         "{}\n生命 {:.0}/{:.0}　意志 {:.1}/{max_guts}\n饱食 {:.0}% · {}　困倦 {:.0}/{:.0}\n本城接诊人数 {} / {capacity}。已卧床的重伤者可超额登记。",
         care.details, c.hp.max(0.0), c.max_hp, c.guts, c.food_percent(world.resources.meal_rules()), c.hunger_level(world.resources.meal_rules()).label(),
         c.effective_sleepiness(&world.resources), world.resources.sleep_rules().maximum, requests.len());
+    if c.race != sh_sim::CitizenRace::Construct {
+        for (slot, need) in world.resources.needs.iter().enumerate() {
+            let value = world.mod_need_level(c.id, slot);
+            let label = sh_assets::i18n::resolve_text(&need.label);
+            let state = if value <= need.critical { "（紧急）" } else if value <= need.threshold { "（偏低）" } else { "" };
+            details.push_str(&format!("\n{label} {value}/{}{state}", need.maximum));
+        }
+    }
     if matches!(c.job, JobId::Cleric | JobId::Herbalist) {
         details.push_str(&format!("\n{} 当前提供 {} 个接诊名额。", c.name, world.medic_slots(c)));
     }

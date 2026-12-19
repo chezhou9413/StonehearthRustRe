@@ -26,6 +26,7 @@ pub struct BiomeSeasonConfig {
 //单个地形生态的完整参数（名称、初始季、四季时长与说明、生长/腐烂倍率、采矿掉落表）。
 #[derive(Debug, Clone)]
 pub struct BiomeEcologyConfig {
+    pub id: String,
     pub biome: BiomeKind,
     pub display_name: String,
     pub description: String,
@@ -162,11 +163,11 @@ pub struct PastureAnimalDef {
 //生态、农牧、矿脉与三派系开局完整参数表
 #[derive(Debug, Clone)]
 pub struct EcologyCatalog {
-    pub biomes: [BiomeEcologyConfig; 3],
+    pub biomes: Vec<BiomeEcologyConfig>,
     pub kingdoms: [KingdomStartConfig; 3],
     pub loadouts_by_kingdom: [Vec<LoadoutPackDef>; 3],
     pub pasture_animals: Vec<PastureAnimalDef>,
-    pub pasture_indices: [usize; 3],
+    pub pasture_indices: Vec<usize>,
 }
 
 impl EcologyCatalog {
@@ -211,32 +212,29 @@ impl EcologyCatalog {
     //客户端和独立服务端在加载阶段解析各群系的采矿、牧场和生长规则。
     pub(super) fn load(reader: &TableReader<'_>, crops: &CropCatalog) -> crate::error::Result<Self> {
         let (vfs, registry, resources) = (reader.vfs, reader.registry, reader.resources);
-        let biomes = [
-            load_biome_config(reader, BiomeKind::Temperate, "stonehearth/data/biome/temperate.json")?,
-            load_biome_config(reader, BiomeKind::Desert, "stonehearth/data/biome/desert.json")?,
-            load_biome_config(reader, BiomeKind::Arctic, "stonehearth/data/biome/arctic.json")?,
-        ];
+        let biomes = resources.biomes.iter().map(|b| load_biome_config(reader, b.kind, &b.ecology))
+            .collect::<crate::error::Result<Vec<_>>>()?;
 
         let initial_crops_doc = registry.load_merged_json(vfs, "stonehearth:farmer:initial_crops").ok();
-        let kingdoms = [
-            load_kingdom_start(vfs, registry, resources, crops, initial_crops_doc.as_ref(), 0, "stonehearth/services/server/population/data/ascendancy_population.json", "stonehearth:kingdoms:ascendancy")?,
-            load_kingdom_start(vfs, registry, resources, crops, initial_crops_doc.as_ref(), 1, "rayyas_children/data/rayyas_children_population.json", "rayyas_children:kingdoms:rayyas_children")?,
-            load_kingdom_start(vfs, registry, resources, crops, initial_crops_doc.as_ref(), 2, "northern_alliance/data/northern_alliance_population.json", "northern_alliance:kingdoms:northern_alliance")?,
-        ];
-
-        let base_loadouts = load_loadouts(vfs, registry, resources, "stonehearth/data/loadouts/loadouts.json");
-        let na_loadouts = load_loadouts(vfs, registry, resources, "northern_alliance/data/loadouts/loadouts.json");
-        let loadouts_by_kingdom = [
-            base_loadouts.clone(),
-            base_loadouts,
-            if na_loadouts.is_empty() { load_loadouts(vfs, registry, resources, "stonehearth/data/loadouts/loadouts.json") } else { na_loadouts },
-        ];
+        let start = |index, kingdom| load_kingdom_start(vfs, registry, resources, crops, initial_crops_doc.as_ref(), index, kingdom);
+        let (ascendancy, base) = start(0, "stonehearth:kingdoms:ascendancy")?;
+        let (rayyas, desert) = start(1, "rayyas_children:kingdoms:rayyas_children")?;
+        let (alliance, north) = start(2, "northern_alliance:kingdoms:northern_alliance")?;
+        let kingdoms = [ascendancy, rayyas, alliance];
+        let loadouts_by_kingdom = [base, desert, north];
 
         let pasture_animals = load_pasture_animals(vfs, registry, resources)?;
         let index = |uri: &str| pasture_animals.iter().position(|d| d.uri == uri)
             .ok_or_else(|| AssetError::Definition(format!("牧场缺少畜种 {uri}")));
         //与存档中的 LivestockKind 顺序一致，模拟与绘制时直接按编号访问。
-        let pasture_indices = [index("stonehearth:sheep")?, index("stonehearth:poyo")?, index("stonehearth:rabbit")?];
+        let mut pasture_indices = vec![index("stonehearth:sheep")?, index("stonehearth:poyo")?, index("stonehearth:rabbit")?];
+        //牧场配置的 99 已用作屠宰命令，其余物种按 URI 排序。
+        if pasture_animals.len() > 99 {
+            return Err(AssetError::Definition("牧场畜种总数不能超过 99 种".into()));
+        }
+        for i in 0..pasture_animals.len() {
+            if !pasture_indices.contains(&i) { pasture_indices.push(i); }
+        }
 
         Ok(Self {
             biomes,
@@ -248,12 +246,7 @@ impl EcologyCatalog {
     }
 
     pub fn biome(&self, kind: BiomeKind) -> &BiomeEcologyConfig {
-        let idx = match kind {
-            BiomeKind::Temperate => 0,
-            BiomeKind::Desert => 1,
-            BiomeKind::Arctic => 2,
-        };
-        &self.biomes[idx]
+        &self.biomes[kind.slot as usize]
     }
 }
 
@@ -352,6 +345,7 @@ fn load_biome_config(
     }
 
     Ok(BiomeEcologyConfig {
+        id: reader.resources.biomes[biome.slot as usize].id.clone(),
         biome,
         weather,
         display_name,
@@ -393,10 +387,16 @@ fn load_kingdom_start(
     crops: &CropCatalog,
     initial_crops_doc: Option<&Value>,
     kingdom_idx: u8,
-    pop_path: &str,
     kingdom_uri: &str,
-) -> crate::error::Result<KingdomStartConfig> {
-    let doc = registry.load_merged_json(vfs, pop_path)?;
+) -> crate::error::Result<(KingdomStartConfig, Vec<LoadoutPackDef>)> {
+    let doc = registry.load_merged_json(vfs, kingdom_uri)?;
+    //未声明专属物资表的王国沿用公共表。继承、替换与移除均由清单合并一次完成。
+    let loadouts = match doc.get("loadouts") {
+        None => "stonehearth:loadouts",
+        Some(value) => value.as_str().filter(|s| !s.trim().is_empty()).ok_or_else(||
+            AssetError::Definition(format!("{kingdom_uri} 的 loadouts 必须是有效的物资表引用")))?,
+    };
+    let packs = load_loadouts(vfs, registry, resources, loadouts)?;
     let pet_names: BTreeMap<String, Vec<String>> = serde_json::from_value(doc["pet_names"].clone())
         .map_err(|e| AssetError::Definition(format!("{kingdom_uri} 的宠物名库无效，{e}")))?;
     if pet_names.get("default").is_none_or(Vec::is_empty)
@@ -524,7 +524,7 @@ fn load_kingdom_start(
         doc["town_pieces"][part].as_array().into_iter().flatten()
             .filter_map(Value::as_str).map(str::to_owned).collect()
     });
-    Ok(KingdomStartConfig {
+    let kingdom = KingdomStartConfig {
         town_pieces,
         pet_names,
         trapping_options: trapping_options(vfs, registry, &doc, kingdom_uri)?,
@@ -549,21 +549,20 @@ fn load_kingdom_start(
         surnames,
         hostile_to_animals,
         preferred_skin_indices,
-    })
+    };
+    Ok((kingdom, packs))
 }
 
+//按文字与图像的声明来源解析开局物资，客户端与服务端使用同一组物品编号。
 fn load_loadouts(
     vfs: &ModVfs,
     registry: &ModRegistry,
     resources: &ResourceCatalog,
     uri: &str,
-) -> Vec<LoadoutPackDef> {
-    let Ok(doc) = registry.load_merged_json(vfs, uri) else {
-        return Vec::new();
-    };
-    let Some(map) = doc.get("loadouts").and_then(|v| v.as_object()) else {
-        return Vec::new();
-    };
+) -> crate::error::Result<Vec<LoadoutPackDef>> {
+    let doc = registry.load_merged_json(vfs, uri)?;
+    let map = doc.get("loadouts").and_then(Value::as_object)
+        .ok_or_else(|| AssetError::Definition(format!("{uri} 缺少开局物资表 loadouts")))?;
     let mut packs: Vec<(i32, LoadoutPackDef)> = Vec::new();
     for (key, val) in map {
         let ord = (val.get("ordinal").and_then(|v| v.as_f64()).unwrap_or(10.0) * 100.0) as i32;
@@ -657,7 +656,7 @@ fn load_loadouts(
         ));
     }
     packs.sort_by_key(|x| x.0);
-    packs.into_iter().map(|x| x.1).collect()
+    Ok(packs.into_iter().map(|x| x.1).collect())
 }
 
 //牧场巡查周期与物种定义来自同一份合并文档。

@@ -158,7 +158,7 @@ pub fn step_citizens_and_jobs(
         {
             continue;
         }
-        // 警戒中断所有非救援/非转职/非奔赴安全点的作业与休憩，立刻放下货物撤回营地旗帜
+        //警戒撤回普通作业，保留救援和由牧师防区规则约束的战地治疗。
         if world.town(world.citizens[i].owner).town_alert
             && citizen.responds_to_alert(world)
             && !matches!(
@@ -169,6 +169,7 @@ pub fn step_citizens_and_jobs(
                     | CitizenTask::DepartTown { .. }
                     | CitizenTask::Teleport { .. }
                     | CitizenTask::Rescue { .. }
+                    | CitizenTask::ClericCare { .. }
                     | CitizenTask::CollectTool(_)
                     | CitizenTask::Promoting { .. }
                     | CitizenTask::Fight { .. }
@@ -415,6 +416,7 @@ pub fn step_citizens_and_jobs(
         match task {
             CitizenTask::ModWork { slot, remaining, activity } =>
                 activity.advance(world, i, slot, remaining, pathfind_budget),
+            CitizenTask::ConsumeNeed(work) => work.advance(world, i),
             CitizenTask::Teleport { cell, duration } => {
                 if world.citizens[i].anim_time >= duration { world.finish_teleport(i, cell); }
             }
@@ -528,7 +530,11 @@ pub fn step_citizens_and_jobs(
                         ) else { continue; };
                         workbench_pos = chosen;
                         //原版的制作进度随工位保留，换人不再计算一次工速。
-                        duration = batch_seconds.unwrap_or_else(|| recipe.duration_for(&world.citizens[i], &world.resources));
+                        duration = batch_seconds.unwrap_or_else(|| recipe.duration_for(&world.citizens[i], world));
+                        if batch_seconds.is_none() && !recipe.unattended_times.is_empty() {
+                            world.begin_processing(i, job, order_id, duration, &recipe.unattended_times);
+                            continue;
+                        }
                         elapsed = saved * duration;
                         world.rev_world_state = world.rev_world_state.wrapping_add(1);
                         world.citizens[i].held_tool = recipe.tool;
@@ -701,10 +707,18 @@ pub fn step_citizens_and_jobs(
     }
     let budget = *pathfind_budget;
 
-    // 送货回库优先停靠在目标货位的正交邻接格，面对货位自然放下
+    //送货拥堵时轮流寻路，矿区有闲工可派时给新任务留一次机会。
+    let free = budget - pending.len();
+    let mining_waits = free > 1 && deliver_path_requests.len() >= free && !idle_citizens.is_empty()
+        && world.mining_zones.iter().any(|z| !z.paused && z.active.is_empty() && !z.exposed_indices.is_empty());
+    let delivery_limit = budget - usize::from(mining_waits);
+    if deliver_path_requests.len() > delivery_limit - pending.len() {
+        let shift = world.tick_count as usize % deliver_path_requests.len();
+        deliver_path_requests.rotate_left(shift);
+    }
     for c_idx in deliver_path_requests {
         let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "配送");
-        if pending.len() >= budget {
+        if pending.len() >= delivery_limit {
             break;
         }
         let citizen = &world.citizens[c_idx];
@@ -749,7 +763,7 @@ pub fn step_citizens_and_jobs(
     let mut labor = labor::Labor::collect(world, has_haul_items && has_free_slots, build_search);
     //本轮派工只变更预约，直到下一次模拟推进才移除采集点。
     let harvest_candidates: Vec<_> = world.harvest_index.marked_indices()
-        .filter(|&i| world.harvest_nodes[i].reserved_by.is_none())
+        .filter(|&i| world.harvest_nodes[i].reserved_by.is_none() && world.harvest_nodes[i].ready_for_work())
         .collect();
     let has_marked_nodes = !harvest_candidates.is_empty();
     let has_farm_obstacles = harvest_candidates.iter().any(|&i| world.harvest_nodes[i].clear_permanently);
@@ -1267,6 +1281,7 @@ pub(crate) fn interrupt_citizen_task(world: &mut GameWorld, c_idx: usize, backof
     let cid = world.citizens[c_idx].id;
     match world.citizens[c_idx].task {
         CitizenTask::ModWork { slot, activity, .. } => activity.release(world, c_idx, slot),
+        CitizenTask::ConsumeNeed(work) => work.release(world, cid),
         CitizenTask::PatrolDuty { .. } | CitizenTask::Idle => world.release_patrol(c_idx, false),
         CitizenTask::Panic { .. } => {
             if matches!(world.citizens[c_idx].bubble, Some((crate::survival::BubbleKind::Alert, _))) {

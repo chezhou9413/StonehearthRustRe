@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 mod lifecycle;
+mod merchant;
 mod pricing;
 pub(crate) use pricing::{affordable_quantity, decode_sale_key};
 mod returning;
@@ -139,7 +140,7 @@ impl GameWorld {
 
     //相同物品按品质稳定排序，避免成交后点击目标跳动。
     pub fn shop_sales<'a>(&'a self, owner: u8, trader: &TraderVisit) -> Vec<SaleOffer<'a>> {
-        if trader.owner != owner || trader.remaining_hours <= 0.0 { return Vec::new(); }
+        if trader.owner != owner || trader.remaining_hours <= 0.0 || !self.valid_merchant(trader) { return Vec::new(); }
         let counts = self.sale_counts(owner);
         counts
             .into_iter()
@@ -195,69 +196,55 @@ impl GameWorld {
         buy: bool,
         raw_key: &str,
         count: u32,
-    ) -> bool {
+    ) -> Option<(u32, u32)> {
         if count == 0 {
-            return false;
+            return None;
         }
-        let Some((key, quality)) = decode_sale_key(raw_key) else { return false };
+        let (key, quality) = decode_sale_key(raw_key)?;
         if !self.players.iter().any(|p| p.player_id == owner && p.is_camp_placed) {
-            return false;
+            return None;
         }
         let Some(ti) = self
             .traders
             .iter()
             .position(|t| t.id == trader_id && t.owner == owner && t.opened && t.remaining_hours > 0.0)
         else {
-            return false;
+            return None;
         };
         let gold = self.shop_gold(owner);
         let trader = &self.traders[ti];
+        if !self.valid_merchant(trader) { return None; }
         let cash = trader.shopkeeper_gold;
-        let balance = if buy {
-            let Some(idx) = trader.items.iter().position(|it| it.key == key && it.quality == quality) else {
-                return false;
-            };
+        let (balance, units) = if buy {
+            let idx = trader.items.iter().position(|it| it.key == key && it.quality == quality)?;
             let offer = &trader.items[idx];
             let price = offer.buy_price(&self.resources);
             let offer_quality = offer.quality;
             let limit = affordable_quantity(count.min(offer.stock), price, gold, cash);
-            if limit == 0 {
-                return false;
-            }
+            if limit == 0 { return None; }
             let kind = if let Some(ji) = offer.is_talisman_job {
-                let Some(job) = JobId::from_index(&self.resources, ji as usize) else {
-                    return false;
-                };
-                let Some(id) = self.physical_talisman_res(owner, job) else {
-                    return false;
-                };
-                Some(id)
+                let job = JobId::from_index(&self.resources, ji as usize)?;
+                self.physical_talisman_res(owner, job)
             } else {
                 self.resources.find(key)
             };
             let Some(kind) = kind else {
                 log::warn!("商店交货失败，未注册商品 {key}");
-                return false;
+                return None;
             };
             self.store_purchase(ti, kind, offer_quality, limit);
             let trader = &mut self.traders[ti];
             trader.items[idx].stock -= limit;
             trader.shopkeeper_gold += limit * price;
-            gold - limit * price
+            (gold - limit * price, limit)
         } else {
-            let Some(price) = self.sale_price(trader, key, quality) else {
-                return false;
-            };
+            let price = self.sale_price(trader, key, quality)?;
             let limit = affordable_quantity(count, price, cash, gold);
-            if limit == 0 {
-                return false;
-            }
+            if limit == 0 { return None; }
             let sold = self.withdraw_sale_stock(owner, key, quality, limit, false);
-            if sold == 0 {
-                return false;
-            }
+            if sold == 0 { return None; }
             self.traders[ti].shopkeeper_gold -= sold * price;
-            gold + sold * price
+            (gold + sold * price, sold)
         };
         self.set_player_gold(owner, balance);
         self.record_town_trade(owner, buy, gold.abs_diff(balance));
@@ -265,6 +252,6 @@ impl GameWorld {
         self.equipment_dirty = true;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
         self.refresh_player_summaries();
-        true
+        Some((units, gold.abs_diff(balance)))
     }
 }

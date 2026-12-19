@@ -236,7 +236,7 @@ impl GameWorld {
         if matches!(c.task, crate::CitizenTask::Idle) { c.idle_timer = 0.0; }
         let (owner, job) = (c.owner, c.job);
         if employer == owner { self.reconsider_zone_work(owner, job); }
-        if job.is_crafter() {
+        if job.is_crafter(&self.resources) {
             self.reconsider_workshop(owner, job);
             if employer != owner { self.release_unstaffed_batches(owner, job); }
         }

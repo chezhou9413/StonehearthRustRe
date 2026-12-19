@@ -259,6 +259,7 @@ pub(super) fn bench_exists(world: &GameWorld, order: &crate::CraftOrder, bench: 
         }),
         Some(req) => world.furniture.iter().any(|f| {
             Some(f.id) == order.bench_id && f.owner == order.owner
+                && (!order.products.is_empty() || f.has_fuel(&world.resources))
                 && f.built
                 && !f.should_restock
                 && !world.fixture_relocating(f.id)

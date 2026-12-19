@@ -162,7 +162,7 @@ impl GameWorld {
     pub fn workshop_pickup_issue(&self, rec: &ResolvedRecipe, order: Option<&CraftOrder>,
                                  stock: &WorkshopStock) -> Option<PickupIssue> {
         if let Some(o) = order {
-            if !o.products.is_empty() || o.fulfilled() || o.has_expired_items(self.tick_count)
+            if !o.products.is_empty() || o.fulfilled() || o.unattended_period().is_some() || o.has_expired_items(self.tick_count)
                 || o.paused && !o.on_bench() && o.assigned_to.is_none()
                 || o.assigned_to.is_some() && o.ingredient_wait.is_none() { return None; }
             if !o.on_bench() && let CraftOrderMode::Maintain(n) = o.mode

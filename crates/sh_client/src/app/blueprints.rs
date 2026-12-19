@@ -85,7 +85,7 @@ fn restore_draft(state: &mut RunningState) -> Option<u32> {
 pub(super) fn reload_templates(state: &mut RunningState) {
     state.template_preview = None;
     let ui = &mut state.ui_state;
-    ui.saved_templates = crate::build_editor::load_saved_templates(&state.project_root);
+    ui.saved_templates = crate::build_editor::load_saved_templates(&state.project_root, &state.world.resources);
     ui.template_index.invalidate_saved();
     if let Some(id) = &ui.selected_custom_template
         && !ui.saved_templates.iter().any(|bp| bp.id == *id)
@@ -110,7 +110,7 @@ pub(super) fn save_template(state: &mut RunningState, site_id: Option<u32>, name
     };
     let result = design.and_then(|mut bp| {
         bp.display_name.clone_from(&name);
-        crate::build_editor::save_custom_template(&state.project_root, &bp)
+        crate::build_editor::save_custom_template(&state.project_root, &bp, &state.world.resources)
     });
     let (message, sound) = match result {
         Ok(_) => {

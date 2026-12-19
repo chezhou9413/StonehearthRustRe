@@ -189,9 +189,9 @@ pub fn draw_citizen_character_sheet(
                         RichText::new(format!(
                             "勤勉 {:.0} · 好奇 {:.0} · 巧思 {:.0}  |  肌力 {:.0} · 体能 {:.0} · 速度 {:.0}",
                             c.diligence(world),
-                            c.curiosity(),
+                            c.curiosity(world),
                             c.inventiveness(),
-                            c.muscle(&world.resources),
+                            c.muscle(world),
                             c.stamina(world),
                             c.movement_stat(world),
                         ))
@@ -204,7 +204,7 @@ pub fn draw_citizen_character_sheet(
                             c.courage(world),
                             c.willpower(world),
                             c.compassion(world),
-                            c.inspiration(&world.resources),
+                            c.inspiration(world),
                             c.social_satisfaction,
                             world.resources.social_rules().human.maximum,
                         ))
@@ -220,7 +220,7 @@ pub fn draw_citizen_character_sheet(
                             t("ui.sheet.defense"),
                             def,
                             c.effective_move_speed(world),
-                            c.effective_work_speed(&world.resources) * 100.0
+                            c.effective_work_speed(world) * 100.0
                         ))
                         .size(14.0)
                         .color(Color32::WHITE),

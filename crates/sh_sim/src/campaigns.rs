@@ -233,6 +233,16 @@ pub enum TownBannerBuff {
 }
 
 impl TownBannerBuff {
+    //预览和正式落营按开局选项的顺序选择旗帜。
+    pub fn from_style(style: u8) -> Self {
+        match style {
+            0 => Self::None,
+            1 => Self::Strength,
+            2 => Self::Cunning,
+            _ => Self::Vitality,
+        }
+    }
+
     //显示城镇当前享有的旗帜祝福。
     pub fn label(self) -> &'static str {
         match self {

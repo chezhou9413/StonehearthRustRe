@@ -267,6 +267,7 @@ fn permanent_death(world: &mut GameWorld, dead_idx: usize, cause: DeathCause) {
     world.return_job_tool(dead_idx);
     world.return_personal_gear(dead_idx);
     let dead = world.citizens.remove(dead_idx);
+    world.town_mut(dead.owner).orders.gear_priorities.remove(&dead.id);
     world.release_unstaffed_batches(dead.owner, dead.job);
     recovery::finish_alert(world, dead.id);
     release_citizen_personal_locks(world, dead.id);

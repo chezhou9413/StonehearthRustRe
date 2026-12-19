@@ -17,6 +17,7 @@
 | 作者的需求 | 入口 | 生效时间 |
 | --- | --- | --- |
 | 物品、职业、配方、剧情、资源、翻译、平衡 | `aliases`、`mixintos`、`overrides`、JSON 规则 | 加载或重载 |
+| 扩展建材、色板、每件格数和工地用料 | [建材与建筑画刷](BuildingMaterials.md) | 加载时编译，施工按格结算 |
 | 按合并结果生成定义 | `definition` 绑定和 `PATCH_DEF` | 静态内容合并后、Rust 建索引前 |
 | 改写已开放的数值和行为 | DLL 前置、跳过原计算、后置 | 对应模拟操作发生时 |
 | 剧情分支、世界事件、定时器、玩家操作 | DLL 事件和宿主命令 | 单机、房主或独立服务器 |
@@ -30,7 +31,20 @@
 
 使用 JSON 定义内容，用原生 DLL 编写逻辑。引擎不执行资源包中的 Lua 脚本。
 
-[以 ACE 为例的 SDK 扩展计划](ACE-Roadmap.md)列出当前接口的限制、开发顺序和验收场景。计划中的接口尚未发布。
+## 模拟与交互接口
+
+当前接口等级为 3，入口仍为 `sh_mod_bind_v1`。使用多配方动力设备的 DLL 应声明 `native.min_api = 3`。纯数据包无需 DLL。存档格式和联机协议均为 6，请使用相同版本的客户端、服务端和模组新建地图。具体迁移边界和待验收场景见 [ACE 迁移清单](ACE-Roadmap.md)。
+
+已有职业也可以兼做工匠。给职业定义补上 `crafter.recipe_list`、`stonehearth:task_groups:crafting` 和每个可制作等级的 `xp_rewards.craft_level_N`，工坊、排单和补货就会使用合并后的配方表。王国专属职业可分别提供配方表。
+
+| 领域 | 定义和操作 |
+| --- | --- |
+| 生产 | [工位燃料与批次](Fuel.md) · [机械网络、共享仓储与自动加工](Mechanical.md) |
+| 居民与小队 | [需求与饮品](Needs.md) · [装备偏好及巡逻](Patrol.md) · [地图选点](UI.md#地图选点) |
+| 生态 | [群系与生成](Biomes.md) · [动物与养殖](Animals.md) · [灌溉、水泵与闸门](Water.md) |
+| 城镇 | [商人、摊位与剧情委托](Encounters.md) · [安装条件、模型与特效](Fixtures.md) |
+
+**山谷铸造坊示例**随 SDK 放在 [examples/foundry](examples/foundry/manifest.json)，默认不参与加载。将整个目录复制到 `mods/foundry`，启用后新建世界，即可选青岩山谷。铁匠用石料制作坩埚，在锻炉用木材烧制木炭，4 级后在坩埚用铁锭和木炭炼钢。另备煤块供搬运工补充燃料。示例复用本体模型和词条，未附带 ACE 的资源或代码。
 
 ## 建立自己的包
 
@@ -81,7 +95,7 @@
 
 - `definition` 用 `subject` 指定要修改的定义。回调接收已合并的 JSON，可调用一次 `send(PATCH_DEF, 补丁对象文本, "", 0)`。后续补丁能读取前序结果。用 `read_string("命名空间:别名")` 读取其他已合并的定义，用 `read_string(":aliases")` 获取排序后的别名。
 - [战斗接口](Combat.md) 提供 `combat_planner`、`combat_hit`、`skill_cast` 和 `status_changed`。工作定义可以指定 [`work_step` 处理器](WorkSteps.md) 控制下一步。
-- 世界事件有 `world_init`、`day_start`、`day_phase`、`slow_tick`、`harvest_complete`、`item_delivered`、`crop_planted`、`crop_grown`、`crop_harvested`、`building_placed`、`building_completed`、`furniture_built`、`season_changed`、`citizen_promoted`、`craft_completed`、`component_changed` 和 `work_planner`。恢复世界时 `world_init` 带 `LOADED`，避免重复发放开局奖励。低频回调每两秒模拟时间触发一次。
+- 世界事件有 `world_init`、`day_start`、`day_phase`、`slow_tick`、`harvest_complete`、`item_delivered`、`crop_planted`、`crop_grown`、`crop_harvested`、`farm_water_changed`、`building_placed`、`building_completed`、`furniture_built`、`season_changed`、`citizen_promoted`、`craft_completed`、`craft_batch_completed`、`need_changed`、`component_changed` 和 `work_planner`。恢复世界时 `world_init` 带 `LOADED`，避免重复发放开局奖励。低频回调每两秒模拟时间触发一次。
 - `story` 供 剧情节点 的 `{"type":"native","handler":"命名空间:处理器"}` 使用。`timer` 由 `AFTER` 预约，保存完整处理器 ID。按钮和表单使用 `action`。
 - `send(op, a, b, n)` 的返回值为整数，参数无效返回 `INVALID`。本包局部键无需添加命名空间。下表中空参数分别传空字符串或 0。
 
@@ -106,6 +120,24 @@
 参考 [职业索引](gunner/data/jobs.json)、[职业定义](gunner/jobs/gunner.json) 和 [配方表](gunner/data/recipes.json)。在 `stonehearth:jobs:index` 的 `jobs` 中加入 `本包:jobs:短名`，用 `description` 指向清单别名。可继承已有职业的动画、装备、工具和任务组。自定义配方使用完整职业别名加配方键，避免两个作者使用相同短名时串单。
 
 基础职业可由不同王国分别覆盖，跨王国应保持同一职业的工匠与战斗类型一致。职业数由实际目录决定。职业槽、队列和等级表会随目录分配。增加职业会增加每个居民的进度存储。已有任务组可以复用。在 `work` 中声明职业、工位、原料、产物、工时和结算入口。引擎会寻找货源，逐件取料、送达并执行工作。更换底层寻路算法或自行编排任意 AI 步骤仍需源码扩展。
+
+## 让工位自行加工
+
+晾晒、发酵和熟成可以直接使用普通工坊配方。在原有配方内指定固定设备 `workshop`，并添加 `unattended_times`。下面的片段演示一张需要两段晾晒的配方。
+
+```json
+{
+  "workshop": "my_pack:drying_rack",
+  "unattended_times": ["1d+6h", "3d+4h"],
+  "effort": 30
+}
+```
+
+每段用游戏时长表示，单位为 `d`、`h`、`m` 或 `s`。例如 `32h` 固定等待 32 小时，`1d+6h` 等待一天再加上独立抽取的 0 到 6 小时。数组须非空，各段依次累计。上例工位自行加工 96 至 106 小时，工匠另需按 `effort` 完成收尾。无需等待的配方省略该字段。
+
+工匠放齐原料后即可离开。每批独占原工位，保留已预约的燃料，其他空工位仍可并行接单。等待过程随游戏时钟推进，读档沿用本批已确定的到期时刻。工坊暂停时设备仍按时加工，恢复派工后由符合等级要求的同职业工匠收尾。
+
+正常等待期间，已投入的食材暂停腐坏。中途取消或撤走设备会解除工位占用，按原到期日退还食材。完成等待后，食材恢复剩余保鲜时间。工匠收尾时按普通工单结算原料、燃料、产出、经验和 `craft_batch_completed`。分段等待和换人接手均不会额外触发完工事件。
 
 ## 日志与诊断
 

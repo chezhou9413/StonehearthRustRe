@@ -7,7 +7,7 @@ use crate::ui::UiActions;
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{SkinButtonStyle, WindowPosition, game_window, skin_button_variant};
 use crate::ui_hud::skin;
-use egui::{Align2, Color32, Context, Rect, Ui, pos2, vec2};
+use egui::{Align2, Color32, Context, Rect, Ui, vec2};
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::reembark::{CARGO_LIMIT, CREW_LIMIT, can_depart, crew_supplies, departure_town};
 use sh_sim::storage::ItemQuality;
@@ -121,7 +121,7 @@ impl CrewPicker {
         let mut open = true;
         let mut close = false;
         game_window(ctx, tex, assets, "stonehearth_reembark", label("title"), vec2(1200.0, 850.0),
-            WindowPosition::TitleDrag(pos2(390.0, 56.0)), &mut open, |ui, tex| {
+            WindowPosition::CenteredDrag, &mut open, |ui, tex| {
                 if self.submitting { ui.disable(); }
                 let area = ui.available_rect_before_wrap();
                 let row = |top: f32, height: f32| Rect::from_min_size(

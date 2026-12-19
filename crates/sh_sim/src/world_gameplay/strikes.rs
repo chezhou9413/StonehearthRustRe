@@ -81,7 +81,7 @@ impl Citizen {
 impl GameWorld {
     //威慑由肌力和职业被动组成，同一居民在一轮索敌中只算一次。
     pub(super) fn citizen_menace(&self, c: &Citizen) -> f32 {
-        c.muscle(&self.resources) + self.job_benefits(c).battle.menace
+        c.muscle(self) + self.job_benefits(c).battle.menace
     }
 
     //按实际命中或战吼的威胁值登记，允许同一步内多名攻击者命中同一目标。

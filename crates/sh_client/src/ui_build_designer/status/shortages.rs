@@ -31,9 +31,9 @@ impl SiteBill {
         let mut gaps = Vec::new();
         let (stock, salvage) = world.building_material_stock(site.owner);
         let unpaid = world.site_materials(site).unpaid();
-        let needs = world.resources.building_costs(std::array::from_fn(|i| unpaid[i].saturating_sub(salvage[i])));
-        for mat in BuildMaterial::ALL {
-            let i = mat as usize;
+        let needs = world.resources.building_costs_after(&unpaid, &salvage);
+        for mat in world.resources.building_materials() {
+            let i = mat.slot();
             if needs[i] > stock[i] {
                 let material = world.resources.building_resource(mat);
                 let gather = material.auto_job.is_none().then_some(mat);

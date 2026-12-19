@@ -526,7 +526,7 @@ pub struct AudioEngine {
 //同材质的铺墙、楼梯和铺地音效共用媒体数据。
 fn load_build_sounds(assets: &AssetDatabase, media: &mut HashMap<String, Arc<[u8]>>,
     clips: &mut HashMap<SfxKind, Vec<Arc<[u8]>>>) {
-    for mat in sh_assets::building_template::BuildMaterial::ALL {
+    for mat in assets.resources.building_materials() {
         let kind = SfxKind::BuildSurface(mat);
         clips.remove(&kind);
         if let Some(path) = assets.resources.building_resource(mat).sound.as_deref()
@@ -1101,6 +1101,7 @@ impl AudioEngine {
             | SimEvent::AnimalZoneCreated { .. }
             | SimEvent::FarmSoilTilled { .. }
             | SimEvent::FarmCropPlanted { .. }
+            | SimEvent::FarmWaterChanged { .. }
             | SimEvent::FarmCropGrown { .. }
             | SimEvent::BuildingPlaced { .. }
             | SimEvent::SeasonChanged { .. }

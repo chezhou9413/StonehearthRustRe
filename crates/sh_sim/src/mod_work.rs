@@ -23,6 +23,7 @@ pub enum WorkIssue {
     Limit = abi::WORK_LIMIT,
     Satisfied = abi::WORK_SATISFIED,
     Condition = abi::WORK_CONDITION,
+    MissingFuel = abi::WORK_MISSING_FUEL,
 }
 
 impl GameWorld {
@@ -48,8 +49,7 @@ impl GameWorld {
         let plan = &self.resources.mod_work[slot];
         let start = self.departure_cell(i).ok_or(WorkIssue::Blocked)?;
         if target.is_some() && plan.station.is_none() { return Err(WorkIssue::NoStation); }
-        let station = plan.station.map(|kind|
-            self.mod_station(owner, &self.resources.get(kind).uri, start, pending, target)).transpose()?;
+        let station = plan.station.map(|_| self.mod_station(owner, slot, start, pending, target)).transpose()?;
         if !plan.inputs.is_empty() {
             //一次遍历货源，区分库存不足和材料全部在不可达区域。
             let mut wanted = plan.inputs.clone();
@@ -140,7 +140,7 @@ impl GameWorld {
         let at = activity.station.and_then(|id| self.furniture.iter().find(|f| f.id == id))
             .map_or(c.pos + glam::Vec3::Y, |f| f.work_surface(&resources));
         let min = resources.native.hooks(Point::Work)[slot].def.work.as_ref().unwrap().min_level;
-        let items = self.make_craft_items(i, min, outputs.iter().chain(extra).copied());
+        let items = self.make_craft_items(i, min, None, outputs.iter().chain(extra).copied());
         let cells = crate::scheduler::drop_cells(self, activity.anchor, items.len(), None);
         let feet = self.citizens[i].cell_pos();
         for (index, item) in items.into_iter().enumerate() {
@@ -160,8 +160,20 @@ impl GameWorld {
 
     //成功才消耗工作点暂存的材料。失败时沿用中断流程原样退料。
     pub fn finish_mod_work(&mut self, owner: u8, id: u32, slot: usize, success: bool) {
-        if self.pending_mod_work(owner, id, slot).is_none() { return; }
+        let Some(activity) = self.pending_mod_work(owner, id, slot) else { return };
         let i = self.citizens.iter().position(|c| c.id == id && c.owner == owner).unwrap();
+        let plan = &self.resources.mod_work[slot];
+        if success && let Some(kind) = plan.load_gizmo {
+            let station = activity.station.expect("装填工作必须预约底座");
+            let Some(f) = self.furniture.iter_mut().find(|f| f.id == station && f.owner == owner
+                && f.built && f.reserved_by == Some(id) && self.resources.find(&f.uri) == plan.station)
+            else {
+                interrupt_citizen_task(self, i, false);
+                return;
+            };
+            f.change_gizmo(self.resources.get(kind));
+        }
+        if success { self.burn_station_fuel(activity.station); }
         if success && let Some(items) = self.mod_state.work_inputs.remove(&id) {
             for item in items { self.workshop_item_used(owner, item.resource_id()); }
         }

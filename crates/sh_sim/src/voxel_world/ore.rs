@@ -148,7 +148,8 @@ impl VoxelWorld {
         let mut reach = 0;
         for (index, spec) in catalog.ores.iter().enumerate() {
             if spec.weight == 0.0 || !spec.biomes.is_empty()
-                && !spec.biomes.iter().any(|b| b.rsplit(':').next() == Some(bp.biome.key())) { continue; }
+                && !spec.biomes.iter().any(|b| b == &bp.biome_id || b == bp.biome.key()
+                    || b.strip_prefix("stonehearth:biome:") == Some(bp.biome.key())) { continue; }
             let Some(ore) = material(&spec.kind).filter(|m| m.is_solid() && *m != VoxelMaterial::Bedrock) else {
                 log::warn!("无法识别矿床材质 {}", spec.kind);
                 continue;

@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
 
-use sh_assets::building_template::BuildMaterial;
 
 use crate::{ConstructionPhase, GameWorld, ResourceId};
 
@@ -76,8 +75,8 @@ impl HarvestStock {
 
 impl GameWorld {
     //先扣除各工地已领和预约的材料，再将全城剩余格数减去可复用余料。
-    fn building_harvest_needs(&self, owner: u8, fragments: [u32; 4]) -> [u32; 4] {
-        let mut total = [0u32; 4];
+    fn building_harvest_needs(&self, owner: u8, fragments: Vec<u32>) -> Vec<u32> {
+        let mut total = vec![0u32; self.resources.building_materials().len()];
         for site in self.unfinished_buildings() {
             if site.owner != owner || site.free_build
                 || !matches!(site.phase, ConstructionPhase::Clearing | ConstructionPhase::Building) { continue; }
@@ -85,8 +84,8 @@ impl GameWorld {
                 *want = want.saturating_add(remaining);
             }
         }
-        if total == [0; 4] { return total; }
-        self.resources.building_costs(std::array::from_fn(|i| total[i].saturating_sub(fragments[i])))
+        if total.iter().all(|&n| n == 0) { return total; }
+        self.resources.building_costs_after(&total, &fragments)
     }
 
     //定量单按剩余批次计算，维持单按主产物缺口换算，暂停后只保留在制需求。
@@ -106,12 +105,12 @@ impl GameWorld {
         //只使用可领取的整件。工地、工坊和居民已经预订的物品各自由对应任务结算。
         let mut stock = vec![0u32; self.resources.len()];
         let mut moving = vec![0u32; self.resources.len()];
-        let mut fragments = [0u32; 4];
+        let mut fragments = vec![0u32; self.resources.building_materials().len()];
         let mut count = |units: &mut [u32], id: ResourceId, voxels: u16, n: u32| {
             if voxels == 0 {
                 units[id.0 as usize] += n;
-            } else if let Some(mat) = BuildMaterial::ALL.into_iter().find(|&mat| self.matches_build_material(id, mat)) {
-                fragments[mat as usize] += u32::from(voxels);
+            } else if let Some(mat) = self.resources.materials_for_item(id).first() {
+                fragments[mat.slot()] += u32::from(voxels);
             }
         };
         crate::work_supplies::visit_sources(self, owner, true, |_, _| true, |offer| {
@@ -141,8 +140,8 @@ impl GameWorld {
             materials.add(ids.iter().copied(), count);
         }
         let building = self.building_harvest_needs(owner, fragments);
-        for mat in BuildMaterial::ALL {
-            materials.add(self.resources.building_resource(mat).candidates.iter().copied(), building[mat as usize]);
+        for mat in self.resources.building_materials() {
+            materials.add(self.resources.building_resource(mat).candidates.iter().copied(), building[mat.slot()]);
         }
         materials.allocate(&mut moving);
         materials.allocate(&mut stock);

@@ -3,11 +3,11 @@ use sh_sim::{Citizen, GameWorld, JobId};
 
 use super::LABEL_H;
 
-const MIN_STEP_X: f32 = 104.0;
+const MIN_STEP_X: f32 = 58.0;
 const MAX_STEP_X: f32 = 152.0;
-const MIN_STEP_Y: f32 = 124.0;
+const MIN_STEP_Y: f32 = 108.0;
 const MAX_STEP_Y: f32 = 152.0;
-const PAD_X: f32 = 62.0;
+const PAD_X: f32 = 48.0;
 const PAD_TOP: f32 = 46.0;
 const PAD_BOTTOM: f32 = 64.0;
 
@@ -36,7 +36,7 @@ fn branches(children: &[Vec<JobId>]) -> Vec<Node> {
     let mut x = 0.0;
     while let Some((job, parent, depth)) = stack.pop() {
         if children[job.index()].is_empty() {
-            if !nodes.is_empty() && last.is_some() { x += if last == parent { 1.0 } else { 1.2 }; }
+            if !nodes.is_empty() && last.is_some() { x += if last == parent { 1.0 } else { 1.1 }; }
             positions[job.index()] = x;
             last = parent;
         }

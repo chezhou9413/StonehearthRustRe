@@ -110,6 +110,56 @@ fn blocks(terrain: &crate::VoxelWorld, cell: IVec3, feet: IVec3) -> bool {
     cell.x == feet.x && cell.z == feet.z && (0..terrain.stand_clearance(feet)).contains(&(cell.y - feet.y))
 }
 
+//选下一锤和实际落锤共用居民身体与施工站位的净空要求。
+fn obstructs_worker(terrain: &crate::VoxelWorld, citizens: &[Citizen], cell: IVec3) -> bool {
+    citizens.iter().any(|c| blocks(terrain, cell, c.cell_pos())
+        || c.build_stand().is_some_and(|(_, p)| blocks(terrain, cell, p)))
+}
+
+//沿墙换列时不能占用别人往返取料时预留的工位，也不能在别人的目标上落脚。
+fn wall_target(world: &GameWorld, index: usize, previous: usize, stand: IVec3, height: i32) -> Option<usize> {
+    let site = &world.buildings[index];
+    let plan = &site.plan;
+    if plan.protected(stand) || plan.protected(stand + IVec3::Y)
+        || site.claims(world).any(|(idx, p)| idx != previous
+            && (p == stand || blocks(&world.terrain, site.voxels[idx].world_cell, stand))) { return None; }
+    let last = &site.voxels[previous];
+    //把工位偏移反过来枚举，最多查脚边能挥锤的 65 格，优先砌完当前高度段。
+    super::hammer_stands(IVec3::ZERO).filter_map(|offset| {
+        let cell = stand - offset;
+        let idx = plan.work_at(cell)?;
+        let v = &site.voxels[idx];
+        if v.placed || v.reserved_by.is_some() || v.skip_until > world.sim_time || v.mat != last.mat
+            || !matches!(v.kind, BuildVoxelKind::Wall | BuildVoxelKind::Column)
+            || !plan.can_close(idx) || !plan.retreat.avoids_closure(cell, stand)
+            || !super::structural_support(&world.terrain, cell, v.kind) { return None; }
+        let kind = BuildWorkKind::BuildVoxel { site_id: site.id, idx };
+        super::stations::contact(world, index, kind, stand)?;
+        (!obstructs_worker(&world.terrain, &world.citizens, cell)).then_some(idx)
+    }).min_by_key(|&idx| {
+        let cell = site.voxels[idx].world_cell;
+        (cell.y > plan.work_band(idx, height).0, !plan.ready(idx), cell.y, (cell - last.world_cell).length_squared(), idx)
+    })
+}
+
+//原位无墙格可砌时，只在寻路预算内试走一步。上下梯和台阶都按正常通行规则判断。
+fn continue_wall(world: &GameWorld, index: usize, idx: usize, worker: usize, height: i32, budget: &mut usize)
+    -> Option<(usize, IVec3)> {
+    let c = &world.citizens[worker];
+    if world.buildings[index].leaving_site(&world.terrain, c) || !c.backpack.is_empty()
+        || world.town(c.owner).town_alert || world.current_order(c).0 != crate::PartyOrder::None
+        || !crate::ai::JobCapabilities::for_citizen(world, c).build { return None; }
+    let start = c.cell_pos();
+    let target = |p| wall_target(world, index, idx, p, height);
+    if let Some(next) = target(start) { return Some((next, start)); }
+    if *budget == 0 { return None; }
+    *budget -= 1;
+    let path = crate::pathfinder::nearby_path(&world.terrain, start, |from, _| from == start,
+        |p| p != start && target(p).is_some())?;
+    let stand = *path.last()?;
+    Some((target(stand)?, stand))
+}
+
 //空闲居民挡住最后一个砌块时，请他离开墙线，正在工作的居民仍按自己的任务移动。
 fn clear_stand(world: &mut GameWorld, index: usize, target: IVec3, budget: &mut usize) {
     let site = &world.buildings[index];
@@ -140,10 +190,7 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
     let (origin, kind, mat) = (primary.world_cell, primary.kind, primary.mat);
     site.prepare_plan(&world.terrain, &world.resources);
     if !site.plan.can_close(idx) { return false; }
-    let occupied = |cell| world.citizens.iter().any(|c| {
-        let covers = |feet| blocks(&world.terrain, cell, feet);
-        covers(c.cell_pos()) || c.build_stand().is_some_and(|(_, pos)| covers(pos))
-    });
+    let occupied = |cell| obstructs_worker(&world.terrain, &world.citizens, cell);
     if occupied(origin) {
         site.voxels[idx].skip_until = world.sim_time + 0.5;
         if *budget > 0 { clear_stand(world, index, origin, budget); }
@@ -215,16 +262,29 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     world.encounter_subject(worker, crate::survival::TalkSubject::Building);
 
-    if count < rate { return false; }
-    let Some(&next) = batch.get(rate) else { return false; };
-    let site = &mut world.buildings[index];
-    let v = &mut site.voxels[next];
-    if !site.free_build && world.citizens[worker].carrying.is_none()
-        || !super::hammer_path(&world.terrain, stand, v.world_cell)
-        || !super::structural_support(&world.terrain, v.world_cell, v.kind) { return false; }
+    let site = &world.buildings[index];
+    if !site.free_build && world.citizens[worker].carrying.is_none() { return false; }
+    let same_batch = batch.get(rate).copied().filter(|&i| {
+        let v = &site.voxels[i];
+        count == rate && super::hammer_path(&world.terrain, stand, v.world_cell)
+            && super::structural_support(&world.terrain, v.world_cell, v.kind)
+    });
+    let (next, next_stand) = if let Some(next) = same_batch {
+        (next, stand)
+    } else if matches!(kind, BuildVoxelKind::Wall | BuildVoxelKind::Column) {
+        let height = world.resources.construction_rules().height[tier];
+        let Some(work) = continue_wall(world, index, idx, worker, height, budget) else { return false; };
+        work
+    } else { return false; };
+    let v = &mut world.buildings[index].voxels[next];
     v.reserved_by = Some(who);
-    world.citizens[worker].task = CitizenTask::BuildWork {
-        stand,
+    let c = &mut world.citizens[worker];
+    if next_stand != stand {
+        c.path.push_back(next_stand);
+        c.held_tool = None;
+    }
+    c.task = CitizenTask::BuildWork {
+        stand: next_stand,
         kind: BuildWorkKind::BuildVoxel { site_id, idx: next },
         target_pos: v.world_cell.as_vec3() + Vec3::splat(0.5),
         remaining: duration,

@@ -1,5 +1,5 @@
 use glam::IVec2;
-use sh_assets::palette::{BiomeKind, BiomePalette, Season};
+use sh_assets::palette::{BiomeKind, Climate, BiomePalette, Season};
 
 use crate::entity::{CitizenRace, HumanAppearanceSpec, OutfitStyle};
 use crate::voxel_world::{
@@ -9,6 +9,7 @@ use crate::voxel_world::{
 use sh_assets::vanilla::VanillaData;
 
 mod landing;
+mod props;
 mod population;
 pub(crate) use population::{distribution, roll_attributes, roll_traits};
 
@@ -84,9 +85,9 @@ impl KingdomKind {
 
     pub fn preferred_biome(self) -> BiomeKind {
         match self {
-            KingdomKind::Ascendancy => BiomeKind::Temperate,
-            KingdomKind::RayyasChildren => BiomeKind::Desert,
-            KingdomKind::NorthernAlliance => BiomeKind::Arctic,
+            KingdomKind::Ascendancy => BiomeKind::TEMPERATE,
+            KingdomKind::RayyasChildren => BiomeKind::DESERT,
+            KingdomKind::NorthernAlliance => BiomeKind::ARCTIC,
         }
     }
 
@@ -575,10 +576,10 @@ impl EmbarkConfig {
 
     //世界生成前按同一套编号表校验存档和联机快照。
     pub fn from_snapshot(seed: u32, town_name: String, landing_norm: [f32; 2],
-        kingdom: u8, biome: u8, mode: u8, season: u8) -> Result<Self, &'static str> {
+        kingdom: u8, biome: u8, mode: u8, season: u8, resources: &sh_assets::defs::ResourceCatalog) -> Result<Self, &'static str> {
         Ok(Self {
             kingdom: *KingdomKind::ALL.get(kingdom as usize).ok_or("王国编号无效")?,
-            biome: *BiomeKind::ALL.get(biome as usize).ok_or("生态编号无效")?,
+            biome: resources.biomes.get(biome as usize).ok_or("生态编号无效")?.kind,
             game_mode: *GameModeKind::ALL.get(mode as usize).ok_or("难度编号无效")?,
             starting_season: *Season::ALL.get(season as usize).ok_or("季节编号无效")?,
             landing_norm,
@@ -591,8 +592,8 @@ impl EmbarkConfig {
     fn settings(seed: u32, default_colony_scale: usize) -> Self {
         Self {
             kingdom: KingdomKind::Ascendancy,
-            biome: BiomeKind::Temperate,
-            starting_season: BiomeKind::Temperate.default_season(),
+            biome: BiomeKind::TEMPERATE,
+            starting_season: BiomeKind::TEMPERATE.default_season(),
             game_mode: GameModeKind::Normal,
             loadout: LoadoutKind::FoodForDays,
             loadout_key: LoadoutKind::FoodForDays.key().to_string(),
@@ -970,10 +971,10 @@ impl WorldMapPreview {
         }
 
         // 严格对齐原版 biome.lua + map.js：水域 #1CBFFF、平原泥土盆地 vs 草地、丘陵两阶、6 层山岩与林木点阵
-        let tree_rgb: [u8; 3] = match biome {
-            BiomeKind::Temperate => [38, 72, 44],
-            BiomeKind::Desert => [94, 122, 58],
-            BiomeKind::Arctic => [46, 86, 84],
+        let tree_rgb: [u8; 3] = match biome.climate {
+            Climate::Temperate => [38, 72, 44],
+            Climate::Desert => [94, 122, 58],
+            Climate::Arctic => [46, 86, 84],
         };
         let plains_max = profile.plains_max();
         let hill_base = profile.hill_base();
@@ -1097,64 +1098,64 @@ impl WorldMapPreview {
         let mtn_r = mountains as f32 / t;
         let forest_avg = forest_sum as f32 / t;
 
-        let (terrain_label, terrain_desc) = match (self.biome, center_kind) {
-            (BiomeKind::Desert, TerrainKind::Water) => (
+        let (terrain_label, terrain_desc) = match (self.biome.climate, center_kind) {
+            (Climate::Desert, TerrainKind::Water) => (
                 "沙漠绿洲",
                 "干热沙原中极为珍贵的绿洲水域，临近水岸利于引水农耕与采集仙人掌果。",
             ),
-            (BiomeKind::Desert, TerrainKind::Mountains) if center_elev >= self.peak_threshold => (
+            (Climate::Desert, TerrainKind::Mountains) if center_elev >= self.peak_threshold => (
                 "赤岩高峰",
                 "高耸风化的赤红岩峰，富含陶土、铜锡铁矿与石脉，易守难攻但林木稀少。",
             ),
-            (BiomeKind::Desert, TerrainKind::Mountains) => (
+            (Climate::Desert, TerrainKind::Mountains) => (
                 "红砂峡谷",
                 "层叠赤石崖壁与砂岩台地，矿藏与黏土储量丰厚，适合发展瑞亚陶艺与采矿。",
             ),
-            (BiomeKind::Desert, TerrainKind::Foothills) => (
+            (Climate::Desert, TerrainKind::Foothills) => (
                 "赤土台地",
                 "地势错落的沙漠低丘，兼顾红陶黏土、石料矿脉与开阔商道营地。",
             ),
-            (BiomeKind::Desert, TerrainKind::Plains) => (
+            (Climate::Desert, TerrainKind::Plains) => (
                 "广袤沙原",
                 "平坦开阔的金色沙地与金合欢稀疏林地，利于规划大型沙漠集市与陶房。",
             ),
-            (BiomeKind::Arctic, TerrainKind::Water) => (
+            (Climate::Arctic, TerrainKind::Water) => (
                 "冰川冻湖",
                 "寒风拂过的极地冰湖，湖岸林木与野生鹿群较集中，但冬季严寒刺骨。",
             ),
-            (BiomeKind::Arctic, TerrainKind::Mountains) if center_elev >= self.peak_threshold => (
+            (Climate::Arctic, TerrainKind::Mountains) if center_elev >= self.peak_threshold => (
                 "极地雪峰",
                 "覆雪玄武岩险峰，蕴藏巨量矿石与建筑石材，是北境要塞的天然屏障。",
             ),
-            (BiomeKind::Arctic, TerrainKind::Mountains) => (
+            (Climate::Arctic, TerrainKind::Mountains) => (
                 "玄武冰山",
                 "陡峭冷峻的雪岩山地，石料与矿脉极为充沛，适合北境石匠依托岩壁筑城。",
             ),
-            (BiomeKind::Arctic, TerrainKind::Foothills) => (
+            (Climate::Arctic, TerrainKind::Foothills) => (
                 "冻土丘陵",
                 "覆雪冷杉与玄武岩阶地交织，兼顾木材、矿脉与野生猎物。",
             ),
-            (BiomeKind::Arctic, TerrainKind::Plains) => (
+            (Climate::Arctic, TerrainKind::Plains) => (
                 "雪原苔原",
                 "宽阔平坦的霜雪苔原与针叶林地，开局最易铺开营地与暖炉聚落。",
             ),
-            (BiomeKind::Temperate, TerrainKind::Water) => (
+            (Climate::Temperate, TerrainKind::Water) => (
                 "湖泊水域",
                 "紧邻清澈湖岸，水源与野生动植物丰富，落脚点将自动选在临水高地。",
             ),
-            (BiomeKind::Temperate, TerrainKind::Mountains) if center_elev >= self.peak_threshold => (
+            (Climate::Temperate, TerrainKind::Mountains) if center_elev >= self.peak_threshold => (
                 "险峻山峰",
                 "高耸的阶梯岩峰，裸露岩层蕴含海量石料与矿藏，适合打造要塞山城。",
             ),
-            (BiomeKind::Temperate, TerrainKind::Mountains) => (
+            (Climate::Temperate, TerrainKind::Mountains) => (
                 "层岩山地",
                 "多级岩阶山地，石材与矿脉极为充沛，但建城平地与林木相对紧俏。",
             ),
-            (BiomeKind::Temperate, TerrainKind::Foothills) => (
+            (Climate::Temperate, TerrainKind::Foothills) => (
                 "阶梯丘陵",
                 "高台草阶与山脚交错，兼具开阔建城台地、林木与石料矿藏，攻守平衡。",
             ),
-            (BiomeKind::Temperate, TerrainKind::Plains) => (
+            (Climate::Temperate, TerrainKind::Plains) => (
                 "开阔平原",
                 "宽广平坦的阶梯草甸与林地，土壤肥沃、建城空间极佳，最适合稳步扩张。",
             ),

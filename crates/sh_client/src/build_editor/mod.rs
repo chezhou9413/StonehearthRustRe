@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
+use sh_assets::defs::ResourceCatalog;
 use sh_assets::building_template::{
     BlueprintFixture, BlueprintVoxel, BuildMaterial, BuildVoxelKind, CompiledBlueprint, TemplateMeta,
     WallView,
@@ -67,6 +68,8 @@ struct SavedTemplateFixture {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SavedTemplateFile {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    material_tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     design: Option<sh_assets::building_template::design::Design>,
     id: String,
@@ -75,6 +78,32 @@ struct SavedTemplateFile {
     sunk_floor: bool,
     voxels: Vec<SavedTemplateVoxel>,
     fixtures: Vec<SavedTemplateFixture>,
+}
+
+impl SavedTemplateFile {
+    //模板可以跨城镇复用。只为实际用到的扩展建材要求相同标签，编号按当前目录重排。
+    fn bind_materials(&mut self, resources: &ResourceCatalog) -> Result<(), String> {
+        let slots: Vec<_> = self.material_tags.iter().map(|tag| {
+            resources.building_materials().find(|&mat| resources.building_resource(mat).tag == *tag)
+        }).collect();
+        let bind = |mat: &mut BuildMaterial| -> Result<(), String> {
+            if let BuildMaterial::Extra(index) = *mat {
+                let i = usize::from(index);
+                *mat = slots.get(i).ok_or_else(|| format!("缺少扩展建材 {i} 的标签"))?
+                    .ok_or_else(|| format!("未启用建材 {}", self.material_tags[i]))?;
+            }
+            Ok(())
+        };
+        for v in &mut self.voxels { bind(&mut v.mat)?; }
+        if let Some(design) = &mut self.design {
+            for (_, v) in &mut design.portal_fill { bind(&mut v.mat)?; }
+            for roof in &mut design.roofs {
+                for (_, v) in &mut roof.edits { if let Some(v) = v { bind(&mut v.mat)?; } }
+                for (_, v) in &mut roof.wall_edits { if let Some(v) = v { bind(&mut v.mat)?; } }
+            }
+        }
+        Ok(())
+    }
 }
 
 // 返回自定义建筑模板存储目录
@@ -86,8 +115,11 @@ pub fn custom_templates_dir(project_root: &Path) -> PathBuf {
 pub fn save_custom_template(
     project_root: &Path,
     bp: &CompiledBlueprint,
+    resources: &ResourceCatalog,
 ) -> Result<PathBuf, String> {
     let doc = SavedTemplateFile {
+        material_tags: resources.building_materials().skip(BuildMaterial::CORE.len())
+            .map(|mat| resources.building_resource(mat).tag.clone()).collect(),
         design: bp.design.clone(),
         id: String::new(),
         display_name: bp.display_name.clone(),
@@ -155,7 +187,7 @@ pub fn delete_custom_template(project_root: &Path, template_id: &str) -> Result<
 }
 
 //以文件名区分同名和复制的模板，保证选择、缩略图和删除操作指向同一份文件。
-pub fn load_saved_templates(project_root: &Path) -> Vec<CompiledBlueprint> {
+pub fn load_saved_templates(project_root: &Path, resources: &ResourceCatalog) -> Vec<CompiledBlueprint> {
     let dir = custom_templates_dir(project_root);
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -182,10 +214,14 @@ pub fn load_saved_templates(project_root: &Path) -> Vec<CompiledBlueprint> {
             Ok(raw) => raw,
             Err(e) => { log::warn!("读取建筑模板 {} 失败，{e}", p.display()); continue; }
         };
-        let doc = match serde_json::from_str::<SavedTemplateFile>(&raw) {
+        let mut doc = match serde_json::from_str::<SavedTemplateFile>(&raw) {
             Ok(doc) => doc,
             Err(e) => { log::warn!("解析建筑模板 {} 失败，{e}", p.display()); continue; }
         };
+        if let Err(e) = doc.bind_materials(resources) {
+            log::warn!("无法加载建筑模板 {}，{e}", p.display());
+            continue;
+        }
         let voxels: Vec<BlueprintVoxel> = doc
             .voxels
             .into_iter()

@@ -154,6 +154,7 @@ impl GameWorld {
                     _ => None,
                 },
                 CitizenTask::ModWork { activity, .. } if Some(c.id) != collector => activity.box_pickup(),
+                CitizenTask::ConsumeNeed(work) if Some(c.id) != collector => work.box_pickup(),
                 CitizenTask::CollectGear(p) if Some(c.id) != collector => p.box_pickup(),
                 CitizenTask::HealPatient { pickup: Some(p), .. } if Some(c.id) != collector => match p.source {
                     Source::Container(id, q) => Some((id, p.kind, q)),

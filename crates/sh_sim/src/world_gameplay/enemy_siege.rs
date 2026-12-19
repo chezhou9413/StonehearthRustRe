@@ -53,7 +53,29 @@ impl GameWorld {
         }
     }
 
-    //设施被毁只释放一次占地和派工。守护任务按原有剧情条件判断胜败。
+    //战损和耗尽共用一次占地与派工清理。名额按设施注销前的状态判断。
+    fn destroy_siege_fixture(&mut self, index: usize) {
+        let f = &self.furniture[index];
+        let replace = f.gizmo.filter(|g| !self.dismantling_fixture(f)
+            && self.placement_limit(f.owner, g.kind).is_none());
+        let removed = self.remove_furniture_raw(index);
+        if let Some(gizmo) = replace {
+            self.request_gizmo_replacement(&removed, gizmo.kind);
+        }
+        self.refresh_town_caps(removed.owner);
+        self.ledger.mark_dirty();
+        self.events.push(SimEvent::ObjectDestroyed { pos: removed.pos });
+    }
+
+    //结算完本轮接触再移除机关。注销时可能同时移除搬迁蓝图，不能沿用旧下标。
+    pub(super) fn remove_spent_gizmos(&mut self, ids: Vec<u32>) {
+        for id in ids {
+            let index = self.furniture.iter().position(|f| f.id == id).expect("耗尽的机关仍在现场");
+            self.destroy_siege_fixture(index);
+        }
+    }
+
+    //遭到攻击时分别结算设施损伤和剧情守护目标的生命。
     pub(crate) fn hit_siege_target(&mut self, target: SiegeTarget, damage: f32, feet: Vec3, contact: Vec3, pierce: f32) {
         match target {
             SiegeTarget::Fixture { id, cell } => {
@@ -62,17 +84,7 @@ impl GameWorld {
                 if Objective::fixture(f).is_none() { return; }
                 f.hp = (f.hp - damage).max(0.0);
                 if f.hp <= 0.0 {
-                    //原版在销毁事件中检查名额，此时原件尚未从城镇注销。
-                    let f = &self.furniture[i];
-                    let replace = f.gizmo.filter(|g| !self.dismantling_fixture(f)
-                        && self.placement_limit(f.owner, g.kind).is_none());
-                    let removed = self.remove_furniture_raw(i);
-                    if let Some(gizmo) = replace {
-                        self.request_gizmo_replacement(&removed, gizmo.kind);
-                    }
-                    self.refresh_town_caps(removed.owner);
-                    self.ledger.mark_dirty();
-                    self.events.push(SimEvent::ObjectDestroyed { pos: removed.pos });
+                    self.destroy_siege_fixture(i);
                 } else if damage > 0.0 {
                     self.request_repair(i);
                 }

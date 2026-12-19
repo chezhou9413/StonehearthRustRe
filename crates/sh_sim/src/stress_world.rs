@@ -78,7 +78,7 @@ impl GameWorld {
             resources: resources.clone(),
             crops,
             kingdom: KingdomKind::Ascendancy,
-            biome: BiomeKind::Temperate,
+            biome: BiomeKind::TEMPERATE,
             game_mode: GameModeKind::Peaceful,
             town_name: town_name.to_string(),
             world_seed: seed,
@@ -97,6 +97,7 @@ impl GameWorld {
             growing_saplings: Vec::new(),
             buildings: Vec::new(),
             furniture: Vec::new(),
+            mechanical: Default::default(),
             citizens: Vec::new(),
             events: Vec::new(),
             mod_counters: HashMap::new(),
@@ -176,7 +177,7 @@ impl GameWorld {
             failed_scratch: Vec::new(),
             rev_world_state: 1,
             stockpile_lookup: Default::default(),
-            farm_lookup: HashSet::new(),
+            farm_lookup: Default::default(),
             dispatch_cursor: 0,
             job_requests: Default::default(),
             labor_requests: Default::default(),
@@ -200,7 +201,7 @@ impl GameWorld {
 
         // 1. 中央广场营火、旗帜、6 座大型仓储区与起始原木石料物资
         on_progress(0.24, "正在规划中央广场与六座大型仓储堆场...");
-        world.populate_camp_props(0, IVec3::new(cx, camp_y, cz), IVec3::new(cx, camp_y, cz + 5));
+        world.populate_camp_props(0, IVec3::new(cx, camp_y, cz), IVec3::new(cx, camp_y, cz + 5), 0);
         let stockpiles = [
             (IVec2::new(cx - 26, cz - 14), IVec2::new(cx - 8, cz - 4)),
             (IVec2::new(cx + 8, cz - 14), IVec2::new(cx + 26, cz - 4)),
@@ -334,7 +335,7 @@ impl GameWorld {
                 let grid_key = (x / cell_step, z / cell_step);
                 if occupied.contains(&grid_key)
                     || self.surface_stockpile_at(x, z)
-                    || self.farm_lookup.contains(&(x, z))
+                    || self.terrain.surface_y(x, z).is_some_and(|y| self.farm_lookup.contains_key(&IVec3::new(x, y + 1, z)))
                 {
                     continue;
                 }
@@ -352,7 +353,7 @@ impl GameWorld {
                     _ => {
                         let variant = (self.next_rand_u32() % 6) as usize;
                         let data = self.resources.vanilla.as_ref().expect("采集场景需要群系石堆表");
-                        let terrain = &data.vegetation[self.biome as usize];
+                        let terrain = &data.vegetation[self.biome.slot as usize];
                         let species = terrain.sites[usize::from(terrain.rock_sites[variant])].species;
                         let rock = &data.landmarks.flora[usize::from(species)];
                         (HarvestKind::flora(species, rock, 0.0), rock.scale)

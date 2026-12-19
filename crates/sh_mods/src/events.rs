@@ -11,6 +11,7 @@ fn point(event: &SimEvent) -> Option<Point> {
         SimEvent::FarmCropPlanted { .. } => Point::CropPlanted,
         SimEvent::FarmCropGrown { mature: true, .. } => Point::CropGrown,
         SimEvent::FarmCropHarvested { .. } => Point::CropHarvested,
+        SimEvent::FarmWaterChanged { .. } => Point::FarmWaterChanged,
         SimEvent::BuildingPlaced { .. } => Point::BuildingPlaced,
         SimEvent::BuildingCompleted { .. } => Point::BuildingCompleted,
         SimEvent::FurnitureBuilt { .. } => Point::FurnitureBuilt,
@@ -41,10 +42,10 @@ impl ModRuntime {
         let slow = !self.native.hooks(Point::SlowTick).is_empty();
         let planners = !self.native.hooks(Point::WorkPlanner).is_empty();
         let combat = !self.native.hooks(Point::CombatPlanner).is_empty();
-        let battle_events = [Point::SkillCast, Point::CombatHit, Point::StatusChanged].into_iter()
+        let notices = [Point::SkillCast, Point::CombatHit, Point::StatusChanged, Point::NeedChanged, Point::CraftBatchCompleted].into_iter()
             .any(|point| !self.native.hooks(point).is_empty());
-        if !self.listens && !slow && !planners && !combat && !battle_events && self.native.hooks(Point::Story).is_empty()
-            && world.mod_state.timers.is_empty() && world.mod_state.battle_events.is_empty()
+        if !self.listens && !slow && !planners && !combat && !notices && self.native.hooks(Point::Story).is_empty()
+            && world.mod_state.timers.is_empty() && world.mod_state.notices.is_empty()
             && world.mod_state.component_events.is_empty() {
             return world.tick_observed(dt, before, |_| {});
         }
@@ -57,8 +58,8 @@ impl ModRuntime {
             queue.truncate(old);
         }
         let ticks = world.tick_observed(dt, before, |w| {
-            //先截取本步通知，DLL 引发的二次战斗事件留到下一步。
-            let battle_events = std::mem::take(&mut w.mod_state.battle_events);
+            //先截取本步通知，回调引发的后续事件留到下一步。
+            let pending = std::mem::take(&mut w.mod_state.notices);
             //同一处理器再次修改组件时，后续通知留到下一个固定步。
             for change in std::mem::take(&mut w.mod_state.component_events) {
                 let mut call = Call::new(&change.component, change.operation.into());
@@ -67,7 +68,7 @@ impl ModRuntime {
                 call.args[0] = (change.entity >> 32) as f64;
                 self.emit(w, Point::ComponentChanged, &change.component, call);
             }
-            for event in battle_events {
+            for event in pending {
                 let mut call = Call::new(&event.subject, event.input);
                 call.owner = event.owner.into();
                 call.actor = event.actor;
@@ -153,6 +154,7 @@ impl ModRuntime {
                 SimEvent::FarmCropPlanted { pos, crop } | SimEvent::FarmCropGrown { pos, crop, .. }
                     | SimEvent::FarmCropHarvested { pos, crop, .. } => (crops.get(crop).uri.as_str(), pos),
                 SimEvent::BuildingPlaced { pos, .. } | SimEvent::BuildingCompleted { pos, .. }
+                    | SimEvent::FarmWaterChanged { pos, .. }
                     | SimEvent::FurnitureBuilt { pos, .. } => ("", pos),
                 SimEvent::CitizenPromoted { pos, job, .. } | SimEvent::ItemCrafted { pos, job, .. }
                     | SimEvent::CitizenLevelUp { pos, job, .. } | SimEvent::ModWorkFinished { pos, job, .. } => (job.alias(&resources), pos),
@@ -176,6 +178,12 @@ impl ModRuntime {
             let mut call = Call::new(key, 0.0);
             call.pos = pos.to_array();
             match ev {
+                SimEvent::FarmWaterChanged { owner, zone, volume, flooded, .. } => {
+                    call.owner = owner.into();
+                    call.actor = zone;
+                    call.input = volume.into();
+                    call.args[0] = flooded.into();
+                }
                 SimEvent::BuildingPlaced { site_id, owner, .. } | SimEvent::BuildingCompleted { site_id, owner, .. } => {
                     call.actor = site_id;
                     call.owner = owner.into();
@@ -211,7 +219,13 @@ impl ModRuntime {
                     }
                 }
                 SimEvent::TownTierUp { owner, tier, .. } => { call.owner = owner.into(); call.level = tier.into(); }
-                SimEvent::TownAlertToggled { owner, active } | SimEvent::ShopTraded { owner, success: active, .. } => {
+                SimEvent::ShopTraded { owner, trader, item, units, gold, success, .. } => {
+                    call.owner = owner.into();
+                    call.input = u8::from(success).into();
+                    call.actor = trader;
+                    call.args = [units.into(), gold.into(), item.map_or(-1.0, |id| id.0.into()), 0.0];
+                }
+                SimEvent::TownAlertToggled { owner, active } => {
                     call.owner = owner.into();
                     call.input = u8::from(active).into();
                 }

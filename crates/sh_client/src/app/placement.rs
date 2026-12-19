@@ -20,7 +20,7 @@ pub(super) fn submit(state: &mut RunningState, cell: IVec3, yaw: f32) {
     let tool = state.tool;
     let uri = match tool {
         ToolMode::MoveFurniture(id) => state.world.furniture.iter().find(|f| f.id == id).map(|f| f.uri.clone()),
-        ToolMode::PlaceFurniture => state.ui_state.selected_furniture_uri.clone(),
+        ToolMode::PlaceFurniture | ToolMode::MovePlant(_) => state.ui_state.selected_furniture_uri.clone(),
         _ => None,
     };
     let Some(uri) = uri else { return; };
@@ -34,7 +34,9 @@ pub(super) fn submit(state: &mut RunningState, cell: IVec3, yaw: f32) {
             return;
         }
         remote.furniture_result = None;
-        let command = if let ToolMode::MoveFurniture(furniture_id) = tool {
+        let command = if let ToolMode::MovePlant(node_id) = tool {
+            PlayerCommand::MovePlant { node_id, cell: cell.to_array(), yaw }
+        } else if let ToolMode::MoveFurniture(furniture_id) = tool {
             PlayerCommand::FurnitureControl { furniture_id, op: 5, cell: cell.to_array(), yaw, target_id: 0 }
         } else {
             PlayerCommand::PlaceStandaloneFurniture { uri: uri.clone(), cell: cell.to_array(), yaw, instant, source }
@@ -42,7 +44,9 @@ pub(super) fn submit(state: &mut RunningState, cell: IVec3, yaw: f32) {
         remote.send_command(command);
         state.pending_placement = Some(Pending { tool, uri, source, instant });
     } else {
-        let result = if let ToolMode::MoveFurniture(id) = tool {
+        let result = if let ToolMode::MovePlant(id) = tool {
+            state.world.move_plant(0, id, cell, yaw)
+        } else if let ToolMode::MoveFurniture(id) = tool {
             state.world.move_furniture(0, id, cell, yaw)
         } else {
             state.world.submit_placement(0, uri, cell, yaw, instant, source)
@@ -60,7 +64,7 @@ pub(super) fn receive_confirmation(state: &mut RunningState) {
         return;
     };
     let active = state.tool == request.tool && match request.tool {
-        ToolMode::MoveFurniture(_) => true,
+        ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_) => true,
         _ => state.ui_state.selected_furniture_uri.as_ref() == Some(&request.uri)
             && state.ui_state.selected_furniture_source == request.source
             && (state.ui_state.dev_god_mode && request.source.is_none()) == request.instant,
@@ -108,7 +112,7 @@ impl RunningState {
     pub(super) fn furniture_target(&self) -> Option<super::FurniturePreview> {
         let moving = match self.tool {
             ToolMode::MoveFurniture(id) => Some(id),
-            ToolMode::PlaceFurniture => None,
+            ToolMode::PlaceFurniture | ToolMode::MovePlant(_) => None,
             _ => return None,
         };
         let original = match moving {
@@ -130,7 +134,7 @@ impl RunningState {
             self.ui_state.placement_rot_steps.rem_euclid(4) as f32 * std::f32::consts::FRAC_PI_2
         };
         let owner = self.remote_client.as_ref().map_or(0, |r| r.local_player_id);
-        let instant = moving.is_none() && self.ui_state.dev_god_mode && self.ui_state.selected_furniture_source.is_none();
+        let instant = self.tool == ToolMode::PlaceFurniture && self.ui_state.dev_god_mode && self.ui_state.selected_furniture_source.is_none();
         let problem = if meta.open_loot || (!instant && moving.is_none() && spec.hide_placement_ui) {
             Some(PlacementError::Unavailable.message())
         } else if instant {
@@ -145,7 +149,9 @@ impl RunningState {
             }
         } else {
             self.world.installation_problem(kind, cell, yaw, moving, Some(hit.normal), None).or_else(|| {
-                if let Some(f) = original {
+                if let ToolMode::MovePlant(id) = self.tool {
+                    (self.world.movable_plant(owner, id) != Some(kind)).then(|| PlacementError::MoveUnavailable.message())
+                } else if let Some(f) = original {
                     (!self.world.can_move_furniture(owner, f)).then(|| PlacementError::MoveUnavailable.message())
                 } else {
                     self.world.placement_limit(owner, kind).map(PlacementError::message)

@@ -338,7 +338,7 @@ impl ParticleSystem {
                 }
             }
             //作物生长直接切换模型，采摘动作只播放人物动画。
-            SimEvent::FarmSoilTilled { .. } | SimEvent::FarmCropPlanted { .. }
+            SimEvent::FarmWaterChanged { .. } | SimEvent::FarmSoilTilled { .. } | SimEvent::FarmCropPlanted { .. }
             | SimEvent::FarmCropGrown { .. } | SimEvent::FarmCropHarvested { .. } => {}
             SimEvent::BuildHammerHit { pos, yaw, at, .. } => {
                 self.effects.hammer[0].hammer_hit(&mut self.active_emitters, pos, yaw, at);

@@ -3,7 +3,7 @@ mod debris;
 use std::collections::{BTreeMap, HashSet};
 
 use glam::IVec3;
-use sh_assets::building_template::{BuildMaterial, BuildVoxelKind};
+use sh_assets::building_template::BuildVoxelKind;
 
 use super::{ConstructionPhase, ConstructionSite, GameWorld, SimEvent};
 
@@ -201,8 +201,8 @@ fn dismantle(world: &mut GameWorld, index: usize, mode: Removal) {
 struct Structure {
     min: IVec3,
     max: IVec3,
-    before: [usize; 4],
-    removed: [usize; 4],
+    before: Vec<usize>,
+    removed: Vec<usize>,
 }
 
 //从底边最高的构件开始，一次只取同一标高的一批。
@@ -212,14 +212,15 @@ fn remove_structures(world: &mut GameWorld, index: usize, mode: &Removal, stands
     let rules = &world.resources.construction_rules().completion;
     let percent = usize::from(rules.refund_percent);
     let width = rules.debris_section_width;
+    let slots = world.resources.building_materials().len();
     let mut groups = BTreeMap::new();
     for v in &site.voxels {
-        let s = groups.entry(v.structure).or_insert(Structure {
-            min: v.world_cell, max: v.world_cell, before: [0; 4], removed: [0; 4],
+        let s = groups.entry(v.structure).or_insert_with(|| Structure {
+            min: v.world_cell, max: v.world_cell, before: vec![0; slots], removed: vec![0; slots],
         });
         s.min = s.min.min(v.world_cell);
         s.max = s.max.max(v.world_cell);
-        s.before[v.mat as usize] += 1;
+        s.before[v.mat.slot()] += 1;
     }
     let Some(layer) = groups.values().map(|s| s.min.y).max() else { return; };
     let (lo, hi) = site.bounds_xz();
@@ -246,7 +247,7 @@ fn remove_structures(world: &mut GameWorld, index: usize, mode: &Removal, stands
             _ => {}
         }
         let p = v.world_cell;
-        s.removed[v.mat as usize] += 1;
+        s.removed[v.mat.slot()] += 1;
         if !shared_solids.contains(&p) {
             stands.insert(p + IVec3::Y);
             world.terrain.remove_built_solid(p);
@@ -262,17 +263,17 @@ fn remove_structures(world: &mut GameWorld, index: usize, mode: &Removal, stands
     world.buildings[index].voxels = voxels;
     sections.emit(&mut world.events);
     if free { return; }
-    let mut refunds = BTreeMap::<i32, [usize; 4]>::new();
+    let mut refunds = BTreeMap::<i32, Vec<usize>>::new();
     for s in groups.values() {
-        if s.removed == [0; 4] { continue; }
-        let batch = refunds.entry(s.min.y).or_default();
-        for i in 0..4 {
+        if s.removed.iter().all(|&n| n == 0) { continue; }
+        let batch = refunds.entry(s.min.y).or_insert_with(|| vec![0; slots]);
+        for i in 0..slots {
             batch[i] += s.before[i] * percent / 100 - (s.before[i] - s.removed[i]) * percent / 100;
         }
     }
     for (y, amounts) in refunds {
-        for mat in BuildMaterial::ALL {
-            let i = mat as usize;
+        for mat in world.resources.building_materials() {
+            let i = mat.slot();
             if amounts[i] == 0 { continue; }
             let s = groups.values().find(|s| s.min.y == y && s.removed[i] != 0).unwrap();
             let mut at = s.min;

@@ -1,7 +1,7 @@
 use glam::{IVec2, IVec3};
 use sh_assets::{building_template::BlueprintFixture, vanilla::items::FurnitureSpec};
 
-use crate::{ConstructionPhase, GameWorld, PropKind};
+use crate::{ConstructionPhase, GameWorld};
 
 //采用包含两端的地面范围做初筛，最终碰撞只看实际占用的格子。
 #[derive(Clone, Copy)]
@@ -83,7 +83,7 @@ impl GameWorld {
     }
 
     //设计中的门窗可能伸出主体边界，支架和未安装的配件需在结构包围盒之外另查。
-    pub(crate) fn site_placement_error(&self, area: Area, replacing: Option<u32>,
+    pub(crate) fn site_placement_error(&self, area: Area, replacing: Option<u32>, moving_prop: Option<u32>,
         test: impl Fn(IVec3) -> bool) -> Option<&'static str> {
         let mut candidates = self.building_candidates(area.min, area.max);
         //未竣工的外挑配件和梯架可能越出主体占地。
@@ -109,21 +109,25 @@ impl GameWorld {
             }
         }
         for prop in &self.props {
-            let cell = prop.pos.floor().as_ivec3();
-            let (radius, h) = match prop.kind { PropKind::CampStandard => (0, 4), PropKind::Firepit => (1, 2) };
-            let center = IVec2::new(cell.x, cell.z);
-            if let Some(a) = area.intersect(center - IVec2::splat(radius), center + IVec2::splat(radius))
-                && (cell.y..cell.y + h).any(|y| a.blocked(y, &test)) { return Some("占地内有营地设施"); }
+            if Some(prop.id) == moving_prop { continue; }
+            let (lo, hi) = prop.kind.bounds(prop.pos.floor().as_ivec3());
+            if let Some(a) = area.intersect(IVec2::new(lo.x, lo.z), IVec2::new(hi.x - 1, hi.z - 1))
+                && (lo.y..hi.y).any(|y| a.blocked(y, &test)) { return Some("占地内有营地设施"); }
         }
         None
     }
 
     //树木长大时也要给预定的工地、未安装的家具和田垄留出空间。
     pub(crate) fn tree_growth_overlaps_plan(&self, min: IVec3, max: IVec3) -> bool {
+        self.box_overlaps_plan(min, max, None)
+    }
+
+    //整块占地的设施与树木共用工地、家具和分区检查，短距离搬迁允许压住自己的原址。
+    pub(crate) fn box_overlaps_plan(&self, min: IVec3, max: IVec3, moving_prop: Option<u32>) -> bool {
         let area = Area { min: IVec2::new(min.x, min.z), max: IVec2::new(max.x - 1, max.z - 1) };
         let contains = |p: IVec3| p.cmpge(min).all() && p.cmplt(max).all();
-        self.zone_placement_error(area, false, contains).is_some()
-            || self.site_placement_error(area, None, contains).is_some()
+        self.zone_placement_error(area, moving_prop.is_some(), contains).is_some()
+            || self.site_placement_error(area, None, moving_prop, contains).is_some()
             || self.furniture.iter().any(|f| {
                 let Some(shape) = f.shape(&self.resources) else { return contains(f.cell) };
                 let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
@@ -142,7 +146,7 @@ impl GameWorld {
         let contains = |p: IVec3| p.cmpge(min).all() && p.cmplt(max).all()
             && spec.rotated_regions(angle).any(|(a, b)| (p - cell).cmpge(a).all() && (p - cell).cmplt(b).all());
         if let Some(e) = self.zone_placement_error(area, false, contains) { return Some(e); }
-        if let Some(e) = self.site_placement_error(area, replacing, contains) { return Some(e); }
+        if let Some(e) = self.site_placement_error(area, replacing, None, contains) { return Some(e); }
         for f in self.furniture.iter().filter(|f| Some(f.id) != moving && Some(f.id) != pending) {
             let blocked = if let Some(other) = f.shape(&self.resources) {
                 let yaw = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
@@ -158,8 +162,13 @@ impl GameWorld {
     }
 
     //草图中的坐标已是世界坐标。原址改图时只忽略当前工地。
-    pub fn draft_item_error(&self, f: &BlueprintFixture, replacing: Option<u32>) -> Option<&'static str> {
-        let spec = self.resources.find(&f.uri).and_then(|id| self.resources.get(id).meta.furniture.as_ref())?;
+    pub fn draft_item_error(&self, f: &BlueprintFixture, replacing: Option<u32>,
+        planned: impl Fn(IVec3) -> bool) -> Option<&'static str> {
+        let id = self.resources.find(&f.uri)?;
+        let spec = self.resources.get(id).meta.furniture.as_ref()?;
+        if let Some(error) = self.fixture_requirement_error(id, f.local_pos, f.rotation_deg, |p| (planned(p), false)) {
+            return Some(error);
+        }
         self.item_placement_error(spec, f.local_pos, f.rotation_deg, replacing, None, None)
     }
 }

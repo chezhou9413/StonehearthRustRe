@@ -201,6 +201,7 @@ impl BuildingDraft {
             let origin = origins.entry(v.structure).or_insert(p);
             *origin = (*origin).min(p);
         }
+        let mat = assets.brushes.material_for_brush(brush, tab.kind());
         for (&p, v) in next.voxels.iter_mut().chain(next.layout.portal_fill.iter_mut()) {
             let Some(origin) = origins.get(&v.structure) else { continue };
             if self.block_faces.get(&v.structure).is_some_and(|face| !face.cells.contains(&p)) { continue; }
@@ -225,7 +226,6 @@ impl BuildingDraft {
                 Kind::Wall => cache.sample_color(&assets.vfs, &assets.registry, brush, local.x + local.z, local.y, 0, v.color),
                 _ => cache.sample_color(&assets.vfs, &assets.registry, brush, local.x, local.y, local.z, v.color),
             };
-            let mat = assets.brushes.material_for_brush(brush, kind);
             if v.color != color || v.brush != brush || v.mat != mat {
                 v.color = color;
                 v.brush = brush.into();

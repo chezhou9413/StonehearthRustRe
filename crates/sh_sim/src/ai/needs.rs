@@ -5,11 +5,12 @@ use crate::entity::{Citizen, CitizenTask};
 use crate::world::GameWorld;
 use sh_assets::vanilla::sleep::SleepRules;
 
-//三类个人需求分别测试能否执行，不可用的床位或餐食不阻挡其他需求。
+//个人需求分别测试能否执行，不可用的床位或餐食不阻挡其他需求。
 enum Need {
     Meal,
     Sleep,
     Recovery,
+    Mod(bool),
 }
 
 //原版每个热量区间占一段相同的评分范围，贪吃只会拉长最上面一段。
@@ -69,6 +70,7 @@ pub(crate) fn try_daily_needs(world: &mut GameWorld, i: usize, meals: &MealRules
     }
     let effective = c.effective_sleepiness(&world.resources) + sleep.bedtime_boost(hour, c.has_trait_uri("stonehearth:traits:night_owl"));
     let rest_threshold = c.max_hp * sleep.rest_when_injured;
+    let [regular, urgent] = world.need_scores(i);
     let mut candidates = [
         (Need::Meal, (hunger > 0.0 && hunger >= meal_threshold(c, meals, hour, world.tick_count))
             .then(|| meals.behavior.priority.score(hunger))),
@@ -76,6 +78,8 @@ pub(crate) fn try_daily_needs(world: &mut GameWorld, i: usize, meals: &MealRules
             .then(|| sleep.behavior.sleep_priority.score(sleep.urgency(effective)))),
         (Need::Recovery, (c.hp < rest_threshold)
             .then(|| sleep.behavior.injury_priority.score(1.0 - c.hp / rest_threshold))),
+        (Need::Mod(true), urgent),
+        (Need::Mod(false), regular),
     ];
     candidates.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
     for (need, score) in candidates {
@@ -85,6 +89,7 @@ pub(crate) fn try_daily_needs(world: &mut GameWorld, i: usize, meals: &MealRules
             Need::Meal => crate::survival_tasks::try_begin_eat(world, i),
             Need::Sleep => crate::survival_tasks::try_begin_sleep(world, i, false),
             Need::Recovery => crate::survival_tasks::try_begin_sleep(world, i, true),
+            Need::Mod(urgent) => world.begin_mod_need(i, urgent),
         };
         if started { break; }
     }

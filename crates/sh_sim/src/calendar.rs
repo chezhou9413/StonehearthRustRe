@@ -1,5 +1,5 @@
 use glam::Vec3;
-use sh_assets::palette::{BiomeKind, Season};
+use sh_assets::palette::{BiomeKind, Climate, Season};
 
 // 原版日历换算：ticks_per_second=9 => 1 游戏小时 = 32.4 模拟秒；固定 20Hz 步进 = 0.05s
 pub const SIM_SECONDS_PER_HOUR: f32 = 32.4;
@@ -53,25 +53,30 @@ impl Default for GameCalendar {
 
 impl GameCalendar {
     pub fn new(season: Season) -> Self {
-        Self::new_for_biome(BiomeKind::Temperate, season)
+        Self::new_for_biome(BiomeKind::TEMPERATE, season)
     }
 
     // 按生态季节起始日初始化历法（温带夏开局第21天，沙漠秋开局第42天，极地冬开局第35天）
     pub fn new_for_biome(biome: BiomeKind, season: Season) -> Self {
-        let day_in_year = match (biome, season) {
-            (BiomeKind::Temperate, Season::Spring) => 0,
-            (BiomeKind::Temperate, Season::Summer) => 21,
-            (BiomeKind::Temperate, Season::Autumn) => 42,
-            (BiomeKind::Temperate, Season::Winter) => 63,
-            (BiomeKind::Desert, Season::Spring) => 0,
-            (BiomeKind::Desert, Season::Summer) => 14,
-            (BiomeKind::Desert, Season::Autumn) => 42,
-            (BiomeKind::Desert, Season::Winter) => 70,
-            (BiomeKind::Arctic, Season::Spring) => 0,
-            (BiomeKind::Arctic, Season::Summer) => 7,
-            (BiomeKind::Arctic, Season::Autumn) => 28,
-            (BiomeKind::Arctic, Season::Winter) => 35,
+        let day_in_year = match (biome.climate, season) {
+            (Climate::Temperate, Season::Spring) => 0,
+            (Climate::Temperate, Season::Summer) => 21,
+            (Climate::Temperate, Season::Autumn) => 42,
+            (Climate::Temperate, Season::Winter) => 63,
+            (Climate::Desert, Season::Spring) => 0,
+            (Climate::Desert, Season::Summer) => 14,
+            (Climate::Desert, Season::Autumn) => 42,
+            (Climate::Desert, Season::Winter) => 70,
+            (Climate::Arctic, Season::Spring) => 0,
+            (Climate::Arctic, Season::Summer) => 7,
+            (Climate::Arctic, Season::Autumn) => 28,
+            (Climate::Arctic, Season::Winter) => 35,
         };
+        Self::starting_on(day_in_year)
+    }
+
+    //按照已加载的群系季节表设置开局日期。
+    pub(crate) fn starting_on(day_in_year: u32) -> Self {
         let month = ((day_in_year / DAYS_PER_MONTH as u32) as u8) + 1;
         let day = ((day_in_year % DAYS_PER_MONTH as u32) as u8) + 1;
         Self {
@@ -215,13 +220,13 @@ impl GameCalendar {
         let crossover_fade = 1.0 - (4.0 * blend * (1.0 - blend)) * 0.45;
 
         // 白昼生态×季节基础色（保持原版明朗体素色调）
-        let (day_sky, day_sun) = match (biome, season) {
-            (BiomeKind::Desert, Season::Summer) => ([0.72, 0.85, 0.96], [1.0, 0.94, 0.78]),
-            (BiomeKind::Desert, _) => ([0.66, 0.83, 0.95], [1.0, 0.95, 0.82]),
-            (BiomeKind::Arctic, _) => ([0.62, 0.78, 0.94], [0.92, 0.96, 1.0]),
-            (BiomeKind::Temperate, Season::Autumn) => ([0.58, 0.76, 0.92], [1.0, 0.92, 0.78]),
-            (BiomeKind::Temperate, Season::Winter) => ([0.64, 0.77, 0.90], [0.93, 0.95, 1.0]),
-            (BiomeKind::Temperate, _) => ([0.52, 0.78, 0.97], [1.0, 0.97, 0.88]),
+        let (day_sky, day_sun) = match (biome.climate, season) {
+            (Climate::Desert, Season::Summer) => ([0.72, 0.85, 0.96], [1.0, 0.94, 0.78]),
+            (Climate::Desert, _) => ([0.66, 0.83, 0.95], [1.0, 0.95, 0.82]),
+            (Climate::Arctic, _) => ([0.62, 0.78, 0.94], [0.92, 0.96, 1.0]),
+            (Climate::Temperate, Season::Autumn) => ([0.58, 0.76, 0.92], [1.0, 0.92, 0.78]),
+            (Climate::Temperate, Season::Winter) => ([0.64, 0.77, 0.90], [0.93, 0.95, 1.0]),
+            (Climate::Temperate, _) => ([0.52, 0.78, 0.97], [1.0, 0.97, 0.88]),
         };
         let twilight_sky = [0.76, 0.46, 0.34];
         let twilight_sun = [1.0, 0.64, 0.36];

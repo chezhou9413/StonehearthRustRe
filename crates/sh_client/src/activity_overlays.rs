@@ -173,7 +173,11 @@ impl ActivityOverlays {
         {
             let height =
                 (models.harvest_mesh(node).model_height + 4.0) * node.scale;
-            let layer = if node.clear_permanently {
+            let layer = if node.transplant_target().is_some() {
+                7
+            } else if node.uproot {
+                6
+            } else if node.clear_permanently {
                 4
             } else {
                 match node.kind {

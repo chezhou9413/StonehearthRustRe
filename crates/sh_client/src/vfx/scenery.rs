@@ -15,6 +15,7 @@ pub(super) enum Slot {
     Firepit(u32),
     Workshop(u32),
     Fountain(u32),
+    FixtureState(u32, u16),
     Lamp(u32),
 }
 
@@ -204,6 +205,13 @@ impl ParticleSystem {
         }
 
         for f in world.furniture.iter().filter(|f| f.built) {
+            if let Some(id) = f.visual_state && let Some(tracks) = &effects.fixture_states[id as usize] {
+                let pos = world.resources.fixture_position(&f.uri, f.pos, f.yaw);
+                scenery.sync(Slot::FixtureState(f.id, id), pos, f.yaw, &f.uri, SlotState::None, |out| {
+                    tracks.attach(out, pos, f.yaw, true);
+                });
+                tracks.push_lights(effect_lights, pos, f.yaw);
+            }
             if world.campaigns.titan.owner == Some(f.owner) && f.uri == sh_sim::campaigns_titan::SLAYER {
                 let device = &world.town(f.owner).story.titan;
                 let stage = if device.firing > 0.0 { 2 } else if device.ready() { 1 } else { 0 };

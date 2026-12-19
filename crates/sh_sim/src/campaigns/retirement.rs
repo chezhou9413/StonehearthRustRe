@@ -68,7 +68,7 @@ impl GameWorld {
         self.topology.ensure_fresh(&mut self.terrain);
         self.mod_state.actions.retain(|a| a.0 != owner);
         self.mod_state.stories.retain(|s| s.0 != owner);
-        self.mod_state.battle_events.retain(|e| e.owner != owner);
+        self.mod_state.notices.retain(|e| e.owner != owner);
         self.mod_state.component_events.retain(|e| e.owner != owner);
         self.mod_state.timers.retain(|_, timers| {
             timers.retain(|t| t.owner != owner);

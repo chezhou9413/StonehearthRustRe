@@ -30,7 +30,7 @@ pub(super) fn advance(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usi
         return;
     }
     let (cid, owner, stand) = (worker.id, worker.work_player(), worker.cell_pos());
-    let step = dt * worker.effective_work_speed(&world.resources);
+    let step = dt * worker.effective_work_speed(world);
     if (swing_timer == 0.0 || remaining <= step)
         && (!world.mining_zones.iter().find(|z| z.id == zone_id && z.owner == owner && !z.paused)
             .and_then(|z| z.pending_at(cell).map(|idx| &z.cells[idx]))

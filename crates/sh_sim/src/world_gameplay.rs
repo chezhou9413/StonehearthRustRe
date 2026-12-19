@@ -195,6 +195,7 @@ impl GameWorld {
         //原版腐败服务按整游戏小时批量更新。
         if self.tick_count % crate::calendar::TICKS_PER_HOUR == 0 {
             crate::survival_tasks::spoil_food(self);
+            self.decay_mod_needs();
         }
 
         //周期性采样环境、黑暗与多阶段对话
@@ -267,7 +268,7 @@ impl GameWorld {
             }
             let cycles = c.environment.calorie_cycles(sim_hours, self.world_seed, c.id, meals.behavior.calorie_interval_seconds);
             if cycles > 0 {
-                let burn = c.calorie_burn(meals);
+                let burn = c.calorie_burn(meals) * self.mod_state.resident_effects(&self.resources, c).calorie_rate();
                 //牧师仍会主动找饭吃，饥饿不会触发边进食边自疗的循环。
                 let floor = if c.job == JobId::Cleric { meals.famished } else { meals.minimum };
                 for _ in 0..cycles {
@@ -336,7 +337,8 @@ impl GameWorld {
                     crate::ai::try_daily_needs(self, i, meals, sleep, hour);
                 }
                 if do_mood_tick {
-                    recompute_happiness_with_catalog(&mut self.citizens[i], sim_hours * 20.0, Some(&vanilla), base_happiness);
+                    let effect = self.mod_state.resident_effects(&self.resources, &self.citizens[i]);
+                    recompute_happiness_with_catalog(&mut self.citizens[i], sim_hours * 20.0, Some(&vanilla), base_happiness + effect.happiness);
                 }
                 continue;
             }
@@ -372,7 +374,8 @@ impl GameWorld {
             }
 
             if do_mood_tick {
-                recompute_happiness_with_catalog(&mut self.citizens[i], sim_hours * 20.0, Some(&vanilla), base_happiness);
+                let effect = self.mod_state.resident_effects(&self.resources, &self.citizens[i]);
+                recompute_happiness_with_catalog(&mut self.citizens[i], sim_hours * 20.0, Some(&vanilla), base_happiness + effect.happiness);
             }
         }
 
@@ -700,6 +703,10 @@ impl GameWorld {
             //驻防跟随的是友军。只有点名攻击才覆盖自卫目标，攻移和巡逻本身不指定敌人。
             let attacking = matches!(party_order, crate::PartyOrder::Attack(_));
             let designated = if attacking { target_id } else { None };
+            //点名目标短暂消失时停射，禁止自动改射从旁经过的敌人或营地。
+            let lost = designated.is_some_and(|id| self.spatial.battle_hostiles.get(id)
+                .is_none_or(|j| !self.hostile_in_view(&self.hostiles[j])));
+            let ignore_enemies = ignore_enemies || lost;
             let forced = designated.or_else(|| match stance {
                 CombatStance::Defensive => self.citizens[i].melee.retaliation_target(self.sim_time),
                 _ => None,
@@ -710,7 +717,8 @@ impl GameWorld {
                 && match target {
                     CombatTarget::Wildlife { owner, .. } => !proactive || attacking || ignore_enemies
                         || self.town(owner).town_alert || owner != self.citizens[i].owner,
-                    CombatTarget::Monster(id) => !proactive && forced != Some(id),
+                    CombatTarget::Monster(id) => lost || designated.is_some_and(|enemy| enemy != id)
+                        || !proactive && forced != Some(id),
                     _ => !proactive && !attacking,
                 }
             {
@@ -856,7 +864,7 @@ impl GameWorld {
                         && self.citizens[i].job.is_combat() && matches!(self.citizens[i].task, CitizenTask::Idle | CitizenTask::Fight { .. }) {
                         self.accrue_protection(i, true);
                     }
-                    if target_id.is_none() && matches!(party_order, crate::combat::PartyOrder::Move(_) | crate::combat::PartyOrder::Attack(_)) {
+                    if (target_id.is_none() || lost) && matches!(party_order, crate::combat::PartyOrder::Move(_) | crate::combat::PartyOrder::Attack(_)) {
                         self.finish_position_order(i);
                     }
                     if matches!(self.citizens[i].task, CitizenTask::Fight { .. }) {

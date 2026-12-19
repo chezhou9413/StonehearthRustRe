@@ -13,6 +13,9 @@ use crate::vanilla::materials::MaterialRegistry;
 use crate::vanilla::treasure::{LootTable, TableReader};
 use crate::vfs::ModVfs;
 
+mod renewal;
+pub use renewal::CropRenewal;
+
 // 资源物品大类（兼容旧堆场简类，完整分类由 MaterialMask 承担）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ResourceCategory {
@@ -69,8 +72,16 @@ pub struct ResourceCatalog {
     pub careers: crate::gameplay::CareerRules,
     pub native: std::sync::Arc<crate::native::NativeMods>,
     pub mod_work: Vec<crate::native::WorkPlan>,
+    pub fuels: crate::fuel::Catalog,
+    pub biomes: Vec<crate::biomes::Biome>,
     pub mod_schedule: crate::native::automation::Schedule,
+    pub mechanical: crate::mechanical::Catalog,
+    pub encounters: crate::encounters::Catalog,
     pub components: crate::components::Catalog,
+    pub needs: Vec<crate::needs::Need>,
+    pub water: crate::water::Catalog,
+    pub fixtures: crate::fixtures::Catalog,
+    pub habitats: crate::habitats::Catalog,
     pub abilities: crate::abilities::Catalog,
     pub definition_stamp: u64,
     pub active_mods: Vec<crate::mod_manager::ModVersion>,
@@ -87,6 +98,13 @@ pub struct ResourceCatalog {
 }
 
 impl ResourceCatalog {
+    //内置群系沿用界面名称，扩展群系通过各自的词典显示。
+    pub fn biome_label(&self, biome: BiomeKind) -> &str {
+        if biome.slot < 3 { biome.label() } else {
+            &self.vanilla.as_ref().expect("群系目录已加载").ecology.biome(biome).display_name
+        }
+    }
+
     //所有物品共用本次加载的材质索引。
     pub fn load_with_materials(
         vfs: &ModVfs,
@@ -129,8 +147,16 @@ impl ResourceCatalog {
             vanilla: None,
             native: Default::default(),
             mod_work: Vec::new(),
+            fuels: Default::default(),
+            biomes: Vec::new(),
             mod_schedule: Default::default(),
+            mechanical: Default::default(),
+            encounters: Default::default(),
             components: Default::default(),
+            needs: Vec::new(),
+            water: Default::default(),
+            fixtures: Default::default(),
+            habitats: Default::default(),
             abilities: Default::default(),
             definition_stamp: 0,
             active_mods: Vec::new(),
@@ -189,6 +215,8 @@ pub struct CropDef {
     pub drop_resource: ResourceId,
     //每清理一株独立抽一次，附产物不占用农夫手里的收获篮。
     pub harvest_loot: Option<LootTable>,
+    //留株采收使用独立的结果期，休眠季和落果季由作物定义指定。
+    pub renewal: Option<CropRenewal>,
     pub level_requirement: u8,
     pub is_initial_default: bool,
     //空产物阶段的下标，成熟后没有模型变化的阶段也逐次计时。
@@ -212,7 +240,7 @@ impl CropDef {
 
     #[inline]
     pub fn is_preferred_in_biome(&self, biome: BiomeKind, season: Season) -> bool {
-        match self.preferred_by_biome.get(&biome) {
+        match self.preferred_by_biome.get(&biome).or_else(|| self.preferred_by_biome.get(&biome.base())) {
             Some(list) => list.contains(&season),
             //没有配置该群系的适宜季时全年正常生长。
             None => true,
@@ -243,19 +271,40 @@ impl CropDef {
 pub struct CropCatalog {
     pub items: Vec<CropDef>,
     pub scoring: crate::vanilla::farming::FieldScoring,
+    pub underfarm: Option<Underfarm>,
     key_to_id: HashMap<String, CropId>,
+}
+
+//矿洞种植单独声明地面和作物限制，按作物编号直接查询播种资格。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Underfarm {
+    pub max_side: u8,
+    pub dirt: bool,
+    pub rock: bool,
+    pub allowed: Vec<bool>,
 }
 
 //存档和联机共用目录身份检查，已生成的宝箱还引用营地和财富门槛。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CatalogKeys {
+    building_materials: Vec<(String, ResourceId, u32, Vec<ResourceId>)>,
+    mechanical: crate::mechanical::Catalog,
+    encounters: crate::encounters::Catalog,
+    fuels: crate::fuel::Catalog,
+    biomes: Vec<(String, crate::palette::Climate)>,
     skills: Vec<(String, String)>,
     statuses: Vec<String>,
     components: crate::components::Catalog,
+    needs: Vec<crate::needs::Need>,
+    water: crate::water::Catalog,
+    fixtures: crate::fixtures::Catalog,
+    habitats: crate::habitats::Catalog,
     work: Vec<(String, String, u32, u8, crate::native::WorkPlan)>,
     occupations: Vec<(String, bool, bool)>,
     resources: Vec<(String, String)>,
     crops: Vec<(String, String)>,
+    renewal_seasons: Vec<(CropId, [bool; 4])>,
+    underfarm: Option<Underfarm>,
     golems: Vec<(ResourceId, crate::vanilla::items::GolemJob)>,
     flora: Vec<String>,
     treasures: Vec<ResourceId>,
@@ -281,15 +330,27 @@ impl CatalogKeys {
     //同时保留短键和完整 URI，防止同名物品被另一个模组替换。
     pub fn capture(resources: &ResourceCatalog, crops: &CropCatalog) -> Self {
         Self {
+            building_materials: resources.vanilla.iter().flat_map(|v| &v.construction.rules)
+                .map(|r| (r.tag.clone(), r.id, r.stacks, r.candidates.clone())).collect(),
             skills: resources.abilities.skills.iter().map(|s| (s.id.clone(), s.job.clone())).collect(),
             statuses: resources.abilities.statuses.iter().map(|s| s.id.clone()).collect(),
             components: resources.components.clone(),
+            mechanical: resources.mechanical.clone(),
+            encounters: resources.encounters.clone(),
+            needs: resources.needs.clone(),
+            water: resources.water.clone(),
+            fixtures: resources.fixtures.clone(),
+            habitats: resources.habitats.clone(),
+            fuels: resources.fuels.clone(),
+            biomes: resources.biomes.iter().map(|b| (b.id.clone(), b.kind.climate)).collect(),
             work: work_keys(resources).map(|(id, job, ticks, level, plan)| {
                 (id.to_owned(), job.to_owned(), ticks, level, plan.clone())
             }).collect(),
             occupations: resources.vanilla.as_ref().map(|v| v.jobs.extensions.clone()).unwrap_or_default(),
             resources: resources.items.iter().map(|r| (r.key.clone(), r.uri.clone())).collect(),
             crops: crops.items.iter().map(|c| (c.key.clone(), c.uri.clone())).collect(),
+            renewal_seasons: crops.renewal_seasons().collect(),
+            underfarm: crops.underfarm.clone(),
             golems: resources.items.iter().filter_map(|r| Some((r.id, r.meta.golem?.job))).collect(),
             flora: resources.vanilla.iter().flat_map(|data| &data.landmarks.flora).map(|f| f.node.uri.clone()).collect(),
             treasures: resources.items.iter().filter(|r| r.meta.open_loot).map(|r| r.id).collect(),
@@ -299,7 +360,34 @@ impl CatalogKeys {
 
     //只为第一个差异拼接说明，目录一致时不分配字符串。
     pub fn check(&self, resources: &ResourceCatalog, crops: &CropCatalog) -> Result<(), String> {
+        let building = resources.vanilla.iter().flat_map(|v| &v.construction.rules)
+            .map(|r| (&r.tag, r.id, r.stacks, &r.candidates));
+        if !self.building_materials.iter().map(|(tag, id, n, ids)| (tag, *id, *n, ids)).eq(building) {
+            return Err("建材标签、顺序、每件格数或适用物品不一致，请恢复相同的建材定义。".into());
+        }
+        if self.mechanical != resources.mechanical {
+            return Err("机械端口、动力或自动生产配方已变化，请恢复相同的机械定义。".into());
+        }
+        if self.encounters != resources.encounters {
+            return Err("模组商人或交付委托已变化，请恢复相同的剧情定义。".into());
+        }
+        if !self.biomes.iter().map(|(id, c)| (id, c)).eq(resources.biomes.iter().map(|b| (&b.id, &b.kind.climate))) {
+            return Err("群系标识、顺序或气候原型不一致".into());
+        }
+        if self.fuels != resources.fuels { return Err("工位燃料定义不一致，无法恢复已装填的工位".into()); }
         check_order("技能", &self.skills, resources.abilities.skills.iter().map(|s| (&s.id, &s.job)))?;
+        if self.needs != resources.needs {
+            return Err("居民需求、消耗品或顺序发生变化，请恢复相同的需求定义。".into());
+        }
+        if self.water != resources.water {
+            return Err("水利设备或灌溉定义已变化，请恢复对应的模组定义。".into());
+        }
+        if self.habitats != resources.habitats {
+            return Err("畜种顺序或动物栖息地定义已变化，请恢复对应的模组定义。".into());
+        }
+        if self.fixtures != resources.fixtures {
+            return Err("配件安装限制或表现状态已变化，请恢复对应的模组定义。".into());
+        }
         if self.statuses.iter().ne(resources.abilities.statuses.iter().map(|s| &s.id)) {
             return Err("状态定义或顺序已变化，请恢复对应的战斗定义。".into());
         }
@@ -331,7 +419,14 @@ impl CatalogKeys {
         if self.golems.iter().copied().ne(resources.items.iter().filter_map(|r| Some((r.id, r.meta.golem?.job)))) {
             return Err("魔像的物品标识或工作类型发生变化，请使用相同的魔像定义。".to_owned());
         }
-        check_order("作物", &self.crops, crops.items.iter().map(|c| (&c.key, &c.uri)))
+        check_order("作物", &self.crops, crops.items.iter().map(|c| (&c.key, &c.uri)))?;
+        if self.renewal_seasons.iter().copied().ne(crops.renewal_seasons()) {
+            return Err("多年生作物或结果季已变化，请恢复对应的种植定义。".into());
+        }
+        if self.underfarm != crops.underfarm {
+            return Err("地下农田的地面或选种限制已变化，请恢复对应的种植定义。".into());
+        }
+        Ok(())
     }
 }
 
@@ -366,6 +461,11 @@ pub(crate) fn collect_initial_crops(value: &Value, keys: &mut std::collections::
 }
 
 impl CropCatalog {
+    //休眠株没有计时器，重载和读档时必须保持同样的结果季。
+    fn renewal_seasons(&self) -> impl Iterator<Item = (CropId, [bool; 4])> + '_ {
+        self.items.iter().filter_map(|c| Some((c.id, c.renewal?.duration.map(|d| d.is_some()))))
+    }
+
     //把播种门槛、成熟产物和生长周期编译成农夫与服务端共用的作物表。
     pub(crate) fn load(reader: &TableReader<'_>,
         constants: &crate::vanilla::constants::VanillaConstants) -> crate::error::Result<Self> {
@@ -378,8 +478,8 @@ impl CropCatalog {
         }
 
         let mut candidates: Vec<(i32, String, String, u8, bool)> = Vec::new();
+        let doc = registry.load_merged_json(vfs, "stonehearth:farmer:all_crops")?;
         {
-            let doc = registry.load_merged_json(vfs, "stonehearth:farmer:all_crops")?;
             let map = doc["crops"].as_object()
                 .ok_or_else(|| AssetError::Definition("stonehearth:farmer:all_crops 缺少 crops 对象".into()))?;
             for (key, val) in map {
@@ -430,14 +530,16 @@ impl CropCatalog {
             let description = resolve_text(raw_desc);
 
             let stage_duration = growth_time(&key, &doc["components"]["stonehearth:growing"], constants.sim_secs_per_hour)?;
-            let preferred_by_biome = parse_preferred_seasons_by_biome(&doc);
+            let preferred_by_biome = parse_preferred_seasons_by_biome(&doc, resources);
             let preferred_seasons = preferred_by_biome
-                .get(&BiomeKind::Temperate)
+                .get(&BiomeKind::TEMPERATE)
                 .cloned()
                 .unwrap_or_else(|| vec![Season::Spring, Season::Summer, Season::Autumn, Season::Winter]);
             let drop_resource = harvest_product(&doc, &key, resources)?;
             let harvest_loot = doc["components"].get("stonehearth:loot_drops")
                 .map(|table| reader.read(&uri, table)).transpose()?;
+            let renewal = doc["components"]["stonehearth:crop"].get("sh_core:renewal")
+                .map(|row| CropRenewal::load(&key, row, constants.sim_secs_per_hour)).transpose()?;
             let model_scale = doc
                 .pointer("/components/render_info/scale")
                 .and_then(|v| v.as_f64())
@@ -468,6 +570,7 @@ impl CropCatalog {
                 preferred_by_biome,
                 drop_resource,
                 harvest_loot,
+                renewal,
                 level_requirement,
                 is_initial_default,
                 rot_stage,
@@ -477,7 +580,19 @@ impl CropCatalog {
             });
         }
 
-        Ok(Self { items, key_to_id, scoring: constants.fields })
+        let underfarm = doc.pointer("/field_types/underfarm").map(|rule| {
+            let max_side = rule.pointer("/size/max").and_then(Value::as_u64)
+                .and_then(|v| u8::try_from(v).ok()).filter(|v| *v > 0)
+                .ok_or_else(|| AssetError::Definition("地下农田的 size.max 必须是正整数且不超过 255".into()))?;
+            let dirt = rule["terrain"]["dirt"] == true;
+            let rock = rule["terrain"]["rock"] == true;
+            let allowed: Vec<_> = items.iter().map(|c| doc["crops"][&c.key]["field_types"]["underfarm"] == true).collect();
+            if !(dirt || rock) || !allowed.contains(&true) {
+                return Err(AssetError::Definition("地下农田至少需要一种允许的地面和一种可播种作物".into()));
+            }
+            Ok(Underfarm { max_side, dirt, rock, allowed })
+        }).transpose()?;
+        Ok(Self { items, key_to_id, scoring: constants.fields, underfarm })
     }
 
     #[inline]
@@ -585,21 +700,14 @@ fn growth_time(key: &str, growing: &Value, seconds_per_hour: f32) -> crate::erro
 }
 
 //将每种群系的适宜季映射到模拟端枚举。
-fn parse_preferred_seasons_by_biome(doc: &Value) -> HashMap<BiomeKind, Vec<Season>> {
+fn parse_preferred_seasons_by_biome(doc: &Value, resources: &ResourceCatalog) -> HashMap<BiomeKind, Vec<Season>> {
     let mut map = HashMap::new();
     let Some(ps) = doc.pointer("/components/stonehearth:growing/preferred_seasons").and_then(|v| v.as_object()) else {
         return map;
     };
     for (biome_uri, arr_val) in ps {
-        let biome = if biome_uri.contains("desert") {
-            BiomeKind::Desert
-        } else if biome_uri.contains("arctic") {
-            BiomeKind::Arctic
-        } else if biome_uri.contains("temperate") {
-            BiomeKind::Temperate
-        } else {
-            continue;
-        };
+        let Some(biome) = resources.biomes.iter().find(|b| b.id == *biome_uri
+            || b.kind.slot < 3 && b.kind.key() == biome_uri).map(|b| b.kind) else { continue };
         let mut seasons = Vec::new();
         if let Some(arr) = arr_val.as_array() {
             for s in arr {

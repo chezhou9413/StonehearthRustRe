@@ -18,7 +18,7 @@ pub(crate) enum Notice {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Progress {
     phase: ConstructionPhase,
-    remaining: [u32; 4],
+    remaining: u32,
     volume: usize,
     clearing: usize,
     clearance: usize,
@@ -61,15 +61,15 @@ impl BuildingAlerts {
         for site in world.unfinished_buildings().filter(|s| monitored(s)) {
             let clearing = site.phase == ConstructionPhase::Clearing;
             //清障和撤离阶段不检查砌筑缺料，避免未来建材缺口盖住当前受阻提示。
-            let supply = if clearing || site.phase.evacuating() { Default::default() } else { world.site_materials(site) };
-            let unpaid = supply.unpaid();
+            let supply = (!clearing && !site.phase.evacuating()).then(|| world.site_materials(site));
+            let unpaid = supply.as_ref().map(|s| s.unpaid()).unwrap_or_default();
             let missing = !site.free_build && unpaid.iter().any(|&n| n > 0) && {
                 let stock = inventory.entry(site.owner).or_insert_with(|| world.building_material_presence(site.owner));
                 unpaid.iter().zip(stock.iter()).any(|(&n, &present)| n > 0 && !present)
             };
             let progress = Progress {
                 phase: site.phase,
-                remaining: supply.remaining,
+                remaining: supply.map_or(0, |s| s.remaining.iter().sum()),
                 volume: site.voxels.len(),
                 clearing: site.clear_nodes.len() + site.excavation.iter().filter(|c| !c.done).count(),
                 clearance: if clearing { world.clearance_count(site) } else { 0 },

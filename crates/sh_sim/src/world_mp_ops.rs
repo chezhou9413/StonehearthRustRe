@@ -151,10 +151,10 @@ impl GameWorld {
     }
 
     //只准在本人未落营时从本王国可用的物资包中选择一次。
-    fn place_guest_camp(&mut self, owner: u8, cell: IVec3, key: &str, seed: u32) {
+    fn place_guest_camp(&mut self, owner: u8, cell: IVec3, key: &str, seed: u32, turns: u8) {
         let Some(player) = self.players.iter().find(|p| p.player_id == owner && owner != 0 && !p.is_camp_placed) else { return };
         let kingdom = player.kingdom();
-        let Ok(hearth) = self.camp_hearth_cell(cell) else { return };
+        let Ok(hearth) = self.camp_hearth_cell(cell, turns) else { return };
         let packs = self.resources.vanilla.as_ref()
             .map(|v| v.ecology.loadouts_by_kingdom[player.kingdom_idx as usize].as_slice()).unwrap_or_default();
         if !packs.iter().any(|p| p.key == key) { return; }
@@ -168,7 +168,7 @@ impl GameWorld {
         self.town_mut(owner).init_kingdom_crops(&resources, kingdom);
         self.town_mut(owner).last_daily_report_day = self.calendar.total_day();
         self.exclude_camp_scenery(cell);
-        self.populate_camp_props(owner, cell, hearth);
+        self.populate_camp_props(owner, cell, hearth, turns);
         let first = self.citizens.len();
         let positions = self.embark_positions(cell, party.roster.len());
         for (member, pos) in party.roster.iter().zip(positions) {
@@ -249,8 +249,8 @@ impl GameWorld {
             for i in 0..self.citizens.len() {
                 let c = &self.citizens[i];
                 if c.owner != target { continue; }
-                //移交或清除城镇前先按原归属退还工位上的原料。
-                if matches!(c.task, crate::CitizenTask::ModWork { .. }) {
+                //移交或清除城镇前按原归属释放工位和消耗品预约。
+                if matches!(c.task, crate::CitizenTask::ModWork { .. } | crate::CitizenTask::ConsumeNeed(_)) {
                     self.stop_work(i);
                 }
                 if matches!(action, HostPlayerAction::EraseTown) {
@@ -284,8 +284,8 @@ impl GameWorld {
                 self.props.retain(|prop| {
                     if prop.owner != target { return true; }
                     let cell = prop.pos.floor().as_ivec3();
-                    let (r, h) = if prop.kind == crate::PropKind::Firepit { (1, 2) } else { (0, 4) };
-                    self.terrain.remove_collision_box(cell - IVec3::new(r, 0, r), cell + IVec3::new(r + 1, h, r + 1));
+                    let (min, end) = prop.kind.bounds(cell);
+                    self.terrain.remove_collision_box(min, end);
                     false
                 });
                 let b_ids: Vec<u32> = self.buildings.iter().filter(|b| b.owner == target).map(|b| b.id).collect();
@@ -492,10 +492,10 @@ impl GameWorld {
                 if sender == 0 && zone_id.is_some() { self.advance_tutorial(); }
                 self.events.push(SimEvent::StockpileCreated { owner: sender, zone_id });
             }
-            PlayerCommand::CreateFarmRect { a, b } => {
+            PlayerCommand::CreateFarmRect { a, b, floor_y } => {
                 //画框期间可能发生借调或转职，按收到指令时的在职人员复核。
                 let zone_id = if self.job_staff_stats(sender, JobId::Farmer).0 > 0 {
-                    self.create_farm_rect_owned(sender, IVec2::from_array(a), IVec2::from_array(b))
+                    self.create_farm_rect_owned(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y)
                 } else { None };
                 self.events.push(SimEvent::FarmCreated { owner: sender, zone_id });
             }
@@ -707,8 +707,12 @@ impl GameWorld {
                 self.set_shop_open(sender, trader_id, open);
             }
             PlayerCommand::ShopTransaction { trader_id, is_buy, item_key, count } => {
-                let success = self.execute_shop_transaction(sender, trader_id, is_buy, &item_key, count);
-                self.events.push(crate::resources::SimEvent::ShopTraded { owner: sender, bought: is_buy, success });
+                let item = crate::shop::decode_sale_key(&item_key).and_then(|(k, _)| self.resources.find(k));
+                let trade = self.execute_shop_transaction(sender, trader_id, is_buy, &item_key, count);
+                let (units, gold) = trade.unwrap_or_default();
+                self.events.push(crate::resources::SimEvent::ShopTraded {
+                    owner: sender, bought: is_buy, success: trade.is_some(), trader: trader_id, item, units, gold,
+                });
             }
             PlayerCommand::UseCropSeed { item_key, source } => {
                 self.use_crop_seed(sender, &item_key, source);
@@ -766,12 +770,22 @@ impl GameWorld {
             PlayerCommand::PlaceStandaloneFurniture { source, uri, cell, yaw, instant } => {
                 let _ = self.submit_placement(sender, uri, IVec3::from_array(cell), yaw, instant, source);
             }
-            PlayerCommand::PlaceGuestCamp { cell, loadout_key, roster_seed } => {
-                self.place_guest_camp(sender, IVec3::from_array(cell), &loadout_key, roster_seed);
+            PlayerCommand::PlaceGuestCamp { cell, loadout_key, roster_seed, turns } => {
+                self.place_guest_camp(sender, IVec3::from_array(cell), &loadout_key, roster_seed, turns);
             }
-            PlayerCommand::PlaceCampBanner { cell, banner_style } => {
+            PlayerCommand::PlaceCampBanner { cell, banner_style, turns } => {
                 if sender == 0 && !self.is_camp_placed {
-                    self.finalize_camp_placement(IVec3::from_array(cell), banner_style);
+                    self.finalize_camp_placement(IVec3::from_array(cell), banner_style, turns);
+                }
+            }
+            PlayerCommand::MoveCampProp { id, cell, turns } => {
+                self.move_camp_prop(sender, id, IVec3::from_array(cell), turns);
+            }
+            PlayerCommand::RotateCampProp { id, left } => {
+                //网络快照可能落后于连按的旋转键，按房主当前朝向逐次转动。
+                if let Some(prop) = self.props.iter_mut().find(|p| p.id == id && p.owner == sender) {
+                    let turns = (prop.turns() + if left { 1 } else { 3 }) % 4;
+                    prop.yaw = crate::WorldProp::yaw_for(turns);
                 }
             }
             PlayerCommand::BuildingControl { site_id, .. } if !self.buildings.iter().any(|b| b.id == site_id && b.owner == sender) => {},
@@ -853,7 +867,13 @@ impl GameWorld {
             PlayerCommand::ReleasePet { animal_id } => self.release_pet(sender, animal_id),
             PlayerCommand::RenamePet { animal_id, name } => self.rename_pet(sender, animal_id, &name),
             PlayerCommand::UprootPlant { node_id } => {
-                self.request_uproot(sender, node_id);
+                self.request_uproot(sender, node_id, None);
+            }
+            PlayerCommand::ClearHarvestNode { node_id } => {
+                self.request_clear_node(sender, node_id);
+            }
+            PlayerCommand::MovePlant { node_id, cell, yaw } => {
+                let _ = self.move_plant(sender, node_id, IVec3::from_array(cell), yaw);
             }
             PlayerCommand::HarvestNodeControl { node_id, mark } => {
                 if mark {
@@ -892,8 +912,9 @@ impl GameWorld {
                         if let Ok(animal_id) = u32::try_from(mask) {
                             self.mark_slaughter(sender, zone_id, animal_id);
                         }
-                    } else if sub_opt <= 2 {
+                    } else if usize::from(sub_opt) < self.resources.habitats.species.len() {
                         let next_kind = LivestockKind::from_u8(sub_opt as u8);
+                        if !next_kind.habitat(self).pasture { return; }
                         let Some(index) = self.pasture_zones.iter().position(|p| p.id == zone_id
                             && p.owner == sender && p.animal_kind != Some(next_kind)) else { return; };
                         //先核对新畜种，定义缺失时不能释放旧畜群或清除饲料。
@@ -958,6 +979,7 @@ impl GameWorld {
                 5 => {
                     if let Some(f) = self.furniture.iter_mut().find(|f| f.id == zone_id && f.owner == sender)
                         && let Some(st) = &mut f.storage
+                        && st.fuel.is_none()
                     {
                         if st.single_filter {
                             //零表示清空，其他值是原版输入箱目录从一开始的序号。

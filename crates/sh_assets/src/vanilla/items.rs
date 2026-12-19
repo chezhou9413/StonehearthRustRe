@@ -15,7 +15,7 @@ mod equipment;
 pub(in crate::vanilla) use equipment::bonuses as equipment_bonuses;
 pub use equipment::{EquipmentModels, GearBonuses, GearRecovery};
 mod gizmo;
-pub use gizmo::{SiegeGizmoSpec, TrapEffect};
+pub use gizmo::{GizmoProjectile, SiegeGizmoSpec, SiegeSlot, TrapEffect};
 mod ward;
 pub use ward::TitanWardSpec;
 mod workshop;
@@ -130,14 +130,15 @@ pub struct EquipmentSpec {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ConsumableHealSpec {
     pub work_units: u32,
-    pub health_restore: f32,
-    pub guts_restore: f32,
+    //普通、精良、优秀和大师品质在装载时分别确定生命、意志恢复量。
+    amounts: [[f32; 2]; 4],
 }
 
 impl ConsumableHealSpec {
     //倒地者只恢复意志，药效专长仅对生命值生效。
-    pub fn effect(&self, downed: bool, multiplier: f32) -> f32 {
-        if downed { self.guts_restore } else { (self.health_restore * multiplier).floor() }
+    pub fn effect(&self, quality: u8, downed: bool, multiplier: f32) -> f32 {
+        let [health, guts] = self.amounts[usize::from(quality) - 1];
+        if downed { guts } else { (health * multiplier).floor() }
     }
 }
 
@@ -189,6 +190,7 @@ pub struct ItemMeta {
     pub consumable_heal: Option<ConsumableHealSpec>,
     pub unlock_crop: Option<String>,
     pub siege_gizmo: Option<Box<SiegeGizmoSpec>>,
+    pub turret_base: bool,
     pub titan_ward: Option<Box<TitanWardSpec>>,
     pub lamp: Option<LampSpec>,
 }
@@ -217,14 +219,14 @@ pub fn build_unified_resources(
 
         for (ord, key, val) in entries {
             let uri = val.get("uri").and_then(|v| v.as_str()).unwrap_or(key).to_string();
-            let mut def = parse_from_vanilla_alias(vfs, registry, materials, &uri, Some(key), ord)
-                .or_else(|| parse_fallback_resource_entry(vfs, registry, materials, key, &uri, val, ord));
+            let id = ResourceId(items.len() as u16);
+            let def = parse_from_vanilla_alias(vfs, registry, materials, &uri, Some(key), ord, id)
+                .or_else(|| parse_fallback_resource_entry(vfs, registry, materials, key, &uri, val, ord, id));
             if val["golem"] == true && !def.as_ref().is_some_and(|d| d.meta.golem.is_some() && d.meta.furniture.is_some()) {
                 return Err(crate::error::AssetError::Definition(format!(
                     "{uri} 的魔像定义无效，请检查模型、职业任务组、生命值、速度和搬运背包容量")));
             }
-            if let Some(ref mut d) = def {
-                d.id = ResourceId(items.len() as u16);
+            if let Some(mut d) = def {
                 if d.key.is_empty() {
                     d.key = key.clone();
                 }
@@ -233,11 +235,10 @@ pub fn build_unified_resources(
                 {
                     d.display_name = resolve_text(dn);
                 }
-                let id = d.id;
                 seen_uris.insert(d.uri.clone());
                 key_to_id.insert(key.clone(), id);
                 uri_to_id.insert(d.uri.clone(), id);
-                items.push(def.unwrap());
+                items.push(d);
             }
         }
     }
@@ -259,9 +260,8 @@ pub fn build_unified_resources(
     for (hatchable, tree_item, alias) in alias_list {
         ord_seq += 1;
         let key = (tree_item || hatchable).then_some(alias);
-        if let Some(mut def) = parse_from_vanilla_alias(vfs, registry, materials, alias, key, ord_seq) {
-            let id = ResourceId(items.len() as u16);
-            def.id = id;
+        let id = ResourceId(items.len() as u16);
+        if let Some(mut def) = parse_from_vanilla_alias(vfs, registry, materials, alias, key, ord_seq, id) {
             //同名短键（如各职业的 talisman）在存档、交易和远征中必须指向唯一物品。
             if key_to_id.contains_key(&def.key) {
                 alias.clone_into(&mut def.key);
@@ -358,6 +358,7 @@ fn is_candidate_item_alias(alias: &str, path: &str) -> bool {
     low.contains("/entities/") || low.contains("/jobs/")
 }
 
+//只有基础物品表提供独立模型时才从表项本身读取实物。
 fn parse_fallback_resource_entry(
     vfs: &ModVfs,
     registry: &ModRegistry,
@@ -366,6 +367,7 @@ fn parse_fallback_resource_entry(
     uri: &str,
     val: &Value,
     ord: i32,
+    id: ResourceId,
 ) -> Option<ResourceDef> {
     let qb_raw = val.get("qb").and_then(|v| v.as_str())?;
     let qb_path = registry.resolve_uri(qb_raw, "sh_core/data/defs/resources.json").ok()?;
@@ -417,7 +419,7 @@ fn parse_fallback_resource_entry(
     }
     Some(ResourceDef {
         tracked_object: false,
-        id: ResourceId(0),
+        id,
         key: key.to_string(),
         uri: uri.to_string(),
         display_name,
@@ -431,6 +433,7 @@ fn parse_fallback_resource_entry(
     })
 }
 
+//读取放置、装备和机关数据，目录编号也用作机关弹药的稳定索引。
 fn parse_from_vanilla_alias(
     vfs: &ModVfs,
     registry: &ModRegistry,
@@ -438,6 +441,7 @@ fn parse_from_vanilla_alias(
     alias: &str,
     forced_key: Option<&str>,
     ord: i32,
+    id: ResourceId,
 ) -> Option<ResourceDef> {
     let resolved = registry.resolve_uri(alias, "").ok()?;
     let root_path = registry.entity_json_path(&resolved).into_owned();
@@ -604,14 +608,15 @@ fn parse_from_vanilla_alias(
     }
     let equipment = parse_equipment_spec(vfs, registry, &root_doc, &root_path, &equipped_qb_src)
         .inspect_err(|e| log::error!("读取装备 {alias} 失败，{e}")).ok()?;
-    let consumable_heal = parse_consumable_spec(&root_doc);
+    let consumable_heal = parse_consumable_spec(&root_doc)
+        .inspect_err(|e| log::error!("读取药品 {alias} 失败，{e}")).ok()?;
     let unlock_crop = root_doc.pointer("/entity_data/stonehearth:consumable")
         .filter(|data| data["script"] == "stonehearth:consumables:scripts:unlock_crop")
         .and_then(|data| data["crop"].as_str())
         .map(str::to_owned);
     let golem = GolemSpec::read(&root_doc, vfs, registry);
     let siege_gizmo = if golem.is_none() {
-        SiegeGizmoSpec::read(vfs, registry, &root_doc, alias, scale, furniture.as_ref())
+        SiegeGizmoSpec::read(vfs, registry, &root_doc, alias, id, scale, furniture.as_ref())
             .inspect_err(|e| log::error!("读取机关 {alias} 失败，{e}")).ok()?.map(Box::new)
     } else { None };
     let titan_ward = TitanWardSpec::read(&root_doc, alias)
@@ -624,7 +629,7 @@ fn parse_from_vanilla_alias(
 
     Some(ResourceDef {
         tracked_object: false,
-        id: ResourceId(0),
+        id,
         key: short_key,
         uri: alias.to_string(),
         display_name,
@@ -678,6 +683,7 @@ fn parse_from_vanilla_alias(
             consumable_heal,
             unlock_crop,
             siege_gizmo,
+            turret_base: false,
             titan_ward,
             lamp,
         },
@@ -971,20 +977,36 @@ fn parse_equipment_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, 
     }))
 }
 
-//原版治疗脚本未注明意志恢复量时按一点计算，显式填写零则保留零。
-fn parse_consumable_spec(root_doc: &Value) -> Option<ConsumableHealSpec> {
-    let cons = root_doc.pointer("/entity_data/stonehearth:consumable")?;
+//空档沿用上一个有效档位，档内缺少的字段只从顶层继承。治疗脚本未写意志时默认一点。
+fn parse_consumable_spec(root_doc: &Value) -> crate::error::Result<Option<ConsumableHealSpec>> {
+    let Some(cons) = root_doc.pointer("/entity_data/stonehearth:consumable") else { return Ok(None) };
     let hp = cons.get("health_healed").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     let default_guts = if cons["script"] == "stonehearth:consumables:scripts:heal_target" { 1.0 } else { 0.0 };
     let guts = cons.get("guts_healed").and_then(Value::as_f64).unwrap_or(default_guts) as f32;
-    if hp <= 0.0 && guts <= 0.0 {
-        return None;
+    let mut amounts = [[hp, guts]; 4];
+    if let Some(table) = cons.get("consumable_qualities") {
+        let invalid = || crate::error::AssetError::Definition(
+            "consumable_qualities 应为至多四档的数组，恢复量应为非负有限数".into());
+        let rows = table.as_array().filter(|v| v.len() <= amounts.len()).ok_or_else(invalid)?;
+        let mut current = [hp, guts];
+        for (index, amount) in amounts.iter_mut().enumerate() {
+            if let Some(row) = rows.get(index).filter(|v| !v.is_null()) {
+                let row = row.as_object().ok_or_else(invalid)?;
+                let read = |key: &str, base| match row.get(key) {
+                    None => Ok(base),
+                    Some(value) => value.as_f64().map(|v| v as f32)
+                        .filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(invalid),
+                };
+                current = [read("health_healed", hp)?, read("guts_healed", guts)?];
+            }
+            *amount = current;
+        }
     }
-    Some(ConsumableHealSpec {
+    if !amounts.iter().flatten().any(|&value| value > 0.0) { return Ok(None); }
+    Ok(Some(ConsumableHealSpec {
         work_units: cons.get("work_units").and_then(Value::as_u64).unwrap_or(1) as u32,
-        health_restore: hp,
-        guts_restore: guts,
-    })
+        amounts,
+    }))
 }
 
 //实体原点和碰撞区可以包含半格坐标。

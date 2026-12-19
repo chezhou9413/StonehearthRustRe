@@ -25,11 +25,11 @@ impl GameWorld {
     }
 
     // 在选定 3D 格位正式扎营：建立篝火与旗帜、唤醒开拓队员、投放阵营专属信物与开局物资
-    pub fn finalize_camp_placement(&mut self, cell: IVec3, banner_style: u8) {
+    pub fn finalize_camp_placement(&mut self, cell: IVec3, banner_style: u8, turns: u8) {
         if self.is_camp_placed {
             return;
         }
-        let Ok(hearth) = self.camp_hearth_cell(cell) else { return };
+        let Ok(hearth) = self.camp_hearth_cell(cell, turns) else { return };
         let loadout_key = self.pending_embark.as_ref().map_or_else(
             || self.kingdom.default_loadout().key(),
             |p| if p.loadout_key.is_empty() { p.loadout.key() } else { p.loadout_key.as_str() },
@@ -50,16 +50,11 @@ impl GameWorld {
             }
         }
         self.exclude_camp_scenery(cell);
-        self.populate_camp_props(0, cell, hearth);
+        self.populate_camp_props(0, cell, hearth, turns);
 
         let mut pending = self.pending_embark.take();
         //普通新局收到建城信后选旗，已指定旗帜的预设场景保留其祝福。
-        self.towns[0].banner_buff = match banner_style {
-            0 => TownBannerBuff::None,
-            1 => TownBannerBuff::Strength,
-            2 => TownBannerBuff::Cunning,
-            _ => TownBannerBuff::Vitality,
-        };
+        self.towns[0].banner_buff = TownBannerBuff::from_style(banner_style);
 
         let first_resident = self.citizens.len();
         if let Some(p) = &mut pending {
@@ -324,7 +319,7 @@ impl GameWorld {
         let (owner, job) = (c.owner, c.job);
         self.citizens[idx].work_orders = flags;
         if restart {
-            if job.is_crafter() { self.reconsider_workshop(owner, job); }
+            if job.is_crafter(&self.resources) { self.reconsider_workshop(owner, job); }
             self.reconsider_zone_work(owner, job);
             if crate::ai::JobCapabilities::for_citizen(self, &self.citizens[idx]).harvest_field {
                 self.farm_requests[owner as usize] = true;
@@ -395,7 +390,7 @@ impl GameWorld {
         if outputs.is_empty() {
             *self.reserve_entry(owner, &rec.output_key) += rec.reserve_yield;
         }
-        let products = self.make_craft_items(worker, rec.min_level, outputs.iter().copied());
+        let products = self.make_craft_items(worker, rec.min_level, rec.source_id, outputs.iter().copied());
         self.ledger.mark_dirty();
         for i in 0..products.len().max(1) {
             let product = products.get(i).map(|p| (p.component_id.map_or(0, |id| id.get()), p.resource_id()));
@@ -406,7 +401,7 @@ impl GameWorld {
     }
 
     //普通配方与模组工作共用产量补丁、品质、食物时效和工匠署名。
-    pub(crate) fn make_craft_items(&mut self, worker: usize, min_level: u8,
+    pub(crate) fn make_craft_items(&mut self, worker: usize, min_level: u8, source: Option<sh_assets::vanilla::RecipeId>,
         outputs: impl Iterator<Item = (ResourceId, u32)>) -> Vec<crate::storage::CarriedItem> {
         let mut products = Vec::new();
         let mut chances = None;
@@ -420,7 +415,7 @@ impl GameWorld {
                 .round().clamp(0.0, f64::from(u16::MAX)) as u32;
             for _ in 0..count {
                 let quality = if variable {
-                    let row = chances.get_or_insert_with(|| self.craft_quality_chances(&self.citizens[worker], min_level));
+                    let row = chances.get_or_insert_with(|| self.craft_quality_chances(&self.citizens[worker], min_level, source));
                     crate::crafting::roll_item_quality(*row, self.next_rand_f32())
                 } else { ItemQuality::Normal };
                 let food = crate::scheduler::fresh_food(self, id);
@@ -523,8 +518,7 @@ impl GameWorld {
         let mut count = 0usize;
         for i in 0..self.harvest_nodes.len() {
             let node = &self.harvest_nodes[i];
-            if !node.depleted
-                && node.harvest_owner.is_none_or(|id| id == owner)
+            if node.can_clear(owner) && !node.uproot
                 && node.cell.x >= min_x
                 && node.cell.x <= max_x
                 && node.cell.z >= min_z

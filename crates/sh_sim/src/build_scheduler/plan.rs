@@ -25,7 +25,7 @@ pub(crate) struct Plan {
     support_revision: Option<u64>,
     stands: FastMap<usize, (u64, Vec<IVec3>)>,
     slot: Vec<usize>,
-    remaining_by_material: [u32; 4],
+    remaining_by_material: Vec<u32>,
     pieces: Vec<Piece>,
     fixtures: Vec<Vec<usize>>,
     pub(super) fixture_edges: Vec<Vec<IVec3>>,
@@ -170,7 +170,7 @@ impl ConstructionSite {
         if !self.plan.group.is_empty() || self.voxels.is_empty() && self.plan.fixture_edges.len() == self.fixtures.len() { return; }
         let cells: FastMap<_, _> = self.voxels.iter().enumerate().map(|(i,v)| (v.world_cell, i)).collect();
         let (group, mut nodes) = prisms(&self.voxels, &cells);
-        let mut remaining_by_material = [0; 4];
+        let mut remaining_by_material = vec![0; resources.building_materials().len()];
         let mut slot = vec![0; self.voxels.len()];
         let mut pieces = vec![Piece { lo: IVec3::MAX, hi: IVec3::MIN, depth: 1, ..Piece::default() }; nodes.len()];
         for (idx, v) in self.voxels.iter().enumerate() {
@@ -178,7 +178,7 @@ impl ConstructionSite {
             if !v.placed {
                 slot[idx] = pieces[i].remaining.len();
                 pieces[i].remaining.push(idx);
-                remaining_by_material[v.mat as usize] += 1;
+                remaining_by_material[v.mat.slot()] += 1;
             }
             let p = v.world_cell;
             pieces[i].lo = pieces[i].lo.min(p);
@@ -330,8 +330,13 @@ fn fixture_support(f: &SiteFixture, resources: &ResourceCatalog, cells: &FastMap
     let mut add = |p: IVec3| {
         if let Some(&idx) = cells.get(&p) && !deps.contains(&group[idx]) { deps.push(group[idx]); }
     };
-    if let Some(spec) = resources.find(&f.uri).and_then(|id| resources.get(id).meta.furniture.as_ref()) {
+    if let Some(id) = resources.find(&f.uri) && let Some(spec) = resources.get(id).meta.furniture.as_ref() {
         let angle = (f.yaw.to_degrees() / 90.0).round() as i32 * 90;
+        if let Some(rule) = resources.fixtures.rules.get(&id) {
+            for req in &rule.requires {
+                if matches!(req, sh_assets::fixtures::Requirement::Support { .. }) { add(f.cell + req.offset(angle)); }
+            }
+        }
         if f.wall_mounted && spec.portal_cut.is_some() {
             let t = if angle.rem_euclid(180) == 0 { IVec3::X } else { IVec3::Z };
             for normal in [IVec3::Y, -IVec3::Y, t, -t] {
@@ -405,6 +410,12 @@ impl Plan {
         self.cells.get(&cell).copied().filter(|&at| at != NONE && self.group[at] == self.group[idx])
     }
 
+    //从脚下查下一锤，只接手已开放的构件或刚露出支点的边缘。
+    pub(super) fn work_at(&self, cell: IVec3) -> Option<usize> {
+        let &i = self.cells.get(&cell)?;
+        (i != NONE && (self.ready(i) || self.exposed.contains(&i))).then_some(i)
+    }
+
     //落锤后只更新直接相连的未完格，斜屋面和楼梯还可以从下侧棱边接入。
     fn expose_neighbors(&mut self, p: IVec3, voxels: &[SiteVoxel]) {
         let mut expose = |cell: IVec3, diagonal: bool| {
@@ -440,8 +451,8 @@ impl Plan {
     }
 
     //工程图建好后直接取未砌格数，读档和未开工阶段仍从实际体素清点。
-    pub(crate) fn remaining_materials(&self) -> Option<[u32; 4]> {
-        (!self.group.is_empty()).then_some(self.remaining_by_material)
+    pub(crate) fn remaining_materials(&self) -> Option<&[u32]> {
+        (!self.group.is_empty()).then_some(&self.remaining_by_material)
     }
 
     //最后一块落地时将相邻构件从局部接入转为整块可施工。
@@ -456,7 +467,7 @@ impl Plan {
             }
         }
         self.exposed.remove(&idx);
-        self.remaining_by_material[voxel.mat as usize] -= 1;
+        self.remaining_by_material[voxel.mat.slot()] -= 1;
         let i = self.group[idx];
         let piece = &mut self.pieces[i];
         piece.levels[(voxel.world_cell.y - piece.lo.y) as usize] -= 1;

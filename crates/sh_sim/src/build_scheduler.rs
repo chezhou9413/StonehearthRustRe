@@ -78,7 +78,7 @@ pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, bud
         return;
     }
     let feet = world.citizens[c_idx].cell_pos();
-    let elapsed = dt * world.citizens[c_idx].effective_work_speed(&world.resources);
+    let elapsed = dt * world.citizens[c_idx].effective_work_speed(world);
     let mut cast_duration = None;
     if let BuildWorkKind::BuildStandaloneFurniture { furn_id } = kind {
         let c = &mut world.citizens[c_idx];
@@ -424,10 +424,10 @@ pub(crate) fn reuse_material(world: &mut GameWorld, worker: usize, kind: crate::
     -> Option<(BuildWorkKind, Vec3, Vec<IVec3>)> {
     let c = &world.citizens[worker];
     let (who, pos) = (c.id, c.pos);
-    let compatible = sh_assets::building_template::BuildMaterial::ALL.map(|mat| {
-        Some(if world.matches_build_material(kind, mat) { Access::Ready } else { Access::Empty })
-    });
-    if !compatible.contains(&Some(Access::Ready)) { return None; }
+    let materials = world.resources.materials_for_item(kind);
+    if materials.is_empty() { return None; }
+    let mut available = vec![Some(Access::Empty); world.resources.building_materials().len()];
+    for mat in materials { available[mat.slot()] = Some(Access::Ready); }
     let region = world.topology.region_of(c.cell_pos());
     search.rank_sites(world, c);
     for slot in 0..search.nearby.len() {
@@ -437,7 +437,6 @@ pub(crate) fn reuse_material(world: &mut GameWorld, worker: usize, kind: crate::
         let key = (site.id, region, Some(kind));
         if search.waiting.contains(&key) { continue; }
         site.prepare_plan(&world.terrain, &world.resources);
-        let mut available = compatible;
         let mut check = monitor::AccessCheck::new(&mut search.workers, site.owner, false);
         let front = search.fronts.entry(key.0).or_insert_with(|| plan::WorkFront::collect(world, index));
         if let Some((idx, goals)) = pick_buildable_voxel(world, index, pos, front,
@@ -480,7 +479,8 @@ fn pick_installation(world: &mut GameWorld, worker_idx: usize, pending: &[usize]
                 if !world.topology.any_connected(start, &unload) { continue; }
                 world.installation_pickup(delivery)
             }
-            crate::installation::Delivery::AwaitingReplacement | crate::installation::Delivery::Carrying(_) => continue,
+            crate::installation::Delivery::AwaitingReplacement | crate::installation::Delivery::AwaitingPlant(_)
+                | crate::installation::Delivery::Carrying(_) => continue,
             crate::installation::Delivery::OnSite => world.installation_stands(f),
         };
         if world.topology.any_connected(start, &goals) {
@@ -600,7 +600,7 @@ pub(crate) fn pick_next_build_job(world: &mut GameWorld, worker_idx: usize, sear
                 if search.waiting.contains(&key) { continue; }
                 world.buildings[s_idx].prepare_plan(&world.terrain, &world.resources);
                 //缺少某种材料时继续查找同一工地其他可施工结构。
-                let mut available = [None; 4];
+                let mut available = vec![None; world.resources.building_materials().len()];
                 let mut check = monitor::AccessCheck::new(&mut search.workers, owner, false);
                 let front = search.fronts.entry(site_id).or_insert_with(|| plan::WorkFront::collect(world, s_idx));
                 let picked = pick_buildable_voxel(world, s_idx, citizen_pos, front,
@@ -637,7 +637,7 @@ pub(crate) fn pick_next_build_job(world: &mut GameWorld, worker_idx: usize, sear
                 //货源暂时为空时，已有人领料的部分不能再次报告缺货。
                 let missing = if available.contains(&Some(Access::Empty)) {
                     let unpaid = world.site_materials(site_ro).unpaid();
-                    sh_assets::building_template::BuildMaterial::ALL.into_iter().enumerate()
+                    world.resources.building_materials().enumerate()
                         .filter(|(i, _)| available[*i] == Some(Access::Empty) && unpaid[*i] > 0)
                         .map(|(_, mat)| {
                             let name = &world.resources.building_resource(mat).name;
@@ -844,22 +844,24 @@ fn pick_fixtures(world: &mut GameWorld, site_idx: usize, who: u32, start: IVec3,
 //取料前按工序分散人手，带料工人就近续砌，先用已有通道再考虑搭架。
 fn pick_buildable_voxel(
     world: &mut GameWorld, index: usize, feet: Vec3, work: &mut plan::WorkFront,
-    available: &mut [Option<Access>; 4], check: &mut monitor::AccessCheck<'_>, mut pickups: Option<&mut Pickups>,
+    available: &mut [Option<Access>], check: &mut monitor::AccessCheck<'_>, mut pickups: Option<&mut Pickups>,
 ) -> Option<(usize, Vec<IVec3>)> {
     let site = &world.buildings[index];
     let start = feet.floor().as_ivec3().with_y(feet.y.round() as i32);
     let mut candidates = Vec::new();
     for (idx, front) in work.candidates(site) {
         let v = &site.voxels[idx];
-        let mat = v.mat as usize;
-        //复用余料时四种材质已按手持物填好，只有空手的工人需要查库存。
+        let mat = v.mat.slot();
+        //复用余料时全部材质已按手持物填好，只有空手的工人需要查库存。
         let stock = available[mat].get_or_insert_with(|| match pickups.as_deref_mut() {
             Some(sources) if !site.free_build => check.stocked(world, start, sources, Need::Material(v.mat)),
             _ => Access::Ready,
         });
         if *stock != Access::Ready { continue; }
         let distance = (v.world_cell - start).length_squared();
-        let near = pickups.is_none() && within_build_reach(start, v.world_cell);
+        //隔墙目标虽然直线距离短，仍可能要下梯再绕行。带料时优先选脚下确实能砌的格子。
+        let near = pickups.is_none() && within_build_reach(start, v.world_cell)
+            && stations::contact(world, index, BuildWorkKind::BuildVoxel { site_id: site.id, idx }, start).is_some();
         let priority = if pickups.is_none() { distance } else { v.world_cell.y };
         candidates.push((!near, front, priority, !site.plan.is_core(idx), distance, idx));
     }

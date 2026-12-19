@@ -62,14 +62,20 @@ impl GameWorld {
             && a.growth_left <= 0.0 && !a.malnourished(&self.resources) && a.slaughter_marked) else { return false; };
         let data = self.resources.vanilla.clone().expect("牧场收获需要物种定义");
         let products = &data.animal_products;
-        let product = match kind {
-            LivestockKind::Sheep => &products.sheep,
-            LivestockKind::Poyo => &products.poyo,
-            LivestockKind::Rabbit => &products.rabbit,
+        let rule = kind.habitat(self);
+        let custom = rule.product.map(|item| sh_assets::vanilla::animal_products::Product { item, extra: None });
+        let product = match (custom.as_ref(), kind) {
+            (Some(product), _) => product,
+            (_, LivestockKind::Sheep) => &products.sheep,
+            (_, LivestockKind::Poyo) => &products.poyo,
+            (_, LivestockKind::Rabbit) => &products.rabbit,
+            (_, LivestockKind::Custom(_)) => return false,
         };
         let animal = self.livestock.swap_remove(idx);
         let cell = Vec3::from_array(animal.pos).floor().as_ivec3();
-        self.collect_animal_product(owner, cell, product);
+        for _ in 0..self.animal_rolls(rule.production) {
+            self.collect_animal_product(owner, cell, product);
+        }
         self.request_job(owner, crate::JobId::Shepherd);
         self.ledger.mark_dirty();
         self.rev_world_state = self.rev_world_state.wrapping_add(1);

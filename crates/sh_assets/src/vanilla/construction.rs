@@ -4,7 +4,7 @@ use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::vfs::ModVfs;
 use serde_json::Value;
-use super::{MaterialMask, MaterialRegistry, VanillaConstants};
+use super::{MaterialRegistry, VanillaConstants};
 
 mod completion;
 pub use completion::{CelebrationAction, CompletionRules};
@@ -152,13 +152,12 @@ impl ConstructionRules {
     }
 }
 
-//资源包中的四种建材按枚举顺序编成定长表，避免工人在派工和送货时解析名称。
+//同一建材的名称、图标和声音只供本地展示，标签和可替代实物参与联机校验。
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct BuildingResource {
+    pub tag: String,
     pub id: ResourceId,
     pub candidates: Vec<ResourceId>,
-    #[serde(skip)]
-    pub mask: MaterialMask,
     pub stacks: u32,
     pub auto_job: Option<String>,
     #[serde(skip)]
@@ -173,12 +172,30 @@ pub struct BuildingResource {
     pub sound: Option<String>,
 }
 
-impl BuildingResource {
-    //按建材标签预编译可交付的整件种类，余料格数必须能用十六位整数保存。
+//按物品建立反查索引，派工、领料和余料清点共用同一份匹配结果。
+#[derive(Clone, Debug)]
+pub struct BuildingMaterials {
+    pub rules: Vec<BuildingResource>,
+    by_item: Vec<Vec<BuildMaterial>>,
+}
+
+impl BuildingMaterials {
+    //构建图标声明区分普通堆叠和建材。基础四项固定，扩展顺序不依赖散列表。
     pub(crate) fn load(constants: &VanillaConstants, resources: &ResourceCatalog,
-                       materials: &MaterialRegistry) -> Result<[Self; 4]> {
-        let [wood, stone, clay, brick] = BuildMaterial::ALL.map(|mat| {
-            let tag = mat.resource_tag();
+                       materials: &MaterialRegistry) -> Result<Self> {
+        let mut tags = BuildMaterial::TAGS.to_vec();
+        tags.extend(constants.stack_rules.values()
+            .filter(|r| (r.builder_icon.is_some() || r.builder_icon_hover.is_some())
+                && !BuildMaterial::TAGS.contains(&r.tag.as_str()))
+            .map(|r| r.tag.as_str()));
+        tags[BuildMaterial::CORE.len()..].sort_unstable();
+        if tags.len() - BuildMaterial::CORE.len() > usize::from(u16::MAX) + 1 {
+            return Err(AssetError::Definition("扩展建材编号超出 u16 范围".into()));
+        }
+        let mut by_item = vec![Vec::new(); resources.len()];
+        let mut rules = Vec::with_capacity(tags.len());
+        for (slot, tag) in tags.into_iter().enumerate() {
+            let mat = BuildMaterial::at(slot);
             let rule = constants.stack_rules.get(tag)
                 .ok_or_else(|| AssetError::Definition(format!("缺少建材定义 {tag}")))?;
             if rule.stacks - 1 > u32::from(u16::MAX) {
@@ -186,10 +203,14 @@ impl BuildingResource {
             }
             let id = resources.find(&rule.default_resource_uri).ok_or_else(||
                 AssetError::Definition(format!("{tag} 引用的默认资源 {} 未注册", rule.default_resource_uri)))?;
-            let (mask, _) = materials.query_mask(tag).filter(|(_, extra)| extra.is_empty())
-                .ok_or_else(|| AssetError::Definition(format!("建材标签 {tag} 没有对应的基础材质")))?;
+            let (mask, extra) = materials.query_mask(tag)
+                .ok_or_else(|| AssetError::Definition(format!("建材标签 {tag} 包含未登记的材质")))?;
             let candidates = resources.ids().filter(|&kind| {
-                kind == id || resources.get(kind).meta.material_mask.contains_all(mask)
+                let meta = &resources.get(kind).meta;
+                let accepts = kind == id || meta.material_mask.contains_all(mask)
+                    && extra.iter().all(|key| meta.extra_tags.contains(key));
+                if accepts { by_item[kind.0 as usize].push(mat); }
+                accepts
             }).collect();
             let name = rule.name.clone().ok_or_else(|| AssetError::Definition(format!("{tag} 缺少 name")))?;
             let icon = rule.icon.clone().ok_or_else(|| AssetError::Definition(format!("{tag} 缺少 icon")))?;
@@ -197,10 +218,11 @@ impl BuildingResource {
                 AssetError::Definition(format!("{tag} 缺少 builder_icon")))?;
             let builder_icon_hover = rule.builder_icon_hover.clone().ok_or_else(||
                 AssetError::Definition(format!("{tag} 缺少 builder_icon_hover")))?;
-            Ok(Self { id, mask, candidates, stacks: rule.stacks, auto_job: rule.auto_queue_crafter_job.clone(),
-                name, icon, builder_icon, builder_icon_hover, sound: rule.builder_sound_uri.clone() })
-        });
-        Ok([wood?, stone?, clay?, brick?])
+            rules.push(BuildingResource { tag: tag.to_owned(), id, candidates, stacks: rule.stacks,
+                auto_job: rule.auto_queue_crafter_job.clone(), name, icon, builder_icon, builder_icon_hover,
+                sound: rule.builder_sound_uri.clone() });
+        }
+        Ok(Self { rules, by_item })
     }
 }
 
@@ -211,12 +233,35 @@ impl ResourceCatalog {
     }
 
     //建筑模拟和界面只在资源编译完成后读取建材。
+    fn building_table(&self) -> &BuildingMaterials {
+        &self.vanilla.as_ref().expect("建筑资源尚未编译").construction
+    }
+
+    //只遍历生效的建材，允许调用方同时提交施工和补货指令。
+    pub fn building_materials(&self) -> impl ExactSizeIterator<Item = BuildMaterial> + Clone + use<> {
+        (0..self.building_table().rules.len()).map(BuildMaterial::at)
+    }
+
+    //物品所属的全部建材，含复合标签和默认物品。
+    pub fn materials_for_item(&self, kind: ResourceId) -> &[BuildMaterial] {
+        &self.building_table().by_item[kind.0 as usize]
+    }
+
+    //按已编译的编号读取建材规则。
     pub fn building_resource(&self, mat: BuildMaterial) -> &BuildingResource {
-        &self.vanilla.as_ref().expect("建筑资源尚未编译").construction[mat as usize]
+        &self.building_table().rules[mat.slot()]
     }
 
     //每种原料独立向上取整，不足整件的部分作为余料保留。
-    pub fn building_costs(&self, voxels: [u32; 4]) -> [u32; 4] {
-        BuildMaterial::ALL.map(|mat| voxels[mat as usize].div_ceil(self.building_resource(mat).stacks))
+    pub fn building_costs(&self, voxels: &[u32]) -> Vec<u32> {
+        self.building_costs_after(voxels, &[])
+    }
+
+    //模板只保存用到的槽位。库存余料按格抵扣，最后再换算为整件。
+    pub fn building_costs_after(&self, voxels: &[u32], fragments: &[u32]) -> Vec<u32> {
+        self.building_table().rules.iter().enumerate().map(|(i, rule)| {
+            let cells = voxels.get(i).copied().unwrap_or(0);
+            cells.saturating_sub(fragments.get(i).copied().unwrap_or(0)).div_ceil(rule.stacks)
+        }).collect()
     }
 }

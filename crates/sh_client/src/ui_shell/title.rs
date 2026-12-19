@@ -2,7 +2,6 @@ use egui::{Align2, Color32, Context, Frame, Pos2, Rect, Sense, Stroke, Vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::t;
 use sh_assets::manifest::ModSummary;
-use sh_assets::palette::BiomeKind;
 use sh_mods::ModRuntime;
 use sh_sim::{EmbarkConfig, KingdomKind, SaveSlotMeta, StressScenario};
 
@@ -257,9 +256,9 @@ pub fn draw_title_screen(
                         }
                     }
                 });
-                ui.horizontal(|ui| {
-                    for b in BiomeKind::ALL {
-                        if ui.selectable_label(embark.biome == b, b.label()).clicked() {
+                ui.horizontal_wrapped(|ui| {
+                    for b in assets.resources.biomes.iter().map(|b| b.kind) {
+                        if ui.selectable_label(embark.biome == b, assets.resources.biome_label(b)).clicked() {
                             embark.biome = b;
                             embark.starting_season = assets
                                 .resources

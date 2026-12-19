@@ -92,8 +92,8 @@ fn categories<'a>(
             let cat_title = t_or(&format!("stonehearth.ui.game.entities.item_categories.{category}"), category).to_lowercase();
             if !query.split_whitespace().all(|t| name.contains(t) || uri.contains(t) || cat_title.contains(t)) { continue; }
         }
-        let slots = if let Some(spec) = &meta.siege_gizmo {
-            Some(siege.get_or_insert_with(|| world.siege_slots(owner)).counts(spec.is_turret))
+        let slots = if let Some(spec) = meta.siege_slot() {
+            Some(siege.get_or_insert_with(|| world.siege_slots(owner)).counts_for(spec))
         } else {
             meta.golem.filter(|g| g.limited).map(|_| *golems.get_or_insert_with(|| world.golem_slots(owner)))
         };
@@ -473,15 +473,17 @@ impl Slot<'_> {
                     ui.label("不占用地术师的魔像名额");
                 }
             }
-            let gizmo = entry.resource_id.and_then(|id| world.resources.get(id).meta.siege_gizmo.as_ref());
+            let gizmo = entry.resource_id.and_then(|id| world.resources.get(id).meta.siege_slot());
             if let (Some(spec), Some((used, max))) = (gizmo, self.slots) {
                 let kind = if spec.is_turret { "炮台" } else { "陷阱" };
-                ui.label(format!("{kind}名额 {used}/{max}，含待安装物品和已开工的建筑配件"));
+                let prefix = if spec.disposable_limit.is_some() { "一次性" } else { "" };
+                ui.label(format!("{prefix}{kind}名额 {used}/{max}，含待安装物品和已开工的建筑配件"));
                 ui.weak("搬迁不额外占用名额");
             }
             if full {
                 ui.label(format!("库存 {} 件", self.count));
                 let hint = match gizmo {
+                    Some(spec) if spec.disposable_limit.is_some() => "收起同类一次性机关可释放名额",
                     Some(spec) if spec.is_turret => "收起现有炮台，或通过工程师增加名额",
                     Some(_) => "收起现有陷阱，或通过工程师和捕兽者增加名额",
                     None => "收起其他魔像或提升地术师等级后可部署",

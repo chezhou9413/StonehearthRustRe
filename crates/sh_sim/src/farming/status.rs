@@ -86,6 +86,9 @@ impl GameWorld {
                 FarmPlotState::Growing { crop, stage, timer } if matches(crop) => {
                     (if harvesters.reaches(self, p) { 1 } else { 3 }, self.mature_hours(crop, stage, timer, &plan))
                 }
+                FarmPlotState::Renewing { crop, timer: Some(timer) } if matches(crop) => {
+                    (if harvesters.reaches(self, p) { 1 } else { 3 }, timer.remaining_hours(self.tick_count))
+                }
                 _ if selected.contains(&p.zone_id) => (4, 0.0),
                 _ => continue,
             };
@@ -118,6 +121,15 @@ impl GameWorld {
                     let hours = self.mature_hours(crop, stage, timer, &plan);
                     if stats.next_mature_hours.is_none_or(|t| hours < t) {
                         stats.next_mature_hours = Some(hours);
+                    }
+                    crop
+                }
+                FarmPlotState::Renewing { crop, timer } => {
+                    if let Some(clock) = timer {
+                        let hours = clock.remaining_hours(self.tick_count);
+                        if stats.next_mature_hours.is_none_or(|t| hours < t) {
+                            stats.next_mature_hours = Some(hours);
+                        }
                     }
                     crop
                 }

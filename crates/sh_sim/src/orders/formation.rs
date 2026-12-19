@@ -69,12 +69,14 @@ impl GameWorld {
     pub(super) fn issue_party_order(&mut self, owner: u8, index: u8, order: PartyOrder, target: Option<u32>) {
         let members = self.formation_members(owner, index);
         if order == PartyOrder::None {
+            let party = &mut self.town_mut(owner).parties[index as usize];
+            let pending = std::mem::take(&mut party.destinations);
+            party.clear_order();
             for i in members {
-                if self.town(owner).parties[index as usize].has_order_for(self.citizens[i].id) {
+                if pending.contains_key(&self.citizens[i].id) {
                     self.interrupt_order_task(i);
                 }
             }
-            self.town_mut(owner).parties[index as usize].clear_order();
             return;
         }
         if members.is_empty() { return; }

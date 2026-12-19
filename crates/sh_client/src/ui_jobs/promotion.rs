@@ -176,8 +176,10 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
     }
 
     let abbrev = t("stonehearth.ui.game.citizen_character_sheet.level_abbreviation");
-    let label_w = (tree.step_x - 8.0).clamp(76.0, 118.0);
-    let half_node = NODE_SIZE * 0.5;
+    //小屏或模组分支较多时，图标、点选区和连线随列宽一起收紧。
+    let label_w = (tree.step_x - 4.0).min(92.0);
+    let node_size = NODE_SIZE.min(tree.step_x - 12.0);
+    let half_node = node_size * 0.5;
 
     skin::region(ui, view_rect, |ui| {
         egui::ScrollArea::new(tree.scroll_axes)
@@ -191,7 +193,7 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
                 if locate_selected
                     && let Some((_, sel_center)) = placed.iter().find(|(n, _)| n.job == focus_job)
                 {
-                    let focus = Rect::from_center_size(*sel_center, vec2(NODE_SIZE + 96.0, NODE_SIZE + LABEL_H + 64.0));
+                    let focus = Rect::from_center_size(*sel_center, vec2(node_size + 96.0, node_size + LABEL_H + 64.0));
                     ui.scroll_to_rect(focus, Some(Align::Center));
                 }
 
@@ -199,10 +201,10 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
                 for (node, center) in &placed { centers[node.job.index()] = Some(*center); }
                 let mut hovered_job = None;
                 let mut interactions = Vec::with_capacity(placed.len());
-                let visible = ui.clip_rect().expand2(vec2(label_w, NODE_SIZE + LABEL_H));
+                let visible = ui.clip_rect().expand2(vec2(label_w, node_size + LABEL_H));
                 let onscreen = |center: &Pos2| visible.contains(*center);
                 for (node, center) in placed.iter().filter(|(_, center)| onscreen(center)) {
-                    let icon_rect = Rect::from_center_size(*center, Vec2::splat(NODE_SIZE));
+                    let icon_rect = Rect::from_center_size(*center, Vec2::splat(node_size));
                     let label_rect = Rect::from_center_size(
                         pos2(center.x, icon_rect.bottom() + LABEL_H * 0.5 + 2.0),
                         vec2(label_w, LABEL_H),
@@ -300,7 +302,7 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
                             tex,
                             assets,
                             &format!("{IMAGES}/jobButtonCursor.png"),
-                            Rect::from_center_size(center, vec2(NODE_SIZE + 10.0, NODE_SIZE + 8.0)),
+                            Rect::from_center_size(center, vec2(node_size + 10.0, node_size + 8.0)),
                         );
                     }
                     if preview == Some(job) {
@@ -378,9 +380,9 @@ pub fn draw_promotion_tree_modal(ctx: &Context, tex: &mut UiTextures, assets: &A
     let title = format!("{} {}", t("stonehearth.ui.game.promotion_tree.title"), c.name);
     let screen = ctx.screen_rect();
     let size = if screen.is_positive() {
-        vec2((screen.width() - 16.0).clamp(860.0, 1368.0), (screen.height() - 16.0).clamp(620.0, 782.0))
+        vec2((screen.width() - 16.0).clamp(860.0, 1660.0), (screen.height() - 16.0).clamp(620.0, 882.0))
     } else {
-        vec2(1368.0, 782.0)
+        vec2(1660.0, 882.0)
     };
     let default_pos = pos2(
         ((screen.width() - size.x) * 0.5).max(8.0),
@@ -394,7 +396,7 @@ pub fn draw_promotion_tree_modal(ctx: &Context, tex: &mut UiTextures, assets: &A
         let details_h = (inner.height() * 0.30).clamp(186.0, 214.0);
         let top_h = (inner.height() - details_h - row_gap).max(260.0);
         let col_gap = if inner.width() >= 1100.0 { 22.0 } else { 14.0 };
-        let paper_w = (inner.width() * 0.29).clamp(286.0, 320.0);
+        let paper_w = (inner.width() * 0.24).clamp(286.0, 320.0);
         let plot_w = (inner.width() - paper_w - col_gap).max(320.0);
 
         let plot = Rect::from_min_size(inner.min, vec2(plot_w, top_h));

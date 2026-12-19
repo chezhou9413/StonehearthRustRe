@@ -21,6 +21,7 @@ pub(super) enum PointerOwner {
 pub(super) struct PointerGesture {
     buttons: HashSet<MouseButton>,
     owner: PointerOwner,
+    right_enemy: Option<u32>,
 }
 
 //模态窗口独占操作，普通面板只占用自己的屏幕区域。
@@ -231,6 +232,11 @@ impl RunningState {
         match (button, edge) {
             (MouseButton::Right, ElementState::Pressed) if in_world => {
                 self.clear_marquee();
+                //按下时记住正在瞄准的敌人，松开时再区分点选和旋转镜头。
+                self.pointer_gesture.right_enemy = if self.combat_selection().is_some() {
+                    self.update_world_pointer();
+                    self.cursor_ray().and_then(|(origin, dir)| self.aim_enemy(assets, origin, dir))
+                } else { None };
                 self.right_dragging = true;
                 self.right_drag_dist = 0.0;
             }
@@ -240,9 +246,16 @@ impl RunningState {
                 if !was_down || !in_world || !click {
                     return;
                 }
+                if self.ui_state.mod_picker.take().is_some() { return; }
                 if self.tool != ToolMode::Select && self.tool != ToolMode::PlaceCampBanner {
                     self.cancel_map_tool();
-                } else if let Some(SelectedTarget::Citizen(id)) = self.selected {
+                } else if let Some((party, citizen)) = self.combat_selection() {
+                    let enemy = self.pointer_gesture.right_enemy.take().map(SelectedTarget::Hostile);
+                    let mode = if enemy.is_some() { ToolMode::PartyAttack } else { ToolMode::PartyMove };
+                    self.update_world_pointer();
+                    self.issue_order(party, citizen, mode, enemy);
+                } else if let Some(SelectedTarget::Citizen(id)) = self.selected
+                    && self.world.citizens.iter().any(|c| c.id == id && c.owner == self.world.viewer) {
                     self.update_world_pointer();
                     if let Some(hit) = self.hover_hit
                         && self.world.command_move_citizen(id, hit.cell + IVec3::Y)

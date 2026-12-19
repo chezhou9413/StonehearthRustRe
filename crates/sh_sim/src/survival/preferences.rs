@@ -130,10 +130,9 @@ impl ItemPreferences {
 impl GameWorld {
     //按城镇保存已经开设过的工坊，最后一位工匠转职或离开后仍保留配方见闻。
     pub(crate) fn remember_workshops(&mut self, owner: u8, jobs: impl IntoIterator<Item = JobId>) {
-        let town = self.town_mut(owner);
         let mut changed = false;
         for job in jobs {
-            if job.is_crafter() { changed |= town.known_crafters.insert(job); }
+            if job.is_crafter(&self.resources) { changed |= self.town_mut(owner).known_crafters.insert(job); }
         }
         if changed { self.refresh_recipe_preferences(owner); }
     }

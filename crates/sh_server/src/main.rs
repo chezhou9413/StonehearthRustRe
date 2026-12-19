@@ -3,7 +3,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use sh_assets::{AssetDatabase, AssetPaths};
-use sh_assets::palette::BiomeKind;
 use sh_net::HostNetworkServer;
 use sh_mods::ModRuntime;
 use sh_sim::{DEFAULT_SERVER_PORT, EmbarkConfig, GameWorld};
@@ -21,7 +20,7 @@ fn serve(root: PathBuf) -> Result<(), String> {
     let mut port = DEFAULT_SERVER_PORT;
     let mut max_players: u8 = 8;
     let mut seed: u32 = 20260401;
-    let mut biome = BiomeKind::Temperate;
+    let mut biome = "temperate";
     let mut room_name = "石炉独立联机服务器".to_string();
     let mut anarchy = false;
 
@@ -43,11 +42,7 @@ fn serve(root: PathBuf) -> Result<(), String> {
                 i += 2;
             }
             "--biome" if i + 1 < args.len() => {
-                biome = match args[i + 1].to_ascii_lowercase().as_str() {
-                    "desert" => BiomeKind::Desert,
-                    "arctic" => BiomeKind::Arctic,
-                    _ => BiomeKind::Temperate,
-                };
+                biome = &args[i + 1];
                 i += 2;
             }
             "--room" if i + 1 < args.len() => {
@@ -67,7 +62,10 @@ fn serve(root: PathBuf) -> Result<(), String> {
     let assets = AssetDatabase::open(&paths, "zh-CN").map_err(|e| e.to_string())?;
 
     let mut cfg = EmbarkConfig::new(seed, 7);
-    cfg.biome = biome;
+    cfg.biome = assets.resources.biomes.iter()
+        .find(|b| b.id == biome || b.kind.slot < 3 && b.kind.key().eq_ignore_ascii_case(biome))
+        .ok_or_else(|| format!("未知群系 {biome}"))?.kind;
+    cfg.starting_season = assets.vanilla.ecology.biome(cfg.biome).default_starting_season;
     cfg.town_name = room_name.clone();
     let mut world = GameWorld::new_from_embark(
         &cfg,
@@ -92,7 +90,7 @@ fn serve(root: PathBuf) -> Result<(), String> {
                 let z = (cz0 + dz).clamp(24, world.terrain.size_z() - 25);
                 if let Some(sy) = world.terrain.surface_y(x, z)
                     && sy > world.terrain.water_level + 1
-                    && world.camp_hearth_cell(glam::IVec3::new(x, sy + 1, z)).is_ok()
+                    && world.camp_hearth_cell(glam::IVec3::new(x, sy + 1, z), 0).is_ok()
                 {
                     camp_cell = Some(glam::IVec3::new(x, sy + 1, z));
                     break 'find_center;
@@ -100,7 +98,7 @@ fn serve(root: PathBuf) -> Result<(), String> {
             }
         }
     }
-    world.finalize_camp_placement(camp_cell.ok_or("地图中心没有能安置旗帜和炉火的陆地")?, 0);
+    world.finalize_camp_placement(camp_cell.ok_or("地图中心没有能安置旗帜和炉火的陆地")?, 0, 0);
     if !world.is_camp_placed { return Err("房主落营失败，请检查初始物资包".into()); }
 
     let mut scripts = ModRuntime::load(&assets);
@@ -109,7 +107,7 @@ fn serve(root: PathBuf) -> Result<(), String> {
     let mut net = HostNetworkServer::bind(port).expect("启动独立服务器监听失败");
     log::info!(
         "[sh_server] 已启动！端口: {port} | 房间: {room_name} | 上限: {max_players} 人 | 生态: {} | 种子: {seed}",
-        biome.label()
+        assets.resources.biome_label(cfg.biome)
     );
     log::info!("[sh_server] 客户端可在首页「多人联机」输入 127.0.0.1:{port} 或服务器 IP:{port} 加入。");
 

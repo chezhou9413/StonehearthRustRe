@@ -73,7 +73,8 @@ impl GameWorld {
         self.finish_protection(index);
         let c = &self.citizens[index];
         if let Some(route) = self.towns[c.owner as usize].orders.patrols.remove(&c.id) && failed {
-            self.cooldowns.mark_failed(FailureCooldowns::pack_id(14, route.object), self.tick_count);
+            let key = route.object.map_or_else(|| FailureCooldowns::pack_id(17, c.id), |id| FailureCooldowns::pack_id(14, id));
+            self.cooldowns.mark_failed(key, self.tick_count);
         }
     }
 
@@ -89,7 +90,7 @@ impl GameWorld {
         if route.corners.last() != Some(&c.cell_pos()) { return; }
         route.corners.pop();
         if !route.corners.is_empty() { return; }
-        orders.visited.insert(route.object, self.tick_count);
+        if let Some(id) = route.object { orders.visited.insert(id, self.tick_count); }
         orders.patrols.remove(&c.id);
         self.finish_protection(index);
     }
@@ -105,10 +106,14 @@ impl GameWorld {
             let lead = self.citizens.iter().find(|l| l.id == leader && l.owner == owner)?;
             return (lead.pos.distance_squared(c.pos) > 16.0).then(|| (leader, lead.cell_pos()));
         }
-        let orders = &mut self.towns[owner as usize].orders;
+        let orders = &self.towns[owner as usize].orders;
         if let Some(route) = orders.patrols.get(&id) {
             return route.corners.last().map(|&goal| (id, goal));
         }
+        if let Some(party) = c.party && !orders.routes[party as usize].is_empty() {
+            return self.start_ordered_patrol(owner, id, party, start);
+        }
+        let orders = &mut self.towns[owner as usize].orders;
         let mut bounds = BTreeMap::new();
         for zone in self.stockpile_zones.iter().filter(|z| z.owner == owner) {
             for slot in self.stockpile_slots.iter().filter(|s| s.zone_id == zone.id) {
@@ -123,10 +128,10 @@ impl GameWorld {
             }
         }
         orders.visited.retain(|object, _| bounds.contains_key(object));
-        orders.patrols.retain(|_, route| bounds.contains_key(&route.object));
+        orders.patrols.retain(|_, route| route.object.is_none_or(|object| bounds.contains_key(&object)));
         let mut candidates: Vec<_> = bounds.into_iter().filter(|(obj, _)|
             !self.cooldowns.is_cooling(FailureCooldowns::pack_id(14, *obj), self.tick_count)
-                && !orders.patrols.values().any(|p| p.object == *obj)).map(|(obj, (lo, hi))| {
+                && !orders.patrols.values().any(|p| p.object == Some(*obj))).map(|(obj, (lo, hi))| {
                 let elapsed = self.tick_count.saturating_sub(*orders.visited.get(&obj).unwrap_or(&0)).max(1);
                 let mid = (lo + hi).as_vec3() * 0.5;
                 (elapsed as f32 / (start.as_vec3().distance_squared(mid) + 256.0), obj, lo, hi)
@@ -149,7 +154,7 @@ impl GameWorld {
             corners.reverse();
             if corners.last() == Some(&start) { corners.pop(); }
             let goal = *corners.last().unwrap();
-            orders.patrols.insert(id, Patrol { object, corners });
+            orders.patrols.insert(id, Patrol { object: Some(object), corners });
             return Some((id, goal));
         }
         None

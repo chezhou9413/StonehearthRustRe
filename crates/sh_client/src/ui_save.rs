@@ -4,7 +4,7 @@ use egui::{
 };
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::t;
-use sh_assets::palette::{BiomeKind, Season};
+use sh_assets::palette::Season;
 use sh_sim::{KingdomKind, SaveSlotMeta};
 
 mod confirmation;

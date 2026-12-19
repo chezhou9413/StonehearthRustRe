@@ -14,18 +14,23 @@ use crate::ui::{ManagementPanel, StartSubMenu, ToolMode, UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::control_font;
 use crate::ui_shell_kit::paint_outlined_text;
-use widgets::draw_speed_controls;
+use widgets::{SPEED_WIDTH, draw_speed_controls};
 
-//信息框、命令栏和速度条共用一排。优先使用原版居中位置，窄屏先平移，再等比缩放。
+//展开子菜单和管理窗口都避开当前抬起的底栏按钮。
+pub(crate) const DOCK_HEIGHT: f32 = 86.0;
+
+//底栏为视图按钮和速度条留出独立位置，窄屏整排等比缩放，聊天入口仍在速度条上方。
 pub(crate) fn dock_geometry(screen: Rect) -> (f32, f32, f32) {
     let root = row_width(ROOT);
     let reserve = 500.0 + 8.0;
-    let scale = (screen.width() / (reserve + root + 160.0)).min(1.0);
-    let speed_left = screen.right() - 156.0 * scale;
+    let right = crate::terrain_vision::DOCK_WIDTH + 12.0 + SPEED_WIDTH;
+    let scale = (screen.width() / (reserve + root + right)).min(1.0);
     let left = (screen.center().x + (26.5 - root * 0.5) * scale)
         .max(screen.left() + reserve * scale)
-        .min(speed_left - (root + 4.0) * scale);
-    (left, speed_left, scale)
+        .min(screen.right() - (root + right) * scale);
+    let vision_left = (screen.right() - (300.0 + crate::terrain_vision::DOCK_WIDTH) * scale)
+        .max(left + (root + 6.0) * scale);
+    (left, vision_left, scale)
 }
 
 //底纹独占底部 38 点，菜单和速度按钮分别以自己的实际位置接收点击。
@@ -59,7 +64,7 @@ pub fn draw_command_bar(
         });
 
     let screen = ctx.screen_rect();
-    let (left, speed_left, scale) = dock_geometry(screen);
+    let (left, vision_left, scale) = dock_geometry(screen);
     let bottom = screen.bottom() - scale;
     let toasts = scripts.toasts_snapshot();
     let bulletin_total = toasts.len() + world.bulletins.iter().filter(|b| b.visible_for(owner)).count();
@@ -115,7 +120,6 @@ pub fn draw_command_bar(
         let open = state.open_submenu == Some(menu);
         let progress = ctx.animate_bool_with_time(Id::new(("menu_slide", menu as u8)), open, 0.2);
         if progress > 0.0 {
-            let raised_bottom = bottom + (120.0 - 206.0 * progress) * scale;
             draw_submenu(
                 ctx,
                 tex,
@@ -126,13 +130,14 @@ pub fn draw_command_bar(
                 actions,
                 menu,
                 left,
-                raised_bottom,
+                bottom,
                 scale,
+                progress,
                 open,
             );
         }
     }
-    crate::terrain_vision::draw(ctx, tex, assets, &mut state.vision, world.terrain.size_y(), x, speed_left, scale);
+    crate::terrain_vision::draw(ctx, tex, assets, &mut state.vision, world.terrain.size_y(), vision_left, scale);
     draw_speed_controls(ctx, tex, assets, world, actions, scale);
     if state.open_submenu == Some(StartSubMenu::Bulletins) {
         crate::ui_bulletins::draw_list(ctx, tex, assets, world, owner, toasts, state, actions);
@@ -303,51 +308,30 @@ fn draw_submenu(
     left: f32,
     bottom: f32,
     scale: f32,
+    progress: f32,
     open: bool,
 ) {
     let tutorial = if open { tutorial_command(world, state, *tool) } else { None };
-    //工坊超过单行时使用按屏宽分列的滚动目录，保留原有工匠顺序与打开命令。
-    if menu == StartSubMenu::Crafter && !assets.vanilla.jobs.extra_crafters.is_empty() {
-        if open {
-            let screen = ctx.screen_rect();
-            let width = (screen.width() - 24.0).clamp(150.0, 768.0);
-            let cols = (width / 174.0).floor().max(1.0) as usize;
-            let jobs: Vec<_> = sh_sim::JobId::crafters(&world.resources)
-                .filter_map(|job| Some((job, world.job_definition(world.viewer, job)?))).collect();
-            let row_height = 44.0;
-            let height = (jobs.len().div_ceil(cols) as f32 * row_height).min(screen.height() * 0.48);
-            let x = left.min(screen.right() - width - 8.0).max(screen.left() + 6.0);
-            area("workshop_catalog", egui::pos2(x, bottom - height - 46.0)).show(ctx, |ui| {
-                Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(width - 20.0);
-                    ui.strong(format!("工坊  ·  {}", jobs.len()));
-                    let cell = ((width - 36.0) / cols as f32 - 8.0).max(90.0);
-                    egui::ScrollArea::vertical().max_height(height).show_rows(ui, row_height - ui.spacing().item_spacing.y,
-                        jobs.len().div_ceil(cols), |ui, rows| {
-                        for row in rows {
-                            ui.horizontal(|ui| {
-                                for &(job, def) in jobs.iter().skip(row * cols).take(cols) {
-                                    let icon = def.icon_path.as_deref().and_then(|p| tex.get_or_load_icon(ctx, assets, p));
-                                    let button = if let Some(icon) = icon {
-                                        egui::Button::image_and_text((icon.id(), Vec2::splat(28.0)), &def.display_name)
-                                    } else { egui::Button::new(&def.display_name) };
-                                    if ui.add_sized([cell, 39.0], button.truncate()).on_hover_text(&def.display_name).clicked() {
-                                        activate(Command::Panel(ManagementPanel::Workshop(job)), state, tool, actions);
-                                        actions.small_click = true;
-                                        actions.clicked_ui = true;
-                                    }
-                                }
-                            });
-                        }
-                    });
-                });
-            });
-        }
-        return;
-    }
     let (title, items) = submenu(menu);
+    //保留底排按钮顺序，兼任工匠和扩展职业从底栏左侧向上续排。
+    let workshops = (menu == StartSubMenu::Crafter).then(|| tex.extra_workshops.clone());
+    let extra = workshops.iter().flat_map(|entries| entries.iter()).filter_map(|(job, icon)| {
+        let def = world.job_definition(world.viewer, *job)?;
+        Some(Item {
+            image: icon.as_deref().or(def.icon_path.as_deref()).unwrap_or_else(|| job.icon_path()),
+            title: "",
+            key: "",
+            command: Command::Panel(ManagementPanel::Workshop(*job)),
+            job: Some(*job),
+        })
+    });
+    let columns = items.len();
+    let row_step = 78.0 * scale;
+    let extra_height = extra.clone().count().div_ceil(columns) as f32 * row_step;
     let width = (row_width(items) + 6.0) * scale;
-    let top = bottom - 98.0 * scale;
+    //收起时整组滑出屏幕，最下面一排展开后始终贴着主栏。
+    let bottom = bottom + (120.0 * scale + extra_height) * (1.0 - progress) - DOCK_HEIGHT * scale * progress;
+    let top = bottom - 98.0 * scale - extra_height;
     let left = left
         .min(ctx.screen_rect().right() - width)
         .max(ctx.screen_rect().left());
@@ -370,9 +354,14 @@ fn draw_submenu(
             let mut x = all.left() + 5.0 * scale;
             let has_shepherd = state.dev_god_mode
                 || world.citizens.iter().any(|c| c.job == sh_sim::JobId::Shepherd);
-            for item in items {
-                let size = icon_size(item) * scale;
-                let rect = Rect::from_min_size(egui::pos2(x, body.bottom() - size.y), size);
+            let mut row_bottom = body.bottom();
+            for (i, item) in items.iter().copied().chain(extra).enumerate() {
+                if i > 0 && i % columns == 0 {
+                    x = all.left() + 5.0 * scale;
+                    row_bottom -= row_step;
+                }
+                let size = icon_size(&item) * scale;
+                let rect = Rect::from_min_size(egui::pos2(x, row_bottom - size.y), size);
                 let blocked_pasture = item.command == Command::Tool(ToolMode::ZonePasture) && !has_shepherd;
                 let sub_active = match item.command {
                     Command::Alert => world.town(world.viewer).town_alert,
@@ -382,7 +371,7 @@ fn draw_submenu(
                     _ => false,
                 };
                 let response =
-                    command_button(ui, tex, assets, world, item, rect, sub_active, None, false);
+                    command_button(ui, tex, assets, world, &item, rect, sub_active, None, false);
                 if tutorial == Some(item.command) { tutorial_hint(ui, rect, item.command); }
                 if let Command::Panel(ManagementPanel::Party(idx)) = item.command {
                     let count = world.citizens.iter().filter(|c| c.owner == world.viewer && c.party == Some(idx)).count();

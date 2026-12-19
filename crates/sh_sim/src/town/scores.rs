@@ -332,7 +332,8 @@ impl GameWorld {
             Some((z.id, (z.owner, self.crops.get(z.crop?).field_worth, 0u32)))
         }).collect();
         for plot in &self.farm_plots {
-            if matches!(plot.state, FarmPlotState::Growing { .. } | FarmPlotState::Mature { .. } | FarmPlotState::Withered { .. })
+            if matches!(plot.state, FarmPlotState::Growing { .. } | FarmPlotState::Mature { .. }
+                | FarmPlotState::Renewing { .. } | FarmPlotState::Withered { .. })
                 && let Some((_, _, count)) = fields.get_mut(&plot.zone_id)
             {
                 *count += 1;

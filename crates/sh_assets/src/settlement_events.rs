@@ -31,6 +31,8 @@ pub struct EventNode {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EventAction {
     Trader,
+    Merchant { merchant: String },
+    Delivery { quest: String },
     Encounter,
     Native { handler: String },
     Bulletin {
@@ -51,6 +53,10 @@ pub fn load(vfs: &ModVfs, registry: &crate::manifest::ModRegistry) -> Result<Vec
         let list = if doc.is_object() { doc["nodes"].take() } else { doc };
         let data: Vec<EventNode> = serde_json::from_value(list).map_err(|source| AssetError::Json { uri: path, source })?;
         for node in &data {
+            if let EventAction::Delivery { quest: id } | EventAction::Merchant { merchant: id } = &node.action
+                && !id.starts_with(&format!("{}:", pack.namespace)) {
+                return Err(AssetError::InvalidEvent(format!("{} 只能触发本包商人和交付委托 {id}", node.id)));
+            }
             if let EventAction::Native { handler } = &node.action
                 && !handler.starts_with(&format!("{}:", pack.namespace)) {
                 return Err(AssetError::InvalidEvent(format!("{} 只能调用本模组的剧情处理器 {handler}", node.id)));

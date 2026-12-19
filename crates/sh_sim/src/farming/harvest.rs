@@ -18,14 +18,16 @@ pub(crate) fn increment(world: &GameWorld, i: usize) -> u16 {
 
 //收获篮按整轮结算经验，每株独立掉落附产物。枯株不再产出主产品。
 pub(super) fn gather(world: &mut GameWorld, i: usize, plot_idx: usize, increment: u16) {
-    let plot = &mut world.farm_plots[plot_idx];
+    let plot = &world.farm_plots[plot_idx];
     let (pos, owner, cell) = (plot.world_center(), plot.owner, plot.cell);
     let crop = match plot.state {
         FarmPlotState::Mature { crop, .. } | FarmPlotState::Withered { crop } => crop,
         _ => return,
     };
-    let state = std::mem::replace(&mut plot.state, FarmPlotState::TilledEmpty);
-    world.crop_growth.replace(plot_idx, state, plot.state);
+    let state = plot.state;
+    let next = world.after_harvest(plot_idx, crop);
+    world.crop_growth.replace(plot_idx, state, next);
+    world.farm_plots[plot_idx].state = next;
     world.farm_requests[owner as usize] = true;
     let crops = world.crops.clone();
     let def = crops.get(crop);

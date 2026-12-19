@@ -54,7 +54,7 @@ impl BuildingDraft {
         let spec = catalog.find(uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
             .ok_or("缺少选中家具的摆放数据")?;
         let check_site = |f: BlueprintFixture| {
-            if let Some(reason) = world.draft_item_error(&f, replacing) { Err(reason) } else { Ok(f) }
+            if let Some(reason) = world.draft_item_error(&f, replacing, |p| self.voxels.contains_key(&p)) { Err(reason) } else { Ok(f) }
         };
         if spec.portal_cut.is_some() && hit.normal.y == 0 {
             if !self.voxels.contains_key(&hit.cell) { return Err("开孔门窗需要安装在可编辑的草图墙面"); }

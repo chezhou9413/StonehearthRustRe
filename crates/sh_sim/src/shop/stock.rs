@@ -20,7 +20,7 @@ fn weighted<'a>(options: &[(&'a str, f32)], roll: f32) -> Option<&'a str> {
 impl GameWorld {
     //手动呼叫必须来自本城已建成且冷却结束的摊位。
     pub(crate) fn call_stall_trader(&mut self, owner: u8, stall_id: u32) {
-        if !self.trader_calls_open(owner) { return; }
+        if !self.trader_calls_open(owner) || self.traders.iter().any(|t| t.stall == Some(stall_id)) { return; }
         let Some(index) = self.furniture.iter().position(|f| f.id == stall_id && f.owner == owner
             && f.built && f.is_market_stall() && f.stall_cooldown_hours <= 0.0
             && !f.should_restock && !self.dismantling_fixture(f) && !self.fixture_relocating(stall_id)) else { return };
@@ -83,7 +83,13 @@ impl GameWorld {
 
     //同一商品按规则顺序取首个正数库存。精良品是独立的一件货物。
     pub(super) fn open_shop(&mut self, owner: u8, shop: &ShopEncounterDef) -> Option<u32> {
-        let pos = Vec3::from_array(self.players.iter().find(|p| p.player_id == owner && p.is_camp_placed)?.camp_center);
+        self.open_shop_at(owner, shop, None, None)
+    }
+
+    //指定摊位时同步会话和公告焦点，所有商店保留统一的库存和付款规则。
+    pub(super) fn open_shop_at(&mut self, owner: u8, shop: &ShopEncounterDef, merchant: Option<String>, stall: Option<u32>) -> Option<u32> {
+        let camp = Vec3::from_array(self.players.iter().find(|p| p.player_id == owner && p.is_camp_placed)?.camp_center);
+        let pos = if let Some(id) = stall { self.furniture.iter().find(|f| f.id == id)?.pos } else { camp };
         let rules = *self.resources.shop_rules();
         let settings = rules.settings;
         let cunning = self.town(owner).has_banner(TownBannerBuff::Cunning);
@@ -123,6 +129,7 @@ impl GameWorld {
         let id = self.alloc_entity_id();
         let count = items.len();
         self.traders.push(TraderVisit {
+            merchant, stall,
             id, owner, shop_name: shop.name.clone(), shopkeeper_gold: gold,
             remaining_hours: settings.visit_hours as f32, opened: false, escrow: Vec::new(), items,
         });

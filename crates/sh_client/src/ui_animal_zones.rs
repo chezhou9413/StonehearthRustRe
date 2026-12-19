@@ -53,6 +53,7 @@ impl Zone {
                 let feed = p.feed_portions();
                 let cycle = p.breeding_progress(world.tick_count);
                 let mut status = if p.animal_kind.is_none() { "选择畜种后开始引种".into() }
+                    else if p.animal_kind.is_some_and(|k| k.habitat(world).breeding == 0) { "当前群系无法繁育".into() }
                     else if p.max_animals <= 2 { "牧场太小，无法为幼畜预留栏位".into() }
                     else if count >= p.max_animals as usize { "已满栏，暂停繁育".into() }
                     else if count < 2 {
@@ -77,7 +78,7 @@ impl Zone {
                 };
                 Some(Self {
                     id, owner: p.owner, pasture: true, title: format!("牧场 #{id}"),
-                    current: p.animal_kind.map(|v| v as u16), summary, status, detail, link, loss,
+                    current: p.animal_kind.map(|v| v.index() as u16), summary, status, detail, link, loss,
                     slaughter: herd.clone().any(|a| a.can_slaughter(&world.resources)),
                 })
             }
@@ -112,25 +113,38 @@ impl Zone {
     fn choices<'a>(&self, world: &'a GameWorld) -> Vec<Choice<'a>> {
         if self.pasture {
             let Some(p) = world.pasture_zones.iter().find(|p| p.id == self.id) else { return Vec::new() };
-            let poyo = if world.biome == BiomeKind::Desert {
+            let poyo = if world.biome.base() == BiomeKind::DESERT {
                 "stonehearth/data/biome/desert/sandy_poyo/sandy_poyo.png"
             } else { "stonehearth/entities/critters/poyo/poyo.png" };
-            return [
+            let core = [
                 (LivestockKind::Sheep, "sheep", "stonehearth/entities/critters/sheep/sheep.png"),
                 (LivestockKind::Rabbit, "rabbit", "stonehearth/entities/critters/rabbit/rabbit.png"),
                 (LivestockKind::Poyo, "poyo", poyo),
-            ].into_iter().map(|(kind, key, icon)| {
+            ];
+            let custom = (3..world.resources.habitats.species.len()).filter_map(|index| {
+                let kind = LivestockKind::from_u8(index as u8);
+                let rule = kind.habitat(world);
+                if !rule.pasture { return None; }
+                let icon = world.resources.get(rule.product?).icon_path.as_deref().unwrap_or(core[0].2);
+                Some((kind, "", icon))
+            });
+            return core.into_iter().chain(custom).map(|(kind, key, icon)| {
                 let capacity = p.capacity_for(&world.resources, kind);
-                let feed = kind.pasture_definition(&world.resources).feed_resource;
+                let def = kind.pasture_definition(&world.resources);
+                let feed = def.feed_resource;
+                let rule = kind.habitat(world);
                 let detail = match (capacity, feed) {
                     (Some(n), Some(id)) if n <= 2 => format!("可养 {n} 只，无法繁育 · {}", world.resources.get(id).display_name),
                     (Some(n), Some(id)) => format!("本栏可养 {n} 只 · {}", world.resources.get(id).display_name),
                     _ => String::new(),
                 };
                 Choice {
-                    value: kind as u16, icon, locked: capacity.is_none(), detail,
-                    name: t(&format!("stonehearth.ui.game.zones_mode.pasture.{key}_pasture_name")),
-                    description: if capacity.is_none() { "畜种或饲料定义不可用".into() }
+                    value: kind.index() as u16, icon, locked: !rule.pasture || capacity.is_none(), detail,
+                    name: if key.is_empty() { def.display_name.clone() }
+                        else { t(&format!("stonehearth.ui.game.zones_mode.pasture.{key}_pasture_name")) },
+                    description: if !rule.pasture { "当前群系无法饲养".into() }
+                        else if capacity.is_none() { "畜种或饲料定义不可用".into() }
+                        else if let Some(id) = rule.product { format!("屠宰可获得{}", world.resources.get(id).display_name) }
                         else { t(&format!("stonehearth.ui.game.zones_mode.pasture.{key}_pasture_description")) },
                 }
             }).collect();

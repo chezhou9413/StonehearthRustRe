@@ -48,7 +48,7 @@ pub fn draw_original_citizens_window(
         "stonehearth_citizens_manager",
         &sh_assets::i18n::t("ui.dock.citizens"),
         Vec2::new(1420.0, 820.0),
-        WindowPosition::TitleDrag(egui::pos2(284.0, 40.0)),
+        WindowPosition::CenteredDrag,
         &mut open,
         |ui, tex| {
             let body = ui.available_rect_before_wrap();

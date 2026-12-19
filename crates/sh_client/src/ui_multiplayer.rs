@@ -4,7 +4,7 @@ pub(crate) use exchange::{TradeUi, draw_player_trade_window};
 use egui::{Align2, Color32, Context, FontId, Order, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::t;
-use sh_assets::palette::{BiomeKind, Season};
+use sh_assets::palette::Season;
 use sh_sim::{
     ConnectionState, EmbarkConfig, GameModeKind, GameWorld, HostPlayerAction, KingdomKind,
     LoadoutKind, PlayerCommand, PlayerId,
@@ -20,7 +20,7 @@ use crate::ui_shell_kit::{
 
 //客城选址时地图保持活动，物资包和名册由服务端核定。
 pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
-                          owner: PlayerId, party: &mut EmbarkConfig, actions: &mut UiActions) {
+                          owner: PlayerId, party: &mut EmbarkConfig, steps: &mut i32, actions: &mut UiActions) {
     let Some(player) = world.players.iter().find(|p| p.player_id == owner) else { return };
     let packs = assets.resources.vanilla.as_ref()
         .map(|v| v.ecology.loadouts_by_kingdom[player.kingdom_idx as usize].as_slice()).unwrap_or_default();
@@ -32,6 +32,7 @@ pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
             let area = Rect::from_min_max(rect.min + Vec2::new(20.0, 60.0), rect.max - Vec2::splat(20.0));
             sh_scrolling_child(ui, area, |ui| {
                 ui.label(RichText::new("左键点击蓝色方格落营，金色区域为炉火。红色位置无法建营。").size(15.0));
+                ui.horizontal(|ui| crate::ui_tutorial::camp_rotation(ui, steps, actions));
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.strong(party.kingdom.short_label());
@@ -194,8 +195,8 @@ pub fn draw_title_multiplayer_modal(
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("地图生态：").size(14.0).color(Color32::WHITE));
-                        for b in BiomeKind::ALL {
-                            if ui.selectable_label(embark.biome == b, b.label()).clicked() {
+                        for b in assets.resources.biomes.iter().map(|b| b.kind) {
+                            if ui.selectable_label(embark.biome == b, assets.resources.biome_label(b)).clicked() {
                                 embark.biome = b;
                                 embark.starting_season = assets
                                     .resources
@@ -211,7 +212,7 @@ pub fn draw_title_multiplayer_modal(
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("开局季节：").size(14.0).color(Color32::WHITE));
                         for seas in Season::ALL {
-                            let lbl = format!("{}季({}月)", seas.label(), embark.biome.season_months(seas));
+                            let lbl = format!("{}季({}天)", seas.label(), assets.vanilla.ecology.biome(embark.biome).season_config(seas).duration_days);
                             if ui.selectable_label(embark.starting_season == seas, lbl).clicked() {
                                 embark.starting_season = seas;
                                 actions.small_click = true;

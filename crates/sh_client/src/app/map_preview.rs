@@ -112,7 +112,8 @@ impl RunningState {
             }
         }
         if let Some(SelectedTarget::Citizen(id)) = self.selected
-            && let Some(order) = self.world.town(self.world.viewer).orders.personal_order(id)
+            && let Some((order, target)) = self.world.town(self.world.viewer).orders.personal_order(id)
+            && !(matches!(order, sh_sim::PartyOrder::Attack(_)) && target.is_some())
             && let Some(point) = order.target_pos()
         {
             let c = IVec2::new(point.x.floor() as i32, point.z.floor() as i32);
@@ -122,12 +123,16 @@ impl RunningState {
             marks.ground(c - reach, c + reach, point.y + 0.04, 15, Paint::new([255, 212, 68], 65, 245, 0.18));
         }
         let mine_tool = matches!(self.tool, ToolMode::MineTunnel | ToolMode::MineCustom);
+        marks.mining_grid = mine_tool;
+        if mine_tool && let Some(hit) = self.hover_hit {
+            marks.draft_box(hit.cell, hit.cell, Paint::new([255, 224, 98], 24, 255, 0.08));
+        }
         map_marks::mining_zones(&mut marks, &self.world.mining_zones, &frustum, cut,
             |id| options.mining || overview || mine_tool || highlighted(SelectedTarget::MiningZone(id)));
 
         //驻防绘制实际防区，进攻和行军标记目标位置。
         for (pi, party) in self.world.town(self.world.viewer).parties.iter().enumerate() {
-            let Some(pos) = party.order.target_pos() else { continue; };
+            let Some(pos) = party.banner_position() else { continue; };
             let cell = pos.floor().as_ivec3();
             if !cut.entity_visible(cell) { continue; }
             let radius = match party.order {
@@ -149,8 +154,9 @@ impl RunningState {
                 Paint::new(party.color_rgb, fill_a, line_a, if sel { 0.22 } else { 0.14 }),
             );
         }
-        // 插旗工具悬停时实时预览目标防区范围
+        //点名敌人时隐藏地面旗帜和区域预览。
         if matches!(self.tool, ToolMode::PartyDefend | ToolMode::PartyAttack | ToolMode::PartyMove)
+            && !(self.tool == ToolMode::PartyAttack && matches!(hovered, Some(SelectedTarget::Hostile(_))))
             && let Some(hit) = self.hover_hit
         {
             let cell = hit.cell + hit.normal;
@@ -220,7 +226,7 @@ impl RunningState {
                     min,
                     max,
                     Paint::designation(map_marks::FARM, 255),
-                    |x, z| self.world.farm_floor(x, z),
+                    |_, _| Some(area.min.y + 1),
                 );
             }
             ToolMode::ZoneTrapping | ToolMode::ZonePasture => {

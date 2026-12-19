@@ -114,8 +114,9 @@ fn strings(v: &Value) -> impl Iterator<Item = &str> {
 
 impl Landmark {
     //空的群系列表适用于全部群系。
-    pub fn supports(&self, biome: BiomeKind) -> bool {
-        self.biomes.is_empty() || self.biomes.iter().any(|s| s.rsplit(':').next() == Some(biome.key()))
+    pub fn supports(&self, biome: BiomeKind, id: &str) -> bool {
+        self.biomes.is_empty() || self.biomes.iter().any(|s| s == id || s == biome.key()
+            || s.strip_prefix("stonehearth:biome:") == Some(biome.key()))
     }
 
     //解析已合并的场景定义，实体按资源节点保留碰撞、可开采次数和产物。

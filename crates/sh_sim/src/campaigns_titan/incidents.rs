@@ -82,7 +82,7 @@ impl GameWorld {
         let mut last = None;
         for i in 0..self.farm_plots.len() {
             let plot = &self.farm_plots[i];
-            if !matches!(plot.state, FarmPlotState::Growing { .. } | FarmPlotState::Mature { .. })
+            if !matches!(plot.state, FarmPlotState::Growing { .. } | FarmPlotState::Mature { .. } | FarmPlotState::Renewing { .. })
                 || plot.owner != owner
                 || self.next_rand_f32() > 0.25 { continue; }
             self.clear_field_crop(i);

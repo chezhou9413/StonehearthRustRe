@@ -72,6 +72,13 @@ pub struct Notice {
 }
 
 impl State {
+    //调用方只读已编译的效果，不必把每位居民的属性计算转发给 DLL。
+    pub(crate) fn resident_effects<'a>(&'a self, id: u32, r: &'a sh_assets::defs::ResourceCatalog)
+        -> impl Iterator<Item = (sh_assets::needs::Modifiers, u32)> + 'a {
+        self.units.get(&Unit::citizen(id).key()).into_iter().flat_map(|e| &e.statuses)
+            .map(|(&slot, active)| (r.abilities.statuses[slot].resident, active.stacks))
+    }
+
     //按受影响的角色同步，客户端不自行计算伤害或移除持续效果。
     pub(crate) fn changes(&mut self, current: &Self) -> Vec<(u64, Option<Entry>)> {
         let mut delta = Vec::new();
@@ -190,6 +197,9 @@ impl GameWorld {
             state.due = state.due.min(active.until).min(next.unwrap_or(u64::MAX));
             (operation, active)
         };
+        if operation == abi::STATUS_GAINED && let Some(pulse) = def.pulse.filter(|p| p.immediate) {
+            self.mod_pulse(target, i, value, pulse);
+        }
         self.status_event(target, i, slot, value, operation);
         self.battle_changed();
     }
@@ -197,7 +207,7 @@ impl GameWorld {
     //状态事件以目标为主体，移除时保留原施加者与最后层数。
     fn status_event(&mut self, unit: Unit, i: usize, slot: usize, s: Active, op: u32) {
         if self.resources.native.hooks(Point::StatusChanged).is_empty() { return; }
-        self.mod_state.battle_events.push(Notice {
+        self.mod_state.notices.push(Notice {
             point: Point::StatusChanged, subject: self.resources.abilities.statuses[slot].id.clone(),
             actor: unit.id, owner: s.owner, input: op.into(), pos: self.unit_pos(unit, i).to_array(),
             args: [unit.kind().into(), s.source.into(), s.stacks.into(), s.until.saturating_sub(self.tick_count) as f64],
@@ -243,8 +253,8 @@ impl GameWorld {
         self.mod_state.battle.due = due;
         if changed || !updates.is_empty() { self.battle_changed(); }
         for (unit, i, slot, s, pulse, expired) in updates {
-            if pulse && let Some(p) = &self.resources.abilities.statuses[slot].pulse {
-                self.mod_pulse(unit, i, s, p.hp as f32 * s.stacks as f32);
+            if pulse && let Some(p) = self.resources.abilities.statuses[slot].pulse {
+                self.mod_pulse(unit, i, s, p);
             }
             if expired { self.status_event(unit, i, slot, s, abi::STATUS_EXPIRED); }
         }

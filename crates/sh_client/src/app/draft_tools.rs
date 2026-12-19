@@ -61,7 +61,7 @@ impl RunningState {
             *facing = sh_assets::building_template::GridTransform::new(step, IVec3::ZERO).direction(*facing);
         } else {
             let uri = match self.tool {
-                ToolMode::PlaceTemplate => None,
+                ToolMode::PlaceTemplate | ToolMode::PlaceCampBanner | ToolMode::MoveCampProp(_) => None,
                 ToolMode::BuildPortal => Some(&self.ui_state.active_draft.portal_uri),
                 _ => self.ui_state.selected_furniture_uri.as_ref(),
             };

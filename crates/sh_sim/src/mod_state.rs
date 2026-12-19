@@ -17,12 +17,15 @@ pub struct ModState {
     pub text: BTreeMap<String, String>,
     #[serde(skip)]
     pub components: crate::mod_components::Store,
+    #[serde(skip)]
+    pub(crate) needs: crate::mod_needs::State,
     //截止步数以居民和工作槽位为键。工作目录顺序由存档加载器校验。
     #[serde(skip)]
     pub work_cooldowns: BTreeMap<u32, BTreeMap<usize, u64>>,
     #[serde(skip)]
     pub battle: crate::mod_combat::State,
-    pub battle_events: Vec<crate::mod_combat::Notice>,
+    //按产生顺序派发战斗、需求与生产通知，回调产生的事件留到下一步。
+    pub notices: Vec<crate::mod_combat::Notice>,
     pub component_events: Vec<crate::mod_components::Change>,
     pub actions: Vec<(u8, String, String, i64)>,
     pub timers: BTreeMap<u64, Vec<ModTimer>>,

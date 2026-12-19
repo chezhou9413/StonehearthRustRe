@@ -101,6 +101,8 @@ pub(crate) enum IngredientWait {
     Deferred { until: u64 },
     //本轮找料失败，先让队列中其余能开工的订单通过。
     Stuck,
+    //原料已放齐，工位自行加工。存档保留抽取后的时间，读档无需重新计时。
+    Processing { started: u64, until: u64 },
 }
 
 //工坊单条排队订单。
@@ -135,6 +137,14 @@ pub struct CraftOrder {
 }
 
 impl CraftOrder {
+    //实际占用工位的起止时刻，供派工、倒计时和进度展示使用。
+    pub fn unattended_period(&self) -> Option<(u64, u64)> {
+        match self.ingredient_wait {
+            Some(IngredientWait::Processing { started, until }) => Some((started, until)),
+            _ => None,
+        }
+    }
+
     //停工和换人期间仍按原工位的进度显示剩余工时。
     pub(crate) fn remaining_minutes(&self) -> Option<f32> {
         let remaining = self.batch_seconds? * (1.0 - self.progress);
@@ -161,7 +171,7 @@ impl CraftOrder {
 
     //物品到期到统一结算变质之间，不能再领用、加工或交付这一批。
     pub fn has_expired_items(&self, tick: u64) -> bool {
-        self.supplies.iter().any(|(_, item)| item.food.expired(tick))
+        self.unattended_period().is_none() && self.supplies.iter().any(|(_, item)| item.food.expired(tick))
             || self.products.iter().any(|item| item.food.expired(tick))
     }
 
@@ -304,6 +314,7 @@ pub struct ResolvedRecipe {
     pub min_level: u8,
     pub manual_unlock: bool,
     pub workshop_uri: Option<String>,
+    pub unattended_times: Vec<[f32; 2]>,
     pub work_secs: f32,
     pub worth: u32,
     pub ingredients: Vec<ResolvedIngredient>,
@@ -316,12 +327,14 @@ pub struct ResolvedRecipe {
 
 impl ResolvedRecipe {
     //新批次按开工者当时的心情和困倦计算，固定动作配方沿用动作时长。
-    pub fn duration_for(&self, worker: &crate::Citizen, resources: &ResourceCatalog) -> f32 {
+    pub fn duration_for(&self, worker: &crate::Citizen, world: &crate::GameWorld) -> f32 {
+        let resources = &world.resources;
         let call = worker.mod_call(&self.id, f64::from(self.effort.unwrap_or(self.work_secs)));
         resources.native.numeric(sh_assets::native::Point::CraftTime, call, &self.id, |input| {
             if self.effort.is_none() { return input; }
             let rules = resources.workshop_rules();
             let mut rate = worker.mood_band(resources).work_speed_mult(resources);
+            rate *= world.mod_state.resident_effects(resources, worker).work_rate();
             if worker.buffs.has(crate::buffs::BuffKind::Groggy) {
                 rate *= rules.settings.groggy_speed_multiplier;
             }
@@ -428,6 +441,7 @@ fn from_vanilla_def(resources: &ResourceCatalog, rdef: &VanillaRecipeDef) -> Opt
         min_level: rdef.level_requirement,
         manual_unlock: rdef.manual_unlock,
         workshop_uri: rdef.workshop_uri.clone(),
+        unattended_times: rdef.unattended_times.clone(),
         work_secs,
         worth,
         ingredients: ings,
@@ -479,6 +493,7 @@ fn from_static_recipe(resources: &ResourceCatalog, rec: &CraftRecipe) -> Resolve
         category_ordinal: 1000 + rec.category as i32,
         flavor: String::new(),
         effort: None,
+        unattended_times: Vec::new(),
         tool: if rec.id == "carp_workbench" { Some(crate::HeldTool::Hammer) } else { crate::HeldTool::for_crafter_job(rec.job) },
         name: rec.name.to_string(),
         description: rec.description.to_string(),
@@ -508,13 +523,23 @@ pub fn workshop_matches(
 
 impl crate::GameWorld {
     //同批所有成品使用完工者当前的等级和灵感。配方预览只算概率，不消耗随机数。
-    pub fn craft_quality_chances(&self, c: &crate::Citizen, required: u8) -> [f32; 4] {
+    pub fn craft_quality_chances(&self, c: &crate::Citizen, required: u8, source: Option<RecipeId>) -> [f32; 4] {
         let rules = self.resources.workshop_rules();
         let guild = self.town(c.owner).town_progression.tier3_shrine == Some(1);
         let table = if guild { &rules.settings.guild_quality_chances } else { &rules.quality_chances };
         let row = &table[usize::from(c.job_level.saturating_sub(1)).min(table.len() - 1)];
-        let scale = 1.0 + rules.settings.level_quality_bonus * f32::from(c.job_level.saturating_sub(required));
-        let extra = c.inspiration(&self.resources) * rules.inspiration_bonus;
+        let quality = source.and_then(|id| self.resources.vanilla.as_ref()?.recipes.get(id).quality_scale.as_deref());
+        let scale = if let Some(rule) = quality {
+            let entity = crate::mod_components::key(sh_assets::components::Kind::Citizen, c.id);
+            let value = self.mod_state.components.read(entity, &rule.component)
+                .and_then(|v| v.numbers.get(&rule.field)).copied()
+                .unwrap_or_else(|| self.resources.components[&rule.component].defaults.numbers[&rule.field]);
+            let fraction = (value as f32 / rule.maximum.get() as f32).clamp(0.0, 1.0);
+            1.0 + f32::from(rule.bonus_percent) * 0.01 * fraction
+        } else {
+            1.0 + rules.settings.level_quality_bonus * f32::from(c.job_level.saturating_sub(required))
+        };
+        let extra = c.inspiration(self) * rules.inspiration_bonus;
         let higher = &row[1..];
         let mut chances = [0.0; 4];
         //普通档先扣除所有高档的权重。负灵感只把对应高档降到零，再按从低到高的累积区间抽取。

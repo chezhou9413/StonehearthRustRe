@@ -143,6 +143,9 @@ pub(super) fn draw(
                 if products.len() > 1 || products.first().is_some_and(|(_, n)| *n > 1) {
                     ui.label(RichText::new(format!("每批产出　{product_text}")).size(15.0).color(INK));
                 }
+                if let Some(text) = super::requirements::unattended_text(rec) {
+                    ui.label(RichText::new(text).size(15.0).color(INK));
+                }
                 ui.label(RichText::new(&rec.description).size(16.0).color(INK));
                 if !rec.flavor.is_empty() {
                     ui.add_space(4.0);

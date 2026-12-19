@@ -199,6 +199,17 @@ pub(crate) fn complete_work(world: &mut GameWorld, i: usize, job: JobId, id: u32
         interrupt_citizen_task(world, i, false);
         return;
     };
+    let fuel = world.burn_station_fuel(bench_id);
+    //按批次通知配方熟练度等逻辑，多件产出和换人收货都不重复计次。
+    let point = sh_assets::native::Point::CraftBatchCompleted;
+    if !world.resources.native.hooks(point).is_empty() {
+        let c = &world.citizens[i];
+        world.mod_state.notices.push(crate::mod_combat::Notice {
+            point, subject: recipe.id.clone(), actor: c.id, owner, pos: bench.to_array(),
+            input: products.len() as f64,
+            args: [bench_id.unwrap_or(0).into(), fuel.into(), id.into(), c.job_level.into()],
+        });
+    }
     crate::world_gameplay::traits::crafted(world, i);
     world.award_craft_xp(i, &recipe, products.len());
     let c = &mut world.citizens[i];

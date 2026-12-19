@@ -10,16 +10,26 @@ use crate::ui_assets::UiTextures;
 pub enum WindowPosition {
     Fixed(Pos2),
     TitleDrag(Pos2),
+    CenteredDrag,
     Centered,
 }
 
 impl WindowPosition {
+    //可拖动窗口仅在玩家主动移动后记住位置。
+    fn draggable(&self) -> bool {
+        matches!(self, Self::TitleDrag(_) | Self::CenteredDrag)
+    }
+
     //屏幕尺寸改变时在当前可见范围中定位。
     fn area(&self, ctx: &Context, id: Id, size: Vec2, bounds: Rect) -> Area {
-        let position = match self {
-            Self::Fixed(pos) => *pos,
-            Self::TitleDrag(start) => ctx.data(|d| d.get_temp::<Pos2>(id.with("position"))).unwrap_or(*start),
-            Self::Centered => bounds.center() - size * 0.5,
+        let start = match self {
+            Self::Fixed(pos) | Self::TitleDrag(pos) => *pos,
+            Self::Centered | Self::CenteredDrag => bounds.center() - size * 0.5,
+        };
+        let position = if self.draggable() {
+            ctx.data(|d| d.get_temp::<Pos2>(id.with("position"))).unwrap_or(start)
+        } else {
+            start
         };
         let limit = (bounds.max - size).max(bounds.min);
         Area::new(id)
@@ -30,7 +40,7 @@ impl WindowPosition {
 
     //只有按住标题才移动窗口，关闭按钮和窗口内滚动均有自己的命中区域。
     fn handle_drag(&self, ui: &Ui, id: Id, size: Vec2, bounds: Rect) {
-        if !matches!(self, Self::TitleDrag(_)) {
+        if !self.draggable() {
             return;
         }
         let outer = Rect::from_min_size(ui.next_widget_position(), size);
@@ -131,7 +141,13 @@ pub(crate) fn fitted_area<R>(
     position: WindowPosition,
     contents: impl FnOnce(&mut Ui, Rect) -> R,
 ) -> Option<R> {
-    let screen = ctx.available_rect();
+    let mut screen = ctx.available_rect();
+    if matches!(position, WindowPosition::CenteredDrag) {
+        //底纹只占用部分高度，居中和缩放时还要避开上方突出的命令按钮。
+        let viewport = ctx.screen_rect();
+        let (_, _, dock_scale) = crate::ui_menu::dock_geometry(viewport);
+        screen.max.y = screen.bottom().min(viewport.bottom() - crate::ui_menu::DOCK_HEIGHT * dock_scale);
+    }
     if !screen.is_positive() {
         return None;
     }
@@ -174,7 +190,7 @@ pub(crate) fn fitted_modal_at(
     let scale = (screen.width() / size.x).min(screen.height() / size.y).min(1.0);
     let id = Id::new(name);
     let modal = egui::Modal::new(id).frame(egui::Frame::NONE);
-    let modal = if matches!(position, WindowPosition::TitleDrag(_) | WindowPosition::Fixed(_)) {
+    let modal = if !matches!(position, WindowPosition::Centered) {
         modal.area(position.area(ctx, id, size * scale, screen)
             .kind(egui::UiKind::Modal).order(Order::Foreground).sense(Sense::hover()))
     } else {
@@ -193,7 +209,7 @@ pub(crate) fn fitted_modal_at(
             canvas.set_clip_rect(rect);
             canvas.set_min_size(size);
             //标题在画布内命中，窗口位置和鼠标位移使用屏幕坐标。
-            if matches!(position, WindowPosition::TitleDrag(_)) {
+            if position.draggable() {
                 let mut handle = title_bar(rect);
                 handle.max.x -= 47.0;
                 let drag = canvas.interact(handle, id.with("title_drag"), Sense::drag())

@@ -302,7 +302,7 @@ pub fn draw_crop_palette(
                             }
 
                             for crop in &world.crops.items {
-                                if !world.crop_known(owner, &crop.key) {
+                                if !zone.allows(world, crop.id) || !world.crop_known(owner, &crop.key) {
                                     continue;
                                 }
                                 let enabled = staff.max_level >= crop.level_requirement;

@@ -1,0 +1,11 @@
+{
+  "type": "recipe",
+  "recipe_name": "烧制木炭",
+  "workshop": "stonehearth:blacksmith:forge",
+  "level_requirement": 1,
+  "work_units": 4,
+  "effort": 12,
+  "work_effect": "work",
+  "ingredients": [{ "material": "wood resource", "count": 1 }],
+  "produces": [{ "item": "foundry:resources:charcoal" }]
+}

@@ -568,6 +568,13 @@ impl ModelCache {
         let mut flights = HashMap::from(sh_sim::ProjectileKind::ALL.map(|kind| {
             (kind, flight::load(device, assets, kind.entity_uri(), &mut entity_meshes))
         }));
+        //待机挂点和飞行实体使用同一网格，切换内容包时一并刷新。
+        for item in &assets.resources.items {
+            if let Some(shot) = item.meta.siege_gizmo.as_ref().and_then(|g| g.projectile.as_ref()) {
+                flights.entry(shot.flight.kind).or_insert_with(||
+                    flight::load(device, assets, &shot.entity, &mut entity_meshes));
+            }
+        }
         for weapon in assets.vanilla.constants.archery.weapons.values() {
             let mut visual = flight::load(device, assets, &weapon.projectile, &mut entity_meshes);
             visual.shot = Some(assets.load_animation("ranged_attack", &weapon.clip.path)
@@ -685,6 +692,14 @@ impl ModelCache {
                     .unwrap_or(&self.camp_standard)
             }
             PropKind::Firepit => &self.firepit,
+        }
+    }
+
+    //点选、搬迁预览和实景都使用升级后的火塘或当前王国的营旗模型。
+    pub(crate) fn camp_mesh(&self, world: &sh_sim::GameWorld, prop: &sh_sim::WorldProp) -> Option<&GpuMesh> {
+        match &prop.hearth_uri {
+            Some(uri) => self.entity_mesh(uri),
+            None => Some(self.prop_mesh(prop.kind, world.player_kingdom(prop.owner), world.displayed_banner(prop.owner))),
         }
     }
 

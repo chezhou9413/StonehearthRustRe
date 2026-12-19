@@ -25,7 +25,7 @@ pub fn active_task_band(task: &CitizenTask) -> f32 {
         | CitizenTask::DepartTown { .. } => TaskUtilityBand::COMBAT_OR_STARVING,
         CitizenTask::Rescue { .. } => TaskUtilityBand::RESCUE_ALLY,
         CitizenTask::Sleep { .. } | CitizenTask::SeekBed { .. } => TaskUtilityBand::EXHAUSTED_SLEEP,
-        CitizenTask::Eat { .. } | CitizenTask::SeekFood { .. } => TaskUtilityBand::HUNGRY_MEAL,
+        CitizenTask::ConsumeNeed(_) | CitizenTask::Eat { .. } | CitizenTask::SeekFood { .. } => TaskUtilityBand::HUNGRY_MEAL,
         CitizenTask::Promoting { .. } => TaskUtilityBand::COMBAT_OR_STARVING,
         CitizenTask::CollectTool(_) | CitizenTask::CollectGear(_) | CitizenTask::AnimalWork(_) | CitizenTask::WorkSupply(_) | CitizenTask::CraftWork { .. }
         | CitizenTask::CraftHandling(_) | CitizenTask::CraftDelivery(_) | CitizenTask::ModWork { .. }
@@ -59,6 +59,7 @@ pub fn should_preempt_task(c: &Citizen, need_score: f32) -> bool {
         c.task,
         CitizenTask::MoveTo | CitizenTask::CollectTool(_) | CitizenTask::Promoting { .. }
             | CitizenTask::SeekFood { .. }
+            | CitizenTask::ConsumeNeed(_)
             | CitizenTask::Eat { .. }
             | CitizenTask::SeekBed { .. }
             | CitizenTask::Sleep { .. }

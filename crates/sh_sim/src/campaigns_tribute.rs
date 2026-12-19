@@ -170,7 +170,7 @@ impl GameWorld {
     fn ask_tribute(&mut self, owner: u8, rules: &Rules) {
         let t = &self.towns[owner as usize].story.tribute;
         let blue = self.is_blue_tribute(owner).then(|| &self.resources.vanilla.as_ref().unwrap().orc_war.tribute);
-        let filler = blue.map_or(&rules.fillers, |spec| &spec.fillers)[self.biome as usize];
+        let filler = blue.map_or(&rules.fillers, |spec| &spec.fillers)[self.biome.climate as usize];
         let value = if t.value == 0.0 { blue.map_or(rules.initial_value, |spec| spec.initial) } else { t.value * rules.growth };
         let mut remaining = value;
         let stock = self.physical_stock(owner);

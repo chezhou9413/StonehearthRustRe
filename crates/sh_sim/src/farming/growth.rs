@@ -36,6 +36,13 @@ impl GrowthDeadline {
         self.due <= tick as f64
     }
 
+    //切换灌溉倍率只缩放剩余工时，反复开关不会重新开始当前阶段。
+    pub(super) fn adjust_rate(&mut self, now: u64, previous: f32, next: f32) {
+        let now = now as f64;
+        if self.due <= now { return; }
+        self.due = now + (self.due - now) * f64::from(previous) / f64::from(next);
+    }
+
     //树苗和农田面板都按模拟步读取当前阶段余时。
     pub(crate) fn remaining_hours(self, tick: u64) -> f32 {
         ((self.due - tick as f64).max(0.0) / TICKS_PER_HOUR as f64) as f32
@@ -46,7 +53,8 @@ impl FarmPlotState {
     //永久保鲜的成熟作物、枯株和空田都不占用计时队列。
     fn due_tick(self) -> Option<u64> {
         match self {
-            Self::Growing { timer, .. } | Self::Mature { rot_remaining: Some(timer), .. } =>
+            Self::Growing { timer, .. } | Self::Renewing { timer: Some(timer), .. }
+            | Self::Mature { rot_remaining: Some(timer), .. } =>
                 Some(timer.due.ceil() as u64),
             _ => None,
         }
@@ -102,14 +110,15 @@ impl GameWorld {
     //农夫完成播种后才开始生长。
     pub(super) fn sow_plot(&mut self, i: usize, crop: CropId) {
         let rate = self.crop_clock_rate() * self.town(self.farm_plots[i].owner).crop_growth_mult();
-        let timer = GrowthDeadline::sow(self.tick_count, self.crops.get(crop), self.biome, self.season, rate);
+        let factor = self.farm_rate(self.farm_plots[i].zone_id, crop);
+        let timer = GrowthDeadline::sow(self.tick_count, self.crops.get(crop), self.biome, self.season, rate * factor);
         let state = FarmPlotState::Growing { crop, stage: 0, timer };
         self.crop_growth.replace(i, self.farm_plots[i].state, state);
         self.farm_plots[i].state = state;
     }
 
     //灾害、动物啃食和催熟会使在途农活失效，只撤销指向此格的任务。
-    fn replace_field_crop(&mut self, i: usize, state: FarmPlotState) {
+    pub(super) fn replace_field_crop(&mut self, i: usize, state: FarmPlotState) {
         if let Some(id) = self.farm_plots[i].reserved_by
             && let Some(worker) = self.citizens.iter().position(|c| c.id == id
                 && matches!(c.task, CitizenTask::FarmWork { plot_idx, .. } if plot_idx == i))
@@ -146,6 +155,12 @@ impl GameWorld {
         let changed = std::array::from_fn(|i| reset || rates[i] != previous.2[i]);
         if changed.contains(&true) { self.recalculate_saplings(base, &changed); }
         for (_, i) in std::mem::take(&mut self.crop_growth.due) {
+            //采收后的结果周期只按季节和灌溉调整，独立于幼苗生长加成。
+            if let FarmPlotState::Renewing { timer: Some(timer), .. } = self.farm_plots[i].state {
+                self.crop_growth.due.insert((timer.due.ceil() as u64, i));
+                continue;
+            }
+            let factor = self.plot_rate(i);
             let plot = &mut self.farm_plots[i];
             let (crop, timer) = match &mut plot.state {
                 FarmPlotState::Growing { crop, timer, .. }
@@ -156,7 +171,7 @@ impl GameWorld {
             let owner = plot.owner as usize;
             if changed[owner] || def.is_preferred_in_biome(self.biome, previous.1) != def.is_preferred_in_biome(self.biome, self.season) {
                 let duration = def.stage_duration / def.growth_rate_in_biome(self.biome, self.season);
-                timer.recalculate(self.tick_count as f64, duration, base * rates[owner]);
+                timer.recalculate(self.tick_count as f64, duration, base * rates[owner] * factor);
             }
             self.crop_growth.due.insert((timer.due.ceil() as u64, i));
         }
@@ -174,6 +189,7 @@ impl GameWorld {
         let now = self.tick_count;
         while let Some(&(at, i)) = self.crop_growth.due.first() && at <= now {
             self.crop_growth.due.pop_first();
+            let factor = self.plot_rate(i);
             let plot = &mut self.farm_plots[i];
             let rate = base * self.towns[plot.owner as usize].crop_growth_mult();
             plot.state = match plot.state {
@@ -182,17 +198,28 @@ impl GameWorld {
                     while timer.due_by(now) && stage < def.mature_stage() {
                         stage += 1;
                         if stage < def.mature_stage() {
-                            timer = GrowthDeadline::after(timer.due, def.stage_duration, rate);
+                            timer = GrowthDeadline::after(timer.due, def.stage_duration, rate * factor);
                         }
                     }
-                    let mature = stage >= def.mature_stage();
+                    let dormant = stage >= def.mature_stage()
+                        && def.renewal.is_some_and(|rule| rule.duration[self.season as usize].is_none());
+                    let mature = !dormant && stage >= def.mature_stage();
                     self.events.push(SimEvent::FarmCropGrown { owner: plot.owner, pos: plot.world_center(), crop, mature });
-                    if mature {
+                    if dormant {
+                        FarmPlotState::Renewing { crop, timer: None }
+                    } else if mature {
                         self.farm_requests[plot.owner as usize] = true;
                         FarmPlotState::mature(def, timer.due, rate)
                     } else {
                         FarmPlotState::Growing { crop, stage, timer }
                     }
+                }
+                FarmPlotState::Renewing { crop, timer: Some(timer) } => {
+                    self.farm_requests[plot.owner as usize] = true;
+                    self.events.push(SimEvent::FarmCropGrown {
+                        owner: plot.owner, pos: plot.world_center(), crop, mature: true,
+                    });
+                    FarmPlotState::mature(self.crops.get(crop), timer.due, rate)
                 }
                 FarmPlotState::Mature { crop, stage, rot_remaining: Some(timer) } => {
                     let def = self.crops.get(crop);

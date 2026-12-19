@@ -1,0 +1,11 @@
+{
+  "mixins": "stonehearth:resources:coal:lump_of_coal",
+  "entity_data": {
+    "stonehearth:catalog": {
+      "display_name": "木炭",
+      "description": "用木材烧制的炼钢原料。",
+      "mixintypes": { "material_tags": "override" },
+      "material_tags": ["stockpile_ore", "charcoal", "resource"]
+    }
+  }
+}

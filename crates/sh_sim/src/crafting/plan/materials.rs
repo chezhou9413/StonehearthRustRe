@@ -1,14 +1,13 @@
 use crate::blueprint_restock::transit::Transit;
 use crate::storage::ItemQuality;
 use crate::{ConstructionSite, FixtureSupply, GameWorld, ResourceId};
-use sh_assets::building_template::BuildMaterial;
 use std::collections::BTreeMap;
 
 //工地备料收集到的原始建材、配件与人工处理缺口
 #[derive(Default)]
 pub(super) struct Demands {
     pub(super) sites: usize,
-    pub(super) materials: [u32; 4],
+    pub(super) materials: Vec<u32>,
     pub(super) fixtures: BTreeMap<ResourceId, u32>,
     pub(super) manual: Vec<(String, u32)>,
 }
@@ -94,22 +93,19 @@ fn collect_fixtures(
 fn collect_materials(
     world: &GameWorld,
     site: &ConstructionSite,
-    unpaid: [u32; 4],
-    moving_fragments: [u32; 4],
+    unpaid: Vec<u32>,
+    moving_fragments: Vec<u32>,
     stock: &mut [u32],
     demands: &mut Demands,
 ) {
     let salvage = world.building_material_stock(site.owner).1;
-    let remaining_voxels = std::array::from_fn(|i| {
-        unpaid[i]
-            .saturating_sub(salvage[i])
-            .saturating_sub(moving_fragments[i])
-    });
-    let units = world.resources.building_costs(remaining_voxels);
-    for mat in BuildMaterial::ALL {
-        let i = mat as usize;
-        let primary = world.resources.building_resource(mat).id;
-        demands.materials[i] = world.take_build_output(stock, primary, Some(mat), units[i]);
+    demands.materials.reserve(unpaid.len());
+    for mat in world.resources.building_materials() {
+        let i = mat.slot();
+        let rule = world.resources.building_resource(mat);
+        let cells = unpaid[i].saturating_sub(salvage[i]).saturating_sub(moving_fragments[i]);
+        let units = world.take_build_output(stock, rule.id, Some(mat), cells.div_ceil(rule.stacks));
+        demands.materials.push(units);
     }
 }
 

@@ -4,6 +4,8 @@ use crate::voxel_world::{NAV_BUILT_SOLID, NAV_TERRAIN_SOLID, VoxelMaterial};
 use crate::world::GameWorld;
 
 mod connected;
+mod devices;
+pub use devices::DeviceState;
 mod stones;
 mod wetting;
 pub(crate) use stones::WaterWork;
@@ -16,10 +18,11 @@ const WATER_STEP_BUDGET: usize = 128;
 const HORIZ: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 const DIRS: [IVec3; 6] = [IVec3::Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::NEG_Y];
 
-//脚手架和干湿石可阻挡寻路，只有天然实心地形、建筑和地图边界阻水。
+//关闭的水闸只阻水，不改变地形和寻路。
 #[inline]
 fn blocked(world: &GameWorld, cell: IVec3) -> bool {
     cell.y <= 0 || world.terrain.nav_flags(cell.x, cell.y, cell.z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID) != 0
+        || world.water_work.devices.closed.contains(&cell)
 }
 
 //整格深水和半格浅水直接由材质表示，稀疏表只记录偏离默认水位的格子。
@@ -37,6 +40,13 @@ fn material_mass(mat: VoxelMaterial) -> u8 {
 pub fn get_mass(world: &GameWorld, cell: IVec3) -> u8 {
     let initial = material_mass(world.terrain.get(cell.x, cell.y, cell.z));
     if initial == 0 || blocked(world, cell) { return 0; }
+    world.water_mass.get(&cell).copied().unwrap_or(initial)
+}
+
+//关闭闸门时水仍留在格内。联机和只读体积查询需要这份实际水量。
+pub fn stored_mass(world: &GameWorld, cell: IVec3) -> u8 {
+    let initial = material_mass(world.terrain.get(cell.x, cell.y, cell.z));
+    if initial == 0 { return 0; }
     world.water_mass.get(&cell).copied().unwrap_or(initial)
 }
 
@@ -72,6 +82,7 @@ fn set_mass(world: &mut GameWorld, cell: IVec3, old: u8, mass: u8) {
         else if mass >= 10 { VoxelMaterial::WaterDeep }
         else { VoxelMaterial::WaterShallow };
     apply_voxel_level(world, cell, mat, mass);
+    world.water_work.irrigation.changed(cell);
     if old == MAX_WATER_MASS || mass == 0 {
         world.water_work.lost_water(cell, mass == 0);
     }
@@ -114,10 +125,12 @@ pub(crate) fn step_water_hydrology(world: &mut GameWorld, dt: f32) {
     while world.water_tick_accum >= WATER_TICK {
         world.water_tick_accum -= WATER_TICK;
         world.water_ticks += 1;
+        devices::step(world);
         step_flow(world);
         wetting::evaporate(world);
         //水石响应本轮水文更新完成事件，产生的水量从下一步开始流动。
         stones::step(world);
+        world.refresh_irrigation();
     }
 }
 
@@ -138,6 +151,7 @@ fn step_flow(world: &mut GameWorld) {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::step_flow"));
     let rules = world.resources.hydrology();
     let mut channels = [IVec3::ZERO; WATER_STEP_BUDGET];
+    let mut falls = (!world.resources.mechanical.is_empty()).then(crate::mechanical::Waterfalls::default);
     let mut count = 0;
     //本轮新入队的格子下个水文步再计算，避免小水池一轮内反复交换。
     let mut budget = WATER_STEP_BUDGET.min(world.water_queue.len());
@@ -159,6 +173,9 @@ fn step_flow(world: &mut GameWorld) {
                 mass -= flow;
                 enqueue_water(world, below);
                 enqueue_neighbors(world, cell);
+                if cell.y - below.y > 1 && let Some(falls) = &mut falls {
+                    falls.record(cell, below, flow);
+                }
                 if cell.y - below.y > 1 && flow >= WATERFALL_MIN_FLOW {
                     let y = f32::from(old + flow) / f32::from(MAX_WATER_MASS);
                     let pos = below.as_vec3() + glam::Vec3::new(0.5, y, 0.5);
@@ -224,6 +241,7 @@ fn step_flow(world: &mut GameWorld) {
             count += 1;
         }
     }
+    if let Some(falls) = falls { falls.apply(world); }
     connected::equalize(world, &channels[..count]);
 }
 
@@ -236,6 +254,7 @@ pub(crate) fn notify_air_opened(world: &mut GameWorld, cell: IVec3) {
 
 //原版在施工实心块处直接扣除被占用的水格，邻水会在开挖和拆墙后重新流入。
 pub(crate) fn terrain_changed(world: &mut GameWorld, cell: IVec3, mat: VoxelMaterial, prior: u8) {
+    world.water_work.irrigation.changed(cell);
     world.water_work.wetting.disturb(cell);
     if prior > 0 || mat.is_solid() { world.water_work.lost_water(cell, true); }
     if mat.is_water() { world.water_work.opened(cell); }

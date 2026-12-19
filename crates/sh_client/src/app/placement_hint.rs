@@ -4,7 +4,7 @@ use egui::{Color32, Context, FontId, LayerId, Pos2, Rect, vec2};
 //和占地、模型共用落点。鼠标在窗口上方时不画地图提示。
 pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option<(String, Color32)>) {
     let tool = state.tool;
-    if !matches!(tool, ToolMode::PlaceTemplate | ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_)
+    if !matches!(tool, ToolMode::PlaceTemplate | ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_)
         | ToolMode::BuildPortal | ToolMode::BuildFixture) || !state.pointer_in_world()
         || state.right_dragging || state.middle_dragging {
         return (None, None);
@@ -44,7 +44,11 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
     let hint = catalog.find(&f.uri).map(|id| {
         let entry = catalog.get(id);
         let angle = (f.yaw.to_degrees().round() as i32).rem_euclid(360);
-        let action = if matches!(tool, ToolMode::MoveFurniture(_)) { "搬迁 " } else { "" };
+        let action = match tool {
+            ToolMode::MoveFurniture(_) => "搬迁 ",
+            ToolMode::MovePlant(_) => "移栽 ",
+            _ => "",
+        };
         let mut title = format!("{action}{}  {angle}°", entry.display_name);
         if let Some(spec) = &entry.meta.furniture {
             let (min, end) = spec.fixture_bounds(angle);

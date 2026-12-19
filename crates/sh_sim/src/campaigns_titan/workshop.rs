@@ -51,7 +51,7 @@ impl GameWorld {
         let (owner, job) = (citizen.owner, citizen.job);
         self.introduce_crafter(&mut citizen);
         self.citizens.push(citizen);
-        if job.is_crafter() { self.reconsider_workshop(owner, job); }
+        if job.is_crafter(&self.resources) { self.reconsider_workshop(owner, job); }
         self.reconsider_zone_work(owner, job);
         if xp > 0 { self.award_experience(self.citizens.len() - 1, xp as f32, false); }
     }

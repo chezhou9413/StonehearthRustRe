@@ -85,16 +85,18 @@ pub(super) fn draw(
     let expanded = panels.costs;
     let total_fixtures;
     let mut grouped: BTreeMap<&str, [u32; 5]> = BTreeMap::new();
-    let supply = selected_site.map(|site| world.site_materials(site)).unwrap_or_default();
+    let supply = selected_site.map(|site| world.site_materials(site)).unwrap_or_else(|| {
+        sh_sim::work_supplies::SiteMaterials::new(vec![0; world.resources.building_materials().len()])
+    });
     let mut unpaid = supply.unpaid();
     if let Some(site) = selected_site {
         total_fixtures = world.pending_fixtures(site, expanded.then_some(&mut grouped));
     } else {
         let fixtures = if let Some(bp) = template {
-            unpaid = bp.material_voxels;
+            unpaid[..bp.material_voxels.len()].copy_from_slice(&bp.material_voxels);
             &bp.fixtures
         } else {
-            for voxel in showing.voxels.values() { unpaid[voxel.mat as usize] += 1; }
+            for voxel in showing.voxels.values() { unpaid[voxel.mat.slot()] += 1; }
             &showing.fixtures
         };
         total_fixtures = fixtures.len() as u32;
@@ -115,13 +117,10 @@ pub(super) fn draw(
     let cost_target = selected_site.map_or_else(|| egui::Id::new((state.site_edit.as_ref().map(|s| s.id),
         template.map(|bp| (&bp.id, &bp.meta.required_kingdom, &bp.meta.mod_name, bp.meta.is_custom)), stock_owner)),
         |site| site_cost_id(site.owner, site.id));
-    let (stock, salvage) = (materials.units, materials.salvage);
-    let needs = world.resources.building_costs(std::array::from_fn(|i| {
-        if free_build { unpaid[i] } else { unpaid[i].saturating_sub(salvage[i]) }
-    }));
+    let (stock, salvage) = (&materials.units, &materials.salvage);
+    let needs = world.resources.building_costs_after(&unpaid, if free_build { &[] } else { salvage });
     let has_cost = |i: usize| unpaid[i] > 0 || supply.remaining[i] > 0;
-    let show_clay = has_cost(BuildMaterial::Clay as usize);
-    let any_material_cost = (0..BuildMaterial::ALL.len()).any(has_cost);
+    let any_material_cost = (0..unpaid.len()).any(has_cost);
     let reset_filter = free_build || (!any_material_cost && total_fixtures == 0 && state.draft_preview.is_none());
     let mut filter = costs::CostFilterState::sync(ctx, cost_target, reset_filter);
     //已被领走的材料仍可在明细中查看，余料只显示本建筑实际能抵扣的部分。
@@ -133,11 +132,11 @@ pub(super) fn draw(
         if offset > 0 { tip.push_str(&format!("\n已抵扣余料 {offset} 格")); }
         tip
     };
-    let mats = BuildMaterial::ALL.map(|mat| {
-        let i = mat as usize;
+    let mats: Vec<_> = world.resources.building_materials().map(|mat| {
+        let i = mat.slot();
         let resource = world.resources.building_resource(mat);
         (resource.icon.as_str(), resource.name.as_str(), needs[i], stock[i])
-    });
+    }).collect();
     let issue = if *tool == ToolMode::PlaceTemplate { None } else {
         selected_site.map_or_else(|| state.active_draft.unsupported.first(), |s| s.unreachable_cells.first()).copied()
     };
@@ -342,8 +341,29 @@ pub(super) fn draw(
         }
         skin::picture(ui, tex, assets, ICON_COST, block(8.0, 62.0, 32.0, 32.0));
         let mut x = 43.0;
-        for (i, (icon, label, n, count)) in mats.into_iter().chain([(ICON_ITEMS, "配件", total_fixtures, 0)]).enumerate() {
-            if i == BuildMaterial::Clay as usize && !show_clay { continue; }
+        //标题最多排四个建材，更多品种在悬停提示和展开的造价单中逐项显示。
+        let compact = (BuildMaterial::CORE.len()..mats.len()).any(has_cost);
+        let visible: Vec<_> = mats.iter().copied().enumerate().filter(|&(i, _)| {
+            has_cost(i) || (!compact && i < BuildMaterial::CORE.len() && i != BuildMaterial::Clay.slot())
+        }).collect();
+        let step = if visible.len() >= 4 { 56.0 } else { 69.0 };
+        let items = (mats.len(), (ICON_ITEMS, "配件", total_fixtures, 0));
+        for (row, &(i, (icon, label, n, count))) in visible.iter().chain([&items]).enumerate() {
+            if visible.len() > 4 && i != mats.len() && row >= 3 {
+                if row == 3 {
+                    let badge = block(x, 63.0, 56.0, 31.0);
+                    let tip = visible[3..].iter().map(|(_, (_, name, n, have))| {
+                        format!("{name}需要 {n}，库存 {have}")
+                    }).collect::<Vec<_>>().join("\n");
+                    let color = if !free_build && visible[3..].iter().any(|(_, (_, _, n, have))| have < n) {
+                        Color32::from_rgb(161, 42, 21)
+                    } else { ink };
+                    super::line(ui, badge, &format!("+{} 种", visible.len() - 3), 14.0, color);
+                    ui.interact(badge, ui.id().with("extra_cost"), Sense::hover()).on_hover_text(tip);
+                    x += step;
+                }
+                continue;
+            }
             let badge = block(x, 63.0, 56.0, 31.0);
             skin::picture(ui, tex, assets, icon, block(x, 67.0, 22.0, 22.0));
             let color = if !free_build && count < n && icon != ICON_ITEMS { Color32::from_rgb(161, 42, 21) } else { ink };
@@ -353,7 +373,7 @@ pub(super) fn draw(
             ui.painter().with_clip_rect(badge.intersect(ui.clip_rect())).text(badge.left_center() + egui::vec2(23.0, 0.0),
                 Align2::LEFT_CENTER, n.to_string(), egui::FontId::proportional(if n > 999 { 11.0 } else { 14.0 }), color);
             ui.interact(badge, ui.id().with(("material_cost", i)), Sense::hover()).on_hover_text(tip);
-            x += if show_clay { 56.0 } else { 69.0 };
+            x += step;
         }
         let arrow = block(327.0, 61.0, 34.0, 35.0);
         let response = ui.interact(arrow, ui.id().with("cost"), Sense::click());
@@ -369,7 +389,7 @@ pub(super) fn draw(
         let mut costs = costs::Costs {
             world, site: selected_site, owner: stock_owner, local: stock_owner == owner, free_build,
             preview: selected_site.is_none_or(|s| s.phase == ConstructionPhase::Designing && !s.free_build).then_some(auto_queue),
-            material_units: world.resources.building_costs(unpaid),
+            material_units: world.resources.building_costs(&unpaid),
             scrolled: false,
         };
         //单个工地的明细需排除自身需求，草图与模板可共用城镇库存。
@@ -378,8 +398,8 @@ pub(super) fn draw(
             .map(|site| world.fixture_supply(stock_owner, Some(site.id)));
         let inventory = check_stock.then(|| site_stock.as_ref().unwrap_or_else(|| materials.fixtures()));
         let mut all_rows = Vec::new();
-        for i in (0..mats.len()).filter(|&i| has_cost(i)) {
-            all_rows.push(costs::CostEntry::Material(i));
+        for mat in world.resources.building_materials().filter(|mat| has_cost(mat.slot())) {
+            all_rows.push(costs::CostEntry::Material(mat));
         }
         for (uri, needs) in &fixture_list {
             for grade_index in [1, 2, 3, 4, 0] {
@@ -440,11 +460,11 @@ pub(super) fn draw(
                     ui.add_space(first as f32 * h);
                     for row in first..end.min(rows) {
                         let target = match visible_rows[row] {
-                            costs::CostEntry::Material(i) => {
-                                let (icon, label, need, stock) = mats[*i];
-                                let mat = BuildMaterial::ALL[*i];
+                            costs::CostEntry::Material(mat) => {
+                                let mat = *mat;
+                                let (icon, label, need, stock) = mats[mat.slot()];
                                 let item = world.resources.building_resource(mat).id;
-                                costs.row(ui, tex, assets, Some(icon), label, None, stock, need, &detail(*i), Some(item), Some(mat))
+                                costs.row(ui, tex, assets, Some(icon), label, None, stock, need, &detail(mat.slot()), Some(item), Some(mat))
                             }
                             costs::CostEntry::Fixture { uri, needs, grade_index, grade, item, stock, tip } => {
                                 costs.fixture_row(ui, tex, assets, uri, *grade, *stock, needs[*grade_index], tip, *item)

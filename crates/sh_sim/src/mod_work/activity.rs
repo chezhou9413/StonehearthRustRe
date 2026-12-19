@@ -137,6 +137,7 @@ impl ModActivity {
         let c = &world.citizens[i];
         if let Some(id) = self.station {
             let f = world.furniture.iter().find(|f| f.id == id && f.cell == self.anchor && f.built
+                && f.has_fuel(&world.resources)
                 && f.owner == c.owner && f.reserved_by == Some(c.id) && !f.should_restock
                 && !world.dismantling_fixture(f) && !world.fixture_relocating(id))?;
             if self.waypoint.is_none() { return Some((bench_goals(world, f, None).0, f.pos)); }

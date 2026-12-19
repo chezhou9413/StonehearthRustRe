@@ -172,6 +172,7 @@ impl CarriedItem {
 // 家具箱柜/输入箱/工坊输出箱的运行时储物组件（支持容量上限、输入箱优先级与多级材质过滤）
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ContainerStorage {
+    pub fuel: Option<Box<super::fuel::FuelBin>>,
     pub capacity: usize,
     pub is_input_bin: bool,
     #[serde(default)]
@@ -195,6 +196,7 @@ impl ContainerStorage {
     //输入箱等待玩家选择目标原料，输出箱与普通箱柜默认全收。
     pub fn new_with_flags(capacity: usize, is_input_bin: bool, is_output_box: bool, single_filter: bool) -> Self {
         Self {
+            fuel: None,
             capacity,
             is_input_bin,
             is_output_box,
@@ -221,23 +223,35 @@ impl ContainerStorage {
 
     //食物每件独立占槽，保留各自的保质期和剩余份数。
     pub fn push_unit(&mut self, item: CarriedItem) -> bool {
-        if self.items.len() + self.installation_claims.len() >= self.capacity {
+        if self.used_slots() >= self.capacity {
             return false;
         }
-        self.items.push(CarriedItem {
+        let items = match &mut self.fuel {
+            Some(bin) => &mut bin.items,
+            None => &mut self.items,
+        };
+        items.push(CarriedItem {
             stacks_left: 1,
             ..item
         });
         true
     }
 
+    //专用燃料与普通货物共用搬运容量和在途预约。
+    pub fn used_slots(&self) -> usize {
+        self.items.len() + self.installation_claims.len() + self.fuel.as_ref().map_or(0, |bin| bin.items.len())
+    }
+
     #[inline]
     pub fn free_slots(&self) -> usize {
-        self.capacity.saturating_sub(self.items.len() + self.installation_claims.len() + self.reserved_slots)
+        self.capacity.saturating_sub(self.used_slots() + self.reserved_slots)
     }
 
     //单选输入箱使用细分类标签，普通箱与地面堆场使用相同的分类掩码。
     pub fn accepts(&self, kind: ResourceId, catalog: &ResourceCatalog) -> bool {
+        if let Some(bin) = &self.fuel {
+            return catalog.fuels[&bin.station].units.contains_key(&kind);
+        }
         if self.single_filter {
             let Some(index) = self.input_filter else { return false; };
             return catalog.get(kind).meta.input_filters.binary_search(&index).is_ok();

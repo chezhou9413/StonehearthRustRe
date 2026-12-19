@@ -37,11 +37,11 @@ impl Upgrade {
         }).collect()
     }
 
-    //同装等的品质差异不引起反复换装。负装等表示由其他部件锁定。
-    fn improves(&self, c: &Citizen) -> bool {
+    //先核实职业等级和副手锁定，再比较同槽偏好与装等。相同装等不会因品质差异反复换装。
+    fn improves(&self, world: &GameWorld, c: &Citizen) -> bool {
         c.job_level >= self.minimum && (self.slot != GearSlot::LeftArm || !c.gear.offhand_locked())
-            && c.gear.slot(self.slot)
-            .is_none_or(|old| old.ilevel >= 0.0 && old.ilevel < self.level)
+            && c.gear.slot(self.slot).is_none_or(|old| old.ilevel >= 0.0
+                && (world.gear_priority(c, old.resource), old.ilevel) < (world.gear_priority(c, self.kind), self.level))
     }
 }
 
@@ -71,6 +71,30 @@ pub(crate) struct Requests {
 }
 
 impl GameWorld {
+    //偏好只参与已经通过职业筛选的候选排序，不改变装备资格。
+    pub fn gear_priority(&self, c: &Citizen, item: ResourceId) -> i16 {
+        self.town(c.owner).orders.gear_priorities.get(&c.id).and_then(|row| row.get(&item)).copied().unwrap_or(0)
+    }
+
+    //删除零权重记录。居民正在领取旧目标时先解除对应预约，再按新偏好派工。
+    pub fn set_gear_priority(&mut self, owner: u8, id: u32, item: ResourceId, priority: i16) {
+        let Some(i) = self.citizens.iter().position(|c| c.owner == owner && c.id == id) else { return };
+        if self.gear_priority(&self.citizens[i], item) == priority { return; }
+        let entries = &mut self.town_mut(owner).orders.gear_priorities;
+        if priority == 0 {
+            let row = entries.get_mut(&id).unwrap();
+            row.remove(&item);
+            if row.is_empty() { entries.remove(&id); }
+        } else {
+            entries.entry(id).or_default().insert(item, priority);
+        }
+        if matches!(self.citizens[i].task, crate::CitizenTask::CollectGear(_)) {
+            crate::scheduler::interrupt_citizen_task(self, i, false);
+        }
+        self.equipment_dirty = true;
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
     //库存、职业或道路变化时集中找出需要换装的居民，不在每个模拟步逐人清点仓库。
     pub(crate) fn refresh_gear_requests(&mut self) {
         let _timing = sh_assets::profile::subsystem("装备需求", concat!(module_path!(), "::refresh_gear_requests"));
@@ -96,7 +120,7 @@ impl GameWorld {
         }
         for c in &self.citizens {
             if c.race == CitizenRace::Construct { continue; }
-            if self.job_work(c).gear.iter().any(|candidate| candidate.improves(c)
+            if self.job_work(c).gear.iter().any(|candidate| candidate.improves(self, c)
                 && (stock.contains(&(c.owner, candidate.kind))
                     || self.reserve_count(c.owner, &self.resources.get(candidate.kind).key) > 0)) {
                 requests.waiting.insert(c.id);
@@ -109,7 +133,12 @@ impl GameWorld {
     fn upgrade_for(&self, c: &Citizen, kind: ResourceId) -> Option<&Upgrade> {
         let choices = &self.job_work(c).gear;
         let index = choices.binary_search_by_key(&kind.0, |entry| entry.kind.0).ok()?;
-        choices[index].improves(c).then_some(&choices[index])
+        choices[index].improves(self, c).then_some(&choices[index])
+    }
+
+    //界面预览仅判断职业、槽位和替换价值，不扫描库存或执行寻路。
+    pub fn can_upgrade_gear(&self, c: &Citizen, kind: ResourceId) -> bool {
+        c.race != CitizenRace::Construct && self.upgrade_for(c, kind).is_some()
     }
 
     //安置伤员或居民去世时卸下可掉落的装备，职业信物仍由转职和离城流程处理。

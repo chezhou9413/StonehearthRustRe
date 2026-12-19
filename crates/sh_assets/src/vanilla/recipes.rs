@@ -33,6 +33,16 @@ pub struct VanillaIngredient {
     pub material: Option<String>,
 }
 
+//同一工坊分类共享工匠组件和品质倍率。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct QualityScale {
+    pub component: String,
+    pub field: String,
+    pub maximum: std::num::NonZeroU32,
+    pub bonus_percent: u16,
+}
+
 #[derive(Debug, Clone)]
 pub struct VanillaRecipeDef {
     pub id: RecipeId,
@@ -52,7 +62,10 @@ pub struct VanillaRecipeDef {
     pub portrait_path: Option<String>,
     pub level_requirement: u8,
     pub manual_unlock: bool,
+    pub quality_scale: Option<Box<QualityScale>>,
     pub workshop_uri: Option<String>,
+    //每段独立抽取附加时长，编译后保留基础小时数和浮动上限。
+    pub unattended_times: Vec<[f32; 2]>,
     pub effort: Option<f32>,
     pub work_units: f32,
     pub ingredients: Vec<VanillaIngredient>,
@@ -125,6 +138,9 @@ impl RecipeCatalog {
                 for (cat_ord, cat_key, cat_val) in cat_entries {
                     //王国补丁可以留空整个分类，或只提供合并指令。
                     if cat_key == "mixintypes" || cat_val.as_object().is_some_and(|o| o.is_empty()) { continue; }
+                    let quality: Option<Box<QualityScale>> = cat_val.get("sh_core:quality_scale")
+                        .map(|v| serde_json::from_value(v.clone())).transpose()
+                        .map_err(|e| AssetError::Definition(format!("{list_path} 的分类 {cat_key} 品质倍率无效，{e}")))?;
                     let cat_name = cat_val
                         .get("name")
                         .and_then(|v| v.as_str())
@@ -144,7 +160,8 @@ impl RecipeCatalog {
                         let resolved_rpath = registry.resolve_uri(rpath, list_path).map_err(|e|
                             AssetError::Definition(format!("无法解析 {list_path} 的配方 {cat_key}:{rkey}，{e}")))?;
                         //同一文件可被不同职业或配方键引用，工匠默认动作也可能因王国而异。
-                        let identity = (resolved_rpath.clone(), jdef.job_alias.clone(), rkey.clone(), jdef.work_effect.clone());
+                        let identity = (resolved_rpath.clone(), jdef.job_alias.clone(), rkey.clone(),
+                            jdef.work_effect.clone(), quality.clone());
                         if let Some(&existing_idx) = by_path_idx.get(&identity) {
                             cat.recipes[existing_idx].kingdom_mask |= kbit;
                             let rid = cat.recipes[existing_idx].id;
@@ -162,6 +179,7 @@ impl RecipeCatalog {
                             cat_key,
                             &cat_name,
                             cat_ord,
+                            quality.clone(),
                             rkey,
                             &resolved_rpath,
                             kbit,
@@ -203,7 +221,7 @@ impl RecipeCatalog {
                 (&i.material, ids, i.count)
             }).collect();
             (&r.full_id, r.kingdom_mask, &r.job_alias, r.level_requirement, r.manual_unlock, &r.workshop_uri,
-                &r.work_effect, r.effort, r.work_units, ingredients, &r.produces)
+                &r.work_effect, r.effort, r.work_units, ingredients, &r.produces, &r.quality_scale, &r.unattended_times)
         }).collect();
         (rows, &self.workshop_equivalents)
     }
@@ -230,6 +248,7 @@ fn parse_recipe_file(
     cat_key: &str,
     cat_name: &str,
     cat_ord: i32,
+    quality_scale: Option<Box<QualityScale>>,
     recipe_key: &str,
     vfs_path: &str,
     kingdom_mask: u8,
@@ -267,6 +286,17 @@ fn parse_recipe_file(
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
+    let mut unattended_times = Vec::new();
+    if let Some(raw) = doc.get("unattended_times") {
+        if workshop_uri.is_none() { return Err(invalid("unattended_times 需要指定固定工位 workshop")); }
+        let waits = raw.as_array().filter(|v| !v.is_empty())
+            .ok_or_else(|| invalid("unattended_times 应为非空时长数组"))?;
+        for (i, value) in waits.iter().enumerate() {
+            let hours = value.as_str().and_then(super::constants::wait_hours)
+                .ok_or_else(|| invalid(&format!("unattended_times[{i}] 时长无效，收到 {value}")))?;
+            unattended_times.push(hours);
+        }
+    }
     let effort = doc.get("effort").and_then(Value::as_f64).map(|v| v as f32);
     let flavor = doc.get("flavor").and_then(Value::as_str).map(resolve_text).unwrap_or_default();
     let job_alias = &job.job_alias;
@@ -354,7 +384,9 @@ fn parse_recipe_file(
         portrait_path,
         level_requirement,
         manual_unlock,
+        quality_scale,
         workshop_uri,
+        unattended_times,
         effort,
         work_units,
         ingredients,

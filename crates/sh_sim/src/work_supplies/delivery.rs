@@ -118,12 +118,12 @@ impl CraftDelivery {
         self.release(world, who);
         let pos = if let Self::Storage(slot) = self && is_container_slot(slot) {
             let f = &mut world.furniture[decode_container_idx(slot)];
-            let (owner, pos) = (f.owner, f.pos);
+            let pos = f.pos;
             if !f.storage.as_mut().unwrap().push_unit(item) {
                 seek_next(world, i);
                 return;
             }
-            world.workshop_stock_added(owner, kind);
+            world.cabinet_delivery(decode_container_idx(slot), kind);
             pos
         } else {
             if world.dropped_items.iter().any(|d| d.cell == target) {

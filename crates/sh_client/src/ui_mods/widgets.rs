@@ -17,6 +17,7 @@ struct Widgets<'a> {
     last: Option<Response>,
     pending: Vec<PlayerCommand>,
     windows: Vec<(String, bool)>,
+    picker: Option<super::map::Picker>,
 }
 
 impl Widgets<'_> {
@@ -38,6 +39,7 @@ impl Widgets<'_> {
             QUERY if key == "hostiles" => return Some(self.view.hostiles().len() as i64),
             QUERY if key == "objects" => return Some(self.view.objects().len() as i64),
             QUERY => return ModRuntime::query(self.world, self.owner, key, label),
+            WATER_VOLUME | FIXTURE_CAN_PLACE => return self.view.request(op, key, label, n),
             SKILL_STATUS | SKILL_WAIT | STATUS_STACKS | STATUS_WAIT
             | AUTO_STATUS | AUTO_PRIORITY | AUTO_WAIT | COMP_HAS | COMP_GET
             | SELECT | SELECT_NTH | FIELD | CAN_WORK | WORK_STATUS => return self.view.request(op, key, label, n),
@@ -121,12 +123,16 @@ impl Widgets<'_> {
                 self.windows.push((name, n != 0));
                 return Some(1);
             }
-            UI_ACTION | UI_CAN_ACTION => {
+            UI_ACTION | UI_CAN_ACTION | UI_MAP_PICK => {
                 let name = self.key(key)?;
                 let allowed = self.world.resources.native.hooks(Point::Action).iter()
                     .any(|h| h.def.id == name && (self.owner == 0 || h.def.remote));
                 if op == UI_CAN_ACTION { return Some(i64::from(allowed)); }
                 if !allowed || label.len() > 4096 || n.unsigned_abs() > (1 << 53) { return None; }
+                if op == UI_MAP_PICK {
+                    self.picker = Some(super::map::Picker::new(name, label, n)?);
+                    return Some(1);
+                }
                 self.pending.push(PlayerCommand::ModAction { id: name, text: label.to_owned(), value: n });
                 return Some(1);
             }
@@ -171,7 +177,7 @@ unsafe extern "C" fn read(ctx: *mut c_void, key: Text<'_>, dest: *mut u8, cap: u
 pub(super) fn render(ui: &mut Ui, textures: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     owner: u8, actor: u32, subject: &str, hook: &Hook, actions: &mut UiActions, windows: &mut Vec<(String, bool)>) {
     ui.push_id((&hook.def.id, owner, actor, subject), |ui| {
-        let mut host = Widgets { ui, textures, assets, world, owner, hook, view: sh_mods::Inspector::new(world, owner, &hook.namespace), last: None, pending: Vec::new(), windows: Vec::new() };
+        let mut host = Widgets { ui, textures, assets, world, owner, hook, view: sh_mods::Inspector::new(world, owner, &hook.namespace), last: None, pending: Vec::new(), windows: Vec::new(), picker: None };
         let mut call = Call::new(subject, 0.0);
         call.context = std::ptr::from_mut(&mut host).cast();
         call.owner = u32::from(owner);
@@ -182,6 +188,7 @@ pub(super) fn render(ui: &mut Ui, textures: &mut UiTextures, assets: &AssetDatab
         call.service = Some(command);
         call.read = Some(read);
         if hook.invoke(&mut call) == CONTINUE {
+            if host.picker.is_some() { actions.mod_picker = host.picker; actions.clicked_ui = true; }
             if !host.pending.is_empty() { actions.clicked_ui = true; }
             actions.player_commands.extend(host.pending);
             windows.append(&mut host.windows);

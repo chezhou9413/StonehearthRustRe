@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use serde::Serialize;
 use super::{AssetError, Result, Sources, Species, TableReader, Value, parse_duration_hours};
-use crate::palette::BiomeKind;
 use crate::vanilla::raids::duration;
 
 //从动物人口表的角色解析到已有的物种目录。
@@ -121,9 +120,8 @@ impl HuntCampaign {
             else { return Err(invalid(uri)); };
             let tests = &check["can_start"]["test_1"];
             let biome = tests.get("biome_check").map(|b| {
-                let name = b["value"].as_str().and_then(|s| s.strip_prefix("stonehearth:biome:"))
-                    .ok_or_else(|| invalid(edge))?;
-                BiomeKind::ALL.into_iter().find(|kind| kind.key() == name).map(|b| b as u8)
+                let name = b["value"].as_str().ok_or_else(|| invalid(edge))?;
+                reader.resources.biomes.iter().find(|b| b.id == name).map(|b| b.kind.slot)
                     .ok_or_else(|| invalid(name))
             }).transpose()?;
             let number = |v: &Value| v.as_u64().and_then(|n| i32::try_from(n).ok()).ok_or_else(|| invalid(key));

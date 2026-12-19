@@ -224,10 +224,15 @@ impl ConstructionSite {
 }
 
 impl Retreat {
+    //续砌与重新派工都要避开会把人封在墙内的工位。
+    pub(super) fn avoids_closure(&self, target: IVec3, stand: IVec3) -> bool {
+        !self.unsafe_stands.contains(&(target, stand))
+    }
+
     //同一封口避免重复从刚刚判定危险的一侧落锤。
     pub(super) fn avoid_inside(&self, target: IVec3, goals: &mut Vec<IVec3>) {
         if !self.unsafe_stands.is_empty() {
-            goals.retain(|&p| !self.unsafe_stands.contains(&(target, p)));
+            goals.retain(|&p| self.avoids_closure(target, p));
         }
     }
 

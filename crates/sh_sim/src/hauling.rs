@@ -51,6 +51,7 @@ pub enum DeliveryLocation {
 impl GameWorld {
     //普通搬运和工匠送货都只使用公开仓储。输出箱只允许工匠投递。
     pub(crate) fn public_cabinet(&self, f: &PlacedFurniture) -> bool {
+        if f.storage.as_ref().is_some_and(|st| st.fuel.is_some()) { return true; }
         self.resources.find(&f.uri).and_then(|id| self.resources.get(id).meta.storage.as_ref())
             .is_some_and(|s| s.public)
     }
@@ -256,7 +257,7 @@ pub(crate) fn reserved_destination(world: &GameWorld, idx: usize, cid: u32, owne
         let st = f.storage.as_ref()?;
         //普通搬运派单时已排除输出箱，工匠可以为自己的成品预约输出箱。
         return (f.owner == owner && f.built && !f.should_restock && world.public_cabinet(f) && !world.dismantling_fixture(f)
-            && !world.fixture_relocating(f.id) && st.reserved_slots > 0 && st.items.len() + st.installation_claims.len() < st.capacity
+            && !world.fixture_relocating(f.id) && st.reserved_slots > 0 && st.used_slots() < st.capacity
             && st.accepts(kind, &world.resources)).then_some(f.cell);
     }
     let slot = world.stockpile_slots.get(idx)?;

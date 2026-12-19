@@ -41,7 +41,7 @@ use crate::scheduler::{adjacent_preferred_cells, interrupt_citizen_task};
 use crate::world::GameWorld;
 use glam::{IVec3, Vec3};
 use sh_assets::defs::ResourceId;
-use sh_assets::vanilla::MaterialMask;
+use sh_assets::building_template::BuildMaterial;
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Destination {
@@ -144,7 +144,7 @@ impl WorkTrip {
 //工地建材按材质替代，配件按需要的品质领取。
 enum Supply {
     Fixture(ResourceId, [u32; 4]),
-    Building(Option<ResourceId>, MaterialMask),
+    Building(BuildMaterial),
 }
 
 //营地发放账面物品的站位同时用于派工、导航和实际领取时的接触检查。
@@ -191,7 +191,7 @@ fn begin(
         let fragment = matches!(supply, Supply::Building(..));
         source::route_with_quality(world, i, owner, grades, fragment, |rid| match supply {
             Supply::Fixture(id, _) => rid == id,
-            Supply::Building(id, mask) => id == Some(rid) || resources.get(rid).meta.material_mask.contains_all(mask),
+            Supply::Building(mat) => resources.materials_for_item(rid).contains(&mat),
         })
         .map(|(s, k, voxels, grade, path)| (Some((s, k)), voxels, grades.map(|_| grade), path))
     };

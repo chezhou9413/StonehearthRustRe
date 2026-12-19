@@ -3,9 +3,16 @@ pub mod catalog;
 pub mod color_map;
 pub mod cubemitter;
 pub mod defs;
+pub mod encounters;
 pub mod error;
 pub mod event_rules;
+pub mod fuel;
+pub mod biomes;
 pub mod components;
+pub mod needs;
+pub mod water;
+pub mod fixtures;
+pub mod habitats;
 pub mod abilities;
 pub mod gameplay;
 pub mod i18n;
@@ -13,6 +20,7 @@ pub mod logger;
 pub mod loading;
 use loading::{BasePack, Progress};
 pub mod manifest;
+pub mod mechanical;
 pub mod mod_manager;
 pub mod native;
 pub mod palette;
@@ -111,23 +119,25 @@ impl AssetDatabase {
         progress.stage(35, format!("加载语言 · {language}"));
         let locales = i18n::prepare(paths, &vfs, &registry, language)?;
         progress.stage(39, "地形配色与材质");
-        let biome_palettes = load_all_biome_palettes(&vfs, &registry)?;
+        let biomes = biomes::load(&vfs, &registry)?;
+        let biome_palettes = load_all_biome_palettes(&vfs, &registry, &biomes)?;
         let mut materials = MaterialRegistry::load(&vfs, &registry);
         progress.stage(43, "物品、资源与配方");
         let mut resources_raw = ResourceCatalog::load_with_materials(&vfs, &registry, &mut materials)?;
         resources_raw.native = native;
+        resources_raw.biomes = biomes;
+        resources_raw.fuels = fuel::load(&vfs, &registry, &resources_raw, &materials)?;
         resources_raw.active_mods = mod_config.versions(&discovered_mods);
         progress.stage(51, "剧情事件与建筑模板");
         resources_raw.settlement_events = settlement_events::load(&vfs, &registry)?;
+        resources_raw.encounters = encounters::load(&vfs, &registry, &resources_raw)?;
         for node in &resources_raw.settlement_events {
             if let settlement_events::EventAction::Native { handler } = &node.action
                 && !resources_raw.native.hooks(native::Point::Story).iter().any(|h| h.def.id == *handler) {
                 return Err(error::AssetError::InvalidEvent(format!("{} 缺少剧情处理器 {handler}", node.id)));
             }
         }
-        let brushes = BrushCatalog::load(&vfs, &registry)?;
         let building_monitor = registry.definition(&vfs, "sh_core:building_monitor")?;
-        let mut building_templates = load_all_preset_templates(&vfs, &registry, &brushes);
         progress.stage(58, "作物、掉落与事件规则");
         let constants = vanilla::constants::VanillaConstants::load(&vfs, &registry, &resources_raw)?;
         let treasure = vanilla::treasure::TreasureRules::load(&vfs, &registry, &resources_raw)?;
@@ -135,14 +145,23 @@ impl AssetDatabase {
             vfs: &vfs, registry: &registry, resources: &resources_raw, currency: &treasure.currency,
         };
         let crops = Arc::new(CropCatalog::load(&reader, &constants)?);
+        resources_raw.water = water::load(&vfs, &registry, &resources_raw, &crops)?;
+        resources_raw.fixtures = fixtures::load(&vfs, &registry, &resources_raw)?;
         resources_raw.event_rules = event_rules::load(&vfs, &registry, &resources_raw, &crops, &mut mod_issues);
         progress.stage(63, "职业、战斗与世界规则");
         let vanilla = Arc::new(VanillaData::load(&vfs, &registry, &resources_raw, &crops, materials, constants, treasure)?);
+        let brushes = BrushCatalog::load(&vfs, &registry, &vanilla.construction.rules)?;
+        let mut building_templates = load_all_preset_templates(&vfs, &registry, &brushes);
         progress.stage(70, "工作、组件、技能与派工");
         resources_raw.mod_work = native::WorkPlan::compile(&resources_raw, &vanilla)?;
+        vanilla::items::SiegeGizmoSpec::bind_reloads(&mut resources_raw)?;
+        resources_raw.habitats = habitats::load(&vfs, &registry, &resources_raw, &vanilla)?;
         resources_raw.components = components::load(&vfs, &registry, &resources_raw, &vanilla)?;
+        resources_raw.needs = needs::load(&vfs, &registry, &resources_raw)?;
         resources_raw.abilities = abilities::Catalog::load(&vfs, &registry, &resources_raw, &vanilla)?;
+        vanilla::items::SiegeGizmoSpec::bind_statuses(&mut resources_raw)?;
         resources_raw.mod_schedule = native::automation::Schedule::compile(&resources_raw)?;
+        resources_raw.mechanical = mechanical::load(&vfs, &registry, &resources_raw)?;
         //在加载时把组件匹配编译为标记，制作和落地时只读取对应的物品定义。
         for d in resources_raw.components.values().filter(|d| d.entity == components::Kind::Object) {
             if d.subject.is_empty() {

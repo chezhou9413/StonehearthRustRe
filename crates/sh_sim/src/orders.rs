@@ -8,6 +8,8 @@ use crate::{Citizen, CitizenTask, GameWorld, PartyOrder};
 
 mod formation;
 mod patrol;
+mod routes;
+pub use routes::PatrolRoute;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct Assignment {
@@ -17,21 +19,24 @@ struct Assignment {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Patrol {
-    object: u32,
+    //只有围绕仓库或设施的自动巡逻才登记对象访问时间。
+    object: Option<u32>,
     corners: Vec<IVec3>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TownOrders {
+    routes: [PatrolRoute; crate::PARTY_COUNT],
+    pub(crate) gear_priorities: BTreeMap<u32, BTreeMap<crate::ResourceId, i16>>,
     personal: BTreeMap<u32, Assignment>,
     patrols: BTreeMap<u32, Patrol>,
     visited: BTreeMap<u32, u64>,
 }
 
 impl TownOrders {
-    //单人命令生效期间保留原小队成员身份。
-    pub fn personal_order(&self, id: u32) -> Option<PartyOrder> {
-        self.personal.get(&id).map(|a| a.order)
+    //个人命令同时提供点名目标，供名册和地图区分锁敌与攻移。
+    pub fn personal_order(&self, id: u32) -> Option<(PartyOrder, Option<u32>)> {
+        self.personal.get(&id).map(|a| (a.order, a.target))
     }
 
     pub(crate) fn has_orders(&self) -> bool {
@@ -40,6 +45,18 @@ impl TownOrders {
 }
 
 impl GameWorld {
+    //单人命令优先于队令，界面只标记玩家点名的敌人。
+    pub fn ordered_enemy(&self, c: &Citizen) -> Option<u32> {
+        let (order, target) = self.current_order(c);
+        target.filter(|_| matches!(order, PartyOrder::Attack(_)))
+    }
+
+    //光标和服务端共用同一套可攻击条件，场外泰坦只能通过触手交战。
+    pub fn can_target_enemy(&self, unit: &crate::HostileUnit) -> bool {
+        unit.hp > 0.0 && unit.kind != crate::MonsterKind::TitanGary
+            && self.hostile_in_view(unit) && !self.hostile_at_truce(unit)
+    }
+
     //护理、狩猎和战斗都按居民当前的有效姿态行动。
     pub fn combat_stance(&self, c: &Citizen) -> CombatStance {
         self.combat_role(c).1
@@ -101,8 +118,7 @@ impl GameWorld {
                     PartyOrder::Defend(c.pos.to_array())
                 }
                 PartyOrder::Attack(_) => {
-                    let Some(m) = self.hostiles.iter().find(|h| h.id == id && h.hp > 0.0
-                        && self.hostile_in_view(h) && !self.hostile_at_truce(h)) else { return; };
+                    let Some(m) = self.hostiles.iter().find(|h| h.id == id && self.can_target_enemy(h)) else { return; };
                     PartyOrder::Attack(m.pos)
                 }
                 _ => return,
@@ -129,21 +145,29 @@ impl GameWorld {
 
     //接到新指令时交还旧路径、巡逻点或护理预约。
     fn interrupt_order_task(&mut self, i: usize) {
+        //再次点名正在攻击的敌人时保留拉弓、连射和近战的出手进度。
+        let c = &self.citizens[i];
+        if let Some(enemy) = self.ordered_enemy(c)
+            && (c.fighting_monster() == Some(enemy) || matches!(c.task, CitizenTask::ClericCare { casting: true, .. }))
+        {
+            //小队集火时允许牧师完成当前治疗，强制行军和撤令仍可中断施法。
+            return;
+        }
         if matches!(self.citizens[i].task, CitizenTask::Fight { .. } | CitizenTask::MoveTo | CitizenTask::Idle
-            | CitizenTask::PatrolDuty { .. } | CitizenTask::ClericCare { .. }) {
+            | CitizenTask::PatrolDuty { .. } | CitizenTask::ConsumeNeed(_) | CitizenTask::ClericCare { .. }) {
             crate::scheduler::interrupt_citizen_task(self, i, false);
             self.citizens[i].idle_timer = 0.0;
         }
     }
 
-    //敌人离开视野后改为攻向最后目击点，不能继续跟踪隐藏的位置。
-    fn follow_order(&self, order: &mut PartyOrder, target: &mut Option<u32>) -> bool {
-        let Some(id) = *target else { return true };
+    //失去视野后只前往最后目击点，保留编号供重见时辨认，不转成任意索敌的攻移。
+    fn follow_order(&self, order: &mut PartyOrder, target: Option<u32>) -> bool {
+        let Some(id) = target else { return true };
         match order {
             PartyOrder::Attack(pos) => {
                 let Some(m) = self.hostiles.iter().find(|m| m.id == id && m.hp > 0.0) else { return false };
                 if self.hostile_at_truce(m) { return false; }
-                if self.hostile_in_view(m) { *pos = m.pos; } else { *target = None; }
+                if self.hostile_in_view(m) { *pos = m.pos; }
             }
             PartyOrder::Defend(pos) => {
                 let Some(c) = self.citizens.iter().find(|c| c.id == id) else { return false };
@@ -162,18 +186,17 @@ impl GameWorld {
             assignments.retain(|&id, a| {
                 let Some(c) = self.citizens.iter().find(|c| c.owner == owner && c.id == id) else { return false; };
                 if c.is_incapacitated() || !(c.job.is_combat() || c.party.is_some()) { return false; }
-                self.follow_order(&mut a.order, &mut a.target)
+                self.follow_order(&mut a.order, a.target)
             });
             self.towns[owner as usize].orders.personal = assignments;
             for i in 0..crate::PARTY_COUNT {
                 let party = &self.towns[owner as usize].parties[i];
                 if party.target_id.is_none() { continue; }
-                let (mut order, mut target) = (party.order, party.target_id);
-                let keep = self.follow_order(&mut order, &mut target);
+                let mut order = party.order;
+                let keep = self.follow_order(&mut order, party.target_id);
                 let party = &mut self.towns[owner as usize].parties[i];
                 if keep {
                     party.order = order;
-                    party.target_id = target;
                 } else {
                     party.clear_order();
                 }

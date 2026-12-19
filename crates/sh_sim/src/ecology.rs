@@ -102,7 +102,7 @@ impl CritterKind {
             Self::Rabbit | Self::Fox | Self::Deer | Self::Caribou | Self::Doodles
             | Self::Raccoon | Self::Squirrel | Self::Beetle | Self::BitsyAnt => {
                 let animals = &resources.vanilla.as_ref().expect("野生动物需要物种目录").animal_products.trapping;
-                animals.animal(self.species().unwrap()).model(BiomeKind::Temperate)
+                animals.animal(self.species().unwrap()).model(BiomeKind::TEMPERATE)
             }
             Self::Boar => "stonehearth/entities/monsters/forest/boar/boar.qb",
             Self::DuckDuck => crate::combat::MonsterKind::DuckDuck.qb_path(),
@@ -118,7 +118,7 @@ impl CritterKind {
     //野生和被捕的动物按同一群系和季节选取外观。
     pub fn wild_model(self, world: &crate::GameWorld) -> &str {
         match self {
-            Self::Doodles if world.biome == BiomeKind::Arctic && world.season == Season::Winter =>
+            Self::Doodles if world.biome.base() == BiomeKind::ARCTIC && world.season == Season::Winter =>
                 "stonehearth/entities/critters/doodles/doodles_winter.qb",
             kind if let Some(species) = kind.species() => world.trapping_catalog().animal(species).model(world.biome),
             _ => self.qb_path(&world.resources),
@@ -260,20 +260,33 @@ impl WildCritter {
     }
 }
 
-// 牧羊人牧场牲畜种类（绵羊剪毛、波约鸟产蛋、驯化兔繁殖）
+//模组畜种用已校验的目录序号，保留三个本体物种的专属行为。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LivestockKind {
-    Sheep = 0,
-    Poyo = 1,
-    Rabbit = 2,
+    Sheep,
+    Poyo,
+    Rabbit,
+    Custom(u8),
 }
 
 impl LivestockKind {
+    //调用方在读取命令时先核对当前目录范围。
     pub fn from_u8(v: u8) -> Self {
         match v {
+            0 => Self::Sheep,
             1 => Self::Poyo,
             2 => Self::Rabbit,
-            _ => Self::Sheep,
+            _ => Self::Custom(v),
+        }
+    }
+
+    //牧场命令和定义表使用相同顺序。
+    pub fn index(self) -> usize {
+        match self {
+            Self::Sheep => 0,
+            Self::Poyo => 1,
+            Self::Rabbit => 2,
+            Self::Custom(i) => i as usize,
         }
     }
 
@@ -282,6 +295,7 @@ impl LivestockKind {
             Self::Sheep => "绵羊",
             Self::Poyo => "波约鸟",
             Self::Rabbit => "家兔",
+            Self::Custom(_) => "牲畜",
         }
     }
 }
@@ -373,6 +387,9 @@ impl ShopItemOffer {
 //事件商店在玩家打开对话后一直保留到关窗，已付款的货物随会话存档。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraderVisit {
+    //模组商人沿用普通会话，摊位被拆除或搬迁时结束来访。
+    pub merchant: Option<String>,
+    pub stall: Option<u32>,
     pub id: u32,
     pub owner: u8,
     pub shop_name: String,

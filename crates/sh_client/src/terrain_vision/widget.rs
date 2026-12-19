@@ -4,33 +4,25 @@ use sh_assets::AssetDatabase;
 use super::{BuildingVision, TerrainMode, TerrainVision, UndergroundMode};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::control_font;
-use crate::ui_shell_kit::paint_outlined_text;
+use crate::ui_shell_kit::{paint_icon_contain, paint_outlined_text};
 
 pub(super) const ART: &str = "stonehearth/ui/game/widgets/terrain_vision/images";
 
-//按原版右下角顺序绘制建筑、地层、透视和魅力；窄屏把整行移到主栏上方。
-#[allow(clippy::too_many_arguments)]
+const BUTTON: f32 = 55.0;
+const STEP: f32 = BUTTON + 4.0;
+pub(crate) const DOCK_WIDTH: f32 = STEP * 3.0 + BUTTON;
+
+//四个视图按钮和各自的弹出面板共用同一组屏幕坐标。
 pub fn draw(
     ctx: &Context,
     tex: &mut UiTextures,
     assets: &AssetDatabase,
     view: &mut TerrainVision,
     height: i32,
-    menu_right: f32,
-    speed_left: f32,
+    left: f32,
     scale: f32,
 ) {
-    let screen = ctx.screen_rect();
-    let width = 234.0 * scale;
-    let native_left = screen.right() - 300.0 * scale - width;
-    let in_dock = menu_right + width + 5.0 * scale <= speed_left;
-    let left = if in_dock {
-        native_left.clamp(menu_right + 2.0 * scale, speed_left - width - 2.0 * scale)
-    } else {
-        screen.right() - width - 3.0 * scale
-    };
-    let bottom = screen.bottom() - if in_dock { 5.0 } else { 65.0 } * scale;
-    let origin = Pos2::new(left, bottom - 55.0 * scale);
+    let origin = Pos2::new(left, ctx.screen_rect().bottom() - (BUTTON + 5.0) * scale);
     let area = |id: &'static str, at| {
         Area::new(Id::new(id))
             .fixed_pos(at)
@@ -38,9 +30,12 @@ pub fn draw(
             .constrain(false)
             .order(Order::Background)
     };
-    area("terrain_vision", origin).show(ctx, |ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(234.0, 55.0) * scale, Sense::hover());
-        let mut x = rect.left();
+    let buttons = area("terrain_vision", origin).show(ctx, |ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(DOCK_WIDTH, BUTTON) * scale, Sense::hover());
+        let buttons: [Rect; 4] = std::array::from_fn(|i| {
+            let pos = rect.min + egui::vec2(i as f32 * STEP * scale, 0.0);
+            Rect::from_min_size(pos, Vec2::splat(BUTTON * scale))
+        });
         let bg = match view.building {
             BuildingVision::Normal => "building_normal",
             BuildingVision::Xray => "building_xray",
@@ -76,12 +71,12 @@ pub fn draw(
         .into_iter()
         .enumerate()
         {
-            let r = Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(52.0, 55.0) * scale);
+            let r = buttons[i];
             let click = image_control(ui, tex, assets, r, image, tip);
             if !label.is_empty() {
                 paint_outlined_text(
                     ui.painter(),
-                    r.center() + egui::vec2(1.5, 6.0) * scale,
+                    r.center() + egui::vec2(0.0, 10.0) * scale,
                     Align2::CENTER_CENTER,
                     label,
                     control_font(15.0 * scale),
@@ -101,21 +96,20 @@ pub fn draw(
                     _ => view.appeal_enabled = !view.appeal_enabled,
                 }
             }
-            x += if i == 0 { 66.0 } else { 56.0 } * scale;
         }
-    });
+        buttons
+    }).inner;
+    let above = |button: Rect, size: Vec2| {
+        button.center_top() - egui::vec2(size.x * 0.5, size.y + 5.0 * scale)
+    };
     match view.mode {
         TerrainMode::Slice(current) => {
             let size = egui::vec2(78.0, 177.0) * scale;
-            let pos = egui::pos2(
-                left + (66.0 + 26.0 - 39.0) * scale,
-                bottom - 60.0 * scale - size.y,
-            );
-            area("terrain_slice_controls", pos).show(ctx, |ui| {
+            area("terrain_slice_controls", above(buttons[1], size)).show(ctx, |ui| {
                 let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                 ui.painter()
                     .rect_filled(rect, 0.0, Color32::from_black_alpha(150));
-                let x = rect.center().x - 25.0 * scale;
+                let x = rect.left() + 4.0 * scale;
                 for (y, asset, tip, up, single) in [
                     (4.0, "clip_up", "向上切一层（右方括号）", true, false),
                     (
@@ -136,7 +130,7 @@ pub fn draw(
                 ] {
                     let r = Rect::from_min_size(
                         egui::pos2(x, rect.top() + y * scale),
-                        egui::vec2(50.0, 31.0) * scale,
+                        egui::vec2(70.0, 31.0) * scale,
                     );
                     if image_control(ui, tex, assets, r, asset, tip) {
                         view.change_height(up, single, height);
@@ -158,11 +152,7 @@ pub fn draw(
         }
         TerrainMode::Underground(current) => {
             let size = egui::vec2(66.0, 76.0) * scale;
-            area(
-                "terrain_xray_controls",
-                egui::pos2(left + 115.0 * scale, bottom - 60.0 * scale - size.y),
-            )
-            .show(ctx, |ui| {
+            area("terrain_xray_controls", above(buttons[2], size)).show(ctx, |ui| {
                 let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                 ui.painter()
                     .rect_filled(rect, 0.0, Color32::from_black_alpha(150));
@@ -223,14 +213,11 @@ fn image_control(
         tex.get_or_load_icon(ui.ctx(), assets, &path)
     };
     if let Some(texture) = texture {
-        let natural = texture.size_vec2();
-        let size = natural * (rect.width() / natural.x).min(rect.height() / natural.y);
-        ui.painter().image(
-            texture.id(),
-            Rect::from_center_size(rect.center(), size),
-            Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0)),
-            Color32::WHITE,
-        );
+        //魅力图标上方有十像素透明边，向上挪出标签位置，保留完整的点击区域。
+        let image = if name.starts_with("heatmap_button") {
+            rect.translate(egui::vec2(0.0, -8.0 * rect.height() / BUTTON))
+        } else { rect };
+        paint_icon_contain(ui.painter(), image, &texture, Color32::WHITE);
     }
     response.on_hover_text(tip).clicked()
 }

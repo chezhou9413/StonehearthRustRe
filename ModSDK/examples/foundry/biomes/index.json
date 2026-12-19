@@ -1,0 +1,9 @@
+[
+  {
+    "id": "foundry:biome:valley",
+    "climate": "temperate",
+    "ecology": "file(valley.json)",
+    "generation": "file(terrain.json)",
+    "card": "/stonehearth/data/biome/images/temperate_400x300.png"
+  }
+]

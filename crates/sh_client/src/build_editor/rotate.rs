@@ -83,7 +83,7 @@ impl BuildingDraft {
             }) {
                 return Err("旋转后家具会穿过地形或已建成的结构");
             }
-            if let Some(reason) = world.draft_item_error(f, replacing) { return Err(reason); }
+            if let Some(reason) = world.draft_item_error(f, replacing, |p| preview.voxels.contains_key(&p)) { return Err(reason); }
         }
         //墙段编号可能被重新分配，按新端点找回共墙、分段柱两边的选区。
         preview.selected_walls.clear();

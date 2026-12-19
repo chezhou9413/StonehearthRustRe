@@ -260,11 +260,11 @@ impl ConstructionSite {
     }
 
     //只统计还没砌好的结构，实际材料保存在工人手上或货源中。
-    pub fn remaining_voxels(&self) -> [u32; 4] {
-        if let Some(remaining) = self.plan.remaining_materials() { return remaining; }
-        let mut counts = [0u32; 4];
+    pub fn remaining_voxels(&self, resources: &sh_assets::defs::ResourceCatalog) -> Vec<u32> {
+        if let Some(remaining) = self.plan.remaining_materials() { return remaining.to_vec(); }
+        let mut counts = vec![0u32; resources.building_materials().len()];
         for v in self.voxels.iter().filter(|v| !v.placed) {
-            counts[v.mat as usize] += 1;
+            counts[v.mat.slot()] += 1;
         }
         counts
     }
@@ -272,7 +272,7 @@ impl ConstructionSite {
     //派工与进度面板共用计划的剩余数量，未恢复计划的工地按实际砌块统计。
     pub fn placed_voxel_count(&self) -> usize {
         if let Some(left) = self.plan.remaining_materials() {
-            return self.voxels.len() - left.into_iter().sum::<u32>() as usize;
+            return self.voxels.len() - left.iter().sum::<u32>() as usize;
         }
         self.voxels.iter().filter(|v| v.placed).count()
     }
@@ -334,6 +334,8 @@ pub(crate) enum GizmoPhase { Ready, Closing, Cooldown }
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GizmoState {
     pub kind: sh_assets::defs::ResourceId,
+    pub disposable: bool,
+    pub reload_base: Option<sh_assets::defs::ResourceId>,
     pub started: Option<f32>,
     pub target: Option<u32>,
     pub yaw: f32,
@@ -380,6 +382,8 @@ pub struct PlacedFurniture {
     pub hp: f32,
     pub max_hp: f32,
     pub storage: Option<ContainerStorage>,
+    //生产进度随设备保存和同步，网络连接从安装位置重建。
+    pub mechanical: Option<Box<crate::mechanical::Device>>,
     //可用次数随安装实物保存，动作参数从当前物品定义取值。
     #[serde(default)]
     pub max_ammo: u32,
@@ -389,8 +393,16 @@ pub struct PlacedFurniture {
     pub siege_is_turret: bool,
     #[serde(default)]
     pub gizmo: Option<GizmoState>,
+    //空底座沿用上轮弹药，首次安装时由玩家指定。
+    #[serde(default)]
+    pub last_load: Option<sh_assets::defs::ResourceId>,
     #[serde(default)]
     pub stall_cooldown_hours: f32,
+    //泵和闸的开关及上次实际流量随家具一同搬迁和同步。
+    #[serde(default)]
+    pub water_device: crate::hydrology::DeviceState,
+    //表现目录与存档和联机定义一起校验，切换时只传递索引。
+    pub visual_state: Option<u16>,
     #[serde(default)]
     pub lamp_mode: LampMode,
     //只有带火塘组件的家具才需要工人添柴或提供围坐位置。
@@ -403,6 +415,36 @@ pub struct PlacedFurniture {
 }
 
 impl PlacedFurniture {
+    //底座和可装填炮台已经核对过占地，只重建与武器相关的状态。
+    fn set_gizmo(&mut self, def: &sh_assets::defs::ResourceDef) {
+        self.siege_is_turret = def.meta.turret_base;
+        self.gizmo = None;
+        self.ammo = 0;
+        self.max_ammo = 0;
+        if let Some(sg) = &def.meta.siege_gizmo {
+            self.max_ammo = sg.max_uses;
+            self.ammo = self.max_ammo;
+            self.siege_is_turret = sg.slot.is_turret;
+            self.gizmo = Some(GizmoState {
+                kind: def.id, disposable: sg.slot.disposable_limit.is_some(), reload_base: sg.reload_base,
+                started: None, target: None, yaw: self.yaw,
+                phase: GizmoPhase::Ready, response: Default::default(),
+            });
+            self.max_hp = sg.max_health;
+            self.hp = self.max_hp;
+        }
+    }
+
+    //换弹保留底座的实体编号、署名、品质、朝向和剩余耐久比例。
+    pub(crate) fn change_gizmo(&mut self, def: &sh_assets::defs::ResourceDef) {
+        let health = self.hp / self.max_hp;
+        self.last_load = self.gizmo.map(|g| g.kind);
+        self.uri.clone_from(&def.uri);
+        self.visual_state = None;
+        self.set_gizmo(def);
+        self.hp = self.max_hp * health;
+    }
+
     //整栋模板和单独摆放的设施共用物品定义。
     pub(crate) fn init_storage(&mut self, catalog: &sh_assets::defs::ResourceCatalog) {
         let low = self.uri.split_once(':').map_or(self.uri.as_str(), |(_, name)| name).to_ascii_lowercase();
@@ -418,6 +460,9 @@ impl PlacedFurniture {
             }
             self.is_bed = def.meta.furniture.as_ref().is_some_and(|spec| spec.is_bed);
             self.safety_point = def.meta.furniture.as_ref().is_some_and(|spec| spec.safety_point);
+            if catalog.mechanical.contains_key(&def.id) {
+                self.mechanical = Some(Box::new(crate::mechanical::Device::new(def.id)));
+            }
             if let Some(door) = def.meta.furniture.as_ref().and_then(|spec| spec.door.as_ref()?.durability) {
                 self.max_hp = door.health;
                 self.hp = door.health;
@@ -428,7 +473,11 @@ impl PlacedFurniture {
                 self.hp = self.max_hp;
                 self.titan_ward = Some(TitanWard { kind: def.id, next_pulse: None });
             }
-            if let Some(spec) = def.meta.storage.as_ref() {
+            if let Some(rule) = catalog.fuels.get(&def.id) {
+                let mut st = ContainerStorage::new_with_flags(rule.capacity.into(), true, false, false);
+                st.fuel = Some(Box::new(crate::storage::fuel::FuelBin::new(def.id)));
+                self.storage = Some(st);
+            } else if let Some(spec) = def.meta.storage.as_ref() {
                 self.storage = Some(ContainerStorage::new_with_flags(
                     spec.capacity,
                     spec.is_input_bin,
@@ -436,17 +485,7 @@ impl PlacedFurniture {
                     spec.single_filter,
                 ));
             }
-            if let Some(sg) = def.meta.siege_gizmo.as_ref() {
-                self.max_ammo = sg.max_uses;
-                self.ammo = self.max_ammo;
-                self.siege_is_turret = sg.is_turret;
-                self.gizmo = Some(GizmoState {
-                    kind: def.id, started: None, target: None, yaw: self.yaw,
-                    phase: GizmoPhase::Ready, response: Default::default(),
-                });
-                self.max_hp = sg.max_health;
-                self.hp = self.max_hp;
-            }
+            if def.meta.siege_gizmo.is_some() || def.meta.turret_base { self.set_gizmo(def); }
         }
         if self.storage.is_none()
             && ["chest", "crate", "urn", "input_bin", "output_box"].iter().any(|part| low.contains(part))
@@ -529,16 +568,22 @@ impl PlacedFurniture {
         self.door_work_units.is_some() || self.titan_ward.is_some() || self.is_siege_gizmo()
     }
 
-    //机关耗尽时不受常规补给门槛限制。
-    #[inline]
-    pub(crate) fn needs_refill(&self, threshold: u32) -> bool {
-        self.is_siege_gizmo() && (self.ammo == 0 || self.max_ammo.saturating_sub(self.ammo) >= threshold)
+    //需要装填弹药的炮台不能通过普通维修恢复次数。
+    pub(crate) fn ammo_serviced(&self) -> bool {
+        self.ammo >= self.max_ammo || self.gizmo.is_some_and(|g| g.reload_base.is_some() || g.disposable)
     }
 
-    //门扇和结界只修复损伤，机关还能补充使用次数。
+    //普通机关耗尽时不受常规补给门槛限制。
+    #[inline]
+    pub(crate) fn needs_refill(&self, threshold: u32) -> bool {
+        self.is_siege_gizmo() && !self.ammo_serviced()
+            && (self.ammo == 0 || self.max_ammo.saturating_sub(self.ammo) >= threshold)
+    }
+
+    //一次性机关仍能被敌人攻击，但工程师不接维修或补给任务。
     #[inline]
     pub fn needs_engineer_service(&self, threshold: u32) -> bool {
-        self.built && self.hp > 0.0 && !self.should_restock
+        self.built && self.hp > 0.0 && !self.should_restock && !self.gizmo.is_some_and(|g| g.disposable)
             && ((self.is_repairable() && self.hp < self.max_hp) || self.needs_refill(threshold))
     }
 
@@ -579,6 +624,7 @@ impl PlacedFurniture {
             locked: false,
             door_work_units: None,
             titan_ward: None,
+            mechanical: None,
             hp: 100.0,
             max_hp: 100.0,
             storage: None,
@@ -586,7 +632,10 @@ impl PlacedFurniture {
             ammo: 0,
             siege_is_turret: false,
             gizmo: None,
+            last_load: None,
             stall_cooldown_hours: 0.0,
+            water_device: Default::default(),
+            visual_state: None,
             lamp_mode: LampMode::None,
             fire: crate::firepit::FireState::None,
             is_bed: false,

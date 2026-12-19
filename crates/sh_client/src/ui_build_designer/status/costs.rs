@@ -47,7 +47,7 @@ impl CostFilterState {
 
 //统一表示建材行与按品质拆分的配件行，确保短缺统计、筛选与绘制口径一致。
 pub(super) enum CostEntry<'a> {
-    Material(usize),
+    Material(BuildMaterial),
     Fixture {
         uri: &'a str,
         needs: &'a [u32; 5],
@@ -60,10 +60,10 @@ pub(super) enum CostEntry<'a> {
 }
 
 impl CostEntry<'_> {
-    pub(super) fn is_missing(&self, mats: &[(&str, &str, u32, u32); 4], free_build: bool) -> bool {
+    pub(super) fn is_missing(&self, mats: &[(&str, &str, u32, u32)], free_build: bool) -> bool {
         if free_build { return false; }
         match self {
-            Self::Material(i) => mats[*i].3 < mats[*i].2,
+            Self::Material(mat) => mats[mat.slot()].3 < mats[mat.slot()].2,
             Self::Fixture { needs, grade_index, stock, .. } => *stock < needs[*grade_index],
         }
     }
@@ -179,7 +179,7 @@ pub(super) struct Costs<'a> {
     pub local: bool,
     pub free_build: bool,
     pub preview: Option<bool>,
-    pub material_units: [u32; 4],
+    pub material_units: Vec<u32>,
     pub scrolled: bool,
 }
 
@@ -298,7 +298,7 @@ impl Costs<'_> {
         let shortage_batches = recipe.batches_for(item, shortage);
         let per_batch = recipe.batch_units(item);
         if self.preview == Some(true) {
-            let units = material.map_or(need, |mat| self.material_units[mat as usize]);
+            let units = material.map_or(need, |mat| self.material_units[mat.slot()]);
             let batches = recipe.batches_for(item, units);
             ui.strong(format!("开工将追加 {batches} 批 · {job}工坊 · {}", recipe.name));
         } else {
@@ -393,7 +393,7 @@ impl Costs<'_> {
         //工人领货会移除整行。松开鼠标时只允许操作按下时的物品与品质。
         let (_, r) = ui.allocate_space(Vec2::new(ui.available_width(), ROW_HEIGHT));
         if !ui.is_rect_visible(r) { return None; }
-        let key = ui.id().with(("cost_row", self.owner, self.site.map(|s| s.id), item, mat.map(|m| m as usize), grade, name));
+        let key = ui.id().with(("cost_row", self.owner, self.site.map(|s| s.id), item, mat, grade, name));
         let resp = ui.interact(r, key, sense);
         let missing = !self.free_build && stock < need;
         let color = if missing { Color32::from_rgb(161, 42, 21) } else { Color32::from_rgb(47, 55, 57) };

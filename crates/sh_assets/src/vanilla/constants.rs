@@ -305,8 +305,8 @@ pub fn parse_duration_hours(raw: &str) -> Option<f32> {
     parse_duration_minutes(raw).map(|m| m / 60.0)
 }
 
-//战役的复查与来访间隔保留分钟精度，分别返回固定时长和随机上限。
-pub(super) fn wait_hours(raw: &str) -> Option<[f32; 2]> {
+//游戏内的等待周期保留分钟精度，分别返回固定时长和随机上限。
+pub(crate) fn wait_hours(raw: &str) -> Option<[f32; 2]> {
     let (base, extra) = raw.split_once('+').unwrap_or((raw, "0h"));
     if extra.contains('+') { return None; }
     let base = parse_duration_hours(base).filter(|h| h.is_finite() && *h > 0.0)?;

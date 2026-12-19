@@ -35,7 +35,7 @@ impl GameWorld {
         state.due = state.due.min(end);
         self.battle_changed();
         if !resources.native.hooks(Point::SkillCast).is_empty() {
-            self.mod_state.battle_events.push(Notice {
+            self.mod_state.notices.push(Notice {
                 point: Point::SkillCast, subject: d.id.clone(), owner, actor, pos: pos.to_array(), input: target.id.into(),
                 args: [target.kind().into(), u8::from(automatic).into(), d.cooldown_ticks.get().into(), d.radius.into()],
             });

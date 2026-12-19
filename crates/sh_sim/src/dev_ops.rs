@@ -210,7 +210,7 @@ impl GameWorld {
                 for i in 0..self.farm_plots.len() {
                     let plot = &self.farm_plots[i];
                     let crop = match plot.state {
-                        FarmPlotState::Growing { crop, .. } => crop,
+                        FarmPlotState::Growing { crop, .. } | FarmPlotState::Renewing { crop, .. } => crop,
                         FarmPlotState::TilledEmpty if !plot.is_furrow => {
                             let Some(crop) = self.farm_zones.iter()
                                 .find(|z| z.id == plot.zone_id && z.owner == plot.owner)

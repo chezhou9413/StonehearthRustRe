@@ -31,6 +31,7 @@ pub(super) fn aid_rank(world: &GameWorld, i: usize, emergency: bool) -> Option<u
         | CitizenTask::ClericCare { casting: false, .. }
         | CitizenTask::FarmWork { .. }
         | CitizenTask::CraftWork { .. } => Some(2),
+        CitizenTask::ConsumeNeed(_) if emergency => Some(3),
         CitizenTask::SeekBed { for_injury: false, .. } if emergency => Some(4),
         CitizenTask::Sleep { for_injury: false, .. } if emergency => Some(5),
         _ => None,
