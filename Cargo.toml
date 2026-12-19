@@ -27,7 +27,7 @@ log = "0.4"
 rayon = "1.10"
 sh_mod_api = { path = "crates/sh_mod_api" }
 libloading = "0.8.9"
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 flate2 = "1.1"
 wgpu = "24.0"
 winit = "0.30"

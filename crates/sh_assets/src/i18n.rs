@@ -251,7 +251,7 @@ fn load_workshop_chinese_pack(path: &Path, out: &mut BTreeMap<String, LocaleBund
     let file = fs::File::open(path).map_err(io)?;
     let mut zip = zip::ZipArchive::new(file).map_err(zip_error)?;
     for i in 0..zip.len() {
-        let name = zip.name_for_index(i).unwrap().replace('\\', "/");
+        let name = zip.name_for_index(i).unwrap().map_err(zip_error)?.replace('\\', "/");
         let Some(rel) = name.strip_prefix("chinese_translation/translations/") else { continue; };
         let Some((ns, file)) = rel.strip_prefix("mods/").unwrap_or(rel).split_once('/') else { continue; };
         if file != "zh-CN.json" { continue; }

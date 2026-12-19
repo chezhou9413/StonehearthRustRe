@@ -233,12 +233,22 @@ fn scan_smod_file(path: &Path, is_core: bool) -> DiscoveredMod {
     };
     let nested = format!("{ns}/manifest.json");
     let named = format!("{stem}/manifest.json");
-    let index = archive.index_for_name(&nested).or_else(|| archive.index_for_name("manifest.json"))
-        .or_else(|| archive.file_names().position(|entry| {
+    let mut index = archive.index_for_name(&nested).or_else(|| archive.index_for_name("manifest.json"));
+    if index.is_none() {
+        for (i, entry) in archive.file_names().enumerate() {
+            let entry = match entry {
+                Ok(name) => name,
+                Err(e) => return invalid(format!("无法读取压缩包内的文件名，{e}")),
+            };
             let rel = entry.replace('\\', "/");
-            rel.eq_ignore_ascii_case("manifest.json") || rel.eq_ignore_ascii_case(&nested)
+            if rel.eq_ignore_ascii_case("manifest.json") || rel.eq_ignore_ascii_case(&nested)
                 || rel.eq_ignore_ascii_case(&named)
-        }));
+            {
+                index = Some(i);
+                break;
+            }
+        }
+    }
     let Some(idx) = index else {
         return invalid("压缩包内缺少 manifest.json".to_string());
     };

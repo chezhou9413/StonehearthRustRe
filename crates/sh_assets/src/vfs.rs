@@ -44,6 +44,7 @@ impl MountedPack {
             let named = format!("{stem}/");
             let mut entries = HashMap::with_capacity(archive.len());
             for (i, name) in archive.file_names().enumerate() {
+                let name = name.map_err(|source| AssetError::Zip { archive: path.clone(), source })?;
                 let mut normalized = name.replace('\\', "/");
                 normalized.make_ascii_lowercase();
                 let rel = normalized.strip_prefix(&prefix)
@@ -111,7 +112,8 @@ impl MountedPack {
             if name.contains('/') || !name.ends_with(".json") || name == "supported_languages.json" {
                 return None;
             }
-            let full = archive.name_for_index(i)?;
+            //挂载时已逐一校验文件名，索引和只读目录来自同一份归档。
+            let full = archive.name_for_index(i)?.expect("已挂载词典的文件名应当有效");
             Some(full.rsplit(['/', '\\']).next()?.to_owned())
         }).collect();
         files.sort();
