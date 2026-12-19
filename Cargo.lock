@@ -2100,6 +2100,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "egui-winit",
+ "find-msvc-tools",
  "glam",
  "image",
  "log",
@@ -2159,6 +2160,7 @@ dependencies = [
 name = "sh_patch"
 version = "0.1.0"
 dependencies = [
+ "find-msvc-tools",
  "proc-macro2",
  "quote",
  "serde",
@@ -2171,6 +2173,7 @@ dependencies = [
 name = "sh_server"
 version = "0.1.0"
 dependencies = [
+ "find-msvc-tools",
  "glam",
  "log",
  "sh_assets",

@@ -111,6 +111,14 @@ impl Boot {
         let settings = GameSettings::load(&paths.root);
         let attrs = Window::default_attributes().with_title("Stonehearth Rust Re · Vulkan")
             .with_visible(false).with_inner_size(LogicalSize::new(1440.0, 860.0));
+        //初始加载窗口与正式游戏共用内嵌资源，快捷方式无需引用原版程序。
+        #[cfg(target_os = "windows")]
+        let attrs = {
+            use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+            let icon = |size| winit::window::Icon::from_resource(1, Some(winit::dpi::PhysicalSize::new(size, size)))
+                .inspect_err(|err| log::warn!("无法读取 {size} 像素的程序图标，{err}")).ok();
+            attrs.with_window_icon(icon(32)).with_taskbar_icon(icon(64))
+        };
         let window = Arc::new(event_loop.create_window(attrs).map_err(|e| e.to_string())?);
         #[cfg(target_os = "windows")]
         super::window_size::fit_work_area(&window);

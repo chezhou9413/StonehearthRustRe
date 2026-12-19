@@ -11,6 +11,7 @@ AppCopyright=版权所有 (c) 2026 chezhou9413 及项目贡献者
 VersionInfoVersion={#ReleaseVersion}.0
 VersionInfoDescription=Stonehearth Rust 试玩版安装程序
 VersionInfoProductName=Stonehearth Rust
+SetupIconFile={#SourceRoot}\crates\windows\StonehearthRustRe.ico
 DefaultDirName={localappdata}\Programs\StonehearthRustRe
 DefaultGroupName=Stonehearth Rust
 DisableProgramGroupPage=yes
@@ -63,6 +64,8 @@ Source: "{#SourceRoot}\Cargo.lock"; DestDir: "{app}\ModSDK\source"; Flags: ignor
 Source: "{#SourceRoot}\crates\*.toml"; DestDir: "{app}\ModSDK\source\crates"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\crates\*.rs"; DestDir: "{app}\ModSDK\source\crates"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\crates\*.wgsl"; DestDir: "{app}\ModSDK\source\crates"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\crates\windows\icon.rc"; DestDir: "{app}\ModSDK\source\crates\windows"; Flags: ignoreversion
+Source: "{#SourceRoot}\crates\windows\StonehearthRustRe.ico"; DestDir: "{app}\ModSDK\source\crates\windows"; Flags: ignoreversion
 Source: "{#SourceRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\LICENSE.zh-CN.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\LICENSE"; DestDir: "{app}\ModSDK\source"; Flags: ignoreversion
@@ -79,9 +82,9 @@ Name: "{app}\mods"; Flags: uninsneveruninstall
 Name: "{app}\saves"; Flags: uninsneveruninstall
 
 [Icons]
-Name: "{group}\{#Product}"; Filename: "{app}\StonehearthRustRe.exe"; WorkingDir: "{app}"; IconFilename: "{code:GetShortcutIcon}"
+Name: "{group}\{#Product}"; Filename: "{app}\StonehearthRustRe.exe"; WorkingDir: "{app}"; IconFilename: "{app}\StonehearthRustRe.exe"
 Name: "{group}\卸载{#Product}"; Filename: "{uninstallexe}"
-Name: "{userdesktop}\{#Product}"; Filename: "{app}\StonehearthRustRe.exe"; WorkingDir: "{app}"; IconFilename: "{code:GetShortcutIcon}"; Tasks: desktopicon
+Name: "{userdesktop}\{#Product}"; Filename: "{app}\StonehearthRustRe.exe"; WorkingDir: "{app}"; IconFilename: "{app}\StonehearthRustRe.exe"; Tasks: desktopicon
 
 [Code]
 const
@@ -191,17 +194,6 @@ begin
       '将保留存档、设置和玩家模组。';
     WizardForm.NextButton.Caption := UpdateAction + '(&I)';
   end;
-end;
-
-//使用玩家原版程序的本地图标，不复制原版文件。
-function GetShortcutIcon(Param: String): String;
-var
-  Dir: String;
-begin
-  Dir := OriginalRoot(AssetsPage.Values[0]);
-  if CompareText(ExtractFileName(Dir), 'mods') = 0 then Dir := ExtractFileDir(Dir);
-  Result := AddBackslash(Dir) + 'Stonehearth.exe';
-  if not FileExists(Result) then Result := ExpandConstant('{app}\StonehearthRustRe.exe');
 end;
 
 //避免误装进原版目录、开发项目或其他独立解压的试玩版。

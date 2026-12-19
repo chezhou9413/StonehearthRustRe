@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [build-dependencies]
+find-msvc-tools.workspace = true
 naga = { version = "24.0", features = ["wgsl-in"] }
 
 [dependencies]
