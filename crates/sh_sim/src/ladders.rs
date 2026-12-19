@@ -53,7 +53,12 @@ impl GameWorld {
         let inside = |p: IVec3| p.x == base.x && p.z == base.z && (base.y..base.y + height).contains(&p.y);
         self.unfinished_buildings().any(|site| {
             site.scaffolds.iter().any(|s| !s.removed && (s.built || s.reserved_by.is_some()) && inside(s.cell))
-                || site.ladders.iter().any(|l| !l.removed && (l.built || l.reserved_by.is_some()) && inside(l.cell))
+                || site.ladders.iter().any(|l| {
+                    if l.removed || l.cell.x != base.x || l.cell.z != base.z { return false; }
+                    if l.built { return inside(l.cell); }
+                    //续梯工单会一直占用到目标高度，不能在下一轮落锤前插入独立梯。
+                    l.reserved_by.is_some() && l.target_y.min(l.cell.y) < base.y + height && l.target_y.max(l.cell.y) >= base.y
+                })
         })
     }
 

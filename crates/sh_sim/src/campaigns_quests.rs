@@ -29,6 +29,7 @@ impl GameWorld {
     // 推送带原版立绘与可选地图定位坐标的剧情公告，返回公告 ID
     pub fn push_story_bulletin_at(
         &mut self,
+        owner: u8,
         kind: BulletinKind,
         title: String,
         message: String,
@@ -38,8 +39,8 @@ impl GameWorld {
         choices: Vec<String>,
         focus_pos: Option<[f32; 3]>,
     ) -> u32 {
-        self.campaigns.last_story_offer_day = self.calendar.total_day();
-        let id = self.push_bulletin(kind, title, message, ref_id, choices);
+        self.town_mut(owner).story.last_story_offer_day = self.calendar.total_day();
+        let id = self.push_bulletin_for(owner, kind, title, message, ref_id, choices);
         if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
             b.speaker_name = Some(speaker.to_string());
             b.portrait_path = Some(portrait.to_string());
@@ -69,6 +70,7 @@ impl GameWorld {
         let camp_name = camp.name.clone();
         let qid = self.add_active_quest(ActiveQuest {
             id: 0,
+            owner: camp.owner,
             tag: tag.to_string(),
             title,
             description,

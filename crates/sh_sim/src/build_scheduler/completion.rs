@@ -118,9 +118,9 @@ fn recover_materials(world: &mut GameWorld, index: usize) {
         let item = &mut world.dropped_items[idx];
         item.cell = cell;
         item.pos = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        item.harvest_owner = Some(owner);
         world.stock_ground_item(idx);
     }
-    world.ledger.mark_dirty();
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
 }
 
@@ -201,7 +201,6 @@ pub(super) fn advance(world: &mut GameWorld, index: usize) {
                 let site = &world.buildings[index];
                 world.events.push(SimEvent::BuildingCompleted { pos: site.center_world(), site_id: site.id, owner: site.owner });
                 world.rev_world_state = world.rev_world_state.wrapping_add(1);
-                world.ledger.mark_dirty();
                 return;
             }
         }
@@ -269,25 +268,19 @@ pub(crate) fn participate(world: &mut GameWorld, i: usize, site_id: u32, round: 
         return;
     }
     c.task = CitizenTask::Celebrate { site_id, round: round + 1 };
+    celebration_emote(world, i);
+}
+
+//集会和竣工使用同一组庆祝动作，播放结束后再走动。
+pub(crate) fn celebration_emote(world: &mut GameWorld, i: usize) -> f32 {
     let choice = world.next_rand_u32() as usize;
-    let emotes = &world.resources.construction_rules().completion.emotes;
-    let action = animation(emotes[choice % emotes.len()]);
-    play_emote(world, i, action);
-}
-
-//战后庆典使用自己的动作池。
-pub(crate) fn celebration_emote(world: &mut GameWorld, i: usize) {
-    let choices = [AnimState::Confetti, AnimState::DanceHandsUp, AnimState::DanceShuffle, AnimState::DanceMonkey,
-        AnimState::Laugh, AnimState::Applaud, AnimState::ApplaudUp];
-    let action = choices[world.next_rand_u32() as usize % choices.len()];
-    play_emote(world, i, action);
-}
-
-//音效跟随动作状态，撒彩纸还会触发对应的粒子事件。
-fn play_emote(world: &mut GameWorld, i: usize, action: AnimState) {
+    let rules = &world.resources.construction_rules().completion;
+    let selected = rules.emotes[choice % rules.emotes.len()];
+    let action = animation(selected);
     let c = &mut world.citizens[i];
     c.set_anim(action, true);
     if action == AnimState::Confetti {
         world.events.push(SimEvent::CitizenEmote { pos: c.pos, citizen_id: c.id, action });
     }
+    rules.durations[selected as usize]
 }

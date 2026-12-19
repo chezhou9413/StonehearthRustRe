@@ -1,5 +1,5 @@
 use crate::entity::{AnimState, CitizenTask};
-use crate::scheduler::{adjacent_preferred_cells, interrupt_citizen_task};
+use crate::scheduler::{adjacent_preferred_cells, collect_adjacent_cells_for_node, interrupt_citizen_task};
 use crate::world::GameWorld;
 
 //按原版五十至七十分钟的间隔累积需求，只在夜间空闲时挑选可达的雕像。
@@ -22,11 +22,15 @@ pub(super) fn consider(world: &mut GameWorld, i: usize, hour: f32, hours: f32) {
         return;
     }
     let start = c.cell_pos();
+    //森林中的雕像是可开采的天然石像，祈祷点须在整个碰撞盒之外。
+    let statues = world.nearby_harvest_nodes(c.pos, 100.0).filter(|n| {
+        (n.cell - start).abs().max_element() <= 100
+            && n.kind.landscape(&world.resources, world.biome).is_some_and(|s| s.uri == "stonehearth:rabbit:statue")
+    }).map(|n| (n.id, n.cell, collect_adjacent_cells_for_node(&world.terrain, n)));
     let targets: Vec<_> = world.furniture.iter().filter(|f| {
         f.built && f.uri == "stonehearth:rabbit:statue" && (f.cell - start).abs().max_element() <= 100
-    }).filter_map(|f| {
-        let goals = adjacent_preferred_cells(&world.terrain, f.cell);
-        world.topology.any_connected(start, &goals).then_some((f.id, f.cell, goals))
+    }).map(|f| (f.id, f.cell, adjacent_preferred_cells(&world.terrain, f.cell))).chain(statues).filter_map(|(id, cell, goals)| {
+        world.topology.any_connected(start, &goals).then_some((id, cell, goals))
     }).collect();
     if targets.is_empty() { return; }
     let (statue, cell, goals) = &targets[world.next_rand_u32() as usize % targets.len()];
@@ -44,12 +48,13 @@ pub(super) fn consider(world: &mut GameWorld, i: usize, hour: f32, hours: f32) {
 
 //移走雕像和中断动作都保留需求，正常结束才重置。
 pub(crate) fn perform(world: &mut GameWorld, i: usize, statue: u32, action: AnimState, played: u8) {
-    let Some(f) = world.furniture.iter().find(|f| f.id == statue && f.built) else {
+    let Some(pos) = world.harvest_node(statue).map(|n| n.pos)
+        .or_else(|| world.furniture.iter().find(|f| f.id == statue && f.built).map(|f| f.pos)) else {
         interrupt_citizen_task(world, i, false);
         return;
     };
     let c = &world.citizens[i];
-    let d = f.pos - c.pos;
+    let d = pos - c.pos;
     if d.length_squared() > 81.0 || world.town(c.owner).town_alert {
         interrupt_citizen_task(world, i, false);
         return;

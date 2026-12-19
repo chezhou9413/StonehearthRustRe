@@ -8,6 +8,7 @@ use sh_sim::{AnimState, Citizen, CitizenTask, GameWorld, MonsterKind, PropKind};
 use crate::motion::RenderMotion;
 use super::effects::{self, Cue, Layer};
 use super::workshop::WorkshopAudio;
+use super::oneshots::Origin;
 use super::{AudioEngine, MAX_SFX_VOICES, MixerCmd, PcmVoice, Scope, SfxKind, Shot, cached_pcm, choose_index};
 
 mod mixer;
@@ -20,6 +21,7 @@ enum Entity {
     Hostile(u32),
     Animal(u32),
     Traveler(u32),
+    Guest(u32),
     Prop(u32),
     Item(u32),
     Portal(u32),
@@ -44,6 +46,7 @@ pub(super) struct Source {
     looped: bool,
     duration: Option<f32>,
     gain: [f32; 2],
+    origin: Origin,
     limit: usize,
 }
 
@@ -111,7 +114,7 @@ fn golem_cue(c: &Citizen) -> Option<Cue> {
 }
 
 //交谈、采收、制作和放料从居民当前的动作、种族和手持工具选取声轨。
-fn citizen_cue(c: &Citizen, workshop: &WorkshopAudio) -> Option<Cue> {
+fn citizen_cue(world: &GameWorld, c: &Citizen, workshop: &WorkshopAudio) -> Option<Cue> {
     if c.golem.is_some() { return golem_cue(c); }
     match c.anim_state {
         //兔人的舞蹈、鼓掌和观察宠物，以及哥布林的鼓掌没有人类音轨。
@@ -120,8 +123,12 @@ fn citizen_cue(c: &Citizen, workshop: &WorkshopAudio) -> Option<Cue> {
         AnimState::Walk => Some(Cue::Walk),
         AnimState::Chop if matches!(c.task, CitizenTask::Harvest { .. }) => Some(Cue::Chop),
         AnimState::Run => Some(Cue::Run),
+        //高兴和难过时，搬运及巡逻都改播同一条跑步声，普通巡逻没有脚步轨道。
+        AnimState::CarryWalk | AnimState::PatrolWalk if crate::motion::citizen_mood(world, c).is_some() => Some(Cue::Run),
         AnimState::CarryWalk => Some(Cue::Carry),
         AnimState::PutdownOnTable => Some(Cue::TablePutdown),
+        AnimState::LowerPatient => Some(Cue::LowerPatient(false)),
+        AnimState::LowerPatientOnBed => Some(Cue::LowerPatient(true)),
         //三个交接高度沿用放货声轨，营地领出的配件与实物共用动作，救援放人不触发。
         AnimState::CarryPutdown | AnimState::CarryPutdownMid | AnimState::CarryPutdownHigh
             if c.carrying.is_some() || c.carrying_reserve.is_some()
@@ -134,8 +141,7 @@ fn citizen_cue(c: &Citizen, workshop: &WorkshopAudio) -> Option<Cue> {
         AnimState::Fiddle if matches!(c.task, CitizenTask::SeekFood { .. }) => Some(Cue::MealServe),
         AnimState::EatChair | AnimState::EatGround if matches!(c.task, CitizenTask::Eat { .. }) =>
             Some(Cue::Eat { seated: c.anim_state == AnimState::EatChair, gender: c.gender }),
-        AnimState::Sleep if !c.task.resting_from_injury() => Some(Cue::Sleep),
-        AnimState::SleepFlat if !c.is_incapacitated() && !c.task.resting_from_injury() => Some(Cue::Sleep),
+        AnimState::Sleep | AnimState::SleepFlat if !c.is_incapacitated() && !c.task.resting_from_injury() => Some(Cue::Sleep),
         AnimState::Promote => Some(Cue::Promote),
         //弓手三种射箭动作直接映射到同名音轨。
         AnimState::BowShot => Some(Cue::BowShot),
@@ -265,8 +271,11 @@ impl AudioEngine {
             self.last_hour = None;
             self.scene.player = local_player;
         }
-        self.scene.listener = pos;
-        self.scene.right = right;
+        if self.scene.listener != pos || self.scene.right != right {
+            self.scene.listener = pos;
+            self.scene.right = right;
+            if let Some(tx) = &self.tx { let _ = tx.send(MixerCmd::Listener(pos, right)); }
+        }
     }
 }
 
@@ -318,15 +327,14 @@ impl Scene {
         self.effects.extend(effects::load_tracks(assets, media, effects::door_tracks(assets)));
     }
 
-    //最近距离内保持原音量，之外用带衰减系数的反距离公式。
-    fn gain(&self, layer: &Layer, pos: Vec3) -> [f32; 2] {
-        let delta = pos - self.listener;
-        let distance = delta.length();
-        let radius = layer.min_distance.max(0.01);
-        let attenuation = radius / (radius + layer.falloff * (distance - radius).max(0.0));
-        let volume = layer.volume * attenuation;
-        let pan = 0.78 * (delta.dot(self.right) / distance.max(12.0)).clamp(-1.0, 1.0);
-        [volume * (1.0 - pan).sqrt(), volume * (1.0 + pan).sqrt()]
+    //位置音效与持续的动作声部共用同一套距离和声像参数。
+    fn origin(layer: &Layer, pos: Vec3) -> Origin {
+        Origin::Effect { pos, volume: layer.volume, radius: layer.min_distance.max(0.01), falloff: layer.falloff }
+    }
+
+    //固定坐标的短音和逐帧移动的声源共用当前听点。
+    pub(super) fn gain(&self, source: Origin) -> [f32; 2] {
+        source.gain(self.listener, self.right)
     }
 
     //按事件起点叠加轨道自身延时，死亡等多条声音按原定顺序交给混音线程。
@@ -353,8 +361,9 @@ impl Scene {
     //每条轨道沿用资源定义的采样组、衰减、播放长度和并发限制，过滤不可听的远处事件。
     fn play_layer(&self, cue: Cue, layer: &Layer, pos: Vec3, delay: f32, door: Option<u32>, tx: &Sender<MixerCmd>) {
         if layer.end.is_some_and(|end| end <= layer.start) { return; }
-        let gain = self.gain(layer, pos);
-        if gain == [0.0; 2] { return; }
+        let origin = Self::origin(layer, pos);
+        let gain = self.gain(origin);
+        if gain[0].max(gain[1]) < 0.01 { return; }
         let chosen = layer.clips[choose_index(layer.clips.len())].clone();
         let duration = layer.end.map(|end| end - layer.start);
         let limit = (layer.limit < super::MAX_SFX_VOICES).then_some((cue, layer.limit));
@@ -365,7 +374,7 @@ impl Scene {
             Scope::World
         };
         let _ = tx.send(MixerCmd::PlaySfx(Shot {
-            bytes: chosen, gain, delay: delay.max(0.0), duration, limit, door, scope,
+            bytes: chosen, gain, origin: Some(origin), delay: delay.max(0.0), duration, limit, door, scope,
         }));
     }
 
@@ -400,14 +409,15 @@ impl Scene {
     //以游戏时间选择有效的声音轨道，读档或联机快照重置旧声源，暂停时保留动作起点。
     pub(super) fn sync(&mut self, world: &GameWorld, motion: &RenderMotion, tx: Option<&Sender<MixerCmd>>) {
         let Some(tx) = tx else { return };
-        let discontinuous = !world.sim_time.is_finite()
+        let time = motion.display_time(world.sim_time);
+        let discontinuous = !time.is_finite()
             || self.world_seed.is_some_and(|seed| seed != world.world_seed)
             || self.last_tick.is_some_and(|tick| world.tick_count < tick)
-            || self.last_sim_time.is_some_and(|prev| world.sim_time < prev);
+            || self.last_sim_time.is_some_and(|prev| time < prev);
         if discontinuous {
             self.clear(Some(tx));
         }
-        if !world.sim_time.is_finite() { return; }
+        if !time.is_finite() { return; }
         self.world_seed = Some(world.world_seed);
         self.last_tick = Some(world.tick_count);
         self.death_cues.clear();
@@ -426,7 +436,7 @@ impl Scene {
         }
         self.paused = false;
         let prev_sim = self.last_sim_time;
-        let dt_sim = prev_sim.map_or(0.0, |prev| (world.sim_time - prev).max(0.0));
+        let dt_sim = prev_sim.map_or(0.0, |prev| (time - prev).max(0.0));
         self.workshop.sync(world);
         let mut sources = Vec::new();
         let mut keep = Vec::new();
@@ -445,7 +455,7 @@ impl Scene {
                 }
                 started.insert((entity, cue), Track {
                     session: 0,
-                    since: if fresh { world.sim_time } else { prev.as_ref().map_or(world.sim_time, |p| p.since) },
+                    since: if fresh { time } else { prev.as_ref().map_or(time, |p| p.since) },
                     last_time: at,
                     restart: if fresh && prev.is_some() { restart.wrapping_add(1) } else { restart },
                     triggered: Vec::new(),
@@ -454,9 +464,10 @@ impl Scene {
             }
             let (worker, session) = match (entity, cue) {
                 (Entity::Furniture(id), Cue::Bench(_)) => {
-                    let play = self.workshop.bench(id);
-                    let tracks = play.and_then(|p| p.cue).and_then(|action| self.effects.get(&action));
-                    (tracks, play.map_or(0, |p| p.token))
+                    let Some(play) = motion.bench(id) else { return };
+                    let (worker, order, _) = play.batch;
+                    let tracks = self.workshop.cue(worker, order).and_then(|action| self.effects.get(&action));
+                    (tracks, self.workshop.worker_token(worker))
                 }
                 (Entity::Citizen(id), cue) if cue.is_work() => (None, self.workshop.worker_token(id)),
                 _ => (None, 0),
@@ -468,23 +479,23 @@ impl Scene {
                     | Cue::MonsterMelee(_) | Cue::CorruptForehand | Cue::CorruptBackhand
                     | Cue::GoblinForehand | Cue::GoblinBackhand
                     | Cue::Block | Cue::Parry | Cue::Dodge
-                    | Cue::CraftPutdown | Cue::TablePutdown
+                    | Cue::CraftPutdown | Cue::TablePutdown | Cue::LowerPatient(_)
                     | Cue::LightFire | Cue::CastGeomancer | Cue::ClericCast | Cue::Whistle | Cue::Applaud | Cue::WatchPet
                     | Cue::DanceHandsUp | Cue::DanceShuffle | Cue::DanceMonkey);
             let tracks_anim = anim_cue || layers.iter().any(|layer| layer.period.is_some());
             let (since, restart, prev_anim, prev_age, wrapped, mut triggered) = match previous.remove(&(entity, cue)) {
                 Some(prev) if prev.session == session => {
                     if tracks_anim && anim_time.is_some_and(|at| at.max(0.0) + 1e-4 < prev.last_time) {
-                        (world.sim_time, prev.restart.wrapping_add(1), None, None, true, vec![None; layers.len()])
+                        (time, prev.restart.wrapping_add(1), None, None, true, vec![None; layers.len()])
                     } else {
                         let prev_age = prev_sim.map(|ps| (ps - prev.since).max(0.0));
                         (prev.since, prev.restart, Some(prev.last_time), prev_age, false, prev.triggered)
                     }
                 }
-                Some(prev) => (world.sim_time, prev.restart.wrapping_add(1), None, None, false, vec![None; layers.len()]),
-                None => (world.sim_time, 0, None, None, false, vec![None; layers.len()]),
+                Some(prev) => (time, prev.restart.wrapping_add(1), None, None, false, vec![None; layers.len()]),
+                None => (time, 0, None, None, false, vec![None; layers.len()]),
             };
-            let age = (world.sim_time - since).max(0.0);
+            let age = (time - since).max(0.0);
             for (index, layer) in layers.iter().enumerate() {
                 //织机和纺车可以与工匠共用循环音轨，独立的设备音仍按工位定位。
                 if layer.looped && worker.is_some_and(|tracks| tracks.iter().any(|t| t.same_loop(layer))) {
@@ -498,14 +509,16 @@ impl Scene {
                 };
                 if layer.looped {
                     if t < layer.start || layer.end.is_some_and(|end| t >= end) { continue; }
-                    let gain = self.gain(layer, pos);
+                    let origin = Self::origin(layer, pos);
+                    let gain = self.gain(origin);
                     if gain[0].max(gain[1]) < 0.01 { continue; }
+                    //同一动作持续期间，动画回到第一帧时让循环声接着播放。
                     sources.push(Source {
-                        key: Key { entity, cue, session, restart, layer: index, cycle: 0 },
+                        key: Key { entity, cue, session, restart: 0, layer: index, cycle: 0 },
                         clips: Some(layer.clips.clone()),
                         looped: true,
                         duration: None,
-                        gain,
+                        gain, origin,
                         limit: layer.limit,
                     });
                     continue;
@@ -529,14 +542,15 @@ impl Scene {
                 } else {
                     continue;
                 };
-                let gain = self.gain(layer, pos);
+                let origin = Self::origin(layer, pos);
+                let gain = self.gain(origin);
                 if gain[0].max(gain[1]) < 0.01 { continue; }
                 let source = Source {
                     key: Key { entity, cue, session, restart, layer: index, cycle },
                     clips,
                     looped: false,
                     duration,
-                    gain,
+                    gain, origin,
                     limit: layer.limit,
                 };
                 if source.clips.is_some() { sources.push(source); } else { keep.push(source); }
@@ -558,7 +572,7 @@ impl Scene {
         }
         for m in &world.hostiles {
             let entling_mage = m.kind == MonsterKind::EntlingMage;
-            if m.hp <= 0.0 || (!entling_mage && m.melee_pose.is_none()) { continue; }
+            if m.hp <= 0.0 || (!entling_mage && m.melee_pose.is_none()) || !world.hostile_in_view(m) { continue; }
             let truce = world.hostile_at_truce(m);
             let pose = if entling_mage || (!truce && m.melee_pose.is_some()) {
                 Some(motion.sample(m.id, crate::motion::Pose::hostile(m)))
@@ -578,29 +592,29 @@ impl Scene {
             if let Some(elapsed) = citizen.buffs.furious_elapsed(&world.resources) {
                 add(Entity::Citizen(citizen.id), Cue::Furious, citizen.pos, Some(elapsed));
             }
-            if let Some(cue) = citizen_cue(citizen, &self.workshop) {
+            if let Some(cue) = citizen_cue(world, citizen, &self.workshop) {
                 //主手音轨与攻击动作一起采样，装填和连续出手共用同一个起点。
                 let cue = if cue == Cue::BowShot {
                     world.ranged_weapon(citizen).map_or(cue, |weapon| Cue::Ranged(weapon.item))
                 } else { cue };
-                if citizen.anim_state.is_defense() || matches!(cue, Cue::BowShot | Cue::BowFast | Cue::BowDouble | Cue::Ranged(_)) {
-                    let pose = motion.sample(citizen.id, crate::motion::Pose::citizen(citizen));
-                    if pose.anim_state == citizen.anim_state {
-                        add(Entity::Citizen(citizen.id), cue, pose.pos, Some(pose.anim_time));
-                    }
-                    continue;
-                }
-                //采石和普通工作锤动作以双倍速度采样，声音时点使用实际经过的动作时间。
-                let age = if matches!(cue, Cue::Mine | Cue::Animal("golems/golem_ogre", "mine")) {
-                    citizen.anim_time * 0.5
+                let pose = motion.sample(citizen.id, crate::motion::Pose::citizen(citizen));
+                if pose.anim_state != citizen.anim_state { continue; }
+                let age = if cue == Cue::Mine {
+                    pose.anim_time / world.resources.construction_rules().mine_speed
+                } else if cue == Cue::Animal("golems/golem_ogre", "mine") {
+                    pose.anim_time * 0.5
                 } else if let Cue::Wrench(index) = cue {
-                    let rules = &world.resources.vanilla.as_ref().expect("工程师音轨需要职业表").constants.engineer;
-                    citizen.anim_time / rules.actions[index].speed
+                    let rules = &world.resources.vanilla.as_ref().expect("机械师动作需要职业目录").constants.engineer;
+                    pose.anim_time / rules.actions[index].speed
                 } else if cue.is_work() {
-                    crate::motion::craft_age(citizen, citizen.anim_time)
-                } else { citizen.anim_time };
-                add(Entity::Citizen(citizen.id), cue, citizen.pos, Some(age));
+                    crate::motion::craft_age(citizen, pose.anim_time)
+                } else { pose.anim_time };
+                add(Entity::Citizen(citizen.id), cue, pose.pos, Some(age));
             }
+        }
+        for (id, action, guest) in world.celebration_actors() {
+            let pose = motion.sample(id, crate::motion::Pose::guest(&guest));
+            add(Entity::Guest(id), Cue::Guest(action), pose.pos, Some(pose.anim_time));
         }
         for t in &world.travelers {
             let cue = match t.anim_state {
@@ -610,23 +624,27 @@ impl Scene {
                 AnimState::ApplaudUp => Cue::ApplaudUp,
                 _ => continue,
             };
-            add(Entity::Traveler(t.id), cue, t.pos, Some(t.anim_time));
+            let pose = motion.sample(t.id, crate::motion::Pose::traveler(t));
+            add(Entity::Traveler(t.id), cue, pose.pos, Some(pose.anim_time));
         }
         for w in &world.wild_critters {
+            if !world.wildlife_in_view(w) { continue; }
             let action = if w.moving { "run" }
                 else if let Some(name) = w.lure_animation().or_else(|| w.pet.and_then(|p| p.animation())) { name }
                 else { continue };
             let qb = w.qb_path(world);
             let Some((rig, _, _, _)) = crate::creature_models::creature_rig_spec(qb) else { continue };
             if let Some((dir, _)) = rig.strip_prefix("stonehearth/data/rigs/entities/").and_then(|p| p.rsplit_once('/')) {
-                add(Entity::Animal(w.id), Cue::Animal(dir, action), Vec3::from_array(w.pos), Some(w.anim_time));
+                let pose = motion.sample(w.id, crate::motion::Pose::moving(w.pos, w.yaw, w.anim_time, w.moving));
+                add(Entity::Animal(w.id), Cue::Animal(dir, action), pose.pos, Some(pose.anim_time));
             }
         }
         //原版家畜只有兔子的奔跑效果带声音，认领后仍由同一实体播放。
         for a in world.livestock.iter().filter(|a| a.moving && a.kind == sh_sim::LivestockKind::Rabbit) {
-            add(Entity::Animal(a.id), Cue::Animal("critters/rabbit", "run"), Vec3::from_array(a.pos), Some(a.anim_time));
+            let pose = motion.sample(a.id, crate::motion::Pose::moving(a.pos, a.yaw, a.anim_time, true));
+            add(Entity::Animal(a.id), Cue::Animal("critters/rabbit", "run"), pose.pos, Some(pose.anim_time));
         }
-        for camp in world.enemy_camps.iter().filter(|c| c.kind == sh_sim::CampKind::TitanRift && c.alive_props() > 0) {
+        for camp in world.known_enemy_camps().filter(|c| c.kind == sh_sim::CampKind::TitanRift && c.alive_props() > 0) {
             add(Entity::Portal(camp.id), Cue::Portal, camp.center.into(), None);
         }
         for item in world.rotten_items() {
@@ -642,7 +660,7 @@ impl Scene {
             if f.built && chime == Some(f.uri.as_str()) {
                 add(Entity::Furniture(f.id), Cue::Windchime, f.pos, None);
             }
-            if f.built && let Some(play) = self.workshop.bench(f.id)
+            if f.built && let Some(play) = motion.bench(f.id)
                 && let Some(id) = world.resources.find(&f.uri)
             {
                 add(Entity::Furniture(f.id), Cue::Bench(id), f.pos, Some(play.age));
@@ -650,9 +668,9 @@ impl Scene {
             if f.is_fire_source() && f.is_lamp_lit(world.is_dark_for_lamps()) {
                 add(Entity::Furniture(f.id), Cue::Fire, f.pos, None);
             }
-            if f.built && f.owner == 0 && f.uri == sh_sim::campaigns_titan::SLAYER
-                && world.weather == sh_sim::WeatherKind::Titanstorm {
-                let titan = &world.campaigns.titan;
+            if f.built && f.uri == sh_sim::campaigns_titan::SLAYER
+                && world.campaigns.titan.owner == Some(f.owner) {
+                let titan = &world.town(f.owner).story.titan;
                 let mode = if titan.firing > 0.0 { "fire" } else if titan.ready() { "charged" } else { "charging" };
                 add(Entity::Furniture(f.id), Cue::Slayer(mode), f.pos, None);
             }
@@ -668,7 +686,7 @@ impl Scene {
             }
         }
         self.started = started;
-        self.last_sim_time = Some(world.sim_time);
+        self.last_sim_time = Some(time);
         //保留最响的声源，并尊重喷泉等效果自身的同时播放数量。
         let loudness = |s: &Source| s.gain[0] + s.gain[1];
         sources.sort_by(|a, b| loudness(b).total_cmp(&loudness(a)));

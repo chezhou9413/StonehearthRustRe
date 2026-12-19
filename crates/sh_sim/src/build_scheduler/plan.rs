@@ -7,7 +7,10 @@ use crate::building::{ConstructionSite, SiteFixture, SiteVoxel};
 use crate::pathfinder::FastMap;
 use crate::voxel_world::{NAV_BUILT_SOLID, NAV_TERRAIN_SOLID, VoxelWorld};
 
+mod front;
 mod support;
+
+pub(super) use front::WorkFront;
 
 const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 const NONE: usize = usize::MAX;
@@ -149,12 +152,6 @@ fn dependencies(nodes: &[Neighbors]) -> Vec<Vec<usize>> {
 }
 
 impl ConstructionSite {
-    //按本城当前施工能力取得可派工格，工位和材料预约在派工时再确认。
-    pub(super) fn work_front(&self, world: &crate::GameWorld) -> impl Iterator<Item = (usize, Front)> + '_ {
-        let rules = world.resources.construction_rules();
-        let height = rules.height[world.city_tier(self.owner).clamp(1, 3) as usize - 1];
-        self.plan.candidates(&self.voxels, height, rules.permits.voxels_per_worker)
-    }
 
     //仅在支架附近相交的未完构件中检查是否仍有砌筑需求。
     pub(super) fn needs_scaffold(&self, p: IVec3) -> bool {
@@ -420,27 +417,6 @@ impl Plan {
         }
     }
 
-    //备用面只取已接触永久结构的边缘，不因别处的取料、搭架或重试停掉整个工地。
-    fn candidates<'a>(&'a self, voxels: &'a [SiteVoxel], height: i32, per_worker: usize)
-        -> impl Iterator<Item = (usize, Front)> + 'a {
-        let active = self.active.iter().flat_map(move |&i| {
-            let p = &self.pieces[i];
-            let (top, n) = Self::band(p, height);
-            let limit = n.div_ceil(per_worker);
-            let full = p.remaining.iter().filter(|&&idx| voxels[idx].reserved_by.is_some()).take(limit).count() == limit;
-            p.remaining.iter().copied().map(move |idx| {
-                let cell = voxels[idx].world_cell;
-                let reserve = cell.y > top || full && self.neighbor(idx, cell - IVec3::Y).is_some_and(|j| !voxels[j].placed);
-                (idx, if reserve { Front::Reserve } else if full { Front::Extra } else { Front::Primary })
-            })
-        });
-        active.chain(self.exposed.iter().map(move |&i| {
-            let p = voxels[i].world_cell;
-            let below = (1..=3).find_map(|dy| self.cells.get(&(p - IVec3::Y * dy)).copied().filter(|&j| j != NONE));
-            let reserve = p.y > self.work_band(i, height).0 || below.is_some_and(|j| !voxels[j].placed);
-            (i, if reserve { Front::Reserve } else { Front::Extra })
-        })).filter(move |&(i, _)| self.can_close(i))
-    }
 
     //脚手架和工位独占都使用当前施工范围。
     pub(super) fn work_band(&self, idx: usize, height: i32) -> (i32, usize) {

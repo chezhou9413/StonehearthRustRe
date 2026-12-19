@@ -66,10 +66,11 @@ impl RecipeView<'_> {
     //原料与工位分别受限，允许条件不足的配方先排队。
     pub fn tooltip(&self, ui: &mut Ui, recipe: &ResolvedRecipe, missing: &[u32]) {
         ui.strong(&recipe.name);
-        ui.label(format!("{} {} 级　基础工时 {:.1} 游戏分钟", recipe.job.localized_label(), recipe.min_level,
+        let job = self.world.job_display_name(self.owner, recipe.job);
+        ui.label(format!("{job} {}　基础工时 {:.1} 游戏分钟", super::level_requirement(recipe.min_level),
             recipe.work_secs * 60.0 / sh_sim::calendar::SIM_SECONDS_PER_HOUR));
         if self.staff == 0 {
-            ui.colored_label(Color32::LIGHT_RED, format!("本城尚无{}", recipe.job.localized_label()));
+            ui.colored_label(Color32::LIGHT_RED, format!("本城尚无{job}"));
         } else {
             let ink = if self.level >= recipe.min_level { Color32::LIGHT_GREEN } else { Color32::LIGHT_RED };
             ui.colored_label(ink, format!("本城 {} 人，最高 {} 级", self.staff, self.level));
@@ -98,6 +99,8 @@ impl RecipeView<'_> {
         }
         if self.full {
             ui.colored_label(Color32::LIGHT_RED, label("craft_queue_full"));
+        } else if recipe.maintenance_yield() == 0 {
+            ui.weak("右键制作一批，仅支持定量制作");
         } else {
             ui.weak("右键制作一批，Ctrl + 右键维持一件库存");
         }
@@ -175,7 +178,7 @@ impl RecipeView<'_> {
             if let Some(rec) = producer {
                 let action = if queued.is_some() { "查看已有工单" } else { "查看工作台配方" };
                 let button = if stock > 0 { "右键" } else { "单击" };
-                ui.weak(format!("{button}进入{}工坊，{action}", rec.job.localized_label()));
+                ui.weak(format!("{button}进入{}工坊，{action}", self.world.job_display_name(self.owner, rec.job)));
             }
         });
         if clicked && stock > 0 { return Some(RequirementLink::Place(id)); }

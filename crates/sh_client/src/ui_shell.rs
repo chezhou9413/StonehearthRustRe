@@ -104,19 +104,22 @@ pub fn draw_story_screen(
                 ui.painter().image(border.id(), stage.rect(1027.0, 126.0, 748.0, 850.0), full_uv, Color32::WHITE);
             }
 
-            //点击正文可显示当前段落。
+            //三项选完后只让红字接收点击，跳过书写的整页热区随之撤掉。
             let text_box = stage.rect(327.0, 196.0, 660.0, 746.0);
             let mut begin_top = text_box.top();
-            let clicked_text_box = ui.interact(text_box, ui.id().with("story_text"), Sense::click()).clicked();
-            if clicked_text_box && !ui_state.story_biome_warning && ui_state.story_step != StoryStep::Ready && ui_state.story_step_time < 6.0 {
+            let interactive = ui_state.quit_request.is_none() && !ui_state.story_biome_warning;
+            let ready = ui_state.story_step == StoryStep::Ready;
+            if interactive && !ready && ui_state.story_step_time < 6.0
+                && ui.interact(text_box, ui.id().with("story_text"), Sense::click()).clicked() {
                 ui_state.story_step_time = 6.0;
             }
 
             let ink = Color32::from_rgb(18, 14, 10);
-            let can_reopen = ui_state.story_step == StoryStep::Ready && !ui_state.story_biome_warning;
+            let can_reopen = ready && interactive;
             let typed_chars = (ui_state.story_step_time * 32.0) as usize;
 
             sh_clipped_child(ui, text_box, |ui| {
+                ui.style_mut().interaction.selectable_labels = false;
                 ui.vertical(|ui| {
                     let heading = if ui_state.story_step == StoryStep::PickKingdom {
                         reveal_chars("这是关于……", typed_chars.max(1))
@@ -203,7 +206,7 @@ pub fn draw_story_screen(
             });
 
             //三个选项确定后允许进入选人。
-            if ui_state.story_step == StoryStep::Ready && ui_state.story_popup.is_none() && !ui_state.story_biome_warning {
+            if can_reopen && ui_state.story_popup.is_none() {
                 let ready_alpha = (ui_state.story_step_time / 0.35).clamp(0.0, 1.0);
                 if ready_alpha > 0.05
                     && sh_flat_button(
@@ -230,6 +233,11 @@ pub fn draw_story_screen(
             }
 
             //按当前段落或玩家重新打开的选项显示选择卡。
+            if interactive && ui_state.story_popup.is_some()
+                && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                ui_state.story_popup = None;
+                actions.closed_menu = true;
+            }
             let auto_picker_ready = match ui_state.story_step {
                 StoryStep::PickKingdom => ui_state.story_step_time >= 0.45,
                 StoryStep::PickBiome => ui_state.story_step_time >= 0.55,
@@ -247,14 +255,7 @@ pub fn draw_story_screen(
                 None
             });
 
-            if ui_state.quit_request.is_none() && ui_state.story_popup.is_some()
-                && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                ui_state.story_popup = None;
-                actions.closed_menu = true;
-            }
-            if let Some(tab) = active_picker
-                && !ui_state.story_biome_warning
-            {
+            if let Some(tab) = active_picker && interactive {
                 let (pop_y, title) = match tab {
                     StoryPickerTab::Kingdom => (350.0, "选择你的王国"),
                     StoryPickerTab::Biome => (615.0, "选择一片土地"),
@@ -285,7 +286,12 @@ pub fn draw_story_screen(
                             let r = stage.rect(start_x + i as f32 * (card_w + gap), start_y, card_w, card_h);
                             let full_desc = format!("{}\n{}", k.description(), k.starting_specialty());
                             if draw_story_picker_card(ui, ctx, tex, assets, r, s, k.card_image(), k.label(), &full_desc) {
-                                embark.apply_kingdom(k, assets.resources.vanilla.as_deref());
+                                let vanilla = assets.resources.vanilla.as_deref();
+                                if !ready {
+                                    embark.apply_kingdom(k, vanilla);
+                                } else if k != embark.kingdom {
+                                    embark.apply_kingdom_to_party(k, vanilla);
+                                }
                                 ui_state.story_popup = None;
                                 if ui_state.story_step == StoryStep::PickKingdom {
                                     ui_state.story_step = StoryStep::PickBiome;
@@ -317,8 +323,10 @@ pub fn draw_story_screen(
                                 b.season_months(def_s),
                             );
                             if draw_story_picker_card(ui, ctx, tex, assets, r, s, b.card_image(), &name, &full_desc) {
-                                embark.biome = b;
-                                embark.starting_season = def_s;
+                                if !ready || b != embark.biome {
+                                    embark.biome = b;
+                                    embark.starting_season = def_s;
+                                }
                                 ui_state.story_popup = None;
                                 if ui_state.story_step == StoryStep::PickBiome {
                                     ui_state.story_step = StoryStep::PickGameMode;
@@ -389,20 +397,18 @@ fn draw_biome_warning(
     }
 }
 
-//绘制可重新选择的故事文字。
+//红字按实际换行分配点击区域，悬停时整段一起变亮。
 fn story_crimson_link(ui: &mut egui::Ui, text: &str, font_px: f32, clickable: bool) -> bool {
-    let col = if clickable {
-        Color32::from_rgb(0x7a, 0x00, 0x00)
-    } else {
-        Color32::from_rgb(0x52, 0x18, 0x10)
-    };
-    let resp = ui.add(
-        egui::Label::new(RichText::new(text).size(font_px).strong().underline().color(col))
-            .sense(if clickable { Sense::click() } else { Sense::hover() }),
-    );
-    if clickable && resp.hovered() {
+    let sense = if clickable { Sense::click() } else { Sense::hover() };
+    let (pos, galley, resp) = egui::Label::new(RichText::new(text).size(font_px))
+        .sense(sense).layout_in_ui(ui);
+    let color = if clickable && resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
+        Color32::from_rgb(0xee, 0x27, 0x27)
+    } else {
+        Color32::from_rgb(0x7a, 0, 0)
+    };
+    ui.painter().galley_with_override_text_color(pos, galley, color);
     clickable && resp.clicked()
 }
 

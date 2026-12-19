@@ -32,8 +32,8 @@ impl Monitor {
         if !*open && self.run.is_some() {
             egui::Area::new("profile_recording".into()).anchor(Align2::RIGHT_TOP, vec2(-136.0, 52.0))
                 .order(egui::Order::Foreground).show(ctx, |ui| {
-                    let text = format!("采集中 · {:.0} FPS", self.latest.fps);
-                    if skin_button_variant(ui, tex, assets, &text, vec2(164.0, 34.0), SkinButtonStyle::Gold).clicked() {
+                    let text = format!("采集中　{:.0} FPS　1% Low {:.0}", self.latest.fps, self.report.frame.low_1_fps);
+                    if skin_button_variant(ui, tex, assets, &text, vec2(271.0, 34.0), SkinButtonStyle::Gold).clicked() {
                         *open = true;
                     }
                 });
@@ -47,23 +47,23 @@ impl Monitor {
                 let status = if f.frames == 0 {
                     "点击开始采集后正常游玩，隐藏窗口可继续记录。停止时自动保存报告。".to_owned()
                 } else {
-                    format!("{:.1} 秒　{} 帧　平均 {:.1} FPS　P95 {:.1} ms　P99 {:.1} ms　最慢 {:.1} ms　积压峰值 {} 步",
-                        f.seconds, f.frames, f.fps, f.p95_ms, f.p99_ms, f.worst_ms, f.peak_backlog)
+                    format!("{:.1} 秒　{} 帧　平均 {:.1} FPS　1% Low {:.1}　0.1% Low {:.1}　P99 {:.1} ms",
+                        f.seconds, f.frames, f.fps, f.low_1_fps, f.low_0_1_fps, f.p99_ms)
                 };
                 skin_section_bar(ui, tex, assets, &status);
                 ui.horizontal(|ui| {
-                    for (tab, label) in ["系统", "函数计时", "居民", "模组回调", "主线程采样", "积压与寻路"].iter().enumerate() {
-                        if skin_tab(ui, tex, assets, label, vec2(133.0, 33.0), self.tab == tab).clicked() {
+                    for (tab, label) in ["系统", "函数计时", "居民", "模组回调", "主线程采样", "积压与寻路", "帧时与水体"].iter().enumerate() {
+                        if skin_tab(ui, tex, assets, label, vec2(116.0, 33.0), self.tab == tab).clicked() {
                             self.tab = tab;
                             self.selected = None;
                             self.search.clear();
                         }
                     }
                 });
-                if self.tab == 5 {
-                    self.counters(ui);
-                } else {
-                    self.table(ui, tex, assets);
+                match self.tab {
+                    5 => self.counters(ui),
+                    6 => self.frame_times(ui),
+                    _ => self.table(ui, tex, assets),
                 }
                 let note = if self.message.is_empty() { "报告和逐秒数据保存在 logs 目录" } else { &self.message };
                 ui.label(RichText::new(note).size(14.0).color(Color32::from_rgb(236, 199, 116)));
@@ -88,6 +88,66 @@ impl Monitor {
             if running {
                 ui.label(format!("最近一段  {:.1} FPS  ·  ≥50 ms 共 {} 帧", self.latest.fps, self.latest.stalls_50ms));
             } else { ui.label("采集已关闭"); }
+        });
+    }
+
+    //横轴每一格对应一次提交，保留短暂的帧时尖峰。
+    fn frame_times(&self, ui: &mut Ui) {
+        let f = self.report.frame;
+        ui.label(format!("最近 {} 帧　全程 P95 {:.2} ms　最慢 {:.2} ms　≥50 ms 共 {} 帧　峰值积压 {} 步",
+            self.history.len(), f.p95_ms, f.worst_ms, f.stalls_50ms, f.peak_backlog));
+        let (box_rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 156.0), Sense::hover());
+        paint_skin_row(ui, box_rect, false, false, true);
+        let mut plot = box_rect.shrink(9.0);
+        plot.min.x += 64.0;
+        let peak = self.history.iter().max().copied().unwrap_or(0) as f32 / 1e6;
+        let scale = (peak * 1.08).max(60.0);
+        let y = |ms: f32| plot.bottom() - plot.height() * ms / scale;
+        let painter = ui.painter();
+        let mut last_label = plot.bottom() + 18.0;
+        for ms in [16.67, 33.33, 50.0] {
+            let h = y(ms);
+            if last_label - h < 15.0 { continue; }
+            last_label = h;
+            painter.text(pos2(plot.left() - 4.0, h), Align2::RIGHT_CENTER, format!("{ms:.1} ms"),
+                control_font(12.0), Color32::LIGHT_GRAY);
+            painter.hline(plot.x_range(), h, (1.0, Color32::from_gray(98)));
+        }
+        let width = plot.width() / self.history.len().max(1) as f32;
+        let mut last = None;
+        for (i, &ns) in self.history.iter().enumerate() {
+            let point = pos2(plot.left() + (i as f32 + 0.5) * width, y(ns as f32 / 1e6));
+            let color = if ns >= 50_000_000 { Color32::LIGHT_RED }
+                else if ns >= 16_666_667 { Color32::GOLD } else { Color32::LIGHT_GREEN };
+            if let Some(prev) = last { painter.line_segment([prev, point], (1.5, color)); }
+            if ns >= 50_000_000 || i == 0 { painter.circle_filled(point, 2.0, color); }
+            last = Some(point);
+        }
+        if let Some(at) = response.hover_pos().filter(|&p| plot.contains(p)) {
+            let i = ((at.x - plot.left()) / width) as usize;
+            if let Some(ns) = self.history.get(i) {
+                painter.vline(at.x, plot.y_range(), (1.0, Color32::WHITE));
+                response.on_hover_text(format!("距最新帧 {} 帧　{:.3} ms", self.history.len() - 1 - i, *ns as f64 / 1e6));
+            }
+        }
+        let sources = &self.report.water_sources;
+        if sources.is_empty() {
+            ui.label("本次采集尚无水石记录。");
+            return;
+        }
+        let (header, _) = ui.allocate_exact_size(vec2(ui.available_width() - 22.0, 26.0), Sense::hover());
+        columns(ui, header, &["水石及坐标", "检查次数", "休眠次数", "累计 ms", "峰值 ms", "搜索格数", "单次最多"], Color32::GOLD);
+        let height = (ui.available_height() - 42.0).max(60.0);
+        ScrollArea::vertical().id_salt("water_sources").max_height(height).show_rows(ui, 26.0, sources.len(), |ui, range| {
+            for i in range {
+                let s = &sources[i];
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+                paint_skin_row(ui, r, false, resp.hovered(), i % 2 == 0);
+                let kind = if s.drain { "干石" } else { "湿石" };
+                columns(ui, r, &[format!("{kind} #{}  {:?}", s.id, s.cell), s.calls.to_string(), s.idle.to_string(),
+                    format!("{:.3}", s.total_ns as f64 / 1e6), format!("{:.3}", s.max_ns as f64 / 1e6),
+                    s.visited.to_string(), s.max_visited.to_string()], Color32::WHITE);
+            }
         });
     }
 

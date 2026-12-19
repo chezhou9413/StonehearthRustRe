@@ -78,7 +78,6 @@ pub(super) fn put_down(
         kind: id,
         animated: true,
     });
-    world.ledger.mark_dirty();
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     true
 }

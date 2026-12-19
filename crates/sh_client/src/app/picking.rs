@@ -4,13 +4,23 @@ use sh_assets::AssetDatabase;
 use sh_sim::{GameWorld, HarvestKind, VoxelRayHit};
 
 impl super::RunningState {
-    //认领和放归会改变动物所属的名册，选中框跟随同一个体，离场后关闭。
-    pub(super) fn sync_selected_animal(&mut self) {
-        let Some(SelectedTarget::WildCritter(id) | SelectedTarget::Livestock(id)) = self.selected else { return };
+    //离开视野时取消追踪，认领和放归时保留同一个体的选中框。
+    pub(super) fn sync_selected_unit(&mut self) {
+        let id = match self.selected {
+            Some(SelectedTarget::Hostile(id)) => {
+                if !self.world.hostiles.iter().any(|m| m.id == id && m.hp > 0.0 && self.world.hostile_in_view(m)) {
+                    self.selected = None;
+                }
+                return;
+            }
+            Some(SelectedTarget::WildCritter(id) | SelectedTarget::Livestock(id)) => id,
+            _ => return,
+        };
         self.selected = if self.world.livestock.iter().any(|a| a.id == id) {
             Some(SelectedTarget::Livestock(id))
         } else {
-            self.world.wild_critters.iter().any(|w| w.id == id).then_some(SelectedTarget::WildCritter(id))
+            self.world.wild_critters.iter().any(|w| w.id == id && self.world.wildlife_in_view(w))
+                .then_some(SelectedTarget::WildCritter(id))
         };
     }
 
@@ -21,7 +31,7 @@ impl super::RunningState {
             for (part, prop) in camp.props.iter().enumerate() {
                 if prop.hp <= 0.0 || camp.is_decoration(data, part) { continue; }
                 let base = camp.prop_world_pos(&self.world.terrain, part);
-                if !self.renderer.mining_cut.entity_visible(base.floor().as_ivec3()) { continue; }
+                if !self.world.terrain_explored(base) || !self.renderer.mining_cut.entity_visible(base.floor().as_ivec3()) { continue; }
                 for (lo, hi) in camp.piece_boxes(data, part) {
                     let Some(distance) = ray_box_hit(origin, dir, lo.as_vec3(), hi.as_vec3()) else { continue };
                     if distance >= hit.map_or(self.camera.far, |h| h.distance) { continue; }
@@ -89,7 +99,7 @@ pub(super) fn pick_world_target(
         );
     }
     for m in &world.hostiles {
-        if m.hp <= 0.0 { continue; }
+        if m.hp <= 0.0 || !world.hostile_in_view(m) { continue; }
         let p = Vec3::from_array(m.pos);
         if !renderer.mining_cut.entity_visible(p.floor().as_ivec3()) { continue; }
         if m.kind == sh_sim::MonsterKind::TitanGary { continue; }
@@ -109,6 +119,7 @@ pub(super) fn pick_world_target(
         consider(SelectedTarget::Hostile(m.id), ray_sphere_hit(origin, dir, p + Vec3::Y * radius, radius));
     }
     for w in &world.wild_critters {
+        if !world.wildlife_in_view(w) { continue; }
         let p = Vec3::from_array(w.pos);
         if !renderer.mining_cut.entity_visible(p.floor().as_ivec3()) { continue; }
         consider(SelectedTarget::WildCritter(w.id), ray_sphere_hit(origin, dir, p + Vec3::Y * 0.7, 0.95));
@@ -132,14 +143,11 @@ pub(super) fn pick_world_target(
         let node = &world.harvest_nodes[index];
         if !renderer.mining_cut.entity_visible(node.cell) { continue; }
         let hit = match node.kind {
-            HarvestKind::Flora { .. } => {
-                let mesh = models.harvest_mesh(node.kind, node.depleted, world.season);
+            HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } => {
+                let mesh = models.harvest_mesh(node);
                 let inv = glam::Quat::from_rotation_y(-node.yaw);
                 ray_box_hit(inv * (origin - node.pos), inv * dir, mesh.model_min * node.scale, mesh.model_max * node.scale)
             }
-            HarvestKind::Boulder(_) => node
-                .collision_bounds()
-                .and_then(|(min, max)| ray_box_hit(origin, dir, min.as_vec3(), max.as_vec3())),
             HarvestKind::OakTree(_) => {
                 let crown = node.pos + Vec3::Y * (7.0 * node.scale);
                 let foliage = ray_sphere_hit(origin, dir, crown, 5.2 * node.scale);

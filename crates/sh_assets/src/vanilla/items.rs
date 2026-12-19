@@ -242,22 +242,23 @@ pub fn build_unified_resources(
         }
     }
 
-    //种子和收获的树苗都是实物，按完整别名区分各树种。
+    //种子、树苗和受精蛋都是实物，按完整别名区分不同物种。
     let mut alias_list: Vec<_> = registry
         .aliases_iter()
         .filter_map(|(alias, path)| {
             if seen_uris.contains(alias) { return None; }
             let tree_item = alias.contains(":trees:") && (alias.ends_with(":seed") || alias.ends_with(":sapling"));
             let regular = is_candidate_item_alias(alias, path);
-            (regular || tree_item).then_some((!regular, alias))
+            let hatchable = alias.ends_with(":egg:fertilized");
+            (regular || tree_item || hatchable).then_some((hatchable, tree_item && !regular, alias))
         })
         .collect();
     alias_list.sort_unstable();
 
     let mut ord_seq = 1000i32;
-    for (tree_item, alias) in alias_list {
+    for (hatchable, tree_item, alias) in alias_list {
         ord_seq += 1;
-        let key = tree_item.then_some(alias);
+        let key = (tree_item || hatchable).then_some(alias);
         if let Some(mut def) = parse_from_vanilla_alias(vfs, registry, materials, alias, key, ord_seq) {
             let id = ResourceId(items.len() as u16);
             def.id = id;
@@ -268,8 +269,8 @@ pub fn build_unified_resources(
             uri_to_id.insert(alias.to_owned(), id);
             key_to_id.insert(def.key.clone(), id);
             items.push(def);
-        } else if tree_item {
-            log::warn!("无法从树木物品定义 {alias} 读取物品或模型");
+        } else if tree_item || hatchable {
+            log::warn!("无法从 {alias} 读取物品或模型");
         }
     }
 

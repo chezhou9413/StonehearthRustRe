@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use super::{combat_sight, standing_cell};
 
 //同一观察者的勇气不变，按威慑平方除以距离平方排序。
-fn threat_score(menace: f32, courage: f32, d2: f32, min: f32, max: f32) -> f32 {
+pub(super) fn threat_score(menace: f32, courage: f32, d2: f32, min: f32, max: f32) -> f32 {
     if menace <= courage || menace <= 0.0 { return 0.0; }
     let range = if courage > 0.0 { (min * menace / courage).min(max) } else { max };
     if d2 > range * range { return 0.0; }
@@ -108,7 +108,7 @@ impl GameWorld {
     }
 
     //先尝试背离威胁，受阻时随机决定先试左边还是右边。
-    fn escape_route(&mut self, start: IVec3, threat: Vec3, rules: PanicRules) -> Option<VecDeque<IVec3>> {
+    pub(super) fn escape_route(&mut self, start: IVec3, threat: Vec3, rules: PanicRules) -> Option<VecDeque<IVec3>> {
         let delta = start.as_vec3() - threat.floor();
         let away = Vec3::new(delta.x, 0.0, delta.z).try_normalize().unwrap_or_else(|| {
             let (x, z) = (self.next_rand_f32() * std::f32::consts::TAU).sin_cos();
@@ -143,6 +143,16 @@ impl GameWorld {
         let Some(route) = self.panic_path(start, at, actions, rules) else { return };
         let cower = route.is_empty();
 
+        //仇恨表只保存威慑之外的增量。开始惊逃时只降低这名敌人对该居民的总仇恨。
+        let c = &self.citizens[i];
+        let sight = self.spatial.battle_sight[j];
+        if self.enemy_memory.get(&threat).is_some_and(|m| m.aggro.contains_key(&c.id))
+            || (at.floor().distance_squared(c.pos.floor()) <= sight * sight && combat_sight(&self.terrain, at, c.pos))
+        {
+            let base = self.citizen_menace(c);
+            let extra = self.enemy_memory.entry(threat).or_default().aggro.entry(c.id).or_default();
+            *extra = ((base + *extra) * rules.player_aggro_multiplier).max(1.0) - base;
+        }
         crate::scheduler::interrupt_citizen_task(self, i, false);
         crate::survival_tasks::drop_held_item_now(self, i);
         let c = &mut self.citizens[i];
@@ -165,7 +175,7 @@ impl GameWorld {
             let c = &self.citizens[i];
             return (!c.is_incapacitated() && !self.on_expedition(c)).then_some(c.pos);
         }
-        if self.campaigns.visits.guardian_target() == Some(id) {
+        if self.visits().any(|v| v.guardian_target() == Some(id)) {
             return self.siege_position(crate::combat::SiegeTarget::Guardian(id));
         }
         self.furniture.iter().find(|f| f.id == id && f.built && f.hp > 0.0 && f.gizmo.is_some())
@@ -181,7 +191,7 @@ impl GameWorld {
         let Some(actions) = def.moves.panic else { return };
         let rules = data.constants.battle.panic;
         if def.moves.is_combat && m.hp > m.max_hp * actions.threshold.unwrap_or(rules.default_threshold) {
-            let menace = if self.campaigns.visits.guardian_target() == Some(attacker) {
+            let menace = if self.visits().any(|v| v.guardian_target() == Some(attacker)) {
                 self.guardian_form().menace
             } else {
                 self.spatial.battle_citizens.get(attacker).map_or(0.0, |i| self.citizen_menace(&self.citizens[i]))
@@ -196,7 +206,7 @@ impl GameWorld {
     //打断尚未生效的攻击和治疗。已发射的弹药与窃贼身上携带的物品保持原有归属。
     fn begin_enemy_panic(&mut self, j: usize, threat: u32, at: Vec3, actions: JobPanic, rules: PanicRules) {
         let m = &self.hostiles[j];
-        if self.hostile_at_truce(m) || self.campaigns.tribute.raid_order(m.id).is_some_and(|(_, leaving, _)| leaving) {
+        if self.hostile_at_truce(m) || m.raid_order(&self.towns).is_some_and(|(_, leaving, _)| leaving) {
             return;
         }
         let Some(path) = self.panic_path(standing_cell(m.pos.into()), at, actions, rules) else { return };
@@ -215,7 +225,7 @@ impl GameWorld {
     fn continue_enemy_panic(&mut self, j: usize, state: EnemyPanic, rules: PanicRules) {
         let m = &self.hostiles[j];
         if !self.hostile_at_truce(m) && self.enemy_threat_position(state.threat).is_some()
-            && !self.campaigns.tribute.raid_order(m.id).is_some_and(|(_, leaving, _)| leaving)
+            && !m.raid_order(&self.towns).is_some_and(|(_, leaving, _)| leaving)
         {
             if let Some(end) = state.destination {
                 if !m.path.is_empty() { return; }

@@ -51,13 +51,14 @@ impl ParticleSystem {
     fn sync_flight(&mut self, motion: &RenderMotion, pose: &FlightPose, dt: f32) {
         let FlightPose { id, kind, start: from, pos, rotation, age, ended_ago, .. } = *pose;
         let entry = self.flights.entry(id);
-        let start = match &entry {
-            Entry::Occupied(slot) => slot.get().pos,
-            Entry::Vacant(_) => from,
+        //从迷雾飞入时从第一处可见位置开始拖尾，不补画出手点和雾内轨迹。
+        let (start, known) = match &entry {
+            Entry::Occupied(slot) => (slot.get().pos, true),
+            Entry::Vacant(_) => (from.unwrap_or(pos), from.is_some()),
         };
         //只取显示帧与实际飞行时段的交集，转弯后的直线距离不能反推发射时间。
         let end = (dt - ended_ago.unwrap_or(0.0)).max(0.0);
-        let span = end.min(age);
+        let span = if known { end.min(age) } else { 0.0 };
         let first = self.flight_segments.len();
         let (mut point, mut begin) = (start, 0.0);
         for (via, left) in motion.trail_turns(pose, span) {
@@ -81,11 +82,11 @@ impl ParticleSystem {
                 slot.insert(anchor);
                 let rotation = self.flight_segments.get(first).map_or(rotation, |s| s.rotation);
                 //枪口焰只在离膛时产生一次，即使弹丸在一个显示帧内已经抵达。
-                if age <= span + 1e-4 && let Some((muzzle, _)) = self.effects.weapon_effects.get(&kind) {
-                    muzzle.attach(&mut self.active_emitters, from, 0.0, false);
+                if known && age <= span + 1e-4 && let Some((muzzle, _)) = self.effects.weapon_effects.get(&kind) {
+                    muzzle.attach(&mut self.active_emitters, start, 0.0, false);
                 }
                 for track in &self.effects.flights[&kind].emitters {
-                    let origin = from + rotation * track.offset;
+                    let origin = start + rotation * track.offset;
                     if let Some(mut em) = track.resume(origin, rotation, age - span, &self.defs) {
                         em.flight = Some(Link {
                             id, offset: track.offset, rotation: track.rotation,

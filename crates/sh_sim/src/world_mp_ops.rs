@@ -1,7 +1,7 @@
 use glam::{IVec2, IVec3, Vec3};
 
 use crate::crafting::CraftOrderMode;
-use crate::ecology::{BulletinKind, LivestockKind, WeatherKind};
+use crate::ecology::{BulletinKind, CritterKind, LivestockKind, WeatherKind};
 use crate::embark::{EmbarkConfig, KingdomKind};
 use crate::entity::{CitizenRace, CitizenTask, OutfitStyle};
 use crate::jobs::{JobId, WorkOrderFlags};
@@ -14,9 +14,10 @@ use crate::voxel_world::VoxelMaterial;
 use crate::world::GameWorld;
 
 impl GameWorld {
-    // 刷新所有在线玩家的城镇人口、净值与等级摘要（供联机玩家列表实时显示）
+    //刷新在线玩家的城镇人口、净值与等级，同步结清本步材料消耗。
     pub fn refresh_player_summaries(&mut self) {
         let scores = self.town_scores();
+        self.ledger.reconciled();
         let mut notices = Vec::new();
         let mut population = [0u32; 256];
         for c in &self.citizens { if c.race != CitizenRace::Construct { population[c.owner as usize] += 1; } }
@@ -166,6 +167,7 @@ impl GameWorld {
         let resources = self.resources.clone();
         self.town_mut(owner).init_kingdom_crops(&resources, kingdom);
         self.town_mut(owner).last_daily_report_day = self.calendar.total_day();
+        self.exclude_camp_scenery(cell);
         self.populate_camp_props(owner, cell, hearth);
         let first = self.citizens.len();
         let positions = self.embark_positions(cell, party.roster.len());
@@ -173,7 +175,10 @@ impl GameWorld {
             self.spawn_member_at(owner, pos, member);
         }
         self.seed_starting_pack_for_town(owner, kingdom, key, first);
+        self.refresh_terrain_visibility();
+        self.discover_scenery();
         self.start_town_story(owner);
+        self.events.push(crate::SimEvent::BannerPlaced { owner, pos: camp });
         self.journal_embark(first);
         self.spawn_animal_companions(first);
         self.push_chat(owner, "已在地图上竖起建城旗帜。".into());
@@ -229,17 +234,16 @@ impl GameWorld {
 
     // 房主执行玩家管理（踢出断开 / 清除城镇 / 接收流民）
     pub fn host_manage_player(&mut self, target: PlayerId, action: HostPlayerAction) {
-        if target == 0 {
-            return;
-        }
+        if target == 0 || !self.players.iter().any(|p| p.player_id == target) { return; }
         if matches!(action, HostPlayerAction::EraseTown | HostPlayerAction::TransferCitizens) {
+            self.retire_town_story(target, matches!(action, HostPlayerAction::TransferCitizens));
             //城镇注销之前先结清交易，接收流民时实物仍在原营地。
             if let Some(t) = self.traders.iter().find(|t| t.owner == target && t.opened) {
                 self.set_shop_open(target, t.id, false);
             }
             self.cancel_return_trades(target);
             self.traders.retain(|t| t.owner != target);
-            self.bulletins.retain(|b| b.kind != crate::BulletinKind::Shop || b.recipient != Some(target));
+            self.bulletins.retain(|b| b.recipient != Some(target));
             self.remove_working_town(target);
             //先以原城的身份归还信物，避免解散城镇后遗留预约或沿用前任领主的指令。
             for i in 0..self.citizens.len() {
@@ -271,8 +275,11 @@ impl GameWorld {
                     let orders: Vec<_> = self.workshops[job.index()].visible_orders(target).map(|o| o.id).collect();
                     for id in orders { crate::work_supplies::cancel_order(self, job, id); }
                 }
-                //城镇被清除时一同移走尚未认领和已经放归的本城动物。
-                self.wild_critters.retain(|w| w.pasture_visit.is_none_or(|v| v.owner != target));
+                //清除城镇时一并移走本城的受精蛋、孵育动物和放归畜种。
+                self.wild_critters.retain(|w| match w.kind {
+                    CritterKind::OstrichEgg(owner) | CritterKind::TownOstrich(owner) => owner != target,
+                    _ => w.pasture_visit.is_none_or(|v| v.owner != target),
+                });
                 self.citizens.retain(|c| c.owner != target);
                 self.props.retain(|prop| {
                     if prop.owner != target { return true; }
@@ -339,6 +346,10 @@ impl GameWorld {
                 self.players.retain(|p| p.player_id != target);
             }
             HostPlayerAction::TransferCitizens => {
+                //先登记随人手转入的地术师，接收工坊时才能识别原有的组件订单。
+                if self.citizens.iter().any(|c| c.owner == target && c.job == JobId::Geomancer) {
+                    self.unlock_geomancer_helper_recipes(0);
+                }
                 self.inherit_workshops(target);
                 let blessing = self.shrine_blessing(0);
                 let mut known_crafters = Vec::new();
@@ -716,7 +727,7 @@ impl GameWorld {
                 self.glory_challenge(sender, abandon);
             }
             PlayerCommand::DispatchAmberstone { quest_id, citizen_ids } => {
-                if sender == 0 { self.dispatch_amberstone_citizens(quest_id, &citizen_ids); }
+                self.dispatch_amberstone_citizens(sender, quest_id, &citizen_ids);
             }
             PlayerCommand::CompleteQuest { quest_id } => {
                 let _ = self.complete_active_quest(sender, quest_id);
@@ -741,14 +752,8 @@ impl GameWorld {
             PlayerCommand::SummonTrader { stall_id } => self.call_stall_trader(sender, stall_id),
             PlayerCommand::BuyFromShelf { id, kind, quality, quantity } =>
                 self.buy_from_shelf(sender, id, kind, quality, quantity),
-            PlayerCommand::SummonTitan { furniture_id } => {
-                if sender == 0 { self.summon_from_furniture(furniture_id); }
-            }
-            PlayerCommand::FireTitanSlayer => {
-                if sender == 0 {
-                    self.fire_titan_slayer();
-                }
-            }
+            PlayerCommand::SummonTitan { furniture_id } => self.summon_from_furniture(sender, furniture_id),
+            PlayerCommand::FireTitanSlayer => self.fire_titan_slayer(sender),
             PlayerCommand::StartBuildingConstruction { site_id, auto_queue } => {
                 let _ = self.start_building_construction(sender, site_id, auto_queue);
             }
@@ -995,13 +1000,6 @@ impl GameWorld {
         if self.net_broadcast_active {
             self.pending_net_voxel_diffs.push((cell, mat));
         }
-        if mat == VoxelMaterial::Air {
-            for zone in &mut self.mining_zones {
-                if cell.cmpge(zone.min - IVec3::ONE).all() && cell.cmple(zone.max + IVec3::ONE).all() {
-                    zone.on_cell_mined(cell);
-                }
-            }
-            crate::hydrology::notify_air_opened(self, cell);
-        }
+        if mat == VoxelMaterial::Air { crate::hydrology::notify_air_opened(self, cell); }
     }
 }

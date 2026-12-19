@@ -10,8 +10,8 @@ use zip::ZipArchive;
 use crate::error::AssetError;
 use crate::paths::AssetPaths;
 
-//先只读挂载原版资源，再加载项目的核心玩法。只有这两个安装目录可以占据固定位置。
-pub const CORE_ORDER: [&str; 2] = ["stonehearth", "sh_core"];
+//本体的职业、人口和战役会跨王国引用，临时停用玩家模组时也要保留这些定义。
+pub const CORE_ORDER: [&str; 4] = ["stonehearth", "sh_core", "rayyas_children", "northern_alliance"];
 
 //存档只记录实际挂载的模组和清单版本，路径及脚本留在本机。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +76,7 @@ pub struct DiscoveredMod {
     pub description: String,
     pub version: u32,
     pub source_path: PathBuf,
+    pub(crate) definitions: Option<PathBuf>,
     pub is_core: bool,
     pub is_official_base: bool,
     pub is_smod: bool,
@@ -141,20 +142,26 @@ pub fn discover_all_mods(paths: &AssetPaths) -> crate::error::Result<Vec<Discove
     discover_extensions(paths, discover_base(paths)?)
 }
 
-//启动画面只依赖主资源，先单独验证并保留它的清单。
+//原版命名空间沿用既有标识，清单和玩法只从核心模组加载。
+fn discover_builtin(paths: &AssetPaths, namespace: &str, media: PathBuf) -> crate::error::Result<DiscoveredMod> {
+    let path = paths.root.join("assets/core/definitions").join(format!("{namespace}.zip"));
+    let mut pack = scan_smod_file(&path, true);
+    if let Some(reason) = pack.parse_error {
+        return Err(AssetError::Mount(format!("核心定义包 {} 无法加载，{reason}", path.display())));
+    }
+    if pack.namespace != namespace {
+        return Err(AssetError::Mount(format!("{} 的命名空间应为 {namespace}", path.display())));
+    }
+    pack.definitions = Some(path);
+    pack.is_smod = media.is_file();
+    pack.source_path = media;
+    Ok(pack)
+}
+
+//启动画面与后续加载共用同一个主包。
 pub(crate) fn discover_base(paths: &AssetPaths) -> crate::error::Result<DiscoveredMod> {
-    let core = match &paths.game_pack {
-        Some(path) => scan_smod_file(path, true),
-        None => scan_dir_mod(&paths.root.join("assets/base"), true),
-    };
-    if let Some(reason) = &core.parse_error {
-        return Err(AssetError::Mount(format!("{}，{reason}", core.source_path.display())));
-    }
-    if core.namespace != CORE_ORDER[0] {
-        return Err(AssetError::Mount(format!("{} 声明的命名空间 {} 不是主包 stonehearth",
-            core.source_path.display(), core.namespace)));
-    }
-    Ok(core)
+    let media = paths.game_pack.clone().unwrap_or_else(|| paths.root.join("assets/base"));
+    discover_builtin(paths, CORE_ORDER[0], media)
 }
 
 //读取本体与玩家扩展，按路径稳定排序。
@@ -166,8 +173,21 @@ pub(crate) fn discover_extensions(paths: &AssetPaths, core: DiscoveredMod) -> cr
     if gameplay.namespace != CORE_ORDER[1] {
         return Err(AssetError::Mount(format!("{} 必须声明命名空间 sh_core", gameplay.source_path.display())));
     }
-    let mut seen_ns = HashSet::from([core.namespace.clone(), gameplay.namespace.clone()]);
+    let mut seen_ns = HashSet::from(CORE_ORDER.map(str::to_owned));
     let mut out = vec![core, gameplay];
+    for &ns in &CORE_ORDER[2..] {
+        let media = match &paths.game_pack {
+            Some(main) => {
+                let path = main.with_file_name(format!("{ns}.smod"));
+                if !path.is_file() {
+                    return Err(AssetError::Mount(format!("缺少王国资源包 {}，请检查原版游戏的 mods 目录", path.display())));
+                }
+                path
+            }
+            None => paths.root.join("assets/base/data/kingdoms").join(ns),
+        };
+        out.push(discover_builtin(paths, ns, media)?);
+    }
     let dir = paths.root.join("mods");
     if dir.is_dir() {
         let io = |source| AssetError::Io { path: dir.clone(), source };
@@ -190,15 +210,6 @@ pub(crate) fn discover_extensions(paths: &AssetPaths, core: DiscoveredMod) -> cr
         }
     }
 
-    if let Some(dir) = paths.game_pack.as_deref().and_then(Path::parent) {
-        for name in ["rayyas_children.smod", "northern_alliance.smod"] {
-            let path = dir.join(name);
-            if path.is_file() {
-                let m = scan_smod_file(&path, false);
-                if seen_ns.insert(m.namespace.clone()) { out.push(m); }
-            }
-        }
-    }
     Ok(out)
 }
 
@@ -218,21 +229,20 @@ fn scan_dir_mod(dir: &Path, is_core: bool) -> DiscoveredMod {
     }
 }
 
-//在中央目录定位清单，只打开这一项。主包改名后仍按包内命名空间识别。
+//内置定义包和玩家归档都先按文件名定位清单，再读取清单中的命名空间。
 fn scan_smod_file(path: &Path, is_core: bool) -> DiscoveredMod {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
-    let ns = if is_core { "stonehearth" } else { &stem };
+    let ns = stem.as_str();
     let invalid = |err| broken_mod(ns.to_owned(), path.to_owned(), is_core, true, err);
     let file = match File::open(path) {
         Ok(f) => f,
-        Err(e) => return invalid(format!("打开 .smod 失败，{e}")),
+        Err(e) => return invalid(format!("打开归档失败，{e}")),
     };
     let mut archive = match ZipArchive::new(file) {
         Ok(a) => a,
-        Err(e) => return invalid(format!("解析 .smod 失败，{e}")),
+        Err(e) => return invalid(format!("解析归档失败，{e}")),
     };
     let nested = format!("{ns}/manifest.json");
-    let named = format!("{stem}/manifest.json");
     let mut index = archive.index_for_name(&nested).or_else(|| archive.index_for_name("manifest.json"));
     if index.is_none() {
         for (i, entry) in archive.file_names().enumerate() {
@@ -241,9 +251,7 @@ fn scan_smod_file(path: &Path, is_core: bool) -> DiscoveredMod {
                 Err(e) => return invalid(format!("无法读取压缩包内的文件名，{e}")),
             };
             let rel = entry.replace('\\', "/");
-            if rel.eq_ignore_ascii_case("manifest.json") || rel.eq_ignore_ascii_case(&nested)
-                || rel.eq_ignore_ascii_case(&named)
-            {
+            if rel.eq_ignore_ascii_case("manifest.json") || rel.eq_ignore_ascii_case(&nested) {
                 index = Some(i);
                 break;
             }
@@ -322,6 +330,7 @@ fn parse_discovered_manifest(
         source_path,
         is_core,
         is_official_base: is_official_vanilla,
+        definitions: None,
         is_smod,
         alias_count: manifest.aliases.len(),
         mixinto_count: manifest.mixintos.len(),
@@ -346,6 +355,7 @@ fn broken_mod(ns: String, source_path: PathBuf, is_core: bool, is_smod: bool, er
         source_path,
         is_core,
         is_official_base: is_core,
+        definitions: None,
         is_smod,
         alias_count: 0,
         mixinto_count: 0,
@@ -477,7 +487,7 @@ pub fn validate_load_order(discovered: &[DiscoveredMod], active_order: &[String]
     issues
 }
 
-// Kahn 拓扑自动排序（固定核心包首位，自动满足 dependencies / load_after / load_before）
+//先固定本体包的相对顺序，再按依赖和前后置声明排列玩家模组。
 pub fn auto_sort_active_order(
     discovered: &[DiscoveredMod],
     active_order: &[String],
@@ -499,10 +509,10 @@ pub fn auto_sort_active_order(
         }
     };
 
-    add_edge(CORE_ORDER[0], CORE_ORDER[1]);
+    for pair in CORE_ORDER.windows(2) { add_edge(pair[0], pair[1]); }
     for ns in active_order {
         if CORE_ORDER.contains(&ns.as_str()) { continue; }
-        add_edge(CORE_ORDER[1], ns);
+        add_edge(CORE_ORDER[CORE_ORDER.len() - 1], ns);
         if let Some(m) = by_ns.get(ns.as_str()) {
             for dep in &m.dependencies {
                 add_edge(dep, ns);

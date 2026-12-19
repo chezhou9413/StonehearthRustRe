@@ -81,7 +81,7 @@ impl Landmarks {
             };
             let species = u16::try_from(index).map_err(|_| AssetError::Definition("植株种类超出编号范围".into()))?;
             let plant = &self.flora[index];
-            if plant.node.models.iter().all(Option::is_none) {
+            if plant.node.model.is_none() {
                 return Err(AssetError::Definition(format!("植株 {uri} 缺少生长阶段模型")));
             }
             if plant.harvestable && plant.node.harvest.is_none() && plant.node.loot.is_none() {

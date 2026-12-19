@@ -18,6 +18,7 @@ pub(super) struct RosterViewState {
 //单行缓存的本地化职业与当前活动文案，避免过滤、排序与绘制重复生成。
 pub(super) struct RowEntry<'a> {
     pub(super) citizen: &'a Citizen,
+    pub(super) options: [bool; 4],
     pub(super) job_label: String,
     pub(super) activity: String,
 }
@@ -63,13 +64,14 @@ pub(super) fn sort(entries: &mut [RowEntry<'_>], world: &GameWorld, column: usiz
             7 => employer(world, ca).0.cmp(employer(world, cb).0),
             _ => {
                 let idx = column - 8;
-                let fa = flags(ca.work_orders)[idx] && flags(ca.work_options(world))[idx];
-                let fb = flags(cb.work_orders)[idx] && flags(cb.work_options(world))[idx];
+                let fa = flags(ca.work_orders)[idx] && a.options[idx];
+                let fb = flags(cb.work_orders)[idx] && b.options[idx];
                 fa.cmp(&fb)
             }
         };
+        let ord = ord.then_with(|| ca.name.cmp(&cb.name));
         let ord = if reverse { ord.reverse() } else { ord };
-        ord.then_with(|| ca.name.cmp(&cb.name)).then_with(|| ca.id.cmp(&cb.id))
+        ord.then_with(|| ca.id.cmp(&cb.id))
     });
 }
 

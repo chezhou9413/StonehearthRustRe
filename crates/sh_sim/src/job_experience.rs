@@ -68,8 +68,8 @@ impl GameWorld {
             let c = &self.citizens[i];
             return Some((c.owner, c.pos));
         }
-        if self.campaigns.visits.guarding_cat() == Some(source) {
-            return self.wild_critters.iter().find(|w| w.id == source).map(|w| (0, w.pos.into()));
+        if let Some(town) = self.towns.iter().find(|t| t.story.visits.guarding_cat() == Some(source)) {
+            return self.wild_critters.iter().find(|w| w.id == source).map(|w| (town.owner, w.pos.into()));
         }
         self.furniture.iter().find(|f| f.id == source).map(|f| (f.owner, f.pos))
             .or_else(|| self.defenses.iter().find(|d| d.id == source).map(|d| (0, glam::Vec3::from_array(d.pos))))

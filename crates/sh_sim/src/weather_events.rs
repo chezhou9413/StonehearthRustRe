@@ -2,13 +2,14 @@ mod sandstorm;
 
 use crate::{CombatEffect, GameWorld, SimEvent, WeatherKind};
 use crate::buffs::BuffKind;
-use crate::calendar::SIM_SECONDS_PER_HOUR;
+use crate::calendar::{SIM_SECONDS_PER_HOUR, TICKS_PER_HOUR};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
-//保存雷击时刻、彩虹位置和各段沙尘前沿，读档继续当日天气。
+//存档和联机快照共用积雪、雷击时刻、彩虹位置与沙尘前沿。
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
 pub struct WeatherEvents {
+    snow_amount: f64,
     strike_wait: f32,
     pasture_clock: f32,
     cold_warning: u8,
@@ -18,9 +19,14 @@ pub struct WeatherEvents {
 }
 
 impl GameWorld {
-    //进入特殊天气时只执行一次，切换到其他天气后停止常驻效果。
+    //地表积雪由模拟统一结算，切换天气和季节时保留。
+    pub fn snow_amount(&self) -> f32 {
+        self.weather_events.snow_amount as f32
+    }
+
+    //进入新天气时只重置上一场天气的临时效果。
     pub(crate) fn begin_weather_effects(&mut self) {
-        self.weather_events = WeatherEvents::default();
+        self.weather_events = WeatherEvents { snow_amount: self.weather_events.snow_amount, ..Default::default() };
         match self.weather {
             WeatherKind::Thunderstorm | WeatherKind::Titanstorm => self.schedule_lightning(),
             WeatherKind::Sandstorm => self.start_sandstorm(),
@@ -51,6 +57,12 @@ impl GameWorld {
 
     //模拟层确定落点，主机和客机均消费同一个雷击事件。
     pub(crate) fn step_weather_effects(&mut self, dt: f32) {
+        //每四游戏分钟按当时的天气结算。按整刻判断跨界，避免把 43.2 刻舍入后长期漂移。
+        const SNOW_MINUTES: u64 = 4;
+        if self.tick_count * 60 % (TICKS_PER_HOUR * SNOW_MINUTES) < 60 {
+            let delta = self.weather_definition(self.weather).snow_accumulation_per_minute * SNOW_MINUTES as f64;
+            self.weather_events.snow_amount = (self.weather_events.snow_amount + delta).clamp(0.0, 1.0);
+        }
         self.step_pasture_weather(dt / SIM_SECONDS_PER_HOUR);
         match self.weather {
             WeatherKind::Sandstorm => self.step_sandstorm(dt),
@@ -164,7 +176,7 @@ impl GameWorld {
                 self.finish_harvest_removals(&[id].into_iter().collect());
                 let item = kind.drop_resource(&self.resources, self.biome).expect("树木应有采集产物");
                 crate::scheduler::spawn_drops_around(self, cell, item, count);
-                self.events.push(SimEvent::HarvestComplete { pos, kind, berry_sound: false });
+                self.events.push(SimEvent::HarvestComplete { owner: self.territory_at(pos), pos, kind, berry_sound: false });
                 pos
             } else {
                 if !self.terrain.is_dry_ground(x, z) { return; }

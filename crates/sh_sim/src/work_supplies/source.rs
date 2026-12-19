@@ -39,6 +39,15 @@ pub(crate) fn take_unit(world: &mut GameWorld, source: Source, kind: ResourceId,
 pub(crate) fn take_unit_of_quality(
     world: &mut GameWorld, source: Source, kind: ResourceId, who: u32, quality: Option<ItemQuality>, build_voxels: u16,
 ) -> Option<CarriedItem> {
+    let item = move_unit(world, source, kind, who, quality, build_voxels)?;
+    world.ledger.mark_dirty();
+    Some(item)
+}
+
+//运往同城工地的货物仍计入在途库存，只在开封或实际消耗时记账。
+pub(super) fn move_unit(
+    world: &mut GameWorld, source: Source, kind: ResourceId, who: u32, quality: Option<ItemQuality>, build_voxels: u16,
+) -> Option<CarriedItem> {
     let item = match source {
         Source::Ground(id) => {
             let at = world
@@ -76,7 +85,6 @@ pub(crate) fn take_unit_of_quality(
             st.take_unit_at(at, &world.resources)
         }
     };
-    world.ledger.mark_dirty();
     Some(item)
 }
 

@@ -37,7 +37,7 @@ impl BulletinItem {
         if let Some(gifts) = self.forest_gifts() { return gifts; }
         match &self.town_letter {
             Some(l) => &l.gifts,
-            None => world.clan_gift_items(self.id),
+            None => self.recipient.map_or(&[], |owner| world.clan_gift_items(owner, self.id)),
         }
     }
 }

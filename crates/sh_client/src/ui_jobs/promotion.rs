@@ -112,9 +112,9 @@ fn job_picker(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: 
     picked
 }
 
-//悬停时只预览前置路线，点击才更改委任状。
+//悬停只预览前置路线。点选后职业说明、前置条件与委任状一同切换。
 fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Rect, world: &GameWorld,
-    c: &Citizen, options: &[PromotionOption], state: &mut UiState) -> JobId {
+    c: &Citizen, options: &[PromotionOption], state: &mut UiState) {
     skin::well(ui, tex, assets, plot);
     let inner = plot.shrink2(vec2(10.0, 9.0));
     let bar_rect = Rect::from_min_size(inner.min, vec2(inner.width(), 30.0));
@@ -175,7 +175,6 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
         ui.interact(summary_rect, ui.id().with(("tree_summary", c.id)), Sense::hover()).on_hover_text(&summary);
     }
 
-    let mut inspected_job = selected_job;
     let abbrev = t("stonehearth.ui.game.citizen_character_sheet.level_abbreviation");
     let label_w = (tree.step_x - 8.0).clamp(76.0, 118.0);
     let half_node = NODE_SIZE * 0.5;
@@ -226,8 +225,8 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
                     .promotion_stamp_anim
                     .filter(|(id, _, _)| *id == c.id)
                     .map_or(state.promotion_selected_job, |(_, j, _)| j);
-                inspected_job = if stamping { selected_job } else { hovered_job.unwrap_or(selected_job) };
-                let is_preview = !stamping && hovered_job.is_some_and(|hj| hj != selected_job);
+                let preview = hovered_job.filter(|&job| job != selected_job);
+                let is_preview = preview.is_some();
                 let preview_color = Color32::from_rgb(102, 220, 240);
                 let selected_route = build_route(
                     world,
@@ -235,18 +234,14 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
                     selected_job,
                     if is_preview { Color32::from_rgb(198, 162, 54) } else { Color32::GOLD },
                 );
-                let preview_route = if is_preview {
-                    build_route(world, c, inspected_job, preview_color)
-                } else {
-                    vec![None; world.workshops.len()]
-                };
+                let preview_route = preview.map(|job| build_route(world, c, job, preview_color));
 
                 //折线从子节点名称标签下方连到父节点图标上方，水平段落在层间净空正中，避免穿字压图标。
                 for pass in 0..3 {
                     for (child, b) in &placed {
                         let Some(parent) = child.parent else { continue };
                         let sel_col = selected_route[child.job.index()];
-                        let prev_col = preview_route[child.job.index()];
+                        let prev_col = preview_route.as_ref().and_then(|route| route[child.job.index()]);
                         let stroke = match pass {
                             0 if sel_col.is_none() && prev_col.is_none() => Stroke::new(2.5_f32, Color32::from_gray(145)),
                             1 if sel_col.is_some() && prev_col.is_none() => {
@@ -308,7 +303,7 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
                             Rect::from_center_size(center, vec2(NODE_SIZE + 10.0, NODE_SIZE + 8.0)),
                         );
                     }
-                    if job == inspected_job && is_preview {
+                    if preview == Some(job) {
                         ui.painter().rect_stroke(icon_rect.expand(3.0), 4.0, Stroke::new(2.0_f32, preview_color), StrokeKind::Outside);
                     }
                     let level = c.highest_level_for(job);
@@ -325,7 +320,7 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
                     //节点下方紧凑名称条：受同级间距限制，超长中文名自动缩字省略并靠悬停看全称。
                     let (pill_bg, pill_border, pill_fg) = if job == selected_job {
                         (Color32::from_rgba_unmultiplied(46, 36, 18, 232), Color32::GOLD, Color32::from_rgb(255, 220, 108))
-                    } else if job == inspected_job && is_preview {
+                    } else if preview == Some(job) {
                         (Color32::from_rgba_unmultiplied(20, 38, 44, 230), preview_color, Color32::from_rgb(174, 240, 255))
                     } else if available {
                         (Color32::from_rgba_unmultiplied(24, 21, 17, 205), Color32::from_rgb(92, 80, 60), Color32::from_rgb(238, 230, 212))
@@ -367,7 +362,6 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
                 }
             });
     });
-    inspected_job
 }
 
 //按屏幕尺寸自适应窗口画布，统一排布职业树、委任状、说明栏及教程提示。
@@ -408,11 +402,11 @@ pub fn draw_promotion_tree_modal(ctx: &Context, tex: &mut UiTextures, assets: &A
         let details_rect = Rect::from_min_size(pos2(inner.left(), plot.bottom() + row_gap), vec2(inner.width(), details_h));
 
         let options = world.promotion_options(c);
-        let inspected = draw_tree(ui, tex, assets, plot, world, c, &options, state);
+        draw_tree(ui, tex, assets, plot, world, c, &options, state);
         let job = state.promotion_stamp_anim.filter(|a| a.0 == c.id).map_or(state.promotion_selected_job, |a| a.1);
         let option = &options[job.index()];
         close |= warrant::draw(ui, tex, assets, paper, world, c, option, state, actions);
-        details(ui, tex, assets, details_rect, world, c, inspected, &options[inspected.index()], inspected != job);
+        details(ui, tex, assets, details_rect, world, c, job, option);
     });
     if close || dismissed {
         state.promotion_citizen_id = None;

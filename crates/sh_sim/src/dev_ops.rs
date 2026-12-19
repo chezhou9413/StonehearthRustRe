@@ -3,7 +3,6 @@ use sh_assets::palette::Season;
 
 use crate::building::{ConstructionPhase, PlacedFurniture};
 use crate::campaigns::CampKind;
-use crate::crafting::{ALL_RECIPES, CraftOutput};
 use crate::ecology::WeatherKind;
 use crate::farming::FarmPlotState;
 use crate::jobs::JobId;
@@ -22,6 +21,7 @@ pub enum DevAction {
     DropResource(&'static str, usize),
     GrantAllCrafted(u32),
     GrantAllTalismans(u32),
+    Unlock(JobId, String),
     SpawnCitizens(usize),
     HealAndBuffAll,
     LevelUpCitizen(u32),
@@ -62,9 +62,24 @@ impl GameWorld {
         c.sleepiness = 0.0;
     }
 
-    // 执行单条开发者调试指令并返回人类可读执行摘要（写入统一日志）
+    //调试指令没有接收者参数，只能给房主城镇授予已登记的作物或配方。
+    fn dev_unlock(&mut self, job: JobId, key: String) -> String {
+        if job == JobId::Farmer {
+            let Some(id) = self.crops.find(&key) else { return format!("未找到作物 {key}") };
+            if self.crop_known(0, &key) { return "本城已经掌握该作物".into(); }
+            self.unlock_crop_for(0, &key);
+            return format!("已解锁作物「{}」", self.crops.get(id).display_name);
+        }
+        let name = self.dev_locked_recipes().find(|r| r.job == job && r.id == key).map(|r| r.name.clone());
+        let Some(name) = name else { return "本城已掌握该配方或该职业没有对应配方".into() };
+        if !self.unlock_recipe_for(0, &key) { return format!("本城无法解锁配方 {key}") }
+        format!("已解锁配方「{name}」")
+    }
+
+    //执行调试指令并返回可供界面和日志显示的结果。
     pub fn execute_dev_action(&mut self, action: DevAction) -> String {
         match action {
+            DevAction::Unlock(job, key) => self.dev_unlock(job, key),
             DevAction::ForceJob(id, job) => self.dev_force_job(id, job),
             DevAction::AddTrait(id, uri) => self.dev_add_trait(id, uri),
             DevAction::KillUnit(target) => self.dev_kill_unit(target),
@@ -84,14 +99,28 @@ impl GameWorld {
             }
             }
             DevAction::GrantAllCrafted(amount) => {
-                let mut n = 0usize;
-                for r in ALL_RECIPES {
-                    if let CraftOutput::Item { key, .. } = r.output {
-                        *self.crafted_items.entry(key.to_string()).or_insert(0) += amount;
-                        n += 1;
+                //按本城实际工坊目录发放。同一成品只记一次，转职信物由独立按钮发放。
+                let mut items = std::collections::BTreeSet::new();
+                for job in JobId::crafters(&self.resources) {
+                    for recipe in self.workshop_recipes(0, job) {
+                        if recipe.produces.is_empty() && recipe.talisman_job.is_none() {
+                            items.insert(recipe.output_key.clone());
+                        }
+                        for &(id, _) in &recipe.produces {
+                            let item = self.resources.get(id);
+                            if item.meta.talisman_job.is_none() { items.insert(item.key.clone()); }
+                        }
                     }
                 }
-                format!("已向城镇成品库发放全部 {n} 种工坊成品各 ×{amount}")
+                let n = items.len();
+                for item in items {
+                    let count = self.crafted_items.entry(item).or_default();
+                    *count = count.saturating_add(amount);
+                }
+                self.ledger.mark_dirty();
+                self.reconsider_workshops(0);
+                self.rev_world_state = self.rev_world_state.wrapping_add(1);
+                format!("已向本城发放 {n} 种已解锁的工坊成品各 ×{amount}")
             }
             DevAction::GrantAllTalismans(amount) => {
                 let resources = std::sync::Arc::clone(&self.resources);
@@ -106,7 +135,7 @@ impl GameWorld {
                 let mut ok = 0;
                 for i in 0..count {
                     if self
-                        .spawn_single_citizen(format!("调试居民#{}", self.citizens.len() + 1 + i), "工人".into())
+                        .spawn_single_citizen(0, format!("调试居民#{}", self.citizens.len() + 1 + i), "工人".into())
                         .is_some()
                     {
                         ok += 1;
@@ -209,13 +238,13 @@ impl GameWorld {
                 )
             }
             DevAction::SpawnCamp(kind) => {
-                let Some(cid) = self.spawn_enemy_camp(kind, kind.label(), 44.0) else {
+                let Some(cid) = self.spawn_enemy_camp(0, kind, kind.label(), 44.0) else {
                     return "营地外围没有可到达的敌营位置".into();
                 };
                 format!("已在营地外围生成敌方营地：{} (#{cid})", kind.label())
             }
             DevAction::RingTitanGong => {
-                self.ring_orc_titan_gong();
+                self.ring_orc_titan_gong(0);
                 "兽人战锣已敲响，泰坦风暴正在逼近。".to_string()
             }
             DevAction::ClearAllHostiles => {

@@ -43,7 +43,9 @@ impl GameWorld {
         site.missing_reason = None;
         site.unreachable_cells.clear();
         site.plan = Default::default();
+        let before = site.voxels.len();
         site.voxels.retain(|v| v.placed);
+        if site.voxels.len() != before { site.refresh_territory(); }
         site.mesh_dirty = true;
         if site.voxels.is_empty() && !site.has_supports() && !site.fixtures.iter().any(|f| f.placed) {
             dismantle(self, index, Removal::Immediate);
@@ -51,7 +53,6 @@ impl GameWorld {
         }
         self.events.push(SimEvent::BuildingDemolished { pos: site.center_world() });
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
-        self.ledger.mark_dirty();
     }
 
     //城镇清除和剧情摧毁需要在当前操作内释放占地。
@@ -193,7 +194,6 @@ fn dismantle(world: &mut GameWorld, index: usize, mode: Removal) {
         if site.debris_settling() { site.demolition_time = 0.0; }
         site.mesh_dirty = true;
     }
-    world.ledger.mark_dirty();
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
 }
 

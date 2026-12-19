@@ -37,6 +37,8 @@ pub struct TownState {
     //已获接诊、正在前往病床或卧床等待送药的居民，按登记次序保存。
     pub medic_requests: Vec<u32>,
     pub town_progression: TownProgression,
+    //联机快照一次携带多个城镇，剧情树单独分配，避免放大快照的栈占用。
+    pub story: Box<crate::campaigns::TownCampaign>,
     pub(crate) town_step: Option<(crate::campaigns_town::TownStep, f32)>,
     pub(crate) serial: u8,
     pub banner_buff: TownBannerBuff,
@@ -64,6 +66,8 @@ pub struct TownState {
     pub(crate) visits: crate::traveler::VisitSchedule,
     pub(crate) farewell: Option<crate::reembark::Farewell>,
     pub(crate) hunting: crate::campaigns_quests::hunting::Hunting,
+    //战役告知本城的据点，按位图下标和掩码保存，撤营后仍然记得位置。
+    pub(crate) scouted_terrain: Vec<(u32, u32)>,
     pub(crate) caravans: crate::shop::Caravans,
     pub turret_count: u16,
     pub trap_count: u16,
@@ -86,6 +90,7 @@ impl TownState {
             work_enabled: crate::WorkOrderFlags::default(),
             medic_requests: Vec::new(),
             town_progression: TownProgression::default(),
+            story: Default::default(),
             town_step: None,
             serial: 0,
             banner_buff: TownBannerBuff::None,
@@ -110,6 +115,7 @@ impl TownState {
             visits: Default::default(),
             farewell: None,
             hunting: Default::default(),
+            scouted_terrain: Vec::new(),
             caravans: Default::default(),
             turret_count: 0,
             trap_count: 0,
@@ -150,7 +156,7 @@ impl GameWorld {
         self.resources.vanilla.is_none() || self.town(owner).unlocked_crops.contains(key)
     }
 
-    //发出选种指令和农夫实际播种时共用种子与等级要求。
+    //选种指令同时检查本城的种子解锁和农夫等级。
     pub(crate) fn check_crop(&self, owner: PlayerId, crop: sh_assets::defs::CropId)
         -> Result<(), crate::farming::FarmChangeError>
     {
@@ -161,11 +167,6 @@ impl GameWorld {
             return Err(FarmChangeError::LevelRequired(def.level_requirement));
         }
         Ok(())
-    }
-
-    //校验指定城镇是否满足该作物的种子解锁与农夫等级条件。
-    pub fn is_crop_available_for(&self, owner: PlayerId, crop: sh_assets::defs::CropId) -> bool {
-        self.check_crop(owner, crop).is_ok()
     }
 
     //种子只供未学会对应作物的城镇使用。

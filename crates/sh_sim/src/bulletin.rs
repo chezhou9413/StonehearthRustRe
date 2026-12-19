@@ -35,6 +35,14 @@ impl BulletinItem {
 }
 
 impl GameWorld {
+    //单独投递剧情和任务，旁观的盟友不接收也不能代为答复。
+    pub(crate) fn push_bulletin_for(&mut self, owner: u8, kind: BulletinKind, title: String,
+        message: String, ref_id: Option<u32>, choices: Vec<String>) -> u32 {
+        let id = self.push_bulletin(kind, title, message, ref_id, choices);
+        self.bulletins[0].recipient = Some(owner);
+        id
+    }
+
     //显式确认后才从该玩家的列表移除。所有收件人已处理的公告可立即释放。
     pub(crate) fn handle_bulletin(&mut self, owner: u8, id: u32) {
         let Some(idx) = self.bulletins.iter().position(|b| b.id == id && b.visible_for(owner)) else { return; };
@@ -48,16 +56,12 @@ impl GameWorld {
 
     //每项活跃任务都有一个可以重新打开的公告。战役的首次来信可能还带有剧情选项。
     pub(crate) fn link_quest_bulletin(&mut self, quest: &mut ActiveQuest) {
-        let owner = match quest.objective {
-            QuestObjective::TownUpgradeTrial { owner, .. } => owner,
-            _ => 0,
-        };
         let id = *quest.bulletin_id.get_or_insert_with(|| self.push_bulletin(
             BulletinKind::Quest, quest.title.clone(), quest.description.clone(), None, Vec::new(),
         ));
         if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
             b.quest_id = Some(quest.id);
-            b.recipient = Some(owner);
+            b.recipient = Some(quest.owner);
             b.focus_pos = quest.focus_pos;
         }
     }

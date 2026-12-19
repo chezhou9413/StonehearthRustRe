@@ -144,7 +144,7 @@ impl GameWorld {
         };
         if let Some(id) = release { self.release_captive(id); }
         self.events.push(crate::SimEvent::TentacleDeath { pos, vanished: false });
-        self.titan_alert(title, "触手消散后会削弱泰坦。".into(), pos);
+        self.titan_alert(self.campaigns.titan.owner, title, "触手消散后会削弱泰坦。".into(), pos);
     }
 
     //战斗清理后再判定目标。死亡动作结束时只向泰坦结算一次反伤。
@@ -204,7 +204,7 @@ impl GameWorld {
                     let pos = t.pos;
                     let title = format!("{}被攻城触手摧毁", t.target_name);
                     self.remove_building(id);
-                    self.titan_alert(title, "清除残留触手仍能削弱泰坦。".into(), pos);
+                    self.titan_alert(self.campaigns.titan.owner, title, "清除残留触手仍能削弱泰坦。".into(), pos);
                 }
                 Target::LostBuilding => {}
             }

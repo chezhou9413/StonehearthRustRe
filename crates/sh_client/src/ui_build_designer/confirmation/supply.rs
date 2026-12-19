@@ -30,7 +30,7 @@ pub(super) fn draw(
                 actions.sfx.push(crate::audio::SfxKind::BuildButton);
             }
 
-            action = preview.draw(ui, body);
+            action = preview.draw(ui, body, world, owner);
         },
     );
 

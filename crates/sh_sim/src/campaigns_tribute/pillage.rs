@@ -28,6 +28,23 @@ fn kind(rank: Rank) -> MonsterKind {
     }
 }
 
+impl HostileUnit {
+    //同一战场上的队伍可能来自不同城镇的剧本，按最初的袭击目标读取军令和停战状态。
+    pub(crate) fn target_story<'a>(&self, towns: &'a [crate::TownState]) -> Option<&'a crate::campaigns::TownCampaign> {
+        self.target_town.map(|owner| towns[owner as usize].story.as_ref())
+    }
+
+    //谈判只影响这一支军队，别的城镇仍可继续进行各自的战役。
+    pub(crate) fn goblin_neutral(&self, towns: &[crate::TownState]) -> bool {
+        self.target_story(towns).is_some_and(|story| story.tribute.goblin_neutral(self))
+    }
+
+    //撤退、偷窃和交赃期间使用所属队伍的任务，避免被普通战斗派工覆盖。
+    pub(crate) fn raid_order(&self, towns: &[crate::TownState]) -> Option<(IVec3, bool, bool)> {
+        self.target_story(towns)?.tribute.raid_order(self.id)
+    }
+}
+
 impl Tribute {
     //没有发生近身接触时，整队向当前的掠夺地点前进。
     pub(crate) fn pillage_goal(&self, wave: u32) -> Option<IVec3> {
@@ -48,7 +65,7 @@ impl Tribute {
 }
 
 impl GameWorld {
-    //以受袭城镇为中心，在指定距离内寻找队伍可达的集结点或行军目标。
+    //进攻目标围绕城镇中心选取，不能作为来袭者的出生点。
     pub(crate) fn pillage_site(&mut self, owner: u8, [near, far]: [i32; 2], regions: &[u32]) -> Option<IVec3> {
         let home = Vec3::from_array(self.players.iter().find(|p| p.player_id == owner)?.camp_center).floor().as_ivec3();
         self.placement_cells(home, 0, far).find_map(|cell| {
@@ -61,14 +78,13 @@ impl GameWorld {
     }
 
     //每组在任务指定的偏移附近散开，不同组不能占用同一格。
-    pub(super) fn send_army(&mut self, army: &Army, rules: &Invasion) -> Option<Warband> {
-        self.topology.ensure_fresh(&mut self.terrain);
-        let regions: Vec<_> = self.citizens.iter().filter(|c| c.owner == 0 && !c.is_incapacitated())
-            .map(|c| self.topology.region_of(c.cell_pos())).filter(|&r| r != 0).collect();
-        if regions.is_empty() { return None; }
-        let origin = self.pillage_site(0, army.distance, &regions)?;
+    pub(super) fn send_army(&mut self, owner: u8, army: &Army, rules: &Invasion) -> Option<Warband> {
+        let spread = army.groups.iter().map(|g| g.offset[0].abs().max(g.offset[1].abs()) + g.radius).max()?;
+        let origin = self.outside_town(owner, army.distance, spread, |world, p, _| {
+            crate::traveler::departure::flat_ground(world, p)
+        })?;
         let region = self.topology.region_of(origin);
-        let destination = self.pillage_site(0, army.pillage, &[region])?;
+        let destination = self.pillage_site(owner, army.pillage, &[region])?;
         let mut cells = Vec::new();
         let mut squad = Vec::new();
         for group in &army.groups {
@@ -87,19 +103,20 @@ impl GameWorld {
             if squad.len() != limit { return None; }
         }
         let center = origin.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-        let wave = self.spawn_town_squad(Some(0), center.to_array(), &squad, squad.len());
+        let wave = self.spawn_town_squad(Some(owner), center.to_array(), &squad, squad.len());
+        let home = self.player_camp(owner);
         for (m, pos) in self.hostiles.iter_mut().filter(|m| m.wave_id == wave).zip(cells) {
             m.pos = pos;
             m.spawn_pos = pos;
-            m.yaw = (self.camp_center.x - pos[0]).atan2(self.camp_center.z - pos[2]);
+            m.yaw = (home.x - pos[0]).atan2(home.z - pos[2]);
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
-        Some(Warband::new(0, wave, destination, self.sim_time, rules))
+        Some(Warband::new(owner, wave, destination, self.sim_time, rules))
     }
 
     //阵亡使用所属波次的完整掉落表，首领的旗帜与装备分组独立抽取。
     pub(crate) fn drop_army_loot(&mut self, wave: u32, unit: MonsterKind, pos: Vec3, owner: u8) -> bool {
-        let state = &self.campaigns.tribute.invasion;
+        let state = &self.towns[owner as usize].story.tribute.invasion;
         let main = state.main.as_ref().is_some_and(|b| b.wave == wave);
         if !main && !state.revenge.as_ref().is_some_and(|b| b.wave == wave) { return false; }
         let data = self.resources.vanilla.clone().unwrap();
@@ -108,8 +125,8 @@ impl GameWorld {
         let Some(group) = army.groups.iter().find(|g| kind(g.rank) == unit) else { return false; };
         self.drop_campaign_loot(owner, &group.loot, pos);
         if main && unit == MonsterKind::OgoSkullbonker {
-            self.post_scout_letter(super::scout_letters::Story::Dying, pos.to_array(), None);
-            self.win_expedition(rules);
+            self.post_scout_letter(owner, super::scout_letters::Story::Dying, pos.to_array(), None);
+            self.win_expedition(owner, rules);
         }
         true
     }
@@ -117,7 +134,7 @@ impl GameWorld {
     //外衣在读包时已解析，渲染与战斗都按同一支队伍和成员类别查找。
     pub fn expedition_outfit(&self, unit: &HostileUnit) -> Option<&str> {
         if let Some(outfit) = self.khan_outfit(unit) { return Some(outfit); }
-        let state = &self.campaigns.tribute.invasion;
+        let state = &unit.target_story(&self.towns)?.tribute.invasion;
         let invasion = &self.resources.vanilla.as_ref()?.tribute.aftermath.invasion;
         let army = if state.main.as_ref().is_some_and(|b| b.wave == unit.wave_id) { &invasion.main }
             else if state.revenge.as_ref().is_some_and(|b| b.wave == unit.wave_id) { &invasion.revenge }
@@ -127,7 +144,7 @@ impl GameWorld {
 
     //统一处理营地停火、风铃谈判和撤离中的单位。
     pub fn hostile_at_truce(&self, unit: &HostileUnit) -> bool {
-        self.campaigns.tribute.goblin_neutral(unit)
+        unit.goblin_neutral(&self.towns)
             || unit.camp_id.is_some_and(|id| self.enemy_camps.iter().any(|c| c.id == id && c.peaceful_truce))
     }
     //原版销毁任务按游戏秒错开离场。阵亡者仍交给战斗结算，离场不发击杀奖励。
@@ -149,7 +166,7 @@ impl GameWorld {
                     crate::scheduler::drop_carried_for(self, pos.floor().as_ivec3(), item, Some(owner));
                 }
                 self.enemy_memory.remove(&id);
-                self.campaigns.khan.units.remove(&id);
+                self.towns[owner as usize].story.khan.units.remove(&id);
                 self.events.push(crate::SimEvent::GoblinDeparted { pos });
                 self.rev_world_state = self.rev_world_state.wrapping_add(1);
             }
@@ -186,14 +203,13 @@ impl Warband {
             let cell = pos.floor().as_ivec3();
             lead.get_or_insert(cell);
             arrived |= (cell - self.destination).length_squared() <= 1;
-            if !self.sighted && seen.is_none() && world.raid_visible(self.owner, pos, rules) { seen = Some(h.pos); }
+            if !self.sighted && seen.is_none() && world.raid_visible(self.owner, pos) { seen = Some(h.pos); }
         }
         //守护猫等先于战斗结算行动，最后一名队员的掉落和遗言仍需查到所属队伍。
         let Some(cell) = lead else { return world.hostiles.iter().any(|h| h.wave_id == self.wave) };
         if let Some(pos) = seen {
             self.sighted = true;
-            world.push_bulletin(BulletinKind::Alert, resolve_text(sighting), String::new(), None, Vec::new());
-            world.bulletins[0].recipient = Some(self.owner);
+            world.push_bulletin_for(self.owner, BulletinKind::Alert, resolve_text(sighting), String::new(), None, Vec::new());
             world.bulletins[0].focus_pos = Some(pos);
             world.rev_world_state = world.rev_world_state.wrapping_add(1);
         }

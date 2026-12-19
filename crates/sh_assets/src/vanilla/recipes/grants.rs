@@ -1,8 +1,42 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
 use crate::error::{AssetError, Result};
+
+impl crate::vanilla::VanillaData {
+    //按实际可用的王国目录核对奖励。模组单独授予的配方可以没有本体剧情入口。
+    pub(in crate::vanilla) fn validate_recipe_grants(&self) -> Result<()> {
+        let mut available = HashMap::<&str, u8>::new();
+        for recipe in &self.recipes.recipes {
+            *available.entry(&recipe.full_id).or_default() |= recipe.kingdom_mask;
+        }
+        let check = |source: &str, mask: u8, key: &str| -> Result<()> {
+            if available.get(key).is_some_and(|&kingdoms| kingdoms & mask != 0) { return Ok(()); }
+            Err(AssetError::Definition(format!("{source} 授予的配方 {key} 不在对应王国的工坊目录中")))
+        };
+        for (index, town) in self.town_trials.iter().enumerate() {
+            let kingdom = 1 << index;
+            for key in &town.monument_recipes {
+                check(&town.kingdom, kingdom, key)?;
+            }
+            for trial in town.trials.iter().flatten() {
+                for key in &trial.recipes {
+                    check(&trial.scene, kingdom, key)?;
+                }
+            }
+        }
+        let workshop = &self.constants.workshop.settings;
+        for (source, recipes) in [("琥珀石氏族", &self.amberstone.shared_recipes),
+            ("地质师", &workshop.geomancer_unlocks), ("泰坦防护", &workshop.titan_ward_unlocks)] {
+            for key in recipes { check(source, u8::MAX, key)?; }
+        }
+        for challenge in self.orc_war.challenges.values() {
+            if let Some((key, _)) = &challenge.unlock { check("兽人战役", u8::MAX, key)?; }
+        }
+        check("哥布林战役", u8::MAX, &self.tribute.aftermath.recipe)
+    }
+}
 
 //职业和分类标识都必须有且只有两段，空段不能充当通配符。
 fn pair(raw: &str) -> Option<(&str, &str)> {

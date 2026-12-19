@@ -1,6 +1,6 @@
 use glam::IVec3;
 mod engineer;
-pub(crate) use engineer::{step_engineer_repair_siege, try_dispatch_engineer_repair};
+pub(crate) use engineer::{EngineerJobs, step_engineer_repair_siege};
 mod meal;
 pub(crate) use meal::{food_rating, take_physical_portion, try_begin_eat};
 mod spoilage;
@@ -59,9 +59,7 @@ pub(crate) fn finish_personal_activity(world: &mut GameWorld, i: usize) {
             }
             return;
         }
-        if let Some(f) = world.furniture.iter_mut().find(|f| f.id == furniture_id && f.occupant_citizen == Some(cid)) {
-            f.occupant_citizen = None;
-        }
+        world.release_fixture(cid, Some(furniture_id));
     }
     //借调期间先按本城归属放下剩余的整件食物，再恢复雇主的搬运任务。
     if world.citizens[i].working_for.is_some() && world.citizens[i].carrying.is_some() {
@@ -111,18 +109,16 @@ pub(crate) fn redirect_furniture_users(world: &mut GameWorld, affected: impl Fn(
 }
 
 //睡觉和救援优先本人专床，主动就医按原版休养动作寻找最近的可用床，并返回到床边的精确路径。
-fn available_bed(world: &GameWorld, start: IVec3, user: usize, for_injury: bool) -> Option<(u32, IVec3, Vec<IVec3>)> {
+fn available_bed(world: &mut GameWorld, start: IVec3, user: usize, for_injury: bool,
+    releasing: Option<u32>) -> Option<(u32, IVec3, Vec<IVec3>)> {
+    world.sync_rest_fixtures();
     let c = &world.citizens[user];
-    //预先收集待搬迁的床位编号，避免逐床扫描所有家具。
-    let relocating: std::collections::HashSet<_> = world.furniture.iter().filter_map(|bp| match bp.delivery {
-        crate::installation::Delivery::Relocating(id) if !bp.built => Some(id),
-        _ => None,
-    }).collect();
     let mut candidates = Vec::new();
-    for f in &world.furniture {
-        if !f.built || f.should_restock || f.owner != c.owner || f.occupant_citizen.is_some() || !f.is_bed
+    for &idx in &world.spatial.beds {
+        let f = &world.furniture[idx];
+        if f.should_restock || f.owner != c.owner
+            || (f.occupant_citizen.is_some() && f.occupant_citizen != releasing)
             || f.reserved_by.is_some() || f.for_travelers || world.traveler_has_bed(f.id) || world.dismantling_fixture(f)
-            || relocating.contains(&f.id)
         {
             continue;
         }
@@ -149,6 +145,12 @@ fn available_bed(world: &GameWorld, start: IVec3, user: usize, for_injury: bool)
     None
 }
 
+//选床和中断旧任务可能改变布局，登记时从最新的床椅表定位。
+fn reserve_bed(world: &mut GameWorld, id: u32, resident: u32) {
+    world.sync_rest_fixtures();
+    world.occupy_fixture(world.spatial.rest_fixtures[&id], resident);
+}
+
 //重新选床时沿用接诊记录，不让在途伤员因一次封路丢掉排队顺序。
 pub(crate) fn reroute_bed(world: &mut GameWorld, i: usize) {
     let c = &world.citizens[i];
@@ -159,12 +161,10 @@ pub(crate) fn reroute_bed(world: &mut GameWorld, i: usize) {
         return;
     }
     let (cid, start) = (c.id, c.cell_pos());
-    if let Some(old) = world.furniture.iter_mut().find(|f| f.id == bed_id && f.occupant_citizen == Some(cid)) {
-        old.occupant_citizen = None;
-    }
+    world.release_fixture(cid, Some(bed_id));
     world.topology.ensure_fresh(&mut world.terrain);
-    if let Some((bed_id, bed_cell, path)) = available_bed(world, start, i, for_injury) {
-        world.furniture.iter_mut().find(|f| f.id == bed_id).unwrap().occupant_citizen = Some(cid);
+    if let Some((bed_id, bed_cell, path)) = available_bed(world, start, i, for_injury, None) {
+        reserve_bed(world, bed_id, cid);
         let c = &mut world.citizens[i];
         c.path = path.into();
         c.task = CitizenTask::SeekBed { bed_id, bed_cell, for_injury };
@@ -185,17 +185,17 @@ pub(crate) fn try_begin_sleep(world: &mut GameWorld, i: usize, for_injury: bool)
         }
         if !world.can_request_medic(i) { return false; }
     }
-    let sleep = &world.resources.sleep_rules().thresholds;
+    let ground_threshold = world.resources.sleep_rules().thresholds.min_sleepiness_to_sleep_on_ground;
     let cid = world.citizens[i].id;
     let start = world.citizens[i].cell_pos();
-    if let Some((bed_id, bed_cell, path)) = available_bed(world, start, i, for_injury) {
+    if let Some((bed_id, bed_cell, path)) = available_bed(world, start, i, for_injury, None) {
         interrupt_citizen_task(world, i, false);
         drop_held_item_now(world, i);
-        world.furniture.iter_mut().find(|f| f.id == bed_id).unwrap().occupant_citizen = Some(cid);
+        reserve_bed(world, bed_id, cid);
         if for_injury { world.commit_medic_request(i); }
         world.citizens[i].path = path.into();
         world.citizens[i].task = CitizenTask::SeekBed { bed_id, bed_cell, for_injury };
-    } else if !for_injury && world.citizens[i].effective_sleepiness(&world.resources) >= sleep.min_sleepiness_to_sleep_on_ground {
+    } else if !for_injury && world.citizens[i].effective_sleepiness(&world.resources) >= ground_threshold {
         interrupt_citizen_task(world, i, false);
         drop_held_item_now(world, i);
         crate::world_gameplay::sleep::begin(world, i, None, false);
@@ -211,11 +211,7 @@ pub(crate) fn release_citizen_personal_locks(world: &mut GameWorld, cid: u32) {
     for town in &mut world.towns {
         town.medic_requests.retain(|id| *id != cid);
     }
-    for f in &mut world.furniture {
-        if f.occupant_citizen == Some(cid) {
-            f.occupant_citizen = None;
-        }
-    }
+    world.release_fixture(cid, None);
     for c in &mut world.citizens {
         if c.rescue_reserved_by == Some(cid) {
             c.rescue_reserved_by = None;
@@ -226,7 +222,9 @@ pub(crate) fn release_citizen_personal_locks(world: &mut GameWorld, cid: u32) {
 //实际躺上病床后才可接受治疗，前往病床的预约不计入休养。
 pub(crate) fn recovery_bed(world: &GameWorld, i: usize) -> Option<&PlacedFurniture> {
     let patient = &world.citizens[i];
-    world.furniture.iter().find(|f| resting_on_bed(world, patient, f))
+    let &idx = world.spatial.occupied_fixtures.get(&patient.id)?;
+    let bed = &world.furniture[idx];
+    resting_on_bed(world, patient, bed).then_some(bed)
 }
 
 //接诊名单与救援交接核对同一张床的占用和病人的实际位置。
@@ -236,8 +234,28 @@ fn resting_on_bed(world: &GameWorld, patient: &crate::Citizen, f: &PlacedFurnitu
         && patient.pos.distance_squared(f.mounted_position(&world.resources)) < 0.01
 }
 
+//只有普通重伤需要在所有治疗结算后复核意志。
+#[derive(Clone, Copy)]
+pub(crate) enum DeathCause { Injury, Starvation, Forced }
+
+//候选按居民顺序记录，倒序移除后只更新一次居民索引和城镇统计。
+pub(crate) fn settle_deaths(world: &mut GameWorld, indices: &[usize], cause: DeathCause) {
+    let before = world.citizens.len();
+    for &i in indices.iter().rev() {
+        if matches!(cause, DeathCause::Injury)
+            && (!world.citizens[i].is_incapacitated() || world.citizens[i].guts > 0.0) { continue; }
+        permanent_death(world, i, cause);
+    }
+    if world.citizens.len() != before {
+        world.spatial.battle_citizens.rebuild(&world.citizens, |c| c.id);
+        world.ledger.mark_dirty();
+        world.refresh_player_summaries();
+    }
+}
+
 //居民去世时归还货物与职业工具，安放墓碑并通知本城。
-pub(crate) fn handle_citizen_permanent_death(world: &mut GameWorld, dead_idx: usize) {
+fn permanent_death(world: &mut GameWorld, dead_idx: usize, cause: DeathCause) {
+    world.clear_critical_alert(dead_idx);
     recovery::stop_assistance(world, dead_idx);
     if world.citizens[dead_idx].job == crate::JobId::Shepherd {
         world.release_trailing_animals(dead_idx);
@@ -281,14 +299,18 @@ pub(crate) fn handle_citizen_permanent_death(world: &mut GameWorld, dead_idx: us
                 "stonehearth:thoughts:violence:townmember_died", "悼念离世的同伴", -10, 168.0);
         }
     }
+    let reason = match cause {
+        DeathCause::Injury => "未能及时得到救治，因重伤去世了。",
+        DeathCause::Starvation => "没能找到足够的食物，饿死了。",
+        DeathCause::Forced => "去世了。",
+    };
     world.push_bulletin(
         BulletinKind::Alert,
-        format!("同伴阵亡：{} 永远离开了城镇", dead.name),
-        format!("未能在流血耗尽前获得救治，人们在倒下之处立起了 {} 的墓碑。", dead.name),
+        format!("{} 永远离开了城镇", dead.name),
+        format!("{} {reason}同伴们在这里立起了一座墓碑。", dead.name),
         None,
         Vec::new(),
     );
     world.bulletins[0].recipient = Some(dead.owner);
     world.bulletins[0].focus_pos = Some(dead.pos.to_array());
-    world.refresh_player_summaries();
 }

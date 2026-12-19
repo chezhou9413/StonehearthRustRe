@@ -34,6 +34,11 @@ fn label(name: &str) -> String {
     sh_assets::i18n::t(&format!("stonehearth.ui.game.show_workshop.{name}"))
 }
 
+//入职即可制作的配方没有额外的等级要求。
+fn level_requirement(level: u8) -> String {
+    if level <= 1 { label("level_requirement_none") } else { format!("{level} 级") }
+}
+
 //各职业的搜索、页签和下单条件在关窗及切换工坊后保留。
 pub(crate) struct WorkshopPage {
     search: String,
@@ -162,12 +167,13 @@ pub fn draw_original_workshop_window(
                 );
             }
             let title_rect = at(82.0, 38.0, 870.0, 62.0);
-            skin::caption(
+            skin::fitted_caption(
                 ui,
                 title_rect,
                 Align2::LEFT_CENTER,
-                &label("workshop_title").replace("[str(job_name)]", &job.localized_label()),
+                &label("workshop_title").replace("[str(job_name)]", world.job_display_name(owner, job)),
                 32.0,
+                16.0,
                 Color32::WHITE,
             );
             let tutorial = crate::ui_tutorial::step(world);

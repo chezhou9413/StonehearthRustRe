@@ -1,12 +1,14 @@
 use glam::IVec2;
 use sh_assets::palette::BiomeKind;
-use sh_assets::vanilla::terrain::{DetailFnParams, TerrainProfile, TreeBandParams};
+use sh_assets::vanilla::VanillaData;
+use sh_assets::vanilla::landmarks::vegetation::Vegetation;
+use sh_assets::vanilla::terrain::{DetailFnParams, TerrainProfile};
 
 use super::{MAP_TILE, OVERVIEW_SIZE, TerrainKind};
 
 // 原版石炉世界网格常量：单瓦片 256×256，宏块 32×32（8×8/瓦片），地貌格 16×16（16×16/瓦片）
 pub const MACRO_BLOCK_SIZE: usize = 32;
-pub const FEATURE_BLOCK_SIZE: usize = 16;
+pub use sh_assets::vanilla::landmarks::vegetation::FEATURE_BLOCK_SIZE;
 pub const TILES_X: usize = OVERVIEW_SIZE[0] / MAP_TILE; // 12
 pub const TILES_Z: usize = OVERVIEW_SIZE[1] / MAP_TILE; // 8
 pub const MICRO_W: usize = TILES_X * (MAP_TILE / MACRO_BLOCK_SIZE) + 1; // 97
@@ -51,11 +53,11 @@ pub enum FeatureCell {
     None,
     WaterShallow,
     WaterDeep,
-    // 树木格：(密度 1..=4, 体型等级 0=小/1=中/2=大)
-    Tree(u8, u8),
-    Berry,
-    Plant,
-    Boulder(u8),
+    //保留森林密度供选址图使用。没有放置项的标记仍会占用地块。
+    Tree(u8, Option<u16>),
+    Thinned(u8),
+    Plant(Option<u16>),
+    Boulder(u16),
 }
 
 impl FeatureCell {
@@ -72,7 +74,7 @@ impl FeatureCell {
     #[inline]
     pub fn forest_density(self) -> u8 {
         match self {
-            Self::Tree(d, _) => d,
+            Self::Tree(d, _) | Self::Thinned(d) => d,
             _ => 0,
         }
     }
@@ -93,8 +95,10 @@ pub struct VanillaWorldBlueprint {
 }
 
 impl VanillaWorldBlueprint {
-    // 按原版 micro_map_generator.lua + landscaper.lua 完整流程生成 12×8 世界蓝图（约 2ms）
-    pub fn generate(seed: u32, biome: BiomeKind, profile: TerrainProfile) -> Self {
+    //按世界种子生成选址和落地共用的地形与植被标记。
+    pub fn generate(seed: u32, biome: BiomeKind, data: &VanillaData) -> Self {
+        let profile = data.terrain[biome as usize];
+        let vegetation = &data.vegetation[biome as usize];
         let mut rng = LcgRng::new(seed ^ 0x5EED_CAFE);
         let centroids = terrain_elevations(profile);
         let mtn_centroids = mountain_elevations(profile);
@@ -175,9 +179,9 @@ impl VanillaWorldBlueprint {
         // 8. 原版 landscaper.lua 特征标记顺序：水域 -> 林木（含沙漠绿洲/极地湖岸聚林） -> 浆果 -> 散生植物 -> 岩石堆
         let mut feature_map = vec![FeatureCell::None; FEAT_W * FEAT_H];
         mark_water_bodies(&elevation_map, &mut feature_map, profile, seed);
-        mark_trees(&elevation_map, &mut feature_map, profile, &mut rng);
-        mark_berries(&elevation_map, &mut feature_map, biome, profile, &mut rng);
-        mark_plants_and_boulders(&elevation_map, &mut feature_map, biome, profile, seed);
+        mark_trees(&elevation_map, &mut feature_map, vegetation, &mut rng);
+        mark_berries(&elevation_map, &mut feature_map, profile, vegetation, &mut rng);
+        mark_scattered(&elevation_map, &mut feature_map, vegetation, seed, &mut rng);
 
         Self {
             seed,
@@ -946,37 +950,32 @@ fn mark_water_bodies(
     }
 }
 
-fn tree_band_for(profile: TerrainProfile, elev: i32) -> TreeBandParams {
-    let t = profile.trees;
-    if elev <= profile.plains_max() {
-        if elev < profile.plains_max() { t.plains_1 } else { t.plains_2 }
-    } else if elev <= profile.foothills_max() {
-        if elev <= profile.hill_base() { t.foothills_1 } else { t.foothills_2 }
-    } else if elev <= profile.mountain_base() {
-        t.mountains_1
-    } else {
-        TreeBandParams { mean: -40.0, std_dev: 0.0, density: 0.0 }
-    }
+//按累计权重选择物种，保留小于一的权重。
+fn choose<'a, T>(items: &'a [(f32, T)], rng: &mut LcgRng) -> Option<&'a T> {
+    let (total, _) = items.last()?;
+    let roll = rng.next_f32() * total;
+    let index = items.partition_point(|(weight, _)| *weight <= roll).min(items.len() - 1);
+    Some(&items[index].1)
 }
 
+//水岸与坡度影响林地密度，抽取树种后再按该树种的阈值决定大小。
 fn mark_trees(
     elevation_map: &[i32],
     feature_map: &mut [FeatureCell],
-    profile: TerrainProfile,
+    vegetation: &Vegetation,
     rng: &mut LcgRng,
 ) {
-    // 严格对齐 landscaper.lua:392-447：高斯噪声 + 湖泊岸边聚林加成 + 10 阶低通平滑形成自然森林与沙漠绿洲
     let mut noise = vec![0.0f32; FEAT_W * FEAT_H];
     for z in 0..FEAT_H {
         for x in 0..FEAT_W {
             let idx = x + z * FEAT_W;
-            let band = tree_band_for(profile, elevation_map[idx]);
+            let band = vegetation.band(elevation_map[idx]).forest;
             let mut mean = band.mean;
             if feature_map[idx].is_water() {
-                mean += profile.trees.water_offset;
+                mean += vegetation.forest_offset.water;
             }
             if !is_flat_elev(elevation_map, x, z, 1) {
-                mean += profile.trees.boundary_offset;
+                mean += vegetation.forest_offset.boundary;
             }
             if x == 0 || z == 0 || x + 1 == FEAT_W || z + 1 == FEAT_H {
                 mean -= 20.0;
@@ -989,116 +988,86 @@ fn mark_trees(
         }
     }
     let density = filter_2d_0125(&noise, FEAT_W, FEAT_H);
-    for z in 0..FEAT_H {
-        for x in 0..FEAT_W {
-            let idx = x + z * FEAT_W;
-            if feature_map[idx] != FeatureCell::None {
-                continue;
-            }
-            let val = density[idx];
-            if val > 0.0 {
-                let band = tree_band_for(profile, elevation_map[idx]);
-                if band.density > 0.01 {
-                    let level = ((val / 7.5).ceil() as i32).clamp(1, 4) as u8;
-                    let size_tier = if val > 14.0 { 2 } else if val > 6.0 { 1 } else { 0 };
-                    feature_map[idx] = FeatureCell::Tree(level, size_tier);
-                }
-            }
+    for (idx, &value) in density.iter().enumerate() {
+        if feature_map[idx] != FeatureCell::None || value <= 0.0 { continue; }
+        let band = vegetation.band(elevation_map[idx]);
+        let Some(tree) = choose(&band.trees, rng) else { continue; };
+        let size = tree.sizes.partition_point(|(min, _)| *min <= value.round()) - 1;
+        let mut site = tree.sizes[size].1;
+        if let Some((percent, ancient)) = tree.ancient
+            && size + 1 == tree.sizes.len() && rng.next_f32() * 100.0 < percent {
+            site = Some(ancient);
+        }
+        let level = ((value / 7.5).ceil() as i32).clamp(1, 4) as u8;
+        if rng.next_f32() < band.forest.density {
+            feature_map[idx] = FeatureCell::Tree(level, site);
+        } else if band.forest.density > 0.5 {
+            //密林疏伐留下的空位不再填充浆果和草本。
+            feature_map[idx] = FeatureCell::Thinned(level);
         }
     }
 }
 
+//浆果使用较窄的六阶滤波，允许出现在丘陵，避开谷地和山地。
 fn mark_berries(
     elevation_map: &[i32],
     feature_map: &mut [FeatureCell],
-    biome: BiomeKind,
     profile: TerrainProfile,
+    vegetation: &Vegetation,
     rng: &mut LcgRng,
 ) {
-    let (base_mean, tree_offset, boundary_offset) = match biome {
-        BiomeKind::Temperate => (-40.0, 100.0, -10.0),
-        BiomeKind::Desert => (-50.0, 50.0, -20.0),
-        BiomeKind::Arctic => (-40.0, 100.0, 0.0),
-    };
+    const KERNEL_050_6: [f32; 7] = [
+        -0.008724918, 0.00031118345, 0.25193834, 0.5129508, 0.25193834, 0.00031118345, -0.008724918,
+    ];
+    let berry = &vegetation.berries;
     let mut noise = vec![0.0f32; FEAT_W * FEAT_H];
     for z in 0..FEAT_H {
         for x in 0..FEAT_W {
             let idx = x + z * FEAT_W;
-            let mut mean = base_mean;
-            if feature_map[idx].is_tree() {
-                mean += tree_offset;
-            }
-            if !is_flat_elev(elevation_map, x, z, 1) {
-                mean += boundary_offset;
-            }
-            noise[idx] = rng.gaussian(mean, 30.0);
+            let mut mean = berry.mean;
+            if feature_map[idx].is_tree() { mean += vegetation.tree_offset; }
+            if feature_map[idx].is_water() { mean += berry.mean_offset.water; }
+            if !is_flat_elev(elevation_map, x, z, 1) { mean += berry.mean_offset.boundary; }
+            noise[idx] = rng.gaussian(mean, berry.std_dev);
         }
     }
-    let filtered = filter_2d_0125(&noise, FEAT_W, FEAT_H);
-    for z in 0..FEAT_H {
-        for x in 0..FEAT_W {
-            let idx = x + z * FEAT_W;
-            if feature_map[idx] != FeatureCell::None {
-                continue;
-            }
-            let kind = terrain_kind(profile, elevation_map[idx]);
-            let allowed = match biome {
-                BiomeKind::Desert => matches!(kind, TerrainKind::Plains | TerrainKind::Foothills),
-                _ => kind == TerrainKind::Plains && elevation_map[idx] == profile.plains_max(),
-            };
-            if allowed && filtered[idx] > 4.0 {
-                feature_map[idx] = FeatureCell::Berry;
-            }
+    let filtered = filter_2d(&noise, FEAT_W, FEAT_H, &KERNEL_050_6);
+    for (idx, &value) in filtered.iter().enumerate() {
+        let height = elevation_map[idx];
+        if feature_map[idx] == FeatureCell::None && value > 0.0
+            && height > profile.height_base + profile.plains.step_size && height <= profile.foothills_max() {
+            feature_map[idx] = FeatureCell::Plant(vegetation.berry_site);
         }
     }
 }
 
-fn mark_plants_and_boulders(
+//植物和岩石各自扰动采样点。先完成所有植物的抽取，再在余下的空格中放置岩石。
+fn mark_scattered(
     elevation_map: &[i32],
     feature_map: &mut [FeatureCell],
-    biome: BiomeKind,
-    profile: TerrainProfile,
+    vegetation: &Vegetation,
     seed: u32,
+    rng: &mut LcgRng,
 ) {
-    for z in 0..FEAT_H {
-        for x in 0..FEAT_W {
-            let idx = x + z * FEAT_W;
-            if feature_map[idx] != FeatureCell::None {
-                continue;
-            }
-            let elev = elevation_map[idx];
-            let kind = terrain_kind(profile, elev);
-            let plant_prob = match (biome, kind) {
-                (BiomeKind::Desert, TerrainKind::Plains) => 0.42,
-                (BiomeKind::Desert, TerrainKind::Foothills) => 0.35,
-                (BiomeKind::Temperate, TerrainKind::Plains) if elev == profile.plains_max() => 0.35,
-                (BiomeKind::Temperate, TerrainKind::Foothills) => 0.35,
-                (BiomeKind::Arctic, TerrainKind::Plains) => 0.35,
-                (BiomeKind::Arctic, TerrainKind::Foothills) => 0.55,
-                _ => 0.0,
-            };
-            let pv = (plant_prob - 0.5)
-                + proportional_simplex_noise(3, 0.2, 4.0, 0.0, 1.0, 1.0, seed.wrapping_add(811), x as f32, z as f32);
-            if pv > 0.0 {
-                feature_map[idx] = FeatureCell::Plant;
-                continue;
-            }
-            let boulder_prob = match (biome, kind) {
-                (_, TerrainKind::Plains) if elev < profile.plains_max() => 0.0,
-                (BiomeKind::Desert, TerrainKind::Plains) => 0.42,
-                (BiomeKind::Desert, TerrainKind::Foothills) => 0.35,
-                (BiomeKind::Arctic, TerrainKind::Plains) => 0.25,
-                (BiomeKind::Arctic, TerrainKind::Foothills) => 0.20,
-                (BiomeKind::Temperate, TerrainKind::Plains) => 0.32,
-                (BiomeKind::Temperate, TerrainKind::Foothills) => 0.22,
-                (_, TerrainKind::Mountains) => 0.20,
-                _ => 0.0,
-            };
-            let bv = (boulder_prob - 0.5)
-                + proportional_simplex_noise(3, 0.2, 4.0, 0.0, 1.0, 1.0, seed.wrapping_add(977), x as f32, z as f32);
-            if bv > 0.0 {
-                let tier = if bv > 0.22 { 2 } else if bv > 0.10 { 1 } else { 0 };
-                feature_map[idx] = FeatureCell::Boulder(tier);
+    for rocks in [false, true] {
+        for (idx, feature) in feature_map.iter_mut().enumerate() {
+            if *feature != FeatureCell::None { continue; }
+            let band = vegetation.band(elevation_map[idx]);
+            let params = if rocks { band.boulders } else { band.scattered };
+            let mut sample = |cell: usize| (cell * FEATURE_BLOCK_SIZE + 2 + rng.range_usize(FEATURE_BLOCK_SIZE - 2)) as f32;
+            let x = sample(idx % FEAT_W);
+            let z = sample(idx / FEAT_W);
+            let noise = proportional_simplex_noise(3, 0.2, 4.0, 0.0, 1.0, 1.0, seed, x, z);
+            let value = noise + params.probability - 0.5;
+            if value <= 0.0 || rng.next_f32() >= params.density { continue; }
+            if rocks {
+                let [small, medium] = vegetation.rock_cutoffs;
+                let variant = if value < params.probability * small { 0 }
+                    else if value < params.probability * medium { 1 + rng.range_usize(3) }
+                    else { 4 + rng.range_usize(2) };
+                *feature = FeatureCell::Boulder(vegetation.rock_sites[variant]);
+            } else if let Some(&site) = choose(&band.plants, rng) {
+                *feature = FeatureCell::Plant(site);
             }
         }
     }
@@ -1109,7 +1078,12 @@ fn mark_plants_and_boulders(
 // -----------------------------------------------------------------------------
 
 fn filter_2d_0125(src: &[f32], w: usize, h: usize) -> Vec<f32> {
-    let half = KERNEL_0125_10.len() as i32 / 2;
+    filter_2d(src, w, h, &KERNEL_0125_10)
+}
+
+//按给定卷积核平滑行列，边缘只归一化实际落在图内的采样。
+fn filter_2d(src: &[f32], w: usize, h: usize, kernel: &[f32]) -> Vec<f32> {
+    let half = kernel.len() as i32 / 2;
     let mut temp = vec![0.0f32; w * h];
     let mut dst = vec![0.0f32; w * h];
 
@@ -1119,7 +1093,7 @@ fn filter_2d_0125(src: &[f32], w: usize, h: usize) -> Vec<f32> {
         for x in 0..w {
             let mut sum = 0.0f32;
             let mut wsum = 0.0f32;
-            for (k, &kw) in KERNEL_0125_10.iter().enumerate() {
+            for (k, &kw) in kernel.iter().enumerate() {
                 let sx = x as i32 + k as i32 - half;
                 if sx >= 0 && sx < w as i32 {
                     sum += src[row + sx as usize] * kw;
@@ -1134,7 +1108,7 @@ fn filter_2d_0125(src: &[f32], w: usize, h: usize) -> Vec<f32> {
         for y in 0..h {
             let mut sum = 0.0f32;
             let mut wsum = 0.0f32;
-            for (k, &kw) in KERNEL_0125_10.iter().enumerate() {
+            for (k, &kw) in kernel.iter().enumerate() {
                 let sy = y as i32 + k as i32 - half;
                 if sy >= 0 && sy < h as i32 {
                     sum += temp[sy as usize * w + x] * kw;

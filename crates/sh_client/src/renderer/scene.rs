@@ -128,14 +128,10 @@ impl SceneIndex {
     //场景边界既覆盖绘制使用的球体，也覆盖鼠标拾取的碰撞体。
     pub fn sync(&mut self, world: &GameWorld, assets: &AssetDatabase, models: &ModelCache) {
         let layout = &world.spatial.layout;
-        self.nodes.sync(&world.harvest_nodes, layout.nodes, 0, |node| {
+        self.nodes.sync(&world.harvest_nodes, layout.nodes, models.landscape_revision(), |node| {
             let r = match node.kind {
-                HarvestKind::Flora { .. } => {
-                    let mesh = models.harvest_mesh(node.kind, node.depleted, world.season);
-                    mesh.model_min.abs().max(mesh.model_max.abs()).length() * node.scale
-                }
+                HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } => models.harvest_radius(node),
                 HarvestKind::OakTree(_) => 15.0 * node.scale,
-                HarvestKind::Boulder(_) => 4.0,
                 _ => 3.0,
             };
             let center = node.pos + Vec3::Y * (r * 0.45);

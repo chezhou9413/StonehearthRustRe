@@ -112,6 +112,13 @@ pub struct FarmZone {
     pub size_xz: IVec2,
 }
 
+impl FarmZone {
+    //等级只限制选种。确定品种后，本城的其他农夫也能接手播种和补种。
+    fn sowing_crop(&self, world: &GameWorld) -> Option<CropId> {
+        self.crop.filter(|&id| world.crop_known(self.owner, &world.crops.get(id).key))
+    }
+}
+
 //农田管理面板同时展示当前选种和田里仍在生长的作物。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FarmZoneStats {
@@ -158,12 +165,6 @@ impl GameWorld {
         self.set_field_choice(idx, crop)
     }
 
-    //从领到任务至挥锄结束期间，换种、休耕和农夫转职都可能改变播种条件。
-    fn can_sow(&self, zone: u32, owner: u8) -> bool {
-        self.farm_zones.iter().find(|z| z.id == zone && z.owner == owner)
-            .and_then(|z| z.crop).is_some_and(|crop| self.is_crop_available_for(owner, crop))
-    }
-
     //从起点逐行收窄可选范围，取离鼠标最近且整块同高的矩形终点。
     pub fn farm_endpoint(&self, start: IVec2, end: IVec2) -> Option<IVec2> {
         if start.x.abs_diff(end.x) > 10 || start.y.abs_diff(end.y) > 10 { return None; }
@@ -198,14 +199,18 @@ impl GameWorld {
     }
 }
 
+//划田时按递增的区域编号整块追加，撤田只移除整块，续作和面板都只查当前田的地块。
+fn plot_indices(plots: &[FarmPlotCell], zone_id: u32) -> std::ops::Range<usize> {
+    let first = plots.partition_point(|p| p.zone_id < zone_id);
+    let len = plots[first..].partition_point(|p| p.zone_id == zone_id);
+    first..first + len
+}
+
 //选中农田时在同一次遍历中收集生长和阻塞情况。
 fn collect_stats(plots: &[FarmPlotCell], zone_id: u32, mut inspect: impl FnMut(&FarmPlotCell, &mut FarmZoneStats)) -> FarmZoneStats {
     let mut stats = FarmZoneStats::default();
     let mut sum = Vec3::ZERO;
-    for plot in plots {
-        if plot.zone_id != zone_id {
-            continue;
-        }
+    for plot in &plots[plot_indices(plots, zone_id)] {
         stats.total_cells += 1;
         stats.reserved_cells += usize::from(plot.reserved_by.is_some());
         inspect(plot, &mut stats);

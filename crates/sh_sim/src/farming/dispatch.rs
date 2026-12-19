@@ -41,7 +41,6 @@ impl FieldJobs {
     pub(crate) fn collect(world: &GameWorld, basket: Option<(u8, ResourceId)>) -> Self {
         let _timing = sh_assets::profile::subsystem("农田调度", concat!(module_path!(), "::collect"));
         let mut jobs = Self::default();
-        let mut levels = [None; MAX_TOWNS];
         let mut plans = HashMap::new();
         for (zone, z) in world.farm_zones.iter().enumerate() {
             if basket.is_some_and(|(owner, _)| z.owner != owner) { continue; }
@@ -60,16 +59,11 @@ impl FieldJobs {
             } else if let FarmPlotState::Mature { crop, .. } = plot.state {
                 jobs.needs[plot.owner as usize].entry(world.crops.get(crop).drop_resource).or_default();
             }
-            //只有真正空出播种格才查农夫等级，生长期、收割期和休耕田不扫描全城居民。
+            //有空垄时才查本田选种，一轮派工只查一次。
             if matches!(plot.state, FarmPlotState::TilledEmpty) {
                 if plot.is_furrow { continue; }
                 let zone = &world.farm_zones[field.zone];
-                let ready = field.ready.get_or_insert_with(|| zone.crop.is_some_and(|id| {
-                    let crop = world.crops.get(id);
-                    world.crop_known(zone.owner, &crop.key) && (crop.level_requirement == 0 ||
-                        *levels[zone.owner as usize].get_or_insert_with(|| world.max_farmer_level(zone.owner)) >= crop.level_requirement)
-                }));
-                if !*ready { continue; }
+                if !*field.ready.get_or_insert_with(|| zone.sowing_crop(world).is_some()) { continue; }
             }
             if let Some(kind) = plot.pending_work(true, plot.soil_block(world).is_some()) {
                 let owner = plot.owner as usize;
@@ -87,6 +81,14 @@ impl FieldJobs {
         self.work.iter().all(Vec::is_empty)
     }
 
+    //成熟和枯萎地块按采收派工，空田才需要能翻土播种的农夫。
+    pub(crate) fn priority(&self, owner: u8, harvest_only: bool) -> Option<f32> {
+        let town = owner as usize;
+        if self.harvest[town] { Some(1.0) }
+        else if !harvest_only && !self.work[town].is_empty() { Some(0.0) }
+        else { None }
+    }
+
     //普通派工和提前复工共用本轮的缺货量、仓储限制和田格预约。
     pub(crate) fn offer(&mut self, world: &GameWorld, i: usize, harvest_only: bool,
                         demand: &mut HashMap<u8, HarvestDemand>)
@@ -94,7 +96,7 @@ impl FieldJobs {
         let _timing = sh_assets::profile::function(concat!(module_path!(), "::offer"));
         let worker = &world.citizens[i];
         let owner = worker.owner;
-        if self.work[owner as usize].is_empty() || harvest_only && !self.harvest[owner as usize] { return None; }
+        self.priority(owner, harvest_only)?;
         //各地采收能满足的口粮缺口不同，同种产物在本次选田时只查一次。
         let needs = &mut self.needs[owner as usize];
         if needs.len() > 1 && !world.town(owner).inventory_full() {

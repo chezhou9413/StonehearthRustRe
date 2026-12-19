@@ -26,7 +26,7 @@ use crate::world::GameWorld;
 
 //单文件原子存档头包括魔数、格式版本和压缩载荷的校验值。
 pub const SAVE_MAGIC: [u8; 4] = *b"SHSV";
-pub const SAVE_FORMAT_VERSION: u32 = 1;
+pub const SAVE_FORMAT_VERSION: u32 = 3;
 const MAX_META_BYTES: usize = 256 * 1024;
 const MAX_DECOMPRESSED_SAVE_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -66,7 +66,6 @@ pub struct SaveSlotMeta {
 pub struct SavedWorldBlob {
     meta: SaveSlotMeta,
     catalog: sh_assets::defs::CatalogKeys,
-    rule_progress: HashMap<String, u32>,
     mod_state: crate::ModState,
     //扩展产生的后续事件只交给下一模拟步，不重放声音或网络通知。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -90,7 +89,7 @@ pub struct SavedWorldBlob {
     water_queue: VecDeque<IVec3>,
     water_tick_accum: f32,
     water_ticks: u64,
-    wetting: Vec<(IVec3, u64)>,
+    wetting: Vec<([i32; 3], u64)>,
     terrain_patches: Vec<crate::geomancy::TerrainPatch>,
     world_seed: u32,
     game_mode_idx: u8,
@@ -119,7 +118,6 @@ pub struct SavedWorldBlob {
     enemy_memory: crate::nav::FastIdMap<crate::combat::defense::EnemyMemory>,
     enemy_camps: Vec<EnemyCamp>,
     campaigns: CampaignState,
-    gm: crate::gm::GmGraphRunner,
     wild_critters: Vec<crate::ecology::WildCritter>,
     wildlife: crate::wildlife::Wildlife,
     #[serde(default)]
@@ -203,7 +201,6 @@ pub fn prepare_save_payload(
     SavedWorldBlob {
         meta,
         catalog: sh_assets::defs::CatalogKeys::capture(&world.resources, &world.crops),
-        rule_progress: world.rule_progress.clone(),
         mod_state: world.mod_state.clone(),
         pending_mod_events: world.pending_mod_events.clone(),
         sim_time: world.sim_time,
@@ -257,9 +254,8 @@ pub fn prepare_save_payload(
         enemy_memory: world.enemy_memory.clone(),
         enemy_camps: world.enemy_camps.clone(),
         campaigns: world.campaigns.clone(),
-        gm: world.gm.clone(),
         wild_critters: world.wild_critters.clone(),
-        wildlife: world.wildlife.clone(),
+        wildlife: world.wildlife.snapshot(),
         travelers: world.travelers.clone(),
         traders: world.traders.clone(),
         bulletins: world.bulletins.clone(),
@@ -382,9 +378,8 @@ pub fn load_world_from_slot(
     //重建门洞时需要知道龙王营地的闸门是否已被击毁。
     world.campaigns = blob.campaigns;
     world.mod_state = blob.mod_state;
-    world.apply_domain_snapshot(blob.domain);
+    world.apply_domain_snapshot(blob.domain)?;
 
-    world.rule_progress = blob.rule_progress;
     world.pending_mod_events = blob.pending_mod_events;
     world.sim_time = blob.sim_time;
     world.tick_count = blob.tick_count;
@@ -424,12 +419,12 @@ pub fn load_world_from_slot(
     }
     world.wild_critters = blob.wild_critters;
     world.wildlife = blob.wildlife;
+    world.index_scenery()?;
     world.travelers = blob.travelers;
     world.hostiles = blob.hostiles;
     world.melee_strikes = blob.melee_strikes;
     world.enemy_memory = blob.enemy_memory;
     world.enemy_camps = blob.enemy_camps;
-    world.gm = blob.gm;
     world.traders = blob.traders;
     world.bulletins = blob.bulletins;
     world.pending_trades = blob.pending_trades;

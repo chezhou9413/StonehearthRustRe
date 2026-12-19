@@ -352,7 +352,7 @@ pub fn draw_stress_report_modal(
     let full_uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
 
     let snap = bench.snapshot;
-    let (fps_min, fps_max, fps_low1) = bench.fps_min_max_low1();
+    let (fps_min, fps_max, fps_low1, fps_low01) = bench.fps_range_and_lows();
     let (tps_min, tps_max) = bench.tps_min_max();
 
     let response = egui::Modal::new(egui::Id::new("stonehearth_stress_report_modal"))
@@ -414,7 +414,7 @@ pub fn draw_stress_report_modal(
                         (
                             "平均 FPS",
                             format!("{:.1}", bench.avg_fps()),
-                            format!("1% Low: {:.1} FPS", fps_low1),
+                            format!("1% / 0.1% Low　{fps_low1:.1} / {fps_low01:.1}"),
                             format!("最低 {:.1} / 最高 {:.1}", fps_min, fps_max),
                             Color32::from_rgb(0xff, 0xe1, 0x56),
                             true,

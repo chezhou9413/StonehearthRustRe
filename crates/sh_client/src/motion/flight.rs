@@ -9,7 +9,7 @@ pub(crate) struct FlightPose {
     pub id: u32,
     pub kind: ProjectileKind,
     pub contact: bool,
-    pub start: Vec3,
+    pub start: Option<Vec3>,
     pub pos: Vec3,
     pub rotation: Quat,
     pub age: f32,
@@ -118,7 +118,8 @@ impl RenderMotion {
             let (start, from, begin) = self.flight_origin(item.id, pos, world.sim_time);
             if time < item.launched_at || time < begin { continue; }
             let mut pose = FlightPose {
-                id: item.id, kind: item.kind, contact: false, start, pos, rotation: Quat::IDENTITY,
+                id: item.id, kind: item.kind, contact: false, start: world.terrain_visible(start).then_some(start),
+                pos, rotation: Quat::IDENTITY,
                 age: time - item.launched_at, ended_ago: None, turn: None,
             };
             //在途实体的速度取自最近一次定步推进，可以还原这一步的起点。
@@ -128,19 +129,20 @@ impl RenderMotion {
             let turns = self.flight_turns.get(&item.id).map_or(&[][..], Vec::as_slice);
             pose.sample((from, begin), turns, last, world.sim_time, time, elapsed);
             if pos == from && begin == world.sim_time { pose.rotation = rotation(vel); }
-            self.flights.push(pose);
+            if world.terrain_visible(pose.pos) { self.flights.push(pose); }
         }
         self.endings.retain(|e| {
             if time < e.begin && time < e.end { return true; }
             let arrived = time >= e.end;
             let mut pose = FlightPose {
-                id: e.id, kind: e.kind, contact: arrived && e.contact, start: e.start, pos: e.pos,
+                id: e.id, kind: e.kind, contact: arrived && e.contact,
+                start: world.terrain_visible(e.start).then_some(e.start), pos: e.pos,
                 rotation: Quat::IDENTITY, age: time.min(e.end) - e.launched_at,
                 ended_ago: arrived.then_some(time - e.end), turn: None,
             };
             let turns = self.flight_turns.get(&e.id).map_or(&[][..], Vec::as_slice);
             pose.sample((e.from, e.begin), turns, (e.last, e.last_at), e.end, time, elapsed);
-            self.flights.push(pose);
+            if world.terrain_visible(pose.pos) { self.flights.push(pose); }
             !arrived || elapsed <= 0.0
         });
     }
@@ -151,7 +153,7 @@ impl RenderMotion {
         self.burning_wildlife.clear();
         self.hostiles.clear();
         for (index, m) in world.hostiles.iter().enumerate() {
-            if m.hp <= 0.0 { continue; }
+            if m.hp <= 0.0 || !world.hostile_in_view(m) { continue; }
             self.hostiles.insert(m.id, index);
             if let Some(age) = m.buffs.burn_age(time) {
                 let pose = self.sample(m.id, Pose::hostile(m));
@@ -159,20 +161,20 @@ impl RenderMotion {
             }
         }
         for (m, at) in &world.flight_removals.hostiles {
-            if let Some(age) = m.buffs.burn_age(time)
+            if world.hostile_in_view(m) && let Some(age) = m.buffs.burn_age(time)
                 && let Some(pose) = self.sample_before_impact(m.id, Pose::hostile(m), *at, time)
             {
                 self.burning_hostiles.push((m.id, pose.pos, age));
             }
         }
         for w in &world.wild_critters {
-            if let Some(age) = w.burn_age(time) {
+            if let Some(age) = w.burn_age(time) && world.wildlife_in_view(w) {
                 let pose = self.sample(w.id, Pose::moving(w.pos, w.yaw, w.anim_time, w.moving));
                 self.burning_wildlife.push((w.id, pose.pos, age));
             }
         }
         for (w, at) in &world.flight_removals.wildlife {
-            if let Some(age) = w.burn_age(time)
+            if let Some(age) = w.burn_age(time) && world.wildlife_in_view(w)
                 && let Some(pose) = self.sample_before_impact(w.id, Pose::moving(w.pos, w.yaw, w.anim_time, w.moving), *at, time)
             {
                 self.burning_wildlife.push((w.id, pose.pos, age));

@@ -521,7 +521,7 @@ pub fn draw_mods_panel(
                                 if let Some(sel) = ui_state.mod_selected_ns.as_deref().and_then(find_mod) {
                                     ui.label(RichText::new(&sel.display_name).font(control_font(20.0)).color(Color32::from_rgb(110, 44, 18)));
                                     let fmt = match (sel.is_core, sel.is_smod) {
-                                        (true, true) => "外部主包 · 只读",
+                                        (true, true) => "本体资源包 · 只读",
                                         (true, false) => "项目核心",
                                         (false, true) => ".smod 归档",
                                         (false, false) => "本地文件夹",

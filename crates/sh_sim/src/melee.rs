@@ -99,7 +99,7 @@ impl GameWorld {
             let pierce = m.stats.pierce;
             if let CombatTarget::Siege(target) = s.target {
                 if s.remaining > 0.0001 { return true; }
-                if self.campaigns.tribute.raid_order(m.id).is_some_and(|(_, leaving, _)| leaving) { return false; }
+                if m.raid_order(&self.towns).is_some_and(|(_, leaving, _)| leaving) { return false; }
                 let Some(pos) = self.siege_position(target) else { return false };
                 let reach = m.range(self.resources.vanilla.as_ref().expect("近战需要怪物模板"));
                 let point = pos + Vec3::Y;

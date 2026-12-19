@@ -1,161 +1,77 @@
 use sh_assets::defs::{ResourceCatalog, ResourceId};
-use sh_assets::vanilla::MaterialMask;
 
-use crate::building::PlacedFurniture;
-use crate::resources::DroppedItem;
-use crate::storage::containers::{FoodState, ItemQuality};
+use super::ItemQuality;
+use crate::{GameWorld, JobId, MAX_TOWNS, town::TownScores};
 
-// 城镇增量总账（O(1) 查询物品余量、材质余量、食物分、净值与总容量，消除每帧全表扫描）
+//全量盘点只使用分城库存。施工期间另记尚未入账的整件消耗。
 #[derive(Debug, Clone)]
 pub struct TownInventoryLedger {
-    pub dirty: bool,
-    pub total_by_res: Vec<u32>,
-    pub stored_by_res: Vec<u32>,
-    pub loose_by_res: Vec<u32>,
-    pub material_counts: [u32; 64],
-    pub stored_item_count: usize,
-    pub edibles_score: u32,
-    pub net_worth_items: u32,
-    pub net_worth_buildings: u32,
-    pub net_worth_gold: u32,
-    pub total_net_worth: u32,
-    pub has_any_cooked_food: bool,
-    pub has_any_raw_food: bool,
+    dirty: bool,
+    spent: [TownScores; MAX_TOWNS],
 }
 
 impl Default for TownInventoryLedger {
     fn default() -> Self {
-        Self {
-            dirty: true,
-            total_by_res: Vec::new(),
-            stored_by_res: Vec::new(),
-            loose_by_res: Vec::new(),
-            material_counts: [0; 64],
-            stored_item_count: 0,
-            edibles_score: 0,
-            net_worth_items: 0,
-            net_worth_buildings: 0,
-            net_worth_gold: 0,
-            total_net_worth: 0,
-            has_any_cooked_food: false,
-            has_any_raw_food: false,
-        }
+        Self { dirty: true, spent: [TownScores::default(); MAX_TOWNS] }
     }
 }
 
 impl TownInventoryLedger {
-    #[inline]
+    //物品增减或归属改变后，在下一个模拟步统一盘点。
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
     }
 
-    // 在数据发生变更时刷新总账（未脏时直接 O(1) 返回）
-    pub fn ensure_fresh(
-        &mut self,
-        resources: &ResourceCatalog,
-        dropped_items: &[DroppedItem],
-        furniture: &[PlacedFurniture],
-        building_worth: u32,
-        gold: u32,
-    ) {
-        let _timing = sh_assets::profile::subsystem("库存统计", concat!(module_path!(), "::ensure_fresh"));
-        let n_res = resources.len();
-        if !self.dirty && self.total_by_res.len() == n_res {
-            if self.net_worth_gold != gold {
-                self.total_net_worth = self.total_net_worth.saturating_sub(self.net_worth_gold).saturating_add(gold);
-                self.net_worth_gold = gold;
-            }
-            return;
-        }
+    //完整盘点已经包含此前消耗的材料，不能再扣一次。
+    pub(crate) fn reconciled(&mut self) {
         self.dirty = false;
-        self.total_by_res.clear();
-        self.total_by_res.resize(n_res, 0);
-        self.stored_by_res.clear();
-        self.stored_by_res.resize(n_res, 0);
-        self.loose_by_res.clear();
-        self.loose_by_res.resize(n_res, 0);
-        self.material_counts = [0; 64];
-        self.stored_item_count = 0;
-        self.edibles_score = 0;
-        self.has_any_cooked_food = false;
-        self.has_any_raw_food = false;
-
-        let mut item_worth_sum = 0.0f32;
-        let total_by_res = &mut self.total_by_res;
-        let stored_by_res = &mut self.stored_by_res;
-        let loose_by_res = &mut self.loose_by_res;
-        let stored_item_count = &mut self.stored_item_count;
-        let material_counts = &mut self.material_counts;
-        let edibles_score = &mut self.edibles_score;
-        let has_any_cooked_food = &mut self.has_any_cooked_food;
-        let has_any_raw_food = &mut self.has_any_raw_food;
-
-        let mut fragment_slots = 0;
-        let mut add_item = |kind: ResourceId, quality: ItemQuality, is_stored: bool, quantity: u16, food: FoodState| {
-            let idx = kind.0 as usize;
-            let count = u32::from(quantity);
-            if idx >= n_res {
-                return;
-            }
-            total_by_res[idx] += count;
-            if is_stored {
-                stored_by_res[idx] += count;
-                *stored_item_count += quantity as usize;
-            } else {
-                loose_by_res[idx] += count;
-            }
-            let def = resources.get(kind);
-            let mut m = def.meta.material_mask.0;
-            while m != 0 {
-                let b = m.trailing_zeros() as usize;
-                material_counts[b] += count;
-                m &= m - 1;
-            }
-            if food.portions > 0 && let Some(spec) = &def.meta.food {
-                //同一组只可能打开第一篮，其余各篮仍保留装篮时的份数。
-                *edibles_score += u32::from(food.portions) + (count - 1) * u32::from(food.full_portions(spec));
-                if def.meta.material_mask.intersects(MaterialMask(MaterialMask::PREPARED_FOOD)) {
-                    *has_any_cooked_food = true;
-                } else {
-                    *has_any_raw_food = true;
-                }
-            }
-            // 原版口径：基础资源（木/石/黏土/矿石/纤维）与食物不计入城镇净值
-            if def.meta.raw_category != "food" {
-                item_worth_sum += quality.inventory_score(resources, &def.meta) as f32 * count as f32;
-            }
-        };
-
-        for item in dropped_items {
-            if item.build_voxels > 0 { fragment_slots += usize::from(item.stored_slot.is_some()); continue; }
-            add_item(item.kind, item.quality, item.stored_slot.is_some(), 1, item.food);
-        }
-        let mut furn_worth_sum = 0.0f32;
-        for f in furniture {
-            if let Some(def) = resources.find(&f.uri).map(|id| resources.get(id))
-                && def.meta.raw_category != "food" && f.delivery == crate::installation::Delivery::OnSite
-            {
-                furn_worth_sum += f.quality.inventory_score(resources, &def.meta) as f32;
-            }
-            if let Some(st) = &f.storage {
-                for ci in &st.items {
-                    if ci.build_voxels > 0 { fragment_slots += 1; continue; }
-                    add_item(ci.resource_id(), ci.quality, true, ci.stacks_left, ci.food);
-                }
-            }
-        }
-        //余料占据真实货位，不能当成一整件出售或投入生产。
-        self.stored_item_count += fragment_slots;
-        item_worth_sum += furn_worth_sum;
-
-        self.net_worth_items = item_worth_sum.round() as u32;
-        self.net_worth_buildings = building_worth;
-        self.net_worth_gold = gold;
-        self.total_net_worth = self.net_worth_items + self.net_worth_buildings + self.net_worth_gold;
+        self.spent.fill(TownScores::default());
     }
 
-    #[inline]
-    pub fn count(&self, id: ResourceId) -> u32 {
-        self.total_by_res.get(id.0 as usize).copied().unwrap_or(0)
+    //整料第一次使用后变成余料，之后的砌筑只改变建筑价值。
+    pub(crate) fn spend_material(&mut self, owner: u8, resources: &ResourceCatalog, id: ResourceId, quality: ItemQuality) {
+        if self.dirty { return; }
+        //若扩展建材本身提供城镇祝福，需重新判断是否还持有同类信物。
+        if resources.get(id).meta.town_bonus.is_some() {
+            self.mark_dirty();
+            return;
+        }
+        let spent = &mut self.spent[owner as usize];
+        spent.items += 1;
+        spent.add_item_worth(resources, id, quality, 1);
+    }
+}
+
+impl GameWorld {
+    //普通砌筑直接使用构件索引的最新总价，农牧和人口仍按每秒更新。
+    pub(crate) fn settle_inventory(&mut self) {
+        let _timing = sh_assets::profile::subsystem("库存统计", concat!(module_path!(), "::settle_inventory"));
+        if self.ledger.dirty || self.tick_count % 20 == 1 {
+            self.refresh_player_summaries();
+            return;
+        }
+        for player in &mut self.players {
+            let i = player.player_id as usize;
+            let town = &mut self.towns[i];
+            let built = self.spatial.buildings.worth[i];
+            let spent = &mut self.ledger.spent[i];
+            if spent.items == 0 && town.scores.buildings == built { continue; }
+            //刚收获并直接投入施工的物品可能尚未计入上次盘点，此时按实物结账。
+            if spent.items > town.scores.items || spent.inventory > town.scores.inventory || spent.edibles > town.scores.edibles {
+                self.refresh_player_summaries();
+                return;
+            }
+            let was_full = town.inventory_full();
+            town.scores.items -= spent.items;
+            town.scores.inventory -= spent.inventory;
+            town.scores.edibles -= spent.edibles;
+            *spent = TownScores::default();
+            town.scores.buildings = built;
+            player.net_worth = town.scores.net_worth();
+            if was_full && !town.inventory_full() {
+                self.farm_requests[i] = true;
+                self.job_requests[i].insert(JobId::Trapper);
+            }
+        }
     }
 }

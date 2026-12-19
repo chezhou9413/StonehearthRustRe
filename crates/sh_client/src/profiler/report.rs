@@ -1,16 +1,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use serde::Serialize;
-use sh_assets::profile::{Batch, Stat};
+use sh_assets::profile::{Batch, Stat, WaterSource};
 use sh_sim::{CitizenTask, GameWorld};
 
-//按 0.1 毫秒分桶，长期采样不保存逐帧数组。
+//整次采集只保留耗时分布，逐帧数据随时间线分段写出。
 #[derive(Default)]
 pub(super) struct Frames {
-    histogram: Vec<u64>,
-    count: u64,
-    elapsed: f64,
-    worst_ms: f64,
+    times: crate::frame_time::FrameTimes,
     stalls: u64,
     peak_backlog: u32,
     queued_frames: u64,
@@ -18,33 +15,20 @@ pub(super) struct Frames {
 
 impl Frames {
     //使用两次绘制之间的真实间隔，包含呈现等待与超长帧。
-    pub fn add(&mut self, seconds: f64, pending: u32) {
-        let ms = seconds * 1000.0;
-        let index = ((ms * 10.0).ceil() as usize).min(10001);
-        if self.histogram.len() <= index { self.histogram.resize(index + 1, 0); }
-        self.histogram[index] += 1;
-        self.count += 1;
-        self.elapsed += seconds;
-        self.worst_ms = self.worst_ms.max(ms);
-        self.stalls += u64::from(ms >= 50.0);
+    pub fn add(&mut self, ns: u64, pending: u32) {
+        self.times.add(ns);
+        self.stalls += u64::from(ns >= 50_000_000);
         self.peak_backlog = self.peak_backlog.max(pending);
         self.queued_frames += u64::from(pending > 0);
     }
 
-    //大于一秒的帧计入溢出桶，单帧最大值始终保留原值。
-    fn quantile(&self, p: u64) -> f64 {
-        let mut left = (self.count * p).div_ceil(100);
-        for (i, &n) in self.histogram.iter().enumerate() {
-            if left <= n { return i as f64 / 10.0; }
-            left -= n;
-        }
-        0.0
-    }
-
     //全程与最近一个采样周期使用同一套口径。
     pub fn summary(&self) -> Summary {
-        Summary { frames: self.count, seconds: self.elapsed, fps: self.count as f64 / self.elapsed.max(1e-9),
-            p95_ms: self.quantile(95), p99_ms: self.quantile(99), worst_ms: self.worst_ms, stalls_50ms: self.stalls,
+        let t = &self.times;
+        let seconds = t.total_ns as f64 / 1e9;
+        Summary { frames: t.frames, seconds, fps: t.frames as f64 / seconds.max(1e-9),
+            low_1_fps: t.low(100), low_0_1_fps: t.low(1000),
+            p95_ms: t.percentile_ms(95), p99_ms: t.percentile_ms(99), worst_ms: t.percentile_ms(100), stalls_50ms: self.stalls,
             queued_frames: self.queued_frames, peak_backlog: self.peak_backlog }
     }
 }
@@ -55,6 +39,8 @@ pub(super) struct Summary {
     pub frames: u64,
     pub seconds: f64,
     pub fps: f64,
+    pub low_1_fps: f64,
+    pub low_0_1_fps: f64,
     pub p95_ms: f64,
     pub p99_ms: f64,
     pub worst_ms: f64,
@@ -68,6 +54,8 @@ pub(super) struct Summary {
 pub(super) struct Slice<'a> {
     pub at_seconds: f64,
     pub frame: Summary,
+    pub frame_times_ns: &'a [u64],
+    pub water_sources: Vec<WaterSource>,
     pub tick: u64,
     pub speed: f32,
     pub paused: bool,
@@ -88,13 +76,15 @@ pub(super) struct Slice<'a> {
 }
 
 //使用真实编号累计每位居民各阶段的总时长。闲逛和撤离中的居民只计入移动。
-pub(super) fn interval<'a>(b: &'a Batch, world: &GameWorld, at: f64, frame: Summary, render: crate::renderer::RenderStats) -> Slice<'a> {
+pub(super) fn interval<'a>(b: &'a Batch, world: &GameWorld, at: f64, frame: Summary,
+    frame_times_ns: &'a [u64], render: crate::renderer::RenderStats) -> Slice<'a> {
     let mut residents = HashMap::<u32, u64>::new();
     for (&(id, _), s) in &b.citizens { *residents.entry(id).or_default() += s.total_ns; }
     let mut slowest: Vec<_> = residents.into_iter().collect();
     slowest.sort_unstable_by_key(|&(id, n)| (std::cmp::Reverse(n), id));
     slowest.truncate(10);
-    Slice { at_seconds: at, frame, tick: world.tick_count, speed: world.time_scale, paused: world.paused,
+    Slice { at_seconds: at, frame, frame_times_ns, water_sources: water_sources(b),
+        tick: world.tick_count, speed: world.time_scale, paused: world.paused,
         citizens: world.citizens.len(),
         idle: world.citizens.iter().filter(|c| c.path.is_empty() && matches!(c.task, CitizenTask::Idle)).count(),
         moving: world.citizens.iter().filter(|c| !c.path.is_empty()).count(),
@@ -146,6 +136,7 @@ pub(super) struct Report {
     pub citizens: Vec<Row>,
     pub hooks: Vec<Row>,
     pub counters: BTreeMap<&'static str, u64>,
+    pub water_sources: Vec<WaterSource>,
     pub sampling_error: Option<String>,
     pub main_thread_samples: Vec<Sample>,
 }
@@ -165,12 +156,20 @@ fn rows<K: AsRef<str>>(map: &HashMap<K, Stat>) -> Vec<Row> {
     data
 }
 
+//耗时最高的水源排在前面，便于直接定位到地图坐标。
+fn water_sources(batch: &Batch) -> Vec<WaterSource> {
+    let mut sources: Vec<_> = batch.water_sources.values().copied().collect();
+    sources.sort_unstable_by_key(|s| (std::cmp::Reverse(s.total_ns), s.id));
+    sources
+}
+
 impl Report {
     //已离开城镇的居民仍保留最后一次记录的姓名。
     pub fn update(&mut self, b: &Batch, names: &HashMap<u32, String>, samples: &HashMap<Arc<str>, Stat>) {
         self.systems = rows(&b.systems);
         self.functions = rows(&b.functions);
         self.hooks = rows(&b.hooks);
+        self.water_sources = water_sources(b);
         self.counters = b.counters.iter().map(|(&key, &n)| (key, n)).collect();
         self.main_thread_samples = samples.iter().map(|(key, s)| Sample {
             name: key.to_string(), hits: s.calls, estimated_ms: s.total_ns as f64 / 1e6,

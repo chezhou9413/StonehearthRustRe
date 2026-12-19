@@ -39,6 +39,8 @@ if ((Get-ItemPropertyValue -LiteralPath $key -Name DisplayVersion) -ne $version)
     throw "安装版本与 $version 不符，日志 $log"
 }
 foreach ($file in 'StonehearthRustRe.exe','sh_server.exe','assets\core\bin\sh_core.dll',
+    'assets\core\definitions\stonehearth.zip','assets\core\definitions\rayyas_children.zip',
+    'assets\core\definitions\northern_alliance.zip',
     'ModSDK\gunner\bin\sh_gunner.dll','ModSDK\tools\sh_patch.exe') {
     if ((Get-FileHash -LiteralPath "$root\$file").Hash -ne (Get-FileHash -LiteralPath "$destination\$file").Hash) {
         throw "安装文件与构建结果不一致 $file"

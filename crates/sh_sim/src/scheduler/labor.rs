@@ -1,12 +1,15 @@
-use super::{GameWorld, HaulOffers, JobCapabilities, PendingAssignment, pick_harvest_node, pick_nearest_mine_cell};
+use super::{GameWorld, HaulOffers, JobCapabilities, PendingAssignment, mining, pick_harvest_node};
+use crate::animal_work::HerdWork;
 use crate::build_scheduler::{BuildSearch, pick_egress, pick_next_build_job, pick_placement};
 use crate::building::ConstructionPhase;
+use sh_assets::vanilla::labor::LaborRules;
 
 //各城共享本轮的候选目录，每个居民再按所属城镇、开关和可达范围做选择。
 pub(super) struct Labor {
     offers: Option<HaulOffers>,
     pub haul: bool,
     mine: bool,
+    mine_search: mining::MineSearch,
     build: bool,
     pub(super) build_search: BuildSearch,
     place: bool,
@@ -14,34 +17,62 @@ pub(super) struct Labor {
     egress: bool,
 }
 
-//同一居民只领取其中一种通用工作。
+//召回和日常派工共用的工作层级。普通劳作在本层只有一个入口。
+#[derive(Clone, Copy)]
+pub(super) enum Work {
+    Equipment,
+    Fire,
+    Heal,
+    Craft,
+    Mod,
+    Field,
+    Herd(HerdWork),
+    Site(SiteWork),
+    Trap,
+    Refill,
+    Repair,
+    Simple,
+}
+
+//工地援救、摆放和建造都走施工预约。
+#[derive(Clone, Copy)]
+pub(super) enum SiteWork {
+    Egress,
+    Install,
+    Construct,
+    Ladder,
+}
+
+//普通劳作内部的评分只在这三类工作间比较。
 #[derive(Clone, Copy)]
 enum Chore {
     Harvest,
     Deliver,
-    Install,
-    Construct,
     Excavate,
-    Ladder,
 }
 
-//固定长度的候选表在栈上排序。同分保留原有先后，空项不占派工机会。
-fn rank(mut choices: [(Chore, Option<f32>); 6]) -> impl Iterator<Item = Chore> {
-    for i in 1..choices.len() {
-        let mut j = i;
+//栈上只排列居民可做的工作，同分保留原有先后。
+fn rank<T, const N: usize>(mut choices: [(T, Option<f32>); N]) -> impl Iterator<Item = T> {
+    let mut count = 0;
+    for i in 0..N {
+        if choices[i].1.is_none() { continue; }
+        choices.swap(count, i);
+        let mut j = count;
         while j > 0 && choices[j - 1].1 < choices[j].1 {
             choices.swap(j - 1, j);
             j -= 1;
         }
+        count += 1;
     }
-    choices.into_iter().filter_map(|(chore, score)| score.map(|_| chore))
+    choices.into_iter().take(count).map(|(work, _)| work)
 }
 
 impl Labor {
     //空城、无物资或没有在建项目时跳过相应的候选查询。
     pub fn collect(world: &GameWorld, haul: bool, mut build_search: BuildSearch) -> Self {
-        let mine = world.mining_zones.iter().any(|z| !z.paused && z.exposed_indices.iter()
-            .any(|&ci| z.cells.get(ci).is_some_and(|c| !c.done && c.reserved_by.is_none())));
+        let mine = world.mining_zones.iter().any(|z| !z.paused
+            && z.active.len() < world.resources.construction_rules().miners_per_zone
+            && z.exposed_indices.iter().any(|&i| z.column_free(z.cells[i].cell)));
         let build = world.unfinished_buildings().any(|b| matches!(b.phase, ConstructionPhase::Clearing | ConstructionPhase::Building)
             || b.phase == ConstructionPhase::PlacingFixtures && !b.unreachable_cells.is_empty());
         build_search.installations.extend(world.furniture.iter().enumerate()
@@ -51,7 +82,7 @@ impl Labor {
                 && b.fixtures.iter().any(|f| !f.placed && f.reserved_by.is_none()));
         let ladders = world.standalone_ladders.iter().any(|l| l.reserved_by.is_none() && (l.teardown || l.built.contains(&false)));
         let egress = world.unfinished_buildings().any(|b| b.needs_rescue());
-        Self { offers: None, haul, mine, build, build_search, place, ladders, egress }
+        Self { offers: None, haul, mine, mine_search: Default::default(), build, build_search, place, ladders, egress }
     }
 
     //工人等候前一层完工或货物解锁时，先短暂等待再闲逛。
@@ -59,16 +90,51 @@ impl Labor {
         self.mine || self.build || self.place || self.ladders || self.egress
     }
 
-    //只对选中的任务写入预约。优先项受阻时继续尝试同一居民有资格做的其他工作。
-    pub fn assign(&mut self, world: &mut GameWorld, i: usize, caps: JobCapabilities, choices: &crate::harvest::HarvestChoices)
+    //先排工作组，再按需寻找材料和工位。不能开工时继续尝试下一组。
+    pub fn order(&self, rules: &LaborRules, caps: JobCapabilities, equipment: bool, fire: bool,
+                 field: Option<f32>, trap: Option<f32>) -> impl Iterator<Item = Work> + use<> {
+        let simple = caps.harvest || caps.clear || caps.haul && self.haul || caps.mine && self.mine;
+        let farming = if caps.farm { rules.farming } else { rules.farming_harvest.priority };
+        rank([
+            (Work::Site(SiteWork::Egress), (self.egress && caps.build).then_some(1.0)),
+            (Work::Equipment, equipment.then(|| rules.equipment.score(0.0))),
+            (Work::Fire, (fire && caps.light_fire).then(|| rules.placement.priority.score(1.0))),
+            (Work::Heal, caps.heal.then(|| rules.healing.score(0.0))),
+            (Work::Craft, caps.craft.then(|| rules.crafting.score(0.0))),
+            (Work::Mod, caps.mod_work.then(|| rules.crafting.score(0.0))),
+            (Work::Field, field.map(|s| farming.score(s))),
+            (Work::Herd(HerdWork::FeedAndButcher), caps.herd.then(|| rules.herding.score(1.0))),
+            (Work::Site(SiteWork::Install), (caps.place && self.place).then(|| rules.placement.priority.score(0.0))),
+            (Work::Site(SiteWork::Construct), (caps.build && self.build).then(|| rules.build.priority.score(0.0))),
+            (Work::Herd(HerdWork::ReturnStrays), caps.herd.then(|| rules.herding.score(0.5))),
+            (Work::Herd(HerdWork::ShearAndStock), caps.herd.then(|| rules.herding.score(0.0))),
+            (Work::Trap, trap.map(|s| rules.trapping.score(s))),
+            (Work::Refill, caps.repair.then(|| rules.repairing.score(1.0))),
+            (Work::Site(SiteWork::Ladder), (caps.common && self.ladders).then(|| rules.common_tasks.priority.score(0.0))),
+            (Work::Repair, caps.repair.then(|| rules.repairing.score(0.0))),
+            (Work::Simple, simple.then(|| rules.simple_labor.score(0.0))),
+        ])
+    }
+
+    //只有获得可达工作目标才预约建材、工位或梯段。
+    pub fn site(&mut self, world: &mut GameWorld, i: usize, can_build: bool, work: SiteWork) -> Option<PendingAssignment> {
+        let worker = &world.citizens[i];
+        let start = worker.cell_pos();
+        let (kind, target_pos, goals) = match work {
+            SiteWork::Egress => pick_egress(world, i),
+            SiteWork::Install => pick_placement(world, i, can_build, &mut self.build_search),
+            SiteWork::Construct => pick_next_build_job(world, i, &mut self.build_search),
+            SiteWork::Ladder => world.next_ladder_job(worker.work_player(), worker.id, worker.pos),
+        }?;
+        Some(PendingAssignment::BuildWork { citizen_idx: i, kind, target_pos, start, goals })
+    }
+
+    //采集、搬运和挖掘共用一个普通劳作入口，高分任务无路时再试下一项。
+    pub fn simple(&mut self, world: &mut GameWorld, i: usize, caps: JobCapabilities, choices: &crate::harvest::HarvestChoices)
         -> Option<PendingAssignment> {
-        let _timing = sh_assets::profile::function(concat!(module_path!(), "::assign"));
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::simple"));
         let worker = &world.citizens[i];
         let (start, pos, who, owner) = (worker.cell_pos(), worker.pos, worker.id, worker.work_player());
-        let build = |(kind, target_pos, goals)| PendingAssignment::BuildWork {
-            citizen_idx: i, kind, target_pos, start, goals,
-        };
-        if self.egress && caps.build && let Some(job) = pick_egress(world, i) { return Some(build(job)); }
         let rules = *world.resources.labor_rules();
         let harvest = if (caps.harvest || caps.clear) && !choices.is_empty() {
             pick_harvest_node(world, start, pos, caps, false, choices)
@@ -84,12 +150,9 @@ impl Labor {
         for choice in rank([
             (Chore::Harvest, gathering),
             (Chore::Deliver, hauling),
-            (Chore::Install, (caps.place && self.place).then(|| rules.placement.priority.score(0.0))),
-            (Chore::Construct, (caps.build && self.build).then(|| rules.build.priority.score(0.0))),
             (Chore::Excavate, (caps.mine && self.mine).then(|| rules.mining.priority.score(0.0))),
-            (Chore::Ladder, (caps.common && self.ladders).then(|| rules.common_tasks.priority.score(0.0))),
         ]) {
-            let job = match choice {
+            match choice {
                 Chore::Harvest => {
                     let (idx, goals, _) = harvest.take().unwrap();
                     let node = &mut world.harvest_nodes[idx];
@@ -101,15 +164,11 @@ impl Labor {
                     let (source, slot_idx, goals) = offers.reserve(world, i, plan);
                     return Some(PendingAssignment::HaulPickup { citizen_idx: i, source, slot_idx, start, goals });
                 }
-                Chore::Install => pick_placement(world, i, caps.build, &mut self.build_search),
-                Chore::Construct => pick_next_build_job(world, i, &mut self.build_search),
                 Chore::Excavate => {
-                    let Some((zone_id, cell, goals)) = pick_nearest_mine_cell(world, owner, start, pos, who) else { continue };
+                    let Some((zone_id, cell, goals)) = self.mine_search.pick(world, owner, start, who) else { continue };
                     return Some(PendingAssignment::MineWork { citizen_idx: i, zone_id, cell, start, goals });
                 }
-                Chore::Ladder => world.next_ladder_job(owner, who, pos),
-            };
-            if let Some(job) = job { return Some(build(job)); }
+            }
         }
         None
     }

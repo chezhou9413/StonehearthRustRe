@@ -1,7 +1,45 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use glam::IVec3;
-use crate::GameWorld;
-use super::{DIRS, HORIZ, MAX_WATER_MASS, blocked, enqueue_neighbors, enqueue_water, get_mass, set_mass};
+use super::{GameWorld, HORIZ, MAX_WATER_MASS, blocked, enqueue_neighbors, enqueue_water, get_mass, set_mass};
+
+//每个 16³ 区块用 512 字节记录访问状态，跨水文步保留队列和位图。
+#[derive(Default)]
+pub(super) struct Visited {
+    pages: BTreeMap<[i32; 3], usize>,
+    bits: Vec<Box<[u64; 64]>>,
+}
+
+impl Visited {
+    //每行四个连续的十六格，一次取出一个字。
+    fn address(p: IVec3) -> ([i32; 3], usize, u64) {
+        let i = (p.x & 15) | ((p.z & 15) << 4) | ((p.y & 15) << 8);
+        ([p.x >> 4, p.y >> 4, p.z >> 4], (i >> 6) as usize, 1 << (i & 63))
+    }
+
+    //查询不分配未访问的区块。
+    pub fn contains(&self, p: IVec3) -> bool {
+        let (key, word, mask) = Self::address(p);
+        self.pages.get(&key).is_some_and(|&i| self.bits[i][word] & mask != 0)
+    }
+
+    //只在第一次进入区块时清空其位图。
+    pub fn insert(&mut self, p: IVec3) -> bool {
+        let (key, word, mask) = Self::address(p);
+        let next = self.pages.len();
+        let i = *self.pages.entry(key).or_insert_with(|| {
+            if next == self.bits.len() { self.bits.push(Box::new([0; 64])); }
+            else { self.bits[next].fill(0); }
+            next
+        });
+        let slot = &mut self.bits[i][word];
+        let fresh = *slot & mask == 0;
+        *slot |= mask;
+        fresh
+    }
+
+    //保留已分配的位图供下次搜索复用。
+    pub fn clear(&mut self) { self.pages.clear(); }
+}
 
 //同一根连续水柱的最高含水格，不能跨越中途的空气层和顶板。
 pub(super) fn top(world: &GameWorld, mut p: IVec3) -> IVec3 {
@@ -9,132 +47,201 @@ pub(super) fn top(world: &GameWorld, mut p: IVec3) -> IVec3 {
     p
 }
 
-//湿石由水面升层。水柱被截断时，剩余体积只能沿相接的水格进入有空间的出口。
-pub(super) fn fill(world: &mut GameWorld, base: IVec3, mut amount: u32) {
-    let mut p = top(world, base);
-    while !blocked(world, p) {
-        amount = fill_cell(world, p, amount);
-        if amount == 0 { return; }
-        p += IVec3::Y;
-    }
-    let mut seen = HashSet::from([base]);
-    let mut queue = VecDeque::from([base]);
-    while let Some(p) = queue.pop_front() {
-        amount = fill_cell(world, p, amount);
-        if amount == 0 { return; }
-        for d in DIRS {
-            let next = p + d;
-            if !blocked(world, next) && seen.insert(next) { queue.push_back(next); }
-        }
-    }
-}
-
-//每个受水格至多装满一格，余量交给相邻的格子。
-fn fill_cell(world: &mut GameWorld, p: IVec3, amount: u32) -> u32 {
-    let old = get_mass(world, p);
-    let add = amount.min(u32::from(MAX_WATER_MASS - old)) as u8;
-    if add > 0 {
-        set_mass(world, p, old + add);
-        enqueue_water(world, p);
-        enqueue_neighbors(world, p);
-    }
-    amount - u32::from(add)
-}
-
-//沿水柱从底到顶收集受压的格子。遇到自由液面只记下接口，不把整片湖面放进搜索队列。
-fn surfaces(world: &GameWorld, base: IVec3, checked: &mut HashSet<IVec3>) -> Vec<IVec3> {
-    let mut ends = Vec::new();
-    let mut seen = HashSet::new();
-    let mut queue = VecDeque::from([base]);
-    while let Some(p) = queue.pop_front() {
-        if checked.contains(&p) { continue; }
-        let surface = top(world, p);
-        if !seen.insert(surface) { continue; }
-        ends.push(surface);
-        if !blocked(world, surface + IVec3::Y) { continue; }
-        let mut q = surface;
-        while get_mass(world, q) > 0 && checked.insert(q) {
-            for d in HORIZ {
-                let side = q + d;
-                if checked.contains(&side) || get_mass(world, side) == 0 { continue; }
-                queue.push_back(side);
-            }
-            q -= IVec3::Y;
-        }
-    }
-    ends
-}
-
-//同一平面上先从水量最多的格子抽，每格一份轮流降水，避免水石提前露出水面。
-pub(super) fn drain(world: &mut GameWorld, base: IVec3, mut amount: u32) {
-    if get_mass(world, base) == 0 { return; }
-    let mut layer = surfaces(world, base, &mut HashSet::new());
-    if layer.len() == 1 {
-        let p = layer[0];
-        for d in HORIZ {
-            if get_mass(world, p + d) > 0 { layer.push(top(world, p + d)); }
-        }
-    }
-    //先分配本次抽水量，同一格只更新一次地形、寻路和联机差分。
-    let mut columns: Vec<_> = layer.into_iter().map(|p| (p, get_mass(world, p))).collect();
-    while amount > 0 && !columns.is_empty() {
-        let high = columns.iter().map(|(p, m)| p.y * i32::from(MAX_WATER_MASS) + i32::from(*m)).max().unwrap();
-        for (p, m) in columns.iter_mut().rev() {
-            if p.y * i32::from(MAX_WATER_MASS) + i32::from(*m) < high { continue; }
-            *m -= 1;
-            amount -= 1;
-            if *m == 0 {
-                set_mass(world, *p, 0);
-                enqueue_neighbors(world, *p);
-                *p -= IVec3::Y;
-                *m = get_mass(world, *p);
-            }
-            if amount == 0 { break; }
-        }
-        columns.retain(|(_, m)| *m != 0);
-    }
-    for (p, mass) in columns {
-        if mass != get_mass(world, p) {
-            set_mass(world, p, mass);
-            enqueue_water(world, p);
-            enqueue_neighbors(world, p);
-        }
-    }
-}
-
-//水位单位为十六分之一格，跨层连接以实际标高比较。
+//以十六分之一格比较水头。同一高度按坐标确定交换顺序。
 fn head(world: &GameWorld, p: IVec3) -> i32 {
     p.y * i32::from(MAX_WATER_MASS) + i32::from(get_mass(world, p))
 }
 
-//竖井、阶梯暗渠和有顶水池共用压力通路。每个进出口本轮只参与一次交换。
-pub(super) fn equalize(world: &mut GameWorld, cell: IVec3, checked: &mut HashSet<IVec3>) {
-    if checked.contains(&cell) || !blocked(world, cell + IVec3::Y) { return; }
-    let ends = surfaces(world, cell, checked);
-    if ends.len() < 2 { return; }
-    let mut levels: Vec<_> = ends.iter().map(|&p| (head(world, p), p)).collect();
-    levels.sort_unstable_by_key(|&(h, p)| (h, p.z, p.x));
-    let mut high = levels.len();
-    let mut moved = false;
-    for (idx, &(h, p)) in levels.iter().enumerate() {
-        let target = if get_mass(world, p) == MAX_WATER_MASS { p + IVec3::Y } else { p };
-        if blocked(world, target) { continue; }
-        if idx + 1 >= high { break; }
-        let (height, source) = levels[high - 1];
-        //单格截面的流量为压差的一半，低于一份的差值不往复交换。
-        if height - h < 2 { break; }
-        high -= 1;
-        let from = get_mass(world, source);
-        let to = get_mass(world, target);
-        let flow = ((height - h) / 2).min(i32::from(from.min(MAX_WATER_MASS - to))) as u8;
-        if flow == 0 { continue; }
-        set_mass(world, source, from - flow);
-        set_mass(world, target, to + flow);
-        enqueue_water(world, source);
-        enqueue_water(world, target);
-        enqueue_neighbors(world, source);
-        enqueue_neighbors(world, target);
-        moved = true;
+//只保存本轮能交换的最高、最低两组接口，避免大水池全量排序。
+const PORTS: usize = 32;
+const PRESSURE_LIMIT: usize = 256;
+
+//记录暗渠两端的水位和还没搜索完的水柱。
+#[derive(Default)]
+pub(super) struct Survey {
+    seen: Visited,
+    queue: VecDeque<IVec3>,
+    ascent: Option<IVec3>,
+    descent: Option<IVec3>,
+    high: Vec<(i32, IVec3)>,
+    low: Vec<(i32, IVec3)>,
+    pub root: Option<IVec3>,
+}
+
+impl Survey {
+    //开放水面只参与交换，有顶水柱才向下逐层探查侧面通道。
+    fn surface(&mut self, world: &GameWorld, cap: IVec3) {
+        let h = head(world, cap);
+        Self::keep(&mut self.high, -h, cap);
+        let covered = blocked(world, cap + IVec3::Y);
+        if covered { self.descent = Some(cap); }
+        if !covered || get_mass(world, cap) < MAX_WATER_MASS {
+            Self::keep(&mut self.low, h, cap);
+        }
     }
-    if moved { enqueue_water(world, cell); }
+
+    //接口列表始终按水位排序，超出本轮交换量的部分留给后续水文步。
+    fn keep(list: &mut Vec<(i32, IVec3)>, key: i32, p: IVec3) {
+        let i = list.partition_point(|&(h, _)| h <= key);
+        if i < PORTS {
+            list.insert(i, (key, p));
+            list.truncate(PORTS);
+        }
+    }
+
+    //按格推进竖井和暗渠，深井可以在任意一层暂停。
+    pub fn scan(&mut self, world: &GameWorld, base: IVec3, budget: &mut usize) -> bool {
+        if self.root.is_none() {
+            self.root = Some(base);
+            self.queue.push_back(base);
+        }
+        while *budget > 0 {
+            if let Some(p) = self.descent.take() {
+                *budget -= 1;
+                self.seen.insert(p);
+                for d in HORIZ {
+                    let q = p + d;
+                    if !self.seen.contains(q) && get_mass(world, q) != 0 { self.queue.push_back(q); }
+                }
+                let below = p - IVec3::Y;
+                if get_mass(world, below) > 0 { self.descent = Some(below); }
+                continue;
+            }
+            let Some(p) = self.ascent.take().or_else(|| self.queue.pop_front()) else { return true; };
+            *budget -= 1;
+            if get_mass(world, p) == 0 || !self.seen.insert(p) { continue; }
+            let above = p + IVec3::Y;
+            if get_mass(world, above) > 0 { self.ascent = Some(above); }
+            else { self.surface(world, p); }
+        }
+        self.ascent.is_none() && self.descent.is_none() && self.queue.is_empty()
+    }
+
+    //水柱断开时不能沿旧通路抽水或传压。
+    pub fn disconnect(&mut self, p: IVec3) {
+        if self.root.is_some() && (self.seen.contains(p) || self.root == Some(p)
+            || self.descent == Some(p) || self.ascent == Some(p)) { self.clear(); }
+    }
+
+    //下一轮从最新地形重新获取接口。
+    pub fn clear(&mut self) {
+        self.root = None;
+        self.queue.clear();
+        self.ascent = None;
+        self.descent = None;
+        self.high.clear();
+        self.low.clear();
+        self.seen.clear();
+    }
+
+    //开放水面从相邻水柱一起抽水，先抽高处，同一高度轮流抽。
+    pub fn drain(&mut self, world: &mut GameWorld, mut amount: u32) {
+        let mut columns = [(IVec3::ZERO, 0u8); PORTS];
+        let mut len = 0;
+        for &(_, p) in &self.high {
+            let p = top(world, p);
+            //搜索期间两段水柱可能接通，同一水面只能扣一次。
+            if columns[..len].iter().any(|&(q, _)| q == p) { continue; }
+            columns[len] = (p, get_mass(world, p));
+            len += 1;
+        }
+        if len == 1 {
+            let p = columns[0].0;
+            for d in HORIZ {
+                if get_mass(world, p + d) > 0 {
+                    let q = top(world, p + d);
+                    columns[len] = (q, get_mass(world, q));
+                    len += 1;
+                }
+            }
+        }
+        while amount > 0 {
+            let Some(high) = columns[..len].iter().filter(|(_, m)| *m > 0)
+                .map(|(p, m)| p.y * i32::from(MAX_WATER_MASS) + i32::from(*m)).max() else { break; };
+            for (p, m) in columns[..len].iter_mut().rev() {
+                if *m == 0 || p.y * i32::from(MAX_WATER_MASS) + i32::from(*m) != high { continue; }
+                *m -= 1;
+                amount -= 1;
+                if *m == 0 {
+                    let old = get_mass(world, *p);
+                    set_mass(world, *p, old, 0);
+                    enqueue_neighbors(world, *p);
+                    *p -= IVec3::Y;
+                    *m = get_mass(world, *p);
+                }
+                if amount == 0 { break; }
+            }
+        }
+        for &(p, mass) in &columns[..len] {
+            let old = get_mass(world, p);
+            if mass != old {
+                set_mass(world, p, old, mass);
+                enqueue_water(world, p);
+                enqueue_neighbors(world, p);
+            }
+        }
+    }
+
+    //提交前复核实际水头，只在两端仍连通且有压差时等量转移。
+    fn transfer(&self, world: &mut GameWorld, root: IVec3) {
+        let mut sources = self.high.iter();
+        let mut moved = false;
+        for &(low, p) in &self.low {
+            let p = top(world, p);
+            let surface = get_mass(world, p);
+            let target = if surface == MAX_WATER_MASS { p + IVec3::Y } else { p };
+            if surface == 0 || blocked(world, target) { continue; }
+            let Some(&(high, source)) = sources.next() else { break; };
+            if -high - low < 2 { break; }
+            let source = top(world, source);
+            if source == target { continue; }
+            let from = get_mass(world, source);
+            let to = if target == p { surface } else { 0 };
+            let diff = (source.y - p.y) * i32::from(MAX_WATER_MASS) + i32::from(from) - i32::from(surface);
+            let flow = world.resources.hydrology().pressure_flow(diff).min(from).min(MAX_WATER_MASS - to);
+            if flow == 0 { continue; }
+            set_mass(world, source, from, from - flow);
+            set_mass(world, target, to, to + flow);
+            enqueue_water(world, source);
+            enqueue_water(world, target);
+            enqueue_neighbors(world, source);
+            enqueue_neighbors(world, target);
+            moved = true;
+        }
+        if moved { enqueue_water(world, root); }
+    }
+}
+
+//全图压力搜索共享预算。未完成的入口也留在普通水队列中，读档后仍能继续。
+pub(super) fn equalize(world: &mut GameWorld, channels: &[IVec3]) {
+    if channels.is_empty() && world.water_work.pressure.root.is_none() { return; }
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::equalize"));
+    let mut scan = std::mem::take(&mut world.water_work.pressure);
+    let mut budget = PRESSURE_LIMIT;
+    let mut skip = [false; super::WATER_STEP_BUDGET];
+    let pending = scan.root.map(|p| (None, p));
+    let fresh = channels.iter().enumerate().map(|(i, &p)| (Some(i), p));
+    for (i, cell) in pending.into_iter().chain(fresh) {
+        if i.is_some_and(|idx| skip[idx]) { continue; }
+        if get_mass(world, cell) == 0 || !blocked(world, cell + IVec3::Y) {
+            if scan.root == Some(cell) { scan.clear(); }
+            continue;
+        }
+        if scan.root.is_some_and(|root| root != cell) || budget == 0 {
+            if !scan.seen.contains(cell) { enqueue_water(world, cell); }
+            continue;
+        }
+        if !scan.scan(world, cell, &mut budget) {
+            enqueue_water(world, cell);
+            continue;
+        }
+        scan.transfer(world, cell);
+        let next = i.map_or(0, |idx| idx + 1);
+        for (flag, &q) in skip[next..].iter_mut().zip(&channels[next..]) {
+            if !*flag { *flag = scan.seen.contains(q); }
+        }
+        scan.clear();
+    }
+    sh_assets::profile::count("水压搜索格数", PRESSURE_LIMIT - budget);
+    world.water_work.pressure = scan;
 }

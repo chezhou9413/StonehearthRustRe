@@ -9,6 +9,7 @@
     "dependencies": ["stonehearth"]
   },
   "overrides": {
+    "stonehearth/data/rigs/entities/critters/deer/animations/emote_cute.json": "stonehearth/data/rigs/entities/critters/deer/animations/idle_sway.json",
     "stonehearth/data/rigs/entities/monster/mammoth/mammoth/effects/combat_1h_forehand.json": "stonehearth/data/rigs/entities/monster/mammoth/mammoth/effects/bite.json",
     "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breathe.json": "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breath.json"
   },
@@ -53,6 +54,7 @@
     "workshop": "file(data/defs/workshop.json)",
     "shop": "file(data/defs/shop.json)",
     "recipe_unlocks": "file(data/defs/recipe_unlocks.json)",
+    "visiting_cats": "file(data/defs/visiting_cats.json)",
     "treasure": "file(data/defs/treasure.json)",
     "building": "file(data/defs/building.json)",
     "starter_cabin": "file(data/defs/starter_cabin.json)",

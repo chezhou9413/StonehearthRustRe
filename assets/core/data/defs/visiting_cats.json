@@ -1,0 +1,6 @@
+{
+  "spawn_range": [15, 50],
+  "jacko_days": 7,
+  "koda_days": 4,
+  "koda_conversations": 10
+}

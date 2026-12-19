@@ -24,7 +24,7 @@ impl GameWorld {
         self.release_unstaffed_batches(citizen.owner, citizen.job);
         let cell = citizen.cell_pos();
         for item in citizen.backpack.drain(..) {
-            crate::scheduler::drop_carried(self, cell, item);
+            crate::scheduler::drop_carried_for(self, cell, item, Some(citizen.owner));
         }
         self.events.push(crate::SimEvent::CitizenDispatch { pos: citizen.pos });
         citizen.conversation = None;
@@ -57,23 +57,23 @@ impl GameWorld {
     }
 
     //未派员时，氏族自行完工，两条对话分支分别等待八至十天、十八至二十天。
-    pub(crate) fn delay_titan_workshop(&mut self, declined: bool) {
+    pub(crate) fn delay_titan_workshop(&mut self, owner: u8, declined: bool) {
         let days = if declined { 18.0 } else { 8.0 } + self.next_rand_f32() * 2.0;
-        self.campaigns.titan.workshop = TitanWorkshop::Working { returns_at: self.sim_time + days * 24.0 * HOUR, declined };
+        self.towns[owner as usize].story.titan.workshop = TitanWorkshop::Working { returns_at: self.sim_time + days * 24.0 * HOUR, declined };
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
     //没有外派居民时使用独立的送达时间。
-    pub(super) fn step_titan_workshop(&mut self) {
-        let TitanWorkshop::Working { returns_at, declined } = self.campaigns.titan.workshop else { return };
+    pub(super) fn step_titan_workshop(&mut self, owner: u8) {
+        let TitanWorkshop::Working { returns_at, declined } = self.towns[owner as usize].story.titan.workshop else { return };
         if self.sim_time < returns_at { return; }
         let entry = if declined { "50_titan_finished_weapon_despite_declining" } else { "50_titan_finished_weapon_without_help" };
-        self.deliver_titan_workshop(entry, "氏族的工匠已按约定完成了工作。");
+        self.deliver_titan_workshop(owner, entry, "氏族的工匠已按约定完成了工作。");
     }
 
     //等待确认时停止计时，确保一件谢礼只生成一次。
-    pub(crate) fn deliver_titan_workshop(&mut self, entry: &str, message: &str) {
-        self.campaigns.titan.workshop = TitanWorkshop::AwaitingGift;
-        self.offer_clan_gift(238, entry, "琥珀石工坊完工", message);
+    pub(crate) fn deliver_titan_workshop(&mut self, owner: u8, entry: &str, message: &str) {
+        self.towns[owner as usize].story.titan.workshop = TitanWorkshop::AwaitingGift;
+        self.offer_clan_gift(owner, 238, entry, "琥珀石工坊完工", message);
     }
 }

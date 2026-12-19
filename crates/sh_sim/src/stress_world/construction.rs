@@ -28,7 +28,7 @@ impl GameWorld {
 
         progress(0.30, "正在集结建造工…");
         for i in 0..crew {
-            world.spawn_single_citizen(format!("建造工 {:02}", i + 1), "工人".to_owned())
+            world.spawn_single_citizen(0, format!("建造工 {:02}", i + 1), "工人".to_owned())
                 .ok_or("营地周围没有可供工人出发的地面")?;
             if world.tower_test && i == 0 {
                 //炮台在提交图纸时就要占用工程师名额。

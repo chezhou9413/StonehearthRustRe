@@ -14,7 +14,7 @@ use super::meal_thoughts;
 
 impl GameWorld {
     //只在布局变化后第一次用餐或就寝时找出可用的床椅，保留原家具顺序。
-    pub(super) fn sync_rest_fixtures(&mut self) {
+    pub(crate) fn sync_rest_fixtures(&mut self) {
         let grid = &mut self.spatial;
         let revision = Some((grid.layout.furniture, self.furniture.len()));
         if grid.rest_revision == revision { return; }
@@ -23,9 +23,11 @@ impl GameWorld {
             _ => None,
         }).collect();
         grid.chairs.clear();
+        grid.beds.clear();
         grid.rest_fixtures.clear();
         for (idx, f) in self.furniture.iter().enumerate() {
             if !f.built || moving.contains(&f.id) { continue; }
+            if f.is_bed { grid.beds.push(idx); }
             if f.shape(&self.resources).is_some_and(|s| s.is_chair) { grid.chairs.push(idx); }
             else if !f.is_bed { continue; }
             grid.rest_fixtures.insert(f.id, idx);
@@ -191,11 +193,7 @@ pub(crate) fn reseat(world: &mut GameWorld, i: usize) {
     }
     if seat_approach.is_some() && !world.leave_furniture(i) { return; }
     let cid = world.citizens[i].id;
-    if let Some(id) = chair_id
-        && let Some(f) = world.furniture.iter_mut().find(|f| f.id == id && f.occupant_citizen == Some(cid))
-    {
-        f.occupant_citizen = None;
-    }
+    if chair_id.is_some() { world.release_fixture(cid, chair_id); }
     let target = find_seat(world, i);
     let c = &world.citizens[i];
     //从椅子改为席地用餐时保留已吃完的比例，路上暂停计时。
@@ -223,13 +221,13 @@ fn sit(world: &mut GameWorld, i: usize, fi: usize) -> bool {
         return false;
     }
     let mounted = world.furniture[fi].mounted_position(&world.resources);
-    let f = &mut world.furniture[fi];
     let c = &mut world.citizens[i];
     let CitizenTask::Eat { seat_approach, .. } = &mut c.task else { return false };
     *seat_approach = Some(feet);
-    f.occupant_citizen = Some(c.id);
     c.pos = mounted;
-    c.yaw = f.yaw;
+    c.yaw = world.furniture[fi].yaw;
+    let id = c.id;
+    world.occupy_fixture(fi, id);
     true
 }
 

@@ -68,8 +68,7 @@ impl GameWorld {
                 let c = &self.citizens[i];
                 if self.on_expedition(c) { return "远征队员不能在城内处决".into(); }
                 if c.golem.is_some() { return "石构助手请使用回收指令".into(); }
-                crate::survival_tasks::handle_citizen_permanent_death(self, i);
-                self.spatial.battle_citizens.rebuild(&self.citizens, |c| c.id);
+                crate::survival_tasks::settle_deaths(self, &[i], crate::survival_tasks::DeathCause::Forced);
                 (id, None)
             }
             DevUnit::Hostile(id) => {

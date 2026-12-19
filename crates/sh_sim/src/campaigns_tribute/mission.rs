@@ -101,7 +101,7 @@ impl Tribute {
 impl GameWorld {
     //返回片段、已播放时间、是否循环和是否持锤。只在实际执行任务时覆盖常规动作。
     pub fn goblin_motion(&self, h: &HostileUnit) -> Option<(&sh_assets::rig::RigAnimation, f32, bool, bool)> {
-        let t = &self.campaigns.tribute;
+        let t = &h.target_story(&self.towns)?.tribute;
         if t.parties.is_empty() || h.panic.is_some() { return None; }
         let m = t.parties.iter().flat_map(|p| &p.members).find(|r| r.id == h.id)?;
         let rules = &self.resources.vanilla.as_ref()?.tribute;
@@ -114,39 +114,39 @@ impl GameWorld {
     }
 
     //延迟清理只处理卡住的队员，正常情况由每个成员的撤退动作结束任务。
-    pub(super) fn new_raid_party(&mut self, camp: u32, source: Source, [base, spread]: [f32; 2]) {
+    pub(super) fn new_raid_party(&mut self, owner: u8, camp: u32, source: Source, [base, spread]: [f32; 2]) {
         let cleanup = self.sim_time + (base + self.next_rand_f32() * spread) * SIM_SECONDS_PER_HOUR;
-        self.campaigns.tribute.parties.push(Party {
+        self.towns[owner as usize].story.tribute.parties.push(Party {
             camp, source, members: Vec::new(), zone: None, rally: IVec3::ZERO,
             rethink: 0.0, cleanup, sighted: false,
         });
     }
 
     //绿锣窃贼按本次袭扰的清理时间离开，警报由兽人任务单独发出。
-    pub(crate) fn send_khan_thieves(&mut self, wave: u32, origin: IVec3, camp: Option<u32>) {
+    pub(crate) fn send_khan_thieves(&mut self, owner: u8, wave: u32, origin: IVec3, camp: Option<u32>) {
         let members = self.hostiles.iter().filter(|h| h.wave_id == wave).map(|h| Member {
             id: h.id, deadline: f32::MAX, leaving: false, goal: origin,
             item: None, swings: 0, retry_at: 0.0, action: None,
         }).collect();
-        self.campaigns.tribute.parties.push(Party {
+        self.towns[owner as usize].story.tribute.parties.push(Party {
             camp: camp.unwrap_or(0), source: Source::Khan(origin), members, zone: None,
             rally: origin, rethink: 0.0, cleanup: f32::MAX, sighted: true,
         });
     }
 
     //按本队的出发顺序取狼笼成员，其他营地同帧生成的队员不占序号。
-    pub(crate) fn assign_raid_member(&mut self, camp: u32, id: u32, pos: [f32; 3]) -> Option<String> {
-        let index = self.campaigns.tribute.parties.iter().rposition(|p| p.camp == camp)
+    pub(crate) fn assign_raid_member(&mut self, owner: u8, camp: u32, id: u32, pos: [f32; 3]) -> Option<String> {
+        let index = self.towns[owner as usize].story.tribute.parties.iter().rposition(|p| p.camp == camp)
             .expect("指定出发位置的队员必须属于该据点的袭扰任务");
         let data = self.resources.vanilla.as_ref().unwrap();
-        let party = &self.campaigns.tribute.parties[index];
+        let party = &self.towns[owner as usize].story.tribute.parties[index];
         let info = party.mission(data).expect("营地出击必须指定袭扰任务");
         let template = matches!(party.source, Source::Outpost)
             .then(|| data.tribute.aftermath.outpost.raid_templates[party.members.len()].clone());
         let (base, variance) = (info.raid_timeout_minutes, info.raid_timeout_variance_minutes);
         let minutes = base as f32 + self.next_rand_f32() * variance as f32;
         let deadline = self.sim_time + minutes * (SIM_SECONDS_PER_HOUR / 60.0);
-        self.campaigns.tribute.parties[index].members.push(Member {
+        self.towns[owner as usize].story.tribute.parties[index].members.push(Member {
             id, deadline, leaving: false, goal: Vec3::from_array(pos).floor().as_ivec3(),
             item: None, swings: 0, retry_at: 0.0, action: None,
         });
@@ -154,36 +154,38 @@ impl GameWorld {
     }
 
     //只在有袭扰队时检查命令。成员靠编号匹配，战斗删除或交换下标后仍能继续。
-    pub(crate) fn step_raid_orders(&mut self) {
-        if self.campaigns.tribute.parties.is_empty() { return; }
+    pub(crate) fn step_raid_orders(&mut self, owner: u8) {
+        if self.towns[owner as usize].story.tribute.parties.is_empty() { return; }
         let data = self.resources.vanilla.clone().unwrap();
-        if self.tick_count % 5 != 0 && !self.campaigns.tribute.parties.iter()
+        if self.tick_count % 5 != 0 && !self.towns[owner as usize].story.tribute.parties.iter()
             .flat_map(|p| &p.members).any(|m| m.finished(self.sim_time, &data.tribute)) { return; }
-        let mut parties = std::mem::take(&mut self.campaigns.tribute.parties);
-        for party in &mut parties { party.step(self, &data); }
+        let mut parties = std::mem::take(&mut self.towns[owner as usize].story.tribute.parties);
+        for party in &mut parties { party.step(self, owner, &data); }
         parties.retain(|p| !p.members.is_empty());
-        self.campaigns.tribute.parties = parties;
+        self.towns[owner as usize].story.tribute.parties = parties;
     }
 
-    //优先向本城视野以外的连通地面撤离，四周封死时保留原地等待清理。
-    pub(super) fn raid_exit(&mut self, cell: IVec3, rules: &Rules) -> IVec3 {
+    //撤离按任务规定的近距离警戒范围找出口，四周封死时保留原地等待清理。
+    pub(super) fn raid_exit(&mut self, owner: u8, cell: IVec3, rules: &Rules) -> IVec3 {
         let [min, max] = rules.orders.depart_range.map(i32::from);
         let mut nearby = None;
         for p in self.placement_cells(cell, min, max) {
             let Some((pos, _)) = self.encounter_ground(p.x, p.z) else { continue };
             let goal = Vec3::from_array(pos).floor().as_ivec3();
             if !self.topology.are_connected(cell, goal) { continue; }
-            if !self.raid_visible(0, Vec3::from_array(pos), rules) { return goal; }
+            let point = Vec3::from_array(pos);
+            if !self.citizens.iter().any(|c| c.owner == owner && !c.is_incapacitated()
+                && c.pos.distance_squared(point) <= rules.orders.sight_radius.powi(2)
+                && self.terrain.has_line_of_sight(c.pos + Vec3::Y, point + Vec3::Y)) { return goal; }
             nearby.get_or_insert(goal);
         }
         nearby.unwrap_or(cell)
     }
 
-    //服务端以本城居民视距和实际地形遮挡判断是否发现来犯者。
-    pub(super) fn raid_visible(&self, owner: u8, point: Vec3, rules: &Rules) -> bool {
-        self.citizens.iter().any(|c| c.owner == owner && !c.is_incapacitated() &&
-            c.pos.distance_squared(point) <= rules.orders.sight_radius.powi(2) &&
-            self.terrain.has_line_of_sight(c.pos + Vec3::Y, point + Vec3::Y))
+    //敌袭警报与守军接应共用居民的实际视距和地形遮挡。
+    pub(super) fn raid_visible(&self, owner: u8, point: Vec3) -> bool {
+        self.citizens.iter().any(|c| c.owner == owner && !c.is_incapacitated()
+            && self.sees_opponent(c, point) && !self.on_expedition(c))
     }
 }
 
@@ -199,20 +201,20 @@ impl Party {
     }
 
     //堆场清空后重选，城内无货时在落营点附近活动并按脚本间隔再检查。
-    fn select_zone(&mut self, world: &mut GameWorld, origin: IVec3, rules: &Rules) {
+    fn select_zone(&mut self, world: &mut GameWorld, owner: u8, origin: IVec3, rules: &Rules) {
         if let Some(id) = self.zone && world.stockpile_slots.iter().any(|s| s.zone_id == id && s.occupied_by.is_some()) {
             return;
         }
         if world.sim_time < self.rethink { return; }
         for m in &mut self.members { m.clear_item(); m.retry_at = 0.0; }
-        if let Some((id, cell)) = world.closest_raid_zone(origin) {
+        if let Some((id, cell)) = world.closest_raid_zone(owner, origin) {
             self.zone = Some(id);
             self.rally = cell;
             return;
         }
         self.zone = None;
         let radius = i32::from(rules.orders.rally_radius);
-        self.rally = world.placement_cells(world.camp_center.floor().as_ivec3(), 0, radius).find_map(|p| {
+        self.rally = world.placement_cells(world.player_camp(owner).floor().as_ivec3(), 0, radius).find_map(|p| {
             let (pos, _) = world.encounter_ground(p.x, p.z)?;
             let cell = Vec3::from_array(pos).floor().as_ivec3();
             world.topology.are_connected(origin, cell).then_some(cell)
@@ -221,7 +223,7 @@ impl Party {
     }
 
     //时间到了先放下未送达的物资再撤退，撤离不触发击杀、经验和战利品。
-    fn dismiss(world: &mut GameWorld, hi: usize, m: &mut Member, cleanup: f32, rules: &Rules) -> bool {
+    fn dismiss(world: &mut GameWorld, owner: u8, hi: usize, m: &mut Member, cleanup: f32, rules: &Rules) -> bool {
         let pos = Vec3::from_array(world.hostiles[hi].pos);
         let cell = pos.floor().as_ivec3();
         if !m.leaving {
@@ -229,9 +231,9 @@ impl Party {
             m.action = None;
             m.clear_item();
             if let Some(item) = world.hostiles[hi].carried_loot.take() {
-                crate::scheduler::drop_carried_for(world, cell, item, Some(0));
+                crate::scheduler::drop_carried_for(world, cell, item, Some(owner));
             }
-            let goal = world.raid_exit(cell, rules);
+            let goal = world.raid_exit(owner, cell, rules);
             m.direct(&mut world.hostiles[hi], goal);
         }
         if m.goal != cell && world.sim_time < cleanup { return true; }
@@ -243,17 +245,17 @@ impl Party {
     }
 
     //同一件货只分配给一名队员，城镇工人仍可在其到达之前取走。
-    fn step(&mut self, world: &mut GameWorld, data: &VanillaData) {
+    fn step(&mut self, world: &mut GameWorld, owner: u8, data: &VanillaData) {
         let rules = &data.tribute;
         let mission = self.mission(data);
         let khan_origin = if let Source::Khan(origin) = self.source { Some(origin) } else { None };
         let ci = world.enemy_camps.iter().position(|c| c.id == self.camp);
         let mut free = ci.map_or(0, |i| world.enemy_camps[i].stores.len().saturating_sub(world.enemy_camps[i].stolen_loot.len()));
         if let Some(origin) = khan_origin {
-            self.select_zone(world, origin, rules);
+            self.select_zone(world, owner, origin, rules);
             if ci.is_none_or(|i| world.enemy_camps[i].stores.is_empty()) { free = self.members.len(); }
         } else if let Some(i) = ci {
-            self.select_zone(world, Vec3::from_array(world.enemy_camps[i].center).floor().as_ivec3(), rules);
+            self.select_zone(world, owner, Vec3::from_array(world.enemy_camps[i].center).floor().as_ivec3(), rules);
         }
         let mut claimed: Vec<_> = self.members.iter().filter_map(|m| m.item).collect();
         for h in world.hostiles.iter().filter(|h| h.kind.is_thief() && self.members.iter().any(|m| m.id == h.id)) {
@@ -266,7 +268,7 @@ impl Party {
             let h = &world.hostiles[hi];
             if h.hp <= 0.0 { return false; }
             if world.sim_time >= m.deadline || (ci.is_none() && khan_origin.is_none()) {
-                return Self::dismiss(world, hi, m, self.cleanup, rules);
+                return Self::dismiss(world, owner, hi, m, self.cleanup, rules);
             }
             if h.panic.is_some() {
                 m.action = None;
@@ -279,12 +281,11 @@ impl Party {
             let pos = Vec3::from_array(h.pos);
             let thief = h.kind.is_thief();
             let smash = h.kind == MonsterKind::GoblinBannerman;
-            if !self.sighted && let Some(mission) = mission && world.raid_visible(0, pos, rules) {
+            if !self.sighted && let Some(mission) = mission && world.raid_visible(owner, pos) {
                 self.sighted = true;
                 let b = &mission.sighted_bulletin;
-                world.push_bulletin(BulletinKind::Alert, resolve_text(&b.title), resolve_text(&b.message), None, Vec::new());
+                world.push_bulletin_for(owner, BulletinKind::Alert, resolve_text(&b.title), resolve_text(&b.message), None, Vec::new());
                 world.bulletins[0].focus_pos = Some(pos.to_array());
-                world.bulletins[0].recipient = Some(0);
                 world.rev_world_state = world.rev_world_state.wrapping_add(1);
             }
             if world.hostiles[hi].carried_loot.is_some() {

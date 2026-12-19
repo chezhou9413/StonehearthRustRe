@@ -48,19 +48,32 @@ pub(super) fn draw(
     }
     let mut y = 70.0;
     if let Some(&(id, _)) = products.first() && let Some(spec) = &view.world.resources.get(id).meta.equipment {
-        let classes: Vec<_> = JobId::all(&view.world.resources).filter(|&job| view.world.job_definition(view.owner, job)
-            .is_some_and(|def| def.roles.iter().any(|role| spec.roles.contains(role)))).collect();
-        let tip = classes.iter().map(|job| job.localized_label()).collect::<Vec<_>>().join("、");
-        let step = (180.0 / classes.len().max(1) as f32).min(50.0);
-        for (index, &job) in classes.iter().enumerate() {
-            let slot = at(38.0 - step * 0.5, 65.0 + index as f32 * step, step, step);
-            skin::picture(ui, tex, assets, job.icon_path(), slot);
-            ui.interact(slot, ui.id().with(("class", job)), Sense::hover())
-                .on_hover_text(format!("可装备职业　{tip}"));
+        let classes: Vec<_> = JobId::all(&view.world.resources).filter_map(|job| {
+            let def = view.world.job_definition(view.owner, job)?;
+            def.roles.iter().any(|role| spec.roles.contains(role)).then_some((job, def))
+        }).collect();
+        //职业增多时滚动图标列，避免装备需求和穿戴等级互相挤占。
+        let step = (180.0 / classes.len().max(1) as f32).clamp(34.0, 50.0);
+        let height = (classes.len() as f32 * step).min(180.0);
+        if !classes.is_empty() {
+            skin::region(ui, at(6.0, 65.0, 65.0, height), |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                egui::ScrollArea::vertical().id_salt(("equipment_jobs", &rec.id))
+                    .auto_shrink([false, false]).show_rows(ui, step, classes.len(), |ui, rows| {
+                        for index in rows {
+                            let (job, def) = classes[index];
+                            let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), step), Sense::hover());
+                            let path = def.icon_path.as_deref().unwrap_or_else(|| job.icon_path());
+                            skin::picture(ui, tex, assets, path, Rect::from_center_size(row.center(), Vec2::splat(step)));
+                            response.on_hover_text(format!("可装备职业　{}", def.display_name));
+                        }
+                    });
+            });
         }
         if spec.required_job_level > 0 {
-            let level = at(6.0, 65.0 + classes.len() as f32 * step, 65.0, 28.0);
-            ink(ui, level, &format!("Lv.{}", spec.required_job_level), 18.0, INK);
+            let level = at(6.0, 65.0 + height, 65.0, 28.0);
+            let prefix = sh_assets::i18n::t("stonehearth.ui.game.unit_frame.level");
+            ink(ui, level, &format!("{prefix}{}", spec.required_job_level), 18.0, INK);
             ui.interact(level, ui.id().with("equip_level"), Sense::hover())
                 .on_hover_text(format!("穿戴需要职业等级 {}", spec.required_job_level));
         }

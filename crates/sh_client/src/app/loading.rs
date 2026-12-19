@@ -98,6 +98,7 @@ fn page(ctx: &Context, percent: u8, detail: &str, texture: impl FnMut(&'static s
 //启动成功后移交设备、窗口和字体，不再创建第二个交换链。
 pub(super) struct Boot {
     pub window: Arc<Window>,
+    surface_state: super::SurfaceState,
     pub settings: GameSettings,
     pub display: Display,
     pub ctx: Context,
@@ -131,20 +132,19 @@ impl Boot {
         window.set_visible(true);
         art.draw(&ctx, display.ui_surface(), &window, 1, "读取本体和模组清单");
         let job = Job::start(paths, settings.language.clone(), None, art.base.take())?;
-        Ok(Self { window, settings, display, ctx, art, job })
+        Ok(Self { window, settings, display, ctx, art, job, surface_state: super::SurfaceState::Ready })
     }
 
     //加载失败保留原因，允许玩家修正文件后主动重试。
     pub fn event(&mut self, event_loop: &ActiveEventLoop, paths: &AssetPaths, event: WindowEvent) -> Option<Loaded> {
         use winit::{event::ElementState, keyboard::{KeyCode, PhysicalKey}};
+        if let Some(size) = self.surface_state.update(&self.window, &event) {
+            self.display.config.width = size.width;
+            self.display.config.height = size.height;
+            self.display.surface.configure(&self.display.device, &self.display.config);
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
-                self.display.config.width = size.width;
-                self.display.config.height = size.height;
-                self.display.surface.configure(&self.display.device, &self.display.config);
-                self.window.request_redraw();
-            }
             WindowEvent::KeyboardInput { event: key, .. } if !key.repeat && key.state == ElementState::Pressed => {
                 match key.physical_key {
                     PhysicalKey::Code(KeyCode::F11) => {
@@ -166,7 +166,7 @@ impl Boot {
                     _ => {}
                 }
             }
-            WindowEvent::RedrawRequested => {
+            WindowEvent::RedrawRequested if self.surface_state == super::SurfaceState::Ready => {
                 if let Some(result) = self.job.poll() {
                     match result {
                         Ok(loaded) => return Some(loaded),
@@ -181,7 +181,7 @@ impl Boot {
             }
             _ => {}
         }
-        if self.job.failed.is_none() {
+        if self.job.failed.is_none() && self.surface_state != super::SurfaceState::Hidden {
             event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
             self.window.request_redraw();
         } else {
@@ -193,6 +193,10 @@ impl Boot {
 
 //重载阶段不推进模拟，避免新旧词典被同一帧混用。
 pub(super) fn draw_reload(state: &mut RunningState, assets: &AssetDatabase, percent: u8, text: &str) {
+    if state.surface_state == super::SurfaceState::Hidden {
+        state.last_frame = Instant::now();
+        return;
+    }
     let input = state.egui_winit.take_egui_input(&state.window);
     let output = state.egui_ctx.run(input, |ctx| {
         page(ctx, percent, text, |path| state.ui_textures.get_or_load_icon(ctx, assets, path))

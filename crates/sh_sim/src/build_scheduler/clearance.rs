@@ -81,7 +81,6 @@ pub(super) fn advance(world: &mut GameWorld, worker: usize, site_id: u32, item_i
     world.citizens[worker].pick_up_item(item.as_carried(), item.pos);
     world.events.push(SimEvent::ItemPickedUp { pos: item.pos });
     world.spatial.layout.items += 1;
-    world.ledger.mark_dirty();
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
 }
 

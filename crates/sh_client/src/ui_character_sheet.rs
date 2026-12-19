@@ -308,33 +308,11 @@ pub fn draw_citizen_character_sheet(
                     }
                 }
                 2 => equipment::draw(ui, tex, assets, world, c, ui_state, actions),
-                4 => {
-                    for job in JobId::all(&world.resources) {
-                        let level = if job == c.job { c.job_level } else { c.job_levels_history[job.index()] };
-                        if level == 0 { continue; }
-                        ui.heading(format!("{} · Lv.{level}", job.localized_label()));
-                        crate::ui_jobs::perks::ability_icons(ui, tex, assets, world, c, job);
-                        ui.separator();
-                    }
-                }
+                4 => crate::ui_jobs::perks::abilities(ui, tex, assets, world, c),
                 5 => appeal::draw(ui, tex, assets, c),
                 _ => {
-                    ui.label(RichText::new("分工开关与工作许可").size(14.5).strong().color(Color32::from_rgb(255, 224, 128)));
-                    let options = c.work_options(world);
-                    let mut wo = c.work_orders;
-                    ui.horizontal_wrapped(|ui| {
-                        for (name, enabled, flag) in [("搬运", options.haul, &mut wo.haul), ("挖掘", options.mine, &mut wo.mine),
-                            ("建造", options.build, &mut wo.build), ("本职工作", options.job, &mut wo.job)] {
-                            let mut checked = enabled && *flag;
-                            ui.add_enabled_ui(enabled, |ui| {
-                                if crate::ui_game_skin::checkbox(ui, tex, assets, name, &mut checked).changed() { *flag = checked; }
-                            });
-                        }
-                    });
-                    if wo != c.work_orders {
-                        actions.set_citizen_work_orders = Some((c.id, wo));
-                        actions.clicked_ui = true;
-                    }
+                    ui.label(RichText::new("工作分配").size(14.5).strong().color(Color32::from_rgb(255, 224, 128)));
+                    crate::ui_jobs::personal_orders(ui, tex, assets, world, c, actions);
                     if let Some(id) = c.working_for && let Some(p) = world.players.iter().find(|p| p.player_id == id) {
                         ui.label(format!("正在为 {} 的城镇 {} 工作", p.display_name, p.town_name));
                     }

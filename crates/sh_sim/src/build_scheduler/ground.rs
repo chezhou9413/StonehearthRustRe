@@ -20,7 +20,7 @@ pub(super) fn pick_cut(world: &GameWorld, site: &ConstructionSite, start: IVec3,
     while let Some(Reverse((_, _, idx))) = nearest.pop() {
         let cell = site.excavation[idx].cell;
         if world.cooldowns.is_cooling(FailureCooldowns::pack_cell(5, cell), world.tick_count) { continue; }
-        let mut goals = crate::mining::mining_stand_goals(&world.terrain, cell);
+        let mut goals = world.mining_stand_goals(cell);
         goals.retain(|&p| world.topology.region_of(p) == region);
         if !goals.is_empty() { return Some((idx, center(cell), goals)); }
     }
@@ -128,7 +128,7 @@ fn ground_problem(world: &GameWorld, site: &ConstructionSite, blocked: &mut Vec<
             blocked.push(cut.cell);
             return Some("地基遇到基岩，请抬高建筑或更换位置");
         }
-        let goals = crate::mining::mining_stand_goals(&world.terrain, cut.cell);
+        let goals = world.mining_stand_goals(cut.cell);
         if feet.iter().any(|&p| world.topology.any_connected(p, &goals)) {
             blocked.clear();
             return None;

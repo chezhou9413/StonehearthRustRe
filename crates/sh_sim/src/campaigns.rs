@@ -1,4 +1,5 @@
 mod geometry;
+mod retirement;
 
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +36,8 @@ pub enum CampKind {
     Wild(sh_assets::vanilla::raids::wild::Kind),
     ForestWildsLair,
     TitanRift,
+    //只由地标画刷生成，不关联袭击波次。
+    Ruin([u8; 3]),
 }
 
 impl CampKind {
@@ -50,6 +53,7 @@ impl CampKind {
             Self::Wild(kind) => kind.label(),
             Self::ForestWildsLair => "远古林地魔物巢穴",
             Self::TitanRift => "腐化传送营火",
+            Self::Ruin(_) => "遗迹",
         }
     }
 
@@ -91,7 +95,7 @@ impl CampKind {
                 p("stonehearth/entities/monsters/orcs/orc_boss_banner/orc_boss_banner.qb", 4.2, -1.8, -0.3, 0.16, 160.0),
                 p("stonehearth/entities/corruption/orc_titan_gong/orc_titan_gong.qb", 0.0, 4.6, 0.0, 0.15, 220.0),
             ],
-            Self::UndeadCrypt | Self::Wild(_) => Vec::new(),
+            Self::UndeadCrypt | Self::Wild(_) | Self::Ruin(_) => Vec::new(),
             Self::ForestWildsLair => vec![
                 p("stonehearth/entities/monsters/evil/loot_chest_fake/loot_chest_fake.qb", 0.0, 0.0, 0.4, 0.13, 200.0),
                 p("stonehearth/entities/monsters/goblins/goblin_large_totem/goblin_large_totem.qb", -2.8, -2.0, 0.0, 0.12, 160.0),
@@ -138,7 +142,7 @@ impl CampKind {
                 (MonsterKind::OrcFootman, None),
                 (MonsterKind::KoboldArcher, None),
             ],
-            Self::UndeadCrypt | Self::Wild(_) => Vec::new(),
+            Self::UndeadCrypt | Self::Wild(_) | Self::Ruin(_) => Vec::new(),
             Self::ForestWildsLair => vec![
                 (MonsterKind::Ent, Some("远古巨树精")),
                 (MonsterKind::EntlingMage, None),
@@ -167,6 +171,7 @@ impl CampKind {
             Self::Wild(_) => unreachable!("野外营地由所属事件出兵"),
             Self::ForestWildsLair => MonsterKind::Entling,
             Self::TitanRift => MonsterKind::CorruptBeetle,
+            Self::Ruin(_) => unreachable!("遗迹不会派兵"),
         }
     }
 }
@@ -175,6 +180,7 @@ impl CampKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnemyCamp {
     pub id: u32,
+    pub owner: u8,
     pub kind: CampKind,
     pub name: String,
     pub center: [f32; 3],
@@ -291,37 +297,36 @@ pub enum TitanGaryStage {
     Defeated,
 }
 
-// 全部 7 条原版石炉战役主支线的总状态机（随存档与联机同步）
+//每个城镇单独推进剧情、事件冷却和来访者，离线存档与联机快照都随城镇保存。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct CampaignState {
-    pub banner_buff: TownBannerBuff,
-    pub hearth_blessing: Option<String>,
-    pub shrine_blessing_name: Option<String>,
-
+pub struct TownCampaign {
+    pub(crate) settled_day: u32,
+    pub(crate) suspended_at: Option<f32>,
+    pub(crate) gm: crate::gm::GmGraphRunner,
+    pub(crate) rule_progress: std::collections::HashMap<String, u32>,
+    pub titan: crate::campaigns_titan::TownTitan,
     pub goblin_war: GoblinWarStage,
     pub(crate) tribute: crate::campaigns_tribute::Tribute,
-
     pub orc_war: OrcWarStage,
     pub(crate) khan: crate::campaigns_orcs::Progress,
-
     pub amberstone: AmberstoneStage,
     pub amberstone_progress: crate::campaigns_quests::amberstone::Progress,
-
-    pub titan_gary: TitanGaryStage,
-    pub titan: crate::campaigns_titan::TitanCrisis,
-
     pub visits: crate::campaigns_visitors::Visits,
-
     pub(crate) wild: crate::campaigns_wild::State,
-    pub(crate) raiders: Vec<crate::campaigns_raids::Raid>,
-    #[serde(default)]
     pub last_story_offer_day: u32,
     pub camps_cleared: u32,
     pub bosses_defeated: u32,
-    #[serde(default)]
     pub rabbit_residents_settled: bool,
+}
+
+//风暴和战场实体属于同一片地图，任务与庆典则明确记录所属城镇。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CampaignState {
+    pub titan: crate::campaigns_titan::TitanCrisis,
+    pub(crate) raiders: Vec<crate::campaigns_raids::Raid>,
+    //已选出编队、仍在城外找入口的袭击，存档时保留出发顺序。
     #[serde(default)]
-    pub shrine_tier3_path: u8,
+    pub(crate) raid_searches: std::collections::VecDeque<crate::campaigns_raids::PendingRaid>,
     //清场后的石棺、墓碑和围栏可以继续拆除，不再计作活跃据点。
     pub(crate) crypt_ruins: Vec<EnemyCamp>,
     //活跃任务包含收集、交付、营地讨伐、外派和城镇晋升试炼。

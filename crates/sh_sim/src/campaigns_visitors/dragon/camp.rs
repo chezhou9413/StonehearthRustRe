@@ -33,7 +33,7 @@ impl GameWorld {
                 && inside(Vec3::from_array(w.pos).floor().as_ivec3()))
             || self.livestock.iter().any(|a| inside(Vec3::from_array(a.pos).floor().as_ivec3()))
             || self.travelers.iter().any(|t| inside(t.pos.floor().as_ivec3()))
-            || self.campaigns.visits.actors().any(|a| inside(Vec3::from_array(a.position).floor().as_ivec3()))
+            || self.visitor_poses().any(|(_, a)| inside(Vec3::from_array(a.position).floor().as_ivec3()))
             || self.hostiles.iter().any(|h| inside(Vec3::from_array(h.pos).floor().as_ivec3()))
             || self.enemy_camps.iter().any(|c| inside(Vec3::from_array(c.center).floor().as_ivec3()))
             || self.voxel_diffs.keys().any(|&p| inside(p))
@@ -57,31 +57,38 @@ impl GameWorld {
         })
     }
 
-    //在城外一百二十至三百格选址，追兵的出发点和主城必须在同一个可达区域。
-    fn dragon_site(&mut self) -> Option<(IVec3, [f32; 3])> {
+    //在战役给出的城外范围选址，追兵和来信城镇必须在同一个可达区域。
+    fn dragon_site(&mut self, owner: u8) -> Option<(IVec3, [f32; 3])> {
         self.topology.ensure_fresh(&mut self.terrain);
-        let regions: HashSet<_> = self.citizens.iter().filter(|c| c.owner == 0 && !c.is_incapacitated())
+        let regions: HashSet<_> = self.citizens.iter().filter(|c| c.owner == owner && !c.is_incapacitated())
             .map(|c| self.topology.region_of(c.cell_pos())).filter(|id| *id != 0).collect();
+        let home = self.player_camp(owner);
+        let [near, far] = self.resources.vanilla.as_ref().expect("城堡选址需要龙王战役定义")
+            .visits.castle_distance.map(|v| v as f32);
         let heading = self.next_rand_f32() * std::f32::consts::TAU;
         for i in 0..96 {
             let angle = heading + 2.39996 * i as f32;
-            let distance = 120.0 + 180.0 * self.next_rand_f32();
-            let x = (self.camp_center.x + angle.cos() * distance).floor() as i32;
-            let z = (self.camp_center.z + angle.sin() * distance).floor() as i32;
+            let distance = near + (far - near) * self.next_rand_f32();
+            let x = (home.x + angle.cos() * distance).floor() as i32;
+            let z = (home.z + angle.sin() * distance).floor() as i32;
             if x < 32 || z < 36 || x + 32 > self.terrain.size_x() || z + 32 > self.terrain.size_z() { continue; }
             let Some((origin, region)) = self.encounter_ground(x, z - 35) else { continue };
             if !regions.contains(&region) { continue; }
             let center = IVec3::new(x, origin[1] as i32, z);
             if center.y + 16 >= self.terrain.size_y() || self.players.iter().any(|p| p.is_camp_placed
-                && Vec3::from_array(p.camp_center).distance_squared(center.as_vec3()) < 120.0 * 120.0) { continue; }
+                && Vec3::from_array(p.camp_center).distance_squared(center.as_vec3()) < near * near) { continue; }
+            if self.visits().filter_map(|v| v.dragon_guard).any(|g| {
+                let offset = Vec3::from_array(g.king) - center.as_vec3();
+                offset.x.abs() < 64.0 && offset.z.abs() < 80.0
+            }) { continue; }
             if self.dragon_site_free(center) { return Some((center, origin)); }
         }
         None
     }
 
     //按原版地标颜色写入土层、石墙与金矿，清除城内天然障碍，保留原有基岩。
-    pub(super) fn place_dragon_castle(&mut self) -> Option<([f32; 3], [f32; 3], [f32; 3], [f32; 3])> {
-        let (anchor, enemy) = self.dragon_site()?;
+    pub(super) fn place_dragon_castle(&mut self, owner: u8) -> Option<([f32; 3], [f32; 3], [f32; 3], [f32; 3])> {
+        let (anchor, enemy) = self.dragon_site(owner)?;
         let data = self.resources.vanilla.clone()?;
         let catalog = &data.landmarks;
         let model = match catalog.brush(CASTLE) {

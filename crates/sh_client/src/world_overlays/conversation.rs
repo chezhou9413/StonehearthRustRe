@@ -30,6 +30,10 @@ fn artwork(subject: TalkSubject, resources: &ResourceCatalog) -> Cow<'_, str> {
         TalkSubject::Town => "town_status",
         TalkSubject::Cult => "cult",
         TalkSubject::RabbitStatue => return "stonehearth/entities/rabbit/rabbit_statue/rabbit_statue_01.qb".into(),
+        TalkSubject::Hestia(index) => {
+            let topic = &resources.vanilla.as_ref().expect("话题需要来访定义").hestia.subjects[index as usize];
+            return Cow::Borrowed(&topic.art);
+        }
     };
     format!("stonehearth/entities/subjects/{name}/{name}.qb").into()
 }

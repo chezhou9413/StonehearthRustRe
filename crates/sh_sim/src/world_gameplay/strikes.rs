@@ -184,7 +184,7 @@ impl GameWorld {
         } else {
             let Some(feet) = self.combat_target_position(target, &[], pos) else { return };
             if !super::combat_sight(&self.terrain, pos, feet) { return; }
-            self.hit_structure(target, (base * action.primary.damage).round(), feet, feet + Vec3::Y * 1.1, 0.0);
+            self.hit_structure(attacker, target, (base * action.primary.damage).round(), feet, feet + Vec3::Y * 1.1, 0.0);
             (None, 0.5)
         };
         let Some(area) = action.area else { return };

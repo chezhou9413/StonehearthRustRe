@@ -86,18 +86,24 @@ impl Piece {
     pub(in crate::vanilla) fn read_part(reader: &TableReader<'_>, layout: &Value, entity: &Value, damageable: bool) -> Result<Self> {
         let uri = entity["uri"].as_str().ok_or_else(|| invalid("camp_piece.uri"))?;
         let doc = reader.registry.load_merged_json(reader.vfs, uri)?;
+        let [x, z] = point(&layout["position"], "y")?;
+        let [dx, dz] = point(&entity["location"], "z")?;
+        let yaw = ((layout["rotation"].as_f64().unwrap_or(0.0) + entity["rotation"].as_f64().unwrap_or(0.0)) as f32).to_radians();
+        Self::from_entity(reader, &doc, uri, [x + dx, z + dz], yaw, damageable)
+    }
+
+    //地图遗迹和事件营地使用相同的模型原点、耐久和碰撞盒。
+    pub(in crate::vanilla) fn from_entity(reader: &TableReader<'_>, doc: &Value, uri: &str,
+        offset: [i32; 2], yaw: f32, damageable: bool) -> Result<Self> {
         let components = &doc["components"];
         let health = if damageable {
             components["stonehearth:attributes"]["max_health"]["value"].as_f64()
                 .filter(|v| *v > 0.0).ok_or_else(|| invalid(uri))? as f32
         } else { 1.0 };
         let scale = components["render_info"]["scale"].as_f64().unwrap_or(0.1) as f32;
-        let model = extract_qb_path(reader.vfs, reader.registry, &doc, uri).ok_or_else(|| invalid(uri))?;
-        let [x, z] = point(&layout["position"], "y")?;
-        let [dx, dz] = point(&entity["location"], "z")?;
-        let yaw = ((layout["rotation"].as_f64().unwrap_or(0.0) + entity["rotation"].as_f64().unwrap_or(0.0)) as f32).to_radians();
-        let bounds = collision(&doc, uri, yaw)?;
-        Ok(Self { model, offset: [x + dx, z + dz], yaw, scale, health, bounds })
+        let model = extract_qb_path(reader.vfs, reader.registry, doc, uri).ok_or_else(|| invalid(uri))?;
+        let bounds = collision(doc, uri, yaw)?;
+        Ok(Self { model, offset, yaw, scale, health, bounds })
     }
 }
 

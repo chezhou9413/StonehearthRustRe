@@ -1,6 +1,5 @@
 use std::collections::{HashMap, hash_map::RandomState};
 use std::hash::BuildHasher;
-use std::io::Cursor;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
@@ -9,20 +8,15 @@ use std::time::{Duration, Instant};
 use glam::Vec3;
 use sh_assets::AssetDatabase;
 use sh_sim::{HarvestKind, JobId, MonsterKind, SimEvent};
-use symphonia::core::audio::{SampleBuffer, SignalSpec};
-use symphonia::core::codecs::{CODEC_TYPE_NULL, Decoder as SymDecoder, DecoderOptions};
-use symphonia::core::errors::Error as SymError;
-use symphonia::core::formats::{FormatOptions, FormatReader};
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 
 use crate::settings::GameSettings;
 use self::effects::Cue;
-use self::oneshots::{Scope, ShortSounds, Shot};
+use self::ogg::OggVoice;
+use self::oneshots::{Origin, Scope, ShortSounds, Shot};
 
 mod effects;
 mod music;
+mod ogg;
 mod oneshots;
 mod scene;
 mod score;
@@ -34,6 +28,9 @@ const MIX_FRAMES: usize = 512;
 const MIX_SAMPLES: usize = MIX_FRAMES * 2;
 const RING_BUFFERS: usize = 4;
 const MAX_SFX_VOICES: usize = 24;
+//短音首尾保留短包络，单位为交错立体声样本。
+const ATTACK: usize = MIX_RATE as usize * 2 / 1000;
+const RELEASE: usize = ATTACK * 5;
 
 //按资源别名解析原版和模组媒体，多个声部共用压缩数据。
 fn read_clip(
@@ -119,11 +116,6 @@ pub enum SfxKind {
     StoryWriting2,
     StoryWriting3,
     LoadingSuccess,
-    Daybreak,
-    Nightfall,
-    Rooster,
-    Owl,
-    CombatFinished,
     BannerGrab,
     BannerBounce,
     JobsOpen,
@@ -133,7 +125,6 @@ pub enum SfxKind {
     PromSubmenu,
     DefendOpen,
     DefendClose,
-    MineHit,
     ScaffoldWood,
     Pickup,
     DropWood,
@@ -162,178 +153,6 @@ pub enum SfxKind {
     ZombieAttack,
 }
 
-// 基于 Symphonia 的流式 Ogg/Vorbis 声部（带线性重采样至 48kHz 立体声与无限循环）
-struct OggVoice {
-    bytes: Arc<[u8]>,
-    looped: bool,
-    gain: [f32; 2],
-    format: Box<dyn FormatReader>,
-    decoder: Box<dyn SymDecoder>,
-    track_id: u32,
-    channels: usize,
-    sample_rate: u32,
-    pcm: Vec<f32>,
-    frame_pos: f64,
-    prev_l: f32,
-    prev_r: f32,
-    finished: bool,
-}
-
-impl OggVoice {
-    //探测音轨并创建解码器，循环时沿用同一份压缩数据。
-    fn open_stream(
-        bytes: &Arc<[u8]>,
-    ) -> Result<(Box<dyn FormatReader>, Box<dyn SymDecoder>, u32, usize, u32), String> {
-        let mss = MediaSourceStream::new(Box::new(Cursor::new(Arc::clone(bytes))), Default::default());
-        let mut hint = Hint::new();
-        hint.with_extension("ogg");
-        let probed = symphonia::default::get_probe()
-            .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
-            .map_err(|e| format!("探测 Ogg 容器失败: {e}"))?;
-        let track = probed
-            .format
-            .tracks()
-            .iter()
-            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-            .ok_or_else(|| "Ogg 文件缺少有效音轨".to_string())?;
-        let track_id = track.id;
-        let channels = track.codec_params.channels.map(|c| c.count()).unwrap_or(2).max(1);
-        let sample_rate = track.codec_params.sample_rate.unwrap_or(MIX_RATE).max(8_000);
-        let decoder = symphonia::default::get_codecs()
-            .make(&track.codec_params, &DecoderOptions::default())
-            .map_err(|e| format!("创建 Vorbis 解码器失败: {e}"))?;
-        Ok((probed.format, decoder, track_id, channels, sample_rate))
-    }
-
-    //预读首包以取得实际采样率与声道数。
-    fn new(bytes: Arc<[u8]>, looped: bool, gain: [f32; 2]) -> Result<Self, String> {
-        let (format, decoder, track_id, channels, sample_rate) = Self::open_stream(&bytes)?;
-        let mut voice = Self {
-            bytes,
-            looped,
-            gain,
-            format,
-            decoder,
-            track_id,
-            channels,
-            sample_rate,
-            pcm: Vec::new(),
-            frame_pos: 0.0,
-            prev_l: 0.0,
-            prev_r: 0.0,
-            finished: false,
-        };
-        if !voice.refill() {
-            return Err("Ogg 音轨无有效音频采样".to_string());
-        }
-        Ok(voice)
-    }
-
-    // 读取下一包非空 PCM（跳过 Vorbis 零样本引导包；循环模式到达曲末无缝重开）
-    fn refill(&mut self) -> bool {
-        let mut restarted = false;
-        let mut err_streak = 0u8;
-        loop {
-            match self.format.next_packet() {
-                Ok(packet) => {
-                    if packet.track_id() != self.track_id {
-                        continue;
-                    }
-                    match self.decoder.decode(&packet) {
-                        Ok(decoded) => {
-                            err_streak = 0;
-                            if decoded.frames() == 0 {
-                                continue;
-                            }
-                            let spec: SignalSpec = *decoded.spec();
-                            self.channels = spec.channels.count().max(1);
-                            self.sample_rate = spec.rate.max(8_000);
-                            let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
-                            buf.copy_interleaved_ref(decoded);
-                            if buf.samples().is_empty() {
-                                continue;
-                            }
-                            self.pcm.clear();
-                            self.pcm.extend_from_slice(buf.samples());
-                            return true;
-                        }
-                        Err(SymError::DecodeError(_)) if err_streak < 8 => {
-                            err_streak += 1;
-                            continue;
-                        }
-                        Err(_) => {
-                            self.finished = true;
-                            return false;
-                        }
-                    }
-                }
-                Err(_) => {
-                    if !self.looped || restarted {
-                        self.finished = true;
-                        return false;
-                    }
-                    restarted = true;
-                    let Ok((format, decoder, track_id, channels, sample_rate)) =
-                        Self::open_stream(&self.bytes)
-                    else {
-                        self.finished = true;
-                        return false;
-                    };
-                    self.format = format;
-                    self.decoder = decoder;
-                    self.track_id = track_id;
-                    self.channels = channels;
-                    self.sample_rate = sample_rate;
-                }
-            }
-        }
-    }
-
-    //返回实际写入的样本数，循环音效保留原录音中的静音间隔。
-    fn mix_into(&mut self, out: &mut [f32; MIX_SAMPLES], volume: f32) -> usize {
-        if self.finished {
-            return 0;
-        }
-        let step = self.sample_rate as f64 / MIX_RATE as f64;
-        let [left, right] = self.gain.map(|g| g * volume);
-        for f in 0..MIX_FRAMES {
-            let total_frames = self.pcm.len() / self.channels;
-            let idx = self.frame_pos.floor() as usize;
-            if idx >= total_frames {
-                self.frame_pos -= total_frames as f64;
-                if !self.refill() {
-                    return f * 2;
-                }
-            }
-            let total_frames = self.pcm.len() / self.channels;
-            let idx = (self.frame_pos.floor() as usize).min(total_frames.saturating_sub(1));
-            let frac = (self.frame_pos - idx as f64).clamp(0.0, 1.0) as f32;
-
-            let base0 = idx * self.channels;
-            let l0 = self.pcm[base0];
-            let r0 = if self.channels >= 2 { self.pcm[base0 + 1] } else { l0 };
-            let (l1, r1) = if idx + 1 < total_frames {
-                let base1 = (idx + 1) * self.channels;
-                let a = self.pcm[base1];
-                let b = if self.channels >= 2 { self.pcm[base1 + 1] } else { a };
-                (a, b)
-            } else {
-                (l0, r0)
-            };
-
-            let l = l0 + (l1 - l0) * frac;
-            let r = r0 + (r1 - r0) * frac;
-            self.prev_l = l;
-            self.prev_r = r;
-
-            out[f * 2] += l * left;
-            out[f * 2 + 1] += r * right;
-            self.frame_pos += step;
-        }
-        MIX_SAMPLES
-    }
-}
-
 //持续声音与短音共用预解码的立体声采样。
 struct PcmVoice {
     pcm: Arc<[f32]>,
@@ -350,29 +169,48 @@ impl PcmVoice {
         Self { pcm, cursor: 0, end, gain }
     }
 
-    //将短音效混入输出并在读完时交还声部。
-    fn mix_into(&mut self, out: &mut [f32], master_gain: f32) -> bool {
-        let left = self.gain[0] * master_gain;
-        let right = self.gain[1] * master_gain;
-        let frames = (out.len() / 2).min((self.end.saturating_sub(self.cursor)) / 2);
-        for f in 0..frames {
-            out[f * 2] += self.pcm[self.cursor + f * 2] * left;
-            out[f * 2 + 1] += self.pcm[self.cursor + f * 2 + 1] * right;
+    //保留已响起的尾音，未开播的声音可以立即撤销。
+    fn release(&mut self) {
+        self.end = self.end.min(self.cursor + RELEASE);
+    }
+
+    //循环音在末尾与开头短暂重叠，短音即使被动作时长截短也平滑收尾。
+    fn mix_into(&mut self, out: &mut [f32], target: [f32; 2], looped: bool) -> bool {
+        let delta = [0, 1].map(|ch| (target[ch] - self.gain[ch]) / (out.len() / 2) as f32);
+        let overlap = if looped { RELEASE.min(self.end / 4 * 2) } else { 0 };
+        for frame in out.chunks_exact_mut(2) {
+            if self.cursor >= self.end {
+                if !looped || self.end == 0 { return true; }
+                self.cursor = overlap;
+            }
+            let left = self.end - self.cursor;
+            let attack = self.cursor.min(ATTACK) as f32 / ATTACK as f32;
+            let release = if looped { 1.0 } else { (left - 2).min(RELEASE) as f32 / RELEASE as f32 };
+            for ch in 0..2 {
+                let mut sample = self.pcm[self.cursor + ch];
+                if left <= overlap {
+                    let next = self.pcm[overlap - left + ch];
+                    sample += (next - sample) * ((overlap - left) as f32 / overlap as f32);
+                }
+                self.gain[ch] += delta[ch];
+                frame[ch] += sample * self.gain[ch] * attack.min(release);
+            }
+            self.cursor += 2;
         }
-        self.cursor += frames * 2;
-        self.cursor >= self.end
+        self.gain = target;
+        !looped && self.cursor >= self.end
     }
 }
 
-// 一次性将短音效 Ogg 解码并重采样为 48kHz 交错立体声 PCM 缓存
+//按实际帧数缓存短音，不在末尾补齐混音块。
 fn decode_ogg_to_stereo_48k(bytes: &Arc<[u8]>) -> Result<Arc<[f32]>, String> {
-    let mut voice = OggVoice::new(Arc::clone(bytes), false, [1.0, 1.0])?;
+    let mut voice = OggVoice::new(Arc::clone(bytes))?;
     let mut out = Vec::with_capacity(MIX_SAMPLES * 8);
     let mut chunk = [0.0f32; MIX_SAMPLES];
-    while !voice.finished {
-        chunk.fill(0.0);
-        let len = voice.mix_into(&mut chunk, 1.0);
-        out.extend_from_slice(&chunk[..len]);
+    loop {
+        let frames = voice.read(&mut chunk);
+        out.extend_from_slice(&chunk[..frames * 2]);
+        if frames < MIX_FRAMES { break; }
     }
     if out.is_empty() {
         return Err("音效没有可解码的音频帧".to_owned());
@@ -403,6 +241,7 @@ enum MixerCmd {
     SetBgm(music::Playlist),
     SetAmbient(music::Playlist),
     SetSources(Vec<scene::Source>),
+    Listener(Vec3, Vec3),
     AdvanceScene(f32),
     PauseSources,
     ClearSources,
@@ -541,13 +380,20 @@ fn run_winmm_mixer_thread(
     let mut pcm_cache: HashMap<usize, Arc<[f32]>> = HashMap::new();
     let mut sfx_voices = ShortSounds::default();
     let mut combat = crate::combat_sound::CombatBank::new(MIX_RATE);
-    let mut mix_accum = [0.0f32; MIX_SAMPLES];
+    let mut music_buf = [0.0; MIX_SAMPLES];
+    let mut ambient_ui = [0.0; MIX_SAMPLES];
+    let mut world_buf = [0.0; MIX_SAMPLES];
+    let mut levels = [0.0f32; 3];
     'mixer: loop {
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
                 MixerCmd::SetBgm(playlist) => bgm.switch(playlist),
                 MixerCmd::SetAmbient(playlist) => ambient.switch(playlist),
                 MixerCmd::SetSources(active) => sources.sync(active, &mut pcm_cache),
+                MixerCmd::Listener(pos, right) => {
+                    sfx_voices.set_listener(pos, right);
+                    sources.set_listener(pos, right);
+                }
                 MixerCmd::AdvanceScene(dt) => sfx_voices.advance(dt),
                 MixerCmd::PauseSources => sources.pause(),
                 MixerCmd::ClearSources => {
@@ -590,29 +436,38 @@ fn run_winmm_mixer_thread(
                 in_flight[i] = false;
             }
             wrote_any = true;
-            mix_accum.fill(0.0);
+            music_buf.fill(0.0);
+            ambient_ui.fill(0.0);
+            world_buf.fill(0.0);
 
-            //静音时继续推进播放位置，取消静音后不会重播已经过去的事件。
+            //暂停只淡出场景，静音时仍按原速推进所有未暂停的音轨。
             let volume = if muted { 0.0 } else { master };
             let sv = volume * sfx_vol;
-            bgm.mix(&mut mix_accum, volume * music_vol);
-            ambient.mix(&mut mix_accum, sv);
-            sources.mix(&mut mix_accum, sv);
-            sfx_voices.mix(&mut mix_accum, sv, sources.paused());
-            if !sources.paused() {
-                combat.mix(&mut mix_accum, sv);
+            let target = [volume * music_vol, sv, if sources.paused() { 0.0 } else { sv }];
+            let run_world = !sources.paused() || levels[2] > 0.0;
+            bgm.mix(&mut music_buf);
+            ambient.mix(&mut ambient_ui);
+            sfx_voices.mix(&mut ambient_ui, &mut world_buf, run_world);
+            if run_world {
+                sources.mix(&mut world_buf);
+                combat.mix(&mut world_buf, 1.0);
             }
 
-            // 软限幅防削波失真并写入 16-bit 立体声 PCM
+            //音量和暂停切换在一个混音块内渐变，合并声道后统一软限幅。
             let dst = buffers[i].as_mut();
-            for (d, &s) in dst.iter_mut().zip(mix_accum.iter()) {
-                let shaped = if s.abs() > 0.92 {
-                    s.signum() * (0.92 + (s.abs() - 0.92).tanh() * 0.08)
-                } else {
-                    s
-                };
-                *d = (shaped.clamp(-1.0, 1.0) * 32767.0) as i16;
+            let delta = [0, 1, 2].map(|bus| (target[bus] - levels[bus]) / MIX_FRAMES as f32);
+            for (f, frame) in dst.chunks_exact_mut(2).enumerate() {
+                for bus in 0..3 { levels[bus] += delta[bus]; }
+                for ch in 0..2 {
+                    let j = f * 2 + ch;
+                    let s = music_buf[j] * levels[0] + ambient_ui[j] * levels[1] + world_buf[j] * levels[2];
+                    let shaped = if s.abs() > 0.92 {
+                        s.signum() * (0.92 + (s.abs() - 0.92).tanh() * 0.08)
+                    } else { s };
+                    frame[ch] = (shaped.clamp(-1.0, 1.0) * 32767.0) as i16;
+                }
             }
+            levels = target;
 
             let wr = unsafe { waveOutWrite(hwo, headers[i].as_mut() as *mut WaveHdr, hdr_size) };
             if wr == MMSYSERR_NOERROR {
@@ -648,15 +503,15 @@ pub struct AudioEngine {
     thread: Option<JoinHandle<()>>,
     frames_written: Arc<AtomicU64>,
     current_bgm: Option<BgmTrack>,
-    current_ambient: Option<(&'static str, bool)>,
+    current_ambient: Option<(String, bool)>,
     pending_bgm: Option<music::PendingPlaylist>,
     pending_ambient: Option<music::PendingPlaylist>,
-    festival_until: Option<Instant>,
     combat_ends_at: Option<Instant>,
     last_sync: Instant,
     last_hour: Option<u64>,
     pending_tier: Option<u8>,
     sound_constants: serde_json::Value,
+    stingers: score::Stingers,
     media: HashMap<String, Arc<[u8]>>,
     scene: scene::Scene,
     last_error: Option<String>,
@@ -774,20 +629,6 @@ impl AudioEngine {
             (SfxKind::StoryWriting2, &["stonehearth/data/sounds/ui/game_story_menu/ui_writing_02.ogg"]),
             (SfxKind::StoryWriting3, &["stonehearth/data/sounds/ui/game_story_menu/ui_writing_03.ogg"]),
             (SfxKind::LoadingSuccess, &["stonehearth/data/sounds/ui/start_menu/ui_loading_screen_success.ogg"]),
-            (SfxKind::Daybreak, &["stonehearth/data/music/daybreak_stinger_01.ogg"]),
-            (SfxKind::Nightfall, &["stonehearth/data/music/nightfall_stinger_01.ogg"]),
-            (
-                SfxKind::Rooster,
-                &[
-                    "stonehearth/data/sounds/effects/sh_rooster_call_01.ogg",
-                    "stonehearth/data/sounds/effects/sh_rooster_call_02.ogg",
-                    "stonehearth/data/sounds/effects/sh_rooster_call_03.ogg",
-                    "stonehearth/data/sounds/effects/sh_rooster_call_04.ogg",
-                    "stonehearth/data/sounds/effects/sh_rooster_call_05.ogg",
-                ],
-            ),
-            (SfxKind::Owl, &["stonehearth/data/sounds/effects/sh_owl_call.ogg"]),
-            (SfxKind::CombatFinished, &["stonehearth/data/sounds/effects/sh_combat_finished.ogg"]),
             (
                 SfxKind::Combat(crate::combat_sound::CombatSound::Swing),
                 &[
@@ -826,14 +667,6 @@ impl AudioEngine {
             (SfxKind::PromSubmenu, &["stonehearth/data/sounds/ui/promotion_menu/ui_prom_submenu.ogg"]),
             (SfxKind::DefendOpen, &["stonehearth/data/sounds/ui/start_menu/ui_defend_open.ogg"]),
             (SfxKind::DefendClose, &["stonehearth/data/sounds/ui/start_menu/ui_defend_close.ogg"]),
-            (
-                SfxKind::MineHit,
-                &[
-                    "stonehearth/data/sounds/effects/sh_mine_01.ogg",
-                    "stonehearth/data/sounds/effects/sh_mine_02.ogg",
-                    "stonehearth/data/sounds/effects/sh_mine_03.ogg",
-                ],
-            ),
             (
                 SfxKind::ScaffoldWood,
                 &["stonehearth/data/sounds/effects/sfx_building_ladder_fence.ogg"],
@@ -930,6 +763,7 @@ impl AudioEngine {
                 log::error!("无法加载原版声音配置，配乐和环境声不可用，原因是 {err}");
                 serde_json::Value::Null
             });
+        let stingers = score::Stingers::load(assets, &mut media, &sound_constants);
         let scene = scene::Scene::new(assets, &mut media, &mut clips);
 
         let mut engine = Self {
@@ -941,12 +775,12 @@ impl AudioEngine {
             current_ambient: None,
             pending_bgm: None,
             pending_ambient: None,
-            festival_until: None,
             combat_ends_at: None,
             last_sync: Instant::now() - Duration::from_secs(1),
             last_hour: None,
             pending_tier: None,
             sound_constants,
+            stingers,
             media,
             scene,
             last_error,
@@ -1031,17 +865,17 @@ impl AudioEngine {
     //界面反馈不受镜头位置影响，逐条成就使用原版各分支共用的通过提示音。
     pub fn play_ui(&mut self, kind: SfxKind) {
         let cooldown = if matches!(kind, SfxKind::BuildPaint | SfxKind::BuildDrag) { 0.0 } else { 0.04 };
-        self.play_internal(kind, [0.72; 2], cooldown, None, Scope::Ui);
+        self.play_internal(kind, 0.72, cooldown, None, Scope::Ui);
     }
 
     //将单次模拟事件分发到界面或场景声道。
-    pub fn handle_sim_event(&mut self, event: SimEvent, listener_pos: Vec3, listener_right: Vec3) {
+    pub fn handle_sim_event(&mut self, event: SimEvent) {
         let (kind, pos, base_vol, cooldown) = match event {
             SimEvent::ModWorkFinished { .. } | SimEvent::HarvestHit { .. } => return,
-            SimEvent::HarvestComplete { pos, kind, berry_sound } => {
+            SimEvent::HarvestComplete { pos, kind, berry_sound, .. } => {
                 let cue = match kind {
                     HarvestKind::OakTree(_) | HarvestKind::Flora { tree: true, .. } => Cue::TreeFall,
-                    HarvestKind::Boulder(_) | HarvestKind::EvilRoot | HarvestKind::Bramble(_) => return,
+                    HarvestKind::Boulder { .. } | HarvestKind::EvilRoot | HarvestKind::Bramble(_) => return,
                     _ if berry_sound => Cue::HarvestBerry,
                     _ => Cue::HarvestPlant,
                 };
@@ -1050,7 +884,7 @@ impl AudioEngine {
             SimEvent::ItemPickedUp { pos } => (SfxKind::Pickup, pos, 0.48, 0.14),
             SimEvent::ItemDelivered { animated: true, .. } => return,
             SimEvent::ItemDelivered { pos, .. } => (SfxKind::DropWood, pos, 0.56, 0.14),
-            SimEvent::TerrainDug { pos } => (SfxKind::MineHit, pos, 0.80, 0.08),
+            SimEvent::TerrainDug { .. } => return,
             SimEvent::FarmHoeSwing { pos, race, .. } => {
                 let cue = Cue::Hoe(crate::model_cache::CitizenRigKind::hoe_index(race));
                 return self.scene.trigger(cue, pos, 0.0, self.tx.as_ref());
@@ -1116,7 +950,7 @@ impl AudioEngine {
             SimEvent::JackoTransformed { .. } | SimEvent::Waterfall { .. }
             | SimEvent::FlightStart { .. } | SimEvent::FlightTurn { .. } | SimEvent::FlightEnd { .. } => return,
             SimEvent::JackoSwipe { pos, sound } => return self.scene.trigger(Cue::MonsterMelee(sound), pos, 0.0, self.tx.as_ref()),
-            SimEvent::StoryPetArrived { pos } => return self.scene.trigger(Cue::StoryPetArrived, pos, 0.0, self.tx.as_ref()),
+            SimEvent::StoryArrival { pos } => return self.scene.trigger(Cue::StoryArrival, pos, 0.0, self.tx.as_ref()),
             SimEvent::CitizenDispatch { pos } => {
                 self.scene.trigger(Cue::Dispatch, pos, 0.0, self.tx.as_ref());
                 return;
@@ -1227,6 +1061,8 @@ impl AudioEngine {
             SimEvent::SignalPing { pos, .. } => (SfxKind::BannerGrab, pos, 0.85, 0.25),
             //升阶弹窗按成就展示顺序播放每一条提示及最后的号角。
             SimEvent::TownTierUp { .. } => return,
+            SimEvent::TownUpgradeEffect { pos, effect } =>
+                return self.scene.trigger(Cue::TownUpgrade(effect), pos, 0.0, self.tx.as_ref()),
             SimEvent::BannerPlaced { .. } => {
                 self.play_ui(SfxKind::BannerGrab);
                 return;
@@ -1236,9 +1072,7 @@ impl AudioEngine {
                 return;
             }
             SimEvent::QuestCompleted { is_epic, .. } => {
-                if is_epic {
-                    self.festival_until = Some(Instant::now() + Duration::from_secs(20));
-                } else {
+                if !is_epic {
                     self.play_ui(SfxKind::ImmigrationPass);
                 }
                 return;
@@ -1273,23 +1107,19 @@ impl AudioEngine {
             | SimEvent::WeatherChanged { .. } => return,
         };
 
-        let dist = pos.distance(listener_pos);
-        if dist > 110.0 {
-            return;
-        }
-        let atten = (1.0 - (dist / 110.0)).powf(1.6).clamp(0.08, 1.0);
-        let pan = 0.78 * ((pos - listener_pos).dot(listener_right) / dist.max(12.0)).clamp(-1.0, 1.0);
-        let gain = base_vol * atten;
-        let cell = ((pos.x / 4.0).floor() as i32, (pos.z / 4.0).floor() as i32);
-        self.play_internal(kind, [gain * (1.0 - pan).sqrt(), gain * (1.0 + pan).sqrt()], cooldown, Some(cell), Scope::World);
+        self.play_internal(kind, base_vol, cooldown, Some(pos), Scope::World);
     }
 
     //只对同一小片区域的重复事件限频，远处音效不占用近处动作的冷却。
-    fn play_internal(&mut self, kind: SfxKind, gain: [f32; 2], cooldown_sec: f32, cell: Option<(i32, i32)>, scope: Scope) {
+    fn play_internal(&mut self, kind: SfxKind, volume: f32, cooldown_sec: f32, pos: Option<Vec3>, scope: Scope) {
         if self.muted || self.master_volume <= 0.001 || self.sfx_volume <= 0.001 {
             return;
         }
         let Some(tx) = &self.tx else { return; };
+        let origin = pos.map(|pos| Origin::Event { pos, volume });
+        let gain = origin.map_or([volume; 2], |origin| self.scene.gain(origin));
+        if gain[0].max(gain[1]) < 0.01 { return; }
+        let cell = pos.map(|p| ((p.x / 4.0).floor() as i32, (p.z / 4.0).floor() as i32));
         let now = Instant::now();
         if let Some(&prev) = self.last_played.get(&(kind, cell))
             && now.duration_since(prev).as_secs_f32() < cooldown_sec
@@ -1309,7 +1139,7 @@ impl AudioEngine {
                 _ => None,
             };
             MixerCmd::PlaySfx(Shot {
-                bytes: variants[index].clone(), gain, delay: 0.0, duration: None, limit, door: None, scope,
+                bytes: variants[index].clone(), gain, origin, delay: 0.0, duration: None, limit, door: None, scope,
             })
         } else if let SfxKind::Combat(sound) = kind {
             MixerCmd::PlayCombat(sound, gain)

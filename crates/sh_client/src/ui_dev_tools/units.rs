@@ -2,10 +2,11 @@ use super::*;
 use crate::ui_game_skin::game_modal;
 use sh_sim::{DevUnit, JobId};
 
-//单位操作的选择窗口共用当前目标和搜索栏。
+//开发者选择窗口共用搜索栏和执行反馈。
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Panel { Jobs, Traits, Kill }
+enum Panel { Jobs, Traits, Kill, Unlock }
 
+//记录调试面板当前目标、身份与未确认的操作。
 #[derive(Default)]
 pub(crate) struct UnitTools {
     target: Option<DevUnit>,
@@ -70,8 +71,69 @@ impl UnitTools {
         if !self.result.is_empty() { ui.colored_label(Color32::from_rgb(255, 224, 124), &self.result); }
     }
 
+    //解锁以房主城镇为目标，不要求先选中居民。
+    pub(super) fn unlock_button(&mut self, ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase, query: &str) -> bool {
+        let label = "解锁配方或作物…";
+        if self.remote || !label.contains(query) { return false; }
+        let clicked = skin_button_variant(ui, tex, assets, label, Vec2::new(ui.available_width(), 32.0), SkinButtonStyle::Gold).clicked();
+        if clicked {
+            self.query.clear();
+            self.result.clear();
+            self.panel = Some(Panel::Unlock);
+        }
+        clicked
+    }
+
+    //按职业、名称或定义标识搜索，只绘制滚动区域内的选项。
+    fn unlock_dialog(&mut self, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, actions: &mut UiActions) {
+        let mut open = true;
+        game_modal(ctx, tex, assets, "dev_unlock", "解锁配方或作物", Vec2::new(510.0, 540.0),
+            WindowPosition::Centered, &mut open, |ui, tex| {
+                ui.label("点击学习选中项目。仅对本城生效，制作和选种仍有等级要求。");
+                self.feedback(ui);
+                ui.add(egui::TextEdit::singleline(&mut self.query)
+                    .hint_text("搜索职业、名称或定义标识").desired_width(ui.available_width()));
+                let query = self.query.trim().to_ascii_lowercase();
+                let crops = world.crops.items.iter().filter(|d| !world.crop_known(0, &d.key))
+                    .map(|d| (JobId::Farmer, d.display_name.as_str(), d.key.as_str()));
+                let recipes = world.dev_locked_recipes().map(|r| (r.job, r.name.as_str(), r.id.as_str()));
+                let rows = crops.chain(recipes).filter(|&(job, name, key)| {
+                    query.is_empty() || name.to_ascii_lowercase().contains(&query) || key.to_ascii_lowercase().contains(&query)
+                        || world.job_display_name(0, job).to_ascii_lowercase().contains(&query)
+                }).collect::<Vec<_>>();
+                ui.add_space(6.0);
+                let well = ui.available_rect_before_wrap();
+                ui.allocate_rect(well, Sense::hover());
+                skin::well(ui, tex, assets, well);
+                skin::region(ui, well.shrink(8.0), |ui| {
+                    if rows.is_empty() {
+                        ui.label(if query.is_empty() { "本城已掌握全部配方和作物" } else { "没有匹配的待解锁项目" });
+                        return;
+                    }
+                    ScrollArea::vertical().id_salt(("dev_unlock_rows", &query)).show_rows(ui, 34.0, rows.len(), |ui, range| {
+                        for &(job, name, key) in &rows[range] {
+                            let text = format!("{} · {name}", world.job_display_name(0, job));
+                            let size = Vec2::new(ui.available_width(), 34.0);
+                            if skin_button_variant(ui, tex, assets, &text, size, SkinButtonStyle::Metal).on_hover_text(key).clicked() {
+                                actions.dev_actions.push(DevAction::Unlock(job, key.to_owned()));
+                                actions.small_click = true;
+                            }
+                        }
+                    });
+                });
+            });
+        if !open {
+            actions.closed_menu = true;
+            self.panel = None;
+        }
+    }
+
     //模态窗口打开期间禁止点击背后的地图与其他调试按钮。
     pub(super) fn dialog(&mut self, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, actions: &mut UiActions) {
+        if self.panel == Some(Panel::Unlock) {
+            self.unlock_dialog(ctx, tex, assets, world, actions);
+            return;
+        }
         let (Some(panel), Some(target)) = (self.panel, self.target) else { return };
         let Some(label) = unit_label(world, target) else {
             self.panel = None;
@@ -168,8 +230,7 @@ fn unit_label(world: &GameWorld, target: DevUnit) -> Option<String> {
         DevUnit::Hostile(id) => (id, world.hostiles.iter().find(|m| m.id == id && m.hp > 0.0)?.kind.label()),
         DevUnit::WildCritter(id) => {
             let w = world.wild_critters.iter().find(|w| w.id == id)?;
-            let species = sh_sim::survival::TalkSubject::Animal(w.kind).label(&world.resources);
-            (id, w.pet_name().unwrap_or(species))
+            (id, w.pet_name().unwrap_or_else(|| w.species_name(&world.resources)))
         }
         DevUnit::Livestock(id) => (id, world.livestock.iter().find(|a| a.id == id)?.kind.label()),
         DevUnit::Traveler(id) => (id, world.travelers.iter().find(|t| t.id == id)?.name.as_str()),

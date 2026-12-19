@@ -170,18 +170,9 @@ impl GameWorld {
         (min + (self.next_rand_u32() >> 8) % (u32::from(maximum) - min + 1)) as f32
     }
 
-    //普通谈话只有投契和意见相左会产生想法，有魅力的同伴还会把心情传递给听众。
-    fn apply_conversation_result(&mut self, i: usize, j: usize, outcome: Outcome) {
+    //旅人和本城同伴的交谈都能补充社交需求，并按双方态度产生想法。
+    pub(crate) fn finish_talk(&mut self, i: usize, name: &str, same_species: bool, joke: bool, beard: bool, outcome: Outcome) {
         let refill = self.social_refill(self.citizens[i].social_satisfaction, self.resources.social_rules().human.maximum);
-        let other = &self.citizens[j];
-        let name = other.name.clone();
-        let same_species = other.race == self.citizens[i].race;
-        let charisma = other.has_trait_uri("stonehearth:traits:charismatic").then(|| other.mood_band(&self.resources));
-        //双方分别检查对方是否有资格授课，两个初学者也可以互相传授经验。
-        let taught = self.citizens[i].conversation.as_ref().is_some_and(|chat| chat.teacher == Some(other.id))
-            && teaches(self, other, &self.citizens[i]);
-        let joke = other.has_trait_uri("stonehearth:traits:jokester");
-        let beard = other.has_trait_uri("stonehearth:traits:magnificent_beard");
         let catalog = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
         let c = &mut self.citizens[i];
         c.social_satisfaction = refill;
@@ -193,16 +184,31 @@ impl GameWorld {
             add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:annoyed_with_others", "想要独处一会儿", -8, 12.0);
         }
         if beard && c.has_trait_uri("stonehearth:traits:magnificent_beard") {
-            social_thought(c, catalog, &name, "stonehearth:thoughts:traits:deeper_understanding", "惺惺相惜", 2);
+            social_thought(c, catalog, name, "stonehearth:thoughts:traits:deeper_understanding", "惺惺相惜", 2);
         }
         match outcome {
-            Outcome::Agreement if joke => social_thought(c, catalog, &name, "stonehearth:thoughts:social:great_joke", "听了个好笑的笑话", 5),
+            Outcome::Agreement if joke => social_thought(c, catalog, name, "stonehearth:thoughts:social:great_joke", "听了个好笑的笑话", 5),
             Outcome::Disagreement if c.has_trait_uri("stonehearth:traits:jokester") =>
-                social_thought(c, catalog, &name, "stonehearth:thoughts:social:tough_crowd", "笑话没人捧场", -5),
-            Outcome::Agreement => social_thought(c, catalog, &name, "stonehearth:thoughts:social:great_talk", "和同伴相谈甚欢", 3),
-            Outcome::Disagreement => social_thought(c, catalog, &name, "stonehearth:thoughts:social:unpleasant_talk", "与同伴意见相左", -3),
+                social_thought(c, catalog, name, "stonehearth:thoughts:social:tough_crowd", "笑话没人捧场", -5),
+            Outcome::Agreement => social_thought(c, catalog, name, "stonehearth:thoughts:social:great_talk", "和同伴相谈甚欢", 3),
+            Outcome::Disagreement => social_thought(c, catalog, name, "stonehearth:thoughts:social:unpleasant_talk", "与同伴意见相左", -3),
             Outcome::Indifferent => {}
         }
+    }
+
+    //居民之间还会传递心情和职业经验，双方分别检查对方是否有资格授课。
+    fn apply_conversation_result(&mut self, i: usize, j: usize, outcome: Outcome) {
+        let other = &self.citizens[j];
+        let name = other.name.clone();
+        let same_species = other.race == self.citizens[i].race;
+        let charisma = other.has_trait_uri("stonehearth:traits:charismatic").then(|| other.mood_band(&self.resources));
+        let taught = self.citizens[i].conversation.as_ref().is_some_and(|chat| chat.teacher == Some(other.id))
+            && teaches(self, other, &self.citizens[i]);
+        let joke = other.has_trait_uri("stonehearth:traits:jokester");
+        let beard = other.has_trait_uri("stonehearth:traits:magnificent_beard");
+        self.finish_talk(i, &name, same_species, joke, beard, outcome);
+        let catalog = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
+        let c = &mut self.citizens[i];
         match charisma {
             Some(MoodBand::Cheerful | MoodBand::Ecstatic) if outcome != Outcome::Disagreement =>
                 social_thought(c, catalog, &name, "stonehearth:thoughts:traits:charismatic:inspired", "受到同伴鼓舞", 3),

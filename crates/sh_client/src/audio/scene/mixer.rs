@@ -5,6 +5,7 @@ struct Active {
     key: Key,
     voice: PcmVoice,
     target: [f32; 2],
+    origin: Origin,
     looped: bool,
 }
 
@@ -21,12 +22,9 @@ impl Sources {
         self.paused
     }
 
-    //暂停期间冻结采样位置并归零增益，恢复时已结束的声源不再残留。
+    //场景总线淡出后冻结进度，保留各个声源的声像。
     pub(in crate::audio) fn pause(&mut self) {
         self.paused = true;
-        for active in &mut self.voices {
-            active.voice.gain = [0.0; 2];
-        }
     }
 
     //同名动作或同编号设备可能已换成其他音轨。
@@ -34,21 +32,36 @@ impl Sources {
         self.voices.retain(|v| !v.key.cue.is_work());
     }
 
+    //动作结束后的短暂尾音留在最后一个位置，移动镜头仍能更新声像。
+    pub(in crate::audio) fn set_listener(&mut self, pos: Vec3, right: Vec3) {
+        for voice in &mut self.voices {
+            if voice.target != [0.0; 2] { voice.target = voice.origin.gain(pos, right); }
+        }
+    }
+
     //以实体、会话和轨道匹配相邻两次快照，动作中途不会重复开播。
     pub(in crate::audio) fn sync(&mut self, active: Vec<Source>, cache: &mut HashMap<usize, Arc<[f32]>>) {
         self.paused = false;
         for old in &mut self.voices {
-            old.target = [0.0; 2];
+            //脚步、织机等循环随动作停止，落锤、研磨、放件等单次采样自然收尾。
+            if old.looped { old.target = [0.0; 2]; }
         }
         let mut pending = Vec::new();
         for source in active {
-            if let Some(old) = self.voices.iter_mut().find(|old| old.key == source.key) {
-                old.target = source.gain;
-            } else if source.clips.is_some() {
+            //同一个混音块内再次触发时，旧声部可能仍在淡出，只更新最新的一次。
+            if let Some(old) = self.voices.iter_mut().rev().find(|old| old.key == source.key) {
+                if source.looped || source.clips.is_none() {
+                    old.origin = source.origin;
+                    old.target = source.gain;
+                    continue;
+                }
+                old.target = [0.0; 2];
+            }
+            if source.clips.is_some() {
                 pending.push(source);
             }
         }
-        //暂停归零或尚未开始淡出的静默声部直接回收，避免多次同步间残留占位。
+        //尚未开始播放的静默声部直接回收，避免多次同步间残留占位。
         self.voices.retain(|v| v.target != [0.0; 2] || v.voice.gain != [0.0; 2]);
         let loudness = |g: [f32; 2]| g[0] + g[1];
         let mut active_count = self.voices.iter().filter(|v| v.target != [0.0; 2]).count();
@@ -79,34 +92,17 @@ impl Sources {
                     key: source.key,
                     voice: PcmVoice::new(pcm, [0.0; 2], source.duration),
                     target: source.gain,
+                    origin: source.origin,
                     looped: source.looped,
                 });
             }
         }
     }
 
-    //循环轨道在块内无缝回绕，非循环轨道到达片尾或时长上限立即回收。
-    pub(in crate::audio) fn mix(&mut self, out: &mut [f32], volume: f32) {
-        if self.paused { return; }
+    //位置更新后用一个混音块过渡到目标声像。
+    pub(in crate::audio) fn mix(&mut self, out: &mut [f32]) {
         self.voices.retain_mut(|active| {
-            let voice = &mut active.voice;
-            let mut delta = [0.0; 2];
-            for (ch, step) in delta.iter_mut().enumerate() {
-                *step = (active.target[ch] - voice.gain[ch]) / (out.len() / 2) as f32;
-            }
-            for frame in out.chunks_exact_mut(2) {
-                if voice.cursor >= voice.end {
-                    if !active.looped { break; }
-                    voice.cursor = 0;
-                }
-                for ch in 0..2 {
-                    voice.gain[ch] += delta[ch];
-                    frame[ch] += voice.pcm[voice.cursor + ch] * voice.gain[ch] * volume;
-                }
-                voice.cursor += 2;
-            }
-            voice.gain = active.target;
-            active.target != [0.0; 2] && (active.looped || voice.cursor < voice.end)
+            !active.voice.mix_into(out, active.target, active.looped) && active.target != [0.0; 2]
         });
     }
 }

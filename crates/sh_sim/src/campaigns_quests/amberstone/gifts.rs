@@ -3,13 +3,13 @@ use super::{GameWorld, Request, EVT_AMBERSTONE_1};
 
 impl GameWorld {
     //赠送的搬运石虫也作为实物交付，玩家可以选择部署位置。
-    pub(super) fn clan_gift(&mut self, key: &str, count: usize) {
+    pub(super) fn clan_gift(&mut self, owner: u8, key: &str, count: usize) {
         let Some(id) = self.resources.find(key) else {
             log::warn!("琥珀石礼物未登记，{key}");
             return;
         };
         let radius = self.resources.vanilla.as_ref().unwrap().embark.gift_radius;
-        self.land_supplies(0, radius, &[(id, count, crate::storage::ItemQuality::Normal)]);
+        self.land_supplies(owner, radius, &[(id, count, crate::storage::ItemQuality::Normal)]);
     }
 
     //物资组和组内单件都可能指定固定数量或闭区间。
@@ -57,17 +57,17 @@ impl GameWorld {
     }
 
     //没有确认页的剧情赠礼立即放在营地旁。
-    pub(super) fn clan_loot(&mut self, encounter: &str) {
-        for (item, count) in self.roll_clan_loot(encounter) { self.clan_gift(&item, count); }
+    pub(super) fn clan_loot(&mut self, owner: u8, encounter: &str) {
+        for (item, count) in self.roll_clan_loot(encounter) { self.clan_gift(owner, &item, count); }
     }
 
     //普通委托的回礼在收到时抽取，重新打开公告不会改变清单。
-    pub(super) fn clan_thanks(&mut self, req: Request) {
+    pub(super) fn clan_thanks(&mut self, owner: u8, req: Request) {
         let (entry, message) = match req {
             Request::Trade => match self.next_rand_u32() % 5 {
                 n @ 0..=1 => {
                     let scene = if n == 0 { "01_strange_trading_outro_a" } else { "01_strange_trading_outro_b" };
-                    return self.begin_clan_dialog(EVT_AMBERSTONE_1, scene);
+                    return self.begin_clan_dialog(owner, EVT_AMBERSTONE_1, scene);
                 }
                 2 => ("01_strange_trading_outro_c", "旅者留下了金片。"),
                 3 => ("01_strange_trading_outro_e", "旅者留下了精力药水。"),
@@ -80,15 +80,15 @@ impl GameWorld {
             Request::Crystal => ("15_crystal_charging_outro", "水晶已经充满。氏族准备取回基座，把这些家具留给你们。"),
             _ => unreachable!(),
         };
-        self.offer_clan_gift(EVT_AMBERSTONE_1, entry, "琥珀石氏族的回礼", message);
+        self.offer_clan_gift(owner, EVT_AMBERSTONE_1, entry, "琥珀石氏族的回礼", message);
     }
 
     //重复的传家花赠礼只保留六个游戏小时。
-    pub(super) fn expire_clan_gift(&mut self) {
-        if self.campaigns.amberstone_progress.gift_expires.is_some_and(|t| self.sim_time >= t) {
-            self.campaigns.amberstone_progress.gift_expires = None;
-            self.dismiss_clan_dialog(EVT_AMBERSTONE_1);
-            self.wait_for_clan(22.0, 28.0);
+    pub(super) fn expire_clan_gift(&mut self, owner: u8) {
+        if self.towns[owner as usize].story.amberstone_progress.gift_expires.is_some_and(|t| self.sim_time >= t) {
+            self.towns[owner as usize].story.amberstone_progress.gift_expires = None;
+            self.dismiss_clan_dialog(owner, EVT_AMBERSTONE_1);
+            self.wait_for_clan(owner, 22.0, 28.0);
         }
     }
 }

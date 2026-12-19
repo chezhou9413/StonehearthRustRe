@@ -1,0 +1,169 @@
+use std::cmp::Reverse;
+use glam::{IVec3, Vec3};
+use crate::mining::{MINE_SIDES, MiningZone};
+use crate::nav::FailureCooldowns;
+use crate::{AnimState, CitizenTask, GameWorld, HeldTool};
+
+//首次开工和连续作业都只需一轮挥镐。
+pub(super) fn begin(world: &mut GameWorld, i: usize, zone_id: u32, cell: IVec3) {
+    world.citizens[i].task = CitizenTask::MineWork {
+        zone_id, cell, remaining: world.resources.construction_rules().mine_duration, swing_timer: 0.0,
+    };
+}
+
+//任务中断时仅释放本人的目标。正常采完由地形变更通知所有相邻矿区。
+pub(super) fn release(world: &mut GameWorld, zone_id: u32, cell: IVec3, cid: u32) {
+    if let Some(zone) = world.mining_zones.iter_mut().find(|z| z.id == zone_id)
+        && let Some(idx) = zone.pending_at(cell)
+        && zone.cells[idx].reserved_by == Some(cid)
+    {
+        zone.release(idx);
+    }
+}
+
+//到达和落镐时复核站位、矿区归属和预约，采完一格后优先留在同一矿区。
+pub(super) fn advance(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usize) {
+    let worker = &world.citizens[i];
+    let CitizenTask::MineWork { zone_id, cell, remaining, swing_timer } = worker.task else { return };
+    if !worker.path.is_empty() {
+        world.citizens[i].held_tool = Some(HeldTool::Pickaxe);
+        return;
+    }
+    let (cid, owner, stand) = (worker.id, worker.work_player(), worker.cell_pos());
+    let step = dt * worker.effective_work_speed(&world.resources);
+    if (swing_timer == 0.0 || remaining <= step)
+        && (!world.mining_zones.iter().find(|z| z.id == zone_id && z.owner == owner && !z.paused)
+            .and_then(|z| z.pending_at(cell).map(|idx| &z.cells[idx]))
+            .is_some_and(|cut| cut.reserved_by == Some(cid))
+            || !world.can_mine_from(cell, stand))
+    {
+        super::interrupt_citizen_task(world, i, false);
+        return;
+    }
+    //两个工人从相反方向开挖时，后到的工人可能站在已预约的岩块上。
+    if remaining <= step && world.citizens.iter().any(|c| {
+        matches!(c.task, CitizenTask::MineWork { .. }) && c.path.is_empty() && c.cell_pos() == cell + IVec3::Y
+    }) {
+        world.cooldowns.mark_failed(FailureCooldowns::pack_cell(4, cell), world.tick_count);
+        super::interrupt_citizen_task(world, i, false);
+        return;
+    }
+    let diff = cell.as_vec3() + Vec3::splat(0.5) - worker.pos;
+    let worker = &mut world.citizens[i];
+    worker.yaw = diff.x.atan2(diff.z);
+    worker.held_tool = Some(HeldTool::Pickaxe);
+    worker.set_anim(AnimState::Work, swing_timer == 0.0);
+    worker.anim_time = (swing_timer + step) * world.resources.construction_rules().mine_speed;
+    if remaining > step {
+        worker.task = CitizenTask::MineWork { zone_id, cell, remaining: remaining - step, swing_timer: swing_timer + step };
+        return;
+    }
+    world.complete_mine_voxel(cell, i);
+    world.encounter_subject(i, crate::survival::TalkSubject::Mining);
+    if let Some((zone, idx, path)) = next_work(world, zone_id, stand, budget) {
+        let next = world.mining_zones[zone].reserve(idx, cid);
+        if let Some(path) = path { world.citizens[i].path = path.into(); }
+        begin(world, i, zone_id, next);
+    } else {
+        let worker = &mut world.citizens[i];
+        worker.held_tool = None;
+        worker.task = CitizenTask::Idle;
+        worker.idle_timer = 0.04;
+    }
+}
+
+//从最高处向下查四根邻柱。只查询待挖格索引，工作量与矿区总体积无关。
+fn reachable(world: &GameWorld, zone: &MiningZone, stand: IVec3) -> Option<usize> {
+    if stand.x < zone.min.x - 1 || stand.z < zone.min.z - 1
+        || stand.x > zone.max.x + 1 || stand.z > zone.max.z + 1 { return None; }
+    if !stand_free(zone, stand) { return None; }
+    for dy in world.mine_heights().rev() {
+        let y = stand.y + dy;
+        if y < zone.min.y || y > zone.max.y { continue; }
+        for side in MINE_SIDES {
+            let cell = stand.with_y(y) + side;
+            let Some(idx) = zone.pending_at(cell) else { continue };
+            if zone.destination(idx) && available(world, zone, cell) && world.can_mine_from(cell, stand) { return Some(idx); }
+        }
+    }
+    None
+}
+
+//原地已挖空时，预算内只搜索附近工位，较远目标交回普通派工。
+fn next_work(world: &mut GameWorld, zone_id: u32, stand: IVec3, budget: &mut usize) -> Option<(usize, usize, Option<Vec<IVec3>>)> {
+    let zi = world.mining_zones.iter().position(|z| z.id == zone_id && !z.paused)?;
+    world.mining_zones[zi].prepare_faces(&world.terrain);
+    let zone = &world.mining_zones[zi];
+    if zone.exposed_indices.is_empty() { return None; }
+    if let Some(idx) = reachable(world, zone, stand) { return Some((zi, idx, None)); }
+    let range = i32::from(world.resources.construction_rules().mine_continue_distance);
+    if *budget == 0 || range == 0 || !zone.destinations().iter().any(|&idx| available(world, zone, zone.cells[idx].cell)) { return None; }
+    *budget -= 1;
+    let path = crate::pathfinder::nearby_path(&world.terrain, stand,
+        |_, p| (p - stand).length_squared() <= range * range,
+        |p| p != stand && reachable(world, zone, p).is_some())?;
+    if path.len() > range as usize { return None; }
+    Some((zi, reachable(world, zone, *path.last()?)?, Some(path)))
+}
+
+//连挖和远处派工都尊重同一列的预约与最近一次失败。
+fn available(world: &GameWorld, zone: &MiningZone, cell: IVec3) -> bool {
+    zone.column_free(cell) && !world.cooldowns.is_cooling(FailureCooldowns::pack_cell(4, cell), world.tick_count)
+}
+
+//工位下方若正被另一人开挖，不再派人站上去。
+fn stand_free(zone: &MiningZone, stand: IVec3) -> bool {
+    !zone.pending_at(stand - IVec3::Y).is_some_and(|idx| zone.cells[idx].reserved_by.is_some())
+}
+
+//同一轮派工中，连通片内没有可达工位的矿区只查一次。
+#[derive(Default)]
+pub(super) struct MineSearch {
+    unavailable: Vec<(usize, u32)>,
+}
+
+impl MineSearch {
+    //先找最近可到的工位，在该位置优先挖最高一格，避免远处高坡抢走身边的矿工。
+    pub(super) fn pick(&mut self, world: &mut GameWorld, owner: u8, start: IVec3, cid: u32)
+        -> Option<(u32, IVec3, Vec<IVec3>)> {
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::pick"));
+        let region = world.topology.region_of(start);
+        if region == 0 { return None; }
+        let limit = world.resources.construction_rules().miners_per_zone;
+        let heights = world.mine_heights();
+        let mut best = None;
+        let mut rank = (i32::MAX, Reverse(i32::MIN), usize::MAX, usize::MAX);
+        for zi in 0..world.mining_zones.len() {
+            let zone = &mut world.mining_zones[zi];
+            if zone.owner != owner || zone.paused || zone.active.len() >= limit
+                || zone.exposed_indices.is_empty() || self.unavailable.contains(&(zi, region)) { continue; }
+            zone.prepare_faces(&world.terrain);
+            let zone = &world.mining_zones[zi];
+            if let Some(idx) = reachable(world, zone, start) {
+                best = Some((zi, idx, vec![start]));
+                break;
+            }
+            for &idx in zone.destinations() {
+                let cell = zone.cells[idx].cell;
+                //四根邻柱到工人的最短直线距离只作剪枝，最终以可达站位排序。
+                let delta = cell - start;
+                let (x, z) = (delta.x.abs(), delta.z.abs());
+                let dy = delta.y - delta.y.clamp(*heights.start(), *heights.end());
+                let lower = (x.max(z) - 1).pow(2) + x.min(z).pow(2) + dy * dy;
+                if (lower, Reverse(cell.y), zi, idx) >= rank || !available(world, zone, cell) { continue; }
+                let mut goals = world.mining_stand_goals(cell);
+                goals.retain(|&p| stand_free(zone, p) && world.topology.region_of(p) == region);
+                let Some(distance) = goals.iter().map(|&p| (p - start).length_squared()).min() else { continue };
+                let key = (distance, Reverse(cell.y), zi, idx);
+                if key < rank {
+                    rank = key;
+                    best = Some((zi, idx, goals));
+                }
+            }
+            if best.is_none() { self.unavailable.push((zi, region)); }
+        }
+        let (zi, idx, goals) = best?;
+        let zone = &mut world.mining_zones[zi];
+        Some((zone.id, zone.reserve(idx, cid), goals))
+    }
+}

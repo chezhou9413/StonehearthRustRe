@@ -1,14 +1,14 @@
 use super::*;
 
 //按当前空余席位顺序过滤已选居民，剔除重复、超额和转职后不再匹配的成员。
-fn sanitize_crew(world: &GameWorld, mission: sh_sim::ClanDispatch, saved: Vec<u32>) -> Vec<u32> {
+fn sanitize_crew(world: &GameWorld, owner: u8, mission: sh_sim::ClanDispatch, saved: Vec<u32>) -> Vec<u32> {
     let slots = mission.slots(world);
     let mut valid = Vec::with_capacity(saved.len().min(slots));
     for id in saved {
         if valid.len() >= slots || valid.contains(&id) {
             continue;
         }
-        if world.clan_roster(mission, &valid).iter().any(|c| c.id == id) {
+        if world.clan_roster(owner, mission, &valid).iter().any(|c| c.id == id) {
             valid.push(id);
         }
     }
@@ -19,11 +19,12 @@ fn sanitize_crew(world: &GameWorld, mission: sh_sim::ClanDispatch, saved: Vec<u3
 pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     state: &mut UiState, quest: &sh_sim::ActiveQuest, mission: sh_sim::ClanDispatch, actions: &mut UiActions)
 {
+    let owner = quest.owner;
     let key = Id::new(("dispatch_selection", world.world_seed, quest.id, quest.tag.as_str()));
-    let submit_key = Id::new(("quest_submit", 0u8, quest.id));
+    let submit_key = Id::new(("quest_submit", owner, quest.id));
     let pending = submit_pending(ctx, submit_key, world);
     let saved: Vec<u32> = ctx.data(|d| d.get_temp(key)).unwrap_or_default();
-    let mut crew = sanitize_crew(world, mission, saved);
+    let mut crew = sanitize_crew(world, owner, mission, saved);
     let slots = mission.slots(world);
     let mut clear_selection = false;
     fitted_area(ctx, "clan_dispatch_window", Vec2::new(565.0, 550.0), WindowPosition::Centered, |ui, rect| {
@@ -47,7 +48,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
             ui.painter().image(icon.id(), list, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
         }
         ui.push_id(("dispatch_roster", quest.id), |ui| sh_scrolling_child(ui, list.shrink2(Vec2::new(16.0, 10.0)), |ui| {
-            let roster = world.clan_roster(mission, &crew);
+            let roster = world.clan_roster(owner, mission, &crew);
             if roster.is_empty() {
                 ui.label(RichText::new("尚无合适人选。关掉窗口会保留委托。").color(Color32::LIGHT_YELLOW));
             }
@@ -73,7 +74,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                             if chosen {
                                 crew.retain(|&id| id != c.id);
                             } else if crew.len() < slots
-                                && world.clan_roster(mission, &crew).iter().any(|cand| cand.id == c.id)
+                                && world.clan_roster(owner, mission, &crew).iter().any(|cand| cand.id == c.id)
                             {
                                 crew.push(c.id);
                             }
@@ -104,7 +105,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                             handled = true;
                         }
                     }
-                    let can_dispatch = !pending && !handled && world.valid_clan_crew(mission, &crew);
+                    let can_dispatch = !pending && !handled && world.valid_clan_crew(owner, mission, &crew);
                     let confirm = ui.add_enabled_ui(can_dispatch, |ui| icon_skin_button(
                         ui, tex, assets, "stonehearth/ui/common/images/checkmark.png",
                         "确认派遣", Vec2::new(148.0, 40.0), true,

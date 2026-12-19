@@ -3,6 +3,7 @@ pub(crate) mod display;
 mod buildings;
 pub(crate) mod scene;
 mod prepare;
+mod rescue;
 mod doors;
 mod titan;
 mod post;
@@ -29,7 +30,7 @@ use crate::mesh::{
     InstanceRaw, MeshData, build_chunk_mesh, build_draft_mesh,
     build_unit_box_mesh,
 };
-use crate::model_cache::{FARM_SOIL_LIFT, FARM_SOIL_SCALE, ModelCache, harvest_bucket};
+use crate::model_cache::{FARM_SOIL_LIFT, FARM_SOIL_SCALE, ModelCache};
 use crate::pipeline::{
     ParticleLayer, SHADOW_MAP_SIZE, create_depth_texture, create_main_pipeline, create_overlay_pipeline,
     create_particle_pipeline, create_shadow_pipeline, create_shadow_texture, create_sky_pipeline,
@@ -53,10 +54,13 @@ struct FrameUniforms {
     ground_color: [f32; 4],
     fog_params: [f32; 4],
     point_light_meta: [f32; 4],
-    season_tint: [f32; 4],
+    grass_colors: [[f32; 4]; 6],
     weather_extra: [f32; 4],
     point_lights_pos: [[f32; 4]; 48],
     point_lights_col: [[f32; 4]; 48],
+    terrain_sight: [u32; 4],
+    static_instances: u32,
+    padding: [u32; 3],
 }
 
 //模型的顶点、索引和可见范围。
@@ -192,6 +196,9 @@ pub struct VulkanRenderer {
     depth_view: wgpu::TextureView,
     shadow_view: wgpu::TextureView,
     frame_buffer: wgpu::Buffer,
+    sight_buffer: wgpu::Buffer,
+    skyline_buffer: wgpu::Buffer,
+    sight_words: Vec<[u32; 2]>,
     shadow_frame_bind_group: wgpu::BindGroup,
     frame_bind_group: wgpu::BindGroup,
     instance_buffer: wgpu::Buffer,
@@ -321,9 +328,43 @@ impl VulkanRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
 
+        //即使模组把视野步长缩至一格，换地图时也可以复用同一组绑定。
+        let width = sh_sim::voxel_world::SETTLEMENT_WIDTH;
+        let sight_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("terrain_sight"),
+            size: (width.div_ceil(32) * width * std::mem::size_of::<[u32; 2]>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let skyline_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("skyline"),
+            size: (width * width * std::mem::size_of::<[u16; 2]>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("frame_bg"),
             layout: &frame_layout,
@@ -339,6 +380,14 @@ impl VulkanRenderer {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: sight_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: skyline_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -392,6 +441,9 @@ impl VulkanRenderer {
             depth_view,
             shadow_view,
             frame_buffer,
+            sight_buffer,
+            skyline_buffer,
+            sight_words: Vec::new(),
             shadow_frame_bind_group,
             frame_bind_group,
             instance_buffer,
@@ -422,15 +474,14 @@ impl VulkanRenderer {
         })
     }
 
-    //窗口尺寸实际变化时重建交换链及深度、选中和后处理资源。
-    pub fn resize(&mut self, width: u32, height: u32) {
-        if width == 0 || height == 0 || (width == self.config.width && height == self.config.height) {
-            return;
-        }
-        let _timing = sh_assets::profile::subsystem("窗口尺寸调整", concat!(module_path!(), "::resize"));
+    //切屏后即使分辨率不变也必须重建交换链。只有尺寸变化时才重建深度和后处理贴图。
+    pub fn configure_surface(&mut self, width: u32, height: u32) {
+        let _timing = sh_assets::profile::subsystem("重建交换链", concat!(module_path!(), "::configure_surface"));
+        let resized = (width, height) != (self.config.width, self.config.height);
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
+        if !resized { return; }
         self.depth = create_depth_texture(&self.device, width, height);
         self.depth_view = self.depth.create_view(&Default::default());
         self.post.resize(&self.device, &self.depth, &self.depth_view);
@@ -440,6 +491,13 @@ impl VulkanRenderer {
     //只保留有可绘制表面的分块，按原分块顺序提交地形和透明水面。
     pub fn sync_dirty_chunks(&mut self, world: &mut GameWorld, assets: &AssetDatabase) {
         let _timing = sh_assets::profile::subsystem("地形网格", concat!(module_path!(), "::sync_dirty_chunks"));
+        //已砌屋顶可能改变遮蔽而不改变地形网格。
+        if world.snow_amount() > 0.0 {
+            let (first, heights) = world.terrain.take_skyline();
+            if !heights.is_empty() {
+                self.queue.write_buffer(&self.skyline_buffer, first as u64 * 4, bytemuck::cast_slice(heights));
+            }
+        }
         let dirty = world.terrain.dirty_chunks();
         if dirty.is_empty() { return; }
         let full = dirty.len() == world.terrain.chunks().len();
@@ -567,7 +625,7 @@ impl VulkanRenderer {
                 }
             }
         }
-        for camp in world.enemy_camps.iter().filter(|c| c.kind == sh_sim::CampKind::TitanRift && c.alive_props() > 0) {
+        for camp in world.known_enemy_camps().filter(|c| c.kind == sh_sim::CampKind::TitanRift && c.alive_props() > 0) {
             for light in particles.lights("stonehearth:decoration:corrupt:firepit_titan") {
                 let p = Vec3::from_array(camp.center) + light.offset;
                 self.light_cands.push((p.distance_squared(camera.target), [p.x, p.y, p.z, light.radius * flicker], light.color));
@@ -623,14 +681,10 @@ impl VulkanRenderer {
         let night_glow = (0.18 + lighting.night_factor * 1.05).clamp(0.0, 1.25);
         //落雷事件同时驱动地面闪光和雷声。
         let lightning = particles.lightning;
-        let snow_cover = match (world.season, world.weather) {
-            (_, sh_sim::WeatherKind::Blizzard) => 0.95,
-            (_, sh_sim::WeatherKind::Snow) => 0.78,
-            (_, sh_sim::WeatherKind::SnowSunny) => 0.58,
-            (sh_assets::palette::Season::Winter, _) if world.biome != sh_assets::palette::BiomeKind::Desert => 0.52,
-            _ if world.biome == sh_assets::palette::BiomeKind::Arctic => 0.70,
-            _ => 0.0,
-        };
+        let snow_cover = if vision.mode == crate::terrain_vision::TerrainMode::Normal
+            && vision.building == crate::terrain_vision::BuildingVision::Normal {
+            world.snow_amount()
+        } else { 0.0 };
         let height_fog_density = match world.weather {
             sh_sim::WeatherKind::Foggy => 0.011,
             sh_sim::WeatherKind::Blizzard | sh_sim::WeatherKind::Sandstorm | sh_sim::WeatherKind::Titanstorm => 0.0085,
@@ -642,22 +696,14 @@ impl VulkanRenderer {
             sh_sim::WeatherKind::RainSunny | sh_sim::WeatherKind::SnowSunny | sh_sim::WeatherKind::Cloudy => 0.55,
             _ => 0.12,
         };
-        let base_grass = sh_assets::color_map::srgb_to_linear(
-            assets.palette(world.biome, sh_assets::palette::Season::Spring).grass,
-        );
-        let cur_grass = sh_assets::color_map::srgb_to_linear(
-            assets.palette(world.biome, world.season).grass,
-        );
-        let season_tint = [
-            cur_grass[0] / base_grass[0].max(0.01),
-            cur_grass[1] / base_grass[1].max(0.01),
-            cur_grass[2] / base_grass[2].max(0.01),
-            1.0,
-        ];
-
         let view_proj = camera.view_proj();
         let inv_view_proj = view_proj.inverse();
-        let frame_u = FrameUniforms {
+        //视野变化时才上传压缩位图，地形网格和模型实例无需重新生成。
+        let (upload, step, stride) = world.sync_terrain_sight(&mut self.sight_words);
+        if upload {
+            self.queue.write_buffer(&self.sight_buffer, 0, bytemuck::cast_slice(&self.sight_words));
+        }
+        let mut frame_u = FrameUniforms {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: inv_view_proj.to_cols_array_2d(),
             light_view_proj: light_vp.to_cols_array_2d(),
@@ -678,13 +724,14 @@ impl VulkanRenderer {
                 lightning,
                 crate::clouds::ground_cloud_shadow_strength(world.weather, lighting.night_factor),
             ],
-            season_tint,
+            grass_colors: models.grass_colors(),
             weather_extra: [snow_cover, height_fog_density, lighting.night_factor, sun_vis],
             point_lights_pos,
             point_lights_col,
+            terrain_sight: [step, stride, world.terrain.size_x() as u32, world.terrain.size_z() as u32],
+            static_instances: 0,
+            padding: [0; 3],
         };
-        self.queue
-            .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_u));
 
         self.instance_staging.clear();
         self.instance_staging.push(InstanceRaw {
@@ -732,7 +779,7 @@ impl VulkanRenderer {
                     push_bucket(&mut self.instance_staging, &[instance], mesh, &mut main_draws, &mut shadow_draws);
                 }
             } else {
-                let mesh = models.prop_mesh(prop.kind, world.player_kingdom(prop.owner), world.town(prop.owner).banner_buff);
+                let mesh = models.prop_mesh(prop.kind, world.player_kingdom(prop.owner), world.displayed_banner(prop.owner));
                 push_bucket(&mut self.instance_staging, &[instance], mesh, &mut main_draws, &mut shadow_draws);
             }
         }
@@ -773,27 +820,27 @@ impl VulkanRenderer {
 
         //普通采集点和地标植被按物种和采空状态合批，重复利用已分配的实例空间。
         let harvest_buckets = &mut self.harvest_buckets;
-        harvest_buckets.resize_with(models.harvest_models.len(), Vec::new);
+        harvest_buckets.resize_with(models.harvest_batch_count(), Vec::new);
         for bucket in harvest_buckets.iter_mut() { bucket.clear(); }
         for &index in &self.scene.nodes.visible {
             let node = &world.harvest_nodes[index];
             let model = Mat4::from_translation(node.pos)
                 * Mat4::from_rotation_y(node.yaw)
                 * Mat4::from_scale(Vec3::splat(node.scale));
-            let b_idx = harvest_bucket(node.kind, node.depleted);
+            let b_idx = models.harvest_batch(node);
             let tint = vision.probe.tint(node.cell, [1.0, 1.0, 1.0, 0.0]);
             harvest_buckets[b_idx].push(InstanceRaw {
                 model: model.to_cols_array_2d(),
                 tint,
             });
             if let Some(color) = selection.item_color(SelectedTarget::HarvestNode(node.id), tint) {
-                highlighted.push(models.harvest_mesh(node.kind, node.depleted, world.season), model, color);
+                highlighted.push(models.harvest_batch_mesh(b_idx), model, color);
             }
         }
-        for (i, &(kind, depleted)) in models.harvest_models.iter().enumerate() {
-            if harvest_buckets[i].is_empty() { continue; }
-            let mesh = models.harvest_mesh(kind, depleted, world.season);
-            push_bucket(&mut self.instance_staging, &harvest_buckets[i], mesh, &mut main_draws, &mut shadow_draws);
+        for (i, instances) in harvest_buckets.iter().enumerate() {
+            if instances.is_empty() { continue; }
+            let mesh = models.harvest_batch_mesh(i);
+            push_bucket(&mut self.instance_staging, instances, mesh, &mut main_draws, &mut shadow_draws);
         }
 
         // 4. 农田耕地垄/沟渠 + 全部在田作物实例化合批
@@ -945,7 +992,7 @@ impl VulkanRenderer {
             Some((f.id, f.uri.as_str(), pos, f.cell, f.yaw, f.built, staged, variant, f.gizmo.map(|g| (f, g.kind))))
         });
         //剧情闸门和城内门使用相同的模型原点、骨架、开关效果及阴影。
-        let gate = self.scene.doors.visible_gate.map(|(id, pos)| {
+        let gate = self.scene.doors.visible_gates.iter().map(|&(id, pos)| {
             (id, sh_sim::campaigns_visitors::DragonGuard::GATE_URI, pos, pos.floor().as_ivec3(), 0.0, true, false, None, None)
         });
         for (id, uri, pos, cell, yaw, built, staged, variant, gizmo) in fixtures.chain(gate) {
@@ -1050,6 +1097,9 @@ impl VulkanRenderer {
             }
         }
         drop(furniture_time);
+        //地形、建筑、植株和已安装的家具可以积雪，后续人物与运动物体不参与。
+        frame_u.static_instances = self.instance_staging.len() as u32;
+        self.queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_u));
 
         //物品用编译后的连续编号直接定位，清空和提交只访问可见的资源类型。
         let items_time = sh_assets::profile::system("地面物资与配件");
@@ -1142,25 +1192,6 @@ impl VulkanRenderer {
         };
         let mut tool_buckets: [Vec<InstanceRaw>; HeldTool::COUNT] = std::array::from_fn(|_| Vec::new());
 
-        // 若有伤员处于被抬行状态，预计算对应救援者的 carry 骨骼世界矩阵，使伤员精准贴合双臂不再穿地
-        let any_carried = self.moving.citizens.iter().any(|v| v.pose.anim_state == sh_sim::AnimState::Carried);
-        let rescuer_carry_mats: HashMap<u32, Mat4> = if any_carried {
-            let mut map = HashMap::new();
-            for vis in &self.moving.citizens {
-                let rescuer = &world.citizens[vis.index];
-                if let sh_sim::CitizenTask::Rescue { target_citizen_id, stage: 1, .. } = rescuer.task {
-                    let rtpl = &models.citizen_templates[vis.template];
-                    let rmat = Mat4::from_translation(vis.pose.pos)
-                        * Mat4::from_rotation_y(vis.pose.yaw)
-                        * Mat4::from_scale(Vec3::splat(rtpl.render_scale));
-                    let carry = models.sample_citizen_carry_matrix_for(rtpl.rig_kind, &vis.pose, rmat);
-                    map.insert(target_citizen_id, carry);
-                }
-            }
-            map
-        } else {
-            HashMap::new()
-        };
 
         //单份餐食和其他按路径加载的实体共用模型缓存与绘制批次。
         let mut equip_buckets: HashMap<(&str, u8), Vec<InstanceRaw>> = HashMap::new();
@@ -1182,10 +1213,6 @@ impl VulkanRenderer {
             let rig_kind = tpl.rig_kind;
             let entity_mat = if let Some(carry) = visible.grabbed {
                 carry * Mat4::from_scale(Vec3::splat(tpl.render_scale))
-            } else if pose.anim_state == sh_sim::AnimState::Carried
-                && let Some(&carry_world) = rescuer_carry_mats.get(&citizen.id)
-            {
-                carry_world * Mat4::from_translation(Vec3::new(0.0, -3.5, 0.0))
             } else {
                 Mat4::from_translation(pose.pos)
                     * Mat4::from_rotation_y(pose.yaw)
@@ -1480,7 +1507,7 @@ impl VulkanRenderer {
             let spec = &data.tribute.aftermath.outpost;
             for (pos, yaw, asleep) in world.scout_wolves() {
                 let p = Vec3::from_array(pos);
-                if !self.mining_cut.entity_visible(p.floor().as_ivec3()) { continue; }
+                if !world.terrain_visible(p) || !self.mining_cut.entity_visible(p.floor().as_ivec3()) { continue; }
                 if !main_frustum.intersects_sphere(p + Vec3::Y, 3.0)
                     && !shadow_frustum.as_ref().is_some_and(|s| s.intersects_sphere(p + Vec3::Y, 3.0)) { continue; }
                 let height = if asleep { spec.wolf_offset[1] as f32 } else { 0.0 };
@@ -1503,7 +1530,7 @@ impl VulkanRenderer {
             for (index, prop) in camp.props.iter().enumerate() {
                 if prop.hp <= 0.0 { continue; }
                 let pos = camp.prop_world_pos(&world.terrain, index);
-                if !self.mining_cut.entity_visible(pos.floor().as_ivec3()) { continue; }
+                if !world.terrain_explored(pos) || !self.mining_cut.entity_visible(pos.floor().as_ivec3()) { continue; }
                 let center = pos + Vec3::Y * 2.0;
                 if !main_frustum.intersects_sphere(center, 14.0)
                     && !shadow_frustum.as_ref().is_some_and(|s| s.intersects_sphere(center, 14.0)) { continue; }
@@ -1615,25 +1642,31 @@ impl VulkanRenderer {
             });
         }
         //来客使用各自骨架，铜龙蛋走静态模型批次。
-        for visitor in world.campaigns.visits.actors().chain(world.campaigns.titan.guests()) {
-            let (qb, position, scale) = (visitor.qb, visitor.position, visitor.scale);
-            let pos = Vec3::from_array(position);
+        for (id, visitor) in world.visitor_poses() {
+            let (qb, scale) = (visitor.qb, visitor.scale);
+            let pose = id.map(|id| motion.sample(id, crate::motion::Pose::guest(&visitor)));
+            let pos = pose.map_or_else(|| Vec3::from_array(visitor.position), |p| p.pos);
             if !self.mining_cut.entity_visible(pos.floor().as_ivec3())
                 || !main_frustum.intersects_sphere(pos + Vec3::Y, 3.0)
             {
                 continue;
             }
             let look = world.camp_center - pos;
+            let yaw = pose.map(|p| p.yaw).or(visitor.yaw).unwrap_or_else(|| look.x.atan2(look.z));
+            let time = pose.map_or(scene_time + pos.x, |p| p.anim_time);
             let model = Mat4::from_translation(pos)
-                * Mat4::from_rotation_y(visitor.yaw.unwrap_or_else(|| look.x.atan2(look.z)))
+                * Mat4::from_rotation_y(yaw)
                 * Mat4::from_scale(Vec3::splat(scale));
             let tint = [1.0, 1.0, 1.0, 0.0];
             if let Some(rc) = models.rigged_creature(qb) {
                 let batches = rigged_buckets.entry(qb)
                     .or_insert_with(|| (0..rc.parts.len()).map(|_| Vec::new()).collect());
                 for (part, instances) in rc.parts.iter().zip(batches) {
-                    let time = if visitor.yaw.is_none() || qb.contains("/npc/dragonborn/") { world.sim_time + pos.x } else { visitor.time };
-                    let mat = rc.sample_part_matrix(model, &part.bone_name, time, visitor.moving, visitor.gesturing);
+                    let mat = if let Some(action) = visitor.celebration {
+                        rc.sample_clip(model, &part.bone_name, &action.animation, time * action.speed, !visitor.gesturing)
+                    } else {
+                        rc.sample_part_matrix(model, &part.bone_name, time, visitor.moving, visitor.gesturing)
+                    };
                     instances.push(InstanceRaw { model: mat.to_cols_array_2d(), tint });
                 }
             } else {
@@ -1643,8 +1676,11 @@ impl VulkanRenderer {
         for &(slot, pose) in &self.moving.wildlife {
             let w = slot.get(&world.wild_critters, &world.flight_removals.wildlife);
             let p = pose.pos;
-            let guardian = world.campaigns.visits.guarding_cat() == Some(w.id);
-            let scratch = if guardian { world.campaigns.visits.cat_attack(world.sim_time) } else { None };
+            let visitor = if w.kind == sh_sim::CritterKind::Jacko {
+                world.visits().find(|v| v.guarding_cat() == Some(w.id))
+            } else { None };
+            let guardian = visitor.is_some();
+            let scratch = visitor.and_then(|v| v.cat_attack(world.sim_time));
             let entity_mat = Mat4::from_translation(p)
                 * Mat4::from_rotation_y(pose.yaw)
                 * Mat4::from_scale(Vec3::splat(match w.kind {
@@ -1794,7 +1830,7 @@ impl VulkanRenderer {
                 tint: ov.color,
             });
         }
-        for camp in &world.enemy_camps {
+        for camp in world.known_enemy_camps() {
             let cp = Vec3::from_array(camp.center);
             let pulse = 0.24 + (scene_time * 3.5).sin().abs() * 0.22;
             if camp.kind == sh_sim::CampKind::TitanRift { continue; }

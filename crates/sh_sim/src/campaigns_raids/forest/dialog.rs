@@ -27,7 +27,7 @@ impl BulletinItem {
             }
             Some(Letter::Taken(taken)) => (taken.iter().map(|&(id, n)| (id, 0, n)).collect(), false),
             Some(_) => return None,
-            None => return world.tribute_progress(self.id),
+            None => return world.tribute_progress(self.recipient?, self.id),
         };
         Some(TributeProgress { items, preparing_hours: None, due, round: None })
     }

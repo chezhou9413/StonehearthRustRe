@@ -32,6 +32,18 @@ struct Live {
 }
 
 impl State {
+    //推迟等候中的据点和出兵，错过的夜袭留到相同钟点。
+    pub(crate) fn resume(&mut self, now: f32, elapsed: f32) {
+        for (_, at) in &mut self.pending { *at += elapsed; }
+        for site in &mut self.sites {
+            site.sortie_at += elapsed;
+            if let Some((_, at)) = &mut site.night && *at < now {
+                let day = 24.0 * SIM_SECONDS_PER_HOUR;
+                *at += ((now - *at) / day).ceil() * day;
+            }
+        }
+    }
+
     //阵亡奖励只来自实际出场的模板。
     pub(crate) fn contains(&self, wave: u32) -> bool {
         self.sites.iter().any(|s| s.wave == wave)
@@ -51,19 +63,19 @@ impl GameWorld {
     }
 
     //第一层包含空事件。第二层只在符合活动数量要求的分支之间抽签。
-    fn choose_wild(&mut self, rules: &Rules, worth: u32) {
+    fn choose_wild(&mut self, owner: u8, rules: &Rules, worth: u32) {
         let [mut basic, mut advanced, empty] = rules.weights;
-        if self.calendar.elapsed_days < rules.days && self.town_military_strength(0) < rules.military { basic = 0; }
+        if self.calendar.elapsed_days.saturating_sub(self.town(owner).story.settled_day) < rules.days && self.town_military_strength(owner) < rules.military { basic = 0; }
         if worth < rules.worth { advanced = 0; }
         let roll = self.loot_count([1, basic + advanced + empty]);
         if roll > basic + advanced { return; }
         let candidates = rules.sites.iter().filter(|&(&kind, site)| {
             if site.advanced != (roll > basic) { return false; }
             let count = match kind {
-                Kind::Crypt => self.enemy_camps.iter().filter(|c| c.kind == CampKind::UndeadCrypt).count(),
+                Kind::Crypt => self.enemy_camps.iter().filter(|c| c.owner == owner && c.kind == CampKind::UndeadCrypt).count(),
                 Kind::Wolves | Kind::Alligators | Kind::Golem =>
-                    self.campaigns.wild.sites.iter().filter(|s| s.kind == kind).count(),
-                _ => self.enemy_camps.iter().filter(|c| c.kind == CampKind::Wild(kind)).count(),
+                    self.towns[owner as usize].story.wild.sites.iter().filter(|s| s.kind == kind).count(),
+                _ => self.enemy_camps.iter().filter(|c| c.owner == owner && c.kind == CampKind::Wild(kind)).count(),
             };
             count <= site.active_limit as usize
         }).collect::<Vec<_>>();
@@ -73,7 +85,7 @@ impl GameWorld {
         for (&kind, site) in candidates {
             if pick <= site.weight {
                 let due = self.wild_due(site.delay, site.at_clock);
-                self.campaigns.wild.pending.push((kind, due));
+                self.towns[owner as usize].story.wild.pending.push((kind, due));
                 break;
             }
             pick -= site.weight;
@@ -81,7 +93,7 @@ impl GameWorld {
     }
 
     //有火塘的营地预留整块占地。宝箱在选址时先检查所属王国和实际可放置的地面。
-    fn wild_site(&mut self, kind: Kind, site: &Site, data: &VanillaData) -> Option<([f32; 3], Vec<[i32; 2]>)> {
+    fn wild_site(&mut self, owner: u8, kind: Kind, site: &Site, data: &VanillaData) -> Option<([f32; 3], Vec<[i32; 2]>)> {
         let mut blocked: Vec<_> = site.supplies.iter().map(|&(offset, _)| offset).collect();
         if let Some(stock) = &site.stock { blocked.push(stock.offset); }
         let center = if let Some(fire) = &site.fire {
@@ -89,41 +101,41 @@ impl GameWorld {
             for x in lo.x..hi.x {
                 for z in lo.y..hi.y { blocked.push([x, z]); }
             }
-            self.camp_on_plots(site.distance, site.radius, &blocked, &[(lo, hi)])?
+            self.camp_on_plots(owner, site.distance, site.radius, &blocked, &[(lo, hi)])?
         } else if kind == Kind::Chest {
             let chest = &data.treasure.camps["zombie_chest"];
-            let kingdom = &data.ecology.kingdoms[self.kingdom as usize].kingdom_uri;
+            let kingdom = &data.ecology.kingdoms[self.player_kingdom(owner) as usize].kingdom_uri;
             if chest.kingdom.as_ref().is_some_and(|k| k != kingdom) { return None; }
-            let worth = self.players.iter().find(|t| t.player_id == 0)?.net_worth;
+            let worth = self.town(owner).scores.net_worth();
             let tier = chest.tiers.range(..=worth).next_back()?.1;
             let item = self.resources.find(&tier.uri).expect("营地宝箱必须已注册");
             let [x, z] = chest.offset;
             let yaw = (chest.rotation as f32).to_radians();
             blocked.push(chest.offset);
-            self.find_camp_site(site.distance, site.radius, &blocked, |world, p| {
+            self.find_camp_site(owner, site.distance, site.radius, &blocked, |world, p| {
                 let (x, z) = (p.x + x, p.z + z);
                 world.terrain.surface_y(x, z).is_some_and(|y| world.treasure_fits(item, IVec3::new(x, y + 1, z), yaw))
             })?
         } else {
-            self.campaign_camp_site(site.distance, site.radius, &[])?
+            self.campaign_camp_site(owner, site.distance, site.radius, &[])?
         };
         Some((center, blocked))
     }
 
     //驻军整队都能落地后再安装建筑、战利品和堆场，不给兽群创建空据点。
-    fn start_wild(&mut self, kind: Kind, data: &VanillaData) {
+    fn start_wild(&mut self, owner: u8, kind: Kind, data: &VanillaData) {
         if kind == Kind::Crypt {
-            self.spawn_wild_crypt();
+            self.spawn_wild_crypt(owner);
             return;
         }
         let rules = &data.raid_parties.wild;
         let site = &rules.sites[&kind];
-        let Some((center, blocked)) = self.wild_site(kind, site, data) else { return };
+        let Some((center, blocked)) = self.wild_site(owner, kind, site, data) else { return };
         let origin = Vec3::from_array(center).floor().as_ivec3();
         let first = self.hostiles.len();
-        let Some((wave, _)) = self.form_encounter(0, origin, &site.groups, 1, &blocked) else { return };
+        let Some((wave, _)) = self.form_encounter(owner, origin, &site.groups, 1, &blocked) else { return };
         let camp = if site.fire.is_some() || kind == Kind::Chest {
-            let id = self.place_enemy_camp(CampKind::Wild(kind), kind.label(), center, Vec::new());
+            let id = self.place_enemy_camp(owner, CampKind::Wild(kind), kind.label(), center, Vec::new());
             for h in &mut self.hostiles[first..] { h.camp_id = Some(id); }
             if let Some(fire) = &site.fire {
                 let camp = self.enemy_camps.last_mut().expect("营地已建立");
@@ -131,42 +143,40 @@ impl GameWorld {
                 camp.install_layout(&mut self.terrain, data);
             }
             if let Some(stock) = &site.stock { self.install_raid_stores(id, std::slice::from_ref(stock)); }
+            self.scout_camp(id);
             for &([dx, dz], rid) in &site.supplies {
                 let (x, z) = (origin.x + dx, origin.z + dz);
                 let y = self.terrain.surface_y(x, z).expect("营地物资已核对地面");
                 let item = CarriedItem::new(rid, ItemQuality::Normal, 1);
-                crate::scheduler::drop_carried_for(self, IVec3::new(x, y + 1, z), item, Some(0));
+                crate::scheduler::drop_carried_for(self, IVec3::new(x, y + 1, z), item, Some(owner));
             }
             Some(id)
         } else { None };
         let walk = (kind == Kind::Golem).then(|| golem::Walk::new(self, origin, &rules.golem));
-        self.campaigns.wild.sites.push(Live {
+        self.towns[owner as usize].story.wild.sites.push(Live {
             kind, wave, camp, walk, night: None, sighted: false, sortie_at: self.sim_time,
         });
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
-    //公共野外事件跟随主城，玩家各自的进攻波次仍由城镇计时。
-    pub(crate) fn step_wild(&mut self, dt: f32, waves: &mut Vec<CampRaider>) {
+    //每座城镇单独抽取野外事件，未落营和离线期间暂停计时。
+    pub(crate) fn step_wild(&mut self, owner: u8, dt: f32, waves: &mut Vec<CampRaider>) {
         let Some(threats) = self.raid_rules() else { return };
         let ([base, spread], modifier) = (threats.daily, threats.generator_modifier);
-        let Some(remaining) = self.campaigns.wild.remaining else { return };
+        let Some(remaining) = self.towns[owner as usize].story.wild.remaining else { return };
         let data = self.resources.vanilla.clone().expect("野外任务需要战役数据");
         let rules = &data.raid_parties.wild;
-        if let Some(p) = self.players.iter().find(|p| p.player_id == 0 && p.is_camp_placed && p.online) {
-            let left = remaining - dt / SIM_SECONDS_PER_HOUR;
-            self.campaigns.wild.remaining = Some(if left > 0.0 { left } else {
-                let worth = p.net_worth;
-                self.choose_wild(rules, worth);
-                base + self.next_rand_f32() * spread
-            });
-        }
+        let left = remaining - dt / SIM_SECONDS_PER_HOUR;
+        self.towns[owner as usize].story.wild.remaining = Some(if left > 0.0 { left } else {
+            self.choose_wild(owner, rules, self.town(owner).scores.net_worth());
+            base + self.next_rand_f32() * spread
+        });
         if self.tick_count % 5 != 0 { return; }
-        while let Some(i) = self.campaigns.wild.pending.iter().position(|&(_, due)| self.sim_time >= due) {
-            let (kind, _) = self.campaigns.wild.pending.remove(i);
-            self.start_wild(kind, &data);
+        while let Some(i) = self.towns[owner as usize].story.wild.pending.iter().position(|&(_, due)| self.sim_time >= due) {
+            let (kind, _) = self.towns[owner as usize].story.wild.pending.remove(i);
+            self.start_wild(owner, kind, &data);
         }
-        let mut sites = std::mem::take(&mut self.campaigns.wild.sites);
+        let mut sites = std::mem::take(&mut self.towns[owner as usize].story.wild.sites);
         sites.retain_mut(|s| {
             let site = &rules.sites[&s.kind];
             let mut members = self.hostiles.iter().filter(|m| m.wave_id == s.wave);
@@ -177,26 +187,25 @@ impl GameWorld {
                 && let Some(m) = members.find(|h| h.hp > 0.0 && (h.target_citizen.is_some() || h.hp < h.max_hp)) {
                 let pos = m.pos;
                 s.sighted = true;
-                self.push_bulletin(BulletinKind::Alert, resolve_text(title), s.kind.label().into(), None, Vec::new());
+                self.push_bulletin_for(owner, BulletinKind::Alert, resolve_text(title), s.kind.label().into(), None, Vec::new());
                 self.bulletins[0].focus_pos = Some(pos);
-                self.bulletins[0].recipient = Some(0);
                 self.rev_world_state = self.rev_world_state.wrapping_add(1);
             }
             if active && let (Some(camp), Some(sorties)) = (s.camp, &site.raids) {
-                s.sortie(self, camp, sorties, modifier, waves);
+                s.sortie(self, owner, camp, sorties, modifier, waves);
             }
-            s.walk.as_mut().is_none_or(|walk| walk.step(self, s.wave, &rules.golem))
+            s.walk.as_mut().is_none_or(|walk| walk.step(self, owner, s.wave, &rules.golem))
         });
-        self.campaigns.wild.sites = sites;
+        self.towns[owner as usize].story.wild.sites = sites;
     }
 }
 
 impl Live {
     //定时出击与夜间等待分开，等待中的夜袭不会覆盖同一营地的其他队伍。
-    fn sortie(&mut self, world: &mut GameWorld, camp: u32, rules: &Sorties, modifier: f32, waves: &mut Vec<CampRaider>) {
+    fn sortie(&mut self, world: &mut GameWorld, owner: u8, camp: u32, rules: &Sorties, modifier: f32, waves: &mut Vec<CampRaider>) {
         if let Some((i, at)) = self.night && world.sim_time >= at {
             self.night = None;
-            world.send_wild_raid(camp, self.kind, i, rules, waves);
+            world.send_wild_raid(owner, camp, self.kind, i, rules, waves);
             return;
         }
         if world.sim_time < self.sortie_at { return; }
@@ -210,7 +219,7 @@ impl Live {
         if let Some(time) = clock {
             self.night = Some((index, world.wild_due(*time, true)));
         } else {
-            world.send_wild_raid(camp, self.kind, index, rules, waves);
+            world.send_wild_raid(owner, camp, self.kind, index, rules, waves);
         }
     }
 }

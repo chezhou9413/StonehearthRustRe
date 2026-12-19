@@ -1,19 +1,57 @@
 use glam::{IVec3, Vec3};
 
 use super::{BuildWorkKind, GameWorld, StandaloneLadder, standalone_covers_built};
-use crate::SimEvent;
-use crate::build_scheduler::hammer_path;
+use crate::{CitizenTask, SimEvent};
 use crate::voxel_world::{NAV_LADDER, NAV_PORTAL, NAV_SCAFFOLD};
 
+impl StandaloneLadder {
+    //搭梯从身边向另一端延伸，拆梯从远端向工人收回。
+    fn next_rung(&self, from_top: bool) -> Option<usize> {
+        let pending = |&built: &bool| built == self.teardown;
+        if from_top != self.teardown {
+            self.built.iter().rposition(pending)
+        } else {
+            self.built.iter().position(pending)
+        }
+    }
+
+    //拆除未完工的木梯时，上端工位在最高一节的上方。
+    fn work_end(&self, from_top: bool) -> IVec3 {
+        if !from_top { return self.base; }
+        let height = if self.teardown {
+            self.built.iter().rposition(|&built| built).map_or(0, |n| n + 1)
+        } else { self.built.len() };
+        self.base + IVec3::Y * height as i32
+    }
+
+    //工单保留下一节编号，撤销或改向后旧工单无法继续落锤。
+    fn rung_job(&self, segment: usize) -> BuildWorkKind {
+        if self.teardown {
+            BuildWorkKind::TeardownStandaloneLadder { ladder_id: self.id, segment }
+        } else {
+            BuildWorkKind::BuildStandaloneLadder { ladder_id: self.id, segment }
+        }
+    }
+}
+
 impl GameWorld {
+    //有快速施工能力的职业只需首轮动作，普通工人按核心包规定的节数施工。
+    pub(crate) fn ladder_batch(&self, worker: usize, remaining: usize) -> usize {
+        let c = &self.citizens[worker];
+        if self.job_definition(c.owner, c.job).is_some_and(|job| job.perks.iter()
+            .any(|p| p.id == "increased_construction_rate" && p.level <= c.job_level)) {
+            remaining
+        } else {
+            remaining.min(self.resources.construction_rules().ladder_rungs_per_cycle)
+        }
+    }
+
     //检查除指定木梯外是否仍有已建成梯节占用该格
     fn has_other_built_ladder_at(&self, cell: IVec3, ignore_id: u32) -> bool {
         self.standalone_ladders
             .iter()
             .any(|l| l.id != ignore_id && standalone_covers_built(l, cell))
-            || self
-                .buildings
-                .iter()
+            || self.unfinished_buildings()
                 .any(|site| site.ladders.iter().any(|l| l.built && !l.removed && l.cell == cell))
     }
 
@@ -36,178 +74,110 @@ impl GameWorld {
             || self.terrain.fixture_support_at(wall)
     }
 
-    //与工地共用挥锤遮挡检查，第一节须紧邻工人。
-    fn can_reach_ladder_cell(&self, stand: IVec3, cell: IVec3, max_up: i32) -> bool {
-        let delta = cell - stand;
-        delta.x.abs() + delta.z.abs() <= 1 && (-1..=max_up).contains(&delta.y)
-            && self.terrain.is_walkable(stand.x, stand.y, stand.z)
-            && hammer_path(&self.terrain, stand, cell)
-    }
-
-    //若站在待拆梯节上，必须在撤掉梯节后仍能落地。
-    fn stand_safe_without_ladder(&self, stand: IVec3, cell: IVec3) -> bool {
-        stand != cell || self.terrain.walkable_after_teardown(stand, false)
-    }
-
-    //在两节之间攀爬时保护两端，同时避开其他人的行进路径和预约工位。
-    fn ladder_cell_in_use(&self, cell: IVec3, worker: u32) -> bool {
+    //拆掉任何一节都可能切断去路。梯脚有永久地面时，路过或停在地面不占用梯子。
+    fn ladder_in_use(&self, ladder: &StandaloneLadder, worker: u32) -> bool {
+        let needs_ladder = |p| standalone_covers_built(ladder, p) && !self.terrain.walkable_after_teardown(p, false);
         self.citizens.iter().any(|c| {
             if c.id == worker { return false; }
             let feet = c.cell_pos();
-            let climbing = feet.x == cell.x && feet.z == cell.z
-                && (c.pos.y.floor() as i32 == cell.y || c.pos.y.ceil() as i32 == cell.y);
-            climbing || c.path.contains(&cell) || c.build_stand().is_some_and(|(_, stand)| stand == cell)
+            needs_ladder(feet.with_y(c.pos.y.floor() as i32)) || needs_ladder(feet.with_y(c.pos.y.ceil() as i32))
+                || c.path.iter().copied().any(needs_ladder) || c.build_stand().is_some_and(|(_, stand)| needs_ladder(stand))
         })
     }
 
-    //按连续已建梯段选出自由拆除端：落地段自顶向下拆，悬空段自底向上拆
-    fn teardown_ends(&self, ladder: &StandaloneLadder) -> Vec<(usize, bool)> {
-        let mut ends = Vec::new();
-        let len = ladder.built.len();
-        let mut i = 0;
-        while i < len {
-            if !ladder.built[i] {
-                i += 1;
-                continue;
-            }
-            let run_low = i;
-            while i + 1 < len && ladder.built[i + 1] {
-                i += 1;
-            }
-            let run_high = i;
-            if run_low == run_high {
-                ends.push((run_high, true));
-            } else {
-                let below = ladder.base + IVec3::Y * (run_low as i32 - 1);
-                if self.terrain.fixture_support_at(below) {
-                    ends.push((run_high, true));
-                } else {
-                    ends.push((run_low, false));
-                }
-            }
-            i += 1;
-        }
-        ends
+    //逐节核对支撑和净空，避免续梯穿过新墙。
+    fn can_add_rung(&self, ladder: &StandaloneLadder, segment: usize) -> bool {
+        self.can_build_ladder_cell(ladder.base + IVec3::Y * segment as i32)
+            && self.segment_build_anchored(ladder, segment)
     }
 
-    //从可到达的安全端搭梯或拆梯，避免拆空落脚点、干扰攀爬居民或切断退路
+    //只在梯脚和梯顶同层的相邻格施工。拆除时工位不能依赖即将消失的梯子。
+    fn ladder_stand(&self, stand: IVec3, end: IVec3, teardown: bool) -> bool {
+        let delta = (stand - end).abs();
+        delta.y == 0 && delta.x + delta.z <= 1
+            && self.terrain.is_walkable(stand.x, stand.y, stand.z)
+            && (!teardown || self.terrain.walkable_after_teardown(stand, false))
+    }
+
+    //整根木梯只预约一次，选取距离工人最近且可到达的一端。
     pub(crate) fn next_ladder_job(&mut self, owner: u8, worker: u32, feet: Vec3) -> Option<(BuildWorkKind, Vec3, Vec<IVec3>)> {
         let start = feet.floor().as_ivec3();
         let mut best = None;
         let mut nearest = f32::INFINITY;
         for (index, ladder) in self.standalone_ladders.iter().enumerate() {
-            if ladder.owner != owner || ladder.reserved_by.is_some() {
-                continue;
-            }
-            let candidates: Vec<(usize, bool)> = if ladder.teardown {
-                self.teardown_ends(ladder)
-            } else {
-                let Some(low) = ladder.built.iter().position(|&b| !b) else { continue };
-                let high = ladder.built.iter().rposition(|&b| !b).unwrap_or(low);
-                if low == high { vec![(low, false)] } else { vec![(low, false), (high, false)] }
-            };
-            for (segment, top_down) in candidates {
-                let cell = ladder.base + IVec3::Y * segment as i32;
-                let target = cell.as_vec3() + Vec3::splat(0.5);
+            if ladder.owner != owner || ladder.reserved_by.is_some() { continue; }
+            if ladder.teardown && self.ladder_in_use(ladder, worker) { continue; }
+            for from_top in [false, true] {
+                let Some(segment) = ladder.next_rung(from_top) else { break };
+                let end = ladder.work_end(from_top);
+                let target = end.as_vec3() + Vec3::splat(0.5);
                 let distance = feet.distance_squared(target);
-                if distance >= nearest {
-                    continue;
-                }
-                if ladder.teardown {
-                    if self.ladder_cell_in_use(cell, worker) {
-                        continue;
-                    }
-                } else if !self.can_build_ladder_cell(cell)
-                    || !self.segment_build_anchored(ladder, segment)
-                {
-                    continue;
-                }
-                let single_rung = (segment == 0 || !ladder.built[segment - 1])
-                    && (segment + 1 >= ladder.built.len() || !ladder.built[segment + 1]);
-                let mut preferred = Vec::new();
-                let mut fallback = Vec::new();
-                for dy in [0, -1, 1] {
-                    for side in [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
-                        let stand = cell + side + IVec3::Y * dy;
-                        if !self.can_reach_ladder_cell(stand, cell, 1)
-                            || !self.topology.are_connected(start, stand)
-                        {
-                            continue;
-                        }
-                        if ladder.teardown {
-                            if !self.stand_safe_without_ladder(stand, cell) {
-                                continue;
-                            }
-                            let safe_side = single_rung || if top_down { stand.y <= cell.y } else { stand.y >= cell.y };
-                            if safe_side {
-                                preferred.push(stand);
-                            } else {
-                                fallback.push(stand);
-                            }
-                        } else {
-                            preferred.push(stand);
-                        }
-                    }
-                }
-                let goals = if !preferred.is_empty() { preferred } else { fallback };
+                if distance >= nearest || !ladder.teardown && !self.can_add_rung(ladder, segment) { continue; }
+                let goals: Vec<_> = [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
+                    .into_iter().map(|side| end + side)
+                    .filter(|&p| self.ladder_stand(p, end, ladder.teardown) && self.topology.are_connected(start, p))
+                    .collect();
                 if !goals.is_empty() {
                     nearest = distance;
-                    best = Some((index, segment, target, goals, ladder.teardown));
+                    best = Some((index, segment, target, goals));
                 }
             }
         }
-        let (index, segment, target, goals, is_teardown) = best?;
+        let (index, segment, target, goals) = best?;
         let ladder = &mut self.standalone_ladders[index];
         ladder.reserved_by = Some(worker);
-        let kind = if is_teardown {
-            BuildWorkKind::TeardownStandaloneLadder { ladder_id: ladder.id, segment }
-        } else {
-            BuildWorkKind::BuildStandaloneLadder { ladder_id: ladder.id, segment }
-        };
-        Some((kind, target, goals))
+        Some((ladder.rung_job(segment), target, goals))
     }
 
-    //由执行动作的工人结算，已撤销或已改派的任务不能释放新工人的预约。
-    pub(crate) fn finish_ladder_work(&mut self, id: u32, segment: usize, worker: usize, teardown: bool) {
-        let worker_id = self.citizens[worker].id;
-        let stand = self.citizens[worker].cell_pos();
-        let Some(idx) = self.standalone_ladders.iter().position(|l| l.id == id && l.reserved_by == Some(worker_id)) else {
-            return;
+    //每轮挥锤后原地续接下一轮。工作中断、施工端变化或下一节受阻时才交回派工。
+    pub(crate) fn finish_ladder_work(&mut self, id: u32, segment: usize, worker: usize, teardown: bool) -> bool {
+        let c = &self.citizens[worker];
+        let who = c.id;
+        let stand = c.cell_pos();
+        let Some(idx) = self.standalone_ladders.iter().position(|l| l.id == id && l.reserved_by == Some(who)) else {
+            return false;
         };
-        self.standalone_ladders[idx].reserved_by = None;
-        let ladder = &self.standalone_ladders[idx];
-        if ladder.teardown != teardown || ladder.built.get(segment) != Some(&teardown) { return; }
-        let base = ladder.base;
-        let down = if teardown {
-            let Some((_, down)) = self.teardown_ends(ladder).into_iter().find(|&(s, _)| s == segment) else { return; };
-            down
-        } else {
-            if !self.segment_build_anchored(ladder, segment) { return; }
-            segment > 0 && !ladder.built[segment - 1]
-        };
-        //只连续处理同方向、相邻而且仍可够到的两节，逐节核对，不跨过空洞。
-        let next = if down { segment.checked_sub(1) } else { Some(segment + 1) };
+        let ladder = &mut self.standalone_ladders[idx];
+        ladder.reserved_by = None;
+        let from_top = stand.y > ladder.base.y;
+        let end = ladder.work_end(from_top);
+        if ladder.owner != c.work_player() || ladder.teardown != teardown || ladder.next_rung(from_top) != Some(segment)
+            || !self.ladder_stand(stand, end, teardown) { return false; }
+        if teardown && self.ladder_in_use(&self.standalone_ladders[idx], who) { return false; }
+
+        let count = self.ladder_batch(worker, self.standalone_ladders[idx].built.len());
+        let duration = self.resources.construction_rules().duration;
+        let mut next = Some(segment);
         let mut changed = false;
-        for s in std::iter::once(segment).chain(next) {
-            if self.standalone_ladders[idx].built.get(s) != Some(&teardown) { break; }
-            let cell = base + IVec3::Y * s as i32;
-            let reach = if !teardown && s != segment { 2 } else { 1 };
-            if !self.can_reach_ladder_cell(stand, cell, reach) { break; }
+        for _ in 0..count {
+            let Some(s) = next else { break };
+            let ladder = &self.standalone_ladders[idx];
+            if !teardown && !self.can_add_rung(ladder, s) { break; }
+            let cell = ladder.base + IVec3::Y * s as i32;
             if teardown {
-                if !self.stand_safe_without_ladder(stand, cell) || self.ladder_cell_in_use(cell, worker_id) { break; }
                 if !self.has_other_built_ladder_at(cell, id) { self.terrain.remove_built_ladder(cell); }
             } else {
-                if !self.can_build_ladder_cell(cell) { break; }
                 self.terrain.add_built_ladder(cell);
             }
-            self.standalone_ladders[idx].built[s] = !teardown;
+            let ladder = &mut self.standalone_ladders[idx];
+            ladder.built[s] = !teardown;
+            next = ladder.next_rung(from_top);
             self.events.push(SimEvent::ScaffoldChanged { pos: cell.as_vec3() + Vec3::splat(0.5) });
             changed = true;
         }
-        if !changed { return; }
-        if teardown && !self.standalone_ladders[idx].built.contains(&true) {
-            self.standalone_ladders.remove(idx);
-        }
+        if !changed { return false; }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        let Some(segment) = next else {
+            if teardown { self.standalone_ladders.remove(idx); }
+            return false;
+        };
+        let ladder = &self.standalone_ladders[idx];
+        if ladder.work_end(from_top) != end || !teardown && !self.can_add_rung(ladder, segment) { return false; }
+        let kind = ladder.rung_job(segment);
+        self.standalone_ladders[idx].reserved_by = Some(who);
+        self.citizens[worker].task = CitizenTask::BuildWork {
+            stand, kind, target_pos: end.as_vec3() + Vec3::splat(0.5), remaining: duration, swing_timer: 0.0,
+        };
+        true
     }
 }

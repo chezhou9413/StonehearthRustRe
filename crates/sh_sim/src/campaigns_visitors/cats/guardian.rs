@@ -10,8 +10,8 @@ use crate::{AnimState, CombatEffect, GameWorld, MonsterKind, SimEvent};
 
 impl GameWorld {
     //杰克只响应到访后的首次交战。记下事发地点，出发时不要求杰克自己已经看见袭击者。
-    pub(crate) fn alert_jacko(&mut self, attacker: usize) {
-        let Some(mut cat) = self.campaigns.visits.cats[0] else { return };
+    pub(crate) fn alert_jacko(&mut self, owner: u8, attacker: usize) {
+        let Some(mut cat) = self.towns[owner as usize].story.visits.cats[0] else { return };
         if cat.leaving.is_some() || cat.guardian.is_some() { return; }
         let hp = self.guardian_form().max_health.base;
         let enemy = &self.hostiles[attacker];
@@ -26,7 +26,7 @@ impl GameWorld {
         w.anim_time = 0.0;
         w.idle_timer = 0.0;
         w.moving = false;
-        self.campaigns.visits.cats[0] = Some(cat);
+        self.towns[owner as usize].story.visits.cats[0] = Some(cat);
         self.events.push(SimEvent::JackoTransformed { pos: w.pos.into() });
     }
 
@@ -51,12 +51,12 @@ impl GameWorld {
     }
 
     //交战持续期间每十五个游戏分钟鼓舞附近居民。攻击收势后可以追逐，恢复结束后才可再次挥爪。
-    pub(super) fn protect_with_jacko(&mut self, g: &mut Guardian, wi: usize, now: f32, dt: f32) {
+    pub(super) fn protect_with_jacko(&mut self, owner: u8, g: &mut Guardian, wi: usize, now: f32, dt: f32) {
         let data = self.resources.vanilla.clone().expect("守护兽需要原版数据");
         let pos = Vec3::from_array(self.wild_critters[wi].pos);
         if now >= g.next_thought {
             g.next_thought += 0.25;
-            for c in self.citizens.iter_mut().filter(|c| c.owner == 0 && c.pos.distance_squared(pos) <= 400.0
+            for c in self.citizens.iter_mut().filter(|c| c.owner == owner && c.pos.distance_squared(pos) <= 400.0
                 && self.terrain.has_line_of_sight(pos + Vec3::Y, c.pos + Vec3::Y)) {
                 add_vanilla_thought(c, Some(&data.traits_thoughts), "stonehearth:thoughts:kitties:jacko", "杰克在守护我们！", 25, 48.0);
             }
@@ -111,9 +111,9 @@ impl GameWorld {
     }
 
     //空间索引刷新后再结算抓击。提前停战、离场或成功防御都不会产生普通命中。
-    pub(crate) fn advance_guardian_strike(&mut self, dt: f32) {
-        let Some(id) = self.campaigns.visits.guardian_target() else { return };
-        let Some(mut swipe) = self.campaigns.visits.cats[0].as_mut()
+    pub(crate) fn advance_guardian_strike(&mut self, owner: u8, dt: f32) {
+        let Some(id) = self.towns[owner as usize].story.visits.guardian_target() else { return };
+        let Some(mut swipe) = self.towns[owner as usize].story.visits.cats[0].as_mut()
             .and_then(|cat| cat.guardian.as_mut()).and_then(|g| g.strike.take()) else { return };
         let Some(j) = self.spatial.battle_hostiles.get(swipe.victim) else { return };
         let enemy = &self.hostiles[j];
@@ -123,7 +123,7 @@ impl GameWorld {
         let elapsed = if matches!(swipe.defense, Response::Incoming) { 0.0 } else { dt };
         self.advance_response(Defender::Enemy(j), w.pos.into(), remaining, elapsed, dt, &mut swipe.defense);
         if remaining > 0.0001 {
-            let g = self.campaigns.visits.cats[0].as_mut().and_then(|cat| cat.guardian.as_mut()).expect("挥爪期间必须处于守护形态");
+            let g = self.towns[owner as usize].story.visits.cats[0].as_mut().and_then(|cat| cat.guardian.as_mut()).expect("挥爪期间必须处于守护形态");
             g.strike = Some(swipe);
             return;
         }

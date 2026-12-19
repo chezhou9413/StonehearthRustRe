@@ -44,6 +44,7 @@ pub(super) struct MovingObjects {
     pub site_items: Vec<(IVec3, ResourceId, f32)>,
     sleeping_beds: HashSet<u32>,
     patients: HashSet<u32>,
+    carried: sh_sim::nav::FastIdMap<usize>,
     pub travelers: Vec<(usize, Pose, usize)>,
     pub hostiles: Vec<(CreatureRef, Pose)>,
     pub wildlife: Vec<(CreatureRef, Pose)>,
@@ -87,6 +88,7 @@ impl VulkanRenderer {
         self.moving.citizens.clear();
         self.moving.sleeping_beds.clear();
         self.moving.patients.clear();
+        self.moving.carried.clear();
         let delay = world.resources.sleep_rules().behavior.model_variant_delay as f32
             * sh_sim::calendar::SIM_SECONDS_PER_HOUR / 3600.0;
         //抓举点可能高出地面十几格，先准备触手模型再按居民的实际位置裁剪。
@@ -115,11 +117,15 @@ impl VulkanRenderer {
             let center = pose.pos + Vec3::Y * 1.6;
             let in_main = main.intersects_sphere(center, 2.6);
             if !in_main && !shadow.is_some_and(|s| s.intersects_sphere(center, 2.6)) { continue; }
+            pose = pose.styled(world, citizen);
             let template = models.citizen_template(device, assets, world, citizen, &mut appearances);
             let rig_kind = models.citizen_templates[template].rig_kind;
             let carry = citizen.displayed_item(&world.resources, pose.anim_time).or_else(|| {
                 models.reserve_model(world, citizen.carrying_reserve.as_deref()?)
             });
+            if citizen.rescue_reserved_by.is_some() && grabbed.is_none() {
+                self.moving.carried.insert(citizen.id, self.moving.citizens.len());
+            }
             self.moving.citizens.push(VisibleCitizen { index, pose, template, carry, grabbed, main: in_main });
             if resources > 0 && let Some(kind) = carry {
                 if let Some(qb) = citizen.held_variant(world) {
@@ -137,7 +143,8 @@ impl VulkanRenderer {
                 if models.ensure_equipment_mesh(device, assets, qb, mode) { resources -= 1; }
             }
         }
-        // 筛选并缓存可见旅人（复用对应性别与外观的人类预设模板）
+        super::rescue::attach(world, models, &mut self.moving.citizens, &self.scene.furniture_by_id, &self.moving.carried);
+        //筛选并缓存可见旅人，沿用对应性别与外观的居民模板。
         self.moving.travelers.clear();
         for (index, traveler) in world.travelers.iter().enumerate() {
             if traveler.stage == sh_sim::traveler::VisitStage::Sleeping {
@@ -185,14 +192,15 @@ impl VulkanRenderer {
                 request(models, uri);
             }
         }
-        self.scene.doors.visible_gate = world.campaigns.visits.dragon_gate().and_then(|gate| {
+        self.scene.doors.visible_gates.clear();
+        for gate in world.visits().filter_map(|v| v.dragon_gate()) {
             let pos = Vec3::from_array(gate.gate);
             let center = pos + Vec3::Y * 2.0;
             if !cut.entity_visible(pos.floor().as_ivec3()) || !(main.intersects_sphere(center, 3.5)
-                || shadow.is_some_and(|s| s.intersects_sphere(center, 3.5))) { return None; }
+                || shadow.is_some_and(|s| s.intersects_sphere(center, 3.5))) { continue; }
             request(models, sh_sim::campaigns_visitors::DragonGuard::GATE_URI);
-            Some((gate.gate_id, pos))
-        });
+            self.scene.doors.visible_gates.push((gate.gate_id, pos));
+        }
         if let Some(p) = preview { request(models, &p.uri); }
         if let Some(t) = template {
             for fx in &t.bp.fixtures {
@@ -293,6 +301,7 @@ impl MovingObjects {
                 .map(|pose| (CreatureRef::Removed(i), m, pose))
         });
         for (slot, m, pose) in active_hostiles.chain(removed_hostiles) {
+            if !world.hostile_in_view(m) { continue; }
             if m.kind.is_tentacle() && world.campaigns.titan.tentacles.iter().any(|t| t.unit == m.id) { continue; }
             if m.kind != sh_sim::MonsterKind::TitanGary && !cut.entity_visible(pose.pos.floor().as_ivec3()) { continue; }
             let radius = if m.kind == sh_sim::MonsterKind::TitanGary { 120.0 } else if m.kind.is_boss() { 5.0 } else { 2.5 };
@@ -301,11 +310,12 @@ impl MovingObjects {
             request(m.kind.qb_path_for_biome(world.biome));
             if let Some(outfit) = world.expedition_outfit(m) { request(outfit); }
         }
-        if world.scout_wolves().any(|(p, _, _)| visible_sphere(Vec3::from_array(p) + Vec3::Y, 3.0)) {
+        if world.scout_wolves().any(|(p, _, _)| world.terrain_visible(p.into()) && visible_sphere(Vec3::from_array(p) + Vec3::Y, 3.0)) {
             request(sh_sim::MonsterKind::GoblinWolf.qb_path());
         }
-        for visitor in world.campaigns.visits.actors().chain(world.campaigns.titan.guests()) {
-            if visible_sphere(Vec3::from_array(visitor.position) + Vec3::Y, 3.0) {
+        for (id, visitor) in world.visitor_poses() {
+            let pos = id.map_or_else(|| Vec3::from_array(visitor.position), |id| motion.sample(id, Pose::guest(&visitor)).pos);
+            if visible_sphere(pos + Vec3::Y, 3.0) {
                 request(visitor.qb);
             }
         }
@@ -319,6 +329,7 @@ impl MovingObjects {
                 .map(|pose| (CreatureRef::Removed(i), w, pose))
         });
         for (slot, w, pose) in active_wildlife.chain(removed_wildlife) {
+            if !world.wildlife_in_view(w) { continue; }
             if !cut.entity_visible(pose.pos.floor().as_ivec3()) { continue; }
             if !visible_sphere(pose.pos + Vec3::Y * 0.6, 1.8) { continue; }
             self.wildlife.push((slot, pose));
@@ -354,7 +365,7 @@ impl MovingObjects {
             camp.props.iter().enumerate().filter_map(move |(index, p)| {
                 if p.hp <= 0.0 { return None; }
                 let pos = camp.prop_world_pos(&world.terrain, index);
-                (cut.entity_visible(pos.floor().as_ivec3()) && visible_sphere(pos + Vec3::Y * 2.0, 14.0))
+                (world.terrain_explored(pos) && cut.entity_visible(pos.floor().as_ivec3()) && visible_sphere(pos + Vec3::Y * 2.0, 14.0))
                     .then_some(p.qb_path.as_str())
             })
         });

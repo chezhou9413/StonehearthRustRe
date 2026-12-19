@@ -169,12 +169,16 @@ impl Forecast {
     }
 }
 
-//游戏结算只依赖生长倍率，天气图标由本地素材提供。
+//生长、地形视距和积雪变化取自天气定义，图标和环境音不参与联机校验。
 #[derive(Debug, Clone, Serialize)]
 pub struct WeatherDef {
     pub growth_rate: f32,
+    pub vision_multiplier: f32,
+    pub snow_accumulation_per_minute: f64,
     #[serde(skip)]
     pub icon: String,
+    #[serde(skip)]
+    pub ambient_sound_key: Option<String>,
 }
 
 impl WeatherDef {
@@ -187,10 +191,22 @@ impl WeatherDef {
                 .filter(|n| n.is_finite() && *n > 0.0)
                 .ok_or_else(|| AssetError::Definition(format!("{uri} 的植物生长耗时倍率无效，{value}")))?,
         };
+        let vision_multiplier = match doc.get("vision_multiplier") {
+            None => 1.0,
+            Some(value) => value.as_f64().map(|v| v as f32).filter(|v| v.is_finite() && *v > 0.0)
+                .ok_or_else(|| AssetError::Definition(format!("{uri} 的视距倍率无效，{value}")))?,
+        };
+        //省略时一整天融完满地积雪，显式的零表示保持当前雪量。
+        let snow_accumulation_per_minute = match doc.get("snow_accumulation_per_minute") {
+            None => -1.0 / 60.0 / 24.0,
+            Some(value) => value.as_f64().filter(|v| v.is_finite())
+                .ok_or_else(|| AssetError::Definition(format!("{uri} 的每分钟积雪变化量无效，{value}")))?,
+        };
         let icon = doc["icon"].as_str().ok_or_else(|| AssetError::Definition(format!("{uri} 缺少天气图标")))?;
         let icon = registry.resolve_uri(icon, "")?;
         if !vfs.contains_file(&icon) { return Err(AssetError::NotFound(icon)); }
-        Ok(Self { growth_rate, icon })
+        let ambient_sound_key = doc["ambient_sound_key"].as_str().map(str::to_owned);
+        Ok(Self { growth_rate, vision_multiplier, snow_accumulation_per_minute, icon, ambient_sound_key })
     }
 
     //先选用群系实际引用的天气定义，其余编号供剧情和手动调候使用。

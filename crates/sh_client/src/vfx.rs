@@ -101,7 +101,7 @@ pub struct ParticleSystem {
     flight_segments: Vec<tracks::flight::Segment>,
     citizen_anchors: std::collections::HashMap<(u32, traits::CitizenEffect), traits::Anchor>,
     pub(crate) effect_lights: Vec<tracks::Light>,
-    relic_flashes: [Option<relic::Active>; 2],
+    relic_flashes: Vec<relic::Active>,
     scenery: scenery::Scenery,
     rng: u32,
 }
@@ -201,23 +201,24 @@ impl ParticleSystem {
             flight_segments: Vec::new(),
             citizen_anchors: Default::default(),
             effect_lights: Vec::new(),
-            relic_flashes: [None; 2],
+            relic_flashes: Vec::new(),
             scenery: Default::default(),
             rng: 0x517cc1b7,
         })
     }
 
-    //采石按双倍工速采样主手。树叶的挂点相对人物朝向，偏移使用世界单位。
+    //采石按挥镐速度采样主手。树叶的挂点相对人物朝向，偏移使用世界单位。
     pub fn harvest_impact(&mut self, models: &crate::model_cache::ModelCache, world: &sh_sim::GameWorld, citizen: &sh_sim::Citizen,
-                          pos: Vec3, yaw: f32, kind: HarvestKind) {
-        let tracks = if kind.uses_pickaxe() { &self.effects.mine } else { &self.effects.chop };
+                          pos: Vec3, yaw: f32, pickaxe: bool) {
+        let tracks = if pickaxe { &self.effects.mine } else { &self.effects.chop };
         let root = Mat4::from_translation(pos) * Mat4::from_rotation_y(yaw + std::f32::consts::PI);
         tracks.attach_to_rig(&mut self.active_emitters, root, true, |bone, time| {
             let key = crate::citizen_models::CitizenVisualKey::from_citizen(world, citizen);
             let rig = crate::model_cache::CitizenRigKind::for_model(key);
             let scale = models.citizen_variant_map.get(&key).map_or(0.1, |&idx| models.citizen_templates[idx].render_scale);
             let pose = crate::motion::Pose {
-                pos, yaw, anim_state: sh_sim::AnimState::Work, anim_time: time * 2.0, anim_blend: 1.0,
+                pos, yaw, anim_state: sh_sim::AnimState::Work,
+                anim_time: time * world.resources.construction_rules().mine_speed, anim_blend: 1.0,
                 ..crate::motion::Pose::citizen(citizen)
             };
             let entity = Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::from_rotation_y(yaw), pos);
@@ -250,6 +251,14 @@ impl ParticleSystem {
         });
     }
 
+    //来宾使用自己的庆祝剪辑，将纸屑绑定到抛洒时的双手。
+    pub fn guest_confetti(&mut self, entity: Mat4, rig: &crate::creature_models::RiggedCreature,
+                          emote: &sh_assets::vanilla::town_trials::GuestAction) {
+        self.effects.emotes[0].attach_to_rig(&mut self.active_emitters, entity, false, |bone, time| {
+            rig.sample_clip(entity, bone, &emote.animation, time * emote.speed, false)
+        });
+    }
+
     //泰坦主体消失后，粒子沿死亡动画的骨骼继续播放。
     pub fn titan_effect(&mut self, name: &str, entity: glam::Mat4, rig: &crate::creature_models::RiggedCreature,
                         clip: &sh_assets::rig::RigAnimation) {
@@ -277,7 +286,7 @@ impl ParticleSystem {
     //切换世界时清除与旧实体关联的发射器和光源。
     pub fn reset_world_emitters(&mut self) {
         self.effect_lights.clear();
-        self.relic_flashes = [None; 2];
+        self.relic_flashes.clear();
         self.lightning = 0.0;
         self.geometry.reset();
         self.weather = Default::default();
@@ -312,9 +321,8 @@ impl ParticleSystem {
                     track.attach(&mut self.active_emitters, pos, yaw, false);
                 }
             }
-            SimEvent::TerrainDug { pos } => {
-                self.spawn_one_shot(self.idx_dust_poof, pos, 0.55);
-            }
+            //扬尘随挥镐动作挂在主手，地形变更不重复喷发。
+            SimEvent::TerrainDug { .. } => {}
             SimEvent::FarmHoeSwing { pos, yaw, race, same_cell } => {
                 let hoe = &self.effects.hoe[crate::model_cache::CitizenRigKind::hoe_index(race)];
                 let first = self.active_emitters.len();
@@ -370,7 +378,7 @@ impl ParticleSystem {
                 self.effects.jacko_flash.attach(&mut self.active_emitters, pos, 0.0, false);
             }
             SimEvent::JackoSwipe { .. } => {}
-            SimEvent::StoryPetArrived { pos } => {
+            SimEvent::StoryArrival { pos } => {
                 self.effects.story_pet_arrived.attach(&mut self.active_emitters, pos, 0.0, false);
             }
             SimEvent::CitizenDispatch { pos } => {
@@ -411,7 +419,8 @@ impl ParticleSystem {
             SimEvent::TitanRelic { pos, slayer } => {
                 let index = usize::from(slayer);
                 self.effects.relic[index].attach(&mut self.active_emitters, pos, 0.0, false);
-                self.relic_flashes[index] = Some(relic::Active::new(pos, self.rand_f32()));
+                let mix = self.rand_f32();
+                self.relic_flashes.push(relic::Active::new(relic::Source::Relic(index), pos, mix));
             }
             SimEvent::TentacleClose { .. } | SimEvent::TentacleDeath { vanished: false, .. } => {}
             SimEvent::TentacleDeath { pos, vanished: true } => {
@@ -433,10 +442,11 @@ impl ParticleSystem {
                 }
                 self.lightning = 0.35;
             }
-            SimEvent::TownTierUp { pos, .. } => {
-                self.effects.monument.attach(&mut self.active_emitters, pos, 0.0, false);
-                self.spawn_burst_from_def(self.idx_firework_orange, pos + Vec3::new(0.0, 2.4, 0.0), 18, 0.78);
-                self.spawn_burst_from_def(self.idx_firework_blue, pos + Vec3::new(0.0, 3.0, 0.0), 16, 0.72);
+            SimEvent::TownTierUp { .. } => {}
+            SimEvent::TownUpgradeEffect { pos, effect } => {
+                self.effects.upgrades[effect].attach(&mut self.active_emitters, pos, 0.0, false);
+                let mix = self.rand_f32();
+                self.relic_flashes.push(relic::Active::new(relic::Source::Upgrade(effect), pos, mix));
             }
             SimEvent::ItemCrafted { pos, .. } => {
                 self.effects.item_created.attach(&mut self.active_emitters, pos, 0.0, false);
@@ -466,7 +476,7 @@ impl ParticleSystem {
                 self.spawn_burst_from_def(self.idx_level_up_spiral, pos + Vec3::new(0.0, 0.8, 0.0), 12, 0.55);
             }
             SimEvent::Combat(effect) | SimEvent::FlightImpact { effect, .. } => self.combat_effect(effect, 0.0),
-            SimEvent::BannerPlaced { pos } => {
+            SimEvent::BannerPlaced { pos, .. } => {
                 self.spawn_one_shot(self.idx_dust_poof, pos, 0.7);
             }
             SimEvent::Teleported { from, to, .. } => {
@@ -564,22 +574,24 @@ impl ParticleSystem {
         self.active_emitters.push(emitter);
     }
 
-    //来访的猫共用三个形态槽，变身和离场只撤下对应的发射器，旧粒子继续消散。
+    //每座城镇的猫各有三个形态槽，变身和离场只撤下对应的发射器，旧粒子继续消散。
     fn follow_visiting_cats(&mut self, world: &sh_sim::GameWorld) {
-        let mut cats = [None; 3];
-        if world.campaigns.visits.cats_active() {
-            let guardian = world.campaigns.visits.guarding_cat();
+        let mut cats = [None; sh_sim::MAX_TOWNS * 3];
+        if world.visits().any(|v| v.cats_active()) {
             for w in &world.wild_critters {
+                if !matches!(w.kind, sh_sim::CritterKind::Jacko | sh_sim::CritterKind::Koda) { continue; }
+                let Some(town) = world.towns.iter().find(|t| t.story.visits.has_cat(w.id)) else { continue };
+                let guardian = town.story.visits.guarding_cat();
                 let slot = match w.kind {
                     sh_sim::CritterKind::Jacko if guardian == Some(w.id) => 2,
                     sh_sim::CritterKind::Jacko => 0,
                     sh_sim::CritterKind::Koda => 1,
                     _ => continue,
                 };
-                cats[slot] = Some(Vec3::from_array(w.pos) + Vec3::Y * [0.65, 0.35, 1.6][slot]);
+                cats[3 * town.owner as usize + slot] = Some(Vec3::from_array(w.pos) + Vec3::Y * [0.65, 0.35, 1.6][slot]);
             }
         }
-        let mut attached = [false; 3];
+        let mut attached = [false; sh_sim::MAX_TOWNS * 3];
         self.active_emitters.retain_mut(|em| {
             let Some(i) = em.cat_aura else { return true };
             let Some(pos) = cats[i] else { return false };
@@ -591,7 +603,7 @@ impl ParticleSystem {
             let Some(pos) = pos else { continue };
             if attached[i] { continue; }
             let start = self.active_emitters.len();
-            self.effects.cat_aura[i].attach(&mut self.active_emitters, pos, 0.0, true);
+            self.effects.cat_aura[i % 3].attach(&mut self.active_emitters, pos, 0.0, true);
             for em in &mut self.active_emitters[start..] { em.cat_aura = Some(i); }
         }
     }
@@ -602,7 +614,6 @@ impl ParticleSystem {
         dt: f32,
         motion: &crate::motion::RenderMotion,
         world: &sh_sim::GameWorld,
-        slayer: Option<(Vec3, usize)>,
         rainbow: Option<Vec3>,
         is_dark: bool,
         camera: &crate::camera::OrbitCamera,
@@ -611,7 +622,7 @@ impl ParticleSystem {
         self.combat.advance(dt);
         self.step_relic_lights(dt);
         self.lightning = (self.lightning - dt * 2.0).max(0.0);
-        self.sync_scenery(motion, world, slayer, rainbow, is_dark, dt);
+        self.sync_scenery(motion, world, rainbow, is_dark, dt);
 
         //暂停时仍同步镜头和天气挂点，不推进发射时钟。
         self.sync_weather(world, camera, dt);

@@ -109,7 +109,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
             ui.add_space(4.0);
         }
     }
-    if world.campaigns.titan_gary == TitanGaryStage::Defeated {
+    if world.titan_stage(owner) == TitanGaryStage::Defeated {
         let key = "stonehearth.data.gm.campaigns.titan.titan_defeated_town_bonus";
         bonus(ui, tex, assets, "stonehearth/data/buffs/mood/jubilant/jubilant.png",
             &t(&format!("{key}.name")), &t(&format!("{key}.description")));

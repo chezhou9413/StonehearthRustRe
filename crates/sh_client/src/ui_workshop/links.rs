@@ -13,8 +13,12 @@ pub(super) fn locate_ingredient(world: &sh_sim::GameWorld, owner: u8, choices: &
         let (workers, level) = world.job_staff_stats(owner, JobId::Farmer);
         if !world.crop_known(owner, &crop.key) {
             format!("{problem}。种植{name}需要先解锁种子。")
-        } else if workers == 0 || level < crop.level_requirement {
-            format!("{problem}。种植{name}需要 {} 级农夫。", crop.level_requirement)
+        } else if workers == 0 {
+            format!("{problem}。本城暂无在职农夫。")
+        } else if world.farm_zones.iter().any(|z| z.owner == owner && z.crop == Some(crop.id)) {
+            format!("{problem}。本城已有农田选种{name}，请检查田块状态。")
+        } else if level < crop.level_requirement {
+            format!("{problem}。选种{name}需要 {} 级农夫。", crop.level_requirement)
         } else {
             format!("{problem}。可在农田选种{name}，播种后约 {:.1} 小时成熟。", world.sowing_hours(owner, crop.id))
         }

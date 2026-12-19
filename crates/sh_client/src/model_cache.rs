@@ -20,6 +20,8 @@ use crate::renderer::GpuMesh;
 mod body;
 pub(crate) use body::BodyMeshes;
 mod workshop;
+mod mood;
+mod landscape;
 mod tentacles;
 mod fixture;
 mod gizmo;
@@ -114,11 +116,10 @@ pub struct CitizenTemplate {
 }
 
 //同一种资源的满株和空株分别合批。氏族赠送的植物不随本地群系替换。
-pub const HARVEST_MODELS: [(HarvestKind, bool); 20] = [
+pub const HARVEST_MODELS: [(HarvestKind, bool); 17] = [
     (HarvestKind::OakTree(0), false), (HarvestKind::OakTree(1), false), (HarvestKind::OakTree(2), false),
     (HarvestKind::BerryBush, false), (HarvestKind::BerryBush, true),
     (HarvestKind::Silkweed, false), (HarvestKind::Silkweed, true),
-    (HarvestKind::Boulder(0), false), (HarvestKind::Boulder(1), false), (HarvestKind::Boulder(2), false),
     (HarvestKind::Sugarbell, false), (HarvestKind::Sugarbell, true),
     (HarvestKind::GiftBerry, false), (HarvestKind::GiftBerry, true),
     (HarvestKind::EvilRoot, false), (HarvestKind::Bramble(0), false),
@@ -132,12 +133,12 @@ pub fn harvest_bucket(kind: HarvestKind, depleted: bool) -> usize {
         HarvestKind::OakTree(i) => usize::from(i % 3),
         HarvestKind::BerryBush => 3 + usize::from(depleted),
         HarvestKind::Silkweed => 5 + usize::from(depleted),
-        HarvestKind::Boulder(i) => 7 + usize::from(i % 3),
-        HarvestKind::Sugarbell => 10 + usize::from(depleted),
-        HarvestKind::GiftBerry => 12 + usize::from(depleted),
-        HarvestKind::EvilRoot => 14,
-        HarvestKind::Bramble(stage) => 15 + stage as usize,
-        HarvestKind::Flora { species, .. } => HARVEST_MODELS.len() + usize::from(species) * 2 + usize::from(depleted),
+        HarvestKind::Sugarbell => 7 + usize::from(depleted),
+        HarvestKind::GiftBerry => 9 + usize::from(depleted),
+        HarvestKind::EvilRoot => 11,
+        HarvestKind::Bramble(stage) => 12 + stage as usize,
+        HarvestKind::Flora { species, .. } | HarvestKind::Boulder { species, .. } =>
+            HARVEST_MODELS.len() + usize::from(species) * 2 + usize::from(depleted),
     }
 }
 
@@ -150,14 +151,12 @@ pub struct ModelCache {
     party_banners: [Option<GpuMesh>; 4],
     pub firepit: GpuMesh,
     pub oak_trees: HashMap<(Season, u8), GpuMesh>,
-    landscape_key: Option<(sh_assets::palette::BiomeKind, Season)>,
-    pub(crate) harvest_models: Vec<(HarvestKind, bool)>,
-    landscape_meshes: Vec<Option<String>>,
+    harvest_models: Vec<(HarvestKind, bool)>,
+    landscape: landscape::Landscape,
     pub berry_bush_full: GpuMesh,
     pub berry_bush_empty: GpuMesh,
     pub silkweed_full: GpuMesh,
     pub silkweed_empty: GpuMesh,
-    pub boulders: [GpuMesh; 3],
     resource_meshes: Vec<Option<Option<Arc<GpuMesh>>>>,
     //营地账目可能记录配方键，首次见到时解析为共用的物品模型编号。
     reserve_models: HashMap<String, ResourceId>,
@@ -183,6 +182,7 @@ pub struct ModelCache {
     pub tool_meshes: [GpuMesh; HeldTool::COUNT],
     pub rigs: [RigSkeleton; CitizenRigKind::COUNT],
     anims: [HashMap<AnimState, (RigAnimation, bool)>; CitizenRigKind::COUNT],
+    variations: [mood::Variants; CitizenRigKind::COUNT],
     pub citizen_templates: Vec<CitizenTemplate>,
     pub(crate) body: BodyMeshes,
     traveler_templates: [Option<usize>; APPEARANCE_PRESETS.len()],
@@ -277,27 +277,6 @@ impl ModelCache {
             "silkweed_empty",
         )?;
 
-        //岩堆以碰撞占地的中心定位，模型的边缘与地面的格线对齐。
-        let boulders = [
-            load_centered_qb_mesh(
-                device,
-                assets,
-                "stonehearth/entities/boulders/medium_boulder/medium_boulder_1.qb",
-                "boulder_0",
-            )?,
-            load_centered_qb_mesh(
-                device,
-                assets,
-                "stonehearth/entities/boulders/medium_boulder/medium_boulder_2.qb",
-                "boulder_1",
-            )?,
-            load_centered_qb_mesh(
-                device,
-                assets,
-                "stonehearth/entities/boulders/large_boulder/large_boulder_1.qb",
-                "boulder_2",
-            )?,
-        ];
 
         // 资源模型按需懒加载缓存，仅先加载兜底原木网格避免全量 1000+ 物品卡死启动
         let fallback_resource_mesh = load_static_qb_mesh(
@@ -400,13 +379,13 @@ impl ModelCache {
             .map_err(|e| format!("加载男性人类骨骼失败: {e}"))?;
         let female_rig = assets
             .load_rig("stonehearth:skeletons:humanoid:female")
-            .unwrap_or_else(|_| human_rig.clone());
+            .map_err(|e| format!("加载女性人类骨骼失败，{e}"))?;
         let rabbit_rig = assets
             .load_rig("stonehearth/data/rigs/entities/rabbit_biped/skeletons/rabbit_biped.json")
-            .unwrap_or_else(|_| human_rig.clone());
+            .map_err(|e| format!("加载兔人骨骼失败，{e}"))?;
         let goblin_rig = assets
             .load_rig("stonehearth/data/rigs/entities/monster/goblins/goblin/goblin.json")
-            .unwrap_or_else(|_| human_rig.clone());
+            .map_err(|e| format!("加载哥布林骨骼失败，{e}"))?;
         let golem_rig = assets
             .load_rig("stonehearth/data/rigs/entities/golems/golem_ogre/golem_ogre.json")
             .map_err(|e| format!("加载双足魔像骨架失败，{e}"))?;
@@ -440,6 +419,10 @@ impl ModelCache {
             (AnimState::CarryWalk, "carry_walk.json", true),
             (AnimState::CarryIdle, "carry_idle.json", true),
             (AnimState::CarryPutdown, "carry_putdown.json", false),
+            (AnimState::LowerPatient, "carry_putdown_gentle.json", false),
+            (AnimState::LowerPatientOnBed, "carry_putdown_gentle_on_bed.json", false),
+            (AnimState::Lifted, "knockout_goto_carried.json", false),
+            (AnimState::Lowered, "carried_goto_sleep.json", false),
             (AnimState::MeleeSwing, "combat_1h_forehand.json", false),
             (AnimState::MeleeTwoHanded, "combat_2h_attack.json", false),
             (AnimState::BowShot, &shots[0], false),
@@ -479,9 +462,8 @@ impl ModelCache {
             (AnimState::MeleeBackhand, "combat_1h_backhand.json", false),
             (AnimState::MeleeSpin, "combat_1h_forehand_spin.json", false),
             (AnimState::CombatHit, "combat_1h_hit.json", false),
-            (AnimState::KnockoutFall, "combat_goto_knockout.json", false),
+            (AnimState::KnockoutFall, "goto_knockout.json", false),
             (AnimState::Cower, "cower.json", true),
-            (AnimState::SleepFlat, "sleep_flat.json", true),
             (AnimState::PowerSpike, "combat_power_spike.json", false),
         ];
 
@@ -576,7 +558,9 @@ impl ModelCache {
 
         let mut harvest_models = HARVEST_MODELS.to_vec();
         for (index, flora) in assets.vanilla.landmarks.flora.iter().enumerate() {
-            let kind = HarvestKind::Flora { species: index as u16, tree: flora.tree, collision: None };
+            let species = index as u16;
+            let kind = if flora.pickaxe { HarvestKind::Boulder { species, collision: None } }
+                else { HarvestKind::Flora { species, tree: flora.tree, collision: None } };
             harvest_models.extend([(kind, false), (kind, true)]);
         }
         let mut entity_meshes = HashMap::new();
@@ -595,14 +579,12 @@ impl ModelCache {
             party_banners,
             firepit,
             oak_trees,
-            landscape_key: None,
-            landscape_meshes: vec![None; harvest_models.len()],
+            landscape: landscape::Landscape::new(harvest_models.len()),
             harvest_models,
             berry_bush_full,
             berry_bush_empty,
             silkweed_full,
             silkweed_empty,
-            boulders,
             resource_meshes,
             reserve_models: HashMap::new(),
             resource_paths: HashMap::new(),
@@ -625,6 +607,7 @@ impl ModelCache {
             tool_meshes,
             rigs,
             anims,
+            variations: mood::Variants::load(assets)?,
             citizen_templates,
             body,
             traveler_templates: [None; APPEARANCE_PRESETS.len()],
@@ -703,32 +686,10 @@ impl ModelCache {
         }
     }
 
-    //切换群系或季节才加载本地资源包的模型，相同模型共用网格。
-    pub fn sync_landscape(&mut self, device: &wgpu::Device, assets: &AssetDatabase, biome: sh_assets::palette::BiomeKind, season: Season) {
-        if self.landscape_key == Some((biome, season)) { return; }
-        self.landscape_key = Some((biome, season));
-        for bucket in 0..self.harvest_models.len() {
-            let (kind, depleted) = self.harvest_models[bucket];
-            let entity = kind.landscape(&assets.resources, biome);
-            let path = match kind {
-                HarvestKind::EvilRoot => Some("stonehearth/entities/corruption/root_of_evil/root_of_evil.qb"),
-                HarvestKind::Bramble(0) => Some("stonehearth/entities/corruption/bramble/sprout/bramble_sprout.qb"),
-                HarvestKind::Bramble(1) => Some("stonehearth/entities/corruption/bramble/stem/bramble_stem_1.qb"),
-                HarvestKind::Bramble(2) => Some("stonehearth/entities/corruption/bramble/stem/bramble_stem_2.qb"),
-                HarvestKind::Bramble(3) => Some("stonehearth/entities/corruption/bramble/bramble_1.qb"),
-                HarvestKind::Bramble(4) => Some("stonehearth/entities/corruption/bramble/bramble_2.qb"),
-                _ => entity.and_then(|e| if depleted { e.depleted.as_deref() } else { e.models[season as usize].as_deref() }),
-            };
-            self.landscape_meshes[bucket] = path.filter(|p| self.ensure_qb_mesh(device, assets, p)).map(str::to_owned);
-        }
-    }
-
-    //选取已加载的群系外观或随项目提供的基础网格。
-    pub fn harvest_mesh(&self, kind: HarvestKind, depleted: bool, season: Season) -> &GpuMesh {
-        let bucket = harvest_bucket(kind, depleted);
-        if let Some(mesh) = self.landscape_meshes[bucket].as_deref().and_then(|p| self.entity_mesh(p)) { return mesh; }
+    //资源包未提供专用外观时仍用对应的基础模型。
+    fn base_harvest_mesh(&self, kind: HarvestKind, depleted: bool, season: Season) -> &GpuMesh {
         match kind {
-            HarvestKind::Flora { .. } => &self.fallback_resource_mesh,
+            HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } => &self.fallback_resource_mesh,
             HarvestKind::OakTree(v) => self
                 .oak_trees
                 .get(&(season, v % 3))
@@ -747,7 +708,6 @@ impl ModelCache {
                     &self.silkweed_full
                 }
             }
-            HarvestKind::Boulder(v) => &self.boulders[(v as usize) % 3],
             HarvestKind::EvilRoot | HarvestKind::Bramble(_) => panic!("无法加载风暴植物模型 {kind:?}"),
         }
     }
@@ -796,7 +756,9 @@ impl ModelCache {
         &self.crop_meshes[crop.0 as usize]
     }
 
+    //床上休养和地面休养都使用受伤休息动作，病床姿态另行确定床铺方向。
     fn anim_for_state(&self, rig_kind: CitizenRigKind, state: AnimState) -> (&RigAnimation, bool, bool) {
+        let state = if state == AnimState::SleepFlat { AnimState::Sleep } else { state };
         let bank = &self.anims[rig_kind as usize];
         if let Some((clip, looping)) = bank.get(&state) {
             return (clip, *looping, true);
@@ -811,7 +773,7 @@ impl ModelCache {
                 AnimState::SitChair | AnimState::EatChair => Some(AnimState::EatGround),
                 AnimState::CombatShieldIdle | AnimState::ArcherIdle => Some(AnimState::CombatIdle),
                 AnimState::MeleeBackhand | AnimState::MeleeSpin => Some(AnimState::MeleeSwing),
-                AnimState::KnockoutFall | AnimState::SleepFlat => Some(AnimState::Incapacitated),
+                AnimState::KnockoutFall => Some(AnimState::Incapacitated),
                 _ => None,
             };
             if let Some(a) = alt
@@ -819,7 +781,7 @@ impl ModelCache {
             {
                 return (clip, *looping, true);
             }
-            if matches!(state, AnimState::Incapacitated | AnimState::KnockoutFall | AnimState::SleepFlat)
+            if matches!(state, AnimState::Incapacitated | AnimState::KnockoutFall)
                 && let Some((clip, looping)) = bank.get(&AnimState::Sleep)
             {
                 return (clip, *looping, true);
@@ -874,7 +836,10 @@ impl ModelCache {
                 let t = if state == AnimState::BowShot { time } else { 0.0 };
                 return shot.sample_bone_mode(bone_name, t, false).unwrap_or_else(fallback_pose);
             }
-            let (clip, looping, has_clip) = self.anim_for_state(rig_kind, state);
+            let (clip, looping, has_clip) = match self.variations[rig_kind as usize].clip(citizen, state) {
+                Some(clip) => (clip, true, true),
+                None => self.anim_for_state(rig_kind, state),
+            };
             let pose = clip.sample_bone_mode(bone_name, time, looping).unwrap_or_else(fallback_pose);
             if !has_clip {
                 crate::combat_pose::arm_pose(rig, state, time, bone_name, pose)

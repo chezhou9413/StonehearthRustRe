@@ -81,7 +81,7 @@ pub(super) fn draw(
         };
         (label.0, label.1, Some(pos))
     } else if stats.blocked_planting {
-        ("更换作物", "查看可用种子与播种所需的农夫等级", None)
+        ("更换作物", "查看可用种子与选种所需的农夫等级", None)
     } else if let Some(pos) = stats.first_rot_pos.filter(|_| stats.first_rot_hours.is_some_and(f32::is_finite)) {
         ("定位作物", "查看最早将枯萎的作物", Some(pos))
     } else { return };

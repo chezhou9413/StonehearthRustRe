@@ -3,6 +3,7 @@ mod promotion;
 mod warrant;
 pub use promotion::draw_promotion_tree_modal;
 mod roster;
+pub(crate) use roster::personal_orders;
 
 use egui::{Align2, Color32, Context, Rect, Sense, Ui, Vec2};
 use sh_assets::AssetDatabase;

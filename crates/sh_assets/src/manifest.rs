@@ -280,12 +280,15 @@ impl ModRegistry {
             rows.sort_unstable_by(|a, b| a.0.cmp(b.0));
             rows
         });
-        let markers: Vec<_> = vanilla.landmarks.entities.iter().collect();
+        let world = &vanilla.landmarks;
+        let markers: Vec<_> = world.entities.iter().collect();
+        let scenery = (&world.categories, &world.entries, world.ore_density, &world.ores);
         let starts: Vec<_> = vanilla.ecology.kingdoms.iter().zip(&vanilla.ecology.loadouts_by_kingdom)
             .map(|(kingdom, packs)| {
                 let content: Vec<_> = packs.iter().map(|pack| (&pack.key, pack.items.iter()
                     .map(|item| (item.resource, item.amount, item.gold)).collect::<Vec<_>>())).collect();
-                (kingdom.starting_talisman, kingdom.starting_resource, content, &kingdom.pet_names, &kingdom.trapping_options)
+                (kingdom.starting_talisman, kingdom.starting_resource, content, &kingdom.pet_names,
+                    &kingdom.trapping_options, kingdom.hostile_to_animals)
             }).collect();
         //怪物表使用散列索引，按模板标识排序后再纳入联机校验。
         let mut enemy_moves: Vec<_> = vanilla.monsters_gm.monsters.values().map(|d| (&d.key, (
@@ -299,7 +302,7 @@ impl ModRegistry {
         let bytes = serde_json::to_vec(&(&items, (hauling, &resources.harvesting, &resources.farming,
             (&resources.herding, &resources.animal_work, &vanilla.constants.animal_care, &vanilla.animal_products,
                 &vanilla.ecology.pasture_animals, pets),
-            (&resources.careers, &vanilla.promotion, &vanilla.geomancer_cast),
+            (&resources.careers, &vanilla.promotion, &vanilla.geomancer_cast, &c.hydrology),
             (&c.healing, &c.battle, &c.melee, (enemy_moves, &vanilla.monsters_gm.raids, &vanilla.raid_parties, &vanilla.tentacles), &c.cleric_spell, equipment, medicines, &c.archery, &c.engineer, gizmos, doors, wards),
             &vanilla.constants.experience,
             (&vanilla.constants.shop, &vanilla.caravans, shops, trade_items),
@@ -308,10 +311,10 @@ impl ModRegistry {
             &vanilla.constants.construction, (&vanilla.constants.workshop, &vanilla.constants.mood, &vanilla.constants.social,
                 vanilla.traits_thoughts.simulation_data()), vanilla.recipes.simulation_data(),
             (&resources.settlement_events, &resources.components, &resources.abilities.skills, &resources.abilities.statuses, resources.native.stamp, crate::native::source::BUILD), &self.definition_patches, golems, stones, markers,
-            (&vanilla.landmarks.flora, &vanilla.landmarks.saplings, &vanilla.landscape_entities),
-            (&vanilla.treasure, (&vanilla.town_trials, &vanilla.town_bonuses), &vanilla.embark, starts, promotions,
+            (scenery, &world.flora, &world.saplings, &vanilla.landscape_entities, &vanilla.vegetation, &vanilla.terrain),
+            (&vanilla.treasure, (&vanilla.town_trials, &vanilla.town_bonuses, &vanilla.celebrations), &vanilla.embark, starts, promotions,
                 (&vanilla.constants.meals, &vanilla.meal_thoughts), servings, decay, biomes, &vanilla.constants.sleep, fixtures, &vanilla.firepit, lamps,
-                (&vanilla.tribute, &vanilla.crypt), &vanilla.orc_war, &vanilla.amberstone)))
+                (&vanilla.tribute, &vanilla.crypt, &vanilla.hestia, &vanilla.visits), &vanilla.orc_war, &vanilla.amberstone)))
             .map_err(|err| AssetError::Definition(format!("无法生成联机定义摘要，{err}")))?;
         //使用固定的 FNV-1a 算法，只用于发现两端数据差异。
         Ok(bytes.into_iter().fold(0xcbf29ce484222325_u64, |hash, byte|

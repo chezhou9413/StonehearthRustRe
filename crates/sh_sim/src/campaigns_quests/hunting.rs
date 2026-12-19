@@ -1,10 +1,11 @@
+use std::collections::{HashMap, HashSet};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use sh_assets::palette::BiomeKind;
+use sh_assets::vanilla::animal_products::{Migrant, Migration};
 
-use crate::calendar::SIM_SECONDS_PER_HOUR as HOUR;
+use crate::calendar::{FIXED_TICK_DT, SIM_SECONDS_PER_HOUR as HOUR};
 use crate::ecology::{BulletinKind, CritterKind, WildCritter};
-use crate::embark::{GameModeKind, KingdomKind};
+use crate::embark::GameModeKind;
 use crate::farming::{FarmPlotCell, FarmPlotState};
 use crate::pathfinder::{find_path, find_path_to_any};
 use crate::scheduler::adjacent_or_self_cells;
@@ -13,17 +14,16 @@ use crate::world::GameWorld;
 //每座北方城镇保存独立的生成间隔、延迟出场和仍在场的迁徙群。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Hunting {
-    next_roll: f32,
-    pending: Option<(f32, CritterKind, bool)>,
+    roll_left: f32,
+    pending: Option<(f32, String)>,
     herds: Vec<Herd>,
 }
 
-//两小时后撤掉发现通知，七日后清理该群尚未驯养的野生动物。
+//兽群出场和首次目击分别计时。公告关闭后保留编号，避免重复通知。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Herd {
-    kind: CritterKind,
-    raid: bool,
-    arrived: f32,
+    mission: String,
+    lifetime_left: f32,
     notice: Option<u32>,
     animals: Vec<Member>,
 }
@@ -42,100 +42,115 @@ fn growing(plot: &FarmPlotCell) -> bool {
 }
 
 impl GameWorld {
-    //先抽出没与否，再等权选择十一条分支。未通过群系和农田校验时本轮落空。
+    //城镇离场时一并撤销迁徙和袭田任务，已被别的玩家收养的动物留在世界中。
+    pub(crate) fn remove_town_herds(&mut self, owner: u8) {
+        let hunt = std::mem::take(&mut self.town_mut(owner).hunting);
+        if hunt.herds.is_empty() { return; }
+        let ids: HashSet<_> = hunt.herds.iter().flat_map(|h| h.animals.iter().map(|m| m.id)).collect();
+        self.wild_critters.retain(|w| !ids.contains(&w.id) || !w.available_to_hunt());
+        self.bulletins.retain(|b| !hunt.herds.iter().any(|h| h.notice == Some(b.id)));
+    }
+
+    //生成时间、权重和出场条件随城镇的王国及游戏难度变化。
     pub(crate) fn step_northern_alliance_hunt(&mut self) {
-        if !self.is_camp_placed || self.tick_count % 20 != 0 { return; }
+        if self.tick_count % 20 != 0 { return; }
+        let data = self.resources.vanilla.clone().expect("狩猎需要动物和王国定义");
+        let campaign = &data.animal_products.hunting;
+        let hard = usize::from(self.game_mode == GameModeKind::Hard);
+        if self.towns.iter().any(|t| !t.hunting.herds.is_empty()) {
+            self.spatial.battle_wildlife.rebuild(&self.wild_critters, |w| w.id);
+            if self.towns.iter().any(|t| t.hunting.herds.iter().any(|h| h.notice.is_none())) {
+                self.index_active_citizens();
+            }
+        }
+        let mut nearby = Vec::new();
         for idx in 0..self.players.len() {
             let player = &self.players[idx];
             let owner = player.player_id;
-            if !player.is_camp_placed || self.player_kingdom(owner) != KingdomKind::NorthernAlliance { continue; }
+            if !player.is_camp_placed { continue; }
+            let online = player.online;
+            let kingdom = &data.ecology.kingdoms[self.player_kingdom(owner) as usize];
+            if kingdom.kingdom_uri != campaign.kingdom { continue; }
             let mut hunt = std::mem::take(&mut self.town_mut(owner).hunting);
-            let hard = self.game_mode == GameModeKind::Hard;
-            if hunt.next_roll == 0.0 {
-                let delay = if hard { 16.0 + 4.0 * self.next_rand_f32() } else { 20.0 };
-                hunt.next_roll = self.sim_time + delay * HOUR;
+            //断线时暂停生成器和清理等待，不冻结已经在地图上的动物。
+            let dt = if online { 20.0 * FIXED_TICK_DT } else { 0.0 };
+            hunt.herds.retain_mut(|herd| {
+                herd.lifetime_left -= dt;
+                let plan = campaign.mission(&herd.mission);
+                self.update_herd(owner, herd, plan, &mut nearby)
+            });
+            if !online {
+                self.town_mut(owner).hunting = hunt;
+                continue;
             }
-            hunt.herds.retain_mut(|herd| self.update_herd(herd));
-            if let Some((when, kind, raid)) = hunt.pending && self.sim_time >= when {
-                hunt.pending = None;
-                if let Some(herd) = self.spawn_herd(owner, kind, raid) { hunt.herds.push(herd); }
+            if hunt.roll_left == 0.0 { hunt.roll_left = self.hunt_delay(campaign.first[hard]); }
+            hunt.roll_left -= dt;
+            if let Some((left, _)) = &mut hunt.pending { *left -= dt; }
+            if hunt.pending.as_ref().is_some_and(|(left, _)| *left <= 0.0)
+                && let Some((_, key)) = hunt.pending.take()
+                && let Some(herd) = self.spawn_herd(owner, campaign.mission(&key))
+            {
+                hunt.herds.push(herd);
             }
-            if self.sim_time >= hunt.next_roll {
-                let delay = (24.0 + self.next_rand_f32() * 6.0) * if hard { 0.8 } else { 1.0 };
-                hunt.next_roll = self.sim_time + delay * HOUR;
-                if self.next_rand_f32() < 0.75 { hunt.pending = self.choose_herd(owner, &hunt); }
+            if hunt.roll_left <= 0.0 {
+                hunt.roll_left = self.hunt_delay(campaign.daily[hard]);
+                if self.next_rand_f32() < campaign.chance {
+                    let plan = campaign.choose(self.next_rand_u32());
+                    if plan.biome.is_none_or(|b| self.biome as u8 == b)
+                        && hunt.herds.iter().filter(|h| h.mission == plan.key).count() <= plan.active_limit
+                        && (!plan.raid || self.farm_plots.iter().any(|p| p.owner == owner && growing(p)))
+                    {
+                        hunt.pending = Some((self.hunt_delay(plan.wait), plan.key.clone()));
+                    }
+                }
             }
             self.town_mut(owner).hunting = hunt;
         }
     }
 
-    //同一类迁徙或袭田任务已有三批时，原版的数量校验会拒绝继续生成。
-    fn choose_herd(&mut self, owner: u8, hunt: &Hunting) -> Option<(f32, CritterKind, bool)> {
-        use CritterKind::{Boar, Caribou, Deer, Fox, Rabbit, Raccoon, Squirrel};
-        let choices = [Rabbit, Raccoon, Deer, Caribou, Rabbit, Deer, Caribou, Fox, Squirrel, Raccoon, Boar];
-        let idx = self.next_rand_u32() as usize % choices.len();
-        let kind = choices[idx];
-        let raid = idx < 4;
-        if (kind == Deer && self.biome != BiomeKind::Temperate)
-            || (matches!(kind, Caribou | Boar) && self.biome != BiomeKind::Arctic)
-            || hunt.herds.iter().filter(|h| h.kind == kind && h.raid == raid).count() > 2
-            || (raid && !self.farm_zones.iter().any(|z| z.owner == owner
-                && self.farm_plots.iter().any(|p| p.zone_id == z.id && growing(p))))
-        {
-            return None;
-        }
-        let spread = if raid && kind == Raccoon { 6.0 } else { 3.0 };
-        let when = self.sim_time + (3.0 + self.next_rand_f32() * spread) * HOUR;
-        Some((when, kind, raid))
+    //固定等待段不消耗随机数。
+    fn hunt_delay(&mut self, [base, spread]: [f32; 2]) -> f32 {
+        let delay = if spread > 0.0 { base + self.next_rand_f32() * spread } else { base };
+        delay * HOUR
     }
 
-    //在营地外五十至一百格寻找居民可达的干燥地面。
-    fn herd_origin(&mut self, owner: u8) -> Option<[f32; 3]> {
-        self.topology.ensure_fresh(&mut self.terrain);
-        let home = self.players.iter().find(|p| p.player_id == owner)?.camp_center;
-        let angle = self.next_rand_f32() * std::f32::consts::TAU;
-        for n in 0..32 {
-            let radius = 50.0 + self.next_rand_f32() * 50.0;
-            let dir = angle + n as f32 * 2.39996;
-            let x = (home[0] + dir.cos() * radius).floor() as i32;
-            let z = (home[2] + dir.sin() * radius).floor() as i32;
-            let Some((pos, region)) = self.encounter_ground(x, z) else { continue };
-            if self.citizens.iter().any(|c| c.owner == owner && self.topology.region_of(c.cell_pos()) == region) {
-                return Some(pos);
-            }
-        }
-        None
-    }
-
-    //选择离兽群最近的有作物农田，每只动物分别挑选一株。
+    //按田地边界选最近的有作物农田，不因某一垄刚收割而改变目标。
     fn raid_targets(&self, owner: u8, center: Vec3) -> Vec<(u32, IVec3)> {
-        let nearest = self.farm_plots.iter().filter(|p| growing(p)
-            && self.farm_zones.iter().any(|z| z.id == p.zone_id && z.owner == owner))
-            .min_by_key(|p| p.world_center().distance_squared(center).to_bits());
-        let Some(nearest) = nearest else { return Vec::new() };
-        self.farm_plots.iter().filter(|p| p.zone_id == nearest.zone_id && growing(p))
-            .map(|p| (p.zone_id, p.cell)).collect()
+        let fields: HashMap<_, _> = self.farm_plots.iter().filter(|p| p.owner == owner && growing(p))
+            .map(|p| (p.zone_id, p.cell.y)).collect();
+        let nearest = self.farm_zones.iter().filter(|z| z.owner == owner).filter_map(|z| {
+            let &y = fields.get(&z.id)?;
+            let lo = z.origin_xz;
+            let hi = lo + z.size_xz;
+            let closest = center.clamp(Vec3::new(lo.x as f32, y as f32, lo.y as f32),
+                Vec3::new(hi.x as f32, y as f32, hi.y as f32));
+            Some((closest.distance_squared(center).to_bits(), z.id))
+        }).min();
+        let Some((_, zone)) = nearest else { return Vec::new() };
+        self.farm_plots.iter().filter(|p| p.owner == owner && p.zone_id == zone && growing(p))
+            .map(|p| (zone, p.cell)).collect()
     }
 
     //普通迁徙自由漫步，袭田动物先确认能走到目标植株才入场。
-    fn spawn_herd(&mut self, owner: u8, kind: CritterKind, raid: bool) -> Option<Herd> {
-        use CritterKind::{Boar, Caribou, Deer, Rabbit, Raccoon};
-        let center = self.herd_origin(owner)?;
-        let (min, max, radius) = match (kind, raid) {
-            (Caribou | Deer, true) => (2, 10, 15.0),
-            (Rabbit, true) => (3, 6, 5.0),
-            (Raccoon, true) => (1, 5, 5.0),
-            (Rabbit, false) => (2, 3, 5.0),
-            (Boar, false) => (1, 2, 5.0),
-            _ => (1, 3, 5.0),
+    fn spawn_herd(&mut self, owner: u8, plan: &Migration) -> Option<Herd> {
+        let kind = match plan.species {
+            Migrant::Trappable(s) => s.into(),
+            Migrant::Boar => CritterKind::Boar,
+            Migrant::DuckDuck => CritterKind::DuckDuck,
+            Migrant::Ostrich => CritterKind::Ostrich,
         };
-        let count = min + self.next_rand_u32() % (max - min + 1);
+        let cell = self.outside_town(owner, plan.distance, plan.spread, |world, cell, _| {
+            crate::traveler::departure::flat_ground(world, cell)
+        })?;
+        let center = (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array();
+        let count = self.loot_count(plan.members);
+        let raid = plan.raid;
         let mut targets = if raid { self.raid_targets(owner, Vec3::from_array(center)) } else { Vec::new() };
         if raid && targets.is_empty() { return None; }
         let mut animals = Vec::new();
         for _ in 0..count {
             let angle = self.next_rand_f32() * std::f32::consts::TAU;
-            let offset = self.next_rand_f32() * radius;
+            let offset = self.next_rand_f32() * plan.spread as f32;
             let Some(pos) = self.formation_ground(center, offset * angle.cos(), offset * angle.sin()) else { continue };
             let origin = Vec3::from_array(pos).floor().as_ivec3();
             let (crop, path) = if raid {
@@ -149,47 +164,49 @@ impl GameWorld {
             self.wild_critters.push(WildCritter {
                 pasture_visit: None,
                 id, kind, pos, yaw: angle, growth_left: 0.0, wool_left: 0.0, wander_target: pos, pet_of: None, identity: None,
-                pet: None, handler: None, lure: None, poultry: None, hunt: None, idle_timer: if raid { 168.0 * HOUR } else { 2.0 },
+                pet: None, handler: None, lure: None, poultry: None, hunt: None, escaping: false,
+                idle_timer: if raid { plan.lifetime_hours * HOUR } else { 2.0 },
                 anim_time: 0.0, moving: false, path,
             });
             animals.push(Member { id, origin, crop });
         }
         if animals.is_empty() { return None; }
-        let species = kind.label();
-        let n = animals.len();
-        let (category, title, message) = if raid {
-            (BulletinKind::Alert, format!("饥饿的{species}正在接近农田"),
-                format!("{n} 只{species}正奔向农田。它们会啃食作物，随后离去。"))
-        } else {
-            (BulletinKind::Info, format!("发现迁徙的{species}"),
-                format!("斥候在城外发现了 {n} 只{species}，它们会在附近停留一段时间。"))
-        };
-        let id = self.push_bulletin(category, title, message, None, Vec::new());
-        if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
-            b.recipient = Some(owner);
-            b.focus_pos = Some(center);
-        }
-        Some(Herd { kind, raid, arrived: self.sim_time, notice: Some(id), animals })
+        Some(Herd { mission: plan.key.clone(), lifetime_left: plan.lifetime_hours * HOUR, notice: None, animals })
     }
 
-    //读档后野生动物的路径为空，按保存的植株和来路重建路线。已驯化的个体退出迁徙。
-    fn update_herd(&mut self, herd: &mut Herd) -> bool {
-        let age = self.sim_time - herd.arrived;
+    //任一敌视野兽的城镇首次目击时触发任务公告。
+    fn herd_sighted(&self, pos: Vec3, nearby: &mut Vec<usize>) -> bool {
+        let data = self.resources.vanilla.as_ref().expect("发现兽群需要视距和王国定义");
+        let sight = data.constants.battle.sight_sq.sqrt();
+        self.players.iter().any(|p| p.is_camp_placed
+            && data.ecology.kingdoms[self.player_kingdom(p.player_id) as usize].hostile_to_animals
+            && self.town_sees(p.player_id, pos, sight, nearby))
+    }
+
+    //读档及逃跑后按原目的地继续袭田。已被领养或捕获的个体退出迁徙。
+    fn update_herd(&mut self, owner: u8, herd: &mut Herd, plan: &Migration, nearby: &mut Vec<usize>) -> bool {
+        let leaving = herd.lifetime_left <= 0.0;
+        let mut sighted = None;
         herd.animals.retain_mut(|member| {
-            let Some(i) = self.wild_critters.iter().position(|w| w.id == member.id) else { return false };
+            let Some(i) = self.spatial.battle_wildlife.get(member.id) else { return false };
             let w = &self.wild_critters[i];
-            if w.pet_of.is_some() || w.handler.is_some() {
-                if herd.raid { self.wild_critters[i].idle_timer = 0.0; }
+            if !w.available_to_hunt() {
+                if plan.raid { self.wild_critters[i].idle_timer = 0.0; }
                 return false;
             }
-            if age >= 168.0 * HOUR {
-                self.wild_critters.swap_remove(i);
+            if leaving {
+                self.spatial.battle_wildlife.swap_remove_at(&mut self.wild_critters, i, |w| w.id);
                 return false;
             }
-            if !herd.raid || !w.path.is_empty() { return true; }
-            let start = Vec3::from_array(w.pos).floor().as_ivec3();
+            let pos = Vec3::from_array(w.pos);
+            if herd.notice.is_none() && sighted.is_none() && self.herd_sighted(pos, nearby) {
+                sighted = Some(w.pos);
+            }
+            if !plan.raid || !w.path.is_empty() { return true; }
+            let start = pos.floor().as_ivec3();
             if let Some((zone, cell)) = member.crop.take()
-                && let Some(plot) = self.farm_plots.iter().position(|p| p.zone_id == zone && p.cell == cell && growing(p))
+                && let Some(plot) = self.farm_plots.iter().position(|p|
+                    p.owner == owner && p.zone_id == zone && p.cell == cell && growing(p))
             {
                 if (start - cell).abs().max_element() <= 1 {
                     self.clear_field_crop(plot);
@@ -203,14 +220,24 @@ impl GameWorld {
                 self.wild_critters[i].path = path.into();
                 return true;
             }
-            self.wild_critters.swap_remove(i);
+            self.spatial.battle_wildlife.swap_remove_at(&mut self.wild_critters, i, |w| w.id);
             false
         });
-        if (age >= 2.0 * HOUR || herd.animals.is_empty()) && let Some(id) = herd.notice.take()
-            && let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id)
-        {
-            b.resolved = true;
+        if herd.animals.is_empty() {
+            if let Some(id) = herd.notice && let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
+                b.resolved = true;
+            }
+            return false;
         }
-        !herd.animals.is_empty()
+        if let Some(pos) = sighted {
+            let category = if plan.alert { BulletinKind::Alert } else { BulletinKind::Info };
+            let title = sh_assets::i18n::resolve_text(&plan.title);
+            herd.notice = Some(self.push_bulletin(category, title, String::new(), None, Vec::new()));
+            let b = &mut self.bulletins[0];
+            b.recipient = plan.owner_only.then_some(owner);
+            b.focus_pos = Some(pos);
+            b.expires_at = Some(self.sim_time + plan.notice_hours * HOUR);
+        }
+        true
     }
 }

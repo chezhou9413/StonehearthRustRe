@@ -110,19 +110,22 @@ fn unused_seed_hint(ui: &Ui, world: &GameWorld, owner: u8) -> Option<String> {
     Some(format!("可用种子 {summary}（在作物列表顶部使用）"))
 }
 
-//绘制农夫职业与等级要求说明。
-fn draw_farmer_requirement(ui: &mut Ui, crop: &CropDef, staff: FarmerStaff) {
+//说明改种的等级门槛和现有农田能否继续播种。
+fn draw_farmer_requirement(ui: &mut Ui, crop: &CropDef, staff: FarmerStaff, selected: bool) {
     let farmer = t("stonehearth.jobs.farmer.farmer_description.display_name");
-    if let Some(reason) = lock_reason(crop, staff) {
-        ui.colored_label(COLOR_ERR, format!("职业要求：{reason}"));
+    if selected && staff.max_level < crop.level_requirement {
+        ui.label(format!("重新选种需要{farmer} Lv.{}，本田可由任意等级的农夫补种。", crop.level_requirement));
+        if staff.count == 0 { ui.colored_label(COLOR_WARN, "本城暂无在职农夫"); }
+    } else if let Some(reason) = lock_reason(crop, staff) {
+        ui.colored_label(COLOR_ERR, format!("选种要求：{reason}"));
     } else if staff.count == 0 {
         ui.colored_label(
             COLOR_WARN,
-            format!("职业要求：{farmer} Lv.{}（当前无在职农夫，暂无法耕作）", crop.level_requirement),
+            format!("选种要求：{farmer} Lv.{}（当前无在职农夫，暂无法耕作）", crop.level_requirement),
         );
     } else {
         ui.label(format!(
-            "职业要求：{farmer} Lv.{}（在职 {} 人，最高 Lv.{}）",
+            "选种要求：{farmer} Lv.{}（在职 {} 人，最高 Lv.{}）",
             crop.level_requirement, staff.count, staff.max_level
         ));
     }
@@ -143,7 +146,7 @@ pub(super) fn draw_crop_hover(
         ui.label(&crop.description);
     }
     ui.separator();
-    draw_farmer_requirement(ui, crop, staff);
+    draw_farmer_requirement(ui, crop, staff, is_selected);
     let (season_line, preferred) = season_tooltip_line(world, crop);
     ui.colored_label(if preferred { COLOR_OK } else { COLOR_WARN }, season_line);
     ui.label(format!("播种后 {} 成熟", duration(world.sowing_hours(owner, crop.id))));
@@ -222,7 +225,7 @@ pub(super) fn draw_slot_hover(
     ));
     ui.separator();
     if let Some(crop) = zone.crop.and_then(|id| crop_def(world, id)) {
-        draw_farmer_requirement(ui, crop, staff);
+        draw_farmer_requirement(ui, crop, staff, !stats.blocked_planting);
         let (season_line, preferred) = season_tooltip_line(world, crop);
         ui.colored_label(if preferred { COLOR_OK } else { COLOR_WARN }, season_line);
         if let Some(seed_line) = seed_source_line(world, zone.owner, crop) {
@@ -295,11 +298,8 @@ pub(super) fn farm_summary_line(
     if zone.crop.is_none() && !zone.has_set_crop {
         return (format!("{dims} · 尚未选种"), COLOR_WARN);
     }
-    if stats.blocked_planting && let Some(crop) = zone.crop.and_then(|id| crop_def(world, id)) {
-        if !world.crop_known(zone.owner, &crop.key) {
-            return (format!("{dims} · 作物未解锁，请先使用种子"), COLOR_ERR);
-        }
-        return (format!("{dims} · 播种需农夫 Lv.{}（当前 Lv.{}）", crop.level_requirement, staff.max_level), COLOR_ERR);
+    if stats.blocked_planting {
+        return (format!("{dims} · 作物未解锁，请先使用种子"), COLOR_ERR);
     }
     if stats.waiting_cells > 0 && stats.tillers == 0 {
         let why = if staff.count == 0 { "暂无在职农夫" } else { "在职农夫均无法接单" };

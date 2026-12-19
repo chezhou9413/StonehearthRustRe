@@ -117,6 +117,22 @@
       "goblin_boss_banner": {
          "uri": "stonehearth:monsters:goblins:boss_banner",
          "ordinal": 17
+      },
+      "goblin_large_totem": {
+         "uri": "stonehearth:monsters:goblins:goblin_large_totem",
+         "ordinal": 18
+      },
+      "goblin_small_totem": {
+         "uri": "stonehearth:monsters:goblins:goblin_small_totem",
+         "ordinal": 19
+      },
+      "goblin_barricade": {
+         "uri": "stonehearth:monsters:goblins:goblin_barricade",
+         "ordinal": 20
+      },
+      "goblin_barricade_single": {
+         "uri": "stonehearth:monsters:goblins:goblin_barricade_single",
+         "ordinal": 21
       }
    }
 }

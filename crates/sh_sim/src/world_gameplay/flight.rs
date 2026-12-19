@@ -135,7 +135,7 @@ impl GameWorld {
             CombatTarget::Citizen(id) => self.spatial.battle_citizens.get(id).map(|i| &self.citizens[i])
                 .filter(|c| !c.is_incapacitated()).map(|c| c.pos),
             CombatTarget::Monster(id) => self.spatial.battle_hostiles.get(id).map(|i| &self.hostiles[i])
-                .filter(|m| m.hp > 0.0 && !self.campaigns.tribute.goblin_neutral(m)
+                .filter(|m| m.hp > 0.0 && !m.goblin_neutral(&self.towns)
                     && !m.camp_id.is_some_and(|id| truce.contains(&id)))
                 .map(|m| Vec3::from_array(m.pos)),
             CombatTarget::Camp { id, part } => {
@@ -150,7 +150,7 @@ impl GameWorld {
     }
 
     //近战和飞行物共享拆除结算。同一步多次命中只触发一次掉落、放狼或清根。
-    pub(super) fn hit_structure(&mut self, target: CombatTarget, damage: f32, feet: Vec3, contact: Vec3, pierce: f32) {
+    pub(super) fn hit_structure(&mut self, attacker: u32, target: CombatTarget, damage: f32, feet: Vec3, contact: Vec3, pierce: f32) {
         let (hp, camp_part) = match target {
             CombatTarget::Siege(target) => {
                 self.hit_siege_target(target, damage, feet, contact, pierce);
@@ -180,12 +180,22 @@ impl GameWorld {
                 camp.set_camp_piece(&mut self.terrain, data, part, false);
             }
             let kind = camp.kind;
+            let owner = camp.owner;
             let origin = camp.prop_world_pos(&self.terrain, part);
             if i >= active && camp.alive_props() == 0 {
                 self.campaigns.crypt_ruins.remove(i - active);
             }
             match kind {
-                crate::CampKind::UndeadCrypt => self.crypt_loot(part, origin),
+                crate::CampKind::Ruin(color) => {
+                    let data = self.resources.vanilla.clone().expect("遗迹需要场景定义");
+                    let ruin = data.landmarks.entities[&color].ruin.as_ref().expect("遗迹需要对应地标");
+                    if let Some(loot) = &ruin.loot {
+                        let owner = self.citizens.iter().find(|c| c.id == attacker).map(|c| c.owner)
+                            .or_else(|| self.furniture.iter().find(|f| f.id == attacker).map(|f| f.owner));
+                        if let Some(owner) = owner { self.drop_campaign_loot(owner, loot, origin); }
+                    }
+                }
+                crate::CampKind::UndeadCrypt => self.crypt_loot(owner, part, origin),
                 crate::CampKind::GoblinWolfOutpost => self.break_scout_piece(i, part),
                 _ => {}
             }

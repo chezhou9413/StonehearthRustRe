@@ -2,28 +2,22 @@ use std::collections::HashMap;
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use crate::ecology::{CritterKind, WildCritter};
-use crate::voxel_world::{FEAT_W, FEATURE_BLOCK_SIZE, FeatureCell, MAP_TILE, TerrainKind, VanillaWorldBlueprint};
+use sh_assets::vanilla::landmarks::ScenarioKind;
+use crate::voxel_world::scenery::Site;
 use crate::world::GameWorld;
 
+mod discovery;
 mod eggs;
 mod poultry;
 mod products;
 pub(crate) use poultry::PoyoVisit;
 
-const STEP: i32 = FEATURE_BLOCK_SIZE as i32;
-const HABITATS: [&str; 4] = ["mountains", "forest", "plains", "foothills"];
-
-//巢群在地图上只出现一次，存档只需记下尚未被发现的地点和动物。
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Nest {
-    origin: IVec2,
-    animals: Vec<CritterKind>,
-}
-
-//野外巢群为各城共享，搜寻进度按牧羊人单独记录。
+//场景由各城共享，搜寻进度按牧羊人单独记录。
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Wildlife {
-    nests: Vec<Nest>,
+    pending: Vec<Option<discovery::Scenario>>,
+    #[serde(skip)]
+    grid: discovery::Grid,
     eggs: HashMap<u32, eggs::EggClock>,
     poll: f32,
     pub searches: HashMap<u32, crate::animal_work::Search>,
@@ -48,109 +42,72 @@ fn species(uri: &str) -> Option<CritterKind> {
     })
 }
 
-//山地优先于植被，其余地形上避开水面和已经占用的地貌格。
-fn habitat(blueprint: &VanillaWorldBlueprint, p: IVec2) -> Option<usize> {
-    let (x, z) = VanillaWorldBlueprint::world_to_feat(p.x, p.y);
-    let index = x + z * FEAT_W;
-    let kind = blueprint.terrain_kind_of(blueprint.elevation_map[index]);
-    match (kind, blueprint.feature_map[index]) {
-        (TerrainKind::Mountains, _) => Some(0),
-        (_, FeatureCell::Tree(..)) => Some(1),
-        (TerrainKind::Plains, FeatureCell::None) => Some(2),
-        (TerrainKind::Foothills, FeatureCell::None) => Some(3),
-        _ => None,
-    }
-}
-
 impl GameWorld {
-    //逐瓦片按栖息地格数计算巢数，余数是再生成一处的概率。
-    pub(crate) fn place_wildlife_nests(&mut self, blueprint: &VanillaWorldBlueprint, offset: IVec2) {
-        let Some(data) = self.resources.vanilla.clone() else { return };
-        let catalog = &data.landmarks;
-        let biome = self.biome.key();
-        for z in (0..self.terrain.size_z()).step_by(MAP_TILE) {
-            for x in (0..self.terrain.size_x()).step_by(MAP_TILE) {
-                let mut sites: [Vec<IVec2>; 4] = Default::default();
-                for dz in (0..MAP_TILE).step_by(FEATURE_BLOCK_SIZE) {
-                    for dx in (0..MAP_TILE).step_by(FEATURE_BLOCK_SIZE) {
-                        let p = IVec2::new(x + dx as i32, z + dz as i32);
-                        if p.x + STEP > self.terrain.size_x() || p.y + STEP > self.terrain.size_z() { continue; }
-                        if let Some(index) = habitat(blueprint, p + offset) { sites[index].push(p); }
-                    }
-                }
-                for (index, positions) in sites.iter_mut().enumerate() {
-                    let candidates: Vec<_> = catalog.wildlife.iter().filter(|nest| {
-                        nest.habitats.iter().any(|h| h == HABITATS[index])
-                            && (nest.biomes.is_empty() || nest.biomes.iter().any(|b| b.rsplit(':').next() == Some(biome)))
-                    }).collect();
-                    let total: u32 = candidates.iter().map(|s| s.weight).sum();
-                    if total == 0 { continue; }
-                    let mut count = positions.len() as f32 * catalog.wildlife_density;
-                    while count > 0.0 && !positions.is_empty() {
-                        if count < 1.0 && self.next_rand_f32() >= count { break; }
-                        count -= 1.0;
-                        let mut ticket = self.next_rand_u32() % total;
-                        let nest = candidates.iter().find(|s| {
-                            if ticket < s.weight { return true; }
-                            ticket -= s.weight;
-                            false
-                        }).unwrap();
-                        let origin = positions.swap_remove(self.next_rand_u32() as usize % positions.len());
-                        let size = nest.min + self.next_rand_u32() % (nest.max - nest.min + 1);
-                        let animals = (0..size).filter_map(|_| {
-                            let i = self.next_rand_u32() as usize % nest.animals.len();
-                            species(&nest.animals[i])
-                        }).collect();
-                        self.wildlife.nests.push(Nest { origin, animals });
-                    }
-                }
-            }
-        }
-    }
-
-    //原版发现范围为视野半径六十四格再外扩八格，任意玩家首次靠近时激活。
+    //孵化计时与野外场景发现共用一次轮询。
     pub(crate) fn reveal_wildlife(&mut self, dt: f32) {
         self.wildlife.poll += dt;
         if self.wildlife.poll < 1.0 { return; }
         self.wildlife.poll %= 1.0;
         self.step_eggs();
-        if self.wildlife.nests.is_empty() { return; }
-        let observers: Vec<_> = self.citizens.iter().map(|c| {
-            let p = c.cell_pos();
-            IVec2::new(p.x, p.z)
-        }).collect();
-        for i in (0..self.wildlife.nests.len()).rev() {
-            let origin = self.wildlife.nests[i].origin;
-            if observers.iter().any(|&p| (p - p.clamp(origin, origin + IVec2::splat(STEP - 1))).abs().max_element() <= 72) {
-                let nest = self.wildlife.nests.swap_remove(i);
-                self.reveal_nest(nest);
-            }
-        }
+        self.discover_scenery();
     }
 
-    //等概率挑选不重复的小格，余下的边距分给最外侧一圈。
-    fn reveal_nest(&mut self, nest: Nest) {
-        let mut animals = nest.animals.into_iter();
-        if animals.len() == 0 { return; }
-        let n = (animals.len() as f32).sqrt().ceil() as i32;
-        let span = STEP / n;
-        let margin = STEP % n / 2;
-        for index in 0..n * n {
-            if self.next_rand_f32() >= animals.len() as f32 / (n * n - index) as f32 { continue; }
-            let mut offset = |i: i32| {
-                let lo = if i == 0 { 0 } else { i * span + margin };
-                let hi = if i == n - 1 { STEP } else { (i + 1) * span + margin };
-                lo + (self.next_rand_u32() % (hi - lo) as u32) as i32
+    //洞穴只在首次发现时开挖，所有地层变化使用与地术师相同的存档和联机差分。
+    fn activate_scenario(&mut self, site: Site, owner: u8) {
+        let data = self.resources.vanilla.clone().expect("激活场景需要场景目录");
+        let spec = &data.landmarks.entries[site.index];
+        let (count, footprint) = match &spec.kind {
+            ScenarioKind::Brush { .. } => {
+                let shape = self.terrain.reveal_shapes[&site.index].clone();
+                let origin = site.center(&self.terrain, spec.size);
+                let below = self.terrain.get(origin.x, origin.y - 1, origin.z);
+                self.cast_landmark(owner, &shape, origin, site.angle, below);
+                return;
+            }
+            ScenarioKind::Nest { count, .. } => (*count, 1),
+            ScenarioKind::Cluster { count, footprint, .. } => (*count, *footprint),
+        };
+        let mut left = count[0] + self.next_rand_u32() % (count[1] - count[0] + 1);
+        let spacing = (spec.size.min_element() / (left as f32).sqrt().ceil() as i32).max(1);
+        let grid = spec.size / spacing;
+        let margin = (spec.size % IVec2::splat(spacing)) / 2;
+        for index in 0..grid.x * grid.y {
+            if self.next_rand_f32() >= left as f32 / (grid.x * grid.y - index) as f32 { continue; }
+            let mut offset = |i: i32, n: i32, pad: i32, size: i32| {
+                let lo = if i == 0 { 0 } else { i * spacing + pad };
+                let hi = if i == n - 1 { size } else { (i + 1) * spacing + pad };
+                let edge = (footprint / 2).min((hi - lo - 1) / 2);
+                lo + edge + (self.next_rand_u32() % (hi - lo - 2 * edge) as u32) as i32
             };
-            let target = nest.origin + IVec2::new(offset(index % n), offset(index / n));
-            let kind = animals.next().unwrap();
-            if let Some(cell) = self.wildlife_ground(target) { self.spawn_critter(kind, cell); }
-            if animals.len() == 0 { break; }
+            let target = site.origin + IVec2::new(
+                offset(index % grid.x, grid.x, margin.x, spec.size.x),
+                offset(index / grid.x, grid.y, margin.y, spec.size.y),
+            );
+            match &spec.kind {
+                ScenarioKind::Nest { animals, .. } => {
+                    let uri = &animals[self.next_rand_u32() as usize % animals.len()];
+                    if let Some(kind) = species(uri) && let Some(cell) = self.wildlife_ground(target, |_| true) {
+                        self.spawn_critter(kind, cell);
+                    }
+                }
+                ScenarioKind::Cluster { species, .. } => {
+                    let id = species[self.next_rand_u32() as usize % species.len()];
+                    let flora = &data.landmarks.flora[id as usize];
+                    let yaw = (self.next_rand_u32() >> 30) as f32 * std::f32::consts::FRAC_PI_2;
+                    let kind = crate::HarvestKind::flora(id, flora, yaw);
+                    if let Some(cell) = self.wildlife_ground(target, |c| self.harvest_site_free(kind, c)) {
+                        self.insert_harvest_node(kind, cell, yaw, flora.scale);
+                    }
+                }
+                ScenarioKind::Brush { .. } => unreachable!(),
+            }
+            left -= 1;
+            if left == 0 { break; }
         }
     }
 
     //放置点不可站立时，在十六格内找最近的干燥地面。
-    fn wildlife_ground(&self, target: IVec2) -> Option<IVec3> {
+    fn wildlife_ground(&self, target: IVec2, fits: impl Fn(IVec3) -> bool) -> Option<IVec3> {
         for r in 0i32..=16 {
             for dz in -r..=r {
                 for dx in -r..=r {
@@ -158,7 +115,8 @@ impl GameWorld {
                     let (x, z) = (target.x + dx, target.y + dz);
                     if let Some(y) = self.terrain.surface_y(x, z)
                         && self.terrain.is_dry_ground(x, z) && self.terrain.is_walkable(x, y + 1, z) {
-                        return Some(IVec3::new(x, y + 1, z));
+                        let cell = IVec3::new(x, y + 1, z);
+                        if fits(cell) { return Some(cell); }
                     }
                 }
             }
@@ -174,7 +132,7 @@ impl GameWorld {
         self.wild_critters.push(WildCritter {
             pasture_visit: None,
             id, kind, growth_left: 0.0, wool_left: 0.0, pos, yaw, wander_target: pos,
-            pet_of: None, pet: None, identity: None, handler: None, lure: None, poultry: None, hunt: None,
+            pet_of: None, pet: None, identity: None, handler: None, lure: None, poultry: None, hunt: None, escaping: false,
             idle_timer: 1.5 + (id % 3) as f32, anim_time: (id % 10) as f32 * 0.25,
             moving: false, path: Default::default(),
         });

@@ -1,5 +1,4 @@
 use crate::ai::JobCapabilities;
-use super::PendingAssignment;
 use crate::{CitizenTask, GameWorld, JobId};
 
 impl GameWorld {
@@ -24,21 +23,9 @@ impl GameWorld {
     }
 }
 
-//提前收到派工通知的居民只尝试相应工序，未接到工作时保留原路线。
-#[derive(Clone, Copy, Default)]
-pub(super) struct Notice {
-    pub craft: bool,
-    pub animal: bool,
-    pub heal: bool,
-    pub repair: bool,
-    pub field: bool,
-    pub build: bool,
-    pub place: bool,
-    pub harvest_only: bool,
-}
-
-//普通派工名单尚未轮转，按下标递增。每名居民至多加入一次。
-pub(super) fn collect(world: &mut GameWorld, idle: &mut Vec<usize>, failed: &[bool], mut build_slots: usize) -> Vec<Notice> {
+//普通名单尚未轮转，按下标递增。召回名单仅保留收到通知且允许接手的工作。
+pub(super) fn collect(world: &mut GameWorld, idle: &mut Vec<usize>, failed: &[bool], mut build_slots: usize)
+    -> Vec<Option<JobCapabilities>> {
     let jobs = &world.job_requests;
     let fields = std::mem::take(&mut world.farm_requests);
     //同一城镇这一轮完成的砌块和梯段只通知一次，无寻路名额时留到下一步处理。
@@ -72,44 +59,30 @@ pub(super) fn collect(world: &mut GameWorld, idle: &mut Vec<usize>, failed: &[bo
         //巡逻中的牧师仅在有护理通知时尝试接诊，确认有药且通路可达才退出巡逻。
         let heal = notified && caps.heal;
         if on_patrol && !heal { continue; }
-        let craft = notified && caps.craft;
         let repair = notified && caps.repair;
-        let animal = notified && ((c.job == JobId::Shepherd && caps.herd) || (c.job == JobId::Trapper && caps.trap));
+        let herd = notified && c.job == JobId::Shepherd && caps.herd;
+        let trap = notified && c.job == JobId::Trapper && caps.trap;
         let field = fields[owner] && caps.harvest_field;
         let build = construction && caps.build;
         let place = construction && caps.place;
+        //厨师和工程师等兼任其他工作的工匠先检查已到料的本职订单。
+        let craft = caps.craft && (notified || field || build || place);
         if build || place { build_slots -= 1; }
-        if !craft && !animal && !heal && !repair && !field && !build && !place { continue; }
-        if recalled.is_empty() { recalled.resize(world.citizens.len(), Notice::default()); }
-        recalled[i] = Notice { craft, animal, heal, repair, field, build, place, harvest_only: !caps.farm };
+        if !craft && !herd && !trap && !heal && !repair && !field && !build && !place { continue; }
+        if recalled.is_empty() { recalled.resize(world.citizens.len(), None); }
+        recalled[i] = Some(JobCapabilities {
+            craft, herd, trap, heal, repair, build, place, farm: field && caps.farm, harvest_field: field,
+            ..JobCapabilities::default()
+        });
         idle.push(i);
     }
     for notices in &mut world.job_requests { notices.clear(); }
     recalled
 }
 
-//普通派工与提前接单共用寻路配额，已进入并行寻路队列的居民保留名额。
-pub(super) fn assign_animals(world: &mut GameWorld, i: usize, pending: &mut Vec<PendingAssignment>,
-                             budget: &mut usize) -> bool {
-    match world.citizens[i].job {
-        JobId::Shepherd => {
-            let mut remaining = *budget - pending.len();
-            let assigned = crate::animal_work::dispatch(world, i, &mut remaining);
-            *budget = remaining + pending.len();
-            assigned
-        }
-        JobId::Trapper => {
-            let Some((zone_id, cell, survey)) = world.trap_patrol_goal(i, |id| pending.iter()
-                .any(|p| matches!(p, PendingAssignment::TrapPatrol { zone_id, .. } if *zone_id == id)))
-            else { return false; };
-            pending.push(PendingAssignment::TrapPatrol {
-                citizen_idx: i,
-                zone_id, cell, survey,
-                start: world.citizens[i].cell_pos(),
-                goals: crate::scheduler::adjacent_preferred_cells(&world.terrain, cell),
-            });
-            true
-        }
-        _ => false,
-    }
+//本轮已经排满路径时，下一步继续处理尚未派出的职业通知。
+pub(super) fn defer(world: &mut GameWorld, i: usize, caps: JobCapabilities) {
+    let c = &world.citizens[i];
+    if caps.harvest_field { world.farm_requests[c.owner as usize] = true; }
+    if caps.trap || caps.herd || caps.repair { world.request_job(c.owner, c.job); }
 }

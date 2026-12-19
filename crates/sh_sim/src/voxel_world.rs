@@ -1,4 +1,5 @@
 pub(crate) mod scenery;
+pub(crate) mod ore;
 mod landmark_color;
 mod vanilla_gen;
 
@@ -9,7 +10,7 @@ use std::sync::Arc;
 
 use glam::{IVec2, IVec3, Vec3};
 use rayon::prelude::*;
-use sh_assets::palette::{BiomeKind, BiomePalette};
+use sh_assets::palette::BiomePalette;
 
 pub const CHUNK_SIZE: usize = 16;
 pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
@@ -135,29 +136,26 @@ impl VoxelMaterial {
             VoxelMaterial::WaterShallow => palette.water_shallow,
             VoxelMaterial::WaterDeep => palette.water_deep,
             VoxelMaterial::Clay => [182, 114, 78],
-            VoxelMaterial::CopperVein => [186, 110, 68],
-            VoxelMaterial::TinVein => [166, 174, 180],
-            VoxelMaterial::IronVein => [138, 96, 82],
-            VoxelMaterial::SilverVein => [204, 212, 224],
-            VoxelMaterial::GoldVein => [228, 188, 68],
-            VoxelMaterial::CoalVein => [54, 54, 58],
+            VoxelMaterial::CopperVein => palette.copper_ore,
+            VoxelMaterial::TinVein => palette.tin_ore,
+            VoxelMaterial::IronVein => palette.iron_ore,
+            VoxelMaterial::SilverVein => palette.silver_ore,
+            VoxelMaterial::GoldVein => palette.gold_ore,
+            VoxelMaterial::CoalVein => palette.coal,
         }
     }
 
+    //地表六种草地在调色板和顶点属性中使用同一顺序。
+    pub const GRASSES: [Self; 6] = [Self::Grass, Self::GrassEdge1, Self::GrassEdge2,
+        Self::GrassHills, Self::GrassHillsEdge1, Self::GrassHillsEdge2];
+
+    //负值是草地色板的编号，水面保留高光。
     #[inline]
     pub fn specularity(self) -> f32 {
         if self.is_water() {
             1.0
-        } else if matches!(
-            self,
-            VoxelMaterial::Grass
-                | VoxelMaterial::GrassEdge1
-                | VoxelMaterial::GrassEdge2
-                | VoxelMaterial::GrassHills
-                | VoxelMaterial::GrassHillsEdge1
-                | VoxelMaterial::GrassHillsEdge2
-        ) {
-            -1.0
+        } else if (Self::Grass as u8..=Self::GrassHillsEdge2 as u8).contains(&(self as u8)) {
+            -f32::from(self as u8 - Self::Grass as u8 + 1)
         } else {
             0.0
         }
@@ -389,15 +387,24 @@ pub struct VoxelWorld {
     pub water_level: i32,
     chunks: Vec<VoxelChunk>,
     dirty_chunks: Vec<usize>,
-    surface_cache: Vec<i32>,
+    //同一列记录自然地形和包含已砌屋顶的最高实心格，保持每列四字节。
+    surface_cache: Vec<[u16; 2]>,
+    skyline_dirty: std::ops::Range<usize>,
     // 有顶盖的地下开挖空格，供地下视图增量读取
     interior_cells: HashSet<IVec3>,
     interior_revision: u64,
     // 扁平 3D 实体碰撞引用计数层与门体 O(1) 索引（格位 -> (家具ID, 城镇归属, 是否上锁)）
     pub(crate) scenery_footprints: Vec<(IVec2, IVec2)>,
+    //地下场景在生成地图时解码，探索时直接使用选中的画刷。
+    pub(crate) reveal_shapes: HashMap<usize, Arc<sh_assets::vanilla::geomancy::TerrainShape>>,
+    //同种子生成相同的矿床编号，已发现的矿床按实际激活顺序重放。
+    pub(crate) deposits: Vec<Option<ore::Deposit>>,
+    pub(crate) known_ores: Vec<u32>,
     entity_occupancy: HashMap<usize, Occupancy>,
     pub door_cells: HashMap<IVec3, (u32, u8, bool)>,
     pub nav_revision: u64,
+    //楼层之间共享通道，按水平分块记录整列最后一次通行变化。
+    nav_columns: Vec<u64>,
     nav_changes: Vec<usize>,
     road_cells: usize,
 }
@@ -415,8 +422,6 @@ impl VoxelWorld {
         let size_y = (chunks_y * CHUNK_SIZE) as i32;
         let size_z = chunks_z * CHUNK_SIZE;
         let profile = bp.profile;
-        let seed = bp.seed;
-        let biome = bp.biome;
         let water_level = profile.water_level();
 
         // 1. 生成原版 terrain_detailer 多层悬崖岩突与平原 1 格凹谷缓坡高度图
@@ -527,15 +532,8 @@ impl VoxelWorld {
                                 VoxelMaterial::Bedrock
                             } else if wy < solid_h {
                                 if is_mountain || wy < under_rock {
-                                    // 山体与地下岩面以下按原版 rock_layer_1..6 高程带分层并分布 6 种矿脉
-                                    let band = profile.rock_layer_index(wy);
-                                    if let Some(ore) = sample_ore_vein(seed, world_x, wy, world_z, band as i32) {
-                                        ore
-                                    } else {
-                                        rock_material(band)
-                                    }
-                                } else if is_clay_pocket(seed, biome, world_x, wy, world_z, solid_h, water_top > 0 || solid_h <= plains_max) {
-                                    VoxelMaterial::Clay
+                                    //先填连续岩层，矿脉在所有区块完成后统一铺设。
+                                    rock_material(profile.rock_layer_index(wy))
                                 } else if ((wy / 2) & 1) == 0 {
                                     // 原版 height_map_renderer 标志性 2 格宽水平浅/深土层条纹
                                     VoxelMaterial::SoilLight
@@ -605,13 +603,18 @@ impl VoxelWorld {
             water_level,
             chunks,
             dirty_chunks: (0..total_chunks).collect(),
-            surface_cache: solid_heights,
+            surface_cache: solid_heights.into_iter().map(|h| [h as u16; 2]).collect(),
+            skyline_dirty: 0..cell_count,
             interior_cells: HashSet::new(),
             interior_revision: 0,
             scenery_footprints: Vec::new(),
+            reveal_shapes: HashMap::new(),
+            deposits: Vec::new(),
+            known_ores: Vec::new(),
             entity_occupancy: HashMap::new(),
             door_cells: HashMap::new(),
             nav_revision: 1,
+            nav_columns: vec![1; chunks_x * chunks_z],
             nav_changes: Vec::new(),
             road_cells: 0,
         }
@@ -624,7 +627,7 @@ impl VoxelWorld {
         let size_z = chunks_z * CHUNK_SIZE;
         let surface_h = 6i32.min(size_y - 4);
         let water_level = 1i32;
-        let heights = vec![surface_h; size_x * size_z];
+        let heights = vec![[surface_h as u16; 2]; size_x * size_z];
         let cx = (size_x / 2) as i32;
         let cz = (size_z / 2) as i32;
 
@@ -687,12 +690,17 @@ impl VoxelWorld {
             chunks,
             dirty_chunks: (0..total_chunks).collect(),
             surface_cache: heights,
+            skyline_dirty: 0..size_x * size_z,
             interior_cells: HashSet::new(),
             interior_revision: 0,
             scenery_footprints: Vec::new(),
+            reveal_shapes: HashMap::new(),
+            deposits: Vec::new(),
+            known_ores: Vec::new(),
             entity_occupancy: HashMap::new(),
             door_cells: HashMap::new(),
             nav_revision: 1,
+            nav_columns: vec![1; chunks_x * chunks_z],
             nav_changes: Vec::new(),
             road_cells: 0,
         }
@@ -769,6 +777,7 @@ impl VoxelWorld {
 
     //换季或重新载入世界时重建全部地形网格。
     pub fn mark_all_dirty(&mut self) {
+        self.skyline_dirty = 0..self.surface_cache.len();
         self.dirty_chunks.clear();
         self.dirty_chunks.extend(0..self.chunks.len());
         for chunk in &mut self.chunks {
@@ -821,15 +830,13 @@ impl VoxelWorld {
             return true;
         }
         let column = pos.x as usize + pos.z as usize * self.size_x() as usize;
-        let old_surface = self.surface_cache[column];
-        if mat.is_solid() {
-            self.surface_cache[column] = self.surface_cache[column].max(pos.y);
-        } else if previous.is_solid() && self.surface_cache[column] == pos.y {
-            self.surface_cache[column] = (0..pos.y).rev()
-                .find(|&y| self.get(pos.x, y, pos.z).is_solid())
-                .unwrap_or(0);
-        }
-        let new_surface = self.surface_cache[column];
+        let old_surface = i32::from(self.surface_cache[column][0]);
+        let new_surface = if mat.is_solid() {
+            old_surface.max(pos.y)
+        } else if previous.is_solid() && old_surface == pos.y {
+            (0..pos.y).rev().find(|&y| self.get(pos.x, y, pos.z).is_solid()).unwrap_or(0)
+        } else { old_surface };
+        self.surface_cache[column][0] = new_surface as u16;
         let mut changed = false;
         if new_surface > old_surface {
             for y in old_surface + 1..new_surface {
@@ -848,7 +855,8 @@ impl VoxelWorld {
             changed |= self.interior_cells.remove(&pos);
         }
         if changed { self.interior_revision += 1; }
-        self.refresh_shelter_column(pos.x, pos.z);
+        //水面升降会改变通行，但只有固体增减会改变整列遮蔽。
+        if previous.is_solid() != mat.is_solid() { self.refresh_shelter_column(pos.x, pos.z); }
         self.mark_nav_dirty_around(pos);
 
         let (cx_n, cy_n, cz_n) = (self.chunks_x, self.chunks_y, self.chunks_z);
@@ -868,7 +876,13 @@ impl VoxelWorld {
             return None;
         }
         let sx = self.size_x() as usize;
-        Some(self.surface_cache[x as usize + z as usize * sx])
+        Some(i32::from(self.surface_cache[x as usize + z as usize * sx][0]))
+    }
+
+    //积雪只在第一次出现或顶面有变化时交接对应列，晴天不需要上传。
+    pub fn take_skyline(&mut self) -> (usize, &[[u16; 2]]) {
+        let range = std::mem::take(&mut self.skyline_dirty);
+        (range.start, &self.surface_cache[range])
     }
 
     #[inline]
@@ -957,9 +971,25 @@ impl VoxelWorld {
             chunk.nav_dirty = true;
         }
         self.nav_revision = self.nav_revision.wrapping_add(1);
+        self.nav_columns.fill(self.nav_revision);
     }
 
-    // 读取单格 8 位导航位掩码（越界视为地形实心阻挡）
+    //只检查工区接触的地块，远处开矿或修路不需要重算本楼的撤离通道。
+    pub(crate) fn nav_area_revision(&self, lo: IVec2, hi: IVec2) -> u64 {
+        let end = IVec2::new(self.size_x() - 1, self.size_z() - 1);
+        let a = lo.clamp(IVec2::ZERO, end) / CHUNK_SIZE as i32;
+        let b = hi.clamp(IVec2::ZERO, end) / CHUNK_SIZE as i32;
+        let mut latest = 0;
+        for z in a.y..=b.y {
+            let row = z as usize * self.chunks_x;
+            for x in a.x..=b.x {
+                latest = latest.max(self.nav_columns[row + x as usize]);
+            }
+        }
+        latest
+    }
+
+    //读取导航标记，越界按实心地形处理。
     #[inline]
     pub fn nav_flags(&self, x: i32, y: i32, z: i32) -> u8 {
         if !self.in_bounds(x, y, z) {
@@ -1015,6 +1045,7 @@ impl VoxelWorld {
             }
         }
         self.nav_revision = self.nav_revision.wrapping_add(1);
+        self.nav_columns[z * self.chunks_x + x] = self.nav_revision;
     }
 
     // 自顶向下刷新单列遮蔽标志，对全空/全实心压缩分块整块跳过，避免无谓解压 4KB 稠密表
@@ -1026,46 +1057,50 @@ impl VoxelWorld {
         let cz = (z as usize) / CHUNK_SIZE;
         let lx = (x as usize) % CHUNK_SIZE;
         let lz = (z as usize) % CHUNK_SIZE;
-        let mut covered = false;
+        let mut top = None;
         for cy in (0..self.chunks_y).rev() {
             let cidx = self.chunk_index(cx, cy, cz);
             match &self.chunks[cidx].nav_flags {
                 ChunkNav::Empty => {
-                    if !covered {
+                    if top.is_none() {
                         continue;
                     }
                 }
                 ChunkNav::Uniform(v) => {
                     let is_solid = (*v & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID)) != 0;
                     if is_solid {
-                        covered = true;
+                        top.get_or_insert(((cy + 1) * CHUNK_SIZE - 1) as u16);
                         if (*v & NAV_SHELTERED) == 0 {
                             continue;
                         }
-                    } else if ((*v & NAV_SHELTERED) != 0) == covered {
+                    } else if ((*v & NAV_SHELTERED) != 0) == top.is_some() {
                         continue;
                     }
                 }
                 ChunkNav::Dense(_) => {}
             }
-            let base_y = (cy * CHUNK_SIZE) as i32;
             for ly in (0..CHUNK_SIZE).rev() {
-                let y = base_y + ly as i32;
                 let f = self.chunks[cidx].nav_local(lx, ly, lz);
                 let is_solid = (f & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID)) != 0;
                 let desired = if is_solid {
-                    covered = true;
+                    top.get_or_insert((cy * CHUNK_SIZE + ly) as u16);
                     false
                 } else {
-                    covered
+                    top.is_some()
                 };
                 let next = if desired { f | NAV_SHELTERED } else { f & !NAV_SHELTERED };
                 if next != f {
                     let lidx = VoxelChunk::idx(lx, ly, lz);
                     self.chunks[cidx].set_nav_local(lidx, next);
                 }
-                let _ = y;
             }
+        }
+        let column = x as usize + z as usize * self.size_x() as usize;
+        let roof = top.unwrap_or(0);
+        if self.surface_cache[column][1] != roof {
+            self.surface_cache[column][1] = roof;
+            self.skyline_dirty = if self.skyline_dirty.is_empty() { column..column + 1 }
+                else { self.skyline_dirty.start.min(column)..self.skyline_dirty.end.max(column + 1) };
         }
     }
 
@@ -1450,36 +1485,6 @@ pub enum TerrainKind {
     Mountains,
 }
 
-// 单个世界柱面的原版石炉地形采样结果（同时驱动 3D 地形生成与 2D 选址大地图）
-#[derive(Debug, Clone, Copy)]
-pub struct StonehearthColumn {
-    pub elevation: i32,
-    pub kind: TerrainKind,
-    pub forest_density: u8,
-}
-
-// 从已生成的原版世界蓝图 O(1) 查询任意世界坐标的高程、地貌与林木密度
-pub(crate) fn sample_blueprint_column(bp: &VanillaWorldBlueprint, wx: i32, wz: i32) -> StonehearthColumn {
-    let elev = bp.micro_elevation_at(wx, wz);
-    let feat = bp.feature_at(wx, wz);
-    if feat.is_water() {
-        let depth = if matches!(feat, FeatureCell::WaterDeep) {
-            bp.profile.water_depth[1]
-        } else {
-            bp.profile.water_depth[0]
-        };
-        return StonehearthColumn {
-            elevation: elev - depth - 1,
-            kind: TerrainKind::Water,
-            forest_density: 0,
-        };
-    }
-    StonehearthColumn {
-        elevation: elev,
-        kind: bp.terrain_kind_of(elev),
-        forest_density: feat.forest_density(),
-    }
-}
 
 #[inline]
 fn rock_material(band: usize) -> VoxelMaterial {
@@ -1561,60 +1566,4 @@ fn hash3d_u32(x: i32, y: i32, z: i32, seed: u32) -> u32 {
         ^ (z as u32).wrapping_mul(2_147_483_647);
     n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
     n ^ (n >> 16)
-}
-
-#[inline]
-fn is_clay_pocket(
-    seed: u32,
-    biome: BiomeKind,
-    wx: i32,
-    wy: i32,
-    wz: i32,
-    h: i32,
-    low_soil: bool,
-) -> bool {
-    let hsh = hash3d_u32(wx / 4, wy / 2, wz / 4, seed ^ 0x9E37_79B9);
-    match biome {
-        BiomeKind::Desert => wy >= h - 3 && (hsh % 7) == 0,
-        _ => low_soil && wy >= h - 2 && (hsh % 6) == 0,
-    }
-}
-
-#[inline]
-fn sample_ore_vein(seed: u32, wx: i32, wy: i32, wz: i32, band: i32) -> Option<VoxelMaterial> {
-    let hsh = hash3d_u32(wx / 3, wy / 2, wz / 3, seed ^ 0x517C_C1B7);
-    if (hsh % 37) != 0 {
-        return None;
-    }
-    let kind = (hsh >> 8) % 100;
-    let ore = if band <= 1 {
-        if kind < 42 {
-            VoxelMaterial::CoalVein
-        } else if kind < 74 {
-            VoxelMaterial::CopperVein
-        } else if kind < 92 {
-            VoxelMaterial::TinVein
-        } else {
-            VoxelMaterial::IronVein
-        }
-    } else if band <= 3 {
-        if kind < 26 {
-            VoxelMaterial::CoalVein
-        } else if kind < 52 {
-            VoxelMaterial::CopperVein
-        } else if kind < 70 {
-            VoxelMaterial::TinVein
-        } else if kind < 92 {
-            VoxelMaterial::IronVein
-        } else {
-            VoxelMaterial::SilverVein
-        }
-    } else if kind < 38 {
-        VoxelMaterial::IronVein
-    } else if kind < 72 {
-        VoxelMaterial::SilverVein
-    } else {
-        VoxelMaterial::GoldVein
-    };
-    Some(ore)
 }

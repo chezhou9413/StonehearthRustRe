@@ -4,7 +4,7 @@ use std::sync::{Arc, mpsc};
 use serde_json::Value;
 use sh_assets::AssetDatabase;
 
-use super::{MIX_FRAMES, MIX_RATE, MIX_SAMPLES, OggVoice, choose_index};
+use super::{MIX_RATE, MIX_SAMPLES, OggVoice, choose_index};
 
 //曲表的一段可以是单独的开场、循环主题或播完后重新选曲的候选列表。
 struct Track {
@@ -28,7 +28,6 @@ impl Playlist {
     pub(super) fn silence(fade_ms: u64) -> Self {
         Self { tracks: VecDeque::new(), fade_ms }
     }
-
 }
 
 //保持曲目原序。切换场景时丢弃旧接收端，迟到的曲目不会覆盖新曲表。
@@ -123,77 +122,133 @@ impl PendingPlaylist {
     }
 }
 
-//保留切换前的实际音量，短时间连续切换时也能从当前位置淡出。
+//以输出采样帧为单位计时，切换曲表时从当前功率开始淡出。
 struct Playing {
     voice: OggVoice,
-    fade: f32,
-    step: f32,
+    volume: f32,
+    looped: bool,
+    elapsed: u64,
+    power: f64,
+    step: f64,
+    fade_left: u64,
 }
 
-//将原版的毫秒时长换算为每个混音块需要推进的比例。
-fn fade_step(ms: u64) -> f32 {
-    (MIX_FRAMES as f32 * 1000.0 / (MIX_RATE as f32 * ms.max(1) as f32)).min(1.0)
+//配置以毫秒为单位，允许作者指定立即切换。
+fn fade_frames(ms: u64) -> u64 {
+    ms.saturating_mul(u64::from(MIX_RATE)) / 1000
 }
 
-//在混音线程中跟踪当前与淡出中的音轨，不依赖游戏帧率。
+impl Playing {
+    //每个立体声帧共用同一增益，避免按混音块调整音量产生阶梯。
+    fn mix(&mut self, out: &mut [f32]) -> usize {
+        let mut buffer = [0.0; MIX_SAMPLES];
+        let frames = self.voice.read(&mut buffer[..out.len()]);
+        for (frame, pair) in out.chunks_exact_mut(2).take(frames).zip(buffer.chunks_exact(2)) {
+            if self.fade_left > 0 {
+                self.power = (self.power + self.step).clamp(0.0, 1.0);
+                self.fade_left -= 1;
+            }
+            let gain = self.volume * (self.power as f32).sqrt();
+            frame[0] += pair[0] * gain;
+            frame[1] += pair[1] * gain;
+        }
+        self.elapsed += frames as u64;
+        frames
+    }
+}
+
+//频繁切换天气或进出战斗时，尚未淡完的声音各自保留到静音。
 #[derive(Default)]
 pub(super) struct Channel {
     playlist: Playlist,
     current: Option<Playing>,
-    fading: Option<Playing>,
+    fading: Vec<Playing>,
 }
 
 impl Channel {
-    //进入新的场景时撤销旧队列，避免脱战后接着播放战斗主题。
+    //替换后续曲目，正在播放的音轨交给新曲表的过渡时长处理。
     pub(super) fn switch(&mut self, playlist: Playlist) {
-        if let Some(mut old) = self.current.take() {
-            old.step = fade_step(playlist.fade_ms);
-            self.fading = Some(old);
-        }
+        let frames = fade_frames(playlist.fade_ms);
+        if frames == 0 { self.fading.clear(); }
         self.playlist = playlist;
-        self.start_next();
+        self.transition(frames);
     }
 
-    //单曲按队列顺序播完，城镇列表每次结束重新选取，尽量避开上一首。
-    fn start_next(&mut self) {
-        let Some(track) = self.playlist.tracks.front_mut() else { return };
-        let n = track.clips.len();
-        let index = match track.previous {
-            Some(last) if n > 1 => (last + 1 + choose_index(n - 1)) % n,
-            _ => choose_index(n),
-        };
-        track.previous = Some(index);
-        let clip = track.clips[index].clone();
-        match OggVoice::new(clip, track.looped, [track.volume; 2]) {
-            Ok(voice) => {
-                self.current = Some(Playing { voice, fade: 0.0, step: fade_step(track.fade_ms) });
-                if !track.repeat_list {
-                    self.playlist.tracks.pop_front();
+    //先准备下一段，解码失败时让当前音轨自然播完。
+    fn transition(&mut self, frames: u64) {
+        let next = if let Some(track) = self.playlist.tracks.front_mut() {
+            let n = track.clips.len();
+            let index = match track.previous {
+                Some(last) if n > 1 => (last + 1 + choose_index(n - 1)) % n,
+                _ => choose_index(n),
+            };
+            track.previous = Some(index);
+            let voice = match OggVoice::new(track.clips[index].clone()) {
+                Ok(voice) => voice,
+                Err(err) => {
+                    log::error!("配乐或环境声解码失败，原因是 {err}");
+                    self.playlist.tracks.clear();
+                    return;
                 }
+            };
+            let playing = Playing {
+                voice, volume: track.volume, looped: track.looped, elapsed: 0,
+                power: if frames == 0 { 1.0 } else { 0.0 },
+                step: 1.0 / frames.max(1) as f64, fade_left: frames,
+            };
+            if !track.looped && !track.repeat_list {
+                self.playlist.tracks.pop_front();
             }
-            Err(err) => {
-                log::error!("配乐或环境声解码失败，原因是 {err}");
-                self.playlist.tracks.clear();
+            Some(playing)
+        } else { None };
+
+        if frames > 0 {
+            for old in &mut self.fading {
+                old.fade_left = old.fade_left.min(frames);
+                old.step = -old.power / old.fade_left as f64;
+            }
+            if let Some(mut old) = self.current.take().filter(|v| v.power > 0.0) {
+                old.fade_left = frames;
+                old.step = -old.power / frames as f64;
+                self.fading.push(old);
             }
         }
+        self.current = next;
     }
 
-    //按每段独立音量做等功率交叉淡化，开场自然结束后再启动循环段。
-    pub(super) fn mix(&mut self, out: &mut [f32; MIX_SAMPLES], volume: f32) {
-        if let Some(old) = &mut self.fading {
-            old.fade = (old.fade - old.step).max(0.0);
-            old.voice.mix_into(out, volume * old.fade.sqrt());
-            if old.fade == 0.0 || old.voice.finished {
-                self.fading = None;
+    //城镇换曲和战斗前奏按下一段的淡入时间交接，同一段循环只平滑首尾几毫秒。
+    fn overlap(&self) -> Option<(u64, u64)> {
+        let now = self.current.as_ref()?;
+        let total = now.voice.frames?;
+        let next = self.playlist.tracks.front()?;
+        let duration = if now.looped { 5 } else { next.fade_ms };
+        let overlap = fade_frames(duration).min(total / 2);
+        (overlap > 0).then_some(((total - overlap).saturating_sub(now.elapsed), overlap))
+    }
+
+    //在同一块内按交接点切片，未标注长度的音轨也能从最后一个有效采样紧接下一段。
+    pub(super) fn mix(&mut self, out: &mut [f32; MIX_SAMPLES]) {
+        let mut samples = &mut out[..];
+        while !samples.is_empty() {
+            let mut count = samples.len() / 2;
+            if let Some((until, overlap)) = self.overlap() {
+                if until == 0 {
+                    self.transition(overlap);
+                    continue;
+                }
+                count = count.min(until as usize);
             }
-        }
-        if let Some(now) = &mut self.current {
-            now.fade = (now.fade + now.step).min(1.0);
-            now.voice.mix_into(out, volume * now.fade.sqrt());
-            if now.voice.finished {
+            let written = self.current.as_mut().map_or(count, |v| v.mix(&mut samples[..count * 2]));
+            let (mixed, rest) = samples.split_at_mut(written * 2);
+            self.fading.retain_mut(|old| {
+                let n = written.min(old.fade_left as usize);
+                old.mix(&mut mixed[..n * 2]) == n && old.fade_left > 0
+            });
+            if written < count {
                 self.current = None;
-                self.start_next();
+                self.transition(0);
             }
+            samples = rest;
         }
     }
 }

@@ -30,9 +30,8 @@ impl crate::entity::Citizen {
 
     //施工和取药在交接帧后再离开货位，工坊和普通搬运单独计时。
     pub fn picking_supply(&self) -> bool {
-        use crate::AnimState;
         (self.carrying.is_some() || self.carrying_reserve.is_some()) && self.anim_time < super::TRANSFER_TIME
-            && matches!(self.anim_state, AnimState::CarryPickup | AnimState::CarryPickupMid | AnimState::CarryPickupHigh)
+            && self.anim_state.is_pickup()
             && matches!(self.task, CitizenTask::WorkSupply(_) | CitizenTask::BuildWork { .. }
                 | CitizenTask::HealPatient { pickup: None, .. })
     }

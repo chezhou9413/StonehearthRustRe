@@ -242,7 +242,7 @@ fn collect_build_supply(world: &mut GameWorld, i: usize, site: usize, trip: Work
         && !world.fixture_supported(&world.buildings[site].fixtures[idx]) { return None; }
     let pos = if let Some((source, kind)) = trip.physical {
         let pos = source.contact(world, owner, cell)?;
-        let item = source::take_unit_of_quality(world, source, kind, who, trip.quality, trip.build_voxels)?;
+        let item = source::move_unit(world, source, kind, who, trip.quality, trip.build_voxels)?;
         world.citizens[i].pick_up_item(item, pos);
         pos
     } else {

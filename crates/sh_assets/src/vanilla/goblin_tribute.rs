@@ -87,6 +87,12 @@ pub enum Exit {
     GrantTitanSummoner,
     GrantOrcCitizen,
     GrantRecurringOrcCitizen,
+    DestroySubtree,
+    ScriptUninjectAiTrio,
+    DoNothing,
+    HealTown,
+    DialogEnds,
+    DestroyGenerator,
     #[serde(rename = "arc:finish")]
     Finish,
 }

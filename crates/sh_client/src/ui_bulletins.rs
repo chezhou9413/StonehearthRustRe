@@ -57,7 +57,7 @@ fn draw_generic_story_bulletin_dialog(
         && ui_state.active_bulletin_id.is_none() && ui_state.active_quest_id.is_none()
     {
         let next = if let Some(event) = event {
-            world.dialog_bulletin(event).and_then(|id| world.bulletins.iter().find(|b| b.id == id))
+            world.dialog_bulletin(owner, event).and_then(|id| world.bulletins.iter().find(|b| b.id == id))
         } else {
             world.bulletins.iter().find(|b| b.continued_from == Some(previous))
         };

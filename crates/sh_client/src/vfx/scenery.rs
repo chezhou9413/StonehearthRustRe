@@ -10,7 +10,7 @@ pub(super) enum Slot {
     Portal(u32),
     CryptCore(u32),
     CryptCandle(u32, usize),
-    Slayer,
+    Slayer(u32),
     Rainbow,
     Firepit(u32),
     Workshop(u32),
@@ -124,7 +124,6 @@ impl ParticleSystem {
         &mut self,
         motion: &RenderMotion,
         world: &sh_sim::GameWorld,
-        slayer: Option<(Vec3, usize)>,
         rainbow: Option<Vec3>,
         is_dark: bool,
         dt: f32,
@@ -144,9 +143,7 @@ impl ParticleSystem {
             });
         }
 
-        let portals = world
-            .enemy_camps
-            .iter()
+        let portals = world.known_enemy_camps()
             .filter(|c| c.kind == sh_sim::CampKind::TitanRift && c.alive_props() > 0);
         for camp in portals {
             let pos: Vec3 = camp.center.into();
@@ -158,7 +155,7 @@ impl ParticleSystem {
         }
 
         //亡灵墓穴的主墓室持续喷出绿雾，两座烛台独立同步火苗与烛光。
-        for camp in world.enemy_camps.iter().filter(|c| c.kind == sh_sim::CampKind::UndeadCrypt) {
+        for camp in world.known_enemy_camps().filter(|c| c.kind == sh_sim::CampKind::UndeadCrypt) {
             let rules = &world.resources.vanilla.as_ref().expect("墓穴需要原版数据").crypt;
             for (pi, prop) in camp.props.iter().enumerate() {
                 if prop.hp <= 0.0 {
@@ -178,12 +175,6 @@ impl ParticleSystem {
                     effects.crypt_candle.push_lights(effect_lights, pos, prop.yaw);
                 }
             }
-        }
-
-        if let Some((pos, stage)) = slayer {
-            scenery.sync(Slot::Slayer, pos, 0.0, "", SlotState::Slayer(stage), |out| {
-                effects.slayer[stage].attach(out, pos, 0.0, stage != 2);
-            });
         }
 
         if let Some(pos) = rainbow {
@@ -214,6 +205,13 @@ impl ParticleSystem {
         }
 
         for f in world.furniture.iter().filter(|f| f.built) {
+            if world.campaigns.titan.owner == Some(f.owner) && f.uri == sh_sim::campaigns_titan::SLAYER {
+                let device = &world.town(f.owner).story.titan;
+                let stage = if device.firing > 0.0 { 2 } else if device.ready() { 1 } else { 0 };
+                scenery.sync(Slot::Slayer(f.id), f.pos, 0.0, "", SlotState::Slayer(stage), |out| {
+                    effects.slayer[stage].attach(out, f.pos, 0.0, stage != 2);
+                });
+            }
             if let Some(pair) = effects.workshops.get(&f.uri) {
                 let work = motion.bench(f.id);
                 scenery.sync(

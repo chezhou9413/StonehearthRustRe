@@ -44,5 +44,5 @@ cargo check --locked --workspace --manifest-path ModSDK/Cargo.toml
 
 - PR 说明变更前后的行为以及验证范围。涉及存档、联机或原生接口时说明兼容性影响。
 - 更新原生接口时同步 `crates/sh_mod_api/src/lib.rs` 和 `ModSDK/sh_mod_api/src/lib.rs`，核对 C 头文件和受影响的示例。CI 检查两份 Rust 接口是否一致。
-- 只提交有权按 [MIT](LICENSE) 分发的内容。原版素材使用资源路径引用。请勿上传游戏归档、解包文件、第三方模组、私人存档、日志原件或本机编译产物。
+- 项目原创内容采用 [MIT](LICENSE) 许可。`assets/core/definitions` 下的三份原版玩法定义包单独标明来源。提交第三方内容前请确认授权范围。请勿上传完整游戏归档、本机媒体、第三方模组、私人存档、日志原件或本机编译产物。
 - 报告安全问题请使用[私密渠道](SECURITY.md)。

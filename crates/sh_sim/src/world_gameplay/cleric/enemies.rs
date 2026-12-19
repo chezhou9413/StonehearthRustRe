@@ -81,12 +81,12 @@ impl GameWorld {
             if m.hp <= 0.0 || m.panic.is_some()
                 || (m.melee_pose.is_some() && (!m.casting_heal() || m.healing_target.is_none())) { continue; }
             let Some(spell) = m.tuning(data).and_then(|def| def.moves.healing(m.id)) else { continue };
-            if self.hostile_at_truce(m) || self.campaigns.tribute.raid_order(m.id).is_some_and(|(_, leaving, busy)| leaving || busy) {
+            if self.hostile_at_truce(m) || m.raid_order(&self.towns).is_some_and(|(_, leaving, busy)| leaving || busy) {
                 self.hostiles[i].cancel_heal();
                 continue;
             }
             let zone = if m.raiding { None } else {
-                self.campaigns.khan.guard_tier(m.id).map(|tier| (m.spawn_pos.into(), data.orc_war.camps[&tier].leash))
+                m.target_story(&self.towns).and_then(|story| story.khan.guard_tier(m.id)).map(|tier| (m.spawn_pos.into(), data.orc_war.camps[&tier].leash))
             };
             let area = CareArea { range: spell.range, zone, travel: true };
             let Some(j) = self.enemy_patient(m, self.spatial.battle_sight[i], area, nearby) else {

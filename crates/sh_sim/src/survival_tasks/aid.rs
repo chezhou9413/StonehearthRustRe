@@ -1,8 +1,8 @@
 use crate::{CitizenTask, GameWorld};
 use super::{medicine, recovery_bed, rescue};
 
-//优先空闲同伴，其次普通工作，最后才暂停专职工作。保留玩家指令和正在交接的实物。
-pub(super) fn aid_rank(world: &GameWorld, i: usize) -> Option<u8> {
+//优先清醒的同伴。只有尚未获救的伤员能叫醒普通睡眠中的居民。
+pub(super) fn aid_rank(world: &GameWorld, i: usize, emergency: bool) -> Option<u8> {
     let c = &world.citizens[i];
     if c.is_incapacitated()
         || c.conversation.is_some()
@@ -19,6 +19,7 @@ pub(super) fn aid_rank(world: &GameWorld, i: usize) -> Option<u8> {
     }
     match c.task {
         CitizenTask::Idle | CitizenTask::AdmireFire { .. } if c.path.is_empty() => Some(0),
+        CitizenTask::Idle | CitizenTask::AdmireFire { .. } if emergency => Some(1),
         CitizenTask::HaulPickup { .. }
         | CitizenTask::PatrolDuty { .. }
         | CitizenTask::MineWork { .. }
@@ -30,6 +31,8 @@ pub(super) fn aid_rank(world: &GameWorld, i: usize) -> Option<u8> {
         | CitizenTask::ClericCare { casting: false, .. }
         | CitizenTask::FarmWork { .. }
         | CitizenTask::CraftWork { .. } => Some(2),
+        CitizenTask::SeekBed { for_injury: false, .. } if emergency => Some(4),
+        CitizenTask::Sleep { for_injury: false, .. } if emergency => Some(5),
         _ => None,
     }
 }
@@ -59,10 +62,11 @@ pub(crate) fn dispatch_urgent_care(world: &mut GameWorld) {
 //手动呼救与定期派工共用候选次序。卧床患者只找在岗医护人员，未安置的伤员先找救援者。
 pub(super) fn send_help(world: &mut GameWorld, j: usize, bed: Option<u32>) {
     let patient = &world.citizens[j];
+    let emergency = bed.is_none() && !patient.recuperating_on_ground;
     let mut candidates = Vec::new();
     for (i, c) in world.citizens.iter().enumerate() {
         if i == j || c.owner != patient.owner { continue; }
-        let Some(rank) = aid_rank(world, i) else { continue };
+        let Some(rank) = aid_rank(world, i, emergency) else { continue };
         if bed.is_some() {
             if world.medic_slots(c) == 0 { continue; }
         } else if (rank > 0 && patient.recuperating_on_ground)

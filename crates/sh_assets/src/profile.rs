@@ -35,6 +35,32 @@ impl Stat {
     }
 }
 
+//水石记下位置和类型，同一件物品搬迁后按新位置分别统计。
+#[derive(Clone, Copy, Serialize)]
+pub struct WaterSource {
+    pub id: u32,
+    pub cell: [i32; 3],
+    pub drain: bool,
+    pub calls: u64,
+    pub idle: u64,
+    pub total_ns: u64,
+    pub max_ns: u64,
+    pub visited: u64,
+    pub max_visited: u64,
+}
+
+impl WaterSource {
+    //保留最慢一次和搜索最多的一次，两者可能发生在不同帧。
+    fn merge(&mut self, other: Self) {
+        self.calls += other.calls;
+        self.idle += other.idle;
+        self.total_ns += other.total_ns;
+        self.max_ns = self.max_ns.max(other.max_ns);
+        self.visited += other.visited;
+        self.max_visited = self.max_visited.max(other.max_visited);
+    }
+}
+
 //居民按稳定编号与工作阶段拆分。DLL 使用绑定的完整标识。
 #[derive(Default)]
 pub struct Batch {
@@ -43,6 +69,7 @@ pub struct Batch {
     pub citizens: HashMap<(u32, &'static str), Stat>,
     pub hooks: HashMap<String, Stat>,
     pub counters: HashMap<&'static str, u64>,
+    pub water_sources: HashMap<(u32, [i32; 3], bool), WaterSource>,
 }
 
 impl Batch {
@@ -53,6 +80,7 @@ impl Batch {
         for (&k, &s) in &b.citizens { self.citizens.entry(k).or_default().merge(s); }
         for (k, &s) in &b.hooks { self.hooks.entry(k.clone()).or_default().merge(s); }
         for (&k, &n) in &b.counters { *self.counters.entry(k).or_default() += n; }
+        for (&k, &s) in &b.water_sources { self.water_sources.entry(k).and_modify(|v| v.merge(s)).or_insert(s); }
     }
 }
 
@@ -72,6 +100,7 @@ pub fn collect() -> Batch {
             b.citizens.clear();
             b.hooks.clear();
             b.counters.clear();
+            b.water_sources.clear();
         }
         Arc::strong_count(thread) > 1
     });
@@ -88,6 +117,16 @@ pub fn count(name: &'static str, n: usize) {
     if enabled() && n > 0 {
         LOCAL.with(|local| *local.lock().unwrap().counters.entry(name).or_default() += n as u64);
     }
+}
+
+//只由开启采集的水文步调用，逐格搜索不读时钟。
+pub fn water_source(id: u32, cell: [i32; 3], drain: bool, elapsed: std::time::Duration, visited: usize, idle: bool) {
+    let ns = elapsed.as_nanos() as u64;
+    let s = WaterSource { id, cell, drain, calls: 1, idle: u64::from(idle), total_ns: ns, max_ns: ns,
+        visited: visited as u64, max_visited: visited as u64 };
+    LOCAL.with(|local| {
+        local.lock().unwrap().water_sources.entry((id, cell, drain)).and_modify(|v| v.merge(s)).or_insert(s);
+    });
 }
 
 //每个计时点的名称在编译时固定，模组名称由绑定表提供。

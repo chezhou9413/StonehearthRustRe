@@ -46,7 +46,7 @@ pub fn load(vfs: &ModVfs, registry: &crate::manifest::ModRegistry) -> Result<Vec
     let mut nodes: Vec<EventNode> = Vec::new();
     for pack in vfs.mounted_packs().iter().filter(|pack| pack.namespace != "stonehearth") {
         let path = format!("{}/data/settlement_events.json", pack.namespace);
-        if !pack.is_core && !vfs.contains_file(&path) { continue; }
+        if pack.namespace != "sh_core" && !vfs.contains_file(&path) { continue; }
         let mut doc = registry.load_merged_json(vfs, &path)?;
         let list = if doc.is_object() { doc["nodes"].take() } else { doc };
         let data: Vec<EventNode> = serde_json::from_value(list).map_err(|source| AssetError::Json { uri: path, source })?;

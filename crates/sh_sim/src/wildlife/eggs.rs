@@ -38,21 +38,38 @@ impl EggClock {
 
 impl GameWorld {
     //普通蛋与受精蛋是不同的物品。额外产出的受精蛋由玩家摆放后开始孵化。
-    pub(crate) fn place_poyo_egg(&mut self, cell: glam::IVec3) {
-        let index = self.spawn_critter(CritterKind::Grazing(LivestockKind::Poyo), cell);
-        self.wild_critters[index].growth_left = LivestockKind::Poyo.pasture_definition(&self.resources).stages.growth_hours();
+    pub(crate) fn place_bird_egg(&mut self, owner: u8, uri: &str, cell: glam::IVec3) -> bool {
+        let (bird, duration) = if uri == "stonehearth:poyo:egg" {
+            let stages = &LivestockKind::Poyo.pasture_definition(&self.resources).stages;
+            (CritterKind::Grazing(LivestockKind::Poyo), stages.growth_hours())
+        } else {
+            let Some(data) = &self.resources.vanilla else { return false };
+            let family = &data.animal_products.ostrich_family;
+            if self.resources.get(family.egg).uri != uri { return false; }
+            (CritterKind::OstrichEgg(owner), Self::animal_interval(&mut self.rng_state, family.hatch, 1.0))
+        };
+        let index = self.spawn_critter(bird, cell);
+        self.wild_critters[index].growth_left = duration;
+        true
     }
 
     //波约鸟和鸵鸟在资源恢复时自行下蛋，巨鸭的同名配置位于实体数据而非组件。
     pub(super) fn step_eggs(&mut self) {
+        let Some(data) = self.resources.vanilla.clone() else { return; };
+        let products = &data.animal_products;
         let birds = self.wild_critters.iter().filter_map(|w| match w.kind {
-            CritterKind::Ostrich => Some((w.id, w.pos, true, None, false)),
+            CritterKind::Ostrich => Some((w.id, w.pos, &products.large_eggs, None, false, None)),
+            CritterKind::TownOstrich(owner) if w.growth_left == 0.0 =>
+                Some((w.id, w.pos, &products.large_eggs, None, false, Some(owner))),
+            CritterKind::ShopPet(kind, _) if kind == products.ostrich_family.pet && w.pet_of.is_some() =>
+                Some((w.id, w.pos, &products.ostrich_family.pet_eggs, None, w.pet_malnourished(&self.resources),
+                    self.pet_owner(w).map(|c| c.owner))),
             CritterKind::Grazing(LivestockKind::Poyo) if !w.is_falling_poyo() && w.growth_left <= 0.0 =>
-                Some((w.id, w.pos, false, None, w.pasture_visit.is_some_and(|v| v.released))),
+                Some((w.id, w.pos, &products.eggs, None, w.pasture_visit.is_some_and(|v| v.released), None)),
             _ => None,
         });
         let mut layers: Vec<_> = birds.chain(self.livestock.iter().enumerate().filter_map(|(index, a)| {
-            (a.kind == LivestockKind::Poyo && a.growth_left <= 0.0).then_some((a.id, a.pos, false, Some(index), false))
+            (a.kind == LivestockKind::Poyo && a.growth_left <= 0.0).then_some((a.id, a.pos, &products.eggs, Some(index), false, None))
         })).collect();
         if layers.is_empty() {
             self.wildlife.eggs.clear();
@@ -60,15 +77,13 @@ impl GameWorld {
         }
         layers.sort_unstable_by_key(|entry| entry.0);
         self.wildlife.eggs.retain(|id, _| layers.binary_search_by_key(id, |entry| entry.0).is_ok());
-        let data = self.resources.vanilla.clone().expect("产蛋需要鸟类物种定义");
         let now = self.sim_time;
-        for (id, point, large, index, released) in layers {
-            let rule = if large { &data.animal_products.large_eggs } else { &data.animal_products.eggs };
+        for (id, point, rule, index, inactive, owner) in layers {
             if !self.wildlife.eggs.contains_key(&id) {
                 let interval = self.animal_renewal_hours(rule) * HOUR;
                 self.wildlife.eggs.insert(id, EggClock { interval, next: now + interval, paused: false, cared_for: false });
             }
-            let paused = released || index.is_some_and(|i| self.livestock[i].malnourished(&self.resources));
+            let paused = inactive || index.is_some_and(|i| self.livestock[i].malnourished(&self.resources));
             let cared_for = index.is_some_and(|i| self.livestock[i].care_hours > 0.0);
             let clock = self.wildlife.eggs.get_mut(&id).unwrap();
             let ready = clock.advance(now, paused, cared_for, self.resources.herding.renewal_multiplier);
@@ -78,8 +93,8 @@ impl GameWorld {
             }
             if !ready { continue; }
             //只在产蛋时查一次围栏，走失但仍在册的鸟仍归原牧场，野鸟照常按落点判定。
-            let owner = index.and_then(|i| self.pasture_zones.iter()
-                .find(|p| p.id == self.livestock[i].pasture_id).map(|p| p.owner));
+            let owner = owner.or_else(|| index.and_then(|i| self.pasture_zones.iter()
+                .find(|p| p.id == self.livestock[i].pasture_id).map(|p| p.owner)));
             let pos = Vec3::from_array(point);
             let cell = pos.floor().as_ivec3();
             crate::scheduler::place_owned_resource(self, rule.product.item, cell, None, owner);

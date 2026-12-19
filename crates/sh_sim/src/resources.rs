@@ -6,12 +6,12 @@ use sh_assets::palette::Season;
 
 use crate::jobs::JobId;
 
-//采集点保留原生种类，地标植株额外保留物种编号和转向后的碰撞区。
+//采集点保留原生种类，群系实体按编号读取产物，并保存转向后的占地。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum HarvestKind {
     OakTree(u8),
     BerryBush,
-    Boulder(u8),
+    Boulder { species: u16, collision: Option<[i16; 6]> },
     Silkweed,
     GiftBerry,
     Sugarbell,
@@ -21,6 +21,14 @@ pub enum HarvestKind {
 }
 
 impl HarvestKind {
+    //自然资源和地标都按落地方向旋转占地。
+    pub(crate) fn flora(species: u16, flora: &sh_assets::vanilla::landmarks::LandmarkFlora, yaw: f32) -> Self {
+        let angle = (yaw / std::f32::consts::FRAC_PI_2).round() as i32;
+        let collision = flora.collision[angle.rem_euclid(4) as usize];
+        if flora.pickaxe { return Self::Boulder { species, collision }; }
+        Self::Flora { species, tree: flora.tree, collision }
+    }
+
     //砍伐、风暴、成就和伐木音效共用树木分类。
     pub fn is_tree(self) -> bool {
         matches!(self, Self::OakTree(_) | Self::Flora { tree: true, .. })
@@ -36,16 +44,16 @@ impl HarvestKind {
 
     //同一资源族的变体同时决定场景模型和采集产物。
     pub fn landscape_index(self) -> usize { match self {
-        Self::OakTree(i) => usize::from(i % 3), Self::BerryBush => 3, Self::Silkweed => 4, Self::Boulder(i) => 5 + usize::from(i % 3),
-        Self::Sugarbell => 8, Self::GiftBerry => 9,
-        Self::EvilRoot => 10, Self::Bramble(i) => 11 + i as usize,
-        Self::Flora { species, .. } => usize::from(species),
+        Self::OakTree(i) => usize::from(i % 3), Self::BerryBush => 3, Self::Silkweed => 4,
+        Self::Sugarbell => 5, Self::GiftBerry => 6,
+        Self::EvilRoot => 7, Self::Bramble(i) => 8 + i as usize,
+        Self::Flora { species, .. } | Self::Boulder { species, .. } => usize::from(species),
     } }
 
     //查找当前群系中该采集点对应的实体。
     pub fn landscape(self, resources: &ResourceCatalog, biome: sh_assets::palette::BiomeKind) -> Option<&sh_assets::vanilla::landscape_entities::LandscapeEntity> {
         let data = resources.vanilla.as_ref()?;
-        if let Self::Flora { species, .. } = self {
+        if let Self::Flora { species, .. } | Self::Boulder { species, .. } = self {
             return data.landmarks.flora.get(usize::from(species)).map(|f| &f.node);
         }
         data.landscape_entities[biome as usize].get(self.landscape_index())?.as_ref()
@@ -61,7 +69,7 @@ impl HarvestKind {
             Self::Bramble(0) => "腐化荆棘幼芽",
             Self::Bramble(1 | 2) => "腐化荆棘茎",
             Self::Bramble(_) => "腐化荆棘",
-            HarvestKind::Boulder(_) => "岩石堆",
+            HarvestKind::Boulder { .. } => "岩石堆",
             HarvestKind::Silkweed => "丝绸草",
             Self::Flora { tree, .. } => if tree { "树木" } else { "植株" },
         }
@@ -75,7 +83,7 @@ impl HarvestKind {
             HarvestKind::Sugarbell => "sugarbell",
             Self::EvilRoot => "root_of_evil",
             Self::Bramble(_) => "bramble",
-            HarvestKind::Boulder(_) => "boulder",
+            HarvestKind::Boulder { .. } => "boulder",
             HarvestKind::Silkweed => "silkweed",
             Self::Flora { tree, .. } => if tree { "tree" } else { "plant" },
         }
@@ -88,9 +96,8 @@ impl HarvestKind {
             Self::OakTree(_) => catalog.wood,
             Self::BerryBush | Self::GiftBerry => catalog.berry,
             Self::Sugarbell => catalog.find("stonehearth:food:sugar:sugarbell_basket").expect("糖铃花采集物未登记"),
-            Self::Boulder(_) => catalog.stone,
             Self::Silkweed => catalog.fiber,
-            Self::EvilRoot | Self::Bramble(_) | Self::Flora { .. } => return None,
+            Self::EvilRoot | Self::Bramble(_) | Self::Flora { .. } | Self::Boulder { .. } => return None,
         })
     }
 
@@ -117,12 +124,10 @@ impl HarvestKind {
             HarvestKind::OakTree(1) => 9,
             HarvestKind::OakTree(_) => 12,
             HarvestKind::BerryBush | HarvestKind::GiftBerry | HarvestKind::Sugarbell => 1,
-            HarvestKind::Boulder(2) => 12,
-            HarvestKind::Boulder(_) => 6,
             HarvestKind::Silkweed => 1,
             Self::EvilRoot => 3,
             Self::Bramble(i) => if i >= 3 { 2 } else { 1 },
-            Self::Flora { .. } => 1,
+            Self::Flora { .. } | Self::Boulder { .. } => 1,
         }
     }
 
@@ -147,10 +152,8 @@ impl HarvestKind {
         match self {
             HarvestKind::OakTree(_) => Some((IVec3::new(-2, 0, -2), IVec3::new(3, 12, 3))),
             HarvestKind::BerryBush | HarvestKind::GiftBerry => Some((IVec3::new(-1, 0, -1), IVec3::new(1, 2, 1))),
-            HarvestKind::Boulder(2) => Some((IVec3::new(-1, 0, -1), IVec3::new(2, 4, 2))),
-            HarvestKind::Boulder(_) => Some((IVec3::new(-1, 0, -1), IVec3::new(1, 2, 1))),
             HarvestKind::Sugarbell | HarvestKind::Silkweed | Self::EvilRoot | Self::Bramble(_) => None,
-            Self::Flora { collision, .. } => collision.map(|b| {
+            Self::Flora { collision, .. } | Self::Boulder { collision, .. } => collision.map(|b| {
                 let [x, y, z, u, v, w] = b.map(i32::from);
                 (IVec3::new(x, y, z), IVec3::new(u, v, w))
             }),
@@ -164,7 +167,7 @@ impl HarvestKind {
 
     //开采石堆使用矿镐。
     pub fn uses_pickaxe(self) -> bool {
-        matches!(self, HarvestKind::Boulder(_))
+        matches!(self, HarvestKind::Boulder { .. })
     }
 }
 
@@ -200,7 +203,7 @@ impl HarvestNode {
     pub fn can_harvest(&self, resources: &ResourceCatalog) -> bool {
         if self.depleted { return false; }
         match self.kind {
-            HarvestKind::Flora { species, .. } => resources.vanilla.as_ref()
+            HarvestKind::Flora { species, .. } | HarvestKind::Boulder { species, .. } => resources.vanilla.as_ref()
                 .is_some_and(|v| v.landmarks.flora[usize::from(species)].harvestable),
             _ => true,
         }
@@ -419,11 +422,11 @@ impl CombatEffect {
     }
 }
 
-// 模拟层向客户端与 Lua 脚本层发出的语义事件（保持模拟核心零音频/渲染依赖）
+//模拟层向客户端与模组发出的语义事件。
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum SimEvent {
-    HarvestHit { pos: Vec3, yaw: f32, citizen_id: u32, kind: HarvestKind },
-    HarvestComplete { pos: Vec3, kind: HarvestKind, berry_sound: bool },
+    HarvestHit { pos: Vec3, yaw: f32, citizen_id: u32, pickaxe: bool },
+    HarvestComplete { owner: u8, pos: Vec3, kind: HarvestKind, berry_sound: bool },
     ItemPickedUp { pos: Vec3 },
     ItemDelivered { pos: Vec3, kind: ResourceId, animated: bool },
     TerrainDug { pos: Vec3 },
@@ -434,7 +437,7 @@ pub enum SimEvent {
     FarmHoeSwing { pos: Vec3, yaw: f32, race: crate::CitizenRace, same_cell: bool },
     FarmSoilTilled { pos: Vec3 },
     FarmCropPlanted { pos: Vec3, crop: CropId },
-    FarmCropGrown { pos: Vec3, crop: CropId, mature: bool },
+    FarmCropGrown { owner: u8, pos: Vec3, crop: CropId, mature: bool },
     FarmCropHarvested { pos: Vec3, crop: CropId, owner: u8, citizen_id: u32 },
     //记录落锤时的朝向和轨道起点，消息到达时居民可能已转身或离开。
     BuildHammerHit { pos: Vec3, yaw: f32, at: f32, is_stone: bool },
@@ -463,7 +466,7 @@ pub enum SimEvent {
     DragonDeparture { pos: Vec3 },
     CryptGuards { pos: Vec3 },
     UndeadDissolve { pos: Vec3 },
-    StoryPetArrived { pos: Vec3 },
+    StoryArrival { pos: Vec3 },
     JackoTransformed { pos: Vec3 },
     JackoSwipe { pos: Vec3, sound: u64 },
     CitizenLevelUp { citizen_id: u32, pos: Vec3, level: u8, owner: u8, job: JobId },
@@ -487,6 +490,7 @@ pub enum SimEvent {
     WeatherChanged { weather_idx: u8 },
     LightningStrike { pos: Vec3, corrupted: bool, ground: bool, alternate: bool },
     VictoryFireworks { pos: Vec3 },
+    TownUpgradeEffect { pos: Vec3, effect: usize },
     TitanDissolved { pos: Vec3 },
     TentacleClose { pos: Vec3 },
     TentacleDeath { pos: Vec3, vanished: bool },
@@ -494,7 +498,7 @@ pub enum SimEvent {
     TitanWardPulse { pos: Vec3, kind: ResourceId, hit: bool },
     TownTierUp { pos: Vec3, owner: u8, tier: u8 },
     HearthBlessed { pos: Vec3 },
-    BannerPlaced { pos: Vec3 },
+    BannerPlaced { pos: Vec3, owner: u8 },
     QuestAccepted { quest_id: u32, pos: Vec3, owner: u8 },
     QuestCompleted { quest_id: u32, pos: Vec3, is_epic: bool, owner: u8 },
     QuestFailed { quest_id: u32, owner: u8 },
@@ -534,7 +538,7 @@ impl SimEvent {
             | Self::ShelfSale { pos } | Self::TravelerDeparted { pos }
             | Self::JackoTransformed { pos } | Self::JackoSwipe { pos, .. }
             | Self::CryptGuards { pos } | Self::UndeadDissolve { pos }
-            | Self::DragonDeparture { pos } | Self::StoryPetArrived { pos }
+            | Self::DragonDeparture { pos } | Self::StoryArrival { pos }
             | Self::CitizenDispatch { pos } | Self::BuildingCompleted { pos, .. } | Self::CitizenPromoted { pos, .. } | Self::CitizenLevelUp { pos, .. }
             | Self::ClericHealed { pos, .. } | Self::EnemyHealed { pos, .. } | Self::UndeadInfection { pos, .. }
             | Self::ClericPulse { pos } | Self::SummonStonePlaced { pos }
@@ -543,7 +547,8 @@ impl SimEvent {
             | Self::AnimalRenewed { pos } | Self::TrapperWork { pos, .. } | Self::TrapHarvest { pos } | Self::GolemUndeployed { pos }
             | Self::TonicUsed { pos, .. }
             | Self::TownTierUp { pos, .. } | Self::HearthBlessed { pos }
-            | Self::BannerPlaced { pos } | Self::TitanRelic { pos, .. } => Some(pos),
+            | Self::TownUpgradeEffect { pos, .. } | Self::VictoryFireworks { pos }
+            | Self::BannerPlaced { pos, .. } | Self::TitanRelic { pos, .. } => Some(pos),
             _ => None,
         }
     }

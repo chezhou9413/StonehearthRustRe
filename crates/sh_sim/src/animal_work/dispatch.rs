@@ -122,15 +122,28 @@ pub(super) fn feed(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool 
     false
 }
 
-//优先喂食再屠宰、寻回与剪毛。补栏只补到最低种群，空余容量留给牧场繁殖。
-pub(crate) fn dispatch(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool {
+//牧场工作按喂食与屠宰、寻回、剪毛与补栏三档参与居民派工。
+#[derive(Clone, Copy)]
+pub(crate) enum HerdWork {
+    FeedAndButcher,
+    ReturnStrays,
+    ShearAndStock,
+}
+
+//只检查当次选中的工序，不提前占用牧场和野生动物。
+pub(crate) fn dispatch(world: &mut GameWorld, i: usize, kind: HerdWork, budget: &mut usize) -> bool {
     if world.citizens[i].carrying.is_some() || world.citizens[i].carrying_reserve.is_some() { return false; }
-    if feed(world, i, budget)
-        || visit_stock(world, i, budget, |a, r| (a.slaughter_marked && !a.malnourished(r)).then_some(Action::Butcher(a.id)))
-        || visit_stock(world, i, budget, |a, _| a.stray.then_some(Action::Approach(a.id)))
-        || visit_stock(world, i, budget, |a, r| a.wool_ready(r).then_some(Action::Shear(a.id))) {
-        return true;
+    match kind {
+        HerdWork::FeedAndButcher => feed(world, i, budget)
+            || visit_stock(world, i, budget, |a, r| (a.slaughter_marked && !a.malnourished(r)).then_some(Action::Butcher(a.id))),
+        HerdWork::ReturnStrays => visit_stock(world, i, budget, |a, _| a.stray.then_some(Action::Approach(a.id))),
+        HerdWork::ShearAndStock => visit_stock(world, i, budget, |a, r| a.wool_ready(r).then_some(Action::Shear(a.id)))
+            || collect_stock(world, i, budget),
     }
+}
+
+//只补到最低种群，空余容量留给牧场繁殖。
+fn collect_stock(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool {
     if *budget == 0 { return false; }
     let c = &world.citizens[i];
     let (who, owner, start) = (c.id, c.owner, c.cell_pos());

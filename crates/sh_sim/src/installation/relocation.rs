@@ -129,8 +129,7 @@ impl GameWorld {
             crate::world_gameplay::traits::plant_contact(self, i);
         }
         let mut installed = true;
-        if uri == "stonehearth:poyo:egg" {
-            self.place_poyo_egg(cell);
+        if self.place_bird_egg(owner, &uri, cell) {
             self.remove_furniture_raw(fidx);
         } else if let Some(rid) = self.resources.find(&uri) && let Some(species) = self.sapling_species(rid) {
             //运送途中地面可能已被挖空。保留退回实物所需的交付信息，验证通过才消耗蓝图。

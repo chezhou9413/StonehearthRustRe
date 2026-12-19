@@ -43,6 +43,11 @@ struct Swipe {
 }
 
 impl Visits {
+    //同名来客按实体编号区分所属城镇。
+    pub fn has_cat(&self, id: u32) -> bool {
+        self.cats.iter().flatten().any(|c| c.id == id)
+    }
+
     //选中来客时显示剩余交谈次数或守护情况。
     pub fn cat_status(&self, id: u32) -> Option<String> {
         let cat = self.cats.iter().flatten().find(|c| c.id == id)?;
@@ -90,37 +95,40 @@ impl GameWorld {
     }
 
     //按原版两种来客的独立上限与期限登记，不占用居民的宠物名额。
-    pub(super) fn visit_cat(&mut self, index: usize, now: f32) {
-        let radius = 15.0 + self.next_rand_f32() * 35.0;
-        let Some(pos) = self.origin_reachable_by(radius, |c| c.owner == 0) else { return };
+    pub(super) fn visit_cat(&mut self, owner: u8, index: usize, now: f32) {
+        let rules = self.resources.vanilla.as_ref().expect("访客猫需要战役定义").visits.cats;
+        let [min, max] = rules.spawn_range;
+        let radius = f32::from(min) + self.next_rand_f32() * f32::from(max - min);
+        let Some(pos) = self.origin_reachable_by(owner, radius) else { return };
         let (kind, days, note) = if index == 0 {
-            (CritterKind::Jacko, 7.0, "镇上发生战斗时，它会化身守护兽。")
+            (CritterKind::Jacko, rules.jacko_days, "镇上发生战斗时，它会化身守护兽。")
         } else {
-            self.campaigns.visits.koda_chats = self.citizens.iter().filter(|c| c.owner == 0).count().min(10);
-            (CritterKind::Koda, 4.0, "它会找居民聊天，聊够了就会告辞。")
+            self.town_mut(owner).story.visits.koda_chats = self.citizens.iter().filter(|c| c.owner == owner)
+                .take(rules.koda_conversations).count();
+            (CritterKind::Koda, rules.koda_days, "它会找居民聊天，聊够了就会告辞。")
         };
-        let id = self.spawn_story_pet(kind, pos);
-        self.campaigns.visits.cat_seen[index] = true;
-        self.campaigns.visits.cats[index] = Some(Cat { id, until: now + days * 24.0, leaving: None, guardian: None });
-        self.push_story_bulletin_at(BulletinKind::Info, format!("{}造访营地", kind.label()),
+        let id = self.spawn_story_pet(owner, kind, pos);
+        self.town_mut(owner).story.visits.cat_seen[index] = true;
+        self.town_mut(owner).story.visits.cats[index] = Some(Cat { id, until: now + f32::from(days) * 24.0, leaving: None, guardian: None });
+        self.push_story_bulletin_at(owner, BulletinKind::Info, format!("{}造访营地", kind.label()),
             format!("它最多会停留 {days} 天。{note}"), "营地居民", "", None, Vec::new(), Some(pos));
     }
 
     //战斗结束或交谈次数用完时走向城外，四小时内走不到才直接离开。
-    pub(super) fn step_visiting_cats(&mut self, now: f32, dt: f32) {
+    pub(super) fn step_visiting_cats(&mut self, owner: u8, now: f32, dt: f32) {
         for index in 0..2 {
-            let Some(mut cat) = self.campaigns.visits.cats[index] else { continue };
+            let Some(mut cat) = self.town(owner).story.visits.cats[index] else { continue };
             let Some(wi) = self.wild_critters.iter().position(|w| w.id == cat.id) else {
-                self.campaigns.visits.cats[index] = None;
-                if index == 1 { self.campaigns.visits.koda_chats = 0; }
+                self.town_mut(owner).story.visits.cats[index] = None;
+                if index == 1 { self.town_mut(owner).story.visits.koda_chats = 0; }
                 continue;
             };
             let at = standing_cell(Vec3::from_array(self.wild_critters[wi].pos));
             let dead = cat.guardian.is_some_and(|g| g.hp <= 0.0);
             if dead || cat.leaving.is_some_and(|dest| dest == at || now >= cat.until) {
                 self.wild_critters.swap_remove(wi);
-                self.campaigns.visits.cats[index] = None;
-                if index == 1 { self.campaigns.visits.koda_chats = 0; }
+                self.town_mut(owner).story.visits.cats[index] = None;
+                if index == 1 { self.town_mut(owner).story.visits.koda_chats = 0; }
                 continue;
             }
             //出爪前先推进上一段动作，起手当步保留第零帧。
@@ -133,15 +141,15 @@ impl GameWorld {
                 }
             } else {
                 let finished = now >= cat.until || if index == 1 {
-                    if self.campaigns.visits.koda_chats > 0 { self.step_koda_chat(wi, dt); }
-                    self.campaigns.visits.koda_chats == 0
+                    if self.town(owner).story.visits.koda_chats > 0 { self.step_koda_chat(owner, wi, dt); }
+                    self.town(owner).story.visits.koda_chats == 0
                 } else if let Some(g) = &mut cat.guardian {
-                    if self.town(0).in_combat() {
-                        self.protect_with_jacko(g, wi, now, dt);
+                    if self.town(owner).in_combat() {
+                        self.protect_with_jacko(owner, g, wi, now, dt);
                         false
                     } else { true }
                 } else {
-                    self.wait_with_jacko(wi, dt);
+                    self.wait_with_jacko(owner, wi, dt);
                     false
                 };
                 if finished {
@@ -156,17 +164,18 @@ impl GameWorld {
             let speed = if cat.guardian.is_some() { self.guardian_form().speed * crate::animal_work::SPEED_UNIT } else { 3.0 };
             let w = &mut self.wild_critters[wi];
             w.moving = !w.path.is_empty() && step_along_voxel_path(&self.terrain, &mut w.pos, &mut w.yaw, &mut w.path, speed, dt);
-            self.campaigns.visits.cats[index] = Some(cat);
+            self.town_mut(owner).story.visits.cats[index] = Some(cat);
         }
     }
 
     //变身前在营地周围等候，交战事件到达后再前往遇袭地点。
-    fn wait_with_jacko(&mut self, wi: usize, dt: f32) {
+    fn wait_with_jacko(&mut self, owner: u8, wi: usize, dt: f32) {
+        let home = self.player_camp(owner);
         let w = &mut self.wild_critters[wi];
         let p = Vec3::from_array(w.pos);
         w.idle_timer -= dt;
-        if p.distance_squared(self.camp_center) > 36.0 && w.path.is_empty() && w.idle_timer <= 0.0 {
-            let cells = adjacent_preferred_cells(&self.terrain, standing_cell(self.camp_center));
+        if p.distance_squared(home) > 36.0 && w.path.is_empty() && w.idle_timer <= 0.0 {
+            let cells = adjacent_preferred_cells(&self.terrain, standing_cell(home));
             if let Some(path) = find_path_to_any(&self.terrain, standing_cell(p), &cells) { w.path = path.into(); }
             w.idle_timer = 4.0;
         }

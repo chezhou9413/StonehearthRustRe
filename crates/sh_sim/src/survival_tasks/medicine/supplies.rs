@@ -86,7 +86,7 @@ pub(super) fn route(world: &GameWorld, i: usize, patient: usize, bed_id: Option<
     let missing = if downed { world.resources.max_guts() - p.guts } else { p.max_hp - p.hp };
     let bedside = if let Some(id) = bed_id {
         let bed = super::recovery_bed(world, patient)?;
-        if bed.id != id || bed.should_restock || world.fixture_relocating(id) || world.dismantling_fixture(bed) {
+        if bed.id != id || bed.should_restock || world.dismantling_fixture(bed) {
             return None;
         }
         let goals = world.installation_stands(bed);

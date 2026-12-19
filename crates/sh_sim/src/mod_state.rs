@@ -26,7 +26,7 @@ pub struct ModState {
     pub component_events: Vec<crate::mod_components::Change>,
     pub actions: Vec<(u8, String, String, i64)>,
     pub timers: BTreeMap<u64, Vec<ModTimer>>,
-    pub stories: Vec<String>,
+    pub stories: Vec<(u8, String)>,
     //已送到工作点的原料由权威端保管，客户端只同步任务中的送达数量。
     pub work_inputs: BTreeMap<u32, Vec<crate::storage::CarriedItem>>,
 }

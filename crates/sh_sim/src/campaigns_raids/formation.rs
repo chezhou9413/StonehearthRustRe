@@ -2,7 +2,13 @@ use glam::{IVec3, Vec3};
 use sh_assets::vanilla::raids::{Departure, Group, Party, PartyRole};
 use crate::{BulletinKind, GameWorld, MonsterKind};
 use crate::campaigns_orcs::orc_kind;
-use super::{Raid, SIM_SECONDS_PER_HOUR, Warband};
+use super::{PendingRaid, Raid, SIM_SECONDS_PER_HOUR, Warband};
+
+//编队最外缘为组中心的偏移加散开半径。
+fn spread(party: &Party) -> i32 {
+    party.groups.iter().map(|g| g.offset[0].abs().max(g.offset[1].abs()) + g.radius).max()
+        .expect("袭击编队至少有一组成员")
+}
 
 //骨架由种群决定，具体属性、掉落和装备按成员的调校模板读取。
 fn kind(role: PartyRole) -> MonsterKind {
@@ -38,22 +44,23 @@ impl GameWorld {
         unreachable!("袭击编队权重总和与候选集一致")
     }
 
-    //手动召袭显示结果，自然袭击由首次目击的小队成员触发警报。
+    //手动召袭先检查一批位置，尚未找到入口时和自然袭击一起排队。
     pub(super) fn send_ambient_party(&mut self, owner: u8, tier: usize, manual: Option<String>) {
         let data = self.resources.vanilla.clone().expect("袭击需要编队数据");
-        let choice = self.choose_ambient(&data.raid_parties.tiers[tier].choices);
-        let result = choice.and_then(|party| self.deploy_ambient_party(owner, party, manual.is_some(), data.raid_parties.departure));
-        let Some(metric) = manual else { return };
-        let (title, text, point) = if let Some((wave, count, pos)) = result {
-            (format!("敌袭警报 · 第 {wave} 波"),
-                format!("本城{metric}，召来第 {} 档袭击，共 {count} 名敌人。", tier + 1), Some(pos))
-        } else {
-            let reason = if let Some(p) = choice {
-                let [near, far] = p.distance;
-                format!("距本城 {near} 至 {far} 格的荒野中没有足够空间让整队抵达。")
-            } else { "当前群系或时段没有可出发的队伍。".to_owned() };
-            ("袭击者无法抵达".to_owned(), reason, None)
+        let Some(party) = self.choose_ambient(&data.raid_parties.tiers[tier].choices) else {
+            if manual.is_some() {
+                self.report_raid(owner, "袭击者无法抵达".into(), "当前群系或时段没有可出发的队伍。".into(), None);
+            }
+            return;
         };
+        let immediate = manual.is_some() && self.campaigns.raid_searches.is_empty();
+        let announcement = manual.map(|metric| format!("本城{metric}，召来第 {} 档袭击", tier + 1));
+        self.queue_raid_search(owner, Some((tier, party.key.clone())), announcement);
+        if immediate { self.advance_raid_search(); }
+    }
+
+    //仅向发起召袭的玩家报告最终结果，自然袭击仍由首次目击触发警报。
+    fn report_raid(&mut self, owner: u8, title: String, text: String, point: Option<[f32; 3]>) {
         let category = if point.is_some() { BulletinKind::Alert } else { BulletinKind::Info };
         let id = self.push_bulletin(category, title, text, None, Vec::new());
         if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
@@ -62,14 +69,49 @@ impl GameWorld {
         }
     }
 
+    //队伍只抽取一次。多次森林反击分别排队，不能覆盖尚未完成的选址。
+    pub(super) fn queue_raid_search(&mut self, owner: u8, party: Option<(usize, String)>, announcement: Option<String>) {
+        self.campaigns.raid_searches.push_back(PendingRaid {
+            owner, party, announcement, search: crate::encounter_ground::OutskirtsSearch::new(),
+        });
+    }
+
+    //每步只推进一个在线城镇的队伍，末尾续排。读档和重连时从剩余次数继续。
+    pub(super) fn advance_raid_search(&mut self) {
+        let queue = &mut self.campaigns.raid_searches;
+        let Some(index) = queue.iter().position(|r|
+            self.players.iter().any(|p| p.player_id == r.owner && p.online && p.is_camp_placed)) else { return };
+        let mut req = queue.remove(index).expect("选址队伍仍在队列中");
+        let data = self.resources.vanilla.clone().expect("袭击需要编队数据");
+        let rules = &data.raid_parties;
+        let (party, departure) = if let Some((tier, key)) = &req.party {
+            let Some(party) = rules.tiers.get(*tier).and_then(|t| t.choices.iter().find(|p| &p.key == key)) else {
+                log::error!("城镇 {} 的待出发袭击缺少第 {} 档编队 {key}", req.owner, tier + 1);
+                return;
+            };
+            (party, rules.departure)
+        } else { (&rules.forest.wrath, rules.forest.departure) };
+        if let Some(origin) = req.search.entrance(self, req.owner, party.distance, spread(party))
+            && let Some((wave, count, pos)) = self.deploy_ambient_party(req.owner, party, origin, req.announcement.is_some(), departure) {
+            if let Some(text) = req.announcement {
+                self.report_raid(req.owner, format!("敌袭警报 · 第 {wave} 波"), format!("{text}，共 {count} 名敌人。"), Some(pos));
+            }
+            return;
+        }
+        if req.search.pending() {
+            self.campaigns.raid_searches.push_back(req);
+        } else if req.announcement.is_some() {
+            let [near, far] = party.distance;
+            self.report_raid(req.owner, "袭击者无法抵达".into(),
+                format!("领地外 {near} 至 {far} 格内没有适合整队集结并通往本城的空地。"), None);
+        } else {
+            log::debug!("城镇 {} 未找到可供 {} 进攻的连通地面", req.owner, party.key);
+        }
+    }
+
     //先为整队分配连通且不重叠的地面，所有成员都有落点后才建立波次。
-    pub(super) fn deploy_ambient_party(&mut self, owner: u8, party: &Party, manual: bool,
+    fn deploy_ambient_party(&mut self, owner: u8, party: &Party, origin: IVec3, manual: bool,
         departure: Departure) -> Option<(u32, usize, [f32; 3])> {
-        self.topology.ensure_fresh(&mut self.terrain);
-        let regions: Vec<_> = self.citizens.iter().filter(|c| c.owner == owner && !c.is_incapacitated())
-            .map(|c| self.topology.region_of(c.cell_pos())).filter(|&region| region != 0).collect();
-        if regions.is_empty() { return None; }
-        let origin = self.pillage_site(owner, party.distance, &regions)?;
         let region = self.topology.region_of(origin);
         let destination = self.pillage_site(owner, party.pillage, &[region])?;
         let run = self.town(owner).raid_runs.get(&party.key).copied().unwrap_or(0) + 1;

@@ -1,6 +1,8 @@
 mod blessings;
 mod cheer;
 mod letters;
+mod party;
+mod ceremony;
 mod progression;
 mod stock;
 mod trials;
@@ -12,68 +14,13 @@ use crate::combat::MonsterKind;
 use crate::ecology::BulletinKind;
 use crate::world::GameWorld;
 
-//晋升庆典绑定当时选择的实体，避免同名纪念碑全部获得祝福。
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct TownCeremony {
-    at: f32,
-    target: u32,
-    hearth: bool,
-    uri: String,
-}
+pub use ceremony::TownCeremony;
 
 impl GameWorld {
-    //只保护晋升时已选中的那一座纪念碑，其他同名摆件仍可收起和搬迁。
-    pub fn ceremony_monument(&self, id: u32) -> bool {
-        self.campaigns.ceremonies.iter().any(|c| !c.hearth && c.target == id)
-    }
-
-    //整栋拆除也会移走图纸中的固定配件，需等本次庆典完成。
-    pub fn ceremony_in_building(&self, site: u32) -> bool {
-        self.campaigns.ceremonies.iter().any(|c| !c.hearth && self.furniture.iter()
-            .any(|f| f.id == c.target && f.building_id == Some(site)))
-    }
-
     //试炼、镜头定位和庆典选用同一件仍在原位的纪念碑。
     pub fn trial_monument(&self, owner: u8, uri: &str) -> Option<&crate::PlacedFurniture> {
         self.furniture.iter().find(|f| f.owner == owner && f.built && f.uri == uri && !f.should_restock
             && !self.fixture_relocating(f.id) && !self.dismantling_fixture(f))
-    }
-
-    //把庆典、灯光和粒子锚定在同一件实物上。
-    pub(crate) fn schedule_ceremony(&mut self, owner: u8, tier: u8, path: u8, center: glam::Vec3) -> glam::Vec3 {
-        let trial = self.town_trial(owner, tier, path);
-        let (target, pos) = if tier == 2 {
-            let Some(prop) = self.props.iter().find(|p| p.kind == crate::PropKind::Firepit
-                && p.owner == owner) else { return center };
-            (prop.id, prop.pos)
-        } else {
-            let Some(monument) = self.trial_monument(owner, &trial.old_facility_uri) else { return center };
-            (monument.id, monument.pos)
-        };
-        let uri = trial.new_facility_uri.clone();
-        self.campaigns.ceremonies.push(TownCeremony { at: self.sim_time + 10.25, target, hearth: tier == 2, uri });
-        pos
-    }
-
-    //使用与原版纪念碑粒子相同的模拟时钟，在第 10.25 秒更换模型或点亮神龛。
-    pub(crate) fn step_ceremonies(&mut self) {
-        while let Some(i) = self.campaigns.ceremonies.iter().position(|c| self.sim_time >= c.at) {
-            let change = self.campaigns.ceremonies.swap_remove(i);
-            if change.hearth {
-                if let Some(prop) = self.props.iter_mut().find(|p| p.id == change.target) {
-                    if let Some(id) = self.resources.find(&change.uri) {
-                        prop.scale = self.resources.get(id).scale;
-                    }
-                    prop.fire = crate::firepit::FireState::from_entity(&self.resources, &change.uri);
-                    prop.hearth_uri = Some(change.uri);
-                }
-            } else if let Some(f) = self.furniture.iter_mut().find(|f| f.id == change.target && f.built) {
-                f.uri = change.uri;
-                f.init_storage(&self.resources);
-            }
-            self.rev_world_state = self.rev_world_state.wrapping_add(1);
-            self.ledger.mark_dirty();
-        }
     }
 
     //只登记已成交金额，利息、宝物及任务赠金不计为交易。

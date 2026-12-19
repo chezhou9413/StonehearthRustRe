@@ -6,7 +6,7 @@ use super::super::{aid, recovery, recovery_bed};
 //日常派工只从空闲居民中选人，优先救助仍在流失意志的伤员。
 pub(super) fn dispatch(world: &mut GameWorld, i: usize) -> bool {
     let r = &world.citizens[i];
-    if aid::aid_rank(world, i) != Some(0) || !crate::ai::JobCapabilities::for_citizen(world, r).rescue {
+    if aid::aid_rank(world, i, false) != Some(0) || !crate::ai::JobCapabilities::for_citizen(world, r).rescue {
         return false;
     }
     let mut candidates = Vec::new();
@@ -23,7 +23,8 @@ pub(super) fn dispatch(world: &mut GameWorld, i: usize) -> bool {
 
 //两段路线都能走通才暂停原工作，未派成时保留旧路径、原料和工位。
 pub(in crate::survival_tasks) fn send_rescuer(world: &mut GameWorld, i: usize, j: usize) -> bool {
-    let start = world.citizens[i].cell_pos();
+    //先从实际下床格试算路线，床身有碰撞，不能拿躺卧位置作为寻路起点。
+    let Some(start) = world.departure_cell(i) else { return false; };
     let goals = adjacent_or_self_cells(&world.terrain, world.citizens[j].cell_pos());
     if !world.topology.any_connected(start, &goals) { return false; }
     let Some(path) = find_path_to_any(&world.terrain, start, &goals) else { return false };
@@ -36,9 +37,7 @@ pub(in crate::survival_tasks) fn send_rescuer(world: &mut GameWorld, i: usize, j
         interrupt_citizen_task(world, i, false);
     }
     world.citizens[j].rescue_reserved_by = Some(rescuer_id);
-    if let Some(id) = bed_id {
-        world.furniture.iter_mut().find(|f| f.id == id).unwrap().occupant_citizen = Some(rescuer_id);
-    }
+    if let Some(id) = bed_id { super::super::reserve_bed(world, id, rescuer_id); }
     world.citizens[i].path = path.into();
     world.citizens[i].task = CitizenTask::Rescue {
         target_citizen_id, stage: 0, bed_id, dest_cell, remaining,

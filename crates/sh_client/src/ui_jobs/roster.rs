@@ -74,6 +74,48 @@ fn toggle(f: &mut WorkOrderFlags, index: usize) {
     *value = !*value;
 }
 
+//档案和名册共用同一组个人分工。城镇暂停只影响实际派工，保留个人勾选。
+fn work_checkbox(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
+    c: &Citizen, column: usize, allowed: bool, label: &str, actions: &mut UiActions) {
+    let owned = c.owner == world.viewer;
+    if !allowed || !owned { ui.disable(); }
+    let mut checked = allowed && flags(c.work_orders)[column];
+    let response = checkbox(ui, tex, assets, label, &mut checked);
+    if response.changed() {
+        let mut work = c.work_orders;
+        toggle(&mut work, column);
+        actions.set_citizen_work_orders = Some((c.id, work));
+        actions.clicked_ui = true;
+    }
+    if !owned || !allowed {
+        response.on_disabled_hover_text(if !owned { "只能调整本城居民的分工" }
+            else if world.on_expedition(c) { "已加入远征队，等待启程" }
+            else if column == 3 && c.working_for.is_some() { "外援期间无法执行本职工作" }
+            else { "该职业不能执行此类工作" });
+    } else if response.hovered() {
+        if column == 3 && c.job.is_combat() {
+            response.on_hover_text(combat_work_hint(world, c));
+        } else if !flags(world.town(c.owner).work_enabled)[column] {
+            response.on_hover_text("全镇已暂停，个人分工将在恢复后生效");
+        } else if !flags(c.town_work_orders(world))[column] {
+            response.on_hover_text("受雇城镇已暂停这项工作，恢复后按个人分工执行");
+        } else {
+            response.on_hover_text(work_hint(world, column));
+        }
+    }
+}
+
+//个人档案沿用名册列序，小窗口按可用宽度换行。
+pub(crate) fn personal_orders(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
+    world: &GameWorld, c: &Citizen, actions: &mut UiActions) {
+    let options = flags(c.work_options(world));
+    ui.horizontal_wrapped(|ui| {
+        for (j, name) in TASKS.into_iter().enumerate() {
+            ui.scope(|ui| work_checkbox(ui, tex, assets, world, c, j, options[j], name, actions));
+        }
+    });
+}
+
 //本人和其他城镇按玩家名区分，沿用联机分配的玩家颜色。
 fn employer<'a>(world: &'a GameWorld, c: &Citizen) -> (&'a str, Color32) {
     if let Some(p) = world.players.iter().find(|p| p.player_id == c.work_player()) {
@@ -147,6 +189,7 @@ pub(super) fn draw(
         .filter(|c| c.owner == owner && c.race != CitizenRace::Construct)
         .map(|citizen| RowEntry {
             citizen,
+            options: flags(citizen.work_options(world)),
             job_label: world.job_label(citizen),
             activity: citizen.status_text(&world.resources),
         })
@@ -354,30 +397,15 @@ pub(super) fn draw(
                             .on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
                         choose_player(ui, tex, assets, world, owner, Some(c), response, actions);
                     }
-                    let options = flags(c.work_options(world));
+                    let active = flags(c.town_work_orders(world));
                     for j in 0..4 {
                         let slot = cell(r, 8 + j);
-                        if !flags(enabled)[j] {
+                        if !active[j] {
                             ui.painter().rect_filled(slot, 0.0, Color32::from_rgba_unmultiplied(255, 0, 0, 28));
                         }
                         let rect = Rect::from_center_size(slot.center(), Vec2::splat(32.0));
                         let mut sub = ui.new_child(egui::UiBuilder::new().id_salt((c.id, j)).max_rect(rect));
-                        if !options[j] { sub.disable(); }
-                        let mut check = options[j] && flags(c.work_orders)[j];
-                        let resp = checkbox(&mut sub, tex, assets, "", &mut check);
-                        if resp.changed() {
-                            let mut work = c.work_orders;
-                            toggle(&mut work, j);
-                            actions.set_citizen_work_orders = Some((c.id, work));
-                            actions.clicked_ui = true;
-                        }
-                        if !options[j] {
-                            resp.on_disabled_hover_text(if world.on_expedition(c) { "已加入远征队，等待启程" }
-                                else if j == 3 && c.working_for.is_some() { "外援期间无法执行本职工作" }
-                                else { "该职业不能执行此类工作" });
-                        } else if j == 3 && c.job.is_combat() && resp.hovered() {
-                            resp.on_hover_text(combat_work_hint(world, c));
-                        } else if !flags(enabled)[j] { resp.on_hover_text("全镇已暂停，个人分工将在恢复后生效"); }
+                        work_checkbox(&mut sub, tex, assets, world, c, j, entry.options[j], "", actions);
                     }
                 });
             }

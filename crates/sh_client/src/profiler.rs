@@ -21,6 +21,7 @@ pub(crate) struct Monitor {
     between_frames: Option<profile::Span<'static>>,
     report: Report,
     latest: Summary,
+    history: std::collections::VecDeque<u64>,
     pending: Option<Action>,
     message: String,
     tab: usize,
@@ -35,6 +36,7 @@ pub(crate) struct Monitor {
 struct Recording {
     frames: Frames,
     recent: Frames,
+    frame_times_ns: Vec<u64>,
     totals: Batch,
     names: HashMap<u32, String>,
     samples: HashMap<Arc<str>, Stat>,
@@ -59,7 +61,7 @@ impl Monitor {
         let mut report = Report {
             version: env!("CARGO_PKG_VERSION"), gpu: gpu.to_owned(),
             timeline: path.file_name().unwrap().to_string_lossy().into_owned(),
-            notes: "区间耗时为墙钟时间，含子调用。self_ms 只扣除同线程已计时的子调用。并行时长不能相加推算帧长。居民按阶段调用统计。主线程采样显示命中数和估算时长，内联代码归入所在函数。时间线统计使用纳秒，分位数超过 1000ms 记为 1000.1。", ..Default::default()
+            notes: "区间耗时含子调用。self_ms 扣除同线程已计时的子调用。并行时长不能相加推算帧长。主线程采样显示命中数和估算时长。Low 取最慢的相应比例帧数向上取整，除以这些帧的总秒数。逐帧间隔和水石计时使用纳秒。水石按实体编号和坐标拆分，drain 表示抽水，visited 统计搜索处理的格数。", ..Default::default()
         };
         #[cfg(all(windows, target_arch = "x86_64"))]
         let sampler = match sampling::Sampler::start() {
@@ -68,10 +70,11 @@ impl Monitor {
         };
         let now = Instant::now();
         self.run = Some(Box::new(Recording { frames: Frames::default(), recent: Frames::default(), totals: Batch::default(),
-            names: HashMap::new(), samples: HashMap::new(), last: now, interval: now, stream: BufWriter::new(file),
+            frame_times_ns: Vec::new(), names: HashMap::new(), samples: HashMap::new(), last: now, interval: now, stream: BufWriter::new(file),
             #[cfg(all(windows, target_arch = "x86_64"))] sampler }));
         self.message = format!("正在持续写入 logs/{}", report.timeline);
         self.latest = Summary::default();
+        self.history.clear();
         self.report = report;
         self.selected = None;
         self.revision += 1;
@@ -127,10 +130,13 @@ impl Monitor {
             return if action == Some(Action::Export) { self.export() } else { Ok(()) };
         };
         let now = Instant::now();
-        let dt = (now - run.last).as_secs_f64();
+        let dt = (now - run.last).as_nanos() as u64;
         run.last = now;
         run.frames.add(dt, world.pending_ticks());
         run.recent.add(dt, world.pending_ticks());
+        run.frame_times_ns.push(dt);
+        if self.history.len() == 300 { self.history.pop_front(); }
+        self.history.push_back(dt);
         if action.is_none() && (now - run.interval).as_secs() == 0 { return Ok(()); }
         if action == Some(Action::Stop) { profile::enable(false); }
         //汇总发生在本帧计时结束之后，耗时归到下一个采样区间。
@@ -158,7 +164,7 @@ impl Monitor {
         self.report.frame = run.frames.summary();
         self.report.update(&run.totals, &run.names, &run.samples);
         self.revision += 1;
-        let slice = report::interval(&batch, world, self.report.frame.seconds, self.latest, stats);
+        let slice = report::interval(&batch, world, self.report.frame.seconds, self.latest, &run.frame_times_ns, stats);
         if let Err(err) = serde_json::to_writer(&mut run.stream, &slice).map_err(std::io::Error::from)
             .and_then(|()| run.stream.write_all(b"\n")).and_then(|()| run.stream.flush()) {
             profile::enable(false);
@@ -166,6 +172,7 @@ impl Monitor {
             return Err(format!("时间线写入失败，已停止采集，{err}"));
         }
         run.recent = Frames::default();
+        run.frame_times_ns.clear();
         run.interval = now;
         if action == Some(Action::Stop) { self.run = None; }
         if action.is_some() { self.export()?; }

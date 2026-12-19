@@ -67,8 +67,7 @@ impl GameWorld {
             && (p.x.floor() as i32 - cell.x).abs() <= radius && (p.z.floor() as i32 - cell.z).abs() <= radius;
         self.citizens.iter().any(|c| nearby(c.pos) && !self.on_expedition(c))
             || self.travelers.iter().any(|t| nearby(t.pos))
-            || self.campaigns.visits.guests().chain(self.campaigns.titan.guests())
-                .any(|guest| nearby(Vec3::from_array(guest.position)))
+            || self.visiting_guests().any(|(_, guest)| nearby(Vec3::from_array(guest.position)))
             || self.hostiles.iter().any(|h| h.hp > 0.0 && nearby(Vec3::from_array(h.pos)))
     }
 
@@ -112,7 +111,7 @@ impl GameWorld {
             pasture_visit: None,
             id, kind, growth_left: 0.0, wool_left: 0.0, pos: origin, yaw: angle, wander_target: origin,
             pet_of: None, pet: None, identity: None, handler: None, idle_timer: 0.0, anim_time: 0.0,
-            lure: Some(Visit { zone_id, site, phase: Phase::Approach }), poultry: None, hunt: None,
+            lure: Some(Visit { zone_id, site, phase: Phase::Approach }), poultry: None, hunt: None, escaping: false,
             moving: !path.is_empty(), path: path.into(),
         });
     }

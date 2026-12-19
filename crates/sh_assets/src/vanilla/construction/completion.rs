@@ -34,6 +34,9 @@ pub struct CompletionRules {
     pub debris_section_width: u8,
     pub debris_seconds: f32,
     pub emotes: Vec<CelebrationAction>,
+    //嘉宾沿用同一抽取表，按各自的骨架解析效果文件。
+    #[serde(skip)]
+    pub(crate) emote_names: Vec<String>,
     #[serde(skip_deserializing)]
     pub walk_speed: f32,
     #[serde(skip_deserializing)]
@@ -67,9 +70,10 @@ impl CompletionRules {
             .filter(|n| n.is_finite() && *n > 0.0)
             .ok_or_else(|| AssetError::Definition("庆祝状态缺少有效的移动速度倍率".into()))?;
         for (i, &action) in rules.emotes.iter().enumerate() {
+            let name = data["emotes"][i].as_str().expect("庆祝动作已按枚举校验");
+            rules.emote_names.push(name.to_owned());
             let duration = &mut rules.durations[action as usize];
             if *duration > 0.0 { continue; }
-            let name = data["emotes"][i].as_str().expect("庆祝动作已按枚举校验");
             let path = format!("stonehearth/data/rigs/entities/humans/effects/{name}.json");
             let effect = registry.load_merged_json(vfs, &path)?;
             let animation = &effect["tracks"]["animation"];

@@ -1,63 +1,60 @@
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet};
 use glam::{IVec2, IVec3, Vec3};
 use crate::{ConstructionSite, SimEvent, VoxelWorld, entity::Citizen};
-use crate::nav::topology::can_step_between;
+use crate::pathfinder::FastSet;
 use crate::voxel_world::NAV_SCAFFOLD;
+use super::retreat::{Change, ExitRoutes};
 
-//只缓存当前通行条件下不用本工地支架也能返回室外的落脚点。
+//同一工地的永久出口在本楼附近的通行条件改变后才失效。
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct Exits {
     revision: Option<u64>,
-    cells: HashSet<IVec3>,
-}
-
-impl Exits {
-    //工人接梯、拆架或改变地形后，旧的连通结果不再有效。
-    pub(super) fn reachable(&self, terrain: &VoxelWorld, cell: IVec3) -> bool {
-        self.revision == Some(terrain.nav_revision) && self.cells.contains(&cell)
-    }
+    routes: ExitRoutes,
 }
 
 impl ConstructionSite {
+    //出口检索和回程扩展都包含墙外三格。
+    fn exit_revision(&self, terrain: &VoxelWorld) -> u64 {
+        let (lo, hi) = self.bounds_xz();
+        terrain.nav_area_revision(lo - IVec2::splat(3), hi + IVec2::splat(3))
+    }
+
+    //验收范围包括下沉地板、地面房间、楼层和屋顶。
+    pub(super) fn inside_structure(&self, p: IVec3) -> bool {
+        let (lo, hi) = self.bounds_xz();
+        p.y >= self.origin.y - i32::from(self.sunk_floor) && p.y <= self.origin.y + self.size.y
+            && p.x >= lo.x && p.x <= hi.x && p.z >= lo.y && p.z <= hi.y
+    }
+
+    //撤架后仍能沿永久通道离开的居民无需参加撤离。
+    pub(super) fn permanent_exit(&self, terrain: &VoxelWorld, cell: IVec3) -> bool {
+        let exits = &self.plan.exits;
+        exits.routes.contains(cell) && exits.revision == Some(self.exit_revision(terrain))
+    }
     //已铺的临时梯段和脚手架顶面都可能在下一批撤掉。
     pub(super) fn temporary_stands(&self) -> HashSet<IVec3> {
         self.ladders.iter().filter(|l| l.built && !l.removed).map(|l| l.cell)
             .chain(self.scaffolds.iter().filter(|s| s.built && !s.removed).map(|s| s.cell + IVec3::Y)).collect()
     }
 
-    //楼上有人时从外墙周围的地面反向查找永久通道，保留手动木梯，排除各工地的临时梯架。
+    //竣工和封墙共用回程算法，验收时排除临时梯架，只登记本楼附近的手动木梯。
     pub(super) fn check_exits(&mut self, terrain: &VoxelWorld, citizens: &[Citizen], ladders: &[crate::StandaloneLadder]) {
-        if self.plan.exits.revision == Some(terrain.nav_revision) { return; }
+        let revision = self.exit_revision(terrain);
+        if self.plan.exits.revision == Some(revision)
+            || !citizens.iter().any(|c| self.inside_structure(c.cell_pos())) { return; }
         let (lo, hi) = self.bounds_xz();
-        if !citizens.iter().map(Citizen::cell_pos).any(|p| p.y >= self.origin.y + 2
-            && p.x >= lo.x && p.x <= hi.x && p.z >= lo.y && p.z <= hi.y) { return; }
-        let perm_ladder = |p: IVec3| terrain.is_ladder(p.x, p.y, p.z) && ladders.iter().any(|l| {
-            l.base.x == p.x && l.base.z == p.z && p.y >= l.base.y
-                && l.built.get((p.y - l.base.y) as usize) == Some(&true)
-        });
-        let perm_walkable = |p: IVec3| terrain.walkable_after_teardown(p, perm_ladder(p));
-        let mut cells = HashSet::new();
-        let mut queue = VecDeque::new();
-        for p in super::collect_exterior_ground_cells(terrain, self, self.origin) {
-            if perm_walkable(p) && cells.insert(p) { queue.push_back(p); }
-        }
-        while let Some(p) = queue.pop_front() {
-            for dir in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::ZERO] {
-                let side = p + dir;
-                if side.x < lo.x - 3 || side.x > hi.x + 3 || side.z < lo.y - 3 || side.z > hi.y + 3 { continue; }
-                for dy in [0, 1, -1] {
-                    let q = side + IVec3::Y * dy;
-                    if cells.contains(&q) || !perm_walkable(q) { continue; }
-                    let connected = if dir == IVec3::ZERO {
-                        perm_ladder(p) || perm_ladder(q)
-                    } else {
-                        can_step_between(terrain, p, q)
-                    };
-                    if connected { cells.insert(q); queue.push_back(q); }
-                }
+        let mut fixed = FastSet::default();
+        for ladder in ladders {
+            let p = ladder.base;
+            if p.x < lo.x - 3 || p.x > hi.x + 3 || p.z < lo.y - 3 || p.z > hi.y + 3 { continue; }
+            for (dy, &built) in ladder.built.iter().enumerate() {
+                let cell = p + IVec3::Y * dy as i32;
+                if built && terrain.is_ladder(cell.x, cell.y, cell.z) { fixed.insert(cell); }
             }
         }
-        self.plan.exits = Exits { revision: Some(terrain.nav_revision), cells };
+        let outside = super::exterior_ground(terrain, self);
+        let routes = ExitRoutes::build(terrain, (lo, hi), &outside, Change::Permanent(&fixed));
+        self.plan.exits = Exits { revision: Some(revision), routes };
     }
 }
 

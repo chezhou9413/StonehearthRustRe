@@ -1,5 +1,11 @@
 {
   "constants": {
+    "terrain": {
+      "SIGHT_RADIUS": 64,
+      "CAMP_VISION_PADDING": 16,
+      "VISIBILITY_STEP": 8,
+      "VISIBILITY_REFRESH_MINUTES": 2
+    },
     "inventory": {
       "STOCKPILE_MAX_SIDE": 20
     },

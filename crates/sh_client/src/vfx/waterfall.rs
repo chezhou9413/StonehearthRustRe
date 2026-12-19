@@ -131,7 +131,7 @@ fn source_has_supply(world: &GameWorld, key: IVec3) -> bool {
     }
     [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
         .into_iter()
-        .any(|d| sh_sim::hydrology::get_mass(world, key + d) >= WATERFALL_MIN_FLOW * 2)
+        .any(|d| sh_sim::hydrology::get_mass(world, key + d) >= world.resources.hydrology().waterfall)
 }
 
 //源头或落点任意一端在视距内即生成该柱粒子。

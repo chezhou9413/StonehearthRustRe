@@ -160,7 +160,7 @@ pub(super) struct SceneEffects {
     pub titan_explosion: Tracks,
     pub hearth_blessing: Tracks,
     pub wards: HashMap<(sh_sim::ResourceId, bool), Tracks>,
-    pub monument: Tracks,
+    pub upgrades: Vec<Tracks>,
     pub titan: HashMap<&'static str, Tracks>,
     pub slayer: [Tracks; 3],
 }
@@ -232,9 +232,11 @@ impl Tracks {
                     Err(e) => { log::warn!("读取 {uri} 的灯光 {path} 失败，{e}"); continue; }
                 };
                 let rules = &assets.vanilla.orc_war.recruitment;
-                if uri == rules.cleanse.effect || uri == rules.monument.effect {
+                if uri == rules.cleanse.effect || uri == rules.monument.effect
+                    || assets.vanilla.celebrations.effects.iter().any(|e| e.uri == uri)
+                {
                     tracks.relic_light = super::relic::Flash::read(&light, track, offset).map(Box::new);
-                    if tracks.relic_light.is_none() { log::warn!("净化效果 {uri} 的灯光曲线无效 {path}"); }
+                    if tracks.relic_light.is_none() { log::warn!("设施效果 {uri} 的灯光曲线无效 {path}"); }
                     continue;
                 }
                 let rgb = &light["color"]["start"]["values"];
@@ -507,7 +509,7 @@ impl SceneEffects {
             cast: load("stonehearth/data/rigs/entities/humans/effects/cast_geomancer.json", Vec3::ZERO).cast_bones(),
             hoe: crate::model_cache::CitizenRigKind::HOE_EFFECTS.map(|uri| load(uri, Vec3::ZERO)),
             chop: load("stonehearth/data/rigs/entities/humans/effects/chop.json", Vec3::ZERO),
-            mine: load("stonehearth/data/rigs/entities/humans/effects/mine.json", Vec3::ZERO),
+            mine: load(sh_assets::vanilla::construction::MINE_EFFECT, Vec3::ZERO),
             tree_harvest: load("stonehearth:effects:terrain:tree_harvest", Vec3::ZERO),
             geomancer_work: load("stonehearth/data/rigs/entities/humans/effects/work_geomancer.json", Vec3::ZERO).cast_bones(),
             hammer: [sh_assets::vanilla::construction::WORK_EFFECT, "stonehearth/data/rigs/entities/humans/effects/smith.json"]
@@ -546,7 +548,7 @@ impl SceneEffects {
             titan_explosion: load("stonehearth:effects:titan:corrupt_squid:explosion", Vec3::ZERO),
             hearth_blessing: load("stonehearth:effects:heal_aura_effect:aoe_effect", Vec3::ZERO),
             wards,
-            monument: load("stonehearth:effects:level_up:monument", Vec3::ZERO),
+            upgrades: assets.vanilla.celebrations.effects.iter().map(|e| load(&e.uri, Vec3::ZERO)).collect(),
         }
     }
 }

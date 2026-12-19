@@ -86,6 +86,7 @@ pub(super) enum Cue {
     PlaceItem,
     CraftPutdown,
     TablePutdown,
+    LowerPatient(bool),
     WorkerHammer,
     Fire,
     Windchime,
@@ -101,7 +102,9 @@ pub(super) enum Cue {
     Dispatch,
     DragonDeparture,
     CryptGuards,
-    StoryPetArrived,
+    StoryArrival,
+    TownUpgrade(usize),
+    Guest(usize),
     TitanSummon(bool),
     TitanRelic(bool),
     Block,
@@ -155,6 +158,11 @@ impl Layer {
 //工匠敲击和研磨跟随动作片段循环，工位制作速度不改变敲击间隔。
 fn animation_period(assets: &AssetDatabase, cue: Cue, effect: &str, animation: &Value) -> Option<f32> {
     if let Cue::Wrench(index) = cue { return Some(assets.vanilla.constants.engineer.actions[index].duration()); }
+    if let Cue::Guest(index) = cue {
+        let action = &assets.vanilla.celebrations.actions[index];
+        let seconds = action.animation.duration_sec() / action.speed;
+        return (seconds > 0.0).then_some(seconds);
+    }
     let file = animation["animation"].as_str()?;
     let path = if let Cue::Animal(rig, _) = cue {
         let rig = match rig {
@@ -206,6 +214,8 @@ pub(super) fn load(
         (Cue::TrapHarvest, "stonehearth:effects:gib_effect".into()),
         (Cue::CraftPutdown, human("carry_putdown")),
         (Cue::TablePutdown, human("carry_putdown_on_table")),
+        (Cue::LowerPatient(false), human("carry_putdown_gentle")),
+        (Cue::LowerPatient(true), human("carry_putdown_gentle_on_bed")),
         (Cue::Applaud, human("emote_applaud")),
         (Cue::ApplaudUp, human("emote_applaud_upward")),
         (Cue::Confetti, human("emote_confetti")),
@@ -250,7 +260,7 @@ pub(super) fn load(
         (Cue::Dispatch, "stonehearth:effects:poof_effect:small".into()),
         (Cue::DragonDeparture, "stonehearth:effects:poof_effect:grey".into()),
         (Cue::CryptGuards, "stonehearth:effects:poof_effect".into()),
-        (Cue::StoryPetArrived, "stonehearth/data/effects/spawn_entity/spawn_entity.json".into()),
+        (Cue::StoryArrival, "stonehearth/data/effects/spawn_entity/spawn_entity.json".into()),
         (Cue::TitanSummon(false), "stonehearth:effects:titan_summoning:gong".into()),
         (Cue::TitanSummon(true), "stonehearth:effects:titan_summoning:slayer".into()),
         (Cue::TitanRelic(false), assets.vanilla.orc_war.recruitment.cleanse.effect.clone()),
@@ -286,6 +296,10 @@ pub(super) fn load(
     for name in ["charging", "charged", "fire"] {
         definitions.push((Cue::Slayer(name), format!("stonehearth/data/rigs/entities/gizmos/titan_slayer/effects/{name}.json")));
     }
+    definitions.extend(assets.vanilla.celebrations.actions.iter().enumerate()
+        .map(|(i, action)| (Cue::Guest(i), action.effect.clone())));
+    definitions.extend(assets.vanilla.celebrations.effects.iter().enumerate()
+        .map(|(i, effect)| (Cue::TownUpgrade(i), effect.uri.clone())));
     definitions.extend(meal_tracks());
     definitions.extend(door_tracks(assets));
     if let Some(effect) = &assets.vanilla.constants.archery.arrows.fire_effect {
@@ -446,7 +460,7 @@ pub(super) fn load_tracks(
             let end = track["end_time"].as_f64().filter(|&ms| ms > 0.0).map(|ms| ms as f32 * 0.001)
                 .or_else(|| track["duration"].as_f64().filter(|&ms| ms > 0.0).map(|ms| start + ms as f32 * 0.001));
             let looped = track["loop"].as_bool().unwrap_or(false);
-            if !looped && matches!(cue, Cue::Chop | Cue::Mine | Cue::Wrench(_) | Cue::WorkerHammer | Cue::Craft(_) | Cue::Animal(_, "run")
+            if !looped && matches!(cue, Cue::Chop | Cue::Mine | Cue::Wrench(_) | Cue::WorkerHammer | Cue::Craft(_) | Cue::Animal(_, "run") | Cue::Guest(_)
                 | Cue::Animal("golems/golem_ogre", "mine" | "work" | "chop")) && period.is_none() {
                 period = animation_period(assets, cue, &uri, &effect["tracks"]["animation"]);
             }

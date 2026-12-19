@@ -10,12 +10,12 @@ impl RecipeView<'_> {
     pub(super) fn worker_details(&self, ui: &mut Ui, rect: Rect, recipe: &ResolvedRecipe, ink: Color32)
         -> Option<RequirementLink>
     {
-        let job = recipe.job.localized_label();
-        let requirement = if recipe.min_level == 0 { "不限等级".to_owned() } else { format!("{} 级", recipe.min_level) };
+        let job = self.world.job_display_name(self.owner, recipe.job);
+        let requirement = super::level_requirement(recipe.min_level);
         let label = if self.staff == 0 { format!("缺少{job}，{requirement}") }
             else { format!("{job} {requirement}　　本城 {} 人，最高 {} 级", self.staff, self.level) };
         let slot = Rect::from_min_max(rect.left_center(), rect.max);
-        skin::caption(ui, slot, Align2::LEFT_CENTER, &label, 16.0, ink);
+        skin::fitted_caption(ui, slot, Align2::LEFT_CENTER, &label, 16.0, 12.0, ink);
         let response = ui.interact(slot, ui.id().with(("craft_workers", &recipe.id)), Sense::click());
         if !response.hovered() && !response.clicked() { return None; }
         let workers = self.sources.craft_workers(self.world, recipe);
@@ -69,6 +69,8 @@ impl RecipeView<'_> {
             let gain = world.craft_item_experience(c, recipe);
             let level_up = c.job_xp + gain >= c.xp_to_next_level(&world.resources) as f32;
             format!("首件 +{gain:.1} 经验{}", if level_up { "，可升级" } else { "" })
+        } else if world.job_definition(c.owner, c.job).is_some_and(|d| d.no_levels) {
+            "该职业无等级".to_owned()
         } else { "已满级".to_owned() };
         ui.label(format!("新开一批需 {minutes:.1} 游戏分钟　{xp}"));
         if variable {

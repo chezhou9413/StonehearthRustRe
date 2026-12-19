@@ -28,7 +28,7 @@ mod update;
 pub(crate) use update::HerdRows;
 pub use herd::FeedPile;
 pub(crate) use herd::HerdAction;
-pub(crate) use dispatch::{Search, dispatch};
+pub(crate) use dispatch::{HerdWork, Search, dispatch};
 
 //领取饲料、寻找动物、引回牧场和执行屠宰指令各自保留实际目标。
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -202,10 +202,8 @@ fn harvest(world: &mut GameWorld, i: usize, pasture: u32, animal: u32, shear: bo
         //本次采集晋级时，立即按新等级判定关怀和额外收获。
         world.award_job_action(i, "harvest_animal_resources");
         world.care_for_livestock(i, index);
-        let qty = if world.job_benefits(&world.citizens[i]).extra_harvest {
-            usize::from(world.resources.careers.abundant_shearing)
-        } else { 1 };
-        world.collect_animal_product(owner, cell, &wool.product, qty);
+        world.collect_animal_product(owner, cell, &wool.product);
+        world.extra_renewable_product(i, wool.product.item);
     } else if world.slaughter_pasture_animal(owner, pasture, animal) {
         world.award_job_action(i, "harvest_animal");
         let duration = world.resources.herding.stench_hours * crate::calendar::SIM_SECONDS_PER_HOUR;

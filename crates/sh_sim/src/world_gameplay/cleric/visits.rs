@@ -25,25 +25,17 @@ impl CareArea {
     pub(super) fn score(self, rules: HealingRules, d2: f32, pos: Vec3, hp: f32, max_hp: f32) -> Option<f32> {
         let missing = ((max_hp - hp) * 100.0 / max_hp).ceil();
         if missing < rules.minimum_score { return None; }
-        let outside = self.outside_sq(pos);
-        if outside > self.range * self.range { return None; }
-        let score = missing - outside.sqrt() * rules.outside_penalty;
+        let penalty = match self.zone {
+            Some((center, radius)) => GameWorld::defense_penalty(center, radius, pos, self.range, rules.outside_penalty)?,
+            None => 0.0,
+        };
+        let score = missing - penalty;
         (score > 0.0).then(|| score / d2.sqrt().max(rules.near_distance))
     }
 
     //只在防区和施法距离相交的范围内找可见伤员的站位，敌军不能穿过城门。
     pub(super) fn path(self, terrain: &crate::VoxelWorld, start: IVec3, pos: Vec3, hostile: bool) -> Option<Vec<IVec3>> {
-        let patient_cell = pos.floor().as_ivec3();
-        let reach = IVec3::splat(self.range.floor() as i32);
-        let mut bounds = (patient_cell - reach, patient_cell + reach);
-        if let Some((center, radius)) = self.zone {
-            let center = center.floor().as_ivec3();
-            let radius = radius.floor() as i32;
-            for axis in [0, 2] {
-                bounds.0[axis] = bounds.0[axis].max(center[axis] - radius);
-                bounds.1[axis] = bounds.1[axis].min(center[axis] + radius);
-            }
-        }
+        let bounds = super::super::ranged::stand_bounds(pos, self.range.floor() as i32, self.zone)?;
         path_to_stand(terrain, start, bounds, hostile, |cell| {
             self.can_cast(terrain, stand(cell), pos)
         })

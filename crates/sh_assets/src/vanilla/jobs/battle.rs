@@ -108,6 +108,11 @@ pub struct BattleRules {
     pub muscle_base: f32,
     pub human_reach: f32,
     pub sight_sq: f32,
+    //地面探索按天气缩放，个人战斗感知仍使用实体的 sight 传感器。
+    pub terrain_sight: f32,
+    pub camp_vision_padding: u16,
+    pub visibility_step: u16,
+    pub visibility_minutes: u16,
     pub monster_sight: f32,
     pub defense_radius: i32,
     pub formation_spacing: i32,
@@ -149,6 +154,8 @@ impl BattleRules {
         if attack_recovery < 0.0 || kite_margin < 0.0 {
             return Err(AssetError::Definition("攻击恢复时间和后撤预留距离不能为负数".into()));
         }
+        let visibility = |key: &str| constants["terrain"][key].as_u64().and_then(|n| u16::try_from(n).ok())
+            .filter(|&n| n > 0).ok_or_else(|| AssetError::Definition(format!("地形视野的 {key} 必须是正整数")));
         Ok(Self {
             panic: super::PanicRules::read(vfs, registry, &constants["combat"], human)?,
             alert: super::AlertRules::read(vfs, registry, &constants["combat"])?,
@@ -158,6 +165,10 @@ impl BattleRules {
             muscle_base: number(&constants["attribute_effects"], "MUSCLE_MELEE_MULTIPLIER_BASE")?,
             human_reach: number(&human["entity_data"], "stonehearth:entity_reach")?,
             sight_sq: Self::sight(human, "居民")?.powi(2),
+            terrain_sight: f32::from(visibility("SIGHT_RADIUS")?),
+            camp_vision_padding: visibility("CAMP_VISION_PADDING")?,
+            visibility_step: visibility("VISIBILITY_STEP")?,
+            visibility_minutes: visibility("VISIBILITY_REFRESH_MINUTES")?,
             monster_sight: Self::sight(monster, "怪物")?,
             defense_radius: constants["combat"]["PARTY_DEFENSE_RADIUS"].as_u64()
                 .and_then(|n| i32::try_from(n).ok()).filter(|n| *n > 0)

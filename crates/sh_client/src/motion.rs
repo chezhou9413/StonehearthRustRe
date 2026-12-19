@@ -5,6 +5,17 @@ use sh_sim::nav::FastIdMap;
 mod flight;
 pub(crate) use flight::FlightPose;
 
+//原版将低落的两档和愉快的两档分别映射到同一套动作和脚步声。
+pub(crate) fn citizen_mood(world: &GameWorld, c: &Citizen) -> Option<usize> {
+    use sh_sim::{CitizenRace, MoodBand};
+    if matches!(c.race, CitizenRace::Construct | CitizenRace::Goblin) { return None; }
+    match c.mood_band(&world.resources) {
+        MoodBand::Cheerful | MoodBand::Ecstatic => Some(0),
+        MoodBand::Depressed | MoodBand::Gloomy => Some(1),
+        MoodBand::Content => None,
+    }
+}
+
 //家具零度朝负 Z，床板和躺卧剪辑的头端都在模型负 Z，绕各自的原点转向床头。
 pub(crate) fn bed_yaw(yaw: f32) -> f32 {
     yaw + std::f32::consts::PI
@@ -20,6 +31,9 @@ pub struct Pose {
     pub prev_anim_state: AnimState,
     pub prev_anim_time: f32,
     pub anim_blend: f32,
+    pub(crate) mood: Option<u8>,
+    pub(crate) fighting: bool,
+    pub(crate) swimming: bool,
 }
 
 impl Pose {
@@ -42,7 +56,19 @@ impl Pose {
             prev_anim_state: if prev_waiting { c.combat_idle_anim() } else { c.prev_anim_state },
             prev_anim_time: if prev_waiting { 0.0 } else { c.prev_anim_time },
             anim_blend: c.anim_blend,
+            mood: None, fighting: false, swimming: false,
         }
+    }
+
+    //只在要采样模型时查一次心情和水面，位置插值无需查询地形。
+    pub(crate) fn styled(mut self, world: &GameWorld, c: &Citizen) -> Self {
+        self.mood = citizen_mood(world, c).map(|index| index as u8);
+        self.fighting = matches!(c.task, CitizenTask::Fight { .. });
+        if matches!(self.anim_state, AnimState::Idle | AnimState::CarryIdle) {
+            let p = c.cell_pos();
+            self.swimming = world.terrain.is_deep_water_swim(p.x, p.y, p.z);
+        }
+        self
     }
 
     //旅人和居民共用床铺朝向与睡眠动画。
@@ -55,6 +81,7 @@ impl Pose {
             prev_anim_state: t.anim_state,
             prev_anim_time: t.anim_time,
             anim_blend: 1.0,
+            mood: None, fighting: false, swimming: false,
         }
     }
 
@@ -62,7 +89,13 @@ impl Pose {
     pub fn moving(pos: [f32; 3], yaw: f32, time: f32, moving: bool) -> Self {
         let state = if moving { AnimState::Walk } else { AnimState::Idle };
         Self { pos: Vec3::from_array(pos), yaw, anim_state: state, anim_time: time,
-            prev_anim_state: state, prev_anim_time: time, anim_blend: 1.0 }
+            prev_anim_state: state, prev_anim_time: time, anim_blend: 1.0,
+            mood: None, fighting: false, swimming: false }
+    }
+
+    //行走的访客和庆典嘉宾都有独立的朝向与动作时钟。
+    pub fn guest(guest: &sh_sim::campaigns_visitors::VisitorPose<'_>) -> Self {
+        Self::moving(guest.position, guest.yaw.expect("移动来宾需要朝向"), guest.time, guest.moving)
     }
 
     //避险沿用移动时钟，攻击从起手开始计时。
@@ -194,6 +227,7 @@ impl RenderMotion {
         prev.clear();
         prev.extend(world.citizens.iter().map(|c| (c.id, Pose::citizen(c))));
         prev.extend(world.travelers.iter().map(|t| (t.id, Pose::traveler(t))));
+        prev.extend(world.visiting_guests().map(|(id, g)| (id, Pose::guest(&g))));
         prev.extend(world.hostiles.iter().map(|m| (m.id, Pose::hostile(m))));
         prev.extend(world.wild_critters.iter().map(|a| (a.id, Pose::moving(a.pos, a.yaw, a.anim_time, a.moving))));
         prev.extend(world.livestock.iter().map(|a| (a.id, Pose::moving(a.pos, a.yaw, a.anim_time, a.moving))));
@@ -243,6 +277,11 @@ impl RenderMotion {
     //角色与短暂停留的离场姿态沿用相同的转身和动作过渡。
     fn interpolate(&self, id: u32, mut now: Pose, t: f32) -> Pose {
         let Some(old) = self.previous.get(&id) else { return now; };
+        //交接动作已把伤员放到挂点，不能再从救援者脚边插值一次。
+        if old.anim_state == AnimState::Carried && matches!(now.anim_state, AnimState::Sleep | AnimState::SleepFlat) {
+            now.anim_blend = 1.0;
+            return now;
+        }
         if old.pos.distance_squared(now.pos) > 64.0 { return now; }
         now.pos = old.pos.lerp(now.pos, t);
         let turn = (now.yaw - old.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;

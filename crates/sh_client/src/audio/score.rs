@@ -1,10 +1,11 @@
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use sh_assets::{AssetDatabase, palette::BiomeKind};
+use sh_assets::AssetDatabase;
+use std::{collections::HashMap, sync::Arc};
 use sh_sim::{GameWorld, KingdomKind, WeatherKind};
 
-use super::{AudioEngine, MixerCmd, Scope, SfxKind, music::{PendingPlaylist, Playlist}};
+use super::{AudioEngine, MixerCmd, Scope, Shot, choose_index, read_clip, music::{PendingPlaylist, Playlist}};
 
 //当前背景曲表。城镇使用本地王国、等级和昼夜选择，不用季节拼文件名。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,27 +59,50 @@ impl BgmTrack {
     }
 }
 
-//对应原版各天气定义的 ambient_sound_key。
-fn weather_key(weather: WeatherKind, biome: BiomeKind) -> &'static str {
-    match weather {
-        WeatherKind::Sunny if biome == BiomeKind::Desert => "sunny_desert",
-        WeatherKind::Cloudy if biome == BiomeKind::Desert => "cloudy_desert",
-        WeatherKind::Lucky if biome == BiomeKind::Desert => "lucky_desert",
-        WeatherKind::Sunny => "sunny",
-        WeatherKind::Cloudy => "cloudy",
-        WeatherKind::Lucky => "lucky",
-        WeatherKind::Blizzard => "blizzard",
-        WeatherKind::Snow | WeatherKind::SnowSunny => "snow",
-        WeatherKind::Thunderstorm => "thunderstorm",
-        WeatherKind::Titanstorm => "titanstorm",
-        WeatherKind::Rain | WeatherKind::RainSunny => "rain",
-        WeatherKind::Sandstorm | WeatherKind::Sandy => "sandstorm",
-        WeatherKind::Foggy => "foggy",
-        WeatherKind::Windy => "windy",
+//日出、日落和战斗结束音来自同一张合并后的声音表，各采样保留自己的音量。
+struct Stinger {
+    bytes: Arc<[u8]>,
+    volume: f32,
+}
+
+pub(super) struct Stingers {
+    rooster: Vec<Stinger>,
+    daybreak: Option<Stinger>,
+    owl: Option<Stinger>,
+    nightfall: Option<Stinger>,
+    victory: Option<Stinger>,
+}
+
+impl Stingers {
+    //在挂载资源时解析音轨，昼夜交替不再访问文件。
+    pub(super) fn load(assets: &AssetDatabase, media: &mut HashMap<String, Arc<[u8]>>, constants: &Value) -> Self {
+        let mut load = |info: &Value| {
+            let bytes = read_clip(assets, media, info["track"].as_str()?)?;
+            let volume = info["volume"].as_f64().unwrap_or(100.0) as f32 * 0.01;
+            Some(Stinger { bytes, volume })
+        };
+        let sounds = &constants["sounds"];
+        Self {
+            rooster: constants["rooster_sounds"].as_array().into_iter().flatten().filter_map(&mut load).collect(),
+            daybreak: load(&sounds["daybreak_sound"]),
+            owl: load(&sounds["owl_sound"]),
+            nightfall: load(&sounds["nightfall_sound"]),
+            victory: load(&sounds["combat_finished_sound"]),
+        }
     }
 }
 
 impl AudioEngine {
+    //报时音没有世界坐标，左右声道等响。
+    fn play_stinger(&self, sound: Option<&Stinger>) {
+        if let (Some(tx), Some(sound)) = (&self.tx, sound) {
+            let _ = tx.send(MixerCmd::PlaySfx(Shot {
+                bytes: sound.bytes.clone(), gain: [sound.volume; 2], origin: None, delay: 0.0,
+                duration: None, limit: None, door: None, scope: Scope::World,
+            }));
+        }
+    }
+
     //升阶弹窗关闭前，沿用玩家上一次确认的等级。
     pub fn set_pending_tier(&mut self, tier: Option<u8>) {
         self.pending_tier = tier;
@@ -92,7 +116,6 @@ impl AudioEngine {
         self.last_hour = None;
         self.pending_tier = None;
         self.combat_ends_at = None;
-        self.festival_until = None;
         self.last_played.clear();
     }
 
@@ -116,14 +139,19 @@ impl AudioEngine {
     }
 
     //环境声与音乐各自淡入淡出，战斗中遵循空曲目的渐弱配置。
-    fn set_ambient(&mut self, key: Option<(&'static str, bool)>, assets: &AssetDatabase) {
-        if self.current_ambient == key { return; }
-        let info = match key {
+    fn set_ambient(&mut self, key: Option<(&str, bool)>, assets: &AssetDatabase) {
+        let previous = self.current_ambient.as_ref().map(|(name, night)| (name.as_str(), *night));
+        if previous == key { return; }
+        let lookup = |key: Option<(&str, bool)>| match key {
             Some((name, night)) => &self.sound_constants["ambient"][name][if night { "night" } else { "day" }],
             None => &self.sound_constants["music"]["combat"]["ambient"],
         };
+        let info = lookup(key);
+        let unchanged = info == lookup(previous);
+        self.current_ambient = key.map(|(name, night)| (name.to_owned(), night));
+        //晴转多云和雨中跨昼夜可能沿用同一曲表，保留选中的采样和播放进度。
+        if unchanged { return; }
         let fade_ms = self.sound_constants["default_fade_in"].as_u64().unwrap_or(0);
-        self.current_ambient = key;
         match PendingPlaylist::prepare(assets, &self.media, info, fade_ms) {
             Ok(pending) => self.pending_ambient = Some(pending),
             Err(err) => self.finish_ambient(Err(err)),
@@ -165,17 +193,18 @@ impl AudioEngine {
     }
 
     //在进入相应的游戏小时后只提示一次，读档、战斗及跨日跳转不补播。
-    fn update_clock(&mut self, world: &GameWorld, in_combat: bool) {
+    fn update_clock(&mut self, world: &GameWorld, calendar: &sh_assets::vanilla::VanillaConstants, in_combat: bool) {
         let hour = u64::from(world.calendar.elapsed_days) * 24 + world.calendar.hour as u64;
         let Some(last) = self.last_hour.replace(hour) else { return };
         if in_combat || hour != last + 1 { return; }
-        let pair = match hour % 24 {
-            5 => [SfxKind::Rooster, SfxKind::Daybreak],
-            22 => [SfxKind::Owl, SfxKind::Nightfall],
-            _ => return,
-        };
-        for kind in pair {
-            self.play_internal(kind, [0.5; 2], 0.0, None, Scope::World);
+        let clock = (hour % 24) as f32;
+        if clock == calendar.sunrise_start {
+            let roosters = &self.stingers.rooster;
+            if !roosters.is_empty() { self.play_stinger(roosters.get(choose_index(roosters.len()))); }
+            self.play_stinger(self.stingers.daybreak.as_ref());
+        } else if clock == calendar.sunset_hour {
+            self.play_stinger(self.stingers.owl.as_ref());
+            self.play_stinger(self.stingers.nightfall.as_ref());
         }
     }
 
@@ -194,7 +223,7 @@ impl AudioEngine {
 
         let battle = world.town(local_player).in_combat();
         let titan = world.weather == WeatherKind::Titanstorm;
-        let festival = world.campaigns.titan.celebrating() || self.festival_until.is_some_and(|end| now < end);
+        let festival = world.town_celebrating(local_player);
         if battle || titan || festival {
             self.combat_ends_at = None;
         } else if self.current_bgm == Some(BgmTrack::Combat) {
@@ -204,11 +233,12 @@ impl AudioEngine {
         }
         if self.combat_ends_at.is_some_and(|end| now >= end) {
             self.combat_ends_at = None;
-            self.play_internal(SfxKind::CombatFinished, [1.0; 2], 0.0, None, Scope::World);
+            self.play_stinger(self.stingers.victory.as_ref());
         }
         let fighting = battle || self.combat_ends_at.is_some();
-        self.update_clock(world, fighting);
-        let night = !(7.0..22.0).contains(&world.calendar.hour);
+        let calendar = &assets.vanilla.constants;
+        self.update_clock(world, calendar, fighting);
+        let night = !(calendar.sunrise_end..calendar.sunset_hour).contains(&world.calendar.hour);
         let track = if titan {
             BgmTrack::Titan
         } else if festival {
@@ -223,6 +253,9 @@ impl AudioEngine {
             BgmTrack::InGame(kingdom, tier.clamp(1, 3), night)
         };
         self.set_bgm_track(track, assets);
-        self.set_ambient((!fighting).then(|| (weather_key(world.weather, world.biome), night)), assets);
+        let ambient = if fighting { None } else {
+            world.weather_definition(world.weather).ambient_sound_key.as_deref().map(|key| (key, night))
+        };
+        self.set_ambient(ambient, assets);
     }
 }

@@ -34,10 +34,14 @@ pub(crate) fn sample_ring(world: &mut GameWorld, center: IVec2, radius: i32) -> 
 
 //原版城外事件要求落脚点周围十五格见方地面连续、平整且无积水。
 pub(crate) fn flat_ground(world: &GameWorld, cell: IVec3) -> bool {
-    (-7..=7).all(|x| (-7..=7).all(|z| {
-        world.terrain.surface_y(cell.x + x, cell.z + z) == Some(cell.y - 1)
-            && world.terrain.is_dry_ground(cell.x + x, cell.z + z)
-    }))
+    let y = cell.y - 1;
+    let level = |x, z| world.terrain.surface_y(x, z) == Some(y);
+    //先用高度缓存排除跨越山坡的四角，再按连续的地表行检查台阶和积水。
+    if y <= 0 || ![-7, 7].into_iter().all(|dx| [-7, 7].into_iter().all(|dz| level(cell.x + dx, cell.z + dz))) {
+        return false;
+    }
+    (cell.z - 7..=cell.z + 7).all(|z| (cell.x - 7..=cell.x + 7).all(|x|
+        level(x, z) && !world.terrain.get(x, cell.y, z).is_water()))
 }
 
 //原版在全部城镇边缘向外二十至六十四格选平地，搜索失败时改在身边五至三十格内找落脚点。

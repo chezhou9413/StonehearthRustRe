@@ -350,7 +350,7 @@ pub fn build_chunk_mesh(
                         face,
                         color,
                         aos,
-                        cell.mat.specularity(),
+                        if cell.color.is_some() && !cell.mat.is_water() { 0.0 } else { cell.mat.specularity() },
                     );
 
                     u += w;

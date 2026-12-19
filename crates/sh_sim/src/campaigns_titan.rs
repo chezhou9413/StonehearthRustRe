@@ -1,7 +1,6 @@
 mod camps;
 mod incidents;
 mod tentacle;
-mod party;
 mod roots;
 mod story;
 mod wave;
@@ -29,13 +28,26 @@ const FIRE_DURATION: f32 = 4.033;
 
 //一座城镇获赠一台装置。收起或搬迁时暂停蓄能，重新落地后延续进度。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct TitanCrisis {
+pub struct TownTitan {
+    stage: TitanGaryStage,
+    next_peace: f32,
     pub workshop: TitanWorkshop,
     letters: letters::SlayerLetters,
-    pub(crate) summoner_id: Option<u32>,
     pub(crate) gong_page: Option<(u32, bool)>,
     next_gong_check: f32,
     gong_explained: bool,
+    transforming: [Option<(u32, f32)>; 2],
+    charge: f32,
+    charge_timer: f32,
+    pub firing: f32,
+}
+
+//同一场风暴共用泰坦、地图上的腐化实体与天气。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TitanCrisis {
+    pub owner: Option<u8>,
+    pub(crate) summoner_id: Option<u32>,
+    pub(crate) anchor: Vec3,
     pub tentacles: Vec<Tentacle>,
     pub name: String,
     spawn_at: Option<f32>,
@@ -55,15 +67,9 @@ pub struct TitanCrisis {
     bramble: Vec<(u32, f32)>,
     next_wave: f32,
     pub wave: Option<wave::StormWave>,
-    transforming: [Option<(u32, f32)>; 2],
     cleanup_at: Option<f32>,
     previous_weather: crate::WeatherKind,
     sunny: Option<(f32, crate::WeatherKind)>,
-    next_peace: f32,
-    pub party: Option<party::Party>,
-    charge: f32,
-    charge_timer: f32,
-    pub firing: f32,
     pub(crate) death_at: Option<f32>,
     final_position: Vec3,
 }
@@ -73,7 +79,9 @@ impl TitanCrisis {
     pub fn arriving(&self) -> bool {
         self.spawn_at.is_some()
     }
+}
 
+impl TownTitan {
     //界面显示每五游戏分钟结算一次的百分比。
     pub fn percent(&self) -> u32 {
         (100.0 * self.charge / MAX_CHARGE).floor() as u32
@@ -86,23 +94,40 @@ impl TitanCrisis {
 }
 
 impl GameWorld {
+    //开战前只有收到战锣的城镇进入待召唤阶段。
+    pub fn titan_stage(&self, owner: u8) -> TitanGaryStage {
+        if self.campaigns.titan.owner == Some(owner) { TitanGaryStage::Active }
+        else { self.town(owner).story.titan.stage }
+    }
+
     //拒绝背包、堆场和未竣工的家具蓝图。
-    pub fn slayer_position(&self) -> Option<Vec3> {
-        self.furniture.iter().find(|f| f.owner == 0 && f.built && f.uri == SLAYER).map(|f| f.pos)
+    pub fn slayer_position(&self, owner: u8) -> Option<Vec3> {
+        self.furniture.iter().find(|f| f.owner == owner && f.built && f.uri == SLAYER).map(|f| f.pos)
     }
 
     //把警报与实体位置关联，便于在战斗中定位。
-    fn titan_alert(&mut self, title: String, text: String, pos: Vec3) {
-        let id = self.push_bulletin(BulletinKind::Alert, title, text, None, Vec::new());
-        if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
-            b.focus_pos = Some(pos.to_array());
-        }
+    fn titan_alert(&mut self, recipient: Option<u8>, title: String, text: String, pos: Vec3) {
+        self.push_bulletin(BulletinKind::Alert, title, text, None, Vec::new());
+        self.bulletins[0].recipient = recipient;
+        self.bulletins[0].focus_pos = Some(pos.to_array());
     }
 
     //召唤时已部署的装置从一半开始蓄能。
-    pub(crate) fn start_titan_crisis(&mut self) {
-        self.clear_slayer_letters();
-        let pos = self.slayer_position();
+    pub(crate) fn start_titan_crisis(&mut self, owner: u8, source: Option<u32>, pos: Vec3) {
+        if self.campaigns.titan.cleanup_at.is_some() { self.clear_titan_minions(); }
+        let previous_weather = self.campaigns.titan.sunny.map_or(self.weather, |(_, next)| next);
+        self.campaigns.titan = TitanCrisis {
+            owner: Some(owner), summoner_id: source, anchor: self.player_camp(owner), previous_weather,
+            ..Default::default()
+        };
+        self.advance_gong_letter(owner);
+        self.clear_slayer_letters(owner);
+        let deployed = self.slayer_position(owner).is_some();
+        let device = &mut self.town_mut(owner).story.titan;
+        device.charge = if deployed { MAX_CHARGE * 0.5 } else { 0.0 };
+        device.charge_timer = CHARGE_INTERVAL;
+        if deployed { self.slayer_charging(owner); }
+        self.open_titan_quest(owner, pos);
         //天气切换后二十五分钟同时启动四条独立的事件链。
         let start = self.sim_time + HOUR * (25.0 / 60.0);
         self.campaigns.titan.next_incident = start + HOUR * (2.0 + self.next_rand_f32() / 6.0);
@@ -114,25 +139,33 @@ impl GameWorld {
         self.campaigns.titan.more_roots_at = self.campaigns.titan.next_root + HOUR * (4.0 + self.next_rand_f32() * 4.0);
         self.campaigns.titan.next_wave = start + HOUR * (2.5 + self.next_rand_f32() * 1.5);
         let crisis = &mut self.campaigns.titan;
-        crisis.previous_weather = self.weather;
         crisis.first_portal = true;
         crisis.spawn_at = Some(self.sim_time + HOUR / 3.0);
         crisis.regular_portals_at = crisis.next_portal + HOUR;
-        crisis.charge = if pos.is_some() { MAX_CHARGE * 0.5 } else { 0.0 };
-        crisis.charge_timer = CHARGE_INTERVAL;
-        if pos.is_some() { self.slayer_charging(); }
     }
 
     //多条危机独立推进，避免剧情邀约的每日配额中断救援或蓄能。
     pub(crate) fn step_titan_crisis(&mut self, dt: f32) {
-        self.step_titan_workshop();
-        self.step_gong_letter();
-        self.step_slayer_letters();
-        if self.campaigns.titan_gary == TitanGaryStage::Defeated {
-            self.step_titan_aftermath(dt);
-            return;
+        for i in 0..self.players.len() {
+            let p = &self.players[i];
+            if !p.is_camp_placed { continue; }
+            let (owner, online) = (p.player_id, p.online);
+            if self.town(owner).story.titan.stage == TitanGaryStage::Defeated {
+                self.step_titan_replacements(owner);
+                if self.sim_time >= self.town(owner).story.titan.next_peace {
+                    self.town_mut(owner).story.titan.next_peace = self.sim_time + HOUR / 12.0;
+                    self.grant_titan_thoughts(owner, false);
+                }
+            }
+            if !online { continue; }
+            self.step_titan_workshop(owner);
+            self.step_gong_letter(owner);
+            self.step_slayer_letters(owner);
         }
-        if self.campaigns.titan_gary != TitanGaryStage::Active { return; }
+        let Some(owner) = self.campaigns.titan.owner else {
+            self.step_titan_aftermath();
+            return;
+        };
         if let Some(at) = self.campaigns.titan.death_at {
             //先播六十帧受击，再播一百六十八帧死亡，最后切换晴天并播放脱离骨骼的爆散。
             if self.sim_time >= at + 168.0 / 30.0 {
@@ -147,37 +180,37 @@ impl GameWorld {
             self.finish_titan_crisis();
             return;
         }
-        self.step_slayer(dt);
+        self.step_slayer(owner, dt);
         if self.campaigns.titan.arriving() { return; }
         self.step_titan_roots();
-        self.step_titan_portals(dt);
+        self.step_titan_portals(owner, dt);
         self.step_storm_wave();
-        if self.sim_time >= self.campaigns.titan.next_incident
+        if self.sim_time >= self.campaigns.titan.next_incident && self.players.iter().any(|p| p.player_id == owner && p.online)
             && self.hostiles.iter().any(|h| h.kind == MonsterKind::TitanGary && h.hp > 0.0)
         {
             self.campaigns.titan.next_incident = self.sim_time + HOUR * (3.0 + self.next_rand_f32() * 5.0);
-            self.spawn_titan_incident();
+            self.spawn_titan_incident(owner);
         }
     }
 
     //与原版实体组件相同，每五分钟蓄能五点，播放完发射动作后由 1% 重启。
-    fn step_slayer(&mut self, dt: f32) {
-        if self.slayer_position().is_none() { return; }
-        let c = &mut self.campaigns.titan;
+    fn step_slayer(&mut self, owner: u8, dt: f32) {
+        if self.slayer_position(owner).is_none() { return; }
+        let c = &mut self.towns[owner as usize].story.titan;
         if c.firing > 0.0 {
             c.firing = (c.firing - dt).max(0.0);
             if c.firing == 0.0 {
                 c.charge = MAX_CHARGE * 0.01;
                 c.charge_timer = CHARGE_INTERVAL;
                 self.damage_titan(100.0);
-                self.slayer_fired();
+                self.slayer_fired(owner);
             }
             return;
         }
         if c.ready() { return; }
         if c.charge == 0.0 {
             c.charge = MAX_CHARGE * 0.01;
-            self.slayer_charging();
+            self.slayer_charging(owner);
             return;
         }
         c.charge_timer -= dt;
@@ -185,7 +218,7 @@ impl GameWorld {
             c.charge_timer += CHARGE_INTERVAL;
             c.charge = (c.charge + 5.0).min(MAX_CHARGE);
             if c.ready() {
-                self.slayer_ready_letter();
+                self.slayer_ready_letter(owner);
             }
         }
     }
@@ -209,30 +242,39 @@ impl GameWorld {
         }
     }
 
-    //以主机装置的落地与蓄能状态判定发射。
-    pub fn fire_titan_slayer(&mut self) {
-        if self.campaigns.titan_gary == TitanGaryStage::Active && self.campaigns.titan.ready()
-            && self.slayer_position().is_some()
+    //每个城镇只能发射自己已部署并蓄满的巨弩。
+    pub fn fire_titan_slayer(&mut self, owner: u8) {
+        if self.campaigns.titan.owner == Some(owner) && self.town(owner).story.titan.ready()
+            && self.slayer_position(owner).is_some()
             && self.hostiles.iter().any(|h| h.kind == MonsterKind::TitanGary && h.hp > 0.0)
         {
-            self.campaigns.titan.firing = FIRE_DURATION;
+            self.town_mut(owner).story.titan.firing = FIRE_DURATION;
+            self.rev_world_state = self.rev_world_state.wrapping_add(1);
         }
     }
 
     //解除缠绕、停止腐化浪潮，等五分钟后清理残留单位。
     fn finish_titan_crisis(&mut self) {
-        self.clear_slayer_letters();
-        self.clan_titan_defeated();
         self.campaigns.titan.summoner_id = None;
         for t in std::mem::take(&mut self.campaigns.titan.tentacles) {
             if let Some(id) = t.captive() { self.release_captive(id); }
         }
         self.campaigns.titan.wave = None;
         self.campaigns.titan.death_at = None;
-        self.campaigns.titan.firing = 0.0;
         self.begin_titan_victory();
-        self.begin_titan_replacements();
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
+    //删除召唤者的城镇时撤销风暴，不把击杀奖励和召唤权限留给日后复用该席位的玩家。
+    pub(crate) fn cancel_titan_crisis(&mut self, owner: u8) {
+        if self.campaigns.titan.owner != Some(owner) { return; }
+        for t in std::mem::take(&mut self.campaigns.titan.tentacles) {
+            if let Some(id) = t.captive() { self.release_captive(id); }
+        }
+        self.clear_titan_minions();
+        self.hostiles.retain(|m| m.kind != MonsterKind::TitanGary);
+        let storm = std::mem::take(&mut self.campaigns.titan);
+        self.set_weather(storm.previous_weather);
     }
 
     //被盗物资留在原地，避免风暴消退时物品随单位一起消失。
@@ -240,16 +282,16 @@ impl GameWorld {
         let mut drops = Vec::new();
         self.hostiles.retain(|h| {
             if !h.kind.is_titan_minion() { return true; }
-            if let Some(kind) = h.carried_loot { drops.push((h.pos, kind)); }
+            if let Some(kind) = h.carried_loot { drops.push((h.pos, kind, h.target_town)); }
             false
         });
         self.enemy_camps.retain(|c| {
             if c.kind != CampKind::TitanRift { return true; }
-            drops.extend(c.stolen_loot.iter().map(|kind| (c.center, *kind)));
+            drops.extend(c.stolen_loot.iter().map(|kind| (c.center, *kind, Some(c.owner))));
             false
         });
-        for (pos, item) in drops {
-            crate::scheduler::drop_carried(self, Vec3::from_array(pos).floor().as_ivec3(), item);
+        for (pos, item, owner) in drops {
+            crate::scheduler::drop_carried_for(self, Vec3::from_array(pos).floor().as_ivec3(), item, owner);
         }
         self.campaigns.titan.thieves.clear();
         self.clear_titan_roots();

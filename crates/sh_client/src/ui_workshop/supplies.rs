@@ -50,18 +50,18 @@ fn batches(view: &RecipeView<'_>, recipe: &ResolvedRecipe, page: &WorkshopPage, 
 }
 
 //汇总候选工坊的等级门槛与本城工匠现状。
-fn level_summary(cand: &Supplier<'_>) -> String {
-    let job = cand.recipe.job.localized_label();
+fn level_summary(cand: &Supplier<'_>, job: &str) -> String {
+    let level = super::level_requirement(cand.recipe.min_level);
     if cand.paused {
-        format!("Lv.{}（工坊暂停）", cand.recipe.min_level)
+        format!("{level}（工坊暂停）")
     } else if cand.staff == 0 {
-        format!("Lv.{}（缺{job}）", cand.recipe.min_level)
+        format!("{level}（缺{job}）")
     } else if cand.staff_level < cand.recipe.min_level {
-        format!("Lv.{}（当前 {} 级）", cand.recipe.min_level, cand.staff_level)
+        format!("{level}（当前 {} 级）", cand.staff_level)
     } else if !cand.active {
-        format!("Lv.{}（合格工匠暂不可用）", cand.recipe.min_level)
+        format!("{level}（合格工匠暂不可用）")
     } else {
-        format!("Lv.{}", cand.recipe.min_level)
+        level
     }
 }
 
@@ -204,15 +204,14 @@ impl RecipeView<'_> {
         if let Some(first) = suppliers.first() {
             ui.separator();
             let yield_text = yield_summary(first);
+            let job = self.world.job_display_name(self.owner, first.recipe.job);
             let title = if choices.len() > 1 || first.item_name != ing.label {
-                format!("首选：{} · {}工坊 · {} · {yield_text}",
-                    first.item_name, first.recipe.job.localized_label(), first.recipe.name)
+                format!("首选：{} · {job}工坊 · {} · {yield_text}", first.item_name, first.recipe.name)
             } else {
-                format!("{}工坊 · {} · {yield_text}",
-                    first.recipe.job.localized_label(), first.recipe.name)
+                format!("{job}工坊 · {} · {yield_text}", first.recipe.name)
             };
             ui.strong(title);
-            ui.label(format!("{} · {}", level_summary(first), first.bench_text));
+            ui.label(format!("{} · {}", level_summary(first, job), first.bench_text));
             if first.parent_cycle {
                 ui.colored_label(Color32::from_rgb(245, 175, 85), "注意：该配方与当前配方互为原料");
             }

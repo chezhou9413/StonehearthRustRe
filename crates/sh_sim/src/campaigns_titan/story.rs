@@ -26,18 +26,17 @@ const TITLES: &[&str] = &[
 ];
 
 impl GameWorld {
-    //任务不依赖任何一座可破坏的营火，整个风暴只产生一个目标。
-    pub(crate) fn open_titan_quest(&mut self, pos: Vec3) {
-        if self.campaigns.active_quests.iter().any(|q| matches!(q.objective, QuestObjective::EndTitanstorm)) {
-            return;
-        }
+    //原版只向召唤者的游戏主持器发送召唤事件，其他城镇共享天气和战场。
+    pub(super) fn open_titan_quest(&mut self, owner: u8, pos: Vec3) {
         let name = NAMES[self.next_rand_u32() as usize % NAMES.len()];
         let title = TITLES[self.next_rand_u32() as usize % TITLES.len()];
         self.campaigns.titan.name = format!("{title} · {name}");
+        self.unlock_titan_wards(owner);
         let text = "让工人采集邪根，派战士摧毁腐化营火、击退爪牙和触手，都能削弱泰坦。放置结界可驱散附近的腐化生物。琥珀石巨弩蓄满后可直接削弱泰坦。";
-        let bid = self.push_story_bulletin_at(BulletinKind::Alert, "泰坦风暴降临".into(), text.into(),
+        let bid = self.push_story_bulletin_at(owner, BulletinKind::Alert, "泰坦风暴降临".into(), text.into(),
             "皇家先驱·埃尔德内", P_HERALD_ERDENE, None, Vec::new(), Some(pos.to_array()));
         let id = self.add_active_quest(ActiveQuest {
+            owner,
             id: 0, tag: "titan_gary".into(), title: "平息泰坦风暴".into(), description: text.into(),
             speaker_name: "皇家先驱·埃尔德内".into(), portrait_path: P_HERALD_ERDENE.into(),
             focus_pos: Some(pos.to_array()), objective: QuestObjective::EndTitanstorm,
@@ -54,16 +53,17 @@ impl GameWorld {
             boss.pos
         } else {
             let depth = self.terrain.size_z() as f32;
-            let north = self.camp_center.z < depth * 0.5;
-            let pos = [self.camp_center.x, self.camp_center.y - 37.5, if north { -120.0 } else { depth + 120.0 }];
-            self.spawn_raider_squad(pos, &[MonsterKind::TitanGary], 1);
+            let anchor = self.campaigns.titan.anchor;
+            let north = anchor.z < depth * 0.5;
+            let pos = [anchor.x, anchor.y - 37.5, if north { -120.0 } else { depth + 120.0 }];
+            self.spawn_town_squad(self.campaigns.titan.owner, pos, &[MonsterKind::TitanGary], 1);
             let boss = self.hostiles.last_mut().unwrap();
             boss.raiding = false;
             boss.custom_name = Some(self.campaigns.titan.name.clone());
             boss.yaw = if north { 0.0 } else { std::f32::consts::PI };
             pos
         };
-        if let Some(q) = self.campaigns.active_quests.iter_mut().find(|q| matches!(q.objective, QuestObjective::EndTitanstorm)) {
+        for q in self.campaigns.active_quests.iter_mut().filter(|q| matches!(q.objective, QuestObjective::EndTitanstorm)) {
             q.focus_pos = Some(pos);
             let (qid, bid) = (q.id, q.bulletin_id);
             for b in &mut self.bulletins {
@@ -85,12 +85,12 @@ impl GameWorld {
     }
 
     //胜利与和平是两个独立的想法。前者只给在场居民，后者也给此后加入者。
-    pub(super) fn grant_titan_thoughts(&mut self, victory: bool) {
+    pub(super) fn grant_titan_thoughts(&mut self, owner: u8, victory: bool) {
         const VICTORY: &str = "stonehearth:thoughts:titan:victory:titan_victory";
         const PEACE: &str = "stonehearth:thoughts:titan:peace:no_more_titan";
         let catalog = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
         for c in &mut self.citizens {
-            if c.race == crate::CitizenRace::Construct { continue; }
+            if c.owner != owner || c.race == crate::CitizenRace::Construct { continue; }
             if victory && !c.thoughts.iter().any(|t| t.key == VICTORY) {
                 add_vanilla_thought(c, catalog, VICTORY, "我们击败了泰坦！", 20, 120.0);
             }
@@ -119,8 +119,7 @@ impl GameWorld {
     }
 
     //战后恢复天气队列，五分钟后统一收回风暴召来的实体。
-    pub(super) fn step_titan_aftermath(&mut self, dt: f32) {
-        self.step_titan_replacements();
+    pub(super) fn step_titan_aftermath(&mut self) {
         let c = &mut self.campaigns.titan;
         if let Some((at, weather)) = c.sunny && self.sim_time >= at {
             c.sunny = None;
@@ -131,19 +130,13 @@ impl GameWorld {
             self.campaigns.titan.cleanup_at = None;
             self.clear_titan_minions();
         }
-        if self.sim_time >= self.campaigns.titan.next_peace {
-            self.campaigns.titan.next_peace = self.sim_time + HOUR / 12.0;
-            self.grant_titan_thoughts(false);
-        }
-        self.step_victory_party(dt);
     }
 
     //先平息天气和结算任务，再处理战后公告，防止重复结算胜利奖励。
     pub(super) fn begin_titan_victory(&mut self) {
-        if self.campaigns.titan_gary == TitanGaryStage::Defeated { return; }
-        self.campaigns.titan_gary = TitanGaryStage::Defeated;
+        let Some(owner) = self.campaigns.titan.owner.take() else { return };
+        self.town_mut(owner).story.titan.stage = TitanGaryStage::Defeated;
         self.campaigns.titan.spawn_at = None;
-        self.khan_titan_defeated();
         self.campaigns.titan.cleanup_at = Some(self.sim_time + HOUR / 12.0);
         let next_weather = if self.campaigns.titan.previous_weather == WeatherKind::Titanstorm {
             WeatherKind::Sunny
@@ -151,19 +144,24 @@ impl GameWorld {
             self.campaigns.titan.previous_weather
         };
         self.campaigns.titan.sunny = Some((self.sim_time + 24.0 * HOUR, next_weather));
-        self.campaigns.titan.next_peace = self.sim_time + HOUR / 12.0;
+        self.town_mut(owner).story.titan.next_peace = self.sim_time + HOUR / 12.0;
         self.set_weather(WeatherKind::Sunny);
-        self.grant_titan_thoughts(true);
-        while let Some(i) = self.campaigns.active_quests.iter().position(|q| matches!(q.objective, QuestObjective::EndTitanstorm)) {
+        self.grant_titan_thoughts(owner, true);
+        if let Some(i) = self.campaigns.active_quests.iter().position(|q| q.owner == owner && matches!(q.objective, QuestObjective::EndTitanstorm)) {
             let q = self.campaigns.active_quests.remove(i);
             for b in &mut self.bulletins {
                 if Some(b.id) == q.bulletin_id || b.quest_id == Some(q.id) {
                     b.resolved = true;
                 }
             }
-            self.events.push(SimEvent::QuestCompleted { owner: 0, quest_id: q.id, pos: self.camp_center, is_epic: true });
+            self.events.push(SimEvent::QuestCompleted { owner, quest_id: q.id, pos: self.player_camp(owner), is_epic: true });
         }
-        self.start_victory_party();
-        self.post_scout_letter(Story::TitanVictory, self.camp_center.to_array(), None);
+        self.clear_slayer_letters(owner);
+        self.town_mut(owner).story.titan.firing = 0.0;
+        self.clan_titan_defeated(owner);
+        self.khan_titan_defeated(owner);
+        self.start_victory_party(owner);
+        self.post_scout_letter(owner, Story::TitanVictory, self.player_camp(owner).to_array(), None);
+        self.begin_titan_replacements(owner);
     }
 }

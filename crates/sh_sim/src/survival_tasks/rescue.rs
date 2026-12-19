@@ -15,8 +15,12 @@ pub(crate) fn try_dispatch_rescue(world: &mut GameWorld, i: usize) -> bool {
 }
 
 //优先专床和公床，紧急时借用空床。已经在营地休养的人只在有床时搬动。
-fn destination(world: &GameWorld, i: usize, j: usize, start: IVec3) -> Option<(Option<u32>, IVec3, Vec<IVec3>)> {
-    if let Some((id, cell, path)) = super::available_bed(world, start, j, false) {
+fn destination(world: &mut GameWorld, i: usize, j: usize, start: IVec3) -> Option<(Option<u32>, IVec3, Vec<IVec3>)> {
+    //救援者出发时会释放自己的床，试算时就可以把它留给伤员。
+    let rescuer = &world.citizens[i];
+    let releasing = matches!(rescuer.task, CitizenTask::SeekBed { .. } | CitizenTask::Sleep { .. })
+        .then_some(rescuer.id);
+    if let Some((id, cell, path)) = super::available_bed(world, start, j, false, releasing) {
         return Some((Some(id), cell, path));
     }
     if world.citizens[j].recuperating_on_ground
@@ -32,19 +36,19 @@ fn patient(world: &GameWorld, i: usize, id: u32) -> Option<usize> {
 }
 
 //检查预订床位是否仍可交接。搬运途中可能有人修改房屋或发起拆除。
-fn reserved_bed(world: &GameWorld, i: usize, id: u32, cell: IVec3) -> Option<usize> {
+fn reserved_bed(world: &mut GameWorld, i: usize, id: u32, cell: IVec3) -> Option<usize> {
+    world.sync_rest_fixtures();
     let c = &world.citizens[i];
-    world.furniture.iter().position(|f| f.id == id && f.built && f.cell == cell && f.owner == c.owner
+    let &idx = world.spatial.rest_fixtures.get(&id)?;
+    let f = &world.furniture[idx];
+    (f.cell == cell && f.owner == c.owner
         && f.is_bed && !f.for_travelers && !f.should_restock && f.occupant_citizen == Some(c.id)
-        && !world.dismantling_fixture(f) && !world.fixture_relocating(id))
+        && !world.dismantling_fixture(f)).then_some(idx)
 }
 
 //放弃旧床时只撤销自己的预约，不影响已经交接给病人的床。
 fn release_bed(world: &mut GameWorld, i: usize, id: Option<u32>) {
-    if let Some(id) = id && let Some(f) = world.furniture.iter_mut()
-        .find(|f| f.id == id && f.occupant_citizen == Some(world.citizens[i].id)) {
-        f.occupant_citizen = None;
-    }
+    if id.is_some() { world.release_fixture(world.citizens[i].id, id); }
 }
 
 //取到伤员后从实际站位出发。换路时重新选床，必要时改送营地。
@@ -52,18 +56,24 @@ fn carry(world: &mut GameWorld, i: usize, j: usize, old: Option<u32>) -> bool {
     let start = world.citizens[i].cell_pos();
     release_bed(world, i, old);
     let Some((bed_id, dest_cell, path)) = destination(world, i, j, start) else { return false };
-    let bed = bed_id.map(|id| world.furniture.iter().position(|f| f.id == id).unwrap());
     let (cid, target_citizen_id) = (world.citizens[i].id, world.citizens[j].id);
-    if let Some(idx) = bed { world.furniture[idx].occupant_citizen = Some(cid); }
-    let pos = world.citizens[i].pos;
+    if let Some(id) = bed_id { super::reserve_bed(world, id, cid); }
+    let (pos, yaw) = (world.citizens[i].pos, world.citizens[i].yaw);
     let p = &mut world.citizens[j];
     //保留此前已获救的标记，营地转床和途中改道不会重复结算首次安置。
     p.pos = pos;
-    p.set_anim(AnimState::Carried, false);
+    p.yaw = yaw;
+    if p.anim_state != AnimState::Carried {
+        p.set_anim(AnimState::Carried, true);
+        p.anim_blend = 1.0;
+    }
+    if matches!(world.citizens[i].anim_state, AnimState::LowerPatient | AnimState::LowerPatientOnBed) {
+        world.citizens[i].set_anim(AnimState::CarryIdle, true);
+    }
     world.citizens[i].path = path.into();
     world.citizens[i].task = CitizenTask::Rescue {
         target_citizen_id, stage: 1, bed_id, dest_cell,
-        remaining: world.resources.sleep_rules().rescue.putdown_seconds,
+        remaining: world.resources.sleep_rules().rescue.lowering_seconds(bed_id.is_some()),
     };
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     true
@@ -71,7 +81,7 @@ fn carry(world: &mut GameWorld, i: usize, j: usize, old: Option<u32>) -> bool {
 
 //封路时仍然尝试到原伤员身边，已接到伤员则从当前站位改送其他落点。
 pub(crate) fn reroute_rescue(world: &mut GameWorld, i: usize) {
-    let CitizenTask::Rescue { target_citizen_id, stage, bed_id, remaining, .. } = world.citizens[i].task else { return };
+    let CitizenTask::Rescue { target_citizen_id, stage, bed_id, .. } = world.citizens[i].task else { return };
     world.topology.ensure_fresh(&mut world.terrain);
     if let Some(j) = patient(world, i, target_citizen_id) {
         if stage == 1 {
@@ -84,8 +94,11 @@ pub(crate) fn reroute_rescue(world: &mut GameWorld, i: usize) {
                 && let Some((bed_id, dest_cell, _)) = destination(world, i, j, path.last().copied().unwrap_or(start))
             {
                 if let Some(id) = bed_id {
-                    world.furniture.iter_mut().find(|f| f.id == id).unwrap().occupant_citizen = Some(world.citizens[i].id);
+                    let cid = world.citizens[i].id;
+                    super::reserve_bed(world, id, cid);
                 }
+                let remaining = world.resources.sleep_rules().rescue.pickup_seconds;
+                if world.citizens[i].anim_state.is_pickup() { world.citizens[i].set_anim(AnimState::Idle, true); }
                 world.citizens[i].path = path.into();
                 world.citizens[i].task = CitizenTask::Rescue { target_citizen_id, stage, bed_id, dest_cell, remaining };
                 world.rev_world_state = world.rev_world_state.wrapping_add(1);
@@ -106,9 +119,16 @@ pub(crate) fn interrupt_rescue(world: &mut GameWorld, i: usize) {
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
 }
 
+//营地没有空床时优先放在救援者前方，保持正面通道和其他伤员的预约。
+fn ground_drop(world: &GameWorld, i: usize, j: usize, start: IVec3) -> IVec3 {
+    let quarter = (world.citizens[i].yaw / std::f32::consts::FRAC_PI_2).round() as i32;
+    let front = start + [IVec3::Z, IVec3::X, IVec3::NEG_Z, IVec3::NEG_X][quarter.rem_euclid(4) as usize];
+    if shelter::usable(world, front, i, j) { front } else { start }
+}
+
 //接人和放下各自等待动作完成，抵达后重新检查伤员和安置点。
 pub(crate) fn step_citizen_rescue(world: &mut GameWorld, i: usize, dt: f32) {
-    let CitizenTask::Rescue { target_citizen_id, stage, bed_id, dest_cell, remaining } = world.citizens[i].task
+    let CitizenTask::Rescue { target_citizen_id, stage, bed_id, mut dest_cell, remaining } = world.citizens[i].task
         else { return };
     let Some(j) = patient(world, i, target_citizen_id) else {
         interrupt_citizen_task(world, i, false);
@@ -121,16 +141,27 @@ pub(crate) fn step_citizen_rescue(world: &mut GameWorld, i: usize, dt: f32) {
     } else if let Some(fi) = bed {
         world.installation_stands(&world.furniture[fi]).contains(&start)
     } else {
-        bed_id.is_none() && start == dest_cell && shelter::usable(world, start, i, j)
+        bed_id.is_none() && (start == dest_cell || world.citizens[i].anim_state == AnimState::LowerPatient
+            && (dest_cell - start).length_squared() == 1) && shelter::usable(world, dest_cell, i, j)
     };
     if !reached {
         reroute_rescue(world, i);
         return;
     }
+    let anim = if stage == 0 {
+        crate::work_supplies::carry_animation(world.citizens[j].cell_pos().y - start.y, true)
+    } else if bed.is_some() {
+        AnimState::LowerPatientOnBed
+    } else {
+        if world.citizens[i].anim_state != AnimState::LowerPatient {
+            dest_cell = ground_drop(world, i, j, start);
+            if let CitizenTask::Rescue { dest_cell: reserved, .. } = &mut world.citizens[i].task { *reserved = dest_cell; }
+        }
+        AnimState::LowerPatient
+    };
     let target = if stage == 0 { world.citizens[j].pos } else { dest_cell.as_vec3() + glam::vec3(0.5, 0.0, 0.5) };
     let delta = target - world.citizens[i].pos;
     if delta.x.abs() + delta.z.abs() > 0.01 { world.citizens[i].yaw = delta.x.atan2(delta.z); }
-    let anim = if stage == 0 { AnimState::CarryPickup } else { AnimState::CarryPutdown };
     if world.citizens[i].anim_state != anim { world.citizens[i].set_anim(anim, true); }
     if remaining > dt {
         if let CitizenTask::Rescue { remaining, .. } = &mut world.citizens[i].task { *remaining -= dt; }
@@ -142,17 +173,19 @@ pub(crate) fn step_citizen_rescue(world: &mut GameWorld, i: usize, dt: f32) {
     }
     let first_rescue = !world.citizens[j].recuperating_on_ground;
     if let Some(fi) = bed {
-        let f = &mut world.furniture[fi];
-        f.occupant_citizen = Some(target_citizen_id);
+        world.occupy_fixture(fi, target_citizen_id);
+        let f = &world.furniture[fi];
         world.citizens[j].pos = f.mounted_position(&world.resources);
         world.citizens[j].yaw = f.yaw;
-        world.citizens[j].set_anim(AnimState::SleepFlat, false);
+        world.citizens[j].set_anim(AnimState::SleepFlat, true);
     } else {
         world.citizens[j].pos = dest_cell.as_vec3() + glam::vec3(0.5, 0.0, 0.5);
-        world.citizens[j].set_anim(AnimState::Incapacitated, false);
+        world.citizens[j].yaw = world.citizens[i].yaw - std::f32::consts::FRAC_PI_2;
+        world.citizens[j].set_anim(AnimState::Sleep, true);
     }
     let transfer = bed.is_none() && world.town(world.citizens[j].owner).auto_rescue;
     let p = &mut world.citizens[j];
+    p.anim_blend = 1.0;
     p.rescue_reserved_by = None;
     p.recuperating_on_ground = bed.is_none();
     p.rescue_requested = transfer;

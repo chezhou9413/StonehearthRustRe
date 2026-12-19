@@ -182,12 +182,12 @@ pub fn draw_original_unit_frame(
             )
         }
         SelectedTarget::Hostile(id) => {
-            let Some(m) = world.hostiles.iter().find(|h| h.id == id && h.hp > 0.0) else {
+            let Some(m) = world.hostiles.iter().find(|h| h.id == id && h.hp > 0.0 && world.hostile_in_view(h)) else {
                 return;
             };
             let camp_info = m
                 .camp_id
-                .and_then(|cid| world.enemy_camps.iter().find(|c| c.id == cid))
+                .and_then(|cid| world.known_enemy_camps().find(|c| c.id == cid))
                 .map(|c| format!("所属营地：{}", c.name))
                 .or_else(|| world.campaigns.titan.tentacles.iter().find(|t| t.unit == id).map(|t| t.objective(world)))
                 .unwrap_or_else(|| "游荡敌对生物".to_owned());
@@ -207,16 +207,22 @@ pub fn draw_original_unit_frame(
             )
         }
         SelectedTarget::WildCritter(id) => {
-            let Some(w) = world.wild_critters.iter().find(|c| c.id == id) else {
+            let Some(w) = world.wild_critters.iter().find(|c| c.id == id && world.wildlife_in_view(c)) else {
                 return;
             };
-            let visit = world.campaigns.visits.cat_status(id);
+            let visit = world.visits().find_map(|v| v.cat_status(id));
             let guest = visit.is_some();
             let person = world.pet_owner(w);
-            let species = sh_sim::survival::TalkSubject::Animal(w.kind).label(&world.resources);
+            let species = w.species_name(&world.resources);
+            let raised = w.raised_bird(&world.resources);
             let pet_line = if let Some(status) = visit { status }
             else if let (Some(c), Some(pet), Some(profile)) = (person, w.pet, w.pet_profile(&world.resources)) {
                 format!("主人 {} · {}", c.name, pet.status(profile))
+            } else if matches!(w.kind, sh_sim::CritterKind::OstrichEgg(_)) {
+                format!("约 {:.1} 游戏小时后孵化", w.growth_left)
+            } else if raised.is_some() {
+                if w.growth_left > 0.0 { format!("约 {:.1} 游戏小时后成年", w.growth_left) }
+                else { "定期产下大鸟蛋".to_owned() }
             } else if let Some(at) = w.release_at() {
                 let hours = (at - world.sim_time) / sh_sim::calendar::SIM_SECONDS_PER_HOUR;
                 let status = match w.pasture_visit {
@@ -243,12 +249,19 @@ pub fn draw_original_unit_frame(
                 else if w.pet_malnourished(&world.resources) { format!("{species} · 营养不良") }
                 else if w.pet.as_ref().is_some_and(sh_sim::PetState::is_companion) { format!("{species} · 特质伴宠") }
                 else if w.pet_of.is_some() { format!("{species} · 城镇宠物") }
+                else if let sh_sim::CritterKind::OstrichEgg(town) = w.kind {
+                    if town == owner { "本城孵化中" } else { "其他城镇孵化中" }.to_owned()
+                }
+                else if let Some((town, hp)) = raised {
+                    let animal = if town == owner { "本城动物" } else { "其他城镇的动物" };
+                    format!("{animal} · 生命上限 {hp:.0}")
+                }
                 else if let Some(v) = w.pasture_visit {
                     let status = if v.released { "已放归" } else { "等待引种" };
                     format!("{species} · {status}")
                 }
                 else if w.release_at().is_some() { format!("{species} · 已放生") }
-                else if let Some((hp, max_hp)) = world.hunt_health(w) && hp < max_hp {
+                else if let Some((hp, max_hp)) = world.hunt_health(w) && (hp < max_hp || w.kind == sh_sim::CritterKind::Ostrich) {
                     format!("野生动物 · 生命 {:.0}/{:.0}", hp.ceil(), max_hp.ceil())
                 } else { "野生动物".to_owned() },
                 pet_line,
@@ -561,16 +574,16 @@ pub fn draw_original_unit_frame(
             (
                 {
                     let name = item.map_or_else(|| b.uri.clone(), |e| e.display_name.clone());
-                        if world.campaigns.amberstone == sh_sim::AmberstoneStage::Housing
+                        if world.town(b.owner).story.amberstone == sh_sim::AmberstoneStage::Housing
                             && let Some(h) = world.amberstone_housing_at(b)
                         {
                             format!("[可达空床 {}/{}][魅力 {:.1}/{}] {name}", h.beds.len(), h.required, h.appeal, h.min_appeal)
                         } else {
                             match b.uri.as_str() {
-                                "stonehearth:amberstone:charging_pedestal" if b.built && b.owner == 0 =>
-                                    format!("{name} [{}%]", u32::from(world.campaigns.amberstone_progress.charge) * 100 / 70),
-                                sh_sim::campaigns_titan::SLAYER if b.built && world.campaigns.titan_gary == sh_sim::TitanGaryStage::Active =>
-                                    format!("{name} [{}%]", world.campaigns.titan.percent()),
+                                "stonehearth:amberstone:charging_pedestal" if b.built =>
+                                    format!("{name} [{}%]", u32::from(world.town(b.owner).story.amberstone_progress.charge) * 100 / 70),
+                                sh_sim::campaigns_titan::SLAYER if b.built && world.campaigns.titan.owner == Some(b.owner) =>
+                                    format!("{name} [{}%]", world.town(b.owner).story.titan.percent()),
                                 _ => name,
                             }
                     }
@@ -616,10 +629,10 @@ pub fn draw_original_unit_frame(
                     + usize::from(replacement_recipe.is_some())
                     + usize::from(world.placed_tonic(owner, b).is_some())
                     + usize::from(world.can_move_furniture(owner, b))
-                    + usize::from(b.owner == 0 && owner == 0 && b.built && matches!(b.uri.as_str(),
+                    + usize::from(b.owner == owner && b.built && matches!(b.uri.as_str(),
                         sh_sim::campaigns_titan::GONG | sh_sim::campaigns_titan::SLAYER)
-                        && (world.titan_summoner().is_some() || (b.uri == sh_sim::campaigns_titan::SLAYER
-                            && world.campaigns.titan_gary == sh_sim::TitanGaryStage::Active)))
+                        && (world.titan_summoner(owner).is_some() || (b.uri == sh_sim::campaigns_titan::SLAYER
+                            && world.campaigns.titan.owner == Some(owner))))
                     + usize::from(is_bed && b.built && !b.should_restock)
                     + usize::from(is_bed && world.bed_change_problem(owner, b).is_none())
                     + usize::from(is_bench && b.built && b.owner == owner)
@@ -640,7 +653,9 @@ pub fn draw_original_unit_frame(
             (
                 format!("{} #{}", if mz.is_tunnel { "矿道区" } else { "自定义矿区" }, mz.id),
                 format!("剩余待挖掘方块：{rem} / {}", mz.cells.len()),
-                if mz.paused { "已暂停，保留未挖的矿格" } else { "工人与采石工将按外露边界逐格采掘" }.to_owned(),
+                if mz.paused { "已暂停，保留未挖的矿格".to_owned() }
+                else if mz.exposed_indices.is_empty() { "没有外露的工作面，需要先挖通入口".to_owned() }
+                else { format!("采掘人数 {}/{}", mz.miners(), world.resources.construction_rules().miners_per_zone) },
                 None,
                 2,
             )
@@ -1219,10 +1234,10 @@ pub fn draw_original_unit_frame(
                             return;
                         }
 
-                        if f.owner == 0 && owner == 0 && f.built && matches!(f.uri.as_str(),
+                        if f.owner == owner && f.built && matches!(f.uri.as_str(),
                             sh_sim::campaigns_titan::GONG | sh_sim::campaigns_titan::SLAYER)
                         {
-                            if world.titan_summoner().is_some() {
+                            if world.titan_summoner(owner).is_some() {
                                 if command(ui, tex, "stonehearth/data/commands/summon_titan/summon_titan.png",
                                     "召唤泰坦。风暴结束前无法搬动这件装置。")
                                 {
@@ -1230,8 +1245,8 @@ pub fn draw_original_unit_frame(
                                     actions.clicked_ui = true;
                                 }
                             } else if f.uri == sh_sim::campaigns_titan::SLAYER
-                                && world.campaigns.titan_gary == sh_sim::TitanGaryStage::Active {
-                                let ready = world.campaigns.titan.ready();
+                                && world.campaigns.titan.owner == Some(owner) {
+                                let ready = world.town(owner).story.titan.ready();
                                 let tip = if ready { "发射巨弩" } else { "巨弩正在蓄能，充满后才能发射" };
                                 ui.add_enabled_ui(ready, |ui| {
                                     if command(ui, tex, "stonehearth/data/commands/fire_titan_slayer/fire_titan_slayer.png", tip)

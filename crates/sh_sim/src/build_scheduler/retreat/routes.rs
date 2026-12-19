@@ -6,7 +6,7 @@ use crate::pathfinder::FastMap;
 
 //每个落脚点只记录朝室外的下一步，出口指向自己。
 #[derive(Debug, Default, Clone, PartialEq)]
-pub(super) struct ExitRoutes {
+pub(in crate::build_scheduler) struct ExitRoutes {
     next: FastMap<IVec3, IVec3>,
 }
 
@@ -18,7 +18,7 @@ fn connected(t: &VoxelWorld, a: IVec3, b: IVec3, change: Change<'_>) -> bool {
         return false;
     }
     if a.x == b.x && a.z == b.z {
-        t.is_ladder(a.x, a.y, a.z) || t.is_ladder(b.x, b.y, b.z)
+        change.ladder(t, a) || change.ladder(t, b)
     } else {
         can_step_between(t, a, b)
     }
@@ -26,7 +26,7 @@ fn connected(t: &VoxelWorld, a: IVec3, b: IVec3, change: Change<'_>) -> bool {
 
 impl ExitRoutes {
     //从外围永久地面同时出发，范围限制在工地及外墙三格内，不对楼层数或步数设限。
-    pub(super) fn build(t: &VoxelWorld, bounds: (IVec2, IVec2), exits: &[IVec3], change: Change<'_>) -> Self {
+    pub(in crate::build_scheduler) fn build(t: &VoxelWorld, bounds: (IVec2, IVec2), exits: &[IVec3], change: Change<'_>) -> Self {
         let mut routes = Self::default();
         let mut queue = Vec::with_capacity(exits.len());
         for &p in exits {
@@ -67,8 +67,7 @@ impl ExitRoutes {
                 if side.x < lo.x - 3 || side.x > hi.x + 3 || side.z < lo.y - 3 || side.z > hi.y + 3 { continue; }
                 for dy in [0, 1, -1] {
                     let q = side + IVec3::Y * dy;
-                    if !t.is_walkable(q.x, q.y, q.z) || self.contains(q)
-                        || !change.allows(t, q) || !connected(t, p, q, change) { continue; }
+                    if self.contains(q) || !change.walkable(t, q) || !connected(t, p, q, change) { continue; }
                     self.next.insert(q, p);
                     queue.push(q);
                 }
@@ -77,7 +76,7 @@ impl ExitRoutes {
     }
 
     //当前批次刚生成的路线可以直接查表。
-    pub(super) fn contains(&self, start: IVec3) -> bool {
+    pub(in crate::build_scheduler) fn contains(&self, start: IVec3) -> bool {
         self.next.contains_key(&start)
     }
 

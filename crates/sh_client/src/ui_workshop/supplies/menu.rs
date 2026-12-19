@@ -91,10 +91,11 @@ impl RecipeView<'_> {
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            ui.label(RichText::new(format!("{}工坊 · {}", cand.recipe.job.localized_label(), cand.recipe.name))
+                            let job = self.world.job_display_name(self.owner, cand.recipe.job);
+                            ui.label(RichText::new(format!("{job}工坊 · {}", cand.recipe.name))
                                 .size(13.0).color(Color32::from_rgb(228, 222, 208)));
                             let level_color = if cand.staff_ready() { Color32::from_rgb(145, 228, 125) } else { Color32::LIGHT_RED };
-                            ui.label(RichText::new(level_summary(cand)).size(12.0).color(level_color));
+                            ui.label(RichText::new(level_summary(cand, job)).size(12.0).color(level_color));
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;

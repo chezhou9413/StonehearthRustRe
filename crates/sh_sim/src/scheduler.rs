@@ -1,6 +1,8 @@
 mod labor;
+mod mining;
 mod recall;
 
+use labor::Work;
 use std::collections::{BTreeSet, HashSet};
 
 use glam::{IVec3, Vec3};
@@ -18,15 +20,12 @@ use crate::farming::{FarmPlotCell, FarmWorkKind, dispatch as fields, harvest as 
 use crate::entity::HaulSource;
 use crate::hauling::{self, HaulOffers, is_container_slot, reroute_cargo, reserved_destination};
 use crate::jobs::JobId;
-use crate::mining::mining_stand_goals;
 use crate::nav::FailureCooldowns;
 use crate::pathfinder::{find_path, find_path_to_any};
-use crate::resources::{DroppedItem, HarvestNode, SimEvent};
+use crate::resources::{DroppedItem, HarvestNode};
 use crate::storage::CarriedItem;
 use crate::voxel_world::VoxelWorld;
 use crate::world::GameWorld;
-
-const MINE_SWING: f32 = 24.0 / (30.0 * 2.0);
 
 enum PendingAssignment {
     HaulPickup {
@@ -227,6 +226,8 @@ pub fn step_citizens_and_jobs(
             //原版庆祝状态在动作之间慢步移动。
             let pace = match world.citizens[i].task {
                 CitizenTask::Celebrate { round: 1.., .. } => world.resources.construction_rules().completion.walk_speed,
+                CitizenTask::VictoryParty { .. } if world.party_strolling(world.citizens[i].owner) =>
+                    world.resources.construction_rules().completion.walk_speed,
                 CitizenTask::Farewell { .. } => 0.8,
                 _ => 1.0,
             };
@@ -366,10 +367,9 @@ pub fn step_citizens_and_jobs(
                     AnimState::Panic
                 } else if patrolling || lead_speed.is_some() {
                     AnimState::PatrolWalk
-                } else if world.town(world.citizens[i].owner).town_alert || world.citizens[i].job.is_combat() && !world.hostiles.is_empty() {
-                    AnimState::Run
                 } else {
-                    AnimState::Walk
+                    //普通寻路使用跑步动作，位移仍按居民的实际速度结算。
+                    AnimState::Run
                 };
                 world.citizens[i].set_anim(walk_anim, false);
             }
@@ -426,7 +426,7 @@ pub fn step_citizens_and_jobs(
                 crate::world_gameplay::prayer::perform(world, i, statue, action, played);
             }
             CitizenTask::PetChat { .. } => {}
-            CitizenTask::VictoryParty { next } => world.join_victory_party(i, next),
+            CitizenTask::VictoryParty { next } => world.join_victory_party(i, next, pathfind_budget),
             CitizenTask::Farewell { next } => world.join_farewell(i, next, pathfind_budget),
             CitizenTask::DepartTown { .. } => world.citizens[i].set_anim(AnimState::Idle, false),
             CitizenTask::Celebrate { site_id, round } => {
@@ -494,78 +494,7 @@ pub fn step_citizens_and_jobs(
                 }
             }
 
-            CitizenTask::MineWork {
-                zone_id,
-                cell,
-                mut remaining,
-                mut swing_timer,
-            } => {
-                let cid = world.citizens[i].id;
-                let target_center = Vec3::new(cell.x as f32 + 0.5, cell.y as f32 + 0.5, cell.z as f32 + 0.5);
-                if world.citizens[i].path.is_empty() {
-                    if !crate::mining::can_dig(&world.terrain, cell) {
-                        release_mine_lock(world, zone_id, cell, cid, true);
-                        interrupt_citizen_task(world, i, false);
-                        continue;
-                    }
-                    let worker = &world.citizens[i];
-                    let eff_dt = dt * worker.effective_work_speed(&world.resources);
-                    //工人赶路时矿区可能已被裁剪，或被新楼板挡住。收取矿石前再确认一次。
-                    if (swing_timer == 0.0 || remaining <= eff_dt)
-                        && (!world.mining_zones.iter().find(|z| z.id == zone_id && z.owner == worker.work_player() && !z.paused)
-                            .and_then(|z| z.pending.get(&cell).map(|&idx| &z.cells[idx]))
-                            .is_some_and(|cut| cut.reserved_by == Some(cid))
-                            || !mining_stand_goals(&world.terrain, cell).contains(&worker.cell_pos()))
-                    {
-                        interrupt_citizen_task(world, i, false);
-                        continue;
-                    }
-                    let diff = target_center - world.citizens[i].pos;
-                    if diff.x.abs() + diff.z.abs() > 0.01 {
-                        world.citizens[i].yaw = diff.x.atan2(diff.z);
-                    }
-                    world.citizens[i].held_tool = Some(HeldTool::Pickaxe);
-                    world.citizens[i].set_anim(AnimState::Work, false);
-                    remaining -= eff_dt;
-                    swing_timer += eff_dt;
-                    world.citizens[i].anim_time = swing_timer * 2.0;
-                    if swing_timer >= MINE_SWING {
-                        swing_timer -= MINE_SWING;
-                        world.events.push(SimEvent::HarvestHit {
-                            pos: world.citizens[i].pos, yaw: world.citizens[i].yaw, citizen_id: cid,
-                            kind: crate::resources::HarvestKind::Boulder(0),
-                        });
-                    }
-                    if remaining <= 0.0 {
-                        let stand = world.citizens[i].cell_pos();
-                        world.complete_mine_voxel(cell, world.citizens[i].work_player(), stand);
-                        world.encounter_subject(i, crate::survival::TalkSubject::Mining);
-                        release_mine_lock(world, zone_id, cell, cid, true);
-                        //同一站位还有可挖的格子时继续作业，避免重复寻路。
-                        if let Some(next_cell) = pick_inplace_next_mine_cell(world, zone_id, stand, cid) {
-                            world.citizens[i].task = CitizenTask::MineWork {
-                                zone_id,
-                                cell: next_cell,
-                                remaining: 1.45,
-                                swing_timer: 0.0,
-                            };
-                        } else {
-                            world.citizens[i].held_tool = None;
-                            world.citizens[i].task = CitizenTask::Idle;
-                            world.citizens[i].idle_timer = 0.04;
-                        }
-                    } else {
-                        world.citizens[i].task = CitizenTask::MineWork {
-                            zone_id,
-                            cell,
-                            remaining,
-                            swing_timer,
-                        };
-                    }
-                } else {
-                    world.citizens[i].held_tool = Some(HeldTool::Pickaxe);
-                }
-            }
+            CitizenTask::MineWork { .. } => mining::advance(world, i, dt, pathfind_budget),
 
             CitizenTask::CraftWork {
                 job,
@@ -769,7 +698,7 @@ pub fn step_citizens_and_jobs(
         && !world.unfinished_buildings().any(|s| s.plan.request_workers)) {
         return;
     }
-    let mut budget = *pathfind_budget;
+    let budget = *pathfind_budget;
 
     // 送货回库优先停靠在目标货位的正交邻接格，面对货位自然放下
     for c_idx in deliver_path_requests {
@@ -852,7 +781,7 @@ pub fn step_citizens_and_jobs(
             && crate::survival_tasks::recovery_bed(world, j).is_none());
     let town_is_busy = labor.busy() || has_farm_work || has_haul_items || has_marked_nodes;
 
-    // 轮转调度游标，保证所有居民均匀获得寻路机会，彻底消除前排居民霸占预算或同步停顿波
+    //普通派工从上次让出时间的位置接续。
     if !idle_citizens.is_empty() {
         let shift = world.dispatch_cursor % idle_citizens.len();
         idle_citizens.rotate_left(shift);
@@ -866,198 +795,153 @@ pub fn step_citizens_and_jobs(
     let mut no_choices = crate::harvest::HarvestChoices::default();
     let mut harvest_demand = std::collections::HashMap::<u8, crate::harvest::HarvestDemand>::new();
     let mut fire_targets = world.unassigned_fires();
-    for c_idx in idle_citizens {
-        let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "派工");
-        //提前接单沿用常规派工的工坊优先级和寻路配额，不抢占其他居民的预约。
-        if let Some(notice) = recalled.get(c_idx).filter(|n| n.craft || n.field || n.animal || n.heal || n.repair || n.build || n.place) {
-            let c = &world.citizens[c_idx];
-            let (owner, start) = (c.owner, c.cell_pos());
-            if !(matches!(c.task, CitizenTask::Idle | CitizenTask::AdmireFire { .. })
-                || (notice.heal && matches!(c.task, CitizenTask::PatrolDuty { .. })))
-                || rooftop_evacuation_goals(world, c, false, &mut labor.build_search).is_some() { continue; }
-            if notice.heal && crate::survival_tasks::try_dispatch_medic(world, c_idx) { continue; }
-            if notice.repair {
-                //已排队的并行寻路占用本步名额，配额用尽时保留维修通知。
-                if pending.len() >= budget {
-                    world.request_job(owner, world.citizens[c_idx].job);
-                    continue;
-                }
-                let assigned = crate::survival_tasks::try_dispatch_engineer_repair(world, c_idx, pathfind_budget);
-                budget = *pathfind_budget;
-                if assigned { continue; }
-            }
-            if notice.craft && crate::work_supplies::assign_craft(world, c_idx, &mut craft_stock) { continue; }
-            if notice.animal {
-                if pending.len() >= budget {
-                    world.request_job(owner, world.citizens[c_idx].job);
-                    continue;
-                }
-                let assigned = recall::assign_animals(world, c_idx, &mut pending, pathfind_budget);
-                budget = *pathfind_budget;
-                if assigned { continue; }
-            }
-            if notice.field && has_farm_work {
-                if pending.len() >= budget {
-                    world.farm_requests[owner as usize] = true;
-                    continue;
-                }
-                if let Some((plot_idx, kind, goals)) = farm_jobs.offer(world, c_idx, notice.harvest_only, &mut harvest_demand) {
-                    farm_jobs.reserve(world, plot_idx, c_idx, &mut harvest_demand);
-                    pending.push(PendingAssignment::FarmWork { citizen_idx: c_idx, plot_idx, kind, start, goals });
-                    continue;
-                }
-            }
-            //只打断确实能接到工单的闲逛和休息，仍然尊重居民的建造与安装权限。
-            if (notice.build || notice.place) && pending.len() < budget {
-                let caps = JobCapabilities { build: notice.build, place: notice.place, ..Default::default() };
-                if let Some(job) = labor.assign(world, c_idx, caps, &no_choices) { pending.push(job); }
-            }
-            continue;
+    let mut engineer_jobs = None;
+    let mut yield_idle = false;
+    let urgent = has_downed_ally || !world.spatial.buildings.open.is_empty() || world.towns.iter().any(|town| town.town_alert);
+    'worker: for (slot, c_idx) in idle_citizens.into_iter().enumerate() {
+        //每轮至少给一组居民机会。急救、召回和已有预约继续在当前步内完成。
+        if !yield_idle && slot > 0 && slot % 8 == 0
+            && world.dispatch_deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+            yield_idle = true;
+            world.dispatch_cursor = world.dispatch_cursor.wrapping_add(slot - 1);
+            sh_assets::profile::count("派工分批续算", 1);
         }
-        if pending.len() >= budget {
+        let notice = recalled.get(c_idx).copied().flatten();
+        if yield_idle && !urgent && notice.is_none() {
             if recalled.is_empty() { break; }
             continue;
         }
-        //排队后可能已被安装工请出家具占地，走到外围以前不再派发第二条路径。
-        if matches!(world.citizens[c_idx].task, CitizenTask::MoveTo) { continue; }
-        let cid = world.citizens[c_idx].id;
-        let c_pos = world.citizens[c_idx].pos;
-        let start = world.citizens[c_idx].cell_pos();
-        let c_job = world.citizens[c_idx].job;
-        let caps = JobCapabilities::for_citizen(world, &world.citizens[c_idx]);
-
-        //封口避让和拆架撤离先于普通工作。
-        if let Some(evac_goals) = rooftop_evacuation_goals(world, &world.citizens[c_idx], false, &mut labor.build_search) {
-            pending.push(PendingAssignment::EvacuateRoof {
-                citizen_idx: c_idx,
-                start,
-                goals: evac_goals,
-            });
+        let c = &world.citizens[c_idx];
+        let _resident = sh_assets::profile::citizen(c.id, "派工");
+        if let Some(caps) = notice {
+            //召回不打断在途作业。巡逻中的牧师只为接诊离开。
+            if !matches!(c.task, CitizenTask::Idle | CitizenTask::AdmireFire { .. })
+                && !(caps.heal && matches!(c.task, CitizenTask::PatrolDuty { .. })) { continue; }
+        } else if pending.len() >= *pathfind_budget {
+            if recalled.is_empty() { break; }
             continue;
         }
+        //安装工可能已请居民让出家具占地，抵达外围前不再派发第二条路线。
+        if matches!(c.task, CitizenTask::MoveTo) { continue; }
+        let (cid, c_pos, start, owner, c_owner) = (c.id, c.pos, c.cell_pos(), c.owner, c.work_player());
+        let mut caps = notice.unwrap_or_else(|| JobCapabilities::for_citizen(world, c));
+        caps.herd &= c.job == JobId::Shepherd && !world.pasture_zones.is_empty();
 
-        // 0b. 优先营救重伤倒地且未获救援的同伴回床救治（即便在警戒模式下也允许迅速抢救同伴）
-        if has_downed_ally
-            && crate::survival_tasks::try_dispatch_rescue(world, c_idx)
-        {
+        //封口避让和拆架撤离先于普通工作，召回时保留原来的撤离路线。
+        if let Some(goals) = rooftop_evacuation_goals(world, c, false, &mut labor.build_search) {
+            if notice.is_none() {
+                pending.push(PendingAssignment::EvacuateRoof { citizen_idx: c_idx, start, goals });
+            }
             continue;
         }
-
-        if world.current_order(&world.citizens[c_idx]).0 != crate::PartyOrder::None {
-            continue;
-        }
-
-        //先找到能实际走到的旗帜，已在所属集结圈的居民不用重复寻路。
-        let town = world.town(world.citizens[c_idx].owner);
-        if town.town_alert && world.citizens[c_idx].responds_to_alert(world) {
-            if !world.at_safety_point(&world.citizens[c_idx]) {
-                let goals = safety_point_goals(world, &town.safety, start);
-                if !goals.is_empty() {
-                    pending.push(PendingAssignment::RunToSafety { citizen_idx: c_idx, start, goals });
-                    continue;
+        if notice.is_none() {
+            if has_downed_ally && crate::survival_tasks::try_dispatch_rescue(world, c_idx) { continue; }
+            let c = &world.citizens[c_idx];
+            if world.current_order(c).0 != crate::PartyOrder::None { continue; }
+            let town = world.town(owner);
+            if town.town_alert && c.responds_to_alert(world) {
+                if !world.at_safety_point(c) {
+                    let goals = safety_point_goals(world, &town.safety, start);
+                    if !goals.is_empty() {
+                        pending.push(PendingAssignment::RunToSafety { citizen_idx: c_idx, start, goals });
+                        continue;
+                    }
                 }
+                world.citizens[c_idx].idle_timer = 0.6;
+                continue;
             }
-            world.citizens[c_idx].idle_timer = 0.6;
-            continue;
+            if yield_idle || world.on_expedition(c) { continue; }
         }
 
-        //队员等待集合和启程，保留屋顶撤离和警戒避险，不再跑去接远处的工作。
-        if world.on_expedition(&world.citizens[c_idx]) { continue; }
-
-        //草药师和牧师为同城伤员取药、送药和包扎。
-        if caps.heal && crate::survival_tasks::try_dispatch_medic(world, c_idx) {
-            continue;
-        }
-
-        //领取装备与其他工作共用寻路配额，优先执行避险、救助和玩家指令。
-        if world.gear_requested(c_idx) {
-            let assigned = world.dispatch_upgrade(c_idx, pathfind_budget);
-            budget = *pathfind_budget;
-            if assigned || pending.len() >= budget { continue; }
-        }
-
-        //工程师的一次选址与其他职业共用本轮寻路配额。
-        if caps.repair {
-            let assigned = crate::survival_tasks::try_dispatch_engineer_repair(world, c_idx, pathfind_budget);
-            budget = *pathfind_budget;
-            if assigned || pending.len() >= budget { continue; }
-        }
-
-        //点火单独检查分工，燃料和火塘都取自服务的城镇。
-        if caps.light_fire && !fire_targets.is_empty()
-            && crate::firepit::dispatch(world, c_idx, &mut fire_targets)
-        {
-            *pathfind_budget -= 1;
-            budget = *pathfind_budget;
-            continue;
-        }
-
-        //空闲工匠和提前收到通知的工匠共用同一轮货源与在制库存。
-        if caps.craft && crate::work_supplies::assign_craft(world, c_idx, &mut craft_stock) { continue; }
-        if (caps.herd && c_job == JobId::Shepherd) || (caps.trap && has_ready_traps && c_job == JobId::Trapper) {
-            let assigned = recall::assign_animals(world, c_idx, &mut pending, pathfind_budget);
-            budget = *pathfind_budget;
-            if assigned || pending.len() >= budget { continue; }
-        }
-        //职业工作排在专业任务和工坊指令之后，先于普通采集和搬运。
-        if caps.mod_work && mod_work.assign(world, c_idx, sh_assets::native::automation::Stage::Profession) { continue; }
-        let c_owner = world.citizens[c_idx].work_player();
-
-        //各城每轮只统计一次食物、工坊和工地缺口。农田清障仍按距离派发。
-        let can_harvest = !world.town(c_owner).inventory_full();
-        let choices = if can_harvest && has_marked_nodes && (caps.harvest || ((caps.clear || caps.farm) && has_farm_obstacles)) {
-            harvest_choices.entry(c_owner)
-                .or_insert_with(|| crate::harvest::HarvestChoices::collect(world, c_owner, &harvest_candidates))
-        } else {
-            &mut no_choices
-        };
-        //先挑一次能到达的田块，临近枯萎的作物优先于新田清障。
-        let field = if caps.harvest_field && has_farm_work {
-            farm_jobs.offer(world, c_idx, !caps.farm, &mut harvest_demand)
+        let equipment = notice.is_none() && world.gear_requested(c_idx);
+        let farm_clear = notice.is_none() && caps.farm && has_farm_obstacles && !world.town(c_owner).inventory_full();
+        let field = if caps.harvest_field { farm_jobs.priority(owner, !caps.farm).or(farm_clear.then_some(0.0)) } else { None };
+        let trap = if caps.trap && has_ready_traps {
+            world.trap_patrol_goal(c_idx, |id| pending.iter()
+                .any(|p| matches!(p, PendingAssignment::TrapPatrol { zone_id, .. } if *zone_id == id)))
         } else { None };
-        if caps.farm && can_harvest
-            && has_farm_obstacles
-            && !field.as_ref().is_some_and(|(idx, _, _)| farm_work::urgent(world, &world.farm_plots[*idx]))
-            && let Some((node_idx, goals, _)) = pick_harvest_node(world, start, c_pos, caps, true, choices)
-        {
-            let node = &world.harvest_nodes[node_idx];
-            let node_id = node.id;
-            harvest_demand.entry(c_owner).or_default().reserve_node(world, &world.citizens[c_idx], node);
-            world.harvest_nodes[node_idx].reserved_by = Some(cid);
-            pending.push(PendingAssignment::Harvest {
-                citizen_idx: c_idx,
-                node_id,
-                start,
-                goals,
-            });
+        let order = labor.order(world.resources.labor_rules(), caps, equipment, !fire_targets.is_empty(), field, trap.map(|t| t.3));
+        for work in order {
+            //并行寻路已经占用的名额不可挪用。接诊和工坊认领不在这一刻寻路。
+            if pending.len() >= *pathfind_budget && !matches!(work, Work::Heal | Work::Craft) { continue; }
+            let assigned = match work {
+                Work::Equipment => world.dispatch_upgrade(c_idx, pathfind_budget),
+                Work::Fire => {
+                    let lit = crate::firepit::dispatch(world, c_idx, &mut fire_targets);
+                    if lit { *pathfind_budget -= 1; }
+                    lit
+                }
+                Work::Heal => crate::survival_tasks::try_dispatch_medic(world, c_idx),
+                Work::Craft => crate::work_supplies::assign_craft(world, c_idx, &mut craft_stock),
+                Work::Mod => mod_work.assign(world, c_idx, sh_assets::native::automation::Stage::Profession),
+                Work::Herd(kind) => {
+                    let mut remaining = *pathfind_budget - pending.len();
+                    let assigned = crate::animal_work::dispatch(world, c_idx, kind, &mut remaining);
+                    *pathfind_budget = remaining + pending.len();
+                    assigned
+                }
+                Work::Trap => {
+                    let (zone_id, cell, survey, _) = trap.expect("捕猎任务应有已选定的猎场");
+                    let goals = adjacent_preferred_cells(&world.terrain, cell);
+                    pending.push(PendingAssignment::TrapPatrol { citizen_idx: c_idx, zone_id, cell, survey, start, goals });
+                    true
+                }
+                Work::Refill | Work::Repair => {
+                    let jobs = engineer_jobs.get_or_insert_with(|| crate::survival_tasks::EngineerJobs::collect(world));
+                    jobs.dispatch(world, c_idx, matches!(work, Work::Refill), pathfind_budget)
+                }
+                Work::Site(kind) => {
+                    let Some(job) = labor.site(world, c_idx, caps.build, kind) else { continue };
+                    pending.push(job);
+                    true
+                }
+                Work::Field => {
+                    //先收成熟作物和枯株，再清障和整地。清障仍按距离选择，不占用不可达工位。
+                    let offer = farm_jobs.offer(world, c_idx, !caps.farm, &mut harvest_demand);
+                    if farm_clear && !matches!(offer, Some((_, FarmWorkKind::Harvest, _))) {
+                        let choices = harvest_choices.entry(c_owner)
+                            .or_insert_with(|| crate::harvest::HarvestChoices::collect(world, c_owner, &harvest_candidates));
+                        if let Some((idx, goals, _)) = pick_harvest_node(world, start, c_pos, caps, true, choices) {
+                            let node = &world.harvest_nodes[idx];
+                            let node_id = node.id;
+                            harvest_demand.entry(c_owner).or_default().reserve_node(world, &world.citizens[c_idx], node);
+                            world.harvest_nodes[idx].reserved_by = Some(cid);
+                            pending.push(PendingAssignment::Harvest { citizen_idx: c_idx, node_id, start, goals });
+                            continue 'worker;
+                        }
+                    }
+                    let Some((plot_idx, kind, goals)) = offer else { continue };
+                    farm_jobs.reserve(world, plot_idx, c_idx, &mut harvest_demand);
+                    pending.push(PendingAssignment::FarmWork { citizen_idx: c_idx, plot_idx, kind, start, goals });
+                    true
+                }
+                Work::Simple => {
+                    //只有前面的工作都未能开工，才按本城缺口计算野外资源评分。
+                    let choices = if has_marked_nodes && (caps.harvest || caps.clear) && !world.town(c_owner).inventory_full() {
+                        let choices = harvest_choices.entry(c_owner)
+                            .or_insert_with(|| crate::harvest::HarvestChoices::collect(world, c_owner, &harvest_candidates));
+                        if !choices.is_empty() {
+                            let demand = harvest_demand.entry(c_owner).or_default();
+                            choices.rank(world, c_owner, world.topology.region_of(start), demand);
+                        }
+                        choices
+                    } else { &mut no_choices };
+                    let Some(job) = labor.simple(world, c_idx, caps, choices) else { continue };
+                    if let PendingAssignment::Harvest { node_id, .. } = &job {
+                        let node = world.harvest_node(*node_id).expect("本轮刚预约的采集点应存在");
+                        harvest_demand.entry(c_owner).or_default().reserve_node(world, &world.citizens[c_idx], node);
+                    }
+                    pending.push(job);
+                    true
+                }
+            };
+            if assigned { continue 'worker; }
+        }
+        if notice.is_some() {
+            if pending.len() >= *pathfind_budget { recall::defer(world, c_idx, caps); }
             continue;
         }
-
-        if let Some((plot_idx, kind, goals)) = field {
-            farm_jobs.reserve(world, plot_idx, c_idx, &mut harvest_demand);
-            pending.push(PendingAssignment::FarmWork {
-                citizen_idx: c_idx,
-                plot_idx,
-                kind,
-                start,
-                goals,
-            });
-            continue;
-        }
-
-        //接下田间任务的农夫无需再给野外植株评分。
-        if (caps.harvest || caps.clear) && !choices.is_empty() {
-            let demand = harvest_demand.entry(c_owner).or_default();
-            choices.rank(world, c_owner, world.topology.region_of(start), demand);
-        }
-        if let Some(job) = labor.assign(world, c_idx, caps, choices) {
-            if let PendingAssignment::Harvest { node_id, .. } = &job {
-                let node = world.harvest_node(*node_id).expect("本轮刚预约的采集点应存在");
-                harvest_demand.entry(c_owner).or_default().reserve_node(world, &world.citizens[c_idx], node);
-            }
-            pending.push(job);
-            continue;
-        }
+        if pending.len() >= *pathfind_budget { continue; }
 
         //空闲工作只使用本轮尚未领到常规任务的居民。
         if caps.mod_work && mod_work.assign(world, c_idx, sh_assets::native::automation::Stage::Idle) { continue; }
@@ -1084,7 +968,7 @@ pub fn step_citizens_and_jobs(
 
     let mut seats = if wander_candidates.is_empty() { Vec::new() } else { crate::firepit::seats(world) };
     for c_idx in wander_candidates {
-        if pending.len() >= budget {
+        if pending.len() >= *pathfind_budget {
             break;
         }
         let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "巡逻与休闲");
@@ -1265,7 +1149,7 @@ fn resolve_pending_jobs(
                         continue;
                     };
                     let duration = match kind {
-                        BuildWorkKind::DigFoundation { .. } => world.resources.construction_rules().foundation_dig_seconds,
+                        BuildWorkKind::DigFoundation { .. } => world.resources.construction_rules().mine_duration,
                         _ => world.resources.construction_rules().duration,
                     };
                     //带余料的工人临时换位时，沿用原工单，在下一步从脚下重新寻路。
@@ -1302,15 +1186,10 @@ fn resolve_pending_jobs(
                     world.citizens[citizen_idx].path = path.into();
                     world.citizens[citizen_idx].path_fail_streak = 0;
                     world.citizens[citizen_idx].idle_rounds = 0;
-                    world.citizens[citizen_idx].task = CitizenTask::MineWork {
-                        zone_id,
-                        cell,
-                        remaining: 1.05,
-                        swing_timer: 0.0,
-                    };
+                    mining::begin(world, citizen_idx, zone_id, cell);
                 } else {
                     world.cooldowns.mark_failed(FailureCooldowns::pack_cell(4, cell), world.tick_count);
-                    release_mine_lock(world, zone_id, cell, cid, false);
+                    mining::release(world, zone_id, cell, cid);
                     on_citizen_path_failed(world, citizen_idx, fail_scale, failed_this_frame);
                 }
             }
@@ -1475,7 +1354,7 @@ pub(crate) fn interrupt_citizen_task(world: &mut GameWorld, c_idx: usize, backof
             release_build_lock(world, kind, cid, backoff_build);
         }
         CitizenTask::MineWork { zone_id, cell, .. } => {
-            release_mine_lock(world, zone_id, cell, cid, false);
+            mining::release(world, zone_id, cell, cid);
         }
         CitizenTask::CraftWork { job, order_id, .. } => {
             crate::work_supplies::release_craft_lock(world, job, order_id, cid);
@@ -1659,12 +1538,7 @@ pub(crate) fn fresh_food(world: &mut GameWorld, kind: ResourceId) -> crate::stor
     crate::storage::FoodState::fresh_in_biome(&world.resources.get(kind).meta, world.tick_count, world.decay_per_hour(), roll)
 }
 
-//已存在的实物不能因地面拥挤而销毁。放不下的物品堆在交接点，保留品质和实际剩余份数。
-pub(crate) fn drop_carried(world: &mut GameWorld, center: IVec3, item: CarriedItem) {
-    drop_carried_for(world, center, item, None);
-}
-
-//受雇居民在其他城镇边界中断时，备料和顺路货物仍归原雇主。
+//物品保留归属、品质和剩余份数，地面拥挤时堆放在交接点。
 pub(crate) fn drop_carried_for(world: &mut GameWorld, center: IVec3, item: CarriedItem, owner: Option<u8>) {
     let count = usize::from(item.stacks_left);
     if world.resources.get(item.resource_id()).meta.equipment.is_some() { world.equipment_dirty = true; }
@@ -1828,125 +1702,6 @@ fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
     a + diff * t
 }
 
-//已开挖的格在地形变更时移出索引，无需按坐标遍历整片矿区。
-fn release_mine_lock(world: &mut GameWorld, zone_id: u32, cell: IVec3, cid: u32, mark_done: bool) {
-    if let Some(z) = world.mining_zones.iter_mut().find(|z| z.id == zone_id)
-        && let Some(&idx) = z.pending.get(&cell)
-    {
-        if mark_done {
-            z.on_cell_mined(cell);
-        } else if z.cells[idx].reserved_by == Some(cid) {
-            z.cells[idx].reserved_by = None;
-        }
-    }
-}
-
-// 原地连续挖掘：直接从当前矿区外露格中挑选当前站位可直接挥镐触及的下一待挖格，免除反复重跑 A*
-fn pick_inplace_next_mine_cell(
-    world: &mut GameWorld,
-    zone_id: u32,
-    stand: IVec3,
-    cid: u32,
-) -> Option<IVec3> {
-    let zi = world.mining_zones.iter().position(|z| z.id == zone_id && !z.paused)?;
-    let mut best: Option<(usize, (u8, i32, i32))> = None;
-    for &ci in &world.mining_zones[zi].exposed_indices {
-        let Some(mc) = world.mining_zones[zi].cells.get(ci) else {
-            continue;
-        };
-        if mc.done
-            || mc.reserved_by.is_some()
-            || !world.terrain.get(mc.cell.x, mc.cell.y, mc.cell.z).is_solid()
-        {
-            continue;
-        }
-        let d = mc.cell - stand;
-        if (d.x.abs() + d.z.abs()) != 1 || d.y < -1 || d.y > 4 {
-            continue;
-        }
-        if !mining_stand_goals(&world.terrain, mc.cell).contains(&stand) {
-            continue;
-        }
-        let prio = mine_exposure_priority(&world.terrain, mc.cell);
-        let rank = (prio, -mc.cell.y, ci as i32);
-        if best.is_none_or(|(_, br)| rank < br) {
-            best = Some((ci, rank));
-        }
-    }
-    let (ci, _) = best?;
-    let cell = world.mining_zones[zi].cells[ci].cell;
-    world.mining_zones[zi].cells[ci].reserved_by = Some(cid);
-    Some(cell)
-}
-
-// 原版 4 级外露优先度：0=顶面暴露（逐层下挖） / 1=多侧面暴露 / 2=单侧面暴露 / 3=其余外露格
-fn mine_exposure_priority(terrain: &crate::voxel_world::VoxelWorld, cell: IVec3) -> u8 {
-    if !terrain.get(cell.x, cell.y + 1, cell.z).is_solid() {
-        return 0;
-    }
-    let open_sides = [(1, 0), (-1, 0), (0, 1), (0, -1)]
-        .iter()
-        .filter(|&&(dx, dz)| !terrain.get(cell.x + dx, cell.y, cell.z + dz).is_solid())
-        .count();
-    if open_sides >= 2 {
-        1
-    } else if open_sides == 1 {
-        2
-    } else {
-        3
-    }
-}
-
-// 从矿区外露边界挑选距离工人最近、位于同一连通域且有合法站脚格的待挖掘体素格（单矿区上限 4 名工人 + 4 级外露优先）
-fn pick_nearest_mine_cell(
-    world: &mut GameWorld,
-    owner: u8,
-    start: IVec3,
-    c_pos: Vec3,
-    cid: u32,
-) -> Option<(u32, IVec3, Vec<IVec3>)> {
-    const MAX_WORKERS_PER_MINING_ZONE: usize = 4;
-    let mut best = None;
-    let mut rank = (u8::MAX, f32::MAX, usize::MAX, usize::MAX);
-    for (zi, z) in world.mining_zones.iter().enumerate() {
-        if z.owner != owner || z.paused {
-            continue;
-        }
-        let active_workers = z
-            .cells
-            .iter()
-            .filter(|c| !c.done && c.reserved_by.is_some())
-            .count();
-        if active_workers >= MAX_WORKERS_PER_MINING_ZONE {
-            continue;
-        }
-        for &ci in &z.exposed_indices {
-            let Some(mc) = z.cells.get(ci) else {
-                continue;
-            };
-            if mc.done
-                || mc.reserved_by.is_some()
-                || world.cooldowns.is_cooling(FailureCooldowns::pack_cell(4, mc.cell), world.tick_count)
-                || !world.terrain.get(mc.cell.x, mc.cell.y, mc.cell.z).is_solid()
-            {
-                continue;
-            }
-            let p = Vec3::new(mc.cell.x as f32 + 0.5, mc.cell.y as f32 + 0.5, mc.cell.z as f32 + 0.5);
-            let prio = mine_exposure_priority(&world.terrain, mc.cell);
-            let score = c_pos.distance_squared(p) - mc.cell.y as f32 * 6.0;
-            if (prio, score, zi, ci) >= rank { continue; }
-            let goals = mining_stand_goals(&world.terrain, mc.cell);
-            if world.topology.any_connected(start, &goals) {
-                rank = (prio, score, zi, ci);
-                best = Some((zi, ci, goals));
-            }
-        }
-    }
-    let (zi, ci, goals) = best?;
-    let zone = &mut world.mining_zones[zi];
-    zone.cells[ci].reserved_by = Some(cid);
-    Some((zone.id, zone.cells[ci].cell, goals))
-}
 
 //救援与物品落点在非警戒期间也可使用本城已部署的安全点。
 pub(crate) fn town_safety_center(world: &GameWorld, owner: u8) -> Vec3 {

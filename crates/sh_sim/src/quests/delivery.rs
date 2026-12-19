@@ -60,10 +60,11 @@ impl GameWorld {
 
     //只允许本城交货和晋级，讨伐及外派任务由模拟端推进。
     pub(super) fn plan_delivery(&self, owner: u8, quest: &ActiveQuest) -> Delivery {
+        if owner != quest.owner { return Delivery::default(); }
         let (needs, eligible) = match &quest.objective {
             QuestObjective::Deliver { requirements, elapsed_hours, deadline_hours } =>
-                (requirements, owner == 0 && deadline_hours.is_none_or(|limit| *elapsed_hours < limit)),
-            QuestObjective::TownUpgradeTrial { owner: town, target_tier, requirements, .. } if owner == *town =>
+                (requirements, deadline_hours.is_none_or(|limit| *elapsed_hours < limit)),
+            QuestObjective::TownUpgradeTrial { target_tier, requirements, .. } =>
                 (requirements, self.city_tier(owner) + 1 == *target_tier),
             _ => return Delivery::default(),
         };

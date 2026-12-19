@@ -3,7 +3,7 @@ use glam::{IVec3, Vec3};
 use crate::{GameWorld, HostileUnit, PlacedFurniture, SimEvent, CombatEffect, VoxelWorld};
 use crate::combat::SiegeTarget;
 use crate::pathfinder::find_path_hostile_to_any;
-use super::combat_sight;
+use super::ranged::AttackArea;
 
 //本模拟步内的进攻目标。动作和飞行物只保存稳定的目标标识。
 #[derive(Clone, Copy)]
@@ -31,9 +31,9 @@ impl Objective {
         Some(Self { target: SiegeTarget::Fixture { id: f.id, cell: f.cell }, pos: f.pos, owner: f.owner, door })
     }
 
-    //来访任务中的保护对象属于主城。
-    pub(super) fn story(target: SiegeTarget, pos: Vec3) -> Self {
-        Self { target, pos, owner: 0, door: false }
+    //来访任务中的保护对象归来信的城镇。
+    pub(super) fn story(owner: u8, target: SiegeTarget, pos: Vec3) -> Self {
+        Self { target, pos, owner, door: false }
     }
 }
 
@@ -46,10 +46,10 @@ impl GameWorld {
                 Some(Objective::fixture(f)?.pos)
             }
             SiegeTarget::Guardian(id) => {
-                if self.campaigns.visits.guardian_target()? != id { return None; }
+                if !self.visits().any(|v| v.guardian_target() == Some(id)) { return None; }
                 self.wild_critters.iter().find(|w| w.id == id).map(|w| w.pos.into())
             }
-            _ => self.campaigns.visits.dragon_guard?.target_position(target),
+            _ => self.visits().find_map(|v| v.dragon_guard?.target_position(target)),
         }
     }
 
@@ -78,14 +78,14 @@ impl GameWorld {
                 }
             }
             SiegeTarget::Guardian(id) => {
-                if self.campaigns.visits.guardian_target() != Some(id) { return; }
+                let Some(i) = self.towns.iter().position(|t| t.story.visits.guardian_target() == Some(id)) else { return };
                 let armor = self.guardian_form().defense(id, 1.0) * (1.0 - pierce.min(1.0));
                 let dealt = self.damage_after_armor(damage, armor, None);
-                self.campaigns.visits.hurt_guardian(dealt);
+                self.towns[i].story.visits.hurt_guardian(dealt);
             }
             _ => {
-                let Some(guard) = &mut self.campaigns.visits.dragon_guard else { return };
-                if guard.target_position(target).is_none() { return; }
+                let Some(guard) = self.towns.iter_mut().filter_map(|t| t.story.visits.dragon_guard.as_mut())
+                    .find(|g| g.target_position(target).is_some()) else { return };
                 guard.strike(target, damage);
             }
         }
@@ -104,10 +104,10 @@ impl GameWorld {
     }
 
     //每步只采样一次守护兽的位置和战斗属性。
-    pub(super) fn guardian_opponent(&self) -> Option<GuardianTarget> {
-        let id = self.campaigns.visits.guardian_target()?;
+    pub(super) fn guardian_opponent(&self, owner: u8) -> Option<GuardianTarget> {
+        let id = self.town(owner).story.visits.guardian_target()?;
         let target = SiegeTarget::Guardian(id);
-        let site = Objective::story(target, self.siege_position(target)?);
+        let site = Objective::story(owner, target, self.siege_position(target)?);
         let form = self.guardian_form();
         Some(GuardianTarget { id, site, menace: form.menace, radius: form.moves.radius })
     }
@@ -125,15 +125,11 @@ impl GameWorld {
 
 impl HostileUnit {
     //附近居民能直接交战时优先应战，门后不可达的居民不抢占闸门目标。
-    pub(super) fn nearby_objective(&self, terrain: &VoxelWorld, sites: &[Objective], range: f32,
-        breaker: bool, citizen: Option<Vec3>, castle: Option<Objective>,
-        shooting: Option<super::ranged::FiringArea>) -> Option<Objective> {
+    pub(super) fn nearby_objective(&self, terrain: &VoxelWorld, sites: &[Objective],
+        breaker: bool, citizen: Option<Vec3>, castle: Option<Objective>, area: AttackArea) -> Option<Objective> {
         let pos = Vec3::from_array(self.pos);
         if sites.is_empty() && castle.is_none() { return None; }
-        let can_attack = |at: Vec3| match shooting {
-            Some(area) => area.can_shoot(terrain, pos, at),
-            None => pos.distance_squared(at) <= range * range && combat_sight(terrain, pos, at),
-        };
+        let can_attack = |at: Vec3| area.can_attack(terrain, pos, at);
         let fighting = citizen.is_some_and(can_attack);
         let mut best = None;
         let mut distance = f32::INFINITY;
@@ -152,19 +148,9 @@ pub(super) fn breach_path(terrain: &VoxelWorld, start: IVec3, stands: &[(IVec3, 
     guard: Option<(Vec3, f32)>) -> Option<Vec<IVec3>> {
     let goals: Vec<_> = stands.iter().filter_map(|&(p, owner)| {
         if town.is_some_and(|id| owner != id) || guard.is_some_and(|(center, radius)|
-            center.distance_squared(p.as_vec3()) > radius * radius) { return None; }
+            GameWorld::outside_defense_sq(center, radius, p.as_vec3()) > 0.0) { return None; }
         Some(p)
     }).collect();
     if goals.is_empty() { return None; }
     find_path_hostile_to_any(terrain, start, &goals)
-}
-
-//城堡内的实体和闸门本身不能落脚，追兵在有视线的可达格停步。
-pub(super) fn castle_path(terrain: &VoxelWorld, start: IVec3, gate: Vec3, range: f32) -> Option<Vec<IVec3>> {
-    let extent = IVec3::splat(range.ceil() as i32);
-    let center = gate.floor().as_ivec3();
-    crate::pathfinder::path_to_stand(terrain, start, (center - extent, center + extent), true, |p| {
-        let feet = p.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-        feet.distance_squared(gate) <= range * range && combat_sight(terrain, feet, gate)
-    })
 }

@@ -12,6 +12,7 @@ pub mod farming;
 pub mod items;
 pub mod fixtures;
 pub mod geomancy;
+pub mod hydrology;
 pub mod jobs;
 pub mod labor;
 pub mod journal;
@@ -20,6 +21,8 @@ pub mod materials;
 pub mod meals;
 pub mod firepit;
 pub mod goblin_tribute;
+pub mod hestia;
+pub mod visits;
 pub mod crypt;
 pub mod decay;
 pub mod sleep;
@@ -118,6 +121,8 @@ pub struct VanillaData {
     pub constants: VanillaConstants,
     pub firepit: firepit::FirepitRules,
     pub tribute: goblin_tribute::Rules,
+    pub hestia: hestia::Rules,
+    pub visits: visits::Visits,
     pub crypt: crypt::CryptRules,
     pub amberstone: amberstone::Rules,
     pub orc_war: orc_war::Rules,
@@ -128,6 +133,7 @@ pub struct VanillaData {
     pub construction: [construction::BuildingResource; 4],
     pub conversation: conversation::ConversationCatalog,
     pub terrain: [terrain::TerrainProfile; 3],
+    pub vegetation: [landmarks::vegetation::Vegetation; 3],
     pub landmarks: landmarks::Landmarks,
     pub treasure: treasure::TreasureRules,
     pub animal_products: animal_products::AnimalProducts,
@@ -147,6 +153,7 @@ pub struct VanillaData {
     pub caravans: shop::CaravanRules,
     pub town_bonuses: town_bonuses::TownBonuses,
     pub town_trials: Vec<town_trials::TownTrials>,
+    pub celebrations: town_trials::Celebrations,
 }
 
 impl VanillaData {
@@ -164,7 +171,7 @@ impl VanillaData {
         let firepit = firepit::FirepitRules::load(vfs, registry, resources, &materials)?;
         let construction = construction::BuildingResource::load(&constants, resources, &materials)?;
         let jobs = JobCatalog::load(vfs, registry, resources)?;
-        let recipes = RecipeCatalog::load(vfs, registry, resources, &materials, &jobs);
+        let recipes = RecipeCatalog::load(vfs, registry, resources, &materials, &jobs)?;
         recipes.validate_experience(&jobs)?;
         let reader = treasure::TableReader { vfs, registry, resources, currency: &treasure.currency };
         let ecology = EcologyCatalog::load(&reader, crops)?;
@@ -177,16 +184,30 @@ impl VanillaData {
         let monsters_gm = MonstersAndGmCatalog::load(&reader, &materials)?;
         let caravans = shop::CaravanRules::load(&monsters_gm, &reader)?;
         let animal_products = animal_products::AnimalProducts::load(&reader, &materials)?;
-        let town_trials = town_trials::load(&monsters_gm, &ecology, &reader, &jobs)?;
-        let crypt = crypt::CryptRules::load(&reader, &monsters_gm)?;
+        let (town_trials, celebrations) = town_trials::load(&monsters_gm, &ecology, &reader, &jobs, &constants)?;
         let tribute = goblin_tribute::Rules::load(&monsters_gm, &reader, &materials)?;
+        let hestia = hestia::Rules::load(&reader)?;
+        let visits = visits::Visits::load(&reader)?;
         let amberstone = amberstone::Rules::load(&reader, &materials, &monsters_gm, &jobs, &traits_thoughts)?;
         let orc_war = orc_war::Rules::load(&monsters_gm, &reader, &recipes, &jobs)?;
         let raid_parties = raids::Parties::load(&reader, &monsters_gm, &orc_war, &materials)?;
+        let crypt = crypt::CryptRules::load(&reader, &monsters_gm)?;
         let tentacles = tentacles::TentacleRules::load(vfs, registry)?;
 
-        let mut landmarks = landmarks::Landmarks::load(vfs, &reader);
+        let mut landmarks = landmarks::Landmarks::load(vfs, &reader)?;
         landmarks.compile_saplings(crops, &reader)?;
+        let biomes = crate::palette::BiomeKind::ALL;
+        let [temperate, desert, arctic] = biomes.map(|b| registry.load_merged_json(vfs, b.generation_json_path()));
+        let profiles = [temperate?, desert?, arctic?];
+        let [temperate, desert, arctic] = biomes.map(|b| {
+            terrain::TerrainProfile::load(&profiles[b as usize], b.generation_json_path())
+        });
+        let terrain = [temperate?, desert?, arctic?];
+        let [temperate, desert, arctic] = biomes.map(|b| {
+            landmarks::vegetation::Vegetation::load(&reader, &mut landmarks, &profiles[b as usize], terrain[b as usize])
+        });
+        let vegetation = [temperate?, desert?, arctic?];
+        let landscape_entities = biomes.map(|b| landscape_entities::load(&reader, b, &profiles[b as usize]));
 
         log::info!(
             "原版数据预编译完成：物品 {}，作物 {}，配方 {}，特质 {}，想法 {}，怪物 {}，商店 {}，战役 {}",
@@ -200,18 +221,21 @@ impl VanillaData {
             monsters_gm.campaigns.len(),
         );
 
-        Ok(Self {
+        let data = Self {
             embark,
             tutorial_bench,
             conversation: conversation::ConversationCatalog::load(vfs)?,
             landmarks,
-            landscape_entities: crate::palette::BiomeKind::ALL.map(|b| landscape_entities::load(&reader, b)),
+            landscape_entities,
             treasure,
             animal_products,
-            terrain: crate::palette::BiomeKind::ALL.map(|b| terrain::TerrainProfile::load(vfs, b)),
+            terrain,
+            vegetation,
             constants,
             firepit,
             tribute,
+            hestia,
+            visits,
             crypt,
             amberstone,
             orc_war,
@@ -233,6 +257,9 @@ impl VanillaData {
             tentacles,
             town_bonuses: town_bonuses::TownBonuses::load(vfs, registry)?,
             town_trials,
-        })
+            celebrations,
+        };
+        data.validate_recipe_grants()?;
+        Ok(data)
     }
 }

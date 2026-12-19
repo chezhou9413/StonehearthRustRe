@@ -120,7 +120,7 @@ impl GameWorld {
                 _ => {
                     let Some((damage, pierce, _)) = self.projectile_power(shooter, attack) else { continue };
                     let first = self.events.len();
-                    self.hit_structure(target, damage, feet, pos, pierce);
+                    self.hit_structure(shooter, target, damage, feet, pos, pierce);
                     flight::time_contacts(&mut self.events[first..], at);
                 }
             }

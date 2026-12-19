@@ -39,9 +39,9 @@ impl Walk {
     }
 
     //每次向相邻的顺时针或逆时针基准点移动，在其周围寻找同一连通区的落点。
-    pub(super) fn step(&mut self, world: &mut GameWorld, wave: u32, rules: &Wander) -> bool {
+    pub(super) fn step(&mut self, world: &mut GameWorld, owner: u8, wave: u32, rules: &Wander) -> bool {
         if world.sim_time >= self.until {
-            return world.depart_wave(0, wave, &mut self.departing, rules.departure);
+            return world.depart_wave(owner, wave, &mut self.departing, rules.departure);
         }
         let Some(route) = &mut self.path else { return true };
         if world.sim_time < route.next { return true; }
@@ -69,16 +69,16 @@ impl Walk {
 
 impl GameWorld {
     //只响应游荡石魔的击杀事件，普通袭击和压力测试中的同类不会分裂。
-    pub(crate) fn split_wild_golem(&mut self, wave: u32, pos: Vec3) {
-        let Some(i) = self.campaigns.wild.sites.iter().position(|s| s.kind == Kind::Golem && s.wave == wave) else { return };
+    pub(crate) fn split_wild_golem(&mut self, owner: u8, wave: u32, pos: Vec3) {
+        let Some(i) = self.towns[owner as usize].story.wild.sites.iter().position(|s| s.kind == Kind::Golem && s.wave == wave) else { return };
         let data = self.resources.vanilla.clone().expect("游荡石魔需要战役定义");
         let rules = &data.raid_parties.wild.golem;
         self.topology.ensure_fresh(&mut self.terrain);
-        let Some((children, _)) = self.form_encounter(0, pos.floor().as_ivec3(), std::slice::from_ref(&rules.children), 1, &[]) else {
+        let Some((children, _)) = self.form_encounter(owner, pos.floor().as_ivec3(), std::slice::from_ref(&rules.children), 1, &[]) else {
             log::warn!("石魔倒下的位置 {pos:?} 周围没有足够的连通地面供小石魔落地");
             return;
         };
-        let site = &mut self.campaigns.wild.sites[i];
+        let site = &mut self.towns[owner as usize].story.wild.sites[i];
         site.wave = children;
         site.sighted = true;
         site.walk = Some(Walk {

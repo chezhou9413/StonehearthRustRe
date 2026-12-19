@@ -7,6 +7,23 @@ use crate::{
 };
 use serde_json::Value;
 
+//季节过渡长度和刷新间隔均为游戏内小时。
+#[derive(Clone, Copy, Debug)]
+pub struct Transition {
+    pub duration: f32,
+    pub interval: f32,
+}
+
+impl Transition {
+    //时间来自季节服务，客户端按同一时钟重建每株的换季进度。
+    pub(super) fn read(data: &Value) -> crate::error::Result<Self> {
+        let hours = |key: &str| data[key].as_str().and_then(parse_duration_hours)
+            .filter(|h| h.is_finite() && *h > 0.0)
+            .ok_or_else(|| crate::error::AssetError::Definition(format!("seasons.{key} 必须是正时长")));
+        Ok(Self { duration: hours("TRANSITION_LENGTH")?, interval: hours("TRANSITION_UPDATE_INTERVAL")? })
+    }
+}
+
 //同一种地图实体的季节外观、采空状态、耐久产量、再生时长与种子掉落。
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct LandscapeEntity {
@@ -15,7 +32,9 @@ pub struct LandscapeEntity {
     #[serde(skip)]
     pub name: String,
     #[serde(skip)]
-    pub models: [Option<String>; 4],
+    pub model: Option<String>,
+    #[serde(skip)]
+    seasonal: Vec<(BiomeKind, [Option<String>; 4])>,
     #[serde(skip)]
     pub depleted: Option<String>,
     pub harvest: Option<ResourceId>,
@@ -30,6 +49,15 @@ pub struct LandscapeEntity {
     pub extra_items: Vec<ResourceId>,
     #[serde(skip)]
     pub extra_gold: bool,
+}
+
+impl LandscapeEntity {
+    //只有声明过对应群系的植株才换季，采空状态优先。
+    pub fn appearance(&self, biome: BiomeKind, season: Season, depleted: bool) -> Option<&str> {
+        if depleted { return self.depleted.as_deref(); }
+        self.seasonal.iter().find(|(b, _)| *b == biome)
+            .and_then(|(_, models)| models[season as usize].as_deref()).or(self.model.as_deref())
+    }
 }
 
 //加载时汇总可见产物，嵌套奖励去重，零次抽取和空项不出现在提示中。
@@ -60,11 +88,10 @@ fn collect_guaranteed(table: &LootTable, items: &mut Vec<ResourceId>) {
     }
 }
 
-//树木、可再生植物和石堆从群系放置表选用各自的实体定义。
-pub(super) fn load(reader: &TableReader<'_>, biome: BiomeKind) -> Vec<Option<LandscapeEntity>> {
+//剧情和营地放置的树木与可再生植物从群系表选用实体。
+pub(super) fn load(reader: &TableReader<'_>, biome: BiomeKind, doc: &Value) -> Vec<Option<LandscapeEntity>> {
     let (registry, vfs) = (reader.registry, reader.vfs);
-    let path = format!("stonehearth/data/biome/{}_generation_data.json", biome.key());
-    let Ok(doc) = registry.load_merged_json(vfs, &path) else { return Vec::new(); };
+    let path = biome.generation_json_path();
     let table = &doc["landscape"]["placement_table"];
     let trees = match biome {
         BiomeKind::Temperate => ["oak:large", "juniper:medium", "pine:large"],
@@ -73,13 +100,11 @@ pub(super) fn load(reader: &TableReader<'_>, biome: BiomeKind) -> Vec<Option<Lan
     };
     let berry = if table.get("stonehearth:plants:pear_cactus").is_some() { "stonehearth:plants:pear_cactus" }
         else { doc.pointer("/landscape/berries/placement/uri").and_then(Value::as_str).unwrap_or("stonehearth:plants:berry_bush") };
-    let rocks = doc.pointer("/landscape/scattered/boulders/namespace").and_then(Value::as_str).unwrap_or("stonehearth:boulder");
     let uris = trees.map(|t| format!("stonehearth:trees:{t}")).into_iter()
         .chain([berry.into(), "stonehearth:plants:silkweed".into()])
-        .chain(["medium_1", "medium_2", "large_1"].map(|size| format!("{rocks}:{size}")))
         .chain(["stonehearth:plants:sugarbell".into(), "stonehearth:plants:berry_bush".into()]);
     uris.map(|uri| {
-        let root = registry.resolve_uri(&uri, &path).ok()?;
+        let root = registry.resolve_uri(&uri, path).ok()?;
         let base = registry.entity_json_path(&root);
         let entity = registry.load_merged_json(vfs, &uri).ok()?;
         from_entity(reader, &uri, &base, &entity)
@@ -97,8 +122,12 @@ pub(super) fn from_entity(reader: &TableReader<'_>,
         let file = first.as_str().or_else(|| first["items"].get(0)?.as_str()).or_else(|| first["value"].as_str())?;
         registry.resolve_uri(file, base).ok()
     };
-    let default = model("default");
-    let models = Season::ALL.map(|s| model(s.key()).or_else(|| default.clone()));
+    let switch = &entity["components"]["stonehearth:seasonal_model_switcher"];
+    let seasonal = BiomeKind::ALL.into_iter().filter_map(|biome| {
+        let key = format!("stonehearth:biome:{}", biome.key());
+        let variants = switch.get(&key).or_else(|| switch.get("*"))?;
+        Some((biome, Season::ALL.map(|season| model(variants[season.key()].as_str()?))))
+    }).collect();
     let renew = &entity["components"]["stonehearth:renewable_resource_node"];
     let res_node = &entity["components"]["stonehearth:resource_node"];
     let harvest = [renew, res_node].iter().find_map(|c| {
@@ -141,7 +170,8 @@ pub(super) fn from_entity(reader: &TableReader<'_>,
         uri: uri.to_owned(),
         appeal: super::appeal::entity_value(entity),
         name,
-        models,
+        model: model("default"),
+        seasonal,
         depleted: model("depleted"),
         harvest,
         transplant,

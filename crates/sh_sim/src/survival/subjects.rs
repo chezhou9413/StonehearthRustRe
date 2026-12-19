@@ -18,6 +18,7 @@ pub enum TalkSubject {
     Death,
     Cult,
     RabbitStatue,
+    Hestia(u16),
 }
 
 impl TalkSubject {
@@ -45,6 +46,7 @@ impl TalkSubject {
             Self::Death => "逝去的同伴",
             Self::Cult => "兔子信仰",
             Self::RabbitStatue => "兔子雕像",
+            Self::Hestia(index) => &resources.vanilla.as_ref().expect("话题需要来访定义").hestia.subjects[index as usize].name,
         }
     }
 }

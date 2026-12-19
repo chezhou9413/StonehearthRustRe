@@ -4,12 +4,14 @@ use crate::voxel_world::{NAV_BUILT_SOLID, NAV_TERRAIN_SOLID, VoxelMaterial};
 use crate::world::GameWorld;
 
 mod connected;
+mod stones;
 mod wetting;
+pub(crate) use stones::WaterWork;
 
-//一格分为十六份。原版每十个游戏秒更新一次水体。
-pub const MAX_WATER_MASS: u8 = 16;
-pub const WATER_TICK: f32 = crate::calendar::SIM_SECONDS_PER_HOUR / 360.0;
-pub const WATERFALL_MIN_FLOW: u8 = wetting::VOLUME;
+pub use sh_assets::vanilla::hydrology::MAX_WATER_MASS;
+pub const WATER_TICK: f32 = crate::calendar::SIM_SECONDS_PER_HOUR * sh_assets::vanilla::hydrology::TICK_SECONDS as f32 / 3600.0;
+//只要仍有水量落下就显示瀑布，粒子密度按实际流量变化。
+pub const WATERFALL_MIN_FLOW: u8 = 1;
 const WATER_STEP_BUDGET: usize = 128;
 const HORIZ: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 const DIRS: [IVec3; 6] = [IVec3::Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::NEG_Y];
@@ -20,18 +22,22 @@ fn blocked(world: &GameWorld, cell: IVec3) -> bool {
     cell.y <= 0 || world.terrain.nav_flags(cell.x, cell.y, cell.z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID) != 0
 }
 
-//未流动过的天然水体由深浅水材质确定初始体积。
+//整格深水和半格浅水直接由材质表示，稀疏表只记录偏离默认水位的格子。
 #[inline]
-pub fn get_mass(world: &GameWorld, cell: IVec3) -> u8 {
-    if blocked(world, cell) { return 0; }
-    if let Some(&m) = world.water_mass.get(&cell) {
-        return m;
-    }
-    match world.terrain.get(cell.x, cell.y, cell.z) {
+fn material_mass(mat: VoxelMaterial) -> u8 {
+    match mat {
         VoxelMaterial::WaterDeep => MAX_WATER_MASS,
-        VoxelMaterial::WaterShallow => 8,
+        VoxelMaterial::WaterShallow => MAX_WATER_MASS / 2,
         _ => 0,
     }
+}
+
+//空地与固体没有水量，只有含水格才需要检查建筑占地。
+#[inline]
+pub fn get_mass(world: &GameWorld, cell: IVec3) -> u8 {
+    let initial = material_mass(world.terrain.get(cell.x, cell.y, cell.z));
+    if initial == 0 || blocked(world, cell) { return 0; }
+    world.water_mass.get(&cell).copied().unwrap_or(initial)
 }
 
 //同一深浅类别内的变化只刷新水面网格，邻块的侧面也依赖本格水位。
@@ -47,7 +53,7 @@ fn refresh_surface(world: &mut GameWorld, cell: IVec3) {
 
 //本机模拟和联机客端共用最终水位，接收差分时无需再次推算流向。
 pub fn apply_voxel_level(world: &mut GameWorld, cell: IVec3, mat: VoxelMaterial, mass: u8) {
-    if mat.is_water() {
+    if mat.is_water() && mass != material_mass(mat) {
         world.water_mass.insert(cell, mass);
     } else {
         world.water_mass.remove(&cell);
@@ -57,15 +63,18 @@ pub fn apply_voxel_level(world: &mut GameWorld, cell: IVec3, mat: VoxelMaterial,
 }
 
 //体积和深浅分类一同存档和同步，只有改变分类才刷新寻路。
-fn set_mass(world: &mut GameWorld, cell: IVec3, mass: u8) {
-    if blocked(world, cell) { return; }
-    let old = get_mass(world, cell);
+fn set_mass(world: &mut GameWorld, cell: IVec3, old: u8, mass: u8) {
     if old == mass { return; }
+    debug_assert_eq!(old, get_mass(world, cell));
+    debug_assert!(!blocked(world, cell));
     debug_assert!(mass <= MAX_WATER_MASS);
     let mat = if mass == 0 { VoxelMaterial::Air }
         else if mass >= 10 { VoxelMaterial::WaterDeep }
         else { VoxelMaterial::WaterShallow };
     apply_voxel_level(world, cell, mat, mass);
+    if old == MAX_WATER_MASS || mass == 0 {
+        world.water_work.lost_water(cell, mass == 0);
+    }
     wetting::changed(world, cell, old, mass);
     if world.net_broadcast_active {
         world.pending_net_voxel_diffs.push((cell, mat));
@@ -82,38 +91,19 @@ fn enqueue_water(world: &mut GameWorld, cell: IVec3) {
 //水面变化也要唤醒下方水柱旁边的有顶通道。
 fn enqueue_neighbors(world: &mut GameWorld, cell: IVec3) {
     for d in DIRS { enqueue_water(world, cell + d); }
-    for d in HORIZ {
-        let mut p = cell - IVec3::Y;
-        let mut in_channel = false;
-        while get_mass(world, p) == MAX_WATER_MASS {
+    let mut p = cell - IVec3::Y;
+    let mut in_channel = [false; 4];
+    while get_mass(world, p) == MAX_WATER_MASS {
+        for (i, d) in HORIZ.into_iter().enumerate() {
             let side = p + d;
             let wet = get_mass(world, side) != 0;
-            if wet && !in_channel {
+            if wet && !in_channel[i] {
                 let cap = connected::top(world, side);
                 if blocked(world, cap + IVec3::Y) { enqueue_water(world, cap); }
             }
-            in_channel = wet;
-            p -= IVec3::Y;
+            in_channel[i] = wet;
         }
-    }
-}
-
-//普通和强化水石每次分别移动半格和两格水。
-fn step_water_stones(world: &mut GameWorld) {
-    use sh_assets::vanilla::geomancy::Geomancy;
-    for index in 0..world.furniture.len() {
-        let f = &world.furniture[index];
-        if !f.built { continue; }
-        let Some(Geomancy::Water { rate }) = world.resources.find(&f.uri)
-            .and_then(|id| world.resources.get(id).meta.geomancy.as_ref()) else { continue; };
-        let base = f.cell;
-        if blocked(world, base) { continue; }
-        let volume = (rate.abs() * f32::from(MAX_WATER_MASS)).round() as u32;
-        if *rate < 0.0 {
-            connected::drain(world, base, volume);
-        } else {
-            connected::fill(world, base, volume);
-        }
+        p -= IVec3::Y;
     }
 }
 
@@ -124,9 +114,10 @@ pub(crate) fn step_water_hydrology(world: &mut GameWorld, dt: f32) {
     while world.water_tick_accum >= WATER_TICK {
         world.water_tick_accum -= WATER_TICK;
         world.water_ticks += 1;
-        step_water_stones(world);
         step_flow(world);
         wetting::evaporate(world);
+        //水石响应本轮水文更新完成事件，产生的水量从下一步开始流动。
+        stones::step(world);
     }
 }
 
@@ -143,9 +134,14 @@ pub fn waterfall_landing(world: &GameWorld, source: IVec3) -> Option<IVec3> {
 
 //下落和水平分流结束后，再按连通水面的高度差结算压力。
 fn step_flow(world: &mut GameWorld) {
-    let mut channels = Vec::new();
+    if world.water_queue.is_empty() && world.water_work.pressure.root.is_none() { return; }
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::step_flow"));
+    let rules = world.resources.hydrology();
+    let mut channels = [IVec3::ZERO; WATER_STEP_BUDGET];
+    let mut count = 0;
     //本轮新入队的格子下个水文步再计算，避免小水池一轮内反复交换。
     let mut budget = WATER_STEP_BUDGET.min(world.water_queue.len());
+    sh_assets::profile::count("水流处理格数", budget);
     while budget > 0 {
         let Some(cell) = world.water_queue.pop_front() else {
             break;
@@ -158,9 +154,9 @@ fn step_flow(world: &mut GameWorld) {
             let old = get_mass(world, below);
             let flow = mass.min(MAX_WATER_MASS - old);
             if flow > 0 {
+                set_mass(world, below, old, old + flow);
+                set_mass(world, cell, mass, mass - flow);
                 mass -= flow;
-                set_mass(world, below, old + flow);
-                set_mass(world, cell, mass);
                 enqueue_water(world, below);
                 enqueue_neighbors(world, cell);
                 if cell.y - below.y > 1 && flow >= WATERFALL_MIN_FLOW {
@@ -185,7 +181,7 @@ fn step_flow(world: &mut GameWorld) {
             let nb = cell + d;
             if blocked(world, nb) { continue; }
             let nm = get_mass(world, nb);
-            if nm == 0 && mass < wetting::VOLUME * 2 { continue; }
+            if nm == 0 && mass < rules.wetting * 2 { continue; }
             if nm < mass {
                 open_nbs[open_cnt] = (nb, nm);
                 open_cnt += 1;
@@ -195,25 +191,28 @@ fn step_flow(world: &mut GameWorld) {
 
         if open_cnt > 0 {
             let avg = (total_m / (open_cnt as u32 + 1)) as u8;
-            let mut moved_any = false;
+            let before = mass;
             for &(nb, nm) in &open_nbs[..open_cnt] {
                 if mass <= nm + 1 {
                     continue;
                 }
-                let want = avg.saturating_sub(nm).max(1).min(mass.saturating_sub(nm) / 2).max(1);
+                let want = avg.saturating_sub(nm).max(1).min(rules.pressure_flow(i32::from(mass - nm)));
                 let flow = if nm == 0 {
-                    if mass < wetting::VOLUME * 2 { continue; }
-                    want.max(wetting::VOLUME)
-                } else { want.min(mass.saturating_sub(1)) };
+                    //瀑布口先蓄足初始水量，平地只需润湿相邻地面。
+                    let edge = if blocked(world, nb - IVec3::Y) || get_mass(world, nb - IVec3::Y) > 0 {
+                        rules.wetting
+                    } else { rules.waterfall };
+                    if want == 0 || mass < rules.wetting * 2 { continue; }
+                    want.max(edge.min(mass - rules.wetting))
+                } else { want };
                 if flow > 0 {
                     mass -= flow;
-                    set_mass(world, nb, nm + flow);
+                    set_mass(world, nb, nm, nm + flow);
                     enqueue_water(world, nb);
-                    moved_any = true;
                 }
             }
-            if moved_any {
-                set_mass(world, cell, mass);
+            if before != mass {
+                set_mass(world, cell, before, mass);
                 enqueue_water(world, cell);
                 enqueue_neighbors(world, cell);
                 continue;
@@ -221,28 +220,29 @@ fn step_flow(world: &mut GameWorld) {
         }
 
         if blocked(world, cell + IVec3::Y) {
-            channels.push(cell);
+            channels[count] = cell;
+            count += 1;
         }
     }
-    let mut checked = std::collections::HashSet::new();
-    for cell in channels {
-        if get_mass(world, cell) != 0 {
-            connected::equalize(world, cell, &mut checked);
-        }
-    }
+    connected::equalize(world, &channels[..count]);
 }
 
 //拆墙和开挖都可能让静止水体重新连通。
 pub(crate) fn notify_air_opened(world: &mut GameWorld, cell: IVec3) {
+    world.water_work.wetting.disturb(cell);
+    world.water_work.opened(cell);
     enqueue_neighbors(world, cell);
 }
 
 //原版在施工实心块处直接扣除被占用的水格，邻水会在开挖和拆墙后重新流入。
 pub(crate) fn terrain_changed(world: &mut GameWorld, cell: IVec3, mat: VoxelMaterial, prior: u8) {
+    world.water_work.wetting.disturb(cell);
+    if prior > 0 || mat.is_solid() { world.water_work.lost_water(cell, true); }
+    if mat.is_water() { world.water_work.opened(cell); }
     if prior > 0 {
         world.water_mass.remove(&cell);
-        world.wetting.remove(&cell);
+        world.wetting.remove(&cell.to_array());
     }
     if mat.is_water() { enqueue_water(world, cell); }
-    if mat.is_water() || prior > 0 { enqueue_neighbors(world, cell); }
+    if !mat.is_air() && (mat.is_water() || prior > 0) { enqueue_neighbors(world, cell); }
 }

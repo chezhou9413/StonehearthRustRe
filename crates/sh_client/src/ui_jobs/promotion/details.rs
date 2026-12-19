@@ -9,7 +9,7 @@ use crate::ui_jobs::perks;
 
 //底部说明与转职条件随窗口宽度自适应分栏，各自独立滚动且专长行保持单行横向滚动。
 pub(super) fn details(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, area: Rect, world: &GameWorld,
-    c: &Citizen, job: JobId, option: &PromotionOption, preview: bool) {
+    c: &Citizen, job: JobId, option: &PromotionOption) {
     let Some(def) = world.job_definition(c.owner, job) else { return };
     let gap = 16.0;
     let col_w = ((area.width() - gap) * 0.5).max(160.0);
@@ -21,10 +21,9 @@ pub(super) fn details(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     let perks_rect = Rect::from_min_max(pos2(left.left(), desc_rect.bottom() + 4.0), left.max);
 
     skin::region(ui, desc_rect, |ui| {
-        let title = if preview { format!("预览 · {}", def.display_name) }
-            else if job == c.job { format!("当前职业 · {}", def.display_name) }
+        let title = if job == c.job { format!("当前职业 · {}", def.display_name) }
             else { format!("已选 · {}", def.display_name) };
-        let title_color = if preview { Color32::from_rgb(132, 228, 246) } else { Color32::from_rgb(255, 192, 0) };
+        let title_color = Color32::from_rgb(255, 192, 0);
         let (title_r, title_resp) = ui.allocate_exact_size(vec2(desc_rect.width(), 26.0), Sense::hover());
         skin::fitted_caption(ui, title_r, Align2::LEFT_CENTER, &title, 21.0, 14.0, title_color);
         title_resp.on_hover_text(&title);
@@ -68,11 +67,7 @@ pub(super) fn details(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                     };
                     ui.add(egui::Label::new(RichText::new(note).size(15.0).color(info_color)).wrap());
                 } else if option.reason.is_none() {
-                    let hint = if preview {
-                        "条件已满足：点击该职业节点后，可在右侧委任状批准转职。"
-                    } else {
-                        "请点击右侧委任状的印章确认转职。"
-                    };
+                    let hint = "请点击右侧委任状的印章确认转职。";
                     ui.add(egui::Label::new(RichText::new(hint).size(15.0).color(Color32::LIGHT_GREEN)).wrap());
                 } else if let Some(reason) = &option.reason {
                     ui.add(egui::Label::new(RichText::new(reason).size(15.0).color(Color32::LIGHT_RED)).wrap());

@@ -146,7 +146,7 @@ pub fn draw_world_overlays(
         let mut stack_y = 0.0_f32;
         let mut heart_shown_w = 0.0_f32;
         let in_combat = matches!(c.task, CitizenTask::Fight { .. })
-            || (world.town(c.owner).town_alert && !world.hostiles.is_empty() && c.job.is_combat());
+            || (world.town(c.owner).town_alert && c.job.is_combat());
 
         if c.is_incapacitated() {
             let ratio = (c.guts / world.resources.max_guts()).clamp(0.0, 1.0);
@@ -247,11 +247,12 @@ pub fn draw_world_overlays(
 
         //睡眠和吹哨按原版动作挂点投影，使用模型的实际朝向和缩放。
         let effect = match pose.anim_state {
-            sh_sim::AnimState::Sleep if !c.task.resting_from_injury() => Some(&textures.sleep),
+            sh_sim::AnimState::Sleep if !c.is_incapacitated() && !c.task.resting_from_injury() => Some(&textures.sleep),
             sh_sim::AnimState::Whistle => Some(&textures.whistle),
             _ => None,
         };
         if let Some(effect) = effect && let Some(tex) = effect.frame(pose.anim_time) {
+            pose = pose.styled(world, c);
             let key = crate::citizen_models::CitizenVisualKey::from_citizen(world, c);
             if let Some(&index) = models.citizen_variant_map.get(&key) {
                 let tpl = &models.citizen_templates[index];
@@ -320,7 +321,7 @@ pub fn draw_world_overlays(
     }
 
     //按当前守卫阶段标注闸门、龙王和龙蛋，破门后不再绘制闸门数字。
-    if let Some(guard) = world.campaigns.visits.dragon_guard.filter(|g| g.visible()) {
+    for guard in world.visits().filter_map(|v| v.dragon_guard).filter(|g| g.visible()) {
         use sh_sim::campaigns_visitors::DragonGuard;
         for (p, height, label) in [
             Some((guard.king, 7.2, format!("弗洛克斯  {:.0}/{:.0}", guard.king_hp, DragonGuard::KING_HEALTH))),
@@ -330,7 +331,7 @@ pub fn draw_world_overlays(
             let pos = Vec3::from_array(p);
             if pos.distance_squared(eye) > max_dist2 || !cut.entity_visible(pos.floor().as_ivec3()) { continue; }
             let Some(anchor) = project_to_screen(vp, pos + Vec3::Y * height, screen) else { continue };
-            let threatened = world.hostiles.iter().any(|m| m.wave_id == guard.wave && m.hp > 0.0
+            let threatened = world.hostiles.iter().any(|m| m.wave_id == guard.wave && m.hp > 0.0 && world.hostile_in_view(m)
                 && Vec3::from_array(m.pos).distance_squared(pos) <= 144.0);
             let fg = if threatened { Color32::from_rgb(255, 146, 112) } else { Color32::from_rgb(255, 230, 157) };
             let text = painter.layout_no_wrap(label, FontId::proportional(14.0), fg);
@@ -344,7 +345,7 @@ pub fn draw_world_overlays(
     let taunt_duration = assets.vanilla.constants.melee.taunt_hours * sh_sim::calendar::SIM_SECONDS_PER_HOUR;
     let display_delay = world.sim_time - motion.display_time(world.sim_time);
     for m in &world.hostiles {
-        if m.hp <= 0.0 {
+        if m.hp <= 0.0 || !world.hostile_in_view(m) {
             continue;
         }
         let pose = motion.sample(m.id, Pose::hostile(m));
@@ -541,7 +542,7 @@ pub fn draw_world_overlays(
     }
 
     // 6. 敌方营地名牌/停火徽标、受损可破坏建筑银白心血量与来访旅人金色名牌
-    for camp in &world.enemy_camps {
+    for camp in world.known_enemy_camps() {
         let base = Vec3::from_array(camp.center);
         if !cut.entity_visible(base.floor().as_ivec3()) || base.distance_squared(eye) > 130.0 * 130.0 {
             continue;
@@ -579,7 +580,7 @@ pub fn draw_world_overlays(
                     continue;
                 }
                 let ppos = camp.prop_world_pos(&world.terrain, pi);
-                if ppos.distance_squared(eye) > max_dist2 {
+                if ppos.distance_squared(eye) > max_dist2 || !world.terrain_visible(ppos) {
                     continue;
                 }
                 if let Some(anchor) = project_to_screen(vp, ppos + Vec3::Y * 3.2, screen) {

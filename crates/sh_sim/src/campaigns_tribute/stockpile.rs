@@ -56,17 +56,18 @@ impl GameWorld {
     //酋长阵亡或狼笼消失时释放该营地库存，后续清剿不会再次掉落相同的物品。
     pub(crate) fn release_raid_stores(&mut self, id: u32) {
         let Some(camp) = self.enemy_camps.iter_mut().find(|c| c.id == id) else { return };
+        let owner = camp.owner;
         let slots = std::mem::take(&mut camp.stores);
         let contents = std::mem::take(&mut camp.stolen_loot);
         for (slot, item) in slots.into_iter().zip(contents) {
-            crate::scheduler::drop_carried_for(self, slot, item, Some(0));
+            crate::scheduler::drop_carried_for(self, slot, item, Some(owner));
         }
     }
 
     //从营地到堆场边界的距离决定先后顺序，不选邻城、空仓或不可达的地面。
-    pub(super) fn closest_raid_zone(&self, origin: IVec3) -> Option<(u32, IVec3)> {
+    pub(super) fn closest_raid_zone(&self, owner: u8, origin: IVec3) -> Option<(u32, IVec3)> {
         let mut best = None;
-        for zone in self.stockpile_zones.iter().filter(|z| z.owner == 0) {
+        for zone in self.stockpile_zones.iter().filter(|z| z.owner == owner) {
             let mut nearest = None;
             let mut occupied = false;
             for slot in self.stockpile_slots.iter().filter(|s| s.zone_id == zone.id) {
@@ -103,6 +104,7 @@ impl GameWorld {
 
     //交到营地才产生失窃心情，窃贼在途中被击退时仍可追回原件。
     pub(super) fn deposit_raid_item(&mut self, hi: usize, ci: usize, member: &mut Member, rules: &Rules) {
+        let owner = self.enemy_camps[ci].owner;
         let slot = self.enemy_camps[ci].stolen_loot.len();
         let Some(&goal) = self.enemy_camps[ci].stores.get(slot) else { return; };
         let h = &mut self.hostiles[hi];
@@ -121,7 +123,7 @@ impl GameWorld {
         self.enemy_camps[ci].stolen_loot.push(item);
         self.events.push(SimEvent::ItemDelivered { pos: Vec3::from_array(h.pos), kind: item.resource_id(), animated: false });
         let thoughts = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
-        for c in self.citizens.iter_mut().filter(|c| c.owner == 0 && c.race != crate::CitizenRace::Construct) {
+        for c in self.citizens.iter_mut().filter(|c| c.owner == owner && c.race != crate::CitizenRace::Construct) {
             crate::survival::add_vanilla_thought(c, thoughts, &rules.orders.theft_thought, "堆场的物资被偷走了", -2, 48.0);
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);

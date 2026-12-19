@@ -76,10 +76,8 @@ pub struct LadderCell {
     pub cell: IVec3,
     pub normal_xz: IVec2,
     //接梯期间记录要接通的楼面格，连通区编号会随施工改变。
-    #[serde(skip)]
     pub(crate) landing: Option<IVec3>,
-    //只在接梯工单内沿用计划高度，中断或读档后按真实梯顶重新选路。
-    #[serde(skip)]
+    //目标既可以在上方也可以在下方，读档后沿原方向继续搭设。
     pub(crate) target_y: i32,
     pub built: bool,
     pub removed: bool,
@@ -127,6 +125,9 @@ pub struct ConstructionSite {
     //由实际砌块恢复，存档与联机只保留原始结构。
     #[serde(skip)]
     value: index::BuildingValue,
+    //蓝图投影在开工后计入领地，普通砌筑和上层加盖共用同一份范围。
+    #[serde(skip)]
+    pub(crate) territory: std::sync::Arc<[(IVec2, IVec2)]>,
     pub(crate) unveil: Option<crate::build_scheduler::completion::Unveil>,
     pub voxels: Vec<SiteVoxel>,
     pub scaffolds: Vec<ScaffoldCell>,
@@ -216,6 +217,7 @@ impl ConstructionSite {
             plan_steps: 0,
             plan: Default::default(),
             value: Default::default(),
+            territory: index::projection(&voxels),
             unveil: None,
             voxels,
             scaffolds: Vec::new(),
@@ -527,13 +529,17 @@ impl PlacedFurniture {
         self.door_work_units.is_some() || self.titan_ward.is_some() || self.is_siege_gizmo()
     }
 
-    //门扇和结界只修复损伤。机关还能补充使用次数，耗尽时不受常规补给门槛限制。
+    //机关耗尽时不受常规补给门槛限制。
+    #[inline]
+    pub(crate) fn needs_refill(&self, threshold: u32) -> bool {
+        self.is_siege_gizmo() && (self.ammo == 0 || self.max_ammo.saturating_sub(self.ammo) >= threshold)
+    }
+
+    //门扇和结界只修复损伤，机关还能补充使用次数。
     #[inline]
     pub fn needs_engineer_service(&self, threshold: u32) -> bool {
         self.built && self.hp > 0.0 && !self.should_restock
-            && ((self.is_repairable() && self.hp < self.max_hp)
-                || (self.is_siege_gizmo() && (self.ammo == 0
-                    || self.max_ammo.saturating_sub(self.ammo) >= threshold)))
+            && ((self.is_repairable() && self.hp < self.max_hp) || self.needs_refill(threshold))
     }
 
     #[inline]

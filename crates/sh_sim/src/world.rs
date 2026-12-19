@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use glam::{IVec2, IVec3, Vec3};
 use sh_assets::building_template::CompiledBlueprint;
@@ -37,7 +37,7 @@ use crate::multiplayer::{
 use crate::nav::{FailureCooldowns, SpatialGrid, TopologyRegions};
 use crate::pathfinder::find_path;
 use crate::resources::{
-    DroppedItem, HarvestKind, HarvestNode, SimEvent, StockpileFilter, StockpileSlot,
+    DroppedItem, HarvestNode, SimEvent, StockpileFilter, StockpileSlot,
     StockpileZone, TownInventory,
 };
 use crate::scheduler::{interrupt_citizen_task, spawn_drops_around, step_citizens_and_jobs};
@@ -47,6 +47,8 @@ use crate::voxel_world::{
     FEAT_H, FEAT_W, FEATURE_BLOCK_SIZE, FeatureCell, VanillaWorldBlueprint, VoxelMaterial,
     VoxelWorld,
 };
+
+mod vegetation;
 
 // 开局等待 3D 落营旗帜确认前的待部署营地配置
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -90,7 +92,6 @@ pub struct GameWorld {
     pub furniture: Vec<PlacedFurniture>,
     pub citizens: Vec<Citizen>,
     pub events: Vec<SimEvent>,
-    pub(crate) rule_progress: HashMap<String, u32>,
     pub mod_counters: HashMap<String, i64>,
     pub mod_state: crate::ModState,
     pub pending_mod_events: Vec<SimEvent>,
@@ -121,7 +122,6 @@ pub struct GameWorld {
     pub hostiles: Vec<HostileUnit>,
     pub enemy_camps: Vec<EnemyCamp>,
     pub campaigns: CampaignState,
-    pub gm: crate::gm::GmGraphRunner,
     pub projectiles: Vec<CombatProjectile>,
     pub flight_removals: crate::world_gameplay::FlightRemovals,
     pub(crate) melee_strikes: Vec<crate::melee::MeleeStrike>,
@@ -129,6 +129,8 @@ pub struct GameWorld {
     pub defenses: Vec<DefenseStructure>,
     // 天气与未来 3 日权威预报队列、野生动物、牧场畜牧、来访商队、城镇等级、公告栏与每日报告
     pub weather: WeatherKind,
+    //每个字对覆盖横向 32 个区域，分别存当前可见与历史探索。
+    pub(crate) terrain_visibility: Vec<[u32; 2]>,
     pub weather_forecast: [WeatherKind; 3],
     pub weather_events: crate::weather_events::WeatherEvents,
     pub wild_critters: Vec<WildCritter>,
@@ -146,9 +148,10 @@ pub struct GameWorld {
     pub(crate) water_queue: VecDeque<IVec3>,
     pub(crate) water_queued: HashSet<IVec3>,
     pub(crate) water_mass: HashMap<IVec3, u8>,
+    pub(crate) water_work: crate::hydrology::WaterWork,
     pub(crate) water_tick_accum: f32,
     pub(crate) water_ticks: u64,
-    pub(crate) wetting: HashMap<IVec3, u64>,
+    pub(crate) wetting: std::collections::BTreeMap<[i32; 3], u64>,
     pub(crate) terrain_patches: Vec<crate::geomancy::TerrainPatch>,
     pub(crate) installation_site_revision: Option<u64>,
     pub season: Season,
@@ -159,6 +162,7 @@ pub struct GameWorld {
     pub sim_time: f32,
     pub tick_count: u64,
     pub(crate) tick_accum: f32,
+    pub(crate) dispatch_deadline: Option<Instant>,
     pub landing_norm: [f32; 2],
     pub is_camp_placed: bool,
     pub pending_embark: Option<PendingEmbarkData>,
@@ -185,7 +189,7 @@ impl GameWorld {
     //开局、读档和联机入房都使用已加载的生态参数。
     fn blueprint(cfg: &EmbarkConfig, resources: &ResourceCatalog) -> VanillaWorldBlueprint {
         let data = resources.vanilla.as_ref().expect("生成世界需要生态目录");
-        VanillaWorldBlueprint::generate(cfg.world_seed, cfg.biome, data.terrain[cfg.biome as usize])
+        VanillaWorldBlueprint::generate(cfg.world_seed, cfg.biome, data)
     }
 
     //读档和客机入房只重建地形，居民与营地从快照恢复。
@@ -204,14 +208,15 @@ impl GameWorld {
         resources: Arc<ResourceCatalog>,
         crops: Arc<CropCatalog>,
         bp: &VanillaWorldBlueprint,
-    ) -> (Self, Vec<crate::geomancy::Marker>) {
+    ) -> (Self, crate::voxel_world::scenery::Scenery) {
         let chunks = crate::voxel_world::SETTLEMENT_WIDTH / crate::CHUNK_SIZE;
         let vertical = (bp.profile.peak() as usize + 33).div_ceil(crate::CHUNK_SIZE);
         let offset = cfg.landing_world_offset();
         let mut terrain = VoxelWorld::generate_from_blueprint(chunks, vertical, chunks, bp, offset);
-        let data = resources.vanilla.as_ref().expect("生成地标需要生态目录");
-        let markers = terrain.place_scenery(offset, bp, &data.landmarks);
-        (Self::with_terrain(cfg, resources, crops, terrain), markers)
+        let data = resources.vanilla.as_ref().expect("生成矿床和地标需要生态目录");
+        terrain.plan_ores(offset, bp, &data.landmarks, data.constants.construction.mine_cell_height);
+        let scenery = terrain.place_scenery(offset, bp, &data.landmarks);
+        (Self::with_terrain(cfg, resources, crops, terrain), scenery)
     }
 
     //菜单只持有界面需要的小地形，新局选址后再生成完整地图。
@@ -285,7 +290,6 @@ impl GameWorld {
             furniture: Vec::new(),
             citizens: Vec::new(),
             events: Vec::new(),
-            rule_progress: HashMap::new(),
             mod_counters: HashMap::new(),
             mod_state: Default::default(),
             pending_mod_events: Vec::new(),
@@ -311,13 +315,13 @@ impl GameWorld {
             hostiles: Vec::new(),
             enemy_camps: Vec::new(),
             campaigns: CampaignState::default(),
-            gm: Default::default(),
             projectiles: Vec::new(),
             flight_removals: Default::default(),
             melee_strikes: Vec::new(),
             enemy_memory: Default::default(),
             defenses: Vec::new(),
             weather: WeatherKind::Sunny,
+            terrain_visibility: Vec::new(),
             weather_forecast: [WeatherKind::Sunny; 3],
             weather_events: Default::default(),
             wild_critters: Vec::new(),
@@ -335,9 +339,10 @@ impl GameWorld {
             water_queue: VecDeque::new(),
             water_queued: HashSet::new(),
             water_mass: HashMap::new(),
+            water_work: Default::default(),
             water_tick_accum: 0.0,
             water_ticks: 0,
-            wetting: HashMap::new(),
+            wetting: Default::default(),
             terrain_patches: Vec::new(),
             installation_site_revision: None,
             season: cfg.starting_season,
@@ -347,11 +352,12 @@ impl GameWorld {
             sim_time: 0.0,
             tick_count: 0,
             tick_accum: 0.0,
+            dispatch_deadline: None,
             landing_norm: cfg.landing_norm,
             is_camp_placed: false,
             pending_embark: None,
             camp_center,
-            ledger: TownInventoryLedger { dirty: true, ..Default::default() },
+            ledger: TownInventoryLedger::default(),
             equipment_dirty: true,
             gear_requests: Default::default(),
             topology: TopologyRegions::default(),
@@ -406,8 +412,8 @@ impl GameWorld {
     ) -> Self {
         on_progress(0.08, "正在按生态地貌生成体素山谷与水系...");
         let bp = Self::blueprint(cfg, &resources);
-        let (mut world, markers) = Self::new_from_blueprint(cfg, resources, crops, &bp);
-        world.place_landmark_entities(0, markers);
+        let (mut world, scenery) = Self::new_from_blueprint(cfg, resources, crops, &bp);
+        world.start_scenery(scenery);
         world.is_camp_placed = false;
         world.paused = true;
         world.players[0].is_camp_placed = false;
@@ -419,19 +425,9 @@ impl GameWorld {
             banner_buff_idx: cfg.banner_buff_idx,
             reembark_crew: cfg.reembark_crew.clone(),
         });
-        let cx = world.terrain.size_x() / 2;
-        let cz = world.terrain.size_z() / 2;
+        on_progress(0.55, "正在生成林木、浆果、野生植物和岩石…");
+        world.populate_natural_resources(&bp, cfg.landing_world_offset());
 
-        on_progress(0.55, "正在按生态气候散布林木、浆果、丝绸草与岩石矿藏...");
-        world.populate_natural_resources(
-            cx,
-            cz,
-            &bp,
-            cfg.landing_world_offset(),
-            cfg.game_mode.resource_density_mult(),
-        );
-
-        world.place_wildlife_nests(&bp, cfg.landing_world_offset());
         on_progress(0.90, "正在建立山谷的可通行区域…");
         world.topology.ensure_fresh(&mut world.terrain);
         on_progress(1.0, "山谷已就绪，请点击地面选择营地旗帜落址！");
@@ -550,30 +546,13 @@ impl GameWorld {
         }
     }
 
-    fn populate_natural_resources(
-        &mut self,
-        cx: i32,
-        cz: i32,
-        bp: &VanillaWorldBlueprint,
-        landing_offset: IVec2,
-        mode_mult: f32,
-    ) {
+    //落地区只遍历相交的特征格，植被和岩石沿用蓝图选定的实体与密度。
+    fn populate_natural_resources(&mut self, bp: &VanillaWorldBlueprint, landing_offset: IVec2) {
         let sx = self.terrain.size_x();
         let sz = self.terrain.size_z();
-        let biome = bp.biome;
+        let data = self.resources.vanilla.clone().expect("散布植被需要生态目录");
+        let vegetation = &data.vegetation[bp.biome as usize];
         let step = FEATURE_BLOCK_SIZE as i32;
-        let max_trees = ((2100.0 * mode_mult).round() as usize).max(120);
-        let max_berries = ((850.0 * mode_mult).round() as usize).max(60);
-        let max_boulders = ((950.0 * mode_mult).round() as usize).max(80);
-        let max_plants = ((720.0 * mode_mult).round() as usize).max(50);
-
-        let mut trees = 0usize;
-        let mut berries = 0usize;
-        let mut boulders = 0usize;
-        let mut plants = 0usize;
-        let mut near_berries = 0usize;
-        let mut near_trees = 0usize;
-
         let fx_min = landing_offset.x.div_euclid(step).clamp(0, FEAT_W as i32 - 1) as usize;
         let fx_max = (landing_offset.x + sx - 1).div_euclid(step).clamp(0, FEAT_W as i32 - 1) as usize;
         let fz_min = landing_offset.y.div_euclid(step).clamp(0, FEAT_H as i32 - 1) as usize;
@@ -582,214 +561,17 @@ impl GameWorld {
         for fz in fz_min..=fz_max {
             for fx in fx_min..=fx_max {
                 let feat = bp.feature_map[fx + fz * FEAT_W];
-                if matches!(feat, FeatureCell::None | FeatureCell::WaterShallow | FeatureCell::WaterDeep) {
-                    continue;
-                }
                 let base_x = fx as i32 * step - landing_offset.x;
                 let base_z = fz as i32 * step - landing_offset.y;
 
                 match feat {
-                    FeatureCell::Tree(density, size_tier) => {
-                        if trees >= max_trees {
-                            continue;
-                        }
-                        // 按原版密度与游戏难度决定当前 16×16 森林格内生长 1~2 棵树（沙漠绿洲稀疏自然）
-                        let count = if density >= 3 && biome != BiomeKind::Desert && self.next_rand_f32() < 0.55 * mode_mult {
-                            2
-                        } else if self.next_rand_f32() <= (0.72 * mode_mult).min(1.0) {
-                            1
-                        } else {
-                            0
-                        };
-                        for k in 0..count {
-                            let ox = if count == 2 { if k == 0 { 2 } else { 9 } } else { 2 };
-                            let span = if count == 2 { 5 } else { 12 };
-                            let x = base_x + ox + (self.next_rand_u32() as i32).rem_euclid(span);
-                            let z = base_z + 2 + (self.next_rand_u32() as i32).rem_euclid(12);
-                            if x < 12 || z < 12 || x >= sx - 12 || z >= sz - 12 {
-                                continue;
-                            }
-                            if (x - cx).pow(2) + (z - cz).pow(2) < 14 * 14 || self.surface_stockpile_at(x, z) {
-                                continue;
-                            }
-                            if !self.terrain.is_dry_ground(x, z) {
-                                continue;
-                            }
-                            let Some(y) = self.terrain.surface_y(x, z) else { continue; };
-                            let ground = self.terrain.get(x, y, z);
-                            let valid_soil = match biome {
-                                // 沙漠金合欢与仙人掌可同时生长于沙地、沙谷盆地与绿洲岸边
-                                BiomeKind::Desert => matches!(
-                                    ground,
-                                    VoxelMaterial::Grass
-                                        | VoxelMaterial::GrassEdge1
-                                        | VoxelMaterial::GrassEdge2
-                                        | VoxelMaterial::GrassHills
-                                        | VoxelMaterial::GrassHillsEdge1
-                                        | VoxelMaterial::GrassHillsEdge2
-                                        | VoxelMaterial::Dirt
-                                        | VoxelMaterial::DirtEdge
-                                ),
-                                _ => matches!(
-                                    ground,
-                                    VoxelMaterial::Grass
-                                        | VoxelMaterial::GrassEdge1
-                                        | VoxelMaterial::GrassEdge2
-                                        | VoxelMaterial::GrassHills
-                                        | VoxelMaterial::GrassHillsEdge1
-                                        | VoxelMaterial::GrassHillsEdge2
-                                ),
-                            };
-                            if !valid_soil {
-                                continue;
-                            }
-                            let variant = match size_tier {
-                                2 => if self.next_rand_f32() < 0.7 { 0 } else { 2 },
-                                1 => (self.next_rand_u32() % 3) as u8,
-                                _ => if self.next_rand_f32() < 0.6 { 1 } else { 2 },
-                            };
-                            let yaw = ((self.next_rand_u32() % 4) as f32) * std::f32::consts::FRAC_PI_2;
-                            let scale = 0.78 + self.next_rand_f32() * 0.24;
-                            if self.try_spawn_harvest_node(HarvestKind::OakTree(variant), IVec3::new(x, y + 1, z), yaw, scale) {
-                                trees += 1;
-                                if (x - cx).pow(2) + (z - cz).pow(2) < 68 * 68 {
-                                    near_trees += 1;
-                                }
-                            }
-                        }
-                    }
-                    FeatureCell::Berry => {
-                        if berries >= max_berries {
-                            continue;
-                        }
-                        let count = if self.next_rand_f32() < 0.45 * mode_mult { 2 } else { 1 };
-                        for _ in 0..count {
-                            let x = base_x + 2 + (self.next_rand_u32() as i32).rem_euclid(12);
-                            let z = base_z + 2 + (self.next_rand_u32() as i32).rem_euclid(12);
-                            if x < 12 || z < 12 || x >= sx - 12 || z >= sz - 12 {
-                                continue;
-                            }
-                            if (x - cx).pow(2) + (z - cz).pow(2) < 12 * 12 || self.surface_stockpile_at(x, z) {
-                                continue;
-                            }
-                            if !self.terrain.is_dry_ground(x, z) {
-                                continue;
-                            }
-                            let Some(y) = self.terrain.surface_y(x, z) else { continue; };
-                            if !self.terrain.is_walkable(x, y + 1, z) {
-                                continue;
-                            }
-                            let yaw = self.next_rand_f32() * std::f32::consts::TAU;
-                            if self.try_spawn_harvest_node(HarvestKind::BerryBush, IVec3::new(x, y + 1, z), yaw, 0.16) {
-                                berries += 1;
-                                if (x - cx).pow(2) + (z - cz).pow(2) < 68 * 68 {
-                                    near_berries += 1;
-                                }
-                            }
-                        }
-                    }
-                    FeatureCell::Plant => {
-                        if plants >= max_plants || self.next_rand_f32() > (0.42 * mode_mult).min(1.0) {
-                            continue;
-                        }
-                        let x = base_x + 2 + (self.next_rand_u32() as i32).rem_euclid(12);
-                        let z = base_z + 2 + (self.next_rand_u32() as i32).rem_euclid(12);
-                        if x < 12 || z < 12 || x >= sx - 12 || z >= sz - 12 {
-                            continue;
-                        }
-                        if (x - cx).pow(2) + (z - cz).pow(2) < 14 * 14 || self.surface_stockpile_at(x, z) {
-                            continue;
-                        }
-                        if !self.terrain.is_dry_ground(x, z) {
-                            continue;
-                        }
-                        let Some(y) = self.terrain.surface_y(x, z) else { continue; };
-                        if !self.terrain.is_walkable(x, y + 1, z) {
-                            continue;
-                        }
-                        let yaw = self.next_rand_f32() * std::f32::consts::TAU;
-                        if self.try_spawn_harvest_node(HarvestKind::Silkweed, IVec3::new(x, y + 1, z), yaw, 0.11) {
-                            plants += 1;
-                        }
-                    }
-                    FeatureCell::Boulder(tier) => {
-                        if boulders >= max_boulders || self.next_rand_f32() > (0.58 * mode_mult).min(1.0) {
-                            continue;
-                        }
-                        let x = base_x + 2 + (self.next_rand_u32() as i32).rem_euclid(12);
-                        let z = base_z + 2 + (self.next_rand_u32() as i32).rem_euclid(12);
-                        if x < 12 || z < 12 || x >= sx - 12 || z >= sz - 12 {
-                            continue;
-                        }
-                        if (x - cx).pow(2) + (z - cz).pow(2) < 16 * 16 || self.surface_stockpile_at(x, z) {
-                            continue;
-                        }
-                        if !self.terrain.is_dry_ground(x, z) {
-                            continue;
-                        }
-                        let Some(y) = self.terrain.surface_y(x, z) else { continue; };
-                        if !self.terrain.is_walkable(x, y + 1, z) {
-                            continue;
-                        }
-                        if self.try_spawn_harvest_node(HarvestKind::Boulder(tier), IVec3::new(x, y + 1, z), 0.0, 1.0) {
-                            boulders += 1;
-                        }
+                    FeatureCell::Tree(_, Some(id)) | FeatureCell::Plant(Some(id)) | FeatureCell::Boulder(id) => {
+                        let site = &vegetation.sites[usize::from(id)];
+                        let plant = &data.landmarks.flora[usize::from(site.species)];
+                        self.place_vegetation(bp, site, plant, base_x, base_z);
                     }
                     _ => {}
                 }
-            }
-        }
-
-        // 若选址落在沙漠纯沙原等极端位置，在营地附近补充少量起步浆果/仙人掌与枯木保障前 2 天生存
-        if near_berries < 8 {
-            self.spawn_scatter_nodes(cx, cz, 8 - near_berries, 14, HarvestKind::BerryBush, 0.16);
-        }
-        if near_trees < 4 {
-            self.spawn_scatter_nodes(cx, cz, 4 - near_trees, 18, HarvestKind::OakTree(1), 0.85);
-        }
-        if plants < 30 {
-            self.spawn_scatter_nodes(cx, cz, 30 - plants, 16, HarvestKind::Silkweed, 0.11);
-        }
-    }
-
-    fn spawn_scatter_nodes(
-        &mut self,
-        cx: i32,
-        cz: i32,
-        target: usize,
-        min_camp_dist: i32,
-        kind: HarvestKind,
-        scale: f32,
-    ) {
-        let sx = self.terrain.size_x();
-        let sz = self.terrain.size_z();
-        let mut count = 0usize;
-        for _ in 0..(target * 16) {
-            if count >= target {
-                break;
-            }
-            let angle = self.next_rand_f32() * std::f32::consts::TAU;
-            let dist = min_camp_dist as f32 + self.next_rand_f32() * 48.0;
-            let x = (cx as f32 + angle.cos() * dist).round() as i32;
-            let z = (cz as f32 + angle.sin() * dist).round() as i32;
-            if x < 14 || z < 14 || x >= sx - 14 || z >= sz - 14 {
-                continue;
-            }
-            if (x - cx).pow(2) + (z - cz).pow(2) < min_camp_dist * min_camp_dist
-                || self.surface_stockpile_at(x, z)
-            {
-                continue;
-            }
-            if !self.terrain.is_dry_ground(x, z) {
-                continue;
-            }
-            let Some(y) = self.terrain.surface_y(x, z) else { continue; };
-            if !self.terrain.is_walkable(x, y + 1, z) {
-                continue;
-            }
-            let yaw = self.next_rand_f32() * std::f32::consts::TAU;
-            if self.try_spawn_harvest_node(kind, IVec3::new(x, y + 1, z), yaw, scale) {
-                count += 1;
             }
         }
     }
@@ -1218,8 +1000,7 @@ impl GameWorld {
     //牧场与猎场只占用划区时的平面，避免开挖后占用下层空地。
     pub(crate) fn animal_zone_at(&self, cell: IVec3) -> bool {
         self.pasture_zones.iter().any(|p| p.contains(cell))
-            || self.trapping_zones.iter().any(|p| cell.y == p.floor_y
-                && cell.x >= p.min_xz.x && cell.x <= p.max_xz.x && cell.z >= p.min_xz.y && cell.z <= p.max_xz.y)
+            || self.trapping_zones.iter().any(|p| p.contains(cell))
     }
 
     //猎场可以覆盖岩地，牧场仍限草地和泥土。树木和动物不妨碍划区。
@@ -1343,9 +1124,17 @@ impl GameWorld {
     //记录地形差分，挖开的承重格留到本步结束后统一处理。
     pub fn set_terrain_voxel(&mut self, cell: IVec3, mat: VoxelMaterial) -> bool {
         let prior = crate::hydrology::get_mass(self, cell);
-        let removed = !mat.is_solid() && self.terrain.get(cell.x, cell.y, cell.z).is_solid();
+        let old = self.terrain.get(cell.x, cell.y, cell.z);
         if self.terrain.set_voxel(cell, mat) {
-            if removed { self.spatial.opened_floors.insert(cell + IVec3::Y); }
+            if old.is_solid() && !mat.is_solid() { self.spatial.opened_floors.insert(cell + IVec3::Y); }
+            //水位、覆色和普通的同类地层替换不改变可挖面。
+            if old.is_solid() != mat.is_solid() || old == VoxelMaterial::Bedrock || mat == VoxelMaterial::Bedrock {
+                for zone in &mut self.mining_zones {
+                    if cell.cmpge(zone.min - IVec3::ONE).all() && cell.cmple(zone.max + IVec3::ONE).all() {
+                        zone.terrain_changed(&self.terrain, cell, mat);
+                    }
+                }
+            }
             self.record_voxel_diff(cell, mat);
             crate::hydrology::terrain_changed(self, cell, mat, prior);
             true
@@ -1538,6 +1327,7 @@ impl GameWorld {
         }
         //原预约释放后再删除箱柜，防止占用数误扣到后一只箱子。
         let removed = self.furniture.remove(idx);
+        self.remove_fixture_occupant(idx);
         removed.sync_occupancy(&mut self.terrain, &self.resources, false);
         //新下标生效后再剔除消失的取货点，避免释放相邻箱柜的容量。
         for ci in changed_sources {
@@ -1605,11 +1395,12 @@ impl GameWorld {
         spawn_drops_around(self, IVec3::new(center_xz.x, y, center_xz.y), kind, count);
     }
 
-    // 供外部命令或 Lua 脚本在营地旁招募新居民
-    pub fn spawn_single_citizen(&mut self, name: String, role: String) -> Option<u32> {
+    //开发指令和模组剧情在目标城镇招募新居民。
+    pub fn spawn_single_citizen(&mut self, owner: u8, name: String, role: String) -> Option<u32> {
         let baseline = self.happiness_baseline();
-        let cx = self.camp_center.x.floor() as i32;
-        let cz = self.camp_center.z.floor() as i32;
+        let home = self.player_camp(owner);
+        let cx = home.x.floor() as i32;
+        let cz = home.z.floor() as i32;
         for r in 2..=12i32 {
             for dz in -r..=r {
                 for dx in -r..=r {
@@ -1636,11 +1427,11 @@ impl GameWorld {
                         let max_hp = citizen_max_hp(4, &hist, attributes, 0.0);
                         self.add_pioneer(Citizen {
                             id,
-                            owner: 0,
+                            owner,
                             name,
                             role,
                             race: CitizenRace::Human,
-                            outfit_style: Self::default_kingdom_outfit(self.kingdom),
+                            outfit_style: Self::default_kingdom_outfit(self.player_kingdom(owner)),
                             job: JobId::Worker,
                             job_level: 1,
                             job_xp: 0.0,
@@ -1799,20 +1590,28 @@ impl GameWorld {
         }
         let added = (raw_dt * self.time_scale).clamp(0.0, 4.0);
         self.tick_accum = (self.tick_accum + added).min(FIXED_TICK_DT * 24.0);
-
+        if self.tick_accum < FIXED_TICK_DT { return 0; }
+        const FRAME_BUDGET: Duration = Duration::from_millis(8);
         let frame_start = Instant::now();
+        //普通派工提前让出最后两毫秒，留给本批寻路、预约提交和模组回调。
+        self.dispatch_deadline = Some(frame_start + FRAME_BUDGET - Duration::from_millis(2));
         let mut ticks = 0usize;
+        let mut elapsed = 0;
+        let mut peak = 0;
         while self.tick_accum >= FIXED_TICK_DT {
             self.tick_accum -= FIXED_TICK_DT;
             before_tick(self);
             self.step_one_tick();
             after_tick(self);
             ticks += 1;
-            //模拟积压时预留渲染时间，避免刚做完一个重步又挤进第二个。剩余时间留到下一帧。
+            //按本帧最慢的一步预留时间，避免轻步拉低估算后连续执行重步。
             if self.tick_accum < FIXED_TICK_DT { break; }
-            let elapsed = frame_start.elapsed().as_micros();
-            if ticks >= 24 || elapsed + elapsed / ticks as u128 > 12_000 { break; }
+            let now = frame_start.elapsed().as_micros();
+            peak = peak.max(now - elapsed);
+            elapsed = now;
+            if ticks >= 24 || elapsed + peak > FRAME_BUDGET.as_micros() { break; }
         }
+        self.dispatch_deadline = None;
         ticks
     }
 
@@ -1824,7 +1623,7 @@ impl GameWorld {
         (self.tick_accum / FIXED_TICK_DT).clamp(0.0, 1.0)
     }
 
-    //执行一次确定性模拟步。
+    //直接单步推进时没有显示帧时限。
     pub fn step_one_tick(&mut self) {
         let _timing = sh_assets::profile::subsystem("固定模拟步", concat!(module_path!(), "::step_one_tick"));
         let dt = FIXED_TICK_DT;
@@ -1839,15 +1638,7 @@ impl GameWorld {
             self.recheck_installation_sites();
             self.supply_gizmo_replacements();
         }
-        let stock_changed = self.ledger.dirty;
-        self.ledger.ensure_fresh(
-            &self.resources,
-            &self.dropped_items,
-            &self.furniture,
-            self.spatial.buildings.worth.iter().sum(),
-            self.gold,
-        );
-        if stock_changed || self.tick_count % 20 == 1 { self.refresh_player_summaries(); }
+        self.settle_inventory();
         if self.tick_count.is_multiple_of(200) {
             self.prune_mod_components();
             self.mod_state.work_cooldowns.retain(|_, timers| {
@@ -1877,7 +1668,7 @@ impl GameWorld {
             self.weather_forecast[0] = self.weather_forecast[1];
             self.weather_forecast[1] = self.weather_forecast[2];
             self.weather_forecast[2] = next_roll;
-            if self.campaigns.titan_gary != crate::campaigns::TitanGaryStage::Active && !self.defer_titan_sunshine(today_weather) {
+            if self.campaigns.titan.owner.is_none() && !self.defer_titan_sunshine(today_weather) {
                 self.set_weather(today_weather);
             }
         }
@@ -1921,36 +1712,44 @@ impl GameWorld {
     //每个固定步只处理本步产生的事件，渲染帧数和事件队列的排空频率不影响奖励。
     fn apply_event_rules(&mut self, first: usize) {
         for i in first..self.events.len() {
-            let (event, pos, crop) = match self.events[i] {
-                SimEvent::HarvestComplete { pos, .. } => (Trigger::HarvestComplete, pos, None),
-                SimEvent::FarmCropHarvested { pos, crop, .. } => (Trigger::CropHarvested, pos, Some(crop)),
-                SimEvent::FarmCropGrown { pos, crop, mature: true } => (Trigger::CropGrown, pos, Some(crop)),
-                SimEvent::BuildingCompleted { pos, .. } => (Trigger::BuildingCompleted, pos, None),
-                SimEvent::FurnitureBuilt { pos, .. } => (Trigger::FurnitureBuilt, pos, None),
-                SimEvent::ItemCrafted { pos, .. } => (Trigger::ItemCrafted, pos, None),
+            let (owner, event, pos, crop) = match self.events[i] {
+                SimEvent::HarvestComplete { owner, pos, .. } => (owner, Trigger::HarvestComplete, pos, None),
+                SimEvent::FarmCropHarvested { owner, pos, crop, .. } => (owner, Trigger::CropHarvested, pos, Some(crop)),
+                SimEvent::FarmCropGrown { owner, pos, crop, mature: true } => (owner, Trigger::CropGrown, pos, Some(crop)),
+                SimEvent::BuildingCompleted { owner, pos, .. } => (owner, Trigger::BuildingCompleted, pos, None),
+                SimEvent::FurnitureBuilt { owner, pos, .. } => (owner, Trigger::FurnitureBuilt, pos, None),
+                SimEvent::ItemCrafted { owner, pos, .. } => (owner, Trigger::ItemCrafted, pos, None),
                 _ => continue,
             };
-            self.grant_event_drops(event, pos, crop);
+            self.grant_event_drops(owner, event, pos, crop);
         }
     }
 
     //指令结算可能发生在模拟步之间。业务事件在成功时直接发放，避免从动画或通知反推奖励。
-    pub(crate) fn grant_event_drops(&mut self, event: Trigger, pos: Vec3, crop: Option<CropId>) {
+    pub(crate) fn grant_event_drops(&mut self, owner: u8, event: Trigger, pos: Vec3, crop: Option<CropId>) {
         if self.resources.event_rules.is_empty() { return; }
         let resources = Arc::clone(&self.resources);
         let Some(rules) = resources.event_rules.get(&event) else { return; };
         for rule in rules {
             if rule.crop.is_some() && crop != rule.crop { continue; }
             if rule.every > 1 {
-                let progress = match self.rule_progress.get_mut(&rule.key) {
+                let counts = &mut self.town_mut(owner).story.rule_progress;
+                let progress = match counts.get_mut(&rule.key) {
                     Some(n) => n,
-                    None => self.rule_progress.entry(rule.key.clone()).or_insert(0),
+                    None => counts.entry(rule.key.clone()).or_insert(0),
                 };
                 *progress = progress.saturating_add(1);
                 if *progress < rule.every { continue; }
                 *progress = 0;
             }
-            spawn_drops_around(self, pos.floor().as_ivec3(), rule.resource, rule.count as usize);
+            //奖励随触发者归属，跨城作战时仍在事件发生处落地。
+            let cells = crate::scheduler::drop_cells(self, pos.floor().as_ivec3(), rule.count as usize, None);
+            if cells.len() < rule.count as usize {
+                log::warn!("奖励 {} 附近仅有 {}/{} 个空位", rule.key, cells.len(), rule.count);
+            }
+            for cell in cells {
+                crate::scheduler::place_owned_resource(self, rule.resource, cell, None, Some(owner));
+            }
         }
     }
 }

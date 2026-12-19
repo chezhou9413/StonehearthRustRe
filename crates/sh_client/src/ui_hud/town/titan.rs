@@ -7,35 +7,34 @@ use crate::ui::UiActions;
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::skin_button;
 
-//联机共用一场决战，主城派人和操控装置，其他玩家也能定位救援目标。
+//联机共用一场决战，召唤者派人和操控装置，其他玩家也能定位救援目标。
 pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, owner: u8, actions: &mut UiActions) {
     let crisis = &world.campaigns.titan;
-    let defeated = world.campaigns.titan_gary == TitanGaryStage::Defeated;
-    let active = world.campaigns.titan_gary == TitanGaryStage::Active;
-    let slayer_pos = world.slayer_position();
+    let device = &world.town(owner).story.titan;
+    let defeated = world.titan_stage(owner) == TitanGaryStage::Defeated;
+    let active = world.titan_stage(owner) == TitanGaryStage::Active;
+    let slayer_pos = world.slayer_position(owner);
     //按钮按当前面板可用宽度展开，避免长称号和倒计时在窄按钮内被裁断。
     let action_w = ui.available_width().min(380.0);
     let full_w = ui.available_width().min(560.0);
-    if owner == 0 {
-        for q in &world.campaigns.active_quests {
-            match &q.objective {
-                QuestObjective::DispatchSelection { mission: ClanDispatch::Workshop } => {
-                    ui.label("请在任务面板选择四名居民，派往琥珀石工坊。");
-                }
-                QuestObjective::DispatchTimer { mission: ClanDispatch::Workshop, label, remaining_hours, .. } => {
-                    ui.label(format!("琥珀石巨弩协作 · 余下 {remaining_hours:.1} 游戏小时"));
-                    ui.label(format!("外派居民 · {label}"));
-                }
-                _ => {}
+    for q in world.campaigns.active_quests.iter().filter(|q| q.owner == owner) {
+        match &q.objective {
+            QuestObjective::DispatchSelection { mission: ClanDispatch::Workshop } => {
+                ui.label("请在任务面板选择四名居民，派往琥珀石工坊。");
             }
+            QuestObjective::DispatchTimer { mission: ClanDispatch::Workshop, label, remaining_hours, .. } => {
+                ui.label(format!("琥珀石巨弩协作 · 余下 {remaining_hours:.1} 游戏小时"));
+                ui.label(format!("外派居民 · {label}"));
+            }
+            _ => {}
         }
     }
-    match &crisis.workshop {
+    match &device.workshop {
         TitanWorkshop::Working { returns_at, .. } => {
             let left = ((returns_at - world.sim_time) / sh_sim::calendar::SIM_SECONDS_PER_HOUR).max(0.0);
             ui.label(format!("琥珀石氏族自行建造中 · 余下 {left:.1} 游戏小时"));
         }
-        TitanWorkshop::AwaitingGift if owner == 0 => { ui.label("工坊已经完工。请在氏族来信中收取谢礼。"); }
+        TitanWorkshop::AwaitingGift => { ui.label("工坊已经完工。请在氏族来信中收取谢礼。"); }
         TitanWorkshop::Delivered if !defeated && slayer_pos.is_none() => {
             ui.label("巨弩已送达。请从家具面板摆放，收起或搬迁时暂停蓄能。");
         }
@@ -43,10 +42,10 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
     }
     if !defeated && let Some(pos) = slayer_pos {
         let text = if active {
-            if crisis.firing > 0.0 {
+            if device.firing > 0.0 {
                 "定位琥珀石巨弩 · 发射中".to_string()
             } else {
-                format!("定位琥珀石巨弩 · 蓄能 {}%", crisis.percent())
+                format!("定位琥珀石巨弩 · 蓄能 {}%", device.percent())
             }
         } else {
             "定位琥珀石巨弩 · 召唤后有 50% 能量".to_string()
@@ -75,7 +74,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
                 actions.small_click = true;
             }
         }
-        if let Some((label, pos)) = world.titan_nearest_objective()
+        if let Some((label, pos)) = world.titan_nearest_objective(owner)
             && skin_button(ui, tex, assets, label, Vec2::new(action_w, 31.0), false)
                 .on_hover_text(label)
                 .clicked()
@@ -84,10 +83,10 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
             actions.small_click = true;
         }
         //与模拟端发射校验保持一致，泰坦未现身、已倒下或发射期间禁用按钮并提示原因。
-        if owner == 0 && slayer_pos.is_some() && (crisis.ready() || crisis.firing > 0.0) {
-            let can_fire = crisis.ready() && live_titan.is_some();
-            let fire_label = if crisis.firing > 0.0 { "琥珀石巨弩发射中" } else { "发射琥珀石巨弩" };
-            let tip = if crisis.firing > 0.0 {
+        if slayer_pos.is_some() && (device.ready() || device.firing > 0.0) {
+            let can_fire = device.ready() && live_titan.is_some();
+            let fire_label = if device.firing > 0.0 { "琥珀石巨弩发射中" } else { "发射琥珀石巨弩" };
+            let tip = if device.firing > 0.0 {
                 "巨弩正在发射，完成后将重新开始蓄能"
             } else if crisis.arriving() {
                 "泰坦尚未现身，现身后即可发射"

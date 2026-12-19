@@ -1,3 +1,6 @@
+mod faces;
+mod zones;
+
 use std::collections::HashMap;
 
 use glam::{IVec2, IVec3, Vec3};
@@ -13,7 +16,7 @@ pub struct MiningCell {
     pub reserved_by: Option<u32>,
 }
 
-// 原版石炉挖掘区域（支持 4×4 隧道平层挖掘与自定义高度深矿区，维护外露边界索引）
+//矿道和自定义选框共用矿区，派工只查看外露的待挖方块。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MiningZone {
     #[serde(default)]
@@ -27,9 +30,15 @@ pub struct MiningZone {
     #[serde(skip)]
     pub exposed_indices: Vec<usize>,
     #[serde(skip)]
-    pub(crate) pending: HashMap<IVec3, usize>,
+    index: HashMap<IVec3, usize>,
+    #[serde(skip)]
+    remaining: usize,
     #[serde(skip)]
     pub(crate) frontier_slots: Vec<usize>,
+    #[serde(skip)]
+    pub(crate) active: Vec<usize>,
+    #[serde(skip)]
+    faces: faces::WorkFaces,
 }
 
 //派工索引可由矿格重建，不参与网络变化判断。
@@ -47,15 +56,26 @@ impl MiningZone {
         Self {
             owner: self.owner, id: self.id, min: self.min, max: self.max, is_tunnel: self.is_tunnel, paused: self.paused,
             cells: self.cells.clone(), exposed_indices: Vec::new(),
-            pending: HashMap::new(), frontier_slots: Vec::new(),
+            index: HashMap::new(), remaining: 0, frontier_slots: Vec::new(), active: Vec::new(), faces: Default::default(),
         }
     }
 
     //返回尚未完成的格子数。
     pub fn remaining_count(&self) -> usize {
-        self.pending.len()
+        self.remaining
     }
 
+    //在途和已到位的矿工都占用工作许可。
+    pub fn miners(&self) -> usize {
+        self.active.len()
+    }
+
+    //保留已挖位置的索引，回填时可直接恢复该格，不再创建重叠矿区。
+    pub(crate) fn pending_at(&self, cell: IVec3) -> Option<usize> {
+        self.index.get(&cell).copied().filter(|&i| !self.cells[i].done)
+    }
+
+    //矿区提示和定位共用实际选区中心。
     pub fn center_world(&self) -> Vec3 {
         Vec3::new(
             (self.min.x + self.max.x + 1) as f32 * 0.5,
@@ -66,18 +86,27 @@ impl MiningZone {
 
     //创建、读档和裁剪矿区时重建索引，日常挖掘只更新六邻域。
     pub fn refresh_frontier(&mut self, terrain: &VoxelWorld) {
-        self.pending.clear();
+        self.index.clear();
+        self.remaining = 0;
         self.exposed_indices.clear();
         self.frontier_slots.clear();
+        self.active.clear();
+        self.faces = Default::default();
         self.frontier_slots.resize(self.cells.len(), usize::MAX);
         for (i, mc) in self.cells.iter_mut().enumerate() {
-            if mc.done { continue; }
-            if !can_dig(terrain, mc.cell) || self.pending.contains_key(&mc.cell) {
+            if self.index.contains_key(&mc.cell) {
                 mc.done = true;
                 mc.reserved_by = None;
                 continue;
             }
-            self.pending.insert(mc.cell, i);
+            self.index.insert(mc.cell, i);
+            if mc.done || !can_dig(terrain, mc.cell) {
+                mc.done = true;
+                mc.reserved_by = None;
+                continue;
+            }
+            self.remaining += 1;
+            if mc.reserved_by.is_some() { self.active.push(i); }
             if SIDES.iter().any(|&d| {
                 let p = mc.cell + d;
                 terrain.in_bounds(p.x, p.y, p.z) && !terrain.get(p.x, p.y, p.z).is_solid()
@@ -88,24 +117,65 @@ impl MiningZone {
         }
     }
 
-    //交换移除已完成格，更新被移动格的反向下标。相邻矿区也能收到开挖通知。
-    pub(crate) fn on_cell_mined(&mut self, cell: IVec3) {
-        if let Some(i) = self.pending.remove(&cell) {
-            self.cells[i].done = true;
-            self.cells[i].reserved_by = None;
-            let slot = std::mem::replace(&mut self.frontier_slots[i], usize::MAX);
-            if slot != usize::MAX {
-                self.exposed_indices.swap_remove(slot);
-                if let Some(&moved) = self.exposed_indices.get(slot) {
-                    self.frontier_slots[moved] = slot;
+    //两个目标的承重列只要同列就会相交，只需检查正在施工的几格。
+    pub(crate) fn column_free(&self, cell: IVec3) -> bool {
+        self.active.iter().all(|&i| {
+            let other = self.cells[i].cell;
+            other.x != cell.x || other.z != cell.z
+        })
+    }
+
+    //预约以格为单位保存，整列互斥只在当前矿区内生效。
+    pub(crate) fn reserve(&mut self, idx: usize, cid: u32) -> IVec3 {
+        self.cells[idx].reserved_by = Some(cid);
+        self.active.push(idx);
+        self.faces.invalidate();
+        self.cells[idx].cell
+    }
+
+    //中断和开挖都会归还整列的工作许可。
+    pub(crate) fn release(&mut self, idx: usize) {
+        self.cells[idx].reserved_by = None;
+        self.active.retain(|&i| i != idx);
+        self.faces.invalidate();
+    }
+
+    //交换移除封闭或已挖完的格子，同时更新被移动格的反向下标。
+    fn expose(&mut self, i: usize, visible: bool) {
+        let slot = self.frontier_slots[i];
+        if visible && slot == usize::MAX {
+            self.frontier_slots[i] = self.exposed_indices.len();
+            self.exposed_indices.push(i);
+        } else if !visible && slot != usize::MAX {
+            self.frontier_slots[i] = usize::MAX;
+            self.exposed_indices.swap_remove(slot);
+            if let Some(&moved) = self.exposed_indices.get(slot) { self.frontier_slots[moved] = slot; }
+        }
+    }
+
+    //矿工、地基与地卜师都可能改变相邻矿区的工作面，只有回填才需要重看六个面。
+    pub(crate) fn terrain_changed(&mut self, terrain: &VoxelWorld, cell: IVec3, mat: VoxelMaterial) {
+        self.faces.invalidate();
+        let exposed = |p: IVec3| SIDES.iter().any(|d| {
+            let q = p + *d;
+            terrain.in_bounds(q.x, q.y, q.z) && !terrain.get(q.x, q.y, q.z).is_solid()
+        });
+        if let Some(&i) = self.index.get(&cell) {
+            let dig = mat.is_solid() && mat != VoxelMaterial::Bedrock;
+            if self.cells[i].done == dig {
+                self.cells[i].done = !dig;
+                self.faces.set_pending(i, cell, dig);
+                if dig { self.remaining += 1; }
+                else {
+                    self.remaining -= 1;
+                    self.release(i);
                 }
+                self.expose(i, dig && exposed(cell));
             }
         }
         for d in SIDES {
-            if let Some(&i) = self.pending.get(&(cell + d)) && self.frontier_slots[i] == usize::MAX {
-                self.frontier_slots[i] = self.exposed_indices.len();
-                self.exposed_indices.push(i);
-            }
+            let p = cell + d;
+            if let Some(i) = self.pending_at(p) { self.expose(i, !mat.is_solid() || exposed(p)); }
         }
     }
 }
@@ -165,6 +235,12 @@ pub struct TrappingZone {
 }
 
 impl TrappingZone {
+    //猎场只占划区时所在的楼层。
+    pub(crate) fn contains(&self, cell: IVec3) -> bool {
+        cell.y == self.floor_y && cell.x >= self.min_xz.x && cell.x <= self.max_xz.x
+            && cell.z >= self.min_xz.y && cell.z <= self.max_xz.y
+    }
+
     //勘察和选址沿用划区时的平面，挖穿中心格不能把整片猎场移到地下。
     pub fn center_world(&self) -> Vec3 {
         let cx = (self.min_xz.x + self.max_xz.x) / 2;
@@ -215,20 +291,31 @@ pub fn collect_mining_cells(terrain: &VoxelWorld, min: IVec3, max: IVec3) -> Vec
     cells
 }
 
-//仅允许四向水平邻柱站位（上 4 下 1），要求有脚下支撑且不隔地形或建筑实心块透挖。
-pub fn mining_stand_goals(terrain: &VoxelWorld, target: IVec3) -> Vec<IVec3> {
-    let mut goals = Vec::new();
-    if !can_dig(terrain, target) { return goals; }
-    const HORIZ: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-    for dy in [-1, 0, 1, -2, -3, -4] {
-        for (dx, dz) in HORIZ {
-            let g = target + IVec3::new(dx, dy, dz);
-            if terrain.is_walkable(g.x, g.y, g.z) && has_mining_support(terrain, g) && clear_swing(terrain, target, g) {
-                goals.push(g);
-            }
-        }
+pub(crate) const MINE_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+
+impl crate::GameWorld {
+    //矿区、地基和原地连挖使用相同的挥镐高度与水平邻柱。
+    pub(crate) fn mine_heights(&self) -> std::ops::RangeInclusive<i32> {
+        let rules = self.resources.construction_rules();
+        let h = self.terrain.size_y();
+        -rules.mine_reach_down.min(h)..=rules.mine_reach_up.min(h)
     }
-    goals
+
+    //检查当前工位时直接判定，避免为每次挥镐建立整张候选列表。
+    pub(crate) fn can_mine_from(&self, target: IVec3, stand: IVec3) -> bool {
+        let d = target - stand;
+        d.x.abs() + d.z.abs() == 1 && self.mine_heights().contains(&d.y)
+            && can_dig(&self.terrain, target) && self.terrain.is_walkable(stand.x, stand.y, stand.z)
+            && has_mining_support(&self.terrain, stand) && clear_swing(&self.terrain, target, stand)
+    }
+
+    //四侧必须有脚下支撑且不隔地形或建筑实心块透挖。
+    pub(crate) fn mining_stand_goals(&self, target: IVec3) -> Vec<IVec3> {
+        if !can_dig(&self.terrain, target) { return Vec::new(); }
+        self.mine_heights().flat_map(|dy| MINE_SIDES.map(|side| target + side - IVec3::Y * dy))
+            .filter(|&g| self.terrain.is_walkable(g.x, g.y, g.z) && has_mining_support(&self.terrain, g)
+                && clear_swing(&self.terrain, target, g)).collect()
+    }
 }
 
 //现有落脚点和计划搭设的地基站板使用相同的挥镐净空。

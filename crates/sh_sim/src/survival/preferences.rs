@@ -158,6 +158,8 @@ impl GameWorld {
 
     //新居民和外派归来者从本城补齐已经揭晓的偏好，远征老手也带来曾经从事的手艺。
     pub(crate) fn introduce_crafter(&mut self, c: &mut crate::Citizen) {
+        //带职入城的氏族盟友和远征老手不经过转职流程，仍会传授魔像组件配方。
+        if c.job == JobId::Geomancer { self.unlock_geomancer_helper_recipes(c.owner); }
         let jobs = JobId::crafters(&self.resources).filter(|&job| c.highest_level_for(job) > 0);
         self.remember_workshops(c.owner, jobs);
         c.preferences.revealed_mask = self.known_preference_mask(c.owner, &c.preferences);

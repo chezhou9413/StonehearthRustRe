@@ -4,7 +4,7 @@
 
 一个非官方的《石炉》Rust 重实现项目，面向 Windows x64。玩家可以建设聚落、安排居民转职和生产、指挥队伍战斗，也可以与其他玩家联机经营城镇。项目仍在开发，玩法和存档与原版存在差异。
 
-**编译源码无需原版游戏。运行客户端和独立服务端都需要本机的合法 Stonehearth 安装。** 本仓库不分发原版资源包。项目与原作开发商和发行商无隶属关系。
+**编译源码无需原版游戏。运行客户端和独立服务端都需要本机的合法 Stonehearth 安装。** 核心模组自带玩法定义。本机安装提供美术、音频、词典和建筑蓝图。项目与原作开发商和发行商无隶属关系。
 
 An unofficial Rust reimplementation for Windows x64. Building requires no game data. Playing or hosting requires your own Stonehearth installation. See [Build and run](#build-and-run) for the short English guide.
 
@@ -80,6 +80,6 @@ pwsh -File .\scripts\build.ps1
 
 ## 参与和许可
 
-请阅读[贡献指南](CONTRIBUTING.md)和[行为准则](CODE_OF_CONDUCT.md)。项目原创代码、文档、核心定义和自制示例资源采用 MIT 许可。可阅读[中文参考译文](LICENSE.zh-CN.txt)和[英文许可原文](LICENSE)。分发项目副本或实质性部分时请保留原版权及许可声明。
+请阅读[贡献指南](CONTRIBUTING.md)和[行为准则](CODE_OF_CONDUCT.md)。项目原创代码、文档、原创定义和自制示例资源采用 MIT 许可。[核心定义包](assets/core/definitions)中的 Stonehearth 原版 JSON 不在本项目 MIT 许可范围内。可阅读[中文参考译文](LICENSE.zh-CN.txt)和[英文许可原文](LICENSE)。分发项目副本或实质性部分时请保留原版权及许可声明。
 
 Stonehearth 的名称、原版代码和游戏资源归相应权利人所有。项目的 MIT 许可不授予分发原版资源的权利。第三方依赖和外部模组沿用各自的许可。主菜单「关于」中可分别查看 Rust 版的权限说明、开源声明和原版第三方声明。

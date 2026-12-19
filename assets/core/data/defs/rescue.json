@@ -1,10 +1,7 @@
 {
   "camp_radius": 2,
-  "fall_seconds": 2.65,
   "guts_loss_on_collapse": 8.0,
   "guts_loss_per_hour": 1.0,
-  "pickup_seconds": 1.5,
-  "putdown_seconds": 0.5,
   "triage": {
     "revival_guts_ratio": 0.9,
     "near_revival_base": 0.7,

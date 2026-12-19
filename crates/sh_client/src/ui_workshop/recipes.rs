@@ -62,7 +62,8 @@ fn matches_term(view: &RecipeView<'_>, rec: &ResolvedRecipe, term: &str) -> bool
     };
     has(&rec.name) || has(&rec.id) || has(&rec.category_name) || has(rec.category.label())
         || has(&rec.output_key) || rec.placeable_uri.as_deref().is_some_and(has)
-        || rec.talisman_job.is_some_and(|job| has(&job.localized_label()) || has(job.key()))
+        || rec.talisman_job.is_some_and(|job| has(view.world.job_display_name(view.owner, job))
+            || has(job.alias(&view.world.resources)) || has(job.key()))
         || rec.produces.iter().any(|&(id, _)| item(id))
         || rec.ingredients.iter().any(|ing| {
             has(&ing.label) || has(&ing.legacy_key) || ing.material.as_deref().is_some_and(has)

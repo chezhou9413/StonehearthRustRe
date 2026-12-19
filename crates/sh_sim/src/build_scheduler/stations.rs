@@ -115,7 +115,7 @@ pub(crate) fn contact(world: &GameWorld, index: usize, kind: BuildWorkKind, feet
     match kind {
         BuildWorkKind::DigFoundation { idx, .. } => {
             let cell = site.excavation[idx].cell;
-            crate::mining::mining_stand_goals(&world.terrain, cell).contains(&feet).then_some(cell)
+            world.can_mine_from(cell, feet).then_some(cell)
         }
         BuildWorkKind::BuildVoxel { idx, .. } => {
             let target = site.voxels[idx].world_cell;
@@ -137,7 +137,7 @@ pub(crate) fn contact(world: &GameWorld, index: usize, kind: BuildWorkKind, feet
 pub(crate) fn route(world: &GameWorld, index: usize, kind: BuildWorkKind, start: IVec3) -> Option<(IVec3, Vec<IVec3>)> {
     let site = &world.buildings[index];
     let goals = match kind {
-        BuildWorkKind::DigFoundation { idx, .. } => crate::mining::mining_stand_goals(&world.terrain, site.excavation[idx].cell),
+        BuildWorkKind::DigFoundation { idx, .. } => world.mining_stand_goals(site.excavation[idx].cell),
         BuildWorkKind::BuildVoxel { idx, .. } => {
             let mut goals = voxel_stands(&world.terrain, site.voxels[idx].world_cell);
             site.plan.retreat.avoid_inside(site.voxels[idx].world_cell, &mut goals);

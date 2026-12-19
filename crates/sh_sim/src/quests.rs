@@ -89,7 +89,6 @@ pub enum QuestObjective {
         total_hours: f32,
     },
     TownUpgradeTrial {
-        owner: u8,
         target_tier: u8,
         path_id: u8,
         path_name: String,
@@ -118,6 +117,7 @@ pub struct QuestReward {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActiveQuest {
     pub id: u32,
+    pub owner: u8,
     pub tag: String,
     pub title: String,
     pub description: String,
@@ -351,10 +351,10 @@ impl GameWorld {
             quest.id = self.alloc_entity_id();
         }
         let qid = quest.id;
-        let pos = quest.focus_pos.map(Vec3::from_array).unwrap_or(self.camp_center);
-        self.campaigns.active_quests.retain(|q| q.tag != quest.tag);
+        let owner = quest.owner;
+        let pos = quest.focus_pos.map(Vec3::from_array).unwrap_or_else(|| self.player_camp(owner));
+        self.campaigns.active_quests.retain(|q| q.owner != owner || q.tag != quest.tag);
         self.link_quest_bulletin(&mut quest);
-        let owner = match quest.objective { QuestObjective::TownUpgradeTrial { owner, .. } => owner, _ => 0 };
         self.campaigns.active_quests.push(quest);
         self.events.push(SimEvent::QuestAccepted { quest_id: qid, pos, owner });
         qid
@@ -365,7 +365,7 @@ impl GameWorld {
         if !(2..=3).contains(&target_tier) || target_tier != self.city_tier(owner) + 1 || path_id > 2
             || !self.town_choice_pending(owner)
             || self.campaigns.active_quests.iter().any(|q| {
-                matches!(q.objective, QuestObjective::TownUpgradeTrial { owner: town, .. } if town == owner)
+                q.owner == owner && matches!(q.objective, QuestObjective::TownUpgradeTrial { .. })
             })
         {
             return;
@@ -383,11 +383,12 @@ impl GameWorld {
         let (speaker, portrait) = self.faction_herald_identity(owner);
         self.bulletins.retain(|b| b.kind != BulletinKind::CityTier || b.recipient != Some(owner));
         let focus_pos = self.players.iter().find(|p| p.player_id == owner).map(|p| p.camp_center);
-        let tag = format!("town_tier_{target_tier}_{owner}");
+        let tag = format!("town_tier_{target_tier}");
         let qid = self.alloc_entity_id();
         let bid = self.push_bulletin(BulletinKind::CityTier, notice, desc.clone(), None, Vec::new());
         self.add_active_quest(ActiveQuest {
             id: qid,
+            owner,
             tag,
             title,
             description: desc,
@@ -395,7 +396,6 @@ impl GameWorld {
             portrait_path: portrait.to_string(),
             focus_pos,
             objective: QuestObjective::TownUpgradeTrial {
-                owner,
                 target_tier,
                 path_id,
                 path_name,
@@ -415,7 +415,7 @@ impl GameWorld {
 
     // 执行任务交付与奖励发放，驱动剧情链或城镇晋升大典
     pub fn complete_active_quest(&mut self, owner: u8, quest_id: u32) -> bool {
-        let Some(pos_idx) = self.campaigns.active_quests.iter().position(|q| q.id == quest_id) else {
+        let Some(pos_idx) = self.campaigns.active_quests.iter().position(|q| q.id == quest_id && q.owner == owner) else {
             return false;
         };
         let payment = self.plan_delivery(owner, &self.campaigns.active_quests[pos_idx]);
@@ -450,7 +450,7 @@ impl GameWorld {
         if let QuestObjective::TownUpgradeTrial { target_tier, path_id, path_name, .. } = &quest.objective {
             self.apply_town_upgrade_ceremony(owner, *target_tier, *path_id, path_name);
         } else if quest.tag == "amberstone_delivery" {
-            self.finish_amberstone_delivery(true);
+            self.finish_amberstone_delivery(owner, true);
         }
         //晋升由专属庆典发放心情和声音，不叠加普通委托的完成奖励。
         if !matches!(quest.objective, QuestObjective::TownUpgradeTrial { .. }) {
@@ -474,10 +474,7 @@ impl GameWorld {
     // 放弃指定可取消的任务（用于重选城镇晋升路线或取消限时商队委托）
     pub fn abandon_active_quest(&mut self, owner: u8, quest_id: u32) -> bool {
         let Some(idx) = self.campaigns.active_quests.iter().position(|q| {
-            q.id == quest_id && q.can_abandon && match q.objective {
-                QuestObjective::TownUpgradeTrial { owner: town, .. } => owner == town,
-                _ => owner == 0,
-            }
+            q.id == quest_id && q.owner == owner && q.can_abandon
         }) else {
             return false;
         };
@@ -486,9 +483,9 @@ impl GameWorld {
             self.repeat_town_choice(owner);
         }
         if q.tag == "amberstone_delivery" {
-            self.finish_amberstone_delivery(false);
+            self.finish_amberstone_delivery(owner, false);
         } else if let QuestObjective::DispatchSelection { mission } = q.objective {
-            self.abandon_clan_dispatch(mission);
+            self.abandon_clan_dispatch(owner, mission);
         }
         if let Some(bid) = q.bulletin_id
             && let Some(b) = self.bulletins.iter_mut().find(|b| b.id == bid)
@@ -502,14 +499,15 @@ impl GameWorld {
     // 每帧推进活跃任务的限时倒计时、外派计时器与敌营清除同步
     pub fn step_active_quests(&mut self, dt: f32) {
         let sim_h = dt / crate::calendar::SIM_SECONDS_PER_HOUR;
-        let mut expired: Vec<(u32, String)> = Vec::new();
+        let mut expired = Vec::new();
         let mut finished_dispatch: Vec<u32> = Vec::new();
         for q in &mut self.campaigns.active_quests {
+            if !self.players.iter().any(|p| p.player_id == q.owner && p.online) { continue; }
             match &mut q.objective {
                 QuestObjective::Deliver { deadline_hours: Some(limit), elapsed_hours, .. } => {
                     *elapsed_hours += sim_h;
                     if *elapsed_hours >= *limit {
-                        expired.push((q.id, q.title.clone()));
+                        expired.push((q.id, q.owner, q.title.clone()));
                     }
                 }
                 QuestObjective::DispatchTimer { remaining_hours, .. } => {
@@ -521,23 +519,22 @@ impl GameWorld {
                 QuestObjective::HuntHerd { remaining_hours, .. } => {
                     *remaining_hours = (*remaining_hours - sim_h).max(0.0);
                     if *remaining_hours <= 0.0 {
-                        expired.push((q.id, q.title.clone()));
+                        expired.push((q.id, q.owner, q.title.clone()));
                     }
                 }
                 _ => {}
             }
         }
-        for (qid, title) in expired {
+        for (qid, owner, title) in expired {
             self.campaigns.active_quests.retain(|q| q.id != qid);
-            self.events.push(SimEvent::QuestFailed { quest_id: qid, owner: 0 });
-            self.push_bulletin(
+            self.events.push(SimEvent::QuestFailed { quest_id: qid, owner });
+            self.push_bulletin_for(owner,
                 BulletinKind::Info,
                 format!("限时委托已过期：{title}"),
                 "商队/兽群已离开周边区域，下次机会到来时可再次接取委托。".into(),
                 None,
                 Vec::new(),
             );
-            self.bulletins[0].recipient = Some(0);
         }
         for qid in finished_dispatch {
             if let Some(idx) = self.campaigns.active_quests.iter().position(|q| q.id == qid) {
@@ -546,7 +543,7 @@ impl GameWorld {
                     if let Some(b) = self.bulletins.iter_mut().find(|b| b.quest_id == Some(qid)) {
                         b.resolved = true;
                     }
-                    self.complete_amberstone_dispatch(qid, mission, volunteers, label);
+                    self.complete_amberstone_dispatch(q.owner, qid, mission, volunteers, label);
                 }
             }
         }
@@ -563,12 +560,9 @@ impl GameWorld {
         let kingdom = self.player_kingdom(owner);
         let spec = TownProgression::upgrade_choices(kingdom, target_tier)[path_id as usize];
         let blessing = format!("{}（{}）", path_name, spec.buff_summary);
-        let center = if let Some(p) = self.players.iter_mut().find(|p| p.player_id == owner) {
-            p.town_tier = target_tier;
-            Vec3::from_array(p.camp_center)
-        } else {
-            self.camp_center
-        };
+        let p = self.players.iter_mut().find(|p| p.player_id == owner).expect("晋升任务必须属于已扎营的玩家");
+        p.town_tier = target_tier;
+        let center = Vec3::from_array(p.camp_center);
         let day = self.calendar.total_day();
         let hour = self.calendar.hour;
         let city = &mut self.town_mut(owner).town_progression;
@@ -582,15 +576,7 @@ impl GameWorld {
             city.tier3_shrine = Some(path_id);
             city.shrine_blessing = format!("{} · {}", city.shrine_blessing, blessing);
         }
-        if owner == 0 {
-            self.town_progression = city.clone();
-            if target_tier == 2 {
-                self.campaigns.hearth_blessing = Some(path_name.to_string());
-            } else {
-                self.campaigns.shrine_blessing_name = Some(path_name.to_string());
-                self.campaigns.shrine_tier3_path = path_id + 1;
-            }
-        }
+        if owner == 0 { self.town_progression = city.clone(); }
         if target_tier == 3 {
             self.sync_town_shrine(owner);
             let recipes = self.town_trial(owner, target_tier, path_id).recipes.clone();
@@ -599,7 +585,7 @@ impl GameWorld {
         self.after_town_trial(owner, target_tier, path_id);
         self.grant_town_progression_thought(owner, target_tier);
         let center = self.schedule_ceremony(owner, target_tier, path_id, center);
-        self.grant_event_drops(sh_assets::event_rules::Trigger::TownTierUp, center, None);
+        self.grant_event_drops(owner, sh_assets::event_rules::Trigger::TownTierUp, center, None);
         self.events.push(SimEvent::TownTierUp {
             pos: center,
             owner,
@@ -608,8 +594,7 @@ impl GameWorld {
         let title = self.proclamation(owner, target_tier)
             .map(|d| sh_assets::i18n::resolve_text(&d.title))
             .unwrap_or_else(|| format!("城镇荣升 {target_tier} 级 · {path_name}落成！"));
-        self.push_bulletin(BulletinKind::CityTierAchieved { tier: target_tier }, title, blessing, None, Vec::new());
-        self.bulletins[0].recipient = Some(owner);
+        self.push_bulletin_for(owner, BulletinKind::CityTierAchieved { tier: target_tier }, title, blessing, None, Vec::new());
     }
 
     //建旗、炉火和纪念碑分别由原版城镇发展想法提供四天幸福度。

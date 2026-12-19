@@ -186,7 +186,7 @@ impl GameWorld {
                         }
                     }
                     let mature = stage >= def.mature_stage();
-                    self.events.push(SimEvent::FarmCropGrown { pos: plot.world_center(), crop, mature });
+                    self.events.push(SimEvent::FarmCropGrown { owner: plot.owner, pos: plot.world_center(), crop, mature });
                     if mature {
                         self.farm_requests[plot.owner as usize] = true;
                         FarmPlotState::mature(def, timer.due, rate)

@@ -106,7 +106,7 @@ impl GameWorld {
     pub fn farm_status(&self, zone: &FarmZone) -> FarmZoneStats {
         let plan = self.growth_plan(zone.owner);
         let (tillers, harvesters) = self.farm_crew(zone.owner);
-        let ready = zone.crop.is_some_and(|crop| self.is_crop_available_for(zone.owner, crop));
+        let ready = zone.sowing_crop(self).is_some();
         let mut stats = collect_stats(&self.farm_plots, zone.id, |plot, stats| {
             let block = plot.soil_block(self);
             if let Some(kind) = plot.pending_work(ready, block.is_some()) {

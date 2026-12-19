@@ -121,6 +121,13 @@ impl GameWorld {
             .map(AsRef::as_ref).filter(move |r| self.recipe_unlocked(owner, r))
     }
 
+    //开发者工具只列房主所属王国能够手动学习且尚未获得的配方。
+    pub fn dev_locked_recipes(&self) -> impl Iterator<Item = &ResolvedRecipe> {
+        self.recipe_book.jobs[self.player_kingdom(0) as usize].iter()
+            .flat_map(|job| &job.rows).map(AsRef::as_ref)
+            .filter(|r| r.source_id.is_some() && !self.recipe_unlocked(0, r))
+    }
+
     //阵营目录随内容包重建，建城后解锁的配方每次按当前玩家权限筛选。
     pub fn workshop_producers(&self, owner: u8, item: ResourceId) -> impl Iterator<Item = &ResolvedRecipe> {
         self.recipe_book.producers[self.player_kingdom(owner) as usize].get(&item)

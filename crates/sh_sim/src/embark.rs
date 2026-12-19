@@ -6,7 +6,7 @@ use crate::voxel_world::{
     FEAT_H, FEAT_W, FeatureCell, OVERVIEW_SIZE, SETTLEMENT_WIDTH, TerrainKind,
     VanillaWorldBlueprint,
 };
-use sh_assets::vanilla::terrain::TerrainProfile;
+use sh_assets::vanilla::VanillaData;
 
 mod landing;
 mod population;
@@ -202,13 +202,6 @@ impl GameModeKind {
         }
     }
 
-    pub fn resource_density_mult(self) -> f32 {
-        match self {
-            GameModeKind::Peaceful => 1.15,
-            GameModeKind::Normal => 1.0,
-            GameModeKind::Hard => 0.72,
-        }
-    }
 }
 
 // 原版开局物资包（Loadout）
@@ -622,17 +615,26 @@ impl EmbarkConfig {
         self.loadout = LoadoutKind::from_key(key);
     }
 
-    //切换王国派系时同步推荐生态、默认季节、派系默认物资包、城镇名与队员名册。
+    //未指定地图的开局使用王国推荐的生态和季节。
     pub fn apply_kingdom(
         &mut self,
         kingdom: KingdomKind,
         vanilla: Option<&sh_assets::vanilla::VanillaData>,
     ) {
-        self.kingdom = kingdom;
         self.biome = kingdom.preferred_biome();
         self.starting_season = vanilla
             .map(|v| v.ecology.biome(self.biome).default_starting_season)
             .unwrap_or_else(|| self.biome.default_season());
+        self.apply_kingdom_to_party(kingdom, vanilla);
+    }
+
+    //故事书中单独重选王国时保留玩家选定的地图、季节和难度。
+    pub fn apply_kingdom_to_party(
+        &mut self,
+        kingdom: KingdomKind,
+        vanilla: Option<&sh_assets::vanilla::VanillaData>,
+    ) {
+        self.kingdom = kingdom;
         let kidx = KingdomKind::ALL.iter().position(|&k| k == kingdom).unwrap_or(0);
         if let Some(first_pack) = vanilla.and_then(|v| v.ecology.loadouts_by_kingdom[kidx].first()) {
             self.set_loadout(&first_pack.key);
@@ -939,8 +941,10 @@ pub(crate) fn wildlife_density(plains: f32, hills: f32, mountains: f32) -> f32 {
 }
 
 impl WorldMapPreview {
-    pub fn generate(seed: u32, biome: BiomeKind, palette: &BiomePalette, profile: TerrainProfile) -> Self {
-        let bp = VanillaWorldBlueprint::generate(seed, biome, profile);
+    //选址图与落地使用同一份植被、地形定义和种子。
+    pub fn generate(seed: u32, biome: BiomeKind, palette: &BiomePalette, data: &VanillaData) -> Self {
+        let bp = VanillaWorldBlueprint::generate(seed, biome, data);
+        let profile = bp.profile;
         let w = FEAT_W;
         let h = FEAT_H;
         let mut heights = bp.elevation_map.clone();

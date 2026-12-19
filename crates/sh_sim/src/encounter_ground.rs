@@ -1,28 +1,23 @@
 use glam::{IVec3, Vec3};
 
-use crate::{Citizen, GameWorld};
+use crate::GameWorld;
+
+mod outskirts;
+pub(crate) use outskirts::OutskirtsSearch;
 
 impl GameWorld {
-    //围绕城镇尝试不同方位，只使用远离旗帜且能走到居民所在区域的陆地。
-    pub(crate) fn encounter_origin(&mut self, radius: f32) -> Option<[f32; 3]> {
-        self.origin_reachable_by(radius, |_| true)
-    }
-
-    //指定哪些居民能接应本次遭遇，避免邮车出现在仅其他城镇能到达的孤岛上。
-    pub(crate) fn origin_reachable_by(&mut self, radius: f32, accepts: impl Fn(&Citizen) -> bool) -> Option<[f32; 3]> {
-        let regions: std::collections::HashSet<_> = self.citizens.iter().filter(|c| !c.is_incapacitated())
-            .filter(|c| accepts(c))
-            .map(|c| self.topology.region_of(c.cell_pos())).filter(|id| *id != 0).collect();
-        self.origin_in_regions(self.camp_center, radius, |region| regions.contains(&region))
-    }
-
-    //以受袭城镇为中心，避开其他城镇驻地并保证来袭者能到达本城。
-    pub(crate) fn raid_origin(&mut self, owner: u8, radius: f32) -> Option<[f32; 3]> {
-        self.topology.ensure_fresh(&mut self.terrain);
-        let center = Vec3::from_array(self.players.iter().find(|p| p.player_id == owner)?.camp_center);
+    //来客从本城居民可以接应的外围进入。
+    pub(crate) fn origin_reachable_by(&mut self, owner: u8, radius: f32) -> Option<[f32; 3]> {
         let regions: std::collections::HashSet<_> = self.citizens.iter().filter(|c| c.owner == owner && !c.is_incapacitated())
             .map(|c| self.topology.region_of(c.cell_pos())).filter(|id| *id != 0).collect();
-        self.origin_in_regions(center, radius, |region| regions.contains(&region))
+        self.origin_in_regions(self.player_camp(owner), radius, |region| regions.contains(&region))
+    }
+
+    //固定距离的追兵与据点也从领地之外出现，周围预留编队站位。
+    pub(crate) fn raid_origin(&mut self, owner: u8, radius: f32) -> Option<[f32; 3]> {
+        let range = [radius as i32, (radius * 1.24).ceil() as i32];
+        let cell = self.outside_town(owner, range, 7, |world, p, _| crate::traveler::departure::flat_ground(world, p))?;
+        Some((cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array())
     }
 
     //为外派和送别寻找本城可达的外围入口与营火旁站立格。

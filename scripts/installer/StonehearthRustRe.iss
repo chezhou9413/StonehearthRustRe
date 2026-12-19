@@ -73,6 +73,9 @@ Source: "{#SourceRoot}\LICENSE.zh-CN.txt"; DestDir: "{app}\ModSDK\source"; Flags
 Source: "{#SourceRoot}\StonehearthRustRe.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\sh_server.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\assets\core\*.json"; DestDir: "{app}\assets\core"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\assets\core\definitions\stonehearth.zip"; DestDir: "{app}\assets\core\definitions"; Flags: ignoreversion
+Source: "{#SourceRoot}\assets\core\definitions\rayyas_children.zip"; DestDir: "{app}\assets\core\definitions"; Flags: ignoreversion
+Source: "{#SourceRoot}\assets\core\definitions\northern_alliance.zip"; DestDir: "{app}\assets\core\definitions"; Flags: ignoreversion
 Source: "{#SourceRoot}\assets\base\locales\zh-CN.json"; DestDir: "{app}\assets\base\locales"; Flags: ignoreversion
 Source: "{#SourceRoot}\assets\base\locales\en.json"; DestDir: "{app}\assets\base\locales"; Flags: ignoreversion
 Source: "{tmp}\asset_paths.json"; DestDir: "{app}"; ExternalSize: 1024; Flags: external ignoreversion; Check: WriteAssetPaths

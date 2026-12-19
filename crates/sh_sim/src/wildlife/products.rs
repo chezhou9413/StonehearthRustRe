@@ -2,7 +2,7 @@ use glam::IVec3;
 use sh_assets::vanilla::animal_products::{AnimalProducts, HuntSpecies, Product, Renewal};
 use sh_assets::vanilla::treasure::LootTable;
 
-use crate::{CritterKind, GameWorld};
+use crate::{CritterKind, GameWorld, ResourceCatalog, WildCritter};
 
 impl CritterKind {
     //只登记有狩猎掉落的野生物种，商店宠物和放归畜种不参与。
@@ -12,6 +12,9 @@ impl CritterKind {
             Self::Fox => &products.hunted_fox,
             Self::Raccoon => &products.hunted_raccoon,
             Self::Squirrel => &products.hunted_squirrel,
+            Self::Beetle => &products.hunted_beetle,
+            Self::BitsyAnt => &products.hunted_bitsy_ant,
+            Self::Doodles => &products.hunted_doodles,
             Self::Deer => &products.deer,
             Self::Caribou => &products.caribou,
             Self::Boar => &products.boar,
@@ -22,17 +25,37 @@ impl CritterKind {
     }
 }
 
+impl WildCritter {
+    //野外、赴饵和放归时按当前实体阶段取速度，减速箭仅影响命中的个体。
+    pub(crate) fn wild_move_speed(&self, resources: &ResourceCatalog) -> f32 {
+        let animals = &resources.vanilla.as_ref().expect("动物移动需要物种定义").animal_products;
+        let speed = match self.kind {
+            CritterKind::Grazing(kind) => kind.pasture_definition(resources).stages.stage(self.growth_left)
+                .animal.as_ref().expect("牲畜孵化后才能移动").speed,
+            CritterKind::TownOstrich(_) if self.growth_left > 0.0 => animals.ostrich_family.young_speed,
+            CritterKind::TownOstrich(_) => animals.ostrich.speed,
+            CritterKind::ShopPet(..) | CritterKind::CopperWhelp => return self.pet_move_speed(resources),
+            kind => kind.hunt_species(animals).expect("野生物种缺少移动属性").speed,
+        };
+        speed * crate::animal_work::SPEED_UNIT * self.hunt.as_ref().map_or(1.0, |s| s.buffs.move_speed_mult(resources))
+    }
+}
+
 impl GameWorld {
-    //固定周期不消耗随机数，随机时长和基础时长合计后应用物种倍率，至少一游戏秒。
-    pub(crate) fn animal_renewal_hours(&mut self, rule: &Renewal) -> f32 {
-        let spread = rule.jitter_seconds;
-        let seconds = if spread == 0 { 0 } else { 1 + self.next_rand_u32() % spread };
-        ((rule.hours * 3600.0 + seconds as f32) * rule.rate).round().max(1.0) / 3600.0
+    //孵化、成长和产蛋的浮动时长在各自阶段开始时按游戏秒抽取一次。
+    pub(crate) fn animal_interval(state: &mut u32, (hours, spread): (f32, u32), rate: f32) -> f32 {
+        let seconds = if spread == 0 { 0 } else { 1 + Self::draw_u32(state) % spread };
+        ((hours * 3600.0 + seconds as f32) * rate).round().max(1.0) / 3600.0
     }
 
-    //剪毛专长增加主产物数量，附加产物仍按一次作业抽取。
-    pub(crate) fn collect_animal_product(&mut self, owner: u8, cell: IVec3, product: &Product, count: usize) {
-        self.drop_animal_products(owner, cell, product.item, count);
+    //固定周期不消耗随机数，产物的更新周期使用物种倍率。
+    pub(crate) fn animal_renewal_hours(&mut self, rule: &Renewal) -> f32 {
+        Self::animal_interval(&mut self.rng_state, (rule.hours, rule.jitter_seconds), rule.rate)
+    }
+
+    //屠宰和剪毛各产生一件主产物，附加产物按一次作业抽取。
+    pub(crate) fn collect_animal_product(&mut self, owner: u8, cell: IVec3, product: &Product) {
+        self.drop_animal_products(owner, cell, product.item, 1);
         if let Some(extra) = &product.extra {
             self.drop_animal_loot(Some(owner), cell, extra);
         }

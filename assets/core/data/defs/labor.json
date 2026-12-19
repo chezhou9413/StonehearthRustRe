@@ -1,4 +1,12 @@
 {
+  "equipment": [0.93, 0.93],
+  "healing": [0.87, 0.87],
+  "crafting": [0.81, 0.81],
+  "farming": [0.48, 0.56],
+  "herding": [0.24, 0.40],
+  "trapping": [0.08, 0.24],
+  "repairing": [0.08, 0.16],
+  "simple_labor": [0.08, 0.08],
   "restock":      { "order": "haul",  "priority": [0.20, 0.70] },
   "harvest":      { "order": "haul",  "priority": [0.60, 0.80] },
   "farming_harvest": { "order": "job", "priority": [0.48, 0.56] },

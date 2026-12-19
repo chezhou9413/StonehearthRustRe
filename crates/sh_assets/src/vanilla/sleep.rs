@@ -31,6 +31,7 @@ pub struct TriageRules {
 #[serde(deny_unknown_fields)]
 pub struct RescueRules {
     pub camp_radius: i32,
+    #[serde(skip_deserializing)]
     pub fall_seconds: f32,
     pub guts_loss_on_collapse: f32,
     pub guts_loss_per_hour: f32,
@@ -39,8 +40,12 @@ pub struct RescueRules {
     pub survivalist_guts_loss: f32,
     #[serde(skip_deserializing)]
     pub guts_on_rescue: f32,
+    #[serde(skip_deserializing)]
     pub pickup_seconds: f32,
+    #[serde(skip_deserializing)]
     pub putdown_seconds: f32,
+    #[serde(skip_deserializing)]
+    pub bed_seconds: f32,
     pub triage: TriageRules,
     pub own_bed_guts_per_hour: f32,
     pub other_bed_guts_per_hour: f32,
@@ -51,6 +56,11 @@ pub struct RescueRules {
 }
 
 impl RescueRules {
+    //床上与地面的轻放动作独立取时，进度条与实际交接共用。
+    pub fn lowering_seconds(&self, on_bed: bool) -> f32 {
+        if on_bed { self.bed_seconds } else { self.putdown_seconds }
+    }
+
     //安置和苏醒的生命值以最大生命的比例表示，苏醒不能降低安置时的生命。
     fn validate(&self) -> Result<()> {
         if self.camp_radius < 1 {
@@ -62,7 +72,7 @@ impl RescueRules {
                 .iter().any(|v| !v.is_finite() || *v < 0.0) {
             return Err(AssetError::Definition("接诊的意志比例必须在零到一之间，权重须为非负有限数".into()));
         }
-        let rates = [self.fall_seconds, self.pickup_seconds, self.putdown_seconds,
+        let rates = [self.fall_seconds, self.pickup_seconds, self.putdown_seconds, self.bed_seconds,
             self.own_bed_guts_per_hour, self.other_bed_guts_per_hour, self.ground_guts_per_hour];
         if [self.guts_loss_on_collapse, self.guts_loss_per_hour, self.survivalist_guts_loss, self.guts_on_rescue]
             .iter().any(|v| !v.is_finite() || *v < 0.0) {
@@ -150,6 +160,13 @@ impl SleepRules {
             .map(|v| v as f32).filter(|v| v.is_finite())
             .ok_or_else(|| AssetError::Definition(format!("睡眠规则缺少有效数值 {key}")));
         let mut rescue: RescueRules = registry.definition(vfs, "sh_core:rescue")?;
+        //配对剪辑使用相同的帧数，模拟按实际放下动作结束时刻交接伤员。
+        let duration = |name: &str| super::jobs::animation_seconds(vfs, registry,
+            &format!("stonehearth/data/rigs/entities/humans/animations/male/{name}.json"));
+        rescue.fall_seconds = duration("goto_knockout")?;
+        rescue.pickup_seconds = duration("carry_pickup")?;
+        rescue.putdown_seconds = duration("carry_putdown_gentle")?;
+        rescue.bed_seconds = duration("carry_putdown_gentle_on_bed")?;
         rescue.survivalist_guts_loss = number(c, "/health/SURVIVALIST_GUTS_SUBTRACTION")?;
         rescue.guts_on_rescue = number(c, "/health/GUTS_ON_RESCUE")?;
         rescue.validate()?;

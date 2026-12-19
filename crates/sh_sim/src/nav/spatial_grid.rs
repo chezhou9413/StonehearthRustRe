@@ -52,6 +52,23 @@ impl SpatialLayer {
         &self.buckets[self.bucket_at(x, z)]
     }
 
+    //只细查可能比当前结果更近的非空桶。等距时沿用物品原来的数组顺序。
+    pub(crate) fn nearest(&self, pos: Vec3, distance_sq: impl Fn(usize) -> Option<f32>) -> Option<usize> {
+        let mut best = (f32::INFINITY, usize::MAX);
+        let size = (1 << CELL_SHIFT) as f32;
+        for &bucket in &self.occupied {
+            let x = (bucket % self.grid_w) as f32 * size;
+            let z = (bucket / self.grid_w) as f32 * size;
+            let dx = pos.x - pos.x.clamp(x, x + size);
+            let dz = pos.z - pos.z.clamp(z, z + size);
+            if dx * dx + dz * dz > best.0 { continue; }
+            for &i in &self.buckets[bucket] {
+                if let Some(d) = distance_sq(i) && (d, i) < best { best = (d, i); }
+            }
+        }
+        (best.1 != usize::MAX).then_some(best.1)
+    }
+
     //合并矩形相交的桶，跨桶对象只返回一次，结果保持原数组顺序。
     pub(crate) fn in_rect(&self, lo: glam::IVec2, hi: glam::IVec2) -> Vec<usize> {
         if self.buckets.is_empty() { return Vec::new(); }
@@ -122,10 +139,19 @@ pub struct LayoutRevisions {
     pub furniture: u64,
 }
 
+//守军只能前往同一连通区域的目击点，优先接应已经遭到攻击的居民。
+pub(crate) struct RaidContact {
+    pub id: u32,
+    pub point: Vec3,
+    pub engaged: bool,
+}
+
 //动态实体使用附近查询，低频移动的物体按各自的布局更新。
 #[derive(Default)]
 pub struct SpatialGrid {
     pub layout: LayoutRevisions,
+    //下一次刷新时复用的地形视野，不随快照存储。
+    pub(crate) next_visible: Vec<u32>,
     pub(crate) buildings: crate::building::BuildingIndex,
     //同一步的挖掘与地术施法结束后统一检查失去支撑的货位。
     pub(crate) opened_floors: std::collections::HashSet<glam::IVec3>,
@@ -134,10 +160,14 @@ pub struct SpatialGrid {
     //战斗结算前重建一次，同一步内的飞行物和动作按实体编号共用。
     pub(crate) battle_citizens: super::EntityIndex,
     pub(crate) battle_hostiles: super::EntityIndex,
+    //按城镇和连通区域记录最近一次目击的来袭者。
+    pub(crate) raid_contacts: [super::FastIdMap<RaidContact>; crate::MAX_TOWNS],
     //与当轮战斗索引同序，多名战士搜索目标时共用。
     pub(crate) battle_menace: Vec<f32>,
     //按本轮怪物下标记录感知半径，索敌、治疗和支援读取同一份物种数据。
     pub(crate) battle_sight: Vec<f32>,
+    //敌军追击按怪物下标轮转，未轮到的单位下一步重新核对当前目标。
+    pub(crate) hostile_route_cursor: usize,
     //近战选位和横扫共用主目标的实体半径。
     pub(crate) battle_radius: Vec<f32>,
     //同一模拟步的受击居民下标、敌人编号和实际伤害，居民移除前使用。
@@ -157,6 +187,9 @@ pub struct SpatialGrid {
     //床位和座椅共用已安装且未搬迁的索引，占用情况在使用时核对。
     pub(crate) rest_revision: Option<(u64, usize)>,
     pub(crate) rest_fixtures: std::collections::HashMap<u32, usize>,
+    //床椅的预约和实际占用共用一个反向索引，交接时替换使用者。
+    pub(crate) occupied_fixtures: super::FastIdMap<usize>,
+    pub(crate) beds: Vec<usize>,
     pub(crate) chairs: Vec<usize>,
     pub(crate) conversation_ids: super::EntityIndex,
     //采集点以稳定的实体编号登记，交换删除不会让同一桶中的其他采集点失效。

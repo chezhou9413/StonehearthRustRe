@@ -6,9 +6,9 @@ use super::Unit;
 impl GameWorld {
     //只向本城提供当前可见的敌人，停战阵营和不可直接攻击的剧情主体除外。
     pub fn mod_enemy_visible(&self, owner: u8, m: &HostileUnit) -> bool {
-        m.hp > 0.0 && m.kind != MonsterKind::TitanGary && !self.hostile_at_truce(m)
+        m.hp > 0.0 && m.kind != MonsterKind::TitanGary && !self.hostile_at_truce(m) && self.hostile_in_view(m)
             && self.citizens.iter().any(|c| c.owner == owner && !c.is_incapacitated()
-                && self.sees_opponent(c, Vec3::from_array(m.pos)))
+                && !self.on_expedition(c) && self.sees_opponent(c, Vec3::from_array(m.pos)))
     }
 
     //主动操作与自动施放共享准入判断，不能中断已经出手的攻击或正在进行的生产。
@@ -32,10 +32,11 @@ impl GameWorld {
     }
 
     //目标的编号可以跨步保存，实际出手时重新核对阵营、距离和遮挡。
-    fn skill_target(&self, i: usize, d: &Skill, target: Unit) -> Result<usize, i64> {
+    fn skill_target(&self, i: usize, d: &Skill, target: Unit, manual: bool) -> Result<usize, i64> {
         let c = &self.citizens[i];
         let j = self.active_unit(target).ok_or(abi::SKILL_TARGET)?;
         if (d.target == Target::Enemy) != target.enemy || !target.enemy && self.citizens[j].owner != c.owner
+            || manual && target.enemy && !self.hostile_in_view(&self.hostiles[j])
             || d.target == Target::Caster && i != j { return Err(abi::SKILL_TARGET); }
         let pos = self.unit_pos(target, j);
         if c.pos.distance_squared(pos) > d.range * d.range { return Err(abi::SKILL_RANGE); }
@@ -55,7 +56,7 @@ impl GameWorld {
         let unit = if d.target == Target::Enemy {
             Unit::hostile(if id == 0 { self.citizens[i].fighting_monster().ok_or(abi::SKILL_TARGET)? } else { id })
         } else { Unit::citizen(if id == 0 { actor } else { id }) };
-        self.skill_target(i, d, unit)?;
+        self.skill_target(i, d, unit, true)?;
         Ok(unit)
     }
 
@@ -82,7 +83,7 @@ impl GameWorld {
                     || ai.avoid_refresh && !d.applied.is_empty() && d.applied.iter()
                         .all(|&s| self.mod_state.battle.status(unit, s, self.tick_count).0 > 0) { return; }
                 let value = if ai.aim == Aim::Weakest { hp / max.max(1.0) } else { c.pos.distance_squared(pos) };
-                if (value, unit.id) >= rank || self.skill_target(i, d, unit).is_err() { return; }
+                if (value, unit.id) >= rank || self.skill_target(i, d, unit, false).is_err() { return; }
                 rank = (value, unit.id);
                 pick = Some(unit);
             };
@@ -103,7 +104,7 @@ impl GameWorld {
                     for &j in &nearby {
                         let m = &self.hostiles[j];
                         let pos = Vec3::from_array(m.pos);
-                        if in_order_area(center, radius, defend, pos, 0.0) {
+                        if j == primary || in_order_area(center, radius, defend, pos, 0.0) {
                             consider(Unit::hostile(m.id), m.hp, m.max_hp, pos);
                         }
                     }

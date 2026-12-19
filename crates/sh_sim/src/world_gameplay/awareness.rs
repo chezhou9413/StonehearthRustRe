@@ -13,19 +13,25 @@ pub(super) struct Target {
     pub menace: f32,
 }
 
+//猎物、怪物和机关目标使用同一套距离与受伤权重，四格内不再按远近拉开差距。
+pub(super) fn target_score(threat: f32, distance_sq: f32, hp: f32, max_hp: f32, focus_max: f32) -> f32 {
+    threat * (max_hp / hp).min(focus_max) / distance_sq.sqrt().max(4.0)
+}
+
 impl HostileUnit {
-    //战士和机关都优先集火受伤的高威胁目标，四格内不再按远近拉开差距。
+    //战士和机关按目标当前生命值决定是否集火。
     pub(crate) fn target_score(&self, threat: f32, distance_sq: f32, focus_max: f32) -> f32 {
-        threat * (self.max_hp / self.hp).min(focus_max) / distance_sq.sqrt().max(4.0)
+        target_score(threat, distance_sq, self.hp, self.max_hp, focus_max)
     }
 }
 
 impl GameWorld {
     //驻军、同一波出击的队员和同阶段的可汗援军互为友军。
     pub(super) fn enemy_allies(&self, a: &HostileUnit, b: &HostileUnit) -> bool {
-        let khan = &self.campaigns.khan;
         (a.camp_id == b.camp_id && (a.camp_id.is_some() || (a.wave_id != 0 && a.wave_id == b.wave_id)))
-            || khan.guard_tier(a.id).is_some_and(|tier| khan.guard_tier(b.id) == Some(tier))
+            || a.target_town == b.target_town && a.target_story(&self.towns).is_some_and(|story| {
+                story.khan.guard_tier(a.id).is_some_and(|tier| story.khan.guard_tier(b.id) == Some(tier))
+            })
     }
 
     //同一目标受到多次攻击时，友军只检查一次距离和遮挡。受击者获得完整威胁，旁观者按比例登记。
@@ -42,7 +48,7 @@ impl GameWorld {
                 for &(_, attacker, amount) in hits { *aggro.entry(attacker).or_default() += amount; }
             }
             if ratio <= 0.0 || (victim.camp_id.is_none() && victim.wave_id == 0
-                && self.campaigns.khan.guard_tier(victim.id).is_none()) { continue; }
+                && victim.target_story(&self.towns).and_then(|story| story.khan.guard_tier(victim.id)).is_none()) { continue; }
             let pos = Vec3::from_array(victim.pos);
             self.spatial.hostiles.query_radius(pos.floor(), max_sight, nearby);
             for &j in nearby.iter() {

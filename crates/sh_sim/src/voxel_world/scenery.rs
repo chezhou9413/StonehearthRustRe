@@ -1,17 +1,35 @@
-use super::{CHUNK_SIZE, MAP_TILE, TerrainKind, VanillaWorldBlueprint, VoxelMaterial, VoxelWorld, sample_blueprint_column};
+use std::{collections::hash_map::Entry, sync::Arc};
 use glam::{IVec2, IVec3};
-use sh_assets::vanilla::landmarks::Landmarks;
-use crate::geomancy::Marker;
-use std::collections::{HashMap, HashSet};
+use serde::{Deserialize, Serialize};
+use sh_assets::vanilla::geomancy::{Geomancy, TerrainShape};
+use sh_assets::vanilla::landmarks::{Landmarks, ScenarioKind};
 
-//遮罩与外观画刷允许使用不同的矩阵边距，按画刷坐标而非数组下标查找底材。
-fn mask_color(mask: &sh_assets::qb::QbModel, p: IVec3) -> Option<[u8; 3]> {
-    mask.matrices.iter().find_map(|matrix| {
-        let local = (p - matrix.pos).as_uvec3();
-        if !local.cmplt(glam::UVec3::from_array(matrix.size)).all() { return None; }
-        let [r, g, b, a] = matrix.get(local.x, local.y, local.z);
-        (a != 0).then_some([r, g, b])
-    })
+use crate::geomancy::Marker;
+use super::{CHUNK_SIZE, VanillaWorldBlueprint, VoxelMaterial, VoxelWorld};
+
+mod selector;
+
+//保存尚未发现的场景位置，画刷从本次世界的资源目录取用。
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(crate) struct Site {
+    pub index: usize,
+    pub origin: IVec2,
+    pub angle: i32,
+}
+
+impl Site {
+    //原版场景内坐标从一开始，取中心后转为世界坐标。
+    pub(crate) fn center(self, terrain: &VoxelWorld, size: IVec2) -> IVec3 {
+        let p = self.origin + (size / 2 - IVec2::ONE).max(IVec2::ZERO);
+        IVec3::new(p.x, terrain.surface_y(p.x, p.y).expect("地标中心必须位于地图内") + 1, p.y)
+    }
+}
+
+//立即生成的地形写入基础地图，实体只在开新局时创建一次。
+#[derive(Default)]
+pub(crate) struct Scenery {
+    pub markers: Vec<Marker>,
+    pub sites: Vec<Site>,
 }
 
 //把场景标记表的地层名称映射到模拟可开挖的材质。
@@ -31,109 +49,74 @@ pub(crate) fn material(tag: &str) -> Option<VoxelMaterial> {
 }
 
 impl VoxelWorld {
-    //种子、选址和挂载内容相同，开局、读档和联机重建会得到同一份地标地形。
-    pub(crate) fn place_scenery(&mut self, offset: IVec2, bp: &VanillaWorldBlueprint, catalog: &Landmarks) -> Vec<Marker> {
-        let mut markers = Vec::new();
-        let seed = bp.seed;
-        let biome = bp.biome;
-        let profile = bp.profile;
-        let mut rng = seed ^ (offset.x as u32).rotate_left(7) ^ (offset.y as u32).rotate_left(17) ^ 0x6d2b79f5;
-        let mut rand = |n: u32| { rng = rng.wrapping_mul(1664525).wrapping_add(1013904223); ((u64::from(rng) * u64::from(n)) >> 32) as u32 };
-        let mut used = HashSet::new();
-        let mut tags: HashMap<_, _> = catalog.terrain_tags.iter()
-            .filter_map(|(k,t)| material(t).map(|v| (*k, (v, false)))).collect();
-        tags.extend(catalog.entities.iter().filter_map(|(k, e)| material(e.tag).map(|v| (*k, (v, true)))));
-        let mimic = catalog.terrain_tags.iter().find_map(|(c,t)| (t == "color_mimic_tag").then_some(*c));
-        let tile = MAP_TILE as i32;
-        for tz in 0..self.size_z()/tile {
-            for tx in 0..self.size_x()/tile {
-                if rand(3) == 0 { continue; }
-                for _ in 0..8 {
-                    let x = tx * tile + tile/4 + rand((tile/2) as u32) as i32;
-                    let z = tz * tile + tile/4 + rand((tile/2) as u32) as i32;
-                    if (x-self.size_x()/2).abs().max((z-self.size_z()/2).abs()) < 100 { continue; }
-                    let col = sample_blueprint_column(bp, x + offset.x, z + offset.y);
-                    if !self.is_dry_ground(x, z) { continue; }
-                    let habitat = match col.kind {
-                        TerrainKind::Water => continue, TerrainKind::Mountains => "mountains",
-                        TerrainKind::Foothills => "foothills", TerrainKind::Plains if col.forest_density >= 2 => "forest",
-                        TerrainKind::Plains => "plains",
-                    };
-                    let eligible = |(i, l): &(usize, &sh_assets::vanilla::landmarks::Landmark)|
-                        !used.contains(i) && l.supports(biome) && l.weight > 0 && (l.habitats.is_empty() || l.habitats.iter().any(|h| h == habitat));
-                    let pool = catalog.entries.iter().enumerate().filter(eligible);
-                    let total = pool.clone().map(|(_,l)| l.weight).sum::<u32>();
-                    if total == 0 { continue; }
-                    let mut ticket = rand(total);
-                    let Some((index, landmark)) = pool.into_iter().find(|(_,l)| {
-                        if ticket < l.weight { true } else { ticket -= l.weight; false }
-                    }) else { continue; };
-                    let y = self.surface_y(x,z).unwrap();
-                    let turns = landmark.rotation.unwrap_or_else(|| rand(4) as i32).rem_euclid(4);
-                    let [w,h] = landmark.size;
-                    let half = if turns % 2 == 0 { IVec2::new(w,h) } else { IVec2::new(h,w) } / 2;
-                    let min = IVec2::new(x,z) - half;
-                    let max = IVec2::new(x,z) + half;
-                    if min.min_element() < 0 || max.x >= self.size_x() || max.y >= self.size_z() { continue; }
-                    if landmark.flat && (min.y..=max.y).step_by(4).any(|b| (min.x..=max.x).step_by(4)
-                        .any(|a| self.surface_y(a,b).is_none_or(|v| (v-y).abs() > profile.plains.step_size))) { continue; }
-                    let model = match catalog.brush(&landmark.brush) {
-                        Ok(m) => m, Err(e) => { log::warn!("读取地图地标 {} 失败：{e}", landmark.brush); continue; }
-                    };
-                    let mask = match landmark.mask.as_deref().map(|p| catalog.brush(p)).transpose() {
-                        Ok(m) => m,
-                        Err(e) => { log::warn!("无法读取地标 {} 的底材遮罩，{e}", landmark.brush); continue; }
-                    };
-                    let origin = IVec3::new(x,y+1,z) + landmark.translation;
-                    let ground = self.get(x,y,z);
-                    let mut bounds = (IVec2::splat(i32::MAX), IVec2::splat(i32::MIN));
-                    for matrix in &model.matrices {
-                        for (i, &[r,g,b,a]) in matrix.voxels.iter().enumerate() {
-                            if a == 0 { continue; }
-                            let rgb = [r,g,b];
-                            let i = i as u32;
-                            let p = matrix.pos + IVec3::new((i%matrix.size[0]) as i32, (i/matrix.size[0]%matrix.size[1]) as i32, (i/matrix.size[0]/matrix.size[1]) as i32);
-                            let (dx,dz) = match turns { 1 => (-p.z,p.x), 2 => (-p.x,-p.z), 3 => (p.z,-p.x), _ => (p.x,p.z) };
-                            let q = origin + IVec3::new(dx,p.y,dz);
-                            if q.y < 1 || !self.in_bounds(q.x,q.y,q.z) { continue; }
-                            let (mat, marker, color) = if let Some(&(mat, marker)) = tags.get(&rgb) {
-                                (mat, marker, None)
-                            } else if Some(rgb) == mimic {
-                                (ground, false, None)
-                            } else {
-                                let mat = mask.as_ref().and_then(|m| mask_color(m, p))
-                                    .and_then(|c| tags.get(&c)).map_or(VoxelMaterial::Dirt, |v| v.0);
-                                (mat, false, Some(rgb))
-                            };
-                            let old = self.get(q.x, q.y, q.z);
-                            if old == VoxelMaterial::Bedrock || (old == mat && !marker && color.is_none()) { continue; }
-                            if marker {
-                                markers.push(Marker { cell: q, color: rgb, angle: -turns * 90 });
-                            }
-                            let chunk = q / CHUNK_SIZE as i32;
-                            let local = q % CHUNK_SIZE as i32;
-                            let at = self.chunk_index(chunk.x as usize,chunk.y as usize,chunk.z as usize);
-                            self.chunks[at].set_local(local.x as usize,local.y as usize,local.z as usize,mat);
-                            if color.is_some() {
-                                let index = super::VoxelChunk::idx(local.x as usize, local.y as usize, local.z as usize);
-                                self.chunks[at].set_landmark_color(index, color);
-                            }
-                            let column = IVec2::new(q.x,q.z);
-                            bounds = (bounds.0.min(column),bounds.1.max(column));
-                        }
+    //相同的地下画刷只解码一次。发现之前不改地形，也不生成可拾取物。
+    pub(crate) fn place_scenery(&mut self, offset: IVec2, bp: &VanillaWorldBlueprint, catalog: &Landmarks) -> Scenery {
+        let sites = selector::select(IVec2::new(self.size_x(), self.size_z()), offset, bp, catalog);
+        let mut out = Scenery::default();
+        for site in sites {
+            let spec = &catalog.entries[site.index];
+            let ScenarioKind::Brush { brush, mask, translation, .. } = &spec.kind else {
+                out.sites.push(site);
+                continue;
+            };
+            let effect = || Geomancy::Landmark {
+                brush: brush.clone(), mask: mask.clone(), translation: *translation, scale: 1.0, rotation: 0,
+            };
+            if catalog.categories[spec.category].revealed {
+                if let Entry::Vacant(slot) = self.reveal_shapes.entry(site.index) {
+                    match TerrainShape::compile(&effect(), catalog) {
+                        Ok(shape) => { slot.insert(Arc::new(shape)); }
+                        Err(e) => { log::error!("地下地标 {brush} 加载失败，{e}"); continue; }
                     }
-                    if bounds.0.x > bounds.1.x { continue; }
-                    let width = self.size_x() as usize;
-                    for b in bounds.0.y..=bounds.1.y { for a in bounds.0.x..=bounds.1.x {
-                        let top = (1..self.size_y()).rev().find(|&j| self.get(a,j,b).is_solid()).unwrap_or(0);
-                        self.surface_cache[a as usize + b as usize * width] = top;
-                    } }
-                    self.scenery_footprints.push(bounds);
-                    if landmark.unique { used.insert(index); }
-                    break;
+                }
+                out.sites.push(site);
+            } else {
+                let origin = site.center(self, spec.size);
+                match TerrainShape::compile(&effect(), catalog) {
+                    Ok(shape) => self.paint_scenery(&shape, origin, site.angle, &mut out.markers),
+                    Err(e) => log::error!("地表地标 {brush} 加载失败，{e}"),
                 }
             }
         }
-        markers
+        out
+    }
+
+    //基础地形直接写入区块，统一重算受影响的地表高度，不产生存档差分。
+    fn paint_scenery(&mut self, shape: &TerrainShape, origin: IVec3, angle: i32, markers: &mut Vec<Marker>) {
+        let ground = self.get(origin.x, origin.y - 1, origin.z);
+        let world = |p| origin + TerrainShape::turn(p, angle);
+        let mut min = IVec2::MAX;
+        let mut max = IVec2::MIN;
+        for layer in &shape.layers {
+            let mat = if layer.tag == "color_mimic_tag" { ground }
+                else if let Some(mat) = material(&layer.tag) { mat }
+                else { log::warn!("无法识别地标地层 {}", layer.tag); continue; };
+            for &p in &layer.cells {
+                let q = world(p);
+                if q.y < 1 || !self.in_bounds(q.x, q.y, q.z) || self.get(q.x, q.y, q.z) == VoxelMaterial::Bedrock { continue; }
+                let [x, y, z] = q.to_array().map(|v| v as usize);
+                let index = self.chunk_index(x / CHUNK_SIZE, y / CHUNK_SIZE, z / CHUNK_SIZE);
+                let chunk = &mut self.chunks[index];
+                let (x, y, z) = (x % CHUNK_SIZE, y % CHUNK_SIZE, z % CHUNK_SIZE);
+                chunk.set_local(x, y, z, mat);
+                if layer.color.is_some() { chunk.set_landmark_color(super::VoxelChunk::idx(x, y, z), layer.color); }
+                let column = IVec2::new(q.x, q.z);
+                min = min.min(column);
+                max = max.max(column);
+            }
+        }
+        if min.cmpgt(max).any() { return; }
+        markers.extend(shape.markers.iter().filter_map(|&(p, color)| {
+            let cell = world(p);
+            (cell.y > 0 && self.in_bounds(cell.x, cell.y, cell.z)).then_some(Marker { cell, color, angle })
+        }));
+        let width = self.size_x() as usize;
+        for z in min.y..=max.y {
+            for x in min.x..=max.x {
+                let top = (1..self.size_y()).rev().find(|&y| self.get(x, y, z).is_solid()).unwrap_or(0);
+                self.surface_cache[x as usize + z as usize * width] = [top as u16; 2];
+            }
+        }
+        self.scenery_footprints.push((min, max));
     }
 }

@@ -165,7 +165,7 @@ pub struct StressBenchState {
     pub elapsed_secs: f32,
     pub frame_count: u64,
     pub total_sim_ticks: u64,
-    fps_samples: Vec<f32>,
+    times: crate::frame_time::FrameTimes,
     pub fps_chart: Vec<f32>,
     pub tps_chart: Vec<f32>,
     pub sim_ms_sum: f64,
@@ -223,7 +223,7 @@ impl Default for StressBenchState {
             elapsed_secs: 0.0,
             frame_count: 0,
             total_sim_ticks: 0,
-            fps_samples: Vec::new(),
+            times: Default::default(),
             fps_chart: Vec::new(),
             tps_chart: Vec::new(),
             sim_ms_sum: 0.0,
@@ -286,7 +286,7 @@ impl StressBenchState {
             target_duration_secs: 60.0,
             world_gen_ms,
             mesh_upload_ms,
-            fps_samples: Vec::with_capacity(4096),
+            times: Default::default(),
             fps_chart: Vec::with_capacity(140),
             tps_chart: Vec::with_capacity(140),
             ..Self::default()
@@ -315,9 +315,8 @@ impl StressBenchState {
         self.frame_count += 1;
         self.total_sim_ticks += sim_ticks as u64;
 
-        let inst_fps = (1.0 / dt).clamp(1.0, 999.0);
         let frame_ms = dt * 1000.0;
-        self.fps_samples.push(inst_fps);
+        self.times.add((f64::from(dt) * 1e9).round() as u64);
         self.sim_ms_sum += sim_ms as f64;
         self.sim_ms_max = self.sim_ms_max.max(sim_ms);
         self.frame_ms_sum += frame_ms as f64;
@@ -436,7 +435,6 @@ impl StressBenchState {
             self.win_sim_ms = 0.0;
         }
         self.snapshot = ColonyLiveSnapshot::capture(world);
-        self.fps_samples.sort_unstable_by(f32::total_cmp);
         self.phase = StressBenchPhase::ReportOpen;
     }
 
@@ -456,16 +454,10 @@ impl StressBenchState {
         }
     }
 
-    //结算时已排序，反复查看报告不再复制采样历史。
-    pub fn fps_min_max_low1(&self) -> (f32, f32, f32) {
-        if self.fps_samples.is_empty() {
-            return (0.0, 0.0, 0.0);
-        }
-        let sorted = &self.fps_samples;
-        let min_v = sorted[0];
-        let max_v = sorted[sorted.len() - 1];
-        let idx = ((sorted.len() as f32 * 0.01).floor() as usize).min(sorted.len() - 1);
-        (min_v, max_v, sorted[idx])
+    //压测和持续采集使用相同的低帧统计。
+    pub fn fps_range_and_lows(&self) -> (f64, f64, f64, f64) {
+        let (min, max) = self.times.range();
+        (min, max, self.times.low(100), self.times.low(1000))
     }
 
     pub fn tps_min_max(&self) -> (f32, f32) {
@@ -546,7 +538,7 @@ impl StressBenchState {
     //导出与结算面板相同的统计结果。
     pub fn format_report_text(&self, gpu_name: &str) -> String {
         let snap = self.snapshot;
-        let (fps_min, fps_max, fps_1p) = self.fps_min_max_low1();
+        let (fps_min, fps_max, fps_1p, fps_01p) = self.fps_range_and_lows();
         let (tps_min, tps_max) = self.tps_min_max();
         let medicine = self.medicine_summary().map_or_else(String::new, |line| format!("{line}\n"));
         if self.init.scenario == StressScenario::Battle500v500 {
@@ -557,7 +549,7 @@ impl StressBenchState {
                  守军编制: 骑士 {3} / 步兵 {4} / 弓箭手 {5} / 牧师 {6}\n\
                  建图耗时: {7:.1} ms | 首次网格上传: {8:.1} ms\n\
                  压测耗时: {9:.2} 秒 (共 {10} 帧 / {11} 模拟步)\n\
-                 平均 FPS: {12:.1} (1% Low: {13:.1} | 最低: {14:.1} | 最高: {15:.1} | 平均帧时: {16:.2} ms)\n\
+                 平均 FPS {12:.1} (1% Low {13:.1} | 0.1% Low {fps_01p:.1} | 最低 {14:.1} | 最高 {15:.1} | 平均帧时 {16:.2} ms)\n\
                  平均 TPS: {17:.1} (最低: {18:.1} | 最高: {19:.1} | 平均模拟耗时: {20:.2} ms / 峰值: {21:.2} ms)\n\
                  渲染负载: 平均 Draw Call {22:.0} | 平均同屏守军 {23:.0} / 敌军 {24:.0}\n\
                  守军未倒地 {25} | 倒地 {26} | 敌军剩余 {27}/{2} (歼灭 {28}) | 出招 {29} / 命中 {30} / 治疗 {31} / 防御、战吼和光环 {32}\n\
@@ -607,7 +599,7 @@ impl StressBenchState {
              地图规模: {0}x{0} 超平坦草原 | 居民总数: {1} 人\n\
              建图耗时: {2:.1} ms | 首次网格上传: {3:.1} ms\n\
              压测耗时: {4:.2} 秒 (共 {5} 帧 / {6} 模拟步)\n\
-             平均 FPS: {7:.1} (1% Low: {8:.1} | 最低: {9:.1} | 最高: {10:.1} | 平均帧时: {11:.2} ms)\n\
+             平均 FPS {7:.1} (1% Low {8:.1} | 0.1% Low {fps_01p:.1} | 最低 {9:.1} | 最高 {10:.1} | 平均帧时 {11:.2} ms)\n\
              平均 TPS: {12:.1} (最低: {13:.1} | 最高: {14:.1} | 平均模拟耗时: {15:.2} ms / 峰值: {16:.2} ms)\n\
              渲染负载: 平均 Draw Call {17:.0} | 平均同屏居民 {18:.0}\n\
              三线产出: 采集完成 {19} 处 | 翻耕 {20} 格 / 播种 {21} 格 / 收获 {22} 株 | 建筑砌筑 {23}/{24} 块 (竣工 {25}/{26} 座) | 入库搬运 {27} 件\n{medicine}",

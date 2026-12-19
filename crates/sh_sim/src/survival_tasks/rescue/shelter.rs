@@ -59,7 +59,7 @@ pub(super) fn find(world: &GameWorld, start: IVec3, carrier: usize, patient: usi
 
 //准备拆掉的楼板需要转移伤员，也不能继续接收其他人。
 pub(super) fn removing_floor(world: &GameWorld, cell: IVec3) -> bool {
-    world.buildings.iter().any(|site| site.phase == crate::ConstructionPhase::Demolishing
+    world.unfinished_buildings().any(|site| site.phase == crate::ConstructionPhase::Demolishing
         && site.voxels.iter().any(|v| v.placed && v.world_cell == cell - IVec3::Y))
 }
 

@@ -10,6 +10,7 @@ mod completion;
 pub use completion::{CelebrationAction, CompletionRules};
 
 pub const WORK_EFFECT: &str = "stonehearth/data/rigs/entities/humans/effects/work.json";
+pub const MINE_EFFECT: &str = "stonehearth/data/rigs/entities/humans/effects/mine.json";
 
 //核心包给出施工参数和实际分区实体，摆放权限沿用各实体合并后的定义。
 #[derive(serde::Deserialize)]
@@ -17,7 +18,9 @@ pub const WORK_EFFECT: &str = "stonehearth/data/rigs/entities/humans/effects/wor
 struct ConstructionSettings {
     voxels_per_worker: usize,
     reserve_stand_at: usize,
-    foundation_dig_seconds: f32,
+    ladder_rungs_per_cycle: std::num::NonZeroUsize,
+    miners_per_zone: std::num::NonZeroUsize,
+    mine_continue_distance: u8,
     template_slide_checks: u8,
     stockpile: String,
     field: String,
@@ -47,7 +50,16 @@ pub struct PlacementRules {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ConstructionRules {
     pub permits: WorkPermits,
-    pub foundation_dig_seconds: f32,
+    pub ladder_rungs_per_cycle: usize,
+    pub miners_per_zone: usize,
+    pub mine_continue_distance: u8,
+    pub mine_speed: f32,
+    pub mine_duration: f32,
+    pub mine_reach_up: i32,
+    pub mine_reach_down: i32,
+    pub mine_cell_width: i32,
+    pub mine_cell_height: i32,
+    pub mine_max_length: i32,
     pub placement: PlacementRules,
     pub completion: CompletionRules,
     pub rate: [usize; 3],
@@ -58,14 +70,24 @@ pub struct ConstructionRules {
     pub hammer_cues: Vec<f32>,
 }
 
+//挥锤和挥镐分别读取动作轨道，客户端与服务端都按一轮动画的时长结算。
+fn work_timing(vfs: &ModVfs, registry: &ModRegistry, effect: &Value, source: &str) -> Result<(f32, f32)> {
+    let animation = &effect["tracks"]["animation"];
+    let speed = animation["speed"].as_f64().unwrap_or(1.0) as f32;
+    let file = animation["animation"].as_str()
+        .ok_or_else(|| AssetError::Definition(format!("{source} 缺少动画文件")))?;
+    let path = format!("stonehearth/data/rigs/entities/humans/animations/male/{file}");
+    let duration = crate::rig::load_animation(vfs, registry, file, &path)?.duration_sec() / speed;
+    if !duration.is_finite() || duration <= 0.0 {
+        return Err(AssetError::Definition(format!("{source} 的动作时长或速度无效")));
+    }
+    Ok((speed, duration))
+}
+
 impl ConstructionRules {
     //两端在加载时编译同一份施工参数，模拟循环只查定长表。
     pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, constants: &Value) -> Result<Self> {
         let settings: ConstructionSettings = registry.definition(vfs, "sh_core:construction")?;
-        let foundation_dig_seconds = settings.foundation_dig_seconds;
-        if !foundation_dig_seconds.is_finite() || foundation_dig_seconds <= 0.0 {
-            return Err(AssetError::Definition("sh_core:construction 的 foundation_dig_seconds 必须是有限正数".into()));
-        }
         let permits = WorkPermits {
             voxels_per_worker: settings.voxels_per_worker, reserve_stand_at: settings.reserve_stand_at,
         };
@@ -98,15 +120,13 @@ impl ConstructionRules {
             .and_then(|v| i32::try_from(v).ok()).filter(|&n| n > 0 && n.checked_mul(n).is_some())
             .ok_or_else(|| AssetError::Definition("施工连续铺设距离必须是可安全平方的正整数".into()))?;
         let effect = registry.load_merged_json(vfs, WORK_EFFECT)?;
-        let animation = &effect["tracks"]["animation"];
-        let speed = animation["speed"].as_f64().unwrap_or(1.0) as f32;
-        let file = animation["animation"].as_str()
-            .ok_or_else(|| AssetError::Definition("人物 work 效果缺少动画文件".into()))?;
-        let path = format!("stonehearth/data/rigs/entities/humans/animations/male/{file}");
-        let duration = crate::rig::load_animation(vfs, registry, file, &path)?.duration_sec() / speed;
-        if !duration.is_finite() || duration <= 0.0 {
-            return Err(AssetError::Definition(format!("{path} 的施工动作时长或速度无效")));
-        }
+        let (speed, duration) = work_timing(vfs, registry, &effect, WORK_EFFECT)?;
+        let mine = registry.load_merged_json(vfs, MINE_EFFECT)?;
+        let (mine_speed, mine_duration) = work_timing(vfs, registry, &mine, MINE_EFFECT)?;
+        let mining = |key: &str, min: i32| constants["mining"][key].as_u64().and_then(|v| u16::try_from(v).ok())
+            .map(i32::from).filter(|&n| n >= min)
+            .ok_or_else(|| AssetError::Definition(format!("mining.{key} 必须是 {min} 至 65535 的整数")));
+        let mine_cell_width = mining("XZ_CELL_SIZE", 1)?;
         //同一时间的声音和扬尘只需一次通知。模组错开两条轨道时按各自的时点触发。
         let tracks = effect["tracks"].as_object()
             .ok_or_else(|| AssetError::Definition(format!("{WORK_EFFECT} 缺少动作轨道")))?;
@@ -122,7 +142,12 @@ impl ConstructionRules {
         hammer_cues.sort_by(f32::total_cmp);
         hammer_cues.dedup();
         let completion = CompletionRules::load(vfs, registry)?;
-        Ok(Self { permits, placement, completion, foundation_dig_seconds, rate: tiers("build_rate")?.map(|v| v as usize),
+        Ok(Self { permits, placement, completion, mine_speed, mine_duration, ladder_rungs_per_cycle: settings.ladder_rungs_per_cycle.get(),
+            mine_reach_up: mining("MAX_REACH_UP", 0)?, mine_reach_down: mining("MAX_REACH_DOWN", 0)?,
+            mine_cell_width, mine_cell_height: mining("Y_CELL_SIZE", 4)?,
+            mine_max_length: mining("MAX_LENGTH", mine_cell_width)?,
+            miners_per_zone: settings.miners_per_zone.get(), mine_continue_distance: settings.mine_continue_distance,
+            rate: tiers("build_rate")?.map(|v| v as usize),
             height: tiers("build_height")?, distance, speed, duration, hammer_cues })
     }
 }

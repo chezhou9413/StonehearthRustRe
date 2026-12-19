@@ -1,4 +1,5 @@
 mod approach;
+mod occupants;
 mod orders;
 mod placement;
 mod relocation;
@@ -46,10 +47,13 @@ impl GameWorld {
             .and_then(|rid| self.resources.get(rid).meta.furniture.as_ref()).is_some_and(|s| s.blocks_walk);
         let mut furniture = crate::building::PlacedFurniture::new(id, fixture.uri.clone(), fixture.cell, fixture.yaw, true, blocks, Some(site.id));
         furniture.owner = site.owner;
+        //同城交付的实体从工地转入已安装清单，数量和品质不变。
         if let Some(item) = fixture.delivered.take() {
             furniture.quality = item.quality;
             furniture.maker = item.maker;
             furniture.component_id = item.component_id;
+        } else {
+            self.ledger.mark_dirty();
         }
         furniture.init_storage(&self.resources);
         fixture.delivered_reserve = None;
@@ -61,6 +65,7 @@ impl GameWorld {
         //随建筑栽下的树苗从实际交付起作为植株管理，不再额外保留一件家具。
         if let Some(species) = self.resources.find(&furniture.uri).and_then(|rid| self.sapling_species(rid)) {
             self.plant_sapling(furniture.owner, species, furniture.cell, furniture.yaw);
+            self.ledger.mark_dirty();
         } else {
             furniture.sync_occupancy(&mut self.terrain, &self.resources, true);
             self.workshop_installed(furniture.owner, &furniture.uri);
@@ -69,7 +74,6 @@ impl GameWorld {
             self.spatial.layout.furniture += 1;
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
-        self.ledger.mark_dirty();
         (pos, id)
     }
 

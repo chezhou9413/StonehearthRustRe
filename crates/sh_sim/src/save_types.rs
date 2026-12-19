@@ -46,6 +46,8 @@ pub struct WorldDomainSnapshot {
     pasture_zones: Vec<PastureZone>,
     livestock: Vec<LivestockAnimal>,
     defenses: Vec<DefenseStructure>,
+    terrain_visibility: Vec<[u32; 2]>,
+    known_ores: Vec<u32>,
 }
 
 impl GameWorld {
@@ -76,11 +78,15 @@ impl GameWorld {
             pasture_zones: self.pasture_zones.clone(),
             livestock: self.livestock.clone(),
             defenses: self.defenses.clone(),
+            terrain_visibility: self.terrain_visibility.clone(),
+            known_ores: self.terrain.known_ores.clone(),
         }
     }
 
     //一次接管完整实体列表，只重建可由地图和实体推导的索引。
-    pub fn apply_domain_snapshot(&mut self, snap: WorldDomainSnapshot) {
+    pub fn apply_domain_snapshot(&mut self, snap: WorldDomainSnapshot) -> Result<(), &'static str> {
+        for id in snap.known_ores { self.reveal_ore(id)?; }
+        self.water_work = Default::default();
         self.spatial.layout.nodes += 1;
         self.spatial.layout.items += 1;
         self.spatial.layout.plots += 1;
@@ -112,13 +118,16 @@ impl GameWorld {
         }
         self.rebuild_building_index();
         self.furniture = snap.furniture;
+        self.rebuild_fixture_occupants();
         self.workshops = snap.workshops;
         self.pasture_zones = snap.pasture_zones;
         self.livestock = snap.livestock;
         self.defenses = snap.defenses;
+        self.terrain_visibility = snap.terrain_visibility;
         self.rebuild_zone_indexes();
         self.rebuild_map_occupancy();
         self.ledger.mark_dirty();
+        Ok(())
     }
 
     //格子的实际预约已经随数组恢复，索引只登记位置。
@@ -182,7 +191,7 @@ impl GameWorld {
             }
         }
         terrain.door_cells.clear();
-        if let Some(g) = self.campaigns.visits.dragon_gate() {
+        for g in self.towns.iter().filter_map(|t| t.story.visits.dragon_gate()) {
             g.set_gate(terrain, true);
         }
         for f in self.furniture.iter().filter(|f| f.built) {

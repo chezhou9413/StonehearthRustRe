@@ -78,10 +78,10 @@ impl GameWorld {
         if self.sim_time >= self.campaigns.titan.next_wave {
             let Some(m) = self.hostiles.iter().find(|m| m.kind == MonsterKind::TitanGary && m.hp > 0.0) else { return };
             let wave = StormWave::new(m.pos.into(), self.terrain.size_z(), self.sim_time);
-            let pos = Vec3::new(wave.origin.x, self.camp_center.y, wave.origin.z + wave.direction * 8.0);
+            let pos = Vec3::new(wave.origin.x, self.campaigns.titan.anchor.y, wave.origin.z + wave.direction * 8.0);
             self.campaigns.titan.wave = Some(wave);
             self.campaigns.titan.next_wave = self.sim_time + HOUR * (24.0 + self.next_rand_f32() * 8.0);
-            self.titan_alert("腐化浪潮来袭".into(),
+            self.titan_alert(None, "腐化浪潮来袭".into(),
                 "浪潮正向城镇逼近。让居民躲到坚实墙壁后，避开会削弱生命、移动速度和意志的波面。".into(), pos);
         }
         let Some(wave) = &mut self.campaigns.titan.wave else { return };

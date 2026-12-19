@@ -530,9 +530,18 @@ pub enum AnimState {
     MonsterCast = 104,
     GolemSlam = 105,
     CarriedPanic = 106,
+    LowerPatient = 107,
+    LowerPatientOnBed = 108,
+    Lifted = 109,
+    Lowered = 110,
 }
 
 impl AnimState {
+    //按目标高度选择的三种抱起动作共用交接时机。
+    pub fn is_pickup(self) -> bool {
+        matches!(self, Self::CarryPickup | Self::CarryPickupMid | Self::CarryPickupHigh)
+    }
+
     //客户端和模拟端共用原版交谈动作的文件名，动作都只播放一遍。
     pub const CONVERSATION_ANIMS: &'static [(Self, &'static str, bool)] = &[
         (Self::Talk, "talk_generic.json", false),
@@ -682,6 +691,10 @@ impl AnimState {
             104 => Self::MonsterCast,
             105 => Self::GolemSlam,
             106 => Self::CarriedPanic,
+            107 => Self::LowerPatient,
+            108 => Self::LowerPatientOnBed,
+            109 => Self::Lifted,
+            110 => Self::Lowered,
             _ => Self::Idle,
         }
     }
@@ -1539,8 +1552,8 @@ impl Citizen {
             CitizenTask::Celebrate { round: 0, .. } if !self.path.is_empty() => "前往竣工集合点".to_owned(),
             CitizenTask::Celebrate { round: 0, .. } => "欣赏新建筑".to_owned(),
             CitizenTask::Celebrate { .. } => "庆祝建筑竣工".to_owned(),
-            CitizenTask::VictoryParty { .. } if !self.path.is_empty() => "前往胜利庆典".to_owned(),
-            CitizenTask::VictoryParty { .. } => "庆祝泰坦风暴平息".to_owned(),
+            CitizenTask::VictoryParty { .. } if !self.path.is_empty() => "前往庆典".to_owned(),
+            CitizenTask::VictoryParty { .. } => "参加庆典".to_owned(),
             CitizenTask::Farewell { .. } if !self.path.is_empty() => "前往欢送会".to_owned(),
             CitizenTask::Farewell { .. } => "欢送远征队".to_owned(),
             CitizenTask::DepartTown { .. } => "出发前往新的定居点".to_owned(),

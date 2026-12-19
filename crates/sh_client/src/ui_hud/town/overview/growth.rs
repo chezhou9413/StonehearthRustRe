@@ -73,7 +73,7 @@ fn summary(ui: &Ui, world: &GameWorld, owner: u8, quest: &ActiveQuest) -> (bool,
 pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     state: &mut UiState, owner: u8, actions: &mut UiActions) {
     let trial = world.campaigns.active_quests.iter().find_map(|q| match &q.objective {
-        QuestObjective::TownUpgradeTrial { owner: town, target_tier, path_name, .. } if *town == owner =>
+        QuestObjective::TownUpgradeTrial { target_tier, path_name, .. } if q.owner == owner =>
             Some((q, *target_tier, path_name)),
         _ => None,
     });

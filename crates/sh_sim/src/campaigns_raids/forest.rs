@@ -61,7 +61,7 @@ impl GameWorld {
         let data = self.resources.vanilla.clone().expect("树精来信需要战役数据");
         let rules = &data.raid_parties.forest;
         for _ in 0..raids {
-            self.deploy_ambient_party(owner, &rules.wrath, false, rules.departure);
+            self.queue_raid_search(owner, None, None);
         }
         if remaining.is_none() {
             let [morning, spread] = rules.morning;

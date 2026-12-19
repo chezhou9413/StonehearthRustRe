@@ -2,9 +2,8 @@ use glam::Vec3;
 use crate::buffs::BuffKind;
 use crate::combat::CombatTarget;
 use crate::ecology::HuntState;
-use crate::embark::KingdomKind;
-use crate::{CitizenTask, CombatEffect, GameWorld, JobId, SimEvent, WildCritter};
-use super::archer;
+use crate::{Citizen, CitizenTask, CombatEffect, GameWorld, SimEvent, WildCritter};
+use super::{archer, awareness, panic, ranged, standing_cell};
 
 //命中先按同一时刻的动物位置采样，再依接触顺序分配掉落。
 pub(super) struct HuntHit {
@@ -19,13 +18,80 @@ pub(super) struct HuntHit {
 
 impl WildCritter {
     //捕兽、领养和牧场任务优先于自由狩猎。
-    pub(super) fn available_to_hunt(&self) -> bool {
+    pub(crate) fn available_to_hunt(&self) -> bool {
         self.pet_of.is_none() && self.pet.is_none() && self.handler.is_none()
             && self.lure.is_none() && self.poultry.is_none() && self.pasture_visit.is_none()
     }
 }
 
 impl GameWorld {
+    //受击后不必等下一次观察。正在逃跑的动物先走完本段，避免来回掉头。
+    fn flee_wildlife(&mut self, i: usize, threat: Vec3) {
+        let w = &self.wild_critters[i];
+        if w.escaping && !w.path.is_empty() { return; }
+        let rules = self.resources.vanilla.as_ref().expect("动物逃跑需要战斗规则").constants.battle.panic;
+        let start = standing_cell(Vec3::from_array(w.pos));
+        if let Some(path) = self.escape_route(start, threat, rules) {
+            let w = &mut self.wild_critters[i];
+            w.path = path;
+            w.escaping = true;
+        }
+    }
+
+    //按编号分批观察。交战后数组可能已重排，只为有观察需求的批次重建一次附近索引。
+    pub(super) fn avoid_wildlife_threats(&mut self) {
+        if self.tick_count % 5 != 0 || self.wild_critters.is_empty() { return; }
+        let mut indexed = false;
+        let mut nearby = Vec::new();
+        for i in 0..self.wild_critters.len() {
+            let w = &self.wild_critters[i];
+            if (self.tick_count / 5 + u64::from(w.id)) % 3 != 0
+                || w.escaping && !w.path.is_empty() || !w.available_to_hunt() { continue; }
+            let data = self.resources.vanilla.as_ref().expect("动物避险需要物种目录");
+            let Some(rules) = w.kind.hunt_species(&data.animal_products).and_then(|s| s.avoidance) else { continue };
+            let pos = Vec3::from_array(w.pos);
+            if !indexed {
+                self.index_active_citizens();
+                self.spatial.hostiles.reset(self.terrain.size_x(), self.terrain.size_z());
+                for (j, h) in self.hostiles.iter().enumerate() {
+                    if h.hp > 0.0 { self.spatial.hostiles.insert(j, h.pos[0] as i32, h.pos[2] as i32); }
+                }
+                indexed = true;
+            }
+            let radius = rules.max_distance.min(rules.sight);
+            let mut best = 0.0;
+            let mut threat = None;
+            let mut consider = |at: Vec3, menace: f32| {
+                let score = panic::threat_score(menace, rules.courage, pos.distance_squared(at),
+                    rules.min_distance, rules.max_distance);
+                if score > best && self.terrain.has_line_of_sight(pos + Vec3::Y * 0.5, at + Vec3::Y) {
+                    best = score;
+                    threat = Some(at);
+                }
+            };
+            self.spatial.citizens.query_radius(pos, radius, &mut nearby);
+            for &j in &nearby {
+                let c = &self.citizens[j];
+                if pos.distance_squared(c.pos) > radius * radius || self.on_expedition(c)
+                    || !(rules.avoid_neutral || self.hostile_to_animals(c.owner)) { continue; }
+                consider(c.pos, self.citizen_menace(c));
+            }
+            self.spatial.hostiles.query_radius(pos, radius, &mut nearby);
+            for &j in &nearby {
+                let h = &self.hostiles[j];
+                let at = Vec3::from_array(h.pos);
+                if pos.distance_squared(at) <= radius * radius { consider(at, self.hostile_menace(h)); }
+            }
+            if let Some(at) = threat { self.flee_wildlife(i, at); }
+        }
+    }
+
+    //猎物敌对关系取决于开局王国的阵营表。
+    fn hostile_to_animals(&self, owner: u8) -> bool {
+        let data = self.resources.vanilla.as_ref().expect("狩猎需要王国定义");
+        data.ecology.kingdoms[self.player_kingdom(owner) as usize].hostile_to_animals
+    }
+
     //动物的生命上限来自合并后的实体定义，未受伤时不在存档中重复保存。
     pub fn hunt_health(&self, w: &WildCritter) -> Option<(f32, f32)> {
         if !w.available_to_hunt() { return None; }
@@ -52,48 +118,68 @@ impl GameWorld {
         Some(Vec3::from_array(w.pos))
     }
 
-    //正常战斗与个人命令已先处理。空闲或巡逻中的弓手从附近能看见的猎物中选择最近一只。
-    pub(super) fn assign_archer_hunts(&mut self) {
-        if self.wild_critters.is_empty() { return; }
-        let mut indexed = false;
-        let mut nearby = Vec::new();
-        for i in 0..self.citizens.len() {
-            let c = &self.citizens[i];
-            if c.job != JobId::Archer || c.attack_cd > 0.0 || c.attack_recovery > 0.0
-                || self.player_kingdom(c.owner) != KingdomKind::NorthernAlliance
-                || self.combat_stance(c) != super::CombatStance::Aggressive
-                || !self.available_for_patrol(c) { continue; }
-            if !indexed {
-                self.spatial.wild_critters.reset(self.terrain.size_x(), self.terrain.size_z());
-                for (j, w) in self.wild_critters.iter().enumerate() {
-                    if self.hunt_health(w).is_some() {
-                        self.spatial.wild_critters.insert(j, w.pos[0] as i32, w.pos[2] as i32);
-                    }
-                }
-                indexed = true;
-            }
-            let attack = self.attack_reach(c);
-            let range = attack.against(0.5);
-            let launch = attack.launch.expect("弓箭手已配置发射参数");
-            let area = super::ranged::FiringArea { range, launch, leash: None };
-            self.spatial.wild_critters.query_radius(c.pos.floor(), range, &mut nearby);
-            let mut best = None;
-            let mut closest = (f32::INFINITY, u32::MAX);
-            for &j in &nearby {
-                let w = &self.wild_critters[j];
-                let feet = Vec3::from_array(w.pos);
-                let dir = feet - c.pos;
-                let key = (dir.length_squared(), w.id);
-                if key >= closest || !area.can_shoot(&self.terrain, c.pos, feet) { continue; }
-                closest = key;
-                best = Some((w.id, dir.x.atan2(dir.z)));
-            }
-            if let Some((id, yaw)) = best {
-                self.begin_fighter_task(i, Some(CombatTarget::Wildlife { id, owner: c.owner }));
-                self.citizens[i].yaw = yaw;
-                self.begin_archer_action(i, launch.kind);
-            }
+    //空闲猎人轮流观察，已在追踪时每步复核目标。警戒和强制行军不能被狩猎打断。
+    pub(super) fn hunt_due(&self, c: &Citizen) -> bool {
+        match c.task {
+            CitizenTask::Idle | CitizenTask::PatrolDuty { .. }
+                if (self.tick_count + u64::from(c.id)) % 10 == 0 => {}
+            CitizenTask::Fight { target: Some(CombatTarget::Wildlife { .. }), .. } => {}
+            _ => return false,
         }
+        let job = self.job_work(c);
+        job.hunter && job.is_combat && c.work_orders.job && self.town(c.owner).work_enabled.job
+            && !self.town(c.owner).town_alert && c.conversation.is_none() && c.carrying.is_none()
+            && !c.is_incapacitated() && !c.buffs.has(BuffKind::Lightning) && self.hostile_to_animals(c.owner)
+    }
+
+    //只有实战和拦截均无目标时才主动狩猎。按威胁、伤势和换人阈值选择，可从视野边缘走近射程。
+    pub(super) fn choose_hunt(&mut self, i: usize, area: ranged::AttackArea, indexed: &mut bool,
+        nearby: &mut Vec<usize>) -> Option<(CombatTarget, Vec3, f32)> {
+        let data = self.resources.vanilla.as_ref().expect("狩猎需要物种定义");
+        if !*indexed {
+            self.spatial.wild_critters.reset(self.terrain.size_x(), self.terrain.size_z());
+            for (j, w) in self.wild_critters.iter().enumerate() {
+                if w.available_to_hunt() && w.kind.hunt_species(&data.animal_products).is_some() {
+                    self.spatial.wild_critters.insert(j, w.pos[0] as i32, w.pos[2] as i32);
+                }
+            }
+            *indexed = true;
+        }
+        let c = &self.citizens[i];
+        let rules = &data.constants;
+        let sight = rules.battle.sight_sq;
+        let region = self.topology.region_of(c.cell_pos());
+        self.spatial.wild_critters.query_radius(c.pos.floor(), sight.sqrt(), nearby);
+        let mut rank = (f32::INFINITY, u32::MAX);
+        let mut selected = None;
+        for &j in nearby.iter() {
+            let w = &self.wild_critters[j];
+            let at = Vec3::from_array(w.pos);
+            if c.pos.floor().distance_squared(at.floor()) > sight { continue; }
+            let species = w.kind.hunt_species(&data.animal_products).expect("只索引有狩猎定义的动物");
+            let mut threat = species.menace;
+            if let Some((center, radius, defend)) = area.leash {
+                if defend {
+                    let Some(cost) = Self::defense_penalty(center, radius, at, area.range, rules.healing.outside_penalty)
+                        else { continue };
+                    threat -= cost;
+                } else if !super::in_order_area(center, radius, false, at, 0.0) { continue; }
+            }
+            if threat <= 0.0 { continue; }
+            let hp = w.hunt.as_ref().map_or(species.max_health, |s| s.hp);
+            let mut score = awareness::target_score(threat, c.pos.distance_squared(at.floor()), hp,
+                species.max_health, rules.melee.focus_max);
+            let target = CombatTarget::Wildlife { id: w.id, owner: c.owner };
+            let current = matches!(c.task, CitizenTask::Fight { target: Some(t), .. } if t == target);
+            if current { score *= rules.melee.player_threshold; }
+            if (-score, w.id) >= rank { continue; }
+            let connected = region != 0 && self.topology.region_of(standing_cell(at)) == region;
+            if !connected && !area.can_attack(&self.terrain, c.pos, at) { continue; }
+            if !current && !self.sees_opponent(c, at) { continue; }
+            rank = (-score, w.id);
+            selected = Some((target, at, area.range));
+        }
+        selected
     }
 
     //先扣除本次接触前的灼烧。首次受击只从命中时刻计时，首个致命事件移除编号。
@@ -128,6 +214,11 @@ impl GameWorld {
         if state.hp <= 0.0 {
             let w = self.spatial.battle_wildlife.swap_remove_at(&mut self.wild_critters, i, |w| w.id);
             self.finish_hunt(w, hit.owner, hit.at);
+        } else if let Some(shooter) = self.spatial.battle_citizens.get(hit.shooter)
+            && self.wild_critters[i].kind.hunt_species(&self.resources.vanilla.as_ref()
+                .expect("狩猎需要物种定义").animal_products).is_some_and(|s| s.avoidance.is_some())
+        {
+            self.flee_wildlife(i, self.citizens[shooter].pos);
         }
     }
 

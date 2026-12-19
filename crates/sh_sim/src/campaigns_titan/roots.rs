@@ -20,8 +20,9 @@ impl GameWorld {
     }
 
     //优先标记最近的邪根，全部清除后改为定位尚未熄灭的传送营火。
-    pub fn titan_nearest_objective(&self) -> Option<(&'static str, Vec3)> {
-        let closest = |a: &Vec3, b: &Vec3| a.distance_squared(self.camp_center).total_cmp(&b.distance_squared(self.camp_center));
+    pub fn titan_nearest_objective(&self, owner: u8) -> Option<(&'static str, Vec3)> {
+        let home = self.player_camp(owner);
+        let closest = |a: &Vec3, b: &Vec3| a.distance_squared(home).total_cmp(&b.distance_squared(home));
         if let Some(pos) = self.campaigns.titan.roots.iter().filter_map(|r| self.harvest_node(r.id).map(|n| n.pos)).min_by(closest) {
             return Some(("定位最近邪根", pos));
         }
@@ -98,7 +99,7 @@ impl GameWorld {
             self.spread_bramble(cell);
             if (initial && first) || (!initial && self.sim_time >= self.campaigns.titan.next_root_alert) {
                 if !initial { self.campaigns.titan.next_root_alert = self.sim_time + 12.0 * HOUR; }
-                self.titan_alert("地下长出了邪根".into(),
+                self.titan_alert(None, "地下长出了邪根".into(),
                     format!("留意地表的腐化荆棘。切到第 {} 层，挖通地道并采集或摧毁邪根，就能阻止这里继续蔓延。", cell.y), pos);
             }
             return;

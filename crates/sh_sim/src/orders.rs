@@ -71,6 +71,14 @@ impl GameWorld {
         x * x + z * z
     }
 
+    //站位只看水平投影，索敌和治疗则按旗帜平面到目标格的实际距离扣分。
+    pub(crate) fn defense_penalty(center: Vec3, radius: f32, target: Vec3, reach: f32, penalty: f32) -> Option<f32> {
+        let outside = Self::outside_defense_sq(center, radius, target);
+        if outside > reach * reach { return None; }
+        let height = center.y.floor() - target.y.floor();
+        Some((outside + height * height).sqrt() * penalty)
+    }
+
     //由服务端核实编队、施令者和目标的归属。
     pub(crate) fn issue_order(&mut self, owner: u8, index: u8, citizen: Option<u32>,
         kind: u8, position: [f32; 3], target: Option<u32>)
@@ -93,7 +101,8 @@ impl GameWorld {
                     PartyOrder::Defend(c.pos.to_array())
                 }
                 PartyOrder::Attack(_) => {
-                    let Some(m) = self.hostiles.iter().find(|h| h.id == id && h.hp > 0.0) else { return; };
+                    let Some(m) = self.hostiles.iter().find(|h| h.id == id && h.hp > 0.0
+                        && self.hostile_in_view(h) && !self.hostile_at_truce(h)) else { return; };
                     PartyOrder::Attack(m.pos)
                 }
                 _ => return,
@@ -127,31 +136,46 @@ impl GameWorld {
         }
     }
 
+    //敌人离开视野后改为攻向最后目击点，不能继续跟踪隐藏的位置。
+    fn follow_order(&self, order: &mut PartyOrder, target: &mut Option<u32>) -> bool {
+        let Some(id) = *target else { return true };
+        match order {
+            PartyOrder::Attack(pos) => {
+                let Some(m) = self.hostiles.iter().find(|m| m.id == id && m.hp > 0.0) else { return false };
+                if self.hostile_at_truce(m) { return false; }
+                if self.hostile_in_view(m) { *pos = m.pos; } else { *target = None; }
+            }
+            PartyOrder::Defend(pos) => {
+                let Some(c) = self.citizens.iter().find(|c| c.id == id) else { return false };
+                *pos = c.pos.to_array();
+            }
+            _ => return false,
+        }
+        true
+    }
+
     //跟随目标消失或停战时清掉对应命令，其他队伍的旗帜不受影响。
     pub(crate) fn refresh_orders(&mut self) {
-        let follow = |order: PartyOrder, id: u32| match order {
-            PartyOrder::Attack(_) => self.hostiles.iter().find(|m| m.id == id && m.hp > 0.0
-                && !self.campaigns.tribute.goblin_neutral(m) && !m.camp_id.is_some_and(|camp|
-                    self.enemy_camps.iter().any(|e| e.id == camp && e.peaceful_truce))).map(|m| PartyOrder::Attack(m.pos)),
-            PartyOrder::Defend(_) => self.citizens.iter().find(|c| c.id == id).map(|c| PartyOrder::Defend(c.pos.to_array())),
-            _ => None,
-        };
         for player in &self.players {
             let owner = player.player_id;
-            let town = &mut self.towns[owner as usize];
-            town.orders.personal.retain(|&id, a| {
+            let mut assignments = std::mem::take(&mut self.towns[owner as usize].orders.personal);
+            assignments.retain(|&id, a| {
                 let Some(c) = self.citizens.iter().find(|c| c.owner == owner && c.id == id) else { return false; };
                 if c.is_incapacitated() || !(c.job.is_combat() || c.party.is_some()) { return false; }
-                if let Some(target) = a.target {
-                    let Some(order) = follow(a.order, target) else { return false; };
-                    a.order = order;
-                }
-                true
+                self.follow_order(&mut a.order, &mut a.target)
             });
-            for party in &mut town.parties {
-                if let Some(id) = party.target_id {
-                    if let Some(order) = follow(party.order, id) { party.order = order; }
-                    else { party.clear_order(); }
+            self.towns[owner as usize].orders.personal = assignments;
+            for i in 0..crate::PARTY_COUNT {
+                let party = &self.towns[owner as usize].parties[i];
+                if party.target_id.is_none() { continue; }
+                let (mut order, mut target) = (party.order, party.target_id);
+                let keep = self.follow_order(&mut order, &mut target);
+                let party = &mut self.towns[owner as usize].parties[i];
+                if keep {
+                    party.order = order;
+                    party.target_id = target;
+                } else {
+                    party.clear_order();
                 }
             }
         }

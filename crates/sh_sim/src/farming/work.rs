@@ -36,7 +36,14 @@ fn within_reach(stand: IVec3, target: IVec3) -> bool {
     stand == target || (delta.x + delta.z == 1 && delta.y <= 1)
 }
 
-//地块被改种、移除或毁坏后，先核对归属、预约、余量和当前作物。
+//改种和撤田会主动取消播种任务，只需在开工和落种时查选种记录。
+fn sowing_crop(world: &GameWorld, p: &FarmPlotCell) -> Option<sh_assets::defs::CropId> {
+    let index = world.farm_zones.binary_search_by_key(&p.zone_id, |z| z.id).ok()?;
+    let zone = &world.farm_zones[index];
+    zone.sowing_crop(world).filter(|_| zone.owner == p.owner)
+}
+
+//检查地块归属、土壤和篮中余量。
 fn available(world: &GameWorld, p: &FarmPlotCell, i: usize, kind: FarmWorkKind, increment: u16) -> bool {
     let c = &world.citizens[i];
     if p.owner != c.owner { return false; }
@@ -44,8 +51,7 @@ fn available(world: &GameWorld, p: &FarmPlotCell, i: usize, kind: FarmWorkKind, 
         (FarmWorkKind::Till, FarmPlotState::Untilled) =>
             c.carrying.is_none() && p.soil_block(world).is_none(),
         (FarmWorkKind::Plant, FarmPlotState::TilledEmpty) =>
-            c.carrying.is_none() && !p.is_furrow && p.soil_block(world).is_none()
-                && world.farm_zones.iter().any(|z| z.id == p.zone_id && z.owner == c.owner && z.crop.is_some()),
+            c.carrying.is_none() && !p.is_furrow && p.soil_block(world).is_none(),
         (FarmWorkKind::Harvest, FarmPlotState::Mature { crop, .. }) =>
             (c.carrying.is_some() || !world.town(c.owner).inventory_full())
                 && !harvest::cannot_add(world, i, increment)
@@ -65,8 +71,9 @@ fn continue_row(world: &mut GameWorld, i: usize, zone: u32, kind: FarmWorkKind, 
     let mut best_remote: Option<(u8, f32)> = None;
     let mut stands = Vec::new();
     let mut plots = Vec::new();
-    for (idx, p) in world.farm_plots.iter().enumerate() {
-        if p.zone_id != zone || p.reserved_by.is_some() || (p.cell - start).abs().max_element() > steps + 1
+    for idx in super::plot_indices(&world.farm_plots, zone) {
+        let p = &world.farm_plots[idx];
+        if p.reserved_by.is_some() || (p.cell - start).abs().max_element() > steps + 1
             || !available(world, p, i, kind, increment) { continue; }
         let prio = work_priority(world, p, kind, &plan);
         if best_here.is_some_and(|(_, best)| prio >= best) { continue; }
@@ -131,7 +138,7 @@ pub(crate) fn begin(world: &mut GameWorld, i: usize, plot_idx: usize, kind: Farm
     let cid = world.citizens[i].id;
     let valid = world.farm_plots.get(plot_idx).is_some_and(|p| {
         p.reserved_by.is_none_or(|id| id == cid) && available(world, p, i, kind, increment)
-            && (kind != FarmWorkKind::Plant || world.can_sow(p.zone_id, p.owner))
+            && (kind != FarmWorkKind::Plant || sowing_crop(world, p).is_some())
     });
     if !valid {
         release_plot_lock(&mut world.farm_plots, plot_idx, cid);
@@ -165,9 +172,7 @@ pub(crate) fn reroute(world: &mut GameWorld, i: usize, budget: &mut usize) {
     let CitizenTask::FarmWork { plot_idx, kind, increment, .. } = world.citizens[i].task else { return };
     let cid = world.citizens[i].id;
     let Some(cell) = world.farm_plots.get(plot_idx).filter(|p| {
-        p.reserved_by == Some(cid)
-            && available(world, p, i, kind, increment)
-            && (kind != FarmWorkKind::Plant || world.can_sow(p.zone_id, p.owner))
+        p.reserved_by == Some(cid) && available(world, p, i, kind, increment)
     }).map(|p| p.cell) else {
         abort_work(world, i, plot_idx, cid, increment, budget);
         return;
@@ -228,11 +233,6 @@ pub(crate) fn advance(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usi
         worker.task = CitizenTask::FarmWork { plot_idx, kind, elapsed, increment };
         return;
     }
-    if kind == FarmWorkKind::Plant && !world.can_sow(zone, owner) {
-        abort_work(world, i, plot_idx, cid, increment, budget);
-        return;
-    }
-    let worker = &mut world.citizens[i];
     world.farm_plots[plot_idx].reserved_by = None;
     worker.held_tool = None;
     match kind {
@@ -244,7 +244,7 @@ pub(crate) fn advance(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usi
             world.events.push(SimEvent::FarmSoilTilled { pos });
         }
         FarmWorkKind::Plant => {
-            if let Some(crop) = world.farm_zones.iter().find(|z| z.id == zone && z.owner == owner).and_then(|z| z.crop) {
+            if let Some(crop) = sowing_crop(world, &world.farm_plots[plot_idx]) {
                 world.sow_plot(plot_idx, crop);
                 world.events.push(SimEvent::FarmCropPlanted { pos, crop });
                 crate::world_gameplay::traits::plant_contact(world, i);

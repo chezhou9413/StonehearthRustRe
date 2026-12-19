@@ -284,6 +284,9 @@ impl RemoteClientSession {
         world.time_scale = d.time_scale;
         world.gold = d.gold;
         world.weather_events = d.weather_events;
+        for (current, previous) in d.towns.iter().zip(&world.towns) {
+            current.story.visits.sync_dragon_gate(&previous.story.visits, &mut world.terrain);
+        }
         world.towns = d.towns;
         world.town_progression = d.town_progression;
         world.mp_settings = d.mp_settings;
@@ -294,7 +297,6 @@ impl RemoteClientSession {
         }
         world.sync_remote_camp_layouts(&d.enemy_camps, &d.campaigns);
         world.enemy_camps = d.enemy_camps;
-        d.campaigns.visits.sync_dragon_gate(&world.campaigns.visits, &mut world.terrain);
         world.campaigns = d.campaigns;
         world.projectiles = d.projectiles;
         world.travelers = d.travelers;
@@ -493,7 +495,7 @@ fn apply_world_snapshot(
     }
 
     world.citizens = snap.citizens.iter().map(|m| citizen_from_meta(m, &world.resources)).collect();
-    world.apply_domain_snapshot(snap.domain);
+    world.apply_domain_snapshot(snap.domain)?;
     world.terrain.mark_all_dirty();
     world.rev_world_state = snap.domain_rev;
     world.topology.ensure_fresh(&mut world.terrain);

@@ -141,14 +141,15 @@ impl GameWorld {
     //预检完整占地，用于一次性布置整片种植区，岩堆的底面还需处于同一高度。
     pub(crate) fn harvest_site_free(&self, kind: HarvestKind, cell: IVec3) -> bool {
         let column = IVec2::new(cell.x, cell.z);
-        //地标的预留区只排除外部散布的植被，画刷自己指定的植株可在区内生长。
-        if !matches!(kind, HarvestKind::Flora { .. })
-            && self.terrain.scenery_footprints.iter().any(|(min,max)| column.cmpge(*min).all() && column.cmple(*max).all()) {
-            return false;
-        }
+        !self.terrain.scenery_footprints.iter().any(|(min, max)| column.cmpge(*min).all() && column.cmple(*max).all())
+            && self.harvest_footprint_free(kind, cell)
+    }
+
+    //地标画刷可以在自身预留区内放置植株，仍须检查碰撞和占地。
+    pub(crate) fn harvest_footprint_free(&self, kind: HarvestKind, cell: IVec3) -> bool {
         let collision = kind.collision_offsets().map(|(min, max)| (cell + min, cell + max));
         let (min, max) = collision.unwrap_or((cell, cell + IVec3::ONE));
-        let is_boulder = matches!(kind, HarvestKind::Boulder(_));
+        let is_boulder = kind.uses_pickaxe();
         for z in min.z..max.z {
             for x in min.x..max.x {
                 if (min.y..max.y).any(|y| {
@@ -205,7 +206,7 @@ impl GameWorld {
     pub(crate) fn insert_harvest_node(&mut self, kind: HarvestKind, cell: IVec3, yaw: f32, scale: f32) -> u32 {
         let yaw = kind.map_yaw(yaw);
         let collision = kind.collision_offsets().map(|(min, max)| (cell + min, cell + max));
-        let pos = if let Some((min, max)) = collision.filter(|_| matches!(kind, HarvestKind::Boulder(_))) {
+        let pos = if let Some((min, max)) = collision.filter(|_| kind.uses_pickaxe()) {
             Vec3::new(
                 (min.x + max.x) as f32 * 0.5,
                 cell.y as f32,

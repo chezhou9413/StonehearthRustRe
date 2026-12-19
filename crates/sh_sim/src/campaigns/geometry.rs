@@ -6,7 +6,7 @@ use crate::{CampKind, CampaignState, EnemyCamp, GameWorld, VoxelWorld};
 impl EnemyCamp {
     //采用实体布局的营地在放置时固定高度，挖掘后仍能按原位置移除碰撞。
     pub fn has_layout(&self) -> bool {
-        matches!(self.kind, CampKind::UndeadCrypt | CampKind::GoblinWolfOutpost
+        matches!(self.kind, CampKind::UndeadCrypt | CampKind::GoblinWolfOutpost | CampKind::Ruin(_)
             | CampKind::Wild(Kind::Thieves | Kind::Raiders | Kind::Scouts))
     }
 
@@ -16,6 +16,8 @@ impl EnemyCamp {
             CampKind::UndeadCrypt => data.crypt.radius,
             CampKind::GoblinWolfOutpost => data.tribute.aftermath.outpost.radius,
             CampKind::Wild(kind) => data.raid_parties.wild.sites[&kind].radius,
+            CampKind::Ruin(color) => self.ruin_piece(data, color).bounds.iter()
+                .map(|&(lo, hi)| lo.abs().max(hi.abs()).max_element() as u32).max().unwrap_or(1),
             _ => unreachable!("只有实体布局的营地才有布局半径"),
         }) as f32
     }
@@ -36,6 +38,13 @@ impl EnemyCamp {
         self.sync_layout(terrain, data, None, true);
     }
 
+    //遗迹的角度在放置时确定，读档沿用同一组碰撞盒。
+    fn ruin_piece<'a>(&self, data: &'a VanillaData, color: [u8; 3]) -> &'a sh_assets::vanilla::goblin_tribute::Piece {
+        let turn = (self.props[0].yaw / std::f32::consts::FRAC_PI_2).round() as i32;
+        let ruin = data.landmarks.entities[&color].ruin.as_ref().expect("遗迹构件需要对应地标定义");
+        &ruin.rotations[turn.rem_euclid(4) as usize]
+    }
+
     //查询世界坐标下的占地，独立保留栏杆之间和门洞内的空格。
     pub fn piece_boxes<'a>(&self, data: &'a VanillaData, part: usize)
         -> impl Iterator<Item = (IVec3, IVec3)> + use<'a>
@@ -45,6 +54,7 @@ impl EnemyCamp {
             CampKind::UndeadCrypt => &data.crypt.parts[part].piece,
             CampKind::GoblinWolfOutpost => data.tribute.aftermath.outpost.pieces()[part],
             CampKind::Wild(kind) => data.raid_parties.wild.sites[&kind].fire.as_ref().expect("野外营地需要火塘"),
+            CampKind::Ruin(color) => self.ruin_piece(data, color),
             _ => unreachable!("只有实体布局的营地才有构件碰撞"),
         };
         piece.bounds.iter().map(move |&(lo, hi)| (base + lo, base + hi))

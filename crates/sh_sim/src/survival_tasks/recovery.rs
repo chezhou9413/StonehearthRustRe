@@ -16,7 +16,7 @@ pub(super) fn rescue_message(requested: bool) -> String {
     }.to_owned()
 }
 
-//饥饿、环境伤害和普通受伤共用倒地流程，同一次倒地只扣一次意志并通知本城。
+//交战和受伤共用倒地流程，同一次倒地只扣一次意志并通知本城。
 pub(crate) fn collapse(world: &mut GameWorld, i: usize) {
     if world.citizens[i].is_incapacitated() { return; }
     world.clear_critical_alert(i);
@@ -192,10 +192,15 @@ pub(super) fn time_left(world: &GameWorld, c: &crate::Citizen) -> f32 {
 pub(crate) fn step_downed(world: &mut GameWorld, i: usize) -> bool {
     world.citizens[i].bubble = Some((BubbleKind::Alert, 1.0));
     let c = &world.citizens[i];
-    if let Some(carrier) = c.rescue_reserved_by && world.citizens.iter().any(|r| r.id == carrier
-        && matches!(r.task, CitizenTask::Rescue { target_citizen_id, stage: 1, .. } if target_citizen_id == c.id)) {
-        world.citizens[i].set_anim(AnimState::Carried, false);
-        return false;
+    if let Some(carrier) = c.rescue_reserved_by
+        && let Some(r) = world.citizens.iter().find(|r| r.id == carrier)
+        && let CitizenTask::Rescue { target_citizen_id, stage, .. } = r.task
+        && target_citizen_id == c.id {
+        if stage == 1 {
+            world.citizens[i].set_anim(AnimState::Carried, false);
+            return false;
+        }
+        if r.anim_state.is_pickup() { return false; }
     }
     let due = c.guts_ticks == 1;
     world.citizens[i].guts_ticks = if due { HOUR } else { c.guts_ticks - 1 };
@@ -215,7 +220,9 @@ pub(crate) fn step_downed(world: &mut GameWorld, i: usize) -> bool {
         if due || ready { restore_guts(world, i, amount); }
     } else {
         let c = &mut world.citizens[i];
-        if c.anim_state != AnimState::KnockoutFall || c.anim_time >= rules.fall_seconds {
+        if c.recuperating_on_ground {
+            c.set_anim(AnimState::Sleep, false);
+        } else if c.anim_state != AnimState::KnockoutFall || c.anim_time >= rules.fall_seconds {
             c.set_anim(AnimState::Incapacitated, false);
         }
         if c.recuperating_on_ground {

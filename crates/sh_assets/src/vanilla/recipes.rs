@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::Value;
 
 use crate::defs::{ResourceCatalog, ResourceId};
+use crate::error::{AssetError, Result};
 use crate::i18n::resolve_text;
 use crate::manifest::ModRegistry;
 use crate::vanilla::jobs::JobCatalog;
@@ -68,7 +69,7 @@ pub struct RecipeCatalog {
 
 impl RecipeCatalog {
     //按王国校验实际开放的配方。共用文件的工匠也可能有各自的经验表。
-    pub(super) fn validate_experience(&self, jobs: &JobCatalog) -> crate::error::Result<()> {
+    pub(super) fn validate_experience(&self, jobs: &JobCatalog) -> Result<()> {
         for (kingdom, book) in self.by_kingdom_job.iter().enumerate() {
             for (alias, ids) in book {
                 let job = &jobs.by_kingdom[kingdom][alias];
@@ -77,7 +78,7 @@ impl RecipeCatalog {
                     let recipe = self.get(id);
                     let key = format!("craft_level_{}", recipe.level_requirement);
                     if recipe.level_requirement > job.max_level || !job.xp_rewards.contains_key(&key) {
-                        return Err(crate::error::AssetError::Definition(format!(
+                        return Err(AssetError::Definition(format!(
                             "王国 {kingdom} 的 {alias} 配方 {} 要求 {} 级，职业上限 {} 级，需定义 xp_rewards.{key}",
                             recipe.full_id, recipe.level_requirement, job.max_level)));
                     }
@@ -94,7 +95,7 @@ impl RecipeCatalog {
         resources: &ResourceCatalog,
         materials: &MaterialRegistry,
         jobs: &JobCatalog,
-    ) -> Self {
+    ) -> Result<Self> {
         let mut cat = Self::default();
         let mut by_path_idx = HashMap::<_, usize>::new();
 
@@ -109,13 +110,10 @@ impl RecipeCatalog {
                     continue;
                 };
                 let job_recipes = cat.by_kingdom_job[kidx].entry(jdef.job_alias.clone()).or_default();
-                let merged = match registry.load_merged_json(vfs, list_path) {
-                    Ok(doc) => doc,
-                    Err(e) => { log::warn!("读取职业 {} 的配方清单 {list_path} 失败，{e}", jdef.job_alias); continue; }
-                };
+                let merged = registry.load_merged_json(vfs, list_path).map_err(|e|
+                    AssetError::Definition(format!("读取职业 {} 的配方清单 {list_path} 失败，{e}", jdef.job_alias)))?;
                 let Some(craft_cats) = merged.get("craftable_recipes").and_then(Value::as_object) else {
-                    log::warn!("配方清单 {list_path} 缺少有效的 craftable_recipes");
-                    continue;
+                    return Err(AssetError::Definition(format!("配方清单 {list_path} 缺少有效的 craftable_recipes")));
                 };
 
                 let mut cat_entries: Vec<(i32, &String, &Value)> = craft_cats
@@ -125,25 +123,26 @@ impl RecipeCatalog {
                 cat_entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
 
                 for (cat_ord, cat_key, cat_val) in cat_entries {
+                    //王国补丁可以留空整个分类，或只提供合并指令。
+                    if cat_key == "mixintypes" || cat_val.as_object().is_some_and(|o| o.is_empty()) { continue; }
                     let cat_name = cat_val
                         .get("name")
                         .and_then(|v| v.as_str())
                         .map(resolve_text)
                         .unwrap_or_else(|| cat_key.clone());
                     let Some(rec_map) = cat_val.get("recipes").and_then(|v| v.as_object()) else {
-                        continue;
+                        return Err(AssetError::Definition(format!("{list_path} 的分类 {cat_key} 缺少 recipes")));
                     };
                     let mut rec_entries: Vec<(&String, &Value)> = rec_map.iter().collect();
                     rec_entries.sort_by(|a, b| a.0.cmp(b.0));
 
                     for (rkey, rval) in rec_entries {
+                        if rkey == "mixintypes" { continue; }
                         let Some(rpath) = rval.get("recipe").and_then(|v| v.as_str()) else {
-                            continue;
+                            return Err(AssetError::Definition(format!("{list_path} 的 {cat_key}:{rkey} 缺少 recipe 路径")));
                         };
-                        let resolved_rpath = match registry.resolve_uri(rpath, list_path) {
-                            Ok(path) => path,
-                            Err(e) => { log::warn!("无法解析 {list_path} 的配方 {rkey}，{e}"); continue; }
-                        };
+                        let resolved_rpath = registry.resolve_uri(rpath, list_path).map_err(|e|
+                            AssetError::Definition(format!("无法解析 {list_path} 的配方 {cat_key}:{rkey}，{e}")))?;
                         //同一文件可被不同职业或配方键引用，工匠默认动作也可能因王国而异。
                         let identity = (resolved_rpath.clone(), jdef.job_alias.clone(), rkey.clone(), jdef.work_effect.clone());
                         if let Some(&existing_idx) = by_path_idx.get(&identity) {
@@ -154,7 +153,7 @@ impl RecipeCatalog {
                             }
                             continue;
                         }
-                        if let Some(mut rdef) = parse_recipe_file(
+                        let mut rdef = parse_recipe_file(
                             vfs,
                             registry,
                             resources,
@@ -166,14 +165,14 @@ impl RecipeCatalog {
                             rkey,
                             &resolved_rpath,
                             kbit,
-                        ) {
-                            let idx = cat.recipes.len();
-                            let rid = RecipeId(idx as u16);
-                            rdef.id = rid;
-                            by_path_idx.insert(identity, idx);
-                            job_recipes.push(rid);
-                            cat.recipes.push(rdef);
-                        }
+                        )?;
+                        let idx = cat.recipes.len();
+                        let rid = RecipeId(u16::try_from(idx).map_err(|_| AssetError::Definition(
+                            format!("配方编号超出范围，无法登记 {resolved_rpath}")))?);
+                        rdef.id = rid;
+                        by_path_idx.insert(identity, idx);
+                        job_recipes.push(rid);
+                        cat.recipes.push(rdef);
                     }
                 }
             }
@@ -183,19 +182,14 @@ impl RecipeCatalog {
         let workshops: std::collections::BTreeSet<_> = cat.recipes.iter()
             .filter_map(|r| r.workshop_uri.as_deref()).collect();
         for uri in workshops {
-            let doc = match registry.load_merged_json(vfs, uri) {
-                Ok(doc) => doc,
-                Err(e) => {
-                    log::warn!("无法读取工位 {uri} 的替代关系，原因是 {e}");
-                    continue;
-                }
-            };
+            let doc = registry.load_merged_json(vfs, uri).map_err(|e|
+                AssetError::Definition(format!("无法读取工位 {uri} 的替代关系，原因是 {e}")))?;
             if let Some(names) = doc.pointer("/entity_data/stonehearth:workshop/equivalents").and_then(Value::as_array) {
                 cat.workshop_equivalents.insert(uri.to_owned(), names.iter()
                     .filter_map(Value::as_str).map(str::to_owned).collect());
             }
         }
-        cat
+        Ok(cat)
     }
 
     //只对比参与结算的字段，语言、图标与配方说明不影响联机。
@@ -225,6 +219,7 @@ impl RecipeCatalog {
     }
 }
 
+//将配方所有原料和产物一次性解析为资源编号。
 #[allow(clippy::too_many_arguments)]
 fn parse_recipe_file(
     vfs: &ModVfs,
@@ -238,8 +233,15 @@ fn parse_recipe_file(
     recipe_key: &str,
     vfs_path: &str,
     kingdom_mask: u8,
-) -> Option<VanillaRecipeDef> {
-    let doc = registry.load_merged_json(vfs, vfs_path).ok()?;
+) -> Result<VanillaRecipeDef> {
+    let invalid = |detail: &str| AssetError::Definition(format!(
+        "职业 {} 的配方 {cat_key}:{recipe_key}（{vfs_path}）{detail}", job.job_alias));
+    let doc = registry.load_merged_json(vfs, vfs_path).map_err(|e| invalid(&format!("读取失败，{e}")))?;
+    let quantity = |row: &Value, field: &str, index: usize| -> Result<u16> {
+        let Some(raw) = row.get("count") else { return Ok(1) };
+        raw.as_u64().and_then(|v| u16::try_from(v).ok()).filter(|&v| v != 0)
+            .ok_or_else(|| invalid(&format!("{field}[{index}].count 必须是 1 至 65535 的整数")))
+    };
     let recipe_name = doc
         .get("recipe_name")
         .and_then(|v| v.as_str())
@@ -256,7 +258,9 @@ fn parse_recipe_file(
         .and_then(|s| registry.resolve_uri(s, vfs_path).ok())
         .filter(|p| vfs.contains_file(p));
 
-    let level_requirement = doc.get("level_requirement").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
+    let level_requirement = doc.get("level_requirement").map(|v|
+        v.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or_else(|| invalid("level_requirement 无效"))
+    ).transpose()?.unwrap_or(0);
     let manual_unlock = doc.get("manual_unlock").and_then(|v| v.as_bool()).unwrap_or(false);
     let workshop_uri = doc
         .get("workshop")
@@ -271,29 +275,23 @@ fn parse_recipe_file(
     let work_units = doc.get("work_units").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
     let ordinal = doc.get("ordinal").and_then(|v| v.as_i64()).unwrap_or(100) as i32;
 
-    let mut produces = Vec::new();
-    if let Some(arr) = doc.get("produces").and_then(|v| v.as_array()) {
-        for p in arr {
-            let Some(item_uri) = p.get("item").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let count = p.get("count").and_then(|v| v.as_u64()).unwrap_or(1).max(1) as u16;
-            if let Some(rid) = resources.find(item_uri) {
-                produces.push((rid, count));
-            }
-        }
-    }
-    if produces.is_empty() {
-        return None;
+    let products = doc["produces"].as_array().filter(|rows| !rows.is_empty())
+        .ok_or_else(|| invalid("缺少有效的产物列表 produces"))?;
+    let mut produces = Vec::with_capacity(products.len());
+    for (index, product) in products.iter().enumerate() {
+        let uri = product["item"].as_str().ok_or_else(|| invalid(&format!("produces[{index}] 缺少 item")))?;
+        let rid = resources.find(uri).ok_or_else(|| invalid(&format!("produces[{index}] 引用了未登记的产物 {uri}")))?;
+        produces.push((rid, quantity(product, "produces", index)?));
     }
 
     let mut ingredients = Vec::new();
-    if let Some(arr) = doc.get("ingredients").and_then(|v| v.as_array()) {
-        for ing in arr {
-            let count = ing.get("count").and_then(|v| v.as_u64()).unwrap_or(1).max(1) as u16;
+    if let Some(raw) = doc.get("ingredients") {
+        let arr = raw.as_array().ok_or_else(|| invalid("ingredients 必须是数组"))?;
+        for (index, ing) in arr.iter().enumerate() {
+            let count = quantity(ing, "ingredients", index)?;
             if let Some(uri) = ing.get("uri").and_then(|v| v.as_str()) {
                 let Some(rid) = resources.find(uri) else {
-                    return None;
+                    return Err(invalid(&format!("ingredients[{index}] 引用了未登记的原料 {uri}")));
                 };
                 let label = resources.get(rid).display_name.clone();
                 ingredients.push(VanillaIngredient {
@@ -305,8 +303,7 @@ fn parse_recipe_file(
             } else if let Some(mat_expr) = ing.get("material").and_then(|v| v.as_str()) {
                 //只在加载时求交集。候选按物品编号升序，运行时直接二分匹配。
                 let Some((mask, extra_tags)) = materials.query_mask(mat_expr) else {
-                    log::warn!("配方 {vfs_path} 引用了未注册的材质 {mat_expr}");
-                    return None;
+                    return Err(invalid(&format!("ingredients[{index}] 引用了未注册的材质 {mat_expr}")));
                 };
                 let candidates: Arc<[ResourceId]> = resources.ids().filter(|&id| {
                     let meta = &resources.get(id).meta;
@@ -314,8 +311,7 @@ fn parse_recipe_file(
                         && extra_tags.iter().all(|tag| meta.extra_tags.contains(tag))
                 }).collect();
                 if candidates.is_empty() {
-                    log::warn!("配方 {vfs_path} 缺少同时满足 {mat_expr} 的物品");
-                    return None;
+                    return Err(invalid(&format!("ingredients[{index}] 缺少同时满足 {mat_expr} 的物品")));
                 }
                 let label = localize_material_expr(mat_expr);
                 ingredients.push(VanillaIngredient {
@@ -325,8 +321,7 @@ fn parse_recipe_file(
                     display_label: label,
                 });
             } else {
-                log::warn!("配方 {vfs_path} 包含无法识别的原料");
-                return None;
+                return Err(invalid(&format!("ingredients[{index}] 缺少 uri 或 material")));
             }
         }
     }
@@ -341,7 +336,7 @@ fn parse_recipe_file(
         format!("{job_alias}:{recipe_key}")
     };
 
-    Some(VanillaRecipeDef {
+    Ok(VanillaRecipeDef {
         id: RecipeId(0),
         key: recipe_key.to_string(),
         full_id,

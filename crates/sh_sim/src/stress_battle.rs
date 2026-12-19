@@ -94,7 +94,6 @@ impl GameWorld {
         let (mut world, cx, camp_y, cz) =
             Self::new_superflat_stress_base(24, 2, "500v500 史诗大战", 0x57A5_B500, resources, crops);
         world.towns[0].town_step = None;
-        world.campaigns.banner_buff = TownBannerBuff::Strength;
         world.towns[0].banner_buff = TownBannerBuff::Strength;
 
         // 后方战地营火与战旗，保持中央会战区完全开阔

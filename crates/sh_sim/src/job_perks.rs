@@ -69,7 +69,7 @@ impl GameWorld {
         };
         let animal = self.livestock.swap_remove(idx);
         let cell = Vec3::from_array(animal.pos).floor().as_ivec3();
-        self.collect_animal_product(owner, cell, product, 1);
+        self.collect_animal_product(owner, cell, product);
         self.request_job(owner, crate::JobId::Shepherd);
         self.ledger.mark_dirty();
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -120,7 +120,7 @@ impl GameWorld {
                 pet_of: None,
                 identity: None,
                 pet: None,
-                handler: None, lure: None, poultry: None, hunt: None,
+                handler: None, lure: None, poultry: None, hunt: None, escaping: false,
                 idle_timer: 1.5,
                 anim_time: a.anim_time,
                 moving: false,

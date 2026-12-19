@@ -6,7 +6,6 @@ use crate::campaigns::{CampKind, GoblinWarStage};
 use crate::campaigns_step::CampRaider;
 use crate::combat::MonsterKind;
 use crate::embark::GameModeKind;
-use crate::survival::compute_town_net_worth;
 use crate::GameWorld;
 
 mod dialog;
@@ -83,66 +82,77 @@ fn demand(items: &mut Vec<(ResourceId, u32)>, id: ResourceId, count: u32) {
     }
 }
 
+impl Tribute {
+    //重连时只顺延尚未触发的剧情，已经派出的队伍仍按战场时钟撤离。
+    pub(crate) fn resume(&mut self, elapsed: f32) {
+        self.due += elapsed;
+        if let Some(at) = &mut self.aftermath.warning_at { *at += elapsed; }
+        self.scouts.resume(elapsed);
+        self.invasion.resume(elapsed);
+    }
+}
+
 impl GameWorld {
     //两次收集任务在剧情上互斥，沿用同一份已预约物品和公告编号检查。
-    fn is_blue_tribute(&self) -> bool {
-        self.campaigns.tribute.camp.is_some() && self.campaigns.tribute.camp == self.campaigns.khan.camp
+    fn is_blue_tribute(&self, owner: u8) -> bool {
+        self.towns[owner as usize].story.tribute.camp.is_some() && self.towns[owner as usize].story.tribute.camp == self.towns[owner as usize].story.khan.camp
     }
 
     //蓝锣营地按自己的首领编号匹配，普通营地仍由酋长发信。
-    fn tribute_boss(&self) -> Option<&crate::HostileUnit> {
-        if self.is_blue_tribute() { return self.khan_leader(); }
-        let id = self.campaigns.tribute.camp?;
+    fn tribute_boss(&self, owner: u8) -> Option<&crate::HostileUnit> {
+        if self.is_blue_tribute(owner) { return self.khan_leader(owner); }
+        let id = self.towns[owner as usize].story.tribute.camp?;
         self.hostiles.iter().find(|h| h.camp_id == Some(id) && h.kind == MonsterKind::GoblinChieftain && h.hp > 0.0)
     }
 
     //新一轮谈判从蓝锣的起价开始，不沿用以前哥布林营地的涨价记录。
-    pub(crate) fn start_blue_tribute(&mut self) {
+    pub(crate) fn start_blue_tribute(&mut self, owner: u8) {
         let data = self.resources.vanilla.clone().unwrap();
-        let t = &mut self.campaigns.tribute;
-        t.camp = self.campaigns.khan.camp;
+        let story = &mut self.towns[owner as usize].story;
+        let t = &mut story.tribute;
+        t.camp = story.khan.camp;
         t.paid = 0;
         t.value = 0.0;
-        self.ask_tribute(&data.tribute);
+        self.ask_tribute(owner, &data.tribute);
     }
 
     //蓝锣收集结束时撤下失效通知，不能触发早期哥布林战役。
-    pub(crate) fn end_blue_tribute(&mut self) {
-        if !self.is_blue_tribute() { return; }
-        self.close_tribute_letter();
-        let t = &mut self.campaigns.tribute;
+    pub(crate) fn end_blue_tribute(&mut self, owner: u8) {
+        if !self.is_blue_tribute(owner) { return; }
+        self.close_tribute_letter(owner);
+        let t = &mut self.towns[owner as usize].story.tribute;
         t.camp = None;
         t.stage = Stage::Ended;
         t.items.clear();
     }
 
     //开场白未读完时，之前战役的交付次数不计入本营地。
-    pub(crate) fn blue_payments(&self) -> u8 {
-        if self.is_blue_tribute() { self.campaigns.tribute.paid } else { 0 }
+    pub(crate) fn blue_payments(&self, owner: u8) -> u8 {
+        if self.is_blue_tribute(owner) { self.towns[owner as usize].story.tribute.paid } else { 0 }
     }
 
     //任务窗口和房主扣货使用相同的实物台账，排除已预约货物与开封余量。
-    pub fn tribute_progress(&self, bulletin: u32) -> Option<TributeProgress> {
-        let t = &self.campaigns.tribute;
+    pub fn tribute_progress(&self, owner: u8, bulletin: u32) -> Option<TributeProgress> {
+        let t = &self.towns[owner as usize].story.tribute;
         if t.bulletin != Some(bulletin) || !matches!(t.stage, Stage::Offer | Stage::Preparing | Stage::Due) {
             return None;
         }
-        let stock = self.physical_stock(0);
+        let stock = self.physical_stock(owner);
         Some(TributeProgress {
             items: t.items.iter().map(|&(id, count)| (id, stock[id.0 as usize], count)).collect(),
             preparing_hours: matches!(t.stage, Stage::Preparing).then(|| (t.due - self.sim_time).max(0.0) / SIM_SECONDS_PER_HOUR),
             due: matches!(t.stage, Stage::Due),
-            round: Some((t.paid + 1, if self.is_blue_tribute() { self.resources.vanilla.as_ref()?.orc_war.tribute.successes }
+            round: Some((t.paid + 1, if self.is_blue_tribute(owner) { self.resources.vanilla.as_ref()?.orc_war.tribute.successes }
                 else { self.resources.vanilla.as_ref()?.tribute.successes })),
         })
     }
 
     //战役面板区分首次邀请、停火、撤离和交战。
-    pub fn tribute_status(&self) -> &'static str {
+    pub fn tribute_status(&self, owner: u8) -> &'static str {
         if self.game_mode == GameModeKind::Peaceful { return "和平模式下不会出现掠夺营地"; }
-        match self.campaigns.tribute.stage {
+        match self.towns[owner as usize].story.tribute.stage {
             Stage::Initial | Stage::CheckWorth(_) => "等待城镇净值达到酋长的要求",
-            Stage::NewCamp if self.campaigns.tribute.value == 0.0 => "等待酋长到来",
+            Stage::NewCamp if self.towns[owner as usize].story.tribute.value == 0.0 => "等待酋长到来",
             Stage::NewCamp => "哥布林已撤营，等待下一支队伍",
             Stage::Offer => "酋长正在等候答复",
             Stage::Preparing => "正在筹备贡品，暂时停火",
@@ -157,13 +167,13 @@ impl GameWorld {
     }
 
     //保留物品种类的等概率抽样，命中豁免品也消耗一次机会。
-    fn ask_tribute(&mut self, rules: &Rules) {
-        let t = &self.campaigns.tribute;
-        let blue = self.is_blue_tribute().then(|| &self.resources.vanilla.as_ref().unwrap().orc_war.tribute);
+    fn ask_tribute(&mut self, owner: u8, rules: &Rules) {
+        let t = &self.towns[owner as usize].story.tribute;
+        let blue = self.is_blue_tribute(owner).then(|| &self.resources.vanilla.as_ref().unwrap().orc_war.tribute);
         let filler = blue.map_or(&rules.fillers, |spec| &spec.fillers)[self.biome as usize];
         let value = if t.value == 0.0 { blue.map_or(rules.initial_value, |spec| spec.initial) } else { t.value * rules.growth };
         let mut remaining = value;
-        let stock = self.physical_stock(0);
+        let stock = self.physical_stock(owner);
         let keys: Vec<_> = self.resources.ids().filter(|id| stock[id.0 as usize] != 0).collect();
         let mut items = Vec::new();
         for _ in 0..rules.attempts {
@@ -181,40 +191,40 @@ impl GameWorld {
             let count = (remaining / f64::from(rules.values[id.0 as usize])).round() as u32;
             demand(&mut items, id, count);
         }
-        self.campaigns.tribute.items = items;
-        self.campaigns.tribute.value = value;
-        self.tribute_letter(Stage::Offer, rules);
+        self.towns[owner as usize].story.tribute.items = items;
+        self.towns[owner as usize].story.tribute.value = value;
+        self.tribute_letter(owner, Stage::Offer, rules);
     }
 
     //只有定时阶段读取到期时间，关窗和读档都不会重新计算起点。
-    fn wait_tribute(&mut self, stage: Stage, hours: f32) {
-        self.campaigns.tribute.stage = stage;
-        self.campaigns.tribute.due = self.sim_time + hours * SIM_SECONDS_PER_HOUR;
+    fn wait_tribute(&mut self, owner: u8, stage: Stage, hours: f32) {
+        self.towns[owner as usize].story.tribute.stage = stage;
+        self.towns[owner as usize].story.tribute.due = self.sim_time + hours * SIM_SECONDS_PER_HOUR;
     }
 
     //酋长离场立即撤销来信，防止收取已失去来源的贡品。
-    fn stop_tribute(&mut self) {
-        if matches!(self.campaigns.tribute.stage, Stage::Ended) { return; }
-        self.close_tribute_letter();
-        self.campaigns.tribute.stage = Stage::Ended;
-        self.campaigns.tribute.items.clear();
-        if let Some(camp) = self.enemy_camps.iter_mut().find(|c| Some(c.id) == self.campaigns.tribute.camp) {
+    fn stop_tribute(&mut self, owner: u8) {
+        if matches!(self.towns[owner as usize].story.tribute.stage, Stage::Ended) { return; }
+        self.close_tribute_letter(owner);
+        self.towns[owner as usize].story.tribute.stage = Stage::Ended;
+        self.towns[owner as usize].story.tribute.items.clear();
+        if let Some(camp) = self.enemy_camps.iter_mut().find(|c| Some(c.id) == self.towns[owner as usize].story.tribute.camp) {
             camp.peaceful_truce = false;
         }
-        self.on_chief_death();
+        self.on_chief_death(owner);
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
     //新营地仍与其他自主邀请共享当天的名额，已接取的任务按各自时间推进。
-    pub(crate) fn step_tribute(&mut self, waves: &mut Vec<CampRaider>) {
-        if !self.is_camp_placed || self.game_mode == GameModeKind::Peaceful ||
-            (!self.is_blue_tribute() && !matches!(self.campaigns.goblin_war, GoblinWarStage::NotStarted | GoblinWarStage::RaidCampActive)) {
+    pub(crate) fn step_tribute(&mut self, owner: u8, waves: &mut Vec<CampRaider>) {
+        if self.game_mode == GameModeKind::Peaceful ||
+            (!self.is_blue_tribute(owner) && !matches!(self.towns[owner as usize].story.goblin_war, GoblinWarStage::NotStarted | GoblinWarStage::RaidCampActive)) {
             return;
         }
-        let t = &self.campaigns.tribute;
+        let t = &self.towns[owner as usize].story.tribute;
         if matches!(t.stage, Stage::Ended) { return; }
-        if t.camp.is_some() && self.tribute_boss().is_none() {
-            if self.is_blue_tribute() { self.end_blue_tribute(); } else { self.stop_tribute(); }
+        if t.camp.is_some() && self.tribute_boss(owner).is_none() {
+            if self.is_blue_tribute(owner) { self.end_blue_tribute(owner); } else { self.stop_tribute(owner); }
             return;
         }
         if self.sim_time < t.due || t.bulletin.is_some() && !matches!(t.stage, Stage::Preparing) { return; }
@@ -223,31 +233,31 @@ impl GameWorld {
         match t.stage {
             Stage::Initial => {
                 let threshold = self.loot_count(rules.threshold);
-                self.wait_tribute(Stage::CheckWorth(threshold), rules.check_hours);
+                self.wait_tribute(owner, Stage::CheckWorth(threshold), rules.check_hours);
             }
             Stage::CheckWorth(threshold) => {
-                let worth = self.players.first().map_or_else(|| compute_town_net_worth(self), |p| p.net_worth);
-                if worth > threshold { self.wait_tribute(Stage::NewCamp, 0.0); }
-                else { self.wait_tribute(Stage::CheckWorth(threshold), rules.check_hours); }
+                let worth = self.town(owner).scores.net_worth();
+                if worth > threshold { self.wait_tribute(owner, Stage::NewCamp, 0.0); }
+                else { self.wait_tribute(owner, Stage::CheckWorth(threshold), rules.check_hours); }
             }
-            Stage::NewCamp if self.can_offer_story() => {
+            Stage::NewCamp if self.can_offer_story(owner) => {
                 let kind = CampKind::GoblinRaidCamp;
-                let Some(id) = self.spawn_enemy_camp(kind, kind.label(), rules.camp_distance) else { return; };
+                let Some(id) = self.spawn_enemy_camp(owner, kind, kind.label(), rules.camp_distance) else { return; };
                 self.enemy_camps.iter_mut().find(|c| c.id == id).unwrap().peaceful_truce = true;
-                self.campaigns.goblin_war = GoblinWarStage::RaidCampActive;
-                self.campaigns.last_story_offer_day = self.calendar.total_day();
-                self.campaigns.tribute.camp = Some(id);
-                self.campaigns.tribute.paid = 0;
-                self.campaigns.tribute.raid_runs = vec![0; rules.raids.len()];
+                self.towns[owner as usize].story.goblin_war = GoblinWarStage::RaidCampActive;
+                self.towns[owner as usize].story.last_story_offer_day = self.calendar.total_day();
+                self.towns[owner as usize].story.tribute.camp = Some(id);
+                self.towns[owner as usize].story.tribute.paid = 0;
+                self.towns[owner as usize].story.tribute.raid_runs = vec![0; rules.raids.len()];
                 self.install_raid_stores(id, &rules.stockpiles);
-                self.remember_chief(id);
-                self.ask_tribute(rules);
+                self.remember_chief(owner, id);
+                self.ask_tribute(owner, rules);
             }
-            Stage::Preparing => self.tribute_letter(Stage::Due, rules),
-            Stage::Repeat => self.ask_tribute(rules),
-            Stage::Recall => self.tribute_letter(Stage::Talk { gift: true, page: rules.recall.start_node.clone() }, rules),
-            Stage::Raids(done) => self.tribute_raid(done, rules, waves),
-            Stage::Leaving => self.tribute_letter(Stage::Talk { gift: false, page: rules.departure.start_node.clone() }, rules),
+            Stage::Preparing => self.tribute_letter(owner, Stage::Due, rules),
+            Stage::Repeat => self.ask_tribute(owner, rules),
+            Stage::Recall => self.tribute_letter(owner, Stage::Talk { gift: true, page: rules.recall.start_node.clone() }, rules),
+            Stage::Raids(done) => self.tribute_raid(owner, done, rules, waves),
+            Stage::Leaving => self.tribute_letter(owner, Stage::Talk { gift: false, page: rules.departure.start_node.clone() }, rules),
             _ => return,
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);

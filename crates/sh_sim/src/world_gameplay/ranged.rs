@@ -1,22 +1,38 @@
 use glam::{IVec3, Vec3};
 use sh_assets::vanilla::{enemy_moves::EnemyRanged, jobs::FlightSpec};
 
-use super::{flight, in_order_area, standing_cell};
+use super::{combat_sight, flight, in_order_area, standing_cell};
 use crate::nav::topology::can_step_between;
 use crate::{VoxelWorld, pathfinder};
 
-//射程按双方所在格计算，驻防按旗帜方区或营地半径限制射手的站位。
+//远程按格计算射程，近战按实体间距判断。受令驻防时限制攻击者的落脚点。
 #[derive(Clone, Copy)]
-pub(super) struct FiringArea {
+pub(super) struct AttackArea {
     pub range: f32,
-    pub launch: FlightSpec,
+    pub launch: Option<FlightSpec>,
     pub leash: Option<(Vec3, f32, bool)>,
 }
 
-impl FiringArea {
-    //敌方营地以出生点为圆心，出征后解除守卫限制。
-    pub fn enemy(weapon: &EnemyRanged, zone: Option<(Vec3, f32)>) -> Self {
-        Self { range: weapon.range, launch: weapon.flight, leash: zone.map(|(home, radius)| (home, radius, false)) }
+//将寻路终点限制在目标可达范围与方形防区重叠的部分，路径本身可以绕开障碍。
+pub(super) fn stand_bounds(target: Vec3, reach: i32, zone: Option<(Vec3, f32)>) -> Option<(IVec3, IVec3)> {
+    let point = target.floor().as_ivec3();
+    let mut lo = point - IVec3::splat(reach);
+    let mut hi = point + IVec3::splat(reach);
+    if let Some((center, radius)) = zone {
+        let center = center.floor().as_ivec3();
+        let radius = radius.floor() as i32;
+        for axis in [0, 2] {
+            lo[axis] = lo[axis].max(center[axis] - radius);
+            hi[axis] = hi[axis].min(center[axis] + radius);
+        }
+    }
+    lo.cmple(hi).all().then_some((lo, hi))
+}
+
+impl AttackArea {
+    //敌方营地同样按方形防区约束站位，出征后解除限制。
+    pub fn enemy(weapon: Option<&EnemyRanged>, range: f32, zone: Option<(Vec3, f32)>) -> Self {
+        Self { range, launch: weapon.map(|w| w.flight), leash: zone.map(|(home, radius)| (home, radius, true)) }
     }
 
     //行军和自由作战不受固定区域限制。
@@ -25,22 +41,26 @@ impl FiringArea {
     }
 
     //先检查身体到出手点的短段，再从箭头沿实际弹道检查遮挡，防止贴墙时越过墙角。
-    pub fn can_shoot(self, terrain: &VoxelWorld, pos: Vec3, target: Vec3) -> bool {
+    pub fn can_attack(self, terrain: &VoxelWorld, pos: Vec3, target: Vec3) -> bool {
+        if !self.inside(pos) { return false; }
+        let Some(launch) = self.launch else {
+            return pos.distance_squared(target) <= self.range * self.range && combat_sight(terrain, pos, target);
+        };
         let cell = standing_cell(pos);
         if pos.floor().distance_squared(target.floor()) > self.range * self.range
-            || !self.inside(pos) || terrain.is_ladder(cell.x, cell.y, cell.z) { return false; }
+            || terrain.is_ladder(cell.x, cell.y, cell.z) { return false; }
         let delta = target - pos;
-        let from = flight::origin(self.launch, pos, delta.x.atan2(delta.z));
-        terrain.has_line_of_sight(pos + Vec3::Y * self.launch.start[1], from)
-            && terrain.has_line_of_sight(from, target + Vec3::Y * self.launch.height)
+        let from = flight::origin(launch, pos, delta.x.atan2(delta.z));
+        terrain.has_line_of_sight(pos + Vec3::Y * launch.start[1], from)
+            && terrain.has_line_of_sight(from, target + Vec3::Y * launch.height)
     }
 
     //在能走到且可出手的格子停步，跨沟或隔墙时无需走到目标脚下。
     pub fn path(self, terrain: &VoxelWorld, start: IVec3, target: Vec3, hostile: bool) -> Option<Vec<IVec3>> {
-        let center = target.floor().as_ivec3();
-        let radius = IVec3::splat(self.range.floor() as i32);
-        pathfinder::path_to_stand(terrain, start, (center - radius, center + radius), hostile, |cell| {
-            cell != start && self.can_shoot(terrain, cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5), target)
+        let reach = if self.launch.is_some() { self.range.floor() } else { self.range.ceil() };
+        let bounds = stand_bounds(target, reach as i32, self.leash.map(|(c, r, _)| (c, r)))?;
+        pathfinder::path_to_stand(terrain, start, bounds, hostile, |cell| {
+            cell != start && self.can_attack(terrain, cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5), target)
         })
     }
 

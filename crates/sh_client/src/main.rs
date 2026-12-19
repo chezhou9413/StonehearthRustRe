@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod app;
+mod frame_time;
 mod activity_overlays;
 mod build_editor;
 mod map_marks;

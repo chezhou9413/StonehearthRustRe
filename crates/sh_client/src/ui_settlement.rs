@@ -72,7 +72,7 @@ impl SettlementMapCache {
             return;
         }
         let palette = assets.palette(biome, season);
-        let prev = WorldMapPreview::generate(seed, biome, palette, assets.vanilla.terrain[biome as usize]);
+        let prev = WorldMapPreview::generate(seed, biome, palette, &assets.vanilla);
         let img = ColorImage::from_rgba_unmultiplied([prev.width, prev.height], &prev.rgba);
         let tex = ctx.load_texture("embark_world_map_2d", img, TextureOptions::NEAREST);
         if self.cached_seed != seed || self.cached_biome != Some(biome) {

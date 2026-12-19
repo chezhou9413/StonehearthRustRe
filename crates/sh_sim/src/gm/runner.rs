@@ -19,68 +19,75 @@ pub struct GmGraphRunner {
 impl GmGraphRunner {
     //一天内按游戏小时检查条件，玩家选择后可立即推进依赖的节点。
     pub(crate) fn step(world: &mut GameWorld) {
-        let day = world.calendar.total_day();
-        let stamp = (day, world.calendar.hour.floor() as u8);
-        if world.gm.checked == Some(stamp) {
-            return;
+        if world.resources.settlement_events.is_empty() { return; }
+        let stamp = (world.calendar.total_day(), world.calendar.hour.floor() as u8);
+        for i in 0..world.players.len() {
+            let p = &world.players[i];
+            let owner = p.player_id;
+            if !p.is_camp_placed || !p.online || world.town(owner).story.gm.checked == Some(stamp) { continue; }
+            world.town_mut(owner).story.gm.checked = Some(stamp);
+            Self::step_town(world, owner, stamp.0);
         }
-        world.gm.checked = Some(stamp);
+    }
+
+    //剧情按扎营后的天数和本城人口、财富及前置选择判定，日报仍按世界日历发放。
+    fn step_town(world: &mut GameWorld, owner: u8, today: u32) {
         let resources = world.resources.clone();
-        let mut worth = None;
+        let day = today - world.town(owner).story.settled_day;
+        let mut population = None;
         for node in &resources.settlement_events {
+            let town = world.town(owner);
+            let gm = &town.story.gm;
             if node.min_day > day
-                || node.min_tier > world.town_progression.tier
-                || node.min_population > world.citizens.len()
+                || node.min_tier > world.city_tier(owner)
+                || (node.min_population > 0 && node.min_population > *population.get_or_insert_with(|| world.immigration_capacity(owner).0))
                 || (node.requires_conflict && world.game_mode == GameModeKind::Peaceful)
                 || !node
                     .after
                     .iter()
-                    .all(|id| world.gm.last_fired.contains_key(id) && !world.gm.pending.values().any(|p| p == id))
+                    .all(|id| gm.last_fired.contains_key(id) && !gm.pending.values().any(|p| p == id))
                 || node
                     .choice
                     .as_ref()
-                    .is_some_and(|(parent, which)| world.gm.choices.get(parent) != Some(which))
+                    .is_some_and(|(parent, which)| gm.choices.get(parent) != Some(which))
             {
                 continue;
             }
             if let Some(interval) = node.repeat_days {
-                if world.town(0).last_daily_report_day != day
+                if town.last_daily_report_day != today
                     || !day.is_multiple_of(interval.get())
-                    || world.gm.last_fired.get(&node.id) == Some(&day)
-                    || world.gm.pending.values().any(|p| p == &node.id)
+                    || gm.last_fired.get(&node.id) == Some(&day)
+                    || gm.pending.values().any(|p| p == &node.id)
                 {
                     continue;
                 }
-            } else if world.gm.last_fired.contains_key(&node.id) {
+            } else if gm.last_fired.contains_key(&node.id) {
                 continue;
             }
             if node.min_worth != 0
-                && *worth.get_or_insert_with(|| crate::survival::compute_town_net_worth(world)) < node.min_worth
+                && town.scores.net_worth() < node.min_worth
             {
                 continue;
             }
             let new_offer = node.after.is_empty() && node.choice.is_none()
                 && !matches!(node.action, EventAction::Trader);
-            if new_offer && !world.can_offer_story() { continue; }
-            if new_offer { world.campaigns.last_story_offer_day = day; }
+            if new_offer && !world.can_offer_story(owner) { continue; }
+            if new_offer { world.town_mut(owner).story.last_story_offer_day = today; }
             match &node.action {
                 EventAction::Trader => {
                     //显式触发商店的事件使用手动选货表，常规商旅由各城自己计时。
-                    let owners: Vec<_> = world.players.iter().filter(|p| p.is_camp_placed
-                        && world.player_kingdom(p.player_id) != crate::embark::KingdomKind::RayyasChildren)
-                        .map(|p| p.player_id).collect();
-                    for owner in owners {
+                    if world.player_kingdom(owner) != crate::embark::KingdomKind::RayyasChildren {
                         world.spawn_trader_visit(owner, true);
                     }
                 }
-                EventAction::Encounter => world.trigger_gm_encounter(),
-                EventAction::Native { handler } => world.mod_state.stories.push(handler.clone()),
+                EventAction::Encounter => world.trigger_gm_encounter(owner),
+                EventAction::Native { handler } => world.mod_state.stories.push((owner, handler.clone())),
                 EventAction::Bulletin {
                     title,
                     message,
                     choices,
                 } => {
-                    let id = world.push_bulletin(
+                    let id = world.push_bulletin_for(owner,
                         BulletinKind::Quest,
                         title.clone(),
                         message.clone(),
@@ -88,12 +95,13 @@ impl GmGraphRunner {
                         choices.clone(),
                     );
                     if !choices.is_empty() {
-                        world.gm.choices.remove(&node.id);
-                        world.gm.pending.insert(id, node.id.clone());
+                        let gm = &mut world.town_mut(owner).story.gm;
+                        gm.choices.remove(&node.id);
+                        gm.pending.insert(id, node.id.clone());
                     }
                 }
             }
-            world.gm.last_fired.insert(node.id.clone(), day);
+            world.town_mut(owner).story.gm.last_fired.insert(node.id.clone(), day);
         }
     }
 

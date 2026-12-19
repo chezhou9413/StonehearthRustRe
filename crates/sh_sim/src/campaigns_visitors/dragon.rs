@@ -19,6 +19,7 @@ enum Page {
 //铜龙蛋与城门独立受击，胜利时保留龙王和蛋直到玩家答应托付。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct DragonGuard {
+    pub owner: u8,
     pub wave: u32,
     pub king: [f32; 3],
     pub egg: [f32; 3],
@@ -53,7 +54,7 @@ impl DragonGuard {
         for dx in -2..2 {
             let cell = center + glam::IVec3::X * dx;
             for dy in 0..4 {
-                terrain.door_cell(cell + glam::IVec3::Y * dy, self.gate_id, 0, false, present);
+                terrain.door_cell(cell + glam::IVec3::Y * dy, self.gate_id, self.owner, false, present);
             }
         }
     }
@@ -99,7 +100,7 @@ impl DragonGuard {
     }
 
     //龙王立于石台面朝龙蛋，北侧闸门由门组件单独绘制。
-    pub(super) fn actors(self) -> impl Iterator<Item = VisitorPose> {
+    pub(super) fn actors<'a>(self) -> impl Iterator<Item = VisitorPose<'a>> {
         let mut king = VisitorPose::standing("stonehearth/entities/npc/dragonborn/dragonborn_king.qb", self.king, 0.14);
         king.yaw = Some(std::f32::consts::PI);
         king.gesturing = self.page == Page::Hatch;
@@ -110,26 +111,27 @@ impl DragonGuard {
 
 impl GameWorld {
     //守卫开始时亡灵已经在城门外，是否阅读求援信不会暂停围攻。
-    pub(super) fn start_dragonborn_visit(&mut self, now: f32) -> bool {
-        let Some((king, egg, gate, origin)) = self.place_dragon_castle() else { return false };
-        let mut squad = vec![MonsterKind::WolfSkeleton; 2 + self.next_rand_u32() as usize % 3];
-        squad.extend(std::iter::repeat_n(MonsterKind::Skeleton, 4 + self.next_rand_u32() as usize % 3));
-        squad.push(MonsterKind::SkeletonGiant);
-        let wave = self.spawn_raider_squad(origin, &squad, squad.len());
-        if let Some(data) = &self.resources.vanilla {
-            let worth = self.players.iter().find(|p| p.player_id == 0).map_or(0, |p| p.net_worth);
-            for m in self.hostiles.iter_mut().filter(|m| m.wave_id == wave) {
-                let key = match m.kind {
-                    MonsterKind::WolfSkeleton => "undead_dragonborn/wolf_skeleton",
-                    MonsterKind::Skeleton => "undead_dragonborn/scaled_undead",
-                    MonsterKind::SkeletonGiant => "undead_dragonborn/skeleton_giants",
-                    _ => continue,
-                };
-                m.assign_template(&data.monsters_gm.monsters[key], worth, self.game_mode, data);
-            }
+    pub(super) fn start_dragonborn_visit(&mut self, owner: u8, now: f32) -> bool {
+        let Some((king, egg, gate, origin)) = self.place_dragon_castle(owner) else { return false };
+        let data = self.resources.vanilla.clone().expect("城堡围攻需要龙王战役定义");
+        let mut squad = Vec::new();
+        let kinds = [MonsterKind::WolfSkeleton, MonsterKind::Skeleton, MonsterKind::SkeletonGiant];
+        for (kind, range) in kinds.into_iter().zip(data.visits.enemy_counts) {
+            squad.extend(std::iter::repeat_n(kind, self.loot_count(range) as usize));
+        }
+        let wave = self.spawn_town_squad(Some(owner), origin, &squad, squad.len());
+        let worth = self.town(owner).scores.net_worth();
+        for m in self.hostiles.iter_mut().filter(|m| m.wave_id == wave) {
+            let key = match m.kind {
+                MonsterKind::WolfSkeleton => "undead_dragonborn/wolf_skeleton",
+                MonsterKind::Skeleton => "undead_dragonborn/scaled_undead",
+                MonsterKind::SkeletonGiant => "undead_dragonborn/skeleton_giants",
+                _ => continue,
+            };
+            m.assign_template(&data.monsters_gm.monsters[key], worth, self.game_mode, &data);
         }
         let guard = DragonGuard {
-            wave, king, egg, gate, gate_id: self.alloc_entity_id(), until: now + 28.0, king_hp: DragonGuard::KING_HEALTH,
+            owner, wave, king, egg, gate, gate_id: self.alloc_entity_id(), until: now + data.visits.siege_hours, king_hp: DragonGuard::KING_HEALTH,
             gate_hp: Some(DragonGuard::GATE_HEALTH), egg_destroyed: false, bulletin: 0, page: Page::Plea,
         };
         guard.set_gate(&mut self.terrain, true);
@@ -140,10 +142,15 @@ impl GameWorld {
 
     //每次翻页只生成当前问题的选项，结束对话不会把谢礼重复加入城镇。
     fn dragon_page(&mut self, mut guard: DragonGuard, page: Page) {
+        let owner = guard.owner;
         use Page::*;
+        let plea;
         let (title, message, choices): (&str, &str, &[&str]) = match page {
-            Plea => ("脑海中传来一阵低语", "请帮帮我！亡灵正在围攻我的城堡。请在二十八小时内消灭追兵，守住城门后的龙王和铜龙蛋！",
-                &["谁在说话？出了什么事？", "你在哪里？怎么帮你？", "我们这就来！"]),
+            Plea => {
+                let hours = self.resources.vanilla.as_ref().expect("求援需要龙王战役定义").visits.siege_hours;
+                plea = format!("请帮帮我！亡灵正在围攻我的城堡。请在 {hours} 小时内消灭追兵，守住城门后的龙王和铜龙蛋！");
+                ("脑海中传来一阵低语", &plea, &["谁在说话？出了什么事？", "你在哪里？怎么帮你？", "我们这就来！"])
+            }
             Spirit => ("低语凝成了一道身影", "我是远古时代的亡魂。族人早已消逝，我却一直留在这里，守护我们最珍贵的宝物。如今我的力量日渐微弱，敌人又围住了城堡。请助我一臂之力！",
                 &["我们能得到什么？", "谁在围攻你？"]),
             Urgent => ("龙裔之王的声音愈发急切", "来不及细说了！亡灵正在撕扯城门。一旦破门，我就再没有力量护住宝物了。求求你们！",
@@ -166,15 +173,15 @@ impl GameWorld {
         let (speaker, portrait) = if matches!(page, Plea | Failed) { ("幽灵般的声音", GHOST) } else { ("弗洛克斯·冰龙", FLOX) };
         let focus = if page == Hatch { guard.egg } else { guard.king };
         guard.page = page;
-        guard.bulletin = self.push_story_bulletin_at(BulletinKind::Quest, title.into(), message.into(), speaker, portrait,
+        guard.bulletin = self.push_story_bulletin_at(owner, BulletinKind::Quest, title.into(), message.into(), speaker, portrait,
             Some(EVT_DRAGONBORN), choices.iter().map(|s| (*s).to_string()).collect(), Some(focus));
-        self.campaigns.visits.dragon_guard = Some(guard);
+        self.town_mut(owner).story.visits.dragon_guard = Some(guard);
     }
 
     //保留原脚本中的回问分支，最后一次确认才触发破壳。
-    pub(crate) fn resolve_dragonborn_visit(&mut self, choice: u8) -> bool {
+    pub(crate) fn resolve_dragonborn_visit(&mut self, owner: u8, choice: u8) -> bool {
         use Page::*;
-        let Some(mut guard) = self.campaigns.visits.dragon_guard else { return true };
+        let Some(mut guard) = self.town(owner).story.visits.dragon_guard else { return true };
         let next = match (guard.page, choice) {
             (Plea, 0 | 1) => Spirit,
             (Plea, 2) | (Urgent, _) => Guard,
@@ -186,17 +193,18 @@ impl GameWorld {
             (Years | Duty, 1) => Name,
             (Duty, 0) | (Years, 2) => Hatch,
             (Hatch, _) => Fading,
-            (Failed, _) => { self.campaigns.visits.dragon_guard = None; return true; }
+            (Failed, _) => { self.town_mut(owner).story.visits.dragon_guard = None; return true; }
             _ => return false,
         };
         if matches!(next, Guard | Fading) {
             guard.page = next;
             guard.bulletin = 0;
             if next == Fading {
-                guard.until = visit_hour(self) + (60.0 + (self.next_rand_u32() % 91) as f32) / 3600.0;
+                let fade = self.resources.vanilla.as_ref().expect("破壳需要龙王战役定义").visits.fade_seconds;
+                guard.until = visit_hour(self) + self.loot_count(fade) as f32 / 3600.0;
                 self.dragon_poof(guard.egg);
             }
-            self.campaigns.visits.dragon_guard = Some(guard);
+            self.town_mut(owner).story.visits.dragon_guard = Some(guard);
         } else {
             self.dragon_page(guard, next);
         }
@@ -204,12 +212,13 @@ impl GameWorld {
     }
 
     //营地零件只有在战斗中被击毁才掉落实物，剧情退场不掉落。
-    fn dragon_loot(&mut self, pos: [f32; 3], uri: &str, count: usize) {
+    fn dragon_loot(&mut self, owner: u8, pos: [f32; 3], uri: &str, count: u16) {
         let Some(kind) = self.resources.find(uri) else {
             log::warn!("龙王营地掉落未登记，{uri}");
             return;
         };
-        crate::scheduler::spawn_drops_around(self, Vec3::from_array(pos).floor().as_ivec3(), kind, count);
+        let item = crate::storage::CarriedItem::new(kind, Default::default(), count);
+        crate::scheduler::drop_carried_for(self, Vec3::from_array(pos).floor().as_ivec3(), item, Some(owner));
     }
 
     //退场粒子和延迟音效共用原脚本的灰色烟尘事件。
@@ -238,12 +247,12 @@ impl GameWorld {
     }
 
     //只统计该次围攻的追兵，旧求援信与破门警报在战斗结束时一并收尾。
-    pub(super) fn check_dragon_guard(&mut self, mut guard: DragonGuard) {
+    pub(super) fn check_dragon_guard(&mut self, owner: u8, mut guard: DragonGuard) {
         if guard.page == Page::Fading && guard.hours_left(self) == 0.0 {
             let nest = Vec3::from_array(guard.egg) + Vec3::new(1.0, 0.0, -3.0);
-            self.spawn_story_pet(CritterKind::CopperWhelp, nest.to_array());
+            self.spawn_story_pet(owner, CritterKind::CopperWhelp, nest.to_array());
             self.dismiss_dragon_guard(&mut guard, false);
-            self.campaigns.visits.dragon_guard = None;
+            self.town_mut(owner).story.visits.dragon_guard = None;
             return;
         }
         if !guard.fighting() { return; }
@@ -254,25 +263,25 @@ impl GameWorld {
             self.topology.ensure_fresh(&mut self.terrain);
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
             guard.gate_hp = None;
-            self.campaigns.visits.dragon_guard = Some(guard);
-            self.dragon_loot(guard.gate, "stonehearth:portals:valor_statue:portcullis_valor", 1);
+            self.town_mut(owner).story.visits.dragon_guard = Some(guard);
+            self.dragon_loot(owner, guard.gate, "stonehearth:portals:valor_statue:portcullis_valor", 1);
             self.dragon_poof(guard.gate);
             if !ended {
-                self.push_story_bulletin_at(BulletinKind::Alert, "亡灵已攻破城门！".into(),
+                self.push_story_bulletin_at(owner, BulletinKind::Alert, "亡灵已攻破城门！".into(),
                     "拦住追兵，保护石台上的龙王和铜龙蛋。".into(), "弗洛克斯·冰龙", FLOX,
                     Some(EVT_DRAGONBORN), Vec::new(), Some(guard.egg));
             }
         }
         if !ended { return; }
         for b in &mut self.bulletins {
-            if b.id == guard.bulletin || b.ref_id == Some(EVT_DRAGONBORN) {
+            if b.recipient == Some(owner) && b.ref_id == Some(EVT_DRAGONBORN) {
                 b.resolved = true;
             }
         }
         if failed {
             if guard.egg_destroyed {
-                let ore = 2 + self.next_rand_u32() as usize % 3;
-                self.dragon_loot(guard.egg, "stonehearth:resources:copper:ore", ore);
+                let ore = 2 + self.next_rand_u32() as u16 % 3;
+                self.dragon_loot(owner, guard.egg, "stonehearth:resources:copper:ore", ore);
                 self.dragon_poof(guard.egg);
             }
             self.dismiss_dragon_guard(&mut guard, true);

@@ -10,11 +10,16 @@ use crate::vfs::ModVfs;
 #[derive(Debug, Clone, Serialize)]
 pub struct LootTable(pub Vec<LootGroup>);
 
+//总权重和数量是否固定只在载入时计算，联机校验使用原始条目。
 #[derive(Debug, Clone, Serialize)]
 pub struct LootGroup {
     pub each: bool,
     pub rolls: [u32; 2],
     pub items: Vec<LootItem>,
+    #[serde(skip)]
+    pub total_weight: f64,
+    #[serde(skip)]
+    pub fixed_counts: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -110,7 +115,9 @@ impl TableReader<'_> {
             if items.is_empty() {
                 return Err(AssetError::Definition(format!("{source}.{key} 没有可用的掉落项")));
             }
-            groups.push(LootGroup { each, rolls: rolls(group, &source)?, items });
+            let total_weight = items.iter().map(|item| item.weight).sum();
+            let fixed_counts = items.iter().all(|item| item.rolls[0] == item.rolls[1]);
+            groups.push(LootGroup { each, rolls: rolls(group, &source)?, items, total_weight, fixed_counts });
         }
         Ok(LootTable(groups))
     }

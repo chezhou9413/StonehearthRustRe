@@ -71,10 +71,12 @@ impl ModRuntime {
     }
 
     //按完整标识定位剧情或手动操作的处理器。
-    fn named(&mut self, world: &mut GameWorld, point: Point, id: &str) {
+    fn named(&mut self, world: &mut GameWorld, owner: u8, point: Point, id: &str) {
         let native = self.native.clone();
         if let Some(hook) = native.hooks(point).iter().find(|h| h.def.id == id) {
-            self.run(world, hook, Call::new(&hook.def.subject, 0.0));
+            let mut call = Call::new(&hook.def.subject, 0.0);
+            call.owner = owner.into();
+            self.run(world, hook, call);
         } else { log::error!("找不到原生模组入口 {point:?} {id}"); }
     }
 
@@ -110,7 +112,7 @@ impl ModRuntime {
 
     //模组管理器和自定义窗口使用同一入口。
     pub fn trigger_action(&mut self, id: &str, world: &mut GameWorld) {
-        self.named(world, Point::Action, id);
+        self.named(world, 0, Point::Action, id);
     }
 
     //只读展示当前通知，不逐帧复制文本。

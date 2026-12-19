@@ -1,7 +1,7 @@
 use glam::{IVec2, IVec3};
 use sh_assets::defs::ResourceCatalog;
 
-use super::{ConstructionPhase, ConstructionSite};
+use super::{ConstructionPhase, ConstructionSite, SiteVoxel};
 use crate::nav::{EntityIndex, SpatialLayer};
 use crate::{GameWorld, MAX_TOWNS};
 
@@ -27,9 +27,47 @@ fn value(n: u32, resources: &ResourceCatalog) -> u32 {
     (f64::from(n) * multiplier).powf(0.7).round() as u32
 }
 
+//把同一地格上的所有楼层合并，再压成连续矩形。凹形建筑的空地和中庭仍保留空缺。
+pub(super) fn projection(voxels: &[SiteVoxel]) -> std::sync::Arc<[(IVec2, IVec2)]> {
+    if voxels.is_empty() { return Default::default(); }
+    let (lo, hi) = voxels.iter().fold((IVec3::MAX, IVec3::MIN),
+        |(a, b), v| (a.min(v.world_cell), b.max(v.world_cell)));
+    let width = (hi.x - lo.x + 1) as usize;
+    let mut occupied = vec![false; width * (hi.z - lo.z + 1) as usize];
+    for v in voxels {
+        let p = v.world_cell - lo;
+        occupied[p.z as usize * width + p.x as usize] = true;
+    }
+    let mut rectangles: Vec<(IVec2, IVec2)> = Vec::new();
+    for (row, cells) in occupied.chunks_exact(width).enumerate() {
+        let z = lo.z + row as i32;
+        let mut left = lo.x;
+        for span in cells.chunk_by(|a, b| a == b) {
+            let right = left + span.len() as i32 - 1;
+            if span[0] {
+                if let Some((a, b)) = rectangles.last_mut() && a.x == left && b.x == right && b.y + 1 == z {
+                    b.y = z;
+                } else {
+                    rectangles.push((IVec2::new(left, z), IVec2::new(right, z)));
+                }
+            }
+            left = right + 1;
+        }
+    }
+    rectangles.into()
+}
+
 impl ConstructionSite {
+    //拆除时只保留尚在现场的水平投影。
+    pub(crate) fn refresh_territory(&mut self) {
+        self.territory = projection(&self.voxels);
+    }
+
     //首次载入和拆除后按仍在原位的格子重算这栋建筑。
     pub(crate) fn recount_structure(&mut self, resources: &ResourceCatalog) {
+        if self.territory.is_empty() || self.phase == ConstructionPhase::Demolishing {
+            self.refresh_territory();
+        }
         let areas = &mut self.value.areas;
         areas.clear();
         for voxel in self.voxels.iter().filter(|v| v.placed) {

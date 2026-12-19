@@ -50,16 +50,6 @@ fn spiral(index: u32) -> IVec3 {
     }
 }
 
-//沿随机选出的正交方向延伸矿脉。
-fn rotate(p: IVec3, turns: i32) -> IVec3 {
-    match turns.rem_euclid(4) {
-        1 => IVec3::new(-p.z, p.y, p.x),
-        2 => IVec3::new(-p.x, p.y, -p.z),
-        3 => IVec3::new(p.z, p.y, -p.x),
-        _ => p,
-    }
-}
-
 impl crate::building::PlacedFurniture {
     //只有带召唤石放置标签的物品由地术师施法，普通干湿石由工人安装。
     pub fn requires_geomancer(&self, catalog: &sh_assets::defs::ResourceCatalog) -> bool {
@@ -144,7 +134,7 @@ impl GameWorld {
     }
 
     //地标的地形、水体与实体使用同一个旋转中心。
-    fn cast_landmark(&mut self, owner: u8, shape: &TerrainShape, origin: IVec3, angle: i32, below: Material) -> bool {
+    pub(crate) fn cast_landmark(&mut self, owner: u8, shape: &TerrainShape, origin: IVec3, angle: i32, below: Material) -> bool {
         let world_cell = |p| origin + TerrainShape::turn(p, angle);
         let mut changed = false;
         for layer in &shape.layers {
@@ -159,6 +149,16 @@ impl GameWorld {
         let markers = shape.markers.iter().map(|&(p, color)| Marker { cell: world_cell(p), color, angle });
         changed |= self.place_landmark_entities(owner, markers);
         changed
+    }
+
+    //补片逐格遵守摆放权限。地表分区不能遮挡地底或楼上的另一层。
+    fn patch_zone_blocked(&self, p: IVec3) -> bool {
+        let rules = self.resources.construction_rules().placement;
+        !rules.stockpile_allows_items && self.stockpile_zone_at(p).is_some()
+            || !rules.field_allows_items && self.farm_lookup.contains(&(p.x, p.z))
+                && self.farm_plots.iter().any(|plot| plot.cell == p)
+            || !rules.pasture_allows_items && self.pasture_zones.iter().any(|zone| zone.contains(p))
+            || !rules.trapping_allows_items && self.trapping_zones.iter().any(|zone| zone.contains(p))
     }
 
     //跳过实心格和占地，不让单个障碍中止后面的补片。
@@ -181,10 +181,9 @@ impl GameWorld {
                     if self.terrain.is_blocked(p.x, p.y, p.z)
                         || self.citizens.iter().any(|c| obstructs(c.cell_pos())
                             || c.build_stand().is_some_and(|(_, stand)| obstructs(stand)))
-                        || self.stockpile_slots.iter().any(|slot| slot.cell == p)
-                        || self.farm_plots.iter().any(|plot| plot.cell == p)
-                        || self.buildings.iter().any(|site| site.phase != crate::building::ConstructionPhase::Completed
-                            && p.cmpge(site.origin).all() && p.cmplt(site.origin + site.size).all())
+                        || self.patch_zone_blocked(p)
+                        || self.unfinished_buildings().any(|site|
+                            p.cmpge(site.origin).all() && p.cmplt(site.origin + site.size).all())
                         || self.furniture.iter().enumerate().any(|(i, f)| i != index && f.covers_cell(&self.resources, p)) {
                         continue;
                     }

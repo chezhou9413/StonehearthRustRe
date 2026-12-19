@@ -103,7 +103,7 @@ impl ParticleSystem {
             let key = CitizenVisualKey::from_citizen(world, c);
             let rig = CitizenRigKind::for_model(key);
             let scale = models.citizen_variant_map.get(&key).map_or(0.1, |&idx| models.citizen_templates[idx].render_scale);
-            let pose = motion.sample(c.id, Pose::citizen(c));
+            let pose = motion.sample(c.id, Pose::citizen(c)).styled(world, c);
             let entity = Mat4::from_translation(pose.pos) * Mat4::from_rotation_y(pose.yaw)
                 * Mat4::from_scale(Vec3::splat(scale));
             let sample = |name| {
@@ -178,7 +178,7 @@ impl ParticleSystem {
         //敌方攻击、施法和防御使用各自骨架的挂点和动作时间。
         for m in &world.hostiles {
             let entling_mage = m.kind == sh_sim::MonsterKind::EntlingMage;
-            if m.hp <= 0.0 || (!entling_mage && m.melee_pose.is_none()) { continue; }
+            if m.hp <= 0.0 || (!entling_mage && m.melee_pose.is_none()) || !world.hostile_in_view(m) { continue; }
             let truce = world.hostile_at_truce(m);
             let pose = if entling_mage || (!truce && m.melee_pose.is_some()) {
                 Some(motion.sample(m.id, Pose::hostile(m)))

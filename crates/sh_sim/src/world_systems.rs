@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use glam::{IVec2, IVec3, Vec3};
 use sh_assets::defs::ResourceId;
 
@@ -10,7 +8,7 @@ use crate::storage::ItemQuality;
 use crate::embark::{CitizenGender, KingdomKind, TraitId};
 use crate::entity::{AnimState, Citizen, CitizenRace, CitizenTask, OutfitStyle};
 use crate::jobs::{JobId, WorkOrderFlags};
-use crate::mining::{MiningZone, TrappingZone, collect_mining_cells};
+use crate::mining::{TrappingZone, collect_mining_cells};
 use crate::resources::SimEvent;
 use crate::scheduler::interrupt_citizen_task;
 use crate::voxel_world::VoxelMaterial;
@@ -51,20 +49,17 @@ impl GameWorld {
                 p.camp_center = self.camp_center.to_array();
             }
         }
+        self.exclude_camp_scenery(cell);
         self.populate_camp_props(0, cell, hearth);
 
         let mut pending = self.pending_embark.take();
         //普通新局收到建城信后选旗，已指定旗帜的预设场景保留其祝福。
-        if banner_style > 0 {
-            self.campaigns.banner_buff = match banner_style {
-                1 => TownBannerBuff::Strength,
-                2 => TownBannerBuff::Cunning,
-                _ => TownBannerBuff::Vitality,
-            };
-        } else {
-            self.campaigns.banner_buff = TownBannerBuff::None;
-        }
-        self.towns[0].banner_buff = self.campaigns.banner_buff;
+        self.towns[0].banner_buff = match banner_style {
+            0 => TownBannerBuff::None,
+            1 => TownBannerBuff::Strength,
+            2 => TownBannerBuff::Cunning,
+            _ => TownBannerBuff::Vitality,
+        };
 
         let first_resident = self.citizens.len();
         if let Some(p) = &mut pending {
@@ -187,9 +182,11 @@ impl GameWorld {
         }
         self.journal_embark(first_resident);
         self.spawn_animal_companions(first_resident);
+        self.refresh_terrain_visibility();
+        self.discover_scenery();
         self.start_town_story(0);
         self.events.push(SimEvent::BannerPlaced {
-            pos: self.camp_center,
+            owner: 0, pos: self.camp_center,
         });
         self.ledger.mark_dirty();
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -448,59 +445,21 @@ impl GameWorld {
         depth: i32,
         is_tunnel: bool,
     ) -> Option<u32> {
-        let depth = depth.clamp(1, 8);
+        let rules = self.resources.construction_rules();
+        let depth = depth.clamp(1, if is_tunnel { rules.mine_cell_height } else { 8 });
         let min_x = a.x.min(b.x).max(1);
         let max_x = a.x.max(b.x).min(self.terrain.size_x() - 2);
         let min_z = a.y.min(b.y).max(1);
         let max_z = a.y.max(b.y).min(self.terrain.size_z() - 2);
         let max_y = top_y.min(self.terrain.size_y() - 2);
         if max_y < 1 || min_x > max_x || min_z > max_z { return None; }
+        if max_x - min_x >= rules.mine_max_length || max_z - min_z >= rules.mine_max_length { return None; }
         let min_y = (max_y - depth + 1).max(1);
         let min = IVec3::new(min_x, min_y, min_z);
         let max = IVec3::new(max_x, max_y, max_z);
 
-        let existing: HashSet<_> = self.mining_zones.iter()
-            .filter(|zone| zone.owner == owner && zone.min.cmple(max).all() && zone.max.cmpge(min).all())
-            .flat_map(|zone| &zone.cells)
-            .filter(|entry| !entry.done && entry.cell.cmpge(min).all() && entry.cell.cmple(max).all())
-            .map(|entry| entry.cell)
-            .collect();
-        let mut cells = collect_mining_cells(&self.terrain, min, max);
-        cells.retain(|entry| !existing.contains(&entry.cell));
-        if cells.is_empty() {
-            return None;
-        }
-        // 相邻或重叠的同城同类型矿区自动合并，消除碎块矿区导致的跨区重置与人数上限失效
-        let merge_idx = self.mining_zones.iter().position(|z| {
-            z.owner == owner && !z.paused
-                && z.is_tunnel == is_tunnel
-                && z.min.cmple(max + IVec3::ONE).all()
-                && z.max.cmpge(min - IVec3::ONE).all()
-        });
-        if let Some(mi) = merge_idx {
-            let zone = &mut self.mining_zones[mi];
-            zone.min = zone.min.min(min);
-            zone.max = zone.max.max(max);
-            zone.cells.extend(cells);
-            zone.refresh_frontier(&self.terrain);
-            return Some(zone.id);
-        }
-        let id = self.alloc_entity_id();
-        let mut zone = MiningZone {
-            owner,
-            id,
-            min,
-            max,
-            is_tunnel,
-            paused: false,
-            cells,
-            exposed_indices: Vec::new(),
-            pending: Default::default(),
-            frontier_slots: Vec::new(),
-        };
-        zone.refresh_frontier(&self.terrain);
-        self.mining_zones.push(zone);
-        Some(id)
+        let cells = collect_mining_cells(&self.terrain, min, max);
+        self.merge_mining_cells(owner, cells, is_tunnel)
     }
 
     //裁剪按矿区归属撤回工人，受雇者由派工城镇管理。
@@ -519,9 +478,12 @@ impl GameWorld {
             if owner.is_some_and(|o| zone.owner != o) { return true; }
             if zone.min.cmpgt(max).any() || zone.max.cmplt(min).any() { return true; }
             let before = zone.cells.len();
-            zone.cells.retain(|entry| entry.done || !inside(entry.cell));
+            zone.cells.retain(|entry| !inside(entry.cell));
             removed += before - zone.cells.len();
-            if zone.cells.len() != before { zone.refresh_frontier(&self.terrain); }
+            if zone.cells.len() != before {
+                zone.fit_bounds();
+                zone.refresh_frontier(&self.terrain);
+            }
             zone.remaining_count() > 0
         });
         removed
@@ -723,12 +685,17 @@ impl GameWorld {
     }
 
     //矿区与地基共用挖掘结算，矿物按工人最终站位散落。
-    pub(crate) fn complete_mine_voxel(&mut self, cell: IVec3, owner: u8, stand: IVec3) {
+    pub(crate) fn complete_mine_voxel(&mut self, cell: IVec3, worker: usize) {
         let mat = self.terrain.get(cell.x, cell.y, cell.z);
         if !mat.is_solid() || mat == VoxelMaterial::Bedrock {
             return;
         }
-        self.set_terrain_voxel(cell, VoxelMaterial::Air);
+        if !self.set_terrain_voxel(cell, VoxelMaterial::Air) { return; }
+        let c = &self.citizens[worker];
+        let (owner, stand) = (c.work_player(), c.cell_pos());
+        self.events.push(SimEvent::HarvestHit {
+            pos: c.pos, yaw: c.yaw, citizen_id: c.id, pickaxe: true,
+        });
         let pos = Vec3::new(cell.x as f32 + 0.5, cell.y as f32 + 0.5, cell.z as f32 + 0.5);
         self.events.push(SimEvent::TerrainDug { pos });
 
@@ -744,24 +711,21 @@ impl GameWorld {
             | VoxelMaterial::SoilLight
             | VoxelMaterial::SoilDark => "dirt",
             VoxelMaterial::Clay => "clay",
-            VoxelMaterial::CopperVein => "copper_ore",
-            VoxelMaterial::TinVein => "tin_ore",
-            VoxelMaterial::IronVein => "iron_ore",
-            VoxelMaterial::SilverVein => "silver_ore",
-            VoxelMaterial::GoldVein => "gold_ore",
-            VoxelMaterial::CoalVein => "coal",
             VoxelMaterial::Rock1
             | VoxelMaterial::Rock2
             | VoxelMaterial::Rock3
             | VoxelMaterial::Rock4
             | VoxelMaterial::Rock5
             | VoxelMaterial::Rock6 => "rock",
-            _ => "dirt",
+            _ => match mat.ore_key() {
+                Some(key) => key,
+                None => return,
+            },
         };
 
         let rules = self.resources.vanilla.as_ref().unwrap().clone();
         let blocks = &rules.ecology.biome(self.biome).mining_loot_by_kind;
-        //本地地形细分出黏土层，原版将它计入泥土。
+        //显式放置的黏土格优先使用专用掉落表，自然黏土随泥土开采。
         let key = if mat == VoxelMaterial::Clay && !blocks.contains_key("clay") { "dirt" } else { block_key };
         let Some(table) = blocks.get(key) else { return; };
         let (mut items, gold) = self.draw_owned_loot(owner, table);

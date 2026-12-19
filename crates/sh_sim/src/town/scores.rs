@@ -22,6 +22,18 @@ pub struct TownScores {
 }
 
 impl TownScores {
+    //完整盘点和工地消耗按相同的品质与分类计算库存价值。
+    pub(crate) fn add_item_worth(&mut self, resources: &sh_assets::defs::ResourceCatalog, id: ResourceId,
+                                  quality: ItemQuality, count: u32) {
+        let meta = &resources.get(id).meta;
+        let value = quality.inventory_score(resources, meta);
+        if meta.raw_category == "food" {
+            self.edibles = self.edibles.saturating_add(value.saturating_mul(count));
+        } else {
+            self.inventory += f64::from(value) * f64::from(count);
+        }
+    }
+
     //与城镇页相同，先合计再取整。
     pub fn net_worth(self) -> u32 {
         (self.inventory + f64::from(self.buildings) + f64::from(self.agriculture)).floor() as u32
@@ -284,20 +296,10 @@ impl GameWorld {
             score.inventory = f64::from(gold);
             score.items = gold.div_ceil(1000);
         }
-        //每个容器按整件计分，食物单列，基础原料不计入库存净值。
-        let add_item = |score: &mut TownScores, id, quality: ItemQuality, count| {
-            let meta = &self.resources.get(id).meta;
-            let value = quality.inventory_score(&self.resources, meta);
-            if meta.raw_category == "food" {
-                score.edibles = score.edibles.saturating_add(value.saturating_mul(count));
-            } else {
-                score.inventory += f64::from(value) * f64::from(count);
-            }
-        };
         self.visit_inventory(|owner, id, q, n, _| {
             let score = &mut scores[owner as usize];
             score.items += n;
-            add_item(score, id, q, n);
+            score.add_item_worth(&self.resources, id, q, n);
             if n > 0 && let Some(uri) = self.resources.get(id).meta.town_bonus.as_deref() {
                 let flag = match uri {
                     "stonehearth:town_bonus:vitality" => TownBannerBuff::Vitality,
@@ -313,7 +315,7 @@ impl GameWorld {
             let score = &mut scores[owner as usize];
             score.items += n;
             if let Some(id) = self.reserve_resource(key) {
-                add_item(score, id, ItemQuality::Normal, n);
+                score.add_item_worth(&self.resources, id, ItemQuality::Normal, n);
             } else {
                 let talisman = crate::reembark::cargo_talisman(&self.resources, key);
                 let value = ALL_RECIPES.iter().find_map(|r| match r.output {

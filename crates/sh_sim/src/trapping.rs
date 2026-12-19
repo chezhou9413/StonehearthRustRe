@@ -83,8 +83,8 @@ impl GameWorld {
         self.job_staff_stats(owner, JobId::Trapper).1
     }
 
-    //先巡查到期猎夹，再勘察和布设。单名工人断路时不影响其他人接单。
-    pub(crate) fn trap_patrol_goal(&mut self, citizen: usize, reserved: impl Fn(u32) -> bool) -> Option<(u32, IVec3, bool)> {
+    //先收夹，再布饵，最后勘察新猎场。同类任务选最近的可达位置。
+    pub(crate) fn trap_patrol_goal(&mut self, citizen: usize, reserved: impl Fn(u32) -> bool) -> Option<(u32, IVec3, bool, f32)> {
         let c = &self.citizens[citizen];
         let owner = c.owner;
         let start = c.cell_pos();
@@ -108,7 +108,7 @@ impl GameWorld {
                 best = Some((zone.id, cell, !zone.surveyed, priority));
             }
         }
-        best.map(|(zone, cell, survey, _)| (zone, cell, survey))
+        best.map(|(zone, cell, survey, (tier, _))| (zone, cell, survey, 1.0 - f32::from(tier) * 0.5))
     }
 
     //只在检查旧夹子时按收获结算，放下新夹子没有奖励。

@@ -18,13 +18,26 @@ impl Citizen {
 }
 
 impl ConstructionSite {
-    //按工单逐个排除冲突，不让两名工人互相站在对方待砌的位置。领料途中同样保留工位。
+    //已派工的居民在往返取料期间仍然占用工位。
+    pub(super) fn claims<'a>(&'a self, world: &'a GameWorld) -> impl Iterator<Item = (usize, IVec3)> + 'a {
+        world.citizens.iter().filter_map(|c| {
+            let (BuildWorkKind::BuildVoxel { site_id, idx }, stand) = c.build_stand()? else { return None; };
+            (site_id == self.id).then_some((idx, stand))
+        })
+    }
+
+    //寻路完成或送料归来时使用已经落定的实际工位。
     pub(super) fn filter_stands(&self, world: &GameWorld, idx: usize, goals: &mut Vec<IVec3>) {
+        self.exclude_claims(world, idx, goals, self.claims(world));
+    }
+
+    //不让两名工人互相站在对方待砌的位置。
+    pub(super) fn exclude_claims(&self, world: &GameWorld, idx: usize, goals: &mut Vec<IVec3>,
+        claims: impl Iterator<Item = (usize, IVec3)>) {
         let target = self.voxels[idx].world_cell;
         let mut taken = Vec::new();
-        for c in &world.citizens {
-            let Some((BuildWorkKind::BuildVoxel { site_id, idx: other }, stand)) = c.build_stand() else { continue; };
-            if site_id != self.id || other == idx { continue; }
+        for (other, stand) in claims {
+            if other == idx { continue; }
             if blocks(&world.terrain, target, stand) {
                 goals.clear();
                 return;
@@ -169,6 +182,10 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
     }
     if !site.free_build {
         let c = &mut world.citizens[worker];
+        if c.carrying_voxels == 0 {
+            let id = c.carrying.expect("砌筑整料需要工人持有建材");
+            world.ledger.spend_material(c.hand_owner(), &world.resources, id, c.carrying_quality);
+        }
         //一件最多 65536 格。本轮已砌至少一格，剩余格数可由余料字段保存。
         c.carrying_voxels = (capacity - count) as u16;
         if c.carrying_voxels == 0 {
@@ -195,7 +212,6 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
     for p in cells {
         world.buildings[index].attach_stand(&world.terrain, p + IVec3::Y);
     }
-    world.ledger.mark_dirty();
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     world.encounter_subject(worker, crate::survival::TalkSubject::Building);
 

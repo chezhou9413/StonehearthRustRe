@@ -5,6 +5,23 @@ use glam::Vec3;
 use super::{CitizenTask, CombatStance, CombatTarget, GameWorld};
 
 impl GameWorld {
+    //没有单独命令的战士可赶去接应，不能打断救援、养伤或越过封闭地形。
+    pub(super) fn intercept_point(&self, i: usize) -> Option<Vec3> {
+        let c = &self.citizens[i];
+        let contacts = &self.spatial.raid_contacts[c.owner as usize];
+        if contacts.is_empty() || c.conversation.is_some() || c.carrying.is_some() || c.is_combat_anim_locked()
+            || c.buffs.has(crate::buffs::BuffKind::Lightning) { return None; }
+        if !matches!(c.task, CitizenTask::Idle | CitizenTask::PatrolDuty { .. }
+            | CitizenTask::Fight { supporting: None, .. } | CitizenTask::SeekBed { for_injury: false, .. }
+            | CitizenTask::Sleep { for_injury: false, .. }) { return None; }
+        let region = self.topology.region_of(self.departure_cell(i)?);
+        let contact = contacts.get(&region)?;
+        let j = self.spatial.battle_hostiles.get(contact.id)?;
+        let h = &self.hostiles[j];
+        if h.hp <= 0.0 || self.hostile_at_truce(h) { return None; }
+        (self.topology.region_of(super::standing_cell(contact.point)) == region).then_some(contact.point)
+    }
+
     //全员完成本轮索敌后再找接应者。只登记正在迎战的队员，打猎和支援本身不会招来其他人。
     pub(super) fn join_party_combat(&mut self, available: &[usize], truce: &[u32], dt: f32) {
         if available.is_empty() { return; }

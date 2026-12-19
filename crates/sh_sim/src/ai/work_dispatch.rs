@@ -112,7 +112,7 @@ impl Citizen {
     pub fn work_player(&self) -> u8 { self.working_for.unwrap_or(self.owner) }
 
     //借调的通用工种同时受本城和雇主的暂停指令约束，不改写个人勾选项。
-    fn town_work_orders(&self, world: &GameWorld) -> crate::WorkOrderFlags {
+    pub fn town_work_orders(&self, world: &GameWorld) -> crate::WorkOrderFlags {
         let mut enabled = world.town(self.owner).work_enabled;
         if let Some(employer) = self.working_for {
             let work = world.town(employer).work_enabled;

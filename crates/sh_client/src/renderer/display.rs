@@ -118,7 +118,8 @@ impl UiSurface<'_> {
     pub fn loading(mut self, ctx: &egui::Context, output: egui::FullOutput) {
         let frame = match self.begin(&output) {
             Ok(frame) => frame,
-            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+            Err(err @ (wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Timeout)) => {
+                log::warn!("加载画面无法取得显示帧，重新配置交换链，{err}");
                 self.surface.configure(self.device, self.config);
                 return;
             }

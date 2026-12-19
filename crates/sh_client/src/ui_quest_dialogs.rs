@@ -23,10 +23,13 @@ use crate::ui_shell_kit::{
 //任务窗口和公告定位同一个目标，移动或消失的目标优先使用当前世界状态。
 pub(crate) fn quest_focus(world: &GameWorld, quest: &sh_sim::ActiveQuest) -> Option<[f32; 3]> {
     match quest.objective {
-        QuestObjective::DefeatCamp { camp_id, .. } => world.scout_cage(camp_id).map(|(pos, _)| pos)
-            .or_else(|| world.enemy_camps.iter().find(|c| c.id == camp_id).map(|c| c.center)),
-        QuestObjective::EndGoblinWar => world.expedition_focus(),
-        QuestObjective::KhanChallenge => world.khan_leader().map(|m| m.pos),
+        QuestObjective::DefeatCamp { camp_id, .. } => world.known_enemy_camps().find(|c| c.id == camp_id)
+            .map(|c| world.scout_cage(camp_id).map_or(c.center, |(pos, _)| pos)),
+        QuestObjective::EndGoblinWar => world.expedition_focus(quest.owner),
+        QuestObjective::KhanChallenge => world.khan_leader(quest.owner).and_then(|m| {
+            if world.hostile_in_view(m) { return Some(m.pos); }
+            world.known_enemy_camps().find(|c| Some(c.id) == m.camp_id).map(|c| c.center)
+        }),
         _ => None,
     }.or(quest.focus_pos)
 }
@@ -196,28 +199,16 @@ pub fn draw_active_quest_dialog(
     let Some(qid) = ui_state.active_quest_id else {
         return;
     };
-    let Some(quest) = world.campaigns.active_quests.iter().find(|q| q.id == qid) else {
+    let Some(quest) = world.campaigns.active_quests.iter().find(|q| q.id == qid && q.owner == owner) else {
         ui_state.active_quest_id = None;
         return;
     };
     let full_uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
     if let QuestObjective::DispatchSelection { mission } = quest.objective {
-        if owner == 0 {
-            dispatch::draw(ctx, tex, assets, world, ui_state, quest, mission, actions);
-        } else {
-            ui_state.active_quest_id = None;
-        }
+        dispatch::draw(ctx, tex, assets, world, ui_state, quest, mission, actions);
         return;
     }
     if matches!(quest.objective, QuestObjective::Deliver { .. } | QuestObjective::TownUpgradeTrial { .. }) {
-        let recipient = match quest.objective {
-            QuestObjective::TownUpgradeTrial { owner, .. } => owner,
-            _ => 0,
-        };
-        if owner != recipient {
-            ui_state.active_quest_id = None;
-            return;
-        }
         delivery::draw(ctx, tex, assets, world, ui_state, owner, quest, tool, actions);
         return;
     }
@@ -281,16 +272,16 @@ pub fn draw_active_quest_dialog(
             match &quest.objective {
                 QuestObjective::EndGoblinWar | QuestObjective::KhanChallenge => {
                     let khan = matches!(quest.objective, QuestObjective::KhanChallenge);
-                    let progress = if khan { world.khan_status() } else { world.expedition_progress() };
+                    let progress = if khan { world.khan_status(quest.owner) } else { world.expedition_progress(quest.owner) };
                     ui.label(RichText::new(progress).font(control_font(15.0)).color(Color32::from_rgb(255, 204, 93)));
                     let data = world.resources.vanilla.as_ref().unwrap();
                     let item = if khan {
-                        if let Some(leader) = world.khan_leader() && leader.hp > 0.0 && !world.hostile_at_truce(leader) {
+                        if let Some(leader) = world.khan_leader(quest.owner) && world.hostile_in_view(leader) && !world.hostile_at_truce(leader) {
                             ui.label(format!("首领生命值 {:.0} / {:.0}", leader.hp, leader.max_hp));
                             quest_parties(ui, tex, assets, world, ui_state, owner, actions, leader.pos, Some(leader.id), "进攻首领");
                         }
-                        let gong = world.challenge_gong();
-                        if let Some(id) = gong.and_then(|c| c.recipes[world.kingdom as usize]) {
+                        let gong = world.challenge_gong(quest.owner);
+                        if let Some(id) = gong.and_then(|c| c.recipes[world.player_kingdom(quest.owner) as usize]) {
                             let recipe = data.recipes.get(id);
                             let parts = recipe.ingredients.iter().map(|i| format!("{} × {}", i.display_label, i.count))
                                 .collect::<Vec<_>>().join("、");
@@ -321,8 +312,8 @@ pub fn draw_active_quest_dialog(
                     ui.label("采集邪根或击杀触手削弱 10 点，营火与巨蜥各 8 点，狼 5 点，腐化居民 4 点，盗虫 2 点。巨弩命中削弱 100 点。");
                 }
                 QuestObjective::DefeatCamp { camp_id, .. } => {
-                    let g = world.hostiles.iter().filter(|h| h.camp_id == Some(*camp_id) && h.hp > 0.0).count();
-                    let p = world.enemy_camps.iter().find(|c| c.id == *camp_id).map_or(0, |c| c.alive_props());
+                    let g = world.visible_camp_guards(*camp_id);
+                    let p = world.known_enemy_camps().find(|c| c.id == *camp_id).map_or(0, |c| c.alive_props());
                     if let Some((pos, minutes)) = world.scout_cage(*camp_id) {
                         let clock = format!("狼群将在 {} 小时 {:02} 分后醒来", minutes / 60, minutes % 60);
                         ui.label(RichText::new(clock).font(control_font(16.0)).color(Color32::from_rgb(255, 204, 93)));
@@ -330,7 +321,7 @@ pub fn draw_active_quest_dialog(
                         ui.add_space(6.0);
                     }
                     ui.label(
-                        RichText::new(format!("清剿目标：剩余敌军 {g} 名 · 营地建筑 {p} 处"))
+                        RichText::new(format!("清剿目标 · 可见守军 {g} 名 · 营地建筑 {p} 处"))
                             .font(control_font(15.0))
                             .color(Color32::from_rgb(255, 168, 92)),
                     );

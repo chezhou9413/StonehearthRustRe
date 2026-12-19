@@ -24,12 +24,12 @@ impl Progress {
 
 impl GameWorld {
     //战后按仍然摆放的各色锣筛选候选任务，再用任务边的权重选取一队。
-    pub(super) fn repeat_khan_raid(&mut self, rules: &Rules) {
+    pub(super) fn repeat_khan_raid(&mut self, owner: u8, rules: &Rules) {
         let mut choices = Vec::new();
         let mut total = 0;
         for tier in Tier::COLORS {
             let challenge = &rules.challenges[&tier];
-            if self.has_challenge_gong(&challenge.gong) {
+            if self.has_challenge_gong(owner, &challenge.gong) {
                 total += challenge.repeat_weight;
                 choices.push((tier, total));
             }
@@ -38,13 +38,13 @@ impl GameWorld {
         let draw = self.loot_count([1, total]);
         let (tier, _) = choices.into_iter().find(|&(_, end)| draw <= end).unwrap();
         let camp = &rules.camps[&tier];
-        if let Some(center) = self.campaign_camp_site(camp.distance, 1, &[]) {
-            self.launch_khan_raid(tier, center, None, rules);
+        if let Some(center) = self.campaign_camp_site(owner, camp.distance, 1, &[]) {
+            self.launch_khan_raid(owner, tier, center, None, rules);
         }
     }
 
     //守军从本营出发，战后挑战只创建来袭者，不复制营帐和宝箱。
-    fn launch_khan_raid(&mut self, tier: Tier, center: [f32; 3], camp: Option<u32>, rules: &Rules) {
+    fn launch_khan_raid(&mut self, owner: u8, tier: Tier, center: [f32; 3], camp: Option<u32>, rules: &Rules) {
         let config = &rules.challenges[&tier].raids;
         let total = config.choices.iter().map(|r| r.weight).sum();
         let mut draw = self.loot_count([1, total]);
@@ -62,46 +62,46 @@ impl GameWorld {
         let origin = Vec3::from_array(center).floor().as_ivec3();
         let destination = if let Some(range) = raid.pillage {
             let region = self.topology.region_of(origin);
-            let Some(goal) = self.pillage_site(0, range, &[region]) else {
+            let Some(goal) = self.pillage_site(owner, range, &[region]) else {
                 log::warn!("{}的来袭队伍无法抵达主城附近", rules.camps[&tier].name);
                 return;
             };
             goal
         } else { origin };
         let squad: Vec<_> = members.iter().map(|&(role, _)| kind(role)).collect();
-        let wave = self.spawn_town_squad(Some(0), center, &squad, squad.len());
-        self.place_khan_units(tier, wave, members, rules);
+        let wave = self.spawn_town_squad(Some(owner), center, &squad, squad.len());
+        self.place_khan_units(owner, tier, wave, members, rules);
         let thieves = raid.pillage.is_none();
-        if thieves { self.send_khan_thieves(wave, origin, camp); }
+        if thieves { self.send_khan_thieves(owner, wave, origin, camp); }
         let order = &self.resources.vanilla.as_ref().unwrap().tribute.aftermath.invasion;
-        self.campaigns.khan.raids.push(Expedition {
+        self.towns[owner as usize].story.khan.raids.push(Expedition {
             tier, index, thieves, cleanup: self.sim_time + config.cleanup * HOUR,
-            band: Warband::new(0, wave, destination, self.sim_time, order), leaving: Vec::new(),
+            band: Warband::new(owner, wave, destination, self.sim_time, order), leaving: Vec::new(),
         });
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
     //首批在答复时出发，后续按难度调整生成器间隔。已派出的队伍继续结算。
-    pub(super) fn step_khan_raids(&mut self, rules: &Rules, orders: &goblin_tribute::Rules) {
+    pub(super) fn step_khan_raids(&mut self, owner: u8, rules: &Rules, orders: &goblin_tribute::Rules) {
         let now = self.sim_time;
-        if self.campaigns.khan.raid_at.take_if(|at| now >= *at).is_some()
-            && let Stage::Challenge(tier) = self.campaigns.orc_war
-            && self.hostiles.iter().any(|h| Some(h.id) == self.campaigns.khan.boss && h.hp > 0.0)
-            && let Some(camp) = self.enemy_camps.iter().find(|c| Some(c.id) == self.campaigns.khan.camp) {
-            self.launch_khan_raid(tier, camp.center, Some(camp.id), rules);
+        if self.towns[owner as usize].story.khan.raid_at.take_if(|at| now >= *at).is_some()
+            && let Stage::Challenge(tier) = self.towns[owner as usize].story.orc_war
+            && self.hostiles.iter().any(|h| Some(h.id) == self.towns[owner as usize].story.khan.boss && h.hp > 0.0)
+            && let Some(camp) = self.enemy_camps.iter().find(|c| Some(c.id) == self.towns[owner as usize].story.khan.camp) {
+            self.launch_khan_raid(owner, tier, camp.center, Some(camp.id), rules);
             let config = &rules.challenges[&tier].raids;
-            self.campaigns.khan.sent += 1;
-            if self.campaigns.khan.sent < config.limit {
+            self.towns[owner as usize].story.khan.sent += 1;
+            if self.towns[owner as usize].story.khan.sent < config.limit {
                 let delay = if self.game_mode == GameModeKind::Hard {
                     config.delay.map(|h| (h * rules.hard_delay_modifier).round())
                 } else { config.delay };
-                self.campaigns.khan.raid_at = Some(self.khan_deadline(delay));
+                self.towns[owner as usize].story.khan.raid_at = Some(self.khan_deadline(delay));
             }
         }
-        if self.campaigns.khan.raids.is_empty() { return; }
-        let mut raids = std::mem::take(&mut self.campaigns.khan.raids);
+        if self.towns[owner as usize].story.khan.raids.is_empty() { return; }
+        let mut raids = std::mem::take(&mut self.towns[owner as usize].story.khan.raids);
         raids.retain_mut(|raid| raid.step(self, rules, orders));
-        self.campaigns.khan.raids = raids;
+        self.towns[owner as usize].story.khan.raids = raids;
     }
 }
 

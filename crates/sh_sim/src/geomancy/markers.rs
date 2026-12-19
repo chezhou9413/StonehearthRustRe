@@ -1,4 +1,4 @@
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 use sh_assets::vanilla::landmarks::LandmarkSpawn;
 
 use crate::{GameWorld, HarvestKind, scheduler::place_owned_resource};
@@ -40,11 +40,40 @@ impl GameWorld {
             };
             let yaw = (degrees as f32).to_radians();
             match spawn {
+                LandmarkSpawn::Ruin => {
+                    let ruin = spec.ruin.as_ref().expect("遗迹场景需要构件定义");
+                    let part = &ruin.rotations[(degrees / 90) as usize];
+                    let center = (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array();
+                    let camp = crate::EnemyCamp {
+                        id: self.alloc_entity_id(), owner, kind: crate::CampKind::Ruin(color),
+                        name: ruin.name.clone(), center, props: vec![crate::CampProp {
+                            qb_path: part.model.clone(), offset: [0.0; 3], yaw, scale: part.scale,
+                            hp: part.health, max_hp: part.health,
+                        }],
+                        raid_timer: 0.0, raid_interval: 0.0, crypt: None, peaceful_truce: false,
+                        reward_gold: 0, stores: Vec::new(), stolen_loot: Vec::new(),
+                    };
+                    camp.set_camp_piece(&mut self.terrain, &data, 0, true);
+                    self.campaigns.crypt_ruins.push(camp);
+                    changed = true;
+                }
+                LandmarkSpawn::Wolf { sight, health } => {
+                    let pos = (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array();
+                    let mut wolf = self.make_hostile(crate::MonsterKind::Wolf, pos, 0);
+                    wolf.yaw = yaw;
+                    wolf.hp = health;
+                    wolf.max_hp = health;
+                    wolf.guard = Some(crate::combat::Guard { leash: sight, leave: None });
+                    self.hostiles.push(wolf);
+                    changed = true;
+                }
                 LandmarkSpawn::Flora(species) => {
                     let flora = &data.landmarks.flora[usize::from(species)];
-                    let collision = flora.collision[(degrees / 90) as usize];
-                    let kind = HarvestKind::Flora { species, tree: flora.tree, collision };
-                    changed |= self.try_spawn_harvest_node(kind, cell, yaw, flora.scale);
+                    let kind = HarvestKind::flora(species, flora, yaw);
+                    if self.harvest_footprint_free(kind, cell) {
+                        self.insert_harvest_node(kind, cell, yaw, flora.scale);
+                        changed = true;
+                    }
                 }
                 LandmarkSpawn::Item(id) => {
                     place_owned_resource(self, id, cell, None, Some(owner));

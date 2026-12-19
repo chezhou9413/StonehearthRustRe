@@ -9,7 +9,7 @@ use crate::pathfinder::{FastSet, find_build_path, find_path_to_any};
 use crate::voxel_world::{CHUNK_SIZE, NAV_BUILT_SOLID, NAV_SCAFFOLD};
 
 mod routes;
-use routes::ExitRoutes;
+pub(super) use routes::ExitRoutes;
 
 //撤离信息只服务当前工地，不写入存档。
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -27,13 +27,14 @@ pub(super) struct Retreat {
 pub(super) enum Change<'a> {
     Close(&'a [IVec3]),
     Remove(IVec3),
+    Permanent(&'a FastSet<IVec3>),
 }
 
 impl Change<'_> {
     //只检查会封住当前通行格的施工批次。
     fn affects_path(self, t: &VoxelWorld) -> bool {
         match self {
-            Self::Remove(_) => true,
+            Self::Remove(_) | Self::Permanent(_) => true,
             Self::Close(cells) => cells.iter().any(|p| (0..=2).any(|dy| t.is_walkable(p.x, p.y - dy, p.z))),
         }
     }
@@ -41,9 +42,26 @@ impl Change<'_> {
     //撤板只影响板上站位，封墙还需扣除居民身体占用的净空。
     fn allows(self, t: &VoxelWorld, b: IVec3) -> bool {
         match self {
+            Self::Permanent(ladders) => t.walkable_after_teardown(b, ladders.contains(&b)),
             Self::Remove(p) => b != p + IVec3::Y,
             Self::Close(cells) => !cells.iter().any(|p| p.x == b.x && p.z == b.z
                 && (0..t.stand_clearance(b)).contains(&(p.y - b.y))),
+        }
+    }
+
+    //竣工后只有玩家搭设的固定木梯可以垂直通行。
+    fn ladder(self, t: &VoxelWorld, p: IVec3) -> bool {
+        match self {
+            Self::Permanent(ladders) => ladders.contains(&p),
+            _ => t.is_ladder(p.x, p.y, p.z),
+        }
+    }
+
+    //一次查询同时核对站位和施工后的净空。
+    fn walkable(self, t: &VoxelWorld, p: IVec3) -> bool {
+        match self {
+            Self::Permanent(_) => self.allows(t, p),
+            _ => t.is_walkable(p.x, p.y, p.z) && self.allows(t, p),
         }
     }
 }

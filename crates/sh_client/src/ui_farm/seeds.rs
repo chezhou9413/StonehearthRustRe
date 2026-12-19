@@ -55,7 +55,7 @@ pub(super) fn draw(
             ui.set_max_width(300.0);
             ui.strong(&name);
             ui.label(format!("使用一包{}品质的{}。本城所有农田都能选用该作物。", seed.quality.label(), item.display_name));
-            ui.label(format!("播种需要农夫 Lv.{}，解锁后不再消耗种子。", crop.level_requirement));
+            ui.label(format!("选种需要农夫 Lv.{}，解锁后播种不消耗种子。", crop.level_requirement));
             ui.weak("保留当前种植安排。");
         }) {
             ui.data_mut(|d| d.insert_temp(Id::new(FOCUS), seed.crop));

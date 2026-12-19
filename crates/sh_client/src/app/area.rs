@@ -49,7 +49,7 @@ impl RunningState {
             (hit.cell, IVec2::new(hit.cell.x, hit.cell.z), hit.normal)
         };
         let a = IVec2::new(start.x, start.z);
-        let b = clamped_marquee_end(self.tool, a, end);
+        let b = clamped_marquee_end(self, a, end);
         let b = match self.tool {
             ToolMode::Farm => self.world.farm_endpoint(a, b)?,
             ToolMode::Stockpile => self.world.stockpile_endpoint(start + IVec3::Y, b)?,
@@ -60,25 +60,26 @@ impl RunningState {
         let mut low = start.y;
         let mut high = start.y;
         if self.tool == ToolMode::MineTunnel {
-            //水平四格一段。竖直五格一层，侧面掘进时保留顶板。
-            let cell = a / 4;
-            let last = (b / 4).clamp(cell - IVec2::splat(9), cell + IVec2::splat(9));
-            min = cell.min(last) * 4;
-            max = cell.max(last) * 4 + IVec2::splat(3);
-            low = start.y.div_euclid(5) * 5;
-            high = low
-                + if normal.y != 0 && start.y % 5 == 4 {
-                    4
-                } else {
-                    3
-                };
+            //与矿脉共用整层的高度。只有从对齐的层顶向下挖时才移除顶板。
+            let rules = self.world.resources.construction_rules();
+            let width = rules.mine_cell_width;
+            let height = rules.mine_cell_height;
+            let span = IVec2::splat(rules.mine_max_length / width - 1);
+            let cell = a.div_euclid(IVec2::splat(width));
+            let last = b.div_euclid(IVec2::splat(width)).clamp(cell - span, cell + span);
+            min = cell.min(last) * width;
+            max = cell.max(last) * width + IVec2::splat(width - 1);
+            low = start.y.div_euclid(height) * height;
+            high = low + height - 1;
+            if normal.y == 0 || start.y != high { high -= 1; }
         } else if self.tool == ToolMode::MineCustom {
-            let width = self.mine_brush_width;
+            let limit = self.world.resources.construction_rules().mine_max_length;
+            let width = self.mine_brush_width.min(limit);
             let depth = self.ui_state.mine_custom_depth;
             high += if normal.y == 0 { (depth - 1) / 2 } else { 0 };
             low = high - depth + 1;
             for (axis, face) in [normal.x, normal.z].into_iter().enumerate() {
-                let n = ((max[axis] - min[axis] + width) / width).min(40 / width) * width;
+                let n = ((max[axis] - min[axis] + width) / width).min(limit / width) * width;
                 let ascending = b[axis] >= a[axis];
                 let offset = match face {
                     1 if ascending => width - 1,

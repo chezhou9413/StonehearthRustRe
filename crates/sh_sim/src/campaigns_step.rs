@@ -11,7 +11,7 @@ use crate::embark::{CitizenGender, GameModeKind};
 use crate::entity::{AnimState, Citizen, CitizenRace, CitizenTask, APPEARANCE_PRESETS};
 use crate::jobs::{JobId, WorkOrderFlags};
 use crate::resources::SimEvent;
-use crate::survival::{BubbleKind, compute_town_net_worth, upsert_thought};
+use crate::survival::{BubbleKind, upsert_thought};
 use crate::world::GameWorld;
 
 //营地编号、成员、回营点和任务指定的出发点。普通营地仍由集结点选取落脚格。
@@ -32,55 +32,40 @@ const P_REFUGEE: &str = "stonehearth/data/gm/campaigns/goblin_war/arcs/challenge
 const P_ERDENE: &str = "stonehearth/data/gm/campaigns/goblin_war/arcs/climax/ogo_invasion/encounters/images/erdene.png";
 
 impl GameWorld {
-    // 推送带原版 NPC 肖像与角色名的剧情弹窗公告
-    pub fn push_story_bulletin(
-        &mut self,
-        kind: BulletinKind,
-        title: String,
-        message: String,
-        speaker: &str,
-        portrait: &str,
-        ref_id: Option<u32>,
-        choices: Vec<String>,
-    ) {
-        self.campaigns.last_story_offer_day = self.calendar.total_day();
-        self.push_bulletin(kind, title, message, ref_id, choices);
-        if let Some(last) = self.bulletins.first_mut() {
-            last.speaker_name = Some(speaker.to_string());
-            last.portrait_path = Some(portrait.to_string());
-        }
-    }
-
     //开拓队在首个完整昼夜后才接收自发的支线任务和敌袭。
-    pub(crate) fn opening_day_complete(&self) -> bool {
-        self.is_camp_placed && (self.calendar.elapsed_days > 1
-            || (self.calendar.elapsed_days == 1 && self.calendar.hour >= 8.0))
+    pub(crate) fn opening_day_complete(&self, owner: u8) -> bool {
+        let age = self.calendar.elapsed_days.saturating_sub(self.town(owner).story.settled_day);
+        age > 1 || (age == 1 && self.calendar.hour >= 8.0)
     }
 
     //任务预算随战役状态存档，读档和切换速度都不会重复发出邀请。
-    pub(crate) fn can_offer_story(&self) -> bool {
-        self.opening_day_complete() && self.campaigns.last_story_offer_day != self.calendar.total_day()
+    pub(crate) fn can_offer_story(&self, owner: u8) -> bool {
+        self.opening_day_complete(owner) && self.town(owner).story.last_story_offer_day != self.calendar.total_day()
     }
 
     //在营地外围生成驻军。
-    pub fn spawn_enemy_camp(&mut self, kind: CampKind, custom_name: &str, dist: f32) -> Option<u32> {
-        if kind == CampKind::UndeadCrypt { return self.place_crypt(custom_name); }
+    pub fn spawn_enemy_camp(&mut self, owner: u8, kind: CampKind, custom_name: &str, dist: f32) -> Option<u32> {
+        if matches!(kind, CampKind::Ruin(_)) { return None; }
+        if kind == CampKind::UndeadCrypt { return self.place_crypt(owner, custom_name); }
         if kind == CampKind::GoblinWolfOutpost {
-            return self.place_scout_camp(custom_name, Some([dist as u32, (dist * 1.24).ceil() as u32]));
+            return self.place_scout_camp(owner, custom_name, Some([dist as u32, (dist * 1.24).ceil() as u32]));
         }
-        let Some(center) = self.encounter_origin(dist) else {
-            self.campaigns.last_story_offer_day = self.calendar.total_day();
+        let Some(center) = self.raid_origin(owner, dist) else {
+            self.town_mut(owner).story.last_story_offer_day = self.calendar.total_day();
             return None;
         };
-        Some(self.place_enemy_camp(kind, custom_name, center, kind.initial_garrison()))
+        let id = self.place_enemy_camp(owner, kind, custom_name, center, kind.initial_garrison());
+        self.scout_camp(id);
+        Some(id)
     }
 
     //首领事件按自己的队伍组成选择驻军，一般据点沿用预设。
-    pub(crate) fn place_enemy_camp(&mut self, kind: CampKind, custom_name: &str, center: [f32; 3],
+    pub(crate) fn place_enemy_camp(&mut self, owner: u8, kind: CampKind, custom_name: &str, center: [f32; 3],
         garrison: Vec<(MonsterKind, Option<&'static str>)>) -> u32 {
         let camp_id = self.alloc_entity_id();
         let props = kind.build_props();
         let reward_gold = match kind {
+            CampKind::Ruin(_) => unreachable!("遗迹不能作为敌营生成"),
             CampKind::GoblinRaidCamp => 280,
             CampKind::GoblinWolfOutpost => 320,
             CampKind::OgoInvasionCamp => 950,
@@ -93,6 +78,7 @@ impl GameWorld {
 
         self.enemy_camps.push(EnemyCamp {
             id: camp_id,
+            owner,
             kind,
             name: custom_name.to_string(),
             center,
@@ -108,11 +94,9 @@ impl GameWorld {
 
         self.wave_counter += 1;
         let wid = self.wave_counter;
-        let nw = self
-            .players
-            .first()
-            .map_or_else(|| compute_town_net_worth(self), |p| p.net_worth);
-        self.spawn_camp_treasure(kind, camp_id, center, nw, false);
+        let nw = self.town(owner).scores.net_worth();
+        let home = self.player_camp(owner);
+        self.spawn_camp_treasure(owner, kind, camp_id, center, nw, false);
         for (idx, (mk, cname)) in garrison.into_iter().enumerate() {
             let a = (idx as f32) * 1.25;
             let rad = if idx == 0 { 0.8 } else { 3.2 };
@@ -131,7 +115,7 @@ impl GameWorld {
                 id: mid,
                 kind: mk,
                 pos: [mx, my, mz],
-                yaw: (self.camp_center.x - mx).atan2(self.camp_center.z - mz),
+                yaw: (home.x - mx).atan2(home.z - mz),
                 hp: tuned_hp,
                 max_hp: tuned_hp,
                 attack_cd: 0.8,
@@ -139,7 +123,7 @@ impl GameWorld {
                 raiding: false,
                 spawn_pos: [mx, my, mz],
                 wave_id: wid,
-                target_town: None,
+                target_town: Some(owner),
                 camp_id: Some(camp_id),
                 healing_target: None,
                 custom_name: cname.map(str::to_string),
@@ -161,28 +145,52 @@ impl GameWorld {
 
     //每帧推进原版战役、城镇晋升邀约、北境狩猎与敌营结算。
     pub fn step_campaigns(&mut self, dt: f32) {
+        let mut online = [false; crate::MAX_TOWNS];
+        for p in self.players.iter().filter(|p| p.is_camp_placed) {
+            let town = &mut self.towns[p.player_id as usize];
+            if p.online {
+                online[p.player_id as usize] = true;
+                if let Some(at) = town.story.suspended_at.take() {
+                    town.resume_story(self.sim_time, self.calendar.hour, self.sim_time - at);
+                }
+            } else {
+                town.story.suspended_at.get_or_insert(self.sim_time);
+            }
+        }
         self.step_titan_crisis(dt);
         self.step_active_quests(dt);
-        self.step_ceremonies();
+        self.step_ceremonies(dt);
         self.step_town_bonuses();
         self.step_reembark_invitations();
         self.step_farewells();
-        self.step_story_visits(dt);
         self.step_town_story();
         self.step_northern_alliance_hunt();
-        self.step_amberstone();
 
         //据点各自派兵。主墓室控制亡灵事件，普通营地需同时清理守卫和构件。
         let mut cleared_camps: Vec<(u32, CampKind, String, [f32; 3], u32)> = Vec::new();
         let mut spawn_raiders: Vec<CampRaider> = Vec::new();
-        self.step_tribute(&mut spawn_raiders);
-        self.step_scout_warning();
-        self.step_scout_camps(dt, &mut spawn_raiders);
-        self.step_goblin_invasion();
-        self.step_orc_war();
-        self.step_wild(dt, &mut spawn_raiders);
-        self.step_crypts();
+        for i in 0..self.players.len() {
+            if !self.players[i].is_camp_placed { continue; }
+            let owner = self.players[i].player_id;
+            self.step_story_visits(owner, dt);
+            if !online[owner as usize] { continue; }
+            self.step_amberstone(owner);
+            self.step_tribute(owner, &mut spawn_raiders);
+            self.step_scout_warning(owner);
+            self.step_scout_camps(owner, dt, &mut spawn_raiders);
+            self.step_goblin_invasion(owner);
+            self.step_orc_war(owner);
+            self.step_wild(owner, dt, &mut spawn_raiders);
+        }
+        self.step_crypts(&online);
+        let mut defenders = [0; crate::MAX_TOWNS];
+        if !self.enemy_camps.is_empty() {
+            for h in &self.hostiles {
+                if let Some(owner) = h.target_town { defenders[owner as usize] += 1; }
+            }
+        }
         for camp in &mut self.enemy_camps {
+            if matches!(camp.kind, CampKind::Ruin(_)) { continue; }
             if camp.kind == CampKind::UndeadCrypt {
                 if camp.crypt.is_none() {
                     cleared_camps.push((camp.id, camp.kind, camp.name.clone(), camp.center, camp.reward_gold));
@@ -210,11 +218,11 @@ impl GameWorld {
                 continue;
             }
             if matches!(camp.kind, CampKind::TitanRift | CampKind::GoblinWolfOutpost | CampKind::Khan(_)) { continue; }
-            if !camp.peaceful_truce && self.game_mode != GameModeKind::Peaceful {
+            if online[camp.owner as usize] && !camp.peaceful_truce && self.game_mode != GameModeKind::Peaceful {
                 //酋长营地的袭扰由战役控制，不能叠加普通营地的无限出兵。
-                if alive_guards && self.campaigns.tribute.camp != Some(camp.id) {
+                if alive_guards && self.towns[camp.owner as usize].story.tribute.camp != Some(camp.id) {
                     camp.raid_timer += dt;
-                    if camp.raid_timer >= camp.raid_interval && self.hostiles.len() < 26 {
+                    if camp.raid_timer >= camp.raid_interval && defenders[camp.owner as usize] < 26 {
                         camp.raid_timer = 0.0;
                         spawn_raiders.push((camp.id, camp.kind.raid_unit(), camp.center, None));
                     }
@@ -222,15 +230,17 @@ impl GameWorld {
             }
         }
         //营地援军不借用最近一次挑战或外部袭击的波次。
-        if !spawn_raiders.is_empty() { self.wave_counter += 1; }
+        let mut last_camp = None;
         for (cid, mk, center, assigned) in spawn_raiders {
+            let Some(owner) = self.enemy_camps.iter().find(|c| c.id == cid).map(|c| c.owner) else { continue };
+            if last_camp != Some(cid) {
+                self.wave_counter += 1;
+                last_camp = Some(cid);
+            }
             let Some(pos) = assigned.or_else(|| self.formation_ground(center, 2.0, 2.0)) else { continue; };
             let mid = self.alloc_entity_id();
-            let template = assigned.and_then(|_| self.assign_raid_member(cid, mid, pos));
-            let nw = self
-                .players
-                .first()
-                .map_or_else(|| compute_town_net_worth(self), |p| p.net_worth);
+            let template = assigned.and_then(|_| self.assign_raid_member(owner, cid, mid, pos));
+            let nw = self.town(owner).scores.net_worth();
             let (tuned_hp, armor, stats) = self.monster_tuned_stats(mk, template.as_deref(), mid, nw);
             self.hostiles.push(HostileUnit {
                 id: mid,
@@ -244,7 +254,7 @@ impl GameWorld {
                 raiding: true,
                 spawn_pos: center,
                 wave_id: self.wave_counter,
-                target_town: assigned.map(|_| 0),
+                target_town: Some(owner),
                 camp_id: Some(cid),
                 healing_target: None,
                 custom_name: None,
@@ -262,45 +272,49 @@ impl GameWorld {
             });
         }
         //先登记当帧实际出发的队员，再更新命令和移除空队，避免清掉尚未完成登记的小队。
-        self.step_raid_orders();
+        for i in 0..self.players.len() {
+            let owner = self.players[i].player_id;
+            self.step_raid_orders(owner);
+        }
         for (cid, kind, name, center, reward) in cleared_camps {
             //退还营地保管的实物。墓室倒塌时，剩余构件留在原位，后续不再触发守卫和宝箱。
             let Some(index) = self.enemy_camps.iter().position(|c| c.id == cid) else { continue };
             let mut camp = self.enemy_camps.remove(index);
+            let owner = camp.owner;
             let stolen = std::mem::take(&mut camp.stolen_loot);
             if kind == CampKind::TitanRift { self.damage_titan(8.0); }
             if matches!(kind, CampKind::UndeadCrypt | CampKind::Wild(Kind::Scouts)) && camp.alive_props() > 0 {
                 self.campaigns.crypt_ruins.push(camp);
             }
-            let worth = self.players.first().map_or_else(|| compute_town_net_worth(self), |p| p.net_worth);
-            self.spawn_camp_treasure(kind, cid, center, worth, true);
+            let worth = self.town(owner).scores.net_worth();
+            self.spawn_camp_treasure(owner, kind, cid, center, worth, true);
             for item in stolen {
-                crate::scheduler::drop_carried(self, Vec3::from_array(center).floor().as_ivec3(), item);
+                crate::scheduler::drop_carried_for(self, Vec3::from_array(center).floor().as_ivec3(), item, Some(owner));
             }
             let quest_id = self.close_camp_quest(cid).unwrap_or(0);
-            self.set_player_gold(0, self.player_gold(0).saturating_add(reward));
-            self.campaigns.camps_cleared += 1;
+            self.set_player_gold(owner, self.player_gold(owner).saturating_add(reward));
+            self.town_mut(owner).story.camps_cleared += 1;
             self.events.push(SimEvent::Combat(crate::CombatEffect::Defeat {
                 pos: Vec3::from_array(center), actor: None,
             }));
             self.events.push(SimEvent::QuestCompleted {
-                owner: 0, quest_id,
+                owner, quest_id,
                 pos: Vec3::from_array(center),
                 is_epic: matches!(
                     kind,
                     CampKind::OgoInvasionCamp | CampKind::OrcWarchiefFortress
                 ),
             });
-            self.on_camp_cleared(kind, &name, reward);
+            self.on_camp_cleared(owner, kind, &name, reward);
             if !matches!(kind, CampKind::Khan(_)) { self.reveal_camp_treasure(cid); }
         }
     }
 
     //野外墓穴落地后登记任务，找不到合适的地面时不发送通知。
-    pub(crate) fn spawn_wild_crypt(&mut self) -> Option<u32> {
-        let camp_id = self.place_crypt(CampKind::UndeadCrypt.label())?;
+    pub(crate) fn spawn_wild_crypt(&mut self, owner: u8) -> Option<u32> {
+        let camp_id = self.place_crypt(owner, CampKind::UndeadCrypt.label())?;
         let bid = self.push_story_bulletin_at(
-            BulletinKind::Alert,
+            owner, BulletinKind::Alert,
             "荒野出现亡灵墓穴".into(),
             "荒野中发现了一座古老的墓穴。夜里会有骷髅和僵尸出没，天亮后它们会消散。攻击主墓室时要当心死灵法师和守卫。".into(),
             "营地哨兵",
@@ -322,8 +336,9 @@ impl GameWorld {
     }
 
     //敌方营地被剿灭后的剧情推进与奖励发放。
-    fn on_camp_cleared(&mut self, kind: CampKind, name: &str, reward_gold: u32) {
+    fn on_camp_cleared(&mut self, owner: u8, kind: CampKind, name: &str, reward_gold: u32) {
         match kind {
+            CampKind::Ruin(_) => {}
             CampKind::Wild(kind) => {
                 let message = match kind {
                     Kind::Thieves | Kind::Raiders => "营火已熄灭，营地不再派出袭扰队。存放的物资可以搬回城镇。",
@@ -331,10 +346,10 @@ impl GameWorld {
                     Kind::Chest => "巨僵尸已倒下，可以派居民去开箱了。",
                     _ => unreachable!("游荡队伍没有营地"),
                 };
-                self.push_bulletin(BulletinKind::LevelUp, name.into(), message.into(), None, Vec::new());
+                self.push_bulletin_for(owner, BulletinKind::LevelUp, name.into(), message.into(), None, Vec::new());
             }
             CampKind::UndeadCrypt => {
-                self.push_bulletin(
+                self.push_bulletin_for(owner,
                     BulletinKind::LevelUp,
                     "主墓室已被摧毁".into(),
                     "这座墓穴不会再出现新的亡灵。小心仍在附近的守卫。".into(),
@@ -342,36 +357,37 @@ impl GameWorld {
                 );
             }
             CampKind::GoblinRaidCamp => {
-                *self.crafted_items.entry("iron_ingot".into()).or_insert(0) += 4;
-                self.push_story_bulletin(
-                    BulletinKind::LevelUp,
+                self.give_town_gifts(owner, &[("stonehearth:refined:iron_ingot".into(), 4)], 0);
+                self.push_story_bulletin_at(
+                    owner, BulletinKind::LevelUp,
                     "胜利！哥布林掠夺营地已彻底剿灭".into(),
                     format!("酋长营地已清剿，获得 {reward_gold} 金币与 4 块精铁锭。"),
                     "先驱·埃尔德内",
                     P_ERDENE,
                     None,
                     Vec::new(),
+                    None,
                 );
             }
             CampKind::GoblinWolfOutpost => {
-                self.push_bulletin(BulletinKind::LevelUp, format!("已清剿{name}"),
+                self.push_bulletin_for(owner, BulletinKind::LevelUp, format!("已清剿{name}"),
                     format!("本座哨站已肃清，获得 {reward_gold} 金币。"), None, Vec::new());
             }
             //脚本生成的普通营地独立结算，不替代奥戈远征的结局。
             CampKind::OgoInvasionCamp => {
-                self.push_bulletin(BulletinKind::LevelUp, format!("已清剿{name}"),
+                self.push_bulletin_for(owner, BulletinKind::LevelUp, format!("已清剿{name}"),
                     format!("营地已经肃清，获得 {reward_gold} 金币。"), None, Vec::new());
             }
             CampKind::Khan(_) => {
-                self.push_bulletin(BulletinKind::LevelUp, format!("已清剿{name}"),
+                self.push_bulletin_for(owner, BulletinKind::LevelUp, format!("已清剿{name}"),
                     "营地剩余的守军和设施已被清除。".into(), None, Vec::new());
             }
             CampKind::TitanRift => {
-                self.push_bulletin(BulletinKind::LevelUp, "腐化传送营火已熄灭".into(),
+                self.push_bulletin_for(owner, BulletinKind::LevelUp, "腐化传送营火已熄灭".into(),
                     "这个据点无法再派出盗虫，泰坦失去了 8 点生命。".into(), None, Vec::new());
             }
             _ => {
-                self.push_bulletin(
+                self.push_bulletin_for(owner,
                     BulletinKind::LevelUp,
                     format!("已摧毁敌方据点：{name}"),
                     format!("成功肃清驻军并彻底夷平该据点建筑，缴获战利品 {reward_gold} 金币！"),
@@ -383,37 +399,32 @@ impl GameWorld {
     }
 
     //开发指令可直接在营地触发决战。
-    pub fn ring_orc_titan_gong(&mut self) {
-        self.summon_titan_at(None, self.camp_center, false);
+    pub fn ring_orc_titan_gong(&mut self, owner: u8) {
+        self.summon_titan_at(owner, None, self.player_camp(owner), false);
     }
 
     //风暴先到，泰坦在二十游戏分钟后出现在地图北侧或南侧。
-    pub(crate) fn summon_titan_at(&mut self, source: Option<u32>, pos: Vec3, slayer: bool) {
-        if matches!(self.campaigns.titan_gary, TitanGaryStage::Active | TitanGaryStage::Defeated) { return; }
-        self.campaigns.titan_gary = TitanGaryStage::Active;
-        self.campaigns.titan.summoner_id = source;
-        self.advance_gong_letter();
-        self.start_titan_crisis();
-        self.unlock_titan_wards(0);
+    pub(crate) fn summon_titan_at(&mut self, owner: u8, source: Option<u32>, pos: Vec3, slayer: bool) {
+        if self.campaigns.titan.owner.is_some() || self.titan_stage(owner) == TitanGaryStage::Defeated { return; }
+        self.start_titan_crisis(owner, source, pos);
         self.set_weather(crate::ecology::WeatherKind::Titanstorm);
         self.events.push(SimEvent::TitanSummoned { pos, slayer });
-        self.open_titan_quest(pos);
     }
 
     // 处理原版剧情分支选择（返回 true 表示已由战役引擎接管）
-    pub fn resolve_campaign_choice(&mut self, event_id: u32, choice_idx: u8) -> bool {
+    pub fn resolve_campaign_choice(&mut self, owner: u8, event_id: u32, choice_idx: u8) -> bool {
         match event_id {
-            EVT_AMBERSTONE_1 | 222..=229 | 233..=239 => self.answer_clan_dialog(event_id, choice_idx),
-            EVT_AMBERSTONE_CANCEL => self.cancel_charging(),
-            EVT_HESTIA => self.resolve_hestia_visit(choice_idx),
-            EVT_DRAGONBORN => self.resolve_dragonborn_visit(choice_idx),
-            EVT_TITAN_GONG_PROMPT => self.advance_gong_letter(),
+            EVT_AMBERSTONE_1 | 222..=229 | 233..=239 => self.answer_clan_dialog(owner, event_id, choice_idx),
+            EVT_AMBERSTONE_CANCEL => self.cancel_charging(owner),
+            EVT_HESTIA => self.resolve_hestia_visit(owner, choice_idx),
+            EVT_DRAGONBORN => self.resolve_dragonborn_visit(owner, choice_idx),
+            EVT_TITAN_GONG_PROMPT => self.advance_gong_letter(owner),
             _ => false,
         }
     }
 
     //定居事件按原版 3∶3∶2 的权重生成石匠、弓箭手或工人。
-    pub(crate) fn spawn_rabbit_clan_ally(&mut self, name: &str) -> (u32, String) {
+    pub(crate) fn spawn_rabbit_clan_ally(&mut self, owner: u8, name: &str) -> (u32, String) {
         let (job, level) = match self.next_rand_u32() % 8 {
             0..=2 => (JobId::Mason, 5),
             3..=5 => (JobId::Archer, 5),
@@ -425,20 +436,22 @@ impl GameWorld {
             mind_min: 2, mind_max: 7, body_min: if worker { 3 } else { 1 }, body_max: 4,
             spirit_min: if worker { 3 } else { 1 }, spirit_max: 7,
         };
-        self.add_rabbit_ally(name, job, level, limits)
+        self.add_rabbit_ally(owner, name, job, level, limits)
     }
 
     //按邀请指定的职业和属性分布迎接一名氏族居民。
-    pub(crate) fn add_rabbit_ally(&mut self, name: &str, job: JobId, level: u8,
+    pub(crate) fn add_rabbit_ally(&mut self, owner: u8, name: &str, job: JobId, level: u8,
         limits: sh_assets::vanilla::crops_ecology::AttrDistribution) -> (u32, String) {
         let (mind, body, spirit) = crate::embark::roll_attributes(limits, || self.next_rand_u32());
         let id = self.alloc_entity_id();
-        let cx = self.camp_center.x as i32;
-        let cz = self.camp_center.z as i32;
+        let center = self.player_camp(owner);
+        let kingdom = self.player_kingdom(owner);
+        let cx = center.x as i32;
+        let cz = center.z as i32;
         let cy = self.terrain.surface_y(cx, cz).unwrap_or(13) + 1;
         let r = self.next_rand_u32();
         let gender = if r % 2 == 0 { CitizenGender::Female } else { CitizenGender::Male };
-        let name = if name.is_empty() { self.roll_kingdom_citizen_name(self.kingdom, gender) } else { name.to_owned() };
+        let name = if name.is_empty() { self.roll_kingdom_citizen_name(kingdom, gender) } else { name.to_owned() };
         let (traits, extra_traits) = self.immigrant_traits(gender);
         let work_speed = 1.0;
         let move_speed = crate::embark::RosterMember::move_speed_for_body(body);
@@ -447,11 +460,11 @@ impl GameWorld {
         hist[job.index()] = level;
         let mut c = Citizen {
             id,
-            owner: 0,
+            owner,
             name: name.to_string(),
             role: job.label().to_string(),
             race: CitizenRace::Rabbit,
-            outfit_style: Self::default_kingdom_outfit(self.kingdom),
+            outfit_style: Self::default_kingdom_outfit(kingdom),
             job,
             job_level: level,
             job_xp: 0.0,
@@ -532,7 +545,7 @@ impl GameWorld {
             courage_pulse: None,
             tonic_cd_hours: 0.0,
         };
-        if let Some((cell, pos)) = self.town_arrival(0) {
+        if let Some((cell, pos)) = self.town_arrival(owner) {
             c.home_cell = cell.floor().as_ivec3();
             c.pos = pos;
         }

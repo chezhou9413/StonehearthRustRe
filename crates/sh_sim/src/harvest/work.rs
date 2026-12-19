@@ -20,16 +20,16 @@ impl GameWorld {
     pub(crate) fn step_harvest(&mut self, i: usize, idx: usize, elapsed: f32, dt: f32) -> bool {
         let node = &self.harvest_nodes[idx];
         let (node_id, kind, pos) = (node.id, node.kind, node.pos);
-        let (anim, tool, frames, speed) = if kind.uses_chop_anim() {
-            (AnimState::Chop, Some(HeldTool::Axe), 35.0, 1.0)
+        let (anim, tool, duration, speed) = if kind.uses_chop_anim() {
+            (AnimState::Chop, Some(HeldTool::Axe), 35.0 / 30.0, 1.0)
         } else if kind.uses_pickaxe() {
-            (AnimState::Work, Some(HeldTool::Pickaxe), 24.0, 2.0)
+            let rules = self.resources.construction_rules();
+            (AnimState::Work, Some(HeldTool::Pickaxe), rules.mine_duration, rules.mine_speed)
         } else {
-            (AnimState::Fiddle, None, 100.0, 1.0)
+            (AnimState::Fiddle, None, 100.0 / 30.0, 1.0)
         };
         let worker = &self.citizens[i];
         let now = elapsed + dt * worker.effective_work_speed(&self.resources);
-        let duration = frames / (30.0 * speed);
         //到达和真正收取时复核落脚点，封路或地形变化后不能隔墙继续清障。
         if (elapsed == 0.0 || now >= duration)
             && !crate::scheduler::collect_adjacent_cells_for_node(&self.terrain, node).contains(&worker.cell_pos()) {
@@ -43,7 +43,9 @@ impl GameWorld {
         worker.held_tool = tool;
         worker.anim_time = now * speed;
         if (kind.uses_chop_anim() && elapsed < 0.2 && now >= 0.2) || (kind.uses_pickaxe() && now >= duration) {
-            self.events.push(SimEvent::HarvestHit { pos: worker.pos, yaw: worker.yaw, citizen_id: worker.id, kind });
+            self.events.push(SimEvent::HarvestHit {
+                pos: worker.pos, yaw: worker.yaw, citizen_id: worker.id, pickaxe: kind.uses_pickaxe(),
+            });
         }
         if now < duration {
             worker.task = CitizenTask::Harvest { node_id, swing_timer: now };
@@ -80,7 +82,7 @@ impl GameWorld {
             self.events.push(SimEvent::ItemPickedUp { pos });
         } else {
             let berry_sound = kind.landscape(&self.resources, self.biome).is_some_and(|e| e.berry_sound);
-            self.events.push(SimEvent::HarvestComplete { pos, kind, berry_sound });
+            self.events.push(SimEvent::HarvestComplete { owner: self.citizens[i].work_player(), pos, kind, berry_sound });
         }
         let remove = uproot || node.clear_permanently || node.renewal_period.is_none();
         if let Some(period) = node.renewal_period.filter(|_| !remove) {
@@ -120,11 +122,16 @@ impl GameWorld {
         let renewable = node.renewal_period.is_some();
         //普通植株和地标共用完整的掉落组，概率产物和固定产物分别落地。
         let resources = self.resources.clone();
+        let mut first = None;
         if let Some(table) = kind.landscape(&resources, self.biome).and_then(|e| e.loot.as_ref()) {
             let (items, _) = self.draw_owned_loot(owner, table);
+            first = items.first().copied();
             self.drop_gathered_items(owner, stand, items);
         }
-        let Some(item) = kind.drop_resource(&self.resources, self.biome) else { return 1.0; };
+        let Some(item) = kind.drop_resource(&self.resources, self.biome) else {
+            if renewable && let Some(item) = first { self.extra_renewable_product(i, item); }
+            return 1.0;
+        };
         let p = if renewable {
             if self.terrain.get(stand.x, stand.y, stand.z).is_air() && self.harvest_space_free(stand) { stand }
             else { self.harvest_drop_cell(stand, 0, 2) }
@@ -132,11 +139,23 @@ impl GameWorld {
             self.harvest_drop_cell(stand, 0, 4)
         };
         place_owned_resource(self, item, p, None, Some(owner));
+        if renewable { self.extra_renewable_product(i, item); }
         if kind.is_tree() && self.town(owner).has_banner(TownBannerBuff::Vitality)
             && self.resources.get(item).meta.material_mask.intersects(MaterialMask(MaterialMask::WOOD)) {
             1.0 / 1.3333
         } else {
             1.0
+        }
+    }
+
+    //牧羊人的额外收获复制本次得到的单件主产物，不重复抽取伴生物。
+    pub(crate) fn extra_renewable_product(&mut self, worker: usize, item: crate::ResourceId) {
+        let c = &self.citizens[worker];
+        if !self.job_benefits(c).extra_harvest { return; }
+        let (owner, stand) = (c.owner, c.cell_pos());
+        for _ in 1..self.resources.careers.abundant_shearing {
+            let cell = self.harvest_drop_cell(stand, 1, 5);
+            place_owned_resource(self, item, cell, None, Some(owner));
         }
     }
 
@@ -160,8 +179,8 @@ impl GameWorld {
     //已经检查过站位，落货时再避开植株、散货和仓位。
     fn harvest_space_free(&self, p: IVec3) -> bool {
         !self.is_plot_blocked_by_obstacle(p)
+            && !self.stockpile_lookup.contains_key(&p)
             && !self.dropped_items.iter().any(|d| d.cell == p)
-            && !self.stockpile_slots.iter().any(|s| s.cell == p)
     }
 
     //在工人能到达的同层地面上按产物范围分散放置，避开正在施工的格子。

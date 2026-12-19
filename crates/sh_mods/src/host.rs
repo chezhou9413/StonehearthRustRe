@@ -308,13 +308,13 @@ impl Pending {
                 }
                 Command::Drop(id, count) => w.mod_supplies(owner, id, count),
                 Command::Season(s) => w.set_season(s),
-                Command::Citizen(name, role) => if w.spawn_single_citizen(name, role).is_none() {
+                Command::Citizen(name, role) => if w.spawn_single_citizen(owner, name, role).is_none() {
                     log::error!("原生模组请求招募居民，营地没有可用落点");
                 },
-                Command::Camp(kind, name) => if w.spawn_enemy_camp(kind, &name, 46.0).is_none() {
+                Command::Camp(kind, name) => if w.spawn_enemy_camp(owner, kind, &name, 46.0).is_none() {
                     log::error!("原生模组请求生成营地，地图没有可用落点");
                 },
-                Command::Gong => w.ring_orc_titan_gong(),
+                Command::Gong => w.ring_orc_titan_gong(owner),
             }
         }
         true

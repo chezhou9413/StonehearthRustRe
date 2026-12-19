@@ -65,7 +65,7 @@ impl AssetPaths {
             let pack = detect_game_pack();
             if let Some(path) = &pack {
                 log::info!("自动发现只读资源包 {}", path.display());
-            } else if root.join("assets/base/manifest.json").is_file() {
+            } else if root.join("assets/base/data/rigs").is_dir() {
                 log::info!("使用本机提供的项目基础目录");
             } else {
                 return Err(AssetError::Mount("未找到 stonehearth.smod，请在 asset_paths.json 中配置 game_assets，或使用 --game-assets 指定安装目录".into()));

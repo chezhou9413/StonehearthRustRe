@@ -38,6 +38,15 @@ pub(super) struct Scouts {
     pub(super) letters: Letters,
 }
 
+impl Scouts {
+    //狼笼开启和下一座哨站的派发均按剩余时长恢复。
+    pub(super) fn resume(&mut self, elapsed: f32) {
+        if let Some(at) = &mut self.next_at { *at += elapsed; }
+        for cage in &mut self.cages { cage.wake_at += elapsed; }
+        self.letters.resume(elapsed);
+    }
+}
+
 //读包时确定部件顺序，场景、受击和落物使用相同坐标。
 pub(crate) fn prop(spec: &Piece) -> CampProp {
     CampProp {
@@ -57,9 +66,10 @@ pub(crate) fn footprint(piece: &Piece) -> (IVec2, IVec2) {
 impl GameWorld {
     //开发指令清场时同步撤下休眠狼、逃离动作和哨站任务。
     pub(crate) fn clear_scout_cages(&mut self) {
-        let state = &mut self.campaigns.tribute.scouts;
-        state.cages.clear();
-        state.fleeing.clear();
+        for town in &mut self.towns {
+            town.story.tribute.scouts.cages.clear();
+            town.story.tribute.scouts.fleeing.clear();
+        }
         let ids: Vec<_> = self.enemy_camps.iter().filter(|c| c.kind == CampKind::GoblinWolfOutpost)
             .map(|c| c.id).collect();
         for id in ids { self.close_camp_quest(id); }
@@ -67,14 +77,14 @@ impl GameWorld {
 
     //任务窗口、进攻指令与头顶倒计时共用实际狼笼的格心和剩余分钟。
     pub fn scout_cage(&self, id: u32) -> Option<([f32; 3], u32)> {
-        let cage = self.campaigns.tribute.scouts.cages.iter().find(|c| c.camp == id)?;
+        let cage = self.towns.iter().flat_map(|town| &town.story.tribute.scouts.cages).find(|c| c.camp == id)?;
         let minutes = (cage.wake_at - self.sim_time).max(0.0) * 60.0 / SIM_SECONDS_PER_HOUR;
         Some((cage.position, minutes.ceil() as u32))
     }
 
     //普通攻移只在旗帜紧邻尚未开启的笼子时优先攻击该构件。
     pub(crate) fn ordered_cage(&self, flag: Vec3) -> Option<(&EnemyCamp, usize)> {
-        let cage = self.campaigns.tribute.scouts.cages.iter()
+        let cage = self.towns.iter().flat_map(|town| &town.story.tribute.scouts.cages)
             .find(|c| Vec3::from_array(c.position).distance_squared(flag) <= 1.0)?;
         let camp = self.enemy_camps.iter().find(|c| c.id == cage.camp && !c.peaceful_truce)?;
         Some((camp, CAGE))
@@ -82,60 +92,53 @@ impl GameWorld {
 
     //只向渲染器公开休眠和离场的姿态，出击的狼按普通战斗单位渲染。
     pub fn scout_wolves(&self) -> impl Iterator<Item = ([f32; 3], f32, bool)> + '_ {
-        let state = &self.campaigns.tribute.scouts;
-        let sleeping = state.cages.iter().flat_map(|c| c.wolves.iter().enumerate()
-            .map(|(i, &p)| (p, i as f32 * 2.4, true)));
-        sleeping.chain(state.fleeing.iter().map(|w| (w.pos, w.yaw, false)))
-    }
-
-    //在原版距离内寻找不重叠且各个目标都能从城镇步行到达的地面。
-    pub(crate) fn campaign_camp_site(&mut self, distance: [u32; 2], radius: u32, pieces: &[[i32; 2]]) -> Option<[f32; 3]> {
-        self.find_camp_site(distance, radius, pieces, |_, _| true)
-    }
-
-    //特殊营地在同一次选址中检查整块地面，跳过不合适的候选位置。
-    pub(crate) fn find_camp_site(&mut self, distance: [u32; 2], radius: u32, pieces: &[[i32; 2]],
-        accepts: impl Fn(&Self, IVec3) -> bool) -> Option<[f32; 3]> {
-        self.topology.ensure_fresh(&mut self.terrain);
-        let regions: Vec<_> = self.citizens.iter().filter(|c| c.owner == 0 && !c.is_incapacitated())
-            .map(|c| self.topology.region_of(c.cell_pos())).collect();
-        if regions.is_empty() { return None; }
-        let [near, far] = distance.map(|n| n as i32);
-        let home = self.camp_center.floor().as_ivec3();
-        self.placement_cells(home, 0, far).find_map(|p| {
-            let dist = (p - home).length_squared();
-            if dist < near * near || dist > far * far { return None; }
-            let (origin, region) = self.encounter_ground(p.x, p.z)?;
-            let center = Vec3::from_array(origin);
-            if !regions.contains(&region) || self.enemy_camps.iter().any(|c|
-                center.distance_squared(Vec3::from_array(c.center)) < (2.0 * radius as f32).powi(2))
-                || self.players.iter().filter(|t| t.is_camp_placed).any(|t|
-                    center.distance_squared(Vec3::from_array(t.camp_center)) < (near as f32).powi(2)) {
-                return None;
-            }
-            for &[x, z] in pieces {
-                let (pos, r) = self.encounter_ground(p.x + x, p.z + z)?;
-                let cell = Vec3::from_array(pos).floor().as_ivec3();
-                if r != region || self.is_plot_blocked_by_obstacle(cell)
-                    || self.stockpile_lookup.contains_key(&cell) { return None; }
-            }
-            accepts(self, p).then_some(origin)
+        self.towns.iter().flat_map(|town| {
+            let state = &town.story.tribute.scouts;
+            let sleeping = state.cages.iter().flat_map(|c| c.wolves.iter().enumerate()
+                .map(|(i, &p)| (p, i as f32 * 2.4, true)));
+            sleeping.chain(state.fleeing.iter().map(|w| (w.pos, w.yaw, false)))
         })
     }
 
+    //在原版距离内寻找不重叠且各个目标都能从城镇步行到达的地面。
+    pub(crate) fn campaign_camp_site(&mut self, owner: u8, distance: [u32; 2], radius: u32, pieces: &[[i32; 2]]) -> Option<[f32; 3]> {
+        self.find_camp_site(owner, distance, radius, pieces, |_, _| true)
+    }
+
+    //特殊营地在同一次选址中检查整块地面，跳过不合适的候选位置。
+    pub(crate) fn find_camp_site(&mut self, owner: u8, distance: [u32; 2], radius: u32, pieces: &[[i32; 2]],
+        accepts: impl Fn(&Self, IVec3) -> bool) -> Option<[f32; 3]> {
+        let spread = pieces.iter().fold(radius as i32, |r, &[x, z]| r.max(x.abs()).max(z.abs()));
+        let cell = self.outside_town(owner, distance.map(|n| n as i32), spread, |world, p, region| {
+            let center = p.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+            if world.enemy_camps.iter().any(|c|
+                center.distance_squared(Vec3::from_array(c.center)) < (2.0 * radius as f32).powi(2)) {
+                return false;
+            }
+            for &[x, z] in pieces {
+                let Some((pos, r)) = world.encounter_ground(p.x + x, p.z + z) else { return false; };
+                let cell = Vec3::from_array(pos).floor().as_ivec3();
+                if r != region || world.is_plot_blocked_by_obstacle(cell)
+                    || world.stockpile_lookup.contains_key(&cell) { return false; }
+            }
+            accepts(world, p)
+        })?;
+        Some((cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array())
+    }
+
     //狼笼、帐篷和火塘各自需要一块平整地面，允许三处的海拔不同。
-    fn scout_site(&mut self, spec: &Outpost, distance: [u32; 2]) -> Option<[f32; 3]> {
+    fn scout_site(&mut self, owner: u8, spec: &Outpost, distance: [u32; 2]) -> Option<[f32; 3]> {
         let [cx, cz] = spec.cage.offset;
         let [tx, tz] = spec.trainer_offset;
         let pieces = [spec.cage.offset, spec.fire.offset, spec.tent.offset, [cx + tx, cz + tz]];
         let plots = spec.pieces().map(footprint);
-        self.camp_on_plots(distance, spec.radius, &pieces, &plots)
+        self.camp_on_plots(owner, distance, spec.radius, &pieces, &plots)
     }
 
     //不同营地的火塘共用与狼笼相同的地面、占地和堆场检查。
-    pub(crate) fn camp_on_plots(&mut self, distance: [u32; 2], radius: u32, pieces: &[[i32; 2]],
+    pub(crate) fn camp_on_plots(&mut self, owner: u8, distance: [u32; 2], radius: u32, pieces: &[[i32; 2]],
         plots: &[(IVec2, IVec2)]) -> Option<[f32; 3]> {
-        self.find_camp_site(distance, radius, pieces, |world, p| {
+        self.find_camp_site(owner, distance, radius, pieces, |world, p| {
             plots.iter().all(|&(lo, hi)| {
                 let Some(y) = world.terrain.surface_y(p.x + lo.x, p.z + lo.y) else { return false };
                 (p.z + lo.y..p.z + hi.y).all(|z| (p.x + lo.x..p.x + hi.x).all(|x| {
@@ -162,11 +165,11 @@ impl GameWorld {
     }
 
     //先确定全部驻军与笼内狼的位置，无法安置时不产生半座据点。
-    pub(crate) fn place_scout_camp(&mut self, name: &str, distance: Option<[u32; 2]>) -> Option<u32> {
+    pub(crate) fn place_scout_camp(&mut self, owner: u8, name: &str, distance: Option<[u32; 2]>) -> Option<u32> {
         let data = self.resources.vanilla.clone()?;
         let rules = &data.tribute.aftermath;
         let spec = &rules.outpost;
-        let center = self.scout_site(spec, distance.unwrap_or(spec.distance))?;
+        let center = self.scout_site(owner, spec, distance.unwrap_or(spec.distance))?;
         let workers = self.loot_count(spec.workers);
         let count = self.loot_count(spec.wolves);
         let [cx, cz] = spec.cage.offset;
@@ -185,7 +188,7 @@ impl GameWorld {
         let mut units = vec![(MonsterKind::GoblinWorker, None); guards.len()];
         units.push((MonsterKind::GoblinWolfTrainer, None));
         guards.push(trainer);
-        let id = self.place_enemy_camp(CampKind::GoblinWolfOutpost, name, center, units);
+        let id = self.place_enemy_camp(owner, CampKind::GoblinWolfOutpost, name, center, units);
         for (h, pos) in self.hostiles.iter_mut().filter(|h| h.camp_id == Some(id)).zip(guards) {
             h.pos = pos;
             h.spawn_pos = pos;
@@ -195,9 +198,10 @@ impl GameWorld {
         camp.install_layout(&mut self.terrain, &data);
         let position = camp.prop_world_pos(&self.terrain, CAGE).to_array();
         let wake_at = self.sim_time + rules.wake_hours * SIM_SECONDS_PER_HOUR;
-        self.campaigns.tribute.scouts.cages.push(Cage { camp: id, position, wake_at, wolves });
+        self.towns[owner as usize].story.tribute.scouts.cages.push(Cage { camp: id, position, wake_at, wolves });
         self.install_raid_stores(id, &[spec.store.clone(), spec.firewood.clone()]);
-        let (speaker, portrait) = self.faction_herald_identity(0);
+        self.scout_camp(id);
+        let (speaker, portrait) = self.faction_herald_identity(owner);
         self.register_camp_quest(id, &format!("goblin_act2_{id}"), name.into(),
             "抢在狼群醒来前打破狼笼。帐篷和驯狼师身上都能找到破笛。".into(), speaker, portrait, None);
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -210,29 +214,30 @@ impl GameWorld {
         if camp.kind != CampKind::GoblinWolfOutpost { return; }
         let pos = camp.prop_world_pos(&self.terrain, pi);
         let id = camp.id;
+        let owner = camp.owner;
         let data = self.resources.vanilla.clone().unwrap();
         self.events.push(SimEvent::ObjectDestroyed { pos });
         if pi == TENT {
-            self.drop_campaign_loot(0, &data.tribute.aftermath.outpost.tent_loot, pos);
+            self.drop_campaign_loot(owner, &data.tribute.aftermath.outpost.tent_loot, pos);
         } else if pi == CAGE {
-            let state = &mut self.campaigns.tribute.scouts;
+            let state = &mut self.towns[owner as usize].story.tribute.scouts;
             let Some(i) = state.cages.iter().position(|c| c.camp == id) else { return };
             let cage = state.cages.swap_remove(i);
             self.release_raid_stores(id);
             self.topology.ensure_fresh(&mut self.terrain);
             for start in cage.wolves {
                 let cell = Vec3::from_array(start).floor().as_ivec3();
-                let goal = self.raid_exit(cell, &data.tribute);
+                let goal = self.raid_exit(owner, cell, &data.tribute);
                 let path = find_path_hostile(&self.terrain, cell, goal).unwrap_or_default().into();
-                self.campaigns.tribute.scouts.fleeing.push(Refugee { pos: start, yaw: 0.0, path });
+                self.towns[owner as usize].story.tribute.scouts.fleeing.push(Refugee { pos: start, yaw: 0.0, path });
             }
-            self.post_scout_letter(Story::Escape, cage.position, None);
+            self.post_scout_letter(owner, Story::Escape, cage.position, None);
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
     //计时到期撤走驯狼师并释放原先的狼，移除动作不进入击杀奖励。
-    fn wake_scout_wolves(&mut self, cage: Cage, waves: &mut Vec<CampRaider>) {
+    fn wake_scout_wolves(&mut self, owner: u8, cage: Cage, waves: &mut Vec<CampRaider>) {
         let Some(camp) = self.enemy_camps.iter_mut().find(|c| c.id == cage.camp) else { return };
         let center = camp.center;
         let data = self.resources.vanilla.clone().expect("哨站需要战役数据");
@@ -247,14 +252,14 @@ impl GameWorld {
             false
         });
         self.release_raid_stores(cage.camp);
-        self.new_raid_party(cage.camp, super::mission::Source::Outpost, data.tribute.cleanup_hours);
+        self.new_raid_party(owner, cage.camp, super::mission::Source::Outpost, data.tribute.cleanup_hours);
         waves.extend(cage.wolves.into_iter().map(|pos| (cage.camp, MonsterKind::GoblinWolf, center, Some(pos))));
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
     //推进逃离、唤醒、建营和各条来信的独立时钟。
-    pub(crate) fn step_scout_camps(&mut self, dt: f32, waves: &mut Vec<CampRaider>) {
-        let state = &mut self.campaigns.tribute.scouts;
+    pub(crate) fn step_scout_camps(&mut self, owner: u8, dt: f32, waves: &mut Vec<CampRaider>) {
+        let state = &mut self.towns[owner as usize].story.tribute.scouts;
         let speed = if state.fleeing.is_empty() { 0.0 } else {
             let data = self.resources.vanilla.as_ref().expect("前锋营地需要怪物模板");
             let key = &data.tribute.aftermath.outpost.tame_template;
@@ -266,33 +271,33 @@ impl GameWorld {
             self.events.push(SimEvent::GoblinDeparted { pos: Vec3::from_array(w.pos) });
             false
         });
-        while let Some(i) = self.campaigns.tribute.scouts.cages.iter().position(|c| self.sim_time >= c.wake_at) {
-            let cage = self.campaigns.tribute.scouts.cages.swap_remove(i);
-            self.wake_scout_wolves(cage, waves);
+        while let Some(i) = self.towns[owner as usize].story.tribute.scouts.cages.iter().position(|c| self.sim_time >= c.wake_at) {
+            let cage = self.towns[owner as usize].story.tribute.scouts.cages.swap_remove(i);
+            self.wake_scout_wolves(owner, cage, waves);
         }
-        let state = &self.campaigns.tribute.scouts;
+        let state = &self.towns[owner as usize].story.tribute.scouts;
         let place = self.game_mode != GameModeKind::Peaceful && state.next_at.is_some_and(|t| t <= self.sim_time);
         let mail = state.letters.due(self.sim_time);
         if !place && !mail { return; }
         let Some(data) = self.resources.vanilla.clone() else { return };
         let rules = &data.tribute.aftermath;
-        if mail { self.step_scout_letters(rules); }
+        if mail { self.step_scout_letters(owner, rules); }
         if !place { return; }
-        let n = self.campaigns.tribute.scouts.spawned + 1;
+        let n = self.towns[owner as usize].story.tribute.scouts.spawned + 1;
         let name = format!("前锋狼笼哨站 {n} / {}", rules.camp_count);
-        let Some(id) = self.place_scout_camp(&name, None) else {
+        let Some(id) = self.place_scout_camp(owner, &name, None) else {
             log::warn!("前锋哨站 {n} 没有可连通的驻地，等下次战役检查");
-            self.campaigns.tribute.scouts.next_at = Some(self.sim_time + data.tribute.check_hours * SIM_SECONDS_PER_HOUR);
+            self.towns[owner as usize].story.tribute.scouts.next_at = Some(self.sim_time + data.tribute.check_hours * SIM_SECONDS_PER_HOUR);
             return;
         };
-        self.campaigns.goblin_war = GoblinWarStage::ForwardScoutsActive;
+        self.towns[owner as usize].story.goblin_war = GoblinWarStage::ForwardScoutsActive;
         let [base, extra] = rules.interval;
         let next = (n < rules.camp_count).then(|| self.sim_time + (base + self.next_rand_f32() * extra) * SIM_SECONDS_PER_HOUR);
-        let state = &mut self.campaigns.tribute.scouts;
+        let state = &mut self.towns[owner as usize].story.tribute.scouts;
         state.spawned = n;
         state.next_at = next;
-        if next.is_none() { self.finish_scout_wave(rules); }
-        self.scout_hint(self.scout_cage(id).unwrap().0, rules);
+        if next.is_none() { self.finish_scout_wave(owner, rules); }
+        self.scout_hint(owner, self.scout_cage(id).unwrap().0, rules);
     }
 
 }

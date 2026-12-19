@@ -48,8 +48,8 @@ impl Citizen {
         }
         let rules = &world.resources.sleep_rules().rescue;
         let (left, duration) = match self.task {
-            CitizenTask::Rescue { stage, remaining, .. } => {
-                (remaining, if stage == 0 { rules.pickup_seconds } else { rules.putdown_seconds })
+            CitizenTask::Rescue { stage, bed_id, remaining, .. } => {
+                (remaining, if stage == 0 { rules.pickup_seconds } else { rules.lowering_seconds(bed_id.is_some()) })
             }
             CitizenTask::HealPatient { pickup: None, remaining, .. } if self.anim_state == AnimState::Fiddle => {
                 (remaining, self.treatment_duration(world, self.carrying?))
@@ -110,33 +110,30 @@ impl GameWorld {
         let start = rules.rest_when_injured;
         let max_guts = self.resources.max_guts();
         let mut staff = [false; crate::town::MAX_TOWNS];
-        let mut patients = std::collections::HashMap::new();
-        for (i, c) in self.citizens.iter().enumerate() {
+        for c in &self.citizens {
             if self.medic_slots(c) > 0 { staff[c.owner as usize] = true; }
+        }
+        //预约中的居民核对床号，已经抵达的还要核对躺卧位置。
+        let mut patients = crate::nav::FastIdMap::default();
+        for (i, c) in self.citizens.iter().enumerate() {
             if (c.is_incapacitated() && c.guts < max_guts)
                 || (c.hp < c.max_hp * rules.stop_resting && matches!(c.task,
                     CitizenTask::SeekBed { for_injury: true, .. }
                     | CitizenTask::Sleep { in_bed: true, approach: Some(_), .. })) {
-                patients.insert(c.id, (i, false));
-            }
-        }
-        //批量受伤时只扫一次家具，未抵达者核对预约床号，已抵达者核对实际躺卧位置。
-        if !patients.is_empty() {
-            for bed in &self.furniture {
-                let Some(id) = bed.occupant_citizen else { continue };
-                let Some((i, valid)) = patients.get_mut(&id) else { continue };
-                let c = &self.citizens[*i];
-                *valid = match c.task {
+                let Some(&fi) = self.spatial.occupied_fixtures.get(&c.id) else { continue };
+                let bed = &self.furniture[fi];
+                let valid = match c.task {
                     CitizenTask::SeekBed { bed_id, .. } => staff[c.owner as usize] && bed.id == bed_id
                         && bed.built && bed.is_bed && bed.owner == c.owner && !bed.for_travelers,
                     _ => super::resting_on_bed(self, c, bed),
                 };
+                if valid { patients.insert(c.id, i); }
             }
         }
         //保留原有排队顺序，剩下的卧床者再按居民顺序登记。
         for town in &mut self.towns {
             town.medic_requests.retain(|id| {
-                let Some(&(i, true)) = patients.get(id) else { return false };
+                let Some(&i) = patients.get(id) else { return false };
                 if self.citizens[i].owner != town.owner { return false; }
                 patients.remove(id);
                 true
@@ -155,7 +152,7 @@ impl GameWorld {
             }
             if (c.is_incapacitated() || c.hp < c.max_hp * start)
                 && !matches!(c.task, CitizenTask::SeekBed { .. })
-                && matches!(patients.get(&c.id), Some((_, true))) {
+                && patients.contains_key(&c.id) {
                 self.commit_medic_request(i);
             }
         }
@@ -205,7 +202,7 @@ pub(super) fn fetch_medicine(world: &mut GameWorld, i: usize, patient: usize, be
 pub(super) fn try_self_heal(world: &mut GameWorld, i: usize) -> bool {
     let c = &world.citizens[i];
     world.can_self_treat(c)
-        && super::aid::aid_rank(world, i).is_some()
+        && super::aid::aid_rank(world, i, false).is_some()
         && fetch_medicine(world, i, i, None, &mut Medicines::default())
 }
 
@@ -227,7 +224,7 @@ fn patient_at_bed(world: &GameWorld, i: usize) -> Option<(usize, Option<&crate::
         world.citizens.iter().position(|p| p.id == patient_id && p.owner == c.owner && needs_treatment(world, p)
             && world.town(c.owner).medic_requests.contains(&patient_id))
             .and_then(|pi| recovery_bed(world, pi).filter(|f| f.id == bid && !f.should_restock
-                && !world.fixture_relocating(bid) && !world.dismantling_fixture(f)).map(|f| (pi, Some(f))))
+                && !world.dismantling_fixture(f)).map(|f| (pi, Some(f))))
     } else {
         //动身后按实际伤势复核，已经恢复到擦伤时不再消耗药品。
         (c.id == patient_id && c.injury(&world.resources).is_some()

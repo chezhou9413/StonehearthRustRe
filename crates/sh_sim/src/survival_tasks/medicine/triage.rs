@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use super::{AnimState, Citizen, CitizenTask, GameWorld, needs_treatment, supplies};
 use crate::pathfinder::find_path_to_any;
 use crate::scheduler::interrupt_citizen_task;
-use crate::survival_tasks::resting_on_bed;
+use crate::survival_tasks::recovery_bed;
 
 //床位只在本轮接诊时有效，实际取药和送达还要复核预约。
 struct Patient {
@@ -25,7 +25,7 @@ fn score(world: &GameWorld, patient: &Citizen) -> f32 {
     }
 }
 
-//同一轮只扫描一次在岗人员和床位，登记后尚在走路的居民继续保留名额。
+//按候诊编号核对病床，登记后尚在走路的居民继续保留名额。
 pub(super) fn waiting(world: &GameWorld, owner: u8, urgent_only: bool) -> Vec<(usize, u32)> {
     let requests = &world.town(owner).medic_requests;
     if requests.is_empty() { return Vec::new(); }
@@ -43,15 +43,12 @@ pub(super) fn waiting(world: &GameWorld, owner: u8, urgent_only: bool) -> Vec<(u
             *index = Some(i);
         }
     }
-    if unassigned.values().all(|(_, i)| i.is_none()) { return Vec::new(); }
     let mut waiting = Vec::new();
-    for bed in &world.furniture {
-        let Some(id) = bed.occupant_citizen else { continue };
-        let Some(&(ticket, Some(index))) = unassigned.get(&id) else { continue; };
+    for (ticket, index) in unassigned.into_values() {
+        let Some(index) = index else { continue };
+        let Some(bed) = recovery_bed(world, index) else { continue };
+        if bed.should_restock || world.dismantling_fixture(bed) { continue; }
         let patient = &world.citizens[index];
-        if !resting_on_bed(world, patient, bed) || bed.should_restock
-            || world.fixture_relocating(bed.id) || world.dismantling_fixture(bed) { continue; }
-        unassigned.remove(&id);
         waiting.push(Patient {
             index, bed: bed.id, downed: patient.is_incapacitated(), score: score(world, patient), ticket,
         });
@@ -74,7 +71,7 @@ fn redirect_dose(world: &mut GameWorld, i: usize) -> bool {
     let start = c.cell_pos();
     for (j, bed_id) in waiting(world, c.owner, false) {
         if i == j || !supplies::effective(world, c, kind, world.citizens[j].is_incapacitated()) { continue; }
-        let Some(bed) = super::recovery_bed(world, j).filter(|b| b.id == bed_id) else { continue; };
+        let Some(bed) = recovery_bed(world, j).filter(|b| b.id == bed_id) else { continue; };
         let goals = world.installation_stands(bed);
         if !world.topology.any_connected(start, &goals) { continue; }
         let Some(path) = find_path_to_any(&world.terrain, start, &goals) else { continue; };

@@ -9,7 +9,7 @@ use crate::ui_shell_kit::{paint_gui_window, paint_outlined_text};
 //普通首领按最大生命值选择显示对象。只绘制血条，将实际范围交给警戒横幅避让。
 pub(super) fn draw(ctx: &Context, painter: &Painter, tex: &mut UiTextures, assets: &AssetDatabase,
                    world: &GameWorld, top: f32, alert: bool) -> Option<Rect> {
-    let boss = world.hostiles.iter().filter(|m| m.hp > 0.0 && m.kind.is_boss())
+    let boss = world.hostiles.iter().filter(|m| m.hp > 0.0 && m.kind.is_boss() && world.hostile_in_view(m))
         .max_by(|a, b| a.max_hp.total_cmp(&b.max_hp))?;
     let screen = ctx.screen_rect();
     let width = (screen.width() - 144.0).clamp(1.0, 420.0);

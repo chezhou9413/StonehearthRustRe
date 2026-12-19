@@ -100,42 +100,64 @@ fn visible_from(world: &GameWorld, cell: IVec3, f: &PlacedFurniture) -> bool {
     crate::world_gameplay::combat_sight(&world.terrain, pos, f.pos)
 }
 
-//先按可达区域筛选所有操作位置，再共用一次寻路，避免最近的隔墙目标堵住派工。
-pub(crate) fn try_dispatch_engineer_repair(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool {
-    if *budget == 0 { return false; }
-    let c = &world.citizens[i];
-    let Some(start) = world.departure_cell(i) else { return false };
-    let region = world.topology.region_of(start);
-    if region == 0 { return false; }
-    let threshold = rules(world).threshold;
-    let mut goals = Vec::new();
-    let mut targets = Vec::new();
-    for (index, f) in world.furniture.iter().enumerate() {
-        if f.owner != c.owner || f.reserved_by.is_some() || f.gizmo_in_action() || !f.needs_engineer_service(threshold)
-            || world.fixture_relocating(f.id) || world.dismantling_fixture(f) { continue; }
-        for cell in world.installation_stands(f) {
-            if world.topology.region_of(cell) != region { continue; }
-            goals.push(cell);
-            targets.push(index);
+//一次派工只检查一遍设施与工位。兼有损伤和弹药缺口的机关只登记在补给组。
+#[derive(Default)]
+pub(crate) struct EngineerJobs {
+    repair: Vec<(usize, Vec<IVec3>)>,
+    refill: Vec<(usize, Vec<IVec3>)>,
+}
+
+impl EngineerJobs {
+    //仅在有工程师尝试接单时收集，交战、待拆和待搬迁的设施不参与。
+    pub(crate) fn collect(world: &GameWorld) -> Self {
+        let mut jobs = Self::default();
+        let threshold = rules(world).threshold;
+        for (index, f) in world.furniture.iter().enumerate() {
+            if f.reserved_by.is_some() || f.gizmo_in_action() || !f.needs_engineer_service(threshold)
+                || world.fixture_relocating(f.id) || world.dismantling_fixture(f) { continue; }
+            let list = if f.needs_refill(threshold) { &mut jobs.refill } else { &mut jobs.repair };
+            list.push((index, world.installation_stands(f)));
         }
+        jobs
     }
-    if goals.is_empty() { return false; }
-    *budget -= 1;
-    let Some(mut path) = find_path_to_any(&world.terrain, start, &goals) else { return false };
-    let end = path.last().copied().unwrap_or(start);
-    let at = goals.iter().position(|p| *p == end).expect("派工路径终点必须是候选操作位");
-    let index = targets[at];
-    let f = &world.furniture[index];
-    trim_approach(world, start, &mut path, f);
-    let remaining = round_duration(world, c, f);
-    let furniture_id = f.id;
-    world.furniture[index].reserved_by = Some(c.id);
-    let c = &mut world.citizens[i];
-    c.path = path.into();
-    c.held_tool = None;
-    c.task = CitizenTask::RepairSiege { furniture_id, remaining };
-    world.rev_world_state = world.rev_world_state.wrapping_add(1);
-    true
+
+    //同优先级的设施共用一次寻路，前一名工程师领取的任务立即排除。
+    pub(crate) fn dispatch(&self, world: &mut GameWorld, i: usize, refill: bool, budget: &mut usize) -> bool {
+        let list = if refill { &self.refill } else { &self.repair };
+        if list.is_empty() || *budget == 0 { return false; }
+        let c = &world.citizens[i];
+        let Some(start) = world.departure_cell(i) else { return false };
+        let region = world.topology.region_of(start);
+        if region == 0 { return false; }
+        let mut goals = Vec::new();
+        let mut targets = Vec::new();
+        for (index, stands) in list {
+            let f = &world.furniture[*index];
+            if f.owner != c.owner || f.reserved_by.is_some() { continue; }
+            for &cell in stands {
+                if world.topology.region_of(cell) != region { continue; }
+                goals.push(cell);
+                targets.push(*index);
+            }
+        }
+        if goals.is_empty() { return false; }
+        *budget -= 1;
+        let Some(mut path) = find_path_to_any(&world.terrain, start, &goals) else { return false };
+        let end = path.last().copied().unwrap_or(start);
+        let at = goals.iter().position(|p| *p == end).expect("派工路径终点必须是候选操作位");
+        let index = targets[at];
+        let f = &world.furniture[index];
+        trim_approach(world, start, &mut path, f);
+        let remaining = round_duration(world, c, f);
+        let furniture_id = f.id;
+        world.furniture[index].reserved_by = Some(c.id);
+        let c = &mut world.citizens[i];
+        c.path = path.into();
+        c.held_tool = None;
+        c.task = CitizenTask::RepairSiege { furniture_id, remaining };
+        world.rev_world_state = world.rev_world_state.wrapping_add(1);
+        true
+    }
 }
 
 //每轮先恢复耐久，满耐久后才补充次数。只给实际完成的那一轮发放对应经验。

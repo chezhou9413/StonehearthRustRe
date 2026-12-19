@@ -151,30 +151,6 @@ pub fn creature_rig_spec(
         pet_rig!("dragon_whelp_ice");
         pet_rig!("dragon_whelp_nature");
     }
-    if qb_path.ends_with("/herald_untz.qb") {
-        return Some((
-            "stonehearth/data/rigs/entities/monster/goblins/goblin/goblin.json",
-            "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/happy_idle_breathe.json",
-            "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/happy_run.json",
-            Some("stonehearth/data/rigs/entities/monster/goblins/goblin/animations/emote_applaud.json"),
-        ));
-    }
-    if qb_path.ends_with("/herald_sasha.qb") {
-        return Some((
-            "stonehearth/data/rigs/entities/rabbit_biped/skeletons/rabbit_biped.json",
-            "stonehearth/data/rigs/entities/rabbit_biped/animations/idle_breathe.json",
-            "stonehearth/data/rigs/entities/rabbit_biped/animations/run.json",
-            Some("stonehearth/data/rigs/entities/rabbit_biped/animations/emote_applaud_upward.json"),
-        ));
-    }
-    if qb_path.ends_with("/herald_erdene.qb") {
-        return Some((
-            "stonehearth/data/rigs/entities/humans/skeletons/female.json",
-            "stonehearth/data/rigs/entities/humans/animations/female/idle_breathe.json",
-            "stonehearth/data/rigs/entities/humans/animations/female/run.json",
-            Some("stonehearth/data/rigs/entities/humans/animations/female/emote_dance_handsup.json"),
-        ));
-    }
     if qb_path.contains("/corrupt_beetle/") {
         return Some((
             "stonehearth/data/rigs/entities/corruption/corrupt_beetle/corrupt_beetle.json",
@@ -244,8 +220,8 @@ pub fn creature_rig_spec(
             None,
         ));
     }
-    //未孵化的鸟蛋用静态模型，幼鸟用自己的骨架和啄食动画。
-    if qb_path.contains("/poyo/egg/") { return None; }
+    //受精蛋使用静态模型，不能根据上层目录给它绑定成鸟骨架。
+    if qb_path.contains("/egg/") { return None; }
     if qb_path.contains("/poyo/young/") || qb_path.contains("/poyo_sandy/young_sandy/") {
         return Some((
             "stonehearth/data/rigs/entities/critters/poyo_young/poyo_young.json",
@@ -318,7 +294,7 @@ pub fn creature_rig_spec(
             Some("stonehearth/data/rigs/entities/critters/wolf/animations/combat_scratch.json"),
         ));
     }
-    if qb_path.contains("/ostrich/") || qb_path.contains("/duckduck/") {
+    if qb_path.contains("/ostrich/") || qb_path.contains("/ostrich_young/") || qb_path.contains("/duckduck/") {
         return Some((
             "stonehearth/data/rigs/entities/monster/avian/ostrich/ostrich.json",
             "stonehearth/data/rigs/entities/monster/avian/ostrich/animations/idle_breathe.json",
@@ -456,6 +432,10 @@ pub fn build_rigged_creature(
         let rules = &assets.vanilla.tentacles;
         let idle = rules.idle.clip.path.as_str();
         (rules.table.as_str(), idle, idle, None)
+    } else if let Some(npc) = assets.vanilla.celebrations.guests.iter().find(|npc| npc.model == qb_path) {
+        //各王国的使者包含人类、动物、兔人和哥布林，按人口表实际指定的骨架与动作播放。
+        let [idle, run] = npc.actions.map(|i| assets.vanilla.celebrations.actions[i].clip.as_str());
+        (npc.rig.as_str(), idle, run, None)
     } else {
         creature_rig_spec(qb_path)?
     };

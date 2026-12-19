@@ -26,27 +26,28 @@ impl GameWorld {
     }
 
     //墓室、围栏与墓碑全部使用原版布局，在能走到所有构件的位置建立据点。
-    pub(crate) fn place_crypt(&mut self, name: &str) -> Option<u32> {
+    pub(crate) fn place_crypt(&mut self, owner: u8, name: &str) -> Option<u32> {
         let data = self.resources.vanilla.clone().expect("墓穴需要战役数据");
         let rules = &data.crypt;
         let offsets: Vec<_> = rules.parts.iter().map(|p| p.piece.offset).collect();
-        let center = self.campaign_camp_site(rules.distance, rules.radius, &offsets)?;
-        let id = self.place_enemy_camp(CampKind::UndeadCrypt, name, center, Vec::new());
+        let center = self.campaign_camp_site(owner, rules.distance, rules.radius, &offsets)?;
+        let id = self.place_enemy_camp(owner, CampKind::UndeadCrypt, name, center, Vec::new());
         let first = rules.first[0] + self.next_rand_f32() * rules.first[1];
         let next = next_clock(self.crypt_hour(), first);
         let camp = self.enemy_camps.last_mut().expect("墓穴已经建成");
         camp.props = rules.parts.iter().map(|p| prop(&p.piece)).collect();
         camp.install_layout(&mut self.terrain, &data);
         camp.crypt = Some(Crypt { next, defended: false, candles: Vec::new() });
+        self.scout_camp(id);
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
         Some(id)
     }
 
     //石棺、围栏和墓碑各抽取一次自己的掉落表，主墓室的宝箱由清场事件发放。
-    pub(crate) fn crypt_loot(&mut self, part: usize, feet: Vec3) {
+    pub(crate) fn crypt_loot(&mut self, owner: u8, part: usize, feet: Vec3) {
         let data = self.resources.vanilla.clone().expect("墓穴需要战役数据");
         if let Some(table) = &data.crypt.parts[part].loot {
-            self.drop_campaign_loot(0, table, feet);
+            self.drop_campaign_loot(owner, table, feet);
         }
     }
 
@@ -79,11 +80,12 @@ impl GameWorld {
     //出兵在战斗结算以外进行，避免同一步命中改变现有怪物的索引。
     fn spawn_undead(&mut self, index: usize, rules: &CryptRules, nightly: bool, now: f32) {
         let camp = &self.enemy_camps[index];
-        let (camp_id, center) = (camp.id, camp.center);
+        let (camp_id, center, owner) = (camp.id, camp.center, camp.owner);
         let groups = if nightly { &rules.nightly } else { &rules.guards };
         let members = self.crypt_positions(center, groups);
         if members.is_empty() { return; }
-        let worth = self.players.first().map_or_else(|| crate::survival::compute_town_net_worth(self), |p| p.net_worth);
+        let worth = self.town(owner).scores.net_worth();
+        let home = self.player_camp(owner);
         let dawn = next_clock(now, rules.dawn);
         self.wave_counter += 1;
         if !nightly { self.events.push(SimEvent::CryptGuards { pos: center.into() }); }
@@ -98,9 +100,9 @@ impl GameWorld {
             let id = self.alloc_entity_id();
             let (hp, armor, stats) = self.monster_tuned_stats(kind, Some(&group.template), id, worth);
             self.hostiles.push(HostileUnit {
-                id, kind, pos, yaw: (self.camp_center.x - pos[0]).atan2(self.camp_center.z - pos[2]),
+                id, kind, pos, yaw: (home.x - pos[0]).atan2(home.z - pos[2]),
                 hp, max_hp: hp, attack_cd: 0.0, target_citizen: None, siege_aim: None, raiding: false, spawn_pos: pos,
-                wave_id: self.wave_counter, target_town: None, camp_id: Some(camp_id), healing_target: None,
+                wave_id: self.wave_counter, target_town: Some(owner), camp_id: Some(camp_id), healing_target: None,
                 custom_name: None, anim_time: 0.0, moving: false, attack_anim_timer: 0.0, melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(),
                 template: Some(group.template.clone()), guard: Some(crate::combat::Guard { leash: group.leash, leave }),
                 armor, stats, buffs: Default::default(),
@@ -111,7 +113,7 @@ impl GameWorld {
     }
 
     //日出离场不产生击杀、经验或战利品，墓室已毁的队伍仍会按时离开。
-    pub(crate) fn step_crypts(&mut self) {
+    pub(crate) fn step_crypts(&mut self, online: &[bool; crate::MAX_TOWNS]) {
         let now = self.crypt_hour();
         for unit in self.hostiles.extract_if(.., |m| m.hp > 0.0
             && m.guard.as_ref().and_then(|c| c.leave).is_some_and(|at| now >= at)) {
@@ -125,7 +127,7 @@ impl GameWorld {
             let Some(mut site) = self.enemy_camps[i].crypt.take() else { continue };
             let camp = &self.enemy_camps[i];
             let core = &camp.props[rules.core];
-            let active = !camp.peaceful_truce && self.game_mode != GameModeKind::Peaceful;
+            let active = online[camp.owner as usize] && !camp.peaceful_truce && self.game_mode != GameModeKind::Peaceful;
             let destroyed = core.hp <= 0.0;
             if active && !site.defended && core.hp < core.max_hp {
                 site.defended = true;

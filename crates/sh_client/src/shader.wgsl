@@ -10,10 +10,12 @@ struct FrameUniforms {
     ground_color: vec4<f32>,
     fog_params: vec4<f32>,       // x=雾起点, y=雾终点, z=世界时间, w=魅力视图
     point_light_meta: vec4<f32>, // x=点光源数(0..48), y=夜间暖光强度, z=雷电闪光强度, w=地表云影强度
-    season_tint: vec4<f32>,      // 草地季节染色比例
+    grass_colors: array<vec4<f32>, 6>, //平地、山坡和两层边缘的季节色板
     weather_extra: vec4<f32>,    // x=冬季积雪覆盖(0..1), y=高度雾浓度, z=夜晚系数(0..1), w=晴朗太阳可见度(0..1)
     point_lights_pos: array<vec4<f32>, 48>, // xyz=世界坐标, w=照明半径
     point_lights_col: array<vec4<f32>, 48>, // rgb=光源颜色, w=光照强度
+    terrain_sight: vec4<u32>, // 视野步长、每行字数、地图宽度和深度
+    static_instances: u32,
 }
 
 @group(0) @binding(0)
@@ -24,6 +26,25 @@ var shadow_map: texture_depth_2d;
 
 @group(0) @binding(2)
 var shadow_sampler: sampler_comparison;
+
+@group(0) @binding(3)
+var<storage, read> sight_words: array<vec2<u32>>;
+
+@group(0) @binding(4)
+var<storage, read> skyline: array<u32>;
+
+//视野只调节地图内的光照，场外泰坦和远距离大气雾保持独立。
+fn terrain_light(pos: vec3<f32>) -> f32 {
+    let grid = frame.terrain_sight;
+    if grid.x == 0u || any(pos.xz < vec2<f32>(0.0)) || any(pos.xz >= vec2<f32>(grid.zw)) {
+        return 1.0;
+    }
+    let tile = vec2<u32>(pos.xz) / vec2<u32>(grid.x);
+    let bits = sight_words[tile.y * grid.y + tile.x / 32u];
+    let mask = 1u << (tile.x % 32u);
+    if (bits.x & mask) != 0u { return 1.0; }
+    return select(0.43, 0.75, (bits.y & mask) != 0u);
+}
 
 struct VertexIn {
     @location(0) position: vec3<f32>,
@@ -167,7 +188,7 @@ fn vs_shadow(in: VertexIn, inst: InstanceIn) -> ShadowVsOut {
 }
 
 @vertex
-fn vs_main(in: VertexIn, inst: InstanceIn) -> MainVsOut {
+fn vs_main(in: VertexIn, inst: InstanceIn, @builtin(instance_index) instance: u32) -> MainVsOut {
     let model = mat4x4<f32>(inst.m0, inst.m1, inst.m2, inst.m3);
     var out: MainVsOut;
     let world_pos = model * vec4<f32>(in.position, 1.0);
@@ -176,7 +197,10 @@ fn vs_main(in: VertexIn, inst: InstanceIn) -> MainVsOut {
     out.world_pos = world_pos.xyz;
     out.world_normal = world_normal;
     out.color = in.color;
-    out.ao_spec = in.ao_spec;
+    if in.ao_spec.y < -0.5 {
+        out.color = frame.grass_colors[u32(-in.ao_spec.y) - 1u].rgb;
+    }
+    out.ao_spec = vec2<f32>(in.ao_spec.x, select(1.0, in.ao_spec.y, instance < frame.static_instances));
     out.light_space_pos = frame.light_view_proj * world_pos;
     out.tint = inst.tint;
     return out;
@@ -257,15 +281,17 @@ fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
     let ao = in.ao_spec.x;
     let spec = in.ao_spec.y;
 
-    let grass_tint = select(vec3<f32>(1.0), frame.season_tint.rgb, spec < -0.5);
-    var base_color = in.color * grass_tint * in.tint.rgb;
+    var base_color = in.color * in.tint.rgb;
 
-    // 冬季或降雪天气在朝上的露天表面自然覆雪（保留建筑体素边界清晰度）
+    //高度表的高十六位包含已砌屋顶，蓝图和脚手架不挡雪。
     let snow_amt = frame.weather_extra.x;
-    if snow_amt > 0.01 && n.y > 0.72 && spec <= 0.5 {
-        let up_blend = smoothstep(0.72, 0.94, n.y) * snow_amt;
-        let snow_tint = vec3<f32>(0.88, 0.92, 0.97);
-        base_color = mix(base_color, snow_tint, up_blend * 0.68);
+    if snow_amt > 0.0 && n.y > 0.0 && spec <= 0.5 {
+        let dims = frame.terrain_sight.zw;
+        let cell = min(vec2<u32>(max(in.world_pos.xz, vec2<f32>(0.0))), dims - vec2<u32>(1u));
+        let height = f32(skyline[cell.y * dims.x + cell.x] >> 16u) + 1.0;
+        if abs(in.world_pos.y - height) < 2.0 {
+            base_color = mix(base_color, vec3<f32>(1.0), n.y * snow_amt);
+        }
     }
 
     // 晴朗/大风白昼地表缓慢流动的体素块状云影
@@ -295,7 +321,7 @@ fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
     lit = mix(lit, lit + vec3<f32>(0.22, 0.24, 0.12), in.tint.a);
 
     let fog = compute_fog(in.world_pos);
-    let final_rgb = mix(lit, frame.sky_color.rgb * 1.08, fog);
+    let final_rgb = mix(lit * terrain_light(in.world_pos), frame.sky_color.rgb * 1.08, fog);
 
     if frame.fog_params.w > 0.0 {
         let gray = vec3<f32>(dot(final_rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
@@ -337,7 +363,7 @@ fn fs_water(in: MainVsOut) -> @location(0) vec4<f32> {
     lit += water_base * accumulate_point_lights(in.world_pos, n) * 0.8;
 
     let fog = compute_fog(in.world_pos);
-    let final_rgb = mix(lit, frame.sky_color.rgb * 1.08, fog);
+    let final_rgb = mix(lit * terrain_light(in.world_pos), frame.sky_color.rgb * 1.08, fog);
     //还原同一视线上河床的位置，浅滩、深水和半浸没的物体各自使用实际光程。
     let pixel = in.clip_pos.xy;
     let bed_z = textureLoad(opaque_depth, vec2<i32>(pixel), 0);

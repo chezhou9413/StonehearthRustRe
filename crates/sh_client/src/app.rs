@@ -41,7 +41,7 @@ use sh_sim::{
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
-use winit::event_loop::ActiveEventLoop;
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
@@ -93,8 +93,39 @@ pub struct GameApp {
     state: Option<RunningState>,
 }
 
+//失焦时窗口可能仍然可见。仅在最小化或完全遮挡时停用交换链。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SurfaceState { Ready, Hidden, Refresh }
+
+impl SurfaceState {
+    //恢复、切屏和缩放可能接连到达，取帧前只按最终客户区配置一次。
+    fn update(&mut self, window: &Window, event: &WindowEvent) -> Option<winit::dpi::PhysicalSize<u32>> {
+        match event {
+            WindowEvent::Occluded(true) => *self = Self::Hidden,
+            WindowEvent::Resized(size) if size.width == 0 || size.height == 0 => *self = Self::Hidden,
+            WindowEvent::Focused(true) | WindowEvent::Occluded(false)
+            | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                *self = Self::Refresh;
+                window.request_redraw();
+            }
+            WindowEvent::RedrawRequested if *self == Self::Refresh => {
+                let size = window.inner_size();
+                if size.width == 0 || size.height == 0 || window.is_minimized() == Some(true) {
+                    *self = Self::Hidden;
+                } else {
+                    *self = Self::Ready;
+                    return Some(size);
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
 struct RunningState {
     project_root: PathBuf,
+    surface_state: SurfaceState,
     window: Arc<Window>,
     renderer: VulkanRenderer,
     egui_ctx: egui::Context,
@@ -141,7 +172,7 @@ struct RunningState {
     last_frame: Instant,
     motion: crate::motion::RenderMotion,
     dt_smooth: f32,
-    fps_smooth: f32,
+    fps_window: crate::frame_time::FpsWindow,
     // 联机双模句柄（房主直开 Listen Server / 客机连接独立服务端或好友房间）与存档列表缓存
     host_server: Option<HostNetworkServer>,
     remote_client: Option<RemoteClientSession>,
@@ -216,6 +247,7 @@ impl GameApp {
         ui_state.saved_templates = saved_templates;
         self.state = Some(RunningState {
             project_root: self.paths.root.clone(),
+            surface_state: SurfaceState::Ready,
             window,
             renderer,
             egui_ctx,
@@ -263,7 +295,7 @@ impl GameApp {
             last_frame: Instant::now(),
             motion: Default::default(),
             dt_smooth: 1.0 / 60.0,
-            fps_smooth: 60.0,
+            fps_window: Default::default(),
             host_server: None,
             remote_client: None,
             save_slots,
@@ -316,13 +348,24 @@ impl ApplicationHandler for GameApp {
             return;
         };
 
+        if let Some(size) = state.surface_state.update(&state.window, &event) {
+            state.renderer.configure_surface(size.width, size.height);
+            state.camera.set_aspect(size.width, size.height);
+        } else if state.surface_state != SurfaceState::Ready {
+            state.world_input_rect = egui::Rect::NOTHING;
+        }
+        if matches!(event, WindowEvent::Focused(false) | WindowEvent::Occluded(true)) {
+            state.reset_world_input();
+            state.modifiers = ModifiersState::empty();
+            state.pointer_gesture = Default::default();
+            state.last_cursor = None;
+        }
+        if state.surface_state == SurfaceState::Hidden && matches!(event, WindowEvent::RedrawRequested) {
+            return;
+        }
         if state.mod_job.is_some() {
             match event {
                 WindowEvent::RedrawRequested => loading::reload(state, assets),
-                WindowEvent::Resized(size) => {
-                    state.renderer.resize(size.width, size.height);
-                    state.camera.set_aspect(size.width, size.height);
-                }
                 WindowEvent::CloseRequested if state.screen == ScreenState::InGame => {
                     state.ui_state.quit_request.get_or_insert(crate::ui_settings::QuitTarget::Desktop);
                 }
@@ -415,18 +458,7 @@ impl ApplicationHandler for GameApp {
                 state.window.request_redraw();
             }
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Focused(false) => {
-                state.reset_world_input();
-                state.modifiers = ModifiersState::empty();
-                state.pointer_gesture = Default::default();
-                state.last_cursor = None;
-            }
             WindowEvent::ModifiersChanged(modifiers) => state.modifiers = modifiers.state(),
-            WindowEvent::Resized(new_size) => {
-                state.world_input_rect = egui::Rect::NOTHING;
-                state.renderer.resize(new_size.width, new_size.height);
-                state.camera.set_aspect(new_size.width, new_size.height);
-            }
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if event.state == ElementState::Released {
@@ -447,18 +479,7 @@ impl ApplicationHandler for GameApp {
                 }
             }
             WindowEvent::CursorLeft { .. } => state.pointer_left_window(),
-            WindowEvent::ScaleFactorChanged { .. } => state.world_input_rect = egui::Rect::NOTHING,
-            WindowEvent::RedrawRequested => {
-                state.profiler.begin_frame();
-                let was_playing = state.screen == ScreenState::InGame;
-                let quit = tick_and_render(state, assets, &self.paths);
-                if was_playing && state.screen != ScreenState::InGame {
-                    state.profiler.finish(&state.world, state.renderer.stats, &state.renderer.gpu_name);
-                } else {
-                    state.profiler.frame(&state.world, state.renderer.stats, &state.renderer.gpu_name);
-                }
-                if quit { event_loop.exit(); }
-            }
+            WindowEvent::RedrawRequested => advance_frame(event_loop, state, assets, &self.paths),
             _ => {}
         }
     }
@@ -470,13 +491,39 @@ impl ApplicationHandler for GameApp {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(state) = &self.state {
+    //最小化后系统可能不再派发重绘事件，按时钟推进后台模拟，不轮询交换链。
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let (Some(state), Some(assets)) = (&mut self.state, &mut self.assets) {
+            if state.surface_state == SurfaceState::Hidden {
+                let period = std::time::Duration::from_millis(33);
+                if state.last_frame.elapsed() >= period {
+                    if state.mod_job.is_some() {
+                        loading::reload(state, assets);
+                    } else {
+                        advance_frame(event_loop, state, assets, &self.paths);
+                    }
+                }
+                event_loop.set_control_flow(ControlFlow::WaitUntil(state.last_frame + period));
+                return;
+            }
+            event_loop.set_control_flow(ControlFlow::Poll);
             state.window.request_redraw();
         }
     }
 }
 
+//前后台共用同一条模拟、存档和性能采集路径。
+fn advance_frame(event_loop: &ActiveEventLoop, state: &mut RunningState, assets: &mut AssetDatabase, paths: &AssetPaths) {
+    state.profiler.begin_frame();
+    let was_playing = state.screen == ScreenState::InGame;
+    let quit = tick_and_render(state, assets, paths);
+    if was_playing && state.screen != ScreenState::InGame {
+        state.profiler.finish(&state.world, state.renderer.stats, &state.renderer.gpu_name);
+    } else {
+        state.profiler.frame(&state.world, state.renderer.stats, &state.renderer.gpu_name);
+    }
+    if quit { event_loop.exit(); }
+}
 
 // 启动后台多线程异步世界生成任务并切换到原版加载画卷
 fn begin_async_embark_loading(state: &mut RunningState, assets: &AssetDatabase) {
@@ -622,10 +669,10 @@ fn apply_live_settings(state: &mut RunningState) {
     state.camera.rot_speed_mult = state.settings.camera_rot_speed;
     state.camera.zoom_speed_mult = state.settings.camera_zoom_speed;
     let is_fs = state.window.fullscreen().is_some();
-    if state.settings.fullscreen && !is_fs {
-        state.window.set_fullscreen(Some(Fullscreen::Borderless(None)));
-    } else if !state.settings.fullscreen && is_fs {
-        state.window.set_fullscreen(None);
+    if state.settings.fullscreen != is_fs {
+        state.window.set_fullscreen(state.settings.fullscreen.then_some(Fullscreen::Borderless(None)));
+        state.surface_state = SurfaceState::Refresh;
+        state.window.request_redraw();
     }
 }
 
@@ -884,11 +931,12 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
 }
 
 // 尺子、地面预览和提交共用含起止格在内的边长。
-fn clamped_marquee_end(tool: ToolMode, start: IVec2, raw_end: IVec2) -> IVec2 {
+fn clamped_marquee_end(state: &RunningState, start: IVec2, raw_end: IVec2) -> IVec2 {
+    let tool = state.tool;
     let max_side = match tool {
         ToolMode::Farm => 11,
         ToolMode::Harvest | ToolMode::ZoneTrapping | ToolMode::ZonePasture => 50,
-        ToolMode::MineTunnel | ToolMode::MineCustom => 40,
+        ToolMode::MineTunnel | ToolMode::MineCustom => state.world.resources.construction_rules().mine_max_length,
         ToolMode::BuildCustomRoom
         | ToolMode::BuildCustomWall
         | ToolMode::BuildCustomFloor
@@ -1053,19 +1101,15 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
     state.audio.set_listener(state.camera.target, right, local_pid);
     //先按接触时点挂上本帧的命中轨道，和飞行末段一起推进。
     state.motion.present_impacts(display_time, |at, effect| {
+        if !state.world.combat_effect_in_view(effect) { return; }
         let delay = (elapsed - (display_time - at)).max(0.0);
         state.particles.combat_effect(effect, delay);
-        state.audio.handle_sim_event(SimEvent::Combat(effect), state.camera.target, right);
+        state.audio.handle_sim_event(SimEvent::Combat(effect));
     });
     state.particles.update(
         elapsed,
         &state.motion,
         &state.world,
-        state.world.slayer_position().and_then(|pos| {
-            let crisis = &state.world.campaigns.titan;
-            (state.world.weather == sh_sim::WeatherKind::Titanstorm).then_some((pos,
-                if crisis.firing > 0.0 { 2 } else if crisis.ready() { 1 } else { 0 }))
-        }),
         state.world.weather_events.rainbow,
         state.world.is_dark_for_lamps(),
         &state.camera,
@@ -1073,6 +1117,7 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
     for &event in events {
         if matches!(event, SimEvent::Waterfall { .. } | SimEvent::FlightStart { .. }
             | SimEvent::FlightTurn { .. } | SimEvent::FlightEnd { .. } | SimEvent::FlightImpact { .. }) { continue; }
+        if let SimEvent::Combat(effect) = event && !state.world.combat_effect_in_view(effect) { continue; }
         //新区域由房主回传编号，仅为实际划区的玩家选中并播放放置音。
         match event {
             SimEvent::StockpileCreated { owner, zone_id } | SimEvent::FarmCreated { owner, zone_id }
@@ -1178,27 +1223,33 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
                 continue;
             }
             SimEvent::TownAlertToggled { owner, .. } | SimEvent::ShopTraded { owner, .. }
-            | SimEvent::TownTierUp { owner, .. } | SimEvent::QuestFailed { owner, .. } if owner != local_pid => continue,
-            //除城镇晋升外，当前战役的任务与结算都归主城。
-            SimEvent::QuestCompleted { .. } if local_pid != 0 => continue,
-            SimEvent::QuestAccepted { quest_id, .. } if !state.world.bulletins.iter()
-                .any(|b| b.quest_id == Some(quest_id) && b.visible_for(local_pid)) => continue,
+            | SimEvent::TownTierUp { owner, .. } | SimEvent::QuestFailed { owner, .. }
+            | SimEvent::QuestCompleted { owner, .. } | SimEvent::QuestAccepted { owner, .. }
+            | SimEvent::BannerPlaced { owner, .. } if owner != local_pid => continue,
             _ => {}
         }
         match event {
             SimEvent::CitizenEmote { citizen_id, action, pos } => {
                 if let Some(c) = state.world.citizens.iter().find(|c| c.id == citizen_id) {
                     state.particles.citizen_emote_effect(&state.models, &state.world, c, pos, action);
+                } else if let Some((_, _, guest)) = state.world.celebration_actors().find(|&(id, _, _)| id == citizen_id)
+                    && let Some(emote) = guest.celebration.filter(|e| e.confetti)
+                    && let Some(rig) = state.models.rigged_creature(guest.qb)
+                {
+                    let entity = glam::Mat4::from_scale_rotation_translation(
+                        Vec3::splat(guest.scale), glam::Quat::from_rotation_y(guest.yaw.expect("庆典嘉宾需要朝向")), pos,
+                    );
+                    state.particles.guest_confetti(entity, rig, emote);
                 }
             }
-            SimEvent::HarvestHit { pos, yaw, citizen_id, kind } => {
+            SimEvent::HarvestHit { pos, yaw, citizen_id, pickaxe } => {
                 if let Some(c) = state.world.citizens.iter().find(|c| c.id == citizen_id) {
-                    state.particles.harvest_impact(&state.models, &state.world, c, pos, yaw, kind);
+                    state.particles.harvest_impact(&state.models, &state.world, c, pos, yaw, pickaxe);
                 }
             }
             _ => state.particles.handle_sim_event(event),
         }
-        state.audio.handle_sim_event(event, state.camera.target, right);
+        state.audio.handle_sim_event(event);
         //任务接取和晋升由公告栏展示。
         match event {
             SimEvent::QuestCompleted { pos, is_epic, .. } => {
@@ -1299,17 +1350,14 @@ fn tick_and_render(
     if let Some(target) = saves::poll(state) {
         return leave_session(state, assets, target);
     }
-    if state.renderer.config.width == 0 || state.renderer.config.height == 0 {
-        return false;
-    }
-
     let now = Instant::now();
-    let frame_secs = (now - state.last_frame).as_secs_f32().max(0.0002);
+    let interval = now - state.last_frame;
+    if state.surface_state != SurfaceState::Hidden { state.fps_window.push(interval); }
+    let frame_secs = interval.as_secs_f32();
     let raw_dt = frame_secs.min(0.25);
     state.last_frame = now;
     state.dt_smooth = state.dt_smooth * 0.75 + raw_dt * 0.25;
     let cam_dt = state.dt_smooth;
-    state.fps_smooth = state.fps_smooth * 0.92 + (1.0 / frame_secs) * 0.08;
     state.shell_time += raw_dt;
 
     // 驱动开局各界面平滑动效计时器（标题淡入、故事逐字浮现与三层画框渐显、物资切换、地图重掷）
@@ -1612,6 +1660,8 @@ fn tick_and_render(
             (state.stress_bench.copied_feedback_timer - raw_dt).max(0.0);
     }
 
+    //保留房主结算、事件和自动存档，窗口恢复前不取显示帧或消耗界面贴图增量。
+    if state.surface_state == SurfaceState::Hidden { return false; }
     if let Some(zone) = state.world.mining_zones.first() {
         state.ui_state.vision.note_mining_zone(zone.min.y,state.world.terrain.size_y());
     }
@@ -1640,7 +1690,7 @@ fn tick_and_render(
     let stats = state.renderer.stats;
     let local_player_id = state.remote_client.as_ref().map_or(0, |r| r.local_player_id);
     if state.screen == ScreenState::InGame {
-        state.sync_selected_animal();
+        state.sync_selected_unit();
         let placed = if local_player_id == 0 { Some(state.world.is_camp_placed) } else {
             state.world.players.iter().find(|p| p.player_id == local_player_id).map(|p| p.is_camp_placed)
         };
@@ -1741,7 +1791,7 @@ fn tick_and_render(
             hover_cell,
             drag_ruler,
             &state.renderer.gpu_name,
-            state.fps_smooth,
+            state.fps_window.fps(),
             stats,
             assets.mod_summaries(),
             &state.save_slots,
@@ -2303,10 +2353,10 @@ fn tick_and_render(
             if matches!(act, sh_sim::DevAction::SetSeason(_)) {
                 need_chunk_sync = true;
             }
-            let unit_action = matches!(act, sh_sim::DevAction::ForceJob(..) | sh_sim::DevAction::AddTrait(..)
-                | sh_sim::DevAction::KillUnit(_));
+            let show_result = matches!(act, sh_sim::DevAction::ForceJob(..) | sh_sim::DevAction::AddTrait(..)
+                | sh_sim::DevAction::KillUnit(_) | sh_sim::DevAction::Unlock(..));
             let summary = state.world.execute_dev_action(act);
-            if unit_action {
+            if show_result {
                 state.ui_state.dev_units.result.clone_from(&summary);
             }
             sh_assets::logger::push_log(sh_assets::logger::LogLevel::Info, "dev", summary);
@@ -2333,7 +2383,7 @@ fn tick_and_render(
         state.renderer.sync_draft_mesh(showing);
     }
     let mesh_ms = mesh_start.elapsed().as_secs_f32() * 1000.0;
-    if state.screen == ScreenState::InGame { state.models.sync_landscape(&state.renderer.device, assets, state.world.biome, state.world.season); }
+    if state.screen == ScreenState::InGame { state.models.sync_landscape(&state.renderer.device, assets, &state.world); }
     state.renderer.scene.sync(&state.world, assets, &state.models);
     if state.screen == ScreenState::InGame {
         state.renderer.scene.doors.update(&state.world, &state.motion, &state.audio);
@@ -2390,9 +2440,10 @@ fn tick_and_render(
                 *avg += (ms - *avg) * 0.08;
             }
         }
-        Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-            let sz = state.window.inner_size();
-            state.renderer.resize(sz.width, sz.height);
+        Err(err @ (wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Timeout)) => {
+            log::warn!("Vulkan 显示帧不可用，将按当前窗口重新配置交换链，{err}");
+            state.surface_state = SurfaceState::Refresh;
+            state.window.request_redraw();
         }
         Err(err) => log::error!("Vulkan 渲染帧错误: {err}"),
     }

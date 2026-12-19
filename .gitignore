@@ -28,6 +28,9 @@ target/
 *.lib
 *.exp
 *.zip
+!/assets/core/definitions/stonehearth.zip
+!/assets/core/definitions/rayyas_children.zip
+!/assets/core/definitions/northern_alliance.zip
 *.7z
 
 # 编辑器与本机凭据

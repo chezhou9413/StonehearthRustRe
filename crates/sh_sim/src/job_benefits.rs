@@ -16,6 +16,7 @@ pub(crate) struct JobLevels {
 pub(crate) struct JobWork {
     benefits: Arc<[JobBenefits]>,
     pub is_combat: bool,
+    pub hunter: bool,
     pub panic: Option<sh_assets::vanilla::jobs::JobPanic>,
     pub default_stance: sh_assets::vanilla::jobs::CombatStance,
     pub groups: TaskGroupMask,
@@ -42,22 +43,18 @@ impl JobLevels {
             let level_cap = def.filter(|d| job != JobId::Worker && !d.no_levels).map(|d| d.max_level);
             let groups = def.map(|d| d.task_groups).unwrap_or_default();
             let is_combat = def.is_some_and(|d| d.is_combat);
+            let hunter = def.is_some_and(|d| d.roles.iter().any(|role| role == "hunter"));
             let default_stance = def.map(|d| d.default_stance).unwrap_or_default();
             let mut craft_xp = Vec::new();
             if let Some(d) = def.filter(|d| d.is_crafter && !d.no_levels) {
                 craft_xp = (0..=d.max_level).map(|level| d.xp_rewards.get(&format!("craft_level_{level}")).copied()).collect();
             }
             let mut harvest_xp = Vec::new();
-            if groups.has(TaskGroupMask::FARMING) && let Some(d) = def {
+            if groups.has(TaskGroupMask::FARMING | TaskGroupMask::FARMING_HARVEST) && let Some(d) = def {
                 let rewards = &d.xp_rewards;
                 let base = rewards.get("base_exp_per_harvest").copied().unwrap_or_default();
-                harvest_xp = crops.items.iter().map(|crop| {
-                    //农夫的南瓜和玉米奖励使用短标识，完整标识优先。
-                    rewards.get(&crop.uri).or_else(|| {
-                        let name = crop.uri.strip_prefix("stonehearth:crops:")?;
-                        rewards.get(&format!("stonehearth:{name}"))
-                    }).copied().unwrap_or(base)
-                }).collect();
+                //采收事件传入实际植株的完整标识，未单独定价的作物按基础经验结算。
+                harvest_xp = crops.items.iter().map(|crop| rewards.get(&crop.uri).copied().unwrap_or(base)).collect();
             }
             let benefits = def.map(|d| d.benefits.clone()).unwrap_or_default();
             let protection_xp = def.and_then(|d| d.xp_rewards.get("town_protection")).copied().unwrap_or_default();
@@ -71,7 +68,7 @@ impl JobLevels {
                 }
             }
             let melee = def.map(|d| d.melee.clone()).unwrap_or_default();
-            JobWork { benefits, is_combat, panic: def.and_then(|d| d.panic), default_stance, groups, melee, default_equipment, gear,
+            JobWork { benefits, is_combat, hunter, panic: def.and_then(|d| d.panic), default_stance, groups, melee, default_equipment, gear,
                 level_cap, craft_xp, harvest_xp, protection_xp }
         }).collect());
         let parents = std::array::from_fn(|kingdom| compile_parents(resources, kingdom as u8));
@@ -185,6 +182,8 @@ impl GameWorld {
         self.job_levels = JobLevels::compile(&resources, &crops);
         self.equipment_dirty = true;
         self.resources = resources;
+        self.ledger.mark_dirty();
+        self.water_work = Default::default();
         self.spatial.rest_revision = None;
         self.crops = crops;
         self.recipe_book = recipe_book;

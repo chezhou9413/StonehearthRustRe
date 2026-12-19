@@ -19,6 +19,15 @@ pub(crate) struct Raid {
     leaving: Vec<(u32, f32)>,
 }
 
+//普通袭击在等待结束时确定具体队伍，森林反击按独立的战役定义入场。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PendingRaid {
+    pub(super) owner: u8,
+    party: Option<(usize, String)>,
+    announcement: Option<String>,
+    search: crate::encounter_ground::OutskirtsSearch,
+}
+
 impl GameWorld {
     //职业能力、默认装备和实际穿戴共同构成军力，同槽换装只计一次。
     pub fn town_military_strength(&self, owner: u8) -> u32 {
@@ -82,7 +91,7 @@ impl GameWorld {
                 None => {
                     //到达同一开局节点后，野外事件和进攻队伍各自计时。
                     let gate = first[0] + first[1] * self.next_rand_f32();
-                    if owner == 0 { self.campaigns.wild.remaining = Some(gate); }
+                    self.town_mut(owner).story.wild.remaining = Some(gate);
                     gate + start[0] + start[1] * self.next_rand_f32()
                 }
             } - dt / SIM_SECONDS_PER_HOUR;
@@ -94,6 +103,7 @@ impl GameWorld {
             self.town_mut(owner).raid_hours_left = Some(delay);
             self.spawn_ambient_raid_for(owner, false);
         }
+        self.advance_raid_search();
     }
 
     //手动召袭同样使用发令城镇的档位，单独反馈未满足的条件。
@@ -138,9 +148,9 @@ impl GameWorld {
         }
     }
 
-    //没有击杀者的战利品归受袭城镇，野外遭遇沿用主城。
+    //没有击杀者的战利品归发起该遭遇的城镇。
     pub(crate) fn raid_loot_owner(&self, wave: u32) -> Option<u8> {
         self.campaigns.raiders.iter().find(|r| r.band.wave == wave).map(|r| r.band.owner)
-            .or_else(|| self.campaigns.wild.contains(wave).then_some(0))
+            .or_else(|| self.towns.iter().find(|t| t.story.wild.contains(wave)).map(|t| t.owner))
     }
 }

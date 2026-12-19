@@ -43,7 +43,7 @@ impl Preview {
                     .map_or(recipe_id.as_str(), |r| r.name.as_str());
                 format!("备料并制作 · {name}")
             }
-            CraftRequest::Supply { job, order_id } => format!("{}工单 #{order_id} · 仅补原料", job.localized_label()),
+            CraftRequest::Supply { job, order_id } => format!("{}工单 #{order_id} · 仅补原料", world.job_display_name(owner, *job)),
             CraftRequest::Feed { pasture_id } => {
                 let name = world.pasture_zones.iter().find(|p| p.owner == owner && p.id == *pasture_id)
                     .and_then(|p| p.definition(&world.resources)).and_then(|d| d.feed_resource)
@@ -82,7 +82,7 @@ impl Preview {
     }
 
     //标题与确认键均在滚动区外，长配方名和缺口清单只占正文。
-    pub(crate) fn draw(&self, ui: &mut Ui, rect: Rect) -> Action {
+    pub(crate) fn draw(&self, ui: &mut Ui, rect: Rect, world: &GameWorld, owner: u8) -> Action {
         ui.painter().rect_filled(rect, 4.0, Color32::from_rgb(32, 28, 23));
         let inner = rect.shrink(14.0);
         let header = inner.with_max_y(inner.top() + 36.0);
@@ -95,7 +95,7 @@ impl Preview {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.visuals_mut().override_text_color = Some(TEXT_WARM);
             ScrollArea::vertical().id_salt(("workshop_plan", &self.heading))
-                .auto_shrink([false, false]).show(ui, |ui| self.body(ui, &mut action));
+                .auto_shrink([false, false]).show(ui, |ui| self.body(ui, &mut action, world, owner));
         });
         skin::region(ui, footer, |ui| {
             let button = draw_footer(ui, submit_block_reason(&self.plan));
@@ -105,13 +105,13 @@ impl Preview {
     }
 
     //队列满时整组无法提交，缺少采集品仍可排单等料。
-    fn body(&self, ui: &mut Ui, action: &mut Action) {
+    fn body(&self, ui: &mut Ui, action: &mut Action, world: &GameWorld, owner: u8) {
         let plan = match &self.plan {
             Ok(plan) => plan,
             Err(reason) => { ui.colored_label(TEXT_WARN, reason); return; }
         };
         if let Some(job) = plan.full.first() {
-            ui.colored_label(TEXT_WARN, format!("{}工坊空位不足，整组未下单。请腾出位置后刷新。", job.localized_label()));
+            ui.colored_label(TEXT_WARN, format!("{}工坊空位不足，整组未下单。请腾出位置后刷新。", world.job_display_name(owner, *job)));
             return;
         }
         ui.colored_label(TEXT_MUTED, "已扣除其他工单的用料。暂停单、暂停工坊和维持单只计已开工的批次。预览不预留物资。");
@@ -142,7 +142,7 @@ impl Preview {
                     ui.colored_label(TEXT_WARN, format!("{} × {}", gap.name, gap.count));
                 });
                 if let Some(job) = gap.paused {
-                    ui.colored_label(TEXT_WARN, format!("{}工坊已暂停，请恢复后刷新计划。", job.localized_label()));
+                    ui.colored_label(TEXT_WARN, format!("{}工坊已暂停，请恢复后刷新计划。", world.job_display_name(owner, job)));
                 }
                 if let Some((row, reason)) = &self.blocked && *row == idx {
                     ui.colored_label(Color32::LIGHT_RED, reason);
@@ -175,12 +175,13 @@ fn describe(world: &GameWorld, owner: u8, order: &PlannedCraft, benches: &BenchP
         CraftOrderMode::Make(n) => format!("{n} 批"),
         CraftOrderMode::Maintain(n) => format!("维持 {n} 件"),
     };
-    let mut text = format!("{} · {} · {target}", recipe.name, job.localized_label());
+    let name = world.job_display_name(owner, job);
+    let mut text = format!("{} · {name} · {target}", recipe.name);
     if let Some(before) = order.before { text.push_str(&format!(" · 排在 #{before} 前")); }
     let mut warnings = Vec::new();
     let (staff, level) = world.job_staff_stats(owner, job);
     if staff == 0 {
-        warnings.push(format!("本城还没有{}", job.localized_label()));
+        warnings.push(format!("本城还没有{name}"));
     } else if level < recipe.min_level {
         warnings.push(format!("需要 {} 级工匠，当前最高 {level} 级", recipe.min_level));
     } else if !world.available_crafter_level(owner, job).is_some_and(|v| v >= recipe.min_level) {
@@ -229,7 +230,7 @@ pub(super) fn open(ui: &mut Ui, rect: Rect, view: &RecipeView<'_>, recipe: &Reso
 pub(super) fn preview(ui: &mut Ui, rect: Rect, view: &RecipeView<'_>, page: &mut WorkshopPage, actions: &mut UiActions)
     -> Option<super::RequirementLink> {
     let mut preview = page.preview.take()?;
-    match preview.draw(ui, rect) {
+    match preview.draw(ui, rect, view.world, view.owner) {
         Action::None => page.preview = Some(preview),
         Action::Refresh => {
             page.preview = Some(Preview::new(view.world, view.owner, preview.request));

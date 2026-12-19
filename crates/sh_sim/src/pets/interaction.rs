@@ -211,7 +211,8 @@ impl GameWorld {
         let animal = crate::survival::TalkSubject::Animal(kind);
         let name = animal.label(&self.resources);
         if kind == crate::CritterKind::Koda {
-            self.campaigns.visits.koda_chats = self.campaigns.visits.koda_chats.saturating_sub(1);
+            let visits = &mut self.towns[c.owner as usize].story.visits;
+            visits.koda_chats = visits.koda_chats.saturating_sub(1);
             add_vanilla_thought(c, catalog, "stonehearth:thoughts:kitties:koda", "我和科达聊了好久！", 25, 48.0);
         } else if own {
             social_thought(c, catalog, name, "stonehearth:thoughts:social:animal:nuzzled", "宠物亲昵地蹭了蹭我", 6);

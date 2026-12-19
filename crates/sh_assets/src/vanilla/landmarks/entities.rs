@@ -3,7 +3,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::defs::ResourceId;
-use crate::vanilla::treasure::TableReader;
+use crate::error::{AssetError, Result};
+use crate::vanilla::goblin_tribute::Piece;
+use crate::vanilla::treasure::{LootTable, TableReader};
 use crate::vanilla::{fixtures::rotate, items::extract_vec3, landscape_entities::{self, LandscapeEntity}};
 
 //实体色先抽取一个候选，再决定是否放置。地形中的水位不受抽取结果影响。
@@ -13,6 +15,16 @@ pub struct LandmarkEntity {
     pub chance: f32,
     pub facing: Option<i32>,
     pub choices: Vec<(u32, LandmarkSpawn)>,
+    pub ruin: Option<Box<Ruin>>,
+}
+
+//废墟中的帐篷和墓室不派兵，保留实体本身的耐久、碰撞和战利品。
+#[derive(Clone, Debug, Serialize)]
+pub struct Ruin {
+    #[serde(skip)]
+    pub name: String,
+    pub rotations: [Piece; 4],
+    pub loot: Option<LootTable>,
 }
 
 //可再生植物保留物种，成品按标记选择实物或已安装的实体。
@@ -21,6 +33,8 @@ pub enum LandmarkSpawn {
     Flora(u16),
     Item(ResourceId),
     Fixture(ResourceId),
+    Ruin,
+    Wolf { sight: f32, health: f32 },
 }
 
 //树种、植物的原生尺寸和产物不随玩家选择的群系而变化。
@@ -30,6 +44,7 @@ pub struct LandmarkFlora {
     pub growth: Option<super::GrowthStep>,
     pub harvestable: bool,
     pub tree: bool,
+    pub pickaxe: bool,
     pub scale: f32,
     pub collision: [Option<[i16; 6]>; 4],
 }
@@ -65,8 +80,26 @@ fn collision(entity: &Value, angle: i32) -> Option<[i16; 6]> {
     Some([x, y, z, u, v, w].map(|n| n as i16))
 }
 
+//石堆按实体指定的碰撞模型取占地，渲染与导航都围绕底面中心旋转。
+fn rock_collision(reader: &TableReader<'_>, base: &str, file: &str) -> crate::error::Result<[Option<[i16; 6]>; 4]> {
+    let path = reader.registry.resolve_uri(file, base)?;
+    let model = crate::qb::parse_qb(&path, &reader.vfs.read_bytes(&path)?)?;
+    let mut lo = glam::IVec3::MAX;
+    let mut hi = glam::IVec3::MIN;
+    for matrix in &model.matrices {
+        lo = lo.min(matrix.pos);
+        hi = hi.max(matrix.pos + glam::IVec3::from_array(matrix.size.map(|n| n as i32)));
+    }
+    if hi.cmple(lo).any() || (hi - lo).max_element() > i32::from(i16::MAX) {
+        return Err(crate::error::AssetError::Definition(format!("石堆模型 {path} 的占地无效")));
+    }
+    let [x, y, z] = (hi - lo).to_array().map(|n| n as i16);
+    let bounds = |w: i16, d: i16| Some([-w / 2, 0, -d / 2, w - w / 2, y, d - d / 2]);
+    Ok([bounds(x, z), bounds(z, x), bounds(x, z), bounds(z, x)])
+}
+
 impl LandmarkFlora {
-    //读取一株植物的基础产物、伴生掉落和季节外观。
+    //读取地表资源的采集动作、产物、碰撞与季节外观。
     pub(super) fn read(uri: &str, doc: &Value, reader: &TableReader<'_>) -> Option<Self> {
         let registry = reader.registry;
         let path = registry.resolve_uri(uri, "").ok()?;
@@ -75,18 +108,23 @@ impl LandmarkFlora {
         let c = &doc["components"];
         let source = c.get("stonehearth:renewable_resource_node").or_else(|| c.get("stonehearth:resource_node"));
         if source.is_none() && doc["entity_data"]["stonehearth:evolve_data"].is_null() { return None; }
+        let pickaxe = source.is_some_and(|s| s["harvester_effect"] == "mine");
+        let collision = if pickaxe && let Some(file) = c.pointer("/region_collision_shape/region_from_model/model").and_then(Value::as_str) {
+            rock_collision(reader, &base, file).inspect_err(|e| log::error!("无法读取 {uri} 碰撞模型，{e}")).ok()?
+        } else {
+            [0, 90, 180, 270].map(|a| collision(doc, a))
+        };
         Some(Self {
-            node, growth: None, harvestable: source.is_some(),
+            node, growth: None, harvestable: source.is_some(), pickaxe, collision,
             tree: source.is_some_and(|s| s["harvester_effect"] == "chop"),
             scale: c["render_info"]["scale"].as_f64().unwrap_or(0.1) as f32,
-            collision: [0, 90, 180, 270].map(|a| collision(doc, a)),
         })
     }
 }
 
 impl LandmarkEntity {
     //单个实体和树种掉落表都在加载阶段编译成编号，施法时只按权重取值。
-    pub(super) fn read(entry: &Value, reader: &TableReader<'_>, flora: &mut Vec<LandmarkFlora>) -> Self {
+    pub(super) fn read(entry: &Value, reader: &TableReader<'_>, flora: &mut Vec<LandmarkFlora>) -> Result<Self> {
         let (registry, vfs, resources) = (reader.registry, reader.vfs, reader.resources);
         let tag = if entry["fill_voxel_with_water"] == true { "color_water" }
             else if entry["fill_voxel_with_low_water"] == true { "color_water_lowered" }
@@ -95,12 +133,29 @@ impl LandmarkEntity {
             tag, chance: entry["placement_chance"].as_f64().unwrap_or(1.0) as f32,
             facing: (entry["facing"] != "random").then(|| entry["facing"].as_i64().unwrap_or(0) as i32),
             choices: Vec::new(),
+            ruin: None,
         };
-        let Some(uri) = entry["loot_bag"].as_str() else { return result; };
-        let doc = match registry.load_merged_json(vfs, uri) {
-            Ok(doc) => doc,
-            Err(e) => { log::warn!("无法加载地标实体或掉落表 {uri}，{e}"); return result; }
-        };
+        let uri = entry["loot_bag"].as_str().ok_or_else(|| AssetError::Definition("地标缺少掉落表".into()))?;
+        let doc = registry.load_merged_json(vfs, uri)?;
+        if matches!(entry["owner"].as_str(), Some("goblins" | "undead")) {
+            let piece = |i: i32| Piece::from_entity(reader, &doc, uri, [0, 0], i as f32 * std::f32::consts::FRAC_PI_2, true);
+            let label = doc["entity_data"]["stonehearth:catalog"]["display_name"].as_str().unwrap_or(uri);
+            let loot = doc["components"].get("stonehearth:loot_drops").map(|v| reader.read(uri, v)).transpose()?;
+            result.ruin = Some(Box::new(Ruin {
+                name: crate::i18n::resolve_text(label),
+                rotations: [piece(0)?, piece(1)?, piece(2)?, piece(3)?], loot,
+            }));
+            result.choices.push((1, LandmarkSpawn::Ruin));
+            return Ok(result);
+        }
+        if uri == "stonehearth:monsters:forest:wolf" {
+            let read = |path: &str| doc["components"].pointer(path).and_then(Value::as_f64).map(|v| v as f32)
+                .ok_or_else(|| AssetError::Definition(format!("地标守卫 {uri} 缺少 {path}")));
+            let sight = read("/sensor_list/sensors/sight/radius")?;
+            let health = read("/stonehearth:attributes/max_health/value")?;
+            result.choices.push((1, LandmarkSpawn::Wolf { sight, health }));
+            return Ok(result);
+        }
         let candidates = if let Some(groups) = doc["entries"].as_object() {
             groups.values().flat_map(weighted_items).collect()
         } else { vec![(uri, 1)] };
@@ -133,6 +188,6 @@ impl LandmarkEntity {
             };
             result.choices.push((weight, spawn));
         }
-        result
+        Ok(result)
     }
 }

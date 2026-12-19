@@ -6,6 +6,7 @@ use crate::voxel_world::{NAV_BUILT_SOLID, NAV_ENTITY_BLOCKED, NAV_LADDER, NAV_PO
 use super::{hammer_path, site_reach_cells};
 
 mod approach;
+mod escape;
 mod span;
 
 const SIDES: [IVec3; 4] = [IVec3::Z, IVec3::NEG_Z, IVec3::X, IVec3::NEG_X];
@@ -105,7 +106,7 @@ impl<'a> Access<'a> {
             for l in s.ladders.iter().filter(|l| !l.removed && inside(l.cell)) {
                 if !l.built && l.reserved_by.is_some() {
                     //横向铺板时给正在续接的梯段留出通道。
-                    unavailable.extend((l.cell.y..=l.target_y.max(l.cell.y)).map(|y| l.cell.with_y(y)));
+                    unavailable.extend((l.cell.y.min(l.target_y)..=l.target_y.max(l.cell.y)).map(|y| l.cell.with_y(y)));
                 } else if l.reserved_by.is_some() || !l.built && l.skip_until > world.sim_time || s.id != site.id && l.built {
                     unavailable.insert(l.cell);
                 }
@@ -127,6 +128,11 @@ impl<'a> Access<'a> {
 
     //从工作面向下投影，遇到真实楼板、地面或本站已有支架就停止。梯子能接续已搭好的梯段。
     fn project(&self, top: IVec3, normal: IVec3, ladder: bool) -> Option<Column> {
+        self.project_to(top, normal, ladder, |foot| self.world.topology.are_connected(self.feet, foot))
+    }
+
+    //从上沿反查梯脚，普通施工从工人所在区域起步，自救时则需要接回室外。
+    fn project_to(&self, top: IVec3, normal: IVec3, ladder: bool, accepts: impl Fn(IVec3) -> bool) -> Option<Column> {
         let terrain = &self.world.terrain;
         //木梯的顶格就是脚下位置，站板则需要在顶格上方再留出脚和头两格。
         if !terrain.in_bounds(top.x, top.y + if ladder { 2 } else { 3 }, top.z)
@@ -140,7 +146,7 @@ impl<'a> Access<'a> {
             if !on_ladder && !terrain.is_solid_support(p.x, below.y, p.z) { continue; }
             if on_ladder && !ladder || self.unavailable.contains(&below) { return None; }
             let foot = if on_ladder { below } else { p };
-            if ladder && !self.world.topology.are_connected(self.feet, foot) { return None; }
+            if ladder && !accepts(foot) { return None; }
             let normal = if on_ladder {
                 let base = self.site.ladders.iter().find(|l| l.cell == below && l.built && !l.removed)?;
                 IVec3::new(base.normal_xz.x, 0, base.normal_xz.y)
@@ -160,14 +166,18 @@ impl<'a> Access<'a> {
         self.project(top, normal, true)
     }
 
+    //施工梯既能依托已完成的楼面和平台，也能接续中途停工的梯段。
+    fn landings(&self) -> impl Iterator<Item = (IVec3, Option<IVec2>)> + '_ {
+        self.site.voxels.iter().filter(|v| v.placed).map(|v| (v.world_cell + IVec3::Y, None))
+            .chain(self.site.scaffolds.iter().filter(|s| s.built && !s.removed).map(|s| (s.cell + IVec3::Y, None)))
+            .chain(self.site.ladders.iter().filter(|l| l.built && !l.removed).map(|l| (l.cell, Some(l.normal_xz))))
+    }
+
     //从楼层、屋面和站板的外沿取梯顶，梯脚必须能接回工人当前所在的区域。
     fn connect(&self, regions: &FastMap<u32, usize>) -> Vec<(Column, usize)> {
         if regions.is_empty() { return Vec::new(); }
-        let tops = self.site.voxels.iter().filter(|v| v.placed).map(|v| (v.world_cell + IVec3::Y, None))
-            .chain(self.site.scaffolds.iter().filter(|s| s.built && !s.removed).map(|s| (s.cell + IVec3::Y, None)))
-            .chain(self.site.ladders.iter().filter(|l| l.built && !l.removed).map(|l| (l.cell, Some(l.normal_xz))));
         let mut columns = Vec::new();
-        for (p, ladder) in tops {
+        for (p, ladder) in self.landings() {
             let region = self.world.topology.region_of(p);
             if region == 0 { continue; }
             let Some(&count) = regions.get(&region) else { continue; };
@@ -272,9 +282,10 @@ pub(super) fn for_installers(world: &mut GameWorld, index: usize, who: u32, feet
 pub(super) fn egress(world: &mut GameWorld, index: usize, who: u32, feet: IVec3)
     -> Option<(BuildWorkKind, Vec3, Vec<IVec3>)> {
     let site = &world.buildings[index];
-    let outside: FastSet<_> = super::exterior_ground(&world.terrain, site).into_iter()
-        .map(|p| world.topology.region_of(p)).filter(|&r| r != 0).collect();
-    if !outside.contains(&world.topology.region_of(feet)) { return None; }
+    let exits = super::exterior_ground(&world.terrain, site);
+    let outside: FastSet<_> = exits.iter().map(|&p| world.topology.region_of(p)).filter(|&r| r != 0).collect();
+    let home = world.topology.region_of(feet);
+    if outside.is_empty() { return None; }
     let mut regions = FastMap::default();
     let mut first = None;
     for c in &world.citizens {
@@ -287,10 +298,24 @@ pub(super) fn egress(world: &mut GameWorld, index: usize, who: u32, feet: IVec3)
     }
     let first = first?;
     //不同断层可以同时接人，已在接通的楼面无需再派一人。
-    for p in site.ladders.iter().filter(|l| !l.built && l.reserved_by.is_some()).filter_map(|l| l.landing) {
+    for l in site.ladders.iter().filter(|l| !l.built && l.reserved_by.is_some()) {
+        let Some(p) = l.landing else { continue; };
         regions.remove(&world.topology.region_of(p));
+        if outside.contains(&world.topology.region_of(p)) {
+            let below = l.cell - IVec3::Y;
+            let foot = if world.terrain.is_ladder(below.x, below.y, below.z) { below } else { l.cell };
+            regions.remove(&world.topology.region_of(foot));
+        }
     }
     if regions.is_empty() { return None; }
+    if !outside.contains(&home) {
+        if !regions.contains_key(&home) { return None; }
+        let (col, start) = Access::new(world, site, feet).escape(home, &outside, &exits)?;
+        let target_y = if col.landing == Some(start) { col.next.y - col.height + 1 } else { col.next.y + col.height - 1 };
+        let normal = IVec2::new(col.normal.x, col.normal.z);
+        let kind = reserve_ladder(&mut world.buildings[index], who, col.next, normal, col.landing, target_y);
+        return Some((kind, col.next.as_vec3() + Vec3::splat(0.5), vec![start]));
+    }
     let access = Access::new(world, site, feet);
     let mut columns = access.connect(&regions);
     columns.sort_unstable_by_key(|(c, _)| (c.height, (c.next - first).length_squared(), c.next.z, c.next.x, c.next.y));
@@ -298,45 +323,70 @@ pub(super) fn egress(world: &mut GameWorld, index: usize, who: u32, feet: IVec3)
     Some((reserve(&mut world.buildings[index], who, col), col.next.as_vec3() + Vec3::splat(0.5), goals))
 }
 
-//同一个工人逐节搭梯、攀爬。中途接通目标楼面或下一格被占就交回派工。
+//同一次挥锤只查一次通道，按连续净空搭完本轮梯段，工人沿实梯爬到下一处工位。
 pub(super) fn extend_ladder(world: &mut GameWorld, index: usize, idx: usize, worker: usize) -> bool {
     let site = &world.buildings[index];
     let ladder = &site.ladders[idx];
     let stand = ladder.cell;
-    let height = ladder.target_y - stand.y;
-    if height <= 0 { return false; }
-    let c = &world.citizens[worker];
-    let feet = c.cell_pos();
-    if feet != stand && feet + IVec3::Y != stand { return false; }
-    if ladder.landing.is_some_and(|p| world.topology.are_connected(feet, p)) { return false; }
-    let next = stand + IVec3::Y;
+    let target_y = ladder.target_y;
+    let height = (target_y - stand.y).abs();
+    if height == 0 { return false; }
+    let step = IVec3::Y * (target_y - stand.y).signum();
+    let who = world.citizens[worker].id;
+    let feet = world.citizens[worker].cell_pos();
+    if feet != stand && feet + step != stand && !(step.y < 0 && ladder.landing == Some(feet)) { return false; }
+    if step.y > 0 && ladder.landing.is_some_and(|p| world.topology.are_connected(feet, p)) { return false; }
     let t = &world.terrain;
-    if !t.is_walkable(stand.x, stand.y, stand.z) || t.is_blocked(next.x, next.y + 1, next.z)
-        || !Access::new(world, site, stand).open(next) { return false; }
-    let normal = IVec3::new(ladder.normal_xz.x, 0, ladder.normal_xz.y);
-    let col = Column { next, normal, height, ladder: true, landing: ladder.landing };
-    let kind = reserve(&mut world.buildings[index], c.id, col);
-    let c = &mut world.citizens[worker];
-    if feet != stand { c.path.push_back(stand); }
-    c.task = crate::CitizenTask::BuildWork {
-        stand, kind, target_pos: next.as_vec3() + Vec3::splat(0.5),
-        remaining: world.resources.construction_rules().duration, swing_timer: 0.0,
-    };
-    true
+    if !t.is_walkable(stand.x, stand.y, stand.z) { return false; }
+    //第一节已经落成，多看一格用于预约下一轮，不能越过封顶、门洞或另一处工地。
+    let batch = world.ladder_batch(worker, height as usize + 1) as i32;
+    let access = Access::new(world, site, stand);
+    let clear = (1..=height.min(batch)).take_while(|&dy| {
+        let p = stand + step * dy;
+        t.in_bounds(p.x, p.y + 2, p.z) && !t.is_blocked(p.x, p.y + 1, p.z) && access.open(p)
+    }).count() as i32;
+    let normal = ladder.normal_xz;
+    let landing = ladder.landing;
+    for dy in 1..=clear {
+        let next = stand + step * dy;
+        let kind = reserve_ladder(&mut world.buildings[index], who, next, normal, landing, target_y);
+        if dy == batch {
+            let c = &mut world.citizens[worker];
+            if feet != stand { c.path.push_back(stand); }
+            c.path.extend((1..dy).map(|distance| stand + step * distance));
+            c.task = crate::CitizenTask::BuildWork {
+                stand: next - step, kind, target_pos: next.as_vec3() + Vec3::splat(0.5),
+                remaining: world.resources.construction_rules().duration, swing_timer: 0.0,
+            };
+            return true;
+        }
+        let BuildWorkKind::BuildLadder { idx, .. } = kind else { unreachable!() };
+        let rung = &mut world.buildings[index].ladders[idx];
+        rung.reserved_by = None;
+        rung.built = true;
+        super::support_work::commit(world, index, next, true);
+    }
+    false
 }
 
-//中断后沿用原来的工单下标，其他工人的任务索引不随搭架进度改变。
+//两端施工共用同一份梯段预约，中断后沿用原工单下标。
+fn reserve_ladder(site: &mut ConstructionSite, who: u32, cell: IVec3, normal_xz: IVec2,
+    landing: Option<IVec3>, target_y: i32) -> BuildWorkKind {
+    let entry = LadderCell { cell, normal_xz, landing, target_y,
+        built: false, removed: false, reserved_by: Some(who), skip_until: 0.0 };
+    let idx = site.ladders.iter().position(|l| l.cell == cell && !l.built && !l.removed && l.reserved_by.is_none())
+        .unwrap_or(site.ladders.len());
+    if idx == site.ladders.len() { site.ladders.push(entry); } else { site.ladders[idx] = entry; }
+    BuildWorkKind::BuildLadder { site_id: site.id, idx }
+}
+
+//通常从梯脚向上搭设，脚手架按独立的支撑格预约。
 fn reserve(site: &mut ConstructionSite, who: u32, col: Column) -> BuildWorkKind {
     let cell = col.next;
     let normal_xz = IVec2::new(col.normal.x, col.normal.z);
     let site_id = site.id;
     if col.ladder {
-        let entry = LadderCell { cell, normal_xz, landing: col.landing, target_y: cell.y + col.height - 1,
-            built: false, removed: false, reserved_by: Some(who), skip_until: 0.0 };
-        let idx = site.ladders.iter().position(|l| l.cell == cell && !l.built && !l.removed && l.reserved_by.is_none())
-            .unwrap_or(site.ladders.len());
-        if idx == site.ladders.len() { site.ladders.push(entry); } else { site.ladders[idx] = entry; }
-        BuildWorkKind::BuildLadder { site_id, idx }
+        reserve_ladder(site, who, cell, normal_xz, col.landing, cell.y + col.height - 1)
     } else {
         let entry = ScaffoldCell { cell, normal_xz, is_top_of_col: true, built: false, removed: false, reserved_by: Some(who), skip_until: 0.0 };
         let idx = site.scaffolds.iter().position(|s| s.cell == cell && !s.built && !s.removed && s.reserved_by.is_none())

@@ -149,12 +149,12 @@ impl GameWorld {
     }
 
     //科达主动拜访正在休息的本城居民，只有实际结束的对话才消耗次数。
-    pub(crate) fn step_koda_chat(&mut self, wi: usize, dt: f32) {
+    pub(crate) fn step_koda_chat(&mut self, owner: u8, wi: usize, dt: f32) {
         let mut pet = self.wild_critters[wi].pet.unwrap();
         let pet_id = self.wild_critters[wi].id;
         self.wild_critters[wi].idle_timer -= dt;
         pet.next_visit -= dt / SIM_SECONDS_PER_HOUR;
-        if self.town(0).town_alert {
+        if self.town(owner).town_alert {
             self.cancel_pet_chat(pet_id, pet.action);
             self.wild_critters[wi].path.clear();
             pet.action = PetAction::Follow;
@@ -167,7 +167,7 @@ impl GameWorld {
                     let pos = Vec3::from_array(raw_pos);
                     let start = pet_cell(raw_pos);
                     //排除本次来访已获得科达想法的居民，避免对同一人重复结算。
-                    let friend = self.citizens.iter().filter(|c| c.owner == 0 && available(self, c)
+                    let friend = self.citizens.iter().filter(|c| c.owner == owner && available(self, c)
                         && c.conversation.is_none() && c.path.is_empty()
                         && !c.thoughts.iter().any(|t| t.key == "stonehearth:thoughts:kitties:koda")
                         && c.pos.distance_squared(pos) <= self.resources.social_rules().friend_distance.powi(2)

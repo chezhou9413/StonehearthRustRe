@@ -11,7 +11,7 @@ pub(super) struct Aftermath {
     camp: Option<[f32; 3]>,
     last_words: Option<(u32, usize)>,
     traveller: Option<(u32, usize)>,
-    warning_at: Option<f32>,
+    pub(super) warning_at: Option<f32>,
 }
 
 impl Tribute {
@@ -27,68 +27,68 @@ impl Tribute {
 
 impl GameWorld {
     //提前保存角色名，避免酋长从世界移除后遗言中出现未替换的语言占位符。
-    pub(super) fn remember_chief(&mut self, id: u32) {
+    pub(super) fn remember_chief(&mut self, owner: u8, id: u32) {
         let boss = self.hostiles.iter().find(|h| h.camp_id == Some(id) && h.kind == MonsterKind::GoblinChieftain)
             .expect("掠夺营地驻军包含酋长");
-        let story = &mut self.campaigns.tribute.aftermath;
+        let story = &mut self.towns[owner as usize].story.tribute.aftermath;
         story.speaker = boss.custom_name.clone().unwrap_or_else(|| boss.kind.label().to_owned());
         story.camp = Some(boss.pos);
     }
 
     //酋长死亡立刻结束第一幕，剩余的营地建筑和清剿奖励单独结算。
-    pub(super) fn on_chief_death(&mut self) {
-        self.campaigns.tribute.recall_raids();
-        if let Some(id) = self.campaigns.tribute.camp { self.release_raid_stores(id); }
-        self.campaigns.goblin_war = GoblinWarStage::ForwardScoutsPending;
+    pub(super) fn on_chief_death(&mut self, owner: u8) {
+        self.towns[owner as usize].story.tribute.recall_raids();
+        if let Some(id) = self.towns[owner as usize].story.tribute.camp { self.release_raid_stores(id); }
+        self.towns[owner as usize].story.goblin_war = GoblinWarStage::ForwardScoutsPending;
         let rules = &self.resources.vanilla.as_ref().unwrap().tribute.aftermath;
         let due = self.sim_time + rules.warning_hours * SIM_SECONDS_PER_HOUR;
-        self.campaigns.tribute.aftermath.warning_at = Some(due);
-        self.post_chief_page(EVT_CHIEF_DEATH, 0);
+        self.towns[owner as usize].story.tribute.aftermath.warning_at = Some(due);
+        self.post_chief_page(owner, EVT_CHIEF_DEATH, 0);
     }
 
     //预警和下一幕计时同时开始，不要求玩家先读完来信。
-    pub(crate) fn step_scout_warning(&mut self) {
-        let story = &mut self.campaigns.tribute.aftermath;
+    pub(crate) fn step_scout_warning(&mut self, owner: u8) {
+        let story = &mut self.towns[owner as usize].story.tribute.aftermath;
         let Some(at) = story.warning_at else { return };
         if self.sim_time < at { return; }
         story.warning_at = None;
         let hours = self.resources.vanilla.as_ref().unwrap().tribute.aftermath.camp_hours;
-        self.campaigns.tribute.scouts.next_at = Some(at + hours * SIM_SECONDS_PER_HOUR);
-        self.post_chief_page(EVT_SCOUT_WARNING, 0);
+        self.towns[owner as usize].story.tribute.scouts.next_at = Some(at + hours * SIM_SECONDS_PER_HOUR);
+        self.post_chief_page(owner, EVT_SCOUT_WARNING, 0);
     }
 
     //两段对白从挂载包读取立绘、正文和原有的下一页或确认按钮。
-    fn post_chief_page(&mut self, event: u32, index: usize) {
+    fn post_chief_page(&mut self, owner: u8, event: u32, index: usize) {
         let rules = &self.resources.vanilla.as_ref().unwrap().tribute.aftermath;
         let lines = if event == EVT_CHIEF_DEATH { &rules.death } else { &rules.warning };
-        let story = &self.campaigns.tribute.aftermath;
+        let story = &self.towns[owner as usize].story.tribute.aftermath;
         let next = if let Some(line) = lines.get(index) {
             let text = |key: &str| resolve_text(key).replace("[name(i18n_data.boss)]", &story.speaker);
             let title = text(&line.title);
             let message = text(&line.message);
             let name = text(&line.dialog_title);
             let portrait = line.portrait.trim_start_matches('/').to_owned();
-            let focus = if event == EVT_CHIEF_DEATH { story.camp } else { Some(self.camp_center.to_array()) };
-            let id = self.push_bulletin(BulletinKind::Quest, title, message, Some(event), vec![t(&line.choice)]);
+            let focus = if event == EVT_CHIEF_DEATH { story.camp } else { Some(self.player_camp(owner).to_array()) };
+            let id = self.push_bulletin_for(owner, BulletinKind::Quest, title, message, Some(event), vec![t(&line.choice)]);
             let b = &mut self.bulletins[0];
             b.portrait_path = Some(portrait);
             b.speaker_name = Some(name);
             b.focus_pos = focus;
             Some((id, index))
         } else { None };
-        let story = &mut self.campaigns.tribute.aftermath;
+        let story = &mut self.towns[owner as usize].story.tribute.aftermath;
         if event == EVT_CHIEF_DEATH { story.last_words = next; }
         else { story.traveller = next; }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
     //已翻过的旧页不能再次提交，也不能替另一封信确认。
-    pub(crate) fn reply_chief_page(&mut self, id: u32, event: u32) {
-        let story = &self.campaigns.tribute.aftermath;
+    pub(crate) fn reply_chief_page(&mut self, owner: u8, id: u32, event: u32) {
+        let story = &self.towns[owner as usize].story.tribute.aftermath;
         let page = if event == EVT_CHIEF_DEATH { story.last_words } else { story.traveller };
         if let Some((current, index)) = page && current == id {
             self.bulletins.retain(|b| b.id != id);
-            self.post_chief_page(event, index + 1);
+            self.post_chief_page(owner, event, index + 1);
         }
     }
 }

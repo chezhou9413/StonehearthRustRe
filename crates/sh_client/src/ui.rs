@@ -694,6 +694,14 @@ pub fn build_ui(
         if let Some((until, reason)) = &ui_state.placement_notice && now < *until {
             crate::ui_game_skin::tool_tip(ctx, map, "无法放置物品", reason);
         } else if let Some((title, body)) = tool.tip() {
+            let mining;
+            let title = if matches!(*tool, ToolMode::MineTunnel | ToolMode::MineCustom)
+                && let Some(p) = hover_cell
+                && let Some(name) = world.ore_name(world.terrain.get(p.x, p.y, p.z))
+            {
+                mining = format!("{title} · {name}");
+                mining.as_str()
+            } else { title };
             let placement;
             let body = if matches!(*tool, ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_)) {
                 placement = format!("{}，{body}", settings.rotation_hint());

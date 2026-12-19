@@ -169,10 +169,9 @@ impl GameWorld {
             }
         }
         let face = party.banner - c.pos;
-        let next = self.sim_time + 2.0 + self.next_rand_f32() * 2.0;
         self.citizens[i].yaw = face.x.atan2(face.z);
+        let next = self.sim_time + crate::build_scheduler::completion::celebration_emote(self, i);
         self.citizens[i].task = CitizenTask::Farewell { next };
-        crate::build_scheduler::completion::celebration_emote(self, i);
     }
 
     //散场时结束留守者动作，队员沿各自可通行的路线离开。

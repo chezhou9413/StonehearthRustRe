@@ -1,6 +1,6 @@
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use sh_assets::vanilla::landmarks::{GrowthStep, LandmarkFlora};
+use sh_assets::vanilla::landmarks::GrowthStep;
 
 use crate::calendar::SIM_SECONDS_PER_HOUR;
 use crate::farming::GrowthDeadline;
@@ -13,13 +13,6 @@ pub struct GrowingSapling {
     pub owner: u8,
     pub cell: IVec3,
     timer: GrowthDeadline,
-}
-
-//树干占地按原始落地方向旋转，树种不随种植地点的群系改变。
-fn tree_kind(species: u16, flora: &LandmarkFlora, yaw: f32) -> HarvestKind {
-    let angle = (yaw / std::f32::consts::FRAC_PI_2).round() as i32;
-    let collision = flora.collision[angle.rem_euclid(4) as usize];
-    HarvestKind::Flora { species, tree: flora.tree, collision }
 }
 
 impl GameWorld {
@@ -46,7 +39,7 @@ impl GameWorld {
     //工人交付后才开始生长，交付前只有安装预约。
     pub(crate) fn plant_sapling(&mut self, owner: u8, species: u16, cell: IVec3, yaw: f32) {
         let plant = &self.resources.vanilla.as_ref().unwrap().landmarks.flora[species as usize];
-        let kind = tree_kind(species, plant, yaw);
+        let kind = HarvestKind::flora(species, plant, yaw);
         let growth = plant.growth;
         let id = self.insert_harvest_node(kind, cell, yaw, plant.scale);
         self.harvest_nodes.last_mut().expect("刚栽种的植株已入列").planted_by = Some(owner);
@@ -92,7 +85,7 @@ impl GameWorld {
         let node = &self.harvest_nodes[index];
         let resources = self.resources.clone();
         let plant = &resources.vanilla.as_ref().unwrap().landmarks.flora[growth.next as usize];
-        let kind = tree_kind(growth.next, plant, node.yaw);
+        let kind = HarvestKind::flora(growth.next, plant, node.yaw);
         if !self.tree_fits(node, kind) { return Some(growth); }
         let growing_tree = node.kind.is_tree() && kind.is_tree();
         let spent = if growing_tree { node.kind.durability_in(&resources, self.biome) - node.durability } else { 0.0 };

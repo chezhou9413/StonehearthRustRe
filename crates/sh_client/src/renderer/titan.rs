@@ -52,7 +52,7 @@ impl TitanScene {
             state.action = None;
             if name == "spawn" { next = Some("emote_laugh"); }
         }
-        let firing = world.campaigns.titan.firing > 0.0;
+        let firing = world.campaigns.titan.owner.is_some_and(|owner| world.town(owner).story.titan.firing > 0.0);
         let wave = world.campaigns.titan.wave.is_some();
         if let Some(m) = titan {
             state.transform = Mat4::from_translation(Vec3::from(m.pos))

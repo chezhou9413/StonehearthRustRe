@@ -66,11 +66,11 @@ pub(super) fn stand_up(world: &mut GameWorld, i: usize) {
             t.pos = next.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
         }
     }
-    if t.activity == Activity::Seated && let Some(id) = t.itinerary.back()
-        && let Some(f) = world.furniture.iter_mut().find(|f| f.id == *id && f.occupant_citizen == Some(t.id))
-    {
-        f.occupant_citizen = None;
+    if t.activity == Activity::Seated {
+        let guest = t.id;
+        world.release_fixture(guest, None);
     }
+    let t = &mut world.travelers[i];
     t.activity = Activity::Waiting;
     t.anim_state = AnimState::Idle;
     t.anim_time = 0.0;
@@ -128,7 +128,8 @@ fn arrive(world: &mut GameWorld, i: usize, fi: usize, cell: IVec3) {
         t.pos = f.pos + Vec3::Y * 0.12;
         t.yaw = f.yaw;
         t.anim_state = AnimState::SitChair;
-        world.furniture[fi].occupant_citizen = Some(t.id);
+        let guest = t.id;
+        world.occupy_fixture(fi, guest);
     } else {
         let actions = [AnimState::Applaud, AnimState::ApplaudUp, AnimState::TalkConsider, AnimState::Proud, AnimState::WatchUp];
         let action = actions[world.next_rand_u32() as usize % actions.len()];

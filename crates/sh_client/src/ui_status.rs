@@ -49,7 +49,7 @@ pub fn draw_status_bar(
             };
             let ray_path = format!("stonehearth/ui/game/clock_widget/images/{body}_rays_{ray}.png");
             let body_path = format!("stonehearth/ui/game/clock_widget/images/{body}.png");
-            if world.campaigns.titan_gary == sh_sim::TitanGaryStage::Active {
+            if world.campaigns.titan.owner.is_some() {
                 health = Some(state.storm_meter.draw(ctx, ui.painter(), tex, assets, world, top));
                 if let Some(icon) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/game/titanstorm/images/titan.png") {
                     ui.painter().image(icon.id(), rect, uv, Color32::WHITE);

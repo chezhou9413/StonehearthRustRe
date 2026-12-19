@@ -54,11 +54,11 @@ impl GameWorld {
     }
 
     //优先使用原部件偏移，地形不允许时按距离向外找落点。
-    pub(crate) fn spawn_camp_treasure(&mut self, kind: CampKind, id: u32, center: [f32; 3], worth: u32, cleared: bool) {
+    pub(crate) fn spawn_camp_treasure(&mut self, owner: u8, kind: CampKind, id: u32, center: [f32; 3], worth: u32, cleared: bool) {
         let Some(key) = kind.treasure_key() else { return };
         let Some(data) = self.resources.vanilla.clone() else { return };
         let Some(camp) = data.treasure.camps.get(key) else { return };
-        let kingdom = &data.ecology.kingdoms[self.kingdom as usize].kingdom_uri;
+        let kingdom = &data.ecology.kingdoms[self.player_kingdom(owner) as usize].kingdom_uri;
         if camp.on_clear != cleared || camp.kingdom.as_ref().is_some_and(|k| k != kingdom) { return; }
         let Some((&threshold, tier)) = camp.tiers.range(..=worth).next_back() else { return };
         let rid = self.resources.find(&tier.uri).expect("加载时已核对营地宝箱");
@@ -71,7 +71,7 @@ impl GameWorld {
                 let cell = offset.with_y(y + 1);
                 if !self.treasure_fits(rid, cell, yaw) { continue; }
                 let blocks = self.resources.get(rid).meta.furniture.as_ref().is_some_and(|s| s.blocks_walk);
-                self.dev_instant_place_furniture(0, tier.uri.clone(), cell, yaw, blocks);
+                self.dev_instant_place_furniture(owner, tier.uri.clone(), cell, yaw, blocks);
                 let chest = self.furniture.last_mut().unwrap();
                 chest.treasure = Some(TreasureSource::Camp { id, kind, threshold });
                 self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -97,7 +97,7 @@ impl GameWorld {
         f.built && match f.treasure {
             Some(TreasureSource::World) => true,
             Some(TreasureSource::Camp { id, kind: CampKind::Khan(_), .. }) =>
-                f.owner == owner && self.campaigns.khan.camp != Some(id),
+                f.owner == owner && self.town(owner).story.khan.camp != Some(id),
             Some(TreasureSource::Camp { id, .. }) => f.owner == owner && !self.enemy_camps.iter().any(|c| c.id == id),
             None => false,
         }
@@ -206,15 +206,17 @@ impl GameWorld {
     fn roll_loot(&mut self, table: &LootTable, loot: &mut Loot) {
         for group in &table.0 {
             let draws = self.loot_count(group.rolls);
-            let counts: Vec<_> = group.items.iter().map(|item| self.loot_count(item.rolls)).collect();
-            let weight: f64 = group.items.iter().map(|entry| entry.weight).sum();
+            //常规采矿的数量都是常数。只有区间数量需要提前抽取，以保持多次抽奖共享数量的顺序。
+            let counts = (!group.fixed_counts).then(|| group.items.iter()
+                .map(|item| self.loot_count(item.rolls)).collect::<Vec<_>>());
             for _ in 0..draws {
-                let mut roll = if group.each { 0.0 } else { f64::from(self.next_rand_f32()) * weight };
-                for (item, &count) in group.items.iter().zip(&counts) {
+                let mut roll = if group.each { 0.0 } else { f64::from(self.next_rand_f32()) * group.total_weight };
+                for (i, item) in group.items.iter().enumerate() {
                     if !group.each {
                         roll -= item.weight;
                         if roll >= 0.0 { continue; }
                     }
+                    let count = counts.as_ref().map_or(item.rolls[0], |values| values[i]);
                     match &item.reward {
                         Reward::Empty => {}
                         Reward::Gold => loot.gold = loot.gold.saturating_add(count),

@@ -50,7 +50,7 @@ pub(super) struct Door {
     pub action: Option<(bool, f32)>,
 }
 
-type DoorStamp = (usize, u64, Option<(u32, [u32; 3])>);
+type DoorStamp = (usize, u64, [u32; sh_sim::MAX_TOWNS]);
 
 //对同一帧的可通行友方角色只采样一次，按位移段覆盖的空间桶筛选门前候选。
 #[derive(Default)]
@@ -58,17 +58,14 @@ pub(crate) struct Doors {
     stamp: Option<DoorStamp>,
     world_seed: Option<u32>,
     last_time: Option<f32>,
-    last_sim_time: Option<f32>,
     last_tick: Option<u64>,
-    pub(super) visible_gate: Option<(u32, Vec3)>,
+    pub(super) visible_gates: Vec<(u32, Vec3)>,
     pub(super) by_id: FastIdMap<Door>,
     grid: SpatialLayer,
     actors: Vec<ActorSpan>,
     nearby: Vec<usize>,
     prev_actors: FastIdMap<PrevActor>,
     next_actors: FastIdMap<PrevActor>,
-    prev_guests: Vec<(&'static str, Vec3)>,
-    next_guests: Vec<(&'static str, Vec3)>,
 }
 
 //居民与受雇者需处于清醒且可自主行动状态，排除倒地、被搬运、缠绕、雷击麻痹与睡眠。
@@ -146,22 +143,20 @@ impl Doors {
         self.stamp = None;
         self.world_seed = None;
         self.last_time = None;
-        self.last_sim_time = None;
         self.last_tick = None;
         self.by_id.clear();
         self.prev_actors.clear();
         self.next_actors.clear();
-        self.prev_guests.clear();
-        self.next_guests.clear();
     }
 
     //剧情门不在家具数组内。相同位置与朝向的同一扇门在数组重排后保留动作。
     fn sync(&mut self, world: &GameWorld, audio: &AudioEngine) {
-        let gate = world.campaigns.visits.dragon_gate();
+        let mut gates = [0; sh_sim::MAX_TOWNS];
+        for g in world.visits().filter_map(|v| v.dragon_gate()) { gates[g.owner as usize] = g.gate_id; }
         let stamp = (
             world.furniture.len(),
             world.spatial.layout.furniture,
-            gate.map(|g| (g.gate_id, g.gate.map(f32::to_bits))),
+            gates,
         );
         if self.stamp == Some(stamp) { return; }
         if self.stamp.is_none() { audio.stop_all_doors(); }
@@ -184,7 +179,7 @@ impl Doors {
         for (i, f) in world.furniture.iter().enumerate() {
             register(f.id, Some(i), &f.uri, f.pos, f.yaw);
         }
-        if let Some(g) = gate {
+        for g in world.visits().filter_map(|v| v.dragon_gate()) {
             register(g.gate_id, None, DragonGuard::GATE_URI, g.gate.into(), 0.0);
         }
         for &id in old.keys() { audio.stop_door(id); }
@@ -227,10 +222,8 @@ impl Doors {
         if self.by_id.is_empty() {
             self.world_seed = None;
             self.last_time = None;
-            self.last_sim_time = None;
             self.last_tick = None;
             self.prev_actors.clear();
-            self.prev_guests.clear();
             return;
         }
         if !now.is_finite() {
@@ -238,7 +231,6 @@ impl Doors {
         }
         let has_baseline = self.last_time.is_some();
         let dt = self.last_time.map_or(0.0, |prev| (now - prev).max(0.0));
-        let sim_dt = self.last_sim_time.map_or(0.0, |prev| (world.sim_time - prev).max(0.0));
         let new_tick = self.last_tick != Some(world.tick_count);
         //暂停或画面与模拟均未推进时冻结位置缓存，但仍同步拆迁、旋转和落锁状态。
         if has_baseline && (world.paused || (dt <= 1e-6 && !new_tick)) {
@@ -267,13 +259,10 @@ impl Doors {
         }
 
         let allow_prev = dt <= MAX_CONTINUOUS_DT;
-        let guest_dt = dt.max(sim_dt);
-        let allow_guest_prev = guest_dt <= MAX_CONTINUOUS_DT;
         let size_x = world.terrain.size_x();
         let size_z = world.terrain.size_z();
         self.actors.clear();
         self.next_actors.clear();
-        self.next_guests.clear();
         self.grid.reset(size_x, size_z);
 
         let speed_mult = world.campaigns.move_speed_mult();
@@ -294,12 +283,12 @@ impl Doors {
             self.push_span(prev, pos, raw_pos, 4.0, dt, allow_prev);
             self.next_actors.insert(t.id, PrevActor { pos, teleporting: false });
         }
-        let guardian_id = world.campaigns.visits.guarding_cat();
         for a in world.wild_critters.iter().filter(|a| can_critter_open(a, world)) {
             let raw_pos = Vec3::from_array(a.pos);
             let pos = motion.sample(a.id, Pose::moving(a.pos, a.yaw, a.anim_time, a.moving)).pos;
             let prev = self.prev_actors.get(&a.id).map(|p| p.pos);
-            let max_speed = if guardian_id == Some(a.id) { 7.5 } else { 3.5 };
+            let guardian = a.kind == CritterKind::Jacko && world.visits().any(|v| v.guarding_cat() == Some(a.id));
+            let max_speed = if guardian { 7.5 } else { 3.5 };
             self.push_span(prev, pos, raw_pos, max_speed, dt, allow_prev);
             self.next_actors.insert(a.id, PrevActor { pos, teleporting: false });
         }
@@ -310,18 +299,16 @@ impl Doors {
             self.push_span(prev, pos, raw_pos, 5.5, dt, allow_prev);
             self.next_actors.insert(a.id, PrevActor { pos, teleporting: false });
         }
-        for guest in world.campaigns.visits.guests().chain(world.campaigns.titan.guests()) {
-            let pos = Vec3::from_array(guest.position);
-            let prev = self.prev_guests.iter().find(|&&(qb, _)| qb == guest.qb).map(|&(_, p)| p);
-            self.push_span(prev, pos, pos, 5.5, guest_dt, allow_guest_prev);
-            self.next_guests.push((guest.qb, pos));
+        for (id, guest) in world.visiting_guests() {
+            let pos = motion.sample(id, Pose::guest(&guest)).pos;
+            let prev = self.prev_actors.get(&id).map(|p| p.pos);
+            self.push_span(prev, pos, Vec3::from_array(guest.position), 5.5, dt, allow_prev);
+            self.next_actors.insert(id, PrevActor { pos, teleporting: false });
         }
 
         std::mem::swap(&mut self.prev_actors, &mut self.next_actors);
-        std::mem::swap(&mut self.prev_guests, &mut self.next_guests);
         self.world_seed = Some(world.world_seed);
         self.last_time = Some(now);
-        self.last_sim_time = Some(world.sim_time);
         self.last_tick = Some(world.tick_count);
 
         for (&id, door) in &mut self.by_id {

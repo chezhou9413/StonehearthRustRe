@@ -1,0 +1,210 @@
+use glam::{IVec2, IVec3, Vec3};
+use crate::calendar::TICKS_PER_HOUR;
+use crate::{GameWorld, HostileUnit, MonsterKind, WildCritter};
+
+//起点包含、终点不包含。按行合并矩形，各城市重叠的区域只保留一位。
+fn reveal(rows: &mut [u32], stride: usize, size: IVec2, lo: IVec2, hi: IVec2) {
+    let lo = lo.max(IVec2::ZERO);
+    let hi = hi.min(size);
+    if lo.cmpge(hi).any() { return; }
+    let first = lo.x as usize / 32;
+    let last = (hi.x - 1) as usize / 32;
+    let left = u32::MAX << (lo.x % 32);
+    let right = u32::MAX >> (31 - (hi.x - 1) % 32);
+    for z in lo.y as usize..hi.y as usize {
+        let row = &mut rows[z * stride + first..=z * stride + last];
+        if first == last {
+            row[0] |= left & right;
+        } else {
+            row[0] |= left;
+            row[1..last - first].fill(u32::MAX);
+            row[last - first] |= right;
+        }
+    }
+}
+
+impl GameWorld {
+    //普通开局落旗后启用视野。选址和直接搭建的压测地图保持全图可见。
+    pub(super) fn step_terrain_visibility(&mut self) {
+        if self.terrain_visibility.is_empty() { return; }
+        let minutes = self.resources.vanilla.as_ref().expect("视野刷新需要地形规则")
+            .constants.battle.visibility_minutes;
+        if self.tick_count * 60 % (TICKS_PER_HOUR * u64::from(minutes)) < 60 {
+            self.refresh_terrain_visibility();
+        }
+    }
+
+    //地形视野按横竖两个矩形的并集计算。联机各城共享当前视野，天气转差只收窄当下可见的部分。
+    pub(crate) fn refresh_terrain_visibility(&mut self) {
+        let rules = &self.resources.vanilla.as_ref().expect("探索需要地形规则").constants.battle;
+        let step = i32::from(rules.visibility_step);
+        let size = (IVec2::new(self.terrain.size_x(), self.terrain.size_z()) + IVec2::splat(step - 1)) / step;
+        let stride = (size.x as usize).div_ceil(32);
+        let len = stride * size.y as usize;
+        let quantize = |r: f32| (r / step as f32 + 0.5).floor() as i32;
+        let major = rules.terrain_sight * self.weather_definition(self.weather).vision_multiplier;
+        let minor = major - quantize(major * 0.4) as f32 * step as f32;
+        let lo = IVec2::new(quantize(-major), quantize(-minor)).min(IVec2::ZERO);
+        let hi = IVec2::new(quantize(major + 1.0), quantize(minor + 1.0)).max(IVec2::ONE);
+        let mut next = std::mem::take(&mut self.spatial.next_visible);
+        next.resize(len, 0);
+        next.fill(0);
+        for c in &self.citizens {
+            if self.on_expedition(c) { continue; }
+            let p = IVec2::new(quantize(c.pos.x.floor()), quantize(c.pos.z.floor()));
+            reveal(&mut next, stride, size, p + lo, p + hi);
+            reveal(&mut next, stride, size, p + IVec2::new(lo.y, lo.x), p + IVec2::new(hi.y, hi.x));
+        }
+        let mut changed = self.terrain_visibility.len() != len;
+        self.terrain_visibility.resize(len, [0, 0]);
+        for ([visible, explored], &now) in self.terrain_visibility.iter_mut().zip(&next) {
+            changed |= *visible != now;
+            *visible = now;
+            *explored |= now;
+        }
+        self.spatial.next_visible = next;
+        if changed { self.rev_world_state = self.rev_world_state.wrapping_add(1); }
+    }
+
+    //地形光照与目标判定共用分辨率。
+    fn visibility_grid(&self) -> (u32, u32) {
+        let step = u32::from(self.resources.vanilla.as_ref().expect("视野需要地形规则").constants.battle.visibility_step);
+        (step, (self.terrain.size_x() as u32).div_ceil(step * 32))
+    }
+
+    //据点布置完成后只揭开所属玩家的地形，守卫本身仍需要居民靠近才能看到。
+    pub(crate) fn scout_camp(&mut self, id: u32) {
+        if self.terrain_visibility.is_empty() { return; }
+        let camp = self.enemy_camps.iter().find(|c| c.id == id).expect("侦察的据点已建成");
+        let known = &mut self.towns[camp.owner as usize].scouted_terrain;
+        let data = self.resources.vanilla.as_ref().expect("营地视野需要地形规则");
+        let rules = &data.constants.battle;
+        let step = i32::from(rules.visibility_step);
+        let pad = IVec2::splat(i32::from(rules.camp_vision_padding));
+        let ceil = IVec2::splat(step - 1);
+        let size = (IVec2::new(self.terrain.size_x(), self.terrain.size_z()) + ceil) / step;
+        let stride = (size.x as usize).div_ceil(32);
+        let rows = &mut self.spatial.next_visible;
+        rows.resize(self.terrain_visibility.len(), 0);
+        rows.fill(0);
+        for &(index, mask) in known.iter() { rows[index as usize] = mask; }
+        let mut mark = |lo: IVec3, hi: IVec3| {
+            let lo = (IVec2::new(lo.x, lo.z) - pad) / step;
+            let hi = (IVec2::new(hi.x, hi.z) + pad + ceil) / step;
+            reveal(rows, stride, size, lo, hi);
+        };
+        for part in 0..camp.props.len() {
+            let p = camp.prop_world_pos(&self.terrain, part).floor().as_ivec3();
+            mark(p, p);
+            if camp.has_layout() {
+                for (lo, hi) in camp.piece_boxes(data, part) { mark(lo, hi); }
+            }
+        }
+        for &p in &camp.stores { mark(p, p); }
+        for h in self.hostiles.iter().filter(|h| h.camp_id == Some(id)) {
+            let p = Vec3::from_array(h.pos).floor().as_ivec3();
+            mark(p, p);
+        }
+        known.clear();
+        known.extend(rows.iter().enumerate().filter_map(|(i, &bits)| (bits != 0).then_some((i as u32, bits))));
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
+    //渲染共享视野时叠加本城的战役探索记录。客机选择营地期间仍能查看整张地形。
+    pub fn sync_terrain_sight(&self, words: &mut Vec<[u32; 2]>) -> (bool, u32, u32) {
+        if self.terrain_visibility.is_empty()
+            || self.viewer != 0 && self.players.iter().any(|p| p.player_id == self.viewer && !p.is_camp_placed)
+        {
+            words.clear();
+            return (false, 0, 0);
+        }
+        let (step, stride) = self.visibility_grid();
+        let mut known = self.town(self.viewer).scouted_terrain.iter().peekable();
+        let mut changed = words.len() != self.terrain_visibility.len();
+        words.resize(self.terrain_visibility.len(), [0, 0]);
+        for (i, (dst, &src)) in words.iter_mut().zip(&self.terrain_visibility).enumerate() {
+            let mut bits = src;
+            if let Some(&(_, mask)) = known.next_if(|&&(index, _)| index as usize == i) {
+                bits[1] |= mask;
+            }
+            if *dst != bits {
+                *dst = bits;
+                changed = true;
+            }
+        }
+        (changed, step, stride)
+    }
+
+    //索引与着色器一致。地图外的坐标不能卷入相邻行。
+    fn terrain_sight_bit(&self, pos: Vec3) -> Option<(usize, u32)> {
+        if pos.x < 0.0 || pos.z < 0.0 || pos.x >= self.terrain.size_x() as f32 || pos.z >= self.terrain.size_z() as f32 {
+            return None;
+        }
+        let (step, stride) = self.visibility_grid();
+        let x = pos.x as u32 / step;
+        let z = pos.z as u32 / step;
+        Some(((z * stride + x / 32) as usize, 1 << (x % 32)))
+    }
+
+    //移动单位只显示当前可见的格子。
+    pub fn terrain_visible(&self, pos: Vec3) -> bool {
+        self.terrain_visibility.is_empty() || self.terrain_sight_bit(pos)
+            .is_some_and(|(i, mask)| self.terrain_visibility[i][0] & mask != 0)
+    }
+
+    //静态建筑在探索后保留。战役标注的据点只揭示给接到消息的城镇。
+    pub fn terrain_explored(&self, pos: Vec3) -> bool {
+        if self.terrain_visibility.is_empty() { return true; }
+        let Some((i, mask)) = self.terrain_sight_bit(pos) else { return false };
+        if self.terrain_visibility[i][1] & mask != 0 { return true; }
+        let known = &self.town(self.viewer).scouted_terrain;
+        known.binary_search_by_key(&(i as u32), |&(index, _)| index)
+            .is_ok_and(|j| known[j].1 & mask != 0)
+    }
+
+    //营地列表、镜头标记和场景效果统一使用已探索的位置。
+    pub fn known_enemy_camps(&self) -> impl Iterator<Item = &crate::EnemyCamp> + Clone {
+        self.enemy_camps.iter().filter(move |c| self.terrain_explored(c.center.into()))
+    }
+
+    //任务和城镇面板只报告视野内的存活守军。
+    pub fn visible_camp_guards(&self, id: u32) -> usize {
+        self.hostiles.iter().filter(|h| h.camp_id == Some(id) && h.hp > 0.0 && self.hostile_in_view(h)).count()
+    }
+
+    //整队的落脚范围必须一起检查，否则队长在迷雾中，外侧成员却可能出现在居民眼前。
+    pub(crate) fn formation_in_sight(&self, center: IVec2, spread: i32) -> bool {
+        if self.terrain_visibility.is_empty() { return false; }
+        let (step, stride) = self.visibility_grid();
+        let lo = (center - IVec2::splat(spread)).as_uvec2() / step;
+        let hi = (center + IVec2::splat(spread)).as_uvec2() / step;
+        let first = lo.x / 32;
+        let last = hi.x / 32;
+        (lo.y..=hi.y).any(|z| {
+            (first..=last).any(|x| {
+                let left = if x == first { u32::MAX << (lo.x % 32) } else { u32::MAX };
+                let right = if x == last { u32::MAX >> (31 - hi.x % 32) } else { u32::MAX };
+                self.terrain_visibility[(z * stride + x) as usize][0] & left & right != 0
+            })
+        })
+    }
+
+    //泰坦本体位于地图外，触手按剧情显隐。其余敌军离开视野后不再向玩家提供实时位置。
+    pub fn hostile_in_view(&self, m: &HostileUnit) -> bool {
+        m.kind == MonsterKind::TitanGary || m.kind.is_tentacle() || self.terrain_visible(Vec3::from_array(m.pos))
+    }
+
+    //命中和战斗声效按实际发生点显示，场外的泰坦演出不受地图裁剪。
+    pub fn combat_effect_in_view(&self, effect: crate::CombatEffect) -> bool {
+        if let crate::CombatEffect::MonsterAttack { kind, .. } = effect
+            && (kind == MonsterKind::TitanGary || kind.is_tentacle()) { return true; }
+        self.terrain_visibility.is_empty() || self.terrain_sight_bit(effect.origin())
+            .is_none_or(|(i, mask)| self.terrain_visibility[i][0] & mask != 0)
+    }
+
+    //家养、接管和已入陷阱的动物仍可从所属城镇的管理面板查看。
+    pub fn wildlife_in_view(&self, w: &WildCritter) -> bool {
+        !w.available_to_hunt() || self.terrain_visible(Vec3::from_array(w.pos))
+            || w.kind.hunt_species(&self.resources.vanilla.as_ref().expect("野生动物需要物种定义").animal_products).is_none()
+    }
+}

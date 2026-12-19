@@ -16,8 +16,16 @@ fn standalone_covers(ladder: &StandaloneLadder, p: IVec3) -> bool {
 //悬挑站板只能从脚下相连的永久结构或本工地尚未拆除的平台向外接一格。
 fn supported(terrain: &VoxelWorld, site: &ConstructionSite, stand: IVec3, p: IVec3, ladder: bool) -> bool {
     if terrain.is_solid_support(p.x, p.y - 1, p.z) { return true; }
-    if ladder { return terrain.is_ladder(p.x, p.y - 1, p.z); }
     let base = stand - IVec3::Y;
+    if ladder {
+        if terrain.is_ladder(p.x, p.y - 1, p.z) { return true; }
+        //沿悬梯向下续接时，工人必须站在本工地已经搭好的上一节。
+        if base == p {
+            return terrain.is_ladder(stand.x, stand.y, stand.z)
+                && site.ladders.iter().any(|l| l.cell == stand && l.built && !l.removed);
+        }
+    }
+    //平台边缘既可以接出站板，也可以挂住第一节向下的木梯。
     base.y == p.y && (base - p).length_squared() == 1 && !terrain.is_ladder(p.x, p.y - 1, p.z)
         && (terrain.fixture_support_at(base) || site.scaffolds.iter()
             .any(|s| s.cell == base && s.built && !s.removed && s.reserved_by.is_none()))
@@ -93,6 +101,13 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
         return false;
     }
     *built = true;
+    commit(world, index, cell, ladder);
+    ladder && super::access::extend_ladder(world, index, idx, worker)
+}
+
+//每节实际落成后立即更新导航、撤离检查与工位索引。
+pub(super) fn commit(world: &mut GameWorld, index: usize, cell: IVec3, ladder: bool) {
+    let site = &mut world.buildings[index];
     site.plan.request_workers = true;
     site.plan.retreat.support_added();
     if ladder {
@@ -106,7 +121,6 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
     site.attach_stand(&world.terrain, if ladder { cell } else { cell + IVec3::Y });
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     world.events.push(SimEvent::ScaffoldChanged { pos: cell.as_vec3() + Vec3::splat(0.5) });
-    ladder && super::access::extend_ladder(world, index, idx, worker)
 }
 
 //检查指定站位格是否存在上段通道、其他工地预约、居民或其已排定的工位与路径。

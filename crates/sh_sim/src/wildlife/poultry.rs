@@ -42,8 +42,9 @@ impl PoyoVisit {
             Self::Leaving { exit, deadline } => {
                 if now >= deadline { return true; }
                 if exit == Some(IVec3::splat(-1)) { return false; }
+                let speed = bird.wild_move_speed(resources);
                 bird.moving = crate::world_gameplay::step_along_voxel_path(
-                    terrain, &mut bird.pos, &mut bird.yaw, &mut bird.path, 2.2, dt);
+                    terrain, &mut bird.pos, &mut bird.yaw, &mut bird.path, speed, dt);
                 bird.path.is_empty()
             }
         }

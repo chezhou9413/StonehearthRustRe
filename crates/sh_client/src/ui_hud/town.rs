@@ -155,7 +155,7 @@ fn draw_campaigns(
     owner: u8,
     actions: &mut UiActions,
 ) {
-    let c = &world.campaigns;
+    let c = &world.town(owner).story;
     ui.heading(sh_assets::i18n::t("ui.town.campaigns"));
     ui.label(format!("建城旗帜祝福：{}", world.town(owner).banner_buff.label()));
     let town = world.town(owner);
@@ -164,8 +164,8 @@ fn draw_campaigns(
         ui.label(format!("晨间祝福 · {}，次日六点更替", day.label()));
     }
     if let Some(wave) = town.town_progression.glory_wave {
-        let count = world.hostiles.iter().filter(|h| h.wave_id == wave && h.hp > 0.0).count();
-        ui.label(format!("荣耀挑战 · 还需击败 {count} 名亡灵。放弃本轮不提升荣耀。"));
+        let count = world.hostiles.iter().filter(|h| h.wave_id == wave && h.hp > 0.0 && world.hostile_in_view(h)).count();
+        ui.label(format!("荣耀挑战 · 视野内有 {count} 名亡灵。放弃本轮不提升荣耀。"));
     } else if town.town_progression.glory_level > 511 {
         ui.label("荣耀挑战已全部完成。");
     }
@@ -178,14 +178,14 @@ fn draw_campaigns(
     ui.separator();
 
     let gw = match c.goblin_war {
-        sh_sim::GoblinWarStage::NotStarted | sh_sim::GoblinWarStage::RaidCampActive => world.tribute_status(),
+        sh_sim::GoblinWarStage::NotStarted | sh_sim::GoblinWarStage::RaidCampActive => world.tribute_status(owner),
         sh_sim::GoblinWarStage::ForwardScoutsPending => "酋长已倒下，留意前锋狼群的动向",
         sh_sim::GoblinWarStage::ForwardScoutsActive => "第二幕：前锋狼笼哨站交战中",
         sh_sim::GoblinWarStage::OgoPending => "奥戈大军集结中",
-        sh_sim::GoblinWarStage::OgoInvasionActive => world.expedition_status(),
+        sh_sim::GoblinWarStage::OgoInvasionActive => world.expedition_status(owner),
         sh_sim::GoblinWarStage::Completed => "哥布林战争已结束",
     };
-    let ow = world.khan_status();
+    let ow = world.khan_status(owner);
     let am = match c.amberstone {
         sh_sim::AmberstoneStage::NotStarted => "未开始（二级城镇开放）",
         sh_sim::AmberstoneStage::Waiting => "等待下次来访",
@@ -198,10 +198,10 @@ fn draw_campaigns(
         sh_sim::AmberstoneStage::FinalTrialSent => "居民外派中",
         sh_sim::AmberstoneStage::Housing => "为两名兔人准备住所",
     };
-    let tg = match c.titan_gary {
-        sh_sim::TitanGaryStage::Locked if world.titan_summoner().is_some() => "琥珀石巨弩已部署，可召唤泰坦",
+    let tg = match world.titan_stage(owner) {
+        sh_sim::TitanGaryStage::Locked if world.titan_summoner(owner).is_some() => "琥珀石巨弩已部署，可召唤泰坦",
         sh_sim::TitanGaryStage::Locked => "战酋落败后答复泰坦委托，或摆放琥珀石巨弩",
-        sh_sim::TitanGaryStage::GongReady if world.titan_summoner().is_some() => "召唤装置已就绪",
+        sh_sim::TitanGaryStage::GongReady if world.titan_summoner(owner).is_some() => "召唤装置已就绪",
         sh_sim::TitanGaryStage::GongReady => "请从家具面板放置战锣或巨弩",
         sh_sim::TitanGaryStage::Active => "风暴中，消灭腐化生物并清除邪根",
         sh_sim::TitanGaryStage::Defeated => "风暴平息，居民长期心情 +12",
@@ -217,7 +217,7 @@ fn draw_campaigns(
         ui.label(format!("  水晶充能 {}/70 · 安放后每小时增加 2 点", c.amberstone_progress.charge));
     }
     if c.amberstone == sh_sim::AmberstoneStage::Housing {
-        if let Some(h) = world.amberstone_housing() {
+        if let Some(h) = world.amberstone_housing(owner) {
             ui.label(format!("  {} 格内可达空床 {}/{} · 魅力 {:.1}/{}", h.radius, h.beds.len(), h.required, h.appeal, h.min_appeal));
             ui.horizontal_wrapped(|ui| {
                 let locate = crate::ui_game_skin::skin_button(ui, tex, assets, "定位定居基座", Vec2::new(160.0, 32.0), false);
@@ -253,8 +253,8 @@ fn draw_campaigns(
     if let Some(guard) = c.visits.dragon_guard.filter(|g| g.visible()) {
         use sh_sim::campaigns_visitors::DragonGuard;
         if guard.fighting() {
-            let enemies = world.hostiles.iter().filter(|h| h.wave_id == guard.wave && h.hp > 0.0).count();
-            ui.label(format!("龙王守卫 · 剩余亡灵 {enemies} 名，限时 {:.1} 小时", guard.hours_left(world)));
+            let enemies = world.hostiles.iter().filter(|h| h.wave_id == guard.wave && h.hp > 0.0 && world.hostile_in_view(h)).count();
+            ui.label(format!("龙王守卫 · 视野内有 {enemies} 名亡灵，限时 {:.1} 小时", guard.hours_left(world)));
             let gate = guard.gate_hp.map_or_else(|| "城门已破".into(), |hp| format!("闸门 {hp:.0}/{:.0}", DragonGuard::GATE_HEALTH));
             ui.label(format!("{gate} · 龙王 {:.0}/{:.0} · 请保护龙蛋", guard.king_hp, DragonGuard::KING_HEALTH));
         } else {
@@ -271,7 +271,7 @@ fn draw_campaigns(
     }
 
     titan::draw(ui, tex, assets, world, owner, actions);
-    if owner == 0 && let Some(furniture_id) = world.titan_summoner() {
+    if let Some(furniture_id) = world.titan_summoner(owner) {
         ui.add_space(6.0);
         if crate::ui_game_skin::skin_button(
             ui,
@@ -291,20 +291,18 @@ fn draw_campaigns(
     }
 
     ui.add_space(10.0);
-    ui.heading(format!("当前地图活跃敌方营地 ({})", world.enemy_camps.len()));
-    if world.enemy_camps.is_empty() {
-        ui.weak("周边荒野目前风平浪静，暂无活跃敌方营地。");
+    let camps = world.known_enemy_camps();
+    let count = camps.clone().count();
+    ui.heading(format!("已发现的敌方营地 ({count})"));
+    if count == 0 {
+        ui.weak("尚未发现活跃的敌方营地。");
     }
-    for camp in &world.enemy_camps {
-        let alive = world
-            .hostiles
-            .iter()
-            .filter(|h| h.camp_id == Some(camp.id) && h.hp > 0.0)
-            .count();
+    for camp in camps {
+        let alive = world.visible_camp_guards(camp.id);
         ui.horizontal(|ui| {
             let status = if camp.peaceful_truce { "停火中" } else { "敌对" };
             ui.label(format!(
-                "⛺ {} [{status}] · 剩余敌军 {alive} 名 · 悬赏 {}G",
+                "⛺ {} [{status}] · 可见守军 {alive} 名 · 悬赏 {}G",
                 camp.name, camp.reward_gold
             ));
             if ui.small_button("定位镜头").clicked() {

@@ -259,7 +259,8 @@ fn draw_dev_actions_palette(
                 }
             };
 
-            // 第 1 列：资源、经济与居民
+            //资源、经济与居民
+            let mut unlock_clicked = false;
             skin::region(ui, cols[0].shrink(8.0), |ui| {
                 ScrollArea::vertical().id_salt("dev_col_1").show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
@@ -272,6 +273,7 @@ fn draw_dev_actions_palette(
                     add_btn(ui, tex, "营地投放 20 纤维", SkinButtonStyle::Metal, DevAction::DropResource("fiber", 20));
                     add_btn(ui, tex, "发放全工坊成品各 ×5", SkinButtonStyle::Green, DevAction::GrantAllCrafted(5));
                     add_btn(ui, tex, "发放全职业信物各 ×2", SkinButtonStyle::Gold, DevAction::GrantAllTalismans(2));
+                    unlock_clicked = state.dev_units.unlock_button(ui, tex, assets, &q);
                     add_btn(ui, tex, "立即召唤行商车队", SkinButtonStyle::Blue, DevAction::SummonTrader);
                     ui.add_space(4.0);
                     skin_section_bar(ui, tex, assets, "居民与职业");
@@ -339,7 +341,7 @@ fn draw_dev_actions_palette(
                 });
             });
             drop(add_btn);
-            if test_log_clicked {
+            if test_log_clicked || unlock_clicked {
                 actions.small_click = true;
             }
         },
@@ -399,9 +401,13 @@ fn draw_dev_inspector(
                     if let Some(cell) = hover_cell {
                         let mat = world.terrain.get(cell.x, cell.y, cell.z);
                         let walk = world.terrain.is_walkable(cell.x, cell.y + 1, cell.z);
+                        let material = match world.ore_name(mat) {
+                            Some(name) => format!("{name} ({mat:?})"),
+                            None => format!("{mat:?}"),
+                        };
                         ui.label(format!(
-                            "鼠标体素: ({}, {}, {}) · 材质={:?} · 上方可行走={walk}",
-                            cell.x, cell.y, cell.z, mat
+                            "鼠标体素 ({}, {}, {}) · 材质 {material} · 上方可行走={walk}",
+                            cell.x, cell.y, cell.z
                         ));
                     }
                     ui.add_space(6.0);

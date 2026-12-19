@@ -40,6 +40,7 @@ fn health_fraction(value: &Value) -> Result<f32> {
 pub struct PanicRules {
     pub threshold: f32,
     pub default_threshold: f32,
+    pub player_aggro_multiplier: f32,
     pub default_min_distance: f32,
     pub default_max_distance: f32,
     pub min_distance: f32,
@@ -71,6 +72,9 @@ impl PanicRules {
         Ok(Self {
             threshold: data.get("stonehearth:panic_threshold").map(health_fraction).transpose()?.unwrap_or(default_threshold),
             default_threshold,
+            player_aggro_multiplier: combat["PLAYER_PANIC_AGGRO_REDUCTION_MULTIPLIER"].as_f64()
+                .filter(|v| (0.0..=1.0).contains(v))
+                .ok_or_else(|| AssetError::Definition("惊逃时的仇恨倍率必须在 0 到 1 之间".into()))? as f32,
             default_min_distance,
             default_max_distance,
             min_distance: positive(observation, "min_avoidance_distance")?,

@@ -99,7 +99,6 @@ impl GameWorld {
             furniture: Vec::new(),
             citizens: Vec::new(),
             events: Vec::new(),
-            rule_progress: HashMap::new(),
             mod_counters: HashMap::new(),
             mod_state: Default::default(),
             pending_mod_events: Vec::new(),
@@ -125,13 +124,13 @@ impl GameWorld {
             hostiles: Vec::new(),
             enemy_camps: Vec::new(),
             campaigns: CampaignState::default(),
-            gm: Default::default(),
             projectiles: Vec::new(),
             flight_removals: Default::default(),
             melee_strikes: Vec::new(),
             enemy_memory: Default::default(),
             defenses: Vec::new(),
             weather: WeatherKind::Sunny,
+            terrain_visibility: Vec::new(),
             weather_forecast: [WeatherKind::Sunny; 3],
             weather_events: Default::default(),
             tutorial: crate::tutorial::IntroTutorial::Inactive,
@@ -150,9 +149,10 @@ impl GameWorld {
             water_queue: VecDeque::new(),
             water_queued: HashSet::new(),
             water_mass: HashMap::new(),
+            water_work: Default::default(),
             water_tick_accum: 0.0,
             water_ticks: 0,
-            wetting: HashMap::new(),
+            wetting: Default::default(),
             terrain_patches: Vec::new(),
             installation_site_revision: None,
             season: Season::Spring,
@@ -162,11 +162,12 @@ impl GameWorld {
             sim_time: 0.0,
             tick_count: 0,
             tick_accum: 0.0,
+            dispatch_deadline: None,
             landing_norm: [0.5, 0.5],
             is_camp_placed: true,
             pending_embark: None,
             camp_center,
-            ledger: TownInventoryLedger { dirty: true, ..Default::default() },
+            ledger: TownInventoryLedger::default(),
             equipment_dirty: true,
             gear_requests: Default::default(),
             topology: TopologyRegions::default(),
@@ -347,10 +348,17 @@ impl GameWorld {
                         HarvestKind::OakTree((self.next_rand_u32() % 3) as u8),
                         0.80 + self.next_rand_f32() * 0.20,
                     ),
-                    _ => (HarvestKind::Boulder((self.next_rand_u32() % 3) as u8), 1.0),
+                    _ => {
+                        let variant = (self.next_rand_u32() % 6) as usize;
+                        let data = self.resources.vanilla.as_ref().expect("采集场景需要群系石堆表");
+                        let terrain = &data.vegetation[self.biome as usize];
+                        let species = terrain.sites[usize::from(terrain.rock_sites[variant])].species;
+                        let rock = &data.landmarks.flora[usize::from(species)];
+                        (HarvestKind::flora(species, rock, 0.0), rock.scale)
+                    }
                 };
                 let yaw = match kind {
-                    HarvestKind::Boulder(_) => 0.0,
+                    HarvestKind::Boulder { .. } => 0.0,
                     _ => ((self.next_rand_u32() % 4) as f32) * std::f32::consts::FRAC_PI_2,
                 };
                 if self.try_spawn_harvest_node(kind, IVec3::new(x, y + 1, z), yaw, scale) {

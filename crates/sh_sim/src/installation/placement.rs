@@ -14,8 +14,18 @@ impl PlacedFurniture {
         catalog.find(&self.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
     }
 
+    //围栏、城门等领地标记使用旋转后的实体范围，不能只取模型中心格。
+    pub(crate) fn territory_bounds(&self, catalog: &ResourceCatalog) -> Option<(IVec3, IVec3)> {
+        let meta = &catalog.get(catalog.find(&self.uri)?).meta;
+        if !meta.marks_territory { return None; }
+        let bounds = meta.furniture.as_ref().and_then(|s| s.rotated_regions(degrees(self.yaw))
+            .reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b))));
+        let (lo, hi) = bounds.unwrap_or((IVec3::ZERO, IVec3::ONE));
+        Some((self.cell + lo, self.cell + hi - IVec3::ONE))
+    }
+
     //坐卧位置跟随家具实际渲染轴心和朝向，偶数宽度的床也能对齐格线。
-    pub(crate) fn mounted_position(&self, catalog: &ResourceCatalog) -> Vec3 {
+    pub fn mounted_position(&self, catalog: &ResourceCatalog) -> Vec3 {
         let offset = self.shape(catalog).map_or(Vec3::ZERO, |spec| spec.mount_offset);
         catalog.fixture_position(&self.uri, self.pos, self.yaw) + glam::Quat::from_rotation_y(self.yaw) * offset
     }

@@ -21,10 +21,18 @@ pub struct LaborGroup {
     pub priority: NeedPriority,
 }
 
-//通用劳作的权重与职业专属工作分开，物资箱和普通仓储沿用搬运规则的行程评分。
+//先在职业工作、建造和普通劳作之间选择，再在普通劳作内比较采集、搬运与挖掘。
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LaborRules {
+    pub equipment: NeedPriority,
+    pub healing: NeedPriority,
+    pub crafting: NeedPriority,
+    pub farming: NeedPriority,
+    pub herding: NeedPriority,
+    pub trapping: NeedPriority,
+    pub repairing: NeedPriority,
+    pub simple_labor: NeedPriority,
     pub restock: LaborGroup,
     pub harvest: LaborGroup,
     pub farming_harvest: LaborGroup,

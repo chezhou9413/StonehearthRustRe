@@ -7,6 +7,13 @@ use super::treasure::{LootTable, TableReader};
 use crate::defs::ResourceId;
 use crate::error::{AssetError, Result};
 
+mod hunting;
+pub use hunting::{Avoidance, HuntSpecies};
+mod migration;
+pub use migration::{HuntCampaign, Migrant, Migration};
+mod ostrich;
+pub use ostrich::OstrichFamily;
+
 //核心包只选择物种，产物、权重和次数由合并后的实体定义提供。
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +32,8 @@ struct Sources {
     boar: String,
     duckduck: String,
     ostrich: String,
+    ostrich_pet: String,
+    ostrich_egg: String,
 }
 
 //特质候选在读包时解析成物种或宠物目录编号，重复条目保留原有抽取权重。
@@ -94,17 +103,11 @@ pub struct PetDiets {
     pub copper_whelp: PetDiet,
 }
 
-//野外命中读取生命上限和死亡掉落，捕兽者仍使用各自的收获表。
-#[derive(Debug, Clone, Serialize)]
-pub struct HuntSpecies {
-    pub max_health: f32,
-    pub loot: LootTable,
-}
-
 //同一只兔子在野外和牧场使用不同的产物表。
 #[derive(Debug, Clone, Serialize)]
 pub struct AnimalProducts {
     pub companions: Vec<Companion>,
+    pub hunting: HuntCampaign,
     pub release_hours: f32,
     pub trapping: Catalog,
     pub pet_diets: PetDiets,
@@ -114,6 +117,7 @@ pub struct AnimalProducts {
     pub wool: Renewal,
     pub eggs: Renewal,
     pub large_eggs: Renewal,
+    pub ostrich_family: OstrichFamily,
     pub wild_rabbit: LootTable,
     pub fox: LootTable,
     pub raccoon: LootTable,
@@ -125,6 +129,9 @@ pub struct AnimalProducts {
     pub hunted_fox: HuntSpecies,
     pub hunted_raccoon: HuntSpecies,
     pub hunted_squirrel: HuntSpecies,
+    pub hunted_beetle: HuntSpecies,
+    pub hunted_bitsy_ant: HuntSpecies,
+    pub hunted_doodles: HuntSpecies,
     pub deer: HuntSpecies,
     pub caribou: HuntSpecies,
     pub boar: HuntSpecies,
@@ -200,13 +207,7 @@ impl AnimalProducts {
         let load = |uri: &str| reader.registry.load_merged_json(reader.vfs, uri);
         let pasture = |uri: &str, doc: &Value| product(reader, uri, &doc["components"]["stonehearth:resource_node"]);
         let small = |uri: &str, doc: &Value| reader.read(uri, &doc["entity_data"]["stonehearth:harvest_beast_loot_table"]);
-        let hunt = |uri: &str, doc: &Value| -> Result<HuntSpecies> {
-            let components = &doc["components"];
-            let max_health = components["stonehearth:attributes"]["max_health"]["value"].as_f64()
-                .map(|v| v as f32).filter(|v| v.is_finite() && *v > 0.0)
-                .ok_or_else(|| AssetError::Definition(format!("{uri} 的野生动物生命上限无效")))?;
-            Ok(HuntSpecies { max_health, loot: reader.read(uri, &components["stonehearth:loot_drops"])? })
-        };
+        let hunt = |uri: &str, doc: &Value| HuntSpecies::read(reader, uri, doc);
         let sheep = load(&src.sheep)?;
         let poyo = load(&src.poyo)?;
         let rabbit = load(&src.rabbit)?;
@@ -234,6 +235,7 @@ impl AnimalProducts {
         ];
         Ok(Self {
             companions: companions(reader, &wild)?,
+            hunting: HuntCampaign::load(reader, &src, &wild)?,
             release_hours: load("stonehearth:buffs:despawn:after_day")?["duration"].as_str()
                 .and_then(parse_duration_hours).filter(|v| v.is_finite() && *v > 0.0)
                 .ok_or_else(|| AssetError::Definition("放生宠物的离场时长必须为正数".into()))?,
@@ -258,6 +260,7 @@ impl AnimalProducts {
             wool: renewal(reader, &src.sheep, &sheep)?,
             eggs: renewal(reader, &src.poyo, &poyo)?,
             large_eggs: renewal(reader, &src.ostrich, &ostrich)?,
+            ostrich_family: OstrichFamily::load(reader, &src, &ostrich)?,
             wild_rabbit: small(&src.rabbit, &rabbit)?,
             fox: small(&src.fox, &fox)?,
             raccoon: small(&src.raccoon, &raccoon)?,
@@ -269,6 +272,9 @@ impl AnimalProducts {
             hunted_fox: hunt(&src.fox, &fox)?,
             hunted_raccoon: hunt(&src.raccoon, &raccoon)?,
             hunted_squirrel: hunt(&src.squirrel, &squirrel)?,
+            hunted_beetle: hunt(&src.beetle, &beetle)?,
+            hunted_bitsy_ant: hunt(&src.bitsy_ant, &bitsy_ant)?,
+            hunted_doodles: hunt(&src.doodles, &doodles)?,
             deer: hunt(&src.deer, &deer)?,
             caribou: hunt(&src.caribou, &caribou)?,
             boar: hunt(&src.boar, &load(&src.boar)?)?,

@@ -172,7 +172,7 @@ pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, bud
             c.set_anim(AnimState::Work, true);
         }
         swing_timer += elapsed;
-        c.anim_time = swing_timer * rules.speed;
+        c.anim_time = swing_timer * if digging { rules.mine_speed } else { rules.speed };
         c.held_tool = Some(if digging { HeldTool::Pickaxe } else { HeldTool::Hammer });
         remaining -= elapsed;
     }
@@ -192,6 +192,10 @@ pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, bud
     } else if let BuildWorkKind::BuildLadder { site_id, idx } | BuildWorkKind::BuildScaffold { site_id, idx } = kind {
         let ladder = matches!(kind, BuildWorkKind::BuildLadder { .. });
         if support_work::finish(world, site_id, idx, c_idx, ladder) { return; }
+    } else if let BuildWorkKind::BuildStandaloneLadder { ladder_id, segment }
+        | BuildWorkKind::TeardownStandaloneLadder { ladder_id, segment } = kind {
+        let teardown = matches!(kind, BuildWorkKind::TeardownStandaloneLadder { .. });
+        if world.finish_ladder_work(ladder_id, segment, c_idx, teardown) { return; }
     } else {
         complete_build_work(world, kind, c_idx, budget);
     }
@@ -210,11 +214,11 @@ fn complete_build_work(world: &mut GameWorld, kind: BuildWorkKind, c_idx: usize,
                 let cell = cut.cell;
                 cut.done = true;
                 cut.reserved_by = None;
-                world.complete_mine_voxel(cell, owner, world.citizens[c_idx].cell_pos());
+                world.complete_mine_voxel(cell, c_idx);
             }
         }
-        BuildWorkKind::BuildStandaloneLadder { ladder_id, segment } => world.finish_ladder_work(ladder_id, segment, c_idx, false),
-        BuildWorkKind::TeardownStandaloneLadder { ladder_id, segment } => world.finish_ladder_work(ladder_id, segment, c_idx, true),
+        BuildWorkKind::BuildStandaloneLadder { .. } | BuildWorkKind::TeardownStandaloneLadder { .. } =>
+            unreachable!("独立木梯由同一名工人连续施工"),
         BuildWorkKind::BuildVoxel { .. } | BuildWorkKind::ClearSiteItem { .. }
         | BuildWorkKind::BuildLadder { .. } | BuildWorkKind::BuildScaffold { .. } =>
             unreachable!("砌筑、搭架与清障搬运由各自的工序结算"),
@@ -332,13 +336,16 @@ impl ExitCheck {
         let below = cell - IVec3::Y;
         if self.scaffold && site.scaffolds.iter().any(|s| s.built && !s.removed && s.cell == below) { return true; }
         if self.ladder && site.ladders.iter().any(|l| l.built && !l.removed && l.cell == cell) { return true; }
+        if site.phase == ConstructionPhase::TeardownScaffolding {
+            return site.inside_structure(cell) && !site.permanent_exit(terrain, cell);
+        }
         let (mn, mx) = site.bounds_xz();
         if cell.x < mn.x || cell.x > mx.x || cell.z < mn.y || cell.z > mx.y { return false; }
         let high = cell.y >= site.origin.y + 2;
         let evacuate = if site.phase == ConstructionPhase::Demolishing {
             high || !terrain.get(cell.x, below.y - 1, cell.z).is_solid()
         } else {
-            high && !site.plan.exits.reachable(terrain, cell)
+            high
         };
         evacuate && site.plan.built_at(&site.voxels, below)
     }
@@ -375,6 +382,7 @@ fn collect_exterior_ground_cells(terrain: &VoxelWorld, site: &ConstructionSite, 
 #[derive(Default)]
 pub(crate) struct BuildSearch {
     stands: crate::pathfinder::FastMap<IVec3, Vec<IVec3>>,
+    fronts: crate::pathfinder::FastMap<u32, plan::WorkFront>,
     workers: monitor::WorkerRegions,
     regions: crate::pathfinder::FastMap<(u32, u32), bool>,
     exits: crate::pathfinder::FastMap<(u32, u32), Vec<IVec3>>,
@@ -433,7 +441,8 @@ pub(crate) fn reuse_material(world: &mut GameWorld, worker: usize, kind: crate::
         let mut available = compatible;
         let site = &world.buildings[index];
         let mut check = monitor::AccessCheck::new(&mut search.workers, site.owner, false);
-        if let Some((idx, goals)) = pick_buildable_voxel(world, site, pos, &mut search.stands,
+        let front = search.fronts.entry(site.id).or_insert_with(|| plan::WorkFront::collect(world, site));
+        if let Some((idx, goals)) = pick_buildable_voxel(world, site, pos, front, &mut search.stands,
             &mut available, &mut check, None) {
             return Some(reserve_voxel(world, index, idx, who, goals));
         }
@@ -596,7 +605,8 @@ pub(crate) fn pick_next_build_job(world: &mut GameWorld, worker_idx: usize, sear
                 let mut available = [None; 4];
                 let mut check = monitor::AccessCheck::new(&mut search.workers, owner, false);
                 let site = &world.buildings[s_idx];
-                let picked = pick_buildable_voxel(world, site, citizen_pos, &mut search.stands,
+                let front = search.fronts.entry(site_id).or_insert_with(|| plan::WorkFront::collect(world, site));
+                let picked = pick_buildable_voxel(world, site, citizen_pos, front, &mut search.stands,
                     &mut available, &mut check, Some(&mut pickups));
                 if let Some((v_idx, goals)) = picked {
                     return Some(reserve_voxel(world, s_idx, v_idx, citizen_id, goals));
@@ -836,15 +846,14 @@ fn pick_fixtures(world: &mut GameWorld, site_idx: usize, who: u32, start: IVec3,
 
 //取料前按工序分散人手，带料工人就近续砌，先用已有通道再考虑搭架。
 fn pick_buildable_voxel(
-    world: &GameWorld, site: &ConstructionSite, feet: Vec3, stands: &mut crate::pathfinder::FastMap<IVec3, Vec<IVec3>>,
+    world: &GameWorld, site: &ConstructionSite, feet: Vec3, work: &mut plan::WorkFront,
+    stands: &mut crate::pathfinder::FastMap<IVec3, Vec<IVec3>>,
     available: &mut [Option<Access>; 4], check: &mut monitor::AccessCheck<'_>, mut pickups: Option<&mut Pickups>,
 ) -> Option<(usize, Vec<IVec3>)> {
     let start = feet.floor().as_ivec3().with_y(feet.y.round() as i32);
     let mut candidates = Vec::new();
-    for (idx, front) in site.work_front(world) {
+    for (idx, front) in work.candidates(site) {
         let v = &site.voxels[idx];
-        if v.reserved_by.is_some() || v.skip_until > world.sim_time
-            || !structural_support(&world.terrain, v.world_cell, v.kind) { continue; }
         let mat = v.mat as usize;
         //复用余料时四种材质已按手持物填好，只有空手的工人需要查库存。
         let stock = available[mat].get_or_insert_with(|| match pickups.as_deref_mut() {
@@ -871,9 +880,7 @@ fn pick_buildable_voxel(
             check.filter(world, start, idx, &mut goals, supply);
             if goals.is_empty() { continue; }
             //暂时有人占用时等待工位，不将其误报成断路或搭建多余的脚手架。
-            site.filter_stands(world, idx, &mut goals);
-            if !goals.is_empty() {
-                stations::prefer_clear(site, &mut goals);
+            if work.claim(world, site, idx, start, &mut goals) {
                 return Some((idx, goals));
             }
         }

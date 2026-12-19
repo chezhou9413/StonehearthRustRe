@@ -153,10 +153,10 @@ fn choose(state: &mut UiState, actions: &mut UiActions, world: &GameWorld, b: &B
         actions.player_commands.push(PlayerCommand::HandleBulletin { bulletin_id: b.id });
     } else {
         actions.player_commands.push(PlayerCommand::ResolveBulletin { bulletin_id: b.id, choice_idx: index as u8 });
-        state.pending_visit_dialog = if b.is_town_letter() || b.is_forest_letter() || world.is_scout_letter(b.id) {
+        state.pending_visit_dialog = if b.is_town_letter() || b.is_forest_letter() || b.recipient.is_some_and(|owner| world.is_scout_letter(owner, b.id)) {
             Some((None, b.id))
         } else {
-            b.ref_id.filter(|&event| world.dialog_bulletin(event) == Some(b.id)).map(|event| (Some(event), b.id))
+            b.ref_id.filter(|&event| b.recipient.and_then(|owner| world.dialog_bulletin(owner, event)) == Some(b.id)).map(|event| (Some(event), b.id))
         };
     }
     state.active_bulletin_id = None;

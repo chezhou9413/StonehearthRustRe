@@ -87,7 +87,7 @@ impl GameWorld {
         let bonus_end = if blessing != 1.0 { next(SUNRISE_HOUR) } else { now };
         let (sunny_end, current) = self.remaining_sunshine()
             .map_or((now, self.weather), |(remaining, resumed)| (now + remaining, resumed));
-        let storm = self.campaigns.titan_gary == crate::campaigns::TitanGaryStage::Active;
+        let storm = self.campaigns.titan.owner.is_some();
         let mut spans = [Span { end: 0.0, rate: base, season }; 10];
         let mut count = 0;
         for weather in std::iter::once(current).chain(self.weather_forecast) {

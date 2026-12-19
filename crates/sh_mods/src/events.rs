@@ -81,7 +81,7 @@ impl ModRuntime {
                 if !queue.is_empty() { self.dispatch(w, &queue); queue.clear(); }
             }
             if !w.mod_state.stories.is_empty() {
-                for id in std::mem::take(&mut w.mod_state.stories) { self.named(w, Point::Story, &id); }
+                for (owner, id) in std::mem::take(&mut w.mod_state.stories) { self.named(w, owner, Point::Story, &id); }
             }
             while w.mod_state.timers.first_key_value().is_some_and(|(&due, _)| due <= w.tick_count) {
                 let native = self.native.clone();
@@ -200,6 +200,7 @@ impl ModRuntime {
                         continue;
                     }
                 }
+                SimEvent::HarvestComplete { owner, .. } | SimEvent::FarmCropGrown { owner, .. } => call.owner = owner.into(),
                 SimEvent::FarmCropHarvested { owner, citizen_id, .. } | SimEvent::GearEquipped { owner, citizen_id, .. }
                     | SimEvent::ClericHealed { owner, citizen_id, .. } => {
                     call.owner = owner.into();

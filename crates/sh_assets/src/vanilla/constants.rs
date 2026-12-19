@@ -29,8 +29,12 @@ pub struct VanillaConstants {
     pub months_per_year: u8,
     pub start_year: u32,
     pub start_hour: f32,
+    pub sunrise_start: f32,
     pub sunrise_hour: f32,
+    pub sunrise_end: f32,
     pub sunset_hour: f32,
+    pub season_transition: super::landscape_entities::Transition,
+    pub(super) default_gender: String,
 
     pub mood: super::mood::MoodRules,
     pub animal_care: crate::gameplay::AnimalCareRules,
@@ -54,10 +58,9 @@ pub struct VanillaConstants {
 
     //施工规则和采矿常数。
     pub construction: super::construction::ConstructionRules,
+    pub hydrology: super::hydrology::HydrologyRules,
     pub recent_template_count: usize,
     pub structure_worth: f64,
-    pub mining_max_reach_up: i32,
-    pub mining_max_reach_down: i32,
     pub restock_max_extra: usize,
     pub restock_failed_delay_mins: f32,
     pub restock_novel_max: u32,
@@ -75,12 +78,14 @@ pub struct VanillaConstants {
 impl VanillaConstants {
     //施工和工坊共用资源包常量与核心包定义。
     fn with_rules(mood: super::mood::MoodRules, fields: super::farming::FieldScoring, workshop: super::workshop::WorkshopRules, construction: super::construction::ConstructionRules,
+                  hydrology: super::hydrology::HydrologyRules,
                   meals: super::meals::MealRules, sleep: super::sleep::SleepRules, social: super::social::SocialRules,
                   animal_care: crate::gameplay::AnimalCareRules, healing: super::jobs::HealingRules, battle: super::jobs::BattleRules,
                   melee: super::jobs::MeleeRules,
                   cleric_spell: super::jobs::ClericSpell, archery: super::jobs::Archery,
                   engineer: super::jobs::EngineerRules, experience: super::jobs::ExperienceRules, job_text: super::jobs::JobText,
-                  shop: super::shop::ShopRules, recent_template_count: usize) -> Self {
+                  shop: super::shop::ShopRules, season_transition: super::landscape_entities::Transition,
+                  default_gender: &str, recent_template_count: usize) -> Self {
         Self {
             social,
             animal_care,
@@ -100,8 +105,12 @@ impl VanillaConstants {
             months_per_year: 12,
             start_year: 1000,
             start_hour: 8.0,
+            sunrise_start: 5.0,
             sunrise_hour: 6.0,
+            sunrise_end: 7.0,
             sunset_hour: 22.0,
+            season_transition,
+            default_gender: default_gender.to_owned(),
             mood,
             backpack_capacity: 4,
             meals,
@@ -109,10 +118,9 @@ impl VanillaConstants {
             default_max_citizens: 30,
             default_inventory_capacity: 3000,
             construction,
+            hydrology,
             recent_template_count,
             structure_worth: 2.0,
-            mining_max_reach_up: 4,
-            mining_max_reach_down: 1,
             restock_max_extra: 3,
             restock_failed_delay_mins: 10.0,
             restock_novel_max: 0,
@@ -135,6 +143,7 @@ impl VanillaConstants {
             super::farming::FieldScoring::read(&c["farming"])?,
             super::workshop::WorkshopRules::load(vfs, registry, c)?,
             super::construction::ConstructionRules::load(vfs, registry, c)?,
+            super::hydrology::HydrologyRules::read(&c["hydrology"])?,
             super::meals::MealRules::load(vfs, registry, c, &human, resources)?,
             super::sleep::SleepRules::load(vfs, registry, c, &human)?,
             super::social::SocialRules::load(vfs, registry, c, &human)?,
@@ -148,6 +157,9 @@ impl VanillaConstants {
             super::jobs::ExperienceRules::read(vfs, registry, c)?,
             super::jobs::JobText::read(vfs, registry, &human)?,
             super::shop::ShopRules::load(vfs, registry, &c["shop"])?,
+            super::landscape_entities::Transition::read(&c["seasons"])?,
+            c["population"]["DEFAULT_GENDER"].as_str().filter(|s| !s.is_empty())
+                .ok_or_else(|| crate::error::AssetError::Definition("population.DEFAULT_GENDER 缺少默认性别".into()))?,
             c["building"]["templates"]["RECENTLY_USED"].as_u64().and_then(|n| usize::try_from(n).ok())
                 .ok_or_else(|| crate::error::AssetError::Definition("building.templates.RECENTLY_USED 必须是非负整数".into()))?,
         );
@@ -191,22 +203,16 @@ impl VanillaConstants {
         if let Some(h) = doc.pointer("/start/hour").and_then(|v| v.as_f64()) {
             self.start_hour = h as f32;
         }
-        if let Some(sr) = doc.pointer("/event_times/sunrise").and_then(|v| v.as_f64()) {
-            self.sunrise_hour = sr as f32;
-        }
-        if let Some(ss) = doc.pointer("/event_times/sunset_end").and_then(|v| v.as_f64()) {
-            self.sunset_hour = ss as f32;
+        for (key, hour) in [
+            ("sunrise_start", &mut self.sunrise_start), ("sunrise", &mut self.sunrise_hour),
+            ("sunrise_end", &mut self.sunrise_end), ("sunset_end", &mut self.sunset_hour),
+        ] {
+            if let Some(v) = doc["event_times"][key].as_f64() { *hour = v as f32; }
         }
     }
 
-    //解析采矿、人口和仓储的共用数值。
+    //解析人口和仓储的共用数值。
     fn load_constants(&mut self, c: &Value) {
-        if let Some(u) = c.pointer("/mining/MAX_REACH_UP").and_then(|v| v.as_i64()) {
-            self.mining_max_reach_up = u as i32;
-        }
-        if let Some(d) = c.pointer("/mining/MAX_REACH_DOWN").and_then(|v| v.as_i64()) {
-            self.mining_max_reach_down = d as i32;
-        }
         if let Some(p) = c.pointer("/population/DEFAULT_MAX_CITIZENS").and_then(|v| v.as_u64()) {
             self.default_max_citizens = p.max(5) as usize;
         }
@@ -283,8 +289,10 @@ pub fn parse_duration_minutes(raw: &str) -> Option<f32> {
     if let Some(v) = head.strip_suffix('h').and_then(|s| s.parse::<f32>().ok()) {
         return Some(v * 60.0);
     }
-    if let Some(v) = head.strip_suffix('m').and_then(|s| s.parse::<f32>().ok()) {
-        return Some(v);
+    if let Some(part) = head.strip_suffix('m') {
+        //城镇庆典把小时和分钟写在同一段，例如 1h15m。
+        let (hours, minutes) = part.split_once('h').unwrap_or(("0", part));
+        return Some(hours.parse::<f32>().ok()? * 60.0 + minutes.parse::<f32>().ok()?);
     }
     if let Some(v) = head.strip_suffix('s').and_then(|s| s.parse::<f32>().ok()) {
         return Some(v / 60.0);

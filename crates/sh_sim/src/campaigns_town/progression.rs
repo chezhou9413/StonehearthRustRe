@@ -1,6 +1,6 @@
 use crate::calendar::SIM_SECONDS_PER_HOUR;
 use crate::quests::QuestObjective;
-use crate::{BulletinKind, GameWorld, SimEvent, TownBannerBuff};
+use crate::{BulletinKind, GameWorld, TownBannerBuff};
 use serde::{Deserialize, Serialize};
 use sh_assets::i18n::{resolve_text, t};
 
@@ -26,6 +26,7 @@ impl GameWorld {
 
     //从落营开始计时。直接指定旗帜的场景已完成命名。
     pub(crate) fn start_town_story(&mut self, owner: u8) {
+        self.town_mut(owner).story.settled_day = self.calendar.elapsed_days;
         self.town_mut(owner).serial = 50 + (self.next_rand_u32() % 101) as u8;
         if self.town(owner).banner_buff != TownBannerBuff::None {
             self.grant_town_progression_thought(owner, 1);
@@ -55,7 +56,7 @@ impl GameWorld {
     //沿三个王国现行战役的延迟与对话节点推进，阶段不符时跳过过期入口。
     pub(crate) fn step_town_story(&mut self) {
         for i in 0..self.players.len() {
-            if !self.players[i].is_camp_placed { continue; }
+            if !self.players[i].is_camp_placed || !self.players[i].online { continue; }
             let owner = self.players[i].player_id;
             let Some((stage, due)) = self.town(owner).town_step else { continue };
             if self.sim_time < due { continue; }
@@ -66,7 +67,7 @@ impl GameWorld {
                 TownStep::HearthLetter if tier == 1 => self.begin_town_letter(owner, "hearth_foreshadow_dialog"),
                 TownStep::HearthCheck if tier == 1 => {
                     let rule = self.town_trials(owner).invitation;
-                    if self.calendar.elapsed_days >= rule.days && self.players[i].net_worth >= rule.worth {
+                    if self.calendar.elapsed_days.saturating_sub(self.town(owner).story.settled_day) >= rule.days && self.players[i].net_worth >= rule.worth {
                         self.begin_town_letter(owner, "hearth_choice_explanation");
                     } else {
                         self.wait_hearth_check(owner);
@@ -148,7 +149,7 @@ impl GameWorld {
     //城镇列表与服务器都以正式宣言为选择入口，已有待选或试炼时不重复投递。
     fn post_town_choice(&mut self, owner: u8, previous: Option<u32>) {
         let has_trial = self.campaigns.active_quests.iter().any(|q| {
-            matches!(q.objective, QuestObjective::TownUpgradeTrial { owner: town, .. } if town == owner)
+            q.owner == owner && matches!(q.objective, QuestObjective::TownUpgradeTrial { .. })
         });
         if self.city_tier(owner) >= 3 || self.town_choice_pending(owner) || has_trial {
             return;
@@ -199,10 +200,9 @@ impl GameWorld {
         if owner == 0 {
             self.town_name = name.to_owned();
             self.town_progression.tier = 1;
-            self.campaigns.banner_buff = banner;
         }
         self.bulletins.retain(|b| b.kind != BulletinKind::CityTier || b.recipient != Some(owner));
-        self.events.push(SimEvent::BannerPlaced { pos });
+        self.schedule_ceremony(owner, 1, path, pos);
         self.grant_town_progression_thought(owner, 1);
         self.wait_for_town(owner, TownStep::HearthLetter, 120.0);
         self.begin_town_letter(owner, "town_founding_food_donation");

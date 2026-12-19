@@ -67,6 +67,8 @@ pub struct WorldDomainDelta {
     furniture: Option<ListChanges<PlacedFurniture>>,
     pasture_zones: Option<ListChanges<PastureZone>>,
     defenses: Option<ListChanges<DefenseStructure>>,
+    terrain_visibility: Option<ListChanges<[u32; 2]>>,
+    new_ores: Vec<u32>,
     workshops: Vec<(usize, WorkshopQueue)>,
     mod_counters: Option<HashMap<String, i64>>,
     mod_components: Vec<(u64, Option<crate::mod_components::Fields>)>,
@@ -95,7 +97,11 @@ impl WorldDomainSnapshot {
             self.crafted_items.clone_from(&world.crafted_items);
             self.crafted_items.clone()
         });
+        //已发现矿床只追加，常态按长度判断，无需扫描历史地形。
+        let ores = &world.terrain.known_ores[self.known_ores.len()..];
+        self.known_ores.extend_from_slice(ores);
         let delta = WorldDomainDelta {
+            new_ores: ores.to_vec(),
             mod_battle: self.mod_battle.changes(&world.mod_state.battle),
             mod_components: self.mod_components.changes(&world.mod_state.components),
             mod_counters: (self.mod_counters != world.mod_counters).then(|| {
@@ -130,11 +136,13 @@ impl WorldDomainSnapshot {
             furniture: ListChanges::collect(&mut self.furniture, &world.furniture, Clone::clone),
             pasture_zones: ListChanges::collect(&mut self.pasture_zones, &world.pasture_zones, Clone::clone),
             defenses: ListChanges::collect(&mut self.defenses, &world.defenses, Clone::clone),
+            terrain_visibility: ListChanges::collect(&mut self.terrain_visibility, &world.terrain_visibility, Clone::clone),
             workshops,
             crafted_items,
             maker_names,
         };
-        let any = !delta.mod_battle.is_empty() || delta.work_cooldowns.is_some() || !delta.mod_components.is_empty() || delta.mod_counters.is_some() || delta.mod_text.is_some()
+        let any = !delta.new_ores.is_empty() || !delta.mod_battle.is_empty() || delta.work_cooldowns.is_some()
+            || !delta.mod_components.is_empty() || delta.mod_counters.is_some() || delta.mod_text.is_some()
             || !delta.workshops.is_empty() || delta.maker_names.is_some() || delta.crafted_items.is_some()
             || delta.props.is_some() || delta.harvest_nodes.is_some()
             || delta.dropped_items.is_some() || delta.stockpile_zones.is_some()
@@ -142,7 +150,7 @@ impl WorldDomainSnapshot {
             || delta.farm_plots.is_some() || delta.growing_saplings.is_some() || delta.mining_zones.is_some()
             || delta.standalone_ladders.is_some() || delta.trapping_zones.is_some()
             || delta.buildings.is_some() || delta.furniture.is_some()
-            || delta.pasture_zones.is_some() || delta.defenses.is_some();
+            || delta.pasture_zones.is_some() || delta.defenses.is_some() || delta.terrain_visibility.is_some();
         any.then_some(delta)
     }
 }
@@ -150,6 +158,7 @@ impl WorldDomainSnapshot {
 impl GameWorld {
     //货物、农作物和工单的变化不触发全图碰撞重建。整栋建筑只在有变化时送入网格更新。
     pub fn apply_domain_changes(&mut self, mut delta: WorldDomainDelta) -> Result<(), String> {
+        for id in delta.new_ores { self.reveal_ore(id)?; }
         //网络会交换删除并在同一批次插入新实体，不能只比较数组长度。
         let layout = &mut self.spatial.layout;
         let nodes_replaced = delta.harvest_nodes.as_ref().is_some_and(|d| d.changes_cells(
@@ -161,7 +170,7 @@ impl GameWorld {
         )) {
             layout.items += 1;
         }
-        if delta.furniture.as_ref().is_some_and(|d| d.changes_cells(&self.furniture, |f| (f.id, f.pos, f.yaw))) {
+        if delta.furniture.as_ref().is_some_and(|d| d.changes_cells(&self.furniture, |f| (f.id, f.pos, f.yaw, f.built))) {
             layout.furniture += 1;
         }
         //猎场计时和捕获状态经常变化，只有实体位置增减才重建通行占地。
@@ -224,6 +233,11 @@ impl GameWorld {
             occupancy |= d.len != self.buildings.len();
             for (i, site) in &mut d.rows {
                 let old = self.buildings.get(*i);
+                //普通砌筑只改变放置标记，接收进度时保留蓝图的水平占地。
+                if let Some(prev) = old && prev.id == site.id && prev.origin == site.origin
+                    && prev.phase != crate::ConstructionPhase::Designing && prev.voxels.len() == site.voxels.len() {
+                    site.territory = prev.territory.clone();
+                }
                 site.recount_structure(&self.resources);
                 if !layout_changed { self.spatial.buildings.replace_value(&self.buildings[*i], site); }
                 if site.work_phase() == crate::ConstructionPhase::Clearing { site.reserve_clearing_cells(&self.resources); }
@@ -243,9 +257,20 @@ impl GameWorld {
             d.apply(&mut self.buildings)?;
             if layout_changed { self.rebuild_building_index(); }
         }
-        if let Some(d) = delta.furniture { d.apply(&mut self.furniture)?; }
+        if let Some(d) = delta.furniture {
+            //同一批次可能互换床位，先撤回所有旧占用，再登记变化行。
+            let users = &mut self.spatial.occupied_fixtures;
+            for old in self.furniture.iter().skip(d.len).chain(d.rows.iter().filter_map(|(i, _)| self.furniture.get(*i))) {
+                if let Some(id) = old.occupant_citizen { users.remove(&id); }
+            }
+            for (i, f) in &d.rows {
+                if let Some(id) = f.occupant_citizen { users.insert(id, *i); }
+            }
+            d.apply(&mut self.furniture)?;
+        }
         if let Some(d) = delta.pasture_zones { d.apply(&mut self.pasture_zones)?; }
         if let Some(d) = delta.defenses { d.apply(&mut self.defenses)?; }
+        if let Some(d) = delta.terrain_visibility { d.apply(&mut self.terrain_visibility)?; }
         for (idx, queue) in delta.workshops {
             *self.workshops.get_mut(idx).ok_or("城镇同步的工坊编号无效")? = queue;
         }

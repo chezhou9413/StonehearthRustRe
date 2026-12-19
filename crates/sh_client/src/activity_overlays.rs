@@ -172,14 +172,14 @@ impl ActivityOverlays {
         for node in world.marked_harvest_nodes().filter(|node| cut.entity_visible(node.cell))
         {
             let height =
-                (models.harvest_mesh(node.kind, node.depleted, world.season).model_height + 4.0) * node.scale;
+                (models.harvest_mesh(node).model_height + 4.0) * node.scale;
             let layer = if node.clear_permanently {
                 4
             } else {
                 match node.kind {
                     HarvestKind::Flora { tree, .. } => u32::from(!tree),
                     HarvestKind::OakTree(_) | HarvestKind::EvilRoot | HarvestKind::Bramble(_) => 0,
-                    HarvestKind::Boulder(_) => 2,
+                    HarvestKind::Boulder { .. } => 2,
                     HarvestKind::BerryBush | HarvestKind::GiftBerry | HarvestKind::Sugarbell | HarvestKind::Silkweed => 1,
                 }
             };

@@ -1,3 +1,5 @@
+mod celebration;
+pub use celebration::{Celebration, Celebrations, GuestAction};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +31,7 @@ pub struct TownTrials {
     #[serde(skip)]
     pub choices: [Vec<ChoiceCard>; 3],
     pub trials: [Vec<TownTrial>; 2],
+    pub celebrations: [Vec<Celebration>; 3],
 }
 
 //界面保留语言键，切换语言时仍可使用当前选择。
@@ -116,10 +119,11 @@ impl GmCampaignDef {
 
 //按战役的王国条件关联现有王国目录。
 pub(super) fn load(gm: &MonstersAndGmCatalog, ecology: &EcologyCatalog, reader: &TableReader<'_>,
-    jobs: &JobCatalog) -> Result<Vec<TownTrials>> {
+    jobs: &JobCatalog, constants: &super::constants::VanillaConstants) -> Result<(Vec<TownTrials>, Celebrations)> {
     let bonuses: BTreeMap<String, Vec<String>> = reader.registry.definition(reader.vfs, "sh_core:recipe_unlocks")?;
     for (bonus, ids) in &bonuses { super::recipes::check_grants(bonus, ids)?; }
-    ecology.kingdoms.iter().map(|kingdom| {
+    let mut guests = celebration::Guests::new(&constants.default_gender, &constants.construction.completion.emote_names);
+    let trials = ecology.kingdoms.iter().map(|kingdom| {
         let uri = &kingdom.kingdom_uri;
         let (campaign_index, campaign) = gm.campaigns.iter().enumerate().find(|(_, c)| {
             c.can_start.as_ref().and_then(|v| v.pointer("/test_1/kingdom_check/value"))
@@ -131,7 +135,7 @@ pub(super) fn load(gm: &MonstersAndGmCatalog, ecology: &EcologyCatalog, reader: 
             campaign_index, kingdom: uri.clone(), invitation: invitation(campaign)?,
             monument_recipes: super::recipes::recipe_grants(&grant["unlock_recipe_info"], uri)?,
             gifts: TownGifts::load(campaign, reader)?,
-            choices: Default::default(), trials: Default::default(),
+            choices: Default::default(), trials: Default::default(), celebrations: Default::default(),
         };
         for (stage, (scene, paths)) in STAGES.into_iter().enumerate() {
             let node = campaign.encounter(scene).ok_or_else(|| missing(campaign, scene))?;
@@ -142,16 +146,27 @@ pub(super) fn load(gm: &MonstersAndGmCatalog, ecology: &EcologyCatalog, reader: 
                     .map_err(|e| AssetError::Definition(format!("{} {scene}.{key}，{e}", campaign.key)))?;
                 card.path = id as u8;
                 data.choices[stage].push(card);
-                if stage > 0 {
+                let tier = stage as u64 + 1;
+                let upgrade = if stage == 0 {
+                    upgrade_target(campaign, choice, tier)?
+                } else {
                     let edge = choice["out_edge"].as_str().ok_or_else(|| missing(campaign, key))?;
-                    data.trials[stage - 1].push(read_trial(campaign, edge, stage as u64 + 1,
+                    let node = campaign.encounter(edge).ok_or_else(|| missing(campaign, edge))?;
+                    let info = upgrade_target(campaign, node, tier)?;
+                    data.trials[stage - 1].push(read_trial(campaign, edge, tier, info,
                         reader.resources, jobs, kingdom.kingdom_idx, &bonuses)?);
-                }
+                    info
+                };
+                data.celebrations[stage].push(guests.read(reader, upgrade)?);
             }
             data.choices[stage].sort_by_key(|card| card.sort_order);
         }
         Ok(data)
-    }).collect()
+    }).collect::<Result<Vec<_>>>()?;
+    let ending = gm.campaigns.iter().find_map(|c| c.encounter("ending_celebration"))
+        .ok_or_else(|| AssetError::Definition("泰坦战役缺少结束庆典".into()))?;
+    let victory = guests.read(reader, &ending["town_upgrade_info"])?;
+    Ok((trials, guests.finish(victory)))
 }
 
 //建城时先抽取并展示物资，炉火预告的物资则随最后一页直接发放。
@@ -239,18 +254,22 @@ fn invitation(campaign: &GmCampaignDef) -> Result<HearthInvitation> {
     Ok(HearthInvitation { days: threshold("days_elapsed")?, worth: threshold("net_worth")?, hours, spread })
 }
 
+//建旗从选项、炉火和神龛从交付任务沿分支查找相应阶段的升级。
+fn upgrade_target<'a>(campaign: &'a GmCampaignDef, node: &Value, tier: u64) -> Result<&'a Value> {
+    let edge = &node["out_edge"];
+    let edges = edge["out_edges"].as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(edge));
+    edges.iter().filter_map(|e| campaign.encounter(e.as_str()?))
+        .map(|e| &e["town_upgrade_info"]).find(|v| v["tier_achieved"] == tier)
+        .ok_or_else(|| AssetError::Definition(format!("{} 缺少 {tier} 级设施升级节点 {edge}", campaign.key)))
+}
+
 //炉火直接连向升级，纪念碑还会并行触发后续来信。
-fn read_trial(campaign: &GmCampaignDef, scene: &str, tier: u64, resources: &ResourceCatalog,
+fn read_trial(campaign: &GmCampaignDef, scene: &str, tier: u64, upgrade: &Value, resources: &ResourceCatalog,
     jobs: &JobCatalog, kingdom: u8, bonuses: &BTreeMap<String, Vec<String>>) -> Result<TownTrial> {
     let node = campaign.encounter(scene).ok_or_else(|| missing(campaign, scene))?;
     let error = |msg: &str| AssetError::Definition(format!("{} {scene}，{msg}", campaign.key));
     let quest: TrialQuest = serde_json::from_value(node["delivery_quest_info"].clone())
         .map_err(|e| error(&e.to_string()))?;
-    let edge = &node["out_edge"];
-    let edges = edge["out_edges"].as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(edge));
-    let upgrade = edges.iter().filter_map(|e| campaign.encounter(e.as_str()?))
-        .map(|e| &e["town_upgrade_info"]).find(|v| v["tier_achieved"] == tier)
-        .ok_or_else(|| error("未找到对应等级的设施升级节点"))?;
     let facility = |field: &str| upgrade[field].as_str().filter(|s| !s.is_empty()).map(str::to_owned)
         .ok_or_else(|| error(&format!("缺少 {field}")));
     let old_facility_uri = facility("old_facility_uri")?;

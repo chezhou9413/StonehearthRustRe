@@ -1,6 +1,6 @@
 # 核心玩法定义与模组事件
 
-本体玩法放在 [sh_core](../assets/core/manifest.json)，玩家模组放在 `mods/<命名空间>/manifest.json`。原版资源包 `stonehearth` 和核心玩法包 `sh_core` 固定排在最前面。要扩展本体，在自己的清单里声明 `"dependencies": ["sh_core"]`，保留原包文件。
+本体玩法放在 [sh_core](../assets/core/manifest.json)，玩家模组放在 `mods/<命名空间>/manifest.json`。本体依次加载 `stonehearth`、`sh_core`、`rayyas_children`、`northern_alliance`，之后加载玩家模组。要扩展本体，在自己的清单里声明 `"dependencies": ["sh_core"]`，保留原包文件。
 
 纯数据扩展使用 `aliases`、`mixintos`、`overrides` 和 `event_rules`。自定义处理器在清单的 `native` 中提供 DLL 路径及 JSON 绑定表。模拟操作由房主或独立服务端确认，UI 在客户端绘制。
 
@@ -224,7 +224,7 @@ DLL 事件回调使用 `GET`、`SET`、`PUT_TEXT` 和 `AFTER`。计数与文本�
 
 ## 启用和更新模组
 
-首次启动没有 `mods_config.json` 时，程序固定启用两个核心包，并启用发现的官方基础包。社区示例需要手动启用。请只在项目的 `mods/` 目录放置可信内容。保存过加载顺序后，新发现的包会列在未启用一侧。读取配置出错时，错误消息会给出文件路径和原因。
+「仅保留核心」会保留本体和两个王国的定义。启动失败时按 `C` 可以临时使用同一组合，磁盘上的 `mods_config.json` 保持不变。社区示例需要手动启用。请只在项目的 `mods/` 目录放置可信内容。保存过加载顺序后，新发现的包会列在未启用一侧。读取配置出错时，错误消息会给出文件路径和原因。
 
 点击「重新扫描」只刷新磁盘清单和草稿。生成示例模组也只把它放进草稿。请在管理器内查看依赖诊断、调整启用顺序，再点「保存并热重载」。应用失败时保留上一份配置。
 

@@ -28,6 +28,14 @@ pub enum CritterKind {
     Doodles,
     DuckDuck,
     Ostrich,
+    //放置的受精蛋和孵出的鸟保留城镇归属，不作为野生猎物。
+    OstrichEgg(u8),
+    TownOstrich(u8),
+}
+
+//蛋、幼鸟和野生成鸟沿用同一份物种定义。
+fn ostriches(resources: &ResourceCatalog) -> &sh_assets::vanilla::animal_products::OstrichFamily {
+    &resources.vanilla.as_ref().expect("鸵鸟需要物种定义").animal_products.ostrich_family
 }
 
 impl From<Species> for CritterKind {
@@ -73,7 +81,8 @@ impl CritterKind {
             Self::Caribou => "驯鹿",
             Self::Doodles => "涂鸦虫",
             Self::DuckDuck => "巨鸭",
-            Self::Ostrich => "鸵鸟",
+            Self::Ostrich | Self::TownOstrich(_) => "鸵鸟",
+            Self::OstrichEgg(_) => "鸵鸟受精蛋",
             Self::Boar => "野猪",
             Self::Raccoon => "小浣熊",
             Self::Squirrel => "松鼠",
@@ -97,7 +106,8 @@ impl CritterKind {
             }
             Self::Boar => "stonehearth/entities/monsters/forest/boar/boar.qb",
             Self::DuckDuck => crate::combat::MonsterKind::DuckDuck.qb_path(),
-            Self::Ostrich => crate::combat::MonsterKind::Ostrich.qb_path(),
+            Self::Ostrich | Self::TownOstrich(_) => &ostriches(resources).adult_model,
+            Self::OstrichEgg(_) => &ostriches(resources).egg_model,
             Self::Jacko => "stonehearth/entities/pets/jacko/jacko.qb",
             Self::Koda => "stonehearth/entities/pets/koda/koda.qb",
             Self::CopperWhelp => "stonehearth/entities/pets/dragon_whelp_copper/dragon_whelp_copper.qb",
@@ -125,7 +135,10 @@ impl CritterKind {
             }
             Self::Boar => 0.12,
             Self::Koda => 0.075,
-            Self::DuckDuck | Self::Ostrich => 0.10,
+            Self::DuckDuck => 0.10,
+            Self::OstrichEgg(_) => resources.get(ostriches(resources).egg).scale,
+            Self::TownOstrich(_) if growth_left > 0.0 => ostriches(resources).young_scale,
+            Self::Ostrich | Self::TownOstrich(_) => ostriches(resources).adult_scale,
             Self::Jacko => 0.15,
             Self::CopperWhelp => 0.1,
             Self::ShopPet(..) => 0.1,
@@ -182,6 +195,9 @@ pub struct WildCritter {
     pub(crate) poultry: Option<crate::wildlife::PoyoVisit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) hunt: Option<Box<HuntState>>,
+    //逃跑路线与普通游荡共用路径队列，抵达前不再挑选威胁。
+    #[serde(skip)]
+    pub(crate) escaping: bool,
     pub idle_timer: f32,
     #[serde(default)]
     pub anim_time: f32,
@@ -192,6 +208,23 @@ pub struct WildCritter {
 }
 
 impl WildCritter {
+    //选择面板和开发者工具都按当前成长阶段显示名称。
+    pub fn species_name<'a>(&self, resources: &'a ResourceCatalog) -> &'a str {
+        match self.kind {
+            CritterKind::OstrichEgg(_) => &resources.get(ostriches(resources).egg).display_name,
+            CritterKind::TownOstrich(_) if self.growth_left > 0.0 => &ostriches(resources).young_name,
+            CritterKind::Ostrich | CritterKind::TownOstrich(_) => &resources.get(ostriches(resources).pet).display_name,
+            kind => crate::survival::TalkSubject::Animal(kind).label(resources),
+        }
+    }
+
+    //城镇自行孵出的幼鸟和成鸟保留归属，不能直接套用野生动物的狩猎状态。
+    pub fn raised_bird(&self, resources: &ResourceCatalog) -> Option<(u8, f32)> {
+        let CritterKind::TownOstrich(owner) = self.kind else { return None; };
+        let animals = &resources.vanilla.as_ref().expect("鸵鸟需要物种定义").animal_products;
+        Some((owner, if self.growth_left > 0.0 { animals.ostrich_family.young_health } else { animals.ostrich.max_health }))
+    }
+
     //选中猎物后直接读取身上的箭袋状态，未受击的动物不分配状态集合。
     pub fn hunt_buffs(&self) -> Option<&crate::buffs::BuffSet> {
         self.hunt.as_ref().map(|state| &state.buffs)
@@ -202,9 +235,10 @@ impl WildCritter {
         self.hunt_buffs()?.burn_age(time)
     }
 
-    //放归的波约鸟蛋在孵化前仍然不能自主行动。
+    //鸟蛋在孵化前不能自主行动或开门。
     pub fn is_egg(&self, resources: &ResourceCatalog) -> bool {
-        self.growth_left > 0.0 && self.pasture_stage(resources).is_some_and(|stage| stage.animal.is_none())
+        matches!(self.kind, CritterKind::OstrichEgg(_))
+            || self.growth_left > 0.0 && self.pasture_stage(resources).is_some_and(|stage| stage.animal.is_none())
     }
 
     //野生畜种与牧场使用同一成长定义。
@@ -216,8 +250,9 @@ impl WildCritter {
     //放归幼畜保留成长阶段，极地涂鸦虫在冬季切换越冬外观。
     pub fn qb_path<'a>(&self, world: &'a crate::GameWorld) -> &'a str {
         match self.kind {
-            CritterKind::Jacko if world.campaigns.visits.guarding_cat() == Some(self.id) =>
+            CritterKind::Jacko if world.visits().any(|v| v.guarding_cat() == Some(self.id)) =>
                 "stonehearth/entities/monsters/forest/jacko/jacko.qb",
+            CritterKind::TownOstrich(_) if self.growth_left > 0.0 => &ostriches(&world.resources).young_model,
             CritterKind::Grazing(kind) => kind.pasture_definition(&world.resources).stages.stage(self.growth_left)
                 .model(self.id, self.wool_left > 0.0, world.biome),
             kind => kind.wild_model(world),
