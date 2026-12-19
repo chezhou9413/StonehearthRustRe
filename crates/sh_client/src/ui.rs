@@ -290,7 +290,7 @@ pub struct UiState {
     pub log_search: String,
     pub log_category_filter: String,
     pub log_selected_id: Option<u64>,
-    // RimWorld 风格开发者面板（调试动作、检视器、上帝模式）
+    //开发者工具的窗口和筛选状态。
     pub show_dev_actions: bool,
     pub show_dev_inspector: bool,
     pub dev_god_mode: bool,

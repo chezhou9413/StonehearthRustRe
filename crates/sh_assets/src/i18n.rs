@@ -244,7 +244,7 @@ fn load_archive_locales(
     Ok(())
 }
 
-//独立翻译包按命名空间合并，仅读取 translations 下的 JSON。
+//创意工坊汉化包还附有旧译文、英文底稿和配方补丁，只合并各命名空间的正式简体中文词典。
 fn load_workshop_chinese_pack(path: &Path, out: &mut BTreeMap<String, LocaleBundle>) -> Result<()> {
     let io = |source| AssetError::Io { path: path.to_path_buf(), source };
     let zip_error = |source| AssetError::Zip { archive: path.to_path_buf(), source };
@@ -254,11 +254,10 @@ fn load_workshop_chinese_pack(path: &Path, out: &mut BTreeMap<String, LocaleBund
         let name = zip.name_for_index(i).unwrap().replace('\\', "/");
         let Some(rel) = name.strip_prefix("chinese_translation/translations/") else { continue; };
         let Some((ns, file)) = rel.strip_prefix("mods/").unwrap_or(rel).split_once('/') else { continue; };
-        let Some(stem) = file.strip_suffix(".json") else { continue; };
-        if stem.contains('/') { continue; }
+        if file != "zh-CN.json" { continue; }
         let mut text = String::new();
         zip.by_index(i).map_err(zip_error)?.read_to_string(&mut text).map_err(io)?;
-        merge_locale_json(stem, Some(&ns.to_ascii_lowercase()), &text, out, Path::new(&name));
+        merge_locale_json("zh-CN", Some(&ns.to_ascii_lowercase()), &text, out, Path::new(&name));
     }
     Ok(())
 }

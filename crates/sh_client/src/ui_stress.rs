@@ -552,7 +552,7 @@ pub fn draw_stress_report_modal(
                             ),
                             (
                                 "stonehearth/ui/game/start_menu/images/build.png",
-                                "原版建筑施工",
+                                "建筑施工",
                                 format!("已砌筑：{} / {} 块", snap.build_voxels_placed, snap.build_voxels_total),
                                 format!("竣工建筑：{} / {} 座", snap.buildings_completed, snap.buildings_total),
                                 "脚手架与木梯自动搭拆".to_string(),

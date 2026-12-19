@@ -716,7 +716,7 @@ pub fn draw_mods_panel(
                                     ui,
                                     tex,
                                     assets,
-                                    "打开实时日志控制台 [F11]",
+                                    "查看日志 [F11]",
                                     Vec2::new(220.0, 36.0),
                                     SkinButtonStyle::Gold,
                                 )

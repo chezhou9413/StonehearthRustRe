@@ -64,6 +64,7 @@ impl RunningState {
         } else if ui.show_settings_panel {
             ui.show_settings_panel = false;
             ui.settings_draft = None;
+            sh_assets::i18n::set_language(&self.settings.language);
             self.audio.apply_settings(&self.settings);
             SfxKind::UiMenuClose
         } else if ui.show_esc_menu {

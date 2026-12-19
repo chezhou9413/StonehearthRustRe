@@ -76,7 +76,12 @@
       "tab_gameplay": "Gameplay",
       "tab_controls": "Controls",
       "language": "Language",
-      "language_hint": "Applies live; drop custom .json packs into locales/ or any mod's locales/ folder",
+      "developer_mode": "Developer mode [F12]",
+      "logs": "View log [F11]",
+      "open_log": "Open log file",
+      "profiler": "Profiler",
+      "profile_tip": "Record performance data and export a report [Ctrl+F11]",
+      "clock": "Time and season",
       "apply": "Apply",
       "ok": "OK",
       "cancel": "Cancel"

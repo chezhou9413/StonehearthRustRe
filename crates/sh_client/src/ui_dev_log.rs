@@ -34,7 +34,7 @@ pub fn draw_dev_log_window(
         tex,
         assets,
         "sh_dev_log_window",
-        &format!("实时日志控制台 · 错误 {errs} · 警告 {warns} · 共 {total}"),
+        &format!("日志 · 错误 {errs} · 警告 {warns} · 共 {total} 条"),
         Vec2::new(1020.0, 640.0),
         WindowPosition::TitleDrag(egui::pos2(120.0, 58.0)),
         &mut open,

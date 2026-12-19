@@ -59,7 +59,7 @@ pub fn draw_dev_tools(
     let bar_h = BAR_HEIGHT;
     let bar_pos = Pos2::new(screen_r.center().x - bar_w * 0.5, screen_r.top() + BAR_Y);
 
-    egui::Area::new("sh_rimworld_dev_bar".into())
+    egui::Area::new("sh_dev_bar".into())
         .order(Order::Foreground)
         .fixed_pos(bar_pos)
         .show(ctx, |ui| {
@@ -101,7 +101,7 @@ pub fn draw_dev_tools(
                         Vec2::new(98.0, 31.0),
                         log_style,
                     )
-                    .on_hover_text("打开石炉统一实时日志控制台 [F11]")
+                    .on_hover_text("查看日志 [F11]")
                     .clicked()
                     {
                         state.show_dev_log = !state.show_dev_log;
@@ -123,7 +123,7 @@ pub fn draw_dev_tools(
                             Vec2::new(84.0, 31.0),
                             if state.show_dev_actions { SkinButtonStyle::Gold } else { SkinButtonStyle::Metal },
                         )
-                        .on_hover_text("RimWorld 风格三栏调试动作面板（资源/居民/竣工/敌营/天气/时间）")
+                        .on_hover_text("调整资源、居民、建筑、天气和时间")
                         .clicked()
                         {
                             state.show_dev_actions = !state.show_dev_actions;
@@ -137,7 +137,7 @@ pub fn draw_dev_tools(
                             Vec2::new(72.0, 31.0),
                             if state.show_dev_inspector { SkinButtonStyle::Gold } else { SkinButtonStyle::Metal },
                         )
-                        .on_hover_text("实时查看实体 AI、体素坐标、性能与建筑状态")
+                        .on_hover_text("查看居民任务、建筑进度和地图坐标")
                         .clicked()
                         {
                             state.show_dev_inspector = !state.show_dev_inspector;
@@ -147,18 +147,18 @@ pub fn draw_dev_tools(
                             ui,
                             tex,
                             assets,
-                            if state.dev_god_mode { "上帝:开" } else { "上帝模式" },
+                            "上帝模式",
                             Vec2::new(86.0, 31.0),
                             if state.dev_god_mode { SkinButtonStyle::Green } else { SkinButtonStyle::Metal },
                         )
-                        .on_hover_text("开启后：免费即时摆放任意家具、放置建筑蓝图立刻竣工")
+                        .on_hover_text("免费放置家具，立即建成蓝图中的建筑")
                         .clicked()
                         {
                             state.dev_god_mode = !state.dev_god_mode;
                             logger::push_log(
                                 LogLevel::Info,
                                 "dev",
-                                format!("开发者上帝模式已{}", if state.dev_god_mode { "开启" } else { "关闭" }),
+                                format!("上帝模式已{}", if state.dev_god_mode { "开启" } else { "关闭" }),
                             );
                             actions.small_click = true;
                         }
@@ -172,7 +172,7 @@ pub fn draw_dev_tools(
                         Vec2::new(62.0, 31.0),
                         if state.show_mods_panel { SkinButtonStyle::Gold } else { SkinButtonStyle::Metal },
                     )
-                    .on_hover_text("打开石炉三栏模组排序与依赖管理器")
+                    .on_hover_text("管理模组和加载顺序")
                     .clicked()
                     {
                         state.show_mods_panel = !state.show_mods_panel;
@@ -217,7 +217,7 @@ fn draw_dev_actions_palette(
         tex,
         assets,
         "sh_dev_actions_palette",
-        "开发者调试动作面板 (Debug Actions)",
+        "调试动作",
         Vec2::new(900.0, 580.0),
         WindowPosition::TitleDrag(egui::pos2(180.0, 62.0)),
         &mut open,
@@ -263,7 +263,7 @@ fn draw_dev_actions_palette(
             skin::region(ui, cols[0].shrink(8.0), |ui| {
                 ScrollArea::vertical().id_salt("dev_col_1").show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    skin_section_bar(ui, tex, assets, "资源与城镇经济");
+                    skin_section_bar(ui, tex, assets, "资源与金币");
                     add_btn(ui, tex, "+1000 金币", SkinButtonStyle::Gold, DevAction::AddGold(1000));
                     add_btn(ui, tex, "+10000 金币", SkinButtonStyle::Gold, DevAction::AddGold(10000));
                     add_btn(ui, tex, "营地投放 20 原木", SkinButtonStyle::Metal, DevAction::DropResource("wood", 20));
@@ -274,7 +274,7 @@ fn draw_dev_actions_palette(
                     add_btn(ui, tex, "发放全职业信物各 ×2", SkinButtonStyle::Gold, DevAction::GrantAllTalismans(2));
                     add_btn(ui, tex, "立即召唤行商车队", SkinButtonStyle::Blue, DevAction::SummonTrader);
                     ui.add_space(4.0);
-                    skin_section_bar(ui, tex, assets, "居民与职业成长");
+                    skin_section_bar(ui, tex, assets, "居民与职业");
                     add_btn(ui, tex, "生成 1 名新居民", SkinButtonStyle::Green, DevAction::SpawnCitizens(1));
                     add_btn(ui, tex, "生成 5 名新居民", SkinButtonStyle::Green, DevAction::SpawnCitizens(5));
                     add_btn(ui, tex, "全体满血满饱食满心情", SkinButtonStyle::Green, DevAction::HealAndBuffAll);
@@ -287,13 +287,13 @@ fn draw_dev_actions_palette(
             skin::region(ui, cols[1].shrink(8.0), |ui| {
                 ScrollArea::vertical().id_salt("dev_col_2").show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    skin_section_bar(ui, tex, assets, "建筑与城镇设施");
+                    skin_section_bar(ui, tex, assets, "建筑与设施");
                     add_btn(ui, tex, "立即竣工所有建筑", SkinButtonStyle::Green, DevAction::FinishAllBuildings);
                     add_btn(ui, tex, "立即完成所有待装家具", SkinButtonStyle::Green, DevAction::FinishAllFurniture);
                     add_btn(ui, tex, "立即催熟所有农田作物", SkinButtonStyle::Green, DevAction::MatureAllCrops);
                     add_btn(ui, tex, "强制触发今日移民报告", SkinButtonStyle::Blue, DevAction::ForceDailyReport);
                     ui.add_space(4.0);
-                    skin_section_bar(ui, tex, assets, "战役敌营与终局 Boss");
+                    skin_section_bar(ui, tex, assets, "敌营与首领");
                     add_btn(ui, tex, "生成哥布林掠夺营地", SkinButtonStyle::Red, DevAction::SpawnCamp(CampKind::GoblinRaidCamp));
                     add_btn(ui, tex, "生成前锋狼笼哨站", SkinButtonStyle::Red, DevAction::SpawnCamp(CampKind::GoblinWolfOutpost));
                     add_btn(ui, tex, "生成奥戈大军营寨", SkinButtonStyle::Red, DevAction::SpawnCamp(CampKind::OgoInvasionCamp));
@@ -310,7 +310,7 @@ fn draw_dev_actions_palette(
             skin::region(ui, cols[2].shrink(8.0), |ui| {
                 ScrollArea::vertical().id_salt("dev_col_3").show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    skin_section_bar(ui, tex, assets, "昼夜时间与四季");
+                    skin_section_bar(ui, tex, assets, "时间与季节");
                     add_btn(ui, tex, "跳至清晨 (06:00)", SkinButtonStyle::Blue, DevAction::SetTimeOfDay(6.0));
                     add_btn(ui, tex, "跳至正午 (12:00)", SkinButtonStyle::Gold, DevAction::SetTimeOfDay(12.0));
                     add_btn(ui, tex, "跳至黄昏 (19:30)", SkinButtonStyle::Warn, DevAction::SetTimeOfDay(19.5));
@@ -320,12 +320,12 @@ fn draw_dev_actions_palette(
                         add_btn(ui, tex, &format!("切换季节: {}季", s.label()), SkinButtonStyle::Metal, DevAction::SetSeason(s));
                     }
                     ui.add_space(4.0);
-                    skin_section_bar(ui, tex, assets, "8 种天气实时切换");
+                    skin_section_bar(ui, tex, assets, "天气");
                     for w in WeatherKind::ALL {
                         add_btn(ui, tex, &format!("天气: {}", w.label()), SkinButtonStyle::Blue, DevAction::SetWeather(w));
                     }
                     ui.add_space(4.0);
-                    skin_section_bar(ui, tex, assets, "系统诊断与日志测试");
+                    skin_section_bar(ui, tex, assets, "诊断与日志");
                     add_btn(ui, tex, "导出世界诊断快照到日志", SkinButtonStyle::Gold, DevAction::DumpWorldDiagnostics);
                     let test_lbl = "写入测试 Info/Warn/Error";
                     if (q.is_empty() || test_lbl.to_ascii_lowercase().contains(&q))
@@ -350,7 +350,7 @@ fn draw_dev_actions_palette(
     }
 }
 
-// 石炉原版风格实体与体素检视器
+//显示性能、地图坐标和选中目标的状态。
 #[allow(clippy::too_many_arguments)]
 fn draw_dev_inspector(
     ctx: &Context,
@@ -370,7 +370,7 @@ fn draw_dev_inspector(
         tex,
         assets,
         "sh_dev_inspector",
-        "实体与世界检视器 (Inspector)",
+        "检视器",
         Vec2::new(430.0, 500.0),
         WindowPosition::TitleDrag(egui::pos2(24.0, 62.0)),
         &mut open,
@@ -381,7 +381,7 @@ fn draw_dev_inspector(
             skin::region(ui, well_r.shrink(8.0), |ui| {
                 ScrollArea::vertical().id_salt("dev_inspector_scroll").show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 5.0;
-                    skin_section_bar(ui, tex, assets, "性能与体素探针");
+                    skin_section_bar(ui, tex, assets, "性能与地图");
                     ui.label(format!(
                         "FPS: {fps:.1} · 可见区块: {}/{} · DrawCalls: {}",
                         stats.visible_chunks, stats.total_chunks, stats.draw_calls
@@ -405,7 +405,7 @@ fn draw_dev_inspector(
                         ));
                     }
                     ui.add_space(6.0);
-                    skin_section_bar(ui, tex, assets, "当前选中目标深度检视");
+                    skin_section_bar(ui, tex, assets, "选中目标");
                     ui.horizontal_wrapped(|ui| state.dev_units.buttons(ui, tex, assets, actions));
                     state.dev_units.feedback(ui);
                     match selected {
@@ -468,16 +468,16 @@ fn draw_dev_inspector(
                                     ui.colored_label(Color32::from_rgb(255, 204, 96), format!("阻塞原因: {m}"));
                                 }
                                 if b.phase != sh_sim::ConstructionPhase::Completed
-                                    && skin_button_variant(ui, tex, assets, "上帝立即竣工此建筑", Vec2::new(186.0, 34.0), SkinButtonStyle::Green).clicked()
+                                    && skin_button_variant(ui, tex, assets, "立即竣工", Vec2::new(186.0, 34.0), SkinButtonStyle::Green).clicked()
                                 {
                                     actions.dev_actions.push(DevAction::FinishSingleBuilding(id));
                                     actions.small_click = true;
                                 }
                             }
                         }
-                        other => {
+                        _ => {
                             ui.label(
-                                RichText::new(format!("选中对象: {other:?}\n在场景中点选任意居民或建筑即可实时查看内部状态机并执行单点调试。"))
+                                RichText::new("选择居民查看任务，或选择建筑查看施工进度。")
                                     .size(13.0)
                                     .color(Color32::from_rgb(196, 188, 170)),
                             );

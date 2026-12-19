@@ -1,7 +1,7 @@
 {
   "_meta": {
     "code": "zh-CN",
-    "name": "简体中文 (Chinese)",
+    "name": "简体中文",
     "author": "StonehearthRustRe"
   },
   "stonehearth.ui.shell.about.credits": {
@@ -111,7 +111,7 @@
       "quick_embark": "快速开始",
       "stress_test": "500人压力测试",
       "multiplayer_tip": "直接开房主机或连接独立服务端 sh_server.exe",
-      "load_tip": "打开原版存档管理器读取历史城镇存档"
+      "load_tip": "选择要继续游玩的城镇"
     },
     "esc": {
       "title": "游戏菜单",
@@ -129,7 +129,12 @@
       "tab_gameplay": "玩法",
       "tab_controls": "控制",
       "language": "界面语言",
-      "language_hint": "即时生效；可在 locales/ 目录或模组内添加自定义 .json 语言包",
+      "developer_mode": "开发者模式 [F12]",
+      "logs": "查看日志 [F11]",
+      "open_log": "打开日志文件",
+      "profiler": "性能分析",
+      "profile_tip": "采集性能数据并导出报告 [Ctrl+F11]",
+      "clock": "时间与季节",
       "apply": "应用",
       "ok": "确定",
       "cancel": "取消"
@@ -175,7 +180,7 @@
       "room_name": "房间名称:",
       "port": "监听端口:",
       "max_players": "人数上限:",
-      "speed_anarchy": "允许任意玩家调整游戏速度与暂停（原版速度自由模式）",
+      "speed_anarchy": "允许所有玩家调整速度和暂停游戏",
       "host_btn": "立即开启联机房间并开拓",
       "menu_title": "多人联机管理",
       "chat_title": "联机频道 · 聊天与信号",

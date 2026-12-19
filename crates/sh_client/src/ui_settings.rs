@@ -26,7 +26,11 @@ pub fn draw_settings_window(
     if !state.show_settings_panel {
         return;
     }
-    let mut draft = state.settings_draft.take().unwrap_or_else(|| settings.clone());
+    let mut draft = state.settings_draft.take().unwrap_or_else(|| {
+        //旧配置中的语言包可能已移除，按当前生效的语言显示选中项。
+        settings.language = sh_assets::i18n::current_language();
+        settings.clone()
+    });
     let available = ctx.screen_rect().size();
     let tab_height = 49.0_f32.min(available.y * 0.15);
     let size = vec2(660.0_f32.min(available.x), 845.0_f32.min(available.y - tab_height));
@@ -111,11 +115,6 @@ pub fn draw_settings_window(
                                 ui.heading(t("ui.settings.tab_system"));
                                 ui.add_space(6.0);
                                 ui.label(egui::RichText::new(t("ui.settings.language")).strong());
-                                ui.label(
-                                    egui::RichText::new(t("ui.settings.language_hint"))
-                                        .size(12.0)
-                                        .color(egui::Color32::from_rgb(198, 192, 174)),
-                                );
                                 ui.add_space(4.0);
                                 ui.horizontal_wrapped(|ui| {
                                     for loc in available_languages() {
@@ -130,8 +129,8 @@ pub fn draw_settings_window(
                                         )
                                         .clicked()
                                         {
-                                            draft.language = loc.code.clone();
                                             set_language(&loc.code);
+                                            draft.language = loc.code;
                                             actions.small_click = true;
                                         }
                                     }
@@ -141,35 +140,35 @@ pub fn draw_settings_window(
                                     ui,
                                     tex,
                                     assets,
-                                    "开发者模式（顶部石炉风调试工具栏 · 快捷键 F12）",
+                                    &t("ui.settings.developer_mode"),
                                     &mut draft.dev_mode,
                                 );
                                 ui.add_space(6.0);
                                 ui.horizontal_wrapped(|ui| {
                                     if screen != ScreenState::SelectStory
-                                        && skin_button(ui, tex, assets, "模组管理器", vec2(158.0, 48.0), false)
+                                        && skin_button(ui, tex, assets, &t("ui.title.mods"), vec2(112.0, 44.0), false)
                                             .clicked()
                                     {
                                         state.show_mods_panel = true;
                                         actions.opened_menu = true;
                                     }
-                                    if skin_button(ui, tex, assets, "实时日志 [F11]", vec2(168.0, 48.0), false)
+                                    if skin_button(ui, tex, assets, &t("ui.settings.logs"), vec2(156.0, 44.0), false)
                                         .clicked()
                                     {
                                         state.show_dev_log = true;
                                         actions.opened_menu = true;
                                     }
-                                    if skin_button(ui, tex, assets, "打开 Player.log", vec2(174.0, 48.0), false).clicked() {
+                                    if skin_button(ui, tex, assets, &t("ui.settings.open_log"), vec2(146.0, 44.0), false).clicked() {
                                         actions.open_player_log = true;
                                         actions.small_click = true;
                                     }
-                                    if skin_button(ui, tex, assets, "性能分析器", vec2(152.0, 48.0), false)
-                                        .on_hover_text("采集耗时与导出报告 [Ctrl+F11]").clicked() {
+                                    if skin_button(ui, tex, assets, &t("ui.settings.profiler"), vec2(126.0, 44.0), false)
+                                        .on_hover_text(t("ui.settings.profile_tip")).clicked() {
                                         state.show_profiler = true;
                                         actions.opened_menu = true;
                                     }
                                     if screen == ScreenState::InGame
-                                        && skin_button(ui, tex, assets, "时间与季节", vec2(158.0, 48.0), false)
+                                        && skin_button(ui, tex, assets, &t("ui.settings.clock"), vec2(158.0, 44.0), false)
                                             .clicked()
                                     {
                                         state.show_clock_popup = true;
@@ -225,9 +224,9 @@ pub fn draw_settings_window(
                                         ("切换地下视图", "X"),
                                         ("切换地层剖面", "\\"),
                                         ("调节地层高度", "[ ] 每次五格，Ctrl + [ ] 每次一格"),
-                                        ("打开 / 关闭实时日志控制台", "F11"),
-                                        ("打开 / 隐藏性能分析器", "Ctrl+F11"),
-                                        ("开关开发者模式工具栏", "F12"),
+                                        ("查看日志", "F11"),
+                                        ("性能分析", "Ctrl+F11"),
+                                        ("开发者模式", "F12"),
                                         ("选择 / 退出当前工具", "鼠标右键 / Esc"),
                                     ] {
                                         ui.label(label);
@@ -251,7 +250,8 @@ pub fn draw_settings_window(
                 apply = skin_button(&mut row, tex, assets, &t("ui.settings.ok"), button_size, false).clicked();
                 if skin_button(&mut row, tex, assets, "恢复默认", button_size, false).clicked() {
                     draft = GameSettings::default();
-                        state.hotkey_capturing = None;
+                    set_language(&draft.language);
+                    state.hotkey_capturing = None;
                     audio.apply_settings(&draft);
                 }
             });
@@ -295,6 +295,7 @@ pub fn draw_settings_window(
     }
     state.show_settings_panel = false;
     state.hotkey_capturing = None;
+    set_language(&settings.language);
     audio.apply_settings(settings);
     actions.closed_menu = true;
 }
