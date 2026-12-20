@@ -41,6 +41,7 @@ impl HostileUnit {
 
     //撤退、偷窃和交赃期间使用所属队伍的任务，避免被普通战斗派工覆盖。
     pub(crate) fn raid_order(&self, towns: &[crate::TownState]) -> Option<(IVec3, bool, bool)> {
+        if let Some(goal) = self.retreat_goal { return Some((goal, true, false)); }
         self.target_story(towns)?.tribute.raid_order(self.id)
     }
 }
@@ -71,9 +72,10 @@ impl GameWorld {
         self.placement_cells(home, 0, far).find_map(|cell| {
             let r2 = (cell - home).length_squared();
             if r2 < near * near || r2 > far * far { return None; }
-            let (p, region) = self.encounter_ground(cell.x, cell.z)?;
+            //营地铺上道路或地板后，掠夺目标也能落在连通的已建地面上。
+            let (p, _) = self.camp_ground(cell.x, cell.z, home.y, |region| regions.contains(&region))?;
             let cell = Vec3::from_array(p).floor().as_ivec3();
-            (regions.contains(&region) && !self.is_plot_blocked_by_obstacle(cell)).then_some(cell)
+            (!self.is_plot_blocked_by_obstacle(cell)).then_some(cell)
         })
     }
 
@@ -154,7 +156,34 @@ impl GameWorld {
         unit.goblin_neutral(&self.towns)
             || unit.camp_id.is_some_and(|id| self.enemy_camps.iter().any(|c| c.id == id && c.peaceful_truce))
     }
-    //销毁任务按游戏秒错开离场。阵亡者仍交给战斗结算，离场不发击杀奖励。
+
+    //计时结束先脱离战场。所有城镇共享视野，仍可见的队员沿原路撤回或就近找出口。
+    pub(crate) fn awaiting_departure(&mut self, i: usize, owner: u8) -> bool {
+        let h = &self.hostiles[i];
+        if h.hp <= 0.0 || h.attack_anim_timer > 0.0 || h.target_citizen.is_some() || h.siege_aim.is_some() {
+            return true;
+        }
+        let pos = Vec3::from_array(h.pos);
+        let visible = if self.terrain_visibility.is_empty() { self.raid_visible(owner, pos) } else { self.hostile_in_view(h) };
+        if !visible { return self.citizens.iter().any(|c| c.fighting_monster() == Some(h.id)); }
+        if h.retreat_goal.is_some() && (!h.path.is_empty() || h.repath_timer > 0.0) { return true; }
+        let cell = crate::world_gameplay::standing_cell(pos);
+        let home = crate::world_gameplay::standing_cell(Vec3::from_array(h.spawn_pos));
+        let goal = if h.retreat_goal.is_none() && home != cell && self.topology.are_connected(cell, home) {
+            home
+        } else {
+            let data = self.resources.vanilla.clone().unwrap();
+            self.raid_exit(owner, cell, &data.tribute)
+        };
+        let h = &mut self.hostiles[i];
+        h.retreat_goal = Some(goal);
+        h.path.clear();
+        h.repath_timer = 0.0;
+        if cell == goal { h.schedule_repath(); }
+        true
+    }
+
+    //按游戏秒错开离场。阵亡者仍交给战斗结算，离场不发击杀奖励。
     pub(crate) fn depart_wave(&mut self, owner: u8, wave: u32, leaving: &mut Vec<(u32, f32)>, delay: [u32; 2]) -> bool {
         if leaving.is_empty() {
             let ids: Vec<_> = self.hostiles.iter().filter(|h| h.wave_id == wave).map(|h| h.id).collect();
@@ -166,7 +195,7 @@ impl GameWorld {
         leaving.retain(|&(id, at)| {
             if self.sim_time < at { return true; }
             if let Some(i) = self.hostiles.iter().position(|h| h.id == id) {
-                if self.hostiles[i].hp <= 0.0 { return true; }
+                if self.awaiting_departure(i, owner) { return true; }
                 let h = self.hostiles.swap_remove(i);
                 let pos = Vec3::from_array(h.pos);
                 if let Some(item) = h.carried_loot {

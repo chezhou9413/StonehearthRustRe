@@ -176,31 +176,53 @@ impl GameWorld {
         Ok(id)
     }
 
-    //只在原件移走、占地释放后验证地面。炮身瞄准方向不影响底座朝向。
+    //原件移走后沿用门洞或复核原有安装面，保留建筑归属与门锁状态。
     pub(crate) fn request_fixture_replacement(&mut self, old: &crate::PlacedFurniture, kind: ResourceId) {
-        if !self.installation_cell_allowed(kind, old.cell, old.yaw, None, Some(IVec3::Y)) { return; }
+        if !self.mounted_portal(old) && !self.installation_cell_allowed(kind, old.cell, old.yaw, None, None) { return; }
         self.place_furniture_blueprint(old.owner, old.uri.clone(), old.cell, old.yaw, old.blocks_walk);
         let target = self.furniture.last_mut().expect_text("sim.installation.complete_blueprint_registered");
         target.building_id = old.building_id;
+        target.locked = old.locked;
+        target.gate_closed = old.gate_closed;
         target.delivery = Delivery::AwaitingReplacement;
     }
 
     //同一轮内，同城同款缺货只查一次。每笔成功预约都会立刻从后续候选里扣除。
     pub(crate) fn supply_fixture_replacements(&mut self) {
-        let mut missing = Vec::new();
+        let mut missing = std::collections::BTreeMap::new();
         for index in 0..self.furniture.len() {
             let f = &self.furniture[index];
             if f.delivery != Delivery::AwaitingReplacement || self.dismantling_fixture(f) { continue; }
             let kind = self.resources.find(&f.uri).expect_text("sim.installation.supplementary_blueprint_must_registered_kind");
             let key = (f.owner, kind);
-            if missing.contains(&key) { continue; }
+            if let Some(count) = missing.get_mut(&key) {
+                *count += u32::from(f.is_repairable());
+                continue;
+            }
             match self.placement_stock(f.owner, kind, f, None) {
-                None => missing.push(key),
+                None => { missing.insert(key, u32::from(f.is_repairable())); }
                 Some((_, false)) => continue,
                 Some((source, true)) => {
                     self.reserve_installation(index, kind, source);
+                    self.labor_requests[key.0 as usize].install += 1;
                     self.rev_world_state = self.rev_world_state.wrapping_add(1);
                 }
+            }
+        }
+        //只替战损设施补单，药瓶等日常消耗品仍按原有规则等候现货。
+        let mut pending = std::collections::BTreeMap::new();
+        for ((owner, kind), count) in missing {
+            if count == 0 { continue; }
+            let stock = pending.entry(owner).or_insert_with(|| {
+                let mut stock = vec![0; self.resources.len()];
+                self.add_pending_products(owner, None, &mut stock);
+                stock
+            });
+            let need = count.saturating_sub(stock[kind.0 as usize]);
+            if need > 0 && let Some(recipe) = self.blueprint_recipe(owner, kind, None)
+                && !self.workshops[recipe.job.index()].paused(owner) {
+                let (job, id, batches) = (recipe.job, recipe.id.clone(), recipe.batches_for(kind, need));
+                self.enqueue_building_batches(owner, job, &id, batches);
             }
         }
     }

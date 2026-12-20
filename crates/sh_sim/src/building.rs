@@ -150,6 +150,34 @@ pub struct ConstructionSite {
 }
 
 impl ConstructionSite {
+    //存档和联机只复制可持久化的施工数据，跳过派工图、估值缓存和渲染标记。
+    pub(crate) fn snapshot(&self) -> Self {
+        self.copy_site(true)
+    }
+
+    //竣工后比较基准只读编号、归属、名称和阶段，拆除或替换时再发完整结构。
+    pub(crate) fn change_baseline(&self) -> Self {
+        self.copy_site(self.phase != ConstructionPhase::Completed)
+    }
+
+    //入房和保存始终保留全部几何数据。
+    fn copy_site(&self, geometry: bool) -> Self {
+        Self {
+            id: self.id, owner: self.owner, name: self.name.clone(), origin: self.origin, size: self.size,
+            sunk_floor: self.sunk_floor, design: if geometry { self.design.clone() } else { None }, phase: self.phase, started_at: self.started_at,
+            demolition_time: self.demolition_time, plan_steps: self.plan_steps, unveil: self.unveil,
+            voxels: if geometry { self.voxels.clone() } else { Vec::new() },
+            scaffolds: if geometry { self.scaffolds.clone() } else { Vec::new() },
+            ladders: if geometry { self.ladders.clone() } else { Vec::new() },
+            fixtures: if geometry { self.fixtures.clone() } else { Vec::new() },
+            clear_nodes: self.clear_nodes.clone(), excavation: self.excavation.clone(),
+            free_build: self.free_build, missing_reason: self.missing_reason.clone(),
+            paused_resume_phase: self.paused_resume_phase, unreachable_cells: self.unreachable_cells.clone(),
+            plan: Default::default(), value: Default::default(), territory: Default::default(),
+            mesh_dirty: false, changed_rows: Vec::new(),
+        }
+    }
+
     //展示进度和计算物资时沿用暂停前的工序，派工仍检查当前状态。
     pub fn work_phase(&self) -> ConstructionPhase {
         if self.phase == ConstructionPhase::Paused {
@@ -503,18 +531,6 @@ impl PlacedFurniture {
                 ));
             }
             if def.meta.siege_gizmo.is_some() || def.meta.turret_base { self.set_gizmo(def); }
-        }
-        if self.storage.is_none()
-            && ["chest", "crate", "urn", "input_bin", "output_box"].iter().any(|part| low.contains(part))
-        {
-            let input = low.contains("input_bin");
-            let output = low.contains("output_box") || low.contains("output_crate");
-            self.storage = Some(ContainerStorage::new_with_flags(
-                if input { 16 } else { 32 },
-                input,
-                output,
-                input,
-            ));
         }
         self.fire = crate::firepit::FireState::from_entity(catalog, &self.uri);
         if let Some(lamp) = catalog.find(&self.uri).and_then(|id| catalog.get(id).meta.lamp.as_ref()) {

@@ -48,10 +48,15 @@ impl BuildingCut {
             return false;
         }
         cut.key = key;
-        cut.hidden.clear();
-        if mode == BuildingVision::Normal && ground.unrestricted() {
-            return true;
+        //切面没有碰到这栋楼时复用整栋网格，原本被遮住的楼层才需要恢复。
+        if mode == BuildingVision::Normal && (ground.unrestricted()
+            || ground.clip_height().is_some_and(|h| site.origin.y + site.size.y - 1 <= h)) {
+            let changed = !cut.hidden.is_empty();
+            cut.hidden.clear();
+            return changed;
         }
+        if site.mesh_dirty { cut.hidden.clear(); }
+        let mut changed = false;
         for v in &site.voxels {
             let cell = v.world_cell;
             let keep = ground.entity_visible(cell)
@@ -68,11 +73,9 @@ impl BuildingCut {
                     }
                     _ => true,
                 };
-            if !keep {
-                cut.hidden.insert(cell);
-            }
+            changed |= if keep { cut.hidden.remove(&cell) } else { cut.hidden.insert(cell) };
         }
-        true
+        changed
     }
 
     //返回当前网格生成与施工蓝图使用的隐藏格。

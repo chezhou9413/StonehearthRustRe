@@ -56,11 +56,11 @@ impl AttackArea {
     }
 
     //在能走到且可出手的格子停步，跨沟或隔墙时无需走到目标脚下。
-    pub fn path(self, terrain: &VoxelWorld, start: IVec3, target: Vec3, hostile: bool) -> Option<Vec<IVec3>> {
+    pub fn path(self, game: &crate::GameWorld, start: IVec3, target: Vec3, hostile: bool) -> Option<Vec<IVec3>> {
         let reach = if self.launch.is_some() { self.range.floor() } else { self.range.ceil() };
         let bounds = stand_bounds(target, reach as i32, self.leash.map(|(c, r, _)| (c, r)))?;
-        pathfinder::path_to_stand(terrain, start, bounds, hostile, |cell| {
-            cell != start && self.can_attack(terrain, cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5), target)
+        pathfinder::path_to_stand(game, start, bounds, hostile, |cell| {
+            cell != start && self.can_attack(&game.terrain, cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5), target)
         })
     }
 

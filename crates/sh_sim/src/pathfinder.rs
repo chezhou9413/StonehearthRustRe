@@ -392,13 +392,15 @@ pub(crate) fn receiving_path(game: &crate::GameWorld, start: IVec3, bounds: (IVe
     })
 }
 
-//只检查实际走得到的候选位置，不预先枚举目标附近的每个体素。
-pub(crate) fn path_to_stand(world: &VoxelWorld, start: IVec3, bounds: (IVec3, IVec3), hostile: bool,
+//近处直接查找出手位置。敌人不能通行城门，不使用居民的连通图。
+pub(crate) fn path_to_stand(game: &crate::GameWorld, start: IVec3, bounds: (IVec3, IVec3), hostile: bool,
                             accepts: impl Fn(IVec3) -> bool) -> Option<Vec<IVec3>> {
+    let world = &game.terrain;
+    let guide = (!hostile).then_some((&game.topology, &[][..]));
     let (lo, hi) = bounds;
     SEARCH.with_borrow_mut(|search| {
         search.reset(world);
-        search_stands(search, world, start, bounds, None, |_, p| !hostile || !world.hostile_blocked(p), |_, cell| {
+        search_stands(search, world, start, bounds, guide, |_, p| !hostile || !world.hostile_blocked(p), |_, cell| {
             cell.cmpge(lo).all() && cell.cmple(hi).all()
                 && (cell != start || world.is_walkable(cell.x, cell.y, cell.z)) && accepts(cell)
         })
@@ -451,6 +453,12 @@ fn search_open(search: &mut PathSearch, world: &VoxelWorld, bounds: (IVec3, IVec
         //保留已经搜过的前驱和队列，到达常规上限后只在连通路线经过的分块内继续展开。
         if expanded == MAX_EXPANDED_NODES && corridor.is_none() {
             let Some((topology, start, goals)) = guide else { break };
+            //远程攻击和治疗没有固定终点，耗尽近程预算时才在实际射程内找一格作为引导。
+            let stand;
+            let goals = if goals.is_empty() {
+                stand = topology.find_in_box(topology.region_of(start), goal_min, goal_max, |p| arrived(search, p))?;
+                std::slice::from_ref(&stand)
+            } else { goals };
             corridor = topology.corridor(world, start, goals);
             if corridor.is_none() { break; }
         }

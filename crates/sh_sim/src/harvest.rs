@@ -22,6 +22,13 @@ pub(crate) struct HarvestIndex {
 }
 
 impl HarvestIndex {
+    //远端采集点移除或换行时一并撤回标记和再生记录。
+    pub(crate) fn unregister(&mut self, id: u32) {
+        self.ids.remove(id);
+        self.marked.remove(&id);
+        self.regrowing.remove(&id);
+    }
+
     //派工时按标记顺序一次取出下标，同轮居民共享候选。
     pub(crate) fn marked_indices(&self) -> impl ExactSizeIterator<Item = usize> {
         self.marked.iter().map(|&id| self.ids.get(id).expect_text("sim.harvest.marked_collection_point_should_exist"))

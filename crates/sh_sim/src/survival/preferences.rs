@@ -38,6 +38,12 @@ pub struct ItemPreferences {
 }
 
 impl ItemPreferences {
+    //客机面板和对话气泡只读物品偏好及环境感受，往期谈资和采样时钟留在模拟端。
+    pub fn for_display(&self) -> Self {
+        Self { items: self.items.clone(), revealed_mask: self.revealed_mask,
+            effective_appeal: self.effective_appeal, ..Self::default() }
+    }
+
     //居民与旅客共用感受变化速率，按编号把采样错开到定义的浮动时间内。
     pub(crate) fn update_appeal(&mut self, rules: &sh_assets::vanilla::appeal::AppealRules,
                                 id: u32, target: f32, hours: f32) -> bool {

@@ -1,13 +1,16 @@
 use sh_assets::i18n as lang;
 mod inputs;
+mod mail;
+mod frame;
 mod outbound;
+mod sync;
 
 use outbound::{Broadcast, Outbox};
 use std::collections::{HashMap, VecDeque};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use glam::Vec3;
 use sh_sim::{GameWorld, KingdomKind, PlayerCommand, PlayerId};
@@ -20,16 +23,19 @@ use crate::protocol::{
 //每个客机使用独立的读线程和写通道。
 struct PeerSlot {
     tx_out: Outbox,
+    connection: u64,
     camera_focus: Vec3,
     last_chat_id: u32,
     frames: VecDeque<(u32, Instant)>,
     inputs: inputs::Inputs,
     events: Vec<sh_sim::SimEvent>,
+    pending: sync::Pending,
 }
 
 enum PeerInbound {
     Connected {
         stream_tx: Outbox,
+        connection: u64,
         catalog: Box<crate::SessionCatalog>,
         player_name: String,
         town_name: String,
@@ -37,9 +43,9 @@ enum PeerInbound {
     },
     Packet {
         player_id: PlayerId,
+        connection: u64,
         packet: ClientPacket,
     },
-    Disconnected(PlayerId),
 }
 
 //房主直开和独立服务端共用的权威同步。
@@ -51,10 +57,10 @@ pub struct HostNetworkServer {
     server_tick: u32,
     sync_accum: f32,
     town_dirty: bool,
-    last_citizen_count: usize,
-    last_journal: [Option<(u32, usize)>; sh_sim::MAX_TOWNS],
-    last_domain_rev: u64,
-    sent_domain: Option<sh_sim::WorldDomainSnapshot>,
+    citizen_ids: Vec<u32>,
+    domains: Vec<sync::DomainGroup>,
+    last_players: Vec<sh_sim::ConnectedPlayer>,
+    roster_dirty: bool,
     pub total_bytes_sent: u64,
     pub running: bool,
 }
@@ -72,6 +78,7 @@ impl HostNetworkServer {
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
         thread::spawn(move || {
+            let mut connection = 0;
             loop {
                 if stop_rx.try_recv().is_ok() {
                     break;
@@ -80,7 +87,8 @@ impl HostNetworkServer {
                     Ok((stream, _peer_addr)) => {
                         let _ = stream.set_nodelay(true);
                         let _ = stream.set_nonblocking(false);
-                        spawn_peer_io(stream, tx_in.clone());
+                        connection += 1;
+                        spawn_peer_io(stream, tx_in.clone(), connection);
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(std::time::Duration::from_millis(12));
@@ -100,10 +108,10 @@ impl HostNetworkServer {
             server_tick: 0,
             sync_accum: 0.0,
             town_dirty: false,
-            last_citizen_count: 0,
-            last_journal: [None; sh_sim::MAX_TOWNS],
-            last_domain_rev: 0,
-            sent_domain: None,
+            citizen_ids: Vec::new(),
+            domains: Vec::new(),
+            last_players: Vec::new(),
+            roster_dirty: false,
             total_bytes_sent: 0,
             running: true,
         })
@@ -127,7 +135,12 @@ impl HostNetworkServer {
         let mut command_received = false;
         let mut orders_changed = [false; sh_sim::MAX_TOWNS];
         while let Ok(msg) = self.rx_in.try_recv() {
-            if let PeerInbound::Packet { player_id, packet: ClientPacket::Command(seq, cmd) } = &msg {
+            //同名重连复用城镇编号，旧连接的迟到指令和断开通知不能影响新会话。
+            if let PeerInbound::Packet { player_id, connection, .. } = &msg
+                && self.peers.get(player_id).is_none_or(|peer| peer.connection != *connection) {
+                continue;
+            }
+            if let PeerInbound::Packet { player_id, packet: ClientPacket::Command(seq, cmd), .. } = &msg {
                 let Some(peer) = self.peers.get_mut(player_id) else { continue };
                 if *seq == 0 { continue; }
                 peer.inputs.record(*seq, cmd);
@@ -158,6 +171,7 @@ impl HostNetworkServer {
             match msg {
                 PeerInbound::Connected {
                     stream_tx,
+                    connection,
                     catalog,
                     player_name,
                     town_name,
@@ -183,16 +197,15 @@ impl HostNetworkServer {
                         assigned_player_id: pid,
                         room_name: world.mp_settings.room_name.clone(),
                     });
-                    //先把老玩家推进到新玩家的入房状态，避免两次同步之间短暂出现的物资留在新客机。
+                    //入房基准必须与发给该玩家的快照相同，下一轮同步后再并入其他连接。
+                    let mut snap = build_full_snapshot(world);
+                    let mail = mail::Mailbox::prepare(pid, &mut snap);
                     if self.peers.is_empty() {
-                        self.sent_domain = Some(world.capture_domain_snapshot());
-                        self.last_domain_rev = world.rev_world_state;
-                        self.last_citizen_count = world.citizens.len();
-                        self.last_journal = world.towns.each_ref().map(journal_cursor);
-                    } else {
-                        self.broadcast_domain(world);
+                        self.citizen_ids.clear();
+                        self.citizen_ids.extend(world.citizens.iter().map(|c| c.id));
                     }
-                    let snap = build_full_snapshot(world);
+                    self.domains.push(sync::DomainGroup::new(pid, snap.domain.change_baseline()));
+                    world.net_broadcast_active = true;
                     let _ = stream_tx.send(ServerPacket::WorldSnapshot(Box::new(snap)));
                     //补发档案只发给原城镇的连接，不经过广播，也不重复触发队伍离场。
                     if let Some(crew) = world.remote_crew(pid)
@@ -211,15 +224,17 @@ impl HostNetworkServer {
                         pid,
                         PeerSlot {
                             tx_out: stream_tx,
+                            connection,
                             camera_focus: camp,
                             last_chat_id,
                             frames: VecDeque::new(),
                             inputs: inputs::Inputs::default(),
                             events: Vec::new(),
+                            pending: sync::Pending::new(world, self.server_tick, mail),
                         },
                     );
                 }
-                PeerInbound::Packet { player_id, packet } => match packet {
+                PeerInbound::Packet { player_id, packet, .. } => match packet {
                     ClientPacket::ExportCrew { citizens, items } => {
                         self.town_dirty = true;
                         if let Some(peer) = self.peers.get(&player_id) {
@@ -295,9 +310,13 @@ impl HostNetworkServer {
                         {
                             let elapsed = peer.frames[i].1.elapsed().as_millis();
                             peer.frames.drain(..=i);
+                            //首帧包含载入地图的时间。之后按实测往返补足在途帧，限制弱网积压。
+                            let frames = elapsed / (crate::protocol::SNAPSHOT_SECS * 1000.0) as u128 + 2;
+                            peer.pending.window = if peer.pending.window == 1 { 3 } else { frames.clamp(3, 6) as usize };
                             player.rtt_ms = elapsed.clamp(1, u16::MAX as u128) as u16;
-                            let camera = Vec3::from_array(focus);
-                            if camera.is_finite() { peer.camera_focus = camera; }
+                            if let Some(camera) = focus.map(Vec3::from_array).filter(|p| p.is_finite()) {
+                                peer.camera_focus = camera;
+                            }
                             //客机只能更新自己的幽灵，未落营和越界的姿态不转发。
                             let walk = walk.filter(|_| player.is_camp_placed);
                             world.walkers[player_id as usize] = walk.and_then(|pose| pose.validated(world));
@@ -308,9 +327,6 @@ impl HostNetworkServer {
                     }
                     ClientPacket::Hello { .. } => {}
                 },
-                PeerInbound::Disconnected(player_id) => {
-                    self.disconnect_peer(world, player_id);
-                }
             }
         }
 
@@ -324,13 +340,10 @@ impl HostNetworkServer {
                     parties: Box::new(town.parties.clone()),
                     orders: Box::new(town.orders.clone()),
                 };
-                self.send_shared(world, packet);
+                self.send_shared(world, u8::MAX, packet);
             }
-            let map_ready = self.last_citizen_count == world.citizens.len() && world.pending_net_voxel_diffs.is_empty();
-            if map_ready && world.rev_world_state != self.last_domain_rev && self.peers.values().any(|p| p.inputs.after_map) {
-                self.broadcast_domain(world);
-            }
-            self.confirm_inputs(world, map_ready);
+            //地图操作合并到下一次网络节拍，一帧内多次下令也只扫描一次世界。
+            self.confirm_inputs(world, 0);
         }
         //清退已被房主移出的玩家。
         let kicked: Vec<PlayerId> = self
@@ -345,7 +358,7 @@ impl HostNetworkServer {
             })
             .collect();
         for pid in kicked {
-            if let Some(peer) = self.peers.remove(&pid) {
+            if let Some(peer) = self.remove_peer(pid) {
                 let _ = peer.tx_out.send(ServerPacket::Kicked(lang::tr("net.server.ve_moved_out_room_owner").into()));
             }
         }
@@ -355,6 +368,9 @@ impl HostNetworkServer {
     pub fn broadcast(&mut self, world: &mut GameWorld, dt: f32) {
         if !self.running { return; }
         world.advance_remote_reactions(dt);
+        self.roster_dirty |= world.events.iter().any(|e| matches!(e,
+            sh_sim::SimEvent::CitizenPromoted { .. } | sh_sim::SimEvent::TownTierUp { .. }
+            | sh_sim::SimEvent::HearthBlessed { .. }));
         let mut dead_peers = Vec::new();
         for (&pid, peer) in &mut self.peers {
             //聊天不等下一次画面刷新，已在入房快照中的记录不再发送。
@@ -377,155 +393,22 @@ impl HostNetworkServer {
         if self.sync_accum >= crate::protocol::SNAPSHOT_SECS {
             self.sync_accum %= crate::protocol::SNAPSHOT_SECS;
             self.server_tick = self.server_tick.wrapping_add(1);
-            //同一轮中水位可变化多次，客端只需最后一次材质和最终水量。
-            let mut changed = std::mem::take(&mut world.pending_net_voxel_diffs);
-            changed.sort_by_key(|(p, _)| (p.y, p.z, p.x));
-            changed.reverse();
-            changed.dedup_by_key(|(p, _)| *p);
-            let voxel_diffs: Vec<_> = changed.iter().map(|&(p, mat)| {
-                let mass = if mat.is_water() { sh_sim::hydrology::stored_mass(world, p) } else { 0 };
-                (p.to_array(), mat as u8, mass, world.terrain.landmark_color(p))
-            }).collect();
-            changed.clear();
-            world.pending_net_voxel_diffs = changed;
-
-            if self.peers.is_empty() {
-                world.net_broadcast_active = false;
-                self.sent_domain = None;
-                return;
-            }
-            world.net_broadcast_active = true;
-
-            let refresh_roster = self.last_citizen_count != world.citizens.len() || self.server_tick % 20 == 0
-                || self.peers.values().any(|p| p.events.iter().any(|e| matches!(e,
-                    sh_sim::SimEvent::CitizenPromoted { .. } | sh_sim::SimEvent::TownTierUp { .. }
-                    | sh_sim::SimEvent::HearthBlessed { .. })));
-            if self.town_dirty || refresh_roster || self.server_tick % 5 == 0 {
-                self.broadcast_towns(world, refresh_roster);
-                self.town_dirty = false;
-            }
-            let season_idx = world.season as u8;
-            let mut dead_peers = Vec::new();
-            for (&pid, peer) in &mut self.peers {
-                //每条连接至多保留三帧未确认画面。慢客机仍按顺序接收地形、事件和指令回执。
-                let updates = TickUpdates {
-                    events: std::mem::take(&mut peer.events),
-                    voxel_diffs: voxel_diffs.clone(),
-                };
-                if peer.frames.len() >= 3 {
-                    if let Some(packet) = updates.into_packet() && peer.tx_out.send(packet).is_err() {
-                        dead_peers.push(pid);
-                    }
-                    continue;
-                }
-                //同步本人居民及镜头周围的其他居民。
-                let focus = peer.camera_focus;
-                let poses: Vec<CompactCitizenPose> = world
-                    .citizens
-                    .iter()
-                    .filter(|c| c.pos.distance_squared(focus) <= 160.0 * 160.0 || c.owner == pid)
-                    .map(|c| CompactCitizenPose::from_citizen(c, world.resources.max_guts()))
-                    .collect();
-
-                let delta = TickDeltaPacket {
-                    weather_events: world.weather_events,
-                    tick_count: world.tick_count,
-                    server_tick: self.server_tick,
-                    sim_time: world.sim_time,
-                    updates,
-                    is_camp_placed: world.is_camp_placed,
-                    calendar_day: world.calendar.total_day(),
-                    calendar_elapsed_days: world.calendar.elapsed_days,
-                    calendar_day_in_year: world.calendar.day_in_year,
-                    calendar_year: world.calendar.year,
-                    calendar_month: world.calendar.month,
-                    calendar_day_of_month: world.calendar.day,
-                    calendar_hour: world.calendar.hour_f32(),
-                    season_idx,
-                    weather_idx: world.weather as u8,
-                    weather_forecast: world.weather_forecast.map(|w| w as u8),
-                    paused: world.paused,
-                    time_scale: world.time_scale,
-                    gold: world.gold,
-                    players: world.players.clone(),
-                    walkers: world.walkers,
-                    poses,
-                    hostiles: world.hostiles.clone(),
-                    projectiles: world.projectiles.clone(),
-                    wild_critters: world.wild_critters.clone(),
-                    travelers: world.travelers.clone(),
-                    livestock: world.livestock.clone(),
-                    signal_pings: world.signal_pings.clone(),
-                };
-                if peer.tx_out.send(ServerPacket::TickDelta(Box::new(delta))).is_err() {
-                    dead_peers.push(pid);
-                } else {
-                    peer.frames.push_back((self.server_tick, Instant::now()));
-                }
-            }
-            for pid in dead_peers {
-                self.disconnect_peer(world, pid);
-            }
-            //少数预约和计时只改变内部状态，跟随定期名册更新补发差异。
-            if !self.peers.is_empty() && (world.rev_world_state != self.last_domain_rev || self.server_tick % 20 == 0) {
-                self.broadcast_domain(world);
-            }
-            self.confirm_inputs(world, true);
+            self.sync_frame(world);
         }
     }
 
-    //经营数据每半秒同步，客机下令、增减居民或晋升时提前到下一帧。
-    fn broadcast_towns(&mut self, world: &mut GameWorld, refresh_roster: bool) {
-        let mut reuse_journal = 0;
-        let towns = world.players.iter().map(|p| {
-            let i = p.player_id as usize;
-            let cursor = journal_cursor(&world.towns[i]);
-            let mut town = world.towns[i].clone();
-            if cursor.is_some() && self.last_journal[i] == cursor {
-                reuse_journal |= 1 << i;
-                town.journal.clear();
-            }
-            self.last_journal[i] = cursor;
-            town
-        }).collect();
-        self.last_citizen_count = world.citizens.len();
-        let citizen_roster = refresh_roster.then(|| world.citizens.iter()
-            .map(|c| NetCitizenMeta::from_citizen(c, world.resources.max_guts())).collect());
-        self.send_shared(world, ServerPacket::TownSync(Box::new(TownSyncPacket {
-            towns, reuse_journal, citizen_roster,
-            town_progression: world.town_progression.clone(),
-            mp_settings: world.mp_settings.clone(),
-            enemy_camps: world.enemy_camps.clone(),
-            campaigns: world.campaigns.clone(),
-            bulletins: world.bulletins.clone(),
-            traders: world.traders.clone(),
-            pending_trades: world.pending_trades.clone(),
-        })));
-    }
-
-    //已连入的客机共享同一份基准。没有数据变化时不发包。
-    fn broadcast_domain(&mut self, world: &mut GameWorld) {
-        let Some(previous) = &mut self.sent_domain else { return };
-        self.last_domain_rev = world.rev_world_state;
-        let Some(changes) = previous.take_changes(world) else { return };
-        self.send_shared(world, ServerPacket::WorldDomainSync {
-            rev: world.rev_world_state,
-            changes: Box::new(changes),
-        });
-    }
-
-    //同一批数据只序列化、压缩一次。
-    fn send_shared(&mut self, world: &mut GameWorld, packet: ServerPacket) {
+    //相同的经营和地形数据只压缩一次，发送失败的连接不再接收后续增量。
+    fn send_shared(&mut self, world: &mut GameWorld, recipients: u8, packet: ServerPacket) {
         let update = Broadcast::new(packet);
         let disconnected: Vec<_> = self.peers.iter().filter_map(|(&id, p)| {
-            p.tx_out.broadcast(&update).is_err().then_some(id)
+            (recipients & (1 << id) != 0 && p.tx_out.broadcast(&update).is_err()).then_some(id)
         }).collect();
         for id in disconnected { self.disconnect_peer(world, id); }
     }
 
     //移除连接并在城镇列表更新在线状态。
     fn disconnect_peer(&mut self, world: &mut GameWorld, pid: PlayerId) {
-        self.peers.remove(&pid);
+        if self.remove_peer(pid).is_none() { return; }
         world.walkers[pid as usize] = None;
         if let Some(p) = world.players.iter_mut().find(|p| p.player_id == pid) {
             p.online = false;
@@ -534,10 +417,21 @@ impl HostNetworkServer {
         }
     }
 
+    //连接移除时一并释放它保留的同步基准。
+    fn remove_peer(&mut self, pid: PlayerId) -> Option<PeerSlot> {
+        self.domains.retain_mut(|group| {
+            group.peers &= !(1 << pid);
+            group.peers != 0
+        });
+        self.peers.remove(&pid)
+    }
+
+    //停止接入并释放连接和地图基准。
     pub fn shutdown(&mut self) {
         self.running = false;
         let _ = self.listener_stop.send(());
         self.peers.clear();
+        self.domains.clear();
     }
 }
 
@@ -548,7 +442,11 @@ impl Drop for HostNetworkServer {
 }
 
 //接收首个入房请求，校验通过后将连接交给房主分配玩家编号。
-fn spawn_peer_io(mut read_stream: TcpStream, tx_in: Sender<PeerInbound>) {
+fn spawn_peer_io(mut read_stream: TcpStream, tx_in: Sender<PeerInbound>, connection: u64) {
+    if let Err(err) = read_stream.set_write_timeout(Some(Duration::from_secs(90))) {
+        log::warn!("设置联机写入超时失败，{err}");
+        return;
+    }
     let write_stream = match read_stream.try_clone() {
         Ok(stream) => stream,
         Err(err) => {
@@ -589,6 +487,7 @@ fn spawn_peer_io(mut read_stream: TcpStream, tx_in: Sender<PeerInbound>) {
         if tx_in
             .send(PeerInbound::Connected {
                 stream_tx: tx_out,
+                connection,
                 catalog,
                 player_name,
                 town_name,
@@ -605,35 +504,25 @@ fn spawn_peer_io(mut read_stream: TcpStream, tx_in: Sender<PeerInbound>) {
         log::info!("{}", lang::trf("net.server.allowed_players_joining_sending_initial", &[format_args!("{assigned_pid}")]));
 
         loop {
-            match read_packet::<ClientPacket>(&mut read_stream) {
-                Ok(packet) => {
-                    let is_disc = matches!(packet, ClientPacket::Disconnect);
-                    let _ = tx_in.send(PeerInbound::Packet {
-                        player_id: assigned_pid,
-                        packet,
-                    });
-                    if is_disc {
-                        break;
-                    }
+            let packet = match read_packet::<ClientPacket>(&mut read_stream) {
+                Ok(packet) => packet,
+                Err(err) => {
+                    log::info!("联机玩家 {assigned_pid} 的读取连接关闭，{err}");
+                    ClientPacket::Disconnect
                 }
-                Err(_) => {
-                    let _ = tx_in.send(PeerInbound::Disconnected(assigned_pid));
-                    break;
-                }
+            };
+            let closing = matches!(packet, ClientPacket::Disconnect);
+            if tx_in.send(PeerInbound::Packet { player_id: assigned_pid, connection, packet }).is_err() || closing {
+                break;
             }
         }
     });
 }
 
-//城镇日记只在末页追加，新的一天会换页并淘汰最早一页。
-fn journal_cursor(town: &sh_sim::TownState) -> Option<(u32, usize)> {
-    town.journal.last().map(|page| (page.day, page.entries.len()))
-}
-
 //打包新玩家进房所需的初始种子和全量快照。
 pub fn build_full_snapshot(world: &GameWorld) -> WorldSnapshotPacket {
     WorldSnapshotPacket {
-        weather_events: world.weather_events,
+        weather: world.weather_events.view(),
         towns: world.towns.clone(),
         tick_count: world.tick_count,
         world_seed: world.world_seed,
@@ -641,20 +530,12 @@ pub fn build_full_snapshot(world: &GameWorld) -> WorldSnapshotPacket {
         biome_idx: world.biome.slot,
         kingdom_idx: world.kingdom as u8,
         game_mode_idx: world.game_mode as u8,
-        season_idx: world.season as u8,
-        weather_idx: world.weather as u8,
-        weather_forecast: world.weather_forecast.map(|w| w as u8),
+        date: crate::protocol::NetDate::capture(world),
         town_name: world.town_name.clone(),
         gold: world.gold,
         landing_norm: world.landing_norm,
         map_options: world.map_options.clone(),
         is_camp_placed: world.is_camp_placed,
-        calendar_day: world.calendar.total_day(),
-        calendar_elapsed_days: world.calendar.elapsed_days,
-        calendar_day_in_year: world.calendar.day_in_year,
-        calendar_year: world.calendar.year,
-        calendar_month: world.calendar.month,
-        calendar_day_of_month: world.calendar.day,
         calendar_hour: world.calendar.hour_f32(),
         domain_rev: world.rev_world_state,
         domain: world.capture_domain_snapshot(),
@@ -668,13 +549,17 @@ pub fn build_full_snapshot(world: &GameWorld) -> WorldSnapshotPacket {
             .map(|(c, m)| (c.to_array(), *m as u8, if m.is_water() { sh_sim::hydrology::stored_mass(world, *c) } else { 0 },
                 world.terrain.landmark_color(*c)))
             .collect(),
-        citizens: world.citizens.iter().map(|c| NetCitizenMeta::from_citizen(c, world.resources.max_guts())).collect(),
+        citizens: world.citizens.iter().map(|c| {
+            let mut meta = NetCitizenMeta::from_citizen(c, world.resources.max_guts());
+            meta.journal_page = c.journal.latest.clone();
+            meta
+        }).collect(),
         hostiles: world.hostiles.clone(),
         projectiles: world.projectiles.clone(),
         enemy_camps: world.enemy_camps.clone(),
         campaigns: world.campaigns.clone(),
         wild_critters: world.wild_critters.clone(),
-        travelers: world.travelers.clone(),
+        travelers: frame::travelers(world),
         traders: world.traders.clone(),
         town_progression: world.town_progression.clone(),
         bulletins: world.bulletins.clone(),

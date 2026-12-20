@@ -35,10 +35,10 @@ impl CareArea {
     }
 
     //只在防区和施法距离相交的范围内找可见伤员的站位，敌军不能穿过城门。
-    pub(super) fn path(self, terrain: &crate::VoxelWorld, start: IVec3, pos: Vec3, hostile: bool) -> Option<Vec<IVec3>> {
+    pub(super) fn path(self, game: &GameWorld, start: IVec3, pos: Vec3, hostile: bool) -> Option<Vec<IVec3>> {
         let bounds = super::super::ranged::stand_bounds(pos, self.range.floor() as i32, self.zone)?;
-        path_to_stand(terrain, start, bounds, hostile, |cell| {
-            self.can_cast(terrain, stand(cell), pos)
+        path_to_stand(game, start, bounds, hostile, |cell| {
+            self.can_cast(&game.terrain, stand(cell), pos)
         })
     }
 
@@ -167,7 +167,7 @@ impl GameWorld {
             return true;
         }
         *budget -= 1;
-        let path = area.path(&self.terrain, c.cell_pos(), pos, false);
+        let path = area.path(self, c.cell_pos(), pos, false);
         if let Some(path) = path {
             let c = &mut self.citizens[i];
             c.path = path.into();

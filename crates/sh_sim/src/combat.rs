@@ -784,7 +784,7 @@ pub(crate) struct Guard {
 }
 
 //只同步威胁和逃跑终点，未指定终点时在原地蜷缩。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EnemyPanic {
     pub threat: u32,
     pub destination: Option<IVec3>,
@@ -846,6 +846,9 @@ pub struct HostileUnit {
     pub swing_count: u8,
     #[serde(default)]
     pub patrol_timer: f32,
+    //任务到期后沿实际通路撤出视野，读档时由仍在等待的任务重新选点。
+    #[serde(skip)]
+    pub(crate) retreat_goal: Option<IVec3>,
     #[serde(skip)]
     pub repath_timer: f32,
     #[serde(skip)]

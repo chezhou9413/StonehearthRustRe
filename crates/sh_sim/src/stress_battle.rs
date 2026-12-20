@@ -425,7 +425,7 @@ impl GameWorld {
                         carried_loot: None, defeated_by: None,
                         swing_count: 0,
                         patrol_timer: 0.0,
-                        repath_timer: (serial % 10) as f32 * 0.04,
+                        retreat_goal: None, repath_timer: (serial % 10) as f32 * 0.04,
                         path: VecDeque::new(),
                     });
                     serial += 1;

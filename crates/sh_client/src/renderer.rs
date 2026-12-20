@@ -10,9 +10,12 @@ mod rescue;
 pub(crate) mod doors;
 mod titan;
 mod post;
+mod optics;
+mod reflection;
 mod atmosphere;
 mod light_tiles;
 mod wall_shadow;
+mod terrain_cut;
 use wall_shadow::WallShadow;
 pub(crate) use selection::EntitySelection;
 use selection::{SelectionInstances, SelectionRenderer};
@@ -33,15 +36,15 @@ use wgpu::util::DeviceExt;
 
 
 use crate::camera::{Frustum, OrbitCamera};
+use crate::settings::GraphicsSettings;
 use crate::mesh::{
     InstanceRaw, MeshData, build_chunk_mesh, build_draft_mesh,
     build_unit_box_mesh,
 };
 use crate::model_cache::{FARM_SOIL_LIFT, FARM_SOIL_SCALE, ModelCache};
 use crate::pipeline::{
-    ParticleLayer, SHADOW_MAP_SIZE, create_depth_texture, create_main_pipeline, create_overlay_pipeline,
+    ParticleLayer, create_depth_texture, create_main_pipeline, create_overlay_pipeline,
     create_particle_pipeline, create_shadow_pipeline, create_shadow_texture, create_sky_pipeline,
-    create_water_pipeline,
 };
 use crate::vfx::ParticleSystem;
 
@@ -71,6 +74,7 @@ struct FrameUniforms {
     grid_instance: u32,
     tile_scale: [f32; 2],
     light_tiles: [[u32; 4]; light_tiles::SIDE],
+    effects: [u32; 4],
 }
 
 //模型的顶点、索引和可见范围。
@@ -206,8 +210,7 @@ pub struct VulkanRenderer {
     pub gpu_name: String,
     pub activity_overlays: crate::activity_overlays::ActivityOverlays,
     pub stats: RenderStats,
-    pub shadows_enabled: bool,
-    pub post_effects: [bool; 3],
+    graphics: GraphicsSettings,
     post: post::Post,
     depth: wgpu::Texture,
     depth_view: wgpu::TextureView,
@@ -228,7 +231,7 @@ pub struct VulkanRenderer {
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     main_pipeline: wgpu::RenderPipeline,
-    water_pipeline: wgpu::RenderPipeline,
+    optics: optics::Optics,
     particle_pipelines: [wgpu::RenderPipeline; ParticleLayer::ALL.len()],
     overlay_pipeline: wgpu::RenderPipeline,
     mark_renderer: crate::map_marks::MarkRenderer,
@@ -239,6 +242,7 @@ pub struct VulkanRenderer {
     moving: prepare::MovingObjects,
     titan: titan::TitanScene,
     terrain_meshes: BTreeMap<usize, GpuMesh>,
+    cut_meshes: terrain_cut::CutMeshes,
     water_meshes: BTreeMap<usize, GpuMesh>,
     pub(crate) edited_site: Option<u32>,
     draft_preview_mesh: Option<GpuMesh>,
@@ -259,17 +263,25 @@ fn terrain_bindings(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         mip_level_count: 1, sample_count: 1, view_formats: &[],
     });
-    let sight_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
-        ..Default::default()
-    });
     let skyline_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("skyline"),
         size: (width * width * std::mem::size_of::<[u16; 2]>()) as u64,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+    let group = frame_group(device, frame_layout, frame_buffer, shadow_view, shadow_sampler, &sight_texture, &skyline_buffer);
+    (sight_texture, skyline_buffer, group)
+}
+
+//更换阴影精度时复用视野和屋顶高度数据。
+fn frame_group(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout, frame_buffer: &wgpu::Buffer,
+    shadow_view: &wgpu::TextureView, shadow_sampler: &wgpu::Sampler, sight_texture: &wgpu::Texture,
+    skyline_buffer: &wgpu::Buffer) -> wgpu::BindGroup {
+    let sight_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("frame_bg"),
         layout: frame_layout,
         entries: &[
@@ -298,8 +310,7 @@ fn terrain_bindings(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout,
                 resource: wgpu::BindingResource::Sampler(&sight_sampler),
             },
         ],
-    });
-    (sight_texture, skyline_buffer, frame_bind_group)
+    })
 }
 
 impl VulkanRenderer {
@@ -320,16 +331,17 @@ impl VulkanRenderer {
     }
 
     //沿用加载画面的设备和纹理，创建场景资源。
-    pub fn new(display: display::Display, assets: &AssetDatabase) -> Result<Self, String> {
+    pub fn new(display: display::Display, assets: &AssetDatabase, graphics: GraphicsSettings) -> Result<Self, String> {
         let display::Display { device, queue, surface, config, gpu_name, egui_renderer } = display;
         let output_format = config.format;
         let format = post::SCENE_FORMAT;
         let activity_overlays = crate::activity_overlays::ActivityOverlays::new(&device,&queue,assets,format)?;
 
-        let depth = create_depth_texture(&device, config.width, config.height);
+        let [width, height] = graphics.scene_size(config.width, config.height);
+        let depth = create_depth_texture(&device, width, height);
         let depth_view = depth.create_view(&Default::default());
         let post = post::Post::new(&device, &queue, assets, output_format, &depth, &depth_view)?;
-        let shadow_view = create_shadow_texture(&device);
+        let shadow_view = create_shadow_texture(&device, graphics.shadow_size());
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shadow_sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -435,7 +447,7 @@ impl VulkanRenderer {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("voxel_instanced_shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("shader.wgsl"), "\n", include_str!("renderer/optics.wgsl")).into()),
         });
 
         let shadow_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -451,18 +463,13 @@ impl VulkanRenderer {
 
         let shadow_pipeline = create_shadow_pipeline(&device, &shadow_pl, &shader);
         let sky_pipeline = create_sky_pipeline(&device, &main_pl, &shader, format);
-        let main_pipeline = create_main_pipeline(&device, &main_pl, &shader, format);
-        let water_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("water_layout"),
-            bind_group_layouts: &[&frame_layout, post.water_layout()],
-            push_constant_ranges: &[],
-        });
-        let water_pipeline = create_water_pipeline(&device, &water_layout, &shader, format);
+        let main_pipeline = create_main_pipeline(&device, &main_pl, &shader, format, false);
+        let optics = optics::Optics::new(&device, &shader, &frame_layout, &main_pl, &depth, post.color(), graphics);
         let particle_pipelines = ParticleLayer::ALL.map(|layer|
             create_particle_pipeline(&device, &main_pl, &shader, format, layer));
         let overlay_pipeline = create_overlay_pipeline(&device, &main_pl, &shader, format);
         let mark_renderer = crate::map_marks::MarkRenderer::new(&device, &main_pl, format);
-        let selection_renderer = SelectionRenderer::new(&device, &main_pl, &shader, format, config.width, config.height);
+        let selection_renderer = SelectionRenderer::new(&device, &main_pl, &shader, format, width, height);
 
         let initial_cap = 24576usize;
         let instance_buffer = create_instance_buffer(&device, initial_cap);
@@ -475,8 +482,7 @@ impl VulkanRenderer {
             config,
             gpu_name,
             stats: RenderStats::default(),
-            shadows_enabled: true,
-            post_effects: [true; 3],
+            graphics,
             post,
             depth,
             depth_view,
@@ -496,7 +502,7 @@ impl VulkanRenderer {
             shadow_pipeline,
             sky_pipeline,
             main_pipeline,
-            water_pipeline,
+            optics,
             particle_pipelines,
             overlay_pipeline,
             mark_renderer,
@@ -507,6 +513,7 @@ impl VulkanRenderer {
             moving: Default::default(),
             titan: titan::TitanScene::load(assets)?,
             terrain_meshes: BTreeMap::new(),
+            cut_meshes: Default::default(),
             water_meshes: BTreeMap::new(),
             edited_site: None,
             draft_preview_mesh: None,
@@ -519,15 +526,32 @@ impl VulkanRenderer {
     //切屏后即使分辨率不变也必须重建交换链。只有尺寸变化时才重建深度和后处理贴图。
     pub fn configure_surface(&mut self, width: u32, height: u32) {
         let _timing = sh_assets::profile::subsystem("client.renderer.rebuild_exchange_chain", concat!(module_path!(), "::configure_surface"));
-        let resized = (width, height) != (self.config.width, self.config.height);
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
-        if !resized { return; }
-        self.depth = create_depth_texture(&self.device, width, height);
-        self.depth_view = self.depth.create_view(&Default::default());
-        self.post.resize(&self.device, &self.depth, &self.depth_view);
-        self.selection_renderer.resize(&self.device, width, height);
+        self.apply_graphics(self.graphics);
+    }
+
+    //场景与窗口分开调整，音量、锐化等设置变化时不重建贴图。
+    pub fn apply_graphics(&mut self, graphics: GraphicsSettings) {
+        let old = std::mem::replace(&mut self.graphics, graphics);
+        if old.shadow_size() != graphics.shadow_size() {
+            self.shadow_view = create_shadow_texture(&self.device, graphics.shadow_size());
+            self.frame_bind_group = frame_group(&self.device, &self.frame_layout, &self.frame_buffer, &self.shadow_view,
+                &self.shadow_sampler, &self.sight_texture, &self.skyline_buffer);
+        }
+        let [width, height] = graphics.scene_size(self.config.width, self.config.height);
+        let resized = [width, height] != [self.depth.width(), self.depth.height()];
+        if resized {
+            self.depth = create_depth_texture(&self.device, width, height);
+            self.depth_view = self.depth.create_view(&Default::default());
+            self.post.resize(&self.device, &self.depth, &self.depth_view);
+            self.selection_renderer.resize(&self.device, width, height);
+        }
+        if resized || old.water_reflections != graphics.water_reflections || old.mirror_enabled() != graphics.mirror_enabled()
+            || (old.volumetric_fog || old.light_shafts) != (graphics.volumetric_fog || graphics.light_shafts) {
+            self.optics.resize(&self.device, &self.depth, self.post.color(), graphics);
+        }
     }
 
     //只保留有可绘制表面的分块，按原分块顺序提交地形和透明水面。
@@ -551,12 +575,15 @@ impl VulkanRenderer {
         if full {
             self.terrain_meshes.clear();
             self.water_meshes.clear();
+            self.cut_meshes = Default::default();
+        } else {
+            self.cut_meshes.invalidate(dirty);
         }
         let palette = assets.palette(world.biome, sh_assets::palette::Season::Spring);
         let rebuilt: Vec<_> = dirty.par_iter()
             .filter_map(|&idx| {
                 let chunk = &world.terrain.chunks()[idx];
-                let (solid, water) = build_chunk_mesh(world, chunk, palette, &self.mining_cut);
+                let (solid, water) = build_chunk_mesh(world, chunk, palette, &self.mining_cut, false);
                 (!full || !solid.indices.is_empty() || !water.indices.is_empty()).then_some((idx, solid, water))
             })
             .collect();
@@ -647,12 +674,21 @@ impl VulkanRenderer {
             lighting.sun_color[2] * w_mult,
         ] };
         let sun_dir = if cavern { Vec3::new(0.28, 1.0, -0.19).normalize() } else { lighting.sun_dir };
-        let shadow_extent = (camera.distance * 1.45).clamp(72.0, 195.0);
-        let light_vp = build_snapped_light_vp(camera.target, sun_dir, shadow_extent);
+        //剖视和魅力视图保留地块原色，洞穴沿用晶隙光。地面投影和光束各自可关闭。
+        let outside = !cavern && !vision.appeal_enabled && vision.mode == crate::terrain_vision::TerrainMode::Normal
+            && vision.building == crate::terrain_vision::BuildingVision::Normal;
+        let fog = outside && self.graphics.volumetric_fog;
+        let shafts = outside && self.graphics.light_shafts && lighting.night_factor < 0.99 && sun_vis > 0.13;
+        let volume = fog || shafts;
+        let reflect = self.graphics.water_reflections && !vision.appeal_enabled;
+        let need_shadow = self.graphics.shadows_enabled || shafts;
+        let shadow_extent = (camera.distance * 1.45).clamp(42.0, 195.0);
+        let light_vp = build_snapped_light_vp(camera.target, sun_dir, shadow_extent, self.graphics.shadow_size());
         let projection = camera.proj_matrix();
         let view_proj = projection * camera.view_matrix();
         let main_frustum = Frustum::from_view_proj(view_proj);
-        let shadow_frustum = self.shadows_enabled.then(|| Frustum::from_view_proj(light_vp));
+        let shadow_frustum = need_shadow.then(|| Frustum::from_view_proj(light_vp));
+        self.sync_cut_meshes(world, assets, &main_frustum, shadow_frustum.as_ref(), camera.target);
         self.prepare_models(
             world, motion, assets, models, &main_frustum, shadow_frustum.as_ref(),
             furn_preview, template.as_ref(), draft.map_or(&[][..], |d| d.fixtures.as_slice()),
@@ -783,10 +819,10 @@ impl VulkanRenderer {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: inv_view_proj.to_cols_array_2d(),
             light_view_proj: light_vp.to_cols_array_2d(),
-            camera_pos: camera.eye_position().extend(1.0).to_array(),
-            sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, if self.shadows_enabled { 1.0 } else { 0.0 }],
+            camera_pos: camera.eye_position().extend(-1.0).to_array(),
+            sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, if self.graphics.shadows_enabled { 1.0 } else { 0.0 }],
             sun_color: [sun_rgb[0], sun_rgb[1], sun_rgb[2], 1.0],
-            sky_color: [sky_rgb[0], sky_rgb[1], sky_rgb[2], 1.0],
+            sky_color: [sky_rgb[0], sky_rgb[1], sky_rgb[2], assets.vanilla.terrain[world.biome.slot as usize].plains_max() as f32],
             //第四分量标示洞穴平原高度，供地表和水面统一计算光柱。
             ground_color: if cavern {
                 [0.36, 0.32, 0.49, assets.vanilla.terrain[world.biome.slot as usize].plains_max() as f32]
@@ -809,8 +845,9 @@ impl VulkanRenderer {
             static_instances: 0,
             //零关闭，最大值仅绘制地形与实墙，预览存在时记下独立的结构实例。
             grid_instance: if map_marks.voxel_grid { u32::MAX } else { 0 },
-            tile_scale: [light_tiles::SIDE as f32 / self.config.width as f32, light_tiles::SIDE as f32 / self.config.height as f32],
+            tile_scale: [light_tiles::SIDE as f32 / self.depth.width() as f32, light_tiles::SIDE as f32 / self.depth.height() as f32],
             light_tiles,
+            effects: [fog as u32, shafts as u32, self.graphics.enhanced_lighting as u32, reflect as u32],
         };
 
         self.instance_staging.clear();
@@ -828,7 +865,8 @@ impl VulkanRenderer {
 
         //按网格的真实边界裁剪地形和水面，水面不投射实心阴影。
         let mut visible_chunks = 0usize;
-        for mesh in self.terrain_meshes.values() {
+        let base = |i: usize| self.mining_cut.uses_base(world.terrain.chunks()[i].coord.y);
+        for mesh in self.terrain_meshes.iter().filter_map(|(&i, mesh)| base(i).then_some(mesh)).chain(self.cut_meshes.solids()) {
             if main_frustum.intersects_aabb(mesh.model_min, mesh.model_max) {
                 visible_chunks += 1;
                 main_draws.push(InstancedDraw::new(mesh, 0..1));
@@ -837,10 +875,13 @@ impl VulkanRenderer {
                 shadow_draws.push(InstancedDraw::new(mesh, 0..1));
             }
         }
-        for mesh in self.water_meshes.values() {
+        for mesh in self.water_meshes.iter().filter_map(|(&i, mesh)| base(i).then_some(mesh)).chain(self.cut_meshes.water()) {
             if main_frustum.intersects_aabb(mesh.model_min, mesh.model_max) {
                 water_draws.push(InstancedDraw::new(mesh, 0..1));
             }
+        }
+        if reflect && self.graphics.mirror_enabled() {
+            frame_u.camera_pos[3] = reflection::surface(&water_draws, camera.eye_position());
         }
 
         //落营预览与实物共用模型、缩放和朝向，搬迁时保留原有的升级外观。
@@ -2184,7 +2225,7 @@ impl VulkanRenderer {
         self.queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_u));
 
         overlay_draws.extend(planned.append(&mut self.instance_staging));
-        let selection_clip = highlighted.scissor(view_proj, self.config.width, self.config.height);
+        let selection_clip = highlighted.scissor(view_proj, self.depth.width(), self.depth.height());
         let selection_draws = if selection_clip.is_some() {
             highlighted.append(&mut self.instance_staging)
         } else { Vec::new() };
@@ -2200,14 +2241,16 @@ impl VulkanRenderer {
         );
         drop(upload_time);
 
-        let shadow_dc = if self.shadows_enabled { shadow_draws.len() } else { 0 };
+        let shadow_dc = if need_shadow { shadow_draws.len() } else { 0 };
+        let reflection_source = reflect && !water_draws.is_empty();
         self.stats = RenderStats {
             visible_chunks,
             total_chunks: world.terrain.chunks().len(),
             visible_citizens,
             visible_hostiles,
             draw_calls: main_draws.len() + water_draws.len() + shadow_dc + overlay_draws.len()
-                + mark_draws + selection_draws.len() + usize::from(!selection_draws.is_empty()) + 1,
+                + mark_draws + selection_draws.len() + usize::from(!selection_draws.is_empty()) + 1
+                + usize::from(reflection_source) + 2 * usize::from(volume),
             phase_ms: self.stats.phase_ms,
         };
 
@@ -2217,8 +2260,8 @@ impl VulkanRenderer {
                 label: Some("vulkan_frame_encoder"),
             });
 
-        //关闭阴影时跳过深度图绘制。
-        if self.shadows_enabled {
+        //太阳光束与地面阴影共用一次深度绘制。
+        if need_shadow {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow_pass"),
                 color_attachments: &[],
@@ -2244,7 +2287,7 @@ impl VulkanRenderer {
             }
         }
 
-        // Pass 2：主体素场景 + 粒子 + 堆场与框选高亮
+        //先画天空和不透明体素，保留河床深度和岸上的景物。
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main_scene_pass"),
@@ -2290,6 +2333,11 @@ impl VulkanRenderer {
             }
 
         }
+        if frame_u.camera_pos[3] >= 0.0 {
+            self.stats.draw_calls += self.optics.draw_mirror(&mut encoder, &self.frame_bind_group, &self.instance_buffer,
+                &main_draws, view_proj, frame_u.camera_pos[3]);
+        }
+        self.optics.prepare(&mut encoder, &self.frame_bind_group, volume, reflection_source);
         {
             //水面、透明预览和地图标记都不写深度，水面可同时采样只读深度附件。
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2305,9 +2353,10 @@ impl VulkanRenderer {
                 }),
                 timestamp_writes: None, occlusion_query_set: None,
             });
+            if volume { self.optics.resolve(&mut pass, &self.frame_bind_group); }
             if !water_draws.is_empty() {
-                pass.set_pipeline(&self.water_pipeline);
-                pass.set_bind_group(1, self.post.water(), &[]);
+                pass.set_pipeline(&self.optics.water);
+                pass.set_bind_group(1, self.optics.riverbed(), &[]);
                 pass.set_bind_group(0, &self.frame_bind_group, &[]);
                 pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
                 for draw in &water_draws {
@@ -2344,7 +2393,7 @@ impl VulkanRenderer {
                         view: self.post.particle_glow(), resolve_target: None,
                         ops: wgpu::Operations {
                             load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: if self.post_effects[1] { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
+                            store: if self.graphics.bloom { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
                         },
                     }),
                 ],
@@ -2363,7 +2412,7 @@ impl VulkanRenderer {
             self.selection_renderer.draw(&mut encoder, self.post.color(), &self.depth_view,
                 &self.frame_bind_group, &self.instance_buffer, &selection_draws, clip);
         }
-        self.post.draw(&self.queue, &mut encoder, &color_view, self.post_effects, projection);
+        self.post.draw(&self.queue, &mut encoder, &color_view, self.graphics, projection, [self.config.width, self.config.height]);
 
         self.ui_surface().present(egui_ctx, egui_output, encoder, frame_tex, &color_view, wgpu::LoadOp::Load);
         Ok(())
@@ -2396,13 +2445,14 @@ fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffe
     })
 }
 
-fn build_snapped_light_vp(focus: Vec3, sun_dir: Vec3, extent: f32) -> Mat4 {
+//用实际阴影分辨率将光源投影对齐至整纹素，减轻镜头平移时的抖动。
+fn build_snapped_light_vp(focus: Vec3, sun_dir: Vec3, extent: f32, size: u32) -> Mat4 {
     let up = if sun_dir.y.abs() > 0.96 { Vec3::Z } else { Vec3::Y };
     let light_view = Mat4::look_at_rh(focus + sun_dir * 220.0, focus, up);
     let light_proj = Mat4::orthographic_rh(-extent, extent, -extent, extent, 10.0, 480.0);
     let mut vp = light_proj * light_view;
 
-    let half_tex = SHADOW_MAP_SIZE as f32 * 0.5;
+    let half_tex = size as f32 * 0.5;
     let origin = vp * glam::Vec4::new(0.0, 0.0, 0.0, 1.0);
     let tx = origin.x * half_tex;
     let ty = origin.y * half_tex;

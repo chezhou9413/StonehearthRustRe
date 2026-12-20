@@ -2,7 +2,7 @@ use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 
 use crate::{CampKind, Citizen, CitizenTask, EnemyCamp, GameWorld, combat::CombatTarget};
-use crate::pathfinder::find_path_to_any;
+use crate::pathfinder::work_path;
 
 use super::ranged::AttackArea;
 
@@ -116,6 +116,6 @@ impl GameWorld {
             perimeter(base, base + IVec3::ONE);
         }
         if goals.is_empty() { return None; }
-        find_path_to_any(&self.terrain, start, &goals)
+        work_path(self, start, &goals)
     }
 }

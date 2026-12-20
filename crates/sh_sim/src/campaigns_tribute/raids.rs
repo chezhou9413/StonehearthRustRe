@@ -24,10 +24,9 @@ impl GameWorld {
         };
         let (id, center) = (camp.id, camp.center);
         let has_space = camp.stolen_loot.len() < camp.stores.len();
-        let hour = self.calendar.hour;
         let available: Vec<_> = rules.raids.iter().enumerate().filter(|(_, r)| {
             (has_space || !r.mission.require_free_stockpile_space)
-                && !r.denied_hours.is_some_and(|[start, end]| (start as f32..end as f32).contains(&hour))
+                && !r.denied_hours.is_some_and(|hours| self.calendar.in_encounter_hours(hours))
         }).collect();
         if available.is_empty() {
             self.wait_tribute(owner, Stage::Raids(done), rules.check_hours);

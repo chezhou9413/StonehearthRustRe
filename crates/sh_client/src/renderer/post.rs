@@ -10,13 +10,13 @@ pub const SCENE_FORMAT: Format = Format::Rgba16Float;
 struct Options {
     flags: [u32; 4],
     projection: [f32; 4],
+    output: [f32; 4],
 }
 
 //场景、亮区和抗锯齿中间结果随窗口一同重建。
 struct Targets {
     color: gpu::TextureView,
     particle_glow: gpu::TextureView,
-    water: gpu::BindGroup,
     bright: gpu::TextureView,
     blur: gpu::TextureView,
     composed: gpu::TextureView,
@@ -27,7 +27,6 @@ struct Targets {
 
 //渲染管线和显示选项跨帧保留，切换分辨率时只更换中间纹理。
 pub(super) struct Post {
-    water_layout: gpu::BindGroupLayout,
     pipelines: [gpu::RenderPipeline; 6],
     tables: [gpu::TextureView; 2],
     sampler: gpu::Sampler,
@@ -95,34 +94,21 @@ impl Post {
             mag_filter: gpu::FilterMode::Linear, min_filter: gpu::FilterMode::Linear,
             ..Default::default()
         });
-        let options = Options { flags: [1, 1, 1, u32::from(!output.is_srgb())], projection: [0.0; 4] };
+        let options = Options { flags: [1, 1, 1, u32::from(!output.is_srgb())], projection: [0.0; 4], output: [0.0; 4] };
         let settings = device.create_buffer_init(&gpu::util::BufferInitDescriptor {
             label: Some("post_options"), contents: bytemuck::bytes_of(&options),
             usage: gpu::BufferUsages::UNIFORM | gpu::BufferUsages::COPY_DST,
         });
-        let water_layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
-            label: Some("water_opaque_depth"),
-            entries: &[gpu::BindGroupLayoutEntry {
-                binding: 0, visibility: gpu::ShaderStages::FRAGMENT,
-                ty: gpu::BindingType::Texture {
-                    sample_type: gpu::TextureSampleType::Depth, view_dimension: gpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
-        });
-        let targets = Targets::new(device, depth, depth_view, &water_layout, &pipelines, &tables, &sampler, &settings);
-        Ok(Self { water_layout, pipelines, tables, sampler, settings, options, targets })
+        let targets = Targets::new(device, depth, depth_view, &pipelines, &tables, &sampler, &settings);
+        Ok(Self { pipelines, tables, sampler, settings, options, targets })
     }
 
     //保留管线和查询表，只更新窗口相关的贴图。
     pub fn resize(&mut self, device: &gpu::Device, depth: &gpu::Texture, view: &gpu::TextureView) {
-        self.targets = Targets::new(device, depth, view, &self.water_layout, &self.pipelines,
+        self.targets = Targets::new(device, depth, view, &self.pipelines,
             &self.tables, &self.sampler, &self.settings);
     }
 
-    pub fn water_layout(&self) -> &gpu::BindGroupLayout { &self.water_layout }
-    pub fn water(&self) -> &gpu::BindGroup { &self.targets.water }
     pub fn color(&self) -> &gpu::TextureView { &self.targets.color }
 
     //仅接收材质声明的泛光，和场景颜色共用深度及分辨率。
@@ -130,10 +116,12 @@ impl Post {
 
     //所有后处理都在游戏界面之前完成，文字与按钮不参与边缘检测和泛光。
     pub fn draw(&mut self, queue: &gpu::Queue, encoder: &mut gpu::CommandEncoder, output: &gpu::TextureView,
-                [ao, glow, aa]: [bool; 3], projection: glam::Mat4) {
+                graphics: crate::settings::GraphicsSettings, projection: glam::Mat4, size: [u32; 2]) {
+        let (ao, glow, aa) = (graphics.ssao, graphics.bloom, graphics.smaa);
         let options = Options {
             flags: [ao as u32, glow as u32, aa as u32, self.options.flags[3]],
             projection: [projection.w_axis.z, projection.z_axis.z, 2.0 / projection.y_axis.y, 0.0],
+            output: [size[0] as f32, size[1] as f32, graphics.sharpness.clamp(0.0, 1.0), 0.0],
         };
         if self.options != options {
             self.options = options;
@@ -166,7 +154,7 @@ fn view_entry(binding: u32, view: &gpu::TextureView) -> gpu::BindGroupEntry<'_> 
 impl Targets {
     //亮区使用四分之一分辨率，边缘检测保留全分辨率。
     fn new(device: &gpu::Device, depth: &gpu::Texture, depth_view: &gpu::TextureView,
-           water_layout: &gpu::BindGroupLayout, pipelines: &[gpu::RenderPipeline; 6], tables: &[gpu::TextureView; 2],
+           pipelines: &[gpu::RenderPipeline; 6], tables: &[gpu::TextureView; 2],
            sampler: &gpu::Sampler, settings: &gpu::Buffer) -> Self {
         let (w, h) = (depth.width(), depth.height());
         let make = |name, fmt, div: u32| {
@@ -180,10 +168,6 @@ impl Targets {
         let composed = make("composed", Format::Rgba8UnormSrgb, 1);
         let edges = make("smaa_edges", Format::Rg8Unorm, 1);
         let weights = make("smaa_weights", Format::Rgba8Unorm, 1);
-        let water = device.create_bind_group(&gpu::BindGroupDescriptor {
-            label: Some("riverbed"), layout: water_layout,
-            entries: &[view_entry(0, depth_view)],
-        });
         let bind = |i: usize, entries: &[gpu::BindGroupEntry]| device.create_bind_group(&gpu::BindGroupDescriptor {
             label: Some("scene_post"), layout: &pipelines[i].get_bind_group_layout(0), entries,
         });
@@ -197,6 +181,6 @@ impl Targets {
             bind(4, &[view_entry(3, &edges), view_entry(4, &tables[0]), view_entry(5, &tables[1]), linear()]),
             bind(5, &[view_entry(0, &composed), view_entry(7, &weights), linear(), flags()]),
         ];
-        Self { color, particle_glow, water, bright, blur, composed, edges, weights, groups }
+        Self { color, particle_glow, bright, blur, composed, edges, weights, groups }
     }
 }

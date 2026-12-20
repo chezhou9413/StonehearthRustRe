@@ -114,7 +114,7 @@ fn draw(unused: &mut Vec<u16>, count: usize, seed: u32) -> usize {
 }
 
 //保留落笔时的署名和选定的语言键，改名、外派或离世不会影响旧页。
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JournalEntry {
     pub author: String,
     pub event: JournalEvent,
@@ -138,7 +138,7 @@ impl JournalEntry {
 }
 
 //城镇按日保存书页，居民面板只取最近一次写日记的日期。
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JournalDay {
     pub day: u32,
     pub date: String,

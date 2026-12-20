@@ -29,11 +29,11 @@ pub(crate) fn kind(role: PartyRole) -> MonsterKind {
 impl GameWorld {
     //不能出发的任务不占权重，亡灵按出发时的游戏时钟判断。
     fn choose_ambient<'a>(&mut self, choices: &'a [Party]) -> Option<&'a Party> {
-        let minute = (self.calendar.hour * 60.0).floor() as u16;
+        let calendar = self.calendar.clone();
         let biome = self.biome.slot;
         let eligible = choices.iter().filter(|p| {
             (p.biomes.is_empty() || p.biomes.contains(&biome))
-                && !p.blocked_hours.is_some_and(|[min, max]| (u16::from(min) * 60..=u16::from(max) * 60).contains(&minute))
+                && !p.blocked_hours.is_some_and(|hours| calendar.in_encounter_hours(hours))
         });
         let total = eligible.clone().map(|p| p.weight).sum::<u32>();
         if total == 0 { return None; }

@@ -9,6 +9,7 @@ use crate::ui::{ScreenState, SettingsTab, UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{checkbox, skin_button, skin_tab, slider, window_content};
 pub(crate) mod controls;
+mod graphics;
 
 mod quit;
 pub use quit::{QuitTarget, draw_quit_confirm};
@@ -55,6 +56,9 @@ pub fn draw_settings_window(
                         match state.settings_tab {
                             SettingsTab::Graphics => {
                                 ui.heading(t("ui.settings.tab_graphics"));
+                                graphics::draw(ui, tex, assets, &mut draft.graphics);
+                                checkbox(ui, tex, assets, lang::tr("ui.settings.borderless_fullscreen"), &mut draft.fullscreen);
+                                checkbox(ui, tex, assets, lang::tr("ui.settings.show_frame_rate_rendering_stats"), &mut draft.show_perf_hud);
                                 ui.label(lang::tr("ui.settings.ui_scale"));
                                 ui.horizontal_wrapped(|ui| {
                                     for percent in [75, 90, 100, 110, 125, 150] {
@@ -72,14 +76,6 @@ pub fn draw_settings_window(
                                         }
                                     }
                                 });
-                                ui.horizontal_wrapped(|ui| {
-                                    checkbox(ui, tex, assets, lang::tr("ui.settings.real_time_shadows"), &mut draft.shadows_enabled);
-                                    checkbox(ui, tex, assets, lang::tr("ui.settings.ambient_occlusion"), &mut draft.ssao);
-                                    checkbox(ui, tex, assets, lang::tr("ui.settings.bloom"), &mut draft.bloom);
-                                    checkbox(ui, tex, assets, lang::tr("ui.settings.anti_aliasing"), &mut draft.smaa);
-                                });
-                                checkbox(ui, tex, assets, lang::tr("ui.settings.borderless_fullscreen"), &mut draft.fullscreen);
-                                checkbox(ui, tex, assets, lang::tr("ui.settings.show_frame_rate_rendering_stats"), &mut draft.show_perf_hud);
                                 ui.label(lang::tr("ui.settings.always_show_zone_borders"));
                                 for (label, enabled) in [
                                     (lang::tr("ui.settings.mining_zones"), &mut draft.zone_visibility.mining),
@@ -256,6 +252,7 @@ pub fn draw_settings_window(
                 if skin_button(&mut row, tex, assets, lang::tr("ui.settings.restore_defaults"), button_size, false).clicked() {
                     draft = GameSettings::default();
                     set_language(&draft.language);
+                    draft.init_multiplayer_names();
                     state.hotkey_capturing = None;
                     audio.apply_settings(&draft);
                 }

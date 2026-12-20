@@ -243,12 +243,8 @@ pub struct UiState {
     pub mp_join_addr: String,
     pub mp_join_port: String,
     pub mp_pending: Option<sh_net::client::PendingConnection>,
-    pub mp_player_name: String,
-    pub mp_town_name: String,
     pub mp_join_kingdom: u8,
     pub mp_status_error: Option<String>,
-    pub mp_host_room_name: String,
-    pub mp_host_name: String,
     pub mp_host_port: u16,
     pub mp_host_max_players: u8,
     pub mp_host_anarchy: bool,
@@ -411,12 +407,8 @@ impl Default for UiState {
             mp_join_addr: "127.0.0.1".into(),
             mp_join_port: DEFAULT_SERVER_PORT.to_string(),
             mp_pending: None,
-            mp_player_name: lang::tr("client.ui.settler").to_string(),
-            mp_town_name: lang::tr("client.ui.dawn_fireplace").to_string(),
             mp_join_kingdom: 0,
             mp_status_error: None,
-            mp_host_room_name: lang::tr("client.ui.stonehearth_opens_room").to_string(),
-            mp_host_name: lang::tr("client.ui.host").to_string(),
             mp_host_port: DEFAULT_SERVER_PORT,
             mp_host_max_players: 4,
             mp_host_anarchy: false,
@@ -645,7 +637,7 @@ pub fn build_ui(
     match screen {
         ScreenState::Title => {
             draw_title_screen(ctx, tex, assets, scripts, audio, ui_state, embark, gpu_name, mods, save_slots, shell_time, &mut actions);
-            draw_title_multiplayer_modal(ctx, tex, assets, ui_state, embark, remote_status.map(|r| r.0), &mut actions);
+            draw_title_multiplayer_modal(ctx, tex, assets, ui_state, settings, embark, remote_status.map(|r| r.0), &mut actions);
             draw_original_save_view(ctx, tex, assets, save_slots, &mut settings.autosave_enabled, false, false, ui_state, &mut actions);
             draw_settings_window(ctx, tex, assets, audio, settings, ui_state, screen, &mut actions);
             draw_mods_panel(ctx, tex, assets, scripts, ui_state, &mut actions);

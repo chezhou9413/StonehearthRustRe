@@ -10,6 +10,7 @@
 struct Options {
     flags: vec4<u32>,
     projection: vec4<f32>,
+    output: vec4<f32>,
 }
 @group(0) @binding(8) var<uniform> options: Options;
 
@@ -244,23 +245,58 @@ fn weight_fs(screen: Screen) -> @location(0) vec4<f32> {
     return vec4<f32>(h, v);
 }
 
-//选择权重更高的方向混合邻接像素，避免水平和竖直同时模糊。
+//只加强局部细节，在高反差边缘收窄幅度，避免亮墙与树枝外侧出现光圈。
+fn sharpen(uv: vec2<f32>, step_uv: vec2<f32>, color: vec3<f32>) -> vec3<f32> {
+    let x = vec2<f32>(step_uv.x, 0.0);
+    let y = vec2<f32>(0.0, step_uv.y);
+    let a = textureSampleLevel(scene, bilinear, uv - x, 0.0).rgb;
+    let b = textureSampleLevel(scene, bilinear, uv + x, 0.0).rgb;
+    let c = textureSampleLevel(scene, bilinear, uv - y, 0.0).rgb;
+    let d = textureSampleLevel(scene, bilinear, uv + y, 0.0).rgb;
+    let lo = min(min(a, b), min(c, d));
+    let hi = max(max(a, b), max(c, d));
+    let contrast = dot(hi - lo, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let strength = options.output.z * (1.0 - 0.82 * smoothstep(0.10, 0.52, contrast));
+    let detail = (color - (a + b + c + d) * 0.25) * strength;
+    let bound = max(color * 0.14, vec3<f32>(0.004));
+    return saturate(color + clamp(detail, -bound, bound));
+}
+
+//抗锯齿的权重按场景纹素定位，原生分辨率下没有混合的像素直接读取。
 @fragment
 fn present_fs(screen: Screen) -> @location(0) vec4<f32> {
-    var uv = screen.uv;
+    let size = vec2<f32>(textureDimensions(scene));
+    let last = vec2<i32>(size) - vec2<i32>(1);
+    let native = all(size == options.output.xy);
+    let p = min(vec2<i32>(screen.uv * size), last);
+    var offset = vec2<f32>(0.0);
     if options.flags.z != 0u {
-        let p = vec2<i32>(screen.pos.xy);
-        let size = textureDimensions(weights);
-        let last = vec2<i32>(size) - vec2<i32>(1);
         let here = textureLoad(weights, p, 0);
         let right = textureLoad(weights, min(p + vec2<i32>(1, 0), last), 0).a;
         let down = textureLoad(weights, min(p + vec2<i32>(0, 1), last), 0).g;
         let x = select(-here.b, right, right > here.b);
         let y = select(-here.r, down, down > here.r);
-        let offset = select(vec2<f32>(0.0, y), vec2<f32>(x, 0.0), abs(x) > abs(y));
-        uv += offset / vec2<f32>(size);
+        let axis = select(vec2<f32>(0.0, y), vec2<f32>(x, 0.0), abs(x) > abs(y));
+        offset = axis * (1.0 - 0.28 * smoothstep(1200.0, 2160.0, size.y));
     }
-    var color = textureSampleLevel(scene, bilinear, uv, 0.0).rgb;
+    let uv = screen.uv + offset / size;
+    var color: vec3<f32>;
+    if native && all(offset == vec2<f32>(0.0)) {
+        color = textureLoad(scene, p, 0).rgb;
+    } else if size.y > options.output.y * 1.1 {
+        //高于窗口分辨率时覆盖整个输出像素，降低远处细线缩小时的闪烁。
+        let d = vec2<f32>(0.25) / options.output.xy;
+        let cross_d = vec2<f32>(d.x, -d.y);
+        color = (textureSampleLevel(scene, bilinear, uv - d, 0.0).rgb
+            + textureSampleLevel(scene, bilinear, uv + d, 0.0).rgb
+            + textureSampleLevel(scene, bilinear, uv - cross_d, 0.0).rgb
+            + textureSampleLevel(scene, bilinear, uv + cross_d, 0.0).rgb) * 0.25;
+    } else {
+        color = textureSampleLevel(scene, bilinear, uv, 0.0).rgb;
+    }
+    if options.output.z > 0.0 {
+        color = sharpen(uv, 1.0 / min(size, options.output.xy), color);
+    }
     if options.flags.w != 0u {
         let encoded = 1.055 * pow(color, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
         color = select(12.92 * color, encoded, color > vec3<f32>(0.0031308));

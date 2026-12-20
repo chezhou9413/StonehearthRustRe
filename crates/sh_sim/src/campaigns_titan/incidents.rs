@@ -38,7 +38,7 @@ impl GameWorld {
             wave_id: 0, target_town: Some(owner), camp_id: None, healing_target: None, custom_name: Some(kind.label().into()),
             anim_time: 0.0, moving: false, attack_anim_timer: 0.0, melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(), template: None, guard: None, armor: 0.0,
             buffs: Default::default(), carried_loot: None, defeated_by: None, swing_count: 0, patrol_timer: 0.0,
-            repath_timer: 0.0, path: Default::default(),
+            retreat_goal: None, repath_timer: 0.0, path: Default::default(),
         });
         self.campaigns.titan.tentacles.push(Tentacle {
             unit, pos, yaw, target_name, target, started: self.sim_time,

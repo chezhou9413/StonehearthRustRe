@@ -8,7 +8,7 @@ use sh_assets::vanilla::shop::CARAVAN_GIFT;
 const DONATION: &str = "town_founding_food_donation";
 
 //公告携带当前页和已经抽出的贺礼，存档或关窗不会重抽。
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct TownLetter {
     scene: String,
     page: String,

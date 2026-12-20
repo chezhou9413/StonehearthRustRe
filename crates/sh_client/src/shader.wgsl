@@ -9,10 +9,10 @@ struct FrameUniforms {
     view_proj: mat4x4<f32>,
     inv_view_proj: mat4x4<f32>,
     light_view_proj: mat4x4<f32>,
-    camera_pos: vec4<f32>,
+    camera_pos: vec4<f32>,       //第四分量是镜面高度，负值关闭平面反射
     sun_dir: vec4<f32>,
     sun_color: vec4<f32>,
-    sky_color: vec4<f32>,
+    sky_color: vec4<f32>,         //第四分量为当前生态平原高度
     ground_color: vec4<f32>,
     fog_params: vec4<f32>,       // x=雾起点, y=雾终点, z=世界时间, w=魅力视图
     point_light_meta: vec4<f32>, // x=点光源数(0..48), y=夜间暖光强度, z=雷电闪光强度, w=地表云影强度
@@ -28,6 +28,7 @@ struct FrameUniforms {
     grid_instance: u32,
     tile_scale: vec2<f32>,
     light_tiles: array<vec4<u32>, 64>, // 前两项为列掩码，后两项为行掩码
+    effects: vec4<u32>,          //体积雾、光束、增强光照、水面反射
 }
 
 @group(0) @binding(0)
@@ -200,8 +201,8 @@ fn vs_shadow(in: VertexIn, inst: InstanceIn) -> ShadowVsOut {
     return out;
 }
 
-@vertex
-fn vs_main(in: VertexIn, inst: InstanceIn, @builtin(instance_index) instance: u32) -> MainVsOut {
+//主场景和水中倒影共用世界坐标、材质与光源投影。
+fn scene_vertex(in: VertexIn, inst: InstanceIn, instance: u32) -> MainVsOut {
     let model = mat4x4<f32>(inst.m0, inst.m1, inst.m2, inst.m3);
     var out: MainVsOut;
     let world_pos = model * vec4<f32>(in.position, 1.0);
@@ -220,6 +221,11 @@ fn vs_main(in: VertexIn, inst: InstanceIn, @builtin(instance_index) instance: u3
     return out;
 }
 
+@vertex
+fn vs_main(in: VertexIn, inst: InstanceIn, @builtin(instance_index) instance: u32) -> MainVsOut {
+    return scene_vertex(in, inst, instance);
+}
+
 //背光面没有直射光，投影范围外也无需采样阴影图。
 fn sample_shadow(light_pos: vec4<f32>, ndotl: f32) -> f32 {
     if frame.sun_dir.w < 0.5 || ndotl <= 0.0 {
@@ -230,9 +236,9 @@ fn sample_shadow(light_pos: vec4<f32>, ndotl: f32) -> f32 {
     let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
     if edge >= 0.5 || proj.z < 0.0 || proj.z > 1.0 { return 1.0; }
 
-    let bias = max(0.0020 * (1.0 - ndotl), 0.0008);
-    let depth = max(proj.z - bias, 0.0);
     let texel = 1.0 / f32(textureDimensions(shadow_map).x);
+    let bias = max(1.2 * (1.0 - ndotl), 0.36) * texel;
+    let depth = max(proj.z - bias, 0.0);
 
     var sum = 0.0;
     for (var y = -1; y <= 1; y = y + 1) {
@@ -286,7 +292,11 @@ fn accumulate_point_lights(pixel: vec2<f32>, world_pos: vec3<f32>, n: vec3<f32>)
             let u = d2 / r2;
             let atten = (1.0 - u) * (1.0 - u) / (1.0 + 4.0 * u);
             let ldir = to_light / max(d, 0.001);
-            let ndl = 0.12 + 0.88 * max((dot(n, ldir) + 0.20) / 1.20, 0.0);
+            var ndl = 0.12 + 0.88 * max((dot(n, ldir) + 0.20) / 1.20, 0.0);
+            if frame.effects.z != 0u && dot(n, ldir) > 0.0 {
+                let h = normalize(ldir + normalize(frame.camera_pos.xyz - world_pos));
+                ndl += 0.23 * pow(saturate(dot(n, h)), 16.0);
+            }
             let col = frame.point_lights_col[i];
             accum += col.rgb * (atten * ndl * col.w * visibility);
         }
@@ -357,7 +367,8 @@ fn atmosphere(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
     let far_fog = smoothstep(frame.fog_params.x, frame.fog_params.y, dist) * 0.68;
     let height_factor = exp(-max(world_pos.y - 10.0, 0.0) * 0.038);
     let low_fog = (1.0 - exp(-max(dist - 8.0, 0.0) * frame.weather_extra.y * height_factor)) * 0.78;
-    let fog = far_fog + (1.0 - far_fog) * low_fog;
+    //体积雾自行累积沿途密度，避免在近景重复叠加高度雾。
+    let fog = far_fog + (1.0 - far_fog) * select(low_fog, 0.0, frame.effects.x != 0u);
     if frame.ground_color.w > 0.0 {
         let glow = cave_shaft(world_pos) * (1.0 - veil);
         return mix(faded + haze + glow, vec3<f32>(0.086, 0.12, 0.23), min(0.72, fog + dist * 0.00065));
@@ -376,8 +387,8 @@ fn voxel_grid(in: MainVsOut) -> f32 {
     return max(lines.x, max(lines.y, lines.z)) * f32(in.grid_surface);
 }
 
-@fragment
-fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
+//镜像保留真实表面法线和世界光照，反转观察方向，不绘制建造辅助线。
+fn shade_voxel(in: MainVsOut, mirrored: bool) -> vec4<f32> {
     let n = normalize(in.world_normal);
     let l = normalize(frame.sun_dir.xyz);
 
@@ -423,7 +434,29 @@ fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
     let direct = sunlight * ndotl * mix(0.31, 1.0, shadow) * cloud_shadow * 0.92;
 
     var lit = base_color * (ambient + direct);
-    lit += base_color * accumulate_point_lights(in.clip_pos.xy, in.world_pos, n);
+    if frame.effects.z != 0u {
+        //背光面接收偏冷的天光和地面的暖色反射，掠射处用柔和高光勾出轮廓。
+        var eye = frame.camera_pos.xyz;
+        if mirrored { eye.y = 2.0 * frame.camera_pos.w - eye.y; }
+        let v = normalize(eye - in.world_pos);
+        let angle = 1.0 - saturate(dot(n, v));
+        let rim = angle * angle * angle;
+        let half_dir = normalize(v + l);
+        let sky_light = mix(bounce * vec3<f32>(1.15, 0.93, 0.78), sky_fill, smoothstep(-0.75, 0.95, n.y));
+        let indirect = sky_light * (0.56 + 0.09 * n.y) * ao;
+        let wrap = saturate((dot(n, l) + 0.13) / 1.13);
+        let sun = sunlight * cloud_shadow * mix(0.14, 1.0, shadow);
+        let facing = saturate(dot(n, half_dir));
+        let glint = pow(facing, 22.0) * (0.036 + 0.072 * rim);
+        lit = base_color * (indirect + sun * wrap + bounce * (0.13 * ao * (1.0 - ndotl)));
+        lit += (sun * (glint * ndotl + rim * wrap * 0.11) + sky_fill * rim * 0.038) * ao;
+    }
+    var pixel = in.clip_pos.xy;
+    if mirrored && frame.point_light_meta.x > 0.0 {
+        let original = frame.view_proj * vec4<f32>(in.world_pos, 1.0);
+        pixel = screen_uv(original.xy / max(original.w, 0.001)) * 64.0 / frame.tile_scale;
+    }
+    lit += base_color * accumulate_point_lights(pixel, in.world_pos, n);
 
     if frame.point_light_meta.z > 0.01 {
         lit += base_color * vec3<f32>(0.62, 0.74, 0.96) * frame.point_light_meta.z;
@@ -438,7 +471,7 @@ fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
         lit += base_color * glow * (1.12 + 0.11 * sin(frame.fog_params.z * 1.6 + in.world_pos.y));
     }
 
-    if frame.grid_instance != 0u {
+    if !mirrored && frame.grid_instance != 0u {
         lit = mix(lit, vec3<f32>(0.76, 0.86, 0.98), voxel_grid(in) * 0.36);
     }
 
@@ -452,6 +485,11 @@ fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(gray, 1.0);
     }
     return vec4<f32>(final_rgb, 1.0);
+}
+
+@fragment
+fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
+    return shade_voxel(in, false);
 }
 
 @group(1) @binding(0) var opaque_depth: texture_depth_2d;
@@ -488,18 +526,18 @@ fn fs_water(in: MainVsOut) -> @location(0) vec4<f32> {
     let depth = mix(thickness, max(column.y, 0.0), top);
     let deep = 1.0 - exp2(-0.62 * depth);
 
-    //近处保留四分之一格的色块，远处淡出小波纹和碎光，避免缩放时闪烁。
+    //反射沿连续波面取样，避免倒影在相邻水纹格子之间跳变。
     let eye = frame.camera_pos.xyz - in.world_pos;
     let detail = (1.0 - smoothstep(32.0, 105.0, length(eye))) * top;
     let tile = (floor(in.world_pos.xz * 4.0) + 0.5) * 0.25;
-    let p = mix(in.world_pos.xz, tile, detail);
+    let p = mix(in.world_pos.xz, tile, select(detail, 0.0, frame.effects.w != 0u));
     let t = frame.fog_params.z;
     let large = field_noise(p * 0.38 + t * vec2<f32>(0.085, -0.06));
     var fine = vec2<f32>(0.0);
     if detail > 0.0 {
         fine = field_noise(p.yx * vec2<f32>(1.35, 1.72) + t * vec2<f32>(0.24, 0.31)) * detail;
     }
-    let slope = (0.052 * large + 0.032 * fine) * top;
+    let slope = select(0.052 * large + 0.032 * fine, 0.027 * large + 0.009 * fine, frame.effects.w != 0u) * top;
     let n = normalize(in.world_normal + vec3<f32>(slope.x, 0.0, slope.y));
     let l = normalize(frame.sun_dir.xyz);
     let v = normalize(eye);
@@ -517,7 +555,18 @@ fn fs_water(in: MainVsOut) -> @location(0) vec4<f32> {
     let shore = (1.0 - smoothstep(0.04, 0.38, thickness)) * (0.76 + fine.x * 0.24) * top;
     let water = mix(base, vec3<f32>(0.49, 0.82, 0.83), shore * 0.63);
     var lit = water * (ambient + direct + 0.72 * accumulate_point_lights(pixel, in.world_pos, n));
-    lit = mix(lit, frame.sky_color.rgb, skim * skim * 0.15 * top);
+    let absorption = 1.0 - exp2(-0.58 * thickness);
+    var alpha = min(0.94, 0.20 + 0.72 * absorption + 0.21 * shore + 0.08 * skim * skim);
+    if frame.effects.w != 0u && top > 0.9 {
+        let ray = reflect(-v, n);
+        let reflected = river_reflection(in.world_pos, ray, shadow, slope, thickness);
+        let fresnel = (0.16 + 0.67 * pow(skim, 2.5) + 0.12 * deep) * smoothstep(0.02, 0.42, thickness);
+        //反射只衰减一次，透明河床仍能透过未反射的部分。
+        alpha += (1.0 - alpha) * fresnel;
+        lit = mix(lit, reflected, fresnel / alpha);
+    } else {
+        lit = mix(lit, frame.sky_color.rgb, skim * skim * 0.15 * top);
+    }
     let fleck = smoothstep(0.56, 0.88, fine.x) * smoothstep(0.08, 0.55, large.y);
     lit += frame.sun_color.rgb * (fleck * shadow * ndotl * 0.16);
     if frame.ground_color.w > 0.0 {
@@ -526,8 +575,6 @@ fn fs_water(in: MainVsOut) -> @location(0) vec4<f32> {
     }
 
     let final_rgb = atmosphere(lit, in.world_pos);
-    let absorption = 1.0 - exp2(-0.58 * thickness);
-    let alpha = min(0.94, 0.20 + 0.72 * absorption + 0.21 * shore + 0.08 * skim * skim);
 
     if frame.fog_params.w > 0.0 {
         let gray = vec3<f32>(dot(final_rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));

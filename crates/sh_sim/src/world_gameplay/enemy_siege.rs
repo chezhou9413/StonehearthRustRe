@@ -55,19 +55,19 @@ impl GameWorld {
         }
     }
 
-    //战损和耗尽共用一次占地与派工清理。名额按设施注销前的状态判断。
+    //先释放损毁设施占用的名额，再按原址补建。拆除、收起和搬迁中的设施不恢复。
     fn destroy_siege_fixture(&mut self, index: usize) {
         let f = &self.furniture[index];
-        let replace = self.resources.find(&f.uri).filter(|&kind| (f.gizmo.is_some()
-            || self.resources.activities.replace.contains(&f.uri)) && !self.dismantling_fixture(f)
-            && self.placement_limit(f.owner, kind).is_none());
+        let replace = !f.should_restock && !self.dismantling_fixture(f) && !self.fixture_relocating(f.id);
         let removed = self.remove_furniture_raw(index);
-        if let Some(kind) = replace {
+        if replace && let Some(kind) = self.resources.find(&removed.uri)
+            && self.placement_limit(removed.owner, kind).is_none() {
             self.request_fixture_replacement(&removed, kind);
         }
         self.refresh_town_caps(removed.owner);
         self.ledger.mark_dirty();
         self.events.push(SimEvent::ObjectDestroyed { pos: removed.pos });
+        self.empty_removed_storage(removed);
     }
 
     //结算完本轮接触再移除机关。注销时可能同时移除搬迁蓝图，不能沿用旧下标。

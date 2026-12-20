@@ -227,7 +227,7 @@ impl GameWorld {
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
-    //新营地仍与其他自主邀请共享当天的名额，已接取的任务按各自时间推进。
+    //哥布林战役按本城财富和战役时钟推进，其他支线邀请不占用战役入口。
     pub(crate) fn step_tribute(&mut self, owner: u8, waves: &mut Vec<CampRaider>) {
         if self.game_mode == GameModeKind::Peaceful ||
             (!self.is_blue_tribute(owner) && !matches!(self.towns[owner as usize].story.goblin_war, GoblinWarStage::NotStarted | GoblinWarStage::RaidCampActive)) {
@@ -252,12 +252,23 @@ impl GameWorld {
                 if worth > threshold { self.wait_tribute(owner, Stage::NewCamp, 0.0); }
                 else { self.wait_tribute(owner, Stage::CheckWorth(threshold), rules.check_hours); }
             }
-            Stage::NewCamp if self.can_offer_story(owner) => {
+            Stage::NewCamp => {
                 let kind = CampKind::GoblinRaidCamp;
-                let Some(id) = self.spawn_enemy_camp(owner, kind, kind.label(), rules.camp_distance) else { return; };
+                let stores = rules.stockpiles.iter().map(|s| s.offset).collect::<Vec<_>>();
+                let Some(center) = self.find_camp_site(owner, rules.camp_range, rules.camp_radius, &stores,
+                    |world, cell| crate::traveler::departure::flat_ground(world, cell)) else {
+                    if let Some([base, extra]) = rules.camp_retry {
+                        let delay = base + self.next_rand_f32() * extra;
+                        self.wait_tribute(owner, Stage::NewCamp, delay);
+                    } else {
+                        self.stop_tribute(owner);
+                    }
+                    return;
+                };
+                let id = self.place_enemy_camp(owner, kind, kind.label(), center, kind.initial_garrison());
+                self.scout_camp(id);
                 self.enemy_camps.iter_mut().find(|c| c.id == id).unwrap().peaceful_truce = true;
                 self.towns[owner as usize].story.goblin_war = GoblinWarStage::RaidCampActive;
-                self.towns[owner as usize].story.last_story_offer_day = self.calendar.total_day();
                 self.towns[owner as usize].story.tribute.camp = Some(id);
                 self.towns[owner as usize].story.tribute.paid = 0;
                 self.towns[owner as usize].story.tribute.raid_runs = vec![0; rules.raids.len()];

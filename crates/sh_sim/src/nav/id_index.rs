@@ -45,6 +45,11 @@ impl EntityIndex {
         self.by_id.insert(id, idx);
     }
 
+    //批量替换行时先撤回旧编号，再按新下标登记。
+    pub(crate) fn remove(&mut self, id: u32) {
+        self.by_id.remove(&id);
+    }
+
     #[inline]
     pub fn clear(&mut self) {
         self.by_id.clear();

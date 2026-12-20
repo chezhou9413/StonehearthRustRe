@@ -135,6 +135,13 @@ impl GameWorld {
         None
     }
 
+    //随房安装的门沿用蓝图留下的洞口，普通摆放不能借用这项权限。
+    pub(super) fn mounted_portal(&self, f: &PlacedFurniture) -> bool {
+        f.building_id.and_then(|id| self.building(id)).is_some_and(|site| site.fixtures.iter()
+            .any(|slot| slot.placed && slot.wall_mounted && slot.cell == f.cell && slot.yaw == f.yaw))
+            && f.shape(&self.resources).is_some_and(|s| s.portal_cut.is_some())
+    }
+
     //悬停与提交共用完整占地。服务器从朝向检查允许的安装面，客户端还须匹配鼠标命中的面。
     pub fn installation_cell_allowed(&self, kind: ResourceId, cell: IVec3, yaw: f32,
         moving: Option<u32>, face: Option<IVec3>) -> bool {
@@ -180,6 +187,7 @@ impl GameWorld {
             if !spec.placeable_on_ground || face.is_some_and(|n| n != IVec3::Y)
                 || !self.terrain.get(cell.x, cell.y - 1, cell.z).is_solid() { return Some(lang::tr("sim.installation.please_direct_coordinates_solid_ground")); }
         } else if !(floating || spec.placeable_on_ground && supported(IVec3::Y)
+            || spec.portal_cut.is_some() && pending.is_some_and(|id| self.furniture.iter().any(|f| f.id == id && self.mounted_portal(f)))
             || spec.placeable_on_walls && supported(wall_normal(angle))) {
             return Some(if spec.placeable_on_walls && (!spec.placeable_on_ground || face.is_some_and(|n| n.y == 0)) {
                 lang::tr("sim.installation.please_point_sufficiently_supported_wall")

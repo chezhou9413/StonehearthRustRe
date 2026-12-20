@@ -210,12 +210,12 @@ impl GameApp {
 
     //模组定义通过校验后，沿用启动画面的设备创建场景。
     fn enter_menu(&mut self, event_loop: &ActiveEventLoop, loaded: loading::Loaded) -> Result<(), String> {
-        let loading::Boot { window, settings, mut display, ctx: egui_ctx, mut art, .. } = self.boot.take().unwrap();
+        let loading::Boot { window, mut settings, mut display, ctx: egui_ctx, mut art, .. } = self.boot.take().unwrap();
         let (assets, locales) = loaded;
         art.draw(&egui_ctx, display.ui_surface(), &window, 80, lang::tr("client.app.initializing_menus_rendering_lines"));
         let embark = EmbarkConfig::new(20261210u32, settings.default_colony_scale);
         let mut world = GameWorld::menu_world(&embark, assets.resources.clone(), assets.crops.clone());
-        let mut renderer = VulkanRenderer::new(display, &assets)?;
+        let mut renderer = VulkanRenderer::new(display, &assets, settings.graphics)?;
         art.draw(&egui_ctx, renderer.ui_surface(), &window, 85, lang::tr("client.app.loading_models_skeletal_animations"));
         let models = ModelCache::load(&renderer.device, &assets)?;
         art.draw(&egui_ctx, renderer.ui_surface(), &window, 91, lang::tr("client.app.loading_particles_terrain"));
@@ -244,14 +244,13 @@ impl GameApp {
         camera.pan_speed_mult = settings.camera_pan_speed;
         camera.rot_speed_mult = settings.camera_rot_speed;
         camera.zoom_speed_mult = settings.camera_zoom_speed;
-        renderer.shadows_enabled = settings.shadows_enabled;
-        renderer.post_effects = [settings.ssao, settings.bloom, settings.smaa];
 
         let save_slots = list_save_slots(&self.paths.root);
         let saved_templates = crate::build_editor::load_saved_templates(&self.paths.root, &world.resources);
         let last_autosave_day = world.calendar.total_day();
         let brush_cache = assets.brushes.cache();
         locales.commit();
+        settings.init_multiplayer_names();
         self.assets = Some(assets);
         let mut ui_state = UiState::default();
         ui_state.saved_templates = saved_templates;
@@ -326,6 +325,15 @@ impl GameApp {
     }
 }
 
+impl RunningState {
+    //联机窗口失焦时按时钟结算，绕开切屏期间可能阻塞的取帧和呈现。
+    fn background_tick(&self) -> bool {
+        self.surface_state == SurfaceState::Hidden
+            || self.screen == ScreenState::InGame && (self.host_server.is_some() || self.remote_client.is_some())
+                && !self.window.has_focus()
+    }
+}
+
 impl ApplicationHandler for GameApp {
     //窗口创建后先显示加载画卷，主菜单等待模组装配完成。
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -376,7 +384,7 @@ impl ApplicationHandler for GameApp {
             state.pointer_gesture = Default::default();
             state.last_cursor = None;
         }
-        if state.surface_state == SurfaceState::Hidden && matches!(event, WindowEvent::RedrawRequested) {
+        if matches!(event, WindowEvent::RedrawRequested) && state.background_tick() {
             return;
         }
         if state.walk_event(&event) { return; }
@@ -509,7 +517,7 @@ impl ApplicationHandler for GameApp {
     //最小化后系统可能不再派发重绘事件，按时钟推进后台模拟，不轮询交换链。
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let (Some(state), Some(assets)) = (&mut self.state, &mut self.assets) {
-            if state.surface_state == SurfaceState::Hidden {
+            if state.background_tick() {
                 let period = std::time::Duration::from_millis(33);
                 if state.last_frame.elapsed() >= period {
                     if state.mod_job.is_some() {
@@ -678,8 +686,7 @@ fn begin_async_debug_loading(
 fn apply_live_settings(state: &mut RunningState) {
     sh_assets::i18n::set_language(&state.settings.language);
     state.audio.apply_settings(&state.settings);
-    state.renderer.shadows_enabled = state.settings.shadows_enabled;
-    state.renderer.post_effects = [state.settings.ssao, state.settings.bloom, state.settings.smaa];
+    state.renderer.apply_graphics(state.settings.graphics);
     state.camera.pan_speed_mult = state.settings.camera_pan_speed;
     state.camera.rot_speed_mult = state.settings.camera_rot_speed;
     state.camera.zoom_speed_mult = state.settings.camera_zoom_speed;
@@ -1353,7 +1360,7 @@ fn tick_and_render(
     }
     let now = Instant::now();
     let interval = now - state.last_frame;
-    if state.surface_state != SurfaceState::Hidden { state.fps_window.push(interval); }
+    if !state.background_tick() { state.fps_window.push(interval); }
     let frame_secs = interval.as_secs_f32();
     let raw_dt = frame_secs.min(0.25);
     state.last_frame = now;
@@ -1542,8 +1549,8 @@ fn tick_and_render(
     let report_modal_open = state.stress_bench.phase == StressBenchPhase::ReportOpen;
     if state.screen == ScreenState::InGame && state.host_embark.take().is_some() {
         state.world.mp_settings.allow_remote_connections = true;
-        state.world.mp_settings.room_name = state.ui_state.mp_host_room_name.clone();
-        let host_name = state.ui_state.mp_host_name.trim();
+        state.world.mp_settings.room_name = state.settings.mp_host_room_name.trim().to_owned();
+        let host_name = state.settings.mp_host_name.trim();
         if !host_name.is_empty() && let Some(host) = state.world.players.iter_mut().find(|p| p.is_host) {
             host.display_name = host_name.to_owned();
         }
@@ -1580,9 +1587,7 @@ fn tick_and_render(
             local_walk,
             &assets.resources,
             &assets.crops,
-            |world| state.motion.capture(world),
         );
-        state.motion.fraction = remote.pose_fraction();
         if let Some((id, error)) = remote.rejected_promotion.take() {
             state.ui_state.promotion_citizen_id = Some(id);
             state.ui_state.promotion_stamp_anim = None;
@@ -1714,6 +1719,7 @@ fn tick_and_render(
         //网络、画面和统计都读取完本帧事件后再清空，保留缓冲容量。
         state.world.events.clear();
     } else if is_remote_client && state.screen == ScreenState::InGame {
+        state.motion.advance_remote(&state.world, raw_dt);
         present_world_events(state, assets);
         state.world.events.clear();
     } else if state.stress_bench.copied_feedback_timer > 0.0 {
@@ -1722,7 +1728,7 @@ fn tick_and_render(
     }
 
     //保留房主结算、事件和自动存档，窗口恢复前不取显示帧或消耗界面贴图增量。
-    if state.surface_state == SurfaceState::Hidden { return false; }
+    if state.background_tick() { return false; }
     state.motion.update_ghosts(&state.world, raw_dt);
     //模拟或客机快照更新后重新取景，准星、提示和描边都跟随本帧实际绘制的位置。
     if let Some(walk) = &mut state.walk {
@@ -1986,7 +1992,8 @@ fn tick_and_render(
         state.settings.building_grid = !state.settings.building_grid;
         state.settings.save(&state.project_root);
     }
-    if ui_actions.save_settings {
+    if ui_actions.save_settings || ui_actions.start_host_story || ui_actions.start_host_multiplayer
+        || ui_actions.connect_remote_server.is_some() {
         apply_live_settings(state);
         state.settings.save(&state.project_root);
         if state.screen == ScreenState::InGame && state.world.town(local_player_id).auto_rescue != state.settings.auto_rescue {
@@ -2630,14 +2637,27 @@ fn build_overlays(state: &RunningState, camp: Option<Result<crate::renderer::Cam
     overlays
 }
 
-//建筑量尺、按下与松开都使用当前楼层的同一平面，画屋顶时使用墙顶。
+//起笔先拾取可见草图，拖动沿起笔高度展开。空白处沿用手选楼层。
 fn draft_brush_cell(state: &RunningState) -> Option<IVec3> {
+    use sh_assets::building_template::BuildVoxelKind as Kind;
     let draft = &state.ui_state.active_draft;
     let floor = draft.base_ground_y? + draft.floor_offset;
+    let (origin, dir) = state.cursor_ray()?;
+    if matches!(state.tool, ToolMode::BuildBlocks | ToolMode::BuildCustomWall | ToolMode::BuildCustomFloor | ToolMode::BuildCustomRoom)
+        && let Some(hit) = draft_tools::surface_hit(draft, origin, dir, state.draft_ray_limit())
+        && hit.cell.y >= floor {
+        if state.tool == ToolMode::BuildBlocks {
+            //方块画笔从支撑格上一格落笔，侧面点选也能向外接出挑檐。
+            return Some(hit.cell + hit.normal - IVec3::Y);
+        }
+        if hit.normal == IVec3::Y {
+            let level = matches!(draft.voxels[&hit.cell].kind, Kind::Floor | Kind::Road);
+            return Some(if level || state.tool == ToolMode::BuildCustomWall { hit.cell } else { hit.cell + IVec3::Y });
+        }
+    }
     let y = if state.tool == ToolMode::BuildRoof {
         draft.roof_plane(floor, state.ui_state.custom_build.wall_height)
     } else { floor };
-    let (origin, dir) = state.cursor_ray()?;
     let xz = pick_marquee_xz(&state.world, origin, dir, (y + 1) as f32)?;
     Some(IVec3::new(xz.x, y, xz.y))
 }

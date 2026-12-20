@@ -460,17 +460,15 @@ impl VoxelWorld {
         //细化悬崖和缓坡高度。
         let detailed_heights = bp.build_detailed_heightmap(size_x, size_z, landing_offset);
 
-        //按特征格挖出湖盆，水面比岸边低一格。
+        //深浅只决定湖底高度，同一高程的天然水面统一留半格余量。
         let cell_count = size_x * size_z;
         let mut solid_heights = vec![0i32; cell_count];
         let mut water_tops = vec![0i32; cell_count];
-        let mut water_is_deep = vec![false; cell_count];
         solid_heights
             .par_chunks_mut(size_x)
             .zip(water_tops.par_chunks_mut(size_x))
-            .zip(water_is_deep.par_chunks_mut(size_x))
             .enumerate()
-            .for_each(|(z, ((s_row, w_row), d_row))| {
+            .for_each(|(z, (s_row, w_row))| {
                 let wz = z as i32 + landing_offset.y;
                 let row_off = z * size_x;
                 let river = bp.cavern.map(|r| r.row(wz));
@@ -490,7 +488,6 @@ impl VoxelWorld {
                             let depth = if deep { profile.water_depth[1] } else { 1 };
                             s_row[x] = floor - depth - 1;
                             w_row[x] = floor - 1;
-                            d_row[x] = deep;
                         } else {
                             s_row[x] = if bank < 9 { floor } else if h >= profile.peak() { ceiling_y - 1 } else { h };
                         }
@@ -506,7 +503,6 @@ impl VoxelWorld {
                             let depth = if deep { profile.water_depth[1] } else { profile.water_depth[0] };
                             s_row[x] = (lake_top - depth - 1).clamp(2, size_y - 4);
                             w_row[x] = (lake_top - 1).clamp(2, size_y - 3);
-                            d_row[x] = deep;
                             continue;
                         }
                     }
@@ -588,7 +584,6 @@ impl VoxelWorld {
                             (solid_h + 1 - i32::from(bp.thickness_at(world_x, world_z))).max(0)
                         };
                         let water_top = water_tops[col];
-                        let is_deep_water = water_is_deep[col];
                         let edge_dist = edge_dists[col];
                         let is_mountain = solid_h > foothills_max;
                         let is_foothill = solid_h > plains_max && !is_mountain;
@@ -647,7 +642,7 @@ impl VoxelWorld {
                                     VoxelMaterial::Grass
                                 }
                             } else if wy <= water_top {
-                                if !is_deep_water && wy == water_top {
+                                if wy == water_top {
                                     VoxelMaterial::WaterShallow
                                 } else {
                                     VoxelMaterial::WaterDeep

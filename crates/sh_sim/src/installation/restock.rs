@@ -48,12 +48,31 @@ impl GameWorld {
     //收起箱柜时清空内容，已经用于其他安装任务的物品按原蓝图续领。
     pub(crate) fn empty_removed_storage(&mut self, f: PlacedFurniture) {
         let Some(storage) = f.storage else { return; };
+        self.release_storage(f.id, f.cell, f.owner, storage);
+    }
+
+    //读档时按当前物品定义移除误设的仓位，保留其中的实物和安装预约。
+    pub(crate) fn restore_fixture_storage(&mut self) {
+        for index in 0..self.furniture.len() {
+            let f = &mut self.furniture[index];
+            if f.storage.is_none() { continue; }
+            let Some(kind) = self.resources.find(&f.uri) else { continue };
+            if self.resources.get(kind).meta.storage.is_some() || self.resources.fuels.contains_key(&kind) { continue; }
+            let (id, cell, owner) = (f.id, f.cell, f.owner);
+            if let Some(storage) = f.storage.take() {
+                self.release_storage(id, cell, owner, storage);
+            }
+        }
+    }
+
+    //容器消失后，已认领的物品继续交给原蓝图，其余物品留在原地。
+    fn release_storage(&mut self, fixture: u32, cell: glam::IVec3, owner: u8, storage: crate::storage::ContainerStorage) {
         for (id, item) in storage.installation_claims {
-            let source = super::ItemSource::Container(f.id, item.quality, item.maker);
-            self.drop_installation_item(id, item, f.cell, f.owner, super::Delivery::Waiting(source));
+            let source = super::ItemSource::Container(fixture, item.quality, item.maker);
+            self.drop_installation_item(id, item, cell, owner, super::Delivery::Waiting(source));
         }
         for item in storage.items.into_iter().chain(storage.fuel.into_iter().flat_map(|bin| bin.items)) {
-            drop_carried_for(self, f.cell, item, Some(f.owner));
+            drop_carried_for(self, cell, item, Some(owner));
         }
     }
 

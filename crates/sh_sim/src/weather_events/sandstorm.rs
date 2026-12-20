@@ -18,6 +18,11 @@ pub struct Sandstorm {
 }
 
 impl Sandstorm {
+    //客机按房主传来的前沿绘制沙带。
+    pub(super) fn display(fronts: [Option<Vec3>; 26], direction: Vec3) -> Self {
+        Self { fronts, direction, center: Vec3::ZERO, spent: 0, wait: 0.0 }
+    }
+
     //沙带沿地表移动，每步下降不超过零点二二五格。遇到不通的地形时该段停止发射。
     fn advance(&mut self, terrain: &VoxelWorld) {
         let right = self.direction.cross(Vec3::Y);

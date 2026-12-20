@@ -73,7 +73,7 @@ impl GameWorld {
             mining_zones: self.mining_zones.iter().map(MiningZone::snapshot).collect(),
             standalone_ladders: self.standalone_ladders.clone(),
             trapping_zones: self.trapping_zones.clone(),
-            buildings: self.buildings.clone(),
+            buildings: self.buildings.iter().map(ConstructionSite::snapshot).collect(),
             furniture: self.furniture.clone(),
             workshops: self.workshops.clone(),
             pasture_zones: self.pasture_zones.clone(),

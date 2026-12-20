@@ -7,6 +7,7 @@ use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
+use sh_sim::town::journal::JournalDay;
 use sh_sim::{
     BulletinItem, CampaignState, ChatMessage, Citizen, CitizenRace, CombatProjectile,
     ConnectedPlayer, EnemyCamp, HostileUnit, JobId,
@@ -15,14 +16,14 @@ use sh_sim::{
 };
 
 //客户端与服务端在进入同一世界前核对协议。
-pub const NET_PROTOCOL_VERSION: u32 = 18;
+pub const NET_PROTOCOL_VERSION: u32 = 22;
 //常规姿态快照的发送间隔，以实际时间计。
 pub const SNAPSHOT_SECS: f32 = 0.10;
 const MAX_PACKET_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DECOMPRESSED_BYTES: u64 = 16 * 1024 * 1024;
 
 //初次加入、低频名册和近处姿态共用伤员状态。健康居民无需反复发送空预约。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct NetCare {
     pub guts_ticks: u16,
     pub guts: f32,
@@ -65,16 +66,48 @@ impl NetCare {
     }
 }
 
-//高频姿态包同步手持实物、背包及会影响模型和工位演出的短动作。
+//常规移动只传编号、十六分之一格坐标和朝向，省去每行重复的字段名。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CompactCitizenPose {
+pub struct CompactCitizenPose(pub u32, [i16; 3], u8);
+
+impl CompactCitizenPose {
+    //模拟位置保持原精度，只对显示采样量化。
+    pub fn from_citizen(c: &Citizen) -> Self {
+        let angle = c.yaw.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+        Self(c.id, c.pos.to_array().map(|v| (v * 16.0).round() as i16), (angle * 255.0).round() as u8)
+    }
+
+    //还原脚底世界坐标。
+    pub fn pos(&self) -> Vec3 {
+        Vec3::from_array(self.1.map(|v| v as f32 / 16.0))
+    }
+
+    //还原弧度朝向。
+    pub fn yaw(&self) -> f32 {
+        (self.2 as f32 / 255.0) * std::f32::consts::TAU
+    }
+}
+
+//以房主模拟步为基准，漏掉中间画面也能还原动作时钟。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Animation {
+    pub state: u8,
+    pub tick: u64,
+    pub time: f32,
+    pub speed: u8,
+}
+
+impl Animation {
+    //按定步时长推进，暂停时步号不变。
+    pub(crate) fn at(self, tick: u64) -> f32 {
+        self.time + tick.saturating_sub(self.tick) as f32 * sh_sim::calendar::FIXED_TICK_DT * self.speed as f32
+    }
+}
+
+//手持物、工具、护理和路径终点只在变化时可靠发送。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CitizenState {
     pub id: u32,
-    pub owner: PlayerId,
-    pub x_q: i16,
-    pub y_q: i16,
-    pub z_q: i16,
-    pub yaw_q: u8,
-    pub anim_q: u8,
     //玩家切换过的箭袋随下一帧姿态反馈，无需重发全镇名册。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrows: Option<(sh_sim::ResourceId, sh_assets::vanilla::jobs::ArrowMode)>,
@@ -82,7 +115,6 @@ pub struct CompactCitizenPose {
     pub bubble: Option<(sh_sim::BubbleKind, f32)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation: Option<sh_sim::survival::ConversationState>,
-    pub anim_time: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<sh_sim::HeldTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,33 +134,19 @@ pub struct CompactCitizenPose {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parcel: Option<String>,
     pub hp: f32,
-    pub food_energy: f32,
-    pub happy_pct: u8,
-    #[serde(default)]
-    pub sleepiness: f32,
     pub teleport_day: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub care: Option<NetCare>,
 }
 
-impl CompactCitizenPose {
+impl CitizenState {
     //健康居民省略护理数据，客机按相同的定义恢复意志上限。
     pub fn from_citizen(c: &Citizen, max_guts: f32) -> Self {
-        let food_energy = c.food_energy;
-        let happy_pct = c.happiness.clamp(0.0, 100.0) as u8;
-        let yaw_norm = c.yaw.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
         Self {
             id: c.id,
-            owner: c.owner,
-            x_q: (c.pos.x * 16.0).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16,
-            y_q: (c.pos.y * 16.0).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16,
-            z_q: (c.pos.z * 16.0).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16,
-            yaw_q: (yaw_norm * 255.0).round() as u8,
-            anim_q: c.anim_state as u8,
             arrows: c.gear.slot(sh_sim::GearSlot::Accessory).and_then(|slot| slot.arrow_mode.map(|mode| (slot.resource, mode))),
             bubble: c.bubble,
             conversation: c.conversation,
-            anim_time: c.anim_time,
             tool: c.held_tool,
             held: c.hand_cargo(),
             promotion_order: c.promotion_order,
@@ -140,24 +158,24 @@ impl CompactCitizenPose {
             parcel: c.carrying_reserve.clone(),
             //取整百分比会提前跨过受伤、重伤和停止休养界线。
             hp: c.hp,
-            food_energy,
-            happy_pct,
-            sleepiness: c.sleepiness,
             teleport_day: c.teleport_day,
             care: NetCare::capture(c, max_guts),
         }
     }
+}
 
-    pub fn pos(&self) -> Vec3 {
-        Vec3::new(self.x_q as f32 / 16.0, self.y_q as f32 / 16.0, self.z_q as f32 / 16.0)
-    }
-
-    pub fn yaw(&self) -> f32 {
-        (self.yaw_q as f32 / 255.0) * std::f32::consts::TAU
+//客机可见的任务进度只占一个数值，快照积压时可以直接用最新进度。
+pub(crate) fn activity_progress(task: &mut sh_sim::CitizenTask) -> Option<&mut f32> {
+    use sh_sim::CitizenTask::*;
+    match task {
+        CraftWork { elapsed, .. } | FarmWork { elapsed, .. } => Some(elapsed),
+        Eat { remaining, .. } | RepairSiege { remaining, .. } | Rescue { remaining, .. }
+        | HealPatient { remaining, .. } => Some(remaining),
+        _ => None,
     }
 }
 
-// 居民全量元数据（仅在进房或属性/职业/服饰变更时发送）
+//进房和低频名册同步居民的完整资料。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetCitizenMeta {
     pub id: u32,
@@ -174,7 +192,8 @@ pub struct NetCitizenMeta {
     pub traits: Vec<sh_sim::TraitId>,
     pub extra_traits: Vec<String>,
     pub thoughts: Vec<sh_sim::survival::ThoughtEntry>,
-    pub journal_page: Option<sh_sim::town::journal::JournalDay>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub journal_page: Option<JournalDay>,
     pub task: sh_sim::CitizenTask,
     pub path_end: Option<glam::IVec3>,
     pub promotion_order: Option<sh_sim::promotion_pickup::PromotionOrder>,
@@ -235,7 +254,7 @@ impl NetCitizenMeta {
             traits: c.traits.clone(),
             extra_traits: c.extra_traits.clone(),
             thoughts: c.thoughts.clone(),
-            journal_page: c.journal.latest.clone(),
+            journal_page: None,
             task: c.task,
             path_end: c.path.back().copied(),
             promotion_order: c.promotion_order,
@@ -246,7 +265,7 @@ impl NetCitizenMeta {
             sleepiness: c.sleepiness,
             teleport_day: c.teleport_day,
             move_speed: c.move_speed,
-            preferences: c.preferences.clone(),
+            preferences: c.preferences.for_display(),
             last_appeal_score: c.last_appeal_score,
             buffs: c.buffs.clone(),
             backpack: c.backpack.clone(),
@@ -290,10 +309,44 @@ impl NetCitizenMeta {
     }
 }
 
+//钟点连续变化，日期、季节和预报只在实际改变时可靠同步。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NetDate {
+    elapsed: u32,
+    day_in_year: u32,
+    year: u32,
+    month: u8,
+    day: u8,
+    pub season: sh_assets::palette::Season,
+    weather: sh_sim::WeatherKind,
+    forecast: [sh_sim::WeatherKind; 3],
+}
+
+impl NetDate {
+    //首包和跨日更新取相同的日历数据。
+    pub(crate) fn capture(world: &sh_sim::GameWorld) -> Self {
+        let date = &world.calendar;
+        Self { elapsed: date.elapsed_days, day_in_year: date.day_in_year, year: date.year, month: date.month,
+            day: date.day, season: world.season, weather: world.weather, forecast: world.weather_forecast }
+    }
+
+    //客机按权威日期校正月份和季节。
+    pub(crate) fn apply(self, world: &mut sh_sim::GameWorld) {
+        world.calendar.elapsed_days = self.elapsed;
+        world.calendar.day_in_year = self.day_in_year % 84;
+        world.calendar.year = self.year.max(1000);
+        world.calendar.month = self.month.clamp(1, 12);
+        world.calendar.day = self.day.clamp(1, 7);
+        world.season = self.season;
+        world.weather = self.weather;
+        world.weather_forecast = self.forecast;
+    }
+}
+
 //入房发送一次地形种子、差分和完整经营状态，由网络写线程统一压缩。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorldSnapshotPacket {
-    pub weather_events: sh_sim::weather_events::WeatherEvents,
+    pub weather: sh_sim::weather_events::WeatherView,
     pub towns: [sh_sim::TownState; sh_sim::MAX_TOWNS],
     pub tick_count: u64,
     pub world_seed: u32,
@@ -301,21 +354,12 @@ pub struct WorldSnapshotPacket {
     pub biome_idx: u8,
     pub kingdom_idx: u8,
     pub game_mode_idx: u8,
-    pub season_idx: u8,
-    pub weather_idx: u8,
-    #[serde(default)]
-    pub weather_forecast: [u8; 3],
+    pub date: NetDate,
     pub town_name: String,
     pub gold: u32,
     pub landing_norm: [f32; 2],
     pub map_options: sh_assets::map_options::MapSettings,
     pub is_camp_placed: bool,
-    pub calendar_day: u32,
-    pub calendar_elapsed_days: u32,
-    pub calendar_day_in_year: u32,
-    pub calendar_year: u32,
-    pub calendar_month: u8,
-    pub calendar_day_of_month: u8,
     pub calendar_hour: f32,
     pub domain_rev: u64,
     pub domain: sh_sim::WorldDomainSnapshot,
@@ -344,65 +388,95 @@ pub struct WorldSnapshotPacket {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TownSyncPacket {
     pub towns: Vec<sh_sim::TownState>,
-    pub reuse_journal: u8,
-    pub town_progression: TownProgression,
-    pub mp_settings: MultiplayerSettings,
     pub citizen_roster: Option<Vec<NetCitizenMeta>>,
+    pub complete_roster: bool,
     pub enemy_camps: Vec<EnemyCamp>,
     pub campaigns: CampaignState,
-    pub bulletins: Vec<BulletinItem>,
     pub traders: Vec<TraderVisit>,
-    pub pending_trades: Vec<PlayerTradeOffer>,
+}
+
+//本城面板只接收变化的栏目，空列表表示清空，缺省表示保留。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct TownChanges {
+    pub bulletins: Option<Vec<BulletinItem>>,
+    pub trades: Option<Vec<PlayerTradeOffer>>,
+    pub journal: Option<Vec<JournalDay>>,
+    pub pages: Vec<(u32, Option<JournalDay>)>,
+    pub settings: Option<MultiplayerSettings>,
+    pub progression: Option<TownProgression>,
 }
 
 //即使跳过过时的画面，世界变更也要按原顺序送达。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TickUpdates {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) date: Option<NetDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) weather: Option<Box<sh_sim::weather_events::WeatherView>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) town: Option<Box<TownChanges>>,
     pub events: Vec<sh_sim::SimEvent>,
     pub voxel_diffs: Vec<([i32; 3], u8, u8, Option<[u8; 3]>)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub citizens: Vec<CitizenState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animations: Vec<(u32, Animation)>,
 }
 
 impl TickUpdates {
     //没有画面要发时，空的增量不占用网络帧。
     pub(crate) fn into_packet(self) -> Option<ServerPacket> {
-        if self.events.is_empty() && self.voxel_diffs.is_empty() { return None; }
+        if self.date.is_none() && self.weather.is_none() && self.town.is_none() && self.events.is_empty() && self.voxel_diffs.is_empty()
+            && self.citizens.is_empty() && self.animations.is_empty() { return None; }
         Some(ServerPacket::TickUpdates(Box::new(self)))
     }
 }
 
 pub use sh_sim::walk::{WalkPose, Walkers};
 
+//无人漫步时省去所有空槽，接收端仍会清掉上一帧离开的身影。
+fn no_walkers(walkers: &Walkers) -> bool {
+    walkers.iter().all(Option::is_none)
+}
+
+mod hostiles;
+pub use hostiles::{HostilePose, HostileUpdate};
+
+//野生动物和家畜共用量化坐标、朝向及移动标记。
+pub type AnimalPose = ([i16; 3], u8, bool);
+
+//动物的成长、身份和牧场状态低频发送，移动时按名册顺序传坐标、朝向和动作时间。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum AnimalUpdate {
+    Roster(Vec<WildCritter>, Vec<LivestockAnimal>),
+    Motion(Vec<(usize, AnimalPose, f32)>),
+}
+
 //只有当前视野内的动作和时钟等连续状态需要高频刷新。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TickDeltaPacket {
-    pub weather_events: sh_sim::weather_events::WeatherEvents,
     pub tick_count: u64,
     pub updates: TickUpdates,
     pub server_tick: u32,
     pub sim_time: f32,
     pub is_camp_placed: bool,
-    pub calendar_day: u32,
-    pub calendar_elapsed_days: u32,
-    pub calendar_day_in_year: u32,
-    pub calendar_year: u32,
-    pub calendar_month: u8,
-    pub calendar_day_of_month: u8,
     pub calendar_hour: f32,
-    pub season_idx: u8,
-    pub weather_idx: u8,
-    #[serde(default)]
-    pub weather_forecast: [u8; 3],
     pub paused: bool,
     pub time_scale: f32,
     pub gold: u32,
-    pub players: Vec<ConnectedPlayer>,
+    pub rtt_ms: [u16; sh_sim::MAX_TOWNS],
+    #[serde(default, skip_serializing_if = "no_walkers")]
     pub walkers: Walkers,
     pub poses: Vec<CompactCitizenPose>,
-    pub hostiles: Vec<HostileUnit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub progress: Vec<(u32, f32)>,
+    pub hostiles: HostileUpdate,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projectiles: Vec<CombatProjectile>,
-    pub wild_critters: Vec<WildCritter>,
+    pub animals: AnimalUpdate,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub travelers: Vec<sh_sim::Traveler>,
-    pub livestock: Vec<LivestockAnimal>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signal_pings: Vec<MapSignalPing>,
 }
 
@@ -444,7 +518,13 @@ pub enum ClientPacket {
     },
     Command(u64, PlayerCommand),
     ExportCrew { citizens: Vec<u32>, items: Vec<sh_sim::ReEmbarkItem> },
-    FrameSeen { tick: u32, focus: [f32; 3], walk: Option<WalkPose> },
+    FrameSeen {
+        tick: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        focus: Option<[f32; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        walk: Option<WalkPose>,
+    },
     Disconnect,
 }
 
@@ -456,6 +536,13 @@ pub enum ServerPacket {
     },
     WorldSnapshot(Box<WorldSnapshotPacket>),
     TownSync(Box<TownSyncPacket>),
+    Players(Vec<ConnectedPlayer>),
+    Idle {
+        tick: u32,
+        #[serde(default, skip_serializing_if = "no_walkers")]
+        walkers: Walkers,
+        rtt_ms: [u16; sh_sim::MAX_TOWNS],
+    },
     TickDelta(Box<TickDeltaPacket>),
     TickUpdates(Box<TickUpdates>),
     Chat(Vec<ChatMessage>),
@@ -481,7 +568,9 @@ impl ServerPacket {
     //发送和接收积压时都只处理最新姿态，原位置保留地形和事件。
     pub(crate) fn for_latest_tick(self, latest: u32) -> Option<Self> {
         match self {
-            Self::TickDelta(delta) if delta.server_tick != latest => delta.updates.into_packet(),
+            Self::TickDelta(delta) if delta.server_tick != latest
+                && matches!(delta.animals, AnimalUpdate::Motion(_))
+                && matches!(delta.hostiles, HostileUpdate::Motion(_)) => delta.updates.into_packet(),
             packet => Some(packet),
         }
     }

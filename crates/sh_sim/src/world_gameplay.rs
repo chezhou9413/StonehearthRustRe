@@ -475,19 +475,19 @@ impl GameWorld {
             if !valid && (!occupied || structure.is_none()) {
                 let path = if let (Some(area), Some((camp, part))) = (attack, structure) {
                     //先找射程内有视线的站位。远途或正面受阻时沿建筑各面寻找可达的进攻位置。
-                    area.path(&self.terrain, start, destination, false)
+                    area.path(self, start, destination, false)
                         .or_else(|| self.siege_path(camp, part, start, area))
                 } else if let Some(area) = attack {
-                    area.path(&self.terrain, start, destination, false)
+                    area.path(self, start, destination, false)
                 } else if self.topology.are_connected(start, goal) {
-                    find_path(&self.terrain, start, goal)
-                } else if marching && !self.terrain.is_walkable(goal.x, goal.y, goal.z) {
+                    crate::pathfinder::work_path(self, start, &[goal])
+                } else if marching {
                     //旗帜格被家具或后建的墙占用时，只允许走到到达半径内的可达邻格。
                     let radius_sq = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.march_requires_rules_engagement").constants.battle.arrival_sq;
                     let mut goals = crate::scheduler::adjacent_preferred_cells(&self.terrain, goal);
                     goals.retain(|&cell| self.topology.are_connected(start, cell)
                         && (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance_squared(destination) <= radius_sq);
-                    if goals.is_empty() { None } else { crate::pathfinder::find_path_to_any(&self.terrain, start, &goals) }
+                    crate::pathfinder::work_path(self, start, &goals)
                 } else { None };
                 let c = &mut self.citizens[i];
                 c.path.clear();
@@ -515,6 +515,15 @@ impl GameWorld {
 
         //按城镇独立推进普通和困难模式的自然袭击。
         self.step_ambient_threats(dt);
+
+        //架子被拆除时原站位会失效。正在跨阶的单位先走完当前一步。
+        for m in &mut self.hostiles {
+            if m.hp <= 0.0 || !m.path.is_empty() || m.kind == MonsterKind::TitanGary || m.kind.is_tentacle() { continue; }
+            let p = standing_cell(Vec3::from_array(m.pos));
+            if !self.terrain.is_walkable(p.x, p.y, p.z) && !self.terrain.is_ladder(p.x, p.y, p.z) {
+                m.land_after_construction(&self.terrain, p);
+            }
+        }
 
         let truce_camps: Vec<_> = self.enemy_camps.iter().filter(|c| c.peaceful_truce).map(|c| c.id).collect();
         //机关和飞行物共用本步的目标索引，结算结束前不重排单位。
@@ -822,7 +831,7 @@ impl GameWorld {
                     continue;
                 }
                 if !can_attack {
-                    let seek_stand = siege || matches!(target, CombatTarget::Camp { .. }) || attack.launch.is_some() || defending;
+                    let seek_stand = attacking || matches!(target, CombatTarget::Camp { .. }) || attack.launch.is_some() || defending;
                     self.move_fighter(i, pos, dt, seek_stand.then_some(area));
                 } else if self.citizens[i].attack_cd <= 0.0 && self.citizens[i].attack_recovery <= 0.0 {
                     if let Some(launch) = attack.launch {
@@ -1162,13 +1171,14 @@ impl GameWorld {
             }
             let breach = breaker && engage && objective.is_none() && !sites.is_empty();
             let castle = objective.map(|site| (site.pos, range));
-            if goal_opt.is_none() && !breach && castle.is_none() { return None; }
+            let stranded = m.path.is_empty() && pursuit::on_support(&self.terrain, start);
+            if goal_opt.is_none() && !breach && castle.is_none() && !stranded { return None; }
             if goal_opt.is_some() && m.path.back() == goal_opt.as_ref() {
                 m.schedule_repath();
                 return None;
             }
             let goal = goal_opt.filter(|&g| self.topology.are_connected(start, g));
-            if goal.is_some() || breach || castle.is_some() || ((ranged.is_some() || zone.is_some()) && target.is_some()) {
+            if goal.is_some() || breach || castle.is_some() || stranded || ((ranged.is_some() || zone.is_some()) && target.is_some()) {
                 Some(pursuit::Route { mi, start, goal, breach, zone, castle, patrol })
             } else {
                 m.schedule_repath();
@@ -1191,6 +1201,9 @@ impl GameWorld {
                 if m.path.front() == Some(&route.start) { m.path.pop_front(); }
             } else {
                 m.path.clear();
+                if pursuit::on_support(&self.terrain, route.start) {
+                    m.land_after_construction(&self.terrain, route.start);
+                }
             }
         }
 
@@ -1578,7 +1591,7 @@ impl GameWorld {
             melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(),
             template, guard: None, armor, stats, buffs: Default::default(),
             carried_loot: None, defeated_by: None, swing_count: 0, patrol_timer: 0.0,
-            repath_timer: 0.0, path: VecDeque::new(),
+            retreat_goal: None, repath_timer: 0.0, path: VecDeque::new(),
         }
     }
 

@@ -255,13 +255,25 @@ impl GameWorld {
         Ok(planner.plan)
     }
 
-    //整批校验通过后才写队列。同职业的前置材料插在原工单前，不打断已经开工的批次。
+    //普通制作与工地订货都由本城按当前库存和已排工单展开前置配方。
+    pub(crate) fn queue_with_supplies(&mut self, owner: u8, job: JobId, recipe_id: String, mode: CraftOrderMode) -> Result<(), String> {
+        let plan = self.craft_plan(owner, &CraftRequest::Queue { job, recipe_id, mode })?;
+        self.apply_craft_plan(owner, plan)
+    }
+
+    //手动确认的预览需要与当前缺口一致。
     pub(crate) fn confirm_craft_plan(&mut self, owner: u8, request: &CraftRequest, confirmed: &[PlannedCraft]) -> Result<(), String> {
         let plan = self.craft_plan(owner, request)?;
-        if !plan.full.is_empty() { return Err(lang::tr("sim.crafting.s_enough_room_workshop_please").into()); }
-        if plan.orders.is_empty() || plan.orders != confirmed {
+        if plan.full.is_empty() && (plan.orders.is_empty() || plan.orders != confirmed) {
             return Err(lang::tr("sim.crafting.additional_orders").into());
         }
+        self.apply_craft_plan(owner, plan)
+    }
+
+    //整批校验后只写一次队列，同工坊的前置材料插在原工单前。
+    pub(crate) fn apply_craft_plan(&mut self, owner: u8, plan: CraftPlan) -> Result<(), String> {
+        if !plan.full.is_empty() { return Err(lang::tr("sim.crafting.s_enough_room_workshop_please").into()); }
+        if !plan.orders.is_empty() { self.rev_world_state = self.rev_world_state.wrapping_add(1); }
         for step in plan.orders {
             let next = self.next_order_id;
             self.enqueue_craft_order(owner, step.job, step.recipe_id, step.mode);

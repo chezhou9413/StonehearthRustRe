@@ -88,7 +88,7 @@ impl RunningState {
         let options = self.settings.zone_visibility;
         let overview = self.ui_state.open_submenu == Some(StartSubMenu::Zone);
         let highlighted = |zone| self.tool == ToolMode::Select && (self.selected == Some(zone) || hovered == Some(zone));
-        map_marks::zone_marks(&mut marks, &self.world, &frustum, cut, &self.renderer.building_cut, |zone, rgb| {
+        map_marks::zone_marks(&mut marks, &mut scene.zone_cells, &self.world, &frustum, cut, &self.renderer.building_cut, |zone, rgb| {
             if highlighted(zone) { return Some(Paint::new([255; 3], 15, 245, 0.0)); }
             let (always, editing) = match zone {
                 SelectedTarget::StockpileZone(_) => (options.stockpiles, self.tool == ToolMode::Stockpile),

@@ -8,7 +8,6 @@
     "mountain": "stonehearth:monsters:ogres:ogre",
     "retry_hours": 3
   },
-  "camp_distance": 44,
   "orders": {
     "stockpiles": ["general_stockpile", "wood_stockpile"],
     "theft_thought": "stonehearth:thoughts:town:theft:petty_theft",

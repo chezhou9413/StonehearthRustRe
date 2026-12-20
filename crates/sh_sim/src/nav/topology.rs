@@ -124,12 +124,17 @@ impl TopologyRegions {
 
     //只展开含指定连通区的分块。边缘块按实际站位核对，避免隔墙或隔层误判为可达。
     pub(crate) fn touches_box(&self, region: u32, lo: IVec3, hi: IVec3) -> bool {
-        if region == 0 { return false; }
+        self.find_in_box(region, lo, hi, |_| true).is_some()
+    }
+
+    //只对连通的站位检查射程、视线等条件，找到一格即可引导远途寻路。
+    pub(crate) fn find_in_box(&self, region: u32, lo: IVec3, hi: IVec3, accepts: impl Fn(IVec3) -> bool) -> Option<IVec3> {
+        if region == 0 { return None; }
         let side = CHUNK_SIZE as i32;
         let size = IVec3::new(self.chunks_x as i32, self.chunks_y as i32, self.chunks_z as i32) * side;
         let lo = lo.max(IVec3::ZERO);
         let hi = hi.min(size - IVec3::ONE);
-        if lo.cmpgt(hi).any() { return false; }
+        if lo.cmpgt(hi).any() { return None; }
         let first = lo / side;
         let last = hi / side;
         for cy in first.y..=last.y {
@@ -147,14 +152,18 @@ impl TopologyRegions {
                     for y in a.y..=b.y {
                         for z in a.z..=b.z {
                             let row = (y as usize * CHUNK_SIZE + z as usize) * CHUNK_SIZE;
-                            if chunk.comp[row + a.x as usize..=row + b.x as usize].iter()
-                                .any(|&local| local != 0 && ids[local as usize] == region) { return true; }
+                            for x in a.x..=b.x {
+                                let local = chunk.comp[row + x as usize];
+                                if local == 0 || ids[local as usize] != region { continue; }
+                                let p = origin + IVec3::new(x, y, z);
+                                if accepts(p) { return Some(p); }
+                            }
                         }
                     }
                 }
             }
         }
-        false
+        None
     }
 
     //判定两格是否位于同一可通行连通分量内。

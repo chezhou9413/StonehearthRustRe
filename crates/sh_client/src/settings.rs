@@ -16,6 +16,57 @@ pub struct ZoneVisibility {
     pub trapping: bool,
 }
 
+//三维场景独立选择像素数，界面和拾取始终使用窗口的物理尺寸。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GraphicsSettings {
+    pub render_height: u32,
+    pub sharpness: f32,
+    pub shadows_enabled: bool,
+    pub high_res_shadows: bool,
+    pub ssao: bool,
+    pub bloom: bool,
+    pub smaa: bool,
+    pub enhanced_lighting: bool,
+    pub volumetric_fog: bool,
+    pub light_shafts: bool,
+    pub water_reflections: bool,
+    pub planar_reflections: bool,
+}
+
+impl Default for GraphicsSettings {
+    //沿用原生分辨率，额外占用阴影贴图和离屏通道的效果由玩家启用。
+    fn default() -> Self {
+        Self {
+            render_height: 0, sharpness: 0.3,
+            shadows_enabled: true, high_res_shadows: false,
+            ssao: true, bloom: true, smaa: true,
+            enhanced_lighting: true, volumetric_fog: false, light_shafts: false,
+            water_reflections: false, planar_reflections: true,
+        }
+    }
+}
+
+impl GraphicsSettings {
+    //水反总开关关闭后不再分配镜像缓冲。
+    pub fn mirror_enabled(&self) -> bool {
+        self.water_reflections && self.planar_reflections
+    }
+
+    //档位按高度保存，拖动窗口或换到超宽屏时保持相机宽高比。
+    pub fn scene_size(&self, width: u32, height: u32) -> [u32; 2] {
+        if self.render_height == 0 { return [width, height]; }
+        let limit = wgpu::Limits::default().max_texture_dimension_2d;
+        let scale = (self.render_height.min(2160) as f32 / height as f32).min(limit as f32 / width as f32);
+        [width, height].map(|v| (v as f32 * scale).round().max(1.0) as u32)
+    }
+
+    //投影对齐和阴影贴图使用相同的纹素大小。
+    pub fn shadow_size(&self) -> u32 {
+        if self.high_res_shadows { 4096 } else { 2048 }
+    }
+}
+
 //保存在项目根目录 settings.json 中的游戏设置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -25,11 +76,9 @@ pub struct GameSettings {
     pub music_volume: f32,
     pub sfx_volume: f32,
     pub muted: bool,
-    // 画面设置
-    pub shadows_enabled: bool,
-    pub ssao: bool,
-    pub bloom: bool,
-    pub smaa: bool,
+    //沿用原有的顶层画面选项名称。
+    #[serde(flatten)]
+    pub graphics: GraphicsSettings,
     pub fullscreen: bool,
     pub show_perf_hud: bool,
     pub zone_visibility: ZoneVisibility,
@@ -45,6 +94,11 @@ pub struct GameSettings {
     //仅对之后确认开工的蓝图生效。
     pub building_auto_queue_crafters: bool,
     pub building_grid: bool,
+    //开房和加入时分别记住上次填写的名称。
+    pub mp_player_name: String,
+    pub mp_town_name: String,
+    pub mp_host_name: String,
+    pub mp_host_room_name: String,
     // 当前界面语言代码（对应 locales/<code >.json，支持热切换与自定义语言包）
     pub language: String,
     //首次启动收起开发工具栏，F12 或系统设置可以随时切换。
@@ -61,10 +115,7 @@ impl Default for GameSettings {
             music_volume: 0.72,
             sfx_volume: 0.85,
             muted: false,
-            shadows_enabled: true,
-            ssao: true,
-            bloom: true,
-            smaa: true,
+            graphics: GraphicsSettings::default(),
             fullscreen: false,
             show_perf_hud: false,
             zone_visibility: ZoneVisibility::default(),
@@ -78,6 +129,10 @@ impl Default for GameSettings {
             reduced_notifications: false,
             building_auto_queue_crafters: true,
             building_grid: false,
+            mp_player_name: String::new(),
+            mp_town_name: String::new(),
+            mp_host_name: String::new(),
+            mp_host_room_name: String::new(),
             language: "zh-CN".to_string(),
             dev_mode: false,
             hotkeys: Self::default_hotkeys(),
@@ -87,6 +142,18 @@ impl Default for GameSettings {
 }
 
 impl GameSettings {
+    //语言资源就绪后只填写还没有保存过的名称。
+    pub fn init_multiplayer_names(&mut self) {
+        for (name, key) in [
+            (&mut self.mp_player_name, "client.ui.settler"),
+            (&mut self.mp_town_name, "client.ui.dawn_fireplace"),
+            (&mut self.mp_host_name, "client.ui.host"),
+            (&mut self.mp_host_room_name, "client.ui.stonehearth_opens_room"),
+        ] {
+            if name.trim().is_empty() { *name = sh_assets::i18n::tr(key).to_owned(); }
+        }
+    }
+
     //全局默认键和按键设置页共用一组指令。
     pub fn default_hotkeys() -> HashMap<String, String> {
         hotkeys::GLOBAL.iter().map(|&(id, _, key, _)| (id.to_owned(), key.to_owned())).collect()

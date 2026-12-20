@@ -29,7 +29,6 @@ struct Definition {
     invasion: String,
     expedition: invasion::Settings,
     orders: Orders,
-    camp_distance: f32,
     initial_value: f64,
     extortion_gold: u32,
     growth: f64,
@@ -150,7 +149,9 @@ pub struct Group {
 pub struct Rules {
     pub threshold: [u32; 2],
     pub check_hours: f32,
-    pub camp_distance: f32,
+    pub camp_range: [u32; 2],
+    pub camp_radius: u32,
+    pub camp_retry: Option<[f32; 2]>,
     pub initial_value: f64,
     pub extortion_gold: u32,
     pub growth: f64,
@@ -246,12 +247,17 @@ impl Rules {
         let scene = |key: &str| arc.encounters.iter().find(|e| e.in_edge == key)
             .map(|e| &e.raw).ok_or_else(|| invalid(key));
         let intro = &scene("start")?["wait_for_net_worth_info"];
+        let camp = &scene("create_camp")?["create_camp_info"];
+        let camp_retry = if camp["on_searcher_failure"]["retry"] == true {
+            Some(camp["searcher_delay"].as_str().and_then(super::constants::wait_hours)
+                .ok_or_else(|| invalid("create_camp.searcher_delay"))?)
+        } else { None };
         let info = &scene("shakedown")?["collection_quest_info"];
         let initial_value = match info.get("initial_tribute_value") {
             Some(v) => v.as_f64().ok_or_else(|| invalid("initial_tribute_value"))?,
             None => d.initial_value,
         };
-        if initial_value <= 0.0 || d.extortion_gold == 0 || d.growth <= 0.0 || d.attempts == 0 || d.max_per_draw == 0 || d.camp_distance <= 0.0 {
+        if initial_value <= 0.0 || d.extortion_gold == 0 || d.growth <= 0.0 || d.attempts == 0 || d.max_per_draw == 0 {
             return Err(invalid("sh_core:goblin_tribute"));
         }
         let exempt = d.exempt_materials.iter().map(|s| materials.query_mask(s).ok_or_else(|| invalid(s)))
@@ -288,13 +294,15 @@ impl Rules {
         }
         let raid_delay = super::raids::duration(&generator["delay"], 1.0)?;
         let cleanup_hours = super::raids::duration(&scene("wait_to_destroy_city_raid")?["wait_info"]["duration"], 1.0)?;
-        let stockpiles = d.orders.stores(reader, &scene("create_camp")?["create_camp_info"]["pieces"])?;
+        let stockpiles = d.orders.stores(reader, &camp["pieces"])?;
         let aftermath = Aftermath::load(reader, gm, campaign, &d, scene("boss_death_dialog")?)?;
         Ok(Self {
             orders: d.orders, stockpiles, cleanup_hours, aftermath, motions: Motions::load(reader)?,
             threshold: range(&intro["threshold"], "threshold")?,
             check_hours: hours(&intro["interval"], "interval")?,
-            camp_distance: d.camp_distance, initial_value, extortion_gold: d.extortion_gold, growth: d.growth,
+            camp_range: range(&camp["spawn_range"], "create_camp.spawn_range")?,
+            camp_radius: u32::from(count(&camp["radius"], "create_camp.radius")?), camp_retry,
+            initial_value, extortion_gold: d.extortion_gold, growth: d.growth,
             attempts: d.attempts, max_per_draw: d.max_per_draw, values, fillers,
             collect_hours: hours(&info["duration"], "shakedown.duration")?,
             next_hours: wait("wait_for_next_shakedown")?,

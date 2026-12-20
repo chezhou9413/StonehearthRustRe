@@ -16,14 +16,14 @@ pub(crate) struct Schedule {
 }
 
 //开场白发出时确定实际品种和报酬，读档、翻页和库存变化均不重抽。
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Demand {
     items: Vec<(ResourceId, u32)>,
     gold: u32,
 }
 
 //每页只携带下一次答复所需的清单或回礼。
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Letter {
     Introduction(Demand),
     Due(Demand),

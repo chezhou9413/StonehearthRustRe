@@ -86,13 +86,17 @@ impl GameWorld {
     fn recall_titan_thieves(&mut self) {
         let now = self.sim_time;
         let mut loot = Vec::new();
-        self.campaigns.titan.thieves.retain(|&(id, at)| {
+        let mut thieves = std::mem::take(&mut self.campaigns.titan.thieves);
+        thieves.retain(|&(id, at)| {
             let Some(i) = self.hostiles.iter().position(|h| h.id == id) else { return false };
-            if at > now || self.hostiles[i].hp <= 0.0 { return true; }
+            if at > now || self.awaiting_departure(i, self.hostiles[i].target_town.unwrap()) { return true; }
             let h = self.hostiles.swap_remove(i);
+            self.enemy_memory.remove(&h.id);
+            self.rev_world_state = self.rev_world_state.wrapping_add(1);
             if let Some(kind) = h.carried_loot { loot.push((h.pos, kind, h.target_town)); }
             false
         });
+        self.campaigns.titan.thieves = thieves;
         for (pos, item, owner) in loot {
             crate::scheduler::drop_carried_for(self, Vec3::from_array(pos).floor().as_ivec3(), item, owner);
         }

@@ -179,7 +179,7 @@ impl RunningState {
         } else if self.drag_start_cell.is_none() && self.tool.is_building_draft_tool()
             && self.ui_state.active_draft.base_ground_y.is_some()
         {
-            //楼层已经固定，屋顶和上层量尺以当前绘制平面为准。
+            //光标和实际起笔共用蓝图表面与楼层选择。
             if super::draft_brush_cell(self).is_none() { return "invalid"; }
         } else if self.drag_start_cell.is_none() {
             let Some(hit) = self.hover_hit else {

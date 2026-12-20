@@ -51,10 +51,7 @@ impl GameWorld {
         if kind == CampKind::GoblinWolfOutpost {
             return self.place_scout_camp(owner, custom_name, Some([dist as u32, (dist * 1.24).ceil() as u32]));
         }
-        let Some(center) = self.raid_origin(owner, dist) else {
-            self.town_mut(owner).story.last_story_offer_day = self.calendar.total_day();
-            return None;
-        };
+        let center = self.raid_origin(owner, dist)?;
         let id = self.place_enemy_camp(owner, kind, custom_name, center, kind.initial_garrison());
         self.scout_camp(id);
         Some(id)
@@ -137,7 +134,7 @@ impl GameWorld {
                 carried_loot: None, defeated_by: None,
                 swing_count: 0,
                 patrol_timer: (idx as f32) * 1.1,
-                repath_timer: 0.0,
+                retreat_goal: None, repath_timer: 0.0,
                 path: VecDeque::new(),
             });
         }
@@ -271,7 +268,7 @@ impl GameWorld {
                 carried_loot: None, defeated_by: None,
                 swing_count: 0,
                 patrol_timer: 0.0,
-                repath_timer: 0.0,
+                retreat_goal: None, repath_timer: 0.0,
                 path: VecDeque::new(),
             });
         }

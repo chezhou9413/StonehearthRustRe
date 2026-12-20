@@ -143,8 +143,16 @@ impl GameWorld {
     fn advance_story_raid(&mut self, owner: u8, f: &mut Fight, b: &Battle, now: u64) {
         f.deadlines.retain(|&(wave, at)| {
             if at > now { return true; }
-            self.hostiles.retain(|h| h.wave_id != wave);
-            false
+            let mut waiting = false;
+            for i in (0..self.hostiles.len()).rev() {
+                if self.hostiles[i].wave_id != wave { continue; }
+                if self.awaiting_departure(i, owner) { waiting = true; continue; }
+                let h = self.hostiles.swap_remove(i);
+                self.enemy_memory.remove(&h.id);
+                self.towns[owner as usize].story.gm.wave_members.remove(&h.id);
+                self.rev_world_state = self.rev_world_state.wrapping_add(1);
+            }
+            waiting
         });
         if !f.next_raid.is_some_and(|due| due <= now) { return; }
         let Some(cycle) = &b.cycle else {

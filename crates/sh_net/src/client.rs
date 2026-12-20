@@ -8,16 +8,14 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use glam::{IVec3, Vec3};
 use sh_assets::defs::{CropCatalog, ResourceCatalog};
-use sh_assets::palette::Season;
 use sh_sim::nav::EntityIndex;
 use sh_sim::{
     AnimState, Citizen, CitizenGender, ConnectionState, EmbarkConfig,
     GameWorld, PlayerCommand, PlayerId, VoxelMaterial,
-    WeatherKind,
 };
 
 use crate::protocol::{
-    ClientPacket, NET_PROTOCOL_VERSION, NetCitizenMeta, ServerPacket, TickDeltaPacket,
+    AnimalUpdate, ClientPacket, NET_PROTOCOL_VERSION, NetCitizenMeta, ServerPacket, TickDeltaPacket,
     TickUpdates, TownSyncPacket, WorldSnapshotPacket, read_packet, write_packet,
 };
 
@@ -43,8 +41,9 @@ pub struct RemoteClientSession {
     inputs: inputs::Inputs,
     rx_in: Receiver<ServerPacket>,
     citizen_index: EntityIndex,
-    pose_age: f32,
+    animations: sh_sim::nav::FastIdMap<crate::protocol::Animation>,
     latest_tick: Arc<AtomicU32>,
+    last_focus: Option<Vec3>,
 }
 
 impl RemoteClientSession {
@@ -138,8 +137,9 @@ impl RemoteClientSession {
             inputs: inputs::Inputs::default(),
             rx_in,
             citizen_index: EntityIndex::default(),
-            pose_age: 0.0,
+            animations: Default::default(),
             latest_tick,
+            last_focus: None,
         })
     }
 
@@ -177,12 +177,10 @@ impl RemoteClientSession {
         walk: Option<crate::protocol::WalkPose>,
         resources: &Arc<ResourceCatalog>,
         crops: &Arc<CropCatalog>,
-        mut before_delta: impl FnMut(&GameWorld),
     ) -> Option<GameWorld> {
         if self.state == ConnectionState::Disconnected {
             return None;
         }
-        self.pose_age += dt;
         world.advance_remote_reactions(dt);
         let mut rebuilt_world = None;
 
@@ -206,6 +204,7 @@ impl RemoteClientSession {
                         }
                     };
                     world.viewer = self.local_player_id;
+                    self.animations.clear();
                     self.citizen_index.rebuild(&world.citizens, |c| c.id);
                     rebuilt_world = Some(world);
                 }
@@ -238,21 +237,28 @@ impl RemoteClientSession {
                         break;
                     }
                 }
+                ServerPacket::Players(players) => {
+                    let target = rebuilt_world.as_mut().unwrap_or(&mut *world);
+                    target.players = players;
+                    if let Some(host) = target.players.iter().find(|p| p.is_host) {
+                        target.town_name.clone_from(&host.town_name);
+                        target.camp_center = Vec3::from(host.camp_center);
+                    }
+                }
+                ServerPacket::Idle { tick, walkers, rtt_ms } => {
+                    let target = rebuilt_world.as_mut().unwrap_or(&mut *world);
+                    target.walkers = walkers;
+                    self.update_rtt(target, rtt_ms);
+                    frame_seen = Some(tick);
+                }
                 ServerPacket::TickUpdates(updates) => {
-                    Self::apply_updates(rebuilt_world.as_mut().unwrap_or(&mut *world), *updates);
+                    self.apply_updates(rebuilt_world.as_mut().unwrap_or(&mut *world), *updates);
                 }
                 ServerPacket::TickDelta(delta) => {
                     controls_changed = true;
-                    let Some(&season) = Season::ALL.get(delta.season_idx as usize) else {
-                        self.last_error = Some(lang::tr("net.client.online_update_season_number_invalid").into());
-                        self.disconnect();
-                        break;
-                    };
                     let target = rebuilt_world.as_mut().unwrap_or(&mut *world);
-                    before_delta(target);
                     frame_seen = Some(delta.server_tick);
-                    self.apply_tick_delta(target, *delta, season);
-                    self.pose_age = 0.0;
+                    self.apply_tick_delta(target, *delta);
                 }
                 ServerPacket::WorldDomainSync { rev, changes } => {
                     let world = rebuilt_world.as_mut().unwrap_or(&mut *world);
@@ -291,9 +297,11 @@ impl RemoteClientSession {
             }
         }
 
-        //处理完本帧所有变更后只确认最新画面，镜头和漫步姿态随确认一起上报。
+        //确认最新画面。镜头中心只在移动时交给房主裁剪附近实体。
         if let Some(tick) = frame_seen && self.state == ConnectionState::Connected {
-            let _ = self.tx_out.send(ClientPacket::FrameSeen { tick, focus: camera_target.to_array(), walk });
+            let focus = (self.last_focus != Some(camera_target)).then(|| camera_target.to_array());
+            self.last_focus = Some(camera_target);
+            let _ = self.tx_out.send(ClientPacket::FrameSeen { tick, focus, walk });
         }
         if controls_changed {
             self.inputs.replay(rebuilt_world.as_mut().unwrap_or(world));
@@ -301,9 +309,12 @@ impl RemoteClientSession {
         rebuilt_world
     }
 
-    //网络姿态按相邻快照插值，断流时停在最后确认的位置。
-    pub fn pose_fraction(&self) -> f32 {
-        (self.pose_age / crate::protocol::SNAPSHOT_SECS).min(1.0)
+    //延迟独立于城镇资料，按玩家编号匹配重连后的房间成员。
+    fn update_rtt(&mut self, world: &mut GameWorld, rtt: [u16; sh_sim::MAX_TOWNS]) {
+        for player in &mut world.players {
+            if let Some(&ms) = rtt.get(player.player_id as usize) { player.rtt_ms = ms; }
+        }
+        self.rtt_ms = rtt[self.local_player_id as usize];
     }
 
     //只有房间实际使用的城镇会收到更新，复用未变动的日记。
@@ -313,78 +324,39 @@ impl RemoteClientSession {
             let previous = world.towns.get_mut(owner as usize).ok_or(lang::tr("net.client.online_updated_town_number_invalid"))?;
             town.story.visits.sync_dragon_gate(&previous.story.visits, &mut world.terrain);
             if owner == world.viewer && !previous.same_scouting(&town) { world.spatial.layout.sight += 1; }
-            if d.reuse_journal & (1 << owner) != 0 {
-                town.journal = std::mem::take(&mut previous.journal);
-            }
+            town.journal = std::mem::take(&mut previous.journal);
             *previous = town;
         }
-        world.town_progression = d.town_progression;
-        world.mp_settings = d.mp_settings;
         world.sync_remote_camp_layouts(&d.enemy_camps, &d.campaigns);
         world.enemy_camps = d.enemy_camps;
         world.campaigns = d.campaigns;
-        world.bulletins = d.bulletins;
         world.traders = d.traders;
-        world.pending_trades = d.pending_trades;
         if let Some(roster) = d.citizen_roster {
-            self.apply_citizen_roster(world, roster);
+            self.apply_citizen_roster(world, roster, d.complete_roster);
         }
         Ok(())
     }
 
     //按发送顺序应用一次性变更，跳过旧画面时也不能遗漏。
-    fn apply_updates(world: &mut GameWorld, updates: TickUpdates) {
-        world.events.extend(updates.events);
-        for (cell, mat_u8, mass, color) in updates.voxel_diffs {
-            let c = IVec3::from_array(cell);
-            sh_sim::hydrology::apply_voxel_level(world, c, VoxelMaterial::from_u8(mat_u8), mass);
-            world.terrain.set_landmark_color(c, color);
+    fn apply_updates(&mut self, world: &mut GameWorld, updates: TickUpdates) {
+        if let Some(date) = updates.date { date.apply(world); }
+        if let Some(weather) = updates.weather { world.weather_events = (*weather).into(); }
+        if let Some(town) = updates.town {
+            if let Some(list) = town.bulletins { world.bulletins = list; }
+            if let Some(offers) = town.trades { world.pending_trades = offers; }
+            if let Some(journal) = town.journal { world.town_mut(self.local_player_id).journal = journal; }
+            for (id, page) in town.pages {
+                if let Some(i) = self.citizen_index.get(id) { world.citizens[i].journal.latest = page; }
+            }
+            if let Some(settings) = town.settings { world.mp_settings = settings; }
+            if let Some(city) = town.progression { world.town_progression = city; }
         }
-    }
-
-    //先接住旧快照中的飞行命中目标，再替换本轮的单位与事件。
-    fn apply_tick_delta(&mut self, world: &mut GameWorld, d: TickDeltaPacket, season: Season) {
-        world.replace_remote_creatures(d.hostiles, d.wild_critters, &d.updates.events);
-        Self::apply_updates(world, d.updates);
-        world.sim_time = d.sim_time;
-        world.tick_count = d.tick_count;
-        world.is_camp_placed = d.is_camp_placed;
-        world.calendar.elapsed_days = d.calendar_elapsed_days;
-        world.calendar.day_in_year = d.calendar_day_in_year % 84;
-        world.calendar.year = d.calendar_year.max(1000);
-        world.calendar.month = d.calendar_month.clamp(1, 12);
-        world.calendar.day = d.calendar_day_of_month.clamp(1, 7);
-        world.calendar.set_hour(d.calendar_hour);
-        world.season = season;
-        world.weather = WeatherKind::from_index(d.weather_idx);
-        world.weather_forecast = d.weather_forecast.map(WeatherKind::from_index);
-        world.paused = d.paused;
-        world.time_scale = d.time_scale;
-        world.gold = d.gold;
-        world.weather_events = d.weather_events;
-        world.players = d.players;
-        world.walkers = d.walkers;
-        if let Some(player) = world.players.iter().find(|p| p.player_id == self.local_player_id) {
-            self.rtt_ms = player.rtt_ms;
-        }
-        if let Some(host) = world.players.iter().find(|p| p.is_host) {
-            world.town_name.clone_from(&host.town_name);
-            world.camp_center = glam::Vec3::from(host.camp_center);
-        }
-        world.projectiles = d.projectiles;
-        world.travelers = d.travelers;
-        world.livestock = d.livestock;
-        world.signal_pings = d.signal_pings;
-
-        //客机只需终点区分赶路与到达，实际移动由房主结算。
-        for pose in d.poses {
+        self.animations.extend(updates.animations);
+        for pose in updates.citizens {
             if let Some(i) = self.citizen_index.get(pose.id) {
                 let c = &mut world.citizens[i];
-                c.pos = pose.pos();
-                c.yaw = pose.yaw();
                 c.path.clear();
                 c.path.extend(pose.path_end);
-                let anim = AnimState::from_u8(pose.anim_q);
                 if let Some((id, mode)) = pose.arrows
                     && let Some(item) = &mut c.gear.slots[sh_sim::GearSlot::Accessory as usize]
                     && item.resource == id
@@ -408,28 +380,97 @@ impl RemoteClientSession {
                 }
                 c.held_tool = pose.tool;
                 c.carrying_reserve = pose.parcel;
-                let elapsed = if world.paused { 0.0 } else { crate::protocol::SNAPSHOT_SECS * world.time_scale };
-                c.set_anim(anim, false);
-                c.anim_time = pose.anim_time;
                 c.bubble = pose.bubble;
                 c.conversation = pose.conversation;
-                c.prev_anim_time += elapsed;
-                c.anim_blend = (c.anim_blend + elapsed / 0.14).min(1.0);
                 c.hp = pose.hp;
-                c.food_energy = pose.food_energy;
-                c.happiness = pose.happy_pct as f32;
-                c.sleepiness = pose.sleepiness;
                 c.teleport_day = pose.teleport_day;
                 crate::protocol::NetCare::apply(pose.care, c, world.resources.max_guts());
             }
         }
+        world.events.extend(updates.events);
+        for (cell, mat_u8, mass, color) in updates.voxel_diffs {
+            let c = IVec3::from_array(cell);
+            sh_sim::hydrology::apply_voxel_level(world, c, VoxelMaterial::from_u8(mat_u8), mass);
+            world.terrain.set_landmark_color(c, color);
+        }
     }
 
-    //权威名册包含离开和新增居民，重建的索引供后续高频姿态包复用。
-    fn apply_citizen_roster(&mut self, world: &mut GameWorld, roster: Vec<NetCitizenMeta>) {
-        self.citizen_index.rebuild(&roster, |m| m.id);
-        world.citizens.retain(|c| self.citizen_index.get(c.id).is_some());
-        self.citizen_index.rebuild(&world.citizens, |c| c.id);
+    //先接住旧快照中的飞行命中目标，再替换本轮的单位与事件。
+    fn apply_tick_delta(&mut self, world: &mut GameWorld, d: TickDeltaPacket) {
+        let elapsed = d.tick_count.saturating_sub(world.tick_count) as f32 * sh_sim::calendar::FIXED_TICK_DT;
+        let hostiles = d.hostiles.apply(&mut world.hostiles, elapsed);
+        match d.animals {
+            AnimalUpdate::Roster(wild, herd) => {
+                world.replace_remote_creatures(hostiles, wild, &d.updates.events);
+                world.livestock = herd;
+            }
+            AnimalUpdate::Motion(poses) => {
+                let wild = std::mem::take(&mut world.wild_critters);
+                world.replace_remote_creatures(hostiles, wild, &d.updates.events);
+                let wild = world.wild_critters.iter_mut().map(|a| (&mut a.pos, &mut a.yaw, &mut a.anim_time, &mut a.moving));
+                let herd = world.livestock.iter_mut().map(|a| (&mut a.pos, &mut a.yaw, &mut a.anim_time, &mut a.moving));
+                let mut poses = poses.into_iter().peekable();
+                for (i, (pos, yaw, time, moving)) in wild.chain(herd).enumerate() {
+                    let Some((_, (p, angle, active), t)) = poses.next_if(|row| row.0 == i) else {
+                        *time += elapsed;
+                        continue;
+                    };
+                    *pos = p.map(|v| v as f32 / 16.0);
+                    *yaw = angle as f32 / 255.0 * std::f32::consts::TAU;
+                    *time = t;
+                    *moving = active;
+                }
+            }
+        }
+        self.apply_updates(world, d.updates);
+        world.sim_time = d.sim_time;
+        world.tick_count = d.tick_count;
+        world.is_camp_placed = d.is_camp_placed;
+        world.calendar.set_hour(d.calendar_hour);
+        world.paused = d.paused;
+        world.time_scale = d.time_scale;
+        world.gold = d.gold;
+        world.walkers = d.walkers;
+        self.update_rtt(world, d.rtt_ms);
+        world.projectiles = d.projectiles;
+        world.travelers = d.travelers;
+        world.signal_pings = d.signal_pings;
+
+        //任务切换已随可靠变更应用，进度条只读取本帧对应的数值。
+        for (id, value) in d.progress {
+            if let Some(i) = self.citizen_index.get(id)
+                && let Some(progress) = crate::protocol::activity_progress(&mut world.citizens[i].task) {
+                *progress = value;
+            }
+        }
+
+        //位置始终取最新帧，连续动作使用最近一次可靠送达的起手时刻。
+        for pose in d.poses {
+            let id = pose.0;
+            if let Some(i) = self.citizen_index.get(id) {
+                let c = &mut world.citizens[i];
+                c.pos = pose.pos();
+                c.yaw = pose.yaw();
+                if let Some(&anchor) = self.animations.get(&id) {
+                    let time = anchor.at(d.tick_count);
+                    let state = AnimState::from_u8(anchor.state);
+                    c.set_anim(state, c.anim_state == state && time + 0.016 < c.anim_time);
+                    c.anim_time = time;
+                }
+                c.prev_anim_time += elapsed;
+                c.anim_blend = (c.anim_blend + elapsed / 0.14).min(1.0);
+            }
+        }
+    }
+
+    //只有完整名册才能移除居民。分组校正复用已有的编号索引。
+    fn apply_citizen_roster(&mut self, world: &mut GameWorld, roster: Vec<NetCitizenMeta>, complete: bool) {
+        if complete {
+            self.citizen_index.rebuild(&roster, |m| m.id);
+            self.animations.retain(|id, _| self.citizen_index.get(*id).is_some());
+            world.citizens.retain(|c| self.citizen_index.get(c.id).is_some());
+            self.citizen_index.rebuild(&world.citizens, |c| c.id);
+        }
         for meta in roster {
             let Some(i) = self.citizen_index.get(meta.id) else {
                 self.citizen_index.insert(meta.id, world.citizens.len());
@@ -467,13 +508,17 @@ impl RemoteClientSession {
                 c.extra_traits = meta.extra_traits;
             }
             c.thoughts = meta.thoughts;
-            c.journal.latest = meta.journal_page;
+            if c.owner != self.local_player_id { c.journal.latest = None; }
             c.task = meta.task;
             c.path.clear();
             c.path.extend(meta.path_end);
             c.promotion_order = meta.promotion_order;
             c.social_satisfaction = meta.social_satisfaction;
             c.morale_target = meta.morale_target;
+            //饱食、心情和困意随名册校正，不占用每次移动的带宽。
+            c.food_energy = meta.food_energy;
+            c.happiness = meta.happiness;
+            c.sleepiness = meta.sleepiness;
             c.move_speed = meta.move_speed;
             c.appearance_id = meta.appearance_id;
             c.golem = meta.golem;
@@ -511,21 +556,15 @@ pub fn apply_world_snapshot(
     crops: Arc<CropCatalog>,
 ) -> Result<GameWorld, String> {
     let cfg = EmbarkConfig::from_snapshot(snap.world_seed, snap.town_name, snap.landing_norm, snap.map_options,
-        snap.kingdom_idx, snap.biome_idx, snap.game_mode_idx, snap.season_idx, &resources)?;
+        snap.kingdom_idx, snap.biome_idx, snap.game_mode_idx, snap.date.season as u8, &resources)?;
 
     let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops)?;
     world.sim_time = snap.sim_time;
     world.tick_count = snap.tick_count;
     world.gold = snap.gold;
     world.is_camp_placed = snap.is_camp_placed;
-    world.calendar.elapsed_days = snap.calendar_elapsed_days;
-    world.calendar.day_in_year = snap.calendar_day_in_year % 84;
-    world.calendar.year = snap.calendar_year.max(1000);
-    world.calendar.month = snap.calendar_month.clamp(1, 12);
-    world.calendar.day = snap.calendar_day_of_month.clamp(1, 7);
+    snap.date.apply(&mut world);
     world.calendar.set_hour(snap.calendar_hour);
-    world.weather = WeatherKind::from_index(snap.weather_idx);
-    world.weather_forecast = snap.weather_forecast.map(WeatherKind::from_index);
     world.paused = snap.paused;
     world.time_scale = snap.time_scale;
     world.mp_settings = snap.mp_settings;
@@ -540,7 +579,7 @@ pub fn apply_world_snapshot(
     world.wild_critters = snap.wild_critters;
     world.travelers = snap.travelers;
     world.traders = snap.traders;
-    world.weather_events = snap.weather_events;
+    world.weather_events = snap.weather.into();
     world.towns = snap.towns;
     world.town_progression = snap.town_progression;
     world.bulletins = snap.bulletins;

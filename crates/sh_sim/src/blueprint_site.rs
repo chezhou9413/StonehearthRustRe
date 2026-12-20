@@ -100,6 +100,25 @@ impl GameWorld {
         self.submit_blueprint(owner, None, bp, origin, BlueprintMode::Plan)
     }
 
+    //剧情战损保留原址与实际仍在使用的配件，拆出的成品和返料先抵扣重建费用。
+    pub(crate) fn rebuild_destroyed_site(&mut self, id: u32) -> Result<(), String> {
+        let Some(site) = self.building(id).filter(|s| s.phase == crate::ConstructionPhase::Completed) else { return Ok(()) };
+        let (owner, origin) = (site.owner, site.origin);
+        let mut bp = site.to_blueprint();
+        let fixtures: std::collections::HashMap<_, _> = self.furniture.iter()
+            .filter(|f| f.building_id == Some(id) && !f.should_restock && !self.fixture_relocating(f.id))
+            .map(|f| (f.cell, &f.uri)).collect();
+        bp.fixtures.retain_mut(|slot| {
+            let Some(uri) = fixtures.get(&(origin + slot.local_pos)) else { return false };
+            slot.uri.clone_from(uri);
+            true
+        });
+        self.remove_building(id);
+        let site_id = self.submit_blueprint(owner, None, &bp, origin, BlueprintMode::Start { auto_queue: false })?;
+        let plan = self.craft_plan(owner, &crate::CraftRequest::Build { site_id, town: false })?;
+        self.apply_craft_plan(owner, plan)
+    }
+
     //放置、改图和直接开工共用一次校验与一次回执，失败时保留原设计。
     pub fn submit_blueprint(&mut self, owner: u8, replace: Option<u32>, bp: &CompiledBlueprint,
         origin: IVec3, mode: BlueprintMode) -> Result<u32, &'static str> {

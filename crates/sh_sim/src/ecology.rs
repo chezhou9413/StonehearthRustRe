@@ -466,7 +466,7 @@ pub struct TownUpgradeChoiceSpec {
 }
 
 //城镇等级（Tier 1 营地 -> Tier 2 小镇 -> Tier 3 宏伟城邦）
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TownProgression {
     pub tier: u8,
     pub shrine_blessing: String,
@@ -660,7 +660,7 @@ pub enum BulletinKind {
     Reembark,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BulletinItem {
     pub recipient: Option<u8>,
     pub id: u32,

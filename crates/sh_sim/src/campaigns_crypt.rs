@@ -107,7 +107,7 @@ impl GameWorld {
                 custom_name: None, anim_time: 0.0, moving: false, attack_anim_timer: 0.0, melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(),
                 template: Some(group.template.clone()), guard: Some(crate::combat::Guard { leash: group.leash, leave }),
                 armor, stats, buffs: Default::default(),
-                carried_loot: None, defeated_by: None, swing_count: 0, patrol_timer: 0.0, repath_timer: 0.0,
+                carried_loot: None, defeated_by: None, swing_count: 0, patrol_timer: 0.0, retreat_goal: None, repath_timer: 0.0,
                 path: Default::default(),
             });
         }

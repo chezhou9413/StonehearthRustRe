@@ -168,7 +168,7 @@ impl GameWorld {
             let t = &mut self.campaigns.titan.tentacles[i];
             if !t.resolved {
                 match t.target {
-                    Target::Building(id) if !self.buildings.iter().any(|b| b.id == id) => {
+                    Target::Building(id) if !self.buildings.iter().any(|b| b.id == id && b.phase == crate::ConstructionPhase::Completed) => {
                         t.target = Target::LostBuilding;
                         t.resolved = true;
                     }
@@ -204,8 +204,11 @@ impl GameWorld {
                     t.resolved = true;
                     let pos = t.pos;
                     let title = lang::message("sim.campaigns_titan.destroyed_hands_city", &[format_args!("{}", t.target_name)]);
-                    self.remove_building(id);
-                    self.titan_alert(self.campaigns.titan.owner, title, "i18n(sim.campaigns_titan.clearing_remaining_tentacles_will_still)".into(), pos);
+                    let message = match self.rebuild_destroyed_site(id) {
+                        Ok(()) => "i18n(sim.campaigns_titan.clearing_remaining_tentacles_will_still)".into(),
+                        Err(reason) => lang::message("sim.campaigns_titan.rebuild_blocked", &[format_args!("{reason}")]),
+                    };
+                    self.titan_alert(self.campaigns.titan.owner, title, message, pos);
                 }
                 Target::LostBuilding => {}
             }

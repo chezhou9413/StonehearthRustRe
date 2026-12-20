@@ -39,7 +39,7 @@ pub enum ConnectionState {
 }
 
 //房主可以调整的房间选项。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MultiplayerSettings {
     pub allow_remote_connections: bool,
     pub max_players: u8,
@@ -61,7 +61,7 @@ impl Default for MultiplayerSettings {
 }
 
 //房间成员及其城镇摘要。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConnectedPlayer {
     pub player_id: PlayerId,
     pub display_name: String,
@@ -136,7 +136,7 @@ pub struct MapSignalPing {
 }
 
 //记录交易双方各自的报价。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayerTradeOffer {
     pub id: u32,
     pub from_player: PlayerId,

@@ -118,7 +118,7 @@ impl GameWorld {
         }
         if paths.is_empty() { return; }
         let results: Vec<_> = paths.par_iter().map(|&(i, area, start, at)| {
-            (i, start, at, area.path(&self.terrain, start, at, true))
+            (i, start, at, area.path(self, start, at, true))
         }).collect();
         for (i, start, at, path) in results {
             let m = &mut self.hostiles[i];

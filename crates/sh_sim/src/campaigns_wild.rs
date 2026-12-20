@@ -66,7 +66,8 @@ impl GameWorld {
     //第一层包含空事件。第二层只在符合活动数量要求的分支之间抽签。
     fn choose_wild(&mut self, owner: u8, rules: &Rules, worth: u32) {
         let [mut basic, mut advanced, empty] = rules.weights;
-        if self.calendar.elapsed_days.saturating_sub(self.town(owner).story.settled_day) < rules.days && self.town_military_strength(owner) < rules.military { basic = 0; }
+        //原版天数读取世界日历，军力和财富才按遭遇所属的城镇计算。
+        if self.calendar.elapsed_days < rules.days && self.town_military_strength(owner) < rules.military { basic = 0; }
         if worth < rules.worth { advanced = 0; }
         let roll = self.loot_count([1, basic + advanced + empty]);
         if roll > basic + advanced { return; }
@@ -216,8 +217,7 @@ impl Live {
         if world.sim_time < self.sortie_at { return; }
         self.sortie_at = world.wild_due(rules.interval.map(|h| (h * modifier).round()), false);
         let available: Vec<_> = rules.missions.iter().enumerate().filter(|(_, (clock, raid))| {
-            (clock.is_none() || self.night.is_none()) && !raid.denied_hours.is_some_and(|[from, to]|
-                (from as f32..to as f32).contains(&world.calendar.hour))
+            (clock.is_none() || self.night.is_none()) && !raid.denied_hours.is_some_and(|hours| world.calendar.in_encounter_hours(hours))
         }).collect();
         if available.is_empty() { return; }
         let (index, (clock, _)) = available[world.loot_count([0, available.len() as u32 - 1]) as usize];

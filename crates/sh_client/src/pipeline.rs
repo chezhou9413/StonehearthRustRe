@@ -1,7 +1,5 @@
 use crate::mesh::{InstanceRaw, VoxelVertex};
 
-pub const SHADOW_MAP_SIZE: u32 = 2048;
-
 //水面和屏幕空间遮蔽直接读取不透明场景的深度。
 pub fn create_depth_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
@@ -20,13 +18,13 @@ pub fn create_depth_texture(device: &wgpu::Device, width: u32, height: u32) -> w
     })
 }
 
-// 创建太阳方向光阴影深度贴图视图
-pub fn create_shadow_texture(device: &wgpu::Device) -> wgpu::TextureView {
+//按玩家选定的精度创建太阳方向光阴影贴图。
+pub fn create_shadow_texture(device: &wgpu::Device, size: u32) -> wgpu::TextureView {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("sun_shadow_map"),
         size: wgpu::Extent3d {
-            width: SHADOW_MAP_SIZE,
-            height: SHADOW_MAP_SIZE,
+            width: size,
+            height: size,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -168,25 +166,26 @@ pub fn create_water_pipeline(
     })
 }
 
-// 创建实例化主体素场景管线
+//主场景和镜像共用实例数据，沿水面翻转后将正面绕序一并反转。
 pub fn create_main_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
+    mirrored: bool,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("main_voxel_pipeline"),
+        label: Some(if mirrored { "mirror_voxels" } else { "main_voxel_pipeline" }),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some("vs_main"),
+            entry_point: Some(if mirrored { "vs_mirror" } else { "vs_main" }),
             buffers: &[VoxelVertex::desc(), InstanceRaw::desc()],
             compilation_options: Default::default(),
         },
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some("fs_main"),
+            entry_point: Some(if mirrored { "fs_mirror" } else { "fs_main" }),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
                 blend: Some(wgpu::BlendState::REPLACE),
@@ -196,7 +195,7 @@ pub fn create_main_pipeline(
         }),
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
-            front_face: wgpu::FrontFace::Ccw,
+            front_face: if mirrored { wgpu::FrontFace::Cw } else { wgpu::FrontFace::Ccw },
             cull_mode: Some(wgpu::Face::Back),
             ..Default::default()
         },

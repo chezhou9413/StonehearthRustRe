@@ -166,7 +166,7 @@ impl GameWorld {
         self.towns[owner as usize].story.tribute.parties = parties;
     }
 
-    //撤离按任务规定的近距离警戒范围找出口，四周封死时保留原地等待清理。
+    //撤离优先走出各城镇的共享视野，四周封死时等道路恢复。
     pub(super) fn raid_exit(&mut self, owner: u8, cell: IVec3, rules: &Rules) -> IVec3 {
         let [min, max] = rules.orders.depart_range.map(i32::from);
         let mut nearby = None;
@@ -175,6 +175,7 @@ impl GameWorld {
             let goal = Vec3::from_array(pos).floor().as_ivec3();
             if !self.topology.are_connected(cell, goal) { continue; }
             let point = Vec3::from_array(pos);
+            if !self.terrain_visible(point) { return goal; }
             if !self.citizens.iter().any(|c| c.owner == owner && !c.is_incapacitated()
                 && c.pos.distance_squared(point) <= rules.orders.sight_radius.powi(2)
                 && self.terrain.has_line_of_sight(c.pos + Vec3::Y, point + Vec3::Y)) { return goal; }
@@ -237,7 +238,8 @@ impl Party {
             let goal = world.raid_exit(owner, cell, rules);
             m.direct(&mut world.hostiles[hi], goal);
         }
-        if m.goal != cell && world.sim_time < cleanup { return true; }
+        if m.goal != cell && world.sim_time < cleanup && world.hostiles[hi].retreat_goal.is_none() { return true; }
+        if world.awaiting_departure(hi, owner) { return true; }
         let unit = world.hostiles.swap_remove(hi);
         world.enemy_memory.remove(&unit.id);
         world.events.push(crate::SimEvent::GoblinDeparted { pos });

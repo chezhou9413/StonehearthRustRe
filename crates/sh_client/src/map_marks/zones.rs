@@ -33,36 +33,43 @@ fn cell_edges(cell: IVec3, mut same: impl FnMut(IVec3) -> bool) -> u32 {
 
 //区域边界只从真实顶面画一次，悬停、选中与常显复用同一份几何。
 pub fn zone_marks(
-    marks: &mut MapMarks, world: &GameWorld, frustum: &Frustum, cut: &MiningCut,
+    marks: &mut MapMarks, cells: &mut HashMap<IVec3, (SelectedTarget, Paint)>,
+    world: &GameWorld, frustum: &Frustum, cut: &MiningCut,
     buildings: &crate::terrain_vision::BuildingCut,
     paint_for: impl Fn(SelectedTarget, [u8; 3]) -> Option<Paint>,
 ) {
-    let mut cells = HashMap::new();
+    //只为视野内的格子和相邻一圈计算边线，镜头外的城镇不进入哈希表。
+    cells.clear();
+    let visible = |cell: IVec3| frustum.intersects_sphere(cell.as_vec3() + Vec3::splat(0.5), 2.5)
+        && cut.supports_zone_mark(cell - IVec3::Y);
     for s in &world.stockpile_slots {
         let zone = SelectedTarget::StockpileZone(s.zone_id);
-        if let Some(paint) = paint_for(zone, STOCK) && !buildings.hidden(world, s.cell - IVec3::Y) {
+        if let Some(paint) = paint_for(zone, STOCK) && visible(s.cell) && !buildings.hidden(world, s.cell - IVec3::Y) {
             cells.insert(s.cell, (zone, paint));
         }
     }
     for p in &world.farm_plots {
         let zone = SelectedTarget::FarmZone(p.zone_id);
-        if let Some(paint) = paint_for(zone, FARM) { cells.insert(p.cell, (zone, paint)); }
+        if let Some(paint) = paint_for(zone, FARM) && visible(p.cell) { cells.insert(p.cell, (zone, paint)); }
     }
     let pastures = world.pasture_zones.iter().map(|s| (SelectedTarget::PastureZone(s.id),
         IVec2::from_array(s.min_xz), IVec2::from_array(s.max_xz), s.center.y, PASTURE));
     let traps = world.trapping_zones.iter().map(|s| (SelectedTarget::TrappingZone(s.id), s.min_xz, s.max_xz, s.floor_y, TRAP));
     for (zone, min, max, y, rgb) in pastures.chain(traps) {
         let Some(paint) = paint_for(zone, rgb) else { continue; };
+        let lo = IVec3::new(min.x, y, min.y).as_vec3() - Vec3::splat(2.0);
+        let hi = IVec3::new(max.x, y, max.y).as_vec3() + Vec3::splat(3.0);
+        if !frustum.intersects_aabb(lo, hi) { continue; }
         for z in min.y..=max.y {
             for x in min.x..=max.x {
-                if world.terrain.surface_y(x, z) == Some(y - 1) {
-                    cells.insert(IVec3::new(x, y, z), (zone, paint));
+                let cell = IVec3::new(x, y, z);
+                if visible(cell) && world.terrain.surface_y(x, z) == Some(y - 1) {
+                    cells.insert(cell, (zone, paint));
                 }
             }
         }
     }
-    cells.retain(|cell, _| cut.supports_zone_mark(*cell - IVec3::Y));
-    for (&cell, &(id, paint)) in &cells {
+    for (&cell, &(id, paint)) in cells.iter() {
         if !frustum.intersects_sphere(cell.as_vec3() + Vec3::splat(0.5), 1.5) { continue; }
         let edges = cell_edges(cell, |n| cells.get(&n).is_some_and(|&(other, _)| other == id));
         let at = IVec2::new(cell.x, cell.z);

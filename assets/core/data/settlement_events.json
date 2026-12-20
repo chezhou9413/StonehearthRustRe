@@ -1,11 +1,3 @@
 {
-  "nodes": [
-    {
-      "id": "settlement:daily_encounter",
-      "min_day": 2,
-      "repeat_days": 1,
-      "requires_conflict": true,
-      "action": { "type": "encounter" }
-    }
-  ]
+  "nodes": []
 }

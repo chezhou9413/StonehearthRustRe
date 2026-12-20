@@ -349,7 +349,9 @@ pub fn build_citizen_variant(
             let mut eyes = assets
                 .load_qb(&format!("stonehearth/entities/humans/{gdir}/eyes.qb"))
                 .map_err(|e| lang::trf("client.citizen_models.failed_load_human_eyes", &[format_args!("{e}")]))?;
-            let mut hair = if key.covered_hair { None } else {
+            //职业服装也可能自带帽子，按实际穿戴的模型决定是否显示发型。
+            let has_hat = outfit_opt.as_ref().is_some_and(|outfit| outfit.matrices.iter().any(|m| m.name == "hat"));
+            let mut hair = if key.covered_hair || has_hat { None } else {
                 spec.hair_model_path().and_then(|p| assets.load_qb(p).ok())
             };
             //华丽胡须取代普通胡型，沿用该居民的发色映射。

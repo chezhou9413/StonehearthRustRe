@@ -5,6 +5,7 @@ use sh_sim::nav::FastIdMap;
 
 mod flight;
 mod ghosts;
+mod remote;
 pub(crate) use flight::FlightPose;
 
 //将低落的两档和愉快的两档分别映射到同一套动作和脚步声。
@@ -169,6 +170,7 @@ pub(crate) struct BenchMotion {
 pub struct RenderMotion {
     ghosts: [Option<Pose>; sh_sim::MAX_TOWNS],
     previous: FastIdMap<Pose>,
+    remote: remote::Playback,
     previous_flights: FastIdMap<Vec3>,
     launch_points: FastIdMap<(Vec3, f32)>,
     flight_turns: FastIdMap<Vec<(Vec3, f32)>>,
@@ -232,11 +234,8 @@ impl RenderMotion {
         self.crafts.get(&id)?.1
     }
 
-    //在推进下一模拟步或应用网络增量前采样，实体增删按唯一编号匹配。
-    pub fn capture(&mut self, world: &GameWorld) {
-        let _timing = sh_assets::profile::function(concat!(module_path!(), "::capture"));
-        self.previous_time = Some(world.sim_time);
-        let prev = &mut self.previous;
+    //单机和客机都只缓存画面需要的姿态，实体增删按唯一编号匹配。
+    fn poses(world: &GameWorld, prev: &mut FastIdMap<Pose>, flights: &mut FastIdMap<Vec3>) {
         prev.clear();
         prev.extend(world.citizens.iter().map(|c| (c.id, Pose::citizen(c))));
         prev.extend(world.travelers.iter().map(|t| (t.id, Pose::traveler(t))));
@@ -244,16 +243,24 @@ impl RenderMotion {
         prev.extend(world.hostiles.iter().map(|m| (m.id, Pose::hostile(m))));
         prev.extend(world.wild_critters.iter().map(|a| (a.id, Pose::moving(a.pos, a.yaw, a.anim_time, a.moving))));
         prev.extend(world.livestock.iter().map(|a| (a.id, Pose::moving(a.pos, a.yaw, a.anim_time, a.moving))));
+        flights.clear();
+        flights.extend(world.projectiles.iter().map(|p| (p.id, Vec3::from_array(p.pos))));
+    }
+
+    //在推进下一模拟步前采样。
+    pub fn capture(&mut self, world: &GameWorld) {
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::capture"));
+        self.previous_time = Some(world.sim_time);
+        Self::poses(world, &mut self.previous, &mut self.previous_flights);
         //出手恰好落在步末时，下一帧可能连走多步。保留尚未显示的起点供拖尾接续。
         if let Some(time) = self.last_effect_time {
             self.launch_points.retain(|_, (_, at)| *at >= time);
         }
-        self.previous_flights.clear();
-        self.previous_flights.extend(world.projectiles.iter().map(|p| (p.id, Vec3::from_array(p.pos))));
     }
 
     //火光、场景着色与角色使用同一条显示时间线。
     pub fn display_time(&self, now: f32) -> f32 {
+        let now = self.remote.end_time().unwrap_or(now);
         self.previous_time.map_or(now, |old| old + (now - old) * self.fraction)
     }
 
@@ -266,10 +273,12 @@ impl RenderMotion {
     //紧急解困直接跳到终点，短距离也不做行走插值。
     pub fn snap(&mut self, id: u32) {
         self.previous.remove(&id);
+        self.remote.snap(id);
     }
 
     //沿最短角度转身，动作重启时从零开始，传送直接使用新位置。
     pub fn sample(&self, id: u32, now: Pose) -> Pose {
+        if let Some(pose) = self.remote.sample(id, &self.previous, self.fraction) { return pose; }
         self.interpolate(id, now, self.fraction)
     }
 
@@ -288,21 +297,27 @@ impl RenderMotion {
     }
 
     //角色与短暂停留的离场姿态沿用相同的转身和动作过渡。
-    fn interpolate(&self, id: u32, mut now: Pose, t: f32) -> Pose {
+    fn interpolate(&self, id: u32, now: Pose, t: f32) -> Pose {
         let Some(old) = self.previous.get(&id) else { return now; };
+        Self::blend(old, now, t, false)
+    }
+
+    //从已经显示的动作和朝向过渡到新的权威姿态。
+    fn blend(old: &Pose, mut now: Pose, t: f32, catching_up: bool) -> Pose {
         //交接动作已把伤员放到挂点，不能再从救援者脚边插值一次。
         if old.anim_state == AnimState::Carried && matches!(now.anim_state, AnimState::Sleep | AnimState::SleepFlat) {
             now.anim_blend = 1.0;
             return now;
         }
-        if old.pos.distance_squared(now.pos) > 64.0 { return now; }
+        let max_distance_sq = if catching_up { 256.0 } else { 64.0 };
+        if old.pos.distance_squared(now.pos) > max_distance_sq { return now; }
         now.pos = old.pos.lerp(now.pos, t);
         let turn = (now.yaw - old.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
         now.yaw = old.yaw + turn * t;
         //同一动作重新起手时，上一段的末帧才是过渡起点，不能沿用更早的混合进度。
         let restarted = now.anim_time < old.anim_time && now.prev_anim_state == old.anim_state && now.anim_blend < 1.0;
         let same = old.anim_state == now.anim_state && !restarted;
-        let time = if same && old.anim_time <= now.anim_time && (now.anim_time - old.anim_time) < 1.0 {
+        let time = if same && old.anim_time <= now.anim_time && (catching_up || now.anim_time - old.anim_time < 1.0) {
             old.anim_time
         } else if now.anim_time < 0.3 { 0.0 } else { now.anim_time };
         now.anim_time = time + (now.anim_time - time) * t;

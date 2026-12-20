@@ -169,6 +169,11 @@ impl GameCalendar {
         self.hour
     }
 
+    //遭遇的时段条件按游戏分钟比较，起止时刻都在区间内。
+    pub(crate) fn in_encounter_hours(&self, [from, to]: [u8; 2]) -> bool {
+        (u16::from(from) * 60..=u16::from(to) * 60).contains(&((self.hour * 60.0).floor() as u16))
+    }
+
     //开局当天记为第一天，跨月时继续累计。
     pub fn total_day(&self) -> u32 {
         self.elapsed_days + 1

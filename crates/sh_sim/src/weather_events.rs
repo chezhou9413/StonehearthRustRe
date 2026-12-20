@@ -9,7 +9,7 @@ use crate::calendar::{SIM_SECONDS_PER_HOUR, TICKS_PER_HOUR};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
-//存档和联机快照共用积雪、雷击时刻、彩虹位置与沙尘前沿。
+//存档保留天气模拟的全部时钟和已触发的警告。
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
 pub struct WeatherEvents {
     //当天和随后三天使用群系天气目录下标，零表示基础天气。
@@ -25,6 +25,32 @@ pub struct WeatherEvents {
     rainbow_pending: bool,
     pub rainbow: Option<Vec3>,
     pub sandstorm: Option<sandstorm::Sandstorm>,
+}
+
+//客机只使用天气变体、积雪和画面中的彩虹及沙带。
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WeatherView {
+    variants: [u8; 4],
+    snow: f32,
+    rainbow: Option<Vec3>,
+    storm: Option<([Option<Vec3>; 26], Vec3)>,
+}
+
+impl WeatherEvents {
+    //不发送雷击倒计时、牧场检查和低温伤害计时。
+    pub fn view(&self) -> WeatherView {
+        WeatherView { variants: self.variants, snow: self.snow_amount as f32, rainbow: self.rainbow,
+            storm: self.sandstorm.map(|s| (s.fronts, s.direction)) }
+    }
+}
+
+impl From<WeatherView> for WeatherEvents {
+    //客机只恢复可见效果，不推进气象模拟。
+    fn from(view: WeatherView) -> Self {
+        Self { variants: view.variants, snow_amount: f64::from(view.snow), rainbow: view.rainbow,
+            sandstorm: view.storm.map(|(fronts, direction)| sandstorm::Sandstorm::display(fronts, direction)),
+            ..Self::default() }
+    }
 }
 
 impl GameWorld {

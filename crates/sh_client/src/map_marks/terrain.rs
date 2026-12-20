@@ -66,35 +66,24 @@ impl MiningCut {
                 }
             }
         }
-        match (old_mode, mode) {
-            (TerrainMode::Underground(_), TerrainMode::Underground(_)) => {
-                dirty_neighbors(terrain, &old_shell, &self.shell)
-            }
-            (TerrainMode::Underground(_), _) | (_, TerrainMode::Underground(_)) => {
-                terrain.mark_all_dirty()
-            }
-            (old, new) => {
-                let limit = |mode| {
-                    if let TerrainMode::Slice(h) = mode {
-                        h
-                    } else {
-                        terrain.size_y() - 1
-                    }
-                };
-                let (a, b) = (limit(old), limit(new));
-                let side = CHUNK_SIZE as i32;
-                for y in
-                    (a.min(b) / side)..=((a.max(b) + 1) / side).min(terrain.chunks_y as i32 - 1)
-                {
-                    for z in 0..terrain.chunks_z as i32 {
-                        for x in 0..terrain.chunks_x as i32 {
-                            terrain.invalidate_chunk_mesh(IVec3::new(x, y, z));
-                        }
-                    }
-                }
-            }
+        //跨模式切换只替换渲染器里的剖面缓存，不破坏正常地表的网格。
+        if old_mode == mode { dirty_neighbors(terrain, &old_shell, &self.shell); }
+    }
+
+    //水平切层只需重建与切面相交的那一层分块，以下各层复用正常地形。
+    pub fn mode(&self) -> TerrainMode { self.mode }
+
+    //完整位于切面下方的分块连同顶部采样边界都没有被裁剪。
+    pub fn uses_base(&self, y: i32) -> bool {
+        match self.mode {
+            TerrainMode::Normal => true,
+            TerrainMode::Slice(h) => (y + 1) * CHUNK_SIZE as i32 <= h,
+            TerrainMode::Underground(_) => false,
         }
     }
+
+    //有挖掘预览的邻域即使完全埋藏也可能露出新表面。
+    pub fn has_designations(&self) -> bool { !self.masks.is_empty() }
 
     //返回当前水平切层最高可见的一格。
     pub fn clip_height(&self) -> Option<i32> {
@@ -149,10 +138,10 @@ impl MiningCut {
     }
 
     //消隐体素后沿用原有网格生成器计算真正露出的侧壁、坑底和环境遮蔽。
-    pub fn cut_samples(&self, base: IVec3, samples: &mut [VoxelMaterial]) {
+    pub fn cut_samples(&self, base: IVec3, samples: &mut [VoxelMaterial], view: bool) {
         let side = CHUNK_SIZE as i32;
         let size = side + 2;
-        match self.mode {
+        match if view { self.mode } else { TerrainMode::Normal } {
             TerrainMode::Slice(h) => {
                 let first = (h - base.y + 2).clamp(0, size);
                 samples[(first * size * size) as usize..].fill(VoxelMaterial::Air);

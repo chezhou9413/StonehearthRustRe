@@ -219,14 +219,12 @@ impl GameWorld {
         plan
     }
 
-    //开工和补单共用队列上限。单份图纸超过一张工单容量时分批追加。
+    //每批先排原料再排成品，前置单占用的空位也计入本城的工坊上限。
     pub(crate) fn enqueue_building_batches(&mut self, owner: u8, job: JobId, recipe_id: &str, batches: u32) -> u32 {
-        let slots = self.resources.workshop_rules().max_orders.saturating_sub(self.workshops[job.index()].count(owner));
         let mut left = batches;
-        for _ in 0..slots {
-            if left == 0 { break; }
+        while left > 0 {
             let count = left.min(MAX_BATCHES);
-            self.enqueue_craft_order(owner, job, recipe_id, CraftOrderMode::Make(count));
+            if self.queue_with_supplies(owner, job, recipe_id.to_owned(), CraftOrderMode::Make(count)).is_err() { break; }
             left -= count;
         }
         batches - left
@@ -241,7 +239,7 @@ impl GameWorld {
             .ok_or(lang::tr("sim.blueprint_restock.site_found_town"))?;
         if !site.can_restock() { return Err(lang::tr("sim.blueprint_restock.work_site_longer_receiving_payroll").into()); }
         let plan = self.restock_plan(site, town);
-        let overflow: u32 = plan.shortfalls.iter().filter(|g| g.full.is_some()).map(|g| g.count).sum();
+        let mut overflow: u32 = plan.shortfalls.iter().filter(|g| g.full.is_some()).map(|g| g.count).sum();
         if plan.orders.is_empty() {
             return Err(if overflow > 0 { lang::trf("sim.blueprint_restock.queue_full_committed_2", &[format_args!("{overflow}")]) }
                 else if plan.paused > 0 { lang::trf("sim.blueprint_restock.need_workshop_suspended_please_restore", &[format_args!("{}", plan.paused)]) }
@@ -249,12 +247,17 @@ impl GameWorld {
                 else if plan.incoming + plan.moving > 0 { lang::tr("sim.blueprint_restock.work_orders_materials_transit_filled").into() }
                 else { lang::tr("sim.blueprint_restock.existing_stock_sufficient_replenishments_require").into() });
         }
-        let count = plan.orders.len();
+        let mut count = 0;
         let mut batches = 0;
         for order in plan.orders {
-            batches += self.enqueue_building_batches(owner, order.job, &order.recipe_id, order.batches);
+            let queued = self.enqueue_building_batches(owner, order.job, &order.recipe_id, order.batches);
+            if queued > 0 { count += 1; }
+            batches += queued;
+            if queued < order.batches && let Some(recipe) = self.workshop_recipe(owner, order.job, &order.recipe_id) {
+                overflow += (order.batches - queued) * recipe.batch_units(order.item);
+            }
         }
-        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        if count == 0 { return Err(lang::trf("sim.blueprint_restock.queue_full_committed_2", &[format_args!("{overflow}")])); }
         let mut message = if town { lang::trf("sim.blueprint_restock.additional_site_sheet_batch", &[format_args!("{}", plan.sites), format_args!("{count}"), format_args!("{batches}")]) }
             else { lang::trf("sim.blueprint_restock.added_sheet_batch", &[format_args!("{count}"), format_args!("{batches}")]) };
         if overflow > 0 { message.push_str(&lang::trf("sim.blueprint_restock.queue_full_committed", &[format_args!("{overflow}")])); }

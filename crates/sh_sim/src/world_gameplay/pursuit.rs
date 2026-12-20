@@ -3,7 +3,7 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use super::{enemy_siege, ranged::AttackArea};
-use crate::{GameWorld, HostileUnit, pathfinder::find_path_hostile};
+use crate::{GameWorld, HostileUnit, VoxelWorld, pathfinder::{find_path_hostile, nearby_path}};
 
 //当步的追击意图。跨步只保留轮转位置，目标和站位随战况重新计算。
 pub(super) struct Route {
@@ -18,9 +18,28 @@ pub(super) struct Route {
 
 impl HostileUnit {
     //已处理请求按单位编号错开复查时间。
-    pub(super) fn schedule_repath(&mut self) {
+    pub(crate) fn schedule_repath(&mut self) {
         self.repath_timer = 1.0 + (self.id % 10) as f32 * 0.12;
     }
+
+    //脚下失去支撑或架子已与地面断开时沿本列落地，不能穿过实墙、楼板或门。
+    pub(super) fn land_after_construction(&mut self, terrain: &VoxelWorld, cell: IVec3) {
+        let below = cell - IVec3::Y;
+        if terrain.is_blocked(below.x, below.y, below.z) { return; }
+        let y = terrain.landing_y(below);
+        if !terrain.is_walkable(cell.x, y, cell.z)
+            || (y..cell.y).any(|h| terrain.hostile_blocked(IVec3::new(cell.x, h, cell.z))) { return; }
+        self.pos[1] = y as f32;
+        self.moving = false;
+        self.path.clear();
+        self.repath_timer = 0.0;
+    }
+}
+
+//临时站板和梯子都可能在施工中与目标层断开。
+pub(super) fn on_support(terrain: &VoxelWorld, cell: IVec3) -> bool {
+    terrain.is_ladder(cell.x, cell.y, cell.z)
+        || terrain.nav_flags(cell.x, cell.y - 1, cell.z) & crate::voxel_world::NAV_SCAFFOLD != 0
 }
 
 //索敌结果按怪物顺序收集。破门和守护目标可能需要第二次搜索，事先为它们预留额度。
@@ -54,12 +73,12 @@ pub(super) fn solve(world: &GameWorld, routes: &[Route], targets: &[Option<usize
         let weapon = m.ranged(data);
         let target = targets[r.mi];
         let chase = if (weapon.is_some() || r.zone.is_some()) && let Some(ci) = target {
-            AttackArea::enemy(weapon, m.range(data), r.zone).path(&world.terrain, r.start, world.citizens[ci].pos, true)
+            AttackArea::enemy(weapon, m.range(data), r.zone).path(world, r.start, world.citizens[ci].pos, true)
         } else if r.castle.is_some() && target.is_none() { None }
             else { r.goal.and_then(|g| find_path_hostile(&world.terrain, r.start, g)) };
         chase.or_else(|| {
             let (to, range) = r.castle?;
-            AttackArea::enemy(weapon, range, r.zone).path(&world.terrain, r.start, to, true)
+            AttackArea::enemy(weapon, range, r.zone).path(world, r.start, to, true)
         })
     }).collect();
     if routes.iter().zip(&paths).any(|(r, p)| r.breach && p.is_none()) {
@@ -69,6 +88,14 @@ pub(super) fn solve(world: &GameWorld, routes: &[Route], targets: &[Option<usize
                 *path = enemy_siege::breach_path(&world.terrain, r.start, &stands, world.hostiles[r.mi].target_town, r.zone);
             }
         });
+    }
+    //追击与破门都失败时，先沿架子走回最近的常设地面，再从新位置索敌。
+    let terrain = &world.terrain;
+    for (path, r) in paths.iter_mut().zip(routes) {
+        if path.is_none() && on_support(terrain, r.start) {
+            *path = nearby_path(terrain, r.start, |_, p| !terrain.hostile_blocked(p),
+                |p| p != r.start && terrain.walkable_after_teardown(p, false));
+        }
     }
     paths
 }

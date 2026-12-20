@@ -166,7 +166,7 @@ pub enum ConversationCue {
 }
 
 //会话共用阶段与接话倒计时，各自保存剩余动作时长。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ConversationState {
     pub partner_id: u32,
     pub initiator: bool,

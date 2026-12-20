@@ -625,18 +625,10 @@ impl GameWorld {
                 }
             }
             PlayerCommand::EnqueueCraft { job_idx, recipe_id, maintain, count } => {
-                if let Some(job) = JobId::from_index(&self.resources, job_idx)
-                    && self.workshops[job.index()].count(sender) < self.resources.workshop_rules().max_orders
-                    && let Some(recipe) = self.workshop_recipe(sender, job, &recipe_id)
-                    && (1..=crate::blueprint_restock::MAX_BATCHES).contains(&count)
-                {
-                    if maintain && recipe.maintenance_yield() == 0 {
-                        self.push_bulletin(BulletinKind::Info, "i18n(sim.world_mp_ops.unable_maintain_inventory)".into(),
-                            "i18n(sim.world_mp_ops.recipe_will_increase_inventory_main)".into(), None, Vec::new());
-                        self.bulletins[0].recipient = Some(sender);
-                    } else {
-                        let mode = if maintain { CraftOrderMode::Maintain(count) } else { CraftOrderMode::Make(count) };
-                        self.enqueue_craft_order(sender, job, recipe_id, mode);
+                if let Some(job) = JobId::from_index(&self.resources, job_idx) {
+                    let mode = if maintain { CraftOrderMode::Maintain(count) } else { CraftOrderMode::Make(count) };
+                    if let Err(reason) = self.queue_with_supplies(sender, job, recipe_id, mode) {
+                        self.push_bulletin_for(sender, BulletinKind::Info, "i18n(sim.world_mp_ops.submission_plan_submitted)".into(), reason, None, Vec::new());
                     }
                 }
             }

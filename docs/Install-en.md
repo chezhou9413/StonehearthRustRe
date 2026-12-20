@@ -1,12 +1,12 @@
-# Stonehearth Rust Playtest 0.1.7 for Windows x64
+# Stonehearth Rust Playtest 0.1.12 for Windows x64
 
-[Download the Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.7/StonehearthRustRe-0.1.7-win64-Setup.exe) · [Release files and checksums](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.7)
+[Download the Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.12/StonehearthRustRe-0.1.12-win64-Setup.exe) · [Release files and checksums](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.12)
 
 Install Stonehearth first. The playtest reads models, audio, dictionaries and building templates from your local game. Keep both installations in separate folders.
 
 ## Install or update
 
-1. Close the game and dedicated server. Back up the playtest's `saves` folder if you want to keep your towns.
+1. Close the game and dedicated server. Back up the playtest's `saves` folder. **This build reads save format 11. To keep playing format 10 towns from 0.1.7, retain the previous build and matching mods.**
 2. Run the Windows setup program and select English. When asked for Stonehearth, choose the folder containing `mods\stonehearth.smod`. In Steam you can find it by choosing **Manage → Browse local files**.
 3. Choose a separate folder for the playtest. For an existing installation, confirm the location and use **Update** or **Repair**. Setup preserves saves, settings, mods and trust preferences.
 4. Open **Stonehearth Rust Playtest** from the Start menu. To change languages, go to **Settings → System → Language**, select a language and confirm. Updates keep your existing language preference. If the menus are in Chinese, choose **设置 → 系统 → 界面语言 → English** and confirm.
@@ -19,4 +19,4 @@ Extract each mod into the playtest's `mods` folder. Each folder should contain a
 
 Open **Mod Manager**, rescan, and enable the mods you want. Keep the core packages first, followed by ACE, Extra Map Options and Swamp Goblins in that order. Skip any you do not use. Native mods execute code on your computer. Verify each source before trusting its DLL, including when replacing an existing mod. Save and reload the configuration, then start a new world.
 
-For multiplayer, use matching builds, content, mod versions and load order on all computers. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
+For multiplayer, install the same 0.1.12 build on all computers, including dedicated servers. This release uses network protocol 22 and mod API level 8. Match content, mod versions and load order. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.

@@ -93,6 +93,7 @@ pub fn draw_title_multiplayer_modal(
     tex: &mut UiTextures,
     assets: &AssetDatabase,
     ui_state: &mut UiState,
+    settings: &mut crate::settings::GameSettings,
     embark: &mut EmbarkConfig,
     remote: Option<ConnectionState>,
     actions: &mut UiActions,
@@ -154,12 +155,12 @@ pub fn draw_title_multiplayer_modal(
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(t("ui.mp.player_name")).size(14.0).color(Color32::WHITE));
-                        ui.add(egui::TextEdit::singleline(&mut ui_state.mp_player_name).desired_width(220.0));
+                        actions.save_settings |= ui.add(egui::TextEdit::singleline(&mut settings.mp_player_name).desired_width(220.0)).lost_focus();
                     });
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(t("ui.mp.town_name")).size(14.0).color(Color32::WHITE));
-                        ui.add(egui::TextEdit::singleline(&mut ui_state.mp_town_name).desired_width(220.0));
+                        actions.save_settings |= ui.add(egui::TextEdit::singleline(&mut settings.mp_town_name).desired_width(220.0)).lost_focus();
                     });
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
@@ -203,9 +204,9 @@ pub fn draw_title_multiplayer_modal(
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(t("ui.mp.room_name")).size(14.0).color(Color32::WHITE));
-                        ui.add(egui::TextEdit::singleline(&mut ui_state.mp_host_room_name).desired_width(202.0));
+                        actions.save_settings |= ui.add(egui::TextEdit::singleline(&mut settings.mp_host_room_name).desired_width(202.0)).lost_focus();
                         ui.label(lang::tr("ui.multiplayer.host_nickname"));
-                        ui.add(egui::TextEdit::singleline(&mut ui_state.mp_host_name).desired_width(172.0).char_limit(24));
+                        actions.save_settings |= ui.add(egui::TextEdit::singleline(&mut settings.mp_host_name).desired_width(172.0).char_limit(24)).lost_focus();
                     });
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -330,8 +331,8 @@ pub fn draw_title_multiplayer_modal(
     } else if ui_state.mp_pending.as_ref().is_some_and(|request| request.ready()) {
         actions.connect_remote_server = Some((
             ui_state.mp_pending.take().unwrap(),
-            ui_state.mp_player_name.trim().to_owned(),
-            ui_state.mp_town_name.trim().to_owned(),
+            settings.mp_player_name.trim().to_owned(),
+            settings.mp_town_name.trim().to_owned(),
             ui_state.mp_join_kingdom,
         ));
     }

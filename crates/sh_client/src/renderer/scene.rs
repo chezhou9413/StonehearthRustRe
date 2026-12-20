@@ -117,6 +117,7 @@ pub(crate) struct SceneIndex {
     pub(super) furniture_by_id: HashMap<u32, usize>,
     pub terrain_previews: crate::map_marks::TerrainPreviews,
     pub mining_shells: crate::map_marks::MiningShells,
+    pub zone_cells: HashMap<IVec3, (crate::ui::SelectedTarget, crate::map_marks::Paint)>,
     pub pending_landmarks: Vec<(usize, sh_sim::ResourceId)>,
     pub doors: super::doors::Doors,
     pub building_alerts: crate::activity_overlays::BuildingAlerts,

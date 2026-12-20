@@ -60,8 +60,7 @@ impl GmGraphRunner {
 
     //战役按游戏分钟计时，常规委托和日报仍然每小时检查一次。
     pub(crate) fn step(world: &mut GameWorld) {
-        if world.resources.settlement_events.is_empty() && world.resources.encounters.quests.is_empty()
-            && world.resources.encounters.festivals.is_empty() { return; }
+        //即使没有额外的城镇事件，遗迹守卫、援军和开拓队仍有独立的计时。
         let stamp = (world.calendar.total_day(), (world.calendar.hour * 60.0) as u16);
         for i in 0..world.players.len() {
             let p = &world.players[i];
