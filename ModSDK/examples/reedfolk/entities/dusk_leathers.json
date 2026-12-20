@@ -1,0 +1,55 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": {
+      "scale": 0.055
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/dusk_leathers.qb"
+        ],
+        "layer": "clothing",
+        "transparent": false
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(dusk_leathers_iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "torso",
+      "render_type": "merge_with_model",
+      "ilevel": 18,
+      "roles": [
+        "reed_arbalist_job"
+      ],
+      "required_job_level": 2,
+      "equip_effect": "/reedfolk/effects/blessing.json"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "i18n(reedfolk:dusk_leathers)",
+      "description": "i18n(reedfolk:dusk_leathers_desc)",
+      "icon": "/reedfolk/icons/dusk_leathers.png",
+      "category": "armor",
+      "material_tags": [
+        "crafted",
+        "armor",
+        "stockpile_armor"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 26,
+      "rarity": "uncommon",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:armor_data": {
+      "base_damage_reduction": 5
+    }
+  }
+}

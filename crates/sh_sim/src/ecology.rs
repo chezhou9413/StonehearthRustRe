@@ -33,6 +33,8 @@ pub enum CritterKind {
     //放置的受精蛋和孵出的鸟保留城镇归属，不作为野生猎物。
     OstrichEgg(u8),
     TownOstrich(u8),
+    //保留野外亚种，驯养和捕猎仍沿用基础物种。
+    Cavern { biome: u8, index: u8, base: Species },
 }
 
 //蛋、幼鸟和野生成鸟沿用同一份物种定义。
@@ -58,9 +60,18 @@ impl From<Species> for CritterKind {
 }
 
 impl CritterKind {
+    //洞穴亚种仅替换外观，移动、驯养和战利品沿用基础物种的规则。
+    pub(crate) fn base_kind(self) -> Self {
+        match self {
+            Self::Cavern { base, .. } => Self::from(base),
+            kind => kind,
+        }
+    }
+
     //有实体目录的野生物种共用外观、捕获和动作参数。
     pub(crate) fn species(self) -> Option<Species> {
         Some(match self {
+            Self::Cavern { base, .. } => base,
             Self::Rabbit => Species::Rabbit,
             Self::Fox => Species::Fox,
             Self::Raccoon => Species::Raccoon,
@@ -96,6 +107,7 @@ impl CritterKind {
             Self::ShopPet(..) => lang::tr("sim.ecology.pets"),
             Self::Aquatic { .. } => lang::tr("sim.ecology.fish"),
             Self::Grazing(kind) => kind.label(),
+            Self::Cavern { base, .. } => Self::from(base).label(),
         }
     }
 
@@ -117,11 +129,13 @@ impl CritterKind {
             Self::ShopPet(id, model) => &resources.get(id).meta.pet.as_ref().unwrap().models[model as usize],
             Self::Aquatic { species, fry, .. } => &resources.activities.aquatic[species as usize].stages[fry as usize].model,
             Self::Grazing(kind) => kind.pasture_definition(resources).stages.adult.default_model(),
+            Self::Cavern { biome, index, .. } => &resources.biomes[biome as usize].cavern.as_ref().unwrap().wildlife[index as usize].model,
         }
     }
     //野生和被捕的动物按同一群系和季节选取外观。
     pub fn wild_model(self, world: &crate::GameWorld) -> &str {
         match self {
+            Self::Cavern { .. } => self.qb_path(&world.resources),
             Self::Doodles if world.biome.base() == BiomeKind::ARCTIC && world.season == Season::Winter =>
                 "stonehearth/entities/critters/doodles/doodles_winter.qb",
             kind if let Some(species) = kind.species() => world.trapping_catalog().animal(species).model(world.biome),
@@ -137,6 +151,7 @@ impl CritterKind {
                 let animals = &resources.vanilla.as_ref().expect_text("sim.ecology.wildlife_needs_catalogue_species").animal_products.trapping;
                 animals.animal(self.species().unwrap()).scale
             }
+            Self::Cavern { biome, index, .. } => resources.biomes[biome as usize].cavern.as_ref().unwrap().wildlife[index as usize].scale,
             Self::Boar => 0.12,
             Self::Koda => 0.075,
             Self::DuckDuck => 0.10,
@@ -225,6 +240,8 @@ impl WildCritter {
     pub fn species_name<'a>(&self, resources: &'a ResourceCatalog) -> &'a str {
         if let Some(binding) = self.summon { return lang::label(&resources.abilities.skills[binding.slot].label); }
         match self.kind {
+            CritterKind::Cavern { biome, index, .. } => lang::label(&resources.biomes[biome as usize]
+                .cavern.as_ref().unwrap().wildlife[index as usize].name),
             CritterKind::OstrichEgg(_) => &resources.get(ostriches(resources).egg).display_name,
             CritterKind::Aquatic { species, fry, .. } =>
                 lang::label(&resources.activities.aquatic[species as usize].stages[fry as usize].label),

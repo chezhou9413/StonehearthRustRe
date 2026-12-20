@@ -136,7 +136,7 @@ impl GameWorld {
     fn send_parent(&mut self, owner: u8, cell: IVec3, worker: &mut Option<u32>) -> bool {
         let goals = adjacent_preferred_cells(&self.terrain, cell);
         if goals.is_empty() { return false; }
-        let race: crate::CitizenRace = self.kingdom_profile(owner).unwrap().race.into();
+        let race: crate::CitizenRace = self.kingdom_profile(owner).unwrap().race;
         let assigned = worker.and_then(|id| self.citizens.iter().position(|c| c.id == id));
         for i in assigned.into_iter().chain((0..self.citizens.len()).filter(|&i| Some(i) != assigned)) {
             let c = &self.citizens[i];

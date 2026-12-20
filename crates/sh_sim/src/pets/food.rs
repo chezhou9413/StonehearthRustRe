@@ -10,7 +10,7 @@ use sh_assets::vanilla::animal_products::PetDiet;
 //认主、走动、进食和交流按同一物种索引读取已编译的属性。
 pub(super) fn pet_profile(kind: CritterKind, resources: &ResourceCatalog) -> &PetDiet {
     let pets = &resources.vanilla.as_ref().expect_text("sim.pets.animal_domestication_requires_species_definition").animal_products.pet_diets;
-    match kind {
+    match kind.base_kind() {
         CritterKind::Rabbit => &pets.rabbit,
         CritterKind::Fox => &pets.fox,
         CritterKind::Raccoon => &pets.raccoon,

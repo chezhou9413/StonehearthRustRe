@@ -1,0 +1,25 @@
+{
+  "type": "recipe",
+  "effort": 12,
+  "work_units": 3,
+  "ordinal": 2,
+  "recipe_name": "i18n(reedfolk:copper)",
+  "description": "i18n(reedfolk:copper_desc)",
+  "level_requirement": 1,
+  "ingredients": [
+    {
+      "uri": "stonehearth:resources:copper:ore",
+      "count": 1
+    },
+    {
+      "uri": "stonehearth:resources:coal:lump_of_coal",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "stonehearth:refined:copper_ingot",
+      "count": 1
+    }
+  ]
+}

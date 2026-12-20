@@ -1,0 +1,30 @@
+{
+  "type": "recipe",
+  "effort": 19,
+  "work_units": 5,
+  "ordinal": 12,
+  "recipe_name": "i18n(reedfolk:sun_helm)",
+  "description": "i18n(reedfolk:sun_helm_desc)",
+  "portrait": "/reedfolk/icons/sun_helm.png",
+  "level_requirement": 3,
+  "ingredients": [
+    {
+      "uri": "stonehearth:refined:steel_ingot",
+      "count": 1
+    },
+    {
+      "uri": "stonehearth:refined:copper_ingot",
+      "count": 1
+    },
+    {
+      "uri": "stonehearth:refined:cloth_bolt",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:armor:sun_helm",
+      "count": 1
+    }
+  ]
+}

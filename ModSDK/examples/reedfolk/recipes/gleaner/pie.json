@@ -1,0 +1,26 @@
+{
+  "type": "recipe",
+  "effort": 16,
+  "work_units": 4,
+  "ordinal": 3,
+  "recipe_name": "i18n(reedfolk:pie)",
+  "description": "i18n(reedfolk:pie_desc)",
+  "portrait": "/reedfolk/icons/pie.png",
+  "level_requirement": 2,
+  "ingredients": [
+    {
+      "uri": "reedfolk:food:millet",
+      "count": 1
+    },
+    {
+      "uri": "reedfolk:food:root",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:food:pie",
+      "count": 2
+    }
+  ]
+}

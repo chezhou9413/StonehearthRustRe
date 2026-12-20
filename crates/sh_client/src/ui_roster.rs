@@ -164,10 +164,11 @@ pub fn draw_roster_screen(
                 let fem_r = stage.rect(1182.0, 298.0, 58.0, 62.0);
                 let male_r = stage.rect(1256.0, 298.0, 58.0, 62.0);
                 let fem_resp = ui.allocate_rect(fem_r, Sense::click());
-                let male_resp = ui.allocate_rect(male_r, Sense::click());
+                let female_only = m.race.female_only(&assets.vanilla);
+                let male_resp = ui.allocate_rect(male_r, if female_only { Sense::hover() } else { Sense::click() });
                 let fem_h = ui.ctx().animate_bool(fem_resp.id.with("fem_h"), fem_resp.hovered() && !m.locked);
-                let male_h = ui.ctx().animate_bool(male_resp.id.with("male_h"), male_resp.hovered() && !m.locked);
-                if (fem_resp.hovered() || male_resp.hovered()) && !m.locked {
+                let male_h = ui.ctx().animate_bool(male_resp.id.with("male_h"), male_resp.hovered() && !m.locked && !female_only);
+                if (fem_resp.hovered() || male_resp.hovered() && !female_only) && !m.locked {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 let fem_p = if m.gender == CitizenGender::Female {
@@ -190,10 +191,10 @@ pub fn draw_roster_screen(
                     m.option_locks.face_hair = false;
                     actions.small_click = true;
                 }
-                if let Some(t) = tex.get_or_load_icon(ctx, assets, male_p) {
+                if !female_only && let Some(t) = tex.get_or_load_icon(ctx, assets, male_p) {
                     paint_icon_contain(ui.painter(), male_r.translate(Vec2::new(0.0, -2.5 * s * male_h)), &t, Color32::WHITE);
                 }
-                if male_resp.clicked() && !m.locked {
+                if male_resp.clicked() && !m.locked && !female_only {
                     m.gender = CitizenGender::Male;
                     m.hair_style %= HumanAppearanceSpec::MALE_HAIR_COUNT;
                     actions.small_click = true;
@@ -202,7 +203,8 @@ pub fn draw_roster_screen(
                 //随机生成当前居民的外观。
                 let is_female = m.gender == CitizenGender::Female;
                 let rand_r = stage.rect(1174.0, 368.0, 162.0, 58.0);
-                let can_randomize = !m.locked && !m.option_locks.all_appearance_locked(m.gender);
+                let custom = matches!(m.race, CitizenRace::Custom(_));
+                let can_randomize = !m.locked && if custom { !m.option_locks.hair } else { !m.option_locks.all_appearance_locked(m.gender) };
                 let rand_resp = ui.allocate_rect(rand_r, if can_randomize { Sense::click() } else { Sense::hover() });
                 let rand_h = ui.ctx().animate_bool(rand_resp.id.with("rand_h"), rand_resp.hovered() && can_randomize);
                 if rand_resp.hovered() && can_randomize {
@@ -225,13 +227,14 @@ pub fn draw_roster_screen(
                 }
 
                 //在右侧排列发型、胡须、肤色和发色四项设置。
-                let hair_count = if is_female {
-                    HumanAppearanceSpec::FEMALE_HAIR_COUNT
-                } else {
-                    HumanAppearanceSpec::MALE_HAIR_COUNT
-                } as i32;
+                let mut hair_count = if is_female { HumanAppearanceSpec::FEMALE_HAIR_COUNT } else { HumanAppearanceSpec::MALE_HAIR_COUNT } as i32;
+                if let CitizenRace::Custom(i) = m.race {
+                    hair_count = hair_count.min(assets.vanilla.races.defs[i as usize].bodies.len() as i32);
+                }
                 let hair_idx = (m.hair_style as i32).rem_euclid(hair_count);
-                let hair_label = if hair_idx == 0 {
+                let hair_label = if custom {
+                    (hair_idx + 1).to_string()
+                } else if hair_idx == 0 {
                     lang::tr("ui.roster.none").to_string()
                 } else {
                     format!("{hair_idx}")
@@ -256,74 +259,76 @@ pub fn draw_roster_screen(
                     actions.small_click = true;
                 }
 
-                let fh_count = HumanAppearanceSpec::MALE_FACE_HAIR_COUNT as i32;
-                let fh_label = if is_female {
-                    lang::tr("ui.roster.none")
-                } else {
-                    lang::tr(HumanAppearanceSpec::MALE_FACE_HAIR_LABELS[m.face_hair as usize % HumanAppearanceSpec::MALE_FACE_HAIR_COUNT as usize])
-                };
-                let fh_delta = draw_light_blue_stepper(
-                    ui,
-                    ctx,
-                    tex,
-                    assets,
-                    stage.rect(1588.0, 192.0, 194.0, 46.0),
-                    s,
-                    fh_label,
-                    lang::tr("ui.roster.facial_hair"),
-                    !m.locked && !is_female,
-                );
-                if fh_delta != 0 && !is_female {
-                    m.face_hair = ((m.face_hair as i32 + fh_delta).rem_euclid(fh_count)) as u8;
-                    m.option_locks.face_hair = true;
-                    actions.small_click = true;
-                }
-                if option_lock(ui, ctx, tex, assets, stage.rect(1786.0, 199.0, 24.0, 31.0), &mut m.option_locks.face_hair, m.locked || is_female, lang::tr("ui.roster.facial_hair")) {
-                    actions.small_click = true;
-                }
+                if !custom {
+                    let fh_count = HumanAppearanceSpec::MALE_FACE_HAIR_COUNT as i32;
+                    let fh_label = if is_female {
+                        lang::tr("ui.roster.none")
+                    } else {
+                        lang::tr(HumanAppearanceSpec::MALE_FACE_HAIR_LABELS[m.face_hair as usize % HumanAppearanceSpec::MALE_FACE_HAIR_COUNT as usize])
+                    };
+                    let fh_delta = draw_light_blue_stepper(
+                        ui,
+                        ctx,
+                        tex,
+                        assets,
+                        stage.rect(1588.0, 192.0, 194.0, 46.0),
+                        s,
+                        fh_label,
+                        lang::tr("ui.roster.facial_hair"),
+                        !m.locked && !is_female,
+                    );
+                    if fh_delta != 0 && !is_female {
+                        m.face_hair = ((m.face_hair as i32 + fh_delta).rem_euclid(fh_count)) as u8;
+                        m.option_locks.face_hair = true;
+                        actions.small_click = true;
+                    }
+                    if option_lock(ui, ctx, tex, assets, stage.rect(1786.0, 199.0, 24.0, 31.0), &mut m.option_locks.face_hair, m.locked || is_female, lang::tr("ui.roster.facial_hair")) {
+                        actions.small_click = true;
+                    }
 
-                let skin_count = HumanAppearanceSpec::SKIN_COLOR_COUNT as i32;
-                let skin_label = lang::tr(HumanAppearanceSpec::SKIN_LABELS[m.skin_color as usize % HumanAppearanceSpec::SKIN_COLOR_COUNT as usize]);
-                let skin_delta = draw_light_blue_stepper(
-                    ui,
-                    ctx,
-                    tex,
-                    assets,
-                    stage.rect(1354.0, 276.0, 194.0, 46.0),
-                    s,
-                    skin_label,
-                    lang::tr("ui.roster.skin_tone"),
-                    !m.locked,
-                );
-                if skin_delta != 0 {
-                    m.skin_color = ((m.skin_color as i32 + skin_delta).rem_euclid(skin_count)) as u8;
-                    m.option_locks.skin_color = true;
-                    actions.small_click = true;
-                }
-                if option_lock(ui, ctx, tex, assets, stage.rect(1552.0, 283.0, 24.0, 31.0), &mut m.option_locks.skin_color, m.locked, lang::tr("ui.roster.skin_tone")) {
-                    actions.small_click = true;
-                }
+                    let skin_count = HumanAppearanceSpec::SKIN_COLOR_COUNT as i32;
+                    let skin_label = lang::tr(HumanAppearanceSpec::SKIN_LABELS[m.skin_color as usize % HumanAppearanceSpec::SKIN_COLOR_COUNT as usize]);
+                    let skin_delta = draw_light_blue_stepper(
+                        ui,
+                        ctx,
+                        tex,
+                        assets,
+                        stage.rect(1354.0, 276.0, 194.0, 46.0),
+                        s,
+                        skin_label,
+                        lang::tr("ui.roster.skin_tone"),
+                        !m.locked,
+                    );
+                    if skin_delta != 0 {
+                        m.skin_color = ((m.skin_color as i32 + skin_delta).rem_euclid(skin_count)) as u8;
+                        m.option_locks.skin_color = true;
+                        actions.small_click = true;
+                    }
+                    if option_lock(ui, ctx, tex, assets, stage.rect(1552.0, 283.0, 24.0, 31.0), &mut m.option_locks.skin_color, m.locked, lang::tr("ui.roster.skin_tone")) {
+                        actions.small_click = true;
+                    }
 
-                let hcol_count = HumanAppearanceSpec::HAIR_COLOR_COUNT as i32;
-                let hcol_label = lang::tr(HumanAppearanceSpec::HAIR_COLOR_LABELS[m.hair_color as usize % HumanAppearanceSpec::HAIR_COLOR_COUNT as usize]);
-                let hcol_delta = draw_light_blue_stepper(
-                    ui,
-                    ctx,
-                    tex,
-                    assets,
-                    stage.rect(1588.0, 276.0, 194.0, 46.0),
-                    s,
-                    hcol_label,
-                    lang::tr("ui.roster.hair_color"),
-                    !m.locked,
-                );
-                if hcol_delta != 0 {
-                    m.hair_color = ((m.hair_color as i32 + hcol_delta).rem_euclid(hcol_count)) as u8;
-                    m.option_locks.hair_color = true;
-                    actions.small_click = true;
-                }
-                if option_lock(ui, ctx, tex, assets, stage.rect(1786.0, 283.0, 24.0, 31.0), &mut m.option_locks.hair_color, m.locked, lang::tr("ui.roster.hair_color")) {
-                    actions.small_click = true;
+                    let hcol_count = HumanAppearanceSpec::HAIR_COLOR_COUNT as i32;
+                    let hcol_label = lang::tr(HumanAppearanceSpec::HAIR_COLOR_LABELS[m.hair_color as usize % HumanAppearanceSpec::HAIR_COLOR_COUNT as usize]);
+                    let hcol_delta = draw_light_blue_stepper(
+                        ui,
+                        ctx,
+                        tex,
+                        assets,
+                        stage.rect(1588.0, 276.0, 194.0, 46.0),
+                        s,
+                        hcol_label,
+                        lang::tr("ui.roster.hair_color"),
+                        !m.locked,
+                    );
+                    if hcol_delta != 0 {
+                        m.hair_color = ((m.hair_color as i32 + hcol_delta).rem_euclid(hcol_count)) as u8;
+                        m.option_locks.hair_color = true;
+                        actions.small_click = true;
+                    }
+                    if option_lock(ui, ctx, tex, assets, stage.rect(1786.0, 283.0, 24.0, 31.0), &mut m.option_locks.hair_color, m.locked, lang::tr("ui.roster.hair_color")) {
+                        actions.small_click = true;
+                    }
                 }
 
                 //底部精简拓展栏：初始人口规模、种族、派系/衣甲装束与当前属性预览（y=362..444 <= 454）。
@@ -339,12 +344,13 @@ pub fn draw_roster_screen(
                             actions.small_click = true;
                         }
                         ui.add_enabled_ui(!m.locked, |ui| {
-                            if ui.small_button(lang::trf("ui.roster.race", &[format_args!("{}", m.race.label())])).clicked() {
-                                let nxt = (m.race as usize + 1) % CitizenRace::ALL.len();
-                                m.race = CitizenRace::ALL[nxt];
+                            if ui.small_button(lang::trf("ui.roster.race", &[format_args!("{}", m.race.label(&assets.vanilla))])).clicked() {
+                                let race = assets.vanilla.races.choices().find(|r| r.index() > m.race.index())
+                                    .unwrap_or(CitizenRace::Human);
+                                m.set_race(race, &assets.vanilla);
                                 actions.small_click = true;
                             }
-                            if ui.small_button(lang::trf("ui.roster.outfit", &[format_args!("{}", m.outfit_style.label())])).clicked() {
+                            if !matches!(m.race, CitizenRace::Custom(_)) && ui.small_button(lang::trf("ui.roster.outfit", &[format_args!("{}", m.outfit_style.label())])).clicked() {
                                 let nxt = (m.outfit_style as usize + 1) % OutfitStyle::ALL.len();
                                 m.outfit_style = OutfitStyle::ALL[nxt];
                                 actions.small_click = true;
@@ -353,7 +359,7 @@ pub fn draw_roster_screen(
                     });
                     ui.add_space(stage.px(4.0));
                     ui.label(
-                        RichText::new(lang::trf("ui.roster.total_attributes_speed_default_outfit", &[format_args!("{}", u16::from(m.mind) + u16::from(m.body) + u16::from(m.spirit)),
+                        RichText::new(lang::trf("ui.roster.total_attributes_speed_default_outfit", &[format_args!("{}", m.initial_attributes(&assets.resources).into_iter().map(u16::from).sum::<u16>()),
                                 format_args!("{:.2}", m.computed_move_speed(&assets.resources)),
                                 format_args!("{}", embark.kingdom.default_outfit_style().label())]))
                         .size(stage.px(15.0))
@@ -530,10 +536,11 @@ fn draw_roster_entry_card(
     if let Some(sbg) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/shell/select_roster/images/stats_bg.png") {
         paint_icon_contain(p, stats_img_r, &sbg, Color32::WHITE);
     }
+    let [mind, body, spirit] = m.initial_attributes(&assets.resources);
     let stat_cols = [
-        (m.mind, lang::tr("ui.roster.mind"), Color32::from_rgb(0x4b, 0xf6, 0x00), 50.0, 26.0),
-        (m.body, lang::tr("ui.roster.body"), Color32::from_rgb(0xff, 0x40, 0x5b), 114.0, 86.0),
-        (m.spirit, lang::tr("ui.roster.spirit"), Color32::from_rgb(0x00, 0xb9, 0xf6), 166.0, 144.0),
+        (mind, lang::tr("ui.roster.mind"), Color32::from_rgb(0x4b, 0xf6, 0x00), 50.0, 26.0),
+        (body, lang::tr("ui.roster.body"), Color32::from_rgb(0xff, 0x40, 0x5b), 114.0, 86.0),
+        (spirit, lang::tr("ui.roster.spirit"), Color32::from_rgb(0x00, 0xb9, 0xf6), 166.0, 144.0),
     ];
     for (val, lbl, col, num_rx, lbl_cx) in stat_cols {
         paint_outlined_text(

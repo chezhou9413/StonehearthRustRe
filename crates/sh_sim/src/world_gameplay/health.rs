@@ -47,7 +47,7 @@ impl Citizen {
         match self.race {
             CitizenRace::Rabbit => &h.rabbit,
             CitizenRace::Goblin => &h.goblin,
-            CitizenRace::Human | CitizenRace::Orc => {
+            CitizenRace::Human | CitizenRace::Orc | CitizenRace::Custom(_) => {
                 if HumanAppearanceSpec::decode(self.appearance_id).is_female { &h.female } else { &h.male }
             }
             CitizenRace::Construct => unreachable!("{}", lang::tr("sim.world_gameplay.s_need_bandage_graft")),

@@ -1,0 +1,39 @@
+{
+  "type": "entity",
+  "mixins": "stonehearth:mixins:item_properties",
+  "components": {
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/cap.qb"
+        ]
+      }
+    }
+  },
+  "entity_data": {
+    "stonehearth:item": {
+      "category": "food",
+      "destroy_on_uncarry": true
+    },
+    "stonehearth:food": {
+      "stonehearth:sitting_on_chair": {
+        "satisfaction": 18
+      },
+      "default": {
+        "satisfaction": 14
+      },
+      "quality": 1
+    },
+    "stonehearth:catalog": {
+      "display_name": "i18n(reedfolk:cap)",
+      "description": "i18n(reedfolk:cap_desc)",
+      "icon": "/reedfolk/icons/cap.png",
+      "material_tags": [
+        "food",
+        "vegetarian",
+        "fungi"
+      ],
+      "subject_override": "reedfolk:food:cap"
+    }
+  }
+}

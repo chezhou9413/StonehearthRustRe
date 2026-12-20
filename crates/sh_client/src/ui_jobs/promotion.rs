@@ -73,7 +73,7 @@ fn job_status_tag(world: &GameWorld, c: &Citizen, job: JobId, option: &Promotion
         return (lang::tr("ui.jobs.transferable"), Color32::LIGHT_GREEN);
     }
     let has_tool_def = world.job_definition(c.owner, job).and_then(|d| d.talisman_resource).is_some();
-    if job != JobId::Worker && has_tool_def && !option.has_tool() && c.allows_job(job) && !c.is_incapacitated() {
+    if job != JobId::Worker && has_tool_def && !option.has_tool() && c.allows_job(job, &world.resources) && !c.is_incapacitated() {
         if parent_requirement_met(world, c, job) {
             return (lang::tr("ui.jobs.synchronising_folder"), Color32::from_rgb(248, 194, 82));
         }
@@ -291,7 +291,7 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
                         } else if def.talisman_resource.is_some()
                             && !option.has_tool()
                             && parent_requirement_met(world, c, job)
-                            && c.allows_job(job) && !c.is_incapacitated()
+                            && c.allows_job(job, &world.resources) && !c.is_incapacitated()
                         {
                             ui.painter().circle_filled(ready_dot, 4.5, Color32::from_rgb(245, 186, 66));
                             ui.painter().circle_stroke(ready_dot, 4.5, Stroke::new(1.2_f32, Color32::BLACK));

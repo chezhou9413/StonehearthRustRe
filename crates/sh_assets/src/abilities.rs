@@ -193,7 +193,8 @@ pub struct Skill {
     pub job: String,
     pub target: Target,
     #[serde(default)] pub min_level: u8,
-    #[serde(default)] pub races: Vec<crate::vanilla::kingdoms::Race>,
+    #[serde(default)] pub races: Vec<String>,
+    #[serde(skip)] pub race_ids: Vec<crate::vanilla::races::CitizenRace>,
     pub partner: Option<(String, u8)>,
     pub range: f32,
     pub cooldown_ticks: NonZeroU32,
@@ -358,6 +359,10 @@ impl Catalog {
             }
         }
         for (slot, s) in out.skills.iter_mut().enumerate() {
+            for id in &s.races {
+                s.race_ids.push(vanilla.races.resolve(id).ok_or_else(|| AssetError::Definition(
+                    lang::trf("assets.race.invalid", &[format_args!("combat_defs"), format_args!("{}", s.id), format_args!("{id}")])) )?);
+            }
             let error = |why: &str| AssetError::Definition(lang::trf("assets.abilities.skills", &[format_args!("{}", s.id), format_args!("{why}")]));
             if !vanilla.jobs.by_kingdom.iter().any(|jobs| jobs.contains_key(&s.job)) {
                 return Err(error(&lang::trf("assets.abilities.quote_unknown_occupation", &[format_args!("{}", s.job)])));

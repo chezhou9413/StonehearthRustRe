@@ -1,0 +1,390 @@
+{
+  "mixins": "stonehearth/data/biome/temperate_generation_data.json",
+  "terrain": {
+    "plains_percentage": 51,
+    "foothills": {
+      "step_size": 5
+    },
+    "mountains": {
+      "step_size": 10,
+      "step_count": 6
+    }
+  },
+  "palettes": {
+    "spring": {
+      "bedrock": "#2d2942",
+      "rock_layer_1": "#393849",
+      "rock_layer_2": "#41415b",
+      "rock_layer_3": "#4c4d6c",
+      "rock_layer_4": "#555675",
+      "rock_layer_5": "#69638a",
+      "rock_layer_6": "#716c95",
+      "soil_light": "#827187",
+      "soil_dark": "#625a74",
+      "dirt": "#92849a",
+      "dirt_edge_1": "#b0a0ad",
+      "grass": "#639993",
+      "grass_edge_1": "#92c6b3",
+      "grass_edge_2": "#74afa8",
+      "grass_hills": "#507c85",
+      "grass_hills_edge_1": "#7bbbb6",
+      "grass_hills_edge_2": "#609aa4",
+      "water_shallow": "#3fcbbb",
+      "water_deep": "#224c8b",
+      "coal": "#232337"
+    },
+    "summer": {
+      "bedrock": "#2d2942",
+      "rock_layer_1": "#393849",
+      "rock_layer_2": "#41415b",
+      "rock_layer_3": "#4c4d6c",
+      "rock_layer_4": "#555675",
+      "rock_layer_5": "#69638a",
+      "rock_layer_6": "#716c95",
+      "soil_light": "#827187",
+      "soil_dark": "#625a74",
+      "dirt": "#92849a",
+      "dirt_edge_1": "#b0a0ad",
+      "grass": "#679f89",
+      "grass_edge_1": "#9dd7b0",
+      "grass_edge_2": "#73b8a2",
+      "grass_hills": "#507c85",
+      "grass_hills_edge_1": "#7bbbb6",
+      "grass_hills_edge_2": "#609aa4",
+      "water_shallow": "#3fcbbb",
+      "water_deep": "#224c8b",
+      "coal": "#232337"
+    },
+    "autumn": {
+      "bedrock": "#2d2942",
+      "rock_layer_1": "#393849",
+      "rock_layer_2": "#41415b",
+      "rock_layer_3": "#4c4d6c",
+      "rock_layer_4": "#555675",
+      "rock_layer_5": "#69638a",
+      "rock_layer_6": "#716c95",
+      "soil_light": "#827187",
+      "soil_dark": "#625a74",
+      "dirt": "#92849a",
+      "dirt_edge_1": "#b0a0ad",
+      "grass": "#8b8199",
+      "grass_edge_1": "#c6ada9",
+      "grass_edge_2": "#af98a8",
+      "grass_hills": "#507c85",
+      "grass_hills_edge_1": "#7bbbb6",
+      "grass_hills_edge_2": "#609aa4",
+      "water_shallow": "#3fcbbb",
+      "water_deep": "#224c8b",
+      "coal": "#232337"
+    },
+    "winter": {
+      "bedrock": "#2d2942",
+      "rock_layer_1": "#393849",
+      "rock_layer_2": "#41415b",
+      "rock_layer_3": "#4c4d6c",
+      "rock_layer_4": "#555675",
+      "rock_layer_5": "#69638a",
+      "rock_layer_6": "#716c95",
+      "soil_light": "#827187",
+      "soil_dark": "#625a74",
+      "dirt": "#92849a",
+      "dirt_edge_1": "#b0a0ad",
+      "grass": "#6e8da9",
+      "grass_edge_1": "#a3cbcd",
+      "grass_edge_2": "#89b4bf",
+      "grass_hills": "#507c85",
+      "grass_hills_edge_1": "#7bbbb6",
+      "grass_hills_edge_2": "#609aa4",
+      "water_shallow": "#3fcbbb",
+      "water_deep": "#224c8b",
+      "coal": "#232337"
+    }
+  },
+  "landscape": {
+    "placement_table": {
+      "reedfolk:trees:tide:small": {
+        "placement_type": "dense",
+        "parameters": {
+          "grid_multiple": 2,
+          "item_density": 0.36,
+          "exclusion_radius": 2
+        }
+      },
+      "reedfolk:trees:tide:medium": {
+        "placement_type": "single",
+        "parameters": {
+          "exclusion_radius": 3,
+          "ground_radius": 0
+        }
+      },
+      "reedfolk:trees:tide:large": {
+        "placement_type": "single",
+        "parameters": {
+          "exclusion_radius": 5,
+          "ground_radius": 1
+        }
+      },
+      "reedfolk:trees:rose:small": {
+        "placement_type": "dense",
+        "parameters": {
+          "grid_multiple": 2,
+          "item_density": 0.36,
+          "exclusion_radius": 2
+        }
+      },
+      "reedfolk:trees:rose:medium": {
+        "placement_type": "single",
+        "parameters": {
+          "exclusion_radius": 3,
+          "ground_radius": 0
+        }
+      },
+      "reedfolk:trees:rose:large": {
+        "placement_type": "single",
+        "parameters": {
+          "exclusion_radius": 5,
+          "ground_radius": 1
+        }
+      },
+      "reedfolk:trees:opal:small": {
+        "placement_type": "dense",
+        "parameters": {
+          "grid_multiple": 2,
+          "item_density": 0.36,
+          "exclusion_radius": 2
+        }
+      },
+      "reedfolk:trees:opal:medium": {
+        "placement_type": "single",
+        "parameters": {
+          "exclusion_radius": 3,
+          "ground_radius": 0
+        }
+      },
+      "reedfolk:trees:opal:large": {
+        "placement_type": "single",
+        "parameters": {
+          "exclusion_radius": 5,
+          "ground_radius": 1
+        }
+      },
+      "reedfolk:plants:cap_cluster": {
+        "placement_type": "dense",
+        "parameters": {
+          "grid_multiple": 3,
+          "item_density": 0.27,
+          "exclusion_radius": 1
+        }
+      },
+      "reedfolk:plants:starfern": {
+        "placement_type": "dense",
+        "parameters": {
+          "grid_multiple": 3,
+          "item_density": 0.44,
+          "exclusion_radius": 1
+        }
+      },
+      "reedfolk:plants:sunbell": {
+        "placement_type": "dense",
+        "parameters": {
+          "grid_multiple": 3,
+          "item_density": 0.44,
+          "exclusion_radius": 1
+        }
+      },
+      "reedfolk:plants:blushroot": {
+        "placement_type": "dense",
+        "parameters": {
+          "grid_multiple": 3,
+          "item_density": 0.44,
+          "exclusion_radius": 1
+        }
+      },
+      "reedfolk:plants:saltbloom": {
+        "placement_type": "dense",
+        "parameters": {
+          "grid_multiple": 3,
+          "item_density": 0.44,
+          "exclusion_radius": 1
+        }
+      },
+      "reedfolk:veins:azurite": {
+        "placement_type": "single",
+        "parameters": {
+          "exclusion_radius": 2,
+          "ground_radius": 0
+        }
+      },
+      "reedfolk:veins:pyrite": {
+        "placement_type": "single",
+        "parameters": {
+          "exclusion_radius": 2,
+          "ground_radius": 0
+        }
+      },
+      "reedfolk:veins:duskshard": {
+        "placement_type": "single",
+        "parameters": {
+          "exclusion_radius": 2,
+          "ground_radius": 0
+        }
+      }
+    },
+    "trees": {
+      "mixintypes": {
+        "weights": "override"
+      },
+      "sizes": {
+        "reedfolk:trees:tide": {
+          "small": 0,
+          "medium": 6,
+          "large": 17
+        },
+        "reedfolk:trees:rose": {
+          "small": 0,
+          "medium": 6,
+          "large": 17
+        },
+        "reedfolk:trees:opal": {
+          "small": 0,
+          "medium": 6,
+          "large": 17
+        }
+      },
+      "weights": {
+        "plains": {
+          "1": {
+            "reedfolk:trees:tide": 5,
+            "reedfolk:trees:rose": 3,
+            "reedfolk:trees:opal": 2
+          }
+        },
+        "foothills": {
+          "1": {
+            "reedfolk:trees:tide": 1,
+            "reedfolk:trees:rose": 5,
+            "reedfolk:trees:opal": 4
+          }
+        },
+        "mountains": {
+          "1": {
+            "reedfolk:trees:tide": 1,
+            "reedfolk:trees:rose": 1,
+            "reedfolk:trees:opal": 7
+          }
+        }
+      },
+      "noise_map_parameters": {
+        "mean_offset": {
+          "water": 9,
+          "boundary": -4
+        },
+        "mixintypes": {
+          "terrain_based": "override"
+        },
+        "terrain_based": {
+          "plains": {
+            "1": {
+              "mean": 0,
+              "std_dev": 45,
+              "density": 0.29
+            }
+          },
+          "foothills": {
+            "1": {
+              "mean": 1,
+              "std_dev": 48,
+              "density": 0.31
+            }
+          },
+          "mountains": {
+            "1": {
+              "mean": -12,
+              "std_dev": 38,
+              "density": 0.13
+            }
+          }
+        }
+      }
+    },
+    "berries": {
+      "placement": {
+        "uri": "reedfolk:plants:cap_cluster",
+        "mean": -43,
+        "std_dev": 24,
+        "mean_offset": {
+          "tree": 52,
+          "water": 36,
+          "boundary": 6
+        }
+      }
+    },
+    "scattered": {
+      "plants": {
+        "mixintypes": {
+          "weights": "override"
+        },
+        "weights": {
+          "plains": {
+            "1": {
+              "reedfolk:plants:starfern": 5,
+              "reedfolk:plants:sunbell": 4,
+              "reedfolk:plants:blushroot": 4,
+              "reedfolk:plants:saltbloom": 1,
+              "reedfolk:veins:azurite": 2,
+              "reedfolk:veins:pyrite": 1,
+              "reedfolk:veins:duskshard": 1
+            }
+          },
+          "foothills": {
+            "1": {
+              "reedfolk:plants:starfern": 2,
+              "reedfolk:plants:sunbell": 2,
+              "reedfolk:plants:blushroot": 1,
+              "reedfolk:plants:saltbloom": 3,
+              "reedfolk:veins:azurite": 3,
+              "reedfolk:veins:pyrite": 2,
+              "reedfolk:veins:duskshard": 2
+            }
+          },
+          "mountains": {
+            "1": {
+              "reedfolk:plants:starfern": 1,
+              "reedfolk:plants:sunbell": 0,
+              "reedfolk:plants:blushroot": 0,
+              "reedfolk:plants:saltbloom": 3,
+              "reedfolk:veins:azurite": 6,
+              "reedfolk:veins:pyrite": 5,
+              "reedfolk:veins:duskshard": 4
+            }
+          }
+        },
+        "noise_map_parameters": {
+          "mixintypes": {
+            "terrain_based": "override"
+          },
+          "terrain_based": {
+            "plains": {
+              "1": {
+                "probability": 0.53,
+                "density": 0.8
+              }
+            },
+            "foothills": {
+              "1": {
+                "probability": 0.58,
+                "density": 0.84
+              }
+            },
+            "mountains": {
+              "1": {
+                "probability": 0.66,
+                "density": 0.9
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

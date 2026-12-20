@@ -4,6 +4,14 @@ use wgpu::{self as gpu, util::DeviceExt, TextureFormat as Format, TextureUsages 
 
 pub const SCENE_FORMAT: Format = Format::Rgba16Float;
 
+//后处理随当前视角重建观察空间坐标，近裁面和视场角取自主场景投影。
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct Options {
+    flags: [u32; 4],
+    projection: [f32; 4],
+}
+
 //场景、亮区和抗锯齿中间结果随窗口一同重建。
 struct Targets {
     color: gpu::TextureView,
@@ -24,7 +32,7 @@ pub(super) struct Post {
     tables: [gpu::TextureView; 2],
     sampler: gpu::Sampler,
     settings: gpu::Buffer,
-    flags: [u32; 4],
+    options: Options,
     targets: Targets,
 }
 
@@ -87,9 +95,9 @@ impl Post {
             mag_filter: gpu::FilterMode::Linear, min_filter: gpu::FilterMode::Linear,
             ..Default::default()
         });
-        let flags = [1, 1, 1, u32::from(!output.is_srgb())];
+        let options = Options { flags: [1, 1, 1, u32::from(!output.is_srgb())], projection: [0.0; 4] };
         let settings = device.create_buffer_init(&gpu::util::BufferInitDescriptor {
-            label: Some("post_options"), contents: bytemuck::cast_slice(&flags),
+            label: Some("post_options"), contents: bytemuck::bytes_of(&options),
             usage: gpu::BufferUsages::UNIFORM | gpu::BufferUsages::COPY_DST,
         });
         let water_layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
@@ -104,7 +112,7 @@ impl Post {
             }],
         });
         let targets = Targets::new(device, depth, depth_view, &water_layout, &pipelines, &tables, &sampler, &settings);
-        Ok(Self { water_layout, pipelines, tables, sampler, settings, flags, targets })
+        Ok(Self { water_layout, pipelines, tables, sampler, settings, options, targets })
     }
 
     //保留管线和查询表，只更新窗口相关的贴图。
@@ -121,12 +129,15 @@ impl Post {
     pub fn particle_glow(&self) -> &gpu::TextureView { &self.targets.particle_glow }
 
     //所有后处理都在游戏界面之前完成，文字与按钮不参与边缘检测和泛光。
-    pub fn draw(&mut self, queue: &gpu::Queue, encoder: &mut gpu::CommandEncoder, output: &gpu::TextureView, options: [bool; 3]) {
-        let [ao, glow, aa] = options;
-        let flags = [ao as u32, glow as u32, aa as u32, self.flags[3]];
-        if self.flags != flags {
-            self.flags = flags;
-            queue.write_buffer(&self.settings, 0, bytemuck::cast_slice(&flags));
+    pub fn draw(&mut self, queue: &gpu::Queue, encoder: &mut gpu::CommandEncoder, output: &gpu::TextureView,
+                [ao, glow, aa]: [bool; 3], projection: glam::Mat4) {
+        let options = Options {
+            flags: [ao as u32, glow as u32, aa as u32, self.options.flags[3]],
+            projection: [projection.w_axis.z, projection.z_axis.z, 2.0 / projection.y_axis.y, 0.0],
+        };
+        if self.options != options {
+            self.options = options;
+            queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&options));
         }
         let t = &self.targets;
         let views = [&t.bright, &t.blur, &t.composed, &t.edges, &t.weights, output];

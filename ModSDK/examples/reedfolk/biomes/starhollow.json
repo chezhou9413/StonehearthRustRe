@@ -1,0 +1,61 @@
+{
+  "mixins": "stonehearth/data/biome/temperate.json",
+  "alias": "reedfolk:biome:starhollow",
+  "display_name": "i18n(reedfolk:starhollow)",
+  "description": "i18n(reedfolk:starhollow_desc)",
+  "default_starting_season": "spring",
+  "seasons": {
+    "spring": {
+      "mixintypes": {
+        "weather": "override"
+      },
+      "weather": [
+        {
+          "uri": "stonehearth:weather:sunny",
+          "weight": 1
+        }
+      ],
+      "display_name": "i18n(reedfolk:season_spring)",
+      "description": "i18n(reedfolk:description_spring)"
+    },
+    "summer": {
+      "mixintypes": {
+        "weather": "override"
+      },
+      "weather": [
+        {
+          "uri": "stonehearth:weather:sunny",
+          "weight": 1
+        }
+      ],
+      "display_name": "i18n(reedfolk:season_summer)",
+      "description": "i18n(reedfolk:description_summer)"
+    },
+    "autumn": {
+      "mixintypes": {
+        "weather": "override"
+      },
+      "weather": [
+        {
+          "uri": "stonehearth:weather:sunny",
+          "weight": 1
+        }
+      ],
+      "display_name": "i18n(reedfolk:season_autumn)",
+      "description": "i18n(reedfolk:description_autumn)"
+    },
+    "winter": {
+      "mixintypes": {
+        "weather": "override"
+      },
+      "weather": [
+        {
+          "uri": "stonehearth:weather:sunny",
+          "weight": 1
+        }
+      ],
+      "display_name": "i18n(reedfolk:season_winter)",
+      "description": "i18n(reedfolk:description_winter)"
+    }
+  }
+}

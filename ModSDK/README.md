@@ -37,7 +37,7 @@
 
 ## 模拟与交互接口
 
-当前接口等级为 7，入口为 `sh_mod_bind_v1`。多配方动力设备需要 `native.min_api = 3`，地图生成回调需要 4，[现场遭遇](Encounters.md#现场遭遇)、作物解锁和[伸缩水管](Water.md#伸缩水管与水闸)需要 5。[栽培容器](Planters.md)的选种指令和人工照料事件需要 6。[设施操作、称号与声望](Activities.md)需要 7。纯数据包无需 DLL。存档格式为 10，联机协议为 14。请使用相同版本的客户端、服务端和模组新建地图。具体迁移范围见 [ACE 迁移清单](ACE-Roadmap.md)。
+当前接口等级为 8，入口为 `sh_mod_bind_v1`。多配方动力设备需要 `native.min_api = 3`，地图生成回调需要 4，[现场遭遇](Encounters.md#现场遭遇)、作物解锁和[伸缩水管](Water.md#伸缩水管与水闸)需要 5。[栽培容器](Planters.md)的选种指令和人工照料事件需要 6。[设施操作、称号与声望](Activities.md)需要 7。[可玩种族](Kingdoms.md#自定义种族)与种族相关的数值回调需要 8。纯数据包无需 DLL。存档格式为 11，联机协议为 15。请使用相同版本的客户端、服务端和模组新建地图。具体迁移范围见 [ACE 迁移清单](ACE-Roadmap.md)。
 
 已有职业也可以兼做工匠。给职业定义补上 `crafter.recipe_list`、`stonehearth:task_groups:crafting` 和每个可制作等级的 `xp_rewards.craft_level_N`，工坊、排单和补货就会使用合并后的配方表。王国专属职业可分别提供配方表。
 
@@ -49,6 +49,8 @@
 | 城镇 | [商人、摊位与剧情委托](Encounters.md) · [安装条件、模型与特效](Fixtures.md) |
 
 **山谷铸造坊示例**随 SDK 放在 [examples/foundry](examples/foundry/manifest.json)，默认不参与加载。将整个目录复制到 `mods/foundry`，启用后新建世界，即可选青岩山谷。铁匠用石料制作坩埚，在锻炉用木材烧制木炭，4 级后在坩埚用铁锭和木炭炼钢。另备煤块供搬运工补充燃料。示例复用本体模型和词条，未附带 ACE 的资源或代码。
+
+**穗灯谷鼠族示例**位于 [examples/reedfolk](examples/reedfolk/README.md)。启用后可在开局选择穗灯谷，体验种族外观、职业、耕作、冶铜与战斗技能。该包附有自制体素模型和中英文词典。
 
 ## 建立自己的包
 
@@ -84,6 +86,8 @@
 
 | target | subject | 约定 |
 | --- | --- | --- |
+| `job_allowed` | 目标职业完整别名 | 允许为 1，拒绝为 0。返回正值表示允许，`args[0]` 为当前目录的种族序号。构装体和被来访职业清单排除的职业不调用 |
+| `citizen_attribute` | 种族标识 | 开局或移民的初始属性，含种族加值。`args[0]` 为 0 心智、1 身体、2 精神。结果取整到 1 至 6 |
 | `experience` | 当前职业完整别名 | 本次入账经验 |
 | `career_threshold` | 当前职业完整别名 | 初始门槛，核心后置按每级增量及累计等级追加 |
 | `promotion` | 目标职业完整别名 | 要求的前置等级，`args[0]` 为居民已有等级 |

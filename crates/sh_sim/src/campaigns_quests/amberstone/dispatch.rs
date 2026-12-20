@@ -98,7 +98,7 @@ impl GameWorld {
             && !c.is_incapacitated() && !self.campaigns.titan.snared(c.id) && !self.on_expedition(c)
             && c.pending_promotion().is_none()
             && !matches!(c.task, CitizenTask::Promoting { .. } | CitizenTask::DepartTown { .. })
-            && (mission != ClanDispatch::Study || c.allows_job(JobId::Geomancer))
+            && (mission != ClanDispatch::Study || c.allows_job(JobId::Geomancer, &self.resources))
             && seats.iter().any(|slot| matches_slot(self, slot, c)))
     }
 
@@ -233,7 +233,7 @@ impl GameWorld {
                 if let Some(cid) = student
                     && let Some(index) = self.citizens.iter().position(|c| c.id == cid)
                     && self.citizens[index].job != JobId::Geomancer
-                    && self.citizens[index].allows_job(JobId::Geomancer)
+                    && self.citizens[index].allows_job(JobId::Geomancer, &self.resources)
                 {
                     self.complete_promotion(index, JobId::Geomancer, Default::default());
                 }

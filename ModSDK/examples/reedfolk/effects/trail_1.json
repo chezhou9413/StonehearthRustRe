@@ -1,0 +1,9 @@
+{
+  "tracks": {
+    "thread": {
+      "type": "cubemitter",
+      "cubemitter": "/reedfolk/effects/thread_1.json",
+      "loop": true
+    }
+  }
+}

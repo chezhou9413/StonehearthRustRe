@@ -1,0 +1,22 @@
+{
+  "type": "recipe",
+  "effort": 12,
+  "work_units": 3,
+  "ordinal": 2,
+  "recipe_name": "i18n(reedfolk:hardtack)",
+  "description": "i18n(reedfolk:hardtack_desc)",
+  "portrait": "/reedfolk/icons/hardtack.png",
+  "level_requirement": 1,
+  "ingredients": [
+    {
+      "uri": "reedfolk:food:millet",
+      "count": 2
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:food:hardtack",
+      "count": 3
+    }
+  ]
+}

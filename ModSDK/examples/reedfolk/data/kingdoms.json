@@ -1,0 +1,89 @@
+[
+  {
+    "id": "reedfolk:kingdoms:reedwick",
+    "base": "stonehearth:kingdoms:ascendancy",
+    "name": "i18n(reedfolk:kingdom)",
+    "description": "i18n(reedfolk:intro)",
+    "story": "i18n(reedfolk:story)",
+    "card": "/reedfolk/icons/kingdom.png",
+    "biome": "reedfolk:biome:starhollow",
+    "race": "reedfolk:races:reedfolk",
+    "names": [
+      "i18n(reedfolk:given0)",
+      "i18n(reedfolk:given1)",
+      "i18n(reedfolk:given2)",
+      "i18n(reedfolk:given3)",
+      "i18n(reedfolk:given4)",
+      "i18n(reedfolk:given5)",
+      "i18n(reedfolk:given6)",
+      "i18n(reedfolk:given7)",
+      "i18n(reedfolk:given8)",
+      "i18n(reedfolk:given9)",
+      "i18n(reedfolk:given10)",
+      "i18n(reedfolk:given11)",
+      "i18n(reedfolk:given12)",
+      "i18n(reedfolk:given13)",
+      "i18n(reedfolk:given14)",
+      "i18n(reedfolk:given15)",
+      "i18n(reedfolk:given16)",
+      "i18n(reedfolk:given17)",
+      "i18n(reedfolk:given18)",
+      "i18n(reedfolk:given19)",
+      "i18n(reedfolk:given20)",
+      "i18n(reedfolk:given21)",
+      "i18n(reedfolk:given22)",
+      "i18n(reedfolk:given23)",
+      "i18n(reedfolk:given24)",
+      "i18n(reedfolk:given25)",
+      "i18n(reedfolk:given26)",
+      "i18n(reedfolk:given27)",
+      "i18n(reedfolk:given28)",
+      "i18n(reedfolk:given29)",
+      "i18n(reedfolk:given30)",
+      "i18n(reedfolk:given31)"
+    ],
+    "towns": [
+      "i18n(reedfolk:town0)",
+      "i18n(reedfolk:town1)",
+      "i18n(reedfolk:town2)",
+      "i18n(reedfolk:town3)",
+      "i18n(reedfolk:town4)",
+      "i18n(reedfolk:town5)",
+      "i18n(reedfolk:town6)",
+      "i18n(reedfolk:town7)"
+    ],
+    "exclusive_jobs": [
+      "reedfolk:jobs:gleaner",
+      "reedfolk:jobs:delver",
+      "reedfolk:jobs:warden",
+      "reedfolk:jobs:arbalist"
+    ],
+    "job_names": {
+      "stonehearth:jobs:worker": "i18n(reedfolk:worker)"
+    },
+    "supplies": {
+      "reedfolk:gleaner:talisman": 1,
+      "reedfolk:delver:talisman": 1,
+      "reedfolk:warden:talisman": 1,
+      "reedfolk:food:hardtack": 4,
+      "reedfolk:food:millet": 3,
+      "reedfolk:food:root": 2,
+      "reedfolk:food:cap": 2,
+      "stonehearth:resources:stone:hunk_of_stone": 3,
+      "stonehearth:resources:wood:oak_log": 5,
+      "stonehearth:resources:copper:ore": 2,
+      "stonehearth:resources:coal:lump_of_coal": 1,
+      "reedfolk:weapons:reed_bow": 1,
+      "reedfolk:armor:headlamp": 1
+    },
+    "camp_models": {
+      "banners": [
+        "reedfolk/models/banner.qb",
+        "reedfolk/models/banner.qb",
+        "reedfolk/models/banner.qb",
+        "reedfolk/models/banner.qb"
+      ],
+      "firepit": "reedfolk/models/firepit.qb"
+    }
+  }
+]

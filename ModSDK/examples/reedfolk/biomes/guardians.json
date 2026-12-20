@@ -1,0 +1,33 @@
+{
+  "spawns": {
+    "reedfolk:monsters:razorfin": {
+      "role": "alligator",
+      "tuning": "reedfolk:tuning:razorfin",
+      "entity_model": true
+    },
+    "reedfolk:monsters:mire_hound": {
+      "role": "wolf",
+      "tuning": "reedfolk:tuning:mire_hound",
+      "entity_model": true
+    },
+    "reedfolk:monsters:sporeling": {
+      "role": "entling",
+      "tuning": "reedfolk:tuning:sporeling",
+      "entity_model": true,
+      "idle_clip": "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/idle_breathe.json",
+      "run_clip": "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/run.json"
+    },
+    "reedfolk:monsters:geode_imp": {
+      "role": "little_stone_golem",
+      "tuning": "reedfolk:tuning:geode_imp",
+      "entity_model": true,
+      "idle_clip": "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/idle_breathe.json",
+      "run_clip": "stonehearth/data/rigs/entities/monster/goblins/goblin/animations/run.json"
+    },
+    "reedfolk:monsters:basalt_warden": {
+      "role": "stone_golem",
+      "tuning": "reedfolk:tuning:basalt_warden",
+      "entity_model": true
+    }
+  }
+}

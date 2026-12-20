@@ -131,6 +131,16 @@ impl AssetDatabase {
         resources_raw.biomes = biomes;
         resources_raw.map_options = map_options::load(&vfs, &registry)?;
         resources_raw.creatures = registry.definition(&vfs, "sh_core:creature_combat")?;
+        for biome in &resources_raw.biomes {
+            if let Some(cave) = &biome.cavern {
+                for guard in &cave.guardians {
+                    if !resources_raw.creatures.spawns.contains_key(&guard.entity) || !(1.0..=64.0).contains(&guard.leash) {
+                        return Err(crate::error::AssetError::Definition(lang::trf("assets.biomes.cavern_invalid",
+                            &[format_args!("{}", biome.id), format_args!("{}", guard.entity)])));
+                    }
+                }
+            }
+        }
         if resources_raw.creatures.spawn_chance.is_some_and(|m| m.iter().any(|v| !v.is_finite() || *v < 0.0)) {
             return Err(crate::error::AssetError::Definition(lang::tr("assets.lib.probability_encounter_must_limited_negative").into()));
         }

@@ -167,9 +167,10 @@ impl FurnitureSpec {
         })
     }
 
-    //相邻一格的放置面需完整承托整个底部或背板。
+    //壁灯可以只靠底座固定，灯罩仍占用完整碰撞区域。其他配件需要完整底面或背板。
     pub fn fixture_support(&self, degrees: i32, normal: IVec3) -> impl Iterator<Item = IVec3> {
         let (mut lo, mut hi) = self.fixture_bounds(degrees);
+        if normal.y == 0 && self.wall_mount_at_base { hi.y = lo.y + 1; }
         for axis in 0..3 {
             if normal[axis] == 1 {
                 hi[axis] = lo[axis];

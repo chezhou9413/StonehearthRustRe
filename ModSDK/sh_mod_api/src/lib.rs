@@ -47,7 +47,7 @@ pub const BULLETIN: u32 = 13;
 pub const PUT_TEXT: u32 = 14;
 
 //宿主提供的接口等级，对应模组清单中的 native.min_api。
-pub const API_LEVEL: u32 = 7;
+pub const API_LEVEL: u32 = 8;
 pub const SELECT: u32 = 15;
 pub const FIELD: u32 = 16;
 pub const SELECT_NTH: u32 = 17;

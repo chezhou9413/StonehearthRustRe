@@ -1,0 +1,17 @@
+{
+  "type": "monster_tuning",
+  "mixins": "stonehearth/data/monster_tuning/forest/easy_stone_golem.json",
+  "mixintypes": {
+    "attributes": "override"
+  },
+  "scale": 0.155,
+  "attributes": {
+    "max_health": 135,
+    "muscle": 16,
+    "additive_armor_modifier": 7,
+    "exp_reward": 102,
+    "courage": 100,
+    "menace": 10,
+    "speed": 56
+  }
+}

@@ -161,6 +161,7 @@ pub struct QuestFeedbackBanner {
 // UI 面板持久化状态
 pub struct UiState {
     pub vision: crate::terrain_vision::TerrainVision,
+    pub walk_error: Option<(f64, &'static str)>,
     pub(crate) storm_meter: crate::ui_status::titan::StormMeter,
     pub open_submenu: Option<StartSubMenu>,
     pub show_town_panel: bool,
@@ -333,6 +334,7 @@ impl Default for UiState {
         Self {
             open_submenu: None,
             vision: Default::default(),
+            walk_error: None,
             storm_meter: Default::default(),
             show_town_panel: false,
             town_tab: 0,
@@ -518,9 +520,11 @@ pub struct UiActions {
     pub back_to_menu: bool,
     pub exit_app: bool,
     pub save_settings: bool,
+    pub toggle_building_grid: bool,
     pub change_language: Option<String>,
     pub test_audio: bool,
     pub reset_camera: bool,
+    pub enter_walk: bool,
     pub focus_pos: Option<Vec3>,
     pub select_target: Option<SelectedTarget>,
     pub clear_selection: bool,
@@ -718,7 +722,10 @@ pub fn build_ui(
         crate::ui_dev_tools::toolbar_space(settings.dev_mode), &mut actions);
     let top = draw_status_bar(ctx, tex, assets, world, ui_state, tool, settings.show_perf_hud.then_some((fps, stats)),
         top, &mut actions);
-    draw_command_bar(ctx, tex, assets, scripts, world, local_player_id, ui_state, tool, &mut actions);
+    draw_command_bar(ctx, tex, assets, scripts, world, local_player_id, ui_state, tool, settings, &mut actions);
+    if let Some((until, message)) = ui_state.walk_error && ctx.input(|i| i.time) < until {
+        crate::ui_game_skin::tool_tip(ctx, ctx.screen_rect(), lang::tr("client.walk.title"), message);
+    }
     if !ui_state.designing(*tool) && !ui_state.show_esc_menu && !ui_state.show_mods_panel {
         crate::ui_mods::draw_native_panel(ctx, tex, assets, scripts, world, local_player_id, selected, ui_state, &mut actions);
     }

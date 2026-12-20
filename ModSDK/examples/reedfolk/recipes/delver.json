@@ -1,0 +1,49 @@
+{
+  "craftable_recipes": {
+    "reedfolk_delver": {
+      "name": "i18n(reedfolk:reedfolk_delver)",
+      "ordinal": 1,
+      "recipes": {
+        "reed_coal": {
+          "recipe": "/reedfolk/recipes/delver/coal.json"
+        },
+        "reed_copper": {
+          "recipe": "/reedfolk/recipes/delver/copper.json"
+        },
+        "reed_watch_bell": {
+          "recipe": "/reedfolk/recipes/delver/watch_bell.json"
+        },
+        "reed_reed_bow": {
+          "recipe": "/reedfolk/recipes/delver/reed_bow.json"
+        },
+        "reed_moon_bow": {
+          "recipe": "/reedfolk/recipes/delver/moon_bow.json"
+        },
+        "reed_swift_bow": {
+          "recipe": "/reedfolk/recipes/delver/swift_bow.json"
+        },
+        "reed_crescent": {
+          "recipe": "/reedfolk/recipes/delver/crescent.json"
+        },
+        "reed_firefly": {
+          "recipe": "/reedfolk/recipes/delver/firefly.json"
+        },
+        "reed_dusk_leathers": {
+          "recipe": "/reedfolk/recipes/delver/dusk_leathers.json"
+        },
+        "reed_plume_cap": {
+          "recipe": "/reedfolk/recipes/delver/plume_cap.json"
+        },
+        "reed_bell_plate": {
+          "recipe": "/reedfolk/recipes/delver/bell_plate.json"
+        },
+        "reed_sun_helm": {
+          "recipe": "/reedfolk/recipes/delver/sun_helm.json"
+        },
+        "reed_headlamp": {
+          "recipe": "/reedfolk/recipes/delver/headlamp.json"
+        }
+      }
+    }
+  }
+}

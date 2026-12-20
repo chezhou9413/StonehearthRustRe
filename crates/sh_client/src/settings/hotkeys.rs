@@ -25,6 +25,7 @@ pub(crate) enum Command {
     Panel(ManagementPanel),
     Map(ToolMode),
     Alert,
+    Walk,
     Designer(BuildKey),
 }
 
@@ -32,6 +33,8 @@ pub(crate) enum Command {
 pub(crate) type Binding = (&'static str, &'static str, &'static str, Command);
 use Command::*;
 use BuildKey::*;
+
+pub(crate) const WALK: Binding = ("walk", "client.walk.title", "F6", Walk);
 
 pub(crate) const GLOBAL: &[Binding] = &[
     ("town", "client.settings.town_overview", "I", Panel(ManagementPanel::Town)),
@@ -42,6 +45,7 @@ pub(crate) const GLOBAL: &[Binding] = &[
     ("mine", "client.settings.mine_tunnel", "M", Map(ToolMode::MineTunnel)),
     ("stockpile", "client.settings.create_stockpile", "O", Map(ToolMode::Stockpile)),
     ("town_alert", "client.settings.town_alert", "R", Alert),
+    WALK,
 ];
 
 pub(crate) const BUILD: &[Binding] = &[
@@ -120,13 +124,18 @@ impl GameSettings {
     }
 
     //组合主键和备用键，保留清空两个键的状态。
-    fn build_keys(&self, command: BuildKey) -> Option<String> {
-        let row = *BUILD.iter().find(|row| row.3 == Designer(command)).expect_text("client.settings.building_control_shortcut_name");
+    pub(crate) fn binding_text(&self, row: Binding) -> Option<String> {
         match (self.binding(row, false), self.binding(row, true)) {
             ("", "") => None,
             (key, "") | ("", key) => Some(key.to_owned()),
             (a, b) => Some(format!("{a} / {b}")),
         }
+    }
+
+    //按设计器指令查找当前按键。
+    fn build_keys(&self, command: BuildKey) -> Option<String> {
+        let row = *BUILD.iter().find(|row| row.3 == Designer(command)).expect_text("client.settings.building_control_shortcut_name");
+        self.binding_text(row)
     }
 
     //悬停工具按钮时只显示已分配的按键。

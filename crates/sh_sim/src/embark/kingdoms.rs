@@ -1,19 +1,7 @@
 use sh_assets::i18n as lang;
 use sh_assets::i18n::ExpectText as _;
-use super::{BiomeKind, CitizenRace, EmbarkConfig, KingdomKind, VanillaData};
-use sh_assets::vanilla::kingdoms::{Kingdom, Race};
-
-impl From<Race> for CitizenRace {
-    //将可选种族转换成开局、移民和居民渲染共用的类型。
-    fn from(value: Race) -> Self {
-        match value {
-            Race::Human => Self::Human,
-            Race::Rabbit => Self::Rabbit,
-            Race::Goblin => Self::Goblin,
-            Race::Orc => Self::Orc,
-        }
-    }
-}
+use super::{BiomeKind, EmbarkConfig, KingdomKind, VanillaData};
+use sh_assets::vanilla::kingdoms::Kingdom;
 
 impl KingdomKind {
     //网络只传递选项编号，基础王国和扩展编号由房主拆分。

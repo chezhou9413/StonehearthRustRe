@@ -1,0 +1,59 @@
+{
+  "type": "entity",
+  "mixins": "stonehearth:weapons:stone_maul",
+  "components": {
+    "render_info": {
+      "scale": 0.055
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/crescent.qb"
+        ]
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(crescent_iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "mainhand",
+      "render_type": "attach_to_bone",
+      "ilevel": 23,
+      "roles": [
+        "reed_warden_job"
+      ],
+      "required_job_level": 2,
+      "equip_effect": "/reedfolk/effects/blessing.json"
+    },
+    "mixintypes": {
+      "model_variants": "override",
+      "stonehearth:equipment_piece": "override"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "i18n(reedfolk:crescent)",
+      "description": "i18n(reedfolk:crescent_desc)",
+      "icon": "/reedfolk/icons/crescent.png",
+      "category": "weapons",
+      "material_tags": [
+        "crafted",
+        "melee_weapon",
+        "stockpile_weapon"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 31,
+      "rarity": "uncommon",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:weapon_data": {
+      "base_damage": 18,
+      "reach": 1.8
+    }
+  }
+}

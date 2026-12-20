@@ -1,0 +1,48 @@
+{
+  "type": "entity",
+  "mixins": "stonehearth:mixins:item_properties",
+  "components": {
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/hardtack.qb"
+        ]
+      }
+    },
+    "stonehearth:stacks": {
+      "max_stacks": 1
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "display_name": "i18n(reedfolk:hardtack)",
+      "description": "i18n(reedfolk:hardtack_desc)",
+      "icon": "/reedfolk/icons/hardtack.png",
+      "is_item": true,
+      "category": "food",
+      "material_tags": [
+        "food_container",
+        "vegetarian",
+        "stockpile_prepared_food",
+        "prepared_food",
+        "cooked"
+      ]
+    },
+    "stonehearth:food_container": {
+      "effect": "fiddle",
+      "require_reservation": true,
+      "food": "reedfolk:food:hardtack_serving",
+      "stacks_per_serving": 1
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 6,
+      "rarity": "common",
+      "shop_info": {
+        "buyable": true,
+        "sellable": true,
+        "shopkeeper_level": 1,
+        "shopkeeper_type": "caravan"
+      }
+    }
+  }
+}

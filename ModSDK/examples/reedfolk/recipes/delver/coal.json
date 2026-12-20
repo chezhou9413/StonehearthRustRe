@@ -1,0 +1,21 @@
+{
+  "type": "recipe",
+  "effort": 12,
+  "work_units": 3,
+  "ordinal": 1,
+  "recipe_name": "i18n(reedfolk:coal)",
+  "description": "i18n(reedfolk:coal_desc)",
+  "level_requirement": 1,
+  "ingredients": [
+    {
+      "material": "wood resource",
+      "count": 2
+    }
+  ],
+  "produces": [
+    {
+      "item": "stonehearth:resources:coal:lump_of_coal",
+      "count": 1
+    }
+  ]
+}

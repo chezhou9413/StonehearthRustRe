@@ -7,7 +7,11 @@
 @group(0) @binding(5) var lengths: texture_2d<f32>;
 @group(0) @binding(6) var bilinear: sampler;
 @group(0) @binding(7) var weights: texture_2d<f32>;
-@group(0) @binding(8) var<uniform> flags: vec4<u32>;
+struct Options {
+    flags: vec4<u32>,
+    projection: vec4<f32>,
+}
+@group(0) @binding(8) var<uniform> options: Options;
 
 struct Screen {
     @builtin(position) pos: vec4<f32>,
@@ -58,13 +62,13 @@ fn blur_fs(screen: Screen) -> @location(0) vec4<f32> {
     return vec4<f32>(blur(scene, screen.uv, d), 1.0);
 }
 
-//与轨道相机的近远裁剪面及 45 度视场角一致。
+//用当前相机的透视投影反算深度和像素对应的观察空间距离。
 fn view_point(coord: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
     let p = clamp(coord, vec2<i32>(0), size - vec2<i32>(1));
     let depth = textureLoad(scene_z, p, 0);
-    let z = 550.0 / (1100.0 - depth * 1099.5);
+    let z = options.projection.x / (depth + options.projection.y);
     let xy = vec2<f32>(p) + vec2<f32>(0.5) - vec2<f32>(size) * 0.5;
-    return vec3<f32>(xy * (0.828427 * z / f32(size.y)), -z);
+    return vec3<f32>(xy * (options.projection.z * z / f32(size.y)), -z);
 }
 
 //用较短的深度差估算法线，防止建筑轮廓的背景深度拉出黑边。
@@ -80,7 +84,7 @@ fn occlusion(p: vec2<i32>) -> f32 {
     let down = view_point(p + dy, size) - center;
     let n = cross(select(left, right, abs(right.z) < abs(left.z)), select(up, down, abs(down.z) < abs(up.z)));
     let normal = n / max(length(n), 0.000001);
-    let radius = clamp(1.5 * f32(size.y) / (-center.z * 0.828427), 3.0, 34.0);
+    let radius = clamp(1.5 * f32(size.y) / (-center.z * options.projection.z), 3.0, 34.0);
     var dir = vec2<f32>(1.0, 0.0);
     var blocked = 0.0;
     for (var i = 0; i < 12; i++) {
@@ -98,8 +102,8 @@ fn occlusion(p: vec2<i32>) -> f32 {
 fn compose_fs(screen: Screen) -> @location(0) vec4<f32> {
     let p = vec2<i32>(screen.pos.xy);
     var c = textureLoad(scene, p, 0).rgb;
-    if flags.x != 0u { c *= occlusion(p); }
-    if flags.y != 0u {
+    if options.flags.x != 0u { c *= occlusion(p); }
+    if options.flags.y != 0u {
         let d = vec2<f32>(0.0, 1.0 / f32(textureDimensions(glow_tex).y));
         c += blur(glow_tex, screen.uv, d) * 0.30;
     }
@@ -244,7 +248,7 @@ fn weight_fs(screen: Screen) -> @location(0) vec4<f32> {
 @fragment
 fn present_fs(screen: Screen) -> @location(0) vec4<f32> {
     var uv = screen.uv;
-    if flags.z != 0u {
+    if options.flags.z != 0u {
         let p = vec2<i32>(screen.pos.xy);
         let size = textureDimensions(weights);
         let last = vec2<i32>(size) - vec2<i32>(1);
@@ -257,7 +261,7 @@ fn present_fs(screen: Screen) -> @location(0) vec4<f32> {
         uv += offset / vec2<f32>(size);
     }
     var color = textureSampleLevel(scene, bilinear, uv, 0.0).rgb;
-    if flags.w != 0u {
+    if options.flags.w != 0u {
         let encoded = 1.055 * pow(color, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
         color = select(12.92 * color, encoded, color > vec3<f32>(0.0031308));
     }

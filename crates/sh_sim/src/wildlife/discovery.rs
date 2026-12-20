@@ -12,6 +12,7 @@ const BITS: usize = u128::BITS as usize;
 pub(super) enum Scenario {
     Landmark(Site),
     Ore(u32),
+    Cavern(IVec2),
 }
 
 //每行的位图只标出仍需检查的地貌格，居民反复走过已探索区域时不再读取场景列表。
@@ -91,6 +92,9 @@ impl GameWorld {
                 self.activate_scenario(site, 0);
             }
         }
+        if self.resources.biomes[self.biome.slot as usize].cavern.is_some() {
+            self.plan_cavern_nests();
+        }
         self.index_scenery().expect_text("sim.wildlife.new_scenario_should_consistent_current");
     }
 
@@ -111,6 +115,7 @@ impl GameWorld {
                         .ok_or(lang::tr("sim.wildlife.found_invalid_activated"))?;
                     (deposit.lo, deposit.hi)
                 }
+                Scenario::Cavern(at) => (at / STEP, at / STEP + IVec2::ONE),
                 Scenario::Landmark(site) => {
                     let spec = catalog.entries.get(site.index).ok_or(lang::tr("sim.wildlife.scene_number_valid_until_discovered"))?;
                     let lo = site.origin / STEP;
@@ -149,6 +154,7 @@ impl GameWorld {
             match scene {
                 Scenario::Ore(id) => self.reveal_ore(id).expect_text("sim.wildlife.mineral_deposits_exploration_index_only"),
                 Scenario::Landmark(site) => self.activate_scenario(site, owner),
+                Scenario::Cavern(at) => self.reveal_cavern_nest(at, owner),
             }
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);

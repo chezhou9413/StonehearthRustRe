@@ -1,0 +1,26 @@
+{
+  "type": "recipe",
+  "effort": 12,
+  "work_units": 3,
+  "ordinal": 3,
+  "recipe_name": "i18n(reedfolk:warden_tool)",
+  "description": "i18n(reedfolk:warden_requires)",
+  "portrait": "/reedfolk/icons/tool_warden.png",
+  "level_requirement": 1,
+  "ingredients": [
+    {
+      "uri": "stonehearth:refined:copper_ingot",
+      "count": 1
+    },
+    {
+      "material": "wood resource",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:warden:talisman",
+      "count": 1
+    }
+  ]
+}

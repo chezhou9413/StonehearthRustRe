@@ -49,6 +49,8 @@ pub(super) struct Door {
     yaw: f32,
     pos: Vec3,
     hold_until: f32,
+    manual: bool,
+    traffic: bool,
     pub action: Option<(bool, f32)>,
 }
 
@@ -134,12 +136,53 @@ fn refresh_fixture_pose(world: &GameWorld, audio: &AudioEngine, id: u32, door: &
     door.yaw = f.yaw;
     door.pos = world.resources.fixture_position(&f.uri, f.pos, f.yaw);
     door.hold_until = 0.0;
+    door.manual = false;
+    door.traffic = false;
     if door.action.take().is_some() {
         audio.stop_door(id);
     }
 }
 
 impl Doors {
+    //漫步碰撞和开关提示共用正在绘制的门扇状态。
+    pub fn open(&self, id: u32) -> bool {
+        self.by_id.get(&id).is_some_and(|d| d.action.is_some_and(|(open, _)| open))
+    }
+
+    //居民通过、牧场常开或玩家正处在门框内时不能关门。
+    pub fn in_use(&self, id: u32) -> bool {
+        self.by_id.get(&id).is_some_and(|d| d.traffic)
+    }
+
+    //跟随居民穿过自动打开的门时，最后一名居民离开也不能夹住玩家。
+    pub fn hold_open(&mut self, id: u32) {
+        if let Some(door) = self.by_id.get_mut(&id) {
+            door.manual = true;
+        }
+    }
+
+    //手动开门只影响本地门扇，保留门锁、牧场通行和居民导航规则。
+    pub fn toggle(&mut self, id: u32, world: &GameWorld, audio: &AudioEngine) {
+        let open = !self.open(id);
+        let Some(door) = self.by_id.get_mut(&id) else { return };
+        if door.traffic || door.index.is_some_and(|i| world.furniture[i].locked) { return; }
+        door.manual = open;
+        let now = self.last_time.unwrap_or(world.sim_time);
+        //暂停时没有动画时钟，直接显示动作末帧。
+        door.action = Some((open, if world.paused { now - INITIAL_OPEN_ELAPSED } else { now }));
+        audio.door_action(id, door.kind, open, door.pos);
+    }
+
+    //退出后还给自动开门逻辑，暂停时也要撤回玩家独自打开的门。
+    pub fn release_manual(&mut self, paused: bool, audio: &AudioEngine) {
+        for (&id, door) in &mut self.by_id {
+            if std::mem::take(&mut door.manual) && paused && !door.traffic {
+                door.action = None;
+                audio.stop_door(id);
+            }
+        }
+    }
+
     //读档或时间回退时丢弃旧场景的门和通行轨迹。
     fn reset_timeline(&mut self) {
         self.stamp = None;
@@ -173,6 +216,7 @@ impl Doors {
                 previous => {
                     if previous.is_some() { audio.stop_door(id); }
                     Door { index, kind, radius: spec.radius, yaw, pos, hold_until: 0.0, action: None,
+                        manual: false, traffic: false,
                         allow_larger: spec.allow_larger, allow_critters: spec.allow_critters }
                 }
             };
@@ -241,6 +285,10 @@ impl Doors {
                 refresh_fixture_pose(world, audio, id, door);
                 let Some(i) = door.index else { continue };
                 let f = &world.furniture[i];
+                if !f.built || f.locked {
+                    door.manual = false;
+                    door.traffic = false;
+                }
                 if !f.built {
                     if door.action.take().is_some() {
                         audio.stop_door(id);
@@ -320,6 +368,10 @@ impl Doors {
         for (&id, door) in &mut self.by_id {
             refresh_fixture_pose(world, audio, id, door);
             let fixture = door.index.map(|i| &world.furniture[i]);
+            if fixture.is_some_and(|f| !f.built || f.locked) {
+                door.manual = false;
+                door.traffic = false;
+            }
             if fixture.is_some_and(|f| !f.built) {
                 if door.action.take().is_some() {
                     audio.stop_door(id);
@@ -363,6 +415,7 @@ impl Doors {
             if !has_baseline {
                 //首帧或读档后仅同步门前现状，不触发成批开门音效。
                 door.hold_until = 0.0;
+                door.traffic = in_open && !locked;
                 door.action = (in_open && !locked).then_some((true, now - INITIAL_OPEN_ELAPSED));
                 continue;
             }
@@ -377,11 +430,12 @@ impl Doors {
             if swept || approaching {
                 door.hold_until = door.hold_until.max(now + PASS_HOLD_SECS);
             }
-            let active = if was_open {
+            door.traffic = if was_open {
                 in_close || swept || approaching || now < door.hold_until
             } else {
                 in_open || swept || approaching
             };
+            let active = door.traffic || door.manual;
             if active == was_open {
                 continue;
             }

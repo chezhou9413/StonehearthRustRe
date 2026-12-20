@@ -18,7 +18,7 @@ impl Citizen {
         match self.race {
             crate::CitizenRace::Rabbit => &clips.rabbit,
             crate::CitizenRace::Goblin => &clips.goblin,
-            crate::CitizenRace::Human | crate::CitizenRace::Orc => {
+            crate::CitizenRace::Human | crate::CitizenRace::Orc | crate::CitizenRace::Custom(_) => {
                 if crate::HumanAppearanceSpec::decode(self.appearance_id).is_female { &clips.female } else { &clips.male }
             }
             crate::CitizenRace::Construct => unreachable!("{}", lang::tr("sim.promotion_pickup.t_get_transfer")),

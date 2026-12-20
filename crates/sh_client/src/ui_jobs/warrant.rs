@@ -122,7 +122,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, pa
     let tool_id = def.and_then(|d| d.talisman_resource);
     let tool_name = tool_id.map(|id| world.resources.get(id).display_name.as_str());
     let eligible = c.race != CitizenRace::Construct
-        && c.allows_job(job)
+        && c.allows_job(job, &world.resources)
         && !c.is_incapacitated()
         && def.is_some_and(|d| d.display_order > 0)
         && !world.on_expedition(c);

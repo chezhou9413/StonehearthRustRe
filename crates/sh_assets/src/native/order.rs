@@ -11,7 +11,7 @@ pub(super) fn sort(groups: &mut [Vec<Hook>]) -> Result<()> {
             return Err(invalid(lang::trf("assets.native.duplicate_native_def_marker", &[format_args!("{}", d.id)])));
         }
         if matches!(d.target, Point::Experience | Point::CareerThreshold | Point::Damage | Point::CraftTime | Point::MiningYield
-            | Point::CraftYield | Point::Promotion | Point::AttackDamage) == (d.phase == Phase::Event) {
+            | Point::CraftYield | Point::Promotion | Point::AttackDamage | Point::JobAllowed | Point::CitizenAttribute) == (d.phase == Phase::Event) {
             return Err(invalid(lang::trf("assets.native.objectives_phase_do_match", &[format_args!("{}", d.id), format_args!("{:?}", d.target), format_args!("{:?}", d.phase)])));
         }
     }

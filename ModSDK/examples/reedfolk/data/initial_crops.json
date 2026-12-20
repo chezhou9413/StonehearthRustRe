@@ -1,0 +1,15 @@
+{
+  "type": "index",
+  "crops_by_kingdom": {
+    "reedfolk:kingdoms:reedwick": {
+      "fallow": true,
+      "corn": true,
+      "wheat": true,
+      "sweet_potato": true,
+      "oak_tree": true,
+      "reed_millet": true,
+      "reed_root": true,
+      "reed_cap": true
+    }
+  }
+}

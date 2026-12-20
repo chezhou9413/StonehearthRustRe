@@ -49,7 +49,7 @@ impl GameWorld {
         if matches!(target, JobId::Extension { .. }) && self.job_definition(c.owner, target).is_none() {
             return Err(lang::tr("sim.promotion_rules.profession_open_kingdom").into());
         }
-        if !c.allows_job(target) {
+        if !c.allows_job(target, &self.resources) {
             return Err(if c.race == CitizenRace::Rabbit {
                 lang::tr("sim.promotion_rules.amber_stone_hearthlings_only_work").into()
             } else { lang::tr("sim.promotion_rules.resident_cannot_employed_profession").into() });

@@ -1,0 +1,43 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": {
+      "scale": 0.11
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/blushroot.qb"
+        ]
+      },
+      "depleted": {
+        "models": [
+          "/reedfolk/models/bare_moss.qb"
+        ]
+      }
+    },
+    "stonehearth:renewable_resource_node": {
+      "resource": "reedfolk:food:root",
+      "durability": 1,
+      "category": "harvest",
+      "harvester_effect": "harvest",
+      "renewal_time": "36h"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "display_name": "i18n(reedfolk:blushroot)",
+      "category": "plants",
+      "is_item": false
+    },
+    "sh_core:glow": {
+      "color": [
+        1,
+        0.34,
+        0.56
+      ],
+      "height": 0.69,
+      "radius": 3.8
+    }
+  }
+}

@@ -17,6 +17,7 @@ pub mod geomancy;
 pub mod hydrology;
 pub mod jobs;
 pub mod kingdoms;
+pub mod races;
 pub mod labor;
 pub mod journal;
 pub mod proclamation;
@@ -149,6 +150,7 @@ pub struct VanillaData {
     pub tonics: tonics::Tonics,
     pub recipes: RecipeCatalog,
     pub ecology: EcologyCatalog,
+    pub races: races::Catalog,
     pub kingdoms: Vec<kingdoms::Kingdom>,
     pub traits_thoughts: TraitsAndThoughtsCatalog,
     pub meal_thoughts: meals::MealThoughts,
@@ -204,7 +206,8 @@ impl VanillaData {
         let caravans = shop::CaravanRules::load(&monsters_gm, &reader)?;
         let animal_products = animal_products::AnimalProducts::load(&reader, &materials)?;
         let (town_trials, celebrations) = town_trials::load(&monsters_gm, &ecology, &reader, &jobs, &constants)?;
-        let kingdoms = kingdoms::load(vfs, registry, resources, &ecology, &jobs, &town_trials, &materials, &traits_thoughts, crops)?;
+        let races = races::load(vfs, registry, &jobs)?;
+        let kingdoms = kingdoms::load(vfs, registry, resources, &ecology, &jobs, &town_trials, &materials, &traits_thoughts, crops, &races)?;
         let tribute = goblin_tribute::Rules::load(&monsters_gm, &reader, &materials)?;
         let hestia = hestia::Rules::load(&reader)?;
         let visits = visits::Visits::load(&reader)?;
@@ -275,6 +278,7 @@ impl VanillaData {
             tonics: tonics::Tonics::load(vfs, registry, resources, &traits_thoughts)?,
             recipes,
             ecology,
+            races,
             kingdoms,
             traits_thoughts,
             meal_thoughts,

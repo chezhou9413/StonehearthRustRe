@@ -80,7 +80,7 @@ impl CitizenRigKind {
         match race {
             sh_sim::CitizenRace::Rabbit => 1,
             sh_sim::CitizenRace::Goblin => 2,
-            sh_sim::CitizenRace::Human | sh_sim::CitizenRace::Orc => 0,
+            sh_sim::CitizenRace::Human | sh_sim::CitizenRace::Orc | sh_sim::CitizenRace::Custom(_) => 0,
             sh_sim::CitizenRace::Construct => unreachable!("{}", lang::tr("client.model_cache.s_farming_team_statue")),
         }
     }
@@ -94,7 +94,7 @@ impl CitizenRigKind {
             sh_sim::CitizenRace::Rabbit => Self::Rabbit,
             sh_sim::CitizenRace::Goblin if key.goblin_profile.is_some() => Self::HumanFemale,
             sh_sim::CitizenRace::Goblin => Self::Goblin,
-            sh_sim::CitizenRace::Human | sh_sim::CitizenRace::Orc => {
+            sh_sim::CitizenRace::Human | sh_sim::CitizenRace::Orc | sh_sim::CitizenRace::Custom(_) => {
                 if key.is_female { Self::HumanFemale } else { Self::HumanMale }
             }
         }
@@ -570,6 +570,12 @@ impl ModelCache {
                 let animation = assets.load_animation("care", &action.path)
                     .map_err(|e| lang::trf("client.model_cache.homecare_actions_loading_failed", &[format_args!("{}", action.path), format_args!("{e}")]))?;
                 anims[kind as usize].insert(state, (animation, true));
+            }
+        }
+
+        for (rig, bank) in rigs.iter().zip(&mut anims) {
+            for (clip, looping) in bank.values_mut() {
+                clip.prepare_citizen(rig, *looping);
             }
         }
 

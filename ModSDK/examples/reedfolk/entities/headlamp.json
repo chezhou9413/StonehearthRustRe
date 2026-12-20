@@ -1,0 +1,66 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": {
+      "scale": 0.055
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/headlamp.qb"
+        ],
+        "layer": "hat",
+        "transparent": false
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(headlamp_iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "helmet",
+      "render_type": "attach_to_bone",
+      "ilevel": 19,
+      "roles": [
+        "reed_delver_job",
+        "reed_gleaner_job"
+      ],
+      "required_job_level": 1,
+      "equip_effect": "/reedfolk/effects/blessing.json"
+    },
+    "stonehearth:lamp": {
+      "light_policy": "always_on",
+      "light_effect": "/reedfolk/effects/headlamp.json",
+      "light_radius": 8,
+      "light_origin": {
+        "x": 0,
+        "y": 2.4,
+        "z": 1.2
+      }
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "i18n(reedfolk:headlamp)",
+      "description": "i18n(reedfolk:headlamp_desc)",
+      "icon": "/reedfolk/icons/headlamp.png",
+      "category": "armor",
+      "material_tags": [
+        "crafted",
+        "armor",
+        "stockpile_armor"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 35,
+      "rarity": "uncommon",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:armor_data": {
+      "base_damage_reduction": 1
+    }
+  }
+}

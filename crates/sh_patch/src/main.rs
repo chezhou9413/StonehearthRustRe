@@ -29,7 +29,7 @@ fn patch_files(src: &Path, patches: Vec<Patch>) -> Result<()> {
     for p in patches {
         let path = src.join(&p.file).canonicalize().map_err(|e| lang::trf("patch.main.found", &[format_args!("{}", p.id), format_args!("{}", p.file), format_args!("{e}")]))?;
         if !path.starts_with(&root) { return Err(lang::trf("patch.main.expire_source_directory", &[format_args!("{}", p.id)]).into()); }
-        syn::parse_str::<syn::Block>(&p.body).map_err(|e| lang::trf("patch.main.must_rust_code_block", &[format_args!("{}", p.id), format_args!("{e}")]))?;
+        rewrite::validate_body(&p)?;
         groups.entry(path).or_default().entry(p.function.clone()).or_default().push(p);
     }
     for (path, targets) in groups {

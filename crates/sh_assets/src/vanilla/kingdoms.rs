@@ -19,7 +19,8 @@ struct Definition {
     story: String,
     card: String,
     biome: String,
-    race: Race,
+    race: String,
+    #[serde(default)] residents: Vec<String>,
     names: Vec<String>,
     towns: Vec<String>,
     #[serde(default)] exclusive_jobs: BTreeSet<String>,
@@ -80,10 +81,7 @@ pub struct Customs {
     #[serde(skip_deserializing)] pub immune: [bool; super::medicine::DIAGNOSES.len()],
 }
 
-//仅允许居民渲染器与开局名册都支持的种族。
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Race { Human, Rabbit, Orc, Goblin }
+use super::races::{Catalog as Races, CitizenRace as Race};
 
 //放置书籍后开放的图文目录，使用原包词典中的标题和正文。
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -114,6 +112,7 @@ pub struct Kingdom {
     pub card: String,
     pub biome: BiomeKind,
     pub race: Race,
+    pub residents: Vec<Race>,
     pub names: Vec<String>,
     pub towns: Vec<String>,
     pub exclusive_jobs: BTreeSet<String>,
@@ -155,7 +154,7 @@ pub struct Allies {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ally {
-    pub race: Race,
+    pub race: String,
     pub weight: u16,
     pub jobs: Vec<String>,
 }
@@ -186,7 +185,7 @@ struct Route {
 
 //只保留本包开放的路线。共享的基础王国和其他派系继续使用各自的表。
 fn progression(vfs: &ModVfs, registry: &ModRegistry, path: &str, resources: &ResourceCatalog,
-    jobs: &JobCatalog, base: &TownTrials, kingdom: u8, materials: &super::MaterialRegistry) -> Result<Box<Progression>> {
+    jobs: &JobCatalog, base: &TownTrials, kingdom: u8, materials: &super::MaterialRegistry, races: &Races) -> Result<Box<Progression>> {
     let stages = registry.definition::<[Vec<Route>; 3]>(vfs, path)?;
     let mut p = Box::new(Progression { trials: base.clone(), shrines: [None; 3], allies: Default::default() });
     p.trials.monument_recipes.clear();
@@ -205,7 +204,7 @@ fn progression(vfs: &ModVfs, registry: &ModRegistry, path: &str, resources: &Res
                 || (stage == 2) != route.facility.is_some() { return Err(invalid(&route.name)); }
             if let Some(allies) = route.allies {
                 if stage != 2 || allies.count == 0 || allies.minutes == 0 || allies.groups.iter().any(|pool|
-                    pool.is_empty() || pool.iter().any(|a| a.weight == 0 || a.jobs.is_empty()
+                    pool.is_empty() || pool.iter().any(|a| a.weight == 0 || a.jobs.is_empty() || races.resolve(&a.race).is_none()
                         || a.jobs.iter().any(|job| jobs.get(kingdom, job).is_none()))) {
                     return Err(invalid(&route.name));
                 }
@@ -271,7 +270,7 @@ fn progression(vfs: &ModVfs, registry: &ModRegistry, path: &str, resources: &Res
 //前三个王国编号保留给本体，联机选人时同一份目录最多容纳 256 项。
 pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog,
     ecology: &EcologyCatalog, jobs: &JobCatalog, trials: &[TownTrials], materials: &super::MaterialRegistry,
-    traits: &super::TraitsAndThoughtsCatalog, crops: &crate::defs::CropCatalog) -> Result<Vec<Kingdom>> {
+    traits: &super::TraitsAndThoughtsCatalog, crops: &crate::defs::CropCatalog, races: &Races) -> Result<Vec<Kingdom>> {
     let seeds = registry.load_merged_json(vfs, "stonehearth:farmer:initial_crops")?;
     let mut result = Vec::<Kingdom>::new();
     for package in registry.summaries() {
@@ -318,8 +317,11 @@ pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
                     if !file.ends_with(".qb") || !vfs.contains_file(file) { return Err(invalid(&lang::trf("assets.vanilla.lack_camp_model", &[format_args!("{file}")]))); }
                 }
             }
+            let race = races.resolve(&row.race).ok_or_else(|| invalid(&row.race))?;
+            let residents = row.residents.iter().map(|id| races.resolve(id).ok_or_else(|| invalid(id)))
+                .collect::<Result<Vec<_>>>()?;
             if let Some(models) = &row.goblin_models {
-                if !matches!(row.race, Race::Goblin) || models.hair.is_empty() || models.tattoos.is_empty()
+                if !matches!(race, Race::Goblin) || models.hair.is_empty() || models.tattoos.is_empty()
                     || !models.outfits.contains_key("stonehearth:jobs:worker")
                     || models.outfits.keys().any(|job| jobs.get(base, job).is_none()) {
                     return Err(invalid(lang::tr("assets.vanilla.coblin_s_appearance_professional_costume")));
@@ -368,10 +370,10 @@ pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
                 return Err(invalid(lang::tr("assets.vanilla.irrelevance_nursery_facilities_child_rearing")));
             }
             let progression = row.progression.map(|uri| progression(vfs, registry,
-                &registry.resolve_uri(&uri, path)?, resources, jobs, &trials[base as usize], base, materials)).transpose()?;
+                &registry.resolve_uri(&uri, path)?, resources, jobs, &trials[base as usize], base, materials, races)).transpose()?;
             result.push(Kingdom { id: row.id, name: row.name, description: row.description, story: row.story, progression, guide, nursery, customs, glory_waves,
                 dragon_dialogue: row.dragon_dialogue, travel_stall: row.travel_stall, minimum_founders: row.minimum_founders, night_effect: row.night_effect, disable_daily_immigration: row.disable_daily_immigration,
-                camp_models: row.camp_models, goblin_models: row.goblin_models, base, biome, card, race: row.race, names: row.names, towns: row.towns, supplies,
+                camp_models: row.camp_models, goblin_models: row.goblin_models, base, biome, card, race, residents, names: row.names, towns: row.towns, supplies,
                 initial_crops, exclusive_jobs: row.exclusive_jobs, job_names: row.job_names });
         }
     }

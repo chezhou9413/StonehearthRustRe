@@ -117,7 +117,7 @@ impl GameWorld {
         let c = &self.citizens[i];
         if let Some(origin) = self.birth_kingdom(c) {
             let kingdom = &resources.vanilla.as_ref().unwrap().kingdoms[origin as usize];
-            if c.race == CitizenRace::from(kingdom.race) && kingdom.customs.as_ref().is_some_and(|r| r.immune[def.category]) {
+            if c.race == kingdom.race && kingdom.customs.as_ref().is_some_and(|r| r.immune[def.category]) {
                 return false;
             }
         }

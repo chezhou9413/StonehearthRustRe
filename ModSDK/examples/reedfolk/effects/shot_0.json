@@ -1,0 +1,15 @@
+{
+  "tracks": {
+    "pollen": {
+      "type": "cubemitter",
+      "cubemitter": "/reedfolk/effects/pollen_0.json",
+      "loop": false
+    },
+    "string_0": {
+      "type": "sound_effect",
+      "track": "/reedfolk/effects/string.ogg",
+      "start_time": 367,
+      "volume": 57
+    }
+  }
+}

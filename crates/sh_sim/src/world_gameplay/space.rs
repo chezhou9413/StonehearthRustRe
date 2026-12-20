@@ -70,7 +70,7 @@ impl Environment {
 impl GameWorld {
     //自动灯在天黑或天气表指定的暗天点亮。
     pub fn is_dark_for_lamps(&self) -> bool {
-        self.calendar.is_night || self.dark_weather()
+        self.calendar.is_night || self.dark_weather() || self.resources.biomes[self.biome.slot as usize].cavern.is_some()
     }
 
     //暗天时日出不触发熄火。

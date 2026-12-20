@@ -1,0 +1,34 @@
+{
+  "type": "recipe",
+  "effort": 22,
+  "work_units": 6,
+  "ordinal": 6,
+  "recipe_name": "i18n(reedfolk:swift_bow)",
+  "description": "i18n(reedfolk:swift_bow_desc)",
+  "portrait": "/reedfolk/icons/swift_bow.png",
+  "level_requirement": 4,
+  "ingredients": [
+    {
+      "material": "wood resource",
+      "count": 2
+    },
+    {
+      "uri": "stonehearth:refined:steel_ingot",
+      "count": 2
+    },
+    {
+      "uri": "stonehearth:refined:bronze_gear",
+      "count": 1
+    },
+    {
+      "uri": "stonehearth:refined:thread",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:weapons:swift_bow",
+      "count": 1
+    }
+  ]
+}

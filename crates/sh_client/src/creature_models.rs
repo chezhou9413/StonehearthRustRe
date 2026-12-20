@@ -438,6 +438,10 @@ pub fn build_rigged_creature(
     } else if let Some(fish) = assets.resources.activities.aquatic.iter()
         .find(|d| d.stages.iter().any(|s| s.model == qb_path)) {
         (fish.rig.as_str(), fish.motions[0].as_str(), fish.motions[1].as_str(), Some(fish.motions[2].as_str()))
+    } else if let Some(animal) = assets.resources.biomes.iter().filter_map(|b| b.cavern.as_ref())
+        .flat_map(|c| &c.wildlife).find(|a| a.model == qb_path) {
+        let base = sh_sim::CritterKind::from(animal.base);
+        creature_rig_spec(base.qb_path(&assets.resources))?
     } else if let Some(body) = assets.vanilla.monsters_gm.spawn_rigs.get(qb_path) {
         (body.rig.as_str(), body.idle.as_str(), body.run.as_str(), None)
     } else if let Some(npc) = assets.vanilla.celebrations.guests.iter().find(|npc| npc.model == qb_path) {

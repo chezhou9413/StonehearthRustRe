@@ -4,6 +4,7 @@ pub(crate) mod ore;
 mod landmark_color;
 mod map_hooks;
 mod vanilla_gen;
+mod cavern;
 
 pub use vanilla_gen::{FEAT_W, FEATURE_BLOCK_SIZE, FeatureCell, VanillaWorldBlueprint};
 
@@ -410,6 +411,8 @@ pub struct VoxelWorld {
     pub chunks_y: usize,
     pub chunks_z: usize,
     pub water_level: i32,
+    //自然顶岩从这一层开始，露天地图取世界上界。
+    pub ceiling_y: i32,
     chunks: Vec<VoxelChunk>,
     dirty_chunks: Vec<usize>,
     //同一列记录自然地形和包含已砌屋顶的最高实心格，保持每列四字节。
@@ -452,6 +455,7 @@ impl VoxelWorld {
         let size_z = chunks_z * CHUNK_SIZE;
         let profile = bp.profile;
         let water_level = profile.water_level();
+        let ceiling_y = if bp.is_cavern() { size_y - CHUNK_SIZE as i32 } else { size_y };
 
         //细化悬崖和缓坡高度。
         let detailed_heights = bp.build_detailed_heightmap(size_x, size_z, landing_offset);
@@ -469,9 +473,29 @@ impl VoxelWorld {
             .for_each(|(z, ((s_row, w_row), d_row))| {
                 let wz = z as i32 + landing_offset.y;
                 let row_off = z * size_x;
+                let river = bp.cavern.map(|r| r.row(wz));
                 for x in 0..size_x {
                     let wx = x as i32 + landing_offset.x;
-                    let h = detailed_heights[row_off + x].clamp(2, size_y - 4);
+                    let h = detailed_heights[row_off + x].clamp(2, ceiling_y - 4);
+                    if let Some(channel) = &river {
+                        let edge = x.min(size_x - x - 1).min(z.min(size_z - z - 1));
+                        let bank = channel.bank(wx);
+                        let floor = profile.plains_max();
+                        //边界岩壁接到顶岩，向内退成台阶。最外层保留不可开挖的基岩。
+                        if edge < 9 {
+                            s_row[x] = if edge < 2 { ceiling_y - 1 }
+                                else { h.max(floor + (9 - edge as i32) * 4).min(ceiling_y - 2) };
+                        } else if bank <= 0 {
+                            let deep = channel.deep(bank);
+                            let depth = if deep { profile.water_depth[1] } else { 1 };
+                            s_row[x] = floor - depth - 1;
+                            w_row[x] = floor - 1;
+                            d_row[x] = deep;
+                        } else {
+                            s_row[x] = if bank < 9 { floor } else if h >= profile.peak() { ceiling_y - 1 } else { h };
+                        }
+                        continue;
+                    }
                     let feat = bp.feature_at(wx, wz);
                     if feat == FeatureCell::Void { continue; }
                     if feat.is_water() {
@@ -509,6 +533,8 @@ impl VoxelWorld {
         let hills_e2 = hills_e1.saturating_add(profile.rings.grass_hills_edge_2);
         let dirt_e1 = profile.rings.dirt_edge_1;
 
+        //高岩架上方从穹顶向下伸出柱头，侧面留出悬挑的拱肩。地表缓存仍取可站立的台阶。
+        let crown_base = plains_max + (profile.peak() - plains_max) / 2;
         let tops: Vec<i32> = (0..chunks_x * chunks_z)
             .map(|i| {
                 let x0 = (i % chunks_x) * CHUNK_SIZE;
@@ -520,7 +546,7 @@ impl VoxelWorld {
                         hi = hi.max(solid_heights[off + c]).max(water_tops[off + c]);
                     }
                 }
-                hi
+                if bp.is_cavern() && hi >= crown_base { ceiling_y - 1 } else { hi }
             })
             .collect();
 
@@ -536,6 +562,10 @@ impl VoxelWorld {
                 let mut chunk = VoxelChunk::new(IVec3::new(cx as i32, cy as i32, cz as i32));
                 let base_x = cx * CHUNK_SIZE;
                 let base_y = (cy * CHUNK_SIZE) as i32;
+                if base_y >= ceiling_y {
+                    chunk.seal_roof();
+                    return chunk;
+                }
                 if base_y > tops[cx + cz * chunks_x] {
                     return chunk;
                 }
@@ -550,7 +580,13 @@ impl VoxelWorld {
                         let col = wx + wz * size_x;
                         let solid_h = solid_heights[col];
                         if solid_h == 0 { continue; }
-                        let bottom = (solid_h + 1 - i32::from(bp.thickness_at(world_x, world_z))).max(0);
+                        let sealed = bp.is_cavern() && wx.min(size_x - 1 - wx).min(wz.min(size_z - 1 - wz)) < 2;
+                        let crown = if bp.is_cavern() && solid_h >= crown_base {
+                            ceiling_y - (3 + (solid_h - crown_base) * 2 / 3).min(16)
+                        } else { ceiling_y };
+                        let bottom = if bp.is_cavern() { 0 } else {
+                            (solid_h + 1 - i32::from(bp.thickness_at(world_x, world_z))).max(0)
+                        };
                         let water_top = water_tops[col];
                         let is_deep_water = water_is_deep[col];
                         let edge_dist = edge_dists[col];
@@ -560,7 +596,7 @@ impl VoxelWorld {
 
                         for ly in (bottom - base_y).max(0) as usize..CHUNK_SIZE {
                             let wy = base_y + ly as i32;
-                            let mat = if wy == 0 {
+                            let mat = if wy == 0 || sealed || wy >= crown {
                                 VoxelMaterial::Bedrock
                             } else if wy < solid_h {
                                 if is_mountain || wy < under_rock {
@@ -633,6 +669,7 @@ impl VoxelWorld {
             chunks_y,
             chunks_z,
             water_level,
+            ceiling_y,
             chunks,
             dirty_chunks: (0..total_chunks).collect(),
             surface_cache: solid_heights.into_iter().map(|h| [h as u16; 2]).collect(),
@@ -722,6 +759,7 @@ impl VoxelWorld {
             chunks_y,
             chunks_z,
             water_level,
+            ceiling_y: (chunks_y * CHUNK_SIZE) as i32,
             chunks,
             dirty_chunks: (0..total_chunks).collect(),
             surface_cache: heights,
@@ -844,7 +882,7 @@ impl VoxelWorld {
 
     //修改体素并同步维护地表、地下空间与相邻分块。
     pub fn set_voxel(&mut self, pos: IVec3, mat: VoxelMaterial) -> bool {
-        if !self.in_bounds(pos.x, pos.y, pos.z) || pos.y == 0 {
+        if !self.in_bounds(pos.x, pos.y, pos.z) || pos.y == 0 || pos.y >= self.ceiling_y {
             return false;
         }
         let previous = self.get(pos.x, pos.y, pos.z);
@@ -1093,7 +1131,7 @@ impl VoxelWorld {
         self.nav_columns[z * self.chunks_x + x] = self.nav_revision;
     }
 
-    // 自顶向下刷新单列遮蔽标志，对全空/全实心压缩分块整块跳过，避免无谓解压 4KB 稠密表
+    //从可用空间顶部向下刷新，跳过封顶基岩，以免施工把整列洞穴误标成房间。
     fn refresh_shelter_column(&mut self, x: i32, z: i32) {
         if x < 0 || z < 0 || x >= self.size_x() || z >= self.size_z() {
             return;
@@ -1103,7 +1141,7 @@ impl VoxelWorld {
         let lx = (x as usize) % CHUNK_SIZE;
         let lz = (z as usize) % CHUNK_SIZE;
         let mut top = None;
-        for cy in (0..self.chunks_y).rev() {
+        for cy in (0..self.ceiling_y as usize / CHUNK_SIZE).rev() {
             let cidx = self.chunk_index(cx, cy, cz);
             match &self.chunks[cidx].nav_flags {
                 ChunkNav::Empty => {
@@ -1477,7 +1515,7 @@ impl VoxelWorld {
             let hit_terrain = if solid_only {
                 flags & NAV_TERRAIN_SOLID != 0
             } else {
-                !self.get(cell.x, cell.y, cell.z).is_air()
+                cell.y < self.ceiling_y && !self.get(cell.x, cell.y, cell.z).is_air()
             };
             let opaque = solid_only && flags & NAV_ENTITY_BLOCKED != 0 && self.entity_occupancy
                 .get(&self.occupancy_idx(cell.x, cell.y, cell.z)).is_some_and(|count| count.opaque > 0);
@@ -1485,9 +1523,9 @@ impl VoxelWorld {
         })
     }
 
-    //按射线穿过网格的顺序逐格判断，固定距离的施工动作也沿用这一套边界取舍。
-    pub(crate) fn trace_cells(origin: Vec3, dir: Vec3, max_dist: f32,
-                              mut hit: impl FnMut(IVec3) -> bool) -> Option<VoxelRayHit> {
+    //按射线穿过网格的顺序逐格判断，让施工、拾取与第一人称互动共用相同的边界。
+    pub fn trace_cells(origin: Vec3, dir: Vec3, max_dist: f32,
+                       mut hit: impl FnMut(IVec3) -> bool) -> Option<VoxelRayHit> {
         let dir = dir.normalize_or_zero();
         if dir.length_squared() < 1e-6 {
             return None;

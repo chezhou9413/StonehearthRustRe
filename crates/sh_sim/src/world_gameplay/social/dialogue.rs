@@ -56,7 +56,7 @@ impl GameWorld {
         let rig = match c.race {
             CitizenRace::Rabbit => &catalog.rabbit,
             CitizenRace::Goblin => &catalog.goblin,
-            CitizenRace::Human | CitizenRace::Orc => &catalog.human,
+            CitizenRace::Human | CitizenRace::Orc | CitizenRace::Custom(_) => &catalog.human,
             CitizenRace::Construct => unreachable!("{}", lang::tr("sim.world_gameplay.s_resident_conversational_movement_frame")),
         };
         let Some(clip) = rig.pick(group, roll) else { return (0.0, 0.0) };

@@ -1,0 +1,47 @@
+[
+  {
+    "id": "reedfolk:races:reedfolk",
+    "name": "i18n(reedfolk:race)",
+    "female_only": true,
+    "bodies": [
+      "reedfolk/models/body_0.qb",
+      "reedfolk/models/body_1.qb",
+      "reedfolk/models/body_2.qb",
+      "reedfolk/models/body_3.qb"
+    ],
+    "outfits": {
+      "stonehearth:jobs:worker": {
+        "body": "reedfolk/models/coat_worker.qb",
+        "helmet": "reedfolk/models/hat_worker.qb"
+      },
+      "reedfolk:jobs:gleaner": {
+        "body": "reedfolk/models/coat_gleaner.qb",
+        "helmet": "reedfolk/models/hat_gleaner.qb"
+      },
+      "reedfolk:jobs:delver": {
+        "body": "reedfolk/models/coat_delver.qb",
+        "helmet": "reedfolk/models/hat_delver.qb"
+      },
+      "reedfolk:jobs:warden": {
+        "body": "reedfolk/models/coat_warden.qb",
+        "helmet": "reedfolk/models/hat_warden.qb"
+      },
+      "reedfolk:jobs:arbalist": {
+        "body": "reedfolk/models/coat_arbalist.qb",
+        "helmet": "reedfolk/models/hat_arbalist.qb"
+      }
+    },
+    "scale": 0.89,
+    "attributes": [
+      1,
+      0,
+      0
+    ],
+    "exclusive_jobs": [
+      "reedfolk:jobs:gleaner",
+      "reedfolk:jobs:delver",
+      "reedfolk:jobs:warden",
+      "reedfolk:jobs:arbalist"
+    ]
+  }
+]

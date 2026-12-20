@@ -525,6 +525,16 @@ pub struct RosterMember {
 }
 
 impl RosterMember {
+    //开局生成和手动切换时同步种族限定的性别。
+    pub fn set_race(&mut self, race: CitizenRace, data: &VanillaData) {
+        self.race = race;
+        if race.female_only(data) {
+            self.gender = CitizenGender::Female;
+            self.face_hair = 0;
+            self.option_locks.face_hair = false;
+        }
+    }
+
     //将发型、胡须、肤色、发色、瞳色与性别压缩编码为统一外观编号。
     pub fn appearance_id(&self) -> usize {
         HumanAppearanceSpec {
@@ -543,10 +553,15 @@ impl RosterMember {
         2.95 + body as f32 * 0.115
     }
 
-    //出发前显示空手时的常驻移速，尚未计入入城后获得的职业效果。
+    //按选定的种族计算开局属性。
+    pub fn initial_attributes(&self, resources: &sh_assets::defs::ResourceCatalog) -> [u8; 3] {
+        self.race.attributes(resources, [self.mind, self.body, self.spirit])
+    }
+
+    //名册预览使用与落营相同的身体属性。
     pub fn computed_move_speed(&self, resources: &sh_assets::defs::ResourceCatalog) -> f32 {
         let effects = crate::entity::TraitEffects::collect(resources, &self.traits, &self.extra_traits);
-        Self::move_speed_for_body(self.body) * effects.speed
+        Self::move_speed_for_body(self.initial_attributes(resources)[1]) * effects.speed
     }
 }
 
@@ -743,7 +758,10 @@ impl EmbarkConfig {
         let Some(v) = vanilla else { return m };
         let kidx = KingdomKind::ALL.iter().position(|&k| k == self.kingdom).unwrap_or(0);
         if let Some(profile) = self.profile(v) {
-            m.race = profile.race.into();
+            let race = if profile.residents.is_empty() { profile.race } else {
+                profile.residents[self.next_u32() as usize % profile.residents.len()]
+            };
+            m.set_race(race, v);
             m.name = lang::resolve_text(&profile.names[self.next_u32() as usize % profile.names.len()]);
             return m;
         }

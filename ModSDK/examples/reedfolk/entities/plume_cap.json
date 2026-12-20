@@ -1,0 +1,55 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": {
+      "scale": 0.055
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/plume_cap.qb"
+        ],
+        "layer": "hat",
+        "transparent": false
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(plume_cap_iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "helmet",
+      "render_type": "attach_to_bone",
+      "ilevel": 23,
+      "roles": [
+        "reed_arbalist_job"
+      ],
+      "required_job_level": 3,
+      "equip_effect": "/reedfolk/effects/blessing.json"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "i18n(reedfolk:plume_cap)",
+      "description": "i18n(reedfolk:plume_cap_desc)",
+      "icon": "/reedfolk/icons/plume_cap.png",
+      "category": "armor",
+      "material_tags": [
+        "crafted",
+        "armor",
+        "stockpile_armor"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 35,
+      "rarity": "uncommon",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:armor_data": {
+      "base_damage_reduction": 3
+    }
+  }
+}

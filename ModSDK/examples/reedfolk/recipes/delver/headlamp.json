@@ -1,0 +1,26 @@
+{
+  "type": "recipe",
+  "effort": 12,
+  "work_units": 3,
+  "ordinal": 13,
+  "recipe_name": "i18n(reedfolk:headlamp)",
+  "description": "i18n(reedfolk:headlamp_desc)",
+  "portrait": "/reedfolk/icons/headlamp.png",
+  "level_requirement": 1,
+  "ingredients": [
+    {
+      "uri": "stonehearth:refined:copper_ingot",
+      "count": 1
+    },
+    {
+      "uri": "reedfolk:food:cap",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:armor:headlamp",
+      "count": 1
+    }
+  ]
+}

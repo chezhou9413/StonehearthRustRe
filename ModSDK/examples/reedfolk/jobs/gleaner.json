@@ -1,0 +1,61 @@
+{
+  "type": "job",
+  "enabled": true,
+  "job_id": "reed_gleaner",
+  "alias": "reedfolk:jobs:gleaner",
+  "display_order": 51,
+  "display_name": "i18n(reedfolk:gleaner)",
+  "description": "i18n(reedfolk:gleaner_desc)",
+  "requirements": "i18n(reedfolk:gleaner_requires)",
+  "talisman_uri": "reedfolk:gleaner:talisman",
+  "icon": "/reedfolk/icons/tool_gleaner.png",
+  "parent_job": "stonehearth:jobs:worker",
+  "parent_level_requirement": 0,
+  "max_level": 6,
+  "roles": [
+    "reed_gleaner_job",
+    "crafter"
+  ],
+  "task_groups": [
+    "stonehearth:task_groups:common_tasks",
+    "stonehearth:task_groups:restock",
+    "stonehearth:task_groups:rescue",
+    "stonehearth:task_groups:crafting",
+    "stonehearth:task_groups:farming",
+    "stonehearth:task_groups:harvest"
+  ],
+  "crafter": {
+    "recipe_list": "/reedfolk/recipes/gleaner.json"
+  },
+  "xp_rewards": {
+    "base_exp_per_plant": 6,
+    "base_exp_per_harvest": 9,
+    "craft_level_0": 14,
+    "craft_level_1": 16,
+    "craft_level_2": 18,
+    "craft_level_3": 20,
+    "craft_level_4": 22,
+    "craft_level_5": 24,
+    "craft_level_6": 26
+  },
+  "level_data": {
+    "1": {
+      "title": "i18n(reedfolk:gleaner_rank_0)"
+    },
+    "2": {
+      "title": "i18n(reedfolk:gleaner_rank_1)"
+    },
+    "3": {
+      "title": "i18n(reedfolk:gleaner_rank_2)"
+    },
+    "4": {
+      "title": "i18n(reedfolk:gleaner_rank_3)"
+    },
+    "5": {
+      "title": "i18n(reedfolk:gleaner_rank_4)"
+    },
+    "6": {
+      "title": "i18n(reedfolk:gleaner_rank_5)"
+    }
+  }
+}

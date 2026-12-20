@@ -1,0 +1,39 @@
+{
+  "type": "entity",
+  "mixins": "stonehearth:mixins:item_properties",
+  "components": {
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/root.qb"
+        ]
+      }
+    }
+  },
+  "entity_data": {
+    "stonehearth:item": {
+      "category": "food",
+      "destroy_on_uncarry": true
+    },
+    "stonehearth:food": {
+      "stonehearth:sitting_on_chair": {
+        "satisfaction": 20
+      },
+      "default": {
+        "satisfaction": 16
+      },
+      "quality": 1
+    },
+    "stonehearth:catalog": {
+      "display_name": "i18n(reedfolk:root)",
+      "description": "i18n(reedfolk:root_desc)",
+      "icon": "/reedfolk/icons/root.png",
+      "material_tags": [
+        "food",
+        "vegetarian",
+        "vegetable"
+      ],
+      "subject_override": "reedfolk:food:root"
+    }
+  }
+}

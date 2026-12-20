@@ -48,6 +48,7 @@ pub struct HostNetworkServer {
     listener_stop: Sender<()>,
     rx_in: Receiver<PeerInbound>,
     peers: HashMap<PlayerId, PeerSlot>,
+    pub walkers: crate::protocol::Walkers,
     server_tick: u32,
     sync_accum: f32,
     town_dirty: bool,
@@ -97,6 +98,7 @@ impl HostNetworkServer {
             listener_stop: stop_tx,
             rx_in,
             peers: HashMap::new(),
+            walkers: Default::default(),
             server_tick: 0,
             sync_accum: 0.0,
             town_dirty: false,
@@ -287,7 +289,7 @@ impl HostNetworkServer {
                     ClientPacket::Command(_, cmd) => {
                         world.apply_player_command(player_id, cmd);
                     }
-                    ClientPacket::FrameSeen { tick, focus } => {
+                    ClientPacket::FrameSeen { tick, focus, walk } => {
                         //确认最新画面时一起释放在收发端合并掉的旧帧。用实际画面往返计时。
                         if let Some(peer) = self.peers.get_mut(&player_id)
                             && let Some(i) = peer.frames.iter().position(|&(sent, _)| sent == tick)
@@ -298,6 +300,13 @@ impl HostNetworkServer {
                             player.rtt_ms = elapsed.clamp(1, u16::MAX as u128) as u16;
                             let camera = Vec3::from_array(focus);
                             if camera.is_finite() { peer.camera_focus = camera; }
+                            //客机只能更新自己的幽灵，未落营和越界的姿态不转发。
+                            self.walkers[player_id as usize] = walk.filter(|pose| {
+                                let feet = Vec3::from_array(pose.feet);
+                                let cell = feet.floor().as_ivec3();
+                                player.is_camp_placed && pose.yaw.is_finite() && feet.is_finite()
+                                    && world.terrain.in_bounds(cell.x, cell.y, cell.z)
+                            });
                         }
                     }
                     ClientPacket::Disconnect => {
@@ -444,6 +453,7 @@ impl HostNetworkServer {
                     time_scale: world.time_scale,
                     gold: world.gold,
                     players: world.players.clone(),
+                    walkers: self.walkers,
                     poses,
                     hostiles: world.hostiles.clone(),
                     projectiles: world.projectiles.clone(),
@@ -521,6 +531,7 @@ impl HostNetworkServer {
     //移除连接并在城镇列表更新在线状态。
     fn disconnect_peer(&mut self, world: &mut GameWorld, pid: PlayerId) {
         self.peers.remove(&pid);
+        self.walkers[pid as usize] = None;
         if let Some(p) = world.players.iter_mut().find(|p| p.player_id == pid) {
             p.online = false;
             let name = p.display_name.clone();

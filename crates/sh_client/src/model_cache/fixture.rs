@@ -19,9 +19,10 @@ pub(super) fn lamp_glass(assets: &AssetDatabase) -> Result<Vec<([f32; 3], f32)>,
     }).collect()
 }
 
-//蓝图和手动摆放共用床椅朝向。餐桌与椅子同属一类，只有座椅需要转向。
+//蓝图、预览与落地共用模型朝向。床椅还要和乘坐者的方向一致。
 pub(crate) fn fixture_transform(entry: Option<&CatalogEntry>, pos: Vec3, yaw: f32) -> Mat4 {
     let scale = entry.map_or(0.1, |e| e.scale);
+    let yaw = yaw + entry.map_or(0.0, |e| e.model_yaw);
     let yaw = if entry.is_some_and(|e| e.is_chair || e.category == sh_assets::catalog::CatalogCategory::Bed) {
         crate::motion::mounted_yaw(yaw)
     } else { yaw };

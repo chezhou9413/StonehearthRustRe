@@ -1,0 +1,25 @@
+{
+  "tracks": {
+    "grain": {
+      "type": "cubemitter",
+      "cubemitter": "/reedfolk/effects/husk.json",
+      "loop": false,
+      "transforms": {
+        "x": 0,
+        "y": 0.3,
+        "z": 0
+      }
+    },
+    "dew": {
+      "type": "cubemitter",
+      "cubemitter": "/reedfolk/effects/dew.json",
+      "loop": false,
+      "start_time": 110,
+      "transforms": {
+        "x": 0,
+        "y": 0.81,
+        "z": 0
+      }
+    }
+  }
+}

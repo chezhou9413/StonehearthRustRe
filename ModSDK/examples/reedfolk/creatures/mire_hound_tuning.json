@@ -1,0 +1,17 @@
+{
+  "type": "monster_tuning",
+  "mixins": "stonehearth/data/monster_tuning/forest/scaled_wolf.json",
+  "mixintypes": {
+    "attributes": "override"
+  },
+  "scale": 0.134,
+  "attributes": {
+    "max_health": 54,
+    "muscle": 9,
+    "additive_armor_modifier": 1,
+    "exp_reward": 41,
+    "courage": 100,
+    "menace": 10,
+    "speed": 109
+  }
+}

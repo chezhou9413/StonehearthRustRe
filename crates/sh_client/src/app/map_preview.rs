@@ -62,7 +62,7 @@ impl RunningState {
             self.removal_preview = None;
         }
         let mut marks = MapMarks::default();
-        if self.screen != ScreenState::InGame {
+        if self.screen != ScreenState::InGame || self.walk.is_some() {
             return marks;
         }
         self.draft_marks(&mut marks, preview, draft_hit);
@@ -124,7 +124,7 @@ impl RunningState {
             marks.ground(c - reach, c + reach, point.y + 0.04, 15, Paint::new([255, 212, 68], 65, 245, 0.18));
         }
         let mine_tool = matches!(self.tool, ToolMode::MineTunnel | ToolMode::MineCustom);
-        marks.mining_grid = mine_tool;
+        marks.voxel_grid = mine_tool || self.settings.building_grid && self.ui_state.designing(self.tool);
         if mine_tool && let Some(hit) = self.hover_hit {
             marks.draft_box(hit.cell, hit.cell, Paint::new([255, 224, 98], 24, 255, 0.08));
         }

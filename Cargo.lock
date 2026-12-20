@@ -2081,7 +2081,7 @@ dependencies = [
 
 [[package]]
 name = "sh_assets"
-version = "0.1.7"
+version = "0.1.11"
 dependencies = [
  "glam",
  "libloading",
@@ -2095,7 +2095,7 @@ dependencies = [
 
 [[package]]
 name = "sh_client"
-version = "0.1.7"
+version = "0.1.11"
 dependencies = [
  "bytemuck",
  "egui",
@@ -2124,18 +2124,18 @@ dependencies = [
 
 [[package]]
 name = "sh_core"
-version = "0.1.7"
+version = "0.1.11"
 dependencies = [
  "sh_mod_api",
 ]
 
 [[package]]
 name = "sh_mod_api"
-version = "0.1.7"
+version = "0.1.11"
 
 [[package]]
 name = "sh_mods"
-version = "0.1.7"
+version = "0.1.11"
 dependencies = [
  "glam",
  "log",
@@ -2148,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "sh_net"
-version = "0.1.7"
+version = "0.1.11"
 dependencies = [
  "flate2",
  "glam",
@@ -2161,7 +2161,7 @@ dependencies = [
 
 [[package]]
 name = "sh_patch"
-version = "0.1.7"
+version = "0.1.11"
 dependencies = [
  "find-msvc-tools",
  "proc-macro2",
@@ -2174,7 +2174,7 @@ dependencies = [
 
 [[package]]
 name = "sh_server"
-version = "0.1.7"
+version = "0.1.11"
 dependencies = [
  "find-msvc-tools",
  "glam",
@@ -2187,7 +2187,7 @@ dependencies = [
 
 [[package]]
 name = "sh_sim"
-version = "0.1.7"
+version = "0.1.11"
 dependencies = [
  "flate2",
  "glam",

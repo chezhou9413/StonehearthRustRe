@@ -104,7 +104,7 @@ pub struct Actor {
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settler {
-    pub race: crate::vanilla::kingdoms::Race,
+    pub race: String,
     pub female: bool,
     pub name: String,
     pub job: String,
@@ -244,6 +244,7 @@ pub(crate) fn validate(resources: &crate::defs::ResourceCatalog, vfs: &ModVfs) -
                 && b.camp.is_none_or(|t| data.orc_war.camps.contains_key(&t) && !b.guards.is_empty())
                 && b.guards.iter().chain(&b.attackers).all(|role| data.orc_war.units.contains_key(role)),
             EventAction::Settler { settler: s } => profile.is_some_and(|k| !s.name.is_empty()
+                && data.races.resolve(&s.race).is_some_and(|race| data.races.allows(race, &s.job))
                 && data.jobs.get(k.base, &s.job).is_some_and(|j| s.level > 0 && s.level <= j.max_level.max(1))
                 && (s.allowed_jobs.is_empty() || s.allowed_jobs.contains(&s.job))
                 && s.allowed_jobs.iter().all(|id| data.jobs.get(k.base, id).is_some())

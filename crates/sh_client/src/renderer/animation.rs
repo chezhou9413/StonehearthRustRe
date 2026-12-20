@@ -25,8 +25,8 @@ struct Sample {
 
 impl BodyFrame {
     //只在动作时间完全相同时复用。过渡和武器动作还有其他采样条件，逐帧计算。
-    pub fn reuse(&mut self, id: u32, template: usize, pose: &Pose, recipe: Option<usize>) -> bool {
-        if pose.anim_blend < 0.999 || pose.fighting || Pose::uses_weapon_clip(pose.anim_state) {
+    pub fn reuse(&mut self, id: u32, template: usize, pose: &Pose, recipe: Option<usize>, reacting: bool) -> bool {
+        if reacting || pose.anim_blend < 0.999 || pose.fighting || Pose::uses_weapon_clip(pose.anim_state) {
             self.last = None;
             return false;
         }

@@ -179,6 +179,7 @@ pub fn draw_settings_window(
                             }
                             SettingsTab::Gameplay => {
                                 ui.heading(t("ui.settings.tab_gameplay"));
+                                checkbox(ui, tex, assets, lang::tr("ui.build_designer.grid_tip"), &mut draft.building_grid);
                                 checkbox(ui, tex, assets, lang::tr("ui.settings.order_workshop_items_when_construction"), &mut draft.building_auto_queue_crafters);
                                 checkbox(ui, tex, assets, lang::tr("ui.settings.automatically_call_rescue_when_hearthling"), &mut draft.auto_rescue)
                                     .on_hover_text(lang::tr("ui.settings.applies_hearthlings_who_fall_after"));

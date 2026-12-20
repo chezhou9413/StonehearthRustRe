@@ -1,0 +1,55 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": {
+      "scale": 0.055
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/bell_plate.qb"
+        ],
+        "layer": "clothing",
+        "transparent": false
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(bell_plate_iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "torso",
+      "render_type": "merge_with_model",
+      "ilevel": 30,
+      "roles": [
+        "reed_warden_job"
+      ],
+      "required_job_level": 3,
+      "equip_effect": "/reedfolk/effects/blessing.json"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "i18n(reedfolk:bell_plate)",
+      "description": "i18n(reedfolk:bell_plate_desc)",
+      "icon": "/reedfolk/icons/bell_plate.png",
+      "category": "armor",
+      "material_tags": [
+        "crafted",
+        "armor",
+        "stockpile_armor"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 42,
+      "rarity": "uncommon",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:armor_data": {
+      "base_damage_reduction": 8
+    }
+  }
+}

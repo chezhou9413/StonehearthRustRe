@@ -58,7 +58,7 @@ pub(super) fn layout(world: &GameWorld, citizen: &Citizen, view_size: Vec2, bar:
     let mut children = vec![Vec::new(); world.workshops.len()];
     let mut ordered: Vec<_> = JobId::all(&world.resources).filter_map(|job| {
         let def = world.job_definition(citizen.owner, job)?;
-        (citizen.allows_job(job) && def.display_order > 0).then_some((job, def.display_order))
+        (citizen.allows_job(job, &world.resources) && def.display_order > 0).then_some((job, def.display_order))
     }).collect();
     ordered.sort_by_key(|&(_, order)| order);
     for (job, _) in ordered {

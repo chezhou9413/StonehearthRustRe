@@ -1,0 +1,76 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": {
+      "scale": 0.055
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/swift_bow.qb"
+        ]
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(swift_bow_iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "mainhand",
+      "render_type": "attach_to_bone",
+      "ilevel": 46,
+      "roles": [
+        "reed_arbalist_job"
+      ],
+      "required_job_level": 5,
+      "equip_effect": "/reedfolk/effects/blessing.json"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "i18n(reedfolk:swift_bow)",
+      "description": "i18n(reedfolk:swift_bow_desc)",
+      "icon": "/reedfolk/icons/swift_bow.png",
+      "category": "weapons",
+      "material_tags": [
+        "crafted",
+        "ranged_weapon",
+        "stockpile_weapon"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 66,
+      "rarity": "rare",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:weapon_data": {
+      "base_ranged_damage": 20,
+      "range": 24,
+      "projectile_speed": 54,
+      "projectile_start_offset": {
+        "x": 0.28,
+        "y": 1.36,
+        "z": -1.9
+      },
+      "projectile_end_offset": {
+        "x": 0,
+        "y": 1.45,
+        "z": 0
+      }
+    },
+    "sh_core:ranged_attack": {
+      "animation": "/reedfolk/animations/swift_bow.json",
+      "projectile": "/reedfolk/entities/bolt_2.json",
+      "active_frames": [
+        10,
+        19
+      ],
+      "effect": "/reedfolk/effects/shot_2.json",
+      "impact": "/reedfolk/effects/hit_2.json",
+      "pierce": 0.14
+    }
+  }
+}

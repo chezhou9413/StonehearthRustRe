@@ -22,10 +22,25 @@
 ```
 
 - `base` 取三个内置王国之一，决定生产、战役、初始物资包及基础职业。额外的 `supplies` 以实物发放。卡片资源、推荐群系、物资和职业必须已经登记。
-- `race` 支持 human、goblin、orc 和 rabbit。开局和普通移民均使用该种族与姓名池，居民仍受对应种族的职业规则约束。
+- `race` 支持 `human`、`goblin`、`orc`、`rabbit` 和已注册的扩展种族完整标识。可在 `residents` 数组里列出多种居民。开局和普通移民从中抽取，省略时使用 `race`。
 - 可用 `exclusive_jobs` 数组列出只开放给指定王国的本包扩展职业。多个本包王国可共同列出同一职业。未列出的职业由原有职业表决定。`job_names` 只换显示名。
 - 王国总数上限为 256，内置三项排在最前。单机、房主与客机按模组顺序展示，服务器支持 `--kingdom valley:kingdoms:brook`。可搭配 `--biome` 覆盖推荐群系。世界回调用 `read_string(":kingdom")` 读取本次回调所属城镇的完整标识。
 - 用 [委托](Encounters.md) 的 `arrival.kingdom` 限定来访，`recruit` 使交货成功后有新居民加入。
+
+## 自定义种族
+
+在清单顶层写入 `"race_defs": "file(data/races.json)"`。文件是种族数组，见 [穗灯谷种族](examples/reedfolk/data/races.json) 与 [王国](examples/reedfolk/data/kingdoms.json)。
+
+- `id` 用 `包名:races:短名`，`name` 支持翻译键。所有扩展包合计最多登记 251 个种族。跨包和再出发时使用完整标识。
+- `bodies` 按发型序号排列，填 1 至 9 个 QB 路径。男性发型栏最多可选前 7 个。仅提供女性外观时可填 `female_only: true`。模型路径以命名空间开头，`scale` 为正数。
+- `outfits` 按职业完整标识登记衣装。必须提供 `stonehearth:jobs:worker` 作为工人装束。未指定其他职业的衣装时，居民穿该职业的制服，已装备的胸甲优先显示。每项填写 `body`，可加 `female` 和 `helmet`。同名衣装矩阵替换身体对应部件。
+- 身体沿用双足骨架。手掌、手指、脚掌、脚尖可分别绑定。可选的 `leftEar`、`rightEar` 随头部运动，`tail`、`tailTip` 随骨盆运动。尾巴两段沿 QB 的正 Z 延伸。
+- `attributes` 按心智、身体、精神填写三项整数加值。首次创建时结算，结果限定在 1 至 6。
+- `allowed_jobs` 为空时不额外限制，填写时需包含工人。`exclusive_jobs` 列出本包的种族专属职业，王国和种族的限制同时生效。
+
+家具可在 `components.mob.model_yaw_degrees` 填写模型水平偏角。该值以度为单位，用于蓝图、放置预览和成品的朝向，碰撞格与存档角度保持不变。
+
+壁挂配件默认要求背面有完整支撑。只有下沿固定在墙上的配件（如木制壁灯），可在 `components.stonehearth:entity_forms` 中设置 `"wall_mount_at_base": true`，让蓝图和施工只检查背面最下面一排。配件仍占用完整的碰撞空间。
 
 ## 接口等级 6 的王国外观
 

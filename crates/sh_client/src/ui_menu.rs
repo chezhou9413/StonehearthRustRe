@@ -45,6 +45,7 @@ pub fn draw_command_bar(
     owner: u8,
     state: &mut UiState,
     tool: &mut ToolMode,
+    settings: &crate::settings::GameSettings,
     actions: &mut UiActions,
 ) {
     let tutorial = tutorial_command(world, state, *tool);
@@ -138,7 +139,9 @@ pub fn draw_command_bar(
             );
         }
     }
-    crate::terrain_vision::draw(ctx, tex, assets, &mut state.vision, world.terrain.size_y(), vision_left, scale);
+    let keys = settings.binding_text(crate::settings::hotkeys::WALK);
+    let tip = lang::trf("client.walk.tip", &[format_args!("{}", keys.as_deref().unwrap_or(lang::tr("client.settings.unbound")))]);
+    actions.enter_walk = crate::terrain_vision::draw(ctx, tex, assets, &mut state.vision, world.terrain.size_y(), vision_left, scale, &tip);
     draw_speed_controls(ctx, tex, assets, world, actions, scale);
     if state.open_submenu == Some(StartSubMenu::Bulletins) {
         crate::ui_bulletins::draw_list(ctx, tex, assets, world, owner, toasts, state, actions);

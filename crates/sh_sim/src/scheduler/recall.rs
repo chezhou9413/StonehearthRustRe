@@ -61,6 +61,10 @@ impl GameWorld {
     pub(crate) fn reconsider_zone_work(&mut self, owner: u8, job: JobId) {
         match job {
             JobId::Farmer => self.farm_requests[owner as usize] = true,
+            JobId::Extension { .. } if self.job_definition(owner, job).is_some_and(|d|
+                d.task_groups.has(sh_assets::vanilla::jobs::TaskGroupMask::FARMING)) => {
+                self.farm_requests[owner as usize] = true;
+            }
             JobId::Shepherd | JobId::Trapper | JobId::Herbalist | JobId::Cleric | JobId::Engineer => self.request_job(owner, job),
             _ => {}
         }

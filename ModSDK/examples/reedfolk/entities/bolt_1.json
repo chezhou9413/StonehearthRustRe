@@ -1,0 +1,18 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": {
+      "scale": 0.055
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/bolt_1.qb"
+        ]
+      }
+    },
+    "effect_list": {
+      "default": "/reedfolk/effects/trail_1.json"
+    }
+  }
+}

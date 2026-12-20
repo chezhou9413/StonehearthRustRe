@@ -1,0 +1,78 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": {
+      "scale": 0.055
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/reed_bow.qb"
+        ]
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(reed_bow_iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "mainhand",
+      "render_type": "attach_to_bone",
+      "ilevel": 20,
+      "roles": [
+        "reed_arbalist_job"
+      ],
+      "required_job_level": 1,
+      "equip_effect": "/reedfolk/effects/blessing.json"
+    },
+    "stonehearth:promotion_talisman": {
+      "job": "reedfolk:jobs:arbalist"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "i18n(reedfolk:reed_bow)",
+      "description": "i18n(reedfolk:reed_bow_desc)",
+      "icon": "/reedfolk/icons/reed_bow.png",
+      "category": "tools",
+      "material_tags": [
+        "crafted",
+        "ranged_weapon",
+        "stockpile_tool"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 24,
+      "rarity": "common",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:weapon_data": {
+      "base_ranged_damage": 16,
+      "range": 21,
+      "projectile_speed": 43,
+      "projectile_start_offset": {
+        "x": 0.28,
+        "y": 1.36,
+        "z": -1.9
+      },
+      "projectile_end_offset": {
+        "x": 0,
+        "y": 1.45,
+        "z": 0
+      }
+    },
+    "sh_core:ranged_attack": {
+      "animation": "/reedfolk/animations/reed_bow.json",
+      "projectile": "/reedfolk/entities/bolt_0.json",
+      "active_frames": [
+        11
+      ],
+      "effect": "/reedfolk/effects/shot_0.json",
+      "impact": "/reedfolk/effects/hit_0.json",
+      "pierce": 0.04
+    }
+  }
+}

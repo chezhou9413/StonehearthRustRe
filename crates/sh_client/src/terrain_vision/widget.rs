@@ -11,9 +11,9 @@ pub(super) const ART: &str = "stonehearth/ui/game/widgets/terrain_vision/images"
 
 const BUTTON: f32 = 55.0;
 const STEP: f32 = BUTTON + 4.0;
-pub(crate) const DOCK_WIDTH: f32 = STEP * 3.0 + BUTTON;
+pub(crate) const DOCK_WIDTH: f32 = STEP * 4.0 + BUTTON;
 
-//四个视图按钮和各自的弹出面板共用同一组屏幕坐标。
+//视图按钮和弹出面板共用同一组屏幕坐标，漫步由主窗口接管输入。
 pub fn draw(
     ctx: &Context,
     tex: &mut UiTextures,
@@ -22,7 +22,9 @@ pub fn draw(
     height: i32,
     left: f32,
     scale: f32,
-) {
+    walk_tip: &str,
+) -> bool {
+    let mut walk = false;
     let origin = Pos2::new(left, ctx.screen_rect().bottom() - (BUTTON + 5.0) * scale);
     let area = |id: &'static str, at| {
         Area::new(Id::new(id))
@@ -33,7 +35,7 @@ pub fn draw(
     };
     let buttons = area("terrain_vision", origin).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(DOCK_WIDTH, BUTTON) * scale, Sense::hover());
-        let buttons: [Rect; 4] = std::array::from_fn(|i| {
+        let buttons: [Rect; 5] = std::array::from_fn(|i| {
             let pos = rect.min + egui::vec2(i as f32 * STEP * scale, 0.0);
             Rect::from_min_size(pos, Vec2::splat(BUTTON * scale))
         });
@@ -68,6 +70,7 @@ pub fn draw(
                 view.appeal_enabled,
                 lang::tr("client.terrain_vision.charm_view_see_attraction_surrounding"),
             ),
+            ("rpg", lang::tr("client.walk.label"), false, walk_tip),
         ]
         .into_iter()
         .enumerate()
@@ -94,7 +97,8 @@ pub fn draw(
                     0 => view.cycle_buildings(),
                     1 => view.toggle_slice(height),
                     2 => view.toggle_underground(None),
-                    _ => view.appeal_enabled = !view.appeal_enabled,
+                    3 => view.appeal_enabled = !view.appeal_enabled,
+                    _ => walk = true,
                 }
             }
         }
@@ -195,6 +199,7 @@ pub fn draw(
     if view.appeal_enabled {
         view.probe.draw_readout(ctx, tex, assets);
     }
+    walk
 }
 
 //贴图在按钮实际矩形中居中显示，悬停亮度使用样式数值。

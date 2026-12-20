@@ -27,7 +27,7 @@ use crate::world::GameWorld;
 
 //单文件原子存档头包括魔数、格式版本和压缩载荷的校验值。
 pub const SAVE_MAGIC: [u8; 4] = *b"SHSV";
-pub const SAVE_FORMAT_VERSION: u32 = 10;
+pub const SAVE_FORMAT_VERSION: u32 = 11;
 const MAX_META_BYTES: usize = 256 * 1024;
 const MAX_DECOMPRESSED_SAVE_BYTES: u64 = 256 * 1024 * 1024;
 

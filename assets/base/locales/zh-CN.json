@@ -645,6 +645,8 @@
       "state_effects_effective": "{0} 的状态效果缺少有效的 {1}"
     },
     "build_designer": {
+      "grid": "网格",
+      "grid_tip": "绘制和放置建筑蓝图时显示网格",
       "abandon": "放弃",
       "above_surface": "表面上方",
       "accessible_items_rest_blocks_total": "可领 {0} 件 · 余料 {1} 格 · 合计可建 {2} 格",
@@ -3682,6 +3684,9 @@
     "titan_gary": "腐化泰坦·加里"
   },
   "assets": {
+    "race": {
+      "invalid": "{0} 中的种族定义 {1} 无效，请检查 {2}"
+    },
     "abilities": {
       "call_model_does_exist": "召唤模型不存在",
       "call_out_range_invalid": "召唤落点范围无效",
@@ -3744,6 +3749,7 @@
       "unregistered_resource_reactor_raw_materials": "资源堆原料未注册"
     },
     "biomes": {
+      "cavern_invalid": "群系 {0} 的洞穴定义无效，请检查 {1}",
       "duplicated": "{0} 的群系标识无效或重复 {1}",
       "lack_castle_landmarks": "{0} 缺少城堡地标 {1}",
       "missing_group_image": "{0} 缺少群系图片 {1}",
@@ -5729,6 +5735,33 @@
       "rusty_vulkan_v500_army_battle": "=== 石炉 Rust Vulkan 500v500 军团大战压力测试报告 ===\n显卡设备: {0}\n地图规模: {1}x{2} 超平坦战场 | 初始兵力: {3} 守军 vs {4} 敌军\n守军编制: 骑士 {5} / 步兵 {6} / 弓箭手 {7} / 牧师 {8}\n建图耗时: {9} ms | 首次网格上传: {10} ms\n压测耗时: {11} 秒 (共 {12} 帧 / {13} 模拟步)\n平均 FPS {14} (1% Low {15} | 0.1% Low {16} | 最低 {17} | 最高 {18} | 平均帧时 {19} ms)\n平均 TPS: {20} (最低: {21} | 最高: {22} | 平均模拟耗时: {23} ms / 峰值: {24} ms)\n渲染负载: 平均 Draw Call {25} | 平均同屏守军 {26} / 敌军 {27}\n守军未倒地 {28} | 倒地 {29} | 敌军剩余 {30}/{31} (歼灭 {32}) | 出招 {33} / 命中 {34} / 治疗 {35} / 防御、战吼和光环 {36}\n守军/敌军  {37}\n{38}\n{39}\n{40}",
       "stonehearth_rust_vulkan_super_flat": "=== 石炉 Rust Vulkan 500 人超平坦压力测试报告 ===\n显卡设备: {0}\n地图规模: {1}x{2} 超平坦草原 | 居民总数: {3} 人\n建图耗时: {4} ms | 首次网格上传: {5} ms\n压测耗时: {6} 秒 (共 {7} 帧 / {8} 模拟步)\n平均 FPS {9} (1% Low {10} | 0.1% Low {11} | 最低 {12} | 最高 {13} | 平均帧时 {14} ms)\n平均 TPS: {15} (最低: {16} | 最高: {17} | 平均模拟耗时: {18} ms / 峰值: {19} ms)\n渲染负载: 平均 Draw Call {20} | 平均同屏居民 {21}\n三线产出: 采集完成 {22} 处 | 翻耕 {23} 格 / 播种 {24} 格 / 收获 {25} 株 | 建筑砌筑 {26}/{27} 块 (竣工 {28}/{29} 座) | 入库搬运 {30} 件\n{31}"
     },
+    "walk": {
+      "title": "第一人称漫步",
+      "label": "漫步",
+      "tip": "第一人称漫步 [{0}]  ·  手柄 View\n从镜头中心出发，选中居民可落在身旁。靠近门或居民后按提示互动。",
+      "no_ground": "附近没有安全的落脚点，请将镜头移到空地或选中另一名居民。",
+      "no_mouse": "无法在游戏窗口内捕获鼠标，请检查窗口焦点。",
+      "blocked": "落脚处已被占用，已返回俯视视角。",
+      "controls": "WASD 移动    鼠标 转头    Shift 快跑    空格 跳跃    E 互动    Esc 返回",
+      "pad_controls": "左摇杆 移动    右摇杆 转头    LT 快跑    A 跳跃    X 互动    B 返回",
+      "actions": "[E] 打招呼    [Q] 问近况",
+      "pad_actions": "[X] 打招呼    [Y] 问近况",
+      "pat": "[F / 右键] 摸摸头",
+      "pad_pat": "[RB] 摸摸头",
+      "closer": "走近些可摸摸头",
+      "open": "开门",
+      "close": "关门",
+      "locked": "门已上锁",
+      "traffic": "门正在通行或保持常开",
+      "step_out": "走出门框后可以关门",
+      "greet_low": "嗨……你能来看我，真好。",
+      "greet_night": "晚上好！你也出来看星星吗？",
+      "greet_morning": "早安！今天也来镇上逛逛？",
+      "greet_day": "嗨！很高兴见到你！",
+      "report": "近况  {0}    ·    心情  {1}",
+      "pat_low": "谢谢你。这样好像舒服些了。",
+      "pat_happy": "嘿嘿，有点痒！再摸一下？"
+    },
     "terrain_vision": {
       "building_view_v_toggle_visibility": "建筑视图 [V]：切换墙壁和屋顶的可见性",
       "charm": "魅力",
@@ -5888,6 +5921,8 @@
     }
   },
   "patch": {
+    "invalid_anchor": "补丁 {0} 需要唯一匹配的语句，仅 statement 阶段可用 anchor",
+    "invalid_target": "补丁 {0} 的目标类型不匹配或存在歧义",
     "main": {
       "build_failed": "构建失败，{0}",
       "compiled_failed_source_left": "编译失败，源码保留在 {0}",

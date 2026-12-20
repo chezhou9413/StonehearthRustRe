@@ -1,0 +1,30 @@
+{
+  "type": "recipe",
+  "effort": 16,
+  "work_units": 4,
+  "ordinal": 5,
+  "recipe_name": "i18n(reedfolk:moon_bow)",
+  "description": "i18n(reedfolk:moon_bow_desc)",
+  "portrait": "/reedfolk/icons/moon_bow.png",
+  "level_requirement": 2,
+  "ingredients": [
+    {
+      "material": "wood resource",
+      "count": 2
+    },
+    {
+      "uri": "stonehearth:refined:iron_ingot",
+      "count": 2
+    },
+    {
+      "uri": "stonehearth:refined:thread",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:weapons:moon_bow",
+      "count": 1
+    }
+  ]
+}

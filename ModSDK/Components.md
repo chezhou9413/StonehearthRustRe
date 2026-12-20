@@ -24,6 +24,7 @@
 
 - `id` 使用本包命名空间和局部名。局部名、字段名禁止包含 `:` 或 `/`，不能留空或带首尾空白。数字和文本不能共用一个字段名。
 - `defaults` 至少声明一个字段。`numbers` 为有符号 64 位整数，最小值保留给 `INVALID`。`texts` 为 UTF-8 文本。
+- 居民组件可填 `race`，使用内置种族名或 `reedfolk:races:reedfolk` 这样的完整标识。若同时指定职业，两项均须匹配。
 - `subject` 可省略。居民按当前职业的完整别名匹配，家具和实物按物品短键或 URI 匹配，建筑不填。转职后暂时无法访问不再匹配的职业组件，转回原职业可继续使用已有数据。
 - `automatic` 默认关闭，首次写入前需调用 `COMP_ATTACH`。开启后，匹配的实体直接拥有默认值。读取默认值不会单独生成存档记录。
 
@@ -33,7 +34,7 @@
 
 | `SELECT` 的 `a` | `QUERY` 的 `a` | 事件种类 | 常用字段 |
 | --- | --- | --- | --- |
-| `citizen` | `town_citizens` | `ENTITY_CITIZEN` | `id`、`owner`、`level`、`xp`、`:name`、`:job` |
+| `citizen` | `town_citizens` | `ENTITY_CITIZEN` | `id`、`owner`、`level`、`xp`、`:name`、`:job`、`:race` |
 | `building` | `town_buildings` | `ENTITY_BUILDING` | `complete`、`voxels`、`placed`、`fixtures`、`installed`、`:name`、`:status` |
 | `furniture` | `furniture` | `ENTITY_FURNITURE` | `building`、`object`、`reserved_by`、`quality`、`hp`、`max_hp`、`:uri`、`:name`、`:icon` |
 | `object` | `objects` | `ENTITY_OBJECT` | `holder`、`quality`、`index`、`:location`、`:uri`、`:key`、`:name`、`:icon` |

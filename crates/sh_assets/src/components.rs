@@ -29,6 +29,7 @@ pub struct ComponentDef {
     pub id: String,
     pub entity: Kind,
     #[serde(default)] pub subject: String,
+    #[serde(default)] pub race: Option<String>,
     #[serde(default)] pub automatic: bool,
     pub defaults: Values,
 }
@@ -62,6 +63,9 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
                 || fields.numbers.keys().any(|s| fields.texts.contains_key(s)) {
                 return Err(error(lang::tr("assets.components.field_name_invalid_different_types")));
             }
+            if let Some(id) = &d.race && (d.entity != Kind::Citizen || vanilla.races.resolve(id).is_none()) {
+                return Err(error(id));
+            }
             if !d.subject.is_empty() {
                 match d.entity {
                     Kind::Citizen => {
@@ -89,7 +93,7 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
     for (key, job, scale) in recipes.chain(plants) {
         let Some(rule) = scale else { continue };
         if !catalog.get(&rule.component).is_some_and(|d| {
-            d.entity == Kind::Citizen && d.automatic
+            d.entity == Kind::Citizen && d.automatic && d.race.is_none()
                 && (d.subject.is_empty() || d.subject == *job)
                 && d.defaults.numbers.contains_key(&rule.field)
         }) {

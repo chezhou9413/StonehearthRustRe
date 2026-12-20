@@ -1,0 +1,75 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": {
+      "scale": 0.055
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/moon_bow.qb"
+        ]
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(moon_bow_iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "mainhand",
+      "render_type": "attach_to_bone",
+      "ilevel": 32,
+      "roles": [
+        "reed_arbalist_job"
+      ],
+      "required_job_level": 3,
+      "equip_effect": "/reedfolk/effects/blessing.json"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "i18n(reedfolk:moon_bow)",
+      "description": "i18n(reedfolk:moon_bow_desc)",
+      "icon": "/reedfolk/icons/moon_bow.png",
+      "category": "weapons",
+      "material_tags": [
+        "crafted",
+        "ranged_weapon",
+        "stockpile_weapon"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 44,
+      "rarity": "uncommon",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:weapon_data": {
+      "base_ranged_damage": 29,
+      "range": 27,
+      "projectile_speed": 58,
+      "projectile_start_offset": {
+        "x": 0.28,
+        "y": 1.36,
+        "z": -1.9
+      },
+      "projectile_end_offset": {
+        "x": 0,
+        "y": 1.45,
+        "z": 0
+      }
+    },
+    "sh_core:ranged_attack": {
+      "animation": "/reedfolk/animations/moon_bow.json",
+      "projectile": "/reedfolk/entities/bolt_1.json",
+      "active_frames": [
+        14
+      ],
+      "effect": "/reedfolk/effects/shot_1.json",
+      "impact": "/reedfolk/effects/hit_1.json",
+      "pierce": 0.38
+    }
+  }
+}

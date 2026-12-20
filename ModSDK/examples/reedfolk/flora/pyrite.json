@@ -1,0 +1,53 @@
+{
+  "type": "entity",
+  "components": {
+    "render_info": {
+      "scale": 0.145
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/pyrite.qb"
+        ]
+      }
+    },
+    "stonehearth:resource_node": {
+      "resource": "stonehearth:resources:copper:ore",
+      "durability": 3,
+      "category": "harvest",
+      "harvester_effect": "mine"
+    },
+    "region_collision_shape": {
+      "region": [
+        {
+          "min": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "max": {
+            "x": 1,
+            "y": 2,
+            "z": 1
+          }
+        }
+      ]
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "display_name": "i18n(reedfolk:pyrite)",
+      "category": "resources",
+      "is_item": false
+    },
+    "sh_core:glow": {
+      "color": [
+        1,
+        0.48,
+        0.13
+      ],
+      "height": 2.2,
+      "radius": 6.4
+    }
+  }
+}

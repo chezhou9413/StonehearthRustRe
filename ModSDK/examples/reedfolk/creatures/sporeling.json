@@ -1,0 +1,24 @@
+{
+  "type": "entity",
+  "mixins": "stonehearth:monsters:forest:entling",
+  "components": {
+    "mixintypes": {
+      "model_variants": "override"
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/sporeling.qb"
+        ]
+      }
+    },
+    "render_info": {
+      "scale": 0.114
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "display_name": "i18n(reedfolk:sporeling)"
+    }
+  }
+}

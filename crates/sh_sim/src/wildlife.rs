@@ -8,6 +8,7 @@ use crate::voxel_world::scenery::Site;
 use crate::world::GameWorld;
 
 mod discovery;
+mod cavern;
 mod aquatic;
 mod eggs;
 mod hives;

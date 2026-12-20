@@ -1,0 +1,12 @@
+{
+  "type": "entity",
+  "components": {
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/swift_bow_icon.qb"
+        ]
+      }
+    }
+  }
+}

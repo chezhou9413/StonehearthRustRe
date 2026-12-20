@@ -1,0 +1,24 @@
+{
+  "type": "entity",
+  "mixins": "stonehearth:monsters:forest:little_stone_golem",
+  "components": {
+    "mixintypes": {
+      "model_variants": "override"
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/geode_imp.qb"
+        ]
+      }
+    },
+    "render_info": {
+      "scale": 0.106
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "display_name": "i18n(reedfolk:geode_imp)"
+    }
+  }
+}

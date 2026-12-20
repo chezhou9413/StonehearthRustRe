@@ -1,0 +1,141 @@
+{
+  "name": "thread_2",
+  "duration": 1000,
+  "loops": true,
+  "material": "/reedfolk/effects/glow.json",
+  "emission": {
+    "origin": {
+      "surface": "SPHERE",
+      "values": [
+        0.026,
+        0,
+        360
+      ]
+    },
+    "angle": {
+      "kind": "RANDOM_BETWEEN",
+      "values": [
+        0,
+        150
+      ]
+    },
+    "rate": {
+      "kind": "CONSTANT",
+      "values": [
+        105
+      ]
+    }
+  },
+  "particle": {
+    "scale": {
+      "start": {
+        "kind": "RANDOM_BETWEEN",
+        "values": [
+          0.034,
+          0.062
+        ]
+      },
+      "over_lifetime": {
+        "kind": "CURVE",
+        "values": [
+          [
+            0,
+            0.67
+          ],
+          [
+            0.17,
+            1
+          ],
+          [
+            1,
+            0.06
+          ]
+        ]
+      }
+    },
+    "lifetime": {
+      "start": {
+        "kind": "RANDOM_BETWEEN",
+        "values": [
+          88,
+          150
+        ]
+      }
+    },
+    "speed": {
+      "start": {
+        "kind": "RANDOM_BETWEEN",
+        "values": [
+          0.06,
+          0.31
+        ]
+      },
+      "over_lifetime": {
+        "kind": "CURVE",
+        "values": [
+          [
+            0,
+            1
+          ],
+          [
+            1,
+            0.15
+          ]
+        ]
+      }
+    },
+    "acceleration": {
+      "over_lifetime_y": {
+        "kind": "CONSTANT",
+        "values": [
+          -0.5
+        ]
+      }
+    },
+    "color": {
+      "start": {
+        "kind": "RANDOM_BETWEEN",
+        "values": [
+          [
+            0.88,
+            0.12,
+            0.31,
+            1
+          ],
+          [
+            1,
+            0.7,
+            0.69,
+            1
+          ]
+        ]
+      },
+      "over_lifetime_a": {
+        "kind": "CURVE",
+        "values": [
+          [
+            0,
+            1
+          ],
+          [
+            0.27,
+            0.96
+          ],
+          [
+            1,
+            0
+          ]
+        ]
+      }
+    },
+    "rotation": {
+      "over_lifetime_z": {
+        "kind": "RANDOM_BETWEEN",
+        "values": [
+          -145,
+          145
+        ]
+      }
+    }
+  }
+}

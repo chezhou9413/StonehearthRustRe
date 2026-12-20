@@ -307,7 +307,7 @@ impl GameWorld {
                 .unwrap_or_else(|| crate::embark::roll_attributes(entry.attributes, || self.next_rand_u32()));
             let female = gender == CitizenGender::Female;
             let (race, name) = if let Some(s) = story {
-                (s.race.into(), s.name.clone())
+                (self.resources.vanilla.as_ref()?.races.resolve(&s.race)?, s.name.clone())
             } else {
                 let given = if female { &names.female } else { &names.male };
                 let first = &given[self.next_rand_u32() as usize % given.len()];
@@ -321,15 +321,27 @@ impl GameWorld {
             let stats = self.roll_kingdom_attributes(kingdom);
             let (race, name) = if let Some(index) = profile {
                 let profile = &self.resources.vanilla.as_ref()?.kingdoms[index as usize];
-                (profile.race.into(), lang::resolve_text(&profile.names[(r >> 8) as usize % profile.names.len()]))
+                let race = if profile.residents.is_empty() || origin.is_some() { profile.race }
+                    else { profile.residents[(r >> 16) as usize % profile.residents.len()] };
+                (race, lang::resolve_text(&profile.names[(r >> 8) as usize % profile.names.len()]))
             } else {
                 (CitizenRace::Human, self.roll_kingdom_citizen_name(kingdom, gender))
             };
             (JobId::Worker, 1, None, race, Self::default_kingdom_outfit(kingdom),
                 r as usize % APPEARANCE_PRESETS.len(), stats, name)
         };
+        let (gender, appearance_id) = if let CitizenRace::Custom(i) = race {
+            let def = &self.resources.vanilla.as_ref()?.races.defs[i as usize];
+            let gender = if def.female_only { CitizenGender::Female } else { gender };
+            let mut spec = HumanAppearanceSpec::decode(appearance_id);
+            spec.is_female = gender == CitizenGender::Female;
+            spec.hair_style = ((r >> 12) as usize % def.bodies.len()) as u8;
+            (gender, spec.encode())
+        } else { (gender, appearance_id) };
         let id = self.alloc_entity_id();
-        let (mind, body, spirit) = stats;
+        let [mind, body, spirit] = if story.is_some_and(|s| s.attributes.is_some()) {
+            [stats.0, stats.1, stats.2]
+        } else { race.attributes(&self.resources, [stats.0, stats.1, stats.2]) };
         let mut hist = vec![0u8; self.workshops.len()];
         hist[JobId::Worker.index()] = 1;
         hist[job.index()] = job_level;
@@ -337,7 +349,7 @@ impl GameWorld {
             (Vec::new(), s.traits.clone())
         } else { self.immigrant_traits(gender) };
         if let Some(index) = profile && let Some(data) = self.resources.vanilla.as_ref()
-            && race == CitizenRace::from(data.kingdoms[index as usize].race) {
+            && race == data.kingdoms[index as usize].race {
             crate::embark::adapt_traits(data, index, &mut traits, &mut extra_traits);
         }
         let work_speed = 1.0;

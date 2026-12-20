@@ -1,0 +1,12 @@
+{
+  "type": "entity",
+  "components": {
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/glaive_iconic.qb"
+        ]
+      }
+    }
+  }
+}

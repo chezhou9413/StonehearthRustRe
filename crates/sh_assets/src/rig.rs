@@ -143,6 +143,37 @@ pub fn load_animation(
 }
 
 impl RigAnimation {
+    //部分居民动作重复烘焙了骨架原点。按实际骨架识别，保留攀爬、睡眠等动作自身的位移。
+    pub fn prepare_citizen(&mut self, rig: &RigSkeleton, looping: bool) {
+        if rig.root_pivot != Vec3::ZERO
+            && let Some(Some(root)) = self.tracks.get("root").and_then(|track| track.first())
+            && root.pos.abs_diff_eq(rig.root_pivot * 2.0, 0.001)
+        {
+            let offset = root.pos - rig.root_pivot;
+            for track in self.tracks.values_mut() {
+                for frame in track.iter_mut().flatten() { frame.pos -= offset; }
+            }
+        }
+        if !looping || self.frame_count < 3 { return; }
+        //把首尾姿态的差值平摊到末尾四帧，保留步幅和帧数，避免循环时手脚突然回弹。
+        let end = self.frame_count - 1;
+        let span = end.min(4);
+        for track in self.tracks.values_mut() {
+            let (Some(first), Some(last)) = (track[0], track[end]) else { continue };
+            let offset = first.pos - last.pos;
+            let rotation = first.rot * last.rot.inverse();
+            if offset.length_squared() < 1e-6 && rotation.w.abs() > 0.999999 { continue; }
+            for i in 1..span {
+                let Some(pose) = &mut track[end - span + i] else { continue };
+                let t = i as f32 / span as f32;
+                let weight = t * t * (3.0 - 2.0 * t);
+                pose.pos += offset * weight;
+                pose.rot = Quat::IDENTITY.slerp(rotation, weight) * pose.rot;
+            }
+            track[end] = Some(first);
+        }
+    }
+
     //循环动画的尾帧和首帧重合。
     pub fn duration_sec(&self) -> f32 {
         if self.frame_count <= 1 {

@@ -242,6 +242,17 @@ impl PortraitRenderer {
                     parts.push(p);
                 }
             }
+            CitizenRace::Custom(i) => {
+                let race = &assets.vanilla.races.defs[i as usize];
+                let body = &race.bodies[spec.hair_style as usize % race.bodies.len()];
+                let outfit = &race.outfits["stonehearth:jobs:worker"];
+                let coat = if spec.is_female { outfit.female.as_ref().unwrap_or(&outfit.body) } else { &outfit.body };
+                parts.push(self.get_or_load_part(assets, body, MatrixFilter::HeadEarTorso)?);
+                parts.push(self.get_or_load_part(assets, coat, MatrixFilter::HumanOutfit)?);
+                if let Some(path) = &outfit.helmet {
+                    parts.push(self.get_or_load_part(assets, path, MatrixFilter::All)?);
+                }
+            }
             CitizenRace::Goblin => {
                 let body_p = if (appearance_id & 1) == 0 {
                     "stonehearth/entities/monsters/goblins/goblin/goblin_body.qb"

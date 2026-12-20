@@ -213,7 +213,8 @@ impl GameWorld {
         let mut terrain = VoxelWorld::generate_from_blueprint(chunks, vertical, chunks, bp, offset);
         let data = resources.vanilla.as_ref().expect_text("sim.world.production_mineral_deposits_landmarks_requires");
         terrain.plan_ores(offset, bp, &data.landmarks, data.constants.construction.mine_cell_height);
-        let scenery = terrain.place_scenery(offset, bp, &data.landmarks);
+        //洞内只布设矿脉和洞穴生态，避免露天村落、地表森林覆盖地下河。
+        let scenery = if bp.is_cavern() { Default::default() } else { terrain.place_scenery(offset, bp, &data.landmarks) };
         (Self::with_terrain(cfg, resources, crops, terrain), scenery)
     }
 
@@ -608,7 +609,8 @@ impl GameWorld {
         let mut hist = vec![0u8; self.workshops.len()];
         hist[JobId::Worker.index()] = 1;
         let attributes = self.roll_attributes();
-        let max_hp = citizen_max_hp(member.body, &hist, attributes, 0.0) * Citizen::appetite(&member.extra_traits);
+        let [mind, body, spirit] = member.initial_attributes(&self.resources);
+        let max_hp = citizen_max_hp(body, &hist, attributes, 0.0) * Citizen::appetite(&member.extra_traits);
         self.add_pioneer(Citizen {
             id,
             owner,
@@ -630,9 +632,7 @@ impl GameWorld {
             avoid_training: false,
             promotion_order: None,
             gender: member.gender,
-            mind: member.mind,
-            body: member.body,
-            spirit: member.spirit,
+            mind, body, spirit,
             trait_effects: crate::entity::TraitEffects::collect(&self.resources, &member.traits, &member.extra_traits),
             traits: member.traits.clone(),
             work_speed: 1.0,
@@ -647,7 +647,7 @@ impl GameWorld {
             prev_anim_time: anim_time,
             anim_blend: 1.0,
             path: Default::default(),
-            move_speed: crate::embark::RosterMember::move_speed_for_body(member.body),
+            move_speed: crate::embark::RosterMember::move_speed_for_body(body),
             idle_timer,
             path_fail_streak: 0,
             idle_rounds: 0,

@@ -25,7 +25,7 @@ struct FrameUniforms {
     sight_step: f32,
     sight_blend: f32,
     static_instances: u32,
-    mining_grid: u32,
+    grid_instance: u32,
     tile_scale: vec2<f32>,
     light_tiles: array<vec4<u32>, 64>, // 前两项为列掩码，后两项为行掩码
 }
@@ -95,6 +95,14 @@ fn fs_sky(in: SkyVsOut) -> @location(0) vec4<f32> {
     let far_world = frame.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let dir = normalize(far_world.xyz / far_world.w - frame.camera_pos.xyz);
 
+    //视线越过岩脊时看见晶层和岩顶，不再显示日月和云。
+    if frame.ground_color.w > 0.0 {
+        let tile = floor(dir * 74.0);
+        let facet = hash31(tile);
+        let seam = smoothstep(0.71, 1.0, sin(dir.x * 12.0 + dir.z * 21.0 + dir.y * 8.0));
+        let glass = vec3<f32>(0.08, 0.41, 0.48) * seam * pow(facet, 9.0);
+        return vec4<f32>(vec3<f32>(0.046, 0.055, 0.115) * (1.0 + facet * 0.55) + glass, 1.0);
+    }
     let elev = clamp(dir.y, -0.25, 1.0);
     let night = clamp(frame.weather_extra.z, 0.0, 1.0);
     let sun_vis = clamp(frame.weather_extra.w, 0.0, 1.0);
@@ -180,7 +188,7 @@ struct MainVsOut {
     @location(3) ao_spec: vec2<f32>,
     @location(4) light_space_pos: vec4<f32>,
     @location(5) tint: vec4<f32>,
-    @location(6) @interpolate(flat) terrain: u32,
+    @location(6) @interpolate(flat) grid_surface: u32,
 }
 
 @vertex
@@ -208,7 +216,7 @@ fn vs_main(in: VertexIn, inst: InstanceIn, @builtin(instance_index) instance: u3
     out.ao_spec = vec2<f32>(in.ao_spec.x, select(1.0, in.ao_spec.y, instance < frame.static_instances));
     out.light_space_pos = frame.light_view_proj * world_pos;
     out.tint = inst.tint;
-    out.terrain = select(0u, 1u, instance == 0u);
+    out.grid_surface = select(0u, 1u, instance == 0u || instance == frame.grid_instance);
     return out;
 }
 
@@ -306,6 +314,38 @@ fn exploration_mist(pos: vec2<f32>) -> f32 {
 }
 
 //探索雾保留地形，远景叠加随昼夜变色的薄雾，近景不被雾色冲淡。
+//将视线投到晶隙的斜光轴上。限制投影长度，避免平视和跨格时光束突然跳位。
+fn cave_shaft(pos: vec3<f32>) -> vec3<f32> {
+    let altitude = pos.y - frame.ground_color.w;
+    if altitude <= -5.0 || altitude >= 42.0 { return vec3<f32>(0.0); }
+    let axis = frame.sun_dir.xz / frame.sun_dir.y;
+    let start = pos.xz - axis * altitude;
+    let ray = frame.camera_pos.xyz - pos;
+    let slope = ray.xz - axis * ray.y;
+    let span = min(1.0, min((42.0 - altitude) / max(0.1, ray.y), 34.0 / max(0.1, length(slope))));
+    let segment = slope * span;
+    let cell = floor((start + segment * 0.5) / 112.0);
+    let jitter = cell_noise(cell);
+    let center = (cell + 0.5) * 112.0 + jitter * 22.0;
+    let t = clamp(dot(center - start, segment) / max(dot(segment, segment), 0.001), 0.0, 1.0);
+    let offset = start + segment * t - center;
+    let d2 = dot(offset, offset);
+    if d2 >= 225.0 { return vec3<f32>(0.0); }
+
+    //屋顶和实心岩层遮住天光。柔和的外晕和中心亮度分别衰减。
+    let dims = frame.terrain_size;
+    let tile = min(vec2<u32>(max(pos.xz, vec2<f32>(0.0))), dims - vec2<u32>(1u));
+    let roof = f32(skyline[tile.y * dims.x + tile.x] >> 16u);
+    if roof > pos.y + 0.5 { return vec3<f32>(0.0); }
+    let radial = exp2(-d2 / (30.0 + 10.0 * jitter.y)) * (1.0 - smoothstep(90.0, 225.0, d2));
+    let air = radial * smoothstep(0.0, 25.0, length(ray) * span);
+    let pool = exp2(-dot(start - center, start - center) * 0.028);
+    let fade = smoothstep(-5.0, 0.5, altitude) * (1.0 - smoothstep(20.0, 42.0, altitude));
+    return (vec3<f32>(0.031, 0.068, 0.088) * air + vec3<f32>(0.035, 0.077, 0.092) * pool)
+        * fade * (0.84 + 0.16 * jitter.x) * (1.0 - 0.25 * frame.weather_extra.z);
+}
+
+//探索薄雾按真实可见度衰减，不让光柱提前揭示未探索区域。
 fn atmosphere(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
     let veil = exploration_mist(world_pos.xz);
     let night = frame.weather_extra.z;
@@ -318,10 +358,24 @@ fn atmosphere(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
     let height_factor = exp(-max(world_pos.y - 10.0, 0.0) * 0.038);
     let low_fog = (1.0 - exp(-max(dist - 8.0, 0.0) * frame.weather_extra.y * height_factor)) * 0.78;
     let fog = far_fog + (1.0 - far_fog) * low_fog;
+    if frame.ground_color.w > 0.0 {
+        let glow = cave_shaft(world_pos) * (1.0 - veil);
+        return mix(faded + haze + glow, vec3<f32>(0.086, 0.12, 0.23), min(0.72, fog + dist * 0.00065));
+    }
     return mix(faded + haze, horizon * 1.05, min(fog, 0.88));
 }
 
 // 实体表面使用材质色、冬季积雪、面法线与顶点环境遮蔽着色
+//以世界格为单位，滤掉面法线方向的常量坐标。远处格线小于像素时渐隐。
+fn voxel_grid(in: MainVsOut) -> f32 {
+    let pixel = max(fwidth(in.world_pos), vec3<f32>(0.0001));
+    let edge = abs(fract(in.world_pos + 0.5) - 0.5) / pixel;
+    let lines = (vec3<f32>(1.0) - smoothstep(vec3<f32>(0.25), vec3<f32>(1.05), edge))
+        * (vec3<f32>(1.0) - abs(normalize(in.world_normal)))
+        * (vec3<f32>(1.0) - smoothstep(vec3<f32>(0.1), vec3<f32>(0.28), pixel));
+    return max(lines.x, max(lines.y, lines.z)) * f32(in.grid_surface);
+}
+
 @fragment
 fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
     let n = normalize(in.world_normal);
@@ -378,15 +432,14 @@ fn fs_main(in: MainVsOut) -> @location(0) vec4<f32> {
     //只有点亮灯具的玻璃发光。灯架仍按表面法线受光，泛光使用场景自身的亮区。
     let emission = max(in.tint.a, 0.0) * max(spec - 1.0, 0.0);
     lit += base_color * vec3<f32>(1.0, 0.82, 0.58) * emission;
+    //菌褶和晶尖采用高亮色，深色的柄和岩石保持漫反射。
+    if in.tint.a < -1.5 && frame.ground_color.w > 0.0 {
+        let glow = smoothstep(0.50, 0.91, max(base_color.g, base_color.b));
+        lit += base_color * glow * (1.12 + 0.11 * sin(frame.fog_params.z * 1.6 + in.world_pos.y));
+    }
 
-    //只在地形实例上沿体素面描线。略去面法线所在轴，远处格子过小时渐隐。
-    if frame.mining_grid != 0u {
-        let pixel = max(fwidth(in.world_pos), vec3<f32>(0.0001));
-        let edge = abs(fract(in.world_pos + 0.5) - 0.5) / pixel;
-        let lines = (vec3<f32>(1.0) - smoothstep(vec3<f32>(0.25), vec3<f32>(1.05), edge))
-            * (vec3<f32>(1.0) - abs(n)) * (vec3<f32>(1.0) - smoothstep(vec3<f32>(0.1), vec3<f32>(0.28), pixel));
-        let grid = max(lines.x, max(lines.y, lines.z)) * f32(in.terrain);
-        lit = mix(lit, vec3<f32>(0.76, 0.86, 0.98), grid * 0.36);
+    if frame.grid_instance != 0u {
+        lit = mix(lit, vec3<f32>(0.76, 0.86, 0.98), voxel_grid(in) * 0.36);
     }
 
     let final_rgb = atmosphere(lit, in.world_pos);
@@ -467,6 +520,10 @@ fn fs_water(in: MainVsOut) -> @location(0) vec4<f32> {
     lit = mix(lit, frame.sky_color.rgb, skim * skim * 0.15 * top);
     let fleck = smoothstep(0.56, 0.88, fine.x) * smoothstep(0.08, 0.55, large.y);
     lit += frame.sun_color.rgb * (fleck * shadow * ndotl * 0.16);
+    if frame.ground_color.w > 0.0 {
+        let caustic = pow(max(0.0, 1.0 - abs(large.x + fine.y * 0.34) * 3.0), 4.0);
+        lit += vec3<f32>(0.012, 0.21, 0.25) * (0.24 + caustic * 0.44 + shore);
+    }
 
     let final_rgb = atmosphere(lit, in.world_pos);
     let absorption = 1.0 - exp2(-0.58 * thickness);
@@ -481,7 +538,21 @@ fn fs_water(in: MainVsOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_overlay(in: MainVsOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(in.color * in.tint.rgb, in.tint.a);
+    var edge = 0.0;
+    if frame.grid_instance != 0u {
+        edge = voxel_grid(in);
+    }
+    //负透明度标识漫步幽灵。保留发色与衣物明暗，轮廓泛光，迎面相遇时淡出。
+    if in.tint.a < 0.0 {
+        let eye = frame.camera_pos.xyz - in.world_pos;
+        let rim = 1.0 - abs(dot(normalize(in.world_normal), normalize(eye)));
+        let light = 0.42 + dot(in.color, vec3<f32>(0.24, 0.54, 0.22));
+        let glow = mix(in.tint.rgb, vec3<f32>(0.74, 0.96, 1.0), 0.24 + 0.46 * rim * rim);
+        let opacity = (-in.tint.a + rim * 0.24) * smoothstep(0.25, 1.1, length(eye));
+        return vec4<f32>(glow * light, opacity);
+    }
+    let color = in.color * in.tint.rgb;
+    return vec4<f32>(mix(color, in.tint.rgb, edge * 0.65), mix(in.tint.a, 0.88, edge));
 }
 
 //场景颜色和粒子泛光在同一深度测试下输出。

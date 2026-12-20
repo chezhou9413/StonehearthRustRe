@@ -1,0 +1,39 @@
+{
+  "type": "entity",
+  "mixins": "stonehearth:mixins:item_properties",
+  "components": {
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/pie.qb"
+        ]
+      }
+    }
+  },
+  "entity_data": {
+    "stonehearth:item": {
+      "category": "food",
+      "destroy_on_uncarry": true
+    },
+    "stonehearth:food": {
+      "stonehearth:sitting_on_chair": {
+        "satisfaction": 47
+      },
+      "default": {
+        "satisfaction": 43
+      },
+      "quality": 3
+    },
+    "stonehearth:catalog": {
+      "display_name": "i18n(reedfolk:pie)",
+      "description": "i18n(reedfolk:pie_desc)",
+      "icon": "/reedfolk/icons/pie.png",
+      "material_tags": [
+        "food",
+        "vegetarian",
+        "cooked"
+      ],
+      "subject_override": "reedfolk:food:pie"
+    }
+  }
+}

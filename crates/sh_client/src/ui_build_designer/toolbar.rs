@@ -93,9 +93,19 @@ pub(super) fn draw(
                 state.build_confirmation = Some(sel_building_id.map_or(BuildConfirmation::Clear, BuildConfirmation::Remove));
             }
         });
-        let exit = Rect::from_center_size(r.center() + egui::vec2(58.0, 0.0), Vec2::new(46.0, 30.0));
+        //网格和退出并排放在模板与拆除之间，放置预制蓝图时也能切换。
+        let grid = Rect::from_center_size(r.center() + egui::vec2(31.0, 0.0), Vec2::new(48.0, 32.0));
+        skin::region(ui, grid, |ui| {
+            if paper_btn(ui, lang::tr("ui.build_designer.grid"), layout.settings.building_grid, grid.size())
+                .on_hover_text(lang::tr("ui.build_designer.grid_tip")).clicked()
+            {
+                actions.toggle_building_grid = true;
+                actions.sfx.push(crate::audio::SfxKind::BuildButton);
+            }
+        });
+        let exit = grid.translate(egui::vec2(53.0, 0.0));
         skin::region(ui, exit, |ui| {
-            if paper_btn(ui, lang::tr("ui.build_designer.quit"), false, Vec2::new(46.0, 30.0))
+            if paper_btn(ui, lang::tr("ui.build_designer.quit"), false, exit.size())
                 .on_hover_text(lang::tr("ui.build_designer.close_architectural_blueprint_design_interface"))
                 .clicked()
             {

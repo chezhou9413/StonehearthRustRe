@@ -1,0 +1,17 @@
+{
+  "type": "monster_tuning",
+  "mixins": "stonehearth/data/monster_tuning/forest/little_stone_golem.json",
+  "mixintypes": {
+    "attributes": "override"
+  },
+  "scale": 0.106,
+  "attributes": {
+    "max_health": 78,
+    "muscle": 12,
+    "additive_armor_modifier": 4,
+    "exp_reward": 59,
+    "courage": 100,
+    "menace": 10,
+    "speed": 78
+  }
+}

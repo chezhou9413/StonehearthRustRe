@@ -16,7 +16,7 @@ impl GameWorld {
         let c = &self.citizens[i];
         let d = &self.resources.abilities.skills[slot];
         if c.job.alias(&self.resources) != d.job || c.job_level < d.min_level { return Err(abi::SKILL_ROLE); }
-        if !d.races.is_empty() && !d.races.iter().any(|&r| c.race == crate::CitizenRace::from(r)) {
+        if !d.race_ids.is_empty() && !d.race_ids.contains(&c.race) {
             return Err(abi::SKILL_ROLE);
         }
         if !matches!(c.task, CitizenTask::Fight { .. } | CitizenTask::Idle)

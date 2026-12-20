@@ -1,0 +1,14 @@
+{
+  "tracks": {
+    "glow": {
+      "type": "cubemitter",
+      "cubemitter": "/reedfolk/effects/mote.json",
+      "loop": true,
+      "transforms": {
+        "x": 0,
+        "y": 0,
+        "z": -1.16
+      }
+    }
+  }
+}

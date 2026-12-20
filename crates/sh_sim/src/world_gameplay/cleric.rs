@@ -14,7 +14,7 @@ impl Citizen {
         match self.race {
             crate::CitizenRace::Rabbit => spell.rabbit.end,
             crate::CitizenRace::Goblin => spell.goblin.end,
-            crate::CitizenRace::Human | crate::CitizenRace::Orc => {
+            crate::CitizenRace::Human | crate::CitizenRace::Orc | crate::CitizenRace::Custom(_) => {
                 if crate::HumanAppearanceSpec::decode(self.appearance_id).is_female { spell.female.end } else { spell.male.end }
             }
             crate::CitizenRace::Construct => unreachable!("{}", lang::tr("sim.world_gameplay.t_priest")),

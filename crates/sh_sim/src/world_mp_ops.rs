@@ -562,9 +562,9 @@ impl GameWorld {
             }
             PlayerCommand::SetCitizenRace { citizen_id, race_idx } => {
                 if self.citizens.iter().any(|c| c.id == citizen_id && c.owner == sender && c.golem.is_none())
-                    && let Some(&race) = CitizenRace::ALL.get(race_idx as usize)
+                    && self.resources.vanilla.as_ref().is_some_and(|v| v.races.playable(CitizenRace::from_index(race_idx)))
                 {
-                    self.set_citizen_race(citizen_id, race);
+                    self.set_citizen_race(citizen_id, CitizenRace::from_index(race_idx));
                 }
             }
             PlayerCommand::SetEquipmentRole { citizen_id, role } => self.set_equipment_role(sender, citizen_id, role),

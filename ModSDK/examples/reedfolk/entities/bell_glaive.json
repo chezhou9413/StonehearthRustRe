@@ -1,0 +1,26 @@
+{
+  "type": "entity",
+  "mixins": "stonehearth:weapons:stone_maul",
+  "components": {
+    "mixintypes": {
+      "model_variants": "override"
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/bell_glaive.qb"
+        ]
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(bell_glaive_iconic.json)"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "display_name": "i18n(reedfolk:weapon)",
+      "description": "i18n(reedfolk:weapon_desc)",
+      "icon": "/reedfolk/icons/bell_glaive.png"
+    }
+  }
+}

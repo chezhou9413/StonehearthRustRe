@@ -1,0 +1,30 @@
+{
+  "loops": true,
+  "duration": 1000,
+  "color": {
+    "start": {
+      "kind": "CONSTANT",
+      "values": [
+        1,
+        0.74,
+        0.38
+      ]
+    }
+  },
+  "radius": {
+    "start": {
+      "kind": "CONSTANT",
+      "values": [
+        8.6
+      ]
+    }
+  },
+  "intensity": {
+    "over_lifetime": {
+      "kind": "CONSTANT",
+      "values": [
+        2.15
+      ]
+    }
+  }
+}

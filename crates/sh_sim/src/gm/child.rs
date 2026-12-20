@@ -37,7 +37,7 @@ impl GameWorld {
         let Some(profile) = self.kingdom_profile(owner) else { return };
         let min = usize::from(profile.minimum_founders);
         if min == 0 { return; }
-        let race: crate::CitizenRace = profile.race.into();
+        let race: crate::CitizenRace = profile.race;
         let count = self.citizens.iter().filter(|c| c.owner == owner && c.race == race).count();
         if count >= min { return; }
         let center = self.meal_camp_cell(owner);

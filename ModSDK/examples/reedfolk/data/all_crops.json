@@ -1,0 +1,31 @@
+{
+  "crops": {
+    "reed_millet": {
+      "crop_type": "reedfolk:crops:millet_crop",
+      "ordinal": 41,
+      "level_requirement": 1,
+      "field_types": {
+        "farm": true
+      },
+      "stacks_per_harvest": 3
+    },
+    "reed_root": {
+      "crop_type": "reedfolk:crops:root_crop",
+      "ordinal": 42,
+      "level_requirement": 1,
+      "field_types": {
+        "farm": true
+      },
+      "stacks_per_harvest": 2
+    },
+    "reed_cap": {
+      "crop_type": "reedfolk:crops:cap_crop",
+      "ordinal": 43,
+      "level_requirement": 2,
+      "field_types": {
+        "farm": true
+      },
+      "stacks_per_harvest": 2
+    }
+  }
+}

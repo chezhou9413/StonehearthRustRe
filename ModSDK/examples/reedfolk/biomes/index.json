@@ -1,0 +1,122 @@
+[
+  {
+    "id": "reedfolk:biome:starhollow",
+    "climate": "temperate",
+    "ecology": "file(starhollow.json)",
+    "generation": "file(terrain.json)",
+    "card": "/reedfolk/icons/starhollow.png",
+    "cavern": {
+      "river_spacing": 178,
+      "river_width": 17,
+      "wildlife": [
+        {
+          "habitat": "grove",
+          "base": "Beetle",
+          "name": "i18n(reedfolk:silk_moth)",
+          "model": "/reedfolk/models/silk_moth.qb",
+          "scale": 0.086,
+          "group": 3
+        },
+        {
+          "habitat": "grove",
+          "base": "Rabbit",
+          "name": "i18n(reedfolk:drift_hare)",
+          "model": "/reedfolk/models/drift_hare.qb",
+          "scale": 0.122,
+          "group": 3
+        },
+        {
+          "habitat": "grove",
+          "base": "Squirrel",
+          "name": "i18n(reedfolk:nutglider)",
+          "model": "/reedfolk/models/nutglider.qb",
+          "scale": 0.11,
+          "group": 2
+        },
+        {
+          "habitat": "grove",
+          "base": "Deer",
+          "name": "i18n(reedfolk:dawn_stag)",
+          "model": "/reedfolk/models/dawn_stag.qb",
+          "scale": 0.104,
+          "group": 2
+        },
+        {
+          "habitat": "bank",
+          "base": "Raccoon",
+          "name": "i18n(reedfolk:reed_otter)",
+          "model": "/reedfolk/models/reed_otter.qb",
+          "scale": 0.137,
+          "group": 2
+        },
+        {
+          "habitat": "bank",
+          "base": "Beetle",
+          "name": "i18n(reedfolk:drop_beetle)",
+          "model": "/reedfolk/models/drop_beetle.qb",
+          "scale": 0.076,
+          "group": 4
+        },
+        {
+          "habitat": "bank",
+          "base": "Fox",
+          "name": "i18n(reedfolk:moon_fox)",
+          "model": "/reedfolk/models/moon_fox.qb",
+          "scale": 0.093,
+          "group": 1
+        },
+        {
+          "habitat": "ridge",
+          "base": "BitsyAnt",
+          "name": "i18n(reedfolk:ore_ant)",
+          "model": "/reedfolk/models/ore_ant.qb",
+          "scale": 0.075,
+          "group": 4
+        },
+        {
+          "habitat": "ridge",
+          "base": "Fox",
+          "name": "i18n(reedfolk:shale_lynx)",
+          "model": "/reedfolk/models/shale_lynx.qb",
+          "scale": 0.108,
+          "group": 1
+        },
+        {
+          "habitat": "ridge",
+          "base": "Caribou",
+          "name": "i18n(reedfolk:crystal_ram)",
+          "model": "/reedfolk/models/crystal_ram.qb",
+          "scale": 0.091,
+          "group": 2
+        }
+      ],
+      "guardians": [
+        {
+          "habitat": "bank",
+          "entity": "reedfolk:monsters:razorfin",
+          "leash": 20
+        },
+        {
+          "habitat": "bank",
+          "entity": "reedfolk:monsters:mire_hound",
+          "leash": 21
+        },
+        {
+          "habitat": "grove",
+          "entity": "reedfolk:monsters:sporeling",
+          "leash": 15
+        },
+        {
+          "habitat": "ridge",
+          "entity": "reedfolk:monsters:geode_imp",
+          "leash": 17
+        },
+        {
+          "habitat": "ridge",
+          "entity": "reedfolk:monsters:basalt_warden",
+          "leash": 14
+        }
+      ]
+    }
+  }
+]

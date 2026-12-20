@@ -1,0 +1,26 @@
+{
+  "type": "recipe",
+  "effort": 13,
+  "work_units": 3,
+  "ordinal": 4,
+  "recipe_name": "i18n(reedfolk:reed_bow)",
+  "description": "i18n(reedfolk:reed_bow_desc)",
+  "portrait": "/reedfolk/icons/reed_bow.png",
+  "level_requirement": 1,
+  "ingredients": [
+    {
+      "material": "wood resource",
+      "count": 2
+    },
+    {
+      "uri": "stonehearth:refined:copper_ingot",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:weapons:reed_bow",
+      "count": 1
+    }
+  ]
+}

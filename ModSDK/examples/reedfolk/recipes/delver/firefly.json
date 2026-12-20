@@ -1,0 +1,30 @@
+{
+  "type": "recipe",
+  "effort": 19,
+  "work_units": 5,
+  "ordinal": 8,
+  "recipe_name": "i18n(reedfolk:firefly)",
+  "description": "i18n(reedfolk:firefly_desc)",
+  "portrait": "/reedfolk/icons/firefly.png",
+  "level_requirement": 3,
+  "ingredients": [
+    {
+      "material": "wood resource",
+      "count": 2
+    },
+    {
+      "uri": "stonehearth:refined:iron_ingot",
+      "count": 2
+    },
+    {
+      "uri": "stonehearth:refined:gold_ingot",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:weapons:firefly",
+      "count": 1
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "type": "recipe",
+  "effort": 12,
+  "work_units": 3,
+  "ordinal": 1,
+  "recipe_name": "i18n(reedfolk:porridge)",
+  "description": "i18n(reedfolk:porridge_desc)",
+  "portrait": "/reedfolk/icons/porridge.png",
+  "level_requirement": 1,
+  "ingredients": [
+    {
+      "uri": "reedfolk:food:millet",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:food:porridge",
+      "count": 1
+    }
+  ]
+}

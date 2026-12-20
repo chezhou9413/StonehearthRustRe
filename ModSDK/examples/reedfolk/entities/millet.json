@@ -1,0 +1,49 @@
+{
+  "type": "entity",
+  "mixins": "stonehearth:mixins:food_decay",
+  "components": {
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/millet.qb"
+        ]
+      }
+    },
+    "stonehearth:stacks": {
+      "max_stacks": 3
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "display_name": "i18n(reedfolk:millet)",
+      "description": "i18n(reedfolk:millet_desc)",
+      "icon": "/reedfolk/icons/millet.png",
+      "is_item": true,
+      "category": "food",
+      "material_tags": [
+        "food_container",
+        "vegetarian",
+        "stockpile_raw_food",
+        "raw",
+        "raw_food",
+        "grain"
+      ]
+    },
+    "stonehearth:food_container": {
+      "effect": "fiddle",
+      "require_reservation": true,
+      "food": "reedfolk:food:millet_serving",
+      "stacks_per_serving": 1
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 2,
+      "rarity": "common",
+      "shop_info": {
+        "buyable": true,
+        "sellable": true,
+        "shopkeeper_level": 1,
+        "shopkeeper_type": "caravan"
+      }
+    }
+  }
+}

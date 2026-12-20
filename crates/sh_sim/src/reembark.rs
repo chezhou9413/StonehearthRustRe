@@ -27,6 +27,7 @@ pub struct ReEmbarkCitizen {
     pub name: String,
     pub role: String,
     pub race_idx: u8,
+    pub race_id: String,
     pub outfit_idx: u8,
     pub occupation: JobId,
     pub job_level: u8,
@@ -170,7 +171,8 @@ fn assemble_crew(
             ReEmbarkCitizen {
                 name: c.name.clone(),
                 role: c.role.clone(),
-                race_idx: c.race as u8,
+                race_idx: c.race.index(),
+                race_id: c.race.id(world.resources.vanilla.as_ref().unwrap()).into(),
                 outfit_idx: c.outfit_style as u8,
                 occupation: c.job,
                 job_level: c.job_level,

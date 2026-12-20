@@ -56,7 +56,7 @@ impl GameWorld {
                 2 + (self.next_rand_u32() % 5) as u8
             };
             let ally = Settler {
-                name: "i18n(sim.campaigns_town.ally)".into(), job, level, race: pick.race, female: self.next_rand_u32() % 2 == 0,
+                name: "i18n(sim.campaigns_town.ally)".into(), job, level, race: pick.race.clone(), female: self.next_rand_u32() % 2 == 0,
                 allowed_jobs, equipment: Vec::new(), attributes: None, traits: Vec::new(), companion: None,
             };
             if let Some(id) = self.create_story_settler(owner, &ally, Some(pos)) { ids.push(id); }

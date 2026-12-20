@@ -1,0 +1,63 @@
+{
+  "statuses": [
+    {
+      "id": "reedfolk:exposed",
+      "label": "i18n(reedfolk:exposed)",
+      "ticks": 100,
+      "max_stacks": 1,
+      "taken_pct": 12
+    },
+    {
+      "id": "reedfolk:stillwind",
+      "label": "i18n(reedfolk:stillwind)",
+      "ticks": 110,
+      "max_stacks": 1,
+      "dealt_pct": 18
+    }
+  ],
+  "skills": [
+    {
+      "id": "reedfolk:ring_sweep",
+      "label": "i18n(reedfolk:ring)",
+      "job": "reedfolk:jobs:warden",
+      "races": [
+        "reedfolk:races:reedfolk"
+      ],
+      "target": "enemy",
+      "range": 3,
+      "cooldown_ticks": 155,
+      "recovery_ticks": 18,
+      "attack_scale": 1.1,
+      "pierce": 0.15,
+      "apply": [
+        "exposed"
+      ],
+      "visual": "cleave",
+      "ai": {
+        "priority": 20,
+        "aim": "current"
+      }
+    },
+    {
+      "id": "reedfolk:listen",
+      "label": "i18n(reedfolk:stillwind)",
+      "job": "reedfolk:jobs:arbalist",
+      "races": [
+        "reedfolk:races:reedfolk"
+      ],
+      "target": "caster",
+      "min_level": 1,
+      "range": 0,
+      "apply": [
+        "stillwind"
+      ],
+      "cooldown_ticks": 330,
+      "recovery_ticks": 10,
+      "visual": "aim",
+      "ai": {
+        "priority": 25,
+        "avoid_refresh": true
+      }
+    }
+  ]
+}

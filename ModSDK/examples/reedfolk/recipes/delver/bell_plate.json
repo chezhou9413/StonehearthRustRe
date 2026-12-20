@@ -1,0 +1,30 @@
+{
+  "type": "recipe",
+  "effort": 16,
+  "work_units": 4,
+  "ordinal": 11,
+  "recipe_name": "i18n(reedfolk:bell_plate)",
+  "description": "i18n(reedfolk:bell_plate_desc)",
+  "portrait": "/reedfolk/icons/bell_plate.png",
+  "level_requirement": 2,
+  "ingredients": [
+    {
+      "uri": "stonehearth:refined:iron_ingot",
+      "count": 2
+    },
+    {
+      "uri": "stonehearth:refined:leather_bolt",
+      "count": 1
+    },
+    {
+      "uri": "stonehearth:refined:copper_ingot",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:armor:bell_plate",
+      "count": 1
+    }
+  ]
+}

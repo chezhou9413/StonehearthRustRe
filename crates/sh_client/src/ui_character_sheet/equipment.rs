@@ -5,7 +5,7 @@ use egui::{
 };
 use sh_assets::{AssetDatabase, i18n::t, vanilla::weather::exposure::Kind};
 use sh_sim::{
-    Citizen, CitizenRace, GameWorld, GearSlot, GearSlotItem, OutfitStyle, PlayerCommand,
+    Citizen, GameWorld, GearSlot, GearSlotItem, OutfitStyle, PlayerCommand,
     ResourceId, storage::ItemQuality,
 };
 
@@ -348,9 +348,9 @@ pub(super) fn draw(
     ui.add_space(12.0);
     ui.label(RichText::new(t("ui.sheet.race")).size(14.0).strong().color(SECTION_GOLD));
     ui.horizontal_wrapped(|ui| {
-        for (i, r) in CitizenRace::ALL.iter().enumerate() {
-            if ui.selectable_label(c.race == *r, r.label()).clicked() {
-                actions.player_commands.push(PlayerCommand::SetCitizenRace { citizen_id: c.id, race_idx: i as u8 });
+        for r in assets.vanilla.races.choices() {
+            if ui.selectable_label(c.race == r, r.label(&assets.vanilla)).clicked() {
+                actions.player_commands.push(PlayerCommand::SetCitizenRace { citizen_id: c.id, race_idx: r.index() });
                 actions.small_click = true;
             }
         }

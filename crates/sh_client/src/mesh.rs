@@ -178,7 +178,11 @@ pub fn build_chunk_mesh(
     let mut mesh = MeshData::default();
     let world = &simulation.terrain;
     let mut water_mesh = MeshData::default();
-    if chunk.is_empty() || cut.chunk_hidden(chunk.coord) || (cut.unrestricted() && world.buried_chunk(chunk)) {
+    //俯视剖面略过自然顶岩，室内建筑与可挖掘岩壁照常生成网格。
+    let y0 = chunk.coord.y * CHUNK_SIZE as i32;
+    let meets_vault = world.ceiling_y < world.size_y() && y0 + CHUNK_SIZE as i32 == world.ceiling_y;
+    if y0 >= world.ceiling_y || chunk.is_empty()
+        || cut.chunk_hidden(chunk.coord) || (!meets_vault && cut.unrestricted() && world.buried_chunk(chunk)) {
         return (mesh, water_mesh);
     }
     let base = chunk.coord * CHUNK_SIZE as i32;
@@ -200,6 +204,8 @@ pub fn build_chunk_mesh(
             }
         }
     }
+    //去掉隐藏岩顶对最上层的面剔除，俯视时让接顶岩柱有完整的截面。
+    if meets_vault { materials[(SIDE - 1) * SIDE * SIDE..].fill(VoxelMaterial::Air); }
     cut.cut_samples(base, &mut materials);
     let sample = |x: i32, y: i32, z: i32| {
         materials[((y + 1) as usize * SIDE + (z + 1) as usize) * SIDE + (x + 1) as usize]

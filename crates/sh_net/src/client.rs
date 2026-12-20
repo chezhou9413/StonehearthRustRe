@@ -29,6 +29,7 @@ pub struct RemoteClientSession {
     pub server_addr: String,
     pub room_name: String,
     pub local_player_id: PlayerId,
+    pub walkers: crate::protocol::Walkers,
     pub rtt_ms: u16,
     pub last_error: Option<String>,
     pub crew_pending: bool,
@@ -124,6 +125,7 @@ impl RemoteClientSession {
             server_addr,
             room_name: String::new(),
             local_player_id: 1,
+            walkers: Default::default(),
             rtt_ms: 0,
             last_error: None,
             crew_pending: false,
@@ -174,6 +176,7 @@ impl RemoteClientSession {
         world: &mut GameWorld,
         dt: f32,
         camera_target: Vec3,
+        walk: Option<crate::protocol::WalkPose>,
         resources: &Arc<ResourceCatalog>,
         crops: &Arc<CropCatalog>,
         mut before_delta: impl FnMut(&GameWorld),
@@ -289,9 +292,9 @@ impl RemoteClientSession {
             }
         }
 
-        //处理完本帧所有变更后只确认最新画面，镜头位置随确认一起上报。
+        //处理完本帧所有变更后只确认最新画面，镜头和漫步姿态随确认一起上报。
         if let Some(tick) = frame_seen && self.state == ConnectionState::Connected {
-            let _ = self.tx_out.send(ClientPacket::FrameSeen { tick, focus: camera_target.to_array() });
+            let _ = self.tx_out.send(ClientPacket::FrameSeen { tick, focus: camera_target.to_array(), walk });
         }
         if controls_changed {
             self.inputs.replay(rebuilt_world.as_mut().unwrap_or(world));
@@ -361,6 +364,7 @@ impl RemoteClientSession {
         world.gold = d.gold;
         world.weather_events = d.weather_events;
         world.players = d.players;
+        self.walkers = d.walkers;
         if let Some(player) = world.players.iter().find(|p| p.player_id == self.local_player_id) {
             self.rtt_ms = player.rtt_ms;
         }

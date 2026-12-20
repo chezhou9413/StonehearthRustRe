@@ -54,6 +54,7 @@ impl GameWorld {
                     let female = HumanAppearanceSpec::decode(old).is_female;
                     HumanAppearanceSpec::decode(HumanAppearanceSpec::CUSTOM_FLAG | (roll & 0xfffe) | usize::from(female)).encode()
                 }
+                CitizenRace::Custom(_) => old.wrapping_add(2),
                 CitizenRace::Goblin => HumanAppearanceSpec::CUSTOM_FLAG | (roll & 255),
                 CitizenRace::Orc => (old ^ 1) & 1,
                 CitizenRace::Rabbit => (old + 1 + roll % 3) % 4,

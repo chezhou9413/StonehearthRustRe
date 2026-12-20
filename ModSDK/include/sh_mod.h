@@ -48,7 +48,7 @@ struct ShCall {
 #define SH_AFTER (12)
 #define SH_BULLETIN (13)
 #define SH_PUT_TEXT (14)
-#define SH_API_LEVEL (7)
+#define SH_API_LEVEL (8)
 #define SH_SELECT (15)
 #define SH_FIELD (16)
 #define SH_SELECT_NTH (17)

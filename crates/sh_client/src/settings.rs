@@ -44,6 +44,7 @@ pub struct GameSettings {
     pub reduced_notifications: bool,
     //仅对之后确认开工的蓝图生效。
     pub building_auto_queue_crafters: bool,
+    pub building_grid: bool,
     // 当前界面语言代码（对应 locales/<code >.json，支持热切换与自定义语言包）
     pub language: String,
     //首次启动收起开发工具栏，F12 或系统设置可以随时切换。
@@ -76,6 +77,7 @@ impl Default for GameSettings {
             auto_rescue: false,
             reduced_notifications: false,
             building_auto_queue_crafters: true,
+            building_grid: false,
             language: "zh-CN".to_string(),
             dev_mode: false,
             hotkeys: Self::default_hotkeys(),

@@ -256,6 +256,7 @@ impl RunningState {
             Command::Panel(panel) => self.management_panel(panel),
             Command::Map(mode) => self.map_tool(mode),
             Command::Alert => self.toggle_town_alert(),
+            Command::Walk => self.enter_walk(),
             Command::Designer(_) => unreachable!(),
         }
         true

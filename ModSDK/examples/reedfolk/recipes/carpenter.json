@@ -1,0 +1,16 @@
+{
+  "craftable_recipes": {
+    "reedfolk_carpenter": {
+      "name": "i18n(reedfolk:reedfolk_carpenter)",
+      "ordinal": 35,
+      "recipes": {
+        "reed_fork": {
+          "recipe": "/reedfolk/recipes/carpenter/fork.json"
+        },
+        "reed_pick": {
+          "recipe": "/reedfolk/recipes/carpenter/pick.json"
+        }
+      }
+    }
+  }
+}

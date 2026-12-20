@@ -41,6 +41,10 @@ impl CitizenVisualKey {
                 .filter(|&i| world.resources.vanilla.as_ref().unwrap().kingdoms[i as usize].goblin_models.is_some())
         } else { None };
         let (variant, human_spec) = match c.race {
+            CitizenRace::Custom(i) => {
+                let n = world.resources.vanilla.as_ref().unwrap().races.defs[i as usize].bodies.len();
+                ((spec.hair_style as usize % n) as u8, None)
+            }
             CitizenRace::Human => (0, Some(spec)),
             CitizenRace::Rabbit => ((c.appearance_id % 4) as u8, None),
             CitizenRace::Orc => ((c.appearance_id % 2) as u8, None),
@@ -67,7 +71,7 @@ impl CitizenVisualKey {
             outfit: c.outfit_style,
             kingdom: if c.job == JobId::Worker { 0 } else { world.player_kingdom(c.owner) as u8 },
             armor: c.gear.slot(GearSlot::Torso).map(|it| it.resource),
-            covered_hair: (c.race == CitizenRace::Human || goblin_profile.is_some())
+            covered_hair: (matches!(c.race, CitizenRace::Human | CitizenRace::Custom(_)) || goblin_profile.is_some())
                 && equipment::models_for(world, c, GearSlot::Helmet).is_some_and(|m| m.covers_hair),
         }
     }
@@ -124,7 +128,7 @@ fn outfit_qb_candidates(key: CitizenVisualKey) -> Vec<String> {
                     (CitizenRace::Human, true) => {
                         list.push("stonehearth/jobs/worker/worker_outfit/worker_outfit_female.qb".into());
                     }
-                    (CitizenRace::Human, false) | (CitizenRace::Construct, _) => {}
+                    (CitizenRace::Human, false) | (CitizenRace::Custom(_), _) | (CitizenRace::Construct, _) => {}
                 }
                 list.push("stonehearth/jobs/worker/worker_outfit/worker_outfit.qb".into());
             } else {
@@ -279,19 +283,26 @@ pub fn build_citizen_variant(
     };
 
     //护甲模型含独立的手指、肩膀和脚部矩阵，按职业服装的方式逐骨骼合并。
+    let job = key.job.catalog_alias(&assets.vanilla.jobs);
     let clothes = if let Some(id) = key.armor {
         assets.resources.get(id).meta.equipment.as_ref().map(|e| &e.models)
     } else if key.outfit == OutfitStyle::JobDefault && key.job != JobId::Worker {
-        assets.vanilla.jobs.get(key.kingdom, key.job.catalog_alias(&assets.vanilla.jobs))
+        assets.vanilla.jobs.get(key.kingdom, job)
             .and_then(|job| job.military_gear.iter().find(|piece| piece.slot == "torso"))
             .map(|piece| &piece.models)
     } else { None };
     let goblin = key.goblin_profile.and_then(|i| assets.vanilla.kingdoms[i as usize].goblin_models.as_ref());
-    let costume = goblin.map(|g| g.outfits.get(key.job.catalog_alias(&assets.vanilla.jobs))
-        .unwrap_or(&g.outfits["stonehearth:jobs:worker"]));
+    let custom = match key.race {
+        CitizenRace::Custom(i) => Some(&assets.vanilla.races.defs[i as usize]),
+        _ => None,
+    };
+    //自定义种族只覆盖明确指定的职业，其他职业沿用装备表和职业制服。
+    let costume = custom.and_then(|d| d.outfits.get(job)).or_else(|| {
+        goblin.map(|g| g.outfits.get(job).unwrap_or(&g.outfits["stonehearth:jobs:worker"]))
+    });
     let mut outfit_opt = if key.child { None } else if let Some(outfit) = costume.filter(|_| key.armor.is_none()) {
         let path = if key.is_female { outfit.female.as_ref().unwrap_or(&outfit.body) } else { &outfit.body };
-        Some(assets.load_qb(path).map_err(|e| lang::trf("client.citizen_models.load_up_goblin_costume_failed", &[format_args!("{path}"), format_args!("{e}")]))?)
+        Some(assets.load_qb(path).map_err(|e| lang::trf("client.citizen_models.loading_professional_clothing_failed", &[format_args!("{path}"), format_args!("{e}")]))?)
     } else if let Some(path) = clothes.and_then(|m| equipment::variant(m, key.race, key.is_female)) {
         Some(assets.load_qb(path).map_err(|e| lang::trf("client.citizen_models.loading_professional_clothing_failed", &[format_args!("{path}"), format_args!("{e}")]))?)
     } else if key.race != CitizenRace::Construct {
@@ -378,6 +389,27 @@ pub fn build_citizen_variant(
             if let Some(fh) = face_hair {
                 for m in fh.matrices {
                     grouped.entry("head".to_string()).or_default().push(m);
+                }
+            }
+        }
+        CitizenRace::Custom(i) => {
+            let def = &assets.vanilla.races.defs[i as usize];
+            let body = assets.load_qb(&def.bodies[key.variant as usize]).map_err(|e| e.to_string())?;
+            if let Some(of) = outfit_opt {
+                for m in of.matrices {
+                    outfit_bones.insert(map_citizen_bone_name(&m.name));
+                    push_mat(&mut grouped, m);
+                }
+            }
+            if !key.covered_hair && let Some(path) = costume.and_then(|o| o.helmet.as_ref()) {
+                for m in assets.load_qb(path).map_err(|e| e.to_string())?.matrices { push_mat(&mut grouped, m); }
+            }
+            for m in body.matrices {
+                let bone = map_citizen_bone_name(&m.name);
+                if matches!(m.name.as_str(), "leftEar" | "rightEar" | "tail" | "tailTip") {
+                    grouped.entry(m.name.clone()).or_default().push(m);
+                } else if bone == "head" || !outfit_bones.contains(&bone) {
+                    push_mat(&mut grouped, m);
                 }
             }
         }
@@ -490,5 +522,5 @@ pub fn build_citizen_variant(
     }
 
     let parts = meshes.bind(device, rig, grouped);
-    Ok(CitizenTemplate { rig_kind, render_scale: if key.child { 0.08 } else { 0.1 }, parts })
+    Ok(CitizenTemplate { rig_kind, render_scale: custom.map_or(1.0, |d| d.scale) * if key.child { 0.08 } else { 0.1 }, parts })
 }

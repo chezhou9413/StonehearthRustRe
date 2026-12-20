@@ -1,0 +1,26 @@
+{
+  "type": "recipe",
+  "effort": 12,
+  "work_units": 3,
+  "ordinal": 2,
+  "recipe_name": "i18n(reedfolk:delver_tool)",
+  "description": "i18n(reedfolk:delver_requires)",
+  "portrait": "/reedfolk/icons/tool_delver.png",
+  "level_requirement": 1,
+  "ingredients": [
+    {
+      "material": "wood resource",
+      "count": 1
+    },
+    {
+      "uri": "stonehearth:resources:stone:hunk_of_stone",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:delver:talisman",
+      "count": 1
+    }
+  ]
+}

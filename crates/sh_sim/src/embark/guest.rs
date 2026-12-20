@@ -61,7 +61,8 @@ impl EmbarkConfig {
                 return Err(lang::tr("sim.embark.name_burner_shall_between_displayable"));
             }
             let a = HumanAppearanceSpec::decode(member.appearance as usize);
-            if a.encode() != member.appearance as usize || !CitizenRace::ALL.contains(&member.race) {
+            if a.encode() != member.appearance as usize || !data.races.playable(member.race)
+                || member.race.female_only(data) && !a.is_female {
                 return Err(lang::tr("sim.embark.s_option"));
             }
             self.rng = member.roll.seed;

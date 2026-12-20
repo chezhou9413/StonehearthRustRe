@@ -25,11 +25,21 @@ impl Transition {
     }
 }
 
+//生物光位置相对植株底面，以格表示高度和半径。
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Glow {
+    pub color: [f32; 3],
+    pub height: f32,
+    pub radius: f32,
+}
+
 //同一种地图实体的季节外观、采空状态、耐久产量、再生时长与种子掉落。
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct LandscapeEntity {
     pub uri: String,
     pub appeal: f32,
+    pub glow: Option<Glow>,
     #[serde(skip)]
     pub name: String,
     #[serde(skip)]
@@ -172,7 +182,14 @@ pub(super) fn from_entity(reader: &TableReader<'_>,
         && !extract_material_tags(catalog.get("material_tags")).iter().any(|tag| tag == "no_pollination");
     let name = catalog["display_name"].as_str()
         .map(resolve_text).unwrap_or_else(|| uri.to_owned());
+    let glow = if let Some(value) = entity["entity_data"].get("sh_core:glow") {
+        let source: Glow = serde_json::from_value(value.clone()).ok()?;
+        if !(0.0..=32.0).contains(&source.radius) || !source.height.is_finite()
+            || !source.color.iter().all(|v| (0.0..=4.0).contains(v)) { return None; }
+        Some(source)
+    } else { None };
     Some(LandscapeEntity {
+        glow,
         uri: uri.to_owned(),
         appeal: super::appeal::entity_value(entity),
         name,

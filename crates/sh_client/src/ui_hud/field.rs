@@ -66,11 +66,11 @@ pub(super) fn describe(ui: &mut Ui, world: &GameWorld, c: &Citizen, text: &str, 
     if let Some(p) = plot(world, c)
         && let Some(zone) = world.farm_zones.iter().find(|z| z.id == p.zone_id) {
         if let Some(def) = crop(world, c, p) {
-            ui.label(format!("{} · {}", zone.name, def.display_name));
+            ui.label(format!("{} · {}", lang::resolve_text(&zone.name), def.display_name));
             if let Some(next) = zone.crop.filter(|&id| id != def.id) {
                 ui.weak(lang::trf("ui.hud.next_planting", &[format_args!("{}", world.crops.get(next).display_name)]));
             }
-        } else { ui.label(&zone.name); }
+        } else { ui.label(lang::resolve_text(&zone.name)); }
     }
     if let Some(id) = c.carrying {
         let item = world.resources.get(id);

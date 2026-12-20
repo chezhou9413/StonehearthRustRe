@@ -1,0 +1,14 @@
+{
+  "tracks": {
+    "light": {
+      "type": "light",
+      "light": "/reedfolk/effects/star_glow.json",
+      "transforms": {
+        "x": 0,
+        "y": 2.32,
+        "z": 2.35
+      },
+      "loop": true
+    }
+  }
+}

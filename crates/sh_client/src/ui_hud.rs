@@ -823,7 +823,7 @@ pub fn draw_original_unit_frame(
                 }
                 SelectedTarget::FarmZone(_) => {
                     let Some(z) = world.farm_zones.iter().find(|z| z.id == id) else { return };
-                    (z.name.clone(), lang::trf("ui.hud.farm_blocks", &[format_args!("{}", z.size_xz.x), format_args!("{}", z.size_xz.y)]))
+                    (lang::resolve_text(&z.name), lang::trf("ui.hud.farm_blocks", &[format_args!("{}", z.size_xz.x), format_args!("{}", z.size_xz.y)]))
                 }
                 _ => {
                     let Some(z) = world.stockpile_zones.iter().find(|z| z.id == id) else { return };

@@ -1,0 +1,26 @@
+{
+  "type": "recipe",
+  "effort": 13,
+  "work_units": 3,
+  "ordinal": 9,
+  "recipe_name": "i18n(reedfolk:dusk_leathers)",
+  "description": "i18n(reedfolk:dusk_leathers_desc)",
+  "portrait": "/reedfolk/icons/dusk_leathers.png",
+  "level_requirement": 1,
+  "ingredients": [
+    {
+      "uri": "stonehearth:refined:leather_bolt",
+      "count": 1
+    },
+    {
+      "uri": "stonehearth:refined:cloth_bolt",
+      "count": 1
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:armor:dusk_leathers",
+      "count": 1
+    }
+  ]
+}

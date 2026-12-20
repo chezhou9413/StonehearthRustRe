@@ -59,6 +59,9 @@ fn load_crew(path: &Path, resources: &ResourceCatalog) -> Result<ReEmbarkCrew, S
         return Err(lang::tr("sim.reembark.expansion_occupational_catalogue_inconsistent_de").into());
     }
     for veteran in &mut crew.citizens {
+        let race = resources.vanilla.as_ref().and_then(|v| v.races.resolve(&veteran.race_id))
+            .ok_or_else(|| lang::trf("assets.race.invalid", &[format_args!("crew"), format_args!("{}", veteran.name), format_args!("{}", veteran.race_id)]))?;
+        veteran.race_idx = race.index();
         let n = crate::JobId::count(resources);
         if veteran.job_levels_history.len() != n || veteran.protection_ticks.len() != n
             || crate::JobId::from_index(resources, veteran.job().index()) != Some(veteran.job()) {

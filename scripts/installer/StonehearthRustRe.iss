@@ -43,9 +43,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#SourceRoot}\assets\core\bin\sh_core.dll"; DestDir: "{app}\assets\core\bin"; Flags: ignoreversion
-; 分发开发手册、接口、补丁工具、山谷铸造坊和枪手示例。
+; 分发开发手册、接口、补丁工具与山谷铸造坊、穗灯谷和枪手示例。
 Source: "{#SourceRoot}\ModSDK\*.md"; DestDir: "{app}\ModSDK"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\examples\foundry\*.json"; DestDir: "{app}\ModSDK\examples\foundry"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\ModSDK\examples\reedfolk\*"; DestDir: "{app}\ModSDK\examples\reedfolk"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\ModSDK\Cargo.lock"; DestDir: "{app}\ModSDK"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\Cargo.toml"; DestDir: "{app}\ModSDK"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\include\sh_mod.h"; DestDir: "{app}\ModSDK\include"; Flags: ignoreversion

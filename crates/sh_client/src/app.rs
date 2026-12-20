@@ -23,6 +23,7 @@ mod mods;
 mod saves;
 mod shortcuts;
 mod stairs;
+mod walk;
 #[cfg(target_os = "windows")]
 mod window_size;
 
@@ -150,6 +151,8 @@ struct RunningState {
     scripts: ModRuntime,
     world: GameWorld,
     camera: OrbitCamera,
+    walk: Option<walk::Walk>,
+    gamepad: walk::Gamepad,
     models: ModelCache,
     screen: ScreenState,
     tool: ToolMode,
@@ -275,6 +278,8 @@ impl GameApp {
             scripts,
             world,
             camera,
+            walk: None,
+            gamepad: Default::default(),
             models,
             screen: ScreenState::Title,
             //进入地图时使用选择工具。
@@ -362,6 +367,9 @@ impl ApplicationHandler for GameApp {
         } else if state.surface_state != SurfaceState::Ready {
             state.world_input_rect = egui::Rect::NOTHING;
         }
+        if matches!(event, WindowEvent::Focused(false) | WindowEvent::Occluded(true) | WindowEvent::CloseRequested) {
+            state.leave_walk();
+        }
         if matches!(event, WindowEvent::Focused(false) | WindowEvent::Occluded(true)) {
             state.reset_world_input();
             state.modifiers = ModifiersState::empty();
@@ -371,6 +379,7 @@ impl ApplicationHandler for GameApp {
         if state.surface_state == SurfaceState::Hidden && matches!(event, WindowEvent::RedrawRequested) {
             return;
         }
+        if state.walk_event(&event) { return; }
         if state.mod_job.is_some() {
             match event {
                 WindowEvent::RedrawRequested => loading::reload(state, assets),
@@ -1082,7 +1091,8 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
     state.particles.track_actor_effects(&state.models, &state.motion, &state.world, elapsed);
     let right = state.camera.flat_right();
     let local_pid = state.remote_client.as_ref().map_or(0, |r| r.local_player_id);
-    state.audio.set_listener(state.camera.target, right, local_pid);
+    let listener = if state.walk.is_some() { state.camera.eye_position() } else { state.camera.target };
+    state.audio.set_listener(listener, right, local_pid);
     //先按接触时点挂上本帧的命中轨道，和飞行末段一起推进。
     state.motion.present_impacts(display_time, |at, effect| {
         if !state.world.combat_effect_in_view(effect) { return; }
@@ -1288,6 +1298,7 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
 
 //普通退出与存档成功后的退出共用同一套场景清理，保存失败时不会释放世界。
 fn leave_session(state: &mut RunningState, assets: &AssetDatabase, target: crate::ui_settings::QuitTarget) -> bool {
+    state.leave_walk();
     if target == crate::ui_settings::QuitTarget::Desktop {
         state.settings.save(&state.project_root);
         return true;
@@ -1504,8 +1515,11 @@ fn tick_and_render(
 
     match state.screen {
         ScreenState::InGame => {
-            state.camera.observe_titan(&state.world);
-            state.update_camera_input(cam_dt);
+            state.update_walk(raw_dt);
+            if state.walk.is_none() {
+                state.camera.observe_titan(&state.world);
+                state.update_camera_input(cam_dt);
+            }
         }
         _ => {
             state.camera.orbit_demo(cam_dt, state.world.camp_center);
@@ -1518,8 +1532,10 @@ fn tick_and_render(
         crate::terrain_vision::TerrainMode::Slice(y) if state.screen == ScreenState::InGame => Some(y),
         _ => None,
     };
-    state.camera.update(cam_dt, &state.world.terrain, tower_view, slice);
-    if state.screen == ScreenState::InGame {
+    if state.walk.is_none() {
+        state.camera.update(cam_dt, &state.world.terrain, tower_view, slice);
+    }
+    if state.screen == ScreenState::InGame && state.walk.is_none() {
         state.update_world_pointer();
         state.preview_drag(assets);
     }
@@ -1554,12 +1570,14 @@ fn tick_and_render(
     }
 
     //客机由网络同步与插值驱动画面，不重复本地模拟。
+    let local_walk = state.walk.as_ref().map(|walk| walk.network_pose(state.camera.yaw));
     let mut remote_snapshot_world: Option<GameWorld> = None;
     if let Some(remote) = state.remote_client.as_mut() {
         remote_snapshot_world = remote.poll(
             &mut state.world,
             raw_dt,
             state.camera.target,
+            local_walk,
             &assets.resources,
             &assets.crops,
             |world| state.motion.capture(world),
@@ -1595,6 +1613,7 @@ fn tick_and_render(
     restock::receive_confirmation(state);
     placement::receive_confirmation(state);
     if let Some(mut synced_world) = remote_snapshot_world {
+        state.leave_walk();
         state.renderer.sync_dirty_chunks(&mut synced_world, assets);
         let my_pid = state.remote_client.as_ref().map_or(1, |r| r.local_player_id);
         let my_camp = synced_world
@@ -1645,6 +1664,7 @@ fn tick_and_render(
         || state.ui_state.show_save_panel || state.ui_state.quit_request.is_some();
     //客机在线时房主打开菜单也要继续结算并同步，整局暂停仍由速度栏控制。
     if local_game && let Some(host) = state.host_server.as_mut() {
+        host.walkers[0] = local_walk;
         host.poll_commands(&mut state.world);
     }
     let menu_pauses = menu_open && state.host_server.as_ref().is_none_or(|host| host.peer_count() == 0);
@@ -1699,6 +1719,10 @@ fn tick_and_render(
 
     //保留房主结算、事件和自动存档，窗口恢复前不取显示帧或消耗界面贴图增量。
     if state.surface_state == SurfaceState::Hidden { return false; }
+    let walkers = state.host_server.as_ref().map(|host| &host.walkers).or_else(|| {
+        state.remote_client.as_ref().filter(|r| r.state == sh_sim::ConnectionState::Connected).map(|r| &r.walkers)
+    });
+    state.motion.update_ghosts(walkers, state.world.viewer, raw_dt);
     if let Some(zone) = state.world.mining_zones.first() {
         state.ui_state.vision.note_mining_zone(zone.min.y,state.world.terrain.size_y());
     }
@@ -1732,7 +1756,10 @@ fn tick_and_render(
             state.world.players.iter().find(|p| p.player_id == local_player_id).map(|p| p.is_camp_placed)
         };
         match placed {
-            Some(false) => state.tool = ToolMode::PlaceCampBanner,
+            Some(false) => {
+                state.leave_walk();
+                state.tool = ToolMode::PlaceCampBanner;
+            }
             Some(true) if state.tool == ToolMode::PlaceCampBanner => {
                 state.tool = ToolMode::Select;
                 state.ui_state.placement_notice = None;
@@ -1772,6 +1799,13 @@ fn tick_and_render(
     }
     let ui_start = Instant::now();
     let mut full_output = state.egui_ctx.run(raw_input, |ctx| {
+        if state.screen == ScreenState::InGame {
+            walk::draw_names(ctx, &state.world, &state.camera, &state.motion, &state.renderer.mining_cut);
+        }
+        if let Some(walk) = &state.walk {
+            walk.draw(ctx, &mut state.ui_textures, assets, &state.world, &state.camera, &state.motion);
+            return;
+        }
         if state.screen == ScreenState::InGame {
             if let Some(picker) = &state.ui_state.mod_picker {
                 picker.draw(ctx, state.camera.view_proj(), hover_cell.map(|p| p + IVec3::Y));
@@ -1943,6 +1977,10 @@ fn tick_and_render(
     if let Some(speed) = ui_actions.playback_speed {
         state.set_playback_speed(speed);
     }
+    if ui_actions.toggle_building_grid {
+        state.settings.building_grid = !state.settings.building_grid;
+        state.settings.save(&state.project_root);
+    }
     if ui_actions.save_settings {
         apply_live_settings(state);
         state.settings.save(&state.project_root);
@@ -2052,6 +2090,9 @@ fn tick_and_render(
     }
     if ui_actions.reset_camera {
         state.camera.reset(state.world.camp_center);
+    }
+    if ui_actions.enter_walk {
+        state.enter_walk();
     }
     if let Some(target_pos) = ui_actions.focus_pos {
         if state.camera.is_titan_focus(target_pos) {
@@ -2251,7 +2292,7 @@ fn tick_and_render(
             state,
             PlayerCommand::SetCitizenRace {
                 citizen_id: cid,
-                race_idx: race as u8,
+                race_idx: race.index(),
             },
         );
     }
@@ -2478,7 +2519,7 @@ fn tick_and_render(
     let (hovered, draft_hit) = state.update_cursor_shape(assets, cursor_icon, hovered_handle.is_some(), fixture_valid);
     state.hovered_order = hovered;
     let selection = crate::renderer::EntitySelection { hovered,
-        selected: if state.screen == ScreenState::InGame { state.selected } else { None } };
+        selected: if state.screen == ScreenState::InGame && state.walk.is_none() { state.selected } else { None } };
     let mut map_marks = state.build_map_marks(hovered, assets, furn_preview.as_ref(), draft_hit);
     if state.ui_state.vision.appeal_enabled { state.ui_state.vision.probe.draw_tiles(&mut map_marks); }
     let ladder_preview = state.hover_hit.filter(|_| state.screen == ScreenState::InGame && state.tool == ToolMode::BuildLadder).and_then(|hit| {
@@ -2498,7 +2539,7 @@ fn tick_and_render(
     });
     let overlays = build_overlays(state, camp);
     state.renderer.activity_overlays.prepare(&state.renderer.device,&state.renderer.queue,
-        (state.screen == ScreenState::InGame).then_some(&state.world),&state.camera,&state.models,
+        (state.screen == ScreenState::InGame && state.walk.is_none()).then_some(&state.world),&state.camera,&state.models,
         Vec2::new(state.renderer.config.width as f32,state.renderer.config.height as f32),&state.renderer.mining_cut, &state.renderer.scene);
     let render_start = Instant::now();
     match state.renderer.render_frame(

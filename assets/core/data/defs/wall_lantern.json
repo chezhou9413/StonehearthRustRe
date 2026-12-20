@@ -1,0 +1,5 @@
+{
+  "components": {
+    "stonehearth:entity_forms": { "wall_mount_at_base": true }
+  }
+}

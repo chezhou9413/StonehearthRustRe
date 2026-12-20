@@ -1,0 +1,22 @@
+{
+  "type": "recipe",
+  "effort": 12,
+  "work_units": 3,
+  "ordinal": 1,
+  "recipe_name": "i18n(reedfolk:gleaner_tool)",
+  "description": "i18n(reedfolk:gleaner_requires)",
+  "portrait": "/reedfolk/icons/tool_gleaner.png",
+  "level_requirement": 1,
+  "ingredients": [
+    {
+      "material": "wood resource",
+      "count": 2
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:gleaner:talisman",
+      "count": 1
+    }
+  ]
+}

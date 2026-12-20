@@ -9,7 +9,7 @@ pub const BUILD: Option<&str> = option_env!("SH_SOURCE_STAMP");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Phase { Prefix, Postfix, Replace }
+pub enum Phase { Prefix, Postfix, Replace, Fields, Variants, Methods, Statement }
 
 //磁盘上的 body 是当前模组中的文件名，加载后替换为文件内容。
 #[derive(Deserialize, Serialize)]
@@ -20,6 +20,7 @@ pub struct Patch {
     pub function: String,
     pub phase: Phase,
     pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub anchor: Option<String>,
     #[serde(default)] pub priority: i32,
     #[serde(default)] pub before: Vec<String>,
     #[serde(default)] pub after: Vec<String>,
@@ -51,6 +52,9 @@ pub fn collect(discovered: &[DiscoveredMod], cfg: &ModConfig) -> Result<(Vec<Pat
                 || !file.components().all(|c| matches!(c, Component::Normal(_)))
                 || p.file.split('/').any(|s| s.is_empty() || s == ".") {
                 return Err(invalid(lang::trf("assets.native.invalid_source_patch_file_function", &[format_args!("{ns}"), format_args!("{}", p.id)])));
+            }
+            if (p.phase == Phase::Statement) != p.anchor.is_some() || p.anchor.as_ref().is_some_and(|a| a.trim().is_empty()) {
+                return Err(invalid(lang::trf("patch.invalid_anchor", &[format_args!("{}", p.id)])));
             }
             if p.phase == Phase::Replace && !(p.before.is_empty() && p.after.is_empty()) {
                 return Err(invalid(lang::trf("assets.native.replace_exclusive_ownership_sorting_constraints", &[format_args!("{}", p.id)])));

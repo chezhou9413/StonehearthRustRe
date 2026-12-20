@@ -1,0 +1,16 @@
+{
+  "jobs": {
+    "reedfolk:jobs:gleaner": {
+      "description": "reedfolk:jobs:gleaner"
+    },
+    "reedfolk:jobs:delver": {
+      "description": "reedfolk:jobs:delver"
+    },
+    "reedfolk:jobs:warden": {
+      "description": "reedfolk:jobs:warden"
+    },
+    "reedfolk:jobs:arbalist": {
+      "description": "reedfolk:jobs:arbalist"
+    }
+  }
+}

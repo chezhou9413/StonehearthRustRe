@@ -1,0 +1,17 @@
+{
+  "type": "monster_tuning",
+  "mixins": "stonehearth/data/monster_tuning/forest/easy_entling.json",
+  "mixintypes": {
+    "attributes": "override"
+  },
+  "scale": 0.114,
+  "attributes": {
+    "max_health": 58,
+    "muscle": 9,
+    "additive_armor_modifier": 2,
+    "exp_reward": 44,
+    "courage": 100,
+    "menace": 10,
+    "speed": 78
+  }
+}

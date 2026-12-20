@@ -15,41 +15,7 @@ use crate::storage::CarriedItem;
 use crate::survival::{BubbleKind, HungerLevel, MoodBand, ThoughtEntry};
 use sh_assets::vanilla::meals::MealRules;
 
-//可选居民种族（人类、琥珀石兔人族、友善兽人族、归化哥布林）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
-#[repr(u8)]
-pub enum CitizenRace {
-    #[default]
-    Human = 0,
-    Rabbit = 1,
-    Orc = 2,
-    Goblin = 3,
-    Construct = 4,
-}
-
-impl CitizenRace {
-    //石构助手可以存档与联网同步，普通移民只从可选种族中生成。
-    pub fn from_index(index: u8) -> Self {
-        if index == Self::Construct as u8 { Self::Construct } else { Self::ALL.get(index as usize).copied().unwrap_or(Self::Human) }
-    }
-
-    pub const ALL: [CitizenRace; 4] = [
-        CitizenRace::Human,
-        CitizenRace::Rabbit,
-        CitizenRace::Orc,
-        CitizenRace::Goblin,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            CitizenRace::Human => lang::tr("sim.entity.human"),
-            CitizenRace::Rabbit => lang::tr("sim.entity.rabbitfolk"),
-            CitizenRace::Orc => lang::tr("sim.entity.orc"),
-            CitizenRace::Goblin => lang::tr("sim.entity.goblin"),
-            CitizenRace::Construct => lang::tr("sim.entity.stone_assistant"),
-        }
-    }
-}
+pub use sh_assets::vanilla::races::CitizenRace;
 
 // 居民可选装束风格（自动职业装、冬装、精致工装、拉雅沙漠装/金线华服、北方风雪装及各阶护甲）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
@@ -1567,13 +1533,18 @@ impl Citizen {
     }
 
     //职业面板与转职结算都按加入事件、种族和构装体身份过滤。
-    pub fn allows_job(&self, job: JobId) -> bool {
-        if self.allowed_jobs.as_ref().is_some_and(|allowed| !allowed.contains(&job)) { return false; }
-        match self.race {
-            CitizenRace::Construct => false,
-            CitizenRace::Rabbit => matches!(job, JobId::Worker | JobId::Archer | JobId::Mason | JobId::Geomancer),
-            _ => true,
+    pub fn allows_job(&self, job: JobId, resources: &ResourceCatalog) -> bool {
+        use sh_assets::native::Point::JobAllowed;
+        if self.race == CitizenRace::Construct || self.allowed_jobs.as_ref().is_some_and(|v| !v.contains(&job)) {
+            return false;
         }
+        let alias = job.alias(resources);
+        let allowed = (self.race != CitizenRace::Rabbit || matches!(job, JobId::Worker | JobId::Archer | JobId::Mason | JobId::Geomancer))
+            && resources.vanilla.as_ref().is_none_or(|v| v.races.allows(self.race, alias));
+        if resources.native.hooks(JobAllowed).is_empty() { return allowed; }
+        let mut call = self.mod_call(alias, f64::from(u8::from(allowed)));
+        call.args[0] = f64::from(self.race.index());
+        resources.native.numeric(JobAllowed, call, alias, |v| v) > 0.0
     }
 
     //职业树检查曾经达到的最高等级。

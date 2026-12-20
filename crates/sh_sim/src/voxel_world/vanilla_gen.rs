@@ -86,6 +86,7 @@ impl FeatureCell {
 pub struct VanillaWorldBlueprint {
     pub seed: u32,
     pub biome_id: String,
+    pub(super) cavern: Option<super::cavern::CavernLayout>,
     pub biome: BiomeKind,
     pub profile: TerrainProfile,
     pub settings: MapProfile,
@@ -175,6 +176,18 @@ impl VanillaWorldBlueprint {
             add_plains_valleys(&mut micro_map, profile, &mut rng);
         }
 
+        //先沿河切出连续的平地，再细化两边的岩壁。
+        let cavern = resources.biomes[biome.slot as usize].cavern.as_ref()
+            .map(|c| super::cavern::CavernLayout::new(c, seed));
+        if let Some(layout) = cavern {
+            for (z, row) in micro_map.chunks_mut(MICRO_W).enumerate() {
+                let channel = layout.row((z * MACRO_BLOCK_SIZE) as i32);
+                for (x, height) in row.iter_mut().enumerate() {
+                    if channel.bank((x * MACRO_BLOCK_SIZE) as i32) < 16 { *height = plains_max; }
+                }
+            }
+        }
+
         //平滑山脉高度以确定地下岩面。
         let underground_micro_map = generate_underground_micro(&micro_map, profile, &mtn_centroids, settings.rock_shift);
 
@@ -190,14 +203,27 @@ impl VanillaWorldBlueprint {
 
         //依次标记水域、林木、浆果、散生植物和岩石堆。
         let mut feature_map = vec![FeatureCell::None; FEAT_W * feat_h];
-        if settings.lakes != 0 { mark_water_bodies(&elevation_map, &mut feature_map, profile, seed); }
+        if let Some(layout) = cavern {
+            let stride = FEATURE_BLOCK_SIZE as i32;
+            layout.sculpt(&mut elevation_map, FEAT_W, IVec2::splat(stride / 2), stride, profile);
+            for (z, row) in feature_map.chunks_mut(FEAT_W).enumerate() {
+                let channel = layout.row((z * FEATURE_BLOCK_SIZE + FEATURE_BLOCK_SIZE / 2) as i32);
+                for (x, cell) in row.iter_mut().enumerate() {
+                    let bank = channel.bank(x as i32 * stride + stride / 2);
+                    if bank < 9 { elevation_map[x + z * FEAT_W] = plains_max; }
+                    if bank <= 2 {
+                        *cell = if channel.deep(bank) { FeatureCell::WaterDeep } else { FeatureCell::WaterShallow };
+                    }
+                }
+            }
+        } else if settings.lakes != 0 { mark_water_bodies(&elevation_map, &mut feature_map, profile, seed); }
         let thickness = generator.features(profile, &elevation_map, &mut feature_map)?;
         mark_trees(&elevation_map, &mut feature_map, vegetation, &mut rng);
         mark_berries(&elevation_map, &mut feature_map, profile, vegetation, &mut rng);
         mark_scattered(&elevation_map, &mut feature_map, vegetation, seed, &mut rng);
 
         Ok(Self {
-            seed, settings, rows: feat_h, thickness,
+            seed, settings, rows: feat_h, thickness, cavern,
             biome_id: biome_id.clone(),
             biome,
             profile,
@@ -207,6 +233,9 @@ impl VanillaWorldBlueprint {
             feature_map,
         })
     }
+
+    //封闭地图使用独立河道与地下生态。
+    pub(crate) fn is_cavern(&self) -> bool { self.cavern.is_some() }
 
     //按本局瓦片数换算实际地图边长。
     pub fn width(&self) -> usize {
@@ -286,6 +315,9 @@ impl VanillaWorldBlueprint {
             }
         }
         apply_terrain_detailer(&mut tile_map, size_x, size_z, offset, self.profile, self.seed);
+        if let Some(layout) = self.cavern {
+            layout.sculpt(&mut tile_map, size_x, offset, 1, self.profile);
+        }
         tile_map
     }
 }
@@ -1194,8 +1226,9 @@ pub fn proportional_simplex_noise(
 }
 
 // 经典无方向伪影 2D Simplex 噪声（输出范围 [-1.0, 1.0]）
+//地形细节与岩柱表面共用二维单纯形噪声。
 #[inline]
-fn simplex_2d(xin: f32, yin: f32, seed: u32) -> f32 {
+pub(super) fn simplex_2d(xin: f32, yin: f32, seed: u32) -> f32 {
     const F2: f32 = 0.366_025_4; // 0.5 * (sqrt(3) - 1)
     const G2: f32 = 0.211_324_87; // (3 - sqrt(3)) / 6
 
@@ -1247,10 +1280,12 @@ fn grad_dot(ix: i32, iy: i32, seed: u32, x: f32, y: f32) -> f32 {
     gx * x + gy * y
 }
 
-struct LcgRng(u32);
+//只用于蓝图生成的确定性随机序列。
+pub(super) struct LcgRng(u32);
 
 impl LcgRng {
-    fn new(seed: u32) -> Self {
+    //按地块种子初始化独立序列。
+    pub(super) fn new(seed: u32) -> Self {
         Self(seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223))
     }
 
@@ -1260,8 +1295,9 @@ impl LcgRng {
         self.0
     }
 
+    //采样单位区间。
     #[inline]
-    fn next_f32(&mut self) -> f32 {
+    pub(super) fn next_f32(&mut self) -> f32 {
         ((self.next_u32() >> 8) as f32 + 0.5) / ((1u32 << 24) as f32)
     }
 
@@ -1270,8 +1306,9 @@ impl LcgRng {
         (self.next_u32() & 0x10000) != 0
     }
 
+    //按候选数抽取下标。
     #[inline]
-    fn range_usize(&mut self, max_exclusive: usize) -> usize {
+    pub(super) fn range_usize(&mut self, max_exclusive: usize) -> usize {
         if max_exclusive <= 1 {
             0
         } else {

@@ -15,7 +15,7 @@ use sh_sim::{
 };
 
 //客户端与服务端在进入同一世界前核对协议。
-pub const NET_PROTOCOL_VERSION: u32 = 14;
+pub const NET_PROTOCOL_VERSION: u32 = 18;
 //常规姿态快照的发送间隔，以实际时间计。
 pub const SNAPSHOT_SECS: f32 = 0.10;
 const MAX_PACKET_BYTES: usize = 8 * 1024 * 1024;
@@ -224,7 +224,7 @@ impl NetCitizenMeta {
             id: c.id,
             owner: c.owner,
             name: c.name.clone(),
-            race_idx: c.race as u8,
+            race_idx: c.race.index(),
             outfit_idx: c.outfit_style as u8,
             occupation: c.job,
             job_level: c.job_level,
@@ -370,6 +370,15 @@ impl TickUpdates {
     }
 }
 
+//漫步足点和模型朝向只在联机画面中使用，玩家编号由连接决定。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct WalkPose {
+    pub feet: [f32; 3],
+    pub yaw: f32,
+}
+
+pub type Walkers = [Option<WalkPose>; sh_sim::MAX_TOWNS];
+
 //只有当前视野内的动作和时钟等连续状态需要高频刷新。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TickDeltaPacket {
@@ -394,6 +403,7 @@ pub struct TickDeltaPacket {
     pub time_scale: f32,
     pub gold: u32,
     pub players: Vec<ConnectedPlayer>,
+    pub walkers: Walkers,
     pub poses: Vec<CompactCitizenPose>,
     pub hostiles: Vec<HostileUnit>,
     pub projectiles: Vec<CombatProjectile>,
@@ -441,7 +451,7 @@ pub enum ClientPacket {
     },
     Command(u64, PlayerCommand),
     ExportCrew { citizens: Vec<u32>, items: Vec<sh_sim::ReEmbarkItem> },
-    FrameSeen { tick: u32, focus: [f32; 3] },
+    FrameSeen { tick: u32, focus: [f32; 3], walk: Option<WalkPose> },
     Disconnect,
 }
 

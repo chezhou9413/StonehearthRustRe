@@ -75,7 +75,7 @@ impl RunningState {
         let Some(cursor) = self.cursor_pixels() else {
             return false;
         };
-        if !self.world_input_enabled()
+        if self.walk.is_some() || !self.world_input_enabled()
             || (!self.pointer_gesture.buttons.is_empty() && self.pointer_gesture.owner == PointerOwner::Ui)
             || self.popup_open()
         {
@@ -171,6 +171,10 @@ impl RunningState {
 
     //右键越过阈值后旋转，空格或中键按住时移动视野。
     pub(super) fn camera_mouse_motion(&mut self, dx: f32, dy: f32) {
+        if self.walk.is_some() {
+            self.walk_mouse(dx, dy);
+            return;
+        }
         if !self.world_input_enabled() || self.popup_open() || self.last_cursor.is_none() {
             return;
         }

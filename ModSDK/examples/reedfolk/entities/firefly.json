@@ -1,0 +1,62 @@
+{
+  "type": "entity",
+  "mixins": "stonehearth:weapons:stone_maul",
+  "components": {
+    "render_info": {
+      "scale": 0.055
+    },
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/firefly.qb"
+        ]
+      }
+    },
+    "stonehearth:entity_forms": {
+      "iconic_form": "file(firefly_iconic.json)"
+    },
+    "stonehearth:equipment_piece": {
+      "slot": "mainhand",
+      "render_type": "attach_to_bone",
+      "ilevel": 38,
+      "roles": [
+        "reed_warden_job"
+      ],
+      "required_job_level": 4,
+      "equip_effect": "/reedfolk/effects/blessing.json"
+    },
+    "mixintypes": {
+      "model_variants": "override",
+      "stonehearth:equipment_piece": "override"
+    },
+    "effect_list": {
+      "default": "/reedfolk/effects/firefly.json"
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "is_item": true,
+      "display_name": "i18n(reedfolk:firefly)",
+      "description": "i18n(reedfolk:firefly_desc)",
+      "icon": "/reedfolk/icons/firefly.png",
+      "category": "weapons",
+      "material_tags": [
+        "crafted",
+        "melee_weapon",
+        "stockpile_weapon"
+      ]
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 54,
+      "rarity": "rare",
+      "shop_info": {
+        "buyable": false,
+        "sellable": true
+      }
+    },
+    "stonehearth:combat:weapon_data": {
+      "base_damage": 27,
+      "reach": 2.2
+    }
+  }
+}

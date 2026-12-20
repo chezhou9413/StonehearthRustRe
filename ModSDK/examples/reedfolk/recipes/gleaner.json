@@ -1,0 +1,22 @@
+{
+  "craftable_recipes": {
+    "reedfolk_gleaner": {
+      "name": "i18n(reedfolk:reedfolk_gleaner)",
+      "ordinal": 1,
+      "recipes": {
+        "reed_porridge": {
+          "recipe": "/reedfolk/recipes/gleaner/porridge.json"
+        },
+        "reed_hardtack": {
+          "recipe": "/reedfolk/recipes/gleaner/hardtack.json"
+        },
+        "reed_pie": {
+          "recipe": "/reedfolk/recipes/gleaner/pie.json"
+        },
+        "reed_stew": {
+          "recipe": "/reedfolk/recipes/gleaner/stew.json"
+        }
+      }
+    }
+  }
+}

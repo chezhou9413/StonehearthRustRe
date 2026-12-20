@@ -34,7 +34,7 @@ pub enum Point {
     CitizenLevelUp, GearEquipped, TownTierUp, TownAlertToggled, ShopTraded,
     QuestAccepted, QuestCompleted, QuestFailed, WeatherChanged, ClericHealed, Work,
     Story, Timer, Action, ComponentChanged, WorkPlanner, AttackDamage, SkillCast, StatusChanged, CombatHit, CombatPlanner, WorkStep, NeedChanged,
-    MapProfile, MapFeatures, PlanterTended, Ui,
+    MapProfile, MapFeatures, PlanterTended, JobAllowed, CitizenAttribute, Ui,
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]

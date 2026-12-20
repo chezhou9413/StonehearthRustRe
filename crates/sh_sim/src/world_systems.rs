@@ -316,8 +316,17 @@ impl GameWorld {
     }
 
     pub fn set_citizen_race(&mut self, citizen_id: u32, race: CitizenRace) {
-        if let Some(c) = self.citizens.iter_mut().find(|c| c.id == citizen_id) {
-            if c.race != CitizenRace::Construct { c.race = race; }
+        let Some(i) = self.citizens.iter().position(|c| c.id == citizen_id) else { return };
+        let c = &self.citizens[i];
+        if c.race == CitizenRace::Construct || self.is_child(c) || !self.resources.vanilla.as_ref()
+            .is_some_and(|v| v.races.playable(race) && v.races.allows(race, c.job.alias(&self.resources))) { return; }
+        let c = &mut self.citizens[i];
+        c.race = race;
+        if race.female_only(self.resources.vanilla.as_ref().unwrap()) {
+            let mut spec = crate::entity::HumanAppearanceSpec::decode(c.appearance_id);
+            c.gender = CitizenGender::Female;
+            spec.is_female = true;
+            c.appearance_id = spec.encode();
         }
     }
 
@@ -349,7 +358,8 @@ impl GameWorld {
     //职业入口、选种和配方使用本城在职人员的最高等级。暂停工作不丢失资格。
     pub fn job_staff_stats(&self, owner: u8, job: JobId) -> (usize, u8) {
         self.citizens.iter()
-            .filter(|c| c.owner == owner && c.golem.is_none() && c.job == job && c.working_for.is_none() && !self.on_expedition(c))
+            .filter(|c| c.owner == owner && c.golem.is_none() && c.working_for.is_none() && !self.on_expedition(c)
+                && (c.job == job || job == JobId::Farmer && self.job_work(c).groups.has(sh_assets::vanilla::jobs::TaskGroupMask::FARMING)))
             .fold((0, 0), |(count, level), c| (count + 1, level.max(c.job_level)))
     }
 

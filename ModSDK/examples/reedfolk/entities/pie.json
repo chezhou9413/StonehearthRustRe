@@ -1,0 +1,48 @@
+{
+  "type": "entity",
+  "mixins": "stonehearth:mixins:food_decay",
+  "components": {
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/pie.qb"
+        ]
+      }
+    },
+    "stonehearth:stacks": {
+      "max_stacks": 1
+    }
+  },
+  "entity_data": {
+    "stonehearth:catalog": {
+      "display_name": "i18n(reedfolk:pie)",
+      "description": "i18n(reedfolk:pie_desc)",
+      "icon": "/reedfolk/icons/pie.png",
+      "is_item": true,
+      "category": "food",
+      "material_tags": [
+        "food_container",
+        "vegetarian",
+        "stockpile_prepared_food",
+        "prepared_food",
+        "cooked"
+      ]
+    },
+    "stonehearth:food_container": {
+      "effect": "fiddle",
+      "require_reservation": true,
+      "food": "reedfolk:food:pie_serving",
+      "stacks_per_serving": 1
+    },
+    "stonehearth:net_worth": {
+      "value_in_gold": 9,
+      "rarity": "common",
+      "shop_info": {
+        "buyable": true,
+        "sellable": true,
+        "shopkeeper_level": 1,
+        "shopkeeper_type": "caravan"
+      }
+    }
+  }
+}

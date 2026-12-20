@@ -135,7 +135,7 @@ impl GameWorld {
     //若居民不能担任前置职业，直接从工人起步，仍需满足目标职业自身的限制。
     pub fn promotion_parent(&self, c: &Citizen, target: JobId) -> Option<(JobId, u8)> {
         let edge = self.job_levels.parents[self.player_kingdom(c.owner) as usize][target.index()]?;
-        Some(if c.allows_job(edge.0) { edge } else { (JobId::Worker, 0) })
+        Some(if c.allows_job(edge.0, &self.resources) { edge } else { (JobId::Worker, 0) })
     }
 
     //正式派工和压力场景从同一张职业表选取装备。

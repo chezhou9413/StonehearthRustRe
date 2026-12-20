@@ -1,0 +1,39 @@
+{
+  "type": "entity",
+  "mixins": "stonehearth:mixins:item_properties",
+  "components": {
+    "model_variants": {
+      "default": {
+        "models": [
+          "/reedfolk/models/stew.qb"
+        ]
+      }
+    }
+  },
+  "entity_data": {
+    "stonehearth:item": {
+      "category": "food",
+      "destroy_on_uncarry": true
+    },
+    "stonehearth:food": {
+      "stonehearth:sitting_on_chair": {
+        "satisfaction": 52
+      },
+      "default": {
+        "satisfaction": 48
+      },
+      "quality": 3
+    },
+    "stonehearth:catalog": {
+      "display_name": "i18n(reedfolk:stew)",
+      "description": "i18n(reedfolk:stew_desc)",
+      "icon": "/reedfolk/icons/stew.png",
+      "material_tags": [
+        "food",
+        "vegetarian",
+        "cooked"
+      ],
+      "subject_override": "reedfolk:food:stew"
+    }
+  }
+}

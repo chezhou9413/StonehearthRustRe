@@ -563,7 +563,7 @@ impl<'a> Inspector<'a> {
             },
             Selected::Party(party) => match key { "name" => &w.town(self.owner).parties[party].name, _ => return None },
             Selected::Citizen(c) => match key {
-                "name" => &c.name, "job" => c.job.alias(r),
+                "name" => &c.name, "job" => c.job.alias(r), "race" => c.race.id(r.vanilla.as_ref()?),
                 field if field.starts_with("equipment_role/") || field.starts_with("equipment_role_label/") => {
                     let (key, index) = field.split_once('/')?;
                     let role = w.job_definition(c.owner, c.job)?.equipment_roles.get(index.parse::<usize>().ok()?)?;

@@ -1,0 +1,15 @@
+{
+  "tracks": {
+    "petals": {
+      "type": "cubemitter",
+      "cubemitter": "/reedfolk/effects/petal_1.json",
+      "loop": false
+    },
+    "flicker": {
+      "type": "cubemitter",
+      "cubemitter": "/reedfolk/effects/glint.json",
+      "loop": false,
+      "start_time": 36
+    }
+  }
+}

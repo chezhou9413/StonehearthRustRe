@@ -324,13 +324,14 @@ pub fn draw_story_screen(
                         }
                     }
                     StoryPickerTab::Biome => {
+                        let home = embark.home_biome(&assets.vanilla);
                         let entries = &assets.resources.biomes;
                         let page = page_for(ui, "biome_page", entries.len(), embark.biome.slot as usize);
                         for (i, entry) in entries.iter().skip(page * 3).take(3).enumerate() {
                             let b = entry.kind;
                             let ecology = assets.vanilla.ecology.biome(b);
                             let r = stage.rect(start_x + i as f32 * (card_w + gap), start_y, card_w, card_h);
-                            let name = if b == embark.home_biome(&assets.vanilla) {
+                            let name = if b == home {
                                 lang::trf("ui.shell.recommended", &[format_args!("{}", assets.resources.biome_label(b))])
                             } else {
                                 assets.resources.biome_label(b).to_string()

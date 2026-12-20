@@ -598,6 +598,8 @@
       "state_effects_effective": "The state effect of {0} lacks valid {1}"
     },
     "build_designer": {
+      "grid": "Grid",
+      "grid_tip": "Show the grid when drawing or placing buildings",
       "abandon": "Abandon",
       "above_surface": "Above the surface",
       "accessible_items_rest_blocks_total": "Accessible {0} items · The rest {1} blocks · Total available {2} blocks",
@@ -3690,6 +3692,9 @@
     }
   },
   "assets": {
+    "race": {
+      "invalid": "Invalid race definition in {0} ({1}), check {2}"
+    },
     "abilities": {
       "call_model_does_exist": "Call model does not exist",
       "call_out_range_invalid": "Call-out range is invalid",
@@ -3752,6 +3757,7 @@
       "unregistered_resource_reactor_raw_materials": "Unregistered resource reactor raw materials"
     },
     "biomes": {
+      "cavern_invalid": "Invalid cavern definition in {0}. Check {1}.",
       "duplicated": "{1} for {0} is invalid or duplicated",
       "lack_castle_landmarks": "{0} Missing castle landmark {1}",
       "missing_group_image": "{0} Missing Group Picture {1}",
@@ -5737,6 +5743,33 @@
       "rusty_vulkan_v500_army_battle": "=== Stonehearth Rust Vulkan 500 vs 500 Stress Report ===\nGPU {0}\nMap {1}×{2} flat battlefield · {3} defenders vs {4} enemies\nKnights {5} / Footmen {6} / Archers {7} / Clerics {8}\nMap generation {9} ms · Initial mesh upload {10} ms\nDuration {11}s ({12} frames / {13} simulation steps)\nAverage FPS {14} (1% low {15} · 0.1% low {16} · Min {17} · Max {18} · Mean frame time {19} ms)\nAverage TPS {20} (Min {21} · Max {22} · Mean simulation time {23} ms / Peak {24} ms)\nAverage draw calls {25} · Visible defenders {26} / enemies {27}\nDefenders standing {28} · Down {29} · Enemies left {30}/{31} ({32} defeated) · Attacks {33} / Hits {34} / Heals {35} / Defenses, war cries and auras {36}\nDefenders/enemies  {37}\n{38}\n{39}\n{40}",
       "stonehearth_rust_vulkan_super_flat": "=== Stonehearth Rust Vulkan 500 super flat pressure test reports ===\ncard equipment: {0}\nMap size: {1} x {2} Total population of super flat grasslands: {3} hearthlings\nTime to build the map: {4} ms <unk> First Grid Upload: {5} ms\nTime pressure measurement: {6} Seconds (total) {7} Frame / {8} Simulation Step)\nAverage FPS {9} (1% Low {10} | 0.1% Low {11} | Minimum {12} | Highest {13} | Average frame time {14} ms)\nAverage TPS: {15} (Minimum: {16} | Highest: {17} | Average simulation time: {18} ms / Peak: {19} ms)\nRender load: Average Draw Call {20} | Average Same Screen Hearthlings {21}\nThird-line output: collection completed {22} Landing {23} Grid/ Seeding {24} Grid/ Harvest {25} Construction {26}/{27} Blocks (completed) {28}/{29} (Stocks) {30} items\n{31}"
     },
+    "walk": {
+      "title": "First-person walk",
+      "label": "Walk",
+      "tip": "First-person walk [{0}]  ·  Controller View\nStart at the center of the view or beside a selected hearthling. Approach a door or hearthling to interact.",
+      "no_ground": "No safe footing nearby. Center the camera over open ground or select another hearthling.",
+      "no_mouse": "Could not capture the mouse. Check that the game window has focus.",
+      "blocked": "Your spot is now blocked. Returning to the overhead view.",
+      "controls": "WASD Move    Mouse Look    Shift Run    Space Jump    E Interact    Esc Return",
+      "pad_controls": "Left stick Move    Right stick Look    LT Run    A Jump    X Interact    B Return",
+      "actions": "[E] Say hello    [Q] Check in",
+      "pad_actions": "[X] Say hello    [Y] Check in",
+      "pat": "[F / Right click] Pat head",
+      "pad_pat": "[RB] Pat head",
+      "closer": "Move closer to pat",
+      "open": "Open door",
+      "close": "Close door",
+      "locked": "Door locked",
+      "traffic": "Door in use or held open",
+      "step_out": "Step out of the doorway to close it",
+      "greet_low": "Hey… I'm glad you came by.",
+      "greet_night": "Evening! Out to see the stars too?",
+      "greet_morning": "Morning! Taking a stroll around town?",
+      "greet_day": "Hey! Good to see you!",
+      "report": "Activity  {0}    ·    Mood  {1}",
+      "pat_low": "Thanks. I feel a little better now.",
+      "pat_happy": "Hee hee, that tickles! One more?"
+    },
     "terrain_vision": {
       "building_view_v_toggle_visibility": "Building View [V]: Toggle visibility of walls and roofs",
       "charm": "Charm",
@@ -5896,6 +5929,8 @@
     }
   },
   "patch": {
+    "invalid_anchor": "Patch {0} needs one matching statement. Only statement accepts an anchor.",
+    "invalid_target": "Patch {0} has an ambiguous target or the wrong target type.",
     "main": {
       "build_failed": "Build failed, {0}",
       "compiled_failed_source_left": "Compiled failed, source code retained in {0}",

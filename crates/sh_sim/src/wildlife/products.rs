@@ -8,7 +8,7 @@ use crate::{CritterKind, GameWorld, ResourceCatalog, WildCritter};
 impl CritterKind {
     //只登记有狩猎掉落的野生物种，商店宠物和放归畜种不参与。
     pub(crate) fn hunt_species(self, products: &AnimalProducts) -> Option<&HuntSpecies> {
-        Some(match self {
+        Some(match self.base_kind() {
             Self::Rabbit => &products.hunted_rabbit,
             Self::Fox => &products.hunted_fox,
             Self::Raccoon => &products.hunted_raccoon,
@@ -84,7 +84,7 @@ impl GameWorld {
     pub(crate) fn collect_wild_products(&mut self, kind: CritterKind, cell: IVec3, town: u8, rolls: u8) {
         let data = self.resources.vanilla.clone().expect_text("sim.wildlife.wild_harvests_require_species_definitions");
         let products = &data.animal_products;
-        let table = match kind {
+        let table = match kind.base_kind() {
             CritterKind::Rabbit => &products.wild_rabbit,
             CritterKind::Fox => &products.fox,
             CritterKind::Raccoon => &products.raccoon,

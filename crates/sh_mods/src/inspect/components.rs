@@ -28,7 +28,10 @@ impl<'a> Inspector<'a> {
         let r = &self.world.resources;
         let d = r.components.get(name)?;
         let (kind, id, subject) = match self.selection? {
-            Selected::Citizen(c) => (Kind::Citizen, c.id, c.job.alias(r)),
+            Selected::Citizen(c) => {
+                if let Some(id) = &d.race && id != c.race.id(r.vanilla.as_ref()?) { return None; }
+                (Kind::Citizen, c.id, c.job.alias(r))
+            }
             Selected::Building(b) => (Kind::Building, b.id, ""),
             Selected::Station(f) => (Kind::Furniture, f.id, f.uri.as_str()),
             Selected::Object(o) => (Kind::Object, o.id, r.get(o.kind).uri.as_str()),

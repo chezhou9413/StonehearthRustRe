@@ -1,0 +1,26 @@
+{
+  "type": "recipe",
+  "effort": 13,
+  "work_units": 3,
+  "ordinal": 7,
+  "recipe_name": "i18n(reedfolk:crescent)",
+  "description": "i18n(reedfolk:crescent_desc)",
+  "portrait": "/reedfolk/icons/crescent.png",
+  "level_requirement": 1,
+  "ingredients": [
+    {
+      "material": "wood resource",
+      "count": 1
+    },
+    {
+      "uri": "stonehearth:refined:copper_ingot",
+      "count": 2
+    }
+  ],
+  "produces": [
+    {
+      "item": "reedfolk:weapons:crescent",
+      "count": 1
+    }
+  ]
+}

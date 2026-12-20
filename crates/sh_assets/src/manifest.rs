@@ -33,6 +33,7 @@ pub struct ModSummary {
     pub animal_defs: Option<String>,
     pub fuel_defs: Option<String>,
     pub biome_defs: Option<String>,
+    pub race_defs: Option<String>,
     pub kingdom_defs: Option<String>,
     pub map_options: Option<String>,
     pub combat_defs: Option<String>,
@@ -61,6 +62,7 @@ struct RawManifest {
     animal_defs: Option<String>,
     fuel_defs: Option<String>,
     biome_defs: Option<String>,
+    race_defs: Option<String>,
     kingdom_defs: Option<String>,
     map_options: Option<String>,
     combat_defs: Option<String>,
@@ -160,6 +162,7 @@ impl ModRegistry {
                     title_defs: manifest.title_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     animal_defs: manifest.animal_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     fuel_defs: manifest.fuel_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    race_defs: manifest.race_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     kingdom_defs: manifest.kingdom_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     biome_defs: manifest.biome_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     map_options: manifest.map_options.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
@@ -285,7 +288,7 @@ impl ModRegistry {
         }).collect();
         let decay: Vec<_> = resources.items.iter().filter_map(|def| Some((&def.uri, def.meta.decay.as_deref()?))).collect();
         let biomes: Vec<_> = vanilla.ecology.biomes.iter().map(|b| (
-            &resources.biomes[b.biome.slot as usize].id, b.biome, b.default_starting_season as u8,
+            &resources.biomes[b.biome.slot as usize].id, &resources.biomes[b.biome.slot as usize].cavern, b.biome, b.default_starting_season as u8,
             b.decay_multiplier, b.growth_duration_multiplier, &b.weather, &b.mining_loot_by_kind,
             b.seasons.each_ref().map(|s| (s.start_day, &s.forecast)),
         )).collect();
@@ -362,7 +365,7 @@ impl ModRegistry {
                 vanilla.traits_thoughts.simulation_data()), vanilla.recipes.simulation_data(),
             (&resources.settlement_events, &resources.components, &resources.needs, &resources.abilities.skills, &resources.abilities.statuses,
                 &resources.abilities.training, &resources.abilities.tastes, &resources.abilities.by_food, resources.native.stamp, crate::native::source::BUILD), &self.definition_patches, golems, stones, markers,
-            (scenery, &world.flora, &world.saplings, &vanilla.landscape_entities, &vanilla.vegetation, &vanilla.terrain, &resources.map_options, &vanilla.kingdoms),
+            (scenery, &world.flora, &world.saplings, &vanilla.landscape_entities, &vanilla.vegetation, &vanilla.terrain, &resources.map_options, &vanilla.kingdoms, &vanilla.races),
             (&vanilla.treasure, (&vanilla.town_trials, &vanilla.town_bonuses, &vanilla.celebrations), &vanilla.embark, starts, (promotions, &vanilla.jobs.weaknesses),
                 (&vanilla.constants.meals, &vanilla.meal_thoughts), servings, decay, biomes, &vanilla.constants.sleep, fixtures, &vanilla.firepit, lamps,
                 (&vanilla.tribute, &vanilla.crypt, &vanilla.hestia, &vanilla.visits), &vanilla.orc_war, &vanilla.amberstone)))

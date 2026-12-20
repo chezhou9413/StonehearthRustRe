@@ -4,6 +4,7 @@ use sh_sim::{AnimState, Citizen, CitizenTask, CraftOrder, GameWorld, HeldTool, H
 use sh_sim::nav::FastIdMap;
 
 mod flight;
+mod ghosts;
 pub(crate) use flight::FlightPose;
 
 //将低落的两档和愉快的两档分别映射到同一套动作和脚步声。
@@ -163,9 +164,20 @@ pub(crate) struct BenchMotion {
     pub age: f32,
 }
 
+//第一人称互动使用现实时间，回应只混入显示姿态，不更改派工或联机快照。
+#[derive(Clone, Copy)]
+pub(crate) struct Reaction {
+    pub citizen: u32,
+    pub action: AnimState,
+    pub viewer: Vec3,
+    pub age: f32,
+}
+
 //单机固定步和联机快照共用前一帧的轻量姿态缓存。
 #[derive(Default)]
 pub struct RenderMotion {
+    pub(crate) reaction: Option<Reaction>,
+    ghosts: [Option<Pose>; sh_sim::MAX_TOWNS],
     previous: FastIdMap<Pose>,
     previous_flights: FastIdMap<Vec3>,
     launch_points: FastIdMap<(Vec3, f32)>,
@@ -296,7 +308,9 @@ impl RenderMotion {
         now.pos = old.pos.lerp(now.pos, t);
         let turn = (now.yaw - old.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
         now.yaw = old.yaw + turn * t;
-        let same = old.anim_state == now.anim_state;
+        //同一动作重新起手时，上一段的末帧才是过渡起点，不能沿用更早的混合进度。
+        let restarted = now.anim_time < old.anim_time && now.prev_anim_state == old.anim_state && now.anim_blend < 1.0;
+        let same = old.anim_state == now.anim_state && !restarted;
         let time = if same && old.anim_time <= now.anim_time && (now.anim_time - old.anim_time) < 1.0 {
             old.anim_time
         } else if now.anim_time < 0.3 { 0.0 } else { now.anim_time };

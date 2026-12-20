@@ -159,7 +159,7 @@ fn draw_appearance(
     c: &Citizen,
     actions: &mut UiActions,
 ) {
-    for (outfit, label) in [(false, c.race.label()), (true, c.outfit_style.label())] {
+    for (outfit, label) in [(false, c.race.label(&assets.vanilla)), (true, c.outfit_style.label())] {
         let response = skin_button(
             ui,
             tex,
@@ -187,8 +187,8 @@ fn draw_appearance(
                         }
                     }
                 } else {
-                    for choice in CitizenRace::ALL {
-                        if skin_button(ui, tex, assets, choice.label(), size, c.race == choice).clicked() {
+                    for choice in assets.vanilla.races.choices() {
+                        if skin_button(ui, tex, assets, choice.label(&assets.vanilla), size, c.race == choice).clicked() {
                             actions.set_citizen_race = Some((c.id, choice));
                             actions.small_click = true;
                         }

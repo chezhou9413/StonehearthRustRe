@@ -32,7 +32,7 @@ pub(crate) fn layout_picker(ctx: &Context, world: &GameWorld, state: &mut UiStat
                 ui.set_max_width(380.0);
                 ui.horizontal_wrapped(|ui| {
                     for (index, layout) in layouts.iter().enumerate() {
-                        if ui.selectable_value(&mut state.farm_layout, index as u8, &layout.name).clicked() {
+                        if ui.selectable_value(&mut state.farm_layout, index as u8, lang::label(&layout.name)).clicked() {
                             actions.clicked_ui = true;
                         }
                     }
@@ -110,7 +110,7 @@ pub fn draw_farm_window(
     let window_title = if zone.name.trim().is_empty() {
         t("stonehearth.jobs.farmer.field.display_name")
     } else {
-        zone.name.clone()
+        lang::resolve_text(&zone.name)
     };
     let staff = info::farmer_staff(world, zone.owner);
     let stats = progress::status(ctx, world, zone);
@@ -312,7 +312,7 @@ pub fn draw_crop_palette(
     let title = if zone.name.trim().is_empty() {
         base_title
     } else {
-        format!("{base_title} · {}", zone.name)
+        format!("{base_title} · {}", lang::resolve_text(&zone.name))
     };
 
     let staff = info::farmer_staff(world, owner);
