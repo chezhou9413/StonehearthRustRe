@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 pub mod amberstone;
 pub(crate) mod hunting;
 
@@ -20,9 +21,9 @@ impl GameWorld {
     //按派系获取先驱的名称和立绘路径。
     pub(crate) fn faction_herald_identity(&self, owner: u8) -> (&'static str, &'static str) {
         match self.player_kingdom(owner) {
-            KingdomKind::Ascendancy => ("皇家先驱·哈罗德", P_HERALD_HAROLD),
-            KingdomKind::RayyasChildren => ("瑞亚先驱·阿克", P_HERALD_ARKE),
-            KingdomKind::NorthernAlliance => ("北境先驱·罗妮娅", P_HERALD_RONIA),
+            KingdomKind::Ascendancy => ("i18n(sim.campaigns_quests.royal_herald_harold)", P_HERALD_HAROLD),
+            KingdomKind::RayyasChildren => ("i18n(sim.campaigns_quests.rhea_pioneer_acker)", P_HERALD_ARKE),
+            KingdomKind::NorthernAlliance => ("i18n(sim.campaigns_quests.herald_north_ronya)", P_HERALD_RONIA),
         }
     }
 
@@ -87,7 +88,7 @@ impl GameWorld {
                 gold: reward_gold,
                 items: Vec::new(),
                 talisman_job: None,
-                summary: format!("悬赏 {reward_gold} 金币及战役战利品"),
+                summary: lang::message("sim.campaigns_quests.reward_gold_coins_war_booty", &[format_args!("{reward_gold}")]),
             },
             can_abandon: false,
             bulletin_id,

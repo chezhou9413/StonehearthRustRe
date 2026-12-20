@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::{BulletinKind, CitizenTask, GameWorld, PlacedFurniture};
 use crate::combat::SiegeTarget;
 use crate::embark::GameModeKind;
@@ -50,7 +51,7 @@ impl GameWorld {
             if Some(i as u8) == home || self.town(owner).story.gm.welcomed.contains(&b.item) { continue; }
             if self.next_rand_u32() % (weight + u32::from(b.weight)) < weight { continue; }
             self.town_mut(owner).story.gm.welcomed.insert(b.item.clone());
-            self.nest_notice(owner, cell.as_vec3(), "渔获里有一只蛋篮", "把篮子安放在安全的地方，保护里面的蛋直到孵化。");
+            self.nest_notice(owner, cell.as_vec3(), lang::tr("sim.gm.s_egg_basket_catch"), lang::tr("sim.gm.put_basket_safe_place_protect"));
             return self.resources.find(&b.item);
         }
         None
@@ -95,13 +96,15 @@ impl GameWorld {
     //选中台座时显示剩余时长和防守状态。
     pub fn nest_status(&self, f: &PlacedFurniture) -> Option<String> {
         match self.town(f.owner).story.gm.nests.get(&f.id)? {
-            Nest::Waiting(_) => Some("等待氏族工产蛋 · 可取消".into()),
+            Nest::Waiting(_) => Some(lang::tr("sim.gm.waiting_clan_workers_produce_eggs").into()),
             Nest::Egg { hatch, hp, .. } => {
                 let left = hatch.saturating_sub(self.story_minute());
                 if left == 0 && self.population_full(f.owner) {
-                    return Some("即将破壳 · 请先腾出人口名额".into());
+                    return Some(lang::tr("sim.gm.shell_breaking_soon_please_make").into());
                 }
-                Some(format!("蛋的生命 {:.0} · 距孵化 {} 时 {} 分", hp.max(0.0), left / 60, left % 60))
+                Some(lang::trf("sim.gm.life_egg_distance_hatching_time", &[format_args!("{:.0}", hp.max(0.0)),
+                    format_args!("{}", left / 60),
+                    format_args!("{}", left % 60)]))
             }
         }
     }
@@ -119,7 +122,7 @@ impl GameWorld {
         if nests.contains_key(&id) { return; }
         nests.insert(id, Nest::Waiting(None));
         if !self.citizens.iter().any(|c| c.owner == owner && c.job == JobId::Worker && !self.is_child(c)) {
-            self.nest_notice(owner, pos, "没有工人可以产蛋", "请让一名成年族人担任工人。");
+            self.nest_notice(owner, pos, lang::tr("sim.gm.workers_lay_eggs"), lang::tr("sim.gm.please_let_adult_worker"));
         }
     }
 
@@ -187,19 +190,19 @@ impl GameWorld {
                 Nest::Waiting(worker) => {
                     if self.send_parent(owner, cell, worker) {
                         *nest = self.lay_egg(slot, spec, point, now);
-                        self.nest_notice(owner, point, "一枚新的氏族蛋", "保护这枚蛋，直到幼崽破壳。");
+                        self.nest_notice(owner, point, lang::tr("sim.gm.new_clan_egg"), lang::tr("sim.gm.protect_egg_until_cub_breaks"));
                     }
                 }
                 Nest::Egg { hp, hatch, attacks, waves, .. } => {
                     if *hp <= 0.0 {
                         if basket { self.remove_furniture_raw(idx); }
-                        self.nest_notice(owner, point, "氏族蛋碎了", if basket { "蛋篮已经损毁。" } else { "孵蛋台可以重新使用。" });
+                        self.nest_notice(owner, point, lang::tr("sim.gm.clan_s_balls_broken"), if basket { lang::tr("sim.gm.basket_damaged") } else { lang::tr("sim.gm.hatchet_reused") });
                         return false;
                     }
                     if now >= *hatch {
                         if self.population_full(owner) || !self.hatch_child(owner, cell, basket.then_some(slot), spec.hourly_loss) { return true; }
                         if basket { self.remove_furniture_raw(idx); }
-                        self.nest_notice(owner, point, "小哥布林出生了！", "给幼崽准备食物、奶瓶、玩具和毯子。吃饱后它会长大。");
+                        self.nest_notice(owner, point, lang::tr("sim.gm.little_coblin_born"), lang::tr("sim.gm.feed_cubs_food_bottles_toys"));
                         return false;
                     }
                     if attacks.first().is_some_and(|&at| now >= at) {
@@ -209,7 +212,7 @@ impl GameWorld {
                             let Some(origin) = self.campaign_camp_site(owner, [32, 64], 2, &[[0, 0]]) else { return true };
                             waves.push(self.spawn_profile_wave(owner, origin, raid, size));
                             self.push_bulletin_for(owner, BulletinKind::Alert, raid.title.clone(),
-                                "袭击者正在赶往孵蛋台。".into(), None, Vec::new());
+                                "i18n(sim.gm.attackers_their_way_egg_hatch)".into(), None, Vec::new());
                             self.bulletins[0].focus_pos = Some(origin);
                         }
                         attacks.remove(0);

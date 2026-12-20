@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec2, IVec3, Vec3};
 use crate::calendar::TICKS_PER_HOUR;
 use crate::{GameWorld, HostileUnit, MonsterKind, WildCritter};
@@ -27,7 +28,7 @@ impl GameWorld {
     //普通开局落旗后启用视野。选址和直接搭建的压测地图保持全图可见。
     pub(super) fn step_terrain_visibility(&mut self) {
         if self.terrain_visibility.is_empty() { return; }
-        let minutes = self.resources.vanilla.as_ref().expect("视野刷新需要地形规则")
+        let minutes = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.new_vision_requires_terrain_rules")
             .constants.battle.visibility_minutes;
         if self.tick_count * 60 % (TICKS_PER_HOUR * u64::from(minutes)) < 60 {
             self.refresh_terrain_visibility();
@@ -36,7 +37,7 @@ impl GameWorld {
 
     //地形视野按横竖两个矩形的并集计算。联机各城共享当前视野，天气转差只收窄当下可见的部分。
     pub(crate) fn refresh_terrain_visibility(&mut self) {
-        let rules = &self.resources.vanilla.as_ref().expect("探索需要地形规则").constants.battle;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.exploration_requires_rules_terrain").constants.battle;
         let step = i32::from(rules.visibility_step);
         let size = (IVec2::new(self.terrain.size_x(), self.terrain.size_z()) + IVec2::splat(step - 1)) / step;
         let stride = (size.x as usize).div_ceil(32);
@@ -71,16 +72,16 @@ impl GameWorld {
 
     //地形光照与目标判定共用分辨率。
     fn visibility_grid(&self) -> (u32, u32) {
-        let step = u32::from(self.resources.vanilla.as_ref().expect("视野需要地形规则").constants.battle.visibility_step);
+        let step = u32::from(self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.vision_needs_rules_terrain").constants.battle.visibility_step);
         (step, (self.terrain.size_x() as u32).div_ceil(step * 32))
     }
 
     //据点布置完成后只揭开所属玩家的地形，守卫本身仍需要居民靠近才能看到。
     pub(crate) fn scout_camp(&mut self, id: u32) {
         if self.terrain_visibility.is_empty() { return; }
-        let camp = self.enemy_camps.iter().find(|c| c.id == id).expect("侦察的据点已建成");
+        let camp = self.enemy_camps.iter().find(|c| c.id == id).expect_text("sim.world_gameplay.reconnaissance_positions_have_completed");
         let known = &mut self.towns[camp.owner as usize].scouted_terrain;
-        let data = self.resources.vanilla.as_ref().expect("营地视野需要地形规则");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.camp_vision_requires_terrain_rules");
         let rules = &data.constants.battle;
         let step = i32::from(rules.visibility_step);
         let pad = IVec2::splat(i32::from(rules.camp_vision_padding));
@@ -221,6 +222,6 @@ impl GameWorld {
     //家养、接管和已入陷阱的动物仍可从所属城镇的管理面板查看。
     pub fn wildlife_in_view(&self, w: &WildCritter) -> bool {
         !w.available_to_hunt() || self.terrain_visible(Vec3::from_array(w.pos))
-            || w.kind.hunt_species(&self.resources.vanilla.as_ref().expect("野生动物需要物种定义").animal_products).is_none()
+            || w.kind.hunt_species(&self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.wildlife_needs_species_definition").animal_products).is_none()
     }
 }

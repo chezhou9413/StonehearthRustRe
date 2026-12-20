@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::{collections::{BTreeMap, HashMap}, sync::Arc};
 use serde_json::Value;
 use crate::error::{AssetError, Result};
@@ -33,7 +34,7 @@ pub struct OreDeposit {
 impl OreDeposit {
     //加载时校验矿脉、主矿体与矿床尺寸，生成区块时直接使用数值。
     fn read(doc: &Value, biomes: Vec<String>, file: &str) -> Result<Self> {
-        let invalid = |key: &str| AssetError::Definition(format!("矿床 {file} 的 {key} 无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.mineral_deposits_s_invalid", &[format_args!("{file}"), format_args!("{key}")]));
         let number = |obj: &Value, key: &str| obj[key].as_u64()
             .and_then(|n| u32::try_from(n).ok()).filter(|&n| n <= i32::MAX as u32).ok_or_else(|| invalid(key));
         let data = &doc["data"];
@@ -91,10 +92,10 @@ impl Landmarks {
         let index = "stonehearth/scenarios/scenario_index.json";
         let doc = registry.load_merged_json(vfs, index)?;
         let scenarios = doc.pointer("/static/scenarios").and_then(Value::as_array)
-            .ok_or_else(|| AssetError::Definition(format!("{index} 缺少静态场景列表")))?;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_static_scene_list", &[format_args!("{index}")])))?;
         let density = |key: &str| doc["static"]["categories"][key]["density"].as_f64()
             .filter(|&n| n >= 0.0).map(|n| n / 100.0)
-            .ok_or_else(|| AssetError::Definition(format!("{index} 的 {key} 密度无效")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_density_invalid", &[format_args!("{index}"), format_args!("{key}")])));
         let mut out = Self {
             vfs: Arc::clone(vfs), terrain_tags: HashMap::new(), entities: BTreeMap::new(),
             aquatic_roe: Vec::new(), vines: BTreeMap::new(), gathering: BTreeMap::new(), foraging_spots: Default::default(),
@@ -145,7 +146,7 @@ impl Landmarks {
             for (name, entry) in table {
                 let Some(rgb) = color(&name) else { continue };
                 let id = loop {
-                    if next > 0xff_ffff { return Err(AssetError::Definition(format!("{key} 超出地标色表上限"))); }
+                    if next > 0xff_ffff { return Err(AssetError::Definition(lang::trf("assets.vanilla.over_top_top_colour_table", &[format_args!("{key}")]))); }
                     let [_, r, g, b] = next.to_be_bytes();
                     next += 1;
                     if !out.entities.contains_key(&[r,g,b]) && !out.terrain_tags.contains_key(&[r,g,b]) { break [r,g,b]; }
@@ -183,7 +184,7 @@ impl Landmarks {
                 if spot && doc["components"]["model_variants"].is_null() {
                     doc["components"]["model_variants"] = serde_json::json!({});
                 }
-                let invalid = || AssetError::Definition(format!("{uri} 不是有效的地面采集物"));
+                let invalid = || AssetError::Definition(lang::trf("assets.vanilla.s_effective_ground_collection", &[format_args!("{uri}")]));
                 let mut flora = LandmarkFlora::read(uri, &doc, reader)
                     .filter(|s| s.harvestable && (s.node.harvest.is_some() || s.node.loot.is_some()))
                     .ok_or_else(invalid)?;
@@ -199,7 +200,7 @@ impl Landmarks {
         //受精卵沿用采集点的掉落、预约和采集动画，孵化由水生物种控制。
         for species in &reader.resources.activities.aquatic {
             let doc = registry.load_merged_json(vfs, &species.roe)?;
-            let invalid = || AssetError::Definition(format!("{} 不是有效的水下采集物", species.roe));
+            let invalid = || AssetError::Definition(lang::trf("assets.vanilla.s_valid_underwater_collection", &[format_args!("{}", species.roe)]));
             let mut flora = LandmarkFlora::read(&species.roe, &doc, reader)
                 .filter(|s| s.harvestable && doc["components"]["region_collision_shape"]["region_collision_type"] == "none")
                 .ok_or_else(invalid)?;

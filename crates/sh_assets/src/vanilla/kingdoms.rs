@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 pub mod encounters;
 use encounters::{Nursery, Wave};
 use std::collections::{BTreeMap, BTreeSet};
@@ -189,9 +190,9 @@ fn progression(vfs: &ModVfs, registry: &ModRegistry, path: &str, resources: &Res
     let stages = registry.definition::<[Vec<Route>; 3]>(vfs, path)?;
     let mut p = Box::new(Progression { trials: base.clone(), shrines: [None; 3], allies: Default::default() });
     p.trials.monument_recipes.clear();
-    let invalid = |id: &str| AssetError::Definition(format!("{path} 的城镇路线或试炼引用无效 {id}"));
+    let invalid = |id: &str| AssetError::Definition(lang::trf("assets.vanilla.urban_route_test_reference_valid", &[format_args!("{path}"), format_args!("{id}")]));
     for (stage, routes) in stages.into_iter().enumerate() {
-        if routes.is_empty() { return Err(invalid("缺少阶段")); }
+        if routes.is_empty() { return Err(invalid(lang::tr("assets.vanilla.lack_phase"))); }
         let cards = &mut p.trials.choices[stage];
         cards.clear();
         for mut route in routes {
@@ -253,9 +254,9 @@ fn progression(vfs: &ModVfs, registry: &ModRegistry, path: &str, resources: &Res
                 trial.quest.dialog_title = route.name.clone();
                 trial.quest.text = route.description.clone();
                 let d = &mut trial.proclamation;
-                d.title = format!("{}落成", route.name);
+                d.title = lang::message("assets.vanilla.done", &[format_args!("{}", route.name)]);
                 d.dialog_title = d.title.clone();
-                d.tier_title = format!("城镇等级 {}", stage + 1);
+                d.tier_title = lang::message("assets.vanilla.urban_level", &[format_args!("{}", stage + 1)]);
                 d.reward_message = route.description.clone();
                 d.reward_message_ctd.clear();
                 d.achievements = vec![super::proclamation::Achievement { name: route.name.clone(), icon: icon.clone() }];
@@ -276,26 +277,26 @@ pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
     for package in registry.summaries() {
         let Some(path) = &package.kingdom_defs else { continue };
         for row in registry.definition::<Vec<Definition>>(vfs, path)? {
-            let invalid = |message: &str| AssetError::Definition(format!("{path} 王国 {} {message}", row.id));
+            let invalid = |message: &str| AssetError::Definition(lang::trf("assets.vanilla.kingdom", &[format_args!("{path}"), format_args!("{}", row.id), format_args!("{message}")]));
             if !row.id.split_once(':').is_some_and(|(ns, key)| ns == package.namespace && !key.trim().is_empty())
                 || result.iter().any(|d| d.id == row.id) || result.len() >= 253 {
-                return Err(invalid("标识无效、重复或超出数量上限"));
+                return Err(invalid(lang::tr("assets.vanilla.ineffective_marking_repetition_exceeding_maximum")));
             }
             if row.names.is_empty() || row.towns.is_empty() || row.names.iter().chain(&row.towns)
                 .chain([&row.name, &row.description, &row.story]).any(|s| s.trim().is_empty()) {
-                return Err(invalid("缺少王国说明、人口名字或地名"));
+                return Err(invalid(lang::tr("assets.vanilla.lack_description_demographic_name_geographical")));
             }
             let base = ecology.kingdoms.iter().find(|k| k.kingdom_uri == row.base)
-                .ok_or_else(|| invalid("基础王国未注册"))?.kingdom_idx;
+                .ok_or_else(|| invalid(lang::tr("assets.vanilla.fundamental_kingdom_registered")))?.kingdom_idx;
             let biome = resources.biomes.iter().find(|b| b.id == row.biome)
-                .ok_or_else(|| invalid("推荐群系未注册"))?.kind;
+                .ok_or_else(|| invalid(lang::tr("assets.vanilla.recommended_group_registered")))?.kind;
             let card = registry.resolve_uri(&row.card, path)?;
-            if !vfs.contains_file(&card) { return Err(invalid(&format!("缺少卡片 {card}"))); }
+            if !vfs.contains_file(&card) { return Err(invalid(&lang::trf("assets.vanilla.missing_card", &[format_args!("{card}")]))); }
             for alias in row.exclusive_jobs.iter().chain(row.job_names.keys()) {
-                if jobs.get(base, alias).is_none() { return Err(invalid(&format!("找不到职业 {alias}"))); }
+                if jobs.get(base, alias).is_none() { return Err(invalid(&lang::trf("assets.vanilla.i_t_find_job", &[format_args!("{alias}")]))); }
             }
             if row.exclusive_jobs.iter().any(|id| !id.starts_with(&format!("{}:jobs:", package.namespace))) {
-                return Err(invalid("只能限制本包的专属职业"));
+                return Err(invalid(lang::tr("assets.vanilla.only_exclusive_occupation_package_restricted")));
             }
             let initial_crops = seeds["crops_by_kingdom"].get(&row.id).map(|list| {
                 let mut keys = BTreeSet::new();
@@ -304,51 +305,51 @@ pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
                 keys
             });
             if let Some(keys) = &initial_crops && let Some(key) = keys.iter().find(|k| crops.find(k).is_none()) {
-                return Err(invalid(&format!("初始种子引用了未知作物 {key}")));
+                return Err(invalid(&lang::trf("assets.vanilla.initial_seeds_cite_unknown_crops", &[format_args!("{key}")])));
             }
             let mut supplies = Vec::new();
             for (uri, &amount) in &row.supplies {
                 let id = resources.find(uri).filter(|_| amount > 0)
-                    .ok_or_else(|| invalid(&format!("找不到开局物资或数量无效 {uri}")))?;
+                    .ok_or_else(|| invalid(&lang::trf("assets.vanilla.start_up_material_quantities_found", &[format_args!("{uri}")])))?;
                 supplies.push((id, amount));
             }
             if let Some(camp) = &row.camp_models {
                 for file in camp.banners.iter().flatten().chain(std::iter::once(&camp.firepit)) {
-                    if !file.ends_with(".qb") || !vfs.contains_file(file) { return Err(invalid(&format!("缺少营地模型 {file}"))); }
+                    if !file.ends_with(".qb") || !vfs.contains_file(file) { return Err(invalid(&lang::trf("assets.vanilla.lack_camp_model", &[format_args!("{file}")]))); }
                 }
             }
             if let Some(models) = &row.goblin_models {
                 if !matches!(row.race, Race::Goblin) || models.hair.is_empty() || models.tattoos.is_empty()
                     || !models.outfits.contains_key("stonehearth:jobs:worker")
                     || models.outfits.keys().any(|job| jobs.get(base, job).is_none()) {
-                    return Err(invalid("哥布林外观或职业服装无效"));
+                    return Err(invalid(lang::tr("assets.vanilla.coblin_s_appearance_professional_costume")));
                 }
                 for file in std::iter::once(&models.body).chain(&models.hair).chain(&models.tattoos)
                     .chain(models.outfits.values().flat_map(|o| std::iter::once(&o.body).chain(&o.female).chain(&o.helmet))) {
-                    if !file.ends_with(".qb") || !vfs.contains_file(file) { return Err(invalid(&format!("缺少模型 {file}"))); }
+                    if !file.ends_with(".qb") || !vfs.contains_file(file) { return Err(invalid(&lang::trf("assets.vanilla.missing_models", &[format_args!("{file}")]))); }
                 }
             }
             if row.night_effect.as_ref().is_some_and(|p| !vfs.contains_file(p)) {
-                return Err(invalid("缺少夜间特效文件"));
+                return Err(invalid(lang::tr("assets.vanilla.missing_night_effects_file")));
             }
             if let Some((item, icon)) = &row.travel_stall
                 && (!vfs.contains_file(icon) || !resources.find(item).is_some_and(|id| resources.get(id).meta.furniture.is_some())) {
-                return Err(invalid("再出发摊位或命令图标无效"));
+                return Err(invalid(lang::tr("assets.vanilla.again_booth_command_icon_invalid")));
             }
             let mut customs = row.customs.map(|uri| registry.definition::<Customs>(vfs, &registry.resolve_uri(&uri, path)?)).transpose()?;
             if let Some(c) = &mut customs {
                 if !vfs.contains_file(&c.ladder) || c.founding.iter().chain([&c.wading]).any(|id| traits.find_thought(id).is_none()) {
-                    return Err(invalid("家园心情或梯子模型无效"));
+                    return Err(invalid(lang::tr("assets.vanilla.home_moods_ladder_models_working")));
                 }
                 for id in c.replace.values().chain([&c.if_empty]) {
-                    let def = traits.get_trait(id).ok_or_else(|| invalid(&format!("找不到特质 {id}")))?;
+                    let def = traits.get_trait(id).ok_or_else(|| invalid(&lang::trf("assets.vanilla.quality_found", &[format_args!("{id}")])))?;
                     if let Some(pet) = &def.companion && !resources.find(pet).is_some_and(|n| resources.get(n).meta.pet.is_some()) {
-                        return Err(invalid(&format!("找不到伴宠 {pet}")));
+                        return Err(invalid(&lang::trf("assets.vanilla.i_t_find_pet", &[format_args!("{pet}")])));
                     }
                 }
                 for id in &c.immunities {
                     let doc = registry.load_merged_json(vfs, id)?;
-                    let categories = doc["disallowed_categories"].as_array().ok_or_else(|| invalid("缺少免疫类别"))?;
+                    let categories = doc["disallowed_categories"].as_array().ok_or_else(|| invalid(lang::tr("assets.vanilla.vaccination_category")))?;
                     for (slot, name) in super::medicine::DIAGNOSES.iter().enumerate() {
                         c.immune[slot] |= categories.iter().any(|n| n.as_str() == Some(*name));
                     }
@@ -358,13 +359,13 @@ pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
             if let Some(g) = &guide && (g.pages.is_empty() || !vfs.contains_file(&g.icon)
                 || !resources.find(&g.item).is_some_and(|id| resources.get(id).meta.furniture.is_some())
                 || g.pages.iter().any(|p| !vfs.contains_file(&p.image) || p.paragraphs.is_empty())) {
-                return Err(invalid("图鉴的书籍、图标或文章无效"));
+                return Err(invalid(lang::tr("assets.vanilla.invalid_book_icon_article_graphics")));
             }
             let nursery = row.nursery.map(|uri| registry.definition::<Nursery>(vfs, &registry.resolve_uri(&uri, path)?)).transpose()?;
             let glory_waves = row.glory_waves.map(|uri| registry.definition::<Vec<Wave>>(vfs, &registry.resolve_uri(&uri, path)?))
                 .transpose()?.unwrap_or_default();
             if !encounters::validate(vfs, resources, nursery.as_ref(), &glory_waves) {
-                return Err(invalid("繁育设施、育幼物资或战斗阵容无效"));
+                return Err(invalid(lang::tr("assets.vanilla.irrelevance_nursery_facilities_child_rearing")));
             }
             let progression = row.progression.map(|uri| progression(vfs, registry,
                 &registry.resolve_uri(&uri, path)?, resources, jobs, &trials[base as usize], base, materials)).transpose()?;

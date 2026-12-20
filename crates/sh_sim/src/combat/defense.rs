@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::jobs::{DefenseAction, DefenseMotion, MeleeClips};
@@ -70,7 +71,7 @@ fn choose<'a>(actions: impl Iterator<Item = &'a DefenseAction> + Clone, timers: 
     let Some(priority) = ready.clone().map(|a| a.priority).max() else { return Response::None };
     let mut top = ready.filter(|a| a.priority == priority);
     let index = (u64::from(roll) * top.clone().count() as u64) >> 32;
-    Response::Pending(*top.nth(index as usize).expect("最高优先级至少有一个防御动作"))
+    Response::Pending(*top.nth(index as usize).expect_text("sim.combat.s_least_one_defensive_move"))
 }
 
 //将动作映射到已有的骨架状态。
@@ -178,7 +179,7 @@ impl GameWorld {
             *response = Response::None;
             return;
         }
-        let clip = self.resources.vanilla.as_ref().expect("尚未加载防御动作").constants.melee.defense[action.motion as usize];
+        let clip = self.resources.vanilla.as_ref().expect_text("sim.combat.defensive_action_loaded_yet").constants.melee.defense[action.motion as usize];
         let anim = pose(action.motion);
         //本步可能先推进弹药，也可能先推进角色。用角色时钟到判定时刻的差值对齐起手。
         let age = -delay - clock_offset;

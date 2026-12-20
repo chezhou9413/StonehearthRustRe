@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec2, IVec3, Vec3};
 use std::collections::{BTreeSet, HashSet};
 
@@ -64,7 +65,7 @@ impl GameWorld {
         let regions: HashSet<_> = self.citizens.iter().filter(|c| c.owner == owner && !c.is_incapacitated())
             .map(|c| self.topology.region_of(c.cell_pos())).filter(|id| *id != 0).collect();
         let home = self.player_camp(owner);
-        let [near, far] = self.resources.vanilla.as_ref().expect("城堡选址需要龙王战役定义")
+        let [near, far] = self.resources.vanilla.as_ref().expect_text("sim.campaigns_visitors.castle_needs_definition_dragon_king")
             .visits.castle_distance.map(|v| v as f32);
         let heading = self.next_rand_f32() * std::f32::consts::TAU;
         for i in 0..96 {
@@ -95,7 +96,7 @@ impl GameWorld {
         let brush = self.resources.biomes[self.biome.slot as usize].dragon_castle.as_deref().unwrap_or(CASTLE);
         let model = match catalog.brush(brush) {
             Ok(model) => model,
-            Err(e) => { log::warn!("无法读取龙王城堡地标 {brush}，{e}"); return None; }
+            Err(e) => { log::warn!("{}", lang::trf("sim.campaigns_visitors.i_t_read_dragon_king", &[format_args!("{brush}"), format_args!("{e}")])); return None; }
         };
         //按完整占地清理跨边界的自然障碍，避免城堡边缘残留碰撞体。
         let lo = horizontal(anchor) - IVec2::splat(32);

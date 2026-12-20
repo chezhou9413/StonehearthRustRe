@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 mod notice;
 mod quote;
 mod campaign;
@@ -39,7 +40,7 @@ impl ReturnTrade {
         self.hours = self.timeout;
         if world.owned_count(owner, self.want) >= self.count {
             for _ in 0..self.count {
-                let item = world.take_owned_item(owner, self.want).expect("回访收货和可用物品数量不符");
+                let item = world.take_owned_item(owner, self.want).expect_text("sim.shop.revisit_match_quantity_goods_received");
                 self.held.push(item);
             }
             self.phase = Phase::Ready;

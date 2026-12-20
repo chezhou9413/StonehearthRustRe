@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::crypt::{CryptRules, Group, Role};
@@ -27,14 +28,14 @@ impl GameWorld {
 
     //墓室、围栏与墓碑全部使用布局，在能走到所有构件的位置建立据点。
     pub(crate) fn place_crypt(&mut self, owner: u8, name: &str) -> Option<u32> {
-        let data = self.resources.vanilla.clone().expect("墓穴需要战役数据");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_crypt.tombs_need_battle_data");
         let rules = &data.crypt;
         let offsets: Vec<_> = rules.parts.iter().map(|p| p.piece.offset).collect();
         let center = self.campaign_camp_site(owner, rules.distance, rules.radius, &offsets)?;
         let id = self.place_enemy_camp(owner, CampKind::UndeadCrypt, name, center, Vec::new());
         let first = rules.first[0] + self.next_rand_f32() * rules.first[1];
         let next = next_clock(self.crypt_hour(), first);
-        let camp = self.enemy_camps.last_mut().expect("墓穴已经建成");
+        let camp = self.enemy_camps.last_mut().expect_text("sim.campaigns_crypt.tomb_built");
         camp.props = rules.parts.iter().map(|p| prop(&p.piece)).collect();
         camp.install_layout(&mut self.terrain, &data);
         camp.crypt = Some(Crypt { next, defended: false, candles: Vec::new() });
@@ -45,7 +46,7 @@ impl GameWorld {
 
     //石棺、围栏和墓碑各抽取一次自己的掉落表，主墓室的宝箱由清场事件发放。
     pub(crate) fn crypt_loot(&mut self, owner: u8, part: usize, feet: Vec3) {
-        let data = self.resources.vanilla.clone().expect("墓穴需要战役数据");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_crypt.tombs_need_battle_data");
         if let Some(table) = &data.crypt.parts[part].loot {
             self.drop_campaign_loot(owner, table, feet);
         }
@@ -121,7 +122,7 @@ impl GameWorld {
             self.events.push(SimEvent::UndeadDissolve { pos: unit.pos.into() });
         }
         if !self.enemy_camps.iter().any(|c| c.crypt.is_some()) { return; }
-        let data = self.resources.vanilla.clone().expect("墓穴需要战役数据");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_crypt.tombs_need_battle_data");
         let rules = &data.crypt;
         for i in 0..self.enemy_camps.len() {
             let Some(mut site) = self.enemy_camps[i].crypt.take() else { continue };

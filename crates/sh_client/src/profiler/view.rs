@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, FontId, Rect, RichText, ScrollArea, Sense, Ui, pos2, vec2};
 use sh_assets::AssetDatabase;
 use crate::ui_assets::UiTextures;
@@ -32,7 +33,7 @@ impl Monitor {
         if !*open && self.run.is_some() {
             egui::Area::new("profile_recording".into()).anchor(Align2::RIGHT_TOP, vec2(-136.0, 52.0))
                 .order(egui::Order::Foreground).show(ctx, |ui| {
-                    let text = format!("采集中　{:.0} FPS　1% Low {:.0}", self.latest.fps, self.report.frame.low_1_fps);
+                    let text = lang::trf("client.profiler.collecting_fps_low", &[format_args!("{:.0}", self.latest.fps), format_args!("{:.0}", self.report.frame.low_1_fps)]);
                     if skin_button_variant(ui, tex, assets, &text, vec2(271.0, 34.0), SkinButtonStyle::Gold).clicked() {
                         *open = true;
                     }
@@ -40,19 +41,23 @@ impl Monitor {
         }
         if !*open { return; }
         let start = ctx.screen_rect().center() - vec2(480.0, 327.0);
-        game_window(ctx, tex, assets, "sh_profiler", "性能分析器", vec2(960.0, 654.0),
+        game_window(ctx, tex, assets, "sh_profiler", lang::tr("client.profiler.performance_analyzer"), vec2(960.0, 654.0),
             WindowPosition::TitleDrag(start), open, |ui, tex| {
                 self.toolbar(ui, tex, assets);
                 let f = self.report.frame;
                 let status = if f.frames == 0 {
-                    "点击开始采集后正常游玩，隐藏窗口可继续记录。停止时自动保存报告。".to_owned()
+                    lang::tr("client.profiler.click_start_collection_play_normally").to_owned()
                 } else {
-                    format!("{:.1} 秒　{} 帧　平均 {:.1} FPS　1% Low {:.1}　0.1% Low {:.1}　P99 {:.1} ms",
-                        f.seconds, f.frames, f.fps, f.low_1_fps, f.low_0_1_fps, f.p99_ms)
+                    lang::trf("client.profiler.s_frame_average_fps_low", &[format_args!("{:.1}", f.seconds),
+                        format_args!("{}", f.frames),
+                        format_args!("{:.1}", f.fps),
+                        format_args!("{:.1}", f.low_1_fps),
+                        format_args!("{:.1}", f.low_0_1_fps),
+                        format_args!("{:.1}", f.p99_ms)])
                 };
                 skin_section_bar(ui, tex, assets, &status);
                 ui.horizontal(|ui| {
-                    for (tab, label) in ["系统", "函数计时", "居民", "模组回调", "主线程采样", "积压与寻路", "帧时与水体"].iter().enumerate() {
+                    for (tab, label) in [lang::tr("client.profiler.system"), lang::tr("client.profiler.function_timing"), lang::tr("client.profiler.citizens"), lang::tr("client.profiler.model_group_echo"), lang::tr("client.profiler.main_line_scale_sampling"), lang::tr("client.profiler.backlog_finding_way"), lang::tr("client.profiler.frames_water")].iter().enumerate() {
                         if skin_tab(ui, tex, assets, label, vec2(116.0, 33.0), self.tab == tab).clicked() {
                             self.tab = tab;
                             self.selected = None;
@@ -65,7 +70,7 @@ impl Monitor {
                     6 => self.frame_times(ui),
                     _ => self.table(ui, tex, assets),
                 }
-                let note = if self.message.is_empty() { "报告和逐秒数据保存在 logs 目录" } else { &self.message };
+                let note = if self.message.is_empty() { lang::tr("client.profiler.report_second_data_saved_logs") } else { &self.message };
                 ui.label(RichText::new(note).size(14.0).color(Color32::from_rgb(236, 199, 116)));
             });
     }
@@ -74,28 +79,31 @@ impl Monitor {
     fn toolbar(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase) {
         let running = self.run.is_some();
         ui.horizontal(|ui| {
-            let (toggle, style) = if running { ("停止并保存", SkinButtonStyle::Red) } else { ("开始新采集", SkinButtonStyle::Gold) };
+            let (toggle, style) = if running { (lang::tr("client.profiler.stop_save"), SkinButtonStyle::Red) } else { (lang::tr("client.profiler.start_new_collection"), SkinButtonStyle::Gold) };
             if skin_button_variant(ui, tex, assets, toggle, vec2(150.0, 39.0), style).clicked() {
                 self.pending = Some(if running { Action::Stop } else { Action::Start });
             }
-            if skin_button_variant(ui, tex, assets, "导出报告", vec2(132.0, 39.0), SkinButtonStyle::Metal).clicked() {
+            if skin_button_variant(ui, tex, assets, lang::tr("client.profiler.export_report"), vec2(132.0, 39.0), SkinButtonStyle::Metal).clicked() {
                 if self.report.frame.frames > 0 || running { self.pending = Some(Action::Export); }
-                else { self.message = "尚无数据，请先开始采集。".into(); }
+                else { self.message = lang::tr("client.profiler.data_available_please_start_collecting").into(); }
             }
-            if skin_button_variant(ui, tex, assets, "报告目录", vec2(130.0, 39.0), SkinButtonStyle::Metal).clicked() {
+            if skin_button_variant(ui, tex, assets, lang::tr("client.profiler.contents_report"), vec2(130.0, 39.0), SkinButtonStyle::Metal).clicked() {
                 self.open_folder();
             }
             if running {
-                ui.label(format!("最近一段  {:.1} FPS  ·  ≥50 ms 共 {} 帧", self.latest.fps, self.latest.stalls_50ms));
-            } else { ui.label("采集已关闭"); }
+                ui.label(lang::trf("client.profiler.last_one_fps_total_ms", &[format_args!("{:.1}", self.latest.fps), format_args!("{}", self.latest.stalls_50ms)]));
+            } else { ui.label(lang::tr("client.profiler.collection_closed")); }
         });
     }
 
     //横轴每一格对应一次提交，保留短暂的帧时尖峰。
     fn frame_times(&self, ui: &mut Ui) {
         let f = self.report.frame;
-        ui.label(format!("最近 {} 帧　全程 P95 {:.2} ms　最慢 {:.2} ms　≥50 ms 共 {} 帧　峰值积压 {} 步",
-            self.history.len(), f.p95_ms, f.worst_ms, f.stalls_50ms, f.peak_backlog));
+        ui.label(lang::trf("client.profiler.recent_frame_full_p95_ms", &[format_args!("{}", self.history.len()),
+                            format_args!("{:.2}", f.p95_ms),
+                            format_args!("{:.2}", f.worst_ms),
+                            format_args!("{}", f.stalls_50ms),
+                            format_args!("{}", f.peak_backlog)]));
         let (box_rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 156.0), Sense::hover());
         paint_skin_row(ui, box_rect, false, false, true);
         let mut plot = box_rect.shrink(9.0);
@@ -127,23 +135,23 @@ impl Monitor {
             let i = ((at.x - plot.left()) / width) as usize;
             if let Some(ns) = self.history.get(i) {
                 painter.vline(at.x, plot.y_range(), (1.0, Color32::WHITE));
-                response.on_hover_text(format!("距最新帧 {} 帧　{:.3} ms", self.history.len() - 1 - i, *ns as f64 / 1e6));
+                response.on_hover_text(lang::trf("client.profiler.distance_latest_frame_frame_ms", &[format_args!("{}", self.history.len() - 1 - i), format_args!("{:.3}", *ns as f64 / 1e6)]));
             }
         }
         let sources = &self.report.water_sources;
         if sources.is_empty() {
-            ui.label("本次采集尚无水石记录。");
+            ui.label(lang::tr("client.profiler.s_record_waterstones_collection"));
             return;
         }
         let (header, _) = ui.allocate_exact_size(vec2(ui.available_width() - 22.0, 26.0), Sense::hover());
-        columns(ui, header, &["水石及坐标", "检查次数", "休眠次数", "累计 ms", "峰值 ms", "搜索格数", "单次最多"], Color32::GOLD);
+        columns(ui, header, &[lang::tr("client.profiler.waterstones_coordinates"), lang::tr("client.profiler.number_inspections"), lang::tr("client.profiler.number_hibernations"), lang::tr("client.profiler.cumulative_ms"), lang::tr("client.profiler.peak_ms"), lang::tr("client.profiler.search_grids"), lang::tr("client.profiler.maximum_number_times")], Color32::GOLD);
         let height = (ui.available_height() - 42.0).max(60.0);
         ScrollArea::vertical().id_salt("water_sources").max_height(height).show_rows(ui, 26.0, sources.len(), |ui, range| {
             for i in range {
                 let s = &sources[i];
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
                 paint_skin_row(ui, r, false, resp.hovered(), i % 2 == 0);
-                let kind = if s.drain { "干石" } else { "湿石" };
+                let kind = if s.drain { lang::tr("client.profiler.drystone") } else { lang::tr("client.profiler.wet_stone") };
                 columns(ui, r, &[format!("{kind} #{}  {:?}", s.id, s.cell), s.calls.to_string(), s.idle.to_string(),
                     format!("{:.3}", s.total_ns as f64 / 1e6), format!("{:.3}", s.max_ns as f64 / 1e6),
                     s.visited.to_string(), s.max_visited.to_string()], Color32::WHITE);
@@ -154,8 +162,10 @@ impl Monitor {
     //统计的是事件发生人次，不能当成唯一居民人数。
     fn counters(&self, ui: &mut Ui) {
         let f = self.report.frame;
-        ui.label(format!("模拟积压 {} 帧　超过或等于 50 ms 共 {} 帧　峰值积压 {} 步", f.queued_frames, f.stalls_50ms, f.peak_backlog));
-        ui.label("待派工、待送货按模拟步累计人次。逐秒记录中，闲置只统计没有任务且没有移动路线的居民。");
+        ui.label(lang::trf("client.profiler.simulation_backlog_frame_more_than", &[format_args!("{}", f.queued_frames),
+                            format_args!("{}", f.stalls_50ms),
+                            format_args!("{}", f.peak_backlog)]));
+        ui.label(lang::tr("client.profiler.number_people_sent_delivered_aggregated"));
         ScrollArea::vertical().id_salt("counter_list").max_height(315.0).show(ui, |ui| {
             for (i, (key, n)) in self.report.counters.iter().enumerate() {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 29.0), Sense::hover());
@@ -169,12 +179,12 @@ impl Monitor {
     fn table(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase) {
         let sampling = self.tab == 4;
         ui.horizontal(|ui| {
-            crate::ui_hud::skin::search(ui, tex, assets, &mut self.search, "搜索名称或居民编号", 242.0);
-            if !sampling && skin_tab(ui, tex, assets, if self.by_peak { "按峰值" } else { "按累计" },
+            crate::ui_hud::skin::search(ui, tex, assets, &mut self.search, lang::tr("client.profiler.search_name_resident_number"), 242.0);
+            if !sampling && skin_tab(ui, tex, assets, if self.by_peak { lang::tr("client.profiler.peak_2") } else { lang::tr("client.profiler.cumulative_2") },
                 vec2(106.0, 30.0), self.by_peak).clicked() { self.by_peak = !self.by_peak; }
-            let help = if sampling { "采样估算主线程停留时间，内联函数归入调用方。" }
-                else if self.tab == 2 { "点击居民查看阶段耗时。次数按计时区间统计。" }
-                else { "单位 ms。自身耗时扣除同线程已计时的子调用。" };
+            let help = if sampling { lang::tr("client.profiler.samples_estimate_length_main_route") }
+                else if self.tab == 2 { lang::tr("client.profiler.number_times_click_resident_view") }
+                else { lang::tr("client.profiler.ms_time_consuming_deduct_timed") };
             ui.label(RichText::new(help).size(14.0));
         });
         let f = &mut self.filtered;
@@ -192,8 +202,8 @@ impl Monitor {
             if !sampling && self.by_peak { f.rows.sort_unstable_by(|&a, &b| data[b].max_ms.total_cmp(&data[a].max_ms)); }
         }
         let (header, _) = ui.allocate_exact_size(vec2(ui.available_width() - 22.0, 25.0), Sense::hover());
-        let titles: &[&str] = if sampling { &["函数", "命中", "估算 ms"] }
-            else { &["名称", "次数", "累计", "自身", "平均", "峰值"] };
+        let titles: &[&str] = if sampling { &[lang::tr("client.profiler.functions"), lang::tr("client.profiler.hit"), lang::tr("client.profiler.estimated_ms")] }
+            else { &[lang::tr("client.profiler.name"), lang::tr("client.profiler.number"), lang::tr("client.profiler.cumulative"), lang::tr("client.profiler.self"), lang::tr("client.profiler.average"), lang::tr("client.profiler.peak")] };
         columns(ui, header, titles, Color32::from_rgb(255, 210, 80));
         let height = (ui.available_height() - 112.0).max(110.0);
         let mut copied = false;
@@ -220,8 +230,8 @@ impl Monitor {
                 }
             });
         });
-        if copied { self.message = "已复制完整名称。".into(); }
-        let mut info = self.selected.clone().unwrap_or_else(|| "点击一行查看详情并复制完整名称".to_owned());
+        if copied { self.message = lang::tr("client.profiler.duplicate_full_name").into(); }
+        let mut info = self.selected.clone().unwrap_or_else(|| lang::tr("client.profiler.click_line_see_details_copy").to_owned());
         if sampling && let Some(err) = &self.report.sampling_error { info = err.clone(); }
         if tab == 2 && let Some(row) = data.iter().find(|r| r.name == info) {
             for (phase, ms) in &row.phases_ms { info.push_str(&format!("　{phase} {ms:.2} ms")); }

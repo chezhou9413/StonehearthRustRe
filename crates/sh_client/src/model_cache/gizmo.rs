@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::{fixture, GpuMesh, ModelCache, RiggedPart};
 use glam::{Mat4, Vec3};
 use sh_assets::{AssetDatabase, catalog::CatalogEntry, rig::RigAnimation, vanilla::items::SiegeGizmoSpec};
@@ -20,7 +21,7 @@ impl GizmoModel {
     pub(super) fn load(device: &wgpu::Device, assets: &AssetDatabase, entry: &CatalogEntry,
         spec: &SiegeGizmoSpec) -> Result<(GpuMesh, Self), String> {
         let skeleton = assets.load_rig(&spec.rig).map_err(|e| e.to_string())?;
-        let folder = spec.rig.rsplit_once('/').ok_or_else(|| format!("机关骨架缺少目录 {}", spec.rig))?.0;
+        let folder = spec.rig.rsplit_once('/').ok_or_else(|| lang::trf("client.model_cache.organ_skeleton_missing_directory", &[format_args!("{}", spec.rig)]))?.0;
         let clip = |effect: &str| {
             let path = fixture::animation_path(assets, effect, folder)?;
             assets.load_animation("gizmo", &path).map_err(|e| e.to_string())
@@ -49,7 +50,7 @@ impl GizmoModel {
     //按显示时间取动作姿态，离开挂点后由独立的飞行模型接续。
     pub fn visit<'a>(&'a self, models: &'a ModelCache, f: &PlacedFurniture, mat: Mat4, time: f32,
         mut draw: impl FnMut(&'a GpuMesh, Mat4)) {
-        let state = f.gizmo.expect("机关模型需要对应的动作状态");
+        let state = f.gizmo.expect_text("client.model_cache.machine_model_needs_corresponding_action");
         let active = state.started.map(|start| (time - start).max(0.0))
             .filter(|t| *t < self.active.duration_sec());
         let (clip, age, looping) = if let Some(t) = active {
@@ -63,7 +64,7 @@ impl GizmoModel {
             Some(Mat4::from_scale_rotation_translation(p.scale, p.rot, p.pos - self.origin))
         };
         for (part, rotating) in &self.parts {
-            let local = sample(&part.bone_name).expect("机关动画缺少已校验的部件");
+            let local = sample(&part.bone_name).expect_text("client.model_cache.organ_animations_missing_verified_widgets");
             draw(&part.mesh, if *rotating { turn * local } else { mat * local });
         }
         if let Some((uri, bone, show_idle)) = &self.projectile

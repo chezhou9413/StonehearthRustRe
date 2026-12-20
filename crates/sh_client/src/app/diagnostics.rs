@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::logger;
 use crate::ui::UiState;
 
@@ -18,7 +19,7 @@ pub(super) fn open_log(file: bool, ui: &mut UiState) {
             .map(|_| ()).map_err(|e| e.to_string())
     };
     if let Err(err) = result {
-        log::error!("无法打开日志，{err}");
+        log::error!("{}", lang::trf("client.app.could_open_log", &[format_args!("{err}")]));
         ui.show_dev_log = true;
     }
 }

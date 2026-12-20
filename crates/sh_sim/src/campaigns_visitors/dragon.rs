@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 mod camp;
 
 use glam::Vec3;
@@ -85,12 +86,12 @@ impl DragonGuard {
         use crate::combat::SiegeTarget;
         match target {
             SiegeTarget::Gate(_) => {
-                let hp = self.gate_hp.as_mut().expect("目标闸门仍在场");
+                let hp = self.gate_hp.as_mut().expect_text("sim.campaigns_visitors.target_gate_still");
                 *hp = (*hp - damage).max(0.0);
             }
             SiegeTarget::Egg(_) => self.egg_destroyed = true,
             SiegeTarget::King(_) => self.king_hp = (self.king_hp - damage).max(0.0),
-            _ => unreachable!("城堡受击只涉及闸门、龙王或蛋"),
+            _ => unreachable!("{}", lang::tr("sim.campaigns_visitors.castle_hit_only_gates_dragon")),
         }
     }
 
@@ -113,7 +114,7 @@ impl GameWorld {
     //守卫开始时亡灵已经在城门外，是否阅读求援信不会暂停围攻。
     pub(super) fn start_dragonborn_visit(&mut self, owner: u8, now: f32) -> bool {
         let Some((king, egg, gate, origin)) = self.place_dragon_castle(owner) else { return false };
-        let data = self.resources.vanilla.clone().expect("城堡围攻需要龙王战役定义");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_visitors.castle_siege_requires_definition_dragon");
         let mut squad = Vec::new();
         let kinds = [MonsterKind::WolfSkeleton, MonsterKind::Skeleton, MonsterKind::SkeletonGiant];
         for (kind, range) in kinds.into_iter().zip(data.visits.enemy_counts) {
@@ -147,27 +148,27 @@ impl GameWorld {
         let plea;
         let (title, message, choices): (&str, &str, &[&str]) = match page {
             Plea => {
-                let hours = self.resources.vanilla.as_ref().expect("求援需要龙王战役定义").visits.siege_hours;
-                plea = format!("请帮帮我！亡灵正在围攻我的城堡。请在 {hours} 小时内消灭追兵，守住城门后的龙王和铜龙蛋！");
-                ("脑海中传来一阵低语", &plea, &["谁在说话？出了什么事？", "你在哪里？怎么帮你？", "我们这就来！"])
+                let hours = self.resources.vanilla.as_ref().expect_text("sim.campaigns_visitors.we_need_definition_dragon_king").visits.siege_hours;
+                plea = lang::message("sim.campaigns_visitors.please_help_me_dead_surrounding", &[format_args!("{hours}")]);
+                ("i18n(sim.campaigns_visitors.s_whisper_my_head)", &plea, &["i18n(sim.campaigns_visitors.who_s_talking_what_s)", "i18n(sim.campaigns_visitors.where_how_i_help)", "i18n(sim.campaigns_visitors.we_re_our_way)"])
             }
-            Spirit => ("低语凝成了一道身影", "我是远古时代的亡魂。族人早已消逝，我却一直留在这里，守护我们最珍贵的宝物。如今我的力量日渐微弱，敌人又围住了城堡。请助我一臂之力！",
-                &["我们能得到什么？", "谁在围攻你？"]),
-            Urgent => ("龙裔之王的声音愈发急切", "来不及细说了！亡灵正在撕扯城门。一旦破门，我就再没有力量护住宝物了。求求你们！",
-                &["好吧……", "我们会派人增援！"]),
-            Thanks => ("那个声音再次响起", "谢谢你们赶来救我。我守护此地太久，已经无力再举起剑盾了。",
-                &["你是谁？", "你在守护什么？", "你在这里待了多久？"]),
-            Name => ("龙裔之王微微一笑", "我是冰龙一脉的弗洛克斯。很久以前，龙裔统领着这片土地，而我曾是他们的王。",
-                &["你为什么留在这里？", "你在这里待了多久？"]),
-            Duty => ("龙裔之王自豪地挺直了腰", "守护巨龙的血脉是王的使命，死亡也不能让我卸下它。我的灵魂遮蔽这座城堡已有无数岁月。如今我再也守不住了，巨龙的血脉也面临危险。",
-                &["怎样才能帮到幼龙？", "你是谁？", "你在这里待了多久？"]),
-            Years => ("龙裔之王叹了口气", "太多次寒来暑往了。我的家族早已断绝，肉身也早已朽坏。守望这些年，我目睹过许多族群兴衰。猿猴之子，你们让我格外好奇，可我的守望也快到尽头了。",
-                &["你在守护什么？", "你是谁？", "到尽头了？"]),
-            Hatch => ("龙裔之王向龙蛋轻轻吹了一口气", "我即将消散。最后的灵力已注入这枚龙蛋，幼龙终于可以破壳了。虽然相识不久，我相信你们会像帮助我一样照顾它。愿你们像昔日的龙裔一样，既有力量，也有仁慈。",
-                &["我们会照顾好它。安息吧，陛下。"]),
-            Failed => ("低语艰难地再次响起", if guard.egg_destroyed { "铜龙蛋碎了，族人最后的希望也随之熄灭。是我沉默了太久……" }
-                else if guard.king_hp <= 0.0 { "我再也撑不住了。族人最后的光芒已经消失，是我太晚向你们求援了……" }
-                else { "等不到援军了。我已无力守护宝库，族人最后的希望也随之熄灭……" }, &["很抱歉……"]),
+            Spirit => ("i18n(sim.campaigns_visitors.whispers_become_figure)", "i18n(sim.campaigns_visitors.i_am_soul_ancient_times)",
+                &["i18n(sim.campaigns_visitors.what_do_we_get)", "i18n(sim.campaigns_visitors.who_s_surrounding)"]),
+            Urgent => ("i18n(sim.campaigns_visitors.voice_king_dragons_grown_more)", "i18n(sim.campaigns_visitors.s_too_late_tell_dead)",
+                &["i18n(sim.campaigns_visitors.okay)", "i18n(sim.campaigns_visitors.we_ll_send_reinforcements)"]),
+            Thanks => ("i18n(sim.campaigns_visitors.sound_again)", "i18n(sim.campaigns_visitors.thank_coming_save_me_i)",
+                &["i18n(sim.campaigns_visitors.who)", "i18n(sim.campaigns_visitors.what_guarding)", "i18n(sim.campaigns_visitors.how_long_have_here)"]),
+            Name => ("i18n(sim.campaigns_visitors.king_dragons_smiles_little)", "i18n(sim.campaigns_visitors.i_m_frozens_dragons_long)",
+                &["i18n(sim.campaigns_visitors.why_here)", "i18n(sim.campaigns_visitors.how_long_have_here)"]),
+            Duty => ("i18n(sim.campaigns_visitors.king_dragons_proud_stand_straight)", "i18n(sim.campaigns_visitors.king_s_duty_protect_dragon)",
+                &["i18n(sim.campaigns_visitors.how_i_help_young_dragon)", "i18n(sim.campaigns_visitors.who)", "i18n(sim.campaigns_visitors.how_long_have_here)"]),
+            Years => ("i18n(sim.campaigns_visitors.king_dragons_sighing)", "i18n(sim.campaigns_visitors.too_many_summers_have_passed)",
+                &["i18n(sim.campaigns_visitors.what_guarding)", "i18n(sim.campaigns_visitors.who)", "i18n(sim.campaigns_visitors.s_end)"]),
+            Hatch => ("i18n(sim.campaigns_visitors.king_dragons_breathed_softly_eggs)", "i18n(sim.campaigns_visitors.i_m_about_disintegrate_last)",
+                &["i18n(sim.campaigns_visitors.we_ll_take_care_rest)"]),
+            Failed => ("i18n(sim.campaigns_visitors.whispers_sound_hard_again)", if guard.egg_destroyed { "i18n(sim.campaigns_visitors.when_eggs_copper_dragon_were)" }
+                else if guard.king_hp <= 0.0 { "i18n(sim.campaigns_visitors.i_t_hold_any_longer)" }
+                else { "i18n(sim.campaigns_visitors.i_t_wait_reinforcements_i)" }, &["i18n(sim.campaigns_visitors.im_sorry)"]),
             Guard | Fading => unreachable!(),
         };
         let message = match (page, self.kingdom_profile(owner).and_then(|k| k.dragon_dialogue.as_ref())) {
@@ -175,7 +176,7 @@ impl GameWorld {
             (Hatch, Some(lines)) => lines[1].as_str(),
             _ => message,
         };
-        let (speaker, portrait) = if matches!(page, Plea | Failed) { ("幽灵般的声音", GHOST) } else { ("弗洛克斯·冰龙", FLOX) };
+        let (speaker, portrait) = if matches!(page, Plea | Failed) { ("i18n(sim.campaigns_visitors.ghost_like_voice)", GHOST) } else { ("i18n(sim.campaigns_visitors.felix_ice_dragon)", FLOX) };
         let focus = if page == Hatch { guard.egg } else { guard.king };
         guard.page = page;
         guard.bulletin = self.push_story_bulletin_at(owner, BulletinKind::Quest, title.into(), message.into(), speaker, portrait,
@@ -205,7 +206,7 @@ impl GameWorld {
             guard.page = next;
             guard.bulletin = 0;
             if next == Fading {
-                let fade = self.resources.vanilla.as_ref().expect("破壳需要龙王战役定义").visits.fade_seconds;
+                let fade = self.resources.vanilla.as_ref().expect_text("sim.campaigns_visitors.shell_needs_definition_dragon_king").visits.fade_seconds;
                 guard.until = visit_hour(self) + self.loot_count(fade) as f32 / 3600.0;
                 self.dragon_poof(guard.egg);
             }
@@ -219,7 +220,7 @@ impl GameWorld {
     //营地零件只有在战斗中被击毁才掉落实物，剧情退场不掉落。
     fn dragon_loot(&mut self, owner: u8, pos: [f32; 3], uri: &str, count: u16) {
         let Some(kind) = self.resources.find(uri) else {
-            log::warn!("龙王营地掉落未登记，{uri}");
+            log::warn!("{}", lang::trf("sim.campaigns_visitors.dragon_king_s_camp_registered", &[format_args!("{uri}")]));
             return;
         };
         let item = crate::storage::CarriedItem::new(kind, Default::default(), count);
@@ -272,8 +273,8 @@ impl GameWorld {
             self.dragon_loot(owner, guard.gate, "stonehearth:portals:valor_statue:portcullis_valor", 1);
             self.dragon_poof(guard.gate);
             if !ended {
-                self.push_story_bulletin_at(owner, BulletinKind::Alert, "亡灵已攻破城门！".into(),
-                    "拦住追兵，保护石台上的龙王和铜龙蛋。".into(), "弗洛克斯·冰龙", FLOX,
+                self.push_story_bulletin_at(owner, BulletinKind::Alert, "i18n(sim.campaigns_visitors.dead_have_broken_gates)".into(),
+                    "i18n(sim.campaigns_visitors.stop_chasers_protect_dragon_king)".into(), "i18n(sim.campaigns_visitors.felix_ice_dragon)", FLOX,
                     Some(EVT_DRAGONBORN), Vec::new(), Some(guard.egg));
             }
         }

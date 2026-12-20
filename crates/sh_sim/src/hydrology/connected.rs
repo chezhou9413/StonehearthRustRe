@@ -108,7 +108,7 @@ impl Survey {
             if let Some(c) = &self.channel && c.base == base && c.cost <= before
                 && world.terrain.nav_area_revision(c.lo, c.hi) == c.revision {
                 *budget -= c.cost;
-                sh_assets::profile::count("水路复用格数", c.cost);
+                sh_assets::profile::count("sim.hydrology.hydraulic_restoration_grids", c.cost);
                 for i in 0..self.caps.len() { self.surface(world, self.caps[i]); }
                 return true;
             }
@@ -287,6 +287,6 @@ pub(super) fn equalize(world: &mut GameWorld, channels: &[IVec3]) {
         }
         scan.clear();
     }
-    sh_assets::profile::count("水压搜索格数", PRESSURE_LIMIT - budget);
+    sh_assets::profile::count("sim.hydrology.number_water_pressure_search_cells", PRESSURE_LIMIT - budget);
     world.water_work.pressure = scan;
 }

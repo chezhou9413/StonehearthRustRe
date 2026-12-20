@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use serde::{Deserialize, Serialize};
 use crate::calendar::SIM_SECONDS_PER_HOUR;
 use crate::campaigns_tribute::pillage::Warband;
@@ -66,7 +67,7 @@ impl GameWorld {
         let interval = rules.interval;
         let generator_modifier = rules.generator_modifier;
         if !self.campaigns.raiders.is_empty() {
-            let data = self.resources.vanilla.clone().expect("野外队伍需要战役数据");
+            let data = self.resources.vanilla.clone().expect_text("sim.campaigns_raids.field_teams_need_battle_data");
             let mut raids = std::mem::take(&mut self.campaigns.raiders);
             raids.retain_mut(|r| {
                 if self.sim_time >= r.cleanup {
@@ -125,11 +126,11 @@ impl GameWorld {
             if main || early { b.weight } else { 0 }
         });
         let total: u32 = weights.iter().sum();
-        let metric = if hard { format!("人口 {pop}，已过 {days} 天") } else { format!("军力 {value}") };
+        let metric = if hard { lang::message("sim.campaigns_raids.population_s_over_days", &[format_args!("{pop}"), format_args!("{days}")]) } else { lang::message("sim.campaigns_raids.military_strength", &[format_args!("{value}")]) };
         if total == 0 {
             if manual {
-                let id = self.push_bulletin(BulletinKind::Info, "当前没有可召来的袭击".into(),
-                    format!("本城{metric}，尚不符合任何袭击档位。首档下限为 {}。", bands[0].minimum), None, Vec::new());
+                let id = self.push_bulletin(BulletinKind::Info, "i18n(sim.campaigns_raids.available_attacks_time)".into(),
+                    lang::message("sim.campaigns_raids.city_lower_limit_first_slot", &[format_args!("{metric}"), format_args!("{}", bands[0].minimum)]), None, Vec::new());
                 if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) { b.recipient = Some(owner); }
             }
             return;

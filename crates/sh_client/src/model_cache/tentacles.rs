@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 use glam::{Mat4, Vec3};
 use sh_assets::{AssetDatabase, rig::RigAnimation, vanilla::tentacles::TentacleRules};
@@ -12,7 +13,7 @@ pub(super) fn clips(assets: &AssetDatabase) -> Result<HashMap<String, RigAnimati
     let mut clips = HashMap::new();
     for action in [&rules.spawn, &rules.close, &rules.holding, &rules.charging, &rules.smash, &rules.idle, &rules.death] {
         let path = &action.clip.path;
-        let clip = assets.load_animation("tentacle", path).map_err(|e| format!("触手动作 {path} 加载失败，{e}"))?;
+        let clip = assets.load_animation("tentacle", path).map_err(|e| lang::trf("client.model_cache.touch_action_loading_failed", &[format_args!("{path}"), format_args!("{e}")]))?;
         clips.insert(path.clone(), clip);
     }
     Ok(clips)

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 use sh_assets::vanilla::jobs::ArrowMode;
 use crate::buffs::BuffKind;
@@ -94,7 +95,7 @@ impl GameWorld {
                     let Some(j) = self.spatial.battle_hostiles.get(id) else { continue };
                     let m = &mut self.hostiles[j];
                     if m.hp <= 0.0 { continue; }
-                    let rules = &self.resources.vanilla.as_ref().expect("箭袋状态需要职业表").constants.archery.arrows;
+                    let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.arrow_bag_requires_career_chart").constants.archery.arrows;
                     if let Some(before_end) = m.buffs.advance_arrows(&mut m.hp, left, rules) {
                         defeated_at.insert(id, self.sim_time - before_end);
                         continue;
@@ -123,7 +124,7 @@ impl GameWorld {
                     if m.hp <= 0.0 {
                         defeated_at.insert(id, at);
                     }
-                    let rules = &self.resources.vanilla.as_ref().expect("箭袋状态需要职业表").constants.archery.arrows;
+                    let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.arrow_bag_requires_career_chart").constants.archery.arrows;
                     let effect = archer::impact(&mut m.buffs, applied.filter(|_| m.hp > 0.0), shooter, feet, at, rules);
                     self.events.push(SimEvent::FlightImpact { at, effect });
                     if let ProjectileAttack::Gizmo { kind, owner } = attack {
@@ -181,7 +182,7 @@ impl GameWorld {
                     return Some((self.attack_power(c), self.armor_pierce(c), None));
                 }
                 if c.job != JobId::Archer { return None; }
-                let rules = &self.resources.vanilla.as_ref().expect("射击需要职业表").constants.archery.arrows;
+                let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.shooting_requires_career_chart").constants.archery.arrows;
                 let status = c.equipped_arrow(rules).and_then(|(_, cmd, _)| match cmd.mode {
                     ArrowMode::Slow => Some(BuffKind::CrippledSlow),
                     ArrowMode::Fire => Some(BuffKind::FireArrowDot),

@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::{HashMap, VecDeque};
 
 use glam::{IVec2, IVec3, Vec3};
@@ -65,7 +66,7 @@ impl GameWorld {
     //名册成员和新移民获得开拓精神，期满后由想法表切换到安居阶段。
     pub(crate) fn add_pioneer(&mut self, mut c: Citizen) {
         add_vanilla_thought(&mut c, self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts),
-            "stonehearth:thoughts:town:founding:pioneering_spirit", "开拓精神", 12, 72.0);
+            "stonehearth:thoughts:town:founding:pioneering_spirit", lang::tr("sim.world_gameplay.open_spirit"), 12, 72.0);
         self.init_personality(&mut c);
         self.citizens.push(c);
     }
@@ -92,7 +93,7 @@ impl GameWorld {
                 .find(|&p| self.topology.are_connected(start, p)).unwrap_or(start);
             let companion = if let Some(pet) = pet { Companion::Pet(pet) } else {
                 let roll = self.next_rand_u32() >> 8;
-                let candidates = &self.resources.vanilla.as_ref().expect("伴宠定义尚未加载").animal_products.companions;
+                let candidates = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.companion_definition_loaded").animal_products.companions;
                 candidates[roll as usize % candidates.len()]
             };
             let kind = match companion {
@@ -193,10 +194,10 @@ impl GameWorld {
 
     //推进生存需求、环境感受、交谈与每日移民报告。
     fn step_survival_and_daily(&mut self, dt: f32, sim_hours: f32) {
-        let _timing = sh_assets::profile::subsystem("生存与心情", concat!(module_path!(), "::step_survival_and_daily"));
+        let _timing = sh_assets::profile::subsystem("sim.world_gameplay.live_feel", concat!(module_path!(), "::step_survival_and_daily"));
         let hour = self.calendar.hour_f32();
         let campaign_bonus = self.campaigns.morale_bonus();
-        let vanilla = self.resources.vanilla.clone().expect("居民生活需要已加载的进食规则");
+        let vanilla = self.resources.vanilla.clone().expect_text("sim.world_gameplay.hearthlings_need_loaded_food_rules");
         let meals = &vanilla.constants.meals;
         let appeal_rules = &vanilla.constants.mood.appeal;
         let sleep = &vanilla.constants.sleep;
@@ -217,7 +218,7 @@ impl GameWorld {
         self.survival_sample_timer += dt;
         let do_env_sample = self.survival_sample_timer >= 2.0;
         if do_env_sample {
-            let _timing = sh_assets::profile::system("救护与天气心情");
+            let _timing = sh_assets::profile::system("sim.world_gameplay.ambulance_weather");
             self.survival_sample_timer = 0.0;
             self.refresh_medic_requests();
             crate::survival_tasks::dispatch_urgent_care(self);
@@ -227,7 +228,7 @@ impl GameWorld {
 
         let mut starved = Vec::new();
         for i in 0..self.citizens.len() {
-            let _resident = sh_assets::profile::citizen(self.citizens[i].id, "生存");
+            let _resident = sh_assets::profile::citizen(self.citizens[i].id, "sim.world_gameplay.survive");
             let c = &self.citizens[i];
             if c.environment.critical_alert.is_some() && c.hp > c.max_hp * sleep.health.alert_ratio {
                 self.clear_critical_alert(i);
@@ -299,7 +300,7 @@ impl GameWorld {
                     self.warn_if_critical(i, meals.hourly_health_loss);
                 }
                 if do_mood_tick {
-                    add_vanilla_thought(&mut self.citizens[i], thoughts_cat, "stonehearth:thoughts:hunger:starving", "饥肠辘辘快饿晕了", -18, 2.0);
+                    add_vanilla_thought(&mut self.citizens[i], thoughts_cat, "stonehearth:thoughts:hunger:starving", lang::tr("sim.world_gameplay.i_m_hungry_i_m"), -18, 2.0);
                 }
                 if self.citizens[i].hp <= 0.0 {
                     //交战和遭袭期间保留救援机会，单纯因饥饿耗尽生命则直接去世。
@@ -315,11 +316,11 @@ impl GameWorld {
                 }
             } else if self.citizens[i].food_energy <= meals.famished {
                 if do_mood_tick {
-                    add_vanilla_thought(&mut self.citizens[i], thoughts_cat, "stonehearth:thoughts:hunger:famished", "肚子饿得咕咕叫", -10, 2.0);
+                    add_vanilla_thought(&mut self.citizens[i], thoughts_cat, "stonehearth:thoughts:hunger:famished", lang::tr("sim.world_gameplay.i_m_so_hungry"), -10, 2.0);
                 }
             } else if self.citizens[i].food_energy <= meals.hungry {
                 if do_mood_tick {
-                    add_vanilla_thought(&mut self.citizens[i], thoughts_cat, "stonehearth:thoughts:hunger:hungry", "有点饿了，想吃点东西", -4, 2.0);
+                    add_vanilla_thought(&mut self.citizens[i], thoughts_cat, "stonehearth:thoughts:hunger:hungry", lang::tr("sim.world_gameplay.i_m_hungry_i_want"), -4, 2.0);
                 }
             }
             if recovery_due { health::regenerate(self, i); }
@@ -336,9 +337,9 @@ impl GameWorld {
                 traits::step_appeal(c, thoughts_cat, appeal_rules, sim_hours * 20.0);
                 let sleepiness = c.effective_sleepiness(&self.resources);
                 if sleepiness > thresholds.fatigued_thought_threshold {
-                    add_vanilla_thought(c, thoughts_cat, "stonehearth:thoughts:sleepiness:fatigued", "已经很疲惫", -14, 2.0);
+                    add_vanilla_thought(c, thoughts_cat, "stonehearth:thoughts:sleepiness:fatigued", lang::tr("sim.world_gameplay.i_m_tired"), -14, 2.0);
                 } else if sleepiness > thresholds.tired_thought_threshold {
-                    add_vanilla_thought(c, thoughts_cat, "stonehearth:thoughts:sleepiness:tired", "干活累了，有点犯困", -6, 2.0);
+                    add_vanilla_thought(c, thoughts_cat, "stonehearth:thoughts:sleepiness:tired", lang::tr("sim.world_gameplay.i_m_tired_i_m"), -6, 2.0);
                 }
                 prayer::consider(self, i, hour, sim_hours * 20.0);
                 social::trait_thoughts(&mut self.citizens[i], thoughts_cat);
@@ -376,7 +377,7 @@ impl GameWorld {
                     self.encounter_subject(i, crate::survival::TalkSubject::Town);
                 }
                 if campaign_bonus > 0 && self.citizens[i].owner == 0 {
-                    upsert_thought(&mut self.citizens[i], "town_tier", "为城镇的荣誉感到自豪", campaign_bonus, 6.0);
+                    upsert_thought(&mut self.citizens[i], "town_tier", lang::tr("sim.world_gameplay.i_m_proud_honor_town"), campaign_bonus, 6.0);
                 }
 
                 //移动达到采样间距后重采环境，同时更新遇见过的物品话题。
@@ -482,7 +483,7 @@ impl GameWorld {
                     find_path(&self.terrain, start, goal)
                 } else if marching && !self.terrain.is_walkable(goal.x, goal.y, goal.z) {
                     //旗帜格被家具或后建的墙占用时，只允许走到到达半径内的可达邻格。
-                    let radius_sq = self.resources.vanilla.as_ref().expect("行军需要战斗规则").constants.battle.arrival_sq;
+                    let radius_sq = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.march_requires_rules_engagement").constants.battle.arrival_sq;
                     let mut goals = crate::scheduler::adjacent_preferred_cells(&self.terrain, goal);
                     goals.retain(|&cell| self.topology.are_connected(start, cell)
                         && (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance_squared(destination) <= radius_sq);
@@ -509,7 +510,7 @@ impl GameWorld {
 
     //按出手和命中的先后结算战斗、机关、治疗及双方移动。
     fn step_combat_and_monsters(&mut self, dt: f32) {
-        let _timing = sh_assets::profile::subsystem("战斗", concat!(module_path!(), "::step_combat_and_monsters"));
+        let _timing = sh_assets::profile::subsystem("sim.world_gameplay.combat", concat!(module_path!(), "::step_combat_and_monsters"));
         self.refresh_gear_requests();
 
         //按城镇独立推进普通和困难模式的自然袭击。
@@ -570,7 +571,7 @@ impl GameWorld {
         if !has_active_combat_work {
             return;
         }
-        let constants = &self.resources.vanilla.as_ref().expect("尚未加载索敌参数").constants;
+        let constants = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.salvo_parameters_loaded_yet").constants;
         let targeting = &constants.melee;
         let (player_threshold, focus_max, npc_threshold) = (targeting.player_threshold, targeting.focus_max, targeting.npc_threshold);
         let arrival_sq = constants.battle.arrival_sq;
@@ -587,7 +588,7 @@ impl GameWorld {
         let min_menace = constants.battle.min_menace;
         let mut hunts_indexed = false;
         for i in 0..self.citizens.len() {
-            let _resident = sh_assets::profile::citizen(self.citizens[i].id, "战斗");
+            let _resident = sh_assets::profile::citizen(self.citizens[i].id, "sim.world_gameplay.combat");
             let previous_cd = self.citizens[i].attack_cd;
             self.citizens[i].attack_cd = (previous_cd - dt).max(0.0);
             //只有完整收势才开始公共恢复，防御、硬直和治疗不触发。
@@ -664,7 +665,7 @@ impl GameWorld {
             let attack = self.attack_reach(&self.citizens[i]);
             let range = attack.against(0.5);
             let (search_center, aggro_radius, ignore_enemies) = if alert_militia {
-                (town_safety.expect("民兵已进入警戒防区"), safety_radius, false)
+                (town_safety.expect_text("sim.world_gameplay.militia_entered_security_zone"), safety_radius, false)
             } else {
                 match party_order {
                     crate::combat::PartyOrder::Move(_) => (cpos, 0.0, true),
@@ -921,7 +922,7 @@ impl GameWorld {
         if stealing { self.sync_appeal_index(); }
         let theft_owners = (stealing && self.players.len() > 1)
             .then(|| self.dropped_items.iter().map(|it| self.drop_owner(it)).collect::<Vec<_>>());
-        let data = self.resources.vanilla.as_deref().expect("战斗需要怪物模板");
+        let data = self.resources.vanilla.as_deref().expect_text("sim.world_gameplay.we_need_monster_templates_fight");
         let intercept = self.resources.vanilla.as_ref().map(|v| v.tribute.orders.intercept_radius.powi(2));
         //索敌、找射击点和收势后撤共用同一个守卫活动半径。
         let guard_zone = |m: &HostileUnit, towns: &[crate::TownState]| {
@@ -936,7 +937,7 @@ impl GameWorld {
             }};
             Some((Vec3::from_array(m.spawn_pos), radius))
         };
-        let targeting = sh_assets::profile::system("敌方索敌与追击");
+        let targeting = sh_assets::profile::system("sim.world_gameplay.enemy_demands_pursuits");
         let target_info = |id, owner, pos: Vec3, menace| awareness::Target {
             id, owner, pos, grid: pos.floor(), region: self.topology.region_of(standing_cell(pos)), menace,
         };
@@ -1178,8 +1179,8 @@ impl GameWorld {
         drop(targeting);
         let requested = routes.len();
         pursuit::take_batch(&mut routes, &mut self.spatial.hostile_route_cursor, &hostile_targets);
-        sh_assets::profile::count("敌军本步寻路单位", routes.len());
-        sh_assets::profile::count("敌军延后寻路单位", requested - routes.len());
+        sh_assets::profile::count("sim.world_gameplay.enemy_s_unit_way", routes.len());
+        sh_assets::profile::count("sim.world_gameplay.enemy_s_rearrangement_unit", requested - routes.len());
         let hostile_paths = pursuit::solve(self, &routes, &hostile_targets);
         for (route, path_opt) in routes.into_iter().zip(hostile_paths) {
             let m = &mut self.hostiles[route.mi];
@@ -1399,7 +1400,7 @@ impl GameWorld {
         self.advance_projectiles(&mut projectiles, dt, &truce_camps, &mut defeated_at);
         self.projectiles = projectiles;
         //灼烧直接改变生命，不走武器击杀的经验和参战通知。
-        let arrows = &self.resources.vanilla.as_ref().expect("战斗需要职业表").constants.archery.arrows;
+        let arrows = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.battle_requires_career_schedule").constants.archery.arrows;
         for m in &mut self.hostiles {
             if m.hp > 0.0 && !m.goblin_neutral(&self.towns)
                 && let Some(left) = m.buffs.finish_arrows(&mut m.hp, arrows)
@@ -1433,7 +1434,7 @@ impl GameWorld {
             ));
             if let Some(time) = at { self.flight_removals.hostiles.push((m, time)); }
         }
-        let combat_data = self.resources.vanilla.clone().expect("战利品需要怪物模板");
+        let combat_data = self.resources.vanilla.clone().expect_text("sim.world_gameplay.booty_needs_monster_template");
         for (pos, mk, town, is_boss, stolen_drop, id, attacker, wave, at, override_key, reward) in dead_rewards {
             let memory = self.enemy_memory.remove(&id);
             let tuning = override_key.as_deref().or_else(|| mk.tuning_key());
@@ -1521,7 +1522,7 @@ impl GameWorld {
                 continue;
             }
             let base = Vec3::from_array(camp.center);
-            let layout = camp.has_layout().then(|| self.resources.vanilla.as_ref().expect("营地需要战役数据"));
+            let layout = camp.has_layout().then(|| self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.camp_needs_battle_data"));
             let extent = layout.map_or(10.0, |data| camp.layout_radius(data) * std::f32::consts::SQRT_2);
             if !in_order_area(search_center, aggro_radius, defending, base, extent) { continue; }
             for (pi, prop) in camp.props.iter().enumerate() {
@@ -1583,7 +1584,7 @@ impl GameWorld {
 
     //推进动物、商队、城镇发展和剧情事件。
     fn step_ecology_and_traders(&mut self, dt: f32, sim_hours: f32) {
-        let _timing = sh_assets::profile::subsystem("生态与商人", concat!(module_path!(), "::step_ecology_and_traders"));
+        let _timing = sh_assets::profile::subsystem("sim.world_gameplay.ecology_business_people", concat!(module_path!(), "::step_ecology_and_traders"));
         self.reveal_wildlife(dt);
         //先推进猎场的观察和进食，再处理仍在场的动物移动。
         self.step_trapping(sim_hours);
@@ -1606,7 +1607,7 @@ impl GameWorld {
             w.anim_time += dt;
             if w.hunt.is_some() && !w.available_to_hunt() { w.hunt = None; }
             if let Some(state) = &mut w.hunt {
-                let rules = &self.resources.vanilla.as_ref().expect("狩猎需要职业表").constants.archery.arrows;
+                let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.hunting_requires_career_schedule").constants.archery.arrows;
                 if let Some(left) = state.buffs.finish_arrows(&mut state.hp, rules) {
                     departing.push((wi, Some((state.burn_owner, self.sim_time - left))));
                     continue;
@@ -1623,7 +1624,7 @@ impl GameWorld {
             let before = w.growth_left;
             w.growth_left = (before - sim_hours).max(0.0);
             if let CritterKind::OstrichEgg(owner) = w.kind && w.growth_left == 0.0 {
-                let family = &self.resources.vanilla.as_ref().expect("孵化需要鸵鸟定义").animal_products.ostrich_family;
+                let family = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.incubation_requires_ostrich_definition").animal_products.ostrich_family;
                 w.kind = CritterKind::TownOstrich(owner);
                 w.growth_left = Self::animal_interval(&mut self.rng_state, family.mature, 1.0);
             }
@@ -1679,7 +1680,7 @@ impl GameWorld {
                     w.idle_timer = 2.6 + ((id % 4) as f32);
                     //城镇共享视野外的普通猎物暂缓闲逛。逃离、受击、孵化和引诱已按原时钟处理。
                     if w.hunt.is_none() && !self.wildlife_in_view(&self.wild_critters[wi]) {
-                        sh_assets::profile::count("野生动物休息", 1);
+                        sh_assets::profile::count("sim.world_gameplay.wildlife_break", 1);
                         continue;
                     }
                     let start = IVec3::new(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
@@ -1784,15 +1785,15 @@ impl GameWorld {
     pub(crate) fn upgrade_city(&mut self, owner: u8) -> Result<u8, String> {
         let next_tier = self.city_tier(owner) + 1;
         if next_tier > 3 {
-            return Err("城镇已达到三级".into());
+            return Err(lang::tr("sim.world_gameplay.towns_have_reached_level_iii").into());
         }
         let qid = self.campaigns.active_quests.iter().find_map(|q| match q.objective {
             crate::quests::QuestObjective::TownUpgradeTrial { target_tier, .. }
                 if q.owner == owner && target_tier == next_tier => Some(q.id),
             _ => None,
-        }).ok_or_else(|| "请先选择晋升路线".to_string())?;
+        }).ok_or_else(|| lang::tr("sim.world_gameplay.please_choose_promotion_route_first").to_string())?;
         if !self.complete_active_quest(owner, qid) {
-            return Err("当前城镇晋升试炼条件尚未全部达成".into());
+            return Err(lang::tr("sim.world_gameplay.current_municipal_promotion_test_conditions").into());
         }
         Ok(next_tier)
     }
@@ -1813,10 +1814,10 @@ impl GameWorld {
                 let portrait = data.tribute.letters["shakedown"].bulletin.portrait.trim_start_matches('/').to_owned();
                 self.push_bulletin_for(owner,
                     BulletinKind::Quest,
-                    "哥布林酋长的勒索信".to_string(),
-                    format!("哥布林酋长派信使索要 <strong>{price} 金币</strong>作为过路费，拒绝后他会派掠夺队进攻营地。"),
+                    "i18n(sim.world_gameplay.blackmail_letter_chief_goblin)".to_string(),
+                    lang::message("sim.world_gameplay.sheik_goblin_sent_messenger_strong", &[format_args!("{price}")]),
                     Some(101),
-                    vec![format!("交出 {price} 金币"), "拒绝并准备迎战".into()],
+                    vec![lang::message("sim.world_gameplay.hand_over_gold", &[format_args!("{price}")]), "i18n(sim.world_gameplay.refuse_prepare_battle)".into()],
                 );
                 self.bulletins[0].portrait_path = Some(portrait);
                 self.bulletins[0].speaker_name = Some(MonsterKind::GoblinChieftain.localized_label());
@@ -1824,19 +1825,19 @@ impl GameWorld {
             1 => {
                 self.push_bulletin_for(owner,
                     BulletinKind::Quest,
-                    "琥珀石使者的赠礼".to_string(),
-                    "路过的琥珀石兔人学者赞叹你的营地欣欣向荣，愿赠予一箱铁锭或 150 金币。".to_string(),
+                    "i18n(sim.world_gameplay.gift_amber_stone)".to_string(),
+                    "i18n(sim.world_gameplay.passing_amber_rabbit_scholar_admires)".to_string(),
                     Some(102),
-                    vec!["收下 6 块精铁锭".into(), "收下 150 金币".into()],
+                    vec!["i18n(sim.world_gameplay.take_six_fine_irons)".into(), "i18n(sim.world_gameplay.take_gold_coins)".into()],
                 );
             }
             _ => {
                 self.push_bulletin_for(owner,
                     BulletinKind::Quest,
-                    "边疆哨兵的紧急支援请求".to_string(),
-                    "邻近商道出现狼群，花 80 金币资助巡逻队可换取 2 枚战斗职业信物与全镇鼓舞。".to_string(),
+                    "i18n(sim.world_gameplay.emergency_support_request_border_guard)".to_string(),
+                    "i18n(sim.world_gameplay.pack_wolves_seen_adjacent_mall)".to_string(),
                     Some(103),
-                    vec!["资助 80 金币".into(), "婉言谢绝".into()],
+                    vec!["i18n(sim.world_gameplay.funding_gold_coins)".into(), "i18n(sim.world_gameplay.i_d_like_say)".into()],
                 );
             }
         }

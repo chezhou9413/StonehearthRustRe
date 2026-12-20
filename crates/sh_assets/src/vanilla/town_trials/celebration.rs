@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
@@ -80,7 +81,7 @@ impl<'a> Guests<'a> {
 
     //人口表未登记指定性别时，沿用同一角色的默认性别。
     fn guest(&mut self, entry: &Value, reader: &TableReader<'_>) -> Result<usize> {
-        let invalid = || AssetError::Definition(format!("庆典嘉宾定义无效 {entry}"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.pageant_definition_invalid", &[format_args!("{entry}")]));
         let faction = entry["faction"].as_str().ok_or_else(invalid)?;
         let role = entry["role"].as_str().ok_or_else(invalid)?;
         let gender = entry["gender"].as_str().ok_or_else(invalid)?;
@@ -91,7 +92,7 @@ impl<'a> Guests<'a> {
         let choices = &self.populations[faction]["roles"][role];
         let gender = if choices.get(gender).is_some() { gender } else { self.default_gender };
         let uri = choices[gender]["uri"][0].as_str().ok_or_else(|| AssetError::Definition(
-            format!("庆典嘉宾 {faction} 的 roles.{role}.{gender}.uri 缺少实体")))?;
+            lang::trf("assets.vanilla.guest_celebration_rolls_uri_missing", &[format_args!("{faction}"), format_args!("{role}"), format_args!("{gender}")])))?;
         if let Some(&index) = self.people.get(uri) { return Ok(index); }
         let doc = reader.registry.load_merged_json(reader.vfs, uri)?;
         let model = extract_qb_path(reader.vfs, reader.registry, &doc, uri).ok_or_else(invalid)?;
@@ -116,7 +117,7 @@ impl<'a> Guests<'a> {
             let animation = crate::rig::load_animation(reader.vfs, reader.registry, action, &clip)?;
             let speed = track["speed"].as_f64().unwrap_or(1.0) as f32;
             if !speed.is_finite() || speed <= 0.0 || animation.frame_count == 0 {
-                return Err(AssetError::Definition(format!("嘉宾动作 {effect} 的帧数或速度无效")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.guest_action_frame_speed_invalid", &[format_args!("{effect}")])));
             }
             let id = self.actions.len();
             self.actions.push(GuestAction { effect, clip, animation, speed, confetti: action == "emote_confetti" });
@@ -144,7 +145,7 @@ impl<'a> Guests<'a> {
         let doc = reader.registry.load_merged_json(reader.vfs, uri)?;
         let switch = doc["tracks"].as_object().and_then(|tracks| tracks.values()
             .find(|t| t["type"] == "trigger_effect" && t["info"]["event"] == "switch"))
-            .ok_or_else(|| AssetError::Definition(format!("庆典效果 {uri} 缺少 switch 事件")))?;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.function_celebration_synchronising_folder", &[format_args!("{uri}")])))?;
         let index = self.effects.len();
         self.effects.push(UpgradeEffect { uri: uri.into(), seconds: crate::rig::effect_start_seconds(switch) });
         Ok(index)
@@ -154,7 +155,7 @@ impl<'a> Guests<'a> {
     pub(super) fn read(&mut self, reader: &TableReader<'_>, info: &Value) -> Result<Celebration> {
         let raw = &info["celebration_duration"];
         let duration_hours = raw.as_str().and_then(crate::vanilla::constants::wait_hours)
-            .ok_or_else(|| AssetError::Definition(format!("庆典持续时间无效 {raw}")))?;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.celebration_lasts_reason", &[format_args!("{raw}")])))?;
         let guests = info["npcs"].as_array().into_iter().flatten()
             .map(|entry| self.guest(entry, reader)).collect::<Result<Vec<_>>>()?;
         let effect = info["facility_upgrade_effect"].as_str().map(|uri| self.effect(uri, reader)).transpose()?;

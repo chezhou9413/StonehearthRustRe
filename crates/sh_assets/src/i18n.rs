@@ -11,6 +11,12 @@ use crate::manifest::ModRegistry;
 use crate::paths::AssetPaths;
 use crate::vfs::{ModVfs, MountedPack};
 
+mod text;
+mod mod_info;
+pub use mod_info::refresh_mod_info;
+pub use text::{ExpectText, label, resolve_text, tr, trf};
+pub use sh_mod_api::message;
+
 // 单个已发现的语言元数据（供设置界面语言下拉选择使用）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocaleInfo {
@@ -28,7 +34,13 @@ struct I18nStore {
 #[derive(Default)]
 struct LocaleBundle {
     display_name: String,
-    entries: HashMap<String, String>,
+    entries: HashMap<String, Entry>,
+}
+
+//只在固定标签需要跨帧借用时缓存静态引用。
+struct Entry {
+    value: String,
+    label: OnceLock<&'static str>,
 }
 
 static GLOBAL_I18N: OnceLock<RwLock<I18nStore>> = OnceLock::new();
@@ -55,9 +67,17 @@ impl Drop for LocaleUpdate {
     //热更新失败时还原词条和语言选择，不再重新读取磁盘。
     fn drop(&mut self) {
         if let Some(previous) = self.0.take() {
-            *store().write().expect("语言词典写锁异常") = previous;
+            *store().write().unwrap() = previous;
         }
     }
+}
+
+//首次挂载前先让启动画面、命令行和加载错误使用已选语言。
+pub fn bootstrap(root: &Path, code: &str) {
+    let mut locales = BTreeMap::new();
+    load_locales_from_dir(&root.join("assets/base/locales"), None, &mut locales);
+    load_locales_from_dir(&root.join("locales"), None, &mut locales);
+    *store().write().unwrap() = I18nStore { active_code: code.to_owned(), locales };
 }
 
 //只读取生效的资源包并应用 overrides/mixintos，项目语言与用户词典保留独立覆盖顺序。
@@ -65,6 +85,7 @@ pub(crate) fn prepare(
     paths: &AssetPaths,
     vfs: &ModVfs,
     registry: &ModRegistry,
+    discovered: &[crate::mod_manager::DiscoveredMod],
     active_code: &str,
 ) -> Result<LocaleUpdate> {
     let mut locales = BTreeMap::new();
@@ -82,6 +103,7 @@ pub(crate) fn prepare(
             load_locales_from_dir(&pack.source_path.join("locales"), Some(&pack.namespace), &mut locales);
         }
     }
+    mod_info::merge(mod_info::read(discovered, vfs), &mut locales);
     load_locales_from_dir(&paths.root.join("locales"), None, &mut locales);
 
     let chosen = if locales.contains_key(active_code) {
@@ -95,13 +117,13 @@ pub(crate) fn prepare(
     };
 
     let next = I18nStore { active_code: chosen, locales };
-    let previous = std::mem::replace(&mut *store().write().expect("语言词典写锁异常"), next);
+    let previous = std::mem::replace(&mut *store().write().unwrap(), next);
     Ok(LocaleUpdate(Some(previous)))
 }
 
 //切换到已经加载的语言。
 pub fn set_language(code: &str) -> bool {
-    let mut guard = store().write().expect("语言词典写锁异常");
+    let mut guard = store().write().unwrap();
     if !guard.locales.contains_key(code) { return false; }
     code.clone_into(&mut guard.active_code);
     true
@@ -109,12 +131,12 @@ pub fn set_language(code: &str) -> bool {
 
 //读取用户当前选定的语言代码。
 pub fn current_language() -> String {
-    store().read().expect("语言词典读锁异常").active_code.clone()
+    store().read().unwrap().active_code.clone()
 }
 
 //列出内置词典、模组和用户提供的语言。
 pub fn available_languages() -> Vec<LocaleInfo> {
-    let guard = store().read().expect("语言词典读锁异常");
+    let guard = store().read().unwrap();
     guard
         .locales
         .iter()
@@ -131,26 +153,38 @@ pub fn available_languages() -> Vec<LocaleInfo> {
 }
 
 impl I18nStore {
-    //当前语言已是英文时不再重复查找。空译文也是有效的覆盖。
-    fn translated(&self, key: &str) -> Option<&str> {
-        let lookup = |code: &str| self.locales.get(code)?.entries.get(key).map(String::as_str);
-        lookup(&self.active_code).or_else(|| if self.active_code == "en" { None } else { lookup("en") })
+    //界面标签和格式化消息使用同一查询顺序。
+    fn entry(&self, key: &str) -> Option<&Entry> {
+        self.find(key, true)
+    }
+
+    //部分模组的野生动物名称直接引用另一条词典记录。仅跟随完整引用，限制循环别名。
+    fn find(&self, key: &str, include_chinese: bool) -> Option<&Entry> {
+        let get = |key: &str| {
+            let lookup = |code: &str| self.locales.get(code)?.entries.get(key);
+            lookup(&self.active_code)
+                .or_else(|| if self.active_code == "en" { None } else { lookup("en") })
+                .or_else(|| if include_chinese { lookup("zh-CN") } else { None })
+        };
+        let mut entry = get(key)?;
+        for _ in 0..12 {
+            let Some(alias) = entry.value.strip_prefix("i18n(").and_then(|v| v.strip_suffix(')')) else { break };
+            if alias.contains(['(', ')', '|']) { break; }
+            entry = get(&alias.replace(':', "."))?;
+        }
+        Some(entry)
     }
 }
 
 //没有默认文本时，英文缺词后再查简体中文。
 pub fn t(key: &str) -> String {
-    let guard = store().read().expect("语言词典读锁异常");
-    guard.translated(key).or_else(|| {
-        if guard.active_code == "zh-CN" { return None; }
-        guard.locales.get("zh-CN")?.entries.get(key).map(String::as_str)
-    }).unwrap_or(key).to_owned()
+    store().read().unwrap().entry(key).map_or_else(|| key.to_owned(), |e| e.value.clone())
 }
 
 //调用方提供的文本优先于缺失的翻译键。
 pub fn t_or(key: &str, fallback: &str) -> String {
-    let guard = store().read().expect("语言词典读锁异常");
-    guard.translated(key).unwrap_or(fallback).to_owned()
+    let guard = store().read().unwrap();
+    guard.find(key, false).map_or(fallback, |e| &e.value).to_owned()
 }
 
 // 带命名占位符 {key} 替换的格式化翻译
@@ -165,48 +199,21 @@ pub fn tf(key: &str, args: &[(&str, &str)]) -> String {
 //仅查询当前语言，便于建筑列表在英文文本之前使用本地名称。
 pub(crate) fn active_translation(raw: &str) -> Option<String> {
     let key = raw.strip_prefix("i18n(")?.strip_suffix(')')?.replace(':', ".");
-    let guard = store().read().expect("语言词典读锁异常");
-    guard.locales.get(&guard.active_code)?.entries.get(&key).cloned()
-}
-
-// 兼容整串与内嵌的 i18n(mod:path.to.key) 与 @key 语法自动解析
-pub fn resolve_text(raw: &str) -> String {
-    if let Some(inner) = raw.strip_prefix("i18n(").and_then(|s| s.strip_suffix(')'))
-        && !inner.contains('(')
-    {
-        let norm = inner.replace(':', ".");
-        return t_or(&norm, raw);
-    }
-    if let Some(key) = raw.strip_prefix('@') {
-        return t(key);
-    }
-    if !raw.contains("i18n(") {
-        return raw.to_string();
-    }
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some((before, after)) = rest.split_once("i18n(") {
-        out.push_str(before);
-        if let Some((inner, tail)) = after.split_once(')') {
-            let norm = inner.replace(':', ".");
-            out.push_str(&t_or(&norm, inner));
-            rest = tail;
-        } else {
-            out.push_str("i18n(");
-            out.push_str(after);
-            return out;
-        }
-    }
-    out.push_str(rest);
-    out
+    let guard = store().read().unwrap();
+    guard.locales.get(&guard.active_code)?.entries.get(&key).map(|e| e.value.clone())
 }
 
 //目录词典按文件名合并，未安装用户语言包时目录可以不存在。
 fn load_locales_from_dir(dir: &Path, ns: Option<&str>, out: &mut BTreeMap<String, LocaleBundle>) {
+    read_locale_files(dir, |stem, text, path| merge_locale_json(stem, ns, text, out, path));
+}
+
+//按固定顺序读取 UTF-8 词典，清单预览和正式挂载共用文件检查。
+fn read_locale_files(dir: &Path, mut read: impl FnMut(&str, &str, &Path)) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-        Err(e) => { log::warn!("无法枚举词典目录 {}，{e}", dir.display()); return; }
+        Err(e) => { log::warn!("{}", trf("assets.i18n.unable_list_dictionary_directories", &[format_args!("{}", dir.display()), format_args!("{e}")])); return; }
     };
     let mut files = Vec::new();
     for entry in entries {
@@ -215,15 +222,15 @@ fn load_locales_from_dir(dir: &Path, ns: Option<&str>, out: &mut BTreeMap<String
                 let path = entry.path();
                 if path.extension().is_some_and(|ext| ext == "json") { files.push(path); }
             }
-            Err(e) => log::warn!("无法读取词典目录项 {}，{e}", dir.display()),
+            Err(e) => log::warn!("{}", trf("assets.i18n.unable_read_dictionary_directory_entry", &[format_args!("{}", dir.display()), format_args!("{e}")])),
         }
     }
     files.sort_unstable();
     for path in files {
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
         match fs::read_to_string(&path) {
-            Ok(text) => merge_locale_json(stem, ns, &text, out, &path),
-            Err(e) => log::warn!("无法读取词典 {}，{e}", path.display()),
+            Ok(text) => read(stem, &text, &path),
+            Err(e) => log::warn!("{}", trf("assets.i18n.unable_read_dictionary", &[format_args!("{}", path.display()), format_args!("{e}")])),
         }
     }
 }
@@ -273,7 +280,7 @@ fn merge_locale_json(
     let trimmed = json_text.trim_start_matches('\u{feff}');
     match serde_json::from_str::<Value>(trimmed) {
         Ok(val) => merge_locale_value(file_stem, ns, &val, out),
-        Err(e) => log::warn!("词典 {} 格式错误，{e}", path.display()),
+        Err(e) => log::warn!("{}", trf("assets.i18n.dictionary_format_error", &[format_args!("{}", path.display()), format_args!("{e}")])),
     }
 }
 
@@ -319,15 +326,21 @@ fn merge_locale_value(
     }
 }
 
-fn flatten_json_entries(prefix: &str, val: &Value, map: &mut HashMap<String, String>) {
+//把嵌套的 JSON 对象展开为可直接查找的点分键。
+fn flatten_json_entries(prefix: &str, val: &Value, map: &mut HashMap<String, Entry>) {
     match val {
         Value::String(s) => {
-            map.insert(prefix.to_string(), label_text(s));
+            map.insert(prefix.to_string(), Entry { value: label_text(s), label: OnceLock::new() });
         }
         Value::Object(obj) => {
             for (k, v) in obj {
                 let next = format!("{prefix}.{k}");
                 flatten_json_entries(&next, v, map);
+            }
+        }
+        Value::Array(items) => {
+            for (index, value) in items.iter().enumerate() {
+                flatten_json_entries(&format!("{prefix}.{index}"), value, map);
             }
         }
         _ => {}

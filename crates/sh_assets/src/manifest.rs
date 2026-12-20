@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use std::collections::{HashMap, HashSet};
 use std::borrow::Cow;
 
@@ -104,7 +105,7 @@ impl ModRegistry {
         let mut raw_mixintos: Vec<(String, String, Vec<String>)> = Vec::new();
 
         for (i, mounted) in vfs.mounted_packs().iter().enumerate() {
-            progress.stage(18 + (8 * i / vfs.mounted_packs().len()) as u8, format!("解析清单 · {}", mounted.namespace));
+            progress.stage(18 + (8 * i / vfs.mounted_packs().len()) as u8, lang::trf("assets.manifest.parsing_list", &[format_args!("{}", mounted.namespace)]));
             let manifest_path = format!("{}/manifest.json", mounted.namespace);
             let raw_text = mounted.read_rel_string("manifest.json")?;
 
@@ -240,7 +241,7 @@ impl ModRegistry {
         building: &crate::gameplay::BuildingRules, brushes: &crate::building_template::BrushCatalog,
         crops: &crate::defs::CropCatalog) -> Result<u64> {
         let items = self.load_merged_json(vfs, "sh_core:resources")?;
-        let vanilla = resources.vanilla.as_ref().expect("联机定义摘要在配方编译后生成");
+        let vanilla = resources.vanilla.as_ref().expect_text("assets.manifest.line_definition_digest_generated_after");
         let materials = &vanilla.construction.rules;
         //只比较会影响选货、报价和成交的定义，不把商店的本地化文字计入摘要。
         let mut shops: Vec<_> = vanilla.monsters_gm.shops.iter().map(|s|
@@ -365,7 +366,7 @@ impl ModRegistry {
             (&vanilla.treasure, (&vanilla.town_trials, &vanilla.town_bonuses, &vanilla.celebrations), &vanilla.embark, starts, (promotions, &vanilla.jobs.weaknesses),
                 (&vanilla.constants.meals, &vanilla.meal_thoughts), servings, decay, biomes, &vanilla.constants.sleep, fixtures, &vanilla.firepit, lamps,
                 (&vanilla.tribute, &vanilla.crypt, &vanilla.hestia, &vanilla.visits), &vanilla.orc_war, &vanilla.amberstone)))
-            .map_err(|err| AssetError::Definition(format!("无法生成联机定义摘要，{err}")))?;
+            .map_err(|err| AssetError::Definition(lang::trf("assets.manifest.unable_generate_online_definition_summary", &[format_args!("{err}")])))?;
         //使用固定的 FNV-1a 算法，只用于发现两端数据差异。
         Ok(bytes.into_iter().fold(0xcbf29ce484222325_u64, |hash, byte|
             (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)))
@@ -399,7 +400,7 @@ impl ModRegistry {
             if !target.contains(':') {
                 return Ok(target.to_owned());
             }
-            return Err(AssetError::NotFound(format!("未知别名 URI: {uri}")));
+            return Err(AssetError::NotFound(lang::trf("assets.manifest.unknown_alias_uri", &[format_args!("{uri}")])));
         } else {
             normalize_vfs_path(&cur)
         };
@@ -433,7 +434,7 @@ impl ModRegistry {
         let path = self.resolve_uri(target, "")?;
         let file = self.entity_json_path_in(vfs, &path).into_owned();
         if !patch.is_object() || !self.load_merged_json(vfs, target)?.is_object() {
-            return Err(AssetError::Definition(format!("{script} 修改 {target} 时需要 JSON 对象")));
+            return Err(AssetError::Definition(lang::trf("assets.manifest.edit_time_requires_json_objects", &[format_args!("{script}"), format_args!("{target}")])));
         }
         let ns = script.split('/').next().unwrap();
         expand_relative_file_refs(&mut patch, ns, script, &self.namespaces);
@@ -461,7 +462,7 @@ impl ModRegistry {
         mut sources: Option<&mut Vec<(String, String)>>,
     ) -> Result<Value> {
         if depth > 16 {
-            return Err(AssetError::NotFound(format!("mixin 递归层级过深: {uri}")));
+            return Err(AssetError::NotFound(lang::trf("assets.manifest.mixin_recursively_too_deep", &[format_args!("{uri}")])));
         }
 
         let resolved = self.resolve_uri(uri, base_vfs_path)?;

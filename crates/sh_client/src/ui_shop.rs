@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::audio::SfxKind;
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
@@ -73,7 +74,7 @@ pub(crate) fn draw(
     let screen = ctx.available_rect();
     let start = pos2(screen.right() - size.x - 10.0, screen.top() + 330.0);
     let close = fitted_area(ctx, "sh_shop_dialog", size + vec2(0.0, 60.0), WindowPosition::TitleDrag(start), |ui, r| {
-        let closed = window_content(ui, tex, assets, &trader.shop_name, size, true, |ui, tex| {
+        let closed = window_content(ui, tex, assets, &lang::resolve_text(&trader.shop_name), size, true, |ui, tex| {
             shop.contents(ui, tex, assets, world, trader, actions);
         });
         let tabs = Rect::from_min_size(r.min + vec2(19.0, size.y + 5.0), vec2(320.0, 48.0));
@@ -121,12 +122,12 @@ impl ShopUi {
         let mut goods: Vec<_> = if buy {
             trader.items.iter().filter(|it| it.stock > 0).map(|it| Offer {
                 price_percent: 100, wanted_left: 0,
-                key: &it.key, name: &it.name, quality: it.quality, count: it.stock, price: it.buy_price(&world.resources),
+                key: &it.key, name: lang::label(&it.name), quality: it.quality, count: it.stock, price: it.buy_price(&world.resources),
             }).collect()
         } else {
             world.shop_sales(trader.owner, trader).into_iter().filter(|it| it.available > 0).map(|it| Offer {
                 price_percent: it.price_percent, wanted_left: it.wanted_left,
-                key: it.key, name: it.name, quality: it.quality, count: it.available, price: it.unit_price,
+                key: it.key, name: lang::label(it.name), quality: it.quality, count: it.available, price: it.unit_price,
             }).collect()
         };
         goods.sort_by_key(|it| (it.price_percent <= 100, it.name, it.key, it.quality));
@@ -139,7 +140,7 @@ impl ShopUi {
                 let input = ui.push_id(("shop_search", trader.id, self.tab), |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.search[self.tab])
-                            .hint_text("搜索显示名或物品键")
+                            .hint_text(lang::tr("ui.shop.search_name_item_id"))
                             .desired_width(344.0),
                     )
                 }).inner;
@@ -148,7 +149,7 @@ impl ShopUi {
                 }
                 let has_text = !self.search[self.tab].is_empty();
                 let clear = ui.add_enabled_ui(has_text, |ui| {
-                    skin_button_variant(ui, tex, assets, "清空", vec2(66.0, 28.0), SkinButtonStyle::Metal)
+                    skin_button_variant(ui, tex, assets, lang::tr("ui.shop.clear"), vec2(66.0, 28.0), SkinButtonStyle::Metal)
                 }).inner;
                 if has_text {
                     hover_sound(&clear, actions);
@@ -165,9 +166,9 @@ impl ShopUi {
         let query = self.search[self.tab].trim().to_lowercase();
         let filtered: Vec<Offer<'_>> = goods.iter().copied().filter(|it| it.matches_query(&query)).collect();
         let count_text = if query.is_empty() {
-            format!("共 {} 项", goods.len())
+            lang::trf("ui.shop.total_item", &[format_args!("{}", goods.len())])
         } else {
-            format!("{}/{} 项", filtered.len(), goods.len())
+            lang::trf("ui.shop.items", &[format_args!("{}", filtered.len()), format_args!("{}", goods.len())])
         };
         if count_rect.is_positive() {
             skin::caption(ui, count_rect, Align2::RIGHT_CENTER, &count_text, 13.5, MUTED);
@@ -196,9 +197,9 @@ impl ShopUi {
                         let (well, _) = ui.allocate_exact_size(vec2((ui.available_width() - 10.0).max(120.0), 96.0), Sense::hover());
                         skin::well(ui, tex, assets, well);
                         let empty_msg = if goods.is_empty() {
-                            if buy { "该商队当前无可购买商品" } else { "城镇当前无可出售物品" }
+                            if buy { lang::tr("ui.shop.caravan_nothing_sell") } else { lang::tr("ui.shop.town_nothing_sell") }
                         } else {
-                            "没有匹配当前关键词的物品"
+                            lang::tr("ui.shop.matching_items")
                         };
                         skin::caption(ui, well, Align2::CENTER_CENTER, empty_msg, 15.0, MUTED);
                         return;
@@ -273,7 +274,7 @@ impl ShopUi {
                             button.on_disabled_hover_text(&batch.tip);
                         }
                     } else {
-                        button.on_disabled_hover_text("请先选择一件物品");
+                        button.on_disabled_hover_text(lang::tr("ui.shop.select_item_first"));
                     }
                 }
             });
@@ -329,15 +330,15 @@ impl Offer<'_> {
         response.on_hover_ui(|ui| {
             ui.strong(self.name);
             if self.price_percent != 100 {
-                ui.colored_label(color, format!("收购价为常价的 {}%", self.price_percent));
+                ui.colored_label(color, lang::trf("ui.shop.buying_usual_price", &[format_args!("{}", self.price_percent)]));
                 if self.wanted_left < u32::MAX {
-                    ui.label(format!("这档报价还收 {} 件，满额后按下一档计价", self.wanted_left));
+                    ui.label(lang::trf("ui.shop.more_price_then_next_price", &[format_args!("{}", self.wanted_left)]));
                 }
             }
             ui.label(format!("{}　×{}　{}g", item::description(self.quality, None), self.count, self.price));
             ui.weak(self.key);
             if let Some(def) = resource && def.meta.appeal != 0.0 {
-                ui.label(format!("美观度 {:+}", self.quality.appeal(&world.resources, def.meta.appeal)));
+                ui.label(lang::trf("ui.shop.appeal", &[format_args!("{:+}", self.quality.appeal(&world.resources, def.meta.appeal))]));
             }
         })
     }

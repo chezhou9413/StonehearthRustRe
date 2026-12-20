@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::ffi::c_void;
 use egui::{Color32, Id, Response, Ui, Vec2};
 use sh_assets::{AssetDatabase, native::{Hook, Point, abi::*}};
@@ -32,6 +33,16 @@ impl Widgets<'_> {
     //显示控件，返回本帧的交互结果。无效参数不提交给模拟。
     fn draw(&mut self, op: u32, key: &str, label: &str, n: i64) -> Option<i64> {
         let id = self.id(key);
+        //只有展示文本参与翻译，动作参数、资源路径和查询标识必须保持原值。
+        let translated;
+        let label = match op {
+            UI_LABEL | UI_HEADING | UI_COLOR | UI_PROGRESS | UI_BUTTON | UI_CHECKBOX | UI_SECTION
+            | UI_SLIDER | UI_INPUT | UI_TOOLTIP | UI_COMBO if label.starts_with('@') || label.contains("i18n(") => {
+                translated = lang::resolve_text(label);
+                &translated
+            }
+            _ => label,
+        };
         let mut result = 1;
         let response = match op {
             GET => return Some(self.world.mod_counters.get(&self.key(key)?).copied().unwrap_or_default()),
@@ -148,7 +159,7 @@ unsafe extern "C" fn command(ctx: *mut c_void, op: u32, a: Text<'_>, b: Text<'_>
     let widgets = unsafe { &mut *ctx.cast::<Widgets>() };
     let (Some(key), Some(label)) = (unsafe { a.read() }, unsafe { b.read() }) else { return INVALID };
     widgets.draw(op, key, label, n).unwrap_or_else(|| {
-        log::error!("界面 {} 的操作 {op} 参数无效，控件 {key}", widgets.hook.def.id);
+        log::error!("{}", lang::trf("ui.mods.invalid_arguments_ui_operation_control", &[format_args!("{}", widgets.hook.def.id), format_args!("{op}"), format_args!("{key}")]));
         INVALID
     })
 }

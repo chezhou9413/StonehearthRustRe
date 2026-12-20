@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod board;
 mod dialog;
 mod scroll;
@@ -74,6 +75,13 @@ fn draw_generic_story_bulletin_dialog(
         ui_state.active_bulletin_id = None;
         return;
     };
+    //保存和同步的公告保留词条，换语言后按当前客户端重新排版。
+    let mut local = b.clone();
+    local.title = lang::resolve_text(&b.title);
+    local.message = lang::resolve_text(&b.message);
+    local.speaker_name = b.speaker_name.as_deref().map(lang::resolve_text);
+    local.choices = b.choices.iter().map(|s| lang::resolve_text(s)).collect();
+    let b = &local;
     let return_trade = b.kind == BulletinKind::TradeOffer && b.ref_id.is_none();
     if b.portrait_path.is_some() || (!b.choices.is_empty() && !return_trade) {
         dialog::draw(ctx, tex, assets, world, b, ui_state, actions);

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{Store, skin};
 use crate::ui::UiActions;
 use crate::ui_assets::UiTextures;
@@ -48,10 +49,10 @@ fn category(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rec
         skin::caption(ui, rect, Align2::CENTER_CENTER, &short, 13.0, Color32::WHITE);
     }
     let tip = match (single, on) {
-        (true, true) => format!("{}\n当前补货目标（点击取消选择）", cat.display_name),
-        (true, false) => format!("{}\n未选择（点击设为补货目标）", cat.display_name),
-        (false, true) => format!("{}\n当前允许存放（点击禁止）", cat.display_name),
-        (false, false) => format!("{}\n当前禁止存放（点击允许）", cat.display_name),
+        (true, true) => lang::trf("ui.hud.current_replenishment_target_click_cancel", &[format_args!("{}", cat.display_name)]),
+        (true, false) => lang::trf("ui.hud.selection_click_set_replacement_target", &[format_args!("{}", cat.display_name)]),
+        (false, true) => lang::trf("ui.hud.current_allowed_storage_click_ban", &[format_args!("{}", cat.display_name)]),
+        (false, false) => lang::trf("ui.hud.current_store_disable_click_allowed", &[format_args!("{}", cat.display_name)]),
     };
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked()
 }
@@ -78,33 +79,33 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
         ui.horizontal_wrapped(|ui| {
             let name = input.and_then(|idx| groups.iter().flat_map(|g| &g.categories).nth(idx as usize));
             if let Some(cat) = name {
-                if ui.small_button("清除选择").clicked() { input = None; }
-                ui.label(format!("补货目标 · {}", cat.display_name));
-            } else { ui.label("选择一种补货物品，再点一次取消。"); }
+                if ui.small_button(lang::tr("ui.hud.clear_selection")).clicked() { input = None; }
+                ui.label(lang::trf("ui.hud.target_replenishment", &[format_args!("{}", cat.display_name)]));
+            } else { ui.label(lang::tr("ui.hud.choose_catch_up_item_cancel")); }
         });
     } else {
         ui.horizontal_wrapped(|ui| {
             let mut all = mask & visible == visible;
             let mut none = mask & visible == 0;
-            if checkbox(ui, tex, assets, "全部", &mut all).clicked() { mask = u64::MAX; }
-            if checkbox(ui, tex, assets, "无", &mut none).clicked() { mask = 0; }
-            let text = format!("已选 {} / {} 类", (mask & visible).count_ones(), visible.count_ones());
+            if checkbox(ui, tex, assets, lang::tr("ui.hud.all"), &mut all).clicked() { mask = u64::MAX; }
+            if checkbox(ui, tex, assets, lang::tr("ui.hud.none"), &mut none).clicked() { mask = 0; }
+            let text = lang::trf("ui.hud.selected_category", &[format_args!("{}", (mask & visible).count_ones()), format_args!("{}", visible.count_ones())]);
             ui.label(text).on_hover_text(if store.container().is_some_and(|st| st.is_output_box) {
-                "工匠存放成品，居民负责转运。"
-            } else { "勾选允许存放的类别，点击分组名可整组选取或清除。" });
+                lang::tr("ui.hud.tradesmen_store_finished_products_hearthlings")
+            } else { lang::tr("ui.hud.check_categories_allowed_storage_click") });
         });
     }
     ui.add_space(4.0);
     egui::ScrollArea::vertical().id_salt(("storage_filters", store.key())).auto_shrink([false, false])
         .show(ui, |ui| {
             if groups.is_empty() {
-                if single { ui.label("未加载输入箱筛选目录"); return; }
+                if single { ui.label(lang::tr("ui.hud.filter_directory_without_loading_input")); return; }
                 //未加载物品目录时使用模拟层的粗分类。
                 egui::Grid::new("storage_categories").num_columns(2).show(ui, |ui| {
                     for (i, label) in StockpileFilter::LABELS.iter().enumerate() {
                         let bit = 1u64 << i;
                         let mut on = mask & bit != 0;
-                        if checkbox(ui, tex, assets, label, &mut on).changed() {
+                        if checkbox(ui, tex, assets, lang::tr(label), &mut on).changed() {
                             mask = (mask ^ bit) & visible;
                         }
                         if i % 2 == 1 { ui.end_row(); }
@@ -137,9 +138,9 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                 } else {
                     let bits = bit_range(first, offset);
                     let picked = (mask & bits).count_ones() as usize;
-                    let (status, color) = if picked == 0 { ("未选", Color32::LIGHT_GRAY) }
-                        else if picked == len { ("全选", Color32::LIGHT_GREEN) }
-                        else { ("部分", Color32::from_rgb(245, 198, 110)) };
+                    let (status, color) = if picked == 0 { (lang::tr("ui.hud.selected"), Color32::LIGHT_GRAY) }
+                        else if picked == len { (lang::tr("ui.hud.select_all"), Color32::LIGHT_GREEN) }
+                        else { (lang::tr("ui.hud.partial"), Color32::from_rgb(245, 198, 110)) };
                     let summary = format!("{status} {picked}/{len}");
                     let only = header.with_min_x(header.right() - 65.0);
                     let stats = header.with_min_x(only.left() - 94.0).with_max_x(only.left() - 4.0);
@@ -148,14 +149,15 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                     skin::fitted_caption(ui, stats, Align2::RIGHT_CENTER, &summary, 14.0, 11.0, color);
                     let toggle = ui.interact(header.with_max_x(stats.right()), ui.id().with(("group", row)), Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(format!("{} · 点击{}", group.display_name, if picked == len { "清空这组" } else { "选中这组" }));
+                        .on_hover_text(lang::trf("ui.hud.click", &[format_args!("{}", group.display_name),
+                            format_args!("{}", if picked == len { lang::tr("ui.hud.clear_group") } else { lang::tr("ui.hud.select_group") })]));
                     if toggle.hovered() { ui.painter().rect_filled(toggle.rect, 1.0, Color32::from_white_alpha(26)); }
                     if toggle.clicked() { mask = (if picked == len { mask & !bits } else { mask | bits }) & visible; }
                     let button = ui.interact(only.shrink2(vec2(0.0, 3.0)), ui.id().with(("only", row)), Sense::click());
                     ui.painter().rect_filled(button.rect, 2.0, Color32::from_white_alpha(if button.hovered() { 55 } else { 24 }));
-                    skin::caption(ui, only, Align2::CENTER_CENTER, "仅此组", 14.0, Color32::WHITE);
+                    skin::caption(ui, only, Align2::CENTER_CENTER, lang::tr("ui.hud.group_only"), 14.0, Color32::WHITE);
                     if button.on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text("只允许存放本组物品，同时清除其他分组").clicked() { mask = bits; }
+                        .on_hover_text(lang::tr("ui.hud.only_group_items_allowed_stored")).clicked() { mask = bits; }
                 }
                 for (i, cat) in group.categories.iter().take(len).enumerate() {
                     let index = first + i;

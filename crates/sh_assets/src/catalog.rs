@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::HashMap;
 
 use glam::{IVec3, Vec3};
@@ -31,14 +32,14 @@ impl CatalogCategory {
 
     pub fn label(self) -> &'static str {
         match self {
-            CatalogCategory::Bed => "床铺",
-            CatalogCategory::ChairTable => "桌椅",
-            CatalogCategory::DoorWindow => "门窗",
-            CatalogCategory::Light => "照明",
-            CatalogCategory::Storage => "箱柜",
-            CatalogCategory::Fence => "围栏",
-            CatalogCategory::Workshop => "工坊",
-            CatalogCategory::Decor => "装饰",
+            CatalogCategory::Bed => lang::tr("assets.catalog.bed"),
+            CatalogCategory::ChairTable => lang::tr("assets.catalog.table_chairs"),
+            CatalogCategory::DoorWindow => lang::tr("assets.catalog.doors_windows"),
+            CatalogCategory::Light => lang::tr("assets.catalog.lighting"),
+            CatalogCategory::Storage => lang::tr("assets.catalog.box"),
+            CatalogCategory::Fence => lang::tr("assets.catalog.fence"),
+            CatalogCategory::Workshop => lang::tr("assets.catalog.workshops"),
+            CatalogCategory::Decor => lang::tr("assets.catalog.decorations"),
         }
     }
 }

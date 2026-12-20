@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 use serde_json::Value;
 use super::{JobAura, parse_modifier};
@@ -34,7 +35,7 @@ impl EquipmentRole {
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, uri: &str,
         weaknesses: &mut BTreeMap<u64, Weakening>) -> Result<Vec<Self>> {
         let Some(prefs) = doc.get("equipment_preferences") else { return Ok(Vec::new()) };
-        let error = |key: &str| AssetError::Definition(format!("{uri} 的装备偏好字段 {key} 无效"));
+        let error = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.device_preferences_fields_invalid", &[format_args!("{uri}"), format_args!("{key}")]));
         let default = prefs["default_role"].as_str().ok_or_else(|| error("default_role"))?;
         let roles = prefs["roles"].as_object().ok_or_else(|| error("roles"))?;
         if !roles.contains_key(default) || roles.len() > 256 { return Err(error("roles")); }
@@ -82,7 +83,7 @@ fn role_aura(vfs: &ModVfs, registry: &ModRegistry, name: &str,
     weaknesses: &mut BTreeMap<u64, Weakening>) -> Result<Option<JobAura>> {
     let doc = registry.load_merged_json(vfs, name)?;
     if doc["script"] != "stonehearth:buff_scripts:aura" { return Ok(None); }
-    let error = |key: &str| AssetError::Definition(format!("装备角色光环 {name} 的 {key} 无效"));
+    let error = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.equipping_role_halos_s_invalid", &[format_args!("{name}"), format_args!("{key}")]));
     let info = &doc["script_info"];
     let effect = info["aura_buff"].as_str().ok_or_else(|| error("aura_buff"))?;
     let buff = registry.load_merged_json(vfs, effect)?;

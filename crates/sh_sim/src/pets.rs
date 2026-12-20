@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::pathfinder::find_path_to_any;
 use crate::scheduler::adjacent_preferred_cells;
 use crate::survival_tasks::take_physical_portion;
@@ -119,20 +120,20 @@ impl PetState {
     //选中宠物时显示当前活动。
     pub fn status(self, profile: &sh_assets::vanilla::animal_products::PetDiet) -> &'static str {
         match self.action {
-            PetAction::Safety { .. } => "城镇警报，正在避险",
-            PetAction::Visit { .. } => "去找朋友",
-            PetAction::Chat { stage: ChatStage::Company, .. } => "陪伴居民",
-            PetAction::Chat { stage: ChatStage::Greet, .. } => "跟居民打招呼",
-            PetAction::Chat { stage: ChatStage::Move, .. } => "走向居民",
-            PetAction::Chat { stage: ChatStage::Surprise, .. } => "吃了一惊",
-            PetAction::Chat { .. } => "与居民玩耍",
-            PetAction::SeekingOwner => "跟随主人",
-            PetAction::Eating(_) => "进食中",
-            PetAction::Meal { .. } => "前往进食",
-            PetAction::ToBed { .. } => "走向主人的床边",
-            PetAction::Sleeping(_) => "睡觉中",
-            PetAction::Follow if self.energy <= profile.hungry => "饥饿，正在寻找食物",
-            PetAction::Follow => "自由活动",
+            PetAction::Safety { .. } => lang::tr("sim.pets.town_alert_we_re_avoiding"),
+            PetAction::Visit { .. } => lang::tr("sim.pets.go_find_friends"),
+            PetAction::Chat { stage: ChatStage::Company, .. } => lang::tr("sim.pets.stay_hearthlings"),
+            PetAction::Chat { stage: ChatStage::Greet, .. } => lang::tr("sim.pets.say_hello_hearthlings"),
+            PetAction::Chat { stage: ChatStage::Move, .. } => lang::tr("sim.pets.towards_population"),
+            PetAction::Chat { stage: ChatStage::Surprise, .. } => lang::tr("sim.pets.i_m_surprised"),
+            PetAction::Chat { .. } => lang::tr("sim.pets.play_hearthlings"),
+            PetAction::SeekingOwner => lang::tr("sim.pets.follow_master"),
+            PetAction::Eating(_) => lang::tr("sim.pets.eating"),
+            PetAction::Meal { .. } => lang::tr("sim.pets.go_eat"),
+            PetAction::ToBed { .. } => lang::tr("sim.pets.go_master_s_bed"),
+            PetAction::Sleeping(_) => lang::tr("sim.pets.sleeping"),
+            PetAction::Follow if self.energy <= profile.hungry => lang::tr("sim.pets.hunger_searching_food"),
+            PetAction::Follow => lang::tr("sim.pets.free_movement"),
         }
     }
 }

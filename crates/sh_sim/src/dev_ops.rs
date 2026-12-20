@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec2;
 use sh_assets::palette::Season;
 
@@ -65,15 +66,15 @@ impl GameWorld {
     //调试指令没有接收者参数，只能给房主城镇授予已登记的作物或配方。
     fn dev_unlock(&mut self, job: JobId, key: String) -> String {
         if job == JobId::Farmer {
-            let Some(id) = self.crops.find(&key) else { return format!("未找到作物 {key}") };
-            if self.crop_known(0, &key) { return "本城已经掌握该作物".into(); }
+            let Some(id) = self.crops.find(&key) else { return lang::trf("sim.dev_ops.crops_found", &[format_args!("{key}")]) };
+            if self.crop_known(0, &key) { return lang::tr("sim.dev_ops.we_ve_got_crop_our").into(); }
             self.unlock_crop_for(0, &key);
-            return format!("已解锁作物「{}」", self.crops.get(id).display_name);
+            return lang::trf("sim.dev_ops.unlocked_crops", &[format_args!("{}", self.crops.get(id).display_name)]);
         }
         let name = self.dev_locked_recipes().find(|r| r.job == job && r.id == key).map(|r| r.name.clone());
-        let Some(name) = name else { return "本城已掌握该配方或该职业没有对应配方".into() };
-        if !self.unlock_recipe_for(0, &key) { return format!("本城无法解锁配方 {key}") }
-        format!("已解锁配方「{name}」")
+        let Some(name) = name else { return lang::tr("sim.dev_ops.city_mastered_recipe_profession_matching").into() };
+        if !self.unlock_recipe_for(0, &key) { return lang::trf("sim.dev_ops.city_t_unlock_recipe", &[format_args!("{key}")]) }
+        lang::trf("sim.dev_ops.unlocked_formulation", &[format_args!("{name}")])
     }
 
     //执行调试指令并返回可供界面和日志显示的结果。
@@ -86,16 +87,16 @@ impl GameWorld {
             DevAction::AddGold(amount) => {
                 self.gold = self.gold.saturating_add(amount);
                 self.refresh_player_summaries();
-                format!("已增加 {amount} 金币（当前 {} G）", self.gold)
+                lang::trf("sim.dev_ops.increased_gold_coin_current_g", &[format_args!("{amount}"), format_args!("{}", self.gold)])
             }
             DevAction::DropResource(key, count) => {
                 if let Some(rid) = self.resources.find(key) {
                     let cx = self.camp_center.x.floor() as i32;
                     let cz = self.camp_center.z.floor() as i32;
                     self.spawn_resource_drops(IVec2::new(cx, cz), rid, count);
-                    format!("已在营地投放 {count} 份资源 [{key}]")
+                    lang::trf("sim.dev_ops.already_camp_resources", &[format_args!("{count}"), format_args!("{key}")])
                 } else {
-                    format!("投放失败：未找到资源键 {key}")
+                    lang::trf("sim.dev_ops.drop_failed_resource_keys_found", &[format_args!("{key}")])
             }
             }
             DevAction::GrantAllCrafted(amount) => {
@@ -120,7 +121,7 @@ impl GameWorld {
                 self.ledger.mark_dirty();
                 self.reconsider_workshops(0);
                 self.rev_world_state = self.rev_world_state.wrapping_add(1);
-                format!("已向本城发放 {n} 种已解锁的工坊成品各 ×{amount}")
+                lang::trf("sim.dev_ops.s_distributed_city_unlocked_workshop", &[format_args!("{n}"), format_args!("{amount}")])
             }
             DevAction::GrantAllTalismans(amount) => {
                 let resources = std::sync::Arc::clone(&self.resources);
@@ -129,20 +130,20 @@ impl GameWorld {
                         self.drop_promotion_tools(0, job, amount, Default::default());
                     }
                 }
-                format!("已发放全职业转职信物各 ×{amount}")
+                lang::trf("sim.dev_ops.full_career_transfer_letters_issued", &[format_args!("{amount}")])
             }
             DevAction::SpawnCitizens(count) => {
                 let mut ok = 0;
                 for i in 0..count {
                     if self
-                        .spawn_single_citizen(0, format!("调试居民#{}", self.citizens.len() + 1 + i), "工人".into())
+                        .spawn_single_citizen(0, lang::trf("sim.dev_ops.debug_hearthlings", &[format_args!("{}", self.citizens.len() + 1 + i)]), lang::tr("sim.dev_ops.worker").into())
                         .is_some()
                     {
                         ok += 1;
                     }
                 }
                 self.refresh_player_summaries();
-                format!("已生成 {ok}/{count} 名新居民（当前总人口 {}）", self.citizens.len())
+                lang::trf("sim.dev_ops.generated_new_hearthlings_current_total", &[format_args!("{ok}"), format_args!("{count}"), format_args!("{}", self.citizens.len())])
             }
             DevAction::HealAndBuffAll => {
                 for i in 0..self.citizens.len() {
@@ -150,20 +151,22 @@ impl GameWorld {
                     let c = &mut self.citizens[i];
                     c.happiness = 100.0;
                     c.morale_target = 100.0;
-                    upsert_thought(c, "dev_blessing", "开发者赐予了充沛活力！", 30, 24.0);
+                    upsert_thought(c, "dev_blessing", lang::tr("sim.dev_ops.developer_gave_full_strength"), 30, 24.0);
                 }
-                format!("已将全部 {} 名居民恢复至满血、满饱食、满心情", self.citizens.len())
+                lang::trf("sim.dev_ops.all_them_people_have_recovered", &[format_args!("{}", self.citizens.len())])
             }
             DevAction::LevelUpCitizen(cid) | DevAction::MaxCitizenExperience(cid) => {
                 let Some(i) = self.citizens.iter().position(|c| c.id == cid) else {
-                    return format!("未找到居民 ID={cid}");
+                    return lang::trf("sim.dev_ops.resident_id_found", &[format_args!("{cid}")]);
                 };
                 let to_max = matches!(action, DevAction::MaxCitizenExperience(_));
                 if !self.dev_level_job(i, to_max) {
-                    return format!("居民 {} 的当前职业不能继续升级", self.citizens[i].name);
+                    return lang::trf("sim.dev_ops.citizens_current_career_cannot_further", &[format_args!("{}", self.citizens[i].name)]);
                 }
                 let c = &self.citizens[i];
-                format!("居民 {} 的{}已升至 {} 级", c.name, self.job_display_name(c.owner, c.job), c.job_level)
+                lang::trf("sim.dev_ops.citizens_s_raised_levels", &[format_args!("{}", c.name),
+                            format_args!("{}", self.job_display_name(c.owner, c.job)),
+                            format_args!("{}", c.job_level)])
             }
             DevAction::LevelUpAllCitizens | DevAction::MaxAllExperience => {
                 let to_max = matches!(action, DevAction::MaxAllExperience);
@@ -172,17 +175,17 @@ impl GameWorld {
                     if self.dev_level_job(i, to_max) { count += 1; }
                 }
                 if to_max {
-                    format!("已将 {count} 名居民的当前职业升至满级，跳过 {} 名无需升级的居民", self.citizens.len() - count)
+                    lang::trf("sim.dev_ops.already_current_occupation_resident_rises", &[format_args!("{count}"), format_args!("{}", self.citizens.len() - count)])
                 } else {
-                    format!("已将 {count} 名居民提升 1 级职业等级")
+                    lang::trf("sim.dev_ops.already_promotion_first_level_population", &[format_args!("{count}")])
                 }
             }
             DevAction::FinishSingleBuilding(site_id) => {
                 let done = self.dev_instant_finish_building(site_id);
                 if done {
-                    format!("已立即竣工建筑 #{site_id}")
+                    lang::trf("sim.dev_ops.construction_completed_immediately", &[format_args!("{site_id}")])
                 } else {
-                    format!("未找到未竣工建筑 #{site_id}")
+                    lang::trf("sim.dev_ops.unfinished_buildings_found", &[format_args!("{site_id}")])
                 }
             }
             DevAction::FinishAllBuildings => {
@@ -198,12 +201,12 @@ impl GameWorld {
                         done += 1;
                     }
                 }
-                format!("上帝模式：已立即竣工 {done} 座建筑（含全部门窗家具与脚手架拆除）")
+                lang::trf("sim.dev_ops.god_mode_immediate_completion_building", &[format_args!("{done}")])
             }
             DevAction::FinishAllFurniture => {
                 let done = self.finish_pending_furniture();
                 let pending = self.furniture.iter().filter(|f| !f.built).count();
-                format!("上帝模式：已立即完成 {done} 件家具，仍有 {pending} 件待安装")
+                lang::trf("sim.dev_ops.god_mode_done_immediately_furniture", &[format_args!("{done}"), format_args!("{pending}")])
             }
             DevAction::MatureAllCrops => {
                 let mut count = 0;
@@ -222,30 +225,30 @@ impl GameWorld {
                     self.force_crop_mature(i, crop);
                     count += 1;
                 }
-                format!("已催熟 {count} 格农田作物至可收获状态")
+                lang::trf("sim.dev_ops.precipitated_agricultural_crops_harvestable_stat", &[format_args!("{count}")])
             }
             DevAction::ForceDailyReport => {
                 self.town_mut(0).last_daily_report_day = self.calendar.total_day().saturating_sub(1);
                 if !crate::survival::DAILY_REPORT_HOURS.contains(&self.calendar.hour_f32()) {
                     self.set_time_of_day(8.0);
                 }
-                "已重置每日报告触发器，下一模拟帧立即生成今日移民发展报告".to_string()
+                lang::tr("sim.dev_ops.daily_report_trigger_reset_next").to_string()
             }
             DevAction::SummonTrader => {
                 self.spawn_trader_visit(0, true).map_or_else(
-                    || "当前没有可到访的商队".to_owned(),
-                    |tid| format!("已召唤商队 #{tid} 来访城镇"),
+                    || lang::tr("sim.dev_ops.merchant_teams_available_time").to_owned(),
+                    |tid| lang::trf("sim.dev_ops.called_merchants_visiting_towns", &[format_args!("{tid}")]),
                 )
             }
             DevAction::SpawnCamp(kind) => {
                 let Some(cid) = self.spawn_enemy_camp(0, kind, kind.label(), 44.0) else {
-                    return "营地外围没有可到达的敌营位置".into();
+                    return lang::tr("sim.dev_ops.s_available_enemy_camp_position").into();
                 };
-                format!("已在营地外围生成敌方营地：{} (#{cid})", kind.label())
+                lang::trf("sim.dev_ops.enemy_camp_generated_outside_camp", &[format_args!("{}", kind.label()), format_args!("{cid}")])
             }
             DevAction::RingTitanGong => {
                 self.ring_orc_titan_gong(0);
-                "兽人战锣已敲响，泰坦风暴正在逼近。".to_string()
+                lang::tr("sim.dev_ops.orcs_turning_titan_storm_approaching").to_string()
             }
             DevAction::ClearAllHostiles => {
                 let h = self.hostiles.len();
@@ -258,23 +261,23 @@ impl GameWorld {
                 self.campaigns.crypt_ruins.clear();
                 self.enemy_camps.clear();
                 self.projectiles.retain(|p| !matches!(p.target, crate::combat::CombatTarget::Citizen(_) | crate::combat::CombatTarget::Siege(_)));
-                format!("已清除场上 {h} 名敌军与 {c} 座敌方营地")
+                lang::trf("sim.dev_ops.cleared_field_enemy_enemy_enemy", &[format_args!("{h}"), format_args!("{c}")])
             }
             DevAction::SetWeather(w) => {
                 self.set_weather(w);
-                format!("已切换天气为：{}", w.label())
+                lang::trf("sim.dev_ops.toggled_weather", &[format_args!("{}", w.label())])
             }
             DevAction::SetSeason(s) => {
                 self.set_season(s);
-                format!("已切换季节为：{}", s.label())
+                lang::trf("sim.dev_ops.switched_season", &[format_args!("{}", s.label())])
             }
             DevAction::SetTimeOfDay(h) => {
                 self.set_time_of_day(h);
-                format!("已将时间调整至 {h:02.0}:00")
+                lang::trf("sim.dev_ops.time_adjusted", &[format_args!("{h:02.0}")])
             }
             DevAction::AdvanceOneDay => {
                 self.calendar.advance(24.0 * crate::calendar::SIM_SECONDS_PER_HOUR);
-                format!("已快进 1 天（当前第 {} 天）", self.calendar.total_day())
+                lang::trf("sim.dev_ops.quick_forward_day_current_day", &[format_args!("{}", self.calendar.total_day())])
             }
             DevAction::KillCitizenOrHeal(cid, heal) => {
                 if let Some(i) = self.citizens.iter().position(|c| c.id == cid) {
@@ -282,41 +285,38 @@ impl GameWorld {
                         self.restore_citizen_vitals(i);
                         let c = &mut self.citizens[i];
                         c.happiness = 95.0;
-                        format!("已满状态恢复居民 {}", c.name)
+                        lang::trf("sim.dev_ops.full_population_recovery", &[format_args!("{}", c.name)])
                     } else {
                         self.citizens[i].hp = 0.0;
                         crate::survival_tasks::collapse(self, i);
-                        format!("已使居民 {} 进入重伤倒地状态（用于测试急救）", self.citizens[i].name)
+                        lang::trf("sim.dev_ops.enabled_population_enter_seriously_injured", &[format_args!("{}", self.citizens[i].name)])
                     }
                 } else {
-                    format!("未找到居民 ID={cid}")
+                    lang::trf("sim.dev_ops.resident_id_found", &[format_args!("{cid}")])
                 }
             }
             DevAction::DumpWorldDiagnostics => {
                 let inv = self.town_inventory();
                 let nw = compute_town_net_worth(self);
                 let morale = compute_town_morale(self);
-                format!(
-                    "世界诊断快照 | 镇名={} Tier={} 净值={} 金币={} 士气={:.1} | 人口={} 敌军={} 敌营={} 建筑={} 家具={} 农田={} 牧场={} 野生动物={} 牲畜={} | 木={} 石={} 粮={} 纤={}",
-                    self.town_name,
-                    self.town_progression.tier,
-                    nw,
-                    self.gold,
-                    morale,
-                    self.citizens.len(),
-                    self.hostiles.len(),
-                    self.enemy_camps.len(),
-                    self.buildings.len(),
-                    self.furniture.len(),
-                    self.farm_zones.len(),
-                    self.pasture_zones.len(),
-                    self.wild_critters.len(),
-                    self.livestock.len(),
-                    inv.wood,
-                    inv.stone,
-                    inv.total_food(),
-                    inv.fiber,
-                )
+                lang::trf("sim.dev_ops.world_diagnosis_tier_net_value", &[format_args!("{}", self.town_name),
+                        format_args!("{}", self.town_progression.tier),
+                        format_args!("{}", nw),
+                        format_args!("{}", self.gold),
+                        format_args!("{:.1}", morale),
+                        format_args!("{}", self.citizens.len()),
+                        format_args!("{}", self.hostiles.len()),
+                        format_args!("{}", self.enemy_camps.len()),
+                        format_args!("{}", self.buildings.len()),
+                        format_args!("{}", self.furniture.len()),
+                        format_args!("{}", self.farm_zones.len()),
+                        format_args!("{}", self.pasture_zones.len()),
+                        format_args!("{}", self.wild_critters.len()),
+                        format_args!("{}", self.livestock.len()),
+                        format_args!("{}", inv.wood),
+                        format_args!("{}", inv.stone),
+                        format_args!("{}", inv.total_food()),
+                        format_args!("{}", inv.fiber)])
             }
         }
     }

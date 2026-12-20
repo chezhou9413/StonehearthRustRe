@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Area, Color32, Context, FontId, Id, Order, Pos2, Rect, RichText, Sense, Vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{GameWorld, PlayerCommand, QuestObjective};
@@ -80,9 +81,9 @@ pub fn draw_quest_feedback_banner(
     };
     if let Some(rows) = notices {
         let response = rows.row(ctx, tex, assets, Id::new("sh_quest_feedback_banner"), icon_path,
-            &banner.title, &banner.subtitle, is_warn, alpha, 1.0);
+            &lang::resolve_text(&banner.title), &lang::resolve_text(&banner.subtitle), is_warn, alpha, 1.0);
         if let Some(pos) = banner.focus_pos && response.on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("点击定位镜头").clicked() {
+            .on_hover_text(lang::tr("ui.quest_dialogs.click_location_lens")).clicked() {
             actions.focus_pos = Some(pos);
             actions.extra_sfx.push(SfxKind::UiFocus);
         }
@@ -130,7 +131,7 @@ pub fn draw_quest_feedback_banner(
             );
             let tp = ui.painter().with_clip_rect(text_clip);
             let avail_w = text_clip.width().max(1.0);
-            let title_w = tp.layout_no_wrap(banner.title.clone(), control_font(16.0), title_col).size().x;
+            let title_w = tp.layout_no_wrap(lang::resolve_text(&banner.title), control_font(16.0), title_col).size().x;
             let title_size = if title_w > avail_w { (16.0 * (avail_w / title_w)).clamp(11.0, 16.0) } else { 16.0 };
             let sub_col = Color32::from_rgba_unmultiplied(0xe8, 0xe0, 0xce, tx_a);
             let sub_w = tp.layout_no_wrap(banner.subtitle.clone(), FontId::proportional(11.8), sub_col).size().x;
@@ -139,7 +140,7 @@ pub fn draw_quest_feedback_banner(
                 &tp,
                 Pos2::new(text_clip.center().x, box_r.top() + 26.0),
                 Align2::CENTER_CENTER,
-                &banner.title,
+                &lang::resolve_text(&banner.title),
                 control_font(title_size),
                 title_col,
                 1.1,
@@ -148,7 +149,7 @@ pub fn draw_quest_feedback_banner(
                 &tp,
                 Pos2::new(text_clip.center().x, box_r.top() + 47.0),
                 Align2::CENTER_CENTER,
-                &banner.subtitle,
+                &lang::resolve_text(&banner.subtitle),
                 FontId::proportional(sub_size),
                 sub_col,
                 1.0,
@@ -156,7 +157,7 @@ pub fn draw_quest_feedback_banner(
             if let Some(fpos) = banner.focus_pos {
                 let btn_r = Rect::from_min_size(Pos2::new(box_r.right() - 86.0, box_r.top() + 20.0), Vec2::new(72.0, 26.0));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(btn_r));
-                if skin_button(&mut child, tex, assets, "定位镜头", btn_r.size(), false).clicked() {
+                if skin_button(&mut child, tex, assets, lang::tr("ui.quest_dialogs.positioning_camera"), btn_r.size(), false).clicked() {
                     actions.focus_pos = Some(fpos);
                     actions.extra_sfx.push(SfxKind::UiFocus);
                 }
@@ -230,7 +231,7 @@ pub fn draw_active_quest_dialog(
             assets,
             Rect::from_min_size(win_r.min + Vec2::new(14.0, 8.0), Vec2::new(win_r.width() - 28.0, 38.0)),
             close_r.left(),
-            &quest.title,
+            &lang::resolve_text(&quest.title),
             16.5,
         );
         if sh_close_button(ui, ctx, tex, assets, close_r) {
@@ -256,12 +257,12 @@ pub fn draw_active_quest_dialog(
                 }
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new(&quest.speaker_name)
+                        RichText::new(&lang::resolve_text(&quest.speaker_name))
                             .font(control_font(16.0))
                             .color(Color32::from_rgb(0xff, 0xc0, 0x00)),
                     );
                     ui.label(
-                        RichText::new(&quest.description)
+                        RichText::new(&lang::resolve_text(&quest.description))
                             .size(13.5)
                             .color(Color32::from_rgb(236, 228, 210)),
                     );
@@ -277,25 +278,27 @@ pub fn draw_active_quest_dialog(
                     let data = world.resources.vanilla.as_ref().unwrap();
                     let item = if khan {
                         if let Some(leader) = world.khan_leader(quest.owner) && world.hostile_in_view(leader) && !world.hostile_at_truce(leader) {
-                            ui.label(format!("首领生命值 {:.0} / {:.0}", leader.hp, leader.max_hp));
-                            quest_parties(ui, tex, assets, world, ui_state, owner, actions, leader.pos, Some(leader.id), "进攻首领");
+                            ui.label(lang::trf("ui.quest_dialogs.chief_s_life_value", &[format_args!("{:.0}", leader.hp), format_args!("{:.0}", leader.max_hp)]));
+                            quest_parties(ui, tex, assets, world, ui_state, owner, actions, leader.pos, Some(leader.id), lang::tr("ui.quest_dialogs.attack_chief"));
                         }
                         let gong = world.challenge_gong(quest.owner);
                         if let Some(id) = gong.and_then(|c| c.recipes[world.player_kingdom(quest.owner) as usize]) {
                             let recipe = data.recipes.get(id);
                             let parts = recipe.ingredients.iter().map(|i| format!("{} × {}", i.display_label, i.count))
-                                .collect::<Vec<_>>().join("、");
-                            ui.label(format!("铁匠 {} 级 · {}\n需要 {parts}", recipe.level_requirement, recipe.recipe_name));
-                            ui.label("可从狗头人弓手身上或上一级营地取得帽子。");
+                                .collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
+                            ui.label(lang::trf("ui.quest_dialogs.blacksmith_levels_yes", &[format_args!("{}", recipe.level_requirement),
+                                format_args!("{}", recipe.recipe_name),
+                                format_args!("{parts}")]));
+                            ui.label(lang::tr("ui.quest_dialogs.we_get_hats_doghead_archers"));
                         }
                         gong.map(|c| c.item)
                     } else {
                         let spec = &data.tribute.aftermath.invasion;
-                        ui.label(format!("山岳的视野有 {:.0} 格。让风铃位于开阔处，避开遮挡。", spec.sight));
+                        ui.label(lang::trf("ui.quest_dialogs.mountain_s_vision_grid_let", &[format_args!("{:.0}", spec.sight)]));
                         world.resources.find(&spec.chime)
                     };
                     if let Some(rid) = item && owner == 0 && world.installation_stock(owner, &world.resources.get(rid).uri) > 0
-                        && skin_button(ui, tex, assets, if khan { "摆放战锣" } else { "摆放山岳风铃" },
+                        && skin_button(ui, tex, assets, if khan { lang::tr("ui.quest_dialogs.turn_war_around") } else { lang::tr("ui.quest_dialogs.put_mountain_wind_bells") },
                             Vec2::new(154.0, 36.0), false).clicked()
                     {
                         let counts = world.available_fixture_counts(owner);
@@ -309,25 +312,25 @@ pub fn draw_active_quest_dialog(
                 }
                 QuestObjective::EndTitanstorm => {
                     ui.label(RichText::new(world.titan_progress()).font(control_font(15.0)).color(Color32::from_rgb(236, 156, 255)));
-                    ui.label("采集邪根或击杀触手削弱 10 点，营火与巨蜥各 8 点，狼 5 点，腐化居民 4 点，盗虫 2 点。巨弩命中削弱 100 点。");
+                    ui.label(lang::tr("ui.quest_dialogs.collecting_evil_roots_killing_tentacles"));
                 }
                 QuestObjective::DefeatCamp { camp_id, .. } => {
                     let g = world.visible_camp_guards(*camp_id);
                     let p = world.known_enemy_camps().find(|c| c.id == *camp_id).map_or(0, |c| c.alive_props());
                     if let Some((pos, minutes)) = world.scout_cage(*camp_id) {
-                        let clock = format!("狼群将在 {} 小时 {:02} 分后醒来", minutes / 60, minutes % 60);
+                        let clock = lang::trf("ui.quest_dialogs.wolves_will_hours_then_wake", &[format_args!("{}", minutes / 60), format_args!("{:02}", minutes % 60)]);
                         ui.label(RichText::new(clock).font(control_font(16.0)).color(Color32::from_rgb(255, 204, 93)));
-                        quest_parties(ui, tex, assets, world, ui_state, owner, actions, pos, None, "破笼");
+                        quest_parties(ui, tex, assets, world, ui_state, owner, actions, pos, None, lang::tr("ui.quest_dialogs.broken_cage"));
                         ui.add_space(6.0);
                     }
                     ui.label(
-                        RichText::new(format!("清剿目标 · 可见守军 {g} 名 · 营地建筑 {p} 处"))
+                        RichText::new(lang::trf("ui.quest_dialogs.clear_target_visible_guard_hearthlings", &[format_args!("{g}"), format_args!("{p}")]))
                             .font(control_font(15.0))
                             .color(Color32::from_rgb(255, 168, 92)),
                     );
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("击败全部守军并摧毁营地核心后，将自动判定讨伐成功并送达战利品！")
+                        RichText::new(lang::tr("ui.quest_dialogs.after_defeating_all_guards_destroying"))
                             .size(13.0)
                             .color(Color32::from_rgb(228, 220, 204)),
                     );
@@ -337,7 +340,7 @@ pub fn draw_active_quest_dialog(
                 QuestObjective::DispatchTimer { remaining_hours, total_hours, .. } => {
                     let frac = (1.0 - *remaining_hours / total_hours.max(1.0)).clamp(0.0, 1.0);
                     ui.label(
-                        RichText::new(format!("外派协作进行中：剩余 {remaining_hours:.1} / {total_hours:.0} 游戏小时"))
+                        RichText::new(lang::trf("ui.quest_dialogs.work_progress_field_collaboration_remaining", &[format_args!("{remaining_hours:.1}"), format_args!("{total_hours:.0}")]))
                             .font(control_font(15.0))
                             .color(Color32::from_rgb(0xff, 0xd0, 0x41)),
                     );
@@ -354,7 +357,7 @@ pub fn draw_active_quest_dialog(
                 }
                 QuestObjective::HuntHerd { remaining_hours, .. } => {
                     ui.label(
-                        RichText::new(format!("迁徙兽群仍在营地附近活动（剩余 {remaining_hours:.1} 小时）"))
+                        RichText::new(lang::trf("ui.quest_dialogs.diaspora_remains_active_near_camp", &[format_args!("{remaining_hours:.1}")]))
                             .font(control_font(15.0))
                             .color(Color32::from_rgb(0xff, 0xd0, 0x41)),
                     );
@@ -366,7 +369,7 @@ pub fn draw_active_quest_dialog(
         sh_clipped_child(ui, foot_r, |ui| {
             ui.horizontal(|ui| {
                 if let Some(fp) = quest_focus(world, quest)
-                    && skin_button(ui, tex, assets, "定位镜头", Vec2::new(108.0, 36.0), false).clicked()
+                    && skin_button(ui, tex, assets, lang::tr("ui.quest_dialogs.positioning_camera"), Vec2::new(108.0, 36.0), false).clicked()
                 {
                     actions.focus_pos = Some(glam::Vec3::from_array(fp));
                     actions.extra_sfx.push(SfxKind::UiFocus);
@@ -378,7 +381,7 @@ pub fn draw_active_quest_dialog(
                             tex,
                             assets,
                             "stonehearth/ui/common/images/cross.png",
-                            "放弃委托",
+                            lang::tr("ui.quest_dialogs.give_up_commission"),
                             Vec2::new(124.0, 36.0),
                             false,
                         )).inner;
@@ -405,7 +408,7 @@ fn quest_parties(ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase
             if !world.citizens.iter().any(|c| c.owner == owner && c.party == Some(idx)
                 && c.job.is_combat() && !c.is_incapacitated()) { continue; }
             available = true;
-            let label = format!("派{}{task}", party.name);
+            let label = lang::trf("ui.quest_dialogs.pie", &[format_args!("{}", party.name), format_args!("{task}")]);
             if skin_button(ui, tex, assets, &label, Vec2::new(150.0, 36.0), false).clicked() {
                 actions.player_commands.push(PlayerCommand::SetPartyOrder {
                     party_idx: idx, citizen_id: None, order_kind: 2, target_pos: pos, target_id,
@@ -417,7 +420,7 @@ fn quest_parties(ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase
                 actions.clicked_ui = true;
             }
         }
-        if !available { ui.label("先在战斗面板将可出战的士兵编入小队。"); }
+        if !available { ui.label(lang::tr("ui.quest_dialogs.let_s_start_battle_panel")); }
     });
 }
 

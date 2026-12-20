@@ -23,21 +23,21 @@
   "wall_heights": [4, 5, 6, 8],
   "default_wall_height": 6,
   "fixtures": {
-    "doors": { "title": "门和大门", "groups": [{ "category": "door", "label": "门" }] },
-    "windows": { "title": "窗户", "groups": [{ "category": "window", "label": "窗" }] },
+    "doors": { "title": "i18n(sh_core:rust.data.building.doors_gates)", "groups": [{ "category": "door", "label": "i18n(sh_core:rust.data.building.doors)" }] },
+    "windows": { "title": "i18n(sh_core:rust.data.building.window)", "groups": [{ "category": "window", "label": "i18n(sh_core:rust.data.building.windows)" }] },
     "furniture": {
-      "title": "家具与工坊",
+      "title": "i18n(sh_core:rust.data.building.furniture_workshops)",
       "groups": [
-        { "category": "workshops", "label": "工坊" },
-        { "category": "furniture", "label": "家具" },
-        { "category": "storage", "label": "储物" }
+        { "category": "workshops", "label": "i18n(sh_core:rust.data.building.workshops)" },
+        { "category": "furniture", "label": "i18n(sh_core:rust.data.building.furniture)" },
+        { "category": "storage", "label": "i18n(sh_core:rust.data.building.storage)" }
       ]
     },
     "decoration": {
-      "title": "装饰与照明",
+      "title": "i18n(sh_core:rust.data.building.decorations_lighting)",
       "groups": [
-        { "category": "decoration", "label": "装饰" },
-        { "category": "construction", "label": "建筑构件" }
+        { "category": "decoration", "label": "i18n(sh_core:rust.data.building.decorations)" },
+        { "category": "construction", "label": "i18n(sh_core:rust.data.building.building_components)" }
       ]
     }
   }

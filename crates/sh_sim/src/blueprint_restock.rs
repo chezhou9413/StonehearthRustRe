@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::BTreeMap;
 use sh_assets::building_template::BuildMaterial;
 use crate::{ConstructionPhase, ConstructionSite, CraftOrderMode, FixtureSupply, GameWorld, JobId, ResourceId};
@@ -234,19 +235,19 @@ impl GameWorld {
     //房主按当前的工地、库存和工坊空位结算，回执只说明实际排入的工单。
     pub fn restock_building(&mut self, owner: u8, site_id: u32, town: bool) -> Result<String, String> {
         if owner != 0 && !self.players.iter().any(|p| p.player_id == owner && p.is_camp_placed) {
-            return Err("请先完成落营".into());
+            return Err(lang::tr("sim.blueprint_restock.please_finish_camping_first").into());
         }
         let site = self.building(site_id).filter(|s| s.owner == owner)
-            .ok_or("未找到本城的工地")?;
-        if !site.can_restock() { return Err("该工地已不接受补单".into()); }
+            .ok_or(lang::tr("sim.blueprint_restock.site_found_town"))?;
+        if !site.can_restock() { return Err(lang::tr("sim.blueprint_restock.work_site_longer_receiving_payroll").into()); }
         let plan = self.restock_plan(site, town);
         let overflow: u32 = plan.shortfalls.iter().filter(|g| g.full.is_some()).map(|g| g.count).sum();
         if plan.orders.is_empty() {
-            return Err(if overflow > 0 { format!("队列已满，{overflow} 件未排入") }
-                else if plan.paused > 0 { format!("{} 件需要已暂停的工坊，请恢复后再补单", plan.paused) }
-                else if plan.manual > 0 { format!("仍有 {} 件需自行准备", plan.manual) }
-                else if plan.incoming + plan.moving > 0 { "已有工单和在途物资可补齐，无需重复下单".into() }
-                else { "当前库存已足够，无需补单".into() });
+            return Err(if overflow > 0 { lang::trf("sim.blueprint_restock.queue_full_committed_2", &[format_args!("{overflow}")]) }
+                else if plan.paused > 0 { lang::trf("sim.blueprint_restock.need_workshop_suspended_please_restore", &[format_args!("{}", plan.paused)]) }
+                else if plan.manual > 0 { lang::trf("sim.blueprint_restock.still_s_up_prepare_yourself", &[format_args!("{}", plan.manual)]) }
+                else if plan.incoming + plan.moving > 0 { lang::tr("sim.blueprint_restock.work_orders_materials_transit_filled").into() }
+                else { lang::tr("sim.blueprint_restock.existing_stock_sufficient_replenishments_require").into() });
         }
         let count = plan.orders.len();
         let mut batches = 0;
@@ -254,11 +255,11 @@ impl GameWorld {
             batches += self.enqueue_building_batches(owner, order.job, &order.recipe_id, order.batches);
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
-        let mut message = if town { format!("{} 座工地共追加 {count} 张工单（{batches} 批）", plan.sites) }
-            else { format!("已追加 {count} 张工单（{batches} 批）") };
-        if overflow > 0 { message.push_str(&format!(" · 队列已满，{overflow} 件未排入")); }
-        if plan.paused > 0 { message.push_str(&format!(" · 工坊暂停，{} 件未排入", plan.paused)); }
-        if plan.manual > 0 { message.push_str(&format!(" · 需自备 {} 件", plan.manual)); }
+        let mut message = if town { lang::trf("sim.blueprint_restock.additional_site_sheet_batch", &[format_args!("{}", plan.sites), format_args!("{count}"), format_args!("{batches}")]) }
+            else { lang::trf("sim.blueprint_restock.added_sheet_batch", &[format_args!("{count}"), format_args!("{batches}")]) };
+        if overflow > 0 { message.push_str(&lang::trf("sim.blueprint_restock.queue_full_committed", &[format_args!("{overflow}")])); }
+        if plan.paused > 0 { message.push_str(&lang::trf("sim.blueprint_restock.workshop_suspended_committed", &[format_args!("{}", plan.paused)])); }
+        if plan.manual > 0 { message.push_str(&lang::trf("sim.blueprint_restock.s_up_items", &[format_args!("{}", plan.manual)])); }
         Ok(message)
     }
 }

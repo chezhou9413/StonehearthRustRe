@@ -26,8 +26,8 @@
   "entity_data": {
     "stonehearth:catalog": {
       "is_item": true,
-      "display_name": "松鸦卡宾枪",
-      "description": "中程单发。黄铜护圈包着胡桃木枪身，兼顾火力与射速。 伤害 37，射程 31，穿甲 10%。需要枪手 2 级。",
+      "display_name": "i18n(gunner:rust.data.weapon.blue_jay_carbine)",
+      "description": "i18n(gunner:rust.data.weapon.single_shot_carbine_brass_guard)",
       "icon": "/gunner/icons/jay.png",
       "category": "weapons",
       "material_tags": [

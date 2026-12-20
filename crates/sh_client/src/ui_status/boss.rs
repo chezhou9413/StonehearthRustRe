@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, Painter, Rect, pos2, vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::GameWorld;
@@ -20,7 +21,7 @@ pub(super) fn draw(ctx: &Context, painter: &Painter, tex: &mut UiTextures, asset
     let rect = Rect::from_min_size(pos2(x.min(right - width), screen.top() + top + 6.0), vec2(width, 54.0));
     let painter = ctx.layer_painter(painter.layer_id()).with_clip_rect(rect);
     paint_gui_window(&painter, ctx, tex, assets, rect, 0.85);
-    let title = boss.custom_name.clone().unwrap_or_else(|| boss.kind.localized_label());
+    let title = boss.custom_name.as_deref().map(lang::resolve_text).unwrap_or_else(|| boss.kind.localized_label());
     paint_outlined_text(&painter, rect.center_top() + vec2(0.0, 14.0), Align2::CENTER_CENTER,
         &format!("⚔ {title}  ({:.0} / {:.0})", boss.hp.max(0.0), boss.max_hp),
         control_font(15.0), Color32::from_rgb(0xff, 0xc0, 0x00), 1.4);

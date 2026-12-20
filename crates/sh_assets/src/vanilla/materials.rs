@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -144,7 +145,7 @@ impl MaterialRegistry {
         let classes: Vec<_> = self.stockpile_groups.iter().flat_map(|group| &group.categories).take(63).collect();
         let inputs: Vec<_> = self.input_box_groups.iter().flat_map(|group| &group.categories).collect();
         if inputs.len() > u16::MAX as usize {
-            return Err(crate::error::AssetError::Definition("输入箱筛选目录超出指令可表示的 65535 项".into()));
+            return Err(crate::error::AssetError::Definition(lang::tr("assets.vanilla.enter_box_filter_directory_exceeding").into()));
         }
         for item in items {
             let meta = &mut item.meta;

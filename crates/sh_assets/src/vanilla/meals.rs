@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -70,7 +71,7 @@ pub struct MealRules {
 //标明缺失数据所在的原始字段，避免默认值掩盖错误补丁。
 fn number(doc: &Value, path: &str) -> Result<f32> {
     doc.pointer(path).and_then(Value::as_f64).map(|n| n as f32).filter(|n| n.is_finite())
-        .ok_or_else(|| AssetError::Definition(format!("进食定义缺少有效数值 {path}")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.food_definition_valid", &[format_args!("{path}")])))
 }
 
 impl MealRules {
@@ -80,27 +81,27 @@ impl MealRules {
         let nutrition: Nutrition = serde_json::from_value(constants["score"]["nutrition"].clone())
             .map_err(|source| AssetError::Json { uri: "stonehearth/data/constants.json#score.nutrition".into(), source })?;
         if nutrition.repeat_count == 0 || nutrition.simple_eating_score_cap > 100 || nutrition.hearty_threshold < 0.0 {
-            return Err(AssetError::Definition("营养评分的重复次数、每日得分上限或饱腹阈值不合理".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.unjustified_repetition_nutritional_score_ceiling").into()));
         }
         let food_thoughts = serde_json::from_value(constants["thoughts"]["food_quality"].clone())
             .map_err(|source| AssetError::Json { uri: "stonehearth/data/constants.json#thoughts.food_quality".into(), source })?;
         let [short, long] = behavior.calorie_interval_seconds;
         if short == 0 || short > long {
-            return Err(AssetError::Definition("sh_core:meals 的热量消耗间隔需要按升序填写正整数秒数".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.sh_core_meals_heat_consumption").into()));
         }
         for def in &resources.items {
             let Some(food) = &def.meta.food else { continue };
             if food.quality_tier > 6 {
-                return Err(AssetError::Definition(format!("{} 的食物口味等级 {} 超出 0 至 6", def.uri, food.quality_tier)));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.food_taste_level_beyond", &[format_args!("{}", def.uri), format_args!("{}", food.quality_tier)])));
             }
             if let Some(effect) = food.serving_effect.as_deref() && !matches!(effect, "fiddle" | "carry_pickup") {
-                return Err(AssetError::Definition(format!("{} 的食物容器分餐动作无效或不支持 {effect:?}", def.uri)));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.food_container_splits_invalid_supported", &[format_args!("{}", def.uri), format_args!("{effect:?}")])));
             }
         }
         let mut camp_food = Vec::new();
         for (key, uri) in &behavior.camp_food {
             let Some(id) = resources.find(uri).filter(|id| resources.get(*id).meta.food.is_some()) else {
-                return Err(AssetError::Definition(format!("sh_core:meals 营地餐食 {key} 指向无效食物 {uri}")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.sh_core_meals_camp_meals", &[format_args!("{key}"), format_args!("{uri}")])));
             };
             camp_food.push((key.clone(), id));
         }
@@ -109,7 +110,7 @@ impl MealRules {
             || !(0.0..=1.0).contains(&behavior.mealtime_threshold)
             || !(0.0..=1.0).contains(&behavior.recent_meal_discount)
             || !(0.0..=1.0 / 3.0).contains(&behavior.hunger_step) || behavior.hunger_step == 0.0 {
-            return Err(AssetError::Definition("sh_core:meals 的饥饿评分、地面用餐范围或动作次数无效".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.sh_core_meals_irresponsible_hunger").into()));
         }
         let personal = &human["entity_data"]["stonehearth:calories"];
         let threshold = |path: &str, key: &str| {
@@ -120,7 +121,7 @@ impl MealRules {
         let serving = registry.load_merged_json(vfs, "stonehearth/data/rigs/entities/humans/effects/fiddle.json")?;
         let serving_seconds = number(&serving, "/tracks/animation/response_frame")? / 30.0;
         if serving_seconds <= 0.0 {
-            return Err(AssetError::Definition("分餐动作的响应帧必须大于零".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.response_frame_split_action_must").into()));
         }
         let animation_seconds = [
             super::human_effect_seconds(vfs, registry, "eat")?,
@@ -142,7 +143,7 @@ impl MealRules {
             recent_hours: number(constants, "/food/EATEN_RECENTLY_WINDOW")? / 3600.0,
             thought_hours: constants["food"]["MEAL_TIME_WINDOW"].as_str()
                 .and_then(super::constants::parse_duration_hours)
-                .ok_or_else(|| AssetError::Definition("food.MEAL_TIME_WINDOW 用餐时长无效".into()))?,
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.food_meal_time_window_invalid").into()))?,
             preference_bonus: number(constants, "/food/PREFERRED_FOOD_BONUS")?,
             glutton_max: number(&glutton, "/attribute_modifiers/max_calories/multiply")?,
             glutton_burn: number(&glutton, "/attribute_modifiers/calorie_burn_multiplier/multiply")?,
@@ -153,7 +154,7 @@ impl MealRules {
             || rules.hourly_loss < 0.0 || rules.hourly_health_loss < 0.0 || rules.glutton_burn < 0.0 || rules.decay_per_hour < 0.0
             || rules.hours.iter().any(|h| !(0.0..24.0).contains(h)) || rules.recent_hours < 0.0
             || !rules.thought_hours.is_finite() || rules.thought_hours <= 0.0 || rules.preference_bonus <= 0.0 {
-            return Err(AssetError::Definition("居民热量上限、饥饿阈值、进食时间或倍率不合理".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.unjustified_maximum_population_calorie_hunger").into()));
         }
         Ok(rules)
     }
@@ -162,6 +163,6 @@ impl MealRules {
 impl ResourceCatalog {
     //各城使用同一份编译后的进食规则。
     pub fn meal_rules(&self) -> &MealRules {
-        &self.vanilla.as_ref().expect("进食规则尚未编译").constants.meals
+        &self.vanilla.as_ref().expect_text("assets.vanilla.food_rules_yet_compiled").constants.meals
     }
 }

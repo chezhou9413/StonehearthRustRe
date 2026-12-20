@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{Quat, Vec3};
 use sh_assets::vanilla::jobs::FlightSpec;
 use crate::combat::{CombatProjectile, CombatTarget};
@@ -98,13 +99,13 @@ impl GameWorld {
         if matches!(guard.response, Response::None | Response::Deflected(_)) { return; }
         let (actor, source) = match shot.target {
             CombatTarget::Citizen(id) => {
-                let i = self.spatial.battle_citizens.get(id).expect("已确认居民仍在场");
+                let i = self.spatial.battle_citizens.get(id).expect_text("sim.world_gameplay.s_confirmed_hearthlings_still_present");
                 if self.citizens[i].is_incapacitated() { return; }
                 let from = self.spatial.battle_hostiles.get(shot.shooter_id).map(|j| Vec3::from_array(self.hostiles[j].pos));
                 (Defender::Resident(i), from)
             }
             CombatTarget::Monster(id) => {
-                let j = self.spatial.battle_hostiles.get(id).expect("已确认怪物仍在场");
+                let j = self.spatial.battle_hostiles.get(id).expect_text("sim.world_gameplay.we_have_confirmation_monster_still");
                 if self.hostiles[j].hp <= 0.0 { return; }
                 let from = self.spatial.battle_citizens.get(shot.shooter_id).map(|i| self.citizens[i].pos);
                 (Defender::Enemy(j), from)
@@ -166,7 +167,7 @@ impl GameWorld {
                 let Some(root) = self.campaigns.titan.roots.iter_mut().find(|r| r.id == id) else { return };
                 (&mut root.hp, None)
             }
-            CombatTarget::Monster(_) | CombatTarget::Citizen(_) | CombatTarget::Wildlife { .. } => unreachable!("拆除目标必须是营地构件或邪根"),
+            CombatTarget::Monster(_) | CombatTarget::Citizen(_) | CombatTarget::Wildlife { .. } => unreachable!("{}", lang::tr("sim.world_gameplay.target_demolition_must_camp_component")),
         };
         if *hp <= 0.0 { return; }
         *hp = (*hp - damage).max(0.0);
@@ -176,7 +177,7 @@ impl GameWorld {
             let active = self.enemy_camps.len();
             let camp = if i < active { &self.enemy_camps[i] } else { &self.campaigns.crypt_ruins[i - active] };
             if camp.has_layout() {
-                let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+                let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.camp_needs_battle_data");
                 camp.set_camp_piece(&mut self.terrain, data, part, false);
             }
             let kind = camp.kind;
@@ -187,8 +188,8 @@ impl GameWorld {
             }
             match kind {
                 crate::CampKind::Ruin(color) => {
-                    let data = self.resources.vanilla.clone().expect("遗迹需要场景定义");
-                    let ruin = data.landmarks.entities[&color].ruin.as_ref().expect("遗迹需要对应地标");
+                    let data = self.resources.vanilla.clone().expect_text("sim.world_gameplay.monuments_need_defined_scenery");
+                    let ruin = data.landmarks.entities[&color].ruin.as_ref().expect_text("sim.world_gameplay.monuments_need_matched_mark");
                     if let Some(loot) = &ruin.loot {
                         let owner = self.citizens.iter().find(|c| c.id == attacker).map(|c| c.owner)
                             .or_else(|| self.furniture.iter().find(|f| f.id == attacker).map(|f| f.owner));

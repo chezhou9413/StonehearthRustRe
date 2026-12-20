@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -128,7 +129,7 @@ impl TraitsAndThoughtsCatalog {
             let modifier = |path: &str, multiplier: bool| -> Result<f32> {
                 let Some(raw) = tdoc.pointer(path) else { return Ok(if multiplier { 1.0 } else { 0.0 }) };
                 raw.as_f64().map(|n| n as f32).filter(|n| n.is_finite() && (!multiplier || *n > 0.0))
-                    .ok_or_else(|| AssetError::Definition(format!("{uri} 的 {path} 需要有限数值，速度倍率必须大于零")))
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_limited_number_required_speed", &[format_args!("{uri}"), format_args!("{path}")])))
             };
             let baseline_happiness_add = modifier("/attribute_modifiers/baseline_happiness_modifier/add", false)?;
             let pressure_add = modifier("/attribute_modifiers/happiness_pressure_modifier/add", false)?;
@@ -136,7 +137,7 @@ impl TraitsAndThoughtsCatalog {
             let speed_modifier = modifier("/data/speed_modifier", true)?;
             let passion_job = if let Some(raw) = tdoc.pointer("/data/job_uri") {
                 let job = raw.as_str().and_then(|id| jobs.by_kingdom.iter().find_map(|book| book.get(id)))
-                    .ok_or_else(|| AssetError::Definition(format!("{uri} 的职业 {raw} 不存在")))?;
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.occupations_does_exist", &[format_args!("{uri}"), format_args!("{raw}")])))?;
                 display_name = display_name.replace("[str(i18n_data.passion_job)]", &job.display_name);
                 description = description.replace("[str(i18n_data.passion_job)]", &job.display_name);
                 Some(job.job_alias.clone())

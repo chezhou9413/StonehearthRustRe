@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod report;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod sampling;
@@ -57,22 +58,22 @@ impl Monitor {
     //只有玩家点击采集才会创建文件、开启计时和解析函数符号。
     fn start(&mut self, gpu: &str) -> Result<(), String> {
         let path = filename("jsonl");
-        let file = File::create_new(&path).map_err(|e| format!("无法创建 {}，{e}", path.display()))?;
+        let file = File::create_new(&path).map_err(|e| lang::trf("client.profiler.unable_create", &[format_args!("{}", path.display()), format_args!("{e}")]))?;
         let mut report = Report {
             version: env!("CARGO_PKG_VERSION"), gpu: gpu.to_owned(),
             timeline: path.file_name().unwrap().to_string_lossy().into_owned(),
-            notes: "区间耗时含子调用。self_ms 扣除同线程已计时的子调用。并行时长不能相加推算帧长。主线程采样显示命中数和估算时长。Low 取最慢的相应比例帧数向上取整，除以这些帧的总秒数。逐帧间隔和水石计时使用纳秒。水石按实体编号和坐标拆分，drain 表示抽水，visited 统计搜索处理的格数。", ..Default::default()
+            notes: lang::tr("client.profiler.time_consuming_range_called_self"), ..Default::default()
         };
         #[cfg(all(windows, target_arch = "x86_64"))]
         let sampler = match sampling::Sampler::start() {
             Ok(s) => Some(s),
-            Err(e) => { log::error!("无法启动函数采样，{e}"); report.sampling_error = Some(e); None }
+            Err(e) => { log::error!("{}", lang::trf("client.profiler.could_start_function_sampling", &[format_args!("{e}")])); report.sampling_error = Some(e); None }
         };
         let now = Instant::now();
         self.run = Some(Box::new(Recording { frames: Frames::default(), recent: Frames::default(), totals: Batch::default(),
             frame_times_ns: Vec::new(), names: HashMap::new(), samples: HashMap::new(), last: now, interval: now, stream: BufWriter::new(file),
             #[cfg(all(windows, target_arch = "x86_64"))] sampler }));
-        self.message = format!("正在持续写入 logs/{}", report.timeline);
+        self.message = lang::trf("client.profiler.writing_ongoing_basis_logs", &[format_args!("{}", report.timeline)]);
         self.latest = Summary::default();
         self.history.clear();
         self.report = report;
@@ -90,9 +91,9 @@ impl Monitor {
             serde_json::to_writer_pretty(&mut file, &self.report)?;
             file.flush()
         };
-        write().map_err(|e| format!("性能报告导出失败，{e}"))?;
-        log::info!("已导出性能报告 {}", path.display());
-        self.message = format!("已导出 logs/{}", path.file_name().unwrap().to_string_lossy());
+        write().map_err(|e| lang::trf("client.profiler.performance_report_export_failed", &[format_args!("{e}")]))?;
+        log::info!("{}", lang::trf("client.profiler.exported_performance_report", &[format_args!("{}", path.display())]));
+        self.message = lang::trf("client.profiler.exported_logs", &[format_args!("{}", path.file_name().unwrap().to_string_lossy())]);
         Ok(())
     }
 
@@ -110,7 +111,7 @@ impl Monitor {
             self.message = e;
             log::error!("{}", self.message);
         }
-        self.between_frames = profile::system("帧间等待与窗口事件");
+        self.between_frames = profile::system("client.profiler.frame_waiting_window_events");
     }
 
     //退出游戏时也提交不足一秒的尾段。
@@ -140,7 +141,7 @@ impl Monitor {
         if action.is_none() && (now - run.interval).as_secs() == 0 { return Ok(()); }
         if action == Some(Action::Stop) { profile::enable(false); }
         //汇总发生在本帧计时结束之后，耗时归到下一个采样区间。
-        let _aggregate = profile::system("分析器汇总与写盘");
+        let _aggregate = profile::system("client.profiler.analyser_summary_writing_disk");
         let batch = profile::collect();
         run.totals.merge(&batch);
         #[cfg(all(windows, target_arch = "x86_64"))]
@@ -169,7 +170,7 @@ impl Monitor {
             .and_then(|()| run.stream.write_all(b"\n")).and_then(|()| run.stream.flush()) {
             profile::enable(false);
             self.run = None;
-            return Err(format!("时间线写入失败，已停止采集，{err}"));
+            return Err(lang::trf("client.profiler.timeline_writing_failed_collection_stopped", &[format_args!("{err}")]));
         }
         run.recent = Frames::default();
         run.frame_times_ns.clear();
@@ -183,7 +184,7 @@ impl Monitor {
     fn open_folder(&mut self) {
         let dir = logger::log_path().parent().unwrap();
         if let Err(e) = fs::create_dir_all(dir).and_then(|_| std::process::Command::new("explorer.exe").arg(dir).spawn()) {
-            self.message = format!("无法打开报告目录，{e}");
+            self.message = lang::trf("client.profiler.unable_open_report_directory", &[format_args!("{e}")]);
             log::error!("{}", self.message);
         }
     }

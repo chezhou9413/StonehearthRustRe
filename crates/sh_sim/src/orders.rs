@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::BTreeMap;
 
 use glam::{IVec3, Vec3};
@@ -81,7 +82,7 @@ impl GameWorld {
 
     //驻防工具、守卫和牧师都以旗帜所在格为中心，向四边各延伸相同格数。
     pub fn defense_radius(&self) -> i32 {
-        self.resources.vanilla.as_ref().expect("驻防需要战斗规则").constants.battle.defense_radius
+        self.resources.vanilla.as_ref().expect_text("sim.orders.we_need_rules_engagement").constants.battle.defense_radius
     }
 
     //按地面投影计算越界距离的平方，不因岗楼或坡地的高度把同一防区切开。

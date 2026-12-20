@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align, Context, Layout, Rect, ScrollArea, UiBuilder, pos2, vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::{available_languages, set_language, t};
@@ -54,7 +55,7 @@ pub fn draw_settings_window(
                         match state.settings_tab {
                             SettingsTab::Graphics => {
                                 ui.heading(t("ui.settings.tab_graphics"));
-                                ui.label("界面比例");
+                                ui.label(lang::tr("ui.settings.ui_scale"));
                                 ui.horizontal_wrapped(|ui| {
                                     for percent in [75, 90, 100, 110, 125, 150] {
                                         if skin_button(
@@ -72,44 +73,44 @@ pub fn draw_settings_window(
                                     }
                                 });
                                 ui.horizontal_wrapped(|ui| {
-                                    checkbox(ui, tex, assets, "实时阴影", &mut draft.shadows_enabled);
-                                    checkbox(ui, tex, assets, "环境光遮蔽", &mut draft.ssao);
-                                    checkbox(ui, tex, assets, "泛光", &mut draft.bloom);
-                                    checkbox(ui, tex, assets, "抗锯齿", &mut draft.smaa);
+                                    checkbox(ui, tex, assets, lang::tr("ui.settings.real_time_shadows"), &mut draft.shadows_enabled);
+                                    checkbox(ui, tex, assets, lang::tr("ui.settings.ambient_occlusion"), &mut draft.ssao);
+                                    checkbox(ui, tex, assets, lang::tr("ui.settings.bloom"), &mut draft.bloom);
+                                    checkbox(ui, tex, assets, lang::tr("ui.settings.anti_aliasing"), &mut draft.smaa);
                                 });
-                                checkbox(ui, tex, assets, "无边框全屏", &mut draft.fullscreen);
-                                checkbox(ui, tex, assets, "显示帧率与渲染统计", &mut draft.show_perf_hud);
-                                ui.label("始终显示区域边界");
+                                checkbox(ui, tex, assets, lang::tr("ui.settings.borderless_fullscreen"), &mut draft.fullscreen);
+                                checkbox(ui, tex, assets, lang::tr("ui.settings.show_frame_rate_rendering_stats"), &mut draft.show_perf_hud);
+                                ui.label(lang::tr("ui.settings.always_show_zone_borders"));
                                 for (label, enabled) in [
-                                    ("挖掘区", &mut draft.zone_visibility.mining),
-                                    ("农田", &mut draft.zone_visibility.farms),
-                                    ("存储区", &mut draft.zone_visibility.stockpiles),
-                                    ("牧场", &mut draft.zone_visibility.pastures),
-                                    ("捕猎区", &mut draft.zone_visibility.trapping),
+                                    (lang::tr("ui.settings.mining_zones"), &mut draft.zone_visibility.mining),
+                                    (lang::tr("ui.settings.farm"), &mut draft.zone_visibility.farms),
+                                    (lang::tr("ui.settings.stockpiles"), &mut draft.zone_visibility.stockpiles),
+                                    (lang::tr("ui.settings.pasture"), &mut draft.zone_visibility.pastures),
+                                    (lang::tr("ui.settings.trapping_grounds"), &mut draft.zone_visibility.trapping),
                                 ] { checkbox(ui, tex, assets, label, enabled); }
                             }
                             SettingsTab::Audio => {
                                 ui.heading(t("ui.settings.tab_audio"));
                                 let mut preview = false;
                                 for (value, label) in [
-                                    (&mut draft.master_volume, "主音量"),
-                                    (&mut draft.music_volume, "音乐"),
-                                    (&mut draft.sfx_volume, "音效"),
+                                    (&mut draft.master_volume, lang::tr("ui.settings.master_volume")),
+                                    (&mut draft.music_volume, lang::tr("ui.settings.music")),
+                                    (&mut draft.sfx_volume, lang::tr("ui.settings.sound_effects")),
                                 ] {
                                     preview |= slider(ui, label, value, 0.0..=1.0, 0.01, |v| {
                                         format!("{:.0}%", v * 100.0)
                                     })
                                     .changed();
                                 }
-                                preview |= checkbox(ui, tex, assets, "静音", &mut draft.muted).changed();
+                                preview |= checkbox(ui, tex, assets, lang::tr("ui.settings.mute"), &mut draft.muted).changed();
                                 if preview {
                                     audio.apply_settings(&draft);
                                 }
-                                if skin_button(ui, tex, assets, "试听音效", vec2(130.0, 48.0), false).clicked()
+                                if skin_button(ui, tex, assets, lang::tr("ui.settings.preview_sound"), vec2(130.0, 48.0), false).clicked()
                                 {
                                     actions.test_audio = true;
                                 }
-                                ui.label(format!("当前配乐　{}", audio.current_bgm_label()));
+                                ui.label(lang::trf("ui.settings.now_playing", &[format_args!("{}", audio.current_bgm_label())]));
                             }
                             SettingsTab::System => {
                                 ui.heading(t("ui.settings.tab_system"));
@@ -178,22 +179,22 @@ pub fn draw_settings_window(
                             }
                             SettingsTab::Gameplay => {
                                 ui.heading(t("ui.settings.tab_gameplay"));
-                                checkbox(ui, tex, assets, "开工时自动向工坊下单", &mut draft.building_auto_queue_crafters);
-                                checkbox(ui, tex, assets, "居民倒地时自动呼叫救援", &mut draft.auto_rescue)
-                                    .on_hover_text("仅影响之后倒地的居民。选中伤员可单独呼叫或取消救援。");
-                                ui.label("按整张图纸追加可制作的门窗、家具和建材订单，不扣除库存和已排工单。关闭后保留已有订单。");
+                                checkbox(ui, tex, assets, lang::tr("ui.settings.order_workshop_items_when_construction"), &mut draft.building_auto_queue_crafters);
+                                checkbox(ui, tex, assets, lang::tr("ui.settings.automatically_call_rescue_when_hearthling"), &mut draft.auto_rescue)
+                                    .on_hover_text(lang::tr("ui.settings.applies_hearthlings_who_fall_after"));
+                                ui.label(lang::tr("ui.settings.orders_all_craftable_doors_windows"));
                                 ui.add_space(12.0);
                                 checkbox(ui, tex, assets, &t("ui.settings.reduced_notifications"), &mut draft.reduced_notifications);
                                 ui.label(t("ui.settings.reduced_notifications_tip"));
                                 ui.add_space(12.0);
-                                ui.label("默认开局人口");
+                                ui.label(lang::tr("ui.settings.starting_population"));
                                 ui.horizontal_wrapped(|ui| {
                                     for count in [5, 20, 50] {
                                         if skin_button(
                                             ui,
                                             tex,
                                             assets,
-                                            &format!("{count} 人"),
+                                            &lang::trf("ui.settings.hearthlings", &[format_args!("{count}")]),
                                             vec2(80.0, 42.0),
                                             draft.default_colony_scale == count,
                                         )
@@ -207,30 +208,30 @@ pub fn draw_settings_window(
                             SettingsTab::Controls => {
                                 ui.heading(t("ui.settings.tab_controls"));
                                 for (value, label) in [
-                                    (&mut draft.camera_pan_speed, "平移灵敏度"),
-                                    (&mut draft.camera_rot_speed, "旋转灵敏度"),
-                                    (&mut draft.camera_zoom_speed, "缩放灵敏度"),
+                                    (&mut draft.camera_pan_speed, lang::tr("ui.settings.pan_sensitivity")),
+                                    (&mut draft.camera_rot_speed, lang::tr("ui.settings.rotation_sensitivity")),
+                                    (&mut draft.camera_zoom_speed, lang::tr("ui.settings.zoom_sensitivity")),
                                 ] {
                                     slider(ui, label, value, 0.4..=2.2, 0.1, |v| format!("{v:.1}×"));
                                 }
                                 controls::draw(ui, tex, assets, &mut draft, state, actions);
                                 egui::Grid::new("map_bindings").spacing(vec2(30.0, 8.0)).show(ui, |ui| {
                                     for (label, key) in [
-                                        ("平移", "W A S D / 方向键"),
-                                        ("旋转", "按住鼠标右键 / Q E"),
-                                        ("自定义挖掘", "N"),
-                                        ("调节挖掘宽度", "Shift + 滚轮"),
-                                        ("调节挖掘深度", "Alt + 滚轮 / [ ]"),
-                                        ("划定区域", "Z"),
-                                        ("减去挖掘范围", "Ctrl + 拖选"),
-                                        ("切换建筑视图", "V"),
-                                        ("切换地下视图", "X"),
-                                        ("切换地层剖面", "\\"),
-                                        ("调节地层高度", "[ ] 每次五格，Ctrl + [ ] 每次一格"),
-                                        ("查看日志", "F11"),
-                                        ("性能分析", "Ctrl+F11"),
-                                        ("开发者模式", "F12"),
-                                        ("选择 / 退出当前工具", "鼠标右键 / Esc"),
+                                        (lang::tr("ui.settings.pan"), lang::tr("ui.settings.w_s_d_arrow_keys")),
+                                        (lang::tr("ui.settings.rotate"), lang::tr("ui.settings.hold_right_mouse_button_q")),
+                                        (lang::tr("ui.settings.custom_mining"), "N"),
+                                        (lang::tr("ui.settings.adjust_mining_width"), lang::tr("ui.settings.shift_wheel")),
+                                        (lang::tr("ui.settings.adjust_mining_depth"), lang::tr("ui.settings.alt_wheel")),
+                                        (lang::tr("ui.settings.mark_zone"), "Z"),
+                                        (lang::tr("ui.settings.remove_mining_zone"), lang::tr("ui.settings.ctrl_drag")),
+                                        (lang::tr("ui.settings.toggle_building_view"), "V"),
+                                        (lang::tr("ui.settings.toggle_underground_view"), "X"),
+                                        (lang::tr("ui.settings.toggle_slice_view"), "\\"),
+                                        (lang::tr("ui.settings.adjust_slice_height"), lang::tr("ui.settings.blocks_ctrl_block")),
+                                        (lang::tr("ui.settings.view_log"), "F11"),
+                                        (lang::tr("ui.settings.profiler"), "Ctrl+F11"),
+                                        (lang::tr("ui.settings.developer_mode_label"), "F12"),
+                                        (lang::tr("ui.settings.select_exit_current_tool"), lang::tr("ui.settings.right_click_esc")),
                                     ] {
                                         ui.label(label);
                                         ui.label(key);
@@ -251,7 +252,7 @@ pub fn draw_settings_window(
                 row.spacing_mut().item_spacing.x = 5.0;
                 cancel = skin_button(&mut row, tex, assets, &t("ui.settings.cancel"), button_size, false).clicked();
                 apply = skin_button(&mut row, tex, assets, &t("ui.settings.ok"), button_size, false).clicked();
-                if skin_button(&mut row, tex, assets, "恢复默认", button_size, false).clicked() {
+                if skin_button(&mut row, tex, assets, lang::tr("ui.settings.restore_defaults"), button_size, false).clicked() {
                     draft = GameSettings::default();
                     set_language(&draft.language);
                     state.hotkey_capturing = None;
@@ -290,6 +291,10 @@ pub fn draw_settings_window(
     let dismiss = response.is_top_modal && response.should_close();
     controls::dialog(ctx, tex, assets, &mut draft, state, actions);
     if apply {
+        //物品、建筑和职业名称在内容加载时编译，等新目录就绪后再保存语言。
+        if settings.language != draft.language {
+            actions.change_language = Some(std::mem::replace(&mut draft.language, settings.language.clone()));
+        }
         *settings = draft;
         actions.save_settings = true;
     } else if !(cancel || response.inner || dismiss) {

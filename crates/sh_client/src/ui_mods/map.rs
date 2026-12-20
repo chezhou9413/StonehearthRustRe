@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, FontId, Stroke};
 use glam::{IVec3, Mat4, Vec3};
 use sh_sim::PlayerCommand;
@@ -52,11 +53,11 @@ impl Picker {
         let screen = ctx.screen_rect();
         let painter = ctx.layer_painter(egui::LayerId::background());
         let hint = match self.mode {
-            Mode::Point => "左键选择位置",
-            Mode::Area => "依次选择矩形两个对角",
-            Mode::Route => "左键添加路线点 · 退格撤回 · 回车提交",
+            Mode::Point => lang::tr("ui.mods.left_click_choose_location"),
+            Mode::Area => lang::tr("ui.mods.select_two_opposite_corners"),
+            Mode::Route => lang::tr("ui.mods.left_click_add_waypoint_backspace"),
         };
-        let text = format!("{hint} · 右键取消  （{}）", self.cells.len());
+        let text = lang::trf("ui.mods.right_click_cancel", &[format_args!("{hint}"), format_args!("{}", self.cells.len())]);
         let pos = screen.center_top() + egui::vec2(0., 82.);
         let color = Color32::from_rgb(255, 220, 108);
         let galley = painter.layout_no_wrap(text, FontId::proportional(16.), color);

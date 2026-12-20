@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+use sh_assets::i18n::{self as lang, ExpectText as _};
 mod app;
 mod frame_time;
 mod activity_overlays;
@@ -103,15 +104,17 @@ fn main() -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     let cli = AssetPaths::take_game_assets_arg(&mut args);
     let project_root = resolve_project_root(&args);
+    let settings = settings::GameSettings::load(&project_root);
+    sh_assets::i18n::bootstrap(&project_root, &settings.language);
     let _log = sh_assets::logger::init_logger(&project_root, false);
-    log::info!("项目根目录 {}", project_root.display());
+    log::info!("{}", lang::trf("client.main.project_root", &[format_args!("{}", project_root.display())]));
     let paths = cli.and_then(|cli| AssetPaths::resolve(project_root, cli))
         .inspect_err(|e| log::error!("{e}")).map_err(|e| e.to_string())?;
 
-    let event_loop = EventLoop::new().expect("创建事件循环失败");
+    let event_loop = EventLoop::new().expect_text("client.main.could_create_event_loop");
     event_loop.set_control_flow(ControlFlow::Poll);
 
-    let mut app = GameApp::new(paths);
-    event_loop.run_app(&mut app).expect("主循环运行异常");
+    let mut app = GameApp::new(paths, settings);
+    event_loop.run_app(&mut app).expect_text("client.main.main_loop_failed");
     Ok(())
 }

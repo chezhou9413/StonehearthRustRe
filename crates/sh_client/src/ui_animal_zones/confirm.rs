@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{Choice, Zone, UiActions, UiState, UiTextures, skin};
 use crate::ui_game_skin::{SkinButtonStyle, fitted_modal, skin_button_variant, window_content};
 use egui::{Context, Rect, pos2, vec2};
@@ -21,9 +22,9 @@ impl Change {
         if zone.current != self.current { return; }
         let (question, action) = if let Some(next) = self.next {
             let Some(choice) = choices.iter().find(|c| c.value == next && !c.locked) else { return };
-            (format!("确定改养「{}」吗？", choice.name), "换养")
+            (lang::trf("ui.animal_zones.make_sure_re_good_mood", &[format_args!("{}", choice.name)]), lang::tr("ui.animal_zones.replacement"))
         } else {
-            (format!("确定移除「{}」吗？", zone.title), "移除")
+            (lang::trf("ui.animal_zones.confirm_remove_i_m_sure", &[format_args!("{}", zone.title)]), lang::tr("ui.animal_zones.remove"))
         };
         let size = vec2(468.0, 244.0);
         let (mut cancel, mut accept) = (false, false);
@@ -38,7 +39,7 @@ impl Change {
                 });
                 let button = |x| Rect::from_min_size(pos2(body.center().x + x, body.bottom() - 44.0), vec2(142.0, 44.0));
                 skin::region(ui, button(-148.0), |ui| {
-                    cancel = skin_button_variant(ui, tex, assets, "取消", button(0.0).size(), SkinButtonStyle::Metal).clicked();
+                    cancel = skin_button_variant(ui, tex, assets, lang::tr("ui.animal_zones.cancel"), button(0.0).size(), SkinButtonStyle::Metal).clicked();
                 });
                 skin::region(ui, button(6.0), |ui| {
                     accept = skin_button_variant(ui, tex, assets, action, button(0.0).size(), SkinButtonStyle::Warn).clicked();

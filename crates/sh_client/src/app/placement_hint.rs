@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{FurniturePreview, RunningState, ToolMode};
 use egui::{Color32, Context, FontId, LayerId, Pos2, Rect, vec2};
 
@@ -16,14 +17,14 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
         let Some(ghost) = state.template_preview.as_ref().and_then(|p| p.drawing()) else { return (None, None) };
         let bp = ghost.bp;
         let angle = ui.placement_rot_steps.rem_euclid(4) * 90;
-        let floor = if bp.sunk_floor { " · 下沉" } else { "" };
+        let floor = if bp.sunk_floor { lang::tr("client.app.sink") } else { "" };
         let title = format!("{}  {}×{} · {angle}°{floor}", bp.display_name, bp.size.x, bp.size.z);
         let hint = if let Some(reason) = &ui.blueprint_problem {
             (format!("{title}\n{reason}"), Color32::LIGHT_RED)
         } else if state.pending_blueprint.is_some() {
-            (format!("{title}\n等待房主确认"), attention)
+            (lang::trf("client.app.waiting_confirmation_owner", &[format_args!("{title}")]), attention)
         } else if ui.template_adjusted {
-            (format!("{title}\n已贴边调整位置"), attention)
+            (lang::trf("client.app.pasted_repositioning", &[format_args!("{title}")]), attention)
         } else { (title, ready) };
         return (None, Some(hint));
     }
@@ -45,8 +46,8 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
         let entry = catalog.get(id);
         let angle = (f.yaw.to_degrees().round() as i32).rem_euclid(360);
         let action = match tool {
-            ToolMode::MoveFurniture(_) => "搬迁 ",
-            ToolMode::MovePlant(_) => "移栽 ",
+            ToolMode::MoveFurniture(_) => lang::tr("client.app.relocation"),
+            ToolMode::MovePlant(_) => lang::tr("client.app.deplanting"),
             _ => "",
         };
         let mut title = format!("{action}{}  {angle}°", entry.display_name);
@@ -58,7 +59,7 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
         if let Some(reason) = f.problem {
             (format!("{title}\n{reason}"), Color32::LIGHT_RED)
         } else if !draft && !state.pending_placements.is_empty() {
-            (format!("{title}\n{} 件待确认", state.pending_placements.len()), attention)
+            (lang::trf("client.app.confirmed", &[format_args!("{title}"), format_args!("{}", state.pending_placements.len())]), attention)
         } else { (title, ready) }
     });
     (Some(f), hint)

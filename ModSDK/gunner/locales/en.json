@@ -1,0 +1,89 @@
+{
+  "info": {
+    "description": "Promote a level 2 Footman with a Copper Sparrow Pistol. Blacksmiths can craft four firearms. Gunners have their own uniforms, shooting animations, combat records and Take Aim ability.",
+    "name": "Copperwing Patrol · Gunner"
+  },
+  "rust": {
+    "bindings": {
+      "gunner_combat_record": "Gunner · Combat Record",
+      "fire_orders": "Fire Orders"
+    },
+    "data": {
+      "coat": {
+        "copperwing_patrol_coat": "Copperwing Patrol Coat"
+      },
+      "combat": {
+        "take_aim": "Take Aim"
+      },
+      "echo": {
+        "echo_repeater": "Echo Repeater",
+        "fires_two_rounds_each_own": "Fires two rounds, each with its own hit and armor check. Best against light armor. Damage 25 × 2, range 29, armor penetration 12%. Requires Gunner level 3.",
+        "first_shot_startles_crows_second": "The first shot startles the crows. The second drowns them out."
+      },
+      "falcon": {
+        "hawkeye_long_rifle": "Hawkeye Long Rifle",
+        "slow_aim_reload_hits_hard": "Slow to aim and reload, but hits hard at long range and pierces heavy armor. Damage 66, range 42, armor penetration 32%. Requires Gunner level 5.",
+        "distance_outpost_every_boundary_stone": "The distance from the outpost to every boundary stone is engraved inside the scope cap."
+      },
+      "gunner": {
+        "gunner": "Gunner",
+        "sentry": "Sentry",
+        "take_aim": "Take Aim",
+        "ranged_soldier_who_supports_front": "A ranged soldier who supports the front line. Take Aim and choose a firearm to suppress lightly armored enemies or pierce heavy armor.",
+        "requires_level_footman_copper_sparrow": "Requires a level 2 Footman and a Copper Sparrow Pistol made by a Blacksmith.",
+        "deal_more_damage_seconds_toggle": "Deal 25% more damage for 6 seconds. Toggle automatic use on the character sheet.",
+        "patrol_gunner": "Patrol Gunner",
+        "calibrated_sights": "Calibrated Sights",
+        "adds_blocks_range_unlocks_blue": "Adds 3 blocks of range and unlocks the Blue Jay Carbine.",
+        "musketeer": "Musketeer",
+        "volley_drill": "Volley Drill",
+        "increases_base_weapon_damage_unlocks": "Increases base weapon damage by 10% and unlocks the Echo Repeater.",
+        "elite_musketeer": "Elite Musketeer",
+        "armor_piercing_rounds": "Armor-Piercing Rounds",
+        "ignores_target_armor_stacks_weapon": "Ignores 10% of the target’s armor. Stacks with the weapon’s armor penetration.",
+        "hawkeye": "Hawkeye",
+        "high_ground": "High Ground",
+        "adds_another_blocks_range_unlocks": "Adds another 4 blocks of range and unlocks the Hawkeye Long Rifle.",
+        "copperwing_sharpshooter": "Copperwing Sharpshooter",
+        "decisive_shot": "Decisive Shot",
+        "deal_more_damage_enemies_below": "Deal 25% more damage to enemies at or below 30% health."
+      },
+      "hat": {
+        "red_feather_tricorne": "Red Feather Tricorne"
+      },
+      "jay": {
+        "blue_jay_carbine": "Blue Jay Carbine",
+        "single_shot_carbine_brass_guard": "A single-shot carbine with a brass guard and walnut stock. Balances power and speed at medium range. Damage 37, range 31, armor penetration 10%. Requires Gunner level 2.",
+        "forest_patrols_carve_blue_feather": "Forest patrols carve a blue feather into the stock."
+      },
+      "recipes": {
+        "copperwing_firearms": "Copperwing Firearms"
+      },
+      "sparrow": {
+        "copper_sparrow_pistol": "Copper Sparrow Pistol",
+        "gunner_promotion_talisman_light_quick": "The Gunner’s promotion talisman. Light and quick to draw in a narrow alley. Damage 29, range 23, armor penetration 0%. Requires Footman level 2.",
+        "copper_sparrow_perched_trigger_one": "With a copper sparrow perched on the trigger, no one slips by unnoticed."
+      },
+      "weapon": {
+        "echo_repeater": "Echo Repeater",
+        "fires_two_rounds_each_own": "Fires two rounds, each with its own hit and armor check. Best against light armor. Damage 25 × 2, range 29, armor penetration 12%. Requires Gunner level 3.",
+        "hawkeye_long_rifle": "Hawkeye Long Rifle",
+        "slow_aim_reload_hits_hard": "Slow to aim and reload, but hits hard at long range and pierces heavy armor. Damage 66, range 42, armor penetration 32%. Requires Gunner level 5.",
+        "blue_jay_carbine": "Blue Jay Carbine",
+        "single_shot_carbine_brass_guard": "A single-shot carbine with a brass guard and walnut stock. Balances power and speed at medium range. Damage 37, range 31, armor penetration 10%. Requires Gunner level 2.",
+        "copper_sparrow_pistol": "Copper Sparrow Pistol",
+        "gunner_promotion_talisman_light_quick": "The Gunner’s promotion talisman. Light and quick to draw in a narrow alley. Damage 29, range 23, armor penetration 0%. Requires Footman level 2."
+      }
+    },
+    "lib": {
+      "take_aim": "Take Aim",
+      "manual_enable_auto_aim": "Manual · Enable Auto Aim",
+      "auto_aim_switch_manual": "Auto Aim On · Switch to Manual",
+      "take_aim_unavailable": "Take Aim · Unavailable",
+      "take_aim_cooldown_s": "Take Aim · Cooldown {0}s",
+      "aiming_s_left": "Aiming · {0}s left",
+      "hits_defeated": "Hits {0}    Defeated {1}",
+      "attack_range_armor_penetration": "Attack {0} × {1}    Range {2}    Armor penetration {3}%"
+    }
+  }
+}

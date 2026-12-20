@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -43,7 +44,7 @@ impl BgmTrack {
                 };
                 let kingdoms = &music["kingdoms"];
                 let data = slot.and_then(profile).or_else(|| kingdoms.get(kingdom_uri)).unwrap_or_else(|| {
-                    log::warn!("曲表缺少王国 {kingdom_uri}，按原版规则使用优势王国曲表");
+                    log::warn!("{}", lang::trf("client.audio.s_kingdom_list_use_list", &[format_args!("{kingdom_uri}")]));
                     &kingdoms["stonehearth:kingdoms:ascendancy"]
                 });
                 let phase = if night { "night" } else { "day" };
@@ -55,17 +56,18 @@ impl BgmTrack {
     //设置页展示当前曲表的名称。
     pub(super) fn label(self) -> String {
         match self {
-            Self::Title => "主标题原声".into(),
-            Self::Combat => "战斗配乐".into(),
-            Self::CombatEnding => "战斗结束".into(),
-            Self::Titan => "泰坦风暴".into(),
-            Self::Instrument(_) => "城镇演奏".into(),
-            Self::Seasonal(..) => "节庆配乐".into(),
-            Self::Festival(_) => "城镇庆典".into(),
-            Self::InGame(_, Some(_), tier, night) => format!("王国 · T{tier} {}主题曲", if night { "夜晚" } else { "白昼" }),
-            Self::InGame(kingdom, None, tier, night) => format!(
-                "{} · T{tier} {}主题曲", kingdom.short_label(), if night { "夜晚" } else { "白昼" }
-            ),
+            Self::Title => lang::tr("client.audio.original_main_title").into(),
+            Self::Combat => lang::tr("client.audio.fight_have_fun").into(),
+            Self::CombatEnding => lang::tr("client.audio.battle_over").into(),
+            Self::Titan => lang::tr("client.audio.storm_titan").into(),
+            Self::Instrument(_) => lang::tr("client.audio.town_plays").into(),
+            Self::Seasonal(..) => lang::tr("client.audio.festival_music").into(),
+            Self::Festival(_) => lang::tr("client.audio.town_celebration").into(),
+            Self::InGame(_, Some(_), tier, night) => lang::trf("client.audio.kingdom_t_theme", &[format_args!("{tier}"),
+                format_args!("{}", if night { lang::tr("client.audio.night") } else { lang::tr("client.audio.day") })]),
+            Self::InGame(kingdom, None, tier, night) => lang::trf("client.audio.t_theme", &[format_args!("{}", kingdom.short_label()),
+                    format_args!("{tier}"),
+                    format_args!("{}", if night { lang::tr("client.audio.night") } else { lang::tr("client.audio.day") })]),
         }
     }
 }
@@ -185,7 +187,7 @@ impl AudioEngine {
         self.pending_bgm = None;
         self.last_error = None;
         let playlist = result.unwrap_or_else(|err| {
-            let message = format!("{}无法播放，原因是 {err}", self.current_bgm.unwrap().label());
+            let message = lang::trf("client.audio.could_play_because", &[format_args!("{}", self.current_bgm.unwrap().label()), format_args!("{err}")]);
             log::error!("{message}");
             self.last_error = Some(message);
             Playlist::silence(self.sound_constants["default_fade_in"].as_u64().unwrap_or(0))
@@ -197,7 +199,7 @@ impl AudioEngine {
     fn finish_ambient(&mut self, result: Result<Playlist, String>) {
         self.pending_ambient = None;
         let playlist = result.unwrap_or_else(|err| {
-            log::warn!("环境声 {:?} 无法播放，原因是 {err}", self.current_ambient);
+            log::warn!("{}", lang::trf("client.audio.environment_sound_could_play_because", &[format_args!("{:?}", self.current_ambient), format_args!("{err}")]));
             Playlist::silence(self.sound_constants["default_fade_in"].as_u64().unwrap_or(0))
         });
         if let Some(tx) = &self.tx { let _ = tx.send(MixerCmd::SetAmbient(playlist)); }
@@ -228,7 +230,7 @@ impl AudioEngine {
             return;
         }
         self.last_sync = now;
-        let _timing = sh_assets::profile::subsystem("场景音频", concat!(module_path!(), "::sync_world_audio"));
+        let _timing = sh_assets::profile::subsystem("client.audio.scene_audio", concat!(module_path!(), "::sync_world_audio"));
         self.last_played.retain(|_, time| now.duration_since(*time) < Duration::from_secs(1));
         self.scene.sync(world, motion, self.tx.as_ref());
 

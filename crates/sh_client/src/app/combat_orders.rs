@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use super::{RunningState, dispatch_player_command};
 use crate::audio::SfxKind;
 use crate::ui::{SelectedTarget, ToolMode};
@@ -25,7 +26,7 @@ impl RunningState {
     //点名目标失效时取消本次下令，避免把一次锁敌误发成向后方地面进攻。
     pub(super) fn issue_order(&mut self, party_idx: u8, citizen_id: Option<u32>, mode: ToolMode, target: Option<SelectedTarget>) {
         if let (ToolMode::PartyAttack, Some(SelectedTarget::EnemyCampPiece(camp_id, part))) = (mode, target) {
-            let data = self.world.resources.vanilla.as_ref().expect("营地需要战役数据");
+            let data = self.world.resources.vanilla.as_ref().expect_text("client.app.camp_needs_battle_data");
             if !self.world.camp_scenery().any(|c| c.id == camp_id && c.attackable_piece(data, part)) {
                 self.audio.play_ui(SfxKind::UiCancel);
                 return;

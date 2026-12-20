@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -54,12 +55,12 @@ pub struct Encounter {
 //允许省略次数、给出固定次数或指定首尾都包含的区间。
 fn rolls(data: &Value, source: &str) -> Result<[u32; 2]> {
     let count = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| AssetError::Definition(format!("{source} 的 num_rolls 不是非负整数")));
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.num_rolls_non_negative_integer", &[format_args!("{source}")])));
     let Some(value) = data.get("num_rolls") else { return Ok([1, 1]); };
     if value.is_number() { return Ok([count(value)?; 2]); }
     let (min, max) = (count(&value["min"])?, count(&value["max"])?);
     if min > max {
-        return Err(AssetError::Definition(format!("{source} 的抽取次数下限大于上限")));
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.lower_limit_extraction_greater_than", &[format_args!("{source}")])));
     }
     Ok([min, max])
 }
@@ -75,7 +76,7 @@ pub(crate) struct TableReader<'a> {
 impl TableReader<'_> {
     //实体与调校必须在同一份战斗登记表里配对。
     fn encounter(&self, source: &str, uri: &str, options: &Value) -> Result<Reward> {
-        let invalid = || AssetError::Definition(format!("{source} 的遭遇 {uri} 未登记或调校、概率参数无效"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.what_happened_me_unregistered_modified", &[format_args!("{source}"), format_args!("{uri}")]));
         let spawn = self.resources.creatures.spawns.get(uri).ok_or_else(invalid)?;
         if options["hostile"] != true || options.get("tuning").is_some_and(|t| t != &spawn.tuning) {
             return Err(invalid());
@@ -96,11 +97,11 @@ impl TableReader<'_> {
         }
         if !bag && let Some(id) = self.resources.find(uri) { return Ok(Reward::Item(id)); }
         if stack.iter().any(|key| key == uri) {
-            return Err(AssetError::Definition(format!("宝藏掉落表循环引用 {} → {uri}", stack.join(" → "))));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.treasure_falls_clock_reference", &[format_args!("{}", stack.join(" → ")), format_args!("{uri}")])));
         }
         let doc = self.registry.load_merged_json(self.vfs, uri)?;
         if !doc["entries"].is_object() {
-            return Err(AssetError::Definition(format!("{} 引用了未登记的宝藏物品 {uri}", stack.join(" → "))));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.unregistered_treasures_quoted", &[format_args!("{}", stack.join(" → ")), format_args!("{uri}")])));
         }
         stack.push(uri.to_owned());
         let result = self.read_groups(&doc, stack);
@@ -117,25 +118,25 @@ impl TableReader<'_> {
     fn read_groups(&self, doc: &Value, stack: &mut Vec<String>) -> Result<LootTable> {
         let source = stack.join(" → ");
         let entries = doc["entries"].as_object().ok_or_else(||
-            AssetError::Definition(format!("{source} 缺少掉落组 entries")))?;
+            AssetError::Definition(lang::trf("assets.vanilla.missing_falling_group", &[format_args!("{source}")])))?;
         let mut groups = Vec::new();
         for (key, group) in entries {
             let each = match group["roll_type"].as_str() {
                 None | Some("some_of") => false,
                 Some("each_of") => true,
-                Some(kind) => return Err(AssetError::Definition(format!("{source}.{key} 的掉落方式 {kind} 未定义"))),
+                Some(kind) => return Err(AssetError::Definition(lang::trf("assets.vanilla.way_fell_undefined", &[format_args!("{source}"), format_args!("{key}"), format_args!("{kind}")]))),
             };
             let rows = group["items"].as_object().ok_or_else(||
-                AssetError::Definition(format!("{source}.{key} 缺少掉落物 items")))?;
+                AssetError::Definition(lang::trf("assets.vanilla.missing_falling_objects", &[format_args!("{source}"), format_args!("{key}")])))?;
             let mut items = Vec::new();
             for (name, row) in rows {
                 let uri = match row["uri"].as_str() {
                     Some(uri) => uri,
                     None if name == "none" || name.is_empty() => "",
-                    _ => return Err(AssetError::Definition(format!("{source}.{key}.{name} 缺少物品标识"))),
+                    _ => return Err(AssetError::Definition(lang::trf("assets.vanilla.lack_identification_items", &[format_args!("{source}"), format_args!("{key}"), format_args!("{name}")]))),
                 };
                 let weight = row["weight"].as_f64().unwrap_or(1.0);
-                if weight < 0.0 { return Err(AssetError::Definition(format!("{source}.{key}.{name} 的权重为负"))); }
+                if weight < 0.0 { return Err(AssetError::Definition(lang::trf("assets.vanilla.weights_heavy", &[format_args!("{source}"), format_args!("{key}"), format_args!("{name}")]))); }
                 if !each && weight == 0.0 { continue; }
                 items.push(LootItem {
                     weight, rolls: rolls(row, &source)?,
@@ -148,7 +149,7 @@ impl TableReader<'_> {
                 });
             }
             if items.is_empty() {
-                return Err(AssetError::Definition(format!("{source}.{key} 没有可用的掉落项")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.falls_available", &[format_args!("{source}"), format_args!("{key}")])));
             }
             let total_weight = items.iter().map(|item| item.weight).sum();
             let fixed_counts = items.iter().all(|item| item.rolls[0] == item.rolls[1]);

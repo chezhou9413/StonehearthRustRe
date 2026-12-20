@@ -212,7 +212,7 @@ impl HaulOffers {
             if !eligible[0] { free[0] = 0; }
             if !eligible[1] { free[1] = 0; }
         }
-        sh_assets::profile::count("搬运候选建表件数", pickups.len());
+        sh_assets::profile::count("sim.hauling.number_candidate_files_removed", pickups.len());
         Self { zones, containers, pickups, grid, slots, boxes, distance_sq: length * length,
             regions, max_extra: constants.map_or(3, |c| c.restock_max_extra), ..Self::default() }
     }
@@ -226,10 +226,10 @@ impl HaulOffers {
     fn refresh_boxes(&mut self, world: &GameWorld, owner: u8) {
         let Some(stock) = self.boxes.get_mut(&owner) else { return; };
         if !std::mem::take(&mut stock.dirty) {
-            sh_assets::profile::count("搬运箱柜库存复用", 1);
+            sh_assets::profile::count("sim.hauling.reuse_cargo_container_inventory", 1);
             return;
         }
-        sh_assets::profile::count("搬运箱柜库存复核", 1);
+        sh_assets::profile::count("sim.hauling.inventory_review_moving_containers", 1);
         stock.units.clear();
         for lot in world.free_box_items(owner) {
             let units = lot.units as usize + usize::from(lot.build_voxels > 0);

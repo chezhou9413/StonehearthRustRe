@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, CursorIcon, Rect, Sense, Ui, Vec2, vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{Citizen, CitizenTask, GameWorld};
@@ -69,9 +70,9 @@ pub(super) fn draw(
         } else if delivering {
             ui.strong(text);
             if let Some(id) = kind {
-                ui.label(format!("正在交付{}", world.resources.get(id).display_name));
+                ui.label(lang::trf("ui.hud.delivery_under_way", &[format_args!("{}", world.resources.get(id).display_name)]));
             }
-            ui.label(format!("还有 {} 件成品待交付", c.craft_pack.len()));
+            ui.label(lang::trf("ui.hud.products_delivered", &[format_args!("{}", c.craft_pack.len())]));
         } else if farming {
             field::describe(ui, world, c, text, progress);
         } else if animal {
@@ -83,7 +84,7 @@ pub(super) fn draw(
                 ui.label(care::describe(world, patient).details);
             }
             if helper.is_none() { care::show_issue(ui, world, patient); }
-            if patient.id != c.id && !shift { ui.label("按住 Shift 点击可定位伤员"); }
+            if patient.id != c.id && !shift { ui.label(lang::tr("ui.hud.hold_down_shift_click_locate")); }
         }
         if let Some((_, _, tip)) = &target { ui.label(*tip); }
     });

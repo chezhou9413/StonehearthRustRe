@@ -445,7 +445,7 @@ fn search_open(search: &mut PathSearch, world: &VoxelWorld, bounds: (IVec3, IVec
             continue;
         }
         if arrived(search, current.pos) {
-            sh_assets::profile::count("寻路展开节点", expanded);
+            sh_assets::profile::count("sim.pathfinder.find_way_spread_nodes", expanded);
             return Some(current.pos);
         }
         //保留已经搜过的前驱和队列，到达常规上限后只在连通路线经过的分块内继续展开。
@@ -509,8 +509,8 @@ fn search_open(search: &mut PathSearch, world: &VoxelWorld, bounds: (IVec3, IVec
         }
     }
 
-    sh_assets::profile::count("寻路展开节点", expanded);
-    sh_assets::profile::count("无路径搜索", 1);
+    sh_assets::profile::count("sim.pathfinder.find_way_spread_nodes", expanded);
+    sh_assets::profile::count("sim.pathfinder.path_search", 1);
     None
 }
 

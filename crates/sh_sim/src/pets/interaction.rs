@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{CitizenTask, GameWorld, PetAction, PetState, Vec3, citizen_stand_cell, pet_cell};
 use crate::calendar::SIM_SECONDS_PER_HOUR;
 use crate::entity::{AnimState, CitizenRace};
@@ -197,7 +198,7 @@ impl GameWorld {
             interrupt_citizen_task(self, i, false);
             let name = self.wild_critters[wi].species_name(&self.resources);
             let catalog = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
-            social_thought(&mut self.citizens[i], catalog, name, "stonehearth:thoughts:traits:enjoys_company", "和同伴聊天", 5);
+            social_thought(&mut self.citizens[i], catalog, name, "stonehearth:thoughts:traits:enjoys_company", lang::tr("sim.pets.talk_people"), 5);
         } else {
             self.finish_animal_visit(i, kind, own);
         }
@@ -222,11 +223,11 @@ impl GameWorld {
         if kind == crate::CritterKind::Koda {
             let visits = &mut self.towns[c.owner as usize].story.visits;
             visits.koda_chats = visits.koda_chats.saturating_sub(1);
-            add_vanilla_thought(c, catalog, "stonehearth:thoughts:kitties:koda", "我和科达聊了好久！", 25, 48.0);
+            add_vanilla_thought(c, catalog, "stonehearth:thoughts:kitties:koda", lang::tr("sim.pets.i_talked_koda_long_time"), 25, 48.0);
         } else if own {
-            social_thought(c, catalog, name, "stonehearth:thoughts:social:animal:nuzzled", "宠物亲昵地蹭了蹭我", 6);
+            social_thought(c, catalog, name, "stonehearth:thoughts:social:animal:nuzzled", lang::tr("sim.pets.pet_rubbed_me_his_own"), 6);
         } else {
-            social_thought(c, catalog, name, "stonehearth:thoughts:social:animal:booped", "和小动物碰了碰鼻子", 3);
+            social_thought(c, catalog, name, "stonehearth:thoughts:social:animal:booped", lang::tr("sim.pets.touches_nose_little_animals"), 3);
         }
     }
 
@@ -241,7 +242,7 @@ impl GameWorld {
             Play if self.citizens[i].race == CitizenRace::Goblin => Affection,
             Play => Watch,
             Watch => Affection,
-            _ => unreachable!("仅会合、话题和玩耍阶段需要接话"),
+            _ => unreachable!("{}", lang::tr("sim.pets.we_just_need_pick_up")),
         };
         let left = match stage {
             Subject => {

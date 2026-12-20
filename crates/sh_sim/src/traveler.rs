@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::VecDeque;
 
 use glam::{IVec3, Vec3};
@@ -72,9 +73,9 @@ fn default_traveler_anim() -> crate::entity::AnimState {
 }
 
 const TRAVELER_NAMES: [&str; 12] = [
-    "旅商·巴伦", "吟游诗人·莱拉", "游历学者·索林", "行脚画师·米拉",
-    "冒险家·凯文", "寻宝人·薇拉", "远方工匠·多兰", "见习骑士·艾达",
-    "采风乐师·奥托", "香料行商·纳迪亚", "雪原向导·弗林", "漫游药师·塞琳",
+    "sim.traveler.hotels_baron", "sim.traveler.chorus_poet_leila", "sim.traveler.travelers_thorin", "sim.traveler.script_painter_mira",
+    "sim.traveler.adventurer_kevin", "sim.traveler.treasure_hunter_vera", "sim.traveler.faraway_craftsmen_dolan", "sim.traveler.knights_apprenticeship_ada",
+    "sim.traveler.windmaker_otto", "sim.traveler.sausage_dealer_nadia", "sim.traveler.snowfield_wizard_flynn", "sim.traveler.pharmacist_c_line",
 ];
 
 //留礼时只选本城等级和本次满意度允许的物品，没有合适礼物才留下金币。
@@ -108,7 +109,7 @@ fn leave_gift(world: &mut GameWorld, i: usize, cell: IVec3) -> Option<String> {
     }
     let gold = world.player_gold(owner);
     world.set_player_gold(owner, gold.saturating_add(budget));
-    Some(format!("{budget} 枚金币"))
+    Some(lang::trf("sim.traveler.gold_coin", &[format_args!("{budget}")]))
 }
 
 //原地升级床铺时沿用房客预约，按新床的挂点调整姿势，保留剩余睡眠时长。
@@ -168,8 +169,8 @@ fn start_departure(world: &mut GameWorld, i: usize, paid_stay: bool) {
         if let Some(gift) = leave_gift(world, i, cell) {
             let owner = world.travelers[i].owner;
             let name = &world.travelers[i].name;
-            let id = world.push_bulletin(BulletinKind::Info, format!("旅人离去：{name}"),
-                format!("{name} 在离开前留下了{gift}作为住宿谢礼。"), None, Vec::new());
+            let id = world.push_bulletin(BulletinKind::Info, lang::message("sim.traveler.travelers_leaving", &[format_args!("{name}")]),
+                lang::message("sim.traveler.i_left_before_i_left", &[format_args!("{name}"), format_args!("{gift}")]), None, Vec::new());
             if let Some(b) = world.bulletins.iter_mut().find(|b| b.id == id) {
                 b.recipient = Some(owner);
                 b.focus_pos = Some(pos.to_array());

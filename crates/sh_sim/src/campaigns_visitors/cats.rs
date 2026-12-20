@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -51,10 +52,10 @@ impl Visits {
     //选中来客时显示剩余交谈次数或守护情况。
     pub fn cat_status(&self, id: u32) -> Option<String> {
         let cat = self.cats.iter().flatten().find(|c| c.id == id)?;
-        Some(if cat.leaving.is_some() { "正在离开城镇".into() }
-            else if let Some(g) = cat.guardian { format!("守护城镇 · 生命 {:.0}/{:.0}", g.hp.max(0.0), g.max_hp) }
-            else if self.cats[1].is_some_and(|k| k.id == id) { format!("寻找聊天伙伴 · 还想交谈 {} 次", self.koda_chats) }
-            else { "在城镇附近守候".into() })
+        Some(if cat.leaving.is_some() { lang::tr("sim.campaigns_visitors.he_s_leaving_town").into() }
+            else if let Some(g) = cat.guardian { lang::trf("sim.campaigns_visitors.protect_town_life", &[format_args!("{:.0}", g.hp.max(0.0)), format_args!("{:.0}", g.max_hp)]) }
+            else if self.cats[1].is_some_and(|k| k.id == id) { lang::trf("sim.campaigns_visitors.looking_chat_partner_i_still", &[format_args!("{}", self.koda_chats)]) }
+            else { lang::tr("sim.campaigns_visitors.wait_near_town").into() })
     }
 
     //表现层按同一个变身状态选取模型、动作和光环。
@@ -70,7 +71,7 @@ impl Visits {
 
     //命中前已核验守护形态和实体编号，扣除实际穿透护甲的伤害。
     pub(crate) fn hurt_guardian(&mut self, damage: f32) {
-        let guardian = self.cats[0].as_mut().and_then(|c| c.guardian.as_mut()).expect("杰克必须处于守护形态");
+        let guardian = self.cats[0].as_mut().and_then(|c| c.guardian.as_mut()).expect_text("sim.campaigns_visitors.jack_protective_form");
         guardian.hp = (guardian.hp - damage).max(0.0);
     }
 
@@ -90,28 +91,28 @@ fn standing_cell(pos: Vec3) -> IVec3 {
 impl GameWorld {
     //受击与外观共用变身实体的战斗定义。
     pub fn guardian_form(&self) -> &sh_assets::vanilla::MonsterTuningDef {
-        MonsterKind::Jacko.tuning(self.resources.vanilla.as_ref().expect("守护兽需要原版数据"))
-            .expect("核心包缺少杰克的守护形态")
+        MonsterKind::Jacko.tuning(self.resources.vanilla.as_ref().expect_text("sim.campaigns_visitors.guardian_animals_need_original_data"))
+            .expect_text("sim.campaigns_visitors.core_package_lacks_jack_s")
     }
 
     //按两种来客的独立上限与期限登记，不占用居民的宠物名额。
     pub(super) fn visit_cat(&mut self, owner: u8, index: usize, now: f32) {
-        let rules = self.resources.vanilla.as_ref().expect("访客猫需要战役定义").visits.cats;
+        let rules = self.resources.vanilla.as_ref().expect_text("sim.campaigns_visitors.visitor_cat_needs_definition_battle").visits.cats;
         let [min, max] = rules.spawn_range;
         let radius = f32::from(min) + self.next_rand_f32() * f32::from(max - min);
         let Some(pos) = self.origin_reachable_by(owner, radius) else { return };
         let (kind, days, note) = if index == 0 {
-            (CritterKind::Jacko, rules.jacko_days, "镇上发生战斗时，它会化身守护兽。")
+            (CritterKind::Jacko, rules.jacko_days, "i18n(sim.campaigns_visitors.when_s_battle_town_ll)")
         } else {
             self.town_mut(owner).story.visits.koda_chats = self.citizens.iter().filter(|c| c.owner == owner)
                 .take(rules.koda_conversations).count();
-            (CritterKind::Koda, rules.koda_days, "它会找居民聊天，聊够了就会告辞。")
+            (CritterKind::Koda, rules.koda_days, "i18n(sim.campaigns_visitors.he_ll_talk_hearthlings_he)")
         };
         let id = self.spawn_story_pet(owner, kind, pos);
         self.town_mut(owner).story.visits.cat_seen[index] = true;
         self.town_mut(owner).story.visits.cats[index] = Some(Cat { id, until: now + f32::from(days) * 24.0, leaving: None, guardian: None });
-        self.push_story_bulletin_at(owner, BulletinKind::Info, format!("{}造访营地", kind.label()),
-            format!("它最多会停留 {days} 天。{note}"), "营地居民", "", None, Vec::new(), Some(pos));
+        self.push_story_bulletin_at(owner, BulletinKind::Info, lang::message("sim.campaigns_visitors.visit_camp", &[format_args!("{}", kind.label())]),
+            lang::message("sim.campaigns_visitors.ll_stop_most_days", &[format_args!("{days}"), format_args!("{note}")]), "i18n(sim.campaigns_visitors.camp_hearthlings)", "", None, Vec::new(), Some(pos));
     }
 
     //战斗结束或交谈次数用完时走向城外，四小时内走不到才直接离开。

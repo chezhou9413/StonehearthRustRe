@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 
 use crate::{color_map::parse_hex_rgb, error::{AssetError, Result}, i18n::resolve_text};
@@ -24,7 +25,7 @@ impl Mineral {
         let mut ordered = BTreeMap::new();
         for (tag, color) in colors {
             let row = &doc["block_types"][tag];
-            let err = |field: &str| AssetError::Definition(format!("地层 {tag} 的 {field} 无效"));
+            let err = |field: &str| AssetError::Definition(lang::trf("assets.vanilla.layer_s_invalid", &[format_args!("{tag}"), format_args!("{field}")]));
             let id = row["tag"].as_u64().ok_or_else(|| err("tag"))?;
             let kind = row["kind"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| err("kind"))?;
             let color = parse_hex_rgb(color.as_str().ok_or_else(|| err("default_colors"))?)?;
@@ -34,11 +35,11 @@ impl Mineral {
                     .ok_or_else(|| err("display_name"))?))
             } else { None };
             if ordered.insert(id, Self { tag: tag.clone(), kind: kind.to_owned(), color, name }).is_some() {
-                return Err(AssetError::Definition(format!("地层 {tag} 的编号 {id} 重复")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.layer_numbering_repeat", &[format_args!("{tag}"), format_args!("{id}")])));
             }
         }
         if ordered.len() > MINERAL_SLOTS {
-            return Err(AssetError::Definition(format!("扩展地层超过 {MINERAL_SLOTS} 个色号")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.expand_layer_over_colours", &[format_args!("{MINERAL_SLOTS}")])));
         }
         Ok(ordered.into_values().collect())
     }

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use crate::ui_game_skin::game_modal;
 use sh_sim::{DevUnit, JobId};
@@ -44,11 +45,11 @@ impl UnitTools {
     //调试面板和检视器使用同一组单位操作。
     pub(super) fn buttons(&mut self, ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase, actions: &mut UiActions) {
         if self.remote {
-            ui.label("单位调试仅限房主");
+            ui.label(lang::tr("ui.dev_tools.unit_debugging_limited_owner_only"));
             return;
         }
         let Some(target) = self.target else {
-            ui.label("选中居民可转职、添加特性，选中单位可执行击杀");
+            ui.label(lang::tr("ui.dev_tools.selected_hearthlings_may_transferred_another"));
             return;
         };
         let mut button = |label: &str, style, panel| {
@@ -60,10 +61,10 @@ impl UnitTools {
             }
         };
         if matches!(target, DevUnit::Citizen(_)) {
-            button("强制转职为…", SkinButtonStyle::Gold, Panel::Jobs);
-            button("添加特性", SkinButtonStyle::Green, Panel::Traits);
+            button(lang::tr("ui.dev_tools.forced_transfer_2"), SkinButtonStyle::Gold, Panel::Jobs);
+            button(lang::tr("ui.dev_tools.add_feature"), SkinButtonStyle::Green, Panel::Traits);
         }
-        button("杀死单位", SkinButtonStyle::Red, Panel::Kill);
+        button(lang::tr("ui.dev_tools.kill_unit"), SkinButtonStyle::Red, Panel::Kill);
     }
 
     //显示模拟层返回的实际结果，包括执行前状态变化导致的失败。
@@ -73,7 +74,7 @@ impl UnitTools {
 
     //解锁以房主城镇为目标，不要求先选中居民。
     pub(super) fn unlock_button(&mut self, ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase, query: &str) -> bool {
-        let label = "解锁配方或作物…";
+        let label = lang::tr("ui.dev_tools.unlock_formulation_crop_2");
         if self.remote || !label.contains(query) { return false; }
         let clicked = skin_button_variant(ui, tex, assets, label, Vec2::new(ui.available_width(), 32.0), SkinButtonStyle::Gold).clicked();
         if clicked {
@@ -87,12 +88,12 @@ impl UnitTools {
     //按职业、名称或定义标识搜索，只绘制滚动区域内的选项。
     fn unlock_dialog(&mut self, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, actions: &mut UiActions) {
         let mut open = true;
-        game_modal(ctx, tex, assets, "dev_unlock", "解锁配方或作物", Vec2::new(510.0, 540.0),
+        game_modal(ctx, tex, assets, "dev_unlock", lang::tr("ui.dev_tools.unlock_formulation_crop"), Vec2::new(510.0, 540.0),
             WindowPosition::Centered, &mut open, |ui, tex| {
-                ui.label("点击学习选中项目。仅对本城生效，制作和选种仍有等级要求。");
+                ui.label(lang::tr("ui.dev_tools.click_learn_select_items_city"));
                 self.feedback(ui);
                 ui.add(egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("搜索职业、名称或定义标识").desired_width(ui.available_width()));
+                    .hint_text(lang::tr("ui.dev_tools.search_profession_name_definition_identifier")).desired_width(ui.available_width()));
                 let query = self.query.trim().to_ascii_lowercase();
                 let crops = world.crops.items.iter().filter(|d| !world.crop_known(0, &d.key))
                     .map(|d| (JobId::Farmer, d.display_name.as_str(), d.key.as_str()));
@@ -107,7 +108,7 @@ impl UnitTools {
                 skin::well(ui, tex, assets, well);
                 skin::region(ui, well.shrink(8.0), |ui| {
                     if rows.is_empty() {
-                        ui.label(if query.is_empty() { "本城已掌握全部配方和作物" } else { "没有匹配的待解锁项目" });
+                        ui.label(if query.is_empty() { lang::tr("ui.dev_tools.city_all_formulas_crops") } else { lang::tr("ui.dev_tools.matching_unlock_items") });
                         return;
                     }
                     ScrollArea::vertical().id_salt(("dev_unlock_rows", &query)).show_rows(ui, 34.0, rows.len(), |ui, range| {
@@ -137,22 +138,22 @@ impl UnitTools {
         let (Some(panel), Some(target)) = (self.panel, self.target) else { return };
         let Some(label) = unit_label(world, target) else {
             self.panel = None;
-            self.result = "目标已离场或死亡".into();
+            self.result = lang::tr("ui.dev_tools.target_out_dead").into();
             return;
         };
         let mut open = true;
         let mut submit = None;
         let mut cancel = false;
         if panel == Panel::Kill {
-            game_modal(ctx, tex, assets, "dev_kill_unit", "杀死单位", Vec2::new(430.0, 220.0),
+            game_modal(ctx, tex, assets, "dev_kill_unit", lang::tr("ui.dev_tools.kill_unit"), Vec2::new(430.0, 220.0),
                 WindowPosition::Centered, &mut open, |ui, tex| {
                     skin_section_bar(ui, tex, assets, &label);
-                    ui.label("确认杀死该单位？此操作立即生效，无法撤销。");
+                    ui.label(lang::tr("ui.dev_tools.confirm_unit_killed_operation_effective"));
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         let size = Vec2::new(150.0, 36.0);
-                        cancel = skin_button_variant(ui, tex, assets, "取消", size, SkinButtonStyle::Metal).clicked();
-                        if skin_button_variant(ui, tex, assets, "确认杀死", size, SkinButtonStyle::Red).clicked() {
+                        cancel = skin_button_variant(ui, tex, assets, lang::tr("ui.dev_tools.cancel"), size, SkinButtonStyle::Metal).clicked();
+                        if skin_button_variant(ui, tex, assets, lang::tr("ui.dev_tools.confirmed_killing"), size, SkinButtonStyle::Red).clicked() {
                             submit = Some(DevAction::KillUnit(target));
                         }
                     });
@@ -160,14 +161,14 @@ impl UnitTools {
         } else if let DevUnit::Citizen(id) = target {
             let Some(c) = world.citizens.iter().find(|c| c.id == id) else { return };
             let jobs = panel == Panel::Jobs;
-            let title = if jobs { "强制转职为" } else { "添加特性" };
+            let title = if jobs { lang::tr("ui.dev_tools.forced_transfer") } else { lang::tr("ui.dev_tools.add_feature") };
             game_modal(ctx, tex, assets, "dev_unit_picker", title, Vec2::new(480.0, 540.0),
                 WindowPosition::Centered, &mut open, |ui, tex| {
                     skin_section_bar(ui, tex, assets, &format!("{label} · {}", world.job_label(c)));
-                    ui.label(if jobs { "立即换装，无需领取信物或达到前置等级。" }
-                        else { "悬停查看说明，重复或互斥的特性不可添加。" });
+                    ui.label(if jobs { lang::tr("ui.dev_tools.reload_immediately_without_needing_collect") }
+                        else { lang::tr("ui.dev_tools.suspended_viewing_instructions_duplicate_mutuall") });
                     ui.add(egui::TextEdit::singleline(&mut self.query)
-                        .hint_text("搜索名称或定义标识").desired_width(ui.available_width()));
+                        .hint_text(lang::tr("ui.dev_tools.search_name_definition_identifier")).desired_width(ui.available_width()));
                     ui.add_space(6.0);
                     let query = self.query.trim().to_ascii_lowercase();
                     let well = ui.available_rect_before_wrap();
@@ -207,7 +208,7 @@ impl UnitTools {
                                     }
                                 }
                             }
-                            if !found { ui.label("未找到符合条件的选项"); }
+                            if !found { ui.label(lang::tr("ui.dev_tools.eligible_options_found")); }
                         });
                     });
                 });

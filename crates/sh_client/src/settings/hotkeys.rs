@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::GameSettings;
 use crate::ui::{ManagementPanel, ToolMode};
 use winit::keyboard::{KeyCode, ModifiersState};
@@ -33,49 +34,49 @@ use Command::*;
 use BuildKey::*;
 
 pub(crate) const GLOBAL: &[Binding] = &[
-    ("town", "城镇总览", "I", Panel(ManagementPanel::Town)),
-    ("citizens", "居民面板", "C", Panel(ManagementPanel::Citizens)),
-    ("build", "建造面板", "B", Panel(ManagementPanel::Build)),
-    ("furniture", "家具放置", "P", Panel(ManagementPanel::Furniture)),
-    ("harvest", "采集资源", "H", Map(ToolMode::Harvest)),
-    ("mine", "挖掘隧道", "M", Map(ToolMode::MineTunnel)),
-    ("stockpile", "划定堆场", "O", Map(ToolMode::Stockpile)),
-    ("town_alert", "城镇警报", "R", Alert),
+    ("town", "client.settings.town_overview", "I", Panel(ManagementPanel::Town)),
+    ("citizens", "client.settings.hearthlings", "C", Panel(ManagementPanel::Citizens)),
+    ("build", "client.settings.build_menu", "B", Panel(ManagementPanel::Build)),
+    ("furniture", "client.settings.place_furniture", "P", Panel(ManagementPanel::Furniture)),
+    ("harvest", "client.settings.harvest", "H", Map(ToolMode::Harvest)),
+    ("mine", "client.settings.mine_tunnel", "M", Map(ToolMode::MineTunnel)),
+    ("stockpile", "client.settings.create_stockpile", "O", Map(ToolMode::Stockpile)),
+    ("town_alert", "client.settings.town_alert", "R", Alert),
 ];
 
 pub(crate) const BUILD: &[Binding] = &[
-    ("build:visup", "上一楼层", "PageUp", Designer(Level(true))),
-    ("build:visdown", "下一楼层", "PageDown", Designer(Level(false))),
-    ("build:rotate:left", "向左旋转", ",", Designer(Rotate(1))),
-    ("build:rotate:right", "向右旋转", ".", Designer(Rotate(-1))),
-    ("build:sink_template", "下沉地基", "Shift+,", Designer(Foundation(true))),
-    ("build:raise_template", "抬高地基", "Shift+.", Designer(Foundation(false))),
-    ("build:erase", "移除构件", "", Designer(Remove)),
-    ("build:decoration", "装饰列表", "", Designer(Fixtures(3))),
-    ("build:furniture", "家具列表", "", Designer(Fixtures(2))),
-    ("build:door", "门列表", "", Designer(Fixtures(0))),
-    ("build:window", "窗列表", "", Designer(Fixtures(1))),
-    ("build:templates", "模板库", "", Designer(Templates)),
-    ("build:pointer", "指针", "", Designer(Tool(ToolMode::Select))),
-    ("build:room", "房间", "", Designer(Tool(ToolMode::BuildCustomRoom))),
-    ("build:wall", "独立墙体", "", Designer(Tool(ToolMode::BuildCustomWall))),
-    ("build:splitwall", "分割墙体", "", Designer(Tool(ToolMode::BuildSplitWall))),
-    ("build:roof", "屋顶", "", Designer(Tool(ToolMode::BuildRoof))),
-    ("build:blocks", "自由方块", "", Designer(Tool(ToolMode::BuildBlocks))),
-    ("build:paint", "涂刷", "", Designer(Tool(ToolMode::BuildPaint))),
-    ("build:hole", "挖孔", "", Designer(Tool(ToolMode::BuildEraser))),
-    ("build:stairs", "楼梯", "", Designer(Tool(ToolMode::BuildStairs))),
-    ("build:road", "道路", "", Designer(Tool(ToolMode::BuildRoad))),
-    ("build:floor", "独立地板", "", Designer(Tool(ToolMode::BuildCustomFloor))),
-    ("build:blocksRadio", "普通方块", "", Designer(Blocks(0))),
-    ("build:roofRadio", "屋顶块", "", Designer(Blocks(1))),
-    ("build:wallRadio", "墙体块", "", Designer(Blocks(2))),
-    ("build:wallRadioCycle", "墙体块朝向", "", Designer(CycleWall)),
-    ("build:roofDropWalls", "生成山墙", "", Designer(DropWalls)),
-    ("build:roofFront", "屋顶前坡", "", Designer(Slope(0))),
-    ("build:roofBack", "屋顶后坡", "", Designer(Slope(1))),
-    ("build:roofLeft", "屋顶左坡", "", Designer(Slope(2))),
-    ("build:roofRight", "屋顶右坡", "", Designer(Slope(3))),
+    ("build:visup", "client.settings.previous_floor", "PageUp", Designer(Level(true))),
+    ("build:visdown", "client.settings.next_floor", "PageDown", Designer(Level(false))),
+    ("build:rotate:left", "client.settings.rotate_left", ",", Designer(Rotate(1))),
+    ("build:rotate:right", "client.settings.rotate_right", ".", Designer(Rotate(-1))),
+    ("build:sink_template", "client.settings.lower_foundation", "Shift+,", Designer(Foundation(true))),
+    ("build:raise_template", "client.settings.raise_foundation", "Shift+.", Designer(Foundation(false))),
+    ("build:erase", "client.settings.remove_part", "", Designer(Remove)),
+    ("build:decoration", "client.settings.decorations", "", Designer(Fixtures(3))),
+    ("build:furniture", "client.settings.furniture", "", Designer(Fixtures(2))),
+    ("build:door", "client.settings.doors", "", Designer(Fixtures(0))),
+    ("build:window", "client.settings.windows", "", Designer(Fixtures(1))),
+    ("build:templates", "client.settings.template_library", "", Designer(Templates)),
+    ("build:pointer", "client.settings.pointer", "", Designer(Tool(ToolMode::Select))),
+    ("build:room", "client.settings.room", "", Designer(Tool(ToolMode::BuildCustomRoom))),
+    ("build:wall", "client.settings.freestanding_wall", "", Designer(Tool(ToolMode::BuildCustomWall))),
+    ("build:splitwall", "client.settings.split_wall", "", Designer(Tool(ToolMode::BuildSplitWall))),
+    ("build:roof", "client.settings.roof", "", Designer(Tool(ToolMode::BuildRoof))),
+    ("build:blocks", "client.settings.free_blocks", "", Designer(Tool(ToolMode::BuildBlocks))),
+    ("build:paint", "client.settings.paint", "", Designer(Tool(ToolMode::BuildPaint))),
+    ("build:hole", "client.settings.cut_hole", "", Designer(Tool(ToolMode::BuildEraser))),
+    ("build:stairs", "client.settings.stairs", "", Designer(Tool(ToolMode::BuildStairs))),
+    ("build:road", "client.settings.road", "", Designer(Tool(ToolMode::BuildRoad))),
+    ("build:floor", "client.settings.freestanding_floor", "", Designer(Tool(ToolMode::BuildCustomFloor))),
+    ("build:blocksRadio", "client.settings.basic_blocks", "", Designer(Blocks(0))),
+    ("build:roofRadio", "client.settings.roof_blocks", "", Designer(Blocks(1))),
+    ("build:wallRadio", "client.settings.wall_blocks", "", Designer(Blocks(2))),
+    ("build:wallRadioCycle", "client.settings.wall_block_orientation", "", Designer(CycleWall)),
+    ("build:roofDropWalls", "client.settings.create_gable", "", Designer(DropWalls)),
+    ("build:roofFront", "client.settings.front_roof_slope", "", Designer(Slope(0))),
+    ("build:roofBack", "client.settings.back_roof_slope", "", Designer(Slope(1))),
+    ("build:roofLeft", "client.settings.left_roof_slope", "", Designer(Slope(2))),
+    ("build:roofRight", "client.settings.right_roof_slope", "", Designer(Slope(3))),
 ];
 
 //录制与游戏指令共用物理键名。保留系统功能键和编辑器已有的撤销、重做。
@@ -120,7 +121,7 @@ impl GameSettings {
 
     //组合主键和备用键，保留清空两个键的状态。
     fn build_keys(&self, command: BuildKey) -> Option<String> {
-        let row = *BUILD.iter().find(|row| row.3 == Designer(command)).expect("建筑按钮缺少快捷键名称");
+        let row = *BUILD.iter().find(|row| row.3 == Designer(command)).expect_text("client.settings.building_control_shortcut_name");
         match (self.binding(row, false), self.binding(row, true)) {
             ("", "") => None,
             (key, "") | ("", key) => Some(key.to_owned()),
@@ -130,13 +131,14 @@ impl GameSettings {
 
     //悬停工具按钮时只显示已分配的按键。
     pub(crate) fn build_tip(&self, command: BuildKey) -> Option<String> {
-        self.build_keys(command).map(|keys| format!("快捷键  {keys}"))
+        self.build_keys(command).map(|keys| lang::trf("client.settings.shortcut", &[format_args!("{keys}")]))
     }
 
     //放置预览与选区共用当前的旋转提示。
     pub(crate) fn rotation_hint(&self) -> String {
         let left = self.build_keys(Rotate(1));
         let right = self.build_keys(Rotate(-1));
-        format!("左转 [{}]，右转 [{}]", left.as_deref().unwrap_or("未设"), right.as_deref().unwrap_or("未设"))
+        lang::trf("client.settings.rotate_left_right", &[format_args!("{}", left.as_deref().unwrap_or(lang::tr("client.settings.unbound"))),
+                    format_args!("{}", right.as_deref().unwrap_or(lang::tr("client.settings.unbound")))])
     }
 }

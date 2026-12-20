@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::num::NonZeroU16;
 
 use serde::{Deserialize, Serialize};
@@ -163,7 +164,7 @@ pub struct VisitorModel {
 impl Body {
     //模型整体或分件可共用一套骨骼。加载阶段确认实际动作文件存在。
     pub(super) fn compile(self, vfs: &ModVfs, registry: &ModRegistry) -> Result<(String, VisitorModel)> {
-        let invalid = || AssetError::Definition(format!("访客 {} 的入场范围、骨架或动作无效", self.model));
+        let invalid = || AssetError::Definition(lang::trf("assets.encounters.visitors_entry_range_skeleton_movement", &[format_args!("{}", self.model)]));
         let [min, max] = self.spawn_range;
         if min == 0 || min > max || max > 64 || self.population.is_empty() || !vfs.contains_file(&self.model)
             || self.stay.is_some_and(|s| s.initial[1] == 0 || s.initial[0] > s.initial[1]

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 
 use crate::{CampKind, Citizen, CitizenTask, EnemyCamp, GameWorld, combat::CombatTarget};
@@ -21,7 +22,7 @@ impl GameWorld {
         } else { None };
         if guard.is_some_and(|(_, pos)| pos.distance_squared(c.pos) <= sight * sight) { return guard; }
         let Some(camp) = self.camp_scenery().find(|site| site.id == id && !site.peaceful_truce) else { return guard };
-        let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.camp_needs_battle_data");
         let piece = |part| {
             let target = CombatTarget::Camp { id, part };
             (camp.attackable_piece(data, part) && !excluded.contains(&target))
@@ -42,7 +43,7 @@ impl GameWorld {
             return Some((CombatTarget::Camp { id: camp.id, part }, self.camp_contact(camp, part, from)));
         }
         for camp in self.camp_scenery().filter(|c| c.has_layout() && !c.peaceful_truce) {
-            let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+            let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.camp_needs_battle_data");
             let center = Vec3::from_array(camp.center);
             if center.distance_squared(flag) > (camp.layout_radius(data) * 2.0).powi(2) { continue; }
             let target = |part| (CombatTarget::Camp { id: camp.id, part }, camp.piece_contact(data, part, from));
@@ -65,7 +66,7 @@ impl GameWorld {
     //同一营地的索敌、朝向、近战生效点以及飞行终点按相同的外墙轮廓计算。
     pub(super) fn camp_contact(&self, camp: &EnemyCamp, part: usize, from: Vec3) -> Vec3 {
         if camp.has_layout() {
-            let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+            let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.camp_needs_battle_data");
             camp.piece_contact(data, part, from)
         } else {
             camp.prop_world_pos(&self.terrain, part)
@@ -76,13 +77,13 @@ impl GameWorld {
     pub(super) fn hits_camp_wall(&self, target: CombatTarget, cell: IVec3) -> bool {
         let CombatTarget::Camp { id, part } = target else { return false };
         let Some(camp) = self.camp_scenery().find(|c| c.id == id && c.has_layout()) else { return false };
-        let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.camp_needs_battle_data");
         camp.piece_boxes(data, part).any(|(lo, hi)| cell.cmpge(lo).all() && cell.cmplt(hi).all())
     }
 
     //只在需要新路径时枚举外围落脚格，让寻路器一次选出可达的墙边或入口。
     pub(super) fn siege_path(&self, camp: &EnemyCamp, part: usize, start: IVec3, area: AttackArea) -> Option<Vec<IVec3>> {
-        let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.camp_needs_battle_data");
         let mut goals = Vec::new();
         let mut consider = |x, z| {
             let Some(y) = self.terrain.surface_y(x, z) else { return };

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod geometry;
 mod retirement;
 
@@ -43,17 +44,17 @@ pub enum CampKind {
 impl CampKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::GoblinRaidCamp => "哥布林酋长掠夺营地",
-            Self::GoblinWolfOutpost => "哥布林前锋狼笼哨站",
-            Self::OgoInvasionCamp => "奥戈大军前沿营寨",
-            Self::KoboldOutpost => "红窑狗头人远程哨所",
-            Self::OrcWarchiefFortress => "老可汗兽人战酋要塞",
-            Self::Khan(_) => "老可汗挑战营地",
-            Self::UndeadCrypt => "荒野亡灵墓穴",
+            Self::GoblinRaidCamp => lang::tr("sim.campaigns.sheik_goblin_plundered_camp"),
+            Self::GoblinWolfOutpost => lang::tr("sim.campaigns.goblin_forward_wolf_cage_outpost"),
+            Self::OgoInvasionCamp => lang::tr("sim.campaigns.front_barracks_ogo_army"),
+            Self::KoboldOutpost => lang::tr("sim.campaigns.red_kiln_doghead_remote_post"),
+            Self::OrcWarchiefFortress => lang::tr("sim.campaigns.old_khan_orc_fortress"),
+            Self::Khan(_) => lang::tr("sim.campaigns.old_khan_challenge_camp"),
+            Self::UndeadCrypt => lang::tr("sim.campaigns.tomb_dead_wilderness"),
             Self::Wild(kind) => kind.label(),
-            Self::ForestWildsLair => "远古林地魔物巢穴",
-            Self::TitanRift => "腐化传送营火",
-            Self::Ruin(_) => "遗迹",
+            Self::ForestWildsLair => lang::tr("sim.campaigns.ancient_forest_lair"),
+            Self::TitanRift => lang::tr("sim.campaigns.corrupted_portal_campfire"),
+            Self::Ruin(_) => lang::tr("sim.campaigns.ruins"),
         }
     }
 
@@ -110,7 +111,7 @@ impl CampKind {
     pub fn initial_garrison(self) -> Vec<(MonsterKind, Option<&'static str>)> {
         match self {
             Self::GoblinRaidCamp => vec![
-                (MonsterKind::GoblinChieftain, Some("哥布林酋长·格鲁克")),
+                (MonsterKind::GoblinChieftain, Some("i18n(sim.campaigns.gruk_goblin_chieftain)")),
                 (MonsterKind::GoblinRaider, None),
                 (MonsterKind::GoblinRaider, None),
                 (MonsterKind::GoblinThief, None),
@@ -119,15 +120,15 @@ impl CampKind {
             //前锋营地由战役根据驻地部件和编队生成。
             Self::GoblinWolfOutpost | Self::Khan(_) => Vec::new(),
             Self::OgoInvasionCamp => vec![
-                (MonsterKind::OgoSkullbonker, Some("食人魔督军·奥戈·碎颅者")),
-                (MonsterKind::Mountain, Some("奥戈战兽·山岳")),
-                (MonsterKind::GoblinBannerman, Some("奥戈掌旗官")),
+                (MonsterKind::OgoSkullbonker, Some("i18n(sim.campaigns.governor_ogre_ogo_cracker)")),
+                (MonsterKind::Mountain, Some("i18n(sim.campaigns.mountain_ogo_war_beast)")),
+                (MonsterKind::GoblinBannerman, Some("i18n(sim.campaigns.ogo_s_flag)")),
                 (MonsterKind::GoblinWarMammoth, None),
                 (MonsterKind::GoblinRaider, None),
                 (MonsterKind::Wolf, None),
             ],
             Self::KoboldOutpost => vec![
-                (MonsterKind::KoboldArcher, Some("红窑狗头人神射手")),
+                (MonsterKind::KoboldArcher, Some("i18n(sim.campaigns.red_dragon_head_shooter)")),
                 (MonsterKind::KoboldArcher, None),
                 (MonsterKind::KoboldWolf, None),
                 (MonsterKind::KoboldWolf, None),
@@ -135,16 +136,16 @@ impl CampKind {
                 (MonsterKind::OrcThief, None),
             ],
             Self::OrcWarchiefFortress => vec![
-                (MonsterKind::OrcWarchief, Some("老可汗兽人战酋")),
-                (MonsterKind::OgreDestroyer, Some("攻城巨魔")),
-                (MonsterKind::OrcKnight, Some("老可汗重盾卫士")),
-                (MonsterKind::OrcCleric, Some("老可汗战地祭司")),
+                (MonsterKind::OrcWarchief, Some("i18n(sim.campaigns.old_khan_orc_warchief)")),
+                (MonsterKind::OgreDestroyer, Some("i18n(sim.campaigns.attacking_city_giants)")),
+                (MonsterKind::OrcKnight, Some("i18n(sim.campaigns.old_khan_s_shield_guard)")),
+                (MonsterKind::OrcCleric, Some("i18n(sim.campaigns.old_khan_field_priest)")),
                 (MonsterKind::OrcFootman, None),
                 (MonsterKind::KoboldArcher, None),
             ],
             Self::UndeadCrypt | Self::Wild(_) | Self::Ruin(_) => Vec::new(),
             Self::ForestWildsLair => vec![
-                (MonsterKind::Ent, Some("远古巨树精")),
+                (MonsterKind::Ent, Some("i18n(sim.campaigns.ancient_ent)")),
                 (MonsterKind::EntlingMage, None),
                 (MonsterKind::StoneGolem, None),
                 (MonsterKind::LittleStoneGolem, None),
@@ -163,15 +164,15 @@ impl CampKind {
         match self {
             Self::GoblinRaidCamp => MonsterKind::GoblinRaider,
             Self::GoblinWolfOutpost => MonsterKind::Wolf,
-            Self::Khan(_) => unreachable!("老可汗的队伍由各级生成器派出"),
+            Self::Khan(_) => unreachable!("{}", lang::tr("sim.campaigns.old_khan_s_team_sent")),
             Self::OgoInvasionCamp => MonsterKind::GoblinBannerman,
             Self::KoboldOutpost => MonsterKind::KoboldArcher,
             Self::OrcWarchiefFortress => MonsterKind::OrcFootman,
             Self::UndeadCrypt => MonsterKind::Skeleton,
-            Self::Wild(_) => unreachable!("野外营地由所属事件出兵"),
+            Self::Wild(_) => unreachable!("{}", lang::tr("sim.campaigns.field_camp_being_used_incident")),
             Self::ForestWildsLair => MonsterKind::Entling,
             Self::TitanRift => MonsterKind::CorruptBeetle,
-            Self::Ruin(_) => unreachable!("遗迹不会派兵"),
+            Self::Ruin(_) => unreachable!("{}", lang::tr("sim.campaigns.monuments_don_t_send_troops")),
         }
     }
 }
@@ -246,10 +247,10 @@ impl TownBannerBuff {
     //显示城镇当前享有的旗帜祝福。
     pub fn label(self) -> &'static str {
         match self {
-            Self::None => "尚未选定",
-            Self::Vitality => "活力之旗（农林生长 ×1.33 · 植物魅力 ×2）",
-            Self::Strength => "力量之旗（采矿时有机会使产物翻倍）",
-            Self::Cunning => "巧思之旗（商队资金货量 ×2 · 售价 ×1.5 · 道路加成 ×3）",
+            Self::None => lang::tr("sim.campaigns.selected"),
+            Self::Vitality => lang::tr("sim.campaigns.banner_vitality_crop_tree_growth"),
+            Self::Strength => lang::tr("sim.campaigns.banner_strength_chance_double_mining"),
+            Self::Cunning => lang::tr("sim.campaigns.banner_cunning_caravan_stock_gold"),
         }
     }
 }

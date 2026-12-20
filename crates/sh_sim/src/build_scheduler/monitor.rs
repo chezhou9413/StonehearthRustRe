@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use crate::GameWorld;
 use super::pickup::{Access, Need, Pickups};
@@ -104,7 +105,7 @@ impl<'a> AccessCheck<'a> {
     pub fn pickup_issue(&self, world: &GameWorld) -> Option<(IVec3, String)> {
         if self.reachable || !self.blocked.is_empty() { return None; }
         let (need, cell) = self.pickup?;
-        Some((cell, format!("「{}」有库存，但没有工人能从货源送到工地，请检查取货位置和通路", need.label(world))))
+        Some((cell, lang::trf("sim.build_scheduler.stocks_workers_delivered_source_site", &[format_args!("{}", need.label(world))])))
     }
 
     //还有工作面可用时，不给整栋建筑挂上受阻标记。

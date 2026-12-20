@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{CraftOrder, CraftQueueOp, RecipeView, SfxKind, UiActions, drag, hover_sound, skin};
 use egui::{Align2, Color32, Pos2, Rect, Sense, Ui, vec2};
 
@@ -27,11 +28,11 @@ pub(super) fn control(ui: &Ui, pos: Pos2, view: &RecipeView<'_>, orders: &[&Craf
     let response = ui.interact(rect, ui.id().with(("pause_order", order.id)), Sense::click());
     hover_sound(&response, actions);
     let (title, tip) = if !order.paused {
-        ("暂停", "只暂停这一单，已开工的批次继续完成")
+        (lang::tr("ui.workshop.pause"), lang::tr("ui.workshop.only_one_suspended_batch_started"))
     } else if view.world.workshops[view.job.index()].paused(view.owner) {
-        ("恢复", "解除本单暂停，工坊恢复后才能继续开工")
+        (lang::tr("ui.workshop.resume"), lang::tr("ui.workshop.unlock_list_we_t_start"))
     } else {
-        ("恢复", "按原顺序和剩余数量继续制作")
+        (lang::tr("ui.workshop.resume"), lang::tr("ui.workshop.continue_production_original_order_remaining"))
     };
     let color = if response.hovered() { Color32::from_rgb(114, 92, 56) } else { Color32::from_rgb(71, 61, 48) };
     ui.painter().rect_filled(rect, 2.0, color);

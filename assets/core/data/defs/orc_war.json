@@ -6,11 +6,11 @@
   "check_hours": 1,
   "default_filler": "stonehearth:resources:wood:oak_log",
   "camps": {
-    "green": "绿锣营地 · 狗头人斥候",
-    "blue": "蓝锣营地 · 哥布林护卫",
-    "red": "红锣营地 · 食人魔",
-    "purple": "紫锣营地 · 兽人骑士",
-    "warchief": "老可汗战酋营地"
+    "green": "i18n(sh_core:rust.data.orc_war.green_gong_camp_kobold_scouts)",
+    "blue": "i18n(sh_core:rust.data.orc_war.blue_gong_camp_goblin_guards)",
+    "red": "i18n(sh_core:rust.data.orc_war.red_gong_camp_ogres)",
+    "purple": "i18n(sh_core:rust.data.orc_war.purple_gong_camp_orc_knights)",
+    "warchief": "i18n(sh_core:rust.data.orc_war.old_khan_war_camp)"
   },
   "units": {
     "stonehearth:monster_tuning:kobolds:kobold_archer": "archer",

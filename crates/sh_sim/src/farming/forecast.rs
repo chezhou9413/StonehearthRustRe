@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use sh_assets::palette::Season;
 use sh_assets::vanilla::{BiomeEcologyConfig, weather::WeatherDef};
 
@@ -69,26 +70,26 @@ impl GameWorld {
     //预报条上的多个相同图标可以分别对应不同的温度与生长速度。
     pub fn forecast_definition(&self, day: usize) -> &WeatherDef {
         let kind = if day == 0 { self.weather } else { self.weather_forecast[day - 1] };
-        let ecology = &self.resources.vanilla.as_ref().expect("天气需要生态目录").ecology;
+        let ecology = &self.resources.vanilla.as_ref().expect_text("sim.farming.weather_needs_ecological_catalogue").ecology;
         &ecology.biome(self.biome).weather[self.weather_slot(kind, day)]
     }
 
     //预报图标和模拟取群系最终采用的同一份天气定义。
     pub fn weather_definition(&self, kind: WeatherKind) -> &WeatherDef {
-        let ecology = &self.resources.vanilla.as_ref().expect("天气需要生态目录").ecology;
+        let ecology = &self.resources.vanilla.as_ref().expect_text("sim.farming.weather_needs_ecological_catalogue").ecology;
         &ecology.biome(self.biome).weather[self.weather_slot(kind, 0)]
     }
 
     //实际生长只使用当前天气，未来变化由模拟时钟推进。
     pub(crate) fn crop_clock_rate(&self) -> f32 {
-        let ecology = &self.resources.vanilla.as_ref().expect("农田需要生态目录").ecology;
+        let ecology = &self.resources.vanilla.as_ref().expect_text("sim.farming.farm_needs_ecological_catalogue").ecology;
         let biome = ecology.biome(self.biome);
         biome.weather[self.weather_slot(self.weather, 0)].growth_rate * self.jungle_day_growth() / biome.growth_duration_multiplier
     }
 
     //只读取已抽取的天气。午夜换季、清晨换天和日出祝福分别结算。
     pub(super) fn growth_plan(&self, owner: u8) -> GrowthPlan<'_> {
-        let biome = self.resources.vanilla.as_ref().expect("农田需要生态目录").ecology.biome(self.biome);
+        let biome = self.resources.vanilla.as_ref().expect_text("sim.farming.farm_needs_ecological_catalogue").ecology.biome(self.biome);
         let base = self.town(owner).crop_growth_mult() / biome.growth_duration_multiplier;
         let starts = self.season_starts();
         let mut now = self.calendar.hour;

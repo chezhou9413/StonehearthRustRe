@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use sh_assets::{AssetDatabase, building_template::{BrushCache, BuildVoxelKind as Kind, WallView, stairs::{StairShape, StairStyle}}};
 use std::collections::HashSet;
@@ -15,9 +16,9 @@ impl BuildingDraft {
     //初次安装、调整边长、调高和切换镂空样式共享同一套踏步形状。
     pub fn set_stairs(&mut self, existing: Option<u32>, shape: StairShape, brush: &str, terrain: &sh_sim::VoxelWorld,
                       assets: &AssetDatabase, cache: &mut BrushCache) -> Result<(), &'static str> {
-        if shape.max.x <= shape.min.x || shape.max.z <= shape.min.z { return Err("楼梯至少需要一格宽度和进深"); }
+        if shape.max.x <= shape.min.x || shape.max.z <= shape.min.z { return Err(lang::tr("client.build_editor.stairs_will_need_least_one")); }
         if shape.min.min_element() < 0 || shape.max.x > terrain.size_x() || shape.max.z > terrain.size_z() {
-            return Err("楼梯范围超出地图");
+            return Err(lang::tr("client.build_editor.stairs_beyond_map"));
         }
         let id = existing.unwrap_or_else(|| self.next_structure());
         let mut next = self.snapshot();
@@ -40,7 +41,7 @@ impl BuildingDraft {
                 structure: id, color, mat, brush: brush.to_owned(), kind: Kind::Stairs, wall: WallView::default(),
             });
         });
-        if conflict { return Err("楼梯与草图重叠，请先开楼梯井或另选落点"); }
+        if conflict { return Err(lang::tr("client.build_editor.stairwell_overlaps_sketch_please_open")); }
         next.layout.stairs.insert(id, Flight { shape, brush: brush.into() });
         self.finish_part_edit(next, id, terrain, assets, cache)?;
         self.base_ground_y.get_or_insert(shape.min.y - 1);
@@ -67,7 +68,7 @@ impl BuildingDraft {
     pub fn hollow_stairs(&mut self, hollow: bool, terrain: &sh_sim::VoxelWorld, assets: &AssetDatabase, cache: &mut BrushCache)
         -> Result<(), &'static str>
     {
-        let id = self.selected_structure.ok_or("请选中楼梯")?;
+        let id = self.selected_structure.ok_or(lang::tr("client.build_editor.please_select_stairs"))?;
         let mut stairs = self.layout.stairs[&id].clone();
         stairs.shape.style = if hollow { StairStyle::Free } else { StairStyle::Block };
         self.set_stairs(Some(id), stairs.shape, &stairs.brush, terrain, assets, cache)

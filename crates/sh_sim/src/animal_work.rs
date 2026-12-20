@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec3, Vec3};
 use sh_assets::defs::ResourceId;
 
@@ -82,15 +83,15 @@ impl AnimalWork {
     //居民详情展示实际工作阶段。
     pub(crate) fn label(self) -> &'static str {
         match self.action {
-            Action::Fetch { .. } => "前往领取饲料",
-            Action::Search => "在城外寻找动物",
-            Action::Approach(_) => "接近要领回的动物",
-            Action::Whistle(_) => "吹哨召唤动物",
-            Action::Lead(_) => "领着动物返回牧场",
-            Action::Look(_) => "等待动物走进牧场",
-            Action::Settle(_) => "安顿牧场动物",
-            Action::Shear(_) => "给绵羊剪毛",
-            Action::Butcher(_) => "处理指定的牲畜",
+            Action::Fetch { .. } => lang::tr("sim.animal_work.go_collect_feed"),
+            Action::Search => lang::tr("sim.animal_work.looking_animals_outside_city"),
+            Action::Approach(_) => lang::tr("sim.animal_work.approaching_animal_recovered"),
+            Action::Whistle(_) => lang::tr("sim.animal_work.blow_whistle_call_animals"),
+            Action::Lead(_) => lang::tr("sim.animal_work.lead_animals_back_ranch"),
+            Action::Look(_) => lang::tr("sim.animal_work.waiting_animals_walk_ranch"),
+            Action::Settle(_) => lang::tr("sim.animal_work.set_up_ranch_animals"),
+            Action::Shear(_) => lang::tr("sim.animal_work.cut_sheep"),
+            Action::Butcher(_) => lang::tr("sim.animal_work.treatment_designated_livestock"),
         }
     }
 }
@@ -195,7 +196,7 @@ fn harvest(world: &mut GameWorld, i: usize, pasture: u32, animal: u32, shear: bo
     if c.anim_time < c.fiddle_seconds(&world.resources) { return; }
     if shear {
         let cell = c.cell_pos();
-        let data = world.resources.vanilla.clone().expect("剪毛需要牧场物种定义");
+        let data = world.resources.vanilla.clone().expect_text("sim.animal_work.hair_cutting_requires_rangeland_species");
         let wool = &data.animal_products.wool;
         let hours = world.animal_renewal_hours(wool);
         world.livestock[index].start_wool(hours, &world.resources);

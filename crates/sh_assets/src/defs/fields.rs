@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -45,31 +46,31 @@ impl FieldLayout {
         let mut layouts = Vec::new();
         for (key, row) in types {
             if key == "underfarm" { continue; }
-            let fail = |why: &str| AssetError::Definition(format!("农田布局 {key} 无效，{why}"));
+            let fail = |why: &str| AssetError::Definition(lang::trf("assets.defs.farm_layout_invalid", &[format_args!("{key}"), format_args!("{why}")]));
             let mut layout: Self = serde_json::from_value(row.clone()).map_err(|e| fail(&e.to_string()))?;
-            if layouts.len() > u8::MAX as usize { return Err(fail("地表布局超过 256 种")); }
+            if layouts.len() > u8::MAX as usize { return Err(fail(lang::tr("assets.defs.more_than_layouts_surface"))); }
             let size = &layout.size;
             if size.min > size.max || u16::from(layout.border) * 2 >= u16::from(size.min)
                 || [&size.valid_x, &size.valid_y].iter().any(|list| !list.is_empty() &&
                     (list[0] != size.min || list.last() != Some(&size.max) || list.windows(2).any(|w| w[0] >= w[1])))
             {
-                return Err(fail("边长应覆盖最小值和最大值，递增排列并留出种植空间"));
+                return Err(fail(lang::tr("assets.defs.border_lengths_should_cover_minimum")));
             }
             if layout.pattern.is_empty() || layout.pattern.iter().any(|line| line.is_empty()
                 || line.len() != layout.pattern[0].len() || line.iter().any(|v| *v > 2))
             {
-                return Err(fail("pattern 应为由 0、1、2 组成的矩形"));
+                return Err(fail(lang::tr("assets.defs.pattern_should_rectangle")));
             }
             let min = i32::from(size.min);
             if !(0..min).any(|x| (0..min).any(|z| layout.slot(x, z, min, min, false) == 2)) {
-                return Err(fail("最小尺寸内没有种植点"));
+                return Err(fail(lang::tr("assets.defs.s_place_grow_smallest_size")));
             }
             layout.key = key.clone();
             layout.allowed = items.iter().map(|crop| {
                 let allowed = &doc["crops"][&crop.key]["field_types"];
                 allowed == "all" || (allowed.is_null() && key == "farm") || allowed[key] == true
             }).collect();
-            if !layout.allowed.contains(&true) { return Err(fail("没有允许播种的作物")); }
+            if !layout.allowed.contains(&true) { return Err(fail(lang::tr("assets.defs.crops_allowed_sow"))); }
             layouts.push(layout);
         }
         layouts.sort_by(|a, b| (a.key != "farm", &a.key).cmp(&(b.key != "farm", &b.key)));

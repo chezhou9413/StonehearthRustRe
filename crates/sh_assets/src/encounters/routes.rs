@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use crate::defs::{ResourceCatalog, ResourceId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -79,49 +80,49 @@ struct Offer {
 impl Route {
     //在加载时核对报价的上下限，按稳定的物品顺序合并收货表与回礼表。
     pub(super) fn compile(self, resources: &ResourceCatalog) -> Result<(u8, ReturnRoute), String> {
-        let data = resources.vanilla.as_ref().expect("回访商队需要战役定义");
+        let data = resources.vanilla.as_ref().expect_text("assets.encounters.returning_merchants_requires_definition_battle");
         let kingdom = data.ecology.kingdoms.iter().position(|k| k.kingdom_uri == self.kingdom)
-            .ok_or_else(|| format!("未知商队王国 {}", self.kingdom))?;
+            .ok_or_else(|| lang::trf("assets.encounters.unknown_business_kingdom", &[format_args!("{}", self.kingdom)]))?;
         let schedule = data.caravans.schedule(kingdom == 1);
         let campaign = &data.monsters_gm.campaigns[schedule.campaign_index];
         let valid = |[lo, hi]: [u16; 2]| lo > 0 && lo <= hi;
         if !valid(self.interval_hours) || self.trades.is_empty() {
-            return Err(format!("{} 的商队间隔或交易表无效", self.kingdom));
+            return Err(lang::trf("assets.encounters.business_spacing_transaction_sheet_invalid", &[format_args!("{}", self.kingdom)]));
         }
-        let resolve = |key: &str| resources.find(key).ok_or_else(|| format!("未知回访商品 {key}"));
+        let resolve = |key: &str| resources.find(key).ok_or_else(|| lang::trf("assets.encounters.unknown_return_commodity", &[format_args!("{key}")]));
         let mut trades = Vec::new();
         for offer in self.trades {
             let key = &offer.template;
-            let source = campaign.encounter_by_edge(key).ok_or_else(|| format!("找不到回访模板 {key}"))?;
+            let source = campaign.encounter_by_edge(key).ok_or_else(|| lang::trf("assets.encounters.could_find_return_template", &[format_args!("{key}")]))?;
             let base = &source["script_info"]["data"];
             if offer.weight == 0 || !valid(offer.return_days) || offer.deadline_hours == 0
                 || base["waiting_title"].as_str().is_none() {
-                return Err(format!("{key} 的回访条件或商队模板无效"));
+                return Err(lang::trf("assets.encounters.return_conditions_business_template_valid", &[format_args!("{key}")]));
             }
             let merge = |kind: &str, changes: BTreeMap<String, [u16; 2]>, remove: Vec<String>| -> Result<Vec<_>, String> {
                 let mut goods = BTreeMap::new();
                 if !offer.replace_goods {
-                    let inherited = base[kind].as_object().ok_or_else(|| format!("{key} 缺少 {kind}"))?;
+                    let inherited = base[kind].as_object().ok_or_else(|| lang::trf("assets.encounters.missing", &[format_args!("{key}"), format_args!("{kind}")]))?;
                     for (uri, range) in inherited {
                         if remove.contains(uri) || (kind == "rewards" && range["type"] != "object") { continue; }
                         let Some(id) = resources.find(uri) else { continue };
                         let range = [range["min"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0),
                             range["max"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0)];
-                        if !valid(range) { return Err(format!("{key} 的商品 {uri} 数量无效")); }
+                        if !valid(range) { return Err(lang::trf("assets.encounters.commodities_number_invalid", &[format_args!("{key}"), format_args!("{uri}")])); }
                         goods.insert(id, range);
                     }
                 }
                 for (uri, range) in changes {
-                    if !valid(range) { return Err(format!("{key} 的商品 {uri} 数量无效")); }
+                    if !valid(range) { return Err(lang::trf("assets.encounters.commodities_number_invalid", &[format_args!("{key}"), format_args!("{uri}")])); }
                     goods.insert(resolve(&uri)?, range);
                 }
-                if goods.is_empty() { return Err(format!("{key} 的 {kind} 不能为空")); }
+                if goods.is_empty() { return Err(lang::trf("assets.encounters.s_t_empty", &[format_args!("{key}"), format_args!("{kind}")])); }
                 Ok(goods.into_iter().map(|(id, [lo, hi])| (id, u32::from(lo), u32::from(hi))).collect())
             };
             let wants = merge("wants", offer.wants, offer.remove_wants)?;
             let rewards = merge("rewards", offer.rewards, offer.remove_rewards)?;
             let stock_limit = match offer.stock_limit {
-                Some((_, 0)) => return Err(format!("{key} 的持有上限须大于零")),
+                Some((_, 0)) => return Err(lang::trf("assets.encounters.per_cent", &[format_args!("{key}")])),
                 Some((uri, n)) => Some((resolve(&uri)?, n)),
                 None => None,
             };

@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -80,7 +81,7 @@ impl CitizenRigKind {
             sh_sim::CitizenRace::Rabbit => 1,
             sh_sim::CitizenRace::Goblin => 2,
             sh_sim::CitizenRace::Human | sh_sim::CitizenRace::Orc => 0,
-            sh_sim::CitizenRace::Construct => unreachable!("魔像没有耕作任务组"),
+            sh_sim::CitizenRace::Construct => unreachable!("{}", lang::tr("client.model_cache.s_farming_team_statue")),
         }
     }
 
@@ -416,22 +417,22 @@ impl ModelCache {
         //按居民和魔像的实际身体结构装入骨架。
         let human_rig = assets
             .load_rig("stonehearth:skeletons:humanoid:male")
-            .map_err(|e| format!("加载男性人类骨骼失败: {e}"))?;
+            .map_err(|e| lang::trf("client.model_cache.failed_load_male_human_bones", &[format_args!("{e}")]))?;
         let female_rig = assets
             .load_rig("stonehearth:skeletons:humanoid:female")
-            .map_err(|e| format!("加载女性人类骨骼失败，{e}"))?;
+            .map_err(|e| lang::trf("client.model_cache.failed_load_female_human_bones", &[format_args!("{e}")]))?;
         let rabbit_rig = assets
             .load_rig("stonehearth/data/rigs/entities/rabbit_biped/skeletons/rabbit_biped.json")
-            .map_err(|e| format!("加载兔人骨骼失败，{e}"))?;
+            .map_err(|e| lang::trf("client.model_cache.loading_rabbit_bones_failed", &[format_args!("{e}")]))?;
         let goblin_rig = assets
             .load_rig("stonehearth/data/rigs/entities/monster/goblins/goblin/goblin.json")
-            .map_err(|e| format!("加载哥布林骨骼失败，{e}"))?;
+            .map_err(|e| lang::trf("client.model_cache.loading_goblin_bones_failed", &[format_args!("{e}")]))?;
         let golem_rig = assets
             .load_rig("stonehearth/data/rigs/entities/golems/golem_ogre/golem_ogre.json")
-            .map_err(|e| format!("加载双足魔像骨架失败，{e}"))?;
+            .map_err(|e| lang::trf("client.model_cache.loading_double_foot_like_skeleton", &[format_args!("{e}")]))?;
         let beetle_rig = assets
             .load_rig("stonehearth/data/rigs/entities/golems/golem_beetle/golem_beetle.json")
-            .map_err(|e| format!("加载搬运石虫骨架失败，{e}"))?;
+            .map_err(|e| lang::trf("client.model_cache.loading_loading_vermin_skeletons_failed", &[format_args!("{e}")]))?;
 
         let archery = &assets.vanilla.constants.archery;
         let shot_file = |shot: &sh_assets::vanilla::jobs::ShotAction| {
@@ -516,7 +517,7 @@ impl ModelCache {
                         map.insert(state, (clip, looping));
                     }
                     Err(e) if warn_missing => {
-                        log::warn!("加载人类动作剪辑 {p} 失败: {e}");
+                        log::warn!("{}", lang::trf("client.model_cache.load_human_action_clips_failed", &[format_args!("{p}"), format_args!("{e}")]));
                     }
                     Err(_) => {}
                 }
@@ -525,7 +526,7 @@ impl ModelCache {
         };
         let male_anims = load_anim_dir("stonehearth/data/rigs/entities/humans/animations/male", true);
         if !male_anims.contains_key(&AnimState::Idle) {
-            return Err("缺少男性人类基础待机动画 idle_breathe.json".into());
+            return Err(lang::tr("client.model_cache.lack_male_human_base_motorization").into());
         }
         let female_anims = load_anim_dir("stonehearth/data/rigs/entities/humans/animations/female", true);
         let rabbit_anims = load_anim_dir("stonehearth/data/rigs/entities/rabbit_biped/animations", false);
@@ -542,7 +543,7 @@ impl ModelCache {
         for (kind, clip) in [(CitizenRigKind::HumanMale, &terrain.male),
             (CitizenRigKind::HumanFemale, &terrain.female), (CitizenRigKind::Rabbit, &terrain.rabbit)] {
             let animation = assets.load_animation("cast_geomancer", &clip.path)
-                .map_err(|e| format!("地术师施法动画 {} 加载失败，{e}", clip.path))?;
+                .map_err(|e| lang::trf("client.model_cache.geologist_s_animated_loading_failed", &[format_args!("{}", clip.path), format_args!("{e}")]))?;
             anims[kind as usize].insert(AnimState::CastGeomancer, (animation, false));
         }
         let health = &assets.vanilla.constants.sleep.health;
@@ -554,20 +555,20 @@ impl ModelCache {
         ] {
             let wrench = &assets.vanilla.constants.engineer.actions[kind as usize];
             let animation = assets.load_animation("wrench", &wrench.clip.path)
-                .map_err(|e| format!("工程师动作 {} 加载失败，{e}", wrench.clip.path))?;
+                .map_err(|e| lang::trf("client.model_cache.engineer_actions_loading_failed", &[format_args!("{}", wrench.clip.path), format_args!("{e}")]))?;
             anims[kind as usize].insert(AnimState::Wrench, (animation, true));
             let animation = assets.load_animation("promote", &clip.path)
-                .map_err(|e| format!("转职动画 {} 加载失败，{e}", clip.path))?;
+                .map_err(|e| lang::trf("client.model_cache.animation_transfer_loading_failed", &[format_args!("{}", clip.path), format_args!("{e}")]))?;
             anims[kind as usize].insert(AnimState::Promote, (animation, false));
             let animation = assets.load_animation("cleric_cast", &cast.path)
-                .map_err(|e| format!("牧师施法动画 {} 加载失败，{e}", cast.path))?;
+                .map_err(|e| lang::trf("client.model_cache.priest_s_animated_loading_failed", &[format_args!("{}", cast.path), format_args!("{e}")]))?;
             anims[kind as usize].insert(AnimState::ClericCast, (animation, false));
             for (state, action) in [(AnimState::Fiddle, &care.treatment), (AnimState::Despair, &care.despair)] {
                 //居民与魔像共用的操作动作已在基础列表里加载，只有替换文件时才重读。
                 if state == AnimState::Fiddle && action.path.ends_with("/fiddle.json")
                     && anims[kind as usize].contains_key(&state) { continue; }
                 let animation = assets.load_animation("care", &action.path)
-                    .map_err(|e| format!("居民护理动作 {} 加载失败，{e}", action.path))?;
+                    .map_err(|e| lang::trf("client.model_cache.homecare_actions_loading_failed", &[format_args!("{}", action.path), format_args!("{e}")]))?;
                 anims[kind as usize].insert(state, (animation, true));
             }
         }
@@ -630,7 +631,7 @@ impl ModelCache {
         for weapon in assets.vanilla.constants.archery.weapons.values() {
             let mut visual = flight::load(device, assets, &weapon.projectile, &mut entity_meshes);
             visual.shot = Some(assets.load_animation("ranged_attack", &weapon.clip.path)
-                .map_err(|e| format!("远程动作 {} 无法加载，{e}", weapon.clip.path))?);
+                .map_err(|e| lang::trf("client.model_cache.remote_action_cannot_load", &[format_args!("{}", weapon.clip.path), format_args!("{e}")]))?);
             flights.insert(weapon.flight.kind, visual);
         }
         Ok(Self {
@@ -707,8 +708,8 @@ impl ModelCache {
                 self.citizen_templates.push(tpl);
                 self.citizen_templates.len() - 1
             }
-            Ok(_) => { log::warn!("居民外观 {key:?} 没有可绘制的部件"); base }
-            Err(err) => { log::warn!("加载居民外观 {key:?} 失败，{err}"); base }
+            Ok(_) => { log::warn!("{}", lang::trf("client.model_cache.resident_look_part_draw", &[format_args!("{key:?}")])); base }
+            Err(err) => { log::warn!("{}", lang::trf("client.model_cache.loading_look_population_failed", &[format_args!("{key:?}"), format_args!("{err}")])); base }
         };
         self.citizen_variant_map.insert(key, idx);
         idx
@@ -726,7 +727,7 @@ impl ModelCache {
             .and_then(|h| h.models.as_ref()).map(|m| m[usize::from(preset.is_female)].as_str());
         let index = match build_citizen_template(device, assets, rig, &mut self.body, preset, true, hat, &[]) {
             Ok(tpl) => { self.citizen_templates.push(tpl); idx }
-            Err(e) => { log::warn!("加载旅商服装失败，{e}"); base }
+            Err(e) => { log::warn!("{}", lang::trf("client.model_cache.failed_load_traveller_s_clothing", &[format_args!("{e}")])); base }
         };
         self.traveler_templates.insert(key, index);
         index
@@ -741,7 +742,7 @@ impl ModelCache {
         let rig = &self.rigs[self.citizen_templates[base].rig_kind as usize];
         let index = match build_citizen_template(device, assets, rig, &mut self.body, preset, true, None, &outfit.layers) {
             Ok(tpl) => { self.citizen_templates.push(tpl); self.citizen_templates.len() - 1 }
-            Err(e) => { log::warn!("加载集市服装失败，{e}"); base }
+            Err(e) => { log::warn!("{}", lang::trf("client.model_cache.failed_load_market_clothing", &[format_args!("{e}")])); base }
         };
         self.merchant_templates.insert(outfit.clone(), index);
         index
@@ -788,7 +789,7 @@ impl ModelCache {
             HarvestKind::OakTree(v) => self
                 .oak_trees
                 .get(&(season, v % 3))
-                .expect("缺少对应季节橡树模型"),
+                .expect_text("client.model_cache.lack_season_specific_oak_models"),
             HarvestKind::GiftBerry | HarvestKind::BerryBush => {
                 if depleted {
                     &self.berry_bush_empty
@@ -803,7 +804,7 @@ impl ModelCache {
                     &self.silkweed_full
                 }
             }
-            HarvestKind::EvilRoot | HarvestKind::Bramble(_) => panic!("无法加载风暴植物模型 {kind:?}"),
+            HarvestKind::EvilRoot | HarvestKind::Bramble(_) => panic!("{}", lang::trf("client.model_cache.unable_load_storm_plant_model", &[format_args!("{kind:?}")])),
         }
     }
 
@@ -825,7 +826,7 @@ impl ModelCache {
         let path = match assets.registry.resolve_uri(&def.qb_path, "") {
             Ok(path) => path,
             Err(e) => {
-                log::warn!("解析物品模型 {} 失败，{e}", def.uri);
+                log::warn!("{}", lang::trf("client.model_cache.parsing_item_models_failed", &[format_args!("{}", def.uri), format_args!("{e}")]));
                 self.resource_meshes[idx] = Some(None);
                 return true;
             }
@@ -834,7 +835,7 @@ impl ModelCache {
         let mesh = self.resource_paths.entry(path).or_insert_with(|| {
             uploaded = true;
             load_static_qb_mesh(device, assets, &def.qb_path, &def.key)
-                .map(Arc::new).inspect_err(|e| log::warn!("加载物品 {} 失败，{e}", def.uri)).ok()
+                .map(Arc::new).inspect_err(|e| log::warn!("{}", lang::trf("client.model_cache.loading_items_failed", &[format_args!("{}", def.uri), format_args!("{e}")]))).ok()
         });
         if mesh.is_some() { self.resource_revision += 1; }
         self.resource_meshes[idx] = Some(mesh.clone());
@@ -984,7 +985,7 @@ impl ModelCache {
             _ => Vec3::ZERO,
         };
         let loaded_model = assets.load_qb(qb_path)
-            .inspect_err(|e| log::warn!("无法读取装备模型 {qb_path}，{e}")).ok();
+            .inspect_err(|e| log::warn!("{}", lang::trf("client.model_cache.could_read_device_model", &[format_args!("{qb_path}"), format_args!("{e}")]))).ok();
         let mesh = loaded_model.and_then(|model| {
             let mut combined = MeshData::default();
             for matrix in &model.matrices {
@@ -1023,7 +1024,7 @@ impl ModelCache {
     pub fn ensure_entity_mesh(&mut self, device: &wgpu::Device, assets: &AssetDatabase, uri: &str) -> bool {
         if let Some(cached) = self.entity_meshes.get(uri) { return cached.is_some(); }
         let Some(entry) = assets.catalog.get(uri) else {
-            log::warn!("家具目录缺少实体 {uri}");
+            log::warn!("{}", lang::trf("client.model_cache.furniture_directory_missing_entity", &[format_args!("{uri}")]));
             self.entity_meshes.insert(uri.to_owned(), None);
             return false;
         };
@@ -1035,7 +1036,7 @@ impl ModelCache {
                     Some(Arc::new(mesh))
                 }
                 Err(e) => {
-                    log::error!("加载机关模型 {uri} 失败，{e}");
+                    log::error!("{}", lang::trf("client.model_cache.loader_model_failed", &[format_args!("{uri}"), format_args!("{e}")]));
                     None
                 }
             };
@@ -1050,7 +1051,7 @@ impl ModelCache {
                     Some(Arc::new(mesh))
                 }
                 Err(e) => {
-                    log::warn!("加载门模型 {uri} 失败，{e}");
+                    log::warn!("{}", lang::trf("client.model_cache.load_door_model_failed", &[format_args!("{uri}"), format_args!("{e}")]));
                     None
                 }
             };
@@ -1076,7 +1077,7 @@ impl ModelCache {
                     Some(Arc::new(mesh))
                 }
                 Err(e) => {
-                    log::warn!("加载动态家具 {uri} 失败，{e}");
+                    log::warn!("{}", lang::trf("client.model_cache.load_dynamic_furniture_failed", &[format_args!("{uri}"), format_args!("{e}")]));
                     None
                 }
             };
@@ -1098,7 +1099,7 @@ impl ModelCache {
                     }
                     Arc::new(GpuMesh::upload(device, &data, uri))
                 })
-                .inspect_err(|err| log::warn!("加载配件 {uri} 失败，{err}")).ok();
+                .inspect_err(|err| log::warn!("{}", lang::trf("client.model_cache.loading_accessories_failed", &[format_args!("{uri}"), format_args!("{err}")]))).ok();
             let ready = mesh.is_some();
             self.entity_meshes.insert(uri.to_owned(), mesh);
             return ready;
@@ -1116,10 +1117,10 @@ impl ModelCache {
         if let Some((path, part)) = qb_path.rsplit_once('#') {
             let mesh = assets.load_qb(path).map_err(|e| e.to_string()).and_then(|model| {
                 let mut matrix = model.matrices.into_iter().find(|m| m.name.eq_ignore_ascii_case(part))
-                    .ok_or_else(|| format!("找不到模型矩阵 {part}"))?;
+                    .ok_or_else(|| lang::trf("client.model_cache.model_matrix_found", &[format_args!("{part}")]))?;
                 matrix.pos = glam::IVec3::ZERO;
                 Ok(Arc::new(GpuMesh::upload(device, &build_qb_matrix_mesh(&matrix, Vec3::ZERO), qb_path)))
-            }).inspect_err(|e| log::warn!("加载矩阵 {qb_path} 失败，{e}")).ok();
+            }).inspect_err(|e| log::warn!("{}", lang::trf("client.model_cache.loading_matrix_failed", &[format_args!("{qb_path}"), format_args!("{e}")]))).ok();
             let ready = mesh.is_some();
             self.entity_meshes.insert(qb_path.to_owned(), mesh);
             return ready;
@@ -1127,7 +1128,7 @@ impl ModelCache {
         let path = match assets.registry.resolve_uri(qb_path, "") {
             Ok(path) => path,
             Err(err) => {
-                log::warn!("解析模型 {qb_path} 失败，{err}");
+                log::warn!("{}", lang::trf("client.model_cache.parsing_model_failed", &[format_args!("{qb_path}"), format_args!("{err}")]));
                 self.entity_meshes.insert(qb_path.to_owned(), None);
                 return false;
             }
@@ -1135,7 +1136,7 @@ impl ModelCache {
         let alias = path != qb_path;
         let mesh = self.entity_meshes.entry(path).or_insert_with(|| {
             load_centered_qb_mesh(device, assets, qb_path, qb_path).map(Arc::new)
-                .inspect_err(|err| log::warn!("加载模型 {qb_path} 失败，{err}")).ok()
+                .inspect_err(|err| log::warn!("{}", lang::trf("client.model_cache.load_model_failed", &[format_args!("{qb_path}"), format_args!("{err}")]))).ok()
         }).clone();
         let ready = mesh.is_some();
         if alias { self.entity_meshes.insert(qb_path.to_owned(), mesh); }
@@ -1201,7 +1202,7 @@ fn load_static_qb_mesh(
 ) -> Result<GpuMesh, String> {
     let model = assets
         .load_qb(uri)
-        .map_err(|e| format!("加载静态模型 {uri} 失败: {e}"))?;
+        .map_err(|e| lang::trf("client.model_cache.load_static_models_failed", &[format_args!("{uri}"), format_args!("{e}")]))?;
     let mut combined = MeshData::default();
     for matrix in &model.matrices {
         let part = build_qb_matrix_mesh(matrix, Vec3::ZERO);
@@ -1224,7 +1225,7 @@ fn load_centered_qb_mesh(
 fn centered_qb_data(assets: &AssetDatabase, uri: &str) -> Result<MeshData, String> {
     let model = assets
         .load_qb(uri)
-        .map_err(|e| format!("加载居中模型 {uri} 失败: {e}"))?;
+        .map_err(|e| lang::trf("client.model_cache.loading_central_models_failed", &[format_args!("{uri}"), format_args!("{e}")]))?;
     let mut min_x = f32::INFINITY;
     let mut max_x = f32::NEG_INFINITY;
     let mut min_y = f32::INFINITY;
@@ -1262,11 +1263,11 @@ fn load_scaffolding_meshes(
 ) -> Result<(GpuMesh, GpuMesh), String> {
     let model = assets
         .load_qb("stonehearth/data/build/prototypes/building2/scaffolding.qb")
-        .map_err(|e| format!("加载原版脚手架模型失败: {e}"))?;
+        .map_err(|e| lang::trf("client.model_cache.failed_load_original_scaffold_model", &[format_args!("{e}")]))?;
     let build_one = |target_name: &str, index: usize, label: &str| -> Result<GpuMesh, String> {
         let mat = model.matrices.iter().find(|m| m.name == target_name)
             .or_else(|| model.matrices.get(index))
-            .ok_or_else(|| format!("脚手架模型缺少部件 {target_name}"))?;
+            .ok_or_else(|| lang::trf("client.model_cache.scaffold_model_missing_widgets", &[format_args!("{target_name}")]))?;
         let mut mesh = build_qb_matrix_mesh(mat, Vec3::ZERO);
         let mut min_x = f32::INFINITY;
         let mut max_x = f32::NEG_INFINITY;
@@ -1317,7 +1318,7 @@ fn build_citizen_template(
                 appearance.eyes_material,
             ],
         )
-        .map_err(|e| format!("构建居民模板颜色映射失败: {e}"))?;
+        .map_err(|e| lang::trf("client.model_cache.failed_construct_colour_map_resident", &[format_args!("{e}")]))?;
 
     let outfit_path = match (trader, appearance.is_female) {
         (true, true) => "stonehearth/entities/outfits/trader_outfit/trader_outfit_female.qb",
@@ -1326,9 +1327,9 @@ fn build_citizen_template(
         (false, false) => "stonehearth/jobs/worker/worker_outfit/worker_outfit.qb",
     };
     let outfit_path = layers.first().map_or(outfit_path, String::as_str);
-    let mut outfit = assets.load_qb(outfit_path).map_err(|e| format!("加载服装 {outfit_path} 失败，{e}"))?;
+    let mut outfit = assets.load_qb(outfit_path).map_err(|e| lang::trf("client.model_cache.loading_clothing_failed", &[format_args!("{outfit_path}"), format_args!("{e}")]))?;
     for layer in layers.iter().skip(1) {
-        let clothing = assets.load_qb(layer).map_err(|e| format!("加载服装 {layer} 失败，{e}"))?;
+        let clothing = assets.load_qb(layer).map_err(|e| lang::trf("client.model_cache.loading_clothing_failed", &[format_args!("{layer}"), format_args!("{e}")]))?;
         outfit.matrices.extend(clothing.matrices);
     }
     remap.apply_to_model(&mut outfit);
@@ -1342,22 +1343,22 @@ fn build_citizen_template(
     let gender_dir = if appearance.is_female { "female" } else { "male" };
     let mut body = assets
         .load_qb(&format!("stonehearth/entities/humans/{gender_dir}/body.qb"))
-        .map_err(|e| format!("加载身体模型失败: {e}"))?;
+        .map_err(|e| lang::trf("client.model_cache.failed_load_body_model", &[format_args!("{e}")]))?;
     remap.apply_to_model(&mut body);
 
     let mut head = assets
         .load_qb(&format!("stonehearth/entities/humans/{gender_dir}/head.qb"))
-        .map_err(|e| format!("加载头部模型失败: {e}"))?;
+        .map_err(|e| lang::trf("client.model_cache.failed_load_head_model", &[format_args!("{e}")]))?;
     remap.apply_to_model(&mut head);
 
     let mut eyes = assets
         .load_qb(&format!("stonehearth/entities/humans/{gender_dir}/eyes.qb"))
-        .map_err(|e| format!("加载眼睛模型失败: {e}"))?;
+        .map_err(|e| lang::trf("client.model_cache.failed_load_eye_model", &[format_args!("{e}")]))?;
     remap.apply_to_model(&mut eyes);
 
     let mut hair = assets
         .load_qb(appearance.hair_model)
-        .map_err(|e| format!("加载发型模型失败: {e}"))?;
+        .map_err(|e| lang::trf("client.model_cache.failed_load_hair_model", &[format_args!("{e}")]))?;
     remap.apply_to_model(&mut hair);
 
     let mut grouped: HashMap<String, Vec<QbMatrix>> = HashMap::new();
@@ -1388,7 +1389,7 @@ fn build_citizen_template(
         push_matrix(&mut grouped, m);
     }
     if let Some(path) = hat {
-        let mut model = assets.load_qb(path).map_err(|e| format!("加载旅人帽饰失败，{e}"))?;
+        let mut model = assets.load_qb(path).map_err(|e| lang::trf("client.model_cache.loading_traveler_s_hat_failed", &[format_args!("{e}")]))?;
         remap.apply_to_model(&mut model);
         for m in model.matrices { push_matrix(&mut grouped, m); }
     }

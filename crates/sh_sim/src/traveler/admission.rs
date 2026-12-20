@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{APPEARANCE_PRESETS, BulletinKind, CitizenGender, GameWorld, PlayerId, TRAVELER_NAMES, Traveler, VisitStage};
 use crate::building::PlacedFurniture;
 use crate::calendar::SIM_SECONDS_PER_HOUR;
@@ -136,7 +137,7 @@ pub(super) fn step_arrivals(world: &mut GameWorld) {
         let hat = world.traveler_hat();
         let id = world.alloc_entity_id();
         let r = world.next_rand_u32() as usize;
-        let name = TRAVELER_NAMES[r % TRAVELER_NAMES.len()].to_string();
+        let name = lang::tr(TRAVELER_NAMES[r % TRAVELER_NAMES.len()]).to_string();
         let sleep_hour = 20.0 + world.next_rand_f32() * 3.0;
         let next_bed_check = 0.75 + world.next_rand_f32() * 0.5;
         let appearance_id = r % APPEARANCE_PRESETS.len();
@@ -154,8 +155,8 @@ pub(super) fn step_arrivals(world: &mut GameWorld) {
         });
         if !world.town(owner).visits.announced {
             world.town_mut(owner).visits.announced = true;
-            let notice = world.push_bulletin(BulletinKind::Info, format!("旅人来访：{name}"),
-                format!("{name} 将在旅客床位过夜。布置景点能吸引更多旅人白天来访。"), None, Vec::new());
+            let notice = world.push_bulletin(BulletinKind::Info, lang::message("sim.traveler.travelers_visiting", &[format_args!("{name}")]),
+                lang::message("sim.traveler.will_spend_night_passenger_beds", &[format_args!("{name}")]), None, Vec::new());
             if let Some(b) = world.bulletins.iter_mut().find(|b| b.id == notice) {
                 b.recipient = Some(owner);
                 b.focus_pos = Some(exit.to_array());

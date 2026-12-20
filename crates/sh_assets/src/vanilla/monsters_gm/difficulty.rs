@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::HashMap;
 
 use crate::error::{AssetError, Result};
@@ -33,13 +34,13 @@ impl Difficulty {
         let doc = registry.load_merged_json(vfs, &format!("stonehearth/data/game_mode/{mode}/{mode}.json"))?;
         let mut out = Self::default();
         let Some(overrides) = doc.get("monster_tuning_overrides") else { return Ok(out) };
-        let entries = overrides.as_object().ok_or_else(|| AssetError::Definition(format!("{mode} 的怪物难度表无效")))?;
+        let entries = overrides.as_object().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.monster_s_difficulty_list_invalid", &[format_args!("{mode}")])))?;
         for (name, entry) in entries {
             let mut factors = MonsterModifiers::default();
             if let Some(buffs) = entry.get("add_buffs") {
-                let buffs = buffs.as_object().ok_or_else(|| AssetError::Definition(format!("{mode} 的 {name}.add_buffs 无效")))?;
+                let buffs = buffs.as_object().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_invalid_add_buffs", &[format_args!("{mode}"), format_args!("{name}")])))?;
                 for value in buffs.values() {
-                    let uri = value.as_str().ok_or_else(|| AssetError::Definition(format!("{mode} 的 {name} 缺少状态标识")))?;
+                    let uri = value.as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_missing_status_mark", &[format_args!("{mode}"), format_args!("{name}")])))?;
                     let buff = registry.load_merged_json(vfs, uri)?;
                     let mods = &buff["modifiers"];
                     factors.health *= parse_modifier(mods, uri, "max_health", "multiply")?.unwrap_or(1.0);

@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::{Delivery, ItemSource, StockSelection};
 use crate::storage::ItemQuality;
 use crate::{GameWorld, ResourceId};
@@ -19,12 +20,12 @@ impl PlacementError {
     //本机与联机共用相同的失败提示。
     pub fn message(self) -> &'static str {
         match self {
-            Self::InvalidLocation => "这里没有足够的空间或支撑，请换一个位置。",
-            Self::Unavailable => "所选物品已用完或被预约，请重新选择。",
-            Self::LimitReached => "本城这类机关的名额已满，待安装的物品和已开工的建筑配件也占用名额。",
-            Self::GolemLimit => "魔像部署名额已满，待安装的魔像也占用名额。请收起魔像或提升地术师等级。",
-            Self::Denied => "当前房间不允许立即放置。",
-            Self::MoveUnavailable => "原物已被取走、占用或无法搬迁，请重新选择。",
+            Self::InvalidLocation => lang::tr("sim.installation.s_enough_room_support_here"),
+            Self::Unavailable => lang::tr("sim.installation.please_re_select_selected_items"),
+            Self::LimitReached => lang::tr("sim.installation.number_places_such_institutions_city"),
+            Self::GolemLimit => lang::tr("sim.installation.idols_fully_deployed_statues_installed"),
+            Self::Denied => lang::tr("sim.installation.current_room_allowed_placed_immediately"),
+            Self::MoveUnavailable => lang::tr("sim.installation.original_removed_occupied_cannot_removed"),
         }
     }
 }
@@ -179,7 +180,7 @@ impl GameWorld {
     pub(crate) fn request_fixture_replacement(&mut self, old: &crate::PlacedFurniture, kind: ResourceId) {
         if !self.installation_cell_allowed(kind, old.cell, old.yaw, None, Some(IVec3::Y)) { return; }
         self.place_furniture_blueprint(old.owner, old.uri.clone(), old.cell, old.yaw, old.blocks_walk);
-        let target = self.furniture.last_mut().expect("补建蓝图已登记");
+        let target = self.furniture.last_mut().expect_text("sim.installation.complete_blueprint_registered");
         target.building_id = old.building_id;
         target.delivery = Delivery::AwaitingReplacement;
     }
@@ -190,7 +191,7 @@ impl GameWorld {
         for index in 0..self.furniture.len() {
             let f = &self.furniture[index];
             if f.delivery != Delivery::AwaitingReplacement || self.dismantling_fixture(f) { continue; }
-            let kind = self.resources.find(&f.uri).expect("补建蓝图必须是已登记的实物");
+            let kind = self.resources.find(&f.uri).expect_text("sim.installation.supplementary_blueprint_must_registered_kind");
             let key = (f.owner, kind);
             if missing.contains(&key) { continue; }
             match self.placement_stock(f.owner, kind, f, None) {

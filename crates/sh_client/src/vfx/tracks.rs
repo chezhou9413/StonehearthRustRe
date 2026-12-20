@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 
 use glam::{Quat, Vec3};
@@ -191,7 +192,7 @@ impl Tracks {
         let doc = match assets.registry.load_merged_json(&assets.vfs, uri) {
             Ok(doc) => doc,
             Err(e) => {
-                log::warn!("读取效果 {uri} 失败，{e}");
+                log::warn!("{}", lang::trf("client.vfx.read_effects_failed", &[format_args!("{uri}"), format_args!("{e}")]));
                 return tracks;
             }
         };
@@ -213,7 +214,7 @@ impl Tracks {
                             id
                         }
                         Err(e) => {
-                            log::warn!("读取 {uri} 的粒子 {path} 失败，{e}");
+                            log::warn!("{}", lang::trf("client.vfx.load_particles_failed", &[format_args!("{uri}"), format_args!("{path}"), format_args!("{e}")]));
                             continue;
                         }
                     }
@@ -238,14 +239,14 @@ impl Tracks {
             } else if let Some(path) = track["light"].as_str() {
                 let light = match assets.registry.load_merged_json(&assets.vfs, &asset_path(path)) {
                     Ok(doc) => doc,
-                    Err(e) => { log::warn!("读取 {uri} 的灯光 {path} 失败，{e}"); continue; }
+                    Err(e) => { log::warn!("{}", lang::trf("client.vfx.load_light_failed", &[format_args!("{uri}"), format_args!("{path}"), format_args!("{e}")])); continue; }
                 };
                 let rules = &assets.vanilla.orc_war.recruitment;
                 if uri == rules.cleanse.effect || uri == rules.monument.effect
                     || assets.vanilla.celebrations.effects.iter().any(|e| e.uri == uri)
                 {
                     tracks.relic_light = super::relic::Flash::read(&light, track, offset).map(Box::new);
-                    if tracks.relic_light.is_none() { log::warn!("设施效果 {uri} 的灯光曲线无效 {path}"); }
+                    if tracks.relic_light.is_none() { log::warn!("{}", lang::trf("client.vfx.facility_effectiveness_invalid_light_curve", &[format_args!("{uri}"), format_args!("{path}")])); }
                     continue;
                 }
                 let rgb = &light["color"]["start"]["values"];
@@ -257,7 +258,7 @@ impl Tracks {
                 if track["bone"].is_string() && light["loops"] == true
                     && matches!(profile["kind"].as_str(), Some("CURVE" | "RANDOM_BETWEEN_CURVES" | "RANDOM_BETWEEN")) {
                     let Some(ms) = light["duration"].as_f64().filter(|v| *v > 0.0) else {
-                        log::warn!("效果 {uri} 的骨骼灯光缺少有效周期 {path}");
+                        log::warn!("{}", lang::trf("client.vfx.effects_bone_light_lacking_life", &[format_args!("{uri}"), format_args!("{path}")]));
                         continue;
                     };
                     source.cycle = Some(Box::new((ms as f32 * 0.001, sh_assets::cubemitter::parse_scalar(profile))));
@@ -470,7 +471,7 @@ impl SceneEffects {
                             fountains.insert(item.uri.clone(), load(effect, Vec3::ZERO));
                         }
                     }
-                    Err(e) => log::warn!("读取场景实体的常驻效果 {} 失败，{e}", item.uri),
+                    Err(e) => log::warn!("{}", lang::trf("client.vfx.resident_effect_reading_scene_entity", &[format_args!("{}", item.uri), format_args!("{e}")])),
                 }
             }
         }

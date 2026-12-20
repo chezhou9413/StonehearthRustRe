@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::ui_build_templates::{PAPER_DARK, PAPER_DARK_BORDER, PAPER_GOLD};
 use crate::ui_build_designer::{card_clicked, list_text};
 use egui::{Color32, CursorIcon, Rect, Sense, Ui, vec2};
@@ -20,14 +21,14 @@ pub(super) fn title(ui: &mut Ui, rect: Rect, label: &str, target: Option<(&str, 
     let color = if available { PAPER_GOLD } else { Color32::WHITE };
     list_text(ui, rect, label, 16.0, color);
     if !available {
-        response.on_hover_text(format!("{name} 暂无对应品质的库存或制作入口"));
+        response.on_hover_text(lang::trf("ui.build_designer.quality_inventory_production_portal_available", &[format_args!("{name}")]));
         return false;
     }
     if response.hovered() {
         ui.painter().hline(rect.x_range(), rect.bottom() - 2.0, (1.0, color));
     }
     response.on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(format!("定位正在放置的{name}，展开所在分类并解除挡住它的筛选")).clicked()
+        .on_hover_text(lang::trf("ui.build_designer.positioning_place_expand_classification_unblock", &[format_args!("{name}")])).clicked()
 }
 
 //绘制家具目录分组的吸顶标题栏并处理折叠与翻组交互
@@ -69,7 +70,7 @@ pub(super) fn header(
         format!("{} ({})", label, count)
     };
     if can_toggle {
-        let tip = if collapsed { "点击展开分组" } else { "点击折叠分组" };
+        let tip = if collapsed { lang::tr("ui.build_designer.click_expand_grouping") } else { lang::tr("ui.build_designer.click_collapse_group") };
         let resp = ui.interact(title, ui.id().with(("fixture_group", tab, group)), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
         if resp.hovered() { ui.painter().rect_filled(title, 1.0, Color32::from_white_alpha(18)); }
@@ -84,10 +85,10 @@ fn nav_button(ui: &mut Ui, rect: Rect, id: egui::Id, up: bool, enabled: bool, sc
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(rect, id, sense);
     let tip = match (up, enabled) {
-        (true, true) => "上一个分类",
-        (true, false) => "已是首个分类",
-        (false, true) => "下一个分类",
-        (false, false) => "已是末尾分类",
+        (true, true) => lang::tr("ui.build_designer.previous_category"),
+        (true, false) => lang::tr("ui.build_designer.first_class_already"),
+        (false, true) => lang::tr("ui.build_designer.next_category"),
+        (false, false) => lang::tr("ui.build_designer.other_organiser"),
     };
     let color = if !enabled { PAPER_GOLD.gamma_multiply(0.35) }
         else if resp.hovered() { Color32::WHITE } else { PAPER_GOLD };

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use sh_assets::i18n::{resolve_text, t};
 
 use super::{GameWorld, Letter, Rules};
@@ -22,7 +23,7 @@ impl BulletinItem {
     pub fn collection_progress(&self, world: &GameWorld) -> Option<TributeProgress> {
         let (items, due) = match self.forest_letter.as_deref() {
             Some(Letter::Due(demand)) => {
-                let stock = world.physical_stock(self.recipient.expect("树精来信必须指定城镇"));
+                let stock = world.physical_stock(self.recipient.expect_text("sim.campaigns_raids.letter_tree_genie_name_town"));
                 (demand.items.iter().map(|&(id, n)| (id, stock[id.0 as usize], n)).collect(), true)
             }
             Some(Letter::Taken(taken)) => (taken.iter().map(|&(id, n)| (id, 0, n)).collect(), false),
@@ -52,7 +53,7 @@ impl GameWorld {
         };
         let node = &rules.letters[page].bulletin;
         let index = self.loot_count([0, node.message.len() as u32 - 1]) as usize;
-        let town = &self.players.iter().find(|p| p.player_id == owner).expect("来信的收件人已安营").town_name;
+        let town = &self.players.iter().find(|p| p.player_id == owner).expect_text("sim.campaigns_raids.recipient_letter_encamped").town_name;
         let text = |line: &str| resolve_text(line).replace("[str(i18n_data.town_name)]", town);
         let speaker = text(&node.dialog_title);
         self.push_bulletin(BulletinKind::Quest, text(&node.title), text(&node.message[index]), None, choices);
@@ -69,11 +70,11 @@ impl GameWorld {
 
     //前一页已经从公告板取出，迟到或重复的答复无法二次扣货或领取赠礼。
     pub(crate) fn answer_forest(&mut self, owner: u8, mut current: BulletinItem, choice: u8) {
-        let data = self.resources.vanilla.clone().expect("树精对话需要战役规则");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_raids.genie_dialogue_requires_rules_battle");
         let rules = &data.raid_parties.forest;
         let previous = current.id;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
-        let next = match *current.forest_letter.take().expect("已确认树精来信") {
+        let next = match *current.forest_letter.take().expect_text("sim.campaigns_raids.letter_confirmed_tree_sperm") {
             Letter::Introduction(demand) => Letter::Due(demand),
             Letter::Due(demand) if choice != 0 => Letter::Refused(demand),
             Letter::Due(demand) => {

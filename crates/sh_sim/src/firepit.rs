@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -96,7 +97,7 @@ impl GameWorld {
         let night = self.calendar.is_night;
         let since = hour - if night { SUNSET_END_HOUR } else { SUNRISE_HOUR };
         if !(0.0..1.0).contains(&since) { return night; }
-        let limit = self.resources.vanilla.as_ref().expect("火塘需要闹钟定义").firepit.alarm_jitter_minutes;
+        let limit = self.resources.vanilla.as_ref().expect_text("sim.firepit.fire_pond_needs_alarm_clock").firepit.alarm_jitter_minutes;
         let max_seconds = u32::from(limit) * 60;
         if since * 3600.0 >= max_seconds as f32 { return night; }
         let seed = self.world_seed ^ self.calendar.elapsed_days.wrapping_mul(0x9e3779b9) ^ id ^ u32::from(night).rotate_left(16);

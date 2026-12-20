@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::{Pose, RenderMotion};
 use crate::model_cache::flight::rotation;
 use glam::{Quat, Vec3};
@@ -76,13 +77,13 @@ impl RenderMotion {
                 });
             }
             SimEvent::FlightImpact { at, effect } => self.impacts.push((at, effect)),
-            _ => unreachable!("这里只接收飞行事件"),
+            _ => unreachable!("{}", lang::tr("client.motion.only_flight_reception")),
         }
     }
 
     //发射器仅取本帧经过的折点，时间换算成距本帧飞行终点的秒数。
     pub(crate) fn trail_turns(&self, pose: &FlightPose, span: f32) -> impl Iterator<Item = (Vec3, f32)> + '_ {
-        let end = self.last_effect_time.expect("已采样显示时间") - pose.ended_ago.unwrap_or(0.0);
+        let end = self.last_effect_time.expect_text("client.motion.sampled_show_time") - pose.ended_ago.unwrap_or(0.0);
         let last = pose.turn;
         self.flight_turns.get(&pose.id).into_iter().flatten()
             .map(move |&(pos, at)| (pos, end - at))

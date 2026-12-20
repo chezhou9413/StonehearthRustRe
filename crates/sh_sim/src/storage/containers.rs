@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use serde::{Deserialize, Serialize};
 use sh_assets::defs::{ResourceCatalog, ResourceId};
 
@@ -24,10 +25,10 @@ impl ItemQuality {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Normal => "普通",
-            Self::Fine => "精良",
-            Self::Excellent => "优秀",
-            Self::Masterwork => "大师",
+            Self::Normal => lang::tr("sim.storage.normal"),
+            Self::Fine => lang::tr("sim.storage.fine"),
+            Self::Excellent => lang::tr("sim.storage.excellent"),
+            Self::Masterwork => lang::tr("sim.storage.master"),
         }
     }
 

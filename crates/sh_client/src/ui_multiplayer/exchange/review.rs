@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::{ui_assets::UiTextures, ui_hud::skin};
 use egui::{Align2, Color32, CornerRadius, FontId, Rect, ScrollArea, Sense, Ui, pos2, vec2};
 use sh_assets::AssetDatabase;
@@ -34,7 +35,7 @@ pub(super) fn draw(
         ScrollArea::vertical().id_salt(("exchange_review_scroll", owner)).auto_shrink([false, false]).show(ui, |ui| {
             if rows.is_empty() {
                 ui.add_space(16.0);
-                let tip = if gold > 0 { "仅金币" } else { "本方无需交付" };
+                let tip = if gold > 0 { lang::tr("ui.multiplayer.gold_only") } else { lang::tr("ui.multiplayer.nothing_give") };
                 ui.vertical_centered(|ui| ui.weak(tip));
                 return;
             }
@@ -53,8 +54,8 @@ fn draw_gold(ui: &mut Ui, gold: u32, balance: u32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().max(260.0), 30.0), Sense::hover());
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(4), if short > 0 { ERR_BG } else { ROW_BG });
-    p.text(pos2(rect.left() + 8.0, rect.center().y), Align2::LEFT_CENTER, format!("{gold} 金币"), FontId::proportional(14.0), if short > 0 { ERR } else { GOLD });
-    let (tip, color) = if short > 0 { (format!("余额 {balance}（缺 {short}）"), ERR) } else { (format!("余额 {balance}"), OK) };
+    p.text(pos2(rect.left() + 8.0, rect.center().y), Align2::LEFT_CENTER, lang::trf("ui.multiplayer.gold", &[format_args!("{gold}")]), FontId::proportional(14.0), if short > 0 { ERR } else { GOLD });
+    let (tip, color) = if short > 0 { (lang::trf("ui.multiplayer.balance_short", &[format_args!("{balance}"), format_args!("{short}")]), ERR) } else { (lang::trf("ui.multiplayer.balance", &[format_args!("{balance}")]), OK) };
     p.text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, tip, FontId::proportional(13.0), color);
 }
 
@@ -70,8 +71,8 @@ fn draw_row(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, name: &st
     if !ui.is_rect_visible(rect) { return; }
     let icon = item.map(|(id, _)| tex.resource_icon(ui.ctx(), assets, id));
     let (badge, badge_bg, status) = match item {
-        Some((_, q)) => (q.label(), QUALITIES[q as usize - 1], if short > 0 { format!("缺 {short} (可用 {have})") } else { format!("可用 {have}") }),
-        None => ("缺失", ERR, "物品不可交易".to_string()),
+        Some((_, q)) => (q.label(), QUALITIES[q as usize - 1], if short > 0 { lang::trf("ui.multiplayer.short_available", &[format_args!("{short}"), format_args!("{have}")]) } else { lang::trf("ui.multiplayer.available", &[format_args!("{have}")]) }),
+        None => (lang::tr("ui.multiplayer.missing"), ERR, lang::tr("ui.multiplayer.cannot_trade_item").to_string()),
     };
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(4), if bad { ERR_BG } else { ROW_BG });
@@ -82,5 +83,8 @@ fn draw_row(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, name: &st
     p.text(pos2(rect.right() - 6.0, rect.top() + 11.0), Align2::RIGHT_CENTER, format!("×{need}"), FontId::proportional(13.0), fg);
     p.text(pos2(rect.right() - 6.0, rect.bottom() - 10.0), Align2::RIGHT_CENTER, &status, FontId::proportional(11.5), if bad { ERR } else { OK });
     let _ = skin::fitted_caption(ui, name_rect, Align2::LEFT_CENTER, name, 15.0, 11.0, fg);
-    resp.on_hover_text(format!("{name} [{badge}] 需 ×{need} · {status}"));
+    resp.on_hover_text(lang::trf("ui.multiplayer.needed", &[format_args!("{name}"),
+        format_args!("{badge}"),
+        format_args!("{need}"),
+        format_args!("{status}")]));
 }

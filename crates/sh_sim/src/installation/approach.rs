@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::IVec3;
 
 use super::{Delivery, ItemSource};
@@ -22,7 +23,7 @@ impl GameWorld {
                 invalid.push((f.id, reason));
             } else if self.installation_plants(f).any(|cell| self.nearby_harvest_nodes(cell.as_vec3(), 0.0)
                 .any(|node| node.cell == cell && !node.clear_permanently)) {
-                invalid.push((f.id, "安装位置的植株未清理，已释放成品预约"));
+                invalid.push((f.id, lang::tr("sim.installation.plantation_installed_location_uncleaned_finished")));
             }
         }
         //撤单可能一并改变货源和其他订单的下标。
@@ -83,7 +84,7 @@ impl GameWorld {
         let f = &self.furniture[index];
         let (id, owner, pos) = (f.id, f.owner, f.pos);
         self.remove_furniture(id);
-        self.push_bulletin(crate::ecology::BulletinKind::Info, "已取消放置".into(),
+        self.push_bulletin(crate::ecology::BulletinKind::Info, "i18n(sim.installation.unplaced)".into(),
             reason.into(), None, Vec::new());
         self.bulletins[0].recipient = Some(owner);
         self.bulletins[0].focus_pos = Some(pos.to_array());
@@ -143,7 +144,7 @@ impl GameWorld {
         let f = &self.furniture[index];
         let delivery = f.delivery;
         let Some(kind) = self.resources.find(&f.uri) else {
-            self.cancel_invalid_placement(index, "找不到这件物品的定义。");
+            self.cancel_invalid_placement(index, lang::tr("sim.installation.we_t_find_definition_item"));
             return None;
         };
         let moving = match delivery {
@@ -165,7 +166,7 @@ impl GameWorld {
                 return None;
             }
             if c.carrying != Some(kind) || c.carrying_quality != f.quality || c.carrying_maker != f.maker {
-                self.cancel_invalid_placement(index, "工人手上的物品与预约的成品不符。");
+                self.cancel_invalid_placement(index, lang::tr("sim.installation.workers_have_items_don_t"));
                 return None;
             }
         } else if c.carrying.is_some() {
@@ -214,7 +215,7 @@ impl GameWorld {
             let pos = f.pos;
             let worker = &mut self.citizens[i];
             if !worker.fixture_putdown_done(pos) { return None; }
-            let item = worker.take_hand_cargo().expect("放下前已复核工人持有预约成品");
+            let item = worker.take_hand_cargo().expect_text("sim.installation.workers_have_reviewed_hold_their");
             let target = &mut self.furniture[index];
             target.quality = item.quality;
             target.maker = item.maker;

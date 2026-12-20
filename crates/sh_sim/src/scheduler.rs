@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 mod labor;
 mod mining;
 mod paths;
@@ -122,7 +123,7 @@ pub fn step_citizens_and_jobs(
     failed_this_frame: &mut [bool],
     fallen: &mut Vec<usize>,
 ) {
-    let _timing = sh_assets::profile::subsystem("居民调度", concat!(module_path!(), "::step_citizens_and_jobs"));
+    let _timing = sh_assets::profile::subsystem("sim.scheduler.movement_population", concat!(module_path!(), "::step_citizens_and_jobs"));
     //取走家具会重排仓柜下标，统一寻路时再从居民任务读取当前货位。
     let mut deliver_path_requests: Vec<usize> = Vec::new();
     let mut stranded_cargo = Vec::new();
@@ -131,7 +132,7 @@ pub fn step_citizens_and_jobs(
     let mut destroyed_nodes = BTreeSet::new();
 
     for i in 0..world.citizens.len() {
-        let _resident = sh_assets::profile::citizen(world.citizens[i].id, "移动与执行");
+        let _resident = sh_assets::profile::citizen(world.citizens[i].id, "sim.scheduler.move_execute");
         //本步未继续站岗时结清上一段，接敌、撤令和离开守卫点都走这里。
         if world.citizens[i].melee.post_tick.is_some_and(|tick| tick != world.tick_count) {
             world.finish_protection(i);
@@ -585,7 +586,7 @@ pub fn step_citizens_and_jobs(
                     } else {
                         //只有台面已生成成品时才登记百分之百，末帧换位从上一次有效进度续作。
                         let order = world.workshops[job.index()].orders.iter_mut()
-                            .find(|o| o.id == order_id).expect("制作中的工单已核对归属");
+                            .find(|o| o.id == order_id).expect_text("sim.scheduler.worksheets_production_checked_attribution");
                         order.batch_seconds = Some(duration);
                         order.progress = elapsed / duration;
                         world.citizens[i].task = CitizenTask::CraftWork {
@@ -701,9 +702,9 @@ pub fn step_citizens_and_jobs(
         world.spatial.opened_floors = floors;
         world.topology.ensure_fresh(&mut world.terrain);
     }
-    sh_assets::profile::count("待派工人次", idle_citizens.len());
-    sh_assets::profile::count("待送货人次", deliver_path_requests.len());
-    sh_assets::profile::count("待退料人次", stranded_cargo.len());
+    sh_assets::profile::count("sim.scheduler.number_workers_appointed", idle_citizens.len());
+    sh_assets::profile::count("sim.scheduler.pending_deliveries", deliver_path_requests.len());
+    sh_assets::profile::count("sim.scheduler.we_re_gonna_have_call", stranded_cargo.len());
 
     if *pathfind_budget == 0 {
         return;
@@ -760,7 +761,7 @@ pub fn step_citizens_and_jobs(
         deliver_path_requests.rotate_left(shift);
     }
     for c_idx in deliver_path_requests {
-        let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "配送");
+        let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "sim.scheduler.distribution");
         if pending.len() >= delivery_limit {
             break;
         }
@@ -849,7 +850,7 @@ pub fn step_citizens_and_jobs(
             && world.dispatch_deadline.is_some_and(|end| std::time::Instant::now() >= end) {
             yield_idle = true;
             world.dispatch_cursor = world.dispatch_cursor.wrapping_add(slot - 1);
-            sh_assets::profile::count("派工分批续算", 1);
+            sh_assets::profile::count("sim.scheduler.i_m_sending_job_renew", 1);
         }
         let notice = recalled.get(c_idx).copied().flatten();
         if yield_idle && !urgent && notice.is_none() {
@@ -857,7 +858,7 @@ pub fn step_citizens_and_jobs(
             continue;
         }
         let c = &world.citizens[c_idx];
-        let _resident = sh_assets::profile::citizen(c.id, "派工");
+        let _resident = sh_assets::profile::citizen(c.id, "sim.scheduler.send_job");
         if let Some(caps) = notice {
             //召回不打断在途作业。巡逻中的牧师只为接诊离开。
             if !matches!(c.task, CitizenTask::Idle | CitizenTask::AdmireFire { .. })
@@ -939,7 +940,7 @@ pub fn step_citizens_and_jobs(
                     assigned
                 }
                 Work::Trap => {
-                    let (zone_id, cell, survey, _) = trap.expect("捕猎任务应有已选定的猎场");
+                    let (zone_id, cell, survey, _) = trap.expect_text("sim.scheduler.hunting_mission_should_chosen_hunting");
                     let goals = adjacent_preferred_cells(&world.terrain, cell);
                     pending.push(PendingAssignment::TrapPatrol { citizen_idx: c_idx, zone_id, cell, survey, start, goals });
                     true
@@ -992,7 +993,7 @@ pub fn step_citizens_and_jobs(
                     } else { &mut no_choices };
                     let Some(job) = labor.simple(world, c_idx, caps, choices) else { continue };
                     if let PendingAssignment::Harvest { node_id, .. } = &job {
-                        let node = world.harvest_node(*node_id).expect("本轮刚预约的采集点应存在");
+                        let node = world.harvest_node(*node_id).expect_text("sim.scheduler.pick_up_point_s_just");
                         harvest_demand.entry(c_owner).or_default().reserve_node(world, &world.citizens[c_idx], node);
                     }
                     pending.push(job);
@@ -1065,7 +1066,7 @@ pub fn step_citizens_and_jobs(
         if pending.len() >= *pathfind_budget {
             break;
         }
-        let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "巡逻与休闲");
+        let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "sim.scheduler.patrol_leisure");
         let start = world.citizens[c_idx].cell_pos();
         if let Some(radius) = world.citizens[c_idx].buffs.dance_radius(&world.resources) {
             if let Some(goal) = wander_goal(world, c_idx, &occupied, Some(radius)) {
@@ -1141,15 +1142,15 @@ fn resolve_pending_jobs(
     pathfind_budget: &mut usize,
     failed_this_frame: &mut [bool],
 ) {
-    let _timing = sh_assets::profile::subsystem("并行寻路与提交", concat!(module_path!(), "::resolve_pending_jobs"));
+    let _timing = sh_assets::profile::subsystem("sim.scheduler.parallel_search_submission", concat!(module_path!(), "::resolve_pending_jobs"));
     if pending.is_empty() { return; }
-    sh_assets::profile::count("并行派工人次", pending.len());
+    sh_assets::profile::count("sim.scheduler.parallel_workers", pending.len());
     *pathfind_budget = pathfind_budget.saturating_sub(pending.len());
 
     let results = paths::resolve(world, &pending);
     let fail_scale = world.time_scale.max(1.0);
     for (job, path_opt) in pending.into_iter().zip(results) {
-        if path_opt.is_none() { sh_assets::profile::count("派工寻路失败", 1); }
+        if path_opt.is_none() { sh_assets::profile::count("sim.scheduler.i_ve_lost_my_job", 1); }
         match job {
             PendingAssignment::HaulPickup { citizen_idx, source, slot_idx, .. } => {
                 if let Some(path) = path_opt {
@@ -1627,7 +1628,7 @@ pub(crate) fn spawn_local_drops(world: &mut GameWorld, center: IVec3, kind: Reso
     let cells = drop_cells(world, center, count, owner);
     for &cell in &cells { place_owned_resource(world, kind, cell, None, owner); }
     if cells.len() < count {
-        log::warn!("在 {center} 附近找不到足够的可用地面，已放置 {}/{count}", cells.len());
+        log::warn!("{}", lang::trf("sim.scheduler.yes_we_t_find_enough", &[format_args!("{center}"), format_args!("{}", cells.len()), format_args!("{count}")]));
     }
     cells.len()
 }

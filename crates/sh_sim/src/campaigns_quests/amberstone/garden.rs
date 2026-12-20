@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use crate::HarvestKind;
 use super::{BulletinKind, GameWorld, HOODED};
@@ -12,7 +13,7 @@ impl GameWorld {
             ("01_strange_trading_reward_a", HarvestKind::GiftBerry, 0.16)
         };
         let Some(info) = self.clan_encounter(name).and_then(|e| e.get("create_camp_info")) else {
-            log::error!("琥珀石种植区定义缺失 {name}");
+            log::error!("{}", lang::trf("sim.campaigns_quests.lack_definition_amberstone_plantation_area", &[format_args!("{name}")]));
             return;
         };
         let Some(pieces) = info["pieces"].as_object() else { return };
@@ -47,12 +48,12 @@ impl GameWorld {
                 if cells.len() != offsets.len() { continue; }
                 let focus = cells[cells.len() / 2].0.as_vec3().to_array();
                 for &(cell, yaw) in &cells { self.try_spawn_harvest_node(kind, cell, yaw, scale); }
-                self.clan_message(owner, BulletinKind::Info, "兜帽旅者的礼物",
-                    &format!("旅者在城外种下了 {} 株{}。点击定位可以找到它们。", cells.len(), kind.label()),
+                self.clan_message(owner, BulletinKind::Info, "i18n(sim.campaigns_quests.gift_hood)",
+                    &lang::message("sim.campaigns_quests.travelers_planted_them_outside_city", &[format_args!("{}", cells.len()), format_args!("{}", kind.label())]),
                     HOODED, None, Vec::new(), Some(focus));
                 return;
             }
         }
-        self.clan_note(owner, "城外种植受阻", "旅者找不到能容纳整片植物的干燥空地。", HOODED);
+        self.clan_note(owner, "i18n(sim.campaigns_quests.out_city_planting_blocked)", "i18n(sim.campaigns_quests.travelers_t_find_dry_space)", HOODED);
     }
 }

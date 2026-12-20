@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::skin;
 use crate::ui::{SelectedTarget, UiActions};
 use crate::ui_assets::UiTextures;
@@ -39,12 +40,12 @@ impl<'a> Service<'a> {
                 world.resources.find(&f.uri).map_or(f.uri.as_str(), |id| world.resources.get(id).display_name.as_str())
             } else { c.name.as_str() };
             if let Some(p) = progress {
-                let phase = if f.hp < f.max_hp { "恢复耐久" } else { "补充次数" };
+                let phase = if f.hp < f.max_hp { lang::tr("ui.hud.long_term_recovery") } else { lang::tr("ui.hud.number_additions") };
                 format!("{subject} · {phase} {:.0}%", p * 100.0)
             } else if self.from_worker {
-                format!("前往{subject}")
+                lang::trf("ui.hud.go_ahead", &[format_args!("{subject}")])
             } else {
-                format!("{} 正在赶来", c.name)
+                lang::trf("ui.hud.we_re_our_way", &[format_args!("{}", c.name)])
             }
         } else { world.engineer_status(f).to_owned() };
         let mut text = rect;
@@ -62,35 +63,44 @@ impl<'a> Service<'a> {
         let response = response.on_hover_ui(|ui| {
             ui.strong(&label);
             if let Some(ward) = f.titan_ward {
-                let spec = world.resources.get(ward.kind).meta.titan_ward.as_ref().expect("已部署结界缺少光环定义");
-                ui.label(format!("耐久 {:.0}/{:.0} · 每轮维修需要 {} 次扳手动作", f.hp, f.max_hp, spec.durability.work_units));
-                let mut interval = format!("{:.0} 个游戏分钟", spec.interval_hours * 60.0);
+                let spec = world.resources.get(ward.kind).meta.titan_ward.as_ref().expect_text("ui.hud.deployed_boundary_defined_halo");
+                ui.label(lang::trf("ui.hud.long_time_per_round_maintenance", &[format_args!("{:.0}", f.hp),
+                    format_args!("{:.0}", f.max_hp),
+                    format_args!("{}", spec.durability.work_units)]));
+                let mut interval = lang::trf("ui.hud.game_minute", &[format_args!("{:.0}", spec.interval_hours * 60.0)]);
                 if spec.jitter_hours > 0.0 {
-                    interval.push_str(&format!("，另有最多 {:.0} 秒的随机延迟", spec.jitter_hours * 3600.0));
+                    interval.push_str(&lang::trf("ui.hud.most_them_random_delay_seconds", &[format_args!("{:.0}", spec.jitter_hours * 3600.0)]));
                 }
-                ui.label(format!("脉冲间隔 {interval}。每次对 {:.0} 格内的泰坦爪牙和腐化据点造成 {:.0} 点伤害。",
-                    spec.radius, spec.damage));
+                ui.label(lang::trf("ui.hud.pulse_interval_every_time_caught", &[format_args!("{interval}"),
+                    format_args!("{:.0}", spec.radius),
+                    format_args!("{:.0}", spec.damage)]));
             } else if let Some(units) = f.door_work_units {
-                ui.label(format!("耐久 {:.0}/{:.0} · 每轮维修需要 {units} 次扳手动作", f.hp, f.max_hp));
+                ui.label(lang::trf("ui.hud.long_time_per_round_maintenance", &[format_args!("{:.0}", f.hp), format_args!("{:.0}", f.max_hp), format_args!("{units}")]));
             } else if let Some(gizmo) = f.gizmo {
-                let spec = world.resources.get(gizmo.kind).meta.siege_gizmo.as_ref().expect("已部署机关缺少定义");
+                let spec = world.resources.get(gizmo.kind).meta.siege_gizmo.as_ref().expect_text("ui.hud.lack_definition_deployed_organ");
                 let (used, max) = world.siege_slots(f.owner).counts_for(spec.slot);
-                let category = if f.siege_is_turret { "炮台" } else { "陷阱" };
-                let prefix = if gizmo.disposable { "一次性" } else { "" };
-                ui.label(format!("{prefix}{category}名额 {used}/{max} · 剩余次数 {}/{} · 耐久 {:.0}/{:.0}",
-                    f.ammo, f.max_ammo, f.hp, f.max_hp));
+                let category = if f.siege_is_turret { lang::tr("ui.hud.artillery") } else { lang::tr("ui.hud.traps") };
+                let prefix = if gizmo.disposable { lang::tr("ui.hud.one_time") } else { "" };
+                ui.label(lang::trf("ui.hud.numbers_remaining_long_time", &[format_args!("{prefix}"),
+                    format_args!("{category}"),
+                    format_args!("{used}"),
+                    format_args!("{max}"),
+                    format_args!("{}", f.ammo),
+                    format_args!("{}", f.max_ammo),
+                    format_args!("{:.0}", f.hp),
+                    format_args!("{:.0}", f.max_hp)]));
                 if gizmo.disposable {
-                    ui.weak("无法维修或补给，次数用尽时损毁");
+                    ui.weak(lang::tr("ui.hud.unable_repair_resupply_destroyed_when"));
                 } else if let Some(base) = gizmo.reload_base {
-                    ui.weak(format!("弹药耗尽后保留{}，等待重新装填", world.resources.get(base).display_name));
+                    ui.weak(lang::trf("ui.hud.keep_ammunition_after_s_depleted", &[format_args!("{}", world.resources.get(base).display_name)]));
                 }
             }
             if progress.is_some() && let Some(c) = self.worker
                 && let CitizenTask::RepairSiege { remaining, .. } = c.task {
-                ui.label(format!("本轮还需 {remaining:.1} 秒"));
+                ui.label(lang::trf("ui.hud.we_re_gonna_need_round", &[format_args!("{remaining:.1}")]));
             }
             if let Some(credit) = signature { ui.label(credit); }
-            if self.worker.is_some() { ui.weak(if self.from_worker { "点击定位设施" } else { "点击定位工程师" }); }
+            if self.worker.is_some() { ui.weak(if self.from_worker { lang::tr("ui.hud.click_location_facility") } else { lang::tr("ui.hud.click_locate_engineer") }); }
         });
         if let Some(c) = self.worker && response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             let (pos, target) = if self.from_worker { (f.pos, SelectedTarget::Furniture(f.id)) }

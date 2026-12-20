@@ -28,8 +28,8 @@ pub(super) fn project(lights: &[[f32; 4]], view_proj: Mat4, projection: Mat4, ne
         for mask in &mut masks[cols] { mask[word] |= bit; }
         for mask in &mut masks[rows] { mask[word + 2] |= bit; }
     }
-    profile::count("入选点光源数", lights.len());
-    profile::count("点光源分区数", SIDE * SIDE);
-    profile::count("分区光源引用数", references);
+    profile::count("client.renderer.number_selected_points_light", lights.len());
+    profile::count("client.renderer.number_point_light_source_partitions", SIDE * SIDE);
+    profile::count("client.renderer.partition_light_source_references", references);
     masks
 }

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::IVec3;
 use sh_assets::vanilla::materials::MaterialMask;
 
@@ -72,7 +73,7 @@ impl GameWorld {
             let cost = node.durability;
             let quality = node.quality;
             let cell = self.harvest_drop_cell(stand, 0, 2);
-            let index = place_owned_resource(self, item.expect("收起的植株必须有对应实物"), cell, None, Some(owner));
+            let index = place_owned_resource(self, item.expect_text("sim.harvest.plant_must_kind"), cell, None, Some(owner));
             self.dropped_items[index].quality = quality;
             self.supply_transplant(node_id, index);
             cost
@@ -142,7 +143,7 @@ impl GameWorld {
     //伴生种子单独抽取，活力旗只降低产出木材时的耐久消耗。
     fn collect_harvest(&mut self, i: usize, idx: usize) -> f32 {
         let node = &self.harvest_nodes[idx];
-        let owner = node.harvest_owner.expect("采集任务须有下令城镇");
+        let owner = node.harvest_owner.expect_text("sim.harvest.collecting_tasks_require_order_town");
         let kind = node.kind;
         let stand = self.citizens[i].cell_pos();
         let renewable = node.renewal_period.is_some();

@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 mod activity;
 mod arrows;
 mod animals;
@@ -34,14 +35,14 @@ use sh_sim::GameWorld;
 pub(crate) fn harvest_issue(problem: sh_sim::HarvestBlock) -> &'static str {
     use sh_sim::HarvestBlock::*;
     match problem {
-        InventoryFull => "库存已满，请先腾出空间",
-        Alert => "城镇警戒中，暂缓采集",
-        WorkDisabled => "名册中已暂停全镇采集分工",
-        NoWorkers => "暂无可采集工人，请检查名册",
-        TooFar => "超出采集范围，请移近工人",
-        NoRoute => "道路受阻，请修通采集点",
-        Retry => "寻路失败，稍后重新派工",
-        NoSource => "未找到可采集的材料",
+        InventoryFull => lang::tr("ui.hud.stock_full_please_make_room"),
+        Alert => lang::tr("ui.hud.town_alert_hold_collection"),
+        WorkDisabled => lang::tr("ui.hud.town_wide_collection_division_suspended"),
+        NoWorkers => lang::tr("ui.hud.we_t_collect_any_workers"),
+        TooFar => lang::tr("ui.hud.beyond_collection_please_approach_workers"),
+        NoRoute => lang::tr("ui.hud.road_blocked_please_fix_collection"),
+        Retry => lang::tr("ui.hud.we_ll_reassign_later"),
+        NoSource => lang::tr("ui.hud.collectable_material_found"),
     }
 }
 
@@ -76,13 +77,16 @@ pub fn draw_original_unit_frame(
                 return;
             };
             let hp_text = if c.is_incapacitated() {
-                format!("重伤昏迷 · 意志 {:.1}/{}", c.guts.max(0.0), world.resources.max_guts())
+                lang::trf("ui.hud.he_s_coma_serious_injuries", &[format_args!("{:.1}", c.guts.max(0.0)), format_args!("{}", world.resources.max_guts())])
             } else {
                 format!("HP {:.0}/{:.0}", c.hp, c.max_hp)
             };
             let golem = c.golem_spec(world);
             let details = if let Some((eaten, target)) = world.child_growth(c) {
-                format!("幼崽 · {hp_text} · 成长 {eaten:.0}/{target:.0} · 饱食 {:.0}%", c.food_percent(world.resources.meal_rules()))
+                lang::trf("ui.hud.cubs_grow_feeding", &[format_args!("{hp_text}"),
+                            format_args!("{eaten:.0}"),
+                            format_args!("{target:.0}"),
+                            format_args!("{:.0}", c.food_percent(world.resources.meal_rules()))])
             } else if let Some(spec) = golem {
                 format!("{} · {hp_text}", spec.job.description())
             } else {
@@ -131,19 +135,19 @@ pub fn draw_original_unit_frame(
             let extras = plant.map_or(&[][..], |p| p.extra_items.as_slice());
             let gold = plant.is_some_and(|p| p.extra_gold);
             let (mut detail, icon) = if node.uproot && let Some(id) = whole {
-                (format!("收起整株{}", world.resources.get(id).display_name), Some(tex.resource_icon(ctx, assets, id)))
+                (lang::trf("ui.hud.put_whole_plant_away", &[format_args!("{}", world.resources.get(id).display_name)]), Some(tex.resource_icon(ctx, assets, id)))
             } else if !ready && next.is_some() {
-                ("生长中，尚不能采集".to_owned(), None)
+                (lang::tr("ui.hud.growing_yet_able_collect").to_owned(), None)
             } else if fixed.is_some() || !extras.is_empty() || gold {
                 let mut detail = node.kind.harvest_products(&world.resources, world.biome)
-                    .map(|id| world.resources.get(id).display_name.as_str()).collect::<Vec<_>>().join("、");
+                    .map(|id| world.resources.get(id).display_name.as_str()).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
                 let mut first = true;
                 let names = extras.iter().filter(|id| !plant.is_some_and(|p| p.guaranteed.contains(id)))
-                    .map(|&id| world.resources.get(id).display_name.as_str()).chain(gold.then_some("金币"));
+                    .map(|&id| world.resources.get(id).display_name.as_str()).chain(gold.then_some(lang::tr("ui.hud.gold_2")));
                 for name in names {
                     if first {
                         if !detail.is_empty() { detail.push_str(" · "); }
-                        detail.push_str("可能获得");
+                        detail.push_str(lang::tr("ui.hud.possible"));
                         first = false;
                     } else {
                         detail.push('、');
@@ -153,40 +157,40 @@ pub fn draw_original_unit_frame(
                 let icon = fixed.or_else(|| extras.first().copied()).map(|id| tex.resource_icon(ctx, assets, id));
                 (detail, icon)
             } else if matches!(node.kind, sh_sim::HarvestKind::Flora { .. }) {
-                ("可清除的植株".to_owned(), None)
+                (lang::tr("ui.hud.clearable_plants").to_owned(), None)
             } else {
                 use sh_sim::HarvestKind::*;
                 let (tip, file) = match node.kind {
-                    EvilRoot => ("挖通地道后采集，削弱泰坦 10 点", "root_of_evil/root_of_evil"),
-                    Bramble(0) => ("四小时后长成荆棘茎", "bramble/sprout/bramble_sprout"),
-                    Bramble(1 | 2) => ("阻碍通行，四小时后长成荆棘", "bramble/stem/bramble_stem"),
-                    _ => ("阻碍通行，清除后心情 +3", "bramble/bramble"),
+                    EvilRoot => (lang::tr("ui.hud.dig_tunnel_collect_weaken_titan"), "root_of_evil/root_of_evil"),
+                    Bramble(0) => (lang::tr("ui.hud.four_hours_later_ll_grow"), "bramble/sprout/bramble_sprout"),
+                    Bramble(1 | 2) => (lang::tr("ui.hud.blocked_access_four_hours_later"), "bramble/stem/bramble_stem"),
+                    _ => (lang::tr("ui.hud.blocking_access_cleaning_up_mood"), "bramble/bramble"),
                 };
                 (tip.to_owned(), tex.get_or_load_icon(ctx, assets, &format!("stonehearth/entities/corruption/{file}.png")))
             };
-            if node.pollinated_until > world.tick_count { detail.push_str(" · 已授粉"); }
+            if node.pollinated_until > world.tick_count { detail.push_str(lang::tr("ui.hud.pollination")); }
             if node.quality as u8 > 1 { detail.push_str(&format!(" · {}", node.quality.label())); }
             let status = if node.depleted && node.uproot {
-                format!("约 {:.1} 游戏小时后再生并收起", node.regrow_timer / sh_sim::calendar::SIM_SECONDS_PER_HOUR)
+                lang::trf("ui.hud.approximately_game_will_reborn_after", &[format_args!("{:.1}", node.regrow_timer / sh_sim::calendar::SIM_SECONDS_PER_HOUR)])
             } else if node.depleted && !node.clear_permanently {
-                format!("约 {:.1} 游戏小时后再生", node.regrow_timer / sh_sim::calendar::SIM_SECONDS_PER_HOUR)
+                lang::trf("ui.hud.approximately_play_hours_regenerate", &[format_args!("{:.1}", node.regrow_timer / sh_sim::calendar::SIM_SECONDS_PER_HOUR)])
             } else if !ready && !node.clear_permanently && let Some((name, hours)) = next {
-                format!("约 {hours:.1} 游戏小时后长成{name}")
+                lang::trf("ui.hud.approximately_game_will_grow_hours", &[format_args!("{hours:.1}"), format_args!("{name}")])
             } else if let Some(id) = node.reserved_by
                 && let Some(c) = world.citizens.iter().find(|c| c.id == id) {
                 format!("{} · {}", c.name, c.status_text(&world.resources))
             } else if !remote && let Some(reason) = world.harvest_block(owner, node) {
-                let prefix = if node.harvest_owner.is_some() { "已标记 · " } else { "" };
+                let prefix = if node.harvest_owner.is_some() { lang::tr("ui.hud.marked") } else { "" };
                 format!("{prefix}{}", harvest_issue(reason))
             } else if node.harvest_owner.is_some() {
-                if node.transplant_target().is_some() { "等待移栽".to_owned() }
-                else if node.uproot { "等待收起整株".to_owned() }
-                else if node.clear_permanently { "等待清除".to_owned() }
-                else { "等待采集".to_owned() }
+                if node.transplant_target().is_some() { lang::tr("ui.hud.waiting_transfer").to_owned() }
+                else if node.uproot { lang::tr("ui.hud.waiting_whole_plant_collected").to_owned() }
+                else if node.clear_permanently { lang::tr("ui.hud.waiting_clearance").to_owned() }
+                else { lang::tr("ui.hud.waiting_collection").to_owned() }
             } else if let Some((name, hours)) = next {
-                format!("可采集 · 约 {hours:.1} 游戏小时后变为{name}")
+                lang::trf("ui.hud.collectable_approximately_after_game_hour", &[format_args!("{hours:.1}"), format_args!("{name}")])
             } else {
-                "可采集".to_owned()
+                lang::tr("ui.hud.collectable").to_owned()
             };
             (
                 plant.map_or_else(|| node.kind.label().to_owned(), |p| p.name.clone()),
@@ -205,9 +209,11 @@ pub fn draw_original_unit_frame(
             };
             let piece = &camp.props[part];
             (
-                format!("{} · 建筑 {}", camp.name, part + 1),
-                format!("耐久 {:.0}/{:.0} · 可见守军 {} 名", piece.hp, piece.max_hp, world.visible_camp_guards(id)),
-                "选中战士或小队后右键攻击，Shift + 右键清剿整座营地".to_owned(),
+                lang::trf("ui.hud.buildings_2", &[format_args!("{}", camp.name), format_args!("{}", part + 1)]),
+                lang::trf("ui.hud.long_time_visible_guard_hearthlings", &[format_args!("{:.0}", piece.hp),
+                            format_args!("{:.0}", piece.max_hp),
+                            format_args!("{}", world.visible_camp_guards(id))]),
+                lang::tr("ui.hud.select_soldier_team_back_right").to_owned(),
                 tex.subject_icon(ctx, assets, &piece.qb_path),
                 0,
             )
@@ -219,28 +225,25 @@ pub fn draw_original_unit_frame(
             let mut camp_info = m
                 .camp_id
                 .and_then(|cid| world.known_enemy_camps().find(|c| c.id == cid))
-                .map(|c| format!("所属营地：{}", c.name))
+                .map(|c| lang::trf("ui.hud.camp_which_he_belongs", &[format_args!("{}", c.name)]))
                 .or_else(|| world.campaigns.titan.tentacles.iter().find(|t| t.unit == id).map(|t| t.objective(world)))
-                .unwrap_or_else(|| "游荡敌对生物".to_owned());
+                .unwrap_or_else(|| lang::tr("ui.hud.swinging_hostile_creatures").to_owned());
             if let Some(climate) = m.climate_modifiers() {
                 camp_info.push_str(match climate.rank.cmp(&0) {
-                    std::cmp::Ordering::Less => " · 受寒",
-                    std::cmp::Ordering::Greater => " · 受热",
-                    std::cmp::Ordering::Equal => " · 淋湿",
+                    std::cmp::Ordering::Less => lang::tr("ui.hud.s_cold"),
+                    std::cmp::Ordering::Greater => lang::tr("ui.hud.heat"),
+                    std::cmp::Ordering::Equal => lang::tr("ui.hud.wet"),
                 });
             }
             (
-                format!("{}{}", m.custom_name.clone().unwrap_or_else(|| m.kind.localized_label()),
-                    if m.kind.is_boss() { " [首领]" } else { "" }),
-                format!(
-                    "生命 {:.0}/{:.0} · 攻击 {:.0} · 护甲 {:.0} · 威慑 {:.0}",
-                    m.hp.max(0.0),
-                    m.max_hp,
-                    world.hostile_power(m),
-                    m.armor,
-                    world.hostile_menace(m)
-                ),
-                if m.hit_stunned() { format!("硬直 {:.1} 秒 · {camp_info}", m.attack_anim_timer) } else { camp_info },
+                format!("{}{}", m.custom_name.as_deref().map(lang::resolve_text).unwrap_or_else(|| m.kind.localized_label()),
+                    if m.kind.is_boss() { lang::tr("ui.hud.chief") } else { "" }),
+                lang::trf("ui.hud.life_attack_armored_deterrence", &[format_args!("{:.0}", m.hp.max(0.0)),
+                        format_args!("{:.0}", m.max_hp),
+                        format_args!("{:.0}", world.hostile_power(m)),
+                        format_args!("{:.0}", m.armor),
+                        format_args!("{:.0}", world.hostile_menace(m))]),
+                if m.hit_stunned() { lang::trf("ui.hud.hard_s", &[format_args!("{:.1}", m.attack_anim_timer), format_args!("{camp_info}")]) } else { camp_info },
                 tex.subject_icon(ctx, assets, world.hostile_model(m)),
                 0,
             )
@@ -256,63 +259,63 @@ pub fn draw_original_unit_frame(
             let raised = w.raised_bird(&world.resources);
             let pet_line = if let Some(status) = visit { status }
             else if let sh_sim::CritterKind::Aquatic { fry, dry, .. } = w.kind {
-                if dry > 0 { "缺水窒息中，请立即恢复水位".to_owned() }
-                else if fry { format!("约 {:.1} 游戏小时后成年", w.growth_left) }
-                else if w.wool_left < w.growth_left { format!("约 {:.1} 游戏小时后产卵", w.wool_left.max(0.0)) }
-                else { "游动中".to_owned() }
+                if dry > 0 { lang::tr("ui.hud.water_shortage_suffocation_please_restore").to_owned() }
+                else if fry { lang::trf("ui.hud.approximately_grown_up_game_hours", &[format_args!("{:.1}", w.growth_left)]) }
+                else if w.wool_left < w.growth_left { lang::trf("ui.hud.approximately_egging_after_game_hour", &[format_args!("{:.1}", w.wool_left.max(0.0))]) }
+                else { lang::tr("ui.hud.swinging").to_owned() }
             }
             else if let (Some(c), Some(pet), Some(profile)) = (person, w.pet, w.pet_profile(&world.resources)) {
-                format!("主人 {} · {}", c.name, pet.status(profile))
+                lang::trf("ui.hud.master", &[format_args!("{}", c.name), format_args!("{}", pet.status(profile))])
             } else if matches!(w.kind, sh_sim::CritterKind::OstrichEgg(_)) {
-                format!("约 {:.1} 游戏小时后孵化", w.growth_left)
+                lang::trf("ui.hud.approximately_incubation_after_game_hours", &[format_args!("{:.1}", w.growth_left)])
             } else if raised.is_some() {
-                if w.growth_left > 0.0 { format!("约 {:.1} 游戏小时后成年", w.growth_left) }
-                else { "定期产下大鸟蛋".to_owned() }
+                if w.growth_left > 0.0 { lang::trf("ui.hud.approximately_grown_up_game_hours", &[format_args!("{:.1}", w.growth_left)]) }
+                else { lang::tr("ui.hud.i_ve_giving_birth_big").to_owned() }
             } else if let Some(at) = w.release_at() {
                 let hours = (at - world.sim_time) / sh_sim::calendar::SIM_SECONDS_PER_HOUR;
                 let status = match w.pasture_visit {
-                    Some(v) if v.owner != owner => "其他城镇的动物",
-                    Some(_) if w.growth_left > 0.0 => "成年后本城可认领",
-                    Some(_) => "本城牧羊人可认领",
-                    None => "已经放生",
+                    Some(v) if v.owner != owner => lang::tr("ui.hud.animals_other_towns"),
+                    Some(_) if w.growth_left > 0.0 => lang::tr("ui.hud.we_ll_able_claim_when"),
+                    Some(_) => lang::tr("ui.hud.town_s_shepherd_claim"),
+                    None => lang::tr("ui.hud.s_released"),
                 };
-                if hours > 0.0 { format!("{status}，约 {hours:.1} 游戏小时后离开") }
-                else { format!("{status}，空闲后离开") }
+                if hours > 0.0 { lang::trf("ui.hud.approximately_leave_after_game_hours", &[format_args!("{status}"), format_args!("{hours:.1}")]) }
+                else { lang::trf("ui.hud.get_out_here_when_re", &[format_args!("{status}")]) }
             } else {
                 match w.kind {
-                    sh_sim::CritterKind::DuckDuck | sh_sim::CritterKind::Ostrich => "野生鸟类 · 可获得禽肉、肉干和羽毛",
+                    sh_sim::CritterKind::DuckDuck | sh_sim::CritterKind::Ostrich => lang::tr("ui.hud.wild_birds_get_poultry_meat"),
                     sh_sim::CritterKind::Deer | sh_sim::CritterKind::Caribou | sh_sim::CritterKind::Boar =>
-                        "大型猎物 · 北方联盟弓箭手可狩猎",
-                    sh_sim::CritterKind::Grazing(_) => "牧羊人可以将成畜领回对应的牧场",
-                    _ => "二级捕兽者巡查狩猎区时有机会收养猎物",
+                        lang::tr("ui.hud.large_prey_northern_union_archers"),
+                    sh_sim::CritterKind::Grazing(_) => lang::tr("ui.hud.shepherds_take_animals_back_their"),
+                    _ => lang::tr("ui.hud.second_degree_hunters_have_opportunity"),
                 }.to_owned()
             };
             (
                 if matches!(w.kind, sh_sim::CritterKind::Aquatic { .. }) { sh_assets::i18n::resolve_text(species) }
                 else { w.pet_name().unwrap_or(species).to_owned() },
                 //野生动物受伤时在标签旁简短显示剩余与总生命值。
-                if guest { "神秘来客".to_owned() }
+                if guest { lang::tr("ui.hud.mysterious_guests").to_owned() }
                 else if let Some((hp, max)) = w.aquatic_health(&world.resources) {
-                    format!("水生动物 · 生命 {hp}/{max}")
+                    lang::trf("ui.hud.aquatic_animals_life", &[format_args!("{hp}"), format_args!("{max}")])
                 }
-                else if w.pet_malnourished(&world.resources) { format!("{species} · 营养不良") }
-                else if w.pet.as_ref().is_some_and(sh_sim::PetState::is_companion) { format!("{species} · 特质伴宠") }
-                else if w.pet_of.is_some() { format!("{species} · 城镇宠物") }
+                else if w.pet_malnourished(&world.resources) { lang::trf("ui.hud.malnutrition", &[format_args!("{species}")]) }
+                else if w.pet.as_ref().is_some_and(sh_sim::PetState::is_companion) { lang::trf("ui.hud.speciality_companionship", &[format_args!("{species}")]) }
+                else if w.pet_of.is_some() { lang::trf("ui.hud.town_pets", &[format_args!("{species}")]) }
                 else if let sh_sim::CritterKind::OstrichEgg(town) = w.kind {
-                    if town == owner { "本城孵化中" } else { "其他城镇孵化中" }.to_owned()
+                    if town == owner { lang::tr("ui.hud.city_s_hatching") } else { lang::tr("ui.hud.other_towns_hatching") }.to_owned()
                 }
                 else if let Some((town, hp)) = raised {
-                    let animal = if town == owner { "本城动物" } else { "其他城镇的动物" };
-                    format!("{animal} · 生命上限 {hp:.0}")
+                    let animal = if town == owner { lang::tr("ui.hud.animals_city") } else { lang::tr("ui.hud.animals_other_towns") };
+                    lang::trf("ui.hud.life_cap", &[format_args!("{animal}"), format_args!("{hp:.0}")])
                 }
                 else if let Some(v) = w.pasture_visit {
-                    let status = if v.released { "已放归" } else { "等待引种" };
+                    let status = if v.released { lang::tr("ui.hud.released_2") } else { lang::tr("ui.hud.waiting_quote") };
                     format!("{species} · {status}")
                 }
-                else if w.release_at().is_some() { format!("{species} · 已放生") }
+                else if w.release_at().is_some() { lang::trf("ui.hud.released", &[format_args!("{species}")]) }
                 else if let Some((hp, max_hp)) = world.hunt_health(w) && (hp < max_hp || w.kind == sh_sim::CritterKind::Ostrich) {
-                    format!("野生动物 · 生命 {:.0}/{:.0}", hp.ceil(), max_hp.ceil())
-                } else { "野生动物".to_owned() },
+                    lang::trf("ui.hud.wildlife_life", &[format_args!("{:.0}", hp.ceil()), format_args!("{:.0}", max_hp.ceil())])
+                } else { lang::tr("ui.hud.wildlife").to_owned() },
                 pet_line,
                 None,
                 usize::from(person.is_some()) + usize::from(person.is_some_and(|c| c.owner == owner)),
@@ -324,32 +327,34 @@ pub fn draw_original_unit_frame(
             };
             let stages = &a.kind.pasture_definition(&world.resources).stages;
             let status = if a.waiting_for_promotion() {
-                "等待牧羊人换岗".to_owned()
+                lang::tr("ui.hud.waiting_shepherds_change_their_posts").to_owned()
             } else if a.following() {
-                "跟随牧羊人返回牧场".to_owned()
+                lang::tr("ui.hud.follow_shepherds_back_ranch").to_owned()
             } else if a.stray {
-                "已走失，等待牧羊人找回".to_owned()
+                lang::tr("ui.hud.lost_waiting_shepherd_recover").to_owned()
             } else if a.eating() {
-                "正在吃饲料".to_owned()
+                lang::tr("ui.hud.we_re_eating_feed").to_owned()
             } else if a.slaughter_marked {
-                "等待牧羊人屠宰，可取消".to_owned()
+                lang::tr("ui.hud.waiting_shepherds_slaughter_cancel").to_owned()
             } else if a.malnourished(&world.resources) {
-                "营养不良，持续失血，暂停产出".to_owned()
+                lang::tr("ui.hud.malnutrition_sustained_loss_blood_suspension").to_owned()
             } else if a.hungry(&world.resources) {
-                "饥饿，正在寻找饲料".to_owned()
+                lang::tr("ui.hud.hungry_looking_feed").to_owned()
             } else if let Some(action) = a.chat_status() {
                 action.to_owned()
             } else if let Some(hours) = stages.hatch_in(a.growth_left) {
-                format!("受精蛋，约 {hours:.1} 小时后孵化")
+                lang::trf("ui.hud.eggs_joe_incubation_hours", &[format_args!("{hours:.1}")])
             } else if a.growth_left > 0.0 {
-                format!("幼畜，约 {:.1} 小时后成年", a.growth_left)
+                lang::trf("ui.hud.young_animals_about_adults_hours", &[format_args!("{:.1}", a.growth_left)])
             } else if let Some((item, _)) = a.kind.habitat(world).renewable {
                 let action = if a.kind.pasture_definition(&world.resources).products.as_ref().is_some_and(|p| p.collect_node) {
-                    "有机会找到"
-                } else { "产出" };
-                format!("约 {:.1} 小时后{action}{}", a.renewal_left, world.resources.get(item).display_name)
+                    lang::tr("ui.hud.may_find")
+                } else { lang::tr("ui.hud.produces") };
+                lang::trf("ui.hud.approximately_hours_later", &[format_args!("{:.1}", a.renewal_left),
+                            format_args!("{action}"),
+                            format_args!("{}", world.resources.get(item).display_name)])
             } else if matches!(a.kind, sh_sim::LivestockKind::Rabbit | sh_sim::LivestockKind::Custom(_)) {
-                "成年，可参与繁育".to_owned()
+                lang::tr("ui.hud.adults_who_participate_breeding").to_owned()
             } else {
                 let Some(data) = &world.resources.vanilla else { return };
                 let rule = if a.kind == sh_sim::LivestockKind::Sheep {
@@ -359,21 +364,27 @@ pub fn draw_original_unit_frame(
                 };
                 let product = &world.resources.get(rule.product.item).display_name;
                 if a.wool_ready(&world.resources) {
-                    format!("{product}可收取，等待牧羊人")
+                    lang::trf("ui.hud.s_available_waiting_shepherds", &[format_args!("{product}")])
                 } else if a.renewal_left == 0.0 {
-                    format!("等待开始生产{product}")
+                    lang::trf("ui.hud.waiting_production_begin", &[format_args!("{product}")])
                 } else {
-                    format!("约 {:.1} 小时后产出{product}", a.renewal_left)
+                    lang::trf("ui.hud.approximately_outputs_hours", &[format_args!("{:.1}", a.renewal_left), format_args!("{product}")])
                 }
             };
             (
-                format!("牧场{}", a.kind.pasture_definition(&world.resources).display_name),
+                lang::trf("ui.hud.pasture_3", &[format_args!("{}", a.kind.pasture_definition(&world.resources).display_name)]),
                 if let Some(stats) = &a.stage(&world.resources).animal {
-                    format!("牧场 #{} · 生命 {}/{} · 热量 {:.0} · 社交 {:.0}/{}",
-                        a.pasture_id, a.hp, stats.health, a.calories, a.social_satisfaction(), stats.social.maximum)
-                } else { format!("牧场 #{}", a.pasture_id) },
+                    lang::trf("ui.hud.pasture_life_heat_social", &[format_args!("{}", a.pasture_id),
+                        format_args!("{}", a.hp),
+                        format_args!("{}", stats.health),
+                        format_args!("{:.0}", a.calories),
+                        format_args!("{:.0}", a.social_satisfaction()),
+                        format_args!("{}", stats.social.maximum)])
+                } else { lang::trf("ui.hud.pasture", &[format_args!("{}", a.pasture_id)]) },
                 if let Some(effect) = a.climate {
-                    format!("{} · 移速降低 {:.0}% · {status}", a.climate_label().unwrap(), (1.0 - effect.speed) * 100.0)
+                    lang::trf("ui.hud.move_down", &[format_args!("{}", a.climate_label().unwrap()),
+                        format_args!("{:.0}", (1.0 - effect.speed) * 100.0),
+                        format_args!("{status}")])
                 } else { status },
                 None,
                 usize::from(a.can_slaughter(&world.resources) || a.slaughter_marked),
@@ -382,9 +393,9 @@ pub fn draw_original_unit_frame(
         SelectedTarget::Visitor(id) => {
             let Some(v) = world.visitor_info(id) else { return; };
             (
-                v.name.to_owned(),
-                v.activity.to_owned(),
-                v.notice.map_or_else(String::new, |b| b.title.clone()),
+                lang::resolve_text(v.name),
+                lang::resolve_text(v.activity),
+                v.notice.map_or_else(String::new, |b| lang::resolve_text(&b.title)),
                 tex.subject_icon(ctx, assets, v.model),
                 usize::from(v.notice.is_some()) + usize::from(world.find_action(owner, id).is_some()),
             )
@@ -396,14 +407,14 @@ pub fn draw_original_unit_frame(
             use sh_sim::traveler::VisitStage;
             let (status, description) = match t.stage {
                 VisitStage::Sightseeing => (t.sightseeing_status(world),
-                    "已预订床位，离店时有 40% 的机会留下谢礼"),
-                VisitStage::ToBed => ("前往旅客床位".into(), "入住后休息七小时"),
-                VisitStage::Sleeping => (format!("休息中 · 剩余 {:.1} 小时", t.stay_hours_left),
-                    "醒来后退房，谢礼价值受床铺和环境魅力影响"),
-                VisitStage::Leaving => ("正在离城".into(), "正在走向城外"),
+                    lang::tr("ui.hud.we_ve_booked_bed_time")),
+                VisitStage::ToBed => (lang::tr("ui.hud.travel_passenger_beds").into(), lang::tr("ui.hud.take_seven_hour_rest_while")),
+                VisitStage::Sleeping => (lang::trf("ui.hud.resting_remaining_hours", &[format_args!("{:.1}", t.stay_hours_left)]),
+                    lang::tr("ui.hud.when_i_wake_up_i")),
+                VisitStage::Leaving => (lang::tr("ui.hud.leaving_town").into(), lang::tr("ui.hud.s_heading_out_town")),
             };
             (
-                format!("旅人 · {}", t.name),
+                lang::trf("ui.hud.travelers", &[format_args!("{}", t.name)]),
                 status,
                 description.to_owned(),
                 None,
@@ -416,12 +427,12 @@ pub fn draw_original_unit_frame(
             };
             let built_n = lad.built.iter().filter(|&&b| b).count();
             (
-                format!("独立木梯 #{}", lad.id),
-                format!("高度 {} 格 · 已搭建 {built_n}/{}", lad.height, lad.height),
+                lang::trf("ui.hud.independent_ladders", &[format_args!("{}", lad.id)]),
+                lang::trf("ui.hud.height_blocks_built", &[format_args!("{}", lad.height), format_args!("{built_n}"), format_args!("{}", lad.height)]),
                 if lad.teardown {
-                    "正在自顶向下拆除木梯".to_owned()
+                    lang::tr("ui.hud.dismantling_ladder_top_down").to_owned()
                 } else {
-                    "供居民跨越悬崖、高墙与矿坑".to_owned()
+                    lang::tr("ui.hud.hearthlings_cross_cliffs_walls_mines").to_owned()
                 },
                 None,
                 usize::from(!lad.teardown),
@@ -436,31 +447,31 @@ pub fn draw_original_unit_frame(
             let seed = world.can_use_seed(owner, d.kind);
             let tonic = world.resources.tonics().find(d.kind);
             let detail = if d.build_voxels > 0 {
-                format!("建材余料 · 还可砌 {} 格", d.build_voxels)
+                lang::trf("ui.hud.building_materials_surplus_s_still", &[format_args!("{}", d.build_voxels)])
             } else if seed {
                 sh_assets::i18n::t("stonehearth.data.commands.use_seeds.description")
             } else if world.resources.encounters.scrolls.contains_key(&d.kind) {
-                "研读卷轴，学会一张尚未掌握的图样".into()
+                lang::tr("ui.hud.read_scrolls_learn_picture_s").into()
             } else if let Some(t) = tonic {
                 tonics::description(world.resources.tonics(), t)
             } else if placeable {
-                "可摆放成品".to_owned()
+                lang::tr("ui.hud.s_finished_product_2").to_owned()
             } else if let Some(description) = world.decay_stage(d.kind, d.food).and_then(|s| s.description.as_ref()) {
                 description.clone()
             } else if def.meta.food.is_some() {
-                format!("食物物资 · 剩余 {} 份", d.food.portions)
+                lang::trf("ui.hud.food_items_remaining_grandpa", &[format_args!("{}", d.food.portions)])
             } else if def.meta.equipment.is_some() {
-                "装备物品（居民满足条件将自动换装）".to_owned()
+                lang::tr("ui.hud.equipment_items_self_replacement_hearthlings").to_owned()
             } else {
-                format!("地面物资 · 价值 {}G", def.meta.net_worth_gold)
+                lang::trf("ui.hud.ground_materiel_value_g", &[format_args!("{}", def.meta.net_worth_gold)])
             };
             (
                 def.display_name.clone(),
                 detail,
-                if d.reserved_by.is_some() { "已被工人预约搬运" } else if d.loot_requested_by.is_some() { "已标记拾取" }
-                else if remote { "其他城镇的物资" } else if seed { "可使用种子解锁作物" }
-                else if tonic.is_some() && world.drop_owner(d) == owner { "可使用补剂，效果覆盖本城居民" }
-                else if placeable { "可点击右侧直接放置" } else { "等待搬入仓储区或使用" }.to_owned(),
+                if d.reserved_by.is_some() { lang::tr("ui.hud.he_s_moved_worker_s") } else if d.loot_requested_by.is_some() { lang::tr("ui.hud.marked_pick_up") }
+                else if remote { lang::tr("ui.hud.materials_other_towns") } else if seed { lang::tr("ui.hud.feeds_used_unlock_crops") }
+                else if tonic.is_some() && world.drop_owner(d) == owner { lang::tr("ui.hud.reagents_used_cover_city_s") }
+                else if placeable { lang::tr("ui.hud.click_put_directly_right") } else { lang::tr("ui.hud.waiting_move_storage_area_use") }.to_owned(),
                 Some(tex.resource_icon(ctx, assets, d.kind)),
                 usize::from((placeable || seed || tonic.is_some()) && d.reserved_by.is_none() && world.drop_owner(d) == owner),
             )
@@ -477,7 +488,7 @@ pub fn draw_original_unit_frame(
                 bill = Some(crate::ui_build_designer::SiteBill::selected(ctx, world, b));
             }
             let detail_line = if is_designing && bill.is_some() {
-                format!("待开工 · 结构 {} 格 · 配件 {} 件", b.voxels.len(), b.fixtures.len())
+                lang::trf("ui.hud.we_re_going_work_structure", &[format_args!("{}", b.voxels.len()), format_args!("{}", b.fixtures.len())])
             } else if is_designing {
                 let cells = b.remaining_voxels(&world.resources);
                 let (materials, fragments) = world.building_material_stock(b.owner);
@@ -489,32 +500,32 @@ pub fn draw_original_unit_frame(
                         let left = fragments[mat.slot()];
                         let n = cells[mat.slot()].saturating_sub(left).div_ceil(rule.stacks);
                         let stock = materials[mat.slot()];
-                        if left == 0 { format!("{name} {n}（库存 {stock}）") }
-                        else { format!("{name} {n}（库存 {stock}，余料 {left} 格）") }
+                        if left == 0 { lang::trf("ui.hud.inventory_3", &[format_args!("{name}"), format_args!("{n}"), format_args!("{stock}")]) }
+                        else { lang::trf("ui.hud.inventory_rest_blocks", &[format_args!("{name}"), format_args!("{n}"), format_args!("{stock}"), format_args!("{left}")]) }
                     }).collect::<Vec<_>>().join(" · ");
-                format!("待开工 · {need} · 配件 {} 件", b.fixtures.len())
+                lang::trf("ui.hud.we_re_going_work_spare", &[format_args!("{need}"), format_args!("{}", b.fixtures.len())])
             } else if let Some(status) = b.closing_status() {
                 if scaffolds + ladders == 0 { status.to_owned() }
-                else { format!("{status} · 脚手架 {scaffolds} 格 · 木梯 {ladders} 节") }
+                else { lang::trf("ui.hud.scaffold_blocks_ladder_section", &[format_args!("{status}"), format_args!("{scaffolds}"), format_args!("{ladders}")]) }
             } else if bill.is_some() && !b.unreachable_cells.is_empty() {
-                format!("{} · {} 处受阻，点放大镜定位", b.phase.label(), b.unreachable_cells.len())
+                lang::trf("ui.hud.we_re_blocked_we_re", &[format_args!("{}", b.phase.label()), format_args!("{}", b.unreachable_cells.len())])
             } else if let Some(help) = bill.as_ref().and_then(|b| b.staffing) {
-                format!("{} · 打开工地查看详情", help.title)
+                lang::trf("ui.hud.open_site_see_details", &[format_args!("{}", help.title)])
             } else if scaffolds + ladders > 0 {
-                format!("{} · 脚手架 {scaffolds} 格 · 木梯 {ladders} 节", b.phase.label())
+                lang::trf("ui.hud.scaffold_blocks_ladder_section", &[format_args!("{}", b.phase.label()), format_args!("{scaffolds}"), format_args!("{ladders}")])
             } else {
                 format!("{} × {} × {}　{}", b.size.x, b.size.z, b.size.y, b.phase.label())
             };
             let activity_line = if resume {
-                "正在修改这张蓝图，返回改图后可以应用修改或开始建造".to_owned()
+                lang::tr("ui.hud.blueprint_being_modified_so_modified").to_owned()
             } else if b.owner == owner && b.phase.evacuating() && !b.unreachable_cells.is_empty() {
-                format!("{} 处撤离受阻 · 点放大镜定位", b.unreachable_cells.len())
+                lang::trf("ui.hud.evacuation_blocked_point_magnifier_position", &[format_args!("{}", b.unreachable_cells.len())])
             } else if b.debris_settling() {
-                "已拆除全部结构".to_owned()
+                lang::tr("ui.hud.all_structures_dismantled").to_owned()
             } else if b.phase == sh_sim::ConstructionPhase::Demolishing {
-                format!("拆除中 · 尚余 {} 格", b.voxels.len())
+                lang::trf("ui.hud.dismantling_shang_yu_blocks", &[format_args!("{}", b.voxels.len())])
             } else if is_designing {
-                if b.owner == owner { "确认开始建造后，工人将清理地基并搬运建材".to_owned() } else { "等待所属城镇确认开工".to_owned() }
+                if b.owner == owner { lang::tr("ui.hud.confirms_when_construction_begins_workers").to_owned() } else { lang::tr("ui.hud.waiting_town_confirm_start_work").to_owned() }
             } else if b.phase == sh_sim::ConstructionPhase::Paused {
                 crate::ui_build_designer::paused_summary(world, b)
             } else if let Some(ref miss) = b.missing_reason {
@@ -522,10 +533,12 @@ pub fn draw_original_unit_frame(
             } else if b.phase == sh_sim::ConstructionPhase::Clearing {
                 crate::ui_build_designer::ground_summary(world, b)
             } else if matches!(b.phase, sh_sim::ConstructionPhase::TeardownScaffolding | sh_sim::ConstructionPhase::Completed) {
-                format!("已砌筑 {} 格 · 已安装配件 {} 件", b.placed_voxel_count(), b.placed_fixture_count())
+                lang::trf("ui.hud.built_blocks_spare_parts_installed", &[format_args!("{}", b.placed_voxel_count()), format_args!("{}", b.placed_fixture_count())])
             } else if bill.is_some() || b.free_build {
-                format!("砌筑 {}/{} · 配件 {}/{}", b.placed_voxel_count(), b.voxels.len(),
-                    b.placed_fixture_count(), b.fixtures.len())
+                lang::trf("ui.hud.construction_spare_parts_2", &[format_args!("{}", b.placed_voxel_count()),
+                            format_args!("{}", b.voxels.len()),
+                            format_args!("{}", b.placed_fixture_count()),
+                            format_args!("{}", b.fixtures.len())])
             } else {
                 let cells = world.site_materials(b).unpaid();
                 let (_, fragments) = world.building_material_stock(b.owner);
@@ -533,14 +546,12 @@ pub fn draw_original_unit_frame(
                 let summary = world.resources.building_materials().zip(need).filter(|(_, n)| *n > 0)
                     .map(|(mat, n)| format!("{} {n}", world.resources.building_resource(mat).name))
                     .collect::<Vec<_>>().join(" / ");
-                let remaining = if summary.is_empty() { String::new() } else { format!(" · 余需{summary}") };
-                format!(
-                    "砌筑 {}/{} · 配件 {}/{}{remaining}",
-                    b.placed_voxel_count(),
-                    b.voxels.len(),
-                    b.placed_fixture_count(),
-                    b.fixtures.len()
-                )
+                let remaining = if summary.is_empty() { String::new() } else { lang::trf("ui.hud.residual_requirements", &[format_args!("{summary}")]) };
+                lang::trf("ui.hud.construction_spare_parts", &[format_args!("{}", b.placed_voxel_count()),
+                        format_args!("{}", b.voxels.len()),
+                        format_args!("{}", b.placed_fixture_count()),
+                        format_args!("{}", b.fixtures.len()),
+                        format_args!("{remaining}")])
             };
             (
                 b.name.clone(),
@@ -560,21 +571,21 @@ pub fn draw_original_unit_frame(
             let (name, activity, icon) = match prop.kind {
                 sh_sim::PropKind::CampStandard => {
                     let buff = world.displayed_banner(prop.owner);
-                    let description = if buff == sh_sim::TownBannerBuff::None { "营地旗帜" } else { buff.label() };
-                    ("营旗".to_owned(), description, Some("stonehearth/ui/game/start_menu/images/town.png"))
+                    let description = if buff == sh_sim::TownBannerBuff::None { lang::tr("ui.hud.camp_flag_2") } else { buff.label() };
+                    (lang::tr("ui.hud.camp_flag").to_owned(), description, Some("stonehearth/ui/game/start_menu/images/town.png"))
                 }
                 sh_sim::PropKind::Firepit => {
                     let uri = prop.hearth_uri.as_deref().unwrap_or("stonehearth:decoration:firepit");
                     let entry = assets.catalog.get(uri);
-                    let name = entry.map_or_else(|| "营地火堆".to_owned(), |e| e.display_name.clone());
-                    let status = if prop.fire.is_lit() { "火焰燃烧中" }
-                        else if prop.fire == sh_sim::firepit::FireState::Fueled { "已添柴，等待点燃" }
-                        else { "火堆已熄灭" };
+                    let name = entry.map_or_else(|| lang::tr("ui.hud.camp_fires").to_owned(), |e| e.display_name.clone());
+                    let status = if prop.fire.is_lit() { lang::tr("ui.hud.flames_burning") }
+                        else if prop.fire == sh_sim::firepit::FireState::Fueled { lang::tr("ui.hud.we_ve_got_wood_light") }
+                        else { lang::tr("ui.hud.fire_out") };
                     (name, status, entry.and_then(|e| e.icon_path.as_deref()))
                 }
             };
             let icon = icon.and_then(|path| tex.get_or_load_icon(ctx, assets, path));
-            let details = if prop.owner == owner { format!("{} · 可原地旋转或搬迁", player.town_name) }
+            let details = if prop.owner == owner { lang::trf("ui.hud.rotated_relocated", &[format_args!("{}", player.town_name)]) }
                 else { player.town_name.clone() };
             (name, details, activity.to_owned(), icon, 3 * usize::from(prop.owner == owner))
         }
@@ -595,8 +606,8 @@ pub fn draw_original_unit_frame(
                 let Some(data) = &world.resources.vanilla else { return };
                 let treasure = &data.treasure.objects[&b.uri];
                 let available = world.can_open_loot(owner, b);
-                let status = if available { "可开启" }
-                    else if b.owner != owner { "属于其他城镇" } else { "清剿营地后可开启" };
+                let status = if available { lang::tr("ui.hud.openable") }
+                    else if b.owner != owner { lang::tr("ui.hud.belongs_other_towns") } else { lang::tr("ui.hud.once_camp_s_cleared_s") };
                 (entry.display_name.clone(), status.to_owned(), treasure.description.clone(),
                  tex.get_or_load_icon(ctx, assets, "stonehearth/data/commands/open_loot/open_loot.png"), usize::from(available))
             } else {
@@ -630,87 +641,92 @@ pub fn draw_original_unit_frame(
             } else if !remote && b.built && let Some(st) = &b.storage && st.fuel.is_none() {
                 stockpile::draw_window(ctx, tex, assets, state, world, owner, stockpile::Store::Box(b, st), actions);
             }
-            let mut detail = item.map_or("家具", |e| e.category.label()).to_owned();
+            let mut detail = item.map_or(lang::tr("ui.hud.furniture"), |e| e.category.label()).to_owned();
             if let Some(food) = b.servings() {
                 let d = &world.resources.activities.service[&b.uri];
-                let kind = if d.cup.is_some() { "饮料" } else { "餐食" };
-                detail = format!("{kind} · 剩余 {}/{} 份", food.portions, d.count);
-                if d.replace { detail.push_str(" · 用完自动补货"); }
+                let kind = if d.cup.is_some() { lang::tr("ui.hud.drinks") } else { lang::tr("ui.hud.food_2") };
+                detail = lang::trf("ui.hud.remaining_grandpa", &[format_args!("{kind}"), format_args!("{}", food.portions), format_args!("{}", d.count)]);
+                if d.replace { detail.push_str(lang::tr("ui.hud.we_ll_make_up_when")); }
             }
             if b.built && let Some(rule) = world.crops.pollinators.get(&b.uri) {
-                let status = if !rule.active[world.season as usize] { "当季休眠" }
-                    else if world.terrain.is_sheltered(b.cell.x, b.cell.y + 3, b.cell.z) { "顶部有遮挡" }
+                let status = if !rule.active[world.season as usize] { lang::tr("ui.hud.sleeping_season") }
+                    else if world.terrain.is_sheltered(b.cell.x, b.cell.y + 3, b.cell.z) { lang::tr("ui.hud.s_cover_top") }
                     else { match b.pollination.and_then(|s| s.available) {
-                        Some(0) => "缺少花源",
-                        Some(n) if n > rule.targets.saturating_mul(4) => "花源充足",
-                        Some(_) => "正常授粉",
-                        None => "等待授粉",
+                        Some(0) => lang::tr("ui.hud.missing_flower_source"),
+                        Some(n) if n > rule.targets.saturating_mul(4) => lang::tr("ui.hud.s_plenty_flowers"),
+                        Some(_) => lang::tr("ui.hud.normal_pollination"),
+                        None => lang::tr("ui.hud.waiting_pollination"),
                     } };
                 let score = b.pollination.map_or(0, |s| s.score);
-                detail = format!("{status} · 范围 {} 格 · 积分 {score}/{}", rule.range, rule.max_score);
+                detail = lang::trf("ui.hud.scope_blocks_score", &[format_args!("{status}"),
+                    format_args!("{}", rule.range),
+                    format_args!("{score}"),
+                    format_args!("{}", rule.max_score)]);
             } else if b.built && let Some(ward) = b.titan_ward {
-                let spec = world.resources.get(ward.kind).meta.titan_ward.as_ref().expect("已部署结界缺少光环定义");
+                let spec = world.resources.get(ward.kind).meta.titan_ward.as_ref().expect_text("ui.hud.deployed_boundary_defined_halo");
                 if b.owner == owner && !b.should_restock {
                     service = Some(engineer::Service::fixture(world, b));
                 }
-                detail = format!("结界范围 {:.0} 格 · 耐久 {:.0}/{:.0}", spec.radius, b.hp, b.max_hp);
+                detail = lang::trf("ui.hud.boundaries_blocks_long_time", &[format_args!("{:.0}", spec.radius),
+                    format_args!("{:.0}", b.hp),
+                    format_args!("{:.0}", b.max_hp)]);
             } else if b.built && b.door_work_units.is_some() {
                 if b.owner == owner && !b.should_restock && b.hp < b.max_hp {
                     service = Some(engineer::Service::fixture(world, b));
                 }
-                let state = if b.locked { "已上锁" } else { "开放通行" };
-                detail = format!("{state} · 耐久 {:.0}/{:.0}", b.hp, b.max_hp);
+                let state = if b.locked { lang::tr("ui.hud.locked") } else { lang::tr("ui.hud.open_access") };
+                detail = lang::trf("ui.hud.long_time_2", &[format_args!("{state}"), format_args!("{:.0}", b.hp), format_args!("{:.0}", b.max_hp)]);
             } else if is_door {
-                detail = format!("{detail} · {}", if b.locked { "已上锁" } else { "开放通行" });
+                detail = format!("{detail} · {}", if b.locked { lang::tr("ui.hud.locked") } else { lang::tr("ui.hud.open_access") });
             } else if is_bed {
                 let owner_name = b
                     .owner_citizen
                     .and_then(|oid| world.citizens.iter().find(|c| c.id == oid))
                     .map(|c| c.name.as_str())
                     .or_else(|| world.travelers.iter().find(|t| t.bed_id == b.id).map(|t| t.name.as_str()))
-                    .unwrap_or(if b.priority_care { "优先护理" } else if b.for_travelers { "旅人专用" } else { "公共床位" });
+                    .unwrap_or(if b.priority_care { lang::tr("ui.hud.priority_care") } else if b.for_travelers { lang::tr("ui.hud.s_travelers") } else { lang::tr("ui.hud.public_beds") });
                 detail = format!("{detail} · {owner_name}");
             } else if b.delivery == sh_sim::installation::Delivery::AwaitingReplacement {
-                let kind = world.resources.find(&b.uri).expect("补建蓝图必须是已登记的实物");
+                let kind = world.resources.find(&b.uri).expect_text("ui.hud.supplementary_blueprint_must_registered_kind");
                 if b.owner == owner {
                     replacement_recipe = world.blueprint_recipe(owner, kind, None);
                 }
-                detail = "原址补建 · 等待同款成品".to_owned();
+                detail = lang::tr("ui.hud.rebuilding_original_address_waiting_same").to_owned();
             } else if b.is_siege_gizmo() {
                 if b.owner == owner && b.built && !b.should_restock {
                     service = Some(engineer::Service::fixture(world, b));
                 }
-                detail = format!(
-                    "{} · 剩余次数 {}/{} · 耐久 {:.0}/{:.0}",
-                    if b.siege_is_turret { "防御炮台" } else { "机械陷阱" },
-                    b.ammo,
-                    b.max_ammo,
-                    b.hp.max(0.0),
-                    b.max_hp
-                );
+                detail = lang::trf("ui.hud.remaining_long_time", &[format_args!("{}", if b.siege_is_turret { lang::tr("ui.hud.defense_cannons") } else { lang::tr("ui.hud.mechanical_trap") }),
+                        format_args!("{}", b.ammo),
+                        format_args!("{}", b.max_ammo),
+                        format_args!("{:.0}", b.hp.max(0.0)),
+                        format_args!("{:.0}", b.max_hp)]);
             } else if let Some(text) = devices::status(world, b) {
                 detail = text;
             } else if b.is_market_stall() {
                 detail = if let Some(t) = world.traders.iter().find(|t| t.stall == Some(id)) {
-                    format!("{} · {}", t.shop_name, if world.stall_ready(id) { "营业中" } else { "正在准备开摊" })
-                } else if world.managed_stall(b) { "市场摊位 · 每日开市时安排商人".to_owned() }
-                    else if world.weather == sh_sim::WeatherKind::Titanstorm { "市场摊位 · 风暴中暂停".to_owned() }
-                    else if !world.trader_calls_open(b.owner) { "市场摊位 · 等待商路开通".to_owned() }
-                    else if b.stall_cooldown_hours > 0.0 { format!("市场摊位 · 冷却 {:.1}h", b.stall_cooldown_hours) }
-                    else { "市场摊位 · 可呼叫商队".to_owned() };
+                    format!("{} · {}", lang::resolve_text(&t.shop_name), if world.stall_ready(id) { lang::tr("ui.hud.open_business") } else { lang::tr("ui.hud.i_m_getting_ready_show") })
+                } else if world.managed_stall(b) { lang::tr("ui.hud.market_booths_when_market_opens").to_owned() }
+                    else if world.weather == sh_sim::WeatherKind::Titanstorm { lang::tr("ui.hud.market_booths_timeout_storm").to_owned() }
+                    else if !world.trader_calls_open(b.owner) { lang::tr("ui.hud.market_booths_wait_commercial_open").to_owned() }
+                    else if b.stall_cooldown_hours > 0.0 { lang::trf("ui.hud.market_booths_cool_h", &[format_args!("{:.1}", b.stall_cooldown_hours)]) }
+                    else { lang::tr("ui.hud.market_booths_call_merchants").to_owned() };
             } else if world.is_sale_shelf(id) {
                 let units: u32 = world.shelf_offers(id).iter().map(|row| row.3).sum();
-                detail = format!("售货架 · {units} 件在售 · 旅客和其他玩家可以购买");
+                detail = lang::trf("ui.hud.sales_shelf_s_sale_passengers", &[format_args!("{units}")]);
             } else if let Some(bin) = b.storage.as_ref().and_then(|s| s.fuel.as_ref()) {
                 let rule = &world.resources.fuels[&bin.station];
-                let status = if b.has_fuel(&world.resources) { "燃料" } else { "缺燃料" };
-                detail = format!("{status} {} · 预约 {} · 每批 {}", bin.units(rule), world.fuel_reserved(b), rule.per_use);
+                let status = if b.has_fuel(&world.resources) { lang::tr("ui.hud.fuel") } else { lang::tr("ui.hud.fuel_shortage") };
+                detail = lang::trf("ui.hud.appointments_each_batch", &[format_args!("{status}"),
+                    format_args!("{}", bin.units(rule)),
+                    format_args!("{}", world.fuel_reserved(b)),
+                    format_args!("{}", rule.per_use)]);
             } else if let Some(st) = &b.storage {
                 let used = st.items.len() + st.installation_claims.len();
-                let filter = if st.all_allowed { "全收" } else { "已过滤" };
-                detail = format!("储物箱 · {used}/{} 格 · {filter}", st.capacity);
+                let filter = if st.all_allowed { lang::tr("ui.hud.all_2") } else { lang::tr("ui.hud.filtered") };
+                detail = lang::trf("ui.hud.storage_crate_blocks", &[format_args!("{used}"), format_args!("{}", st.capacity), format_args!("{filter}")]);
                 if st.reserved_slots > 0 {
-                    detail.push_str(&format!(" · 预留 {}", st.reserved_slots));
+                    detail.push_str(&lang::trf("ui.hud.retention", &[format_args!("{}", st.reserved_slots)]));
                 }
             }
             (
@@ -719,7 +735,11 @@ pub fn draw_original_unit_frame(
                         if world.town(b.owner).story.amberstone == sh_sim::AmberstoneStage::Housing
                             && let Some(h) = world.amberstone_housing_at(b)
                         {
-                            format!("[可达空床 {}/{}][魅力 {:.1}/{}] {name}", h.beds.len(), h.required, h.appeal, h.min_appeal)
+                            lang::trf("ui.hud.s_empty_bed_charm", &[format_args!("{}", h.beds.len()),
+                                format_args!("{}", h.required),
+                                format_args!("{:.1}", h.appeal),
+                                format_args!("{}", h.min_appeal),
+                                format_args!("{name}")])
                         } else {
                             match b.uri.as_str() {
                                 "stonehearth:amberstone:charging_pedestal" if b.built =>
@@ -732,39 +752,39 @@ pub fn draw_original_unit_frame(
                 },
                 if b.should_restock {
                     b.reserved_by.and_then(|cid| world.citizens.iter().find(|c| c.id == cid))
-                        .map_or_else(|| "等待搬运工和可用仓位 · 可取消收起".into(),
-                            |c| format!("{} 正在取件 · 可取消收起", c.name))
-                } else if b.is_patch_stone(&world.resources) { "地形生成中 · 暂时无法移动".into() }
+                        .map_or_else(|| lang::tr("ui.hud.waiting_porters_available_warehouse_slots").into(),
+                            |c| lang::trf("ui.hud.fetching_unlockable", &[format_args!("{}", c.name)]))
+                } else if b.is_patch_stone(&world.resources) { lang::tr("ui.hud.terrain_being_generated_t_move").into() }
                 else if let Some(status) = world.nest_status(b) { status }
-                else if world.ceremony_monument(id) { "晋升庆典中 · 纪念碑正在升级".into() }
-                else if world.summoner_locked(id) { "召唤风暴中 · 暂时无法移动".into() } else { detail },
+                else if world.ceremony_monument(id) { lang::tr("ui.hud.s_promotion_monument_being_upgraded").into() }
+                else if world.summoner_locked(id) { lang::tr("ui.hud.call_storm_t_move_now").into() } else { detail },
                 if b.should_restock {
-                    if b.reserved_by.is_some() { "正在收起" } else { "等待收起" }
+                    if b.reserved_by.is_some() { lang::tr("ui.hud.other_organiser") } else { lang::tr("ui.hud.waiting_close") }
                 } else if b.built && is_bed && b.owner == owner {
-                    world.bed_change_problem(owner, b).unwrap_or("空闲 · 可调整床位用途")
-                } else if b.built { "已放置" } else { match b.delivery {
+                    world.bed_change_problem(owner, b).unwrap_or(lang::tr("ui.hud.free_adjustable_bed_use"))
+                } else if b.built { lang::tr("ui.hud.placed") } else { match b.delivery {
                     sh_sim::installation::Delivery::AwaitingReplacement if b.owner == owner && world.installation_stock(owner, &b.uri) > 0 =>
-                        "已有同款成品，等待工人和送货通路",
-                    sh_sim::installation::Delivery::AwaitingReplacement => "等待同款成品，到货后自动安装",
-                    sh_sim::installation::Delivery::AwaitingPlant(_) => "等待工人收起原株并移栽",
-                    sh_sim::installation::Delivery::Relocating(_) => "等待搬迁原件",
-                    sh_sim::installation::Delivery::Waiting(_) if b.requires_geomancer(&world.resources) => "等待地术师放置",
-                    sh_sim::installation::Delivery::Waiting(_) => "等待建造人员取件安装",
+                        lang::tr("ui.hud.same_product_waiting_workers_delivery"),
+                    sh_sim::installation::Delivery::AwaitingReplacement => lang::tr("ui.hud.waiting_same_product_completed_automatically"),
+                    sh_sim::installation::Delivery::AwaitingPlant(_) => lang::tr("ui.hud.waiting_workers_gather_their_plants"),
+                    sh_sim::installation::Delivery::Relocating(_) => lang::tr("ui.hud.pending_relocation_originals"),
+                    sh_sim::installation::Delivery::Waiting(_) if b.requires_geomancer(&world.resources) => lang::tr("ui.hud.waiting_geologist_placed"),
+                    sh_sim::installation::Delivery::Waiting(_) => lang::tr("ui.hud.waiting_builders_pick_up_pieces"),
                     sh_sim::installation::Delivery::Carrying(id) if world.citizens.iter()
                         .any(|c| c.id == id && c.anim_state == sh_sim::AnimState::CastGeomancer
-                            && c.anim_time >= c.geomancer_cast_seconds(&world.resources)) => "等待居民让出召唤位置",
+                            && c.anim_time >= c.geomancer_cast_seconds(&world.resources)) => lang::tr("ui.hud.waiting_hearthlings_give_up_their"),
                     sh_sim::installation::Delivery::Carrying(id) if world.citizens.iter()
-                        .any(|c| c.id == id && c.anim_state == sh_sim::AnimState::CastGeomancer) => "地术师正在施法",
+                        .any(|c| c.id == id && c.anim_state == sh_sim::AnimState::CastGeomancer) => lang::tr("ui.hud.geologist_s_working"),
                     sh_sim::installation::Delivery::Carrying(id) if world.citizens.iter()
-                        .any(|c| c.id == id && c.placing_fixture()) => "工人正在放下成品",
+                        .any(|c| c.id == id && c.placing_fixture()) => lang::tr("ui.hud.workers_dropping_finished_product"),
                     sh_sim::installation::Delivery::Carrying(id) if world.citizens.iter()
-                        .any(|c| c.id == id && c.path.is_empty() && c.anim_state == sh_sim::AnimState::CarryIdle) => "等待居民让出安装位置",
+                        .any(|c| c.id == id && c.path.is_empty() && c.anim_state == sh_sim::AnimState::CarryIdle) => lang::tr("ui.hud.waiting_hearthlings_move_out_installation"),
                     sh_sim::installation::Delivery::Carrying(id) if world.citizens.iter()
-                        .any(|c| c.id == id && c.anim_state == sh_sim::AnimState::Work) => "工人正在安装",
-                    sh_sim::installation::Delivery::Carrying(_) => "工人正在运送成品",
+                        .any(|c| c.id == id && c.anim_state == sh_sim::AnimState::Work) => lang::tr("ui.hud.workers_being_installed"),
+                    sh_sim::installation::Delivery::Carrying(_) => lang::tr("ui.hud.workers_delivering_finished_product"),
                     sh_sim::installation::Delivery::OnSite if b.reserved_by.is_some_and(|id| world.citizens.iter()
-                        .any(|c| c.id == id && c.anim_state == sh_sim::AnimState::Work)) => "工人正在安装",
-                    sh_sim::installation::Delivery::OnSite => "成品已到达，等待安装",
+                        .any(|c| c.id == id && c.anim_state == sh_sim::AnimState::Work)) => lang::tr("ui.hud.workers_being_installed"),
+                    sh_sim::installation::Delivery::OnSite => lang::tr("ui.hud.finished_product_arrived_awaiting_installation"),
                 } }.to_owned(),
                 image,
                 if b.owner != owner || world.ceremony_monument(id) { 0 }
@@ -795,24 +815,24 @@ pub fn draw_original_unit_frame(
                 SelectedTarget::PastureZone(_) => {
                     let Some(z) = world.pasture_zones.iter().find(|z| z.id == id) else { return };
                     let count = world.livestock.iter().filter(|a| a.pasture_id == id).count();
-                    ("牧场".to_owned(), format!("牲畜 {count} / {}", z.max_animals))
+                    (lang::tr("ui.hud.pasture_2").to_owned(), lang::trf("ui.hud.livestock", &[format_args!("{count}"), format_args!("{}", z.max_animals)]))
                 }
                 SelectedTarget::TrappingZone(_) => {
                     let Some(z) = world.trapping_zones.iter().find(|z| z.id == id) else { return };
-                    ("猎场".to_owned(), format!("已布置 {} 个陷阱", z.traps.len()))
+                    (lang::tr("ui.hud.hunting_grounds").to_owned(), lang::trf("ui.hud.installed_trap", &[format_args!("{}", z.traps.len())]))
                 }
                 SelectedTarget::FarmZone(_) => {
                     let Some(z) = world.farm_zones.iter().find(|z| z.id == id) else { return };
-                    (z.name.clone(), format!("农田 · {} × {} 格", z.size_xz.x, z.size_xz.y))
+                    (z.name.clone(), lang::trf("ui.hud.farm_blocks", &[format_args!("{}", z.size_xz.x), format_args!("{}", z.size_xz.y)]))
                 }
                 _ => {
                     let Some(z) = world.stockpile_zones.iter().find(|z| z.id == id) else { return };
                     let slots = world.stockpile_slots.iter().filter(|s| s.zone_id == id);
                     let used = slots.clone().filter(|s| s.occupied_by.is_some()).count();
-                    (z.name.clone(), format!("堆场 · 已用 {used} / {} 格", slots.count()))
+                    (z.name.clone(), lang::trf("ui.hud.stockpile_used_blocks", &[format_args!("{used}"), format_args!("{}", slots.count())]))
                 }
             };
-            (label, details, "队友的区域 · 点击玩家名查看详情".to_owned(), None, 0)
+            (label, details, lang::tr("ui.hud.teammate_area_click_player_name").to_owned(), None, 0)
         }
         SelectedTarget::PastureZone(_) | SelectedTarget::TrappingZone(_) => {
             crate::ui_animal_zones::draw(ctx, tex, assets, state, tool, world, owner, target, actions);
@@ -824,11 +844,12 @@ pub fn draw_original_unit_frame(
             };
             let rem = mz.remaining_count();
             (
-                format!("{} #{}", if mz.is_tunnel { "矿道区" } else { "自定义矿区" }, mz.id),
-                format!("剩余待挖掘方块：{rem} / {}", mz.cells.len()),
-                if mz.paused { "已暂停，保留未挖的矿格".to_owned() }
-                else if mz.exposed_indices.is_empty() { "没有外露的工作面，需要先挖通入口".to_owned() }
-                else { format!("采掘人数 {}/{}", mz.miners(), world.resources.construction_rules().miners_per_zone) },
+                format!("{} #{}", if mz.is_tunnel { lang::tr("ui.hud.mine_area") } else { lang::tr("ui.hud.custom_mine") }, mz.id),
+                lang::trf("ui.hud.rest_diamonds_dig_up", &[format_args!("{rem}"), format_args!("{}", mz.cells.len())]),
+                if mz.paused { lang::tr("ui.hud.paused_undrilled").to_owned() }
+                else if mz.exposed_indices.is_empty() { lang::tr("ui.hud.s_job_opening_we_need").to_owned() }
+                else { lang::trf("ui.hud.number_extractives", &[format_args!("{}", mz.miners()),
+                    format_args!("{}", world.resources.construction_rules().miners_per_zone)]) },
                 None,
                 2,
             )
@@ -845,8 +866,8 @@ pub fn draw_original_unit_frame(
         }
         SelectedTarget::Signal(id) => {
             let Some(ping) = world.signal_pings.iter().find(|p| p.id == id) else { return };
-            ("地图信号".to_owned(), format!("{} 发出的信号", ping.sender_name),
-                format!("约 {:.0} 秒后消失", ping.ttl.ceil()), None, 0)
+            (lang::tr("ui.hud.map_signal").to_owned(), lang::trf("ui.hud.s_signal", &[format_args!("{}", ping.sender_name)]),
+                lang::trf("ui.hud.approximately_disappear_seconds", &[format_args!("{:.0}", ping.ttl.ceil())]), None, 0)
         }
         SelectedTarget::Party(idx) | SelectedTarget::AlliedParty(_, idx) => {
             let pidx = (idx as usize).min(sh_sim::PARTY_COUNT - 1);
@@ -857,10 +878,12 @@ pub fn draw_original_unit_frame(
             (
                 party.name.clone(),
                 if party.pending_count() > 0 {
-                    format!("{} · {}/{} 人执行队令", party.order_label(), party.pending_count(), count)
-                } else { format!("编制成员 {count} 人 · {}", party.order_label()) },
-                if remote { "队友的战旗 · 点击玩家名查看详情" }
-                else { "使用上方战旗快捷下达驻防、进攻、行军或撤旗指令，点击右侧管理小队成员" }.to_owned(),
+                    lang::trf("ui.hud.people_execute_orders", &[format_args!("{}", party.order_label()),
+                        format_args!("{}", party.pending_count()),
+                        format_args!("{}", count)])
+                } else { lang::trf("ui.hud.prepared_members_hearthlings", &[format_args!("{count}"), format_args!("{}", party.order_label())]) },
+                if remote { lang::tr("ui.hud.teammate_s_flag_click_player") }
+                else { lang::tr("ui.hud.use_flag_action_above_give") }.to_owned(),
                 tex.get_or_load_icon(ctx, assets, &icon_path),
                 1 + usize::from(party.order.target_pos().is_some()),
             )
@@ -997,7 +1020,7 @@ pub fn draw_original_unit_frame(
                 name_space.max.x = tag.left() - 6.0;
                 let [r, g, b] = p.color_rgb;
                 let response = ui.interact(tag, ui.id().with("owner"), Sense::click())
-                    .on_hover_text(format!("{} · {}\n点击查看玩家", p.display_name, p.town_name));
+                    .on_hover_text(lang::trf("ui.hud.click_see_player", &[format_args!("{}", p.display_name), format_args!("{}", p.town_name)]));
                 ui.painter().rect_filled(tag, 3.0, Color32::from_gray(if response.hovered() { 66 } else { 34 }));
                 ui.painter().circle_filled(tag.left_center() + egui::vec2(8.0, 0.0), 4.5, Color32::from_rgb(r, g, b));
                 tag.min.x += 14.0;
@@ -1043,7 +1066,7 @@ pub fn draw_original_unit_frame(
                     skin::icon(ui, &ht, heart_r, tint);
                 }
                 let val_txt = if is_downed {
-                    format!("意志 {:.0}/{:.0}", cur_v.floor(), max_v)
+                    lang::trf("ui.hud.will_2", &[format_args!("{:.0}", cur_v.floor()), format_args!("{:.0}", max_v)])
                 } else {
                     format!("{:.0} / {:.0}", cur_v, max_v)
                 };
@@ -1165,7 +1188,7 @@ pub fn draw_original_unit_frame(
             if let Some(id) = alteration {
                 let opts = &world.resources.encounters.alterations.options;
                 if let Some(n) = pending {
-                    let tip = format!("取消{}", sh_assets::i18n::resolve_text(&opts[n as usize].label));
+                    let tip = lang::trf("ui.hud.cancel", &[format_args!("{}", sh_assets::i18n::resolve_text(&opts[n as usize].label))]);
                     if command(ui, tex, "stonehearth/data/commands/cancel_marker/cancel_marker.png", &tip) {
                         actions.player_commands.push(sh_sim::PlayerCommand::Alter { id, order: None });
                         actions.clicked_ui = true;
@@ -1180,11 +1203,11 @@ pub fn draw_original_unit_frame(
                         let f = world.furniture.iter().find(|b| b.id == id).unwrap();
                         match device {
                             Device::Weather { models, use_icon, .. } if f.charge as usize == models.len() => {
-                                tip = "请萨满改变天气".into();
+                                tip = lang::tr("ui.hud.please_change_weather").into();
                                 icon = use_icon;
                                 needs_item = false;
                             }
-                            Device::Barrier { .. } if f.charge != 0 => tip = "开启屏障".into(),
+                            Device::Barrier { .. } if f.charge != 0 => tip = lang::tr("ui.hud.open_barrier").into(),
                             Device::Recycler => {
                                 let clicked = command(ui, tex, icon, &tip);
                                 devices::recycler(ctx, world, owner, id, clicked, actions);
@@ -1195,7 +1218,7 @@ pub fn draw_original_unit_frame(
                     }
                     if needs_item {
                         let items = opt.inputs.iter().map(|&k| world.resources.get(k).display_name.as_str()).collect::<Vec<_>>();
-                        tip.push_str(&format!("\n需要其中一件材料 · {}", items.join("、")));
+                        tip.push_str(&lang::trf("ui.hud.we_need_one_them", &[format_args!("{}", items.join(lang::tr("ui.common.list_separator")))]));
                     }
                     if command(ui, tex, icon, &tip) {
                         actions.player_commands.push(sh_sim::PlayerCommand::Alter { id, order: Some(n) });
@@ -1206,13 +1229,13 @@ pub fn draw_original_unit_frame(
             match target {
                 SelectedTarget::Visitor(id) => {
                     if let Some(reveal) = world.find_action(owner, id)
-                        && command(ui, tex, "stonehearth/ui/game/start_menu/images/harvest.png", if reveal { "揭开伪装" } else { "收集" }) {
+                        && command(ui, tex, "stonehearth/ui/game/start_menu/images/harvest.png", if reveal { lang::tr("ui.hud.unmask_disguise") } else { lang::tr("ui.hud.collection") }) {
                         actions.player_commands.push(sh_sim::PlayerCommand::SearchFind { id, reveal });
                         actions.clicked_ui = true;
                     }
                     if let Some(b) = world.visitor_info(id).and_then(|v| v.notice)
                         && command(ui, tex, "stonehearth/data/commands/trigger_trader_encounter/trigger_trader_encounter.png",
-                            if b.kind == sh_sim::BulletinKind::Shop { "与商人交易" } else { "打开来客委托" }) {
+                            if b.kind == sh_sim::BulletinKind::Shop { lang::tr("ui.hud.dealing_businessmen") } else { lang::tr("ui.hud.open_client_s_commission") }) {
                         state.open_bulletin(b, world, owner, actions);
                         actions.clicked_ui = true;
                     }
@@ -1231,13 +1254,14 @@ pub fn draw_original_unit_frame(
                                 actions.clear_selection = true;
                             }
                         } else if world.resources.encounters.scrolls.contains_key(&d.kind) {
-                            if command(ui, tex, "stonehearth/data/commands/use_consumable/use_consumable.png", "研读卷轴") {
+                            if command(ui, tex, "stonehearth/data/commands/use_consumable/use_consumable.png", lang::tr("ui.hud.study_scrolls")) {
                                 actions.player_commands.push(sh_sim::PlayerCommand::UseRecipeScroll { item_key: def.key.clone(), source });
                                 actions.clicked_ui = true;
                             }
                         } else if let Some(t) = world.resources.tonics().find(d.kind) {
-                            let mut tip = format!("使用一瓶{}\n{}", def.display_name, tonics::description(world.resources.tonics(), t));
-                            if def.meta.furniture.is_some() { tip.push_str("\n按住 Shift 点击可放置这瓶补剂"); }
+                            let mut tip = lang::trf("ui.hud.use_bottle", &[format_args!("{}", def.display_name),
+                                format_args!("{}", tonics::description(world.resources.tonics(), t))]);
+                            if def.meta.furniture.is_some() { tip.push_str(lang::tr("ui.hud.hold_shift_click_place_patch")); }
                             if command(ui, tex, "stonehearth/data/commands/use_consumable/use_consumable.png", &tip) {
                                 if def.meta.furniture.is_some() && ui.input(|i| i.modifiers.shift) {
                                     actions.place_stored_item = Some((d.kind, source));
@@ -1248,7 +1272,7 @@ pub fn draw_original_unit_frame(
                                 }
                                 actions.clicked_ui = true;
                             }
-                        } else if def.meta.furniture.is_some() && ui.button("放置").clicked() {
+                        } else if def.meta.furniture.is_some() && ui.button(lang::tr("ui.hud.place")).clicked() {
                             actions.place_stored_item = Some((d.kind, source));
                         }
                     }
@@ -1258,11 +1282,11 @@ pub fn draw_original_unit_frame(
                         && let Some(person) = world.pet_owner(w) && let Some(name) = w.pet_name()
                     {
                         let profile = command(ui, tex, "stonehearth/ui/game/character_sheets/pet_character_sheet/images/edit.png",
-                            if person.owner == owner { "查看宠物档案或改名" } else { "查看宠物档案" });
+                            if person.owner == owner { lang::tr("ui.hud.check_pet_files_change_names") } else { lang::tr("ui.hud.check_pet_files") });
                         let release = person.owner == owner && command(ui, tex, "stonehearth/data/commands/release_pet/release_pet.png",
                             if w.pet.as_ref().is_some_and(sh_sim::PetState::is_companion) {
-                                "放生伴宠，主人会失去「动物之友」特质"
-                            } else { "放生宠物，解除与主人的关系" });
+                                lang::tr("ui.hud.owner_loses_his_friends_animals")
+                            } else { lang::tr("ui.hud.let_pet_go_disconnect_master") });
                         if profile || release {
                             state.pet_window = Some(crate::ui_character_sheet::pet::PetWindow::new(id, name, release));
                             actions.opened_menu = true;
@@ -1278,7 +1302,7 @@ pub fn draw_original_unit_frame(
                             tex,
                             if a.slaughter_marked { "stonehearth/data/commands/cancel_marker/cancel_marker.png" }
                             else { "stonehearth/data/commands/slaughter/slaughter.png" },
-                            if a.slaughter_marked { "取消屠宰" } else { "指派牧羊人屠宰选中的成年牲畜" },
+                            if a.slaughter_marked { lang::tr("ui.hud.cancel_slaughter") } else { lang::tr("ui.hud.assign_shepherds_slaughter_selected_adult") },
                         )
                     {
                         actions.player_commands.push(sh_sim::PlayerCommand::SetZoneConfig {
@@ -1299,7 +1323,7 @@ pub fn draw_original_unit_frame(
                             ui,
                             tex,
                             "stonehearth/data/commands/destroy_item/destroy_item.png",
-                            "下达拆除该独立木梯指令",
+                            lang::tr("ui.hud.give_orders_remove_stand_alone"),
                         )
                     {
                         actions.player_commands.push(sh_sim::PlayerCommand::FurnitureControl {
@@ -1317,11 +1341,11 @@ pub fn draw_original_unit_frame(
                         .citizens
                         .iter()
                         .find(|c| c.id == id)
-                        .expect("选中居民应存在");
+                        .expect_text("ui.hud.selected_hearthlings_should_exist");
                     if c.golem.is_some() {
                         if c.owner != owner { return; }
                         let clicked = command(ui, tex, "stonehearth/data/commands/undeploy_golem/undeploy_golem.png",
-                            "收起魔像（U），将魔像和携带的物品留在原地");
+                            lang::tr("ui.hud.put_away_statue_keep_statue"));
                         if clicked || (!ctx.wants_keyboard_input() && *tool == ToolMode::Select
                             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::U))) {
                             actions.player_commands.push(sh_sim::PlayerCommand::UndeployGolem { citizen_id: id });
@@ -1339,7 +1363,7 @@ pub fn draw_original_unit_frame(
                         state.character_sheet_citizen_id = Some(id);
                         actions.opened_menu = true;
                     }
-                    if c.owner == owner && !world.is_child(c) && !c.is_incapacitated() && command(ui, tex, "stonehearth/ui/game/images/job.png", "变更职业") {
+                    if c.owner == owner && !world.is_child(c) && !c.is_incapacitated() && command(ui, tex, "stonehearth/ui/game/images/job.png", lang::tr("ui.hud.change_profession")) {
                         state.promotion_citizen_id = Some(id);
                         state.promotion_selected_job = c.pending_promotion().unwrap_or(c.job);
                         state.promotion_error = None;
@@ -1361,7 +1385,7 @@ pub fn draw_original_unit_frame(
                             ui,
                             tex,
                             "stonehearth/data/commands/show_workshop/show_workshop.png",
-                            "打开工坊",
+                            lang::tr("ui.hud.open_workshop"),
                         )
                     {
                         state.open_workshop(c.job, None);
@@ -1371,7 +1395,7 @@ pub fn draw_original_unit_frame(
                         ui,
                         tex,
                         "stonehearth/ui/game/start_menu/images/citizens.png",
-                        "居民名册",
+                        lang::tr("ui.hud.hearthlings"),
                     ) {
                         state.show_citizens_panel = true;
                         actions.play_jobs_open = true;
@@ -1387,14 +1411,14 @@ pub fn draw_original_unit_frame(
                     }
                 }
                 SelectedTarget::HarvestNode(id) => {
-                    let node = world.harvest_node(id).expect("选中采集目标应存在");
+                    let node = world.harvest_node(id).expect_text("ui.hud.selected_acquisition_target_should_exist");
                     if node.harvest_owner == Some(owner) {
                         let tip = if node.clear_permanently && world.buildings.iter().any(|site|
                             site.phase == sh_sim::ConstructionPhase::Clearing && site.clear_nodes.contains(&id)) {
-                            "取消清障，依赖这里的工地将暂停。恢复施工可重新派工。"
-                        } else if node.transplant_target().is_some() { "取消移栽及目标蓝图" }
-                        else if node.uproot { "取消收起整株" }
-                        else if node.clear_permanently { "取消清除" } else { "取消采集" };
+                            lang::tr("ui.hud.reassign_work_resume_work")
+                        } else if node.transplant_target().is_some() { lang::tr("ui.hud.unplant_target_blueprints") }
+                        else if node.uproot { lang::tr("ui.hud.unlock_whole_plant") }
+                        else if node.clear_permanently { lang::tr("ui.hud.cancel_clear") } else { lang::tr("ui.hud.cancel_collection") };
                         if command(
                             ui,
                             tex,
@@ -1405,12 +1429,12 @@ pub fn draw_original_unit_frame(
                         }
                     } else if node.harvest_owner.is_none() {
                         if node.can_harvest(&world.resources)
-                            && command(ui, tex, "stonehearth/ui/game/start_menu/images/harvest.png", "采集") {
+                            && command(ui, tex, "stonehearth/ui/game/start_menu/images/harvest.png", lang::tr("ui.hud.gathering")) {
                             actions.request_harvest_node = Some(id);
                         }
                         if let Some(item) = world.movable_plant(owner, id)
                             && command(ui, tex, "stonehearth/data/commands/move_item/move_item.png",
-                                "移栽到指定空地。采空的植株会等再生后再移动。") {
+                                lang::tr("ui.hud.moves_given_open_space_emptied")) {
                             state.activate_tool(tool, ToolMode::MovePlant(id));
                             state.selected_furniture_uri = Some(world.resources.get(item).uri.clone());
                             state.selected_furniture_source = None;
@@ -1420,13 +1444,13 @@ pub fn draw_original_unit_frame(
                         }
                         if node.transplant_item(&world.resources, world.biome, owner).is_some()
                             && command(ui, tex, "stonehearth/data/commands/undeploy_item/undeploy_item.png",
-                                "收起整株，供工坊领用或重新栽种。采空时等待再生，不另收果实和种子。") {
+                                lang::tr("ui.hud.collect_whole_plant_workshop_acquisition")) {
                             actions.uproot_plant = Some(id);
                         }
                     }
                     if node.can_clear(owner) && !node.clear_permanently && !node.uproot
                         && (command(ui, tex, "stonehearth/data/commands/destroy_item/destroy_item.png",
-                            "永久清除（Delete）。工人到场后清理，此处不再生。")
+                            lang::tr("ui.hud.clean_up_when_worker_arrives"))
                             || (*tool == ToolMode::Select && !ctx.wants_keyboard_input()
                                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)))) {
                         actions.player_commands.push(sh_sim::PlayerCommand::ClearHarvestNode { node_id: id });
@@ -1447,7 +1471,7 @@ pub fn draw_original_unit_frame(
                     if is_designing && b.design.is_some() && (state.site_edit.is_none() || state.revising_site(id)) {
                         let resume = state.revising_site(id);
                         if command(ui, tex, "stonehearth/ui/game/modes/build_mode/building_designer_3/tool_palette/images/pointer.png",
-                            if resume { "返回改图" } else { "编辑蓝图，调整房间、屋顶或配件" }) {
+                            if resume { lang::tr("ui.hud.back_change") } else { lang::tr("ui.hud.edit_blueprints_adjust_rooms_roofs") }) {
                             actions.site_edit = Some(crate::ui_build::SiteEditAction::Open(id));
                         }
                         if resume { return; }
@@ -1457,7 +1481,7 @@ pub fn draw_original_unit_frame(
                             ui,
                             tex,
                             "stonehearth/ui/game/start_menu/images/build.png",
-                            "检查蓝图并开始建造。自动下单可在游戏设置中调整。",
+                            lang::tr("ui.hud.checks_blueprints_starts_construction_autodowns"),
                         )
                     {
                         actions.start_blueprint = Some(id);
@@ -1468,7 +1492,7 @@ pub fn draw_original_unit_frame(
                             ui,
                             tex,
                             "stonehearth/ui/game/start_menu/images/build.png",
-                            if b.phase == sh_sim::ConstructionPhase::Paused { "恢复该建筑施工" } else { "暂停该建筑施工" },
+                            if b.phase == sh_sim::ConstructionPhase::Paused { lang::tr("ui.hud.restoration_construction_work_building") } else { lang::tr("ui.hud.suspension_construction_work") },
                         )
                     {
                         actions.toggle_construction(id);
@@ -1479,7 +1503,7 @@ pub fn draw_original_unit_frame(
                             ui,
                             tex,
                             "stonehearth/ui/game/bulletin/bulletin_notification/images/lvlup_icon.png",
-                            "上帝模式：立即瞬间竣工此建筑",
+                            lang::tr("ui.hud.god_s_model_immediate_completion"),
                         )
                     {
                         actions.dev_actions.push(sh_sim::DevAction::FinishSingleBuilding(id));
@@ -1489,7 +1513,7 @@ pub fn draw_original_unit_frame(
                         ui,
                         tex,
                         "stonehearth/data/commands/destroy_item/destroy_item.png",
-                        if is_designing { "取消蓝图" } else { "拆除建筑" },
+                        if is_designing { lang::tr("ui.hud.cancel_blueprints") } else { lang::tr("ui.hud.dismantling_buildings") },
                     ) {
                         state.build_confirmation = Some(crate::ui_build_designer::BuildConfirmation::Remove(id));
                     }
@@ -1497,8 +1521,8 @@ pub fn draw_original_unit_frame(
                 SelectedTarget::CampProp(id) => {
                     if let Some(prop) = world.props.iter().find(|p| p.id == id && p.owner == owner) {
                         for (left, icon, tip) in [
-                            (true, "stonehearth/ui/shell/mods/images/left_arrow.png", "原地向左旋转 90°"),
-                            (false, "stonehearth/ui/shell/mods/images/right_arrow.png", "原地向右旋转 90°"),
+                            (true, "stonehearth/ui/shell/mods/images/left_arrow.png", lang::tr("ui.hud.rotate_left_situ")),
+                            (false, "stonehearth/ui/shell/mods/images/right_arrow.png", lang::tr("ui.hud.rotate_right_situ")),
                         ] {
                             if command(ui, tex, icon, tip) {
                                 actions.player_commands.push(sh_sim::PlayerCommand::RotateCampProp { id, left });
@@ -1506,8 +1530,8 @@ pub fn draw_original_unit_frame(
                             }
                         }
                         let tip = if prop.kind == sh_sim::PropKind::CampStandard && prop.pos == world.player_camp(owner) {
-                            "搬迁营旗，城镇中心会随主旗移动"
-                        } else { "搬迁这件营地设施，选好位置和朝向后左键确认" };
+                            lang::tr("ui.hud.relocation_battalion_flags_town_centres")
+                        } else { lang::tr("ui.hud.relocation_camp_facility_location_selection") };
                         if command(ui, tex, "stonehearth/data/commands/move_item/move_item.png", tip) {
                             state.activate_tool(tool, ToolMode::MoveCampProp(id));
                             state.placement_rot_steps = i32::from(prop.turns());
@@ -1521,7 +1545,7 @@ pub fn draw_original_unit_frame(
                         if f.owner != owner && f.treasure.is_none() { return; }
                         if let Some(recipe) = replacement_recipe
                             && command(ui, tex, "stonehearth/data/commands/show_workshop/show_workshop.png",
-                                &format!("打开{}的「{}」配方，制作后自动送到这里", recipe.job.localized_label(), recipe.name))
+                                &lang::trf("ui.hud.open_s_recipe_ll_here", &[format_args!("{}", recipe.job.localized_label()), format_args!("{}", recipe.name)]))
                         {
                             state.activate_tool(tool, ToolMode::Select);
                             state.open_workshop(recipe.job, Some(recipe.id.clone()));
@@ -1531,7 +1555,8 @@ pub fn draw_original_unit_frame(
                         }
                         if let Some(t) = world.placed_tonic(owner, f) {
                             let def = world.resources.get(t.item);
-                            let tip = format!("使用一瓶{}\n{}", def.display_name, tonics::description(world.resources.tonics(), t));
+                            let tip = lang::trf("ui.hud.use_bottle", &[format_args!("{}", def.display_name),
+                                format_args!("{}", tonics::description(world.resources.tonics(), t))]);
                             if command(ui, tex, "stonehearth/data/commands/use_consumable/use_consumable.png", &tip) {
                                 actions.player_commands.push(sh_sim::PlayerCommand::UseTownTonic {
                                     item_key: def.key.clone(), source: sh_sim::TonicSource::Placed(id),
@@ -1541,7 +1566,7 @@ pub fn draw_original_unit_frame(
                         }
                         if f.treasure.is_some() {
                             if world.can_open_loot(owner, f)
-                                && command(ui, tex, "stonehearth/data/commands/open_loot/open_loot.png", "打开并领取宝藏") {
+                                && command(ui, tex, "stonehearth/data/commands/open_loot/open_loot.png", lang::tr("ui.hud.open_collect_treasure")) {
                                 actions.player_commands.push(sh_sim::PlayerCommand::OpenLoot { id });
                                 actions.clicked_ui = true;
                                 actions.clear_selection = true;
@@ -1550,7 +1575,7 @@ pub fn draw_original_unit_frame(
                         }
 
                         if let Some(icon) = world.travel_stall_icon(owner, f)
-                            && command(ui, tex, icon, "再出发 · 组建远征队") {
+                            && command(ui, tex, icon, lang::tr("ui.hud.let_s_go_again_set")) {
                             if let Some(b) = world.reembark_notice(owner) {
                                 state.open_bulletin(b, world, owner, actions);
                             } else {
@@ -1565,8 +1590,8 @@ pub fn draw_original_unit_frame(
                         if f.owner == owner && let Some(nursery) = world.nursery(f) {
                             if world.egg_model(f).is_some() { return; }
                             let cancel = world.nest_locked(id);
-                            let (icon, tip) = if cancel { (&nursery.cancel_icon, "取消等待产蛋") }
-                                else { (&nursery.start_icon, "安排一名氏族工来产蛋") };
+                            let (icon, tip) = if cancel { (&nursery.cancel_icon, lang::tr("ui.hud.cancel_waiting_egg")) }
+                                else { (&nursery.start_icon, lang::tr("ui.hud.get_clan_worker_give_us")) };
                             if command(ui, tex, icon, tip) {
                                 actions.player_commands.push(sh_sim::PlayerCommand::Incubate { furniture_id: id, cancel });
                                 actions.clicked_ui = true;
@@ -1578,7 +1603,7 @@ pub fn draw_original_unit_frame(
                         {
                             if world.titan_summoner(owner).is_some() {
                                 if command(ui, tex, "stonehearth/data/commands/summon_titan/summon_titan.png",
-                                    "召唤泰坦。风暴结束前无法搬动这件装置。")
+                                    lang::tr("ui.hud.call_titan_we_t_move"))
                                 {
                                     actions.player_commands.push(sh_sim::PlayerCommand::SummonTitan { furniture_id: id });
                                     actions.clicked_ui = true;
@@ -1586,7 +1611,7 @@ pub fn draw_original_unit_frame(
                             } else if f.uri == sh_sim::campaigns_titan::SLAYER
                                 && world.campaigns.titan.owner == Some(owner) {
                                 let ready = world.town(owner).story.titan.ready();
-                                let tip = if ready { "发射巨弩" } else { "巨弩正在蓄能，充满后才能发射" };
+                                let tip = if ready { lang::tr("ui.hud.fire_crossbow") } else { lang::tr("ui.hud.crossbows_energy_capable_they_t") };
                                 ui.add_enabled_ui(ready, |ui| {
                                     if command(ui, tex, "stonehearth/data/commands/fire_titan_slayer/fire_titan_slayer.png", tip)
                                         && ready
@@ -1602,8 +1627,8 @@ pub fn draw_original_unit_frame(
                             && let Some(t) = world.traders.iter().find(|t| t.stall == Some(id) && t.owner == owner)
                             && world.stall_ready(id)
                         {
-                            let tip = if t.market { format!("{} · 约 {:.1} 小时后收摊", t.shop_name, t.remaining_hours) }
-                                else { format!("与{}交易", t.shop_name) };
+                            let tip = if t.market { lang::trf("ui.hud.approximately_we_ll_have_stall", &[format_args!("{}", t.shop_name), format_args!("{:.1}", t.remaining_hours)]) }
+                                else { lang::trf("ui.hud.trade_2", &[format_args!("{}", t.shop_name)]) };
                             if command(ui, tex, "stonehearth/data/commands/trigger_trader_encounter/trigger_trader_encounter.png", &tip) {
                                 state.active_shop_trader_id = Some(t.id);
                                 actions.clicked_ui = true;
@@ -1611,10 +1636,10 @@ pub fn draw_original_unit_frame(
                         } else if f.built && f.owner == owner && f.is_market_stall() && !world.managed_stall(f) {
                             let open = world.trader_calls_open(owner);
                             let ready = open && f.stall_cooldown_hours <= 0.0 && world.weather != sh_sim::WeatherKind::Titanstorm;
-                            let tip = if world.weather == sh_sim::WeatherKind::Titanstorm { "泰坦风暴期间暂停商旅".to_owned() }
-                                else if !open { "商路开通后可呼叫商队".to_owned() }
-                                else if ready { format!("呼叫商队，使用后冷却 {} 小时", world.resources.shop_rules().call_cooldown_hours) }
-                                else { format!("还需等待 {:.1} 小时", f.stall_cooldown_hours) };
+                            let tip = if world.weather == sh_sim::WeatherKind::Titanstorm { lang::tr("ui.hud.timeout_during_storm_titan").to_owned() }
+                                else if !open { lang::tr("ui.hud.when_commercial_roads_open_call").to_owned() }
+                                else if ready { lang::trf("ui.hud.call_merchants_cool_when_use", &[format_args!("{}", world.resources.shop_rules().call_cooldown_hours)]) }
+                                else { lang::trf("ui.hud.we_have_wait_hours", &[format_args!("{:.1}", f.stall_cooldown_hours)]) };
                             ui.add_enabled_ui(ready, |ui| {
                                 if command(ui, tex, "stonehearth/data/commands/trigger_trader_encounter/trigger_trader_encounter.png", &tip)
                                     && ready
@@ -1629,7 +1654,7 @@ pub fn draw_original_unit_frame(
                                 ui,
                                 tex,
                                 "stonehearth/data/commands/toggle_lock/toggle_lock.png",
-                                if f.locked { "解锁房门" } else { "锁上房门" },
+                                if f.locked { lang::tr("ui.hud.unlock_door") } else { lang::tr("ui.hud.lock_door") },
                             )
                         {
                             actions.player_commands.push(sh_sim::PlayerCommand::FurnitureControl {
@@ -1645,7 +1670,7 @@ pub fn draw_original_unit_frame(
                                 ui,
                                 tex,
                                 "stonehearth/data/commands/change_owner/change_owner.png",
-                                "查看床位用途，按姓名或职业指派居民",
+                                lang::tr("ui.hud.check_use_beds_assign_hearthlings"),
                             ) {
                                 state.bed_picker_open_for = if state.bed_picker_open_for == Some(id) {
                                     None
@@ -1659,7 +1684,7 @@ pub fn draw_original_unit_frame(
                                 ui,
                                 tex,
                                 "stonehearth/ui/game/start_menu/images/zone.png",
-                                if f.for_travelers { "取消旅人床位（改回居民使用）" } else { "设为旅人专用床位，吸引旅人过夜" },
+                                if f.for_travelers { lang::tr("ui.hud.abolition_guest_beds_re_use") } else { lang::tr("ui.hud.set_up_room_tourists_attract") },
                             ) {
                                 actions.player_commands.push(sh_sim::PlayerCommand::FurnitureControl {
                                     furniture_id: id,
@@ -1675,7 +1700,7 @@ pub fn draw_original_unit_frame(
                                 ui,
                                 tex,
                                 "stonehearth/data/commands/show_workshop/show_workshop.png",
-                                &format!("打开{}工坊制作面板", wjob.localized_label()),
+                                &lang::trf("ui.hud.open_workshop_production_panel", &[format_args!("{}", wjob.localized_label())]),
                             ) {
                                 state.open_workshop(wjob, None);
                                 actions.opened_menu = true;
@@ -1687,9 +1712,9 @@ pub fn draw_original_unit_frame(
                                 tex,
                                 "stonehearth/ui/game/start_menu/images/town.png",
                                 match f.lamp_mode {
-                                    sh_sim::building::LampMode::WhenDark => "自动照明，入夜或天气昏暗时点亮（点击切常亮）",
-                                    sh_sim::building::LampMode::AlwaysOn => "灯具模式：全天常亮（点击切关闭）",
-                                    _ => "灯具模式：手动关闭（点击切自动）",
+                                    sh_sim::building::LampMode::WhenDark => lang::tr("ui.hud.automatic_lighting_light_night_dark"),
+                                    sh_sim::building::LampMode::AlwaysOn => lang::tr("ui.hud.lantern_mode_always_light_click"),
+                                    _ => lang::tr("ui.hud.lantern_mode_manual_closure_click"),
                                 },
                             )
                         {
@@ -1703,7 +1728,7 @@ pub fn draw_original_unit_frame(
                             actions.clicked_ui = true;
                         }
                         if world.can_move_furniture(owner, f)
-                            && command(ui, tex, "stonehearth/data/commands/move_item/move_item.png", "搬迁家具，工人会把原件送到新位置")
+                            && command(ui, tex, "stonehearth/data/commands/move_item/move_item.png", lang::tr("ui.hud.move_furniture_workers_will_send"))
                         {
                             state.activate_tool(tool, ToolMode::MoveFurniture(id));
                             state.selected_furniture_uri = Some(f.uri.clone());
@@ -1717,9 +1742,9 @@ pub fn draw_original_unit_frame(
                                 ui,
                                 tex,
                                 "stonehearth/data/commands/undeploy_item/undeploy_item.png",
-                                if f.should_restock { "取消收起，保留家具和原位置" }
-                                else if f.storage.is_some() { "收起箱柜，居民取走时会把内容物放在原地" }
-                                else { "让居民收起家具并搬回仓库，保留品质和制作者" },
+                                if f.should_restock { lang::tr("ui.hud.unlock_keep_furniture_position") }
+                                else if f.storage.is_some() { lang::tr("ui.hud.pack_up_lockers_hearthlings_will") }
+                                else { lang::tr("ui.hud.let_hearthlings_collect_furniture_move") },
                             )
                         {
                             actions.player_commands.push(sh_sim::PlayerCommand::FurnitureControl {
@@ -1736,7 +1761,7 @@ pub fn draw_original_unit_frame(
                         ui,
                         tex,
                         "stonehearth/data/commands/destroy_item/destroy_item.png",
-                        if world.furniture.iter().any(|f| f.id == id && !f.built) { "取消安装或搬迁" } else { "移除家具" },
+                        if world.furniture.iter().any(|f| f.id == id && !f.built) { lang::tr("ui.hud.cancel_installation_relocation") } else { lang::tr("ui.hud.remove_furniture") },
                     ) {
                         actions.remove_furniture = Some(id);
                     }
@@ -1744,9 +1769,9 @@ pub fn draw_original_unit_frame(
                 SelectedTarget::MiningZone(id) => {
                     if let Some(zone) = world.mining_zones.iter().find(|z| z.id == id) {
                         let (icon, hint) = if zone.paused {
-                            ("stonehearth/ui/game/citizens/images/resume.png", "恢复采掘")
+                            ("stonehearth/ui/game/citizens/images/resume.png", lang::tr("ui.hud.recovery_extractive_industries"))
                         } else {
-                            ("stonehearth/ui/game/show_workshop/images/pause_button.png", "暂停采掘并撤回工人")
+                            ("stonehearth/ui/game/show_workshop/images/pause_button.png", lang::tr("ui.hud.suspension_extraction_withdrawal_workers"))
                         };
                         if command(ui, tex, icon, hint) {
                             actions.player_commands.push(sh_sim::PlayerCommand::SetZoneConfig {
@@ -1760,7 +1785,7 @@ pub fn draw_original_unit_frame(
                         ui,
                         tex,
                         "stonehearth/data/commands/destroy_item/destroy_item.png",
-                        "取消并移除该矿区",
+                        lang::tr("ui.hud.cancel_remove_mine"),
                     ) {
                         actions.player_commands.push(sh_sim::PlayerCommand::SetZoneConfig {
                             zone_kind: 4,
@@ -1780,7 +1805,7 @@ pub fn draw_original_unit_frame(
                         ui,
                         tex,
                         "stonehearth/data/commands/edit_party/edit_party.png",
-                        "编辑小队成员（增删战斗小队编制）",
+                        lang::tr("ui.hud.editorial_team_members_addition_delete"),
                     ) {
                         state.selected_party_idx = pidx as u8;
                         state.show_party_editor = true;
@@ -1791,7 +1816,7 @@ pub fn draw_original_unit_frame(
                             ui,
                             tex,
                             "stonehearth/ui/game/party_editor/images/party_banner.png",
-                            "定位视角到当前已插下的战术旗帜",
+                            lang::tr("ui.hud.positioning_currently_inserted_tactical_flag"),
                         )
                     {
                         actions.focus_pos = Some(flag_pos);
@@ -1818,10 +1843,10 @@ pub fn draw_original_unit_frame(
         bar.show(ctx, |ui| {
                 let (bar_r, _) = ui.allocate_exact_size(Vec2::new(236.0, 44.0), Sense::hover());
                 let btns: [(&str, &str, u8); 4] = [
-                    ("stonehearth/ui/game/unit_frame/images/cancel_order.png", "取消个人指令后重新领取有效队令。撤旗只取消小队指令", 0),
-                    ("stonehearth/ui/game/unit_frame/images/defend_location.png", "驻守地点或护卫居民。选中个人时只向本人下令", 1),
-                    ("stonehearth/ui/game/unit_frame/images/attack_entity_or_place.png", "右键锁定敌人或建筑，Shift + 右键建筑清剿整营。点此按钮后可左键指定目标或向地点进攻", 2),
-                    ("stonehearth/ui/game/unit_frame/images/move_to_icon.png", "忽略沿途敌人，队员到达各自的集结位置后恢复自由行动", 3),
+                    ("stonehearth/ui/game/unit_frame/images/cancel_order.png", lang::tr("ui.hud.only_cancel_team_s_instructions"), 0),
+                    ("stonehearth/ui/game/unit_frame/images/defend_location.png", lang::tr("ui.hud.only_order_person_selected"), 1),
+                    ("stonehearth/ui/game/unit_frame/images/attack_entity_or_place.png", lang::tr("ui.hud.right_click_enemy_building_shift"), 2),
+                    ("stonehearth/ui/game/unit_frame/images/move_to_icon.png", lang::tr("ui.hud.ignoring_enemy_along_way_returning"), 3),
                 ];
                 for (bi, (icon_path, tip, kind)) in btns.iter().enumerate() {
                     let r = Rect::from_min_size(
@@ -1892,7 +1917,7 @@ pub fn draw_original_unit_frame(
                 if let Some(t) = tex.get_or_load_icon(ctx, assets, &p_icon) {
                     skin::icon(ui, &t, shield_r, Color32::WHITE);
                 }
-                let p_tip = format!("{}（点击打开小队编组管理）", party.name);
+                let p_tip = lang::trf("ui.hud.click_open_group_management", &[format_args!("{}", party.name)]);
                 if ui
                     .interact(shield_r, ui.id().with("combat_party_btn"), Sense::click())
                     .on_hover_text(p_tip)

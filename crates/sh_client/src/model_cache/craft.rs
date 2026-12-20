@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -25,7 +26,7 @@ impl Actions {
                 let action = match Action::load(assets, &uri) {
                     Ok(action) => action?,
                     Err(e) => {
-                        log::warn!("工坊动作 {name} 加载失败，原因是 {e}");
+                        log::warn!("{}", lang::trf("client.model_cache.workshop_actions_loading_failed_because", &[format_args!("{name}"), format_args!("{e}")]));
                         return None;
                     }
                 };

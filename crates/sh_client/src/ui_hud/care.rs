@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use crate::ui::SelectedTarget;
 use sh_sim::{AnimState, Citizen, CitizenTask, GameWorld, JobId};
 use sh_sim::work_supplies::PickupTarget;
@@ -10,33 +11,32 @@ pub(crate) fn derived_states<'a>(world: &'a GameWorld, c: &'a Citizen)
     let resources = &world.resources;
     let h = &resources.sleep_rules().health;
     states.extend(c.conditions(resources).map(|(def, rank, stacks)| {
-        (def.icon.as_str(), format!("{} · 等级 {rank:.2} · {stacks} 层", def.label), 0.0)
+        (def.icon.as_str(), lang::trf("ui.hud.level_levels", &[format_args!("{}", def.label), format_args!("{rank:.2}"), format_args!("{stacks}")]), 0.0)
     }));
     let icons = &h.icons;
     if world.campaigns.titan.snared(c.id) && let Some(data) = &resources.vanilla {
         let rules = &data.tentacles;
-        states.push((rules.snare_icon.as_str(), format!("被触手缠住 · 每 {:.0} 分钟失去 {} 点生命，摧毁触手可解救",
-            rules.tick_hours * 60.0, rules.damage), 0.0));
+        states.push((rules.snare_icon.as_str(), lang::trf("ui.hud.i_m_stuck_my_tentacles", &[format_args!("{:.0}", rules.tick_hours * 60.0), format_args!("{}", rules.damage)]), 0.0));
     }
     if let Some(injury) = c.injury(resources) {
         let (icon, label) = match injury {
-            Injury::Injured => (icons.injured.as_str(), "受伤"),
-            Injury::Severe => (icons.severe.as_str(), "重伤"),
+            Injury::Injured => (icons.injured.as_str(), lang::tr("ui.hud.wounded")),
+            Injury::Severe => (icons.severe.as_str(), lang::tr("ui.hud.serious_injury")),
         };
-        states.push((icon, format!("{label} · 移动速度为平时的 {:.0}%", c.injury_speed(resources) * 100.0), 0.0));
+        states.push((icon, lang::trf("ui.hud.s_moving_normal_speed", &[format_args!("{label}"), format_args!("{:.0}", c.injury_speed(resources) * 100.0)]), 0.0));
     }
     if c.resting_in_bed() {
-        states.push((&icons.resting, format!("卧床养伤 · 意志力 +{:.0}", h.resting_willpower), 0.0));
+        states.push((&icons.resting, lang::trf("ui.hud.bedtime_injury_willpower", &[format_args!("{:.0}", h.resting_willpower)]), 0.0));
     } else if c.is_incapacitated() && c.guts < resources.max_guts()
         && c.anim_state != AnimState::Carried && (c.recuperating_on_ground || c.anim_state == AnimState::SleepFlat) {
-        states.push((&icons.recovering, "休养中 · 正在恢复意志".to_owned(), 0.0));
+        states.push((&icons.recovering, lang::tr("ui.hud.rest_recuperation_recovering_will").to_owned(), 0.0));
     }
     if c.tonic_cd_hours > 0.0 {
-        states.push((&icons.treated, "刚用过药 · 暂停床旁给药，医护人员仍可自疗".to_owned(), c.tonic_cd_hours * 60.0));
+        states.push((&icons.treated, lang::tr("ui.hud.i_ve_just_taken_my").to_owned(), c.tonic_cd_hours * 60.0));
     }
     if c.job == JobId::Shepherd && let Some(rate) = world.job_social_multiplier(c).filter(|r| *r != 1.0) {
         let buff = sh_sim::buffs::BuffKind::ShepherdSolitary;
-        let label = format!("{} · 社交消耗为平时的 {:.0}%", buff.label(), rate * 100.0);
+        let label = lang::trf("ui.hud.social_consumption_normal", &[format_args!("{}", buff.label()), format_args!("{:.0}", rate * 100.0)]);
         states.push((super::status_icons::icon(buff, resources), label, 0.0));
     }
     states
@@ -46,11 +46,11 @@ pub(crate) fn derived_states<'a>(world: &'a GameWorld, c: &'a Citizen)
 pub(crate) fn rescue_command(c: &Citizen, owner: u8) -> Option<&'static str> {
     if c.owner != owner || !c.is_incapacitated() || c.anim_state == AnimState::SleepFlat { return None; }
     Some(match (c.rescue_requested, c.recuperating_on_ground, c.anim_state == AnimState::Carried) {
-        (true, _, true) => "取消护送，同伴会在当前位置放下伤员",
-        (true, true, _) => "取消转床，继续在地面休养",
-        (true, false, _) => "取消救援，伤员将继续流失意志",
-        (false, true, _) => "呼叫同伴转送空床，暂无空床时继续休养",
-        (false, false, _) => "紧急救援，呼叫同伴护送至床位或营地",
+        (true, _, true) => lang::tr("ui.hud.cancel_escort_team_will_drop"),
+        (true, true, _) => lang::tr("ui.hud.cancel_transfer_continue_rest_ground"),
+        (true, false, _) => lang::tr("ui.hud.cancel_rescue_wounded_will_continue"),
+        (false, true, _) => lang::tr("ui.hud.call_mates_transfer_empty_bed"),
+        (false, false, _) => lang::tr("ui.hud.emergency_rescue_call_escort_bed"),
     })
 }
 
@@ -67,62 +67,76 @@ fn care(label: &str, details: String) -> Care {
 
 //生成用药冷却与接诊队列提示
 fn care_hint(c: &sh_sim::Citizen, queued: bool, req_len: usize, capacity: usize) -> String {
-    if c.tonic_cd_hours > 0.0 { return format!("已用药，{:.1} 小时后可再次接受床旁给药", c.tonic_cd_hours); }
-    if queued && capacity == 0 { return "已登记，暂时靠休养恢复。指派草药师或牧师后可接受治疗。".to_owned(); }
-    if queued { return format!("在岗名额 {}，等待床旁护理", capacity); }
-    if capacity == 0 { return "暂无医护人员，请指派草药师或牧师".to_owned(); }
-    if req_len >= capacity { return format!("接诊名额已满（{}/{}），等待空位", req_len, capacity); }
-    format!("在岗名额 {}，等待接诊", capacity)
+    if c.tonic_cd_hours > 0.0 { return lang::trf("ui.hud.drugs_used_ll_able_take", &[format_args!("{:.1}", c.tonic_cd_hours)]); }
+    if queued && capacity == 0 { return lang::tr("ui.hud.receive_medical_treatment_after_have").to_owned(); }
+    if queued { return lang::trf("ui.hud.number_places_available_waiting_bedside", &[format_args!("{}", capacity)]); }
+    if capacity == 0 { return lang::tr("ui.hud.medical_staff_please_appoint_herbal").to_owned(); }
+    if req_len >= capacity { return lang::trf("ui.hud.number_admissions_full_waiting_empty", &[format_args!("{}", req_len), format_args!("{}", capacity)]); }
+    lang::trf("ui.hud.number_places_available_waiting_medical", &[format_args!("{}", capacity)])
 }
 
 //救援、转床和安置共用任务计时，转床只在确实从地面接人时提示。
 fn rescue_details(world: &sh_sim::GameWorld, c: &sh_sim::Citizen, r: &sh_sim::Citizen) -> Care {
     let CitizenTask::Rescue { stage, bed_id, remaining, .. } = r.task else { unreachable!() };
-    let dest = if bed_id.is_some() { "床位" } else { "营地空地" };
+    let dest = if bed_id.is_some() { lang::tr("ui.hud.beds") } else { lang::tr("ui.hud.camp_space") };
     let transfer = bed_id.is_some() && c.recuperating_on_ground;
     let (label, head) = match (stage == 0, r.path.is_empty()) {
-        (true, false) => (if transfer { "同伴赶来转床" } else { "同伴赶来救援" },
-            format!("{} 正赶来接 {}，还需走 {} 格", r.name, c.name, r.path.len())),
-        (false, false) => (if bed_id.is_some() { "护送前往床位" } else { "护送返回营地" },
-            format!("{} 正护送 {}，还需走 {} 格", r.name, c.name, r.path.len())),
+        (true, false) => (if transfer { lang::tr("ui.hud.we_re_moving") } else { lang::tr("ui.hud.we_ve_got_company_coming") },
+            lang::trf("ui.hud.i_m_my_way_get", &[format_args!("{}", r.name), format_args!("{}", c.name), format_args!("{}", r.path.len())])),
+        (false, false) => (if bed_id.is_some() { lang::tr("ui.hud.escort_bed") } else { lang::tr("ui.hud.escort_back_camp") },
+            lang::trf("ui.hud.we_re_escorting_we_still", &[format_args!("{}", r.name), format_args!("{}", c.name), format_args!("{}", r.path.len())])),
         (_, true) => {
-            let label = if stage == 0 { "正在扶起伤员" } else { "正在安置伤员" };
+            let label = if stage == 0 { lang::tr("ui.hud.we_re_picking_up_wounded") } else { lang::tr("ui.hud.we_re_putting_wounded_place") };
             let pct = r.care_progress(world).unwrap() * 100.0;
-            (label, format!("{} {label} · {pct:.0}% · 还需 {remaining:.1} 秒", r.name))
+            (label, lang::trf("ui.hud.more_s", &[format_args!("{}", r.name),
+                format_args!("{label}"),
+                format_args!("{pct:.0}"),
+                format_args!("{remaining:.1}")]))
         }
     };
-    care(label, format!("{head}\n安置位置为{dest}，{} 的意志 {:.1}/{}", c.name, c.guts, world.resources.max_guts()))
+    care(label, lang::trf("ui.hud.place_will_will", &[format_args!("{head}"),
+                            format_args!("{dest}"),
+                            format_args!("{}", c.name),
+                            format_args!("{:.1}", c.guts),
+                            format_args!("{}", world.resources.max_guts())]))
 }
 
 //区分取药途中、交接动作、送药和实际包扎，避免自疗者刚领药就显示包扎完成。
 fn treatment_details(world: &sh_sim::GameWorld, c: &sh_sim::Citizen, m: &sh_sim::Citizen) -> Care {
     let CitizenTask::HealPatient { pickup, remaining, magic, .. } = m.task else { unreachable!() };
     if magic {
-        let label = if m.anim_state == AnimState::ClericCast { "床边施法" } else { "牧师正在赶来" };
+        let label = if m.anim_state == AnimState::ClericCast { lang::tr("ui.hud.bed") } else { lang::tr("ui.hud.priest_his_way") };
         let amount = m.expected_treatment(world, c).unwrap_or_default();
-        let stat = if c.is_incapacitated() { "意志" } else { "生命" };
-        return care(label, format!("{} 正在照料 {} · 预计恢复 {amount:.0} 点{stat}并净化可治疗的伤病\n施法还需 {remaining:.1} 秒", m.name, c.name));
+        let stat = if c.is_incapacitated() { lang::tr("ui.hud.spirit") } else { lang::tr("ui.hud.life_2") };
+        return care(label, lang::trf("ui.hud.he_s_care_expected_recovery", &[format_args!("{}", m.name),
+            format_args!("{}", c.name),
+            format_args!("{amount:.0}"),
+            format_args!("{stat}"),
+            format_args!("{remaining:.1}")]));
     }
     let own = m.id == c.id;
-    let item = m.treatment_item().map_or("药品", |id| world.resources.get(id).display_name.as_str());
+    let item = m.treatment_item().map_or(lang::tr("ui.hud.drugs"), |id| world.resources.get(id).display_name.as_str());
     let label = if pickup.is_some() || m.picking_supply() {
-        if own { "取药自疗" } else { "正在取药" }
+        if own { lang::tr("ui.hud.take_medicine_take_own_treatment") } else { lang::tr("ui.hud.i_m_taking_medicine") }
     } else if m.anim_state == AnimState::Fiddle {
-        if own { "正在自行包扎" } else { "正在接受包扎" }
-    } else if own { "准备自行包扎" } else { "正在送药" };
-    let mut details = if own { format!("{} 正在自疗 · {item}", c.name) }
-        else { format!("{} {} 照顾 {} · {item}", m.job.label(), m.name, c.name) };
+        if own { lang::tr("ui.hud.i_m_patching_myself_up") } else { lang::tr("ui.hud.we_re_receiving_bandage") }
+    } else if own { lang::tr("ui.hud.get_ready_wrap_yourself_up") } else { lang::tr("ui.hud.i_m_delivering_medicine") };
+    let mut details = if own { lang::trf("ui.hud.s_self_therapy", &[format_args!("{}", c.name), format_args!("{item}")]) }
+        else { lang::trf("ui.hud.care", &[format_args!("{}", m.job.label()),
+                        format_args!("{}", m.name),
+                        format_args!("{}", c.name),
+                        format_args!("{item}")]) };
     if let Some(amount) = m.expected_treatment(world, c) {
-        let stat = if c.is_incapacitated() { "意志" } else { "生命" };
-        details.push_str(&format!("\n预计恢复 {amount:.1} 点{stat}"));
+        let stat = if c.is_incapacitated() { lang::tr("ui.hud.spirit") } else { lang::tr("ui.hud.life_2") };
+        details.push_str(&lang::trf("ui.hud.expected_recovery_points", &[format_args!("{amount:.1}"), format_args!("{stat}")]));
     }
     if let Some(p) = m.care_progress(world) {
         details.push_str(&format!("\n{label} · {:.0}%", p * 100.0));
         if m.anim_state == AnimState::Fiddle {
-            details.push_str(&format!(" · 预计还需 {remaining:.1} 秒"));
+            details.push_str(&lang::trf("ui.hud.s_expected_necessary_s", &[format_args!("{remaining:.1}")]));
         }
     } else if !m.path.is_empty() {
-        details.push_str(&format!("\n{label}，还需走 {} 格", m.path.len()));
+        details.push_str(&lang::trf("ui.hud.we_still_have_go_blocks", &[format_args!("{label}"), format_args!("{}", m.path.len())]));
     }
     care(label, details)
 }
@@ -158,16 +172,19 @@ pub(crate) fn describe(world: &sh_sim::GameWorld, c: &sh_sim::Citizen) -> Care {
     }
     if let Some((m, count)) = incoming_spell(world, c.id) {
         let casting = matches!(m.task, CitizenTask::ClericCare { casting: true, .. });
-        let label = if casting { "正在接受治疗" } else { "牧师正在赶来" };
-        let mut details = format!("{} · {}\n{} 的生命 {:.0}/{:.0}",
-            m.name, m.status_text(&world.resources), c.name, c.hp, c.max_hp);
-        if count > 1 { details.push_str(&format!("\n共有 {count} 名牧师支援，显示下一次治疗")); }
+        let label = if casting { lang::tr("ui.hud.he_s_treatment") } else { lang::tr("ui.hud.priest_his_way") };
+        let mut details = lang::trf("ui.hud.life", &[format_args!("{}", m.name),
+            format_args!("{}", m.status_text(&world.resources)),
+            format_args!("{}", c.name),
+            format_args!("{:.0}", c.hp),
+            format_args!("{:.0}", c.max_hp)]);
+        if count > 1 { details.push_str(&lang::trf("ui.hud.common_pastoral_support_show_next", &[format_args!("{count}")])); }
         if let Some(heal) = m.cleric_treatment(world) {
             let amount = heal.amount.min((c.max_hp - c.hp).max(0.0));
-            details.push_str(&format!("\n施法距离 {:.1} 格，预计恢复 {amount:.0} 点生命", heal.range));
+            details.push_str(&lang::trf("ui.hud.distance_looks_like_s_coming", &[format_args!("{:.1}", heal.range), format_args!("{amount:.0}")]));
             if casting {
-                let spell = &world.resources.vanilla.as_ref().expect("牧师需要治疗规则").constants.cleric_spell;
-                details.push_str(&format!("，还需 {:.1} 秒生效", (spell.active - m.anim_time).max(0.0)));
+                let spell = &world.resources.vanilla.as_ref().expect_text("ui.hud.priest_needs_treatment_rules").constants.cleric_spell;
+                details.push_str(&lang::trf("ui.hud.more_seconds_effective", &[format_args!("{:.1}", (spell.active - m.anim_time).max(0.0))]));
             }
         }
         return care(label, details);
@@ -178,50 +195,64 @@ pub(crate) fn describe(world: &sh_sim::GameWorld, c: &sh_sim::Citizen) -> Care {
     let queued = requests.contains(&c.id);
     let hint = care_hint(c, queued, requests.len(), capacity);
     let forecast = world.natural_recovery_hours(c).map_or_else(String::new, |hours| {
-        if hours <= 0.0 { "意志已恢复，正在等待下床的空间。".to_owned() }
-        else if hours < 0.1 { "按自然恢复速度，预计很快就能苏醒。".to_owned() }
-        else { format!("按自然恢复速度，预计 {hours:.1} 个游戏小时后苏醒。") }
+        if hours <= 0.0 { lang::tr("ui.hud.will_restored_waiting_space_get").to_owned() }
+        else if hours < 0.1 { lang::tr("ui.hud.rate_natural_recovery_s_expected").to_owned() }
+        else { lang::trf("ui.hud.natural_recovery_rate_projected_game", &[format_args!("{hours:.1}")]) }
     });
     if c.recuperating_on_ground {
-        let transfer = if c.rescue_requested { "同伴会在有空床且道路畅通时协助转移。" } else { "可呼叫同伴转送空床。" };
-        return care("营地休养中", format!("{} 正在地面休养，意志 {guts:.2}/{max_guts}\n{forecast}\n{transfer}", c.name));
+        let transfer = if c.rescue_requested { lang::tr("ui.hud.we_ll_assist_transfer_when") } else { lang::tr("ui.hud.call_partner_transfer_empty_bed") };
+        return care(lang::tr("ui.hud.camp_rest_recuperation"), lang::trf("ui.hud.s_resting_ground_will", &[format_args!("{}", c.name),
+            format_args!("{guts:.2}"),
+            format_args!("{max_guts}"),
+            format_args!("{forecast}"),
+            format_args!("{transfer}")]));
     }
     if c.is_incapacitated() {
         return if c.anim_state == AnimState::SleepFlat {
-            if c.guts >= max_guts { care("等待下床", format!("{} 意志已恢复，请腾出床边的落脚点。", c.name)) }
-            else { care("重伤卧床休养", format!("{} 正在卧床休养，意志 {guts:.2}/{max_guts}\n{forecast}\n{hint}", c.name)) }
+            if c.guts >= max_guts { care(lang::tr("ui.hud.wait_out_bed"), lang::trf("ui.hud.will_restored_make_room_bedside", &[format_args!("{}", c.name)])) }
+            else { care(lang::tr("ui.hud.he_s_seriously_hurt_bed"), lang::trf("ui.hud.he_s_resting_bed_will", &[format_args!("{}", c.name),
+                format_args!("{guts:.2}"),
+                format_args!("{max_guts}"),
+                format_args!("{forecast}"),
+                format_args!("{hint}")])) }
         } else {
             let urgency = world.rescue_hours_left(c).map_or_else(String::new, |hours| {
-                if hours < 0.1 { "意志即将耗尽，请尽快救援。\n".to_owned() }
-                else { format!("按当前速度，意志将在约 {hours:.1} 个游戏小时后耗尽。\n") }
+                if hours < 0.1 { lang::tr("ui.hud.we_re_running_out_will").to_owned() }
+                else { lang::trf("ui.hud.current_rate_will_will_bound", &[format_args!("{hours:.1}")]) }
             });
             if c.rescue_requested {
-                care("倒地等待救援", format!("{} 正在等待救援，意志 {guts:.2}/{max_guts}\n{urgency}请检查同伴能否到达，以及床边或营地是否有空地。", c.name))
+                care(lang::tr("ui.hud.falling_help"), lang::trf("ui.hud.waiting_help_will_check_partner", &[format_args!("{}", c.name),
+                    format_args!("{guts:.2}"),
+                    format_args!("{max_guts}"),
+                    format_args!("{urgency}")]))
             } else {
-                care("尚未呼救", format!("{} 已倒地，意志 {guts:.2}/{max_guts}\n{urgency}点击救援按钮呼叫同伴。", c.name))
+                care(lang::tr("ui.hud.call_help_yet"), lang::trf("ui.hud.downfall_will_click_rescue_button", &[format_args!("{}", c.name),
+                    format_args!("{guts:.2}"),
+                    format_args!("{max_guts}"),
+                    format_args!("{urgency}")]))
             }
         };
     }
     let in_bed = matches!(c.task, CitizenTask::Sleep { in_bed: true, approach: Some(_), .. });
     if c.task.resting_from_injury() || (in_bed && (c.hp < c.max_hp * rules.rest_when_injured || c.needs_condition_care(world))) {
-        let label = if in_bed { "卧床休养中" } else { "前往卧床休养" };
-        let stage = if !in_bed { "正前往床位休养" } else if c.needs_condition_care(world) { "正在等待对症治疗" }
-            else if c.hp < c.max_hp * rules.stop_resting { "正卧床休养，待伤势达标后起身" } else { "已达到康复线，即将起身" };
+        let label = if in_bed { lang::tr("ui.hud.i_m_bed") } else { lang::tr("ui.hud.go_bed_rest") };
+        let stage = if !in_bed { lang::tr("ui.hud.we_re_heading_bed_rest") } else if c.needs_condition_care(world) { lang::tr("ui.hud.waiting_treatment") }
+            else if c.hp < c.max_hp * rules.stop_resting { lang::tr("ui.hud.he_s_bed_rest_waiting") } else { lang::tr("ui.hud.we_re_recovery_line_we") };
         if c.hp >= c.max_hp * rules.stop_resting { return care(label, format!("{} {stage}", c.name)); }
         return care(label, format!("{} {stage}\n{hint}", c.name));
     }
     if !queued && world.can_self_treat(c) {
-        return care("可自行取药", format!("{} 可自行取药包扎，无需排队或占用病床。", c.name));
+        return care(lang::tr("ui.hud.s_self_recoverable"), lang::trf("ui.hud.pick_up_own_medicine_don", &[format_args!("{}", c.name)]));
     }
     if queued {
-        let label = if c.tonic_cd_hours > 0.0 { "用药冷却中" } else if capacity == 0 { "已登记等待医护" } else { "已接诊等待治疗" };
-        care(label, format!("{} 已进入接诊队列\n{}", c.name, hint))
+        let label = if c.tonic_cd_hours > 0.0 { lang::tr("ui.hud.s_cooling_medicine") } else if capacity == 0 { lang::tr("ui.hud.registered_awaiting_medical_attention") } else { lang::tr("ui.hud.called_treatment") };
+        care(label, lang::trf("ui.hud.queue_consultations_entered", &[format_args!("{}", c.name), format_args!("{}", hint)]))
     } else if c.hp >= c.max_hp * rules.rest_when_injured {
-        let note = if c.tonic_cd_hours > 0.0 { hint } else { "无需救援或治疗".to_owned() };
-        care("无需卧床", format!("{} 暂时无需卧床休养\n{}", c.name, note))
+        let note = if c.tonic_cd_hours > 0.0 { hint } else { lang::tr("ui.hud.need_help_treatment").to_owned() };
+        care(lang::tr("ui.hud.bedtime"), lang::trf("ui.hud.s_need_bedtime_rest", &[format_args!("{}", c.name), format_args!("{}", note)]))
     } else {
-        let label = if c.tonic_cd_hours > 0.0 { "用药冷却中" } else if capacity == 0 { "无在岗医护人员" } else if requests.len() >= capacity { "等待接诊名额" } else { "尚未接诊" };
-        care(label, format!("{} 当前已受伤，可安排空床休养\n{}", c.name, hint))
+        let label = if c.tonic_cd_hours > 0.0 { lang::tr("ui.hud.s_cooling_medicine") } else if capacity == 0 { lang::tr("ui.hud.medical_staff_duty") } else if requests.len() >= capacity { lang::tr("ui.hud.number_waiting_places") } else { lang::tr("ui.hud.received") };
+        care(label, lang::trf("ui.hud.we_ve_injured_we_arrange", &[format_args!("{}", c.name), format_args!("{}", hint)]))
     }
 }
 
@@ -250,34 +281,34 @@ pub(super) fn patient<'a>(world: &'a GameWorld, c: &Citizen) -> Option<&'a Citiz
 pub(super) fn destination(world: &GameWorld, c: &Citizen, helper: Option<&Citizen>, shift: bool)
     -> Option<(glam::Vec3, Option<SelectedTarget>, &'static str)> {
     if let Some(m) = helper.filter(|m| m.id != c.id) {
-        return Some((m.pos, Some(SelectedTarget::Citizen(m.id)), "点击查看正在帮忙的同伴"));
+        return Some((m.pos, Some(SelectedTarget::Citizen(m.id)), lang::tr("ui.hud.click_see_who_s_helping")));
     }
     let injured = || patient(world, c).filter(|p| p.id != c.id)
-        .map(|p| (p.pos, Some(SelectedTarget::Citizen(p.id)), "点击查看伤员"));
+        .map(|p| (p.pos, Some(SelectedTarget::Citizen(p.id)), lang::tr("ui.hud.click_see_wounded")));
     if shift && let Some(p) = injured() { return Some(p); }
     let fixture = |id: u32, bed: bool| {
         world.furniture.iter().find(|f| f.id == id && f.owner == c.owner && f.built && !f.should_restock
             && if bed { f.is_bed } else { f.storage.is_some() })
             .map(|f| (f.pos, Some(SelectedTarget::Furniture(f.id)),
-                if bed { "点击定位床位" } else { "点击查看存药的柜子" }))
+                if bed { lang::tr("ui.hud.click_position_bed") } else { lang::tr("ui.hud.click_view_storage_cabinet") }))
     };
     match c.task {
         CitizenTask::HealPatient { pickup: Some(p), .. } => match p.target() {
             PickupTarget::Container(id) => fixture(id, false),
             PickupTarget::Ground(id) => world.dropped_items.iter().find(|d| d.id == id
                 && d.reserved_by == Some(c.id) && Some(d.kind) == c.treatment_item() && !d.food.expired(world.tick_count))
-                .map(|d| (d.pos, Some(SelectedTarget::DroppedItem(id)), "点击定位药品")),
+                .map(|d| (d.pos, Some(SelectedTarget::DroppedItem(id)), lang::tr("ui.hud.click_locator"))),
             PickupTarget::Camp => None,
         },
         CitizenTask::Rescue { stage: 0, .. } | CitizenTask::ClericCare { .. } => injured(),
         CitizenTask::SeekBed { bed_id: id, .. } | CitizenTask::Sleep { bed_id: Some(id), .. }
         | CitizenTask::Rescue { bed_id: Some(id), .. } | CitizenTask::HealPatient { bed_id: Some(id), .. } => fixture(id, true),
         CitizenTask::Rescue { dest_cell, .. } => {
-            Some((dest_cell.as_vec3() + glam::vec3(0.5, 0.0, 0.5), None, "点击定位安置点"))
+            Some((dest_cell.as_vec3() + glam::vec3(0.5, 0.0, 0.5), None, lang::tr("ui.hud.click_locate_location")))
         }
         _ if c.is_incapacitated() => world.furniture.iter().find(|f| f.occupant_citizen == Some(c.id)
             && f.is_bed && f.owner == c.owner && f.built)
-            .map(|f| (f.pos, Some(SelectedTarget::Furniture(f.id)), "点击查看休养床位")),
+            .map(|f| (f.pos, Some(SelectedTarget::Furniture(f.id)), lang::tr("ui.hud.click_see_rest_beds"))),
         _ => None,
     }
 }

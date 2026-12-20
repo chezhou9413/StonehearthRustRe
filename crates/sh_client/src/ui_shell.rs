@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod about;
 mod title;
 pub use title::draw_title_screen;
@@ -41,7 +42,7 @@ pub fn draw_story_screen(
                 ui.painter(),
                 stage.pos(20.0, 20.0),
                 Align2::LEFT_TOP,
-                "选择你的冒险",
+                lang::tr("ui.shell.choose_adventure"),
                 crate::ui_game_skin::control_font(36.0 * s),
                 Color32::from_rgb(0xff, 0xc0, 0x00),
                 (2.0 * s).max(1.0),
@@ -52,7 +53,7 @@ pub fn draw_story_screen(
                 tex,
                 assets,
                 stage.rect(1686.0, 14.0, 206.0, 48.0),
-                "返回主菜单",
+                lang::tr("ui.shell.return_title"),
                 19.0 * s,
                 s,
             )
@@ -121,9 +122,9 @@ pub fn draw_story_screen(
                 ui.style_mut().interaction.selectable_labels = false;
                 ui.vertical(|ui| {
                     let heading = if ui_state.story_step == StoryStep::PickKingdom {
-                        reveal_chars("这是关于……", typed_chars.max(1))
+                        reveal_chars(lang::tr("ui.shell.story"), typed_chars.max(1))
                     } else {
-                        "这是关于……"
+                        lang::tr("ui.shell.story")
                     };
                     ui.label(RichText::new(heading).font(crate::ui_game_skin::control_font(50.0*s)).color(ink));
                     ui.add_space(stage.px(16.0));
@@ -137,14 +138,14 @@ pub fn draw_story_screen(
                     if s1_chars > 0 || ui_state.story_step >= StoryStep::PickBiome {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = Vec2::new(stage.px(4.0), stage.px(9.0));
-                            let pre = "一群勇敢的开拓者，来自";
+                            let pre = lang::tr("ui.shell.brave_band_settlers");
                             if ui_state.story_step >= StoryStep::PickBiome {
                                 ui.label(RichText::new(pre).size(stage.px(32.0)).color(ink));
                                 if story_crimson_link(ui, embark.kingdom_name(&assets.vanilla), stage.px(32.0), can_reopen) {
                                     ui_state.story_popup = Some(StoryPickerTab::Kingdom);
                                     actions.small_click = true;
                                 }
-                                let post_full = embark.profile(&assets.vanilla).map_or_else(|| embark.kingdom.story_post_text(), |p| p.story.as_str());
+                                let post_full = embark.profile(&assets.vanilla).map_or_else(|| embark.kingdom.story_post_text(), |p| lang::label(&p.story));
                                 let post = if ui_state.story_step == StoryStep::PickBiome {
                                     reveal_chars(post_full, typed_chars)
                                 } else {
@@ -161,21 +162,21 @@ pub fn draw_story_screen(
                     }
 
                     // 第二段：生态与难度模式
-                    let post_len = embark.profile(&assets.vanilla).map_or_else(|| embark.kingdom.story_post_text(), |p| p.story.as_str()).chars().count();
+                    let post_len = embark.profile(&assets.vanilla).map_or_else(|| embark.kingdom.story_post_text(), |p| lang::label(&p.story)).chars().count();
                     let show_p2 = ui_state.story_step > StoryStep::PickBiome
                         || (ui_state.story_step == StoryStep::PickBiome && typed_chars >= post_len);
                     if show_p2 {
                         ui.add_space(stage.px(16.0));
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = Vec2::new(stage.px(4.0), stage.px(9.0));
-                            let p2_pre = "为了寻找新的土地与冒险，他们启程前往";
+                            let p2_pre = lang::tr("ui.shell.seeking_land_adventure_they_set");
                             if ui_state.story_step >= StoryStep::PickGameMode {
                                 ui.label(RichText::new(p2_pre).size(stage.px(32.0)).color(ink));
                                 if story_crimson_link(ui, if embark.biome.slot < 3 { embark.biome.story_phrase() } else { assets.resources.biome_label(embark.biome) }, stage.px(32.0), can_reopen) {
                                     ui_state.story_popup = Some(StoryPickerTab::Biome);
                                     actions.small_click = true;
                                 }
-                                let mid = "——一处注定是";
+                                let mid = lang::tr("ui.shell.place_destined");
                                 if ui_state.story_step == StoryStep::Ready {
                                     ui.label(RichText::new(mid).size(stage.px(32.0)).color(ink));
                                     if story_crimson_link(ui, embark.game_mode.story_phrase(), stage.px(32.0), can_reopen) {
@@ -214,7 +215,7 @@ pub fn draw_story_screen(
                         tex,
                         assets,
                         Rect::from_min_size(Pos2::new(text_box.left(), begin_top.min(text_box.bottom()-78.0*s)), Vec2::new(text_box.width(),78.0*s)),
-                        "选择居民",
+                        lang::tr("ui.shell.choose_hearthlings"),
                         40.0 * s,
                         s,
                         true,
@@ -256,9 +257,9 @@ pub fn draw_story_screen(
 
             if let Some(tab) = active_picker && interactive {
                 let (pop_y, title) = match tab {
-                    StoryPickerTab::Kingdom => (350.0, "选择你的王国"),
-                    StoryPickerTab::Biome => (615.0, "选择一片土地"),
-                    StoryPickerTab::GameMode => (650.0, "选择游戏模式"),
+                    StoryPickerTab::Kingdom => (350.0, lang::tr("ui.shell.choose_kingdom")),
+                    StoryPickerTab::Biome => (615.0, lang::tr("ui.shell.choose_land")),
+                    StoryPickerTab::GameMode => (650.0, lang::tr("ui.shell.choose_game_mode")),
                 };
                 let pop_rect = stage.rect(330.0, pop_y, 750.0, 344.0);
                 let _pop_block = ui.allocate_rect(pop_rect, Sense::click());
@@ -285,7 +286,7 @@ pub fn draw_story_screen(
                     let mut page = ui.data(|d| d.get_temp::<usize>(key)).unwrap_or(selected / 3).min(pages - 1);
                     if pages > 1 {
                         let rect = stage.rect(910.0, pop_y + 9.0, 150.0, 36.0);
-                        if ui.put(rect, egui::Button::new(format!("下一页  {}/{}", page + 1, pages))).clicked() {
+                        if ui.put(rect, egui::Button::new(lang::trf("ui.shell.next", &[format_args!("{}", page + 1), format_args!("{}", pages)]))).clicked() {
                             page = (page + 1) % pages;
                             ui.data_mut(|d| d.insert_temp(key, page));
                         }
@@ -304,7 +305,7 @@ pub fn draw_story_screen(
                                 (k.card_image(), k.label(), desc.as_str())
                             } else {
                                 let p = &assets.vanilla.kingdoms[slot - KingdomKind::ALL.len()];
-                                (p.card.as_str(), p.name.as_str(), p.description.as_str())
+                                (p.card.as_str(), lang::label(&p.name), lang::label(&p.description))
                             };
                             if draw_story_picker_card(ui, ctx, tex, assets, r, s, card, name, details) {
                                 if embark.roster_kingdom.is_none() || slot != embark.kingdom_slot() {
@@ -330,17 +331,14 @@ pub fn draw_story_screen(
                             let ecology = assets.vanilla.ecology.biome(b);
                             let r = stage.rect(start_x + i as f32 * (card_w + gap), start_y, card_w, card_h);
                             let name = if b == embark.home_biome(&assets.vanilla) {
-                                format!("{}（推荐）", assets.resources.biome_label(b))
+                                lang::trf("ui.shell.recommended", &[format_args!("{}", assets.resources.biome_label(b))])
                             } else {
                                 assets.resources.biome_label(b).to_string()
                             };
                             let def_s = ecology.default_starting_season;
-                            let full_desc = format!(
-                                "{}\n默认开局：{}（{}天）",
-                                if b.slot < 3 { b.description() } else { &ecology.description },
-                                ecology.season_config(def_s).display_name,
-                                ecology.season_config(def_s).duration_days,
-                            );
+                            let full_desc = lang::trf("ui.shell.ndefault_start_days", &[format_args!("{}", if b.slot < 3 { b.description() } else { &ecology.description }),
+                                    format_args!("{}", ecology.season_config(def_s).display_name),
+                                    format_args!("{}", ecology.season_config(def_s).duration_days)]);
                             if draw_story_picker_card(ui, ctx, tex, assets, r, s, &entry.card, &name, &full_desc) {
                                 if !ready || b != embark.biome {
                                     embark.select_biome(b);
@@ -397,14 +395,15 @@ fn draw_biome_warning(
         let (outer, _) = ui.allocate_exact_size(Vec2::new(530.0, 270.0) * scale, Sense::hover());
         let at = |x, y, w, h| Rect::from_min_size(outer.min + egui::vec2(x, y) * scale, egui::vec2(w, h) * scale);
         paint_gui_window(ui.painter(), ctx, tex, assets, outer, scale);
-        paint_gui_title(ui.painter(), ctx, tex, assets, at(0.0,0.0,530.0,52.0), "非推荐生态", 24.0 * scale, scale);
+        paint_gui_title(ui.painter(), ctx, tex, assets, at(0.0,0.0,530.0,52.0), lang::tr("ui.shell.challenging_biome"), 24.0 * scale, scale);
         sh_clipped_child(ui, at(26.0,66.0,478.0,118.0), |ui| {
-            ui.label(RichText::new(format!("「{}」最适应的生态是「{}」，前往「{}」定居将面临额外的生存挑战。是否继续？",
-                embark.kingdom_name(&assets.vanilla), assets.resources.biome_label(embark.home_biome(&assets.vanilla)), assets.resources.biome_label(embark.biome)))
+            ui.label(RichText::new(lang::trf("ui.shell.best_suited_settling_will_make", &[format_args!("{}", embark.kingdom_name(&assets.vanilla)),
+                format_args!("{}", assets.resources.biome_label(embark.home_biome(&assets.vanilla))),
+                format_args!("{}", assets.resources.biome_label(embark.biome))]))
                 .size(20.0 * scale).color(Color32::WHITE));
         });
-        let confirm = sh_green_button(ui, ctx, tex, assets, at(55.0,198.0,190.0,52.0), "继续", 20.0 * scale, scale).clicked();
-        let cancel = sh_green_button(ui, ctx, tex, assets, at(285.0,198.0,190.0,52.0), "取消", 20.0 * scale, scale).clicked();
+        let confirm = sh_green_button(ui, ctx, tex, assets, at(55.0,198.0,190.0,52.0), lang::tr("ui.shell.continue"), 20.0 * scale, scale).clicked();
+        let cancel = sh_green_button(ui, ctx, tex, assets, at(285.0,198.0,190.0,52.0), lang::tr("ui.shell.cancel"), 20.0 * scale, scale).clicked();
         (confirm, cancel)
     });
     let (confirm, cancel) = dialog.inner;

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -15,10 +16,10 @@ impl PendingConnection {
         if host.is_empty() || host.contains(['/', '\\']) || host.contains(char::is_whitespace)
             || host.contains(':') && host.parse::<std::net::Ipv6Addr>().is_err()
         {
-            return Err("请填写域名或 IP 地址，无需协议前缀和路径".into());
+            return Err(lang::tr("net.client.please_fill_domain_name_ip").into());
         }
         let port = port.trim().parse::<u16>().ok().filter(|p| *p != 0)
-            .ok_or("端口应为 1 到 65535 之间的整数")?;
+            .ok_or(lang::tr("net.client.port_should_integer_number_between"))?;
         let host = host.to_owned();
         Ok(Self { task: thread::spawn(move || dial(&host, port)) })
     }
@@ -28,13 +29,13 @@ impl PendingConnection {
 
     //取出已完成的连接和玩家填写的地址。
     pub(super) fn finish(self) -> Result<(String, TcpStream), String> {
-        self.task.join().map_err(|_| "联机连接线程异常退出")?
+        self.task.join().map_err(|_| lang::tr("net.client.online_connection_route_exited_abnormally"))?
     }
 }
 
 //按系统返回的地址顺序连接，IPv4 和 IPv6 共享四秒建连时间。
 fn dial(host: &str, port: u16) -> Result<(String, TcpStream), String> {
-    let addresses = (host, port).to_socket_addrs().map_err(|e| format!("无法解析 {host}，{e}"))?;
+    let addresses = (host, port).to_socket_addrs().map_err(|e| lang::trf("net.client.could_initialise_bonobo", &[format_args!("{host}"), format_args!("{e}")]))?;
     let server = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
     let deadline = Instant::now() + Duration::from_secs(4);
     let mut error = None;
@@ -49,7 +50,7 @@ fn dial(host: &str, port: u16) -> Result<(String, TcpStream), String> {
         }
     }
     match error {
-        Some(e) => Err(format!("连接 {server} 失败，{e}")),
-        None => Err(format!("{host} 没有可用的 IP 地址")),
+        Some(e) => Err(lang::trf("net.client.connect_failed", &[format_args!("{server}"), format_args!("{e}")])),
+        None => Err(lang::trf("net.client.ip_address_available", &[format_args!("{host}")])),
     }
 }

@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 mod grants;
 mod stage;
 pub use stage::UnattendedStage;
@@ -97,9 +98,12 @@ impl RecipeCatalog {
                     let recipe = self.get(id);
                     let key = format!("craft_level_{}", recipe.level_requirement);
                     if recipe.level_requirement > job.max_level || !job.xp_rewards.contains_key(&key) {
-                        return Err(AssetError::Definition(format!(
-                            "王国 {kingdom} 的 {alias} 配方 {} 要求 {} 级，职业上限 {} 级，需定义 xp_rewards.{key}",
-                            recipe.full_id, recipe.level_requirement, job.max_level)));
+                        return Err(AssetError::Definition(lang::trf("assets.vanilla.kingdom_s_recipe_request_level", &[format_args!("{kingdom}"),
+                                format_args!("{alias}"),
+                                format_args!("{}", recipe.full_id),
+                                format_args!("{}", recipe.level_requirement),
+                                format_args!("{}", job.max_level),
+                                format_args!("{key}")])));
                     }
                 }
             }
@@ -130,9 +134,9 @@ impl RecipeCatalog {
                 };
                 let job_recipes = cat.by_kingdom_job[kidx].entry(jdef.job_alias.clone()).or_default();
                 let merged = registry.load_merged_json(vfs, list_path).map_err(|e|
-                    AssetError::Definition(format!("读取职业 {} 的配方清单 {list_path} 失败，{e}", jdef.job_alias)))?;
+                    AssetError::Definition(lang::trf("assets.vanilla.read_careers_list_formulations_failed", &[format_args!("{}", jdef.job_alias), format_args!("{list_path}"), format_args!("{e}")])))?;
                 let Some(craft_cats) = merged.get("craftable_recipes").and_then(Value::as_object) else {
-                    return Err(AssetError::Definition(format!("配方清单 {list_path} 缺少有效的 craftable_recipes")));
+                    return Err(AssetError::Definition(lang::trf("assets.vanilla.list_formulations_lack_valid_craftable", &[format_args!("{list_path}")])));
                 };
 
                 let mut cat_entries: Vec<(i32, &String, &Value)> = craft_cats
@@ -146,14 +150,14 @@ impl RecipeCatalog {
                     if cat_key == "mixintypes" || cat_val.as_object().is_some_and(|o| o.is_empty()) { continue; }
                     let quality: Option<Box<QualityScale>> = cat_val.get("sh_core:quality_scale")
                         .map(|v| serde_json::from_value(v.clone())).transpose()
-                        .map_err(|e| AssetError::Definition(format!("{list_path} 的分类 {cat_key} 品质倍率无效，{e}")))?;
+                        .map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.category_quality_multiple_invalid", &[format_args!("{list_path}"), format_args!("{cat_key}"), format_args!("{e}")])))?;
                     let cat_name = cat_val
                         .get("name")
                         .and_then(|v| v.as_str())
                         .map(resolve_text)
                         .unwrap_or_else(|| cat_key.clone());
                     let Some(rec_map) = cat_val.get("recipes").and_then(|v| v.as_object()) else {
-                        return Err(AssetError::Definition(format!("{list_path} 的分类 {cat_key} 缺少 recipes")));
+                        return Err(AssetError::Definition(lang::trf("assets.vanilla.category_missing_recipes", &[format_args!("{list_path}"), format_args!("{cat_key}")])));
                     };
                     let mut rec_entries: Vec<(&String, &Value)> = rec_map.iter().collect();
                     rec_entries.sort_by(|a, b| a.0.cmp(b.0));
@@ -161,10 +165,13 @@ impl RecipeCatalog {
                     for (rkey, rval) in rec_entries {
                         if rkey == "mixintypes" { continue; }
                         let Some(rpath) = rval.get("recipe").and_then(|v| v.as_str()) else {
-                            return Err(AssetError::Definition(format!("{list_path} 的 {cat_key}:{rkey} 缺少 recipe 路径")));
+                            return Err(AssetError::Definition(lang::trf("assets.vanilla.s_missing_path", &[format_args!("{list_path}"), format_args!("{cat_key}"), format_args!("{rkey}")])));
                         };
                         let resolved_rpath = registry.resolve_uri(rpath, list_path).map_err(|e|
-                            AssetError::Definition(format!("无法解析 {list_path} 的配方 {cat_key}:{rkey}，{e}")))?;
+                            AssetError::Definition(lang::trf("assets.vanilla.could_initialise_bonobo_recipe", &[format_args!("{list_path}"),
+                                format_args!("{cat_key}"),
+                                format_args!("{rkey}"),
+                                format_args!("{e}")])))?;
                         //同一文件可被不同职业或配方键引用，工匠默认动作也可能因王国而异。
                         let identity = (resolved_rpath.clone(), jdef.job_alias.clone(), rkey.clone(),
                             jdef.work_effect.clone(), quality.clone());
@@ -192,7 +199,7 @@ impl RecipeCatalog {
                         )?;
                         let idx = cat.recipes.len();
                         let rid = RecipeId(u16::try_from(idx).map_err(|_| AssetError::Definition(
-                            format!("配方编号超出范围，无法登记 {resolved_rpath}")))?);
+                            lang::trf("assets.vanilla.recipe_number_out_range_cannot", &[format_args!("{resolved_rpath}")])))?);
                         rdef.id = rid;
                         by_path_idx.insert(identity, idx);
                         job_recipes.push(rid);
@@ -207,7 +214,7 @@ impl RecipeCatalog {
             .filter_map(|r| r.workshop_uri.as_deref()).collect();
         for uri in workshops {
             let doc = registry.load_merged_json(vfs, uri).map_err(|e|
-                AssetError::Definition(format!("无法读取工位 {uri} 的替代关系，原因是 {e}")))?;
+                AssetError::Definition(lang::trf("assets.vanilla.could_close_temporary_folder_s", &[format_args!("{uri}"), format_args!("{e}")])))?;
             if let Some(names) = doc.pointer("/entity_data/stonehearth:workshop/equivalents").and_then(Value::as_array) {
                 cat.workshop_equivalents.insert(uri.to_owned(), names.iter()
                     .filter_map(Value::as_str).map(str::to_owned).collect());
@@ -260,13 +267,16 @@ fn parse_recipe_file(
     vfs_path: &str,
     kingdom_mask: u8,
 ) -> Result<VanillaRecipeDef> {
-    let invalid = |detail: &str| AssetError::Definition(format!(
-        "职业 {} 的配方 {cat_key}:{recipe_key}（{vfs_path}）{detail}", job.job_alias));
-    let doc = registry.load_merged_json(vfs, vfs_path).map_err(|e| invalid(&format!("读取失败，{e}")))?;
+    let invalid = |detail: &str| AssetError::Definition(lang::trf("assets.vanilla.job_recipe", &[format_args!("{}", job.job_alias),
+            format_args!("{cat_key}"),
+            format_args!("{recipe_key}"),
+            format_args!("{vfs_path}"),
+            format_args!("{detail}")]));
+    let doc = registry.load_merged_json(vfs, vfs_path).map_err(|e| invalid(&lang::trf("assets.vanilla.reading_failed", &[format_args!("{e}")])))?;
     let quantity = |row: &Value, field: &str, index: usize| -> Result<u16> {
         let Some(raw) = row.get("count") else { return Ok(1) };
         raw.as_u64().and_then(|v| u16::try_from(v).ok()).filter(|&v| v != 0)
-            .ok_or_else(|| invalid(&format!("{field}[{index}].count 必须是 1 至 65535 的整数")))
+            .ok_or_else(|| invalid(&lang::trf("assets.vanilla.count_must_integer_number", &[format_args!("{field}"), format_args!("{index}")])))
     };
     let recipe_name = doc
         .get("recipe_name")
@@ -285,7 +295,7 @@ fn parse_recipe_file(
         .filter(|p| vfs.contains_file(p));
 
     let level_requirement = doc.get("level_requirement").map(|v|
-        v.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or_else(|| invalid("level_requirement 无效"))
+        v.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or_else(|| invalid(lang::tr("assets.vanilla.value_requirement_invalid")))
     ).transpose()?.unwrap_or(0);
     let manual_unlock = doc.get("manual_unlock").and_then(|v| v.as_bool()).unwrap_or(false);
     let workshop_uri = doc
@@ -295,12 +305,12 @@ fn parse_recipe_file(
         .map(|s| s.to_string());
     let mut unattended_times = Vec::new();
     if let Some(raw) = doc.get("unattended_times") {
-        if workshop_uri.is_none() { return Err(invalid("unattended_times 需要指定固定工位 workshop")); }
+        if workshop_uri.is_none() { return Err(invalid(lang::tr("assets.vanilla.unattended_times_requires_fixed_workshop"))); }
         let waits = raw.as_array().filter(|v| !v.is_empty())
-            .ok_or_else(|| invalid("unattended_times 应为非空时长数组"))?;
+            .ok_or_else(|| invalid(lang::tr("assets.vanilla.unattended_times_should_non_empty")))?;
         for (i, value) in waits.iter().enumerate() {
             let stage = UnattendedStage::read(value, resources)
-                .ok_or_else(|| invalid(&format!("unattended_times[{i}] 时长或环境倍率无效，收到 {value}")))?;
+                .ok_or_else(|| invalid(&lang::trf("assets.vanilla.unattended_times_time_environment_multiple", &[format_args!("{i}"), format_args!("{value}")])))?;
             unattended_times.push(stage);
         }
     }
@@ -313,16 +323,16 @@ fn parse_recipe_file(
     let ordinal = doc.get("ordinal").and_then(|v| v.as_i64()).unwrap_or(100) as i32;
 
     let products = doc["produces"].as_array().filter(|rows| !rows.is_empty())
-        .ok_or_else(|| invalid("缺少有效的产物列表 produces"))?;
+        .ok_or_else(|| invalid(lang::tr("assets.vanilla.missing_valid_product_list")))?;
     let mut produces = Vec::with_capacity(products.len());
     let mut variable_yields = Vec::new();
     for (index, product) in products.iter().enumerate() {
-        let uri = product["item"].as_str().ok_or_else(|| invalid(&format!("produces[{index}] 缺少 item")))?;
-        let rid = resources.find(uri).ok_or_else(|| invalid(&format!("produces[{index}] 引用了未登记的产物 {uri}")))?;
+        let uri = product["item"].as_str().ok_or_else(|| invalid(&lang::trf("assets.vanilla.produces_missing_item", &[format_args!("{index}")])))?;
+        let rid = resources.find(uri).ok_or_else(|| invalid(&lang::trf("assets.vanilla.produces_unregistered_products_cited", &[format_args!("{index}"), format_args!("{uri}")])))?;
         let count = quantity(product, "produces", index)?;
         if let Some(max) = product.get("max_count") {
             let upper = max.as_u64().and_then(|v| u16::try_from(v).ok()).filter(|&n| n >= count)
-                .ok_or_else(|| invalid(&format!("produces[{index}].max_count 必须是 {count} 至 65535 的整数")))?;
+                .ok_or_else(|| invalid(&lang::trf("assets.vanilla.produces_max_count_must_integer", &[format_args!("{index}"), format_args!("{count}")])))?;
             if upper > count { variable_yields.push((index, upper)); }
         }
         produces.push((rid, count));
@@ -330,12 +340,12 @@ fn parse_recipe_file(
 
     let mut ingredients = Vec::new();
     if let Some(raw) = doc.get("ingredients") {
-        let arr = raw.as_array().ok_or_else(|| invalid("ingredients 必须是数组"))?;
+        let arr = raw.as_array().ok_or_else(|| invalid(lang::tr("assets.vanilla.ingredients_must_arrays")))?;
         for (index, ing) in arr.iter().enumerate() {
             let count = quantity(ing, "ingredients", index)?;
             if let Some(uri) = ing.get("uri").and_then(|v| v.as_str()) {
                 let Some(rid) = resources.find(uri) else {
-                    return Err(invalid(&format!("ingredients[{index}] 引用了未登记的原料 {uri}")));
+                    return Err(invalid(&lang::trf("assets.vanilla.ingredients_unregistered_raw_materials_cited", &[format_args!("{index}"), format_args!("{uri}")])));
                 };
                 let label = resources.get(rid).display_name.clone();
                 ingredients.push(VanillaIngredient {
@@ -347,7 +357,7 @@ fn parse_recipe_file(
             } else if let Some(mat_expr) = ing.get("material").and_then(|v| v.as_str()) {
                 //只在加载时求交集。候选按物品编号升序，运行时直接二分匹配。
                 let Some((mask, extra_tags)) = materials.query_mask(mat_expr) else {
-                    return Err(invalid(&format!("ingredients[{index}] 引用了未注册的材质 {mat_expr}")));
+                    return Err(invalid(&lang::trf("assets.vanilla.ingredients_unregistered_material_cited", &[format_args!("{index}"), format_args!("{mat_expr}")])));
                 };
                 let candidates: Arc<[ResourceId]> = resources.ids().filter(|&id| {
                     let meta = &resources.get(id).meta;
@@ -355,7 +365,7 @@ fn parse_recipe_file(
                         && extra_tags.iter().all(|tag| meta.extra_tags.contains(tag))
                 }).collect();
                 if candidates.is_empty() {
-                    return Err(invalid(&format!("ingredients[{index}] 缺少同时满足 {mat_expr} 的物品")));
+                    return Err(invalid(&lang::trf("assets.vanilla.ingredients_lack_simultaneous_satisfaction_items", &[format_args!("{index}"), format_args!("{mat_expr}")])));
                 }
                 let label = localize_material_expr(mat_expr);
                 ingredients.push(VanillaIngredient {
@@ -365,7 +375,7 @@ fn parse_recipe_file(
                     display_label: label,
                 });
             } else {
-                return Err(invalid(&format!("ingredients[{index}] 缺少 uri 或 material")));
+                return Err(invalid(&lang::trf("assets.vanilla.ingredients_missing_uri_material", &[format_args!("{index}")])));
             }
         }
     }
@@ -422,20 +432,20 @@ fn localize_material_expr(expr: &str) -> String {
         return tr;
     }
     match key.as_str() {
-        "wood" => "任意木材".to_string(),
-        "stone" => "任意石料".to_string(),
-        "clay" => "任意黏土".to_string(),
-        "clay_brick" => "黏土砖".to_string(),
-        "fiber" => "任意植物纤维".to_string(),
-        "thread" => "纱线".to_string(),
-        "cloth" => "布匹".to_string(),
-        "leather" => "皮革".to_string(),
-        "pelt" => "毛皮".to_string(),
-        "herb" => "任意草药".to_string(),
-        "food" | "raw_food" => "食材".to_string(),
-        "meat" => "肉类".to_string(),
-        "ingot" => "金属锭".to_string(),
-        "ore" => "矿石".to_string(),
+        "wood" => lang::tr("assets.vanilla.arbitrary_timber").to_string(),
+        "stone" => lang::tr("assets.vanilla.any_stone").to_string(),
+        "clay" => lang::tr("assets.vanilla.any_clay").to_string(),
+        "clay_brick" => lang::tr("assets.vanilla.sticky_bricks").to_string(),
+        "fiber" => lang::tr("assets.vanilla.any_plant_fibre").to_string(),
+        "thread" => lang::tr("assets.vanilla.sasquatch").to_string(),
+        "cloth" => lang::tr("assets.vanilla.cloth").to_string(),
+        "leather" => lang::tr("assets.vanilla.leather").to_string(),
+        "pelt" => lang::tr("assets.vanilla.fur").to_string(),
+        "herb" => lang::tr("assets.vanilla.any_herbs").to_string(),
+        "food" | "raw_food" => lang::tr("assets.vanilla.food").to_string(),
+        "meat" => lang::tr("assets.vanilla.meat").to_string(),
+        "ingot" => lang::tr("assets.vanilla.metal_inn").to_string(),
+        "ore" => lang::tr("assets.vanilla.ores").to_string(),
         _ => expr.to_string(),
     }
 }

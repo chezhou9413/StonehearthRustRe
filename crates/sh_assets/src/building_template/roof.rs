@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -26,11 +27,11 @@ impl RoofGrid {
         for (i, m) in model.matrices.iter().enumerate() {
             let Some(slot) = NAMES.iter().position(|&n| n == m.name) else { continue };
             if slots[slot].replace(i).is_some() || m.size.contains(&0) {
-                return Err(AssetError::Definition(format!("屋面画刷 {uri} 的矩阵 {} 重复或没有体积", m.name)));
+                return Err(AssetError::Definition(lang::trf("assets.building_template.house_brush_other_organiser_repeat", &[format_args!("{uri}"), format_args!("{}", m.name)])));
             }
         }
         for (i, slot) in slots[..9].iter().enumerate() {
-            if slot.is_none() { return Err(AssetError::Definition(format!("屋面画刷 {uri} 缺少矩阵 {}", NAMES[i]))); }
+            if slot.is_none() { return Err(AssetError::Definition(lang::trf("assets.building_template.house_brush_missing_matrix", &[format_args!("{uri}"), format_args!("{}", NAMES[i])]))); }
         }
         let width = |i: usize, axis: usize| model.matrices[slots[i].unwrap()].size[axis] as i32;
         let border = [width(3, 0), width(5, 0), width(1, 2), width(7, 2)];
@@ -119,7 +120,7 @@ impl BrushCache {
         let grid = self.roof_grids.get(brush);
         let solid = parse_hex_color(brush);
         if grid.is_none() && solid.is_none() {
-            log::error!("屋面画刷 {brush} 没有已加载的九宫格数据");
+            log::error!("{}", lang::trf("assets.building_template.house_brush_loaded_data_nine", &[format_args!("{brush}")]));
             return surface;
         }
         let cover: HashSet<_> = cfg.footprint(cells).collect();

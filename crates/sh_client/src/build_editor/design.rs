@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use glam::IVec3;
@@ -50,8 +51,8 @@ impl BuildingDraft {
 
     //把已落地的设计还原为手绘草图，保留房间归属、开孔、屋面参数和配件品质。
     pub fn from_site(site: &ConstructionSite, brushes: &BrushCatalog) -> Result<Self, &'static str> {
-        if site.phase != ConstructionPhase::Designing { return Err("只能编辑尚未开工的蓝图"); }
-        let mut plan = site.design.clone().ok_or("这张蓝图没有可编辑的构件数据")?;
+        if site.phase != ConstructionPhase::Designing { return Err(lang::tr("client.build_editor.only_edit_blueprints_have_yet")); }
+        let mut plan = site.design.clone().ok_or(lang::tr("client.build_editor.blueprint_does_have_editable_component"))?;
         plan.transform(0, site.origin);
         let mut draft = Self::default();
         draft.template_name.clone_from(&site.name);
@@ -70,7 +71,7 @@ impl BuildingDraft {
         }).collect();
         let overrides: HashMap<_, _> = plan.brush_edits.into_iter().collect();
         for v in &site.voxels {
-            let part = plan.parts.get(&v.structure).ok_or("蓝图缺少对应的构件编号")?;
+            let part = plan.parts.get(&v.structure).ok_or(lang::tr("client.build_editor.blueprint_missing_corresponding_component_number"))?;
             let brush = overrides.get(&v.world_cell).map_or_else(|| part.brush_for(v.kind), String::as_str);
             draft.voxels.insert(v.world_cell, DraftVoxel {
                 structure: part.owner, color: v.color, kind: v.kind, mat: v.mat, wall: v.wall,

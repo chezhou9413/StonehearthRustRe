@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{paper_btn, skin};
 use egui::{Rect, Vec2};
 
@@ -10,7 +11,7 @@ pub(super) fn draw(
 ) {
     //六个按钮和五个间隔在侧栏中刚好占用 380 点，展开后保留固定槽位。
     let wide = filters.width() >= 480.0;
-    let labels = if wide { ["本城模板", "自定义", "全部派系"] } else { ["本城", "自定义", "全派系"] };
+    let labels = if wide { [lang::tr("ui.build_templates.city_template"), lang::tr("ui.build_templates.custom"), lang::tr("ui.build_templates.all_factions")] } else { [lang::tr("ui.build_templates.city"), lang::tr("ui.build_templates.custom"), lang::tr("ui.build_templates.whole_faction")] };
     let widths = if wide { [74.0, 66.0, 74.0, 66.0, 66.0, 96.0] } else { [48.0, 60.0, 60.0, 60.0, 60.0, 72.0] };
     let mut x = filters.left();
     let mut slot = |i: usize| {
@@ -19,9 +20,9 @@ pub(super) fn draw(
         rect
     };
     let kingdom_tips = [
-        "显示当前派系预设与自定义模板",
-        "仅显示已保存的自定义模板",
-        "浏览全部派系的预设模板与解锁条件",
+        lang::tr("ui.build_templates.show_current_faction_presets_custom"),
+        lang::tr("ui.build_templates.show_saved_custom_templates_only"),
+        lang::tr("ui.build_templates.browse_preset_templates_unlock_conditions"),
     ];
     for idx in 0..3 {
         let f_idx = idx as u8;
@@ -50,8 +51,8 @@ pub(super) fn draw(
     draw_toggle(
         ui,
         materials_rect,
-        "建材足",
-        "只显示现有建材及余料能完成结构的模板，配件和在途物资另计",
+        lang::tr("ui.build_templates.building_materials"),
+        lang::tr("ui.build_templates.templates_showing_only_existing_building"),
         &mut state.custom_build.template_materials_ready,
         actions,
     );
@@ -60,8 +61,8 @@ pub(super) fn draw(
     draw_toggle(
         ui,
         fixtures_rect,
-        "配件足",
-        "仅显示现有门窗和家具足够的模板，指定品质单独核对，不计订单和在途物资",
+        lang::tr("ui.build_templates.compensatory_foot"),
+        lang::tr("ui.build_templates.show_only_existing_templates_adequate"),
         &mut state.custom_build.template_fixtures_ready,
         actions,
     );
@@ -72,17 +73,17 @@ pub(super) fn draw(
             let show_l = state.custom_build.show_locked_templates;
             let label = if wide {
                 if show_l {
-                    "隐藏未解锁"
+                    lang::tr("ui.build_templates.hide_un_unlocked")
                 } else {
-                    "显示未解锁"
+                    lang::tr("ui.build_templates.show_unlocked")
                 }
             } else {
-                "含未解锁"
+                lang::tr("ui.build_templates.contain_un_unlocked")
             };
             let tip = if show_l {
-                "隐藏尚缺职业或城镇等级的模板"
+                lang::tr("ui.build_templates.hide_templates_do_yet_exist")
             } else {
-                "显示尚缺职业或城镇等级的模板"
+                lang::tr("ui.build_templates.templates_show_occupational_municipal_grades")
             };
             if paper_btn(ui, label, show_l, locked_rect.size())
                 .on_hover_text(tip)

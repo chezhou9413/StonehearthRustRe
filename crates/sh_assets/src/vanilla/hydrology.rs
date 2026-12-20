@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use crate::defs::ResourceCatalog;
 use crate::error::{AssetError, Result};
 use serde_json::Value;
@@ -21,7 +22,7 @@ pub struct HydrologyRules {
 impl HydrologyRules {
     //水体使用本体和模组共同合并的常量。
     pub(super) fn read(data: &Value) -> Result<Self> {
-        let invalid = |key: &str| AssetError::Definition(format!("hydrology.{key} 的数值无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.hydrology_invalid_value", &[format_args!("{key}")]));
         let value = |key: &str| data[key].as_f64().filter(|v| *v >= 0.0 && *v <= f64::from(f32::MAX))
             .map(|v| v as f32).ok_or_else(|| invalid(key));
         let volume = |key: &str| {
@@ -54,6 +55,6 @@ impl HydrologyRules {
 impl ResourceCatalog {
     //客户端和权威模拟共用同一套水文参数。
     pub fn hydrology(&self) -> HydrologyRules {
-        self.vanilla.as_ref().expect("水文规则尚未编译").constants.hydrology
+        self.vanilla.as_ref().expect_text("assets.vanilla.hydrological_rules_have_yet_compiled").constants.hydrology
     }
 }

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{GpuMesh, MeshData, append_mesh, build_qb_matrix_mesh};
 use glam::{Mat3, Quat, Vec3};
 use sh_assets::AssetDatabase;
@@ -26,7 +27,7 @@ pub(super) fn load(device: &wgpu::Device, assets: &AssetDatabase, uri: &str,
     meshes: &mut HashMap<String, Option<Arc<GpuMesh>>>) -> Visual {
     let doc = match assets.registry.load_merged_json(&assets.vfs, uri) {
         Ok(doc) => doc,
-        Err(e) => { log::error!("无法读取飞行实体 {uri}，{e}"); return Visual::default(); }
+        Err(e) => { log::error!("{}", lang::trf("client.model_cache.could_read_flight_entity", &[format_args!("{uri}"), format_args!("{e}")])); return Visual::default(); }
     };
     let data = &doc["components"];
     let mut visual = Visual {
@@ -41,7 +42,7 @@ pub(super) fn load(device: &wgpu::Device, assets: &AssetDatabase, uri: &str,
     for path in paths.iter().filter_map(|p| p.as_str()) {
         let model = match assets.load_qb(path) {
             Ok(model) => model,
-            Err(e) => { log::error!("无法读取飞行模型 {path}，{e}"); continue; }
+            Err(e) => { log::error!("{}", lang::trf("client.model_cache.could_read_flight_model", &[format_args!("{path}"), format_args!("{e}")])); continue; }
         };
         for matrix in &model.matrices {
             if matrix.name == "attPoint" {

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::{GameWorld, PlacedFurniture, ResourceId, BulletinKind, storage::ItemQuality};
 use sh_assets::encounters::devices::Device;
 use std::collections::BTreeMap;
@@ -37,8 +38,8 @@ impl GameWorld {
         let current = self.weather_definition(self.weather);
         if blocked.contains(&current.uri) {
             self.drop_gathered_items(owner, cell, vec![(fuel, ItemQuality::Normal); stages as usize]);
-            self.push_bulletin_for(owner, BulletinKind::Info, "天气受到保护".into(),
-                "当前天气无法改变，充能材料已退回台座旁。".into(), None, Vec::new());
+            self.push_bulletin_for(owner, BulletinKind::Info, "i18n(sim.alterations.weather_protected)".into(),
+                "i18n(sim.alterations.current_weather_unalterable_charge_material)".into(), None, Vec::new());
             self.bulletins[0].focus_pos = Some(pos.to_array());
             return true;
         }
@@ -122,7 +123,7 @@ impl GameWorld {
     //粉碎机侧面排出原材料，旋转和搬迁后仍以当前落点为准。
     pub(super) fn finish_recycling(&mut self, idx: usize) {
         let f = &mut self.furniture[idx];
-        let item = f.recycling.take().expect("工人已将待拆物交给粉碎机");
+        let item = f.recycling.take().expect_text("sim.alterations.workers_have_handed_over_items");
         let (owner, cell, yaw) = (f.owner, f.cell, f.yaw);
         let delta = glam::Vec3::new(yaw.cos(), 0.0, -yaw.sin()).round().as_ivec3();
         let parts = self.recycling_parts(owner, item);

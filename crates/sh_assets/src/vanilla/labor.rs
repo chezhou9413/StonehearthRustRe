@@ -1,3 +1,4 @@
+use crate::i18n::ExpectText as _;
 use serde::{Deserialize, Serialize};
 
 use super::{NeedPriority, TaskGroupMask};
@@ -68,6 +69,6 @@ impl LaborRules {
 impl ResourceCatalog {
     //派工过程只查询已编译的规则。
     pub fn labor_rules(&self) -> &LaborRules {
-        &self.vanilla.as_ref().expect("通用劳作规则尚未编译").labor
+        &self.vanilla.as_ref().expect_text("assets.vanilla.generic_working_rules_have_yet").labor
     }
 }

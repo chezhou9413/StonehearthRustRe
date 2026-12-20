@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::t;
@@ -48,9 +49,9 @@ fn draw_perk_tile(
         ui.set_max_width(300.0);
         ui.strong(title);
         if unlocked {
-            ui.colored_label(Color32::LIGHT_GREEN, "已学会");
+            ui.colored_label(Color32::LIGHT_GREEN, lang::tr("ui.jobs.learned"));
         } else {
-            ui.colored_label(Color32::from_rgb(228, 206, 152), format!("等级 {} 解锁", perk.level));
+            ui.colored_label(Color32::from_rgb(228, 206, 152), lang::trf("ui.jobs.level_unlock", &[format_args!("{}", perk.level)]));
         }
         if !perk.description.is_empty() {
             ui.label(&perk.description);
@@ -97,7 +98,7 @@ pub(crate) fn abilities(
             });
         }
     }
-    if !shown { ui.weak("尚未获得职业专长"); }
+    if !shown { ui.weak(lang::tr("ui.jobs.professional_expertise_yet_acquired")); }
 }
 
 //转职树详情栏使用单行横向排布，配合横向滚动条避免换行后被裁切。
@@ -109,7 +110,7 @@ pub(crate) fn ability_icons_row(
     let earned = (job == c.job || level > 0).then_some(level);
     let Some(def) = world.job_definition(c.owner, job) else { return };
     if def.perks.is_empty() {
-        ui.weak("该职业暂无额外专长");
+        ui.weak(lang::tr("ui.jobs.additional_expertise_profession"));
         return;
     }
     let abbreviation = t("stonehearth.ui.game.citizen_character_sheet.level_abbreviation");

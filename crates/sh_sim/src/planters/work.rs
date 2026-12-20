@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use crate::{AnimState, CitizenTask, SimEvent, nav::FailureCooldowns, pathfinder::find_path_to_any,
     scheduler::interrupt_citizen_task, work_supplies::{self, Source}};
@@ -99,10 +100,10 @@ impl PlanterWork {
 
     //居民详情随取货与实际操作切换。
     pub(crate) fn label(self) -> &'static str {
-        if self.pickup.is_some() { return "领取种子"; }
+        if self.pickup.is_some() { return lang::tr("sim.planters.fetch_feeds"); }
         match self.operation {
-            Operation::Sow(_) => "种植盆栽", Operation::Clear => "清理花盆",
-            Operation::Tend(_) => "照料盆栽", Operation::Harvest(_) => "采收盆栽",
+            Operation::Sow(_) => lang::tr("sim.planters.plantation"), Operation::Clear => lang::tr("sim.planters.clean_up_flowerpot"),
+            Operation::Tend(_) => lang::tr("sim.planters.look_after_plant"), Operation::Harvest(_) => lang::tr("sim.planters.plant_harvest"),
         }
     }
 

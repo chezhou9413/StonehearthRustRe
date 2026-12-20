@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 mod delivery;
 mod mod_delivery;
 mod defence;
@@ -200,25 +201,25 @@ impl GameWorld {
         req: &QuestRequirement, available: Option<u32>) -> RequirementProgress {
         let (label, current, target, icon_path) = match &req.kind {
             QuestRequirementKind::Wood(n) => (
-                "木材储备".to_string(),
+                "i18n(sim.quests.timber_reserves)".to_string(),
                 available.unwrap_or_else(|| crate::material_stock(self, owner, BuildMaterial::Wood)),
                 *n,
                 IC_PLACED,
             ),
             QuestRequirementKind::Stone(n) => (
-                "石料储备".to_string(),
+                "i18n(sim.quests.stone_reserve)".to_string(),
                 available.unwrap_or_else(|| crate::material_stock(self, owner, BuildMaterial::Stone)),
                 *n,
                 IC_PLACED,
             ),
             QuestRequirementKind::Clay(n) => (
-                "黏土储备".to_string(),
+                "i18n(sim.quests.clay_reserves)".to_string(),
                 available.unwrap_or_else(|| crate::material_stock(self, owner, BuildMaterial::Clay)),
                 *n,
                 IC_PLACED,
             ),
             QuestRequirementKind::Fiber(n) => (
-                "纤维与织物原料".to_string(),
+                "i18n(sim.quests.fibres_fabric_raw_materials)".to_string(),
                 available.unwrap_or_else(|| self.count_matching_resource(owner, |id| {
                     self.resources.get(id).category == ResourceCategory::Fiber
                 })),
@@ -226,18 +227,18 @@ impl GameWorld {
                 IC_PLACED,
             ),
             QuestRequirementKind::Vegetables(n) => (
-                "生鲜蔬菜篮".to_owned(),
+                "i18n(sim.quests.fresh_vegetable_basket)".to_owned(),
                 available.unwrap_or_else(|| self.count_matching_resource(owner, |id| self.is_vegetable_basket(id))),
                 *n, IC_FOOD,
             ),
             QuestRequirementKind::Food(n) => (
-                "城镇食物价值".to_string(),
+                "i18n(sim.quests.value_urban_food)".to_string(),
                 available.unwrap_or_else(|| food_score_for(self, owner)),
                 *n,
                 IC_FOOD,
             ),
             QuestRequirementKind::Gold(n) => (
-                "城镇金币".to_string(),
+                "i18n(sim.quests.city_gold_coins)".to_string(),
                 available.unwrap_or_else(|| self.shop_gold(owner)),
                 *n,
                 IC_GOLD,
@@ -266,7 +267,7 @@ impl GameWorld {
                     .iter()
                     .find(|p| p.player_id == owner)
                     .map_or_else(|| compute_town_net_worth(self), |p| p.net_worth);
-                ("城镇总净值".to_string(), nw, *n, IC_NETWORTH)
+                ("i18n(sim.quests.total_net_town_value)".to_string(), nw, *n, IC_NETWORTH)
             }
             QuestRequirementKind::Citizens(n) => {
                 let cits = self
@@ -274,7 +275,7 @@ impl GameWorld {
                     .iter()
                     .filter(|c| c.owner == owner && c.race != CitizenRace::Construct)
                     .count() as u32;
-                ("城镇居民人数".to_string(), cits, *n as u32, IC_HAPPINESS)
+                ("i18n(sim.quests.number_urban_hearthlings)".to_string(), cits, *n as u32, IC_HAPPINESS)
             }
             QuestRequirementKind::CompletedBuildings(n) => {
                 let blds = self
@@ -282,10 +283,10 @@ impl GameWorld {
                     .iter()
                     .filter(|b| b.owner == owner && b.phase == ConstructionPhase::Completed)
                     .count() as u32;
-                ("竣工建筑数量".to_string(), blds, *n as u32, IC_PLACED)
+                ("i18n(sim.quests.number_completed_buildings)".to_string(), blds, *n as u32, IC_PLACED)
             }
             QuestRequirementKind::TownMorale(n) => (
-                "城镇平均士气".to_string(),
+                "i18n(sim.quests.town_morale)".to_string(),
                 morale_for(self, owner).round().max(0.0) as u32,
                 *n,
                 IC_HAPPINESS,
@@ -296,16 +297,16 @@ impl GameWorld {
                     .iter()
                     .filter(|c| c.owner == owner && c.job.is_combat() && c.job_level >= *min_level)
                     .count() as u32;
-                (format!("Lv.{min_level}+ 战斗职业人数"), n_ok, *count as u32, IC_COMBAT)
+                (lang::message("sim.quests.lv_number_combat_professions", &[format_args!("{min_level}")]), n_ok, *count as u32, IC_COMBAT)
             }
             QuestRequirementKind::PreparedFood(n) => (
-                "烹饪成品".into(), available.unwrap_or_else(|| self.trial_prepared_food(owner)), *n, IC_FOOD,
+                "i18n(sim.quests.cooking_products)".into(), available.unwrap_or_else(|| self.trial_prepared_food(owner)), *n, IC_FOOD,
             ),
             QuestRequirementKind::StockGroup { items, label, count } => (
                 label.clone(), available.unwrap_or_else(|| self.count_matching_resource(owner, |id| items.contains(&id))), *count, IC_QUALITY,
             ),
             QuestRequirementKind::OneOf(ids) => (
-                ids.iter().map(|&id| self.resources.get(id).display_name.as_str()).collect::<Vec<_>>().join("或"),
+                ids.iter().map(|&id| self.resources.get(id).display_name.as_str()).collect::<Vec<_>>().join("i18n(sim.quests.or)"),
                 available.unwrap_or_else(|| self.count_matching_resource(owner, |id| ids.contains(&id))), 1, IC_QUALITY,
             ),
             QuestRequirementKind::HappyCitizens { minimum, count } => {
@@ -317,32 +318,32 @@ impl GameWorld {
                         happy += 1;
                     }
                 }
-                let group = if count.is_some() { "居民" } else { "全体居民" };
-                (format!("{group}幸福值 ≥ {minimum}"), happy, count.unwrap_or(population), IC_HAPPINESS)
+                let group = if count.is_some() { "i18n(sim.quests.citizens)" } else { "i18n(sim.quests.total_population)" };
+                (lang::message("sim.quests.happiness", &[format_args!("{group}"), format_args!("{minimum}")]), happy, count.unwrap_or(population), IC_HAPPINESS)
             }
             QuestRequirementKind::TradeSpent(n) => (
-                "累计交易支出".into(), self.town(owner).town_progression.trade_spent, *n, IC_GOLD,
+                "i18n(sim.quests.cumulative_transaction_expenditure)".into(), self.town(owner).town_progression.trade_spent, *n, IC_GOLD,
             ),
             QuestRequirementKind::TradeEarned(n) => (
-                "累计交易收入".into(), self.town(owner).town_progression.trade_earned, *n, IC_GOLD,
+                "i18n(sim.quests.cumulative_transaction_income)".into(), self.town(owner).town_progression.trade_earned, *n, IC_GOLD,
             ),
             QuestRequirementKind::JobLevel(job, level) => {
                 let best = self.citizens.iter().filter(|c| c.owner == owner && c.job == *job)
                     .map(|c| c.job_level).max().unwrap_or(0);
-                (format!("{}等级", self.job_display_name(owner, *job)), u32::from(best), u32::from(*level), IC_COMBAT)
+                (lang::message("sim.quests.level", &[format_args!("{}", self.job_display_name(owner, *job))]), u32::from(best), u32::from(*level), IC_COMBAT)
             }
             QuestRequirementKind::Monument { uri, name } => {
                 let placed = self.trial_monument(owner, uri).is_some();
-                (format!("建成{name}"), u32::from(placed), 1, IC_PLACED)
+                (lang::message("sim.quests.build", &[format_args!("{name}")]), u32::from(placed), 1, IC_PLACED)
             }
             QuestRequirementKind::FineItems(n) => {
                 let QuestObjective::TownUpgradeTrial { target_tier, path_id, .. } = objective else {
-                    unreachable!("品质检查只由城镇试炼生成")
+                    unreachable!("{}", lang::tr("sim.quests.quality_checks_produced_only_city"))
                 };
                 let trial = self.town_trial(owner, *target_tier, *path_id);
-                let grade = trial.minimum_quality.expect("品质试炼必须指定最低品质");
+                let grade = trial.minimum_quality.expect_text("sim.quests.quality_testing_must_specify_minimum");
                 let label = if grade == 1 {
-                    "普通及以上品质物品".to_owned()
+                    "i18n(sim.quests.quality_goods_general_above)".to_owned()
                 } else {
                     sh_assets::i18n::t(&format!("stonehearth.ui.game.bulletin.delivery_quest.quality_label.quality_{grade}"))
                 };
@@ -350,7 +351,7 @@ impl GameWorld {
             }
         };
         RequirementProgress {
-            label,
+            label: lang::resolve_text(&label),
             current,
             target,
             met: current >= target,
@@ -478,7 +479,7 @@ impl GameWorld {
         if !matches!(quest.objective, QuestObjective::TownUpgradeTrial { .. }) {
             for c in &mut self.citizens {
                 if c.owner == owner {
-                    upsert_thought(c, "quest_complete", "城镇顺利完成了一项重要委托！", 6, 10.0);
+                    upsert_thought(c, "quest_complete", "i18n(sim.quests.town_successfully_completed_important_commission)", 6, 10.0);
                 }
             }
             self.events.push(SimEvent::QuestCompleted {
@@ -561,8 +562,8 @@ impl GameWorld {
             self.events.push(SimEvent::QuestFailed { quest_id: qid, owner });
             self.push_bulletin_for(owner,
                 BulletinKind::Info,
-                format!("限时委托已过期：{title}"),
-                "委托已结束，来访者离开了城镇。".into(),
+                lang::message("sim.quests.time_bound_commission_expired", &[format_args!("{title}")]),
+                "i18n(sim.quests.commission_terminated_visitors_have_left)".into(),
                 None,
                 Vec::new(),
             );
@@ -596,7 +597,7 @@ impl GameWorld {
         let blessing = if self.town_campaign(owner).is_some() {
             path_name.to_owned()
         } else { format!("{}（{}）", path_name, spec.buff_summary) };
-        let p = self.players.iter_mut().find(|p| p.player_id == owner).expect("晋升任务必须属于已扎营的玩家");
+        let p = self.players.iter_mut().find(|p| p.player_id == owner).expect_text("sim.quests.promotion_tasks_must_belong_camped");
         p.town_tier = target_tier;
         let center = Vec3::from_array(p.camp_center);
         let day = self.calendar.total_day();
@@ -629,16 +630,16 @@ impl GameWorld {
         });
         let title = self.proclamation(owner, target_tier)
             .map(|d| sh_assets::i18n::resolve_text(&d.title))
-            .unwrap_or_else(|| format!("城镇荣升 {target_tier} 级 · {path_name}落成！"));
+            .unwrap_or_else(|| lang::message("sim.quests.town_s_up_levels_done", &[format_args!("{target_tier}"), format_args!("{path_name}")]));
         self.push_bulletin_for(owner, BulletinKind::CityTierAchieved { tier: target_tier }, title, blessing, None, Vec::new());
     }
 
     //建旗、炉火和纪念碑分别由城镇发展想法提供四天幸福度。
     pub(crate) fn grant_town_progression_thought(&mut self, owner: u8, tier: u8) {
         let (key, label, bonus) = match tier {
-            1 => ("stonehearth:thoughts:town:progression:outpost", "前哨建立", 10),
-            2 => ("stonehearth:thoughts:town:progression:settlement", "村落建立", 15),
-            3 => ("stonehearth:thoughts:town:progression:town", "城镇建立", 20),
+            1 => ("stonehearth:thoughts:town:progression:outpost", "i18n(sim.quests.establishment_outposts)", 10),
+            2 => ("stonehearth:thoughts:town:progression:settlement", "i18n(sim.quests.village_establishment)", 15),
+            3 => ("stonehearth:thoughts:town:progression:town", "i18n(sim.quests.establishment_towns)", 20),
             _ => return,
         };
         let catalog = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::HashMap;
 
 use glam::{IVec3, Vec3};
@@ -141,7 +142,7 @@ fn allocate(world: &GameWorld, worker: usize, stock: &mut CraftDispatch)
     let picked = choose(world, worker, stock, start)?;
     let claims = if let Some(batch) = picked.batch {
         let owner = world.citizens[worker].owner;
-        let sources = stock.materials.get_mut(&owner).expect("试配成功的城镇应有货源清单");
+        let sources = stock.materials.get_mut(&owner).expect_text("sim.work_supplies.successful_cities_towns_should_have");
         sources.assign(world, start, &picked.recipe.ingredients, batch)
     } else { Vec::new() };
     Some((picked.order, picked.parallel, picked.bench, claims))
@@ -187,7 +188,7 @@ fn pick_craft_order(
     //先前留在台面的批次已经计入本轮预计产量，换人接手不能再加一遍。
     if !resume && let Some(town) = stock.production.get_mut(&owner) {
         let order = world.workshops[job.index()].orders.iter().find(|o| o.id == id).unwrap();
-        let recipe = world.workshop_recipe(owner, job, &order.recipe_id).expect("已通过派工配方检查");
+        let recipe = world.workshop_recipe(owner, job, &order.recipe_id).expect_text("sim.work_supplies.we_ve_checked_recipe");
         town.add(world, recipe, Some(order), 1);
     }
     Some((id, bench.pos))

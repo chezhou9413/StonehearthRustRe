@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::building_template::CompiledBlueprint;
@@ -117,13 +118,13 @@ pub(crate) fn paper_search(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetData
     if ui.interact(icon, id.with("icon"), Sense::click()).on_hover_cursor(egui::CursorIcon::Text)
         .on_hover_ui(|ui| {
             ui.label(crate::ui_build_designer::search::hint(drawer));
-            ui.weak("↑ ↓ 逐项浏览，PageUp / PageDown 翻页，回车选用。");
+            ui.weak(lang::tr("ui.build_templates.browse_item_item_pageup_pagedown"));
         }).clicked() {
         ui.memory_mut(|m| m.request_focus(id));
     }
     skin::region(ui, clear, |ui| {
         ui.add_enabled_ui(!query.is_empty(), |ui| {
-            if paper_btn(ui, "清空", false, clear.size()).on_hover_text("清空搜索词").clicked() {
+            if paper_btn(ui, lang::tr("ui.build_templates.clear"), false, clear.size()).on_hover_text(lang::tr("ui.build_templates.empty_search_words")).clicked() {
                 query.clear();
                 egui::TextEdit::store_state(ui.ctx(), id, Default::default());
                 ui.memory_mut(|m| m.request_focus(id));
@@ -309,7 +310,7 @@ fn draw_template_card(
             skin::icon(ui, &icon, img, tint);
         } else {
             ui.painter().with_clip_rect(ui.clip_rect().intersect(img)).text(
-                img.center(), Align2::CENTER_CENTER, "无预览",
+                img.center(), Align2::CENTER_CENTER, lang::tr("ui.build_templates.preview"),
                 crate::ui_game_skin::drawing_font(13.0), PAPER_BORDER,
             );
         }
@@ -333,12 +334,14 @@ fn draw_template_card(
         list_text(ui, second, reason, 13.0, PAPER_GOLD);
     } else {
         let footprint = if sort == TemplateSortMode::ShortageFirst {
-            format!("建材缺 {} 件 · 配件缺 {} 件", row.material_missing, row.fixture_missing)
+            lang::trf("ui.build_templates.lack_construction_materials_items_lack", &[format_args!("{}", row.material_missing), format_args!("{}", row.fixture_missing)])
         } else if sort == TemplateSortMode::MaterialsFirst {
             let total = assets.resources.building_costs(&bp.material_voxels).into_iter().sum::<u32>();
-            format!("建材 {total} 件 · 配件 {} 件", bp.fixtures.len())
+            lang::trf("ui.build_templates.building_materials_items_spare_parts", &[format_args!("{total}"), format_args!("{}", bp.fixtures.len())])
         } else {
-            format!("{}×{} 格 · 配件 {} 件", bp.size.x, bp.size.z, bp.fixtures.len())
+            lang::trf("ui.build_templates.blocks_spare_parts_items", &[format_args!("{}", bp.size.x),
+                        format_args!("{}", bp.size.z),
+                        format_args!("{}", bp.fixtures.len())])
         };
         let secondary = if compact { &footprint } else { &bp.meta.mod_name };
         list_text(ui, second, secondary, 13.0, Color32::from_rgb(185, 212, 223));
@@ -351,10 +354,10 @@ fn draw_template_card(
         if over_delete { ui.painter().rect_filled(hit, 2.0, PAPER_DARK_BORDER); }
         skin::picture(ui, tex, assets, ICON_DELETE, icon_rect);
         if !can_delete && over_delete {
-            del_resp.on_hover_text("滚动至完整显示删除按钮后再操作");
+            del_resp.on_hover_text(lang::tr("ui.build_templates.scroll_full_display_after_deleting"));
             return (false, false);
         }
-        let delete = del_resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("删除此自定义模板");
+        let delete = del_resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(lang::tr("ui.build_templates.remove_custom_template"));
         let deleted = can_delete && crate::ui_build_designer::card_clicked(&delete, scrolled);
         if over_delete || deleted { return (false, deleted); }
     }
@@ -363,9 +366,12 @@ fn draw_template_card(
         ui.strong(&bp.display_name);
         ui.label(&bp.meta.mod_name);
         if bp.meta.is_custom { ui.label(format!("{}.json", bp.id)); }
-        ui.label(format!("尺寸 {} × {} × {}　配件 {} 件", bp.size.x, bp.size.z, bp.size.y, bp.fixtures.len()));
+        ui.label(lang::trf("ui.build_templates.dimensions_spare_parts_items", &[format_args!("{}", bp.size.x),
+                            format_args!("{}", bp.size.z),
+                            format_args!("{}", bp.size.y),
+                            format_args!("{}", bp.fixtures.len())]));
         if row.material_missing > 0 || row.fixture_missing > 0 {
-            ui.colored_label(PAPER_GOLD, format!("还缺建材 {} 件、配件 {} 件", row.material_missing, row.fixture_missing));
+            ui.colored_label(PAPER_GOLD, lang::trf("ui.build_templates.s_still_building_materials_left", &[format_args!("{}", row.material_missing), format_args!("{}", row.fixture_missing)]));
         }
         let required = stock.required(assets, bp);
         for (mat, &cells) in assets.resources.building_materials().zip(&bp.material_voxels) {
@@ -373,15 +379,15 @@ fn draw_template_card(
             if cells == 0 { continue; }
             let offset = cells.min(stock.salvage[i]);
             let name = &assets.resources.building_resource(mat).name;
-            let mut text = format!("{name}  需 {} 件 · 可领 {} 件", required[i], stock.units[i]);
-            if offset > 0 { text.push_str(&format!(" · 余料抵 {offset} 格")); }
+            let mut text = lang::trf("ui.build_templates.yes_items_accessible_items_2", &[format_args!("{name}"), format_args!("{}", required[i]), format_args!("{}", stock.units[i])]);
+            if offset > 0 { text.push_str(&lang::trf("ui.build_templates.residual_balance_blocks", &[format_args!("{offset}")])); }
             let missing = required[i].saturating_sub(stock.units[i]);
             if missing > 0 {
-                ui.colored_label(PAPER_GOLD, format!("{text} · 缺 {missing} 件"));
+                ui.colored_label(PAPER_GOLD, lang::trf("ui.build_templates.missing_items", &[format_args!("{text}"), format_args!("{missing}")]));
             } else { ui.label(text); }
         }
         if !row.req.lines.is_empty() { readiness::details(ui, row.req, stock.fixtures()); }
-        ui.label(locked.unwrap_or("单击放置蓝图，落下前可以旋转或调整地基"));
+        ui.label(locked.unwrap_or(lang::tr("ui.build_templates.click_place_blueprint_rotate_adjust")));
     });
     (locked.is_none() && crate::ui_build_designer::card_clicked(&response, scrolled), false)
 }

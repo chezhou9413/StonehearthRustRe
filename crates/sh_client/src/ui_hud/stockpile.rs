@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod contents;
 mod filters;
 
@@ -62,11 +63,11 @@ impl<'a> Store<'a> {
 fn capacity_label(ui: &mut Ui, store: Store<'_>, world: &GameWorld) {
     let (total, used, reserved, free) = store.capacity(world);
     let (rect, response) = ui.allocate_exact_size(vec2(146.0, 42.0), Sense::hover());
-    skin::caption(ui, rect, Align2::RIGHT_TOP, &format!("已用 {used}/{total} 格"), 17.0, Color32::from_rgb(254, 219, 23));
-    skin::caption(ui, rect, Align2::RIGHT_BOTTOM, &format!("预留 {reserved}　空闲 {free}"), 14.0, Color32::WHITE);
-    let mut tip = format!("已用 {used} 格，预留 {reserved} 格给在途货物或成品，可用 {free} 格。");
+    skin::caption(ui, rect, Align2::RIGHT_TOP, &lang::trf("ui.hud.used_blocks", &[format_args!("{used}"), format_args!("{total}")]), 17.0, Color32::from_rgb(254, 219, 23));
+    skin::caption(ui, rect, Align2::RIGHT_BOTTOM, &lang::trf("ui.hud.retention_free", &[format_args!("{reserved}"), format_args!("{free}")]), 14.0, Color32::WHITE);
+    let mut tip = lang::trf("ui.hud.used_garment_set_aside_goods", &[format_args!("{used}"), format_args!("{reserved}"), format_args!("{free}")]);
     let blocked = total.saturating_sub(used + reserved + free);
-    if blocked > 0 { tip.push_str(&format!("\n另有 {blocked} 格被散货占用或无法站立。")); }
+    if blocked > 0 { tip.push_str(&lang::trf("ui.hud.s_more_occupied_bulk_unable", &[format_args!("{blocked}")])); }
     response.on_hover_text(tip);
 }
 
@@ -79,7 +80,7 @@ fn selected_input(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     if let Some(path) = cat.and_then(|c| c.icon_path.as_deref()) {
         skin::picture(ui, tex, assets, path, icon.shrink(4.0));
     }
-    let text = cat.map_or("未选择", |c| c.display_name.as_str());
+    let text = cat.map_or(lang::tr("ui.hud.selection"), |c| c.display_name.as_str());
     skin::caption(ui, rect.with_min_x(icon.right() + 5.0), Align2::LEFT_CENTER, text, 14.0, Color32::WHITE);
     response.on_hover_text(text);
 }
@@ -91,9 +92,9 @@ fn confirm(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, check: Rec
         let ok = skin_button_variant(ui, tex, assets, "", check.size(), SkinButtonStyle::Green);
         skin::picture(ui, tex, assets, "stonehearth/ui/root/css/images/gui/ok_check.png", check.shrink2(vec2(12.0, 8.0)));
         if tutorial {
-            crate::ui_tutorial::highlight(ui, check, "点击绿勾确认", "用过滤条件选择允许存入堆场的物品类别。", 0.0);
+            crate::ui_tutorial::highlight(ui, check, lang::tr("ui.hud.click_greenlink_confirm"), lang::tr("ui.hud.select_type_item_allowed_stored"), 0.0);
         }
-        if ok.on_hover_text("确认并关闭").clicked() {
+        if ok.on_hover_text(lang::tr("ui.hud.confirm_close")).clicked() {
             actions.clear_selection = true;
             actions.submenu_select = true;
         }
@@ -112,7 +113,7 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
         Store::Box(f, _) => assets.catalog.get(&f.uri).map_or_else(|| f.uri.clone(), |entry| entry.display_name.clone()),
     };
     if single && own {
-        title.push_str(&format!("（{}）", selected.map_or("未选择", |cat| cat.display_name.as_str())));
+        title.push_str(&format!("（{}）", selected.map_or(lang::tr("ui.hud.selection"), |cat| cat.display_name.as_str())));
     }
     let (_, _, dock) = crate::ui_menu::dock_geometry(ctx.screen_rect());
     let top = (ctx.available_rect().height() - 515.0 - 116.0 * dock).clamp(0.0, 200.0);
@@ -130,7 +131,7 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                         if let Store::Zone(zone) = store {
                             //按当前仓库编号隔离移除按钮，避免切换仓库时误删另一处堆场。
                             ui.push_id(store.key(), |ui| {
-                                if skin_button_variant(ui, tex, assets, "移除仓储区", vec2(116.0, 41.0), SkinButtonStyle::Warn).clicked() {
+                                if skin_button_variant(ui, tex, assets, lang::tr("ui.hud.remove_storage_area"), vec2(116.0, 41.0), SkinButtonStyle::Warn).clicked() {
                                     actions.remove_stockpile_zone = Some(zone.id);
                                     actions.clear_selection = true;
                                 }
@@ -138,7 +139,7 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                         } else if single {
                             selected_input(ui, tex, assets, selected);
                         }
-                        for (contents, label) in [(false, "过滤条件"), (true, "库存")] {
+                        for (contents, label) in [(false, lang::tr("ui.hud.filter_conditions")), (true, lang::tr("ui.hud.inventory_2"))] {
                             if skin_tab(ui, tex, assets, label, vec2(88.0, 41.0), state.stockpile_contents == contents).clicked() {
                                 state.stockpile_contents = contents;
                                 actions.small_click = true;
@@ -146,7 +147,7 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                         }
                     } else {
                         let is_shelf = store.container().is_some() && world.is_sale_shelf(store.id());
-                        ui.label(if is_shelf { "选购商品" } else { "其他城镇的库存" });
+                        ui.label(if is_shelf { lang::tr("ui.hud.selecting_commodities") } else { lang::tr("ui.hud.stock_other_towns") });
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| capacity_label(ui, store, world));
                 });

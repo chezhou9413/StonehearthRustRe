@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -22,11 +23,11 @@ pub type Ranks = [u8; DIAGNOSES.len()];
 pub(super) fn cures(value: &Value) -> Result<Ranks> {
     let mut ranks = [0; DIAGNOSES.len()];
     if value.is_null() { return Ok(ranks); }
-    for (name, rank) in value.as_object().ok_or_else(|| AssetError::Definition("治疗类别必须是对象".into()))? {
+    for (name, rank) in value.as_object().ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.type_treatment_must_target").into()))? {
         let i = DIAGNOSES.iter().position(|&key| key == name)
-            .ok_or_else(|| AssetError::Definition(format!("未知的治疗类别 {name}")))?;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.unknown_type_treatment", &[format_args!("{name}")])))?;
         ranks[i] = rank.as_u64().and_then(|n| u8::try_from(n).ok())
-            .ok_or_else(|| AssetError::Definition(format!("{name} 的净化等级须为 0 至 255 的整数")))?;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.level_purification_shall_integers", &[format_args!("{name}")])))?;
     }
     Ok(ranks)
 }
@@ -44,7 +45,7 @@ pub struct Magic {
 impl Magic {
     //同一职业的下一档技能替换上一档。
     pub(super) fn read(data: &Value) -> Result<Self> {
-        let invalid = || AssetError::Definition("床旁治疗需要有效的治疗次数、恢复量和冷却时间".into());
+        let invalid = || AssetError::Definition(lang::tr("assets.vanilla.bedside_treatment_requires_effective_treatment").into());
         let amount = |key: &str| data[key].as_f64().map(|n| n as f32)
             .filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(invalid);
         Ok(Self {
@@ -71,13 +72,13 @@ impl Dose {
         let mut dose = Self::default();
         for data in [base, row] {
             if let Some(priority) = data.get("special_priority") {
-                dose.priority = Some(priority.as_f64().ok_or_else(|| AssetError::Definition("用药优先级必须是数值".into()))?
+                dose.priority = Some(priority.as_f64().ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.priority_drug_must_value").into()))?
                     .clamp(-1.0, 1.0) as f32);
             }
             if let Some(effects) = data["applies_effects"].as_object() {
                 for (uri, probability) in effects {
                     let p = probability.as_f64().filter(|v| (0.0..=1.0).contains(v))
-                        .ok_or_else(|| AssetError::Definition(format!("用药后 {uri} 的概率必须在 0 至 1 之间")))?;
+                        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.after_medicine_probability_must_between", &[format_args!("{uri}")])))?;
                     dose.effects.insert(uri.clone(), p as f32);
                 }
             }
@@ -134,9 +135,9 @@ impl Rules {
         let health = &data["constants"]["health"];
         let healing = &data["constants"]["healing"];
         let time = |v: &Value| v.as_str().and_then(parse_duration_hours).filter(|v| v.is_finite() && *v > 0.0)
-            .ok_or_else(|| AssetError::Definition(format!("医疗间隔 {v} 无效")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.medical_interval_invalid", &[format_args!("{v}")])));
         let positive = |doc: &Value, key: &str| doc[key].as_f64().map(|n| n as f32)
-            .filter(|v| v.is_finite() && *v > 0.0).ok_or_else(|| AssetError::Definition(format!("医疗常量 {key} 必须为正数")));
+            .filter(|v| v.is_finite() && *v > 0.0).ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.medical_constant_positive", &[format_args!("{key}")])));
         let mut priorities = [0.0; DIAGNOSES.len()];
         for (i, key) in DIAGNOSES.iter().enumerate() {
             priorities[i] = positive(&healing["SPECIAL_ATTENTION_CONDITIONS"], key)?;
@@ -144,20 +145,20 @@ impl Rules {
         let mut hp_limits = [0.0; 3];
         for (i, uri) in source.modes.iter().enumerate() {
             hp_limits[i] = positive(&load(uri)?, "max_percent_health_redux")? / 100.0;
-            if hp_limits[i] > 1.0 { return Err(AssetError::Definition(format!("{uri} 的生命上限损失超过 100%"))); }
+            if hp_limits[i] > 1.0 { return Err(AssetError::Definition(lang::trf("assets.vanilla.i_ve_lost_more_than", &[format_args!("{uri}")]))); }
         }
         let factors = serde_json::from_value(healing["healing_item_factors"].clone())
-            .map_err(|e| AssetError::Definition(format!("医疗选药权重无效，{e}")))?;
+            .map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.medical_choice_weight_valid", &[format_args!("{e}")])))?;
         let conditions = source.conditions.iter().map(|(uri, name)| {
             let mut ailment = Ailment::read(uri, name, &load(uri)?, source)?;
             ailment.icon = registry.resolve_uri(&ailment.icon, "")?;
             if let Some(a) = &ailment.appearance {
                 for path in a.human.iter().chain([&a.rabbit, &a.orc]) {
-                    if !vfs.contains_file(path) { return Err(AssetError::Definition(format!("{uri} 缺少材质 {path}"))); }
+                    if !vfs.contains_file(path) { return Err(AssetError::Definition(lang::trf("assets.vanilla.lack_material", &[format_args!("{uri}"), format_args!("{path}")]))); }
                 }
             }
             if ailment.category == UNDEAD && ailment.duration.is_none() {
-                return Err(AssetError::Definition(format!("{uri} 需要配置感染时间")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.we_need_configure_time_infection", &[format_args!("{uri}")])));
             }
             Ok(ailment)
         }).collect::<Result<Vec<_>>>()?;

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use sh_assets::native::Point;
 use sh_mod_api::{Call, WORK_ABORT, WORK_GOTO, WORK_MOVE};
@@ -46,7 +47,7 @@ impl Transition {
     pub fn accepts(&self, w: &GameWorld) -> bool {
         if self.abort { return false; }
         if self.moved && self.next == w.resources.mod_work[self.slot].steps.len() {
-            log::error!("工作 {} 已结束，移动需要指定后续步骤", w.resources.native.hooks(Point::Work)[self.slot].def.id);
+            log::error!("{}", lang::trf("mods.steps.work_s_over_move_will", &[format_args!("{}", w.resources.native.hooks(Point::Work)[self.slot].def.id)]));
             return false;
         }
         true

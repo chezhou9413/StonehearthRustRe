@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::ui::SelectedTarget;
 use crate::ui_hud::skin;
 use egui::{Align2, Color32, CursorIcon, Rect, Sense, Ui};
@@ -12,30 +13,33 @@ impl RecipeView<'_> {
     {
         let job = self.world.job_display_name(self.owner, recipe.job);
         let requirement = super::level_requirement(recipe.min_level);
-        let label = if self.staff == 0 { format!("缺少{job}，{requirement}") }
-            else { format!("{job} {requirement}　　本城 {} 人，最高 {} 级", self.staff, self.level) };
+        let label = if self.staff == 0 { lang::trf("ui.workshop.missing_3", &[format_args!("{job}"), format_args!("{requirement}")]) }
+            else { lang::trf("ui.workshop.city_people_highest_levels_2", &[format_args!("{job}"),
+                            format_args!("{requirement}"),
+                            format_args!("{}", self.staff),
+                            format_args!("{}", self.level)]) };
         let slot = Rect::from_min_max(rect.left_center(), rect.max);
         skin::fitted_caption(ui, slot, Align2::LEFT_CENTER, &label, 16.0, 12.0, ink);
         let response = ui.interact(slot, ui.id().with(("craft_workers", &recipe.id)), Sense::click());
         if !response.hovered() && !response.clicked() { return None; }
         let workers = self.sources.craft_workers(self.world, recipe);
         let Some(&(first, _)) = workers.first() else {
-            response.on_hover_text(format!("在居民名册里委任一名{job}"));
+            response.on_hover_text(lang::trf("ui.workshop.one_names_list_hearthlings", &[format_args!("{job}")]));
             return None;
         };
         let clicked = response.clicked();
         response.on_hover_cursor(CursorIcon::PointingHand).on_hover_ui(|ui| {
-            ui.strong(format!("{} · 新开一批", recipe.name));
+            ui.strong(lang::trf("ui.workshop.new_batch", &[format_args!("{}", recipe.name)]));
             if self.world.workshops[self.job.index()].paused(self.owner) {
-                ui.colored_label(Color32::LIGHT_RED, "工坊已暂停，恢复后才会派工");
+                ui.colored_label(Color32::LIGHT_RED, lang::tr("ui.workshop.workshop_suspended_we_will_send"));
             }
             let variable = recipe.produces.first().is_some_and(|&(id, _)| self.world.resources.get(id).meta.variable_quality);
             for &(c, readiness) in workers.iter().take(5) {
                 ui.separator();
                 self.worker_line(ui, recipe, c, readiness, variable);
             }
-            if workers.len() > 5 { ui.weak(format!("另有 {} 人可在名册查看", workers.len() - 5)); }
-            ui.weak(format!("点击定位{}。按当前状态估算，工时不含备料和送货。", first.name));
+            if workers.len() > 5 { ui.weak(lang::trf("ui.workshop.s_more_s_roster", &[format_args!("{}", workers.len() - 5)])); }
+            ui.weak(lang::trf("ui.workshop.click_locate_based_current_status", &[format_args!("{}", first.name)]));
         });
         clicked.then_some(RequirementLink::Pickup(first.cell_pos(), Some(SelectedTarget::Citizen(first.id))))
     }
@@ -44,42 +48,43 @@ impl RecipeView<'_> {
     fn worker_line(&self, ui: &mut Ui, recipe: &ResolvedRecipe, c: &Citizen, state: CraftReadiness, variable: bool) {
         use CraftReadiness::*;
         let reason = match state {
-            Ready if recipe.workshop_uri.is_none() => "无需工位，原料可取",
-            Ready => "有空闲工位，原料可取",
-            Preparing => "可达工位已有工匠备料",
-            Busy => "可达工位已占用",
-            NoSupply => "可领取原料不足一批",
-            NoBench => "暂无可达工位",
-            Disabled => "本职工作已停用",
-            Incapacitated => "暂时无法工作",
-            UnderLevel => "等级不足",
-            Borrowed => "已借调到其他城镇",
-            Departing => "准备远征",
+            Ready if recipe.workshop_uri.is_none() => lang::tr("ui.workshop.s_necessary_s_good_raw"),
+            Ready => lang::tr("ui.workshop.s_good_have_spare_space"),
+            Preparing => lang::tr("ui.workshop.s_supply_craftsmen_point_where"),
+            Busy => lang::tr("ui.workshop.workspace_occupied"),
+            NoSupply => lang::tr("ui.workshop.less_than_batch_raw_materials"),
+            NoBench => lang::tr("ui.workshop.i_t_get_job"),
+            Disabled => lang::tr("ui.workshop.job_disabled"),
+            Incapacitated => lang::tr("ui.workshop.i_t_work_now"),
+            UnderLevel => lang::tr("ui.workshop.level_too_low"),
+            Borrowed => lang::tr("ui.workshop.seconded_other_towns"),
+            Departing => lang::tr("ui.workshop.prepare_expedition"),
         };
         let color = match state {
             Ready => Color32::LIGHT_GREEN,
             Preparing | Busy => Color32::GOLD,
             _ => Color32::LIGHT_RED,
         };
-        ui.colored_label(color, format!("{}　{} 级　{reason}", c.name, c.job_level));
+        ui.colored_label(color, lang::trf("ui.workshop.levels", &[format_args!("{}", c.name), format_args!("{}", c.job_level), format_args!("{reason}")]));
         if matches!(state, UnderLevel | Borrowed | Departing | Incapacitated) { return; }
         let world = self.world;
         let minutes = recipe.duration_for(c, world) * 60.0 / sh_sim::calendar::SIM_SECONDS_PER_HOUR;
         let xp = if world.job_can_level(c) {
             let gain = world.craft_item_experience(c, recipe);
             let level_up = c.job_xp + gain >= c.xp_to_next_level(&world.resources) as f32;
-            format!("首件 +{gain:.1} 经验{}", if level_up { "，可升级" } else { "" })
+            lang::trf("ui.workshop.first_experience", &[format_args!("{gain:.1}"),
+                        format_args!("{}", if level_up { lang::tr("ui.workshop.upgraded") } else { "" })])
         } else if world.job_definition(c.owner, c.job).is_some_and(|d| d.no_levels) {
-            "该职业无等级".to_owned()
-        } else { "已满级".to_owned() };
-        ui.label(format!("新开一批需 {minutes:.1} 游戏分钟　{xp}"));
+            lang::tr("ui.workshop.rank_profession").to_owned()
+        } else { lang::tr("ui.workshop.full").to_owned() };
+        ui.label(lang::trf("ui.workshop.new_needs_game_minutes", &[format_args!("{minutes:.1}"), format_args!("{xp}")]));
         if variable {
             let chances = world.craft_quality_chances(c, recipe.min_level, recipe.source_id);
             let tiers = chances.iter().enumerate().skip(1).filter(|(_, p)| **p > 0.0)
                 .map(|(i, p)| format!("{} {:.1}%", ItemQuality::from_u8(i as u8 + 1).label(), p * 100.0))
                 .collect::<Vec<_>>();
-            if tiers.is_empty() { ui.weak("主产物仅有普通品质"); }
-            else { ui.weak(format!("主产物　{}", tiers.join("　"))); }
+            if tiers.is_empty() { ui.weak(lang::tr("ui.workshop.main_product_ordinary_quality")); }
+            else { ui.weak(lang::trf("ui.workshop.main_product", &[format_args!("{}", tiers.join("　"))])); }
         }
     }
 }

@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::{BrushCache, BuildMaterial, BuildVoxelKind, load_brush_qb, localize_brush_name, parse_hex_srgb, resolve_template_i18n};
 use crate::{error::{AssetError, Result}, manifest::ModRegistry, vfs::ModVfs};
 use serde::{Deserialize, Deserializer, de::{IgnoredAny, MapAccess, Visitor}};
@@ -17,7 +18,7 @@ impl<'de> Deserialize<'de> for Keys {
 
             //指出错误的色板字段需要使用对象。
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("以画刷标识为键的对象")
+                f.write_str(lang::tr("assets.building_template.object_painting_mark"))
             }
 
             //读取每个源文件实际声明的顺序。
@@ -92,7 +93,7 @@ impl BrushCatalog {
             let Some(groups) = doc[section].as_object() else { continue };
             for tag in groups.keys() {
                 if tag != "-no material-" && !rules.iter().any(|r| &r.tag == tag) {
-                    return Err(AssetError::Definition(format!("建筑画刷 {section} 引用了未登记的建材 {tag}")));
+                    return Err(AssetError::Definition(lang::trf("assets.building_template.building_brushes_unregistered_building_materials", &[format_args!("{section}"), format_args!("{tag}")])));
                 }
             }
         }
@@ -135,7 +136,7 @@ impl BrushCatalog {
                 let color_srgb = parse_hex_srgb(uri);
                 if color_srgb.is_none() && !self.cache.models.contains_key(uri) {
                     let model = load_brush_qb(vfs, registry, uri)
-                        .map_err(|e| AssetError::Definition(format!("读取建筑画刷 {uri} 失败，{e}")))?;
+                        .map_err(|e| AssetError::Definition(lang::trf("assets.building_template.read_architectural_brushes_failed", &[format_args!("{uri}"), format_args!("{e}")])))?;
                     self.cache.models.insert(uri.clone(), Some(std::sync::Arc::new(model)));
                 }
                 if section == "roof" && color_srgb.is_none() && !self.cache.roof_grids.contains_key(uri) {
@@ -148,7 +149,7 @@ impl BrushCatalog {
                 let key = uri.to_ascii_lowercase();
                 if meta["type"] == "flat" { self.cache.flat_roofs.insert(key.clone()); }
                 if self.cache.materials.insert(key, material).is_some_and(|old| old != material) {
-                    return Err(AssetError::Definition(format!("建筑画刷 {uri} 同时属于多种建材，请为每种建材使用独立的画刷标识")));
+                    return Err(AssetError::Definition(lang::trf("assets.building_template.building_brushes_each_building_materials", &[format_args!("{uri}")])));
                 }
                 result.push(BrushDef { uri: uri.clone(), display_name, icon_path, color_srgb });
             }

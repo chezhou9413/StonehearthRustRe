@@ -1,0 +1,58 @@
+{
+  "info": {
+    "description": "项目的基础物品、建筑选材、工坊、搬运规则和城镇事件。扩展可通过清单补丁或原生 DLL 调整这些内容。",
+    "name": "Stonehearth Rust 核心玩法"
+  },
+  "rust": {
+    "data": {
+      "amberstone": {
+        "amber_frosttail": "琥珀·霜尾",
+        "basket_carrots": "胡萝卜篮",
+        "heirbloom_fiber": "传家花纤维",
+        "light_bandage": "轻型绷带",
+        "small_healing_tonic": "小型治疗药水",
+        "wooden_door": "木门",
+        "carrots_night_visitor": "夜访者的胡萝卜",
+        "vegetables_hooded_traveler": "兜帽旅者的蔬菜",
+        "rebuilding_our_home": "重建家园",
+        "tend_wounded": "救治伤者",
+        "help_refugees": "救助逃亡者",
+        "amber_fuzzear": "琥珀·绒耳"
+      },
+      "building": {
+        "building_components": "建筑构件",
+        "decorations_lighting": "装饰与照明",
+        "doors": "门",
+        "furniture": "家具",
+        "furniture_workshops": "家具与工坊",
+        "storage": "储物",
+        "window": "窗户",
+        "windows": "窗",
+        "workshops": "工坊",
+        "doors_gates": "门和大门",
+        "decorations": "装饰"
+      },
+      "orc_war": {
+        "blue_gong_camp_goblin_guards": "蓝锣营地 · 哥布林护卫",
+        "green_gong_camp_kobold_scouts": "绿锣营地 · 狗头人斥候",
+        "purple_gong_camp_orc_knights": "紫锣营地 · 兽人骑士",
+        "red_gong_camp_ogres": "红锣营地 · 食人魔",
+        "old_khan_war_camp": "老可汗战酋营地"
+      },
+      "resources": {
+        "basket_carrots": "胡萝卜篮",
+        "berries": "浆果",
+        "sheaf_wheat": "小麦捆",
+        "stone": "石料",
+        "wood": "木材",
+        "fiber": "纤维",
+        "basket_turnips": "萝卜篮",
+        "basket_pumpkins": "南瓜篮",
+        "basket_corn": "玉米篮"
+      },
+      "tower_test": {
+        "redridge_ten_story_tower": "赤脊十层炮楼"
+      }
+    }
+  }
+}

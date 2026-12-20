@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 mod enemies;
 mod visits;
 use serde::{Deserialize, Serialize};
@@ -16,14 +17,14 @@ impl Citizen {
             crate::CitizenRace::Human | crate::CitizenRace::Orc => {
                 if crate::HumanAppearanceSpec::decode(self.appearance_id).is_female { spell.female.end } else { spell.male.end }
             }
-            crate::CitizenRace::Construct => unreachable!("构装体不能担任牧师"),
+            crate::CitizenRace::Construct => unreachable!("{}", lang::tr("sim.world_gameplay.t_priest")),
         }
     }
 
     //生效后仍然播放动作末段，界面不再显示待完成的治疗。
     pub fn cleric_recovering(&self, resources: &sh_assets::defs::ResourceCatalog) -> bool {
         self.anim_state == AnimState::ClericCast && matches!(self.task, CitizenTask::ClericCare { casting: true, .. })
-            && self.anim_time >= resources.vanilla.as_ref().expect("牧师需要治疗规则").constants.cleric_spell.active
+            && self.anim_time >= resources.vanilla.as_ref().expect_text("sim.world_gameplay.priest_needs_treatment_rules").constants.cleric_spell.active
     }
 
     //治疗生效后播放收势，界面只跟踪下一次尚未生效的治疗。
@@ -46,7 +47,7 @@ impl Citizen {
     //面板与结算使用同一件主手，治疗量在合并同情心后取整。
     pub fn cleric_treatment(&self, world: &GameWorld) -> Option<HealingItem> {
         let mut item = self.healing_item(world)?;
-        let constants = &world.resources.vanilla.as_ref().expect("牧师需要治疗规则").constants;
+        let constants = &world.resources.vanilla.as_ref().expect_text("sim.world_gameplay.priest_needs_treatment_rules").constants;
         item.amount = (item.amount + self.compassion(world) * constants.healing.compassion_factor).round();
         Some(item)
     }
@@ -135,7 +136,7 @@ impl GameWorld {
                 self.citizens[i].cleric.patient = None;
                 continue;
             }
-            let sight = self.resources.vanilla.as_ref().expect("牧师需要治疗规则").constants.healing.sight_sq.sqrt();
+            let sight = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.priest_needs_treatment_rules").constants.healing.sight_sq.sqrt();
             query(self, i, sight, &mut nearby);
             self.choose_cleric_visit(i, &nearby);
         }
@@ -158,7 +159,7 @@ impl GameWorld {
         nearby: &[usize]) {
         let c = &self.citizens[i];
         let (source, pos) = (c.id, c.pos);
-        let sight_sq = self.resources.vanilla.as_ref().expect("职业光环需要视野参数").constants.battle.sight_sq;
+        let sight_sq = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.professional_halo_requires_visual_parameters").constants.battle.sight_sq;
         let mut pulse = false;
         for &j in nearby {
             let target = &self.citizens[j];
@@ -204,7 +205,7 @@ impl GameWorld {
     //远程施法按战斗治疗事件给经验，床旁使用药品另按护理事件结算。
     fn heal_citizen(&mut self, i: usize, j: usize) {
         let c = &self.citizens[i];
-        let amount = c.cleric_treatment(self).expect("治疗生效前已检查主手").amount;
+        let amount = c.cleric_treatment(self).expect_text("sim.world_gameplay.master_examined_before_treatment_came").amount;
         let p = &mut self.citizens[j];
         let target = p.id;
         let owner = p.owner;

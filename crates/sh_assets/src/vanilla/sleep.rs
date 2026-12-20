@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -64,26 +65,26 @@ impl RescueRules {
     //安置和苏醒的生命值以最大生命的比例表示，苏醒不能降低安置时的生命。
     fn validate(&self) -> Result<()> {
         if self.camp_radius < 1 {
-            return Err(AssetError::Definition("救援的营地安置半径必须至少为一格".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.rescue_camp_must_have_least").into()));
         }
         let t = self.triage;
         if !(0.0..=1.0).contains(&t.revival_guts_ratio)
             || [t.near_revival_base, t.near_revival_level_weight, t.standard_base, t.standard_level_weight]
                 .iter().any(|v| !v.is_finite() || *v < 0.0) {
-            return Err(AssetError::Definition("接诊的意志比例必须在零到一之间，权重须为非负有限数".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.proportion_will_admitted_must_between").into()));
         }
         let rates = [self.fall_seconds, self.pickup_seconds, self.putdown_seconds, self.bed_seconds,
             self.own_bed_guts_per_hour, self.other_bed_guts_per_hour, self.ground_guts_per_hour];
         if [self.guts_loss_on_collapse, self.guts_loss_per_hour, self.survivalist_guts_loss, self.guts_on_rescue]
             .iter().any(|v| !v.is_finite() || *v < 0.0) {
-            return Err(AssetError::Definition("倒地、等待救援和安置时的意志变化量不能为负".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.amount_will_change_when_falling").into()));
         }
         if rates.iter().any(|n| !n.is_finite() || *n <= 0.0) {
-            return Err(AssetError::Definition("救援动作时长和恢复速度必须为正数".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.rescue_operation_must_positive_length").into()));
         }
         if self.stabilized_health <= 0.0 || ![self.bed_wake_health, self.ground_wake_health].iter()
             .all(|n| (self.stabilized_health..=1.0).contains(n)) {
-            return Err(AssetError::Definition("救援生命比例须满足 0 < 安置 ≤ 苏醒 ≤ 1".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.rescue_life_ratio_must_meet").into()));
         }
         Ok(())
     }
@@ -135,7 +136,7 @@ pub struct SleepRules {
 
 //仅支持线性勤勉公式，避免在派工时解释表达式。
 fn duration_coefficients(doc: &Value) -> Result<[f32; 3]> {
-    let error = || AssetError::Definition("sleep_duration 需要“基础分钟数 - 系数 * diligence”和正的 min".into());
+    let error = || AssetError::Definition(lang::tr("assets.vanilla.sleep_duration_requires_basic_minutes").into());
     let equation = doc["equation"].as_str().ok_or_else(error)?;
     let parts: Vec<_> = equation.split_whitespace().collect();
     let [base, "-", cost, "*", "diligence"] = parts.as_slice() else { return Err(error()); };
@@ -151,14 +152,14 @@ impl SleepRules {
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, c: &Value, human: &Value) -> Result<Self> {
         let behavior: SleepBehavior = registry.definition(vfs, "sh_core:sleep")?;
         let t: SleepThresholds = serde_json::from_value(c["sleep"].clone())
-            .map_err(|err| AssetError::Definition(format!("sleep 常量无效，{err}")))?;
+            .map_err(|err| AssetError::Definition(lang::trf("assets.vanilla.sleep_constant_invalid", &[format_args!("{err}")])))?;
         let attrs = &human["components"]["stonehearth:attributes"];
         let initial = &human["components"]["stonehearth:expendable_resources"]["resources"]["sleepiness"]["initial_value"];
         let owl = registry.load_merged_json(vfs, "stonehearth:traits:night_owl")?;
         let groggy = registry.load_merged_json(vfs, "stonehearth:buffs:groggy")?;
         let number = |doc: &Value, key: &str| doc.pointer(key).and_then(Value::as_f64)
             .map(|v| v as f32).filter(|v| v.is_finite())
-            .ok_or_else(|| AssetError::Definition(format!("睡眠规则缺少有效数值 {key}")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.sleep_rule_lacks_valid_value", &[format_args!("{key}")])));
         let mut rescue: RescueRules = registry.definition(vfs, "sh_core:rescue")?;
         //配对剪辑使用相同的帧数，模拟按实际放下动作结束时刻交接伤员。
         let duration = |name: &str| super::jobs::animation_seconds(vfs, registry,
@@ -177,16 +178,16 @@ impl SleepRules {
         let maximum = number(attrs, "/max_sleepiness/value")?;
         let max_guts = number(attrs, "/max_guts/value")?;
         if max_guts < 1.0 {
-            return Err(AssetError::Definition("居民 max_guts 不能小于倒地时保留的 1 点意志".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.resident_max_guts_cannot_less").into()));
         }
         let rest_when_injured = number(c, "/health/REST_WHEN_INJURED_PERCENTAGE")?;
         let stop_resting = number(c, "/health/STOP_RESTING_PERCENTAGE")?;
         if rest_when_injured <= 0.0 || rest_when_injured >= stop_resting || stop_resting > 1.0 {
-            return Err(AssetError::Definition("休养的生命比例须满足 0 < 开始休养 < 结束休养 ≤ 1".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.rest_recuperation_rate_must_start").into()));
         }
         let groggy_hours = groggy["duration"].as_str().and_then(super::constants::parse_duration_hours)
             .filter(|h| h.is_finite() && *h > 0.0)
-            .ok_or_else(|| AssetError::Definition("groggy 持续时间无效".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.groggy_duration_invalid").into()))?;
         if minimum < 0.0 || minimum.fract() != 0.0 || upper.fract() != 0.0 || upper < minimum || upper > maximum
             || t.min_sleepiness_to_sleep >= maximum || t.min_sleepiness_to_sleep_on_ground > maximum
             || t.min_sleepiness_to_sleep_on_ground < t.min_sleepiness_to_sleep
@@ -194,7 +195,7 @@ impl SleepRules {
             || t.tired_thought_threshold > t.fatigued_thought_threshold || t.nearby_bed_radius < 0
             || t.hourly_sleepiness < 0.0 || t.sleep_on_ground_duration_multiplier <= 0.0 || t.pet_sleep_duration <= 0.0
             || !(0.0..24.0).contains(&t.bedtime_start_hour) || !(0.0..24.0).contains(&t.bedtime_end_hour) {
-            return Err(AssetError::Definition("睡眠阈值、作息或时长无效".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.sleep_threshold_break_length_invalid").into()));
         }
         Ok(Self {
             rescue,
@@ -256,6 +257,6 @@ impl ResourceCatalog {
 
     //从已编译的本体内容读取睡眠规则。
     pub fn sleep_rules(&self) -> &SleepRules {
-        &self.vanilla.as_ref().expect("睡眠规则尚未编译").constants.sleep
+        &self.vanilla.as_ref().expect_text("assets.vanilla.sleep_rules_compiled_yet").constants.sleep
     }
 }

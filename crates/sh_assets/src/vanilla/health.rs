@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -35,7 +36,7 @@ impl CareClips {
         if let Some(frame) = fiddle.pointer("/tracks/animation/response_frame") {
             treatment.end = frame.as_u64().map(|n| n as f32 / crate::rig::FRAMES_PER_SECOND)
                 .filter(|s| *s > 0.0 && *s <= treatment.end)
-                .ok_or_else(|| AssetError::Definition(format!("{rig} 的包扎响应帧超出动作长度")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.package_response_frame_beyond_action", &[format_args!("{rig}")])))?;
         }
         let survey = JobClip::from_effect(vfs, registry, dir, &effect("idle_look_around")?)?;
         Ok(Self { treatment, survey, despair: JobClip::from_effect(vfs, registry, dir, &effect("idle_despair")?)? })
@@ -83,19 +84,19 @@ impl HealthRules {
         let limits = behavior.pain_limits;
         if min == 0 || min > max || behavior.despair_repetitions == 0
             || limits[0] <= 0.0 || limits[3] > 1.0 || !limits.windows(2).all(|s| s[0] < s[1]) {
-            return Err(AssetError::Definition("sh_core:health 的恢复间隔、疼痛分段或待机次数无效".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.sh_core_health_invalid_recovery").into()));
         }
         let buff = |name: &str| -> Result<_> {
             let uri = format!("stonehearth:buffs:{name}");
             let doc = registry.load_merged_json(vfs, &uri)?;
             let base = registry.resolve_uri(&uri, "")?;
-            let icon = doc["icon"].as_str().ok_or_else(|| AssetError::Definition(format!("{uri} 缺少图标")))?;
+            let icon = doc["icon"].as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_icon_2", &[format_args!("{uri}")])))?;
             let path = registry.resolve_uri(icon, &registry.entity_json_path(&base))?;
             Ok((doc, path))
         };
         let number = |doc: &Value, path: &str| doc.pointer(path).and_then(Value::as_f64)
             .map(|n| n as f32).filter(|n| n.is_finite() && *n >= 0.0)
-            .ok_or_else(|| AssetError::Definition(format!("健康规则 {path} 需要非负有限数")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.health_rules_non_negative_limit", &[format_args!("{path}")])));
         let (injured, injured_icon) = buff("injured")?;
         let (severe, severe_icon) = buff("severely_injured")?;
         let (bed, resting) = buff("bed_ridden")?;
@@ -104,17 +105,17 @@ impl HealthRules {
         let special = behavior.special_care.as_ref().map(|data| super::medicine::Rules::load(vfs, registry, data)).transpose()?;
         let treatment_hours = constants["health"]["RECENTLY_TREATED_DURATION"].as_str()
             .and_then(parse_duration_hours).filter(|t| t.is_finite() && *t >= 0.0)
-            .ok_or_else(|| AssetError::Definition("RECENTLY_TREATED_DURATION 用药间隔无效".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.receently_trated_duration_valid_drug").into()))?;
         let severe_ratio = number(constants, "/health/SEVERELY_INJURED_PERCENTAGE")?;
         let alert_ratio = number(constants, "/health/INJURED_PERCENTAGE")?;
         if alert_ratio > 1.0 {
-            return Err(AssetError::Definition("健康预警比例不能超过 1".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.health_early_warning_rate_cannot").into()));
         }
         let despair = number(constants, "/weights/idle/DESPAIR")?;
         let total = despair + number(constants, "/weights/idle/WANDER_WHEN_BORED")?
             + number(constants, "/weights/idle/WEIGHTED")?;
         if severe_ratio >= injury || total <= 0.0 {
-            return Err(AssetError::Definition("重伤界线必须低于卧床界线，待机总权重须为正数".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.serious_injury_line_must_lower").into()));
         }
         Ok(Self {
             treatment_hours: special.as_ref().map_or(treatment_hours, |r| r.treated_hours),
@@ -138,7 +139,7 @@ impl HealthRules {
         for key in &self.behavior.pain_thoughts {
             let thought = catalog.find_thought(key).map(|id| catalog.get_thought(id));
             if !thought.is_some_and(|t| t.category == "stonehearth:thoughts:health" && t.mutually_exclusive) {
-                return Err(AssetError::Definition(format!("sh_core:health 的 {key} 必须是有效且互斥的健康想法")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.sh_core_health_s_must", &[format_args!("{key}")])));
             }
         }
         Ok(())

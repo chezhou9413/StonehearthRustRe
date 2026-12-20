@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::{FlightSpec, JobClip, ProjectileKind};
 use crate::defs::{ResourceCatalog, ResourceId};
 use crate::error::{AssetError, Result};
@@ -40,10 +41,10 @@ impl RangedWeapon {
             if !matches!(eq.slot.as_str(), "mainhand" | "weapon") { continue; }
             let doc = registry.load_merged_json(vfs, &item.uri)?;
             let Some(data) = doc["entity_data"].get("sh_core:ranged_attack") else { continue };
-            let invalid = |why: &str| AssetError::Definition(format!("{} 的远程攻击无效，{why}", item.uri));
+            let invalid = |why: &str| AssetError::Definition(lang::trf("assets.vanilla.long_range_attack_invalid", &[format_args!("{}", item.uri), format_args!("{why}")]));
             let spec: Attack = serde_json::from_value(data.clone()).map_err(|e| invalid(&e.to_string()))?;
             if !(0.0..=1.0).contains(&spec.pierce) || eq.range <= 0.0 || eq.base_damage <= 0.0 {
-                return Err(invalid("穿甲比例须在 0 到 1 之间，伤害与射程必须为正"));
+                return Err(invalid(lang::tr("assets.vanilla.armour_piercing_ratio_must_between")));
             }
             for path in [&spec.effect, &spec.impact, &spec.projectile] {
                 registry.load_merged_json(vfs, path)?;
@@ -54,11 +55,11 @@ impl RangedWeapon {
             for frame in spec.active_frames {
                 let at = frame as f32 / crate::rig::FRAMES_PER_SECOND;
                 if at <= release.last().copied().unwrap_or(0.0) || at > end {
-                    return Err(invalid("出手帧必须逐个递增，并在动作时长内"));
+                    return Err(invalid(lang::tr("assets.vanilla.frame_must_incremental_within_time")));
                 }
                 release.push(at);
             }
-            if release.is_empty() { return Err(invalid("缺少出手帧")); }
+            if release.is_empty() { return Err(invalid(lang::tr("assets.vanilla.lack_frame"))); }
             flight.kind = ProjectileKind::Weapon(item.id);
             weapons.insert(item.id, Self {
                 item: item.id, flight, projectile: spec.projectile, clip: JobClip { path, end },

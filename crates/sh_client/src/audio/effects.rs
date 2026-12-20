@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -182,7 +183,7 @@ fn animation_period(assets: &AssetDatabase, cue: Cue, effect: &str, animation: &
         match sh_assets::vanilla::recipes::work::animation_uri(assets, effect, file, "male") {
             Ok(path) => path,
             Err(err) => {
-                log::warn!("工作效果 {effect} 无法解析动作 {file}，原因是 {err}");
+                log::warn!("{}", lang::trf("client.audio.job_effects_could_parse_action", &[format_args!("{effect}"), format_args!("{file}"), format_args!("{err}")]));
                 return None;
             }
         }
@@ -195,7 +196,7 @@ fn animation_period(assets: &AssetDatabase, cue: Cue, effect: &str, animation: &
             (seconds.is_finite() && seconds > 0.0).then_some(seconds)
         }
         Err(err) => {
-            log::warn!("无法读取制作动作时长 {path}，原因是 {err}");
+            log::warn!("{}", lang::trf("client.audio.could_read_production_action_time", &[format_args!("{path}"), format_args!("{err}")]));
             None
         }
     }
@@ -445,12 +446,12 @@ pub(super) fn load_tracks(
         let effect = match assets.registry.load_merged_json(&assets.vfs, &uri) {
             Ok(effect) => effect,
             Err(err) => {
-                log::warn!("无法加载场景音效 {uri}，原因是 {err}");
+                log::warn!("{}", lang::trf("client.audio.could_load_field_view_effects", &[format_args!("{uri}"), format_args!("{err}")]));
                 continue;
             }
         };
         let Some(tracks) = effect["tracks"].as_object() else {
-            log::warn!("场景效果 {uri} 缺少 tracks");
+            log::warn!("{}", lang::trf("client.audio.scene_effect_missing_tracks", &[format_args!("{uri}")]));
             continue;
         };
         let mut layers = Vec::new();
@@ -468,13 +469,13 @@ pub(super) fn load_tracks(
                 Value::Object(_) if audio["type"] == "one_of" => audio["items"].as_array()
                     .into_iter().flatten().filter_map(Value::as_str).collect(),
                 _ => {
-                    log::warn!("场景音效 {uri} 包含无法识别的音轨 {audio}");
+                    log::warn!("{}", lang::trf("client.audio.scene_sound_include_unrecognized_tracks", &[format_args!("{uri}"), format_args!("{audio}")]));
                     continue;
                 }
             };
             let clips: Vec<_> = names.into_iter().filter_map(|name| read_clip(assets, media, name)).collect();
             if clips.is_empty() {
-                log::warn!("场景音效 {uri} 没有可播放的音轨");
+                log::warn!("{}", lang::trf("client.audio.scene_sound_track_play", &[format_args!("{uri}")]));
                 continue;
             }
             let start = sh_assets::rig::effect_start_seconds(track);

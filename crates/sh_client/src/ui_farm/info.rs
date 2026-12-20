@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::progress::duration;
 use egui::{Color32, Ui};
 use sh_assets::i18n::t;
@@ -45,9 +46,9 @@ pub(super) fn lock_reason(crop: &CropDef, staff: FarmerStaff) -> Option<String> 
         crop.level_requirement,
     );
     Some(if staff.count == 0 {
-        format!("{base}（当前无在职农夫）")
+        lang::trf("ui.farm.active_farmers_2", &[format_args!("{base}")])
     } else {
-        format!("{base}（当前最高 Lv.{}）", staff.max_level)
+        lang::trf("ui.farm.current_highest_lv", &[format_args!("{base}"), format_args!("{}", staff.max_level)])
     })
 }
 
@@ -56,7 +57,7 @@ pub(super) fn season_names(world: &GameWorld, crop: &CropDef) -> String {
     let Some(list) = crop.preferred_by_biome.get(&world.biome).or_else(|| crop.preferred_by_biome.get(&world.biome.base())) else {
         return String::new();
     };
-    list.iter().map(|s| s.label()).collect::<Vec<_>>().join("、")
+    list.iter().map(|s| s.label()).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"))
 }
 
 //整理当前生态与当前季节下的生长速率说明。
@@ -66,11 +67,11 @@ pub(super) fn season_tooltip_line(world: &GameWorld, crop: &CropDef) -> (String,
     let preferred = crop.is_preferred_in_biome(world.biome, world.season);
     let names = season_names(world, crop);
     if names.is_empty() {
-        return (format!("适宜季节（{biome}）：全季适宜 · 当前{cur}季生长正常"), true);
+        return (lang::trf("ui.farm.fit_season_all_seasons_fit", &[format_args!("{biome}"), format_args!("{cur}")]), true);
     }
     let percent = crop.growth_rate_in_biome(world.biome, world.season) * 100.0;
-    let rate = format!("当前{cur}季，播种首阶段的季节倍率 {percent:.0}%");
-    (format!("适宜季节（{biome}）：{names} · {rate}"), preferred)
+    let rate = lang::trf("ui.farm.current_season_first_stage_planting", &[format_args!("{cur}"), format_args!("{percent:.0}")]);
+    (lang::trf("ui.farm.fit_season", &[format_args!("{biome}"), format_args!("{names}"), format_args!("{rate}")]), preferred)
 }
 
 //查询作物对应的种子物品与王国初始解锁来源。
@@ -85,11 +86,11 @@ fn seed_source_line(world: &GameWorld, owner: u8, crop: &CropDef) -> Option<Stri
         .find(|res| res.meta.unlock_crop.as_deref() == Some(crop.key.as_str()))
         .map(|res| res.display_name.as_str());
     match (seed_name, is_initial) {
-        (Some(seed), true) => Some(format!("种子来源：初始作物，对应种子「{seed}」（播种不消耗种子）")),
-        (Some(seed), false) => Some(format!("对应种子「{seed}」，播种不消耗种子")),
-        (None, true) => Some("种子来源：王国初始作物（播种不消耗种子）".to_owned()),
+        (Some(seed), true) => Some(lang::trf("ui.farm.source_seeds_initial_crops_corresponding", &[format_args!("{seed}")])),
+        (Some(seed), false) => Some(lang::trf("ui.farm.corresponding_feeds_seeding_non_consumption", &[format_args!("{seed}")])),
+        (None, true) => Some(lang::tr("ui.farm.source_seeds_kingdom_s_initial").to_owned()),
         (None, false) if world.crop_known(owner, &crop.key) => {
-            Some("种子来源：本城已解锁（播种不消耗种子）".to_owned())
+            Some(lang::tr("ui.farm.source_seeds_city_unlocked_sowns").to_owned())
         }
         _ => None,
     }
@@ -101,29 +102,29 @@ fn unused_seed_hint(ui: &Ui, world: &GameWorld, owner: u8) -> Option<String> {
     seeds.dedup_by_key(|s| s.kind);
     if seeds.is_empty() { return None; }
     let names: Vec<_> = seeds.iter().take(3).map(|s| world.resources.get(s.kind).display_name.as_str()).collect();
-    let mut summary = names.join("、");
-    if seeds.len() > names.len() { summary.push_str(&format!("等 {} 种", seeds.len())); }
-    Some(format!("可用种子 {summary}（在作物列表顶部使用）"))
+    let mut summary = names.join(lang::tr("ui.common.list_separator"));
+    if seeds.len() > names.len() { summary.push_str(&lang::trf("ui.farm.wait_plant", &[format_args!("{}", seeds.len())])); }
+    Some(lang::trf("ui.farm.available_feeds_use_top_crop", &[format_args!("{summary}")]))
 }
 
 //说明改种的等级门槛和现有农田能否继续播种。
 fn draw_farmer_requirement(ui: &mut Ui, crop: &CropDef, staff: FarmerStaff, selected: bool) {
     let farmer = t("stonehearth.jobs.farmer.farmer_description.display_name");
     if selected && staff.max_level < crop.level_requirement {
-        ui.label(format!("重新选种需要{farmer} Lv.{}，本田可由任意等级的农夫补种。", crop.level_requirement));
-        if staff.count == 0 { ui.colored_label(COLOR_WARN, "本城暂无在职农夫"); }
+        ui.label(lang::trf("ui.farm.re_specify_needs_lv_honda", &[format_args!("{farmer}"), format_args!("{}", crop.level_requirement)]));
+        if staff.count == 0 { ui.colored_label(COLOR_WARN, lang::tr("ui.farm.active_farmers_town")); }
     } else if let Some(reason) = lock_reason(crop, staff) {
-        ui.colored_label(COLOR_ERR, format!("选种要求：{reason}"));
+        ui.colored_label(COLOR_ERR, lang::trf("ui.farm.selection_requirements", &[format_args!("{reason}")]));
     } else if staff.count == 0 {
         ui.colored_label(
             COLOR_WARN,
-            format!("选种要求：{farmer} Lv.{}（当前无在职农夫，暂无法耕作）", crop.level_requirement),
+            lang::trf("ui.farm.selection_requirements_lv_active_farmers", &[format_args!("{farmer}"), format_args!("{}", crop.level_requirement)]),
         );
     } else {
-        ui.label(format!(
-            "选种要求：{farmer} Lv.{}（在职 {} 人，最高 Lv.{}）",
-            crop.level_requirement, staff.count, staff.max_level
-        ));
+        ui.label(lang::trf("ui.farm.selection_requirements_lv_service_people", &[format_args!("{farmer}"),
+                format_args!("{}", crop.level_requirement),
+                format_args!("{}", staff.count),
+                format_args!("{}", staff.max_level)]));
     }
 }
 
@@ -145,19 +146,19 @@ pub(super) fn draw_crop_hover(
     draw_farmer_requirement(ui, crop, staff, is_selected);
     let (season_line, preferred) = season_tooltip_line(world, crop);
     ui.colored_label(if preferred { COLOR_OK } else { COLOR_WARN }, season_line);
-    ui.label(format!("播种后 {} 成熟", duration(world.sowing_hours(owner, crop.id))));
-    ui.weak("已计入天气预报和换季，超出预报的时段按当季平均生长速度估算。");
+    ui.label(lang::trf("ui.farm.after_seeding_grow_up", &[format_args!("{}", duration(world.sowing_hours(owner, crop.id)))]));
+    ui.weak(lang::tr("ui.farm.counted_weather_forecast_season_change"));
     if let Some(seed_line) = seed_source_line(world, owner, crop) {
         ui.label(seed_line);
     }
     if let Some(drop) = world.resources.items.get(crop.drop_resource.0 as usize) {
-        let rot = if crop.rot_stage.is_some() { "成熟过久会枯萎" } else { "成熟后不会枯萎" };
-        ui.weak(format!("收获产物：{} · {rot}", drop.display_name));
+        let rot = if crop.rot_stage.is_some() { lang::tr("ui.farm.s_too_old_die") } else { lang::tr("ui.farm.when_re_mature_don_t") };
+        ui.weak(lang::trf("ui.farm.harvest", &[format_args!("{}", drop.display_name), format_args!("{rot}")]));
     }
     if is_selected {
-        ui.colored_label(COLOR_GOLD, "当前田块正在种植此作物");
+        ui.colored_label(COLOR_GOLD, lang::tr("ui.farm.field_growing_crop"));
     } else if staff.max_level < crop.level_requirement {
-        ui.weak("达到农夫等级要求后即可选用");
+        ui.weak(lang::tr("ui.farm.choose_when_meet_requirements_farmer"));
     }
 }
 
@@ -167,14 +168,14 @@ pub(super) fn draw_fallow_hover(ui: &mut Ui, staff: FarmerStaff, is_selected: bo
     ui.strong(t("stonehearth.ui.game.zones_mode.farm.fallow_name"));
     ui.label(t("stonehearth.ui.game.zones_mode.farm.fallow_description"));
     ui.separator();
-    ui.label("季节与种子：不受季节影响，无需种子，不会播种新植株");
+    ui.label(lang::tr("ui.farm.seasons_seeds_affected_seasons_seeds"));
     if staff.count == 0 {
-        ui.colored_label(COLOR_WARN, "职业状态：当前无在职农夫");
+        ui.colored_label(COLOR_WARN, lang::tr("ui.farm.occupational_status_currently_unemployed_farmers"));
     } else {
-        ui.label(format!("职业状态：在职农夫 {} 人（最高 Lv.{}）", staff.count, staff.max_level));
+        ui.label(lang::trf("ui.farm.occupational_status_active_farmers_people", &[format_args!("{}", staff.count), format_args!("{}", staff.max_level)]));
     }
     if is_selected {
-        ui.colored_label(COLOR_GOLD, "当前田块处于休耕状态");
+        ui.colored_label(COLOR_GOLD, lang::tr("ui.farm.fields_currently_spa"));
     }
 }
 
@@ -188,40 +189,44 @@ pub(super) fn draw_slot_hover(
     staff: FarmerStaff,
 ) {
     ui.set_max_width(350.0);
-    let name = if zone.has_set_crop { crop_display_name(world, zone.crop) } else { "尚未选种".into() };
-    ui.strong(format!("{name}　{} × {} 格", zone.size_xz.x, zone.size_xz.y));
+    let name = if zone.has_set_crop { crop_display_name(world, zone.crop) } else { lang::tr("ui.farm.selected_2").into() };
+    ui.strong(lang::trf("ui.farm.blocks_2", &[format_args!("{name}"),
+                        format_args!("{}", zone.size_xz.x),
+                        format_args!("{}", zone.size_xz.y)]));
     let remaining = stats.growing_cells + stats.mature_cells + stats.withered_cells;
-    ui.label(format!("整地 {}/{} 格　植株 {remaining}/{}", stats.tilled_cells, stats.total_cells, stats.plantable_total));
-    if stats.reserved_cells > 0 { ui.label(format!("已派工 {} 格", stats.reserved_cells)); }
+    ui.label(lang::trf("ui.farm.whole_place_blocks_plant", &[format_args!("{}", stats.tilled_cells),
+                        format_args!("{}", stats.total_cells),
+                        format_args!("{remaining}"),
+                        format_args!("{}", stats.plantable_total)]));
+    if stats.reserved_cells > 0 { ui.label(lang::trf("ui.farm.workers_assigned_blocks", &[format_args!("{}", stats.reserved_cells)])); }
     if stats.previous_cells > 0 {
         let text = if zone.crop.is_none() {
-            format!("休耕前留有 {} 株，农夫仍会收获或清理", stats.previous_cells)
+            lang::trf("ui.farm.i_ll_keep_till_i", &[format_args!("{}", stats.previous_cells)])
         } else {
-            format!("上一茬还有 {} 株，清理或收获后可补种新作物", stats.previous_cells)
+            lang::trf("ui.farm.s_another_one_plants_clean", &[format_args!("{}", stats.previous_cells)])
         };
         ui.colored_label(COLOR_WARN, text);
     }
-    if let Some(h) = stats.next_mature_hours { ui.label(format!("预计最早成熟 {}", duration(h))); }
+    if let Some(h) = stats.next_mature_hours { ui.label(lang::trf("ui.farm.early_maturity_expected", &[format_args!("{}", duration(h))])); }
     if stats.renewing_cells > 0 {
-        ui.label(format!("留株再生 {} 株，其中 {} 株当季休眠", stats.renewing_cells, stats.dormant_cells));
+        ui.label(lang::trf("ui.farm.regenerative_zen_where_sleeping_season", &[format_args!("{}", stats.renewing_cells), format_args!("{}", stats.dormant_cells)]));
     }
-    if let Some(h) = stats.first_rot_hours { ui.colored_label(COLOR_WARN, format!("预计最早枯萎 {}", duration(h))); }
+    if let Some(h) = stats.first_rot_hours { ui.colored_label(COLOR_WARN, lang::trf("ui.farm.s_expected_die_earliest", &[format_args!("{}", duration(h))])); }
     if world.town(zone.owner).inventory_full() && stats.mature_cells > 0 {
-        ui.colored_label(COLOR_ERR, "满仓时不能装新篮，仍可续装半篮和清理枯株。");
+        ui.colored_label(COLOR_ERR, lang::tr("ui.farm.we_t_load_new_basket"));
     }
     if stats.obstructed_cells > 0 {
-        ui.colored_label(COLOR_WARN, format!("有 {} 格植被待清理，暂时无法整地或播种。", stats.obstructed_cells));
+        ui.colored_label(COLOR_WARN, lang::trf("ui.farm.yes_vegetation_still_cleared_cannot", &[format_args!("{}", stats.obstructed_cells)]));
     }
     if stats.unusable_cells > 0 {
-        ui.colored_label(COLOR_ERR, format!("有 {} 格积水、缺土或被占用，恢复后可继续耕作。", stats.unusable_cells));
+        ui.colored_label(COLOR_ERR, lang::trf("ui.farm.yes_water_soil_scarcity_occupation", &[format_args!("{}", stats.unusable_cells)]));
     }
     if stats.unreachable_cells > 0 {
-        ui.colored_label(COLOR_ERR, format!("工人到不了其中 {} 格，请检查田边的通路。", stats.unreachable_cells));
+        ui.colored_label(COLOR_ERR, lang::trf("ui.farm.workers_t_get_gale_check", &[format_args!("{}", stats.unreachable_cells)]));
     }
-    ui.label(format!(
-        "生长中 {}　可收获 {}　枯萎 {}",
-        stats.growing_cells, stats.mature_cells, stats.withered_cells
-    ));
+    ui.label(lang::trf("ui.farm.growing_accomplishable_decay", &[format_args!("{}", stats.growing_cells),
+            format_args!("{}", stats.mature_cells),
+            format_args!("{}", stats.withered_cells)]));
     ui.separator();
     if let Some(crop) = zone.crop.and_then(|id| crop_def(world, id)) {
         draw_farmer_requirement(ui, crop, staff, !stats.blocked_planting);
@@ -231,21 +236,21 @@ pub(super) fn draw_slot_hover(
             ui.label(seed_line);
         }
     } else {
-        ui.label(if zone.has_set_crop { "休耕中，农夫会清理并整地，暂不播种" }
-            else { "还未选择作物，农夫可以先清理并整地" });
+        ui.label(if zone.has_set_crop { lang::tr("ui.farm.farmers_will_clean_up_clean") }
+            else { lang::tr("ui.farm.crops_have_chosen_yet_farmers") });
         if staff.count == 0 {
-            ui.colored_label(COLOR_WARN, "职业状态：当前无在职农夫，暂无法整地或播种");
+            ui.colored_label(COLOR_WARN, lang::tr("ui.farm.state_occupation_currently_without_working"));
         } else {
-            ui.label(format!("职业状态：在职农夫 {} 人（最高 Lv.{}）", staff.count, staff.max_level));
+            ui.label(lang::trf("ui.farm.occupational_status_active_farmers_people", &[format_args!("{}", staff.count), format_args!("{}", staff.max_level)]));
         }
     }
     if own {
         if let Some(seeds) = unused_seed_hint(ui, world, zone.owner) {
             ui.colored_label(Color32::from_rgb(184, 218, 255), seeds);
         }
-        ui.weak("点击图标选择或更换作物");
+        ui.weak(lang::tr("ui.farm.click_icon_select_replace_crops"));
     } else {
-        ui.weak("属于其他城镇的农田，无法更改作物");
+        ui.weak(lang::tr("ui.farm.farm_belonging_other_towns_unable"));
     }
 }
 
@@ -257,56 +262,63 @@ pub(super) fn farm_summary_line(
     staff: FarmerStaff,
 ) -> (String, Color32) {
     let town = world.town(zone.owner);
-    let dims = format!("{} × {} 格", zone.size_xz.x, zone.size_xz.y);
+    let dims = lang::trf("ui.farm.blocks", &[format_args!("{}", zone.size_xz.x), format_args!("{}", zone.size_xz.y)]);
     let normal = Color32::from_rgb(232, 226, 210);
     let all_unreachable = stats.waiting_cells > 0 && stats.unreachable_cells >= stats.waiting_cells;
 
     let harvest = stats.mature_cells + stats.withered_cells > 0;
-    let state = if stats.mature_cells > 0 { format!("可收获 {} 株", stats.mature_cells) }
-        else if stats.withered_cells > 0 { format!("枯株 {} 株", stats.withered_cells) }
+    let state = if stats.mature_cells > 0 { lang::trf("ui.farm.accomplishable_stan", &[format_args!("{}", stats.mature_cells)]) }
+        else if stats.withered_cells > 0 { lang::trf("ui.farm.dung_stan", &[format_args!("{}", stats.withered_cells)]) }
         else { dims.clone() };
-    if town.town_alert { return (format!("{state} · 城镇警戒中，农活已暂停"), COLOR_ERR); }
-    if !town.work_enabled.job { return (format!("{state} · 城镇已暂停本职工作"), COLOR_ERR); }
+    if town.town_alert { return (lang::trf("ui.farm.farm_work_suspended_city_s", &[format_args!("{state}")]), COLOR_ERR); }
+    if !town.work_enabled.job { return (lang::trf("ui.farm.towns_have_suspended_their_jobs", &[format_args!("{state}")]), COLOR_ERR); }
     if town.inventory_full() && stats.mature_cells > 0 {
-        return (format!("{state} · 满仓，暂停装新篮"), COLOR_ERR);
+        return (lang::trf("ui.farm.all_right_hold_new_basket", &[format_args!("{state}")]), COLOR_ERR);
     }
-    if all_unreachable { return (format!("{state} · {} 格待派工，均无路可达", stats.waiting_cells), COLOR_ERR); }
+    if all_unreachable { return (lang::trf("ui.farm.s_way_out", &[format_args!("{state}"), format_args!("{}", stats.waiting_cells)]), COLOR_ERR); }
     if stats.waiting_cells > 0 && stats.waiting_cells == stats.retry_cells {
-        return (format!("{state} · 寻路失败，稍后重试"), COLOR_WARN);
+        return (lang::trf("ui.farm.search_failed_try_again_later", &[format_args!("{state}")]), COLOR_WARN);
     }
     if harvest && stats.harvesters == 0 {
-        return (format!("{state} · 无人可采收或清理"), COLOR_ERR);
+        return (lang::trf("ui.farm.one_collect_clean_up", &[format_args!("{state}")]), COLOR_ERR);
     }
     if stats.mature_cells > 0 {
         let urgent_rot = stats.first_rot_hours.is_some_and(|h| h <= world.resources.farming.urgent_rot_hours);
         if urgent_rot {
-            return (format!("{dims} · 可收获 {} · 临近枯萎", stats.mature_cells), COLOR_WARN);
+            return (lang::trf("ui.farm.accomplishable_s_dying", &[format_args!("{dims}"), format_args!("{}", stats.mature_cells)]), COLOR_WARN);
         }
         if stats.withered_cells > 0 {
-            return (format!("{dims} · 可收获 {} · 枯萎 {}", stats.mature_cells, stats.withered_cells), COLOR_WARN);
+            return (lang::trf("ui.farm.accomplishable_decay", &[format_args!("{dims}"),
+                format_args!("{}", stats.mature_cells),
+                format_args!("{}", stats.withered_cells)]), COLOR_WARN);
         }
         if zone.crop.is_none() {
-            return (format!("{dims} · 可收获 {} · 休耕中", stats.mature_cells), COLOR_OK);
+            return (lang::trf("ui.farm.accomplishable_tillage", &[format_args!("{dims}"), format_args!("{}", stats.mature_cells)]), COLOR_OK);
         }
-        return (format!("{dims} · 可收获 {} · 生长中 {}", stats.mature_cells, stats.growing_cells), COLOR_OK);
+        return (lang::trf("ui.farm.accomplishable_growing", &[format_args!("{dims}"),
+                            format_args!("{}", stats.mature_cells),
+                            format_args!("{}", stats.growing_cells)]), COLOR_OK);
     }
 
     if stats.withered_cells > 0 {
-        return (format!("{dims} · 待清理枯株 {} 株", stats.withered_cells), COLOR_WARN);
+        return (lang::trf("ui.farm.clear_dead_strain_stan", &[format_args!("{dims}"), format_args!("{}", stats.withered_cells)]), COLOR_WARN);
     }
     if zone.crop.is_none() && !zone.has_set_crop {
-        return (format!("{dims} · 尚未选种"), COLOR_WARN);
+        return (lang::trf("ui.farm.selected", &[format_args!("{dims}")]), COLOR_WARN);
     }
     if stats.blocked_planting {
-        return (format!("{dims} · 作物未解锁，请先使用种子"), COLOR_ERR);
+        return (lang::trf("ui.farm.crop_unlocked_please_use_seed", &[format_args!("{dims}")]), COLOR_ERR);
     }
     if stats.waiting_cells > 0 && stats.tillers == 0 {
-        let why = if staff.count == 0 { "暂无在职农夫" } else { "在职农夫均无法接单" };
+        let why = if staff.count == 0 { lang::tr("ui.farm.active_farmers") } else { lang::tr("ui.farm.none_active_farmers_pick_up") };
         return (format!("{dims} · {why}"), COLOR_WARN);
     }
     if zone.crop.is_none() && stats.tilled_cells == stats.total_cells {
-        let next = if stats.previous_cells > 0 { format!("上茬余 {} 株", stats.previous_cells) } else { "暂不播种".to_owned() };
-        return (format!("{dims} · 休耕中 · {next}"), normal);
+        let next = if stats.previous_cells > 0 { lang::trf("ui.farm.extinction_stan", &[format_args!("{}", stats.previous_cells)]) } else { lang::tr("ui.farm.hold_planting").to_owned() };
+        return (lang::trf("ui.farm.tillage", &[format_args!("{dims}"), format_args!("{next}")]), normal);
     }
-    (format!("{dims} · 整地 {}/{} · 生长中 {}", stats.tilled_cells, stats.total_cells, stats.growing_cells), normal)
+    (lang::trf("ui.farm.whole_place_growing", &[format_args!("{dims}"),
+                format_args!("{}", stats.tilled_cells),
+                format_args!("{}", stats.total_cells),
+                format_args!("{}", stats.growing_cells)]), normal)
 }

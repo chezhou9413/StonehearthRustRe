@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::HashSet;
 
 use glam::{IVec3, Vec3};
@@ -27,7 +28,7 @@ fn available(world: &GameWorld, pit: Pit, cell: IVec3) -> bool {
 //有空闲居民时统一计算这一轮可用的位置。
 pub(crate) fn seats(world: &GameWorld, occupied: &HashSet<IVec3>) -> Vec<Seat> {
     let mut free = Vec::new();
-    let offsets = &world.resources.vanilla.as_ref().expect("围炉需要火塘定义").firepit.seats;
+    let offsets = &world.resources.vanilla.as_ref().expect_text("sim.firepit.encirclement_requires_definition_fire_pond").firepit.seats;
     for pit in world.firepits().filter(|p| p.state.is_lit()) {
         for &[dx, dz] in offsets {
             let cell = pit.pos.floor().as_ivec3() + IVec3::new(dx, 0, dz);
@@ -67,7 +68,7 @@ pub(crate) fn fire_at(world: &GameWorld, owner: u8, id: u32, seat: IVec3) -> Opt
 //每次动作到响应帧再参与派工，没有工作时继续围炉。
 pub(crate) fn rest_by_fire(world: &mut GameWorld, i: usize, id: u32, seat: IVec3) -> bool {
     let c = &world.citizens[i];
-    let rules = &world.resources.vanilla.as_ref().expect("围炉需要火塘定义").firepit;
+    let rules = &world.resources.vanilla.as_ref().expect_text("sim.firepit.encirclement_requires_definition_fire_pond").firepit;
     let gender = usize::from(c.gender == CitizenGender::Female);
     let duration = match c.anim_state {
         AnimState::Idle => rules.breathing,

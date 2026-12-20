@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::*;
 
 //同一种鱼的成鱼与幼鱼各有独立的呼吸线、游泳深度和存留时长。
@@ -47,7 +48,7 @@ impl Aquatic {
             || self.stages.iter().any(|stage| !keys.insert(stage.uri.clone()) || !vfs.contains_file(&stage.model)
                 || stage.label.is_empty() || stage.duration == 0 || stage.scale == 0 || stage.height == 0
                 || stage.depth == 0 || stage.health == 0 || stage.speed == 0) {
-            return Err(AssetError::Definition(format!("{} 的水生物种、动作、掉落或计时无效", self.captive)));
+            return Err(AssetError::Definition(lang::trf("assets.activities.aquatic_species_actions_fall_timing", &[format_args!("{}", self.captive)])));
         }
         Ok(())
     }

@@ -37,7 +37,7 @@ pub struct TopologyRegions {
 impl TopologyRegions {
     //按变动分块更新站位，只有跨块连通图改变时才重建全图并查集。
     pub fn ensure_fresh(&mut self, world: &mut VoxelWorld) {
-        let _timing = sh_assets::profile::subsystem("地形连通性", concat!(module_path!(), "::ensure_fresh"));
+        let _timing = sh_assets::profile::subsystem("sim.nav.terrain_connectivity", concat!(module_path!(), "::ensure_fresh"));
         let total = world.chunks_x * world.chunks_y * world.chunks_z;
         let first_build = self.chunk_data.len() != total
             || self.chunks_x != world.chunks_x

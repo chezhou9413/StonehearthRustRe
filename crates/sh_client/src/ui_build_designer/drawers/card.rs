@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 
 //点击跟随实物与有效品质，补货换位不串选，普通库存与可制作切换不丢点击。
@@ -25,23 +26,23 @@ pub(super) fn draw(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets: &As
         let grade = sh_sim::storage::ItemQuality::from_u8(q);
         let badge = Rect::from_min_size(r.min + vec2(2.0, 2.0), Vec2::splat(18.0));
         crate::ui_hud::item::badge(ui, tex, assets, badge, grade);
-        let usage = if q == 1 { "普通需求优先领普通成品，也可以使用未预留的更高品质" }
-            else { "安装时必须领取此品质的实物" };
+        let usage = if q == 1 { lang::tr("ui.build_designer.general_demand_prioritizes_common_finished") }
+            else { lang::tr("ui.build_designer.quality_must_received_installation") };
         format!("{} · {} ×{quantity}\n{usage}", item.display_name, grade.label())
-    } else { format!("{} · 任意品质，可由本城工匠制作", item.display_name) };
+    } else { lang::trf("ui.build_designer.any_quality_may_produced_city", &[format_args!("{}", item.display_name)]) };
     //紧凑格保留实物数量。当草图或在建工地已分走部分库存时才替换成余量。
     let adjusted = !state.dev_god_mode && available.spare != quantity;
     let occupied = !state.dev_god_mode && available.displaced();
     let depleted = !state.dev_god_mode && quantity > 0 && available.spare == 0;
     if !expanded && (quantity > 0 || !state.dev_god_mode) {
         let (label, color) = if occupied {
-            ("占用".to_owned(), PAPER_GOLD)
+            (lang::tr("ui.build_designer.occupation").to_owned(), PAPER_GOLD)
         } else if depleted {
-            ("需补".to_owned(), Color32::LIGHT_RED)
+            (lang::tr("ui.build_designer.need_completed_2").to_owned(), Color32::LIGHT_RED)
         } else if adjusted {
-            (format!("余{}", available.spare), Color32::LIGHT_GREEN)
+            (lang::trf("ui.build_designer.yu_2", &[format_args!("{}", available.spare)]), Color32::LIGHT_GREEN)
         } else if quality.is_none() {
-            ("可制".to_owned(), Color32::from_rgb(185, 212, 223))
+            (lang::tr("ui.build_designer.available").to_owned(), Color32::from_rgb(185, 212, 223))
         } else {
             (format!("×{quantity}"), PAPER_GOLD)
         };
@@ -53,17 +54,17 @@ pub(super) fn draw(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets: &As
     }
     if expanded {
         let w = (r.width() - ICON_SIZE - 11.0).max(0.0);
-        let grade = quality.map(|q| sh_sim::storage::ItemQuality::from_u8(q).label()).unwrap_or("不限");
+        let grade = quality.map(|q| sh_sim::storage::ItemQuality::from_u8(q).label()).unwrap_or(lang::tr("ui.build_designer.unlimited"));
         let (meta, color) = if occupied {
-            (format!("{grade} · 已占用"), PAPER_GOLD)
+            (lang::trf("ui.build_designer.occupied", &[format_args!("{grade}")]), PAPER_GOLD)
         } else if depleted {
-            (format!("{grade} · 需补"), Color32::LIGHT_RED)
+            (lang::trf("ui.build_designer.need_completed", &[format_args!("{grade}")]), Color32::LIGHT_RED)
         } else if adjusted {
-            (format!("{grade} · 余{}", available.spare), Color32::LIGHT_GREEN)
+            (lang::trf("ui.build_designer.yu", &[format_args!("{grade}"), format_args!("{}", available.spare)]), Color32::LIGHT_GREEN)
         } else if quality.is_some() {
             (format!("{grade} ×{quantity}"), PAPER_GOLD)
         } else {
-            ("可制作".to_owned(), Color32::from_white_alpha(190))
+            (lang::tr("ui.build_designer.craftable").to_owned(), Color32::from_white_alpha(190))
         };
         super::super::list_text(ui, Rect::from_min_size(r.min + vec2(ICON_SIZE + 6.0, 5.0), vec2(w, 23.0)), &item.display_name, 13.0, Color32::WHITE);
         super::super::list_text(ui, Rect::from_min_size(r.min + vec2(ICON_SIZE + 6.0, 28.0), vec2(w, 22.0)), &meta, 12.0, color);
@@ -91,7 +92,7 @@ pub(super) fn draw(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets: &As
             *tool = ToolMode::BuildPortal;
         } else {
             state.active_draft.fixture_quality = quality;
-            state.active_draft.feedback = Some(format!("已选择{}", item.display_name));
+            state.active_draft.feedback = Some(lang::trf("ui.build_designer.selected", &[format_args!("{}", item.display_name)]));
             state.selected_furniture_uri = Some(item.uri.clone());
             *tool = ToolMode::BuildFixture;
         }

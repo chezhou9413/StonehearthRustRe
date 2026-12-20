@@ -1,0 +1,58 @@
+{
+  "info": {
+    "description": "Base items, building materials, workshops, hauling rules and town events. Mods can customize these through manifest patches or native DLLs.",
+    "name": "Stonehearth Rust Core"
+  },
+  "rust": {
+    "data": {
+      "amberstone": {
+        "amber_frosttail": "Amber Frosttail",
+        "basket_carrots": "Basket of Carrots",
+        "heirbloom_fiber": "Heirbloom Fiber",
+        "light_bandage": "Light Bandage",
+        "small_healing_tonic": "Small Healing Tonic",
+        "wooden_door": "Wooden Door",
+        "carrots_night_visitor": "Carrots for a Night Visitor",
+        "vegetables_hooded_traveler": "Vegetables for a Hooded Traveler",
+        "rebuilding_our_home": "Rebuilding Our Home",
+        "tend_wounded": "Tend the Wounded",
+        "help_refugees": "Help the Refugees",
+        "amber_fuzzear": "Amber Fuzzear"
+      },
+      "building": {
+        "building_components": "Building Components",
+        "decorations_lighting": "Decorations and Lighting",
+        "doors": "Doors",
+        "furniture": "Furniture",
+        "furniture_workshops": "Furniture and Workshops",
+        "storage": "Storage",
+        "window": "Windows",
+        "windows": "Windows",
+        "workshops": "Workshops",
+        "doors_gates": "Doors & Gates",
+        "decorations": "Decorations"
+      },
+      "orc_war": {
+        "blue_gong_camp_goblin_guards": "Blue Gong Camp · Goblin Guards",
+        "green_gong_camp_kobold_scouts": "Green Gong Camp · Kobold Scouts",
+        "purple_gong_camp_orc_knights": "Purple Gong Camp · Orc Knights",
+        "red_gong_camp_ogres": "Red Gong Camp · Ogres",
+        "old_khan_war_camp": "Old Khan’s War Camp"
+      },
+      "resources": {
+        "basket_carrots": "Basket of Carrots",
+        "berries": "Berries",
+        "sheaf_wheat": "Sheaf of Wheat",
+        "stone": "Stone",
+        "wood": "Wood",
+        "fiber": "Fiber",
+        "basket_turnips": "Basket of Turnips",
+        "basket_pumpkins": "Basket of Pumpkins",
+        "basket_corn": "Basket of Corn"
+      },
+      "tower_test": {
+        "redridge_ten_story_tower": "Redridge Ten-Story Tower"
+      }
+    }
+  }
+}

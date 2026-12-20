@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, HashSet};
 use glam::IVec3;
 use sh_assets::{building_template::BlueprintFixture, defs::ResourceCatalog, vanilla::fixtures::wall_rotation};
@@ -16,7 +17,7 @@ pub(super) fn supported(voxels: &HashMap<IVec3, DraftVoxel>, terrain: &VoxelWorl
 pub(crate) fn check_geometry(voxels: &HashMap<IVec3, DraftVoxel>, fixtures: &[BlueprintFixture],
     terrain: &VoxelWorld, catalog: &ResourceCatalog) -> Result<(), &'static str> {
     if voxels.keys().any(|p| !terrain.in_bounds(p.x, p.y, p.z)) {
-        return Err("结构或挑檐会越出地图");
+        return Err(lang::tr("client.build_editor.structure_stench_will_get_out"));
     }
     check_fixtures(voxels, fixtures, terrain, catalog)
 }
@@ -29,22 +30,22 @@ fn check_fixtures<'a>(voxels: &HashMap<IVec3, DraftVoxel>,
     let mut occupied = HashSet::new();
     for f in fixtures {
         let spec = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
-            .ok_or("缺少配件的摆放数据")?;
+            .ok_or(lang::tr("client.build_editor.lack_positioning_data_accessories"))?;
         let normal = f.support_normal();
         if !(f.wall_mounted && spec.portal_cut.is_some())
             && !spec.fixture_support(f.rotation_deg, normal).all(|d|
                 supported(voxels, terrain, f.local_pos + d, normal, spec, &windows))
         {
-            return Err(if f.wall_mounted { "背后的墙面不足以承托整件配件" } else { "家具底部需要连续的地面或楼板" });
+            return Err(if f.wall_mounted { lang::tr("client.build_editor.back_wall_enough_carry_whole") } else { lang::tr("client.build_editor.continuous_floor_floor_bottom_furniture") });
         }
         //同一件家具的多个方盒可能彼此交叠。
         let mut cells = HashSet::new();
         for d in spec.fixture_cells(f.rotation_deg) {
             let p = f.local_pos + d;
             if !cells.insert(p) { continue; }
-            if !terrain.in_bounds(p.x, p.y, p.z) { return Err("配件超出地图范围"); }
-            if voxels.contains_key(&p) { return Err("结构会穿过门窗或家具，请先移开配件"); }
-            if !occupied.insert(p) { return Err("配件与已有门窗或家具重叠"); }
+            if !terrain.in_bounds(p.x, p.y, p.z) { return Err(lang::tr("client.build_editor.parts_beyond_map")); }
+            if voxels.contains_key(&p) { return Err(lang::tr("client.build_editor.structure_will_pass_through_doors")); }
+            if !occupied.insert(p) { return Err(lang::tr("client.build_editor.overlay_spare_parts_existing_doors")); }
         }
     }
     Ok(())
@@ -56,20 +57,20 @@ impl BuildingDraft {
                       world: &sh_sim::GameWorld, replacing: Option<u32>) -> Result<BlueprintFixture, &'static str> {
         let (terrain, catalog) = (&world.terrain, &world.resources);
         let spec = catalog.find(uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
-            .ok_or("缺少选中家具的摆放数据")?;
+            .ok_or(lang::tr("client.build_editor.lack_placement_data_selected_furniture"))?;
         let check_site = |f: BlueprintFixture| {
             if let Some(reason) = world.draft_item_error(&f, replacing, |p| self.voxels.contains_key(&p)) { Err(reason) } else { Ok(f) }
         };
         if spec.portal_cut.is_some() && hit.normal.y == 0 {
-            if !self.voxels.contains_key(&hit.cell) { return Err("开孔门窗需要安装在可编辑的草图墙面"); }
+            if !self.voxels.contains_key(&hit.cell) { return Err(lang::tr("client.build_editor.open_doors_windows_need_installed")); }
             return check_site(self.portal_at(hit, uri, spec, catalog)?);
         }
         let angle = if hit.normal == IVec3::Y && spec.placeable_on_ground {
             rotation
         } else if spec.placeable_on_walls {
-            wall_rotation(hit.normal).ok_or("请从侧面点选要安装配件的墙")?
+            wall_rotation(hit.normal).ok_or(lang::tr("client.build_editor.please_select_wall_install_fittings"))?
         } else {
-            return Err("这件家具只能放在水平表面");
+            return Err(lang::tr("client.build_editor.furniture_only_placed_horizontal_surface"));
         };
         let mut backing = hit.cell;
         if spec.placeable_on_windows && let Some(frame) = self.fixtures.iter().filter_map(|f| f.window_frame(catalog))
@@ -83,7 +84,7 @@ impl BuildingDraft {
         check_fixtures(&self.voxels, self.fixtures.iter().chain([&f]), terrain, catalog)?;
         for d in spec.fixture_cells(angle) {
             let p = f.local_pos + d;
-            if terrain.is_blocked(p.x, p.y, p.z) { return Err("家具会穿过地形或已建成的结构"); }
+            if terrain.is_blocked(p.x, p.y, p.z) { return Err(lang::tr("client.build_editor.furniture_will_pass_through_terrain")); }
         }
         check_site(f)
     }
@@ -103,7 +104,7 @@ impl BuildingDraft {
         let mut moved = HashMap::with_capacity(fill.len());
         for (p, v) in fill.drain() {
             let dest = if v.structure == id && follows(p) { p + delta } else { p };
-            if moved.insert(dest, v).is_some() { return Err("推拉山墙会让门窗开口重叠"); }
+            if moved.insert(dest, v).is_some() { return Err(lang::tr("client.build_editor.push_wall_make_doors_windows")); }
         }
         *fill = moved;
         Ok(())
@@ -112,14 +113,14 @@ impl BuildingDraft {
     //移出门窗时恢复原墙格，包括画刷和手绘颜色。山墙还要同步记录到屋面轮廓。
     pub(super) fn detach_fixture(&mut self, index: usize, catalog: &ResourceCatalog)
         -> Result<BlueprintFixture, &'static str> {
-        let f = self.fixtures.get(index).ok_or("请重新选择配件")?;
+        let f = self.fixtures.get(index).ok_or(lang::tr("client.build_editor.please_re_select_accessories"))?;
         let spec = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
-            .ok_or("缺少配件的摆放数据")?;
+            .ok_or(lang::tr("client.build_editor.lack_positioning_data_accessories"))?;
         if f.wall_mounted && spec.portal_cut.is_some() {
             //先校验实际切口的全部原墙格都存在，避免失败时半回填。
             let cells: HashSet<_> = spec.fixture_cells(f.rotation_deg).map(|d| f.local_pos + d).collect();
             if cells.iter().any(|p| !self.layout.portal_fill.contains_key(p)) {
-                return Err("找不到原门窗遮住的墙面");
+                return Err(lang::tr("client.build_editor.i_couldn_t_find_walls"));
             }
             for p in cells {
                 let wall = self.layout.portal_fill.remove(&p).unwrap();
@@ -158,7 +159,7 @@ impl BuildingDraft {
         for &index in indices.iter().rev() {
             let f = &mut self.fixtures[index];
             let spec = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
-                .ok_or("缺少配件的摆放数据")?;
+                .ok_or(lang::tr("client.build_editor.lack_positioning_data_accessories"))?;
             let angle = (f.rotation_deg + step * 90).rem_euclid(360);
             if f.wall_mounted && spec.portal_cut.is_some() {
                 let old = self.detach_fixture(index, catalog)?;
@@ -184,7 +185,7 @@ impl BuildingDraft {
             next.detach_fixture(index, catalog)?;
         }
         next.select_part(None);
-        next.feedback = Some(format!("已移除 {} 件配件，可一次撤销", self.selected_fixtures.len()));
+        next.feedback = Some(lang::trf("client.build_editor.removed_spare_parts_removed_once", &[format_args!("{}", self.selected_fixtures.len())]));
         self.accept_preview(next);
         Ok(())
     }

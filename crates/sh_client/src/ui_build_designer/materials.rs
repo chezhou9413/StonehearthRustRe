@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use egui::{Ui, vec2};
 use MaterialStructureTab as Tab;
@@ -71,7 +72,7 @@ fn sample_color(assets: &AssetDatabase, active: &str, tab: Tab, current: BuildMa
 
 //生成吸管取色在色板与提示中的显示名。
 fn sampled_name(active: &str) -> String {
-    format!("吸取的颜色 {}", active.split('@').next().unwrap())
+    lang::trf("ui.build_designer.colours_drawn", &[format_args!("{}", active.split('@').next().unwrap())])
 }
 
 //按当前画刷所属原料解析实际画刷名称，混色时不展示旧画刷。
@@ -182,19 +183,19 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     let can_locate = active_swatch_index(assets, tab, current, &active, sampled, mixed).is_some();
     let browsing_other = can_locate && filter != current;
     let can_pick = tab != Tab::Roof;
-    let tip = if can_pick { "为当前构件吸取草图上的颜色，右键取消" } else { "屋顶只能使用屋面画刷" };
+    let tip = if can_pick { lang::tr("ui.build_designer.draws_colour_sketch_current_component") } else { lang::tr("ui.build_designer.roof_only_painted_floor") };
     let pipette = Rect::from_min_size(header.right_top() + vec2(-46.0, 6.0), Vec2::splat(40.0));
     let rect = Rect::from_min_max(start + vec2(available.len() as f32 * tab_step + 6.0, 0.0), pipette.left_bottom() - vec2(if expanded { 6.0 } else { 50.0 }, 0.0));
     if rect.width() > 0.0 {
         let filter_rule = assets.resources.building_resource(filter);
         let current_rule = assets.resources.building_resource(current);
-        let unit = if tab == Tab::Voxel { "格" } else { "件" };
+        let unit = if tab == Tab::Voxel { lang::tr("ui.build_designer.blocks_2") } else { lang::tr("ui.build_designer.items") };
         let selection = (selected_count > 1 || mixed).then(|| {
-            if selected_count == 1 { "多种材质".to_owned() }
-            else if mixed { format!("{selected_count} {unit} · 多种材质") }
-            else { format!("已选 {selected_count} {unit}") }
+            if selected_count == 1 { lang::tr("ui.build_designer.multiple_materials_2").to_owned() }
+            else if mixed { lang::trf("ui.build_designer.multiple_materials", &[format_args!("{selected_count}"), format_args!("{unit}")]) }
+            else { lang::trf("ui.build_designer.selected_2", &[format_args!("{selected_count}"), format_args!("{unit}")]) }
         });
-        let back_label = browsing_other.then(|| format!("{} · 返回{}", filter_rule.name, current_rule.name));
+        let back_label = browsing_other.then(|| lang::trf("ui.build_designer.back_2", &[format_args!("{}", filter_rule.name), format_args!("{}", current_rule.name)]));
         let label = back_label.as_deref().or(selection.as_deref()).unwrap_or(&filter_rule.name);
         //状态区支持单击返回当前画刷所属建材并定位色块，混色或无法定位时禁用。
         let sense = if can_locate { Sense::click() } else { Sense::hover() };
@@ -209,24 +210,24 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
         let capacity = resource_bar::capacity(stock, filter, filter_rule.stacks);
         let pair = rect.top() + 22.0;
         super::list_text(ui, rect.with_max_y(pair), label, 15.0, text_color);
-        super::list_text(ui, rect.with_min_y(pair), &format!("可建 {capacity} 格"), 12.0, Color32::WHITE);
+        super::list_text(ui, rect.with_min_y(pair), &lang::trf("ui.build_designer.buildable_blocks", &[format_args!("{capacity}")]), 12.0, Color32::WHITE);
         let clicked = response.on_hover_ui(|ui| {
             if can_locate && filter == current {
-                ui.strong(format!("正在浏览{}（当前使用）", filter_rule.name));
+                ui.strong(lang::trf("ui.build_designer.browsing_current_use", &[format_args!("{}", filter_rule.name)]));
             } else {
-                ui.strong(format!("正在浏览{}", filter_rule.name));
+                ui.strong(lang::trf("ui.build_designer.browsing_2", &[format_args!("{}", filter_rule.name)]));
             }
             ui.label(resource_bar::stock_text(stock, filter, filter_rule.stacks));
             if let Some(name) = active_brush_name(assets, tab, current, &active, color.is_some(), mixed) {
-                ui.label(format!("所选画刷为{name}"));
+                ui.label(lang::trf("ui.build_designer.selected_draws", &[format_args!("{name}")]));
             }
             if browsing_other {
-                ui.label(format!("当前画刷属于{}，选择色块后更换建材", current_rule.name));
-                ui.weak(format!("单击返回{}并定位选中色块", current_rule.name));
+                ui.label(lang::trf("ui.build_designer.current_painting_belongs_replacement_building", &[format_args!("{}", current_rule.name)]));
+                ui.weak(lang::trf("ui.build_designer.click_back_locate_selected_colour", &[format_args!("{}", current_rule.name)]));
             } else if can_locate {
-                ui.weak("单击定位当前选中色块");
+                ui.weak(lang::tr("ui.build_designer.click_locate_currently_selected_colour"));
             } else if !mixed && filter != current {
-                ui.weak(format!("当前画刷属于{}，选择色块后更换建材", current_rule.name));
+                ui.weak(lang::trf("ui.build_designer.current_painting_belongs_replacement_building", &[format_args!("{}", current_rule.name)]));
             }
             if let Some(scope) = &selection { ui.label(scope); }
         }).clicked();
@@ -241,7 +242,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     if !expanded {
         let button = Rect::from_min_size(pipette.left_top() - vec2(44.0, 0.0), vec2(40.0, 40.0));
         skin::region(ui, button, |ui| {
-            if paper_btn(ui, "放大", false, button.size()).on_hover_text("放大材质选择器，可用 Ctrl+F 搜索画刷").clicked() {
+            if paper_btn(ui, lang::tr("ui.build_designer.zoom"), false, button.size()).on_hover_text(lang::tr("ui.build_designer.magnifying_materials_selector_search_brushes")).clicked() {
                 state.custom_build.expanded_drawer = Some(BuildDrawer::Materials);
                 actions.sfx.push(crate::audio::SfxKind::BuildButton);
                 actions.clicked_ui = true;
@@ -291,7 +292,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     } else { search::results::Cursor::default() };
     skin::region(ui, palette, |ui| {
         if count == 0 {
-            let msg = if hits.is_some() { "未找到画刷，可清空搜索或切换原料" } else { "此部位没有可用色板，请选择其他建材" };
+            let msg = if hits.is_some() { lang::tr("ui.build_designer.brush_found_search_switch_raw") } else { lang::tr("ui.build_designer.colour_panels_available_part_please") };
             super::line(ui, palette.with_max_y(palette.top() + SWATCH), msg, 15.0, PAPER_GOLD);
             return;
         }

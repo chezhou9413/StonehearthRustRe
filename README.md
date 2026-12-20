@@ -6,25 +6,27 @@
 
 **编译源码无需原版游戏。运行客户端和独立服务端都需要本机的合法 Stonehearth 安装。** 核心模组自带玩法定义。本机安装提供美术、音频、词典和建筑蓝图。项目与原作开发商和发行商无隶属关系。
 
-An unofficial Rust reimplementation for Windows x64. Building requires no game data. Playing or hosting requires your own Stonehearth installation. See [Build and run](#build-and-run) for the short English guide.
+An unofficial Rust reimplementation for Windows x64. Building requires no game data. Playing or hosting requires your own Stonehearth installation. Choose English during setup or open **Settings → System → Language** in the game.
+
+**[Download the playtest](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [English installation guide](docs/Install-en.md) · [Build and run](#build-and-run) · [Help with translations](locales/README.md)
 
 ## 参加试玩
 
 **[下载最新版安装包和模组](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [玩家安装指南](docs/Install-zh-CN.md) · [反馈问题](https://github.com/chezhou9413/StonehearthRustRe/issues)
 
-在发布页的「Assets」下选择以 `win64-Setup.exe` 结尾的 Windows x64 安装包。ACE 社区扩展、自定义地图和沼泽哥布林可按需下载，三个模组均为 0.1.0。请先更新游戏，再将所选 ZIP 解压到试玩版的 `mods` 目录。
+在发布页的「Assets」下选择以 `win64-Setup.exe` 结尾的 Windows x64 安装包。ACE 社区扩展、自定义地图和沼泽哥布林可按需下载，三个模组均为 0.1.1。请先更新游戏，再将所选 ZIP 解压到试玩版的 `mods` 目录。
 
 1. 准备 Windows x64 和本机安装的 Stonehearth，运行试玩版安装包。向导中先选择含有 `mods/stonehearth.smod` 的原版目录，再单独选择试玩版安装目录。
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 反馈问题时附上主菜单左下角的版本号、复现步骤和截图。出现闪退时，请在再次启动前保存安装目录里的 `logs/Player.log`。分享日志前先移除私人信息。性能问题可附上同一次采集的 `profile-*.json` 和 `profile-*.jsonl`。
 
-### 试玩版 0.1.6 · 联机开局和模组扩展
+### 试玩版 0.1.7 · 简体中文、英文和模组翻译
 
-房主可以选择和平、普通或困难模式。建图时沿用确认的队伍和难度，开局名册、居民列表与个人档案按相同顺序显示特质。联机时优先回传队伍指令和工单结果，减少客机等待。
+安装向导支持简体中文和英文。已有玩家可以在「设置 → 系统 → 界面语言」切换语言，独立服务端可使用 `sh_server.exe --language en` 显示英文日志。
 
-减少居民反复拾放物资的情况，调整水流和战斗烟雾。打开「设置 → 玩法 → 精简通知」后，宝箱、职业升级和低生命值等消息只保留在公告列表，敌袭、倒地求救和需要答复的消息仍会提醒。
+模组可以自带词典，覆盖清单、物品、任务和原生 DLL 面板。制作语言包请参阅[翻译说明](locales/README.md)和[模组多语言指南](ModSDK/Localization.md)。
 
-模组管理器支持显示完整版本号。联机时请让房主、客机和独立服务端使用同一批安装包、模组文件和加载顺序。三个模组的下载链接和启用步骤见[玩家安装指南](docs/Install-zh-CN.md)。
+联机时请让房主、客机和独立服务端使用同一批安装包、模组文件和加载顺序。三个模组的下载链接和启用步骤见[玩家安装指南](docs/Install-zh-CN.md)。
 
 ### 大型城镇性能优化
 

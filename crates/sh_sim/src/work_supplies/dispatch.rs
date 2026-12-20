@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use sh_assets::vanilla::TaskGroupMask;
 use super::pickup::Access;
 use crate::crafting::{CraftOrder, CraftOrderMode, IngredientWait, ResolvedRecipe};
@@ -53,7 +54,7 @@ pub(super) fn order_goals(
     world: &GameWorld, order: &CraftOrder, bench: Vec3, cell: IVec3,
 ) -> (Vec<IVec3>, Option<Vec3>) {
     if let Some(id) = order.bench_id {
-        let f = world.furniture.iter().find(|f| f.id == id).expect("工位已通过存在性检查");
+        let f = world.furniture.iter().find(|f| f.id == id).expect_text("sim.work_supplies.workspaces_have_checked_presence");
         bench_goals(world, f, Some(cell))
     } else {
         (super::placement::temporary_stands(world, bench.floor().as_ivec3()), None)
@@ -164,10 +165,10 @@ impl GameWorld {
         let queue = &self.workshops[rec.job.index()];
         let mut running = queue.family(order.id).filter(|o| o.assigned_to.is_some() || o.on_bench());
         let Some(first) = running.next() else {
-            if order.paused { return ("本单已暂停，恢复后继续制作".into(), false); }
+            if order.paused { return (lang::tr("sim.work_supplies.list_suspended_will_continue_produced").into(), false); }
             return self.batch_status(order, rec, stock);
         };
-        let prefix = if order.paused { "本单已暂停，不再接新批次\n" } else { "" };
+        let prefix = if order.paused { lang::tr("sim.work_supplies.list_suspended_new_batch_being") } else { "" };
         let Some(second) = running.next() else {
             let (mut status, blocked) = self.batch_status(first, rec, stock);
             status.insert_str(0, prefix);
@@ -180,24 +181,26 @@ impl GameWorld {
             names.push(status);
             blocked |= issue;
         }
-        (format!("{prefix}同时处理 {} 批\n{}", names.len(), names.join("\n")), blocked)
+        (lang::trf("sim.work_supplies.handle_simultaneously_batch", &[format_args!("{prefix}"),
+                    format_args!("{}", names.len()),
+                    format_args!("{}", names.join("\n"))]), blocked)
     }
 
     //暂停、等待空闲工位和库存达标都无需显示警告。
     fn batch_status(&self, order: &CraftOrder, rec: &ResolvedRecipe, stock: &super::WorkshopStock) -> (String, bool) {
         if let Some((_, until)) = order.unattended_period() {
-            if order.seasonal_pause() { return ("当季停产，换季后自动继续加工".into(), false); }
+            if order.seasonal_pause() { return (lang::tr("sim.work_supplies.s_closed_during_season_s").into(), false); }
             let left = super::search::minutes_left(self, until);
-            let time = if left >= 1440 { format!("{} 天 {} 小时", left / 1440, left / 60 % 24) }
-                else if left >= 60 { format!("{} 小时 {} 分", left / 60, left % 60) }
-                else { format!("{left} 分钟") };
+            let time = if left >= 1440 { lang::trf("sim.work_supplies.days_hours", &[format_args!("{}", left / 1440), format_args!("{}", left / 60 % 24)]) }
+                else if left >= 60 { lang::trf("sim.work_supplies.hours_min", &[format_args!("{}", left / 60), format_args!("{}", left % 60)]) }
+                else { lang::trf("sim.work_supplies.min", &[format_args!("{left}")]) };
             let step = order.unattended_stage().unwrap();
             let total = rec.unattended_times.len();
-            let next = if step < total { "到时自动进入下一阶段" } else { "到时由工匠收尾" };
-            return (format!("工位自行加工 {step}/{total}　本段还需 {time}，{next}"), false);
+            let next = if step < total { lang::tr("sim.work_supplies.then_we_ll_automatically_move") } else { lang::tr("sim.work_supplies.then_craftsmen_will_finish") };
+            return (lang::trf("sim.work_supplies.workspaces_self_processed_paragraph_also", &[format_args!("{step}"), format_args!("{total}"), format_args!("{time}"), format_args!("{next}")]), false);
         }
         if order.has_expired_items(self.tick_count) {
-            return ("工位上的物品已过期，等待清理后再派工".into(), true);
+            return (lang::tr("sim.work_supplies.items_workspace_have_expired_await").into(), true);
         }
         let owner = order.owner;
         let received = order.supplies.len() + order.reserve_supplies.len();
@@ -209,105 +212,114 @@ impl GameWorld {
             let materials = (order.products.is_empty() && !super::orders::inputs_ready(order, rec, self.tick_count))
                 .then_some(stock);
             let reason = match self.craft_access(owner, rec, Some(order), materials) {
-                Access::NoBench => Some("工匠无法到达原工位".to_owned()),
-                Access::NoSupply => Some("原工位缺少可领取的材料".to_owned()),
-                Access::Blocked(lack) => Some(format!("{}还有 {} 件取不到", rec.ingredients[lack.row].label, lack.shortage)),
+                Access::NoBench => Some(lang::tr("sim.work_supplies.craftsmen_t_reach_their_original").to_owned()),
+                Access::NoSupply => Some(lang::tr("sim.work_supplies.lack_available_materials_original_workplace").to_owned()),
+                Access::Blocked(lack) => Some(lang::trf("sim.work_supplies.i_t_get", &[format_args!("{}", rec.ingredients[lack.row].label), format_args!("{}", lack.shortage)])),
                 Access::Ready | Access::NoWorker | Access::Preparing | Access::Busy => None,
             };
             if let Some(reason) = reason {
-                let action = if order.products.is_empty() { "退还材料" } else { "取下成品" };
+                let action = if order.products.is_empty() { lang::tr("sim.work_supplies.return_materials") } else { lang::tr("sim.work_supplies.take_finished_product") };
                 let time = super::search::minutes_left(self, deadline);
-                return (format!("{reason}，{time} 游戏分钟后仍未恢复将{action}并腾出工位"), true);
+                return (lang::trf("sim.work_supplies.game_restored_after_minute_make", &[format_args!("{reason}"), format_args!("{time}"), format_args!("{action}")]), true);
             }
         }
         if !order.products.is_empty() {
-            let status = if order.assigned_to.is_some() { "正在收取成品，剩余" }
-                else if paused { "已暂停，台面尚有" }
-                else { "等待收取成品" };
-            return (format!("{status} {} 件", order.product_units()), false);
+            let status = if order.assigned_to.is_some() { lang::tr("sim.work_supplies.we_re_collecting_finished_products") }
+                else if paused { lang::tr("sim.work_supplies.s_suspended_s_still_table") }
+                else { lang::tr("sim.work_supplies.waiting_collect_finished_product") };
+            return (lang::trf("sim.work_supplies.items", &[format_args!("{status}"), format_args!("{}", order.product_units())]), false);
         }
         if order.assigned_to.is_none() && paused {
             if let Some(minutes) = order.remaining_minutes() {
-                return (format!("已暂停　剩余 {minutes:.1} 游戏分钟"), false);
+                return (lang::trf("sim.work_supplies.paused_remaining_game_minutes", &[format_args!("{minutes:.1}")]), false);
             }
-            return (format!("已暂停　备料 {received}/{needed}　完成 {:.0}%", order.progress * 100.0), false);
+            return (lang::trf("sim.work_supplies.paused_material_done", &[format_args!("{received}"),
+                format_args!("{needed}"),
+                format_args!("{:.0}", order.progress * 100.0)]), false);
         }
         if order.sealed && order.assigned_to.is_none() {
-            return (format!("加工已完成，等待 {} 级或更高等级的工匠收尾", rec.min_level), false);
+            return (lang::trf("sim.work_supplies.processing_completed_waiting_completion_tradesme", &[format_args!("{}", rec.min_level)]), false);
         }
         if let Some(id) = order.assigned_to {
             let worker = self.citizens.iter().find(|c| c.id == id);
-            let name = worker.map_or("工匠", |c| c.name.as_str());
+            let name = worker.map_or(lang::tr("sim.work_supplies.crafter"), |c| c.name.as_str());
             let status = if let Some(IngredientWait::Searching { deadline, .. }) = order.ingredient_wait
                 && worker.is_some_and(|c| matches!(c.task, crate::CitizenTask::CraftWork { .. })) {
                 let time = super::search::minutes_left(self, deadline);
-                return (format!("{name} 正在寻找可达的原料　备料 {received}/{needed}，还会寻找 {time} 游戏分钟"), true);
+                return (lang::trf("sim.work_supplies.we_re_looking_material_accessed", &[format_args!("{name}"),
+                    format_args!("{received}"),
+                    format_args!("{needed}"),
+                    format_args!("{time}")]), true);
             } else if let Some(c) = worker && matches!(c.task, crate::CitizenTask::CraftHandling(_)) {
-                format!("{name} 正在{}　{received}/{needed}", c.status_text(&self.resources))
+                lang::trf("sim.work_supplies.process", &[format_args!("{name}"),
+                            format_args!("{}", c.status_text(&self.resources)),
+                            format_args!("{received}"),
+                            format_args!("{needed}")])
             } else if received < needed as usize {
-                format!("{name} 正在备料　{received}/{needed}")
+                lang::trf("sim.work_supplies.i_m_getting_ready", &[format_args!("{name}"), format_args!("{received}"), format_args!("{needed}")])
             } else if rec.workshop_uri.is_some() && order.bench_id.is_none() {
-                format!("{name} 已备齐材料，等待空闲工位")
+                lang::trf("sim.work_supplies.materials_ready_wait_free_work", &[format_args!("{name}")])
             } else if let Some(minutes) = order.remaining_minutes() {
-                let state = if self.craft_time(order).is_some() { "正在制作" } else { "正在返回工位" };
-                format!("{name} {state}　剩余 {minutes:.1} 游戏分钟")
+                let state = if self.craft_time(order).is_some() { lang::tr("sim.work_supplies.s_being_produced") } else { lang::tr("sim.work_supplies.returning_position") };
+                lang::trf("sim.work_supplies.remaining_game_minutes", &[format_args!("{name}"), format_args!("{state}"), format_args!("{minutes:.1}")])
             } else {
-                format!("{name} 正在前往工位")
+                lang::trf("sim.work_supplies.going_work", &[format_args!("{name}")])
             };
             return (status, false);
         }
         if !order.on_bench() && let CraftOrderMode::Maintain(n) = order.mode {
             let output = stock.output(self, rec);
-            if output.available >= n { return ("库存已达标".into(), false); }
+            if output.available >= n { return (lang::tr("sim.work_supplies.inventory_achieved").into(), false); }
             if rec.maintenance_yield() == 0 {
-                return ("主产物没有净增量，请改用定量制作".into(), true);
+                return (lang::tr("sim.work_supplies.net_increase_main_product_please").into(), true);
             }
             if output.additional_batches(rec, n) == 0 {
-                return (format!("现有 {} 件，正在制作的 {} 件完成后即可达标", output.available, output.incoming), false);
+                return (lang::trf("sim.work_supplies.existing_s_being_produced_we", &[format_args!("{}", output.available), format_args!("{}", output.incoming)]), false);
             }
         }
         if order.ingredient_wait == Some(IngredientWait::Stuck) {
-            return ("未找到可达的原料，已退料，优先处理其余订单".into(), true);
+            return (lang::tr("sim.work_supplies.accessible_raw_materials_were_found").into(), true);
         }
         if let Some(IngredientWait::Deferred { until }) = order.ingredient_wait && self.tick_count < until {
             let time = super::search::minutes_left(self, until);
-            return (format!("未找到可达的原料，已退料，{time} 游戏分钟后重新检查"), true);
+            return (lang::trf("sim.work_supplies.material_available_retarded_recheck_game", &[format_args!("{time}")]), true);
         }
         if order.progress >= 1.0 {
-            return ("未能生成成品，请检查配方对应的物品".into(), true);
+            return (lang::tr("sim.work_supplies.finished_product_produced_check_formulation").into(), true);
         }
         let (count, level) = self.job_staff_stats(owner, rec.job);
         let mut reasons = Vec::new();
         if let Some(uri) = rec.workshop_uri.as_deref() && self.workshop_count(owner, uri) == 0 {
             let name = self.resources.find(uri).map_or(uri, |id| self.resources.get(id).display_name.as_str());
-            reasons.push(format!("缺少{name}"));
+            reasons.push(lang::trf("sim.work_supplies.missing", &[format_args!("{name}")]));
         }
         if count == 0 {
-            reasons.push(format!("本城没有在职{}", rec.job.localized_label()));
+            reasons.push(lang::trf("sim.work_supplies.s_job_town", &[format_args!("{}", rec.job.localized_label())]));
         } else if level < rec.min_level {
-            reasons.push(format!("需要{} {} 级，本城最高 {level} 级", rec.job.localized_label(), rec.min_level));
+            reasons.push(lang::trf("sim.work_supplies.yes_highest_city_levels", &[format_args!("{}", rec.job.localized_label()),
+                format_args!("{}", rec.min_level),
+                format_args!("{level}")]));
         }
         //与派工共用可分配量，已备齐的份额及可替换材料不会重复报缺。
         let missing = self.ingredient_shortages(owner, &rec.ingredients, Some(order), &stock.totals);
         let shortage = rec.ingredients.iter().zip(missing).filter(|(_, lack)| *lack > 0)
             .map(|(ing, lack)| format!("{} {}/{}", ing.label, ing.amount - lack, ing.amount))
             .collect::<Vec<_>>();
-        if !shortage.is_empty() { reasons.push(format!("原料不足　{}", shortage.join("、"))); }
+        if !shortage.is_empty() { reasons.push(lang::trf("sim.work_supplies.inadequate_raw_materials", &[format_args!("{}", shortage.join(lang::tr("ui.common.list_separator")))])); }
         if !reasons.is_empty() { return (reasons.join("\n"), true); }
         if self.cooldowns.is_cooling(FailureCooldowns::pack_id(6, order.id), self.tick_count) {
-            return ("暂时无法开工，请检查原料与工位之间的通路".into(), true);
+            return (lang::tr("sim.work_supplies.t_start_work_while_check").into(), true);
         }
         match self.craft_access(owner, rec, Some(order), Some(stock)) {
             Access::Ready if let Some(minutes) = order.remaining_minutes() =>
-                (format!("等待工匠接手　剩余 {minutes:.1} 游戏分钟"), false),
-            Access::Ready => (format!("等待工匠　备料 {received}/{needed}"), false),
-            Access::Preparing => ("可达工位已有工匠备料，等待空闲".into(), false),
-            Access::Busy => ("可达工位已占用，等待空闲".into(), false),
-            Access::NoWorker => ("暂无可工作的工匠，请检查本职开关和健康状况".into(), true),
-            Access::NoBench => ("无法到达工位".into(), true),
-            Access::NoSupply => ("无法领取原料，请检查营地和货源通路".into(), true),
-            Access::Blocked(lack) => (format!("{}有库存，仍有 {} 件取不到\n打开配方可定位货源",
-                rec.ingredients[lack.row].label, lack.shortage), true),
+                (lang::trf("sim.work_supplies.waiting_craftsman_take_over_remaining", &[format_args!("{minutes:.1}")]), false),
+            Access::Ready => (lang::trf("sim.work_supplies.waiting_craftsman_material", &[format_args!("{received}"), format_args!("{needed}")]), false),
+            Access::Preparing => (lang::tr("sim.work_supplies.workstations_ready_filled_craftsmen_waiting").into(), false),
+            Access::Busy => (lang::tr("sim.work_supplies.workspace_occupied_waiting_free_time").into(), false),
+            Access::NoWorker => (lang::tr("sim.work_supplies.trades_craftsmen_who_temporarily_unable").into(), true),
+            Access::NoBench => (lang::tr("sim.work_supplies.i_t_reach_position").into(), true),
+            Access::NoSupply => (lang::tr("sim.work_supplies.unable_collect_raw_materials_check").into(), true),
+            Access::Blocked(lack) => (lang::trf("sim.work_supplies.s_inventory_s_still_stock", &[format_args!("{}", rec.ingredients[lack.row].label), format_args!("{}", lack.shortage)]), true),
         }
     }
 }

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 
 use glam::{IVec3, Vec3};
@@ -93,14 +94,14 @@ impl GameWorld {
         let nodes = || site.clear_nodes.iter().filter_map(|&id| self.harvest_node(id));
         if nodes().any(|n| n.reserved_by.is_some()) { return None; }
         if nodes().all(|n| n.harvest_owner != Some(site.owner)) {
-            return Some("等待其他城镇完成已标记的清障任务");
+            return Some(lang::tr("sim.harvest.waiting_other_towns_complete_their"));
         }
         let crew = match self.harvest_workers(site.owner, true) {
             Ok(crew) => crew,
-            Err(HarvestBlock::InventoryFull) => return Some("库存已满，请腾出空间再清障"),
-            Err(HarvestBlock::Alert) => return Some("城镇警戒中，解除警戒后继续清障"),
-            Err(HarvestBlock::WorkDisabled) => return Some("城镇已暂停采集分工，请检查名册"),
-            Err(_) => return Some("无人可清障，请检查工人的搬运或农夫的本职分工"),
+            Err(HarvestBlock::InventoryFull) => return Some(lang::tr("sim.harvest.stock_full_please_make_room")),
+            Err(HarvestBlock::Alert) => return Some(lang::tr("sim.harvest.town_alert_we_ll_clear")),
+            Err(HarvestBlock::WorkDisabled) => return Some(lang::tr("sim.harvest.towns_have_suspended_collection_division")),
+            Err(_) => return Some(lang::tr("sim.harvest.one_clear_up_check_porter")),
         };
         let mut too_far = true;
         for node in nodes().filter(|n| n.harvest_owner == Some(site.owner)) {
@@ -114,7 +115,7 @@ impl GameWorld {
             }
             blocked.push(node.cell);
         }
-        Some(if too_far { "清障点距离过远，请安排附近的工人或农夫" } else { "清障点无法到达，请检查道路和落脚点" })
+        Some(if too_far { lang::tr("sim.harvest.barrier_points_too_far_away") } else { lang::tr("sim.harvest.we_t_get_check_roads") })
     }
 
     //造价单以工地为中心，接受与施工领料相同的替代品。

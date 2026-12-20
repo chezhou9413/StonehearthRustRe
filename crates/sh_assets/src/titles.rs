@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::{error::{AssetError, Result}, manifest::ModRegistry, vfs::ModVfs};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -71,7 +72,7 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Catalog> {
     let mut out = Catalog::default();
     for path in registry.summaries().iter().filter_map(|m| m.title_defs.as_ref()) {
         let defs: Catalog = registry.definition(vfs, path)?;
-        let error = |id: &str| AssetError::Definition(format!("{path} 中的称号条件无效或重复 {id}"));
+        let error = |id: &str| AssetError::Definition(lang::trf("assets.titles.invalid_repeated_terms_reference", &[format_args!("{path}"), format_args!("{id}")]));
         for (source, table) in [(defs.population, &mut out.population), (defs.equipment, &mut out.equipment)] {
             for (id, title) in source {
                 if !id.split_once('/').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
@@ -100,7 +101,7 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Catalog> {
     for id in out.enemies.values().flatten().chain(out.job_actions.values()).chain(out.supplies.values())
         .chain(out.harvest.values()).chain(out.batches.values()) {
         if !out.population.contains_key(id) && !out.equipment.contains_key(id) {
-            return Err(AssetError::Definition(format!("未注册的称号统计 {id}")));
+            return Err(AssetError::Definition(lang::trf("assets.titles.unregistered_designation_statistics", &[format_args!("{id}")])));
         }
     }
     Ok(out)

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::i18n::resolve_text;
@@ -137,10 +138,10 @@ impl GameWorld {
     //按本队的出发顺序取狼笼成员，其他营地同帧生成的队员不占序号。
     pub(crate) fn assign_raid_member(&mut self, owner: u8, camp: u32, id: u32, pos: [f32; 3]) -> Option<String> {
         let index = self.towns[owner as usize].story.tribute.parties.iter().rposition(|p| p.camp == camp)
-            .expect("指定出发位置的队员必须属于该据点的袭扰任务");
+            .expect_text("sim.campaigns_tribute.team_assigned_departure_position_must");
         let data = self.resources.vanilla.as_ref().unwrap();
         let party = &self.towns[owner as usize].story.tribute.parties[index];
-        let info = party.mission(data).expect("营地出击必须指定袭扰任务");
+        let info = party.mission(data).expect_text("sim.campaigns_tribute.camp_attack");
         let template = matches!(party.source, Source::Outpost)
             .then(|| data.tribute.aftermath.outpost.raid_templates[party.members.len()].clone());
         let (base, variance) = (info.raid_timeout_minutes, info.raid_timeout_variance_minutes);

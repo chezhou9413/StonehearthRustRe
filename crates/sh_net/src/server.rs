@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod inputs;
 mod outbound;
 
@@ -62,10 +63,10 @@ impl HostNetworkServer {
     // 绑定指定端口并启动后台接入监听线程（支持 LAN 与公网直连）
     pub fn bind(port: u16) -> Result<Self, String> {
         let addr = format!("0.0.0.0:{port}");
-        let listener = TcpListener::bind(&addr).map_err(|e| format!("监听端口 {addr} 失败: {e}"))?;
+        let listener = TcpListener::bind(&addr).map_err(|e| lang::trf("net.server.listen_port_failed", &[format_args!("{addr}"), format_args!("{e}")]))?;
         listener
             .set_nonblocking(true)
-            .map_err(|e| format!("设置非阻塞监听失败: {e}"))?;
+            .map_err(|e| lang::trf("net.server.setup_non_stop_listening_failed", &[format_args!("{e}")]))?;
 
         let (tx_in, rx_in) = mpsc::channel::<PeerInbound>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
@@ -163,19 +164,19 @@ impl HostNetworkServer {
                     kingdom_idx,
                 } => {
                     let Some((kingdom, profile)) = KingdomKind::resolve(kingdom_idx, world.resources.vanilla.as_deref()) else {
-                        let _ = stream_tx.send(ServerPacket::Kicked("加入房间的王国编号无效".into()));
+                        let _ = stream_tx.send(ServerPacket::Kicked(lang::tr("net.server.royal_number_entered_room_invalid").into()));
                         continue;
                     };
                     if !world.mp_settings.allow_remote_connections {
-                        let _ = stream_tx.send(ServerPacket::Kicked("房主当前未开启允许远程玩家加入".into()));
+                        let _ = stream_tx.send(ServerPacket::Kicked(lang::tr("net.server.owner_currently_opening_allow_remote").into()));
                         continue;
                     }
                     if let Err(reason) = catalog.check(&world.resources, &world.crops) {
-                        let _ = stream_tx.send(ServerPacket::Kicked(format!("联机校验未通过，{reason}")));
+                        let _ = stream_tx.send(ServerPacket::Kicked(lang::trf("net.server.online_verification_passed", &[format_args!("{reason}")])));
                         continue;
                     }
                     let Some(pid) = world.add_remote_player(player_name, town_name, kingdom, profile) else {
-                        let _ = stream_tx.send(ServerPacket::Kicked("房间人数已满".into()));
+                        let _ = stream_tx.send(ServerPacket::Kicked(lang::tr("net.server.rooms_full").into()));
                         continue;
                     };
                     let _ = stream_tx.send(ServerPacket::Welcome {
@@ -196,7 +197,7 @@ impl HostNetworkServer {
                     //补发档案只发给原城镇的连接，不经过广播，也不重复触发队伍离场。
                     if let Some(crew) = world.remote_crew(pid)
                         && stream_tx.send(ServerPacket::ExportedCrew(Ok(crew.clone()))).is_err() {
-                        log::warn!("客机 {pid} 的远征档案补发失败，档案仍在城镇中");
+                        log::warn!("{}", lang::trf("net.server.client_expedition_files_failed_reissued", &[format_args!("{pid}")]));
                     }
 
                     let last_chat_id = world.chat_log.last().map(|c| c.id).unwrap_or(0);
@@ -224,7 +225,7 @@ impl HostNetworkServer {
                         if let Some(peer) = self.peers.get(&player_id) {
                             let result = sh_sim::reembark::prepare_crew(world, player_id, &citizens, items);
                             if peer.tx_out.send(ServerPacket::ExportedCrew(result)).is_err() {
-                                log::warn!("客机 {player_id} 的远征回执发送失败");
+                                log::warn!("{}", lang::trf("net.server.client_expedition_failed", &[format_args!("{player_id}")]));
                                 self.disconnect_peer(world, player_id);
                             }
                         }
@@ -234,7 +235,7 @@ impl HostNetworkServer {
                             && let Err(reason) = world.place_guest_camp(player_id, glam::IVec3::from_array(cell), &loadout_key, members, turns)
                             && peer.tx_out.send(ServerPacket::CampDeclined(reason.into())).is_err()
                         {
-                            log::warn!("无法向玩家 {player_id} 发送落营失败原因");
+                            log::warn!("{}", lang::trf("net.server.could_initialise_bonobo_sending_reason", &[format_args!("{player_id}")]));
                         }
                     }
                     ClientPacket::Command(_, sh_sim::PlayerCommand::PromoteCitizen { citizen_id, request }) => {
@@ -278,7 +279,7 @@ impl HostNetworkServer {
                         if let Some(peer) = self.peers.get(&player_id) {
                             let result = world.restock_building(player_id, site_id, op == 3);
                             if peer.tx_out.send(ServerPacket::BuildingRestocked { site_id, result }).is_err() {
-                                log::warn!("客机 {player_id} 的工地 {site_id} 补单回执发送失败");
+                                log::warn!("{}", lang::trf("net.server.client_site_could_close_temporary", &[format_args!("{player_id}"), format_args!("{site_id}")]));
                                 self.disconnect_peer(world, player_id);
                             }
                         }
@@ -342,7 +343,7 @@ impl HostNetworkServer {
             .collect();
         for pid in kicked {
             if let Some(peer) = self.peers.remove(&pid) {
-                let _ = peer.tx_out.send(ServerPacket::Kicked("你已被房主移出房间".into()));
+                let _ = peer.tx_out.send(ServerPacket::Kicked(lang::tr("net.server.ve_moved_out_room_owner").into()));
             }
         }
     }
@@ -523,7 +524,7 @@ impl HostNetworkServer {
         if let Some(p) = world.players.iter_mut().find(|p| p.player_id == pid) {
             p.online = false;
             let name = p.display_name.clone();
-            world.push_chat(0, format!("{name} 已断开连接。"));
+            world.push_chat(0, lang::trf("net.server.disconnected", &[format_args!("{name}")]));
         }
     }
 
@@ -545,7 +546,7 @@ fn spawn_peer_io(mut read_stream: TcpStream, tx_in: Sender<PeerInbound>) {
     let write_stream = match read_stream.try_clone() {
         Ok(stream) => stream,
         Err(err) => {
-            log::warn!("无法创建联机发送通道，{err}");
+            log::warn!("{}", lang::trf("net.server.cannot_create_online_delivery_channel", &[format_args!("{err}")]));
             return;
         }
     };
@@ -559,28 +560,26 @@ fn spawn_peer_io(mut read_stream: TcpStream, tx_in: Sender<PeerInbound>) {
             Ok(packet) => packet,
             Err(err) => {
                 use std::io::ErrorKind;
-                log::warn!("读取联机入房请求失败，{err}");
+                log::warn!("{}", lang::trf("net.server.failed_read_line_entry_request", &[format_args!("{err}")]));
                 let reason = match err.kind() {
                     ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset => return,
-                    ErrorKind::TimedOut | ErrorKind::WouldBlock => "房主等待入房请求超时，请检查网络连接。",
-                    _ => "房主无法解析入房请求，请确认双方使用同一版游戏。",
+                    ErrorKind::TimedOut | ErrorKind::WouldBlock => lang::tr("net.server.owner_waiting_request_stay_late"),
+                    _ => lang::tr("net.server.owner_unable_resolve_request_please"),
                 };
                 let _ = tx_out.send(ServerPacket::Kicked(reason.into()));
                 return;
             }
         };
         let ClientPacket::Hello { protocol_version, catalog, player_name, town_name, kingdom_idx } = request else {
-            let _ = tx_out.send(ServerPacket::Kicked("联机首包不是入房请求。".into()));
+            let _ = tx_out.send(ServerPacket::Kicked(lang::tr("net.server.online_first_pack_request").into()));
             return;
         };
         let _ = read_stream.set_read_timeout(None);
         if protocol_version != NET_PROTOCOL_VERSION {
-            let _ = tx_out.send(ServerPacket::Kicked(format!(
-                "联机协议不一致，房主为 {NET_PROTOCOL_VERSION}，客机为 {protocol_version}。请安装同一版游戏。"
-            )));
+            let _ = tx_out.send(ServerPacket::Kicked(lang::trf("net.server.s_consistent_online_protocol_owner", &[format_args!("{NET_PROTOCOL_VERSION}"), format_args!("{protocol_version}")])));
             return;
         }
-        log::info!("收到联机入房请求，正在校验模组和玩法数据");
+        log::info!("{}", lang::tr("net.server.line_house_entry_requests_validation"));
         if tx_in
             .send(PeerInbound::Connected {
                 stream_tx: tx_out,
@@ -597,7 +596,7 @@ fn spawn_peer_io(mut read_stream: TcpStream, tx_in: Sender<PeerInbound>) {
         let Ok(assigned_pid) = rx_pid.recv() else {
             return;
         };
-        log::info!("已允许玩家 {assigned_pid} 加入，正在发送初始地图");
+        log::info!("{}", lang::trf("net.server.allowed_players_joining_sending_initial", &[format_args!("{assigned_pid}")]));
 
         loop {
             match read_packet::<ClientPacket>(&mut read_stream) {

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec2, IVec3};
 use sh_assets::{AssetDatabase, building_template::{BuildVoxelKind, stairs::{StairShape, StairStyle}}};
 use super::{RunningState, SfxKind, area::MapArea, draft_tools};
@@ -6,7 +7,7 @@ impl RunningState {
     //贴墙时台阶朝向命中面，沿墙面外侧向下找到实际支点。平地使用三格宽、五格深的默认形状。
     pub(super) fn stair_target(&self) -> Result<StairShape, &'static str> {
         let draft = &self.ui_state.active_draft;
-        let bad = "请指向地面或墙体侧面";
+        let bad = lang::tr("client.app.point_surface_side_wall");
         let (o, d) = self.cursor_ray().ok_or(bad)?;
         let hit = draft_tools::surface_hit(draft, o, d, self.draft_ray_limit())
             .or(self.hover_hit).ok_or(bad)?;
@@ -15,10 +16,10 @@ impl RunningState {
         let terrain = &self.world.terrain;
         let occupied = |p: IVec3| draft.voxels.contains_key(&p) || terrain.is_blocked(p.x, p.y, p.z);
         let top = hit.cell + n;
-        if occupied(top) { return Err("梯顶已有结构或地面遮挡"); }
+        if occupied(top) { return Err(lang::tr("client.app.top_ladder_structure_ground_cover")); }
         let mut base = top;
         while base.y > 0 && !occupied(base - IVec3::Y) { base.y -= 1; }
-        if base.y == 0 { return Err("楼梯下方没有支撑"); }
+        if base.y == 0 { return Err(lang::tr("client.app.s_support_below_stairs")); }
         let facing = if n.y == 0 { -n } else { draft.stairs_facing };
         let height = if base == top { 6 } else { top.y - base.y + 1 };
         let (a, b) = if base == top {
@@ -36,12 +37,12 @@ impl RunningState {
         };
         let mut conflict = false;
         shape.voxels(|p| { conflict |= occupied(p); });
-        if conflict { return Err("台阶与已有结构或地形重叠，请让出楼梯空间"); }
+        if conflict { return Err(lang::tr("client.app.steps_overlap_existing_structures_terrain")); }
         //逐列检查踏步与旋转后的配件。扶梯下的镂空处及矮踏步上方仍可容纳家具。
         for f in &draft.fixtures {
             let spec = self.world.resources.find(&f.uri)
                 .and_then(|id| self.world.resources.get(id).meta.furniture.as_ref())
-                .ok_or("缺少配件的摆放数据")?;
+                .ok_or(lang::tr("client.app.lack_positioning_data_accessories"))?;
             for (lo, hi) in spec.rotated_regions(f.rotation_deg) {
                 let (lo, hi) = (lo + f.local_pos, hi + f.local_pos);
                 if lo.x >= shape.max.x || hi.x <= shape.min.x || lo.z >= shape.max.z || hi.z <= shape.min.z
@@ -50,7 +51,7 @@ impl RunningState {
                     conflict |= (lo.x..hi.x).contains(&a.x) && (lo.z..hi.z).contains(&a.z)
                         && a.y < hi.y && b.y >= lo.y;
                 });
-                if conflict { return Err("楼梯范围内已有配件"); }
+                if conflict { return Err(lang::tr("client.app.parts_stairwell")); }
             }
         }
         Ok(shape)

@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::IVec3;
 use sh_assets::vanilla::animal_products::{AnimalProducts, HuntSpecies, Product, Renewal};
 use sh_assets::vanilla::treasure::LootTable;
@@ -28,16 +29,16 @@ impl CritterKind {
 impl WildCritter {
     //野外、赴饵和放归时按当前实体阶段取速度，减速箭仅影响命中的个体。
     pub(crate) fn wild_move_speed(&self, resources: &ResourceCatalog) -> f32 {
-        let animals = &resources.vanilla.as_ref().expect("动物移动需要物种定义").animal_products;
+        let animals = &resources.vanilla.as_ref().expect_text("sim.wildlife.animal_movement_requires_species_definition").animal_products;
         let speed = match self.kind {
             CritterKind::Grazing(kind) => kind.pasture_definition(resources).stages.stage(self.growth_left)
-                .animal.as_ref().expect("牲畜孵化后才能移动").speed,
+                .animal.as_ref().expect_text("sim.wildlife.they_don_t_move_until").speed,
             CritterKind::TownOstrich(_) if self.growth_left > 0.0 => animals.ostrich_family.young_speed,
             CritterKind::TownOstrich(_) => animals.ostrich.speed,
             CritterKind::ShopPet(..) | CritterKind::CopperWhelp => return self.pet_move_speed(resources),
             CritterKind::Aquatic { species, fry, .. } =>
                 f32::from(resources.activities.aquatic[species as usize].stages[fry as usize].speed),
-            kind => kind.hunt_species(animals).expect("野生物种缺少移动属性").speed,
+            kind => kind.hunt_species(animals).expect_text("sim.wildlife.wildlife_species_missing_moving_properties").speed,
         };
         speed * crate::animal_work::SPEED_UNIT * self.hunt.as_ref().map_or(1.0, |s| s.buffs.move_speed_mult(resources))
     }
@@ -74,14 +75,14 @@ impl GameWorld {
                 let index = crate::scheduler::place_owned_resource(self, item, p, None, None);
                 self.dropped_items[index].quality = quality;
             } else {
-                log::warn!("在 {cell} 附近没有可放置动物产物的地面");
+                log::warn!("{}", lang::trf("sim.wildlife.yes_s_place_animal_products", &[format_args!("{cell}")]));
             }
         }
     }
 
     //额外收获重新抽取整张表，保留每组的次数范围、空项和不同的物品权重。
     pub(crate) fn collect_wild_products(&mut self, kind: CritterKind, cell: IVec3, town: u8, rolls: u8) {
-        let data = self.resources.vanilla.clone().expect("野外收获需要物种定义");
+        let data = self.resources.vanilla.clone().expect_text("sim.wildlife.wild_harvests_require_species_definitions");
         let products = &data.animal_products;
         let table = match kind {
             CritterKind::Rabbit => &products.wild_rabbit,

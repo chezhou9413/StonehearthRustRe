@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use serde::{Deserialize, Serialize};
 use sh_assets::defs::{ResourceCatalog, ResourceId};
 
@@ -58,14 +59,14 @@ impl ItemPreferences {
 
     //按当前内容目录一次性解析，不能跳过缺失项，否则后续物品会落到不同的喜好组。
     pub(crate) fn arrive(&mut self, resources: &ResourceCatalog, uris: &[String]) -> Result<(), String> {
-        if uris.len().max(self.items.len()) > 12 { return Err("偏好物品超过十二项".into()); }
+        if uris.len().max(self.items.len()) > 12 { return Err(lang::tr("sim.survival.more_than_items_preference").into()); }
         let items = if uris.is_empty() {
             if self.items.iter().any(|id| id.0 as usize >= resources.len()) {
-                return Err("偏好物品编号不在当前目录中".into());
+                return Err(lang::tr("sim.survival.preferred_item_number_current_directory").into());
             }
             std::mem::take(&mut self.items)
         } else {
-            uris.iter().map(|uri| resources.find(uri).ok_or_else(|| format!("找不到偏好物品 {uri}")))
+            uris.iter().map(|uri| resources.find(uri).ok_or_else(|| lang::trf("sim.survival.preferred_items_found", &[format_args!("{uri}")])))
                 .collect::<Result<Vec<_>, _>>()?
         };
         *self = Self { items, revealed_mask: self.revealed_mask, ..Self::default() };

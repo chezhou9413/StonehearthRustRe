@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 
 use serde_json::Value;
@@ -27,7 +28,7 @@ impl JournalCatalog {
     pub fn load(vfs: &ModVfs, registry: &ModRegistry) -> Self {
         let mut out = Self::default();
         let read = |path: &str| registry.load_merged_json(vfs, path)
-            .map_err(|e| log::error!("读取原版日志 {path} 失败：{e}"));
+            .map_err(|e| log::error!("{}", lang::trf("assets.vanilla.read_original_log_failed", &[format_args!("{path}"), format_args!("{e}")])));
         let Ok(types) = read("stonehearth/data/personality/personality_types.json") else { return out; };
         out.personalities = strings(&types["personalities"]).collect();
         let Ok(index) = read("stonehearth/data/personality/all_logs.json") else { return out; };

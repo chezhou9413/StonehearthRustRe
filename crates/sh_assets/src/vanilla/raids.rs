@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde_json::Value;
 
 use super::constants::parse_duration_hours;
@@ -35,7 +36,7 @@ pub struct RaidBand {
 
 //等待时间由固定段和随机段组成。困难模式先分别乘倍率再四舍五入。
 pub(super) fn duration(value: &Value, modifier: f32) -> Result<[f32; 2]> {
-    let invalid = || AssetError::InvalidEvent(format!("袭击等待时间无效 {value}"));
+    let invalid = || AssetError::InvalidEvent(lang::trf("assets.vanilla.waiting_time_attack_valid", &[format_args!("{value}")]));
     let raw = value.as_str().ok_or_else(invalid)?;
     let (base, extra) = raw.split_once('+').unwrap_or((raw, "0h"));
     let scaled = |part| parse_duration_hours(part).map(|h| (h * modifier).round()).ok_or_else(invalid);
@@ -47,7 +48,7 @@ fn limits(value: &Value) -> Result<(u32, u32)> {
     if let Some(min) = value.as_u64() { return Ok((min as u32, u32::MAX)); }
     match (value["min"].as_u64(), value["max"].as_u64()) {
         (Some(min), Some(max)) => Ok((min as u32, max as u32)),
-        _ => Err(AssetError::InvalidEvent(format!("袭击门槛无效 {value}"))),
+        _ => Err(AssetError::InvalidEvent(lang::trf("assets.vanilla.threshold_attack_valid", &[format_args!("{value}")]))),
     }
 }
 
@@ -73,13 +74,13 @@ impl AmbientRaids {
         let modifier = defaults["generator_delay_modifier"].as_f64().unwrap_or(1.0) as f32;
         let interval = duration(&info["delay"], modifier)?;
         let edges = info["spawn_edge"]["out_edges"].as_array()
-            .ok_or_else(|| AssetError::InvalidEvent("环境袭击缺少难度分支".into()))?;
+            .ok_or_else(|| AssetError::InvalidEvent(lang::tr("assets.vanilla.environmental_attacks_have_difficulty_branch").into()))?;
         let mut bands = [RaidBand::default(); 9];
         for (i, tier) in TIERS.iter().enumerate() {
             let key = format!("{tier}_raids");
             let weight = edges.iter().find(|edge| edge["out_edge"].as_str() == Some(key.as_str()))
                 .and_then(|edge| edge["weight"].as_u64())
-                .ok_or_else(|| AssetError::InvalidEvent(format!("环境袭击缺少权重 {key}")))? as u32;
+                .ok_or_else(|| AssetError::InvalidEvent(lang::trf("assets.vanilla.lack_weight_environmental_attacks", &[format_args!("{key}")])))? as u32;
             let tests = &overrides[&key]["can_start"];
             let first = &tests["test_1"];
             let check = if hard { "citizens_check" } else { "military_strength_check" };

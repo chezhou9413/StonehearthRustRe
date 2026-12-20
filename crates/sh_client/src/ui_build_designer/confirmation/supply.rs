@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::ui_workshop::plan::{Action, Preview};
 
 const HEADER_HEIGHT: f32 = 52.0;
@@ -15,7 +16,7 @@ pub(super) fn draw(
     actions.clicked_ui = true;
     let size = egui::vec2(600.0, 680.0);
     let sh_sim::CraftRequest::Build { site_id, town } = preview.request else {
-        unreachable!("工地预览只接收建筑备料请求");
+        unreachable!("{}", lang::tr("ui.build_designer.site_preview_received_only_requests"));
     };
     let mut action = Action::None;
     let closed = crate::ui_game_skin::fitted_modal(
@@ -40,7 +41,7 @@ pub(super) fn draw(
     }
     if action == Action::Submit {
         (*preview).submit(actions);
-        state.custom_build.notice = Some((ctx.input(|i| i.time) + 3.0, "已提交工地备料请求".to_owned()));
+        state.custom_build.notice = Some((ctx.input(|i| i.time) + 3.0, lang::tr("ui.build_designer.project_site_readiness_request_submitted").to_owned()));
         return;
     }
     if action == Action::Refresh {
@@ -73,14 +74,14 @@ fn draw_scope_bar(ui: &mut egui::Ui, rect: egui::Rect, town: bool) -> Option<boo
 
     let mut switched = None;
     crate::ui_hud::skin::region(ui, site_rect, |ui| {
-        if crate::ui_build_templates::paper_btn(ui, "当前工地", !town, site_rect.size()).clicked()
+        if crate::ui_build_templates::paper_btn(ui, lang::tr("ui.build_designer.current_site"), !town, site_rect.size()).clicked()
             && town
         {
             switched = Some(false);
         }
     });
     crate::ui_hud::skin::region(ui, town_rect, |ui| {
-        if crate::ui_build_templates::paper_btn(ui, "本城在建", town, town_rect.size()).clicked()
+        if crate::ui_build_templates::paper_btn(ui, lang::tr("ui.build_designer.city_under_construction"), town, town_rect.size()).clicked()
             && !town
         {
             switched = Some(true);
@@ -93,7 +94,7 @@ fn draw_scope_bar(ui: &mut egui::Ui, rect: egui::Rect, town: bool) -> Option<boo
         .text(
             hint_pos,
             egui::Align2::LEFT_CENTER,
-            "合并时保留当前工地，跳过其他暂停工程。",
+            lang::tr("ui.build_designer.keep_current_site_while_merging"),
             crate::ui_game_skin::control_font(13.0),
             egui::Color32::from_rgb(192, 213, 224),
         );

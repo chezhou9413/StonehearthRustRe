@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
@@ -58,21 +59,21 @@ fn compile(
     let mut rules = Vec::with_capacity(defs.len());
     for def in defs {
         if def.id.trim().is_empty() || def.id.contains(':') || !ids.insert(def.id.clone()) {
-            return Err(format!("规则编号无效或重复 '{}'", def.id));
+            return Err(lang::trf("assets.event_rules.rule_number_invalid_repeated", &[format_args!("{}", def.id)]));
         }
         if def.every == 0 || !(1..=24).contains(&def.count) {
-            return Err(format!("{} 要求 every 大于零，count 在 1 到 24 之间", def.id));
+            return Err(lang::trf("assets.event_rules.request_every_greater_than_zero", &[format_args!("{}", def.id)]));
         }
         let crop = if let Some(key) = def.crop {
             if !matches!(def.event, Trigger::CropHarvested | Trigger::CropGrown) {
-                return Err(format!("{} 只有作物事件支持 crop 条件", def.id));
+                return Err(lang::trf("assets.event_rules.crop_incidence_only_supports_crop", &[format_args!("{}", def.id)]));
             }
-            Some(crops.find(&key).ok_or_else(|| format!("{} 未找到作物 {key}", def.id))?)
+            Some(crops.find(&key).ok_or_else(|| lang::trf("assets.event_rules.crops_found", &[format_args!("{}", def.id), format_args!("{key}")]))?)
         } else {
             None
         };
         let resource = resources.find(&def.resource)
-            .ok_or_else(|| format!("{} 未找到资源 {}", def.id, def.resource))?;
+            .ok_or_else(|| lang::trf("assets.event_rules.resources_found", &[format_args!("{}", def.id), format_args!("{}", def.resource)]))?;
         rules.push((def.event, DropRule {
             key: format!("{ns}:{}", def.id),
             crop,
@@ -105,7 +106,7 @@ pub fn load(
                 }
             }
             Err(err) => {
-                let message = format!("[{ns}] 无法加载事件规则 {path}，{err}");
+                let message = lang::trf("assets.event_rules.could_initialise_bonobo", &[format_args!("{ns}"), format_args!("{path}"), format_args!("{err}")]);
                 log::error!("{message}");
                 issues.push(ModIssue { severity: ModIssueSeverity::Error, mod_ns: ns.clone(), message });
             }

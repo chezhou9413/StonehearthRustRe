@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::{collections::BTreeMap, num::NonZeroU32};
 use serde::{Deserialize, Serialize};
 use crate::{components::Kind, defs::{ResourceCatalog, ResourceId}};
@@ -66,39 +67,39 @@ impl Schedule {
                 out.rules.push(None);
                 continue;
             };
-            let error = |why: &str| invalid(format!("工作 {} 的自动派工配置无效，{why}", d.id));
-            if d.subject.is_empty() { return Err(error("请指定职业 subject")); }
+            let error = |why: &str| invalid(lang::trf("assets.native.work_invalid_auto_assigner_configuration", &[format_args!("{}", d.id), format_args!("{why}")]));
+            if d.subject.is_empty() { return Err(error(lang::tr("assets.native.please_specify_profession_subject"))); }
             if let Some([start, end]) = rule.hours && (start >= 24 || end > 24 || start == end) {
-                return Err(error("hours 的起点应为 0 到 23，终点应为 0 到 24，且两者不能相同"));
+                return Err(error(lang::tr("assets.native.starting_point_hours_should_end")));
             }
             let bind = |n: &mut Number| -> Result<()> {
                 if !n.component.contains(':') { n.component = format!("{}:{}", hook.namespace, n.component); }
-                let def = r.components.get(&n.component).ok_or_else(|| error(&format!("找不到组件 {}", n.component)))?;
+                let def = r.components.get(&n.component).ok_or_else(|| error(&lang::trf("assets.native.component_found", &[format_args!("{}", n.component)])))?;
                 if def.entity != Kind::Citizen || !def.subject.is_empty() && def.subject != d.subject {
-                    return Err(error(&format!("组件 {} 不适用于职业 {}", def.id, d.subject)));
+                    return Err(error(&lang::trf("assets.native.component_applicable_occupation", &[format_args!("{}", def.id), format_args!("{}", d.subject)])));
                 }
                 let default = def.defaults.numbers.get(&n.field).ok_or_else(||
-                    error(&format!("组件 {} 没有数值字段 {}", def.id, n.field)))?;
+                    error(&lang::trf("assets.native.component_numerical_fields", &[format_args!("{}", def.id), format_args!("{}", n.field)])))?;
                 n.default = *default;
                 n.automatic = def.automatic;
                 Ok(())
             };
             if let Priority::Field(n) = &mut rule.priority { bind(n)?; }
             if let Some(n) = &mut rule.station_from {
-                if work.station.is_none() { return Err(error("station_from 需要先声明工位 station")); }
+                if work.station.is_none() { return Err(error(lang::tr("assets.native.organisation"))); }
                 bind(n)?;
             }
             for condition in &mut rule.when {
                 bind(&mut condition.value)?;
                 if condition.min.is_none() && condition.max.is_none()
                     || condition.min.zip(condition.max).is_some_and(|(a, b)| a > b) {
-                    return Err(error("when 需要有效的 min 或 max 范围"));
+                    return Err(error(lang::tr("assets.native.when_valid_min_max_range")));
                 }
             }
             if let Some(target) = &rule.maintain {
-                let id = r.find(&target.item).ok_or_else(|| error(&format!("找不到目标物品 {}", target.item)))?;
+                let id = r.find(&target.item).ok_or_else(|| error(&lang::trf("assets.native.object_found", &[format_args!("{}", target.item)])))?;
                 if !r.mod_work[slot].outputs.iter().any(|(kind, _)| *kind == id) {
-                    return Err(error("maintain 必须指向本工作的固定产物"));
+                    return Err(error(lang::tr("assets.native.i_m_gonna_need_point")));
                 }
                 rule.product = Some(id);
             }

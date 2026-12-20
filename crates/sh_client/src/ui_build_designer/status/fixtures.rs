@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::BTreeMap;
 
 use sh_sim::storage::ItemQuality;
@@ -33,23 +34,23 @@ pub(super) fn summary(ui: &mut egui::Ui, world: &GameWorld, site: &ConstructionS
     }
 
     ui.separator();
-    ui.label(format!("已安装 {placed} 件　到场待装 {delivered} 件"));
-    ui.label(format!("取送中 {on_way} 件　待领取 {pending} 件"));
+    ui.label(lang::trf("ui.build_designer.installed_items_we_ll_ready", &[format_args!("{placed}"), format_args!("{delivered}")]));
+    ui.label(lang::trf("ui.build_designer.organisation_items_received_items", &[format_args!("{on_way}"), format_args!("{pending}")]));
 
     if !groups.is_empty() {
-        ui.strong("现场配件");
+        ui.strong(lang::tr("ui.build_designer.field_fittings"));
         for (&(uri, quality, maker), count) in groups.iter().take(MAX_DELIVERED_GROUPS) {
             let name = fixture_name(world, uri);
             let desc = crate::ui_hud::item::description(quality, world.maker_name(maker));
             ui.label(format!("{name} ×{count} · {desc}"));
         }
         if groups.len() > MAX_DELIVERED_GROUPS {
-            ui.small(format!("…其余 {} 组", groups.len() - MAX_DELIVERED_GROUPS));
+            ui.small(lang::trf("ui.build_designer.rest_group", &[format_args!("{}", groups.len() - MAX_DELIVERED_GROUPS)]));
         }
     }
 
     if delivered + on_way > 0 {
-        ui.weak("单击状态栏可轮流定位现场配件和送货工人。");
+        ui.weak(lang::tr("ui.build_designer.click_status_bar_rotate_site"));
     }
 }
 

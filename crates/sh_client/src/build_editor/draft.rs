@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{BTreeSet, HashMap};
 
 use glam::IVec3;
@@ -60,7 +61,7 @@ pub struct BuildingDraft {
 impl Default for BuildingDraft {
     fn default() -> Self {
         Self {
-            template_name: "新建建筑".to_string(),
+            template_name: lang::tr("client.build_editor.new_construction").to_string(),
             base_ground_y: None,
             floor_offset: 0,
             voxels: HashMap::new(),
@@ -124,7 +125,7 @@ impl BuildingDraft {
         for (index, f) in self.fixtures.iter().enumerate().rev() {
             if !self.visible_fixture(f, ceiling) { continue; }
             let spec = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
-                .ok_or("缺少配件的摆放数据")?;
+                .ok_or(lang::tr("client.build_editor.lack_positioning_data_accessories"))?;
             let cuts = spec.fixture_cells(f.rotation_deg).any(|d| inside(f.local_pos + d));
             let loses_support = !(f.wall_mounted && spec.portal_cut.is_some())
                 && spec.fixture_support(f.rotation_deg, f.support_normal()).any(|d| {
@@ -322,7 +323,7 @@ impl BuildingDraft {
         self.feedback = None;
         self.revision = self.revision.wrapping_add(1);
         self.clear_geometry();
-        self.template_name = "新建建筑".into();
+        self.template_name = lang::tr("client.build_editor.new_construction").into();
     }
 
     //新建可以整步撤销，清空则保留当前设计名称。
@@ -330,7 +331,7 @@ impl BuildingDraft {
         if !self.is_empty() || new_design {
             self.push_undo();
         }
-        if new_design { self.template_name = "新建建筑".into(); }
+        if new_design { self.template_name = lang::tr("client.build_editor.new_construction").into(); }
         self.clear_geometry();
     }
 
@@ -401,8 +402,8 @@ impl BuildingDraft {
 
         let material_voxels = BuildMaterial::counts(voxels.iter().map(|v| v.mat));
         let name = if self.template_name.trim().is_empty() {
-            if self.voxels.is_empty() { format!("配件组合（{} 件）", self.fixtures.len()) }
-            else { format!("复合建筑 ({}×{}×{})", size.x, size.z, size.y) }
+            if self.voxels.is_empty() { lang::trf("client.build_editor.spare_parts_set_items", &[format_args!("{}", self.fixtures.len())]) }
+            else { lang::trf("client.build_editor.complex_construction", &[format_args!("{}", size.x), format_args!("{}", size.z), format_args!("{}", size.y)]) }
         } else {
             self.template_name.trim().to_string()
         };
@@ -422,7 +423,7 @@ impl BuildingDraft {
                 required_job: None,
                 category_key: "custom".to_string(),
                 category_ordinal: 99,
-                mod_name: "自定义模板".to_string(),
+                mod_name: lang::tr("client.build_editor.custom_templates").to_string(),
                 is_custom: true,
                 file_stem: None,
             },

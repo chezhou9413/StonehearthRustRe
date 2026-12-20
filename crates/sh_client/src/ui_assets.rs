@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -72,10 +73,10 @@ impl UiTextures {
     pub fn load(ctx: &Context, assets: &AssetDatabase) -> Result<Self, String> {
         let read_image = |path: &str| -> Result<image::RgbaImage, String> {
             let bytes = assets.read_media(path)
-                .map_err(|e| format!("读取原版 UI 贴图 {path} 失败: {e}"))?;
+                .map_err(|e| lang::trf("ui.assets.read_original_ui_stickers_failed", &[format_args!("{path}"), format_args!("{e}")]))?;
             image::load_from_memory(&bytes)
                 .map(|img| img.into_rgba8())
-                .map_err(|e| format!("解码 PNG 贴图 {path} 失败: {e}"))
+                .map_err(|e| lang::trf("ui.assets.decoding_png_paste_failed", &[format_args!("{path}"), format_args!("{e}")]))
         };
         let load = |name: &str, path: &str| -> Result<TextureHandle, String> {
             let img = read_image(path)?;
@@ -115,7 +116,7 @@ impl UiTextures {
             return icon.clone();
         }
         let icon = image::load_from_memory(include_bytes!("../assets/qq_feedback.jpg"))
-            .inspect_err(|err| log::error!("解码反馈群二维码失败，{err}"))
+            .inspect_err(|err| log::error!("{}", lang::trf("ui.assets.decoding_feedback_group_d_code", &[format_args!("{err}")])))
             .ok()
             .map(|card| {
                 let qr = card.crop_imm(160, 705, 960, 960).into_rgb8();
@@ -169,17 +170,17 @@ impl UiTextures {
         if let Some(entry) = self.dynamic_icons.get(key) {
             return entry.clone();
         }
-        let _timing = sh_assets::profile::subsystem("界面图标首次载入", concat!(module_path!(), "::load_icon_variant"));
+        let _timing = sh_assets::profile::subsystem("ui.assets.interface_icon_first_loaded", concat!(module_path!(), "::load_icon_variant"));
         let loaded = assets.read_media(resolved)
             .or_else(|_| if resolved != vfs_path { assets.read_media(vfs_path) } else { Err(sh_assets::error::AssetError::NotFound(resolved.to_owned())) })
-            .inspect_err(|e| log::warn!("读取图标 {resolved} 失败，{e}")).ok()
+            .inspect_err(|e| log::warn!("{}", lang::trf("ui.assets.read_icon_failed", &[format_args!("{resolved}"), format_args!("{e}")]))).ok()
             .and_then(|bytes| {
                 //对话前景也使用没有魔数的 TGA 图标。
                 if resolved.ends_with(".tga") {
                     image::load_from_memory_with_format(&bytes, image::ImageFormat::Tga)
                 } else {
                     image::load_from_memory(&bytes)
-                }.inspect_err(|e| log::warn!("解码图标 {vfs_path} 失败，{e}")).ok()
+                }.inspect_err(|e| log::warn!("{}", lang::trf("ui.assets.decoding_icon_failed", &[format_args!("{vfs_path}"), format_args!("{e}")]))).ok()
             })
             .map(|image| {
                 let mut img = image.into_rgba8();

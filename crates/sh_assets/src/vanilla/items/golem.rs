@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -12,10 +13,10 @@ impl GolemJob {
     //放置窗口和选中框共用实际能领取的工作说明。
     pub fn description(self) -> &'static str {
         match self {
-            Self::Harvest => "采集已标记的资源、收获农田作物和搭拆独立梯子",
-            Self::Worker => "收获农田、挖矿、清障和搬运补货",
-            Self::Mine => "挖掘已划定的矿区和搭拆独立梯子",
-            Self::Restock => "搬运补货、清障和搭拆独立梯子",
+            Self::Harvest => lang::tr("assets.vanilla.collection_tagged_resources_harvesting_agricultu"),
+            Self::Worker => lang::tr("assets.vanilla.harvesting_agricultural_land_mining_barrier"),
+            Self::Mine => lang::tr("assets.vanilla.excavation_demarcated_mining_areas_construction"),
+            Self::Restock => lang::tr("assets.vanilla.removal_replacements_removal_barriers_constructi"),
         }
     }
 }
@@ -48,7 +49,7 @@ impl GolemSpec {
         let speed = u16::try_from(doc.pointer("/components/stonehearth:attributes/speed/value")?.as_u64()?).ok()?;
         let groups = registry.load_merged_json(vfs, initial)
             .and_then(|job_doc| read_task_groups(&job_doc, initial))
-            .inspect_err(|e| log::error!("读取魔像职业 {initial} 失败，{e}")).ok()?;
+            .inspect_err(|e| log::error!("{}", lang::trf("assets.vanilla.read_work_magic_failed", &[format_args!("{initial}"), format_args!("{e}")]))).ok()?;
         let backpack_capacity = if groups.has(TaskGroupMask::RESTOCK) {
             let storage = doc.pointer("/components/stonehearth:storage")?;
             if storage["type"] != "backpack" { return None; }

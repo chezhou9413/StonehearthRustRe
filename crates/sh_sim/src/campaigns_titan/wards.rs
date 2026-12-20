@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 use sh_assets::vanilla::items::TitanWardSpec;
 use crate::{CampKind, GameWorld, SimEvent};
@@ -8,7 +9,7 @@ impl GameWorld {
     pub(crate) fn step_titan_ward(&mut self, index: usize, spec: &TitanWardSpec) {
         let jitter = if spec.jitter_hours > 0.0 { spec.jitter_hours * self.next_rand_f32() } else { 0.0 };
         let f = &mut self.furniture[index];
-        let ward = f.titan_ward.as_mut().expect("光环计时必须关联已安装的结界");
+        let ward = f.titan_ward.as_mut().expect_text("sim.campaigns_titan.halometers_must_associated_installed_boundaries");
         let due = ward.next_pulse;
         ward.next_pulse = Some(due.unwrap_or(self.sim_time) + HOUR * (spec.interval_hours + jitter));
         if due.is_none() { return; }

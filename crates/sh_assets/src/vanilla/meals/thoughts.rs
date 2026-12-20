@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::{AssetError, MealRules, ModRegistry, ModVfs, Result};
 use crate::vanilla::{ThoughtId, TraitsAndThoughtsCatalog};
 use serde::{Deserialize, Serialize};
@@ -31,23 +32,23 @@ impl MealThoughts {
         let mapping: Mapping = registry.definition(vfs, "sh_core:meal_thoughts")?;
         let resolve = |key: &str| {
             catalog.find_thought(key).filter(|&id| catalog.get_thought(id).duration_hours.is_some_and(|h| h > 0.0))
-                .ok_or_else(|| AssetError::Definition(format!("用餐想法 {key} 不存在或缺少有效持续时间")))
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.eating_ideas_existence_lack_effective", &[format_args!("{key}")])))
         };
         let mut flavors: [Vec<ThoughtId>; 7] = Default::default();
         for (tier, keys) in mapping.flavors.iter().enumerate() {
             for key in keys {
                 let uri = meals.food_thoughts.get(key)
-                    .ok_or_else(|| AssetError::Definition(format!("sh_core:meal_thoughts 第 {tier} 档引用未知口味 {key}")))?;
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.sh_core_meal_thoughts_i_2", &[format_args!("{tier}"), format_args!("{key}")])))?;
                 flavors[tier].push(resolve(uri)?);
             }
             if flavors[tier].is_empty() {
-                return Err(AssetError::Definition(format!("sh_core:meal_thoughts 第 {tier} 档没有口味想法")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.sh_core_meal_thoughts_i", &[format_args!("{tier}")])));
             }
         }
         let trait_data = |name: &str| registry.load_merged_json(vfs, &format!("stonehearth:traits:{name}"));
         let reaction = |doc: &serde_json::Value, key: &str| {
             let uri = doc["data"][key].as_str()
-                .ok_or_else(|| AssetError::Definition(format!("饮食特质缺少想法 data.{key}")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.food_quality_missing_ideas_data", &[format_args!("{key}")])))?;
             resolve(uri)
         };
         let goat = trait_data("goat")?;

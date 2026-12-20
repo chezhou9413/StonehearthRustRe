@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 use sh_assets::encounters::Camp;
@@ -58,7 +59,7 @@ impl GameWorld {
                     || self.town(owner).story.visits.outposts.iter().any(|c| c.key == *next)
                     || self.delivery_completed(owner, next) { continue; }
                 let Some(center) = self.outpost_site(owner, camp) else {
-                    log::warn!("城镇 {owner} 的 {next} 附近没有可达营地，访客按约直接入城");
+                    log::warn!("{}", lang::trf("sim.campaigns_visitors.town_s_accessible_camps_nearby", &[format_args!("{owner}"), format_args!("{next}")]));
                     continue;
                 };
                 self.town_mut(owner).story.visits.outposts.push(Outpost { key: next.clone(), center });
@@ -84,7 +85,7 @@ impl GameWorld {
     //临时营具单独绘制，不能当成玩家的家具收回。地表被挖掉时让陈设随地面下落。
     pub(super) fn outpost_poses(&self) -> impl Iterator<Item = (Option<u32>, VisitorPose<'_>)> {
         self.visits().flat_map(|v| &v.outposts).flat_map(move |post| {
-            let camp = self.resources.encounters.quests[&post.key].camp.as_ref().expect("已校验的访客营地");
+            let camp = self.resources.encounters.quests[&post.key].camp.as_ref().expect_text("sim.campaigns_visitors.visitor_camps_verified");
             camp.pieces.iter().filter_map(move |piece| {
                 let mut p = at(post.center, piece.offset);
                 p.y = self.terrain.landing_y(p);

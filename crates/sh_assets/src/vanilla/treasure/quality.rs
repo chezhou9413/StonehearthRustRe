@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -13,7 +14,7 @@ pub enum LootQuality {
 impl LootQuality {
     //掉落项接受固定等级，或由等级和概率组成的数组。
     pub(super) fn read(value: &Value, source: &str, group: &str, item: &str) -> Result<Self> {
-        let invalid = || AssetError::Definition(format!("{source}.{group}.{item} 的 quality 需要 1 至 4 级或品质概率表"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.quality_requires_scale_quality_probability", &[format_args!("{source}"), format_args!("{group}"), format_args!("{item}")]));
         if value.is_null() { return Ok(Self::Fixed(1)); }
         if let Some(n) = value.as_u64().filter(|v| (1..=4).contains(v)) {
             return Ok(Self::Fixed(n as u8));

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::IVec2;
 use sh_assets::palette::BiomeKind;
 use sh_assets::defs::ResourceCatalog;
@@ -102,7 +103,7 @@ impl VanillaWorldBlueprint {
     //按世界种子生成选址和落地共用的地形与植被标记。
     pub fn generate(cfg: &crate::EmbarkConfig, resources: &ResourceCatalog) -> Result<Self, String> {
         let (seed, biome) = (cfg.world_seed, cfg.biome);
-        let data = resources.vanilla.as_ref().expect("生成世界需要生态目录");
+        let data = resources.vanilla.as_ref().expect_text("sim.voxel_world.generating_world_requires_ecological_catalogue");
         let biome_id = &data.ecology.biome(biome).id;
         let generator = super::map_hooks::Generator::new(resources, biome_id, seed, &cfg.map_options)?;
         let profile = data.terrain[biome.slot as usize];

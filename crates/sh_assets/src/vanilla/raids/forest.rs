@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -48,7 +49,7 @@ fn matching(reader: &TableReader<'_>, materials: &MaterialRegistry, info: &Value
     let ids: Vec<_> = reader.resources.items.iter().filter(|item| {
         item.meta.material_mask.contains_all(mask) && extra.iter().all(|id| item.meta.extra_tags.contains(id))
     }).map(|item| item.id).collect();
-    if ids.is_empty() { return Err(invalid("log_check 没有可交付的原料")); }
+    if ids.is_empty() { return Err(invalid(lang::tr("assets.vanilla.log_check_deliverable_raw_materials"))); }
     Ok(ids)
 }
 
@@ -88,7 +89,7 @@ impl Rules {
         for name in ["introduction", "collection_due", "collection_failed", "collection_success", "revenge", "simple_message"] {
             let raw = if name == "simple_message" { &thanks } else { &nodes[name] };
             let page: Node = serde_json::from_value(raw.clone())
-                .map_err(|e| AssetError::Definition(format!("树精来信 {name} 无效，{e}")))?;
+                .map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.letter_tree_genie_invalid", &[format_args!("{name}"), format_args!("{e}")])))?;
             if page.bulletin.message.is_empty() { return Err(invalid(name)); }
             letters.insert(name.to_owned(), page);
         }

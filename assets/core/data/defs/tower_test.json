@@ -1,5 +1,5 @@
 {
-  "name": "赤脊十层炮楼",
+  "name": "i18n(sh_core:rust.data.tower_test.redridge_ten_story_tower)",
   "stone": [144, 147, 150],
   "trim": [83, 96, 116],
   "band": [171, 66, 45],

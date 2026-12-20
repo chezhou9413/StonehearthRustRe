@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::{AssetError, BTreeMap, LandmarkFlora, Landmarks, Result};
 use crate::vanilla::treasure::TableReader;
 use serde::{Deserialize, Serialize};
@@ -44,7 +45,7 @@ impl Landmarks {
             let doc = reader.registry.load_merged_json(reader.vfs, uri)?;
             let first = self.flora.iter().position(|p| p.node.uri == *uri);
             let mut add = |face: Option<&str>| -> Result<u16> {
-                let invalid = || AssetError::Definition(format!("蔓生植物 {uri} 的附着面或采集定义无效"));
+                let invalid = || AssetError::Definition(lang::trf("assets.vanilla.chicken_plants_invalid_attachment_collection", &[format_args!("{uri}")]));
                 let mut entity = doc.clone();
                 if let Some(face) = face {
                     let models = &rule.faces[face];

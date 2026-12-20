@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::promotion_pickup::{PromotionOption, PromotionStage};
@@ -21,8 +22,8 @@ pub(super) fn details(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     let perks_rect = Rect::from_min_max(pos2(left.left(), desc_rect.bottom() + 4.0), left.max);
 
     skin::region(ui, desc_rect, |ui| {
-        let title = if job == c.job { format!("当前职业 · {}", def.display_name) }
-            else { format!("已选 · {}", def.display_name) };
+        let title = if job == c.job { lang::trf("ui.jobs.current_occupation", &[format_args!("{}", def.display_name)]) }
+            else { lang::trf("ui.jobs.selected", &[format_args!("{}", def.display_name)]) };
         let title_color = Color32::from_rgb(255, 192, 0);
         let (title_r, title_resp) = ui.allocate_exact_size(vec2(desc_rect.width(), 26.0), Sense::hover());
         skin::fitted_caption(ui, title_r, Align2::LEFT_CENTER, &title, 21.0, 14.0, title_color);
@@ -58,16 +59,16 @@ pub(super) fn details(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                 let stage = c.promotion_stage(job);
                 let info_color = Color32::from_rgb(122, 220, 248);
                 if c.job == job {
-                    ui.add(egui::Label::new(RichText::new("当前已担任此职业。").size(15.0).color(Color32::LIGHT_GREEN)).wrap());
+                    ui.add(egui::Label::new(RichText::new(lang::tr("ui.jobs.currently_profession")).size(15.0).color(Color32::LIGHT_GREEN)).wrap());
                 } else if let Some(stage) = stage {
                     let note = match stage {
                         PromotionStage::Waiting => super::waiting_note(option),
-                        PromotionStage::Collecting => "正在前往领取转职信物，无需重复委任。",
-                        PromotionStage::Changing => "正在执行转职仪式，稍候即可完成就职。",
+                        PromotionStage::Collecting => lang::tr("ui.jobs.going_collect_transfer_re_appointment"),
+                        PromotionStage::Changing => lang::tr("ui.jobs.transfer_ceremony_under_way_will"),
                     };
                     ui.add(egui::Label::new(RichText::new(note).size(15.0).color(info_color)).wrap());
                 } else if option.reason.is_none() {
-                    let hint = "请点击右侧委任状的印章确认转职。";
+                    let hint = lang::tr("ui.jobs.please_click_seal_right_appointment");
                     ui.add(egui::Label::new(RichText::new(hint).size(15.0).color(Color32::LIGHT_GREEN)).wrap());
                 } else if let Some(reason) = &option.reason {
                     ui.add(egui::Label::new(RichText::new(reason).size(15.0).color(Color32::LIGHT_RED)).wrap());
@@ -83,20 +84,22 @@ pub(super) fn details(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                         ui.vertical(|ui| {
                             ui.set_max_width((text_w - icon_sz - 12.0).max(90.0));
                             let (tint, tool_line) = if c.job == job {
-                                (Color32::LIGHT_GREEN, format!("{}（当前职业已持有）", tool.display_name))
+                                (Color32::LIGHT_GREEN, lang::trf("ui.jobs.current_occupation_held", &[format_args!("{}", tool.display_name)]))
                             } else if let Some(stage) = stage {
                                 let state = match stage {
-                                    PromotionStage::Waiting => "等候领取",
-                                    PromotionStage::Collecting => "正在前往领取",
-                                    PromotionStage::Changing => "已领取，正在执行转职仪式",
+                                    PromotionStage::Waiting => lang::tr("ui.jobs.waiting_receipt"),
+                                    PromotionStage::Collecting => lang::tr("ui.jobs.going_collect"),
+                                    PromotionStage::Changing => lang::tr("ui.jobs.received_transfer_ceremony_under_way"),
                                 };
                                 (info_color, format!("{}（{state}）", tool.display_name))
                             } else if option.in_transit > 0 {
-                                (Color32::LIGHT_GREEN, format!("{}　可领取 {}，在途 {}", tool.display_name, option.tools, option.in_transit))
+                                (Color32::LIGHT_GREEN, lang::trf("ui.jobs.receivable_way", &[format_args!("{}", tool.display_name),
+                                    format_args!("{}", option.tools),
+                                    format_args!("{}", option.in_transit)]))
                             } else if option.tools > 0 {
-                                (Color32::LIGHT_GREEN, format!("{}　可领取 {}", tool.display_name, option.tools))
+                                (Color32::LIGHT_GREEN, lang::trf("ui.jobs.receivable", &[format_args!("{}", tool.display_name), format_args!("{}", option.tools)]))
                             } else {
-                                (Color32::from_rgb(248, 194, 82), format!("{}　暂无可供委任的信物", tool.display_name))
+                                (Color32::from_rgb(248, 194, 82), lang::trf("ui.jobs.available_commissioning", &[format_args!("{}", tool.display_name)]))
                             };
                             ui.add(egui::Label::new(RichText::new(tool_line).color(tint).size(16.0)).wrap());
                             if !def.requirements.is_empty() {
@@ -115,11 +118,11 @@ pub(super) fn details(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                         .replace("[str(parent_level)]", &level.to_string()).replace("[str(parent_name)]", &parent_def.display_name);
                     let tint = if rule.met() { Color32::LIGHT_GREEN } else { Color32::LIGHT_RED };
                     let note = if rule.returning {
-                        "已满足（曾就任过该职业）".to_string()
+                        lang::tr("ui.jobs.satisfactory_had_worked_profession").to_string()
                     } else if rule.met() {
-                        format!("已满足（已达 {reached} 级）")
+                        lang::trf("ui.jobs.satisfactory_achieved_levels", &[format_args!("{reached}")])
                     } else {
-                        format!("未满足（当前 {reached} / {level} 级）")
+                        lang::trf("ui.jobs.met_current_levels", &[format_args!("{reached}"), format_args!("{level}")])
                     };
                     ui.add(egui::Label::new(RichText::new(format!("{text}　{note}")).color(tint).size(15.0)).wrap());
                 }

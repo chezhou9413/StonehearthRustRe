@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use glam::{IVec2, IVec3};
 use sh_assets::{defs::CropId, native::Point, water::Catalog};
@@ -82,7 +83,7 @@ impl GameWorld {
 
     //田格只保存区域编号，按序查找对应的生长修正。
     pub(super) fn farm_rate(&self, zone: u32, crop: CropId) -> f32 {
-        let i = self.farm_zones.binary_search_by_key(&zone, |z| z.id).expect("田格必须属于现有农田");
+        let i = self.farm_zones.binary_search_by_key(&zone, |z| z.id).expect_text("sim.farming.field_must_belong_existing_fields");
         self.farm_zones[i].water.factor(&self.resources.water, Some(crop))
     }
 

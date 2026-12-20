@@ -29,8 +29,8 @@
   "entity_data": {
     "stonehearth:catalog": {
       "is_item": true,
-      "display_name": "铜雀手铳",
-      "description": "枪手的转职信物。短小轻便，拔枪快，适合守住窄巷。 伤害 29，射程 23，穿甲 0%。需要步兵 2 级。",
+      "display_name": "i18n(gunner:rust.data.weapon.copper_sparrow_pistol)",
+      "description": "i18n(gunner:rust.data.weapon.gunner_promotion_talisman_light_quick)",
       "icon": "/gunner/icons/sparrow.png",
       "category": "tools",
       "material_tags": [

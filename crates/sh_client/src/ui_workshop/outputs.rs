@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{RecipeView, RequirementLink};
 use crate::ui::UiActions;
 use crate::ui_assets::UiTextures;
@@ -20,9 +21,9 @@ pub(super) fn placement(
     if counts == [0; 4] {
         let stock = view.sources.output(view.world, recipe);
         let text = if stock.available > 0 {
-            format!("本城有 {} 件，暂时无法领取。可检查工位、送货和预约情况。", stock.available)
+            lang::trf("ui.workshop.s_one_town_check_place", &[format_args!("{}", stock.available)])
         } else if stock.incoming > 0 {
-            format!("正在制作 {} 件，交付后可在这里选择品质并放置", stock.incoming)
+            lang::trf("ui.workshop.s_being_produced_after_delivery", &[format_args!("{}", stock.incoming)])
         } else { return None };
         skin::fitted_caption(ui, rect, Align2::LEFT_CENTER, &text, 15.0, 12.0, Color32::LIGHT_GRAY);
         return None;
@@ -31,9 +32,9 @@ pub(super) fn placement(
         skin::fitted_caption(ui, rect, Align2::LEFT_CENTER, limit.message(), 15.0, 12.0, Color32::GOLD);
         return None;
     }
-    let title = if item.meta.summon_stone { "放置召唤石" } else if item.meta.golem.is_some() {
-        "部署魔像"
-    } else { "放置成品" };
+    let title = if item.meta.summon_stone { lang::tr("ui.workshop.place_stone") } else if item.meta.golem.is_some() {
+        lang::tr("ui.workshop.deploy_statue")
+    } else { lang::tr("ui.workshop.place_finished_product") };
     skin::caption(ui, rect, Align2::LEFT_CENTER, title, 17.0, Color32::WHITE);
     let mut link = None;
     let mut x = rect.left() + 110.0;
@@ -49,9 +50,9 @@ pub(super) fn placement(
                 hover_sound(&button, actions);
                 if button.clicked() { link = Some(RequirementLink::Product(id, quality)); }
                 button.on_hover_ui(|ui| {
-                    ui.strong(format!("{} · {}品质", item.display_name, quality.label()));
-                    ui.label("单击选择地图位置，确认后预约一件。");
-                    if item.meta.summon_stone { ui.label("地术师会领取召唤石，前往落点施法。"); }
+                    ui.strong(lang::trf("ui.workshop.quality", &[format_args!("{}", item.display_name), format_args!("{}", quality.label())]));
+                    ui.label(lang::tr("ui.workshop.click_select_map_location_make"));
+                    if item.meta.summon_stone { ui.label(lang::tr("ui.workshop.geologist_will_receive_calling_stone")); }
                 });
             });
         });
@@ -69,11 +70,11 @@ pub(super) fn on_bench(ui: &mut Ui, view: &RecipeView<'_>, order: &CraftOrder, i
         *lots.entry(key).or_insert(0u32) += u32::from(item.stacks_left);
     }
     if lots.is_empty() { return; }
-    ui.label(RichText::new("台面成品").size(16.0).strong().color(ink));
+    ui.label(RichText::new(lang::tr("ui.workshop.s_finished_surface")).size(16.0).strong().color(ink));
     for ((id, quality, maker, expired), count) in lots {
         let name = &world.resources.get(id).display_name;
         let detail = if expired {
-            "已过期，等待清理".to_owned()
+            lang::tr("ui.workshop.expired_pending_clearance").to_owned()
         } else {
             crate::ui_hud::item::description(quality, world.maker_name(maker))
         };

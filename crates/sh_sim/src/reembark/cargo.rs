@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{CARGO_LIMIT, GOLD_BAG, GOLD_PER_BAG, ReEmbarkItem};
 use crate::storage::ItemQuality;
 use crate::{GameWorld, ResourceId, TownBannerBuff};
@@ -46,13 +47,15 @@ pub(super) fn validate(world: &GameWorld, owner: u8, items: &[ReEmbarkItem]) -> 
     let mut stock = crew_supplies(world, owner);
     for row in items {
         if row.count == 0 {
-            return Err(format!("随行货物数量无效：{}", row.key));
+            return Err(lang::trf("sim.reembark.invalid_quantity_goods_accompanying", &[format_args!("{}", row.key)]));
         }
-        remaining = remaining.checked_sub(row.count).ok_or("最多携带十件物资")?;
+        remaining = remaining.checked_sub(row.count).ok_or(lang::tr("sim.reembark.carrying_up_ten_pieces_material"))?;
         let available = stock.remove(&(row.key.clone(), row.quality)).unwrap_or(0);
         if available < row.count {
             let name = world.resources.find(&row.key).map_or(row.key.as_str(), |id| world.resources.get(id).display_name.as_str());
-            return Err(format!("{}品质的{name}还差 {} 件", row.quality.label(), row.count - available));
+            return Err(lang::trf("sim.reembark.quality_s_good_items", &[format_args!("{}", row.quality.label()),
+                format_args!("{name}"),
+                format_args!("{}", row.count - available)]));
         }
     }
     Ok(())
@@ -65,8 +68,10 @@ pub(super) fn settle(world: &mut GameWorld, owner: u8, items: Vec<ReEmbarkItem>)
             let gold = world.shop_gold(owner);
             world.set_player_gold(owner, gold.saturating_sub(row.count.saturating_mul(GOLD_PER_BAG)));
         } else if world.withdraw_sale_stock(owner, &row.key, row.quality, row.count, true) == 0 {
-            log::debug!("欢送结束，城镇 {owner} 的可出售库存未扣除 {}（{}品质，{} 件）",
-                row.key, row.quality.label(), row.count);
+            log::debug!("{}", lang::trf("sim.reembark.end_joy_town_inventory_deducted", &[format_args!("{owner}"),
+                            format_args!("{}", row.key),
+                            format_args!("{}", row.quality.label()),
+                            format_args!("{}", row.count)]));
         } else if world.resources.find(&row.key).is_some_and(|id| world.resources.get(id).meta.equipment.is_some()) {
             world.equipment_dirty = true;
         }

@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -50,7 +51,7 @@ pub struct AppealRules {
 impl AppealRules {
     //解析采样间隔的基础时间和浮动时间，允许扩展包使用固定间隔。
     pub(super) fn load(data: &Value, vfs: &ModVfs, registry: &ModRegistry) -> Result<Self> {
-        let invalid = |key: &str| AssetError::Definition(format!("美观度参数 constants.appeal.{key} 无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.spectacular_parameters_invalid", &[format_args!("{key}")]));
         let number = |key: &str| data[key].as_f64().map(|n| n as f32).filter(|n| n.is_finite())
             .ok_or_else(|| invalid(key));
         let duration = |key: &str, raw: &str| parse_duration_hours(raw).filter(|n| n.is_finite() && *n >= 0.0)
@@ -62,7 +63,7 @@ impl AppealRules {
             None => (raw, 0.0),
         };
         let mut levels: Vec<AppealLevel> = serde_json::from_value(data["LEVELS"].clone())
-            .map_err(|err| AssetError::Definition(format!("美观度分档无效，{err}")))?;
+            .map_err(|err| AssetError::Definition(lang::trf("assets.vanilla.valid_beauty_slotting", &[format_args!("{err}")])))?;
         if levels.is_empty() || levels.iter().any(|l| !l.max.is_finite())
             || levels.windows(2).any(|l| l[0].max >= l[1].max) {
             return Err(invalid("LEVELS"));
@@ -110,7 +111,7 @@ impl AppealRules {
         for level in &self.levels {
             for key in [&level.thought, &level.thought_crafting, &level.thought_dining, &level.thought_bedroom] {
                 if catalog.find_thought(key).is_none() {
-                    return Err(AssetError::Definition(format!("美观度分档引用了未知想法 {key}")));
+                    return Err(AssetError::Definition(lang::trf("assets.vanilla.beauty_profile_quotes_unknown_ideas", &[format_args!("{key}")])));
                 }
             }
         }

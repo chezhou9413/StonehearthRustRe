@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{BulletinKind, Deserialize, Festival, GameWorld, Progress, Serialize, Stage, now, resolve_text};
 use crate::{CitizenTask, campaigns_visitors::{VisitorInfo, VisitorPose}};
 use glam::{IVec2, IVec3};
@@ -33,8 +34,10 @@ fn ground(world: &GameWorld, cell: IVec2) -> Option<IVec3> {
 //限时公告只报告进度，不直接透露藏点。
 fn status(search: &Search, minute: u64) -> String {
     let left = search.end.saturating_sub(minute);
-    format!("已收集 {} / {}，剩余 {} 小时 {} 分钟。选中可疑物件揭开伪装，再指派居民拾取。",
-        search.total - search.items.len(), search.total, left / 60, left % 60)
+    lang::message("sim.quests.collected_remaining_hours_minutes_select", &[format_args!("{}", search.total - search.items.len()),
+                format_args!("{}", search.total),
+                format_args!("{}", left / 60),
+                format_args!("{}", left % 60)])
 }
 
 impl GameWorld {
@@ -120,7 +123,7 @@ impl GameWorld {
         let tier = score * (hunt.tiers.len() - 1) / search.total.max(1);
         self.bulletins.retain(|b| b.id != search.notice);
         self.push_bulletin_for(owner, BulletinKind::Info, resolve_text(&hunt.end),
-            format!("本轮收集 {score} / {}，达到第 {} 档。", search.total, tier + 1), None, vec![]);
+            lang::message("sim.quests.current_round_collection_reached_tranche", &[format_args!("{score}"), format_args!("{}", search.total), format_args!("{}", tier + 1)]), None, vec![]);
         hunt.tiers[tier].clone()
     }
 
@@ -154,8 +157,8 @@ impl GameWorld {
             let find = self.town(p.player_id).story.gm.festivals.values().filter_map(|s| s.hunt.as_ref())
                 .flat_map(|h| &h.items).find(|i| i.id == id)?;
             Some(VisitorInfo { owner: p.player_id, model: &find.model, notice: None,
-                name: if find.hidden { "可疑的藏物" } else { "节日藏品" },
-                activity: if find.requested { "等待居民拾取" } else if find.hidden { "揭开伪装" } else { "指派居民收集" } })
+                name: if find.hidden { lang::tr("sim.quests.s_suspicious_collection") } else { lang::tr("sim.quests.s_holiday_collection") },
+                activity: if find.requested { lang::tr("sim.quests.waiting_hearthlings_pick_up") } else if find.hidden { lang::tr("sim.quests.unmask_disguise") } else { lang::tr("sim.quests.designated_hearthlings_collect") } })
         })
     }
 

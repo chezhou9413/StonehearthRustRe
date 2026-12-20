@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{BufWriter, Read, Write};
@@ -136,25 +137,25 @@ use slots::validate_slot;
 
 //列表只读文件头，读档时从同一文件的当前位置继续读取压缩数据。
 fn read_save_header(path: &Path) -> Result<(SaveSlotMeta, u32, fs::File), String> {
-    let mut file = fs::File::open(path).map_err(|e| format!("打开存档失败: {e}"))?;
+    let mut file = fs::File::open(path).map_err(|e| lang::trf("sim.save.failed_open_archive", &[format_args!("{e}")]))?;
     let mut hdr = [0u8; 16];
-    file.read_exact(&mut hdr).map_err(|e| format!("读取存档头失败: {e}"))?;
+    file.read_exact(&mut hdr).map_err(|e| lang::trf("sim.save.failed_read_archive_header", &[format_args!("{e}")]))?;
     if hdr[0..4] != SAVE_MAGIC {
-        return Err("不是有效的单文件存档格式，请新建地图".into());
+        return Err(lang::tr("sim.save.could_close_temporary_folder_s").into());
     }
     let ver = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
     if ver != SAVE_FORMAT_VERSION {
-        return Err(format!("存档格式为 {ver}，当前格式为 {SAVE_FORMAT_VERSION}，请新建地图。"));
+        return Err(lang::trf("sim.save.archiving_format_current_format_new", &[format_args!("{ver}"), format_args!("{SAVE_FORMAT_VERSION}")]));
     }
     let meta_len = u32::from_le_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]) as usize;
     let payload_crc = u32::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15]]);
     if meta_len == 0 || meta_len > MAX_META_BYTES {
-        return Err("存档头元数据长度非法".into());
+        return Err(lang::tr("sim.save.invalid_length_archived_header_metadata").into());
     }
     let mut meta_bytes = vec![0u8; meta_len];
-    file.read_exact(&mut meta_bytes).map_err(|e| format!("读取存档元数据失败: {e}"))?;
+    file.read_exact(&mut meta_bytes).map_err(|e| lang::trf("sim.save.failed_read_archived_metadata", &[format_args!("{e}")]))?;
     let meta: SaveSlotMeta =
-        serde_json::from_slice(&meta_bytes).map_err(|e| format!("解析存档元数据失败: {e}"))?;
+        serde_json::from_slice(&meta_bytes).map_err(|e| lang::trf("sim.save.failed_parse_archived_metadata", &[format_args!("{e}")]))?;
     Ok((meta, payload_crc, file))
 }
 
@@ -278,28 +279,28 @@ pub fn write_save_files_atomic(
     let slot_id = &meta.slot_id;
     validate_slot(slot_id)?;
     let dir = saves_dir(project_root);
-    fs::create_dir_all(&dir).map_err(|e| format!("创建存档目录失败: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| lang::trf("sim.save.failed_create_archive_directory", &[format_args!("{e}")]))?;
 
-    let meta_bytes = serde_json::to_vec(meta).map_err(|e| format!("序列化存档头失败: {e}"))?;
-    if meta_bytes.len() > MAX_META_BYTES { return Err("存档头元数据超过大小上限".into()); }
+    let meta_bytes = serde_json::to_vec(meta).map_err(|e| lang::trf("sim.save.sequenced_archive_header_failed", &[format_args!("{e}")]))?;
+    if meta_bytes.len() > MAX_META_BYTES { return Err(lang::tr("sim.save.archiving_header_metadata_above_maximum").into()); }
     let mut writer = BufWriter::new(DeflateEncoder::new(Vec::with_capacity(64 * 1024), Compression::fast()));
-    serde_json::to_writer(&mut writer, blob).map_err(|e| format!("序列化存档载荷失败: {e}"))?;
-    let enc = writer.into_inner().map_err(|e| format!("提交存档压缩数据失败，{e}"))?;
-    let payload_compressed = enc.finish().map_err(|e| format!("压缩存档载荷失败: {e}"))?;
+    serde_json::to_writer(&mut writer, blob).map_err(|e| lang::trf("sim.save.sequenced_archive_load_failed", &[format_args!("{e}")]))?;
+    let enc = writer.into_inner().map_err(|e| lang::trf("sim.save.failed_submit_archived_compression_data", &[format_args!("{e}")]))?;
+    let payload_compressed = enc.finish().map_err(|e| lang::trf("sim.save.failed_compress_archive_load", &[format_args!("{e}")]))?;
     let payload_crc = crc32_ieee(&payload_compressed);
 
     let sav_tmp = dir.join(format!("{slot_id}.shsave.tmp"));
     let sav_dst = dir.join(format!("{slot_id}.shsave"));
-    let mut file = fs::File::create(&sav_tmp).map_err(|e| format!("创建存档临时文件失败: {e}"))?;
-    file.write_all(&SAVE_MAGIC).map_err(|e| format!("写入存档头失败: {e}"))?;
-    file.write_all(&SAVE_FORMAT_VERSION.to_le_bytes()).map_err(|e| format!("写入版本号失败: {e}"))?;
-    file.write_all(&(meta_bytes.len() as u32).to_le_bytes()).map_err(|e| format!("写入头长度失败: {e}"))?;
-    file.write_all(&payload_crc.to_le_bytes()).map_err(|e| format!("写入校验和失败: {e}"))?;
-    file.write_all(&meta_bytes).map_err(|e| format!("写入元数据失败: {e}"))?;
-    file.write_all(&payload_compressed).map_err(|e| format!("写入压缩主体失败: {e}"))?;
-    file.sync_all().map_err(|e| format!("刷新存档落盘失败: {e}"))?;
+    let mut file = fs::File::create(&sav_tmp).map_err(|e| lang::trf("sim.save.failed_create_archive_temporary_file", &[format_args!("{e}")]))?;
+    file.write_all(&SAVE_MAGIC).map_err(|e| lang::trf("sim.save.failed_write_archive_header", &[format_args!("{e}")]))?;
+    file.write_all(&SAVE_FORMAT_VERSION.to_le_bytes()).map_err(|e| lang::trf("sim.save.writing_version_number_failed", &[format_args!("{e}")]))?;
+    file.write_all(&(meta_bytes.len() as u32).to_le_bytes()).map_err(|e| lang::trf("sim.save.writing_header_length_failed", &[format_args!("{e}")]))?;
+    file.write_all(&payload_crc.to_le_bytes()).map_err(|e| lang::trf("sim.save.writing_checksum_failed", &[format_args!("{e}")]))?;
+    file.write_all(&meta_bytes).map_err(|e| lang::trf("sim.save.writing_metadata_failed", &[format_args!("{e}")]))?;
+    file.write_all(&payload_compressed).map_err(|e| lang::trf("sim.save.failed_write_compression_subject", &[format_args!("{e}")]))?;
+    file.sync_all().map_err(|e| lang::trf("sim.save.failed_refresh_archived_disk", &[format_args!("{e}")]))?;
     drop(file);
-    fs::rename(&sav_tmp, &sav_dst).map_err(|e| format!("提交存档文件失败: {e}"))?;
+    fs::rename(&sav_tmp, &sav_dst).map_err(|e| lang::trf("sim.save.failed_submit_save_file", &[format_args!("{e}")]))?;
     Ok(())
 }
 
@@ -314,45 +315,45 @@ pub fn load_world_from_slot(
     let path = saves_dir(project_root).join(format!("{slot_id}.shsave"));
     let (meta, expected_crc, mut file) = read_save_header(&path)?;
     if meta.slot_id != slot_id {
-        return Err("存档头槽位名称与选中槽位不一致".into());
+        return Err(lang::tr("sim.save.save_header_slot_name_does").into());
     }
     let mut payload = Vec::new();
-    file.read_to_end(&mut payload).map_err(|e| format!("读取存档文件失败: {e}"))?;
+    file.read_to_end(&mut payload).map_err(|e| lang::trf("sim.save.failed_read_save_file", &[format_args!("{e}")]))?;
     drop(file);
     if payload.is_empty() {
-        return Err("存档文件不完整，缺少主体数据".into());
+        return Err(lang::tr("sim.save.save_file_incomplete_subject_data").into());
     }
     let actual_crc = crc32_ieee(&payload);
     if actual_crc != expected_crc {
-        return Err(format!("存档文件已损坏（CRC32 校验不匹配：{actual_crc:#010x} != {expected_crc:#010x}）"));
+        return Err(lang::trf("sim.save.archived_file_corrupted_crc32_verification", &[format_args!("{actual_crc:#010x}"), format_args!("{expected_crc:#010x}")]));
     }
     let mut raw = Vec::new();
     DeflateDecoder::new(payload.as_slice()).take(MAX_DECOMPRESSED_SAVE_BYTES + 1)
-        .read_to_end(&mut raw).map_err(|e| format!("解压存档失败: {e}"))?;
+        .read_to_end(&mut raw).map_err(|e| lang::trf("sim.save.unpressure_archive_failed", &[format_args!("{e}")]))?;
     drop(payload);
     if raw.len() as u64 > MAX_DECOMPRESSED_SAVE_BYTES {
-        return Err("存档解压体积超过安全上限".into());
+        return Err(lang::tr("sim.save.archival_decompression_volume_above_safety").into());
     }
     let blob: SavedWorldBlob =
-        serde_json::from_slice(&raw).map_err(|e| format!("解析存档内容失败: {e}"))?;
+        serde_json::from_slice(&raw).map_err(|e| lang::trf("sim.save.failed_parse_archive_contents", &[format_args!("{e}")]))?;
 
     drop(raw);
     if blob.meta.slot_id != slot_id || blob.meta.version != SAVE_FORMAT_VERSION {
-        return Err("存档主体元数据校验失败".into());
+        return Err(lang::tr("sim.save.archiving_main_metadata_failed").into());
     }
     //物品和作物在多个子系统中以数字编号保存，不能用重排后的模组目录解释。
     blob.catalog
         .check(&resources, &crops)
-        .map_err(|e| format!("与存档相比，{}。请核对存档的模组清单和顺序。", e.trim_end_matches('。')))?;
+        .map_err(|e| lang::trf("sim.save.compared_archive_please_check_archived", &[format_args!("{}", e.trim_end_matches('。'))]))?;
     for player in &blob.players {
         if let Some(index) = player.kingdom_profile && !resources.vanilla.as_ref()
             .and_then(|v| v.kingdoms.get(index as usize)).is_some_and(|k| k.base == player.kingdom_idx) {
-            return Err(format!("城镇 {} 的王国与目录不一致", player.town_name));
+            return Err(lang::trf("sim.save.town_kingdom_line_catalogue", &[format_args!("{}", player.town_name)]));
         }
     }
     let cfg = EmbarkConfig::from_snapshot(blob.world_seed, blob.meta.town_name, blob.landing_norm, blob.map_options,
         blob.meta.kingdom_idx, blob.meta.biome_idx, blob.game_mode_idx, blob.meta.season_idx, &resources)
-        .map_err(|e| format!("存档{e}"))?;
+        .map_err(|e| lang::trf("sim.save.save_game", &[format_args!("{e}")]))?;
 
     let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops)?;
     world.gold = blob.gold;
@@ -417,7 +418,7 @@ pub fn load_world_from_slot(
     world.tick_accum = blob.tick_accum;
     world.citizens = blob.citizens;
     //只在读档时移除非持久的受击状态，联机快照仍传递正在生效的怒气。
-    let hothead = world.resources.vanilla.as_ref().expect("读档需要战斗定义").constants.battle.hothead;
+    let hothead = world.resources.vanilla.as_ref().expect_text("sim.save.file_requires_definition_combat").constants.battle.hothead;
     for c in &mut world.citizens {
         c.refresh_trait_effects(&world.resources);
         c.buffs.active.retain(|b| match b.kind {

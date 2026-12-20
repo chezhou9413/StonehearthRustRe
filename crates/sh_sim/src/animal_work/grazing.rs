@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use sh_assets::defs::ResourceCatalog;
 use sh_assets::vanilla::{PastureAnimalDef, pasture::AnimalStats};
@@ -141,7 +142,7 @@ impl GameWorld {
             a.burn(stats, &self.resources, self.world_seed);
             //营养不良会丢失未长齐的羊毛进度，恢复前不计入可能过期的关怀加成。
             if growing && a.calories <= stats.malnourished {
-                let data = self.resources.vanilla.clone().expect("绵羊再生需要物种定义");
+                let data = self.resources.vanilla.clone().expect_text("sim.animal_work.regeneration_sheep_requires_definition_species");
                 let hours = self.animal_renewal_hours(&data.animal_products.wool);
                 self.livestock[i].renewal_left = hours;
             }
@@ -199,7 +200,7 @@ impl GameWorld {
                 a.idle_timer = 3.2 + (a.id % 4) as f32;
                 let pos = Vec3::from_array(a.pos);
                 if !self.terrain_visible(pos) {
-                    sh_assets::profile::count("牧场动物休息", 1);
+                    sh_assets::profile::count("sim.animal_work.ranch_animals_rest", 1);
                     return;
                 }
                 self.livestock[i].wander(&self.pasture_zones[pi], &self.terrain, self.sim_time);

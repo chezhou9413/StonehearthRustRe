@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, Pos2, Rect, RichText, Sense, Vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::t;
@@ -66,15 +67,15 @@ fn companion_row(ui: &mut egui::Ui, world: &GameWorld, owner: &str, pet: &sh_sim
     let species = sh_sim::survival::TalkSubject::Animal(pet.kind).label(&world.resources);
     let owner_saved_pet = (world.world_seed ^ pet.id).wrapping_mul(0x9e37_79b1) >> 31 == 0;
     let story = if owner_saved_pet {
-        format!("{owner}曾救下这只{species}，从此他们形影不离。")
+        lang::trf("ui.character_sheet.i_saved_one_once_they", &[format_args!("{owner}"), format_args!("{species}")])
     } else {
-        format!("这只{species}曾救过{owner}，从此他们形影不离。")
+        lang::trf("ui.character_sheet.one_i_saved_they_ve", &[format_args!("{species}"), format_args!("{owner}")])
     };
     ui.horizontal_wrapped(|ui| {
         let name = pet.pet_name().unwrap_or(species);
         ui.label(RichText::new(format!("★ {} · {name}", TraitId::AnimalCompanion.label())).color(Color32::GOLD))
             .on_hover_text(story);
-        ui.button("定位伴宠").clicked()
+        ui.button(lang::tr("ui.character_sheet.locate_pet")).clicked()
     }).inner
 }
 
@@ -120,7 +121,7 @@ pub fn draw_citizen_character_sheet(
             header::draw(ui, tex, assets, world, c, ui_state, tool, actions, win_r);
             let tab_y = win_r.top() + 348.0;
             let mut tabs = ["morale_title", "attributes", "equipment", "backpack_tab_name", "abilities", "appeal"].map(text).to_vec();
-            if !world.resources.titles.population.is_empty() { tabs.push("称号".into()); }
+            if !world.resources.titles.population.is_empty() { tabs.push(lang::tr("ui.character_sheet.titles").into()); }
             if ui_state.character_sheet_tab as usize >= tabs.len() { ui_state.character_sheet_tab = 0; }
             let width = 690.0 / tabs.len() as f32;
             for (idx, lbl) in tabs.into_iter().enumerate() {
@@ -202,57 +203,45 @@ pub fn draw_citizen_character_sheet(
                     });
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new(format!(
-                            "勤勉 {:.0} · 好奇 {:.0} · 巧思 {:.0}  |  肌力 {:.0} · 体能 {:.0} · 速度 {:.0}",
-                            c.diligence(world),
-                            c.curiosity(world),
-                            c.inventiveness(&world.resources),
-                            c.muscle(world),
-                            c.stamina(world),
-                            c.movement_stat(world),
-                        ))
+                        RichText::new(lang::trf("ui.character_sheet.courage_curiosity_genius_fiber_physical", &[format_args!("{:.0}", c.diligence(world)),
+                                format_args!("{:.0}", c.curiosity(world)),
+                                format_args!("{:.0}", c.inventiveness(&world.resources)),
+                                format_args!("{:.0}", c.muscle(world)),
+                                format_args!("{:.0}", c.stamina(world)),
+                                format_args!("{:.0}", c.movement_stat(world))]))
                         .size(12.5)
                         .color(Color32::from_rgb(208, 202, 186)),
                     );
                     ui.label(
-                        RichText::new(format!(
-                            "勇气 {:.0} · 意志 {:.0} · 慈悲 {:.0} · 灵感 {:+.0}  |  社交 {:.0}/{}",
-                            c.courage(world),
-                            c.willpower(world),
-                            c.compassion(world),
-                            c.inspiration(world),
-                            c.social_satisfaction,
-                            world.resources.social_rules().human.maximum,
-                        ))
+                        RichText::new(lang::trf("ui.character_sheet.courage_will_mercy_inspired_social", &[format_args!("{:.0}", c.courage(world)),
+                                format_args!("{:.0}", c.willpower(world)),
+                                format_args!("{:.0}", c.compassion(world)),
+                                format_args!("{:+.0}", c.inspiration(world)),
+                                format_args!("{:.0}", c.social_satisfaction),
+                                format_args!("{}", world.resources.social_rules().human.maximum)]))
                         .size(12.5)
                         .color(Color32::from_rgb(208, 202, 186)),
                     );
                     ui.add_space(8.0);
                     let stats_row = ui.label(
-                        RichText::new(format!(
-                            "{}: {:.1}   |   {}: {:.1}   |   移速: {:.2}   |   工效: {:.0}%",
-                            t("ui.sheet.attack"),
-                            atk,
-                            t("ui.sheet.defense"),
-                            def,
-                            c.effective_move_speed(world),
-                            c.effective_work_speed(world) * 100.0
-                        ))
+                        RichText::new(lang::trf("ui.character_sheet.speed_work", &[format_args!("{}", t("ui.sheet.attack")),
+                                format_args!("{:.1}", atk),
+                                format_args!("{}", t("ui.sheet.defense")),
+                                format_args!("{:.1}", def),
+                                format_args!("{:.2}", c.effective_move_speed(world)),
+                                format_args!("{:.0}", c.effective_work_speed(world) * 100.0)]))
                         .size(14.0)
                         .color(Color32::WHITE),
                     );
                     //远程职业显示当前主手的实际距离和职业加成。
                     if c.job == JobId::Archer {
-                        stats_row.on_hover_text(format!(
-                            "射程: {:.1} 格 · 忽略目标护甲: {:.0}%",
-                            world.attack_range(c),
-                            world.armor_pierce(c) * 100.0,
-                        ));
+                        stats_row.on_hover_text(lang::trf("ui.character_sheet.range_blocks_ignore_target_armor", &[format_args!("{:.1}", world.attack_range(c)),
+                                format_args!("{:.0}", world.armor_pierce(c) * 100.0)]));
                     } else if c.job == JobId::Cleric {
                         if let Some(heal) = c.cleric_treatment(world) {
-                            stats_row.on_hover_text(format!("施法距离 {:.1} 格 · 单次恢复 {:.0} 点生命", heal.range, heal.amount));
+                            stats_row.on_hover_text(lang::trf("ui.character_sheet.distance_blocks_unrecovered_little_life", &[format_args!("{:.1}", heal.range), format_args!("{:.0}", heal.amount)]));
                         } else {
-                            stats_row.on_hover_text("当前主手无法施放治疗");
+                            stats_row.on_hover_text(lang::tr("ui.character_sheet.master_t_treat_him_now"));
                         }
                     }
                     ui.add_space(8.0);
@@ -260,7 +249,7 @@ pub fn draw_citizen_character_sheet(
                     if c.owner == world.viewer && world.resources.activities.training.values()
                         .any(|t| t.jobs.contains_key(c.job.alias(&world.resources))) {
                         let mut enabled = !c.avoid_training;
-                        if ui.checkbox(&mut enabled, "空闲时使用训练设施").changed() {
+                        if ui.checkbox(&mut enabled, lang::tr("ui.character_sheet.use_training_facilities_when_available")).changed() {
                             actions.player_commands.push(sh_sim::PlayerCommand::AllowTraining { citizen_id: c.id, enabled });
                         }
                     }
@@ -268,7 +257,7 @@ pub fn draw_citizen_character_sheet(
                         && world.job_definition(c.owner, c.job).is_some_and(|d| d.benefits.get(c.job_level as usize)
                             .is_some_and(|p| p.tame_chance > 0.0)) {
                         let mut enabled = !c.avoid_taming;
-                        if ui.checkbox(&mut enabled, "允许驯服小动物").on_hover_text("关闭后只收取猎物，已驯服的宠物不受影响").changed() {
+                        if ui.checkbox(&mut enabled, lang::tr("ui.character_sheet.allow_tame_small_animals")).on_hover_text(lang::tr("ui.character_sheet.only_prey_collected_after_closing")).changed() {
                             actions.player_commands.push(sh_sim::PlayerCommand::AllowTaming { citizen_id: c.id, enabled });
                         }
                     }
@@ -292,7 +281,7 @@ pub fn draw_citizen_character_sheet(
                         && w.pet.is_some_and(|p| !p.is_companion())) {
                         let species = sh_sim::survival::TalkSubject::Animal(animal.kind).label(&world.resources);
                         let name = animal.pet_name().unwrap_or(species);
-                        if ui.link(format!("宠物 · {name}（{species}）")).on_hover_text("点击定位宠物").clicked() {
+                        if ui.link(lang::trf("ui.character_sheet.pets", &[format_args!("{name}"), format_args!("{species}")])).on_hover_text(lang::tr("ui.character_sheet.click_locate_pet")).clicked() {
                             ui_state.character_sheet_citizen_id = None;
                             ui_state.activate_tool(tool, crate::ui::ToolMode::Select);
                             actions.focus_pos = Some(glam::Vec3::from_array(animal.pos));
@@ -313,9 +302,9 @@ pub fn draw_citizen_character_sheet(
                     let mut statuses = c.buffs.visible().peekable();
                     if !derived.is_empty() || statuses.peek().is_some() {
                         ui.add_space(8.0);
-                        ui.label(RichText::new("当前状态").size(13.5).strong().color(Color32::from_rgb(162, 236, 255)));
+                        ui.label(RichText::new(lang::tr("ui.character_sheet.status")).size(13.5).strong().color(Color32::from_rgb(162, 236, 255)));
                         for (_, mut label, minutes) in derived {
-                            if minutes > 0.0 { label.push_str(&format!(" · 剩余 {:.0} 分钟", minutes.ceil())); }
+                            if minutes > 0.0 { label.push_str(&lang::trf("ui.character_sheet.remaining_minutes", &[format_args!("{:.0}", minutes.ceil())])); }
                             ui.label(RichText::new(format!("• {label}")).size(12.5).color(Color32::from_rgb(232, 205, 172)));
                         }
                         for b in statuses {
@@ -326,7 +315,7 @@ pub fn draw_citizen_character_sheet(
                                 label.push_str(&b.kind.town_bonus_description(&world.resources));
                             }
                             if let Some(minutes) = b.remaining_minutes() {
-                                label.push_str(&format!(" · 剩余 {:.0} 分钟", minutes.ceil()));
+                                label.push_str(&lang::trf("ui.character_sheet.remaining_minutes", &[format_args!("{:.0}", minutes.ceil())]));
                             }
                             ui.label(RichText::new(label).size(12.5).color(Color32::from_rgb(186, 240, 206)));
                         }
@@ -343,22 +332,23 @@ pub fn draw_citizen_character_sheet(
                 5 => appeal::draw(ui, tex, assets, c),
                 6 => titles::draw(ui, world, c, actions),
                 _ => {
-                    ui.label(RichText::new("工作分配").size(14.5).strong().color(Color32::from_rgb(255, 224, 128)));
+                    ui.label(RichText::new(lang::tr("ui.character_sheet.distribution_work")).size(14.5).strong().color(Color32::from_rgb(255, 224, 128)));
                     crate::ui_jobs::personal_orders(ui, tex, assets, world, c, actions);
                     if let Some(id) = c.working_for && let Some(p) = world.players.iter().find(|p| p.player_id == id) {
-                        ui.label(format!("正在为 {} 的城镇 {} 工作", p.display_name, p.town_name));
+                        ui.label(lang::trf("ui.character_sheet.i_m_towns_work", &[format_args!("{}", p.display_name), format_args!("{}", p.town_name)]));
                     }
                     ui.add_space(10.0);
                     if c.carrying_voxels > 0 && let Some(id) = c.carrying {
-                        ui.label(format!("手持{}余料 · {} 格", world.resources.get(id).display_name, c.carrying_voxels));
+                        ui.label(lang::trf("ui.character_sheet.handheld_rest_blocks", &[format_args!("{}", world.resources.get(id).display_name),
+                            format_args!("{}", c.carrying_voxels)]));
                     }
-                    for (label, items) in [("待交付的工坊成品", &c.craft_pack), ("个人背包", &c.backpack)] {
+                    for (label, items) in [(lang::tr("ui.character_sheet.workshops_delivered"), &c.craft_pack), (lang::tr("ui.character_sheet.personal_backpack"), &c.backpack)] {
                         if items.is_empty() { continue; }
-                        ui.label(RichText::new(format!("{label}（{} 项）", items.len())).size(14.5).strong().color(Color32::from_rgb(255, 224, 128)));
+                        ui.label(RichText::new(lang::trf("ui.character_sheet.item", &[format_args!("{label}"), format_args!("{}", items.len())])).size(14.5).strong().color(Color32::from_rgb(255, 224, 128)));
                         for it in items {
                             let def = world.resources.get(it.resource_id());
                             if it.build_voxels > 0 {
-                                ui.label(format!("• {}余料 · {} 格", def.display_name, it.build_voxels));
+                                ui.label(lang::trf("ui.character_sheet.rest_blocks", &[format_args!("{}", def.display_name), format_args!("{}", it.build_voxels)]));
                             } else {
                                 let text = crate::ui_hud::item::description(it.quality, world.maker_name(it.maker));
                                 ui.label(format!("• {} ×{} · {text}", def.display_name, it.stacks_left));
@@ -366,7 +356,7 @@ pub fn draw_citizen_character_sheet(
                         }
                     }
                     if c.backpack.is_empty() && c.craft_pack.is_empty() {
-                        ui.weak("背包空空如也");
+                        ui.weak(lang::tr("ui.character_sheet.backpack_empty"));
                     }
                 }
                 });

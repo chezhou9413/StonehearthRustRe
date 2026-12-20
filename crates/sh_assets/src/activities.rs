@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use crate::{defs::{ResourceCatalog, ResourceId}, error::{AssetError, Result}, manifest::ModRegistry, vfs::ModVfs};
@@ -187,12 +188,12 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
     for package in registry.summaries() {
         let Some(path) = &package.activity_defs else { continue };
         let mut data: Catalog = registry.definition(vfs, path)?;
-        let error = |id: &str, msg: &str| AssetError::Definition(format!("{path} 的 {id} {msg}"));
+        let error = |id: &str, msg: &str| AssetError::Definition(lang::trf("assets.activities.s", &[format_args!("{path}"), format_args!("{id}"), format_args!("{msg}")]));
         let furniture = |id: &str| items.find(id).is_some_and(|k| items.get(k).meta.furniture.is_some());
         let model = |uri: &str| uri.ends_with(".qb") && vfs.contains_file(uri);
         for (uri, vine) in data.vines {
             if !vine.valid() || out.vines.insert(uri.clone(), vine).is_some() {
-                return Err(error(&uri, "蔓生植物的生长时长、方向或扩散距离无效，或定义重复"));
+                return Err(error(&uri, lang::tr("assets.activities.length_direction_spread_distance_chicken")));
             }
         }
         for mut family in data.aquatic {
@@ -202,46 +203,46 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
         if let Some(rule) = data.gathering {
             if let Some(h) = &rule.hive && (!rule.nodes.contains(&h.live) || !rule.nodes.contains(&h.dead)
                 || h.duration[0] == 0 || h.minutes == 0 || h.radius == 0) {
-                return Err(error("gathering", "蜂巢的采集物、生命期、影响半径或间隔无效"));
+                return Err(error("gathering", lang::tr("assets.activities.collection_lifetime_impact_radius_spacing")));
             }
             let invalid = |region: &Forage| region.density > 1_000_000 || region.gain > 1_000_000
                 || rule.nodes.contains(&region.uri);
             if out.gathering.is_some() || rule.side[0] == 0 || rule.side[1] < rule.side[0]
                 || !vfs.contains_file(&rule.icon) || invalid(&rule.default)
                 || rule.regions.values().flat_map(|s| s.values()).any(invalid) {
-                return Err(error("gathering", "觅食规则重复，或区域大小、图标、密度及采集物无效"));
+                return Err(error("gathering", lang::tr("assets.activities.repetition_rules_invalid_area_size")));
             }
             out.gathering = Some(rule);
         }
         for (key, mut def) in data.piles {
             if !keys.insert(key.clone()) || !furniture(&key) || def.rate == 0 || def.unit.is_some() {
-                return Err(error(&key, "资源堆或每次取用的数量无效"));
+                return Err(error(&key, lang::tr("assets.activities.invalid_number_resource_stacks_each")));
             }
             let doc = registry.load_merged_json(vfs, &key)?;
             let node = &doc["components"]["stonehearth:resource_node"];
             let item = node["resource"].as_str().and_then(|id| items.find(id))
-                .filter(|id| Some(*id) != items.find(&key)).ok_or_else(|| error(&key, "资源堆原料未注册"))?;
+                .filter(|id| Some(*id) != items.find(&key)).ok_or_else(|| error(&key, lang::tr("assets.activities.unregistered_resource_reactor_raw_materials")))?;
             let count = node["durability"].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|&n| n >= def.rate)
-                .ok_or_else(|| error(&key, "资源堆容量无效"))?;
+                .ok_or_else(|| error(&key, lang::tr("assets.activities.resource_stack_capacity_invalid")))?;
             def.unit = Some((item, count));
             out.piles.insert(key, def);
         }
         for key in data.replace {
-            if !furniture(&key) { return Err(error(&key, "不能作为补建目标")); }
+            if !furniture(&key) { return Err(error(&key, lang::tr("assets.activities.s_catch_up_goal"))); }
             out.replace.insert(key);
         }
         for (key, mut def) in data.service {
             if !keys.insert(key.clone()) || !furniture(&key) || def.count == 0 || def.item.is_some()
                 || def.empty.as_ref().is_some_and(|id| !furniture(id)) {
-                return Err(error(&key, "餐饮设施或份数无效"));
+                return Err(error(&key, lang::tr("assets.activities.catering_facilities_copies_valid")));
             }
             let source = def.cup.as_ref().unwrap_or(&key);
-            def.item = Some(items.find(source).ok_or_else(|| error(source, "餐饮物品未注册"))?);
+            def.item = Some(items.find(source).ok_or_else(|| error(source, lang::tr("assets.activities.unregistered_catering_items")))?);
             out.service.insert(key, def);
         }
         for (id, mut options) in data.refits {
             if !furniture(&id) || !keys.insert(id.clone()) || options.is_empty() {
-                return Err(error(&id, "改装主体无效或重复"));
+                return Err(error(&id, lang::tr("assets.activities.invalid_repeated_modification_subject")));
             }
             for opt in &mut options { opt.bind(items, vfs, &id)?; }
             out.refits.insert(id, options);
@@ -249,7 +250,7 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
         for (id, t) in data.training {
             if !keys.insert(id.clone()) || !furniture(&id) || t.jobs.is_empty() || t.seconds == 0
                 || t.health == 0 || !(1..=100).contains(&t.disable) || t.repair_job.is_empty() {
-                return Err(error(&id, "训练设施、职业或耐久规则无效"));
+                return Err(error(&id, lang::tr("assets.activities.ineffectiveness_training_facilities_occupations")));
             }
             out.training.insert(id, t);
         }
@@ -257,7 +258,7 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
             if !keys.insert(id.clone()) || !furniture(&id) || !furniture(&g.expired) || g.uses == 0
                 || g.modes.is_empty() || g.modes.iter().any(|m| m.stages.is_empty() || m.job.is_empty()
                     || m.stages.iter().any(|s| s.actions == 0 || !model(&s.model))) {
-                return Err(error(&id, "研究设施、耗尽产物或阶段无效"));
+                return Err(error(&id, lang::tr("assets.activities.ineffective_research_facility_depleted_product")));
             }
             out.research.insert(id, g);
         }
@@ -269,20 +270,20 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
                 || items.find(id).is_some() || !(1..=32).contains(&f.radius) || !f.volumes.is_sorted()
                 || f.hours[0] == 0 || f.seconds == 0 || f.job.is_empty() || f.scale == 0
                 || f.models.iter().any(|v| !model(v)) {
-                return Err(error(id, "鱼笼标识、范围、计时或模型无效"));
+                return Err(error(id, lang::tr("assets.activities.ineffective_identification_range_timing_model")));
             }
             for pools in [&mut f.capture, &mut f.harvest] {
                 if !pools.contains_key("*") || pools.values().any(|s| !s.contains_key("*")) {
-                    return Err(error(id, "缺少默认群系或季节的捕捞表"));
+                    return Err(error(id, lang::tr("assets.activities.lack_default_group_seasonal_catch")));
                 }
                 for group in pools.values_mut().flat_map(|s| s.values_mut()).flatten() {
                     if !group.rolls.is_sorted() || group.entries.is_empty() {
-                        return Err(error(id, "捕捞次数或候选列表无效"));
+                        return Err(error(id, lang::tr("assets.activities.invalid_number_catches_list_candidates")));
                     }
                     for row in &mut group.entries {
-                        if row.item.is_some() || row.count == 0 { return Err(error(id, "捕捞条目无效")); }
+                        if row.item.is_some() || row.count == 0 { return Err(error(id, lang::tr("assets.activities.catch_entry_invalid"))); }
                         if !row.uri.is_empty() {
-                            row.item = Some(items.find(&row.uri).ok_or_else(|| error(&row.uri, "捕捞物品未注册"))?);
+                            row.item = Some(items.find(&row.uri).ok_or_else(|| error(&row.uri, lang::tr("assets.activities.unregistered_fishing_items")))?);
                         }
                     }
                 }

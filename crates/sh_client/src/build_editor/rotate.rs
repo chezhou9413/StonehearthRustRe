@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, HashSet};
 
 use glam::IVec3;
@@ -48,7 +49,7 @@ impl BuildingDraft {
                             assets: &AssetDatabase, cache: &mut BrushCache) -> Result<(), &'static str> {
         let turns = self.selected_turns(steps);
         if turns.is_empty() && self.selected_fixtures.is_empty() {
-            return Err("请选择房间、房间墙段、屋顶、楼梯或配件进行旋转");
+            return Err(lang::tr("client.build_editor.please_select_room_room_wall"));
         }
         //禁止混选独立墙、独立楼板或自由方块时只转部分选区。
         let has_unrotatable = self.selected_walls.iter().any(|&i| {
@@ -56,7 +57,7 @@ impl BuildingDraft {
             wall.free || !turns.contains_key(&self.turn_owner(wall))
         }) || self.whole_parts().any(|id| !turns.contains_key(&id));
         if has_unrotatable {
-            return Err("选区包含不能旋转的独立墙、楼板或自由方块，请先取消选择");
+            return Err(lang::tr("client.build_editor.selection_consists_independent_wall_floor"));
         }
         if steps.rem_euclid(4) == 0 { return Ok(()); }
         let independent: Vec<_> = self.selected_fixtures.iter().copied().filter(|&index| {
@@ -67,7 +68,7 @@ impl BuildingDraft {
             self.transform_parts(&mut next, &turns, assets, cache)?;
             next.reflow_fixtures(self, cache, assets, &world.terrain)?;
             if next.fixtures.len() != self.fixtures.len() {
-                return Err("旋转会让门窗或装饰失去承托，请先移开受影响的配件");
+                return Err(lang::tr("client.build_editor.rotation_will_take_out_doors"));
             }
         }
         let mut preview = self.preview_from(next);
@@ -76,12 +77,12 @@ impl BuildingDraft {
         for (f, old) in preview.fixtures.iter().zip(&self.fixtures) {
             if f.local_pos == old.local_pos && f.rotation_deg == old.rotation_deg { continue; }
             let spec = world.resources.find(&f.uri).and_then(|id| world.resources.get(id).meta.furniture.as_ref())
-                .ok_or("缺少配件的摆放数据")?;
+                .ok_or(lang::tr("client.build_editor.lack_positioning_data_accessories"))?;
             if !(f.wall_mounted && spec.portal_cut.is_some()) && spec.fixture_cells(f.rotation_deg).any(|d| {
                 let p = f.local_pos + d;
                 world.terrain.is_blocked(p.x, p.y, p.z)
             }) {
-                return Err("旋转后家具会穿过地形或已建成的结构");
+                return Err(lang::tr("client.build_editor.when_rotated_furniture_would_pass"));
             }
             if let Some(reason) = world.draft_item_error(f, replacing, |p| preview.voxels.contains_key(&p)) { return Err(reason); }
         }
@@ -95,7 +96,7 @@ impl BuildingDraft {
         }
         if let Some((cfg, _, _)) = preview.selected_roof() { preview.roof_cfg = cfg.clone(); }
         let count = turns.len() + independent.len();
-        preview.feedback = Some(format!("已旋转 {count} 件，附属配件随构件转动，可一次撤销"));
+        preview.feedback = Some(lang::trf("client.build_editor.rotated_auxiliary_parts_transferred_components", &[format_args!("{count}")]));
         self.accept_preview(preview);
         Ok(())
     }

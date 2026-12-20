@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::{HashMap, HashSet};
 use super::{Hook, Phase, Point, Result, invalid};
 
@@ -7,20 +8,20 @@ pub(super) fn sort(groups: &mut [Vec<Hook>]) -> Result<()> {
     for hook in groups.iter().flatten() {
         let d = &hook.def;
         if owners.insert(d.id.as_str(), (d.target, d.phase)).is_some() {
-            return Err(invalid(format!("重复的原生 Def 标识 {}", d.id)));
+            return Err(invalid(lang::trf("assets.native.duplicate_native_def_marker", &[format_args!("{}", d.id)])));
         }
         if matches!(d.target, Point::Experience | Point::CareerThreshold | Point::Damage | Point::CraftTime | Point::MiningYield
             | Point::CraftYield | Point::Promotion | Point::AttackDamage) == (d.phase == Phase::Event) {
-            return Err(invalid(format!("{} 的目标 {:?} 与阶段 {:?} 不匹配", d.id, d.target, d.phase)));
+            return Err(invalid(lang::trf("assets.native.objectives_phase_do_match", &[format_args!("{}", d.id), format_args!("{:?}", d.target), format_args!("{:?}", d.phase)])));
         }
     }
     for h in groups.iter().flatten() {
         let d = &h.def;
         for other in d.before.iter().chain(&d.after) {
             if let Some(pair) = owners.get(other.as_str()) {
-                if *pair != (d.target, d.phase) { return Err(invalid(format!("{} 与 {other} 不在同一目标与阶段", d.id))); }
+                if *pair != (d.target, d.phase) { return Err(invalid(lang::trf("assets.native.same_goal_phase", &[format_args!("{}", d.id), format_args!("{other}")]))); }
             } else if !other.contains(':') {
-                return Err(invalid(format!("{} 的排序引用 {other} 缺少命名空间", d.id)));
+                return Err(invalid(lang::trf("assets.native.sort_references_missing_namespace", &[format_args!("{}", d.id), format_args!("{other}")])));
             }
         }
     }
@@ -75,8 +76,8 @@ pub fn patch_order(rows: &[PatchOrder<'_>]) -> Result<Vec<usize>> {
     }
     if order.len() != rows.len() {
         let names = rows.iter().enumerate().filter(|(i,_)| pending[*i] != 0)
-            .map(|(_,d)| d.id).collect::<Vec<_>>().join("、");
-        return Err(invalid(format!("补丁存在循环，无法排列 {names}")));
+            .map(|(_,d)| d.id).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
+        return Err(invalid(lang::trf("assets.native.patch_exists_loop_cannot_arranged", &[format_args!("{names}")])));
     }
     Ok(order)
 }

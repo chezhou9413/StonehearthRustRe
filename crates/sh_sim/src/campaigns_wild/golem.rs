@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::raids::wild::{Kind, Wander};
@@ -71,11 +72,11 @@ impl GameWorld {
     //只响应游荡石魔的击杀事件，普通袭击和压力测试中的同类不会分裂。
     pub(crate) fn split_wild_golem(&mut self, owner: u8, wave: u32, pos: Vec3) {
         let Some(i) = self.towns[owner as usize].story.wild.sites.iter().position(|s| s.kind == Kind::Golem && s.wave == wave) else { return };
-        let data = self.resources.vanilla.clone().expect("游荡石魔需要战役定义");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_wild.swimming_stones_need_definition_battle");
         let rules = &data.raid_parties.wild.golem;
         self.topology.ensure_fresh(&mut self.terrain);
         let Some((children, _)) = self.form_encounter(owner, pos.floor().as_ivec3(), std::slice::from_ref(&rules.children), 1, &[]) else {
-            log::warn!("石魔倒下的位置 {pos:?} 周围没有足够的连通地面供小石魔落地");
+            log::warn!("{}", lang::trf("sim.campaigns_wild.place_where_stones_fell_s", &[format_args!("{pos:?}")]));
             return;
         };
         let site = &mut self.towns[owner as usize].story.wild.sites[i];

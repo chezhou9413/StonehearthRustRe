@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{ActiveQuest, BulletinKind, Festival, GameWorld, Progress, Stage, now, resolve_text};
 use crate::quests::{QuestObjective, QuestRequirement, QuestRequirementKind, QuestReward};
 use sh_assets::encounters::festival::Order;
@@ -32,7 +33,7 @@ impl GameWorld {
                 QuestRequirementKind::CraftedItem { key: item.uri.clone(), label: item.display_name.clone(), count }
             } else {
                 let label = d.label.clone().unwrap_or_else(|| ids.iter().map(|&id|
-                    self.resources.get(id).display_name.as_str()).collect::<Vec<_>>().join("或"));
+                    self.resources.get(id).display_name.as_str()).collect::<Vec<_>>().join("i18n(sim.quests.or)"));
                 QuestRequirementKind::StockGroup { items: ids, label, count }
             };
             QuestRequirement { kind, keep_items: false }
@@ -52,7 +53,7 @@ impl GameWorld {
         if let Some(days) = days {
             description = description.replace("[str(i18n_data.num，_days)]", &days.to_string())
                 .replace("[str(i18n_data.num_days)]", &days.to_string());
-            description.push_str(&format!("\n请在 {days} 天内备货，商人回来后再交付。"));
+            description.push_str(&lang::message("sim.quests.yes_please_we_ll_have", &[format_args!("{days}")]));
         }
         self.add_active_quest(ActiveQuest {
             id, owner, tag: format!("{}:{key}", event.id), title: resolve_text(&order.title),

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 mod selection;
 pub(crate) mod display;
 mod buildings;
@@ -516,7 +517,7 @@ impl VulkanRenderer {
 
     //切屏后即使分辨率不变也必须重建交换链。只有尺寸变化时才重建深度和后处理贴图。
     pub fn configure_surface(&mut self, width: u32, height: u32) {
-        let _timing = sh_assets::profile::subsystem("重建交换链", concat!(module_path!(), "::configure_surface"));
+        let _timing = sh_assets::profile::subsystem("client.renderer.rebuild_exchange_chain", concat!(module_path!(), "::configure_surface"));
         let resized = (width, height) != (self.config.width, self.config.height);
         self.config.width = width;
         self.config.height = height;
@@ -530,7 +531,7 @@ impl VulkanRenderer {
 
     //只保留有可绘制表面的分块，按原分块顺序提交地形和透明水面。
     pub fn sync_dirty_chunks(&mut self, world: &mut GameWorld, assets: &AssetDatabase) {
-        let _timing = sh_assets::profile::subsystem("地形网格", concat!(module_path!(), "::sync_dirty_chunks"));
+        let _timing = sh_assets::profile::subsystem("client.renderer.topographic_grid", concat!(module_path!(), "::sync_dirty_chunks"));
         let width = world.terrain.size_x().max(world.terrain.size_z()) as usize;
         if width > self.sight_texture.width() as usize {
             (self.sight_texture, self.skyline_buffer, self.frame_bind_group) = terrain_bindings(&self.device,
@@ -592,7 +593,7 @@ impl VulkanRenderer {
 
     //建筑缓存在换图时随场景一起释放。
     pub fn sync_dirty_buildings(&mut self, world: &mut GameWorld, mode: crate::terrain_vision::BuildingVision, eye: Vec3) {
-        let _timing = sh_assets::profile::subsystem("建筑网格", concat!(module_path!(), "::sync_dirty_buildings"));
+        let _timing = sh_assets::profile::subsystem("client.renderer.building_grid", concat!(module_path!(), "::sync_dirty_buildings"));
         self.scene.buildings.sync(world, &self.device, &self.queue, &mut self.building_cut, &self.mining_cut, mode, eye);
     }
 
@@ -618,7 +619,7 @@ impl VulkanRenderer {
         egui_output: egui::FullOutput,
         egui_ctx: &egui::Context,
     ) -> Result<(), wgpu::SurfaceError> {
-        let _timing = sh_assets::profile::subsystem("渲染提交", concat!(module_path!(), "::render_frame"));
+        let _timing = sh_assets::profile::subsystem("client.renderer.render_submission", concat!(module_path!(), "::render_frame"));
         let frame_tex = self.ui_surface().begin(&egui_output)?;
         let color_view = frame_tex
             .texture
@@ -657,7 +658,7 @@ impl VulkanRenderer {
         self.titan.update(world, scene_time, models.rigged_creature(titan_qb), particles);
 
         //灯具可以在画面外，只要光照范围与视野相交就参与排序。
-        let light_time = sh_assets::profile::system("动态灯光筛选与分区");
+        let light_time = sh_assets::profile::system("client.renderer.dynamic_light_screening_partitioning");
         self.light_cands.clear();
         let mut add_light = |p: Vec3, radius: f32, color, mount| {
             if main_frustum.intersects_sphere(p, radius) {
@@ -727,7 +728,7 @@ impl VulkanRenderer {
                 add_light(p, rad, col, mount);
             }
         }
-        sh_assets::profile::count("候选点光源数", self.light_cands.len());
+        sh_assets::profile::count("client.renderer.candidate_point_light_source", self.light_cands.len());
         self.light_cands.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut point_lights_pos = [[0.0_f32; 4]; 48];
         let mut point_lights_col = [[0.0_f32; 4]; 48];
@@ -1076,7 +1077,7 @@ impl VulkanRenderer {
             push_bucket(&mut self.instance_staging, bucket, ladder_mesh(slot), &mut main_draws, &mut shadow_draws);
         }
 
-        let furniture_time = sh_assets::profile::system("家具与设备");
+        let furniture_time = sh_assets::profile::system("client.renderer.furniture_equipment");
         //孵化期间按原蛋模型的原点叠放在台座上。
         if world.has_nests() {
             for &index in &self.scene.furniture.visible {
@@ -1290,7 +1291,7 @@ impl VulkanRenderer {
         self.queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_u));
 
         //物品用编译后的连续编号直接定位，清空和提交只访问可见的资源类型。
-        let items_time = sh_assets::profile::system("地面物资与配件");
+        let items_time = sh_assets::profile::system("client.renderer.ground_materials_accessories");
         let res_buckets = &mut self.scene.resource_batches;
         let active_resources = &mut self.scene.active_resources;
         for id in active_resources.drain(..) { res_buckets[id.0 as usize].clear(); }
@@ -1368,7 +1369,7 @@ impl VulkanRenderer {
         }
 
         drop(items_time);
-        let citizens_time = sh_assets::profile::system("居民骨骼与装备");
+        let citizens_time = sh_assets::profile::system("client.renderer.bones_equipment_population");
         //以共享网格为单位提交，服装和四肢相同的不同外观也可以一起绘制。
         let buckets = &mut self.scene.body_parts;
         let active_bodies = &mut self.scene.active_bodies;
@@ -1396,7 +1397,7 @@ impl VulkanRenderer {
         //近景、远景和阴影共用显示时间，缩放镜头不改变动作进度。
         let prep_one = |(visible, body): (&prepare::VisibleCitizen, &mut animation::BodyFrame)| -> PreparedCitizen<'_> {
             let citizen = &world.citizens[visible.index];
-            let _resident = sh_assets::profile::citizen(citizen.id, "骨骼动画");
+            let _resident = sh_assets::profile::citizen(citizen.id, "client.renderer.bones_animation");
             let pose = visible.pose;
             let in_main = visible.main;
             let tpl_idx = visible.template;
@@ -1540,7 +1541,7 @@ impl VulkanRenderer {
             }
         }
 
-        sh_assets::profile::count("居民骨骼复用人次", reused);
+        sh_assets::profile::count("client.renderer.domiciliary_bone_reuse", reused);
         //旅客和分层着装的商人共用人形模板，按各自实体编号描边。
         let travelers = self.moving.travelers.iter().map(|&(i, pose, tpl)|
             (SelectedTarget::Traveler(world.travelers[i].id), pose, tpl));
@@ -1570,14 +1571,14 @@ impl VulkanRenderer {
             }
         }
 
-        sh_assets::profile::count("居民部件绘制批次", active_bodies.len());
+        sh_assets::profile::count("client.renderer.draw_batch_residential_widgets", active_bodies.len());
         for &id in active_bodies.iter() {
             push_bucket(&mut self.instance_staging, &buckets[id], &models.body.meshes[id], &mut main_draws, &mut shadow_draws);
         }
         drop(citizens_time);
 
         //敌对生物的骨骼、服装和主手武器。
-        let hostile_time = sh_assets::profile::system("敌方骨骼与装备");
+        let hostile_time = sh_assets::profile::system("client.renderer.enemy_bones_equipment");
         let mut rigged_buckets: HashMap<&str, Vec<Vec<InstanceRaw>>> = HashMap::new();
         let mut hostile_weapon_buckets: HashMap<&str, Vec<InstanceRaw>> = HashMap::new();
         let mut visible_hostiles = 0usize;
@@ -1913,7 +1914,7 @@ impl VulkanRenderer {
             let entity_mat = Mat4::from_translation(p)
                 * Mat4::from_rotation_y(pose.yaw)
                 * Mat4::from_scale(Vec3::splat(match w.kind {
-                    sh_sim::CritterKind::Jacko if guardian => world.guardian_form().scale.expect("守护形态需要实体大小"),
+                    sh_sim::CritterKind::Jacko if guardian => world.guardian_form().scale.expect_text("client.renderer.guardian_form_needs_size_entity"),
                     sh_sim::CritterKind::ShopPet(id, _) => world.resources.get(id).scale,
                     kind => w.summon_spec(&world.resources).and_then(|s| s.scale)
                         .unwrap_or_else(|| kind.render_scale(&world.resources, w.growth_left)),
@@ -2039,7 +2040,7 @@ impl VulkanRenderer {
             particles.geometry.shaded(),
         );
         {
-            let _timing = sh_assets::profile::system("粒子实例合并");
+            let _timing = sh_assets::profile::system("client.renderer.merge_particle_examples");
             particles.geometry.stage(&mut self.instance_staging);
         }
 
@@ -2125,7 +2126,7 @@ impl VulkanRenderer {
         let selection_draws = if selection_clip.is_some() {
             highlighted.append(&mut self.instance_staging)
         } else { Vec::new() };
-        let upload_time = sh_assets::profile::system("场景实例上传");
+        let upload_time = sh_assets::profile::system("client.renderer.upload_scene_examples");
         if self.instance_staging.len() > self.instance_capacity {
             self.instance_capacity = self.instance_staging.len().next_power_of_two();
             self.instance_buffer = create_instance_buffer(&self.device, self.instance_capacity);

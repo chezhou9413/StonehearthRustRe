@@ -5,7 +5,7 @@
     "panel": "citizen",
     "method": "panel",
     "subject": "gunner:jobs:gunner",
-    "label": "枪手 · 射击记录"
+    "label": "i18n(gunner:rust.bindings.gunner_combat_record)"
   },
   {
     "id": "gunner:order",
@@ -18,7 +18,7 @@
       0,
       0
     ],
-    "label": "射击指令"
+    "label": "i18n(gunner:rust.bindings.fire_orders)"
   },
   {
     "id": "gunner:hit",

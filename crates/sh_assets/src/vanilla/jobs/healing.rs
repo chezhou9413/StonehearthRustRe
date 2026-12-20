@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::rig::FRAMES_PER_SECOND;
@@ -26,23 +27,23 @@ pub struct ClericSpell {
 //只接受唯一的主动治疗定义，帧与毫秒在加载时统一换算成模拟秒。
 pub(in crate::vanilla) fn cast_timing(spells: &Value) -> Result<(&str, f32, f32)> {
     let entries = spells.as_array()
-        .ok_or_else(|| AssetError::Definition("牧师的 healing_spells 必须是数组".into()))?;
+        .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.priest_s_heading_spells_must").into()))?;
     let mut matches = entries.iter().filter(|s| s["name"] == "combat_heal");
     let Some(heal) = matches.next().filter(|_| matches.next().is_none()) else {
-        return Err(AssetError::Definition("牧师需要唯一的 combat_heal 定义".into()));
+        return Err(AssetError::Definition(lang::tr("assets.vanilla.pastor_needs_only_combat_health").into()));
     };
     let frame = heal["active_frame"].as_u64().filter(|&n| n > 0)
-        .ok_or_else(|| AssetError::Definition("combat_heal 的 active_frame 必须是正整数".into()))?;
+        .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.compat_health_s_active_frame").into()))?;
     let cooldown = heal["cooldown"].as_f64().map(|ms| (ms / 1000.0) as f32)
         .filter(|s| s.is_finite() && *s >= 0.0)
-        .ok_or_else(|| AssetError::Definition("combat_heal 的 cooldown 必须为非负毫秒数".into()))?;
+        .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.cooldown_compat_health_must_negative").into()))?;
     Ok((field(heal, "effect")?, frame as f32 / FRAMES_PER_SECOND, cooldown))
 }
 
 //资源引用缺失时指出具体字段。
 fn field<'a>(data: &'a Value, key: &str) -> Result<&'a str> {
     data[key].as_str().filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| AssetError::Definition(format!("牧师治疗缺少有效的 {key}")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.pastoral_treatment_effective", &[format_args!("{key}")])))
 }
 
 impl ClericSpell {
@@ -58,7 +59,7 @@ impl ClericSpell {
         let clip = |dir: &str, effect: &Value| -> Result<JobClip> {
             let clip = JobClip::from_effect(vfs, registry, dir, effect)?;
             if active > clip.end {
-                return Err(AssetError::Definition(format!("治疗生效帧超过动画 {} 的长度", clip.path)));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.therapeutic_framework_goes_beyond_animation", &[format_args!("{}", clip.path)])));
             }
             Ok(clip)
         };

@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use glam::Vec3;
 use serde::Serialize;
 use serde_json::Value;
@@ -64,7 +65,7 @@ impl TentacleRules {
     //抓取和砸击只在效果声明的触发帧发生，不能用整个动画时长推算。
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Self> {
         let paths = registry.load_merged_json(vfs, "sh_core:titan_tentacles")?;
-        let invalid = |field: &str| AssetError::Definition(format!("泰坦触手的 {field} 无效"));
+        let invalid = |field: &str| AssetError::Definition(lang::trf("assets.vanilla.titan_touched_hand_invalid", &[format_args!("{field}")]));
         let string = |v: &Value, key: &str| v[key].as_str().filter(|s| !s.is_empty())
             .map(str::to_owned).ok_or_else(|| invalid(key));
         let positive = |v: &Value, key: &str| v[key].as_f64().map(|n| n as f32)
@@ -94,7 +95,7 @@ impl TentacleRules {
         };
         let (trap_body, table) = body(&string(trap, "uri")?)?;
         let (siege_body, siege_table) = body(&string(siege, "preventer")?)?;
-        if table != siege_table { return Err(invalid("共用动作表")); }
+        if table != siege_table { return Err(invalid(lang::tr("assets.vanilla.common_action_sheet"))); }
         let rig = registry.load_merged_json(vfs, &table)?;
         let animations = registry.resolve_uri(&string(&rig, "animation_root")?, "")?;
         let effects = registry.resolve_uri(&string(&rig, "effects_root")?, "")?;
@@ -111,7 +112,7 @@ impl TentacleRules {
         let triggered = |name: &str| -> Result<_> {
             let (action, trigger) = motion(name)?;
             let at = trigger.filter(|at| *at <= action.seconds())
-                .ok_or_else(|| invalid(&format!("{name} 触发帧")))?;
+                .ok_or_else(|| invalid(&lang::trf("assets.vanilla.trigger_frame", &[format_args!("{name}")])))?;
             Ok((action, at))
         };
         let (close, grab_at) = triggered("close")?;

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 use egui::{Color32, Context, LayerId, Mesh, Pos2};
 use glam::{Mat4, Quat, Vec2, Vec3};
@@ -19,7 +20,7 @@ impl Arrow {
         let mut points = Vec::new();
         let mut faces = Vec::new();
         for (line, row) in data.lines().enumerate() {
-            let bad = || format!("{path} 第 {} 行格式无效", line + 1);
+            let bad = || lang::trf("client.app.i_don_t_think_so", &[format_args!("{path}"), format_args!("{}", line + 1)]);
             let mut fields = row.split_ascii_whitespace();
             match fields.next() {
                 Some("v") => {
@@ -42,7 +43,7 @@ impl Arrow {
                 _ => {}
             }
         }
-        if faces.is_empty() { return Err(format!("{path} 没有可绘制面")); }
+        if faces.is_empty() { return Err(lang::trf("client.app.drawing_face", &[format_args!("{path}")])); }
         Ok(Self { points, faces })
     }
 
@@ -90,7 +91,7 @@ impl Arrows {
     fn model(&mut self, assets: &AssetDatabase, name: &'static str) -> Option<&Arrow> {
         self.models.entry(name).or_insert_with(|| match Arrow::load(assets, name) {
             Ok(model) => Some(model),
-            Err(e) => { log::error!("无法读取建筑箭头 {name}，{e}"); None }
+            Err(e) => { log::error!("{}", lang::trf("client.app.could_read_building_arrows", &[format_args!("{name}"), format_args!("{e}")])); None }
         }).as_ref()
     }
 

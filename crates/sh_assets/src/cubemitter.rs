@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde_json::Value;
 
 use crate::error::{AssetError, Result};
@@ -179,7 +180,7 @@ pub fn load_cubemitter(vfs: &ModVfs, registry: &ModRegistry, uri: &str) -> Resul
     for (index, axis) in ["x", "y", "z"].into_iter().enumerate() {
         let Some(v) = shape["offset"].get(axis) else { continue };
         mesh_offset[index] = v.as_f64().or_else(|| v.as_str()?.parse().ok()).filter(|n| n.is_finite())
-            .ok_or_else(|| AssetError::Definition(format!("粒子 {uri} 的模型偏移 {axis} 无效")))? as f32;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.cubemitter.particle_model_offset_invalid", &[format_args!("{uri}"), format_args!("{axis}")])))? as f32;
     }
 
     let name = doc
@@ -191,7 +192,7 @@ pub fn load_cubemitter(vfs: &ModVfs, registry: &ModRegistry, uri: &str) -> Resul
         (doc.get("duration").and_then(Value::as_f64).unwrap_or(1000.0) as f32 / 1000.0).max(0.001);
     let loops = doc.get("loops").and_then(Value::as_bool).unwrap_or(false);
     //泛光和加法混合是材质中两条独立的渲染通道。
-    let material = doc["material"].as_str().ok_or_else(|| AssetError::Definition(format!("粒子 {uri} 缺少材质")))?;
+    let material = doc["material"].as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.cubemitter.particle_lack_material", &[format_args!("{uri}")])))?;
     let path = if material.starts_with("materials/") { format!("stonehearth/data/horde/{material}") }
         else { material.to_owned() };
     let material = registry.load_merged_json(vfs, &path)?;
@@ -200,13 +201,13 @@ pub fn load_cubemitter(vfs: &ModVfs, registry: &ModRegistry, uri: &str) -> Resul
     let bloom = shaders.get("BLOOM").is_some();
     let height_shadowed = shaders.get("TRANSLUCENT_HEIGHT_SHADOWED").is_some();
     if !additive && !height_shadowed && shaders.get("TRANSLUCENT").is_none() {
-        return Err(AssetError::Definition(format!("粒子 {uri} 的材质 {path} 缺少透明渲染通道")));
+        return Err(AssetError::Definition(lang::trf("assets.cubemitter.particle_material_lack_transparent_rendering", &[format_args!("{uri}"), format_args!("{path}")])));
     }
 
     let em = doc.get("emission");
     let rate = parse_rate(&doc["emission"]);
     if rate.continuous.is_none() && rate.bursts.is_empty() {
-        log::warn!("粒子轨道 {uri} 缺少发射速率和有效的爆发时点");
+        log::warn!("{}", lang::trf("assets.cubemitter.particle_orbital_lack_launch_rate", &[format_args!("{uri}")]));
     }
     let angle_deg = em
         .and_then(|e| e.get("angle"))
@@ -403,7 +404,7 @@ fn parse_rate(emission: &Value) -> EmissionRate {
     let mut keys = Vec::new();
     for row in rows.as_array().into_iter().flatten() {
         let (Some(ms), Some(count)) = (row[0].as_f64(), row[1].as_f64()) else {
-            log::warn!("粒子爆发时点或数量无效，数据为 {row}");
+            log::warn!("{}", lang::trf("assets.cubemitter.point_quantity_particles_when_they", &[format_args!("{row}")]));
             continue;
         };
         let a = count as u32;

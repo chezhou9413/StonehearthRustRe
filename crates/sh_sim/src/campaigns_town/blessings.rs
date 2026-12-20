@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use crate::buffs::{BuffKind, CheerDay};
 use crate::{Citizen, CitizenRace, GameWorld, KingdomKind, ResourceCatalog};
 
@@ -15,9 +16,9 @@ impl BuffKind {
         let rules = resources.town_bonuses();
         match self {
             Self::DeityBlessing(_) => &rules.deity.icon,
-            Self::WolfBlessing(_) => &rules.wolf.as_ref().expect("苍狼祝福需要北方联盟定义").icon,
+            Self::WolfBlessing(_) => &rules.wolf.as_ref().expect_text("sim.campaigns_town.wolf_s_blessing_needs_northern").icon,
             Self::Cheer(day) => &rules.day(day).icon,
-            _ => unreachable!("非城镇增益没有祝福图标"),
+            _ => unreachable!("{}", lang::tr("sim.campaigns_town.non_urban_gain_without_blessing")),
         }
     }
 
@@ -27,23 +28,24 @@ impl BuffKind {
         let percent = |n: f32| format!("{:+.0}%", (n - 1.0) * 100.0);
         match self {
             Self::DeityBlessing(gain) | Self::WolfBlessing(gain) =>
-                ["心智", "体魄", "精神"].into_iter().zip(gain)
+                [lang::tr("sim.campaigns_town.mind"), lang::tr("sim.campaigns_town.body"), lang::tr("sim.campaigns_town.spirit")].into_iter().zip(gain)
                     .filter(|(_, value)| *value > 0).map(|(name, value)| format!("{name} +{value}"))
-                    .collect::<Vec<_>>().join("，"),
+                    .collect::<Vec<_>>().join(lang::tr("ui.common.clause_separator")),
             Self::Cheer(day) => match day {
-                CheerDay::Peasant => format!("清晨在岗的工人移动速度 {}", percent(r.peasant_speed)),
-                CheerDay::Racing => format!("居民移动速度 {}", percent(r.racing_speed)),
-                CheerDay::Health => format!("意志充足的居民每 {:.0} 分钟恢复 {} 点生命", r.recovery.minutes, r.recovery.amount),
-                CheerDay::Hero => format!("战斗职业移动速度 {}，勇气 {}，肌力 {}",
-                    percent(r.hero_speed), percent(r.hero_courage), percent(r.hero_muscle)),
-                CheerDay::Wisdom => format!("职业经验 {}", percent(r.wisdom_multiplier)),
-                CheerDay::Muse => format!("工匠灵感 {:+}", r.muse_inspiration),
-                CheerDay::Jungle => format!("植物生长速度变为平时的 {} 倍", r.growth_multiplier),
-                CheerDay::Fast => format!("每 {} 分钟恢复饱食", r.fast_minutes),
-                CheerDay::Vigil => format!("每 {} 分钟消除困意", r.vigil_minutes),
-                CheerDay::Poultry => format!("领地内每 {} 至 {} 分钟会出现波约鸟", r.poultry_minutes[0], r.poultry_minutes[1]),
+                CheerDay::Peasant => lang::trf("sim.campaigns_town.early_morning_workers_moving_speeds", &[format_args!("{}", percent(r.peasant_speed))]),
+                CheerDay::Racing => lang::trf("sim.campaigns_town.population_moving_speed", &[format_args!("{}", percent(r.racing_speed))]),
+                CheerDay::Health => lang::trf("sim.campaigns_town.every_time_s_strong_willed", &[format_args!("{:.0}", r.recovery.minutes), format_args!("{}", r.recovery.amount)]),
+                CheerDay::Hero => lang::trf("sim.campaigns_town.speed_combat_career_movement_courage", &[format_args!("{}", percent(r.hero_speed)),
+                    format_args!("{}", percent(r.hero_courage)),
+                    format_args!("{}", percent(r.hero_muscle))]),
+                CheerDay::Wisdom => lang::trf("sim.campaigns_town.professional_experience", &[format_args!("{}", percent(r.wisdom_multiplier))]),
+                CheerDay::Muse => lang::trf("sim.campaigns_town.tradesmen_s_ideas", &[format_args!("{:+}", r.muse_inspiration)]),
+                CheerDay::Jungle => lang::trf("sim.campaigns_town.plants_grow_normal_rate_multiply", &[format_args!("{}", r.growth_multiplier)]),
+                CheerDay::Fast => lang::trf("sim.campaigns_town.every_minutes_food_recovery", &[format_args!("{}", r.fast_minutes)]),
+                CheerDay::Vigil => lang::trf("sim.campaigns_town.every_one_minute_get_rid", &[format_args!("{}", r.vigil_minutes)]),
+                CheerDay::Poultry => lang::trf("sim.campaigns_town.every_territory_s_bird_minute", &[format_args!("{}", r.poultry_minutes[0]), format_args!("{}", r.poultry_minutes[1])]),
             },
-            _ => unreachable!("非城镇增益没有祝福说明"),
+            _ => unreachable!("{}", lang::tr("sim.campaigns_town.non_urban_gain_blessing_statement")),
         }
     }
 }
@@ -74,7 +76,7 @@ impl Citizen {
         self.buffs.active.retain(|b| b.kind.shrine_gain().is_none());
         let mut values = base;
         if let Some(kind) = desired {
-            let mut gain = kind.shrine_gain().expect("神龛祝福需要属性加值");
+            let mut gain = kind.shrine_gain().expect_text("sim.campaigns_town.god_bless_requires_attribute_addition");
             for i in 0..3 {
                 values[i] = base[i].saturating_add(gain[i]);
                 gain[i] = values[i] - base[i];

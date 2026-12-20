@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec3, Vec3};
 use sh_assets::vanilla::construction::CelebrationAction;
 use sh_assets::vanilla::MaterialMask;
@@ -18,14 +19,14 @@ impl super::ConstructionSite {
     //工地和选中面板共用撤离状态，受阻或正在接梯时优先显示实际原因。
     pub fn closing_status(&self) -> Option<&'static str> {
         if !self.phase.evacuating() { return None; }
-        Some(if self.unveil.is_some_and(|s| s.gathering) { "居民集合中" }
-            else if self.ladders.iter().any(|l| !l.built && l.reserved_by.is_some()) { "搭设撤离梯" }
-            else if !self.unreachable_cells.is_empty() { "撤离路线受阻" }
-            else if self.debris_settling() { "碎块消散中" }
-            else if self.phase == ConstructionPhase::Demolishing && self.missing_reason.is_some() { "等待居民下楼" }
-            else if self.has_supports() { "撤离与拆架中" }
-            else if self.phase == ConstructionPhase::Demolishing { "回收建材中" }
-            else { "竣工庆祝中" })
+        Some(if self.unveil.is_some_and(|s| s.gathering) { lang::tr("sim.build_scheduler.people_gathering") }
+            else if self.ladders.iter().any(|l| !l.built && l.reserved_by.is_some()) { lang::tr("sim.build_scheduler.set_up_exit_ladder") }
+            else if !self.unreachable_cells.is_empty() { lang::tr("sim.build_scheduler.evacuation_route_blocked") }
+            else if self.debris_settling() { lang::tr("sim.build_scheduler.pieces_dispersing") }
+            else if self.phase == ConstructionPhase::Demolishing && self.missing_reason.is_some() { lang::tr("sim.build_scheduler.waiting_hearthlings_come_downstairs") }
+            else if self.has_supports() { lang::tr("sim.build_scheduler.evacuate_disassembly") }
+            else if self.phase == ConstructionPhase::Demolishing { lang::tr("sim.build_scheduler.recovering_building_materials") }
+            else { lang::tr("sim.build_scheduler.we_re_celebrating") })
     }
 }
 
@@ -148,8 +149,8 @@ pub(super) fn clear_supports(world: &mut GameWorld, index: usize) -> bool {
         exiting = super::demolition::layer_in_use(site, &world.citizens);
     }
     site.plan.retreat.stranded = stranded;
-    let reason = if !blocked.is_empty() { Some("撤离路线受阻，等待接梯") }
-        else if exiting && demolishing { Some("等待居民下楼") } else { None };
+    let reason = if !blocked.is_empty() { Some(lang::tr("sim.build_scheduler.evacuation_route_blocked_waiting_elevator")) }
+        else if exiting && demolishing { Some(lang::tr("sim.build_scheduler.waiting_hearthlings_come_downstairs")) } else { None };
     if blocked != site.unreachable_cells || site.missing_reason.as_deref() != reason {
         site.unreachable_cells = blocked;
         site.missing_reason = reason.map(str::to_owned);
@@ -176,7 +177,7 @@ pub(super) fn clear_supports(world: &mut GameWorld, index: usize) -> bool {
 pub(super) fn advance(world: &mut GameWorld, index: usize) {
     let site = &world.buildings[index];
     let id = site.id;
-    let mut state = site.unveil.expect("竣工收尾需要对应的集合状态");
+    let mut state = site.unveil.expect_text("sim.build_scheduler.completion_project_requires_corresponding_assemb");
     let rules = &world.resources.construction_rules().completion;
     let previous = state.elapsed;
     state.elapsed += FIXED_TICK_DT / world.time_scale.max(FIXED_TICK_DT);
@@ -246,7 +247,7 @@ pub(crate) fn participate(world: &mut GameWorld, i: usize, site_id: u32, round: 
         return;
     };
     let site = &world.buildings[index];
-    let state = site.unveil.expect("庆祝任务需要对应的揭幕状态");
+    let state = site.unveil.expect_text("sim.build_scheduler.mission_needs_celebrated");
     let c = &mut world.citizens[i];
     let face = site.center_world() - c.pos;
     c.yaw = face.x.atan2(face.z);

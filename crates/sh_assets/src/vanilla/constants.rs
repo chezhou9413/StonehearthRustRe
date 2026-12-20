@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -159,9 +160,9 @@ impl VanillaConstants {
             super::shop::ShopRules::load(vfs, registry, &c["shop"])?,
             super::landscape_entities::Transition::read(&c["seasons"])?,
             c["population"]["DEFAULT_GENDER"].as_str().filter(|s| !s.is_empty())
-                .ok_or_else(|| crate::error::AssetError::Definition("population.DEFAULT_GENDER 缺少默认性别".into()))?,
+                .ok_or_else(|| crate::error::AssetError::Definition(lang::tr("assets.vanilla.population_default_gender_missing_default").into()))?,
             c["building"]["templates"]["RECENTLY_USED"].as_u64().and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| crate::error::AssetError::Definition("building.templates.RECENTLY_USED 必须是非负整数".into()))?,
+                .ok_or_else(|| crate::error::AssetError::Definition(lang::tr("assets.vanilla.building_templates_recently_used_must").into()))?,
         );
         out.load_calendar(vfs, registry);
         out.load_constants(c);
@@ -170,7 +171,7 @@ impl VanillaConstants {
         match registry.load_merged_json(vfs, "stonehearth:build2:entities:structure") {
             Ok(doc) => out.structure_worth = doc.pointer("/entity_data/stonehearth:net_worth/value_in_gold")
                 .and_then(Value::as_f64).unwrap_or(1.0),
-            Err(e) => log::error!("读取原版建筑构件单价失败：{e}"),
+            Err(e) => log::error!("{}", lang::trf("assets.vanilla.failed_read_unit_price_original", &[format_args!("{e}")])),
         }
         Ok(out)
     }
@@ -245,12 +246,12 @@ impl VanillaConstants {
         use crate::error::AssetError;
         let doc = registry.load_merged_json(vfs, "stonehearth/data/resource_constants.json")?;
         let map = doc.get("resources").and_then(Value::as_object)
-            .ok_or_else(|| AssetError::Definition("resource_constants.json 缺少 resources 对象".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.resources_contans_json_missing_resourcees").into()))?;
         for (tag, val) in map {
             let stacks = match val.get("stacks") {
                 None => 1,
                 Some(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0)
-                    .ok_or_else(|| AssetError::Definition(format!("{tag} 的 stacks 应为正整数")))?,
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.stacks_should_positive", &[format_args!("{tag}")])))?,
             };
             let default_uri = val
                 .get("default_resource")

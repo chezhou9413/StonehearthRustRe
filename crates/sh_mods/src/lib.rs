@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::sync::Arc;
 use sh_assets::{AssetDatabase, native::{NativeMods, Point, Hook}};
 use sh_mod_api::{Call, CONTINUE, LOADED};
@@ -77,7 +78,7 @@ impl ModRuntime {
             let mut call = Call::new(&hook.def.subject, 0.0);
             call.owner = owner.into();
             self.run(world, hook, call);
-        } else { log::error!("找不到原生模组入口 {point:?} {id}"); }
+        } else { log::error!("{}", lang::trf("mods.lib.primary_mod_portal_found", &[format_args!("{point:?}"), format_args!("{id}")])); }
     }
 
     //开局事件。
@@ -106,7 +107,7 @@ impl ModRuntime {
                 let mut call = Call::new(&text, value as f64);
                 call.owner = u32::from(owner);
                 self.run(world, h, call);
-            } else { log::warn!("模组操作已失效，{id}"); }
+            } else { log::warn!("{}", lang::trf("mods.lib.modular_operation_aborted", &[format_args!("{id}")])); }
         }
     }
 

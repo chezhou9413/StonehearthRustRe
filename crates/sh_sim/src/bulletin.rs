@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::{ActiveQuest, BulletinItem, BulletinKind, GameWorld, QuestObjective};
 
 impl BulletinItem {
@@ -47,13 +48,13 @@ impl GameWorld {
             if h.kind.is_boss() { kind = h.kind; }
         }
         let number = if let Some((n, total)) = progress {
-            format!("哥布林掠夺 · 第 {n}/{total} 波")
+            lang::trf("sim.bulletin.goblin_plundered_i_don_t", &[format_args!("{n}"), format_args!("{total}")])
         } else {
             let town = self.town_mut(owner);
             town.raid_number += 1;
-            format!("第 {} 波", town.raid_number)
+            lang::trf("sim.bulletin.i_don_t_think_so", &[format_args!("{}", town.raid_number)])
         };
-        let mut detail = format!("{} · 发现时共 {count} 名敌人", kind.localized_label());
+        let mut detail = lang::trf("sim.bulletin.discovery_enemy", &[format_args!("{}", kind.localized_label()), format_args!("{count}")]);
         if !message.is_empty() { detail.push('\n'); detail.push_str(&message); }
         self.push_bulletin_for(owner, BulletinKind::Alert, format!("{number} · {title}"), detail, None, Vec::new());
         let b = &mut self.bulletins[0];

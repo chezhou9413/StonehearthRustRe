@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::{collections::BTreeMap, num::NonZeroU32};
 use serde::{Deserialize, Serialize};
 use crate::{components::Kind, defs::ResourceCatalog, error::{AssetError, Result}, manifest::ModRegistry,
@@ -241,7 +242,7 @@ pub struct Catalog {
 fn check_id(id: &str, ns: &str, label: &str) -> Result<()> {
     if !id.split_once(':').is_some_and(|(owner, name)| owner == ns && !name.trim().is_empty()
         && name.trim() == name && !name.contains([':', '/'])) || label.trim().is_empty() {
-        return Err(AssetError::Definition(format!("{ns} 的战斗定义 {id} 需要有效的本包标识和名称")));
+        return Err(AssetError::Definition(lang::trf("assets.abilities.definition_combat_need_valid_package", &[format_args!("{ns}"), format_args!("{id}")])));
     }
     Ok(())
 }
@@ -261,42 +262,42 @@ impl Catalog {
                 if !valid(&job, training.recovery.0) || !valid(&job, training.body.0) || !valid(&job, training.fervor.level)
                     || !valid(&training.support.0, training.support.1) || training.fervor.limit == 0
                     || out.training.insert(job.clone(), training).is_some() {
-                    return Err(AssetError::Definition(format!("职业 {job} 的战斗专长重复或等级无效")));
+                    return Err(AssetError::Definition(lang::trf("assets.abilities.job_repetition_combat_expertise_failure", &[format_args!("{job}")])));
                 }
             }
             for status in file.statuses {
                 check_id(&status.id, &package.namespace, &status.label)?;
                 if let Some(trap) = &status.restraint && (!trap.health_factor.is_finite() || trap.health_factor <= 0.0
                     || !vfs.contains_file(&trap.model)) {
-                    return Err(AssetError::Definition(format!("状态 {} 的束缚时长系数或模型无效", status.id)));
+                    return Err(AssetError::Definition(lang::trf("assets.abilities.status_non_validation_time_factor", &[format_args!("{}", status.id)])));
                 }
                 if status.pulse.as_ref().is_some_and(|p| {
                     p.weaken_pct > 100 || (p.hp == 0 && p.hp_pct == 0 && p.current_hp_pct == 0 && p.sleepiness == 0 && p.sleepiness_pct == 0)
                         || (!p.immediate && p.interval > status.ticks)
                 }) {
-                    return Err(AssetError::Definition(format!("状态 {} 的脉冲必须有非零变化且能在到期前触发", status.id)));
+                    return Err(AssetError::Definition(lang::trf("assets.abilities.status_pulse_must_non_zero", &[format_args!("{}", status.id)])));
                 }
                 if out.status_ids.insert(status.id.clone(), out.statuses.len()).is_some() {
-                    return Err(AssetError::Definition(format!("重复的状态 {}", status.id)));
+                    return Err(AssetError::Definition(lang::trf("assets.abilities.repeat_status", &[format_args!("{}", status.id)])));
                 }
                 out.statuses.push(status);
             }
             for skill in file.skills {
                 check_id(&skill.id, &package.namespace, &skill.label)?;
                 if out.skill_ids.insert(skill.id.clone(), out.skills.len()).is_some() {
-                    return Err(AssetError::Definition(format!("重复的技能 {}", skill.id)));
+                    return Err(AssetError::Definition(lang::trf("assets.abilities.duplicate_skills", &[format_args!("{}", skill.id)])));
                 }
                 out.skills.push(skill);
             }
         }
         for pref in tastes {
-            let invalid = || AssetError::Definition(format!("饮食喜好 {} 的特质、想法、食物或状态无效", pref.trait_uri));
+            let invalid = || AssetError::Definition(lang::trf("assets.abilities.eat_well_character_idea_food", &[format_args!("{}", pref.trait_uri)]));
             let thoughts = &vanilla.traits_thoughts;
             if thoughts.get_trait(&pref.trait_uri).is_none() || pref.foods.is_empty() { return Err(invalid()); }
             let thought = thoughts.find_thought(&pref.thought).ok_or_else(invalid)?;
             let status = pref.status.as_ref().map(|k| out.status_ids.get(k).copied().ok_or_else(invalid)).transpose()?;
             for food in &pref.foods {
-                let id = r.find(food).ok_or_else(|| AssetError::Definition(format!("饮食喜好 {} 的物品 {food} 未注册", pref.trait_uri)))?;
+                let id = r.find(food).ok_or_else(|| AssetError::Definition(lang::trf("assets.abilities.eat_well_items_unregistered", &[format_args!("{}", pref.trait_uri), format_args!("{food}")])))?;
                 out.by_food.entry(id).or_default().push(out.tastes.len());
             }
             out.tastes.push(Preference { trait_uri: pref.trait_uri, thought, status,
@@ -305,7 +306,7 @@ impl Catalog {
         for (slot, status) in out.statuses.iter_mut().enumerate() {
             if !status.block_conditions.is_empty() || !status.block_categories.is_empty() {
                 use crate::vanilla::medicine::{DIAGNOSES, UNDEAD};
-                let invalid = || AssetError::Definition(format!("状态 {} 的防护病症或分类无效", status.id));
+                let invalid = || AssetError::Definition(lang::trf("assets.abilities.status_irresistence_classification_ineffective", &[format_args!("{}", status.id)]));
                 let care = vanilla.constants.sleep.health.special.as_ref().ok_or_else(invalid)?;
                 if status.block_conditions.iter().any(|key| care.condition(key).is_none())
                     || status.block_categories.iter().any(|key| !DIAGNOSES.contains(&key.as_str())) { return Err(invalid()); }
@@ -319,107 +320,107 @@ impl Catalog {
                 }
             }
             for (partner, target) in &status.combine {
-                let invalid = || AssetError::Definition(format!("状态 {} 的组合对象或产物无效", status.id));
+                let invalid = || AssetError::Definition(lang::trf("assets.abilities.status_invalid_combination_object_product", &[format_args!("{}", status.id)]));
                 let other = out.status_ids.get(partner).copied().filter(|&v| v != slot).ok_or_else(invalid)?;
                 let next = out.status_ids.get(target).copied().filter(|&v| v != slot && v != other).ok_or_else(invalid)?;
                 status.combined.push((other, next));
             }
             let limit = status.max_stacks.map_or(1, NonZeroU32::get);
             if status.evolve.is_some() && limit < 2 || status.remove_stacks_on_expire.is_some_and(|n| n.get() >= limit) {
-                return Err(AssetError::Definition(format!("状态 {} 的叠层升级或退层数量无效", status.id)));
+                return Err(AssetError::Definition(lang::trf("assets.abilities.status_invalid_number_superstitions_retreats", &[format_args!("{}", status.id)])));
             }
             for next in status.evolve.iter_mut().chain(&mut status.on_expire) {
                 next.slot = out.status_ids.get(&next.status).copied()
                     .filter(|&id| id != slot && (0.0..=1.0).contains(&next.chance))
-                    .ok_or_else(|| AssetError::Definition(format!("状态 {} 的后续状态 {} 或概率无效", status.id, next.status)))?;
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.abilities.status_follow_up_status_probability", &[format_args!("{}", status.id), format_args!("{}", next.status)])))?;
             }
             for other in &status.clears {
                 let id = out.status_ids.get(other).filter(|&&id| id != slot && !status.excludes.contains(other))
-                    .ok_or_else(|| AssetError::Definition(format!("状态 {} 的替换目标 {other} 无效", status.id)))?;
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.abilities.status_replacement_target_invalid", &[format_args!("{}", status.id), format_args!("{other}")])))?;
                 status.cleared.push(*id);
             }
             if let Some(key) = &status.duration_stat {
                 if key.is_empty() || key.trim() != key || key.contains('/') {
-                    return Err(AssetError::Definition(format!("状态 {} 的时长统计名无效", status.id)));
+                    return Err(AssetError::Definition(lang::trf("assets.abilities.status_statistical_name_duration_invalid", &[format_args!("{}", status.id)])));
                 }
                 out.timed_statuses.entry(format!("buffs_duration/{key}")).or_default().push(slot);
             }
             for food in &status.foods {
                 let id = r.find(food).filter(|id| r.get(*id).meta.food.is_some()).ok_or_else(||
-                    AssetError::Definition(format!("状态 {} 引用了无效食物 {food}", status.id)))?;
+                    AssetError::Definition(lang::trf("assets.abilities.status_quote_non_existent_food", &[format_args!("{}", status.id), format_args!("{food}")])))?;
                 let grants = out.meal_statuses.entry(id).or_default();
                 if !grants.contains(&slot) { grants.push(slot); }
             }
             for other in &status.excludes {
                 let id = out.status_ids.get(other).filter(|&&id| id != slot).ok_or_else(||
-                    AssetError::Definition(format!("状态 {} 的互斥状态 {other} 无效", status.id)))?;
+                    AssetError::Definition(lang::trf("assets.abilities.status_state_extrusion_invalid", &[format_args!("{}", status.id), format_args!("{other}")])))?;
                 status.excluded.push(*id);
             }
         }
         for (slot, s) in out.skills.iter_mut().enumerate() {
-            let error = |why: &str| AssetError::Definition(format!("技能 {} {why}", s.id));
+            let error = |why: &str| AssetError::Definition(lang::trf("assets.abilities.skills", &[format_args!("{}", s.id), format_args!("{why}")]));
             if !vanilla.jobs.by_kingdom.iter().any(|jobs| jobs.contains_key(&s.job)) {
-                return Err(error(&format!("引用了未知职业 {}", s.job)));
+                return Err(error(&lang::trf("assets.abilities.quote_unknown_occupation", &[format_args!("{}", s.job)])));
             }
             if let Some((job, level)) = &s.partner && !vanilla.jobs.by_kingdom.iter()
                 .any(|jobs| jobs.get(job).is_some_and(|j| *level > 0 && *level <= j.max_level)) {
-                return Err(error("协同职业或所需等级无效"));
+                return Err(error(lang::tr("assets.abilities.ineffectiveness_work_association_required_grade")));
             }
             if [s.range, s.radius, s.damage, s.attack_scale, s.heal].iter().any(|v| !v.is_finite() || *v < 0.0)
                 || !(0.0..=1.0).contains(&s.pierce) || s.target != Target::Caster && s.range == 0.0 {
-                return Err(error("距离、伤害和治疗量必须有效，穿甲比例应在 0 到 1 之间"));
+                return Err(error(lang::tr("assets.abilities.distances_injuries_treatments_must_effective")));
             }
             if s.spread.is_some() && (s.target != Target::Enemy || s.radius <= 0.0) {
-                return Err(error("分散施法需要敌人和正数半径"));
+                return Err(error(lang::tr("assets.abilities.dispersion_requires_enemy_positive_radiuss")));
             }
             if let Some(p) = &s.projectile {
                 if s.target != Target::Enemy || s.summon.is_some() || matches!(s.spread, Some(Spread::Mind))
                     || s.spread.is_none() && s.radius > 0.0 || p.speed <= 0.0 || !p.speed.is_finite()
                     || !p.height.is_finite() || p.start.iter().any(|v| !v.is_finite()) {
-                    return Err(error("飞行物需要单个敌人或分散目标，并指定有效的速度和偏移"));
+                    return Err(error(lang::tr("assets.abilities.flying_material_requires_single_enemy")));
                 }
                 if let Some(effect) = &p.impact { registry.load_merged_json(vfs, effect)?; }
                 let entity = registry.load_merged_json(vfs, &p.entity)?;
                 if !entity["components"]["stonehearth:projectile"].is_object() {
-                    return Err(error("指定的飞行实体缺少投射物组件"));
+                    return Err(error(lang::tr("assets.abilities.lack_projectile_components_designated_flight")));
                 }
             }
             if let Some(pack) = &mut s.summon {
                 for effect in &pack.effects { registry.load_merged_json(vfs, effect)?; }
                 for uri in &pack.pets {
                     let id = r.find(uri).filter(|id| r.get(*id).meta.pet.is_some())
-                        .ok_or_else(|| error(&format!("召唤物 {uri} 缺少宠物模型和物种定义")))?;
+                        .ok_or_else(|| error(&lang::trf("assets.abilities.caller_lack_pet_models_species", &[format_args!("{uri}")])))?;
                     pack.pet_ids.push(id);
                 }
                 if let Some([near, far]) = pack.spawn_range && (near > far || far > 32) {
-                    return Err(error("召唤落点范围无效"));
+                    return Err(error(lang::tr("assets.abilities.call_out_range_invalid")));
                 }
                 if let Some([scale, add]) = pack.caster_muscle && (!scale.is_finite() || scale <= 0.0 || !add.is_finite()) {
-                    return Err(error("召唤物继承的肌力倍率或加值无效"));
+                    return Err(error(lang::tr("assets.abilities.power_multiplier_value_added_caller")));
                 }
                 if !(1..=12).contains(&pack.count) || pack.species.is_empty() && pack.pet_ids.is_empty()
                     || pack.duration_ticks > s.cooldown_ticks
                     || !pack.damage.is_finite() || pack.damage < 0.0 || pack.damage == 0.0 && pack.caster_muscle.is_none()
                     || [pack.speed, pack.reach].into_iter().chain(pack.scale).any(|n| !n.is_finite() || n <= 0.0) {
-                    return Err(error("召唤需要物种、1 至 12 只动物、正数属性和不超过冷却的持续时间"));
+                    return Err(error(lang::tr("assets.abilities.call_species_animals_positive_properties")));
                 }
                 if let Some(path) = &mut pack.model {
                     *path = registry.resolve_uri(path, "")?;
-                    if !path.ends_with(".qb") || !vfs.contains_file(path) { return Err(error("召唤模型不存在")); }
+                    if !path.ends_with(".qb") || !vfs.contains_file(path) { return Err(error(lang::tr("assets.abilities.call_model_does_exist"))); }
                 }
             }
             let offensive = s.damage > 0.0 || s.attack_scale > 0.0 || s.summon.is_some();
             if (s.target == Target::Enemy && s.heal > 0.0) || (s.target != Target::Enemy && offensive)
                 || !offensive && s.heal == 0.0 && s.apply.is_empty() && s.remove.is_empty() {
-                return Err(error("效果为空或与目标阵营冲突"));
+                return Err(error(lang::tr("assets.abilities.effect_empty_conflict_target_group")));
             }
             let ns = s.id.split_once(':').unwrap().0;
             let resolve = |names: &[String]| -> Result<Vec<usize>> {
                 let mut slots = Vec::new();
                 for name in names {
                     let key = if name.contains(':') { name.clone() } else { format!("{ns}:{name}") };
-                    let index = *out.status_ids.get(&key).ok_or_else(|| error(&format!("找不到状态 {key}")))?;
-                    if slots.contains(&index) { return Err(error(&format!("重复引用状态 {key}"))); }
+                    let index = *out.status_ids.get(&key).ok_or_else(|| error(&lang::trf("assets.abilities.status_found", &[format_args!("{key}")])))?;
+                    if slots.contains(&index) { return Err(error(&lang::trf("assets.abilities.repeat_quote_status", &[format_args!("{key}")]))); }
                     slots.push(index);
                 }
                 Ok(slots)
@@ -428,15 +429,15 @@ impl Catalog {
             s.removed = resolve(&s.remove)?;
             if let Some(ai) = &mut s.ai {
                 if ai.caster_hp_at_most.into_iter().chain(ai.target_hp_at_most).any(|n| n > 100) {
-                    return Err(error("生命百分比不能超过 100"));
+                    return Err(error(lang::tr("assets.abilities.percentage_life_cannot_exceeded")));
                 }
                 if let Some(n) = &mut ai.priority_from {
                     if !n.component.contains(':') { n.component = format!("{ns}:{}", n.component); }
-                    let d = r.components.get(&n.component).ok_or_else(|| error(&format!("找不到组件 {}", n.component)))?;
+                    let d = r.components.get(&n.component).ok_or_else(|| error(&lang::trf("assets.abilities.component_found", &[format_args!("{}", n.component)])))?;
                     if d.entity != Kind::Citizen || !d.subject.is_empty() && d.subject != s.job {
-                        return Err(error("优先级组件与职业不匹配"));
+                        return Err(error(lang::tr("assets.abilities.priority_component_does_match_occupation")));
                     }
-                    n.default = *d.defaults.numbers.get(&n.field).ok_or_else(|| error(&format!("缺少数值字段 {}", n.field)))?;
+                    n.default = *d.defaults.numbers.get(&n.field).ok_or_else(|| error(&lang::trf("assets.abilities.missing_value_fields", &[format_args!("{}", n.field)])))?;
                     n.automatic = d.automatic;
                 }
                 out.tactics.entry(s.job.clone()).or_default().push(slot);

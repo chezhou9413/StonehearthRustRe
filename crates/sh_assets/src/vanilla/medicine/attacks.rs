@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::{AssetError, BTreeMap, ModRegistry, ModVfs, Result, Rules, Sources, Value, UNDEAD};
 use crate::{defs::ResourceCatalog, vanilla::MonstersAndGmCatalog};
 use serde::{Deserialize, Serialize};
@@ -43,7 +44,7 @@ impl Rules {
                 let Some(condition) = entry["uri"].as_str().and_then(|id| self.condition(id)) else { continue };
                 if self.conditions[condition].category == UNDEAD { continue; }
                 let chance = entry.get("chance").map(|v| v.as_f64().filter(|p| (0.0..=1.0).contains(p))
-                    .ok_or_else(|| AssetError::Definition(format!("{uri} 施加病症的概率超出范围")))).transpose()?.unwrap_or(1.0);
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.probability_causing_disease_beyond_range", &[format_args!("{uri}")])))).transpose()?.unwrap_or(1.0);
                 result.push(Hit { condition, chance: chance as f32, resistable: entry["resistable"] == true });
             }
         }
@@ -55,7 +56,7 @@ impl Rules {
     pub(in crate::vanilla) fn load_attacks(&self, vfs: &ModVfs, registry: &ModRegistry, source: &Sources,
         resources: &ResourceCatalog, catalog: &mut MonstersAndGmCatalog) -> Result<()> {
         let mut inputs: BTreeMap<String, AttackSources> = serde_json::from_value(registry.load_merged_json(vfs, &source.attacks)?)
-            .map_err(|e| AssetError::Definition(format!("攻击伤病配置无效，{e}")))?;
+            .map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.assault_injury_profile_working", &[format_args!("{e}")])))?;
         for (uri, spawn) in &resources.creatures.spawns {
             let gear = registry.load_merged_json(vfs, &spawn.tuning)?;
             let src = inputs.entry(uri.clone()).or_default();
@@ -80,7 +81,7 @@ impl Rules {
             Ok(cache[uri].clone())
         };
         for (key, src) in inputs {
-            let template = catalog.monsters.get_mut(&key).ok_or_else(|| AssetError::Definition(format!("伤病来源引用了不存在的怪物 {key}")))?;
+            let template = catalog.monsters.get_mut(&key).ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.source_injury_quotes_monster_does", &[format_args!("{key}")])))?;
             let strikes = &mut template.moves.conditions;
             for uri in src.sources { strikes.innate.extend(effects(&uri)?); }
             for uri in src.weapons {

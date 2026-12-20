@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 
 use sh_assets::building_template::BlueprintFixture;
@@ -76,38 +77,35 @@ impl Availability {
     //绘制家具目录卡片悬停时的草图备料估算、可续放数量与普通需求占用提示。
     pub(super) fn tip(self, ui: &mut egui::Ui, quality: Option<u8>) {
         let scope = if FixtureSupply::quality_slot(quality) == 0 {
-            "不限品质"
+            lang::tr("ui.build_designer.unlimited_quality")
         } else {
-            "指定品质"
+            lang::tr("ui.build_designer.specify_quality")
         };
         ui.separator();
-        ui.label(format!("草图{scope}需 {} 件 · 可领 {} 件", self.need, self.have));
+        ui.label(lang::trf("ui.build_designer.sketches_yes_items_accessible_items", &[format_args!("{scope}"), format_args!("{}", self.need), format_args!("{}", self.have)]));
         if self.spare > 0 {
             ui.colored_label(
                 egui::Color32::LIGHT_GREEN,
-                format!("还可再放 {} 件", self.spare),
+                lang::trf("ui.build_designer.ll_play_again_items", &[format_args!("{}", self.spare)]),
             );
             let occupied = self
                 .have
                 .saturating_sub(self.need)
                 .saturating_sub(self.spare);
             if occupied > 0 {
-                ui.weak(format!(
-                    "同品质还有 {} 件需留给草图中的不限品质需求。",
-                    occupied
-                ));
+                ui.weak(lang::trf("ui.build_designer.same_quality_unlimited_quality_needs", &[format_args!("{}", occupied)]));
             }
         } else if self.displaced() {
-            ui.weak("再放一件会挤占草图中不限品质的用量。");
+            ui.weak(lang::tr("ui.build_designer.one_more_ll_crowd_out"));
         } else {
-            ui.weak("当前库存已无富余，再放一件需要补充库存。");
+            ui.weak(lang::tr("ui.build_designer.surplus_time_one_more_need"));
         }
         if self.missing > 0 {
             ui.colored_label(
                 super::PAPER_GOLD,
-                format!("再放一件后，此配件各品质合计缺 {} 件", self.missing),
+                lang::trf("ui.build_designer.after_another_one_parts_all", &[format_args!("{}", self.missing)]),
             );
         }
-        ui.weak("已为在建工地保留指定品质的需求，未计入在途物品和工单。");
+        ui.weak(lang::tr("ui.build_designer.requirement_retain_specified_quality_constructio"));
     }
 }

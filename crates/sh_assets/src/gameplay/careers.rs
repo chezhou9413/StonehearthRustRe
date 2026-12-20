@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::vfs::ModVfs;
@@ -27,12 +28,12 @@ impl CareerRules {
         let cfg: Self = registry.definition(vfs, "sh_core:careers")?;
         if cfg.promotion_retry_minutes == 0 {
             return Err(AssetError::Definition(
-                "sh_core:careers 的 promotion_retry_minutes 必须大于零".into(),
+                lang::tr("assets.gameplay.sh_core_careers_program_retry").into(),
             ));
         }
         if cfg.first_level_xp == 0 {
             return Err(AssetError::Definition(
-                "sh_core:careers 的 first_level_xp 必须大于零".into(),
+                lang::tr("assets.gameplay.sh_core_careers_first_level").into(),
             ));
         }
         for (key, value) in [
@@ -40,7 +41,7 @@ impl CareerRules {
             ("enhanced_capture_bonus", cfg.enhanced_capture_bonus),
         ] {
             if !(0.0..=1.0).contains(&value) {
-                return Err(AssetError::Definition(format!("sh_core:careers 的 {key} 必须在 0 至 1 之间")));
+                return Err(AssetError::Definition(lang::trf("assets.gameplay.sh_core_careers_s_must", &[format_args!("{key}")])));
             }
         }
         for (key, value) in [
@@ -51,11 +52,11 @@ impl CareerRules {
             ("improved_search_multiplier", cfg.improved_search_multiplier),
         ] {
             if !value.is_finite() || value <= 0.0 {
-                return Err(AssetError::Definition(format!("sh_core:careers 的 {key} 必须是正有限数")));
+                return Err(AssetError::Definition(lang::trf("assets.gameplay.sh_core_careers_s_positive", &[format_args!("{key}")])));
             }
         }
         if cfg.abundant_shearing == 0 || cfg.trapper_loot_rolls == 0 {
-            return Err(AssetError::Definition("sh_core:careers 的 abundant_shearing 和 trapper_loot_rolls 必须大于零".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_careers_abundant_sheling").into()));
         }
         Ok(cfg)
     }

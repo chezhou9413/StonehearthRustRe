@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, Rect, Sense, Vec2, pos2, vec2};
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::{BiomeKind, GameWorld, LivestockKind, PlayerCommand, TrapTarget};
@@ -52,32 +53,36 @@ impl Zone {
                 let stray = herd.clone().filter(|a| a.stray).count();
                 let feed = p.feed_portions();
                 let cycle = p.breeding_progress(world.tick_count);
-                let mut status = if p.animal_kind.is_none() { "选择畜种后开始引种".into() }
-                    else if p.animal_kind.is_some_and(|k| k.habitat(world).breeding == 0) { "当前群系无法繁育".into() }
-                    else if p.max_animals <= 2 { "牧场太小，无法为幼畜预留栏位".into() }
-                    else if count >= p.max_animals as usize { "已满栏，暂停繁育".into() }
+                let mut status = if p.animal_kind.is_none() { lang::tr("ui.animal_zones.start_seeding_when_animals_selected").into() }
+                    else if p.animal_kind.is_some_and(|k| k.habitat(world).breeding == 0) { lang::tr("ui.animal_zones.current_group_unable_breed").into() }
+                    else if p.max_animals <= 2 { lang::tr("ui.animal_zones.ranch_too_small_leave_field").into() }
+                    else if count >= p.max_animals as usize { lang::tr("ui.animal_zones.s_full_stop_breeding").into() }
                     else if count < 2 {
                         if let Some((_, hours)) = cycle {
-                            format!("还缺 {} 只 · 本轮剩余 {hours:.1} 小时", 2 - count)
-                        } else { format!("还缺 {} 只，等待牧羊人引种", 2 - count) }
+                            lang::trf("ui.animal_zones.yet_only_remaining_current_cycle", &[format_args!("{}", 2 - count), format_args!("{hours:.1}")])
+                        } else { lang::trf("ui.animal_zones.yet_just_waiting_shepherds_breed", &[format_args!("{}", 2 - count)]) }
                     } else if let Some((progress, hours)) = cycle {
-                        if hours == 0.0 { "繁育完成，等待可用的出生位置".into() }
-                        else { format!("繁育 {:.0}% · 还需 {hours:.1} 小时", progress * 100.0) }
-                    } else { "等待开始繁育".into() };
-                for (label, n) in [("待处理", marked), ("走失", stray), ("受天气影响", exposed), ("饥饿", hungry)] {
+                        if hours == 0.0 { lang::tr("ui.animal_zones.cultivation_complete_waiting_available_birth").into() }
+                        else { lang::trf("ui.animal_zones.cultivation_more_hours", &[format_args!("{:.0}", progress * 100.0), format_args!("{hours:.1}")]) }
+                    } else { lang::tr("ui.animal_zones.waiting_start_growing_up").into() };
+                for (label, n) in [(lang::tr("ui.animal_zones.pending"), marked), (lang::tr("ui.animal_zones.lost"), stray), (lang::tr("ui.animal_zones.affected_weather"), exposed), (lang::tr("ui.animal_zones.hungry"), hungry)] {
                     if n > 0 { status = format!("{label} {n} · {status}"); }
                 }
                 let (detail, link) = if p.owner == owner { care::feeding(ctx, world, p) }
-                    else { ("其他城镇的牧场".into(), None) };
-                let loss = (count > 0 || feed > 0).then(|| format!("将放归 {count} 只牲畜，清除 {feed} 份栏内饲料。"));
+                    else { (lang::tr("ui.animal_zones.pasture_other_towns").into(), None) };
+                let loss = (count > 0 || feed > 0).then(|| lang::trf("ui.animal_zones.s_coming_back_livestock_only", &[format_args!("{count}"), format_args!("{feed}")]));
                 let summary = if p.animal_kind.is_some() {
-                    let young = if young > 0 { format!("　幼畜或蛋 {young}") } else { String::new() };
-                    format!("存栏 {count} / {}{young}　饲料 {feed} 份", p.max_animals)
+                    let young = if young > 0 { lang::trf("ui.animal_zones.young_animal_egg", &[format_args!("{young}")]) } else { String::new() };
+                    lang::trf("ui.animal_zones.save_bar_feeds_grandpa", &[format_args!("{count}"),
+                        format_args!("{}", p.max_animals),
+                        format_args!("{young}"),
+                        format_args!("{feed}")])
                 } else {
-                    format!("{} × {} 格", p.max_xz[0] - p.min_xz[0] + 1, p.max_xz[1] - p.min_xz[1] + 1)
+                    lang::trf("ui.animal_zones.blocks", &[format_args!("{}", p.max_xz[0] - p.min_xz[0] + 1),
+                        format_args!("{}", p.max_xz[1] - p.min_xz[1] + 1)])
                 };
                 Some(Self {
-                    id, owner: p.owner, pasture: true, title: format!("牧场 #{id}"),
+                    id, owner: p.owner, pasture: true, title: lang::trf("ui.animal_zones.pasture", &[format_args!("{id}")]),
                     current: p.animal_kind.map(|v| v.index() as u16), summary, status, detail, link, loss,
                     slaughter: herd.clone().any(|a| a.can_slaughter(&world.resources)),
                 })
@@ -86,15 +91,20 @@ impl Zone {
                 let z = world.trapping_zones.iter().find(|z| z.id == id)?;
                 let catches = z.traps.iter().filter(|t| t.caught.is_some()).count();
                 let (detail, link) = if z.owner == owner { care::patrol(ctx, world, z, catches) }
-                    else { ("其他城镇的狩猎区".into(), None) };
-                let loss = (catches > 0).then(|| format!("将失去 {catches} 只尚未收取的猎物。"));
+                    else { (lang::tr("ui.animal_zones.hunting_areas_other_towns").into(), None) };
+                let loss = (catches > 0).then(|| lang::trf("ui.animal_zones.will_lost_only_uncollected_prey", &[format_args!("{catches}")]));
                 let rules = world.trapping_rules();
-                let status = format!("已启用 {} · 已捕获 {catches} · 最小间距 {} 格", z.armed_traps, rules.min_distance_between_traps);
+                let status = lang::trf("ui.animal_zones.enabled_captured_minimum_space_blocks", &[format_args!("{}", z.armed_traps),
+                    format_args!("{catches}"),
+                    format_args!("{}", rules.min_distance_between_traps)]);
                 let size = z.max_xz - z.min_xz + glam::IVec2::ONE;
                 Some(Self {
-                    id, owner: z.owner, pasture: false, title: format!("狩猎区 #{id}"),
+                    id, owner: z.owner, pasture: false, title: lang::trf("ui.animal_zones.trapping_grounds", &[format_args!("{id}")]),
                     current: z.target.map(|v| v as u16), status, detail, link, loss, slaughter: false,
-                    summary: format!("{} × {} 格　已布设 {} / {}", size.x, size.y, z.traps.len(), rules.max_traps),
+                    summary: lang::trf("ui.animal_zones.blocks_emplaced", &[format_args!("{}", size.x),
+                        format_args!("{}", size.y),
+                        format_args!("{}", z.traps.len()),
+                        format_args!("{}", rules.max_traps)]),
                 })
             }
             _ => None,
@@ -135,18 +145,18 @@ impl Zone {
                 let rule = kind.habitat(world);
                 let locked = !kind.can_introduce(world, self.owner);
                 let detail = match (capacity, feed) {
-                    (Some(n), Some(id)) if n <= 2 => format!("可养 {n} 只，无法繁育 · {}", world.resources.get(id).display_name),
-                    (Some(n), Some(id)) => format!("本栏可养 {n} 只 · {}", world.resources.get(id).display_name),
+                    (Some(n), Some(id)) if n <= 2 => lang::trf("ui.animal_zones.aliable_i_t_breed", &[format_args!("{n}"), format_args!("{}", world.resources.get(id).display_name)]),
+                    (Some(n), Some(id)) => lang::trf("ui.animal_zones.column_sustainable_only", &[format_args!("{n}"), format_args!("{}", world.resources.get(id).display_name)]),
                     _ => String::new(),
                 };
                 Choice {
                     value: kind.index() as u16, icon, locked, detail,
                     name: if key.is_empty() { def.display_name.clone() }
                         else { t(&format!("stonehearth.ui.game.zones_mode.pasture.{key}_pasture_name")) },
-                    description: if !rule.pasture { "当前群系无法饲养".into() }
-                        else if capacity.is_none() { "畜种或饲料定义不可用".into() }
-                        else if locked { format!("需要本城至少一名 Lv.{} 牧羊人", def.level_requirement) }
-                        else if let Some(id) = rule.product { format!("屠宰可获得{}", world.resources.get(id).display_name) }
+                    description: if !rule.pasture { lang::tr("ui.animal_zones.current_group_unable_feed").into() }
+                        else if capacity.is_none() { lang::tr("ui.animal_zones.definition_animal_species_feed_available").into() }
+                        else if locked { lang::trf("ui.animal_zones.we_need_least_one_town", &[format_args!("{}", def.level_requirement)]) }
+                        else if let Some(id) = rule.product { lang::trf("ui.animal_zones.slaughter_available", &[format_args!("{}", world.resources.get(id).display_name)]) }
                         else { t(&format!("stonehearth.ui.game.zones_mode.pasture.{key}_pasture_description")) },
                 }
             }).collect();
@@ -155,7 +165,7 @@ impl Zone {
         let options = world.trapping_options(self.owner);
         let rules = world.trapping_rules();
         let Some(zone) = world.trapping_zones.iter().find(|z| z.id == self.id) else { return Vec::new() };
-        let terrain = if zone.rocky { "岩地" } else { "草土" };
+        let terrain = if zone.rocky { lang::tr("ui.animal_zones.rock") } else { lang::tr("ui.animal_zones.grass") };
         let [lo, hi] = rules.interval(zone.rocky).map(|h| (h * 60.0).round() as u32);
         let mut targets = [TrapTarget::Critters, TrapTarget::Bugs];
         targets.sort_by_key(|&target| options[target as usize].ordinal);
@@ -163,13 +173,15 @@ impl Zone {
             let option = &options[target as usize];
             let required = option.level;
             let locked = level < required;
-            let species = target.table(rules).species().map(|s| sh_sim::CritterKind::from(s).label()).collect::<Vec<_>>().join("、");
+            let species = target.table(rules).species().map(|s| sh_sim::CritterKind::from(s).label()).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
             Choice {
                 value: target as u16, icon: &option.icon, locked,
-                detail: format!("{species} · {lo}–{hi} 分钟"),
+                detail: lang::trf("ui.animal_zones.minutes", &[format_args!("{species}"), format_args!("{lo}"), format_args!("{hi}")]),
                 name: option.name.clone(),
-                description: if locked { format!("需要在职捕兽者达到 {required} 级，当前最高 {level} 级") }
-                    else { format!("{} · {terrain} · 每 {:.1} 小时巡查", world.biome.label(), rules.check_interval_hours) },
+                description: if locked { lang::trf("ui.animal_zones.we_need_active_catcher_do", &[format_args!("{required}"), format_args!("{level}")]) }
+                    else { lang::trf("ui.animal_zones.every_hourly_inspections", &[format_args!("{}", world.biome.label()),
+                        format_args!("{terrain}"),
+                        format_args!("{:.1}", rules.check_interval_hours)]) },
             }
         }).collect()
     }
@@ -259,8 +271,8 @@ pub(crate) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
             let response = ui.interact(slot, ui.id().with(zone.id), if own { Sense::click() } else { Sense::hover() });
             if own {
                 let tip = match current {
-                    Some(_) if zone.pasture => "更换畜种会放归原有牲畜".to_owned(),
-                    Some(c) => format!("{}\n{}\n切换后只影响下一次引来的动物", c.description, c.detail),
+                    Some(_) if zone.pasture => lang::tr("ui.animal_zones.changed_animals_will_taken_their").to_owned(),
+                    Some(c) => lang::trf("ui.animal_zones.switch_will_only_affect_next", &[format_args!("{}", c.description), format_args!("{}", c.detail)]),
                     None => prompt.clone(),
                 };
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
@@ -283,7 +295,7 @@ pub(crate) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                 skin::region(ui, r, |ui| {
                     let button = skin_button_variant(ui, tex, assets, link.label(), r.size(), SkinButtonStyle::Metal);
                     let button = if matches!(link, care::Link::Worker(..)) {
-                        button.on_hover_text("点击定位，按住 Shift 点击同时选中工人")
+                        button.on_hover_text(lang::tr("ui.animal_zones.click_position_hold_down_shift"))
                     } else { button };
                     if button.clicked() {
                         link.open(ui.input(|i| i.modifiers.shift), world, owner, state, tool, actions);
@@ -307,7 +319,7 @@ pub(crate) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                 if zone.slaughter {
                     let button = Rect::from_min_size(bottom + vec2(124.0, 0.0), vec2(130.0, 44.0));
                     skin::region(ui, button, |ui| {
-                        if skin_button_variant(ui, tex, assets, "屠宰一只", button.size(), SkinButtonStyle::Metal).clicked() {
+                        if skin_button_variant(ui, tex, assets, lang::tr("ui.animal_zones.slaughter_one"), button.size(), SkinButtonStyle::Metal).clicked() {
                             actions.player_commands.push(zone.command(99, false));
                             actions.clicked_ui = true;
                         }

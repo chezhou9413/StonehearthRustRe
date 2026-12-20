@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +27,7 @@ enum Phase {
 impl crate::mining::TrappedAnimal {
     //每次张望结束后从四个方向中选一个，读档和联机按同一捕获时间取样，不消耗模拟随机数。
     pub fn struggle_pose(self, world: &GameWorld, time: f32) -> (f32, f32) {
-        let species = self.kind.species().expect("猎夹内必须是可捕获的物种");
+        let species = self.kind.species().expect_text("sim.trapping.trap_must_catchable_species");
         let duration = world.trapping_catalog().animal(species).look_seconds;
         let elapsed = (time - self.caught_at).max(0.0);
         let turn = (elapsed / duration) as u32;
@@ -147,7 +148,7 @@ impl GameWorld {
         if visit.phase == Phase::Approach { return self.resume_visit(wi, visit); }
         let w = &self.wild_critters[wi];
         let (id, kind) = (w.id, w.kind);
-        let animal = self.trapping_catalog().animal(kind.species().expect("诱饵任务必须关联野生物种"));
+        let animal = self.trapping_catalog().animal(kind.species().expect_text("sim.trapping.decoy_mission_must_associated_wild"));
         if visit.phase == Phase::Look {
             if w.anim_time >= animal.look_seconds { self.wild_critters[wi].visit_phase(Phase::Eat); }
             return true;

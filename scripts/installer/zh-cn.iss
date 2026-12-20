@@ -102,3 +102,8 @@ UninstalledAll=已卸载 %1。
 UninstalledMost=已完成 %1 的卸载。部分文件仍在安装目录中。
 UninstallOnlyOnWin64=此程序只能在 64 位 Windows 上卸载。
 UninstallAppRunningError=%1 正在运行，请关闭后重试。
+
+[CustomMessages]
+CreateDesktopIcon=创建桌面快捷方式
+AdditionalIcons=快捷方式
+UninstallProgram=卸载 %1

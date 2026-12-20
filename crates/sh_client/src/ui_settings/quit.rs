@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align, Context, Layout, vec2};
 use sh_assets::AssetDatabase;
 
@@ -29,30 +30,30 @@ pub fn draw_quit_confirm(
     let busy = state.save_busy || state.quit_saving;
     let (title, question, save_label, accept) = match target {
         QuitTarget::Menu if allow_save => (
-            "返回主菜单",
-            "返回主菜单前要保存当前进度吗？",
-            "保存并返回",
-            "不保存返回",
+            lang::tr("ui.settings.return_title"),
+            lang::tr("ui.settings.save_progress_before_returning_main"),
+            lang::tr("ui.settings.save_return"),
+            lang::tr("ui.settings.return_without_saving"),
         ),
         QuitTarget::Desktop if allow_save => (
-            "退出游戏",
-            "退出游戏前要保存当前进度吗？",
-            "保存并退出",
-            "不保存退出",
+            lang::tr("ui.settings.quit_desktop"),
+            lang::tr("ui.settings.save_progress_before_quitting"),
+            lang::tr("ui.settings.save_quit"),
+            lang::tr("ui.settings.quit_without_saving"),
         ),
         QuitTarget::Menu if screen == ScreenState::InGame => {
-            ("返回主菜单", "返回主菜单将结束当前游戏。", "", "返回主菜单")
+            (lang::tr("ui.settings.return_title"), lang::tr("ui.settings.returning_main_menu_will_end"), "", lang::tr("ui.settings.return_title"))
         }
-        QuitTarget::Menu => ("返回主菜单", "返回主菜单将放弃当前的开局选择。", "", "返回主菜单"),
-        QuitTarget::Desktop => ("退出游戏", "确定要退出游戏吗？", "", "退出游戏"),
+        QuitTarget::Menu => (lang::tr("ui.settings.return_title"), lang::tr("ui.settings.returning_main_menu_will_discard"), "", lang::tr("ui.settings.return_title")),
+        QuitTarget::Desktop => (lang::tr("ui.settings.quit_desktop"), lang::tr("ui.settings.quit_game"), "", lang::tr("ui.settings.quit_desktop")),
     };
     let status = if state.quit_saving {
         match target {
-            QuitTarget::Menu => Some("正在写入进度，完成后将自动返回主菜单…"),
-            QuitTarget::Desktop => Some("正在写入进度，完成后将自动退出游戏…"),
+            QuitTarget::Menu => Some(lang::tr("ui.settings.saving_game_before_returning_main")),
+            QuitTarget::Desktop => Some(lang::tr("ui.settings.saving_game_before_quitting")),
         }
     } else if state.save_busy {
-        Some("正在写入进度，请稍候…")
+        Some(lang::tr("ui.settings.saving_game"))
     } else {
         None
     };
@@ -68,7 +69,7 @@ pub fn draw_quit_confirm(
             ui.vertical_centered(|ui| {
                 ui.label(status.unwrap_or(question));
                 if draft && !busy {
-                    ui.colored_label(egui::Color32::GOLD, "未提交的建筑草图不会写入存档。");
+                    ui.colored_label(egui::Color32::GOLD, lang::tr("ui.settings.unsubmitted_building_plans_will_lost"));
                 }
                 ui.add_space(12.0);
                 let layout = if stacked { Layout::top_down(Align::Center) } else { Layout::left_to_right(Align::Center) };
@@ -86,7 +87,7 @@ pub fn draw_quit_confirm(
                         }
                         confirmed = skin_button_variant(ui, tex, assets, accept, button, SkinButtonStyle::Warn).clicked();
                     }
-                    let cancel = if state.quit_saving { "取消离开" } else { "取消" };
+                    let cancel = if state.quit_saving { lang::tr("ui.settings.stay_game") } else { lang::tr("ui.settings.cancel") };
                     cancelled = skin_button(ui, tex, assets, cancel, button, false).clicked();
                 });
             });

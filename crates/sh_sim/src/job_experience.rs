@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use sh_assets::i18n::t;
 
 use crate::{BulletinKind, Citizen, CropId, GameWorld, ResolvedRecipe, SimEvent};
@@ -87,7 +88,7 @@ impl GameWorld {
     //参战想法独立于经验。见过敌人或在击杀双方附近的同城居民只参与一次结算。
     pub(crate) fn reward_combat_participants(&mut self, (owner, origin): (u8, glam::Vec3), pos: glam::Vec3,
         reward: f32, threatening: bool, memory: Option<&crate::combat::defense::EnemyMemory>, attacker: u32) {
-        let data = self.resources.vanilla.as_ref().expect("参战奖励需要怪物和职业定义");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.job_experience.war_awards_require_definition_monsters");
         let radius_sq = data.constants.experience.combat_radius_sq;
         let (enemy, ally) = (pos.floor(), origin.floor());
         for i in 0..self.citizens.len() {
@@ -174,7 +175,7 @@ impl GameWorld {
         self.refresh_citizen_health(i);
         let c = &mut self.citizens[i];
         crate::survival::add_vanilla_thought(c, self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts),
-            "stonehearth:thoughts:job:gained_a_level", "职业升级", 6, 12.0);
+            "stonehearth:thoughts:job:gained_a_level", lang::tr("sim.job_experience.career_promotion"), 6, 12.0);
         self.events.push(SimEvent::CitizenLevelUp { citizen_id: c.id, pos: c.pos, level: c.job_level, owner: c.owner, job: c.job });
         let (owner, job) = (c.owner, c.job);
         self.reconsider_workshop(owner, job);
@@ -193,7 +194,7 @@ impl GameWorld {
         let Some(def) = self.job_definition(owner, job) else { return };
         if promotion && !def.perks.iter().any(|p| p.level <= level) { return; }
         let header = if promotion { "promote_bulletin" } else { "level_up_bulletin" };
-        let text = &self.resources.vanilla.as_ref().expect("职业公告需要居民定义").constants.job_text;
+        let text = &self.resources.vanilla.as_ref().expect_text("sim.job_experience.job_announcements_need_definition_resident").constants.job_text;
         let title = text.announcement(def, &c.name, level, promotion);
         let message = t(&format!("stonehearth.ui.game.bulletin.{header}.title"))
             .replace("[name(i18n_data.entity)]", &c.name);

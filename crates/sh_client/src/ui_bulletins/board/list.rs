@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use crate::ui_game_skin::skin_tab;
 
@@ -53,9 +54,9 @@ pub(crate) fn draw_list(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = tab_gap;
                 let tabs = [
-                    (BulletinFilter::All, format!("全部 ({total_count})")),
-                    (BulletinFilter::Normal, format!("普通消息 ({normal_count})")),
-                    (BulletinFilter::Alert, format!("警报 ({alert_count})")),
+                    (BulletinFilter::All, lang::trf("ui.bulletins.all", &[format_args!("{total_count}")])),
+                    (BulletinFilter::Normal, lang::trf("ui.bulletins.normal_message", &[format_args!("{normal_count}")])),
+                    (BulletinFilter::Alert, lang::trf("ui.bulletins.alerts", &[format_args!("{alert_count}")])),
                 ];
                 for (tab, label) in tabs {
                     let resp = skin_tab(ui, tex, assets, &label, vec2(tab_w, 34.0), state.notifications.filter == tab);
@@ -76,13 +77,13 @@ pub(crate) fn draw_list(
                 ui.add_sized(
                     vec2(search_w, 28.0),
                     egui::TextEdit::singleline(&mut state.notifications.search)
-                        .hint_text("搜索标题或正文...")
+                        .hint_text(lang::tr("ui.bulletins.search_titles_messages"))
                         .desired_width(search_w),
                 );
                 let has_query = !state.notifications.search.is_empty();
                 let clear = ui
                     .add_enabled_ui(has_query, |ui| {
-                        skin_button(ui, tex, assets, "清空", vec2(clear_w, 28.0), false)
+                        skin_button(ui, tex, assets, lang::tr("ui.bulletins.clear"), vec2(clear_w, 28.0), false)
                     })
                     .inner;
                 if has_query {
@@ -112,7 +113,7 @@ pub(crate) fn draw_list(
                 for (kind, group) in [(BulletinFilter::Normal, normal_all), (BulletinFilter::Alert, alert_all)] {
                     if filter != BulletinFilter::All && filter != kind { continue; }
                     for b in group {
-                        if !query.is_empty() && !matches_query(&b.title, &clean_message(&b.message), &query) { continue; }
+                        if !query.is_empty() && !matches_query(&lang::resolve_text(&b.title), &clean_message(&lang::resolve_text(&b.message)), &query) { continue; }
                         any = true;
                         let active = is_bulletin_active(state, world, b);
                         let can_focus = bulletin_focus_pos(world, b).is_some();
@@ -126,13 +127,13 @@ pub(crate) fn draw_list(
                             state.open_bulletin(b, world, owner, actions);
                         }
                         if !b.message.is_empty() {
-                            response.on_hover_text(preview_text(&b.message, 160));
+                            response.on_hover_text(preview_text(&lang::resolve_text(&b.message), 160));
                         } else if active {
-                            response.on_hover_text("当前正在查看");
+                            response.on_hover_text(lang::tr("ui.bulletins.currently_viewing"));
                         }
                         if let Some(loc) = locate {
                             hover_sound(&loc, actions);
-                            let loc = loc.on_hover_text("定位到公告或关联任务目标");
+                            let loc = loc.on_hover_text(lang::tr("ui.bulletins.positioning_bulletin_associated_mission_target"));
                             if loc.clicked() {
                                 actions.clicked_ui = true;
                                 focus_bulletin(world, b, actions);
@@ -141,11 +142,11 @@ pub(crate) fn draw_list(
                     }
                 }
                 if filter != BulletinFilter::Alert {
-                    for toast in toasts.iter().filter(|t| matches_query(&t.title, &t.body, &query)) {
+                    for toast in toasts.iter().filter(|t| matches_query(&lang::resolve_text(&t.title), &lang::resolve_text(&t.body), &query)) {
                         any = true;
-                        let response = info_row(ui, tex, assets, "info", &toast.title);
+                        let response = info_row(ui, tex, assets, "info", &lang::resolve_text(&toast.title));
                         if !toast.body.is_empty() {
-                            response.on_hover_text(preview_text(&toast.body, 160));
+                            response.on_hover_text(preview_text(&lang::resolve_text(&toast.body), 160));
                         }
                     }
                 }
@@ -154,9 +155,9 @@ pub(crate) fn draw_list(
                     if total_count == 0 {
                         ui.label(t("ui.bulletin.empty"));
                     } else {
-                        ui.weak("当前分类和搜索条件下没有消息");
+                        ui.weak(lang::tr("ui.bulletins.messages_available_under_current_classification"));
                         ui.add_space(8.0);
-                        let reset = skin_button(ui, tex, assets, "重置筛选", vec2(110.0, 32.0), false);
+                        let reset = skin_button(ui, tex, assets, lang::tr("ui.bulletins.clear_filters"), vec2(110.0, 32.0), false);
                         hover_sound(&reset, actions);
                         if reset.clicked() {
                             state.notifications.filter = BulletinFilter::All;
@@ -180,23 +181,23 @@ pub(crate) fn draw_list(
 fn row_meta(b: &BulletinItem, world: &GameWorld, owner: u8, active: bool) -> String {
     let mut tags = Vec::new();
     if active {
-        tags.push("查看中".to_owned());
+        tags.push(lang::tr("ui.bulletins.viewing").to_owned());
     } else if b.unshown_for(owner) {
-        tags.push("新".to_owned());
+        tags.push(lang::tr("ui.bulletins.new").to_owned());
     }
     if let Some(wave) = b.raid_wave {
         let count = world.hostiles.iter().filter(|h| h.wave_id == wave && h.hp > 0.0 && world.hostile_in_view(h)).count();
-        tags.push(if count > 0 { format!("视野内 {count} 名敌人") } else { "视野内已无该队敌人".to_owned() });
+        tags.push(if count > 0 { lang::trf("ui.bulletins.fov_enemy", &[format_args!("{count}")]) } else { lang::tr("ui.bulletins.enemies_sight").to_owned() });
     }
     if !b.resolved && !b.choices.is_empty() {
-        tags.push(format!("{} 项选择", b.choices.len()));
+        tags.push(lang::trf("ui.bulletins.item_selection", &[format_args!("{}", b.choices.len())]));
     }
     let gifts = b.letter_gifts(world);
     if !gifts.is_empty() {
-        tags.push(format!("{} 项赠礼", gifts.len()));
+        tags.push(lang::trf("ui.bulletins.gifts", &[format_args!("{}", gifts.len())]));
     }
     if linked_quest(world, b).is_some() {
-        tags.push("关联任务".to_owned());
+        tags.push(lang::tr("ui.bulletins.associated_tasks").to_owned());
     }
     tags.join(" · ")
 }
@@ -211,7 +212,7 @@ fn bulletin_row(
     let locate_space = if can_focus { 66.0 } else { 0.0 };
     let text_w = (w - 50.0 - locate_space).max(40.0);
     let color = if category == BulletinFilter::Alert { Color32::LIGHT_RED } else { Color32::WHITE };
-    let text = ui.painter().layout(b.title.clone(), control_font(16.0), color, text_w);
+    let text = ui.painter().layout(lang::resolve_text(&b.title), control_font(16.0), color, text_w);
     let meta_galley = (!meta.is_empty()).then(|| {
         let meta_color = if active { Color32::from_rgb(255, 212, 111) } else { Color32::from_rgb(198, 184, 152) };
         ui.painter().layout(meta.to_owned(), control_font(12.5), meta_color, text_w)
@@ -241,7 +242,7 @@ fn bulletin_row(
     let locate = can_focus.then(|| {
         let btn_rect = Rect::from_center_size(pos2(rect.right() - 32.0, rect.center().y), vec2(56.0, 28.0));
         let mut child = ui.new_child(UiBuilder::new().id_salt("locate").max_rect(btn_rect));
-        skin_button(&mut child, tex, assets, "定位", btn_rect.size(), false)
+        skin_button(&mut child, tex, assets, lang::tr("ui.bulletins.locate"), btn_rect.size(), false)
     });
     (response, locate)
 }

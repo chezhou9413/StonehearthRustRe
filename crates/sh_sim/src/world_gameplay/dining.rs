@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use sh_assets::vanilla::VanillaData;
 
@@ -315,6 +316,6 @@ pub(super) fn step(world: &mut GameWorld, i: usize, dt: f32, data: &VanillaData)
     let appeal = sample_appeal(world, world.citizens[i].owner, pos, Some(&mut prefs), None);
     world.citizens[i].preferences = prefs;
     let key = &data.constants.mood.appeal.level(appeal).thought_dining;
-    crate::survival::add_vanilla_thought(&mut world.citizens[i], cat, key, "用餐环境", 0, f32::MAX);
+    crate::survival::add_vanilla_thought(&mut world.citizens[i], cat, key, lang::tr("sim.world_gameplay.food_environment"), 0, f32::MAX);
     crate::survival_tasks::finish_personal_activity(world, i);
 }

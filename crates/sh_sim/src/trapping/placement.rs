@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec2, IVec3};
 
 use crate::{GameWorld, JobId, VoxelWorld, mining::TrapperTrap};
@@ -5,7 +6,7 @@ use crate::{GameWorld, JobId, VoxelWorld, mining::TrapperTrap};
 impl TrapperTrap {
     //猎夹触发后仍占据原地，直到被收走或失去支撑。
     pub(crate) fn sync_occupancy(&self, terrain: &mut VoxelWorld, resources: &sh_assets::defs::ResourceCatalog, present: bool) {
-        let catalog = &resources.vanilla.as_ref().expect("猎夹需要生态目录").animal_products.trapping;
+        let catalog = &resources.vanilla.as_ref().expect_text("sim.trapping.trap_needs_ecological_catalogue").animal_products.trapping;
         for &(lo, hi) in &catalog.snare_regions {
             terrain.update_collision(self.cell + lo, self.cell + hi, present, false);
         }

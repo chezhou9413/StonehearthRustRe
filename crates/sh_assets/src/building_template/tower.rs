@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use glam::IVec3;
 use serde::Deserialize;
 
@@ -41,7 +42,7 @@ impl TowerLayout {
 
     //在加载线程生成同一张施工图，楼梯、楼板和防御设施都走正常工序。
     pub fn compile(self, resources: &ResourceCatalog) -> Result<CompiledBlueprint, String> {
-        if self.floors.is_empty() { return Err("炮楼至少需要一层".into()); }
+        if self.floors.is_empty() { return Err(lang::tr("assets.building_template.building_needs_least_one_floor").into()); }
         let mut plan = TowerPlan { resources, blocks: VoxelMap::new(), fixtures: Vec::new() };
         for (level, floor) in self.floors.iter().enumerate() {
             let y = level as i32 * RISE;
@@ -75,7 +76,7 @@ impl TowerLayout {
             }
         }
         finalize_blueprint(TOWER, &self.name, None, false, plan.blocks, plan.fixtures)
-            .ok_or_else(|| "炮楼缺少可施工的结构".into())
+            .ok_or_else(|| lang::tr("assets.building_template.lack_constructionable_structures_artillery_build").into())
     }
 
     //外沿挑檐连接四角墩柱，屋顶垛口在各炮位前留出射界。
@@ -141,17 +142,17 @@ impl TowerPlan<'_> {
     //按旋转后的真实占地居中，避免偶数宽家具偏进走道或楼梯井。
     fn fixture(&mut self, uri: &str, center: IVec3, yaw: i32, wall_mounted: bool) -> Result<(), String> {
         let spec = self.resources.find(uri).and_then(|id| self.resources.get(id).meta.furniture.as_ref())
-            .ok_or_else(|| format!("炮楼配件缺少放置定义 {uri}"))?;
+            .ok_or_else(|| lang::trf("assets.building_template.lack_definition_placement_artillery_building", &[format_args!("{uri}")]))?;
         let (lo, hi) = spec.fixture_bounds(yaw);
         let size = hi - lo;
         if !wall_mounted && size.max_element() >= RISE {
-            return Err(format!("炮楼设施超出五格预留区 {uri}"));
+            return Err(lang::trf("assets.building_template.artillery_building_facilities_exceed_reserved", &[format_args!("{uri}")]));
         }
         let local_pos = center - IVec3::new(size.x / 2, 0, size.z / 2) - lo;
         if wall_mounted && spec.portal_cut.is_some() {
             for d in spec.fixture_cells(yaw) {
                 if self.blocks.remove(&(local_pos + d)).is_none() {
-                    return Err(format!("炮楼门窗超出墙面 {uri}"));
+                    return Err(lang::trf("assets.building_template.door_window_gun_building_go", &[format_args!("{uri}")]));
                 }
             }
         }

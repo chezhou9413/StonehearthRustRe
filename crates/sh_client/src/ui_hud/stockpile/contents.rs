@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{Store, skin};
 use crate::ui::UiActions;
 use crate::ui_assets::UiTextures;
@@ -110,7 +111,7 @@ fn matches_query(
             return true;
         }
     }
-    voxels > 0 && "余料".contains(query)
+    voxels > 0 && lang::tr("ui.hud.rest").contains(query)
 }
 
 
@@ -132,18 +133,18 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         let search_w = (ui.available_width() - 126.0 - clear_w).clamp(120.0, 280.0);
         if ui.add(
             egui::TextEdit::singleline(&mut filter.query)
-                .hint_text("搜索名称 / 品质 / 制作者")
+                .hint_text(lang::tr("ui.hud.search_name_quality_producer"))
                 .desired_width(search_w),
         ).changed() {
             filter_changed = true;
         }
-        if !filter.query.is_empty() && ui.small_button("清空").clicked() {
+        if !filter.query.is_empty() && ui.small_button(lang::tr("ui.hud.clear")).clicked() {
             filter.query.clear();
             filter_changed = true;
             actions.small_click = true;
         }
-        if checkbox(ui, tex, assets, "仅看可领取", &mut filter.only_free)
-            .on_hover_text("仅显示当前有可领取整件的库存分组")
+        if checkbox(ui, tex, assets, lang::tr("ui.hud.only_available"), &mut filter.only_free)
+            .on_hover_text(lang::tr("ui.hud.show_only_current_inventory_group"))
             .changed()
         {
             filter_changed = true;
@@ -180,20 +181,23 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
     }
 
     let summary = if filtered {
-        format!("匹配 {shown_total}/{total_all} 件 · 可领取 {shown_free} 件 · 占用 {shown_occupied} 件")
+        lang::trf("ui.hud.match_items_receivable_items_occupation", &[format_args!("{shown_total}"),
+                    format_args!("{total_all}"),
+                    format_args!("{shown_free}"),
+                    format_args!("{shown_occupied}")])
     } else {
-        format!("共 {total_all} 件 · 可领取 {free_all} 件 · 占用 {occupied_all} 件")
+        lang::trf("ui.hud.total_items_receivable_items_occupation", &[format_args!("{total_all}"), format_args!("{free_all}"), format_args!("{occupied_all}")])
     };
     ui.horizontal(|ui| {
         ui.label(RichText::new(summary).size(13.0).color(COLOR_SUMMARY));
         if !own {
-            ui.weak("· 只读");
+            ui.weak(lang::tr("ui.hud.read_only"));
         }
     });
     ui.add_space(4.0);
 
     if visible.is_empty() {
-        let empty = if total_all == 0 { "暂无库存" } else { "暂无匹配库存" };
+        let empty = if total_all == 0 { lang::tr("ui.hud.inventory_time") } else { lang::tr("ui.hud.matching_inventory_time") };
         skin::caption(ui, ui.available_rect_before_wrap(), Align2::CENTER_CENTER, empty, 18.0, Color32::LIGHT_GRAY);
         return;
     }
@@ -257,11 +261,11 @@ fn shelf(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &Game
          id: u32, buyer: Option<u8>, actions: &mut UiActions) {
     let rows = world.shelf_offers(id);
     if rows.is_empty() {
-        ui.weak("货架上没有可出售的整件商品");
+        ui.weak(lang::tr("ui.hud.s_saleable_whole_product_shelf"));
         return;
     }
     if let Some(owner) = buyer {
-        ui.strong(format!("可用金币 {} · 购买后送到营地", world.player_gold(owner)));
+        ui.strong(lang::trf("ui.hud.available_gold_purchased_delivered_camp", &[format_args!("{}", world.player_gold(owner))]));
     }
     egui::ScrollArea::vertical().id_salt(("shelf", id)).show(ui, |ui| {
         for (kind, grade, price, count) in rows {
@@ -273,7 +277,7 @@ fn shelf(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &Game
             let text = r.with_min_x(image.right() + 5.0).with_max_x(r.right() - if buyer.is_some() { 190.0 } else { 0.0 });
             let name = &world.resources.get(kind).display_name;
             skin::caption(ui, text, Align2::LEFT_TOP, name, 17.0, Color32::WHITE);
-            skin::caption(ui, text, Align2::LEFT_BOTTOM, &format!("{} ×{count}　{price} 金币/件", grade.label()), 15.0, Color32::GOLD);
+            skin::caption(ui, text, Align2::LEFT_BOTTOM, &lang::trf("ui.hud.gold_coins_pieces", &[format_args!("{}", grade.label()), format_args!("{count}"), format_args!("{price}")]), 15.0, Color32::GOLD);
             ui.interact(text, ui.id().with((kind, grade)), Sense::hover()).on_hover_text(name);
             if let Some(owner) = buyer {
                 let max = count.min(world.player_gold(owner) / price).min(u32::from(u16::MAX)) as u16;
@@ -287,7 +291,7 @@ fn shelf(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &Game
                 );
                 child.set_clip_rect(ui.clip_rect().intersect(area));
                 child.horizontal(|ui| {
-                    for (label, quantity) in [("买一件", 1), ("尽量多买", max)] {
+                    for (label, quantity) in [(lang::tr("ui.hud.buy_one"), 1), (lang::tr("ui.hud.buy_much"), max)] {
                         ui.add_enabled_ui(max > 0, |ui| {
                             if skin_button(ui, tex, assets, label, vec2(88.0, 40.0), false).clicked() {
                                 actions.player_commands.push(PlayerCommand::BuyFromShelf { id, kind, quality: grade, quantity });

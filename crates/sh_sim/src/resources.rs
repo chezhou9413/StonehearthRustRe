@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec3, Vec3};
 use sh_assets::defs::{CropId, ResourceCatalog, ResourceCategory, ResourceId};
 
@@ -62,16 +63,16 @@ impl HarvestKind {
     //没有名称定义时按采集类型显示。
     pub fn label(self) -> &'static str {
         match self {
-            HarvestKind::OakTree(_) => "橡树",
-            HarvestKind::BerryBush | HarvestKind::GiftBerry => "浆果丛",
-            HarvestKind::Sugarbell => "糖铃花丛",
-            Self::EvilRoot => "邪恶之根",
-            Self::Bramble(0) => "腐化荆棘幼芽",
-            Self::Bramble(1 | 2) => "腐化荆棘茎",
-            Self::Bramble(_) => "腐化荆棘",
-            HarvestKind::Boulder { .. } => "岩石堆",
-            HarvestKind::Silkweed => "丝绸草",
-            Self::Flora { tree, .. } => if tree { "树木" } else { "植株" },
+            HarvestKind::OakTree(_) => lang::tr("sim.resources.oaks"),
+            HarvestKind::BerryBush | HarvestKind::GiftBerry => lang::tr("sim.resources.berries"),
+            HarvestKind::Sugarbell => lang::tr("sim.resources.sugar_bell_bushes"),
+            Self::EvilRoot => lang::tr("sim.resources.root_evil"),
+            Self::Bramble(0) => lang::tr("sim.resources.rotating_thorns"),
+            Self::Bramble(1 | 2) => lang::tr("sim.resources.corrupted_thorns"),
+            Self::Bramble(_) => lang::tr("sim.resources.corrupt_thorns"),
+            HarvestKind::Boulder { .. } => lang::tr("sim.resources.rock_pile"),
+            HarvestKind::Silkweed => lang::tr("sim.resources.silk_grass"),
+            Self::Flora { tree, .. } => if tree { lang::tr("sim.resources.trees") } else { lang::tr("sim.resources.plant") },
         }
     }
 
@@ -95,7 +96,7 @@ impl HarvestKind {
         Some(match self {
             Self::OakTree(_) => catalog.wood,
             Self::BerryBush | Self::GiftBerry => catalog.berry,
-            Self::Sugarbell => catalog.find("stonehearth:food:sugar:sugarbell_basket").expect("糖铃花采集物未登记"),
+            Self::Sugarbell => catalog.find("stonehearth:food:sugar:sugarbell_basket").expect_text("sim.resources.unregistered_sugar_bell_collection"),
             Self::Silkweed => catalog.fiber,
             Self::EvilRoot | Self::Bramble(_) | Self::Flora { .. } | Self::Boulder { .. } => return None,
         })
@@ -298,8 +299,8 @@ impl Default for StockpileFilter {
 
 impl StockpileFilter {
     pub const LABELS: [&'static str; 15] = [
-        "原木", "石料", "食物", "纤维", "黏土", "矿石与煤", "金属锭", "布料与皮革",
-        "草药与药品", "种子与饲料", "家具与箱柜", "装饰", "装备与工具", "贵重品", "其他制品",
+        "sim.resources.log", "sim.resources.stone", "sim.resources.food", "sim.resources.fiber", "sim.resources.clay", "sim.resources.ores_coal", "sim.resources.metal_inn", "sim.resources.fabric_leather",
+        "sim.resources.herbal_pharmaceutical_products", "sim.resources.seeds_feed", "sim.resources.furniture_cabinets", "sim.resources.decorations", "sim.resources.equipment_tools", "sim.resources.precious", "sim.resources.other_products",
     ];
 
     //有仓储目录时直接使用编译好的分类位，未加载目录时按资源大类归组。

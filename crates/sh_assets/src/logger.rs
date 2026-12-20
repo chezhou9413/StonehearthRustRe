@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::Write;
@@ -135,7 +136,7 @@ fn record_internal(level: LogLevel, category: &str, target: &str, message: Strin
             eprint!("{line}");
         }
         if let Some(tx) = WRITER.get() && tx.send(DiskLogMsg::Line(line)).is_err() {
-            disk_error("日志线程已退出");
+            disk_error(lang::tr("assets.logger.log_thread_exited"));
         }
         if level == LogLevel::Error { flush(); }
 
@@ -188,7 +189,7 @@ impl log::Log for UnifiedLogger {
         {
             static NOTICE: std::sync::Once = std::sync::Once::new();
             NOTICE.call_once(|| record_internal(LogLevel::Info, category, "vulkan",
-                "驱动提供 FIFO Latest Ready（1000361000），渲染器使用标准 FIFO。".into()));
+                lang::tr("assets.logger.driver_provides_fifo_latex_ready").into()));
             return;
         }
         record_internal(level, category, target, message);
@@ -199,7 +200,7 @@ impl log::Log for UnifiedLogger {
 
 //日志自身的错误不能递归进入记录队列。
 fn disk_error(err: impl std::fmt::Display) {
-    let message = format!("日志写入失败，{err}");
+    let message = lang::trf("assets.logger.log_writing_failed", &[format_args!("{err}")]);
     if DISK_ERROR.set(message.clone()).is_ok() { eprintln!("{message}"); }
 }
 
@@ -211,7 +212,7 @@ pub fn flush() {
     if let Some(writer) = WRITER.get() {
         let (tx, rx) = mpsc::channel();
         if writer.send(DiskLogMsg::Flush(tx)).is_err() || rx.recv().is_err() {
-            disk_error("无法确认日志写入");
+            disk_error(lang::tr("assets.logger.could_confirm_log_writing"));
         }
     }
 }
@@ -247,25 +248,29 @@ impl Drop for LogSession {
 //挂载统一日志和崩溃记录，文件不可写时保留控制台诊断。
 pub fn init_logger(project_root: &Path, server: bool) -> LogSession {
     let path = project_root.join("logs").join(if server { "Server.log" } else { "Player.log" });
-    SERVER.set(server).expect("日志只能初始化一次");
+    SERVER.set(server).expect_text("assets.logger.logs_only_initialized_once");
     match writer(&path) {
-        Ok(tx) => { WRITER.set(tx).expect("日志写入线程重复初始化"); }
+        Ok(tx) => { WRITER.set(tx).expect_text("assets.logger.log_write_thread_initialization"); }
         Err(err) => disk_error(format!("{}，{err}", path.display())),
     }
-    FILE.set(path).expect("日志路径重复初始化");
-    log::set_logger(&LOGGER_INSTANCE).expect("无法注册游戏日志");
+    FILE.set(path).expect_text("assets.logger.log_path_initialization_repeated");
+    log::set_logger(&LOGGER_INSTANCE).expect_text("assets.logger.cannot_register_game_logs");
     log::set_max_level(log::LevelFilter::Debug);
     std::panic::set_hook(Box::new(|info| {
         let trace = std::backtrace::Backtrace::force_capture();
-        push_log(LogLevel::Error, "panic", format!("线程 {:?} 异常，{info}\n{trace}", std::thread::current().name()));
+        push_log(LogLevel::Error, "panic", lang::trf("assets.logger.thread_unusual", &[format_args!("{:?}", std::thread::current().name()),
+            format_args!("{info}"),
+            format_args!("{trace}")]));
     }));
     let unix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    log::info!("Stonehearth Rust {} · 启动时间 Unix {unix} · PID {}", env!("CARGO_PKG_VERSION"), std::process::id());
+    log::info!("{}", lang::trf("assets.logger.stonehearth_rust_start_timeunix_pid", &[format_args!("{}", env!("CARGO_PKG_VERSION")),
+                format_args!("{unix}"),
+                format_args!("{}", std::process::id())]));
     LogSession
 }
 
 //外部查看器使用与写入线程相同的路径。
-pub fn log_path() -> &'static Path { FILE.get().expect("尚未设置日志路径") }
+pub fn log_path() -> &'static Path { FILE.get().expect_text("assets.logger.log_path_set_yet") }
 
 //原生模组由宿主填写来源，禁止借用其他包的身份。
 pub(crate) fn native(level: LogLevel, id: &str, message: &str) {

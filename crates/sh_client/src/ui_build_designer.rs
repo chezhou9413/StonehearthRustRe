@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::BTreeMap;
 
 use egui::{Align2, Color32, Context, Rect, Sense, Vec2};
@@ -161,7 +162,7 @@ fn draw_height_menu(
         ui.vertical_centered(|ui| {
             let button = Vec2::new(55.0, 43.0);
             let roof = if roof_hidden { ICON_ROOF_HIDE } else { ICON_ROOF_SHOW };
-            let tip = if roof_hidden { "显示草图屋顶" } else { "隐藏屋顶和上层房间，方便室内布置" };
+            let tip = if roof_hidden { lang::tr("ui.build_designer.show_sketch_roof") } else { lang::tr("ui.build_designer.hide_roof_upper_room_make") };
             if paper_icon_btn(ui, tex, assets, roof, button, false, true, tip).clicked() {
                 let count = state.active_draft.selected_fixtures.len();
                 state.active_draft.toggle_hide_roof();
@@ -170,7 +171,7 @@ fn draw_height_menu(
                 }
                 actions.sfx.push(crate::audio::SfxKind::BuildCheckbox);
             }
-            let up = paper_icon_btn(ui, tex, assets, ICON_LEVEL_UP, button, false, true, "切换到上一楼层");
+            let up = paper_icon_btn(ui, tex, assets, ICON_LEVEL_UP, button, false, true, lang::tr("ui.build_designer.switch_first_floor"));
             if layout.triggered(up, BuildKey::Level(true)) {
                 state.active_draft.step_floor(1, height);
                 actions.sfx.push(crate::audio::SfxKind::BuildLevel);
@@ -178,7 +179,7 @@ fn draw_height_menu(
             let (r, _) = ui.allocate_exact_size(Vec2::new(55.0, 20.0), Sense::hover());
             ui.painter().text(r.center(), Align2::CENTER_CENTER, level.to_string(),
                 crate::ui_game_skin::drawing_font(16.0), Color32::WHITE);
-            let down = paper_icon_btn(ui, tex, assets, ICON_LEVEL_DOWN, button, false, true, "切换到下一楼层");
+            let down = paper_icon_btn(ui, tex, assets, ICON_LEVEL_DOWN, button, false, true, lang::tr("ui.build_designer.switch_next_floor"));
             if layout.triggered(down, BuildKey::Level(false)) {
                 state.active_draft.step_floor(-1, height);
                 actions.sfx.push(crate::audio::SfxKind::BuildLevel);
@@ -189,17 +190,17 @@ fn draw_height_menu(
 
 //底部工具的数量同时决定右栏是否要为工具让出一整行。
 const TOOLS: &[(ToolMode, &str, &str)] = &[
-    (ToolMode::Select, "pointer.png", "Shift 增减构件、墙段或配件。双击选整圈墙或连续方块面。拖金色箭头拉伸方块。可旋转房间、屋顶、楼梯和配件，旋转房间墙段会带动整间房。Delete 移除配件，Esc 取消预览"),
-    (ToolMode::BuildCustomRoom, "room.png", "拖出房间或依次点两个对角。与邻室共用一条边，勾选扩建可合并房间"),
-    (ToolMode::BuildCustomWall, "wall.png", "独立墙体：拖出带两端立柱的墙体或城墙"),
-    (ToolMode::BuildSplitWall, "split_wall.png", "分割墙体。在两柱间点选墙面，随后用指针拖动其中一段"),
-    (ToolMode::BuildRoof, "roof.png", "屋顶工具：拖选生成四坡/双坡/平顶/雉堞屋顶"),
-    (ToolMode::BuildBlocks, "voxels.png", "自由方块工具：任意堆叠装饰块、立柱、屋顶块与墙块"),
-    (ToolMode::BuildPaint, "paint.png", "按住左键沿草图表面涂刷，松开完成一笔"),
-    (ToolMode::BuildEraser, "holes.png", "单击挖去一格，沿墙面、楼板或瓦面拖出矩形开口"),
-    (ToolMode::BuildStairs, "stair.png", "指向地面或墙侧放置实心或镂空楼梯，墙侧自动定高"),
-    (ToolMode::BuildRoad, "road.png", "道路工具：铺设居民移动加速道路"),
-    (ToolMode::BuildCustomFloor, "floor.png", "铺设独立楼板或庭院广场"),
+    (ToolMode::Select, "pointer.png", "ui.build_designer.shift_adds_subtracts_components_walls"),
+    (ToolMode::BuildCustomRoom, "room.png", "ui.build_designer.tow_out_room_two_diagonal"),
+    (ToolMode::BuildCustomWall, "wall.png", "ui.build_designer.independent_wall_drags_out_walls"),
+    (ToolMode::BuildSplitWall, "split_wall.png", "ui.build_designer.split_wall_select_surface_between"),
+    (ToolMode::BuildRoof, "roof.png", "ui.build_designer.rooftop_tools_tow_produce_four"),
+    (ToolMode::BuildBlocks, "voxels.png", "ui.build_designer.free_diamonds_tools_any_stacking"),
+    (ToolMode::BuildPaint, "paint.png", "ui.build_designer.hold_left_brush_sketch_surface"),
+    (ToolMode::BuildEraser, "holes.png", "ui.build_designer.click_dig_out_rectangle_opening"),
+    (ToolMode::BuildStairs, "stair.png", "ui.build_designer.points_ground_side_wall_solid"),
+    (ToolMode::BuildRoad, "road.png", "ui.build_designer.road_tools_construction_moving_speed"),
+    (ToolMode::BuildCustomFloor, "floor.png", "ui.build_designer.laying_separate_floors_courtyard_squares"),
 ];
 
 //独立地板工具置于末尾。
@@ -218,6 +219,7 @@ fn draw_tool_palette(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             for &(mode, file, tip) in TOOLS {
+                let tip = lang::tr(tip);
                 let path = format!("{BD3}/tool_palette/images/{file}");
                 let hint;
                 let tip = if matches!(mode, ToolMode::Select | ToolMode::BuildStairs) {

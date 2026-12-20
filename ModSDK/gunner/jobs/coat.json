@@ -28,7 +28,7 @@
       "base_damage_reduction": 4
     },
     "stonehearth:catalog": {
-      "display_name": "铜翼哨队长衣",
+      "display_name": "i18n(gunner:rust.data.coat.copperwing_patrol_coat)",
       "icon": "/gunner/icons/coat.png"
     }
   }

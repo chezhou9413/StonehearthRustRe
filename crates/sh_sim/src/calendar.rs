@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::Vec3;
 use sh_assets::palette::{BiomeKind, Climate, Season};
 
@@ -145,12 +146,12 @@ impl GameCalendar {
 
     pub fn phase_label(&self) -> &'static str {
         match self.hour {
-            h if (5.0..7.5).contains(&h) => "清晨破晓",
-            h if (7.5..11.5).contains(&h) => "上午",
-            h if (11.5..14.5).contains(&h) => "正午",
-            h if (14.5..18.5).contains(&h) => "午后",
-            h if (18.5..21.0).contains(&h) => "黄昏日落",
-            _ => "繁星夜晚",
+            h if (5.0..7.5).contains(&h) => lang::tr("sim.calendar.early_morning_morning"),
+            h if (7.5..11.5).contains(&h) => lang::tr("sim.calendar.m"),
+            h if (11.5..14.5).contains(&h) => lang::tr("sim.calendar.noon"),
+            h if (14.5..18.5).contains(&h) => lang::tr("sim.calendar.afternoon"),
+            h if (18.5..21.0).contains(&h) => lang::tr("sim.calendar.sunset_sunset"),
+            _ => lang::tr("sim.calendar.stars_night"),
         }
     }
 
@@ -174,13 +175,10 @@ impl GameCalendar {
     }
 
     pub fn formatted_date(&self, season: Season) -> String {
-        format!(
-            "第 {} 年 · {}季第 {} 天 · {}",
-            self.year,
-            season.label(),
-            self.day,
-            self.formatted_clock()
-        )
+        lang::trf("sim.calendar.i_don_t_think_so", &[format_args!("{}", self.year),
+                format_args!("{}", season.label()),
+                format_args!("{}", self.day),
+                format_args!("{}", self.formatted_clock())])
     }
 
     // 按当前小时、生态与季节计算真实太阳/月亮方向、直射光、天空色与夜晚权重

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use image::RgbaImage;
 use sh_assets::AssetDatabase;
 use sh_sim::PLAYER_COLORS;
@@ -17,25 +18,25 @@ pub(super) fn layer(kind: Notice, owner: u8) -> u32 {
 
 //图集与普通界面共用资源覆盖，解码失败时指出原始路径。
 fn read(assets: &AssetDatabase, path: &str) -> Result<RgbaImage, String> {
-    let bytes = assets.read_media(path).map_err(|err| format!("读取活动标记 {path} 失败，{err}"))?;
+    let bytes = assets.read_media(path).map_err(|err| lang::trf("client.activity_overlays.read_activity_tags_failed", &[format_args!("{path}"), format_args!("{err}")]))?;
     image::load_from_memory(&bytes).map(|img| img.to_rgba8())
-        .map_err(|err| format!("解码活动标记 {path} 失败，{err}"))
+        .map_err(|err| lang::trf("client.activity_overlays.decoding_activity_tags_failed", &[format_args!("{path}"), format_args!("{err}")]))
 }
 
 //取效果中状态图标的两个采样器，材质相对路径以场景资源目录为根。
 fn maps(assets: &AssetDatabase, uri: &str) -> Result<(RgbaImage, RgbaImage), String> {
-    let effect = assets.registry.load_merged_json(&assets.vfs, uri).map_err(|e| format!("{uri} 加载失败，{e}"))?;
+    let effect = assets.registry.load_merged_json(&assets.vfs, uri).map_err(|e| lang::trf("client.activity_overlays.loading_failed", &[format_args!("{uri}"), format_args!("{e}")]))?;
     let samplers = effect["tracks"].as_object().and_then(|tracks| tracks.values()
         .find(|t| t["type"] == "unit_status_effect"))
         .and_then(|t| t["material"]["samplers"].as_array())
-        .ok_or_else(|| format!("{uri} 缺少工地警示材质"))?;
+        .ok_or_else(|| lang::trf("client.activity_overlays.lack_site_warning_material", &[format_args!("{uri}")]))?;
     let load = |key: &str| {
         let map = samplers.iter().find(|s| s["name"] == key).and_then(|s| s["map"].as_str())
-            .ok_or_else(|| format!("{uri} 缺少 {key} 贴图"))?;
+            .ok_or_else(|| lang::trf("client.activity_overlays.missing_paste", &[format_args!("{uri}"), format_args!("{key}")]))?;
         let path = if map.starts_with("materials/") {
             format!("stonehearth/data/horde/{map}")
         } else {
-            assets.registry.resolve_uri(map, "").map_err(|e| format!("{uri} 的 {key} 无效，{e}"))?
+            assets.registry.resolve_uri(map, "").map_err(|e| lang::trf("client.activity_overlays.s_invalid", &[format_args!("{uri}"), format_args!("{key}"), format_args!("{e}")]))?
         };
         read(assets, &path)
     };
@@ -63,7 +64,7 @@ pub(super) fn load(assets: &AssetDatabase) -> Result<(wgpu::Extent3d, Vec<u8>), 
     for name in IMAGES {
         let foreground = read(assets, &format!("stonehearth/data/horde/materials/{name}.png"))?;
         if foreground.dimensions() != (width, height) {
-            return Err(format!("活动标记 {name} 与底图尺寸不匹配"));
+            return Err(lang::trf("client.activity_overlays.activity_tags_incompatibility_size_bottom", &[format_args!("{name}")]));
         }
         append(&mut pixels, &background, &foreground, [255; 3]);
         for color in PLAYER_COLORS { append(&mut pixels, &background, &foreground, color); }
@@ -72,7 +73,7 @@ pub(super) fn load(assets: &AssetDatabase) -> Result<(wgpu::Extent3d, Vec<u8>), 
     for uri in [&rules.material_effect, &rules.blocked_effect] {
         let (bg, fg) = maps(assets, uri)?;
         if bg.dimensions() != (width, height) || fg.dimensions() != (width, height) {
-            return Err(format!("工地警示 {uri} 的底图和前景尺寸须为 {width} × {height}"));
+            return Err(lang::trf("client.activity_overlays.site_warning_base_foreground_dimensions", &[format_args!("{uri}"), format_args!("{width}"), format_args!("{height}")]));
         }
         for color in PLAYER_COLORS { append(&mut pixels, &bg, &fg, color); }
     }

@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::{defs::{ResourceCatalog, ResourceId}, error::{AssetError, Result}, manifest::ModRegistry, vfs::ModVfs};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
@@ -86,21 +87,21 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
         let Some(path) = &package.need_defs else { continue };
         let definitions: Vec<Definition> = registry.definition(vfs, path)?;
         for d in definitions {
-            let error = |why: &str| AssetError::Definition(format!("{path} 中的居民需求 {} {why}", d.id));
+            let error = |why: &str| AssetError::Definition(lang::trf("assets.needs.population_needs_middle_year", &[format_args!("{path}"), format_args!("{}", d.id), format_args!("{why}")]));
             if !d.id.split_once(':').is_some_and(|(ns, name)| ns == package.namespace && !name.is_empty() && name.len() <= 128
                 && name.trim() == name && !name.contains([':', '/'])) {
-                return Err(error("需要本包命名空间和有效的局部名称"));
+                return Err(error(lang::tr("assets.needs.requires_package_name_space_valid")));
             }
-            if needs.iter().any(|n| n.id == d.id) { return Err(error("重复声明")); }
-            if d.label.trim().is_empty() { return Err(error("显示名称不能为空")); }
+            if needs.iter().any(|n| n.id == d.id) { return Err(error(lang::tr("assets.needs.repeat_declaration"))); }
+            if d.label.trim().is_empty() { return Err(error(lang::tr("assets.needs.show_name_cannot_empty"))); }
             if d.initial > d.maximum || d.critical >= d.threshold || d.threshold >= d.maximum {
-                return Err(error("要求 initial ≤ maximum 且 critical < threshold < maximum"));
+                return Err(error(lang::tr("assets.needs.initial_maximm_request_maximum")));
             }
             let mut supplies = Vec::new();
             for supply in d.supplies {
-                let kind = resources.find(&supply.item).ok_or_else(|| error(&format!("找不到物品 {}", supply.item)))?;
+                let kind = resources.find(&supply.item).ok_or_else(|| error(&lang::trf("assets.needs.objects_found", &[format_args!("{}", supply.item)])))?;
                 if supplies.iter().any(|&(id, _)| id == kind) {
-                    return Err(error(&format!("重复指定消耗品 {}", supply.item)));
+                    return Err(error(&lang::trf("assets.needs.repeat_specified_consumables", &[format_args!("{}", supply.item)])));
                 }
                 supplies.push((kind, supply.restore.get()));
             }

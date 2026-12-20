@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 
 //单个批量按钮的可成交数量、金额及状态说明。
@@ -26,12 +27,12 @@ pub(super) fn draw_summary(
     let row2 = Rect::from_min_max(pos2(inner.left(), mid_y), inner.max);
     let Some(q) = quote else {
         let prompt = if buy {
-            "请选择要购买的商品（右键可快捷购买 1 件）"
+            lang::tr("ui.shop.select_item_buy_right_click")
         } else {
-            "请选择要出售的物品（右键可快捷出售 1 件）"
+            lang::tr("ui.shop.select_item_sell_right_click")
         };
         skin::caption(ui, row1, Align2::LEFT_CENTER, prompt, 14.5, Color32::WHITE);
-        skin::caption(ui, row2, Align2::LEFT_CENTER, "可按显示名或物品键筛选货单，买卖两页搜索相互独立", 13.0, MUTED);
+        skin::caption(ui, row2, Align2::LEFT_CENTER, lang::tr("ui.shop.filter_name_item_id_buy"), 13.0, MUTED);
         return;
     };
     let title = if q.offer.quality == ItemQuality::Normal {
@@ -44,9 +45,13 @@ pub(super) fn draw_summary(
     let stats_rect = Rect::from_min_max(pos2(split_x, row1.top()), row1.max);
     skin::caption(ui, name_rect, Align2::LEFT_CENTER, &title, 15.0, Color32::WHITE);
     let stats = if buy {
-        format!("单价 {}g · 库存 {} · 可买 {}", q.offer.price, q.offer.count, q.max_tradeable)
+        lang::trf("ui.shop.price_g_stock_buy", &[format_args!("{}", q.offer.price),
+                    format_args!("{}", q.offer.count),
+                    format_args!("{}", q.max_tradeable)])
     } else {
-        format!("首件 {}g · 持有 {} · 可卖 {}", q.offer.price, q.offer.count, q.max_tradeable)
+        lang::trf("ui.shop.first_item_g_owned_sell", &[format_args!("{}", q.offer.price),
+                    format_args!("{}", q.offer.count),
+                    format_args!("{}", q.max_tradeable)])
     };
     let stats_color = if q.max_tradeable > 0 { GOLD } else { WARN_RED };
     skin::caption(ui, stats_rect, Align2::RIGHT_CENTER, &stats, 14.0, stats_color);
@@ -68,8 +73,8 @@ impl<'a> TradeQuote<'a> {
         let max_tradeable = if !active { 0 } else if buy {
             offer.count.min(payer / offer.price).min((u32::MAX - receiver) / offer.price)
         } else { quote(offer.count).0 };
-        let action = if buy { "购买" } else { "出售" };
-        let wallet = if buy { "金币" } else { "商人金币" };
+        let action = if buy { lang::tr("ui.shop.buy") } else { lang::tr("ui.shop.sell") };
+        let wallet = if buy { lang::tr("ui.shop.gold") } else { lang::tr("ui.shop.merchant_gold") };
         let batch = |count: u32, all: bool| {
             let need = if all { offer.count } else { count };
             let (total, required) = if buy {
@@ -81,19 +86,25 @@ impl<'a> TradeQuote<'a> {
             let short = required.saturating_sub(u64::from(payer));
             let enabled = count > 0 && count <= max_tradeable;
             let tip = if !active {
-                "商队即将离开，当前不可成交".to_owned()
+                lang::tr("ui.shop.caravan_leaving_trade_closed").to_owned()
             } else if need > offer.count {
-                format!("只有 {} 件，无法{action} {need} 件", offer.count)
+                lang::trf("ui.shop.only_available_cannot", &[format_args!("{}", offer.count), format_args!("{action}"), format_args!("{need}")])
             } else if all && enabled && count < need {
-                let reason = if short > 0 { format!("全部成交还差 {short}g（{wallet}）") }
-                    else { "已达收款上限".to_owned() };
-                format!("最多{action} {count} 件，合计 {total}g · {reason}")
+                let reason = if short > 0 { lang::trf("ui.shop.need_g_more_trade_all", &[format_args!("{short}"), format_args!("{wallet}")]) }
+                    else { lang::tr("ui.shop.gold_limit_reached").to_owned() };
+                lang::trf("ui.shop.up_g", &[format_args!("{action}"),
+                            format_args!("{count}"),
+                            format_args!("{total}"),
+                            format_args!("{reason}")])
             } else if !enabled && short > 0 {
-                format!("{action} {need} 件，{wallet}还差 {short}g")
+                lang::trf("ui.shop.needs_g_more", &[format_args!("{action}"),
+                            format_args!("{need}"),
+                            format_args!("{wallet}"),
+                            format_args!("{short}")])
             } else if !enabled {
-                "收款方金币已达上限".to_owned()
+                lang::tr("ui.shop.recipient_reached_gold_limit").to_owned()
             } else {
-                format!("{action} {count} 件，合计 {total}g")
+                lang::trf("ui.shop.g", &[format_args!("{action}"), format_args!("{count}"), format_args!("{total}")])
             };
             BatchOption { count, enabled, tip }
         };

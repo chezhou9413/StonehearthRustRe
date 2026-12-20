@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::ffi::c_void;
 use sh_assets::{defs::ResourceCatalog, map_options::MapSettings, native::{Point, abi::{self, MapCell, MapProfile}}, vanilla::terrain::TerrainProfile};
 use super::{FEATURE_BLOCK_SIZE, FEAT_W, FeatureCell, MAP_TILE, MAX_MAP_TILES, SETTLEMENT_WIDTH};
@@ -33,11 +34,11 @@ impl<'a> Generator<'a> {
         let mut settings = MapSettings::new();
         for def in &resources.map_options {
             let value = values.get(&def.id).copied().unwrap_or_else(|| def.initial(biome));
-            if value > def.max { return Err(format!("地图选项 {} 超过上限 {}", def.id, def.max)); }
+            if value > def.max { return Err(lang::trf("sim.voxel_world.map_options_overceeding_ceiling", &[format_args!("{}", def.id), format_args!("{}", def.max)])); }
             settings.insert(def.id.clone(), value);
         }
         if let Some(id) = values.keys().find(|id| !settings.contains_key(*id)) {
-            return Err(format!("未注册的地图选项 {id}"));
+            return Err(lang::trf("sim.voxel_world.unregistered_map_options", &[format_args!("{id}")]));
         }
         Ok(Self { resources, biome, seed, settings })
     }
@@ -52,7 +53,7 @@ impl<'a> Generator<'a> {
             call.service = Some(request);
             call.args = args;
             if hook.invoke(&mut call) != abi::CONTINUE {
-                return Err(format!("地图生成回调 {} 执行失败", hook.def.id));
+                return Err(lang::trf("sim.voxel_world.map_generation_echoes_implementation_failed", &[format_args!("{}", hook.def.id)]));
             }
         }
         Ok(())
@@ -74,7 +75,7 @@ impl<'a> Generator<'a> {
             || ![p.persistence, p.aspect_ratio, p.bandlimit, p.relief].iter().all(|&v| v.is_finite() && v > 0.0)
             || !(-profile.peak()..=profile.peak()).contains(&p.rock_shift)
             || ![p.land_density, p.water_density].iter().all(|v| (0.0..=100.0).contains(v)) {
-            return Err(format!("群系 {} 的地图生成参数无效", self.biome));
+            return Err(lang::trf("sim.voxel_world.cluster_invalid_map_generation_parameter", &[format_args!("{}", self.biome)]));
         }
         Ok(p)
     }
@@ -96,7 +97,7 @@ impl<'a> Generator<'a> {
                 (_, 0) => FeatureCell::None,
                 (1.., 1) => FeatureCell::WaterShallow,
                 (1.., 2) => FeatureCell::WaterDeep,
-                _ => return Err(format!("群系 {} 的水体或虚空标记无效", self.biome)),
+                _ => return Err(lang::trf("sim.voxel_world.cluster_water_body_empty_marking", &[format_args!("{}", self.biome)])),
             };
         }
         if cells.iter().all(|c| c.thickness == u16::MAX) { return Ok(Vec::new()); }

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod storage;
 
 use super::handling::{TRANSFER_TIME, carry_animation, face};
@@ -28,9 +29,9 @@ impl CraftDelivery {
     //居民面板区分寻找仓位、送往仓库和就地放置。
     pub(crate) fn status(self) -> &'static str {
         match self {
-            Self::Search(_) => "寻找能接收成品的仓库",
-            Self::Storage(_) => "将成品送入仓库",
-            Self::Ground(_) => "在附近空地放下成品",
+            Self::Search(_) => lang::tr("sim.work_supplies.find_warehouse_receive_finished_products"),
+            Self::Storage(_) => lang::tr("sim.work_supplies.send_finished_product_warehouse"),
+            Self::Ground(_) => lang::tr("sim.work_supplies.put_down_finished_product_open"),
         }
     }
 

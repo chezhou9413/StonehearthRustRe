@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 
 use glam::{IVec2, IVec3, Vec3};
@@ -30,14 +31,14 @@ impl ConstructionPhase {
     //工地面板显示的当前阶段。
     pub fn label(self) -> &'static str {
         match self {
-            ConstructionPhase::Designing => "规划蓝图（请确认开始建造）",
-            ConstructionPhase::Clearing => "清理地基障碍中",
-            ConstructionPhase::Building => "消耗建材砌筑中",
-            ConstructionPhase::PlacingFixtures => "安装门窗与家具中",
-            ConstructionPhase::TeardownScaffolding => "竣工收尾中",
-            ConstructionPhase::Demolishing => "正在拆除",
-            ConstructionPhase::Completed => "已竣工",
-            ConstructionPhase::Paused => "施工已暂停",
+            ConstructionPhase::Designing => lang::tr("sim.building.plan_blueprint_please_confirm_start"),
+            ConstructionPhase::Clearing => lang::tr("sim.building.cleaning_ground_based_barriers"),
+            ConstructionPhase::Building => lang::tr("sim.building.consumed_building_materials_construction"),
+            ConstructionPhase::PlacingFixtures => lang::tr("sim.building.installation_doors_windows_furniture"),
+            ConstructionPhase::TeardownScaffolding => lang::tr("sim.building.s_finished"),
+            ConstructionPhase::Demolishing => lang::tr("sim.building.dismantling"),
+            ConstructionPhase::Completed => lang::tr("sim.building.completed"),
+            ConstructionPhase::Paused => lang::tr("sim.building.construction_suspended"),
         }
     }
 }

@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use glam::Vec3;
 use serde::Serialize;
 use serde_json::Value;
@@ -93,7 +94,7 @@ fn rock_collision(reader: &TableReader<'_>, base: &str, file: &str) -> crate::er
         hi = hi.max(matrix.pos + glam::IVec3::from_array(matrix.size.map(|n| n as i32)));
     }
     if hi.cmple(lo).any() || (hi - lo).max_element() > i32::from(i16::MAX) {
-        return Err(crate::error::AssetError::Definition(format!("石堆模型 {path} 的占地无效")));
+        return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.stonestack_model_occupation_invalid", &[format_args!("{path}")])));
     }
     let [x, y, z] = (hi - lo).to_array().map(|n| n as i16);
     let bounds = |w: i16, d: i16| Some([-w / 2, 0, -d / 2, w - w / 2, y, d - d / 2]);
@@ -112,7 +113,7 @@ impl LandmarkFlora {
         if source.is_none() && doc["entity_data"]["stonehearth:evolve_data"].is_null() { return None; }
         let pickaxe = source.is_some_and(|s| s["harvester_effect"] == "mine");
         let collision = if pickaxe && let Some(file) = c.pointer("/region_collision_shape/region_from_model/model").and_then(Value::as_str) {
-            rock_collision(reader, &base, file).inspect_err(|e| log::error!("无法读取 {uri} 碰撞模型，{e}")).ok()?
+            rock_collision(reader, &base, file).inspect_err(|e| log::error!("{}", lang::trf("assets.vanilla.unable_read_collision_model", &[format_args!("{uri}"), format_args!("{e}")]))).ok()?
         } else {
             [0, 90, 180, 270].map(|a| collision(doc, a))
         };
@@ -137,14 +138,14 @@ impl LandmarkEntity {
             choices: Vec::new(),
             ruin: None,
         };
-        let uri = entry["loot_bag"].as_str().ok_or_else(|| AssetError::Definition("地标缺少掉落表".into()))?;
+        let uri = entry["loot_bag"].as_str().ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.landmark_missing_drop_list").into()))?;
         let doc = registry.load_merged_json(vfs, uri)?;
         if entry["night_light"] == true {
             result.choices.push((1, LandmarkSpawn::NightLight));
             return Ok(result);
         }
         let guard = entry.get("guard").map(|v| serde_json::from_value(v.clone()))
-            .transpose().map_err(|e| AssetError::Definition(format!("地标 {uri} 的守卫类型无效，{e}")))?;
+            .transpose().map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.landmark_type_guard_invalid", &[format_args!("{uri}"), format_args!("{e}")])))?;
         if guard.is_some() || matches!(entry["owner"].as_str(), Some("goblins" | "undead")) {
             let piece = |i: i32| Piece::from_entity(reader, &doc, uri, [0, 0], i as f32 * std::f32::consts::FRAC_PI_2, true);
             let label = doc["entity_data"]["stonehearth:catalog"]["display_name"].as_str().unwrap_or(uri);
@@ -158,7 +159,7 @@ impl LandmarkEntity {
         }
         if uri == "stonehearth:monsters:forest:wolf" {
             let read = |path: &str| doc["components"].pointer(path).and_then(Value::as_f64).map(|v| v as f32)
-                .ok_or_else(|| AssetError::Definition(format!("地标守卫 {uri} 缺少 {path}")));
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.landmark_guard_missing", &[format_args!("{uri}"), format_args!("{path}")])));
             let sight = read("/sensor_list/sensors/sight/radius")?;
             let health = read("/stonehearth:attributes/max_health/value")?;
             result.choices.push((1, LandmarkSpawn::Wolf { sight, health }));
@@ -173,7 +174,7 @@ impl LandmarkEntity {
             let definition = if item == uri { &doc } else {
                 child = match registry.load_merged_json(vfs, item) {
                     Ok(child) => child,
-                    Err(e) => { log::warn!("无法加载地标掉落表 {uri} 中的 {item}，{e}"); continue; }
+                    Err(e) => { log::warn!("{}", lang::trf("assets.vanilla.could_load_landmark_drop_list", &[format_args!("{uri}"), format_args!("{item}"), format_args!("{e}")])); continue; }
                 };
                 &child
             };
@@ -185,13 +186,13 @@ impl LandmarkEntity {
                     else if let Some(plant) = LandmarkFlora::read(item, definition, reader) {
                         flora.push(plant);
                         flora.len() - 1
-                    } else { log::warn!("地标植株 {item} 缺少模型或采集定义"); continue; };
-                LandmarkSpawn::Flora(u16::try_from(index).expect("地标物种编号超出范围"))
+                    } else { log::warn!("{}", lang::trf("assets.vanilla.landmark_plantation_lack_model_collection", &[format_args!("{item}")])); continue; };
+                LandmarkSpawn::Flora(u16::try_from(index).expect_text("assets.vanilla.groundmark_species_number_out_range"))
             } else if let Some(id) = id {
                 if !iconic && resources.get(id).meta.furniture.is_some() { LandmarkSpawn::Fixture(id) }
                 else { LandmarkSpawn::Item(id) }
             } else {
-                log::debug!("地标实体 {item} 没有可用的采集、家具或物品定义");
+                log::debug!("{}", lang::trf("assets.vanilla.landmark_entity_definition_collection_furniture", &[format_args!("{item}")]));
                 continue;
             };
             result.choices.push((weight, spawn));

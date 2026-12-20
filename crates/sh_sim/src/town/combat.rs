@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -37,7 +38,7 @@ impl GameWorld {
     //每半秒共享一次目击地点。守军只向目击点移动，接敌仍须通过个人索敌。
     pub(crate) fn spot_raiders(&mut self, nearby: &mut Vec<usize>) {
         if self.tick_count % 10 != 0 { return; }
-        let rules = &self.resources.vanilla.as_ref().expect("警戒需要战斗参数").constants.battle;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.town.vigilance_requires_combat_parameters").constants.battle;
         let sight = rules.sight_sq.sqrt();
         for contacts in &mut self.spatial.raid_contacts { contacts.clear(); }
         for (j, h) in self.hostiles.iter().enumerate() {
@@ -67,7 +68,7 @@ impl GameWorld {
 
     //先核对上次看见的敌人。只有威胁仍不足时才继续查找，同一敌人被多人看见也只计算一次。
     fn visible_threat(&self, owner: u8, first: Option<usize>, nearby: &mut Vec<usize>) -> Option<u32> {
-        let rules = &self.resources.vanilla.as_ref().expect("交战判定需要战斗参数").constants.battle;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.town.combat_parameters_required_war").constants.battle;
         let sight = rules.sight_sq.sqrt();
         let mut total = 0.0;
         for j in first.into_iter().chain((0..self.hostiles.len()).filter(|&j| Some(j) != first)) {
@@ -85,7 +86,7 @@ impl GameWorld {
 
     //交战判定放在命中之后、清理阵亡者之前，复用本轮双方的空间索引。
     pub(crate) fn update_town_combat(&mut self, dt: f32, nearby: &mut Vec<usize>) {
-        let grace = self.resources.vanilla.as_ref().expect("交战判定需要战斗参数").constants.battle.threat_escaped_seconds;
+        let grace = self.resources.vanilla.as_ref().expect_text("sim.town.combat_parameters_required_war").constants.battle.threat_escaped_seconds;
         let elapsed = dt / self.time_scale;
         for owner in 0..self.towns.len() {
             let state = &mut self.towns[owner].combat;

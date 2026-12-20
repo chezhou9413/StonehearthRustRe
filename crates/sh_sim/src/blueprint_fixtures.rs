@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use glam::IVec3;
 use sh_assets::building_template::{BuildMaterial, CompiledBlueprint};
@@ -105,7 +106,7 @@ impl GameWorld {
         let mut occupied = HashMap::new();
         for (index, f) in bp.fixtures.iter().enumerate() {
             let pos = origin + f.local_pos;
-            let Some(id) = self.resources.find(&f.uri) else { return Some("蓝图引用了未登记的配件"); };
+            let Some(id) = self.resources.find(&f.uri) else { return Some(lang::tr("sim.blueprint_fixtures.blueprint_refers_unregistered_accessories")); };
             if let Some(error) = self.fixture_requirement_error(id, pos, f.rotation_deg, |p| {
                 (structure.contains(&(p - origin)), excavation.contains(&(p - origin)))
             }) {
@@ -113,11 +114,11 @@ impl GameWorld {
             }
             let Some(spec) = self.resources.get(id).meta.furniture.as_ref() else {
                 //施工计划按单格摆件处理没有家具区域的随房物品，依赖正下方的楼板。
-                if !structure.contains(&(f.local_pos - IVec3::Y)) { return Some("随房摆件需要蓝图中的楼板支撑"); }
+                if !structure.contains(&(f.local_pos - IVec3::Y)) { return Some(lang::tr("sim.blueprint_fixtures.tablets_need_supported_blueprint")); }
                 continue;
             };
             if f.wall_mounted && spec.portal_cut.is_some() {
-                if structure.is_empty() { return Some("开孔门窗需要安装在蓝图墙体上"); }
+                if structure.is_empty() { return Some(lang::tr("sim.blueprint_fixtures.opening_doors_windows_need_installed")); }
                 continue;
             }
             let mut external = false;
@@ -128,20 +129,20 @@ impl GameWorld {
                     .any(|w| w.axis == f.support_normal().abs() && w.contains(p)) { continue; }
                 external = true;
                 if !self.terrain.supports_fixture(origin + p, f.support_normal(), spec) || excavation.contains(&p) {
-                    return Some(if f.wall_mounted { "配件背后缺少完整墙面" } else { "配件底部缺少连续的地面或楼板" });
+                    return Some(if f.wall_mounted { lang::tr("sim.blueprint_fixtures.s_complete_wall_behind_fittings") } else { lang::tr("sim.blueprint_fixtures.lack_continuous_ground_floors_bottom") });
                 }
             }
             if !external { continue; }
             if (f.wall_mounted && !spec.placeable_on_walls) || (!f.wall_mounted && !spec.placeable_on_ground) {
-                return Some("配件不能安装在这个方向的表面");
+                return Some(lang::tr("sim.blueprint_fixtures.parts_t_installed_surface_direction"));
             }
             for d in spec.fixture_cells(f.rotation_deg) {
                 let cell = pos + d;
                 if self.terrain.is_blocked(cell.x, cell.y, cell.z) || structure.contains(&(f.local_pos + d)) {
-                    return Some("配件与地形、已有物件或建筑结构相交");
+                    return Some(lang::tr("sim.blueprint_fixtures.parts_intersect_terrain_existing_objects"));
                 }
                 if occupied.insert(cell, index).is_some_and(|other| other != index) {
-                    return Some("配件组合中有重叠的物件");
+                    return Some(lang::tr("sim.blueprint_fixtures.overlapping_items_spare_parts_portfolio"));
                 }
             }
         }
@@ -246,7 +247,7 @@ impl GameWorld {
             let rule = self.resources.building_resource(mat);
             let Some(alias) = &rule.auto_job else { continue };
             let Some(job) = self.building_crafter(mat) else {
-                log::warn!("建材 {} 指定的职业 {alias} 未注册，无法自动下单", rule.tag);
+                log::warn!("{}", lang::trf("sim.blueprint_fixtures.building_materials_designated_occupation_unregis", &[format_args!("{}", rule.tag), format_args!("{alias}")]));
                 continue;
             };
             let rid = rule.id;

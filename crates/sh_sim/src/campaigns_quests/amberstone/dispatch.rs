@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::amberstone::{Dispatch, Seat};
 use super::{ActiveQuest, BulletinKind, GameWorld, JobId, QuestObjective, QuestReward, State};
@@ -28,7 +29,7 @@ impl ClanDispatch {
             Self::Study => "amberstone_geomancy",
             Self::Recipes => "amberstone_recipe_sharing",
             Self::Workshop => "amberstone_titan_workshop",
-            Self::Mod { .. } => unreachable!("模组委托沿用原任务标识"),
+            Self::Mod { .. } => unreachable!("{}", lang::tr("sim.campaigns_quests.motion_group_commissioning_follow_original")),
         }
     }
 
@@ -39,9 +40,9 @@ impl ClanDispatch {
             Self::Study => "30_geomancy_quest",
             Self::Recipes => world.clan_profile(owner).map_or("40_recipe_sharing_quest", |p| p.recipe_mission.as_str()),
             Self::Workshop => world.clan_profile(owner).map_or("50_titan_weapon_quest", |p| p.workshop_mission.as_str()),
-            Self::Mod { .. } => unreachable!("模组委托从交付定义读取派遣参数"),
+            Self::Mod { .. } => unreachable!("{}", lang::tr("sim.campaigns_quests.mod_commissioning_read_contribution_parameters")),
         };
-        &world.resources.vanilla.as_ref().expect("外派需要氏族定义").amberstone.dispatches[key]
+        &world.resources.vanilla.as_ref().expect_text("sim.campaigns_quests.outsider_needs_clan_definition").amberstone.dispatches[key]
     }
 
     //模组委托从同一条交付记录读取派遣条件和时长。
@@ -72,7 +73,7 @@ impl GameWorld {
             ClanDispatch::Borrow(_) => self.wait_for_clan(owner, 22.0, 28.0),
             ClanDispatch::Workshop => {
                 self.delay_titan_workshop(owner, false);
-                self.clan_note(owner, "氏族接手工坊", "氏族将自行完工，预计八至十天后送达。", P_BUNNY_CLAN);
+                self.clan_note(owner, "i18n(sim.campaigns_quests.clan_connects_craftsmen)", "i18n(sim.campaigns_quests.clan_will_do_own_s)", P_BUNNY_CLAN);
             }
             _ => {}
         }
@@ -80,7 +81,7 @@ impl GameWorld {
 
     //每种有合格人选的职业只参与一次抽签，不按人数加权。
     pub(super) fn borrow_jobs(&self, owner: u8) -> Vec<JobId> {
-        let rules = &self.resources.vanilla.as_ref().expect("借调需要氏族定义").amberstone;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.campaigns_quests.secondment_requires_clan_definition").amberstone;
         let profile = self.clan_profile(owner);
         rules.dispatches.keys().filter(|key| match profile {
             Some(p) => p.borrow.contains(key),
@@ -133,23 +134,24 @@ impl GameWorld {
         let (title, extra) = match mission {
             ClanDispatch::Borrow(job) => {
                 self.towns[owner as usize].story.amberstone = State::AwaitingDispatch;
-                (format!("琥珀石借调 · {}", self.job_display_name(owner, job)), "氏族声望 +1".into())
+                (lang::message("sim.campaigns_quests.amber_stone_secondment", &[format_args!("{}", self.job_display_name(owner, job))]), "i18n(sim.campaigns_quests.famous_clan)".into())
             }
-            ClanDispatch::Study => ("琥珀石学徒 · 地术研修".into(), "学成后成为地术师并带回地术材料".into()),
+            ClanDispatch::Study => ("i18n(sim.campaigns_quests.amber_stone_apprenticeship_research_geology)".into(), "i18n(sim.campaigns_quests.after_school_he_became_geologist)".into()),
             ClanDispatch::Recipes => {
                 let count = self.clan_recipes(owner).len();
-                ("琥珀石协作 · 学习氏族工艺".into(), format!("解锁 {count} 项工艺"))
+                ("i18n(sim.campaigns_quests.amber_stone_collaboration_learning_about)".into(), lang::message("sim.campaigns_quests.unlock_processes", &[format_args!("{count}")]))
             }
-            ClanDispatch::Workshop => ("琥珀石巨弩协作".into(), "带回巨弩和搬运石虫".into()),
-            ClanDispatch::Mod { .. } => unreachable!("模组派遣由交付触发"),
+            ClanDispatch::Workshop => ("i18n(sim.campaigns_quests.amber_rock_cobble)".into(), "i18n(sim.campaigns_quests.bring_back_crossbows_carry_pebbles)".into()),
+            ClanDispatch::Mod { .. } => unreachable!("{}", lang::tr("sim.campaigns_quests.model_dispatch_triggered_delivery")),
         };
-        let description = format!("选派{}。外派 {}，期间无法在城里工作。", mission.crew_text(self, owner), mission.time_text(self, owner));
+        let description = lang::message("sim.campaigns_quests.selection_outposting_i_t_work", &[format_args!("{}", mission.crew_text(self, owner)),
+            format_args!("{}", mission.time_text(self, owner))]);
         let summary = format!("{extra}。{}", mission.return_reward(self, owner));
         let bid = self.clan_message(owner, BulletinKind::Quest, &title, &description, P_BUNNY_CLAN,
             None, Vec::new(), Some(self.player_camp(owner).to_array()));
         let qid = self.add_active_quest(ActiveQuest {
             id: 0, owner, tag: mission.tag().into(), title, description,
-            speaker_name: "琥珀石氏族代表".into(), portrait_path: P_BUNNY_CLAN.into(),
+            speaker_name: "i18n(sim.campaigns_quests.representative_amber_stone_clan)".into(), portrait_path: P_BUNNY_CLAN.into(),
             focus_pos: Some(self.player_camp(owner).to_array()), objective: QuestObjective::DispatchSelection { mission },
             reward: QuestReward { summary, ..Default::default() },
             can_abandon: true, bulletin_id: Some(bid),
@@ -179,15 +181,15 @@ impl GameWorld {
         for c in &volunteers {
             self.release_away_work(c.owner, c.id, c.job);
         }
-        let label = volunteers.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join("、");
+        let label = volunteers.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
         if matches!(mission, ClanDispatch::Mod { .. }) { self.depart_visitors(owner, quest_id, false); }
         let q = &mut self.campaigns.active_quests[qidx];
         q.can_abandon = false;
         q.description = if matches!(mission, ClanDispatch::Mod { .. }) {
             q.focus_pos = None;
-            format!("{label}正在外出研修。{}。", q.reward.summary)
+            lang::message("sim.campaigns_quests.i_m_studying_outside", &[format_args!("{label}"), format_args!("{}", q.reward.summary)])
         } else {
-            format!("{label}正在琥珀石氏族学习和工作。{}。", q.reward.summary)
+            lang::message("sim.campaigns_quests.he_s_studying_working_amber", &[format_args!("{label}"), format_args!("{}", q.reward.summary)])
         };
         q.objective = QuestObjective::DispatchTimer {
             mission, volunteers, label, remaining_hours: duration, total_hours: duration,
@@ -236,8 +238,8 @@ impl GameWorld {
                     self.complete_promotion(index, JobId::Geomancer, Default::default());
                 }
                 if self.dialog_bulletin(owner, 237).is_none() {
-                    self.offer_clan_gift(owner, 237, "30_geomancy_outro", "地术研修结束",
-                        &format!("{names}学成归来，成为地术师。请收下氏族准备的地术材料。"));
+                    self.offer_clan_gift(owner, 237, "30_geomancy_outro", "i18n(sim.campaigns_quests.geotechnical_study_over)",
+                        &lang::message("sim.campaigns_quests.learn_return_become_geologist_please", &[format_args!("{names}")]));
                 }
             }
             ClanDispatch::Workshop => {
@@ -245,7 +247,7 @@ impl GameWorld {
                     && self.dialog_bulletin(owner, 238).is_none()
                 {
                     self.deliver_titan_workshop(owner, "50_titan_weapon_help_complete",
-                        &format!("{names}平安归来。{}。", mission.return_reward(self, owner)));
+                        &lang::message("sim.campaigns_quests.come_back_safely", &[format_args!("{names}"), format_args!("{}", mission.return_reward(self, owner))]));
                 }
             }
             ClanDispatch::Recipes => {

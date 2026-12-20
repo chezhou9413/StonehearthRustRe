@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::JobClip;
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
@@ -35,16 +36,16 @@ impl EngineerRules {
     pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, constants: &Value) -> Result<Self> {
         let job = registry.load_merged_json(vfs, "stonehearth:jobs:engineer")?;
         let tool = job["equipment"]["mainhand"].as_str().ok_or_else(||
-            AssetError::Definition("工程师职业缺少主手工具".into()))?;
+            AssetError::Definition(lang::tr("assets.vanilla.lack_master_tools_engineering_profession").into()))?;
         let doc = registry.load_merged_json(vfs, tool)?;
         let data = &doc["entity_data"]["stonehearth:repair_data"];
         let positive = |v: &Value, field: &str| {
             v[field].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0)
-                .ok_or_else(|| AssetError::Definition(format!("工程师的 {field} 必须为正整数")))
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.engineer_s_must_positive_integer", &[format_args!("{field}")])))
         };
         let diligence = constants["attribute_effects"]["DILIGENCE_REPAIR_AMOUNT_MULTIPLIER"]
             .as_f64().filter(|n| *n >= 0.0)
-            .ok_or_else(|| AssetError::Definition("工程师勤勉倍率必须是非负数".into()))? as f32;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.engineers_must_hardworking_non_negative").into()))? as f32;
         let human = "stonehearth/data/rigs/entities/humans/effects/wrench.json";
         let rabbit = "stonehearth/data/rigs/entities/rabbit_biped/effects/wrench.json";
         let action = |effect: &'static str, dir: &str| -> Result<WrenchAction> {
@@ -52,14 +53,14 @@ impl EngineerRules {
             let clip = JobClip::from_effect(vfs, registry, dir, &track)?;
             let speed = track["tracks"]["animation"]["speed"].as_f64().unwrap_or(1.0) as f32;
             if !speed.is_finite() || speed <= 0.0 {
-                return Err(AssetError::Definition(format!("{effect} 的动作速度必须为正数")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.speed_movement_must_positive", &[format_args!("{effect}")])));
             }
             Ok(WrenchAction { effect, clip, speed })
         };
         Ok(Self {
             stop_distance: constants["combat"]["REPAIR_STOP_DISTANCE"].as_f64().map(|v| v as f32)
                 .filter(|v| v.is_finite() && *v >= 0.0)
-                .ok_or_else(|| AssetError::Definition("工程师维修停步距离必须是非负数".into()))?,
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.engineers_must_have_non_negative").into()))?,
             threshold: positive(&constants["consumables"], "WEAPON_REFILL_THRESHOLD")?,
             refill: positive(data, "siege_weapon_repair_amount")?,
             base: positive(data, "base_repair_amount")? as f32,

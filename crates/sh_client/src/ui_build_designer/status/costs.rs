@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use crate::ui_workshop::WorkshopTarget;
 use sh_sim::{CraftOrder, CraftOrderMode, JobId, ResolvedRecipe, ResourceId};
@@ -94,15 +95,15 @@ pub(super) fn draw_filter_bar(
     let all_rect = Rect::from_min_size(egui::pos2(missing_rect.left() - 56.0, header.top() + 1.0), Vec2::new(52.0, 22.0));
     let summary_rect = Rect::from_min_max(header.min, egui::pos2((all_rect.left() - 6.0).max(header.left()), header.bottom()));
     let (summary, summary_color, summary_tip) = if free_build {
-        (format!("免材料 · 共 {total_rows} 种"), ink, "免材料建造仅列出图纸用量，不检查实际库存。")
+        (lang::trf("ui.build_designer.free_total_plant", &[format_args!("{total_rows}")]), ink, lang::tr("ui.build_designer.material_construction_except_drawings_physical"))
     } else if missing_count > 0 {
-        (format!("短缺 {missing_count} 种 · 共 {total_rows} 种"), Color32::from_rgb(161, 42, 21), "按建材种类与配件品质档位分别统计短缺种类。")
+        (lang::trf("ui.build_designer.shortfall_plant_total_plant", &[format_args!("{missing_count}"), format_args!("{total_rows}")]), Color32::from_rgb(161, 42, 21), lang::tr("ui.build_designer.type_shortfall_type_building_materials"))
     } else {
-        (format!("短缺 0 种 · 共 {total_rows} 种"), ink, "当前清单中的建材与配件库存均已满足需求。")
+        (lang::trf("ui.build_designer.shortfall_total_plant", &[format_args!("{total_rows}")]), ink, lang::tr("ui.build_designer.inventory_construction_materials_spare_parts"))
     };
     let short;
     let display = if !free_build && summary_rect.width() < 136.0 {
-        short = format!("缺 {missing_count}/{total_rows}");
+        short = lang::trf("ui.build_designer.missing", &[format_args!("{missing_count}"), format_args!("{total_rows}")]);
         &short
     } else { &summary };
     super::super::list_text(ui, summary_rect, display, 13.0, summary_color);
@@ -112,8 +113,8 @@ pub(super) fn draw_filter_bar(
     }
 
     skin::region(ui, all_rect, |ui| {
-        if paper_btn(ui, "全部", !filter.only_missing, all_rect.size())
-            .on_hover_text(format!("显示完整造价清单（共 {total_rows} 种）"))
+        if paper_btn(ui, lang::tr("ui.build_designer.all"), !filter.only_missing, all_rect.size())
+            .on_hover_text(lang::trf("ui.build_designer.show_full_price_list_total", &[format_args!("{total_rows}")]))
             .clicked()
             && filter.set_only_missing(ctx, false)
         {
@@ -123,15 +124,15 @@ pub(super) fn draw_filter_bar(
 
     let can_filter_missing = !free_build && (filter.only_missing || missing_count > 0);
     let disabled_tip = if free_build {
-        "免材料建造无需准备物资"
+        lang::tr("ui.build_designer.materials_build")
     } else {
-        "当前没有短缺的建材或配件"
+        lang::tr("ui.build_designer.currently_short_supply_construction_materials")
     };
     skin::region(ui, missing_rect, |ui| {
         let button = ui.add_enabled_ui(can_filter_missing, |ui| {
-            paper_btn(ui, "仅缺少", filter.only_missing, missing_rect.size())
+            paper_btn(ui, lang::tr("ui.build_designer.only_missing"), filter.only_missing, missing_rect.size())
         }).inner
-            .on_hover_text(format!("仅查看当前短缺的建材与配件（共 {missing_count} 种）"))
+            .on_hover_text(lang::trf("ui.build_designer.only_current_shortages_building_materials", &[format_args!("{missing_count}")]))
             .on_disabled_hover_text(disabled_tip);
         if button.clicked() && filter.set_only_missing(ctx, true) {
             actions.sfx.push(crate::audio::SfxKind::BuildCheckbox);
@@ -150,13 +151,13 @@ pub(super) fn draw_empty_missing(
 ) {
     ui.add_space(10.0);
     ui.label(
-        egui::RichText::new("当前没有短缺的建材或配件")
+        egui::RichText::new(lang::tr("ui.build_designer.currently_short_supply_construction_materials"))
             .font(crate::ui_game_skin::blueprint_font(14.0))
             .color(ink),
     );
     ui.add_space(8.0);
-    if paper_btn(ui, "显示完整清单", false, Vec2::new(112.0, 24.0))
-        .on_hover_text(format!("恢复查看全部 {total_rows} 种建材与配件"))
+    if paper_btn(ui, lang::tr("ui.build_designer.show_full_list"), false, Vec2::new(112.0, 24.0))
+        .on_hover_text(lang::trf("ui.build_designer.restore_view_all_plantation_building", &[format_args!("{total_rows}")]))
         .clicked()
         && filter.set_only_missing(ctx, false)
     {
@@ -255,28 +256,30 @@ impl Costs<'_> {
                         _ => {}
                     }
                 }
-                ui.strong(format!("定量单预计制作 {batches} 批 · 启用的维持单 {maintain} 张"));
-                ui.label(format!("工单 {}/{} (#{}) · 左键轮看，右键进入当前工单", index + 1, orders.len(), order.id));
+                ui.strong(lang::trf("ui.build_designer.quantities_expected_produced_batch_enabled", &[format_args!("{batches}"), format_args!("{maintain}")]));
+                ui.label(lang::trf("ui.build_designer.worksheet_look_left_wheel_right", &[format_args!("{}", index + 1), format_args!("{}", orders.len()), format_args!("{}", order.id)]));
             } else {
-                ui.label("单击进入工坊查看这张工单的配方和原料");
+                ui.label(lang::tr("ui.build_designer.click_workshop_see_recipe_ingredients"));
             }
             let amount = match order.mode {
-                CraftOrderMode::Make(_) if order.awaiting_final_pickup() => "成品待取".to_owned(),
-                CraftOrderMode::Make(n) => format!("还需制作 {} 批", n.saturating_sub(order.completed)),
+                CraftOrderMode::Make(_) if order.awaiting_final_pickup() => lang::tr("ui.build_designer.ready_pickup").to_owned(),
+                CraftOrderMode::Make(n) => lang::trf("ui.build_designer.s_gonna_have_made_batch", &[format_args!("{}", n.saturating_sub(order.completed))]),
                 CraftOrderMode::Maintain(n) => {
                     let active = world.workshops[recipe.job.index()].scheduled_batches(order);
-                    format!("维持库存 {n} 件，已开工 {active} 批")
+                    lang::trf("ui.build_designer.maintenance_inventory_work_started_batch", &[format_args!("{n}"), format_args!("{active}")])
                 }
             };
-            ui.strong(format!("{}工坊 · {} · {amount}", recipe.job.localized_label(), recipe.name));
+            ui.strong(lang::trf("ui.build_designer.workshops", &[format_args!("{}", recipe.job.localized_label()),
+                format_args!("{}", recipe.name),
+                format_args!("{amount}")]));
             if let Some(rid) = item && let Some(output) = self.product(recipe, rid, material) {
                 let alternate = output != rid;
                 let secondary = recipe.building_product(&world.resources) != Some(output);
                 if alternate || secondary {
                     let source = match (alternate, secondary) {
-                        (true, true) => "副产物可作替代建材",
-                        (true, false) => "替代建材",
-                        _ => "工单副产物",
+                        (true, true) => lang::tr("ui.build_designer.products_alternative_building_materials"),
+                        (true, false) => lang::tr("ui.build_designer.alternative_building_materials"),
+                        _ => lang::tr("ui.build_designer.product_worksheets"),
                     };
                     ui.label(format!("{source} · {}", world.resources.get(output).display_name));
                 }
@@ -285,11 +288,11 @@ impl Costs<'_> {
             ui.colored_label(if issue { Color32::LIGHT_RED } else { Color32::WHITE }, text);
         }
         if !can_order { return; }
-        if self.preview == Some(false) { ui.weak("已关闭开工自动下单"); }
+        if self.preview == Some(false) { ui.weak(lang::tr("ui.build_designer.auto_down_order_closed_start")); }
         if !orders.is_empty() && self.preview != Some(true) { return; }
         ui.separator();
         let Some(recipe) = recipe else {
-            ui.label("本城当前没有可用的制作配方");
+            ui.label(lang::tr("ui.build_designer.currently_recipe_available_city"));
             return;
         };
         let (workers, level) = world.job_staff_stats(owner, recipe.job);
@@ -300,25 +303,25 @@ impl Costs<'_> {
         if self.preview == Some(true) {
             let units = material.map_or(need, |mat| self.material_units[mat.slot()]);
             let batches = recipe.batches_for(item, units);
-            ui.strong(format!("开工将追加 {batches} 批 · {job}工坊 · {}", recipe.name));
+            ui.strong(lang::trf("ui.build_designer.work_will_added_batch_workshops", &[format_args!("{batches}"), format_args!("{job}"), format_args!("{}", recipe.name)]));
         } else {
-            ui.strong(format!("{job}工坊 · {} · 尚未排单", recipe.name));
+            ui.strong(lang::trf("ui.build_designer.workshops_list_yet", &[format_args!("{job}"), format_args!("{}", recipe.name)]));
         }
         if per_batch > 1 && shortage > 0 {
-            ui.label(format!("每批折算 {per_batch} 件 · 缺口 {shortage} 件需 {shortage_batches} 批"));
+            ui.label(lang::trf("ui.build_designer.conversion_per_instalment_items_gap", &[format_args!("{per_batch}"), format_args!("{shortage}"), format_args!("{shortage_batches}")]));
         }
         if orders.is_empty() {
-            let auto_note = if self.preview == Some(true) { "手动下单不会减少开工自动订购量。" } else { "" };
+            let auto_note = if self.preview == Some(true) { lang::tr("ui.build_designer.manual_orders_don_t_reduce") } else { "" };
             if shortage > 0 {
-                ui.weak(format!("单击查看配方并预填 {} 批。{auto_note}", shortage_batches.min(99)));
+                ui.weak(lang::trf("ui.build_designer.click_view_formulation_prefill_batch", &[format_args!("{}", shortage_batches.min(99)), format_args!("{auto_note}")]));
             } else {
-                ui.weak(format!("单击查看配方。{auto_note}"));
+                ui.weak(lang::trf("ui.build_designer.click_see_recipe", &[format_args!("{auto_note}")]));
             }
         }
         if workers == 0 {
-            ui.colored_label(Color32::LIGHT_RED, format!("本城没有在职{job}"));
+            ui.colored_label(Color32::LIGHT_RED, lang::trf("ui.build_designer.s_job_town", &[format_args!("{job}")]));
         } else if level < recipe.min_level {
-            ui.colored_label(Color32::LIGHT_RED, format!("需要 {0} 级{job}，当前最高 {level} 级", recipe.min_level));
+            ui.colored_label(Color32::LIGHT_RED, lang::trf("ui.build_designer.yes_levels_current_highest_levels", &[format_args!("{}", recipe.min_level), format_args!("{job}"), format_args!("{level}")]));
         }
         if recipe.workshop_uri.is_some() {
             let info = stock.bench_plan(world).overview(world, owner, recipe);
@@ -328,17 +331,17 @@ impl Costs<'_> {
         }
         let missing = world.ingredient_shortages(owner, &recipe.ingredients, None, &stock.totals);
         for (ing, n) in recipe.ingredients.iter().zip(missing).filter(|(_, n)| *n > 0) {
-            ui.colored_label(Color32::LIGHT_RED, format!("制作一批还缺{} ×{n}", ing.label));
+            ui.colored_label(Color32::LIGHT_RED, lang::trf("ui.build_designer.we_re_short_making_batch", &[format_args!("{}", ing.label), format_args!("{n}")]));
         }
     }
 
     //按物品与品质列出本行实际抵扣额，不把工坊预估产量当成指定品质现货。
     fn show_pending(ui: &mut egui::Ui, moving: u32, incoming: u32, extra: u32) {
-        if moving > 0 { ui.label(format!("台面成品与在途物资可抵 {moving} 件")); }
-        if incoming > 0 { ui.label(format!("定量单和已开工的维持批次预计可抵 {incoming} 件")); }
-        if extra > 0 { ui.label(format!("全部送达后仍缺 {extra} 件")); }
-        else { ui.label("全部送达后可补齐当前缺口"); }
-        ui.weak("物资由全城共用。按住 Shift 查看合并补单可同时扣除其他工地需求。");
+        if moving > 0 { ui.label(lang::trf("ui.build_designer.finished_surface_goods_transit_available", &[format_args!("{moving}")])); }
+        if incoming > 0 { ui.label(lang::trf("ui.build_designer.quantities_ongoing_maintenance_batches_expected", &[format_args!("{incoming}")])); }
+        if extra > 0 { ui.label(lang::trf("ui.build_designer.after_all_items", &[format_args!("{extra}")])); }
+        else { ui.label(lang::tr("ui.build_designer.current_gap_filled_when_all")); }
+        ui.weak(lang::tr("ui.build_designer.goods_shared_across_city"));
     }
 
     //普通行独立扣除本图纸全部指定品质的用量，隐藏或滚出视野的品质行也要占用库存。
@@ -354,12 +357,12 @@ impl Costs<'_> {
         let grade = (index > 0).then(|| sh_sim::storage::ItemQuality::from_u8(index as u8));
         let Some(inv) = inv else { return (item, grade, 0, ""); };
         let (stock, tip) = if design && index > 0 {
-            (item.map_or(0, |id| inv.for_design(id, needs)[index]), "\n安装只接受指定品质，已为在建工地保留同品质需求")
+            (item.map_or(0, |id| inv.for_design(id, needs)[index]), lang::tr("ui.build_designer.installations_accepted_only_specified_quality"))
         } else if index > 0 {
-            (item.map_or(0, |id| inv.available(id, grade)[index - 1]), "\n安装只接受指定品质")
+            (item.map_or(0, |id| inv.available(id, grade)[index - 1]), lang::tr("ui.build_designer.install_accept_specified_quality_only"))
         } else {
             let count = item.map_or(0, |id| inv.unrestricted(id, needs));
-            (count, "\n优先领普通成品，已扣除本城工地指定品质的需求")
+            (count, lang::tr("ui.build_designer.priority_given_common_products_less"))
         };
         (item, grade, stock, tip)
     }
@@ -454,28 +457,34 @@ impl Costs<'_> {
         resp.on_hover_ui(|ui| {
             ui.strong(label);
             if self.free_build {
-                ui.label(format!("图纸用量 {need} 件，无需备料或下单。"));
+                ui.label(lang::trf("ui.build_designer.chart_usage_material_order_required", &[format_args!("{need}")]));
                 return;
             }
             if pending > 0 {
-                ui.label(format!("可领库存 {stock}，所需 {need}，当前缺 {shortage}{tip}"));
+                ui.label(lang::trf("ui.build_designer.recoverable_inventory_requirements_current_avail", &[format_args!("{stock}"),
+                    format_args!("{need}"),
+                    format_args!("{shortage}"),
+                    format_args!("{tip}")]));
                 Self::show_pending(ui, moving, incoming, extra);
             } else {
-                ui.label(format!("库存 {stock}，所需 {need}，缺少 {shortage}{tip}"));
+                ui.label(lang::trf("ui.build_designer.inventory_requirements_missing", &[format_args!("{stock}"),
+                    format_args!("{need}"),
+                    format_args!("{shortage}"),
+                    format_args!("{tip}")]));
             }
             if inspect && (missing || self.preview.is_some() || linked) {
                 if gather_first {
-                    ui.label("左键定位工人能到达的资源，单击或框选后派工。没有新目标时查看本城已有任务。");
-                    ui.label("右键打开采集与挖掘菜单。");
+                    ui.label(lang::tr("ui.build_designer.left_click_locate_resources_worker"));
+                    ui.label(lang::tr("ui.build_designer.right_click_open_pick_dig"));
                     return;
                 }
-                if gather.is_some() { ui.weak("按住 Shift 左键定位可采集的资源，右键打开采集与挖掘菜单。"); }
+                if gather.is_some() { ui.weak(lang::tr("ui.build_designer.hold_shift_left_position_available")); }
                 if extra == 0 && pending > 0 && orders.is_empty() && recipe.is_some() {
-                    ui.weak("预计无需补单，单击可查看配方。");
+                    ui.weak(lang::tr("ui.build_designer.expected_supplement_will_required_click"));
                     return;
                 }
                 self.workshop(ui, item, mat, need, extra, &orders, index, recipe);
-                if grade.is_some() && extra > 0 { ui.weak("工单不保证产出指定品质。"); }
+                if grade.is_some() && extra > 0 { ui.weak(lang::tr("ui.build_designer.worksheets_do_guarantee_output_specific")); }
             }
         });
         if gather_first && let Some(mat) = gather {

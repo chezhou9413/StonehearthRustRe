@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 
 //存档来源筛选条件，直接复用存档头部的自动存档标识。
@@ -69,20 +70,17 @@ fn matches_save_filter(meta: &SaveSlotMeta, kind: SaveFilterKind, query: &str) -
         .unwrap_or(Season::Spring);
     let slot_id = meta.slot_id.to_lowercase();
     let town_name = meta.town_name.to_lowercase();
-    let details = format!(
-        "{} {} {}季 {} {} 第{}天 第 {} 天 tier{} tier {} v{} {}",
-        meta.kingdom_name.as_deref().unwrap_or(k.short_label()),
-        meta.biome_label,
-        s.label(),
-        meta.clock_text,
-        meta.date_text,
-        meta.day,
-        meta.day,
-        meta.town_tier,
-        meta.town_tier,
-        meta.version,
-        if meta.is_autosave { "自动存档" } else { "手动存档" },
-    )
+    let details = lang::trf("ui.save.day_day_tier_tier_v", &[format_args!("{}", meta.kingdom_name.as_deref().unwrap_or(k.short_label())),
+            format_args!("{}", meta.biome_label),
+            format_args!("{}", s.label()),
+            format_args!("{}", meta.clock_text),
+            format_args!("{}", meta.date_text),
+            format_args!("{}", meta.day),
+            format_args!("{}", meta.day),
+            format_args!("{}", meta.town_tier),
+            format_args!("{}", meta.town_tier),
+            format_args!("{}", meta.version),
+            format_args!("{}", if meta.is_autosave { lang::tr("ui.save.autoarchy_2") } else { lang::tr("ui.save.manual_save") })])
     .to_lowercase();
     query.split_whitespace().all(|token| {
         slot_id.contains(token)
@@ -114,19 +112,19 @@ pub(super) fn draw_filter_bar<'a>(
             ui.add(
                 TextEdit::singleline(&mut filter.query)
                     .char_limit(60)
-                    .hint_text("按存档名 / 城镇名 / 生态 / 槽位检索")
+                    .hint_text(lang::tr("ui.save.search_save_town_biome_slot"))
                     .desired_width(224.0),
             );
             let clear_enabled = !filter.query.is_empty();
-            if ui.add_enabled(clear_enabled, Button::new("清空")).clicked() {
+            if ui.add_enabled(clear_enabled, Button::new(lang::tr("ui.save.clear"))).clicked() {
                 filter.query.clear();
                 actions.small_click = true;
             }
             ui.add_space(4.0);
             for (kind, label) in [
-                (SaveFilterKind::All, format!("全部({total})")),
-                (SaveFilterKind::Manual, format!("手动({manual})")),
-                (SaveFilterKind::Autosave, format!("自动({auto})")),
+                (SaveFilterKind::All, lang::trf("ui.save.all", &[format_args!("{total}")])),
+                (SaveFilterKind::Manual, lang::trf("ui.save.manual", &[format_args!("{manual}")])),
+                (SaveFilterKind::Autosave, lang::trf("ui.save.auto", &[format_args!("{auto}")])),
             ] {
                 let active = filter.kind == kind;
                 let fill = if active {
@@ -215,40 +213,38 @@ pub(super) fn draw_save_row(
         .copied()
         .unwrap_or(Season::Spring);
     let tag = if meta.version != sh_sim::SAVE_FORMAT_VERSION {
-        format!("[格式 v{} 不兼容] ", meta.version)
+        lang::trf("ui.save.incompatible_format_v", &[format_args!("{}", meta.version)])
     } else if !meta.mods.is_empty() && meta.mods != assets.resources.active_mods {
         if meta.is_autosave {
-            "[自动存档 · 模组有差异] ".into()
+            lang::tr("ui.save.autosave_different_mods").into()
         } else {
-            "[模组有差异] ".into()
+            lang::tr("ui.save.different_mods").into()
         }
     } else if meta.is_autosave {
-        "[自动存档] ".into()
+        lang::tr("ui.save.autoarchy").into()
     } else {
         String::new()
     };
     ui.painter().with_clip_rect(row_r.intersect(ui.clip_rect())).text(
         row_r.min + Vec2::new(14.0, 10.0),
         Align2::LEFT_TOP,
-        format!(
-            "{tag}{} · 第 {} 天 ({}) · 城镇等级 {}",
-            meta.town_name, meta.day, meta.clock_text, meta.town_tier
-        ),
+        lang::trf("ui.save.day_town_tier", &[format_args!("{tag}"),
+                format_args!("{}", meta.town_name),
+                format_args!("{}", meta.day),
+                format_args!("{}", meta.clock_text),
+                format_args!("{}", meta.town_tier)]),
         FontId::proportional(15.0),
         Color32::from_rgb(255, 234, 158),
     );
     ui.painter().with_clip_rect(row_r.intersect(ui.clip_rect())).text(
         row_r.min + Vec2::new(14.0, 36.0),
         Align2::LEFT_TOP,
-        format!(
-            "{} · {} · {}季 · 居民 {} 人 · 城镇净值 {} · 槽位 {}",
-            meta.kingdom_name.as_deref().unwrap_or(k.short_label()),
-            meta.biome_label,
-            s.label(),
-            meta.citizen_count,
-            meta.net_worth,
-            meta.slot_id
-        ),
+        lang::trf("ui.save.hearthlings_net_worth_slot", &[format_args!("{}", meta.kingdom_name.as_deref().unwrap_or(k.short_label())),
+                format_args!("{}", meta.biome_label),
+                format_args!("{}", s.label()),
+                format_args!("{}", meta.citizen_count),
+                format_args!("{}", meta.net_worth),
+                format_args!("{}", meta.slot_id)]),
         FontId::proportional(12.0),
         Color32::from_rgb(206, 214, 198),
     );

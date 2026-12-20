@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use super::{CraftHandling, Destination, Source, reservations, take_unit};
 use crate::{CitizenTask, ResourceId};
 use crate::nav::FailureCooldowns;
@@ -363,7 +364,7 @@ pub(crate) fn return_supplies(world: &mut GameWorld, job: JobId, id: u32) {
         *world.reserve_entry(owner, &key) += 1;
     }
     for item in supplies.into_iter().map(|(_, item)| item).chain(products) {
-        drop_carried_for(world, cell.expect("台面实物必须有退料格"), item, Some(owner));
+        drop_carried_for(world, cell.expect_text("sim.work_supplies.surface_material_downgraded"), item, Some(owner));
     }
     world.workshops[job.index()].retire(id);
     if released { world.wake_bench_waiters(owner, job); }

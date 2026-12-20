@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::{KingdomKind, SaveSlotMeta};
@@ -32,7 +33,7 @@ pub(super) fn draw(
         let banner_rect = Rect::from_min_size(card.left_bottom() + egui::vec2(10.0 * s, -size.y), size);
         paint_icon_contain(&painter, banner_rect, &banner, Color32::WHITE);
     }
-    let kingdom = slot.kingdom_name.as_deref().or_else(|| KingdomKind::ALL.get(slot.kingdom_idx as usize).map(|k| k.short_label())).unwrap_or("最近城镇");
+    let kingdom = slot.kingdom_name.as_deref().or_else(|| KingdomKind::ALL.get(slot.kingdom_idx as usize).map(|k| k.short_label())).unwrap_or(lang::tr("ui.shell.recent_town"));
     paint_outlined_text(&painter, rect(100.0, 28.0, 300.0, 30.0).left_center(),
         Align2::LEFT_CENTER, kingdom, stage.font(20.0), Color32::WHITE, s);
     let name = rect(100.0, 66.0, 550.0, 48.0);
@@ -43,9 +44,9 @@ pub(super) fn draw(
         Align2::LEFT_CENTER, &slot.date_text, stage.font(17.0), Color32::WHITE, s);
 
     for (i, (name, label, count)) in [
-        ("soldier", "士兵", slot.soldiers),
-        ("crafter", "工匠", slot.crafters),
-        ("worker", "工人", slot.workers),
+        ("soldier", lang::tr("ui.shell.soldier"), slot.soldiers),
+        ("crafter", lang::tr("ui.shell.crafter"), slot.crafters),
+        ("worker", lang::tr("ui.shell.worker"), slot.workers),
     ].into_iter().enumerate() {
         let counter = rect(624.0 - i as f32 * 70.0, 0.0, 70.0, 70.0);
         let path = format!("stonehearth/ui/game/town/images/{name}_count_bg.png");
@@ -55,16 +56,16 @@ pub(super) fn draw(
         let font = crate::ui_game_skin::control_font(if count >= 100 { 24.0 * s } else { 32.0 * s });
         paint_outlined_text(&painter, counter.center(), Align2::CENTER_CENTER,
             &count.to_string(), font, Color32::WHITE, 1.5 * s);
-        ui.allocate_rect(counter, Sense::hover()).on_hover_text(format!("{label} {count} 人"));
+        ui.allocate_rect(counter, Sense::hover()).on_hover_text(lang::trf("ui.shell.hearthlings", &[format_args!("{label}"), format_args!("{count}")]));
     }
 
     let continue_rect = rect(0.0, 160.0, 700.0, 64.0);
     let compatible = slot.version == sh_sim::SAVE_FORMAT_VERSION;
     let start = if compatible {
-        title_flat_button(ui, ctx, tex, assets, continue_rect, "继续游戏", s)
+        title_flat_button(ui, ctx, tex, assets, continue_rect, lang::tr("ui.shell.resume_game"), s)
     } else {
-        sh_flat_button(ui, ctx, tex, assets, continue_rect, "继续游戏", 40.0 * s, s, false)
-            .on_hover_text(format!("存档格式 v{} 与当前版本不兼容", slot.version))
+        sh_flat_button(ui, ctx, tex, assets, continue_rect, lang::tr("ui.shell.resume_game"), 40.0 * s, s, false)
+            .on_hover_text(lang::trf("ui.shell.save_format_v_incompatible_version", &[format_args!("{}", slot.version)]))
     };
     if compatible && start.clicked() {
         state.selected_save_slot = Some(slot.slot_id.clone());

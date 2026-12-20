@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashSet;
 use glam::IVec3;
 use sh_assets::water::Device;
@@ -85,7 +86,7 @@ impl GameWorld {
                 }
             }
         }
-        log::warn!("拆除水泵 {} 时周围已满，溢出 {left}/16 格水", fixture.id);
+        log::warn!("{}", lang::trf("sim.hydrology.dismantling_pumps_s_full_s", &[format_args!("{}", fixture.id), format_args!("{left}")]));
     }
 
     //伸管和缩管在房主端重新检查归属、长度、边界和沿途实心格。

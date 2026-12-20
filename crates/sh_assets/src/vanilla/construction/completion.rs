@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::vfs::ModVfs;
@@ -52,25 +53,25 @@ impl CompletionRules {
             .map_err(|source| AssetError::Json { uri: uri.into(), source })?;
         let valid_radius = |[min, max]: [i32; 2]| min >= 0 && min <= max;
         if rules.nearby_margin < 0 || !valid_radius(rules.gather_radius) || !valid_radius(rules.walk_radius) {
-            return Err(AssetError::Definition(format!("{uri} 集合和走动范围应为非负数，内圈不能超过外圈")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.assembly_movement_range_shall_non", &[format_args!("{uri}")])));
         }
         if !rules.min_game_hours.is_finite() || rules.min_game_hours < 0.0
             || !rules.gather_timeout_seconds.is_finite() || rules.gather_timeout_seconds <= 0.0
             || !rules.celebration_seconds.is_finite() || rules.celebration_seconds <= 0.0
             || rules.support_interval_ms == 0 || rules.supports_per_batch == 0 || rules.rounds == 0 || rules.emotes.is_empty()
         {
-            return Err(AssetError::Definition(format!("{uri} 需要非负工期、正数计时与批量，且至少有一种庆祝动作")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.non_negative_schedule_positive_number", &[format_args!("{uri}")])));
         }
         if rules.refund_percent > 100 || rules.debris_section_width == 0
             || !rules.debris_seconds.is_finite() || rules.debris_seconds <= 0.0 {
-            return Err(AssetError::Definition(format!("{uri} 回收比例须在 0 至 100 之间，碎块分区宽度和消散时间须为正数")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.recovery_ratio_must_between_width", &[format_args!("{uri}")])));
         }
         let buff = registry.load_merged_json(vfs, "stonehearth:buffs:celebrating")?;
         rules.walk_speed = buff["modifiers"]["speed"]["multiply"].as_f64().map(|n| n as f32)
             .filter(|n| n.is_finite() && *n > 0.0)
-            .ok_or_else(|| AssetError::Definition("庆祝状态缺少有效的移动速度倍率".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.celebration_state_lacks_effective_speed").into()))?;
         for (i, &action) in rules.emotes.iter().enumerate() {
-            let name = data["emotes"][i].as_str().expect("庆祝动作已按枚举校验");
+            let name = data["emotes"][i].as_str().expect_text("assets.vanilla.celebration_action_verified_number");
             rules.emote_names.push(name.to_owned());
             let duration = &mut rules.durations[action as usize];
             if *duration > 0.0 { continue; }
@@ -78,12 +79,12 @@ impl CompletionRules {
             let effect = registry.load_merged_json(vfs, &path)?;
             let animation = &effect["tracks"]["animation"];
             let file = animation["animation"].as_str()
-                .ok_or_else(|| AssetError::Definition(format!("{path} 缺少庆祝动画")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_celebration_animations", &[format_args!("{path}")])))?;
             let clip = format!("stonehearth/data/rigs/entities/humans/animations/male/{file}");
             let speed = animation["speed"].as_f64().unwrap_or(1.0) as f32;
             *duration = crate::rig::load_animation(vfs, registry, file, &clip)?.duration_sec() / speed;
             if !duration.is_finite() || *duration <= 0.0 {
-                return Err(AssetError::Definition(format!("{path} 的庆祝时长或动作速度无效")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.celebration_long_speed_movement_valid", &[format_args!("{path}")])));
             }
         }
         Ok(rules)

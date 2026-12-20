@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{WorkshopPage, RecipeView, SfxKind, hover_sound, label};
 use crate::ui::{CraftQueueOp, UiActions};
 use crate::ui_assets::UiTextures;
@@ -39,7 +40,7 @@ pub(super) fn sign(
             ui.painter().add(egui::epaint::TextShape::new(origin, line, tint).with_angle(angle));
         }
     }
-    if response.on_hover_text(if paused { "恢复制作队列" } else { "暂停制作队列" }).clicked() {
+    if response.on_hover_text(if paused { lang::tr("ui.workshop.restore_production_queue") } else { lang::tr("ui.workshop.pause_production_queues") }).clicked() {
         actions.craft_queue_action = Some((job, CraftQueueOp::TogglePause));
         actions.sfx.push(if paused { SfxKind::WorkshopResume } else { SfxKind::WorkshopPause });
     }
@@ -69,7 +70,7 @@ pub(super) fn options(
             actions.sfx.push(SfxKind::WorkshopHighlight);
         }
         if teach {
-            crate::ui_tutorial::highlight(ui, button, "仍然加入队列", "先排单，工匠会等到原料备齐。", 0.0);
+            crate::ui_tutorial::highlight(ui, button, lang::tr("ui.workshop.still_join_queue"), lang::tr("ui.workshop.first_craftsmen_will_wait_until"), 0.0);
         }
         return;
     }
@@ -96,15 +97,15 @@ pub(super) fn options(
         return;
     }
     if state.maintain && recipe.maintenance_yield() == 0 {
-        response.on_hover_text("这张配方不会增加主产物的库存，请改用定量制作。");
-        skin::caption(ui, button, Align2::CENTER_CENTER, "仅限定量", 18.0, Color32::LIGHT_RED);
+        response.on_hover_text(lang::tr("ui.workshop.recipe_will_increase_inventory_main"));
+        skin::caption(ui, button, Align2::CENTER_CENTER, lang::tr("ui.workshop.limit_only"), 18.0, Color32::LIGHT_RED);
         return;
     }
     hover_sound(&response, actions);
     if response.hovered() {
         skin::caption(ui, button, Align2::CENTER_CENTER, &label("craft"), 20.0, Color32::WHITE);
     }
-    let tip = if state.source_order.is_some() { "另加一张制作订单，保留当前工单" } else { "添加制作订单" };
+    let tip = if state.source_order.is_some() { lang::tr("ui.workshop.add_another_production_order_keep") } else { lang::tr("ui.workshop.add_production_order") };
     if response.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         let mode = if state.maintain {
             CraftOrderMode::Maintain(state.maintain_quantity)
@@ -115,7 +116,7 @@ pub(super) fn options(
         actions.sfx.push(SfxKind::UiConfirm);
     }
     if teach {
-        crate::ui_tutorial::highlight(ui, button, "点击制作按钮", "选择制作 1 件，点击工具图标提交订单。", 0.0);
+        crate::ui_tutorial::highlight(ui, button, lang::tr("ui.workshop.click_make_button"), lang::tr("ui.workshop.select_make_item_click_tool"), 0.0);
     }
 }
 
@@ -133,7 +134,7 @@ fn quantities(
             let mode = radio(ui, tex, assets, &label(&format!("{prefix}_left")), &mut state.maintain, maintain);
             hover_sound(&mode, actions);
             let arrow = Vec2::new(12.0, 23.0);
-            let tip = if maintain { "减少" } else { "减少，数量为 1 时按现有原料填入最大批数" };
+            let tip = if maintain { lang::tr("ui.workshop.reduction") } else { lang::tr("ui.workshop.reduction_quantity_fill_maximum_quantity") };
             if skin::image_button(ui, tex, assets,
                 "stonehearth/ui/root/css/images/numeric/left_arrow.png", arrow, tip).clicked()
             {
@@ -148,7 +149,7 @@ fn quantities(
                 state.maintain = maintain;
             }
             if skin::image_button(ui, tex, assets,
-                "stonehearth/ui/root/css/images/numeric/right_arrow.png", arrow, "增加").clicked()
+                "stonehearth/ui/root/css/images/numeric/right_arrow.png", arrow, lang::tr("ui.workshop.increase")).clicked()
             {
                 *quantity = (*quantity + 1).min(99);
                 state.maintain = maintain;

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::Context;
 use glam::Vec3;
 use sh_assets::AssetDatabase;
@@ -408,12 +409,12 @@ impl Default for UiState {
             mp_join_addr: "127.0.0.1".into(),
             mp_join_port: DEFAULT_SERVER_PORT.to_string(),
             mp_pending: None,
-            mp_player_name: "开拓者".to_string(),
-            mp_town_name: "黎明壁炉".to_string(),
+            mp_player_name: lang::tr("client.ui.settler").to_string(),
+            mp_town_name: lang::tr("client.ui.dawn_fireplace").to_string(),
             mp_join_kingdom: 0,
             mp_status_error: None,
-            mp_host_room_name: "石炉开拓房间".to_string(),
-            mp_host_name: "房主".to_string(),
+            mp_host_room_name: lang::tr("client.ui.stonehearth_opens_room").to_string(),
+            mp_host_name: lang::tr("client.ui.host").to_string(),
             mp_host_port: DEFAULT_SERVER_PORT,
             mp_host_max_players: 4,
             mp_host_anarchy: false,
@@ -517,6 +518,7 @@ pub struct UiActions {
     pub back_to_menu: bool,
     pub exit_app: bool,
     pub save_settings: bool,
+    pub change_language: Option<String>,
     pub test_audio: bool,
     pub reset_camera: bool,
     pub focus_pos: Option<Vec3>,
@@ -626,7 +628,7 @@ pub fn build_ui(
     host_listening_port: Option<u16>,
     remote_status: Option<(ConnectionState, &str, u16)>,
 ) -> UiActions {
-    let _timing = sh_assets::profile::subsystem("界面布局", "sh_client::ui::build_ui");
+    let _timing = sh_assets::profile::subsystem("client.ui.interface_layout", "sh_client::ui::build_ui");
     let mut actions = UiActions::default();
     let can_save = screen == ScreenState::InGame && remote_status.is_none()
         && stress_bench.phase == crate::stress_bench::StressBenchPhase::Inactive;
@@ -700,7 +702,7 @@ pub fn build_ui(
             }
             draw_original_chat_window(ctx, tex, assets, world, ui_state, tool, &mut actions);
             if let Some((until, reason)) = &ui_state.placement_notice && ctx.input(|i| i.time) < *until {
-                crate::ui_game_skin::tool_tip(ctx, ctx.screen_rect(), "无法落营", reason);
+                crate::ui_game_skin::tool_tip(ctx, ctx.screen_rect(), lang::tr("client.ui.cannot_pitch_camp"), reason);
             }
         }
         draw_original_multiplayer_menu(ctx, tex, assets, world, ui_state, local_player_id, host_listening_port, &mut actions);
@@ -736,7 +738,7 @@ pub fn build_ui(
         }
         let now = ctx.input(|input| input.time);
         if let Some((until, reason)) = &ui_state.placement_notice && now < *until {
-            crate::ui_game_skin::tool_tip(ctx, map, "无法放置物品", reason);
+            crate::ui_game_skin::tool_tip(ctx, map, lang::tr("client.ui.unable_place_items"), reason);
         } else if let Some((title, body)) = tool.tip() {
             if matches!(*tool, ToolMode::MineTunnel | ToolMode::MineCustom)
                 && let Some(p) = hover_cell
@@ -745,7 +747,7 @@ pub fn build_ui(
             {
                 //贴近实际命中格显示矿种，绘制层不参与鼠标命中。
                 let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, "ore_hint".into()));
-                let label = painter.layout_no_wrap(format!("{name} · 第 {} 层", p.y), egui::FontId::proportional(16.0), egui::Color32::GOLD);
+                let label = painter.layout_no_wrap(lang::trf("client.ui.i_don_t_think_so", &[format_args!("{name}"), format_args!("{}", p.y)]), egui::FontId::proportional(16.0), egui::Color32::GOLD);
                 let size = label.size() + egui::vec2(16.0, 8.0);
                 let mut pos = pointer + egui::vec2(20.0, 20.0);
                 if pos.x + size.x > map.right() { pos.x = pointer.x - size.x - 12.0; }

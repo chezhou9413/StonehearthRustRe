@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -57,11 +58,11 @@ impl JobClip {
     //物种的动作目录可指向另一骨架或其他内容包。
     pub(in crate::vanilla) fn from_animation_root(vfs: &ModVfs, registry: &ModRegistry, dir: &str, effect: &Value) -> crate::error::Result<Self> {
         let file = effect["tracks"]["animation"]["animation"].as_str().filter(|name| !name.trim().is_empty())
-            .ok_or_else(|| crate::error::AssetError::Definition(format!("{dir} 的职业动作缺少动画文件名")))?;
+            .ok_or_else(|| crate::error::AssetError::Definition(lang::trf("assets.vanilla.professional_action_lacks_animated_filename", &[format_args!("{dir}")])))?;
         let path = format!("{dir}/{file}");
         let end = animation_seconds(vfs, registry, &path)?;
         if end <= 0.0 {
-            return Err(crate::error::AssetError::Definition(format!("职业动画 {path} 没有有效时长")));
+            return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.professional_animations_active_time", &[format_args!("{path}")])));
         }
         Ok(Self { path, end })
     }
@@ -205,12 +206,12 @@ impl JobCatalog {
                 Ok(doc) => doc,
                 Err(error) if kidx == 0 => return Err(error),
                 Err(error) => {
-                    log::warn!("未加载王国职业索引 {idx_uri}，沿用基础职业表，{error}");
+                    log::warn!("{}", lang::trf("assets.vanilla.unmounted_kingdom_job_index_use", &[format_args!("{idx_uri}"), format_args!("{error}")]));
                     continue;
                 }
             };
             let jobs_obj = doc.get("jobs").and_then(Value::as_object).ok_or_else(||
-                crate::error::AssetError::Definition(format!("{idx_uri} 缺少 jobs 对象")))?;
+                crate::error::AssetError::Definition(lang::trf("assets.vanilla.missing_jobs_objects", &[format_args!("{idx_uri}")])))?;
             for (job_alias, entry) in jobs_obj {
                 if job_alias.contains(":npc:")
                     || job_alias.ends_with(":animal_trainer")
@@ -235,7 +236,7 @@ impl JobCatalog {
             if matches!(ns, "stonehearth" | "rayyas_children" | "northern_alliance") { continue; }
             let role = (def.is_crafter, def.is_combat);
             if ns.is_empty() || name.is_empty() || extra.insert(def.job_alias.clone(), role).is_some_and(|v| v != role) {
-                return Err(crate::error::AssetError::Definition(format!("扩展职业 {} 缺少标识或跨王国的工匠、战斗类型不一致", def.job_alias)));
+                return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.expansion_employment_lack_markings_inter", &[format_args!("{}", def.job_alias)])));
             }
         }
         for (key, (crafter, combat)) in extra {
@@ -265,10 +266,10 @@ pub(super) fn read_task_groups(doc: &Value, job_alias: &str) -> crate::error::Re
     let mut mask = 0u32;
     if let Some(groups) = doc.get("task_groups") {
         let tgs = groups.as_array().ok_or_else(||
-            crate::error::AssetError::Definition(format!("{job_alias} 的 task_groups 必须是数组")))?;
+            crate::error::AssetError::Definition(lang::trf("assets.vanilla.other_organiser_2", &[format_args!("{job_alias}")])))?;
         for tg in tgs {
             let s = tg.as_str().ok_or_else(||
-                crate::error::AssetError::Definition(format!("{job_alias} 的任务组标识必须是字符串")))?;
+                crate::error::AssetError::Definition(lang::trf("assets.vanilla.task_force_identification_must_string", &[format_args!("{job_alias}")])))?;
             if s.ends_with(":common_tasks") {
                 mask |= TaskGroupMask::COMMON_TASKS;
             } else if s.ends_with(":restock") {
@@ -371,7 +372,7 @@ fn parse_job_def(
         .unwrap_or_default();
     let is_combat = roles.iter().any(|r| r == "combat");
     let default_stance = doc.get("default_stance").map(|v| serde_json::from_value(v.clone()))
-        .transpose().map_err(|e| crate::error::AssetError::Definition(format!("{job_alias} 的战斗姿态无效，{e}")))?
+        .transpose().map_err(|e| crate::error::AssetError::Definition(lang::trf("assets.vanilla.battle_stance_invalid", &[format_args!("{job_alias}"), format_args!("{e}")])))?
         .unwrap_or_default();
     let is_crafter = doc.get("crafter").is_some();
 
@@ -429,7 +430,7 @@ fn parse_job_def(
                     let piece = &item["components"]["stonehearth:equipment_piece"];
                     for injected in piece["injected_buffs"].as_array().into_iter().flatten() {
                         let buff = injected.as_str().ok_or_else(||
-                            crate::error::AssetError::Definition(format!("{uri} 的职业增益标识无效")))?;
+                            crate::error::AssetError::Definition(lang::trf("assets.vanilla.job_gain_mark_invalid", &[format_args!("{uri}")])))?;
                         base.apply_stats(&registry.load_merged_json(vfs, buff)?, buff, 1.0)?;
                     }
                 }
@@ -453,7 +454,7 @@ fn parse_job_def(
                 })
             }
             Err(err) => {
-                log::warn!("读取 {job_alias} 默认装备 {uri} 失败，{err}");
+                log::warn!("{}", lang::trf("assets.vanilla.load_default_device_failed", &[format_args!("{job_alias}"), format_args!("{uri}"), format_args!("{err}")]));
                 Ok(JobEquipment { slot: slot.to_owned(), ..Default::default() })
             }
         }
@@ -466,10 +467,10 @@ fn parse_job_def(
             let entries = entry.as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(entry));
             for entry in entries {
                 let uri = entry.as_str().ok_or_else(|| crate::error::AssetError::Definition(
-                    format!("{job_alias} 的 {slot} 配装必须是物品标识")))?;
+                    lang::trf("assets.vanilla.s_assembly_must_marked_object", &[format_args!("{job_alias}"), format_args!("{slot}")])))?;
                 let piece = gear(slot, uri)?;
                 if slot == "mainhand" && job_alias == "stonehearth:jobs:cleric" && piece.stats.healing.is_none() {
-                    return Err(crate::error::AssetError::Definition(format!("牧师初始装备 {uri} 缺少治疗数据")));
+                    return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.initial_equipment_priest_lack_data", &[format_args!("{uri}")])));
                 }
                 military_gear.push(piece);
             }

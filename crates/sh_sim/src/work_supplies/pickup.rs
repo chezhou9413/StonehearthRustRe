@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{Source, WorkshopStock, dispatch::{BenchLoad, workbench}, source::Offer};
 use crate::{Citizen, CraftOrder, CraftOrderMode, GameWorld, ResolvedRecipe};
 use crate::ai::JobCapabilities;
@@ -30,9 +31,9 @@ impl Shortage {
             let name = &world.resources.get(offer.kind).display_name;
             match offer.source {
                 Source::Ground(id) => (name.clone(), PickupTarget::Ground(id)),
-                Source::Container(id, _) => (format!("存放{name}的箱柜"), PickupTarget::Container(id)),
+                Source::Container(id, _) => (lang::trf("sim.work_supplies.storage_cabinet", &[format_args!("{name}")]), PickupTarget::Container(id)),
             }
-        } else { ("营地".to_owned(), PickupTarget::Camp) };
+        } else { (lang::tr("sim.work_supplies.camps").to_owned(), PickupTarget::Camp) };
         Some(PickupIssue { label, source, cell, target, shortage: self.shortage })
     }
 }

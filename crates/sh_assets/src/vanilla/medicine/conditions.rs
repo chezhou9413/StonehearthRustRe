@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::Serialize;
 use serde_json::Value;
 use super::{DIAGNOSES, Sources};
@@ -98,7 +99,7 @@ pub struct Ailment {
 impl Ailment {
     //宿主只在装载时解析状态引用和动作参数，运行时按下标处理。
     pub(super) fn read(uri: &str, label: &str, data: &Value, config: &Sources) -> Result<Self> {
-        let invalid = || AssetError::Definition(format!("病症 {uri} 的分类、等级、时间或关联状态无效"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.pathological_valid_classification_grade_time", &[format_args!("{uri}")]));
         let category = DIAGNOSES.iter().position(|&key| data["category"] == key).ok_or_else(invalid)?;
         let rank = data["rank"].as_u64().and_then(|n| u8::try_from(n).ok()).filter(|n| *n > 0).ok_or_else(invalid)?;
         let duration = data.get("duration").map(|v| v.as_str().and_then(wait_hours).ok_or_else(invalid)).transpose()?;

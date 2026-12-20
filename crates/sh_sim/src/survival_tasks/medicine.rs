@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 mod supplies;
 mod bedside;
 mod triage;
@@ -31,7 +32,7 @@ impl Citizen {
 
     //发药、改派和进度条使用同一名医护人员的动作时长。
     fn treatment_duration(&self, world: &GameWorld, kind: crate::ResourceId) -> f32 {
-        let spec = world.resources.get(kind).meta.consumable_heal.as_ref().expect("已选择的药品应有治疗定义");
+        let spec = world.resources.get(kind).meta.consumable_heal.as_ref().expect_text("sim.survival_tasks.drugs_selected_should_defined_therapeutic");
         self.fiddle_seconds(&world.resources) * spec.work_units as f32
     }
 

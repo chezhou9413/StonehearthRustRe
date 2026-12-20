@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use serde::{Deserialize, Serialize};
 use crate::{AnimState, CitizenTask, GameWorld, ResourceId, SimEvent, storage::ItemQuality,
     scheduler::{interrupt_citizen_task, release_plot_lock}, work_supplies::{self, Source}};
@@ -111,7 +112,7 @@ impl FertilizeWork {
 
     //居民详情显示当前环节。
     pub(crate) fn label(self) -> &'static str {
-        if self.pickup.is_some() { "领取肥料" } else { "给作物施肥" }
+        if self.pickup.is_some() { lang::tr("sim.farming.get_fertilizer") } else { lang::tr("sim.farming.fertilizing_crops") }
     }
 
     //中断时释放地面物品和田格，未开封的手持肥料由搬运流程接管。

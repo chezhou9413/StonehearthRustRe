@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{
     Align, Align2, Button, Color32, Context, FontId, Id, Layout, Pos2, Rect, RichText, Sense,
     Stroke, TextEdit, Ui, Vec2,
@@ -59,7 +60,7 @@ pub fn draw_original_save_view(
             assets,
             Rect::from_min_size(win_r.min + Vec2::new(14.0, 8.0), Vec2::new(win_r.width() - 28.0, 38.0)),
             &if ui_state.save_mod_review.is_some() {
-                "存档模组清单".to_owned()
+                lang::tr("ui.save.mods_save").to_owned()
             } else if allow_save {
                 t("ui.save.title_save")
             } else {
@@ -82,7 +83,7 @@ pub fn draw_original_save_view(
             ui.painter().text(
                 win_r.center(),
                 Align2::CENTER_CENTER,
-                "联机进度由房主保存。读取本地存档请先返回主菜单。",
+                lang::tr("ui.save.host_saves_multiplayer_progress_return"),
                 FontId::proportional(16.0),
                 Color32::WHITE,
             );
@@ -134,13 +135,13 @@ pub fn draw_original_save_view(
             } else if visible_slots.is_empty() {
                 ui.add_space(20.0);
                 ui.label(
-                    RichText::new("没有符合当前检索或筛选条件的存档。")
+                    RichText::new(lang::tr("ui.save.saves_match_search_filters"))
                         .size(14.0)
                         .color(Color32::from_rgb(206, 198, 180)),
                 );
                 if filter.is_active() {
                     ui.add_space(8.0);
-                    if ui.button("重置筛选").clicked() {
+                    if ui.button(lang::tr("ui.save.clear_filters")).clicked() {
                         filter.query.clear();
                         filter.kind = SaveFilterKind::All;
                         actions.small_click = true;
@@ -176,7 +177,7 @@ pub fn draw_original_save_view(
                     ui.add(
                         TextEdit::singleline(&mut ui_state.new_save_name)
                             .char_limit(40)
-                            .hint_text("新建存档名（可留空）")
+                            .hint_text(lang::tr("ui.save.new_save_name_optional"))
                             .desired_width(180.0),
                     );
                 }
@@ -198,7 +199,7 @@ pub fn draw_original_save_view(
         let mut x = win_r.left() + 20.0;
         let area = Rect::from_min_size(Pos2::new(x, btn_y), Vec2::new(680.0, 36.0));
         if ui_state.save_busy {
-            ui.painter().text(area.center(), Align2::CENTER_CENTER, "正在写入存档，请稍候…",
+            ui.painter().text(area.center(), Align2::CENTER_CENTER, lang::tr("ui.save.saving_game"),
                 FontId::proportional(15.0), Color32::WHITE);
         } else if let (Some(operation), Some(meta)) = (ui_state.save_confirmation, selected) {
             reset_filter = confirmation::confirm(ui, ctx, tex, assets, area, operation, meta, ui_state, actions);
@@ -238,9 +239,9 @@ pub fn draw_original_save_view(
                 if let Some(mod_meta) = profile {
                     let r_mods = Rect::from_min_size(Pos2::new(x + 144.0, btn_y), Vec2::new(114.0, 36.0));
                     let label = if mod_meta.mods == assets.resources.active_mods {
-                        "模组清单"
+                        lang::tr("ui.save.mod_list")
                     } else {
-                        "查看模组差异"
+                        lang::tr("ui.save.compare_mods")
                     };
                     if sh_flat_button(ui, ctx, tex, assets, r_mods, label, 13.0, 0.85, true).clicked() {
                         let discovered = ui_state.scanned_mods.as_deref().unwrap_or(&assets.discovered_mods);

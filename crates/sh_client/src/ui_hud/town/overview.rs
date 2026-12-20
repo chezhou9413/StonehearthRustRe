@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{GOLD, skin};
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
@@ -20,10 +21,10 @@ fn clock(hour: f32) -> String {
 //把净值与食物两项缺口格式化为单句说明，便于窄窗口换行。
 fn gap_summary(worth_gap: u32, food_gap: u32) -> String {
     match (worth_gap > 0, food_gap > 0) {
-        (true, true) => format!("城镇净值差 {worth_gap}、食物差 {food_gap}"),
-        (true, false) => format!("城镇净值差 {worth_gap}，食物已满足"),
-        (false, true) => format!("食物差 {food_gap}，城镇净值已满足"),
-        (false, false) => "城镇净值与食物均已满足".to_string(),
+        (true, true) => lang::trf("ui.hud.net_urban_value_difference_poor", &[format_args!("{worth_gap}"), format_args!("{food_gap}")]),
+        (true, false) => lang::trf("ui.hud.net_urban_value_difference_food", &[format_args!("{worth_gap}")]),
+        (false, true) => lang::trf("ui.hud.poor_food_net_urban_value", &[format_args!("{food_gap}")]),
+        (false, false) => lang::tr("ui.hud.urban_net_values_food_have").to_string(),
     }
 }
 
@@ -46,24 +47,24 @@ fn food_ration_view(
     let hungry_active = hungry_seeking + hungry_dining;
     let hungry_waiting = hungry - hungry_active;
     let supply = match days {
-        None => "无人用餐".to_string(),
-        Some(_) if portions == 0 => "暂无余粮".to_string(),
-        Some(d) if regions > 1 && d < 0.1 => "最缺粮区域不足 0.1 天".to_string(),
-        Some(d) if regions > 1 => format!("最缺粮区域约够 {d:.1} 天"),
-        Some(d) if d < 0.1 => "不足 0.1 天".to_string(),
-        Some(d) => format!("约够 {d:.1} 天"),
+        None => lang::tr("ui.hud.one_s_eating").to_string(),
+        Some(_) if portions == 0 => lang::tr("ui.hud.s_nothing_left_eat").to_string(),
+        Some(d) if regions > 1 && d < 0.1 => lang::tr("ui.hud.most_food_deficit_area_enough").to_string(),
+        Some(d) if regions > 1 => lang::trf("ui.hud.most_food_deficit_area_about", &[format_args!("{d:.1}")]),
+        Some(d) if d < 0.1 => lang::tr("ui.hud.less_than_days").to_string(),
+        Some(d) => lang::trf("ui.hud.s_enough_days", &[format_args!("{d:.1}")]),
     };
-    let mut line = format!("可用口粮 {portions} 份 · {supply}");
+    let mut line = lang::trf("ui.hud.available_rations_grandpa", &[format_args!("{portions}"), format_args!("{supply}")]);
     if hungry > 0 {
-        line.push_str(&format!(" · {hungry} 人饥饿"));
+        line.push_str(&lang::trf("ui.hud.hunger", &[format_args!("{hungry}")]));
         if hungry_waiting > 0 {
-            line.push_str(&format!("（{hungry_waiting} 人尚未取餐）"));
+            line.push_str(&lang::trf("ui.hud.we_haven_t_eaten_yet", &[format_args!("{hungry_waiting}")]));
         } else {
-            line.push_str("（都在取餐或用餐）");
+            line.push_str(lang::tr("ui.hud.they_re_all_picking_up"));
         }
     }
     if expiring > 0 {
-        line.push_str(&format!(" · {expiring} 份临期"));
+        line.push_str(&lang::trf("ui.hud.i_m_my_way", &[format_args!("{expiring}")]));
     }
     let color = if hungry_waiting > 0 || (residents > 0 && portions == 0) || days.is_some_and(|d| d < 1.0) {
         WARN
@@ -74,14 +75,21 @@ fn food_ration_view(
     };
     let mut access = String::new();
     if inaccessible > 0 {
-        access.push_str(&format!("另有 {inaccessible} 份暂时无人能到达，未计入可用口粮。\n"));
+        access.push_str(&lang::trf("ui.hud.s_more_one_able_arrive", &[format_args!("{inaccessible}")]));
     }
     if regions > 1 {
-        access.push_str("居民分处多个区域，天数按最先缺粮的区域估算。\n");
+        access.push_str(lang::tr("ui.hud.multiple_areas_residential_subdivision_number"));
     }
-    let tip = format!(
-        "需用餐 {residents} 人，其中 {hungry} 人饥饿\n尚未取餐 {hungry_waiting} 人 · 取餐或分餐 {hungry_seeking} 人 · 端餐或进食 {hungry_dining} 人\n可用口粮 {portions} 份，含营地 {camp} 份。未来一天内有 {expiring} 份到期。\n{access}{supply}。按当前消耗速度和临期优先估算，已扣除到期前吃不完的部分。实际天数还受通路、口味和座位影响。\n点击打开食物库存。",
-    );
+    let tip = lang::trf("ui.hud.food_requirements_people_which_hunger", &[format_args!("{residents}"),
+            format_args!("{hungry}"),
+            format_args!("{hungry_waiting}"),
+            format_args!("{hungry_seeking}"),
+            format_args!("{hungry_dining}"),
+            format_args!("{portions}"),
+            format_args!("{camp}"),
+            format_args!("{expiring}"),
+            format_args!("{access}"),
+            format_args!("{supply}")]);
     (line, color, tip)
 }
 
@@ -105,30 +113,32 @@ pub(super) fn draw(
     let hour = world.calendar.hour_f32();
     let worth_gap = report.net_worth_target.saturating_sub(report.net_worth);
     let food_gap = report.food_target.saturating_sub(report.food_available);
-    let met_or = |gap| if gap == 0 { "已满足".to_string() } else { format!("还差 {gap}") };
+    let met_or = |gap| if gap == 0 { lang::tr("ui.hud.satisfactory").to_string() } else { lang::trf("ui.hud.s_good", &[format_args!("{gap}")]) };
     let bonus_tip = if report.hearth_bonus > 0 {
-        format!("基础 {} + 炉火 {}，", scores.net_worth(), report.hearth_bonus)
+        lang::trf("ui.hud.basis_fire", &[format_args!("{}", scores.net_worth()), format_args!("{}", report.hearth_bonus)])
     } else {
-        "炉火加成仅在移民审核时生效。".to_string()
+        lang::tr("ui.hud.fire_only_effective_immigration_clearance").to_string()
     };
-    let worth_tip = format!("库存、已建构件和农牧业的价值总和。{bonus_tip}当前审核净值 {} / 目标 {}（{}）。",
-        report.net_worth, report.net_worth_target, met_or(worth_gap));
-    let inv_tip = format!("计入城镇净值。包含金币、成品与已放置的家具，基础原料不计价，食物单独计算。当前物品件数 {}/{}。",
-        scores.items, town.inventory_capacity());
-    let food_tip = format!("每日移民审核独立考核项（不计入城镇净值）。食物按每件的品质和价值计分，容器吃空后扣除。当前 {} / 目标 {}（{}）。点击打开食物库存。",
-        report.food_available, report.food_target, met_or(food_gap));
+    let worth_tip = lang::trf("ui.hud.total_value_inventories_constructed_components", &[format_args!("{bonus_tip}"),
+        format_args!("{}", report.net_worth),
+        format_args!("{}", report.net_worth_target),
+        format_args!("{}", met_or(worth_gap))]);
+    let inv_tip = lang::trf("ui.hud.enter_net_urban_value_contains", &[format_args!("{}", scores.items), format_args!("{}", town.inventory_capacity())]);
+    let food_tip = lang::trf("ui.hud.daily_immigration_check_independent_counting", &[format_args!("{}", report.food_available),
+                            format_args!("{}", report.food_target),
+                            format_args!("{}", met_or(food_gap))]);
     let (ration_line, ration_color, ration_tip) = food_ration_view(super::food_outlook(ui, world, owner));
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let w = ui.available_width().max(1.0);
         let narrow = w < 560.0;
         for (icon, label, value, goal, tip) in [
-            ("net_worth", "城镇净值", scores.net_worth(), Some(report.net_worth_target), worth_tip.as_str()),
-            ("inventory", "库存", scores.inventory.floor() as u32, None, inv_tip.as_str()),
-            ("buildings", "建筑物", scores.buildings, None, "计入城镇净值。地板、墙和屋面按各构件已建成的格数分别计分，脚手架不计入。"),
-            ("agriculture", "农牧业", scores.agriculture, None, "计入城镇净值。田里作物和牧场动物的价值，随收割、繁殖和成长变化。"),
-            ("edibles", "食物", report.food_available, Some(report.food_target), food_tip.as_str()),
-            ("military", "军事力量", world.town_military_strength(owner), None, "合计本城居民的职业能力和身上装备提供的军事力量。不参与每日移民审核。"),
+            ("net_worth", lang::tr("ui.hud.net_urban_value"), scores.net_worth(), Some(report.net_worth_target), worth_tip.as_str()),
+            ("inventory", lang::tr("ui.hud.inventory_2"), scores.inventory.floor() as u32, None, inv_tip.as_str()),
+            ("buildings", lang::tr("ui.hud.buildings"), scores.buildings, None, lang::tr("ui.hud.enter_net_urban_value_floors")),
+            ("agriculture", lang::tr("ui.hud.agriculture"), scores.agriculture, None, lang::tr("ui.hud.enter_net_urban_value_value")),
+            ("edibles", lang::tr("ui.hud.food"), report.food_available, Some(report.food_target), food_tip.as_str()),
+            ("military", lang::tr("ui.hud.military_forces"), world.town_military_strength(owner), None, lang::tr("ui.hud.do_take_part_daily_immigration")),
         ] {
             let sub = matches!(icon, "inventory" | "buildings" | "agriculture");
             let is_food = icon == "edibles";
@@ -150,8 +160,8 @@ pub(super) fn draw(
             skin::caption(ui, section(val_x, val_w), val_align, &value.to_string(), size, GOLD);
             let goal_info = goal.map(|target| {
                 let effective = if icon == "net_worth" { report.net_worth } else { value };
-                if effective >= target { (format!("目标 {target} · 已满足"), OK) }
-                else { (format!("目标 {target} · 还差 {}", target - effective), WARN) }
+                if effective >= target { (lang::trf("ui.hud.objective_satisfactory", &[format_args!("{target}")]), OK) }
+                else { (lang::trf("ui.hud.objective_s_good", &[format_args!("{target}"), format_args!("{}", target - effective)]), WARN) }
             });
             let goal_x = val_x + val_w + 8.0;
             let goal_w = (w - goal_x - 4.0).max(0.0);
@@ -202,47 +212,47 @@ pub(super) fn draw(
     let end = clock(REPORT_HOURS.end);
     let gaps = gap_summary(worth_gap, food_gap);
     let (status_color, status_text) = if !camp_placed {
-        (WARN, format!("落营后才参与每日 {start} 的移民审核。"))
+        (WARN, lang::trf("ui.hud.we_ll_every_day_after", &[format_args!("{start}")]))
     } else if pop_full {
-        (WARN, "居民已达上限，暂时无法接纳新居民。".to_owned())
+        (WARN, lang::tr("ui.hud.hearthlings_have_reached_ceiling_temporarily").to_owned())
     } else if let Some(d) = daily_active {
         if d.all_met() {
-            (OK, format!("今日审核已达标，可在 {end} 前打开每日新闻接纳新居民。"))
+            (OK, lang::trf("ui.hud.today_s_review_completed_before", &[format_args!("{end}")]))
         } else {
             let missing = gap_summary(d.net_worth_target.saturating_sub(d.net_worth), d.food_target.saturating_sub(d.food_available));
-            (WARN, format!("审核时{missing}。现在{gaps}，明日 {start} 重新审核。"))
+            (WARN, lang::trf("ui.hud.during_audit_now_tomorrow_reapproval", &[format_args!("{missing}"), format_args!("{gaps}"), format_args!("{start}")]))
         }
     } else if let Some(d) = daily.filter(|r| !r.pending_decision && r.date.total_day() == day) {
-        let done = if d.admitted_id.is_some() { "今日已接纳新居民" } else { "今日审核已结束" };
-        (if report.all_met() { OK } else { WARN }, format!("{done}。现在{gaps}，明日 {start} 重新审核。"))
+        let done = if d.admitted_id.is_some() { lang::tr("ui.hud.new_hearthlings_have_admitted_today") } else { lang::tr("ui.hud.audit_over_today") };
+        (if report.all_met() { OK } else { WARN }, lang::trf("ui.hud.now_tomorrow_reapproval", &[format_args!("{done}"), format_args!("{gaps}"), format_args!("{start}")]))
     } else if world.weather == WeatherKind::Titanstorm {
-        (WARN, format!("泰坦风暴期间暂停移民审核。现在{gaps}。"))
+        (WARN, lang::trf("ui.hud.immigration_suspended_during_storm_titan", &[format_args!("{gaps}")]))
     } else {
         let timing = if hour >= REPORT_HOURS.end || town.last_daily_report_day >= day {
-            format!("明日 {start} 审核")
-        } else if hour < REPORT_HOURS.start { format!("今日 {start} 审核") }
-        else { "等待今日审核结果".to_owned() };
+            lang::trf("ui.hud.tomorrow_audit", &[format_args!("{start}")])
+        } else if hour < REPORT_HOURS.start { lang::trf("ui.hud.today_audit", &[format_args!("{start}")]) }
+        else { lang::tr("ui.hud.waiting_today_s_review").to_owned() };
         (if report.all_met() { OK } else { WARN }, format!("{gaps}，{timing}。"))
     };
     ui.add_space(4.0);
     ui.group(|ui| {
         ui.set_width(ui.available_width().max(1.0));
-        let away_note = if away > 0 { format!("（含外派 {away} 名）") } else { String::new() };
-        ui.colored_label(GOLD, format!("下次居民加入 · 居民名额 {pop_used}/{pop_limit}{away_note}"));
+        let away_note = if away > 0 { lang::trf("ui.hud.s_outsider_hearthlings", &[format_args!("{away}")]) } else { String::new() };
+        ui.colored_label(GOLD, lang::trf("ui.hud.next_time_hearthlings_join_us", &[format_args!("{pop_used}"), format_args!("{pop_limit}"), format_args!("{away_note}")]));
         ui.colored_label(status_color, status_text);
         if report.hearth_bonus > 0 {
-            ui.colored_label(GOLD, format!("炉火为本次移民审核提供额外净值 +{}，合计 {}", report.hearth_bonus, report.net_worth));
+            ui.colored_label(GOLD, lang::trf("ui.hud.fire_provided_additional_net_value", &[format_args!("{}", report.hearth_bonus), format_args!("{}", report.net_worth)]));
         }
     });
     ui.add_space(5.0);
     ui.horizontal_wrapped(|ui| {
         let imm_ready = world.town(owner).daily_report.as_ref().is_some_and(|r| r.pending_decision);
         let imm_lbl = if imm_ready {
-            "每日新闻待查阅".to_string()
+            lang::tr("ui.hud.daily_news_consulted").to_string()
         } else if world.town(owner).daily_report.is_some() {
             t("ui.town.daily_report")
         } else {
-            format!("{} (预览)", t("ui.town.daily_report"))
+            lang::trf("ui.hud.preview", &[format_args!("{}", t("ui.town.daily_report"))])
         };
         if crate::ui_game_skin::skin_button(ui, tex, assets, &imm_lbl, Vec2::new(160.0, 34.0), imm_ready).clicked() {
             if let Some(b) = world.bulletins.iter().find(|b| b.kind == sh_sim::BulletinKind::Immigration && b.visible_for(owner)) {
@@ -258,18 +268,18 @@ pub(super) fn draw(
             let open = world.trader_calls_open(owner);
             let ready = open && stall.stall_cooldown_hours <= 0.0 && world.weather != sh_sim::WeatherKind::Titanstorm;
             let label = if ready { t("ui.town.summon_trader") }
-                else if world.weather == sh_sim::WeatherKind::Titanstorm { "风暴中暂停".to_owned() }
-                else if !open { "等待商路开通".to_owned() }
-                else { format!("冷却 {:.1}h", stall.stall_cooldown_hours) };
+                else if world.weather == sh_sim::WeatherKind::Titanstorm { lang::tr("ui.hud.timeout_storm").to_owned() }
+                else if !open { lang::tr("ui.hud.wait_commercial_open").to_owned() }
+                else { lang::trf("ui.hud.cool_h", &[format_args!("{:.1}", stall.stall_cooldown_hours)]) };
             if crate::ui_game_skin::skin_button(ui, tex, assets, &label, Vec2::new(124.0, 34.0), ready).clicked() && ready {
                 actions.player_commands.push(PlayerCommand::SummonTrader { stall_id: stall.id });
                 actions.clicked_ui = true;
             }
         }
         let city = &world.town(owner).town_progression;
-        for (workers, name) in [(false, "召唤盟军"), (true, "召唤工人")] {
+        for (workers, name) in [(false, lang::tr("ui.hud.call_allies")), (true, lang::tr("ui.hud.call_workers"))] {
             let Some(minutes) = world.ally_cooldown(owner, workers) else { continue };
-            let label = if minutes == 0 { name.to_owned() } else { format!("{name} {}时{}分", minutes / 60, minutes % 60) };
+            let label = if minutes == 0 { name.to_owned() } else { lang::trf("ui.hud.time_min", &[format_args!("{name}"), format_args!("{}", minutes / 60), format_args!("{}", minutes % 60)]) };
             if crate::ui_game_skin::skin_button(ui, tex, assets, &label, Vec2::new(170.0, 34.0), minutes == 0).clicked() && minutes == 0 {
                 actions.player_commands.push(PlayerCommand::SummonAllies { workers });
                 actions.clicked_ui = true;
@@ -277,7 +287,7 @@ pub(super) fn draw(
         }
         if city.tier2_hearth == Some(2) {
             let abandon = city.glory_wave.is_some();
-            let label = if abandon { "放弃荣耀挑战".to_string() } else { format!("荣耀挑战 · 第 {} 级", city.glory_level) };
+            let label = if abandon { lang::tr("ui.hud.abandon_glory_challenge").to_string() } else { lang::trf("ui.hud.glory_challenge_i_don_t", &[format_args!("{}", city.glory_level)]) };
             if city.glory_level <= 511 && crate::ui_game_skin::skin_button(ui, tex, assets, &label, Vec2::new(168.0, 34.0), abandon).clicked() {
                 actions.player_commands.push(PlayerCommand::GloryChallenge { abandon });
                 actions.clicked_ui = true;
@@ -285,9 +295,9 @@ pub(super) fn draw(
         }
         if let Some(wait) = world.reembark_wait(owner) {
             if wait > 0.0 {
-                ui.label(format!("距再出发邀请还有 {:.0} 小时", wait.ceil()));
+                ui.label(lang::trf("ui.hud.we_ll_have_wait_till", &[format_args!("{:.0}", wait.ceil())]));
             } else if let Some(b) = world.reembark_notice(owner) {
-                let label = if b.portrait_path.is_some() { &b.title } else { "组建远征队" };
+                let label = if b.portrait_path.is_some() { &lang::resolve_text(&b.title) } else { lang::tr("ui.hud.set_up_expeditions") };
                 if crate::ui_game_skin::skin_button(ui, tex, assets, label, Vec2::new(146.0, 34.0), false).clicked() {
                     state.open_bulletin(b, world, owner, actions);
                 }
@@ -296,7 +306,7 @@ pub(super) fn draw(
     });
     for trader in world.traders.iter().filter(|t| t.owner == owner && t.remaining_hours > 0.0) {
         ui.horizontal_wrapped(|ui| {
-            if crate::ui_game_skin::skin_button(ui, tex, assets, "访问商队", Vec2::new(114.0, 34.0), false).clicked() {
+            if crate::ui_game_skin::skin_button(ui, tex, assets, lang::tr("ui.hud.visits_business_teams"), Vec2::new(114.0, 34.0), false).clicked() {
                 if let Some(b) = world.bulletins.iter().find(|b| {
                     b.kind == sh_sim::BulletinKind::Shop && b.ref_id == Some(trader.id) && b.visible_for(owner)
                 }) {
@@ -305,21 +315,21 @@ pub(super) fn draw(
                 }
             }
             if trader.opened {
-                ui.label(format!("{}　交易中", trader.shop_name));
+                ui.label(lang::trf("ui.hud.dealing", &[format_args!("{}", trader.shop_name)]));
             } else {
-                ui.label(format!("{}　还停留 {:.1} 小时", trader.shop_name, trader.remaining_hours));
+                ui.label(lang::trf("ui.hud.still_staying_hours", &[format_args!("{}", trader.shop_name), format_args!("{:.1}", trader.remaining_hours)]));
             }
         });
     }
     if let Some(crew) = &state.reembark_recovery {
         ui.horizontal_wrapped(|ui| {
-            let button = crate::ui_game_skin::skin_button(ui, tex, assets, "补存远征档案", Vec2::new(150.0, 34.0), false);
+            let button = crate::ui_game_skin::skin_button(ui, tex, assets, lang::tr("ui.hud.completing_expedition_archives"), Vec2::new(150.0, 34.0), false);
             crate::ui_game_skin::hover_sound(&button, actions);
-            if button.on_hover_text("只保存已派出的队伍，不会重复派人或扣货。").clicked() {
+            if button.on_hover_text(lang::tr("ui.hud.just_keep_teams_have_dispatched")).clicked() {
                 actions.recover_reembark = true;
                 actions.clicked_ui = true;
             }
-            ui.colored_label(GOLD, format!("{} · {} 名队员", crew.origin_town, crew.citizens.len()));
+            ui.colored_label(GOLD, lang::trf("ui.hud.fellas", &[format_args!("{}", crew.origin_town), format_args!("{}", crew.citizens.len())]));
         });
     }
     if let Some(result) = &state.reembark_feedback {
@@ -328,12 +338,12 @@ pub(super) fn draw(
             Err(message) => ui.colored_label(WARN, message),
         };
     }
-    ui.label(format!("本城金币 {}  ·  可在库存页查看物品品质和可用数量", world.shop_gold(owner)));
+    ui.label(lang::trf("ui.hud.city_s_gold_coin_quality", &[format_args!("{}", world.shop_gold(owner))]));
     let rules = world.resources.tonics();
     let avail = world.available_resource_counts(owner);
     if rules.items.iter().any(|t| avail[t.item.0 as usize] > 0) {
         ui.add_space(6.0);
-        ui.label(egui::RichText::new("草药师全城补剂 · 每次使用一瓶，同类补剂刷新时长").strong());
+        ui.label(egui::RichText::new(lang::tr("ui.hud.herbal_pharmacist_s_city_wide")).strong());
         ui.horizontal_wrapped(|ui| {
             for tonic in &rules.items {
                 let count = avail[tonic.item.0 as usize];

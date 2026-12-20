@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::{CampKind, CitizenTask, GameWorld, QuestObjective};
 
 impl crate::TownState {
@@ -45,7 +46,7 @@ impl GameWorld {
             self.enemy_memory.remove(&h.id);
             if let Some(item) = h.carried_loot { cargo.push((h.pos, item)); }
         }
-        let data = self.resources.vanilla.as_ref().expect("清理战役需要营地定义");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns.battle_clean_up_requires_definition");
         for c in self.enemy_camps.extract_if(.., |c| c.owner == owner) {
             if c.has_layout() { c.sync_layout(&mut self.terrain, data, None, false); }
             cargo.extend(c.stolen_loot.into_iter().map(|item| (c.center, item)));

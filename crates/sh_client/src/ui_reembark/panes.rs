@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{CARGO_LIMIT, Cargo, CrewPicker, UiActions, UiTextures, skin};
 use crate::ui_build_designer::{card_clicked, scrolled_since_press};
 use crate::ui_game_skin::{SkinButtonStyle, hover_sound, selection_frame, skin_button_variant};
@@ -29,8 +30,8 @@ fn arrows(
     skin::region(ui, r, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         for (side, (style, icon, help)) in [
-            (SkinButtonStyle::Green, "right", "加入远征队"),
-            (SkinButtonStyle::Red, "left", "移回城镇"),
+            (SkinButtonStyle::Green, "right", lang::tr("ui.reembark.join_expedition")),
+            (SkinButtonStyle::Red, "left", lang::tr("ui.reembark.move_back_town")),
         ].into_iter().enumerate() {
             ui.add_enabled_ui(enabled[side], |ui| {
                 let button = skin_button_variant(ui, tex, assets, "", vec2(47.0, 49.0), style);
@@ -41,8 +42,8 @@ fn arrows(
                 }
                 hover_sound(&button, actions);
                 if button.clicked() { transfer = Some(side); }
-                let reason = if side == 1 { "请先选择要移回的居民或物品" }
-                    else if full { "已达上限，请先从右侧移回一项" } else { "请先在左侧选择一项" };
+                let reason = if side == 1 { lang::tr("ui.reembark.please_choose_hearthlings_objects_moved") }
+                    else if full { lang::tr("ui.reembark.have_reached_limit_please_move") } else { lang::tr("ui.reembark.please_select_one_left") };
                 button.on_hover_text(help).on_disabled_hover_text(reason);
             });
         }
@@ -67,8 +68,8 @@ impl CrewPicker {
         let used = self.citizens.len();
         let mut quick = None;
         for side in 0..2 {
-            let summary = if side == 0 { format!("城镇可用居民 · {} 人", people.len() - used) }
-                else { format!("远征队成员 · {used} / {limit} 人") };
+            let summary = if side == 0 { lang::trf("ui.reembark.available_urban_hearthlings_hearthlings", &[format_args!("{}", people.len() - used)]) }
+                else { lang::trf("ui.reembark.expedition_members_hearthlings", &[format_args!("{used}"), format_args!("{limit}")]) };
             let rect = panel(ui, tex, assets, area, side, &summary);
             skin::region(ui, rect, |ui| {
                 egui::ScrollArea::vertical().id_salt(("crew_members", side)).auto_shrink([false, false]).show_viewport(ui, |ui, view| {
@@ -86,7 +87,7 @@ impl CrewPicker {
                             ui.painter().rect_filled(r, 0.0, Color32::from_white_alpha(28));
                         }
                         let cell = |x, w| Rect::from_min_size(r.min + vec2(x, 0.0), vec2(w, r.height()));
-                        skin::caption(ui, cell(3.0, 55.0), Align2::CENTER_CENTER, &format!("等级 {}", c.job_level), 15.0, GOLD);
+                        skin::caption(ui, cell(3.0, 55.0), Align2::CENTER_CENTER, &lang::trf("ui.reembark.level_2", &[format_args!("{}", c.job_level)]), 15.0, GOLD);
                         skin::picture(ui, tex, assets, world.job_icon(c), cell(60.0, 40.0).shrink2(vec2(0.0, 3.0)));
                         skin::fitted_caption(ui, cell(106.0, r.width() - 231.0), Align2::LEFT_CENTER, &c.name, 20.0, 13.0, Color32::WHITE);
                         for (index, (val, color)) in [(c.mind, Color32::from_rgb(255, 208, 73)),
@@ -102,13 +103,15 @@ impl CrewPicker {
                             self.notice = None;
                             if fast { quick = Some(side); }
                         }
-                        response.on_hover_text(format!("{} · {}  等级 {}", c.name, world.job_label(c), c.job_level));
+                        response.on_hover_text(lang::trf("ui.reembark.level", &[format_args!("{}", c.name),
+                            format_args!("{}", world.job_label(c)),
+                            format_args!("{}", c.job_level)]));
                     }
                 });
             });
         }
         let enabled = [used < limit && self.selected_people[0].is_some(), self.selected_people[1].is_some()];
-        if quick == Some(0) && used >= limit { self.notice = Some(format!("远征队已满，最多可选 {limit} 名居民")); }
+        if quick == Some(0) && used >= limit { self.notice = Some(lang::trf("ui.reembark.expedition_teams_full_top_option", &[format_args!("{limit}")])); }
         if let Some(side) = arrows(ui, tex, assets, area, enabled, used >= limit, actions).or(quick).filter(|&s| enabled[s]) {
             self.notice = None;
             let id = self.selected_people[side].take().unwrap();
@@ -132,11 +135,12 @@ impl CrewPicker {
                 (count > 0).then_some((key, count, total))
             }).collect();
             let summary = if side == 0 {
-                format!("城镇可用物资 · {} 种 · {} 件", entries.len(), entries.iter().map(|e| u64::from(e.1)).sum::<u64>())
-            } else { format!("远征队物资 · {used} / {CARGO_LIMIT} 件") };
+                lang::trf("ui.reembark.materials_available_towns_plant_items", &[format_args!("{}", entries.len()),
+                            format_args!("{}", entries.iter().map(|e| u64::from(e.1)).sum::<u64>())])
+            } else { lang::trf("ui.reembark.expedition_material_items", &[format_args!("{used}"), format_args!("{CARGO_LIMIT}")]) };
             let rect = panel(ui, tex, assets, area, side, &summary);
             if entries.is_empty() {
-                let empty = if side == 0 { "没有其他可携带物资" } else { "可不携带物资出发" };
+                let empty = if side == 0 { lang::tr("ui.reembark.s_other_material_carry") } else { lang::tr("ui.reembark.we_don_t_have_go") };
                 skin::caption(ui, rect, Align2::CENTER_CENTER, empty, 15.0, Color32::LIGHT_GRAY);
                 continue;
             }
@@ -172,8 +176,12 @@ impl CrewPicker {
                                     actions.small_click = true;
                                     if fast { quick = Some(side); }
                                 }
-                                let kind = if side == 0 { "可用" } else { "已装入" };
-                                response.on_hover_text(format!("{name} · {}\n{kind} {count} 件，共 {total} 件", item::description(key.1, None)));
+                                let kind = if side == 0 { lang::tr("ui.reembark.available") } else { lang::tr("ui.reembark.loaded") };
+                                response.on_hover_text(lang::trf("ui.reembark.total_items", &[format_args!("{name}"),
+                                    format_args!("{}", item::description(key.1, None)),
+                                    format_args!("{kind}"),
+                                    format_args!("{count}"),
+                                    format_args!("{total}")]));
                             }
                         }
                     });
@@ -181,7 +189,7 @@ impl CrewPicker {
         }
         let enabled = [used < CARGO_LIMIT && self.selected_goods[0].is_some(), self.selected_goods[1].is_some()];
         if quick == Some(0) && used >= CARGO_LIMIT {
-            self.notice = Some(format!("物资已满，最多携带 {CARGO_LIMIT} 件"));
+            self.notice = Some(lang::trf("ui.reembark.we_re_full_we_re", &[format_args!("{CARGO_LIMIT}")]));
         }
         if let Some(side) = arrows(ui, tex, assets, area, enabled, used >= CARGO_LIMIT, actions).or(quick).filter(|&s| enabled[s]) {
             let key = self.selected_goods[side].as_ref().unwrap();
@@ -203,7 +211,7 @@ fn cargo_icon(ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &Gam
     skin::border(ui, tex, assets, "stonehearth/ui/root/css/images/gui/well2.png", r, [7.0, 11.0, 7.0, 14.0]);
     let name = if key.0 == GOLD_BAG {
         skin::picture(ui, tex, assets, "stonehearth/data/loadouts/images/items/gold.png", r.shrink(6.0));
-        format!("钱袋 · 每袋 {GOLD_PER_BAG} 金")
+        lang::trf("ui.reembark.money_bag_every_bag_kim", &[format_args!("{GOLD_PER_BAG}")])
     } else if let Some(id) = world.resources.find(&key.0)
         .or_else(|| cargo_talisman(&world.resources, &key.0).and_then(|job| world.job_definition(owner, job)?.talisman_resource)) {
         skin::icon(ui, &tex.resource_icon(ui.ctx(), assets, id), r.shrink(5.0), Color32::WHITE);

@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec3, Vec3};
 use sh_assets::vanilla::raids::{Departure, Group, Party, PartyRole};
 use crate::{BulletinKind, GameWorld, MonsterKind};
@@ -7,7 +8,7 @@ use super::{PendingRaid, Raid, SIM_SECONDS_PER_HOUR, Warband};
 //编队最外缘为组中心的偏移加散开半径。
 fn spread(party: &Party) -> i32 {
     party.groups.iter().map(|g| g.offset[0].abs().max(g.offset[1].abs()) + g.radius).max()
-        .expect("袭击编队至少有一组成员")
+        .expect_text("sim.campaigns_raids.s_least_one_group_attack")
 }
 
 //骨架由种群决定，具体属性、掉落和装备按成员的调校模板读取。
@@ -41,27 +42,27 @@ impl GameWorld {
             if pick < p.weight { return Some(p); }
             pick -= p.weight;
         }
-        unreachable!("袭击编队权重总和与候选集一致")
+        unreachable!("{}", lang::tr("sim.campaigns_raids.sum_weight_attack_team_same"))
     }
 
     //手动召袭先检查一批位置，尚未找到入口时和自然袭击一起排队。
     pub(super) fn send_ambient_party(&mut self, owner: u8, tier: usize, manual: Option<String>) {
-        let data = self.resources.vanilla.clone().expect("袭击需要编队数据");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_raids.attack_requires_data_formation");
         let Some(party) = self.choose_ambient(&data.raid_parties.tiers[tier].choices) else {
             if manual.is_some() {
-                self.report_failed_raid(owner, "当前群系或时段没有可出发的队伍。".into());
+                self.report_failed_raid(owner, "i18n(sim.campaigns_raids.teams_current_group_time_frame)".into());
             }
             return;
         };
         let immediate = manual.is_some() && self.campaigns.raid_searches.is_empty();
-        let announcement = manual.map(|metric| format!("本城{metric}，召来第 {} 档袭击", tier + 1));
+        let announcement = manual.map(|metric| lang::message("sim.campaigns_raids.city_called_d_serial_assault", &[format_args!("{metric}"), format_args!("{}", tier + 1)]));
         self.queue_raid_search(owner, Some((tier, party.key.clone())), announcement);
         if immediate { self.advance_raid_search(); }
     }
 
     //仅向发起召袭的玩家报告最终结果，自然袭击仍由首次目击触发警报。
     fn report_failed_raid(&mut self, owner: u8, text: String) {
-        self.push_bulletin_for(owner, BulletinKind::Info, "袭击者无法抵达".into(), text, None, Vec::new());
+        self.push_bulletin_for(owner, BulletinKind::Info, "i18n(sim.campaigns_raids.attackers_t_get)".into(), text, None, Vec::new());
     }
 
     //队伍只抽取一次。多次森林反击分别排队，不能覆盖尚未完成的选址。
@@ -76,12 +77,12 @@ impl GameWorld {
         let queue = &mut self.campaigns.raid_searches;
         let Some(index) = queue.iter().position(|r|
             self.players.iter().any(|p| p.player_id == r.owner && p.online && p.is_camp_placed)) else { return };
-        let mut req = queue.remove(index).expect("选址队伍仍在队列中");
-        let data = self.resources.vanilla.clone().expect("袭击需要编队数据");
+        let mut req = queue.remove(index).expect_text("sim.campaigns_raids.team_still_line");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_raids.attack_requires_data_formation");
         let rules = &data.raid_parties;
         let (party, departure) = if let Some((tier, key)) = &req.party {
             let Some(party) = rules.tiers.get(*tier).and_then(|t| t.choices.iter().find(|p| &p.key == key)) else {
-                log::error!("城镇 {} 的待出发袭击缺少第 {} 档编队 {key}", req.owner, tier + 1);
+                log::error!("{}", lang::trf("sim.campaigns_raids.town_we_ve_got_get", &[format_args!("{}", req.owner), format_args!("{}", tier + 1), format_args!("{key}")]));
                 return;
             };
             (party, rules.departure)
@@ -89,7 +90,7 @@ impl GameWorld {
         if let Some(origin) = req.search.entrance(self, req.owner, party.distance, spread(party))
             && let Some((wave, pos)) = self.deploy_ambient_party(req.owner, party, origin, req.announcement.is_some(), departure) {
             if let Some(text) = req.announcement {
-                self.announce_raid(req.owner, wave, None, "敌袭警报".into(), text, pos);
+                self.announce_raid(req.owner, wave, None, "i18n(sim.campaigns_raids.contact_alert)".into(), text, pos);
             }
             return;
         }
@@ -98,9 +99,9 @@ impl GameWorld {
         } else if req.announcement.is_some() {
             let [near, far] = party.distance;
             self.report_failed_raid(req.owner,
-                format!("领地外 {near} 至 {far} 格内没有适合整队集结并通往本城的空地。"));
+                lang::message("sim.campaigns_raids.out_territory_gane_doesn_t", &[format_args!("{near}"), format_args!("{far}")]));
         } else {
-            log::debug!("城镇 {} 未找到可供 {} 进攻的连通地面", req.owner, party.key);
+            log::debug!("{}", lang::trf("sim.campaigns_raids.town_found_ground_connected_attack", &[format_args!("{}", req.owner), format_args!("{}", party.key)]));
         }
     }
 
@@ -112,7 +113,7 @@ impl GameWorld {
         let run = self.town(owner).raid_runs.get(&party.key).copied().unwrap_or(0) + 1;
         let (wave, _) = self.form_encounter(owner, origin, &party.groups, run, &[])?;
         let center = (origin.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array();
-        let data = self.resources.vanilla.as_ref().expect("袭击需要战役数据");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns_raids.attack_requires_battle_data");
         let mut band = Warband::new(owner, wave, destination, self.sim_time, &data.tribute.aftermath.invasion);
         if manual { band.reveal(); }
         self.campaigns.raiders.push(Raid {
@@ -159,7 +160,7 @@ impl GameWorld {
         let center = (origin.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array();
         let start = self.hostiles.len();
         let wave = self.spawn_town_squad(Some(owner), center, &squad, squad.len());
-        let data = self.resources.vanilla.as_ref().expect("野外队伍需要怪物模板");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns_raids.field_team_needs_monster_template");
         for (h, (pos, group)) in self.hostiles[start..].iter_mut().zip(members) {
             let key = &group.template;
             h.guard = group.leash.map(|leash| crate::combat::Guard { leash, leave: None });

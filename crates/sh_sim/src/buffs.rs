@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 mod arrows;
 mod rebuke;
 
@@ -59,49 +60,49 @@ impl BuffKind {
     //人物状态栏与城镇面板共用短名称。
     pub fn label(self) -> &'static str {
         match self {
-            Self::StrengthTonic => "力量药剂",
-            Self::StaminaTonic => "耐力药剂",
-            Self::CourageTonic => "勇气药剂",
-            Self::EnergyTonic => "活力药剂",
-            Self::Potion(_) => "药水",
-            Self::ClericMinorMuscleAura => "牧师初级力量光环",
-            Self::ClericMajorMuscleAura => "牧师强效力量光环",
-            Self::ClericHealing(_) => "治疗光环",
-            Self::Guest(..) => "来客的恶作剧",
-            Self::Weakening(_) => "虚弱光环",
-            Self::Rebuke(_) => "斥责",
-            Self::KnightCourageAura => "骑士勇气光环",
-            Self::KnightTaunted => "被骑士嘲讽",
-            Self::FireArrowDot => "火焰箭灼烧",
-            Self::CrippledSlow => "减速箭",
-            Self::TrapSlow(_) => "陷阱减速",
-            Self::ShepherdSolitary => "与自然独处",
-            Self::WeatherChill => "寒风失温",
-            Self::Lucky => "幸运日",
-            Self::Lightning => "遭遇雷击",
-            Self::TitanWave => "被腐化浪潮击中",
-            Self::Sandstorm => "被沙尘暴击中",
-            Self::TownAlertCourage => "城镇警戒鼓舞",
-            Self::AlertReady => "城镇警戒 · 勇气提升",
-            Self::DeityBlessing(_) => "神龛赐福",
-            Self::WolfBlessing(_) => "苍狼神龛赐福",
-            Self::AmberstoneVisit => "琥珀石访学",
-            Self::Cheer(CheerDay::Peasant) => "劳作日",
-            Self::Cheer(CheerDay::Racing) => "竞速日",
-            Self::Cheer(CheerDay::Health) => "康复日",
-            Self::Cheer(CheerDay::Hero) => "英雄日",
-            Self::Cheer(CheerDay::Wisdom) => "智慧日",
-            Self::Cheer(CheerDay::Muse) => "灵感日",
-            Self::Cheer(CheerDay::Jungle) => "繁茂日",
-            Self::Cheer(CheerDay::Fast) => "斋戒日",
-            Self::Cheer(CheerDay::Vigil) => "守夜日",
-            Self::Cheer(CheerDay::Poultry) => "波约日",
-            Self::Furious => "怒火中烧",
-            Self::Winded => "气喘吁吁",
-            Self::Stenched => "身有异味",
-            Self::MinorStench => "轻微异味",
-            Self::Groggy => "睡眼惺忪",
-            Self::UndeadInfection => "亡灵感染 · 无法依靠意志力自然回血",
+            Self::StrengthTonic => lang::tr("sim.buffs.power_medicine"),
+            Self::StaminaTonic => lang::tr("sim.buffs.resistants"),
+            Self::CourageTonic => lang::tr("sim.buffs.courage_medicine"),
+            Self::EnergyTonic => lang::tr("sim.buffs.vibrant"),
+            Self::Potion(_) => lang::tr("sim.buffs.potion"),
+            Self::ClericMinorMuscleAura => lang::tr("sim.buffs.primary_power_halo_pastors"),
+            Self::ClericMajorMuscleAura => lang::tr("sim.buffs.priest_s_power_radiant"),
+            Self::ClericHealing(_) => lang::tr("sim.buffs.treatment_halo"),
+            Self::Guest(..) => lang::tr("sim.buffs.guests_pranks"),
+            Self::Weakening(_) => lang::tr("sim.buffs.weak_halo"),
+            Self::Rebuke(_) => lang::tr("sim.buffs.reprisal"),
+            Self::KnightCourageAura => lang::tr("sim.buffs.knight_courage"),
+            Self::KnightTaunted => lang::tr("sim.buffs.knights"),
+            Self::FireArrowDot => lang::tr("sim.buffs.fire_arrows_burning"),
+            Self::CrippledSlow => lang::tr("sim.buffs.slow_arrows"),
+            Self::TrapSlow(_) => lang::tr("sim.buffs.trap_slows_down"),
+            Self::ShepherdSolitary => lang::tr("sim.buffs.alone_nature"),
+            Self::WeatherChill => lang::tr("sim.buffs.s_cold_wind"),
+            Self::Lucky => lang::tr("sim.buffs.lucky_day"),
+            Self::Lightning => lang::tr("sim.buffs.s_lightning_strike"),
+            Self::TitanWave => lang::tr("sim.buffs.hit_wave_corruption"),
+            Self::Sandstorm => lang::tr("sim.buffs.hit_sandstorm"),
+            Self::TownAlertCourage => lang::tr("sim.buffs.city_alert_encouraging"),
+            Self::AlertReady => lang::tr("sim.buffs.town_defense_alert_courage_rises"),
+            Self::DeityBlessing(_) => lang::tr("sim.buffs.god_bless"),
+            Self::WolfBlessing(_) => lang::tr("sim.buffs.blessed_wolf"),
+            Self::AmberstoneVisit => lang::tr("sim.buffs.amber_stone_visiting_school"),
+            Self::Cheer(CheerDay::Peasant) => lang::tr("sim.buffs.workday"),
+            Self::Cheer(CheerDay::Racing) => lang::tr("sim.buffs.race_day"),
+            Self::Cheer(CheerDay::Health) => lang::tr("sim.buffs.day_rehabilitation"),
+            Self::Cheer(CheerDay::Hero) => lang::tr("sim.buffs.hero_day"),
+            Self::Cheer(CheerDay::Wisdom) => lang::tr("sim.buffs.smart_day"),
+            Self::Cheer(CheerDay::Muse) => lang::tr("sim.buffs.imam_day"),
+            Self::Cheer(CheerDay::Jungle) => lang::tr("sim.buffs.day_full"),
+            Self::Cheer(CheerDay::Fast) => lang::tr("sim.buffs.ramadan_day"),
+            Self::Cheer(CheerDay::Vigil) => lang::tr("sim.buffs.night_watch"),
+            Self::Cheer(CheerDay::Poultry) => lang::tr("sim.buffs.boyoshi"),
+            Self::Furious => lang::tr("sim.buffs.burning_anger"),
+            Self::Winded => lang::tr("sim.buffs.panting"),
+            Self::Stenched => lang::tr("sim.buffs.smells_different"),
+            Self::MinorStench => lang::tr("sim.buffs.s_slight_smell"),
+            Self::Groggy => lang::tr("sim.buffs.sleeping_eyes"),
+            Self::UndeadInfection => lang::tr("sim.buffs.spirit_death_we_t_rely"),
         }
     }
 }
@@ -121,36 +122,48 @@ impl ActiveBuff {
     pub fn status_label(&self, resources: &sh_assets::defs::ResourceCatalog) -> String {
         match self.kind {
             BuffKind::Potion(item) => format!("{} × {}", resources.get(item).display_name, self.stacks),
-            BuffKind::Guest(id, _) => resources.encounters.guest_effects[id as usize].label.clone(),
+            BuffKind::Guest(id, _) => lang::resolve_text(&resources.encounters.guest_effects[id as usize].label),
             BuffKind::Rebuke(item) => {
                 let effect = resources.get(item).meta.equipment.as_ref().unwrap().rebuke.as_ref().unwrap();
-                format!("斥责 {} · 勇气 {:.0}% · 受治疗 {:.0}%", effect.rank, effect.courage * 100.0, effect.healing * 100.0)
+                lang::trf("sim.buffs.reprisal_courage_treatment", &[format_args!("{}", effect.rank),
+                            format_args!("{:.0}", effect.courage * 100.0),
+                            format_args!("{:.0}", effect.healing * 100.0)])
             }
             BuffKind::Weakening(id) => {
                 let speed = resources.vanilla.as_ref().unwrap().jobs.weaknesses[&id].speed * self.stacks as f32;
-                format!("虚弱 × {} · 攻击力剩余 {:.0}% · 移速 {speed:+}", self.stacks, self.attribute_bonus.powi(self.stacks as i32) * 100.0)
+                lang::trf("sim.buffs.weakness_we_ve_got_spare", &[format_args!("{}", self.stacks),
+                            format_args!("{:.0}", self.attribute_bonus.powi(self.stacks as i32) * 100.0),
+                            format_args!("{speed:+}")])
             }
             BuffKind::FireArrowDot => {
-                let a = &resources.vanilla.as_ref().expect("灼烧需要箭袋定义").constants.archery.arrows;
-                format!("{} · 每 {} 分钟损失 {} 点生命", self.kind.label(), a.pulse_minutes, a.pulse_damage)
+                let a = &resources.vanilla.as_ref().expect_text("sim.buffs.burning_requires_arrow_bag_definition").constants.archery.arrows;
+                lang::trf("sim.buffs.every_minute_loss_little_life", &[format_args!("{}", self.kind.label()),
+                            format_args!("{}", a.pulse_minutes),
+                            format_args!("{}", a.pulse_damage)])
             }
             BuffKind::TrapSlow(_) if self.attribute_bonus != 0.0 =>
-                format!("{} · 移速变为原来的 {:.0}% · 承伤 {:+.0}%", self.kind.label(),
-                    self.slow_factor(resources) * 100.0, self.attribute_bonus * 100.0),
+                lang::trf("sim.buffs.quicken_original_wounded", &[format_args!("{}", self.kind.label()),
+                            format_args!("{:.0}", self.slow_factor(resources) * 100.0),
+                            format_args!("{:+.0}", self.attribute_bonus * 100.0)]),
             BuffKind::CrippledSlow | BuffKind::TrapSlow(_) =>
-                format!("{} · 移速变为原来的 {:.0}%", self.kind.label(), self.slow_factor(resources) * 100.0),
+                lang::trf("sim.buffs.quicken_original", &[format_args!("{}", self.kind.label()),
+                            format_args!("{:.0}", self.slow_factor(resources) * 100.0)]),
             BuffKind::AmberstoneVisit => {
-                let visit = &resources.vanilla.as_ref().expect("访学需要氏族定义").amberstone.visit;
-                format!("{} · 灵感 {:+}，勤勉 {:+}，同情心 {:+}", self.kind.label(),
-                    visit.inspiration, visit.diligence, visit.compassion)
+                let visit = &resources.vanilla.as_ref().expect_text("sim.buffs.visiting_schools_need_clan_definition").amberstone.visit;
+                lang::trf("sim.buffs.inspired_courage_compassion", &[format_args!("{}", self.kind.label()),
+                            format_args!("{:+}", visit.inspiration),
+                            format_args!("{:+}", visit.diligence),
+                            format_args!("{:+}", visit.compassion)])
             }
-            BuffKind::TownAlertCourage => format!("{} · {} 层 · 勇气 ×{:.2}", self.kind.label(), self.stacks, self.attribute_bonus),
-            BuffKind::AlertReady => format!("城镇警戒 · 勇气 {:+}", self.attribute_bonus),
-            BuffKind::KnightCourageAura => format!("{} · 勇气 {:+}", self.kind.label(), self.attribute_bonus),
+            BuffKind::TownAlertCourage => lang::trf("sim.buffs.levels_courage", &[format_args!("{}", self.kind.label()),
+                format_args!("{}", self.stacks),
+                format_args!("{:.2}", self.attribute_bonus)]),
+            BuffKind::AlertReady => lang::trf("sim.buffs.town_defense_alert_courage", &[format_args!("{:+}", self.attribute_bonus)]),
+            BuffKind::KnightCourageAura => lang::trf("sim.buffs.courage", &[format_args!("{}", self.kind.label()), format_args!("{:+}", self.attribute_bonus)]),
             BuffKind::Furious | BuffKind::Winded =>
-                format!("{} · 武器伤害 {:+.0}%", self.kind.label(), self.attribute_bonus * 100.0),
+                lang::trf("sim.buffs.weapons_injuries", &[format_args!("{}", self.kind.label()), format_args!("{:+.0}", self.attribute_bonus * 100.0)]),
             BuffKind::ClericMinorMuscleAura | BuffKind::ClericMajorMuscleAura =>
-                format!("{} · 肌力 {:+}", self.kind.label(), self.attribute_bonus),
+                lang::trf("sim.buffs.fiber", &[format_args!("{}", self.kind.label()), format_args!("{:+}", self.attribute_bonus)]),
             _ => self.kind.label().to_owned(),
         }
     }
@@ -158,10 +171,10 @@ impl ActiveBuff {
     //箭袋与机关可以同时减速，每个图标显示自身的倍率。
     fn slow_factor(&self, resources: &ResourceCatalog) -> f32 {
         match self.kind {
-            BuffKind::CrippledSlow => resources.vanilla.as_ref().expect("减速需要箭袋定义").constants.archery.arrows.speed_multiplier,
+            BuffKind::CrippledSlow => resources.vanilla.as_ref().expect_text("sim.buffs.slow_down_requires_arrow_bag").constants.archery.arrows.speed_multiplier,
             BuffKind::TrapSlow(item) => resources.get(item).meta.siege_gizmo.as_ref().and_then(|spec| spec.trap.as_ref())
-                .expect("陷阱状态需要对应物品的减速定义").speed,
-            _ => unreachable!("只有减速箭和机关使用减速倍率"),
+                .expect_text("sim.buffs.state_trap_requires_definition_speed").speed,
+            _ => unreachable!("{}", lang::tr("sim.buffs.only_slow_arrows_machine_use")),
         }
     }
 
@@ -187,7 +200,7 @@ impl ActiveBuff {
         }
         //只有自然到期才进入疲惫，保留本步越过到期时刻的时间。
         if self.kind == BuffKind::Furious && self.remaining_secs <= 0.0 {
-            let rules = resources.vanilla.as_ref().expect("暴脾气需要受击状态定义").constants.battle.hothead;
+            let rules = resources.vanilla.as_ref().expect_text("sim.buffs.temper_needs_defined_state_attack").constants.battle.hothead;
             self.kind = BuffKind::Winded;
             self.remaining_secs += rules.winded_hours * crate::calendar::SIM_SECONDS_PER_HOUR;
             self.attribute_bonus = rules.winded_damage;
@@ -358,7 +371,7 @@ impl BuffSet {
     //音轨、爆发粒子和循环火光共用模拟时间，客机中途加入时从当前进度播放。
     pub fn furious_elapsed(&self, resources: &ResourceCatalog) -> Option<f32> {
         let active = self.active.iter().find(|b| b.kind == BuffKind::Furious)?;
-        let rules = resources.vanilla.as_ref().expect("暴脾气需要受击状态定义").constants.battle.hothead;
+        let rules = resources.vanilla.as_ref().expect_text("sim.buffs.temper_needs_defined_state_attack").constants.battle.hothead;
         Some((rules.furious_hours * crate::calendar::SIM_SECONDS_PER_HOUR - active.remaining_secs).max(0.0))
     }
 

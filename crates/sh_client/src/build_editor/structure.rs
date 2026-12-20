@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, HashSet};
 use glam::{IVec2, IVec3};
 use sh_assets::{AssetDatabase, building_template::{BrushCache, BuildVoxelKind as Kind}};
@@ -8,15 +9,15 @@ use super::layout::Wall;
 impl BuildingDraft {
     //分墙光标和实际落柱一起检查两侧宽度及整根柱子的空间。
     pub fn split_target(&self, hit: IVec3) -> Result<(usize, IVec3), &'static str> {
-        let i = self.wall_index(hit, IVec3::ZERO).ok_or("请点选房间直墙")?;
+        let i = self.wall_index(hit, IVec3::ZERO).ok_or(lang::tr("client.build_editor.please_select_flat_wall"))?;
         let w = &self.layout.walls[i];
-        if w.free { return Err("分段需要带楼板的房间墙体"); }
+        if w.free { return Err(lang::tr("client.build_editor.we_need_wall_room_floor")); }
         let foot = hit.with_y(w.a.y);
         if (foot - w.a).element_sum() < 2 || (w.b - foot).element_sum() < 2 {
-            return Err("分段柱两侧都要留出墙面");
+            return Err(lang::tr("client.build_editor.keep_wall_both_sides_column"));
         }
         if (0..w.height).any(|y| self.voxels.get(&(foot + IVec3::Y * y)).is_none_or(|v| v.kind != Kind::Wall)) {
-            return Err("不能从门窗洞口穿过");
+            return Err(lang::tr("client.build_editor.t_go_through_door_window"));
         }
         Ok((i, foot))
     }
@@ -41,7 +42,7 @@ impl BuildingDraft {
         }
         self.layout.walls.push(right);
         self.mesh_dirty = true;
-        Ok("墙体已分段，可分别调整两侧的墙高和位置")
+        Ok(lang::tr("client.build_editor.walls_organized_so_they_adjusted"))
     }
 
     //直拖墙面只取法线方向的距离，拖楼板和独立墙则平移整个构件。
@@ -49,9 +50,9 @@ impl BuildingDraft {
                           assets: &AssetDatabase, cache: &mut BrushCache)
         -> Result<&'static str, &'static str>
     {
-        let v = self.voxels.get(&hit).ok_or("没有选中可移动的结构")?;
-        if self.mixed_wall_selection() { return Err("整件与单独墙段只能共同换材质，请选整间房再移动"); }
-        if self.selected_walls.len() > 1 { return Err("请只选一段墙进行推拉"); }
+        let v = self.voxels.get(&hit).ok_or(lang::tr("client.build_editor.moving_structure_selected"))?;
+        if self.mixed_wall_selection() { return Err(lang::tr("client.build_editor.entire_section_wall_only_replaced")); }
+        if self.selected_walls.len() > 1 { return Err(lang::tr("client.build_editor.please_pick_only_one_wall")); }
         if let Some(&i) = self.selected_walls.iter().find(|&&i| self.layout.walls[i].contains(hit))
             && !self.layout.walls[i].free {
             return self.push_wall(i, delta, shift, terrain, assets, cache);
@@ -67,13 +68,13 @@ impl BuildingDraft {
             let p = w.a + w.step() * x + dir.min(IVec3::ZERO);
             for n in 0..amount.abs() {
                 let q = p + dir * n;
-                if self.layout.tiles.get(&q).copied() != from { return Err("墙段不能穿过其他房间或楼板边界"); }
+                if self.layout.tiles.get(&q).copied() != from { return Err(lang::tr("client.build_editor.walls_t_go_through_other")); }
                 if let Some(id) = to { next.layout.tiles.insert(q, id); } else { next.layout.tiles.remove(&q); }
             }
             if let Some(id) = from && (amount.abs()..amount.abs() + 2).any(|n|
                 self.layout.tiles.get(&(p + dir * n)) != Some(&id))
             {
-                return Err("两面墙之间至少要留一格室内空间");
+                return Err(lang::tr("client.build_editor.s_least_one_room_between"));
             }
         }
         Ok(())
@@ -113,10 +114,10 @@ impl BuildingDraft {
     {
         let w = &self.layout.walls[i];
         let amount = w.normal.dot(delta);
-        if amount == 0 { return Err("沿垂直于墙面的方向拖动"); }
+        if amount == 0 { return Err(lang::tr("client.build_editor.drag_direction_vertically_over_wall")); }
         let offset = w.normal * amount;
         let moved = w.shifted(offset);
-        if moved.a.min_element() < 0 || !terrain.in_bounds(moved.b.x, moved.b.y, moved.b.z) { return Err("移动后墙体会越出地图"); }
+        if moved.a.min_element() < 0 || !terrain.in_bounds(moved.b.x, moved.b.y, moved.b.z) { return Err(lang::tr("client.build_editor.move_back_wall_get_out")); }
         let mut next = self.snapshot();
         self.sweep(&mut next, w, amount)?;
         let mut movers = self.supported_parts(w.owner, |p| w.contains(p), shift, None);
@@ -132,20 +133,20 @@ impl BuildingDraft {
             } else {
                 let depth = (p - w.a).dot(w.normal);
                 if (amount.min(0)..=amount.max(0)).contains(&depth) && w.contains(p - w.normal * depth) {
-                    return Err("请先移开墙面扫过的家具或配件");
+                    return Err(lang::tr("client.build_editor.please_remove_furniture_accessories_have"));
                 }
             }
         }
         self.move_eaves(&mut next, w, offset, &movers)?;
         self.translate_parts(&mut next, &movers, offset, assets, cache)?;
         let index = next.layout.walls.iter().position(|wall| wall.owner == w.owner && wall.a == w.a && wall.b == w.b)
-            .ok_or("推拉时原墙已失去支撑")?;
+            .ok_or(lang::tr("client.build_editor.walls_longer_supported_when_push"))?;
         next.layout.walls[index] = moved.clone();
         let mut next_id = super::room_split::next_structure_id(self, &next);
         let mut origins = HashMap::new();
         next.layout.split_disconnected(w.a.y, &mut next_id, &mut origins);
         next.layout.outline_with_origins(w.a.y, &moved, &origins);
-        let floor = self.voxels.get(&(w.a - IVec3::Y)).ok_or("推拉墙体需要完整的边缘楼板")?;
+        let floor = self.voxels.get(&(w.a - IVec3::Y)).ok_or(lang::tr("client.build_editor.pushing_wall_requires_complete_edge"))?;
         self.rebuild_floors_with_origins(&mut next, w.a.y, &floor.brush, &origins, assets, cache)?;
         self.rebuild_walls_with_origins(&mut next, w.a.y, Some((w, offset)), &origins, assets, cache)?;
         let selected = next.layout.walls.iter().position(|v| v.contains(moved.a) && v.contains(moved.b));
@@ -163,8 +164,8 @@ impl BuildingDraft {
         let shared = w.peer.is_some();
         self.finish_part_edit(next, selected_id, terrain, assets, cache)?;
         self.selected_walls.extend(selected);
-        Ok(if shared { "已同步调整隔墙两侧的房间" }
-            else if movers.is_empty() { "墙段、门窗、楼板和屋顶已调整" }
-            else { "已移动墙段和它支撑的结构" })
+        Ok(if shared { lang::tr("client.build_editor.synchronize_rooms_both_sides_wall") }
+            else if movers.is_empty() { lang::tr("client.build_editor.walls_doors_windows_floors_roofs") }
+            else { lang::tr("client.build_editor.walls_have_moved_structures_supports") })
     }
 }

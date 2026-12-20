@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -41,17 +42,17 @@ impl HotheadRules {
     fn read(vfs: &ModVfs, registry: &ModRegistry) -> Result<Self> {
         let definition = registry.load_merged_json(vfs, Self::TRAIT)?;
         let on_hit = definition["data"]["on_hit_buff"].as_str()
-            .ok_or_else(|| AssetError::Definition(format!("{} 缺少受击效果 on_hit_buff", Self::TRAIT)))?;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_impact_hit_buff", &[format_args!("{}", Self::TRAIT)])))?;
         let furious = registry.load_merged_json(vfs, on_hit)?;
         let cooldown = furious["cooldown_buff"].as_str()
-            .ok_or_else(|| AssetError::Definition(format!("{on_hit} 缺少冷却效果 cooldown_buff")))?;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_cooling_effect", &[format_args!("{on_hit}")])))?;
         let winded = registry.load_merged_json(vfs, cooldown)?;
         let values = |uri: &str, effect: &Value| -> Result<(f32, f32)> {
             let hours = effect["duration"].as_str().and_then(crate::vanilla::constants::parse_duration_hours)
                 .filter(|h| h.is_finite() && *h > 0.0)
-                .ok_or_else(|| AssetError::Definition(format!("{uri} 的持续时间无效")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.invalid_duration", &[format_args!("{uri}")])))?;
             let damage = parse_modifier(&effect["modifiers"], uri, "multiplicative_dmg_modifier", "add")?
-                .ok_or_else(|| AssetError::Definition(format!("{uri} 缺少武器伤害修正")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.amendments_injuries_due_lack_weapons", &[format_args!("{uri}")])))?;
             Ok((hours, damage))
         };
         let (furious_hours, furious_damage) = values(on_hit, &furious)?;
@@ -81,7 +82,7 @@ impl BattleItem {
         let healing = if let Some(info) = data.get("stonehearth:combat:healing_data") {
             let positive = |field: &Value, key: &str| field[key].as_f64().map(|n| n as f32)
                 .filter(|n| n.is_finite() && *n > 0.0)
-                .ok_or_else(|| AssetError::Definition(format!("治疗装备的 {key} 必须是正有限数")));
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.therapeutic_equipment_positive", &[format_args!("{key}")])));
             Some(HealingItem { amount: positive(info, "base_healing")?, range: positive(weapon, "range")? })
         } else { None };
         let ranged = weapon.get("projectile_speed").is_some();
@@ -131,31 +132,31 @@ impl BattleRules {
     //肌力先按属性常量计算，再与职业对基础伤害的加成合并。
     pub(crate) fn read(vfs: &ModVfs, registry: &ModRegistry, constants: &Value, human: &Value, monster: &Value) -> Result<Self> {
         let number = |data: &Value, key: &str| data[key].as_f64().map(|v| v as f32)
-            .filter(|v| v.is_finite()).ok_or_else(|| AssetError::Definition(format!("缺少有效的战斗参数 {key}")));
+            .filter(|v| v.is_finite()).ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_effective_combat_parameters", &[format_args!("{key}")])));
         let distance_sq = |key: &str| {
             let n = number(&constants["combat"], key)?;
             if n <= 0.0 || !(n * n).is_finite() {
-                return Err(AssetError::Definition(format!("{key} 必须是有效的正距离")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.valid_straight_distance", &[format_args!("{key}")])));
             }
             Ok(n * n)
         };
         let join_combat_sq = distance_sq("JOIN_COMBAT_DISTANCE")?;
         let join_stop_sq = distance_sq("JOIN_COMBAT_STOP_DISTANCE")?;
         if join_stop_sq > join_combat_sq {
-            return Err(AssetError::Definition("支援停步距离不能大于出发距离".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.support_stop_distance_cannot_greater").into()));
         }
         let attack_recovery = number(&constants["combat"], "GLOBAL_ATTACK_RECOVERY_MS")? / 1000.0;
         let town_threat_threshold = number(&constants["combat"], "TOWN_THREAT_THRESHOLD")?;
         let threat_escaped_seconds = number(&constants["combat"], "THREAT_ESCAPED_MS")? / 1000.0;
         if town_threat_threshold < 0.0 || threat_escaped_seconds < 0.0 {
-            return Err(AssetError::Definition("城镇交战威胁阈值和脱离视野等待时间不能为负数".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.urban_engagement_threat_threshold_waiting").into()));
         }
         let kite_margin = number(&constants["combat"], "KITE_RANGE_MARGIN")?;
         if attack_recovery < 0.0 || kite_margin < 0.0 {
-            return Err(AssetError::Definition("攻击恢复时间和后撤预留距离不能为负数".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.time_recovery_attack_distance_reserved").into()));
         }
         let visibility = |key: &str| constants["terrain"][key].as_u64().and_then(|n| u16::try_from(n).ok())
-            .filter(|&n| n > 0).ok_or_else(|| AssetError::Definition(format!("地形视野的 {key} 必须是正整数")));
+            .filter(|&n| n > 0).ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_landscape_view_positive", &[format_args!("{key}")])));
         Ok(Self {
             panic: super::PanicRules::read(vfs, registry, &constants["combat"], human)?,
             alert: super::AlertRules::read(vfs, registry, &constants["combat"])?,
@@ -164,25 +165,25 @@ impl BattleRules {
             muscle_factor: number(&constants["attribute_effects"], "MUSCLE_MELEE_MULTIPLIER")?,
             muscle_base: number(&constants["attribute_effects"], "MUSCLE_MELEE_MULTIPLIER_BASE")?,
             human_reach: number(&human["entity_data"], "stonehearth:entity_reach")?,
-            sight_sq: Self::sight(human, "居民")?.powi(2),
+            sight_sq: Self::sight(human, lang::tr("assets.vanilla.citizens"))?.powi(2),
             terrain_sight: f32::from(visibility("SIGHT_RADIUS")?),
             camp_vision_padding: visibility("CAMP_VISION_PADDING")?,
             visibility_step: visibility("VISIBILITY_STEP")?,
             visibility_minutes: visibility("VISIBILITY_REFRESH_MINUTES")?,
-            monster_sight: Self::sight(monster, "怪物")?,
+            monster_sight: Self::sight(monster, lang::tr("assets.vanilla.monster"))?,
             defense_radius: constants["combat"]["PARTY_DEFENSE_RADIUS"].as_u64()
                 .and_then(|n| i32::try_from(n).ok()).filter(|n| *n > 0)
-                .ok_or_else(|| AssetError::Definition("PARTY_DEFENSE_RADIUS 必须是正整数".into()))?,
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.party_defense_radius_must_positive").into()))?,
             formation_spacing: constants["patrolling"]["SPACING"].as_u64()
                 .and_then(|n| i32::try_from(n).ok()).filter(|n| *n > 0)
-                .ok_or_else(|| AssetError::Definition("patrolling.SPACING 必须是正整数".into()))?,
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.must_positive_integer").into()))?,
             arrival_sq: distance_sq("PARTY_ARRIVAL_DISTANCE")?,
             join_combat_sq,
             join_stop_sq,
             min_menace: number(&constants["combat"], "MIN_MENACE_FOR_COMBAT")?,
             retaliation_seconds: constants["combat"]["RETALIATION_WINDOW_MS"].as_u64()
                 .filter(|n| *n > 0)
-                .ok_or_else(|| AssetError::Definition("RETALIATION_WINDOW_MS 必须是正整数".into()))? as f32 / 1000.0,
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.retaliation_window_ms_must_positive").into()))? as f32 / 1000.0,
         })
     }
 
@@ -196,7 +197,7 @@ impl BattleRules {
     pub(crate) fn sight(entity: &Value, name: &str) -> Result<f32> {
         entity.pointer("/components/sensor_list/sensors/sight/radius")
             .and_then(Value::as_f64).map(|n| n as f32).filter(|n| *n > 0.0 && (n * n).is_finite())
-            .ok_or_else(|| AssetError::Definition(format!("{name} 缺少有效的视野半径 sight.radius")))
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_valid_field_view_radius", &[format_args!("{name}")])))
     }
 }
 
@@ -229,7 +230,7 @@ impl BattleBenefits {
     //同一等级里可能有同名天赋，用增益的完整标识关联替换关系。
     pub(super) fn apply(&mut self, registry: &ModRegistry, vfs: &ModVfs, perk: &Value) -> Result<()> {
         let uri = |key: &str| perk[key].as_str().ok_or_else(||
-            AssetError::Definition(format!("战斗天赋 {} 缺少 {key}", perk["id"])));
+            AssetError::Definition(lang::trf("assets.vanilla.s_combat_gift_missing", &[format_args!("{}", perk["id"]), format_args!("{key}")])));
         let chained = perk["type"] == "apply_chained_buff";
         if chained {
             let last = uri("last_buff")?;
@@ -241,10 +242,10 @@ impl BattleBenefits {
         if doc["script"] == "stonehearth:buff_scripts:aura" {
             let info = &doc["script_info"];
             let effect = info["aura_buff"].as_str().ok_or_else(||
-                AssetError::Definition(format!("勇气光环 {name} 缺少 aura_buff")))?;
+                AssetError::Definition(lang::trf("assets.vanilla.courage_missing_aura_buff", &[format_args!("{name}")])))?;
             let buff = registry.load_merged_json(vfs, effect)?;
             let amount = parse_modifier(&buff["modifiers"], effect, "courage", "add")?
-                .ok_or_else(|| AssetError::Definition(format!("勇气光环 {effect} 缺少 courage.add")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.courage_missing_source_add", &[format_args!("{effect}")])))?;
             self.aura = Some(JobAura::read(name, info, effect, &buff, amount, chained)?);
         }
         Ok(())

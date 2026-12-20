@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::vanilla::traits_thoughts::TraitsAndThoughtsCatalog as Catalog;
 
 use crate::ecology::WeatherKind;
@@ -21,7 +22,7 @@ impl Citizen {
 pub(crate) fn refresh_vocation(c: &mut Citizen, catalog: Option<&Catalog>) {
     if c.has_passion_for_current_job() {
         if !c.thoughts.iter().any(|t| t.key == LOVES_JOB) {
-            add_vanilla_thought(c, catalog, LOVES_JOB, "热爱自己的职业", 8, f32::MAX);
+            add_vanilla_thought(c, catalog, LOVES_JOB, lang::tr("sim.world_gameplay.love_career"), 8, f32::MAX);
         }
     } else {
         c.thoughts.retain(|t| t.key != LOVES_JOB);
@@ -29,7 +30,7 @@ pub(crate) fn refresh_vocation(c: &mut Citizen, catalog: Option<&Catalog>) {
     if c.has_trait_uri("stonehearth:traits:heart_of_a_crafter")
         && !c.thoughts.iter().any(|t| matches!(t.key.as_str(), IDLE | FRUITFUL))
     {
-        add_vanilla_thought(c, catalog, IDLE, "好久没有亲手做东西了", -4, f32::MAX);
+        add_vanilla_thought(c, catalog, IDLE, lang::tr("sim.world_gameplay.s_long_time_since_i"), -4, f32::MAX);
     }
 }
 
@@ -39,7 +40,7 @@ pub(crate) fn crafted(world: &mut GameWorld, i: usize) {
     if c.has_trait_uri("stonehearth:traits:heart_of_a_crafter") {
         let catalog = world.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
         c.thoughts.retain(|t| t.key != IDLE);
-        add_vanilla_thought(c, catalog, FRUITFUL, "亲手做出了东西", 4, 24.0);
+        add_vanilla_thought(c, catalog, FRUITFUL, lang::tr("sim.world_gameplay.i_made_something_myself"), 4, 24.0);
     }
 }
 
@@ -52,7 +53,7 @@ pub(crate) fn crafting_appeal(world: &mut GameWorld, i: usize) {
     let c = &mut world.citizens[i];
     c.preferences = prefs;
     let level = world.resources.mood_rules().appeal.level(appeal);
-    add_vanilla_thought(c, catalog, &level.thought_crafting, "工作环境", 0, f32::MAX);
+    add_vanilla_thought(c, catalog, &level.thought_crafting, lang::tr("sim.world_gameplay.working_environment"), 0, f32::MAX);
 }
 
 //采集、播种、收获和摆放植物共用可叠加的想法。
@@ -60,14 +61,14 @@ pub(crate) fn plant_contact(world: &mut GameWorld, i: usize) {
     let c = &mut world.citizens[i];
     if c.has_trait_uri("stonehearth:traits:green_thumb") {
         let catalog = world.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
-        add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:plant_lover", "喜欢照顾植物", 1, 8.0);
+        add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:plant_lover", lang::tr("sim.world_gameplay.likes_take_care_plants"), 1, 8.0);
     }
 }
 
 //英勇无畏的居民参与战斗便会自豪，和职业能否升级无关。
 pub(crate) fn protected(c: &mut Citizen, catalog: Option<&Catalog>) {
     if c.has_trait_uri("stonehearth:traits:courageous") {
-        add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:protected_the_town", "保卫了城镇", 4, 12.0);
+        add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:protected_the_town", lang::tr("sim.world_gameplay.i_ve_defending_town"), 4, 12.0);
     }
 }
 
@@ -85,9 +86,9 @@ pub(super) fn empathy(citizens: &mut [Citizen], resources: &sh_assets::defs::Res
         let median = (scores[(scores.len() - 1) / 2] + scores[scores.len() / 2]) as f32 / 2.0;
         let score = (c.mood_band(resources) as u8 + 1) as f32;
         let (key, label, delta) = if score < median {
-            ("stonehearth:thoughts:traits:empathetic:everyone_happier", "大家都比我快乐", 3)
+            ("stonehearth:thoughts:traits:empathetic:everyone_happier", lang::tr("sim.world_gameplay.everybody_s_happier_than_me"), 3)
         } else {
-            ("stonehearth:thoughts:traits:empathetic:everyone_worse_off", "大家过得比我差", -3)
+            ("stonehearth:thoughts:traits:empathetic:everyone_worse_off", lang::tr("sim.world_gameplay.people_worse_than_me"), -3)
         };
         let predicted = (c.mood_at(c.morale_target + delta as f32, resources) as u8 + 1) as f32;
         c.thoughts.retain(|t| !t.key.starts_with(PREFIX));
@@ -111,7 +112,7 @@ pub(super) fn step_appeal(c: &mut Citizen, catalog: Option<&Catalog>, rules: &sh
     }
     let key = &rules.level(p.effective_appeal).thought;
     if !c.thoughts.iter().any(|t| t.key == *key) {
-        add_vanilla_thought(c, catalog, key, "周围的布置", 0, f32::MAX);
+        add_vanilla_thought(c, catalog, key, lang::tr("sim.world_gameplay.surroundings"), 0, f32::MAX);
     }
 }
 
@@ -140,9 +141,9 @@ pub(super) fn weather_opinions(world: &mut GameWorld, changed: bool) {
         let c = &mut world.citizens[i];
         c.thoughts.retain(|t| !prior(t));
         if matches!(weather, Rain | Thunderstorm) && c.has_trait_uri("stonehearth:traits:pluviophile") {
-            add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:pluviophile", "喜欢下雨天", 9, 24.0);
+            add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:pluviophile", lang::tr("sim.world_gameplay.i_like_when_rains"), 9, 24.0);
         } else if matches!(weather, Blizzard | Thunderstorm | Sandstorm) && c.has_trait_uri("stonehearth:traits:storm_chaser") {
-            add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:storm_chaser", "追逐风暴", 9, 24.0);
+            add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:storm_chaser", lang::tr("sim.world_gameplay.chase_storm"), 9, 24.0);
         } else {
             let name = weather.i18n_key().trim_start_matches("weather.");
             let suffix = if weather == Lucky { "" } else if good { "_positive" } else { "_negative" };

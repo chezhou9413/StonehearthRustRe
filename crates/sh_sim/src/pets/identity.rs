@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::{Citizen, CritterKind, GameWorld, WildCritter};
 
 use super::pet_profile;
@@ -30,10 +31,10 @@ impl GameWorld {
 
     //王国通用名字与物种专用名字合并抽取，每个条目的权重相同。
     pub(crate) fn name_pet(&mut self, kind: CritterKind, who: u32) -> Box<PetIdentity> {
-        let owner = self.citizens.iter().find(|c| c.id == who).expect("认主时居民必须在城内").owner;
+        let owner = self.citizens.iter().find(|c| c.id == who).expect_text("sim.pets.hearthlings_must_city_when_they").owner;
         let roll = self.next_rand_u32() as usize;
         let species = &pet_profile(kind, &self.resources).species;
-        let data = self.resources.vanilla.as_ref().expect("宠物取名需要王国定义");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.pets.name_pet_requires_definition_kingdom");
         let names = &data.ecology.kingdoms[self.player_kingdom(owner) as usize].pet_names;
         let common = &names["default"];
         let specific = names.get(species).map(Vec::as_slice).unwrap_or_default();
@@ -76,7 +77,7 @@ impl GameWorld {
     pub(super) fn stop_pet_duties(&mut self, wi: usize) {
         let w = &self.wild_critters[wi];
         if let Some(pet) = w.pet { self.cancel_pet_chat(w.id, pet.action); }
-        let hours = self.resources.vanilla.as_ref().expect("放生需要动物定义").animal_products.release_hours;
+        let hours = self.resources.vanilla.as_ref().expect_text("sim.pets.release_requires_animal_definition").animal_products.release_hours;
         let w = &mut self.wild_critters[wi];
         if let Some(identity) = w.identity.as_mut() {
             identity.release_at = Some(self.sim_time + hours * crate::calendar::SIM_SECONDS_PER_HOUR);

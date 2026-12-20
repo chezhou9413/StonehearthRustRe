@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -49,7 +50,7 @@ pub struct CryptRules {
 
 //报错时保留原事件字段名，方便查找覆盖它的内容包。
 fn invalid(key: &str) -> AssetError {
-    AssetError::InvalidEvent(format!("亡灵墓穴的 {key} 定义无效"))
+    AssetError::InvalidEvent(lang::trf("assets.vanilla.tomb_dead_invalid_definition", &[format_args!("{key}")]))
 }
 
 //夜袭时刻与随机延迟分别读取，忍者的延迟同时包含小时和分钟。

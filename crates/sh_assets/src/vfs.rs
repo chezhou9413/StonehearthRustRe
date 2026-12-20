@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
@@ -66,7 +67,9 @@ impl AssetSource {
                 entries.insert(rel.to_owned(), i);
             }
         }
-        log::info!("只读挂载 {namespace}（{} 项）{}", entries.len(), path.display());
+        log::info!("{}", lang::trf("assets.vfs.read_only_mounting_item", &[format_args!("{namespace}"),
+                    format_args!("{}", entries.len()),
+                    format_args!("{}", path.display())]));
         Ok(Self::Smod { archive, entries })
     }
 }
@@ -85,7 +88,7 @@ impl MountedPack {
             let source = AssetSource::archive(&m.source_path, &m.namespace, include)?;
             if definitions.is_none() && let AssetSource::Smod { entries, .. } = &source
                 && !entries.contains_key("manifest.json") {
-                return Err(AssetError::Mount(format!("{} 缺少 manifest.json", m.source_path.display())));
+                return Err(AssetError::Mount(lang::trf("assets.vfs.missing_json", &[format_args!("{}", m.source_path.display())])));
             }
             source
         } else {
@@ -153,7 +156,7 @@ impl MountedPack {
                 return None;
             }
             //挂载时已逐一校验文件名，索引和只读目录来自同一份归档。
-            let full = archive.name_for_index(i)?.expect("已挂载词典的文件名应当有效");
+            let full = archive.name_for_index(i)?.expect_text("assets.vfs.filename_mounted_dictionary_should_valid");
             Some(full.rsplit(['/', '\\']).next()?.to_owned())
         }).collect();
         files.sort();
@@ -218,9 +221,12 @@ impl ModVfs {
         let by_ns: HashMap<_, _> = discovered.iter().map(|m| (m.namespace.as_str(), m)).collect();
         let mut base = Some(base);
         for (i, ns) in active_order.iter().enumerate() {
-            let m = by_ns.get(ns.as_str()).ok_or_else(|| AssetError::Mount(format!("未找到已启用的模组 {ns}")))?;
-            progress.stage(8 + (10 * i / active_order.len()) as u8, format!("挂载 {}/{} · {} ({ns})", i + 1, active_order.len(), m.display_name));
-            let pack = if ns == "stonehearth" { base.take().expect("主包不能重复挂载") } else { MountedPack::open(m)? };
+            let m = by_ns.get(ns.as_str()).ok_or_else(|| AssetError::Mount(lang::trf("assets.vfs.enabled_mod_found", &[format_args!("{ns}")])))?;
+            progress.stage(8 + (10 * i / active_order.len()) as u8, lang::trf("assets.vfs.mount", &[format_args!("{}", i + 1),
+                format_args!("{}", active_order.len()),
+                format_args!("{}", m.display_name),
+                format_args!("{ns}")]));
+            let pack = if ns == "stonehearth" { base.take().expect_text("assets.vfs.main_package_cannot_mounted_repeatedly") } else { MountedPack::open(m)? };
             vfs.index_by_ns.insert(ns.clone(), vfs.packs.len());
             vfs.packs.push(pack);
         }

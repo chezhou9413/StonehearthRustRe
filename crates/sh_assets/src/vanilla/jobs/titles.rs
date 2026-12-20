@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde_json::Value;
 
 use super::VanillaJobDef;
@@ -30,11 +31,11 @@ impl JobText {
     pub(crate) fn read(vfs: &ModVfs, registry: &ModRegistry, human: &Value) -> Result<Self> {
         let job = &human["components"]["stonehearth:job"];
         let field = |path: &str| job.pointer(path).and_then(Value::as_str).filter(|s| !s.is_empty())
-            .ok_or_else(|| AssetError::Definition(format!("居民职业定义缺少 stonehearth:job{path}")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_definition_occupation_stonehearth_job", &[format_args!("{path}")])));
         let perk_icon = registry.resolve_uri(field("/level_up_data/level_up_perk_icon")?,
             "stonehearth/mixins/base_human/base_human.json")?;
         if !vfs.contains_file(&perk_icon) {
-            return Err(AssetError::Definition(format!("找不到居民升级奖励图标 {perk_icon}")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.unable_find_upgrade_incentive_icon", &[format_args!("{perk_icon}")])));
         }
         Ok(Self {
             ranks: [text_key(field("/starting_level_title")?), text_key(field("/mid_level_title")?),

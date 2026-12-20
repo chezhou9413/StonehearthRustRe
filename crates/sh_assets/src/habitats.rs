@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use crate::{
@@ -61,29 +62,29 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
         let Some(path) = &package.animal_defs else { continue };
         let entries: Vec<Definition> = registry.definition(vfs, path)?;
         for d in entries {
-            let error = |why: &str| AssetError::Definition(format!("{path} 动物 {} {why}", d.species));
+            let error = |why: &str| AssetError::Definition(lang::trf("assets.habitats.animals", &[format_args!("{path}"), format_args!("{}", d.species), format_args!("{why}")]));
             let index = result.species.iter().position(|s| s == &d.species);
             if index.is_none() {
                 if !matches!(d.species.as_str(), "stonehearth:red_fox_wolf" | "stonehearth:racoon" |
                     "stonehearth:squirrel" | "stonehearth:deer" | "stonehearth:deer_horned" |
                     "stonehearth:bitsy_ant" | "stonehearth:beetle" | "stonehearth:doodles" |
                     "stonehearth:monsters:avian:duckduck" | "stonehearth:monsters:avian:ostrich") {
-                    return Err(error("未注册为巢穴或牧场物种"));
+                    return Err(error(lang::tr("assets.habitats.unregistered_nest_rangeland_species")));
                 }
                 if d.pasture.is_some() || d.product.is_some() || d.breeding_per_mille.is_some() || d.yield_per_mille.is_some() {
-                    return Err(error("野生物种仅支持巢穴生成倍率"));
+                    return Err(error(lang::tr("assets.habitats.wild_species_only_support_nest")));
                 }
             }
             let products = index.filter(|&i| i >= 3 && d.pasture == Some(true))
                 .and_then(|i| ecology.pasture_animals[ecology.pasture_indices[i]].products.as_ref());
             if products.is_some() && (d.product.is_some() || d.renewable.is_some()) {
-                return Err(error("已使用成畜实体产物，不能再指定 product 或 renewable"));
+                return Err(error(lang::tr("assets.habitats.used_animal_entity_more_project")));
             }
             let rule = Rule {
                 renewable: match d.renewable {
                     Some(r) if r.hours > 0 && index.is_some_and(|i| i >= 3) && d.pasture == Some(true) =>
-                        Some((items.find(&r.item).ok_or_else(|| error("未注册周期产物"))?, r.hours)),
-                    Some(_) => return Err(error("周期产物要求可养殖的模组畜种和正整数小时数")),
+                        Some((items.find(&r.item).ok_or_else(|| error(lang::tr("assets.habitats.unregistered_periodic_product")))?, r.hours)),
+                    Some(_) => return Err(error(lang::tr("assets.habitats.periodically_produced_products_require_farmable"))),
                     None => products.map(|p| (p.renewal.product.item, p.renewal.hours.round() as u16)),
                 },
                 spawn: d.spawn_per_mille.unwrap_or(1000),
@@ -91,23 +92,23 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
                 production: d.yield_per_mille.unwrap_or(1000),
                 pasture: d.pasture.unwrap_or_else(|| index.is_some_and(|i| i < 3)),
                 product: d.product.as_deref().map(|uri| items.find(uri)
-                    .ok_or_else(|| error(&format!("屠宰产物 {uri} 无效")))).transpose()?
+                    .ok_or_else(|| error(&lang::trf("assets.habitats.butcher_s_product_invalid", &[format_args!("{uri}")])))).transpose()?
                     .or_else(|| products.map(|p| p.slaughter.item)),
             };
             if d.biomes.is_empty() || [rule.spawn, rule.breeding, rule.production].into_iter().any(|n| n > 10000) {
-                return Err(error("群系不能为空，倍率必须为 0 至 10000 千分比"));
+                return Err(error(lang::tr("assets.habitats.group_t_empty_multiplier_must")));
             }
             if let Some(i) = index && rule.pasture {
                 let def = &ecology.pasture_animals[ecology.pasture_indices[i]];
                 if def.feed_resource.is_none() || i >= 3 && rule.product.is_none() {
-                    return Err(error("缺少饲料或自定义畜种的屠宰产物"));
+                    return Err(error(lang::tr("assets.habitats.lack_feed_custom_defined_animal")));
                 }
             }
             for biome in d.biomes {
                 let slot = items.biomes.iter().position(|b| b.id == biome)
-                    .ok_or_else(|| error(&format!("群系 {biome} 不存在")))?;
+                    .ok_or_else(|| error(&lang::trf("assets.habitats.cluster_does_exist", &[format_args!("{biome}")])))?;
                 if result.wild[slot].insert(d.species.clone(), rule.spawn).is_some() {
-                    return Err(error(&format!("重复配置群系 {biome}")));
+                    return Err(error(&lang::trf("assets.habitats.duplicate_grouping", &[format_args!("{biome}")])));
                 }
                 if let Some(i) = index { result.pastures[slot][i] = rule; }
             }

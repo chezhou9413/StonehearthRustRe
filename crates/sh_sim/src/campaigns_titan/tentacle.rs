@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::tentacles::{Motion, TentacleRules};
@@ -87,22 +88,22 @@ impl Tentacle {
 
     //给玩家区分蓄力、可打断的砸击和事后的清理阶段。
     pub fn objective(&self, world: &GameWorld) -> String {
-        if self.resolved || self.dying_at.is_some() { return "清除残留触手".into(); }
+        if self.resolved || self.dying_at.is_some() { return lang::tr("sim.campaigns_titan.clear_remaining_tentacles").into(); }
         let name = &self.target_name;
-        let rules = &world.resources.vanilla.as_ref().expect("触手需要战役数据").tentacles;
+        let rules = &world.resources.vanilla.as_ref().expect_text("sim.campaigns_titan.touching_requires_battle_data").tentacles;
         match self.target {
-            Target::LostBuilding => "清除残留触手".into(),
+            Target::LostBuilding => lang::tr("sim.campaigns_titan.clear_remaining_tentacles").into(),
             Target::Building(_) => {
                 let left = self.started + rules.delay_hours * HOUR - world.sim_time;
                 if left > 0.0 {
-                    format!("保卫 {name} · 剩余 {:.0} 分钟", (left * 60.0 / HOUR).ceil())
+                    lang::trf("sim.campaigns_titan.security_remaining_minutes", &[format_args!("{name}"), format_args!("{:.0}", (left * 60.0 / HOUR).ceil())])
                 } else {
-                    format!("正在砸向 {name} · 立即击杀")
+                    lang::trf("sim.campaigns_titan.s_hitting_kill_him_now", &[format_args!("{name}")])
                 }
             }
             Target::Citizen(id) => {
                 let hp = world.citizens.iter().find(|c| c.id == id).map_or(0.0, |c| c.hp.ceil());
-                format!("营救 {name} · 生命 {hp:.0}")
+                lang::trf("sim.campaigns_titan.rescue_life", &[format_args!("{name}"), format_args!("{hp:.0}")])
             }
         }
     }
@@ -137,19 +138,19 @@ impl GameWorld {
         let title = match t.target {
             Target::Citizen(id) if !t.resolved => {
                 release = Some(id);
-                format!("{}已获救", t.target_name)
+                lang::message("sim.campaigns_titan.saved_2", &[format_args!("{}", t.target_name)])
             }
-            Target::Building(_) if !t.resolved => format!("已保住{}", t.target_name),
-            _ => "残留触手已清除".into(),
+            Target::Building(_) if !t.resolved => lang::message("sim.campaigns_titan.saved", &[format_args!("{}", t.target_name)]),
+            _ => "i18n(sim.campaigns_titan.residual_tentacles_cleared)".into(),
         };
         if let Some(id) = release { self.release_captive(id); }
         self.events.push(crate::SimEvent::TentacleDeath { pos, vanished: false });
-        self.titan_alert(self.campaigns.titan.owner, title, "触手消散后会削弱泰坦。".into(), pos);
+        self.titan_alert(self.campaigns.titan.owner, title, "i18n(sim.campaigns_titan.when_tentacles_fall_weakens_titan)".into(), pos);
     }
 
     //战斗清理后再判定目标。死亡动作结束时只向泰坦结算一次反伤。
     pub(crate) fn step_tentacles(&mut self) {
-        let data = self.resources.vanilla.clone().expect("触手需要战役数据");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_titan.touching_requires_battle_data");
         let rules = &data.tentacles;
         let now = self.sim_time;
         for i in (0..self.campaigns.titan.tentacles.len()).rev() {
@@ -202,9 +203,9 @@ impl GameWorld {
                     if now < t.started + rules.delay_hours * HOUR + rules.impact_at { continue; }
                     t.resolved = true;
                     let pos = t.pos;
-                    let title = format!("{}被攻城触手摧毁", t.target_name);
+                    let title = lang::message("sim.campaigns_titan.destroyed_hands_city", &[format_args!("{}", t.target_name)]);
                     self.remove_building(id);
-                    self.titan_alert(self.campaigns.titan.owner, title, "清除残留触手仍能削弱泰坦。".into(), pos);
+                    self.titan_alert(self.campaigns.titan.owner, title, "i18n(sim.campaigns_titan.clearing_remaining_tentacles_will_still)".into(), pos);
                 }
                 Target::LostBuilding => {}
             }

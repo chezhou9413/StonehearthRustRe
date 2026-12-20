@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use serde::{Deserialize, Serialize};
 use sh_assets::defs::ResourceId;
 use sh_assets::vanilla::amberstone::Supply;
@@ -91,12 +92,12 @@ impl GameWorld {
     //公告给出的配方数量与最终解锁清单保持一致。
     fn clan_recipes(&self, owner: u8) -> &[String] {
         if let Some(p) = self.clan_profile(owner) { return &p.recipes; }
-        &self.resources.vanilla.as_ref().expect("研修需要氏族定义").amberstone.shared_recipes
+        &self.resources.vanilla.as_ref().expect_text("sim.campaigns_quests.takes_definition_clan_study").amberstone.shared_recipes
     }
 
     //蔬菜要求同时满足三种材料标签，熟食和果篮不能抵用。
     pub(crate) fn is_vegetable_basket(&self, id: ResourceId) -> bool {
-        self.resources.vanilla.as_ref().expect("氏族定义尚未加载")
+        self.resources.vanilla.as_ref().expect_text("sim.campaigns_quests.definition_clan_yet_loaded")
             .amberstone.vegetable_baskets[id.0 as usize]
     }
 
@@ -195,7 +196,7 @@ impl GameWorld {
     fn accept_clan_request(&mut self, owner: u8, req: Request) -> bool {
         use Request::*;
         self.towns[owner as usize].story.amberstone_progress.request = req;
-        let rules = &self.resources.vanilla.as_ref().expect("氏族定义尚未加载").amberstone;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.campaigns_quests.definition_clan_yet_loaded").amberstone;
         let order = match req {
             Welcome => {
                 self.clan_loot(owner, "02a_hello_friend_reward");
@@ -232,13 +233,13 @@ impl GameWorld {
             QuestRequirement { kind, keep_items: false }
         }).collect();
         self.towns[owner as usize].story.amberstone = State::EnvoyRequestSent;
-        let summary = if req == Sighting { "清晨四点后查看来信，氏族声望 +2" } else { "氏族声望 +1" };
-        let description = "备齐下列实物后交付给来客，已被其他工人预约的物品不能交付。";
+        let summary = if req == Sighting { "i18n(sim.campaigns_quests.check_letter_after_m_clan)" } else { "i18n(sim.campaigns_quests.famous_clan)" };
+        let description = "i18n(sim.campaigns_quests.delivery_visitors_after_following_items)";
         let bid = self.clan_message(owner, BulletinKind::Quest, &title, description, P_BUNNY_ENVOY,
             None, Vec::new(), Some(self.player_camp(owner).to_array()));
         self.add_active_quest(ActiveQuest {
             id: 0, owner, tag: "amberstone_delivery".into(), title, description: description.into(),
-            speaker_name: "琥珀石氏族".into(), portrait_path: P_BUNNY_ENVOY.into(), focus_pos: Some(self.player_camp(owner).to_array()),
+            speaker_name: "i18n(sim.campaigns_quests.amberstone_clan)".into(), portrait_path: P_BUNNY_ENVOY.into(), focus_pos: Some(self.player_camp(owner).to_array()),
             objective: QuestObjective::Deliver {
                 requirements,
                 deadline_hours: None, elapsed_hours: 0.0,
@@ -267,7 +268,7 @@ impl GameWorld {
             let hours = 4.0 - self.calendar.hour;
             self.towns[owner as usize].story.amberstone_progress.ready_at = self.sim_time + HOUR * if hours <= 0.0 { hours + 24.0 } else { hours };
             self.towns[owner as usize].story.amberstone = State::WaitingForDawn;
-            self.clan_note(owner, "夜里的访客", "菜篮已经放好。等到清晨四点，再来看看留下的痕迹吧。", VISITOR);
+            self.clan_note(owner, "i18n(sim.campaigns_quests.visitor_night)", "i18n(sim.campaigns_quests.basket_set_wait_till_m)", VISITOR);
             return;
         }
         if req == Request::Heirbloom && !self.towns[owner as usize].story.amberstone_progress.first_harvest {

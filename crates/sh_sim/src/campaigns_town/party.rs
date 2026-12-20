@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::VecDeque;
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -32,7 +33,7 @@ impl GameWorld {
     //动作编号与声源一同绑定来宾，其他城镇的嘉宾离场时不会让现有声轨重播。
     pub fn celebration_actors(&self) -> impl Iterator<Item = (u32, usize, VisitorPose<'_>)> {
         self.campaigns.ceremonies.iter().flat_map(move |party| {
-            let catalog = &self.resources.vanilla.as_ref().expect("庆典需要来宾目录").celebrations;
+            let catalog = &self.resources.vanilla.as_ref().expect_text("sim.campaigns_town.festival_needs_directory_guests").celebrations;
             party.guests.iter().map(move |g| {
                 let model = &catalog.guests[g.model];
                 let moving = !g.path.is_empty();
@@ -206,7 +207,7 @@ impl GameWorld {
     //集结期间和庆典中途仍可补邀空闲居民。来宾离场后移除整场庆典。
     pub(super) fn step_party(&mut self, party: &mut TownCeremony, dt: f32) -> bool {
         let owner = party.owner;
-        let data = self.resources.vanilla.clone().expect("庆典需要来宾目录");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_town.festival_needs_directory_guests");
         let rules = &data.constants.construction.completion;
         let celebrating = matches!(party.stage, Stage::Celebrating { .. });
         let strolling = |guest: &Guest| celebrating && data.celebrations.guests[guest.model].walk.is_some();

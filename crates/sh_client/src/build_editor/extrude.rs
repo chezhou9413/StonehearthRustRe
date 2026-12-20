@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashSet;
 
 use glam::IVec3;
@@ -10,12 +11,12 @@ impl BuildingDraft {
     //在预览副本上沿第一次点选的法线拉伸。向外从下一格开始，向内先削选中的这一层。
     pub(super) fn extrude_blocks(&mut self, before: &BuildingDraft, delta: IVec3, terrain: &VoxelWorld,
                                 assets: &AssetDatabase, cache: &mut BrushCache) -> Result<&'static str, &'static str> {
-        let id = before.selected_structure.ok_or("请先选中方块")?;
-        let face = before.single_block_face().ok_or("请只选一组方块")?;
-        let kind = before.selected_blocks().ok_or("只能挤出手绘方块")?;
+        let id = before.selected_structure.ok_or(lang::tr("client.build_editor.please_select_diamonds_first"))?;
+        let face = before.single_block_face().ok_or(lang::tr("client.build_editor.select_only_group_diamonds"))?;
+        let kind = before.selected_blocks().ok_or(lang::tr("client.build_editor.only_squeeze_out_squares"))?;
         let normal = face.normal;
         let distance = delta.dot(normal);
-        if distance == 0 { return Err("请沿箭头方向拖动"); }
+        if distance == 0 { return Err(lang::tr("client.build_editor.please_drag_arrow_direction")); }
         let mut changed = 0;
         if distance > 0 {
             //同一列加选多格时，外侧格的颜色优先，重叠部分只写一次。
@@ -23,11 +24,11 @@ impl BuildingDraft {
             starts.sort_unstable_by_key(|p| std::cmp::Reverse(p.dot(normal)));
             for start in starts {
                 let end = start + delta;
-                if !terrain.in_bounds(end.x, end.y, end.z) { return Err("拉伸后的方块超出地图"); }
+                if !terrain.in_bounds(end.x, end.y, end.z) { return Err(lang::tr("client.build_editor.squares_behind_stretch_go_beyond")); }
                 for n in 1..=distance {
                     let p = start + n * normal;
                     if let Some(other) = self.voxels.get(&p).or_else(|| self.layout.portal_fill.get(&p)) {
-                        if other.structure != id { return Err("拉伸会穿过其他构件"); }
+                        if other.structure != id { return Err(lang::tr("client.build_editor.stretches_through_other_components")); }
                         continue;
                     }
                     self.voxels.insert(p, before.voxels[&start].clone());
@@ -50,7 +51,7 @@ impl BuildingDraft {
                 if self.voxels.remove(&p).is_some() { changed += 1; }
             }
         }
-        if changed == 0 { return Err("该范围没有可改变的方块"); }
+        if changed == 0 { return Err(lang::tr("client.build_editor.changeable_squares_range")); }
         self.regroup_blocks(id, kind);
         self.reflow_preview(before, cache, assets, terrain)?;
         check_geometry(&self.voxels, &self.fixtures, terrain, &assets.resources)?;
@@ -60,9 +61,9 @@ impl BuildingDraft {
             self.floor_offset = 0;
         }
         let lost = before.fixtures.len() - self.fixtures.len();
-        let action = if distance > 0 { "已拉出方块" } else { "已削减方块" };
-        self.feedback = Some(if lost == 0 { format!("{action} {changed} 格，可撤销") }
-            else { format!("{action} {changed} 格，同时移除 {lost} 件配件，可撤销") });
+        let action = if distance > 0 { lang::tr("client.build_editor.zoomed_out_diamonds") } else { lang::tr("client.build_editor.declined_diamonds") };
+        self.feedback = Some(if lost == 0 { lang::trf("client.build_editor.gol_revoked", &[format_args!("{action}"), format_args!("{changed}")]) }
+            else { lang::trf("client.build_editor.grids_also_removed_spare_parts", &[format_args!("{action}"), format_args!("{changed}"), format_args!("{lost}")]) });
         Ok(action)
     }
 
@@ -71,7 +72,7 @@ impl BuildingDraft {
         for index in (0..self.fixtures.len()).rev() {
             let f = &self.fixtures[index];
             let spec = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
-                .ok_or("缺少配件的摆放数据")?;
+                .ok_or(lang::tr("client.build_editor.lack_positioning_data_accessories"))?;
             let touches = |d: IVec3| removed.contains(&(f.local_pos + d));
             let affected = if f.wall_mounted && spec.portal_cut.is_some() {
                 spec.fixture_cells(f.rotation_deg).any(touches)

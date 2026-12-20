@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::native::Point;
 use sh_mod_api::Call;
 use sh_sim::{GameWorld, SimEvent, calendar::FIXED_TICK_DT};
@@ -37,7 +38,7 @@ fn point(event: &SimEvent) -> Option<Point> {
 impl ModRuntime {
     //世界命令产生的二次事件留到下一步，避免插件递归触发。
     pub fn advance(&mut self, world: &mut GameWorld, dt: f32, before: impl FnMut(&GameWorld)) -> usize {
-        let _timing = sh_assets::profile::subsystem("模拟与模组", concat!(module_path!(), "::advance"));
+        let _timing = sh_assets::profile::subsystem("mods.events.simulation_model_group", concat!(module_path!(), "::advance"));
         self.actions(world);
         let slow = !self.native.hooks(Point::SlowTick).is_empty();
         let planners = !self.native.hooks(Point::WorkPlanner).is_empty();
@@ -89,7 +90,7 @@ impl ModRuntime {
                 let native = self.native.clone();
                 for timer in w.mod_state.timers.pop_first().unwrap().1 {
                     let Some(hook) = native.hooks(Point::Timer).iter().find(|h| h.def.id == timer.id) else {
-                        log::error!("找不到定时器入口 {}", timer.id);
+                        log::error!("{}", lang::trf("mods.events.timer_portal_found", &[format_args!("{}", timer.id)]));
                         continue;
                     };
                     let text = if timer.text.is_empty() { &hook.def.subject } else { &timer.text };

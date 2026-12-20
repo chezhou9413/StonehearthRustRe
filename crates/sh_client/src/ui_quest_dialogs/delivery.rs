@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use crate::ui_game_skin::hover_sound;
 use egui::{Ui, vec2};
@@ -36,7 +37,7 @@ fn caption(req: &Need, p: &RequirementProgress) -> (String, String) {
         Need::TradeEarned(_) => label("gold_label.earned"),
         Need::NetWorth(_) => label("net_worth_label"),
         Need::Monument { name, .. } => label("placed_item_label").replace("[str(itemName)]", name),
-        _ => p.label.clone(),
+        _ => lang::resolve_text(&p.label),
     };
     (name, amount)
 }
@@ -111,13 +112,13 @@ fn row(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWo
     paint_outlined_text(ui.painter(), area.right_center(), Align2::RIGHT_CENTER,
         &amount, control_font(amount_size), if p.met { GOLD } else { WARNING }, 1.5);
     let hint = match &req.kind {
-        Need::CraftedItem { .. } if trial => "放入本城公共堆场、公开箱柜或交易暂存区后计入。完成后保留。",
-        Need::PreparedFood(_) if req.keep_items => "按本城地面和储物处的熟食篮数计算。已预约但尚未取走的也计入。完成后保留。",
-        Need::PreparedFood(_) => "可交付本城未被占用的熟食，按实物篮数计算。",
-        Need::OneOf(_) => "任选一种，以可用库存交付一件。",
-        Need::FineItems(_) => "统计本城达到所需品质的物品，包括搬运中和已摆放的物品。完成后保留。",
-        _ if p.keep_items => "只核对条件，完成后保留",
-        _ => "交付时扣除所需数量",
+        Need::CraftedItem { .. } if trial => lang::tr("ui.quest_dialogs.keep_when_have_finished"),
+        Need::PreparedFood(_) if req.keep_items => lang::tr("ui.quest_dialogs.have_made_appointment_taken_account"),
+        Need::PreparedFood(_) => lang::tr("ui.quest_dialogs.delivery_unoccupied_cuisine_city_based"),
+        Need::OneOf(_) => lang::tr("ui.quest_dialogs.one_options_one_which_delivered"),
+        Need::FineItems(_) => lang::tr("ui.quest_dialogs.have_completed_inventory_will_maintain"),
+        _ if p.keep_items => lang::tr("ui.quest_dialogs.only_check_terms_hold_them"),
+        _ => lang::tr("ui.quest_dialogs.less_required_quantity_delivery"),
     };
     let mut help = format!("{name}（{amount}）\n{hint}");
     let response = if let Some(action) = action {
@@ -145,7 +146,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
         paint_gui_window(ui.painter(), ctx, tex, assets, win, 1.0);
         let heading = Rect::from_min_size(win.min + vec2(14.0, 8.0), vec2(575.0, 46.0));
         let close = Rect::from_min_size(win.right_top() + vec2(-42.0, 13.0), Vec2::splat(26.0));
-        paint_quest_title(ui.painter(), ctx, tex, assets, heading, close.left(), &quest.title, 26.0);
+        paint_quest_title(ui.painter(), ctx, tex, assets, heading, close.left(), &lang::resolve_text(&quest.title), 26.0);
         if sh_close_button(ui, ctx, tex, assets, close) {
             state.active_quest_id = None;
             actions.extra_sfx.push(SfxKind::BulletinPageUp);
@@ -162,11 +163,11 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
         ui.push_id(quest.id, |ui| sh_scrolling_child(ui, content, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if !quest.description.is_empty() {
-                ui.label(RichText::new(&quest.description).size(16.0).color(Color32::WHITE));
+                ui.label(RichText::new(&lang::resolve_text(&quest.description)).size(16.0).color(Color32::WHITE));
                 ui.add_space(25.0);
             }
             if let Some(rem) = deadline {
-                ui.label(RichText::new(format!("还剩 {rem:.1} 个游戏小时")).font(control_font(16.0))
+                ui.label(RichText::new(lang::trf("ui.quest_dialogs.s_still_one_left_game", &[format_args!("{rem:.1}")])).font(control_font(16.0))
                     .color(if rem < 5.0 { WARNING } else { GOLD }));
                 ui.add_space(6.0);
             }

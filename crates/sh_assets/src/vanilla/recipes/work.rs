@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::AssetDatabase;
 use crate::error::{AssetError, Result};
 use crate::rig::{RigAnimation, effect_start_seconds};
@@ -55,7 +56,7 @@ impl Action {
     //在客户端初始化时按特效去重加载。纯声音效果没有人物动作。
     pub fn load(assets: &AssetDatabase, uri: &str) -> Result<Option<Self>> {
         let doc = assets.registry.load_merged_json(&assets.vfs, uri)?;
-        let error = |s: &str| AssetError::Definition(format!("{uri} 工作效果的 {s} 无效"));
+        let error = |s: &str| AssetError::Definition(lang::trf("assets.vanilla.working_effects_invalid", &[format_args!("{uri}"), format_args!("{s}")]));
         let tracks = doc["tracks"].as_object().ok_or_else(|| error("tracks"))?;
         let Some(track) = tracks.values().find(|t| t["type"] == "animation_effect") else { return Ok(None) };
         let file = track["animation"].as_str().ok_or_else(|| error("animation"))?;
@@ -67,7 +68,7 @@ impl Action {
         let female = (female_path != male_path && assets.vfs.contains_file(&female_path))
             .then(|| assets.load_animation(file, &female_path)).transpose()?;
         if male.frame_count == 0 || female.as_ref().is_some_and(|a| a.frame_count == 0) {
-            return Err(error("动画帧"));
+            return Err(error(lang::tr("assets.vanilla.animation_frame")));
         }
         let mut attachments = Vec::new();
         for item in tracks.values().filter(|t| t["type"] == "attach_item_effect") {
@@ -84,7 +85,7 @@ impl Action {
                 let doc = assets.registry.load_merged_json(&assets.vfs, &path)?;
                 let models = EquipmentModels::read(&assets.vfs, &assets.registry, &doc, &path);
                 if models.standard.is_none() {
-                    return Err(AssetError::Definition(format!("{uri} 的工作道具 {target} 缺少默认模型")));
+                    return Err(AssetError::Definition(lang::trf("assets.vanilla.work_props_default_model_missing", &[format_args!("{uri}"), format_args!("{target}")])));
                 }
                 Tool::Item(models)
             };

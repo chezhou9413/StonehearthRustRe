@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::board::{
     bulletin_focus_pos, choice_button, focus_bulletin, gift_row, linked_quest, measure_choice_height, scrolling_box,
     top_safe_margin,
@@ -184,9 +185,9 @@ pub(super) fn draw(
                     if !gifts.is_empty() {
                         ui.add_space(12.0);
                         let heading = if gifts.len() > 1 {
-                            format!("随信赠礼（{} 项）", gifts.len())
+                            lang::trf("ui.bulletins.i_ll_write_gift_item", &[format_args!("{}", gifts.len())])
                         } else {
-                            "随信赠礼".to_owned()
+                            lang::tr("ui.bulletins.enclosed_gift").to_owned()
                         };
                         ui.label(RichText::new(heading).font(control_font(18.0)).color(ACCENT_INK));
                         ui.add_space(4.0);
@@ -227,14 +228,14 @@ pub(super) fn draw(
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
                                 if let Some(q) = quest {
-                                    let btn = skin_button(ui, tex, assets, "查看任务进度", vec2(146.0, 28.0), true);
+                                    let btn = skin_button(ui, tex, assets, lang::tr("ui.bulletins.open_message"), vec2(146.0, 28.0), true);
                                     hover_sound(&btn, actions);
                                     if !just_switched && btn.clicked() {
                                         open_quest(q.id, state, actions);
                                     }
                                 }
                                 if can_focus {
-                                    let btn = skin_button(ui, tex, assets, "定位镜头", vec2(116.0, 28.0), false);
+                                    let btn = skin_button(ui, tex, assets, lang::tr("ui.bulletins.positioning_camera"), vec2(116.0, 28.0), false);
                                     hover_sound(&btn, actions);
                                     if !just_switched && btn.clicked() {
                                         actions.clicked_ui = true;
@@ -285,14 +286,14 @@ pub(super) fn draw(
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                         if let Some(q) = quest {
-                            let btn = skin_button(ui, tex, assets, "查看任务进度", vec2(165.0, 48.0), true);
+                            let btn = skin_button(ui, tex, assets, lang::tr("ui.bulletins.open_message"), vec2(165.0, 48.0), true);
                             hover_sound(&btn, actions);
                             if !just_switched && btn.clicked() {
                                 open_quest(q.id, state, actions);
                             }
                         }
                         if can_focus {
-                            let btn = skin_button(ui, tex, assets, "定位镜头", vec2(136.0, 48.0), false);
+                            let btn = skin_button(ui, tex, assets, lang::tr("ui.bulletins.positioning_camera"), vec2(136.0, 48.0), false);
                             hover_sound(&btn, actions);
                             if !just_switched && btn.clicked() {
                                 actions.clicked_ui = true;

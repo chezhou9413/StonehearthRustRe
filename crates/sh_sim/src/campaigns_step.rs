@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::Vec3;
 use sh_assets::vanilla::raids::wild::Kind;
 use std::collections::VecDeque;
@@ -65,7 +66,7 @@ impl GameWorld {
         let camp_id = self.alloc_entity_id();
         let props = kind.build_props();
         let reward_gold = match kind {
-            CampKind::Ruin(_) => unreachable!("遗迹不能作为敌营生成"),
+            CampKind::Ruin(_) => unreachable!("{}", lang::tr("sim.campaigns_step.monuments_t_created_enemy_camps")),
             CampKind::GoblinRaidCamp => 280,
             CampKind::GoblinWolfOutpost => 320,
             CampKind::OgoInvasionCamp => 950,
@@ -103,11 +104,11 @@ impl GameWorld {
             let [mx, my, mz] = self.formation_ground(center, a.cos() * rad, a.sin() * rad).unwrap_or(center);
             let mid = self.alloc_entity_id();
             let template = (kind == CampKind::GoblinWolfOutpost).then(|| {
-                let spec = &self.resources.vanilla.as_ref().expect("前锋营地需要战役数据").tribute.aftermath.outpost;
+                let spec = &self.resources.vanilla.as_ref().expect_text("sim.campaigns_step.forward_camp_needs_battle_data").tribute.aftermath.outpost;
                 match mk {
                     MonsterKind::GoblinWolfTrainer => spec.trainer_template.clone(),
                     MonsterKind::GoblinWorker => spec.worker_template.clone(),
-                    _ => unreachable!("前锋驻军只包含工人与驯狼师"),
+                    _ => unreachable!("{}", lang::tr("sim.campaigns_step.front_line_troops_only_include")),
                 }
             });
             let (tuned_hp, armor, stats) = self.monster_tuned_stats(mk, template.as_deref(), mid, nw);
@@ -206,7 +207,7 @@ impl GameWorld {
                     Kind::Thieves | Kind::Raiders => camp.alive_props() == 0,
                     Kind::Scouts | Kind::Chest => !self.hostiles.iter().any(|h| h.camp_id == Some(camp.id)
                         && h.hp > 0.0 && (kind == Kind::Chest || h.kind == MonsterKind::KoboldArcher)),
-                    _ => unreachable!("游荡队伍没有营地"),
+                    _ => unreachable!("{}", lang::tr("sim.campaigns_step.s_camp_loitering_team")),
                 };
                 if clear { cleared_camps.push((camp.id, camp.kind, camp.name.clone(), camp.center, 0)); }
                 continue;
@@ -318,9 +319,9 @@ impl GameWorld {
         let camp_id = self.place_crypt(owner, CampKind::UndeadCrypt.label())?;
         let bid = self.push_story_bulletin_at(
             owner, BulletinKind::Alert,
-            "荒野出现亡灵墓穴".into(),
-            "荒野中发现了一座古老的墓穴。夜里会有骷髅和僵尸出没，天亮后它们会消散。攻击主墓室时要当心死灵法师和守卫。".into(),
-            "营地哨兵",
+            "i18n(sim.campaigns_step.s_grave_wilderness)".into(),
+            "i18n(sim.campaigns_step.old_tomb_found_wilderness_skulls)".into(),
+            "i18n(sim.campaigns_step.camp_sentry)",
             P_REFUGEE,
             None,
             Vec::new(),
@@ -329,9 +330,9 @@ impl GameWorld {
         self.register_camp_quest(
             camp_id,
             &format!("ambient_undead_crypt_{camp_id}"),
-            "净化荒野亡灵墓穴".into(),
-            "摧毁主墓室，阻止亡灵再次出现。无需拆除外围的墓碑和围栏。".into(),
-            "营地哨兵",
+            "i18n(sim.campaigns_step.cleaning_graves_dead_wilderness)".into(),
+            "i18n(sim.campaigns_step.destroy_main_grave_prevent_dead)".into(),
+            "i18n(sim.campaigns_step.camp_sentry)",
             P_REFUGEE,
             Some(bid),
         );
@@ -344,18 +345,18 @@ impl GameWorld {
             CampKind::Ruin(_) => {}
             CampKind::Wild(kind) => {
                 let message = match kind {
-                    Kind::Thieves | Kind::Raiders => "营火已熄灭，营地不再派出袭扰队。存放的物资可以搬回城镇。",
-                    Kind::Scouts => "侦察弓手已被消灭。",
-                    Kind::Chest => "巨僵尸已倒下，可以派居民去开箱了。",
-                    _ => unreachable!("游荡队伍没有营地"),
+                    Kind::Thieves | Kind::Raiders => "i18n(sim.campaigns_step.fire_extinguished_camp_longer_sends)",
+                    Kind::Scouts => "i18n(sim.campaigns_step.scout_archers_have_eliminated)",
+                    Kind::Chest => "i18n(sim.campaigns_step.zombies_down_we_send_hearthlings)",
+                    _ => unreachable!("{}", lang::tr("sim.campaigns_step.s_camp_loitering_team")),
                 };
                 self.push_bulletin_for(owner, BulletinKind::LevelUp, name.into(), message.into(), None, Vec::new());
             }
             CampKind::UndeadCrypt => {
                 self.push_bulletin_for(owner,
                     BulletinKind::LevelUp,
-                    "主墓室已被摧毁".into(),
-                    "这座墓穴不会再出现新的亡灵。小心仍在附近的守卫。".into(),
+                    "i18n(sim.campaigns_step.main_grave_destroyed)".into(),
+                    "i18n(sim.campaigns_step.will_new_ones_tomb_watch)".into(),
                     None, Vec::new(),
                 );
             }
@@ -363,9 +364,9 @@ impl GameWorld {
                 self.give_town_gifts(owner, &[("stonehearth:refined:iron_ingot".into(), 4, crate::storage::ItemQuality::Normal)], 0);
                 self.push_story_bulletin_at(
                     owner, BulletinKind::LevelUp,
-                    "胜利！哥布林掠夺营地已彻底剿灭".into(),
-                    format!("酋长营地已清剿，获得 {reward_gold} 金币与 4 块精铁锭。"),
-                    "先驱·埃尔德内",
+                    "i18n(sim.campaigns_step.victory_coblin_s_looting_camp)".into(),
+                    lang::message("sim.campaigns_step.chief_s_camp_cleared_secured", &[format_args!("{reward_gold}")]),
+                    "i18n(sim.campaigns_step.pioneer_eldne)",
                     P_ERDENE,
                     None,
                     Vec::new(),
@@ -373,27 +374,27 @@ impl GameWorld {
                 );
             }
             CampKind::GoblinWolfOutpost => {
-                self.push_bulletin_for(owner, BulletinKind::LevelUp, format!("已清剿{name}"),
-                    format!("本座哨站已肃清，获得 {reward_gold} 金币。"), None, Vec::new());
+                self.push_bulletin_for(owner, BulletinKind::LevelUp, lang::message("sim.campaigns_step.cleared", &[format_args!("{name}")]),
+                    lang::message("sim.campaigns_step.post_cleared_secured_gold", &[format_args!("{reward_gold}")]), None, Vec::new());
             }
             //脚本生成的普通营地独立结算，不替代奥戈远征的结局。
             CampKind::OgoInvasionCamp => {
-                self.push_bulletin_for(owner, BulletinKind::LevelUp, format!("已清剿{name}"),
-                    format!("营地已经肃清，获得 {reward_gold} 金币。"), None, Vec::new());
+                self.push_bulletin_for(owner, BulletinKind::LevelUp, lang::message("sim.campaigns_step.cleared", &[format_args!("{name}")]),
+                    lang::message("sim.campaigns_step.camp_cleared_get_gold", &[format_args!("{reward_gold}")]), None, Vec::new());
             }
             CampKind::Khan(_) => {
-                self.push_bulletin_for(owner, BulletinKind::LevelUp, format!("已清剿{name}"),
-                    "营地剩余的守军和设施已被清除。".into(), None, Vec::new());
+                self.push_bulletin_for(owner, BulletinKind::LevelUp, lang::message("sim.campaigns_step.cleared", &[format_args!("{name}")]),
+                    "i18n(sim.campaigns_step.remaining_guard_installations_camp_have)".into(), None, Vec::new());
             }
             CampKind::TitanRift => {
-                self.push_bulletin_for(owner, BulletinKind::LevelUp, "腐化传送营火已熄灭".into(),
-                    "这个据点无法再派出盗虫，泰坦失去了 8 点生命。".into(), None, Vec::new());
+                self.push_bulletin_for(owner, BulletinKind::LevelUp, "i18n(sim.campaigns_step.corruption_transmission_fire_extinguished)".into(),
+                    "i18n(sim.campaigns_step.s_way_send_any_more)".into(), None, Vec::new());
             }
             _ => {
                 self.push_bulletin_for(owner,
                     BulletinKind::LevelUp,
-                    format!("已摧毁敌方据点：{name}"),
-                    format!("成功肃清驻军并彻底夷平该据点建筑，缴获战利品 {reward_gold} 金币！"),
+                    lang::message("sim.campaigns_step.we_ve_destroyed_enemy_positions", &[format_args!("{name}")]),
+                    lang::message("sim.campaigns_step.successfully_emptied_garrison_completely_razed", &[format_args!("{reward_gold}")]),
                     None,
                     Vec::new(),
                 );
@@ -556,11 +557,11 @@ impl GameWorld {
             c.pos = pos;
         }
         c.reset_vitals(self);
-        upsert_thought(&mut c, "amberstone_ally", "很高兴代表琥珀石氏族加入这座友好城镇！", 18, 24.0);
+        upsert_thought(&mut c, "amberstone_ally", "i18n(sim.campaigns_step.s_pleasure_join_friendly_town)", 18, 24.0);
         self.init_personality(&mut c);
         self.citizens.push(c);
         self.spawn_animal_companions(self.citizens.len() - 1);
         self.refresh_player_summaries();
-        (id, format!("{}级{}{}", level, job.label(), name))
+        (id, lang::message("sim.campaigns_step.levels", &[format_args!("{}", level), format_args!("{}", job.label()), format_args!("{}", name)]))
     }
 }

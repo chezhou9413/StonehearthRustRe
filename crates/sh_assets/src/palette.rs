@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use std::collections::HashMap;
 
 use serde::Deserialize;
@@ -37,25 +38,25 @@ impl BiomeKind {
 
     pub fn label(self) -> &'static str {
         match self.climate {
-            Climate::Temperate => "温带草原",
-            Climate::Desert => "干热沙漠",
-            Climate::Arctic => "凛冬极地",
+            Climate::Temperate => lang::tr("assets.palette.temperate_steppes"),
+            Climate::Desert => lang::tr("assets.palette.dry_desert"),
+            Climate::Arctic => lang::tr("assets.palette.winter_s_pole"),
         }
     }
 
     pub fn story_phrase(self) -> &'static str {
         match self.climate {
-            Climate::Temperate => "林木葱郁、溪谷蜿蜒的温带草原",
-            Climate::Desert => "烈日灼沙、峡谷纵横的赤岩荒漠",
-            Climate::Arctic => "银装素裹、雪峰矗立的凛冬极地",
+            Climate::Temperate => lang::tr("assets.palette.forest_onion_swarms_temperate_grasslands"),
+            Climate::Desert => lang::tr("assets.palette.sun_burns_sand_canyon_s"),
+            Climate::Arctic => lang::tr("assets.palette.silver_swarms_snow_peaks_winter"),
         }
     }
 
     pub fn description(self) -> &'static str {
         match self.climate {
-            Climate::Temperate => "四季分明，森林茂密且水源充沛，木材、浆果与可耕土地极为丰富，最适合稳健建城。",
-            Climate::Desert => "暖红岩层与广袤沙原交错，矿产蕴藏丰富，草木稀疏但绿洲珍贵，考验仓储与农耕规划。",
-            Climate::Arctic => "常年覆雪的冰川与玄武岩高地，默认以冬季开局，作物生长缓慢但矿石与松林储量丰厚。",
+            Climate::Temperate => lang::tr("assets.palette.four_seasons_clear_forests_dense"),
+            Climate::Desert => lang::tr("assets.palette.warm_red_rock_layers_intersect"),
+            Climate::Arctic => lang::tr("assets.palette.glaciers_basalts_keep_snowing_default"),
         }
     }
 
@@ -83,18 +84,18 @@ impl BiomeKind {
     //各群系的季节气候简介。
     pub fn season_hint(self, season: Season) -> &'static str {
         match (self.climate, season) {
-            (Climate::Temperate, Season::Spring) => "温和多雨的春雨季，作物与林木萌发生长，适合农耕起步。",
-            (Climate::Temperate, Season::Summer) => "温暖晴朗的推荐开局季，日照充足、作物高产，适合稳健建城。",
-            (Climate::Temperate, Season::Autumn) => "丰收金秋，秋雨与微风渐增，需要为寒冬储备口粮与柴火。",
-            (Climate::Temperate, Season::Winter) => "降雪与严寒考验保暖与粮仓，需备好冬衣与室内暖炉。",
-            (Climate::Desert, Season::Spring) => "短暂湿润的沙漠雨季（2个月），沙尘稀少，利好初期种植。",
-            (Climate::Desert, Season::Summer) => "漫长酷热的沙暴季（4个月），频繁沙尘暴与高温炙烤。",
-            (Climate::Desert, Season::Autumn) => "温和宜人的沙漠静季（4个月·推荐），沙暴稀少，最适合安营扎寨。",
-            (Climate::Desert, Season::Winter) => "凉爽干燥的沙漠微寒季（2个月），夜晚微凉但白天晴朗。",
-            (Climate::Arctic, Season::Spring) => "短暂融雪期（1个月），冰雪初融、雾霭频现，是抢种的窗口。",
-            (Climate::Arctic, Season::Summer) => "极地短暂的温暖花季（3个月），抓紧采集与种植储备粮草。",
-            (Climate::Arctic, Season::Autumn) => "骤降冰霜的入冬前奏（1个月），气温速降、风雪再临。",
-            (Climate::Arctic, Season::Winter) => "长达 7 个月的凛冽极冬（推荐），暴风雪频发，考验北境生存与御寒。",
+            (Climate::Temperate, Season::Spring) => lang::tr("assets.palette.warm_rainy_spring_rainy_season"),
+            (Climate::Temperate, Season::Summer) => lang::tr("assets.palette.s_warm_early_season_full"),
+            (Climate::Temperate, Season::Autumn) => lang::tr("assets.palette.strong_harvest_autumn_increasing_rain"),
+            (Climate::Temperate, Season::Winter) => lang::tr("assets.palette.snow_cold_tests_warmth_silos"),
+            (Climate::Desert, Season::Spring) => lang::tr("assets.palette.short_wet_desert_rainy_season"),
+            (Climate::Desert, Season::Summer) => lang::tr("assets.palette.long_hot_sandstorm_season_months"),
+            (Climate::Desert, Season::Autumn) => lang::tr("assets.palette.moderate_desert_quiet_season_months"),
+            (Climate::Desert, Season::Winter) => lang::tr("assets.palette.cold_dry_desert_season_months"),
+            (Climate::Arctic, Season::Spring) => lang::tr("assets.palette.short_snow_melts_month_ice"),
+            (Climate::Arctic, Season::Summer) => lang::tr("assets.palette.short_warm_flower_season_polar"),
+            (Climate::Arctic, Season::Autumn) => lang::tr("assets.palette.pre_winter_pre_wine_sudden"),
+            (Climate::Arctic, Season::Winter) => lang::tr("assets.palette.seven_months_long_seven_months"),
         }
     }
 
@@ -160,10 +161,10 @@ impl Season {
 
     pub fn label(self) -> &'static str {
         match self {
-            Season::Spring => "春",
-            Season::Summer => "夏",
-            Season::Autumn => "秋",
-            Season::Winter => "冬",
+            Season::Spring => lang::tr("assets.palette.spring"),
+            Season::Summer => lang::tr("assets.palette.summer"),
+            Season::Autumn => lang::tr("assets.palette.autumn"),
+            Season::Winter => lang::tr("assets.palette.winter"),
         }
     }
 
@@ -207,7 +208,7 @@ impl SeasonalPalettes {
         self.palettes
             .get(&season)
             .or_else(|| self.palettes.get(&Season::Spring))
-            .expect("至少存在春季生态色板")
+            .expect_text("assets.palette.least_s_spring_board")
     }
 }
 
@@ -222,7 +223,7 @@ impl AllBiomePalettes {
         self.by_biome
             .get(&biome)
             .or_else(|| self.by_biome.get(&BiomeKind::TEMPERATE))
-            .expect("至少存在温带生态色板")
+            .expect_text("assets.palette.least_s_temperate_eco_paste")
             .get(season)
     }
 }
@@ -265,7 +266,7 @@ fn load_biome_palettes(
         let pick = |k: &str| -> Result<[u8; 3]> {
             let hex = map
                 .get(k)
-                .ok_or_else(|| AssetError::NotFound(format!("色板字段缺失: {}.{}.{}", biome.key(), season.key(), k)))?;
+                .ok_or_else(|| AssetError::NotFound(lang::trf("assets.palette.palette_field_missing", &[format_args!("{}", biome.key()), format_args!("{}", season.key()), format_args!("{}", k)])))?;
             parse_hex_rgb(hex)
         };
 
@@ -306,10 +307,7 @@ fn load_biome_palettes(
     }
 
     if palettes.is_empty() {
-        return Err(AssetError::NotFound(format!(
-            "{} 未包含有效季节色板",
-            biome.generation_json_path()
-        )));
+        return Err(AssetError::NotFound(lang::trf("assets.palette.valid_season_palettes_included", &[format_args!("{}", biome.generation_json_path())])));
     }
 
     Ok(SeasonalPalettes { palettes })

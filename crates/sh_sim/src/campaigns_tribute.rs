@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use serde::{Deserialize, Serialize};
 use sh_assets::{defs::ResourceId, vanilla::goblin_tribute::Rules};
 
@@ -160,20 +161,20 @@ impl GameWorld {
 
     //战役面板区分首次邀请、停火、撤离和交战。
     pub fn tribute_status(&self, owner: u8) -> &'static str {
-        if self.game_mode == GameModeKind::Peaceful { return "和平模式下不会出现掠夺营地"; }
+        if self.game_mode == GameModeKind::Peaceful { return lang::tr("sim.campaigns_tribute.will_looting_camp_peace_mode"); }
         match self.towns[owner as usize].story.tribute.stage {
-            Stage::Initial | Stage::CheckWorth(_) => "等待城镇净值达到酋长的要求",
-            Stage::NewCamp if self.towns[owner as usize].story.tribute.value == 0.0 => "等待酋长到来",
-            Stage::NewCamp => "哥布林已撤营，等待下一支队伍",
-            Stage::Offer => "酋长正在等候答复",
-            Stage::Preparing => "正在筹备贡品，暂时停火",
-            Stage::Due => "酋长已返回，等待交付",
-            Stage::Paid => "酋长已收下贡品，等待确认回信",
-            Stage::Repeat => "已交付贡品，等待下次来访",
-            Stage::Failed => "已撤回承诺，等待确认回信",
-            Stage::Recall | Stage::Talk { gift: true, .. } => "奥戈即将召回酋长",
-            Stage::Leaving | Stage::Talk { gift: false, .. } => "哥布林准备撤营",
-            _ => "哥布林酋长掠夺营地交战中",
+            Stage::Initial | Stage::CheckWorth(_) => lang::tr("sim.campaigns_tribute.waiting_net_value_town_meet"),
+            Stage::NewCamp if self.towns[owner as usize].story.tribute.value == 0.0 => lang::tr("sim.campaigns_tribute.waiting_chief_arrive"),
+            Stage::NewCamp => lang::tr("sim.campaigns_tribute.goblin_withdrawn_waiting_next_team"),
+            Stage::Offer => lang::tr("sim.campaigns_tribute.chief_waiting_answer"),
+            Stage::Preparing => lang::tr("sim.campaigns_tribute.we_re_preparing_tributes_temporary"),
+            Stage::Due => lang::tr("sim.campaigns_tribute.chief_returned_awaits_delivery"),
+            Stage::Paid => lang::tr("sim.campaigns_tribute.chief_taken_tribute_awaits_confirmation"),
+            Stage::Repeat => lang::tr("sim.campaigns_tribute.we_ve_delivered_tribute_waiting"),
+            Stage::Failed => lang::tr("sim.campaigns_tribute.commitments_withdrawn_pending_confirmation_respo"),
+            Stage::Recall | Stage::Talk { gift: true, .. } => lang::tr("sim.campaigns_tribute.ogo_about_recall_chief"),
+            Stage::Leaving | Stage::Talk { gift: false, .. } => lang::tr("sim.campaigns_tribute.goblin_ready_evacuate"),
+            _ => lang::tr("sim.campaigns_tribute.sheik_goblin_s_raiding_camp"),
         }
     }
 

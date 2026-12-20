@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 use sh_assets::activities::Research;
@@ -219,12 +220,12 @@ impl GameWorld {
 impl Work {
     //供居民状态栏显示。
     pub(crate) fn label(self) -> &'static str {
-        if self.pickup.is_some() { return "领取改装材料"; }
+        if self.pickup.is_some() { return lang::tr("sim.activities.retrieving_materials"); }
         match self.action {
-            Action::Unpack => "拆取资源堆",
-            Action::Refit(_) => "现场加工",
-            Action::Practice => "练习战斗", Action::Repair => "修理训练设施",
-            Action::Study(..) => "研究新种子", Action::Fish => "收取鱼笼",
+            Action::Unpack => lang::tr("sim.activities.dismantling_resource_stacks"),
+            Action::Refit(_) => lang::tr("sim.activities.situ_processing"),
+            Action::Practice => lang::tr("sim.activities.practice_fighting"), Action::Repair => lang::tr("sim.activities.repair_training_facilities"),
+            Action::Study(..) => lang::tr("sim.activities.studying_new_seeds"), Action::Fish => lang::tr("sim.activities.take_fish_cage"),
         }
     }
 

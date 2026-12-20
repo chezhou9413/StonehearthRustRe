@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec2, IVec3, Vec3};
 use sh_assets::defs::ResourceId;
 
@@ -36,7 +37,7 @@ impl GameWorld {
         ).to_owned();
         if !self.resources.vanilla.as_ref().is_some_and(|data| data.ecology.loadouts_by_kingdom[self.kingdom as usize]
             .iter().any(|p| p.key == loadout_key)) {
-            log::error!("无法落营，当前王国找不到物资包 {loadout_key}");
+            log::error!("{}", lang::trf("sim.world_systems.we_t_make_camp_kingdom", &[format_args!("{loadout_key}")]));
             return;
         }
         let (cx, gy, cz) = (cell.x, cell.y, cell.z);
@@ -207,7 +208,7 @@ impl GameWorld {
     //委任、派遣和转职界面共用王国职业名。
     pub fn job_display_name(&self, owner: u8, job: JobId) -> &str {
         if let Some(name) = self.kingdom_profile(owner).and_then(|k| k.job_names.get(job.alias(&self.resources))) {
-            return name;
+            return lang::label(name);
         }
         self.job_definition(owner, job).map_or_else(|| job.label(), |d| d.display_name.as_str())
     }
@@ -229,7 +230,7 @@ impl GameWorld {
     //按所属王国和当前职业等级显示称号，复职或读档后不需要保存额外文本。
     pub fn job_title(&self, c: &Citizen) -> String {
         let Some(def) = self.job_definition(c.owner, c.job) else { return c.job.localized_label() };
-        self.resources.vanilla.as_ref().expect("职业称号需要居民定义").constants.job_text.title(def, c.job_level)
+        self.resources.vanilla.as_ref().expect_text("sim.world_systems.profession_designation_requires_definition_resid").constants.job_text.title(def, c.job_level)
     }
 
     //取得该职业要求的实体物品编号。
@@ -240,7 +241,7 @@ impl GameWorld {
     //奖励工具在所属城镇投放，放置时即标记归属。
     pub(crate) fn drop_promotion_tools(&mut self, owner: u8, job: JobId, amount: u32, quality: ItemQuality) {
         let Some(id) = self.physical_talisman_res(owner, job) else {
-            log::error!("无法投放{}的转职工具，物品目录缺少定义", job.label());
+            log::error!("{}", lang::trf("sim.world_systems.get_message_s_s_transfer", &[format_args!("{}", job.label())]));
             return;
         };
         let radius = self.resources.vanilla.as_ref().unwrap().embark.gift_radius;

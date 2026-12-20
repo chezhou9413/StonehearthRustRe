@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::defs::{ResourceCatalog, ResourceId};
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
@@ -49,7 +50,7 @@ impl GizmoProjectile {
     fn read(vfs: &ModVfs, registry: &ModRegistry, id: ResourceId, item: &str,
         stats: &Value, action: &Value) -> Result<Self> {
         let reference = |value: &Value| value.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
-            .ok_or_else(|| AssetError::Definition(format!("{item} 的机关弹药或命中特效引用无效")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.organ_ammunition_effects_strike_invalid", &[format_args!("{item}")])));
         let entity = stats.get("projectile_uri").map(reference).transpose()?
             .unwrap_or_else(|| ProjectileKind::Arrow.entity_uri().to_owned());
         let impact = action.get("hit_effect").or_else(|| stats.get("hit_effect")).map(reference).transpose()?;
@@ -116,7 +117,7 @@ impl SiegeGizmoSpec {
             let Some(spec) = &mut item.meta.siege_gizmo else { continue };
             for effect in &mut spec.hit_statuses {
                 effect.slot = *resources.abilities.status_ids.get(&effect.status)
-                    .ok_or_else(|| AssetError::Definition(format!("{} 引用了未知机关状态 {}", item.uri, effect.status)))?;
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.quote_unknown_body_state", &[format_args!("{}", item.uri), format_args!("{}", effect.status)])))?;
             }
         }
         Ok(())
@@ -128,8 +129,7 @@ impl SiegeGizmoSpec {
             let (Some(base), Some(loaded)) = (work.station, work.load_gizmo) else { continue };
             let chassis = resources.get(base);
             let weapon = resources.get(loaded);
-            let invalid = || AssetError::Definition(format!(
-                "无法将 {} 装填为 {}，需要相同占地的空底座和非一次性炮台", chassis.uri, weapon.uri));
+            let invalid = || AssetError::Definition(lang::trf("assets.vanilla.cannot_initialise_evolution_s_mail", &[format_args!("{}", chassis.uri), format_args!("{}", weapon.uri)]));
             let a = chassis.meta.furniture.as_ref().ok_or_else(invalid)?;
             let b = weapon.meta.furniture.as_ref().ok_or_else(invalid)?;
             let spec = weapon.meta.siege_gizmo.as_ref().ok_or_else(invalid)?;
@@ -157,7 +157,7 @@ impl SiegeGizmoSpec {
             Some("trap") => false,
             _ => return Ok(None),
         };
-        let invalid = |key: &str| AssetError::Definition(format!("{alias} 的机关定义缺少或无法识别 {key}"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.definition_organ_missing_unrecognized", &[format_args!("{alias}"), format_args!("{key}")]));
         //一次性炮台与陷阱各自使用物品指定的固定名额，不计入职业提供的名额。
         let disposable_limit = match siege.get("disposable") {
             None | Some(Value::Bool(false)) => None,

@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use egui::{Color32, Context, Id, Ui};
 use sh_sim::work_supplies::{CraftReadiness, PickupTarget};
 use sh_sim::{CraftOrder, GameWorld, JobId, ResolvedRecipe};
@@ -52,13 +53,13 @@ fn diagnose(world: &GameWorld, order: &CraftOrder, recipe: &ResolvedRecipe) -> P
             let ing = &recipe.ingredients[row];
             if ing.exact_res.is_some() || ing.candidates.is_some() { progress.help = Some(Help::Gather(row)); }
         } else if missing(&stock.totals).iter().any(|&n| n > 0) {
-            progress.text = "已有搬运任务或工单补齐原料，等待交付".to_owned();
+            progress.text = lang::tr("ui.tutorial.deliveries_queued_orders_cover_materials").to_owned();
             progress.issue = false;
         }
     }
     if progress.issue && progress.help.is_none() && order.assigned_to.is_none()
         && let Some(&(c, CraftReadiness::Disabled)) = stock.craft_workers(world, recipe).first() {
-        progress.text = format!("{} 的本职工作已关闭", c.name);
+        progress.text = lang::trf("ui.tutorial.job_duties_turned_off", &[format_args!("{}", c.name)]);
         progress.help = Some(Help::Roster(c.id));
     }
     progress
@@ -88,12 +89,12 @@ fn progress(ctx: &Context, world: &GameWorld, order: &CraftOrder, recipe: &Resol
 //只定位实际受阻的物品或箱柜，分工仍由玩家在居民名册中调整。
 pub(super) fn draw(ui: &mut Ui, world: &GameWorld, order: &CraftOrder, state: &mut UiState,
                    tool: &mut ToolMode, actions: &mut UiActions) {
-    let recipe = world.workshop_recipe(0, JobId::Carpenter, &order.recipe_id).expect("引导工单已核对配方");
+    let recipe = world.workshop_recipe(0, JobId::Carpenter, &order.recipe_id).expect_text("ui.tutorial.tutorial_order_recipe_verified");
     let result = progress(ui.ctx(), world, order, recipe);
     ui.colored_label(if result.issue { Color32::GOLD } else { Color32::WHITE }, result.text);
     match result.help {
         Some(Help::Gather(row)) => super::gather(ui, world, state, tool, actions, super::Supply::Ingredient(&recipe.ingredients[row])),
-        Some(Help::Pickup(target, cell)) if ui.small_button("定位货源").clicked() => {
+        Some(Help::Pickup(target, cell)) if ui.small_button(lang::tr("ui.tutorial.locate_source")).clicked() => {
             state.activate_tool(tool, ToolMode::Select);
             actions.select_target = match target {
                 PickupTarget::Ground(id) => Some(SelectedTarget::DroppedItem(id)),
@@ -105,7 +106,7 @@ pub(super) fn draw(ui: &mut Ui, world: &GameWorld, order: &CraftOrder, state: &m
             actions.clicked_ui = true;
             actions.small_click = true;
         }
-        Some(Help::Roster(id)) if ui.small_button("查看分工").clicked() => {
+        Some(Help::Roster(id)) if ui.small_button(lang::tr("ui.tutorial.view_assignments")).clicked() => {
             activate(Command::Panel(ManagementPanel::Citizens), state, tool, actions);
             actions.select_target = Some(SelectedTarget::Citizen(id));
             actions.clicked_ui = true;

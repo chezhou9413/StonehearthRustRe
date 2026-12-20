@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -112,7 +113,7 @@ impl ResourceCatalog {
     //内置群系沿用界面名称，扩展群系通过各自的词典显示。
     pub fn biome_label(&self, biome: BiomeKind) -> &str {
         if biome.slot < 3 { biome.label() } else {
-            &self.vanilla.as_ref().expect("群系目录已加载").ecology.biome(biome).display_name
+            lang::label(&self.vanilla.as_ref().expect_text("assets.defs.group_directory_loaded").ecology.biome(biome).display_name)
         }
     }
 
@@ -402,88 +403,88 @@ impl CatalogKeys {
         let building = resources.vanilla.iter().flat_map(|v| &v.construction.rules)
             .map(|r| (&r.tag, r.id, r.stacks, &r.candidates));
         if !self.building_materials.iter().map(|(tag, id, n, ids)| (tag, *id, *n, ids)).eq(building) {
-            return Err("建材标签、顺序、每件格数或适用物品不一致，请恢复相同的建材定义。".into());
+            return Err(lang::tr("assets.defs.inconsistencies_labels_sequences_number_cells").into());
         }
         if self.mechanical != resources.mechanical {
-            return Err("机械端口、动力或自动生产配方已变化，请恢复相同的机械定义。".into());
+            return Err(lang::tr("assets.defs.mechanical_port_power_automatic_production").into());
         }
         if self.encounters != resources.encounters {
-            return Err("模组商人或交付委托已变化，请恢复相同的剧情定义。".into());
+            return Err(lang::tr("assets.defs.model_merchants_commissioning_changed_please").into());
         }
         if !self.biomes.iter().map(|(id, c)| (id, c)).eq(resources.biomes.iter().map(|b| (&b.id, &b.kind.climate))) {
-            return Err("群系标识、顺序或气候原型不一致".into());
+            return Err(lang::tr("assets.defs.inconsistent_group_identification_sequence_clima").into());
         }
         if self.minerals.iter().map(|(tag, kind)| (tag, kind)).ne(resources.vanilla.iter()
             .flat_map(|data| &data.landmarks.minerals).map(|m| (&m.tag, &m.kind))) {
-            return Err("矿石材质或开采类别已变化，请恢复对应的地形定义。".into());
+            return Err(lang::tr("assets.defs.ore_material_mining_category_changed").into());
         }
         if self.kingdoms.iter().map(|(id, base)| (id, *base)).ne(resources.vanilla.iter()
             .flat_map(|v| &v.kingdoms).map(|k| (&k.id, k.base))) {
-            return Err("王国标识、基础王国或顺序不一致".into());
+            return Err(lang::tr("assets.defs.inconsistencies_identification_foundation_order").into());
         }
         if self.map_stamp != resources.native.map_stamp(&resources.map_options) {
-            return Err("地图选项或生成器已变化，请恢复建图时的模组和加载顺序。".into());
+            return Err(lang::tr("assets.defs.map_options_generators_have_changed").into());
         }
-        if self.fuels != resources.fuels { return Err("工位燃料定义不一致，无法恢复已装填的工位".into()); }
-        check_order("技能", &self.skills, resources.abilities.skills.iter().map(|s| (&s.id, &s.job)))?;
+        if self.fuels != resources.fuels { return Err(lang::tr("assets.defs.inconsistencies_definition_post_fuel_restore").into()); }
+        check_order(lang::tr("assets.defs.skills"), &self.skills, resources.abilities.skills.iter().map(|s| (&s.id, &s.job)))?;
         if self.needs != resources.needs {
-            return Err("居民需求、消耗品或顺序发生变化，请恢复相同的需求定义。".into());
+            return Err(lang::tr("assets.defs.change_population_needs_consumables_order").into());
         }
         if self.water != resources.water {
-            return Err("水利设备或灌溉定义已变化，请恢复对应的模组定义。".into());
+            return Err(lang::tr("assets.defs.water_equipment_irrigation_definitions_have").into());
         }
         if self.habitats != resources.habitats {
-            return Err("畜种顺序或动物栖息地定义已变化，请恢复对应的模组定义。".into());
+            return Err(lang::tr("assets.defs.order_animals_definition_animal_habitat").into());
         }
         if self.fixtures != resources.fixtures {
-            return Err("配件安装限制或表现状态已变化，请恢复对应的模组定义。".into());
+            return Err(lang::tr("assets.defs.installation_restrictions_performance_status_fit").into());
         }
         if self.activities != resources.activities {
-            return Err("设施操作或供餐规则已变化，请恢复对应的模组定义。".into());
+            return Err(lang::tr("assets.defs.facility_operation_feeding_rules_have").into());
         }
         if self.titles != resources.titles {
-            return Err("称号与声望规则已变化，请恢复对应的模组定义。".into());
+            return Err(lang::tr("assets.defs.label_reputation_rules_have_changed").into());
         }
         if self.statuses.iter().ne(resources.abilities.statuses.iter().map(|s| &s.id)) {
-            return Err("状态定义或顺序已变化，请恢复对应的战斗定义。".into());
+            return Err(lang::tr("assets.defs.status_definition_sequence_changed_please").into());
         }
         //旧记录只覆盖已写字段。允许调整默认值或增加字段，已有字段的类型必须一致。
         for (id, old) in &self.components {
-            let Some(new) = resources.components.get(id) else { return Err(format!("缺少实体组件 {id}")); };
+            let Some(new) = resources.components.get(id) else { return Err(lang::trf("assets.defs.missing_physical_components", &[format_args!("{id}")])); };
             if old.entity != new.entity || old.automatic != new.automatic || old.subject != new.subject
                 || old.defaults.numbers.keys().any(|key| !new.defaults.numbers.contains_key(key))
                 || old.defaults.texts.keys().any(|key| !new.defaults.texts.contains_key(key)) {
-                return Err(format!("实体组件 {id} 的绑定或字段类型已变化，请恢复对应的组件定义。"));
+                return Err(lang::trf("assets.defs.entity_component_restore_corresponding_component", &[format_args!("{id}")]));
             }
         }
         if self.work.iter().map(|(id, job, ticks, level, plan)| (id.as_str(), job.as_str(), *ticks, *level, plan)).ne(work_keys(resources)) {
-            return Err("模组工作目录、职业要求、工位或用料不同，请恢复相同的工作定义与加载顺序。".to_owned());
+            return Err(lang::tr("assets.defs.please_restore_same_job_definition").to_owned());
         }
         if self.occupations.iter().ne(resources.vanilla.iter().flat_map(|v| &v.jobs.extensions)) {
-            return Err("扩展职业的标识或工种发生变化，请恢复相同的职业定义。".to_owned());
+            return Err(lang::tr("assets.defs.please_restore_same_definition_occupation").to_owned());
         }
-        check_order("物品", &self.resources, resources.items.iter().map(|r| (&r.key, &r.uri)))?;
+        check_order(lang::tr("assets.defs.items"), &self.resources, resources.items.iter().map(|r| (&r.key, &r.uri)))?;
         if self.treasures.iter().copied().ne(resources.items.iter().filter(|r| r.meta.open_loot).map(|r| r.id))
             || self.camp_tiers.iter().map(|(key, n, uri)| (key.as_str(), *n, uri.as_str())).ne(camp_tiers(resources))
         {
-            return Err("可开启的宝藏或营地奖励档位已变化，请恢复对应的宝箱与营地定义。".to_owned());
+            return Err(lang::tr("assets.defs.retrievable_treasure_camp_reward_slot").to_owned());
         }
         if self.flora.iter().ne(resources.vanilla.iter().flat_map(|data| &data.landmarks.flora).map(|f| &f.node.uri)) {
-            return Err("地标植物的物种或顺序发生变化，请使用相同的地标定义。".to_owned());
+            return Err(lang::tr("assets.defs.change_species_order_grounding_plant").to_owned());
         }
         //工种决定已部署实体的骨架和可执行任务，重载时不能沿用旧工种的进行中任务。
         if self.golems.iter().copied().ne(resources.items.iter().filter_map(|r| Some((r.id, r.meta.golem?.job)))) {
-            return Err("魔像的物品标识或工作类型发生变化，请使用相同的魔像定义。".to_owned());
+            return Err(lang::tr("assets.defs.changes_object_identification_type_work").to_owned());
         }
-        check_order("作物", &self.crops, crops.items.iter().map(|c| (&c.key, &c.uri)))?;
+        check_order(lang::tr("assets.defs.crops"), &self.crops, crops.items.iter().map(|c| (&c.key, &c.uri)))?;
         if self.renewal_seasons.iter().copied().ne(crops.renewal_seasons()) {
-            return Err("多年生作物或结果季已变化，请恢复对应的种植定义。".into());
+            return Err(lang::tr("assets.defs.multi_year_crop_outcome_season").into());
         }
         if self.underfarm != crops.underfarm {
-            return Err("地下农田的地面或选种限制已变化，请恢复对应的种植定义。".into());
+            return Err(lang::tr("assets.defs.ground_species_selection_restrictions_have").into());
         }
         if self.layouts != crops.layouts {
-            return Err("农田布局或选种限制已变化，请恢复对应的种植定义。".into());
+            return Err(lang::tr("assets.defs.farm_layout_selection_restrictions_have").into());
         }
         Ok(())
     }
@@ -497,14 +498,22 @@ fn check_order<'a>(
 ) -> Result<(), String> {
     for (i, (key, uri)) in recorded.iter().enumerate() {
         let Some((now, path)) = current.next() else {
-            return Err(format!("缺少{kind} #{i}「{key}」({uri})"));
+            return Err(lang::trf("assets.defs.missing", &[format_args!("{kind}"), format_args!("{i}"), format_args!("{key}"), format_args!("{uri}")]));
         };
         if now != key || path != uri {
-            return Err(format!("{kind} #{i} 从「{key}」({uri}) 变为「{now}」({path})"));
+            return Err(lang::trf("assets.defs.become", &[format_args!("{kind}"),
+                format_args!("{i}"),
+                format_args!("{key}"),
+                format_args!("{uri}"),
+                format_args!("{now}"),
+                format_args!("{path}")]));
         }
     }
     if let Some((key, uri)) = current.next() {
-        return Err(format!("多出{kind} #{}「{key}」({uri})", recorded.len()));
+        return Err(lang::trf("assets.defs.extra", &[format_args!("{kind}"),
+                            format_args!("{}", recorded.len()),
+                            format_args!("{key}"),
+                            format_args!("{uri}")]));
     }
     Ok(())
 }
@@ -540,13 +549,13 @@ impl CropCatalog {
         let doc = registry.load_merged_json(vfs, "stonehearth:farmer:all_crops")?;
         {
             let map = doc["crops"].as_object()
-                .ok_or_else(|| AssetError::Definition("stonehearth:farmer:all_crops 缺少 crops 对象".into()))?;
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.defs.stonehearth_farmer_all_crops_missing").into()))?;
             for (key, val) in map {
                 if key == "fallow" {
                     continue;
                 }
                 let crop_uri = val["crop_type"].as_str()
-                    .ok_or_else(|| AssetError::Definition(format!("作物 {key} 缺少 crop_type")))?;
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.defs.crops_missing_crop_type", &[format_args!("{key}")])))?;
                 if crop_uri == "fallow" {
                     continue;
                 }
@@ -554,7 +563,7 @@ impl CropCatalog {
                 let lv = match val.get("level_requirement") {
                     None => 0,
                     Some(n) => n.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or_else(||
-                        AssetError::Definition(format!("作物 {key} 的 level_requirement 必须是 0 至 255 的整数")))?,
+                        AssetError::Definition(lang::trf("assets.defs.crops_value_requirement_must_integers", &[format_args!("{key}")])))?,
                 };
                 let is_init = initial_keys.is_empty() || initial_keys.contains(key);
                 candidates.push((ord, key.clone(), crop_uri.to_string(), lv, is_init));
@@ -569,14 +578,14 @@ impl CropCatalog {
             let row = &doc["crops"][&key];
             let giant = row.get("sh_core:giant").map(|r| GiantCrop::read(r, &key, resources)).transpose()?;
             let pollinatable = row.get("pollinatable").map(|v| v.as_bool()
-                .ok_or_else(|| AssetError::Definition(format!("作物 {key} 的 pollinatable 必须为布尔值"))))
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.defs.crops_which_want_see_list", &[format_args!("{key}")]))))
                 .transpose()?.unwrap_or(true);
             let mut mature_models = Vec::new();
             if let Some(models) = row.get("mature_models") {
-                let invalid = || AssetError::Definition(format!("作物 {key} 成熟模型无效"));
+                let invalid = || AssetError::Definition(lang::trf("assets.defs.crops_mature_model_working", &[format_args!("{key}")]));
                 for model in models.as_array().ok_or_else(invalid)? {
                     let path = registry.resolve_uri(model.as_str().ok_or_else(invalid)?, "stonehearth:farmer:all_crops")?;
-                    if !vfs.contains_file(&path) { return Err(AssetError::Definition(format!("作物 {key} 缺少模型 {path}"))); }
+                    if !vfs.contains_file(&path) { return Err(AssetError::Definition(lang::trf("assets.defs.crops_missing_models", &[format_args!("{key}"), format_args!("{path}")]))); }
                     mature_models.push(path);
                 }
             }
@@ -585,7 +594,7 @@ impl CropCatalog {
             let vfs_path = registry.entity_json_path(&vfs_path);
             let (stage_qb_paths, rot_qb_path, rot_stage) = extract_crop_stage_qbs(vfs, registry, &doc, &vfs_path, &key)?;
             if stage_qb_paths.len() + usize::from(rot_qb_path.is_some()) + mature_models.len() > 256 {
-                return Err(AssetError::Definition(format!("作物 {key} 模型总数超过 256")));
+                return Err(AssetError::Definition(lang::trf("assets.defs.crops_total_number_models_exceeded", &[format_args!("{key}")])));
             }
 
             let icon_path = doc
@@ -615,7 +624,7 @@ impl CropCatalog {
             let stacks_per_harvest = row.get("stacks_per_harvest").map(|n| {
                 n.as_u64().and_then(|v| u16::try_from(v).ok())
                     .filter(|&v| v != 0 && v <= resources.get(drop_resource).meta.max_stacks)
-                    .ok_or_else(|| AssetError::Definition(format!("作物 {key} 的采收量必须为正数且不能超过篮子容量")))
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.defs.crops_harvest_must_positive_exceed", &[format_args!("{key}")])))
             }).transpose()?.unwrap_or(1);
             let harvest_loot = doc["components"].get("stonehearth:loot_drops")
                 .map(|table| reader.read(&uri, table)).transpose()?;
@@ -624,7 +633,7 @@ impl CropCatalog {
             let post_harvest_stage = doc["components"]["stonehearth:crop"].get("post_harvest_stage")
                 .map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok())
                     .filter(|&n| usize::from(n) + 1 < stage_qb_paths.len() && renewal.is_none())
-                    .ok_or_else(|| AssetError::Definition(format!("作物 {key} 采后生长阶段无效或与结果期冲突"))))
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.defs.crops_ineffective_post_plant_growth", &[format_args!("{key}")]))))
                 .transpose()?;
             let model_scale = doc
                 .pointer("/components/render_info/scale")
@@ -672,12 +681,12 @@ impl CropCatalog {
         let underfarm = doc.pointer("/field_types/underfarm").map(|rule| {
             let max_side = rule.pointer("/size/max").and_then(Value::as_u64)
                 .and_then(|v| u8::try_from(v).ok()).filter(|v| *v > 0)
-                .ok_or_else(|| AssetError::Definition("地下农田的 size.max 必须是正整数且不超过 255".into()))?;
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.defs.size_max_underground_field_must").into()))?;
             let dirt = rule["terrain"]["dirt"] == true;
             let rock = rule["terrain"]["rock"] == true;
             let allowed: Vec<_> = items.iter().map(|c| doc["crops"][&c.key]["field_types"]["underfarm"] == true).collect();
             if !(dirt || rock) || !allowed.contains(&true) {
-                return Err(AssetError::Definition("地下农田至少需要一种允许的地面和一种可播种作物".into()));
+                return Err(AssetError::Definition(lang::tr("assets.defs.underground_farmland_requires_least_one").into()));
             }
             let allow_disable_harvest = rule["allow_disable_harvest"] == true;
             Ok(Underfarm { max_side, dirt, rock, allowed, allow_disable_harvest })
@@ -738,7 +747,7 @@ fn extract_crop_stage_qbs(
             if mature {
                 if doc["components"]["stonehearth:crop"]["resource_pairings"][model_name] == "" {
                     rot_stage = Some(u8::try_from(index)
-                        .map_err(|_| AssetError::Definition(format!("作物 {key} 的枯萎阶段超出范围")))?);
+                        .map_err(|_| AssetError::Definition(lang::trf("assets.defs.crops_aging_phase_beyond_range", &[format_args!("{key}")])))?);
                     rot_qb = lookup_variant_qb(vfs, registry, vars, model_name, vfs_path);
                     break;
                 }
@@ -748,13 +757,13 @@ fn extract_crop_stage_qbs(
             let path = lookup_variant_qb(vfs, registry, vars, model_name, vfs_path)
                 .or_else(|| out.last().cloned())
                 .or_else(|| lookup_variant_qb(vfs, registry, vars, "default", vfs_path))
-                .ok_or_else(|| AssetError::Definition(format!("作物 {key} 第 {} 阶段没有可用模型", index + 1)))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.defs.crops_i_don_t_think", &[format_args!("{key}"), format_args!("{}", index + 1)])))?;
             out.push(path);
             mature = !model_name.is_empty() && model_name == harvest_thresh;
         }
     }
     if !mature || out.len() > usize::from(u8::MAX) {
-        return Err(AssetError::Definition(format!("作物 {key} 的成熟阶段 {harvest_thresh} 未定义或超出范围")));
+        return Err(AssetError::Definition(lang::trf("assets.defs.crops_mature_stage_defined_beyond", &[format_args!("{key}"), format_args!("{harvest_thresh}")])));
     }
     Ok((out, rot_qb, rot_stage))
 }
@@ -790,7 +799,7 @@ fn growth_time(key: &str, growing: &Value, seconds_per_hour: f32) -> crate::erro
         growing["growth_period"].as_str().and_then(parse_duration_hours).map(|hours| hours * seconds_per_hour)
     };
     time.filter(|v| v.is_finite() && *v > 0.0)
-        .ok_or_else(|| AssetError::Definition(format!("作物 {key} 需要有效的生长周期 growth_period 或 stage_duration_secs")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.defs.crops_requires_valid_growth_cycle", &[format_args!("{key}")])))
 }
 
 //将每种群系的适宜季映射到模拟端枚举。
@@ -823,11 +832,10 @@ fn parse_preferred_seasons_by_biome(doc: &Value, resources: &ResourceCatalog) ->
 fn harvest_product(doc: &Value, key: &str, resources: &ResourceCatalog) -> crate::error::Result<ResourceId> {
     let crop = &doc["components"]["stonehearth:crop"];
     let threshold = crop["harvest_threshhold"].as_str().filter(|s| !s.is_empty())
-        .ok_or_else(|| AssetError::Definition(format!("作物 {key} 缺少成熟阶段 harvest_threshhold")))?;
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.defs.crops_lack_maturity", &[format_args!("{key}")])))?;
     let uri = crop["resource_pairings"][threshold].as_str().filter(|s| !s.is_empty())
-        .ok_or_else(|| AssetError::Definition(format!("作物 {key} 的成熟阶段 {threshold} 缺少采收产物")))?;
-    resources.find(uri).ok_or_else(|| AssetError::Definition(format!(
-        "作物 {key} 的成熟阶段 {threshold} 引用了未登记的产物 {uri}")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.defs.crops_mature_stage_lack_harvests", &[format_args!("{key}"), format_args!("{threshold}")])))?;
+    resources.find(uri).ok_or_else(|| AssetError::Definition(lang::trf("assets.defs.crops_mature_stage_unregistered_products", &[format_args!("{key}"), format_args!("{threshold}"), format_args!("{uri}")])))
 }
 
 //没有单独设置尺寸的作物沿用对应外观的默认缩放。

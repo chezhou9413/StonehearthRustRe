@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 
 //按当前空余席位顺序过滤已选居民，剔除重复、超额和转职后不再匹配的成员。
@@ -31,7 +32,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
         paint_gui_window(ui.painter(), ctx, tex, assets, rect, 1.0);
         let title = Rect::from_min_size(rect.min + Vec2::new(14.0, 8.0), Vec2::new(537.0, 40.0));
         let close = Rect::from_min_size(rect.right_top() + Vec2::new(-42.0, 12.0), Vec2::splat(26.0));
-        paint_quest_title(ui.painter(), ctx, tex, assets, title, close.left(), &quest.title, 26.0);
+        paint_quest_title(ui.painter(), ctx, tex, assets, title, close.left(), &lang::resolve_text(&quest.title), 26.0);
         if sh_close_button(ui, ctx, tex, assets, close) {
             state.active_quest_id = None;
             actions.extra_sfx.push(SfxKind::BulletinPageUp);
@@ -39,7 +40,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
         }
         let header = Rect::from_min_size(rect.min + Vec2::new(32.0, 56.0), Vec2::new(501.0, 90.0));
         ui.push_id(("dispatch_header", quest.id), |ui| sh_scrolling_child(ui, header, |ui| {
-            ui.label(RichText::new(&quest.description).size(17.0));
+            ui.label(RichText::new(&lang::resolve_text(&quest.description)).size(17.0));
             ui.label(RichText::new(&quest.reward.summary).size(15.0).color(Color32::from_rgb(255, 205, 91)));
         }));
         let list = Rect::from_min_size(rect.min + Vec2::new(20.0, 150.0), Vec2::new(525.0, 320.0));
@@ -50,7 +51,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
         ui.push_id(("dispatch_roster", quest.id), |ui| sh_scrolling_child(ui, list.shrink2(Vec2::new(16.0, 10.0)), |ui| {
             let roster = world.clan_roster(owner, mission, &crew);
             if roster.is_empty() {
-                ui.label(RichText::new("尚无合适人选。关掉窗口会保留委托。").color(Color32::LIGHT_YELLOW));
+                ui.label(RichText::new(lang::tr("ui.quest_dialogs.suitable_candidate_turning_off_window")).color(Color32::LIGHT_YELLOW));
             }
             for c in roster {
                 let chosen = crew.contains(&c.id);
@@ -66,7 +67,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                             .color(if chosen { Color32::LIGHT_GREEN } else { Color32::WHITE })).truncate())
                             .on_hover_text(label);
                         let can_pick = !pending && (chosen || crew.len() < slots);
-                        let text = if chosen { "取消选择" } else { "选择" };
+                        let text = if chosen { lang::tr("ui.quest_dialogs.unselect") } else { lang::tr("ui.quest_dialogs.selection") };
                         let toggle = ui.add_enabled_ui(can_pick, |ui| {
                             skin_button(ui, tex, assets, text, Vec2::new(btn_w, 34.0), chosen)
                         }).inner;
@@ -88,13 +89,13 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
         sh_clipped_child(ui, foot, |ui| {
             let mut handled = false;
             ui.horizontal(|ui| {
-                ui.label(format!("已选 {} / {}", crew.len(), slots));
+                ui.label(lang::trf("ui.quest_dialogs.selected", &[format_args!("{}", crew.len()), format_args!("{}", slots)]));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if quest.can_abandon {
                         let can_abort = !pending && !handled;
                         let abort = ui.add_enabled_ui(can_abort, |ui| icon_skin_button(
                             ui, tex, assets, "stonehearth/ui/common/images/cross.png",
-                            "放弃委托", Vec2::new(140.0, 40.0), false,
+                            lang::tr("ui.quest_dialogs.give_up_commission"), Vec2::new(140.0, 40.0), false,
                         )).inner;
                         if abort.clicked() {
                             mark_submitted(ctx, submit_key, world);
@@ -108,7 +109,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                     let can_dispatch = !pending && !handled && world.valid_clan_crew(owner, mission, &crew);
                     let confirm = ui.add_enabled_ui(can_dispatch, |ui| icon_skin_button(
                         ui, tex, assets, "stonehearth/ui/common/images/checkmark.png",
-                        "确认派遣", Vec2::new(148.0, 40.0), true,
+                        lang::tr("ui.quest_dialogs.confirmed"), Vec2::new(148.0, 40.0), true,
                     )).inner;
                     if confirm.clicked() {
                         mark_submitted(ctx, submit_key, world);

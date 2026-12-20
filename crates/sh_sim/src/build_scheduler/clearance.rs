@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec3, Vec3};
 use std::collections::HashSet;
 use crate::nav::FailureCooldowns;
@@ -21,12 +22,12 @@ impl GameWorld {
     //状态栏按现场顺序定位散货、清障点和开挖格，引用真实的预约人。
     pub fn site_ground_targets<'a>(&'a self, site: &'a ConstructionSite)
         -> impl Iterator<Item = (IVec3, &'static str, Option<u32>)> + 'a {
-        let cargo = self.clearance_items(site).map(|item| (item.cell, "挡路散货", item.reserved_by));
+        let cargo = self.clearance_items(site).map(|item| (item.cell, lang::tr("sim.build_scheduler.block_way_spread_goods"), item.reserved_by));
         let plants = site.clear_nodes.iter().filter_map(|&id| self.harvest_node(id)).map(|node| {
-            let label = if node.clear_permanently && node.harvest_owner.is_some() { "清障点" } else { "已取消的清障点" };
+            let label = if node.clear_permanently && node.harvest_owner.is_some() { lang::tr("sim.build_scheduler.clear_barrier_points") } else { lang::tr("sim.build_scheduler.canceled_detachments") };
             (node.cell, label, node.reserved_by)
         });
-        let cuts = site.excavation.iter().filter(|c| !c.done).map(|c| (c.cell, "地基开挖", c.reserved_by));
+        let cuts = site.excavation.iter().filter(|c| !c.done).map(|c| (c.cell, lang::tr("sim.build_scheduler.bases_dig"), c.reserved_by));
         cargo.chain(plants).chain(cuts)
     }
 }

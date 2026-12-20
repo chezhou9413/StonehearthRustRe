@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{WorkshopPage, RecipeView, SfxKind, hover_sound, label};
 use crate::ui::{CraftQueueOp, UiActions};
 use crate::ui_assets::UiTextures;
@@ -8,7 +9,7 @@ use sh_sim::{CraftOrder, CraftOrderMode, JobId};
 
 //定量单标剩余批数，最后一批尚未收走时提示待取。
 fn amount(order: &CraftOrder) -> String {
-    if order.awaiting_final_pickup() { return "待取".into(); }
+    if order.awaiting_final_pickup() { return lang::tr("ui.workshop.taken").into(); }
     match order.mode {
         CraftOrderMode::Make(n) => n.saturating_sub(order.completed).to_string(),
         CraftOrderMode::Maintain(n) => format!("= {n}"),
@@ -40,7 +41,7 @@ fn strip_item(
     }
     let (status, issue) = match recipe {
         Some(rec) => view.world.order_status(order, rec, view.sources),
-        None => ("当前配方不可用".into(), true),
+        None => (lang::tr("ui.workshop.current_formulation_available").into(), true),
     };
     if issue {
         let badge = Rect::from_min_size(r.right_top() + vec2(-20.0, 2.0), vec2(15.0, 16.0));
@@ -150,8 +151,8 @@ pub(super) fn sidebar(
                     if let Some(recipe) = recipe { ui.strong(&recipe.name); }
                     ui.colored_label(if issue { Color32::LIGHT_RED } else { Color32::WHITE }, status);
                     super::outputs::on_bench(ui, view, order, Color32::WHITE);
-                    ui.weak("左键查看配方，右键取消，拖动调整顺序");
-                    if !order.awaiting_final_pickup() { ui.weak("Shift + 左键暂停或恢复本单"); }
+                    ui.weak(lang::tr("ui.workshop.left_see_recipe_right_cancel"));
+                    if !order.awaiting_final_pickup() { ui.weak(lang::tr("ui.workshop.shift_left_pause_restore_list")); }
                 });
                 if resp.secondary_clicked() {
                     if drag::emit_queue_op(job, view.owner, orders, CraftQueueOp::Remove(order.id), actions) {
@@ -218,7 +219,7 @@ fn detail(
     if deleting { ui.painter().rect_filled(bin, 2.0, Color32::from_rgb(117, 46, 39)); }
     trash_icon(ui, tex, assets, bin, true);
     let Some(recipe) = world.workshop_recipe(view.owner, view.job, &order.recipe_id) else {
-        let message = format!("当前配方不可用，可取消并退料　{}", order.recipe_id);
+        let message = lang::trf("ui.workshop.current_formulation_available_cancelled_retired", &[format_args!("{}", order.recipe_id)]);
         skin::caption(ui, at(155.0, 0.0, end - 155.0, 90.0), Align2::LEFT_CENTER, &message, 18.0, Color32::LIGHT_RED);
         return message;
     };
@@ -239,14 +240,14 @@ fn detail(
     } else if processing {
         (status.clone(), Color32::LIGHT_GREEN)
     } else if order.paused {
-        let text = if products > 0 { format!("已暂停，待取 {products} 件") }
-            else if active { format!("暂停接新批，{workers} 人收尾") }
-            else { "本单已暂停".into() };
+        let text = if products > 0 { lang::trf("ui.workshop.paused_pending_items", &[format_args!("{products}")]) }
+            else if active { lang::trf("ui.workshop.pause_new_batch_end_line", &[format_args!("{workers}")]) }
+            else { lang::tr("ui.workshop.list_suspended").into() };
         (text, Color32::from_rgb(237, 208, 122))
     } else if products > 0 {
-        (format!("在岗 {workers} 人，台面待取 {products} 件"), Color32::from_rgb(237, 208, 122))
+        (lang::trf("ui.workshop.duty_man_stage_s_waiting", &[format_args!("{workers}"), format_args!("{products}")]), Color32::from_rgb(237, 208, 122))
     } else if workers > 1 {
-        (format!("{workers} 人并行制作"), Color32::LIGHT_GREEN)
+        (lang::trf("ui.workshop.people_make_parallel", &[format_args!("{workers}")]), Color32::LIGHT_GREEN)
     } else if active {
         (label("crafting_status"), Color32::LIGHT_GREEN)
     } else if world.workshops[view.job.index()].paused(view.owner) {
@@ -267,26 +268,32 @@ fn detail(
         skin::caption(ui, notice, Align2::LEFT_CENTER, &line, 18.0, color);
     }
     let done = match order.mode {
-        CraftOrderMode::Make(n) => format!("已做 {} / {n} 批", order.completed),
+        CraftOrderMode::Make(n) => lang::trf("ui.workshop.completed_batch", &[format_args!("{}", order.completed), format_args!("{n}")]),
         CraftOrderMode::Maintain(n) => {
             let output = view.sources.output(world, recipe);
-            format!("库存 {} / {n} 件，预计再产 {} 件", output.available, output.incoming)
+            lang::trf("ui.workshop.inventory_expected_re_production_items", &[format_args!("{}", output.available),
+                        format_args!("{n}"),
+                        format_args!("{}", output.incoming)])
         }
     };
     let mut progress = queue.family(order.id).filter(|o| o.assigned_to.is_some() || o.on_bench())
         .map(|o| match o.unattended_period() {
-            Some(_) if o.seasonal_pause() => "当季停产".to_owned(),
+            Some(_) if o.seasonal_pause() => lang::tr("ui.workshop.s_out_production").to_owned(),
             Some((start, until)) => {
                 let elapsed = world.tick_count.min(until).saturating_sub(start);
-                format!("工位 {}/{} {:.0}%", o.unattended_stage().unwrap(), recipe.unattended_times.len(),
-                    elapsed as f32 * 100.0 / (until - start) as f32)
+                lang::trf("ui.workshop.workspace", &[format_args!("{}", o.unattended_stage().unwrap()),
+                            format_args!("{}", recipe.unattended_times.len()),
+                            format_args!("{:.0}", elapsed as f32 * 100.0 / (until - start) as f32)])
             }
             None if !recipe.unattended_times.is_empty() && o.batch_seconds.is_some() =>
-                format!("收尾 {:.0}%", o.progress * 100.0),
+                lang::trf("ui.workshop.end", &[format_args!("{:.0}", o.progress * 100.0)]),
             None => format!("{:.0}%", o.progress * 100.0),
         }).collect::<Vec<_>>();
     if progress.is_empty() { progress.push("0%".to_owned()); }
-    format!("{}\n{done}　批次进度 {}\n{status}", recipe.name, progress.join("、"))
+    lang::trf("ui.workshop.batch_progress", &[format_args!("{}", recipe.name),
+                format_args!("{done}"),
+                format_args!("{}", progress.join(lang::tr("ui.common.list_separator"))),
+                format_args!("{status}")])
 }
 
 //订单详情和窄队列共用订单编号，各自保持独立的滚动位置。
@@ -329,7 +336,7 @@ pub(super) fn order_list(
                     ui.painter().rect_stroke(row, 0.0, (2.0, Color32::GOLD), egui::StrokeKind::Inside);
                 }
                 hover_sound(&delete, actions);
-                if delete.on_hover_text("取消并退料").clicked()
+                if delete.on_hover_text(lang::tr("ui.workshop.cancel_revert")).clicked()
                     && drag::emit_queue_op(job, view.owner, orders, CraftQueueOp::Remove(order.id), actions)
                 {
                     actions.sfx.push(SfxKind::WorkshopTrash);

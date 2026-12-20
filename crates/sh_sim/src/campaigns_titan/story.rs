@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::Vec3;
 use crate::campaigns::TitanGaryStage;
 use crate::campaigns_step::P_HERALD_ERDENE;
@@ -7,40 +8,57 @@ use crate::survival::add_vanilla_thought;
 use crate::{BulletinKind, GameWorld, MonsterKind, SimEvent, WeatherKind};
 use super::HOUR;
 
-//名字来自本机风暴脚本，脚本有二十九个称号编号，语言包只给出了前二十八个。
-const NAMES: &[&str] = &[
-    "Ad'rakath", "A'esh", "Agreligos", "Ahrimar", "Ahrra", "Ak'ampos", "Asak'kuul", "Azhim",
-    "Babin'ahab", "Baelas", "Balahnin", "Baroaricha", "Caea-tha", "Cthaj", "Dav'geil", "Div-Eash",
-    "Drekaryu", "Eblissos", "Gaderaj", "Gaedera", "Geh'rii", "Gorgnim", "Gornogtha", "Hab'yoth",
-    "Hastma'en", "Ispla'storr", "Ithacharun", "Jiorcus", "Ka'henex", "Kabdytha", "Murmulthus",
-    "N'cyth", "Nyar'lateva", "Nyarlijal", "Onskeli Rej", "Oriamthril", "Oztal'amon", "Rith",
-    "Ruus", "Tehyra", "Ubbo-Nah", "Va'avros", "Viigtha", "Xaathym", "Xelavros", "Yhone", "Yibb'hax",
-    "Zaganastur", "Zagarahab", "Rhinaax", "Wreckardo", "Mai'Ham-Boeuf", "Elyl", "Desolator",
-    "Strummer", "Moondrixx", "Y'spraa", "Kracks",
-];
+//保留风暴事件的固定抽取范围，让联机双方使用同一编号。
+const NAME_COUNT: usize = 58;
 const TITLES: &[&str] = &[
-    "方块毁灭者", "不可轻慢者", "怨毒者", "万物吞噬者", "低语者", "不可知者", "湮灭者", "堕落者",
-    "可憎者", "不可饶恕者", "悲惨之物", "阴险者", "灾厄", "灾星", "恶意化身", "邪恶化身", "空引用",
-    "受召者", "宿敌", "球体之子", "恐惧之角", "孤树之灾", "厚脸皮", "癫狂者", "荒芜使者",
-    "喧嚣与纷争之主", "方块工匠", "潜伏暗影",
+    "i18n(sim.campaigns_titan.cube_destroyer)",
+    "i18n(sim.campaigns_titan.slow)",
+    "i18n(sim.campaigns_titan.spiteful)",
+    "i18n(sim.campaigns_titan.devourer_all_things)",
+    "i18n(sim.campaigns_titan.lycans)",
+    "i18n(sim.campaigns_titan.unknowable)",
+    "i18n(sim.campaigns_titan.destroyer)",
+    "i18n(sim.campaigns_titan.fallen)",
+    "i18n(sim.campaigns_titan.abominable)",
+    "i18n(sim.campaigns_titan.unforgivable)",
+    "i18n(sim.campaigns_titan.tragic_things)",
+    "i18n(sim.campaigns_titan.invigorating)",
+    "i18n(sim.campaigns_titan.disaster)",
+    "i18n(sim.campaigns_titan.calamity)",
+    "i18n(sim.campaigns_titan.incarceration)",
+    "i18n(sim.campaigns_titan.evil_incarnation)",
+    "i18n(sim.campaigns_titan.empty_reference)",
+    "i18n(sim.campaigns_titan.callee)",
+    "i18n(sim.campaigns_titan.enemy)",
+    "i18n(sim.campaigns_titan.son_sphere)",
+    "i18n(sim.campaigns_titan.corner_fear)",
+    "i18n(sim.campaigns_titan.s_lonely_tree)",
+    "i18n(sim.campaigns_titan.splendid)",
+    "i18n(sim.campaigns_titan.madness)",
+    "i18n(sim.campaigns_titan.desolate_messenger)",
+    "i18n(sim.campaigns_titan.lord_conversation_conversation)",
+    "i18n(sim.campaigns_titan.cube_tradesmen)",
+    "i18n(sim.campaigns_titan.infiltration_shadow)",
 ];
 
 impl GameWorld {
     //召唤事件只发送给发起者，所有城镇共享天气和战场。
     pub(super) fn open_titan_quest(&mut self, owner: u8, pos: Vec3) {
-        let name = NAMES[self.next_rand_u32() as usize % NAMES.len()];
+        let name = self.next_rand_u32() as usize % NAME_COUNT;
         let title = TITLES[self.next_rand_u32() as usize % TITLES.len()];
-        self.campaigns.titan.name = format!("{title} · {name}");
+        self.campaigns.titan.name = lang::message("sim.campaigns_titan.full_name", &[
+            format_args!("{title}"), format_args!("i18n(sim.campaigns_titan.names.{name})"),
+        ]);
         self.unlock_titan_wards(owner);
-        let text = "让工人采集邪根，派战士摧毁腐化营火、击退爪牙和触手，都能削弱泰坦。放置结界可驱散附近的腐化生物。琥珀石巨弩蓄满后可直接削弱泰坦。";
-        let bid = self.push_story_bulletin_at(owner, BulletinKind::Alert, "泰坦风暴降临".into(), text.into(),
-            "皇家先驱·埃尔德内", P_HERALD_ERDENE, None, Vec::new(), Some(pos.to_array()));
+        let text = "i18n(sim.campaigns_titan.getting_workers_collect_roots_evil)";
+        let bid = self.push_story_bulletin_at(owner, BulletinKind::Alert, "i18n(sim.campaigns_titan.s_storm_titan)".into(), text.into(),
+            "i18n(sim.campaigns_titan.royal_herald_eldne)", P_HERALD_ERDENE, None, Vec::new(), Some(pos.to_array()));
         let id = self.add_active_quest(ActiveQuest {
             owner,
-            id: 0, tag: "titan_gary".into(), title: "平息泰坦风暴".into(), description: text.into(),
-            speaker_name: "皇家先驱·埃尔德内".into(), portrait_path: P_HERALD_ERDENE.into(),
+            id: 0, tag: "titan_gary".into(), title: "i18n(sim.campaigns_titan.calm_down_tytan)".into(), description: text.into(),
+            speaker_name: "i18n(sim.campaigns_titan.royal_herald_eldne)".into(), portrait_path: P_HERALD_ERDENE.into(),
             focus_pos: Some(pos.to_array()), objective: QuestObjective::EndTitanstorm,
-            reward: QuestReward { summary: "全城欢庆，居民将长久铭记恢复安宁的这一天。".into(), ..Default::default() },
+            reward: QuestReward { summary: "i18n(sim.campaigns_titan.whole_city_celebrating_people_will)".into(), ..Default::default() },
             can_abandon: false, bulletin_id: Some(bid),
         });
         if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == bid) { b.quest_id = Some(id); }
@@ -76,12 +94,12 @@ impl GameWorld {
 
     //任务列表与详情只读同一份生命和目标计数。
     pub fn titan_progress(&self) -> String {
-        if self.campaigns.titan.arriving() { return "风暴逼近，泰坦即将现身".into(); }
-        if self.campaigns.titan.death_at.is_some() { return "泰坦已溃败，风暴正在消散".into(); }
+        if self.campaigns.titan.arriving() { return lang::tr("sim.campaigns_titan.storm_approaching_titan_s_about").into(); }
+        if self.campaigns.titan.death_at.is_some() { return lang::tr("sim.campaigns_titan.titan_s_out_storm_s").into(); }
         let hp = self.hostiles.iter().find(|m| m.kind == MonsterKind::TitanGary).map_or(0.0, |m| m.hp.max(0.0));
         let roots = self.campaigns.titan.roots.iter().filter(|r| self.harvest_node(r.id).is_some()).count();
         let camps = self.enemy_camps.iter().filter(|c| c.kind == crate::CampKind::TitanRift && c.alive_props() > 0).count();
-        format!("泰坦 {hp:.0}/500 · 邪根 {roots} · 营火 {camps}")
+        lang::trf("sim.campaigns_titan.titan_evil_root_camp_fire", &[format_args!("{hp:.0}"), format_args!("{roots}"), format_args!("{camps}")])
     }
 
     //胜利与和平是两个独立的想法。前者只给在场居民，后者也给此后加入者。
@@ -92,10 +110,10 @@ impl GameWorld {
         for c in &mut self.citizens {
             if c.owner != owner || c.race == crate::CitizenRace::Construct { continue; }
             if victory && !c.thoughts.iter().any(|t| t.key == VICTORY) {
-                add_vanilla_thought(c, catalog, VICTORY, "我们击败了泰坦！", 20, 120.0);
+                add_vanilla_thought(c, catalog, VICTORY, "i18n(sim.campaigns_titan.we_beat_titan)", 20, 120.0);
             }
             if !c.thoughts.iter().any(|t| t.key == PEACE) {
-                add_vanilla_thought(c, catalog, PEACE, "泰坦再也不会来了", 12, f32::MAX);
+                add_vanilla_thought(c, catalog, PEACE, "i18n(sim.campaigns_titan.titan_will_never_come_again)", 12, f32::MAX);
             }
         }
     }

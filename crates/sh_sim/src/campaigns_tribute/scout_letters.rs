@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use serde::{Deserialize, Serialize};
 use sh_assets::i18n::{resolve_text, t};
 use sh_assets::vanilla::goblin_tribute::{Aftermath, Dialog, Exit};
@@ -174,7 +175,7 @@ impl GameWorld {
                 let candidate = match (page.story, exit) {
                     (Story::Khan(Chapter::Disciple), Exit::GrantOrcCitizen) => &offers.disciple,
                     (Story::Khan(Chapter::Immigrant), Exit::GrantRecurringOrcCitizen) => &offers.immigrant,
-                    _ => { log::error!("兽人招募与当前来信不符 {exit:?}"); return; }
+                    _ => { log::error!("{}", lang::trf("sim.campaigns_tribute.orc_recruitment_line_current_letter", &[format_args!("{exit:?}")])); return; }
                 };
                 if self.welcome_immigrant(owner, Some((candidate, offers))).is_none() {
                     self.post_scout_letter(owner, page.story, page.focus, Some((id, &page.node)));
@@ -193,7 +194,7 @@ impl GameWorld {
             Some(Exit::UnlockWindchimes) => {
                 if self.unlock_recipe_for(owner, &rules.recipe) {
                     self.push_bulletin_for(owner, BulletinKind::Info, resolve_text(&rules.recipe_title),
-                        "可以在木匠工坊使用前锋营地的破笛制作山岳风铃。".into(), None, Vec::new());
+                        "i18n(sim.campaigns_tribute.make_mountain_bells_carpentry_workshop)".into(), None, Vec::new());
                 }
             }
             Some(Exit::OgoArmyRaid) => self.towns[owner as usize].story.tribute.invasion.main_at = Some(self.sim_time),

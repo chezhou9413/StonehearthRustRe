@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Color32, Context, Pos2, Rect, RichText, Sense, Vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::t;
@@ -126,7 +127,7 @@ pub fn draw_original_party_editor(
                     if let Some(ic) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/game/unit_frame/images/move_to_icon.png") {
                         ui_icon_contain(ui, &ic, Vec2::splat(22.0));
                     }
-                    if ui.button("行军旗").clicked() {
+                    if ui.button(lang::tr("ui.combat.flags")).clicked() {
                         *tool = ToolMode::PartyMove;
                         ui_state.show_party_editor = false;
                         actions.select_target = Some(crate::ui::SelectedTarget::Party(p_idx as u8));
@@ -144,7 +145,7 @@ pub fn draw_original_party_editor(
                         });
                         actions.small_click = true;
                     }
-                    if ui.button("移除全员").clicked() {
+                    if ui.button(lang::tr("ui.combat.remove_all")).clicked() {
                         for c in world.citizens.iter().filter(|c| c.owner == world.viewer && c.party == Some(p_idx as u8)) {
                             actions.player_commands.push(PlayerCommand::AssignPartyMember {
                                 citizen_id: c.id,
@@ -173,7 +174,7 @@ pub fn draw_original_party_editor(
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(t("ui.party.members")).size(14.5).strong().color(Color32::from_rgb(252, 224, 134)));
                     if party.pending_count() > 0 {
-                        ui.label(format!("{} 人执行队令", party.pending_count()));
+                        ui.label(lang::trf("ui.combat.people_execute_orders", &[format_args!("{}", party.pending_count())]));
                     }
                 });
                 ui.separator();
@@ -191,23 +192,23 @@ pub fn draw_original_party_editor(
                                 );
                                 if let Some((order, target)) = world.town(c.owner).orders.personal_order(c.id) {
                                     let label = if matches!(order, sh_sim::PartyOrder::Attack(_)) && target.is_some() {
-                                        "锁定攻击"
+                                        lang::tr("ui.combat.lock_attack")
                                     } else { order.label() };
-                                    ui.label(RichText::new(format!("个人指令 · {label}")).color(Color32::GOLD));
+                                    ui.label(RichText::new(lang::trf("ui.combat.personal_command", &[format_args!("{label}")])).color(Color32::GOLD));
                                 } else if party.has_order_for(c.id) {
-                                    ui.label(RichText::new("执行队令").color(Color32::LIGHT_BLUE));
+                                    ui.label(RichText::new(lang::tr("ui.combat.execute_orders")).color(Color32::LIGHT_BLUE));
                                 } else if let CitizenTask::Fight { supporting: Some(id), .. } = c.task {
-                                    ui.label(RichText::new("正在支援队友").color(Color32::LIGHT_BLUE)).on_hover_ui(|ui| {
+                                    ui.label(RichText::new(lang::tr("ui.combat.supporting_teammates")).color(Color32::LIGHT_BLUE)).on_hover_ui(|ui| {
                                         if let Some(ally) = world.citizens.iter().find(|ally| ally.id == id) {
-                                            ui.label(format!("前往接应 {}", ally.name));
+                                            ui.label(lang::trf("ui.combat.go_reception", &[format_args!("{}", ally.name)]));
                                         }
                                     });
                                 } else if party.patrol_leader == Some(c.id) {
-                                    ui.label(RichText::new("巡逻队长").color(Color32::GOLD));
+                                    ui.label(RichText::new(lang::tr("ui.combat.chief_patrol")).color(Color32::GOLD));
                                 }
-                                let wp = c.gear.weapon_name.as_deref().unwrap_or("标准制式武器");
-                                let ar = c.gear.armor_name.as_deref().unwrap_or("无额外护甲");
-                                ui.label(RichText::new(format!("装备: {wp} / {ar}")).size(11.0).color(Color32::from_rgb(174, 214, 182)));
+                                let wp = c.gear.weapon_name.as_deref().unwrap_or(lang::tr("ui.combat.standard_made_weapons"));
+                                let ar = c.gear.armor_name.as_deref().unwrap_or(lang::tr("ui.combat.extra_armor"));
+                                ui.label(RichText::new(lang::trf("ui.combat.equipment", &[format_args!("{wp}"), format_args!("{ar}")])).size(11.0).color(Color32::from_rgb(174, 214, 182)));
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.small_button(t("ui.party.remove")).clicked() {

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,7 +13,7 @@ pub fn saves_dir(project_root: &Path) -> PathBuf {
 //存档名也可能来自其他机器的元数据，不能把目录分隔符或盘符拼进文件路径。
 pub(super) fn validate_slot(slot: &str) -> Result<(), String> {
     if slot.is_empty() || !slot.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')) {
-        return Err("存档名仅支持文字、数字、下划线和连字符".into());
+        return Err(lang::tr("sim.save.archiving_name_only_supports_text").into());
     }
     Ok(())
 }
@@ -25,16 +26,16 @@ pub fn new_slot_id(project_root: &Path, name: &str) -> Result<String, String> {
         format!("save_{millis}")
     } else {
         let slot: String = name.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect();
-        if slot.chars().count() > 40 { return Err("存档名最多 40 个字符".into()); }
+        if slot.chars().count() > 40 { return Err(lang::tr("sim.save.up_characters_archive_name").into()); }
         slot
     };
     validate_slot(&slot)?;
     if slot.eq_ignore_ascii_case(&format!("autosave_v{SAVE_FORMAT_VERSION}")) {
-        return Err("该名称用于每日自动存档，请换一个名称".into());
+        return Err(lang::tr("sim.save.name_used_daily_automated_archive").into());
     }
     let path = saves_dir(project_root).join(format!("{slot}.shsave"));
-    if path.try_exists().map_err(|e| format!("检查存档失败，{e}"))? {
-        return Err("存档已存在。如需替换，请选中原存档并点击覆盖".into());
+    if path.try_exists().map_err(|e| lang::trf("sim.save.failed_check_archive", &[format_args!("{e}")]))? {
+        return Err(lang::tr("sim.save.archiving_already_exists_need_replace").into());
     }
     Ok(slot)
 }
@@ -46,7 +47,7 @@ pub fn list_save_slots(project_root: &Path) -> Vec<SaveSlotMeta> {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
         Err(e) => {
-            log::warn!("读取存档目录失败，{e}");
+            log::warn!("{}", lang::trf("sim.save.failed_read_archive_directory", &[format_args!("{e}")]));
             return Vec::new();
         }
     };
@@ -54,7 +55,7 @@ pub fn list_save_slots(project_root: &Path) -> Vec<SaveSlotMeta> {
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
-            Err(e) => { log::warn!("读取存档目录项失败，{e}"); continue; }
+            Err(e) => { log::warn!("{}", lang::trf("sim.save.failed_read_archive_directory_entries", &[format_args!("{e}")])); continue; }
         };
         let path = entry.path();
         let Some(id) = path.file_name().and_then(|s| s.to_str()).and_then(|s| s.strip_suffix(".shsave")) else {
@@ -62,8 +63,8 @@ pub fn list_save_slots(project_root: &Path) -> Vec<SaveSlotMeta> {
         };
         match super::read_save_header(&path) {
             Ok((meta, _, _)) if meta.slot_id == id && validate_slot(id).is_ok() => out.push(meta),
-            Ok(_) => log::warn!("存档名与元数据不匹配，{}", path.display()),
-            Err(e) => log::warn!("跳过无法读取的存档 {}，{e}", path.display()),
+            Ok(_) => log::warn!("{}", lang::trf("sim.save.archiving_name_does_match_metadata", &[format_args!("{}", path.display())])),
+            Err(e) => log::warn!("{}", lang::trf("sim.save.skip_unread_archive", &[format_args!("{}", path.display()), format_args!("{e}")])),
         }
     }
     out.sort_by_key(|m| std::cmp::Reverse(m.saved_unix_secs));
@@ -77,6 +78,6 @@ pub fn delete_save_slot(project_root: &Path, slot_id: &str) -> Result<(), String
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("删除 {} 失败，{e}", path.display())),
+        Err(e) => Err(lang::trf("sim.save.delete_failed", &[format_args!("{}", path.display()), format_args!("{e}")])),
     }
 }

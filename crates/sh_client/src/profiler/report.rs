@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use serde::Serialize;
@@ -182,7 +183,7 @@ impl Report {
             parts.insert(phase, stat.total_ns as f64 / 1e6);
         }
         self.citizens = groups.into_iter().map(|(id, (total, parts))| {
-            let mut row = Row::new(names.get(&id).map_or("未命名居民", String::as_str), total);
+            let mut row = Row::new(names.get(&id).map_or(lang::tr("client.profiler.unnamed_hearthlings"), String::as_str), total);
             row.citizen_id = Some(id);
             row.phases_ms = parts;
             row

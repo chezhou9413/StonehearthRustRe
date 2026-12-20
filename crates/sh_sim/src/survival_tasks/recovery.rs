@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::Vec3;
 
 use crate::building::PlacedFurniture;
@@ -10,9 +11,9 @@ const HOUR: u16 = crate::calendar::TICKS_PER_HOUR as u16;
 //重伤通知随玩家命令更新，避免撤销后仍提示救援已经发出。
 pub(super) fn rescue_message(requested: bool) -> String {
     if requested {
-        "已向本城发出救援请求。点击定位，检查通往伤员、空床或营地的道路。"
+        lang::tr("sim.survival_tasks.request_help_sent_city")
     } else {
-        "尚未呼叫救援。点击定位伤员，使用救援按钮指派同伴。意志耗尽后伤员会死亡。"
+        lang::tr("sim.survival_tasks.click_locate_wounded_use_rescue")
     }.to_owned()
 }
 
@@ -46,7 +47,7 @@ pub(crate) fn collapse(world: &mut GameWorld, i: usize) {
     c.set_anim(AnimState::KnockoutFall, true);
     let (id, owner, job, name) = (c.id, c.owner, c.job, c.name.clone());
     world.release_unstaffed_batches(owner, job);
-    world.push_bulletin(crate::BulletinKind::Alert, format!("{name} 倒地了"), rescue_message(requested),
+    world.push_bulletin(crate::BulletinKind::Alert, lang::message("sim.survival_tasks.down", &[format_args!("{name}")]), rescue_message(requested),
         Some(id), Vec::new());
     let alert = &mut world.bulletins[0];
     alert.recipient = Some(owner);
@@ -143,7 +144,7 @@ pub(crate) fn restore_guts(world: &mut GameWorld, i: usize, amount: f32) {
     c.bubble = None;
     c.set_anim(AnimState::Idle, false);
     add_vanilla_thought(c, world.resources.vanilla.as_ref().map(|v| &v.traits_thoughts),
-        "stonehearth:thoughts:violence:saved_from_mortal_wounds", "从重伤中获救", 4, 96.0);
+        "stonehearth:thoughts:violence:saved_from_mortal_wounds", lang::tr("sim.survival_tasks.saved_serious_injuries"), 4, 96.0);
     finish_alert(world, world.citizens[i].id);
     world.equipment_dirty = true;
     world.rev_world_state = world.rev_world_state.wrapping_add(1);

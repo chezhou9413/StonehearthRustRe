@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::{HashMap, HashSet};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -54,7 +55,7 @@ impl GameWorld {
     //生成时间、权重和出场条件随城镇的王国及游戏难度变化。
     pub(crate) fn step_northern_alliance_hunt(&mut self) {
         if self.tick_count % 20 != 0 { return; }
-        let data = self.resources.vanilla.clone().expect("狩猎需要动物和王国定义");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_quests.hunting_requires_animal_kingdom");
         let campaign = &data.animal_products.hunting;
         let hard = usize::from(self.game_mode == GameModeKind::Hard);
         if self.towns.iter().any(|t| !t.hunting.herds.is_empty()) {
@@ -176,7 +177,7 @@ impl GameWorld {
 
     //任一敌视野兽的城镇首次目击时触发任务公告。
     fn herd_sighted(&self, pos: Vec3, nearby: &mut Vec<usize>) -> bool {
-        let data = self.resources.vanilla.as_ref().expect("发现兽群需要视距和王国定义");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns_quests.found_herds_need_defined_vision");
         let sight = data.constants.battle.sight_sq.sqrt();
         self.players.iter().any(|p| p.is_camp_placed
             && data.ecology.kingdoms[self.player_kingdom(p.player_id) as usize].hostile_to_animals

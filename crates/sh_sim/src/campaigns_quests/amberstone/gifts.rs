@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use serde_json::Value;
 use super::{GameWorld, Request, EVT_AMBERSTONE_1};
 
@@ -5,7 +6,7 @@ impl GameWorld {
     //赠送的搬运石虫也作为实物交付，玩家可以选择部署位置。
     pub(super) fn clan_gift(&mut self, owner: u8, key: &str, count: usize) {
         let Some(id) = self.resources.find(key) else {
-            log::warn!("琥珀石礼物未登记，{key}");
+            log::warn!("{}", lang::trf("sim.campaigns_quests.amber_s_gift_registered", &[format_args!("{key}")]));
             return;
         };
         let radius = self.resources.vanilla.as_ref().unwrap().embark.gift_radius;
@@ -26,7 +27,7 @@ impl GameWorld {
             let info = format!("{}_info", e["encounter_type"].as_str()?);
             e[info]["loot_table"]["entries"].as_object()
         }).cloned() else {
-            log::error!("缺少琥珀石回礼表 {encounter}");
+            log::error!("{}", lang::trf("sim.campaigns_quests.lack_amberstone_returns", &[format_args!("{encounter}")]));
             return Vec::new();
         };
         self.roll_donation(&entries)
@@ -69,18 +70,18 @@ impl GameWorld {
                     let scene = if n == 0 { "01_strange_trading_outro_a" } else { "01_strange_trading_outro_b" };
                     return self.begin_clan_dialog(owner, EVT_AMBERSTONE_1, scene);
                 }
-                2 => ("01_strange_trading_outro_c", "旅者留下了金片。"),
-                3 => ("01_strange_trading_outro_e", "旅者留下了精力药水。"),
-                _ => ("01_strange_trading_outro_f", "旅者带来了鲜花和种子。"),
+                2 => ("01_strange_trading_outro_c", "i18n(sim.campaigns_quests.travelers_left_gold_chips)"),
+                3 => ("01_strange_trading_outro_e", "i18n(sim.campaigns_quests.travelers_left_source_energy_medicine)"),
+                _ => ("01_strange_trading_outro_f", "i18n(sim.campaigns_quests.travelers_bring_flowers_seeds)"),
             },
-            Request::Heirbloom => ("12_heirbloom_outro_repeated", "氏族送来了手工制作的家居用品。"),
-            Request::Relief => ("11_shook_down_outro_a", "氏族以金片感谢你提供的木门。"),
-            Request::Bandages => ("11_shook_down_outro_b", "氏族以金片感谢你提供的药水。"),
-            Request::Rescue | Request::Pursuit => ("14_chase_scene_reward_b", "逃亡者已经安全回到地洞。请收下追兵留下的战利品。"),
-            Request::Crystal => ("15_crystal_charging_outro", "水晶已经充满。氏族准备取回基座，把这些家具留给你们。"),
+            Request::Heirbloom => ("12_heirbloom_outro_repeated", "i18n(sim.campaigns_quests.clan_brought_homemade_household_goods)"),
+            Request::Relief => ("11_shook_down_outro_a", "i18n(sim.campaigns_quests.clan_thanks_gold_tablet)"),
+            Request::Bandages => ("11_shook_down_outro_b", "i18n(sim.campaigns_quests.clan_thanks_tablets)"),
+            Request::Rescue | Request::Pursuit => ("14_chase_scene_reward_b", "i18n(sim.campaigns_quests.escapees_have_returned_safely_cave)"),
+            Request::Crystal => ("15_crystal_charging_outro", "i18n(sim.campaigns_quests.crystals_full_clans_ready_take)"),
             _ => unreachable!(),
         };
-        self.offer_clan_gift(owner, EVT_AMBERSTONE_1, entry, "琥珀石氏族的回礼", message);
+        self.offer_clan_gift(owner, EVT_AMBERSTONE_1, entry, "i18n(sim.campaigns_quests.return_amber_stone_clan)", message);
     }
 
     //重复的传家花赠礼只保留六个游戏小时。

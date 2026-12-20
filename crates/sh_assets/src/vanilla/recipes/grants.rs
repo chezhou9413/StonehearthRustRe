@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
@@ -13,7 +14,7 @@ impl crate::vanilla::VanillaData {
         }
         let check = |source: &str, mask: u8, key: &str| -> Result<()> {
             if available.get(key).is_some_and(|&kingdoms| kingdoms & mask != 0) { return Ok(()); }
-            Err(AssetError::Definition(format!("{source} 授予的配方 {key} 不在对应王国的工坊目录中")))
+            Err(AssetError::Definition(lang::trf("assets.vanilla.granted_recipe_s_factory_catalogue", &[format_args!("{source}"), format_args!("{key}")])))
         };
         for (index, town) in self.town_trials.iter().enumerate() {
             let kingdom = 1 << index;
@@ -27,17 +28,17 @@ impl crate::vanilla::VanillaData {
             }
         }
         let workshop = &self.constants.workshop.settings;
-        for (source, recipes) in [("琥珀石氏族", &self.amberstone.shared_recipes),
-            ("地质师", &workshop.geomancer_unlocks), ("泰坦防护", &workshop.titan_ward_unlocks)] {
+        for (source, recipes) in [(lang::tr("assets.vanilla.amberstone_clan"), &self.amberstone.shared_recipes),
+            (lang::tr("assets.vanilla.geologist"), &workshop.geomancer_unlocks), (lang::tr("assets.vanilla.titan_protection"), &workshop.titan_ward_unlocks)] {
             for key in recipes { check(source, u8::MAX, key)?; }
         }
         for (kingdom, partnership) in &self.amberstone.partnerships {
             for key in &partnership.recipes { check(kingdom, u8::MAX, key)?; }
         }
         for challenge in self.orc_war.challenges.values() {
-            if let Some((key, _)) = &challenge.unlock { check("兽人战役", u8::MAX, key)?; }
+            if let Some((key, _)) = &challenge.unlock { check(lang::tr("assets.vanilla.orcs"), u8::MAX, key)?; }
         }
-        check("哥布林战役", u8::MAX, &self.tribute.aftermath.recipe)
+        check(lang::tr("assets.vanilla.battle_coblin"), u8::MAX, &self.tribute.aftermath.recipe)
     }
 }
 
@@ -51,15 +52,15 @@ fn pair(raw: &str) -> Option<(&str, &str)> {
 //核心包直接使用工坊中的“职业:配方”编号，同一次奖励不重复发放。
 pub(in crate::vanilla) fn check_grants(source: &str, ids: &[String]) -> Result<()> {
     if ids.is_empty() {
-        return Err(AssetError::Definition(format!("{source} 的配方列表为空")));
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.list_recipes_empty", &[format_args!("{source}")])));
     }
     let mut seen = HashSet::with_capacity(ids.len());
     for id in ids {
         if pair(id).is_none() {
-            return Err(AssetError::Definition(format!("{source} 的 {id} 缺少有效的职业或配方键")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.s_lack_valid_occupation_recipe", &[format_args!("{source}"), format_args!("{id}")])));
         }
         if !seen.insert(id) {
-            return Err(AssetError::Definition(format!("{source} 重复授予了配方 {id}")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.repeatedly_awarded_recipe", &[format_args!("{source}"), format_args!("{id}")])));
         }
     }
     Ok(())
@@ -70,13 +71,13 @@ pub(in crate::vanilla) fn recipe_grants(info: &Value, source: &str) -> Result<Ve
     let job = info["job"].as_str().and_then(|s| s.split_once(":jobs:"))
         .filter(|(ns, job)| !ns.is_empty() && !ns.contains(':') && !job.is_empty() && !job.contains(':'))
         .map(|(_, job)| job)
-        .ok_or_else(|| AssetError::Definition(format!("{source} 的解锁职业 job 无效")))?;
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.unlocked_job_invalid", &[format_args!("{source}")])))?;
     let raw = &info["recipe_key"];
     let rows = raw.as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(raw));
     let mut ids = Vec::with_capacity(rows.len());
     for row in rows {
         let (_, key) = row.as_str().and_then(pair)
-            .ok_or_else(|| AssetError::Definition(format!("{source} 的配方键 {row} 缺少分类或标识")))?;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.recipe_keys_lack_classification_labelling", &[format_args!("{source}"), format_args!("{row}")])))?;
         ids.push(format!("{job}:{key}"));
     }
     check_grants(source, &ids)?;
@@ -87,7 +88,7 @@ pub(in crate::vanilla) fn recipe_grants(info: &Value, source: &str) -> Result<Ve
 pub(in crate::vanilla) fn recipe_grant(info: &Value, source: &str) -> Result<String> {
     let mut grants = recipe_grants(info, source)?;
     if grants.len() != 1 {
-        return Err(AssetError::Definition(format!("{source} 需要一张配方，实际有 {} 张", grants.len())));
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.we_need_recipe_actually_chang", &[format_args!("{source}"), format_args!("{}", grants.len())])));
     }
     Ok(grants.remove(0))
 }

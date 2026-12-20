@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -68,11 +69,11 @@ impl GameWorld {
     pub(super) fn clan_message(&mut self, owner: u8, kind: BulletinKind, title: &str, message: &str, portrait: &str,
         event: Option<u32>, choices: Vec<String>, focus: Option<[f32; 3]>) -> u32 {
         let speaker = match portrait {
-            VISITOR => "旅行者",
-            P_BUNNY_ENVOY => "萨沙·轻足",
-            HOODED => "兜帽旅者",
-            _ if portrait.ends_with("_hooded.png") => "兜帽旅者",
-            _ => "琥珀石氏族",
+            VISITOR => "i18n(sim.campaigns_quests.travellers)",
+            P_BUNNY_ENVOY => "i18n(sim.campaigns_quests.sasha_swiftfoot)",
+            HOODED => "i18n(sim.campaigns_quests.hood_traveler)",
+            _ if portrait.ends_with("_hooded.png") => "i18n(sim.campaigns_quests.hood_traveler)",
+            _ => "i18n(sim.campaigns_quests.amberstone_clan)",
         };
         let id = self.push_bulletin_for(owner, kind, title.into(), message.into(), event, choices);
         let b = &mut self.bulletins[0];
@@ -97,14 +98,14 @@ impl GameWorld {
             }
         }
         let Some(info) = self.clan_encounter(encounter).and_then(|e| e.get("donation_dialog_info")) else {
-            log::error!("缺少琥珀石赠礼对话 {encounter}");
+            log::error!("{}", lang::trf("sim.campaigns_quests.lack_amber_stone_gift_dialogue", &[format_args!("{encounter}")]));
             return;
         };
         let expires = info["expiration_timeout"].as_str().and_then(sh_assets::vanilla::constants::parse_duration_hours);
         let portrait = if info["use_ctx_portrait"] == true {
             self.towns[owner as usize].story.amberstone_progress.visitor.clone()
         } else { P_BUNNY_ENVOY.into() };
-        let label = if let Some(hours) = expires { format!("收下礼物（{hours:.0} 小时内）") } else { "收下礼物".into() };
+        let label = if let Some(hours) = expires { lang::message("sim.campaigns_quests.take_present_within_hour", &[format_args!("{hours:.0}")]) } else { "i18n(sim.campaigns_quests.take_present)".into() };
         let id = self.clan_message(owner, BulletinKind::Quest, title, message, &portrait, Some(event),
             vec![label], Some(self.player_camp(owner).to_array()));
         let story = &mut self.towns[owner as usize].story;
@@ -135,7 +136,7 @@ impl GameWorld {
     //同一对话只抽一次访客头像，起始页取自战役定义。
     pub(crate) fn begin_clan_dialog(&mut self, owner: u8, event: u32, encounter: &str) {
         let Some(tree) = self.clan_encounter(encounter).and_then(|e| e.get("dialog_tree_info")) else {
-            log::error!("缺少琥珀石对话 {encounter}");
+            log::error!("{}", lang::trf("sim.campaigns_quests.lack_amberstone_dialogue", &[format_args!("{encounter}")]));
             return;
         };
         let page = tree["start_node"].as_str().unwrap_or_default().to_owned();
@@ -159,7 +160,7 @@ impl GameWorld {
         let Some(scene) = self.clan_encounter(name) else { return false };
         let b = &scene["dialog_tree_info"]["nodes"][page]["bulletin"];
         let Some(actions) = b["choices"].as_object() else {
-            log::error!("琥珀石对话 {name}/{page} 没有选项");
+            log::error!("{}", lang::trf("sim.campaigns_quests.amber_stone_dialogue_options", &[format_args!("{name}"), format_args!("{page}")]));
             return false;
         };
         let (title, message, labels) = text::page(name, page, self, owner);
@@ -174,7 +175,7 @@ impl GameWorld {
                 .or_else(|| a["out_edge"]["out_edges"][0].as_str()).unwrap_or_default();
             if target == "14_chase_scene_spawn_a" && self.game_mode == crate::GameModeKind::Peaceful { continue; }
             let Some(label) = labels.get(idx) else {
-                log::error!("缺少琥珀石对话选项 {name}/{page}/{idx}");
+                log::error!("{}", lang::trf("sim.campaigns_quests.lack_amberstone_dialogue_options", &[format_args!("{name}"), format_args!("{page}"), format_args!("{idx}")]));
                 return false;
             };
             choices.push((*label).to_owned());
@@ -257,7 +258,7 @@ impl GameWorld {
             "57_grant_bun_geomancer" => self.welcome_clan_settler(owner, true),
             "58_grant_recurring_bun_citizen" if event == SETTLER => {
                 if !self.can_host_clan_settler(owner) {
-                    self.clan_note(owner, "暂时无法迎接新居民", "请确认纪念碑已放置，城镇仍有空余的人口名额。", P_BUNNY_ENVOY);
+                    self.clan_note(owner, "i18n(sim.campaigns_quests.i_t_see_new_hearthlings)", "i18n(sim.campaigns_quests.please_confirm_memorial_placed_still)", P_BUNNY_ENVOY);
                     return false;
                 }
                 self.welcome_clan_settler(owner, false);
@@ -267,7 +268,7 @@ impl GameWorld {
             | "15_crystal_charging_spawn" | "21_residents_spawn_a" => return self.accept_clan_request(owner, req),
             _ if edge.starts_with("borrow_quest_") => return self.accept_clan_request(owner, req),
             _ => {
-                log::error!("未识别的琥珀石对话出口 {edge}");
+                log::error!("{}", lang::trf("sim.campaigns_quests.unidentified_amberstone_dialogue_exit", &[format_args!("{edge}")]));
                 return false;
             }
         }

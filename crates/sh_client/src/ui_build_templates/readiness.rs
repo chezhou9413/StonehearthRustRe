@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_sim::storage::ItemQuality;
 
 //右侧状态徽章宽度
@@ -29,10 +30,10 @@ pub(super) fn badge(ui: &egui::Ui, band: egui::Rect, materials: u32, fixtures: u
     let badge_rect = band.with_min_x(band.right() - BADGE_WIDTH);
     let name_rect = band.with_max_x(badge_rect.left() - BADGE_GAP);
     let text = match (materials, fixtures) {
-        (0, 0) => "已备齐".to_owned(),
-        (n, 0) => format!("缺料 {n}"),
-        (0, n) => format!("缺配件 {n}"),
-        (m, f) => format!("共缺 {} 件", u64::from(m) + u64::from(f)),
+        (0, 0) => lang::tr("ui.build_templates.ready").to_owned(),
+        (n, 0) => lang::trf("ui.build_templates.i_don_t_know", &[format_args!("{n}")]),
+        (0, n) => lang::trf("ui.build_templates.lack_spare_parts", &[format_args!("{n}")]),
+        (m, f) => lang::trf("ui.build_templates.available_items", &[format_args!("{}", u64::from(m) + u64::from(f))]),
     };
     let color = if materials == 0 && fixtures == 0 { READY_GREEN } else { super::PAPER_GOLD };
     crate::ui_hud::skin::fitted_caption(
@@ -74,19 +75,23 @@ pub(super) fn details(
     }
     entries.sort_by_key(|e| std::cmp::Reverse((e.missing, e.unknown)));
     ui.separator();
-    ui.strong("门窗与家具");
+    ui.strong(lang::tr("ui.build_templates.windows_windows_furniture"));
     for entry in entries.iter().take(MAX_DETAIL_LINES) {
         let quality = if entry.tier == 0 {
-            "任意品质"
+            lang::tr("ui.build_templates.any_quality")
         } else {
             ItemQuality::from_u8(entry.tier as u8).label()
         };
-        let status = if entry.unknown { " · 未识别" } else { "" };
-        let label = format!("{}（{quality}{status}）  需 {} 件 · 可领 {} 件", entry.name, entry.need, entry.have);
+        let status = if entry.unknown { lang::tr("ui.build_templates.recognized") } else { "" };
+        let label = lang::trf("ui.build_templates.yes_items_accessible_items", &[format_args!("{}", entry.name),
+            format_args!("{quality}"),
+            format_args!("{status}"),
+            format_args!("{}", entry.need),
+            format_args!("{}", entry.have)]);
         if entry.missing > 0 {
             ui.colored_label(
                 super::PAPER_GOLD,
-                format!("{label} · 缺 {} 件", entry.missing),
+                lang::trf("ui.build_templates.missing_items", &[format_args!("{label}"), format_args!("{}", entry.missing)]),
             );
         } else {
             ui.label(label);
@@ -95,7 +100,7 @@ pub(super) fn details(
 
     if entries.len() > MAX_DETAIL_LINES {
         let hidden = entries.len() - MAX_DETAIL_LINES;
-        ui.weak(format!("还有 {hidden} 项，选中模板可展开造价单。"));
+        ui.weak(lang::trf("ui.build_templates.entry_select_template_expand_price", &[format_args!("{hidden}")]));
     }
-    ui.weak("按单份模板估算，未计入在途与订单。");
+    ui.weak(lang::tr("ui.build_templates.based_single_template_included_transit"));
 }

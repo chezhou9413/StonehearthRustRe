@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 
 //绘制目标占位格和清晰插入标线，区分移动落位、撤销和原位取消。
@@ -24,7 +25,7 @@ pub(in crate::ui_workshop::orders) fn placeholder(ui: &Ui, rect: Rect, preview: 
         let text = if strip {
             format!("#{}", preview.to + 1)
         } else {
-            format!("插入到第 {} / {} 位", preview.to + 1, total)
+            lang::trf("ui.workshop.insert_first_bits", &[format_args!("{}", preview.to + 1), format_args!("{}", total)])
         };
         let size = if strip { 14.0 } else { 17.0 };
         skin::caption(ui, rect, Align2::CENTER_CENTER, &text, size, Color32::from_rgb(255, 224, 120));
@@ -45,7 +46,7 @@ pub(in crate::ui_workshop::orders) fn floating_frame(ui: &Ui, rect: Rect, previe
     } else if !preview.inside {
         painter.rect_filled(rect, 0.0, Color32::from_black_alpha(125));
         painter.rect_stroke(rect, 0.0, Stroke::new(1.5_f32, Color32::from_gray(185)), StrokeKind::Inside);
-        let text = if strip { "松手取消" } else { "已拖出列表，松手取消排序" };
+        let text = if strip { lang::tr("ui.workshop.let_go_cancel") } else { lang::tr("ui.workshop.other_organiser") };
         let size = if strip { 12.0 } else { 16.0 };
         skin::caption(ui, rect, Align2::CENTER_CENTER, text, size, Color32::from_gray(235));
     } else {
@@ -97,10 +98,10 @@ pub(in crate::ui_workshop::orders) fn edge_scroll_hints(
             let text = match (strip, is_top, active) {
                 (true, true, _) => "▲",
                 (true, false, _) => "▼",
-                (false, true, true) => "▲ 正在向上滚动",
-                (false, false, true) => "▼ 正在向下滚动",
-                (false, true, false) => "▲ 移至顶部边缘向上滚动",
-                (false, false, false) => "▼ 移至底部边缘向下滚动",
+                (false, true, true) => lang::tr("ui.workshop.zipper_scrolling_up"),
+                (false, false, true) => lang::tr("ui.workshop.zen_rolling_down"),
+                (false, true, false) => lang::tr("ui.workshop.scroll_up_top_edge"),
+                (false, false, false) => lang::tr("ui.workshop.scroll_down_bottom_edge"),
             };
             let size = if strip { 13.0 } else { 14.0 };
             skin::caption(ui, band, Align2::CENTER_CENTER, text, size, accent);

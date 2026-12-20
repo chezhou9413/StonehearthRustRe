@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec2, IVec3};
 use sh_assets::{AssetDatabase, building_template::{BrushCache, BuildVoxelKind as Kind, WallView}};
 use std::collections::{HashMap, HashSet};
@@ -66,7 +67,7 @@ impl BuildingDraft {
                 } else if same_origin {
                     continue;
                 } else if !next.roofs.iter().any(|r| r.structure == voxel.structure) {
-                    return Err("楼板与已有墙体、楼梯或其他结构相交");
+                    return Err(lang::tr("client.build_editor.floor_intersects_existing_walls_stairs"));
                 }
             } else if same_origin {
                 continue;
@@ -94,7 +95,7 @@ pub fn apply_room_stroke(
     base_y: i32, height: i32, wall: &str, column: &str, floor: &str, with_door: bool, door_uri: &str,
     fuse: bool, terrain: &sh_sim::VoxelWorld,
 ) -> Result<(), &'static str> {
-    if min.x >= max.x || min.y >= max.y { return Err("房间必须有宽度和进深"); }
+    if min.x >= max.x || min.y >= max.y { return Err(lang::tr("client.build_editor.room_must_wide_deep")); }
     let y = base_y + 1;
     let a = IVec3::new(min.x, y, min.y);
     let b = IVec3::new(max.x, y, max.y);

@@ -1,46 +1,46 @@
 {
   "vegetable_tags": "food_container raw_food vegetable",
   "carrots": {
-    "title": "夜访者的胡萝卜",
+    "title": "i18n(sh_core:rust.data.amberstone.carrots_night_visitor)",
     "items": [
-      { "kind": "item", "key": "stonehearth:food:carrot:carrot_basket", "label": "胡萝卜篮", "count": 5 }
+      { "kind": "item", "key": "stonehearth:food:carrot:carrot_basket", "label": "i18n(sh_core:rust.data.amberstone.basket_carrots)", "count": 5 }
     ]
   },
   "trade": {
-    "title": "兜帽旅者的蔬菜",
+    "title": "i18n(sh_core:rust.data.amberstone.vegetables_hooded_traveler)",
     "items": [
       { "kind": "vegetables", "count": 5 }
     ]
   },
   "heirbloom": {
-    "title": "传家花纤维",
+    "title": "i18n(sh_core:rust.data.amberstone.heirbloom_fiber)",
     "items": [
-      { "kind": "item", "key": "stonehearth:resources:fiber:heirbloom_bundle", "label": "传家花纤维", "count": 10 }
+      { "kind": "item", "key": "stonehearth:resources:fiber:heirbloom_bundle", "label": "i18n(sh_core:rust.data.amberstone.heirbloom_fiber)", "count": 10 }
     ]
   },
   "relief": {
-    "title": "重建家园",
+    "title": "i18n(sh_core:rust.data.amberstone.rebuilding_our_home)",
     "items": [
-      { "kind": "item", "key": "stonehearth:portals:wooden_door", "label": "木门", "count": 10 }
+      { "kind": "item", "key": "stonehearth:portals:wooden_door", "label": "i18n(sh_core:rust.data.amberstone.wooden_door)", "count": 10 }
     ]
   },
   "bandages": {
-    "title": "救治伤者",
+    "title": "i18n(sh_core:rust.data.amberstone.tend_wounded)",
     "items": [
-      { "kind": "item", "key": "stonehearth:consumables:healing_tonic:small", "label": "小型治疗药水", "count": 8 }
+      { "kind": "item", "key": "stonehearth:consumables:healing_tonic:small", "label": "i18n(sh_core:rust.data.amberstone.small_healing_tonic)", "count": 8 }
     ]
   },
   "rescue": {
-    "title": "救助逃亡者",
+    "title": "i18n(sh_core:rust.data.amberstone.help_refugees)",
     "items": [
-      { "kind": "item", "key": "stonehearth:consumables:healing_tonic:small", "label": "小型治疗药水", "count": 2 },
-      { "kind": "item", "key": "stonehearth:consumables:light_bandage", "label": "轻型绷带", "count": 2 }
+      { "kind": "item", "key": "stonehearth:consumables:healing_tonic:small", "label": "i18n(sh_core:rust.data.amberstone.small_healing_tonic)", "count": 2 },
+      { "kind": "item", "key": "stonehearth:consumables:light_bandage", "label": "i18n(sh_core:rust.data.amberstone.light_bandage)", "count": 2 }
     ]
   },
   "housing": {
     "pedestal": "stonehearth:amberstone:keystone_pedestal",
     "radius": 10,
     "min_appeal": 3.0,
-    "residents": ["琥珀·绒耳", "琥珀·霜尾"]
+    "residents": ["i18n(sh_core:rust.data.amberstone.amber_fuzzear)", "i18n(sh_core:rust.data.amberstone.amber_frosttail)"]
   }
 }

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::i18n::resolve_text;
@@ -112,7 +113,7 @@ impl GameWorld {
             if chest.kingdom.as_ref().is_some_and(|k| k != kingdom) { return None; }
             let worth = self.town(owner).scores.net_worth();
             let tier = chest.tiers.range(..=worth).next_back()?.1;
-            let item = self.resources.find(&tier.uri).expect("营地宝箱必须已注册");
+            let item = self.resources.find(&tier.uri).expect_text("sim.campaigns_wild.camp_chest_must_registered");
             let [x, z] = chest.offset;
             let yaw = (chest.rotation as f32).to_radians();
             blocked.push(chest.offset);
@@ -142,7 +143,7 @@ impl GameWorld {
             let id = self.place_enemy_camp(owner, CampKind::Wild(kind), kind.label(), center, Vec::new());
             for h in &mut self.hostiles[first..] { h.camp_id = Some(id); }
             if let Some(fire) = &site.fire {
-                let camp = self.enemy_camps.last_mut().expect("营地已建立");
+                let camp = self.enemy_camps.last_mut().expect_text("sim.campaigns_wild.camps_established");
                 camp.props.push(prop(fire));
                 camp.install_layout(&mut self.terrain, data);
             }
@@ -150,7 +151,7 @@ impl GameWorld {
             self.scout_camp(id);
             for &([dx, dz], rid) in &site.supplies {
                 let (x, z) = (origin.x + dx, origin.z + dz);
-                let y = self.terrain.surface_y(x, z).expect("营地物资已核对地面");
+                let y = self.terrain.surface_y(x, z).expect_text("sim.campaigns_wild.camp_materials_verified_ground");
                 let item = CarriedItem::new(rid, ItemQuality::Normal, 1);
                 crate::scheduler::drop_carried_for(self, IVec3::new(x, y + 1, z), item, Some(owner));
             }
@@ -168,7 +169,7 @@ impl GameWorld {
         let Some(threats) = self.raid_rules() else { return };
         let ([base, spread], modifier) = (threats.daily, threats.generator_modifier);
         let Some(remaining) = self.towns[owner as usize].story.wild.remaining else { return };
-        let data = self.resources.vanilla.clone().expect("野外任务需要战役数据");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_wild.field_missions_require_battle_data");
         let rules = &data.raid_parties.wild;
         let left = remaining - dt / SIM_SECONDS_PER_HOUR;
         self.towns[owner as usize].story.wild.remaining = Some(if left > 0.0 { left } else {

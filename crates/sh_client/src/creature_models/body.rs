@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 use std::ops::Range;
 use sh_assets::{AssetDatabase, qb::QbMatrix, rig::{RigSkeleton, normalize_bone_name}};
@@ -11,7 +12,7 @@ pub(super) fn append(device: &wgpu::Device, assets: &AssetDatabase, rig: &RigSke
     let model = match assets.load_qb(path) {
         Ok(model) => model,
         Err(err) => {
-            log::warn!("读取生物模型 {path} 失败，{err}");
+            log::warn!("{}", lang::trf("client.creature_models.read_biological_models_failed", &[format_args!("{path}"), format_args!("{err}")]));
             return None;
         }
     };
@@ -73,7 +74,7 @@ pub(super) fn append(device: &wgpu::Device, assets: &AssetDatabase, rig: &RigSke
         }
     }
     if parts.len() == start {
-        log::warn!("生物模型 {path} 没有可绘制的网格");
+        log::warn!("{}", lang::trf("client.creature_models.biomodels_drawable_grid", &[format_args!("{path}")]));
         return None;
     }
     Some(start..parts.len())

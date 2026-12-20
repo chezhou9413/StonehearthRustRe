@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod choice;
 mod crew;
 mod info;
@@ -38,10 +39,10 @@ pub(crate) fn layout_picker(ctx: &Context, world: &GameWorld, state: &mut UiStat
                 });
                 let layout = &layouts[state.farm_layout as usize];
                 ui.horizontal(|ui| {
-                    ui.label(format!("边长 {}～{} 格", layout.size.min, layout.size.max));
-                    if ui.checkbox(&mut state.farm_rotated, "旋转 90°").changed() { actions.clicked_ui = true; }
+                    ui.label(lang::trf("ui.farm.longer_blocks", &[format_args!("{}", layout.size.min), format_args!("{}", layout.size.max)]));
+                    if ui.checkbox(&mut state.farm_rotated, lang::tr("ui.farm.rotate")).changed() { actions.clicked_ui = true; }
                     if state.farm_layout == 0 && let Some(cave) = &world.crops.underfarm {
-                        ui.label(format!("地下最多 {} 格", cave.max_side));
+                        ui.label(lang::trf("ui.farm.most_underground_blocks", &[format_args!("{}", cave.max_side)]));
                     }
                 });
             });
@@ -184,7 +185,7 @@ pub fn draw_farm_window(
                     let rect = Rect::from_min_size(body.min + vec2(0.0, 208.0), vec2(body.width(), 38.0));
                     skin::region(ui, rect, |ui| {
                         let mut enabled = !zone.harvest_disabled;
-                        if ui.checkbox(&mut enabled, "成熟后自动采收").changed() {
+                        if ui.checkbox(&mut enabled, lang::tr("ui.farm.automatic_harvesting_when_mature")).changed() {
                             actions.player_commands.push(sh_sim::PlayerCommand::SetFarmHarvest { zone_id: id, enabled });
                             actions.clicked_ui = true;
                         }
@@ -195,15 +196,15 @@ pub fn draw_farm_window(
                     let rect = Rect::from_min_size(body.min + vec2(0.0, if toggle { 252.0 } else { 208.0 }), vec2(body.width(), 38.0));
                     skin::region(ui, rect, |ui| {
                         let name = |choice| match choice {
-                            Choice::Off => "不施肥",
-                            Choice::Best => "优先高效肥",
-                            Choice::Lowest => "优先普通肥",
+                            Choice::Off => lang::tr("ui.farm.fattening"),
+                            Choice::Best => lang::tr("ui.farm.prioritize_efficient_fattening"),
+                            Choice::Lowest => lang::tr("ui.farm.normal_fat_first"),
                             Choice::Only(item) => world.resources.get(item).display_name.as_str(),
                         };
                         let mut selected = zone.fertilizer;
                         ui.horizontal(|ui| {
                             let used = world.farm_plots.iter().filter(|p| p.zone_id == id && p.fertilizer.is_some()).count();
-                            ui.label(format!("施肥 {used} 株")).on_hover_text("需要学会施肥的农夫和可取用的肥料");
+                            ui.label(lang::trf("ui.farm.fertilizing_stan", &[format_args!("{used}")])).on_hover_text(lang::tr("ui.farm.need_learn_fatten_farmers_fertilizer"));
                             egui::ComboBox::from_id_salt("farm_fertilizer").width(176.0).selected_text(name(selected)).show_ui(ui, |ui| {
                                 for choice in [Choice::Off, Choice::Best, Choice::Lowest].into_iter()
                                     .chain(world.crops.fertilizers.keys().copied().map(Choice::Only)) {

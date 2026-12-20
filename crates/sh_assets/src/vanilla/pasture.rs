@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -82,7 +83,7 @@ impl Stages {
         while current != uri {
             let doc = registry.load_merged_json(vfs, &current)?;
             let evolve = &doc["entity_data"]["stonehearth:evolve_data"];
-            let invalid = || AssetError::Definition(format!("牧场 {uri} 的成长阶段或时长无效，{current}"));
+            let invalid = || AssetError::Definition(lang::trf("assets.vanilla.pasture_irreversible_growth_duration", &[format_args!("{uri}"), format_args!("{current}")]));
             let duration = evolve["evolve_time"].as_str().and_then(parse_duration_hours)
                 .filter(|h| h.is_finite() && *h > 0.0).ok_or_else(invalid)?;
             let egg = match evolve["current_stage"].as_str() {
@@ -103,7 +104,7 @@ impl Stages {
             if let Some(stats) = &stage.animal && (stats.social.maximum < rules.refill
                 || f32::from(stats.social.maximum) < rules.animal_talk
                 || !rules.standing_distance(stats.radius).is_finite()) {
-                return Err(AssetError::Definition(format!("牧场动物 {uri} 的社交上限或站距无效")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.ranch_animals_social_ceiling_site", &[format_args!("{uri}")])));
             }
         }
         Ok(())
@@ -150,7 +151,7 @@ impl Stage {
             overrides: &Value) -> Result<Self> {
         let base = registry.resolve_uri(uri, "")?;
         let base = registry.entity_json_path_in(vfs, &base);
-        let invalid = || AssetError::Definition(format!("牧场实体 {uri} 的模型、缩放或净值无效"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.pasture_entities_invalid_model_zoom", &[format_args!("{uri}")]));
         let components = &doc["components"];
         let variants = &components["model_variants"];
         let first = &variants["default"]["models"][0];
@@ -182,7 +183,7 @@ impl Stage {
 impl AnimalStats {
     //读取本阶段的生理属性，按骨架查进食时长和互动的接话帧。
     fn load(vfs: &ModVfs, registry: &ModRegistry, uri: &str, doc: &Value) -> Result<Self> {
-        let invalid = || AssetError::Definition(format!("牧场动物 {uri} 的属性、热量或进食动作无效"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.ranch_animals_invalid_properties_calorie", &[format_args!("{uri}")]));
         let attr = &doc["components"]["stonehearth:attributes"];
         let food = &doc["entity_data"]["stonehearth:calories"];
         let number = |v: &Value| v.as_f64().map(|v| v as f32).filter(|v| v.is_finite()).ok_or_else(invalid);
@@ -198,7 +199,7 @@ impl AnimalStats {
         let play_response = match track.get("response_frame") {
             Some(frame) => frame.as_u64().map(|n| n as f32 / crate::rig::FRAMES_PER_SECOND)
                 .filter(|s| *s > 0.0 && *s <= full)
-                .ok_or_else(|| AssetError::Definition(format!("{uri} 的卖萌动作响应帧超出动画长度")))?,
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.fashionable_action_response_frame_longer", &[format_args!("{uri}")])))?,
             None => full,
         };
         let stats = Self {
@@ -206,7 +207,7 @@ impl AnimalStats {
             speed: number(&attr["speed"]["value"])?,
             reproduction_rate: attr.get("reproduction_rate_multiplier").map(|a| {
                 a["value"].as_f64().map(|v| v as f32).filter(|v| v.is_finite() && *v >= 0.0)
-                    .ok_or_else(|| AssetError::Definition(format!("{uri} 的繁育倍率必须为非负有限数")))
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.fertility_ratio_non_negative", &[format_args!("{uri}")])))
             }).transpose()?,
             min_calories: number(&attr["min_calories"]["value"])?,
             max_calories: number(&attr["max_calories"]["value"])?,

@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -90,9 +91,9 @@ impl GameWorld {
         crops: Arc<CropCatalog>,
         on_progress: impl Fn(f32, &'static str),
     ) -> (Self, StressColonyInit) {
-        on_progress(0.12, "正在铺设 384×384 超平坦军团会战草原...");
+        on_progress(0.12, lang::tr("sim.stress_battle.s_laying_x"));
         let (mut world, cx, camp_y, cz) =
-            Self::new_superflat_stress_base(24, 2, "500v500 史诗大战", 0x57A5_B500, resources, crops);
+            Self::new_superflat_stress_base(24, 2, lang::tr("sim.stress_battle.v500_spoken"), 0x57A5_B500, resources, crops);
         world.towns[0].town_step = None;
         world.towns[0].banner_buff = TownBannerBuff::Strength;
 
@@ -104,7 +105,7 @@ impl GameWorld {
             0,
         );
 
-        on_progress(0.38, "正在武装 500 名全战职守军（骑士/步兵/弓手/牧师）...");
+        on_progress(0.38, lang::tr("sim.stress_battle.full_time_soldiers_armed_cavaliers"));
         let (knights, footmen, archers, clerics) = world.spawn_stress_battle_army(cx, cz);
         //全员入队后按正式地图的下令流程分配四翼的攻移落点。
         for wing in 0..WING_COUNT {
@@ -112,10 +113,10 @@ impl GameWorld {
             world.issue_order(0, wing as u8, None, 2, [cx as f32 + 8.0, camp_y as f32, wing_z], None);
         }
 
-        on_progress(0.68, "正在集结 500 名敌方联军（兽人/亡灵/巨怪/远程/首领）...");
+        on_progress(0.68, lang::tr("sim.stress_battle.convergence_enemy_allies_occults_deserts"));
         world.spawn_stress_battle_hostiles(cx, cz);
 
-        on_progress(0.90, "正在刷新战场连通域并校准阵线...");
+        on_progress(0.90, lang::tr("sim.stress_battle.they_re_refreshing_field_calibrating"));
         world.equipment_dirty = false;
         world.topology.ensure_fresh(&mut world.terrain);
 
@@ -131,15 +132,15 @@ impl GameWorld {
             ..StressColonyInit::default()
         };
 
-        on_progress(1.0, "500v500 全战斗职业大战压测准备就绪！");
+        on_progress(1.0, lang::tr("sim.stress_battle.v500_all_combat_professional_war"));
         (world, summary)
     }
 
     // 在西侧分四翼部署 500 名涵盖骑士、步兵、弓箭手与牧师的满编战斗军团
     fn spawn_stress_battle_army(&mut self, cx: i32, cz: i32) -> (usize, usize, usize, usize) {
         const NAMES: [&str; 16] = [
-            "阿伦", "布兰", "塞德里克", "多林", "埃里克", "芬恩", "加雷斯", "哈罗德",
-            "伊万", "乔纳", "凯尔", "莱昂", "马库斯", "诺亚", "奥利弗", "罗兰",
+            "sim.stress_battle.aaron", "sim.stress_battle.bran", "sim.stress_battle.cedric", "sim.stress_battle.doreen", "sim.stress_battle.eric", "sim.stress_battle.finn", "sim.stress_battle.gareth", "sim.stress_battle.harold",
+            "sim.stress_battle.ivan", "sim.stress_battle.jonah", "sim.stress_battle.kyle", "sim.stress_battle.leon", "sim.stress_battle.marcus", "sim.stress_battle.noah", "sim.stress_battle.oliver", "sim.stress_battle.roland",
         ];
         let knight_pool = JobGearPool::collect(self, JobId::Knight);
         let footman_pool = JobGearPool::collect(self, JobId::Footman);
@@ -190,7 +191,7 @@ impl GameWorld {
                     let spirit = 3 + (self.next_rand_u32() % 4) as u8;
                     let tr = TraitId::ALL[(self.next_rand_u32() as usize) % TraitId::ALL.len()];
                     let move_speed = 3.6 + (body as f32 - 3.0) * 0.14;
-                    let archery = &self.resources.vanilla.as_ref().expect("压测配装需要职业表").constants.archery;
+                    let archery = &self.resources.vanilla.as_ref().expect_text("sim.stress_battle.need_job_chart_pressure_gauge").constants.archery;
                     let double_id = archery.double.id;
                     let gear = pool.equip_soldier(job, level, serial, &archery.arrows);
                     let outfit_style = match job {
@@ -227,7 +228,7 @@ impl GameWorld {
                     let mut citizen = Citizen {
                         id,
                         owner: 0,
-                        name: format!("{} #{:03}", NAMES[serial % NAMES.len()], serial + 1),
+                        name: format!("{} #{:03}", lang::tr(NAMES[serial % NAMES.len()]), serial + 1),
                         role: job.label().to_string(),
                         race,
                         outfit_style,

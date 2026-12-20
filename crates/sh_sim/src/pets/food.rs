@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::{HashMap, HashSet};
 
 use super::{CritterKind, GameWorld, IVec3, MaterialMask, PetAction, ResourceCatalog, ResourceId, Source};
@@ -8,7 +9,7 @@ use sh_assets::vanilla::animal_products::PetDiet;
 
 //认主、走动、进食和交流按同一物种索引读取已编译的属性。
 pub(super) fn pet_profile(kind: CritterKind, resources: &ResourceCatalog) -> &PetDiet {
-    let pets = &resources.vanilla.as_ref().expect("驯养动物需要物种定义").animal_products.pet_diets;
+    let pets = &resources.vanilla.as_ref().expect_text("sim.pets.animal_domestication_requires_species_definition").animal_products.pet_diets;
     match kind {
         CritterKind::Rabbit => &pets.rabbit,
         CritterKind::Fox => &pets.fox,
@@ -16,14 +17,14 @@ pub(super) fn pet_profile(kind: CritterKind, resources: &ResourceCatalog) -> &Pe
         CritterKind::Squirrel => &pets.squirrel,
         CritterKind::Beetle => &pets.beetle,
         CritterKind::BitsyAnt => &pets.bitsy_ant,
-        CritterKind::ShopPet(id, _) => &resources.get(id).meta.pet.as_ref().expect("商队宠物缺少物种定义").profile,
+        CritterKind::ShopPet(id, _) => &resources.get(id).meta.pet.as_ref().expect_text("sim.pets.s_definition_species_merchant_pets").profile,
         CritterKind::Koda => &pets.koda,
         CritterKind::Jacko => &pets.jacko,
         CritterKind::CopperWhelp => &pets.copper_whelp,
         CritterKind::Deer => &pets.deer,
         CritterKind::Caribou => &pets.caribou,
         CritterKind::Doodles => &pets.doodles,
-        _ => unreachable!("未登记为宠物的物种 {kind:?}"),
+        _ => unreachable!("{}", lang::trf("sim.pets.species_registered_pets", &[format_args!("{kind:?}")])),
     }
 }
 

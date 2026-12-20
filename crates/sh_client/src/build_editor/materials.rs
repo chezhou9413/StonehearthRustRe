@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, HashSet};
 use glam::IVec3;
 use sh_assets::{AssetDatabase, building_template::{BrushCache, BuildVoxelKind as Kind}};
@@ -92,8 +93,8 @@ impl BuildingDraft {
     //所有构件共用一份待提交草图。每件的纹理坐标仍从自己的起点计算。
     pub fn change_material(&mut self, tab: Tab, brush: &str, terrain: &sh_sim::VoxelWorld,
                            assets: &AssetDatabase, cache: &mut BrushCache) -> Result<(), &'static str> {
-        let id = self.selected_structure.ok_or("请先选中要更换材质的结构")?;
-        if !self.selected_material_tabs().contains(&tab) { return Err("所选构件没有此共同部位"); }
+        let id = self.selected_structure.ok_or(lang::tr("client.build_editor.please_select_structure_replace_material"))?;
+        if !self.selected_material_tabs().contains(&tab) { return Err(lang::tr("client.build_editor.selected_component_does_share_area")); }
         let mut parts: HashSet<_> = self.whole_parts().collect();
         let mut next = self.snapshot();
         let mut roofs = Vec::new();
@@ -151,7 +152,7 @@ impl BuildingDraft {
                         }
                     }
                 }
-                _ => return Err("屋顶可更换瓦片、山墙或立柱材质"),
+                _ => return Err(lang::tr("client.build_editor.rooftops_replace_tiles_walls_pillars")),
             }
         }
         if tab == Tab::Stairs {
@@ -222,7 +223,7 @@ impl BuildingDraft {
             let local = p - *origin;
             let color = match kind {
                 Kind::Roof => cache.sample_roof_color(&assets.vfs, &assets.registry, brush, local.x, local.z, v.color)
-                    .ok_or("无法读取所选屋面画刷")?,
+                    .ok_or(lang::tr("client.build_editor.could_read_selected_house_brush"))?,
                 Kind::Wall => cache.sample_color(&assets.vfs, &assets.registry, brush, local.x + local.z, local.y, 0, v.color),
                 _ => cache.sample_color(&assets.vfs, &assets.registry, brush, local.x, local.y, local.z, v.color),
             };
@@ -233,7 +234,7 @@ impl BuildingDraft {
                 modified = true;
             }
         }
-        if !matched { return Err("所选结构没有这个类别的部件"); }
+        if !matched { return Err(lang::tr("client.build_editor.selected_structure_does_have_widget")); }
         if !modified { return Ok(()); }
         let walls = self.selected_walls.clone();
         let others = self.selected_others.clone();

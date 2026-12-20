@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, Frame, Pos2, Rect, Sense, Stroke, Vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::t;
@@ -166,7 +167,7 @@ pub fn draw_title_screen(
             s,
             true,
         )
-        .on_hover_text(format!("已挂载 {external} 个外部模组，已载入 {loaded} 个原生库"))
+        .on_hover_text(lang::trf("ui.shell.external_mods_mounted_native_libraries", &[format_args!("{external}"), format_args!("{loaded}")]))
         .clicked()
         {
             state.show_mods_panel = true;
@@ -206,7 +207,7 @@ pub fn draw_title_screen(
         let response = ui
             .allocate_rect(badge, Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("客户端工具、快速开始与压力测试");
+            .on_hover_text(lang::tr("ui.shell.client_tools_quick_start_stress"));
         if let Some(icon) =
             tex.get_or_load_icon(ctx, assets, "stonehearth/ui/shell/title/images/patch_notes_button.png")
         {
@@ -221,7 +222,7 @@ pub fn draw_title_screen(
             ui.painter(),
             badge.left_center() + egui::vec2(72.0 * s, -10.0 * s),
             Align2::LEFT_CENTER,
-            "客户端工具",
+            lang::tr("ui.shell.client_tools"),
             stage.font(18.0),
             Color32::WHITE,
             s,
@@ -271,22 +272,22 @@ pub fn draw_title_screen(
                     }
                 });
                 let size = egui::vec2(196.0, 39.0);
-                if crate::ui_game_skin::skin_button(ui, tex, assets, "快速开始", size, false).clicked() {
+                if crate::ui_game_skin::skin_button(ui, tex, assets, lang::tr("ui.shell.quick_embark"), size, false).clicked() {
                     actions.quick_embark = true;
                     ui.memory_mut(|m| m.close_popup());
                 }
                 for (label, scene) in [
-                    ("建造测试 (20人)", DebugScene::Construction(ConstructionTest::Inn)),
-                    ("炮楼压测 (50人)", DebugScene::Construction(ConstructionTest::Tower)),
-                    ("殖民地压测 (500人)", DebugScene::Stress(StressScenario::Colony500)),
-                    ("大战压测 (500v500)", DebugScene::Stress(StressScenario::Battle500v500)),
+                    (lang::tr("ui.shell.building_test"), DebugScene::Construction(ConstructionTest::Inn)),
+                    (lang::tr("ui.shell.tower_stress_test"), DebugScene::Construction(ConstructionTest::Tower)),
+                    (lang::tr("ui.shell.colony_stress_test"), DebugScene::Stress(StressScenario::Colony500)),
+                    (lang::tr("ui.shell.battle_stress_test_vs"), DebugScene::Stress(StressScenario::Battle500v500)),
                 ] {
                     if crate::ui_game_skin::skin_button(ui, tex, assets, label, size, false).clicked() {
                         actions.start_debug_scene = Some(scene);
                         ui.memory_mut(|m| m.close_popup());
                     }
                 }
-                if crate::ui_game_skin::skin_button(ui, tex, assets, "实时日志 [F11]", size, false).clicked() {
+                if crate::ui_game_skin::skin_button(ui, tex, assets, lang::tr("ui.shell.live_log_f11"), size, false).clicked() {
                     state.show_dev_log = true;
                     actions.opened_menu = true;
                     ui.memory_mut(|m| m.close_popup());

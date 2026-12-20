@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 use crate::{error::{AssetError, Result}, manifest::ModRegistry, vfs::ModVfs};
 
@@ -38,7 +39,7 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Vec<MapOption
                 || row.max == 0 || row.default > row.max || row.biomes.values().any(|&v| v > row.max)
                 || !row.choices.is_empty() && row.choices.len() != usize::from(row.max) + 1
                 || row.choices.iter().any(|s| s.trim().is_empty()) {
-                return Err(AssetError::Definition(format!("{path} 的地图选项标识、名称或取值范围无效，{}", row.id)));
+                return Err(AssetError::Definition(lang::trf("assets.map_options.invalid_map_option_identification_name", &[format_args!("{path}"), format_args!("{}", row.id)])));
             }
             options.push(row);
         }

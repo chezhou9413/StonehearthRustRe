@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod catalog;
 mod review;
 
@@ -57,7 +58,7 @@ pub(crate) fn draw_player_trade_window(ctx: &Context, tex: &mut UiTextures, asse
     };
     let screen = ctx.available_rect();
     let size = vec2((screen.width() - 32.0).clamp(900.0, 1020.0), (screen.height() - 48.0).clamp(600.0, 735.0));
-    let title = format!("与「{}」交易", town.town_name);
+    let title = lang::trf("ui.multiplayer.trade", &[format_args!("{}", town.town_name)]);
     let trade = &mut state.trade;
     let offers: Vec<_> = world.pending_trades.iter().filter(|t| t.accepted.is_none() && (
         (t.from_player == local && t.to_player == other) || (t.from_player == other && t.to_player == local)
@@ -76,7 +77,7 @@ pub(crate) fn draw_player_trade_window(ctx: &Context, tex: &mut UiTextures, asse
             });
             let pending = offers.iter().copied().find(|t| Some(t.id) == trade.active);
             if trade.active.is_some() && pending.is_none() {
-                fitted_caption(ui, main, Align2::CENTER_CENTER, "这份提案已处理或撤回。", 17.0, 13.0, GOLD);
+                fitted_caption(ui, main, Align2::CENTER_CENTER, lang::tr("ui.multiplayer.offer_already_handled_withdrawn"), 17.0, 13.0, GOLD);
                 return;
             }
             let checking = pending.is_some() || trade.reviewing;
@@ -88,8 +89,8 @@ pub(crate) fn draw_player_trade_window(ctx: &Context, tex: &mut UiTextures, asse
                 region(ui, rect.shrink(9.0), |ui| {
                     ui.push_id(("trade_side", owner, trade.active, checking), |ui| {
                         let Some(p) = world.players.iter().find(|p| p.player_id == owner) else { return };
-                        let direction = if index == 0 { "我方交付" } else { "我方收到" };
-                        let title = format!("{} · {}{}  ｜  {direction}", p.town_name, p.display_name, if index == 0 { "（你）" } else { "" });
+                        let direction = if index == 0 { lang::tr("ui.multiplayer.give") } else { lang::tr("ui.multiplayer.receive") };
+                        let title = format!("{} · {}{}  ｜  {direction}", p.town_name, p.display_name, if index == 0 { lang::tr("ui.multiplayer.you") } else { "" });
                         let (heading, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), egui::Sense::hover());
                         let [r, g, b] = p.color_rgb;
                         ui.painter().rect_filled(Rect::from_min_size(heading.min, vec2(5.0, 22.0)), 1.0, Color32::from_rgb(r, g, b));
@@ -109,11 +110,11 @@ pub(crate) fn draw_player_trade_window(ctx: &Context, tex: &mut UiTextures, asse
                 });
             }
             let offer = pending.unwrap_or(draft);
-            let problem = world.trade_balances(offer).err().or_else(|| (!supplied).then_some("可用物品不足，请查看红色条目"));
-            let tip = if !checking { "选中图标后增减 1 件、10 件或全部 · 下方为本次报价" }
-                else if pending.is_none() { "请核对两栏清单，发送后等待对方确认" }
-                else if offer.from_player == local { "等待对方答复，成交前可撤回" }
-                else { "接受后立即交割，物品送至双方营地" };
+            let problem = world.trade_balances(offer).err().or_else(|| (!supplied).then_some(lang::tr("ui.multiplayer.enough_items_check_entries_red")));
+            let tip = if !checking { lang::tr("ui.multiplayer.select_item_then_add_remove") }
+                else if pending.is_none() { lang::tr("ui.multiplayer.check_both_sides_trade_then") }
+                else if offer.from_player == local { lang::tr("ui.multiplayer.waiting_reply_withdraw_offer_until") }
+                else { lang::tr("ui.multiplayer.accepting_completes_trade_immediately_goods") };
             let text = Rect::from_min_max(footer.min, footer.max - vec2(306.0, 0.0));
             fitted_caption(ui, text, Align2::LEFT_CENTER, problem.unwrap_or(tip), 14.0, 11.0,
                 if problem.is_some() { SHORT } else { Color32::WHITE });
@@ -128,13 +129,13 @@ pub(crate) fn draw_player_trade_window(ctx: &Context, tex: &mut UiTextures, asse
                     };
                     if let Some(t) = pending {
                         let recipient = t.to_player == local;
-                        let accept = recipient && button("接受交易", SkinButtonStyle::Green, problem.is_none());
-                        if accept || button(if recipient { "拒绝" } else { "撤回提案" }, SkinButtonStyle::Warn, true) {
+                        let accept = recipient && button(lang::tr("ui.multiplayer.accept_trade"), SkinButtonStyle::Green, problem.is_none());
+                        if accept || button(if recipient { lang::tr("ui.multiplayer.decline") } else { lang::tr("ui.multiplayer.withdraw_offer") }, SkinButtonStyle::Warn, true) {
                             actions.player_commands.push(PlayerCommand::RespondTradeOffer { trade_id: t.id, accept });
                             close = true;
                         }
                     } else if trade.reviewing {
-                        if button("发送交易请求", SkinButtonStyle::Green, problem.is_none()) {
+                        if button(lang::tr("ui.multiplayer.send_trade_request"), SkinButtonStyle::Green, problem.is_none()) {
                             actions.player_commands.push(PlayerCommand::SendTradeOffer {
                                 to_player: other, offered_items: std::mem::take(&mut draft.offered_items),
                                 offered_gold: std::mem::take(&mut draft.offered_gold),
@@ -144,10 +145,10 @@ pub(crate) fn draw_player_trade_window(ctx: &Context, tex: &mut UiTextures, asse
                             trade.filters = Default::default();
                             close = true;
                         }
-                        if button("返回修改", SkinButtonStyle::Metal, true) { trade.reviewing = false; }
+                        if button(lang::tr("ui.multiplayer.edit_offer"), SkinButtonStyle::Metal, true) { trade.reviewing = false; }
                     } else {
-                        if button("核对清单", SkinButtonStyle::Gold, problem.is_none()) { trade.reviewing = true; }
-                        if button("清空选择", SkinButtonStyle::Metal, true) {
+                        if button(lang::tr("ui.multiplayer.review_trade"), SkinButtonStyle::Gold, problem.is_none()) { trade.reviewing = true; }
+                        if button(lang::tr("ui.multiplayer.clear_selection"), SkinButtonStyle::Metal, true) {
                             draft.offered_items.clear();
                             draft.requested_items.clear();
                             draft.offered_gold = 0;
@@ -169,7 +170,7 @@ pub(crate) fn draw_player_trade_window(ctx: &Context, tex: &mut UiTextures, asse
 //同一玩家之间可分别查阅每封提案。收到新提案时保持当前选中的编号。
 fn tabs(ui: &mut Ui, local: PlayerId, trade: &mut TradeUi, offers: &[&PlayerTradeOffer], actions: &mut UiActions) {
     ui.horizontal(|ui| {
-        if ui.selectable_label(trade.active.is_none(), RichText::new("我的草稿").size(15.0)).clicked() {
+        if ui.selectable_label(trade.active.is_none(), RichText::new(lang::tr("ui.multiplayer.my_draft")).size(15.0)).clicked() {
             trade.active = None;
             trade.reviewing = false;
             actions.small_click = true;
@@ -177,7 +178,7 @@ fn tabs(ui: &mut Ui, local: PlayerId, trade: &mut TradeUi, offers: &[&PlayerTrad
         egui::ScrollArea::horizontal().id_salt("trade_tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (i, t) in offers.iter().enumerate() {
-                    let label = if t.to_player == local { "待我答复" } else { "已发出" };
+                    let label = if t.to_player == local { lang::tr("ui.multiplayer.awaiting_reply") } else { lang::tr("ui.multiplayer.sent") };
                     if ui.selectable_label(trade.active == Some(t.id), format!("{label} · {}", i + 1)).clicked() {
                         trade.active = Some(t.id);
                         trade.reviewing = false;
@@ -194,8 +195,8 @@ fn edit_side(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &
     filter: &mut Filters, goods: &mut Vec<(String, u32)>, gold: &mut u32, actions: &mut UiActions) -> bool {
     let balance = world.player_gold(owner);
     ui.horizontal(|ui| {
-        ui.colored_label(GOLD, "库存");
-        ui.add(egui::TextEdit::singleline(&mut filter.search).desired_width(ui.available_width() - 12.0).hint_text("搜索物品或品质"));
+        ui.colored_label(GOLD, lang::tr("ui.multiplayer.inventory"));
+        ui.add(egui::TextEdit::singleline(&mut filter.search).desired_width(ui.available_width() - 12.0).hint_text(lang::tr("ui.multiplayer.search_item_quality")));
     });
     let area = ui.available_rect_before_wrap();
     let mut supplied = true;
@@ -204,11 +205,11 @@ fn edit_side(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &
     });
     region(ui, Rect::from_min_max(area.left_bottom() - vec2(0.0, 32.0), area.max), |ui| {
         ui.horizontal(|ui| {
-            ui.colored_label(GOLD, "金币");
+            ui.colored_label(GOLD, lang::tr("ui.multiplayer.gold_2"));
             if ui.add_enabled(*gold > 0, egui::Button::new("−")).clicked() { *gold -= 1; }
             ui.add(egui::DragValue::new(gold).range(0..=balance).clamp_existing_to_range(false));
             if ui.add_enabled(*gold < balance, egui::Button::new("+")).clicked() { *gold += 1; }
-            ui.colored_label(if *gold > balance { SHORT } else { Color32::WHITE }, format!("可用 {balance}"));
+            ui.colored_label(if *gold > balance { SHORT } else { Color32::WHITE }, lang::trf("ui.multiplayer.available", &[format_args!("{balance}")]));
         });
     });
     supplied

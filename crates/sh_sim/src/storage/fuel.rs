@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::{CitizenTask, GameWorld, PlacedFurniture, ResourceCatalog, ResourceId};
 use super::CarriedItem;
 use sh_assets::fuel::FuelRule;
@@ -37,7 +38,7 @@ impl FuelBin {
         let mut left = rule.per_use;
         while left > self.remainder {
             left -= self.remainder;
-            let item = self.items.pop().expect("开工时已锁定足够的燃料");
+            let item = self.items.pop().expect_text("sim.storage.we_ve_got_enough_fuel");
             self.remainder = rule.units[&item.resource_id()];
         }
         self.remainder -= left;

@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::{HashMap, HashSet};
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -118,7 +119,7 @@ impl GameWorld {
 
     //洞穴只在首次发现时开挖，所有地层变化使用与地术师相同的存档和联机差分。
     fn activate_scenario(&mut self, site: Site, owner: u8) {
-        let data = self.resources.vanilla.clone().expect("激活场景需要场景目录");
+        let data = self.resources.vanilla.clone().expect_text("sim.wildlife.activate_scene_requires_scene_catalogues");
         let spec = &data.landmarks.entries[site.index];
         let (count, footprint) = match &spec.kind {
             ScenarioKind::Brush { .. } => {
@@ -163,7 +164,7 @@ impl GameWorld {
                             self.insert_harvest_node(kind, cell, yaw, flora.scale);
                         }
                     } else if !self.spawn_aquatic_nest(uri, target) {
-                        log::warn!("巢群中存在无法识别的野生动物 {uri}");
+                        log::warn!("{}", lang::trf("sim.wildlife.unidentified_wildlife_nest", &[format_args!("{uri}")]));
                     }
                 }
                 ScenarioKind::Cluster { species, .. } => {

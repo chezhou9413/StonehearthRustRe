@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use serde::{Deserialize, Serialize};
 use sh_assets::defs::ResourceId;
 use sh_assets::vanilla::raids::forest::Rules;
@@ -58,7 +59,7 @@ impl GameWorld {
             *left
         });
         if remaining.is_some_and(|ticks| ticks > 0) && raids == 0 { return; }
-        let data = self.resources.vanilla.clone().expect("树精来信需要战役数据");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_raids.spree_needs_battle_data");
         let rules = &data.raid_parties.forest;
         for _ in 0..raids {
             self.queue_raid_search(owner, None, None);
@@ -114,7 +115,7 @@ impl GameWorld {
                 left = left.saturating_sub(units * worth);
             }
         }
-        assert!(self.pay_physical_items(owner, &taken), "树精追缴清单与当前可取库存不符");
+        assert!(self.pay_physical_items(owner, &taken), "i18n(sim.campaigns_raids.s_consistent_what_s_currently)");
         taken
     }
 }

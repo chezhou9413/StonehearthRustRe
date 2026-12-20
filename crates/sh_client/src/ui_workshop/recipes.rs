@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{WorkshopPage, RecipeView, SfxKind, hover_sound, label};
 use crate::ui::UiActions;
 use crate::ui_assets::UiTextures;
@@ -32,7 +33,7 @@ pub(super) fn draw_search(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatab
         let clear = ui
             .interact(clear_rect, ui.id().with("recipe_search_clear"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("清空搜索");
+            .on_hover_text(lang::tr("ui.workshop.empty_search"));
         let bg = if clear.hovered() {
             Color32::from_rgba_unmultiplied(210, 172, 90, 90)
         } else {
@@ -48,7 +49,7 @@ pub(super) fn draw_search(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatab
     }
     let icon_rect = Rect::from_min_max(egui::pos2(rect.max.x - 46.0, rect.min.y + 4.0), rect.max - egui::vec2(4.0, 4.0));
     ui.interact(icon_rect, ui.id().with("recipe_search_tip"), Sense::hover())
-        .on_hover_text("可按配方、成品、材料或分类搜索，空格分隔多关键词");
+        .on_hover_text(lang::tr("ui.workshop.searchable_formulation_finished_product_material"));
     changed
 }
 
@@ -101,10 +102,10 @@ pub(super) fn grid(
 ) {
     if recipes.is_empty() {
         ui.add_space(12.0);
-        if state.search.trim().is_empty() { ui.label("此工坊还没有解锁配方"); }
+        if state.search.trim().is_empty() { ui.label(lang::tr("ui.workshop.workshop_unlocked_recipe")); }
         else {
-            ui.label("没有符合条件的配方，试试更短的成品名或原料名。");
-            if ui.button("清空搜索").clicked() {
+            ui.label(lang::tr("ui.workshop.eligible_formulations_try_shorter_finished"));
+            if ui.button(lang::tr("ui.workshop.empty_search")).clicked() {
                 state.search.clear();
                 state.focus_recipe = true;
                 actions.small_click = true;
@@ -153,7 +154,7 @@ pub(super) fn grid(
                 if !selected && rec.placeable_uri.as_deref() == Some(view.world.tutorial_bench())
                     && crate::ui_tutorial::step(view.world) == sh_sim::tutorial::IntroTutorial::CraftBench
                     && !crate::ui_tutorial::bench_queued(view.world) {
-                    crate::ui_tutorial::highlight(ui, r, "选择木匠工作台配方", "", 80.0);
+                    crate::ui_tutorial::highlight(ui, r, lang::tr("ui.workshop.select_carpenter_workstation_recipe"), "", 80.0);
                 }
                 let maintain = ui.input(|i| i.modifiers.ctrl);
                 let cannot_maintain = maintain && rec.maintenance_yield() == 0;
@@ -169,7 +170,7 @@ pub(super) fn grid(
                 if resp
                     .on_hover_ui(|ui| {
                         view.tooltip(ui, rec, &missing);
-                        if cannot_maintain { ui.colored_label(Color32::LIGHT_RED, "这张配方仅支持定量制作"); }
+                        if cannot_maintain { ui.colored_label(Color32::LIGHT_RED, lang::tr("ui.workshop.recipe_only_supports_quantitative_production")); }
                     })
                     .clicked()
                 {

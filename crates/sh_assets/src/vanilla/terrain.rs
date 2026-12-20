@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::error::{AssetError, Result};
 use serde_json::Value;
 use serde::Deserialize;
@@ -109,7 +110,7 @@ impl TerrainProfile {
                 "grass_hills_edge_1": rings["grass_hills"][0]["width"],
                 "grass_hills_edge_2": rings["grass_hills"][1]["width"]
             }
-        })).map_err(|e| AssetError::Definition(format!("{uri} 地形参数无效，{e}")))?;
+        })).map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.topographical_parameters_invalid", &[format_args!("{uri}"), format_args!("{e}")])))?;
         if [p.plains, p.foothills, p.mountains].iter().any(|s| s.step_size <= 0 || s.step_count <= 0)
             || !(1.0..100.0).contains(&p.plains_percentage)
             || !(0..=p.plains.step_count).contains(&p.plains.valley_count)
@@ -119,7 +120,7 @@ impl TerrainProfile {
             || [p.detail_foothills, p.detail_mountains].iter().flat_map(|l| [l.depth, l.height])
                 .any(|d| d.unit_length <= 0 || d.layer_thickness <= 0 || d.layer_count <= 0)
         {
-            return Err(crate::error::AssetError::Definition(format!("{uri} 地形分层、水深或噪声参数无效")));
+            return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.validity_topographic_layers_water_depths", &[format_args!("{uri}")])));
         }
         Ok(p)
     }

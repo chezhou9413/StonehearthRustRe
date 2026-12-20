@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -89,13 +90,13 @@ pub struct Vegetation {
 
 //加载时给出出错的群系字段或实体名。
 fn parse<T: DeserializeOwned>(value: &Value, key: &str) -> Result<T> {
-    serde_json::from_value(value.clone()).map_err(|e| AssetError::Definition(format!("植被定义 {key} 无效，{e}")))
+    serde_json::from_value(value.clone()).map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.definition_vegetation_invalid", &[format_args!("{key}"), format_args!("{e}")])))
 }
 
 //各表分别继承最近一档，显式空表表示该层不生长。
 fn variant<'a>(table: &'a Value, terrain: &str, step: i32) -> Result<&'a Value> {
     (1..=step).rev().find_map(|n| table[terrain].get(n.to_string()))
-        .ok_or_else(|| AssetError::Definition(format!("植被缺少 {terrain} 第 {step} 层的分布")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_vegetation_i_don_t", &[format_args!("{terrain}"), format_args!("{step}")])))
 }
 
 //按标识稳定排序并预先累加小数权重，保证两端抽取顺序一致。
@@ -104,7 +105,7 @@ fn weights<T>(table: &Value, mut resolve: impl FnMut(&str) -> Result<T>) -> Resu
     let mut total = 0.0;
     let mut items = Vec::new();
     for (uri, weight) in values {
-        if weight < 0.0 { return Err(AssetError::Definition(format!("植株 {uri} 权重为负数"))); }
+        if weight < 0.0 { return Err(AssetError::Definition(lang::trf("assets.vanilla.plant_weights_negative", &[format_args!("{uri}")]))); }
         if weight == 0.0 { continue; }
         total += weight;
         items.push((total, resolve(&uri)?));
@@ -124,7 +125,7 @@ fn placement(entry: &Value, uri: &str) -> Result<Placement> {
                 && item_spacing > 0 && (max_rows.max(max_cols) - 1) <= (FEATURE_BLOCK_SIZE as i32 - 1) / item_spacing
                 && (0.0..=1.0).contains(&item_density),
     };
-    if !valid { return Err(AssetError::Definition(format!("植株 {uri} 的放置参数超出范围"))); }
+    if !valid { return Err(AssetError::Definition(lang::trf("assets.vanilla.plant_placement_parameters_beyond_range", &[format_args!("{uri}")]))); }
     Ok(rule)
 }
 
@@ -152,22 +153,22 @@ impl Vegetation {
                 None => {
                     let entity = reader.registry.load_merged_json(reader.vfs, uri)?;
                     let flora = LandmarkFlora::read(uri, &entity, reader)
-                        .ok_or_else(|| AssetError::Definition(format!("野生植株 {uri} 缺少模型或采集定义")))?;
+                        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.wild_plant_lack_model_collection", &[format_args!("{uri}")])))?;
                     landmarks.flora.push(flora);
                     landmarks.flora.len() - 1
                 }
             };
-            let species = u16::try_from(index).map_err(|_| AssetError::Definition("植株编号超出范围".into()))?;
+            let species = u16::try_from(index).map_err(|_| AssetError::Definition(lang::tr("assets.vanilla.plant_number_out_range").into()))?;
             let mut rules = [placement(entry, uri)?; 3];
             for (rule, terrain) in rules.iter_mut().zip(["plains", "foothills", "mountains"]) {
                 if let Some(custom) = entry.get(terrain) { *rule = placement(custom, uri)?; }
             }
-            let id = u16::try_from(sites.len()).map_err(|_| AssetError::Definition("植被落点编号超出范围".into()))?;
+            let id = u16::try_from(sites.len()).map_err(|_| AssetError::Definition(lang::tr("assets.vanilla.vegetation_landing_point_number_out").into()))?;
             sites.push(PlantSite { species, placement: rules });
             ids.insert(uri.to_owned(), id);
             Ok(Some(id))
         };
-        let berry_uri = berries["uri"].as_str().ok_or_else(|| AssetError::Definition("群系未指定浆果植株".into()))?;
+        let berry_uri = berries["uri"].as_str().ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.unspecified_berries_plant_group").into()))?;
         let berry_site = site(berry_uri)?;
         let mut bands = Vec::new();
         let mut height = profile.height_base;
@@ -176,7 +177,7 @@ impl Vegetation {
                 height += levels.step_size;
                 let tree_types = weights(variant(&trees["weights"], terrain, step)?, |uri| {
                     let sizes = trees["sizes"][uri].as_object()
-                        .ok_or_else(|| AssetError::Definition(format!("缺少树种 {uri} 的大小分档")))?;
+                        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_tree_species_size_zoom", &[format_args!("{uri}")])))?;
                     let mut thresholds = Vec::new();
                     let mut ancient = None;
                     for (size, value) in sizes {
@@ -190,7 +191,7 @@ impl Vegetation {
                     }
                     thresholds.sort_by(|a, b| a.0.total_cmp(&b.0));
                     if thresholds.first().map(|row| row.0) != Some(0.0) {
-                        return Err(AssetError::Definition(format!("树种 {uri} 缺少起始分档")));
+                        return Err(AssetError::Definition(lang::trf("assets.vanilla.trees_missing_start_slots", &[format_args!("{uri}")])));
                     }
                     Ok(TreeSizes { sizes: thresholds, ancient })
                 })?;
@@ -203,17 +204,17 @@ impl Vegetation {
                 });
             }
         }
-        let namespace = rocks["namespace"].as_str().ok_or_else(|| AssetError::Definition("群系缺少岩石命名空间".into()))?;
+        let namespace = rocks["namespace"].as_str().ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.s_rock_name_space_herd").into()))?;
         let mut rock = |name: &str| {
             let uri = format!("{namespace}:{name}");
-            site(&uri)?.ok_or_else(|| AssetError::Definition(format!("群系缺少石堆落点 {uri}")))
+            site(&uri)?.ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_shortage_rocks_clusters", &[format_args!("{uri}")])))
         };
         let rock_sites = [rock("small")?, rock("medium_1")?, rock("medium_2")?, rock("medium_3")?,
             rock("large_1")?, rock("large_2")?];
         let small = parse(&rocks["cutoffs"]["small"], "boulders.cutoffs.small")?;
         let medium = parse(&rocks["cutoffs"]["medium"], "boulders.cutoffs.medium")?;
         if !(0.0..=medium).contains(&small) || medium > 1.0 {
-            return Err(AssetError::Definition(format!("{namespace} 的石堆分档必须在 0 到 1 之间且递增")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.slotting_rock_pile_must_between", &[format_args!("{namespace}")])));
         }
         Ok(Self {
             bands, sites, berry_site, rock_sites, rock_cutoffs: [small, medium],

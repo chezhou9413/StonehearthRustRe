@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use sh_assets::building_template::BuildVoxelKind;
 
@@ -214,7 +215,7 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
     if !site.free_build {
         let c = &mut world.citizens[worker];
         if c.carrying_voxels == 0 {
-            let id = c.carrying.expect("砌筑整料需要工人持有建材");
+            let id = c.carrying.expect_text("sim.build_scheduler.takes_workers_hold_building_materials");
             world.ledger.spend_material(c.hand_owner(), &world.resources, id, c.carrying_quality);
         }
         //一件最多 65536 格。本轮已砌至少一格，剩余格数可由余料字段保存。

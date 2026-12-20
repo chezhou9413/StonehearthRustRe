@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{
     CitizenTask, GameWorld, IVec3, PetAction, PetState, Vec3, adjacent_preferred_cells,
     citizen_stand_cell, find_path_to_any, pet_cell,
@@ -95,7 +96,7 @@ impl GameWorld {
             if roll < weight(id) { return Some(i); }
             roll -= weight(id);
         }
-        unreachable!("交谈抽取值应落在候选人权重范围内")
+        unreachable!("{}", lang::tr("sim.pets.extraction_value_conversation_should_fall"))
     }
 
     //正式问候在移动之前发起，单纯陪伴时宠物自行接近，不占用居民任务。

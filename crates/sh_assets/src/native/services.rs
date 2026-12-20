@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::{Hook, abi::*};
 use crate::logger::{self, LogLevel};
 use std::ffi::c_void;
@@ -34,7 +35,7 @@ unsafe extern "C" fn request(ctx: *mut c_void, op: u32, a: Text<'_>, b: Text<'_>
         _ => return INVALID,
     };
     let Some(message) = (unsafe { a.read() }) else { return INVALID };
-    logger::native(level, host.id, message);
+    logger::native(level, host.id, &lang::resolve_text(message));
     1
 }
 

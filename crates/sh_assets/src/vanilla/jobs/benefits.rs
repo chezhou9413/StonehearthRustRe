@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -59,7 +60,7 @@ impl JobBenefits {
         //牧师转职即有接诊名额，后续等级只在授予新名额时覆盖。
         if let Some(initial) = doc.get("initial_num_attended_hearthlings") {
             earned.patients = initial.as_u64().and_then(|n| u16::try_from(n).ok()).ok_or_else(||
-                AssetError::Definition(format!("{job} 的 initial_num_attended_hearthlings 必须是 0 至 65535 的整数")))?;
+                AssetError::Definition(lang::trf("assets.vanilla.integer_num_attended_healthlings_must", &[format_args!("{job}")])))?;
         }
         //战斗专长由职业角色决定，扩展职业也能通过等级表获得攻防和射程加成。
         let combat = doc["roles"].as_array().is_some_and(|roles| roles.iter().any(|role| role == "combat"));
@@ -81,7 +82,7 @@ impl JobBenefits {
                         Some("farmer" | "shepherd" | "trapper" | "herbalist" | "engineer"))
                     {
                         let uri = perk["buff_name"].as_str().ok_or_else(||
-                            AssetError::Definition(format!("{job} 的 {level} 级属性天赋缺少 buff_name")))?;
+                            AssetError::Definition(lang::trf("assets.vanilla.s_grade_attribute_gift_missing", &[format_args!("{job}"), format_args!("{level}")])))?;
                         earned.add_buff(registry, vfs, uri)?;
                     }
                 }
@@ -94,11 +95,11 @@ impl JobBenefits {
     //同一职业的新档位替换旧名额，未提供的类别不贡献名额。
     fn placement_slots(&mut self, job: &str, data: &Value) -> Result<()> {
         let slots = data.as_object().ok_or_else(||
-            AssetError::Definition(format!("{job} 的城镇放置名额必须是对象")))?;
+            AssetError::Definition(lang::trf("assets.vanilla.place_town_must_target", &[format_args!("{job}")])))?;
         let count = |tag: &str| -> Result<u16> {
             let Some(n) = slots.get(tag) else { return Ok(0) };
             n.as_u64().and_then(|v| u16::try_from(v).ok()).ok_or_else(||
-                AssetError::Definition(format!("{job} 的 {tag} 名额必须是 0 至 65535 的整数")))
+                AssetError::Definition(lang::trf("assets.vanilla.s_places_must_zero_integers", &[format_args!("{job}"), format_args!("{tag}")])))
         };
         self.turrets = count("turret")?;
         self.traps = count("trap")?;
@@ -110,7 +111,7 @@ impl JobBenefits {
     fn apply_perk(&mut self, job: &str, perk: &Value) -> Result<()> {
         let positive = |key: &str| perk[key].as_f64().map(|n| n as f32)
             .filter(|n| n.is_finite() && *n > 0.0)
-            .ok_or_else(|| AssetError::Definition(format!("{job} 的 {key} 应为正数")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_should_read_positive", &[format_args!("{job}"), format_args!("{key}")])));
         match perk["type"].as_str() {
             Some("set_medic_capabilities") => {
                 self.magic_medic = Some(crate::vanilla::medicine::Magic::read(&perk["medic_capabilities"])?);
@@ -122,7 +123,7 @@ impl JobBenefits {
             Some("set_lookup_values") if perk["lookup_values"].get("harvest_increase_amount").is_some() => {
                 self.harvest_extra = perk["lookup_values"]["harvest_increase_amount"].as_f64()
                     .filter(|v| (0.0..=1.0).contains(v)).ok_or_else(||
-                        AssetError::Definition(format!("{job} 的采收增量必须介于 0 和 1 之间")))? as f32;
+                        AssetError::Definition(lang::trf("assets.vanilla.harvest_increment_must_between", &[format_args!("{job}")])))? as f32;
             }
             Some("increase_max_placeable_siege" | "increase_max_placeable_traps") => {
                 self.placement_slots(job, &perk["max_num_siege_weapons"])?;
@@ -130,16 +131,16 @@ impl JobBenefits {
             Some("increase_max_golems") => {
                 self.golems = perk["max_num_golems"].as_u64()
                     .and_then(|n| u16::try_from(n).ok()).ok_or_else(||
-                        AssetError::Definition(format!("{job} 的 max_num_golems 必须是 0 至 65535 的整数")))?;
+                        AssetError::Definition(lang::trf("assets.vanilla.max_num_golems_must_integers", &[format_args!("{job}")])))?;
             }
             Some("increase_attended_hearthlings") => {
                 self.patients = perk["max_num_attended_hearthlings"].as_u64()
                     .and_then(|n| u16::try_from(n).ok()).ok_or_else(||
-                        AssetError::Definition(format!("{job} 的 max_num_attended_hearthlings 必须是 0 至 65535 的整数")))?;
+                        AssetError::Definition(lang::trf("assets.vanilla.max_num_attended_healthlings_must", &[format_args!("{job}")])))?;
             }
             Some("set_tame_beast_percentage") => {
                 let value = perk["tame_beast_percentage"].as_f64().filter(|n| (0.0..=100.0).contains(n))
-                    .ok_or_else(|| AssetError::Definition(format!("{job} 的 tame_beast_percentage 必须在 0 至 100 之间")))?;
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.tame_beast_percentage_must_between", &[format_args!("{job}")])))?;
                 self.tame_chance = (value / 100.0) as f32;
             }
             _ => {}
@@ -191,9 +192,7 @@ pub(in crate::vanilla) fn parse_modifier(
         .map(|number| number as f32)
         .filter(|number| number.is_finite() && (op != "multiply" || *number >= 0.0))
     else {
-        return Err(AssetError::Definition(format!(
-            "增益定义 {uri} 的字段 modifiers.{stat}.{op} 数值无效"
-        )));
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.definition_gains_fields_numeric", &[format_args!("{uri}"), format_args!("{stat}"), format_args!("{op}")])));
     };
     Ok(Some(value))
 }

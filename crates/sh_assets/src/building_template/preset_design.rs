@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use glam::{IVec2, IVec3};
@@ -36,7 +37,7 @@ pub(super) fn layers<'a>(data: &'a Map<String, Value>, name: &str) -> Option<Vec
     }
     if ordered.len() != parts.len() {
         let blocked: Vec<_> = data.keys().enumerate().filter_map(|(i, bid)| (pending[i] > 0).then_some(bid)).collect();
-        log::error!("模板「{name}」的构件遮挡关系存在循环，无法确定先后顺序 {blocked:?}");
+        log::error!("{}", lang::trf("assets.building_template.templates_components_block_relationship_loop", &[format_args!("{name}"), format_args!("{blocked:?}")]));
         return None;
     }
     Some(ordered)

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, HashSet};
 
 use sh_assets::AssetDatabase;
@@ -250,9 +251,9 @@ fn build_golem_template(
     key: CitizenVisualKey,
     meshes: &mut BodyMeshes,
 ) -> Result<CitizenTemplate, String> {
-    let item = assets.resources.get(key.golem.ok_or("石构助手没有对应的物品编号")?);
-    let path = item.meta.furniture.as_ref().ok_or_else(|| format!("{} 缺少部署模型", item.uri))?.placed_qb.as_str();
-    let model = assets.load_qb(path).map_err(|e| format!("加载魔像模型 {path} 失败: {e}"))?;
+    let item = assets.resources.get(key.golem.ok_or(lang::tr("client.citizen_models.stone_assistant_doesn_t_have"))?);
+    let path = item.meta.furniture.as_ref().ok_or_else(|| lang::trf("client.citizen_models.lack_deployment_model", &[format_args!("{}", item.uri)]))?.placed_qb.as_str();
+    let model = assets.load_qb(path).map_err(|e| lang::trf("client.citizen_models.loading_magic_image_model_failed", &[format_args!("{path}"), format_args!("{e}")]))?;
     let mut grouped: HashMap<String, Vec<QbMatrix>> = HashMap::new();
     for m in model.matrices {
         let bone = normalize_bone_name(strip_numeric_suffix(&m.name)).to_owned();
@@ -290,9 +291,9 @@ pub fn build_citizen_variant(
         .unwrap_or(&g.outfits["stonehearth:jobs:worker"]));
     let mut outfit_opt = if key.child { None } else if let Some(outfit) = costume.filter(|_| key.armor.is_none()) {
         let path = if key.is_female { outfit.female.as_ref().unwrap_or(&outfit.body) } else { &outfit.body };
-        Some(assets.load_qb(path).map_err(|e| format!("加载哥布林服装 {path} 失败，{e}"))?)
+        Some(assets.load_qb(path).map_err(|e| lang::trf("client.citizen_models.load_up_goblin_costume_failed", &[format_args!("{path}"), format_args!("{e}")]))?)
     } else if let Some(path) = clothes.and_then(|m| equipment::variant(m, key.race, key.is_female)) {
-        Some(assets.load_qb(path).map_err(|e| format!("加载职业服装 {path} 失败，{e}"))?)
+        Some(assets.load_qb(path).map_err(|e| lang::trf("client.citizen_models.loading_professional_clothing_failed", &[format_args!("{path}"), format_args!("{e}")]))?)
     } else if key.race != CitizenRace::Construct {
         load_first_qb(assets, &outfit_qb_candidates(key))
     } else { None };
@@ -330,20 +331,20 @@ pub fn build_citizen_variant(
             let gdir = if spec.is_female { "female" } else { "male" };
             let mut body = assets
                 .load_qb(&format!("stonehearth/entities/humans/{gdir}/body.qb"))
-                .map_err(|e| format!("加载人类身体失败: {e}"))?;
+                .map_err(|e| lang::trf("client.citizen_models.loading_human_body_failed", &[format_args!("{e}")]))?;
             let mut head = assets
                 .load_qb(&format!("stonehearth/entities/humans/{gdir}/head.qb"))
-                .map_err(|e| format!("加载人类头部失败: {e}"))?;
+                .map_err(|e| lang::trf("client.citizen_models.failed_load_human_head", &[format_args!("{e}")]))?;
             let mut eyes = assets
                 .load_qb(&format!("stonehearth/entities/humans/{gdir}/eyes.qb"))
-                .map_err(|e| format!("加载人类眼睛失败: {e}"))?;
+                .map_err(|e| lang::trf("client.citizen_models.failed_load_human_eyes", &[format_args!("{e}")]))?;
             let mut hair = if key.covered_hair { None } else {
                 spec.hair_model_path().and_then(|p| assets.load_qb(p).ok())
             };
             //华丽胡须取代普通胡型，沿用该居民的发色映射。
             let mut face_hair = if key.epic_beard {
                 Some(assets.load_qb("stonehearth/entities/humans/male/beard_epic.qb")
-                    .map_err(|e| format!("加载华丽胡须失败，{e}"))?)
+                    .map_err(|e| lang::trf("client.citizen_models.loading_gorgeous_beard_failed", &[format_args!("{e}")]))?)
             } else {
                 spec.face_hair_model_path().and_then(|p| assets.load_qb(p).ok())
             };
@@ -395,7 +396,7 @@ pub fn build_citizen_variant(
             let bfile = if (key.variant & 1) == 0 { "body.qb" } else { "body_2.qb" };
             let mut body = assets
                 .load_qb(&format!("stonehearth/entities/rabbit_biped/{gdir}/{bfile}"))
-                .map_err(|e| format!("加载兔人身体失败: {e}"))?;
+                .map_err(|e| lang::trf("client.citizen_models.loading_rabbit_s_body_failed", &[format_args!("{e}")]))?;
             if let Some(ref r) = remap {
                 r.apply_to_model(&mut body);
             }
@@ -426,8 +427,8 @@ pub fn build_citizen_variant(
                     "stonehearth/entities/monsters/orcs/orc/male/orc_male_head.qb",
                 )
             };
-            let mut body = assets.load_qb(body_p).map_err(|e| format!("加载兽人身体失败: {e}"))?;
-            let mut head = assets.load_qb(head_p).map_err(|e| format!("加载兽人头部失败: {e}"))?;
+            let mut body = assets.load_qb(body_p).map_err(|e| lang::trf("client.citizen_models.loading_orc_body_failed", &[format_args!("{e}")]))?;
+            let mut head = assets.load_qb(head_p).map_err(|e| lang::trf("client.citizen_models.loading_head_orc_failed", &[format_args!("{e}")]))?;
             if let Some(a) = appearance {
                 let map = assets.build_color_remap("stonehearth_ace:color_map:orc", &[&a.orc]).map_err(|e| e.to_string())?;
                 map.apply_to_model(&mut body);
@@ -460,14 +461,14 @@ pub fn build_citizen_variant(
             } else {
                 "stonehearth/entities/monsters/goblins/goblin/goblin_desert/goblin_body_desert.qb"
             };
-            let body = assets.load_qb(body_p).map_err(|e| format!("加载哥布林身体失败: {e}"))?;
+            let body = assets.load_qb(body_p).map_err(|e| lang::trf("client.citizen_models.loading_goblin_body_failed", &[format_args!("{e}")]))?;
             if let Some(g) = goblin.filter(|_| !key.child) {
                 let style = key.variant as usize;
                 let hair = &g.hair[style % g.hair.len()];
                 let tattoo = &g.tattoos[(style / g.hair.len()) % g.tattoos.len()];
                 let hat = costume.and_then(|o| o.helmet.as_ref()).unwrap_or(hair);
                 for part in std::iter::once(tattoo).chain((!key.covered_hair).then_some(hat)) {
-                    let model = assets.load_qb(part).map_err(|e| format!("加载哥布林饰件 {part} 失败，{e}"))?;
+                    let model = assets.load_qb(part).map_err(|e| lang::trf("client.citizen_models.load_goblin_accessories_failed", &[format_args!("{part}"), format_args!("{e}")]))?;
                     for m in model.matrices { push_mat(&mut grouped, m); }
                 }
             }

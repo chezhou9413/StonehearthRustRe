@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::VecDeque;
 
 use glam::{IVec3, Vec3};
@@ -104,7 +105,7 @@ impl HestiaVisit {
 impl GameWorld {
     //从城外同一片可达地面出发，三人各自走到目标附近的停步范围。
     pub(super) fn start_hestia(&mut self, owner: u8, now: f32) -> bool {
-        let data = self.resources.vanilla.clone().expect("旅人需要来访定义");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_visitors.travelers_need_visit_definition");
         let rules = &data.hestia;
         let Some(rally) = self.outside_town(owner, rules.distance, rules.radius, |world, p, area| {
             rules.friends.iter().all(|d| {
@@ -140,7 +141,7 @@ impl GameWorld {
     //告别需已收到礼物。来访时间到期后关闭本城尚未读完的对话。
     pub(super) fn step_hestia(&mut self, owner: u8, dt: f32, now: f32) {
         let Some(mut visit) = self.town_mut(owner).story.visits.hestia.take() else { return };
-        let data = self.resources.vanilla.clone().expect("旅人需要来访定义");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_visitors.travelers_need_visit_definition");
         let rules = &data.hestia;
         let age = now - visit.started;
         if age >= rules.duration {
@@ -157,7 +158,7 @@ impl GameWorld {
     //拒访直接结束，接受后按对话出口发放一次赠礼或为所有城镇恢复生命。
     pub(crate) fn resolve_hestia_visit(&mut self, owner: u8, choice: u8) -> bool {
         let Some(mut visit) = self.town_mut(owner).story.visits.hestia.take() else { return true };
-        let data = self.resources.vanilla.clone().expect("旅人需要来访定义");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_visitors.travelers_need_visit_definition");
         let rules = &data.hestia;
         let Some(reply) = rules.dialogs.get(visit.chapter as usize)
             .and_then(|tree| tree.nodes[&visit.node].bulletin.choices.values().nth(choice as usize)) else {
@@ -167,7 +168,7 @@ impl GameWorld {
         if let Some(node) = &reply.next_node {
             visit.say(self, owner, rules, visit.chapter, Some(node));
         } else {
-            match reply.out_edge.expect("已校验来访对话出口") {
+            match reply.out_edge.expect_text("sim.campaigns_visitors.visited_dialogue_exit_verified") {
                 Exit::DestroySubtree | Exit::DestroyGenerator => return true,
                 Exit::ScriptUninjectAiTrio => {
                     let pos = Vec3::from_array(visit.trio[1].pos).floor().as_ivec3() + rules.gift_offset;
@@ -188,7 +189,7 @@ impl GameWorld {
                     visit.chapter = Chapter::Staying;
                 }
                 Exit::DialogEnds => visit.say(self, owner, rules, Chapter::Leave, None),
-                _ => unreachable!("载入时只允许赫斯提亚剧情出口"),
+                _ => unreachable!("{}", lang::tr("sim.campaigns_visitors.only_hestia_s_exit_allowed")),
             }
         }
         self.town_mut(owner).story.visits.hestia = Some(visit);

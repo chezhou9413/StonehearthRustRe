@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{RequirementLink, WorkshopTarget, label};
 use crate::ui_assets::UiTextures;
 use crate::ui_hud::skin;
@@ -14,33 +15,33 @@ pub(super) fn unattended_text(world: &GameWorld, recipe: &ResolvedRecipe) -> Opt
     for stage in &recipe.unattended_times {
         let [base, extra] = stage.hours;
         let factor = stage.multiplier(world.biome, world.season, world.weather);
-        if factor == 0.0 { return Some("当季停产，换季后自动继续加工。".into()); }
+        if factor == 0.0 { return Some(lang::tr("ui.workshop.s_closed_during_season_s").into()); }
         low += base * factor;
         high += (base + extra) * factor;
     }
     let duration = |hours: f32| {
         let minutes = (hours * 60.0).ceil() as u32;
         match (minutes / 60, minutes % 60) {
-            (0, m) => format!("{m} 分钟"),
-            (h, 0) => format!("{h} 小时"),
-            (h, m) => format!("{h} 小时 {m} 分钟"),
+            (0, m) => lang::trf("ui.workshop.min", &[format_args!("{m}")]),
+            (h, 0) => lang::trf("ui.workshop.hours", &[format_args!("{h}")]),
+            (h, m) => lang::trf("ui.workshop.hours_minutes", &[format_args!("{h}"), format_args!("{m}")]),
         }
     };
     let mut range = duration(low);
-    if high > low { range.push_str(&format!("至{}", duration(high))); }
-    Some(format!("工位分 {} 段自行加工，预计 {range}，期间工匠可以离开。", recipe.unattended_times.len()))
+    if high > low { range.push_str(&lang::trf("ui.workshop.to", &[format_args!("{}", duration(high))])); }
+    Some(lang::trf("ui.workshop.workspaces_self_processed_projected_craftsmen", &[format_args!("{}", recipe.unattended_times.len()), format_args!("{range}")]))
 }
 
 //保留各类工位数量，等待空台的配方仍可先排入队列。
 pub(crate) fn bench_status(world: &GameWorld, recipe: &ResolvedRecipe, info: &BenchOverview) -> (String, bool) {
-    let Some(uri) = recipe.workshop_uri.as_deref() else { return ("无需工作台".into(), true) };
+    let Some(uri) = recipe.workshop_uri.as_deref() else { return (lang::tr("ui.workshop.i_don_t_need_desk").into(), true) };
     let name = world.resources.find(uri).map_or(uri, |id| world.resources.get(id).display_name.as_str());
-    if info.total() == 0 { return (format!("缺少{name}　放置后可开工"), false); }
-    let mut text = format!("{name}　空闲 {}/{}", info.free, info.total());
-    if info.preparing > 0 { text.push_str(&format!(" · 备料 {}", info.preparing)); }
-    if info.busy > 0 { text.push_str(&format!(" · 占用 {}", info.busy)); }
-    if info.unfueled > 0 { text.push_str(&format!(" · 缺燃料 {}", info.unfueled)); }
-    if info.unreachable > 0 { text.push_str(&format!(" · 暂不可达 {}", info.unreachable)); }
+    if info.total() == 0 { return (lang::trf("ui.workshop.missing_start_work_when_re", &[format_args!("{name}")]), false); }
+    let mut text = lang::trf("ui.workshop.free", &[format_args!("{name}"), format_args!("{}", info.free), format_args!("{}", info.total())]);
+    if info.preparing > 0 { text.push_str(&lang::trf("ui.workshop.material", &[format_args!("{}", info.preparing)])); }
+    if info.busy > 0 { text.push_str(&lang::trf("ui.workshop.occupation", &[format_args!("{}", info.busy)])); }
+    if info.unfueled > 0 { text.push_str(&lang::trf("ui.workshop.fuel_shortage", &[format_args!("{}", info.unfueled)])); }
+    if info.unreachable > 0 { text.push_str(&lang::trf("ui.workshop.yet", &[format_args!("{}", info.unreachable)])); }
     (text, info.free > 0)
 }
 
@@ -81,26 +82,27 @@ pub(super) struct RecipeView<'a> {
 impl RecipeView<'_> {
     //格子只放最先阻碍开工的一项，完整需求在悬停和详情中列出。
     pub fn blocker(&self, recipe: &ResolvedRecipe, missing: &[u32]) -> Option<&'static str> {
-        if self.staff == 0 { return Some("缺工匠"); }
-        if self.level < recipe.min_level { return Some("等级不足"); }
+        if self.staff == 0 { return Some(lang::tr("ui.workshop.shortage_craftsmen")); }
+        if self.level < recipe.min_level { return Some(lang::tr("ui.workshop.level_too_low")); }
         if let Some(uri) = recipe.workshop_uri.as_deref() && self.world.workshop_count(self.owner, uri) == 0 {
-            return Some("缺工位");
+            return Some(lang::tr("ui.workshop.shortage_places"));
         }
-        missing.iter().any(|&n| n > 0).then_some("缺原料")
+        missing.iter().any(|&n| n > 0).then_some(lang::tr("ui.workshop.lack_raw_materials"))
     }
 
     //原料与工位分别受限，允许条件不足的配方先排队。
     pub fn tooltip(&self, ui: &mut Ui, recipe: &ResolvedRecipe, missing: &[u32]) {
         ui.strong(&recipe.name);
         let job = self.world.job_display_name(self.owner, recipe.job);
-        ui.label(format!("{job} {}　基础工时 {:.1} 游戏分钟", super::level_requirement(recipe.min_level),
-            recipe.work_secs * 60.0 / sh_sim::calendar::SIM_SECONDS_PER_HOUR));
+        ui.label(lang::trf("ui.workshop.basic_hours_game_minutes", &[format_args!("{job}"),
+                            format_args!("{}", super::level_requirement(recipe.min_level)),
+                            format_args!("{:.1}", recipe.work_secs * 60.0 / sh_sim::calendar::SIM_SECONDS_PER_HOUR)]));
         if let Some(text) = unattended_text(self.world, recipe) { ui.label(text); }
         if self.staff == 0 {
-            ui.colored_label(Color32::LIGHT_RED, format!("本城尚无{job}"));
+            ui.colored_label(Color32::LIGHT_RED, lang::trf("ui.workshop.town", &[format_args!("{job}")]));
         } else {
             let ink = if self.level >= recipe.min_level { Color32::LIGHT_GREEN } else { Color32::LIGHT_RED };
-            ui.colored_label(ink, format!("本城 {} 人，最高 {} 级", self.staff, self.level));
+            ui.colored_label(ink, lang::trf("ui.workshop.city_people_highest_levels", &[format_args!("{}", self.staff), format_args!("{}", self.level)]));
         }
         let info = self.sources.bench_plan(self.world).overview(self.world, self.owner, recipe);
         let (bench, ready) = bench_status(self.world, recipe, &info);
@@ -122,14 +124,14 @@ impl RecipeView<'_> {
             }
         }
         for (row, lack) in lacks {
-            ui.colored_label(Color32::LIGHT_RED, format!("缺少{} ×{lack}", row.label));
+            ui.colored_label(Color32::LIGHT_RED, lang::trf("ui.workshop.missing", &[format_args!("{}", row.label), format_args!("{lack}")]));
         }
         if self.full {
             ui.colored_label(Color32::LIGHT_RED, label("craft_queue_full"));
         } else if recipe.maintenance_yield() == 0 {
-            ui.weak("右键制作一批，仅支持定量制作");
+            ui.weak(lang::tr("ui.workshop.make_set_right_clicks_only"));
         } else {
-            ui.weak("右键制作一批，Ctrl + 右键维持一件库存");
+            ui.weak(lang::tr("ui.workshop.right_click_make_batch_ctrl"));
         }
     }
 
@@ -171,15 +173,15 @@ impl RecipeView<'_> {
             response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
                 ui.strong(text);
                 if let Some(worker) = info.worker.and_then(|who| self.world.citizens.iter().find(|c| c.id == who)) {
-                    ui.label(format!("工匠　{}", worker.name));
+                    ui.label(lang::trf("ui.workshop.trades_crafts", &[format_args!("{}", worker.name)]));
                 }
                 if let Some(order) = self.world.bench_order(id) {
-                    let phase = if order.products.is_empty() { "台面已有材料" } else { "成品待取" };
-                    ui.label(format!("工单 #{}　{phase}", order.id));
+                    let phase = if order.products.is_empty() { lang::tr("ui.workshop.materials_available_surface") } else { lang::tr("ui.workshop.ready_pickup") };
+                    ui.label(lang::trf("ui.workshop.worksheet_2", &[format_args!("{}", order.id), format_args!("{phase}")]));
                 }
-                if waiting { ui.weak("可以先下单，工位空闲后再备料"); }
-                if info.unreachable > 0 { ui.weak("请检查工匠到工作台操作位置的通路"); }
-                ui.weak("单击定位工作台，优先选择可达的空台");
+                if waiting { ui.weak(lang::tr("ui.workshop.put_down_list_then_get")); }
+                if info.unreachable > 0 { ui.weak(lang::tr("ui.workshop.please_check_trades_crafts_access")); }
+                ui.weak(lang::tr("ui.workshop.click_locate_desk_give_priority"));
             });
             return clicked.then_some(RequirementLink::Pickup(cell, Some(SelectedTarget::Furniture(id))));
         }
@@ -201,11 +203,13 @@ impl RecipeView<'_> {
             .filter(|o| o.recipe_id == r.id).min_by_key(|o| o.paused));
         resp.on_hover_ui(|ui| {
             ui.strong(text);
-            if stock > 0 { ui.label(format!("有 {stock} 件可用工位，左键选择品质和摆放位置")); }
+            if stock > 0 { ui.label(lang::trf("ui.workshop.yes_workspace_available_left_key", &[format_args!("{stock}")])); }
             if let Some(rec) = producer {
-                let action = if queued.is_some() { "查看已有工单" } else { "查看工作台配方" };
-                let button = if stock > 0 { "右键" } else { "单击" };
-                ui.weak(format!("{button}进入{}工坊，{action}", self.world.job_display_name(self.owner, rec.job)));
+                let action = if queued.is_some() { lang::tr("ui.workshop.view_existing_worksheets") } else { lang::tr("ui.workshop.view_workbench_recipe") };
+                let button = if stock > 0 { lang::tr("ui.workshop.right") } else { lang::tr("ui.workshop.click") };
+                ui.weak(lang::trf("ui.workshop.enter_workshops", &[format_args!("{button}"),
+                    format_args!("{}", self.world.job_display_name(self.owner, rec.job)),
+                    format_args!("{action}")]));
             }
         });
         if clicked && stock > 0 { return Some(RequirementLink::Place(id)); }

@@ -80,7 +80,7 @@ impl VulkanRenderer {
         models: &mut ModelCache, main: &Frustum, shadow: Option<&Frustum>,
         preview: Option<&FurniturePreview>, template: Option<&TemplateGhost<'_>>, draft: &[BlueprintFixture],
     ) {
-        let _timing = sh_assets::profile::subsystem("可见模型", concat!(module_path!(), "::prepare_models"));
+        let _timing = sh_assets::profile::subsystem("client.renderer.visible_model", concat!(module_path!(), "::prepare_models"));
         let device = &self.device;
         let cut = &self.mining_cut;
         self.scene.collect(world, cut, main, shadow);

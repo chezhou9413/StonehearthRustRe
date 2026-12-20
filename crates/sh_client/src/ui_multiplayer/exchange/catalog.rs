@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 use egui::{Align2, Color32, FontId, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, vec2};
 use sh_assets::AssetDatabase;
@@ -36,15 +37,15 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
     for (i, adding) in [true, false].into_iter().enumerate() {
         let rect = Rect::from_min_size(stock.left_bottom() + vec2(0.0, 4.0 + i as f32 * 35.0), vec2(area.width(), 32.0));
         let label = match (local, adding) {
-            (true, true) => "交付", (false, true) => "索取",
-            (true, false) => "撤回", (false, false) => "取消",
+            (true, true) => lang::tr("ui.multiplayer.delivery"), (false, true) => lang::tr("ui.multiplayer.request"),
+            (true, false) => lang::tr("ui.multiplayer.withdraw"), (false, false) => lang::tr("ui.multiplayer.cancel"),
         };
         let text = if adding {
             current.map(|r| format!("{} · {}", world.resources.items[r.def_idx].display_name, r.quality.label()))
-                .unwrap_or_else(|| "选择库存中的物品".to_owned())
+                .unwrap_or_else(|| lang::tr("ui.multiplayer.choose_inventory").to_owned())
         } else {
-            format!("{} · {} 件", if local { "我方交付" } else { "我方收到" },
-                chosen.iter().map(|r| u64::from(r.selected)).sum::<u64>())
+            lang::trf("ui.multiplayer.items", &[format_args!("{}", if local { lang::tr("ui.multiplayer.give") } else { lang::tr("ui.multiplayer.receive") }),
+                        format_args!("{}", chosen.iter().map(|r| u64::from(r.selected)).sum::<u64>())])
         };
         let caption = Rect::from_min_max(rect.min, rect.max - vec2(219.0, 0.0));
         skin::fitted_caption(ui, caption, Align2::LEFT_CENTER, &text, 15.0, 11.0, if adding { Color32::WHITE } else { GOLD });
@@ -54,7 +55,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.add_enabled_ui(enabled, |ui| {
                     for (n, title) in [(1, format!("{label} 1")), (10, format!("{label} 10")),
-                        (u32::MAX, if adding { "全部" } else { "移除" }.to_owned())] {
+                        (u32::MAX, if adding { lang::tr("ui.multiplayer.all") } else { lang::tr("ui.multiplayer.remove") }.to_owned())] {
                         let style = if adding { SkinButtonStyle::Green } else { SkinButtonStyle::Warn };
                         if skin_button_variant(ui, tex, assets, &title, vec2(68.0, 31.0), style).clicked()
                             && let Some(r) = current {
@@ -76,7 +77,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
 fn grid(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     rows: &[&CatalogRow], bottom: bool, filter: &mut Filters, actions: &mut UiActions) {
     if rows.is_empty() {
-        let label = if bottom { "尚未加入报价" } else if filter.search.is_empty() { "没有剩余库存" } else { "没有匹配的库存" };
+        let label = if bottom { lang::tr("ui.multiplayer.items_offered_yet") } else if filter.search.is_empty() { lang::tr("ui.multiplayer.stock_left") } else { lang::tr("ui.multiplayer.matching_items") };
         ui.painter().text(ui.available_rect_before_wrap().center(), Align2::CENTER_CENTER, label, FontId::proportional(14.0), MUTED);
         return;
     }
@@ -106,8 +107,11 @@ fn grid(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameW
                     let badge = Rect::from_min_max(rect.min + vec2(3.0, 29.0), rect.max - vec2(2.0, 2.0));
                     ui.painter().rect_filled(badge, 1.0, Color32::from_black_alpha(182));
                     skin::fitted_caption(ui, badge, Align2::RIGHT_CENTER, &count.to_string(), 14.0, 10.0, if shortage { SHORT } else { fg });
-                    resp.on_hover_text(format!("{} · {}\n可用 {} 件 · 已选 {} 件{}", def.display_name, r.quality.label(),
-                        r.stock, r.selected, if shortage { "\n库存不足，请减少报价" } else { "" }));
+                    resp.on_hover_text(lang::trf("ui.multiplayer.n_available_selected", &[format_args!("{}", def.display_name),
+                        format_args!("{}", r.quality.label()),
+                        format_args!("{}", r.stock),
+                        format_args!("{}", r.selected),
+                        format_args!("{}", if shortage { lang::tr("ui.multiplayer.ninsufficient_stock_reduce_offer") } else { "" })]));
                 }
             }
         });

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::RunningState;
 use crate::audio::SfxKind;
 use crate::settings::hotkeys::{BUILD, GLOBAL, BuildKey, Command, combination};
@@ -317,7 +318,7 @@ impl RunningState {
             self.clear_marquee();
             let draft = &mut self.ui_state.active_draft;
             let result = if draft.mixed_fixture_selection() {
-                Err("请单独选中要移除的配件")
+                Err(lang::tr("client.app.could_close_temporary_folder_s"))
             } else {
                 draft.remove_selected_fixtures(&self.world.resources).map(|_| SfxKind::BuildErase)
             };

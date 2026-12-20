@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{
     Align2, Color32, CursorIcon, FontId, Painter, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     Vec2, pos2, vec2,
@@ -70,14 +71,14 @@ fn item_icon(
 fn slot_summary(slot: GearSlot, it: &GearSlotItem) -> String {
     let mut parts = Vec::with_capacity(4);
     if it.quality != ItemQuality::Normal { parts.push(it.quality.label().to_owned()); }
-    parts.push(format!("等级 {}", it.ilevel));
-    if slot == GearSlot::MainHand && it.atk > 0.0 { parts.push(format!("攻击 {}", fmt_stat(it.atk))); }
-    if slot != GearSlot::MainHand && it.def > 0.0 { parts.push(format!("防+{}", fmt_stat(it.def))); }
-    if slot == GearSlot::LeftArm { parts.push("格挡".to_owned()); }
-    if it.blocks_offhand { parts.push("双手".to_owned()); }
-    if it.bonuses.speed != 0.0 { parts.push(format!("速度 {:+}", it.bonuses.speed)); }
-    if it.bonuses.cold_resist > 0 { parts.push(format!("防寒 {}", it.bonuses.cold_resist)); }
-    if it.bonuses.heat_resist > 0 { parts.push(format!("防暑 {}", it.bonuses.heat_resist)); }
+    parts.push(lang::trf("ui.character_sheet.level", &[format_args!("{}", it.ilevel)]));
+    if slot == GearSlot::MainHand && it.atk > 0.0 { parts.push(lang::trf("ui.character_sheet.attack", &[format_args!("{}", fmt_stat(it.atk))])); }
+    if slot != GearSlot::MainHand && it.def > 0.0 { parts.push(lang::trf("ui.character_sheet.prevention", &[format_args!("{}", fmt_stat(it.def))])); }
+    if slot == GearSlot::LeftArm { parts.push(lang::tr("ui.character_sheet.block").to_owned()); }
+    if it.blocks_offhand { parts.push(lang::tr("ui.character_sheet.hands").to_owned()); }
+    if it.bonuses.speed != 0.0 { parts.push(lang::trf("ui.character_sheet.speed", &[format_args!("{:+}", it.bonuses.speed)])); }
+    if it.bonuses.cold_resist > 0 { parts.push(lang::trf("ui.character_sheet.s_cold_2", &[format_args!("{}", it.bonuses.cold_resist)])); }
+    if it.bonuses.heat_resist > 0 { parts.push(lang::trf("ui.character_sheet.summer_2", &[format_args!("{}", it.bonuses.heat_resist)])); }
     parts.join(" · ")
 }
 
@@ -86,40 +87,40 @@ fn equipped_tooltip(ui: &mut Ui, world: &GameWorld, slot: GearSlot, it: &GearSlo
     ui.set_max_width(320.0);
     let q_color = quality_color(it.quality);
     ui.label(RichText::new(&it.name).strong().size(14.5).color(q_color));
-    ui.label(RichText::new(format!("{} · 物品等级 {}", slot.label(), it.ilevel))
+    ui.label(RichText::new(lang::trf("ui.character_sheet.level_item", &[format_args!("{}", slot.label()), format_args!("{}", it.ilevel)]))
         .size(12.5).color(Color32::from_rgb(220, 212, 194)));
     ui.label(RichText::new(item::description(it.quality, world.maker_name(it.maker)))
         .size(12.5).color(q_color));
 
     let mut bonuses = Vec::new();
-    let (stat, value) = if slot == GearSlot::MainHand { ("攻击", it.atk) } else { ("防御", it.def) };
+    let (stat, value) = if slot == GearSlot::MainHand { (lang::tr("ui.character_sheet.attack_2"), it.atk) } else { (lang::tr("ui.character_sheet.defense_2"), it.def) };
     if value > 0.0 {
         bonuses.push(format!("{stat} {}", fmt_stat(value)));
     }
-    if it.is_ranged && it.range > 0.0 { bonuses.push(format!("基础射程 {}", fmt_stat(it.range))); }
-    if slot == GearSlot::LeftArm { bonuses.push("可格挡".to_owned()); }
-    if it.blocks_offhand { bonuses.push("双手装备，占用副手".to_owned()); }
+    if it.is_ranged && it.range > 0.0 { bonuses.push(lang::trf("ui.character_sheet.base_range", &[format_args!("{}", fmt_stat(it.range))])); }
+    if slot == GearSlot::LeftArm { bonuses.push(lang::tr("ui.character_sheet.blockable").to_owned()); }
+    if it.blocks_offhand { bonuses.push(lang::tr("ui.character_sheet.hands_gear_take_deputy").to_owned()); }
     let b = it.bonuses;
-    if it.blocks_helmet { bonuses.push("占用头部".to_owned()); }
-    if b.cold_resist > 0 { bonuses.push(format!("防寒等级 {}", b.cold_resist)); }
-    if b.heat_resist > 0 { bonuses.push(format!("防暑等级 {}", b.heat_resist)); }
-    if b.heatstroke_resist { bonuses.push("预防中暑".to_owned()); }
+    if it.blocks_helmet { bonuses.push(lang::tr("ui.character_sheet.head_occupancy").to_owned()); }
+    if b.cold_resist > 0 { bonuses.push(lang::trf("ui.character_sheet.cold_protection_level", &[format_args!("{}", b.cold_resist)])); }
+    if b.heat_resist > 0 { bonuses.push(lang::trf("ui.character_sheet.summer_prevention_level", &[format_args!("{}", b.heat_resist)])); }
+    if b.heatstroke_resist { bonuses.push(lang::tr("ui.character_sheet.prevention_heat_loss_2").to_owned()); }
     if let Some(eq) = &world.resources.get(it.resource).meta.equipment {
         let change = eq.seasonal_values[world.season as usize];
-        if change != 0.0 { bonuses.push(format!("当季换装评分 {:+}", change)); }
+        if change != 0.0 { bonuses.push(lang::trf("ui.character_sheet.we_ll_change_score_season", &[format_args!("{:+}", change)])); }
     }
-    if b.speed != 0.0 { bonuses.push(format!("速度 {:+}", b.speed)); }
-    if b.courage_add != 0.0 { bonuses.push(format!("勇气 {:+}", b.courage_add)); }
-    for (label, factor) in [("同情心", b.compassion), ("意志", b.willpower), ("勇气", b.courage)] {
+    if b.speed != 0.0 { bonuses.push(lang::trf("ui.character_sheet.speed", &[format_args!("{:+}", b.speed)])); }
+    if b.courage_add != 0.0 { bonuses.push(lang::trf("ui.character_sheet.courage_2", &[format_args!("{:+}", b.courage_add)])); }
+    for (label, factor) in [(lang::tr("ui.character_sheet.compassion"), b.compassion), (lang::tr("ui.character_sheet.spirit"), b.willpower), (lang::tr("ui.character_sheet.courage"), b.courage)] {
         if factor != 1.0 { bonuses.push(format!("{label} {:+.0}%", (factor - 1.0) * 100.0)); }
     }
     if let Some(rule) = world.resources.get(it.resource).meta.equipment.as_ref().and_then(|e| e.recovery) {
-        let amount = if rule.percentage { format!("{}%", rule.amount * 100.0) } else { format!("{} 点", rule.amount) };
-        bonuses.push(format!("每 {} 个游戏分钟恢复 {amount}生命", rule.minutes));
+        let amount = if rule.percentage { format!("{}%", rule.amount * 100.0) } else { lang::trf("ui.character_sheet.points", &[format_args!("{}", rule.amount)]) };
+        bonuses.push(lang::trf("ui.character_sheet.every_game_minute_resumed_life", &[format_args!("{}", rule.minutes), format_args!("{amount}")]));
     }
     ui.separator();
     if bonuses.is_empty() {
-        ui.weak("无额外战斗属性加成");
+        ui.weak(lang::tr("ui.character_sheet.extra_combat_properties_added"));
     } else {
         for line in bonuses {
             ui.label(RichText::new(format!("• {line}")).size(12.5).color(Color32::from_rgb(186, 236, 178)));
@@ -129,10 +130,10 @@ fn equipped_tooltip(ui: &mut Ui, world: &GameWorld, slot: GearSlot, it: &GearSlo
 
 //职业发放的装备没有库存品质和署名，展示原配物品的基础数值。
 fn issued_summary(gear: &sh_assets::vanilla::jobs::JobEquipment) -> String {
-    let mut parts = vec!["职业配发".to_owned()];
-    if gear.stats.damage > 0.0 { parts.push(format!("攻击 {}", fmt_stat(gear.stats.damage))); }
-    if gear.stats.armor > 0.0 { parts.push(format!("防御 {}", fmt_stat(gear.stats.armor))); }
-    if let Some(spell) = gear.stats.healing { parts.push(format!("治疗 {}", fmt_stat(spell.amount))); }
+    let mut parts = vec![lang::tr("ui.character_sheet.professional_distribution").to_owned()];
+    if gear.stats.damage > 0.0 { parts.push(lang::trf("ui.character_sheet.attack", &[format_args!("{}", fmt_stat(gear.stats.damage))])); }
+    if gear.stats.armor > 0.0 { parts.push(lang::trf("ui.character_sheet.defense", &[format_args!("{}", fmt_stat(gear.stats.armor))])); }
+    if let Some(spell) = gear.stats.healing { parts.push(lang::trf("ui.character_sheet.treatment", &[format_args!("{}", fmt_stat(spell.amount))])); }
     parts.join(" · ")
 }
 
@@ -220,17 +221,17 @@ fn draw_slot_card(
         if let Some(it) = equipped {
             resp.on_hover_ui(|ui| equipped_tooltip(ui, world, slot, it));
         } else {
-            resp.on_hover_text(format!("{name}\n{summary}\n职业自带，不占用仓库库存"));
+            resp.on_hover_text(lang::trf("ui.character_sheet.profession_belts_warehouse_stores", &[format_args!("{name}"), format_args!("{summary}")]));
         }
     } else {
         painter.text(pos2(text_left, rect.top() + 18.0), Align2::LEFT_CENTER, slot.label(), control_font(13.5), Color32::from_rgb(174, 164, 146));
         let locked = slot == GearSlot::LeftArm && c.gear.offhand_locked();
-        let label = if locked { "双手装备占用" }
-            else if slot == GearSlot::Helmet && c.gear.helmet_locked() { "连帽服占用" }
-            else { "未穿戴" };
+        let label = if locked { lang::tr("ui.character_sheet.occupancy_hands_equipment") }
+            else if slot == GearSlot::Helmet && c.gear.helmet_locked() { lang::tr("ui.character_sheet.occupation_hoodie") }
+            else { lang::tr("ui.character_sheet.undressed") };
         painter.text(pos2(text_left, rect.top() + 38.0), Align2::LEFT_CENTER, label, control_font(12.0), Color32::from_rgb(161, 150, 127));
         if locked && let Some(primary) = c.gear.slot(GearSlot::MainHand) {
-            resp.on_hover_text(format!("{}需要双手使用，暂时无法装备副手", primary.name));
+            resp.on_hover_text(lang::trf("ui.character_sheet.we_need_use_both_hands", &[format_args!("{}", primary.name)]));
         }
     }
 }
@@ -263,7 +264,7 @@ fn draw_pending_upgrade(
     let badge_w = 66.0;
     let badge_r = Rect::from_min_size(pos2(bar_r.right() - badge_w - 8.0, bar_r.top() + 8.0), vec2(badge_w, 22.0));
     ui.painter().rect_filled(badge_r, 3.0, if hovered { Color32::from_rgb(112, 90, 46) } else { Color32::from_rgb(82, 66, 36) });
-    ui.painter().text(badge_r.center(), Align2::CENTER_CENTER, "点击定位", control_font(11.5),
+    ui.painter().text(badge_r.center(), Align2::CENTER_CENTER, lang::tr("ui.character_sheet.click_locate"), control_font(11.5),
         if hovered { Color32::from_rgb(255, 238, 160) } else { SECTION_GOLD });
 
     let text_left = icon_r.right() + 8.0;
@@ -271,7 +272,7 @@ fn draw_pending_upgrade(
     let text_clip = Rect::from_min_max(pos2(text_left, bar_r.top() + 2.0), pos2(text_right, bar_r.bottom() - 2.0));
     let painter = ui.painter().with_clip_rect(text_clip.intersect(ui.clip_rect()));
     let prefix_font = control_font(13.0);
-    let prefix = "正在领取";
+    let prefix = lang::tr("ui.character_sheet.retrieving");
     let prefix_w = painter.layout_no_wrap(prefix.to_owned(), prefix_font.clone(), SECTION_GOLD).size().x;
     paint_outlined_text(&painter, pos2(text_left, bar_r.center().y), Align2::LEFT_CENTER, prefix, prefix_font, SECTION_GOLD, 1.0);
 
@@ -280,7 +281,7 @@ fn draw_pending_upgrade(
     let name_fit = fit_text(&painter, item_name, &name_font, (text_right - name_x).max(0.0));
     paint_outlined_text(&painter, pos2(name_x, bar_r.center().y), Align2::LEFT_CENTER, &name_fit, name_font, Color32::WHITE, 1.0);
 
-    if resp.on_hover_text(format!("正在领取{item_name}\n点击定位到装备位置")).clicked() {
+    if resp.on_hover_text(lang::trf("ui.character_sheet.retrieving_click_position_device", &[format_args!("{item_name}")])).clicked() {
         actions.focus_pos = Some(pos);
         actions.clicked_ui = true;
         actions.small_click = true;
@@ -311,7 +312,7 @@ pub(super) fn draw(
     draw_pending_upgrade(ui, tex, assets, world, c, total_w, actions);
     if let Some(job) = world.job_definition(c.owner, c.job) && job.equipment_roles.len() > 1 {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("装备偏好").strong().color(SECTION_GOLD));
+            ui.label(RichText::new(lang::tr("ui.character_sheet.equipment_preference")).strong().color(SECTION_GOLD));
             for (index, role) in job.equipment_roles.iter().enumerate() {
                 if ui.selectable_label(c.gear.preference as usize == index, &role.label).clicked() {
                     actions.player_commands.push(PlayerCommand::SetEquipmentRole { citizen_id: c.id, role: index as u8 });
@@ -323,23 +324,23 @@ pub(super) fn draw(
     let (cold, heat) = world.climate_protection(c);
     let shielded = world.heatstroke_protected(c);
     if c.weather_effects().next().is_some() || cold > 0 || heat > 0 || shielded || c.cold_wound_stacks() > 0 {
-        let mut text = format!("防寒 {cold}  ·  防暑 {heat}");
-        if shielded { text.push_str("  ·  预防中暑"); }
-        if c.cold_wound_stacks() > 0 { text.push_str(&format!("  ·  冻伤 {} 层", c.cold_wound_stacks())); }
+        let mut text = lang::trf("ui.character_sheet.s_cold_summer", &[format_args!("{cold}"), format_args!("{heat}")]);
+        if shielded { text.push_str(lang::tr("ui.character_sheet.prevention_heat_loss")); }
+        if c.cold_wound_stacks() > 0 { text.push_str(&lang::trf("ui.character_sheet.frozen_wounds_levels", &[format_args!("{}", c.cold_wound_stacks())])); }
         for (index, effect) in c.weather_effects().enumerate() {
             let rank = effect.rank;
             let label = match effect.kind {
-                Kind::Heatstroke => "中暑",
-                Kind::Soaked => "淋湿",
-                Kind::Hail => "冰雹",
-                Kind::Whiteout => "雪盲",
-                Kind::Water => "浸水",
-                Kind::Air if rank < 0 => "受寒",
-                Kind::Air => "受热",
+                Kind::Heatstroke => lang::tr("ui.character_sheet.summer"),
+                Kind::Soaked => lang::tr("ui.character_sheet.wet"),
+                Kind::Hail => lang::tr("ui.character_sheet.hail"),
+                Kind::Whiteout => lang::tr("ui.character_sheet.snow_blind"),
+                Kind::Water => lang::tr("ui.character_sheet.inundation"),
+                Kind::Air if rank < 0 => lang::tr("ui.character_sheet.chilled"),
+                Kind::Air => lang::tr("ui.character_sheet.heat"),
             };
             text.push_str(&format!("  ·  {label}"));
-            if rank != 0 { text.push_str(&format!(" {} 级", rank.unsigned_abs())); }
-            if index == 0 && c.exposure_stacks() > 1 { text.push_str(&format!("（{} 层）", c.exposure_stacks())); }
+            if rank != 0 { text.push_str(&lang::trf("ui.character_sheet.levels_2", &[format_args!("{}", rank.unsigned_abs())])); }
+            if index == 0 && c.exposure_stacks() > 1 { text.push_str(&lang::trf("ui.character_sheet.levels", &[format_args!("{}", c.exposure_stacks())])); }
         }
         ui.label(RichText::new(text).size(13.0).color(SECTION_GOLD));
     }

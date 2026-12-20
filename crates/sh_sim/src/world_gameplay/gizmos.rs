@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use super::flight;
 use crate::building::{GizmoPhase, GizmoState};
 use crate::combat::defense::{Defender, Response};
@@ -33,7 +34,7 @@ impl GameWorld {
             self.gizmo_muzzle(pos, spec, launch, delta.x.atan2(delta.z))
                 .is_some_and(|eye| self.terrain.has_line_of_sight(eye, feet + Vec3::Y * launch.height))
         } else {
-            let data = self.resources.vanilla.as_ref().expect("陷阱需要目标物种");
+            let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.trap_needs_target_species");
             let radius = m.tuning(data).map_or(0.5, |def| def.moves.radius);
             delta.length_squared() <= (spec.trap_reach + radius).powi(2)
         }
@@ -43,7 +44,7 @@ impl GameWorld {
     fn gizmo_target(&self, pos: Vec3, state: GizmoState, spec: &SiegeGizmoSpec, nearby: &mut Vec<usize>) -> Option<u32> {
         if self.hostiles.is_empty() { return None; }
         let last = state.target;
-        let rules = &self.resources.vanilla.as_ref().expect("机关索敌需要战斗参数").constants;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.commando_requires_combat_parameters").constants;
         self.spatial.hostiles.query_radius(pos, spec.range, nearby);
         let mut best = None;
         let mut top = rules.battle.min_menace;
@@ -75,7 +76,7 @@ impl GameWorld {
             let f = &self.furniture[index];
             if let Some(ward) = f.titan_ward {
                 if f.built && f.hp > 0.0 && ward.next_pulse.is_none_or(|next| now >= next) {
-                    let spec = resources.get(ward.kind).meta.titan_ward.as_deref().expect("已部署结界缺少光环定义");
+                    let spec = resources.get(ward.kind).meta.titan_ward.as_deref().expect_text("sim.world_gameplay.deployed_boundary_defined_halo");
                     self.step_titan_ward(index, spec);
                 }
                 continue;
@@ -87,9 +88,9 @@ impl GameWorld {
             }
             if state.started.is_none() && (self.hostiles.is_empty() || f.ammo == 0) { continue; }
             let meta = &resources.get(state.kind).meta;
-            let spec = meta.siege_gizmo.as_ref().expect("机关缺少动作定义");
+            let spec = meta.siege_gizmo.as_ref().expect_text("sim.world_gameplay.organ_missing_action_definition");
             let pos = if spec.slot.is_turret {
-                meta.furniture.as_ref().expect("炮台缺少摆放信息").fixture_position(f.pos, f.yaw)
+                meta.furniture.as_ref().expect_text("sim.world_gameplay.cannon_lacks_information_placement").fixture_position(f.pos, f.yaw)
             } else { f.pos };
             let mut repairer = None;
             let mut pending = 0;
@@ -130,7 +131,7 @@ impl GameWorld {
                 self.events.push(SimEvent::GizmoAction { kind: state.kind, pos, yaw: f.yaw });
             }
             if state.phase != GizmoPhase::Ready { continue; }
-            let id = state.target.expect("出手前机关已锁定目标");
+            let id = state.target.expect_text("sim.world_gameplay.we_ve_got_lock_target");
             //起手时已检查射程，合拢途中离开触发圈也会结算，飞行途中的遮挡由弹道处理。
             let target = self.spatial.battle_hostiles.get(id).filter(|&j| {
                 let m = &self.hostiles[j];
@@ -143,7 +144,7 @@ impl GameWorld {
                 self.furniture[index].gizmo = Some(state);
                 continue;
             };
-            let started = state.started.expect("机关动作已开始");
+            let started = state.started.expect_text("sim.world_gameplay.we_re_move");
             let age = now - started;
             let launched_at = started + spec.trigger;
             let remaining = launched_at - now;
@@ -205,7 +206,7 @@ impl GameWorld {
 
     //夹击结束时对原目标结算强制受击，格挡只影响此前的接触伤害。
     fn finish_clamp(&mut self, state: &mut GizmoState, spec: &SiegeGizmoSpec, dt: f32) -> bool {
-        let elapsed = self.sim_time - state.started.expect("夹击已开始") - spec.duration;
+        let elapsed = self.sim_time - state.started.expect_text("sim.world_gameplay.we_re_starting_trap") - spec.duration;
         if elapsed < 0.0 { return false; }
         state.phase = GizmoPhase::Cooldown;
         if let Some(j) = state.target.and_then(|id| self.spatial.battle_hostiles.get(id)) {
@@ -221,7 +222,7 @@ impl GameWorld {
             || m.kind == crate::MonsterKind::TitanGary || m.kind.is_tentacle() || self.hostile_at_truce(m) {
             return;
         }
-        let data = self.resources.vanilla.as_ref().expect("陷阱受击需要战斗规则");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.trap_requires_rules_engagement");
         let rules = &data.constants.melee;
         let duration = match m.tuning(data).map(|def| &def.moves) {
             Some(moves) if moves.rig_table.is_some() => moves.hit_stun.as_ref().map(|clip| clip.end),

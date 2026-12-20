@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use sh_assets::palette::Season;
 use super::{FarmPlotState, GrowthDeadline, plot_indices};
 use crate::{CropId, GameWorld};
@@ -8,7 +9,7 @@ impl GameWorld {
         let plot = &self.farm_plots[index];
         let def = self.crops.get(crop);
         if def.renewal.is_none() && def.post_harvest_stage.is_none() { return FarmPlotState::TilledEmpty; }
-        let zone = self.farm_zones.binary_search_by_key(&plot.zone_id, |z| z.id).expect("田格应属于现有农田");
+        let zone = self.farm_zones.binary_search_by_key(&plot.zone_id, |z| z.id).expect_text("sim.farming.field_should_belong_existing_field");
         let zone = &self.farm_zones[zone];
         if zone.crop != Some(crop) { return FarmPlotState::TilledEmpty; }
         if let Some(stage) = def.post_harvest_stage {
@@ -46,7 +47,7 @@ impl GameWorld {
                     self.after_harvest(i, crop)
                 }
                 FarmPlotState::Renewing { crop, timer } => {
-                    let rule = self.crops.get(crop).renewal.expect("结果中的作物应具有再生周期");
+                    let rule = self.crops.get(crop).renewal.expect_text("sim.farming.crop_result_should_have_regeneration");
                     match (timer, rule.duration[previous as usize], rule.duration[self.season as usize]) {
                         (Some(mut clock), Some(before), Some(after)) => {
                             clock.adjust_rate(self.tick_count, after, before);

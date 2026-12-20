@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::skin;
 use crate::audio::SfxKind;
 use crate::ui::{UiActions, UiState};
@@ -77,7 +78,7 @@ pub(super) fn draw(
         let dest = if left { idx.checked_sub(1) } else { (idx + 1 < pages.len()).then_some(idx + 1) };
         let paper = if left { Rect::from_min_max(book.min, book.center_bottom()) }
             else { Rect::from_min_max(book.center_top(), book.max) };
-        let (arrow, x, tip) = if left { ("prev", date.left() - 35.0, "前一天") } else { ("next", date.right(), "后一天") };
+        let (arrow, x, tip) = if left { ("prev", date.left() - 35.0, lang::tr("ui.hud.day_before")) } else { ("next", date.right(), lang::tr("ui.hud.day_after")) };
         let button = Rect::from_min_size(pos2(x, date.top()), vec2(35.0, 31.0));
         let path = format!("stonehearth/ui/game/town/images/date_{arrow}.png");
         if let Some(img) = tex.get_or_load_icon(ui.ctx(), assets, &path) {

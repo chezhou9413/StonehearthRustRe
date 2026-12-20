@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::Vec3;
 use sh_assets::native::abi;
 use serde::{Deserialize, Serialize};
@@ -101,7 +102,7 @@ impl GameWorld {
                 if s.remaining > 0.0001 { return true; }
                 if m.raid_order(&self.towns).is_some_and(|(_, leaving, _)| leaving) { return false; }
                 let Some(pos) = self.siege_position(target) else { return false };
-                let reach = m.range(self.resources.vanilla.as_ref().expect("近战需要怪物模板"));
+                let reach = m.range(self.resources.vanilla.as_ref().expect_text("sim.melee.we_need_monster_template_close"));
                 let point = pos + Vec3::Y;
                 //守护兽和居民一样只在起手时检查近战距离，接触前跑开仍会受击。
                 if matches!(target, SiegeTarget::Guardian(_))
@@ -111,7 +112,7 @@ impl GameWorld {
                 }
                 return false;
             }
-            let CombatTarget::Citizen(id) = s.target else { unreachable!("怪物近战目标必须是居民或攻城目标") };
+            let CombatTarget::Citizen(id) = s.target else { unreachable!("{}", lang::tr("sim.melee.monster_must_targeted_population_city")) };
             let Some(ci) = self.spatial.battle_citizens.get(id) else { return false };
             let c = &self.citizens[ci];
             if c.is_incapacitated() { return false; }
@@ -159,7 +160,7 @@ impl GameWorld {
         let enemy = self.spatial.battle_hostiles.get(attacker)
             .filter(|&j| self.hostiles[j].hp > 0.0 && !self.hostile_at_truce(&self.hostiles[j]));
         if let Some(j) = enemy {
-            let data = self.resources.vanilla.as_ref().expect("命中状态需要怪物模板");
+            let data = self.resources.vanilla.as_ref().expect_text("sim.melee.we_need_monster_template_hit");
             let chance = self.hostiles[j].tuning(data).map_or(0.0, |def| {
                 let chance = def.moves.infection_chance;
                 if !def.moves.infection_resistable { return chance; }
@@ -200,7 +201,7 @@ impl GameWorld {
         if enemy.is_some() && actual > 0.0 { self.spatial.battle_hits.push((ci, attacker, actual)); }
         let c = &mut self.citizens[ci];
         if c.trait_effects.hothead && c.hp > 0.0 && !c.is_incapacitated() {
-            let rules = self.resources.vanilla.as_ref().expect("暴脾气需要受击状态定义").constants.battle.hothead;
+            let rules = self.resources.vanilla.as_ref().expect_text("sim.melee.temper_needs_defined_state_attack").constants.battle.hothead;
             c.buffs.enrage(c.id, rules);
         }
         self.panic_on_hit(ci, attacker);

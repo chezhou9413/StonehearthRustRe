@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::{AssetDatabase, building_template::{BrushCache, BuildVoxelKind as Kind}};
 
 use crate::build_editor::{self as editor, BuildingDraft};
@@ -30,7 +31,7 @@ pub(super) fn stroke(draft: &mut BuildingDraft, before: &BuildingDraft, tool: To
                 && (min.y..=max.y).contains(&p.z) && (y+1..=y+h).contains(&p.y)
                 && v.kind != Kind::Roof)
             {
-                return Err("独立墙不能覆盖现有结构，请从空处起笔");
+                return Err(lang::tr("client.app.stand_alone_wall_cannot_cover"));
             }
             editor::apply_wall_stroke(draft, cache, assets, min, max, y + 1, h, wall, column);
             (wall, Kind::Wall)
@@ -48,7 +49,7 @@ pub(super) fn stroke(draft: &mut BuildingDraft, before: &BuildingDraft, tool: To
             editor::apply_roof_stroke(draft, cache, assets, min, max, roof_y, wall, column, roof, terrain)?;
             (roof, Kind::Roof)
         }
-        _ => return Err("当前工具不能框选建筑结构"),
+        _ => return Err(lang::tr("client.app.current_tool_cannot_check_architecture")),
     };
     if matches!(tool, BuildCustomWall | BuildCustomFloor | BuildRoad | BuildBlocks) {
         draft.reflow_preview(before, cache, assets, terrain)?;

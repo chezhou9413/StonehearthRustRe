@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::{MonsterTuningDef, ScaledNumber, TableReader, resolve_text};
 use std::collections::{BTreeMap, HashMap};
 use crate::error::{AssetError, Result};
@@ -42,7 +43,7 @@ impl super::MonstersAndGmCatalog {
     pub(super) fn read_spawn_model(&mut self, reader: &TableReader<'_>, uri: &str,
         doc: &serde_json::Value, rig: Option<&str>) -> Result<()> {
         let (registry, vfs) = (reader.registry, reader.vfs);
-        let invalid = || AssetError::Definition(format!("遭遇实体 {uri} 的模型或动作目录无效"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.entities_encountering_invalid_model_action", &[format_args!("{uri}")]));
         let rig = rig.ok_or_else(invalid)?;
         let table = registry.load_merged_json(vfs, rig)?;
         let root = registry.resolve_uri(table["animation_root"].as_str().ok_or_else(invalid)?, "")?;
@@ -64,7 +65,7 @@ impl super::MonstersAndGmCatalog {
                 let path = registry.resolve_uri(entry.as_str().ok_or_else(invalid)?, "")?;
                 if !vfs.contains_file(&path) { return Err(AssetError::NotFound(path)); }
                 if self.spawn_rigs.get(&path).is_some_and(|other| other != &clips) {
-                    return Err(AssetError::Definition(format!("{path} 对应了不同的遭遇骨架")));
+                    return Err(AssetError::Definition(lang::trf("assets.vanilla.corresponds_different_encounters", &[format_args!("{path}")])));
                 }
                 self.spawn_rigs.insert(path.clone(), clips.clone());
                 paths.push(path);
@@ -108,7 +109,7 @@ impl Creatures {
             let parts = &doc["components"];
             let Some(models) = parts["model_variants"]["default"]["models"].as_array() else { continue };
             let Some(base) = models.first().and_then(serde_json::Value::as_str) else { continue };
-            let invalid = || AssetError::Definition(format!("{uri} 的外观候选或骨架路径无效"));
+            let invalid = || AssetError::Definition(lang::trf("assets.vanilla.appearance_candidate_skeleton_path_invalid", &[format_args!("{uri}")]));
             let mut groups = Vec::new();
             for group in models.iter().skip(1).filter(|v| v["type"] == "one_of") {
                 let choices = group["items"].as_array().filter(|g| !g.is_empty()).ok_or_else(invalid)?;
@@ -127,7 +128,7 @@ impl Creatures {
             let base = registry.resolve_uri(base, "")?;
             let body = BodyVariants { rig, groups };
             if catalog.body_variants.get(&base).is_some_and(|other| other != &body) {
-                return Err(AssetError::Definition(format!("{base} 对应了冲突的怪物外观定义")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.s_definition_appearance_monster_conflict", &[format_args!("{base}")])));
             }
             catalog.body_variants.insert(base, body);
         }
@@ -146,7 +147,7 @@ impl MonsterTuningDef {
     fn from_entity(reader: &TableReader<'_>, uri: &str, doc: &serde_json::Value) -> Result<Self> {
         let (vfs, registry) = (reader.vfs, reader.registry);
         let parts = &doc["components"];
-        let invalid = |key: &str| AssetError::Definition(format!("战斗实体 {uri} 的 {key} 无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.combat_entities_s_invalid", &[format_args!("{uri}"), format_args!("{key}")]));
         let number = |v: &serde_json::Value, key: &str| v.as_f64().map(|n| n as f32)
             .filter(|v| v.is_finite()).ok_or_else(|| invalid(key));
         let attr = |key: &str| number(&parts["stonehearth:attributes"][key]["value"], key);
@@ -170,7 +171,7 @@ impl MonsterTuningDef {
         let gear = serde_json::json!({ "equipment": { "weapon": weapon } });
         let moves = EnemyMoves::read(vfs, registry, uri, &gear, Some(uri))?;
         if moves.melee(0).is_none() || moves.clips().next().is_none() {
-            return Err(invalid("近战动作"));
+            return Err(invalid(lang::tr("assets.vanilla.melee_action")));
         }
         let loot_drops = parts.get("stonehearth:loot_drops").map(|table| reader.read(uri, table)).transpose()?;
         let label = doc["entity_data"]["stonehearth:catalog"]["display_name"].as_str().ok_or_else(|| invalid("display_name"))?;

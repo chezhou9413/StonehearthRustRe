@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::{collections::BTreeMap, ops::Range};
 use quote::ToTokens;
 use syn::{visit::{self, Visit}, Block, Signature};
@@ -70,7 +71,7 @@ fn compose(body: &Body, current: &str, patches: &[Patch]) -> Result<String> {
     let mut replacement: Option<&str> = None;
     for p in patches.iter().filter(|p| p.phase == Phase::Replace) {
         if let Some(prev) = replacement {
-            return Err(format!("{} 的完整替换冲突，{prev} 与 {}", p.function, p.id).into());
+            return Err(lang::trf("patch.rewrite.other_organiser", &[format_args!("{}", p.function), format_args!("{prev}"), format_args!("{}", p.id)]).into());
         }
         println!("  Replace  {}", p.id);
         replacement = Some(&p.id);
@@ -92,7 +93,7 @@ fn compose(body: &Body, current: &str, patches: &[Patch]) -> Result<String> {
     };
     if patches.iter().all(|p| p.phase == Phase::Replace) { return Ok(original.to_owned()); }
     if body.constant || body.output == "!" {
-        return Err("const 或永不返回的函数请使用 replace 完整替换".into());
+        return Err(lang::tr("patch.rewrite.use_replace_replace_fully_function").into());
     }
     let prefix = insert(Phase::Prefix)?;
     let suffix = insert(Phase::Postfix)?;
@@ -109,7 +110,7 @@ pub(super) fn apply(text: &str, patches: BTreeMap<String, Vec<Patch>>) -> Result
     let mut changes = Vec::new();
     for (name, patches) in patches {
         let Some([body]) = functions.spans.get(&name).map(Vec::as_slice) else {
-            return Err(format!("函数 {name} 未找到或有多个定义").into());
+            return Err(lang::trf("patch.rewrite.functions_multiple_definitions_found", &[format_args!("{name}")]).into());
         };
         println!("{name}");
         let next = compose(body, &text[body.bytes.clone()], &patches)?;
@@ -119,7 +120,7 @@ pub(super) fn apply(text: &str, patches: BTreeMap<String, Vec<Patch>>) -> Result
     let mut out = text.to_owned();
     let mut prev = text.len();
     for (range, body) in changes.into_iter().rev() {
-        if range.end > prev { return Err("同时修改了嵌套函数和外层函数".into()); }
+        if range.end > prev { return Err(lang::tr("patch.rewrite.embedded_function_outer_layer_modified").into()); }
         prev = range.start;
         out.replace_range(range, &body);
     }

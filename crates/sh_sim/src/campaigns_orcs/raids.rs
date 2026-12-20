@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::goblin_tribute;
@@ -56,14 +57,14 @@ impl GameWorld {
         let raid = &config.choices[index];
         self.topology.ensure_fresh(&mut self.terrain);
         let Some(members) = self.khan_positions(center, &raid.groups) else {
-            log::warn!("{}附近无法容纳整支来袭队伍", rules.camps[&tier].name);
+            log::warn!("{}", lang::trf("sim.campaigns_orcs.s_way_accommodate_whole_team", &[format_args!("{}", rules.camps[&tier].name)]));
             return;
         };
         let origin = Vec3::from_array(center).floor().as_ivec3();
         let destination = if let Some(range) = raid.pillage {
             let region = self.topology.region_of(origin);
             let Some(goal) = self.pillage_site(owner, range, &[region]) else {
-                log::warn!("{}的来袭队伍无法抵达主城附近", rules.camps[&tier].name);
+                log::warn!("{}", lang::trf("sim.campaigns_orcs.attackers_unable_reach_main_city", &[format_args!("{}", rules.camps[&tier].name)]));
                 return;
             };
             goal

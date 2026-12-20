@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec2, IVec3};
 use sh_assets::vanilla::landmarks::Landmarks;
 use crate::GameWorld;
@@ -156,7 +157,7 @@ impl VoxelWorld {
                 && !spec.biomes.iter().any(|b| b == &bp.biome_id || b == bp.biome.key()
                     || b.strip_prefix("stonehearth:biome:") == Some(bp.biome.key())) { continue; }
             let Some(ore) = material(&spec.kind, catalog).filter(|m| m.is_solid() && *m != VoxelMaterial::Bedrock) else {
-                log::warn!("无法识别矿床材质 {}", spec.kind);
+                log::warn!("{}", lang::trf("sim.voxel_world.t_identify_mineral_deposits", &[format_args!("{}", spec.kind)]));
                 continue;
             };
             let size = IVec2::from_array(spec.size.map(|v| v.div_ceil(FEATURE_BLOCK_SIZE as u32) as i32));
@@ -215,9 +216,9 @@ impl VoxelWorld {
 impl GameWorld {
     //读档、客机和房主按同一顺序生成矿脉，普通矿格不单独写入存档或网络差分。
     pub(crate) fn reveal_ore(&mut self, id: u32) -> Result<(), &'static str> {
-        let mut deposit = self.terrain.deposits.get_mut(id as usize).ok_or("矿床编号超出地图范围")?
-            .take().ok_or("重复激活已发现的矿床")?;
-        let data = self.resources.vanilla.as_ref().expect("激活矿床需要地形规则");
+        let mut deposit = self.terrain.deposits.get_mut(id as usize).ok_or(lang::tr("sim.voxel_world.deposit_number_beyond_map"))?
+            .take().ok_or(lang::tr("sim.voxel_world.repeat_activation_discovered_deposits"))?;
+        let data = self.resources.vanilla.as_ref().expect_text("sim.voxel_world.activation_deposits_requires_topography");
         let spec = &data.landmarks.ores[deposit.index];
         let veins = network(&mut deposit.seed, data.constants.construction.mine_cell_height,
             spec.count, spec.length, spec.radius, spec.lode);

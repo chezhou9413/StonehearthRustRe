@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::VecDeque;
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
@@ -36,7 +37,7 @@ pub enum CritterKind {
 
 //蛋、幼鸟和野生成鸟沿用同一份物种定义。
 fn ostriches(resources: &ResourceCatalog) -> &sh_assets::vanilla::animal_products::OstrichFamily {
-    &resources.vanilla.as_ref().expect("鸵鸟需要物种定义").animal_products.ostrich_family
+    &resources.vanilla.as_ref().expect_text("sim.ecology.ostrich_needs_definition_species").animal_products.ostrich_family
 }
 
 impl From<Species> for CritterKind {
@@ -76,24 +77,24 @@ impl CritterKind {
     //供动物面板和猎场的候选提示使用。
     pub fn label(self) -> &'static str {
         match self {
-            Self::Rabbit => "野兔",
-            Self::Fox => "红狐",
-            Self::Deer => "梅花鹿",
-            Self::Caribou => "驯鹿",
-            Self::Doodles => "涂鸦虫",
-            Self::DuckDuck => "巨鸭",
-            Self::Ostrich | Self::TownOstrich(_) => "鸵鸟",
-            Self::OstrichEgg(_) => "鸵鸟受精蛋",
-            Self::Boar => "野猪",
-            Self::Raccoon => "小浣熊",
-            Self::Squirrel => "松鼠",
-            Self::Beetle => "甲虫",
-            Self::BitsyAnt => "小蚂蚁",
-            Self::Jacko => "守护猫 · 杰克",
-            Self::Koda => "来访猫 · 科达",
-            Self::CopperWhelp => "铜色幼龙",
-            Self::ShopPet(..) => "宠物",
-            Self::Aquatic { .. } => "鱼",
+            Self::Rabbit => lang::tr("sim.ecology.rabbit_2"),
+            Self::Fox => lang::tr("sim.ecology.red_fox"),
+            Self::Deer => lang::tr("sim.ecology.deer_clubs"),
+            Self::Caribou => lang::tr("sim.ecology.reindeer"),
+            Self::Doodles => lang::tr("sim.ecology.doodlebug"),
+            Self::DuckDuck => lang::tr("sim.ecology.duck"),
+            Self::Ostrich | Self::TownOstrich(_) => lang::tr("sim.ecology.ostrich"),
+            Self::OstrichEgg(_) => lang::tr("sim.ecology.ostrich_fertilized_eggs"),
+            Self::Boar => lang::tr("sim.ecology.wild_boars"),
+            Self::Raccoon => lang::tr("sim.ecology.raccoon"),
+            Self::Squirrel => lang::tr("sim.ecology.squirrel"),
+            Self::Beetle => lang::tr("sim.ecology.beetles"),
+            Self::BitsyAnt => lang::tr("sim.ecology.little_ants"),
+            Self::Jacko => lang::tr("sim.ecology.guard_cat_jack"),
+            Self::Koda => lang::tr("sim.ecology.visiting_cats_koda"),
+            Self::CopperWhelp => lang::tr("sim.ecology.copper_baby_dragons"),
+            Self::ShopPet(..) => lang::tr("sim.ecology.pets"),
+            Self::Aquatic { .. } => lang::tr("sim.ecology.fish"),
             Self::Grazing(kind) => kind.label(),
         }
     }
@@ -103,7 +104,7 @@ impl CritterKind {
         match self {
             Self::Rabbit | Self::Fox | Self::Deer | Self::Caribou | Self::Doodles
             | Self::Raccoon | Self::Squirrel | Self::Beetle | Self::BitsyAnt => {
-                let animals = &resources.vanilla.as_ref().expect("野生动物需要物种目录").animal_products.trapping;
+                let animals = &resources.vanilla.as_ref().expect_text("sim.ecology.wildlife_needs_catalogue_species").animal_products.trapping;
                 animals.animal(self.species().unwrap()).model(BiomeKind::TEMPERATE)
             }
             Self::Boar => "stonehearth/entities/monsters/forest/boar/boar.qb",
@@ -133,7 +134,7 @@ impl CritterKind {
         match self {
             Self::Rabbit | Self::Fox | Self::Deer | Self::Caribou | Self::Doodles
             | Self::Raccoon | Self::Squirrel | Self::Beetle | Self::BitsyAnt => {
-                let animals = &resources.vanilla.as_ref().expect("野生动物需要物种目录").animal_products.trapping;
+                let animals = &resources.vanilla.as_ref().expect_text("sim.ecology.wildlife_needs_catalogue_species").animal_products.trapping;
                 animals.animal(self.species().unwrap()).scale
             }
             Self::Boar => 0.12,
@@ -171,7 +172,7 @@ pub struct PastureVisit {
 impl PastureVisit {
     //引种和放归共用离场状态的时长。
     pub(crate) fn new(world: &crate::GameWorld, owner: u8, released: bool) -> Self {
-        let hours = world.resources.vanilla.as_ref().expect("牧场需要动物定义").animal_products.release_hours;
+        let hours = world.resources.vanilla.as_ref().expect_text("sim.ecology.rangeland_needs_animal_definition").animal_products.release_hours;
         Self { owner, released, expires_at: world.sim_time + hours * crate::calendar::SIM_SECONDS_PER_HOUR }
     }
 }
@@ -222,11 +223,11 @@ impl WildCritter {
 
     //选择面板和开发者工具都按当前成长阶段显示名称。
     pub fn species_name<'a>(&self, resources: &'a ResourceCatalog) -> &'a str {
-        if let Some(binding) = self.summon { return &resources.abilities.skills[binding.slot].label; }
+        if let Some(binding) = self.summon { return lang::label(&resources.abilities.skills[binding.slot].label); }
         match self.kind {
             CritterKind::OstrichEgg(_) => &resources.get(ostriches(resources).egg).display_name,
             CritterKind::Aquatic { species, fry, .. } =>
-                &resources.activities.aquatic[species as usize].stages[fry as usize].label,
+                lang::label(&resources.activities.aquatic[species as usize].stages[fry as usize].label),
             CritterKind::TownOstrich(_) if self.growth_left > 0.0 => &ostriches(resources).young_name,
             CritterKind::Ostrich | CritterKind::TownOstrich(_) => &resources.get(ostriches(resources).pet).display_name,
             kind => crate::survival::TalkSubject::Animal(kind).label(resources),
@@ -236,7 +237,7 @@ impl WildCritter {
     //城镇自行孵出的幼鸟和成鸟保留归属，不能直接套用野生动物的狩猎状态。
     pub fn raised_bird(&self, resources: &ResourceCatalog) -> Option<(u8, f32)> {
         let CritterKind::TownOstrich(owner) = self.kind else { return None; };
-        let animals = &resources.vanilla.as_ref().expect("鸵鸟需要物种定义").animal_products;
+        let animals = &resources.vanilla.as_ref().expect_text("sim.ecology.ostrich_needs_definition_species").animal_products;
         Some((owner, if self.growth_left > 0.0 { animals.ostrich_family.young_health } else { animals.ostrich.max_health }))
     }
 
@@ -308,10 +309,10 @@ impl LivestockKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Sheep => "绵羊",
-            Self::Poyo => "波约鸟",
-            Self::Rabbit => "家兔",
-            Self::Custom(_) => "牲畜",
+            Self::Sheep => lang::tr("sim.ecology.sheep"),
+            Self::Poyo => lang::tr("sim.ecology.boyoshi"),
+            Self::Rabbit => lang::tr("sim.ecology.rabbit"),
+            Self::Custom(_) => lang::tr("sim.ecology.livestock"),
         }
     }
 }
@@ -370,7 +371,7 @@ pub struct LivestockAnimal {
 impl LivestockAnimal {
     //牧场与选中提示共用同一种状态说明。
     pub fn climate_label(&self) -> Option<&'static str> {
-        self.climate.map(|effect| match effect.rank { 0 => "淋湿", 1.. => "受热", _ => "受冻" })
+        self.climate.map(|effect| match effect.rank { 0 => lang::tr("sim.ecology.wet"), 1.. => lang::tr("sim.ecology.heat"), _ => lang::tr("sim.ecology.frozen") })
     }
 
     //模拟、估值与客户端共用当前成长阶段。
@@ -467,7 +468,7 @@ impl Default for TownProgression {
     fn default() -> Self {
         Self {
             tier: 1,
-            shrine_blessing: "开拓者篝火（基础）".to_string(),
+            shrine_blessing: lang::tr("sim.ecology.pathfinder_bonfire_basis").to_string(),
             tier2_hearth: None,
             tier3_shrine: None,
             trade_spent: 0,
@@ -493,78 +494,78 @@ impl TownProgression {
                 KingdomKind::Ascendancy => [
                     TownUpgradeChoiceSpec {
                         path_id: 0,
-                        name: "席德之路边神龛",
-                        subtitle: "信仰与安宁之光",
-                        description: "由石匠制作路边神龛，在城镇中建成并供奉。",
-                        buff_summary: "三项属性各 +1 · 解锁祭祀装饰配方",
+                        name: lang::tr("sim.ecology.gods_syd_road"),
+                        subtitle: lang::tr("sim.ecology.light_faith_peace"),
+                        description: lang::tr("sim.ecology.made_stonesmiths_built_supplied_towns"),
+                        buff_summary: lang::tr("sim.ecology.three_properties_separate_unlock_decorator"),
                         icon_path: "stonehearth/entities/decoration/roadside_shrine/roadside_shrine.png",
                     },
                     TownUpgradeChoiceSpec {
                         path_id: 1,
-                        name: "行会大师雕像",
-                        subtitle: "匠魂与商旅荣耀",
-                        description: "由石匠制作行会大师雕像，在城镇中建成。",
-                        buff_summary: "工匠品质加成 · 解锁行会专属配方",
+                        name: lang::tr("sim.ecology.statue_master_trade"),
+                        subtitle: lang::tr("sim.ecology.glory_spirit_business"),
+                        description: lang::tr("sim.ecology.statue_maestro_made_stonesmith_built"),
+                        buff_summary: lang::tr("sim.ecology.trades_crafts_unlock_line_will"),
                         icon_path: "stonehearth/entities/decoration/craftsman_statue/craftsman_statue.png",
                     },
                     TownUpgradeChoiceSpec {
                         path_id: 2,
-                        name: "勇武守护者雕像",
-                        subtitle: "铁血与守卫之誓",
-                        description: "由石匠制作勇武守护者雕像，在城镇中建成。",
-                        buff_summary: "解锁勇武路线的专属制作配方",
+                        name: lang::tr("sim.ecology.statue_brave_warriors"),
+                        subtitle: lang::tr("sim.ecology.iron_blood_guard_s_oath"),
+                        description: lang::tr("sim.ecology.s_made_stonesmith_built_town"),
+                        buff_summary: lang::tr("sim.ecology.s_recipe_unlocking_route_yong"),
                         icon_path: "stonehearth/entities/decoration/valor_statue/valor_statue.png",
                     },
                 ],
                 KingdomKind::RayyasChildren => [
                     TownUpgradeChoiceSpec {
                         path_id: 0,
-                        name: "灵猴圣龛纪念碑",
-                        subtitle: "绿洲和谐与欢愉",
-                        description: "由陶工制作灵猴圣龛纪念碑，在城镇中建成。",
-                        buff_summary: "三项属性各 +1 · 解锁祭祀装饰配方",
+                        name: lang::tr("sim.ecology.monkey_monument"),
+                        subtitle: lang::tr("sim.ecology.oasis_harmony_joy"),
+                        description: lang::tr("sim.ecology.made_potters_monuments_monkey_sanctuary"),
+                        buff_summary: lang::tr("sim.ecology.three_properties_separate_unlock_decorator"),
                         icon_path: "rayyas_children/entities/decoration/monkey_shrine_monument/monkey_shrine_monument.png",
                     },
                     TownUpgradeChoiceSpec {
                         path_id: 1,
-                        name: "沙漠商驿纪念碑",
-                        subtitle: "瑞亚陶艺与商路核心",
-                        description: "由陶工制作沙漠商驿纪念碑，在城镇中建成。",
-                        buff_summary: "工匠品质加成 · 解锁行会专属配方",
+                        name: lang::tr("sim.ecology.desert_merchant_monument"),
+                        subtitle: lang::tr("sim.ecology.rhea_s_pottery_business_center"),
+                        description: lang::tr("sim.ecology.monument_pottery_maker_desert_merchants"),
+                        buff_summary: lang::tr("sim.ecology.trades_crafts_unlock_line_will"),
                         icon_path: "rayyas_children/entities/decoration/trading_post_monument/trading_post_monument.png",
                     },
                     TownUpgradeChoiceSpec {
                         path_id: 2,
-                        name: "异域珍宝纪念碑",
-                        subtitle: "沙海护卫与远征威名",
-                        description: "由陶工制作异域珍宝纪念碑，在城镇中建成。",
-                        buff_summary: "解锁勇武路线的专属制作配方",
+                        name: lang::tr("sim.ecology.monument_foreign_treasures"),
+                        subtitle: lang::tr("sim.ecology.saffron_guard_expedition"),
+                        description: lang::tr("sim.ecology.monuments_exotic_treasures_made_potters"),
+                        buff_summary: lang::tr("sim.ecology.s_recipe_unlocking_route_yong"),
                         icon_path: "rayyas_children/entities/decoration/exotic_trade_monument/exotic_trade_monument.png",
                     },
                 ],
                 KingdomKind::NorthernAlliance => [
                     TownUpgradeChoiceSpec {
                         path_id: 0,
-                        name: "牡鹿神龛",
-                        subtitle: "森林与雪原之灵",
-                        description: "由石匠制作牡鹿神龛，在城镇中建成。",
-                        buff_summary: "三项属性各 +1 · 解锁祭祀装饰配方",
+                        name: lang::tr("sim.ecology.deer_god"),
+                        subtitle: lang::tr("sim.ecology.forest_spirit_snow"),
+                        description: lang::tr("sim.ecology.made_stoner_built_town"),
+                        buff_summary: lang::tr("sim.ecology.three_properties_separate_unlock_decorator"),
                         icon_path: "northern_alliance/entities/decoration/shrine_stag/shrine_stag.png",
                     },
                     TownUpgradeChoiceSpec {
                         path_id: 1,
-                        name: "灵兔神龛",
-                        subtitle: "巧手与灵捷传承",
-                        description: "由石匠制作灵兔神龛，在城镇中建成。",
-                        buff_summary: "工匠品质加成 · 解锁行会专属配方",
+                        name: lang::tr("sim.ecology.rabbit_god"),
+                        subtitle: lang::tr("sim.ecology.handy_hands_quick_succession"),
+                        description: lang::tr("sim.ecology.s_made_stonesmiths_built_towns"),
+                        buff_summary: lang::tr("sim.ecology.trades_crafts_unlock_line_will"),
                         icon_path: "northern_alliance/entities/decoration/shrine_hare/shrine_hare.png",
                     },
                     TownUpgradeChoiceSpec {
                         path_id: 2,
-                        name: "苍狼神龛",
-                        subtitle: "寒原猎群与铁血战魂",
-                        description: "由石匠制作苍狼神龛，在城镇中建成。",
-                        buff_summary: "居民体魄 +2 · 解锁苍狼专属配方",
+                        name: lang::tr("sim.ecology.wolf_god"),
+                        subtitle: lang::tr("sim.ecology.cold_blooded_hunters_iron_blooded"),
+                        description: lang::tr("sim.ecology.coyote_made_stonesmith_built_town"),
+                        buff_summary: lang::tr("sim.ecology.public_s_spirit_unlock_wolf"),
                         icon_path: "northern_alliance/entities/decoration/shrine_wolf/shrine_wolf.png",
                     },
                 ],
@@ -575,50 +576,50 @@ impl TownProgression {
                     "stonehearth/entities/decoration/hearth_bunny/hearth_bunny.png",
                     "stonehearth/entities/decoration/hearth_stump/hearth_stump.png",
                     "stonehearth/entities/decoration/hearth_fountain/hearth_fountain.png",
-                    "欢庆之炉（玉兔炉火）",
-                    "巧匠之炉（古木炉火）",
-                    "荣耀之炉（圣泉炉火）",
+                    lang::tr("sim.ecology.fire_joy_2"),
+                    lang::tr("sim.ecology.furnace_craftsman_2"),
+                    lang::tr("sim.ecology.fire_glory"),
                 ),
                 KingdomKind::RayyasChildren => (
                     "rayyas_children/entities/decoration/hearth_lamp/hearth_lamp.png",
                     "rayyas_children/entities/decoration/hearth_urn/hearth_urn.png",
                     "rayyas_children/entities/decoration/hearth_box/hearth_box.png",
-                    "欢庆之炉（鎏金提灯）",
-                    "巧匠之炉（秘陶圣瓮）",
-                    "荣耀之炉（沙漠珍匣）",
+                    lang::tr("sim.ecology.festivities"),
+                    lang::tr("sim.ecology.furnace_craftsman"),
+                    lang::tr("sim.ecology.furnace_glory_2"),
                 ),
                 KingdomKind::NorthernAlliance => (
                     "northern_alliance/entities/decoration/hearth_ice/hearth_ice.png",
                     "northern_alliance/entities/decoration/hearth_wolf/hearth_wolf.png",
                     "northern_alliance/entities/decoration/hearth_magma/hearth_magma.png",
-                    "欢庆之炉（霜晶圣炉）",
-                    "巧匠之炉（冰狼圣炉）",
-                    "荣耀之炉（熔岩圣炉）",
+                    lang::tr("sim.ecology.fire_joy"),
+                    lang::tr("sim.ecology.furnace_concubine"),
+                    lang::tr("sim.ecology.furnace_glory"),
                 ),
             };
             [
                 TownUpgradeChoiceSpec {
                     path_id: 0,
                     name: n0,
-                    subtitle: "丰饶宴席与全城欢腾",
-                    description: "以富足美食与幸福生活闻名遐迩，点燃令所有炉民心驰神往的欢庆炉火。",
-                    buff_summary: "幸福值计入净值 · 每日清晨欢庆祝福",
+                    subtitle: lang::tr("sim.ecology.feast_city"),
+                    description: lang::tr("sim.ecology.man_known_his_good_food"),
+                    buff_summary: lang::tr("sim.ecology.happiness_included_net_every_morning"),
                     icon_path: ic0,
                 },
                 TownUpgradeChoiceSpec {
                     path_id: 1,
                     name: n1,
-                    subtitle: "巨富商都与传世杰作",
-                    description: "汇聚万千财富与精湛工艺，点燃象征无上匠心的巧匠圣炉。",
-                    buff_summary: "每日 18 时获得 5% 利息（上限 300）· 金币净值 +50%",
+                    subtitle: lang::tr("sim.ecology.rich_rich"),
+                    description: lang::tr("sim.ecology.gather_thousands_wealth_fine_crafts"),
+                    buff_summary: lang::tr("sim.ecology.interest_earned_hours_per_day"),
                     icon_path: ic1,
                 },
                 TownUpgradeChoiceSpec {
                     path_id: 2,
                     name: n2,
-                    subtitle: "百战精锐与不朽荣光",
-                    description: "以钢铁防线与百战老兵威震四方，点燃昭示无敌武勇的荣耀圣炉。",
-                    buff_summary: "解锁荣耀挑战 · 每级增加 100 净值",
+                    subtitle: lang::tr("sim.ecology.battle_strength_immortal_glory"),
+                    description: lang::tr("sim.ecology.iron_steel_lines_battle_veterans"),
+                    buff_summary: lang::tr("sim.ecology.unlock_glory_challenge_increase_net"),
                     icon_path: ic2,
                 },
             ]

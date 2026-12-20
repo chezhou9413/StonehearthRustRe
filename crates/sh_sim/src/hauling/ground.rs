@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::pathfinder::FastMap;
 use crate::resources::{DroppedItem, StockpileSlot};
 use crate::{GameWorld, ResourceId};
@@ -30,7 +31,7 @@ impl GroundCargo {
     fn remove(&mut self, i: usize, item: &DroppedItem, slots: &[StockpileSlot]) {
         if let Some(s) = item.stored_slot {
             let key = (slots[s].zone_id, item.kind);
-            let entries = self.stored.get_mut(&key).expect("堆场货物应已登记");
+            let entries = self.stored.get_mut(&key).expect_text("sim.hauling.stacked_cargo_should_registered");
             entries.remove(&i);
             if entries.is_empty() { self.stored.remove(&key); }
         } else {
@@ -47,7 +48,7 @@ impl GameWorld {
             for (i, item) in self.dropped_items.iter().enumerate() {
                 cargo.add(i, item, &self.stockpile_slots);
             }
-            sh_assets::profile::count("搬运索引重建件数", self.dropped_items.len());
+            sh_assets::profile::count("sim.hauling.number_moving_index_reconstructions", self.dropped_items.len());
             cargo
         })
     }

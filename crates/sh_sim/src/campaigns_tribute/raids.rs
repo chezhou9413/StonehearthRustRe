@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::vanilla::{goblin_tribute::{Raid, Role}, raids::wild::{Kind, Sorties}};
 use super::mission::Source;
 
@@ -11,8 +12,8 @@ impl GameWorld {
         camp.peaceful_truce = false;
         if self.is_blue_tribute(owner) { return; }
         let (speaker, portrait) = self.faction_herald_identity(owner);
-        self.register_camp_quest(id, "goblin_act1", "讨伐哥布林掠夺营地".into(),
-            "击败酋长即可夺回失窃物资。肃清剩余守卫并摧毁建筑可领取悬赏。".into(), speaker, portrait, None);
+        self.register_camp_quest(id, "goblin_act1", "i18n(sim.campaigns_tribute.fight_against_goblin_camp)".into(),
+            "i18n(sim.campaigns_tribute.defeat_chief_take_back_stolen)".into(), speaker, portrait, None);
     }
 
     //第一队随玩家确认出发，后续各队按生成器的间隔与时段选取成员。
@@ -88,7 +89,10 @@ impl GameWorld {
                 placed += 1;
             }
             if placed < count {
-                log::warn!("营地 {id} 的 {kind:?} 缺少连通落脚格，只能派出 {placed}/{count} 名成员");
+                log::warn!("{}", lang::trf("sim.campaigns_tribute.camps_s_without_connections_we", &[format_args!("{id}"),
+                            format_args!("{kind:?}"),
+                            format_args!("{placed}"),
+                            format_args!("{count}")]));
             }
         }
         waves.len() > before

@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -53,14 +54,14 @@ pub struct WorkshopRules {
 fn quality_bonuses(constants: &Value, field: &str) -> Result<[f64; 4]> {
     let values = constants["item_quality"]["bonuses"][field].as_array()
         .filter(|entries| entries.len() == 4)
-        .ok_or_else(|| AssetError::Definition(format!("item_quality.bonuses.{field} 必须有四档数值")))?;
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.item_quality_bonuses_fourth", &[format_args!("{field}")])))?;
     let mut bonuses = [0.0; 4];
     for (index, entry) in values.iter().enumerate() {
         bonuses[index] = entry.as_f64().filter(|&n| (n as f32).is_finite() && n >= 0.0)
-            .ok_or_else(|| AssetError::Definition(format!("item_quality.bonuses.{field}[{index}] 必须为非负有限数")))?;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.item_quality_bonuses_must_non", &[format_args!("{field}"), format_args!("{index}")])))?;
     }
     if bonuses[0] != 0.0 {
-        return Err(AssetError::Definition(format!("item_quality.bonuses.{field} 的普通品质加成必须为零")));
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.item_quality_bonuses_normal_quality", &[format_args!("{field}")])));
     }
     Ok(bonuses)
 }
@@ -68,7 +69,7 @@ fn quality_bonuses(constants: &Value, field: &str) -> Result<[f64; 4]> {
 //避免非法概率在结算时静默变成普通品质。
 fn validate_quality(name: &str, table: &QualityTable) -> Result<()> {
     if table.is_empty() {
-        return Err(AssetError::Definition(format!("{name} 缺少品质等级")));
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.quality_level_missing", &[format_args!("{name}")])));
     }
     for (level, row) in table.iter().enumerate() {
         let total: f32 = row.iter().map(|&(_, p)| p).sum();
@@ -76,8 +77,7 @@ fn validate_quality(name: &str, table: &QualityTable) -> Result<()> {
             || row.windows(2).any(|w| w[0].0 >= w[1].0)
             || row.iter().any(|&(tier, p)| tier > 4 || !(0.0..=1.0).contains(&p))
             || (total - 1.0).abs() > 0.00001 {
-            return Err(AssetError::Definition(format!(
-                "{name} 第 {} 级须从品质 1 开始，按品质递增至多到 4，概率总和须为 1", level + 1)));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.i_don_t_think_so", &[format_args!("{name}"), format_args!("{}", level + 1)])));
         }
     }
     Ok(())
@@ -86,7 +86,7 @@ fn validate_quality(name: &str, table: &QualityTable) -> Result<()> {
 //读取带单位的正时长，拒绝在固定工时上使用随机表达式。
 fn minutes(name: &str, text: &str) -> Result<f32> {
     parse_duration_minutes(text).filter(|v| v.is_finite() && *v > 0.0 && !text.contains('+'))
-        .ok_or_else(|| AssetError::Definition(format!("工坊 {name} 时长无效，收到 {text:?}")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.workshops_time_working_copy", &[format_args!("{name}"), format_args!("{text:?}")])))
 }
 
 impl WorkshopRules {
@@ -94,13 +94,13 @@ impl WorkshopRules {
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, constants: &Value) -> Result<Self> {
         let settings: WorkshopSettings = registry.definition(vfs, "sh_core:workshop")?;
         if !settings.groggy_speed_multiplier.is_finite() || settings.groggy_speed_multiplier <= 0.0 {
-            return Err(AssetError::Definition("sh_core:workshop.groggy_speed_multiplier 必须为正有限数".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.sh_core_workshop_groggy_speed").into()));
         }
         super::recipes::check_grants("sh_core:workshop.geomancer_unlocks", &settings.geomancer_unlocks)?;
         super::recipes::check_grants("sh_core:workshop.titan_ward_unlocks", &settings.titan_ward_unlocks)?;
         let crafting = &constants["crafting"];
         let delay = |key: &str| -> Result<WorkshopDelay> {
-            let raw = crafting[key].as_str().ok_or_else(|| AssetError::Definition(format!("缺少工坊时长 {key}")))?;
+            let raw = crafting[key].as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_workshop_hours", &[format_args!("{key}")])))?;
             let (base, jitter) = match raw.split_once('+') {
                 Some((base, extra)) => (base, minutes(key, extra)?),
                 None => (raw, 0.0),
@@ -109,13 +109,13 @@ impl WorkshopRules {
         };
         let max_orders = crafting["DEFAULT_MAX_CRAFT_ORDERS"].as_u64()
             .and_then(|n| usize::try_from(n).ok()).filter(|&n| n > 0)
-            .ok_or_else(|| AssetError::Definition("DEFAULT_MAX_CRAFT_ORDERS 必须是正整数".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.default_max_craft_ordes_must").into()))?;
         let quality_chances = serde_json::from_value(crafting["ITEM_QUALITY_CHANCES"].clone())
-            .map_err(|err| AssetError::Definition(format!("工坊 ITEM_QUALITY_CHANCES 无效，{err}")))?;
+            .map_err(|err| AssetError::Definition(lang::trf("assets.vanilla.workshop_item_quality_chances_invalid", &[format_args!("{err}")])))?;
         validate_quality("ITEM_QUALITY_CHANCES", &quality_chances)?;
         validate_quality("sh_core:workshop.guild_quality_chances", &settings.guild_quality_chances)?;
         let inspiration_bonus = constants["attribute_effects"]["INSPIRATION_QUALITY_CHANCE_MODIFIER"]
-            .as_f64().ok_or_else(|| AssetError::Definition("缺少 INSPIRATION_QUALITY_CHANCE_MODIFIER".into()))? as f32;
+            .as_f64().ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.missing_inspiration_quality_chance_modifier").into()))? as f32;
         for (key, number) in [
             ("INSPIRATION_QUALITY_CHANCE_MODIFIER", inspiration_bonus),
             ("sh_core:workshop.level_quality_bonus", settings.level_quality_bonus),
@@ -124,11 +124,11 @@ impl WorkshopRules {
             ("sh_core:workshop.output_box_distance_factor", settings.output_box_distance_factor),
         ] {
             if !number.is_finite() || number < 0.0 {
-                return Err(AssetError::Definition(format!("{key} 必须为非负有限数")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.must_non_negative", &[format_args!("{key}")])));
             }
         }
         let seconds = |key: &str, value: &Value| -> Result<f32> {
-            let raw = value.as_str().ok_or_else(|| AssetError::Definition(format!("工坊 {key} 缺少时长")))?;
+            let raw = value.as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.workshops_lack_time", &[format_args!("{key}")])))?;
             Ok(minutes(key, raw)? * 60.0)
         };
         let units = &crafting["secs_per_work_unit"];
@@ -158,6 +158,6 @@ impl WorkshopRules {
 impl ResourceCatalog {
     //世界运行时使用与配方目录同批编译的规则。
     pub fn workshop_rules(&self) -> &WorkshopRules {
-        &self.vanilla.as_ref().expect("工坊规则尚未编译").constants.workshop
+        &self.vanilla.as_ref().expect_text("assets.vanilla.workshop_rules_have_yet_compiled").constants.workshop
     }
 }

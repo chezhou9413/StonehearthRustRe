@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{BTreeMap, HashSet};
 
 use sh_sim::{ConstructionPhase, ConstructionSite, GameWorld};
@@ -14,20 +15,20 @@ pub(super) fn hint(ui: &mut egui::Ui, world: &GameWorld, site: &ConstructionSite
         }
     }
 
-    ui.strong("地基清理");
+    ui.strong(lang::tr("ui.build_designer.base_cleaning"));
     if counts.is_empty() {
-        ui.label(if site.phase == ConstructionPhase::Paused { "待清理目标已处理，恢复施工后复核地基。" }
-            else { "清理已完成，等待进入下一工序。" });
+        ui.label(if site.phase == ConstructionPhase::Paused { lang::tr("ui.build_designer.targets_pending_clearance_have_processed") }
+            else { lang::tr("ui.build_designer.clean_up_complete_waiting_next") });
     } else {
         for (kind, (active, pending)) in &counts {
-            ui.label(format!("{kind}　已预约 {active} · 未预约 {pending}"));
+            ui.label(lang::trf("ui.build_designer.appointment_made_unscheduled", &[format_args!("{kind}"), format_args!("{active}"), format_args!("{pending}")]));
         }
     }
 
     if site.phase == ConstructionPhase::Paused {
-        ui.weak("停工期间仍可点击定位。恢复时会复查现场，保留已有工单。");
+        ui.weak(lang::tr("ui.build_designer.still_click_location_during_stoppage"));
     } else if !counts.is_empty() {
-        ui.weak("单击状态栏可轮流定位清理目标。");
+        ui.weak(lang::tr("ui.build_designer.click_status_bar_rotate_cleanup"));
     }
 }
 
@@ -70,8 +71,8 @@ fn worker_label(world: &GameWorld, worker: Option<u32>) -> &str {
     match worker {
         Some(id) => match world.citizens.iter().find(|c| c.id == id) {
             Some(c) => &c.name,
-            None => "已预约",
+            None => lang::tr("ui.build_designer.appointment_made"),
         },
-        None => "未预约",
+        None => lang::tr("ui.build_designer.unscheduled"),
     }
 }

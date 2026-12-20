@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::{GameWorld, TradeTown};
 use std::{fs, io, path::Path, time::{SystemTime, UNIX_EPOCH}};
 
@@ -23,7 +24,7 @@ fn read_towns(dir: &Path, game_id: u64) -> io::Result<Vec<TradeTown>> {
     for path in paths {
         match fs::read(&path).and_then(|bytes| Ok(serde_json::from_slice::<Vec<TradeTown>>(&bytes)?)) {
             Ok(records) => towns.extend(records),
-            Err(e) => log::warn!("无法读取商贸档案 {}，{e}", path.display()),
+            Err(e) => log::warn!("{}", lang::trf("sim.shop.unable_read_trade_files", &[format_args!("{}", path.display()), format_args!("{e}")])),
         }
     }
     Ok(towns)
@@ -51,11 +52,11 @@ impl GameWorld {
         let mut id = history.game_id;
         if history.previous.is_none() {
             if id == 0 {
-                id = SystemTime::now().duration_since(UNIX_EPOCH).expect("系统时间早于 1970 年").as_micros() as u64;
+                id = SystemTime::now().duration_since(UNIX_EPOCH).expect_text("sim.shop.system_time_earlier_than").as_micros() as u64;
                 self.town_mut(0).caravans.history.game_id = id;
             }
             let records = read_towns(&dir, id).unwrap_or_else(|e| {
-                log::warn!("无法读取过往城镇目录 {}，{e}", dir.display());
+                log::warn!("{}", lang::trf("sim.shop.unable_read_past_town_directory", &[format_args!("{}", dir.display()), format_args!("{e}")]));
                 Vec::new()
             });
             self.load_trade_towns(records);
@@ -64,7 +65,7 @@ impl GameWorld {
         self.town_mut(0).caravans.history.day = day;
         let towns: Vec<_> = self.players.iter().filter_map(|p| self.trade_town(p.player_id)).collect();
         if !towns.is_empty() && let Err(e) = write_towns(&dir, id, &towns) {
-            log::warn!("无法保存商贸档案 {}，{e}", dir.display());
+            log::warn!("{}", lang::trf("sim.shop.could_save_trade_files", &[format_args!("{}", dir.display()), format_args!("{e}")]));
         }
     }
 }

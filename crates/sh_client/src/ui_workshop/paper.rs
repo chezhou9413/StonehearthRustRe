@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{RecipeView, RequirementLink, WorkshopPage, label};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::control_font;
@@ -45,10 +46,10 @@ pub(super) fn draw(
         let mut label = format!("{} ×{n}", view.world.resources.get(id).display_name);
         if extra > 0 { label.push_str(&format!("～{}", n + extra)); }
         label
-    }).collect::<Vec<_>>().join("、");
+    }).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
     if !products.is_empty() {
         ui.interact(at(85.0, 70.0, 200.0, 200.0), ui.id().with("product"), Sense::hover())
-            .on_hover_text(format!("每批产出　{product_text}"));
+            .on_hover_text(lang::trf("ui.workshop.each_output", &[format_args!("{product_text}")]));
     }
     let mut y = 70.0;
     if let Some(&(id, _)) = products.first() && let Some(spec) = &view.world.resources.get(id).meta.equipment {
@@ -69,7 +70,7 @@ pub(super) fn draw(
                             let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), step), Sense::hover());
                             let path = def.icon_path.as_deref().unwrap_or_else(|| job.icon_path());
                             skin::picture(ui, tex, assets, path, Rect::from_center_size(row.center(), Vec2::splat(step)));
-                            response.on_hover_text(format!("可装备职业　{}", def.display_name));
+                            response.on_hover_text(lang::trf("ui.workshop.equipmentable_occupation", &[format_args!("{}", def.display_name)]));
                         }
                     });
             });
@@ -79,7 +80,7 @@ pub(super) fn draw(
             let prefix = sh_assets::i18n::t("stonehearth.ui.game.unit_frame.level");
             ink(ui, level, &format!("{prefix}{}", spec.required_job_level), 18.0, INK);
             ui.interact(level, ui.id().with("equip_level"), Sense::hover())
-                .on_hover_text(format!("穿戴需要职业等级 {}", spec.required_job_level));
+                .on_hover_text(lang::trf("ui.workshop.takes_career_wear", &[format_args!("{}", spec.required_job_level)]));
         }
         for (name, value) in [("damage", spec.base_damage), ("armor", spec.base_armor)] {
             if value <= 0.0 { continue; }
@@ -122,17 +123,17 @@ pub(super) fn draw(
             ui.vertical_centered(|ui| {
                 if let Some(order) = source {
                     let amount = match order.mode {
-                        CraftOrderMode::Make(_) if order.awaiting_final_pickup() => "成品待取".to_owned(),
-                        CraftOrderMode::Make(n) => format!("剩余 {} 批", n.saturating_sub(order.completed)),
-                        CraftOrderMode::Maintain(n) => format!("维持 {n} 件"),
+                        CraftOrderMode::Make(_) if order.awaiting_final_pickup() => lang::tr("ui.workshop.ready_pickup").to_owned(),
+                        CraftOrderMode::Make(n) => lang::trf("ui.workshop.remaining_batch", &[format_args!("{}", n.saturating_sub(order.completed))]),
+                        CraftOrderMode::Maintain(n) => lang::trf("ui.workshop.maintenance_items", &[format_args!("{n}")]),
                     };
-                    ui.label(RichText::new(format!("工单 #{} · {amount}", order.id)).size(16.0).strong().color(INK));
+                    ui.label(RichText::new(lang::trf("ui.workshop.worksheet", &[format_args!("{}", order.id), format_args!("{amount}")])).size(16.0).strong().color(INK));
                     super::outputs::on_bench(ui, view, order, INK);
                 }
                 if !source.is_some_and(CraftOrder::awaiting_final_pickup) {
                     let batch = source.and_then(|o| view.world.workshops[rec.job.index()].supply_batch(o.id));
                     let title = if source.is_some() && batch.is_none() {
-                        "下一批原料".to_owned()
+                        lang::tr("ui.workshop.next_batch_raw_materials").to_owned()
                     } else {
                         label("craft_ingredients")
                     };
@@ -145,7 +146,7 @@ pub(super) fn draw(
                 }
                 ui.add_space(6.0);
                 if products.len() > 1 || products.first().is_some_and(|(_, n)| *n > 1) || !rec.variable_yields.is_empty() {
-                    ui.label(RichText::new(format!("每批产出　{product_text}")).size(15.0).color(INK));
+                    ui.label(RichText::new(lang::trf("ui.workshop.each_output", &[format_args!("{product_text}")])).size(15.0).color(INK));
                 }
                 if let Some(text) = super::requirements::unattended_text(view.world, rec) {
                     ui.label(RichText::new(text).size(15.0).color(INK));
@@ -242,7 +243,7 @@ fn ingredients(
     }
     if has_multiple {
         ui.label(
-            RichText::new("左键查看首选制作 · 右键原料格选择其他方式")
+            RichText::new(lang::tr("ui.workshop.left_click_see_preferred_production"))
                 .size(12.0)
                 .color(Color32::from_rgb(103, 78, 49)),
         );

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::{encounters::Merchant, i18n::resolve_text, vanilla::monsters_gm::{ShopEncounterDef, ShopOfferRule}};
 use crate::{GameWorld, PlacedFurniture, ecology::{TraderVisit, WeatherKind}};
 
@@ -98,12 +99,12 @@ impl GameWorld {
             trader.remaining_hours = hours;
             if let Some(b) = self.bulletins.iter_mut().find(|b| b.kind == crate::BulletinKind::Shop && b.ref_id == Some(visit)) {
                 if !announce { b.shown_to |= 1 << owner; }
-                b.message = format!("集市带来了 {} 种货品，约 {hours:.1} 小时后收摊。营业期间可以多次交易。", trader.items.len());
+                b.message = lang::trf("sim.shop.fair_s_here_plantation_approximation", &[format_args!("{}", trader.items.len()), format_args!("{hours:.1}")]);
             }
             if !self.town(owner).caravans.market.announced {
                 self.town_mut(owner).caravans.market.announced = true;
-                let notice = self.push_bulletin(crate::BulletinKind::Info, "第一位集市商人到了".into(),
-                    "在城镇概览的集市页查看今天的来客，挑选希望常来的商人。建造更多摊位能同时接待多位商人。".into(), None, Vec::new());
+                let notice = self.push_bulletin(crate::BulletinKind::Info, "i18n(sim.shop.first_merchant_fair_here)".into(),
+                    "i18n(sim.shop.more_booths_built_accommodate_many)".into(), None, Vec::new());
                 if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == notice) { b.recipient = Some(owner); }
             }
         } else if let Some(id) = stall {

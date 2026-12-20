@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod boss;
 pub(crate) mod titan;
 
@@ -79,9 +80,9 @@ pub fn draw_status_bar(
 
     //凌晨换天前，第一条预报仍属于今天。
     let forecast_days = if world.calendar.hour < sh_sim::calendar::WEATHER_HOUR {
-        ["今天", "明天", "后天"]
+        [lang::tr("ui.status.today"), lang::tr("ui.status.tomorrow"), lang::tr("ui.status.day_after_tomorrow_2")]
     } else {
-        ["明天", "后天", "大后天"]
+        [lang::tr("ui.status.tomorrow"), lang::tr("ui.status.day_after_tomorrow_2"), lang::tr("ui.status.days")]
     };
     Area::new(Id::new("calendar_weather"))
         .fixed_pos(corner + Vec2::new(-118.0, 118.0))
@@ -104,13 +105,13 @@ pub fn draw_status_bar(
                     let tint = Color32::from_white_alpha(if i == 0 { 255 } else { 128 });
                     ui.painter().image(icon.id(), rect, uv, tint);
                 }
-                let day = if i == 0 { "当前" } else { forecast_days[i - 1] };
+                let day = if i == 0 { lang::tr("ui.status.now") } else { forecast_days[i - 1] };
                 ui.interact(rect, ui.id().with(i), Sense::hover()).on_hover_ui(|ui| {
-                    let name = definition.label.clone().unwrap_or_else(|| weather.localized_label());
+                    let name = definition.label.as_deref().map(lang::resolve_text).unwrap_or_else(|| weather.localized_label());
                     ui.strong(format!("{day} · {name}"));
-                    ui.label(format!("天气影响下的生长速度 {:.0}%", definition.growth_rate * 100.0));
-                    if weather.is_cold() { ui.label("注意为居民保暖"); }
-                    if weather.is_wet() { ui.label("户外有降水"); }
+                    ui.label(lang::trf("ui.status.weather_adjusted_growth_rate", &[format_args!("{:.0}", definition.growth_rate * 100.0)]));
+                    if weather.is_cold() { ui.label(lang::tr("ui.status.keep_hearthlings_warm")); }
+                    if weather.is_wet() { ui.label(lang::tr("ui.status.precipitation_outdoors")); }
                 });
             }
         });
@@ -122,7 +123,7 @@ pub fn draw_status_bar(
         .order(Order::Background)
         .show(ctx, |ui| {
             let (rect, response) = ui.allocate_exact_size(Vec2::new(125.0, 22.0), Sense::hover());
-            let label = format!("{}月{}日", world.calendar.month, world.calendar.day);
+            let label = lang::trf("ui.status.month_day", &[format_args!("{}", world.calendar.month), format_args!("{}", world.calendar.day)]);
             paint_outlined_text(
                 ui.painter(),
                 rect.center_top(),
@@ -137,25 +138,22 @@ pub fn draw_status_bar(
                 ui.label(world.calendar.phase_label());
                 let fc: Vec<String> = forecast_days.into_iter().zip(world.weather_forecast)
                     .enumerate().map(|(i, (day, weather))| {
-                        let name = world.forecast_definition(i + 1).label.clone().unwrap_or_else(|| weather.localized_label());
+                        let name = world.forecast_definition(i + 1).label.as_deref().map(lang::resolve_text).unwrap_or_else(|| weather.localized_label());
                         format!("{day} {name}")
                     })
                     .collect();
-                ui.label(format!("每日 04:30 换天　{}", fc.join(" · ")));
+                ui.label(lang::trf("ui.status.new_day", &[format_args!("{}", fc.join(" · "))]));
                 let inv = world.town_inventory();
-                ui.label(format!(
-                    "木材 {}　石料 {}　食物 {}　纤维 {}　金币 {}",
-                    inv.wood,
-                    inv.stone,
-                    inv.total_food(),
-                    inv.fiber,
-                    world.gold
-                ));
+                ui.label(lang::trf("ui.status.wood_stone_food_fiber_gold", &[format_args!("{}", inv.wood),
+                        format_args!("{}", inv.stone),
+                        format_args!("{}", inv.total_food()),
+                        format_args!("{}", inv.fiber),
+                        format_args!("{}", world.gold)]));
                 if let Some((fps, stats)) = performance {
-                    ui.label(format!(
-                        "{fps:.0} FPS · 可见区块 {}/{} · 绘制 {}",
-                        stats.visible_chunks, stats.total_chunks, stats.draw_calls
-                    ));
+                    ui.label(lang::trf("ui.status.fps_visible_chunks_draw_calls", &[format_args!("{fps:.0}"),
+                            format_args!("{}", stats.visible_chunks),
+                            format_args!("{}", stats.total_chunks),
+                            format_args!("{}", stats.draw_calls)]));
                 }
             });
         });
@@ -209,7 +207,7 @@ pub fn draw_status_bar(
                     ui.painter(),
                     Pos2::new(icon_r.right() + 10.0, rect.top() + 8.0),
                     Align2::LEFT_TOP,
-                    "城镇警戒模式已启动 [R]",
+                    lang::tr("ui.status.town_alert_active_r"),
                     control_font(15.0),
                     Color32::from_rgb(255, 226, 134),
                     1.6,
@@ -218,7 +216,7 @@ pub fn draw_status_bar(
                     ui.painter(),
                     Pos2::new(icon_r.right() + 10.0, rect.top() + 26.0),
                     Align2::LEFT_TOP,
-                    "平民正放弃作业撤回营地旗帜避难，卫兵全员戒备",
+                    lang::tr("ui.status.civilians_retreating_camp_flag_all"),
                     egui::FontId::proportional(11.5),
                     Color32::from_rgb(248, 224, 214),
                     1.2,
@@ -245,7 +243,7 @@ pub fn draw_status_bar(
                 ui.painter().text(
                     btn_r.center(),
                     Align2::CENTER_CENTER,
-                    "解除警戒",
+                    lang::tr("ui.status.stand_down"),
                     egui::FontId::proportional(12.5),
                     Color32::WHITE,
                 );
@@ -273,7 +271,7 @@ pub fn draw_calendar_controls(
         tex,
         assets,
         "calendar_controls",
-        "时间与季节",
+        lang::tr("ui.status.time_season"),
         Vec2::new(470.0, 350.0),
         WindowPosition::Centered,
         &mut open,
@@ -282,7 +280,7 @@ pub fn draw_calendar_controls(
                 ui.label(world.calendar.formatted_date(world.season));
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
-                    for (label, hour) in [("清晨", 6.2), ("正午", 13.0), ("黄昏", 20.1), ("深夜", 23.2)] {
+                    for (label, hour) in [(lang::tr("ui.status.dawn"), 6.2), (lang::tr("ui.status.noon"), 13.0), (lang::tr("ui.status.dusk"), 20.1), (lang::tr("ui.status.night"), 23.2)] {
                         if skin_button(ui, tex, assets, label, Vec2::new(82.0, 40.0), false).clicked() {
                             actions.set_time_of_day = Some(hour);
                             actions.small_click = true;
@@ -307,11 +305,8 @@ pub fn draw_calendar_controls(
                     }
                 });
                 ui.add_space(6.0);
-                ui.label(format!(
-                    "当前天气：{}（作物生长 {:.0}%）",
-                    world.weather.localized_label(),
-                    world.weather_definition(world.weather).growth_rate * 100.0
-                ));
+                ui.label(lang::trf("ui.status.weather_crop_growth", &[format_args!("{}", world.weather.localized_label()),
+                        format_args!("{:.0}", world.weather_definition(world.weather).growth_rate * 100.0)]));
                 ui.horizontal_wrapped(|ui| {
                     for w in WeatherKind::ALL {
                         if skin_button(ui, tex, assets, &w.localized_label(), Vec2::new(82.0, 34.0), w == world.weather).clicked()

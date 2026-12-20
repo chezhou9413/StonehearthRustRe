@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 mod stock;
 
 use crate::storage::{CarriedItem, ItemQuality};
@@ -37,10 +38,10 @@ impl GameWorld {
     fn trade_needs(&self, lines: &[(String, u32)]) -> Result<Needs, &'static str> {
         let mut needs = Needs::new();
         for (key, amount) in lines {
-            if *amount == 0 { return Err("交易数量必须大于零"); }
-            let kind = self.trade_item(key).ok_or("清单中有无法交易的物品或品质")?;
+            if *amount == 0 { return Err(lang::tr("sim.player_trade.number_transactions_must_greater_than")); }
+            let kind = self.trade_item(key).ok_or(lang::tr("sim.player_trade.non_tradable_items_qualities_list"))?;
             let n = needs.entry(kind).or_default();
-            *n = n.checked_add(*amount).ok_or("物品数量超过上限")?;
+            *n = n.checked_add(*amount).ok_or(lang::tr("sim.player_trade.quantity_items_exceeded_ceiling"))?;
         }
         Ok(needs)
     }
@@ -55,39 +56,39 @@ impl GameWorld {
     //双方各自先有足够的付款余额，不能依赖对方即将转来的金币。
     pub fn trade_balances(&self, offer: &PlayerTradeOffer) -> Result<(u32, u32), &'static str> {
         let (from, to) = (offer.from_player, offer.to_player);
-        if from == to { return Err("请选择另一个城镇"); }
+        if from == to { return Err(lang::tr("sim.player_trade.please_choose_another_town")); }
         if ![from, to].iter().all(|id| self.players.iter().any(|p| p.player_id == *id && p.is_camp_placed)) {
-            return Err("双方都需要先建立营地");
+            return Err(lang::tr("sim.player_trade.both_sides_need_set_up"));
         }
         if offer.offered_items.is_empty() && offer.requested_items.is_empty()
             && offer.offered_gold == 0 && offer.requested_gold == 0 {
-            return Err("请至少选择一件物品或填写金币");
+            return Err(lang::tr("sim.player_trade.please_select_least_one_object"));
         }
-        let a = self.player_gold(from).checked_sub(offer.offered_gold).ok_or("发起方金币不足")?;
-        let b = self.player_gold(to).checked_sub(offer.requested_gold).ok_or("接收方金币不足")?;
-        Ok((a.checked_add(offer.requested_gold).ok_or("发起方金币超过上限")?,
-            b.checked_add(offer.offered_gold).ok_or("接收方金币超过上限")?))
+        let a = self.player_gold(from).checked_sub(offer.offered_gold).ok_or(lang::tr("sim.player_trade.s_enough_initiating_gold"))?;
+        let b = self.player_gold(to).checked_sub(offer.requested_gold).ok_or(lang::tr("sim.player_trade.s_enough_recipient_gold"))?;
+        Ok((a.checked_add(offer.requested_gold).ok_or(lang::tr("sim.player_trade.initiating_gold_exceeded_ceiling"))?,
+            b.checked_add(offer.offered_gold).ok_or(lang::tr("sim.player_trade.recipient_s_gold_above_limit"))?))
     }
 
     //提交和接受提案都按此刻的可用货位复查，等待答复期间不冻结库存。
     fn plan_trade(&self, offer: &PlayerTradeOffer) -> Result<Exchange, &'static str> {
         let (from_gold, to_gold) = self.trade_balances(offer)?;
         let from = Plan::prepare(self, offer.from_player, self.trade_needs(&offer.offered_items)?)
-            .ok_or("发起方库存不足或已被预约")?;
+            .ok_or(lang::tr("sim.player_trade.sponsor_s_inventory_insufficient_booked"))?;
         let to = Plan::prepare(self, offer.to_player, self.trade_needs(&offer.requested_items)?)
-            .ok_or("接收方库存不足或已被预约")?;
+            .ok_or(lang::tr("sim.player_trade.receiving_party_understocked_booked"))?;
         Ok(Exchange { from_gold, to_gold, from, to })
     }
 
     //来信与成交回执都列出准确的品质、数量和金币。
     fn trade_description(&self, goods: &[(String, u32)], gold: u32) -> String {
         let mut parts = Vec::new();
-        if gold > 0 { parts.push(format!("{gold} 金币")); }
+        if gold > 0 { parts.push(lang::trf("sim.player_trade.gold", &[format_args!("{gold}")])); }
         for (key, n) in goods {
-            let (id, quality) = self.trade_item(key).expect("交易物品已核对");
+            let (id, quality) = self.trade_item(key).expect_text("sim.player_trade.transactions_reconciled");
             parts.push(format!("{}（{}）×{n}", self.resources.get(id).display_name, quality.label()));
         }
-        if parts.is_empty() { "无".to_owned() } else { parts.join("、") }
+        if parts.is_empty() { lang::tr("sim.player_trade.none").to_owned() } else { parts.join(lang::tr("ui.common.list_separator")) }
     }
 
     //只向相关城镇报告处理结果。
@@ -104,7 +105,7 @@ impl GameWorld {
             id: 0, from_player, to_player, offered_items, offered_gold, requested_items, requested_gold, accepted: None,
         };
         if let Err(reason) = self.plan_trade(&offer) {
-            self.trade_notice(from_player, "提案未发送", reason.to_owned());
+            self.trade_notice(from_player, lang::tr("sim.player_trade.proposal_sent"), reason.to_owned());
             return;
         }
         offer.offered_items = self.trade_lines(self.trade_needs(&offer.offered_items).unwrap());
@@ -112,15 +113,15 @@ impl GameWorld {
         if self.pending_trades.iter().any(|t| t.from_player == from_player && t.to_player == to_player
             && t.accepted.is_none() && t.offered_gold == offered_gold && t.requested_gold == requested_gold
             && t.offered_items == offer.offered_items && t.requested_items == offer.requested_items) {
-            self.trade_notice(from_player, "提案未发送", "已有相同的提案正在等候答复。".to_owned());
+            self.trade_notice(from_player, lang::tr("sim.player_trade.proposal_sent"), lang::tr("sim.player_trade.same_proposal_pending").to_owned());
             return;
         }
         offer.id = self.alloc_entity_id();
         let from = self.players.iter().find(|p| p.player_id == from_player).unwrap();
         let give = self.trade_description(&offer.offered_items, offered_gold);
         let ask = self.trade_description(&offer.requested_items, requested_gold);
-        self.push_bulletin(BulletinKind::TradeOffer, format!("来自「{}」的贸易提案", from.town_name),
-            format!("我方交付 {ask}\n我方收到 {give}"), Some(offer.id), vec!["接受交易".to_owned(), "拒绝".to_owned()]);
+        self.push_bulletin(BulletinKind::TradeOffer, lang::message("sim.player_trade.trade_proposals", &[format_args!("{}", from.town_name)]),
+            lang::message("sim.player_trade.we_deliver_we_got", &[format_args!("{ask}"), format_args!("{give}")]), Some(offer.id), vec!["i18n(sim.player_trade.accept_trade)".to_owned(), "i18n(sim.player_trade.decline)".to_owned()]);
         self.bulletins[0].recipient = Some(to_player);
         self.pending_trades.push(offer);
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -129,7 +130,7 @@ impl GameWorld {
     //互换的货物均送到对方旗帜附近，保留物品自身的全部状态。
     fn receive_trade(&mut self, owner: u8, items: Vec<CarriedItem>) {
         if items.is_empty() { return; }
-        let radius = self.resources.vanilla.as_ref().expect("营地已加载物资投放范围").embark.pack_radius;
+        let radius = self.resources.vanilla.as_ref().expect_text("sim.player_trade.camps_loaded_material_delivered_range").embark.pack_radius;
         let cells = self.landing_cells(owner, radius);
         for (item, cell) in items.into_iter().zip(cells.into_iter().cycle()) {
             self.place_trade_item(owner, cell, item);
@@ -146,7 +147,7 @@ impl GameWorld {
             let plan = match self.plan_trade(offer) {
                 Ok(plan) => plan,
                 Err(reason) => {
-                    self.trade_notice(to, "交易仍待确认", format!("{reason}。双方的物品和金币均未扣除。"));
+                    self.trade_notice(to, lang::tr("sim.player_trade.transaction_still_pending"), lang::trf("sim.player_trade.goods_coins_both_sides_were", &[format_args!("{reason}")]));
                     return;
                 }
             };
@@ -160,14 +161,14 @@ impl GameWorld {
             self.ledger.mark_dirty();
             self.equipment_dirty = true;
             self.refresh_player_summaries();
-            self.trade_notice(from, "交易完成", format!("已交付 {give}\n已收到 {ask}"));
-            self.trade_notice(to, "交易完成", format!("已交付 {ask}\n已收到 {give}"));
+            self.trade_notice(from, lang::tr("sim.player_trade.transaction_complete"), lang::trf("sim.player_trade.delivery_copy", &[format_args!("{give}"), format_args!("{ask}")]));
+            self.trade_notice(to, lang::tr("sim.player_trade.transaction_complete"), lang::trf("sim.player_trade.delivery_copy", &[format_args!("{ask}"), format_args!("{give}")]));
         } else {
             let town = self.players.iter().find(|p| p.player_id == sender).unwrap();
             if sender == from {
-                self.trade_notice(to, "贸易提案已撤回", format!("「{}」撤回了这次提案。", town.town_name));
+                self.trade_notice(to, lang::tr("sim.player_trade.trade_proposal_withdrawn"), lang::trf("sim.player_trade.we_ve_withdrawn_proposal", &[format_args!("{}", town.town_name)]));
             } else {
-                self.trade_notice(from, "贸易提案未获接受", format!("「{}」拒绝了这次提案。", town.town_name));
+                self.trade_notice(from, lang::tr("sim.player_trade.trade_proposal_accepted"), lang::trf("sim.player_trade.i_turned_down_proposal", &[format_args!("{}", town.town_name)]));
             }
         }
         self.pending_trades.remove(i);

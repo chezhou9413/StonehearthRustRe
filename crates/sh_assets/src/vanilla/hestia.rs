@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 
 use glam::IVec3;
@@ -63,7 +64,7 @@ pub struct Rules {
 
 //报错时指出缺失的剧情字段。
 fn invalid(key: &str) -> AssetError {
-    AssetError::Definition(format!("赫斯提亚来访定义无效，缺少或无法识别 {key}"))
+    AssetError::Definition(lang::trf("assets.vanilla.hestya_s_visitor_definition_invalid", &[format_args!("{key}")]))
 }
 
 //从已合并的原始字段读取计时，避免在模拟中解释时间字符串。

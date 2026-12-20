@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, HashSet};
 
 use glam::{IVec2, IVec3};
@@ -112,7 +113,7 @@ impl BuildingDraft {
         super::check_geometry(&next.voxels, &next.fixtures, terrain, &assets.resources)?;
         let removed = self.fixtures.len().saturating_sub(next.fixtures.len());
         self.commit_change(next, id);
-        if removed > 0 { self.feedback = Some(format!("有 {removed} 件配件失去承托，已从草图移除，可撤销")); }
+        if removed > 0 { self.feedback = Some(lang::trf("client.build_editor.yes_parts_have_removed_sketch", &[format_args!("{removed}")])); }
         Ok(())
     }
 
@@ -133,15 +134,15 @@ impl BuildingDraft {
             face.cells = face.cells.drain().map(|p| p + delta).collect();
         }
         self.block_faces = faces;
-        Ok(if parts.len() > count { "已连同受支撑的楼层、屋顶和配件一起移动" } else { "已移动选中的结构和配件" })
+        Ok(if parts.len() > count { lang::tr("client.build_editor.moved_along_supported_floors_roofs") } else { lang::tr("client.build_editor.moved_selected_structures_accessories") })
     }
 
     //改已有屋顶时保留分段后的轮廓、涂色和开口，不要求重新拖出矩形。
     pub fn change_roof(&mut self, cfg: RoofConfig, terrain: &sh_sim::VoxelWorld, assets: &AssetDatabase,
                        cache: &mut BrushCache) -> Result<(), &'static str> {
-        let id = self.selected_structure.ok_or("请选择屋顶")?;
+        let id = self.selected_structure.ok_or(lang::tr("client.build_editor.please_choose_roof"))?;
         let mut next = self.snapshot();
-        let r = next.roofs.iter_mut().find(|r| r.structure == id).ok_or("请选择屋顶")?;
+        let r = next.roofs.iter_mut().find(|r| r.structure == id).ok_or(lang::tr("client.build_editor.please_choose_roof"))?;
         r.cfg = cfg.clone();
         self.finish_roof(next, id, terrain, assets, cache)?;
         self.roof_cfg = cfg;
@@ -193,7 +194,7 @@ impl BuildingDraft {
             for (i, old) in self.fixtures.iter().enumerate() {
                 let p = old.local_pos - IVec3::Y;
                 if root(p) && self.parent_of(old, assets) == Some(id) {
-                    let delta = dy(p).ok_or("缩短屋檐会让配件失去承托，请先移开配件")?;
+                    let delta = dy(p).ok_or(lang::tr("client.build_editor.shortening_roof_will_deprive_parts"))?;
                     if delta != 0 {
                         let entry = fixture_dy.entry(i).or_insert(delta);
                         *entry = (*entry).max(delta);

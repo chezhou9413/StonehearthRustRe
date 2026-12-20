@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::{collections::hash_map::Entry, sync::Arc};
 use glam::{IVec2, IVec3};
 use serde::{Deserialize, Serialize};
@@ -67,7 +68,7 @@ impl VoxelWorld {
                 if let Entry::Vacant(slot) = self.reveal_shapes.entry(site.index) {
                     match TerrainShape::compile(&effect(), catalog) {
                         Ok(shape) => { slot.insert(Arc::new(shape)); }
-                        Err(e) => { log::error!("地下地标 {brush} 加载失败，{e}"); continue; }
+                        Err(e) => { log::error!("{}", lang::trf("sim.voxel_world.underground_landmarks_loading_failed", &[format_args!("{brush}"), format_args!("{e}")])); continue; }
                     }
                 }
                 out.sites.push(site);
@@ -75,7 +76,7 @@ impl VoxelWorld {
                 let Some(origin) = site.center(self, spec.size) else { continue };
                 match TerrainShape::compile(&effect(), catalog) {
                     Ok(shape) => self.paint_scenery(&shape, origin, site.angle, &mut out.markers, catalog),
-                    Err(e) => log::error!("地表地标 {brush} 加载失败，{e}"),
+                    Err(e) => log::error!("{}", lang::trf("sim.voxel_world.surface_landmarks_loading_failed", &[format_args!("{brush}"), format_args!("{e}")])),
                 }
             }
         }
@@ -92,7 +93,7 @@ impl VoxelWorld {
         for layer in &shape.layers {
             let mat = if layer.tag == "color_mimic_tag" { ground }
                 else if let Some(mat) = material(&layer.tag, catalog) { mat }
-                else { log::warn!("无法识别地标地层 {}", layer.tag); continue; };
+                else { log::warn!("{}", lang::trf("sim.voxel_world.could_identify_landmark_layer", &[format_args!("{}", layer.tag)])); continue; };
             for &p in &layer.cells {
                 let q = world(p);
                 if q.y < 1 || !self.in_bounds(q.x, q.y, q.z) || self.get(q.x, q.y, q.z) == VoxelMaterial::Bedrock { continue; }

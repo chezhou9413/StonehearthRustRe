@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
@@ -90,7 +91,7 @@ pub struct Profile {
 //场景中同一份亡灵调校可同时用于骷髅和僵尸，外观须由成员组决定。
 pub(super) fn group(reader: &TableReader<'_>, gm: &MonstersAndGmCatalog, orcs: &orc_war::Rules,
     profiles: &mut BTreeMap<String, Profile>, member: &Value, origin: [i32; 2]) -> Result<Group> {
-    let uri = member["tuning"].as_str().ok_or_else(|| invalid("环境袭击成员 tuning"))?;
+    let uri = member["tuning"].as_str().ok_or_else(|| invalid(lang::tr("assets.vanilla.environmental_attack_member")))?;
     let spawn = reader.resources.creatures.spawns.get(uri);
     let template = if spawn.is_some() { uri.to_owned() } else { template_key(reader.registry, reader.vfs, uri)? };
     if !gm.monsters.contains_key(&template) { return Err(invalid(uri)); }
@@ -104,7 +105,7 @@ pub(super) fn group(reader: &TableReader<'_>, gm: &MonstersAndGmCatalog, orcs: &
     let from = &member["from_population"];
     let role = if let Some(body) = spawn { body.role } else if let Some(role) = profile.orc { PartyRole::Orc(role) } else {
         serde_json::from_value(from["role"].clone())
-            .map_err(|_| invalid(&format!("{uri} 的种群角色 {}", from["role"])))?
+            .map_err(|_| invalid(&lang::trf("assets.vanilla.role_species", &[format_args!("{uri}"), format_args!("{}", from["role"])])))?
     };
     let offset = position(&from["location"], uri)?;
     let leash = member.get("combat_leash_range").map(|v| v.as_f64().filter(|&r| r > 0.0)
@@ -164,7 +165,7 @@ impl Parties {
         materials: &crate::vanilla::MaterialRegistry) -> Result<Self> {
         let encounter = |name: &str| reader.registry.load_merged_json(reader.vfs, &format!("{ROOT}/{name}.json"));
         let wait = |doc: &Value| doc["wait_info"]["duration"].as_str().and_then(parse_duration_hours)
-            .filter(|h| *h > 0.0).ok_or_else(|| invalid("环境袭击等待时间"));
+            .filter(|h| *h > 0.0).ok_or_else(|| invalid(lang::tr("assets.vanilla.environmental_attack_waiting_time")));
         let mut profiles = BTreeMap::new();
         let story = gm.campaigns.iter().find(|c| c.key == "ambient_threats").ok_or_else(|| invalid("ambient_threats"))?;
         let mut tiers = Vec::new();

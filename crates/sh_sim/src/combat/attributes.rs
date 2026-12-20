@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::{Citizen, GameWorld, GearSlot, HostileUnit, JobId, MonsterKind};
 use crate::embark::GameModeKind;
 use sh_assets::vanilla::{MonsterTuningDef, VanillaData, jobs::{FlightSpec, RangedWeapon}};
@@ -111,13 +112,13 @@ impl HostileUnit {
 impl GameWorld {
     //普通敌军采用遭遇模板，泰坦和触手保留剧情专用的生命和伤害流程。
     pub(crate) fn monster_tuned_stats(&self, kind: MonsterKind, template: Option<&str>, id: u32, worth: u32) -> (f32, f32, EnemyStats) {
-        let data = self.resources.vanilla.as_ref().expect("敌军出场需要怪物模板");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.combat.enemy_needs_monster_template_go");
         match kind {
             MonsterKind::TitanGary => (500.0, 0.0, EnemyStats::default()),
             MonsterKind::BuildingTentacle => (data.tentacles.siege.health, 0.0, EnemyStats::default()),
             MonsterKind::SnaringTentacle => (data.tentacles.trap.health, 0.0, EnemyStats::default()),
             _ => {
-                let key = template.or_else(|| kind.tuning_key()).expect("普通敌军缺少战斗模板");
+                let key = template.or_else(|| kind.tuning_key()).expect_text("sim.combat.average_enemy_lacks_battle_template");
                 EnemyStats::evaluate(kind, id, &data.monsters_gm.monsters[key], worth, self.game_mode, data)
             }
         }
@@ -135,14 +136,14 @@ impl GameWorld {
 
     //在同一次模板查询中取得威慑、感知范围和实体半径。
     pub(crate) fn hostile_perception(&self, m: &HostileUnit) -> (f32, f32, f32) {
-        let data = self.resources.vanilla.as_ref().expect("敌方威慑需要怪物模板");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.combat.enemy_deterrence_requires_monster_templates");
         let sight = data.constants.battle.monster_sight;
         match m.kind {
             crate::MonsterKind::TitanGary => (140.0, sight, 0.5),
             crate::MonsterKind::BuildingTentacle => (data.tentacles.siege.menace, sight, 0.5),
             crate::MonsterKind::SnaringTentacle => (data.tentacles.trap.menace, sight, 0.5),
             _ => {
-                let def = m.tuning(data).expect("敌人缺少威慑模板");
+                let def = m.tuning(data).expect_text("sim.combat.enemy_lacks_deterrent_template");
                 let menace = if def.military.is_some() { m.stats.menace } else { def.menace };
                 (menace * self.mod_state.battle.vigor(m.id, &self.resources, false), def.moves.sight.unwrap_or(sight), def.moves.radius)
             }
@@ -155,7 +156,7 @@ impl GameWorld {
             || self.issued_gear(c, GearSlot::MainHand).map_or(0.0, |item| item.stats.damage),
             |item| item.atk,
         );
-        let rules = &self.resources.vanilla.as_ref().expect("尚未加载战斗参数").constants.battle;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.combat.combat_parameters_loaded_yet").constants.battle;
         let power = base * (1.0 + self.job_benefits(c).battle.damage + c.buffs.temper_damage())
             + c.muscle(self) * rules.muscle_factor + rules.muscle_base;
         let power = if c.buffs.fervor > 0 && let Some((rule, _)) = &self.job_work(c).training {
@@ -199,7 +200,7 @@ impl GameWorld {
 
     //选位和实际出手使用相同的发射点、受击高度和弹速。
     pub(crate) fn attack_reach(&self, c: &Citizen) -> AttackReach {
-        let rules = &self.resources.vanilla.as_ref().expect("尚未加载战斗参数").constants;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.combat.combat_parameters_loaded_yet").constants;
         let (range, weapon) = self.main_attack(c);
         let launch = if let Some(weapon) = weapon {
             Some(weapon.flight)

@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -36,11 +37,11 @@ impl DefenseAction {
     //没有防御动作的物品只能提供被动护甲。
     pub(crate) fn read(doc: &Value) -> Result<Vec<Self>> {
         let Some(data) = doc["entity_data"].get("stonehearth:combat:melee_defenses") else { return Ok(Vec::new()) };
-        let actions = data.as_array().ok_or_else(|| AssetError::Definition("近战防御动作必须为数组".into()))?;
+        let actions = data.as_array().ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.we_ll_need_teams_our").into()))?;
         actions.iter().map(|action| {
             let name = action["name"].as_str().filter(|s| !s.is_empty())
-                .ok_or_else(|| AssetError::Definition("近战防御动作缺少名称".into()))?;
-            let invalid = |key: &str| AssetError::Definition(format!("防御动作 {name} 的 {key} 无效"));
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.close_defense_action_missing_name").into()))?;
+            let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.defense_action_s_invalid", &[format_args!("{name}"), format_args!("{key}")]));
             let motion = if action["effect"] == "combat_dodge" { DefenseMotion::Dodge } else {
                 DefenseMotion::ALL.into_iter().find(|m| action["effect"] == m.effect()).ok_or_else(|| invalid("effect"))?
             };

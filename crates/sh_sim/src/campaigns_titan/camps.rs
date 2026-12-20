@@ -57,7 +57,7 @@ impl GameWorld {
             }
             if self.sim_time >= self.campaigns.titan.next_bug_alert {
                 self.campaigns.titan.next_bug_alert = self.sim_time + 12.0 * HOUR;
-                self.titan_alert(Some(owner), "腐化盗虫出现".into(), "它们正前往堆场偷取物资。摧毁营火就能阻止下一批盗虫。".into(), center.into());
+                self.titan_alert(Some(owner), "i18n(sim.campaigns_titan.s_rotting_vermin)".into(), "i18n(sim.campaigns_titan.they_re_heading_dump_steal)".into(), center.into());
             }
         }
     }
@@ -78,7 +78,7 @@ impl GameWorld {
         let id = self.place_enemy_camp(owner, CampKind::TitanRift, name, center, group.iter().map(|&k| (k, None)).collect());
         self.scout_camp(id);
         if !existing || !initial && !first {
-            self.titan_alert(None, "外围出现腐化营地".into(), "击败守卫并摧毁传送营火。每座营火可削弱泰坦 8 点生命。".into(), center.into());
+            self.titan_alert(None, "i18n(sim.campaigns_titan.corrupt_camps_outskirts)".into(), "i18n(sim.campaigns_titan.defeat_guard_destroy_transmission_fire)".into(), center.into());
         }
     }
 

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{BTreeSet, HashMap};
 use glam::{IVec2, IVec3};
 use sh_assets::building_template::BuildVoxelKind as Kind;
@@ -54,19 +55,19 @@ impl BuildingDraft {
         let count = self.selection_count();
         if count == 0 { return None; }
         Some(if self.mixed_fixture_selection() {
-            format!("已选 {count} 件，可一起旋转，附属配件随构件转动。移除配件时请单独选择。")
+            lang::trf("client.build_editor.selected_accessories_rotated_together_accessorie", &[format_args!("{count}")])
         } else if !self.selected_fixtures.is_empty() {
-            format!("已选 {count} 件配件，Shift 增减。可拖动单件或一起旋转，Delete 移除。")
+            lang::trf("client.build_editor.selected_spare_parts_shift_add", &[format_args!("{count}")])
         } else if let Some(face) = self.single_block_face() {
-            format!("已选 {} 格，拖金色箭头拉出或削减。双击选连续面，Shift 点选增减，按住 Shift 可移动整件。", face.cells.len())
+            lang::trf("client.build_editor.selected_g_drag_golden_arrows", &[format_args!("{}", face.cells.len())])
         } else if self.selected_material_tabs().is_empty() {
-            format!("已选 {count} 件，没有共同的材质部位。Shift 点选可增减选区。")
+            lang::trf("client.build_editor.selected_common_material_parts_shift", &[format_args!("{count}")])
         } else if self.mixed_wall_selection() {
-            format!("已选 {count} 件，可共同换材质。要移动整组，请点选楼板选整间房。")
+            lang::trf("client.build_editor.selected_want_move_whole_group", &[format_args!("{count}")])
         } else if self.wall_count() > 0 {
-            "Shift 增减墙段，双击选整圈。蓝色箭头调墙高，推拉墙面时按 Shift 带动上层。".into()
+            lang::tr("client.build_editor.shift_adds_drops_wall_segment").into()
         } else {
-            format!("已选 {count} 件，Shift 点选增减。拖动时按 Shift 只移动选中的构件。")
+            lang::trf("client.build_editor.selected_item_shift_point_increases", &[format_args!("{count}")])
         })
     }
 

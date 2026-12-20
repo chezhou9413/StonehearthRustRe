@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::IVec3;
 use sh_assets::defs::ResourceId;
 
@@ -13,14 +14,14 @@ impl Citizen {
     //职业结算与信物挂点沿用人物外观对应的骨架。
     pub fn promotion_clip<'a>(&self, resources: &'a sh_assets::defs::ResourceCatalog)
         -> &'a sh_assets::vanilla::jobs::PromotionClip {
-        let clips = &resources.vanilla.as_ref().expect("转职动作尚未编译").promotion;
+        let clips = &resources.vanilla.as_ref().expect_text("sim.promotion_pickup.transfer_yet_compiled").promotion;
         match self.race {
             crate::CitizenRace::Rabbit => &clips.rabbit,
             crate::CitizenRace::Goblin => &clips.goblin,
             crate::CitizenRace::Human | crate::CitizenRace::Orc => {
                 if crate::HumanAppearanceSpec::decode(self.appearance_id).is_female { &clips.female } else { &clips.male }
             }
-            crate::CitizenRace::Construct => unreachable!("构装体不能领取转职信物"),
+            crate::CitizenRace::Construct => unreachable!("{}", lang::tr("sim.promotion_pickup.t_get_transfer")),
         }
     }
 }
@@ -96,7 +97,7 @@ impl GameWorld {
         let c = &self.citizens[i];
         if c.job == JobId::Worker { return; }
         let Some(id) = self.physical_talisman_res(c.owner, c.job) else {
-            log::error!("无法归还{}的转职工具，缺少{}的物品定义", c.name, c.job.label());
+            log::error!("{}", lang::trf("sim.promotion_pickup.t_returned_transfer_tools_missing", &[format_args!("{}", c.name), format_args!("{}", c.job.label())]));
             return;
         };
         let item = CarriedItem {
@@ -177,8 +178,8 @@ impl GameWorld {
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
         let c = &self.citizens[i];
         let (id, owner) = (c.id, c.owner);
-        let title = format!("{}未能就任{}", c.name, job.label());
-        let message = format!("{reason}。居民保留原职业。");
+        let title = lang::trf("sim.promotion_pickup.unable_take_office", &[format_args!("{}", c.name), format_args!("{}", job.label())]);
+        let message = lang::trf("sim.promotion_pickup.hearthlings_retain_their_previous_occupation", &[format_args!("{reason}")]);
         self.push_bulletin(BulletinKind::Info, title, message, None, Vec::new());
         let b = &mut self.bulletins[0];
         b.recipient = Some(owner);

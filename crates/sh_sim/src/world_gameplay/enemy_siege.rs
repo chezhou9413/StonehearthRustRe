@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 
 use crate::{GameWorld, HostileUnit, PlacedFurniture, SimEvent, CombatEffect, VoxelWorld};
@@ -72,7 +73,7 @@ impl GameWorld {
     //结算完本轮接触再移除机关。注销时可能同时移除搬迁蓝图，不能沿用旧下标。
     pub(super) fn remove_spent_gizmos(&mut self, ids: Vec<u32>) {
         for id in ids {
-            let index = self.furniture.iter().position(|f| f.id == id).expect("耗尽的机关仍在现场");
+            let index = self.furniture.iter().position(|f| f.id == id).expect_text("sim.world_gameplay.deplete_body_still_scene");
             self.destroy_siege_fixture(index);
         }
     }

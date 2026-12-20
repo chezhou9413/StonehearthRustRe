@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::{CritterKind, GameWorld, HarvestKind, VoxelWorld, calendar::TICKS_PER_HOUR, hydrology, storage::ItemQuality};
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -90,7 +91,7 @@ impl GameWorld {
     //受精卵附着在河床，水面必须高于第一格。
     fn spawn_roe(&mut self, species: u16, owner: Option<u8>, p: IVec3) {
         if !self.terrain.get(p.x, p.y + 1, p.z).is_water() { return; }
-        let lm = &self.resources.vanilla.as_ref().expect("水下采集物需要场景表").landmarks;
+        let lm = &self.resources.vanilla.as_ref().expect_text("sim.wildlife.underwater_collection_requires_scenery").landmarks;
         let key = lm.aquatic_roe[species as usize];
         let def = &lm.flora[key as usize];
         let kind = HarvestKind::flora(key, def, 0.0);
@@ -106,7 +107,7 @@ impl GameWorld {
         let mut removed = BTreeSet::new();
         let mut fry = Vec::new();
         for (&id, &roe) in &self.wildlife.roe {
-            let p = self.harvest_node(id).expect("受精卵缺少采集点").cell;
+            let p = self.harvest_node(id).expect_text("sim.wildlife.fertilized_eggs_lack_collection_points").cell;
             if !self.terrain.get(p.x, p.y + 1, p.z).is_water() {
                 removed.insert(id);
             } else if roe.hatches <= self.tick_count {
@@ -180,7 +181,7 @@ impl GameWorld {
             if damage >= 100 {
                 if !fry {
                     let [lo, hi] = def.rolls;
-                    let kind = def.product.expect("鱼类掉落已经绑定");
+                    let kind = def.product.expect_text("sim.wildlife.fish_fall_bound");
                     let count = lo + (self.next_rand_u32() % (u32::from(hi - lo) + 1)) as u8;
                     if count != 0 { self.drop_gathered_items(owner.unwrap_or(0), pos.floor().as_ivec3(),
                         vec![(kind, ItemQuality::Normal); count as usize]); }

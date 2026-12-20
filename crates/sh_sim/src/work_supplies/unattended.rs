@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::HashMap;
 
 use crate::calendar::TICKS_PER_HOUR;
@@ -29,7 +30,7 @@ impl GameWorld {
         let factor = first.multiplier(self.biome, self.season, self.weather);
         let clock = self.processing_clock(0, self.tick_count, first.hours, factor);
         let order = self.workshops[job.index()].orders.iter_mut().find(|o| o.id == id)
-            .expect("工匠已将本批原料交给工作台");
+            .expect_text("sim.work_supplies.trades_craftsmen_have_handed_over");
         order.ingredient_wait = Some(clock);
         order.sealed = true;
         order.batch_seconds = Some(duration);
@@ -137,7 +138,7 @@ impl GameWorld {
                 }
             };
             let order = self.workshops[job.index()].orders.iter_mut().find(|o| o.id == id)
-                .expect("待交接批次仍有台面，不能提前结单");
+                .expect_text("sim.work_supplies.s_still_stage_handed_over");
             order.ingredient_wait = wait;
             if wait.is_none() { self.request_workshop(owner, job); }
             self.rev_world_state = self.rev_world_state.wrapping_add(1);

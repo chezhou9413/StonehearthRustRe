@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::{Deserialize, Serialize};
 use super::{dialog, hours, invalid, range, scene, AssetError, Dialog, GmArcDef, Result, TableReader, Value};
 use crate::defs::ResourceId;
@@ -58,7 +59,7 @@ impl Arrival {
     //解析战役指定的外来居民。
     fn read(arc: &GmArcDef, key: &str) -> Result<Self> {
         serde_json::from_value(scene(arc, key)?["add_citizen_info"].clone())
-            .map_err(|e| AssetError::Definition(format!("{key} 的外来居民定义无效 {e}")))
+            .map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.definition_foreign_resident_invalid", &[format_args!("{key}"), format_args!("{e}")])))
     }
 
     //属性上下限和额外点数必须能一起分配完。

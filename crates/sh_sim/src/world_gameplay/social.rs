@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod dialogue;
 mod meeting;
 
@@ -19,10 +20,10 @@ pub(super) fn trait_thoughts(c: &mut Citizen, catalog: Option<&TraitsAndThoughts
     let outgoing = c.has_trait_uri("stonehearth:traits:gregarious");
     if outgoing && !c.thoughts.iter().any(|t| matches!(t.key.as_str(),
         "stonehearth:thoughts:traits:enjoys_company" | "stonehearth:thoughts:traits:lonely")) {
-        add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:enjoys_company", "喜欢和同伴在一起", 5, 12.0);
+        add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:enjoys_company", lang::tr("sim.world_gameplay.i_like_my_people"), 5, 12.0);
     } else if c.has_trait_uri("stonehearth:traits:loner") && !c.thoughts.iter().any(|t| matches!(t.key.as_str(),
         "stonehearth:thoughts:traits:alone_with_thoughts" | "stonehearth:thoughts:traits:annoyed_with_others")) {
-        add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:alone_with_thoughts", "一个人静静想事情", 5, f32::MAX);
+        add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:alone_with_thoughts", lang::tr("sim.world_gameplay.just_think_about_things_alone"), 5, f32::MAX);
     }
 }
 
@@ -207,20 +208,20 @@ impl GameWorld {
         c.social_satisfaction = refill;
         if c.has_trait_uri("stonehearth:traits:gregarious") {
             c.thoughts.retain(|t| t.key != "stonehearth:thoughts:traits:lonely");
-            add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:enjoys_company", "喜欢和同伴在一起", 5, 12.0);
+            add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:enjoys_company", lang::tr("sim.world_gameplay.i_like_my_people"), 5, 12.0);
         } else if same_species && c.has_trait_uri("stonehearth:traits:loner") {
             c.thoughts.retain(|t| t.key != "stonehearth:thoughts:traits:alone_with_thoughts");
-            add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:annoyed_with_others", "想要独处一会儿", -8, 12.0);
+            add_vanilla_thought(c, catalog, "stonehearth:thoughts:traits:annoyed_with_others", lang::tr("sim.world_gameplay.i_want_alone_while"), -8, 12.0);
         }
         if beard && c.has_trait_uri("stonehearth:traits:magnificent_beard") {
-            social_thought(c, catalog, name, "stonehearth:thoughts:traits:deeper_understanding", "惺惺相惜", 2);
+            social_thought(c, catalog, name, "stonehearth:thoughts:traits:deeper_understanding", lang::tr("sim.world_gameplay.i_m_happy"), 2);
         }
         match outcome {
-            Outcome::Agreement if joke => social_thought(c, catalog, name, "stonehearth:thoughts:social:great_joke", "听了个好笑的笑话", 5),
+            Outcome::Agreement if joke => social_thought(c, catalog, name, "stonehearth:thoughts:social:great_joke", lang::tr("sim.world_gameplay.i_heard_funny_joke"), 5),
             Outcome::Disagreement if c.trait_effects.jokester =>
-                social_thought(c, catalog, name, "stonehearth:thoughts:social:tough_crowd", "笑话没人捧场", -5),
-            Outcome::Agreement => social_thought(c, catalog, name, "stonehearth:thoughts:social:great_talk", "和同伴相谈甚欢", 3),
-            Outcome::Disagreement => social_thought(c, catalog, name, "stonehearth:thoughts:social:unpleasant_talk", "与同伴意见相左", -3),
+                social_thought(c, catalog, name, "stonehearth:thoughts:social:tough_crowd", lang::tr("sim.world_gameplay.one_s_got_joke"), -5),
+            Outcome::Agreement => social_thought(c, catalog, name, "stonehearth:thoughts:social:great_talk", lang::tr("sim.world_gameplay.i_ve_had_great_time"), 3),
+            Outcome::Disagreement => social_thought(c, catalog, name, "stonehearth:thoughts:social:unpleasant_talk", lang::tr("sim.world_gameplay.s_against_peer_opinion"), -3),
             Outcome::Indifferent => {}
         }
     }
@@ -241,13 +242,13 @@ impl GameWorld {
         let catalog = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
         let c = &mut self.citizens[i];
         if let Some(key) = impression {
-            social_thought(c, catalog, &name, key, "相谈甚欢", 0);
+            social_thought(c, catalog, &name, key, lang::tr("sim.world_gameplay.we_had_great_time"), 0);
         }
         match charisma {
             Some(MoodBand::Cheerful | MoodBand::Ecstatic) if outcome != Outcome::Disagreement =>
-                social_thought(c, catalog, &name, "stonehearth:thoughts:traits:charismatic:inspired", "受到同伴鼓舞", 3),
+                social_thought(c, catalog, &name, "stonehearth:thoughts:traits:charismatic:inspired", lang::tr("sim.world_gameplay.i_m_encouraged_my_peers"), 3),
             Some(MoodBand::Depressed | MoodBand::Gloomy) if outcome != Outcome::Agreement =>
-                social_thought(c, catalog, &name, "stonehearth:thoughts:traits:charismatic:discouraged", "被同伴的低落情绪感染", -3),
+                social_thought(c, catalog, &name, "stonehearth:thoughts:traits:charismatic:discouraged", lang::tr("sim.world_gameplay.i_m_infected_low_moods"), -3),
             _ => {}
         }
         if taught {
@@ -258,7 +259,7 @@ impl GameWorld {
 
     //只由发起者推进一次。双方任意一人离开、遇险或切换任务时解除配对。
     pub(super) fn step_conversations(&mut self, dt: f32) {
-        let _timing = sh_assets::profile::subsystem("居民社交", concat!(module_path!(), "::step_conversations"));
+        let _timing = sh_assets::profile::subsystem("sim.world_gameplay.socialization_hearthlings", concat!(module_path!(), "::step_conversations"));
         //一次建立交谈双方的对应关系，避免每对居民都从头寻找对方。
         let ids = &mut self.spatial.conversation_ids;
         ids.clear();

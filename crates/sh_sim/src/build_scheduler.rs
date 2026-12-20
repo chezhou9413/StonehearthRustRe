@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec3, Vec3};
 use sh_assets::building_template::BuildVoxelKind;
 
@@ -26,7 +27,7 @@ pub(crate) mod plan;
 
 //清障、砌筑和配件完成后，先让附近居民撤出，再分批拆除施工支架。
 pub fn update_construction_phases(world: &mut GameWorld) {
-    let _timing = sh_assets::profile::subsystem("建筑推进", concat!(module_path!(), "::update_construction_phases"));
+    let _timing = sh_assets::profile::subsystem("sim.build_scheduler.construction_advance", concat!(module_path!(), "::update_construction_phases"));
     let revision = world.terrain.nav_revision;
     //倒序推进，竣工和拆除只移走当前项，前面尚未处理的下标保持有效。
     for slot in (0..world.spatial.buildings.open.len()).rev() {
@@ -220,10 +221,10 @@ fn complete_build_work(world: &mut GameWorld, kind: BuildWorkKind, c_idx: usize,
             }
         }
         BuildWorkKind::BuildStandaloneLadder { .. } | BuildWorkKind::TeardownStandaloneLadder { .. } =>
-            unreachable!("独立木梯由同一名工人连续施工"),
+            unreachable!("{}", lang::tr("sim.build_scheduler.stand_alone_ladders_were_continuously")),
         BuildWorkKind::BuildVoxel { .. } | BuildWorkKind::ClearSiteItem { .. }
         | BuildWorkKind::BuildLadder { .. } | BuildWorkKind::BuildScaffold { .. } =>
-            unreachable!("砌筑、搭架与清障搬运由各自的工序结算"),
+            unreachable!("{}", lang::tr("sim.build_scheduler.construction_build_up_removal_settled")),
         BuildWorkKind::PlaceSiteFixture { site_id, idx } => {
             let Some(site) = world.building_index(site_id) else { return; };
             let f = &world.buildings[site].fixtures[idx];
@@ -410,7 +411,7 @@ impl BuildSearch {
             //清障还要清运工区外的物品，读档后的首次派工需要先恢复真实占地。
             if site.phase != ConstructionPhase::Clearing && site.plan.has_footprint()
                 && !*self.regions.entry((site.id, region)).or_insert_with(|| site.has_access_region(world, region)) {
-                sh_assets::profile::count("跳过不连通工区", 1);
+                sh_assets::profile::count("sim.build_scheduler.skip_unconnected_workshops", 1);
                 continue;
             }
             let min = site.origin.as_vec3();
@@ -633,7 +634,7 @@ pub(crate) fn pick_next_build_job(world: &mut GameWorld, worker_idx: usize, sear
                     let cell = v.world_cell;
                     let cells = site_ro.voxels.iter().enumerate().filter(|(i,v)| !v.placed && site_ro.plan.ready(*i))
                         .map(|(_,v)| v.world_cell).collect();
-                    let reason = format!("结构悬空，请在 ({}, {}, {}) 附近补建支撑", cell.x, cell.y, cell.z);
+                    let reason = lang::trf("sim.build_scheduler.structure_suspended_please_surrounded_support", &[format_args!("{}", cell.x), format_args!("{}", cell.y), format_args!("{}", cell.z)]);
                     monitor::set_issue(world, s_idx, cells, Some(reason));
                     continue;
                 }
@@ -649,7 +650,7 @@ pub(crate) fn pick_next_build_job(world: &mut GameWorld, worker_idx: usize, sear
                         .map(|(_, mat)| {
                             let name = &world.resources.building_resource(mat).name;
                             match world.building_crafter(mat) {
-                                Some(job) => format!("{name}（{}工坊）", job.localized_label()),
+                                Some(job) => lang::trf("sim.build_scheduler.workshops", &[format_args!("{name}"), format_args!("{}", job.localized_label())]),
                                 None => name.clone(),
                             }
                         })
@@ -657,8 +658,8 @@ pub(crate) fn pick_next_build_job(world: &mut GameWorld, worker_idx: usize, sear
                 } else { Vec::new() };
                 let blocked = check.unreachable();
                 let cells = blocked.iter().map(|&i| site_ro.voxels[i].world_cell).collect();
-                let reason = if !blocked.is_empty() { Some("等待可达的施工位置或梯子".to_owned()) }
-                    else { (!missing.is_empty()).then(|| format!("等待建材　{}", missing.join("、"))) };
+                let reason = if !blocked.is_empty() { Some(lang::tr("sim.build_scheduler.waiting_accessible_construction_positions_ladder").to_owned()) }
+                    else { (!missing.is_empty()).then(|| lang::trf("sim.build_scheduler.waiting_building_materials", &[format_args!("{}", missing.join(lang::tr("ui.common.list_separator")))])) };
                 monitor::set_issue(world, s_idx, cells, reason);
             }
             ConstructionPhase::PlacingFixtures => {
@@ -789,7 +790,7 @@ fn pick_fixtures(world: &mut GameWorld, site_idx: usize, who: u32, start: IVec3,
         } else {
             let Some(id) = world.resources.find(&f.uri) else {
                 if !building && missing.is_none() {
-                    missing = Some(format!("图纸中的配件「{}」未登记", f.uri));
+                    missing = Some(lang::trf("sim.build_scheduler.parts_drawings_unregistered", &[format_args!("{}", f.uri)]));
                 }
                 continue;
             };
@@ -799,7 +800,7 @@ fn pick_fixtures(world: &mut GameWorld, site_idx: usize, who: u32, start: IVec3,
                 Access::Blocked(_) => continue,
                 Access::Empty => {
                     if !building && missing.is_none() {
-                        missing = Some(format!("等待配件「{}」送到本城库存", need.label(world)));
+                        missing = Some(lang::trf("sim.build_scheduler.waiting_accessories_send_city_s", &[format_args!("{}", need.label(world))]));
                     }
                     continue;
                 }
@@ -825,7 +826,7 @@ fn pick_fixtures(world: &mut GameWorld, site_idx: usize, who: u32, start: IVec3,
     if !building {
         let blocked = check.unreachable();
         let (cells, reason) = if !unsupported.is_empty() {
-            (unsupported, Some("配件缺少支撑，请补齐底面或背后的墙面".into()))
+            (unsupported, Some(lang::tr("sim.build_scheduler.s_support_fittings_please_fill").into()))
         } else if let Some((cell, reason)) = check.pickup_issue(world) {
             (vec![cell], Some(reason))
         } else if let Some(&first) = blocked.first() {
@@ -837,7 +838,7 @@ fn pick_fixtures(world: &mut GameWorld, site_idx: usize, who: u32, start: IVec3,
                 let f = &site.fixtures[first];
                 let name = world.resources.find(&f.uri).map_or(f.uri.as_str(), |id| world.resources.get(id).display_name.as_str());
                 let cells = blocked.iter().map(|&i| site.fixtures[i].cell).collect();
-                (cells, Some(format!("「{name}」没有可达的安装位置")))
+                (cells, Some(lang::trf("sim.build_scheduler.available_installation_position", &[format_args!("{name}")])))
             }
         } else {
             (Vec::new(), missing)

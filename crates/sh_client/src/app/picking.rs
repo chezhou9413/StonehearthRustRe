@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::ui::SelectedTarget;
 use glam::{IVec3, Vec3};
 use sh_assets::AssetDatabase;
@@ -24,7 +25,7 @@ impl super::RunningState {
                 return;
             }
             Some(SelectedTarget::EnemyCampPiece(id, part)) => {
-                let data = self.world.resources.vanilla.as_ref().expect("营地需要战役数据");
+                let data = self.world.resources.vanilla.as_ref().expect_text("client.app.camp_needs_battle_data");
                 if !self.world.camp_scenery().any(|c| c.id == id && c.attackable_piece(data, part)) {
                     self.selected = None;
                 }

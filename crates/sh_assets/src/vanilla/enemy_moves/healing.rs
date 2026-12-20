@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -23,17 +24,17 @@ impl EnemyHealing {
         let effect = registry.load_merged_json(vfs, &format!("stonehearth/data/rigs/entities/humans/effects/{action}.json"))?;
         let clip = JobClip::from_effect(vfs, registry, "humans/animations/male", &effect)?;
         if active > clip.end {
-            return Err(AssetError::Definition(format!("敌方治疗生效帧超过动画 {} 的长度", clip.path)));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.enemy_s_treatment_framework_beyond", &[format_args!("{}", clip.path)])));
         }
-        let book = BattleItem::read(item)?.healing.ok_or_else(|| AssetError::Definition("治疗职业的主手缺少治疗数据".into()))?;
+        let book = BattleItem::read(item)?.healing.ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.lack_data_treatment_head_therapeutic").into()))?;
         let modifier = |key: &str| -> Result<f32> {
             let Some(value) = template["attributes"].get(key) else { return Ok(0.0) };
             value.as_f64().map(|v| v as f32).filter(|v| v.is_finite())
-                .ok_or_else(|| AssetError::Definition(format!("怪物的 {key} 必须是有限数")))
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.monster_s_limited", &[format_args!("{key}")])))
         };
         let amount = (book.amount * (1.0 + modifier("multiplicative_heal_modifier")?) + modifier("additive_heal_modifier")?).round();
         if !amount.is_finite() || amount <= 0.0 {
-            return Err(AssetError::Definition("怪物单次治疗量必须为正数".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.monster_must_have_positive_single").into()));
         }
         Ok(Self { active, cooldown, range: book.range, amount, clip })
     }

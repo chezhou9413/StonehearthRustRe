@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::{collections::BTreeSet, num::NonZeroU16};
 use serde::{Deserialize, Serialize};
 use crate::{defs::{ResourceCatalog, ResourceId}, error::{AssetError, Result}};
@@ -64,7 +65,7 @@ impl Request {
     //把目录中可售的实物预编译成集合，成交时只比较资源编号。
     pub(super) fn compile(self, resources: &ResourceCatalog) -> Result<Wanted> {
         if self.item.is_some() == self.material.is_some() || self.chance.is_some_and(|n| n > 100) {
-            return Err(AssetError::InvalidEvent("求购需指定物品或材料，概率应在 0 到 100 之间".into()));
+            return Err(AssetError::InvalidEvent(lang::tr("assets.encounters.probability_purchase_specified_items_materials").into()));
         }
         let mut items = BTreeSet::new();
         if let Some(key) = self.item && let Some(id) = resources.find(&key) && resources.get(id).meta.shop_sellable {
@@ -86,7 +87,7 @@ impl Request {
 pub(super) fn template(id: &str, doc: &serde_json::Value, resources: &ResourceCatalog) -> Result<Vec<ExclusiveOffer<ResourceId>>> {
     let materials = &resources.vanilla.as_ref().unwrap().materials;
     let shop = crate::vanilla::monsters_gm::parse_shop_encounter("", id, doc, resources, materials)
-        .ok_or_else(|| AssetError::InvalidEvent(format!("商人 {id} 缺少商店货单")))?;
+        .ok_or_else(|| AssetError::InvalidEvent(lang::trf("assets.encounters.businessman_lack_store_manifests", &[format_args!("{id}")])))?;
     let rows = &doc["shop_info"]["inventory"]["entries"];
     let mut out = Vec::new();
     for (i, rule) in shop.entries.into_iter().enumerate() {
@@ -96,10 +97,10 @@ pub(super) fn template(id: &str, doc: &serde_json::Value, resources: &ResourceCa
         let percent = (rule.price_multiplier * 100.0).round() as u16;
         let fine = rows[i]["fine_item_chance"].as_f64();
         if fine.is_some_and(|chance| !(0.0..=1.0).contains(&chance)) {
-            return Err(AssetError::InvalidEvent(format!("商人 {id} 第 {} 项精良概率无效", i + 1)));
+            return Err(AssetError::InvalidEvent(lang::trf("assets.encounters.businessman_i_don_t_think_2", &[format_args!("{id}"), format_args!("{}", i + 1)])));
         }
         if percent == 0 || rule.max_qty > u32::from(u16::MAX) {
-            return Err(AssetError::InvalidEvent(format!("商人 {id} 第 {} 项价格或数量无效", i + 1)));
+            return Err(AssetError::InvalidEvent(lang::trf("assets.encounters.businessman_i_don_t_think", &[format_args!("{id}"), format_args!("{}", i + 1)])));
         }
         out.push(ExclusiveOffer { items: rule.items, count: [rule.min_qty as u16, rule.max_qty as u16],
             max_unique: NonZeroU16::new(limit as u16).unwrap(), price_percent: NonZeroU16::new(percent).unwrap(),

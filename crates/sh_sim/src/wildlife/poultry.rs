@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::calendar::TICKS_PER_HOUR;
 use crate::traveler::departure;
 use crate::voxel_world::VoxelWorld;
@@ -29,7 +30,7 @@ impl PoyoVisit {
                 let fall = rules.poultry_gravity * dt;
                 bird.pos[1] -= (speed + fall * 0.5) * dt;
                 let floor = terrain.surface_y(bird.pos[0] as i32, bird.pos[2] as i32)
-                    .expect("波约日访客的落点在本地图内") as f32 + 1.0;
+                    .expect_text("sim.wildlife.drop_point_boyogei_visitors_map") as f32 + 1.0;
                 if bird.pos[1] > floor {
                     bird.poultry = Some(Self::Falling(speed + fall));
                     return false;

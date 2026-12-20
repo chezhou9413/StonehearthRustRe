@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, Rect, RichText, ScrollArea, Sense, Vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::logger::{self, LogLevel};
@@ -34,7 +35,7 @@ pub fn draw_dev_log_window(
         tex,
         assets,
         "sh_dev_log_window",
-        &format!("日志 · 错误 {errs} · 警告 {warns} · 共 {total} 条"),
+        &lang::trf("ui.dev_log.log_error_warning_total_article", &[format_args!("{errs}"), format_args!("{warns}"), format_args!("{total}")]),
         Vec2::new(1020.0, 640.0),
         WindowPosition::TitleDrag(egui::pos2(120.0, 58.0)),
         &mut open,
@@ -48,7 +49,7 @@ pub fn draw_dev_log_window(
                     ui,
                     tex,
                     assets,
-                    &format!("错误 {errs}"),
+                    &lang::trf("ui.dev_log.error", &[format_args!("{errs}")]),
                     Vec2::new(88.0, 32.0),
                     if state.log_show_error { SkinButtonStyle::Red } else { SkinButtonStyle::Metal },
                 )
@@ -61,7 +62,7 @@ pub fn draw_dev_log_window(
                     ui,
                     tex,
                     assets,
-                    &format!("警告 {warns}"),
+                    &lang::trf("ui.dev_log.warning", &[format_args!("{warns}")]),
                     Vec2::new(88.0, 32.0),
                     if state.log_show_warn { SkinButtonStyle::Warn } else { SkinButtonStyle::Metal },
                 )
@@ -74,7 +75,7 @@ pub fn draw_dev_log_window(
                     ui,
                     tex,
                     assets,
-                    "信息",
+                    lang::tr("ui.dev_log.information"),
                     Vec2::new(66.0, 32.0),
                     if state.log_show_info { SkinButtonStyle::Blue } else { SkinButtonStyle::Metal },
                 )
@@ -87,7 +88,7 @@ pub fn draw_dev_log_window(
                     ui,
                     tex,
                     assets,
-                    "调试",
+                    lang::tr("ui.dev_log.debug"),
                     Vec2::new(66.0, 32.0),
                     if state.log_show_debug { SkinButtonStyle::Gold } else { SkinButtonStyle::Metal },
                 )
@@ -97,16 +98,16 @@ pub fn draw_dev_log_window(
                     actions.small_click = true;
                 }
 
-                checkbox(ui, tex, assets, "自动滚底", &mut state.log_auto_scroll);
+                checkbox(ui, tex, assets, lang::tr("ui.dev_log.automatically_scroll_bottom"), &mut state.log_auto_scroll);
 
-                skin::search(ui, tex, assets, &mut state.log_search, "过滤关键词", 184.0);
+                skin::search(ui, tex, assets, &mut state.log_search, lang::tr("ui.dev_log.filter_keywords"), 184.0);
 
-                if skin_button_variant(ui, tex, assets, "清空", Vec2::new(66.0, 32.0), SkinButtonStyle::Red).clicked() {
+                if skin_button_variant(ui, tex, assets, lang::tr("ui.dev_log.clear"), Vec2::new(66.0, 32.0), SkinButtonStyle::Red).clicked() {
                     logger::clear_logs();
                     state.log_selected_id = None;
                     actions.small_click = true;
                 }
-                if skin_button_variant(ui, tex, assets, "复制全部", Vec2::new(88.0, 32.0), SkinButtonStyle::Metal).clicked() {
+                if skin_button_variant(ui, tex, assets, lang::tr("ui.dev_log.copy_all"), Vec2::new(88.0, 32.0), SkinButtonStyle::Metal).clicked() {
                     ctx.copy_text(logger::export_all_text());
                     actions.small_click = true;
                 }
@@ -114,7 +115,7 @@ pub fn draw_dev_log_window(
                     actions.open_player_log = true;
                     actions.small_click = true;
                 }
-                if skin_button_variant(ui, tex, assets, "日志目录", Vec2::new(98.0, 32.0), SkinButtonStyle::Metal).clicked() {
+                if skin_button_variant(ui, tex, assets, lang::tr("ui.dev_log.log_directory"), Vec2::new(98.0, 32.0), SkinButtonStyle::Metal).clicked() {
                     actions.open_logs_folder = true;
                     actions.small_click = true;
                 }
@@ -127,17 +128,17 @@ pub fn draw_dev_log_window(
                 for cat in CATEGORIES {
                     let active = state.log_category_filter == cat;
                     let lbl = match cat {
-                        "all" => "全部",
-                        "mods" => "模组",
+                        "all" => lang::tr("ui.dev_log.all"),
+                        "mods" => lang::tr("ui.dev_log.mods"),
                         "native" => "DLL",
-                        "sim" => "模拟",
-                        "net" => "联机",
-                        "render" => "渲染",
-                        "audio" => "音频",
-                        "dev" => "开发",
-                        "assets" => "资源",
-                        "panic" => "异常",
-                        _ => "核心",
+                        "sim" => lang::tr("ui.dev_log.simulation"),
+                        "net" => lang::tr("ui.dev_log.multiplayer"),
+                        "render" => lang::tr("ui.dev_log.render"),
+                        "audio" => lang::tr("ui.dev_log.audio"),
+                        "dev" => lang::tr("ui.dev_log.development"),
+                        "assets" => lang::tr("ui.dev_log.resources"),
+                        "panic" => lang::tr("ui.dev_log.unusual"),
+                        _ => lang::tr("ui.dev_log.core"),
                     };
                     if skin_tab(ui, tex, assets, lbl, Vec2::new(72.0, 30.0), active).clicked() {
                         state.log_category_filter = cat.to_string();
@@ -183,7 +184,7 @@ pub fn draw_dev_log_window(
 
             skin::region(ui, list_r.shrink(8.0), |ui| {
                 if filtered.is_empty() {
-                    ui.label(RichText::new("当前筛选条件下暂无日志记录。")
+                    ui.label(RichText::new(lang::tr("ui.dev_log.log_log_available_under_current"))
                         .size(13.0).color(Color32::from_rgb(186, 178, 160)));
                     return;
                 }
@@ -244,10 +245,13 @@ pub fn draw_dev_log_window(
                     ui.horizontal(|ui| {
                         ui.colored_label(
                             level_color(e.level),
-                            format!("[{}] [{}] 模块={} · 重复 {} 次", e.timestamp, e.level.tag(), e.target, e.repeat_count),
+                            lang::trf("ui.dev_log.modules_repeat_numbers", &[format_args!("{}", e.timestamp),
+                                format_args!("{}", e.level.tag()),
+                                format_args!("{}", e.target),
+                                format_args!("{}", e.repeat_count)]),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if skin_button_variant(ui, tex, assets, "复制该条", Vec2::new(92.0, 28.0), SkinButtonStyle::Gold).clicked() {
+                            if skin_button_variant(ui, tex, assets, lang::tr("ui.dev_log.copy_article"), Vec2::new(92.0, 28.0), SkinButtonStyle::Gold).clicked() {
                                 ctx.copy_text(format!("[{}] [{}] [{}] {}", e.timestamp, e.level.tag(), e.target, e.message));
                                 actions.small_click = true;
                             }
@@ -258,10 +262,10 @@ pub fn draw_dev_log_window(
                         ui.label(RichText::new(&e.message).size(13.0).color(Color32::from_rgb(240, 234, 222)));
                     });
                 } else {
-                    skin_section_bar(ui, tex, assets, logger::file_error().unwrap_or("日志详情 · logs/Player.log"));
+                    skin_section_bar(ui, tex, assets, logger::file_error().unwrap_or(lang::tr("ui.dev_log.log_details_logs_player_log")));
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("点击上方任意日志行可查看完整正文、模块来源并一键复制。")
+                        RichText::new(lang::tr("ui.dev_log.click_any_log_line_above"))
                             .size(13.0)
                             .color(Color32::from_rgb(198, 190, 172)),
                     );

@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::{error::{AssetError, Result}, manifest::ModRegistry, palette::{BiomeKind, Climate}, vfs::ModVfs};
 
 //生态和生成表均使用清单别名或完整虚拟路径，允许独立合并补丁。
@@ -36,14 +37,14 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Vec<Biome>> {
         for d in defs {
             if !d.id.split_once(':').is_some_and(|(ns, name)| ns == package.namespace && !name.trim().is_empty())
                 || out.iter().any(|b| b.id == d.id) {
-                return Err(AssetError::Definition(format!("{path} 的群系标识无效或重复 {}", d.id)));
+                return Err(AssetError::Definition(lang::trf("assets.biomes.duplicated", &[format_args!("{path}"), format_args!("{}", d.id)])));
             }
-            let slot = u8::try_from(out.len()).map_err(|_| AssetError::Definition("群系总数超出 256".into()))?;
+            let slot = u8::try_from(out.len()).map_err(|_| AssetError::Definition(lang::tr("assets.biomes.total_number_groups_exceeded").into()))?;
             let card = registry.resolve_uri(&d.card, path)?;
-            if !vfs.contains_file(&card) { return Err(AssetError::Definition(format!("{path} 缺少群系图片 {card}"))); }
+            if !vfs.contains_file(&card) { return Err(AssetError::Definition(lang::trf("assets.biomes.missing_group_image", &[format_args!("{path}"), format_args!("{card}")]))); }
             let dragon_castle = d.dragon_castle.map(|uri| registry.resolve_uri(&uri, path)).transpose()?;
             if let Some(brush) = &dragon_castle && !vfs.contains_file(brush) {
-                return Err(AssetError::Definition(format!("{path} 缺少城堡地标 {brush}")));
+                return Err(AssetError::Definition(lang::trf("assets.biomes.lack_castle_landmarks", &[format_args!("{path}"), format_args!("{brush}")])));
             }
             out.push(Biome {
                 kind: BiomeKind { slot, climate: d.climate }, id: d.id, card, dragon_castle,

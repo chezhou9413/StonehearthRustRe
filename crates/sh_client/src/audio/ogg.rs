@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::{io::Cursor, sync::Arc};
 
 use symphonia::core::{
@@ -31,17 +32,17 @@ impl OggVoice {
         let options = FormatOptions { enable_gapless: true, ..Default::default() };
         let format = symphonia::default::get_probe()
             .format(Hint::new().with_extension("ogg"), stream, &options, &MetadataOptions::default())
-            .map_err(|e| format!("探测 Ogg 容器失败，{e}"))?.format;
+            .map_err(|e| lang::trf("client.audio.detect_ogg_container_failed", &[format_args!("{e}")]))?.format;
         let track = format.tracks().iter().find(|t| t.codec_params.codec == CODEC_TYPE_VORBIS)
-            .ok_or("Ogg 文件缺少 Vorbis 音轨")?;
+            .ok_or(lang::tr("client.audio.vorbis_track_missing_ogg_file"))?;
         let decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default())
-            .map_err(|e| format!("创建 Vorbis 解码器失败，{e}"))?;
+            .map_err(|e| lang::trf("client.audio.failed_create_vorbis_decoder", &[format_args!("{e}")]))?;
         let native_frames = track.codec_params.n_frames;
         let mut voice = Self {
             track: track.id, format, decoder, pcm: Vec::new(), position: 0.0,
             step: 1.0, eof: false, frames: None,
         };
-        if !voice.refill() { return Err("Ogg 音轨无有效音频采样".into()); }
+        if !voice.refill() { return Err(lang::tr("client.audio.ogg_track_effective_audio_sampling").into()); }
         voice.frames = native_frames.map(|n| (n as f64 / voice.step).ceil() as u64);
         Ok(voice)
     }
@@ -54,19 +55,19 @@ impl OggVoice {
                 Ok(_) => continue,
                 Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return false,
                 Err(err) => {
-                    log::warn!("读取 Ogg 音轨失败，{err}");
+                    log::warn!("{}", lang::trf("client.audio.failed_read_ogg_tracks", &[format_args!("{err}")]));
                     return false;
                 }
             };
             let decoded = match self.decoder.decode(&packet) {
                 Ok(AudioBufferRef::F32(buf)) => buf,
-                Ok(_) => unreachable!("Vorbis 输出为浮点采样"),
+                Ok(_) => unreachable!("{}", lang::tr("client.audio.vorbis_output_sampled_floating_point")),
                 Err(Error::DecodeError(reason)) => {
-                    log::warn!("跳过损坏的 Vorbis 包，{reason}");
+                    log::warn!("{}", lang::trf("client.audio.skip_corrupt_vorbis_package", &[format_args!("{reason}")]));
                     continue;
                 }
                 Err(err) => {
-                    log::warn!("Vorbis 解码中断，{err}");
+                    log::warn!("{}", lang::trf("client.audio.vorbis_decoded_aborted", &[format_args!("{err}")]));
                     return false;
                 }
             };

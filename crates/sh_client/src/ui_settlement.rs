@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{
     Align2, Color32, ColorImage, Context, Frame, Pos2, Rect, RichText, Sense, Stroke,
     TextureHandle, TextureOptions, Vec2,
@@ -25,10 +26,10 @@ const LOADING_BACKGROUNDS: [&str; 6] = [
 
 //从发布版提示中保留当前客户端已支持的操作。
 const LOADING_TIPS: [&str; 4] = [
-    "可以指定堆场接受哪些类型的物品。",
-    "放置物品或建筑前可以转向。旋转键可在设置的控制页调整。",
-    "种植丝草可以稳定获得纤维。",
-    "提供充足的食物，让居民安心生活。",
+    "ui.settlement.choose_which_kinds_items_stockpile",
+    "ui.settlement.rotate_objects_buildings_before_placing",
+    "ui.settlement.grow_silkweed_reliable_source_fiber",
+    "ui.settlement.keep_hearthlings_happy_steady_supply",
 ];
 
 mod options;
@@ -130,12 +131,12 @@ pub fn draw_settlement_screen(
                 ui.painter(),
                 stage.pos(30.0, 22.0),
                 Align2::LEFT_TOP,
-                "点击地图选择你的定居点",
+                lang::tr("ui.settlement.click_map_choose_settlement_site"),
                 stage.font(32.0),
                 Color32::from_rgb(0xff, 0xc0, 0x00),
                 (2.0 * s).max(1.0),
             );
-            if sh_green_button(ui, ctx, tex, assets, stage.rect(1686.0, 14.0, 206.0, 48.0), "返回主菜单", 19.0 * s, s).clicked() {
+            if sh_green_button(ui, ctx, tex, assets, stage.rect(1686.0, 14.0, 206.0, 48.0), lang::tr("ui.settlement.return_title"), 19.0 * s, s).clicked() {
                 ui_state.quit_request = Some(crate::ui_settings::QuitTarget::Menu);
                 actions.small_click = true;
             }
@@ -227,7 +228,7 @@ pub fn draw_settlement_screen(
                 ui.painter(),
                 Pos2::new(regen_r.left() + 186.0 * s, regen_r.center().y),
                 Align2::LEFT_CENTER,
-                "重新生成地图",
+                lang::tr("ui.settlement.regenerate_map"),
                 crate::ui_game_skin::control_font(35.0*s),
                 if regen_h > 0.3 { Color32::from_rgb(0xff, 0xe5, 0x35) } else { Color32::from_rgb(0xf5, 0xee, 0xd6) },
                 (1.6 * s).max(1.0),
@@ -245,7 +246,7 @@ pub fn draw_settlement_screen(
                 ui.painter(),
                 stage.pos(700.0, 972.0),
                 Align2::LEFT_CENTER,
-                "世界种子：",
+                lang::tr("ui.settlement.world_seed"),
                 crate::ui_game_skin::control_font(35.0*s),
                 Color32::from_rgb(0xf5, 0xee, 0xd6),
                 (1.4 * s).max(1.0),
@@ -276,7 +277,7 @@ pub fn draw_settlement_screen(
                 ui.painter(),
                 stage.pos(1264.0, 1005.0),
                 Align2::LEFT_CENTER,
-                "城镇名称：",
+                lang::tr("ui.settlement.town_name"),
                 stage.font(24.0),
                 Color32::from_rgb(0xf5, 0xee, 0xd6),
                 (1.4 * s).max(1.0),
@@ -292,7 +293,7 @@ pub fn draw_settlement_screen(
                 );
             });
 
-            if sh_green_button(ui, ctx, tex, assets, stage.rect(485.0, 944.0, 134.0, 52.0), "返回", 19.0 * s, s).clicked() {
+            if sh_green_button(ui, ctx, tex, assets, stage.rect(485.0, 944.0, 134.0, 52.0), lang::tr("ui.settlement.back"), 19.0 * s, s).clicked() {
                 actions.goto_loadout = true;
                 actions.closed_menu = true;
             }
@@ -306,7 +307,7 @@ pub fn draw_settlement_screen(
                 ui.painter(),
                 stage.pos(1482.5, 138.0),
                 Align2::CENTER_CENTER,
-                &format!("开局季节 · {}", assets.resources.biome_label(embark.biome)),
+                &lang::trf("ui.settlement.starting_season", &[format_args!("{}", assets.resources.biome_label(embark.biome))]),
                 crate::ui_game_skin::control_font(31.0 * s),
                 Color32::from_rgb(0xf5, 0xee, 0xd6),
                 (1.6 * s).max(1.0),
@@ -321,7 +322,7 @@ pub fn draw_settlement_screen(
                                     .map(|b| (b.season_config(seas).duration_days / 7).max(1) as u8)
                                     .unwrap_or_else(|| embark.biome.season_months(seas));
                                 let rec = if seas == def_season { "★" } else { "" };
-                                let label = format!("{}季({months}月{rec})", seas.label());
+                                let label = lang::trf("ui.settlement.month", &[format_args!("{}", seas.label()), format_args!("{months}"), format_args!("{rec}")]);
                                 let active = embark.starting_season == seas;
                                 let tip = biome_cfg
                                     .map(|b| b.season_config(seas).description.as_str())
@@ -383,24 +384,24 @@ pub fn draw_settlement_screen(
                 //3 行 4 格评级（按当前生态展示对应的林木、野生动物与矿脉特色说明）
                 let (veg_desc, wild_desc, min_desc) = match embark.biome.climate {
                     Climate::Desert => (
-                        "金合欢、仙人掌果与沙漠丝草，木材稀缺但绿洲珍贵。",
-                        "沙狐、沙鸡与荒漠羊群，可供诱捕与驯养。",
-                        "赤岩沙丘富含黏土、铜锡与各类矿脉，极利瑞亚陶艺。",
+                        lang::tr("ui.settlement.acacia_cactus_fruit_desert_silkweed"),
+                        lang::tr("ui.settlement.desert_foxes_sandgrouse_sheep_available"),
+                        lang::tr("ui.settlement.red_dunes_rich_clay_copper"),
                     ),
                     Climate::Arctic => (
-                        "极地冷杉、松林与耐寒灌木，严冬需提前储备木材。",
-                        "雪鹿、白兔与极地狐群，可供北境猎手弓箭射猎。",
-                        "玄武岩雪峰蕴藏丰厚石料与铁矿，极利石匠筑城。",
+                        lang::tr("ui.settlement.stockpile_wood_firs_pines_hardy"),
+                        lang::tr("ui.settlement.snow_deer_hares_arctic_foxes"),
+                        lang::tr("ui.settlement.snowy_basalt_peaks_offer_plenty"),
                     ),
                     Climate::Temperate => (
-                        "用于砍伐原木、采集浆果与丝绸草。",
-                        "丰茂的草场与水域吸引野生动物栖息。",
-                        "阶梯丘陵与层岩山体蕴藏石料与矿石。",
+                        lang::tr("ui.settlement.harvest_trees_logs_gather_berries"),
+                        lang::tr("ui.settlement.lush_meadows_waterways_attract_wildlife"),
+                        lang::tr("ui.settlement.terraced_hills_layered_mountains_hold"),
                     ),
                 };
                 let rows = [
                     (
-                        "树木与植物",
+                        lang::tr("ui.settlement.trees_plants"),
                         r.veg_word(),
                         veg_desc,
                         r.vegetation,
@@ -408,7 +409,7 @@ pub fn draw_settlement_screen(
                         "stonehearth/ui/shell/select_settlement/images/veg_empty.png",
                     ),
                     (
-                        "野生动物",
+                        lang::tr("ui.settlement.wildlife"),
                         r.wildlife_word(),
                         wild_desc,
                         r.wildlife,
@@ -416,7 +417,7 @@ pub fn draw_settlement_screen(
                         "stonehearth/ui/shell/select_settlement/images/wildlife_empty.png",
                     ),
                     (
-                        "矿产与石脉",
+                        lang::tr("ui.settlement.minerals_stone"),
                         r.mineral_word(),
                         min_desc,
                         r.minerals,
@@ -470,13 +471,10 @@ pub fn draw_settlement_screen(
                 );
                 sh_clipped_child(ui, sum_r, |ui| {
                     ui.label(
-                        RichText::new(format!(
-                            "{} · {} · {} 人 · 地势平整 {}/5",
-                            embark.kingdom_name(&assets.vanilla),
-                            assets.resources.biome_label(embark.biome),
-                            embark.colony_scale,
-                            r.flat_score
-                        ))
+                        RichText::new(lang::trf("ui.settlement.hearthlings_flatness", &[format_args!("{}", embark.kingdom_name(&assets.vanilla)),
+                                format_args!("{}", assets.resources.biome_label(embark.biome)),
+                                format_args!("{}", embark.colony_scale),
+                                format_args!("{}", r.flat_score)]))
                         .size(stage.px(16.5))
                         .color(Color32::from_rgb(64, 48, 22)),
                     );
@@ -499,7 +497,7 @@ pub fn draw_settlement_screen(
                     tex,
                     assets,
                     Rect::from_min_size(tip_rect.min + Vec2::new(16.0 * s, 16.0 * s), Vec2::new(tip_w - 32.0 * s, 54.0 * s)),
-                    &format!("在此定居 · {}", embark.game_mode.label()),
+                    &lang::trf("ui.settlement.settle_here", &[format_args!("{}", embark.game_mode.label())]),
                     24.0 * s,
                     s,
                     true,
@@ -514,7 +512,7 @@ pub fn draw_settlement_screen(
                     tex,
                     assets,
                     Rect::from_min_size(tip_rect.min + Vec2::new(16.0 * s, 80.0 * s), Vec2::new(tip_w - 32.0 * s, 46.0 * s)),
-                    "取消选址",
+                    lang::tr("ui.settlement.cancel"),
                     21.0 * s,
                     s,
                     true,
@@ -579,6 +577,6 @@ pub(crate) fn loading_page(ctx: &Context, progress: f32, stage_text: &str, detai
             text.galley(pos, galley, Color32::WHITE);
         }
         paint_outlined_text(p, screen.center_bottom()-egui::vec2(0.0,70.0*s), Align2::CENTER_BOTTOM,
-            LOADING_TIPS[bg_seed % LOADING_TIPS.len()], stage.font(22.0), Color32::WHITE, 1.5*s);
+            lang::tr(LOADING_TIPS[bg_seed % LOADING_TIPS.len()]), stage.font(22.0), Color32::WHITE, 1.5*s);
     });
 }

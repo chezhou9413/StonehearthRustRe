@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::BTreeMap;
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
@@ -15,7 +16,7 @@ impl PortraitRenderer {
         let mut placements = BTreeMap::new();
         for f in &bp.fixtures {
             let Some(entry) = assets.catalog.get(&f.uri) else {
-                log::warn!("模板 {} 的配件未收录在目录中 {}", bp.display_name, f.uri);
+                log::warn!("{}", lang::trf("client.portrait_renderer.templates_parts_were_included_directory", &[format_args!("{}", bp.display_name), format_args!("{}", f.uri)]));
                 continue;
             };
             if let Some(spec) = entry.resource_id.and_then(|id| assets.resources.get(id).meta.furniture.as_ref()) {
@@ -39,7 +40,7 @@ impl PortraitRenderer {
                 Ok(mesh) => {
                     for model in instances { self.blueprint_faces(&mesh, view * model); }
                 }
-                Err(e) => log::warn!("模板 {} 的配件 {uri} 无法生成预览，{e}", bp.display_name),
+                Err(e) => log::warn!("{}", lang::trf("client.portrait_renderer.could_preview_fixture_template", &[format_args!("{}", bp.display_name), format_args!("{uri}"), format_args!("{e}")])),
             }
         }
         let image = ColorImage::from_rgba_unmultiplied([PORTRAIT_W, PORTRAIT_H], &self.rgba_buf);

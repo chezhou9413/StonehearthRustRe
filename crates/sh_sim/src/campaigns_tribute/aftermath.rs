@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use serde::{Deserialize, Serialize};
 use sh_assets::i18n::{resolve_text, t};
 
@@ -29,7 +30,7 @@ impl GameWorld {
     //提前保存角色名，避免酋长从世界移除后遗言中出现未替换的语言占位符。
     pub(super) fn remember_chief(&mut self, owner: u8, id: u32) {
         let boss = self.hostiles.iter().find(|h| h.camp_id == Some(id) && h.kind == MonsterKind::GoblinChieftain)
-            .expect("掠夺营地驻军包含酋长");
+            .expect_text("sim.campaigns_tribute.looting_camp_includes_sheiks");
         let story = &mut self.towns[owner as usize].story.tribute.aftermath;
         story.speaker = boss.custom_name.clone().unwrap_or_else(|| boss.kind.label().to_owned());
         story.camp = Some(boss.pos);

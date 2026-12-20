@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::BTreeMap;
 
 use glam::Vec3;
@@ -25,7 +26,7 @@ impl GameWorld {
     //全员完成本轮索敌后再找接应者。只登记正在迎战的队员，打猎和支援本身不会招来其他人。
     pub(super) fn join_party_combat(&mut self, available: &[usize], truce: &[u32], dt: f32) {
         if available.is_empty() { return; }
-        let rules = self.resources.vanilla.as_ref().expect("战斗支援需要职业规则").constants.battle;
+        let rules = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.combat_support_requires_professional_rules").constants.battle;
         let mut engaged = BTreeMap::<_, Vec<(u32, Vec3)>>::new();
         for ally in &self.citizens {
             let (Some(party), Some(enemy)) = (ally.party, ally.fighting_monster()) else { continue };

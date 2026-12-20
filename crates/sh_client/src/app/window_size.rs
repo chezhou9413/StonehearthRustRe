@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::mem::size_of;
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
@@ -24,7 +25,7 @@ pub(super) fn fit_work_area(window: &Window) {
     };
     //句柄来自窗口当前显示器，系统写入的结构长度由 cbSize 指定。
     if unsafe { GetMonitorInfoW(monitor.hmonitor(), &mut info) } == 0 {
-        log::warn!("读取显示器工作区失败：{}", std::io::Error::last_os_error());
+        log::warn!("{}", lang::trf("client.app.failed_read_monitor_workspace", &[format_args!("{}", std::io::Error::last_os_error())]));
         return;
     }
     let work = info.rcWork;

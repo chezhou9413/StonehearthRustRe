@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::{BulletinKind, GameWorld, MonsterKind};
 use sh_assets::vanilla::kingdoms::encounters::{Unit, Wave};
 
@@ -69,7 +70,7 @@ impl GameWorld {
         let wave_id = self.spawn_town_squad(Some(owner), origin, &squad, squad.len());
         let gm = &mut self.towns[owner as usize].story.gm;
         for (h, (m, rank)) in self.hostiles[start..].iter_mut().zip(members) {
-            h.custom_name = m.label.clone();
+            h.custom_name = m.label.as_deref().map(lang::resolve_text);
             if let Some(hp) = m.health_per_citizen {
                 h.max_hp = f32::from(hp) * level as f32;
                 h.hp = h.max_hp;
@@ -91,8 +92,8 @@ impl GameWorld {
         if self.town(owner).story.gm.glory_offer.is_some() { return true; }
         let waves = k.glory_waves.clone();
         let Some(index) = self.pick_wave(&waves, u32::from(level)) else { return true };
-        let id = self.push_bulletin_for(owner, BulletinKind::Quest, format!("勇士炉火 · 第 {level} 级挑战"),
-            waves[index].title.clone(), None, vec!["迎战".into(), "稍后再说".into()]);
+        let id = self.push_bulletin_for(owner, BulletinKind::Quest, lang::message("sim.gm.fire_warriors_i_don_t", &[format_args!("{level}")]),
+            waves[index].title.clone(), None, vec!["i18n(sim.gm.fight)".into(), "i18n(sim.gm.we_ll_talk_later)".into()]);
         self.town_mut(owner).story.gm.glory_offer = Some((id, index));
         true
     }
@@ -106,8 +107,8 @@ impl GameWorld {
         if answer != 0 || city.tier2_hearth != Some(2) || city.glory_wave.is_some() { return true; }
         let level = u32::from(city.glory_level);
         let Some((_, pos)) = self.town_arrival(owner) else {
-            self.push_bulletin_for(owner, BulletinKind::Info, "炉火周围没有空地".into(),
-                "请在炉火附近留出挑战者的站位。".into(), None, Vec::new());
+            self.push_bulletin_for(owner, BulletinKind::Info, "i18n(sim.gm.s_open_space_around_fire)".into(),
+                "i18n(sim.gm.make_room_challenger_near_fire)".into(), None, Vec::new());
             return true;
         };
         let spec = self.kingdom_profile(owner).unwrap().glory_waves[slot].clone();

@@ -1,3 +1,4 @@
+use crate::i18n::ExpectText as _;
 use crate::{AssetPaths, error::Result, mod_manager::{DiscoveredMod, discover_base}, vfs::MountedPack};
 use std::time::Instant;
 
@@ -17,7 +18,7 @@ impl BasePack {
 
     //启动阶段只允许从主包读取画卷和字体。
     pub fn media(&self, path: &str) -> Result<Vec<u8>> {
-        self.pack.read_rel_bytes(path.strip_prefix("stonehearth/").expect("启动资源应来自主包"))
+        self.pack.read_rel_bytes(path.strip_prefix("stonehearth/").expect_text("assets.loading.start_up_resources_should_come"))
     }
 }
 

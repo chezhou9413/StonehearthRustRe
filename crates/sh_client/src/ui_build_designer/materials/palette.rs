@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use crate::ui_build_designer::{card_clicked, list_text};
 use crate::ui_build_templates::{ICON_SEARCH, paper_search};
@@ -53,7 +54,7 @@ pub(super) fn search(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, 
     let header = palette.with_max_y(palette.top() + 28.0);
     let field = header.with_max_x(header.right() - 76.0);
     *palette = palette.with_min_y(header.bottom() + 8.0);
-    let (_, step) = paper_search(ui, tex, assets, field, query, "画刷名或色号", ICON_SEARCH, BuildDrawer::Materials);
+    let (_, step) = paper_search(ui, tex, assets, field, query, lang::tr("ui.build_designer.draw_name_colour_number"), ICON_SEARCH, BuildDrawer::Materials);
     let text = query.trim().to_lowercase();
     let result = (!text.is_empty()).then(|| Matches::find(ui, assets, tab, current, sample, &text));
     let total = assets.brushes.palette(tab.kind(), filter).len() + usize::from(current == filter && sample.is_some());
@@ -92,9 +93,9 @@ pub(super) fn card(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, st
             ui.label(format!("#{r:02X}{g:02X}{blue:02X}"));
         }
         let rule = assets.resources.building_resource(filter);
-        ui.label(format!("{} · 每件可建 {} 格", rule.name, rule.stacks));
+        ui.label(lang::trf("ui.build_designer.each_them_built_blocks", &[format_args!("{}", rule.name), format_args!("{}", rule.stacks)]));
         ui.label(resource_bar::stock_text(stock, filter, rule.stacks));
-        if selected { ui.weak("当前选中"); }
+        if selected { ui.weak(lang::tr("ui.build_designer.current_selection")); }
     });
     card_clicked(&response, scrolled)
 }

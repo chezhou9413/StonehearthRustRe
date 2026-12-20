@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::audio::SfxKind;
 use crate::ui::{ToolMode, UiActions, UiState};
 use crate::ui_assets::UiTextures;
@@ -192,7 +193,7 @@ pub fn draw_furniture_catalog_window(
     let win_width = WIDTH.min((screen.width() - 20.0).max(240.0));
     let max_height = (screen.height() - 20.0).max(MIN_HEIGHT);
     let win_height = (screen.height() - 170.0).clamp(MIN_HEIGHT, max_height);
-    let title = t_or("stonehearth.ui.game.build_mode.place_item.title", "放置物品");
+    let title = t_or("stonehearth.ui.game.build_mode.place_item.title", lang::tr("ui.build.placement_items"));
     game_window(ctx, tex, assets, "stonehearth_furniture_catalog", title, vec2(win_width, win_height),
         WindowPosition::Fixed(pos2(screen.left() + 10.0, screen.top() + 10.0)), &mut open, |ui, tex| {
             let god = state.dev_god_mode;
@@ -208,13 +209,13 @@ pub fn draw_furniture_catalog_window(
                 let clear_w = 30.0_f32.min((ui.available_width() - gap).max(1.0) * 0.4).max(1.0);
                 let edit_w = (ui.available_width() - clear_w - gap).max(1.0);
                 let hint = if let CatalogFilter::Workbench(id) = catalog_filter {
-                    format!("仅看{}与等效工位", world.resources.get(id).display_name)
+                    lang::trf("ui.build.just_looking_equivalent_position", &[format_args!("{}", world.resources.get(id).display_name)])
                 } else if god {
-                    "搜索免费放置的物品".to_owned()
+                    lang::tr("ui.build.search_free_items").to_owned()
                 } else if catalog_filter == CatalogFilter::Craftable {
-                    "搜索缺货的可制作配方".to_owned()
+                    lang::tr("ui.build.search_available_recipes_missing_goods").to_owned()
                 } else {
-                    "搜索库存或制作配方".to_owned()
+                    lang::tr("ui.build.search_inventory_make_formulae").to_owned()
                 };
                 let search_id = ui.id().with("placement_search");
                 if ui.memory(|m| m.top_modal_layer().is_none() && m.focused().is_none_or(|id| id == search_id)) {
@@ -226,8 +227,8 @@ pub fn draw_furniture_catalog_window(
                         .id(search_id)
                         .desired_width(edit_w)
                         .hint_text(hint),
-                ).on_hover_text("Ctrl+F 搜索");
-                let clear = ui.add_sized(vec2(clear_w, 30.0), egui::Button::new("×")).on_hover_text("清空搜索与工位筛选").clicked();
+                ).on_hover_text(lang::tr("ui.build.ctrl_f_search"));
+                let clear = ui.add_sized(vec2(clear_w, 30.0), egui::Button::new("×")).on_hover_text(lang::tr("ui.build.empty_search_workspace_filter")).clicked();
                 if clear {
                     state.furniture_search.clear();
                     egui::TextEdit::store_state(ui.ctx(), search_id, Default::default());
@@ -246,8 +247,8 @@ pub fn draw_furniture_catalog_window(
                     let gap = ui.spacing().item_spacing.x;
                     let btn_width = ((ui.available_width() - gap) * 0.5).floor().max(1.0);
                     let size = vec2(btn_width, 32.0);
-                    let stock_btn = skin_button(ui, tex, assets, "库存", size, catalog_filter != CatalogFilter::Craftable)
-                        .on_hover_text("显示当前可放置的库存物品，搜索时也可查找缺货配方");
+                    let stock_btn = skin_button(ui, tex, assets, lang::tr("ui.build.inventory"), size, catalog_filter != CatalogFilter::Craftable)
+                        .on_hover_text(lang::tr("ui.build.displays_currently_available_inventory_items"));
                     hover_sound(&stock_btn, actions);
                     stock_rect = Some(stock_btn.rect);
                     if stock_btn.clicked() && catalog_filter != CatalogFilter::Stock {
@@ -255,8 +256,8 @@ pub fn draw_furniture_catalog_window(
                         ui.ctx().data_mut(|data| data.insert_temp(filter_id, catalog_filter));
                         actions.small_click = true;
                     }
-                    let craft_btn = skin_button(ui, tex, assets, "可制作", size, catalog_filter == CatalogFilter::Craftable)
-                        .on_hover_text("浏览暂无库存的可制作配方，点选后进入工坊查看补单");
+                    let craft_btn = skin_button(ui, tex, assets, lang::tr("ui.build.craftable"), size, catalog_filter == CatalogFilter::Craftable)
+                        .on_hover_text(lang::tr("ui.build.browse_available_formulas_stock_click"));
                     hover_sound(&craft_btn, actions);
                     if craft_btn.clicked() && catalog_filter != CatalogFilter::Craftable {
                         catalog_filter = CatalogFilter::Craftable;
@@ -271,12 +272,12 @@ pub fn draw_furniture_catalog_window(
                 .any(|s| s.entry.uri == world.tutorial_bench() && s.count > 0);
             if teach && !has_bench {
                 if let Some(rect) = stock_rect.filter(|_| catalog_filter != CatalogFilter::Stock) {
-                    crate::ui_tutorial::highlight(ui, rect, "切回库存", "在库存中查找木匠工作台。", 80.0);
+                    crate::ui_tutorial::highlight(ui, rect, lang::tr("ui.build.cut_back_inventory"), lang::tr("ui.build.find_carpenter_workshops_inventory"), 80.0);
                 } else if !query.is_empty() {
-                    crate::ui_tutorial::highlight(ui, search.response.rect, "清空搜索框", "在库存中查找木匠工作台。", 80.0);
+                    crate::ui_tutorial::highlight(ui, search.response.rect, lang::tr("ui.build.empty_search_box"), lang::tr("ui.build.find_carpenter_workshops_inventory"), 80.0);
                 }
             }
-            if ordered { ui.label("木匠工作台已下单，由勾选“建造”的居民取件安装。"); }
+            if ordered { ui.label(lang::tr("ui.build.carpenter_workstations_have_placed_list")); }
             ui.add_space(6.0);
             //先扣除凹槽边距，再按可用宽度分配列数和格宽。
             const HEADER_H: f32 = 32.0;
@@ -339,13 +340,13 @@ pub fn draw_furniture_catalog_window(
                     if sections.is_empty() {
                         if !ordered || !query.is_empty() || catalog_filter == CatalogFilter::Craftable {
                             let empty_text = if !query.is_empty() {
-                                "没有匹配的物品"
+                                lang::tr("ui.build.matching_items")
                             } else if matches!(catalog_filter, CatalogFilter::Workbench(_)) {
-                                "可用工位已安排摆放或被领走。点击库存返回全部物品。"
+                                lang::tr("ui.build.available_places_set_up_taken")
                             } else if catalog_filter == CatalogFilter::Craftable {
-                                "暂无缺货的可制作物品"
+                                lang::tr("ui.build.productionable_items_available")
                             } else {
-                                "暂无可放置的成品。可切换到「可制作」或输入物品名查找配方。"
+                                lang::tr("ui.build.unplaceable_finished_product_switch_makeable")
                             };
                             ui.weak(empty_text);
                         }
@@ -373,9 +374,9 @@ pub fn draw_furniture_catalog_window(
                                 Color32::WHITE,
                             );
                             if can_fold {
-                                let hint = if rows == 0 { "展开" } else { "折叠" };
+                                let hint = if rows == 0 { lang::tr("ui.build.expand") } else { lang::tr("ui.build.collapse") };
                                 let hit = hit.on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .on_hover_text(format!("点击{hint}「{title}」"));
+                                    .on_hover_text(lang::trf("ui.build.click", &[format_args!("{hint}"), format_args!("{title}")]));
                                 if crate::ui_build_designer::card_clicked(&hit, scrolled) {
                                     ui.data_mut(|d| d.insert_temp(fold_id(key), rows != 0));
                                     actions.small_click = true;
@@ -452,14 +453,14 @@ impl Slot<'_> {
             item::badge(ui, tex, assets, Rect::from_min_size(rect.min + vec2(2.0, 2.0), Vec2::splat(badge_size)), self.quality);
         }
         if self.recipe.is_some() {
-            skin::fitted_caption(ui, label_rect, Align2::RIGHT_BOTTOM, "制作", 15.0, 11.0, Color32::GOLD);
+            skin::fitted_caption(ui, label_rect, Align2::RIGHT_BOTTOM, lang::tr("ui.build.craft"), 15.0, 11.0, Color32::GOLD);
         } else if full {
-            skin::fitted_caption(ui, label_rect, Align2::RIGHT_BOTTOM, "已达上限", 14.0, 10.0, Color32::LIGHT_RED);
+            skin::fitted_caption(ui, label_rect, Align2::RIGHT_BOTTOM, lang::tr("ui.build.reached_ceiling"), 14.0, 10.0, Color32::LIGHT_RED);
         } else if self.count > 0 {
             skin::fitted_caption(ui, label_rect, Align2::RIGHT_BOTTOM, &self.count.to_string(), 16.0, 11.0, Color32::WHITE);
         }
         if teach && entry.uri == world.tutorial_bench() && self.count > 0 {
-            crate::ui_tutorial::highlight(ui, rect, "选择木匠工作台", "选中后点击空地安排摆放。", 80.0);
+            crate::ui_tutorial::highlight(ui, rect, lang::tr("ui.build.select_carpenter_workspace"), lang::tr("ui.build.click_space_arrangement_set_after"), 80.0);
         }
         hover_sound(&resp, actions);
         let cursor = if full { egui::CursorIcon::NotAllowed } else { egui::CursorIcon::PointingHand };
@@ -468,40 +469,40 @@ impl Slot<'_> {
             if let Some(spec) = entry.resource_id.and_then(|id| world.resources.get(id).meta.golem) {
                 ui.label(spec.job.description());
                 if let Some((used, max)) = self.slots {
-                    ui.label(format!("魔像名额 {used}/{max}，含等待安装的魔像"));
+                    ui.label(lang::trf("ui.build.elm_zone_s_statue_waiting", &[format_args!("{used}"), format_args!("{max}")]));
                 } else {
-                    ui.label("不占用地术师的魔像名额");
+                    ui.label(lang::tr("ui.build.i_don_t_want_take"));
                 }
             }
             let gizmo = entry.resource_id.and_then(|id| world.resources.get(id).meta.siege_slot());
             if let (Some(spec), Some((used, max))) = (gizmo, self.slots) {
-                let kind = if spec.is_turret { "炮台" } else { "陷阱" };
-                let prefix = if spec.disposable_limit.is_some() { "一次性" } else { "" };
-                ui.label(format!("{prefix}{kind}名额 {used}/{max}，含待安装物品和已开工的建筑配件"));
-                ui.weak("搬迁不额外占用名额");
+                let kind = if spec.is_turret { lang::tr("ui.build.artillery") } else { lang::tr("ui.build.traps") };
+                let prefix = if spec.disposable_limit.is_some() { lang::tr("ui.build.one_time") } else { "" };
+                ui.label(lang::trf("ui.build.numbers_contains_items_installed_construction", &[format_args!("{prefix}"), format_args!("{kind}"), format_args!("{used}"), format_args!("{max}")]));
+                ui.weak(lang::tr("ui.build.additional_space_relocation"));
             }
             if full {
-                ui.label(format!("库存 {} 件", self.count));
+                ui.label(lang::trf("ui.build.inventory_items", &[format_args!("{}", self.count)]));
                 let hint = match gizmo {
-                    Some(spec) if spec.disposable_limit.is_some() => "收起同类一次性机关可释放名额",
-                    Some(spec) if spec.is_turret => "收起现有炮台，或通过工程师增加名额",
-                    Some(_) => "收起现有陷阱，或通过工程师和捕兽者增加名额",
-                    None => "收起其他魔像或提升地术师等级后可部署",
+                    Some(spec) if spec.disposable_limit.is_some() => lang::tr("ui.build.quotas_released_same_type_body"),
+                    Some(spec) if spec.is_turret => lang::tr("ui.build.collect_existing_cannons_increase_number"),
+                    Some(_) => lang::tr("ui.build.build_up_existing_traps_increase"),
+                    None => lang::tr("ui.build.they_deployed_when_they_gather"),
                 };
                 ui.colored_label(Color32::LIGHT_RED, hint);
                 return;
             }
             if let Some(recipe) = self.recipe {
-                ui.label(format!("暂无库存，点击打开{}的「{}」配方", recipe.job.localized_label(), recipe.name));
+                ui.label(lang::trf("ui.build.s_inventory_click_open_s", &[format_args!("{}", recipe.job.localized_label()), format_args!("{}", recipe.name)]));
             } else if state.dev_god_mode {
-                ui.label("开发者模式，点击后立即摆放");
+                ui.label(lang::tr("ui.build.developer_mode_set_immediately_after"));
             } else {
-                ui.label(format!("{}品质　可放置 {} 件", self.quality.label(), self.count));
+                ui.label(lang::trf("ui.build.quality_setable_items", &[format_args!("{}", self.quality.label()), format_args!("{}", self.count)]));
                 if let Some(id) = entry.resource_id {
                     let appeal = self.quality.placed_appeal(&world.resources, id, world.town(world.viewer).plant_appeal_mult());
-                    if appeal != 0.0 { ui.label(format!("美观度 {appeal:+}")); }
+                    if appeal != 0.0 { ui.label(lang::trf("ui.build.appeal", &[format_args!("{appeal:+}")])); }
                 }
-                ui.weak("点击选择，右键结束连续摆放");
+                ui.weak(lang::tr("ui.build.click_choose_right_click_end"));
             }
         });
         if full || !crate::ui_build_designer::card_clicked(&response, scrolled) { return; }

@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::Catalog;
 use crate::{defs::ResourceCatalog, palette::Season, vfs::ModVfs};
 use serde::{Deserialize, Serialize};
@@ -156,7 +157,7 @@ impl Festival {
             || self.scroll.as_ref().is_some_and(|key| resources.find(key).is_none_or(|id| !catalog.scrolls.contains_key(&id)))
             || self.arrival.as_ref().is_some_and(|a| a.stock.as_ref().is_some_and(|key| !exists(key))
                 || a.hours.is_some_and(|[lo, hi]| lo > hi || hi > 23) || a.jobs.iter().any(|(key, level)| key.is_empty() || *level == 0)) {
-            return Err(format!("{} 的节庆入口、等级或卷轴无效", self.id));
+            return Err(lang::trf("assets.encounters.festivities_classes_scrolls_valid", &[format_args!("{}", self.id)]));
         }
         for (name, stage) in &self.stages {
             let ok = match stage {
@@ -197,7 +198,7 @@ impl Festival {
                 Stage::Weather => self.season.is_some(),
                 Stage::Depart | Stage::Close => true,
             };
-            if !ok { return Err(format!("节庆 {} 的节点 {name} 缺少后继、物品、模型或参数无效", self.id)); }
+            if !ok { return Err(lang::trf("assets.encounters.s_festival_node_ineffective_absence", &[format_args!("{}", self.id), format_args!("{name}")])); }
         }
         Ok(())
     }

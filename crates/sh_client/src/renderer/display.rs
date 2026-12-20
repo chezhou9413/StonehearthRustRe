@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::VulkanRenderer;
 use std::sync::Arc;
 use winit::window::Window;
@@ -23,18 +24,18 @@ impl Display {
 
         let surface = instance
             .create_surface(window)
-            .map_err(|e| format!("创建 Vulkan 窗口表面失败: {e}"))?;
+            .map_err(|e| lang::trf("client.renderer.failed_create_vulkan_window_surface", &[format_args!("{e}")]))?;
 
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
         }))
-        .ok_or_else(|| "未检测到可用的 Vulkan 显卡适配器，请确认已安装最新 Vulkan 驱动".to_string())?;
+        .ok_or_else(|| lang::tr("client.renderer.vulkan_graphiccard_adapter_available_detected").to_string())?;
 
         let info = adapter.get_info();
         if info.backend != wgpu::Backend::Vulkan {
-            return Err(format!("预期使用 Vulkan 后端，实际返回 {:?}", info.backend));
+            return Err(lang::trf("client.renderer.expected_use_vulkan_backend_actually", &[format_args!("{:?}", info.backend)]));
         }
 
         let (device, queue) = pollster::block_on(adapter.request_device(
@@ -46,7 +47,7 @@ impl Display {
             },
             None,
         ))
-        .map_err(|e| format!("请求 Vulkan 逻辑设备失败: {e}"))?;
+        .map_err(|e| lang::trf("client.renderer.request_vulkan_logic_device_failed", &[format_args!("{e}")]))?;
 
         let caps = surface.get_capabilities(&adapter);
         let output_format = caps
@@ -97,7 +98,7 @@ pub(crate) struct UiSurface<'a> {
 impl UiSurface<'_> {
     //先同步纹理，再取得可绘制的帧。
     pub(super) fn begin(&mut self, egui_output: &egui::FullOutput) -> Result<wgpu::SurfaceTexture, wgpu::SurfaceError> {
-        let _timing = sh_assets::profile::subsystem("等待交换链", concat!(module_path!(), "::begin"));
+        let _timing = sh_assets::profile::subsystem("client.renderer.waiting_exchange_chain", concat!(module_path!(), "::begin"));
         //最小化、切屏或重建交换链时，字体和页面贴图的增量仍需上传，否则后续帧不会重发。
         for (id, delta) in &egui_output.textures_delta.set {
             self.egui_renderer.update_texture(self.device, self.queue, *id, delta);
@@ -119,11 +120,11 @@ impl UiSurface<'_> {
         let frame = match self.begin(&output) {
             Ok(frame) => frame,
             Err(err @ (wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Timeout)) => {
-                log::warn!("加载画面无法取得显示帧，重新配置交换链，{err}");
+                log::warn!("{}", lang::trf("client.renderer.loading_image_could_get_frames", &[format_args!("{err}")]));
                 self.surface.configure(self.device, self.config);
                 return;
             }
-            Err(e) => { log::error!("加载界面绘制失败，{e}"); return; }
+            Err(e) => { log::error!("{}", lang::trf("client.renderer.loading_interface_drawing_failed", &[format_args!("{e}")])); return; }
         };
         let view = frame.texture.create_view(&Default::default());
         let encoder = self.device.create_command_encoder(&Default::default());
@@ -133,7 +134,7 @@ impl UiSurface<'_> {
     //主场景已经绘制时保留底图，启动画面直接清屏。
     pub(super) fn present(self, egui_ctx: &egui::Context, egui_output: egui::FullOutput,
         mut encoder: wgpu::CommandEncoder, frame_tex: wgpu::SurfaceTexture, color_view: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) {
-        let _timing = sh_assets::profile::subsystem("界面绘制与呈现", concat!(module_path!(), "::present"));
+        let _timing = sh_assets::profile::subsystem("client.renderer.interface_drawing_presentation", concat!(module_path!(), "::present"));
         //文字、裁剪区和绘制顶点都沿用该帧布局采用的像素密度。
         let pixels_per_point = egui_output.pixels_per_point;
         let tris = egui_ctx.tessellate(egui_output.shapes, pixels_per_point);

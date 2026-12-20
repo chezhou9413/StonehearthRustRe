@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::ui::{ManagementPanel, ToolMode, UiActions, UiState};
 use crate::ui_menu::{Command, activate};
 use crate::ui_workshop::WorkshopTarget;
@@ -18,9 +19,9 @@ impl Link {
     //按钮简短说明下一步会打开的内容。
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Staff => "查看居民与工作分配",
-            Self::Stock => "查看城镇库存",
-            Self::Feed(..) => "预览全城同类饲料备料",
+            Self::Staff => lang::tr("ui.animal_zones.checking_hearthlings_job_assignments"),
+            Self::Stock => lang::tr("ui.animal_zones.check_town_inventory"),
+            Self::Feed(..) => lang::tr("ui.animal_zones.preview_city_s_own_kind"),
             Self::Locate(label, _) | Self::Worker(label, ..) | Self::Workshop(label, _) => label,
         }
     }
@@ -66,14 +67,14 @@ fn feed_order(world: &GameWorld, p: &PastureZone, feed: ResourceId, bags: u32) -
         if bags > 0 { Link::Feed(target, p.id) } else { Link::Workshop(label, target) }
     };
     if let Some(target) = WorkshopTarget::existing(world, owner, |r| r.net_output(feed) > 0) {
-        return Some(link("查看饲料工单", target));
+        return Some(link(lang::tr("ui.animal_zones.check_feed_bill"), target));
     }
     let rec = world.workshop_producers(owner, feed).filter(|r| r.net_output(feed) > 0)
         .min_by_key(|r| {
             let (staff, level) = world.job_staff_stats(owner, r.job);
             (staff == 0 || level < r.min_level, r.min_level, std::cmp::Reverse(r.net_output(feed)))
         })?;
-    Some(link("查看饲料配方", WorkshopTarget::product(rec, feed, bags.max(1))))
+    Some(link(lang::tr("ui.animal_zones.view_feed_formulations"), WorkshopTarget::product(rec, feed, bags.max(1))))
 }
 
 //同一块区域短时共用通路诊断，实际派工不依赖界面缓存。
@@ -91,16 +92,16 @@ fn cached<T: Copy + Send + Sync + 'static>(ctx: &egui::Context, world: &GameWorl
 
 //饲料堆按份，工坊和库存按袋。只把已经领取或正在领取的本栏任务计为在途。
 pub(super) fn feeding(ctx: &egui::Context, world: &GameWorld, p: &PastureZone) -> (String, Option<Link>) {
-    let Some(def) = p.definition(&world.resources) else { return ("选择畜种可查看饲料需求".into(), None) };
-    let Some(feed) = def.feed_resource else { return ("没有可用的饲料定义".into(), None) };
+    let Some(def) = p.definition(&world.resources) else { return (lang::tr("ui.animal_zones.select_animal_see_feed_needs").into(), None) };
+    let Some(feed) = def.feed_resource else { return (lang::tr("ui.animal_zones.feed_definition_available").into(), None) };
     let name = &world.resources.get(feed).display_name;
     if let Some((worker, task)) = world.citizens.iter().filter(|c| c.owner == p.owner).find_map(|c| match c.task {
-        CitizenTask::AnimalWork(w) if w.fetching_feed_for(p.id) => Some((c, "领料中")),
-        CitizenTask::TendPasture { pasture_id, .. } if pasture_id == p.id => Some((c, "送料中")),
+        CitizenTask::AnimalWork(w) if w.fetching_feed_for(p.id) => Some((c, lang::tr("ui.animal_zones.lead"))),
+        CitizenTask::TendPasture { pasture_id, .. } if pasture_id == p.id => Some((c, lang::tr("ui.animal_zones.delivery"))),
         _ => None,
     }) {
         let step = worker.animal_progress(world).map_or_else(String::new, |p| format!(" {:.0}%", p * 100.0));
-        return (format!("{name} · {}{task}{step}", worker.name), Some(Link::Worker("定位牧羊人", worker.pos, worker.id)));
+        return (format!("{name} · {}{task}{step}", worker.name), Some(Link::Worker(lang::tr("ui.animal_zones.find_shepherd"), worker.pos, worker.id)));
     }
     let town = world.town(p.owner);
     let animals = world.livestock.iter().filter(|a| a.pasture_id == p.id);
@@ -110,44 +111,47 @@ pub(super) fn feeding(ctx: &egui::Context, world: &GameWorld, p: &PastureZone) -
         hungry, town.town_alert, town.work_enabled.job));
     let access = cached(ctx, world, key, || world.feed_access(p, feed));
     if let Some(pos) = access.blocked_animal.filter(|_| access.workers > 0) {
-        return ("牧羊人到不了缺料的牲畜身边".into(), Some(Link::Locate("定位被隔开的牲畜", pos)));
+        return (lang::tr("ui.animal_zones.shepherds_t_reach_animals_missing").into(), Some(Link::Locate(lang::tr("ui.animal_zones.we_ll_locate_isolated_animals"), pos)));
     }
-    if town.town_alert { return ("城镇警戒中，牧羊人暂停接单".into(), None); }
+    if town.town_alert { return (lang::tr("ui.animal_zones.shepherds_suspending_their_orders").into(), None); }
     if !town.work_enabled.job || access.workers == 0 {
-        return ("没有可接单的牧羊人，请检查职业和工作开关".into(), Some(Link::Staff));
+        return (lang::tr("ui.animal_zones.shepherds_take_order_check_professional").into(), Some(Link::Staff));
     }
     let stock = access.stock;
     if access.needs_delivery && access.reachable == 0 && stock > 0 {
         let center = |cell: glam::IVec3| cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
         if let Some(cell) = access.retry {
-            return (format!("{name} · 取料寻路失败，稍后重试"), Some(Link::Locate("定位取料点", center(cell))));
+            return (lang::trf("ui.animal_zones.we_ll_try_again_later_2", &[format_args!("{name}")]), Some(Link::Locate(lang::tr("ui.animal_zones.position_material_points"), center(cell))));
         }
         if let Some(cell) = access.blocked_supply {
-            return (format!("{name} · 有 {stock} 袋，暂无可达货源"), Some(Link::Locate("定位被隔开的饲料", center(cell))));
+            return (lang::trf("ui.animal_zones.yes_bag_we_t_reach", &[format_args!("{name}"), format_args!("{stock}")]), Some(Link::Locate(lang::tr("ui.animal_zones.we_ll_locate_cut_feed"), center(cell))));
         }
     }
     let bags = access.town_bags.saturating_sub(stock);
     if bags > 0 {
         let link = feed_order(world, p, feed, bags);
-        let hint = if link.is_some() { "" } else { " · 本城暂无配方" };
-        return (format!("{name} · 全城待供 {} 袋 · 可领 {stock} 袋{hint}", access.town_bags), link.or(Some(Link::Stock)));
+        let hint = if link.is_some() { "" } else { lang::tr("ui.animal_zones.city_recipe") };
+        return (lang::trf("ui.animal_zones.whole_city_s_waiting_bag", &[format_args!("{name}"),
+                            format_args!("{}", access.town_bags),
+                            format_args!("{stock}"),
+                            format_args!("{hint}")]), link.or(Some(Link::Stock)));
     }
     if let Some(c) = world.citizens.iter().find(|c| c.owner == p.owner
         && matches!(c.task, CitizenTask::AnimalWork(w) if w.pasture_id() == p.id)) {
         let step = c.animal_progress(world).map_or_else(String::new, |p| format!(" {:.0}%", p * 100.0));
         return (format!("{} · {}{step}", c.name, c.status_text(&world.resources)),
-            Some(Link::Worker("定位牧羊人", c.pos, c.id)));
+            Some(Link::Worker(lang::tr("ui.animal_zones.find_shepherd"), c.pos, c.id)));
     }
-    let status = if access.reachable < stock { format!("{name} · 可送达 {} / {stock} 袋", access.reachable) }
-        else { format!("{name} · 可领 {stock} 袋 · 每袋 {} 份", def.feed_servings) };
+    let status = if access.reachable < stock { lang::trf("ui.animal_zones.serviceable_bag", &[format_args!("{name}"), format_args!("{}", access.reachable), format_args!("{stock}")]) }
+        else { lang::trf("ui.animal_zones.accessible_bag_every_bag_grandpa", &[format_args!("{name}"), format_args!("{stock}"), format_args!("{}", def.feed_servings)]) };
     let focus = if let Some(a) = animals.clone().find(|a| a.stray || a.following()) {
-        Some(Link::Locate("定位栏外牲畜", Vec3::from_array(a.pos)))
+        Some(Link::Locate(lang::tr("ui.animal_zones.livestock_outside_locator"), Vec3::from_array(a.pos)))
     } else if let Some(a) = waiting.min_by(|a, b| a.calories.total_cmp(&b.calories)) {
-        Some(Link::Locate("定位最饿的牲畜", Vec3::from_array(a.pos)))
+        Some(Link::Locate(lang::tr("ui.animal_zones.we_ll_locate_hungry_animals"), Vec3::from_array(a.pos)))
     } else if let Some(a) = animals.clone().find(|a| a.wool_ready(&world.resources)) {
-        Some(Link::Locate("定位待剪毛的绵羊", Vec3::from_array(a.pos)))
+        Some(Link::Locate(lang::tr("ui.animal_zones.we_ll_locate_sheep_s"), Vec3::from_array(a.pos)))
     } else if let Some(f) = p.feed_piles.first() {
-        Some(Link::Locate("定位饲料堆", f.cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)))
+        Some(Link::Locate(lang::tr("ui.animal_zones.position_feed_piles"), f.cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)))
     } else if stock == 0 && animals.count() > 0 {
         feed_order(world, p, feed, 0)
     } else { None };
@@ -157,67 +161,67 @@ pub(super) fn feeding(ctx: &egui::Context, world: &GameWorld, p: &PastureZone) -
 //按在途巡查、城镇状态、可达性、满仓和倒计时顺序给出巡查提示。
 pub(super) fn patrol(ctx: &egui::Context, world: &GameWorld, z: &TrappingZone, catches: usize) -> (String, Option<Link>) {
     use sh_sim::PatrolAccess;
-    let Some(kind) = z.target else { return ("选择目标后开始巡查".into(), None) };
+    let Some(kind) = z.target else { return (lang::tr("ui.animal_zones.we_ll_have_check_after").into(), None) };
     if let Some(c) = world.citizens.iter().find(|c| c.owner == z.owner
         && matches!(c.task, CitizenTask::TrapPatrol { zone_id, .. } if zone_id == z.id)) {
         let text = if let Some(progress) = c.animal_progress(world) {
-            let action = if !z.surveyed { "勘察" }
-                else if z.trap_timer <= 0.0 && !z.traps.is_empty() { "巡查" } else { "布设" };
-            format!("{} 正在{action} · {:.0}%", c.name, 100.0 * progress)
-        } else { format!("{} 正在赶往目标", c.name) };
-        return (text, Some(Link::Worker("定位捕兽者", c.pos, c.id)));
+            let action = if !z.surveyed { lang::tr("ui.animal_zones.survey") }
+                else if z.trap_timer <= 0.0 && !z.traps.is_empty() { lang::tr("ui.animal_zones.patrol") } else { lang::tr("ui.animal_zones.built") };
+            lang::trf("ui.animal_zones.process", &[format_args!("{}", c.name), format_args!("{action}"), format_args!("{:.0}", 100.0 * progress)])
+        } else { lang::trf("ui.animal_zones.we_re_our_way_target", &[format_args!("{}", c.name)]) };
+        return (text, Some(Link::Worker(lang::tr("ui.animal_zones.find_trapper"), c.pos, c.id)));
     }
     let town = world.town(z.owner);
     if town.town_alert {
-        return ("城镇警戒中，巡查已暂停".into(), None);
+        return (lang::tr("ui.animal_zones.patrol_suspended").into(), None);
     }
     if !town.work_enabled.job {
-        return ("职业工作已暂停，捕兽者不会巡查".into(), Some(Link::Staff));
+        return (lang::tr("ui.animal_zones.professional_work_suspended_hunters_won").into(), Some(Link::Staff));
     }
     let center = |cell: glam::IVec3| cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     let link = z.traps.iter().find(|t| t.caught.is_some())
-        .map(|t| Link::Locate("定位已捕获的猎物", center(t.cell)));
+        .map(|t| Link::Locate(lang::tr("ui.animal_zones.we_ll_locate_prey"), center(t.cell)));
     let full = town.inventory_full();
     let key = egui::Id::new(("patrol", world.world_seed, z.owner, z.id, kind as u8, z.traps.len(),
         z.trap_timer <= 0.0, z.surveyed, z.pending_trap, catches, full));
     let access = cached(ctx, world, key, || world.patrol_access(z));
     match access {
         PatrolAccess::NoWorker => {
-            return ("没有可接单的捕兽者，请检查职业和工作开关".into(), Some(Link::Staff));
+            return (lang::tr("ui.animal_zones.s_catcher_order_check_professional").into(), Some(Link::Staff));
         }
         PatrolAccess::NoRoute(cell) => {
-            return ("所有捕兽者都无法到达目标".into(), Some(Link::Locate("定位不通位置", center(cell))));
+            return (lang::tr("ui.animal_zones.none_hunters_have_able_reach").into(), Some(Link::Locate(lang::tr("ui.animal_zones.we_t_locate_him"), center(cell))));
         }
         PatrolAccess::Retry(cell) => {
-            return ("寻路受阻，稍后重试巡查".into(), Some(Link::Locate("定位受阻位置", center(cell))));
+            return (lang::tr("ui.animal_zones.we_ll_try_again_later").into(), Some(Link::Locate(lang::tr("ui.animal_zones.positioning_blocked"), center(cell))));
         }
-        PatrolAccess::InventoryFull => return ("仓库已满，腾出空间后继续收夹".into(), Some(Link::Stock)),
+        PatrolAccess::InventoryFull => return (lang::tr("ui.animal_zones.warehouse_s_full_we_ll").into(), Some(Link::Stock)),
         PatrolAccess::Waiting => {}
         PatrolAccess::NoSpace => {
             let status = if z.trap_timer > 0.0 {
-                format!("暂无可用位置，{:.1} 小时后复查", z.trap_timer)
+                lang::trf("ui.animal_zones.position_available_now_review_hours", &[format_args!("{:.1}", z.trap_timer)])
             } else {
-                "区域内暂无可用布设位置".into()
+                lang::tr("ui.animal_zones.available_location_area").into()
             };
             return (status, link);
         }
         PatrolAccess::Ready => {}
     }
     if let Some(p) = z.pending_trap {
-        return ("等待捕兽者布设猎夹".into(), Some(Link::Locate("定位布设位置", center(p))));
+        return (lang::tr("ui.animal_zones.waiting_catcher_lay_out_trap").into(), Some(Link::Locate(lang::tr("ui.animal_zones.positioning_layout"), center(p))));
     }
     if z.armed_traps > 0 && z.trap_timer > 0.0
         && let Some(p) = cached(ctx, world, key.with("traffic"), ||
             z.traps.iter().find(|t| t.armed && world.trap_threatened(t.cell)).map(|t| t.cell)) {
         let distance = world.trapping_rules().threat_distance;
-        return (format!("猎夹附近 {distance} 格内有人员活动，可能惊走猎物"), Some(Link::Locate("定位受干扰的猎夹", center(p))));
+        return (lang::trf("ui.animal_zones.s_near_trap_s_activity", &[format_args!("{distance}")]), Some(Link::Locate(lang::tr("ui.animal_zones.we_ll_locate_jamming_hunts"), center(p))));
     }
     let status = if z.traps.is_empty() && z.trap_timer > 0.0 {
-        format!("暂无可用位置，{:.1} 小时后复查", z.trap_timer)
+        lang::trf("ui.animal_zones.position_available_now_review_hours", &[format_args!("{:.1}", z.trap_timer)])
     } else if z.trap_timer > 0.0 {
-        format!("约 {:.1} 小时后巡查", z.trap_timer)
-    } else if !z.surveyed { "等待捕兽者勘察".into() }
-    else if z.traps.is_empty() { "等待布设".into() }
-    else { "已到巡查时间，等待捕兽者到达".into() };
+        lang::trf("ui.animal_zones.approximately_we_ll_patrol_hour", &[format_args!("{:.1}", z.trap_timer)])
+    } else if !z.surveyed { lang::tr("ui.animal_zones.waiting_catcher_investigate").into() }
+    else if z.traps.is_empty() { lang::tr("ui.animal_zones.waiting_emplacement").into() }
+    else { lang::tr("ui.animal_zones.we_re_patrol_waiting_catcher").into() };
     (status, link)
 }

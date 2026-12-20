@@ -1,8 +1,8 @@
 {
   "mixins": "stonehearth/data/biome/temperate.json",
   "alias": "foundry:biome:valley",
-  "display_name": "青岩山谷",
-  "description": "平地较少，春季较长。河谷适合开设工坊。",
+  "display_name": "i18n(foundry:rust.data.valley.bluestone_valley)",
+  "description": "i18n(foundry:rust.data.valley.valley_little_flat_land_long)",
   "default_starting_season": "spring",
   "seasons": {
     "summer": { "start_day": 28 }

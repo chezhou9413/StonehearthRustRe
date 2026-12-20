@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::{BulletinKind, Citizen, GameWorld, WorkOrderFlags};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
@@ -47,8 +48,8 @@ impl GameWorld {
                 break;
             };
             self.add_local_resident(owner, at.into());
-            self.push_bulletin_for(owner, BulletinKind::Info, "族人前来会合".into(),
-                "一位本族工人找到了新营地。".into(), None, Vec::new());
+            self.push_bulletin_for(owner, BulletinKind::Info, "i18n(sim.gm.people_coming_meet)".into(),
+                "i18n(sim.gm.native_worker_found_new_camp)".into(), None, Vec::new());
             self.bulletins[0].focus_pos = Some(at);
         }
     }
@@ -71,7 +72,7 @@ impl GameWorld {
         c.move_speed = crate::embark::RosterMember::move_speed_for_body(1);
         c.hp = 50.0;
         c.max_hp = 50.0;
-        c.role = "幼崽".into();
+        c.role = lang::tr("sim.gm.cubs").into();
         self.town_mut(owner).story.gm.children.insert(id, Child { food: 0.0, hourly_loss, adult, care: [0; 3] });
         self.refresh_player_summaries();
         true
@@ -139,8 +140,8 @@ impl GameWorld {
         let name = c.name.clone();
         self.refresh_citizen_health(i);
         self.equipment_dirty = true;
-        self.push_bulletin_for(owner, BulletinKind::Info, format!("{name} 长大了！"),
-            "现在可以参加工作或学习职业。".into(), None, Vec::new());
+        self.push_bulletin_for(owner, BulletinKind::Info, lang::message("sim.gm.growing_up", &[format_args!("{name}")]),
+            "i18n(sim.gm.now_work_study)".into(), None, Vec::new());
         self.bulletins[0].zoom_to_citizen = Some(id);
     }
 }

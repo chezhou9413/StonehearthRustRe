@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::buffs::BuffKind;
 use crate::combat::EnemyPanic;
 use crate::nav::topology::can_step_between;
@@ -52,7 +53,7 @@ impl GameWorld {
         let Some(j) = self.spatial.battle_hostiles.get(attacker) else { return };
         let enemy = &self.hostiles[j];
         if enemy.hp <= 0.0 || self.hostile_at_truce(enemy) { return; }
-        let rules = self.resources.vanilla.as_ref().expect("受击避险需要战斗规则").constants.battle.panic;
+        let rules = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.we_need_rules_engagement_when").constants.battle.panic;
         if !job.is_combat || c.hp <= c.max_hp * actions.threshold.unwrap_or(rules.threshold)
             || self.spatial.battle_menace[j] > c.courage(self)
         {
@@ -66,7 +67,7 @@ impl GameWorld {
         let job = self.job_work(c);
         if job.is_combat || c.golem.is_some() || c.buffs.has(BuffKind::Furious) { return; }
         let Some(actions) = job.panic.filter(|p| p.avoid) else { return };
-        let battle = &self.resources.vanilla.as_ref().expect("视野避险需要战斗规则").constants.battle;
+        let battle = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.vision_needs_rules_engagement").constants.battle;
         let rules = battle.panic;
         self.spatial.hostiles.query_radius(c.pos, rules.max_distance.min(battle.sight_sq.sqrt()), nearby);
         if nearby.is_empty() { return; }
@@ -104,7 +105,7 @@ impl GameWorld {
             .is_some_and(|j| self.hostiles[j].hp > 0.0 && !self.hostile_at_truce(&self.hostiles[j]));
         if active {
             if cower {
-                let duration = self.resources.vanilla.as_ref().expect("蜷缩需要动作时长").constants.battle.panic.cower_seconds;
+                let duration = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.shrink_takes_time_move").constants.battle.panic.cower_seconds;
                 if c.anim_time < duration {
                     self.citizens[i].set_anim(AnimState::Cower, false);
                     return true;
@@ -197,7 +198,7 @@ impl GameWorld {
     pub(crate) fn enemy_panic_on_hit(&mut self, j: usize, attacker: u32) {
         let m = &self.hostiles[j];
         if m.hp <= 0.0 || m.panic.is_some() || m.hit_stunned() { return; }
-        let data = self.resources.vanilla.as_ref().expect("敌方受击需要战斗规则");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.enemy_needs_rules_engagement");
         let Some(def) = m.tuning(data) else { return };
         let Some(actions) = def.moves.panic else { return };
         let rules = data.constants.battle.panic;
@@ -259,7 +260,7 @@ impl GameWorld {
     //索敌前更新避险。仅有胆怯观察器的非战斗职业需要主动查询视野。
     pub(super) fn step_enemy_panic(&mut self, menace: &[f32], nearby: &mut Vec<usize>) {
         if self.hostiles.is_empty() { return; }
-        let rules = self.resources.vanilla.as_ref().expect("敌方避险需要战斗规则").constants.battle.panic;
+        let rules = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.enemy_needs_rules_engagement_avoid").constants.battle.panic;
         for j in 0..self.hostiles.len() {
             let m = &self.hostiles[j];
             if m.hp <= 0.0 || m.hit_stunned() { continue; }
@@ -268,7 +269,7 @@ impl GameWorld {
                 continue;
             }
             if (self.tick_count + u64::from(m.id)) % 15 != 0 { continue; }
-            let data = self.resources.vanilla.as_ref().expect("敌方避险需要职业模板");
+            let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.enemy_needs_professional_template_avoid");
             let Some(def) = m.tuning(data) else { continue };
             let Some(actions) = def.moves.panic.filter(|p| p.avoid && !def.moves.is_combat) else { continue };
             if self.hostile_at_truce(m) { continue; }

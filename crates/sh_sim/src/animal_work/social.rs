@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec3, Vec3};
 use sh_assets::vanilla::pasture::AnimalStats;
 
@@ -18,10 +19,10 @@ impl LivestockAnimal {
     pub fn chat_status(&self) -> Option<&'static str> {
         let HerdAction::Chat { stage, .. } = self.activity else { return None };
         Some(match stage {
-            ChatStage::Greet => "跟居民打招呼",
-            ChatStage::Move => "等居民走近",
-            ChatStage::Surprise => "吃了一惊",
-            _ => "和居民玩耍",
+            ChatStage::Greet => lang::tr("sim.animal_work.say_hello_hearthlings"),
+            ChatStage::Move => lang::tr("sim.animal_work.wait_hearthlings_get_closer"),
+            ChatStage::Surprise => lang::tr("sim.animal_work.i_m_surprised"),
+            _ => lang::tr("sim.animal_work.play_hearthlings"),
         })
     }
 

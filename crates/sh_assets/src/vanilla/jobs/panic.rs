@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::{JobClip, parse_modifier};
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
@@ -32,7 +33,7 @@ impl JobPanic {
 //职业覆盖值与默认值都按剩余生命比例判断。
 fn health_fraction(value: &Value) -> Result<f32> {
     value.as_f64().map(|v| v as f32).filter(|v| (0.0..=1.0).contains(v))
-        .ok_or_else(|| AssetError::Definition("恐慌生命阈值必须在 0 到 1 之间".into()))
+        .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.panic_life_threshold_must_between").into()))
 }
 
 //人类模板覆盖观察距离，其他职业沿用观察器的默认范围。
@@ -59,13 +60,13 @@ impl PanicRules {
         let observation = &data["stonehearth:observers:avoid_threatening_entities"];
         let positive = |doc: &Value, key: &str| doc[key].as_f64().map(|v| v as f32)
             .filter(|n| n.is_finite() && *n > 0.0)
-            .ok_or_else(|| AssetError::Definition(format!("避险参数 {key} 必须为正数")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.avoidance_parameter_positive", &[format_args!("{key}")])));
         let flee = positive(combat, "PANIC_FLEE_WEIGHT")?;
         let cower = positive(combat, "PANIC_COWER_WEIGHT")?;
         let default_min_distance = positive(combat, "PANIC_MIN_AVOIDANCE_DISTANCE")?;
         let default_max_distance = positive(combat, "PANIC_MAX_AVOIDANCE_DISTANCE")?;
         if default_min_distance > default_max_distance {
-            return Err(AssetError::Definition("避险最小距离大于最大距离".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.minimum_distance_avoid_risk_greater").into()));
         }
         let effect = registry.load_merged_json(vfs, "stonehearth/data/rigs/entities/humans/effects/cower.json")?;
         let clip = JobClip::from_effect(vfs, registry, "humans/animations/male", &effect)?;
@@ -75,7 +76,7 @@ impl PanicRules {
             default_threshold,
             player_aggro_multiplier: combat["PLAYER_PANIC_AGGRO_REDUCTION_MULTIPLIER"].as_f64()
                 .filter(|v| (0.0..=1.0).contains(v))
-                .ok_or_else(|| AssetError::Definition("惊逃时的仇恨倍率必须在 0 到 1 之间".into()))? as f32,
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.hate_rate_escape_must_between").into()))? as f32,
             default_min_distance,
             default_max_distance,
             min_distance: positive(observation, "min_avoidance_distance")?,
@@ -110,11 +111,11 @@ impl AlertRules {
         let minor = "stonehearth:buffs:minor_courage_buff";
         let ready = registry.load_merged_json(vfs, minor)?;
         let stop = |key: &str| combat[key].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0)
-            .ok_or_else(|| AssetError::Definition(format!("警戒集结参数 {key} 必须为正整数")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.vigilance_assembly_parameters_must_positive", &[format_args!("{key}")])));
         let (stop_min, stop_max) = (stop("ALERT_STOP_MIN")?, stop("ALERT_STOP_MAX")?);
-        if stop_min > stop_max { return Err(AssetError::Definition("警戒集结的最小距离大于最大距离".into())); }
+        if stop_min > stop_max { return Err(AssetError::Definition(lang::tr("assets.vanilla.minimum_distance_alert_assembly_greater").into())); }
         let info = &banner["script_info"];
-        let invalid = || AssetError::Definition("警戒旗的鼓舞周期、层数或勇气倍率无效".into());
+        let invalid = || AssetError::Definition(lang::tr("assets.vanilla.alarm_flag_s_incentive_cycle").into());
         let uri = info["aura_buff"].as_str().ok_or_else(invalid)?;
         let buff = registry.load_merged_json(vfs, uri)?;
         let hours = |v: &Value| v.as_str().and_then(parse_duration_hours)

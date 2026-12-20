@@ -68,7 +68,7 @@ impl Atmosphere {
         self.changed_at = Some(now);
         let mut region = texture.as_image_copy();
         region.origin.y = rows.start as u32;
-        sh_assets::profile::count("视野纹理上传行数", rows.len());
+        sh_assets::profile::count("client.renderer.field_view_texture_upload_lines", rows.len());
         queue.write_texture(
             region, bytemuck::cast_slice(levels),
             wgpu::TexelCopyBufferLayout { bytes_per_row: Some(width * 2), ..Default::default() },

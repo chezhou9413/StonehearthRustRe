@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -31,7 +32,7 @@ impl Animal {
     //骨架可以借用另一种动物的动画目录，例如红狐沿用狼的动作。
     fn load(reader: &TableReader<'_>, uri: &str, doc: &Value, overrides: &Value) -> Result<Self> {
         let (registry, vfs) = (reader.registry, reader.vfs);
-        let invalid = |key: &str| AssetError::Definition(format!("猎场动物 {uri} 的 {key} 无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.hunting_field_animals_s_invalid", &[format_args!("{uri}"), format_args!("{key}")]));
         let bait = &doc["entity_data"]["stonehearth:bait_trap"];
         let chance = |key: &str| bait[key].as_f64().filter(|p| (0.0..=1.0).contains(p))
             .map(|p| p as f32).ok_or_else(|| invalid(key));
@@ -79,7 +80,7 @@ pub struct SpawnTable {
 impl SpawnTable {
     //零权重表示群系移除了原有候选。
     fn load(node: &Value, sources: &[(Species, &str, &Value)], name: &str) -> Result<Self> {
-        let invalid = |key: &str| AssetError::Definition(format!("猎场 {name} 的物种或权重无效，{key}"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.hunting_grounds_species_weight_which", &[format_args!("{name}"), format_args!("{key}")]));
         let weights = node.as_object().ok_or_else(|| invalid("trappable_animal_weights"))?;
         let mut entries = Vec::new();
         let mut total = 0u32;
@@ -94,13 +95,13 @@ impl SpawnTable {
             total = total.checked_add(weight).ok_or_else(|| invalid(uri))?;
             entries.push((kind, total));
         }
-        if entries.is_empty() { return Err(invalid("至少需要一个正权重")); }
+        if entries.is_empty() { return Err(invalid(lang::tr("assets.vanilla.least_take_weight"))); }
         Ok(Self { entries })
     }
 
     //用乘积高位映射累计权重，避开线性同余随机数的低位周期。
     pub fn choose(&self, roll: u32) -> Species {
-        let total = self.entries.last().expect("猎场候选已校验").1;
+        let total = self.entries.last().expect_text("assets.vanilla.hunting_grounds_candidate_verified").1;
         let target = ((u64::from(roll) * u64::from(total)) >> 32) as u32;
         self.entries[self.entries.partition_point(|entry| entry.1 <= target)].0
     }
@@ -132,7 +133,7 @@ impl TrappingConfigDef {
     //校验容量、间距和时间，确保计数能写入存档并通过网络同步。
     fn load(doc: &Value, sources: &[(Species, &str, &Value)], biome: BiomeKind) -> Result<Self> {
         let data = &doc["components"]["stonehearth:trapping_grounds"];
-        let invalid = |key: &str| AssetError::Definition(format!("{}狩猎区的 {key} 无效", biome.label()));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.hunting_area_invalid", &[format_args!("{}", biome.label()), format_args!("{key}")]));
         let positive = |key: &str| data[key].as_u64().and_then(|n| u8::try_from(n).ok())
             .filter(|n| *n > 0).ok_or_else(|| invalid(key));
         let hours = |node: &Value, key: &str| node[key].as_str().and_then(parse_duration_hours)
@@ -194,7 +195,7 @@ impl Catalog {
         let overlay = |manifest: &Value, biome: BiomeKind| {
             let mut doc = base.clone();
             if let Some(key) = manifest["mixintos"].get(GROUNDS) {
-                let path = key.as_str().ok_or_else(|| AssetError::Definition(format!("{}猎场混入文件无效", biome.label())))?;
+                let path = key.as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.smuggle_hunting_grounds_invalid", &[format_args!("{}", biome.label())])))?;
                 merge_json(&mut doc, load(path)?);
             }
             TrappingConfigDef::load(&doc, sources, biome)
@@ -212,11 +213,11 @@ impl Catalog {
         let snare = load("stonehearth:trapper:snare_trap")?;
         let snare_regions = super::items::collision_regions(snare.pointer("/components/region_collision_shape/region"));
         if snare_regions.is_empty() {
-            return Err(AssetError::Definition("猎夹缺少可用的碰撞区域".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.hunting_traps_lack_available_impact").into()));
         }
         let model = |key: &str| -> Result<String> {
             let path = snare["components"]["model_variants"][key]["models"][0].as_str()
-                .ok_or_else(|| AssetError::Definition(format!("猎场模型缺少 {key} 外观")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.game_model_missing_look", &[format_args!("{key}")])))?;
             let path = reader.registry.resolve_uri(path, "")?;
             if !reader.vfs.contains_file(&path) { return Err(AssetError::NotFound(path)); }
             Ok(path)

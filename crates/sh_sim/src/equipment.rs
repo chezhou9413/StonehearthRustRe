@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::{HashMap, HashSet};
 
 use sh_assets::defs::ResourceCatalog;
@@ -72,7 +73,7 @@ impl Citizen {
             *remaining -= dt;
             if *remaining > 0.0 { continue; }
             let rule = resources.get(item.resource).meta.equipment.as_ref().and_then(|eq| eq.recovery)
-                .expect("周期恢复装备缺少状态定义");
+                .expect_text("sim.equipment.lack_definition_condition_cycle_recovery");
             *remaining += rule.minutes * crate::calendar::SIM_SECONDS_PER_HOUR / 60.0;
             if self.hp <= 0.0 || self.guts < resources.max_guts() { continue; }
             let amount = if rule.percentage { rule.amount * self.max_hp } else { rule.amount };
@@ -119,7 +120,7 @@ impl GameWorld {
 
     //季节修正只参与换装，不改动武器和护甲的基础属性。
     fn worn_level(&self, item: &GearSlotItem) -> f32 {
-        let eq = self.resources.get(item.resource).meta.equipment.as_ref().expect("已穿戴物品缺少装备定义");
+        let eq = self.resources.get(item.resource).meta.equipment.as_ref().expect_text("sim.equipment.lack_definition_equipment_worn_items");
         item.ilevel + eq.seasonal_values[self.season as usize]
     }
 
@@ -134,7 +135,7 @@ impl GameWorld {
                 let Some(item) = self.citizens[i].gear.slot(slot) else { continue };
                 if item.ilevel <= 0.0 || self.worn_level(item) >= 0.0 { continue; }
                 let c = &mut self.citizens[i];
-                let old = c.gear.slots[slot as usize].take().expect("装备已在槽位中");
+                let old = c.gear.slots[slot as usize].take().expect_text("sim.equipment.equipment_slots");
                 if slot == GearSlot::Torso { c.outfit_style = OutfitStyle::JobDefault; }
                 c.gear.sync_summary();
                 self.return_gear(i, old);
@@ -171,7 +172,7 @@ impl GameWorld {
 
     //库存、职业或道路变化时集中找出需要换装的居民，不在每个模拟步逐人清点仓库。
     pub(crate) fn refresh_gear_requests(&mut self) {
-        let _timing = sh_assets::profile::subsystem("装备需求", concat!(module_path!(), "::refresh_gear_requests"));
+        let _timing = sh_assets::profile::subsystem("sim.equipment.equipment_requirements", concat!(module_path!(), "::refresh_gear_requests"));
         if self.gear_requests.season != Some(self.season) { self.change_season_equipment(); }
         if !self.equipment_dirty && !self.gear_requests.blocked_at.is_some_and(|r| r != self.terrain.nav_revision) {
             return;
@@ -231,9 +232,9 @@ impl GameWorld {
     pub(crate) fn return_personal_gear(&mut self, i: usize) {
         for slot in GearSlot::ALL {
             let Some(item) = self.citizens[i].gear.slot(slot) else { continue };
-            let eq = self.resources.get(item.resource).meta.equipment.as_ref().expect("已穿戴物品缺少装备定义");
+            let eq = self.resources.get(item.resource).meta.equipment.as_ref().expect_text("sim.equipment.lack_definition_equipment_worn_items");
             if eq.no_drop || eq.ilevel == 0.0 { continue; }
-            let old = self.citizens[i].gear.slots[slot as usize].take().expect("装备已在槽位中");
+            let old = self.citizens[i].gear.slots[slot as usize].take().expect_text("sim.equipment.equipment_slots");
             if slot == GearSlot::Torso { self.citizens[i].outfit_style = OutfitStyle::JobDefault; }
             self.return_gear(i, old);
         }
@@ -248,11 +249,11 @@ impl GameWorld {
             let c = &self.citizens[i];
             let Some(item) = c.gear.slot(slot) else { continue };
             if self.job_work(c).default_equipment[slot as usize].is_empty() {
-                let eq = self.resources.get(item.resource).meta.equipment.as_ref().expect("已穿戴物品缺少装备定义");
-                let job = self.job_definition(c.owner, c.job).expect("换装时缺少职业定义");
+                let eq = self.resources.get(item.resource).meta.equipment.as_ref().expect_text("sim.equipment.lack_definition_equipment_worn_items");
+                let job = self.job_definition(c.owner, c.job).expect_text("sim.equipment.lack_definition_occupation_when_changing");
                 if eq.roles.iter().any(|role| job.roles.contains(role)) { continue; }
             }
-            let old = self.citizens[i].gear.slots[slot as usize].take().expect("装备已在槽位中");
+            let old = self.citizens[i].gear.slots[slot as usize].take().expect_text("sim.equipment.equipment_slots");
             self.return_gear(i, old);
         }
         self.citizens[i].gear.sync_summary();
@@ -262,7 +263,7 @@ impl GameWorld {
 
     //职业自带或不可掉落的物品随换装消失，其他装备按原品质和署名归还本城。
     fn return_gear(&mut self, i: usize, old: GearSlotItem) {
-        let eq = self.resources.get(old.resource).meta.equipment.as_ref().expect("已穿戴物品缺少装备定义");
+        let eq = self.resources.get(old.resource).meta.equipment.as_ref().expect_text("sim.equipment.lack_definition_equipment_worn_items");
         if eq.no_drop || eq.destroy_on_drop || eq.ilevel == 0.0 { return; }
         let c = &self.citizens[i];
         let item = CarriedItem { component_id: old.component_id, maker: old.maker, ..CarriedItem::new(old.resource, old.quality, 1) };

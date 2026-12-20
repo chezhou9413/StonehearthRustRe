@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 use sh_assets::building_template::{
@@ -54,7 +55,7 @@ impl Default for MultiplayerSettings {
             max_players: 4,
             game_speed_anarchy: false,
             server_port: DEFAULT_SERVER_PORT,
-            room_name: "石炉开拓房间".to_string(),
+            room_name: lang::tr("sim.multiplayer.stonehearth_opens_room").to_string(),
         }
     }
 }
@@ -93,7 +94,7 @@ impl ConnectedPlayer {
         let kidx = KingdomKind::ALL.iter().position(|k| *k == kingdom).unwrap_or(0) as u8;
         Self {
             player_id: 0,
-            display_name: "房主".to_string(),
+            display_name: lang::tr("sim.multiplayer.host").to_string(),
             town_name,
             kingdom_idx: kidx,
             kingdom_profile: None,

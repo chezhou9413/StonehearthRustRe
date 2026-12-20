@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use crate::{CampKind, GameWorld, HarvestKind, VoxelMaterial};
@@ -24,10 +25,10 @@ impl GameWorld {
         let home = self.player_camp(owner);
         let closest = |a: &Vec3, b: &Vec3| a.distance_squared(home).total_cmp(&b.distance_squared(home));
         if let Some(pos) = self.campaigns.titan.roots.iter().filter_map(|r| self.harvest_node(r.id).map(|n| n.pos)).min_by(closest) {
-            return Some(("定位最近邪根", pos));
+            return Some((lang::tr("sim.campaigns_titan.we_ve_located_most_recent"), pos));
         }
         self.enemy_camps.iter().filter(|c| c.kind == CampKind::TitanRift && c.alive_props() > 0)
-            .map(|c| Vec3::from_array(c.center)).min_by(closest).map(|pos| ("定位腐化营火", pos))
+            .map(|c| Vec3::from_array(c.center)).min_by(closest).map(|pos| (lang::tr("sim.campaigns_titan.we_ll_locate_corruption_campfire"), pos))
     }
 
     //首批邪根相隔一分钟；其后另起一轮，每八至十二小时生成一株。
@@ -99,8 +100,8 @@ impl GameWorld {
             self.spread_bramble(cell);
             if (initial && first) || (!initial && self.sim_time >= self.campaigns.titan.next_root_alert) {
                 if !initial { self.campaigns.titan.next_root_alert = self.sim_time + 12.0 * HOUR; }
-                self.titan_alert(None, "地下长出了邪根".into(),
-                    format!("留意地表的腐化荆棘。切到第 {} 层，挖通地道并采集或摧毁邪根，就能阻止这里继续蔓延。", cell.y), pos);
+                self.titan_alert(None, "i18n(sim.campaigns_titan.s_evil_root_basement)".into(),
+                    lang::message("sim.campaigns_titan.keep_eye_corruption_surface_cut", &[format_args!("{}", cell.y)]), pos);
             }
             return;
         }
@@ -175,9 +176,9 @@ impl GameWorld {
     //只给完成采集的居民叠加十二小时心情，战斗摧毁不授予采集想法。
     pub(crate) fn reward_titan_harvest(&mut self, i: usize, kind: HarvestKind) {
         let (key, label, delta) = if kind == HarvestKind::EvilRoot {
-            ("stonehearth:thoughts:titan:roots:harvested_root", "拔除了邪根", 6)
+            ("stonehearth:thoughts:titan:roots:harvested_root", "i18n(sim.campaigns_titan.remove_root_evil)", 6)
         } else {
-            ("stonehearth:thoughts:titan:roots:harvested_bramble", "清除了腐化荆棘", 3)
+            ("stonehearth:thoughts:titan:roots:harvested_bramble", "i18n(sim.campaigns_titan.cleared_corrosive_thorns)", 3)
         };
         crate::survival::add_vanilla_thought(&mut self.citizens[i],
             self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts), key, label, delta, 12.0);

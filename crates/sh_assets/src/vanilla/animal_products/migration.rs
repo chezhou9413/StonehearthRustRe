@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use std::collections::HashMap;
 use serde::Serialize;
 use super::{AssetError, Result, Sources, Species, TableReader, Value, parse_duration_hours};
@@ -44,7 +45,7 @@ pub struct Migration {
 
 //狩猎分支的数字都来自任务定义，缺项时标明对应节点。
 fn invalid(key: &str) -> AssetError {
-    AssetError::InvalidEvent(format!("狩猎战役的 {key} 无效"))
+    AssetError::InvalidEvent(lang::trf("assets.vanilla.hunting_invalid", &[format_args!("{key}")]))
 }
 
 //按原顺序汇总权重，零权重分支不参与抽签。
@@ -57,7 +58,7 @@ fn weighted(node: &Value) -> Result<Vec<(&str, u32)>> {
         total = total.checked_add(weight).ok_or_else(|| invalid(edge))?;
         edges.push((edge, weight));
     }
-    if total == 0 { return Err(invalid("分支权重总和")); }
+    if total == 0 { return Err(invalid(lang::tr("assets.vanilla.total_branch_weights"))); }
     Ok(edges)
 }
 
@@ -72,9 +73,9 @@ impl HuntCampaign {
             .ok_or_else(|| invalid("migratory_animals"))?)?;
         let mut nodes = HashMap::new();
         for path in arc["encounters"].as_object().ok_or_else(|| invalid("encounters"))?.values() {
-            let doc = load(path.as_str().ok_or_else(|| invalid("遭遇路径"))?)?;
+            let doc = load(path.as_str().ok_or_else(|| invalid(lang::tr("assets.vanilla.path_encounter")))?)?;
             let key = doc["in_edge"].as_str().ok_or_else(|| invalid("in_edge"))?.to_owned();
-            if nodes.insert(key, doc).is_some() { return Err(invalid("重复的 in_edge")); }
+            if nodes.insert(key, doc).is_some() { return Err(invalid(lang::tr("assets.vanilla.repeated"))); }
         }
         let node = |key: &str| nodes.get(key).ok_or_else(|| invalid(key));
         let start = &node("start")?["wait_info"];
@@ -91,7 +92,7 @@ impl HuntCampaign {
                 tuning["generator_delay_modifier"].as_f64().unwrap_or(1.0) as f32
             } else { 1.0 };
             daily[i] = duration(&generator["delay"], multiplier)?;
-            if first[i][0] <= 0.0 || daily[i][0] <= 0.0 { return Err(invalid("生成器时长")); }
+            if first[i][0] <= 0.0 || daily[i][0] <= 0.0 { return Err(invalid(lang::tr("assets.vanilla.generator_length"))); }
         }
         let outcomes = weighted(&generator["spawn_edge"])?;
         let active = outcomes.iter().filter(|(key, _)| *key == "randomize_daily_hunt").map(|e| e.1).sum::<u32>();
@@ -109,7 +110,7 @@ impl HuntCampaign {
             let info = &mission["create_mission_info"];
             let task = &info["mission"];
             let members = task["members"].as_object().filter(|m| m.len() == 1).ok_or_else(|| invalid(key))?;
-            let group = &members.values().next().expect("已验证单一兽群")["from_population"];
+            let group = &members.values().next().expect_text("assets.vanilla.single_herd_verified")["from_population"];
             let role = group["role"].as_str().ok_or_else(|| invalid(key))?;
             let uri = population["roles"][role]["male"]["uri"][0].as_str().ok_or_else(|| invalid(role))?;
             let species = if let Some(&(kind, ..)) = wild.iter().find(|(_, name, _)| *name == uri) {
@@ -155,12 +156,12 @@ impl HuntCampaign {
     //延迟出场和读档共用任务标识。
     pub fn mission(&self, key: &str) -> &Migration {
         self.migrations.iter().find(|m| m.key == key)
-            .unwrap_or_else(|| panic!("找不到存档中的狩猎任务 {key}"))
+            .unwrap_or_else(|| panic!("{}", lang::trf("assets.vanilla.unable_find_hunting_tasks_archive", &[format_args!("{key}")])))
     }
 
     //按乘积高位抽取一条任务，保留先抽签再检查地形与农田的顺序。
     pub fn choose(&self, roll: u32) -> &Migration {
-        let total = self.migrations.last().expect("至少一条有效迁徙路线").cumulative_weight;
+        let total = self.migrations.last().expect_text("assets.vanilla.least_one_effective_migration_route").cumulative_weight;
         let n = ((u64::from(roll) * u64::from(total)) >> 32) as u32;
         &self.migrations[self.migrations.partition_point(|m| m.cumulative_weight <= n)]
     }

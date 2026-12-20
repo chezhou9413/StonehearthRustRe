@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod loadout;
 mod veterans;
 pub use loadout::draw_loadout_screen;
@@ -40,33 +41,30 @@ pub fn draw_roster_screen(
 
             //显示标题、派系摘要和返回按钮。
             let faction_hint = match embark.kingdom {
-                sh_sim::KingdomKind::Ascendancy => "意志 ≥ 2",
-                sh_sim::KingdomKind::RayyasChildren => "心智 ≥ 2",
-                sh_sim::KingdomKind::NorthernAlliance => "体魄 ≥ 2",
+                sh_sim::KingdomKind::Ascendancy => lang::tr("ui.roster.will_2"),
+                sh_sim::KingdomKind::RayyasChildren => lang::tr("ui.roster.mind_2"),
+                sh_sim::KingdomKind::NorthernAlliance => lang::tr("ui.roster.body_2"),
             };
             paint_outlined_text(
                 ui.painter(),
                 stage.pos(20.0, 20.0),
                 Align2::LEFT_TOP,
-                &format!(
-                    "自定义你的队伍 · {} · {}（{}）",
-                    embark.kingdom_name(&assets.vanilla),
-                    assets.resources.biome_label(embark.biome),
-                    faction_hint
-                ),
+                &lang::trf("ui.roster.customize_party", &[format_args!("{}", embark.kingdom_name(&assets.vanilla)),
+                        format_args!("{}", assets.resources.biome_label(embark.biome)),
+                        format_args!("{}", faction_hint)]),
                 stage.font(30.0),
                 Color32::from_rgb(0xff, 0xc0, 0x00),
                 (2.0 * s).max(1.0),
             );
             paint_outlined_text(ui.painter(), stage.pos(1650.0, 38.0), Align2::RIGHT_CENTER,
                 embark.game_mode.label(), stage.font(24.0), Color32::from_rgb(255, 222, 148), (2.0 * s).max(1.0));
-            if sh_green_button(ui, ctx, tex, assets, stage.rect(1686.0, 14.0, 206.0, 48.0), "返回主菜单", 19.0 * s, s).clicked() {
+            if sh_green_button(ui, ctx, tex, assets, stage.rect(1686.0, 14.0, 206.0, 48.0), lang::tr("ui.roster.return_title"), 19.0 * s, s).clicked() {
                 ui_state.quit_request = Some(crate::ui_settings::QuitTarget::Menu);
                 actions.small_click = true;
             }
             ui.scope_builder(egui::UiBuilder::new().max_rect(stage.rect(860.0, 14.0, 520.0, 48.0)), |ui| {
                 if guest {
-                    ui.label(RichText::new("联机开局 · 确认队伍和物资后，在房主的地图落营").color(Color32::WHITE));
+                    ui.label(RichText::new(lang::tr("ui.roster.multiplayer_confirm_party_supplies_settle")).color(Color32::WHITE));
                 } else {
                     ui_state.crew_picker.select(ui, embark);
                 }
@@ -151,14 +149,14 @@ pub fn draw_roster_screen(
                         paint_icon_contain(ui.painter(), Rect::from_center_size(rect.center(), egui::vec2(30.0, 41.0) * s), &lock, Color32::WHITE);
                     }
                     if ui.allocate_rect(rect,Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text("锁定姓名及全部外观选项").clicked() {
+                        .on_hover_text(lang::tr("ui.roster.lock_name_appearance")).clicked() {
                         m.option_locks = all_locks;
                         actions.small_click = true;
                     }
                 }
                 let name_rect = stage.rect(1359.0,135.0,417.0,42.0);
                 edit_name(ui, name_rect, ("detail_name",sel_idx), m, 24.0*s);
-                if option_lock(ui,ctx,tex,assets,stage.rect(1782.0,143.0,24.0,31.0),&mut m.option_locks.name,m.locked,"姓名") {
+                if option_lock(ui,ctx,tex,assets,stage.rect(1782.0,143.0,24.0,31.0),&mut m.option_locks.name,m.locked,lang::tr("ui.roster.name")) {
                     actions.small_click = true;
                 }
 
@@ -218,7 +216,7 @@ pub fn draw_roster_screen(
                 ui.painter().text(
                     Pos2::new(rand_r.left() + 58.0 * s, rand_r.center().y),
                     Align2::LEFT_CENTER,
-                    "随机外观",
+                    lang::tr("ui.roster.randomize_appearance"),
                     stage.font(18.0),
                     if rand_h > 0.3 { Color32::from_rgb(122, 0, 0) } else { Color32::from_rgb(24, 18, 12) },
                 );
@@ -234,7 +232,7 @@ pub fn draw_roster_screen(
                 } as i32;
                 let hair_idx = (m.hair_style as i32).rem_euclid(hair_count);
                 let hair_label = if hair_idx == 0 {
-                    "无".to_string()
+                    lang::tr("ui.roster.none").to_string()
                 } else {
                     format!("{hair_idx}")
                 };
@@ -246,7 +244,7 @@ pub fn draw_roster_screen(
                     stage.rect(1354.0, 192.0, 194.0, 46.0),
                     s,
                     &hair_label,
-                    "发型",
+                    lang::tr("ui.roster.hairstyle"),
                     !m.locked,
                 );
                 if hair_delta != 0 {
@@ -254,15 +252,15 @@ pub fn draw_roster_screen(
                     m.option_locks.hair = true;
                     actions.small_click = true;
                 }
-                if option_lock(ui, ctx, tex, assets, stage.rect(1552.0, 199.0, 24.0, 31.0), &mut m.option_locks.hair, m.locked, "发型") {
+                if option_lock(ui, ctx, tex, assets, stage.rect(1552.0, 199.0, 24.0, 31.0), &mut m.option_locks.hair, m.locked, lang::tr("ui.roster.hairstyle")) {
                     actions.small_click = true;
                 }
 
                 let fh_count = HumanAppearanceSpec::MALE_FACE_HAIR_COUNT as i32;
                 let fh_label = if is_female {
-                    "无"
+                    lang::tr("ui.roster.none")
                 } else {
-                    HumanAppearanceSpec::MALE_FACE_HAIR_LABELS[m.face_hair as usize % HumanAppearanceSpec::MALE_FACE_HAIR_COUNT as usize]
+                    lang::tr(HumanAppearanceSpec::MALE_FACE_HAIR_LABELS[m.face_hair as usize % HumanAppearanceSpec::MALE_FACE_HAIR_COUNT as usize])
                 };
                 let fh_delta = draw_light_blue_stepper(
                     ui,
@@ -272,7 +270,7 @@ pub fn draw_roster_screen(
                     stage.rect(1588.0, 192.0, 194.0, 46.0),
                     s,
                     fh_label,
-                    "面部胡须",
+                    lang::tr("ui.roster.facial_hair"),
                     !m.locked && !is_female,
                 );
                 if fh_delta != 0 && !is_female {
@@ -280,12 +278,12 @@ pub fn draw_roster_screen(
                     m.option_locks.face_hair = true;
                     actions.small_click = true;
                 }
-                if option_lock(ui, ctx, tex, assets, stage.rect(1786.0, 199.0, 24.0, 31.0), &mut m.option_locks.face_hair, m.locked || is_female, "面部胡须") {
+                if option_lock(ui, ctx, tex, assets, stage.rect(1786.0, 199.0, 24.0, 31.0), &mut m.option_locks.face_hair, m.locked || is_female, lang::tr("ui.roster.facial_hair")) {
                     actions.small_click = true;
                 }
 
                 let skin_count = HumanAppearanceSpec::SKIN_COLOR_COUNT as i32;
-                let skin_label = HumanAppearanceSpec::SKIN_LABELS[m.skin_color as usize % HumanAppearanceSpec::SKIN_COLOR_COUNT as usize];
+                let skin_label = lang::tr(HumanAppearanceSpec::SKIN_LABELS[m.skin_color as usize % HumanAppearanceSpec::SKIN_COLOR_COUNT as usize]);
                 let skin_delta = draw_light_blue_stepper(
                     ui,
                     ctx,
@@ -294,7 +292,7 @@ pub fn draw_roster_screen(
                     stage.rect(1354.0, 276.0, 194.0, 46.0),
                     s,
                     skin_label,
-                    "肤色",
+                    lang::tr("ui.roster.skin_tone"),
                     !m.locked,
                 );
                 if skin_delta != 0 {
@@ -302,12 +300,12 @@ pub fn draw_roster_screen(
                     m.option_locks.skin_color = true;
                     actions.small_click = true;
                 }
-                if option_lock(ui, ctx, tex, assets, stage.rect(1552.0, 283.0, 24.0, 31.0), &mut m.option_locks.skin_color, m.locked, "肤色") {
+                if option_lock(ui, ctx, tex, assets, stage.rect(1552.0, 283.0, 24.0, 31.0), &mut m.option_locks.skin_color, m.locked, lang::tr("ui.roster.skin_tone")) {
                     actions.small_click = true;
                 }
 
                 let hcol_count = HumanAppearanceSpec::HAIR_COLOR_COUNT as i32;
-                let hcol_label = HumanAppearanceSpec::HAIR_COLOR_LABELS[m.hair_color as usize % HumanAppearanceSpec::HAIR_COLOR_COUNT as usize];
+                let hcol_label = lang::tr(HumanAppearanceSpec::HAIR_COLOR_LABELS[m.hair_color as usize % HumanAppearanceSpec::HAIR_COLOR_COUNT as usize]);
                 let hcol_delta = draw_light_blue_stepper(
                     ui,
                     ctx,
@@ -316,7 +314,7 @@ pub fn draw_roster_screen(
                     stage.rect(1588.0, 276.0, 194.0, 46.0),
                     s,
                     hcol_label,
-                    "发色",
+                    lang::tr("ui.roster.hair_color"),
                     !m.locked,
                 );
                 if hcol_delta != 0 {
@@ -324,7 +322,7 @@ pub fn draw_roster_screen(
                     m.option_locks.hair_color = true;
                     actions.small_click = true;
                 }
-                if option_lock(ui, ctx, tex, assets, stage.rect(1786.0, 283.0, 24.0, 31.0), &mut m.option_locks.hair_color, m.locked, "发色") {
+                if option_lock(ui, ctx, tex, assets, stage.rect(1786.0, 283.0, 24.0, 31.0), &mut m.option_locks.hair_color, m.locked, lang::tr("ui.roster.hair_color")) {
                     actions.small_click = true;
                 }
 
@@ -335,18 +333,18 @@ pub fn draw_roster_screen(
                         let scales = [5usize, 20, 50];
                         let cur_idx = scales.iter().position(|&v| v == embark.colony_scale).unwrap_or(0);
                         if guest {
-                            ui.label(format!("队伍：{}人", embark.colony_scale));
-                        } else if ui.small_button(format!("规模：{}人", embark.colony_scale)).clicked() {
+                            ui.label(lang::trf("ui.roster.party", &[format_args!("{}", embark.colony_scale)]));
+                        } else if ui.small_button(lang::trf("ui.roster.size", &[format_args!("{}", embark.colony_scale)])).clicked() {
                             embark.colony_scale = scales[(cur_idx + 1) % scales.len()];
                             actions.small_click = true;
                         }
                         ui.add_enabled_ui(!m.locked, |ui| {
-                            if ui.small_button(format!("种族：{}", m.race.label())).clicked() {
+                            if ui.small_button(lang::trf("ui.roster.race", &[format_args!("{}", m.race.label())])).clicked() {
                                 let nxt = (m.race as usize + 1) % CitizenRace::ALL.len();
                                 m.race = CitizenRace::ALL[nxt];
                                 actions.small_click = true;
                             }
-                            if ui.small_button(format!("服装：{}", m.outfit_style.label())).clicked() {
+                            if ui.small_button(lang::trf("ui.roster.outfit", &[format_args!("{}", m.outfit_style.label())])).clicked() {
                                 let nxt = (m.outfit_style as usize + 1) % OutfitStyle::ALL.len();
                                 m.outfit_style = OutfitStyle::ALL[nxt];
                                 actions.small_click = true;
@@ -355,12 +353,9 @@ pub fn draw_roster_screen(
                     });
                     ui.add_space(stage.px(4.0));
                     ui.label(
-                        RichText::new(format!(
-                            "属性合计 {} · 移速 {:.2} · 默认装束 {}",
-                            u16::from(m.mind) + u16::from(m.body) + u16::from(m.spirit),
-                            m.computed_move_speed(&assets.resources),
-                            embark.kingdom.default_outfit_style().label()
-                        ))
+                        RichText::new(lang::trf("ui.roster.total_attributes_speed_default_outfit", &[format_args!("{}", u16::from(m.mind) + u16::from(m.body) + u16::from(m.spirit)),
+                                format_args!("{:.2}", m.computed_move_speed(&assets.resources)),
+                                format_args!("{}", embark.kingdom.default_outfit_style().label())]))
                         .size(stage.px(15.0))
                         .color(Color32::from_rgb(46, 86, 42)),
                     );
@@ -371,7 +366,7 @@ pub fn draw_roster_screen(
                 sh_clipped_child(ui, traits_rect, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         ui.label(
-                            RichText::new("性格特质")
+                            RichText::new(lang::tr("ui.roster.traits"))
                                 .size(stage.px(24.0))
                                 .strong()
                                 .color(Color32::from_rgb(28, 20, 12)),
@@ -418,7 +413,7 @@ pub fn draw_roster_screen(
                 ui.painter(),
                 Pos2::new(reroll_party_r.left() + 250.0 * s, reroll_party_r.top() + 54.0 * s),
                 Align2::RIGHT_CENTER,
-                "重掷所有居民",
+                lang::tr("ui.roster.reroll_all"),
                 crate::ui_game_skin::control_font(28.0*s),
                 if rp_h > 0.3 { Color32::from_rgb(0xff, 0xe5, 0x35) } else { Color32::from_rgb(0xf5, 0xee, 0xd6) },
                 (1.6 * s).max(1.0),
@@ -437,7 +432,7 @@ pub fn draw_roster_screen(
             }
 
             //客机已加入共享地图，不能通过故事书重选世界。
-            if !guest && sh_green_button(ui, ctx, tex, assets, stage.rect(54.0, 1000.0, 212.0, 60.0), "◀ 返回故事", 21.0 * s, s).clicked() {
+            if !guest && sh_green_button(ui, ctx, tex, assets, stage.rect(54.0, 1000.0, 212.0, 60.0), lang::tr("ui.roster.back_story"), 21.0 * s, s).clicked() {
                 actions.goto_story = true;
                 actions.closed_menu = true;
             }
@@ -449,7 +444,7 @@ pub fn draw_roster_screen(
                 tex,
                 assets,
                 stage.rect(1601.0, 951.0, 274.0, 78.0),
-                if invalid { "姓名限 1–40 字" } else { "接受名册" },
+                if invalid { lang::tr("ui.roster.names_must_characters") } else { lang::tr("ui.roster.accept_roster") },
                 28.0 * s,
                 s,
                 !invalid,
@@ -479,7 +474,7 @@ fn draw_roster_entry_card(
     let full_uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
     let card_resp = ui.allocate_rect(rect, Sense::click());
     card_resp.context_menu(|ui| {
-        let label = if m.locked { "允许重掷该居民" } else { "保留整名居民" };
+        let label = if m.locked { lang::tr("ui.roster.allow_rerolling_hearthling") } else { lang::tr("ui.roster.keep_hearthling") };
         if crate::ui_game_skin::skin_button(ui,tex,assets,label,egui::vec2(175.0,39.0),false).clicked() {
             m.locked = !m.locked;
             actions.small_click = true;
@@ -536,9 +531,9 @@ fn draw_roster_entry_card(
         paint_icon_contain(p, stats_img_r, &sbg, Color32::WHITE);
     }
     let stat_cols = [
-        (m.mind, "心智", Color32::from_rgb(0x4b, 0xf6, 0x00), 50.0, 26.0),
-        (m.body, "体魄", Color32::from_rgb(0xff, 0x40, 0x5b), 114.0, 86.0),
-        (m.spirit, "意志", Color32::from_rgb(0x00, 0xb9, 0xf6), 166.0, 144.0),
+        (m.mind, lang::tr("ui.roster.mind"), Color32::from_rgb(0x4b, 0xf6, 0x00), 50.0, 26.0),
+        (m.body, lang::tr("ui.roster.body"), Color32::from_rgb(0xff, 0x40, 0x5b), 114.0, 86.0),
+        (m.spirit, lang::tr("ui.roster.spirit"), Color32::from_rgb(0x00, 0xb9, 0xf6), 166.0, 144.0),
     ];
     for (val, lbl, col, num_rx, lbl_cx) in stat_cols {
         paint_outlined_text(
@@ -583,7 +578,7 @@ fn draw_roster_entry_card(
         if let Some(icon) = tex.get_or_load_icon(ctx,assets,"stonehearth/ui/shell/select_roster/images/lock.png") {
             ui.painter().image(icon.id(),lock_rect,full_uv,Color32::WHITE);
         }
-        if ui.allocate_rect(lock_rect,Sense::click()).on_hover_text("解除该居民的锁定").clicked() {
+        if ui.allocate_rect(lock_rect,Sense::click()).on_hover_text(lang::tr("ui.roster.unlock_hearthling")).clicked() {
             m.locked = false;
             m.option_locks = RosterLocks::default();
             actions.small_click = true;
@@ -600,7 +595,7 @@ fn draw_roster_entry_card(
         if let Some(dt) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/shell/select_roster/images/single_reroll_2d.png") {
             paint_icon_contain(ui.painter(), dice_r, &dt, Color32::WHITE);
         }
-        if ui.allocate_rect(dice_r, Sense::click()).on_hover_text("重掷该队员").clicked() {
+        if ui.allocate_rect(dice_r, Sense::click()).on_hover_text(lang::tr("ui.roster.reroll_hearthling")).clicked() {
             *reroll_target = Some(idx);
             return false;
         }
@@ -631,7 +626,7 @@ fn option_lock(ui: &mut egui::Ui, ctx: &Context, tex: &mut UiTextures, assets: &
         let alpha = if frozen { 128 } else if *locked { 255 } else if response.hovered() { 204 } else { 153 };
         ui.painter().image(icon.id(),rect,Rect::from_min_max(Pos2::ZERO,Pos2::new(1.0,1.0)),Color32::from_white_alpha(alpha));
     }
-    let text = if *locked { "解除锁定" } else { "重掷时保留" };
+    let text = if *locked { lang::tr("ui.roster.unlock") } else { lang::tr("ui.roster.keep_when_rerolling") };
     if response.on_hover_text(format!("{text} · {label}")).clicked() {
         *locked = !*locked;
         return true;

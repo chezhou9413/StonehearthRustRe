@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::building_template::{BrushCatalog, BuildMaterial, BuildVoxelKind};
 use crate::catalog::EntityCatalog;
 use crate::defs::{ResourceCatalog, ResourceId};
@@ -25,7 +26,7 @@ impl HarvestRules {
     pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Self> {
         let cfg: Self = registry.definition(vfs, "sh_core:harvesting")?;
         if cfg.harvest_radius == 0 || cfg.clearing_radius == 0 || cfg.demand_limit == 0 {
-            return Err(AssetError::Definition("sh_core:harvesting 的采集半径、清障半径和缺口上限必须为正".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_harvesting_collection_radius").into()));
         }
         Ok(cfg)
     }
@@ -57,7 +58,7 @@ impl FarmingRules {
             || cfg.bonus_increment == 0 || !cfg.urgent_rot_hours.is_finite() || cfg.urgent_rot_hours < 0.0
         {
             return Err(AssetError::Definition(
-                "sh_core:farming 动作帧数、接续步数和增产数量必须为正，抢收小时数不能为负".into()));
+                lang::tr("assets.gameplay.sh_core_farming_action_frames").into()));
         }
         Ok(cfg)
     }
@@ -86,21 +87,21 @@ impl EmbarkRules {
     pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog) -> Result<(Self, ResourceId)> {
         let mut cfg: Self = registry.definition(vfs, "sh_core:embark")?;
         if cfg.tutorial_log_target == 0 {
-            return Err(AssetError::Definition("sh_core:embark 的 tutorial_log_target 必须大于零".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_embark_tutorial_log").into()));
         }
         let Some(bench) = resources.find(&cfg.tutorial_workbench) else {
-            return Err(AssetError::Definition(format!("sh_core:embark 找不到引导工作台 {}", cfg.tutorial_workbench)));
+            return Err(AssetError::Definition(lang::trf("assets.gameplay.sh_core_embark_guide_desk", &[format_args!("{}", cfg.tutorial_workbench)])));
         };
         cfg.tutorial_workbench.clone_from(&resources.get(bench).uri);
         for (name, [near, far]) in [("citizen_radius", cfg.citizen_radius),
             ("pack_radius", cfg.pack_radius), ("gift_radius", cfg.gift_radius)] {
             let width = 2 * i64::from(far) + 1;
             if near < 0 || far < near || far == 0 || width > i64::from(i32::MAX) / width / 2 {
-                return Err(AssetError::Definition(format!("sh_core:embark 的 {name} 不是有效的放置半径区间")));
+                return Err(AssetError::Definition(lang::trf("assets.gameplay.sh_core_embark_s_valid", &[format_args!("{name}")])));
             }
         }
         if cfg.citizen_offsets.iter().flatten().any(|v| v.unsigned_abs() > cfg.citizen_radius[1] as u32) {
-            return Err(AssetError::Definition("sh_core:embark 的居民站位超出最大放置半径".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_embark_population_above").into()));
         }
         Ok((cfg, bench))
     }
@@ -133,7 +134,7 @@ impl AnimalWorkRules {
     pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Self> {
         let cfg: Self = registry.definition(vfs, "sh_core:animal_work")?;
         if cfg.action_frames == 0 || !cfg.pickup_seconds.is_finite() || cfg.pickup_seconds <= 0.0 {
-            return Err(AssetError::Definition("sh_core:animal_work 的动作帧数和取料秒数必须为正".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_animal_work_action").into()));
         }
         for (key, value) in [
             ("feed_gather_below", cfg.feed_gather_below),
@@ -143,7 +144,7 @@ impl AnimalWorkRules {
             ("pet_speed", cfg.pet_speed),
         ] {
             if !value.is_finite() || value <= 0.0 {
-                return Err(AssetError::Definition(format!("sh_core:animal_work 的 {key} 必须为正有限数")));
+                return Err(AssetError::Definition(lang::trf("assets.gameplay.sh_core_animal_work_s", &[format_args!("{key}")])));
             }
         }
         Ok(cfg)
@@ -209,21 +210,21 @@ impl HaulingRules {
     pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Self> {
         let mut cfg: Self = registry.definition(vfs, "sh_core:hauling")?;
         if !cfg.validate_ratings() {
-            return Err(AssetError::Definition("sh_core:hauling 的收起评分和物资加分总和必须在 0 到 1 之间，各加分不得为负".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_hauling_sum_points").into()));
         }
         if cfg.pickup_radius <= 0 || cfg.pickup_radius.checked_mul(cfg.pickup_radius).is_none() {
-            return Err(AssetError::Definition("sh_core:hauling 的 pickup_radius 必须是可安全平方的正整数".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_hauling_pickup_radius").into()));
         }
         for [low, high] in [cfg.input_priority, cfg.storage_priority] {
             if !(0.0 <= low && low <= high && high <= 1.0) {
-                return Err(AssetError::Definition("sh_core:hauling 优先级应为 0 到 1 之间的升序区间".into()));
+                return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_hauling_priority_should").into()));
             }
         }
         let weights = [&mut cfg.item_weight, &mut cfg.worker_distance_weight, &mut cfg.storage_distance_weight,
             &mut cfg.extra_items_weight];
         let sum: f32 = weights.iter().map(|w| **w).sum();
         if !sum.is_finite() || sum <= 0.0 || weights.iter().any(|w| **w < 0.0) {
-            return Err(AssetError::Definition("sh_core:hauling 的权重必须非负，合计必须是有限正数".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_hauling_weight_must").into()));
         }
         for weight in weights { *weight /= sum; }
         for (slot, action) in cfg.beetle_transfer.iter_mut().zip([
@@ -232,7 +233,7 @@ impl HaulingRules {
         ]) {
             let path = format!("stonehearth/data/rigs/entities/critters/beetle/animations/{action}.json");
             *slot = crate::rig::load_animation(vfs, registry, action, &path)?.duration_sec();
-            if *slot <= 0.0 { return Err(AssetError::Definition(format!("搬运石虫动作 {action} 时长必须为正"))); }
+            if *slot <= 0.0 { return Err(AssetError::Definition(lang::trf("assets.gameplay.plumbing_movement_time_must_right", &[format_args!("{action}")]))); }
         }
         Ok(cfg)
     }
@@ -309,20 +310,20 @@ impl BuildingRules {
         rules.starter_cabin = registry.definition(vfs, "sh_core:starter_cabin")?;
         let plan = &rules.starter_cabin;
         if !(5..=24).contains(&plan.width) || !(4..=24).contains(&plan.depth) || !(4..=9).contains(&plan.wall_height) {
-            return Err(AssetError::Definition("sh_core:starter_cabin 的宽度需为 5 到 24，进深为 4 到 24，墙高为 4 到 9，以留出入口".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_starter_cabin_width").into()));
         }
         if rules.wall_heights.iter().any(|h| !(2..=10).contains(h)) {
-            return Err(AssetError::Definition("sh_core:building 的墙高应在 2 至 10 格以内".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_building_wall_should").into()));
         }
         if !rules.wall_heights.contains(&rules.default_wall_height) {
-            return Err(AssetError::Definition("sh_core:building 默认墙高必须出现在 wall_heights 中".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_building_default_wall").into()));
         }
         let tabs = &mut rules.fixtures;
         for tab in [&mut tabs.doors, &mut tabs.windows, &mut tabs.furniture, &mut tabs.decoration] {
             let mut categories = std::collections::HashSet::new();
             for group in &mut tab.groups {
                 if group.category.is_empty() || !categories.insert(&group.category) {
-                    return Err(AssetError::Definition(format!("配件页 {} 有空白或重复分类 {}", tab.title, group.category)));
+                    return Err(AssetError::Definition(lang::trf("assets.gameplay.parts_pages_blank_duplicated_classification", &[format_args!("{}", tab.title), format_args!("{}", group.category)])));
                 }
                 for (index, entry) in catalog.entries.iter().enumerate() {
                     if let Some(id) = entry.resource_id && resources.get(id).meta.raw_category == group.category {
@@ -334,20 +335,19 @@ impl BuildingRules {
         for style in [&mut rules.ascendancy, &mut rules.rayyas_children, &mut rules.northern_alliance] {
             for (kind, name) in [(BuildVoxelKind::Wall, &style.wall), (BuildVoxelKind::Roof, &style.roof)] {
                 if !brushes.materials().any(|m| brushes.palette(kind, m).iter().any(|b| b.uri == *name)) {
-                    return Err(AssetError::Definition(format!("sh_core:building 引用了未加载的画刷 {name}")));
+                    return Err(AssetError::Definition(lang::trf("assets.gameplay.sh_core_building_cit_unloaded", &[format_args!("{name}")])));
                 }
             }
             for kind in [BuildVoxelKind::Column, BuildVoxelKind::Floor, BuildVoxelKind::Block] {
                 if brushes.palette(kind, style.material).is_empty() {
-                    return Err(AssetError::Definition(format!("sh_core:building 的默认原料 {:?} 缺少 {kind:?} 画刷", style.material)));
+                    return Err(AssetError::Definition(lang::trf("assets.gameplay.sh_core_building_default_raw", &[format_args!("{:?}", style.material), format_args!("{kind:?}")])));
                 }
             }
             //快捷入口与下方清单必须指向同一件可放置物品。
             for (slot, tab, uri) in [(0, &tabs.doors, &style.door), (1, &tabs.windows, &style.window)] {
                 style.portal_indices[slot] = tab.groups.iter().flat_map(|group| &group.items)
                     .find_map(|&(index, _)| (catalog.entries[index].uri == *uri).then_some(index))
-                    .ok_or_else(|| AssetError::Definition(format!(
-                        "sh_core:building 的默认配件 {uri} 不在“{}”目录，请检查实体和分类", tab.title)))?;
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.gameplay.sh_core_building_default_accessories", &[format_args!("{uri}"), format_args!("{}", tab.title)])))?;
             }
         }
         Ok(rules)

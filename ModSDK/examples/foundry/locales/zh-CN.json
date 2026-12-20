@@ -1,0 +1,29 @@
+{
+  "info": {
+    "description": "模组开发示例。增加一座使用煤块的坩埚、木炭配方和可选的山谷群系。",
+    "name": "山谷铸造坊"
+  },
+  "rust": {
+    "data": {
+      "charcoal": {
+        "charcoal": "木炭",
+        "wood_fired_charcoal_steelmaking": "用木材烧制的炼钢原料。",
+        "make_charcoal": "烧制木炭"
+      },
+      "crucible": {
+        "steel_crucible": "炼钢坩埚",
+        "uses_two_units_fuel_per": "每炉消耗两单位燃料，搬运工会从城镇库存补充煤块。"
+      },
+      "index": {
+        "valley_foundry": "山谷铸造"
+      },
+      "steel": {
+        "bring_iron_ingots_charcoal_crucible": "将铁锭与木炭送至坩埚，每炉另需两单位燃料。"
+      },
+      "valley": {
+        "bluestone_valley": "青岩山谷",
+        "valley_little_flat_land_long": "平地较少，春季较长。河谷适合开设工坊。"
+      }
+    }
+  }
+}

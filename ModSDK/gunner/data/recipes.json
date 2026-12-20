@@ -1,7 +1,7 @@
 {
   "craftable_recipes": {
     "gunner_arms": {
-      "name": "铜翼火器",
+      "name": "i18n(gunner:rust.data.recipes.copperwing_firearms)",
       "ordinal": 6,
       "recipes": {
         "gunner_sparrow": {

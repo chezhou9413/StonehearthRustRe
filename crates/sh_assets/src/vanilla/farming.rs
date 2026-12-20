@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::error::{AssetError, Result};
 use serde_json::Value;
 
@@ -16,23 +17,23 @@ impl FieldScoring {
     pub(super) fn read(farming: &Value) -> Result<Self> {
         let max_relevant_farmers = farming["MAX_RELEVANT_FARMERS"].as_u64()
             .and_then(|v| u32::try_from(v).ok()).filter(|&v| v > 0)
-            .ok_or_else(|| AssetError::Definition("farming.MAX_RELEVANT_FARMERS 必须为正整数".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.farming_max_relevant_farmers_must").into()))?;
         let number = |key: &str, positive: bool| {
             farming[key].as_f64().map(|v| v as f32)
                 .filter(|&v| v.is_finite() && if positive { v > 0.0 } else { v >= 0.0 })
-                .ok_or_else(|| AssetError::Definition(format!("farming.{key} 必须是{}有限数",
-                    if positive { "正" } else { "非负" })))
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.farming_must_limited", &[format_args!("{key}"),
+                    format_args!("{}", if positive { lang::tr("assets.vanilla.positive") } else { lang::tr("assets.vanilla.non_negative") })])))
         };
         let max_relevant_distance = number("MAX_RELEVANT_DISTANCE", true)?;
         let competition_weight = number("COMPETITION_WEIGHT", false)?;
         let distance_weight = number("DISTANCE_WEIGHT", false)?;
         let weight_sum = competition_weight + distance_weight;
         if !weight_sum.is_finite() || weight_sum <= 0.0 {
-            return Err(AssetError::Definition("农田竞争权重与距离权重之和必须是正有限数".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.sum_weights_given_agricultural_fields").into()));
         }
         let off_season_rate = number("NONPREFERRED_SEASON_GROWTH_TIME_MULTIPLIER", true)?.recip();
         if !off_season_rate.is_finite() {
-            return Err(AssetError::Definition("非适宜季节生长时间倍率的倒数超出有效范围".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.inverse_long_term_multiple_unsuited").into()));
         }
         Ok(Self { max_relevant_farmers, max_relevant_distance, competition_weight, distance_weight, off_season_rate })
     }

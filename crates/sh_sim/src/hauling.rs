@@ -400,7 +400,7 @@ fn reserve_extra_for_pack(
 
 //优先为已经抱起物资的居民找可达货位或箱柜，多人同到一个站位时逐个确认预约。
 pub(crate) fn reroute_cargo(world: &mut GameWorld, carriers: &[(usize, ResourceId)], budget: &mut usize) {
-    let _timing = sh_assets::profile::subsystem("退料配送", concat!(module_path!(), "::reroute_cargo"));
+    let _timing = sh_assets::profile::subsystem("sim.hauling.discharge_distribution", concat!(module_path!(), "::reroute_cargo"));
     if carriers.is_empty() || *budget == 0 { return; }
     let mut loose = vec![0u8; world.stockpile_slots.len()];
     for &i in &world.ground_cargo().loose {
@@ -427,7 +427,7 @@ pub(crate) fn reroute_cargo(world: &mut GameWorld, carriers: &[(usize, ResourceI
         .par_iter()
         .map(|&(idx, kind)| {
             let stands = &targets[&(world.citizens[idx].work_player(), kind)];
-            let _resident = sh_assets::profile::citizen(world.citizens[idx].id, "退料寻路");
+            let _resident = sh_assets::profile::citizen(world.citizens[idx].id, "sim.hauling.we_re_looking_way_out");
             stands.route(world, world.citizens[idx].cell_pos())
         })
         .collect();

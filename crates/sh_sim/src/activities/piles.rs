@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use super::{Activity, GameWorld, PlacedFurniture, interrupt_citizen_task};
 use crate::{crafting::CraftOrder, mod_components::Store, scheduler, storage::{CarriedItem, ItemQuality}};
 use sh_assets::defs::ResourceCatalog;
@@ -12,10 +13,10 @@ impl Store {
         let mut items = Vec::with_capacity(order.supplies.len() + order.reserve_supplies.len());
         items.extend(order.supplies.drain(..).map(|(_, item)| item));
         for (_, key) in order.reserve_supplies.drain(..) {
-            let kind = resources.find(&key).expect("配方的储备原料已校验");
+            let kind = resources.find(&key).expect_text("sim.activities.reserved_raw_materials_recipe_verified");
             items.push(CarriedItem::new(kind, ItemQuality::Normal, 1));
         }
-        product.quality = items.iter().map(|item| item.quality).max().expect("合堆需要原料");
+        product.quality = items.iter().map(|item| item.quality).max().expect_text("sim.activities.we_need_raw_materials_collide");
         product.maker = None;
         self.piles.insert(id.get(), items);
         self.revision = self.revision.wrapping_add(1);
@@ -85,7 +86,7 @@ impl GameWorld {
         };
         let store = &mut self.mod_state.components;
         let items = store.piles.entry(id).or_insert_with(|| {
-            let (kind, count) = spec.unit.expect("资源堆已校验");
+            let (kind, count) = spec.unit.expect_text("sim.activities.resource_stack_verified");
             vec![CarriedItem { maker, ..CarriedItem::new(kind, quality, 1) }; usize::from(count)]
         });
         let start = items.len().saturating_sub(usize::from(spec.rate));

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec2;
 use sh_assets::palette::{BiomeKind, Climate, BiomePalette, Season};
 
@@ -29,7 +30,7 @@ pub enum KingdomKind {
 pub fn generate_town_name(data: &sh_assets::vanilla::KingdomStartConfig, mut rng: impl FnMut() -> u32) -> String {
     let [prefix, base, suffix] = &data.town_pieces;
     if prefix.is_empty() || base.is_empty() || suffix.is_empty() {
-        log::warn!("王国 {} 缺少地名词根", data.kingdom_uri);
+        log::warn!("{}", lang::trf("sim.embark.kingdom_lack_toponymic_root", &[format_args!("{}", data.kingdom_uri)]));
         return "Defaultville".into();
     }
     let before = &prefix[rng() as usize % prefix.len()];
@@ -49,41 +50,41 @@ impl KingdomKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            KingdomKind::Ascendancy => "优势王国 (The Ascendancy)",
-            KingdomKind::RayyasChildren => "瑞亚之子 (Rayya's Children)",
-            KingdomKind::NorthernAlliance => "北方联盟 (Northern Alliance)",
+            KingdomKind::Ascendancy => lang::tr("sim.embark.ascendancy"),
+            KingdomKind::RayyasChildren => lang::tr("sim.embark.rayya_s_children"),
+            KingdomKind::NorthernAlliance => lang::tr("sim.embark.northern_alliance_2"),
         }
     }
 
     pub fn short_label(self) -> &'static str {
         match self {
-            KingdomKind::Ascendancy => "优势王国",
-            KingdomKind::RayyasChildren => "瑞亚之子",
-            KingdomKind::NorthernAlliance => "北方联盟",
+            KingdomKind::Ascendancy => lang::tr("sim.embark.kingdom_dominance"),
+            KingdomKind::RayyasChildren => lang::tr("sim.embark.son_rhea"),
+            KingdomKind::NorthernAlliance => lang::tr("sim.embark.northern_alliance"),
         }
     }
 
     pub fn story_post_text(self) -> &'static str {
         match self {
-            KingdomKind::Ascendancy => "的开拓者们带着木匠斧与农夫锄，决心在荒野中筑起繁荣温暖的木石城镇。",
-            KingdomKind::RayyasChildren => "的商队与陶匠们背负红陶与典籍，渴望在广袤大地上重现古老贸易绿洲的荣光。",
-            KingdomKind::NorthernAlliance => "的猎手与石匠们不畏风雪，誓要在峻岭寒原间点燃不灭的壁炉火光。",
+            KingdomKind::Ascendancy => lang::tr("sim.embark.pioneers_carpenter_axes_farmers_determined"),
+            KingdomKind::RayyasChildren => lang::tr("sim.embark.merchants_pottery_bearing_red_pottery"),
+            KingdomKind::NorthernAlliance => lang::tr("sim.embark.hunters_stoners_will_afraid_snow"),
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
-            KingdomKind::Ascendancy => "擅长木石建造与丰产农业，科技树均衡全面，专属温带田园交响配乐。",
-            KingdomKind::RayyasChildren => "精于陶土建筑、贸易商队与沙漠生存，专属大漠丝路风情配乐。",
-            KingdomKind::NorthernAlliance => "精于弓箭狩猎、石艺建造与极地御寒，拥有北境猎队专属物资与极地史诗配乐。",
+            KingdomKind::Ascendancy => lang::tr("sim.embark.specializing_wood_construction_productive_agricu"),
+            KingdomKind::RayyasChildren => lang::tr("sim.embark.s_great_place_live_desert"),
+            KingdomKind::NorthernAlliance => lang::tr("sim.embark.he_s_good_bow_arrow"),
         }
     }
 
     pub fn quote(self) -> &'static str {
         match self {
-            KingdomKind::Ascendancy => "“只要一柄木锤与一颗恒心，荒野终将长出万家灯火。”",
-            KingdomKind::RayyasChildren => "“沙丘会掩埋足迹，唯有陶器与契约能穿越千年。”",
-            KingdomKind::NorthernAlliance => "“寒风磨砺箭锋，篝火凝聚众志。”",
+            KingdomKind::Ascendancy => lang::tr("sim.embark.hammer_constant_heart_wilderness_will"),
+            KingdomKind::RayyasChildren => lang::tr("sim.embark.sand_dunes_will_bury_their"),
+            KingdomKind::NorthernAlliance => lang::tr("sim.embark.cold_wind_grinds_arrows_campfire"),
         }
     }
 
@@ -131,9 +132,9 @@ impl KingdomKind {
     //各派系开局自带基础信物、原料与属性偏向摘要。
     pub fn starting_specialty(self) -> &'static str {
         match self {
-            KingdomKind::Ascendancy => "自带木匠锯 + 橡木×2 · 意志≥2 · 温带作物",
-            KingdomKind::RayyasChildren => "自带陶工刀 + 陶土×2 · 心智≥2 · 沙漠作物与商路",
-            KingdomKind::NorthernAlliance => "自带石匠凿 + 原石×2 · 体魄≥2 · 极地猎队与弓手狩猎",
+            KingdomKind::Ascendancy => lang::tr("sim.embark.self_intended_carpenter_saw_oak"),
+            KingdomKind::RayyasChildren => lang::tr("sim.embark.bring_own_pottery_knife_clay"),
+            KingdomKind::NorthernAlliance => lang::tr("sim.embark.slicing_rocksmith_stone_body_polar"),
         }
     }
 
@@ -155,11 +156,11 @@ impl KingdomKind {
         }
     }
 
-    pub fn default_town_names(self) -> &'static [&'static str] {
+    pub fn default_town_names(self) -> [&'static str; 5] {
         match self {
-            KingdomKind::Ascendancy => &["橡木溪谷", "晨光壁炉", "青草高地", "白桦镇", "翡翠岗"],
-            KingdomKind::RayyasChildren => &["金沙绿洲", "陶红集市", "日落商驿", "琥珀泉", "新月谷"],
-            KingdomKind::NorthernAlliance => &["霜松堡", "极光暖炉", "白狼隘口", "冰川哨站", "凛冬港"],
+            KingdomKind::Ascendancy => [lang::tr("sim.embark.oak_creek"), lang::tr("sim.embark.morning_fireplace"), lang::tr("sim.embark.green_grass_highlands"), lang::tr("sim.embark.white_rock"), lang::tr("sim.embark.emerald_guard")],
+            KingdomKind::RayyasChildren => [lang::tr("sim.embark.oasis_gold_sand"), lang::tr("sim.embark.ta_hong_fair"), lang::tr("sim.embark.sunset_merchant"), lang::tr("sim.embark.amber_springs"), lang::tr("sim.embark.new_moon_valley")],
+            KingdomKind::NorthernAlliance => [lang::tr("sim.embark.frozen_quest"), lang::tr("sim.embark.auroral_heater"), lang::tr("sim.embark.white_wolf_s_mouth"), lang::tr("sim.embark.glacier_outpost"), lang::tr("sim.embark.rindong_harbor")],
         }
     }
 }
@@ -177,25 +178,25 @@ impl GameModeKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            GameModeKind::Peaceful => "和平模式",
-            GameModeKind::Normal => "普通模式",
-            GameModeKind::Hard => "困难模式",
+            GameModeKind::Peaceful => lang::tr("sim.embark.peace_model"),
+            GameModeKind::Normal => lang::tr("sim.embark.normal_mode"),
+            GameModeKind::Hard => lang::tr("sim.embark.difficult_mode"),
         }
     }
 
     pub fn story_phrase(self) -> &'static str {
         match self {
-            GameModeKind::Peaceful => "宁静祥和、专注建筑与田园牧歌的旅程",
-            GameModeKind::Normal => "充满机遇与未知考验的标准开拓征程",
-            GameModeKind::Hard => "资源稀缺、步步惊心的严酷生存试炼",
+            GameModeKind::Peaceful => lang::tr("sim.embark.journey_peace_quiet_focus_architecture"),
+            GameModeKind::Normal => lang::tr("sim.embark.process_opportunity_unknown_standards"),
+            GameModeKind::Hard => lang::tr("sim.embark.scarcity_resources_frightful_survival_test"),
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
-            GameModeKind::Peaceful => "专注规划城镇、设计与建造梦幻房屋、体验四季农耕，无严酷压迫。",
-            GameModeKind::Normal => "原版推荐平衡体验，资源分布均衡，适合完整体验开拓建城节奏。",
-            GameModeKind::Hard => "野外资源更稀缺，考验选址眼光、仓储规划与居民分工调度效率。",
+            GameModeKind::Peaceful => lang::tr("sim.embark.focus_town_planning_design_construction"),
+            GameModeKind::Normal => lang::tr("sim.embark.original_edition_recommends_balanced_experience"),
+            GameModeKind::Hard => lang::tr("sim.embark.increased_scarcity_field_resources_testing"),
         }
     }
 
@@ -254,19 +255,19 @@ impl LoadoutKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            LoadoutKind::FoodForDays => "充足口粮 (Food for Days)",
-            LoadoutKind::MerchantCaravan => "商队行囊 (Merchant Caravan)",
-            LoadoutKind::MoneySolvesAllProblems => "万贯家财 (Money Solves All)",
-            LoadoutKind::HuntingParty => "北境猎队 (Hunting Party)",
+            LoadoutKind::FoodForDays => lang::tr("sim.embark.adequate_rations_food_days"),
+            LoadoutKind::MerchantCaravan => lang::tr("sim.embark.mercant_caravan"),
+            LoadoutKind::MoneySolvesAllProblems => lang::tr("sim.embark.money_solves_all"),
+            LoadoutKind::HuntingParty => lang::tr("sim.embark.hunting_party"),
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
-            LoadoutKind::FoodForDays => "携带农夫铁锄与丰厚果蔬口粮，落地即可开垦良田，稳步发展。",
-            LoadoutKind::MerchantCaravan => "携带整套基础建材与多功能护卫装备，适合快速建造工坊与民居。",
-            LoadoutKind::MoneySolvesAllProblems => "携带 100 枚金币与珍稀丝绸纤维，奠定富足商镇的起点。",
-            LoadoutKind::HuntingParty => "北方联盟经典远征配置，携带复合弓、石料木材与充沛补给。",
+            LoadoutKind::FoodForDays => lang::tr("sim.embark.farmer_s_shovel_rich_fruit"),
+            LoadoutKind::MerchantCaravan => lang::tr("sim.embark.carrying_basic_materials_multi_purpose"),
+            LoadoutKind::MoneySolvesAllProblems => lang::tr("sim.embark.carry_gold_coins_rare_silk"),
+            LoadoutKind::HuntingParty => lang::tr("sim.embark.northern_alliance_s_classic_expedition"),
         }
     }
 
@@ -297,29 +298,29 @@ impl LoadoutKind {
         }
     }
 
-    pub fn items(self) -> &'static [LoadoutItemSpec] {
+    pub fn items(self) -> Vec<LoadoutItemSpec> {
         match self {
-            LoadoutKind::FoodForDays => &[
-                LoadoutItemSpec { name: "农夫铁锄", icon_path: "stonehearth/data/loadouts/images/items/farmer_hoe.png", amount: 1, drop_resource_key: None },
-                LoadoutItemSpec { name: "浆果篮", icon_path: "stonehearth/data/loadouts/images/items/berry_basket.png", amount: 20, drop_resource_key: Some("berry") },
-                LoadoutItemSpec { name: "胡萝卜篮", icon_path: "stonehearth/data/loadouts/images/items/carrot_basket.png", amount: 10, drop_resource_key: Some("carrot") },
-                LoadoutItemSpec { name: "兔肉干", icon_path: "stonehearth/data/loadouts/images/items/jerky.png", amount: 10, drop_resource_key: Some("stonehearth:rabbit_jerky") },
+            LoadoutKind::FoodForDays => vec![
+                LoadoutItemSpec { name: lang::tr("sim.embark.farmer_s_shovel"), icon_path: "stonehearth/data/loadouts/images/items/farmer_hoe.png", amount: 1, drop_resource_key: None },
+                LoadoutItemSpec { name: lang::tr("sim.embark.berries"), icon_path: "stonehearth/data/loadouts/images/items/berry_basket.png", amount: 20, drop_resource_key: Some("berry") },
+                LoadoutItemSpec { name: lang::tr("sim.embark.basket_carrots"), icon_path: "stonehearth/data/loadouts/images/items/carrot_basket.png", amount: 10, drop_resource_key: Some("carrot") },
+                LoadoutItemSpec { name: lang::tr("sim.embark.rabbit_dry"), icon_path: "stonehearth/data/loadouts/images/items/jerky.png", amount: 10, drop_resource_key: Some("stonehearth:rabbit_jerky") },
             ],
-            LoadoutKind::MerchantCaravan => &[
-                LoadoutItemSpec { name: "猎人小刀", icon_path: "stonehearth/data/loadouts/images/items/trapper_knife.png", amount: 1, drop_resource_key: None },
-                LoadoutItemSpec { name: "护卫木剑", icon_path: "stonehearth/data/loadouts/images/items/wooden_sword.png", amount: 1, drop_resource_key: None },
-                LoadoutItemSpec { name: "草药师法杖", icon_path: "stonehearth/data/loadouts/images/items/herbalist_staff.png", amount: 1, drop_resource_key: None },
-                LoadoutItemSpec { name: "浆果篮", icon_path: "stonehearth/data/loadouts/images/items/berry_basket.png", amount: 10, drop_resource_key: Some("berry") },
+            LoadoutKind::MerchantCaravan => vec![
+                LoadoutItemSpec { name: lang::tr("sim.embark.hunter_s_knife"), icon_path: "stonehearth/data/loadouts/images/items/trapper_knife.png", amount: 1, drop_resource_key: None },
+                LoadoutItemSpec { name: lang::tr("sim.embark.guard_sword"), icon_path: "stonehearth/data/loadouts/images/items/wooden_sword.png", amount: 1, drop_resource_key: None },
+                LoadoutItemSpec { name: lang::tr("sim.embark.herbal_pharmacist_s_staff"), icon_path: "stonehearth/data/loadouts/images/items/herbalist_staff.png", amount: 1, drop_resource_key: None },
+                LoadoutItemSpec { name: lang::tr("sim.embark.berries"), icon_path: "stonehearth/data/loadouts/images/items/berry_basket.png", amount: 10, drop_resource_key: Some("berry") },
             ],
-            LoadoutKind::MoneySolvesAllProblems => &[
-                LoadoutItemSpec { name: "织布纺锤", icon_path: "stonehearth/data/loadouts/images/items/weaver_spindle.png", amount: 1, drop_resource_key: None },
-                LoadoutItemSpec { name: "浆果篮", icon_path: "stonehearth/data/loadouts/images/items/berry_basket.png", amount: 12, drop_resource_key: Some("berry") },
-                LoadoutItemSpec { name: "兔肉干", icon_path: "stonehearth/data/loadouts/images/items/jerky.png", amount: 6, drop_resource_key: Some("stonehearth:rabbit_jerky") },
+            LoadoutKind::MoneySolvesAllProblems => vec![
+                LoadoutItemSpec { name: lang::tr("sim.embark.weasel_hammer"), icon_path: "stonehearth/data/loadouts/images/items/weaver_spindle.png", amount: 1, drop_resource_key: None },
+                LoadoutItemSpec { name: lang::tr("sim.embark.berries"), icon_path: "stonehearth/data/loadouts/images/items/berry_basket.png", amount: 12, drop_resource_key: Some("berry") },
+                LoadoutItemSpec { name: lang::tr("sim.embark.rabbit_dry"), icon_path: "stonehearth/data/loadouts/images/items/jerky.png", amount: 6, drop_resource_key: Some("stonehearth:rabbit_jerky") },
             ],
-            LoadoutKind::HuntingParty => &[
-                LoadoutItemSpec { name: "猎手长弓", icon_path: "stonehearth/data/loadouts/images/items/archer_bow.png", amount: 2, drop_resource_key: None },
-                LoadoutItemSpec { name: "厨师木勺", icon_path: "stonehearth/data/loadouts/images/items/cook_spoon.png", amount: 1, drop_resource_key: None },
-                LoadoutItemSpec { name: "兔肉干", icon_path: "stonehearth/data/loadouts/images/items/jerky.png", amount: 15, drop_resource_key: Some("stonehearth:rabbit_jerky") },
+            LoadoutKind::HuntingParty => vec![
+                LoadoutItemSpec { name: lang::tr("sim.embark.hunter_s_bow"), icon_path: "stonehearth/data/loadouts/images/items/archer_bow.png", amount: 2, drop_resource_key: None },
+                LoadoutItemSpec { name: lang::tr("sim.embark.chef_s_wooden_spoon"), icon_path: "stonehearth/data/loadouts/images/items/cook_spoon.png", amount: 1, drop_resource_key: None },
+                LoadoutItemSpec { name: lang::tr("sim.embark.rabbit_dry"), icon_path: "stonehearth/data/loadouts/images/items/jerky.png", amount: 15, drop_resource_key: Some("stonehearth:rabbit_jerky") },
             ],
         }
     }
@@ -335,8 +336,8 @@ pub enum CitizenGender {
 impl CitizenGender {
     pub fn label(self) -> &'static str {
         match self {
-            CitizenGender::Male => "男",
-            CitizenGender::Female => "女",
+            CitizenGender::Male => lang::tr("sim.embark.men"),
+            CitizenGender::Female => lang::tr("sim.embark.women"),
         }
     }
 }
@@ -384,44 +385,44 @@ impl TraitId {
 
     pub fn label(self) -> &'static str {
         match self {
-            TraitId::GreenThumb => "绿拇指",
-            TraitId::PackMule => "负重健将",
-            TraitId::Featherweight => "身轻如燕",
-            TraitId::Optimistic => "乐观开朗",
-            TraitId::Courageous => "英勇无畏",
-            TraitId::Gourmand => "美食家",
-            TraitId::PassionFarmer => "热爱农耕",
-            TraitId::PassionCarpenter => "热爱木工",
-            TraitId::PassionWorker => "勤劳苦干",
-            TraitId::PassionMason => "热爱石艺",
-            TraitId::HeartOfACrafter => "匠人之心",
-            TraitId::AnimalCompanion => "动物之友",
-            TraitId::Stoic => "沉稳坚毅",
-            TraitId::Excitable => "热情洋溢",
-            TraitId::Gregarious => "合群善谈",
-            TraitId::NightOwl => "夜猫子",
+            TraitId::GreenThumb => lang::tr("sim.embark.green_thumb"),
+            TraitId::PackMule => lang::tr("sim.embark.he_s_heavyweight"),
+            TraitId::Featherweight => lang::tr("sim.embark.he_s_light_swallow"),
+            TraitId::Optimistic => lang::tr("sim.embark.s_very_optimistic"),
+            TraitId::Courageous => lang::tr("sim.embark.courageless"),
+            TraitId::Gourmand => lang::tr("sim.embark.food_eating"),
+            TraitId::PassionFarmer => lang::tr("sim.embark.love_farming"),
+            TraitId::PassionCarpenter => lang::tr("sim.embark.i_love_carpentry"),
+            TraitId::PassionWorker => lang::tr("sim.embark.hard_work"),
+            TraitId::PassionMason => lang::tr("sim.embark.i_love_stone"),
+            TraitId::HeartOfACrafter => lang::tr("sim.embark.heart_craftsman"),
+            TraitId::AnimalCompanion => lang::tr("sim.embark.friends_animals"),
+            TraitId::Stoic => lang::tr("sim.embark.stay_strong"),
+            TraitId::Excitable => lang::tr("sim.embark.passions"),
+            TraitId::Gregarious => lang::tr("sim.embark.let_s_talk_together"),
+            TraitId::NightOwl => lang::tr("sim.embark.nightcat"),
         }
     }
 
     //开局面板和居民卡使用同一组特质说明。
     pub fn description(self) -> &'static str {
         match self {
-            TraitId::GreenThumb => "收获植物、打理农田和摆放盆栽时会感到快乐。",
-            TraitId::PackMule => "负重时走得更快，移动速度提高 25%。",
-            TraitId::Featherweight => "平时移动速度提高 10%，负重时速度再乘以 75%。",
-            TraitId::Optimistic => "容易看到事情的好的一面，基础心情提高 6 点。",
-            TraitId::Courageous => "为保卫城镇出力时会感到自豪。",
-            TraitId::Gourmand => "为美味的熟食欢欣，也会嫌弃粗糙的饭菜。",
-            TraitId::PassionFarmer => "热爱耕种，担任农夫会更开心。",
-            TraitId::PassionCarpenter => "酷爱木工，担任木匠会更开心。",
-            TraitId::PassionWorker => "享受各种杂活，担任工人会更开心。",
-            TraitId::PassionMason => "迷恋雕琢石材，担任石匠会更开心。",
-            TraitId::HeartOfACrafter => "亲手做出东西后很有成就感，长时间没做东西就会手痒。",
-            TraitId::AnimalCompanion => "带着一只忠实的小动物伙伴来到城镇。",
-            TraitId::Stoic => "心境平稳，较少陷入极端的喜悦或沮丧。",
-            TraitId::Excitable => "容易激动，心情会更快地随遭遇变化。",
-            TraitId::Gregarious => "喜欢和人聊天，长时间没说话会感到孤独。",
-            TraitId::NightOwl => "喜欢在夜间活动，白天休息。",
+            TraitId::GreenThumb => lang::tr("sim.embark.s_fun_harvest_plants_clean"),
+            TraitId::PackMule => lang::tr("sim.embark.wearing_faster_moving_faster"),
+            TraitId::Featherweight => lang::tr("sim.embark.increase_speed_movement_multiply_speed"),
+            TraitId::Optimistic => lang::tr("sim.embark.s_easy_see_good_side"),
+            TraitId::Courageous => lang::tr("sim.embark.i_m_proud_here_defend"),
+            TraitId::Gourmand => lang::tr("sim.embark.i_m_glad_i_m"),
+            TraitId::PassionFarmer => lang::tr("sim.embark.i_love_farming_i_ll"),
+            TraitId::PassionCarpenter => lang::tr("sim.embark.i_love_carpenters_i_ll"),
+            TraitId::PassionWorker => lang::tr("sim.embark.enjoying_all_kinds_chores_makes"),
+            TraitId::PassionMason => lang::tr("sim.embark.s_more_fun_stoner_than"),
+            TraitId::HeartOfACrafter => lang::tr("sim.embark.s_lot_success_when_make"),
+            TraitId::AnimalCompanion => lang::tr("sim.embark.he_came_town_faithful_little"),
+            TraitId::Stoic => lang::tr("sim.embark.s_calm_less_extreme_pleasure"),
+            TraitId::Excitable => lang::tr("sim.embark.easier_get_excited_faster_change"),
+            TraitId::Gregarious => lang::tr("sim.embark.i_like_talking_people_i"),
+            TraitId::NightOwl => lang::tr("sim.embark.likes_spend_night_night_rest"),
         }
     }
 
@@ -585,10 +586,10 @@ impl EmbarkConfig {
     pub fn from_snapshot(seed: u32, town_name: String, landing_norm: [f32; 2], map_options: MapSettings,
         kingdom: u8, biome: u8, mode: u8, season: u8, resources: &sh_assets::defs::ResourceCatalog) -> Result<Self, &'static str> {
         Ok(Self {
-            kingdom: *KingdomKind::ALL.get(kingdom as usize).ok_or("王国编号无效")?,
-            biome: resources.biomes.get(biome as usize).ok_or("生态编号无效")?.kind,
-            game_mode: *GameModeKind::ALL.get(mode as usize).ok_or("难度编号无效")?,
-            starting_season: *Season::ALL.get(season as usize).ok_or("季节编号无效")?,
+            kingdom: *KingdomKind::ALL.get(kingdom as usize).ok_or(lang::tr("sim.embark.royal_number_invalid"))?,
+            biome: resources.biomes.get(biome as usize).ok_or(lang::tr("sim.embark.eco_number_invalid"))?.kind,
+            game_mode: *GameModeKind::ALL.get(mode as usize).ok_or(lang::tr("sim.embark.difficulty_number_invalid"))?,
+            starting_season: *Season::ALL.get(season as usize).ok_or(lang::tr("sim.embark.season_number_invalid"))?,
             landing_norm,
             map_options,
             town_name,
@@ -610,7 +611,7 @@ impl EmbarkConfig {
             world_seed: seed,
             map_options: MapSettings::new(),
             landing_norm: [0.5, 0.5],
-            town_name: "橡木溪谷".to_string(),
+            town_name: lang::tr("sim.embark.oak_creek").to_string(),
             roster: Vec::new(),
             colony_scale: default_colony_scale.clamp(5, 50),
             banner_buff_idx: 0,
@@ -697,7 +698,7 @@ impl EmbarkConfig {
 
     pub fn init_roster(&mut self) {
         self.roster.clear();
-        let roles = ["开拓农夫", "木匠学徒", "工地泥瓦匠", "伐木能手", "后勤搬运工"];
+        let roles = [lang::tr("sim.embark.farmer"), lang::tr("sim.embark.carpenter_apprentice"), lang::tr("sim.embark.land_masons"), lang::tr("sim.embark.lumberjacks"), lang::tr("sim.embark.logistics_porters")];
         for role in roles {
             let member = self.roll_member(role);
             self.roster.push(member);
@@ -743,7 +744,7 @@ impl EmbarkConfig {
         let kidx = KingdomKind::ALL.iter().position(|&k| k == self.kingdom).unwrap_or(0);
         if let Some(profile) = self.profile(v) {
             m.race = profile.race.into();
-            m.name = profile.names[self.next_u32() as usize % profile.names.len()].clone();
+            m.name = lang::resolve_text(&profile.names[self.next_u32() as usize % profile.names.len()]);
             return m;
         }
         let kc = &v.ecology.kingdoms[kidx];
@@ -799,7 +800,7 @@ impl EmbarkConfig {
     pub fn reroll_town_name(&mut self, vanilla: Option<&sh_assets::vanilla::VanillaData>) {
         if let Some(v) = vanilla {
             if let Some(profile) = self.profile(v) {
-                self.town_name = profile.towns[self.next_u32() as usize % profile.towns.len()].clone();
+                self.town_name = lang::resolve_text(&profile.towns[self.next_u32() as usize % profile.towns.len()]);
                 return;
             }
             self.town_name = generate_town_name(&v.ecology.kingdoms[self.kingdom as usize], || self.next_u32());
@@ -822,9 +823,9 @@ impl EmbarkConfig {
         gender: Option<CitizenGender>,
         vanilla: Option<&sh_assets::vanilla::VanillaData>,
     ) -> RosterMember {
-        const MALE_FIRST: &[&str] = &["艾伦", "托马斯", "加雷斯", "卢卡斯", "奥利弗", "罗宾", "马丁", "赛拉斯", "布兰登", "亨利"];
-        const FEMALE_FIRST: &[&str] = &["莉莉安", "艾米莉", "克拉拉", "玛尔塔", "伊芙", "罗莎", "海伦", "芙蕾雅", "诺拉", "索菲"];
-        const LAST_NAMES: &[&str] = &["橡木", "溪谷", "石锤", "麦穗", "晨星", "松林", "暖炉", "河畔", "铁砧", "金麦"];
+        const MALE_FIRST: &[&str] = &["sim.embark.alan", "sim.embark.thomas", "sim.embark.gareth", "sim.embark.lucas", "sim.embark.oliver", "sim.embark.robin", "sim.embark.martin", "sim.embark.silas", "sim.embark.brandon", "sim.embark.henry"];
+        const FEMALE_FIRST: &[&str] = &["sim.embark.lillian", "sim.embark.emily", "sim.embark.clara", "sim.embark.marta", "sim.embark.eve", "sim.embark.rosa", "sim.embark.helen", "sim.embark.freya", "sim.embark.nora", "sim.embark.sophie"];
+        const LAST_NAMES: &[&str] = &["sim.embark.oaks", "sim.embark.valley", "sim.embark.rock_hammer", "sim.embark.mak_ho", "sim.embark.morningstar", "sim.embark.pinewood", "sim.embark.warmer", "sim.embark.river", "sim.embark.anvil", "sim.embark.kimmy"];
 
         let gender = gender.unwrap_or_else(|| if (self.next_u32() & 1) == 0 {
             CitizenGender::Male
@@ -835,8 +836,8 @@ impl EmbarkConfig {
             CitizenGender::Male => MALE_FIRST,
             CitizenGender::Female => FEMALE_FIRST,
         };
-        let f = first_pool[(self.next_u32() as usize) % first_pool.len()];
-        let l = LAST_NAMES[(self.next_u32() as usize) % LAST_NAMES.len()];
+        let f = lang::tr(first_pool[(self.next_u32() as usize) % first_pool.len()]);
+        let l = lang::tr(LAST_NAMES[(self.next_u32() as usize) % LAST_NAMES.len()]);
 
         let dist = population::distribution(self.kingdom, vanilla);
         let (mind, body, spirit) = roll_attributes(dist, || self.next_u32());
@@ -858,7 +859,7 @@ impl EmbarkConfig {
         let (traits, extra_traits) = self.starting_traits(gender, vanilla);
 
         RosterMember {
-            name: format!("{f}·{l}"),
+            name: lang::trf("sim.embark.full_name", &[format_args!("{f}"), format_args!("{l}")]),
             role: role.to_string(),
             race: CitizenRace::Human,
             outfit_style: self.kingdom.default_outfit_style(),
@@ -909,31 +910,31 @@ pub struct SiteRatings {
 impl SiteRatings {
     pub fn veg_word(self) -> &'static str {
         match self.vegetation {
-            0 => "寸草不生",
-            1 => "稀疏",
-            2 => "适中",
-            3 => "茂密",
-            _ => "郁郁葱葱",
+            0 => lang::tr("sim.embark.we_re_gonna_make"),
+            1 => lang::tr("sim.embark.rare"),
+            2 => lang::tr("sim.embark.medium"),
+            3 => lang::tr("sim.embark.mong_hak"),
+            _ => lang::tr("sim.embark.s_so_sad"),
         }
     }
 
     pub fn wildlife_word(self) -> &'static str {
         match self.wildlife {
-            0 => "荒凉",
-            1 => "稀少",
-            2 => "常见",
-            3 => "丰富",
-            _ => "繁盛",
+            0 => lang::tr("sim.embark.s_cold"),
+            1 => lang::tr("sim.embark.rare_2"),
+            2 => lang::tr("sim.embark.common"),
+            3 => lang::tr("sim.embark.rich_3"),
+            _ => lang::tr("sim.embark.rich_2"),
         }
     }
 
     pub fn mineral_word(self) -> &'static str {
         match self.minerals {
-            0 => "匮乏",
-            1 => "稀疏",
-            2 => "较少",
-            3 => "常见",
-            _ => "富饶",
+            0 => lang::tr("sim.embark.lack"),
+            1 => lang::tr("sim.embark.rare"),
+            2 => lang::tr("sim.embark.less"),
+            3 => lang::tr("sim.embark.common"),
+            _ => lang::tr("sim.embark.rich"),
         }
     }
 }
@@ -1133,66 +1134,66 @@ impl WorldMapPreview {
         let forest_avg = forest_sum as f32 / t;
 
         let (terrain_label, terrain_desc) = match (self.biome.climate, center_kind) {
-            _ if center_elev < 0 => ("虚空", "这里没有地面，请选择邻近的岛屿落营。"),
+            _ if center_elev < 0 => (lang::tr("sim.embark.empty"), lang::tr("sim.embark.s_ground_here_please_choose")),
             (Climate::Desert, TerrainKind::Water) => (
-                "沙漠绿洲",
-                "干热沙原中极为珍贵的绿洲水域，临近水岸利于引水农耕与采集仙人掌果。",
+                lang::tr("sim.embark.oasis_desert"),
+                lang::tr("sim.embark.most_precious_oasis_dry_sand"),
             ),
             (Climate::Desert, TerrainKind::Mountains) if center_elev >= self.peak_threshold => (
-                "赤岩高峰",
-                "高耸风化的赤红岩峰，富含陶土、铜锡铁矿与石脉，易守难攻但林木稀少。",
+                lang::tr("sim.embark.red_rock_peak"),
+                lang::tr("sim.embark.high_temperature_red_rock_peaks"),
             ),
             (Climate::Desert, TerrainKind::Mountains) => (
-                "红砂峡谷",
-                "层叠赤石崖壁与砂岩台地，矿藏与黏土储量丰厚，适合发展瑞亚陶艺与采矿。",
+                lang::tr("sim.embark.red_sand_canyon"),
+                lang::tr("sim.embark.layer_rock_sandy_cliffs_rich"),
             ),
             (Climate::Desert, TerrainKind::Foothills) => (
-                "赤土台地",
-                "地势错落的沙漠低丘，兼顾红陶黏土、石料矿脉与开阔商道营地。",
+                lang::tr("sim.embark.red_earth"),
+                lang::tr("sim.embark.desert_middle_nowhere_taking_account"),
             ),
             (Climate::Desert, TerrainKind::Plains) => (
-                "广袤沙原",
-                "平坦开阔的金色沙地与金合欢稀疏林地，利于规划大型沙漠集市与陶房。",
+                lang::tr("sim.embark.guangjishahara"),
+                lang::tr("sim.embark.smooth_wide_sand_gold_sand"),
             ),
             (Climate::Arctic, TerrainKind::Water) => (
-                "冰川冻湖",
-                "寒风拂过的极地冰湖，湖岸林木与野生鹿群较集中，但冬季严寒刺骨。",
+                lang::tr("sim.embark.frozen_glacier_lake"),
+                lang::tr("sim.embark.cold_winds_polar_ice_lakes"),
             ),
             (Climate::Arctic, TerrainKind::Mountains) if center_elev >= self.peak_threshold => (
-                "极地雪峰",
-                "覆雪玄武岩险峰，蕴藏巨量矿石与建筑石材，是北境要塞的天然屏障。",
+                lang::tr("sim.embark.polar_snow_peaks"),
+                lang::tr("sim.embark.scattered_snow_rock_huge_deposits"),
             ),
             (Climate::Arctic, TerrainKind::Mountains) => (
-                "玄武冰山",
-                "陡峭冷峻的雪岩山地，石料与矿脉极为充沛，适合北境石匠依托岩壁筑城。",
+                lang::tr("sim.embark.hyuk_mu_ice_mountain"),
+                lang::tr("sim.embark.steep_cold_snowhills_rock_mineral"),
             ),
             (Climate::Arctic, TerrainKind::Foothills) => (
-                "冻土丘陵",
-                "覆雪冷杉与玄武岩阶地交织，兼顾木材、矿脉与野生猎物。",
+                lang::tr("sim.embark.frozen_earth_hills"),
+                lang::tr("sim.embark.shoals_basalts_interwoven_combining_wood"),
             ),
             (Climate::Arctic, TerrainKind::Plains) => (
-                "雪原苔原",
-                "宽阔平坦的霜雪苔原与针叶林地，开局最易铺开营地与暖炉聚落。",
+                lang::tr("sim.embark.tundra_snow"),
+                lang::tr("sim.embark.broad_flat_tundra_cuisine_woodland"),
             ),
             (Climate::Temperate, TerrainKind::Water) => (
-                "湖泊水域",
-                "紧邻清澈湖岸，水源与野生动植物丰富，落脚点将自动选在临水高地。",
+                lang::tr("sim.embark.lakes_waters"),
+                lang::tr("sim.embark.near_banks_clear_lakes_water"),
             ),
             (Climate::Temperate, TerrainKind::Mountains) if center_elev >= self.peak_threshold => (
-                "险峻山峰",
-                "高耸的阶梯岩峰，裸露岩层蕴含海量石料与矿藏，适合打造要塞山城。",
+                lang::tr("sim.embark.mountain_danger"),
+                lang::tr("sim.embark.high_stairwell_rock_peaks_bare"),
             ),
             (Climate::Temperate, TerrainKind::Mountains) => (
-                "层岩山地",
-                "多级岩阶山地，石材与矿脉极为充沛，但建城平地与林木相对紧俏。",
+                lang::tr("sim.embark.terrain_rock_mountain"),
+                lang::tr("sim.embark.s_lot_rocks_veins_mountains"),
             ),
             (Climate::Temperate, TerrainKind::Foothills) => (
-                "阶梯丘陵",
-                "高台草阶与山脚交错，兼具开阔建城台地、林木与石料矿藏，攻守平衡。",
+                lang::tr("sim.embark.steps_hills"),
+                lang::tr("sim.embark.high_grass_steps_intersect_foot"),
             ),
             (Climate::Temperate, TerrainKind::Plains) => (
-                "开阔平原",
-                "宽广平坦的阶梯草甸与林地，土壤肥沃、建城空间极佳，最适合稳步扩张。",
+                lang::tr("sim.embark.open_plain"),
+                lang::tr("sim.embark.broad_flat_steps_grassland_woodland"),
             ),
         };
 

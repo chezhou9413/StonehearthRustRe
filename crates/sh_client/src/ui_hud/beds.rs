@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashSet;
 
 use egui::{Align2, Color32, Context, Rect, Sense, Ui, Vec2, pos2, vec2};
@@ -39,9 +40,9 @@ fn row(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWo
     skin::caption(ui, text.with_max_y(rect.center().y), Align2::LEFT_CENTER, &c.name, 17.0, Color32::WHITE);
     let job = format!("{} Lv.{}", world.job_label(c), c.job_level);
     skin::caption(ui, text.with_min_y(rect.center().y), Align2::LEFT_CENTER, &job, 14.0, Color32::LIGHT_GRAY);
-    let (status, color, tip) = if current { ("当前床主", Color32::LIGHT_GREEN, "已分配这张床") }
-        else if other { ("已有专床", Color32::GOLD, "改用这张床，原来的专床将恢复为公共床位") }
-        else { ("未分配", Color32::WHITE, "指派为这张床的主人") };
+    let (status, color, tip) = if current { (lang::tr("ui.hud.current_bed_owner"), Color32::LIGHT_GREEN, lang::tr("ui.hud.bed_assigned")) }
+        else if other { (lang::tr("ui.hud.s_exclusive_bed"), Color32::GOLD, lang::tr("ui.hud.bed_original_special_bed_will")) }
+        else { (lang::tr("ui.hud.unallocated"), Color32::WHITE, lang::tr("ui.hud.owner_bed")) };
     let badge = rect.with_min_x(text.right()).with_max_x(rect.right() - 9.0);
     skin::caption(ui, badge, Align2::RIGHT_CENTER, status, 15.0, color);
     let response = response.on_hover_text(format!("{} · {job}\n{tip}", c.name));
@@ -60,7 +61,7 @@ fn residents(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &
             || world.job_label(c).to_lowercase().contains(&query)).collect();
     people.sort_by_key(|c| (Some(c.id) != bed.owner_citizen, other.contains(&c.id), c.id));
     if people.is_empty() {
-        ui.weak(if query.is_empty() { "本城暂无可分配的居民" } else { "没有匹配的居民" });
+        ui.weak(if query.is_empty() { lang::tr("ui.hud.city_s_undistributed_inhabitants") } else { lang::tr("ui.hud.matching_hearthlings") });
         return None;
     }
     let mut selected = None;
@@ -81,7 +82,7 @@ pub(super) fn window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase
     let start = pos2(frame.left(), frame.top() - size.y - 8.0);
     let mut open = true;
     let mut submitted = false;
-    game_window(ctx, tex, assets, "bed_owner_picker", "分配床位", size, WindowPosition::TitleDrag(start),
+    game_window(ctx, tex, assets, "bed_owner_picker", lang::tr("ui.hud.allocation_beds"), size, WindowPosition::TitleDrag(start),
         &mut open, |ui, tex| {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             ui.push_id(bed.id, |ui| {
@@ -97,16 +98,16 @@ pub(super) fn window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase
                 ui.horizontal(|ui| {
                     let width = ui.available_width();
                     let size = vec2(if medical { (width - 16.0) / 3.0 } else { (width - 8.0) * 0.5 }, 40.0);
-                    let shared = skin_tab(ui, tex, assets, "公共床位", size, public);
+                    let shared = skin_tab(ui, tex, assets, lang::tr("ui.hud.public_beds"), size, public);
                     hover_sound(&shared, actions);
-                    if shared.on_hover_text("取消个人或旅客专用，允许本城居民使用").clicked() && !public {
+                    if shared.on_hover_text(lang::tr("ui.hud.remove_personal_passenger_exclusive_use")).clicked() && !public {
                         assign(actions, bed.id, Some(0));
                         submitted = true;
                     }
                     if medical {
-                        let care = skin_tab(ui, tex, assets, "优先护理", size, bed.priority_care);
+                        let care = skin_tab(ui, tex, assets, lang::tr("ui.hud.priority_care"), size, bed.priority_care);
                         hover_sound(&care, actions);
-                        if care.on_hover_text("只供受伤、患病或被救援的居民使用，优先于个人床位").clicked() && !bed.priority_care {
+                        if care.on_hover_text(lang::tr("ui.hud.sole_use_injured_sick_rescued")).clicked() && !bed.priority_care {
                             actions.player_commands.push(PlayerCommand::FurnitureControl {
                                 furniture_id: bed.id, op: 10, target_id: 0, cell: [0; 3], yaw: 0.0,
                             });
@@ -115,20 +116,20 @@ pub(super) fn window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase
                             submitted = true;
                         }
                     }
-                    let guests = skin_tab(ui, tex, assets, "旅客专用", size, bed.for_travelers);
+                    let guests = skin_tab(ui, tex, assets, lang::tr("ui.hud.special_purpose_passengers"), size, bed.for_travelers);
                     hover_sound(&guests, actions);
                     if guests.on_hover_ui(|ui| {
                         let (day, night) = world.traveler_capacity(bed.owner);
-                        ui.label("解除个人归属，保留给来访的旅客");
-                        ui.label(format!("当前接待上限 · 白天 {day} 人，夜间 {night} 人"));
-                        ui.label(format!("本城累计接待 {} 人", world.traveler_total(bed.owner)));
+                        ui.label(lang::tr("ui.hud.dismissed_reserved_visitors"));
+                        ui.label(lang::trf("ui.hud.current_ceiling_reception_daytime_man", &[format_args!("{day}"), format_args!("{night}")]));
+                        ui.label(lang::trf("ui.hud.city_s_cumulative_reception_hearthlings", &[format_args!("{}", world.traveler_total(bed.owner))]));
                     }).clicked() && !bed.for_travelers {
                         assign(actions, bed.id, None);
                         submitted = true;
                     }
                 });
                 ui.add_sized([ui.available_width(), 32.0], egui::TextEdit::singleline(&mut state.bed_search)
-                    .hint_text("按姓名或职业查找，点击居民分配专床"));
+                    .hint_text(lang::tr("ui.hud.search_name_occupation_click_residential")));
                 if let Some(id) = residents(ui, tex, assets, world, bed, &state.bed_search) {
                     assign(actions, bed.id, Some(id));
                     submitted = true;

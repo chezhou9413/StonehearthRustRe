@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -53,20 +54,20 @@ impl WeatherKind {
     //缺少本地译文时显示中文名称。
     pub fn label(self) -> &'static str {
         match self {
-            Self::Sunny => "晴朗",
-            Self::Cloudy => "多云",
-            Self::Rain => "细雨",
-            Self::Thunderstorm => "雷暴",
-            Self::Windy => "大风",
-            Self::Snow => "降雪",
-            Self::Blizzard => "暴风雪",
-            Self::Sandstorm => "沙尘暴",
-            Self::Foggy => "晨雾",
-            Self::Lucky => "幸运之日",
-            Self::RainSunny => "太阳雨",
-            Self::SnowSunny => "晴雪",
-            Self::Sandy => "扬沙",
-            Self::Titanstorm => "泰坦风暴",
+            Self::Sunny => lang::tr("assets.vanilla.sunny"),
+            Self::Cloudy => lang::tr("assets.vanilla.cloudy"),
+            Self::Rain => lang::tr("assets.vanilla.rain"),
+            Self::Thunderstorm => lang::tr("assets.vanilla.thunderstorm"),
+            Self::Windy => lang::tr("assets.vanilla.windy"),
+            Self::Snow => lang::tr("assets.vanilla.snow_2"),
+            Self::Blizzard => lang::tr("assets.vanilla.blizzard"),
+            Self::Sandstorm => lang::tr("assets.vanilla.sandstorm"),
+            Self::Foggy => lang::tr("assets.vanilla.morning_fog"),
+            Self::Lucky => lang::tr("assets.vanilla.lucky_day"),
+            Self::RainSunny => lang::tr("assets.vanilla.solar_rain"),
+            Self::SnowSunny => lang::tr("assets.vanilla.snow"),
+            Self::Sandy => lang::tr("assets.vanilla.janshah"),
+            Self::Titanstorm => lang::tr("assets.vanilla.storm_titan"),
         }
     }
 
@@ -145,14 +146,14 @@ pub struct Forecast {
 impl Forecast {
     //保持原始条目顺序和小数权重，零权重不加入候选。
     pub(super) fn read(data: &Value, context: &str, weather: &[WeatherDef], duration: u32) -> Result<Self> {
-        let invalid = || AssetError::Definition(format!("{context} 的天气表、标识或权重无效"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.invalid_weather_watch_marking_weight", &[format_args!("{context}")]));
         let items = data.as_array().ok_or_else(invalid)?;
         let days = if items.iter().any(|item| item["weight"].is_array()) { duration as usize } else { 1 };
         let mut entries = vec![Vec::new(); days];
         let mut growth = vec![0.0; days];
         let mut seasonal = Vec::new();
         for item in items {
-            let invalid = || AssetError::Definition(format!("{context} 的天气标识或权重无效，{item}"));
+            let invalid = || AssetError::Definition(lang::trf("assets.vanilla.invalid_weather_mark_weight", &[format_args!("{context}"), format_args!("{item}")]));
             let uri = item["uri"].as_str().ok_or_else(invalid)?;
             let kind = WeatherKind::from_uri(item["base"].as_str().unwrap_or(uri)).ok_or_else(invalid)?;
             let variant = if item.get("base").is_some() {
@@ -207,7 +208,7 @@ impl Forecast {
     //同一基础天气可以有多份季节定义，预报和当天共用一次抽取结果。
     pub fn choose_variant(&self, roll: u32, day: u32) -> (WeatherKind, u8) {
         let choices = &self.entries[day as usize % self.entries.len()];
-        let total = choices.last().expect("天气表已校验").1;
+        let total = choices.last().expect_text("assets.vanilla.weather_watch_verified").1;
         let target = f64::from(roll) * (1.0 / 4294967296.0) * total;
         let (kind, _, variant) = choices[choices.partition_point(|e| e.1 <= target)];
         (kind, variant)
@@ -239,20 +240,20 @@ impl WeatherDef {
             None => 1.0,
             Some(value) => value.as_f64().map(|v| (v as f32).recip())
                 .filter(|n| n.is_finite() && *n > 0.0)
-                .ok_or_else(|| AssetError::Definition(format!("{uri} 的植物生长耗时倍率无效，{value}")))?,
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.time_consuming_rate_plant_growth", &[format_args!("{uri}"), format_args!("{value}")])))?,
         };
         let vision_multiplier = match doc.get("vision_multiplier") {
             None => 1.0,
             Some(value) => value.as_f64().map(|v| v as f32).filter(|v| v.is_finite() && *v > 0.0)
-                .ok_or_else(|| AssetError::Definition(format!("{uri} 的视距倍率无效，{value}")))?,
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.invalid_range_multiplier", &[format_args!("{uri}"), format_args!("{value}")])))?,
         };
         //省略时一整天融完满地积雪，显式的零表示保持当前雪量。
         let snow_accumulation_per_minute = match doc.get("snow_accumulation_per_minute") {
             None => -1.0 / 60.0 / 24.0,
             Some(value) => value.as_f64().filter(|v| v.is_finite())
-                .ok_or_else(|| AssetError::Definition(format!("{uri} 的每分钟积雪变化量无效，{value}")))?,
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.change_snow_per_minute_valid", &[format_args!("{uri}"), format_args!("{value}")])))?,
         };
-        let icon = doc["icon"].as_str().ok_or_else(|| AssetError::Definition(format!("{uri} 缺少天气图标")))?;
+        let icon = doc["icon"].as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_weather_icon", &[format_args!("{uri}")])))?;
         let icon = registry.resolve_uri(icon, "")?;
         if !vfs.contains_file(&icon) { return Err(AssetError::NotFound(icon)); }
         let ambient_sound_key = doc["ambient_sound_key"].as_str().map(str::to_owned);

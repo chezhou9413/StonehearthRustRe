@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use sh_assets::{AssetDatabase, building_template::CompiledBlueprint};
 use sh_sim::{GameWorld, TemplateFootprint, VoxelRayHit};
@@ -68,12 +69,12 @@ impl TemplatePreview {
         let requested = surface - anchor;
         self.origin = Some(requested);
         if self.wall_only {
-            if hit.normal.y != 0 { return Err("请指向墙面"); }
+            if hit.normal.y != 0 { return Err(lang::tr("client.app.please_point_wall")); }
             if !self.bp.fixtures.iter().any(|f| f.support_normal() == hit.normal) {
-                return Err("请将配件转向这面墙再放置");
+                return Err(lang::tr("client.app.please_turn_fittings_wall_place"));
             }
-        } else if hit.normal != IVec3::Y { return Err("请指向地面或楼板的上表面"); }
-        if self.bp.sunk_floor && existing_floor { return Err("不能沉入已建楼板，请抬高地基"); }
+        } else if hit.normal != IVec3::Y { return Err(lang::tr("client.app.please_point_top_surface_ground")); }
+        if self.bp.sunk_floor && existing_floor { return Err(lang::tr("client.app.we_t_sink_built_floors")); }
         let previous = self.last_surface.map(|p| p - anchor);
         let footprint = self.footprint.as_ref().map_err(|&reason| reason)?;
         let origin = world.template_origin(&self.bp, footprint, requested, previous)?;

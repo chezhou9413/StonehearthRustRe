@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::{GpuMesh, RiggedPart, fixture::{animation_path, parts}};
 use glam::{Mat4, Vec3};
 use sh_assets::AssetDatabase;
@@ -19,7 +20,7 @@ impl WorkshopModel {
             (Some(work), Some(t)) => (work, t),
             _ => (&self.idle, time),
         };
-        let pose = clip.sample_bone(bone, t).expect("工位部件缺少动画姿态");
+        let pose = clip.sample_bone(bone, t).expect_text("client.model_cache.lack_animated_attitude_part_workspace");
         Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pose.pos - self.origin)
     }
 
@@ -34,9 +35,9 @@ fn load_rig(
     assets: &AssetDatabase, origin: Vec3, path: &str, idle_effect: Option<&str>, work_effect: Option<&str>,
 ) -> Result<(RigSkeleton, WorkshopModel), String> {
     let rig = assets.load_rig(path).map_err(|e| e.to_string())?;
-    let (folder, _) = path.rsplit_once('/').ok_or_else(|| format!("工位骨架没有目录 {path}"))?;
+    let (folder, _) = path.rsplit_once('/').ok_or_else(|| lang::trf("client.model_cache.s_directory_skeletal_skeletons", &[format_args!("{path}")]))?;
     let idle_path = animation_path(assets, idle_effect
-        .ok_or_else(|| format!("工位骨架 {path} 缺少待机效果"))?, folder)?;
+        .ok_or_else(|| lang::trf("client.model_cache.workspace_skeleton_missing_standby_effect", &[format_args!("{path}")]))?, folder)?;
     let idle = assets.load_animation("idle", &idle_path).map_err(|e| e.to_string())?;
     let work = work_effect.map(|uri| animation_path(assets, uri, folder)).transpose()?
         .filter(|uri| *uri != idle_path)

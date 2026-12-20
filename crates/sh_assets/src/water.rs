@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use crate::{
@@ -61,49 +62,49 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
         let Some(path) = &package.water_defs else { continue };
         let defs: Definitions = registry.definition(vfs, path)?;
         for (name, device) in defs.devices {
-            let error = |reason: &str| AssetError::Definition(format!("{path} 的水利设备 {name} {reason}"));
+            let error = |reason: &str| AssetError::Definition(lang::trf("assets.water.hydraulic_equipment", &[format_args!("{path}"), format_args!("{name}"), format_args!("{reason}")]));
             let id = items.find(&name).filter(|id| items.get(*id).meta.furniture.is_some())
-                .ok_or_else(|| error("必须是可部署家具"))?;
+                .ok_or_else(|| error(lang::tr("assets.water.must_deployable_furniture")))?;
             let valid = |offset: [i32; 3]| offset.into_iter().all(|x| (-16..=16).contains(&x));
             match device {
                 Device::Gate { cell, size } if !valid(cell) || !size.iter().all(|n| (1..=16).contains(n)) =>
-                    return Err(error("闸格偏移必须在 -16 到 16 内，宽高须为 1 至 16")),
+                    return Err(error(lang::tr("assets.water.switch_must_between_width_must"))),
                 Device::Pump { intake, outlet, flow } => {
                     if !valid(intake) || !valid(outlet) || intake == outlet {
-                        return Err(error("水口必须不同且各轴偏移在 -16 到 16 内"));
+                        return Err(error(lang::tr("assets.water.water_must_different_axes_vary")));
                     }
-                    if !(1..=MAX_WATER_MASS).contains(&flow) { return Err(error("流量必须大于零且不超过一格水量")); }
+                    if !(1..=MAX_WATER_MASS).contains(&flow) { return Err(error(lang::tr("assets.water.flows_must_greater_than_zero"))); }
                 }
                 _ => {}
             }
             if catalog.devices.insert(id, (package.namespace.clone(), device)).is_some() {
-                return Err(error("重复配置"));
+                return Err(error(lang::tr("assets.water.duplicate_configuration")));
             }
         }
         for (name, mut pipe) in defs.pipes {
-            let error = |reason: &str| AssetError::Definition(format!("{path} 的水管 {name} {reason}"));
+            let error = |reason: &str| AssetError::Definition(lang::trf("assets.water.pipe", &[format_args!("{path}"), format_args!("{name}"), format_args!("{reason}")]));
             let id = items.find(&name).filter(|id| catalog.devices.get(id)
                 .is_some_and(|(ns, d)| ns == &package.namespace && matches!(d, Device::Pump { .. })))
-                .ok_or_else(|| error("需要本包已登记的水泵"))?;
+                .ok_or_else(|| error(lang::tr("assets.water.we_need_registered_pump_package")))?;
             if !(1..=32).contains(&pipe.max_length) || !(1..=1024).contains(&pipe.capacity)
                 || !(1..=MAX_WATER_MASS).contains(&pipe.discharge) {
-                return Err(error("长度须为 1 至 32，容量为 1 至 1024，出水量为 1 至 16"));
+                return Err(error(lang::tr("assets.water.length_must_capacity_volume")));
             }
             for model in [&mut pipe.vertical, &mut pipe.horizontal] {
                 *model = registry.resolve_uri(model, path)?;
                 if !vfs.contains_file(model) { return Err(AssetError::NotFound(model.clone())); }
             }
-            if catalog.pipes.insert(id, pipe).is_some() { return Err(error("重复配置")); }
+            if catalog.pipes.insert(id, pipe).is_some() { return Err(error(lang::tr("assets.water.duplicate_configuration"))); }
         }
         for (name, rule) in defs.crops {
-            let error = |reason: &str| AssetError::Definition(format!("{path} 的灌溉作物 {name} {reason}"));
+            let error = |reason: &str| AssetError::Definition(lang::trf("assets.water.irrigated_crops", &[format_args!("{path}"), format_args!("{name}"), format_args!("{reason}")]));
             let id = crops.items.iter().find(|c| c.uri == name || c.key == name)
-                .ok_or_else(|| error("不存在"))?.id;
+                .ok_or_else(|| error(lang::tr("assets.water.does_exist")))?.id;
             if rule.radius > 8 || rule.minimum == 0 || [rule.dry, rule.irrigated, rule.flooded]
                 .into_iter().any(|rate| !(1..=10000).contains(&rate)) {
-                return Err(error("半径不能超过 8，最低水量必须大于零，倍率必须在 1 到 10000 之间"));
+                return Err(error(lang::tr("assets.water.radius_cannot_exceed_minimum_amount")));
             }
-            if catalog.crops.insert(id, rule).is_some() { return Err(error("重复配置")); }
+            if catalog.crops.insert(id, rule).is_some() { return Err(error(lang::tr("assets.water.duplicate_configuration"))); }
         }
     }
     Ok(catalog)

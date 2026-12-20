@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{Context, GameWorld, Need, RequirementProgress, SfxKind, UiActions, UiState};
 use crate::ui::{ManagementPanel, SelectedTarget, ToolMode};
 use crate::ui_menu::{Command, activate};
@@ -7,18 +8,18 @@ use sh_sim::{CitizenRace, ResourceId};
 //已达标的纪念碑仍允许定位，其他达标项只显示说明。
 pub(super) fn hint(kind: &Need, met: bool) -> Option<&'static str> {
     Some(match kind {
-        Need::Monument { .. } if met => "点击定位本城纪念碑",
+        Need::Monument { .. } if met => lang::tr("ui.quest_dialogs.click_locate_city_monument"),
         _ if met => return None,
         Need::Wood(_) | Need::Stone(_) | Need::Clay(_) | Need::Fiber(_) | Need::Food(_) | Need::Vegetables(_) =>
-            "点击查找可采集的原料",
-        Need::Monument { .. } => "点击查看纪念碑的位置、库存或制作方式",
-        Need::CraftedItem { .. } => "点击查看库存、已有工单或制作配方",
-        Need::HappyCitizens { .. } | Need::TownMorale(_) => "点击查看幸福值最低的居民",
-        Need::JobLevel(_, _) | Need::CombatJobLevel { .. } | Need::Citizens(_) => "点击查看本城居民与职业",
-        Need::FineItems(_) | Need::PreparedFood(_) | Need::StockGroup { .. } | Need::OneOf(_) | Need::Gold(_) => "点击查看城镇库存",
-        Need::CompletedBuildings(_) => "点击打开建筑设计器",
-        Need::PlacedFurniture { .. } => "点击打开家具库存",
-        Need::NetWorth(_) | Need::TradeEarned(_) | Need::TradeSpent(_) => "点击查看城镇概览",
+            lang::tr("ui.quest_dialogs.click_find_available_raw_materials"),
+        Need::Monument { .. } => lang::tr("ui.quest_dialogs.click_see_location_inventory_production"),
+        Need::CraftedItem { .. } => lang::tr("ui.quest_dialogs.click_see_inventory_existing_worksheets"),
+        Need::HappyCitizens { .. } | Need::TownMorale(_) => lang::tr("ui.quest_dialogs.click_see_least_happy_inhabitants"),
+        Need::JobLevel(_, _) | Need::CombatJobLevel { .. } | Need::Citizens(_) => lang::tr("ui.quest_dialogs.click_see_hearthlings_occupations_city"),
+        Need::FineItems(_) | Need::PreparedFood(_) | Need::StockGroup { .. } | Need::OneOf(_) | Need::Gold(_) => lang::tr("ui.quest_dialogs.click_view_town_inventory"),
+        Need::CompletedBuildings(_) => lang::tr("ui.quest_dialogs.click_open_architecture_designer"),
+        Need::PlacedFurniture { .. } => lang::tr("ui.quest_dialogs.click_open_furniture_inventory"),
+        Need::NetWorth(_) | Need::TradeEarned(_) | Need::TradeSpent(_) => lang::tr("ui.quest_dialogs.click_see_town_overview"),
     })
 }
 
@@ -53,7 +54,7 @@ pub(super) fn follow(ctx: &Context, world: &GameWorld, owner: u8, kind: &Need, p
                 actions.extra_sfx.push(SfxKind::UiFocus);
                 return Ok(());
             }
-            let id = world.resources.find(key).ok_or("当前内容包中没有对应的物品定义")?;
+            let id = world.resources.find(key).ok_or(lang::tr("ui.quest_dialogs.corresponding_definition_item_current_package"))?;
             let def = world.resources.get(id);
             if monument && world.installation_stock(owner, &def.uri) > 0 {
                 panel(state, tool, actions, ManagementPanel::Furniture);
@@ -67,7 +68,7 @@ pub(super) fn follow(ctx: &Context, world: &GameWorld, owner: u8, kind: &Need, p
                 state.town_inv_search.clone_from(&def.display_name);
             } else {
                 let target = production(world, owner, id, p.target.saturating_sub(p.current))
-                    .ok_or("本城没有对应的工单或已解锁配方，可查看商店和交易机会")?;
+                    .ok_or(lang::tr("ui.quest_dialogs.corresponding_work_orders_unlocked_formulas"))?;
                 state.activate_tool(tool, ToolMode::Select);
                 state.inspect_cost(target);
                 actions.sfx.push(SfxKind::WorkshopHighlight);

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{Delivery, PlacementError};
 use crate::{ConstructionPhase, GameWorld, ResourceId};
 use sh_assets::vanilla::items::SiegeSlot;
@@ -77,10 +78,10 @@ impl GameWorld {
             let (used, max) = slots.counts_for(spec);
             if used >= max {
                 return Err(match (spec.is_turret, spec.disposable_limit.is_some()) {
-                    (true, true) => "一次性炮台名额不足。请减少图纸中的数量或收起已部署的一次性炮台。",
-                    (false, true) => "一次性陷阱名额不足。请减少图纸中的数量或收起已部署的一次性陷阱。",
-                    (true, false) => "建筑需要的炮台名额不足。请减少图纸中的炮台、收起现有炮台或增加工程师名额。",
-                    (false, false) => "建筑需要的陷阱名额不足。请减少陷阱、收起现有陷阱或增加工程师和捕兽者提供的名额。",
+                    (true, true) => lang::tr("sim.installation.enough_one_time_cannons_please"),
+                    (false, true) => lang::tr("sim.installation.enough_one_time_traps_please"),
+                    (true, false) => lang::tr("sim.installation.please_reduce_number_cannons_drawings"),
+                    (false, false) => lang::tr("sim.installation.number_traps_needed_construction_insufficient"),
                 });
             }
             slots.reserve(spec.is_turret, spec.disposable_limit.is_some());

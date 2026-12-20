@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::{BTreeMap, BTreeSet};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
@@ -69,41 +70,41 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
         let Some(path) = &package.fixture_defs else { continue };
         let defs: Vec<Definition> = registry.definition(vfs, path)?;
         for def in defs {
-            let error = |why: &str| AssetError::Definition(format!("{path} 的配件 {} {why}", def.item));
+            let error = |why: &str| AssetError::Definition(lang::trf("assets.fixtures.i_m_sorry", &[format_args!("{path}"), format_args!("{}", def.item), format_args!("{why}")]));
             let id = items.find(&def.item).filter(|id| items.get(*id).meta.furniture.is_some())
-                .ok_or_else(|| error("不是可安装的家具"))?;
+                .ok_or_else(|| error(lang::tr("assets.fixtures.installed_furniture")))?;
             if def.requires.is_empty() && def.states.is_empty() && def.extension.is_none() && def.floating_mm.is_none() {
-                return Err(error("没有安装条件或表现状态"));
+                return Err(error(lang::tr("assets.fixtures.installation_conditions_performance_status")));
             }
             if let Some(extension) = &def.extension && !extension.valid(vfs) {
-                return Err(error("伸缩长度、方向、碰撞范围或分段模型无效"));
+                return Err(error(lang::tr("assets.fixtures.invalid_extension_length_direction_collision")));
             }
             if def.floating_mm.is_some_and(|mm| !(-1000..=1000).contains(&mm)) {
-                return Err(error("水面偏移须在一格以内"));
+                return Err(error(lang::tr("assets.fixtures.surface_shift_must_within_one")));
             }
             let mut cells = BTreeSet::new();
             for req in &def.requires {
                 let offset = req.offset(0).to_array();
                 if offset.iter().any(|x| !(-16..=16).contains(x)) || !cells.insert(offset) {
-                    return Err(error("检查格重复或偏移超出 -16 至 16"));
+                    return Err(error(lang::tr("assets.fixtures.check_grid_repeat_offset_over")));
                 }
                 if let Requirement::Water { minimum, .. } = req && !(1..=MAX_WATER_MASS).contains(minimum) {
-                    return Err(error("水量要求须在 1 到 16 之间"));
+                    return Err(error(lang::tr("assets.fixtures.amount_water_required_between")));
                 }
             }
             let mut states = BTreeMap::new();
             for mut v in def.states {
-                let index = u16::try_from(catalog.visuals.len()).map_err(|_| error("配件表现目录超出容量"))?;
+                let index = u16::try_from(catalog.visuals.len()).map_err(|_| error(lang::tr("assets.fixtures.spare_parts_performance_catalogue_over")))?;
                 if v.name.trim().is_empty() || v.name.trim() != v.name || v.name.contains([':', '/'])
                     || states.insert(v.name.clone(), index).is_some() {
-                    return Err(error("表现状态名为空、重复或含非法字符"));
+                    return Err(error(lang::tr("assets.fixtures.show_state_name_empty_duplicate")));
                 }
-                if v.model.is_none() && v.effect.is_none() { return Err(error("每个状态至少声明一个模型或特效")); }
+                if v.model.is_none() && v.effect.is_none() { return Err(error(lang::tr("assets.fixtures.each_state_states_least_one"))); }
                 for (asset, ext) in [(&mut v.model, ".qb"), (&mut v.effect, ".json")] {
                     if let Some(uri) = asset {
                         let file = registry.resolve_uri(uri, path)?;
                         if !file.to_ascii_lowercase().ends_with(ext) || !vfs.contains_file(&file) {
-                            return Err(error(&format!("{} 的 {file} 缺失或格式错误，要求 {ext}", v.name)));
+                            return Err(error(&lang::trf("assets.fixtures.s_missing_format_error_request", &[format_args!("{}", v.name), format_args!("{file}"), format_args!("{ext}")])));
                         }
                         *uri = file;
                     }
@@ -112,7 +113,7 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
             }
             let rule = Rule { package: package.namespace.clone(), requires: def.requires, states,
                 extension: def.extension, floating_mm: def.floating_mm };
-            if catalog.rules.insert(id, rule).is_some() { return Err(error("重复声明了安装条件或表现状态")); }
+            if catalog.rules.insert(id, rule).is_some() { return Err(error(lang::tr("assets.fixtures.repeated_declaration_installation_conditions_per"))); }
         }
     }
     Ok(catalog)

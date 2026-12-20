@@ -26,8 +26,8 @@
   "entity_data": {
     "stonehearth:catalog": {
       "is_item": true,
-      "display_name": "双响连铳",
-      "description": "每轮连续发射两枚弹丸，分别判定命中与护甲。适合对付轻甲敌人。 伤害 25 × 2，射程 29，穿甲 12%。需要枪手 3 级。",
+      "display_name": "i18n(gunner:rust.data.weapon.echo_repeater)",
+      "description": "i18n(gunner:rust.data.weapon.fires_two_rounds_each_own)",
       "icon": "/gunner/icons/echo.png",
       "category": "weapons",
       "material_tags": [

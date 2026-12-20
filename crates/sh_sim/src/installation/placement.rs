@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec3, Vec3};
 use sh_assets::{defs::ResourceCatalog, vanilla::{fixtures::wall_normal, items::FurnitureSpec}};
 
@@ -120,17 +121,17 @@ impl GameWorld {
 
     //床位窗口与房主在提交时共用检查，正在赴床、治疗和留宿的预约不能被覆盖。
     pub fn bed_change_problem(&self, owner: u8, f: &PlacedFurniture) -> Option<&'static str> {
-        if f.owner != owner || !f.is_bed { return Some("只能分配本城的床位"); }
-        if !f.built { return Some("安装完成后才能分配床位"); }
+        if f.owner != owner || !f.is_bed { return Some(lang::tr("sim.installation.only_bed_town_assigned")); }
+        if !f.built { return Some(lang::tr("sim.installation.bed_will_distributed_until_installation")); }
         if f.priority_care && self.resources.find(&f.uri).is_some_and(|kind|
             self.resources.get(kind).meta.furniture.as_ref().is_some_and(|spec| spec.priority_care)) {
-            return Some("这张护理床专供伤病居民使用");
+            return Some(lang::tr("sim.installation.care_bed_reserved_sick_wounded"));
         }
-        if f.should_restock { return Some("正在收起，取消后才能分配床位"); }
-        if self.dismantling_fixture(f) { return Some("房屋正在拆除"); }
-        if self.fixture_relocating(f.id) { return Some("床正在搬迁，安装完成后才能重新分配"); }
-        if self.traveler_has_bed(f.id) { return Some("旅客已预订，退房后才能重新分配"); }
-        if f.occupant_citizen.is_some() || f.reserved_by.is_some() { return Some("床位已被占用或预约，请等居民离床"); }
+        if f.should_restock { return Some(lang::tr("sim.installation.s_closing_up_we_t")); }
+        if self.dismantling_fixture(f) { return Some(lang::tr("sim.installation.house_being_demolished")); }
+        if self.fixture_relocating(f.id) { return Some(lang::tr("sim.installation.bed_being_relocated_will_redistributed")); }
+        if self.traveler_has_bed(f.id) { return Some(lang::tr("sim.installation.passengers_booked_reassigned_until_they")); }
+        if f.occupant_citizen.is_some() || f.reserved_by.is_some() { return Some(lang::tr("sim.installation.bed_occupied_booked_waiting_hearthlings")); }
         None
     }
 
@@ -150,22 +151,22 @@ impl GameWorld {
     pub fn installation_problem(&self, kind: ResourceId, cell: IVec3, yaw: f32,
         moving: Option<u32>, face: Option<IVec3>, pending: Option<u32>) -> Option<&'static str> {
         let meta = &self.resources.get(kind).meta;
-        let Some(spec) = &meta.furniture else { return Some("此物品不能安装") };
-        if !yaw.is_finite() { return Some("朝向无效"); }
-        if !self.terrain.in_bounds(cell.x, cell.y, cell.z) { return Some("已超出地图范围"); }
+        let Some(spec) = &meta.furniture else { return Some(lang::tr("sim.installation.object_cannot_installed")) };
+        if !yaw.is_finite() { return Some(lang::tr("sim.installation.direction_valid")); }
+        if !self.terrain.in_bounds(cell.x, cell.y, cell.z) { return Some(lang::tr("sim.installation.s_beyond_map")); }
         let angle = degrees(yaw);
         if let Some(problem) = self.fixture_requirement_error(kind, cell, angle, |_| (false, false)) { return Some(problem); }
         let source = if let Some(id) = moving {
-            let Some(f) = self.furniture.iter().find(|f| f.id == id && f.built) else { return Some("原家具已不在场上") };
+            let Some(f) = self.furniture.iter().find(|f| f.id == id && f.built) else { return Some(lang::tr("sim.installation.original_furniture_longer_present")) };
             if f.uri == self.resources.get(kind).uri && f.cell == cell && degrees(f.yaw) == angle {
-                return Some("请移动位置或调整朝向");
+                return Some(lang::tr("sim.installation.please_move_position_adjust_direction"));
             }
-            if f.occupant_citizen.is_some() || self.traveler_has_bed(id) { return Some("家具正被使用"); }
-            if self.device_locked(f) { return Some("设备正在使用，暂时无法搬迁"); }
-            if self.nest_locked(id) { return Some("孵蛋台正在使用，暂时无法搬迁"); }
-            if self.summoner_locked(id) { return Some("召唤进行中，暂时无法搬迁"); }
-            if self.ceremony_monument(id) { return Some("晋升庆典进行中，请等纪念碑完成升级"); }
-            let Some(previous) = f.shape(&self.resources) else { return Some("找不到原家具占地") };
+            if f.occupant_citizen.is_some() || self.traveler_has_bed(id) { return Some(lang::tr("sim.installation.furniture_use")); }
+            if self.device_locked(f) { return Some(lang::tr("sim.installation.equipment_use_temporarily_unable_move")); }
+            if self.nest_locked(id) { return Some(lang::tr("sim.installation.hatchet_use_cannot_relocated_time")); }
+            if self.summoner_locked(id) { return Some(lang::tr("sim.installation.call_progress_we_t_move")); }
+            if self.ceremony_monument(id) { return Some(lang::tr("sim.installation.promotion_ceremony_progress_please_wait")); }
+            let Some(previous) = f.shape(&self.resources) else { return Some(lang::tr("sim.installation.i_t_find_original_furniture")) };
             Some((f, previous))
         } else { None };
         let floating = (self.resources.fixtures.rules.get(&kind).is_some_and(|rule| rule.floating_mm.is_some())
@@ -177,21 +178,21 @@ impl GameWorld {
         if meta.terrain_shape.is_some() {
             //地标以中心地格为锚点，允许跨越坑洼，地下画刷不参与地面碰撞。
             if !spec.placeable_on_ground || face.is_some_and(|n| n != IVec3::Y)
-                || !self.terrain.get(cell.x, cell.y - 1, cell.z).is_solid() { return Some("请将地标中心对准实心地面"); }
+                || !self.terrain.get(cell.x, cell.y - 1, cell.z).is_solid() { return Some(lang::tr("sim.installation.please_direct_coordinates_solid_ground")); }
         } else if !(floating || spec.placeable_on_ground && supported(IVec3::Y)
             || spec.placeable_on_walls && supported(wall_normal(angle))) {
             return Some(if spec.placeable_on_walls && (!spec.placeable_on_ground || face.is_some_and(|n| n.y == 0)) {
-                "请对准有足够支撑的墙面"
-            } else { "需要完整、平坦的地面支撑" });
+                lang::tr("sim.installation.please_point_sufficiently_supported_wall")
+            } else { lang::tr("sim.installation.needs_complete_flat_ground_support") });
         }
         let planting = self.sapling_species(kind).is_some();
         for d in spec.fixture_cells(angle) {
             let p = cell + d;
-            if planting && self.is_plot_blocked_by_obstacle(p) { return Some("这里已有植株，请选择空地"); }
+            if planting && self.is_plot_blocked_by_obstacle(p) { return Some(lang::tr("sim.installation.s_plant_here_please_select")); }
             let blocked = if let Some((f, previous)) = source {
                 self.terrain.blocked_for_move(p, f.occupied_count(previous, p))
             } else { self.terrain.is_blocked(p.x, p.y, p.z) };
-            if blocked { return Some("占地内有障碍，或空间不足"); }
+            if blocked { return Some(lang::tr("sim.installation.barriers_land_occupancy_insufficient_space")); }
         }
         self.item_placement_error(spec, cell, angle, None, moving, pending)
     }

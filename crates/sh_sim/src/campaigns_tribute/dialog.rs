@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use sh_assets::i18n::{resolve_text, t};
 use sh_assets::vanilla::goblin_tribute::{Exit, Rules};
 
@@ -39,7 +40,7 @@ impl GameWorld {
                 let tree = if *gift { &rules.recall } else { &rules.departure };
                 &tree.nodes[page]
             }
-            _ => unreachable!("来信只使用对话阶段"),
+            _ => unreachable!("{}", lang::tr("sim.campaigns_tribute.letters_only_use_dialogue_phase")),
         };
         let page = node.bulletin.clone();
         let index = self.loot_count([0, page.message.len() as u32 - 1]) as usize;
@@ -80,7 +81,7 @@ impl GameWorld {
         };
         for (kind, _, count) in progress.items {
             for _ in 0..count {
-                self.take_owned_item(owner, kind).expect("交付前已按相同归属和预约规则核验整批库存");
+                self.take_owned_item(owner, kind).expect_text("sim.campaigns_tribute.entire_inventory_verified_prior_delivery");
             }
         }
         self.towns[owner as usize].story.tribute.items.clear();

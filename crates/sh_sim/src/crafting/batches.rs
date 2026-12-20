@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use super::{CraftOrder, CraftOrderMode, ResolvedRecipe, WorkshopQueue};
 use crate::{GameWorld, JobId};
 
@@ -70,7 +71,7 @@ impl WorkshopQueue {
         let batch = &mut self.orders[index];
         batch.completed = batch.completed.saturating_add(1);
         if let Some(root) = batch.parent_id {
-            let parent = self.orders.iter_mut().find(|o| o.id == root).expect("并行批次缺少主单");
+            let parent = self.orders.iter_mut().find(|o| o.id == root).expect_text("sim.crafting.missing_master_list_parallel_batch");
             parent.completed = parent.completed.saturating_add(1);
         }
     }
@@ -94,7 +95,7 @@ impl GameWorld {
     //只有验过原料和工位后才给新批次编号，批次与手动下单共用编号序列。
     pub(crate) fn start_parallel_batch(&mut self, job: JobId, root: u32) -> u32 {
         let q = &mut self.workshops[job.index()];
-        let parent = q.orders.iter().find(|o| o.id == root).expect("派工时主单必须仍在队列中");
+        let parent = q.orders.iter().find(|o| o.id == root).expect_text("sim.crafting.assignment_time_list_must_remain");
         let id = self.next_order_id;
         self.next_order_id += 1;
         q.orders.push(CraftOrder::new(parent.owner, id, parent.recipe_id.clone(), CraftOrderMode::Make(1), Some(root)));

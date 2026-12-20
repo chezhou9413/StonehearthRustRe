@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{Mat4, Vec3};
 use sh_assets::{AssetDatabase, catalog::CatalogEntry, rig::{RigAnimation, RigSkeleton, normalize_bone_name}};
 use sh_assets::vanilla::fixtures::DoorSpec;
@@ -9,11 +10,11 @@ pub(super) fn lamp_glass(assets: &AssetDatabase) -> Result<Vec<([f32; 3], f32)>,
     use sh_assets::color_map::{parse_hex_rgb, srgb_to_linear};
     let light = assets.registry.load_merged_json(&assets.vfs, "sh_core:lantern_light")
         .map_err(|e| e.to_string())?;
-    let palette = light["glass"].as_object().ok_or("灯光定义缺少灯罩色板")?;
+    let palette = light["glass"].as_object().ok_or(lang::tr("client.model_cache.light_definition_missing_light_panel"))?;
     palette.iter().map(|(hex, value)| {
         let color = parse_hex_rgb(hex).map_err(|e| e.to_string())?;
         let power = value.as_f64().filter(|&v| v >= 0.0 && v <= f32::MAX as f64)
-            .ok_or_else(|| format!("灯罩颜色 {hex} 的发光强度无效"))?;
+            .ok_or_else(|| lang::trf("client.model_cache.lantern_colour_luminous_strength_light", &[format_args!("{hex}")]))?;
         Ok((srgb_to_linear(color), power as f32))
     }).collect()
 }
@@ -31,7 +32,7 @@ pub(crate) fn fixture_transform(entry: Option<&CatalogEntry>, pos: Vec3, yaw: f3
 pub(super) fn animation_path(assets: &AssetDatabase, effect: &str, folder: &str) -> Result<String, String> {
     let doc = assets.registry.load_merged_json(&assets.vfs, effect).map_err(|e| e.to_string())?;
     let name = doc.pointer("/tracks/animation/animation").and_then(|v| v.as_str())
-        .ok_or_else(|| format!("配件效果 {effect} 缺少动画轨道"))?;
+        .ok_or_else(|| lang::trf("client.model_cache.appliance_effects_missing_animated_tracks", &[format_args!("{effect}")]))?;
     Ok(format!("{folder}/animations/{name}"))
 }
 
@@ -50,7 +51,7 @@ pub(super) fn parts(
 //模板卡片只读取关门姿态和工位待机首帧，不上传独立的动画网格。
 pub(crate) fn preview_mesh(assets: &AssetDatabase, entry: &CatalogEntry) -> Result<MeshData, String> {
     let spec = entry.resource_id.and_then(|id| assets.resources.get(id).meta.furniture.as_ref())
-        .ok_or_else(|| format!("缺少配件定义 {}", entry.uri))?;
+        .ok_or_else(|| lang::trf("client.model_cache.lack_definition_accessories", &[format_args!("{}", entry.uri)]))?;
     let invasion = &assets.vanilla.tribute.aftermath.invasion;
     let (rig_path, effect) = if entry.uri == invasion.chime {
         (&invasion.chime_rig, invasion.chime_effect.clone())
@@ -59,13 +60,13 @@ pub(crate) fn preview_mesh(assets: &AssetDatabase, entry: &CatalogEntry) -> Resu
     } else if let Some(door) = &spec.door {
         (&door.rig, door.effect("closed"))
     } else if let Some(bench) = &spec.workshop && let Some(path) = &bench.animation_table {
-        (path, bench.idle_effect.clone().ok_or_else(|| format!("工位骨架 {path} 缺少待机效果"))?)
+        (path, bench.idle_effect.clone().ok_or_else(|| lang::trf("client.model_cache.workspace_skeleton_missing_standby_effect", &[format_args!("{path}")]))?)
     } else if spec.is_portal || spec.workshop.is_some() {
         return combine(assets, entry, None, &[], |_, _| {});
     } else {
         return super::centered_qb_data(assets, &entry.qb_path);
     };
-    let folder = rig_path.rsplit_once('/').ok_or_else(|| format!("配件骨架路径缺少目录 {rig_path}"))?.0;
+    let folder = rig_path.rsplit_once('/').ok_or_else(|| lang::trf("client.model_cache.fitting_skeleton_path_missing_directory", &[format_args!("{rig_path}")]))?.0;
     let rig = assets.load_rig(rig_path).map_err(|e| e.to_string())?;
     let path = animation_path(assets, &effect, folder)?;
     let clip = assets.load_animation("preview", &path).map_err(|e| e.to_string())?;
@@ -86,14 +87,14 @@ fn combine(
             continue;
         };
         let bone = normalize_bone_name(&matrix.name);
-        let pivot = rig.bones.get(bone).ok_or_else(|| format!("部件 {} 缺少配件骨骼", matrix.name))?;
+        let pivot = rig.bones.get(bone).ok_or_else(|| lang::trf("client.model_cache.widget_lack_parts_bones", &[format_args!("{}", matrix.name)]))?;
         let mut part = build_qb_matrix_mesh(matrix, *pivot);
         if part.indices.is_empty() { continue; }
         if clips.iter().any(|clip| !clip.has_complete_track(bone)) {
-            return Err(format!("配件动画缺少部件 {bone} 的关键帧"));
+            return Err(lang::trf("client.model_cache.animation_parts_accessories_missing_key", &[format_args!("{bone}")]));
         }
         part_ready(bone, &part);
-        let pose = clips[0].sample_bone(bone, 0.0).expect("已校验配件骨骼轨道");
+        let pose = clips[0].sample_bone(bone, 0.0).expect_text("client.model_cache.momentum_tracks_accessories_verified");
         let first = Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pose.pos - origin);
         for v in &mut part.vertices {
             v.position = first.transform_point3(v.position.into()).to_array();
@@ -117,7 +118,7 @@ impl DoorModel {
     pub(super) fn load(device: &wgpu::Device, assets: &AssetDatabase, entry: &CatalogEntry, spec: &DoorSpec)
         -> Result<(GpuMesh, Self), String> {
         let rig = assets.load_rig(&spec.rig).map_err(|e| e.to_string())?;
-        let folder = spec.rig.rsplit_once('/').ok_or_else(|| format!("门骨架路径缺少目录 {}", spec.rig))?.0;
+        let folder = spec.rig.rsplit_once('/').ok_or_else(|| lang::trf("client.model_cache.door_skeleton_path_missing_directory", &[format_args!("{}", spec.rig)]))?.0;
         let load = |action: &str| {
             let path = animation_path(assets, &spec.effect(action), folder)?;
             assets.load_animation(action, &path).map_err(|e| e.to_string())
@@ -134,7 +135,7 @@ impl DoorModel {
         if !open && elapsed >= self.close.duration_sec() { return None; }
         let clip = if open { &self.open } else { &self.close };
         Some(move |bone: &str| {
-            let pose = clip.sample_bone_mode(bone, elapsed, false).expect("门动画缺少已校验的部件");
+            let pose = clip.sample_bone_mode(bone, elapsed, false).expect_text("client.model_cache.door_animation_missing_verified_widgets");
             Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pose.pos - self.origin)
         })
     }

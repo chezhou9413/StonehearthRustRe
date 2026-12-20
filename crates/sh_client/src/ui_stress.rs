@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, FontId, Order, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{BuildWorkKind, CitizenTask, GameWorld, StressScenario};
@@ -48,34 +49,36 @@ fn construction_hud(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
                     let active = pickup + delivery + travel + onsite;
                     let (platforms, ladders) = s.active_support_counts();
                     let phase = s.closing_status().unwrap_or_else(|| s.phase.label());
-                    ui.strong(format!("建造测试 · {}", s.name));
-                    ui.label(format!("{phase} · 作业 {active}/{} 人", world.citizens.len())).on_hover_ui(|ui| {
+                    ui.strong(lang::trf("ui.stress.construction_test", &[format_args!("{}", s.name)]));
+                    ui.label(lang::trf("ui.stress.operations_hearthlings", &[format_args!("{phase}"), format_args!("{active}"), format_args!("{}", world.citizens.len())])).on_hover_ui(|ui| {
                         for c in &world.citizens {
                             ui.label(format!("{} · {}", c.name, c.status_text(&world.resources)));
                         }
                     });
-                    ui.label(format!("取料 {pickup} · 送料 {delivery} · 退料 {returning}"));
-                    ui.label(format!("赶路 {travel} · 到位 {onsite} · 待命 {idle}"));
+                    ui.label(lang::trf("ui.stress.getting_material_delivery_dismissed", &[format_args!("{pickup}"), format_args!("{delivery}"), format_args!("{returning}")]));
+                    ui.label(lang::trf("ui.stress.get_out_here_place_stand", &[format_args!("{travel}"), format_args!("{onsite}"), format_args!("{idle}")]));
                     if s.phase == sh_sim::ConstructionPhase::Clearing {
                         let dug = s.excavation.iter().filter(|c| c.done).count();
-                        ui.label(format!("地基开挖 {dug}/{}", s.excavation.len()));
+                        ui.label(lang::trf("ui.stress.bases_dig", &[format_args!("{dug}"), format_args!("{}", s.excavation.len())]));
                     }
-                    ui.label(format!("砌块 {}/{} · 配件 {}/{}", s.placed_voxel_count(), s.voxels.len(),
-                        s.placed_fixture_count(), s.fixtures.len()));
+                    ui.label(lang::trf("ui.stress.blocks_spare_parts", &[format_args!("{}", s.placed_voxel_count()),
+                        format_args!("{}", s.voxels.len()),
+                        format_args!("{}", s.placed_fixture_count()),
+                        format_args!("{}", s.fixtures.len())]));
                     if s.phase == sh_sim::ConstructionPhase::PlacingFixtures || access > 0 {
                         let installing = s.fixtures.iter().filter(|f| !f.placed && f.reserved_by.is_some()).count();
-                        ui.label(format!("送装配件 {installing} 人 · 搭架接梯 {access} 人"));
+                        ui.label(lang::trf("ui.stress.delivery_fittings_hearthlings_take_lift", &[format_args!("{installing}"), format_args!("{access}")]));
                     }
-                    ui.label(format!("脚手架 {platforms} 格 · 梯子 {ladders} 格"));
+                    ui.label(lang::trf("ui.stress.scaffold_blocks_ladder_blocks", &[format_args!("{platforms}"), format_args!("{ladders}")]));
                     if let Some(reason) = &s.missing_reason {
                         ui.colored_label(Color32::LIGHT_RED, reason);
                     }
                     if test == ConstructionTest::Tower {
-                        ui.label("持续施工 · 无饥饿、困倦和随机灾害");
+                        ui.label(lang::tr("ui.stress.ongoing_construction_free_hunger_fatigue"));
                         let center = s.center_world();
                         let base = s.origin.y as f32;
                         ui.horizontal(|ui| {
-                            for (label, height) in [("底层", base + 3.0), ("中层", center.y), ("楼顶", base + s.size.y as f32 - 2.0)] {
+                            for (label, height) in [(lang::tr("ui.stress.bottom"), base + 3.0), (lang::tr("ui.stress.middle"), center.y), (lang::tr("ui.stress.roof"), base + s.size.y as f32 - 2.0)] {
                                 if crate::ui_game_skin::skin_button(ui, tex, assets, label, Vec2::new(98.0, 32.0), false).clicked() {
                                     actions.focus_pos = Some(center.with_y(height));
                                 }
@@ -83,14 +86,14 @@ fn construction_hud(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
                         });
                     }
                 } else {
-                    ui.label("建造测试 · 工地已移除");
+                    ui.label(lang::tr("ui.stress.construction_test_site_removed"));
                 }
                 ui.horizontal(|ui| {
                     let size = Vec2::new(150.0, 34.0);
                     if let Some(s) = site {
                         let stranded = s.stranded_worker();
                         let blocked = stranded.is_none() && !s.unreachable_cells.is_empty();
-                        let label = if stranded.is_some() { "定位受困者" } else if blocked { "定位受阻" } else { "定位工地" };
+                        let label = if stranded.is_some() { lang::tr("ui.stress.targeting_victims") } else if blocked { lang::tr("ui.stress.locate_obstruction") } else { lang::tr("ui.stress.positioning_sites") };
                         let mut button = crate::ui_game_skin::skin_button(ui, tex, assets, label, size, false);
                         if blocked { button = button.on_hover_text(build.issue_tip(world, s)); }
                         if button.clicked() {
@@ -106,7 +109,7 @@ fn construction_hud(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
                             }
                         }
                     }
-                    if crate::ui_game_skin::skin_button(ui, tex, assets, "重新测试", size, false).clicked() {
+                    if crate::ui_game_skin::skin_button(ui, tex, assets, lang::tr("ui.stress.retest"), size, false).clicked() {
                         actions.start_debug_scene = Some(DebugScene::Construction(test));
                     }
                 });
@@ -139,7 +142,7 @@ pub fn draw_stress_hud(
                 .order(Order::Background)
                 .fixed_pos(rect.min)
                 .show(ctx, |ui| {
-                    if sh_green_button(ui, ctx, tex, assets, rect, "查看压测性能报告", 16.0, 0.9).clicked()
+                    if sh_green_button(ui, ctx, tex, assets, rect, lang::tr("ui.stress.view_pressure_performance_report"), 16.0, 0.9).clicked()
                     {
                         actions.reopen_stress_report = true;
                         actions.opened_menu = true;
@@ -174,14 +177,10 @@ pub fn draw_stress_hud(
             paint_gui_window(p, ctx, tex, assets, rect, 0.95);
             let title_r = Rect::from_min_size(rect.min, Vec2::new(panel_w, 36.0));
             let hud_title = match bench.init.scenario {
-                StressScenario::Colony500 => format!(
-                    "压力测试进行中 · {:.1}s / {:.0}s",
-                    bench.elapsed_secs, bench.target_duration_secs
-                ),
-                StressScenario::Battle500v500 => format!(
-                    "500v500 大战压测 · {:.1}s / {:.0}s",
-                    bench.elapsed_secs, bench.target_duration_secs
-                ),
+                StressScenario::Colony500 => lang::trf("ui.stress.pressure_tests_progress_s_s", &[format_args!("{:.1}", bench.elapsed_secs),
+                        format_args!("{:.0}", bench.target_duration_secs)]),
+                StressScenario::Battle500v500 => lang::trf("ui.stress.v500_war_pressure_measurements_s", &[format_args!("{:.1}", bench.elapsed_secs),
+                        format_args!("{:.0}", bench.target_duration_secs)]),
             };
             paint_gui_title(
                 p,
@@ -197,7 +196,7 @@ pub fn draw_stress_hud(
             // 标题栏右侧快捷按钮：提前生成报告 / 退出
             let exit_r =
                 Rect::from_min_size(Pos2::new(rect.right() - 82.0, rect.top() + 4.0), Vec2::new(72.0, 28.0));
-            if sh_flat_button(ui, ctx, tex, assets, exit_r, "退出", 13.0, 0.72, true).clicked() {
+            if sh_flat_button(ui, ctx, tex, assets, exit_r, lang::tr("ui.stress.quit"), 13.0, 0.72, true).clicked() {
                 actions.back_to_menu = true;
                 actions.closed_menu = true;
             }
@@ -205,7 +204,7 @@ pub fn draw_stress_hud(
                 Pos2::new(exit_r.left() - 108.0, rect.top() + 4.0),
                 Vec2::new(102.0, 28.0),
             );
-            if sh_green_button(ui, ctx, tex, assets, fin_r, "生成报告", 13.0, 0.72).clicked() {
+            if sh_green_button(ui, ctx, tex, assets, fin_r, lang::tr("ui.stress.generate_report"), 13.0, 0.72).clicked() {
                 actions.finish_stress_test = true;
             }
 
@@ -252,11 +251,14 @@ pub fn draw_stress_hud(
             } else {
                 bench.avg_tps()
             };
-            let metrics = format!("FPS {cur_fps:.1} (平均 {:.1})   |   TPS {cur_tps:.1} (平均 {:.1})   |   模拟 {:.2} ms",
-                bench.avg_fps(), bench.avg_tps(), bench.avg_sim_ms());
+            let metrics = lang::trf("ui.stress.fps_average_tps_average_simulation", &[format_args!("{cur_fps:.1}"),
+                format_args!("{:.1}", bench.avg_fps()),
+                format_args!("{cur_tps:.1}"),
+                format_args!("{:.1}", bench.avg_tps()),
+                format_args!("{:.2}", bench.avg_sim_ms())]);
             if battle {
                 paint_outlined_text(&wp, Pos2::new(well_r.center().x, well_r.top() + 41.0), Align2::CENTER_CENTER,
-                    &format!("守军/敌军    {}", snap.panic_summary()), FontId::proportional(13.5),
+                    &lang::trf("ui.stress.guards_enemy_forces", &[format_args!("{}", snap.panic_summary())]), FontId::proportional(13.5),
                     Color32::from_rgb(244, 238, 222), 1.0);
             }
             paint_outlined_text(
@@ -273,37 +275,39 @@ pub fn draw_stress_hud(
                 StressScenario::Colony500 => [
                     (
                         "stonehearth/ui/game/start_menu/images/citizens.png",
-                        format!("活跃 {}/{}", snap.working_total(), snap.total_citizens),
+                        lang::trf("ui.stress.active", &[format_args!("{}", snap.working_total()), format_args!("{}", snap.total_citizens)]),
                     ),
                     (
                         "stonehearth/ui/game/start_menu/images/harvest.png",
-                        format!("采摘 {}", snap.active_harvest),
+                        lang::trf("ui.stress.picking", &[format_args!("{}", snap.active_harvest)]),
                     ),
                     (
                         "stonehearth/ui/game/start_menu/images/zone_farm.png",
-                        format!("农耕 {}", snap.active_farm),
+                        lang::trf("ui.stress.farming_2", &[format_args!("{}", snap.active_farm)]),
                     ),
                     (
                         "stonehearth/ui/game/start_menu/images/build.png",
-                        format!("建造 {}", snap.active_build),
+                        lang::trf("ui.stress.design_build", &[format_args!("{}", snap.active_build)]),
                     ),
                 ],
                 StressScenario::Battle500v500 => [
                     (
                         "stonehearth/ui/game/start_menu/images/citizens.png",
-                        format!("守军 {}/{}", snap.standing_citizens(), bench.init.citizens_spawned),
+                        lang::trf("ui.stress.guard", &[format_args!("{}", snap.standing_citizens()),
+                            format_args!("{}", bench.init.citizens_spawned)]),
                     ),
                     (
                         "stonehearth/ui/game/start_menu/images/town_defense.png",
-                        format!("敌军 {}/{}", snap.alive_hostiles, bench.init.hostiles_spawned),
+                        lang::trf("ui.stress.enemy", &[format_args!("{}", snap.alive_hostiles), format_args!("{}", bench.init.hostiles_spawned)]),
                     ),
                     (
                         "stonehearth/jobs/archer/images/icon.png",
-                        format!("交战 {} · 弹{}", snap.active_fight, snap.active_projectiles),
+                        lang::trf("ui.stress.combat_play", &[format_args!("{}", snap.active_fight), format_args!("{}", snap.active_projectiles)]),
                     ),
                     (
                         "stonehearth/jobs/cleric/images/icon.png",
-                        format!("歼敌 {} · 倒{}", bench.hostiles_defeated_events, snap.incapacitated_citizens),
+                        lang::trf("ui.stress.kill_them_here", &[format_args!("{}", bench.hostiles_defeated_events),
+                            format_args!("{}", snap.incapacitated_citizens)]),
                     ),
                 ],
             };
@@ -374,17 +378,13 @@ pub fn draw_stress_report_modal(
                     //绘制窗口和标题栏。
                     paint_gui_window(ui.painter(), ctx, tex, assets, win_rect, 1.0);
                     let modal_title = match bench.init.scenario {
-                        StressScenario::Colony500 => format!(
-                            "压力测试性能报告 · {}×{} 超平坦 · {} 人殖民地",
-                            bench.init.map_size_xz, bench.init.map_size_xz, snap.total_citizens
-                        ),
-                        StressScenario::Battle500v500 => format!(
-                            "压力测试性能报告 · {}×{} 战场 · {} 守军 vs {} 敌军",
-                            bench.init.map_size_xz,
-                            bench.init.map_size_xz,
-                            bench.init.citizens_spawned,
-                            bench.init.hostiles_spawned
-                        ),
+                        StressScenario::Colony500 => lang::trf("ui.stress.pressure_test_performance_report_super", &[format_args!("{}", bench.init.map_size_xz),
+                                format_args!("{}", bench.init.map_size_xz),
+                                format_args!("{}", snap.total_citizens)]),
+                        StressScenario::Battle500v500 => lang::trf("ui.stress.pressure_test_performance_report_battlefield", &[format_args!("{}", bench.init.map_size_xz),
+                                format_args!("{}", bench.init.map_size_xz),
+                                format_args!("{}", bench.init.citizens_spawned),
+                                format_args!("{}", bench.init.hostiles_spawned)]),
                     };
                     paint_gui_title(
                         ui.painter(),
@@ -405,42 +405,39 @@ pub fn draw_stress_report_modal(
                     let row1_y = win_rect.top() + 58.0;
                     let kpis = [
                         (
-                            "压测总耗时",
-                            format!("{:.2} 秒", bench.elapsed_secs),
-                            format!("建图 {:.0}ms · 上传 {:.0}ms", bench.world_gen_ms, bench.mesh_upload_ms),
-                            format!("总帧 {} · 模拟步 {}", bench.frame_count, bench.total_sim_ticks),
+                            lang::tr("ui.stress.total_pressure_time"),
+                            lang::trf("ui.stress.s", &[format_args!("{:.2}", bench.elapsed_secs)]),
+                            lang::trf("ui.stress.build_chart_ms_upload_ms", &[format_args!("{:.0}", bench.world_gen_ms), format_args!("{:.0}", bench.mesh_upload_ms)]),
+                            lang::trf("ui.stress.general_frame_simulation_step", &[format_args!("{}", bench.frame_count), format_args!("{}", bench.total_sim_ticks)]),
                             Color32::from_rgb(246, 232, 188),
                             false,
                         ),
                         (
-                            "平均 FPS",
+                            lang::tr("ui.stress.average_fps"),
                             format!("{:.1}", bench.avg_fps()),
                             format!("1% / 0.1% Low　{fps_low1:.1} / {fps_low01:.1}"),
-                            format!("最低 {:.1} / 最高 {:.1}", fps_min, fps_max),
+                            lang::trf("ui.stress.minimum_highest", &[format_args!("{:.1}", fps_min), format_args!("{:.1}", fps_max)]),
                             Color32::from_rgb(0xff, 0xe1, 0x56),
                             true,
                         ),
                         (
-                            "平均 TPS",
+                            lang::tr("ui.stress.average_tps"),
                             format!("{:.1}", bench.avg_tps()),
-                            format!("最低 {:.1} / 最高 {:.1}", tps_min, tps_max),
-                            format!("模拟 {:.2}ms (峰 {:.2}ms)", bench.avg_sim_ms(), bench.sim_ms_max),
+                            lang::trf("ui.stress.minimum_highest", &[format_args!("{:.1}", tps_min), format_args!("{:.1}", tps_max)]),
+                            lang::trf("ui.stress.simulation_ms_peaks_ms", &[format_args!("{:.2}", bench.avg_sim_ms()), format_args!("{:.2}", bench.sim_ms_max)]),
                             Color32::from_rgb(112, 232, 118),
                             true,
                         ),
                         (
-                            "渲染与帧时",
+                            lang::tr("ui.stress.rendering_frame"),
                             format!("{:.2} ms", bench.avg_frame_ms()),
-                            format!("平均 Draw Call: {:.0}", bench.avg_draw_calls()),
+                            lang::trf("ui.stress.draw_call_average", &[format_args!("{:.0}", bench.avg_draw_calls())]),
                             match bench.init.scenario {
                                 StressScenario::Colony500 => {
-                                    format!("平均同屏居民: {:.0}", bench.avg_visible_citizens())
+                                    lang::trf("ui.stress.average_same_screen_hearthlings", &[format_args!("{:.0}", bench.avg_visible_citizens())])
                                 }
-                                StressScenario::Battle500v500 => format!(
-                                    "同屏: 守军 {:.0} / 敌军 {:.0}",
-                                    bench.avg_visible_citizens(),
-                                    bench.avg_visible_hostiles()
-                                ),
+                                StressScenario::Battle500v500 => lang::trf("ui.stress.same_screen_enemy", &[format_args!("{:.0}", bench.avg_visible_citizens()),
+                                        format_args!("{:.0}", bench.avg_visible_hostiles())]),
                             },
                             Color32::from_rgb(122, 212, 255),
                             false,
@@ -526,67 +523,67 @@ pub fn draw_stress_report_modal(
                         StressScenario::Colony500 => [
                             (
                                 "stonehearth/ui/game/start_menu/images/citizens.png",
-                                "500 居民调度",
-                                format!("活跃作业：{} / {}", snap.working_total(), snap.total_citizens),
-                                format!(
-                                    "采 {} · 农 {} · 建 {} · 搬 {} · 护 {}",
-                                    snap.active_harvest, snap.active_farm, snap.active_build, snap.active_haul, snap.active_care
-                                ),
-                                format!("搬运入库：{} 件物资", bench.items_delivered_events),
+                                lang::tr("ui.stress.movement_population"),
+                                lang::trf("ui.stress.active_job", &[format_args!("{}", snap.working_total()), format_args!("{}", snap.total_citizens)]),
+                                lang::trf("ui.stress.pick_agriculture_construction_move_protect", &[format_args!("{}", snap.active_harvest),
+                                        format_args!("{}", snap.active_farm),
+                                        format_args!("{}", snap.active_build),
+                                        format_args!("{}", snap.active_haul),
+                                        format_args!("{}", snap.active_care)]),
+                                lang::trf("ui.stress.move_library_material", &[format_args!("{}", bench.items_delivered_events)]),
                             ),
                             (
                                 "stonehearth/ui/game/start_menu/images/harvest.png",
-                                "采摘与伐木",
-                                format!("采集完成：{} 处", bench.harvest_completed_events),
-                                format!("初始标选：{} 处林矿", bench.init.harvest_marked_initial),
-                                format!("待采剩余：{} 处", snap.harvest_remaining_marked),
+                                lang::tr("ui.stress.picking_logging"),
+                                lang::trf("ui.stress.collection_complete_location", &[format_args!("{}", bench.harvest_completed_events)]),
+                                lang::trf("ui.stress.initial_selection_i_m_woods", &[format_args!("{}", bench.init.harvest_marked_initial)]),
+                                lang::trf("ui.stress.remaining_pending_location", &[format_args!("{}", snap.harvest_remaining_marked)]),
                             ),
                             (
                                 "stonehearth/ui/game/start_menu/images/zone_farm.png",
-                                "农田种植",
-                                format!("已翻耕：{} / {} 格", snap.farm_tilled_or_more, snap.farm_total),
-                                format!(
-                                    "生长中：{} 格 (共 {} 块田)",
-                                    snap.farm_planted_or_mature, bench.init.farm_zones_created
-                                ),
-                                format!("已收获作物：{} 株", bench.farm_harvested_events),
+                                lang::tr("ui.stress.farming"),
+                                lang::trf("ui.stress.zoomed_blocks", &[format_args!("{}", snap.farm_tilled_or_more), format_args!("{}", snap.farm_total)]),
+                                lang::trf("ui.stress.growing_total_konda", &[format_args!("{}", snap.farm_planted_or_mature),
+                                        format_args!("{}", bench.init.farm_zones_created)]),
+                                lang::trf("ui.stress.crops_harvested_stan", &[format_args!("{}", bench.farm_harvested_events)]),
                             ),
                             (
                                 "stonehearth/ui/game/start_menu/images/build.png",
-                                "建筑施工",
-                                format!("已砌筑：{} / {} 块", snap.build_voxels_placed, snap.build_voxels_total),
-                                format!("竣工建筑：{} / {} 座", snap.buildings_completed, snap.buildings_total),
-                                "脚手架与木梯自动搭拆".to_string(),
+                                lang::tr("ui.stress.construction"),
+                                lang::trf("ui.stress.built_blocks", &[format_args!("{}", snap.build_voxels_placed), format_args!("{}", snap.build_voxels_total)]),
+                                lang::trf("ui.stress.construction_completed_seat", &[format_args!("{}", snap.buildings_completed), format_args!("{}", snap.buildings_total)]),
+                                lang::tr("ui.stress.scaffolds_ladders_self_destructive").to_string(),
                             ),
                         ],
                         StressScenario::Battle500v500 => [
                             (
                                 "stonehearth/jobs/knight/images/icon.png",
-                                "前排战线",
-                                format!("骑士在阵：{} / {} 人", snap.knights_alive, bench.init.knights_spawned),
-                                format!("步兵在阵：{} / {} 人", snap.footmen_alive, bench.init.footmen_spawned),
-                                format!("防御、战吼和光环共 {} 次", bench.combat_defenses),
+                                lang::tr("ui.stress.front_line"),
+                                lang::trf("ui.stress.knights_line_hearthlings", &[format_args!("{}", snap.knights_alive), format_args!("{}", bench.init.knights_spawned)]),
+                                lang::trf("ui.stress.infantry_line_hearthlings", &[format_args!("{}", snap.footmen_alive), format_args!("{}", bench.init.footmen_spawned)]),
+                                lang::trf("ui.stress.defensive_loud_halo_numbers", &[format_args!("{}", bench.combat_defenses)]),
                             ),
                             (
                                 "stonehearth/jobs/archer/images/icon.png",
-                                "远程与治疗",
-                                format!("弓箭手：{} / {} 人", snap.archers_alive, bench.init.archers_spawned),
-                                format!("牧师在阵：{} / {} 人", snap.clerics_alive, bench.init.clerics_spawned),
-                                format!("治疗与光环：{} 次", bench.combat_heals),
+                                lang::tr("ui.stress.distance_treatment"),
+                                lang::trf("ui.stress.archer_hearthlings", &[format_args!("{}", snap.archers_alive), format_args!("{}", bench.init.archers_spawned)]),
+                                lang::trf("ui.stress.priest_s_line_hearthlings", &[format_args!("{}", snap.clerics_alive), format_args!("{}", bench.init.clerics_spawned)]),
+                                lang::trf("ui.stress.treatment_halo_numbers", &[format_args!("{}", bench.combat_heals)]),
                             ),
                             (
                                 "stonehearth/ui/game/start_menu/images/town_defense.png",
-                                "战损（守军/敌军）",
-                                format!("未倒地 {} · 倒地 {}", snap.standing_citizens(), snap.incapacitated_citizens),
+                                lang::tr("ui.stress.war_damage_deservation_enemy"),
+                                lang::trf("ui.stress.undefeated_down", &[format_args!("{}", snap.standing_citizens()),
+                                    format_args!("{}", snap.incapacitated_citizens)]),
                                 snap.panic_summary(),
-                                format!("敌军剩余 {} · 歼灭 {}", snap.alive_hostiles, bench.hostiles_defeated_events),
+                                lang::trf("ui.stress.enemy_s_surplus_extermination", &[format_args!("{}", snap.alive_hostiles), format_args!("{}", bench.hostiles_defeated_events)]),
                             ),
                             (
                                 "stonehearth/jobs/footman/images/icon.png",
-                                "战斗演算吞吐",
-                                format!("累计出招：{} 次", bench.combat_attacks),
-                                format!("命中与技能：{} 次", bench.combat_hits),
-                                format!("当前在飞弹丸：{} 枚", snap.active_projectiles),
+                                lang::tr("ui.stress.s_like_war_act"),
+                                lang::trf("ui.stress.accumulated_numbers", &[format_args!("{}", bench.combat_attacks)]),
+                                lang::trf("ui.stress.hits_skills_numbers", &[format_args!("{}", bench.combat_hits)]),
+                                lang::trf("ui.stress.s_now_airballs_quantum", &[format_args!("{}", snap.active_projectiles)]),
                             ),
                         ],
                     };
@@ -638,9 +635,9 @@ pub fn draw_stress_report_modal(
                     let btn_y = win_rect.bottom() - 56.0;
                     let btn_h = 42.0;
                     let copy_lbl = if bench.copied_feedback_timer > 0.0 {
-                        "已复制报告！"
+                        lang::tr("ui.stress.copyed_report")
                     } else {
-                        "复制性能报告"
+                        lang::tr("ui.stress.copy_performance_report")
                     };
                     if sh_green_button(
                         ui,
@@ -668,7 +665,7 @@ pub fn draw_stress_report_modal(
                             Pos2::new(win_rect.left() + pad + 164.0, btn_y),
                             Vec2::new(136.0, btn_h),
                         ),
-                        "重新压测",
+                        lang::tr("ui.stress.repressurization"),
                         15.0,
                         0.9,
                     )
@@ -677,8 +674,8 @@ pub fn draw_stress_report_modal(
                         actions.start_debug_scene = Some(DebugScene::Stress(bench.init.scenario));
                     }
                     let roam_lbl = match bench.init.scenario {
-                        StressScenario::Colony500 => "继续游览殖民地",
-                        StressScenario::Battle500v500 => "继续观战战场",
+                        StressScenario::Colony500 => lang::tr("ui.stress.keep_visiting_colonies"),
+                        StressScenario::Battle500v500 => lang::tr("ui.stress.keep_watching_battle"),
                     };
                     if sh_green_button(
                         ui,
@@ -707,7 +704,7 @@ pub fn draw_stress_report_modal(
                             Pos2::new(win_rect.right() - pad - 150.0, btn_y),
                             Vec2::new(150.0, btn_h),
                         ),
-                        "返回首页",
+                        lang::tr("ui.stress.back_home"),
                         15.5,
                         0.9,
                         true,
@@ -733,7 +730,7 @@ fn draw_fps_tps_chart(painter: &egui::Painter, rect: Rect, bench: &StressBenchSt
         &p,
         Pos2::new(rect.left() + 4.0, header_y),
         Align2::LEFT_CENTER,
-        &format!("实时性能曲线（GPU: {gpu_name}）"),
+        &lang::trf("ui.stress.real_time_performance_curve_gpu", &[format_args!("{gpu_name}")]),
         FontId::proportional(13.5),
         Color32::from_rgb(240, 232, 210),
         1.0,
@@ -741,7 +738,7 @@ fn draw_fps_tps_chart(painter: &egui::Painter, rect: Rect, bench: &StressBenchSt
     p.text(
         Pos2::new(rect.right() - 4.0, header_y),
         Align2::RIGHT_CENTER,
-        "■ FPS（金）   ■ TPS（绿）",
+        lang::tr("ui.stress.fps_kim_tps_green"),
         FontId::proportional(12.5),
         Color32::from_rgb(232, 224, 198),
     );

@@ -118,7 +118,7 @@ fn enqueue_neighbors(world: &mut GameWorld, cell: IVec3) {
 
 //加速时间时保留小数余量，同一帧可以结算多次。
 pub(crate) fn step_water_hydrology(world: &mut GameWorld, dt: f32) {
-    let _timing = sh_assets::profile::subsystem("水体", concat!(module_path!(), "::step_water_hydrology"));
+    let _timing = sh_assets::profile::subsystem("sim.hydrology.water", concat!(module_path!(), "::step_water_hydrology"));
     world.water_tick_accum += dt;
     while world.water_tick_accum >= WATER_TICK {
         world.water_tick_accum -= WATER_TICK;
@@ -153,7 +153,7 @@ fn step_flow(world: &mut GameWorld) {
     let mut count = 0;
     //本轮新入队的格子下个水文步再计算，避免小水池一轮内反复交换。
     let mut budget = WATER_STEP_BUDGET.min(world.water_queue.len());
-    sh_assets::profile::count("水流处理格数", budget);
+    sh_assets::profile::count("sim.hydrology.number_water_treatment_cells", budget);
     while budget > 0 {
         let Some(cell) = world.water_queue.pop_front() else {
             break;

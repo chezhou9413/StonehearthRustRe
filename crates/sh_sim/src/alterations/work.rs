@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{Alter, FailureCooldowns, GameWorld, IVec3, ResourceId, Site, interrupt_citizen_task};
 use crate::{AnimState, CitizenTask, HeldTool, JobId, SimEvent, pathfinder::find_path_to_any,
     storage::ItemQuality, work_supplies::{self, Source}};
@@ -105,7 +106,7 @@ impl Work {
 
     //施工信息使用物品自身的命令名称。
     pub(crate) fn label(self, res: &sh_assets::defs::ResourceCatalog) -> String {
-        if self.pickup.is_some() { return "领取材料".into(); }
+        if self.pickup.is_some() { return lang::tr("sim.alterations.collection_materials").into(); }
         sh_assets::i18n::resolve_text(&res.encounters.alterations.options[self.index as usize].label)
     }
 

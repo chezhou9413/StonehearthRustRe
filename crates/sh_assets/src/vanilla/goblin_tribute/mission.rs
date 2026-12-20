@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -39,7 +40,7 @@ impl Motions {
         let putdown = load("carry_putdown")?;
         let work = load("work")?;
         let durations = [pickup.duration_sec(), putdown.duration_sec(), work.duration_sec()];
-        if durations.contains(&0.0) { return Err(invalid("哥布林取放或工作动画时长")); }
+        if durations.contains(&0.0) { return Err(invalid(lang::tr("assets.vanilla.coblin_s_play_work_animation"))); }
         Ok(Self { walk: load("carry_walk")?, idle: load("carry_idle")?, pickup, putdown, work, durations })
     }
 }
@@ -66,7 +67,7 @@ impl Mission {
     //只接入具有实际收兵时限的堆场任务。
     pub(super) fn read(value: &Value) -> Result<Self> {
         let mission: Self = serde_json::from_value(value.clone())
-            .map_err(|e| AssetError::Definition(format!("掠夺任务缺少时限或警报 {e}")))?;
+            .map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.s_time_frame_alarm_raid", &[format_args!("{e}")])))?;
         if mission.raid_timeout_minutes == 0 { return Err(invalid("raid_timeout_minutes")); }
         Ok(mission)
     }

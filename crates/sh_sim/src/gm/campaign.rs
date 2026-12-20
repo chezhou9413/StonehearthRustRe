@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use serde::{Deserialize, Serialize};
 use sh_assets::settlement_events::{Battle, Campaign};
 use sh_assets::vanilla::orc_war::{Role, Tier};
@@ -164,8 +165,8 @@ impl GameWorld {
             self.towns[owner as usize].story.gm.wave_members.insert(h.id, look);
         }
         f.deadlines.push((wave, now + u64::from(self.loot_count(cycle.timeout))));
-        self.push_bulletin_for(owner, BulletinKind::Alert, format!("{}来袭", cycle.soldier.name),
-            format!("有 {count} 名士兵从营地向城镇出发。"), None, Vec::new());
+        self.push_bulletin_for(owner, BulletinKind::Alert, lang::message("sim.gm.incoming", &[format_args!("{}", cycle.soldier.name)]),
+            lang::message("sim.gm.yes_troops_headed_camp_town", &[format_args!("{count}")]), None, Vec::new());
         self.bulletins[0].focus_pos = Some(f.center);
     }
 

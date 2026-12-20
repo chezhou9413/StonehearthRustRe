@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{TextureHandle, Vec2};
 use sh_assets::AssetDatabase;
 
@@ -15,10 +16,10 @@ impl StatusEffect {
     //材质指定的帧数从零开始计数，贴图路径保留资源包覆盖。
     pub fn load(assets: &AssetDatabase, uri: &str,
         load: &impl Fn(&str, &str) -> Result<TextureHandle, String>) -> Result<Self, String> {
-        let doc = assets.registry.load_merged_json(&assets.vfs, uri).map_err(|e| format!("{uri} 加载失败，{e}"))?;
+        let doc = assets.registry.load_merged_json(&assets.vfs, uri).map_err(|e| lang::trf("ui.assets.loading_failed", &[format_args!("{uri}"), format_args!("{e}")]))?;
         let status = &doc["tracks"]["unit_status_effect"];
         let sampler = &status["material"]["samplers"][0];
-        let field = |name: &str| format!("{uri} 的状态效果缺少有效的 {name}");
+        let field = |name: &str| lang::trf("ui.assets.state_effects_effective", &[format_args!("{uri}"), format_args!("{name}")]);
         let number = |key: &str| status[key].as_f64().map(|x| x as f32).ok_or_else(|| field(key));
         let bone = status["bone"].as_str().ok_or_else(|| field("bone"))?.to_owned();
         let size = Vec2::new(number("width")?, number("height")?);

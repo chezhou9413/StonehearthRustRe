@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use sh_assets::vanilla::fixtures::wall_rotation;
 
@@ -53,7 +54,7 @@ pub(super) fn submit(state: &mut RunningState, cell: IVec3, yaw: f32) {
         if state.pending_placements.iter().any(|p| p.cell == cell
             || (tool != ToolMode::PlaceFurniture && p.tool == tool)
             || (matches!(source, Some(StockSelection::Exact(_))) && p.source == source)) {
-            show_error(state, "该位置或物品正在等待房主确认");
+            show_error(state, lang::tr("client.app.location_item_awaiting_confirmation_owner"));
             return;
         }
         let command = if let ToolMode::MovePlant(node_id) = tool {
@@ -88,7 +89,7 @@ pub(super) fn receive_confirmation(state: &mut RunningState) {
         remote.furniture_results.clear();
         let active = state.pending_placements.iter().any(|p| p.active(state));
         state.pending_placements.clear();
-        if active { show_error(state, "与房主的连接已断开"); }
+        if active { show_error(state, lang::tr("client.app.connection_owner_disconnected")); }
         return;
     }
     if remote.furniture_results.is_empty() { return; }
@@ -172,7 +173,7 @@ impl RunningState {
             if owner != 0 && !self.world.mp_settings.game_speed_anarchy {
                 Some(PlacementError::Denied.message())
             } else if !self.world.terrain.in_bounds(cell.x, cell.y, cell.z) {
-                Some("已超出地图范围")
+                Some(lang::tr("client.app.s_beyond_map"))
             } else if meta.summon_stone {
                 self.world.installation_problem(kind, cell, yaw, None, Some(hit.normal), None)
             } else {

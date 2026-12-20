@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::geomancy::{Geomancy, TerrainShape};
@@ -12,7 +13,7 @@ pub(crate) use markers::Marker;
 impl crate::Citizen {
     //角色按当前外观取施法时长。没有单独施法轨道的种族沿用人形动作时钟。
     pub fn geomancer_cast_seconds(&self, catalog: &sh_assets::defs::ResourceCatalog) -> f32 {
-        let clips = &catalog.vanilla.as_ref().expect("地术师需要施法动作").geomancer_cast;
+        let clips = &catalog.vanilla.as_ref().expect_text("sim.geomancy.geologist_needs_do_something").geomancer_cast;
         if self.race == crate::CitizenRace::Rabbit { return clips.rabbit.end; }
         if crate::HumanAppearanceSpec::decode(self.appearance_id).is_female { clips.female.end } else { clips.male.end }
     }
@@ -146,7 +147,7 @@ impl GameWorld {
             let tag = &layer.tag;
             let mat = if tag == "color_mimic_tag" { below }
                 else if let Some(mat) = self.terrain_material(tag) { mat }
-                else { log::warn!("无法识别地标地形材质 {tag}"); continue; };
+                else { log::warn!("{}", lang::trf("sim.geomancy.i_t_identify_landmark_material", &[format_args!("{tag}")])); continue; };
             for &p in &layer.cells {
                 changed |= self.cast_cell(world_cell(p), mat, layer.color);
             }

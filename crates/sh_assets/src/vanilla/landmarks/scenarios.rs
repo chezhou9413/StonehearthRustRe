@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use glam::{IVec2, IVec3};
 use serde::Serialize;
 use serde_json::Value;
@@ -35,7 +36,7 @@ impl Habitat {
             "water" => Self::Water,
             "occupied" => Self::Occupied,
             "none" => Self::None,
-            _ => return Err(AssetError::Definition(format!("无法识别栖息地 {key}"))),
+            _ => return Err(AssetError::Definition(lang::trf("assets.vanilla.i_t_identify_habitat", &[format_args!("{key}")]))),
         })
     }
 }
@@ -54,12 +55,12 @@ pub struct ScenarioCategory {
 impl ScenarioCategory {
     //固定优先级的场景先放，余下的随机排序。
     pub(super) fn read(doc: &Value) -> Result<Vec<Self>> {
-        let map = doc.as_object().ok_or_else(|| AssetError::Definition("缺少场景分类".into()))?;
+        let map = doc.as_object().ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.missing_scene_classification").into()))?;
         let mut keys: Vec<_> = map.iter().filter(|(_, v)| v["location_type"] == "surface").map(|(k, _)| k).collect();
         keys.sort_unstable();
         keys.iter().map(|&name| {
             let row = &map[name];
-            let invalid = |key: &str| AssetError::Definition(format!("场景分类 {name} 的 {key} 无效"));
+            let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.scene_classification_s_invalid", &[format_args!("{name}"), format_args!("{key}")]));
             let limit = |v: &Value| v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| invalid("max_count"));
             let limits = match &row["max_count"] {
                 Value::Null => vec![],
@@ -122,7 +123,7 @@ impl Landmark {
     //解析已合并的场景定义，实体按资源节点保留碰撞、可开采次数和产物。
     pub(super) fn read(d: &Value, file: &str, reader: &TableReader<'_>, categories: &[ScenarioCategory],
         flora: &mut Vec<LandmarkFlora>) -> Result<Self> {
-        let invalid = |key: &str| AssetError::Definition(format!("场景 {file} 的 {key} 无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.scene_s_invalid", &[format_args!("{file}"), format_args!("{key}")]));
         let category = categories.iter().position(|c| d["category"].as_str() == Some(c.name.as_str()))
             .ok_or_else(|| invalid("category"))?;
         let dim = |v: &Value| v.as_u64().and_then(|n| i32::try_from(n).ok()).filter(|&i| i > 0);

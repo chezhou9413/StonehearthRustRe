@@ -26,8 +26,8 @@
   "entity_data": {
     "stonehearth:catalog": {
       "is_item": true,
-      "display_name": "鹰眼长铳",
-      "description": "远程重击。瞄准和装填耗时较长，能穿透更多护甲。 伤害 66，射程 42，穿甲 32%。需要枪手 5 级。",
+      "display_name": "i18n(gunner:rust.data.weapon.hawkeye_long_rifle)",
+      "description": "i18n(gunner:rust.data.weapon.slow_aim_reload_hits_hard)",
       "icon": "/gunner/icons/falcon.png",
       "category": "weapons",
       "material_tags": [

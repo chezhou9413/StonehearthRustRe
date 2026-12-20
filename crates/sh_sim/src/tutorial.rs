@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use sh_assets::vanilla::MaterialMask;
 
 use crate::{Citizen, ConstructionPhase, ConstructionSite, CraftOrder, GameWorld, JobId, KingdomKind, PlacedFurniture, SiteFixture};
@@ -34,12 +35,12 @@ impl IntroTutorial {
 impl GameWorld {
     //说明、进度和实际达标共用开局时加载的采木目标。
     pub fn tutorial_log_target(&self) -> u8 {
-        self.resources.vanilla.as_ref().expect("未加载开局规则").embark.tutorial_log_target
+        self.resources.vanilla.as_ref().expect_text("sim.tutorial.unloaded_starter_rule").embark.tutorial_log_target
     }
 
     //配方、家具目录和建造引导使用同一个工作台标识。
     pub fn tutorial_bench(&self) -> &str {
-        &self.resources.vanilla.as_ref().expect("未加载开局规则").embark.tutorial_workbench
+        &self.resources.vanilla.as_ref().expect_text("sim.tutorial.unloaded_starter_rule").embark.tutorial_workbench
     }
 
     //选址、标记树木和清点实物共用木材条件。
@@ -103,7 +104,7 @@ impl GameWorld {
 
     //工位上尚未收取的成品仍依赖派工，只有工人已经拿走的工作台才算在途。
     pub fn tutorial_bench_carrier(&self) -> Option<&Citizen> {
-        let bench = self.resources.vanilla.as_ref().expect("未加载开局规则").tutorial_bench;
+        let bench = self.resources.vanilla.as_ref().expect_text("sim.tutorial.unloaded_starter_rule").tutorial_bench;
         self.citizens.iter().find(|c| {
             (c.hand_owner() == 0 && c.carrying_voxels == 0 && c.carrying == Some(bench))
                 || (c.work_player() == 0

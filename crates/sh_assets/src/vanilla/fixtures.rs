@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use glam::{IVec3, Vec3};
 
 use super::items::FurnitureSpec;
@@ -67,14 +68,14 @@ impl DoorSpec {
         let radius = c["sensor_list"]["sensors"][sensor]["radius"].as_f64()? as f32;
         let rig = c["render_info"]["animation_table"].as_str()?.trim_start_matches('/').to_owned();
         if !rig.contains('/') {
-            log::warn!("门骨架没有资源包目录，无法读取动作 {rig}");
+            log::warn!("{}", lang::trf("assets.vanilla.door_skeleton_resource_catalogue_read", &[format_args!("{rig}")]));
             return None;
         }
         let lockable = c["stonehearth:commands"]["commands"].as_array()
             .is_some_and(|commands| commands.iter().any(|cmd| cmd == "stonehearth:commands:toggle_lock"));
         let durability = FixtureDurability::read(doc);
         if durability.is_none() && doc["entity_data"].get("stonehearth:siege_object").is_some() {
-            log::error!("门扇 {rig} 的耐久或维修工时无效");
+            log::error!("{}", lang::trf("assets.vanilla.door_fan_irresistence_maintenance_hours", &[format_args!("{rig}")]));
             return None;
         }
         let allow_larger = c["stonehearth:door"]["allow_larger"].as_bool() != Some(false);

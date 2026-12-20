@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -121,32 +122,32 @@ impl Planters {
     pub(super) fn load(reader: &TableReader<'_>, doc: &Value) -> Result<Option<Self>> {
         let Some(data) = doc.get("sh_core:planters") else { return Ok(None) };
         let src: Source = serde_json::from_value(data.clone())
-            .map_err(|e| AssetError::Definition(format!("栽培容器定义无效，{e}")))?;
-        let duration = |s: &str| wait_hours(s).ok_or_else(|| AssetError::Definition(format!("栽培时长无效 {s}")));
+            .map_err(|e| AssetError::Definition(lang::trf("assets.defs.definition_planting_container_invalid", &[format_args!("{e}")])))?;
+        let duration = |s: &str| wait_hours(s).ok_or_else(|| AssetError::Definition(lang::trf("assets.defs.s_working", &[format_args!("{s}")])));
         let cooldown = duration(&src.cooldown)?;
         if src.aura.as_ref().is_some_and(|a| a.duration < a.interval || a.interval == 0
             || !a.radius.is_finite() || a.radius <= 0.0 || a.thought.is_empty() || a.label.is_empty()
             || !a.hours.is_finite() || a.hours <= 0.0 || a.statistic.is_empty()) {
-            return Err(AssetError::Definition("栽培照料光环的范围、想法或持续时间无效".into()));
+            return Err(AssetError::Definition(lang::tr("assets.defs.extent_thought_duration_cultured_care").into()));
         }
         if cooldown[1] != 0.0 || !src.decay.is_finite() || src.decay > 0.0 || src.job.is_empty() {
-            return Err(AssetError::Definition("栽培职业、固定照料间隔或品质衰减无效".into()));
+            return Err(AssetError::Definition(lang::tr("assets.defs.ineffective_cultivation_fixed_care_intervals").into()));
         }
         let mut crops = Vec::new();
         let mut keys = BTreeMap::new();
         for (key, c) in src.crops {
             let item = |uri: &String| reader.resources.find(uri).ok_or_else(||
-                AssetError::Definition(format!("盆栽 {key} 引用了未知物品 {uri}")));
+                AssetError::Definition(lang::trf("assets.defs.battery_plant_quoted_unknown_items", &[format_args!("{key}"), format_args!("{uri}")])));
             if key.is_empty() || c.level == 0 || !(1..=c.stages.len()).contains(&c.regrow)
                 || c.stages.len() < 2 || c.regrow == c.stages.len()
                 || !c.tend.is_finite() || c.tend < 0.0 || !c.scale.is_finite() || c.scale <= 0.0 {
-                return Err(AssetError::Definition(format!("盆栽 {key} 的生长阶段、等级或倍率无效")));
+                return Err(AssetError::Definition(lang::trf("assets.defs.battery_plant_invalid_growth_grade", &[format_args!("{key}")])));
             }
             for s in &c.stages {
                 if s.parts.is_empty() || s.parts.iter().any(|p| !p.model.ends_with(".qb")
                     || !reader.vfs.contains_file(&p.model) || !p.scale.is_finite() || p.scale <= 0.0
                     || p.offset.into_iter().chain(p.rotation).any(|n| !n.is_finite())) {
-                    return Err(AssetError::Definition(format!("盆栽 {key} 的模型或偏移无效")));
+                    return Err(AssetError::Definition(lang::trf("assets.defs.battery_plant_invalid_model_offset", &[format_args!("{key}")])));
                 }
             }
             keys.insert(key.clone(), crops.len());
@@ -166,10 +167,10 @@ impl Planters {
                 || p.slots.is_empty() || p.yield_count == 0 || p.capacity == 0
                 || !p.scale.is_finite() || p.scale <= 0.0 || (p.initial.is_none() && p.choices.is_empty())
                 || p.slots.iter().any(|s| !s.rotation.is_finite() || s.offset.iter().any(|n| !n.is_finite())) {
-                return Err(AssetError::Definition(format!("栽培容器 {uri} 的定义无效")));
+                return Err(AssetError::Definition(lang::trf("assets.defs.plantation_containers_definition_invalid", &[format_args!("{uri}")])));
             }
             let index = |k: &String| keys.get(k).copied().ok_or_else(||
-                AssetError::Definition(format!("容器 {uri} 引用了未知作物 {k}")));
+                AssetError::Definition(lang::trf("assets.defs.containers_unknown_crop_quoted", &[format_args!("{uri}"), format_args!("{k}")])));
             let initial = p.initial.as_ref().map(index).transpose()?;
             let choices = p.choices.iter().map(index).collect::<Result<_>>()?;
             pots.insert(uri, Pot { initial, choices, clear: p.clear, harvest: p.harvest, tending: p.tending,

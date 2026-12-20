@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 
 use super::combat_sight;
@@ -37,7 +38,7 @@ impl GameWorld {
     //同一目标受到多次攻击时，友军只检查一次距离和遮挡。受击者获得完整威胁，旁观者按比例登记。
     pub(super) fn share_enemy_threats(&mut self, nearby: &mut Vec<usize>) {
         if self.spatial.enemy_hits.is_empty() { return; }
-        let ratio = self.resources.vanilla.as_ref().expect("受击需要战斗规则").constants.melee.ally_ratio;
+        let ratio = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.we_need_rules_engagement_get").constants.melee.ally_ratio;
         let max_sight = self.spatial.battle_sight.iter().copied().fold(0.0, f32::max);
         self.spatial.enemy_hits.sort_unstable_by_key(|h| h.0);
         for hits in self.spatial.enemy_hits.chunk_by(|a, b| a.0 == b.0) {
@@ -68,13 +69,13 @@ impl GameWorld {
 
     //居民和牧师共用视野半径，墙后的敌人需要先露面才能进入记录。
     pub(crate) fn sees_opponent(&self, c: &Citizen, pos: Vec3) -> bool {
-        let sight = self.resources.vanilla.as_ref().expect("居民索敌需要视野范围").constants.battle.sight_sq;
+        let sight = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.hearthlings_need_visual_range").constants.battle.sight_sq;
         c.pos.floor().distance_squared(pos.floor()) <= sight && combat_sight(&self.terrain, c.pos, pos)
     }
 
     //按居民编号错开视野更新。直接交战和击败时另行登记，避免两次采样之间漏掉短战斗。
     pub(super) fn observe_hostiles(&mut self) {
-        let sight = self.resources.vanilla.as_ref().expect("居民索敌需要视野范围").constants.battle.sight_sq.sqrt();
+        let sight = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.hearthlings_need_visual_range").constants.battle.sight_sq.sqrt();
         let mut nearby = Vec::new();
         for c in &self.citizens {
             if (self.tick_count + u64::from(c.id)) % 20 != 0 || c.golem.is_some() || self.on_expedition(c)
@@ -96,7 +97,7 @@ impl GameWorld {
     pub(super) fn share_combat_threats(&mut self) {
         if self.spatial.battle_hits.is_empty() { return; }
         self.index_active_citizens();
-        let rules = &self.resources.vanilla.as_ref().expect("受击需要战斗规则").constants;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.we_need_rules_engagement_get").constants;
         let sight = rules.battle.sight_sq.sqrt();
         let mut nearby = Vec::new();
         self.spatial.battle_hits.sort_unstable_by_key(|h| h.0);

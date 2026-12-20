@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::defs::ResourceId;
 
 use crate::promotion_pickup::{PromotionStage, PromotionStock};
@@ -43,18 +44,18 @@ impl GameWorld {
 
     //正常委任和调试转职共用居民状态与种族限制。
     pub fn job_change_allowed(&self, c: &Citizen, target: JobId) -> Result<(), String> {
-        if self.on_expedition(c) { return Err("远征队员已确定随行职业和装备".into()); }
-        if c.race == CitizenRace::Construct { return Err("石构助手只能承担劳作任务".into()); }
+        if self.on_expedition(c) { return Err(lang::tr("sim.promotion_rules.expeditioners_have_identified_accompanying_occup").into()); }
+        if c.race == CitizenRace::Construct { return Err(lang::tr("sim.promotion_rules.stone_assistant_only_perform_work").into()); }
         if matches!(target, JobId::Extension { .. }) && self.job_definition(c.owner, target).is_none() {
-            return Err("该王国未开放此职业".into());
+            return Err(lang::tr("sim.promotion_rules.profession_open_kingdom").into());
         }
         if !c.allows_job(target) {
             return Err(if c.race == CitizenRace::Rabbit {
-                "琥珀石氏族居民只能担任工人、弓箭手、石匠或地术师".into()
-            } else { "这名居民不能担任该职业".into() });
+                lang::tr("sim.promotion_rules.amber_stone_hearthlings_only_work").into()
+            } else { lang::tr("sim.promotion_rules.resident_cannot_employed_profession").into() });
         }
-        if c.is_incapacitated() { return Err("居民需要先恢复行动能力".into()); }
-        if c.job == target { return Err("该居民已是当前职业".into()); }
+        if c.is_incapacitated() { return Err(lang::tr("sim.promotion_rules.hearthlings_need_recover_their_mobility").into()); }
+        if c.job == target { return Err(lang::tr("sim.promotion_rules.resident_current_occupation").into()); }
         Ok(())
     }
 
@@ -63,12 +64,12 @@ impl GameWorld {
         self.job_change_allowed(c, target)?;
         if target == JobId::Worker { return Ok(None); }
         let def = self.job_definition(c.owner, target).filter(|d| d.display_order > 0)
-            .ok_or("该王国未开放此职业")?;
-        let kind = def.talisman_resource.ok_or("缺少该职业的工具定义")?;
-        let rule = self.promotion_requirement(c, target).ok_or("该职业的前置路线无效")?;
+            .ok_or(lang::tr("sim.promotion_rules.profession_open_kingdom"))?;
+        let kind = def.talisman_resource.ok_or(lang::tr("sim.promotion_rules.lack_tool_definition_profession"))?;
+        let rule = self.promotion_requirement(c, target).ok_or(lang::tr("sim.promotion_rules.career_s_path_invalid"))?;
         if !rule.met() {
             let name = self.job_display_name(c.owner, rule.parent);
-            return Err(format!("需要前置职业「{name}」达到 {} 级", rule.required));
+            return Err(lang::trf("sim.promotion_rules.pre_vocational_requirements_achieved_levels", &[format_args!("{name}"), format_args!("{}", rule.required)]));
         }
         Ok(Some(kind))
     }
@@ -77,14 +78,14 @@ impl GameWorld {
     pub(crate) fn check_promotion(&self, c: &Citizen, target: JobId, tools: u32) -> Result<Option<ResourceId>, String> {
         if let Some(stage) = c.promotion_stage(target) {
             return Err(match stage {
-                PromotionStage::Waiting => "已委任，等待信物送达或通路恢复",
-                PromotionStage::Collecting => "居民正在领取该职业的工具",
-                PromotionStage::Changing => "居民正在就任该职业",
+                PromotionStage::Waiting => lang::tr("sim.promotion_rules.mandated_awaiting_delivery_restoration"),
+                PromotionStage::Collecting => lang::tr("sim.promotion_rules.hearthlings_receiving_tools_profession"),
+                PromotionStage::Changing => lang::tr("sim.promotion_rules.hearthlings_profession"),
             }.into());
         }
         let kind = self.promotion_qualification(c, target)?;
         if tools == 0 && let Some(id) = kind {
-            return Err(format!("没有可供委任的转职信物「{}」", self.resources.get(id).display_name));
+            return Err(lang::trf("sim.promotion_rules.transfers_available_appointment", &[format_args!("{}", self.resources.get(id).display_name)]));
         }
         Ok(kind)
     }
@@ -93,7 +94,7 @@ impl GameWorld {
     pub(crate) fn validate_promotion_tool(&mut self, i: usize, target: JobId, kind: ResourceId) -> bool {
         let reason = match self.promotion_qualification(&self.citizens[i], target) {
             Ok(Some(id)) if id == kind => return true,
-            Ok(_) => "所需的转职信物已变更".to_owned(),
+            Ok(_) => lang::tr("sim.promotion_rules.required_transfers_have_changed").to_owned(),
             Err(reason) => reason,
         };
         interrupt_citizen_task(self, i, false);
@@ -104,18 +105,18 @@ impl GameWorld {
     //单机与联机统一按所属城镇处理委任和撤回，换装完成后不再退还已装备的信物。
     pub fn request_promotion(&mut self, owner: u8, citizen_id: u32, request: PromotionRequest) -> Result<(), String> {
         let i = self.citizens.iter().position(|c| c.id == citizen_id && c.owner == owner)
-            .ok_or("只能委任本城居民")?;
+            .ok_or(lang::tr("sim.promotion_rules.only_hearthlings_city_appointed"))?;
         let c = &self.citizens[i];
         match request {
             PromotionRequest::Withdraw(expected) => {
                 if c.pending_promotion() != Some(expected) {
-                    return Err("原委任已结束或已改派，无法撤回".into());
+                    return Err(lang::tr("sim.promotion_rules.original_assignment_terminated_reassigned_cannot").into());
                 }
                 self.withdraw_promotion(i);
                 Ok(())
             }
             PromotionRequest::Appoint(job) => {
-                if JobId::from_index(&self.resources, job.index()) != Some(job) { return Err("职业编号与当前目录不一致".into()); }
+                if JobId::from_index(&self.resources, job.index()) != Some(job) { return Err(lang::tr("sim.promotion_rules.occupational_number_does_match_current").into()); }
                 let (ready, incoming) = match self.physical_talisman_res(owner, job) {
                     Some(id) => PromotionStock::new(self, c).counts(Some(id)),
                     None => (0, 0),
@@ -133,7 +134,7 @@ impl GameWorld {
     //无需领取工具时，在原地结束旧任务并换装。
     pub(crate) fn change_job_immediately(&mut self, i: usize, job: JobId) -> Result<(), String> {
         if self.departure_cell(i).is_none() {
-            return Err("床椅周围没有可站立的出口，疏通后才能转职".into());
+            return Err(lang::tr("sim.promotion_rules.s_standable_exit_around_bed").into());
         }
         self.stop_for_promotion(i);
         self.complete_promotion(i, job, None);

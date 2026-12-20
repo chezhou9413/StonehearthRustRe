@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{UiState, WorkshopPage};
 use sh_sim::{CraftOrder, CraftOrderMode, JobId, ResolvedRecipe};
 
@@ -12,15 +13,17 @@ pub(super) fn locate_ingredient(world: &sh_sim::GameWorld, owner: u8, choices: &
         let name = &crop.display_name;
         let (workers, level) = world.job_staff_stats(owner, JobId::Farmer);
         if !world.crop_known(owner, &crop.key) {
-            format!("{problem}。种植{name}需要先解锁种子。")
+            lang::trf("ui.workshop.cultivation_need_unlock_seeds_first", &[format_args!("{problem}"), format_args!("{name}")])
         } else if workers == 0 {
-            format!("{problem}。本城暂无在职农夫。")
+            lang::trf("ui.workshop.active_farmers_town", &[format_args!("{problem}")])
         } else if world.farm_zones.iter().any(|z| z.owner == owner && z.crop == Some(crop.id)) {
-            format!("{problem}。本城已有农田选种{name}，请检查田块状态。")
+            lang::trf("ui.workshop.we_ve_got_field_selection", &[format_args!("{problem}"), format_args!("{name}")])
         } else if level < crop.level_requirement {
-            format!("{problem}。选种{name}需要 {} 级农夫。", crop.level_requirement)
+            lang::trf("ui.workshop.selection_yes_class_farmer", &[format_args!("{problem}"), format_args!("{name}"), format_args!("{}", crop.level_requirement)])
         } else {
-            format!("{problem}。可在农田选种{name}，播种后约 {:.1} 小时成熟。", world.sowing_hours(owner, crop.id))
+            lang::trf("ui.workshop.s_available_field_after_seeding", &[format_args!("{problem}"),
+                        format_args!("{name}"),
+                        format_args!("{:.1}", world.sowing_hours(owner, crop.id))])
         }
     })
 }

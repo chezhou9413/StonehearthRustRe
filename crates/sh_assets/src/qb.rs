@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use glam::IVec3;
 
 use crate::error::{AssetError, Result};
@@ -59,7 +60,7 @@ pub fn parse_qb(path: &str, data: &[u8]) -> Result<QbModel> {
             .and_then(|v| v.checked_mul(sz as usize))
             .ok_or_else(|| AssetError::InvalidQb {
                 path: path.to_string(),
-                reason: "矩阵尺寸溢出".to_string(),
+                reason: lang::tr("assets.qb.matrix_size_spill").to_string(),
             })?;
 
         let mut voxels = vec![[0u8; 4]; total];
@@ -155,7 +156,7 @@ impl<'a> ByteReader<'a> {
         if self.pos + len > self.data.len() {
             return Err(AssetError::InvalidQb {
                 path: self.path.to_string(),
-                reason: "文件意外提前结束".to_string(),
+                reason: lang::tr("assets.qb.unexpected_early_end_file").to_string(),
             });
         }
         let s = &self.data[self.pos..self.pos + len];

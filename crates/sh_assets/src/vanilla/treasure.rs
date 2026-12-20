@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 mod table;
 mod quality;
 pub use quality::LootQuality;
@@ -73,13 +74,13 @@ impl TreasureRules {
         let config: Sources = registry.definition(vfs, "sh_core:treasure")?;
         let [near, far] = config.scatter;
         if near < 0 || far < near {
-            return Err(AssetError::Definition("sh_core:treasure 的掉落半径无效".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.sh_core_treasure_drop_radius").into()));
         }
         let reader = TableReader { registry, vfs, resources, currency: &config.currency };
         let mut objects = BTreeMap::new();
         for item in resources.items.iter().filter(|item| item.meta.open_loot) {
             if item.meta.furniture.is_none() {
-                return Err(AssetError::Definition(format!("宝藏 {} 缺少场景模型或碰撞范围", item.uri)));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.treasure_lack_scenario_models_collision", &[format_args!("{}", item.uri)])));
             }
             let doc = registry.load_merged_json(vfs, &item.uri)?;
             let components = &doc["components"];
@@ -92,7 +93,7 @@ impl TreasureRules {
             });
         }
         if !objects.contains_key(&config.lucky_pot) {
-            return Err(AssetError::Definition(format!("幸运金罐 {} 缺少开箱定义", config.lucky_pot)));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.lucky_gold_lack_open_box", &[format_args!("{}", config.lucky_pot)])));
         }
         let mut camps = BTreeMap::new();
         //荒野宝箱的部件名与其他营地不同，沿用同一套分档和物品校验。
@@ -104,7 +105,7 @@ impl TreasureRules {
             let camp = reader.camp(&source)?;
             for tier in camp.tiers.values() {
                 if !objects.contains_key(&tier.uri) {
-                    return Err(AssetError::Definition(format!("{key} 引用了未登记的宝箱 {}", tier.uri)));
+                    return Err(AssetError::Definition(lang::trf("assets.vanilla.unregistered_treasure_box_quoted", &[format_args!("{key}"), format_args!("{}", tier.uri)])));
                 }
             }
             camps.insert(key, camp);
@@ -118,7 +119,7 @@ impl TableReader<'_> {
     fn camp(&self, source: &Source) -> Result<CampLoot> {
         let uri = &source.encounter;
         let doc = self.registry.load_merged_json(self.vfs, uri)?;
-        let invalid = |key: &str| AssetError::Definition(format!("{uri} 的宝箱参数 {key} 无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.box_parameters_invalid", &[format_args!("{uri}"), format_args!("{key}")]));
         let info;
         let (piece, rules, ordinary) = if source.on_clear {
             let data = &doc["script_info"]["data"];
@@ -138,7 +139,7 @@ impl TableReader<'_> {
                 let chest = choice["uri"].as_str().ok_or_else(|| invalid("uri"))?;
                 let drops = self.read(&format!("{uri}.{name}"), &choice["loot_drops"])?;
                 let tier = ChestTier { uri: chest.to_owned(), drops: Some(drops) };
-                if tiers.insert(threshold, tier).is_some() { return Err(invalid("重复的财富门槛")); }
+                if tiers.insert(threshold, tier).is_some() { return Err(invalid(lang::tr("assets.vanilla.repetition_wealth_thresholds"))); }
             }
         } else if let Some(chest) = ordinary {
             tiers.insert(0, ChestTier { uri: chest.to_owned(), drops: None });

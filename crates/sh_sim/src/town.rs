@@ -212,7 +212,7 @@ impl GameWorld {
             return self.unlock_recipe_for(owner, choices[picked]);
         }
         self.push_bulletin_for(owner, crate::BulletinKind::Info, resources.get(kind).display_name.clone(),
-            "本城已学齐此卷轴的所有图样，卷轴仍可保留或出售。".into(), None, Vec::new());
+            "i18n(sim.town.city_learned_all_drawings_scroll)".into(), None, Vec::new());
         false
     }
 

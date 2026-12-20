@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 pub(crate) mod perks;
 mod promotion;
 mod warrant;
@@ -56,11 +57,11 @@ pub fn draw_original_citizens_window(
             let info = Rect::from_min_size(body.min, egui::vec2(252.0, body.height()));
             let table = Rect::from_min_max(info.right_top() + egui::vec2(10.0, 0.0), body.max);
             let heading = Rect::from_min_size(info.min, egui::vec2(info.width(), 46.0));
-            skin::caption(ui, heading, Align2::CENTER_CENTER, "居民详情", 22.0, Color32::WHITE);
+            skin::caption(ui, heading, Align2::CENTER_CENTER, lang::tr("ui.jobs.details_population"), 22.0, Color32::WHITE);
             let info = Rect::from_min_max(heading.left_bottom(), info.max);
             skin::well(ui, tex, assets, info);
             if teach && !picked {
-                crate::ui_tutorial::highlight(ui, table, "选择一名要委任的居民", "点击居民姓名或所在行。可以优先考虑心智较高的工人。", 80.0);
+                crate::ui_tutorial::highlight(ui, table, lang::tr("ui.jobs.choose_resident_appoint"), lang::tr("ui.jobs.click_resident_s_name_line"), 80.0);
             }
             if let Some(c) = chosen {
                 skin::region(ui, info.shrink(8.0), |ui| {
@@ -70,15 +71,15 @@ pub fn draw_original_citizens_window(
                                 ui_icon_contain(ui, &portrait, Vec2::splat(128.0));
                             }
                             ui.heading(&c.name);
-                            ui.label(format!("{} · {}级", world.job_label(c), c.job_level));
+                            ui.label(lang::trf("ui.jobs.levels", &[format_args!("{}", world.job_label(c)), format_args!("{}", c.job_level)]));
                             if let Some(icon) = tex.get_or_load_icon(ctx, assets, world.job_icon(c)) {
                                 ui_icon_contain(ui, &icon, Vec2::splat(45.0));
                             }
                             let target = c.xp_to_next_level(&world.resources);
                             let maxed = !world.job_can_level(c);
                             let xp = c.job_xp / target as f32;
-                            let label = if world.job_definition(c.owner, c.job).is_some_and(|d| d.no_levels) { "无等级".to_owned() }
-                                else if maxed { "已满级".to_owned() } else { format!("经验 {} / {target}", c.job_xp.floor() as u32) };
+                            let label = if world.job_definition(c.owner, c.job).is_some_and(|d| d.no_levels) { lang::tr("ui.jobs.level").to_owned() }
+                                else if maxed { lang::tr("ui.jobs.full").to_owned() } else { lang::trf("ui.jobs.experience", &[format_args!("{}", c.job_xp.floor() as u32), format_args!("{target}")]) };
                             vanilla_progress_bar(
                                 ui,
                                 tex,
@@ -104,10 +105,10 @@ pub fn draw_original_citizens_window(
                                     }
                                 });
                             }
-                            let promote = skin_button(ui, tex, assets, "变更职业",
+                            let promote = skin_button(ui, tex, assets, lang::tr("ui.jobs.change_profession"),
                                 egui::vec2(ui.available_width().min(200.0), 40.0), false);
                             if teach && picked && state.tutorial_stats_seen {
-                                crate::ui_tutorial::highlight(ui, promote.rect, "点击“变更职业”", "为这位居民选择一个新职业。", 0.0);
+                                crate::ui_tutorial::highlight(ui, promote.rect, lang::tr("ui.jobs.click_change_career"), lang::tr("ui.jobs.choose_new_occupation_resident"), 0.0);
                             }
                             if promote.clicked() {
                                 state.promotion_citizen_id = Some(c.id);
@@ -120,7 +121,7 @@ pub fn draw_original_citizens_window(
                                 ui,
                                 tex,
                                 assets,
-                                "角色详情卡",
+                                lang::tr("ui.jobs.role_details_card"),
                                 egui::vec2(ui.available_width().min(200.0), 34.0),
                                 false,
                             )
@@ -130,7 +131,7 @@ pub fn draw_original_citizens_window(
                                 actions.opened_menu = true;
                             }
                             if world.players.len() > 1 {
-                                let response = skin_button(ui, tex, assets, "更改受雇方", egui::vec2(200.0, 38.0), false);
+                                let response = skin_button(ui, tex, assets, lang::tr("ui.jobs.change_employment"), egui::vec2(200.0, 38.0), false);
                                 roster::choose_player(ui, tex, assets, world, owner, Some(c), response, actions);
                             }
                             draw_appearance(ui, tex, assets, c, actions);

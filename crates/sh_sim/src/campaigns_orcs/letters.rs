@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use serde::{Deserialize, Serialize};
 use sh_assets::i18n::resolve_text;
 use sh_assets::vanilla::goblin_tribute::{Dialog, Exit};
@@ -24,7 +25,7 @@ impl Chapter {
         match self {
             Self::Intro => &rules.intro,
             Self::Begin(tier) => &rules.challenges[&tier].begin,
-            Self::Victory(tier) => rules.challenges[&tier].victory.as_ref().expect("只有带战后对话的挑战才发信"),
+            Self::Victory(tier) => rules.challenges[&tier].victory.as_ref().expect_text("sim.campaigns_orcs.only_challenge_post_war_dialogue"),
             Self::Warchief => &rules.chief,
             Self::Defeated => &rules.defeated,
             Self::Titan => &rules.titan,
@@ -46,7 +47,7 @@ impl GameWorld {
         if let Some((recipe, title)) = &rules.challenges[&tier].unlock && self.unlock_recipe_for(owner, recipe) {
             let name = &rules.camps[&tier].name;
             self.push_bulletin_for(owner, BulletinKind::Info, resolve_text(title),
-                format!("铁匠学会了新战锣的配方。摆放战锣后可挑战{name}。"), None, Vec::new());
+                lang::message("sim.campaigns_orcs.blacksmith_learns_recipe_new_turn", &[format_args!("{name}")]), None, Vec::new());
         }
         self.set_orc_stage(owner, Stage::WaitingForGong(tier), Some(self.sim_time + rules.check_hours * HOUR));
     }
@@ -91,7 +92,7 @@ impl GameWorld {
                 self.grant_orc_gong(owner);
                 self.unlock_titan_wards(owner);
             }
-            _ => log::warn!("战役阶段 {:?} 无法处理老可汗对话出口 {exit:?}", self.towns[owner as usize].story.orc_war),
+            _ => log::warn!("{}", lang::trf("sim.campaigns_orcs.battle_stage_t_handle_old", &[format_args!("{:?}", self.towns[owner as usize].story.orc_war), format_args!("{exit:?}")])),
         }
     }
 }

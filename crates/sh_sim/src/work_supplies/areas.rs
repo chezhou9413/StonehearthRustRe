@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::{ingredients::choices, source::Offer, visit_sources, Source};
 use super::reservations::{ClaimSource, IngredientClaim};
 use super::priority::SpecificInputs;
@@ -130,7 +131,7 @@ impl WorkshopStock {
             }
         }
         let areas = self.areas.get_mut();
-        let area = areas.get_mut(&region).expect("已在工匠所在区域完成试配");
+        let area = areas.get_mut(&region).expect_text("sim.work_supplies.tests_completed_trades_crafts_area");
         let mut claims = batch.accounts;
         let mut candidates = Vec::new();
         let unrestricted = SpecificInputs::default();
@@ -183,7 +184,7 @@ impl WorkshopStock {
                 left -= units;
                 if left == 0 { break; }
             }
-            assert_eq!(left, 0, "原料分配超出可达库存");
+            assert_eq!(left, 0, "{}", lang::tr("sim.work_supplies.distribution_raw_materials_excess_accessible"));
         }
         //同一箱柜的两侧可能属于不同区域，其他区域下次只重查本批占用的品种。
         for (&id, other) in areas.iter_mut() {

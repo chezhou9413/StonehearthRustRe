@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::{AnimState, CitizenTask, GameWorld, ResourceCatalog, ResourceId, ai::TaskUtilityBand,
     nav::FailureCooldowns, scheduler::interrupt_citizen_task, storage::ItemQuality,
     work_supplies::{self, Source}};
@@ -95,7 +96,7 @@ impl ConsumeNeed {
 
     //任务名随实际选择的消耗品变化。
     pub(crate) fn label(self, resources: &ResourceCatalog) -> String {
-        let verb = if self.elapsed == 0 { "前往取用" } else { "正在使用" };
+        let verb = if self.elapsed == 0 { lang::tr("sim.mod_needs.go_fetch") } else { lang::tr("sim.mod_needs.use") };
         format!("{verb}{}", resources.get(self.item).display_name)
     }
 

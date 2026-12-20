@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::vfs::ModVfs;
 use serde::{Deserialize, Serialize};
 
@@ -31,10 +32,10 @@ impl GuestEffect {
         let files = |paths: &[String], ext: &str| !paths.is_empty() && paths.len() <= 256
             && paths.iter().all(|p| p.ends_with(ext) && vfs.contains_file(p));
         if let Some(path) = &self.visual && (!path.ends_with(".json") || !vfs.contains_file(path)) {
-            return Err(format!("状态 {} 的特效 {} 无效", self.label, path));
+            return Err(lang::trf("assets.encounters.status_effects_invalid", &[format_args!("{}", self.label), format_args!("{}", path)]));
         }
         if self.label.is_empty() || !vfs.contains_file(&self.icon) || !range(self.minutes) {
-            return Err(format!("状态名称、图标 {} 或分钟区间无效", self.icon));
+            return Err(lang::trf("assets.encounters.status_name_icon_valid_minutes", &[format_args!("{}", self.icon)]));
         }
         let valid = match &self.effect {
             GuestEffectKind::Fright { courage_percent, menace_percent } => *courage_percent <= 100 && *menace_percent <= 100,
@@ -46,6 +47,6 @@ impl GuestEffect {
                 range(*interval) && self.minutes[1].div_ceil(interval[0]) <= 128 && files(models, ".qb")
                     && *height > 0 && *scale_percent > 0 && *radius > 0,
         };
-        if valid { Ok(()) } else { Err(format!("状态 {} 的资源或参数无效", self.label)) }
+        if valid { Ok(()) } else { Err(lang::trf("assets.encounters.status_resources_parameters_valid", &[format_args!("{}", self.label)])) }
     }
 }

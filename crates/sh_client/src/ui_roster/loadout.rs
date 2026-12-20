@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, CursorIcon, Pos2, Rect, RichText, Sense, Ui, Vec2, vec2};
 use sh_assets::vanilla::LoadoutPackDef;
 use sh_assets::{AssetDatabase, i18n::t};
@@ -87,7 +88,8 @@ fn details(ui: &mut Ui, stage: &Stage1080, tex: &mut UiTextures, assets: &AssetD
         let rect = Rect::from_min_size(stage.pos(1180.0, 120.0), seal.size_vec2());
         ui.painter().image(seal.id(), rect, uv, Color32::WHITE);
         let kingdom = &assets.vanilla.ecology.kingdoms[index];
-        let mut gifts = format!("{}随行物资\n{} × 1", kingdom.display_name, kingdom.starting_talisman_name);
+        let mut gifts = lang::trf("ui.roster.supplies_n", &[format_args!("{}", kingdom.display_name),
+            format_args!("{}", kingdom.starting_talisman_name)]);
         let count = assets.vanilla.embark.starting_resource_count;
         if count > 0 { gifts.push_str(&format!("\n{} × {count}", kingdom.starting_resource_name)); }
         ui.interact(rect, ui.id().with("camp_supplies"), Sense::hover()).on_hover_text(gifts);
@@ -128,7 +130,7 @@ pub fn draw_loadout_screen(ctx: &Context, tex: &mut UiTextures, assets: &AssetDa
         }
         paint_outlined_text(ui.painter(), stage.pos(20.0, 20.0), Align2::LEFT_TOP,
             &t("stonehearth.ui.shell.loadout.title"), control_font(32.0), GOLD, 2.0);
-        if sh_green_button(ui, ctx, tex, assets, stage.rect(1686.0, 14.0, 206.0, 48.0), "返回主菜单", 19.0, 1.0).clicked() {
+        if sh_green_button(ui, ctx, tex, assets, stage.rect(1686.0, 14.0, 206.0, 48.0), lang::tr("ui.roster.return_title"), 19.0, 1.0).clicked() {
             state.quit_request = Some(crate::ui_settings::QuitTarget::Menu);
             actions.small_click = true;
         }
@@ -147,7 +149,7 @@ pub fn draw_loadout_screen(ctx: &Context, tex: &mut UiTextures, assets: &AssetDa
             ui.painter().image(coins.id(), stage.rect(10.0, 803.0, 281.0, 228.0), uv, Color32::WHITE);
         }
         if sh_green_button(ui, ctx, tex, assets, stage.rect(306.0, 990.0, 196.0, 60.0),
-            "◀ 返回队伍", 21.0, 1.0).clicked() {
+            lang::tr("ui.roster.back_party"), 21.0, 1.0).clicked() {
             actions.goto_roster = true;
             actions.closed_menu = true;
         }

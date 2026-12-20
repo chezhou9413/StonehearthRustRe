@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use crate::ui_game_skin::{SkinButtonStyle, fitted_modal, skin_button_variant, window_content};
 
@@ -39,23 +40,23 @@ pub(crate) fn confirm_action(ctx: &Context, tex: &mut UiTextures, assets: &Asset
             return;
         }
         New => {
-            let message = if state.active_draft.is_empty() { "要开始新的建筑设计吗？" }
-                else { "新建会清空当前草图。要继续吗？" };
-            ("新建建筑", message.to_owned(), "新建", false)
+            let message = if state.active_draft.is_empty() { lang::tr("ui.build_designer.want_start_new_architecture") }
+                else { lang::tr("ui.build_designer.new_will_empty_current_sketch") };
+            (lang::tr("ui.build_designer.new_construction"), message.to_owned(), lang::tr("ui.build_designer.new"), false)
         }
-        Clear => ("清空草图", format!("确定清空「{}」的设计吗？", state.active_draft.template_name), "清空", true),
-        CancelEdit => ("放弃改图", "放弃本次未应用的修改并返回原图吗？已保存的模板会保留。".into(), "放弃修改", true),
-        Save { .. } => ("保存建筑模板", String::new(), "保存", false),
+        Clear => (lang::tr("ui.build_designer.empty_sketches"), lang::trf("ui.build_designer.confirm_emptiness_design", &[format_args!("{}", state.active_draft.template_name)]), lang::tr("ui.build_designer.clear"), true),
+        CancelEdit => (lang::tr("ui.build_designer.drop_figure"), lang::tr("ui.build_designer.discard_unapplied_change_return_original").into(), lang::tr("ui.build_designer.discard_changes"), true),
+        Save { .. } => (lang::tr("ui.build_designer.save_building_templates"), String::new(), lang::tr("ui.build_designer.save"), false),
         Remove(id) => {
             let Some(name) = site_name(*id) else { return };
-            let message = if ceremony { format!("「{name}」内的纪念碑正在升级，请等晋升庆典结束后再移除建筑。") }
-                else { format!("确定移除「{name}」吗？此操作无法撤销。") };
-            ("移除建筑", message, "移除", true)
+            let message = if ceremony { lang::trf("ui.build_designer.monument_inside_being_upgraded_will", &[format_args!("{name}")]) }
+                else { lang::trf("ui.build_designer.confirm_remove_could_close_temporary", &[format_args!("{name}")]) };
+            (lang::tr("ui.build_designer.remove_building"), message, lang::tr("ui.build_designer.remove"), true)
         }
         DeleteTemplate(id) => {
             let Some(bp) = state.saved_templates.iter().find(|bp| bp.id == *id) else { return };
-            let question = format!("确定永久删除「{}」吗？\n文件为 {id}.json", bp.display_name);
-            ("删除自定义模板", question, "删除", true)
+            let question = lang::trf("ui.build_designer.determine_permanent_deletion_i_m", &[format_args!("{}", bp.display_name), format_args!("{id}")]);
+            (lang::tr("ui.build_designer.remove_custom_templates"), question, lang::tr("ui.build_designer.delete"), true)
         }
     };
     let mut confirmed = false;
@@ -67,18 +68,18 @@ pub(crate) fn confirm_action(ctx: &Context, tex: &mut UiTextures, assets: &Asset
             let body = ui.available_rect_before_wrap();
             let mut enabled = !ceremony;
             if let Save { name, .. } = &mut request {
-                ui.label("模板名称");
+                ui.label(lang::tr("ui.build_designer.template_name"));
                 let response = ui.add_sized(egui::vec2(body.width(), 32.0),
                     egui::TextEdit::singleline(name).id_salt("save_template_name")
                         .font(crate::ui_game_skin::blueprint_font(17.0)).char_limit(28));
                 let name = name.trim();
                 enabled = !name.is_empty() && name.chars().count() <= 28;
                 if !enabled {
-                    ui.colored_label(Color32::GOLD, "请输入 1 到 28 个字符的名称");
+                    ui.colored_label(Color32::GOLD, lang::tr("ui.build_designer.please_enter_name_characters"));
                 } else if state.saved_templates.iter().any(|bp| bp.display_name == name) {
-                    ui.colored_label(Color32::GOLD, "已有同名模板，保存后会保留两份。");
+                    ui.colored_label(Color32::GOLD, lang::tr("ui.build_designer.template_same_name_already_exists"));
                 } else {
-                    ui.label("只为模板命名，地图上的建筑和草图保留原名。");
+                    ui.label(lang::tr("ui.build_designer.only_name_template_keep_original"));
                 }
                 confirmed = enabled && response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             } else {
@@ -89,7 +90,7 @@ pub(crate) fn confirm_action(ctx: &Context, tex: &mut UiTextures, assets: &Asset
             let y = body.bottom() - 48.0;
             let button = |x| Rect::from_min_size(egui::pos2(body.center().x + x, y), egui::vec2(145.0, 48.0));
             skin::region(ui, button(-151.0), |ui| {
-                cancelled = skin_button_variant(ui, tex, assets, "取消", button(0.0).size(), SkinButtonStyle::Metal).clicked();
+                cancelled = skin_button_variant(ui, tex, assets, lang::tr("ui.build_designer.cancel"), button(0.0).size(), SkinButtonStyle::Metal).clicked();
             });
             skin::region(ui, button(6.0), |ui| {
                 let style = if destructive { SkinButtonStyle::Warn } else { SkinButtonStyle::Green };
@@ -115,6 +116,6 @@ pub(crate) fn confirm_action(ctx: &Context, tex: &mut UiTextures, assets: &Asset
         Save { site, name } => actions.save_building_template = Some((site, name.trim().to_owned())),
         Remove(id) => actions.remove_building = Some(id),
         DeleteTemplate(id) => actions.delete_custom_template = Some(id),
-        Supply(_) => unreachable!("工地备料由独立确认面板处理"),
+        Supply(_) => unreachable!("{}", lang::tr("ui.build_designer.site_preparation_handled_independent_validation")),
     }
 }

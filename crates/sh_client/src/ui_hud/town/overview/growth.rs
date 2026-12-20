@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Rect, Sense, Ui, vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{ActiveQuest, BulletinKind, GameWorld, QuestObjective, TownStep};
@@ -11,10 +12,10 @@ use super::{GOLD, OK, WARN, skin};
 fn countdown(hours: f32) -> String {
     let minutes = (hours * 60.0).ceil() as u32;
     match minutes {
-        0 => "即将".to_owned(),
-        1..60 => format!("{minutes} 分钟后"),
-        60..1440 => format!("{} 小时 {} 分钟后", minutes / 60, minutes % 60),
-        _ => format!("{} 天 {} 小时后", minutes / 1440, minutes / 60 % 24),
+        0 => lang::tr("ui.hud.upcoming").to_owned(),
+        1..60 => lang::trf("ui.hud.minute", &[format_args!("{minutes}")]),
+        60..1440 => lang::trf("ui.hud.hours_minute", &[format_args!("{}", minutes / 60), format_args!("{}", minutes % 60)]),
+        _ => lang::trf("ui.hud.days_hours_later", &[format_args!("{}", minutes / 1440), format_args!("{}", minutes / 60 % 24)]),
     }
 }
 
@@ -22,29 +23,32 @@ fn countdown(hours: f32) -> String {
 fn waiting(world: &GameWorld, owner: u8, tier: u8) -> (String, String) {
     let Some((stage, hours)) = world.next_town_step(owner) else {
         return if tier >= 3 {
-            ("城镇晋升已完成".into(), "在加成页查看当前城镇的祝福".into())
+            (lang::tr("ui.hud.urban_promotion_completed").into(), lang::tr("ui.hud.view_blessing_current_town_adding").into())
         } else if tier == 0 {
-            ("尚未建城".into(), "落营后等待建城来信".into())
+            (lang::tr("ui.hud.built_yet").into(), lang::tr("ui.hud.after_camping_waiting_letter_city").into())
         } else {
-            (format!("{tier} 级城镇"), "等待本城先驱来信".into())
+            (lang::trf("ui.hud.level_towns", &[format_args!("{tier}")]), lang::tr("ui.hud.waiting_letter_our_city_s").into())
         };
     };
     let (title, event) = match stage {
-        TownStep::Founding => ("建立城镇", "收到建城来信"),
-        TownStep::HearthLetter => ("准备晋升二级", "收到炉火预告"),
+        TownStep::Founding => (lang::tr("ui.hud.establishment_towns"), lang::tr("ui.hud.i_ve_received_letter_city")),
+        TownStep::HearthLetter => (lang::tr("ui.hud.prepare_promotion_level_two"), lang::tr("ui.hud.we_have_warning_fire")),
         TownStep::HearthCheck => {
             let rule = world.town_trials(owner).invitation;
             let days = world.calendar.elapsed_days;
             let worth = world.players.iter().find(|p| p.player_id == owner).map_or(0, |p| p.net_worth);
-            let title = if days >= rule.days && worth >= rule.worth { "炉火条件已满足" } else { "等待炉火邀请" };
-            return (format!("{title} · {}复查", countdown(hours)),
-                format!("已过天数 {days}/{}　城镇净值 {worth}/{}", rule.days, rule.worth));
+            let title = if days >= rule.days && worth >= rule.worth { lang::tr("ui.hud.fire_conditions_have_met") } else { lang::tr("ui.hud.wait_invitation_fire") };
+            return (lang::trf("ui.hud.review", &[format_args!("{title}"), format_args!("{}", countdown(hours))]),
+                lang::trf("ui.hud.days_passed_net_urban_value", &[format_args!("{days}"),
+                            format_args!("{}", rule.days),
+                            format_args!("{worth}"),
+                            format_args!("{}", rule.worth)]));
         }
-        TownStep::ShrineLetter => ("准备晋升三级", "收到纪念碑预告"),
-        TownStep::ShrineExplanation => ("准备纪念碑试炼", "收到试炼说明"),
-        TownStep::NewChoice => ("重新选择晋升路线", "收到新的宣言"),
-        TownStep::Patron => ("城镇已升至三级", "收到守护者来信"),
-        TownStep::Epilogue => ("城镇已升至三级", "收到晋升贺信"),
+        TownStep::ShrineLetter => (lang::tr("ui.hud.ready_promotion_level_three"), lang::tr("ui.hud.we_ve_received_advance_memorial")),
+        TownStep::ShrineExplanation => (lang::tr("ui.hud.prepare_test_monument"), lang::tr("ui.hud.we_ve_got_test_note")),
+        TownStep::NewChoice => (lang::tr("ui.hud.re_selection_promotion"), lang::tr("ui.hud.new_declaration_received")),
+        TownStep::Patron => (lang::tr("ui.hud.towns_have_reached_level_three"), lang::tr("ui.hud.got_letter_guardian")),
+        TownStep::Epilogue => (lang::tr("ui.hud.towns_have_reached_level_three"), lang::tr("ui.hud.got_promotion_letter")),
     };
     (title.into(), format!("{}{}", countdown(hours), event))
 }
@@ -59,11 +63,11 @@ fn summary(ui: &Ui, world: &GameWorld, owner: u8, quest: &ActiveQuest) -> (bool,
     }
     let (rows, ready) = world.quest_progress(owner, quest);
     let met = rows.iter().filter(|r| r.met).count();
-    let mut text = format!("已达成 {met}/{} 项", rows.len());
+    let mut text = lang::trf("ui.hud.achieved_item", &[format_args!("{met}"), format_args!("{}", rows.len())]);
     if let Some(next) = rows.iter().find(|r| !r.met) {
-        text.push_str(&format!("　{} {}/{}", next.label, next.current, next.target));
+        text.push_str(&format!("　{} {}/{}", lang::resolve_text(&next.label), next.current, next.target));
     } else if ready {
-        text.push_str("　可以交付试炼");
+        text.push_str(lang::tr("ui.hud.deliver_test"));
     }
     ui.data_mut(|d| d.insert_temp(key, (now + 0.5, ready, text.clone())));
     (ready, text)
@@ -92,16 +96,16 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
     let tier = world.city_tier(owner);
     let (title, detail, color, button, focus) = if let Some((q, goal, path)) = trial {
         let (ready, text) = summary(ui, world, owner, q);
-        (format!("晋升 {goal} 级 · {path}"), text, if ready { OK } else { WARN },
-            if ready { "查看并交付" } else { "查看试炼" }, None)
+        (lang::trf("ui.hud.promotion_levels", &[format_args!("{goal}"), format_args!("{path}")]), text, if ready { OK } else { WARN },
+            if ready { lang::tr("ui.hud.view_deliver") } else { lang::tr("ui.hud.view_test") }, None)
     } else if let Some(b) = notice {
         let action = match b.kind {
-            BulletinKind::CityTier if tier == 0 => "建城命名",
-            BulletinKind::CityTier => "选择路线",
-            _ => "阅读来信",
+            BulletinKind::CityTier if tier == 0 => lang::tr("ui.hud.name_city"),
+            BulletinKind::CityTier => lang::tr("ui.hud.select_route"),
+            _ => lang::tr("ui.hud.read_letter"),
         };
-        let title = if tier == 0 { "建立城镇".into() } else { format!("{tier} 级城镇 · 发展进度") };
-        (title, b.title.clone(), Color32::WHITE, action, None)
+        let title = if tier == 0 { lang::tr("ui.hud.establishment_towns").into() } else { lang::trf("ui.hud.level_towns_development_progress", &[format_args!("{tier}")]) };
+        (title, lang::resolve_text(&b.title), Color32::WHITE, action, None)
     } else if let Some(progress) = world.farewell_progress(owner) {
         //远征送别排在原任务与来信之后，直接按当前帧在场队员定位。
         let mut names = Vec::with_capacity(progress.crew.len());
@@ -112,14 +116,14 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
                 names.push(c.name.as_str());
             }
         }
-        let crew = if names.is_empty() { "远征队员".into() } else { names.join("、") };
+        let crew = if names.is_empty() { lang::tr("ui.hud.expeditioners").into() } else { names.join(lang::tr("ui.common.list_separator")) };
         let time = countdown(progress.hours_left);
         if progress.leaving {
-            (format!("离场途中 · 最迟{time}完成"), crew, OK,
-                "定位队员", Some(crew_pos.unwrap_or(progress.banner)))
+            (lang::trf("ui.hud.way_out_later_than_done", &[format_args!("{time}")]), crew, OK,
+                lang::tr("ui.hud.team_leader"), Some(crew_pos.unwrap_or(progress.banner)))
         } else {
-            (format!("远征欢送 · {time}启程"), crew, Color32::WHITE,
-                "查看欢送", Some(progress.banner))
+            (lang::trf("ui.hud.expeditions_celebrate_let_s_go", &[format_args!("{time}")]), crew, Color32::WHITE,
+                lang::tr("ui.hud.check_joys"), Some(progress.banner))
         }
     } else {
         let (title, detail) = waiting(world, owner, tier);

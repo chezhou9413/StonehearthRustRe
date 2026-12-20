@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::campaigns::TownBannerBuff;
 use crate::ecology::{BulletinKind, ShopItemOffer, TraderVisit, WeatherKind};
 use crate::embark::KingdomKind;
@@ -104,7 +105,7 @@ impl GameWorld {
             self.market_stock(shop, scale)
         } else { self.caravan_stock(shop, scale) };
         if items.is_empty() {
-            log::warn!("商店 {} 本轮没有可售货品，取消来访", shop.key);
+            log::warn!("{}", lang::trf("sim.shop.shop_s_nothing_sell_round", &[format_args!("{}", shop.key)]));
             return None;
         }
         let id = self.alloc_entity_id();
@@ -116,7 +117,7 @@ impl GameWorld {
         });
         let bid = self.push_bulletin(
             BulletinKind::Shop, shop.title.clone(),
-            format!("商队带来了 {count} 种货品，请在 {} 小时内接待。", settings.visit_hours), Some(id), Vec::new(),
+            lang::message("sim.shop.merchants_here_growing_goods_please", &[format_args!("{count}"), format_args!("{}", settings.visit_hours)]), Some(id), Vec::new(),
         );
         if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == bid) {
             b.recipient = Some(owner);

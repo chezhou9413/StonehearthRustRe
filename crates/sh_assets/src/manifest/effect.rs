@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::{Deserialize, Deserializer, de::{MapAccess, Visitor}};
 use serde_json::{Map, Value};
 
@@ -18,7 +19,7 @@ fn read_tracks<'de, D: Deserializer<'de>>(data: D) -> Result<Option<Value>, D::E
 
         //报告效果轨道类型错误。
         fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("以轨道名为键的效果对象")
+            f.write_str(lang::tr("assets.manifest.effect_object_orbital_name"))
         }
 
         //仅保留重复的声音轨道，其余键仍按 JSON 读取规则覆盖。

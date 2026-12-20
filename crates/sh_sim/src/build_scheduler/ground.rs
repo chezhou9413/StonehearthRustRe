@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::{cmp::Reverse, collections::{BinaryHeap, HashSet}};
 use glam::{IVec3, Vec3};
 use crate::nav::FailureCooldowns;
@@ -60,7 +61,7 @@ pub(super) fn advance(world: &mut GameWorld, index: usize) {
             let (owner, id) = (site.owner, site.id);
             world.toggle_building_pause(owner, id);
         }
-        let reason = (!cancelled.is_empty()).then(|| "清障指令已取消，恢复施工可重新派工".to_owned());
+        let reason = (!cancelled.is_empty()).then(|| lang::tr("sim.build_scheduler.barrier_clearance_instructions_have_cancelled").to_owned());
         super::monitor::set_issue(world, index, cancelled, reason);
         return;
     }
@@ -113,20 +114,20 @@ fn ground_problem(world: &GameWorld, site: &ConstructionSite, blocked: &mut Vec<
         if !feet.is_empty() { blocked.push(item.cell); }
     }
     if !free.is_empty() && feet.is_empty() {
-        return Some(if world.town(site.owner).town_alert { "城镇警戒中，解除警戒后继续清理散货" }
-            else { "无人清理挡路散货，请为工人开启建造工作" });
+        return Some(if world.town(site.owner).town_alert { lang::tr("sim.build_scheduler.town_alert_we_ll_clear") }
+            else { lang::tr("sim.build_scheduler.one_s_clearing_block_please") });
     }
     let mut cuts = site.excavation.iter().filter(|c| !c.done && !held.contains(&c.cell)).peekable();
     if cuts.peek().is_none() && free.is_empty() {
-        return Some("挡路散货已被预约，等待搬运人员取走");
+        return Some(lang::tr("sim.build_scheduler.blocked_bulk_booked_removal_porters"));
     }
-    if feet.is_empty() && world.town(site.owner).town_alert { return Some("城镇警戒中，解除警戒后继续开挖"); }
-    if feet.is_empty() { return Some("无人开挖地基，请为工人开启建造工作"); }
+    if feet.is_empty() && world.town(site.owner).town_alert { return Some(lang::tr("sim.build_scheduler.town_alert_keep_digging_when")); }
+    if feet.is_empty() { return Some(lang::tr("sim.build_scheduler.nobody_digs_foundations_please_start")); }
     for cut in cuts {
         if !crate::mining::can_dig(&world.terrain, cut.cell) {
             blocked.clear();
             blocked.push(cut.cell);
-            return Some("地基遇到基岩，请抬高建筑或更换位置");
+            return Some(lang::tr("sim.build_scheduler.base_s_hit_rock_please"));
         }
         let goals = world.mining_stand_goals(cut.cell);
         if feet.iter().any(|&p| world.topology.any_connected(p, &goals)) {
@@ -135,6 +136,6 @@ fn ground_problem(world: &GameWorld, site: &ConstructionSite, blocked: &mut Vec<
         }
         if free.is_empty() { blocked.push(cut.cell); }
     }
-    Some(if free.is_empty() { "无法开挖地基，请在目标旁打通落脚点" }
-        else { "无法到达挡路散货，请在目标旁打通落脚点" })
+    Some(if free.is_empty() { lang::tr("sim.build_scheduler.t_dig_foundations_please_put") }
+        else { lang::tr("sim.build_scheduler.t_get_block_put_foot") })
 }

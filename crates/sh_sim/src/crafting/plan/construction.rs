@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::building_template::BuildMaterial;
 use super::{materials, CraftOrderMode, CraftPlan, GameWorld, Planner, ResolvedRecipe, ResourceId};
 
@@ -12,7 +13,7 @@ impl GameWorld {
     //工地只提交选中编号和合并范围，来访玩家无法替另一座城申请备料。
     pub(super) fn construction_plan(&self, owner: u8, site_id: u32, town: bool) -> Result<CraftPlan, String> {
         let site = self.buildings.iter().find(|s| s.id == site_id && s.owner == owner && s.can_restock())
-            .ok_or("工地已结束施工或不再接受备料。")?;
+            .ok_or(lang::tr("sim.crafting.construction_site_completed_longer_available"))?;
         let mut stock = self.physical_stock(owner);
         let demand = materials::collect(self, site, town, &mut stock);
         let mut planner = Planner::new(self, owner, None, stock);

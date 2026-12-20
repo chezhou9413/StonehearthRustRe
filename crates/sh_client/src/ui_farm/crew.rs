@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, CursorIcon, Id, Rect, Sense, pos2, vec2};
 use sh_sim::{CitizenTask, GameWorld};
 
@@ -16,17 +17,17 @@ pub(super) fn draw(
     let right = Rect::from_min_max(pos2(slot.right() + 6.0, slot.top()), pos2(body.right(), slot.bottom()));
     if left.width().min(right.width()) < 36.0 { return; }
     let green = Color32::from_rgb(164, 224, 132);
-    draw_pair(ui, left, [("可整地", stats.tillers), ("可采收", stats.harvesters)], green);
+    draw_pair(ui, left, [(lang::tr("ui.farm.ready_till"), stats.tillers), (lang::tr("ui.farm.collectable"), stats.harvesters)], green);
     ui.interact(left, ui.id().with("farm_eligible"), Sense::hover()).on_hover_ui(|ui| {
-        ui.strong("城镇农活人手");
-        ui.label("能翻土播种的农夫也能采收，采收人数包含可帮忙的魔像。");
-        ui.label("包含正在忙其他工作的居民。停工、外派、倒地或执行队伍命令时不计入。");
+        ui.strong(lang::tr("ui.farm.town_farmer"));
+        ui.label(lang::tr("ui.farm.farmers_who_pollute_sow_harvest"));
+        ui.label(lang::tr("ui.farm.do_count_when_stop_working"));
     });
     let has_active = stats.reserved_cells > 0;
     let sense = if has_active { Sense::click() } else { Sense::hover() };
     let response = ui.interact(right, ui.id().with("farm_crew"), sense);
     let color = if has_active && response.hovered() { Color32::WHITE } else { GOLD };
-    draw_pair(ui, right, [("已派工", stats.reserved_cells), ("待派工", stats.waiting_cells)], color);
+    draw_pair(ui, right, [(lang::tr("ui.farm.workers_assigned"), stats.reserved_cells), (lang::tr("ui.farm.assigned"), stats.waiting_cells)], color);
     if !response.hovered() && !response.clicked() { return; }
 
     let mut workers: Vec<_> = world.citizens.iter().filter(|c| {
@@ -35,17 +36,17 @@ pub(super) fn draw(
             .is_some_and(|plot| plot.zone_id == zone.id && plot.reserved_by == Some(c.id))
     }).collect();
     if workers.is_empty() {
-        response.on_hover_text("这里统计本田已有人接手和等待派工的格数。生长中、尚需清障或未选种的空垄不计入待派工。");
+        response.on_hover_text(lang::tr("ui.farm.number_places_honda_taken_over"));
         return;
     }
     workers.sort_by_key(|c| c.id);
     let response = response.on_hover_cursor(CursorIcon::PointingHand).on_hover_ui(|ui| {
-        ui.strong("正在照料这块田");
+        ui.strong(lang::tr("ui.farm.i_m_taking_care_field"));
         for worker in workers.iter().take(8) {
             ui.label(format!("{} · {}", worker.name, worker.status_text(&world.resources)));
         }
-        if workers.len() > 8 { ui.label(format!("另有 {} 名帮手", workers.len() - 8)); }
-        ui.weak("点击轮流定位，按住 Shift 点击同时选中");
+        if workers.len() > 8 { ui.label(lang::trf("ui.farm.s_more_big_helper", &[format_args!("{}", workers.len() - 8)])); }
+        ui.weak(lang::tr("ui.farm.click_rotational_location_hold_down"));
     });
     if response.clicked() {
         let key = Id::new(("farm_crew_last", world.world_seed, zone.id));

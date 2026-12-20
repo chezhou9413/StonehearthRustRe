@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{CraftOrderMode, CraftPlan, GameWorld, Planner, supplier};
 
 impl GameWorld {
@@ -5,9 +6,9 @@ impl GameWorld {
     pub(super) fn feed_plan(&self, owner: u8, pasture_id: u32) -> Result<CraftPlan, String> {
         let feed = self.pasture_zones.iter().find(|p| p.owner == owner && p.id == pasture_id)
             .and_then(|p| p.definition(&self.resources)).and_then(|d| d.feed_resource)
-            .ok_or("牧场已移除或未选择畜种。")?;
+            .ok_or(lang::tr("sim.crafting.pastures_have_removed_animals_have"))?;
         let bags = self.town_feed_bags(owner, feed);
-        if bags == 0 { return Err("本城同类牧场目前不需要补充饲料。".into()); }
+        if bags == 0 { return Err(lang::tr("sim.crafting.we_don_t_need_any").into()); }
 
         let mut stock = self.physical_stock(owner);
         self.add_incoming_products(owner, &mut stock);

@@ -45,7 +45,7 @@ impl TownInventoryLedger {
 impl GameWorld {
     //普通砌筑直接使用构件索引的最新总价，农牧和人口仍按每秒更新。
     pub(crate) fn settle_inventory(&mut self) {
-        let _timing = sh_assets::profile::subsystem("库存统计", concat!(module_path!(), "::settle_inventory"));
+        let _timing = sh_assets::profile::subsystem("sim.storage.inventory_statistics", concat!(module_path!(), "::settle_inventory"));
         if self.ledger.dirty || self.tick_count % 20 == 1 {
             self.refresh_player_summaries();
             return;

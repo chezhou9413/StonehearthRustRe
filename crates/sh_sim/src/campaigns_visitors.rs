@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -106,7 +107,7 @@ impl GameWorld {
     //走访城镇的客人可以触发门扇感应，固定在石台上的剧情实体除外。
     pub fn visiting_guests(&self) -> impl Iterator<Item = (u32, VisitorPose<'_>)> {
         self.visits().filter_map(|v| v.hestia.as_ref()).flat_map(|visit| {
-            visit.actors(&self.resources.vanilla.as_ref().expect("旅人需要来访定义").hestia)
+            visit.actors(&self.resources.vanilla.as_ref().expect_text("sim.campaigns_visitors.travelers_need_visit_definition").hestia)
         }).chain(self.celebration_actors().map(|(id, _, actor)| (id, actor)))
             .chain(self.walking_visitors())
     }
@@ -164,7 +165,7 @@ impl GameWorld {
         if self.town(owner).story.visits.hestia.is_some() { self.step_hestia(owner, dt, now); }
         let story = &self.town(owner).story;
         if story.suspended_at.is_some() { return; }
-        let data = self.resources.vanilla.as_ref().expect("来访需要战役定义");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns_visitors.visit_requires_definition_battle");
         let tier = self.city_tier(owner);
         let visits = &story.visits;
         let cats = now >= visits.next_cat && visits.cat_seen != [true; 2];

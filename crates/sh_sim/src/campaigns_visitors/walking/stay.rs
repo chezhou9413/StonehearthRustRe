@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashSet;
 
 use glam::{IVec3, Vec3};
@@ -46,11 +47,11 @@ impl Stay {
 
     //玩家可以看见当前休闲活动，已读完的会面不再显示应答按钮。
     pub(super) fn activity(&self, moving: bool) -> &'static str {
-        if self.approaching.is_some() { "正在拜访居民" }
-        else if moving { "正在城中走动" }
-        else if self.action == Some(AnimState::TalkListen) { "正在交谈" }
-        else if self.seat.is_some() { "正在围炉" }
-        else { "正在城中做客" }
+        if self.approaching.is_some() { lang::tr("sim.campaigns_visitors.i_m_visiting_resident") }
+        else if moving { lang::tr("sim.campaigns_visitors.we_re_walking_city") }
+        else if self.action == Some(AnimState::TalkListen) { lang::tr("sim.campaigns_visitors.i_m_talking") }
+        else if self.seat.is_some() { lang::tr("sim.campaigns_visitors.s_encircle") }
+        else { lang::tr("sim.campaigns_visitors.he_s_visiting_city") }
     }
 
     //只在动作结束后选择可达的同伴或火塘，路上不重复搜路。

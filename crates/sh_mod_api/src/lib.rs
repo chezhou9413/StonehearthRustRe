@@ -1,6 +1,21 @@
 //! 石炉原生模组 ABI 1。只跨边界借用字节串和定长数值，不传递 Rust 容器或所有权。
 use std::{ffi::c_void, marker::PhantomData};
 
+//消息只携带词条和参数，交给查看公告或绘制控件的客户端选择语言。
+pub fn message(key: &str, args: &[std::fmt::Arguments<'_>]) -> String {
+    use std::fmt::Write;
+    let mut text = format!("i18n({key}");
+    let mut value = String::new();
+    for arg in args {
+        value.clear();
+        value.write_fmt(*arg).unwrap();
+        //字节长度允许参数包含括号、分隔符和嵌套的本地化消息。
+        write!(text, "|{}:{value}", value.len()).unwrap();
+    }
+    text.push(')');
+    text
+}
+
 pub const CONTINUE: i32 = 0;
 pub const SKIP: i32 = 1;
 pub const ERROR: i32 = -1;

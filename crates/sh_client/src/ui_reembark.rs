@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod panes;
 
 use std::collections::BTreeMap;
@@ -77,7 +78,7 @@ impl CrewPicker {
             *count > 0
         });
         if trimmed > 0 {
-            self.notice = Some(format!("可用库存变化，已从远征队清单移除 {trimmed} 件缺货物资"));
+            self.notice = Some(lang::trf("ui.reembark.change_available_inventory_removed_expeditionary", &[format_args!("{trimmed}")]));
         }
         self.sync_goods_selection();
     }
@@ -113,7 +114,7 @@ impl CrewPicker {
         let before = self.citizens.len();
         self.citizens.retain(|id| eligible.iter().any(|c| c.id == *id));
         if self.citizens.len() < before {
-            self.notice = Some(format!("有 {} 名居民无法出发，已从队伍中移除", before - self.citizens.len()));
+            self.notice = Some(lang::trf("ui.reembark.yes_one_leave_they_ve", &[format_args!("{}", before - self.citizens.len())]));
         }
         for (side, selected) in self.selected_people.iter_mut().enumerate() {
             *selected = selected.filter(|id| eligible.iter().any(|c| c.id == *id) && self.citizens.contains(id) == (side == 1));
@@ -134,19 +135,21 @@ impl CrewPicker {
                 self.people_pane(ui, tex, assets, world, &eligible, CREW_LIMIT, row(44.0, people_h), actions);
                 self.goods_pane(ui, tex, assets, world, owner, row(56.0 + people_h, hint - 62.0 - people_h), actions);
                 let blocker = departure_town(world, owner).err().or_else(|| {
-                    if eligible.is_empty() { Some("暂无可出发的居民".to_owned()) }
-                    else if self.citizens.is_empty() { Some("从左侧选择至少一名居民加入远征队".to_owned()) }
+                    if eligible.is_empty() { Some(lang::tr("ui.reembark.i_t_leave_now").to_owned()) }
+                    else if self.citizens.is_empty() { Some(lang::tr("ui.reembark.select_least_one_resident_left").to_owned()) }
                     else { None }
                 });
-                let ready = format!("已选 {} / {CREW_LIMIT} 名居民，已装入 {} / {CARGO_LIMIT} 件物资",
-                    self.citizens.len(), self.items.values().sum::<u32>());
+                let ready = lang::trf("ui.reembark.selected_famous_resident_loaded_material", &[format_args!("{}", self.citizens.len()),
+                    format_args!("{CREW_LIMIT}"),
+                    format_args!("{}", self.items.values().sum::<u32>()),
+                    format_args!("{CARGO_LIMIT}")]);
                 let problem = feedback.or(blocker.as_deref());
-                let message = if self.submitting { "正在保存远征队…" }
+                let message = if self.submitting { lang::tr("ui.reembark.saving_expeditions") }
                     else { problem.or(self.notice.as_deref()).unwrap_or(&ready) };
                 let color = if problem.is_some() { Color32::LIGHT_RED } else { Color32::from_rgb(255, 208, 73) };
                 skin::fitted_caption(ui, row(hint, 24.0), Align2::CENTER_CENTER, message, 17.0, 13.0, color);
                 skin::fitted_caption(ui, row(hint + 24.0, 21.0), Align2::CENTER_CENTER,
-                    "右键或双击移入或移回一项。确认时保存队伍，两小时欢送后扣除物资。本城不再收到远征邀请。",
+                    lang::tr("ui.reembark.will_receive_invitation_expedition_city"),
                     15.0, 12.0, Color32::WHITE);
 
                 let width = ((area.width() - 28.0) / 3.0).min(196.0);
@@ -160,13 +163,13 @@ impl CrewPicker {
                         }).inner;
                         crate::ui_game_skin::hover_sound(&response, actions);
                         clicked = response.clicked();
-                        response.on_hover_text(tip).on_disabled_hover_text(reason.unwrap_or("正在保存远征队…"));
+                        response.on_hover_text(tip).on_disabled_hover_text(reason.unwrap_or(lang::tr("ui.reembark.saving_expeditions")));
                     });
                     clicked
                 };
                 let confirm = button(0, "confirm", SkinButtonStyle::Green, blocker.as_deref(), &ready);
-                close = button(1, "dismiss", SkinButtonStyle::Metal, None, "暂时关闭，保留远征邀请");
-                let reject = button(2, "reject", SkinButtonStyle::Red, None, "婉拒这次邀请");
+                close = button(1, "dismiss", SkinButtonStyle::Metal, None, lang::tr("ui.reembark.we_re_closing_while_we"));
+                let reject = button(2, "reject", SkinButtonStyle::Red, None, lang::tr("ui.reembark.i_m_going_accept_invitation"));
                 if confirm {
                     self.submitting = true;
                     actions.export_reembark = true;
@@ -191,7 +194,7 @@ impl CrewPicker {
         let name = embark
             .reembark_crew
             .as_ref()
-            .map_or("不携带远征队", |c| c.origin_town.as_str());
+            .map_or(lang::tr("ui.reembark.expeditions"), |c| c.origin_town.as_str());
         let width = ui.available_width();
         egui::ComboBox::from_id_salt("embark_crew")
             .width(width)
@@ -201,7 +204,7 @@ impl CrewPicker {
                 ui.set_max_width(width);
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 if ui
-                    .selectable_label(embark.reembark_crew.is_none(), "不携带远征队")
+                    .selectable_label(embark.reembark_crew.is_none(), lang::tr("ui.reembark.expeditions"))
                     .clicked()
                 {
                     embark.reembark_crew = None;
@@ -210,7 +213,7 @@ impl CrewPicker {
                     let crew = match row {
                         Ok(crew) => crew,
                         Err(reason) => {
-                            ui.colored_label(Color32::LIGHT_RED, format!("暂不可带入 · {reason}"));
+                            ui.colored_label(Color32::LIGHT_RED, lang::trf("ui.reembark.now", &[format_args!("{reason}")]));
                             continue;
                         }
                     };
@@ -220,11 +223,14 @@ impl CrewPicker {
                         .iter()
                         .map(|c| c.name.as_str())
                         .collect::<Vec<_>>()
-                        .join("、");
+                        .join(lang::tr("ui.common.list_separator"));
                     let count: u32 = crew.items.iter().map(|i| i.count).sum();
                     if ui
-                        .selectable_label(chosen, format!("{} · {names} · {count} 件物资 · {} 项配方 · {} 种作物",
-                            crew.origin_town, crew.unlocked_recipes.len(), crew.unlocked_crops.len()))
+                        .selectable_label(chosen, lang::trf("ui.reembark.material_item_recipe_crops", &[format_args!("{}", crew.origin_town),
+                            format_args!("{names}"),
+                            format_args!("{count}"),
+                            format_args!("{}", crew.unlocked_recipes.len()),
+                            format_args!("{}", crew.unlocked_crops.len())]))
                         .clicked()
                     {
                         embark.reembark_crew = Some(crew.clone());

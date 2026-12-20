@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 mod archive;
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -110,7 +111,7 @@ impl GameWorld {
         shop.origin = Some(town.name.clone());
         shop.artisan = Some(artisan.name.clone());
         let Some((uri, quality)) = item else { return };
-        let def = resources.get(resources.find(uri).expect("商贸档案已核对实物"));
+        let def = resources.get(resources.find(uri).expect_text("sim.shop.commercial_files_have_physically_checked"));
         shop.items.retain(|it| it.key != def.key);
         for level in 1..=*quality as u8 {
             let count = if level == *quality as u8 { 1 } else { rules.lower_grades[usize::from(level - 1)] };

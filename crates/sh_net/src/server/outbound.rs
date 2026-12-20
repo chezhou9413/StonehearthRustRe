@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::io::{self, Write};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -58,11 +59,11 @@ impl Outbox {
                         let frame = match encode_packet(&packet) {
                             Ok(frame) => frame,
                             Err(err) => {
-                                let kind = if matches!(packet, ServerPacket::WorldSnapshot(_)) { "初始地图" } else { "联机数据" };
-                                let reason = format!("房主无法生成{kind}，{err}");
+                                let kind = if matches!(packet, ServerPacket::WorldSnapshot(_)) { lang::tr("net.server.initial_map") } else { lang::tr("net.server.online_data") };
+                                let reason = lang::trf("net.server.owner_t_generate", &[format_args!("{kind}"), format_args!("{err}")]);
                                 log::warn!("{reason}");
                                 if let Err(err) = write_packet(&mut stream, &ServerPacket::Kicked(reason)) {
-                                    log::warn!("发送联机错误提示失败，{err}");
+                                    log::warn!("{}", lang::trf("net.server.failed_send_online_error_alerts", &[format_args!("{err}")]));
                                 }
                                 break;
                             }
@@ -82,7 +83,7 @@ impl Outbox {
                     Outgoing::Shared(payload) => payload.write(&mut stream),
                 };
                 if let Err(err) = result {
-                    log::warn!("发送联机数据失败，{err}");
+                    log::warn!("{}", lang::trf("net.server.failed_send_online_data", &[format_args!("{err}")]));
                     break;
                 }
             }
@@ -94,7 +95,7 @@ impl Outbox {
     //发送关键控制和快照包，房主日志保留每次拒绝入房的原因。
     pub(super) fn send(&self, packet: ServerPacket) -> Result<(), ()> {
         if let ServerPacket::Kicked(reason) = &packet {
-            log::warn!("房主拒绝入房或断开联机，{reason}");
+            log::warn!("{}", lang::trf("net.server.owner_refuses_enter_offline", &[format_args!("{reason}")]));
         }
         if let ServerPacket::TickDelta(delta) = &packet {
             self.latest_tick.store(delta.server_tick, Ordering::Relaxed);
@@ -109,6 +110,6 @@ impl Outbox {
 
     //可靠更新已无法入队时终止同步，不能让客机带着缺失的地图变更继续运行。
     fn enqueue(&self, msg: Outgoing) -> Result<(), ()> {
-        self.tx.try_send(msg).map_err(|error| log::warn!("无法排入联机数据，{error}"))
+        self.tx.try_send(msg).map_err(|error| log::warn!("{}", lang::trf("net.server.could_close_temporary_folder_s", &[format_args!("{error}")])))
     }
 }

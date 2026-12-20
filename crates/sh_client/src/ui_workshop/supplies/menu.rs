@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{RecipeView, Supplier, WorkshopTarget, level_summary, yield_summary};
 use crate::ui_assets::UiTextures;
 use crate::ui_hud::skin;
@@ -18,21 +19,21 @@ impl RecipeView<'_> {
         let width = (screen.width() - 32.0).clamp(0.0, 480.0);
         ui.set_min_width(width.min(340.0));
         ui.set_max_width(width);
-        ui.label(RichText::new(format!("{} · 选择制作方式（共 {} 种）", ing.label, suppliers.len()))
+        ui.label(RichText::new(lang::trf("ui.workshop.select_how_make_total_plant", &[format_args!("{}", ing.label), format_args!("{}", suppliers.len())]))
             .size(15.0).strong().color(Color32::from_rgb(255, 210, 90)));
         let summary = if n == 0 {
-            "当前目标已完成，选择仅查看配方".to_owned()
+            lang::tr("ui.workshop.current_target_completed_selects_only").to_owned()
         } else if extra > 0 {
-            format!("预计还缺 {extra} 件 · 点击预填批数，确认后才下单")
+            lang::trf("ui.workshop.expected_items_click_prefill_confirm", &[format_args!("{extra}")])
         } else if missing > 0 {
-            format!("尚缺 {missing} 件，已排产和在途成品预计可补齐 · 点击仅查看配方")
+            lang::trf("ui.workshop.yet_available_expected_completion_finished", &[format_args!("{missing}")])
         } else {
-            format!("{n} 批用料已够 · 点击仅查看配方")
+            lang::trf("ui.workshop.s_enough_batch_click_only", &[format_args!("{n}")])
         };
         ui.label(RichText::new(summary).size(12.0).color(Color32::from_gray(190)));
         ui.separator();
         if suppliers.is_empty() {
-            ui.label(RichText::new("本城暂时没有可用的制作配方").size(13.0).color(Color32::from_gray(170)));
+            ui.label(RichText::new(lang::tr("ui.workshop.we_don_t_have_any")).size(13.0).color(Color32::from_gray(170)));
             return None;
         }
         let height = (screen.height() - ui.min_rect().height() - 36.0).clamp(0.0, 360.0);
@@ -81,18 +82,18 @@ impl RecipeView<'_> {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             ui.label(RichText::new(cand.item_name).size(14.0).strong().color(Color32::WHITE));
-                            if idx == 0 { ui.label(RichText::new("首选").size(12.0).color(Color32::from_rgb(255, 210, 90))); }
-                            if cand.byproduct { ui.label(RichText::new("副产物").size(12.0).color(Color32::from_rgb(170, 200, 235))); }
-                            if cand.parent_cycle { ui.label(RichText::new("互为原料").size(12.0).color(Color32::from_rgb(245, 175, 85))); }
+                            if idx == 0 { ui.label(RichText::new(lang::tr("ui.workshop.preferred")).size(12.0).color(Color32::from_rgb(255, 210, 90))); }
+                            if cand.byproduct { ui.label(RichText::new(lang::tr("ui.workshop.byproducts")).size(12.0).color(Color32::from_rgb(170, 200, 235))); }
+                            if cand.parent_cycle { ui.label(RichText::new(lang::tr("ui.workshop.reciprocal_materials")).size(12.0).color(Color32::from_rgb(245, 175, 85))); }
                             if choices.len() > 1 {
                                 let qty = self.stock[cand.item.0 as usize];
-                                ui.label(RichText::new(format!("库存 {qty}")).size(12.0).color(Color32::from_gray(180)));
+                                ui.label(RichText::new(lang::trf("ui.workshop.inventory", &[format_args!("{qty}")])).size(12.0).color(Color32::from_gray(180)));
                             }
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             let job = self.world.job_display_name(self.owner, cand.recipe.job);
-                            ui.label(RichText::new(format!("{job}工坊 · {}", cand.recipe.name))
+                            ui.label(RichText::new(lang::trf("ui.workshop.workshops", &[format_args!("{job}"), format_args!("{}", cand.recipe.name)]))
                                 .size(13.0).color(Color32::from_rgb(228, 222, 208)));
                             let level_color = if cand.staff_ready() { Color32::from_rgb(145, 228, 125) } else { Color32::LIGHT_RED };
                             ui.label(RichText::new(level_summary(cand, job)).size(12.0).color(level_color));
@@ -102,10 +103,10 @@ impl RecipeView<'_> {
                             ui.label(RichText::new(yield_summary(cand)).size(12.0).color(Color32::from_rgb(205, 212, 220)));
                             if extra > 0 {
                                 let qty = extra.div_ceil(cand.net);
-                                let text = if qty > 99 { format!("· 需补 {qty} 批（预填 99）") } else { format!("· 需补 {qty} 批") };
+                                let text = if qty > 99 { lang::trf("ui.workshop.need_completed_approved_pre_filled", &[format_args!("{qty}")]) } else { lang::trf("ui.workshop.need_completed_batch", &[format_args!("{qty}")]) };
                                 ui.label(RichText::new(text).size(12.0).color(Color32::from_rgb(255, 214, 110)));
                             } else {
-                                ui.label(RichText::new("· 仅查看配方").size(12.0).color(Color32::from_gray(165)));
+                                ui.label(RichText::new(lang::tr("ui.workshop.view_formulas_only")).size(12.0).color(Color32::from_gray(165)));
                             }
                         });
                         let bench_color = if cand.bench_ready { Color32::from_rgb(165, 205, 160) } else { Color32::LIGHT_RED };

@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -34,14 +35,14 @@ impl Fertilizer {
     pub(super) fn load(reader: &TableReader<'_>, doc: &Value) -> Result<BTreeMap<ResourceId, Self>> {
         let mut out = BTreeMap::new();
         let Some(rows) = doc.get("sh_core:fertilizers") else { return Ok(out) };
-        for (uri, key) in rows.as_object().ok_or_else(|| AssetError::Definition("肥料目录须为对象".into()))? {
-            let invalid = || AssetError::Definition(format!("肥料 {uri} 缺少物品或剂量、品质、巨型概率无效"));
-            let id = reader.resources.find(uri).ok_or_else(|| AssetError::Definition(format!("未登记肥料物品 {uri}")))?;
+        for (uri, key) in rows.as_object().ok_or_else(|| AssetError::Definition(lang::tr("assets.defs.fertilizer_catalogue_must_object").into()))? {
+            let invalid = || AssetError::Definition(lang::trf("assets.defs.fertilizer_lack_objects_doses_quality", &[format_args!("{uri}")]));
+            let id = reader.resources.find(uri).ok_or_else(|| AssetError::Definition(lang::trf("assets.defs.unregistered_fertilizer_items", &[format_args!("{uri}")])))?;
             let entity = reader.registry.load_merged_json(reader.vfs, uri)?;
             let doses = entity["components"]["stonehearth:stacks"]["max_stacks"].as_u64()
                 .and_then(|n| u16::try_from(n).ok()).filter(|n| *n > 0).ok_or_else(invalid)?;
             let data: Data = serde_json::from_value(entity["entity_data"][key.as_str().ok_or_else(invalid)?].clone())
-                .map_err(|e| AssetError::Definition(format!("肥料 {uri} 的效果无效，{e}")))?;
+                .map_err(|e| AssetError::Definition(lang::trf("assets.defs.fertilizer_invalid_effect", &[format_args!("{uri}"), format_args!("{e}")])))?;
             let giant = data.megacrop_multiplier.unwrap_or(1.0);
             if !giant.is_finite() || giant < 1.0 { return Err(invalid()); }
             let mut base = [0.0; 3];

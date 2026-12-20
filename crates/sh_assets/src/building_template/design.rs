@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 use glam::{IVec2, IVec3};
 use serde::{Deserialize, Serialize};
@@ -108,10 +109,10 @@ impl RoofStyle {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Peaked => "四坡顶",
-            Self::Gable => "双坡顶",
-            Self::Flat => "平顶",
-            Self::Crenellated => "雉堞顶",
+            Self::Peaked => lang::tr("assets.building_template.four_hills_top"),
+            Self::Gable => lang::tr("assets.building_template.top_double_slopes"),
+            Self::Flat => lang::tr("assets.building_template.flattop"),
+            Self::Crenellated => lang::tr("assets.building_template.top_roof"),
         }
     }
 }

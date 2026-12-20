@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 mod area;
 mod camp;
 mod combat_orders;
@@ -90,6 +91,7 @@ struct AsyncWorldLoader {
 //应用生命周期内固定外部路径，重载仅更新选中的模组。
 pub struct GameApp {
     paths: AssetPaths,
+    initial_settings: GameSettings,
     assets: Option<AssetDatabase>,
     boot: Option<loading::Boot>,
     state: Option<RunningState>,
@@ -193,9 +195,10 @@ struct RunningState {
 
 impl GameApp {
     //保存启动时已经验证过的挂载位置。
-    pub fn new(paths: AssetPaths) -> Self {
+    pub fn new(paths: AssetPaths, initial_settings: GameSettings) -> Self {
         Self {
             paths,
+            initial_settings,
             assets: None,
             boot: None,
             state: None,
@@ -206,16 +209,16 @@ impl GameApp {
     fn enter_menu(&mut self, event_loop: &ActiveEventLoop, loaded: loading::Loaded) -> Result<(), String> {
         let loading::Boot { window, settings, mut display, ctx: egui_ctx, mut art, .. } = self.boot.take().unwrap();
         let (assets, locales) = loaded;
-        art.draw(&egui_ctx, display.ui_surface(), &window, 80, "初始化菜单与渲染管线");
+        art.draw(&egui_ctx, display.ui_surface(), &window, 80, lang::tr("client.app.initializing_menus_rendering_lines"));
         let embark = EmbarkConfig::new(20261210u32, settings.default_colony_scale);
         let mut world = GameWorld::menu_world(&embark, assets.resources.clone(), assets.crops.clone());
         let mut renderer = VulkanRenderer::new(display, &assets)?;
-        art.draw(&egui_ctx, renderer.ui_surface(), &window, 85, "加载模型与骨骼动画");
+        art.draw(&egui_ctx, renderer.ui_surface(), &window, 85, lang::tr("client.app.loading_models_skeletal_animations"));
         let models = ModelCache::load(&renderer.device, &assets)?;
-        art.draw(&egui_ctx, renderer.ui_surface(), &window, 91, "加载粒子与地形");
+        art.draw(&egui_ctx, renderer.ui_surface(), &window, 91, lang::tr("client.app.loading_particles_terrain"));
         let particles = ParticleSystem::load(&renderer.device, &assets, &models)?;
         renderer.sync_dirty_chunks(&mut world, &assets);
-        art.draw(&egui_ctx, renderer.ui_surface(), &window, 94, "加载界面、字体与光标");
+        art.draw(&egui_ctx, renderer.ui_surface(), &window, 94, lang::tr("client.app.load_interfaces_fonts_cursors"));
         configure_egui_style(&egui_ctx, |path| assets.read_media(path))?;
         let ui_textures = UiTextures::load(&egui_ctx, &assets)?;
         let game_cursors = cursors::GameCursors::load(event_loop, &assets)?;
@@ -229,7 +232,7 @@ impl GameApp {
             Some(renderer.device.limits().max_texture_dimension_2d as usize),
         );
 
-        art.draw(&egui_ctx, renderer.ui_surface(), &window, 97, "加载音效与模组运行时");
+        art.draw(&egui_ctx, renderer.ui_surface(), &window, 97, lang::tr("client.app.when_loading_sound_mod_running"));
         let audio = AudioEngine::new(&assets, &settings);
         let scripts = ModRuntime::load(&assets);
         let size = window.inner_size();
@@ -313,7 +316,7 @@ impl GameApp {
             pending_blueprint: None,
             pending_placements: VecDeque::new(),
         });
-        log::info!(target: "mods", "[100%] 界面和资源已就绪");
+        log::info!(target: "mods", "{}", lang::tr("client.app.interface_resources_place"));
         Ok(())
     }
 }
@@ -322,9 +325,9 @@ impl ApplicationHandler for GameApp {
     //窗口创建后先显示加载画卷，主菜单等待模组装配完成。
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.state.is_some() || self.boot.is_some() { return; }
-        match loading::Boot::start(event_loop, &self.paths) {
+        match loading::Boot::start(event_loop, &self.paths, std::mem::take(&mut self.initial_settings)) {
             Ok(boot) => { boot.window.request_redraw(); self.boot = Some(boot); }
-            Err(err) => { log::error!("启动失败，{err}"); event_loop.exit(); }
+            Err(err) => { log::error!("{}", lang::trf("client.app.starting_failed", &[format_args!("{err}")])); event_loop.exit(); }
         }
     }
 
@@ -344,7 +347,7 @@ impl ApplicationHandler for GameApp {
         if let Some(boot) = &mut self.boot {
             if let Some(loaded) = boot.event(event_loop, &self.paths, event)
                 && let Err(err) = self.enter_menu(event_loop, loaded) {
-                log::error!("初始化主菜单失败，{err}");
+                log::error!("{}", lang::trf("client.app.failed_initialize_main_menu", &[format_args!("{err}")]));
                 event_loop.exit();
             }
             return;
@@ -420,9 +423,7 @@ impl ApplicationHandler for GameApp {
                         SfxKind::UiMenuClose
                     });
                     log::info!(
-                        "开发者模式已{}（快捷键 F12）",
-                        if state.settings.dev_mode { "开启" } else { "关闭" }
-                    );
+                        "{}", lang::trf("client.app.developer_mode_already_shortcut_f12", &[format_args!("{}", if state.settings.dev_mode { lang::tr("client.app.on") } else { lang::tr("client.app.close") })]));
                     return;
                 }
                 _ => {}
@@ -534,13 +535,13 @@ fn advance_frame(event_loop: &ActiveEventLoop, state: &mut RunningState, assets:
 fn begin_async_embark_loading(cfg: EmbarkConfig, state: &mut RunningState, assets: &AssetDatabase) {
     let bg_seed = cfg.world_seed as usize % 7;
     let title = if cfg.town_name.trim().is_empty() {
-        "晨光壁炉".to_string()
+        lang::tr("client.app.morning_fireplace").to_string()
     } else {
         cfg.town_name.clone()
     };
     let resources = assets.resources.clone();
     let crops = assets.crops.clone();
-    let progress = Arc::new(Mutex::new((0.03_f32, "正在启动生态世界生成引擎...".to_string())));
+    let progress = Arc::new(Mutex::new((0.03_f32, lang::tr("client.app.ecoworld_generator_being_activated").to_string())));
     let progress_worker = progress.clone();
     let (tx, rx) = mpsc::channel();
 
@@ -592,16 +593,16 @@ fn begin_async_debug_loading(
         _ => (assets.building_templates.clone(), None),
     };
     let (init_stage, loader_title, bg_seed) = match scenario {
-        DebugScene::Construction(ConstructionTest::Inn) => ("正在初始化建造测试…", "建造测试（20 人）", 2),
-        DebugScene::Construction(ConstructionTest::Tower) => ("正在初始化炮楼压测…", "炮楼压测（50 人）", 2),
+        DebugScene::Construction(ConstructionTest::Inn) => (lang::tr("client.app.initialization_construction_tests"), lang::tr("client.app.construction_tests_persons"), 2),
+        DebugScene::Construction(ConstructionTest::Tower) => (lang::tr("client.app.i_m_initializing_artillery_tower"), lang::tr("client.app.artillery_tower_compaction_persons"), 2),
         DebugScene::Stress(StressScenario::Colony500) => (
-            "正在初始化 500 人超平坦压力测试...",
-            "压测超级殖民地（500 人）",
+            lang::tr("client.app.initializing_super_flat_pressure_tests"),
+            lang::tr("client.app.metering_super_colonials_people"),
             2,
         ),
         DebugScene::Stress(StressScenario::Battle500v500) => (
-            "正在初始化 500v500 军团大战压测...",
-            "压测史诗大战（500 对 500）",
+            lang::tr("client.app.initializing_v500"),
+            lang::tr("client.app.i_mean_s_like_know"),
             4,
         ),
     };
@@ -1057,7 +1058,7 @@ fn finish_left_drag(state: &mut RunningState, assets: &AssetDatabase) {
 
 //单机和客机共用同一事件播放入口，声音按镜头所观察的位置衰减。
 fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
-    let _timing = sh_assets::profile::subsystem("世界事件与音效", concat!(module_path!(), "::present_world_events"));
+    let _timing = sh_assets::profile::subsystem("client.app.world_events_sound_effects", concat!(module_path!(), "::present_world_events"));
     let events = &state.world.events;
     //连续轨道先同步本帧的终点和流量，离散的一次性动作在推进后触发。
     for &event in events {
@@ -1121,8 +1122,8 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
                     } else {
                         if matches!(event, SimEvent::StockpileCreated { .. }) {
                             state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
-                                title: "未能划定堆场".into(),
-                                subtitle: "请在同一层连续的空地或已建好的楼板上重新框选。".into(),
+                                title: lang::tr("client.app.cannot_delimit_stacks").into(),
+                                subtitle: lang::tr("client.app.please_re_check_same_level").into(),
                                 accent_rgb: [254, 193, 117], age: 0.0, duration: 3.8, focus_pos: None,
                             });
                         }
@@ -1134,8 +1135,8 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
                         };
                         if let Some(job) = required && state.world.job_staff_stats(owner, job).0 == 0 {
                             state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
-                                title: "未能划定区域".into(),
-                                subtitle: format!("本城需要至少一名在职{}。借调和远征中的居民不计入。", job.localized_label()),
+                                title: lang::tr("client.app.area_demarcated").into(),
+                                subtitle: lang::trf("client.app.we_need_least_one_man", &[format_args!("{}", job.localized_label())]),
                                 accent_rgb: [254, 193, 117], age: 0.0, duration: 3.8, focus_pos: None,
                             });
                             if matches!((job, state.tool),
@@ -1153,14 +1154,14 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
                     use sh_sim::farming::FarmChangeError;
                     let zone = state.world.farm_zones.iter().find(|z| z.id == zone_id && z.owner == owner);
                     let subtitle = match reason {
-                        FarmChangeError::MissingField => "农田已撤销或不属于本城，请重新选择。".to_owned(),
-                        FarmChangeError::MissingCrop => "当前内容包找不到这种作物，请重新选种。".to_owned(),
-                        FarmChangeError::SeedRequired => "需要先使用对应种子解锁这种作物。".to_owned(),
-                        FarmChangeError::WrongField => "这种作物不能在当前农田中种植。".to_owned(),
-                        FarmChangeError::LevelRequired(level) => format!("需要至少一名 Lv.{level} 农夫才能播种。"),
+                        FarmChangeError::MissingField => lang::tr("client.app.farm_withdrawn_does_belong_city").to_owned(),
+                        FarmChangeError::MissingCrop => lang::tr("client.app.crop_cannot_found_current_package").to_owned(),
+                        FarmChangeError::SeedRequired => lang::tr("client.app.need_use_matching_seeds_unlock").to_owned(),
+                        FarmChangeError::WrongField => lang::tr("client.app.crop_t_grown_current_field").to_owned(),
+                        FarmChangeError::LevelRequired(level) => lang::trf("client.app.i_need_least_one_farmers", &[format_args!("{level}")]),
                     };
                     state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
-                        title: zone.map_or_else(|| "农田操作未生效".into(), |z| format!("{} · 未能改种", z.name)),
+                        title: zone.map_or_else(|| lang::tr("client.app.farm_operation_effective").into(), |z| lang::trf("client.app.unable_replant", &[format_args!("{}", z.name)])),
                         subtitle, accent_rgb: [254, 193, 117], age: 0.0, duration: 3.8,
                         focus_pos: state.world.farm_plots.iter().find(|p| p.zone_id == zone_id && p.owner == owner)
                             .map(|p| p.world_center()),
@@ -1172,11 +1173,11 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
             SimEvent::TownTonicResult { owner, item, success } => {
                 if owner == local_pid && let Some(tonic) = state.world.resources.tonics().find(item) {
                     let name = &state.world.resources.get(item).display_name;
-                    let title = if success { format!("已使用 · {name}") } else { format!("未能使用 · {name}") };
+                    let title = if success { lang::trf("client.app.used", &[format_args!("{name}")]) } else { lang::trf("client.app.unable_use", &[format_args!("{name}")]) };
                     let subtitle = if success {
                         crate::ui_hud::tonics::description(state.world.resources.tonics(), tonic)
                     } else {
-                        "本城没有可用的对应补剂或没有适用的居民，本次未消耗库存。".into()
+                        lang::tr("client.app.matching_agent_available_suitable_resident").into()
                     };
                     state.audio.play_ui(if success { SfxKind::UiConfirm } else { SfxKind::UiCancel });
                     state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
@@ -1190,11 +1191,11 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
                 if owner == local_pid {
                     let def = state.world.crops.get(crop);
                     let (title, subtitle) = if success {
-                        ("已解锁", "可在农田选择这种作物。以后播种无需再消耗种子。")
+                        (lang::tr("client.app.unlocked"), lang::tr("client.app.crop_selected_field"))
                     } else if state.world.crop_known(owner, &def.key) {
-                        ("已经学会", "本次没有消耗种子。")
+                        (lang::tr("client.app.already_learned"), lang::tr("client.app.seed_consumption_time"))
                     } else {
-                        ("未能解锁", "指定种子已被占用或移走，请查看本城可用库存。")
+                        (lang::tr("client.app.unable_unlock"), lang::tr("client.app.specifies_torrents_have_occupied_removed"))
                     };
                     state.audio.play_ui(if success { SfxKind::UiConfirm } else { SfxKind::UiCancel });
                     state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
@@ -1221,7 +1222,7 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
                     && let Some(rig) = state.models.rigged_creature(guest.qb)
                 {
                     let entity = glam::Mat4::from_scale_rotation_translation(
-                        Vec3::splat(guest.scale), glam::Quat::from_rotation_y(guest.yaw.expect("庆典嘉宾需要朝向")), pos,
+                        Vec3::splat(guest.scale), glam::Quat::from_rotation_y(guest.yaw.expect_text("client.app.guests_celebration_need_directed")), pos,
                     );
                     state.particles.guest_confetti(entity, rig, emote);
                 }
@@ -1243,11 +1244,11 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
             SimEvent::QuestCompleted { pos, is_epic, .. } => {
                 state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
                     title: if is_epic {
-                        "★ 史诗伟业达成！全城欢庆！".to_string()
+                        lang::tr("client.app.city_s_celebrating").to_string()
                     } else {
-                        "★ 任务圆满完成！奖励已送达营地".to_string()
+                        lang::tr("client.app.mission_complete_reward_reached_camp").to_string()
                     },
-                    subtitle: "战利品、金币或配方解锁已生效，居民士气大振".to_string(),
+                    subtitle: lang::tr("client.app.war_booties_gold_coins_formulas").to_string(),
                     accent_rgb: if is_epic { [112, 242, 134] } else { [252, 218, 108] },
                     focus_pos: Some(pos),
                     age: 0.0,
@@ -1256,8 +1257,8 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
             }
             SimEvent::QuestFailed { .. } => {
                 state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
-                    title: "委托已终止或过期".to_string(),
-                    subtitle: "下次商队或使者造访时可重新接取新委托".to_string(),
+                    title: lang::tr("client.app.mandate_terminated_expired").to_string(),
+                    subtitle: lang::tr("client.app.we_retake_new_commission_next").to_string(),
                     accent_rgb: [228, 108, 86],
                     focus_pos: None,
                     age: 0.0,
@@ -1266,8 +1267,8 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
             }
             SimEvent::TitanSummoned { pos, slayer } => {
                 state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
-                    title: if slayer { "琥珀石巨弩唤醒了腐化泰坦！" } else { "兽人战锣敲响，腐化泰坦苏醒！" }.into(),
-                    subtitle: "泰坦风暴席卷大地，请立刻准备泰坦结界与屠泰坦巨弩！".to_string(),
+                    title: if slayer { lang::tr("client.app.amberstone_crossfire_awakened_corrupt_titans") } else { lang::tr("client.app.orcs_ring_corruption_titan_wakes") }.into(),
+                    subtitle: lang::tr("client.app.storm_titan_swept_earth_please").to_string(),
                     accent_rgb: [224, 96, 246],
                     focus_pos: Some(pos),
                     age: 0.0,
@@ -1398,20 +1399,20 @@ fn tick_and_render(
                 Ok(Ok(payload)) => loader.ready_payload = Some(payload),
                 Ok(Err(reason)) => load_error = Some(reason),
                 Err(mpsc::TryRecvError::Empty) => {}
-                Err(mpsc::TryRecvError::Disconnected) => load_error = Some("后台地图加载线程异常退出".into()),
+                Err(mpsc::TryRecvError::Disconnected) => load_error = Some(lang::tr("client.app.backstage_map_loads_abnormally").into()),
             }
         }
         let (target_p, stage) = loader
             .progress
             .lock()
             .map(|g| g.clone())
-            .unwrap_or_else(|_| (0.5, "正在构建世界...".to_string()));
+            .unwrap_or_else(|_| (0.5, lang::tr("client.app.building_world").to_string()));
         let effective_target = if loader.ready_payload.is_some() { 1.0 } else { target_p.min(0.94) };
         let step_rate = if loader.ready_payload.is_some() { 0.85 } else { 0.65 };
         loader.display_progress = (loader.display_progress + raw_dt * step_rate).min(effective_target);
         loading_progress = loader.display_progress;
         loading_stage = if loader.ready_payload.is_some() && loader.display_progress > 0.95 {
-            "正在上传 Vulkan 地形分块网格...".to_string()
+            lang::tr("client.app.uploading_vulkan_topographic_segment_grid").to_string()
         } else {
             stage
         };
@@ -1428,7 +1429,7 @@ fn tick_and_render(
         state.host_embark = None;
         state.ui_state.show_save_panel = true;
         state.ui_state.save_feedback = Some(reason.clone());
-        log::error!("载入地图失败，{reason}");
+        log::error!("{}", lang::trf("client.app.failed_load_map", &[format_args!("{reason}")]));
         state.audio.play_ui(SfxKind::UiCancel);
     }
     if let Some(payload) = finished_payload {
@@ -1571,7 +1572,7 @@ fn tick_and_render(
             state.audio.play_ui(SfxKind::UiCancel);
         }
         if let Some(err) = remote.last_error.take() {
-            log::warn!("联机失败，{err}");
+            log::warn!("{}", lang::trf("client.app.online_failure", &[format_args!("{err}")]));
             state.ui_state.mp_status_error = Some(err);
             //选人或选物资时断线也要退回加入窗口，不能继续用已失效的客机会话落营。
             if matches!(state.screen, ScreenState::SelectRoster | ScreenState::SelectLoadout) {
@@ -1750,7 +1751,7 @@ fn tick_and_render(
     let (mut furn_preview, placement_tip) = if let Some(result) = camp {
         let hint = match result {
             Ok(_) => {
-                let action = if preview_tool == ToolMode::PlaceCampBanner { "左键放置营旗和炉火" } else { "左键确认移动" };
+                let action = if preview_tool == ToolMode::PlaceCampBanner { lang::tr("client.app.left_click_battalion_flag_fire") } else { lang::tr("client.app.left_confirm_movement") };
                 (format!("{action}，{}", state.settings.rotation_hint()), egui::Color32::from_rgb(163, 237, 226))
             }
             Err(text) => (text.to_owned(), egui::Color32::LIGHT_RED),
@@ -1791,7 +1792,7 @@ fn tick_and_render(
                     Some((reason.to_string(), egui::Color32::LIGHT_RED))
                 } else {
                     state.ui_state.draft_preview.as_ref().and_then(|draft| draft.selected_heights()).map(|(lo, hi)| {
-                        let label = if lo == hi { format!("墙高 {lo} 格") } else { format!("墙高 {lo}–{hi} 格") };
+                        let label = if lo == hi { lang::trf("client.app.wall_high_blocks_2", &[format_args!("{lo}")]) } else { lang::trf("client.app.wall_high_blocks", &[format_args!("{lo}"), format_args!("{hi}")]) };
                         (label, egui::Color32::WHITE)
                     })
                 };
@@ -2155,7 +2156,7 @@ fn tick_and_render(
                 state.ui_state.custom_build.recent_templates.retain(|id| id != &deleted);
                 state.ui_textures.forget_template(&del_id);
                 blueprints::reload_templates(state);
-                state.ui_state.custom_build.notice = Some((state.egui_ctx.input(|i| i.time) + 2.5, "已删除自定义模板".into()));
+                state.ui_state.custom_build.notice = Some((state.egui_ctx.input(|i| i.time) + 2.5, lang::tr("client.app.removed_custom_template").into()));
                 state.audio.play_ui(SfxKind::BuildButton);
             }
             Err(err) => {
@@ -2374,7 +2375,7 @@ fn tick_and_render(
                 state.ui_state.mp_status_error = None;
             }
             Err(e) => {
-                log::warn!("联机连接失败，{e}");
+                log::warn!("{}", lang::trf("client.app.online_connection_failed", &[format_args!("{e}")]));
                 state.ui_state.mp_status_error = Some(e);
             }
         }
@@ -2410,10 +2411,16 @@ fn tick_and_render(
     if ui_actions.rescan_mods || ui_actions.create_sample_mod {
         let result = mods::scan(state, assets, paths, ui_actions.create_sample_mod);
         mods::feedback(state, result);
-    } else if let Some(cfg) = ui_actions.reload_mods {
+    } else if ui_actions.change_language.is_some() || ui_actions.reload_mods.is_some() {
         state.reset_world_input();
-        match loading::Job::start(paths, state.settings.language.clone(), Some(cfg), None) {
-            Ok(job) => state.mod_job = Some(job),
+        let language_only = ui_actions.change_language.is_some();
+        let language = ui_actions.change_language.unwrap_or_else(|| state.settings.language.clone());
+        let cfg = ui_actions.reload_mods.unwrap_or_else(|| assets.mod_config.clone());
+        match loading::Job::start(paths, language, Some(cfg), None) {
+            Ok(mut job) => {
+                job.language_only = language_only;
+                state.mod_job = Some(job);
+            }
             Err(e) => mods::feedback(state, Err(e)),
         }
     }
@@ -2424,7 +2431,7 @@ fn tick_and_render(
         for act in ui_actions.dev_actions {
             //联机客机只能导出诊断，修改世界的指令由房主结算。
             if is_remote_client && !matches!(act, sh_sim::DevAction::DumpWorldDiagnostics) {
-                sh_assets::logger::push_log(sh_assets::logger::LogLevel::Warn, "dev", "请由房主执行调试指令");
+                sh_assets::logger::push_log(sh_assets::logger::LogLevel::Warn, "dev", lang::tr("client.app.please_let_owner_carry_out"));
                 continue;
             }
             if matches!(act, sh_sim::DevAction::SetSeason(_)) {
@@ -2522,11 +2529,11 @@ fn tick_and_render(
             }
         }
         Err(err @ (wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Timeout)) => {
-            log::warn!("Vulkan 显示帧不可用，将按当前窗口重新配置交换链，{err}");
+            log::warn!("{}", lang::trf("client.app.vulkan_display_frame_available_exchange", &[format_args!("{err}")]));
             state.surface_state = SurfaceState::Refresh;
             state.window.request_redraw();
         }
-        Err(err) => log::error!("Vulkan 渲染帧错误: {err}"),
+        Err(err) => log::error!("{}", lang::trf("client.app.vulkan_render_frame_error", &[format_args!("{err}")])),
     }
     if let Some((name, pos)) = state.renderer.take_titan_cue() {
         state.audio.titan_action(name, pos);

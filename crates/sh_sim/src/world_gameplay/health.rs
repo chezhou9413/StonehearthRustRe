@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::defs::ResourceCatalog;
 use sh_assets::vanilla::{VanillaData, health::CareClips};
 
@@ -49,7 +50,7 @@ impl Citizen {
             CitizenRace::Human | CitizenRace::Orc => {
                 if HumanAppearanceSpec::decode(self.appearance_id).is_female { &h.female } else { &h.male }
             }
-            CitizenRace::Construct => unreachable!("构装体不需要包扎或养伤"),
+            CitizenRace::Construct => unreachable!("{}", lang::tr("sim.world_gameplay.s_need_bandage_graft")),
         }
     }
 
@@ -75,8 +76,8 @@ impl GameWorld {
         if c.environment.critical_alert.is_some() || c.hp > threshold
             || (c.hp > alert_hp && c.hp > loss * 2.0) { return; }
         let (id, owner) = (c.id, c.owner);
-        let title = format!("{} 生命垂危", c.name);
-        let message = format!("受伤后只剩 {:.0}/{:.0} 点生命。点击定位，尽快让伤员脱离危险。", c.hp.ceil(), c.max_hp);
+        let title = lang::trf("sim.world_gameplay.life_danger", &[format_args!("{}", c.name)]);
+        let message = lang::trf("sim.world_gameplay.s_only_one_thing_left", &[format_args!("{:.0}", c.hp.ceil()), format_args!("{:.0}", c.max_hp)]);
         let alert = self.push_bulletin(crate::BulletinKind::Alert, title, message, Some(id), Vec::new());
         self.bulletins[0].recipient = Some(owner);
         self.bulletins[0].zoom_to_citizen = Some(id);

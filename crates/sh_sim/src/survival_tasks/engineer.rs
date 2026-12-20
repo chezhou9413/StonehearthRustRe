@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use crate::entity::{AnimState, Citizen, CitizenRace, CitizenTask};
 use crate::pathfinder::find_path_to_any;
 use crate::scheduler::interrupt_citizen_task;
@@ -16,11 +17,11 @@ impl GameWorld {
 
     //选中待修设施时，沿用派工的职业开关、门槛和操作位置。
     pub fn engineer_status(&self, f: &PlacedFurniture) -> &'static str {
-        if self.fixture_relocating(f.id) { return "等待搬迁"; }
-        if self.dismantling_fixture(f) { return "等待拆除"; }
-        if f.gizmo_in_action() { return "交战中"; }
-        if !f.needs_engineer_service(rules(self).threshold) { return "已就绪"; }
-        if self.town(f.owner).town_alert { return "城镇警报中"; }
+        if self.fixture_relocating(f.id) { return lang::tr("sim.survival_tasks.waiting_relocation"); }
+        if self.dismantling_fixture(f) { return lang::tr("sim.survival_tasks.waiting_demolition"); }
+        if f.gizmo_in_action() { return lang::tr("sim.survival_tasks.war"); }
+        if !f.needs_engineer_service(rules(self).threshold) { return lang::tr("sim.survival_tasks.ready"); }
+        if self.town(f.owner).town_alert { return lang::tr("sim.survival_tasks.town_alert"); }
         let goals = self.installation_stands(f);
         let mut staffed = false;
         let mut available = false;
@@ -31,12 +32,12 @@ impl GameWorld {
             if c.is_incapacitated() || !crate::ai::JobCapabilities::for_citizen(self, c).repair { continue; }
             available = true;
             if self.departure_cell(i).is_some_and(|start| self.topology.any_connected(start, &goals)) {
-                return "等待工程师";
+                return lang::tr("sim.survival_tasks.wait_engineer");
             }
         }
-        if available { "工程师无法到达" }
-        else if staffed { "工程师暂时无法工作" }
-        else { "本城没有在岗工程师" }
+        if available { lang::tr("sim.survival_tasks.engineers_t_get") }
+        else if staffed { lang::tr("sim.survival_tasks.engineers_temporarily_unable_work") }
+        else { lang::tr("sim.survival_tasks.engineers_town") }
     }
 }
 
@@ -60,17 +61,17 @@ impl Citizen {
 
 //工匠与显示层从同一职业表取工作时长和经验结算参数。
 fn rules(world: &GameWorld) -> &EngineerRules {
-    &world.resources.vanilla.as_ref().expect("工程师任务需要职业表").constants.engineer
+    &world.resources.vanilla.as_ref().expect_text("sim.survival_tasks.engineer_s_job_requires_career").constants.engineer
 }
 
 //只在开工和下一轮开始时查询一次物品定义。
 fn round_duration(world: &GameWorld, c: &Citizen, f: &PlacedFurniture) -> f32 {
     let units = f.door_work_units.unwrap_or_else(|| {
         if let Some(ward) = f.titan_ward {
-            return world.resources.get(ward.kind).meta.titan_ward.as_ref().expect("已部署结界缺少物品定义").durability.work_units;
+            return world.resources.get(ward.kind).meta.titan_ward.as_ref().expect_text("sim.survival_tasks.lack_definition_items_deployed_boundary").durability.work_units;
         }
-        let kind = f.gizmo.expect("维修目标必须是可修复的设施").kind;
-        world.resources.get(kind).meta.siege_gizmo.as_ref().expect("已部署机关缺少物品定义").work_units
+        let kind = f.gizmo.expect_text("sim.survival_tasks.maintenance_target_must_repairable_facility").kind;
+        world.resources.get(kind).meta.siege_gizmo.as_ref().expect_text("sim.survival_tasks.lack_definition_items_deployed_authorities").work_units
     });
     rules(world).actions[c.wrench_rig()].duration() * units as f32
 }
@@ -144,7 +145,7 @@ impl EngineerJobs {
         *budget -= 1;
         let Some(mut path) = find_path_to_any(&world.terrain, start, &goals) else { return false };
         let end = path.last().copied().unwrap_or(start);
-        let at = goals.iter().position(|p| *p == end).expect("派工路径终点必须是候选操作位");
+        let at = goals.iter().position(|p| *p == end).expect_text("sim.survival_tasks.end_assignment_route_must_candidate");
         let index = targets[at];
         let f = &world.furniture[index];
         trim_approach(world, start, &mut path, f);

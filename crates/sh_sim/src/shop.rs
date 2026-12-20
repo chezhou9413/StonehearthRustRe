@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::BTreeMap;
 mod lifecycle;
 mod market;
@@ -241,7 +242,7 @@ impl GameWorld {
                 self.resources.find(key)
             };
             let Some(kind) = kind else {
-                log::warn!("商店交货失败，未注册商品 {key}");
+                log::warn!("{}", lang::trf("sim.shop.shop_delivery_failed_unregistered_goods", &[format_args!("{key}")]));
                 return None;
             };
             self.store_purchase(ti, kind, offer_quality, limit);

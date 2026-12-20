@@ -1,3 +1,5 @@
+use sh_assets::i18n as lang;
+use sh_assets::i18n::ExpectText as _;
 use super::{BiomeKind, CitizenRace, EmbarkConfig, KingdomKind, VanillaData};
 use sh_assets::vanilla::kingdoms::{Kingdom, Race};
 
@@ -24,7 +26,7 @@ impl KingdomKind {
 
     //故事书、快速开局与客机按相同顺序列出王国。
     pub fn choices<'a>(data: &'a VanillaData) -> impl Iterator<Item = &'a str> {
-        Self::ALL.into_iter().map(|k| -> &'a str { k.short_label() }).chain(data.kingdoms.iter().map(|p| p.name.as_str()))
+        Self::ALL.into_iter().map(|k| -> &'a str { k.short_label() }).chain(data.kingdoms.iter().map(|p| lang::label(&p.name)))
     }
 }
 
@@ -41,7 +43,7 @@ impl EmbarkConfig {
 
     //选址和物资页面使用实际派系名。
     pub fn kingdom_name<'a>(&self, data: &'a VanillaData) -> &'a str {
-        self.profile(data).map_or(self.kingdom.short_label(), |p| p.name.as_str())
+        self.profile(data).map_or(self.kingdom.short_label(), |p| lang::label(&p.name))
     }
 
     //卡片推荐群系和首次选择时跳转的群系始终相同。
@@ -51,7 +53,7 @@ impl EmbarkConfig {
 
     //重选王国可保留已选地图，首次选择则转到本派系的家园。
     pub fn select_kingdom(&mut self, slot: usize, data: &VanillaData, keep_map: bool) {
-        let (kingdom, profile) = KingdomKind::resolve(slot as u8, Some(data)).expect("选项来自已校验的王国目录");
+        let (kingdom, profile) = KingdomKind::resolve(slot as u8, Some(data)).expect_text("sim.embark.options_verified_kingdom_directory");
         if !keep_map {
             let biome = profile.map_or_else(|| kingdom.preferred_biome(), |n| data.kingdoms[n as usize].biome);
             self.select_biome(biome);

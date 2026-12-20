@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::jobs::{MeleeAction, MeleeClips, MeleeHit, MeleeMotion};
@@ -136,7 +137,7 @@ impl GameWorld {
     //根据实际骨架播放完整动作。第零帧技能在本步生效，其他动作等到跨过接触帧。
     pub(super) fn begin_melee(&mut self, i: usize, target: CombatTarget, nearby: &mut Vec<usize>) {
         let Some(action) = self.choose_melee(i, target) else { return };
-        let rules = &self.resources.vanilla.as_ref().expect("尚未加载近战动作").constants.melee;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.close_action_loaded_yet").constants.melee;
         let clip = rules.clips[action.motion as usize];
         let c = &mut self.citizens[i];
         let end = c.melee_clip_end(clip);
@@ -164,7 +165,7 @@ impl GameWorld {
         }
         let remaining = c.attack_cd - mark;
         if let CombatTarget::Monster(mid) = target {
-            let j = self.spatial.battle_hostiles.get(mid).expect("已确认接触目标");
+            let j = self.spatial.battle_hostiles.get(mid).expect_text("sim.world_gameplay.contact_confirmed");
             let mut guard = c.melee.defense;
             self.advance_response(Defender::Enemy(j), c.pos, remaining, dt, dt, &mut guard);
             self.citizens[i].melee.defense = guard;
@@ -235,7 +236,7 @@ impl GameWorld {
         }
         let m = &mut self.hostiles[j];
         if m.hp > 0.0 && taunt {
-            let hours = self.resources.vanilla.as_ref().expect("尚未加载近战动作").constants.melee.taunt_hours;
+            let hours = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.close_action_loaded_yet").constants.melee.taunt_hours;
             m.buffs.apply(BuffKind::KnightTaunted, hours * crate::calendar::SIM_SECONDS_PER_HOUR, attacker);
         }
         self.record_aggro(j, attacker, damage * hit.aggro_multiplier + hit.aggro_addition);

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -74,7 +75,7 @@ impl WorkshopAudio {
             let desc = match assets.registry.load_merged_json(&assets.vfs, job.catalog_alias(&assets.vanilla.jobs)) {
                 Ok(desc) => desc,
                 Err(err) => {
-                    log::warn!("无法读取职业 {job:?} 的声音定义，原因是 {err}");
+                    log::warn!("{}", lang::trf("client.audio.unable_read_profession_sound_defined", &[format_args!("{job:?}"), format_args!("{err}")]));
                     continue;
                 }
             };

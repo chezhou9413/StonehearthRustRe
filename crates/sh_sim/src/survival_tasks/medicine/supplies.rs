@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use crate::{Citizen, CitizenTask, GameWorld, ResourceId, SimEvent};
 use crate::entity::MedicinePickup;
@@ -189,12 +190,12 @@ impl GameWorld {
         let own = self.can_self_treat(patient) && !self.town(patient.owner).medic_requests.contains(&patient.id);
         let mut medics = Vec::new();
         if own {
-            let Some(start) = self.departure_cell(i) else { return Some("无法起身取药，请清理周围的落脚点。"); };
+            let Some(start) = self.departure_cell(i) else { return Some(lang::tr("sim.survival_tasks.t_get_up_get_medicine")); };
             medics.push((patient, start));
         } else {
             let bed = super::recovery_bed(self, i)?;
             let bedside = self.installation_stands(bed);
-            if bedside.is_empty() { return Some("床边没有落脚点，请清空床的外围。"); }
+            if bedside.is_empty() { return Some(lang::tr("sim.survival_tasks.s_foot_point_bed_please")); }
             if !self.town(patient.owner).medic_requests.contains(&patient.id)
                 || !super::needs_treatment(self, patient) {
                 return None;
@@ -209,8 +210,8 @@ impl GameWorld {
                     medics.push((c, start));
                 }
             }
-            if !staff { return Some("没有其他在岗的草药师或牧师可以接手。"); }
-            if medics.is_empty() { return Some("医护人员到不了病床，请检查门和楼层通道。"); }
+            if !staff { return Some(lang::tr("sim.survival_tasks.s_other_herbal_pharmacist_pastor")); }
+            if medics.is_empty() { return Some(lang::tr("sim.survival_tasks.medical_personnel_t_get_bed")); }
         }
         let downed = patient.is_incapacitated();
         let (mut has_item, mut reachable) = (false, false);
@@ -224,10 +225,10 @@ impl GameWorld {
             reachable
         });
         if reachable { None }
-        else if has_item && own { Some("有合适的药品，但伤员到不了取药点。") }
-        else if has_item { Some("有合适的药品，能到床边的医护人员却到不了取药点。") }
-        else if downed { Some("没有可领取的恢复意志药品。") }
-        else if patient.needs_condition_care(self) { Some("没有可领取的对症药品或可施法的牧师。") }
-        else { Some("没有可领取的恢复生命药品。") }
+        else if has_item && own { Some(lang::tr("sim.survival_tasks.they_have_right_drugs_wounded")) }
+        else if has_item { Some(lang::tr("sim.survival_tasks.right_drugs_medical_staff_who")) }
+        else if downed { Some(lang::tr("sim.survival_tasks.rehab_drug_available")) }
+        else if patient.needs_condition_care(self) { Some(lang::tr("sim.survival_tasks.pastors_who_do_have_available")) }
+        else { Some(lang::tr("sim.survival_tasks.lack_accessible_life_saving_drugs")) }
     }
 }

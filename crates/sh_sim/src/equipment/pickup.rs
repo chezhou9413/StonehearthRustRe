@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 
 use crate::combat::GearSlotItem;
@@ -103,7 +104,7 @@ impl GameWorld {
             *best = Some(Choice { kind: u.kind, source, grade, priority, level, cell, distance, stands });
         };
         visit_sources(self, c.owner, false, |id, grade| self.upgrade_for(c, id, grade).is_some(), |offer| {
-            let u = self.upgrade_for(c, offer.kind, offer.grade).expect("货源已经通过职业筛选");
+            let u = self.upgrade_for(c, offer.kind, offer.grade).expect_text("sim.equipment.source_professionally_screened");
             consider(u, Some(offer.source), offer.grade, offer.cell, &|| offer.stands(self));
             false
         });

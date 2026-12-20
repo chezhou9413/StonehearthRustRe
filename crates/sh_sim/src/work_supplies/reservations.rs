@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use super::{Destination, Source, WorkTrip, WorkshopStock};
 use crate::nav::FailureCooldowns;
 use crate::pathfinder::find_path_to_any;
@@ -114,7 +115,7 @@ pub(super) fn release_pending(world: &mut GameWorld, job: JobId, id: u32) {
     let Some(order) = world.workshops[job.index()].orders.iter_mut()
         .find(|o| o.id == id && !o.claims.is_empty()) else { return };
     let owner = order.owner;
-    let who = order.assigned_to.expect("有待领原料的批次必须有工匠");
+    let who = order.assigned_to.expect_text("sim.work_supplies.must_craftsmen_batches_collected");
     for claim in std::mem::take(&mut order.claims) {
         match claim.source {
             ClaimSource::Account(key) => *world.reserve_entry(owner, &key) += claim.units,

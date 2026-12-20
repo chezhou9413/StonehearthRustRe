@@ -1,6 +1,6 @@
 {
   "type": "recipe",
-  "recipe_name": "烧制木炭",
+  "recipe_name": "i18n(foundry:rust.data.charcoal.make_charcoal)",
   "workshop": "stonehearth:blacksmith:forge",
   "level_requirement": 1,
   "work_units": 4,

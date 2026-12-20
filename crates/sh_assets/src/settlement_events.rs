@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 
@@ -156,15 +157,15 @@ pub fn load(vfs: &ModVfs, registry: &crate::manifest::ModRegistry) -> Result<Vec
                 && (!node.id.starts_with(&format!("{}:", pack.namespace)) || node.repeat_days.is_some()
                     || c.delay.is_some_and(|[lo, hi]| lo > hi) || c.hour.is_some_and(|h| h > 23)
                     || !c.kingdom.starts_with(&format!("{}:", pack.namespace))) {
-                return Err(AssetError::InvalidEvent(format!("{} 的战役标识或计时无效", node.id)));
+                return Err(AssetError::InvalidEvent(lang::trf("assets.settlement_events.operational_markings_timings_valid", &[format_args!("{}", node.id)])));
             }
             if let EventAction::Delivery { quest: id } | EventAction::Merchant { merchant: id } = &node.action
                 && !id.starts_with(&format!("{}:", pack.namespace)) {
-                return Err(AssetError::InvalidEvent(format!("{} 只能触发本包商人和交付委托 {id}", node.id)));
+                return Err(AssetError::InvalidEvent(lang::trf("assets.settlement_events.only_triggers_package_merchants_commission", &[format_args!("{}", node.id), format_args!("{id}")])));
             }
             if let EventAction::Native { handler } = &node.action
                 && !handler.starts_with(&format!("{}:", pack.namespace)) {
-                return Err(AssetError::InvalidEvent(format!("{} 只能调用本模组的剧情处理器 {handler}", node.id)));
+                return Err(AssetError::InvalidEvent(lang::trf("assets.settlement_events.only_call_mod_s_drama", &[format_args!("{}", node.id), format_args!("{handler}")])));
             }
         }
         nodes.extend(data);
@@ -209,20 +210,20 @@ pub fn load(vfs: &ModVfs, registry: &crate::manifest::ModRegistry) -> Result<Vec
 
 //在职业、城镇、物品和委托均完成编译后校验跨表引用。
 pub(crate) fn validate(resources: &crate::defs::ResourceCatalog, vfs: &ModVfs) -> Result<()> {
-    let data = resources.vanilla.as_ref().expect("战役在王国之后编译");
+    let data = resources.vanilla.as_ref().expect_text("assets.settlement_events.battle_compiled_after_kingdom");
     for node in &resources.settlement_events {
         let error = |why: &str| AssetError::InvalidEvent(format!("{} {why}", node.id));
         let campaign = node.campaign.as_ref();
         let profile = if let Some(c) = campaign {
             let k = data.kingdoms.iter().find(|d| d.id == c.kingdom && d.progression.is_some())
-                .ok_or_else(|| error("缺少独立晋升表"))?;
+                .ok_or_else(|| error(lang::tr("assets.settlement_events.lack_independent_promotion_table")))?;
             if c.placed.iter().chain(&c.unless_placed).any(|uri| !resources.find(uri).is_some_and(|id| resources.get(id).meta.furniture.is_some()))
                 || c.jobs.iter().any(|(id, n)| !data.jobs.get(k.base, id).is_some_and(|j| *n > 0 && *n <= j.max_level))
                 || c.delivery.as_ref().is_some_and(|(id, _)| !resources.encounters.quests.contains_key(id))
                 || c.active_delivery.as_ref().is_some_and(|id| !resources.encounters.quests.contains_key(id))
                 || c.first_raid.as_ref().is_some_and(|(id, _)| !resources.settlement_events.iter().any(|n|
                     n.id == *id && matches!(&n.action, EventAction::Battle { battle } if battle.cycle.is_some())))
-                || c.shrine.is_some_and(|p| p > 2) { return Err(error("摆放物、职业、委托或路线条件无效")); }
+                || c.shrine.is_some_and(|p| p > 2) { return Err(error(lang::tr("assets.settlement_events.invalidity_placement_occupation_commission_route"))); }
             Some(k)
         } else { None };
         let valid_actor = |a: &Actor| a.health > 0 && !a.name.is_empty()
@@ -254,7 +255,7 @@ pub(crate) fn validate(resources: &crate::defs::ResourceCatalog, vfs: &ModVfs) -
             EventAction::Bulletin { portrait: Some(path), .. } => vfs.contains_file(path),
             _ => true,
         };
-        if !valid { return Err(error("战役动作参数或引用无效")); }
+        if !valid { return Err(error(lang::tr("assets.settlement_events.invalid_battle_action_parameters_references"))); }
     }
     Ok(())
 }

@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use crate::error::{AssetError, Result};
 use serde::{Deserialize, Serialize};
 pub use sh_mod_api as abi;
@@ -117,7 +118,7 @@ impl Hook {
         let code = services::invoke(self, &mut frame);
         if (code != abi::CONTINUE && !(code == abi::SKIP && self.def.phase == Phase::Prefix))
             || !frame.input.is_finite() || !frame.result.is_finite() {
-            log::error!("原生回调 {} 返回无效结果，状态码 {code}", self.def.id);
+            log::error!("{}", lang::trf("assets.native.native_rebate_returns_invalid_result", &[format_args!("{}", self.def.id), format_args!("{code}")]));
             return abi::ERROR;
         }
         call.input = frame.input;
@@ -157,10 +158,10 @@ impl NativeMods {
     pub(crate) fn map_stamp(&self, options: &[crate::map_options::MapOption]) -> u64 {
         let generators: Vec<_> = self.bindings().filter(|h| matches!(h.def.target, Point::MapProfile | Point::MapFeatures))
             .map(|h| {
-                let package = self.packages.iter().find(|p| p.0 == h.namespace).expect("回调必须属于已加载的包");
+                let package = self.packages.iter().find(|p| p.0 == h.namespace).expect_text("assets.native.echo_must_belong_loaded_package");
                 (package.2, &h.def)
             }).collect();
-        let data = serde_json::to_vec(&(options, generators)).expect("已校验建图定义");
+        let data = serde_json::to_vec(&(options, generators)).expect_text("assets.native.construction_chart_definition_verified");
         load::stamp(0xcbf29ce484222325, &data)
     }
 

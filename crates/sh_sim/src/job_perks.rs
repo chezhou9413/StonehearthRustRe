@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 
 use crate::animal_work::HerdAction;
@@ -60,7 +61,7 @@ impl GameWorld {
         let Some(kind) = pz.animal_kind else { return false };
         let Some(idx) = self.livestock.iter().position(|a| a.id == animal_id && a.pasture_id == pasture_id
             && a.growth_left <= 0.0 && !a.malnourished(&self.resources) && a.slaughter_marked) else { return false; };
-        let data = self.resources.vanilla.clone().expect("牧场收获需要物种定义");
+        let data = self.resources.vanilla.clone().expect_text("sim.job_perks.rangeland_harvesting_requires_species_definition");
         let products = &data.animal_products;
         let rule = kind.habitat(self);
         let custom = rule.product.map(|item| sh_assets::vanilla::animal_products::Product { item, extra: None });

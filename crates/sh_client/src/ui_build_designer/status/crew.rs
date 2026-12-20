@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use sh_sim::{Citizen, CitizenTask, ConstructionSite};
 use crate::ui::{ManagementPanel, StartSubMenu};
@@ -8,22 +9,22 @@ pub(crate) fn ground_summary(world: &GameWorld, site: &ConstructionSite) -> Stri
     let left = site.excavation.iter().filter(|c| !c.done).count();
     let items = world.clearance_count(site);
     if items > 0 {
-        format!("待搬 {items} 件 · 待清障 {} 处 · 待开挖 {left} 格", site.clear_nodes.len())
+        lang::trf("ui.build_designer.moved_items_cleared_location_wait", &[format_args!("{items}"), format_args!("{}", site.clear_nodes.len()), format_args!("{left}")])
     } else {
-        format!("待清障 {} 处 · 待开挖 {left} 格", site.clear_nodes.len())
+        lang::trf("ui.build_designer.cleared_location_wait_dig_blocks", &[format_args!("{}", site.clear_nodes.len()), format_args!("{left}")])
     }
 }
 
 //暂停后显示待恢复的工序，清障计数随仍在工作的采集者变化。
 pub(crate) fn paused_summary(world: &GameWorld, site: &ConstructionSite) -> String {
-    if let Some(reason) = &site.missing_reason { return format!("已暂停 · {reason}"); }
+    if let Some(reason) = &site.missing_reason { return lang::trf("ui.build_designer.paused", &[format_args!("{reason}")]); }
     match site.work_phase() {
-        ConstructionPhase::Clearing => format!("已暂停 · {}", ground_summary(world, site)),
-        ConstructionPhase::Building => format!("砌筑已暂停 · {}/{} 格", site.placed_voxel_count(), site.voxels.len()),
-        ConstructionPhase::PlacingFixtures => format!("安装已暂停 · {}/{} 件", site.placed_fixture_count(), site.fixtures.len()),
+        ConstructionPhase::Clearing => lang::trf("ui.build_designer.paused", &[format_args!("{}", ground_summary(world, site))]),
+        ConstructionPhase::Building => lang::trf("ui.build_designer.construction_suspended_blocks", &[format_args!("{}", site.placed_voxel_count()), format_args!("{}", site.voxels.len())]),
+        ConstructionPhase::PlacingFixtures => lang::trf("ui.build_designer.installation_paused_items", &[format_args!("{}", site.placed_fixture_count()), format_args!("{}", site.fixtures.len())]),
         ConstructionPhase::TeardownScaffolding => {
             let (scaffolds, ladders) = site.active_support_counts();
-            format!("收尾已暂停 · 支架 {scaffolds} 格 · 梯子 {ladders} 节")
+            lang::trf("ui.build_designer.ending_paused_arsenal_blocks_ladder", &[format_args!("{scaffolds}"), format_args!("{ladders}")])
         }
         _ => site.phase.label().to_owned(),
     }
@@ -32,11 +33,11 @@ pub(crate) fn paused_summary(world: &GameWorld, site: &ConstructionSite) -> Stri
 //说明恢复时哪些工作会重新核对，避免重复订货。
 pub(super) fn resume_tip(site: &ConstructionSite) -> &'static str {
     match site.work_phase() {
-        ConstructionPhase::Clearing => "复查植株、散货和地形，重新派发清障任务。已有工坊订单保留。",
-        ConstructionPhase::Building => "继续砌筑剩余结构，保留已完成的部分和已有工单。",
-        ConstructionPhase::PlacingFixtures => "继续安装配件，已送到工地的成品无需再次领取。",
-        ConstructionPhase::TeardownScaffolding => "继续安排居民撤离和拆除临时支架。",
-        _ => "继续施工。",
+        ConstructionPhase::Clearing => lang::tr("ui.build_designer.factory_orders_kept"),
+        ConstructionPhase::Building => lang::tr("ui.build_designer.continue_construction_remaining_structures_retai"),
+        ConstructionPhase::PlacingFixtures => lang::tr("ui.build_designer.spare_parts_continue_installed_finished"),
+        ConstructionPhase::TeardownScaffolding => lang::tr("ui.build_designer.continue_arrange_evacuation_population_removal"),
+        _ => lang::tr("ui.build_designer.work_continues"),
     }
 }
 
@@ -57,9 +58,9 @@ impl WorkHelp {
     //沿用底栏的窗口切换与音效，查看库存时清除上一次的过滤条件。
     pub fn draw(self, ui: &mut egui::Ui, state: &mut UiState, tool: &mut ToolMode, actions: &mut UiActions) {
         let label = match self.command {
-            Command::Panel(ManagementPanel::Town) => "城镇库存",
-            Command::Menu(StartSubMenu::Fight) => "防卫菜单",
-            _ => "居民名册",
+            Command::Panel(ManagementPanel::Town) => lang::tr("ui.build_designer.urban_inventory"),
+            Command::Menu(StartSubMenu::Fight) => lang::tr("ui.build_designer.defence_menu"),
+            _ => lang::tr("ui.build_designer.hearthlings"),
         };
         if paper_btn(ui, label, false, Vec2::new(76.0, 21.0)).on_hover_text(self.tip).clicked() {
             crate::ui_menu::activate(self.command, state, tool, actions);
@@ -75,21 +76,21 @@ impl WorkHelp {
 
 //清障、送装和砌筑按各自任务组检查分工。
 pub(super) fn work_help(world: &GameWorld, site: &ConstructionSite) -> Option<WorkHelp> {
-    let alert = WorkHelp { title: "城镇警戒中", tip: "可在防卫菜单中解除城镇警戒，恢复居民工作。",
+    let alert = WorkHelp { title: lang::tr("ui.build_designer.town_alert"), tip: lang::tr("ui.build_designer.we_de_escalate_town_defense"),
         command: Command::Menu(StartSubMenu::Fight) };
     if site.phase == ConstructionPhase::Clearing && !site.clear_nodes.is_empty()
         && let Some(block) = world.clearing_block(site)
     {
         return match block {
             sh_sim::HarvestBlock::InventoryFull => Some(WorkHelp {
-                title: "库存已满，等待清障", tip: "查看库存和容量，腾出空间后工人才能继续清障。",
+                title: lang::tr("ui.build_designer.we_re_full_we_re"), tip: lang::tr("ui.build_designer.check_stock_capacity_make_room"),
                 command: Command::Panel(ManagementPanel::Town),
             }),
             sh_sim::HarvestBlock::Alert => Some(alert),
-            sh_sim::HarvestBlock::WorkDisabled => Some(WorkHelp::roster("全镇采集已暂停",
-                "请在名册中恢复搬运，或让开启本职工作的农夫清障。")),
-            sh_sim::HarvestBlock::NoWorkers => Some(WorkHelp::roster("无人可清障",
-                "请检查工人的搬运或农夫的本职分工，以及他们能否离开床椅。")),
+            sh_sim::HarvestBlock::WorkDisabled => Some(WorkHelp::roster(lang::tr("ui.build_designer.whole_town_collection_suspended"),
+                lang::tr("ui.build_designer.please_return_roster_clear_farmers"))),
+            sh_sim::HarvestBlock::NoWorkers => Some(WorkHelp::roster(lang::tr("ui.build_designer.workers_available_clear_site"),
+                lang::tr("ui.build_designer.please_check_work_porters_farmers"))),
             _ => None,
         };
     }
@@ -105,16 +106,16 @@ pub(super) fn work_help(world: &GameWorld, site: &ConstructionSite) -> Option<Wo
         return Some(alert);
     }
     if !world.town(site.owner).work_enabled.build {
-        return Some(WorkHelp::roster("全镇建造已暂停", "在居民名册中右键点击“建造”列标题，恢复全镇建造。"));
+        return Some(WorkHelp::roster(lang::tr("ui.build_designer.construction_whole_town_suspended"), lang::tr("ui.build_designer.right_click_construction_column_heading")));
     }
     if placing {
-        return Some(WorkHelp::roster("暂无可用的安装工人", "请在居民名册中开启“建造”，并检查安装工人能否到场。"));
+        return Some(WorkHelp::roster(lang::tr("ui.build_designer.installation_workers_available_time"), lang::tr("ui.build_designer.please_open_list_hearthlings_check")));
     }
     let mut local = world.citizens.iter().filter(|c| c.owner == site.owner && c.work_options(world).build);
     if local.any(|c| c.work_player() == site.owner && !c.is_incapacitated() && !c.work_orders.build) {
-        return Some(WorkHelp::roster("未分配建造工作", "在居民名册中为可施工的工人勾选“建造”。"));
+        return Some(WorkHelp::roster(lang::tr("ui.build_designer.construction_work_assigned"), lang::tr("ui.build_designer.quoted_construction_workers_resident_roster")));
     }
-    Some(WorkHelp::roster("暂无可用的建造工人", "请检查工人的健康、外援、远征和出路，或让其他居民转职为工人。"))
+    Some(WorkHelp::roster(lang::tr("ui.build_designer.construction_workers_available"), lang::tr("ui.build_designer.check_health_workers_foreign_aid")))
 }
 
 //工人由模拟中的当前任务确定，只在选中工地时收集，不额外保存居民下标。
@@ -144,11 +145,13 @@ impl<'a> Team<'a> {
     //定位只移动镜头，保持建筑选中，便于连续查看取料和现场施工的工人。
     pub(super) fn draw(&self, ui: &mut egui::Ui, world: &GameWorld, state: &mut UiState, actions: &mut UiActions) {
         let worker = self.members[self.next];
-        let label = format!("工人 {}", self.members.len());
+        let label = lang::trf("ui.build_designer.worker", &[format_args!("{}", self.members.len())]);
         let button = paper_btn(ui, &label, false, Vec2::new(76.0, 21.0)).on_hover_ui(|ui| {
-            ui.strong(format!("点击定位{}（{} / {}）", worker.name, self.next + 1, self.members.len()));
+            ui.strong(lang::trf("ui.build_designer.click_locate", &[format_args!("{}", worker.name),
+                format_args!("{}", self.next + 1),
+                format_args!("{}", self.members.len())]));
             ui.label(worker.status_text(&world.resources));
-            if self.members.len() > 1 { ui.weak("再次点击可查看下一名工人"); }
+            if self.members.len() > 1 { ui.weak(lang::tr("ui.build_designer.click_again_see_next_worker")); }
         });
         if button.clicked() {
             state.custom_build.last_worker = Some((self.site, worker.id));

@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use crate::defs::ResourceCatalog;
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
@@ -43,22 +44,22 @@ pub struct CaravanRules {
 //按实际连线读取商队节点，缺失时报告所属战役。
 fn node<'a>(campaign: &'a GmCampaignDef, edge: &str) -> Result<&'a Value> {
     campaign.encounter_by_edge(edge)
-        .ok_or_else(|| AssetError::Definition(format!("{} 缺少商队入口 {edge}", campaign.key)))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_commercial_entrances", &[format_args!("{}", campaign.key), format_args!("{edge}")])))
 }
 
 //商队等待和复查都可以附带一段随机延迟。
 fn delay(value: &Value, edge: &str) -> Result<[f32; 2]> {
     value.as_str().and_then(super::constants::wait_hours)
-        .ok_or_else(|| AssetError::Definition(format!("商队节点 {edge} 的等待时间无效 {value}")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.business_node_waiting_time_invalid", &[format_args!("{edge}"), format_args!("{value}")])))
 }
 
 impl CaravanSchedule {
     //按入口读取首次到点时间和后续生成器的周期。
     fn load(gm: &MonstersAndGmCatalog, key: &str) -> Result<Self> {
         let (campaign_index, campaign) = gm.campaigns.iter().enumerate().find(|(_, c)| c.key == key)
-            .ok_or_else(|| AssetError::Definition(format!("缺少商队战役 {key}")))?;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_merchants", &[format_args!("{key}")])))?;
         let opening = super::crypt::clock(node(campaign, "start")?)
-            .map_err(|_| AssetError::Definition(format!("{key} 的商队开通时间无效")))?;
+            .map_err(|_| AssetError::Definition(lang::trf("assets.vanilla.time_commercial_launch_longer_valid", &[format_args!("{key}")])))?;
         let generator = &node(campaign, "spawn_next_shop")?["generator_info"];
         let repeat = delay(&generator["delay"], "spawn_next_shop")?;
         Ok(Self { campaign_index, opening, repeat })
@@ -77,14 +78,14 @@ impl CaravanRules {
         let rayya = CaravanSchedule::load(gm, "rc_traders")?;
         let worth = &node(&gm.campaigns[regular.campaign_index], "wait_for_minimum_net_worth")?["wait_for_net_worth_info"];
         let min_worth = worth["threshold"].as_u64().and_then(|n| u32::try_from(n).ok())
-            .ok_or_else(|| AssetError::Definition("商队开通净值无效".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.net_business_working").into()))?;
         let worth_check = delay(&worth["interval"], "wait_for_minimum_net_worth")?;
         let campaign = &gm.campaigns[rayya.campaign_index];
         let tier = &node(campaign, "wait_for_tier_1")?["wait_for_requirements_met_info"];
         let condition = &tier["requirements"]["city_tier_check"];
         let min_tier = condition["value"].as_u64().and_then(|n| u8::try_from(n).ok())
             .filter(|_| condition["item"] == "city_tier" && condition["type"] == "deny_if_less_than")
-            .ok_or_else(|| AssetError::Definition("瑞亚商队的城镇等级条件无效".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.rhea_corps_s_city_class").into()))?;
         let tier_check = delay(&tier["recheck_delay"], "wait_for_tier_1")?;
         let wait = |key: &str| delay(&node(campaign, key)?["wait_info"]["duration"], key);
         let gift_wait = wait("wait_for_next_day_0")?;
@@ -92,7 +93,7 @@ impl CaravanRules {
         let stop = |edge: &str| -> Result<CaravanStop> {
             let target = &node(campaign, edge)?["out_edge"];
             let shop = gm.shops.iter().position(|s| s.campaign == campaign.key && target == &s.key)
-                .ok_or_else(|| AssetError::Definition(format!("瑞亚商队 {edge} 缺少货单 {target}")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.rhea_business_missing_manifests", &[format_args!("{edge}"), format_args!("{target}")])))?;
             Ok(CaravanStop { wait: wait(edge)?, shop })
         };
         let stops = [stop("wait_for_next_day_1")?, stop("wait_for_next_day_2")?, stop("wait_for_next_day_3")?];
@@ -128,21 +129,21 @@ impl ShopRules {
         let settings: ShopSettings = registry.definition(vfs, "sh_core:shop")?;
         if settings.visit_hours == 0 || settings.cunning_stock_multiplier == 0 || settings.cunning_gold_multiplier == 0
             || !settings.cunning_resale_multiplier.is_finite() || settings.cunning_resale_multiplier <= 0.0 {
-            return Err(AssetError::Definition("sh_core:shop 的接待时长和狡黠旗帜倍率必须大于零".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.sh_core_shop_must_more").into()));
         }
         for (key, [near, far]) in [("shelf_delivery_radius", settings.shelf_delivery_radius),
             ("caravan_delivery_radius", settings.caravan_delivery_radius)] {
             if near < 0 || far < near {
-                return Err(AssetError::Definition(format!("sh_core:shop.{key} 的半径必须非负，且下限不能超过上限")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.sh_core_shop_radius_shall", &[format_args!("{key}")])));
             }
         }
         let sale_multiplier = shop["SALE_MULTIPLIER"].as_f64().filter(|v| v.is_finite() && *v > 0.0)
-            .ok_or_else(|| AssetError::Definition("shop.SALE_MULTIPLIER 必须大于零".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.sale_multiplier_must_greater_than").into()))?;
         let fine_chance = shop["DEFAULT_FINE_ITEM_CHANCE"].as_f64().filter(|v| (0.0..=1.0).contains(v))
-            .ok_or_else(|| AssetError::Definition("shop.DEFAULT_FINE_ITEM_CHANCE 必须在 0 至 1 之间".into()))? as f32;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.defaut_fine_item_chance_must").into()))? as f32;
         let call_cooldown_hours = shop["TRIGGER_TRADER_ENCOUNTER_COOLDOWN"].as_str()
             .and_then(super::constants::parse_duration_hours).filter(|v| v.is_finite() && *v >= 0.0)
-            .ok_or_else(|| AssetError::Definition("shop.TRIGGER_TRADER_ENCOUNTER_COOLDOWN 必须是非负时长".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.scoffs_screeching_speeching").into()))?;
         Ok(Self { settings, sale_multiplier, fine_chance, call_cooldown_hours })
     }
 }
@@ -150,6 +151,6 @@ impl ShopRules {
 impl ResourceCatalog {
     //交易使用当前合并完成的资源目录。
     pub fn shop_rules(&self) -> &ShopRules {
-        &self.vanilla.as_ref().expect("交易规则尚未加载").constants.shop
+        &self.vanilla.as_ref().expect_text("assets.vanilla.rules_loaded_yet").constants.shop
     }
 }

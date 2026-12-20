@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{BTreeSet, HashSet};
 
 use glam::IVec3;
@@ -23,7 +24,7 @@ impl BuildingDraft {
         let mut base = self.preview_copy();
         for (index, f) in self.fixtures.iter().enumerate().rev() {
             let spec = assets.resources.find(&f.uri).and_then(|id| assets.resources.get(id).meta.furniture.as_ref())
-                .ok_or("缺少配件的摆放数据")?;
+                .ok_or(lang::tr("client.build_editor.lack_positioning_data_accessories"))?;
             let cut_removed = f.wall_mounted && spec.portal_cut.is_some() && spec.fixture_cells(f.rotation_deg)
                 .any(|d| self.layout.portal_fill.get(&(f.local_pos + d)).is_some_and(|v| parts.contains(&v.structure)));
             if cut_removed || self.fixture_loses_support(f, &parts, assets) {
@@ -42,7 +43,7 @@ impl BuildingDraft {
         next.roofs.retain(|r| !parts.contains(&r.structure));
         for y in levels {
             let hint = base.layout.walls.iter().find(|w| w.a.y == y && !w.free)
-                .ok_or("找不到待移除房间的外墙轮廓")?;
+                .ok_or(lang::tr("client.build_editor.find_outline_outer_wall_remove"))?;
             next.layout.outline(y, hint);
             base.rebuild_floors(&mut next, y, floor, assets, cache)?;
             base.rebuild_walls(&mut next, y, None, assets, cache)?;
@@ -66,7 +67,7 @@ impl BuildingDraft {
             self.base_ground_y = None;
             self.floor_offset = 0;
         }
-        self.feedback = Some(format!("已移除 {} 个构件和 {} 件配件，可撤销", parts.len(), before - self.fixtures.len()));
+        self.feedback = Some(lang::trf("client.build_editor.removed_components_spare_parts_recoverable", &[format_args!("{}", parts.len()), format_args!("{}", before - self.fixtures.len())]));
         Ok(())
     }
 }

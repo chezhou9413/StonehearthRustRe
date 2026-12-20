@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::{CitizenTask, GameWorld, scheduler::interrupt_citizen_task, work_supplies::visit_sources};
 use sh_assets::native::{Point, abi};
 
@@ -164,7 +165,7 @@ impl GameWorld {
         let i = self.citizens.iter().position(|c| c.id == id && c.owner == owner).unwrap();
         let plan = &self.resources.mod_work[slot];
         if success && let Some(kind) = plan.load_gizmo {
-            let station = activity.station.expect("装填工作必须预约底座");
+            let station = activity.station.expect_text("sim.mod_work.loading_must_made_reservation");
             let Some(f) = self.furniture.iter_mut().find(|f| f.id == station && f.owner == owner
                 && f.built && f.reserved_by == Some(id) && self.resources.find(&f.uri) == plan.station)
             else {

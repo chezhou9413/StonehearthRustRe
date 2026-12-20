@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 mod celebration;
 pub use celebration::{Celebration, Celebrations, GuestAction};
 use std::collections::BTreeMap;
@@ -129,7 +130,7 @@ pub(super) fn load(gm: &MonstersAndGmCatalog, ecology: &EcologyCatalog, reader: 
         let (campaign_index, campaign) = gm.campaigns.iter().enumerate().find(|(_, c)| {
             c.can_start.as_ref().and_then(|v| v.pointer("/test_1/kingdom_check/value"))
                 .and_then(Value::as_str) == Some(uri.as_str()) && c.encounter("town_founding").is_some()
-        }).ok_or_else(|| AssetError::Definition(format!("{uri} 缺少城镇发展战役")))?;
+        }).ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_urban_development_battles", &[format_args!("{uri}")])))?;
         let grant = campaign.encounter("unlock_shrine_recipes")
             .ok_or_else(|| missing(campaign, "unlock_shrine_recipes"))?;
         let mut data = TownTrials {
@@ -165,7 +166,7 @@ pub(super) fn load(gm: &MonstersAndGmCatalog, ecology: &EcologyCatalog, reader: 
         Ok(data)
     }).collect::<Result<Vec<_>>>()?;
     let ending = gm.campaigns.iter().find_map(|c| c.encounter("ending_celebration"))
-        .ok_or_else(|| AssetError::Definition("泰坦战役缺少结束庆典".into()))?;
+        .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.battle_titan_lacks_celebration_end").into()))?;
     let victory = guests.read(reader, &ending["town_upgrade_info"])?;
     Ok((trials, guests.finish(reader, victory)?))
 }
@@ -191,7 +192,7 @@ pub struct Donation {
 impl Donation {
     //赠礼表与宝藏使用同一套嵌套掉落、数量区间和货币解析规则。
     pub(super) fn load(campaign: &GmCampaignDef, name: &str, node: &Value, reader: &TableReader<'_>) -> Result<Self> {
-        let invalid = |field: &str| AssetError::Definition(format!("{} {name} 的 {field} 无效", campaign.key));
+        let invalid = |field: &str| AssetError::Definition(lang::trf("assets.vanilla.s_invalid_3", &[format_args!("{}", campaign.key), format_args!("{name}"), format_args!("{field}")]));
         let info = &node["donation_dialog_info"];
         let gold = match info.get("donation_gold") {
             Some(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| invalid("donation_gold"))?,
@@ -237,7 +238,7 @@ impl TownGifts {
 
 //缺少引用时报告王国战役和节点名。
 fn missing(campaign: &GmCampaignDef, key: &str) -> AssetError {
-    AssetError::Definition(format!("{} 缺少城镇节点或出口 {key}", campaign.key))
+    AssetError::Definition(lang::trf("assets.vanilla.lack_urban_nodes_exits", &[format_args!("{}", campaign.key), format_args!("{key}")]))
 }
 
 //读取当前战役启用的等待条件，不从其他净值检查节点推断门槛。
@@ -245,7 +246,7 @@ fn invitation(campaign: &GmCampaignDef) -> Result<HearthInvitation> {
     let key = "delay_before_hearth_choice";
     let node = campaign.encounter(key).ok_or_else(|| missing(campaign, key))?;
     let info = &node["wait_for_requirements_met_info"];
-    let invalid = || AssetError::Definition(format!("{} {key} 的等待条件或复查周期无效", campaign.key));
+    let invalid = || AssetError::Definition(lang::trf("assets.vanilla.invalid_waiting_conditions_review_cycle", &[format_args!("{}", campaign.key), format_args!("{key}")]));
     let threshold = |name: &str| {
         let req = &info["requirements"][format!("{name}_requirement")];
         if req["type"] != "deny_if_less_than" || req["item"] != name { return Err(invalid()); }
@@ -261,7 +262,7 @@ fn upgrade_target<'a>(campaign: &'a GmCampaignDef, node: &Value, tier: u64) -> R
     let edges = edge["out_edges"].as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(edge));
     edges.iter().filter_map(|e| campaign.encounter(e.as_str()?))
         .map(|e| &e["town_upgrade_info"]).find(|v| v["tier_achieved"] == tier)
-        .ok_or_else(|| AssetError::Definition(format!("{} 缺少 {tier} 级设施升级节点 {edge}", campaign.key)))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_upgrading_level_i_facilities", &[format_args!("{}", campaign.key), format_args!("{tier}"), format_args!("{edge}")])))
 }
 
 //炉火直接连向升级，纪念碑还会并行触发后续来信。
@@ -272,13 +273,13 @@ fn read_trial(campaign: &GmCampaignDef, scene: &str, tier: u64, upgrade: &Value,
     let quest: TrialQuest = serde_json::from_value(node["delivery_quest_info"].clone())
         .map_err(|e| error(&e.to_string()))?;
     let facility = |field: &str| upgrade[field].as_str().filter(|s| !s.is_empty()).map(str::to_owned)
-        .ok_or_else(|| error(&format!("缺少 {field}")));
+        .ok_or_else(|| error(&lang::trf("assets.vanilla.missing_2", &[format_args!("{field}")])));
     let old_facility_uri = facility("old_facility_uri")?;
     let new_facility_uri = facility("new_facility_uri")?;
     //三级奖励跟随实际授予的王国祝福，切换试炼顺序不会串到别的路线。
     let recipes = if tier == 3 {
-        let bonus = upgrade["town_bonus"].as_str().ok_or_else(|| error("缺少城镇祝福 town_bonus"))?;
-        bonuses.get(bonus).ok_or_else(|| error(&format!("sh_core:recipe_unlocks 缺少 {bonus}")))?.clone()
+        let bonus = upgrade["town_bonus"].as_str().ok_or_else(|| error(lang::tr("assets.vanilla.lack_town_blessing_bonus")))?;
+        bonuses.get(bonus).ok_or_else(|| error(&lang::trf("assets.vanilla.sh_core_recipe_unlocks_missing", &[format_args!("{bonus}")])))?.clone()
     } else {
         Vec::new()
     };
@@ -301,10 +302,10 @@ fn read_trial(campaign: &GmCampaignDef, scene: &str, tier: u64, upgrade: &Value,
             }
             _ => true,
         };
-        if !valid { return Err(error(&format!("不支持的试炼条件或无效引用 {need:?}"))); }
+        if !valid { return Err(error(&lang::trf("assets.vanilla.unsupported_test_condition_invalid_reference", &[format_args!("{need:?}")]))); }
     }
     if quest.requirements.is_empty() || (tier == 3 && !placed) {
-        return Err(error("缺少试炼要求或待祝福的纪念碑"));
+        return Err(error(lang::tr("assets.vanilla.monuments_lacking_test_requirements_blessing")));
     }
     Ok(TownTrial { scene: scene.to_owned(), quest, minimum_quality, old_facility_uri, new_facility_uri, recipes, proclamation })
 }

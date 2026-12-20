@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_sim::JobId;
 
 use crate::ui::{ManagementPanel, StartSubMenu, ToolMode};
@@ -58,9 +59,9 @@ impl Item<'_> {
             Command::Tool(ToolMode::Stockpile) => "ui.dock.stockpile",
             Command::Tool(ToolMode::ZonePasture) => "ui.dock.pasture",
             Command::Alert => "ui.dock.town_alert",
-            _ => return self.title.to_string(),
+            _ => return lang::t(self.title),
         };
-        sh_assets::i18n::t_or(k, self.title)
+        lang::t(k)
     }
 }
 
@@ -99,28 +100,28 @@ macro_rules! workshop {
 use Command::{Alert, Menu, Panel, Tool};
 
 pub(super) const ROOT: &[Item] = &[
-    item!("town", "城镇概览", "I", Panel(ManagementPanel::Town)),
-    item!("citizens", "居民", "C", Panel(ManagementPanel::Citizens)),
-    item!("build", "建造", "B", Panel(ManagementPanel::Build)),
-    item!("place_item", "放置", "", Menu(StartSubMenu::Place)),
+    item!("town", "ui.menu.town_overview", "I", Panel(ManagementPanel::Town)),
+    item!("citizens", "ui.menu.citizens", "C", Panel(ManagementPanel::Citizens)),
+    item!("build", "ui.menu.design_build", "B", Panel(ManagementPanel::Build)),
+    item!("place_item", "ui.menu.place", "", Menu(StartSubMenu::Place)),
     item!(
         "harvest",
-        "采集与挖掘",
+        "ui.menu.harvest_mine",
         "Shift+H",
         Menu(StartSubMenu::Harvest)
     ),
-    item!("zone", "分区", "Z", Menu(StartSubMenu::Zone)),
-    item!("dock_crafters", "工坊", "", Menu(StartSubMenu::Crafter)),
-    item!("fight", "防卫", "", Menu(StartSubMenu::Fight)),
+    item!("zone", "ui.menu.zones", "Z", Menu(StartSubMenu::Zone)),
+    item!("dock_crafters", "ui.menu.workshops", "", Menu(StartSubMenu::Crafter)),
+    item!("fight", "ui.menu.fight_defend", "", Menu(StartSubMenu::Fight)),
     item!(
         "manage_bulletins",
-        "公告",
+        "ui.menu.bulletins",
         "Shift+1",
         Menu(StartSubMenu::Bulletins)
     ),
     item!(
         "multiplayer_menu",
-        "多人联机",
+        "ui.menu.multiplayer",
         "",
         Panel(ManagementPanel::Multiplayer)
     ),
@@ -130,68 +131,68 @@ pub(super) const ROOT: &[Item] = &[
 pub(super) fn submenu(menu: StartSubMenu) -> (&'static str, &'static [Item<'static>]) {
     match menu {
         StartSubMenu::Place => (
-            "放置",
+            lang::tr("ui.menu.place"),
             &[
                 item!(
                     "place_item",
-                    "放置家具",
+                    "ui.menu.place_item",
                     "P",
                     Panel(ManagementPanel::Furniture)
                 ),
-                item!("build_ladder", "搭建木梯", "L", Tool(ToolMode::BuildLadder)),
+                item!("build_ladder", "ui.menu.build_ladder", "L", Tool(ToolMode::BuildLadder)),
             ],
         ),
         StartSubMenu::Harvest => (
-            "采集与挖掘",
+            lang::tr("ui.menu.harvest_mine"),
             &[
-                item!("harvest_cmd", "采集资源", "H", Tool(ToolMode::Harvest)),
-                item!("mine", "开挖隧道", "M", Tool(ToolMode::MineTunnel)),
-                item!("mine_block", "自定义矿区", "N", Tool(ToolMode::MineCustom)),
-                item!("cancel", "取消任务", "", Tool(ToolMode::Cancel)),
-                item!("loot", "优先搬运", "Shift+L", Tool(ToolMode::LootItem)),
-                item!("clear", "清除障碍", "", Tool(ToolMode::ClearItem)),
-                Item { title: "野外觅食", image: "", command: Tool(ToolMode::Forage), key: "", job: None },
+                item!("harvest_cmd", "ui.menu.harvest", "H", Tool(ToolMode::Harvest)),
+                item!("mine", "ui.menu.mine_tunnel_x4", "M", Tool(ToolMode::MineTunnel)),
+                item!("mine_block", "ui.menu.custom_mine", "N", Tool(ToolMode::MineCustom)),
+                item!("cancel", "ui.menu.cancel_tasks", "", Tool(ToolMode::Cancel)),
+                item!("loot", "ui.menu.loot_items", "Shift+L", Tool(ToolMode::LootItem)),
+                item!("clear", "ui.menu.clear_items", "", Tool(ToolMode::ClearItem)),
+                Item { title: "ui.menu.forage", image: "", command: Tool(ToolMode::Forage), key: "", job: None },
             ],
         ),
         StartSubMenu::Zone => (
-            "分区",
+            lang::tr("ui.menu.zones"),
             &[
-                item!("zone_stockpile", "仓储堆场", "O", Tool(ToolMode::Stockpile)),
+                item!("zone_stockpile", "ui.menu.stockpile", "O", Tool(ToolMode::Stockpile)),
                 Item {
                     job: Some(JobId::Farmer),
-                    ..item!("zone_farm", "农田", "F", Tool(ToolMode::Farm))
+                    ..item!("zone_farm", "ui.menu.farm", "F", Tool(ToolMode::Farm))
                 },
                 Item {
                     job: Some(JobId::Trapper),
-                    ..item!("zone_trap", "狩猎区", "T", Tool(ToolMode::ZoneTrapping))
+                    ..item!("zone_trap", "ui.menu.trapping_grounds", "T", Tool(ToolMode::ZoneTrapping))
                 },
-                item!("zone_pasture", "牧场", "", Tool(ToolMode::ZonePasture)),
+                item!("zone_pasture", "ui.menu.pasture", "", Tool(ToolMode::ZonePasture)),
             ],
         ),
         StartSubMenu::Crafter => (
-            "工坊",
+            lang::tr("ui.menu.workshops"),
             &[
-                workshop!("carpenter", "木匠工坊", JobId::Carpenter),
-                workshop!("weaver", "织工工坊", JobId::Weaver),
-                workshop!("mason", "石匠工坊", JobId::Mason),
-                workshop!("blacksmith", "铁匠工坊", JobId::Blacksmith),
-                workshop!("cook", "厨房", JobId::Cook),
-                workshop!("potter", "陶工工坊", JobId::Potter),
-                workshop!("herbalist", "草药师工坊", JobId::Herbalist),
-                workshop!("engineer", "工程师工坊", JobId::Engineer),
-                workshop!("geomancer", "地术师工坊", JobId::Geomancer),
+                workshop!("carpenter", "ui.menu.carpenter_workshop", JobId::Carpenter),
+                workshop!("weaver", "ui.menu.weaver_workshop", JobId::Weaver),
+                workshop!("mason", "ui.menu.mason_workshop", JobId::Mason),
+                workshop!("blacksmith", "ui.menu.blacksmith_workshop", JobId::Blacksmith),
+                workshop!("cook", "ui.menu.kitchen", JobId::Cook),
+                workshop!("potter", "ui.menu.potter_workshop", JobId::Potter),
+                workshop!("herbalist", "ui.menu.herbalist_workshop", JobId::Herbalist),
+                workshop!("engineer", "ui.menu.engineer_workshop", JobId::Engineer),
+                workshop!("geomancer", "ui.menu.geomancer_workshop", JobId::Geomancer),
             ],
         ),
         StartSubMenu::Fight => (
-            "防卫",
+            lang::tr("ui.menu.fight_defend"),
             &[
-                item!("town_defense", "城镇警戒", "R", Alert),
-                item!("party_1", "赤红小队", "7", Panel(ManagementPanel::Party(0))),
-                item!("party_2", "蔚蓝小队", "8", Panel(ManagementPanel::Party(1))),
-                item!("party_3", "翡翠小队", "9", Panel(ManagementPanel::Party(2))),
-                item!("party_4", "紫罗兰小队", "0", Panel(ManagementPanel::Party(3))),
+                item!("town_defense", "ui.menu.town_defense_alert", "R", Alert),
+                item!("party_1", "ui.menu.red_party", "7", Panel(ManagementPanel::Party(0))),
+                item!("party_2", "ui.menu.blue_party", "8", Panel(ManagementPanel::Party(1))),
+                item!("party_3", "ui.menu.green_party", "9", Panel(ManagementPanel::Party(2))),
+                item!("party_4", "ui.menu.purple_party", "0", Panel(ManagementPanel::Party(3))),
             ],
         ),
-        StartSubMenu::Bulletins => ("公告", &[]),
+        StartSubMenu::Bulletins => (lang::tr("ui.menu.bulletins"), &[]),
     }
 }

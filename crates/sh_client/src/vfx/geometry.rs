@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -61,7 +62,7 @@ fn build_shape(model: &QbModel, key: &ParticleMesh) -> Result<MeshData, String> 
         high = high.max(start + Vec3::from_array(part.size.map(|n| n as f32)));
     }
     if !low.is_finite() {
-        return Err(format!("粒子模型 {} 缺少矩阵 {}", key.file, key.matrix));
+        return Err(lang::trf("client.vfx.particle_model_missing_matrix", &[format_args!("{}", key.file), format_args!("{}", key.matrix)]));
     }
     let pivot = (low + high) * Vec3::new(0.5, 0.5, -0.5);
     let mut mesh = MeshData::default();
@@ -69,7 +70,7 @@ fn build_shape(model: &QbModel, key: &ParticleMesh) -> Result<MeshData, String> 
         crate::model_cache::append_mesh(&mut mesh, &build_qb_matrix_mesh(part, pivot));
     }
     if mesh.indices.is_empty() {
-        return Err(format!("粒子模型 {} 的矩阵 {} 没有可绘制的体素", key.file, key.matrix));
+        return Err(lang::trf("client.vfx.particle_model_other_organiser_drawable", &[format_args!("{}", key.file), format_args!("{}", key.matrix)]));
     }
     Ok(mesh)
 }
@@ -100,7 +101,7 @@ impl Geometry {
                     let model = match models.entry(&key.file) {
                         std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                         std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
-                            assets.load_qb(&key.file).map_err(|e| format!("加载粒子模型 {} 失败，{e}", key.file))?),
+                            assets.load_qb(&key.file).map_err(|e| lang::trf("client.vfx.loading_particle_models_failed", &[format_args!("{}", key.file), format_args!("{e}")]))?),
                     };
                     let id = geometry.meshes.len();
                     let data = build_shape(model, key)?;
@@ -203,8 +204,8 @@ impl Geometry {
             }
             batch.range = start..staging.len() as u32;
         }
-        sh_assets::profile::count("粒子更新后累计数量", count);
-        sh_assets::profile::count("可见粒子累计数量", visible);
+        sh_assets::profile::count("client.vfx.cumulative_number_particles_updated", count);
+        sh_assets::profile::count("client.vfx.accumulation_visible_particles", visible);
     }
 
     //先绘制透明表面，再叠加光效。同一层只需切换一次管线。

@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use super::{constants::parse_duration_minutes, jobs::parse_modifier};
 use crate::{defs::ResourceCatalog, error::{AssetError, Result}, manifest::ModRegistry, vfs::ModVfs};
 use serde::{Deserialize, Serialize};
@@ -92,9 +93,9 @@ pub struct TownBonuses {
 fn read_buff(vfs: &ModVfs, registry: &ModRegistry, uri: &str) -> Result<(Value, String)> {
     let doc = registry.load_merged_json(vfs, uri)?;
     if doc["type"] != "buff" || doc["repeat_add_action"] != "renew_duration" {
-        return Err(AssetError::Definition(format!("{uri} 必须是可续期的城镇增益")));
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.renewable_urban_gain", &[format_args!("{uri}")])));
     }
-    let icon = doc["icon"].as_str().ok_or_else(|| AssetError::Definition(format!("{uri} 缺少增益图标")))?;
+    let icon = doc["icon"].as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_gain_icon", &[format_args!("{uri}")])))?;
     let path = registry.resolve_uri(icon, "")?;
     if !vfs.contains_file(&path) { return Err(AssetError::NotFound(path)); }
     Ok((doc, path))
@@ -106,7 +107,7 @@ fn shrine(vfs: &ModVfs, registry: &ModRegistry, uri: &str) -> Result<Shrine> {
     let stat = |name| -> Result<u8> {
         let Some(v) = parse_modifier(&doc["modifiers"], uri, name, "add")? else { return Ok(0) };
         if v.fract() != 0.0 || !(0.0..=255.0).contains(&v) {
-            return Err(AssetError::Definition(format!("{uri} 的 {name} 必须是非负整数且不超过 255")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.s_must_non_negative_exceed", &[format_args!("{uri}"), format_args!("{name}")])));
         }
         Ok(v as u8)
     };
@@ -116,7 +117,7 @@ fn shrine(vfs: &ModVfs, registry: &ModRegistry, uri: &str) -> Result<Shrine> {
 //周期和持续时间均用游戏分钟表示。
 fn minutes(data: &Value, uri: &str) -> Result<f32> {
     data.as_str().and_then(parse_duration_minutes).filter(|m| m.is_finite() && *m > 0.0)
-        .ok_or_else(|| AssetError::Definition(format!("{uri} 的城镇增益时长无效，{data}")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.time_city_s_gain_valid", &[format_args!("{uri}"), format_args!("{data}")])))
 }
 
 impl TownBonuses {
@@ -125,14 +126,14 @@ impl TownBonuses {
         use CheerDay::*;
         let config: Bindings = registry.definition(vfs, "sh_core:town_bonuses")?;
         if !(0.0..=1.0).contains(&config.mining_double_chance) {
-            return Err(AssetError::Definition("力量之旗的采矿翻倍概率须在 0 至 1 之间".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.probability_double_mining_flag_power").into()));
         }
         let [min, max] = config.poultry_minutes;
         if min == 0 || min > max || config.fast_minutes == 0 || config.vigil_minutes == 0
             || config.poultry_height == 0 || config.poultry_depart_hours == 0
             || !config.poultry_gravity.is_finite() || config.poultry_gravity <= 0.0
             || !config.growth_multiplier.is_finite() || config.growth_multiplier <= 0.0 {
-            return Err(AssetError::Definition("欢庆炉火的生长倍率、周期或波约日间隔无效".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.festivities_festivated_fire_effective_terms").into()));
         }
         let deity = shrine(vfs, registry, &config.deity)?;
         let wolf = registry.summaries().iter().any(|m| m.namespace == "northern_alliance")
@@ -141,30 +142,30 @@ impl TownBonuses {
         let mut definitions = Vec::new();
         let mut total_weight = 0.0;
         for kind in [Peasant, Racing, Health, Hero, Wisdom, Muse, Jungle, Fast, Vigil, Poultry] {
-            let choice = config.days.get(&kind).ok_or_else(|| AssetError::Definition(format!("缺少晨间祝福 {kind:?}")))?;
+            let choice = config.days.get(&kind).ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_morning_blessings", &[format_args!("{kind:?}")])))?;
             let (doc, icon) = read_buff(vfs, registry, &choice.buff)?;
             if !choice.weight.is_finite() || choice.weight < 0.0 {
-                return Err(AssetError::Definition(format!("{} 的抽取权重无效", choice.buff)));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.invalid_extraction_weight", &[format_args!("{}", choice.buff)])));
             }
             total_weight += choice.weight;
             days.push(DayRule { kind, icon, weight: choice.weight, minutes: minutes(&doc["duration"], &choice.buff)? });
             definitions.push((&choice.buff, doc));
         }
         if !total_weight.is_finite() || total_weight <= 0.0 {
-            return Err(AssetError::Definition("晨间祝福的总权重必须为正数".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.total_weight_morning_blessing_must").into()));
         }
         let modifier = |day: CheerDay, stat: &str, op: &str| -> Result<f32> {
             let (uri, doc) = &definitions[day as usize];
             parse_modifier(&doc["modifiers"], uri, stat, op)?
-                .ok_or_else(|| AssetError::Definition(format!("{uri} 缺少 {stat}.{op}")))
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing", &[format_args!("{uri}"), format_args!("{stat}"), format_args!("{op}")])))
         };
         let wisdom_multiplier = 1.0 + modifier(Wisdom, "xp_multiplier", "add")?;
         if wisdom_multiplier <= 0.0 {
-            return Err(AssetError::Definition("智慧日的经验倍率必须大于零".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.experience_wisdom_day_must_greater").into()));
         }
         let (uri, health) = &definitions[Health as usize];
         let info = &health["script_info"];
-        let invalid = || AssetError::Definition(format!("{uri} 的周期恢复参数无效"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.invalid_periodic_recovery_parameter", &[format_args!("{uri}")]));
         let recovery = Recovery {
             amount: info["health_change"].as_f64().map(|v| v as f32).filter(|v| v.is_finite() && *v > 0.0).ok_or_else(invalid)?,
             minutes: minutes(&info["pulse"], uri)?,
@@ -194,7 +195,7 @@ impl TownBonuses {
             if mark < day.weight { return day.kind; }
             mark -= day.weight;
         }
-        self.days.iter().rev().find(|day| day.weight > 0.0).expect("已校验祝福总权重").kind
+        self.days.iter().rev().find(|day| day.weight > 0.0).expect_text("assets.vanilla.verifyed_total_blessing_weight").kind
     }
 
     //索引顺序与清晨抽取顺序相同。
@@ -206,6 +207,6 @@ impl TownBonuses {
 impl ResourceCatalog {
     //模拟和界面始终使用当前挂载包的城镇增益。
     pub fn town_bonuses(&self) -> &TownBonuses {
-        &self.vanilla.as_ref().expect("城镇增益尚未加载").town_bonuses
+        &self.vanilla.as_ref().expect_text("assets.vanilla.urban_gains_loaded").town_bonuses
     }
 }

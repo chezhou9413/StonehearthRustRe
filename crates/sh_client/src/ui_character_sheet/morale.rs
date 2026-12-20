@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, FontId, Painter, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use sh_assets::{AssetDatabase, i18n::t, vanilla::traits_thoughts::VanillaThoughtDef};
 use sh_sim::{Citizen, GameWorld, survival::{MoodBand, ThoughtEntry, happiness_pressure}};
@@ -37,7 +38,7 @@ enum ThoughtFilter {
 impl ThoughtFilter {
     //返回当前筛选分类对应的中文标签。
     fn label(self) -> &'static str {
-        match self { Self::All => "全部", Self::Positive => "正面", Self::Negative => "负面" }
+        match self { Self::All => lang::tr("ui.character_sheet.all"), Self::Positive => lang::tr("ui.character_sheet.heads"), Self::Negative => lang::tr("ui.character_sheet.negative") }
     }
 
     //判断单条想法是否属于当前筛选分类。
@@ -153,15 +154,20 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
             ui.painter().rect_filled(segment, 0.0, Color32::from_rgba_unmultiplied(60, 60, 60, 191));
         }
         let status_tag = match (i == active, i == target_band) {
-            (true, true) => "（当前与目标档位）",
-            (true, false) => "（当前档位）",
-            (false, true) => "（目标档位）",
+            (true, true) => lang::tr("ui.character_sheet.current_target_tray"),
+            (true, false) => lang::tr("ui.character_sheet.current_slot"),
+            (false, true) => lang::tr("ui.character_sheet.target_tranche"),
             (false, false) => "",
         };
-        ui.interact(segment, ui.id().with(("mood", c.id, i)), Sense::hover()).on_hover_text(format!(
-            "{name}{status_tag}  {:.0}–{:.0}\n{desc}\n工效 {:.0}% · 移速 {:.0}%\n当前心情 {:.1}  目标 {:.1}",
-            bounds[i], bounds[i + 1], band.work_speed_mult(&world.resources) * 100.0, band.move_speed_mult(&world.resources) * 100.0, c.happiness, c.morale_target,
-        ));
+        ui.interact(segment, ui.id().with(("mood", c.id, i)), Sense::hover()).on_hover_text(lang::trf("ui.character_sheet.work_speed_happiness_objective", &[format_args!("{name}"),
+                format_args!("{status_tag}"),
+                format_args!("{:.0}", bounds[i]),
+                format_args!("{:.0}", bounds[i + 1]),
+                format_args!("{desc}"),
+                format_args!("{:.0}", band.work_speed_mult(&world.resources) * 100.0),
+                format_args!("{:.0}", band.move_speed_mult(&world.resources) * 100.0),
+                format_args!("{:.1}", c.happiness),
+                format_args!("{:.1}", c.morale_target)]));
         x += width;
     }
     image(ui, tex, assets, "morale_bar", bar);
@@ -177,8 +183,10 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         let rect = Rect::from_min_size(pos2(x, r.bottom() - 83.0), vec2(69.0, 38.0));
         let alpha = ui.input(|i| 0.5 - 0.5 * (i.time as f32 * std::f32::consts::PI).cos());
         paint_icon_contain(ui.painter(), rect, &marker, Color32::from_white_alpha((alpha * 255.0) as u8));
-        let dir_text = if pressure < 0.0 { "下降" } else { "上升" };
+        let dir_text = if pressure < 0.0 { lang::tr("ui.character_sheet.down") } else { lang::tr("ui.character_sheet.up") };
         ui.interact(rect, ui.id().with(("mood_trend", c.id, direction)), Sense::hover())
-            .on_hover_text(format!("心情正在{dir_text} 约 {:.1} 点/游戏小时\n目标心情 {:.1}", pressure.abs(), c.morale_target));
+            .on_hover_text(lang::trf("ui.character_sheet.i_m_mood_approximately_point", &[format_args!("{dir_text}"),
+                format_args!("{:.1}", pressure.abs()),
+                format_args!("{:.1}", c.morale_target)]));
     }
 }

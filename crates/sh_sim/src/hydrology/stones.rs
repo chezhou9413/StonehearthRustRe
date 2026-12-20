@@ -105,5 +105,5 @@ pub(super) fn step(world: &mut GameWorld) {
             profile::water_source(s.id, base.to_array(), s.drain, start.elapsed(), visited, idle);
         }
     }
-    profile::count("水石搜索格数", SEARCH_LIMIT - available);
+    profile::count("sim.hydrology.waterstone_search_grids", SEARCH_LIMIT - available);
 }

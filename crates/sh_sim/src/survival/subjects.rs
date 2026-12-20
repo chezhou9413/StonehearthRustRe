@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use serde::{Deserialize, Serialize};
 use sh_assets::defs::{ResourceCatalog, ResourceId};
 
@@ -39,14 +40,14 @@ impl TalkSubject {
             Self::Item(id) | Self::Animal(CritterKind::ShopPet(id, _)) => &resources.get(id).display_name,
             Self::Animal(kind) => kind.label(),
             Self::Weather(kind) => kind.label(),
-            Self::Building => "盖房子",
-            Self::Mining => "采矿",
-            Self::Town => "城镇近况",
-            Self::Darkness => "黑暗",
-            Self::Death => "逝去的同伴",
-            Self::Cult => "兔子信仰",
-            Self::RabbitStatue => "兔子雕像",
-            Self::Hestia(index) => &resources.vanilla.as_ref().expect("话题需要来访定义").hestia.subjects[index as usize].name,
+            Self::Building => lang::tr("sim.survival.building_house"),
+            Self::Mining => lang::tr("sim.survival.mining"),
+            Self::Town => lang::tr("sim.survival.recent_developments_towns"),
+            Self::Darkness => lang::tr("sim.survival.dark"),
+            Self::Death => lang::tr("sim.survival.lost_companion"),
+            Self::Cult => lang::tr("sim.survival.rabbit_faith"),
+            Self::RabbitStatue => lang::tr("sim.survival.rabbit_statue"),
+            Self::Hestia(index) => &resources.vanilla.as_ref().expect_text("sim.survival.subject_needs_visit_definition").hestia.subjects[index as usize].name,
         }
     }
 }

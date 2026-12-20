@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use sh_assets::vanilla::landmarks::LandmarkSpawn;
 
@@ -82,7 +83,7 @@ impl GameWorld {
                     changed = true;
                 }
                 LandmarkSpawn::Ruin => {
-                    let ruin = spec.ruin.as_ref().expect("遗迹场景需要构件定义");
+                    let ruin = spec.ruin.as_ref().expect_text("sim.geomancy.relic_scene_needs_definition_building");
                     let part = &ruin.rotations[(degrees / 90) as usize];
                     let center = (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array();
                     let camp = crate::EnemyCamp {

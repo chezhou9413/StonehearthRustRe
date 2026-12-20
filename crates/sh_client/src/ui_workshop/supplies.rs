@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{RecipeView, WorkshopPage, WorkshopTarget, bench_status};
 use crate::ui_assets::UiTextures;
 use egui::{Color32, CursorIcon, Response, Ui};
@@ -53,13 +54,13 @@ fn batches(view: &RecipeView<'_>, recipe: &ResolvedRecipe, page: &WorkshopPage, 
 fn level_summary(cand: &Supplier<'_>, job: &str) -> String {
     let level = super::level_requirement(cand.recipe.min_level);
     if cand.paused {
-        format!("{level}（工坊暂停）")
+        lang::trf("ui.workshop.workshop_suspended", &[format_args!("{level}")])
     } else if cand.staff == 0 {
-        format!("{level}（缺{job}）")
+        lang::trf("ui.workshop.missing_2", &[format_args!("{level}"), format_args!("{job}")])
     } else if cand.staff_level < cand.recipe.min_level {
-        format!("{level}（当前 {} 级）", cand.staff_level)
+        lang::trf("ui.workshop.current_levels", &[format_args!("{level}"), format_args!("{}", cand.staff_level)])
     } else if !cand.active {
-        format!("{level}（合格工匠暂不可用）")
+        lang::trf("ui.workshop.qualified_craftsmen_available_time_being", &[format_args!("{level}")])
     } else {
         level
     }
@@ -68,9 +69,11 @@ fn level_summary(cand: &Supplier<'_>, job: &str) -> String {
 //存在同件直接消耗时明确标出净产量、总产出和消耗量。
 fn yield_summary(cand: &Supplier<'_>) -> String {
     if cand.consumed > 0 {
-        format!("净产 {} 件/批（产 {} 耗 {}）", cand.net, cand.gross, cand.consumed)
+        lang::trf("ui.workshop.net_production_producted_use", &[format_args!("{}", cand.net),
+                    format_args!("{}", cand.gross),
+                    format_args!("{}", cand.consumed)])
     } else {
-        format!("每批 {} 件", cand.net)
+        lang::trf("ui.workshop.each_batch_items", &[format_args!("{}", cand.net)])
     }
 }
 
@@ -180,7 +183,7 @@ impl RecipeView<'_> {
         extra: u32,
     ) {
         let count = self.world.ingredient_count(self.owner, ing, self.stock);
-        ui.strong(format!("{}　每批 {} 件 · 可领 {count} 件", ing.label, ing.amount));
+        ui.strong(lang::trf("ui.workshop.each_batch_items_accessible_items", &[format_args!("{}", ing.label), format_args!("{}", ing.amount), format_args!("{count}")]));
         if choices.len() > 1 {
             for &kind in choices {
                 let qty = self.stock[kind.0 as usize];
@@ -188,54 +191,59 @@ impl RecipeView<'_> {
             }
         }
         if n == 0 {
-            ui.label("当前无需另行备料");
+            ui.label(lang::tr("ui.workshop.s_need_anything_else_time"));
         } else if extra > missing {
-            ui.label(format!("{n} 批按当前现货还缺 {missing} 件"));
-            ui.colored_label(Color32::LIGHT_RED, format!("先扣除其他工单用料并计入待产和在途成品后，还缺 {extra} 件"));
+            ui.label(lang::trf("ui.workshop.we_re_short_current_spot", &[format_args!("{n}"), format_args!("{missing}")]));
+            ui.colored_label(Color32::LIGHT_RED, lang::trf("ui.workshop.after_deduction_other_individual_items", &[format_args!("{extra}")]));
         } else if missing > 0 {
-            ui.colored_label(Color32::LIGHT_RED, format!("{n} 批共需 {} 件 · 尚缺 {missing} 件", n.saturating_mul(ing.amount)));
+            ui.colored_label(Color32::LIGHT_RED, lang::trf("ui.workshop.total_requirements_items_yet_available", &[format_args!("{n}"),
+                format_args!("{}", n.saturating_mul(ing.amount)),
+                format_args!("{missing}")]));
             if extra < missing {
-                ui.label(format!("已排产和待入库的成品预计可补 {} 件", missing - extra));
-                ui.weak("已扣除其他工单用料，停工和维持单只计已开工批次。");
+                ui.label(lang::trf("ui.workshop.products_released_awaiting_storage_expected", &[format_args!("{}", missing - extra)]));
+                ui.weak(lang::tr("ui.workshop.other_worksheets_have_deducted_work"));
             }
         } else {
-            ui.label(format!("{n} 批用料已够"));
+            ui.label(lang::trf("ui.workshop.s_enough_batch", &[format_args!("{n}")]));
         }
         if let Some(first) = suppliers.first() {
             ui.separator();
             let yield_text = yield_summary(first);
             let job = self.world.job_display_name(self.owner, first.recipe.job);
             let title = if choices.len() > 1 || first.item_name != ing.label {
-                format!("首选：{} · {job}工坊 · {} · {yield_text}", first.item_name, first.recipe.name)
+                lang::trf("ui.workshop.preferred_workshops", &[format_args!("{}", first.item_name),
+                            format_args!("{job}"),
+                            format_args!("{}", first.recipe.name),
+                            format_args!("{yield_text}")])
             } else {
-                format!("{job}工坊 · {} · {yield_text}", first.recipe.name)
+                lang::trf("ui.workshop.workshops_2", &[format_args!("{job}"), format_args!("{}", first.recipe.name), format_args!("{yield_text}")])
             };
             ui.strong(title);
             ui.label(format!("{} · {}", level_summary(first, job), first.bench_text));
             if first.parent_cycle {
-                ui.colored_label(Color32::from_rgb(245, 175, 85), "注意：该配方与当前配方互为原料");
+                ui.colored_label(Color32::from_rgb(245, 175, 85), lang::tr("ui.workshop.note_formulation_mutually_reinforcing_current"));
             }
             if first.paused {
-                ui.weak("左键查看工坊，恢复生产后再确认需要补做的批数");
+                ui.weak(lang::tr("ui.workshop.left_click_workshop_confirm_number"));
             } else if extra > 0 {
                 let qty = extra.div_ceil(first.net);
-                ui.label(format!("预计还缺 {extra} 件 · 需补 {qty} 批"));
-                ui.weak(format!("左键查看首选并预填 {} 批，确认后才下单", qty.min(99)));
+                ui.label(lang::trf("ui.workshop.expected_items_need_completed_batch", &[format_args!("{extra}"), format_args!("{qty}")]));
+                ui.weak(lang::trf("ui.workshop.left_see_preferred_prefill_i", &[format_args!("{}", qty.min(99))]));
             } else {
-                ui.weak("预计无需补单，左键查看首选制作配方");
+                ui.weak(lang::tr("ui.workshop.expected_will_patches_left_key"));
             }
             if suppliers.len() > 1 {
                 ui.colored_label(
                     Color32::from_rgb(255, 210, 90),
-                    format!("共有 {} 种可用制作方式，右键原料格手动选择", suppliers.len()),
+                    lang::trf("ui.workshop.common_active_production_method_right", &[format_args!("{}", suppliers.len())]),
                 );
             } else {
-                ui.weak("右键原料格可查看候选详情");
+                ui.weak(lang::tr("ui.workshop.right_key_source_grid_see"));
             }
         } else {
-            ui.weak("本城暂时没有可用的制作配方");
+            ui.weak(lang::tr("ui.workshop.we_don_t_have_any"));
             if !choices.is_empty() {
-                ui.label("左键查找原料所在的农田或野外采集点。");
+                ui.label(lang::tr("ui.workshop.left_click_find_agricultural_fields"));
             }
         }
     }

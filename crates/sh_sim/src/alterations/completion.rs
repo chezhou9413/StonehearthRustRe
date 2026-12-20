@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{Alter, GameWorld, ResourceId, Site};
 use crate::{PlacedFurniture, calendar::TICKS_PER_HOUR, storage::ItemQuality};
 
@@ -76,7 +77,7 @@ impl GameWorld {
             match device {
                 Device::Weather { models, blocked, .. } => return self.operate_weather_device(idx, action.inputs[0], models.len() as u8, blocked),
                 Device::Recycler => { self.finish_recycling(idx); return true; }
-                _ => unreachable!("即时命令不派遣工人"),
+                _ => unreachable!("{}", lang::tr("sim.alterations.immediate_orders_send_workers")),
             }
         }
         if let Some(s) = &action.sculpture {

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::ai::{active_task_band, TaskUtilityBand};
 use crate::calendar::TICKS_PER_HOUR;
 use crate::scheduler::interrupt_citizen_task;
@@ -126,7 +127,7 @@ impl GameWorld {
                     *budget -= 1;
                     self.try_promotion_pickup(i, job, kind);
                 }
-                Ok(None) => self.promotion_failed(i, job, "该职业已无需领取信物"),
+                Ok(None) => self.promotion_failed(i, job, lang::tr("sim.promotion_pickup.profession_longer_requires_token")),
                 Err(reason) => self.promotion_failed(i, job, &reason),
             }
         }

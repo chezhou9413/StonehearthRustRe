@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -195,12 +196,12 @@ impl GameWorld {
         templates: &[CompiledBlueprint],
         on_progress: impl Fn(f32, &'static str),
     ) -> (Self, StressColonyInit) {
-        on_progress(0.08, "正在铺设 704×704 超平坦草原基座...");
+        on_progress(0.08, lang::tr("sim.stress_world.s_laying_x"));
         let (mut world, cx, camp_y, cz) =
-            Self::new_superflat_stress_base(44, 2, "压测超级殖民地", 0x57A5_5001, resources, crops);
+            Self::new_superflat_stress_base(44, 2, lang::tr("sim.stress_world.super_colonies"), 0x57A5_5001, resources, crops);
 
         //在广场周围布置营地、仓库和起始材料。
-        on_progress(0.24, "正在规划中央广场与六座大型仓储堆场...");
+        on_progress(0.24, lang::tr("sim.stress_world.planning_under_way_central_square"));
         world.populate_camp_props(0, IVec3::new(cx, camp_y, cz), IVec3::new(cx, camp_y, cz + 5), 0);
         let stockpiles = [
             (IVec2::new(cx - 26, cz - 14), IVec2::new(cx - 8, cz - 4)),
@@ -220,7 +221,7 @@ impl GameWorld {
         }
 
         //东西两侧的农田轮流种植不同作物。
-        on_progress(0.42, "正在划定 16 块大型农田并分配轮作作物...");
+        on_progress(0.42, lang::tr("sim.stress_world.sixteen_large_agricultural_fields_being"));
         let crop_count = world.crops.len().max(1);
         let mut farm_idx = 0usize;
         for &side in &[-1i32, 1i32] {
@@ -243,7 +244,7 @@ impl GameWorld {
         }
 
         //沿南北大道放置建筑并启动施工。
-        on_progress(0.60, "正在南北大道布局 12 座原版预设建筑蓝图...");
+        on_progress(0.60, lang::tr("sim.stress_world.we_re_middle_north_south"));
         let mut buildings_placed = 0usize;
         if !templates.is_empty() {
             let slots = [
@@ -267,7 +268,7 @@ impl GameWorld {
                         site.free_build = true;
                     }
                     if let Err(err) = world.start_building_construction(0, sid, false) {
-                        log::warn!("预设蓝图 {sid} 未能开工，{err}");
+                        log::warn!("{}", lang::trf("sim.stress_world.preset_blueprints_t_get_started", &[format_args!("{sid}"), format_args!("{err}")]));
                     }
                     buildings_placed += 1;
                 }
@@ -275,7 +276,7 @@ impl GameWorld {
         }
 
         //在外围放置资源并下达采集和砍伐指令。
-        on_progress(0.76, "正在外围环带生成林木浆果矿带并下达全员采集令...");
+        on_progress(0.76, lang::tr("sim.stress_world.they_re_creating_wood_berries"));
         world.populate_stress_harvest_ring(cx, cz);
         let harvest_marked_initial = world.mark_harvest_rect(
             0,
@@ -284,7 +285,7 @@ impl GameWorld {
         );
 
         //按采集、农耕和施工分组安排居民。
-        on_progress(0.90, "正在集结 500 名开拓居民并分配工种...");
+        on_progress(0.90, lang::tr("sim.stress_world.process_regrouping_people_allocating_jobs"));
         world.spawn_stress_citizens(cx, cz, 500);
 
         let building_voxels_total = world.buildings.iter().map(|b| b.voxels.len()).sum();
@@ -301,7 +302,7 @@ impl GameWorld {
             ..StressColonyInit::default()
         };
 
-        on_progress(1.0, "500 人超平坦压测殖民地准备就绪！");
+        on_progress(1.0, lang::tr("sim.stress_world.people_so_flat_measure_colony"));
         (world, summary)
     }
 
@@ -352,7 +353,7 @@ impl GameWorld {
                     ),
                     _ => {
                         let variant = (self.next_rand_u32() % 6) as usize;
-                        let data = self.resources.vanilla.as_ref().expect("采集场景需要群系石堆表");
+                        let data = self.resources.vanilla.as_ref().expect_text("sim.stress_world.collecting_scene_requires_mass_rock");
                         let terrain = &data.vegetation[self.biome.slot as usize];
                         let species = terrain.sites[usize::from(terrain.rock_sites[variant])].species;
                         let rock = &data.landmarks.flora[usize::from(species)];
@@ -374,8 +375,8 @@ impl GameWorld {
     // 按采集/农耕/建造三大工种分区集结 500 名居民，确保测试首秒即实现三线满载并行
     fn spawn_stress_citizens(&mut self, cx: i32, cz: i32, total: usize) {
         const NAMES: [&str; 16] = [
-            "阿伦", "布兰", "塞德里克", "多林", "埃里克", "芬恩", "加雷斯", "哈罗德",
-            "伊万", "乔纳", "凯尔", "莱昂", "马库斯", "诺亚", "奥利弗", "罗兰",
+            "sim.stress_world.aaron", "sim.stress_world.bran", "sim.stress_world.cedric", "sim.stress_world.doreen", "sim.stress_world.eric", "sim.stress_world.finn", "sim.stress_world.gareth", "sim.stress_world.harold",
+            "sim.stress_world.ivan", "sim.stress_world.jonah", "sim.stress_world.kyle", "sim.stress_world.leon", "sim.stress_world.marcus", "sim.stress_world.noah", "sim.stress_world.oliver", "sim.stress_world.roland",
         ];
 
         for i in 0..total {
@@ -386,7 +387,7 @@ impl GameWorld {
                     let side = if (i / 3) % 2 == 0 { -1 } else { 1 };
                     let lx = cx + side * (32 + ((self.next_rand_u32() % 56) as i32));
                     let lz = cz - 38 + ((self.next_rand_u32() % 76) as i32);
-                    ("农夫", lx, lz)
+                    ("sim.stress_world.farmer", lx, lz)
                 }
                 // 采摘伐木组（167 人）：就近分布在城镇外环面向浆果园与橡树林
                 1 => {
@@ -395,9 +396,9 @@ impl GameWorld {
                     let lx = (cx as f32 + angle.cos() * radius).round() as i32;
                     let lz = (cz as f32 + angle.sin() * radius).round() as i32;
                     let r = match (i / 3) % 3 {
-                        0 => "采集工",
-                        1 => "伐木工",
-                        _ => "采石工",
+                        0 => "sim.stress_world.collector",
+                        1 => "sim.stress_world.logger",
+                        _ => "sim.stress_world.quarrying",
                     };
                     (r, lx, lz)
                 }
@@ -410,7 +411,7 @@ impl GameWorld {
                     } else {
                         cz + 20 + ((self.next_rand_u32() % 42) as i32)
                     };
-                    let r = if (i / 3) % 4 == 0 { "搬运工" } else { "建筑工" };
+                    let r = if (i / 3) % 4 == 0 { "sim.stress_world.movers" } else { "sim.stress_world.construction_workers_2" };
                     (r, lx, lz)
                 }
             };
@@ -444,11 +445,11 @@ impl GameWorld {
                 9 => CitizenRace::Goblin,
                 _ => CitizenRace::Human,
             };
-            let job = if role == "农夫" {
+            let job = if role == "sim.stress_world.farmer" {
                 JobId::Farmer
-            } else if role == "建筑工" && (i / 3) % 8 == 0 {
+            } else if role == "sim.stress_world.construction_workers_2" && (i / 3) % 8 == 0 {
                 JobId::Carpenter
-            } else if role == "采石工" && (i / 3) % 6 == 0 {
+            } else if role == "sim.stress_world.quarrying" && (i / 3) % 6 == 0 {
                 JobId::Mason
             } else {
                 JobId::Worker
@@ -474,8 +475,8 @@ impl GameWorld {
             let mut citizen = Citizen {
                 id,
                 owner: 0,
-                name: format!("{} #{:03}", NAMES[i % NAMES.len()], i + 1),
-                role: role.to_string(),
+                name: format!("{} #{:03}", lang::tr(NAMES[i % NAMES.len()]), i + 1),
+                role: lang::tr(role).to_string(),
                 race,
                 outfit_style,
                 job,

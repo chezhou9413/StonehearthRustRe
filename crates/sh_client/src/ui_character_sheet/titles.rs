@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Color32, RichText, Ui};
 use sh_assets::{components::Kind, i18n::resolve_text};
 use sh_sim::{Citizen, GameWorld, PlayerCommand, titles::Choice};
@@ -23,17 +24,17 @@ pub(super) fn draw(ui: &mut Ui, world: &GameWorld, c: &Citizen, actions: &mut Ui
     let mut choice = record.choice.clone();
     let display = record.displayed(&defs.population);
     ui.horizontal(|ui| {
-        ui.heading(RichText::new(format!("声望  {}", world.renown(c))).color(Color32::GOLD));
+        ui.heading(RichText::new(lang::trf("ui.character_sheet.reputation", &[format_args!("{}", world.renown(c))])).color(Color32::GOLD));
         if let Some(rank) = display { ui.strong(label(&rank.name)).on_hover_text(resolve_text(&rank.description)); }
     });
     ui.add_enabled_ui(c.owner == world.viewer, |ui| {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut choice, Choice::Latest, "最新获得");
-            ui.selectable_value(&mut choice, Choice::Highest, "最高声望");
-            ui.selectable_value(&mut choice, Choice::Hidden, "隐藏称号");
+            ui.selectable_value(&mut choice, Choice::Latest, lang::tr("ui.character_sheet.latest"));
+            ui.selectable_value(&mut choice, Choice::Highest, lang::tr("ui.character_sheet.highest_reputation"));
+            ui.selectable_value(&mut choice, Choice::Hidden, lang::tr("ui.character_sheet.hide_name"));
         });
         ui.separator();
-        if record.counts.is_empty() { ui.label("完成工作、参加战斗或参与节日后，可以在这里查看进度。"); }
+        if record.counts.is_empty() { ui.label(lang::tr("ui.character_sheet.after_completion_work_participation_combat")); }
         for (stat, &count) in &record.counts {
             let Some(def) = defs.population.get(stat) else { continue };
             let rank = def.achieved(count);
@@ -44,9 +45,9 @@ pub(super) fn draw(ui: &mut Ui, world: &GameWorld, c: &Citizen, actions: &mut Ui
                         .on_hover_text(resolve_text(&rank.description));
                 }
                 if let Some(next) = def.ranks.iter().find(|r| r.required > count) {
-                    let unit = if stat.starts_with("buffs_duration/") { " 分钟" } else { "" };
+                    let unit = if stat.starts_with("buffs_duration/") { lang::tr("ui.character_sheet.minutes") } else { "" };
                     ui.weak(format!("{count} / {}{unit}", next.required)).on_hover_text(label(&next.name));
-                } else { ui.weak("已达最高级"); }
+                } else { ui.weak(lang::tr("ui.character_sheet.highest_achieved")); }
             });
         }
     });
@@ -56,7 +57,7 @@ pub(super) fn draw(ui: &mut Ui, world: &GameWorld, c: &Citizen, actions: &mut Ui
     let mut first = true;
     for gear in c.gear.slots.iter().flatten() {
         let Some(r) = gear.component_id.and_then(|id| world.title_record(Kind::Object, id.get())) else { continue };
-        if first { ui.separator(); ui.strong("随身装备"); first = false; }
+        if first { ui.separator(); ui.strong(lang::tr("ui.character_sheet.following_equipment")); first = false; }
         ui.horizontal_wrapped(|ui| {
             ui.label(&gear.name);
             for key in r.counts.keys() {
@@ -64,7 +65,7 @@ pub(super) fn draw(ui: &mut Ui, world: &GameWorld, c: &Citizen, actions: &mut Ui
                     ui.colored_label(Color32::GOLD, label(&rank.name)).on_hover_text(resolve_text(&rank.description));
                 }
             }
-            if let Some(n) = r.counts.get("totals/kills") { ui.weak(format!("击败 {n}")); }
+            if let Some(n) = r.counts.get("totals/kills") { ui.weak(lang::trf("ui.character_sheet.beating", &[format_args!("{n}")])); }
         });
     }
 }

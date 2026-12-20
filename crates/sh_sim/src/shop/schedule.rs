@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::returning::ReturnTrade;
 use crate::{GameWorld, KingdomKind};
 use serde::{Deserialize, Serialize};
@@ -106,7 +107,7 @@ impl GameWorld {
                     if let Some(id) = visit {
                         (Stage::Visiting(number, id), 0.0)
                     } else {
-                        log::warn!("瑞亚指定商队 {} 无法开店", shop.key);
+                        log::warn!("{}", lang::trf("sim.shop.rhea_s_assigned_business_team", &[format_args!("{}", shop.key)]));
                         self.next_caravan(rules, number)
                     }
                 }
@@ -137,13 +138,13 @@ impl GameWorld {
         if self.town_mut(owner).caravans.route_hours.replace(delay).is_none() || self.weather == crate::WeatherKind::Titanstorm {
             return;
         }
-        let data = resources.vanilla.as_ref().expect("回访路线需要商队战役");
+        let data = resources.vanilla.as_ref().expect_text("sim.shop.return_route_will_require_campaign");
         let schedule = data.caravans.schedule(kingdom == KingdomKind::RayyasChildren);
         let campaign = &data.monsters_gm.campaigns[schedule.campaign_index];
         let mut total = u32::from(route.skip_weight);
         let mut choices = Vec::new();
         for offer in &route.trades {
-            let node = campaign.encounter_by_edge(&offer.template).expect("回访模板已校验");
+            let node = campaign.encounter_by_edge(&offer.template).expect_text("sim.shop.revisit_template_verified");
             if self.can_offer_return_trade(owner, node, Some(offer)) {
                 total += u32::from(offer.weight);
                 choices.push((total, offer, node));

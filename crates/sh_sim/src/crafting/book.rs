@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{ResolvedRecipe, from_vanilla_def};
 use crate::{GameWorld, JobId, KingdomKind, ResourceId};
 use sh_assets::defs::ResourceCatalog;
@@ -167,8 +168,8 @@ impl GameWorld {
             }
         }
         if !returned.is_empty() {
-            self.push_bulletin(crate::BulletinKind::Info, "部分工单无法交接".into(),
-                format!("本城尚未学会下列配方或用料、产物、工位不同，已退回原料或成品。\n{}", returned.join("、")),
+            self.push_bulletin(crate::BulletinKind::Info, "i18n(sim.crafting.some_work_orders_cannot_handed)".into(),
+                lang::message("sim.crafting.following_formulations_materials_products_places", &[format_args!("{}", returned.join(lang::tr("ui.common.list_separator")))]),
                 None, Vec::new());
             self.bulletins[0].recipient = Some(0);
         }
@@ -184,7 +185,7 @@ impl GameWorld {
                 let next = book.get(kingdom, job, &order.recipe_id);
                 if !matches!((current, next), (Some(a), Some(b)) if a.accepts_batch(b) && a.manual_unlock == b.manual_unlock)
                 {
-                    return Err(format!("订单 {} 的配方 {} 已变化，请先完成或取消该订单。", order.id, order.recipe_id));
+                    return Err(lang::trf("sim.crafting.orders_recipe_changed_please_complete", &[format_args!("{}", order.id), format_args!("{}", order.recipe_id)]));
                 }
             }
         }

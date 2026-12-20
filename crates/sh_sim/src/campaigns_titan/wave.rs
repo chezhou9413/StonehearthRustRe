@@ -81,8 +81,8 @@ impl GameWorld {
             let pos = Vec3::new(wave.origin.x, self.campaigns.titan.anchor.y, wave.origin.z + wave.direction * 8.0);
             self.campaigns.titan.wave = Some(wave);
             self.campaigns.titan.next_wave = self.sim_time + HOUR * (24.0 + self.next_rand_f32() * 8.0);
-            self.titan_alert(None, "腐化浪潮来袭".into(),
-                "浪潮正向城镇逼近。让居民躲到坚实墙壁后，避开会削弱生命、移动速度和意志的波面。".into(), pos);
+            self.titan_alert(None, "i18n(sim.campaigns_titan.tide_corruption_coming)".into(),
+                "i18n(sim.campaigns_titan.waves_approaching_towns_let_hearthlings)".into(), pos);
         }
         let Some(wave) = &mut self.campaigns.titan.wave else { return };
         let mut hits = Vec::new();

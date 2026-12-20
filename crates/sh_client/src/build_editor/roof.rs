@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, HashSet};
 
 use glam::{IVec2, IVec3};
@@ -218,7 +219,7 @@ pub fn apply_roof_stroke(
     draft.fixtures = next.fixtures;
     if removed > 0 {
         draft.selected_fixtures.clear();
-        draft.feedback = Some(format!("有 {removed} 件配件失去承托，已从草图移除，可撤销"));
+        draft.feedback = Some(lang::trf("client.build_editor.yes_parts_have_removed_sketch", &[format_args!("{removed}")]));
     }
     draft.mesh_dirty = true;
     Ok(())

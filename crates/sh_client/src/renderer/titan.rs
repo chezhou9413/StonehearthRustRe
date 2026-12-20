@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 
 use glam::{Mat4, Vec3};
@@ -31,7 +32,7 @@ impl TitanScene {
         let mut clips = HashMap::new();
         for name in ["spawn", "emote_laugh", "on_hit", "on_hit_large", "on_hit_blast", "death", "cast"] {
             let path = format!("stonehearth/data/rigs/entities/titan/corrupt_squid/animations/{name}.json");
-            let clip = assets.load_animation(name, &path).map_err(|e| format!("泰坦动画 {path} 读取失败，{e}"))?;
+            let clip = assets.load_animation(name, &path).map_err(|e| lang::trf("client.renderer.titan_animation_reading_failed", &[format_args!("{path}"), format_args!("{e}")]))?;
             clips.insert(name, clip);
         }
         Ok(Self { clips, state: State::default() })

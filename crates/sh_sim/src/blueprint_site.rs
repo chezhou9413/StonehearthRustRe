@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashSet;
 
 use glam::IVec3;
@@ -53,9 +54,9 @@ impl GameWorld {
     //只有所属城镇可以动工或覆盖设计，所有检查都在分配工人和派发订单之前完成。
     fn own_plan(&self, owner: u8, id: u32) -> Result<usize, &'static str> {
         let index = self.building_index(id).filter(|&i| self.buildings[i].owner == owner)
-            .ok_or("没有找到自己的蓝图")?;
+            .ok_or(lang::tr("sim.blueprint_site.i_didn_t_find_my"))?;
         if self.buildings[index].phase != crate::ConstructionPhase::Designing {
-            return Err("建筑已开工或正在拆除，无法重新提交蓝图");
+            return Err(lang::tr("sim.blueprint_site.construction_started_being_dismantled_cannot"));
         }
         Ok(index)
     }
@@ -81,10 +82,10 @@ impl GameWorld {
                 let site = &self.buildings[index];
                 let owner = site.owner;
                 let focus = site.center_world().to_array();
-                let detail = skipped.into_iter().map(|(job, count)| format!("{} {count} 批", job.localized_label()))
-                    .collect::<Vec<_>>().join("、");
-                let title = format!("{}的部分工单未排入", site.name);
-                let note = format!("工坊队列已满，未排入{detail}。工地已开工。腾出工单位后，打开造价单点击“缺料补单”即可按剩余缺口下单。");
+                let detail = skipped.into_iter().map(|(job, count)| lang::trf("sim.blueprint_site.batch", &[format_args!("{}", job.localized_label()), format_args!("{count}")]))
+                    .collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
+                let title = lang::trf("sim.blueprint_site.some_work_orders_were_entered", &[format_args!("{}", site.name)]);
+                let note = lang::trf("sim.blueprint_site.workshop_line_full_s_empty", &[format_args!("{detail}")]);
                 self.push_bulletin(crate::BulletinKind::Info, title, note, None, Vec::new());
                 let bulletin = &mut self.bulletins[0];
                 bulletin.recipient = Some(owner);
@@ -103,7 +104,7 @@ impl GameWorld {
     pub fn submit_blueprint(&mut self, owner: u8, replace: Option<u32>, bp: &CompiledBlueprint,
         origin: IVec3, mode: BlueprintMode) -> Result<u32, &'static str> {
         if matches!(mode, BlueprintMode::Instant) && owner != 0 && !self.mp_settings.game_speed_anarchy {
-            return Err("房主未允许客机使用瞬间建造");
+            return Err(lang::tr("sim.blueprint_site.owner_did_allow_client_use"));
         }
         let index = replace.map(|id| self.own_plan(owner, id)).transpose()?;
         self.check_blueprint(bp, origin, replace)?;

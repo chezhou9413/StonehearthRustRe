@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Color32, Context, Id, Pos2, Rect, Sense, Vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::GameWorld;
@@ -23,10 +24,10 @@ pub(super) fn draw_speed_controls(
     area("game_speed", origin).show(ctx, |ui| {
         let (all, _) = ui.allocate_exact_size(Vec2::new(152.0, 31.0) * scale, Sense::hover());
         for (i, (speed, file, tip)) in [
-            (0.0, "pause", "暂停"),
-            (1.0, "play", "正常速度"),
-            (2.0, "fast_forward", "两倍速度"),
-            (4.0, "speed_three", "四倍速度"),
+            (0.0, "pause", lang::tr("ui.menu.pause")),
+            (1.0, "play", lang::tr("ui.menu.normal_speed")),
+            (2.0, "fast_forward", lang::tr("ui.menu.double_speed")),
+            (4.0, "speed_three", lang::tr("ui.menu.speed")),
         ]
         .into_iter()
         .enumerate()
@@ -36,10 +37,7 @@ pub(super) fn draw_speed_controls(
             let response = ui
                 .interact(rect, Id::new(("speed", file)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(format!(
-                    "{tip}  [{}]\n右键选择高倍速 · 当前 {current:.0}×",
-                    i + 1
-                ));
+                .on_hover_text(lang::trf("ui.menu.nright_click_choose_faster_speed", &[format_args!("{tip}"), format_args!("{}", i + 1), format_args!("{current:.0}")]));
             let suffix = if current == speed || (speed == 4.0 && current > 4.0) {
                 "_selected"
             } else {

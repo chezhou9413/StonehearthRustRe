@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::HashMap;
 use std::sync::{Arc, mpsc::Sender};
 
@@ -604,7 +605,7 @@ impl Scene {
                 } else if cue == Cue::Animal("golems/golem_ogre", "mine") {
                     pose.anim_time * 0.5
                 } else if let Cue::Wrench(index) = cue {
-                    let rules = &world.resources.vanilla.as_ref().expect("机械师动作需要职业目录").constants.engineer;
+                    let rules = &world.resources.vanilla.as_ref().expect_text("client.audio.mechanical_action_requires_professional_catalogu").constants.engineer;
                     pose.anim_time / rules.actions[index].speed
                 } else if cue.is_work() {
                     crate::motion::craft_age(citizen, pose.anim_time)

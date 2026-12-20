@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use crate::defs::ResourceCatalog;
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
@@ -17,7 +18,7 @@ impl SocialRange {
     pub(super) fn read(doc: &Value, name: &str) -> Result<Self> {
         let components = &doc["components"];
         let initial = &components["stonehearth:expendable_resources"]["resources"]["social_satisfaction"]["initial_value"];
-        let error = || AssetError::Definition(format!("{name} 的初始社交范围无效"));
+        let error = || AssetError::Definition(lang::trf("assets.vanilla.initial_social_sphere_invalid", &[format_args!("{name}")]));
         let maximum = components["stonehearth:attributes"]["max_social_satisfaction"]["value"]
             .as_u64().and_then(|n| u16::try_from(n).ok()).ok_or_else(error)?;
         let minimum = initial["min"].as_u64().and_then(|n| u16::try_from(n).ok()).ok_or_else(error)?;
@@ -64,12 +65,12 @@ pub struct SocialRules {
 //时长在载入时统一转换成游戏小时。
 fn hours(data: &Value, key: &str) -> Result<f32> {
     data[key].as_str().and_then(parse_duration_hours).filter(|n| n.is_finite() && *n > 0.0)
-        .ok_or_else(|| AssetError::Definition(format!("社交时长 {key} 无效")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_long_social_life_invalid", &[format_args!("{key}")])))
 }
 
 //仅编译基础消耗加精神系数，居民属性变化后直接按两项求值。
 fn social_loss(data: &Value) -> Result<[f32; 2]> {
-    let invalid = || AssetError::Definition("social_loss_amount 需要“基础消耗 + 系数 * spirit”".into());
+    let invalid = || AssetError::Definition(lang::tr("assets.vanilla.social_los_amount_requires_basic").into());
     let equation = data["equation"].as_str().ok_or_else(invalid)?;
     let (base, term) = equation.split_once('+').ok_or_else(invalid)?;
     let (coefficient, variable) = term.split_once('*').ok_or_else(invalid)?;
@@ -85,7 +86,7 @@ fn loss_interval(text: &str) -> Result<[u16; 2]> {
         Some(_) => (None, None),
         None => (parse_duration_hours(text.trim()), Some(0.0)),
     };
-    let invalid = || AssetError::Definition(format!("SOCIAL_LOSS_INTERVAL 无效，收到 {text}"));
+    let invalid = || AssetError::Definition(lang::trf("assets.vanilla.social_loss_interval_invalid_received", &[format_args!("{text}")]));
     let seconds = |hours: Option<f32>| hours.map(|h| (h * 3600.0).round())
         .filter(|s| (0.0..=f32::from(u16::MAX)).contains(s)).map(|s| s as u16).ok_or_else(invalid);
     let base = seconds(base)?;
@@ -103,14 +104,14 @@ impl SocialRules {
         let social = &constants["social"];
         let chat = &constants["conversation"];
         let sentiment = &constants["sentiment"];
-        let invalid = |key: &str| AssetError::Definition(format!("社交参数 {key} 无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.social_parameters_invalid", &[format_args!("{key}")]));
         let number = |data: &Value, key: &str| data[key].as_f64().map(|n| n as f32)
             .filter(|n| n.is_finite() && *n >= 0.0).ok_or_else(|| invalid(key));
         let integer = |key: &str| chat[key].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| invalid(key));
         let radius = number(&human["entity_data"], "stonehearth:entity_radius")?;
         let settings = Self {
-            human: SocialRange::read(human, "居民")?,
-            animal: SocialRange::read(&critter, "小动物")?,
+            human: SocialRange::read(human, lang::tr("assets.vanilla.citizens"))?,
+            animal: SocialRange::read(&critter, lang::tr("assets.vanilla.animals"))?,
             loss: social_loss(&human["components"]["stonehearth:attributes"]["social_loss_amount"])?,
             outgoing_loss: number(&outgoing["attribute_modifiers"]["social_loss_override"], "min")?,
             animal_loss: number(social, "DEFAULT_SOCIAL_LOSS")?,
@@ -139,7 +140,7 @@ impl SocialRules {
         if settings.initiator_chance > 1.0 { return Err(invalid("INITIATOR_MOVE_CHANCE")); }
         if settings.stay_chance > 1.0 { return Err(invalid("STAY_SAME_CHANCE")); }
         if settings.conclusion_ms[0] > settings.conclusion_ms[1] { return Err(invalid("MIN_CONCLUSION_OFFSET_MS")); }
-        if settings.citizen_weight == 0 || settings.owner_weight == 0 { return Err(invalid("交谈对象权重")); }
+        if settings.citizen_weight == 0 || settings.owner_weight == 0 { return Err(invalid(lang::tr("assets.vanilla.talker_weights"))); }
         if radius <= 0.0 || settings.distance_multiplier <= 0.0 || !settings.standing_distance(radius).is_finite() {
             return Err(invalid("DISTANCE_MULTIPLIER"));
         }
@@ -160,6 +161,6 @@ pub(super) fn entity_radius(doc: &Value) -> f32 {
 impl ResourceCatalog {
     //居民、宠物与人物面板共用同一套社交规则。
     pub fn social_rules(&self) -> &SocialRules {
-        &self.vanilla.as_ref().expect("社交规则尚未编译").constants.social
+        &self.vanilla.as_ref().expect_text("assets.vanilla.social_rules_have_compiled_yet").constants.social
     }
 }

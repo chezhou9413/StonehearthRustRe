@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Response, Sense, Ui, Vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::GameWorld;
@@ -107,7 +108,7 @@ pub(super) fn command_button(
     response.on_hover_ui(|ui| {
         ui.strong(item.localized_title(world));
         if locked && let Some(job) = item.job {
-            ui.label(format!("需要一名在职{}", world.job_display_name(world.viewer, job)));
+            ui.label(lang::trf("ui.menu.requires_active", &[format_args!("{}", world.job_display_name(world.viewer, job))]));
         } else if !item.key.is_empty() {
             ui.label(item.key);
         }

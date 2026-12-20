@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::rig::FRAMES_PER_SECOND;
@@ -40,9 +41,9 @@ impl PromotionClips {
 
 //按轨道事件和挂点识别信物的交接，不依赖效果文件中的键名或排列顺序。
 fn clip(vfs: &ModVfs, registry: &ModRegistry, dir: &str, effect: &Value) -> Result<PromotionClip> {
-    let error = |reason: &str| AssetError::Definition(format!("{dir} 转职动作无效，{reason}"));
-    let tracks = effect["tracks"].as_object().ok_or_else(|| error("缺少 tracks"))?;
-    let names = ["换装", "换手", "收起信物"];
+    let error = |reason: &str| AssetError::Definition(lang::trf("assets.vanilla.transfer_invalid", &[format_args!("{dir}"), format_args!("{reason}")]));
+    let tracks = effect["tracks"].as_object().ok_or_else(|| error(lang::tr("assets.vanilla.missing_tracks")))?;
+    let names = [lang::tr("assets.vanilla.change"), lang::tr("assets.vanilla.change_hands"), lang::tr("assets.vanilla.put_mail_away")];
     let mut times = [None; 3];
     let mut animation = None;
     for track in tracks.values() {
@@ -51,8 +52,8 @@ fn clip(vfs: &ModVfs, registry: &ModRegistry, dir: &str, effect: &Value) -> Resu
             Some("attach_item_effect") if track["bone"] == "mainHand" => 1,
             Some("trigger_effect") if track["info"]["event"] == "remove_talisman" => 2,
             Some("animation_effect") => {
-                if animation.is_some() { return Err(error("重复的动画轨道")); }
-                animation = Some(track["animation"].as_str().ok_or_else(|| error("缺少动画文件名"))?);
+                if animation.is_some() { return Err(error(lang::tr("assets.vanilla.repeated_animation_tracks"))); }
+                animation = Some(track["animation"].as_str().ok_or_else(|| error(lang::tr("assets.vanilla.missing_animated_filename")))?);
                 continue;
             }
             _ => continue,
@@ -62,17 +63,17 @@ fn clip(vfs: &ModVfs, registry: &ModRegistry, dir: &str, effect: &Value) -> Resu
             (None, Some(ms)) => ms.as_f64().map(|ms| ms as f32 / 1000.0),
             _ => None,
         }.filter(|t| t.is_finite() && *t >= 0.0)
-            .ok_or_else(|| error(&format!("{}轨道需要唯一的有效起始时刻", names[index])))?;
-        if times[index].replace(seconds).is_some() { return Err(error(&format!("{}轨道重复", names[index]))); }
+            .ok_or_else(|| error(&lang::trf("assets.vanilla.orbit_takes_only_effective_start", &[format_args!("{}", names[index])])))?;
+        if times[index].replace(seconds).is_some() { return Err(error(&lang::trf("assets.vanilla.orbital_repetition", &[format_args!("{}", names[index])]))); }
     }
     let [Some(change_outfit), Some(main_hand), Some(remove_talisman)] = times else {
-        return Err(error("需要换装、换手和收起信物三条轨道"));
+        return Err(error(lang::tr("assets.vanilla.we_need_three_tracks_reloading")));
     };
-    let file = animation.ok_or_else(|| error("缺少动画轨道"))?;
+    let file = animation.ok_or_else(|| error(lang::tr("assets.vanilla.missing_animated_tracks")))?;
     let path = format!("stonehearth/data/rigs/entities/{dir}/{file}");
     let end = super::animation_seconds(vfs, registry, &path)?;
     if end == 0.0 || change_outfit.max(main_hand) > remove_talisman || remove_talisman > end {
-        return Err(error("换装与换手须在收起信物前，所有事件须在动作结束前"));
+        return Err(error(lang::tr("assets.vanilla.change_clothes_hands_must_take")));
     }
     Ok(PromotionClip { path, change_outfit, main_hand, remove_talisman, end })
 }

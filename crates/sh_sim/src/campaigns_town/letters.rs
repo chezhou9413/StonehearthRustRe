@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::{BulletinItem, BulletinKind, GameWorld};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -68,7 +69,7 @@ impl GameWorld {
     //读取本王国的起始页，赠礼对话使用独立的单页节点。
     pub(crate) fn begin_town_letter(&mut self, owner: u8, scene: &str) {
         let Some(data) = self.town_encounter(owner, scene) else {
-            log::error!("城镇 {owner} 缺少战役节点 {scene}");
+            log::error!("{}", lang::trf("sim.campaigns_town.town_lack_battle_nodes", &[format_args!("{owner}"), format_args!("{scene}")]));
             return;
         };
         let page = if matches!(scene, DONATION | CARAVAN_GIFT) { "simple_message" }
@@ -83,7 +84,7 @@ impl GameWorld {
         let info = &data[if donation { "donation_dialog_info" } else { "dialog_tree_info" }];
         let bulletin = &info["nodes"][&page]["bulletin"];
         let Some(choices) = bulletin["choices"].as_object() else {
-            log::error!("城镇 {owner} 的来信 {scene}/{page} 缺少选项");
+            log::error!("{}", lang::trf("sim.campaigns_town.town_s_letter_missing_options", &[format_args!("{owner}"), format_args!("{scene}"), format_args!("{page}")]));
             return;
         };
         let text = |field: &str| self.town_text(owner, bulletin[field].as_str().unwrap());
@@ -127,7 +128,7 @@ impl GameWorld {
             if let Some(id) = self.resources.find(key) {
                 lots.push((id, *count, *quality));
             } else {
-                log::error!("城镇 {owner} 的来信赠礼缺少物品 {key}");
+                log::error!("{}", lang::trf("sim.campaigns_town.town_letter_gift_short_supplies", &[format_args!("{owner}"), format_args!("{key}")]));
             }
         }
         self.land_supplies(owner, data.embark.gift_radius, &lots);

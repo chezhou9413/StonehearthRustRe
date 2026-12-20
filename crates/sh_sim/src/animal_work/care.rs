@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use sh_assets::defs::ResourceCatalog;
 
 use super::{LivestockAnimal, LivestockKind};
@@ -25,7 +26,7 @@ impl LivestockAnimal {
         if self.care_hours <= 0.0 || self.improved_care != improved {
             self.care_pulse = rule.healing.map_or(0.0, |p| p.pulse_hours);
             if let Some(pulse) = rule.healing.filter(|p| p.immediate) {
-                let health = self.stage(resources).animal.as_ref().expect("接受关怀的动物必须已孵化").health;
+                let health = self.stage(resources).animal.as_ref().expect_text("sim.animal_work.animals_cared_must_hatch").health;
                 self.hp = self.hp.saturating_add(pulse.amount).min(health);
             }
         }

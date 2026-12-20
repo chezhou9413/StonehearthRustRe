@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod allies;
 mod blessings;
 mod cheer;
@@ -58,8 +59,8 @@ impl GameWorld {
                     self.set_player_gold(owner, balance.saturating_add(interest));
                     self.town_mut(owner).town_progression.next_bonus_day = day + 1;
                     if interest > 0 {
-                        let id = self.push_bulletin(BulletinKind::Info, "巧匠之炉 · 今日利息".into(),
-                            format!("今日已入账 {interest} 金币。"), None, Vec::new());
+                        let id = self.push_bulletin(BulletinKind::Info, "i18n(sim.campaigns_town.furnace_craftsman_interest_today)".into(),
+                            lang::message("sim.campaigns_town.registered_today_gold", &[format_args!("{interest}")]), None, Vec::new());
                         if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) { b.recipient = Some(owner); }
                     }
                 }
@@ -68,8 +69,8 @@ impl GameWorld {
                     city.glory_wave = None;
                     city.glory_level += 1;
                     let level = city.glory_level;
-                    let id = self.push_bulletin(BulletinKind::LevelUp, "荣耀挑战成功".into(),
-                        format!("荣耀升至 {level} 级，城镇净值加成提高到 {level}00。"), None, Vec::new());
+                    let id = self.push_bulletin(BulletinKind::LevelUp, "i18n(sim.campaigns_town.glory_challenge_success)".into(),
+                        lang::message("sim.campaigns_town.glory_rises_level_net_urban", &[format_args!("{level}"), format_args!("{level}")]), None, Vec::new());
                     if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
                         b.recipient = Some(owner);
                         b.expires_at = Some(self.sim_time + 2.0 * crate::calendar::SIM_SECONDS_PER_HOUR);
@@ -102,8 +103,8 @@ impl GameWorld {
             }
             if self.offer_glory_wave(owner, level) { return; }
             let Some((_, near_hearth)) = self.town_arrival(owner) else {
-                let id = self.push_bulletin(BulletinKind::Info, "暂时无法开启挑战".into(),
-                    "请先在炉火周边清理出可供挑战者站立的空地。".into(), None, Vec::new());
+                let id = self.push_bulletin(BulletinKind::Info, "i18n(sim.campaigns_town.we_t_start_challenge_now)".into(),
+                    "i18n(sim.campaigns_town.please_clear_open_areas_around)".into(), None, Vec::new());
                 if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) { b.recipient = Some(owner); }
                 return;
             };

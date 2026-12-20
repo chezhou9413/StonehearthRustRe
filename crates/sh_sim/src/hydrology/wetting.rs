@@ -179,6 +179,6 @@ pub(super) fn evaporate(world: &mut GameWorld) {
         work.patch.pool.clear();
         if let Edge::Cell(p) = edge { evaporate_cell(world, p); }
     }
-    sh_assets::profile::count("蒸发扫描格数", EVAPORATION_BUDGET - budget);
+    sh_assets::profile::count("sim.hydrology.number_evaporated_scanning_cells", EVAPORATION_BUDGET - budget);
     world.water_work.wetting = work;
 }

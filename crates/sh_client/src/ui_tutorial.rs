@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 mod hint;
 mod objective;
 
@@ -12,7 +13,7 @@ pub use hint::highlight;
 
 //房主和访客共用选址时的鼠标旋转操作，和家具快捷键写入同一个角度。
 pub(super) fn camp_rotation(ui: &mut egui::Ui, steps: &mut i32, actions: &mut UiActions) {
-    for (label, step) in [("左转", 1), ("右转", -1)] {
+    for (label, step) in [(lang::tr("ui.tutorial.turn_left"), 1), (lang::tr("ui.tutorial.turn_right"), -1)] {
         if ui.button(label).clicked() {
             *steps = (*steps + step).rem_euclid(4);
             actions.small_click = true;
@@ -28,13 +29,13 @@ pub(super) fn landing(ctx: &Context, assets: &AssetDatabase, world: &GameWorld, 
             egui::Frame::NONE.fill(Color32::from_black_alpha(207)).inner_margin(10).show(ui, |ui| {
                 ui.set_max_width((ctx.screen_rect().width() - 40.0).clamp(120.0, 480.0));
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("选择营地 · {}", world.game_mode.label())).strong().size(18.0).color(Color32::WHITE));
-                    ui.colored_label(Color32::from_rgb(122, 213, 255), "蓝色为营旗");
-                    ui.colored_label(Color32::GOLD, "金色为炉火");
-                    ui.label("左键确认落营");
+                    ui.label(RichText::new(lang::trf("ui.tutorial.choose_campsite", &[format_args!("{}", world.game_mode.label())])).strong().size(18.0).color(Color32::WHITE));
+                    ui.colored_label(Color32::from_rgb(122, 213, 255), lang::tr("ui.tutorial.blue_marks_flag"));
+                    ui.colored_label(Color32::GOLD, lang::tr("ui.tutorial.gold_marks_hearth"));
+                    ui.label(lang::tr("ui.tutorial.left_click_pitch_camp"));
                     camp_rotation(ui, steps, actions);
                     let notice = ui.id().with(("camp_notice", world.world_seed));
-                    if ui.button("推荐位置扎营").on_hover_text("在地图中心附近寻找能通往木材、能摆下小屋的平地并立即落营").clicked() {
+                    if ui.button(lang::tr("ui.tutorial.camp_suggested_site")).on_hover_text(lang::tr("ui.tutorial.find_flat_land_near_center")).clicked() {
                         actions.clicked_ui = true;
                         let turns = steps.rem_euclid(4) as u8;
                         if let Some(cell) = world.recommended_camp(&assets.building.starter_cabin, turns) {
@@ -50,7 +51,7 @@ pub(super) fn landing(ctx: &Context, assets: &AssetDatabase, world: &GameWorld, 
                         }
                     }
                     if ui.data(|d| d.get_temp::<bool>(notice)).is_some() {
-                        ui.colored_label(Color32::GOLD, "中心附近没有合适的连片平地，请在地图上手动选址。");
+                        ui.colored_label(Color32::GOLD, lang::tr("ui.tutorial.suitable_flat_land_near_center"));
                     }
                 });
             });
@@ -93,7 +94,7 @@ fn starter_cabin(assets: &AssetDatabase, state: &mut UiState, tool: &mut ToolMod
     actions.clear_selection = true;
     if !state.active_draft.is_empty() { return; }
     let (index, plan) = assets.building_templates.iter().enumerate()
-        .find(|(_, bp)| bp.id == sh_assets::building_template::STARTER_CABIN).expect("核心小屋在加载时生成");
+        .find(|(_, bp)| bp.id == sh_assets::building_template::STARTER_CABIN).expect_text("ui.tutorial.starter_cabin_generated_during_loading");
     state.placement_rot_steps = 0;
     choose_template(state, tool, actions, assets, Some(index), plan.id.clone(), template_key(plan));
 }
@@ -102,15 +103,15 @@ fn starter_cabin(assets: &AssetDatabase, state: &mut UiState, tool: &mut ToolMod
 fn message(step: IntroTutorial, target: u8) -> Option<(&'static str, std::borrow::Cow<'static, str>)> {
     use IntroTutorial::*;
     let (title, text) = match step {
-        Invitation => return Some(("起步物资", format!("先让居民砍伐附近的树木，收集 {target} 份原木。").into())),
-        HarvestComplete => ("原木备齐了", "有了木材和其他天然资源，就能建造房屋、制作物品。小镇可以开始发展了！"),
-        ExplainStockpile => ("给木材找个地方", "木材已经收集好了。划一块堆场，让居民把木材和其他物资送去保管。"),
-        ExplainCarpenter => ("委任一名木匠", "木材和堆场都有了，镇子里却还空荡荡的。好在出发时带了一把锯子，让一位居民当木匠吧！"),
-        TownCrafters => ("镇上的工匠", "木匠和其他工匠能为小镇制作床铺、建材和装备。居民领到锯子后，就能正式成为木匠。"),
-        ExplainBench => ("制作一张工作台", "木匠需要工作台才能制作更多物品。现在去工坊安排第一张工作台的制作。"),
-        ExplainPlacement => ("摆放木匠工作台", "工作台做好了。选一块空地把它摆好，木匠才能在这里工作。"),
-        Complete => ("木匠开工了", "最后一步，建好一栋房屋并度过第一个夜晚。可以预览敞口小屋，也可以自己设计。选好位置放下蓝图后，点击“开始建造”。"),
-        Settled => ("小镇安家了", "第一栋建筑已经竣工，居民也度过了首夜。你可以继续经营，或新建存档，下次从主菜单继续。"),
+        Invitation => return Some((lang::tr("ui.tutorial.starting_supplies"), lang::trf("ui.tutorial.start_having_hearthlings_chop_down", &[format_args!("{target}")]).into())),
+        HarvestComplete => (lang::tr("ui.tutorial.wood_gathered"), lang::tr("ui.tutorial.logs_other_natural_resources_build")),
+        ExplainStockpile => (lang::tr("ui.tutorial.place_wood"), lang::tr("ui.tutorial.have_gathered_enough_wood_make")),
+        ExplainCarpenter => (lang::tr("ui.tutorial.carpenter_appointed"), lang::tr("ui.tutorial.have_wood_stockpile_town_still")),
+        TownCrafters => (lang::tr("ui.tutorial.town_crafters"), lang::tr("ui.tutorial.carpenters_other_crafters_make_beds")),
+        ExplainBench => (lang::tr("ui.tutorial.make_workbench"), lang::tr("ui.tutorial.carpenter_needs_workbench_craft_more")),
+        ExplainPlacement => (lang::tr("ui.tutorial.place_carpenter_workbench"), lang::tr("ui.tutorial.workbench_ready_find_open_spot")),
+        Complete => (lang::tr("ui.tutorial.carpenter_gets_work"), lang::tr("ui.tutorial.build_house_make_through_first")),
+        Settled => (lang::tr("ui.tutorial.home_last"), lang::tr("ui.tutorial.first_building_complete_hearthlings_have")),
         _ => return None,
     };
     Some((title, text.into()))
@@ -175,16 +176,16 @@ pub fn draw(
                     ui.label(RichText::new(description).size(18.0).color(Color32::WHITE));
                     ui.add_space(16.0);
                     let button = match current {
-                        Invitation => "开始引导",
-                        ExplainStockpile => "划定堆场",
-                        ExplainCarpenter => "委任木匠",
-                        ExplainBench => "查看工作台配方",
-                        ExplainPlacement => "选择摆放位置",
-                        Complete if !has_site && state.active_draft.is_empty() => "预览小屋",
-                        Complete if !has_site => "继续设计",
-                        Complete => "查看进度",
-                        Settled => "继续经营",
-                        _ => "确定",
+                        Invitation => lang::tr("ui.tutorial.start_tutorial"),
+                        ExplainStockpile => lang::tr("ui.tutorial.create_stockpile"),
+                        ExplainCarpenter => lang::tr("ui.tutorial.appoint_carpenter"),
+                        ExplainBench => lang::tr("ui.tutorial.view_workbench_recipe"),
+                        ExplainPlacement => lang::tr("ui.tutorial.choose_location"),
+                        Complete if !has_site && state.active_draft.is_empty() => lang::tr("ui.tutorial.preview_cabin"),
+                        Complete if !has_site => lang::tr("ui.tutorial.continue_designing"),
+                        Complete => lang::tr("ui.tutorial.check_progress"),
+                        Settled => lang::tr("ui.tutorial.keep_playing"),
+                        _ => lang::tr("ui.tutorial.ok"),
                     };
                     let width = 308.0;
                     ui.allocate_ui(vec2(width, 42.0), |ui| {
@@ -192,11 +193,11 @@ pub fn draw(
                             accepted = skin::skin_button_variant(ui, tex, assets, button,
                                 vec2(148.0, 40.0), SkinButtonStyle::Green).clicked();
                             if current == Settled {
-                                save = skin::skin_button(ui, tex, assets, "新建存档", vec2(146.0, 40.0), false).clicked();
+                                save = skin::skin_button(ui, tex, assets, lang::tr("ui.tutorial.new_save"), vec2(146.0, 40.0), false).clicked();
                             } else if current == Complete {
-                                start_building = skin::skin_button(ui, tex, assets, "自行设计", vec2(146.0, 40.0), false).clicked();
+                                start_building = skin::skin_button(ui, tex, assets, lang::tr("ui.tutorial.design_own"), vec2(146.0, 40.0), false).clicked();
                             } else {
-                                skip = skin::skin_button(ui, tex, assets, "跳过引导", vec2(146.0, 40.0), false).clicked();
+                                skip = skin::skin_button(ui, tex, assets, lang::tr("ui.tutorial.skip_tutorial"), vec2(146.0, 40.0), false).clicked();
                             }
                         });
                     });

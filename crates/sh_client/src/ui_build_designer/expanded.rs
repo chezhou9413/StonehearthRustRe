@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{drawers, layout, materials, skin, paper_btn, BuildDrawer, ToolMode, UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_build_templates::{MaterialStock, PAPER_BLUE, PAPER_DARK};
@@ -10,14 +11,14 @@ use sh_sim::GameWorld;
 fn navigation(ui: &mut Ui, rect: Rect, drawer: BuildDrawer, state: &mut UiState, actions: &mut UiActions) -> bool {
     use BuildDrawer::*;
     let tabs = [
-        (Templates, "模板"), (Fixtures(2), "家具"), (Fixtures(3), "装饰"),
-        (Fixtures(0), "门"), (Fixtures(1), "窗"), (Materials, "材质"),
+        (Templates, lang::tr("ui.build_designer.template")), (Fixtures(2), lang::tr("ui.build_designer.furniture")), (Fixtures(3), lang::tr("ui.build_designer.decorations")),
+        (Fixtures(0), lang::tr("ui.build_designer.doors")), (Fixtures(1), lang::tr("ui.build_designer.windows")), (Materials, lang::tr("ui.build_designer.materials")),
     ];
     let back = rect.with_min_x(rect.right() - 92.0);
     let width = ((back.left() - rect.left() - 10.0) / tabs.len() as f32).min(89.0);
     let hint = rect.with_min_x(rect.left() + tabs.len() as f32 * width + 6.0).with_max_x(back.left() - 6.0);
     if hint.width() >= 110.0 {
-        let text = if hint.width() >= 264.0 { "Ctrl+F 搜索　↑ ↓ 浏览　回车选用" } else { "Ctrl+F 搜索" };
+        let text = if hint.width() >= 264.0 { lang::tr("ui.build_designer.ctrl_f_search_browse_get") } else { lang::tr("ui.build_designer.ctrl_f_search") };
         super::list_text(ui, hint, text, 14.0, egui::Color32::WHITE);
     }
     for (i, (tab, label)) in tabs.into_iter().enumerate() {
@@ -34,7 +35,7 @@ fn navigation(ui: &mut Ui, rect: Rect, drawer: BuildDrawer, state: &mut UiState,
     }
     let mut close = false;
     skin::region(ui, back, |ui| {
-        close = paper_btn(ui, "返回", false, back.size()).on_hover_text("返回建筑设计（Esc）").clicked();
+        close = paper_btn(ui, lang::tr("ui.build_designer.back"), false, back.size()).on_hover_text(lang::tr("ui.build_designer.return_architect_esc")).clicked();
     });
     close
 }
@@ -70,7 +71,7 @@ pub(super) fn draw(
                 let stock = MaterialStock::for_town(world, owner);
                 materials::draw(ui, tex, assets, state, tool, actions, &stock);
             }
-            BuildDrawer::Costs => unreachable!("造价清单在工地详情中显示"),
+            BuildDrawer::Costs => unreachable!("{}", lang::tr("ui.build_designer.price_list_shown_site_details")),
         });
     });
     if (back || dismissed) && state.build_confirmation.is_none() {

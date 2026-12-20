@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_sim::{
     CitizenTask, CombatEffect, ConstructionPhase, FarmPlotState, GameWorld, JobId, SimEvent,
     StressColonyInit, StressScenario,
@@ -151,7 +152,10 @@ impl ColonyLiveSnapshot {
 
     //斜线两侧始终按守军、敌军排列。
     pub fn panic_summary(&self) -> String {
-        format!("逃跑 {}/{} · 蜷缩 {}/{}", self.fleeing, self.enemy_fleeing, self.cowering, self.enemy_cowering)
+        lang::trf("client.stress_bench.run_away_stifling", &[format_args!("{}", self.fleeing),
+                    format_args!("{}", self.enemy_fleeing),
+                    format_args!("{}", self.cowering),
+                    format_args!("{}", self.enemy_cowering)])
     }
 }
 
@@ -518,21 +522,29 @@ impl StressBenchState {
 
     //状态只计首次生效，远程防御按实际挡下的飞行物分类统计。
     pub(crate) fn status_summary(&self) -> String {
-        format!("弓手点燃 {} 次、减速 {} 次，亡灵感染 {} 次　·　远程防御　格挡 {} 次、招架 {} 次、闪避 {} 次",
-            self.fire_starts, self.slow_starts, self.infection_starts, self.flight_blocks, self.flight_parries, self.flight_dodges)
+        lang::trf("client.stress_bench.bows_set_fire_slow_down", &[format_args!("{}", self.fire_starts),
+                    format_args!("{}", self.slow_starts),
+                    format_args!("{}", self.infection_starts),
+                    format_args!("{}", self.flight_blocks),
+                    format_args!("{}", self.flight_parries),
+                    format_args!("{}", self.flight_dodges)])
     }
 
     //光环每次生效只计一次，受益人数和实际生命增量按目标分别累计。
     pub(crate) fn cleric_summary(&self) -> String {
-        format!("己方牧师单体 {} 次，光环 {} 次惠及 {} 人次，共恢复 {:.0} 点　·　敌方牧师单体 {} 次，恢复 {:.0} 点",
-            self.cleric_casts, self.cleric_pulses, self.pulse_recipients, self.life_restored,
-            self.enemy_casts, self.enemy_restored)
+        lang::trf("client.stress_bench.our_own_priest_second_halo", &[format_args!("{}", self.cleric_casts),
+                    format_args!("{}", self.cleric_pulses),
+                    format_args!("{}", self.pulse_recipients),
+                    format_args!("{:.0}", self.life_restored),
+                    format_args!("{}", self.enemy_casts),
+                    format_args!("{:.0}", self.enemy_restored)])
     }
 
     //仅统计已经生效的用药，重伤患者恢复的意志和普通伤员恢复的生命分开记录。
     pub(crate) fn medicine_summary(&self) -> Option<String> {
-        (self.medicines_used > 0).then(|| format!("草药师用药 {} 份　·　恢复 {:.1} 点生命、{:.1} 点意志",
-            self.medicines_used, self.medicine_health, self.medicine_guts))
+        (self.medicines_used > 0).then(|| lang::trf("client.stress_bench.herbal_pharmacist_grandpa_resume_little", &[format_args!("{}", self.medicines_used),
+            format_args!("{:.1}", self.medicine_health),
+            format_args!("{:.1}", self.medicine_guts)]))
     }
 
     //导出与结算面板相同的统计结果。
@@ -542,95 +554,79 @@ impl StressBenchState {
         let (tps_min, tps_max) = self.tps_min_max();
         let medicine = self.medicine_summary().map_or_else(String::new, |line| format!("{line}\n"));
         if self.init.scenario == StressScenario::Battle500v500 {
-            return format!(
-                "=== 石炉 Rust Vulkan 500v500 军团大战压力测试报告 ===\n\
-                 显卡设备: {gpu_name}\n\
-                 地图规模: {0}x{0} 超平坦战场 | 初始兵力: {1} 守军 vs {2} 敌军\n\
-                 守军编制: 骑士 {3} / 步兵 {4} / 弓箭手 {5} / 牧师 {6}\n\
-                 建图耗时: {7:.1} ms | 首次网格上传: {8:.1} ms\n\
-                 压测耗时: {9:.2} 秒 (共 {10} 帧 / {11} 模拟步)\n\
-                 平均 FPS {12:.1} (1% Low {13:.1} | 0.1% Low {fps_01p:.1} | 最低 {14:.1} | 最高 {15:.1} | 平均帧时 {16:.2} ms)\n\
-                 平均 TPS: {17:.1} (最低: {18:.1} | 最高: {19:.1} | 平均模拟耗时: {20:.2} ms / 峰值: {21:.2} ms)\n\
-                 渲染负载: 平均 Draw Call {22:.0} | 平均同屏守军 {23:.0} / 敌军 {24:.0}\n\
-                 守军未倒地 {25} | 倒地 {26} | 敌军剩余 {27}/{2} (歼灭 {28}) | 出招 {29} / 命中 {30} / 治疗 {31} / 防御、战吼和光环 {32}\n\
-                 守军/敌军  {35}\n\
-                 {33}\n{34}\n{medicine}",
-                self.init.map_size_xz,
-                self.init.citizens_spawned,
-                self.init.hostiles_spawned,
-                self.init.knights_spawned,
-                self.init.footmen_spawned,
-                self.init.archers_spawned,
-                self.init.clerics_spawned,
-                self.world_gen_ms,
-                self.mesh_upload_ms,
-                self.elapsed_secs,
-                self.frame_count,
-                self.total_sim_ticks,
-                self.avg_fps(),
-                fps_1p,
-                fps_min,
-                fps_max,
-                self.avg_frame_ms(),
-                self.avg_tps(),
-                tps_min,
-                tps_max,
-                self.avg_sim_ms(),
-                self.sim_ms_max,
-                self.avg_draw_calls(),
-                self.avg_visible_citizens(),
-                self.avg_visible_hostiles(),
-                snap.standing_citizens(),
-                snap.incapacitated_citizens,
-                snap.alive_hostiles,
-                self.hostiles_defeated_events,
-                self.combat_attacks,
-                self.combat_hits,
-                self.combat_heals,
-                self.combat_defenses,
-                self.cleric_summary(),
-                self.status_summary(),
-                snap.panic_summary(),
-            );
+            return lang::trf("client.stress_bench.rusty_vulkan_v500_army_battle", &[format_args!("{gpu_name}"),
+                    format_args!("{}", self.init.map_size_xz),
+                    format_args!("{}", self.init.map_size_xz),
+                    format_args!("{}", self.init.citizens_spawned),
+                    format_args!("{}", self.init.hostiles_spawned),
+                    format_args!("{}", self.init.knights_spawned),
+                    format_args!("{}", self.init.footmen_spawned),
+                    format_args!("{}", self.init.archers_spawned),
+                    format_args!("{}", self.init.clerics_spawned),
+                    format_args!("{:.1}", self.world_gen_ms),
+                    format_args!("{:.1}", self.mesh_upload_ms),
+                    format_args!("{:.2}", self.elapsed_secs),
+                    format_args!("{}", self.frame_count),
+                    format_args!("{}", self.total_sim_ticks),
+                    format_args!("{:.1}", self.avg_fps()),
+                    format_args!("{:.1}", fps_1p),
+                    format_args!("{fps_01p:.1}"),
+                    format_args!("{:.1}", fps_min),
+                    format_args!("{:.1}", fps_max),
+                    format_args!("{:.2}", self.avg_frame_ms()),
+                    format_args!("{:.1}", self.avg_tps()),
+                    format_args!("{:.1}", tps_min),
+                    format_args!("{:.1}", tps_max),
+                    format_args!("{:.2}", self.avg_sim_ms()),
+                    format_args!("{:.2}", self.sim_ms_max),
+                    format_args!("{:.0}", self.avg_draw_calls()),
+                    format_args!("{:.0}", self.avg_visible_citizens()),
+                    format_args!("{:.0}", self.avg_visible_hostiles()),
+                    format_args!("{}", snap.standing_citizens()),
+                    format_args!("{}", snap.incapacitated_citizens),
+                    format_args!("{}", snap.alive_hostiles),
+                    format_args!("{}", self.init.hostiles_spawned),
+                    format_args!("{}", self.hostiles_defeated_events),
+                    format_args!("{}", self.combat_attacks),
+                    format_args!("{}", self.combat_hits),
+                    format_args!("{}", self.combat_heals),
+                    format_args!("{}", self.combat_defenses),
+                    format_args!("{}", snap.panic_summary()),
+                    format_args!("{}", self.cleric_summary()),
+                    format_args!("{}", self.status_summary()),
+                    format_args!("{medicine}")]);
         }
-        format!(
-            "=== 石炉 Rust Vulkan 500 人超平坦压力测试报告 ===\n\
-             显卡设备: {gpu_name}\n\
-             地图规模: {0}x{0} 超平坦草原 | 居民总数: {1} 人\n\
-             建图耗时: {2:.1} ms | 首次网格上传: {3:.1} ms\n\
-             压测耗时: {4:.2} 秒 (共 {5} 帧 / {6} 模拟步)\n\
-             平均 FPS {7:.1} (1% Low {8:.1} | 0.1% Low {fps_01p:.1} | 最低 {9:.1} | 最高 {10:.1} | 平均帧时 {11:.2} ms)\n\
-             平均 TPS: {12:.1} (最低: {13:.1} | 最高: {14:.1} | 平均模拟耗时: {15:.2} ms / 峰值: {16:.2} ms)\n\
-             渲染负载: 平均 Draw Call {17:.0} | 平均同屏居民 {18:.0}\n\
-             三线产出: 采集完成 {19} 处 | 翻耕 {20} 格 / 播种 {21} 格 / 收获 {22} 株 | 建筑砌筑 {23}/{24} 块 (竣工 {25}/{26} 座) | 入库搬运 {27} 件\n{medicine}",
-            self.init.map_size_xz,
-            snap.total_citizens,
-            self.world_gen_ms,
-            self.mesh_upload_ms,
-            self.elapsed_secs,
-            self.frame_count,
-            self.total_sim_ticks,
-            self.avg_fps(),
-            fps_1p,
-            fps_min,
-            fps_max,
-            self.avg_frame_ms(),
-            self.avg_tps(),
-            tps_min,
-            tps_max,
-            self.avg_sim_ms(),
-            self.sim_ms_max,
-            self.avg_draw_calls(),
-            self.avg_visible_citizens(),
-            self.harvest_completed_events,
-            snap.farm_tilled_or_more,
-            snap.farm_planted_or_mature,
-            self.farm_harvested_events,
-            snap.build_voxels_placed,
-            snap.build_voxels_total,
-            snap.buildings_completed,
-            snap.buildings_total,
-            self.items_delivered_events,
-        )
+        lang::trf("client.stress_bench.stonehearth_rust_vulkan_super_flat", &[format_args!("{gpu_name}"),
+                format_args!("{}", self.init.map_size_xz),
+                format_args!("{}", self.init.map_size_xz),
+                format_args!("{}", snap.total_citizens),
+                format_args!("{:.1}", self.world_gen_ms),
+                format_args!("{:.1}", self.mesh_upload_ms),
+                format_args!("{:.2}", self.elapsed_secs),
+                format_args!("{}", self.frame_count),
+                format_args!("{}", self.total_sim_ticks),
+                format_args!("{:.1}", self.avg_fps()),
+                format_args!("{:.1}", fps_1p),
+                format_args!("{fps_01p:.1}"),
+                format_args!("{:.1}", fps_min),
+                format_args!("{:.1}", fps_max),
+                format_args!("{:.2}", self.avg_frame_ms()),
+                format_args!("{:.1}", self.avg_tps()),
+                format_args!("{:.1}", tps_min),
+                format_args!("{:.1}", tps_max),
+                format_args!("{:.2}", self.avg_sim_ms()),
+                format_args!("{:.2}", self.sim_ms_max),
+                format_args!("{:.0}", self.avg_draw_calls()),
+                format_args!("{:.0}", self.avg_visible_citizens()),
+                format_args!("{}", self.harvest_completed_events),
+                format_args!("{}", snap.farm_tilled_or_more),
+                format_args!("{}", snap.farm_planted_or_mature),
+                format_args!("{}", self.farm_harvested_events),
+                format_args!("{}", snap.build_voxels_placed),
+                format_args!("{}", snap.build_voxels_total),
+                format_args!("{}", snap.buildings_completed),
+                format_args!("{}", snap.buildings_total),
+                format_args!("{}", self.items_delivered_events),
+                format_args!("{medicine}")])
     }
 }

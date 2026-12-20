@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
@@ -77,14 +78,14 @@ impl Rules {
         let mut rules: Self = reader.registry.definition(reader.vfs, "sh_core:amberstone")?;
         //氏族分别传授石匠与织工的手艺，两个节点在同一轮交谈结束时结算。
         let story = gm.campaigns.iter().find(|c| c.key == "amberstone")
-            .ok_or_else(|| AssetError::Definition("缺少琥珀石村战役".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.without_amberstone").into()))?;
         rules.load_dispatches(reader, story, jobs, thoughts)?;
         for key in ["40_grant_recipes_mason", "40_grant_recipes_weaver"] {
             let node = story.encounter(key)
-                .ok_or_else(|| AssetError::Definition(format!("琥珀石村缺少配方传授节点 {key}")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.amber_stone_s_missing_recipe", &[format_args!("{key}")])))?;
             rules.shared_recipes.extend(super::recipes::recipe_grants(&node["unlock_recipe_info"], key)?);
         }
-        let invalid = |field: &str| AssetError::Definition(format!("sh_core:amberstone 的 {field} 无效"));
+        let invalid = |field: &str| AssetError::Definition(lang::trf("assets.vanilla.sh_core_amberstone_s_invalid", &[format_args!("{field}")]));
         let (mask, extra) = materials.query_mask(&rules.vegetable_tags)
             .ok_or_else(|| invalid(&rules.vegetable_tags))?;
         rules.vegetable_baskets = reader.resources.items.iter().map(|item| {
@@ -102,12 +103,12 @@ impl Rules {
                 match item {
                     Supply::Item { key, label, count } => {
                         if key.trim().is_empty() || label.trim().is_empty() || *count == 0 {
-                            return Err(invalid(&format!("{name} 的物品 {key}")));
+                            return Err(invalid(&lang::trf("assets.vanilla.items", &[format_args!("{name}"), format_args!("{key}")])));
                         }
                     }
                     Supply::Vegetables { count } => {
                         if *count == 0 || !rules.vegetable_baskets.contains(&true) {
-                            return Err(invalid(&format!("{name} 的菜篮数量或材料条件")));
+                            return Err(invalid(&lang::trf("assets.vanilla.number_food_baskets_material_conditions", &[format_args!("{name}")])));
                         }
                     }
                 }
@@ -116,7 +117,7 @@ impl Rules {
         for (kingdom, p) in &rules.partnerships {
             for key in p.borrow.iter().chain([&p.recipe_mission, &p.workshop_mission]) {
                 if !rules.dispatches.contains_key(key) {
-                    return Err(invalid(&format!("{kingdom} 缺少外派任务 {key}")));
+                    return Err(invalid(&lang::trf("assets.vanilla.lack_field_missions", &[format_args!("{kingdom}"), format_args!("{key}")])));
                 }
             }
             for order in [&p.relief, &p.bandages, &p.rescue] {
@@ -124,7 +125,7 @@ impl Rules {
                     Supply::Item { key, label, count } => reader.resources.find(key).is_none() || label.is_empty() || *count == 0,
                     Supply::Vegetables { count } => *count == 0,
                 }) {
-                    return Err(invalid(&format!("{kingdom} 交付任务 {}", order.title)));
+                    return Err(invalid(&lang::trf("assets.vanilla.mandate_delivery", &[format_args!("{kingdom}"), format_args!("{}", order.title)])));
                 }
             }
         }

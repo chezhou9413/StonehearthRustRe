@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
@@ -497,7 +498,7 @@ pub(crate) fn encode_packet<T: Serialize>(pkt: &T) -> std::io::Result<Vec<u8>> {
     }
     let len = frame.len() - 4;
     if len > MAX_PACKET_BYTES {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("网络帧过大，{len} 字节")));
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, lang::trf("net.protocol.s_too_big_network_bytes", &[format_args!("{len}")])));
     }
     frame[..4].copy_from_slice(&(len as u32).to_le_bytes());
     Ok(frame)
@@ -518,7 +519,7 @@ pub fn read_packet<T: for<'de> Deserialize<'de>>(stream: &mut TcpStream) -> std:
     if total_len == 0 || total_len > MAX_PACKET_BYTES {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("异常网络包长度: {total_len}"),
+            lang::trf("net.protocol.anomalous_network_package_length", &[format_args!("{total_len}")]),
         ));
     }
     let mut buf = vec![0u8; total_len];
@@ -532,7 +533,7 @@ pub fn read_packet<T: for<'de> Deserialize<'de>>(stream: &mut TcpStream) -> std:
         if out.len() as u64 > MAX_DECOMPRESSED_BYTES {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                "解压后网络帧超出安全上限",
+                lang::tr("net.protocol.decompression_frame_above_security_limit"),
             ));
         }
         out

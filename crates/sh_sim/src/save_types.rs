@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod changes;
 
 pub use changes::WorldDomainDelta;
@@ -85,20 +86,20 @@ impl GameWorld {
     //一次接管完整实体列表，只重建可由地图和实体推导的索引。
     pub fn apply_domain_snapshot(&mut self, snap: WorldDomainSnapshot) -> Result<(), &'static str> {
         if snap.mod_components.honors.iter().any(|(&id, r)| !self.valid_title_record(id, r)) {
-            return Err("居民或装备称号与当前定义不匹配");
+            return Err(lang::tr("sim.save_types.hearthlings_equipment_titles_do_match"));
         }
-        if snap.furniture.iter().any(|f| !f.valid_pipe(self)) { return Err("设施快照中的管路或存水无效"); }
-        if snap.furniture.iter().any(|f| !f.valid_extensions(self)) { return Err("设施快照中的伸缩方向或长度无效"); }
+        if snap.furniture.iter().any(|f| !f.valid_pipe(self)) { return Err(lang::tr("sim.save_types.ineffective_pipe_water_storage_facility")); }
+        if snap.furniture.iter().any(|f| !f.valid_extensions(self)) { return Err(lang::tr("sim.save_types.invalidation_direction_length_facility_snapshots")); }
         if snap.furniture.iter().any(|f| !f.valid_planter(self) || !f.valid_activity(self)) {
-            return Err("设施快照中的盆栽、库存或工作进度无效");
+            return Err(lang::tr("sim.save_types.ineffective_plant_inventory_work_schedule"));
         }
         if snap.farm_zones.iter().any(|z| !z.valid_bounds(self)) {
-            return Err("农田快照引用了无效布局或区域");
+            return Err(lang::tr("sim.save_types.agricultural_snapshots_cite_invalid_layouts"));
         }
         let slots = self.resources.building_materials().len();
         if snap.buildings.iter().any(|s| s.voxels.iter().any(|v| v.mat.slot() >= slots)
             || s.design.as_ref().is_some_and(|d| !d.valid_materials(slots))) {
-            return Err("建筑快照引用了未登记的建材");
+            return Err(lang::tr("sim.save_types.building_snapshot_quotes_unregistered_building"));
         }
         for id in snap.known_ores { self.reveal_ore(id)?; }
         self.water_work = Default::default();

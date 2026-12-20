@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{GameWorld, HOUR, JobId, P_BUNNY_ENVOY};
 use crate::campaigns::TitanGaryStage;
 use crate::campaigns_titan::{MONUMENT, TitanWorkshop};
@@ -23,8 +24,8 @@ impl GameWorld {
         let p = &self.towns[owner as usize].story.amberstone_progress;
         if p.stage == 10 && p.reputation >= 6 && self.sim_time >= p.next_thanks {
             if p.next_thanks > 0.0 && self.dialog_bulletin(owner, THANKS).is_none() {
-                self.offer_clan_gift(owner, THANKS, "10_recurring_thanks_dialog", "来自琥珀石的心意",
-                    "长老们托我向镇上的朋友问好。收下这份礼物吧，感谢你们为氏族做的一切。");
+                self.offer_clan_gift(owner, THANKS, "10_recurring_thanks_dialog", "i18n(sim.campaigns_quests.heart_amberstone)",
+                    "i18n(sim.campaigns_quests.elders_asked_me_say_hello)");
             }
             self.towns[owner as usize].story.amberstone_progress.next_thanks = self.sim_time + (36.0 + self.next_rand_f32() * 36.0) * HOUR;
         }
@@ -111,8 +112,8 @@ impl GameWorld {
                 allocated_min: 1, allocated_max: 1, mind_min: 6, mind_max: 7,
                 body_min: 4, body_max: 4, spirit_min: 6, spirit_max: 7,
             };
-            self.offer_clan_gift(owner, 239, "57_bun_geomancer_starter_kit", "地术师的行囊", "新来的地术师带来了一套地术材料，请收好。");
-            self.add_rabbit_ally(owner, "琥珀·岩心", JobId::Geomancer, 5, limits)
+            self.offer_clan_gift(owner, 239, "57_bun_geomancer_starter_kit", "i18n(sim.campaigns_quests.galleries_geologist)", "i18n(sim.campaigns_quests.new_geologist_brought_piece_geotechnical)");
+            self.add_rabbit_ally(owner, "i18n(sim.campaigns_quests.amber_rock_core)", JobId::Geomancer, 5, limits)
         } else {
             let limits = AttrDistribution {
                 allocated_min: 4, allocated_max: 8, mind_min: 2, mind_max: 7,
@@ -121,6 +122,6 @@ impl GameWorld {
             self.add_rabbit_ally(owner, "", JobId::Worker, 1, limits)
         };
         self.refresh_town_caps(owner);
-        self.clan_note(owner, "新的兔人居民", &format!("{person}加入了城镇。"), P_BUNNY_ENVOY);
+        self.clan_note(owner, "i18n(sim.campaigns_quests.new_hare_resident)", &lang::message("sim.campaigns_quests.joined_town", &[format_args!("{person}")]), P_BUNNY_ENVOY);
     }
 }

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::borrow::Cow;
 
 use sh_assets::{AssetDatabase, defs::ResourceCatalog};
@@ -31,7 +32,7 @@ fn artwork(subject: TalkSubject, resources: &ResourceCatalog) -> Cow<'_, str> {
         TalkSubject::Cult => "cult",
         TalkSubject::RabbitStatue => return "stonehearth/entities/rabbit/rabbit_statue/rabbit_statue_01.qb".into(),
         TalkSubject::Hestia(index) => {
-            let topic = &resources.vanilla.as_ref().expect("话题需要来访定义").hestia.subjects[index as usize];
+            let topic = &resources.vanilla.as_ref().expect_text("client.world_overlays.subject_needs_visit_definition").hestia.subjects[index as usize];
             return Cow::Borrowed(&topic.art);
         }
     };

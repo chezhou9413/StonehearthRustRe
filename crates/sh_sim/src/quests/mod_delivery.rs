@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use sh_assets::i18n::resolve_text;
 use super::{ActiveQuest, GameWorld, QuestObjective, QuestRequirement, QuestRequirementKind, QuestReward};
 
@@ -118,11 +119,11 @@ impl GameWorld {
         }
         let mut items: Vec<_> = d.rewards.iter().map(|&(item, count)| (self.resources.get(item).uri.clone(), count.into())).collect();
         let mut rewards = Vec::new();
-        if d.recruit { rewards.push("新居民 × 1".into()); }
-        if d.gold != 0 { rewards.push(format!("{} 金币", d.gold)); }
+        if d.recruit { rewards.push("i18n(sim.quests.new_hearthlings)".into()); }
+        if d.gold != 0 { rewards.push(lang::message("sim.quests.gold", &[format_args!("{}", d.gold)])); }
         for &(item, count) in &d.rewards { rewards.push(format!("{} × {count}", self.resources.get(item).display_name)); }
         if let Some(g) = guest {
-            let unique = resources.find(&g.reward).expect("访客回礼已校验");
+            let unique = resources.find(&g.reward).expect_text("sim.quests.visitor_s_gift_verified");
             let mut gifts = Vec::new();
             if d.guest_gifts.is_empty() { gifts.push((unique, 1)); }
             for group in &d.guest_gifts {
@@ -147,7 +148,7 @@ impl GameWorld {
             objective: QuestObjective::Deliver {
                 requirements, deadline_hours: d.deadline_hours.map(f32::from), elapsed_hours: 0.0,
             },
-            reward: QuestReward { gold: d.gold, items, talisman_job: None, summary: rewards.join("、") },
+            reward: QuestReward { gold: d.gold, items, talisman_job: None, summary: rewards.join(lang::tr("ui.common.list_separator")) },
             can_abandon: true, bulletin_id: None,
         };
         self.town_mut(owner).story.gm.arrivals.remove(key);
@@ -169,9 +170,12 @@ impl GameWorld {
         q.objective = QuestObjective::DispatchSelection { mission };
         q.can_abandon = false;
         let [lo, hi] = task.hours;
-        let job = crate::JobId::by_alias(&self.resources, task.seat.job.as_deref().unwrap()).expect("已校验派遣职业");
-        q.description = format!("请选派一名 {} 级以上的{}，外出研修 {lo} 至 {hi} 小时。", task.seat.job_level, job.localized_label());
-        q.reward.summary = format!("返乡后获得 {} 点经验", task.xp);
+        let job = crate::JobId::by_alias(&self.resources, task.seat.job.as_deref().unwrap()).expect_text("sim.quests.qualified_job_assignment");
+        q.description = lang::message("sim.quests.please_choose_one_above_level", &[format_args!("{}", task.seat.job_level),
+            format_args!("{}", job.localized_label()),
+            format_args!("{lo}"),
+            format_args!("{hi}")]);
+        q.reward.summary = lang::message("sim.quests.getting_back_home_just_little", &[format_args!("{}", task.xp)]);
         if let Some(b) = self.bulletins.iter_mut().find(|b| b.quest_id == Some(q.id)) {
             b.message = q.description.clone();
         }
@@ -188,7 +192,7 @@ impl GameWorld {
         if let Some(handler) = next { self.mod_state.stories.push((owner, handler.clone())); }
         if completed {
             if let Some([old, new]) = d.upgrade {
-                let id = self.trial_monument(owner, &self.resources.get(old).uri).expect("交付已核实目标设施").id;
+                let id = self.trial_monument(owner, &self.resources.get(old).uri).expect_text("sim.quests.delivery_verified_target_facilities").id;
                 let f = self.furniture.iter_mut().find(|item| item.id == id).unwrap();
                 let item = self.resources.get(new);
                 f.sync_occupancy(&mut self.terrain, &self.resources, false);

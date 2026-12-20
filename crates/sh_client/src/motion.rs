@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 use sh_sim::{AnimState, Citizen, CitizenTask, CraftOrder, GameWorld, HeldTool, HostileUnit, JobId};
 use sh_sim::nav::FastIdMap;
@@ -98,7 +99,7 @@ impl Pose {
 
     //行走的访客和庆典嘉宾都有独立的朝向与动作时钟。
     pub fn guest(guest: &sh_sim::campaigns_visitors::VisitorPose<'_>) -> Self {
-        Self::moving(guest.position, guest.yaw.expect("移动来宾需要朝向"), guest.time, guest.moving)
+        Self::moving(guest.position, guest.yaw.expect_text("client.motion.moving_guests_need_direction"), guest.time, guest.moving)
     }
 
     //避险沿用移动时钟，攻击从起手开始计时。
@@ -118,8 +119,8 @@ impl Pose {
     //狗头人的弓借用人形普通射击，武器指定的出箭帧更早。拉弓与收势分别映射，模型和声音共用剪辑时间。
     pub(crate) fn align_bow(mut self, m: &HostileUnit, world: &GameWorld) -> Self {
         if self.anim_state != AnimState::BowShot { return self; }
-        let data = world.resources.vanilla.as_ref().expect("射击动作需要职业表");
-        let weapon = m.ranged(data).expect("射击动作需要远程主手");
+        let data = world.resources.vanilla.as_ref().expect_text("client.motion.shooting_actions_require_career_chart");
+        let weapon = m.ranged(data).expect_text("client.motion.shooting_requires_remote_lead");
         let shot = weapon.action(m.id, m.swing_count);
         let release = data.constants.archery.normal.release[0];
         let end = shot.clip.end;

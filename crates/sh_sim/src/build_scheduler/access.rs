@@ -234,17 +234,17 @@ pub(super) fn pick(world: &mut GameWorld, index: usize, who: u32, feet: IVec3,
     if site.plan.no_access.as_ref().is_some_and(|prev|
         world.tick_count.saturating_sub(prev.tick) < 10 && prev.revision == revision && prev.region == region
             && prev.kind == kind && prev.targets == targets) {
-        sh_assets::profile::count("复用通道无解结果", 1);
+        sh_assets::profile::count("sim.build_scheduler.reuse_channel_unsolved", 1);
         return None;
     }
     let access = Access::new(world, site, feet);
-    sh_assets::profile::count("施工通道规划", 1);
+    sh_assets::profile::count("sim.build_scheduler.construction_corridor_planning", 1);
     let Some((col, goals)) = access.approach(targets, kind) else {
-        sh_assets::profile::count("通道无解", 1);
+        sh_assets::profile::count("sim.build_scheduler.s_way_out", 1);
         sh_assets::profile::count(match kind {
-            Target::Foundation => "地基通道无解",
-            Target::Voxel => "砌筑通道无解",
-            Target::Fixture => "配件通道无解",
+            Target::Foundation => "sim.build_scheduler.ground_based_tunnel_unsolved",
+            Target::Voxel => "sim.build_scheduler.s_impossible_build_tunnel",
+            Target::Fixture => "sim.build_scheduler.s_nothing_left_do_fittings",
         }, 1);
         world.buildings[index].plan.no_access = Some(NoAccess {
             tick: world.tick_count, revision, region, kind, targets: targets.to_vec(),

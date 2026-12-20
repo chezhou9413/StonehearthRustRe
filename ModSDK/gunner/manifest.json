@@ -1,10 +1,10 @@
 {
   "info": {
-    "name": "铜翼哨队 · 枪手",
+    "name": "i18n(gunner:info.name)",
     "namespace": "gunner",
     "version": 1,
     "author": "StonehearthRustRe",
-    "description": "让二级步兵凭铜雀手铳转职为枪手。铁匠可以打造四件火器，枪手拥有专属制服、射击动作、战绩面板与凝神战技。",
+    "description": "i18n(gunner:info.description)",
     "dependencies": [
       "sh_core"
     ]

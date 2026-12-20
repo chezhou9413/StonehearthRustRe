@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use std::cell::OnceCell;
 
@@ -182,7 +183,7 @@ pub(super) fn draw_toolbar(
                 .push_id("roster_search_input", |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut view.query)
-                            .hint_text("检索姓名、职业或当前工作...")
+                            .hint_text(lang::tr("ui.jobs.retrieving_name_occupation_current_job"))
                             .desired_width(search_w),
                     )
                 })
@@ -194,11 +195,11 @@ pub(super) fn draw_toolbar(
             let has_filter = !view.query.is_empty() || view.idle_only;
             let clear = ui
                 .add_enabled_ui(has_filter, |ui| {
-                    skin_button_variant(ui, tex, assets, "清空", vec2(64.0, 30.0), SkinButtonStyle::Metal)
+                    skin_button_variant(ui, tex, assets, lang::tr("ui.jobs.clear"), vec2(64.0, 30.0), SkinButtonStyle::Metal)
                 })
                 .inner
-                .on_hover_text("清空检索词与空闲筛选")
-                .on_disabled_hover_text("当前未启用检索或筛选");
+                .on_hover_text(lang::tr("ui.jobs.empty_search_words_free_filters"))
+                .on_disabled_hover_text(lang::tr("ui.jobs.search_filter_currently_enabled"));
             if clear.clicked() {
                 view.query.clear();
                 view.idle_only = false;
@@ -206,8 +207,8 @@ pub(super) fn draw_toolbar(
                 actions.clicked_ui = true;
             }
             let idle_style = if view.idle_only { SkinButtonStyle::Gold } else { SkinButtonStyle::Metal };
-            let idle_btn = skin_button_variant(ui, tex, assets, "仅看空闲/待命", vec2(144.0, 30.0), idle_style)
-                .on_hover_text(format!("仅显示当前空闲或待命的本城居民（当前 {idle_count} 人）"));
+            let idle_btn = skin_button_variant(ui, tex, assets, lang::tr("ui.jobs.just_watch_free_stand"), vec2(144.0, 30.0), idle_style)
+                .on_hover_text(lang::trf("ui.jobs.show_only_those_hearthlings_city", &[format_args!("{idle_count}")]));
             if idle_btn.clicked() {
                 view.idle_only = !view.idle_only;
                 changed = true;

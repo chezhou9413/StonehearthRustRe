@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use glam::{IVec2, IVec3, Vec3};
@@ -131,8 +132,8 @@ impl OutskirtsSearch {
     //所有候选都必须与营地相连。分步搜索期间居民和建筑可能移动，真正入场前复查安全距离。
     fn sample(&mut self, world: &mut GameWorld, owner: u8, [near, far]: [i32; 2], spread: i32, steps: u32,
         accepts: impl Fn(&GameWorld, IVec3, u32) -> bool) -> Option<IVec3> {
-        let _timing = sh_assets::profile::system("城外编队选址");
-        let data = world.resources.vanilla.as_ref().expect("来袭选址需要视距");
+        let _timing = sh_assets::profile::system("sim.encounter_ground.team_site_outside_city");
+        let data = world.resources.vanilla.as_ref().expect_text("sim.encounter_ground.need_distance_attack_site");
         let clearance = spread + data.tribute.orders.sight_radius.ceil() as i32;
         let near = near.max(clearance);
         let first = self.strips.is_empty() && self.visible.is_none();

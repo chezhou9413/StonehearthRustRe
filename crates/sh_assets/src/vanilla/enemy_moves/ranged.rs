@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -41,7 +42,7 @@ impl EnemyRanged {
         let data = &doc["entity_data"];
         let Some(list) = data["stonehearth:combat:ranged_attacks"].as_array() else { return Ok(None) };
         let weapon = &data["stonehearth:combat:weapon_data"];
-        let invalid = || AssetError::Definition(format!("{uri} 的远程攻击参数或动作无效"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.invalid_long_range_attack_parameters", &[format_args!("{uri}")]));
         let number = |v: &Value| v.as_f64().map(|n| n as f32).filter(|n| n.is_finite() && *n >= 0.0).ok_or_else(invalid);
         if weapon.get("projectile_speed").is_none() { return Ok(None); }
         let mut actions = Vec::new();
@@ -58,7 +59,7 @@ impl EnemyRanged {
                 "archer_1h_shoot" => ("humans", ShotMotion::Bow),
                 "combat_1h_forehand" => ("corruption/corrupt_hearthling", ShotMotion::Forehand),
                 "combat_1h_backhand" => ("corruption/corrupt_hearthling", ShotMotion::Backhand),
-                _ => return Err(AssetError::Definition(format!("{uri} 的远程效果 {effect} 未登记"))),
+                _ => return Err(AssetError::Definition(lang::trf("assets.vanilla.remote_effects_unregistered", &[format_args!("{uri}"), format_args!("{effect}")]))),
             };
             let path = format!("stonehearth/data/rigs/entities/{folder}/effects/{effect}.json");
             let effect = registry.load_merged_json(vfs, &path)?;
@@ -77,7 +78,7 @@ impl EnemyRanged {
         let flight = if let Some(key) = projectile {
             let entity = registry.load_merged_json(vfs, key)?;
             if !entity["components"]["stonehearth:projectile"].is_object() {
-                return Err(AssetError::Definition(format!("{uri} 指向的 {key} 不是飞行实体")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.pointed_flying_entity", &[format_args!("{uri}"), format_args!("{key}")])));
             }
             FlightSpec::with_kind(weapon, uri, ProjectileKind::Enemy(action_id(key)))?
         } else {

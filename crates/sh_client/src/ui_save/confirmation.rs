@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 
 //待二次确认的存档槽操作类型。
@@ -22,9 +23,9 @@ pub(super) fn confirm(
     actions: &mut UiActions,
 ) -> bool {
     let (confirm_label, prompt) = match operation {
-        ConfirmSlot::Overwrite => ("确认覆盖", format!("将覆盖“{}”，原存档不可恢复", meta.slot_id)),
-        ConfirmSlot::Delete => ("确认删除", format!("将删除“{}”，此操作不可恢复", meta.slot_id)),
-        ConfirmSlot::Load => ("确认读取", format!("读取“{}”将丢失未保存的进度", meta.slot_id)),
+        ConfirmSlot::Overwrite => (lang::tr("ui.save.confirm_overwrite"), lang::trf("ui.save.overwrite_original_save_will_lost", &[format_args!("{}", meta.slot_id)])),
+        ConfirmSlot::Delete => (lang::tr("ui.save.confirm_deletion"), lang::trf("ui.save.delete_cannot_undone", &[format_args!("{}", meta.slot_id)])),
+        ConfirmSlot::Load => (lang::tr("ui.save.confirm_load"), lang::trf("ui.save.loading_will_discard_unsaved_progress", &[format_args!("{}", meta.slot_id)])),
     };
 
     let button_w = 112.0;
@@ -57,7 +58,7 @@ pub(super) fn confirm(
     });
 
     let confirm_clicked = sh_flat_button(ui, ctx, tex, assets, confirm_r, confirm_label, 13.5, 0.85, true).clicked();
-    let cancel_clicked = sh_flat_button(ui, ctx, tex, assets, cancel_r, "取消", 13.5, 0.85, true).clicked();
+    let cancel_clicked = sh_flat_button(ui, ctx, tex, assets, cancel_r, lang::tr("ui.save.cancel"), 13.5, 0.85, true).clicked();
 
     if confirm_clicked {
         state.save_confirmation = None;

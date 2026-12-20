@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::{AssetError, EnemyAttack, JobClip, MeleeAction, MeleeMotion, ModRegistry, ModVfs, Result, Value};
 use crate::vanilla::jobs::action_id;
 
@@ -19,7 +20,7 @@ impl AttackRig {
     //按实际实体读取臂展、动作表及其继承的资源目录。
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, entity: &str) -> Result<Self> {
         let doc = registry.load_merged_json(vfs, entity)?;
-        let invalid = |field: &str| AssetError::Definition(format!("怪物实体 {entity} 的 {field} 无效"));
+        let invalid = |field: &str| AssetError::Definition(lang::trf("assets.vanilla.monster_entity_s_invalid", &[format_args!("{entity}"), format_args!("{field}")]));
         let info = &doc["components"]["render_info"];
         let path = registry.resolve_uri(info["animation_table"].as_str().ok_or_else(|| invalid("animation_table"))?, "")?;
         let table = registry.entity_json_path_in(vfs, &path).into_owned();
@@ -59,7 +60,7 @@ impl AttackRig {
         let effect = registry.load_merged_json(vfs, &path)?;
         let clip = JobClip::from_animation_root(vfs, registry, &self.animations, &effect)?;
         if action.contact > clip.end {
-            return Err(AssetError::Definition(format!("{path} 的接触帧超出动画长度")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.frame_contact_exceeds_length_animation", &[format_args!("{path}")])));
         }
         let voiced = effect["tracks"].as_object().is_some_and(|tracks| {
             tracks.values().any(|track| track["type"] == "sound_effect")

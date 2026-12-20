@@ -1,46 +1,47 @@
+use crate::i18n as lang;
 use std::path::PathBuf;
 use thiserror::Error;
 
 // 资产与 Mod 加载阶段的统一错误类型
 #[derive(Debug, Error)]
 pub enum AssetError {
-    #[error("玩法定义加载失败，{0}")]
+    #[error("{}", lang::trf("assets.error.play_definition_load_failed", &[format_args!("{}", .0)]))]
     Definition(String),
-    #[error("挂载外部资源失败，{0}")]
+    #[error("{}", lang::trf("assets.error.failed_mount_external_resources", &[format_args!("{}", .0)]))]
     Mount(String),
-    #[error("事件节点的编号、前置关系或选项引用无效: {0}")]
+    #[error("{}", lang::trf("assets.error.invalid_event_node_prerelation_option", &[format_args!("{}", .0)]))]
     InvalidEvent(String),
-    #[error("IO 错误 ({path}): {source}")]
+    #[error("{}", lang::trf("assets.error.io_error", &[format_args!("{}", .path.display()), format_args!("{}", .source)]))]
     Io {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
 
-    #[error("读取 ZIP 归档失败 ({archive}): {source}")]
+    #[error("{}", lang::trf("assets.error.failed_read_zip_archive", &[format_args!("{}", .archive.display()), format_args!("{}", .source)]))]
     Zip {
         archive: PathBuf,
         #[source]
         source: zip::result::ZipError,
     },
 
-    #[error("JSON 解析失败 ({uri}): {source}")]
+    #[error("{}", lang::trf("assets.error.json_parsing_failed", &[format_args!("{}", .uri), format_args!("{}", .source)]))]
     Json {
         uri: String,
         #[source]
         source: serde_json::Error,
     },
 
-    #[error("未找到资产路径: {0}")]
+    #[error("{}", lang::trf("assets.error.asset_path_found", &[format_args!("{}", .0)]))]
     NotFound(String),
 
-    #[error("无效的 Mod 目录: {0}")]
+    #[error("{}", lang::trf("assets.error.invalid_mod_directory", &[format_args!("{}", .0.display())]))]
     InvalidModsDir(PathBuf),
 
-    #[error("无效的 QB 模型数据 ({path}): {reason}")]
+    #[error("{}", lang::trf("assets.error.invalid_qb_model_data", &[format_args!("{}", .path), format_args!("{}", .reason)]))]
     InvalidQb { path: String, reason: String },
 
-    #[error("无效的颜色字符串: {0}")]
+    #[error("{}", lang::trf("assets.error.invalid_colour_string", &[format_args!("{}", .0)]))]
     InvalidColor(String),
 }
 

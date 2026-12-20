@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 
 use glam::IVec3;
@@ -61,18 +62,18 @@ impl GameCursors {
                 name => format!("stonehearth/data/cursors/{name}.cur"),
             };
             let bytes = assets.read_media(&path)
-                .map_err(|err| format!("读取光标 {path} 失败: {err}"))?;
+                .map_err(|err| lang::trf("client.app.read_cursor_failed", &[format_args!("{path}"), format_args!("{err}")]))?;
             if bytes.len() < 22 || bytes[..6] != [0, 0, 2, 0, 1, 0] {
-                return Err(format!("光标 {path} 的 CUR 目录无效"));
+                return Err(lang::trf("client.app.cursor_invalid_cur_directory", &[format_args!("{path}")]));
             }
             let x = u16::from_le_bytes([bytes[10], bytes[11]]);
             let y = u16::from_le_bytes([bytes[12], bytes[13]]);
             let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Ico)
-                .map_err(|err| format!("解码光标 {path} 失败: {err}"))?
+                .map_err(|err| lang::trf("client.app.decoding_cursor_failed", &[format_args!("{path}"), format_args!("{err}")]))?
                 .into_rgba8();
             let (w, h) = img.dimensions();
             let source = CustomCursor::from_rgba(img.into_raw(), w as u16, h as u16, x, y)
-                .map_err(|err| format!("创建光标 {path} 失败: {err}"))?;
+                .map_err(|err| lang::trf("client.app.create_cursor_failed", &[format_args!("{path}"), format_args!("{err}")]))?;
             cursors.insert(key, event_loop.create_custom_cursor(source));
         }
         Ok(Self {

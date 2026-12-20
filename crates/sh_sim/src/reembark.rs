@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod archive;
 pub use archive::{crew_saved, list_reembark_crews, reembark_dir, store_crew};
 mod cargo;
@@ -116,17 +117,17 @@ impl GameWorld {
 
 //选择窗口和最终出发共用城镇等级、邀请时间与对话进度。
 pub fn departure_town(world: &GameWorld, owner: u8) -> Result<&crate::ConnectedPlayer, String> {
-    let town = world.players.iter().find(|p| p.player_id == owner).ok_or("找不到出发城镇")?;
+    let town = world.players.iter().find(|p| p.player_id == owner).ok_or(lang::tr("sim.reembark.i_t_find_town"))?;
     let cur_tier = if owner == 0 { world.town_progression.tier } else { town.town_tier };
     if cur_tier < 3 && !world.kingdom_profile(owner).is_some_and(|k| k.travel_stall.is_some()) {
-        return Err("需要达到 3 级神殿城镇才可组建再出发远征队".into());
+        return Err(lang::tr("sim.reembark.we_need_get_level_temple").into());
     }
-    let wait = world.reembark_wait(owner).ok_or("尚未收到再出发邀请")?;
+    let wait = world.reembark_wait(owner).ok_or(lang::tr("sim.reembark.further_invitations_leave_have_received"))?;
     if wait > 0.0 {
-        return Err(format!("距离再出发邀请还有 {wait:.1} 个游戏小时"));
+        return Err(lang::trf("sim.reembark.we_ll_have_wait_until", &[format_args!("{wait:.1}")]));
     }
     if !world.town(owner).town_progression.reembark_met_mer || world.reembark_notice(owner).is_none() {
-        return Err("请先回应梅尔的来访".into());
+        return Err(lang::tr("sim.reembark.please_respond_mel_s_visit").into());
     }
     Ok(town)
 }
@@ -148,16 +149,16 @@ fn assemble_crew(
 ) -> Result<ReEmbarkCrew, String> {
     let town = departure_town(world, owner)?;
     if selected_citizen_ids.is_empty() || selected_citizen_ids.len() > CREW_LIMIT {
-        return Err("请选择一至三名居民".into());
+        return Err(lang::tr("sim.reembark.please_choose_one_three_hearthlings").into());
     }
     let mut chosen = Vec::new();
     let mut seen = HashSet::new();
     for &cid in selected_citizen_ids {
         if !seen.insert(cid) {
-            return Err("同一名居民只能选择一次".into());
+            return Err(lang::tr("sim.reembark.same_resident_only_choose_once").into());
         }
         let citizen = world.citizens.iter().find(|c| c.id == cid && can_depart(world, owner, c))
-            .ok_or("所选居民已无法出发，请重新选择")?;
+            .ok_or(lang::tr("sim.reembark.chosen_hearthlings_longer_able_leave"))?;
         chosen.push(citizen);
     }
     cargo::validate(world, owner, &selected_items)?;

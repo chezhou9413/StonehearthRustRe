@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -179,15 +180,15 @@ impl EcologyCatalog {
         for def in &self.pasture_animals {
             def.stages.validate_social(&def.uri, social)?;
             if def.min_population == 0 {
-                return Err(AssetError::Definition(format!("牧场 {} 的 min_population 必须是正整数", def.uri)));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.pasture_nm_population_must_positive", &[format_args!("{}", def.uri)])));
             }
             if def.max_population.is_some_and(|n| n < def.min_population) {
-                return Err(AssetError::Definition(format!("牧场 {} 的 max_population 小于 min_population", def.uri)));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.pasture_max_population_less_than", &[format_args!("{}", def.uri)])));
             }
             if [def.max_per_100_sq, def.base_repro_hours, def.min_repro_hours, def.calorie_gain]
                 .iter().any(|v| !v.is_finite() || *v <= 0.0) || def.feed_servings == 0 || def.eat_loops == 0
             {
-                return Err(AssetError::Definition(format!("牧场 {} 的密度、繁育周期或饲料参数无效", def.uri)));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.pasture_invalid_density_fertility_cycle", &[format_args!("{}", def.uri)])));
             }
         }
         Ok(())
@@ -198,16 +199,17 @@ impl EcologyCatalog {
         for (kingdom, packs) in self.kingdoms.iter().zip(&self.loadouts_by_kingdom) {
             let name = &kingdom.kingdom_uri;
             if kingdom.starting_talisman.is_none() || kingdom.starting_resource.is_none() {
-                return Err(AssetError::Definition(format!("{name} 开局信物或基础材料无法解析，{}、{}",
-                    kingdom.starting_talisman_uri, kingdom.starting_resource_uri)));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.t_decipher_opening_token_base", &[format_args!("{name}"),
+                    format_args!("{}", kingdom.starting_talisman_uri),
+                    format_args!("{}", kingdom.starting_resource_uri)])));
             }
             if packs.is_empty() {
-                return Err(AssetError::Definition(format!("{name} 缺少开局物资包")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.lack_start_up_kits", &[format_args!("{name}")])));
             }
             for pack in packs {
                 for item in &pack.items {
                     if item.resource.is_none() && item.gold == 0 {
-                        return Err(AssetError::Definition(format!("{name} 物资包 {} 缺少物品 {}", pack.key, item.uri)));
+                        return Err(AssetError::Definition(lang::trf("assets.vanilla.material_kit_missing_items", &[format_args!("{name}"), format_args!("{}", pack.key), format_args!("{}", item.uri)])));
                     }
                 }
             }
@@ -231,12 +233,12 @@ impl EcologyCatalog {
 
         let pasture_animals = load_pasture_animals(reader)?;
         let index = |uri: &str| pasture_animals.iter().position(|d| d.uri == uri)
-            .ok_or_else(|| AssetError::Definition(format!("牧场缺少畜种 {uri}")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_shortage_livestock_rangelands", &[format_args!("{uri}")])));
         //与存档中的 LivestockKind 顺序一致，模拟与绘制时直接按编号访问。
         let mut pasture_indices = vec![index("stonehearth:sheep")?, index("stonehearth:poyo")?, index("stonehearth:rabbit")?];
         //牧场配置的 99 已用作屠宰命令，其余物种按 URI 排序。
         if pasture_animals.len() > 99 {
-            return Err(AssetError::Definition("牧场畜种总数不能超过 99 种".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.total_number_pasture_animals_cannot").into()));
         }
         for i in 0..pasture_animals.len() {
             if !pasture_indices.contains(&i) { pasture_indices.push(i); }
@@ -290,7 +292,7 @@ fn load_biome_config(
         .unwrap_or_else(|| biome.default_season());
     let growth_duration_multiplier = match doc.get("growth_duration_multiplier") {
         Some(value) => value.as_f64().map(|v| v as f32).filter(|v| *v > 0.0 && v.is_finite())
-            .ok_or_else(|| AssetError::Definition(format!("{uri} 的生长耗时倍率无效，{value}")))?,
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.growth_time_multiplier_effective", &[format_args!("{uri}"), format_args!("{value}")])))?,
         None => 1.0,
     };
     let decay_multiplier = doc
@@ -303,10 +305,10 @@ fn load_biome_config(
     for season in [Season::Spring, Season::Summer, Season::Autumn, Season::Winter] {
         starts[season as usize] = doc["seasons"][season.key()]["start_day"].as_u64()
             .filter(|&day| day < 84)
-            .ok_or_else(|| AssetError::Definition(format!("{uri} 的 {} 起始日无效", season.key())))? as u32;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_start_date_invalid", &[format_args!("{uri}"), format_args!("{}", season.key())])))? as u32;
     }
     if starts[0] != 0 || starts.windows(2).any(|p| p[0] >= p[1]) {
-        return Err(AssetError::Definition(format!("{uri} 四季需从第 0 天开始依次排列")));
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.four_seasons_scheduled_order_day", &[format_args!("{uri}")])));
     }
     let read_season = |season: Season| -> crate::error::Result<BiomeSeasonConfig> {
         let s_obj = doc.pointer(&format!("/seasons/{}", season.key()));
@@ -317,7 +319,7 @@ fn load_biome_config(
             .and_then(|v| v.as_str())
             .map(resolve_text)
             .filter(|s| !s.is_empty() && !s.starts_with("i18n("))
-            .unwrap_or_else(|| format!("{}季", season.label()));
+            .unwrap_or_else(|| lang::trf("assets.vanilla.season", &[format_args!("{}", season.label())]));
         let s_desc = s_obj
             .and_then(|v| v.get("description"))
             .and_then(|v| v.as_str())
@@ -344,7 +346,7 @@ fn load_biome_config(
         .unwrap_or("stonehearth:mining:base_loot_table"), uri)?;
     let loot = registry.load_merged_json(vfs, &loot_uri)?;
     let blocks = loot["mineable_blocks"].as_object()
-        .ok_or_else(|| AssetError::Definition(format!("{loot_uri} 缺少可开采地块 mineable_blocks")))?;
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_mineable_blocks", &[format_args!("{loot_uri}")])))?;
     let mut mining_loot_by_kind = BTreeMap::new();
     for (kind, table) in blocks {
         mining_loot_by_kind.insert(kind.clone(), reader.read(&format!("{loot_uri}.{kind}"), table)?);
@@ -369,11 +371,11 @@ fn trapping_options(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, kingdom: 
     -> crate::error::Result<[TrappingOption; 2]>
 {
     let uri = doc["trappable_animals"].as_str()
-        .ok_or_else(|| AssetError::Definition(format!("{kingdom} 缺少猎场索引 trappable_animals")))?;
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_index_hunting_grounds", &[format_args!("{kingdom}")])))?;
     let catalog = registry.load_merged_json(vfs, uri)?;
     let read = |key: &str| -> crate::error::Result<TrappingOption> {
         let row = &catalog["trappable_animals"][key];
-        let invalid = |field: &str| AssetError::Definition(format!("{uri} 的 {key}.{field} 无效"));
+        let invalid = |field: &str| AssetError::Definition(lang::trf("assets.vanilla.s_invalid", &[format_args!("{uri}"), format_args!("{key}"), format_args!("{field}")]));
         Ok(TrappingOption {
             ordinal: row["ordinal"].as_u64().and_then(|v| u32::try_from(v).ok()).ok_or_else(|| invalid("ordinal"))?,
             level: row["level_requirement"].as_u64().and_then(|v| u8::try_from(v).ok())
@@ -400,14 +402,14 @@ fn load_kingdom_start(
     let loadouts = match doc.get("loadouts") {
         None => "stonehearth:loadouts",
         Some(value) => value.as_str().filter(|s| !s.trim().is_empty()).ok_or_else(||
-            AssetError::Definition(format!("{kingdom_uri} 的 loadouts 必须是有效的物资表引用")))?,
+            AssetError::Definition(lang::trf("assets.vanilla.list_must_valid", &[format_args!("{kingdom_uri}")])))?,
     };
     let packs = load_loadouts(vfs, registry, resources, loadouts)?;
     let pet_names: BTreeMap<String, Vec<String>> = serde_json::from_value(doc["pet_names"].clone())
-        .map_err(|e| AssetError::Definition(format!("{kingdom_uri} 的宠物名库无效，{e}")))?;
+        .map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.pet_library_invalid", &[format_args!("{kingdom_uri}"), format_args!("{e}")])))?;
     if pet_names.get("default").is_none_or(Vec::is_empty)
         || pet_names.values().flatten().any(|name| name.trim().is_empty()) {
-        return Err(AssetError::Definition(format!("{kingdom_uri} 缺少默认宠物名或有空白名字")));
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.missing_default_pet_name_blank", &[format_args!("{kingdom_uri}")])));
     }
     let display_name = doc
         .get("display_name")
@@ -568,7 +570,7 @@ fn load_loadouts(
 ) -> crate::error::Result<Vec<LoadoutPackDef>> {
     let doc = registry.load_merged_json(vfs, uri)?;
     let map = doc.get("loadouts").and_then(Value::as_object)
-        .ok_or_else(|| AssetError::Definition(format!("{uri} 缺少开局物资表 loadouts")))?;
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_start_up_material_tables", &[format_args!("{uri}")])))?;
     let mut packs: Vec<(i32, LoadoutPackDef)> = Vec::new();
     for (key, val) in map {
         let ord = (val.get("ordinal").and_then(|v| v.as_f64()).unwrap_or(10.0) * 100.0) as i32;
@@ -676,17 +678,17 @@ fn load_pasture_animals(reader: &TableReader<'_>) -> crate::error::Result<Vec<Pa
     let desert = registry.load_merged_json(vfs, "stonehearth/data/biome/desert/manifest.json")?;
     let map = doc.pointer("/components/stonehearth:shepherd_pasture/pasture_data")
         .and_then(Value::as_object)
-        .ok_or_else(|| AssetError::Definition(format!("{PASTURE_DEFINITION} 缺少牧场动物定义")))?;
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_definition_range_animals", &[format_args!("{PASTURE_DEFINITION}")])))?;
     let mut out = Vec::with_capacity(map.len());
     for (uri, val) in map {
-        let invalid = |field: &str| AssetError::Definition(format!("牧场 {uri} 的 {field} 无效"));
+        let invalid = |field: &str| AssetError::Definition(lang::trf("assets.vanilla.pasture_s_invalid", &[format_args!("{uri}"), format_args!("{field}")]));
         let duration = |key: &str| val[key].as_str().and_then(parse_duration_hours).ok_or_else(|| invalid(key));
         let feed = val["feed_uri"].as_str().ok_or_else(|| invalid("feed_uri"))?;
         let ground = format!("{feed}:ground");
         let feed_doc = registry.load_merged_json(vfs, &ground)?;
         let data = &feed_doc["entity_data"]["stonehearth:animal_feed"];
         let feed_model = super::items::extract_qb_path(vfs, registry, &feed_doc, &ground)
-            .ok_or_else(|| invalid("饲料模型"))?;
+            .ok_or_else(|| invalid(lang::tr("assets.vanilla.feed_model")))?;
         let feed_servings = feed_doc["components"]["stonehearth:stacks"]["max_stacks"].as_u64()
             .and_then(|n| u8::try_from(n).ok()).ok_or_else(|| invalid("max_stacks"))?;
         let eat_loops = data["effect_loops"].as_u64().and_then(|n| u8::try_from(n).ok())

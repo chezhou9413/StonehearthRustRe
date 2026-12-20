@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod connection;
 mod inputs;
 pub use connection::PendingConnection;
@@ -75,8 +76,8 @@ impl RemoteClientSession {
         thread::spawn(move || {
             while let Ok(pkt) = rx_out.recv() {
                 if let Err(err) = write_packet(&mut write_stream, &pkt) {
-                    let stage = if matches!(pkt, ClientPacket::Hello { .. }) { "入房请求" } else { "联机数据" };
-                    let _ = failures.send(ServerPacket::Kicked(format!("发送{stage}失败，{err}")));
+                    let stage = if matches!(pkt, ClientPacket::Hello { .. }) { lang::tr("net.client.request_admission") } else { lang::tr("net.client.online_data") };
+                    let _ = failures.send(ServerPacket::Kicked(lang::trf("net.client.send_failed", &[format_args!("{stage}"), format_args!("{err}")])));
                     break;
                 }
                 if matches!(pkt, ClientPacket::Disconnect) {
@@ -89,13 +90,13 @@ impl RemoteClientSession {
         let latest_tick = Arc::new(AtomicU32::new(0));
         let latest = latest_tick.clone();
         thread::spawn(move || {
-            let mut stage = "等待房主确认入房";
+            let mut stage = lang::tr("net.client.waiting_owner_s_confirmation");
             loop {
                 match read_packet::<ServerPacket>(&mut read_stream) {
                     Ok(pkt) => {
                         match &pkt {
-                            ServerPacket::Welcome { .. } => stage = "接收初始地图",
-                            ServerPacket::WorldSnapshot(_) => stage = "同步世界",
+                            ServerPacket::Welcome { .. } => stage = lang::tr("net.client.receive_initial_maps"),
+                            ServerPacket::WorldSnapshot(_) => stage = lang::tr("net.client.sync_world"),
                             ServerPacket::TickDelta(delta) => latest.store(delta.server_tick, Ordering::Relaxed),
                             _ => {}
                         }
@@ -107,9 +108,9 @@ impl RemoteClientSession {
                     }
                     Err(err) => {
                         let reason = if err.kind() == std::io::ErrorKind::UnexpectedEof {
-                            format!("{stage}时连接关闭，未收到完整回复。请查看房主联机日志。")
+                            lang::trf("net.client.see_host_online_log", &[format_args!("{stage}")])
                         } else {
-                            format!("{stage}失败，{err}")
+                            lang::trf("net.client.failed", &[format_args!("{stage}"), format_args!("{err}")])
                         };
                         let _ = tx_in.send(ServerPacket::Kicked(reason));
                         break;
@@ -146,12 +147,12 @@ impl RemoteClientSession {
     pub fn export_crew(&mut self, citizens: Vec<u32>, items: Vec<sh_sim::ReEmbarkItem>) {
         if self.crew_pending { return; }
         if self.state != ConnectionState::Connected {
-            self.exported_crew = Some(Err("与房主的连接已断开，请重连后查看远征队。".into()));
+            self.exported_crew = Some(Err(lang::tr("net.client.connection_owner_severed_please_reconnect").into()));
             return;
         }
         match self.tx_out.send(ClientPacket::ExportCrew { citizens, items }) {
             Ok(()) => self.crew_pending = true,
-            Err(_) => self.exported_crew = Some(Err("与服务器的连接已关闭".into())),
+            Err(_) => self.exported_crew = Some(Err(lang::tr("net.client.connection_server_closed").into())),
         }
     }
 
@@ -197,7 +198,7 @@ impl RemoteClientSession {
                     let mut world = match apply_world_snapshot(*snap, resources.clone(), crops.clone()) {
                         Ok(world) => world,
                         Err(reason) => {
-                            self.last_error = Some(format!("联机快照{reason}"));
+                            self.last_error = Some(lang::trf("net.client.line_snapshot", &[format_args!("{reason}")]));
                             self.disconnect();
                             break;
                         }
@@ -219,7 +220,7 @@ impl RemoteClientSession {
                 ServerPacket::Orders { owner, parties, orders } => {
                     let target = rebuilt_world.as_mut().unwrap_or(&mut *world);
                     let Some(town) = target.towns.get_mut(owner as usize) else {
-                        self.last_error = Some("联机队令的城镇编号无效".into());
+                        self.last_error = Some(lang::tr("net.client.town_number_online_team_order").into());
                         self.disconnect();
                         break;
                     };
@@ -241,7 +242,7 @@ impl RemoteClientSession {
                 ServerPacket::TickDelta(delta) => {
                     controls_changed = true;
                     let Some(&season) = Season::ALL.get(delta.season_idx as usize) else {
-                        self.last_error = Some("联机更新的季节编号无效".into());
+                        self.last_error = Some(lang::tr("net.client.online_update_season_number_invalid").into());
                         self.disconnect();
                         break;
                     };
@@ -278,7 +279,7 @@ impl RemoteClientSession {
                 ServerPacket::Kicked(reason) => {
                     if self.crew_pending {
                         self.crew_pending = false;
-                        self.exported_crew = Some(Err("保存期间与房主断开。请重连原城镇，在城镇概览查看远征队。".into()));
+                        self.exported_crew = Some(Err(lang::tr("net.client.want_stay_owner_during_stay").into()));
                     }
                     self.last_error = Some(reason);
                     self.inputs = inputs::Inputs::default();
@@ -307,7 +308,7 @@ impl RemoteClientSession {
     fn apply_towns(&mut self, world: &mut GameWorld, d: TownSyncPacket) -> Result<(), &'static str> {
         for mut town in d.towns {
             let owner = town.owner;
-            let previous = world.towns.get_mut(owner as usize).ok_or("联机更新的城镇编号无效")?;
+            let previous = world.towns.get_mut(owner as usize).ok_or(lang::tr("net.client.online_updated_town_number_invalid"))?;
             town.story.visits.sync_dragon_gate(&previous.story.visits, &mut world.terrain);
             if owner == world.viewer && !previous.same_scouting(&town) { world.spatial.layout.sight += 1; }
             if d.reuse_journal & (1 << owner) != 0 {

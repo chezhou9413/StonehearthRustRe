@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::traits_thoughts::TraitsAndThoughtsCatalog;
 
@@ -45,11 +46,11 @@ impl HungerLevel {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Sated => "饱腹",
-            Self::Neutral => "正常",
-            Self::Hungry => "饥饿",
-            Self::Famished => "极度饥饿",
-            Self::Starving => "挨饿掉血",
+            Self::Sated => lang::tr("sim.survival.full"),
+            Self::Neutral => lang::tr("sim.survival.normal"),
+            Self::Hungry => lang::tr("sim.survival.hungry"),
+            Self::Famished => lang::tr("sim.survival.extreme_hunger"),
+            Self::Starving => lang::tr("sim.survival.i_m_starving"),
         }
     }
 }
@@ -83,11 +84,11 @@ impl MoodBand {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Depressed => "沮丧",
-            Self::Gloomy => "低落",
-            Self::Content => "满足",
-            Self::Cheerful => "愉快",
-            Self::Ecstatic => "欢欣鼓舞",
+            Self::Depressed => lang::tr("sim.survival.frustration"),
+            Self::Gloomy => lang::tr("sim.survival.lower"),
+            Self::Content => lang::tr("sim.survival.satisfied"),
+            Self::Cheerful => lang::tr("sim.survival.have_nice_day"),
+            Self::Ecstatic => lang::tr("sim.survival.i_m_glad_hear"),
         }
     }
 

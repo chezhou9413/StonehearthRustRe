@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -126,7 +127,7 @@ impl Buildings {
             for (n, layer) in layers.iter_mut().enumerate() {
                 if site.phase == ConstructionPhase::Completed {
                     if full || layer.built.is_some() || layer.planned.is_some() || !site.changed_rows.is_empty() {
-                        self.blocks.get_mut(&block_key(site, n)).expect("竣工层必须已登记").dirty = true;
+                        self.blocks.get_mut(&block_key(site, n)).expect_text("client.renderer.completed_floor_must_registered").dirty = true;
                         layer.built = None;
                         layer.planned = None;
                     }
@@ -147,7 +148,7 @@ impl Buildings {
             let mut merged = MeshData::default();
             block.ranges.clear();
             for &(id, n) in &block.parts {
-                let site = world.building(id).expect("街区必须引用现存建筑");
+                let site = world.building(id).expect_text("client.renderer.block_must_quote_existing_building");
                 let y = site.origin.y + n as i32 * HEIGHT;
                 let data = build_site_mesh(site, cut.cells(id), true, y..y + HEIGHT, &self.layers[&id][n].members);
                 if data.indices.is_empty() { continue; }

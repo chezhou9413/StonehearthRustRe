@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::rig::FRAMES_PER_SECOND;
@@ -47,7 +48,7 @@ impl ProjectileKind {
     pub(super) fn read(data: &Value, uri: &str) -> Result<Option<Self>> {
         let Some(value) = data.get("projectile_uri") else { return Ok(None) };
         let kind = value.as_str().and_then(Self::builtin)
-            .ok_or_else(|| AssetError::Definition(format!("{uri} 的飞行实体未登记，{value}")))?;
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.registered_flight_entity", &[format_args!("{uri}"), format_args!("{value}")])))?;
         Ok(Some(kind))
     }
 
@@ -60,7 +61,7 @@ impl ProjectileKind {
             Self::Bolt => "stonehearth:weapons:bolt",
             Self::TurnipBullet => "stonehearth:weapons:turnip_bullet",
             Self::CorruptionBeam => "stonehearth:weapons:corruption_beam:projectile",
-            Self::Weapon(_) | Self::Gizmo(_) | Self::Enemy(_) | Self::Skill(_) => unreachable!("模组投射物通过所属武器、机关或技能定义查询"),
+            Self::Weapon(_) | Self::Gizmo(_) | Self::Enemy(_) | Self::Skill(_) => unreachable!("{}", lang::tr("assets.vanilla.model_projectors_searched_through_definition")),
         }
     }
 }
@@ -96,7 +97,7 @@ impl FlightSpec {
 
     //机关可提供独立的弹药实体，弹道参数仍按共用的武器字段校验。
     pub(in crate::vanilla) fn with_kind(data: &Value, uri: &str, kind: ProjectileKind) -> Result<Self> {
-        let invalid = || AssetError::Definition(format!("{uri} 的飞行速度或起止坐标无效"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.speed_flight_starting_coordinates_valid", &[format_args!("{uri}")]));
         let number = |v: &Value| v.as_f64().map(|n| n as f32).filter(|n| n.is_finite()).ok_or_else(invalid);
         let speed = number(&data["projectile_speed"])?;
         if speed <= 0.0 { return Err(invalid()); }
@@ -117,9 +118,9 @@ impl Archery {
         let read = |uri: &str| registry.load_merged_json(vfs, uri);
         let job = read("stonehearth:jobs:archer")?;
         let abilities = read(job["abilities"].as_str()
-            .ok_or_else(|| AssetError::Definition("弓箭手职业缺少能力表".into()))?)?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.archer_s_career_lacked_competence").into()))?)?;
         let action = |id: &str| -> Result<ShotAction> {
-            let invalid = || AssetError::Definition(format!("弓箭手能力 {id} 的等级、动作或生效帧无效"));
+            let invalid = || AssetError::Definition(lang::trf("assets.vanilla.archer_capabilities_invalid_rating_action", &[format_args!("{id}")]));
             let perk = job["level_data"].as_object().ok_or_else(invalid)?.values()
                 .flat_map(|l| l["perks"].as_array().into_iter().flatten())
                 .find(|p| p["id"] == id).ok_or_else(invalid)?;
@@ -147,7 +148,7 @@ impl Archery {
             Ok(ShotAction { id, priority, level, effect, release, clip, cooldown })
         };
         let primary = job["equipment"]["mainhand"].as_str()
-            .ok_or_else(|| AssetError::Definition("弓箭手职业缺少起始主手装备".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.archer_profession_lacks_initial_master").into()))?;
         Ok(Self {
             weapons: RangedWeapon::load(vfs, registry, resources)?,
             can_kite: super::BattleRules::can_kite(&abilities),

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::{GameWorld, KingdomKind, WeatherKind};
 
 impl GameWorld {
@@ -33,7 +34,7 @@ impl GameWorld {
             for offer in route.trades.iter().filter(|o| reputation >= o.min_reputation) {
                 let n = u32::from(offer.weight);
                 if roll >= n { roll -= n; continue; }
-                let data = resources.vanilla.as_ref().expect("商队需要战役定义");
+                let data = resources.vanilla.as_ref().expect_text("sim.shop.merchants_need_definition_battle");
                 let table = data.caravans.schedule(kingdom == KingdomKind::RayyasChildren);
                 let node = data.monsters_gm.campaigns[table.campaign_index].encounter_by_edge(&offer.template).unwrap();
                 self.offer_return_trade(owner, &offer.template, node, Some(offer), Some(key));

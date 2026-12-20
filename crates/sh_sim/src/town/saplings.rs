@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::landmarks::GrowthStep;
@@ -42,7 +43,7 @@ impl GameWorld {
         let kind = HarvestKind::flora(species, plant, yaw);
         let growth = plant.growth;
         let id = self.insert_harvest_node(kind, cell, yaw, plant.scale);
-        let node = self.harvest_nodes.last_mut().expect("刚栽种的植株已入列");
+        let node = self.harvest_nodes.last_mut().expect_text("sim.town.new_plant_already_list");
         node.planted_by = Some(owner);
         node.quality = quality;
         if let Some(step) = growth {

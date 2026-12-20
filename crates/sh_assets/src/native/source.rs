@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::{collections::BTreeMap, fs, path::{Component, Path}};
 use serde::{Deserialize, Serialize};
 use crate::mod_manager::{DiscoveredMod, ModConfig, ModIssue, ModIssueSeverity};
@@ -31,16 +32,16 @@ pub fn collect(discovered: &[DiscoveredMod], cfg: &ModConfig) -> Result<(Vec<Pat
     for ns in &cfg.active_order {
         let Some(m) = discovered.iter().find(|m| m.namespace == *ns && m.source_patches) else { continue };
         if !cfg.trusted_native.contains(ns) {
-            return Err(invalid(format!("{ns} 的源码补丁需要先在模组管理中信任原生代码")));
+            return Err(invalid(lang::trf("assets.native.source_patch_needs_trust_original", &[format_args!("{ns}")])));
         }
         let read = |file: &str, ext: &str| {
             let path = package_file(&m.source_path, file, ext)?;
-            fs::read_to_string(&path).map_err(|e| invalid(format!("读取 {} 失败，{e}", path.display())))
+            fs::read_to_string(&path).map_err(|e| invalid(lang::trf("assets.native.load_failed", &[format_args!("{}", path.display()), format_args!("{e}")])))
         };
         let json = read("data/rust_patches.json", "json")?;
         let entries: Vec<Patch> = serde_json::from_str(json.trim_start_matches('\u{feff}'))
-            .map_err(|e| invalid(format!("{ns} 的 rust_patches.json 无效，{e}")))?;
-        if entries.is_empty() { return Err(invalid(format!("{ns} 未声明任何源码补丁"))); }
+            .map_err(|e| invalid(lang::trf("assets.native.other_organiser", &[format_args!("{ns}"), format_args!("{e}")])))?;
+        if entries.is_empty() { return Err(invalid(lang::trf("assets.native.source_patch_declared", &[format_args!("{ns}")]))); }
         for mut p in entries {
             p.file = p.file.replace('\\', "/");
             p.function.retain(|c| !c.is_whitespace());
@@ -49,13 +50,13 @@ pub fn collect(discovered: &[DiscoveredMod], cfg: &ModConfig) -> Result<(Vec<Pat
                 || !p.file.starts_with("crates/") || !p.file.ends_with(".rs") || p.file.contains(':')
                 || !file.components().all(|c| matches!(c, Component::Normal(_)))
                 || p.file.split('/').any(|s| s.is_empty() || s == ".") {
-                return Err(invalid(format!("{ns} 的源码补丁标识、文件或函数无效，{}", p.id)));
+                return Err(invalid(lang::trf("assets.native.invalid_source_patch_file_function", &[format_args!("{ns}"), format_args!("{}", p.id)])));
             }
             if p.phase == Phase::Replace && !(p.before.is_empty() && p.after.is_empty()) {
-                return Err(invalid(format!("{} 为独占替换，不能指定排序约束", p.id)));
+                return Err(invalid(lang::trf("assets.native.replace_exclusive_ownership_sorting_constraints", &[format_args!("{}", p.id)])));
             }
             if targets.insert(p.id.clone(), (p.file.clone(), p.function.clone(), p.phase)).is_some() {
-                return Err(invalid(format!("源码补丁 ID 重复，{}", p.id)));
+                return Err(invalid(lang::trf("assets.native.source_patch_id_repeat", &[format_args!("{}", p.id)])));
             }
             p.body = read(&p.body, "rs")?.trim_start_matches('\u{feff}').to_owned();
             patches.push(p);
@@ -64,7 +65,7 @@ pub fn collect(discovered: &[DiscoveredMod], cfg: &ModConfig) -> Result<(Vec<Pat
     for p in &patches {
         for other in p.before.iter().chain(&p.after) {
             if !other.contains(':') || targets.get(other).is_some_and(|t| t != &targets[&p.id]) {
-                return Err(invalid(format!("{} 引用的 {other} 缺少命名空间或不在同一目标与阶段", p.id)));
+                return Err(invalid(lang::trf("assets.native.reference_lack_naming_space_common", &[format_args!("{}", p.id), format_args!("{other}")])));
             }
         }
     }
@@ -76,12 +77,12 @@ pub fn collect(discovered: &[DiscoveredMod], cfg: &ModConfig) -> Result<(Vec<Pat
 pub(crate) fn check_build(discovered: &[DiscoveredMod], cfg: &ModConfig, issues: &mut Vec<ModIssue>) -> Result<()> {
     if let Some(expected) = BUILD {
         if collect(discovered, cfg)?.1 != expected {
-            return Err(invalid("源码补丁内容或顺序已变，请在普通版中重新生成定制版"));
+            return Err(invalid(lang::tr("assets.native.source_patch_order_changed_please")));
         }
     } else {
         for m in discovered.iter().filter(|m| m.source_patches && cfg.active_order.contains(&m.namespace)) {
             issues.push(ModIssue { severity: ModIssueSeverity::Warning, mod_ns: m.namespace.clone(),
-                message: format!("{} 的源码补丁尚未编译。请保存顺序后用 sh_patch 生成定制版", m.namespace) });
+                message: lang::trf("assets.native.source_patches_have_compiled_please", &[format_args!("{}", m.namespace)]) });
         }
     }
     Ok(())

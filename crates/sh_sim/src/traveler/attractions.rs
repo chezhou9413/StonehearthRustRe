@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{AnimState, GameWorld, Traveler, VisitStage, admission};
 use crate::survival::sample_appeal;
 use glam::{IVec3, Vec3};
@@ -20,18 +21,21 @@ impl Traveler {
     //旅人面板显示实际行程和本人的环境感受。
     pub fn sightseeing_status(&self, world: &GameWorld) -> String {
         let verb = match self.activity {
-            Activity::Waiting => "闲逛",
-            Activity::Approach => "前往",
-            Activity::Admire => "欣赏",
-            Activity::Seated => "就坐",
-            Activity::Browse => "挑选商品",
-            Activity::Purchase => "购买商品",
-            Activity::Decline => "放弃购买",
+            Activity::Waiting => lang::tr("sim.traveler.i_m_hanging_out"),
+            Activity::Approach => lang::tr("sim.traveler.go_ahead"),
+            Activity::Admire => lang::tr("sim.traveler.appreciate"),
+            Activity::Seated => lang::tr("sim.traveler.sit_down"),
+            Activity::Browse => lang::tr("sim.traveler.commodity_selection"),
+            Activity::Purchase => lang::tr("sim.traveler.purchase_commodities"),
+            Activity::Decline => lang::tr("sim.traveler.abandon_purchase"),
         };
         let name = self.itinerary.back().and_then(|id| world.furniture.iter().find(|f| f.id == *id))
             .and_then(|f| world.resources.find(&f.uri)).map_or("", |id| world.resources.get(id).display_name.as_str());
         let target = if self.activity == Activity::Waiting { "" } else { name };
-        format!("{verb} {target} · 美观感受 {:+.1} · {:.1} 小时后休息", self.preferences.effective_appeal, self.stay_hours_left)
+        lang::trf("sim.traveler.s_beautiful_rest_hour", &[format_args!("{verb}"),
+                    format_args!("{target}"),
+                    format_args!("{:+.1}", self.preferences.effective_appeal),
+                    format_args!("{:.1}", self.stay_hours_left)])
     }
 }
 

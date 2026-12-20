@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::{HashMap, HashSet};
 
 use glam::{IVec2, IVec3, Vec3};
@@ -220,7 +221,7 @@ pub fn build_unified_resources(
     //先读核心 Mod 的物品表，短键和扩展物品使用相同的目录。
     let doc = registry.load_merged_json(vfs, "sh_core:resources")?;
     let map = doc.get("resources").and_then(Value::as_object)
-        .ok_or_else(|| crate::error::AssetError::Definition("sh_core:resources 缺少 resources 对象".into()))?;
+        .ok_or_else(|| crate::error::AssetError::Definition(lang::tr("assets.vanilla.sh_core_resources_missing_resourcees").into()))?;
     {
         let mut entries: Vec<(i32, &String, &Value)> = map
             .iter()
@@ -234,8 +235,7 @@ pub fn build_unified_resources(
             let def = parse_from_vanilla_alias(vfs, registry, materials, &uri, Some(key), ord, id)
                 .or_else(|| parse_fallback_resource_entry(vfs, registry, materials, key, &uri, val, ord, id));
             if val["golem"] == true && !def.as_ref().is_some_and(|d| d.meta.golem.is_some() && d.meta.furniture.is_some()) {
-                return Err(crate::error::AssetError::Definition(format!(
-                    "{uri} 的魔像定义无效，请检查模型、职业任务组、生命值、速度和搬运背包容量")));
+                return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.valid_definition_check_model_occupational", &[format_args!("{uri}")])));
             }
             if let Some(mut d) = def {
                 if d.key.is_empty() {
@@ -281,7 +281,7 @@ pub fn build_unified_resources(
             key_to_id.insert(def.key.clone(), id);
             items.push(def);
         } else if tree_item || hatchable {
-            log::warn!("无法从 {alias} 读取物品或模型");
+            log::warn!("{}", lang::trf("assets.vanilla.cannot_read_articles_models", &[format_args!("{alias}")]));
         }
     }
 
@@ -289,7 +289,7 @@ pub fn build_unified_resources(
     materials.compile_storage_filters(&mut items)?;
     mark_traveler_gifts(vfs, registry, materials, &mut items);
     let required = |key: &str| key_to_id.get(key).copied()
-        .ok_or_else(|| crate::error::AssetError::Definition(format!("sh_core:resources 未能注册基础物品 {key}")));
+        .ok_or_else(|| crate::error::AssetError::Definition(lang::trf("assets.vanilla.sh_core_resources_failure_register", &[format_args!("{key}")])));
     let (wood, stone, berry, fiber) = (required("wood")?, required("stone")?, required("berry")?, required("fiber")?);
     let hauling = crate::gameplay::HaulingRules::load(vfs, registry)?;
     let harvesting = crate::gameplay::HarvestRules::load(vfs, registry)?;
@@ -308,12 +308,12 @@ fn mark_traveler_gifts(vfs: &ModVfs, registry: &ModRegistry, materials: &Materia
     let (extra, filters) = match (extra, filters) {
         (Ok(a), Ok(b)) => (a, b),
         (Err(err), _) | (_, Err(err)) => {
-            log::warn!("旅客礼物清单读取失败：{err}");
+            log::warn!("{}", lang::trf("assets.vanilla.passenger_gift_list_failed_read", &[format_args!("{err}")]));
             return;
         }
     };
     let (Some(additions), Some(rules)) = (extra["additional_items"].as_array(), filters.as_object()) else {
-        log::warn!("旅客礼物清单缺少物品或过滤条件");
+        log::warn!("{}", lang::tr("assets.vanilla.lack_items_filtering_conditions_passenger"));
         return;
     };
     for item in items.iter_mut().filter(|d| d.meta.shop_buyable) {
@@ -545,7 +545,7 @@ fn parse_from_vanilla_alias(
 
     let pet = if raw_cat == "pets" {
         let profile = super::animal_products::pet_diet(alias, &root_doc, materials)
-            .inspect_err(|err| log::warn!("无法载入商队宠物，{err}")).ok()?;
+            .inspect_err(|err| log::warn!("{}", lang::trf("assets.vanilla.t_load_merchant_pet", &[format_args!("{err}")]))).ok()?;
         let models = if let Some(list) = root_doc.pointer("/components/model_variants/default/models/0/items").and_then(Value::as_array) {
             let mut models = Vec::new();
             for model in list {
@@ -615,10 +615,10 @@ fn parse_from_vanilla_alias(
         for value in root_doc["components"]["stonehearth:mount"]["applied_buffs"].as_array().into_iter().flatten() {
             let Some(uri) = value.as_str() else { continue };
             let buff = registry.load_merged_json(vfs, uri)
-                .inspect_err(|e| log::warn!("床铺 {alias} 无法读取状态 {uri}，{e}")).ok()?;
+                .inspect_err(|e| log::warn!("{}", lang::trf("assets.vanilla.bed_could_close_temporary_folder", &[format_args!("{alias}"), format_args!("{uri}"), format_args!("{e}")]))).ok()?;
             if buff["category"] == "sleeping_cover" {
                 let rank = buff["rank"].as_u64().filter(|r| (1..=127).contains(r)).or_else(|| {
-                    log::warn!("床铺 {alias} 的保暖等级 {uri} 无效");
+                    log::warn!("{}", lang::trf("assets.vanilla.bed_heating_level_invalid", &[format_args!("{alias}"), format_args!("{uri}")]));
                     None
                 })?;
                 spec.sleeping_cover = spec.sleeping_cover.max(rank as u8);
@@ -635,9 +635,9 @@ fn parse_from_vanilla_alias(
         spec.blocks_walk = false;
     }
     let equipment = parse_equipment_spec(vfs, registry, &root_doc, &root_path, &equipped_qb_src)
-        .inspect_err(|e| log::error!("读取装备 {alias} 失败，{e}")).ok()?;
+        .inspect_err(|e| log::error!("{}", lang::trf("assets.vanilla.read_devices_failed", &[format_args!("{alias}"), format_args!("{e}")]))).ok()?;
     let consumable_heal = parse_consumable_spec(&root_doc)
-        .inspect_err(|e| log::error!("读取药品 {alias} 失败，{e}")).ok()?;
+        .inspect_err(|e| log::error!("{}", lang::trf("assets.vanilla.access_medicines_failed", &[format_args!("{alias}"), format_args!("{e}")]))).ok()?;
     let unlock_crop = root_doc.pointer("/entity_data/stonehearth:consumable")
         .filter(|data| data["script"] == "stonehearth:consumables:scripts:unlock_crop")
         .and_then(|data| data["crop"].as_str())
@@ -645,10 +645,10 @@ fn parse_from_vanilla_alias(
     let golem = GolemSpec::read(&root_doc, vfs, registry);
     let siege_gizmo = if golem.is_none() {
         SiegeGizmoSpec::read(vfs, registry, &root_doc, alias, id, scale, furniture.as_ref())
-            .inspect_err(|e| log::error!("读取机关 {alias} 失败，{e}")).ok()?.map(Box::new)
+            .inspect_err(|e| log::error!("{}", lang::trf("assets.vanilla.reader_failed", &[format_args!("{alias}"), format_args!("{e}")]))).ok()?.map(Box::new)
     } else { None };
     let titan_ward = TitanWardSpec::read(&root_doc, alias)
-        .inspect_err(|e| log::error!("读取守卫装置 {alias} 失败，{e}")).ok()?.map(Box::new);
+        .inspect_err(|e| log::error!("{}", lang::trf("assets.vanilla.read_guard_failed", &[format_args!("{alias}"), format_args!("{e}")]))).ok()?.map(Box::new);
     let lamp = parse_lamp_spec(&root_doc);
     let variable_quality = root_doc
         .pointer("/entity_data/stonehearth:item_quality/variable_quality")
@@ -1024,7 +1024,7 @@ fn parse_consumable_spec(root_doc: &Value) -> crate::error::Result<Option<Consum
     let mut amounts = [[hp, guts]; 4];
     if let Some(table) = cons.get("consumable_qualities") {
         let invalid = || crate::error::AssetError::Definition(
-            "consumable_qualities 应为至多四档的数组，恢复量应为非负有限数".into());
+            lang::tr("assets.vanilla.consumpable_qualities_shall_arrays_up").into());
         let rows = table.as_array().filter(|v| v.len() <= amounts.len()).ok_or_else(invalid)?;
         let mut current = [hp, guts];
         for (index, amount) in amounts.iter_mut().enumerate() {
@@ -1051,7 +1051,7 @@ fn parse_consumable_spec(root_doc: &Value) -> crate::error::Result<Option<Consum
     Ok(Some(ConsumableHealSpec {
         work_units: cons.get("work_units").and_then(Value::as_u64).unwrap_or(1) as u32,
         required_level: u8::try_from(cons["required_level"].as_u64().unwrap_or(0))
-            .map_err(|_| crate::error::AssetError::Definition("药品最低使用等级须在 0 至 255 之间".into()))?,
+            .map_err(|_| crate::error::AssetError::Definition(lang::tr("assets.vanilla.minimum_level_drug_use_must").into()))?,
         cures, doses: Box::new(doses),
         amounts,
     }))

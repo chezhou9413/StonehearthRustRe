@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 
 use glam::{Mat4, Quat, Vec3};
@@ -465,7 +466,7 @@ pub fn build_rigged_creature(
         .and_then(|def| def.moves.healing(0)) {
         match assets.load_animation("combat_heal", &spell.clip.path) {
             Ok(clip) => { melee.insert(sh_sim::AnimState::ClericCast, clip); }
-            Err(err) => log::warn!("兽人牧师动作 {} 读取失败，{err}", spell.clip.path),
+            Err(err) => log::warn!("{}", lang::trf("client.creature_models.vicar_movement_reading_failed", &[format_args!("{}", spell.clip.path), format_args!("{err}")])),
         }
     }
     let rules = &assets.vanilla.constants.melee;
@@ -482,14 +483,14 @@ pub fn build_rigged_creature(
             if melee.contains_key(&state) { continue; }
             match assets.load_animation(motion.effect(), &clip.path) {
                 Ok(clip) => { melee.insert(state, clip); }
-                Err(err) => log::warn!("怪物模型 {qb_path} 的动作 {} 读取失败，{err}", clip.path),
+                Err(err) => log::warn!("{}", lang::trf("client.creature_models.monster_model_actions_reading_failed", &[format_args!("{qb_path}"), format_args!("{}", clip.path), format_args!("{err}")])),
             }
         }
     }
     if let Some(clip) = hit_stun {
         match assets.load_animation("hit_stun", &clip.path) {
             Ok(anim) => { melee.insert(sh_sim::AnimState::CombatHit, anim); }
-            Err(err) => log::warn!("怪物模型 {qb_path} 的受击动作 {} 读取失败，{err}", clip.path),
+            Err(err) => log::warn!("{}", lang::trf("client.creature_models.monster_model_action_being_hit", &[format_args!("{qb_path}"), format_args!("{}", clip.path), format_args!("{err}")])),
         }
     }
     let spawned = assets.vanilla.monsters_gm.monsters.values()
@@ -500,7 +501,7 @@ pub fn build_rigged_creature(
         let path = &shot.clip.path;
         match assets.load_animation("ranged", path) {
             Ok(clip) => { melee.insert(state, clip); }
-            Err(err) => log::warn!("怪物模型 {qb_path} 无法读取远程动作 {path}，{err}"),
+            Err(err) => log::warn!("{}", lang::trf("client.creature_models.monster_model_could_read_remote", &[format_args!("{qb_path}"), format_args!("{path}"), format_args!("{err}")])),
         }
     }
     if let Some((folder, _)) = idle_path.rsplit_once('/') && matches!(folder,
@@ -527,7 +528,7 @@ pub fn build_rigged_creature(
             if state == AnimState::Panic && !assets.vfs.contains_file(&path) { continue; }
             match assets.load_animation(name, &path) {
                 Ok(clip) => { melee.insert(state, clip); }
-                Err(err) => log::warn!("怪物模型 {qb_path} 无法读取动作 {path}，{err}"),
+                Err(err) => log::warn!("{}", lang::trf("client.creature_models.monster_model_could_read_action", &[format_args!("{qb_path}"), format_args!("{path}"), format_args!("{err}")])),
             }
         }
     }
@@ -542,7 +543,7 @@ pub fn build_rigged_creature(
             if !assets.vfs.contains_file(&effect) { continue; }
             let doc = match assets.registry.load_merged_json(&assets.vfs, &effect) {
                 Ok(doc) => doc,
-                Err(e) => { log::warn!("宠物效果读取失败 {effect}，{e}"); continue; }
+                Err(e) => { log::warn!("{}", lang::trf("client.creature_models.patient_effects_reading_failed", &[format_args!("{effect}"), format_args!("{e}")])); continue; }
             };
             let track = &doc["tracks"]["animation"];
             let Some(file) = track["animation"].as_str() else { continue };
@@ -550,7 +551,7 @@ pub fn build_rigged_creature(
             if !assets.vfs.contains_file(&path) { continue; }
             match assets.load_animation(name, &path) {
                 Ok(clip) => { pet_actions.insert(name, (clip, track["loop"].as_bool().unwrap_or(false))); }
-                Err(e) => log::warn!("宠物动作读取失败 {path}，{e}"),
+                Err(e) => log::warn!("{}", lang::trf("client.creature_models.pet_action_reading_failed", &[format_args!("{path}"), format_args!("{e}")])),
             }
         }
     }

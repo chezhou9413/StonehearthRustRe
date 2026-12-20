@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use sh_assets::{encounters::devices::Device, vanilla::town_trials::Celebration};
@@ -44,7 +45,7 @@ impl TownCeremony {
         } else if let Some(u) = self.upgrade {
             &world.town_trials(self.owner).celebrations[(u.tier - 1) as usize][u.path as usize]
         } else {
-            &world.resources.vanilla.as_ref().expect("泰坦庆典需要战役目录").celebrations.victory
+            &world.resources.vanilla.as_ref().expect_text("sim.campaigns_town.titan_celebrations_need_battle_catalogue").celebrations.victory
         }
     }
 

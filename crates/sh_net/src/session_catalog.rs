@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use serde::{Deserialize, Serialize};
 use sh_assets::defs::{CatalogKeys, CropCatalog, ResourceCatalog};
 use sh_assets::mod_manager::ModVersion;
@@ -25,16 +26,16 @@ impl SessionCatalog {
         if self.mods != resources.active_mods {
             let index = self.mods.iter().zip(&resources.active_mods).take_while(|(a, b)| a == b).count();
             let entry = |mods: &[ModVersion]| mods.get(index)
-                .map_or_else(|| "无".to_owned(), |m| format!("{} v{}", m.namespace, m.version));
-            return Err(format!(
-                "第 {} 个模组不一致，房主为 {}，客机为 {}。请核对启用列表、版本和加载顺序。",
-                index + 1, entry(&resources.active_mods), entry(&self.mods)
-            ));
+                .map_or_else(|| lang::tr("net.session_catalog.none").to_owned(), |m| format!("{} v{}", m.namespace, m.version));
+            return Err(lang::trf("net.session_catalog.i_don_t_think_so", &[format_args!("{}", index + 1),
+                    format_args!("{}", entry(&resources.active_mods)),
+                    format_args!("{}", entry(&self.mods))]));
         }
         self.catalog.check(resources, crops)?;
         if self.definition_stamp != resources.definition_stamp {
-            log::warn!("联机玩法数据校验值不同，房主 {:016x}，客机 {:016x}", resources.definition_stamp, self.definition_stamp);
-            return Err("玩法数据校验值不同，请确认双方使用同一安装包、模组文件和源码补丁。".into());
+            log::warn!("{}", lang::trf("net.session_catalog.online_playbook_data_validation_different", &[format_args!("{:016x}", resources.definition_stamp),
+                        format_args!("{:016x}", self.definition_stamp)]));
+            return Err(lang::tr("net.session_catalog.different_validation_values_playbook_data").into());
         }
         Ok(())
     }

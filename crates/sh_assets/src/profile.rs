@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::Serialize;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -115,6 +116,7 @@ pub fn enabled() -> bool { ACTIVE.load(Ordering::Relaxed) }
 #[inline]
 pub fn count(name: &'static str, n: usize) {
     if enabled() && n > 0 {
+        let name = lang::tr(name);
         LOCAL.with(|local| *local.lock().unwrap().counters.entry(name).or_default() += n as u64);
     }
 }
@@ -156,13 +158,13 @@ fn begin(key: Key<'_>) -> Span<'_> {
 //一组连续的模拟或渲染工作。
 #[inline(always)]
 pub fn system(name: &'static str) -> Option<Span<'static>> {
-    enabled().then(|| begin(Key::System(name, None)))
+    enabled().then(|| begin(Key::System(lang::tr(name), None)))
 }
 
 //同一个入口同时作为系统和函数统计，避免重复计时影响自身耗时。
 #[inline(always)]
 pub fn subsystem(name: &'static str, function: &'static str) -> Option<Span<'static>> {
-    enabled().then(|| begin(Key::System(name, Some(function))))
+    enabled().then(|| begin(Key::System(lang::tr(name), Some(function))))
 }
 
 //指定函数的精确调用次数、总耗时和峰值。
@@ -174,7 +176,7 @@ pub fn function(name: &'static str) -> Option<Span<'static>> {
 //只归属该居民实际执行的工作，不均摊全局派工和渲染耗时。
 #[inline(always)]
 pub fn citizen(id: u32, phase: &'static str) -> Option<Span<'static>> {
-    enabled().then(|| begin(Key::Citizen(id, phase)))
+    enabled().then(|| begin(Key::Citizen(id, lang::tr(phase))))
 }
 
 //本体 DLL 和玩家 DLL 的回调在同一位置计时。

@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::{BTreeMap, VecDeque};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,7 @@ pub(crate) mod defense;
 //战斗小队按红、蓝、绿、紫的顺序编号。
 pub const PARTY_COUNT: usize = 4;
 
-pub const PARTY_NAMES: [&str; PARTY_COUNT] = ["赤红小队", "蔚蓝小队", "翡翠小队", "紫罗兰小队"];
+pub const PARTY_NAMES: [&str; PARTY_COUNT] = ["sim.combat.red_party", "sim.combat.blue_party", "sim.combat.green_party", "sim.combat.purple_party"];
 
 pub const PARTY_COLORS: [[u8; 3]; PARTY_COUNT] = [
     [220, 68, 62],
@@ -35,13 +36,13 @@ pub enum PartyOrder {
 impl PartyOrder {
     pub fn label(self) -> &'static str {
         match self {
-            Self::None => "待命巡逻",
-            Self::Defend(_) => "驻防旗帜（防区拴绳）",
-            Self::Attack(_) => "进攻旗帜（攻移索敌）",
-            Self::Move(_) => "集结行军（忽略沿途）",
-            Self::Patrol(_) => "定点警戒巡逻",
-            Self::Siege { part: Some(_), .. } => "攻击建筑",
-            Self::Siege { part: None, .. } => "清剿营地",
+            Self::None => lang::tr("sim.combat.stand_patrols"),
+            Self::Defend(_) => lang::tr("sim.combat.flags_stationed_block_ropes"),
+            Self::Attack(_) => lang::tr("sim.combat.attacking_flag_disposal_enemy"),
+            Self::Move(_) => lang::tr("sim.combat.gathering_marches_overlooking_path"),
+            Self::Patrol(_) => lang::tr("sim.combat.targeted_patrol"),
+            Self::Siege { part: Some(_), .. } => lang::tr("sim.combat.attacks_buildings"),
+            Self::Siege { part: None, .. } => lang::tr("sim.combat.clear_camp"),
         }
     }
 
@@ -70,7 +71,7 @@ pub struct CombatParty {
 impl CombatParty {
     //区分点名集火和沿途迎敌的地面命令。
     pub fn order_label(&self) -> &'static str {
-        if self.attack_target().is_some() { "锁定攻击" } else { self.order.label() }
+        if self.attack_target().is_some() { lang::tr("sim.combat.lock_attack") } else { self.order.label() }
     }
 
     //点名攻击跟随敌人，地面命令和护卫才显示队旗。
@@ -107,7 +108,7 @@ impl CombatParty {
     pub fn default_parties() -> [Self; PARTY_COUNT] {
         std::array::from_fn(|i| Self {
             index: i as u8,
-            name: PARTY_NAMES[i].to_string(),
+            name: lang::tr(PARTY_NAMES[i]).to_string(),
             color_rgb: PARTY_COLORS[i],
             order: PartyOrder::None,
             target_id: None,
@@ -153,12 +154,12 @@ impl GearSlot {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::MainHand => "主手",
-            Self::Torso => "躯干",
-            Self::Helmet => "头部",
-            Self::LeftArm => "副手",
-            Self::Accessory => "饰品",
-            Self::Cape => "披风",
+            Self::MainHand => lang::tr("sim.combat.main_hand"),
+            Self::Torso => lang::tr("sim.combat.torso"),
+            Self::Helmet => lang::tr("sim.combat.head"),
+            Self::LeftArm => lang::tr("sim.combat.off_hand"),
+            Self::Accessory => lang::tr("sim.combat.accessories"),
+            Self::Cape => lang::tr("sim.combat.cape"),
         }
     }
 }
@@ -190,7 +191,7 @@ pub struct GearSlotItem {
 impl GearSlotItem {
     //随身装备和仓库领用的同一件物品使用相同的战力与挂点。
     pub(crate) fn from_resource(def: &sh_assets::defs::ResourceDef, quality: crate::storage::ItemQuality, maker: Option<u32>) -> Self {
-        let eq = def.meta.equipment.as_ref().expect("装载时已经校验装备定义");
+        let eq = def.meta.equipment.as_ref().expect_text("sim.combat.equipment_definition_verified_loading");
         Self {
             resource: def.id, arrow_mode: None,
             uri: def.uri.clone(), key: def.key.clone(), name: def.display_name.clone(),
@@ -347,59 +348,59 @@ pub enum MonsterKind {
 impl MonsterKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::GoblinRaider => "哥布林掠夺者",
-            Self::GoblinGuard => "哥布林护卫",
-            Self::GoblinMarauder => "哥布林破坏者",
-            Self::GoblinThief => "哥布林窃贼",
-            Self::GoblinChieftain => "哥布林酋长",
-            Self::GoblinWolfTrainer => "哥布林驯狼师",
-            Self::GoblinNinjaThief => "暗夜哥布林忍贼",
-            Self::GoblinBannerman => "奥戈哥布林掌旗官",
-            Self::GoblinWarMammoth => "猛犸",
-            Self::Wolf => "荒原恶狼",
-            Self::GoblinWolf => "哥布林战狼",
-            Self::GoblinWorker => "哥布林工人",
-            Self::OgoSkullbonker => "哥布林督军·奥戈",
-            Self::Mountain => "食人魔·山岳",
-            Self::OrcBrute => "兽人狂战士",
-            Self::OrcFootman => "兽人重装步兵",
-            Self::OrcWorker => "兽人工人",
-            Self::OrcKnight => "兽人盾甲骑士",
-            Self::OrcCleric => "兽人战地牧师",
-            Self::OrcThief => "兽人掠夺窃贼",
-            Self::OrcWarchief => "老可汗兽人战酋",
-            Self::KoboldArcher => "狗头人弓箭手",
-            Self::KoboldThief => "狗头人窃贼",
-            Self::KoboldWolf => "狗头人战狼",
-            Self::OgreDestroyer => "兽人攻城食人魔",
-            Self::OgreTank => "重装食人魔",
-            Self::Skeleton => "亡灵骷髅",
-            Self::SkeletonGiant => "巨型骷髅战将",
-            Self::Zombie => "游荡僵尸",
-            Self::WolfSkeleton => "骸骨恶狼",
-            Self::Wight => "墓穴尸鬼",
-            Self::Necromancer => "死灵法师",
-            Self::Entling => "狂暴树精",
-            Self::Ent => "远古巨树精",
-            Self::EntlingMage => "树精法师",
-            Self::StoneGolem => "岩石傀儡",
-            Self::LittleStoneGolem => "小石傀儡",
-            Self::Alligator => "巨蜥瓦拉努斯",
-            Self::AlligatorBonehide => "骨甲巨蜥",
-            Self::Boar => "荒野狂猪",
-            Self::Jacko => "暗林胡狼兽",
-            Self::Ostrich => "狂躁鸵鸟",
-            Self::DuckDuck => "凶猛巨鸭",
-            Self::Cougar => "荒原美洲狮",
-            Self::Zilla => "齐拉巨蜥",
-            Self::MimicChest => "伪装宝箱怪",
-            Self::CorruptWolf => "腐化妖狼",
-            Self::CorruptZilla => "腐化齐拉巨蜥",
-            Self::CorruptHearthling => "腐化炉民",
-            Self::CorruptBeetle => "腐化盗虫",
-            Self::TitanGary => "腐化泰坦",
-            Self::BuildingTentacle => "攻城触手",
-            Self::SnaringTentacle => "缠绕触手",
+            Self::GoblinRaider => lang::tr("sim.combat.goblin_raider"),
+            Self::GoblinGuard => lang::tr("sim.combat.goblin_guard"),
+            Self::GoblinMarauder => lang::tr("sim.combat.goblin_sapper"),
+            Self::GoblinThief => lang::tr("sim.combat.goblin_thief"),
+            Self::GoblinChieftain => lang::tr("sim.combat.goblin_chieftain"),
+            Self::GoblinWolfTrainer => lang::tr("sim.combat.goblin_wolf_tamer"),
+            Self::GoblinNinjaThief => lang::tr("sim.combat.night_coblin_ninja"),
+            Self::GoblinBannerman => lang::tr("sim.combat.ogogoblin"),
+            Self::GoblinWarMammoth => lang::tr("sim.combat.mammoth"),
+            Self::Wolf => lang::tr("sim.combat.wild_wolf"),
+            Self::GoblinWolf => lang::tr("sim.combat.goblin_wolf"),
+            Self::GoblinWorker => lang::tr("sim.combat.goblin_worker"),
+            Self::OgoSkullbonker => lang::tr("sim.combat.ogo_goblin_warlord"),
+            Self::Mountain => lang::tr("sim.combat.ogre_mountain"),
+            Self::OrcBrute => lang::tr("sim.combat.orc_brute"),
+            Self::OrcFootman => lang::tr("sim.combat.orcs_reload_infantry"),
+            Self::OrcWorker => lang::tr("sim.combat.orc_workers"),
+            Self::OrcKnight => lang::tr("sim.combat.orc_shield_knight"),
+            Self::OrcCleric => lang::tr("sim.combat.orc_field_priest"),
+            Self::OrcThief => lang::tr("sim.combat.orcs_rob_thieves"),
+            Self::OrcWarchief => lang::tr("sim.combat.old_khan_orc_warchief"),
+            Self::KoboldArcher => lang::tr("sim.combat.kobold_archer"),
+            Self::KoboldThief => lang::tr("sim.combat.kobold_thief"),
+            Self::KoboldWolf => lang::tr("sim.combat.kobold_wolf"),
+            Self::OgreDestroyer => lang::tr("sim.combat.ogre_destroyer"),
+            Self::OgreTank => lang::tr("sim.combat.reload_ogre"),
+            Self::Skeleton => lang::tr("sim.combat.skeleton"),
+            Self::SkeletonGiant => lang::tr("sim.combat.giant_skeleton_general"),
+            Self::Zombie => lang::tr("sim.combat.zombie"),
+            Self::WolfSkeleton => lang::tr("sim.combat.wolf_skeleton"),
+            Self::Wight => lang::tr("sim.combat.wight"),
+            Self::Necromancer => lang::tr("sim.combat.necromancer"),
+            Self::Entling => lang::tr("sim.combat.entling"),
+            Self::Ent => lang::tr("sim.combat.ancient_ent"),
+            Self::EntlingMage => lang::tr("sim.combat.entling_mage"),
+            Self::StoneGolem => lang::tr("sim.combat.stone_golem"),
+            Self::LittleStoneGolem => lang::tr("sim.combat.little_stone_puppet"),
+            Self::Alligator => lang::tr("sim.combat.lizard_valanus"),
+            Self::AlligatorBonehide => lang::tr("sim.combat.iguana"),
+            Self::Boar => lang::tr("sim.combat.wild_boars"),
+            Self::Jacko => lang::tr("sim.combat.darkwood_wolf"),
+            Self::Ostrich => lang::tr("sim.combat.manic_ostrich"),
+            Self::DuckDuck => lang::tr("sim.combat.ferocious_duck"),
+            Self::Cougar => lang::tr("sim.combat.wild_cougar"),
+            Self::Zilla => lang::tr("sim.combat.zilla"),
+            Self::MimicChest => lang::tr("sim.combat.mimic_chest"),
+            Self::CorruptWolf => lang::tr("sim.combat.corrupted_wolf"),
+            Self::CorruptZilla => lang::tr("sim.combat.corrupt_zira_lizard"),
+            Self::CorruptHearthling => lang::tr("sim.combat.corrupted_hearthling"),
+            Self::CorruptBeetle => lang::tr("sim.combat.corrupt_vermin"),
+            Self::TitanGary => lang::tr("sim.combat.corrupted_titan"),
+            Self::BuildingTentacle => lang::tr("sim.combat.siege_tentacle"),
+            Self::SnaringTentacle => lang::tr("sim.combat.twirling_tentacles"),
         }
     }
 

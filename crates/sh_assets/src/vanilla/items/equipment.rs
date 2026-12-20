@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::vanilla::{constants::parse_duration_minutes, jobs::parse_modifier};
@@ -21,7 +22,7 @@ impl Rebuke {
     //只解析装备声明的命中效果，武器概率和目标状态分别来自各自定义。
     pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, path: &str) -> Result<Option<Self>> {
         let Some(entry) = doc.pointer("/entity_data/stonehearth:buffs/inflictable_debuffs/rebuked") else { return Ok(None) };
-        let invalid = |key: &str| AssetError::Definition(format!("武器 {path} 的命中减益字段 {key} 无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.weapons_hit_deficit_field_invalid", &[format_args!("{path}"), format_args!("{key}")]));
         let name = entry["uri"].as_str().ok_or_else(|| invalid("uri"))?;
         let effect = registry.load_merged_json(vfs, name)?;
         let icon = registry.resolve_uri(effect["icon"].as_str().ok_or_else(|| invalid("icon"))?, "")?;
@@ -130,7 +131,7 @@ pub(in crate::vanilla) fn bonuses(vfs: &ModVfs, registry: &ModRegistry, piece: &
         };
         if let Some(value) = resistance {
             let rank = buff.get("rank").map_or(Some(1), Value::as_u64).filter(|n| (1..=127).contains(n))
-                .ok_or_else(|| AssetError::Definition(format!("{uri} 的气候抗性等级必须在 1 到 127 之间")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.climate_resistance_level_must_between", &[format_args!("{uri}")])))?;
             *value = (*value).max(rank as u8);
         }
         result.speed += parse_modifier(mods, uri, "speed", "add")?.unwrap_or_default();
@@ -141,15 +142,15 @@ pub(in crate::vanilla) fn bonuses(vfs: &ModVfs, registry: &ModRegistry, piece: &
         if buff["script"] == "stonehearth:buff_scripts:periodic_health_modification" {
             let data = &buff["script_info"];
             let minutes = data["pulse"].as_str().and_then(parse_duration_minutes).filter(|t| *t > 0.0)
-                .ok_or_else(|| AssetError::Definition(format!("装备状态 {uri} 的 pulse 无效")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.status_equipment_invalid_pulse", &[format_args!("{uri}")])))?;
             let amount = data["health_change"].as_f64().filter(|v| v.is_finite() && *v > 0.0)
-                .ok_or_else(|| AssetError::Definition(format!("装备状态 {uri} 缺少有效的生命恢复量")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.status_equipment_lack_effective_life", &[format_args!("{uri}")])))?;
             if recovery.is_some() {
-                return Err(AssetError::Definition(format!("同一件装备重复指定周期恢复 {uri}")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.recovery_same_item_equipment_repeating", &[format_args!("{uri}")])));
             }
             let duration_minutes = buff.get("duration").map(|duration| {
                 duration.as_str().and_then(parse_duration_minutes).filter(|t| *t > 0.0)
-                    .ok_or_else(|| AssetError::Definition(format!("装备状态 {uri} 的 duration 无效")))
+                    .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.status_equipment_invalid_url", &[format_args!("{uri}")])))
             }).transpose()?;
             recovery = Some(GearRecovery {
                 amount: amount as f32, minutes, immediate: data["pulse_immediately"] == true,
@@ -165,7 +166,7 @@ pub(in crate::vanilla) fn bonuses(vfs: &ModVfs, registry: &ModRegistry, piece: &
 pub(super) fn seasonal_values(piece: &Value, path: &str) -> Result<[f32; 4]> {
     let mut values = [0.0; 4];
     let Some(table) = piece["conditional_values"].get("season") else { return Ok(values) };
-    let invalid = || AssetError::Definition(format!("{path} 的装备季节权重无效"));
+    let invalid = || AssetError::Definition(lang::trf("assets.vanilla.weights_invalid_season", &[format_args!("{path}")]));
     for (name, score) in table.as_object().ok_or_else(invalid)? {
         let season = crate::palette::Season::ALL.into_iter().find(|s| s.key() == name).ok_or_else(invalid)?;
         values[season as usize] = score.as_f64().map(|v| v as f32).filter(|v| v.is_finite()).ok_or_else(invalid)?;

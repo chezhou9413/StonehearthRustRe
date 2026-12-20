@@ -22,7 +22,7 @@ impl Plan {
             }
             inspected += piece.remaining.len();
         }
-        sh_assets::profile::count("重查施工支撑格数", inspected);
+        sh_assets::profile::count("sim.build_scheduler.recheck_construction_support_cells", inspected);
     }
 
     //按实际砌筑半径检查工位缓存，通行、取料和预约仍按工人实时筛选。
@@ -31,7 +31,7 @@ impl Plan {
         let radius = IVec2::splat(self.reach.radius);
         let revision = terrain.nav_area_revision(center - radius, center + radius);
         if let Some((old, goals)) = self.stands.get(&idx) && *old == revision {
-            sh_assets::profile::count("复用施工工位", 1);
+            sh_assets::profile::count("sim.build_scheduler.reuse_construction_space", 1);
             return goals.clone();
         }
         let goals = super::super::stations::voxel_stands(terrain, target, self.reach);

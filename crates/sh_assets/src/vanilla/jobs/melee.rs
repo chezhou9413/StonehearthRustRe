@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -82,7 +83,7 @@ impl MeleeRules {
             let path = format!("stonehearth/data/rigs/entities/humans/effects/{name}.json");
             let doc = registry.load_merged_json(vfs, &path)?;
             let file = doc["tracks"]["animation"]["animation"].as_str()
-                .ok_or_else(|| AssetError::Definition(format!("动作 {path} 没有动画轨道")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.actions_animated_tracks", &[format_args!("{path}")])))?;
             let read = |dir: &str| animation_seconds(vfs, registry,
                 &format!("stonehearth/data/rigs/entities/{dir}/{file}"));
             Ok(MeleeClips {
@@ -95,13 +96,13 @@ impl MeleeRules {
         let defense: Result<Vec<_>> = DefenseMotion::ALL.iter().map(|m| clip(m.effect())).collect();
         let buff = registry.load_merged_json(vfs, "stonehearth:buffs:knight:taunted_effect")?;
         let taunt_hours = buff["duration"].as_str().and_then(parse_duration_hours).filter(|&v| v > 0.0)
-            .ok_or_else(|| AssetError::Definition("骑士嘲讽缺少有效的持续时间".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.knights_mocked_lack_effective_duration").into()))?;
         let taunt_effect = buff["effect"].as_str().ok_or_else(||
-            AssetError::Definition("骑士嘲讽缺少头顶效果".into()))?.to_owned();
+            AssetError::Definition(lang::tr("assets.vanilla.knights_mocked_lack_head_top").into()))?.to_owned();
         let taunt_icon = registry.resolve_uri(buff["icon"].as_str().ok_or_else(||
-            AssetError::Definition("骑士嘲讽缺少状态图标".into()))?, "")?;
+            AssetError::Definition(lang::tr("assets.vanilla.knights_mocking_lack_status_icons").into()))?, "")?;
         let infection = registry.load_merged_json(vfs, UNDEAD_INFECTION)?;
-        let invalid = |key: &str| AssetError::Definition(format!("{UNDEAD_INFECTION} 的 {key} 无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.s_invalid_2", &[format_args!("{UNDEAD_INFECTION}"), format_args!("{key}")]));
         let infection_hours = infection["duration"].as_str().and_then(crate::vanilla::constants::wait_hours)
             .ok_or_else(|| invalid("duration"))?;
         let infection_willpower = super::parse_modifier(&infection["modifiers"], UNDEAD_INFECTION, "willpower", "multiply")?
@@ -109,7 +110,7 @@ impl MeleeRules {
         let infection_icon = registry.resolve_uri(infection["icon"].as_str().ok_or_else(|| invalid("icon"))?, "")?;
         let infection_effect = infection["effect"].as_str().ok_or_else(|| invalid("effect"))?.to_owned();
         let number = |key: &str| constants["combat"][key].as_f64().map(|x| x as f32).filter(|x| x.is_finite())
-            .ok_or_else(|| AssetError::Definition(format!("战斗常量 {key} 无效")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.combat_constant_invalid", &[format_args!("{key}")])));
         //同族职业共用骨架，未指定受击效果时使用默认时长。
         let hit_stun = |rig: &str, dir: &str| {
             let effect = registry.load_merged_json(vfs, &format!("stonehearth/data/rigs/entities/{rig}/effects/hit_stun.json"))?;
@@ -117,11 +118,11 @@ impl MeleeRules {
         };
         let hit_stun_fallback = number("HIT_STUN_FALLBACK_MS")? / 1000.0;
         if hit_stun_fallback <= 0.0 {
-            return Err(AssetError::Definition("HIT_STUN_FALLBACK_MS 必须大于零".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.hit_stun_fallback_ms_must").into()));
         }
         Ok(Self {
-            clips: clips?.try_into().expect("每个攻击动作各有一组剪辑"),
-            defense: defense?.try_into().expect("每个防御动作各有一组剪辑"), taunt_hours,
+            clips: clips?.try_into().expect_text("assets.vanilla.s_set_clips_each_attack"),
+            defense: defense?.try_into().expect_text("assets.vanilla.each_defense_operation_set_clips"), taunt_hours,
             human_hit_stun: hit_stun("humans", "humans/animations/male")?,
             goblin_hit_stun: hit_stun("monster/goblins/goblin", "monster/goblins/goblin/animations")?,
             hit_stun_fallback,
@@ -148,11 +149,11 @@ impl MeleeHit {
     //显式的零伤害和未指定伤害倍率含义不同。
     fn read(doc: &Value) -> Result<Self> {
         let num = |key: &str| doc.get(key).map(|v| v.as_f64().map(|n| n as f32).filter(|n| n.is_finite())
-            .ok_or_else(|| AssetError::Definition(format!("近战动作的 {key} 无效")))).transpose();
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.i_m_move_invalid", &[format_args!("{key}")])))).transpose();
         let infection = &doc["inflictable_debuffs"]["infection"];
         let taunt_chance = if infection["uri"] == "stonehearth:buffs:knight:taunted_effect" {
             infection["chance"].as_f64().filter(|n| (0.0..=1.0).contains(n))
-                .ok_or_else(|| AssetError::Definition("骑士嘲讽的生效概率无效".into()))? as f32
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.knight_s_sarcasm_effective").into()))? as f32
         } else { 0.0 };
         Ok(Self {
             damage: num("damage_multiplier")?.unwrap_or(1.0), minimum: num("minimum_damage")?,
@@ -185,11 +186,11 @@ impl MeleeAction {
     //兽类和食人魔的专属动作只在怪物模板中使用，居民的动作仍须匹配职业骨架表。
     pub(in crate::vanilla) fn read_with(doc: &Value, special: &[MeleeMotion]) -> Result<Vec<Self>> {
         let Some(data) = doc["entity_data"].get(ATTACKS) else { return Ok(Vec::new()) };
-        let list = data.as_array().ok_or_else(|| AssetError::Definition("近战动作必须为数组".into()))?;
+        let list = data.as_array().ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.we_ll_have_have_teams").into()))?;
         list.iter().map(|action| {
             let name = action["name"].as_str().filter(|n| !n.is_empty())
-                .ok_or_else(|| AssetError::Definition("近战动作缺少名称".into()))?;
-            let invalid = |key: &str| AssetError::Definition(format!("近战动作 {name} 的 {key} 无效"));
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.close_action_missing_name").into()))?;
+            let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.we_re_close_combat_s", &[format_args!("{name}"), format_args!("{key}")]));
             let id = action_id(name);
             let motion = MOTIONS.into_iter().chain(special.iter().copied()).find(|m| action["effect"] == m.effect()).ok_or_else(|| invalid("effect"))?;
             let frame = action["active_frame"].as_u64().ok_or_else(|| invalid("active_frame"))?;
@@ -225,14 +226,14 @@ impl JobMelee {
             for perk in perks.iter().filter(|p| p["action_type"] == ATTACKS) {
                 if perk["type"] == "add_chained_combat_action" {
                     let last = perk["last_equipment"].as_str().and_then(|uri| manuals.get(uri))
-                        .ok_or_else(|| AssetError::Definition(format!("近战天赋 {} 缺少前置手册", perk["id"])))?;
+                        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.i_m_fighter_lack_pre", &[format_args!("{}", perk["id"])])))?;
                     for (_, until, _) in &mut self.skills[last.clone()] { *until = level - 1; }
                 } else if perk["type"] != "add_combat_action" { continue; }
                 let uri = perk["equipment"].as_str().ok_or_else(||
-                    AssetError::Definition(format!("近战天赋 {} 缺少手册", perk["id"])))?;
+                    AssetError::Definition(lang::trf("assets.vanilla.i_m_fighter_lack_manual", &[format_args!("{}", perk["id"])])))?;
                 let start = self.skills.len();
                 let actions = MeleeAction::read(&registry.load_merged_json(vfs, uri)?)?;
-                if actions.is_empty() { return Err(AssetError::Definition(format!("手册 {uri} 缺少近战动作"))); }
+                if actions.is_empty() { return Err(AssetError::Definition(lang::trf("assets.vanilla.handbook_we_re_short_action", &[format_args!("{uri}")]))); }
                 self.skills.extend(actions.into_iter().map(|a| (level, max, a)));
                 manuals.insert(uri, start..self.skills.len());
             }

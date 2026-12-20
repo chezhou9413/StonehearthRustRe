@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use crate::{Citizen, CitizenTask, GameWorld, PropKind};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -50,20 +51,20 @@ impl GameWorld {
         if self.job_work(c).is_combat || c.golem.is_some() {
             self.citizens[i].buffs.active.retain(|b| b.kind != kind);
         } else {
-            let bonus = self.resources.vanilla.as_ref().expect("警戒需要战斗规则").constants.battle.alert.civilian_bonus;
+            let bonus = self.resources.vanilla.as_ref().expect_text("sim.town.vigilance_requires_rules_engagement").constants.battle.alert.civilian_bonus;
             self.citizens[i].buffs.apply_attribute(kind, f32::MAX, 0, bonus);
         }
     }
 
     //按同一集结半径决定待机姿势和是否需要重新赶路。
     pub(crate) fn at_safety_point(&self, c: &Citizen) -> bool {
-        let stop = self.resources.vanilla.as_ref().expect("集结需要警戒规则").constants.battle.alert.stop_max as f32;
+        let stop = self.resources.vanilla.as_ref().expect_text("sim.town.build_up_requires_code_alert").constants.battle.alert.stop_max as f32;
         self.town(c.owner).safety.assigned(c.id).is_some_and(|p| p.distance_squared(c.pos) <= stop * stop)
     }
 
     //先按实际终点绑定安全点，再从路径末尾按步行距离回退，避免在墙外提前停步。
     pub(crate) fn finish_safety_route(&mut self, i: usize, path: &mut Vec<glam::IVec3>) {
-        let rules = self.resources.vanilla.as_ref().expect("集结需要警戒规则").constants.battle.alert;
+        let rules = self.resources.vanilla.as_ref().expect_text("sim.town.build_up_requires_code_alert").constants.battle.alert;
         let stop = (rules.stop_min + self.next_rand_u32() % (rules.stop_max - rules.stop_min + 1)) as f32;
         let c = &self.citizens[i];
         let middle = |cell: glam::IVec3| cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
@@ -127,7 +128,7 @@ impl GameWorld {
             if !self.towns[index].town_alert { continue; }
             let owner = self.towns[index].owner;
             self.refresh_safety_points(owner);
-            let constants = &self.resources.vanilla.as_ref().expect("警戒需要防区规则").constants;
+            let constants = &self.resources.vanilla.as_ref().expect_text("sim.town.vigilance_requires_perimeter_rules").constants;
             let radius = constants.healing.safety_radius;
             let rules = constants.battle.alert;
             for slot in 0..self.towns[index].safety.points.len() {

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::vec2;
 use glam::IVec3;
 use sh_assets::building_template::BlockKind;
@@ -17,7 +18,7 @@ pub(super) fn draw(layout: &Layout, ctx: &Context, tex: &mut UiTextures, assets:
         skin::picture(ui, tex, assets, &format!("{BD3}/blocks_tool_context/images/tool-context-linework.png"), area);
         let rect = |x, y, w| Rect::from_min_size(area.min + vec2(x, y), vec2(w, 32.0));
         let wall = if matches!(kind, BlockKind::Wall(_)) { kind } else { BlockKind::Wall(IVec3::NEG_Z) };
-        for (n, (value, text)) in [(BlockKind::Solid, "普通方块"), (BlockKind::Roof, "屋顶块"), (wall, "墙体块")]
+        for (n, (value, text)) in [(BlockKind::Solid, lang::tr("ui.build_designer.basic_blocks")), (BlockKind::Roof, lang::tr("ui.build_designer.roof_blocks")), (wall, lang::tr("ui.build_designer.wall_blocks"))]
             .into_iter().enumerate() {
             skin::region(ui, rect(5.0, 4.0 + n as f32 * 35.0, 106.0), |ui| {
                 let mut active = kind == value;
@@ -26,15 +27,15 @@ pub(super) fn draw(layout: &Layout, ctx: &Context, tex: &mut UiTextures, assets:
             });
         }
         if selected.is_some() && draft.block_cell_count() > 0 {
-            let label = format!("已选 {} 格，拖金色箭头拉出或削减", draft.block_cell_count());
+            let label = lang::trf("ui.build_designer.selected_gale_drag_gold_arrow", &[format_args!("{}", draft.block_cell_count())]);
             super::line(ui, rect(124.0, 4.0, 298.0), &label, 15.0, PAPER_GOLD);
-            super::line(ui, rect(124.0, 39.0, 298.0), "双击选连续面，按住 Shift 移动整件", 14.0, PAPER_BORDER);
+            super::line(ui, rect(124.0, 39.0, 298.0), lang::tr("ui.build_designer.double_click_continuous_side_hold"), 14.0, PAPER_BORDER);
         } else if selected.is_none() {
             skin::region(ui, rect(124.0, 4.0, 298.0), |ui| {
                 ui.horizontal(|ui| {
-                    ui.colored_label(PAPER_BORDER, "堆叠高度");
+                    ui.colored_label(PAPER_BORDER, lang::tr("ui.build_designer.stack_height"));
                     for h in [1, 2, 4, 6] {
-                        if paper_btn(ui, &format!("{h}格"), draft.block_height == h, vec2(40.0, 26.0)).clicked() {
+                        if paper_btn(ui, &lang::trf("ui.build_designer.blocks", &[format_args!("{h}")]), draft.block_height == h, vec2(40.0, 26.0)).clicked() {
                             draft.block_height = h;
                             actions.sfx.push(SfxKind::BuildButton);
                         }
@@ -44,11 +45,11 @@ pub(super) fn draw(layout: &Layout, ctx: &Context, tex: &mut UiTextures, assets:
         }
         if let BlockKind::Wall(n) = kind {
             let direction = match n {
-                IVec3::NEG_Z => "北", IVec3::NEG_X => "东", IVec3::Z => "南", _ => "西",
+                IVec3::NEG_Z => lang::tr("ui.build_designer.north"), IVec3::NEG_X => lang::tr("ui.build_designer.east"), IVec3::Z => lang::tr("ui.build_designer.south"), _ => lang::tr("ui.build_designer.west"),
             };
             skin::region(ui, rect(124.0, 74.0, 154.0), |ui| {
-                let cycle = paper_btn(ui, &format!("墙面朝{direction}　切换方向"), false, vec2(154.0, 28.0))
-                    .on_hover_text("决定透视模式下从哪一侧隐藏这面墙");
+                let cycle = paper_btn(ui, &lang::trf("ui.build_designer.face_wall_toggle", &[format_args!("{direction}")]), false, vec2(154.0, 28.0))
+                    .on_hover_text(lang::tr("ui.build_designer.determine_which_side_wall_hide"));
                 if layout.triggered(cycle, BuildKey::CycleWall) {
                     next = BlockKind::Wall(IVec3::new(n.z, 0, -n.x));
                 }

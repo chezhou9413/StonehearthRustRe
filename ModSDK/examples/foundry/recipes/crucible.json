@@ -1,6 +1,6 @@
 {
   "type": "recipe",
-  "recipe_name": "炼钢坩埚",
+  "recipe_name": "i18n(foundry:rust.data.crucible.steel_crucible)",
   "level_requirement": 1,
   "work_units": 6,
   "effort": 20,

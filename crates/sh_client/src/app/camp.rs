@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec3, Mat4};
 use sh_sim::{PlayerCommand, PropKind, VoxelRayHit};
 
@@ -9,11 +10,11 @@ use crate::ui::{SelectedTarget, ToolMode};
 impl RunningState {
     //预览和确认使用同一套落营或单件搬迁判定。
     pub(super) fn camp_target(&self, hit: VoxelRayHit) -> Result<CampPreview, &'static str> {
-        if hit.normal != IVec3::Y { return Err("请指向地面上表面"); }
+        if hit.normal != IVec3::Y { return Err(lang::tr("client.app.please_point_surface")); }
         let cell = hit.cell + hit.normal;
         let turns = self.ui_state.placement_rot_steps.rem_euclid(4) as u8;
         if let ToolMode::MoveCampProp(id) = self.tool {
-            let prop = self.world.props.iter().find(|p| p.id == id).ok_or("设施已不在场上")?;
+            let prop = self.world.props.iter().find(|p| p.id == id).ok_or(lang::tr("client.app.facility_longer_room"))?;
             if let Some(reason) = self.world.camp_move_error(self.world.viewer, prop, cell, turns) {
                 return Err(reason);
             }

@@ -131,7 +131,7 @@ pub(super) fn collect(world: &mut GameWorld, idle: &mut Vec<usize>, failed: &[bo
         idle.push(i);
         if !has_roles && (awakened == simple_slots || labor.iter().all(LaborRequests::is_empty)) { break; }
     }
-    sh_assets::profile::count("普通工作唤醒人次", awakened);
+    sh_assets::profile::count("sim.scheduler.s_normal_work_awakens_people", awakened);
     for notices in &mut world.job_requests { notices.clear(); }
     recalled
 }

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::{ui::UiActions, ui_assets::UiTextures, ui_game_skin::{WindowPosition, game_window}};
 use egui::{Context, pos2, vec2};
 use sh_assets::{AssetDatabase, defs::planters::{Planters, Pot, PottedCrop}, i18n::resolve_text};
@@ -16,7 +17,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
     let state = f.planter.as_deref();
     let selected = state.map_or(pot.initial, |s| s.selected);
     let planted = state.and_then(|s| s.plant.as_ref());
-    let title = assets.catalog.get(&f.uri).map_or_else(|| "盆栽".to_owned(), |v| v.display_name.clone());
+    let title = assets.catalog.get(&f.uri).map_or_else(|| lang::tr("ui.hud.battery_plant").to_owned(), |v| v.display_name.clone());
     let mut open = true;
     let height = (ctx.available_rect().height() - 152.0).clamp(260.0, 440.0);
     game_window(ctx, tex, assets, "planter", title, vec2(400.0, height),
@@ -24,35 +25,40 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
             let mut send = |order| actions.player_commands.push(PlayerCommand::Planter { furniture_id: f.id, order });
             if let Some(p) = planted {
                 let d = &defs.crops[p.crop];
-                let status = if p.stage + 1 == d.stages.len() { "成熟" } else { "生长中" };
-                ui.strong(format!("{} · {status}　每次 {} 份", label(world, d), pot.yield_count));
-                let pollination = if p.pollinated_until > world.tick_count { " · 已授粉" } else { "" };
+                let status = if p.stage + 1 == d.stages.len() { lang::tr("ui.hud.grow_up") } else { lang::tr("ui.hud.growing") };
+                ui.strong(lang::trf("ui.hud.every_time_grandpa", &[format_args!("{}", label(world, d)),
+                    format_args!("{status}"),
+                    format_args!("{}", pot.yield_count)]));
+                let pollination = if p.pollinated_until > world.tick_count { lang::tr("ui.hud.pollination") } else { "" };
                 ui.add(egui::ProgressBar::new((p.stage + 1) as f32 / d.stages.len() as f32)
-                    .text(format!("阶段 {}/{}　照料 {:.1}/5{pollination}", p.stage + 1, d.stages.len(), p.quality)));
+                    .text(lang::trf("ui.hud.phase_care", &[format_args!("{}", p.stage + 1),
+                        format_args!("{}", d.stages.len()),
+                        format_args!("{:.1}", p.quality),
+                        format_args!("{pollination}")])));
             } else {
-                ui.label("尚未种植");
+                ui.label(lang::tr("ui.hud.yet_cultivated"));
             }
             if planted.map(|p| p.crop) != selected {
-                let target = selected.map_or_else(|| "清空花盆".into(), |k| label(world, &defs.crops[k]));
-                ui.label(format!("等待处理 · {target}"));
+                let target = selected.map_or_else(|| lang::tr("ui.hud.empty_flowerpot").into(), |k| label(world, &defs.crops[k]));
+                ui.label(lang::trf("ui.hud.waiting_processing", &[format_args!("{target}")]));
             }
             ui.add_enabled_ui(own && !f.should_restock, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let mut harvest = state.map_or(pot.harvest, |v| v.harvest);
                     let mut tend = state.map_or(pot.tending, |v| v.tend);
-                    if ui.checkbox(&mut harvest, "自动采收").changed() { send(PlanterOrder::Harvest(harvest)); }
-                    if ui.checkbox(&mut tend, "照料").changed() { send(PlanterOrder::Tend(tend)); }
+                    if ui.checkbox(&mut harvest, lang::tr("ui.hud.automatic_harvest")).changed() { send(PlanterOrder::Harvest(harvest)); }
+                    if ui.checkbox(&mut tend, lang::tr("ui.hud.care_2")).changed() { send(PlanterOrder::Tend(tend)); }
                     if selected.is_some_and(|k| defs.crops[k].plant.is_some()) {
                         let mut whole = state.is_some_and(|v| v.whole);
-                        if ui.checkbox(&mut whole, "整株采收").changed() { send(PlanterOrder::Whole(whole)); }
+                        if ui.checkbox(&mut whole, lang::tr("ui.hud.whole_harvest")).changed() { send(PlanterOrder::Whole(whole)); }
                     }
                 });
                 ui.horizontal(|ui| {
-                    if pot.clear && ui.add_enabled(selected.is_some(), egui::Button::new("清空花盆")).clicked() {
+                    if pot.clear && ui.add_enabled(selected.is_some(), egui::Button::new(lang::tr("ui.hud.empty_flowerpot"))).clicked() {
                         send(PlanterOrder::Select(None));
                     }
                     let stored = state.map_or(0, |s| s.stored.len());
-                    if ui.add_enabled(stored > 0, egui::Button::new(format!("取出积存 {stored}/{}", pot.capacity))).clicked() {
+                    if ui.add_enabled(stored > 0, egui::Button::new(lang::trf("ui.hud.check_out_accumulation", &[format_args!("{stored}"), format_args!("{}", pot.capacity)]))).clicked() {
                         send(PlanterOrder::Collect);
                     }
                 });
@@ -66,11 +72,11 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                                 .and_then(|path| tex.get_or_load_icon(ctx, assets, path)) {
                                 ui.image((icon.id(), vec2(25.0, 25.0)));
                             }
-                            let mut text = format!("{}  ·  {} 级", label(world, d), d.level);
+                            let mut text = lang::trf("ui.hud.levels_2", &[format_args!("{}", label(world, d)), format_args!("{}", d.level)]);
                             if world.crop_known(f.owner, &d.key) {
-                                text.push_str("  ·  已掌握");
+                                text.push_str(lang::tr("ui.hud.got"));
                             } else if let Some(seed) = d.seed {
-                                text.push_str(&format!("  ·  需 {}", world.resources.get(seed).display_name));
+                                text.push_str(&lang::trf("ui.hud.yes", &[format_args!("{}", world.resources.get(seed).display_name)]));
                             }
                             if ui.selectable_label(selected == Some(n), text).clicked() && selected != Some(n) {
                                 send(PlanterOrder::Select(Some(n)));

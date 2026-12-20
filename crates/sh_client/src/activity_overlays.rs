@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 use sh_assets::AssetDatabase;
@@ -55,7 +56,7 @@ impl ActivityOverlays {
         let texture = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
-                label: Some("活动标记图集"),
+                label: Some(lang::tr("client.activity_overlays.active_tag_atlas")),
                 size,
                 mip_level_count: 1,
                 sample_count: 1,
@@ -70,11 +71,11 @@ impl ActivityOverlays {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("世界活动标记"),
+            label: Some(lang::tr("client.activity_overlays.world_activity_marker")),
             source: wgpu::ShaderSource::Wgsl(include_str!("activity_overlays.wgsl").into()),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("活动标记"),
+            label: Some(lang::tr("client.activity_overlays.activity_tags")),
             layout: None,
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -109,7 +110,7 @@ impl ActivityOverlays {
             cache: None,
         });
         let material = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("活动标记材质"),
+            label: Some(lang::tr("client.activity_overlays.activity_marker_materials")),
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry {
@@ -136,7 +137,7 @@ impl ActivityOverlays {
     //按实例容量分配可更新的顶点缓冲。
     fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("活动标记实例"),
+            label: Some(lang::tr("client.activity_overlays.activity_tag_example")),
             size: (count * std::mem::size_of::<Sprite>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,

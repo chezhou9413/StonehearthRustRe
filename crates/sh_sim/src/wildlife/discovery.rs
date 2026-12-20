@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec2, IVec3};
 use serde::{Deserialize, Serialize};
 use crate::GameWorld;
@@ -79,7 +80,7 @@ impl super::Wildlife {
 impl GameWorld {
     //新局只生成地表实体，矿床和需探索的场景先按地貌格登记。
     pub(crate) fn start_scenery(&mut self, scenery: Scenery) {
-        let data = self.resources.vanilla.clone().expect("新局需要场景目录");
+        let data = self.resources.vanilla.clone().expect_text("sim.wildlife.new_bureau_needs_scene_catalogues");
         self.place_landmark_entities(0, scenery.markers);
         self.wildlife.pending.extend((0..self.terrain.deposits.len()).map(|i| Some(Scenario::Ore(i as u32))));
         for site in scenery.sites {
@@ -90,12 +91,12 @@ impl GameWorld {
                 self.activate_scenario(site, 0);
             }
         }
-        self.index_scenery().expect("新局场景应与当前地形及场景目录一致");
+        self.index_scenery().expect_text("sim.wildlife.new_scenario_should_consistent_current");
     }
 
     //存档只保存尚未激活的场景，索引在读档时重建。
     pub(crate) fn index_scenery(&mut self) -> Result<(), &'static str> {
-        let catalog = &self.resources.vanilla.as_ref().expect("探索需要场景目录").landmarks;
+        let catalog = &self.resources.vanilla.as_ref().expect_text("sim.wildlife.exploration_needs_scene_catalogue").landmarks;
         if self.wildlife.pending.is_empty() { return Ok(()); }
         let grid = &mut self.wildlife.grid;
         grid.remaining = self.wildlife.pending.len();
@@ -104,20 +105,20 @@ impl GameWorld {
         grid.cells.resize_with(side * side, Vec::new);
         grid.rows.resize(side * side.div_ceil(BITS), 0);
         for (id, scene) in self.wildlife.pending.iter().enumerate() {
-            let (lo, hi) = match scene.ok_or("待发现场景缺失")? {
+            let (lo, hi) = match scene.ok_or(lang::tr("sim.wildlife.discover_missing_scene"))? {
                 Scenario::Ore(id) => {
                     let deposit = self.terrain.deposits.get(id as usize).and_then(Option::as_ref)
-                        .ok_or("待发现矿床编号无效或已被激活")?;
+                        .ok_or(lang::tr("sim.wildlife.found_invalid_activated"))?;
                     (deposit.lo, deposit.hi)
                 }
                 Scenario::Landmark(site) => {
-                    let spec = catalog.entries.get(site.index).ok_or("待发现场景编号无效")?;
+                    let spec = catalog.entries.get(site.index).ok_or(lang::tr("sim.wildlife.scene_number_valid_until_discovered"))?;
                     let lo = site.origin / STEP;
                     (lo, lo + (spec.size + IVec2::splat(STEP - 1)) / STEP)
                 }
             };
             if lo.min_element() < 0 || lo.cmpge(hi).any() || hi.max_element() > side as i32 {
-                return Err("待发现场景范围超出地图");
+                return Err(lang::tr("sim.wildlife.discovered_scene_beyond_map"));
             }
             for z in lo.y as usize..hi.y as usize {
                 for (word, range) in masks(lo.x as usize, hi.x as usize) {
@@ -137,7 +138,7 @@ impl GameWorld {
     //玩家共享探索进度，场景实体归最先进入范围的居民所属城镇。
     pub(crate) fn discover_scenery(&mut self) {
         if self.wildlife.grid.remaining == 0 { return; }
-        let sight = self.resources.vanilla.as_ref().expect("探索需要地形规则").constants.battle.terrain_sight;
+        let sight = self.resources.vanilla.as_ref().expect_text("sim.wildlife.exploration_requires_rules_terrain").constants.battle.terrain_sight;
         let mut found = Vec::new();
         for c in &self.citizens {
             if self.on_expedition(c) { continue; }
@@ -146,7 +147,7 @@ impl GameWorld {
         if found.is_empty() { return; }
         for (scene, owner) in found {
             match scene {
-                Scenario::Ore(id) => self.reveal_ore(id).expect("探索索引中的矿床只能激活一次"),
+                Scenario::Ore(id) => self.reveal_ore(id).expect_text("sim.wildlife.mineral_deposits_exploration_index_only"),
                 Scenario::Landmark(site) => self.activate_scenario(site, owner),
             }
         }

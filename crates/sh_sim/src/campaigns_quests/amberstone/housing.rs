@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use crate::PlacedFurniture;
 use super::{BulletinKind, GameWorld, State, EVT_AMBERSTONE_1, P_BUNNY_ENVOY};
 
@@ -66,10 +67,11 @@ impl GameWorld {
     //接受邀请时赠送一次基座，后续复查只更新安置进度。
     pub(super) fn offer_housing(&mut self, owner: u8) {
         self.clan_loot(owner, "21_residents_spawn_a");
-        let h = &self.resources.vanilla.as_ref().expect("氏族定义尚未加载").amberstone.housing;
-        let text = format!("放置氏族赠送的基座，在 {} 格内准备 {} 张从营地能走到的空闲居民床，并把基座处的魅力提高到 {}。打开城镇战役页可查看进度和位置。",
-            h.radius, h.residents.len(), h.min_appeal);
-        self.clan_message(owner, BulletinKind::Quest, "琥珀石氏族想在此定居",
+        let h = &self.resources.vanilla.as_ref().expect_text("sim.campaigns_quests.definition_clan_yet_loaded").amberstone.housing;
+        let text = lang::message("sim.campaigns_quests.places_clan_s_gift_base", &[format_args!("{}", h.radius),
+                            format_args!("{}", h.residents.len()),
+                            format_args!("{}", h.min_appeal)]);
+        self.clan_message(owner, BulletinKind::Quest, "i18n(sim.campaigns_quests.amber_stones_want_settle_here)",
             &text, P_BUNNY_ENVOY, None, Vec::new(), Some(self.player_camp(owner).to_array()));
     }
 
@@ -86,20 +88,20 @@ impl GameWorld {
         self.topology.ensure_fresh(&mut self.terrain);
         let Some(home) = self.amberstone_housing(owner).filter(ClanHousing::ready) else {
             self.towns[owner as usize].story.amberstone = State::Housing;
-            self.clan_note(owner, "安置条件有变化", "请检查基座、空闲居民床、通往床边的道路和周围的魅力。条件满足后，氏族会再次来信。", P_BUNNY_ENVOY);
+            self.clan_note(owner, "i18n(sim.campaigns_quests.changes_placement_conditions)", "i18n(sim.campaigns_quests.check_base_seat_empty_bed)", P_BUNNY_ENVOY);
             return;
         };
-        let names = self.resources.vanilla.as_ref().expect("氏族定义尚未加载").amberstone.housing.residents.clone();
+        let names = self.resources.vanilla.as_ref().expect_text("sim.campaigns_quests.definition_clan_yet_loaded").amberstone.housing.residents.clone();
         let mut arrivals = Vec::new();
         for (name, bed) in names.iter().zip(home.beds) {
             let (id, label) = self.spawn_rabbit_clan_ally(owner, name);
-            let bed = self.furniture.iter_mut().find(|f| f.id == bed).expect("定居时床位应仍在原处");
+            let bed = self.furniture.iter_mut().find(|f| f.id == bed).expect_text("sim.campaigns_quests.bed_should_remain_where_time");
             bed.owner_citizen = Some(id);
             arrivals.push(label);
         }
         self.towns[owner as usize].story.rabbit_residents_settled = true;
         self.refresh_town_caps(owner);
-        self.clan_note(owner, "琥珀石氏族定居", &format!("{}已加入城镇，并分配了床位。", arrivals.join("和")), P_BUNNY_ENVOY);
+        self.clan_note(owner, "i18n(sim.campaigns_quests.amber_stone_settlement)", &lang::message("sim.campaigns_quests.joined_town_assigned_beds", &[format_args!("{}", arrivals.join("i18n(sim.campaigns_quests.and)"))]), P_BUNNY_ENVOY);
         self.wait_for_clan(owner, 22.0, 28.0);
     }
 }

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::{Arc, Mutex, mpsc};
@@ -35,7 +36,7 @@ impl Sampler {
         let (error, failure) = mpsc::channel();
         let thread = std::thread::Builder::new().name("sh-profile-sampler".into()).spawn(move || {
             if let Err(e) = sample(main, rx, shared) {
-                log::error!("主线程函数采样失败，{e}");
+                log::error!("{}", lang::trf("client.profiler.failed_sample_main_thread_range", &[format_args!("{e}")]));
                 let _ = error.send(e.to_string());
             }
         }).map_err(|e| e.to_string())?;
@@ -51,7 +52,7 @@ impl Sampler {
     pub fn stop(&mut self) {
         if let Some(worker) = self.thread.take() {
             let _ = self.stop.send(());
-            if worker.join().is_err() { log::error!("函数采样线程异常退出"); }
+            if worker.join().is_err() { log::error!("{}", lang::tr("client.profiler.function_sample_liner_abnormally_exit")); }
         }
     }
 }
@@ -85,16 +86,16 @@ fn sample(main: OwnedHandle, stop: mpsc::Receiver<()>, shared: Arc<Mutex<Samples
     let exe = object::read::pe::PeFile64::parse(&*bytes)?;
     let base = unsafe { GetModuleHandleW(std::ptr::null()) } as u64;
     let range = exe.sections().find(|s| s.kind() == SectionKind::Text)
-        .map(|s| s.address()..s.address() + s.size()).ok_or("缺少代码段")?;
+        .map(|s| s.address()..s.address() + s.size()).ok_or(lang::tr("client.profiler.missing_code_segment"))?;
     let mut names: Vec<_> = exe.symbols().filter_map(|symbol| {
         let addr = symbol.address();
         let name = symbol.name().ok()?;
         (range.contains(&addr) && !name.starts_with('.') && !name.is_empty()).then_some((addr, name))
     }).collect();
-    if names.is_empty() { return Err("此构建未保留函数符号，仍可查看精确计时".into()); }
+    if names.is_empty() { return Err(lang::tr("client.profiler.construction_does_keep_function_symbol").into()); }
     names.sort_unstable_by_key(|s| s.0);
     let mut resolved = HashMap::<usize, Arc<str>>::new();
-    let other: Arc<str> = "外部模块或系统等待".into();
+    let other: Arc<str> = lang::tr("client.profiler.external_mod_system_waiting").into();
     let mut last = Instant::now();
     while let Err(mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(Duration::from_millis(3)) {
         let address = position(&main)?.wrapping_sub(base).wrapping_add(exe.relative_address_base());

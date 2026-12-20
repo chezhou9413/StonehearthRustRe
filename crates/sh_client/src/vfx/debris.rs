@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{Mat4, Quat, Vec3};
 
 use super::{InstanceRaw, ParticleSystem};
@@ -63,7 +64,7 @@ impl ParticleSystem {
             });
         }
         let Some(section) = self.debris.last_mut().filter(|d| d.pos == pos && d.age == 0.0) else {
-            log::warn!("拆除碎块分区缺少起始段，位置 {pos}");
+            log::warn!("{}", lang::trf("client.vfx.demolition_fragmentation_partitions_missing_star", &[format_args!("{pos}")]));
             return;
         };
         section.parts.push(Part {

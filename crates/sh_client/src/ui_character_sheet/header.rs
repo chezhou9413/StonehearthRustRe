@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Rect, Sense, Ui, vec2};
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::{Citizen, GameWorld, JobId, PlayerCommand};
@@ -63,20 +64,27 @@ fn health(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &Gam
     paint_outlined_text(ui.painter(), rect.right_center() - vec2(2.0, 6.0), Align2::RIGHT_CENTER,
         &t("stonehearth.ui.game.entities.health"), control_font(16.0), WHEAT, 1.0);
     paint_outlined_text(ui.painter(), rect.center_bottom(), Align2::CENTER_BOTTOM, &care.label, control_font(12.0), Color32::WHITE, 1.0);
-    let mut details = format!(
-        "{}\n生命 {:.0}/{:.0}　意志 {:.1}/{max_guts}\n饱食 {:.0}% · {}　困倦 {:.0}/{:.0}\n本城接诊人数 {} / {capacity}。已卧床的重伤者可超额登记。",
-        care.details, c.hp.max(0.0), c.max_hp, c.guts, c.food_percent(world.resources.meal_rules()), c.hunger_level(world.resources.meal_rules()).label(),
-        c.effective_sleepiness(&world.resources), world.resources.sleep_rules().maximum, requests.len());
+    let mut details = lang::trf("ui.character_sheet.life_will_feeding_tired_number", &[format_args!("{}", care.details),
+            format_args!("{:.0}", c.hp.max(0.0)),
+            format_args!("{:.0}", c.max_hp),
+            format_args!("{:.1}", c.guts),
+            format_args!("{max_guts}"),
+            format_args!("{:.0}", c.food_percent(world.resources.meal_rules())),
+            format_args!("{}", c.hunger_level(world.resources.meal_rules()).label()),
+            format_args!("{:.0}", c.effective_sleepiness(&world.resources)),
+            format_args!("{:.0}", world.resources.sleep_rules().maximum),
+            format_args!("{}", requests.len()),
+            format_args!("{capacity}")]);
     if c.race != sh_sim::CitizenRace::Construct {
         for (slot, need) in world.resources.needs.iter().enumerate() {
             let value = world.mod_need_level(c.id, slot);
             let label = sh_assets::i18n::resolve_text(&need.label);
-            let state = if value <= need.critical { "（紧急）" } else if value <= need.threshold { "（偏低）" } else { "" };
+            let state = if value <= need.critical { lang::tr("ui.character_sheet.emergency") } else if value <= need.threshold { lang::tr("ui.character_sheet.low") } else { "" };
             details.push_str(&format!("\n{label} {value}/{}{state}", need.maximum));
         }
     }
     if matches!(c.job, JobId::Cleric | JobId::Herbalist) {
-        details.push_str(&format!("\n{} 当前提供 {} 个接诊名额。", c.name, world.medic_slots(c)));
+        details.push_str(&lang::trf("ui.character_sheet.current_offers_number_visits", &[format_args!("{}", c.name), format_args!("{}", world.medic_slots(c))]));
     }
     ui.interact(rect, ui.id().with("health"), Sense::hover()).on_hover_text(details);
 }

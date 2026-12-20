@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use sh_assets::fixtures::Requirement;
 use crate::{GameWorld, ResourceId};
@@ -11,16 +12,16 @@ impl GameWorld {
         let rule = self.resources.fixtures.rules.get(&id)?;
         for req in &rule.requires {
             let p = cell + req.offset(angle);
-            if !self.terrain.in_bounds(p.x, p.y, p.z) { return Some("配件要求的检查格超出地图范围"); }
+            if !self.terrain.in_bounds(p.x, p.y, p.z) { return Some(lang::tr("sim.installation.spare_parts_required_checked_beyond")); }
             let (built, removed) = planned(p);
             match *req {
                 Requirement::Support { .. } if !built && (removed || !self.terrain.fixture_support_at(p)) =>
-                    return Some("配件缺少指定位置的支撑块"),
+                    return Some(lang::tr("sim.installation.accessories_lack_support_block_given")),
                 Requirement::Air { .. } if built || (!removed && (!self.terrain.get(p.x, p.y, p.z).is_air()
                     || self.terrain.is_blocked(p.x, p.y, p.z))) =>
-                    return Some("配件指定的空间需要留空"),
+                    return Some(lang::tr("sim.installation.spare_parts_space_needs_left")),
                 Requirement::Water { minimum, .. } if built || removed || crate::hydrology::stored_mass(self, p) < minimum =>
-                    return Some("配件指定位置的水量不足"),
+                    return Some(lang::tr("sim.installation.s_enough_water_assigned_location")),
                 _ => {}
             }
         }

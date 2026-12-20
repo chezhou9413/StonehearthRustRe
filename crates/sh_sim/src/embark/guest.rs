@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{CitizenGender, CitizenRace, EmbarkConfig, HumanAppearanceSpec, KingdomKind, OutfitStyle, RosterMember, VanillaData};
 use serde::{Deserialize, Serialize};
 
@@ -53,21 +54,21 @@ impl EmbarkConfig {
 
     //逐张按本房间的派系和特质表重放，整队通过才允许落营。
     pub(crate) fn replay_guest(&mut self, members: Vec<GuestMember>, data: &VanillaData) -> Result<(), &'static str> {
-        if members.len() != self.roster.len() { return Err("开局队伍人数不符"); }
+        if members.len() != self.roster.len() { return Err(lang::tr("sim.embark.s_match_number_starters")); }
         let traits = &data.traits_thoughts.traits;
         for (i, member) in members.into_iter().enumerate() {
             if member.name.trim().is_empty() || member.name.chars().count() > 40 || member.name.chars().any(char::is_control) {
-                return Err("炉民姓名须为 1 至 40 个可显示字符");
+                return Err(lang::tr("sim.embark.name_burner_shall_between_displayable"));
             }
             let a = HumanAppearanceSpec::decode(member.appearance as usize);
             if a.encode() != member.appearance as usize || !CitizenRace::ALL.contains(&member.race) {
-                return Err("炉民外观不在可选范围内");
+                return Err(lang::tr("sim.embark.s_option"));
             }
             self.rng = member.roll.seed;
             self.prime_traits.clear();
-            if member.roll.excluded.len() > traits.len() { return Err("开局特质数量不符"); }
+            if member.roll.excluded.len() > traits.len() { return Err(lang::tr("sim.embark.s_match_opening_quality")); }
             for id in member.roll.excluded {
-                let t = traits.get(id as usize).ok_or("开局特质编号无效")?;
+                let t = traits.get(id as usize).ok_or(lang::tr("sim.embark.opening_quality_number_invalid"))?;
                 self.prime_traits.insert(t.uri.clone());
             }
             let role = self.roster[i].role.clone();

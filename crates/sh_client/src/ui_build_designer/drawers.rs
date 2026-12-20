@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use super::search::results;
 use egui::{Ui, vec2};
@@ -57,7 +58,7 @@ pub(super) fn pick_portal(state: &mut UiState, tab: u8, entry: &sh_assets::catal
     draft.portal_uri.clone_from(&entry.uri);
     draft.portal_tab = tab;
     draft.fixture_quality = quality;
-    draft.feedback = Some(format!("已选择{}", entry.display_name));
+    draft.feedback = Some(lang::trf("ui.build_designer.selected", &[format_args!("{}", entry.display_name)]));
     if state.custom_build.drawers.iter().any(|d| matches!(d, BuildDrawer::Fixtures(0 | 1))) {
         state.custom_build.open_drawer(BuildDrawer::Fixtures(tab));
     }
@@ -67,8 +68,8 @@ pub(super) fn pick_portal(state: &mut UiState, tab: u8, entry: &sh_assets::catal
 pub(super) fn tabs(layout: &Layout, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
                    state: &mut UiState, tool: &mut ToolMode, actions: &mut UiActions) {
     let icons = [
-        (3, ICON_DECOR, "装饰"), (2, ICON_FURNITURE, "家具"),
-        (0, ICON_DOOR, "门"), (1, ICON_WINDOW, "窗"),
+        (3, ICON_DECOR, lang::tr("ui.build_designer.decorations")), (2, ICON_FURNITURE, lang::tr("ui.build_designer.furniture")),
+        (0, ICON_DOOR, lang::tr("ui.build_designer.doors")), (1, ICON_WINDOW, lang::tr("ui.build_designer.windows")),
     ];
     layout.area(ctx, "building3_drawer_tabs", layout.tabs(), 4.0, |ui| {
         let start = ui.min_rect().min;
@@ -113,7 +114,7 @@ pub(super) fn draw(layout: &Layout, panels: &Panels, ctx: &Context, tex: &mut Ui
                 super::expanded::draw(ctx, tex, assets, world, owner, state, tool, actions, drawer);
                 return;
             }
-            BuildDrawer::Costs => unreachable!("造价单没有搜索框"),
+            BuildDrawer::Costs => unreachable!("{}", lang::tr("ui.build_designer.s_search_box_bill")),
         };
         crate::ui_build_templates::focus_search(ctx, super::search::id(drawer), query);
     }
@@ -181,7 +182,7 @@ pub(super) fn fixtures(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets:
     //目录分类直接取原实体标注，栅栏门、墙饰等物件不根据文件名猜测。
     let mut groups = Vec::new();
     for (group_idx, group) in tab.groups.iter().enumerate() {
-        let label = group.label.as_str();
+        let label = lang::label(&group.label);
         let items = choices.group(assets, group, &draft, &q, stock_only, state.dev_god_mode);
         if items.is_empty() { continue; }
         let top = height;
@@ -234,22 +235,22 @@ pub(super) fn fixtures(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets:
             let scrolled = super::scrolled_since_press(ui, view.top());
             if groups.is_empty() {
                 ui.label(match (q.is_empty(), stock_only) {
-                    (true, true) => "暂无库存配件，可关闭“仅库存”查看可制作项。",
-                    (true, false) => "暂无库存或可制作的配件。请先委任工匠或取得成品。",
-                    (false, true) => "没有匹配的库存配件，请更换搜索词或关闭“仅库存”。",
-                    (false, false) => "没有匹配的配件，请更换搜索词。",
+                    (true, true) => lang::tr("ui.build_designer.spare_parts_stock_stock_only"),
+                    (true, false) => lang::tr("ui.build_designer.must_appoint_tradesman_acquire_finished"),
+                    (false, true) => lang::tr("ui.build_designer.matching_spare_parts_stock_please"),
+                    (false, false) => lang::tr("ui.build_designer.matching_parts_please_change_search"),
                 });
                 //只清空当前页筛选条件，保留正在放置的家具或门窗。
                 if !q.is_empty() || stock_only {
                     ui.add_space(6.0);
                     let label = match (q.is_empty(), stock_only) {
-                        (true, true) => "关闭仅库存",
-                        (false, false) => "清空搜索",
-                        _ => "重置搜索与仅库存",
+                        (true, true) => lang::tr("ui.build_designer.close_inventory_only"),
+                        (false, false) => lang::tr("ui.build_designer.empty_search"),
+                        _ => lang::tr("ui.build_designer.reset_search_inventory_only"),
                     };
                     let btn_w = if !q.is_empty() && stock_only { 148.0 } else { 96.0 };
                     if paper_btn(ui, label, false, vec2(width.min(btn_w), SEARCH_HEIGHT))
-                        .on_hover_text("重置当前页搜索与“仅库存”筛选")
+                        .on_hover_text(lang::tr("ui.build_designer.reset_current_page_search_inventory"))
                         .clicked()
                     {
                         state.custom_build.fixture_search[tab_idx as usize].clear();

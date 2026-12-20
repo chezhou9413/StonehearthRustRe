@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::{FireState, Pit};
 use crate::embark::CitizenGender;
 use crate::pathfinder::find_path_to_any;
@@ -40,7 +41,7 @@ pub(crate) fn dispatch(world: &mut GameWorld, i: usize, targets: &mut Vec<Pit>) 
         let Some(path) = find_path_to_any(&world.terrain, start, &pit.stands(world)) else { return false; };
         (Phase::Deliver, path)
     } else {
-        let rules = world.resources.vanilla.clone().expect("点火需要火塘定义");
+        let rules = world.resources.vanilla.clone().expect_text("sim.firepit.ignition_requires_definition_fire_pond");
         let Some((source, kind, _, _, path)) = work_supplies::route_with_quality(
             world, i, owner, None, false, |id| rules.firepit.fuels[id.0 as usize],
         ) else {
@@ -62,9 +63,9 @@ impl Lighting {
     //居民详情显示实际的点火进度。
     pub(crate) fn label(self) -> &'static str {
         match self.phase {
-            Phase::Collect(..) | Phase::Lift => "取点火用的木料",
-            Phase::Deliver | Phase::PutDown => "前往火塘添柴",
-            Phase::Ignite => "正在点火",
+            Phase::Collect(..) | Phase::Lift => lang::tr("sim.firepit.get_some_wood_fire"),
+            Phase::Deliver | Phase::PutDown => lang::tr("sim.firepit.go_pond_get_wood"),
+            Phase::Ignite => lang::tr("sim.firepit.ignition_s"),
         }
     }
 
@@ -134,7 +135,7 @@ impl Lighting {
             }
             Phase::Ignite => {
                 let gender = usize::from(c.gender == CitizenGender::Female);
-                let rules = &world.resources.vanilla.as_ref().expect("点火需要火塘定义").firepit;
+                let rules = &world.resources.vanilla.as_ref().expect_text("sim.firepit.ignition_requires_definition_fire_pond").firepit;
                 if elapsed < rules.lighting[gender] { return Some(()); }
                 if pit.state != FireState::Fueled || !pit.stands(world).contains(&feet) { return None; }
                 pit.set(world, FireState::Lit);

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{
     Align2, Color32, Context, CursorIcon, FontId, Rect, RichText, Sense, TextFormat, Ui, Vec2, pos2,
     text::LayoutJob, vec2,
@@ -80,16 +81,16 @@ fn paragraph(ctx: &Context, segments: &[(&str, bool)], age: f32, char_delay: f32
 //区分分轮收取的贡品、树精交付清单和已经发生的追缴。
 pub(super) fn collection_caption(p: &TributeProgress) -> String {
     let Some((number, total)) = p.round else {
-        return if p.due { "归还木料    可交付 / 所需".into() }
-            else if p.items.is_empty() { "树精没有找到可带走的木料".into() }
-            else { "树精已带走的木料".into() };
+        return if p.due { lang::tr("ui.bulletins.return_wood_deliverable_required").into() }
+            else if p.items.is_empty() { lang::tr("ui.bulletins.genie_didn_t_find_wood").into() }
+            else { lang::tr("ui.bulletins.wood_genie_taken_away").into() };
     };
-    let round = format!("第 {number} / {total} 次贡品");
+    let round = lang::trf("ui.bulletins.i_don_t_think_so", &[format_args!("{number}"), format_args!("{total}")]);
     if let Some(hours) = p.preparing_hours {
-        format!("{round}    酋长将在 {hours:.1} 个游戏小时后回来")
+        lang::trf("ui.bulletins.sheik_will_i_ll_back", &[format_args!("{round}"), format_args!("{hours:.1}")])
     } else if p.due {
-        format!("{round}    酋长已返回，凑齐后即可交付")
-    } else { format!("{round}    酋长正在等候答复 · 可交付 / 所需") }
+        lang::trf("ui.bulletins.sheikhs_have_returned_will_ready", &[format_args!("{round}")])
+    } else { lang::trf("ui.bulletins.chief_waiting_answer_deliverable_required", &[format_args!("{round}")]) }
 }
 
 //物品使用独立的图标、名称和数量区域，长名字缩小后也不会遮挡缺口。
@@ -106,7 +107,7 @@ fn tribute_rows(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world
         paint_icon_contain(ui.painter(), image, &icon, Color32::WHITE);
         let name = &world.resources.get(id).display_name;
         let amount = if !tracking { format!("× {count}") }
-            else if current < count { format!("{current} / {count}  缺 {}", count - current) }
+            else if current < count { lang::trf("ui.bulletins.missing", &[format_args!("{current}"), format_args!("{count}"), format_args!("{}", count - current)]) }
             else { format!("{current} / {count}") };
         let measure = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), control_font(16.0), gold).size().x;
         let avail_name = (row.width() - measure(&amount) - 72.0).max(40.0);
@@ -132,15 +133,15 @@ fn tribute_rows(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world
             ink,
         );
         if p.round.is_none() && !p.due {
-            response.on_hover_text(format!("{name}（{amount}）已从本城库存扣除"));
+            response.on_hover_text(lang::trf("ui.bulletins.deducted_city_s_stock", &[format_args!("{name}"), format_args!("{amount}")]));
         } else {
-            response.on_hover_text(format!("{name}（{amount}）\n只交付本城地面和箱柜里的完整物品，工人已经预约的物品不计入。"));
+            response.on_hover_text(lang::trf("ui.bulletins.only_complete_items_city_s", &[format_args!("{name}"), format_args!("{amount}")]));
         }
     }
     if p.due && !p.payable() {
         ui.add(
             egui::Label::new(
-                RichText::new("当前可用库存不足，凑齐后才能交付。")
+                RichText::new(lang::tr("ui.bulletins.current_available_stocks_sufficient_ready"))
                     .size(13.5)
                     .color(Color32::from_rgb(255, 142, 112)),
             )
@@ -324,11 +325,13 @@ pub(super) fn draw(
                     ui.add_space(6.0);
                     let header_text = if let Some(expiry) = b.expires_at {
                         let minutes = ((expiry - world.sim_time).max(0.0) * 60.0 / sh_sim::calendar::SIM_SECONDS_PER_HOUR).ceil() as u32;
-                        format!("随信赠礼（{} 项）    剩余 {} 小时 {} 分钟", items.len(), minutes / 60, minutes % 60)
+                        lang::trf("ui.bulletins.i_ll_write_gift_item_2", &[format_args!("{}", items.len()),
+                            format_args!("{}", minutes / 60),
+                            format_args!("{}", minutes % 60)])
                     } else if items.len() > 1 {
-                        format!("随信赠礼（{} 项）", items.len())
+                        lang::trf("ui.bulletins.i_ll_write_gift_item", &[format_args!("{}", items.len())])
                     } else {
-                        "随信赠礼".to_owned()
+                        lang::tr("ui.bulletins.enclosed_gift").to_owned()
                     };
                     ui.scope(|ui| {
                         ui.multiply_opacity(((age - text_end) / item_step.max(0.1)).clamp(0.0, 1.0));
@@ -351,7 +354,7 @@ pub(super) fn draw(
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         if let Some(q) = quest {
-                            let btn = skin_button(ui, tex, assets, "查看任务进度", vec2(146.0, 28.0), true);
+                            let btn = skin_button(ui, tex, assets, lang::tr("ui.bulletins.open_message"), vec2(146.0, 28.0), true);
                             hover_sound(&btn, actions);
                             if !just_switched && btn.clicked() {
                                 state.active_bulletin_id = None;
@@ -364,7 +367,7 @@ pub(super) fn draw(
                             }
                         }
                         if can_focus {
-                            let btn = skin_button(ui, tex, assets, "定位目标", vec2(116.0, 28.0), false);
+                            let btn = skin_button(ui, tex, assets, lang::tr("ui.bulletins.targeting"), vec2(116.0, 28.0), false);
                             hover_sound(&btn, actions);
                             if !just_switched && btn.clicked() {
                                 actions.clicked_ui = true;
@@ -388,7 +391,7 @@ pub(super) fn draw(
                 ui.painter().text(
                     buttons.center(),
                     Align2::CENTER_CENTER,
-                    "点击正文或此处立即显示全部内容",
+                    lang::tr("ui.bulletins.show_all_contents_immediately_clicking"),
                     control_font(14.5),
                     Color32::from_rgba_unmultiplied(232, 218, 184, 200),
                 );
@@ -415,8 +418,8 @@ pub(super) fn draw(
                             .add_enabled_ui(!disabled, |ui| choice_button(ui, tex, assets, label, w, h, false))
                             .inner;
                         if disabled {
-                            response = response.on_disabled_hover_text(if short_gold { "本城金币不足，暂时无法支付" }
-                                else { "库存中可交付的完整物品不足" });
+                            response = response.on_disabled_hover_text(if short_gold { lang::tr("ui.bulletins.we_re_short_gold_we") }
+                                else { lang::tr("ui.bulletins.inadequate_delivery_complete_items_stock") });
                         } else {
                             hover_sound(&response, actions);
                         }

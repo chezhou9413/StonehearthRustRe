@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -28,7 +29,7 @@ impl AssetPaths {
             let value = if args[i] == "--game-assets" {
                 args.remove(i);
                 if i >= args.len() || args[i].starts_with("--") {
-                    return Err(AssetError::Mount("--game-assets 后需要安装目录或主资源包路径".into()));
+                    return Err(AssetError::Mount(lang::tr("assets.paths.game_assets_requires_installation_directory").into()));
                 }
                 args.remove(i)
             } else if args[i].starts_with("--game-assets=") {
@@ -38,7 +39,7 @@ impl AssetPaths {
                 continue;
             };
             if value.trim().is_empty() || path.is_some() {
-                return Err(AssetError::Mount("--game-assets 只接受一个非空路径".into()));
+                return Err(AssetError::Mount(lang::tr("assets.paths.only_one_non_empty_path").into()));
             }
             path = Some(PathBuf::from(value));
         }
@@ -48,27 +49,24 @@ impl AssetPaths {
     //启动时只解析一次，后续重载沿用相同的主包和同目录的扩展包。
     pub fn resolve(root: PathBuf, cli: Option<PathBuf>) -> Result<Self> {
         let (source, explicit) = if let Some(path) = cli {
-            ("命令行 --game-assets", Some(path))
+            (lang::tr("assets.paths.command_line_game_assets"), Some(path))
         } else if let Some(path) = std::env::var_os("STONEHEARTH_STEAM_DIR") {
-            ("环境变量 STONEHEARTH_STEAM_DIR", Some(PathBuf::from(path)))
+            (lang::tr("assets.paths.environmental_variable_stonehearth_steam_dir"), Some(PathBuf::from(path)))
         } else {
             ("asset_paths.json", configured_path(&root)?)
         };
         let game_pack = if let Some(path) = explicit {
-            let pack = resolve_pack(&path).ok_or_else(|| AssetError::Mount(format!(
-                "{source} 指定的路径 {} 无效，需提供包含 mods/stonehearth.smod 的安装目录、mods 目录或主 .smod 文件",
-                path.display()
-            )))?;
-            log::info!("使用{source}指定的只读资源包 {}", pack.display());
+            let pack = resolve_pack(&path).ok_or_else(|| AssetError::Mount(lang::trf("assets.paths.specified_path_invalid_provides_installation", &[format_args!("{source}"), format_args!("{}", path.display())])))?;
+            log::info!("{}", lang::trf("assets.paths.use_specified_read_only_resource", &[format_args!("{source}"), format_args!("{}", pack.display())]));
             Some(pack)
         } else {
             let pack = detect_game_pack();
             if let Some(path) = &pack {
-                log::info!("自动发现只读资源包 {}", path.display());
+                log::info!("{}", lang::trf("assets.paths.automatically_find_read_only_resource", &[format_args!("{}", path.display())]));
             } else if root.join("assets/base/data/rigs").is_dir() {
-                log::info!("使用本机提供的项目基础目录");
+                log::info!("{}", lang::tr("assets.paths.basic_catalogue_projects_using_machine"));
             } else {
-                return Err(AssetError::Mount("未找到 stonehearth.smod，请在 asset_paths.json 中配置 game_assets，或使用 --game-assets 指定安装目录".into()));
+                return Err(AssetError::Mount(lang::tr("assets.paths.stoneheart_smod_please_configure_game").into()));
             }
             pack
         };
@@ -94,7 +92,7 @@ fn configured_path(root: &Path) -> Result<Option<PathBuf>> {
     let config: PathConfig = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
         .map_err(|source| AssetError::Json { uri: path.display().to_string(), source })?;
     if config.game_assets.as_os_str().is_empty() {
-        return Err(AssetError::Mount("asset_paths.json 中的 game_assets 不能为空".into()));
+        return Err(AssetError::Mount(lang::tr("assets.paths.asset_paths_json_s_game").into()));
     }
     Ok(Some(root.join(config.game_assets)))
 }

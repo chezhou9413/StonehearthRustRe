@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::VecDeque;
 
 use sh_sim::{ConnectionState, GameWorld, PlayerCommand, WorkOrderFlags};
@@ -79,10 +80,10 @@ impl Preview {
 impl RemoteClientSession {
     //一条连接内的所有操作按同一顺序编号，连续摆放也能逐件匹配结果。
     pub fn send_command(&mut self, cmd: PlayerCommand) -> Result<u64, String> {
-        if self.state != ConnectionState::Connected { return Err("尚未连接到房主".into()); }
+        if self.state != ConnectionState::Connected { return Err(lang::tr("net.client.yet_connected_owner").into()); }
         self.inputs.next += 1;
         let seq = self.inputs.next;
-        self.tx_out.send(ClientPacket::Command(seq, cmd)).map_err(|_| "与房主的连接已关闭".to_owned())?;
+        self.tx_out.send(ClientPacket::Command(seq, cmd)).map_err(|_| lang::tr("net.client.connection_host_closed").to_owned())?;
         Ok(seq)
     }
 

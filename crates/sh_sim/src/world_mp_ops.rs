@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec2, IVec3, Vec3};
 
 use crate::crafting::CraftOrderMode;
@@ -50,8 +51,8 @@ impl GameWorld {
         }
         for (owner, cap) in notices {
             self.push_bulletin(
-                BulletinKind::Info, "城镇库存已满".to_owned(),
-                format!("库存已达到 {cap} 件。居民暂缓采集、收割和检查陷阱。出售或消耗物品后继续工作，提高历史最高人口可以增加上限。"),
+                BulletinKind::Info, "i18n(sim.world_mp_ops.town_stock_full)".to_owned(),
+                lang::message("sim.world_mp_ops.inventory_achieved_resident_stop_collecting", &[format_args!("{cap}")]),
                 None, Vec::new(),
             );
             self.bulletins[0].recipient = Some(owner);
@@ -77,7 +78,7 @@ impl GameWorld {
             existing.rtt_ms = 0;
             let pid = existing.player_id;
             let town = existing.town_name.clone();
-            self.push_chat(0, format!("{display_name} 已重新连回「{town}」！"));
+            self.push_chat(0, lang::trf("sim.world_mp_ops.reconnected", &[format_args!("{display_name}"), format_args!("{town}")]));
             self.refresh_player_summaries();
             return Some(pid);
         }
@@ -141,7 +142,7 @@ impl GameWorld {
 
         self.remote_crews.remove(&pid);
         self.towns[pid as usize] = crate::TownState::new(pid);
-        self.push_chat(0, format!("{display_name} 已加入，正在为「{town_name}」选址。"));
+        self.push_chat(0, lang::trf("sim.world_mp_ops.yes_i_m_choose_location", &[format_args!("{display_name}"), format_args!("{town_name}")]));
         self.refresh_player_summaries();
         Some(pid)
     }
@@ -159,12 +160,12 @@ impl GameWorld {
     pub fn place_guest_camp(&mut self, owner: u8, cell: IVec3, key: &str, members: Vec<crate::embark::GuestMember>,
         turns: u8) -> Result<(), &'static str> {
         let player = self.players.iter().find(|p| p.player_id == owner && owner != 0 && !p.is_camp_placed)
-            .ok_or("当前玩家没有待放置的营地")?;
+            .ok_or(lang::tr("sim.world_mp_ops.camps_place_current_player"))?;
         let kingdom = player.kingdom();
         let hearth = self.camp_hearth_cell(cell, turns)?;
-        let data = self.resources.vanilla.as_deref().ok_or("缺少开局物资定义")?;
+        let data = self.resources.vanilla.as_deref().ok_or(lang::tr("sim.world_mp_ops.lack_definition_starting_material"))?;
         if !data.ecology.loadouts_by_kingdom[player.kingdom_idx as usize].iter().any(|p| p.key == key) {
-            return Err("选择的开局物资不属于当前派系");
+            return Err(lang::tr("sim.world_mp_ops.selection_starters_does_belong_current"));
         }
         let mut party = EmbarkConfig::new(self.world_seed, 5);
         party.kingdom = kingdom;
@@ -192,7 +193,7 @@ impl GameWorld {
         self.events.push(crate::SimEvent::BannerPlaced { owner, pos: camp });
         self.journal_embark(first);
         self.spawn_animal_companions(first);
-        self.push_chat(owner, "已在地图上竖起建城旗帜。".into());
+        self.push_chat(owner, lang::tr("sim.world_mp_ops.building_flag_erected_map").into());
         self.refresh_player_summaries();
         Ok(())
     }
@@ -208,7 +209,7 @@ impl GameWorld {
             .iter()
             .find(|p| p.player_id == sender_id)
             .map(|p| (p.display_name.clone(), p.color_rgb))
-            .unwrap_or_else(|| ("系统".to_string(), [245, 224, 142]));
+            .unwrap_or_else(|| (lang::tr("sim.world_mp_ops.system").to_string(), [245, 224, 142]));
         let id = self.alloc_entity_id();
         self.chat_log.push(ChatMessage {
             id,
@@ -231,7 +232,7 @@ impl GameWorld {
             .iter()
             .find(|p| p.player_id == sender_id)
             .map(|p| (p.display_name.clone(), p.color_rgb))
-            .unwrap_or_else(|| ("房主".to_string(), PLAYER_COLORS[0]));
+            .unwrap_or_else(|| (lang::tr("sim.world_mp_ops.host").to_string(), PLAYER_COLORS[0]));
         let id = self.alloc_entity_id();
         self.signal_pings.push(MapSignalPing {
             id,
@@ -494,7 +495,7 @@ impl GameWorld {
                     .iter().any(|h| h.def.id == id && (sender == 0 || h.def.remote)) {
                     self.mod_state.actions.push((sender, id, text, value));
                 } else {
-                    log::warn!("拒绝玩家 {sender} 发来的模组指令 {id}，目标、授权或参数无效");
+                    log::warn!("{}", lang::trf("sim.world_mp_ops.reject_player_modular_commands_sent", &[format_args!("{sender}"), format_args!("{id}")]));
                 }
             }
             PlayerCommand::MarkHarvestRect { a, b } => {
@@ -553,7 +554,7 @@ impl GameWorld {
             }
             PlayerCommand::PromoteCitizen { citizen_id, request } => {
                 if let Err(reason) = self.request_promotion(sender, citizen_id, request) {
-                    log::info!("居民 {citizen_id} 转职未完成：{reason}");
+                    log::info!("{}", lang::trf("sim.world_mp_ops.citizens_transfer_completed", &[format_args!("{citizen_id}"), format_args!("{reason}")]));
                 }
             }
             PlayerCommand::CycleArrows { citizen_id, accessory, from } => {
@@ -630,8 +631,8 @@ impl GameWorld {
                     && (1..=crate::blueprint_restock::MAX_BATCHES).contains(&count)
                 {
                     if maintain && recipe.maintenance_yield() == 0 {
-                        self.push_bulletin(BulletinKind::Info, "无法维持库存".into(),
-                            "这张配方不会增加主产物的库存，请改用定量制作。".into(), None, Vec::new());
+                        self.push_bulletin(BulletinKind::Info, "i18n(sim.world_mp_ops.unable_maintain_inventory)".into(),
+                            "i18n(sim.world_mp_ops.recipe_will_increase_inventory_main)".into(), None, Vec::new());
                         self.bulletins[0].recipient = Some(sender);
                     } else {
                         let mode = if maintain { CraftOrderMode::Maintain(count) } else { CraftOrderMode::Make(count) };
@@ -641,7 +642,7 @@ impl GameWorld {
             }
             PlayerCommand::ConfirmCraftPlan { request, confirmed } => {
                 if let Err(reason) = self.confirm_craft_plan(sender, &request, &confirmed) {
-                    self.push_bulletin(BulletinKind::Info, "备料计划未提交".into(), reason, None, Vec::new());
+                    self.push_bulletin(BulletinKind::Info, "i18n(sim.world_mp_ops.submission_plan_submitted)".into(), reason, None, Vec::new());
                     self.bulletins[0].recipient = Some(sender);
                 }
             }
@@ -807,7 +808,7 @@ impl GameWorld {
             }
             PlayerCommand::PlaceGuestCamp { cell, loadout_key, members, turns } => {
                 if let Err(reason) = self.place_guest_camp(sender, IVec3::from_array(cell), &loadout_key, members, turns) {
-                    log::warn!("玩家 {sender} 选址失败，{reason}");
+                    log::warn!("{}", lang::trf("sim.world_mp_ops.player_location_selection_failed", &[format_args!("{sender}"), format_args!("{reason}")]));
                 }
             }
             PlayerCommand::PlaceCampBanner { cell, banner_style, turns } => {
@@ -981,7 +982,7 @@ impl GameWorld {
                             && p.owner == sender && p.animal_kind != Some(next_kind)) else { return; };
                         //先核对新畜种，定义缺失时不能释放旧畜群或清除饲料。
                         let Some(capacity) = self.pasture_zones[index].capacity_for(&self.resources, next_kind) else {
-                            log::warn!("牧场 {zone_id} 缺少 {:?} 的畜种或饲料定义，保留当前饲养计划", next_kind);
+                            log::warn!("{}", lang::trf("sim.world_mp_ops.pasture_missing_definition_animal_species", &[format_args!("{zone_id}"), format_args!("{:?}", next_kind)]));
                             return;
                         };
                         self.release_pasture_livestock(zone_id);

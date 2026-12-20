@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use sh_assets::i18n::resolve_text;
 use sh_sim::shop::{MarketChoice, MarketNotice, MarketPriority};
@@ -22,39 +23,46 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         if let Some(&tier) = market.stalls.get(&f.uri) { stalls[usize::from(tier - 1)] += 1; }
         else if let Some(kind) = world.resources.find(&f.uri) { exclusive.insert(kind); }
     }
-    ui.colored_label(GOLD, format!("营业时间  {open:02}:00 至 {close:02}:00    预计 {}–{} 人    今日安排 {scheduled} 人    途中 {pending} 人",
-        n.floor() as u8, n.ceil() as u8));
-    ui.label(format!("普通摊位    一级 {}    二级 {}    三级 {}", stalls[0], stalls[1], stalls[2]));
+    ui.colored_label(GOLD, lang::trf("ui.hud.business_hours_projected_hearthlings_today", &[format_args!("{open:02}"),
+        format_args!("{close:02}"),
+        format_args!("{}", n.floor() as u8),
+        format_args!("{}", n.ceil() as u8),
+        format_args!("{scheduled}"),
+        format_args!("{pending}")]));
+    ui.label(lang::trf("ui.hud.normal_booths_level_i_level", &[format_args!("{}", stalls[0]), format_args!("{}", stalls[1]), format_args!("{}", stalls[2])]));
     if market.bad_weather.contains(&world.weather) {
-        ui.label("当前天气不宜行商，开市时不会安排新的商队。");
+        ui.label(lang::tr("ui.hud.s_right_weather_do_business"));
     } else if stalls == [0; 3] {
-        ui.label("没有可用摊位的城镇，营火旁最多接待一位普通商人。");
+        ui.label(lang::tr("ui.hud.s_available_booth_town_s"));
     }
     for shop in world.traders.iter().filter(|t| t.owner == owner && t.merchant.is_some()) {
         ui.horizontal(|ui| {
-            if ui.button("交易").clicked() {
+            if ui.button(lang::tr("ui.hud.trade")).clicked() {
                 state.active_shop_trader_id = Some(shop.id);
                 actions.clicked_ui = true;
             }
-            ui.strong(&shop.shop_name);
+            ui.strong(lang::resolve_text(&shop.shop_name));
             if let (Some(town), Some(name)) = (&shop.origin, &shop.artisan) {
                 ui.label(format!("{town} · {name}"));
             }
-            if shop.market { ui.label(format!("还有 {:.1} 小时收摊", shop.remaining_hours)); }
-            ui.colored_label(GOLD, format!("{} 枚金币", shop.shopkeeper_gold));
+            if shop.market { ui.label(lang::trf("ui.hud.hourly_stand", &[format_args!("{:.1}", shop.remaining_hours)])); }
+            ui.colored_label(GOLD, lang::trf("ui.hud.gold_coin", &[format_args!("{}", shop.shopkeeper_gold)]));
         });
     }
     ui.horizontal(|ui| {
-        ui.label("来访通知");
-        for (n, label) in [(MarketNotice::All, "全部"), (MarketNotice::Exclusive, "仅专属"), (MarketNotice::None, "关闭")] {
+        ui.label(lang::tr("ui.hud.announcements_visits"));
+        for (n, label) in [(MarketNotice::All, lang::tr("ui.hud.all")), (MarketNotice::Exclusive, lang::tr("ui.hud.only")), (MarketNotice::None, lang::tr("ui.hud.close"))] {
             if ui.selectable_label(n == prefs.notice, label).clicked() { choose(actions, MarketChoice::Notice(n)); }
         }
     });
     ui.separator();
     let used = prefs.used();
     let limits = world.market_limits(owner);
-    ui.colored_label(GOLD, format!("下次开市    暂停 {}/{}    鼓励 {}/{}    鼓励权重 ×{}", used[0], limits[0],
-        used[1], limits[1], market.encouraged_weight));
+    ui.colored_label(GOLD, lang::trf("ui.hud.next_time_we_open_market", &[format_args!("{}", used[0]),
+        format_args!("{}", limits[0]),
+        format_args!("{}", used[1]),
+        format_args!("{}", limits[1]),
+        format_args!("{}", market.encouraged_weight)]));
     for c in &market.categories {
         let current = prefs.priority(&c.id);
         ui.push_id(&c.id, |ui| ui.horizontal(|ui| {
@@ -63,10 +71,10 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
             ui.add_sized(vec2(178.0, 30.0), egui::Label::new(resolve_text(&c.label)).truncate())
                 .on_hover_text(resolve_text(&c.description));
             if world.city_tier(owner) < c.min_tier {
-                ui.label(format!("城镇 {} 级开放", c.min_tier));
+                ui.label(lang::trf("ui.hud.town_level_open", &[format_args!("{}", c.min_tier)]));
                 return;
             }
-            for (priority, text) in [(MarketPriority::Block, "暂停"), (MarketPriority::Normal, "正常"), (MarketPriority::Encourage, "鼓励")] {
+            for (priority, text) in [(MarketPriority::Block, lang::tr("ui.hud.pause")), (MarketPriority::Normal, lang::tr("ui.hud.normal")), (MarketPriority::Encourage, lang::tr("ui.hud.encourage"))] {
                 let index = usize::from(priority == MarketPriority::Encourage);
                 let enabled = priority == current || priority == MarketPriority::Normal || used[index] < limits[index];
                 ui.add_enabled_ui(enabled, |ui| {
@@ -78,7 +86,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         }));
     }
     ui.separator();
-    ui.colored_label(GOLD, "专属商队");
+    ui.colored_label(GOLD, lang::tr("ui.hud.exclusive_merchants"));
     for (id, entry) in &market.merchants {
         if entry.category.is_some() { continue; }
         let merchant = &world.resources.encounters.merchants[id];
@@ -90,17 +98,17 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
             if ui.checkbox(&mut enabled, name).changed() {
                 choose(actions, MarketChoice::Exclusive { id: id.clone(), enabled });
             }
-            if !exclusive.contains(&stall) { ui.weak(format!("需建造{}", world.resources.get(stall).display_name)); }
-            else if cooldown > 0 { ui.weak(format!("还要休息 {cooldown} 天")); }
-            else { ui.label("摊位已建成"); }
+            if !exclusive.contains(&stall) { ui.weak(lang::trf("ui.hud.constructed", &[format_args!("{}", world.resources.get(stall).display_name)])); }
+            else if cooldown > 0 { ui.weak(lang::trf("ui.hud.rest_days", &[format_args!("{cooldown}")])); }
+            else { ui.label(lang::tr("ui.hud.booth_built")); }
         });
     }
     if market.history.is_some() {
         ui.separator();
         let mut enabled = prefs.history;
-        if ui.checkbox(&mut enabled, "允许本城参与过往城镇商贸").changed() {
+        if ui.checkbox(&mut enabled, lang::tr("ui.hud.allowing_city_participate_trades_past")).changed() {
             choose(actions, MarketChoice::History(enabled));
         }
-        ui.weak("开启后，房主会在本机保存本城名称、工匠和代表作，其他城镇可能遇到这些商人。联机时还需房主开启。");
+        ui.weak(lang::tr("ui.hud.owner_will_keep_name_city"));
     }
 }

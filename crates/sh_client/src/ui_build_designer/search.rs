@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::ui_build::BuildDrawer;
 use egui::{Context, Id, Rect};
 
@@ -13,16 +14,16 @@ pub(crate) fn id(drawer: BuildDrawer) -> Id {
         BuildDrawer::Templates => Id::new(TEMPLATES_SEARCH_ID),
         BuildDrawer::Fixtures(tab) => Id::new((FIXTURES_SEARCH_ID, tab)),
         BuildDrawer::Materials => Id::new("build_designer_search_materials"),
-        _ => unreachable!("该建筑面板没有搜索框"),
+        _ => unreachable!("{}", lang::tr("ui.build_designer.s_search_box_building_panel")),
     }
 }
 
 //返回侧栏搜索图标的检索方式提示文本。
 pub(crate) fn hint(drawer: BuildDrawer) -> &'static str {
     match drawer {
-        BuildDrawer::Templates => "Ctrl+F 搜索模板。可组合建筑名、派系、配件和品质。",
-        BuildDrawer::Fixtures(_) => "Ctrl+F 搜索配件。可组合名称、分类、品质、“可再放”、“需补”、“占用”和“可制作”。",
-        BuildDrawer::Materials => "Ctrl+F 搜索当前构件的画刷。可输入名称或色号，例如 #5A3D2D。左侧显示各原料匹配数量。",
+        BuildDrawer::Templates => lang::tr("ui.build_designer.ctrl_f_search_template_combine"),
+        BuildDrawer::Fixtures(_) => lang::tr("ui.build_designer.ctrl_f_search_accessories_grouped"),
+        BuildDrawer::Materials => lang::tr("ui.build_designer.ctrl_f_search_painting_current"),
         _ => "",
     }
 }

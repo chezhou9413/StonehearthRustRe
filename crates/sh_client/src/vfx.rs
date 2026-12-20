@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod tracks;
 mod traits;
 mod debris;
@@ -116,7 +117,7 @@ impl ParticleSystem {
         let push = |defs: &mut Vec<CubemitterDef>, uri: &str| -> Result<usize, String> {
             let def = assets
                 .load_cubemitter(uri)
-                .map_err(|e| format!("加载原版特效 {uri} 失败: {e}"))?;
+                .map_err(|e| lang::trf("client.vfx.load_original_effects_failed", &[format_args!("{uri}"), format_args!("{e}")]))?;
             let idx = defs.len();
             defs.push(def);
             Ok(idx)
@@ -667,7 +668,7 @@ impl ParticleSystem {
         is_dark: bool,
         camera: &crate::camera::OrbitCamera,
     ) {
-        let _timing = sh_assets::profile::subsystem("粒子特效", concat!(module_path!(), "::update"));
+        let _timing = sh_assets::profile::subsystem("client.vfx.particle_effects", concat!(module_path!(), "::update"));
         self.combat.advance(dt);
         self.step_relic_lights(dt);
         self.lightning = (self.lightning - dt * 2.0).max(0.0);
@@ -703,13 +704,13 @@ impl ParticleSystem {
         self.follow_flights(motion, dt);
         self.advance_debris(dt, world);
         {
-            let _timing = sh_assets::profile::system("粒子发射");
+            let _timing = sh_assets::profile::system("client.vfx.particle_launch");
             self.advance_emitters(dt, camera.eye_position());
             self.advance_waterfalls(dt, world, camera.eye_position());
         }
 
         //瀑布按解析抛物线和地形阻挡推进，其他效果按各自的速度曲线运动。
-        let _movement = sh_assets::profile::system("粒子运动与回收");
+        let _movement = sh_assets::profile::system("client.vfx.particle_motion_recycling");
         self.geometry.advance(|p| {
             p.age += dt;
             if p.age < 0.0 { return; }
@@ -749,7 +750,7 @@ impl ParticleSystem {
 
     //按材质与网格提交实例。切层使用粒子所在位置，避免用长条模型的端点判定可见性。
     pub fn collect_instances(&mut self, cut: &crate::map_marks::MiningCut, visible_lamps: &std::collections::HashSet<u32>) {
-        let _timing = sh_assets::profile::subsystem("粒子绘制准备", concat!(module_path!(), "::collect_instances"));
+        let _timing = sh_assets::profile::subsystem("client.vfx.particle_preparation", concat!(module_path!(), "::collect_instances"));
         self.geometry.clear();
         self.combat.collect(self.geometry.combat());
         Self::collect_debris(&self.debris, self.geometry.shaded());

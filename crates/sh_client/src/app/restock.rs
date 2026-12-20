@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{RunningState, SelectedTarget, SfxKind};
 use sh_sim::ConnectionState;
 
@@ -29,7 +30,7 @@ pub(super) fn receive_confirmation(state: &mut RunningState) {
         }
         if remote.state == ConnectionState::Connected { return; }
     }
-    finish(state, id, Err("已断开连接，请重连后查看实际工单".into()));
+    finish(state, id, Err(lang::tr("client.app.disconnected_please_reconnect_check_actual").into()));
 }
 
 //按当前工地保留短时回执，只在仍选中时播放结果音。

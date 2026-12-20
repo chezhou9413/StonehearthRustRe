@@ -1,10 +1,10 @@
 {
   "native": { "library": "bin/sh_core.dll", "defs": "data/native.json", "min_api": 1 },
   "info": {
-    "name": "Stonehearth Rust 核心玩法",
+    "name": "i18n(sh_core:info.name)",
     "namespace": "sh_core",
     "author": "StonehearthRustRe",
-    "description": "项目的基础物品、建筑选材、工坊、搬运规则和城镇事件。扩展可通过清单补丁或原生 DLL 调整这些内容。",
+    "description": "i18n(sh_core:info.description)",
     "version": 1,
     "dependencies": ["stonehearth"]
   },

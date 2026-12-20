@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, HashSet};
 use glam::{IVec2, IVec3};
 use sh_assets::{AssetDatabase, building_template::{BrushCache, BuildVoxelKind as Kind, WallView}};
@@ -90,7 +91,7 @@ impl BuildingDraft {
             if let Some(v) = next.voxels.get(&p)
                 && !next.roofs.iter().any(|r| r.structure == v.structure)
             {
-                return Err("墙面会穿过楼板、楼梯或其他结构");
+                return Err(lang::tr("client.build_editor.walls_will_pass_through_floors"));
             }
             let voxel = body.unwrap_or_else(|| DraftVoxel {
                 structure: w.owner, mat, kind, wall: view, brush: brush.clone(),
@@ -143,13 +144,13 @@ impl BuildingDraft {
     //上层先调整，随后再随下层搬动。跨层选择和所有附属结构只提交一次撤销。
     pub fn change_wall_height(&mut self, delta: i32, terrain: &sh_sim::VoxelWorld, assets: &AssetDatabase,
                               cache: &mut BrushCache) -> Result<(), &'static str> {
-        let id = self.selected_structure.ok_or("请选中墙体")?;
+        let id = self.selected_structure.ok_or(lang::tr("client.build_editor.please_select_wall"))?;
         let levels: std::collections::BTreeSet<_> = self.wall_indices().into_iter().filter_map(|i| {
             let w = &self.layout.walls[i];
             let height = self.wall_properties(i).0;
             ((height + delta).max(1) != height).then_some(w.a.y)
         }).collect();
-        if levels.is_empty() { return Err("至少保留一格墙高"); }
+        if levels.is_empty() { return Err(lang::tr("client.build_editor.keep_least_one_wall_high")); }
         if levels.len() == 1 {
             return self.adjust_level(id, *levels.first().unwrap(), delta, terrain, assets, cache);
         }
@@ -159,7 +160,7 @@ impl BuildingDraft {
         }
         let removed = self.fixtures.len() - preview.fixtures.len();
         self.accept_preview(preview);
-        if removed > 0 { self.feedback = Some(format!("有 {removed} 件配件失去承托，已从草图移除，可撤销")); }
+        if removed > 0 { self.feedback = Some(lang::trf("client.build_editor.yes_parts_have_removed_sketch", &[format_args!("{removed}")])); }
         Ok(())
     }
 
@@ -176,7 +177,7 @@ impl BuildingDraft {
                 other.as_mut().filter(|wall| wall.owner == id).unwrap_or(&mut *w)
             } else { &mut *w };
             side.height = (side.height + delta).max(1);
-            if y + side.height > terrain.size_y() { return Err("墙顶将超出地图高度"); }
+            if y + side.height > terrain.size_y() { return Err(lang::tr("client.build_editor.top_wall_will_above_map")); }
             if let Some(other) = other { w.join(other); }
             affected.insert(w.owner);
             affected.extend(w.peer);

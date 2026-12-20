@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::BTreeSet;
 
 use sh_assets::palette::{BiomeKind, Season};
@@ -180,7 +181,7 @@ impl GameWorld {
             let (crop, timer) = match &mut plot.state {
                 FarmPlotState::Growing { crop, timer, .. }
                 | FarmPlotState::Mature { crop, rot_remaining: Some(timer), .. } => (*crop, timer),
-                _ => unreachable!("无生长计时的田格进入到期队列"),
+                _ => unreachable!("{}", lang::tr("sim.farming.growth_timed_fields_enter_due")),
             };
             let def = self.crops.get(crop);
             let owner = plot.owner as usize;
@@ -248,7 +249,7 @@ impl GameWorld {
                         FarmPlotState::Mature { crop, stage, rot_remaining: Some(next) }
                     }
                 }
-                _ => unreachable!("空田或枯株不应触发生长"),
+                _ => unreachable!("{}", lang::tr("sim.farming.empty_fields_dead_plants_should")),
             };
             if let Some(next) = plot.state.due_tick() { self.crop_growth.due.insert((next, i)); }
             self.rev_world_state = self.rev_world_state.wrapping_add(1);

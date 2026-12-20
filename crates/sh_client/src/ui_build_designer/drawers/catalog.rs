@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{FixtureChoices, stock::{Availability, DraftStock}};
 use sh_assets::{AssetDatabase, catalog::CatalogEntry, gameplay::FixtureGroup};
 
@@ -24,7 +25,7 @@ impl FixtureChoices<'_> {
         query: &str, stock_only: bool, free: bool,
     ) -> Vec<Choice<'a>> {
         let mut items = Vec::new();
-        let category = (!query.is_empty()).then(|| group.label.to_lowercase());
+        let category = (!query.is_empty()).then(|| lang::label(&group.label).to_lowercase());
         for &(index, id) in &group.items {
             let meta = &assets.resources.get(id).meta;
             if meta.golem.is_some() || meta.summon_stone || meta.open_loot { continue; }
@@ -42,10 +43,10 @@ impl FixtureChoices<'_> {
                     let matched = query.split_whitespace().all(|word| {
                         name.contains(word) || uri.contains(word) || quality_name.contains(word)
                             || category.as_ref().is_some_and(|s| s.contains(word))
-                            || (quantity > 0 && "有库存 现货".contains(word))
-                            || (enough && "可再放".contains(word))
-                            || (!enough && ("需补".contains(word) || (available.displaced() && "占用".contains(word))))
-                            || (grade == 1 && ("任意品质".contains(word) || (craftable && "可制作".contains(word))))
+                            || (quantity > 0 && lang::tr("ui.build_designer.s_stock_spot").contains(word))
+                            || (enough && lang::tr("ui.build_designer.place_again").contains(word))
+                            || (!enough && (lang::tr("ui.build_designer.need_completed_2").contains(word) || (available.displaced() && lang::tr("ui.build_designer.occupation").contains(word))))
+                            || (grade == 1 && (lang::tr("ui.build_designer.any_quality").contains(word) || (craftable && lang::tr("ui.build_designer.craftable").contains(word))))
                     });
                     if !matched { return; }
                 }

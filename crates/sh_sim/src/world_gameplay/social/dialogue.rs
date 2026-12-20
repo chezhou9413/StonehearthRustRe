@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::calendar::SIM_SECONDS_PER_HOUR;
 use crate::embark::CitizenGender;
 use crate::entity::{AnimState, Citizen, CitizenRace};
@@ -56,12 +57,12 @@ impl GameWorld {
             CitizenRace::Rabbit => &catalog.rabbit,
             CitizenRace::Goblin => &catalog.goblin,
             CitizenRace::Human | CitizenRace::Orc => &catalog.human,
-            CitizenRace::Construct => unreachable!("构装体没有居民交谈动作"),
+            CitizenRace::Construct => unreachable!("{}", lang::tr("sim.world_gameplay.s_resident_conversational_movement_frame")),
         };
         let Some(clip) = rig.pick(group, roll) else { return (0.0, 0.0) };
         let duration = clip.duration[usize::from(c.gender == CitizenGender::Female)];
         let action = AnimState::CONVERSATION_ANIMS.iter().find(|(_, file, _)| *file == clip.file)
-            .unwrap_or_else(|| panic!("交谈动作 {} 缺少动画映射", clip.file)).0;
+            .unwrap_or_else(|| panic!("{}", lang::trf("sim.world_gameplay.chat_actions_missing_animated_map", &[format_args!("{}", clip.file)]))).0;
         c.set_anim(action, true);
         if let Some(kind) = bubble { c.bubble = Some((kind, duration)); }
         (duration, clip.response.unwrap_or(duration).min(duration))
@@ -90,7 +91,7 @@ impl GameWorld {
                 Outcome::Disagreement => "conclusion/disagreement",
                 Outcome::Indifferent => "conclusion/indifferent",
             }, None),
-            Stage::Move => unreachable!("靠近同伴时没有发言动作"),
+            Stage::Move => unreachable!("{}", lang::tr("sim.world_gameplay.s_speech_moves_when_re")),
         };
         let diff = self.citizens[j].pos - self.citizens[i].pos;
         self.citizens[i].yaw = diff.x.atan2(diff.z);

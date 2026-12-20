@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, CursorIcon, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::promotion_pickup::{PromotionOption, PromotionStage};
@@ -151,32 +152,32 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, pa
 
     let status_rect = Rect::from_min_size(pos2(inner_left, title_rect.bottom() + 4.0), vec2(inner_w, 24.0));
     let (status_text, status_fill, status_border, status_fg) = if anim.is_some() {
-        ("正在盖章批准…", Color32::from_rgba_unmultiplied(242, 212, 128, 170), Color32::from_rgb(176, 130, 34), INK)
+        (lang::tr("ui.jobs.s_being_stamped_approval"), Color32::from_rgba_unmultiplied(242, 212, 128, 170), Color32::from_rgb(176, 130, 34), INK)
     } else if state.promotion_error.is_some() {
-        ("委任失败", Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
+        (lang::tr("ui.jobs.mandate_failed"), Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
     } else if let Some(stage) = stage {
         let status = match stage {
-            PromotionStage::Waiting => "已委任，等候领取信物",
-            PromotionStage::Collecting => "正在前往领取转职信物",
-            PromotionStage::Changing => "正在执行转职仪式",
+            PromotionStage::Waiting => lang::tr("ui.jobs.appointed_awaiting_receipt_tokens"),
+            PromotionStage::Collecting => lang::tr("ui.jobs.i_m_my_way_get"),
+            PromotionStage::Changing => lang::tr("ui.jobs.transfer_ceremony_under_way"),
         };
         (status, Color32::from_rgba_unmultiplied(186, 218, 232, 170), INFO_INK, INFO_INK)
     } else if current {
-        ("当前在任职业", Color32::from_rgba_unmultiplied(192, 224, 186, 170), OK_INK, OK_INK)
+        (lang::tr("ui.jobs.current_occupation_3"), Color32::from_rgba_unmultiplied(192, 224, 186, 170), OK_INK, OK_INK)
     } else if enabled && option.tools == 0 && option.in_transit > 0 {
-        ("信物在途，可提前委任", Color32::from_rgba_unmultiplied(192, 224, 186, 185), OK_INK, OK_INK)
+        (lang::tr("ui.jobs.s_way_have_advance"), Color32::from_rgba_unmultiplied(192, 224, 186, 185), OK_INK, OK_INK)
     } else if enabled {
-        ("条件已满足 · 可批准转职", Color32::from_rgba_unmultiplied(192, 224, 186, 185), OK_INK, OK_INK)
+        (lang::tr("ui.jobs.condition_fulfilled_transfer_may_authorized"), Color32::from_rgba_unmultiplied(192, 224, 186, 185), OK_INK, OK_INK)
     } else if missing_tool && busy_tools > 0 && parent_unmet {
-        ("缺少前置等级 · 信物暂不可领取", Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
+        (lang::tr("ui.jobs.missing_pre_grade_letters_available"), Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
     } else if missing_tool && busy_tools > 0 {
-        ("已有信物 · 暂不可领取", Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
+        (lang::tr("ui.jobs.organisation_available_time_being"), Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
     } else if missing_tool && parent_unmet {
-        ("缺少前置等级与转职信物", Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
+        (lang::tr("ui.jobs.lack_pre_grades_transfers"), Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
     } else if missing_tool {
-        ("缺少转职信物 · 需先制作或获取", Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
+        (lang::tr("ui.jobs.lack_conversions_make_acquire_first"), Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
     } else {
-        ("暂未满足转职条件", Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
+        (lang::tr("ui.jobs.transfer_conditions_met_time_being"), Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
     };
     paint_status_bar(ui, status_rect, status_text, status_fill, status_border, status_fg);
 
@@ -206,47 +207,47 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, pa
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = if body.height() < 130.0 { 1.0 } else { 3.0 };
                 if let Some(error) = &state.promotion_error {
-                    note(ui, format!("上次委任失败：{error}"), ERR_INK);
+                    note(ui, lang::trf("ui.jobs.previous_appointment_failed", &[format_args!("{error}")]), ERR_INK);
                 }
                 if current {
                     note(ui, label("text_current"), INK);
                     ui.add_space(8.0);
-                    note(ui, "点击左侧职业树或从「全部职业」选择目标，查看转职要求。", INK);
+                    note(ui, lang::tr("ui.jobs.click_left_occupational_tree_select"), INK);
                     return;
                 }
                 inscription(ui, world, c, body.height() < 180.0);
                 if anim.is_some() { return; }
                 if enabled {
                     let message = match tool_name {
-                        Some(tool) if option.tools == 0 => format!("「{tool}」在途 {} 件，送达后领取。", option.in_transit),
-                        Some(tool) => format!("可领取「{tool}」× {}", option.tools),
-                        None => "无需信物，点击印章即可确认。".to_owned(),
+                        Some(tool) if option.tools == 0 => lang::trf("ui.jobs.way_copies_received_after_delivery", &[format_args!("{tool}"), format_args!("{}", option.in_transit)]),
+                        Some(tool) => lang::trf("ui.jobs.receivable_2", &[format_args!("{tool}"), format_args!("{}", option.tools)]),
+                        None => lang::tr("ui.jobs.don_t_need_token_click").to_owned(),
                     };
                     note(ui, message, OK_INK);
                 } else if let Some(stage) = stage {
                     let message = match stage {
                         PromotionStage::Waiting => super::promotion::waiting_note(option),
-                        PromotionStage::Collecting => "居民正在领取信物。撤回后会释放预约，保留原职业。",
-                        PromotionStage::Changing => "居民已领取信物。换装前可以撤回，信物会放回居民脚边。",
+                        PromotionStage::Collecting => lang::tr("ui.jobs.when_withdraw_will_release_appointment"),
+                        PromotionStage::Changing => lang::tr("ui.jobs.withdraw_before_change"),
                     };
                     note(ui, message, INFO_INK);
                     if let Some((crafter, recipe_id, name)) = &recipe
-                        && ui.link(format!("前往工坊制作「{name}」")).clicked() {
+                        && ui.link(lang::trf("ui.jobs.go_factory", &[format_args!("{name}")])).clicked() {
                         open_recipe(state, actions, *crafter, recipe_id.clone());
                         close = true;
                     }
                 } else {
                     if let Some(rule) = unmet {
                         let parent = world.job_display_name(c.owner, rule.parent);
-                        note(ui, format!("需要{parent} {} 级（当前 {} 级）", rule.required, rule.reached), ERR_INK);
+                        note(ui, lang::trf("ui.jobs.yes_level_current_levels", &[format_args!("{parent}"), format_args!("{}", rule.required), format_args!("{}", rule.reached)]), ERR_INK);
                     }
                     if missing_tool && let Some(tool) = tool_name {
                         let message = if busy_tools > 0 {
-                            format!("本城有 {busy_tools} 件「{tool}」，暂不可领取。")
+                            lang::trf("ui.jobs.s_one_town_items_available", &[format_args!("{busy_tools}"), format_args!("{tool}")])
                         } else if recipe.is_some() {
-                            format!("缺少「{tool}」（库存 0）")
+                            lang::trf("ui.jobs.missing_inventory", &[format_args!("{tool}")])
                         } else {
-                            format!("缺少「{tool}」，尚无已解锁的配方，可通过贸易获取。")
+                            lang::trf("ui.jobs.missing_unlocked_formulation_yet_available", &[format_args!("{tool}")])
                         };
                         note(ui, message, ERR_INK);
                     } else if !parent_unmet && let Some(error) = &option.reason
@@ -264,16 +265,16 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, pa
                 ui.vertical_centered(|ui| {
                     let size = vec2(inner_w.min(228.0), 38.0);
                     if in_progress {
-                        if skin_button_variant(ui, tex, assets, "撤回委任", size, SkinButtonStyle::Warn).clicked() {
+                        if skin_button_variant(ui, tex, assets, lang::tr("ui.jobs.withdrawal_appointment"), size, SkinButtonStyle::Warn).clicked() {
                             actions.promote_citizen = Some((c.id, PromotionRequest::Withdraw(job)));
                             state.promotion_error = None;
                             close = true;
                         }
                     } else if let Some((crafter, recipe_id, recipe_name)) = recipe {
                         let workshop = world.job_display_name(c.owner, crafter);
-                        let button = format!("前往{workshop}工坊制作");
+                        let button = lang::trf("ui.jobs.go_ahead_workshop_production", &[format_args!("{workshop}")]);
                         if skin_button_variant(ui, tex, assets, &button, size, SkinButtonStyle::Gold)
-                            .on_hover_text(format!("打开{workshop}工坊并定位「{recipe_name}」配方")).clicked() {
+                            .on_hover_text(lang::trf("ui.jobs.open_workshop_location_recipe", &[format_args!("{workshop}"), format_args!("{recipe_name}")])).clicked() {
                             open_recipe(state, actions, crafter, recipe_id);
                             close = true;
                         }
@@ -284,12 +285,12 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, pa
         return close;
     }
 
-    let approve_tip = format!("点击批准将 {} 转职为「{}」", c.name, name);
+    let approve_tip = lang::trf("ui.jobs.click_approval_will_transferred", &[format_args!("{}", c.name), format_args!("{}", name)]);
     let (target, hit) = stamp::approval(ui, tex, assets, footer, elapsed);
     let click_rect = hit.union(target).intersect(footer);
     if anim.is_none() {
         if job == JobId::Carpenter && crate::ui_tutorial::step(world) == sh_sim::tutorial::IntroTutorial::Carpenter {
-            crate::ui_tutorial::highlight(ui, hit, "点击印章批准转职", "居民会去领取木匠锯。", 0.0);
+            crate::ui_tutorial::highlight(ui, hit, lang::tr("ui.jobs.click_stamp_approve_transfer"), lang::tr("ui.jobs.hearthlings_will_collect_carpenter_saws"), 0.0);
         }
         let stamp_resp = ui
             .interact(click_rect, ui.id().with(("approve_stamper", c.id, job)), Sense::click())

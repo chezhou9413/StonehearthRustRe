@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec2, IVec3, Vec3};
 
 use crate::nav::topology::can_step_between;
@@ -56,7 +57,7 @@ impl GameWorld {
         let party = &self.town(owner).parties[index as usize];
         let Some(flag) = party.order.target_pos() else { return };
         let goal = if party.target_id.is_some() || matches!(party.order, PartyOrder::Siege { .. }) { flag } else {
-            let spacing = self.resources.vanilla.as_ref().expect("编队需要战斗规则").constants.battle.formation_spacing;
+            let spacing = self.resources.vanilla.as_ref().expect_text("sim.orders.formation_needs_rules_engagement").constants.battle.formation_spacing;
             formation_point(&self.terrain, flag, offset(rank, count), spacing)
         };
         let town = self.town_mut(owner);

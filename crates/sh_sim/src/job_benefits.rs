@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::sync::Arc;
 
 use sh_assets::defs::{CropCatalog, ResourceCatalog};
@@ -89,7 +90,9 @@ fn compile_parents(resources: &ResourceCatalog, kingdom: u8) -> Vec<Option<(JobI
         let def = jobs.get(kingdom, job.catalog_alias(jobs)).filter(|d| d.display_order > 0)?;
         let parent = def.parent_job.as_deref().and_then(|key| JobId::by_alias(resources, key));
         let Some(parent) = parent else {
-            log::error!("王国 {kingdom} 职业 {} 的前置职业无效：{:?}", def.job_alias, def.parent_job);
+            log::error!("{}", lang::trf("sim.job_benefits.kingdom_job_pre_occupation_invalid", &[format_args!("{kingdom}"),
+                            format_args!("{}", def.job_alias),
+                            format_args!("{:?}", def.parent_job)]));
             return None;
         };
         if parent == JobId::Worker { return Some((parent, 0)); }
@@ -97,7 +100,10 @@ fn compile_parents(resources: &ResourceCatalog, kingdom: u8) -> Vec<Option<(JobI
         if !jobs.get(kingdom, parent.catalog_alias(jobs)).is_some_and(|p| {
             p.display_order > 0 && level <= if p.no_levels { 1 } else { p.max_level }
         }) {
-            log::error!("王国 {kingdom} 职业 {} 要求的 {} {level} 级不可达", def.job_alias, parent.key());
+            log::error!("{}", lang::trf("sim.job_benefits.kingdom_job_requested_unattainable", &[format_args!("{kingdom}"),
+                            format_args!("{}", def.job_alias),
+                            format_args!("{}", parent.key()),
+                            format_args!("{level}")]));
             return None;
         }
         Some((parent, level))
@@ -117,7 +123,7 @@ fn compile_parents(resources: &ResourceCatalog, kingdom: u8) -> Vec<Option<(JobI
         let valid = reachable[i] == Some(true);
         for index in path.drain(..) {
             if !valid && edges[index].is_some() {
-                log::error!("王国 {kingdom} 职业编号 {index} 的前置路线循环或不可达");
+                log::error!("{}", lang::trf("sim.job_benefits.kingdom_organisation_pre_routing_non", &[format_args!("{kingdom}"), format_args!("{index}")]));
             }
             reachable[index] = Some(valid);
         }

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align, Color32, Context, Id, Ui};
 use sh_assets::AssetDatabase;
 use sh_sim::{CropId, GameWorld, PlayerCommand, installation::StockSelection, town::SeedStock};
@@ -39,12 +40,14 @@ pub(super) fn draw(
     seeds: &[SeedStock], reveal: bool, scrolled: bool, actions: &mut UiActions,
 ) {
     if seeds.is_empty() { return; }
-    ui.colored_label(Color32::from_rgb(254, 219, 23), "可用种子 · 点击消耗一包解锁");
+    ui.colored_label(Color32::from_rgb(254, 219, 23), lang::tr("ui.farm.available_feeds_click_consume_pack"));
     for (index, seed) in seeds.iter().enumerate() {
         let item = world.resources.get(seed.kind);
         let crop = world.crops.get(seed.crop);
-        let name = format!("解锁「{}」", crop.display_name);
-        let desc = format!("{} · {}品质 · 可用 {} 包", item.display_name, seed.quality.label(), seed.count);
+        let name = lang::trf("ui.farm.unlock", &[format_args!("{}", crop.display_name)]);
+        let desc = lang::trf("ui.farm.quality_available_package", &[format_args!("{}", item.display_name),
+                            format_args!("{}", seed.quality.label()),
+                            format_args!("{}", seed.count)]);
         let row = ChoiceRow {
             id: Id::new(("seed", seed.kind, seed.quality)), scrolled,
             name: &name, desc: &desc, lock_reason: None, detail: "", seasons_preferred: None,
@@ -54,9 +57,9 @@ pub(super) fn draw(
         if draw_choice_row(ui, || Some(tex.resource_icon(&ctx, assets, seed.kind)), row, |ui| {
             ui.set_max_width(300.0);
             ui.strong(&name);
-            ui.label(format!("使用一包{}品质的{}。本城所有农田都能选用该作物。", seed.quality.label(), item.display_name));
-            ui.label(format!("选种需要农夫 Lv.{}，解锁后播种不消耗种子。", crop.level_requirement));
-            ui.weak("保留当前种植安排。");
+            ui.label(lang::trf("ui.farm.use_package_quality_all_fields", &[format_args!("{}", seed.quality.label()), format_args!("{}", item.display_name)]));
+            ui.label(lang::trf("ui.farm.need_farmer_choose_unlock_sow", &[format_args!("{}", crop.level_requirement)]));
+            ui.weak(lang::tr("ui.farm.retain_current_planting_arrangements"));
         }) {
             ui.data_mut(|d| d.insert_temp(Id::new(FOCUS), seed.crop));
             actions.player_commands.push(PlayerCommand::UseCropSeed {

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::BTreeMap;
 
 use sh_assets::AssetDatabase;
@@ -75,7 +76,7 @@ fn build_search(name: &str, uri: &str, needs: &[u32; 5]) -> String {
         text.push_str(uri);
     }
     if needs[0] > 0 {
-        text.push_str(" 任意品质 普通");
+        text.push_str(lang::tr("ui.build_templates.any_quality_2"));
     }
     for (i, &count) in needs.iter().enumerate().skip(2) {
         if count > 0 {

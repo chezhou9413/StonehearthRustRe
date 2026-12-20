@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -16,7 +17,7 @@ pub struct Generator {
 impl Generator {
     //把等待区间和选项权重编译进联机定义，空事件占余下的票数。
     pub(super) fn read(scene: &Value, campaign: &str, actors: &[&str]) -> Result<Self> {
-        let invalid = |field: &str| AssetError::Definition(format!("{campaign} 来访生成器的 {field} 无效"));
+        let invalid = |field: &str| AssetError::Definition(lang::trf("assets.vanilla.visiting_generator_invalid", &[format_args!("{campaign}"), format_args!("{field}")]));
         let info = &scene["generator_info"];
         let delay = info["delay"].as_str().and_then(wait_hours).ok_or_else(|| invalid("delay"))?;
         let edge = &info["spawn_edge"];
@@ -26,12 +27,12 @@ impl Generator {
         for item in edge["out_edges"].as_array().ok_or_else(|| invalid("out_edges"))? {
             let name = item["out_edge"].as_str().ok_or_else(|| invalid("out_edge"))?;
             let weight = item["weight"].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| invalid(name))?;
-            total = total.checked_add(weight).ok_or_else(|| invalid("权重总和"))?;
+            total = total.checked_add(weight).ok_or_else(|| invalid(lang::tr("assets.vanilla.total_weightings")))?;
             if name == "do_nothing" { continue; }
             let index = actors.iter().position(|&key| key == name).ok_or_else(|| invalid(name))?;
             cumulative[index] += weight;
         }
-        if total == 0 { return Err(invalid("权重总和")); }
+        if total == 0 { return Err(invalid(lang::tr("assets.vanilla.total_weightings"))); }
         for i in 1..cumulative.len() { cumulative[i] += cumulative[i - 1]; }
         Ok(Self { delay, total, cumulative })
     }
@@ -71,7 +72,7 @@ impl Visits {
         let node = |campaign: &str, name: &str| reader.registry.load_merged_json(reader.vfs,
             &format!("stonehearth/data/gm/campaigns/{campaign}/arcs/trigger/{campaign}/encounters/{name}.json"));
         let dragon = |name: &str| node("dragonborn_king", name);
-        let invalid = |field: &str| AssetError::Definition(format!("龙王战役的 {field} 无效"));
+        let invalid = |field: &str| AssetError::Definition(lang::trf("assets.vanilla.dragon_king_s_battle_invalid", &[format_args!("{field}")]));
         let range = |row: &Value, field: &str| -> Result<[u32; 2]> {
             let get = |key: &str| row[key].as_u64().and_then(|v| u16::try_from(v).ok())
                 .map(u32::from).ok_or_else(|| invalid(field));
@@ -81,7 +82,7 @@ impl Visits {
         };
         let cats: Cats = reader.registry.definition(reader.vfs, "sh_core:visiting_cats")?;
         if cats.spawn_range[0] > cats.spawn_range[1] || cats.jacko_days == 0 || cats.koda_days == 0 || cats.koda_conversations == 0 {
-            return Err(AssetError::Definition("sh_core:visiting_cats 的出现距离、停留天数或交谈次数无效".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.sh_core_visiting_cats_invalid").into()));
         }
         let cat_generator = Generator::read(&node("kitties", "kitty_generator")?, "kitties", &["spawn_jacko", "spawn_koda"])?;
         let dragon_generator = Generator::read(&dragon("generator_for_chance")?, "dragonborn_king", &["spawn_friendly_entities"])?;

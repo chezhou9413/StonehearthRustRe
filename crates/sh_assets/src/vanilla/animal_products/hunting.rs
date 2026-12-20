@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::{AssetError, LootTable, Result, TableReader, Value};
 use crate::vanilla::jobs::BattleRules;
 use serde::Serialize;
@@ -27,7 +28,7 @@ impl HuntSpecies {
     pub(super) fn read(reader: &TableReader<'_>, uri: &str, doc: &Value) -> Result<Self> {
         let components = &doc["components"];
         let data = &doc["entity_data"];
-        let invalid = |key: &str| AssetError::Definition(format!("野生动物 {uri} 的 {key} 无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.wildlife_s_invalid", &[format_args!("{uri}"), format_args!("{key}")]));
         let number = |value: &Value, key: &str, allow_zero: bool| {
             value.as_f64().map(|n| n as f32)
                 .filter(|n| n.is_finite() && (*n > 0.0 || (allow_zero && *n == 0.0)))

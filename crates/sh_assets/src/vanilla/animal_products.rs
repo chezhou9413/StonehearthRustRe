@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -50,12 +51,12 @@ fn companions(reader: &TableReader<'_>, wild: &[(Species, &str, &Value)]) -> Res
     use Companion::*;
     let doc = reader.registry.load_merged_json(reader.vfs, "stonehearth:traits:animal_companion")?;
     let list = doc["data"]["possible_companions"].as_array().filter(|a| !a.is_empty())
-        .ok_or_else(|| AssetError::Definition("动物之友的 possible_companions 需要至少一种伴宠".into()))?;
+        .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.possible_companions_animal_friends_need").into()))?;
     list.iter().map(|entry| {
-        let uri = entry.as_str().ok_or_else(|| AssetError::Definition(format!("伴宠标识无效，收到 {entry}")))?;
+        let uri = entry.as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.patronage_id_s_working_copy", &[format_args!("{entry}")])))?;
         if let Some(&(kind, _, _)) = wild.iter().find(|s| s.1 == uri) { return Ok(Wild(kind)); }
         reader.resources.find(uri).filter(|&id| reader.resources.get(id).meta.pet.is_some()).map(Pet)
-            .ok_or_else(|| AssetError::Definition(format!("动物之友的候选 {uri} 没有注册为可驯养物种或宠物")))
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.candidacy_animal_friend_registered_domesticated", &[format_args!("{uri}")])))
     }).collect()
 }
 
@@ -144,7 +145,7 @@ pub struct AnimalProducts {
 //在加载期核实主产物和附加掉落，避免作业结束后才发现缺少物品。
 fn product(reader: &TableReader<'_>, uri: &str, node: &Value) -> Result<Product> {
     let id = node["resource"].as_str().and_then(|key| reader.resources.find(key))
-        .ok_or_else(|| AssetError::Definition(format!("{uri} 未登记动物产物 {}", node["resource"])))?;
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.unregistered_animal_products", &[format_args!("{uri}"), format_args!("{}", node["resource"])])))?;
     let extra = node.get("resource_loot_table").map(|table| reader.read(uri, table)).transpose()?;
     Ok(Product { item: id, extra })
 }
@@ -169,11 +170,11 @@ fn renewal(reader: &TableReader<'_>, uri: &str, doc: &Value) -> Result<Renewal> 
 fn renewal_for(uri: &str, doc: &Value, product: Product) -> Result<Renewal> {
     let node = &doc["components"]["stonehearth:renewable_resource_node"];
     let (hours, jitter_seconds) = node["renewal_time"].as_str().and_then(renewal_hours)
-        .ok_or_else(|| AssetError::Definition(format!("{uri} 的再生周期无效，{}", node["renewal_time"])))?;
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.other_organiser", &[format_args!("{uri}"), format_args!("{}", node["renewal_time"])])))?;
     //再生组件读取倍率时明确指定默认值为一，与繁育的属性默认值不同。
     let rate = match doc["components"]["stonehearth:attributes"].get("renewable_resource_rate_multiplier") {
         Some(attr) => attr["value"].as_f64().map(|v| v as f32).filter(|v| v.is_finite() && *v >= 0.0)
-            .ok_or_else(|| AssetError::Definition(format!("{uri} 的资源再生倍率必须为非负有限数")))?,
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.regenerative_rate_must_non_negative", &[format_args!("{uri}")])))?,
         None => 1.0,
     };
     Ok(Renewal { product, hours, jitter_seconds, rate })
@@ -188,21 +189,21 @@ pub(super) fn pet_diet(uri: &str, doc: &Value, materials: &super::MaterialRegist
             .filter(|(mask, extra)| extra.is_empty()
                 && mask.0 & !(super::MaterialMask::MEAT | super::MaterialMask::VEGETARIAN) == 0)
             .map(|(mask, _)| mask.0)
-            .ok_or_else(|| AssetError::Definition(format!("{uri} 的宠物食性无效，{value}")))?,
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.pet_s_edible_effective", &[format_args!("{uri}"), format_args!("{value}")])))?,
     };
     let species = data["stonehearth:species"]["id"].as_str().filter(|s| !s.is_empty())
-        .ok_or_else(|| AssetError::Definition(format!("{uri} 缺少宠物物种标识")))?;
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_pet_species_identification", &[format_args!("{uri}")])))?;
     let attributes = &doc["components"]["stonehearth:attributes"];
     let calories = &data["stonehearth:calories"];
     let number = |v: &Value, key: &str| v.as_f64().map(|n| n as f32).filter(|v| v.is_finite())
-        .ok_or_else(|| AssetError::Definition(format!("{uri} 的宠物属性 {key} 无效")));
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.pet_properties_invalid", &[format_args!("{uri}"), format_args!("{key}")])));
     let speed = number(&attributes["speed"]["value"], "speed")?;
     let health = number(&attributes["max_health"]["value"], "max_health")?;
     let hourly_loss = number(&calories["hourly_calorie_loss"], "hourly_calorie_loss")?;
     let hungry = number(&calories["hungry_threshold"], "hungry_threshold")?;
     let malnourished = number(&calories["malnourished_threshold"], "malnourished_threshold")?;
     if health <= 0.0 || speed <= 0.0 || hourly_loss < 0.0 || malnourished > hungry {
-        return Err(AssetError::Definition(format!("{uri} 的宠物生命、移速或进食参数超出范围")));
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.pet_s_life_velocity_feeding", &[format_args!("{uri}")])));
     }
     Ok(PetDiet { species: species.to_owned(), speed, health, hungry, malnourished, mask,
         hourly_loss, radius: super::social::entity_radius(doc) })
@@ -246,7 +247,7 @@ impl AnimalProducts {
             hunting: HuntCampaign::load(reader, &src, &wild)?,
             release_hours: load("stonehearth:buffs:despawn:after_day")?["duration"].as_str()
                 .and_then(parse_duration_hours).filter(|v| v.is_finite() && *v > 0.0)
-                .ok_or_else(|| AssetError::Definition("放生宠物的离场时长必须为正数".into()))?,
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.release_time_must_positive").into()))?,
             trapping: Catalog::load(reader, &wild)?,
             pet_diets: PetDiets {
                 rabbit: pet_diet(&src.rabbit, &rabbit, materials)?,

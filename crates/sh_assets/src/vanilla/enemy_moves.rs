@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -61,7 +62,7 @@ impl EnemyMelee {
         let weapon = &item["entity_data"]["stonehearth:combat:weapon_data"];
         let Some(reach) = weapon.get("reach") else { return Ok(None) };
         let number = |v: &Value| v.as_f64().map(|n| n as f32).filter(|n| n.is_finite() && *n >= 0.0)
-            .ok_or_else(|| AssetError::Definition(format!("怪物 {key} 的 {uri} 缺少有效的攻击距离或伤害")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.monster_s_lack_effective_attack", &[format_args!("{key}"), format_args!("{uri}")])));
         let body = rig.map_or(1.0, |r| r.reach);
         Ok(Some(Self { range: body + number(reach)? + 0.5, damage: number(&weapon["base_damage"])? }))
     }
@@ -132,7 +133,7 @@ impl EnemyMoves {
                 let stats = &item["entity_data"]["stonehearth:combat:armor_data"];
                 let reduction = stats.get("base_damage_reduction").map(|v| {
                     v.as_f64().map(|n| n as f32).filter(|n| n.is_finite())
-                        .ok_or_else(|| AssetError::Definition(format!("{uri} 的基础护甲无效")))
+                        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.base_armor_s_working", &[format_args!("{uri}")])))
                 }).transpose()?.unwrap_or(0.0);
                 armor.push(reduction);
                 if matches!(key, "armor" | "outfit") { continue; }

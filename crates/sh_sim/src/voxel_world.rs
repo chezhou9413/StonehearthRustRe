@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 pub(crate) mod scenery;
 pub(crate) mod ore;
 mod landmark_color;
@@ -981,7 +982,7 @@ impl VoxelWorld {
                         let count = self.entity_occupancy.entry(idx).or_default();
                         count.harvest += 1;
                     } else {
-                        let count = self.entity_occupancy.get_mut(&idx).expect("采集物占地应已登记");
+                        let count = self.entity_occupancy.get_mut(&idx).expect_text("sim.voxel_world.collections_should_registered");
                         count.harvest -= 1;
                         if count.harvest == 0 && count.movement == 0 { self.entity_occupancy.remove(&idx); }
                     }

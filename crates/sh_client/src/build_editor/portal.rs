@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, HashSet};
 use glam::IVec3;
 use sh_assets::AssetDatabase;
@@ -91,11 +92,11 @@ impl DraftSnapshot {
             for p in cells { overlap |= !cuts.insert(p); }
             true
         });
-        if overlap { return Err("两扇门窗的开口会重叠，请先移开其中一件"); }
+        if overlap { return Err(lang::tr("client.build_editor.openings_two_doors_windows_will")); }
 
         //未重建的另一半墙面也要回填。只有本次仍被门窗占用的格子继续隐藏。
         for (p, v) in std::mem::take(&mut self.layout.portal_fill) {
-            if self.voxels.contains_key(&p) { return Err("移动后门窗背面的墙体和其他结构相交"); }
+            if self.voxels.contains_key(&p) { return Err(lang::tr("client.build_editor.move_wall_other_structures_back")); }
             if cuts.remove(&p) {
                 self.layout.portal_fill.insert(p, v);
                 continue;
@@ -143,7 +144,7 @@ impl DraftSnapshot {
                 else { continue };
             for d in spec.fixture_cells(f.rotation_deg) {
                 if occupied.insert(f.local_pos + d, i).is_some_and(|other| other != i) {
-                    return Err("配件与已有门窗或家具重叠");
+                    return Err(lang::tr("client.build_editor.overlay_spare_parts_existing_doors"));
                 }
             }
         }
@@ -187,7 +188,7 @@ impl BuildingDraft {
         let removed = count - self.fixtures.len();
         if removed > 0 {
             self.selected_fixtures.clear();
-            self.feedback = Some(format!("有 {removed} 件配件失去承托，已从草图移除，可撤销"));
+            self.feedback = Some(lang::trf("client.build_editor.yes_parts_have_removed_sketch", &[format_args!("{removed}")]));
         }
         Ok(())
     }
@@ -197,37 +198,37 @@ impl BuildingDraft {
         resources: &ResourceCatalog) -> Result<BlueprintFixture, &'static str> {
         let normal = hit.normal;
         let rotation_deg = sh_assets::vanilla::fixtures::wall_rotation(normal)
-            .ok_or("请从侧面点选要安装门窗的墙面")?;
+            .ok_or(lang::tr("client.build_editor.please_select_side_wall_install"))?;
         //只检查实际切口格与其他配件占地及支撑格的冲突。
         let cuts: HashSet<_> = spec.fixture_cells(rotation_deg).map(|d| hit.cell + d).collect();
         if cuts.is_empty() {
-            return Err("缺少门窗的有效切口范围");
+            return Err(lang::tr("client.build_editor.lack_effective_cut_range_doors"));
         }
         for f in &self.fixtures {
             let Some(other) = resources.find(&f.uri).and_then(|id| resources.get(id).meta.furniture.as_ref())
-                else { return Err("已有配件缺少摆放数据") };
+                else { return Err(lang::tr("client.build_editor.existing_parts_lacked_set_data")) };
             if other.fixture_cells(f.rotation_deg).any(|d| cuts.contains(&(f.local_pos + d))) {
-                return Err("门窗位置已有配件");
+                return Err(lang::tr("client.build_editor.s_fitting_door_window"));
             }
             if !(f.wall_mounted && other.portal_cut.is_some())
                 && !(spec.is_window && other.placeable_on_windows && f.support_normal().abs() == normal.abs())
                 && other.fixture_support(f.rotation_deg, f.support_normal()).any(|d| cuts.contains(&(f.local_pos + d)))
             {
-                return Err("开洞会让已有配件失去支撑，请先移开配件");
+                return Err(lang::tr("client.build_editor.opening_will_deprive_existing_parts"));
             }
         }
         for &p in &cuts {
-            let wall = self.voxels.get(&p).ok_or("切口超出墙面或与现有开口重叠")?;
+            let wall = self.voxels.get(&p).ok_or(lang::tr("client.build_editor.cuts_beyond_walls_overlaps_existing"))?;
             if !supports_portal(wall.kind) {
-                return Err("请在墙面、立柱或方块上安装门窗");
+                return Err(lang::tr("client.build_editor.please_install_doors_windows_walls"));
             }
         }
         //按整扇门窗的正面检查净空，旋转宽窗时两侧也不能埋进相邻墙体。
         if cuts.iter().any(|&p| !cuts.contains(&(p + normal)) && self.voxels.contains_key(&(p + normal))) {
-            return Err("门窗正面被其他构件挡住，请移到开阔的墙面");
+            return Err(lang::tr("client.build_editor.front_doors_windows_blocked_other"));
         }
         if !portal_anchored(&self.voxels, &self.layout.portal_fill, &cuts) {
-            return Err("开洞后需要保留支撑门窗的建筑结构");
+            return Err(lang::tr("client.build_editor.after_opening_hole_need_maintain"));
         }
         Ok(BlueprintFixture {
             quality: self.fixture_quality,

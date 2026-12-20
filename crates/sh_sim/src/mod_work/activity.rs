@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::{AnimState, Citizen, CitizenTask, GameWorld, ResourceId, SimEvent, hauling};
 use crate::scheduler::{drop_carried_for, interrupt_citizen_task};
 use crate::work_supplies::{self, Source, TRANSFER_TIME, bench_goals, carry_animation, face};
@@ -67,12 +68,12 @@ impl ModActivity {
     //人物详情展示实际动作，赶路时不显示已经开工。
     pub(crate) fn label(self, resources: &crate::ResourceCatalog, slot: usize) -> String {
         match self.phase {
-            Phase::Next => "准备工作".into(),
-            Phase::Fetch(_, item) => format!("前往领取{}", resources.get(item).display_name),
-            Phase::Pickup => "正在取料".into(),
-            Phase::Return | Phase::Travel => "前往工作位置".into(),
-            Phase::PutDown => "正在放置原料".into(),
-            Phase::Working => resources.native.hooks(Point::Work)[slot].def.label.clone(),
+            Phase::Next => lang::tr("sim.mod_work.preparatory_work").into(),
+            Phase::Fetch(_, item) => lang::trf("sim.mod_work.go_collect", &[format_args!("{}", resources.get(item).display_name)]),
+            Phase::Pickup => lang::tr("sim.mod_work.i_m_getting_something").into(),
+            Phase::Return | Phase::Travel => lang::tr("sim.mod_work.heading_work").into(),
+            Phase::PutDown => lang::tr("sim.mod_work.i_m_putting_raw_materials").into(),
+            Phase::Working => lang::resolve_text(&resources.native.hooks(Point::Work)[slot].def.label),
         }
     }
 

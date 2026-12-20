@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::{RecipeView, WorkshopPage, hover_sound};
 use crate::audio::SfxKind;
 use crate::ui::UiActions;
@@ -41,19 +42,19 @@ impl Preview {
             CraftRequest::Queue { job, recipe_id, .. } => {
                 let name = world.workshop_recipe(owner, *job, recipe_id)
                     .map_or(recipe_id.as_str(), |r| r.name.as_str());
-                format!("备料并制作 · {name}")
+                lang::trf("ui.workshop.material_prepared_produced", &[format_args!("{name}")])
             }
-            CraftRequest::Supply { job, order_id } => format!("{}工单 #{order_id} · 仅补原料", world.job_display_name(owner, *job)),
+            CraftRequest::Supply { job, order_id } => lang::trf("ui.workshop.worksheet_feeding_material_only", &[format_args!("{}", world.job_display_name(owner, *job)), format_args!("{order_id}")]),
             CraftRequest::Feed { pasture_id } => {
                 let name = world.pasture_zones.iter().find(|p| p.owner == owner && p.id == *pasture_id)
                     .and_then(|p| p.definition(&world.resources)).and_then(|d| d.feed_resource)
-                    .map_or("饲料", |id| world.resources.get(id).display_name.as_str());
-                format!("全城牧场备料 · {name}")
+                    .map_or(lang::tr("ui.workshop.feed"), |id| world.resources.get(id).display_name.as_str());
+                lang::trf("ui.workshop.all_city_ranch_supplies", &[format_args!("{name}")])
             }
             CraftRequest::Build { site_id, town } => {
                 let name = world.buildings.iter().find(|s| s.id == *site_id && s.owner == owner)
-                    .map_or("工地", |s| s.name.as_str());
-                if *town { format!("本城合并备料 · 从「{name}」开始") } else { format!("工地备料 · {name}") }
+                    .map_or(lang::tr("ui.workshop.sites"), |s| s.name.as_str());
+                if *town { lang::trf("ui.workshop.city_combines_supplies_start", &[format_args!("{name}")]) } else { lang::trf("ui.workshop.site_materials", &[format_args!("{name}")]) }
             }
         };
         let benches = BenchPlan::collect(world);
@@ -111,38 +112,39 @@ impl Preview {
             Err(reason) => { ui.colored_label(TEXT_WARN, reason); return; }
         };
         if let Some(job) = plan.full.first() {
-            ui.colored_label(TEXT_WARN, format!("{}工坊空位不足，整组未下单。请腾出位置后刷新。", world.job_display_name(owner, *job)));
+            ui.colored_label(TEXT_WARN, lang::trf("ui.workshop.workshop_space_insufficient_entire_group", &[format_args!("{}", world.job_display_name(owner, *job))]));
             return;
         }
-        ui.colored_label(TEXT_MUTED, "已扣除其他工单的用料。暂停单、暂停工坊和维持单只计已开工的批次。预览不预留物资。");
+        ui.colored_label(TEXT_MUTED, lang::tr("ui.workshop.schedule_does_reserve_materials"));
         if plan.feed_bags > 0 {
-            ui.label(format!("同类牧场待供 {} 袋，已有安排 {} 袋，还缺 {} 袋。",
-                plan.feed_bags, plan.feed_bags - plan.feed_missing, plan.feed_missing));
-            ui.colored_label(TEXT_MUTED, "按各栏饥饿牲畜数分别折算，已经扣除栏内剩料和牧羊人正在领取或运送的饲料。");
+            ui.label(lang::trf("ui.workshop.same_range_supplied_bag_s", &[format_args!("{}", plan.feed_bags),
+                format_args!("{}", plan.feed_bags - plan.feed_missing),
+                format_args!("{}", plan.feed_missing)]));
+            ui.colored_label(TEXT_MUTED, lang::tr("ui.workshop.based_number_hungry_animals_each"));
         }
         if plan.sites > 0 {
-            ui.label(format!("共 {} 座工地，含建材、门窗、家具及所需原料。", plan.sites));
-            ui.colored_label(TEXT_MUTED, "指定品质需有对应实物，普通工单无法保证成品品质。");
+            ui.label(lang::trf("ui.workshop.total_sites_containing_building_materials", &[format_args!("{}", plan.sites)]));
+            ui.colored_label(TEXT_MUTED, lang::tr("ui.workshop.specified_quality_needs_physical_normal"));
         }
         if plan.linked > 0 {
-            ui.label(format!("已追查 {} 张已有工单，保留原单，只补缺少的原料。", plan.linked));
+            ui.label(lang::trf("ui.workshop.traced_zhang_work_order_keeps", &[format_args!("{}", plan.linked)]));
         }
         if matches!(self.request, CraftRequest::Queue { mode: CraftOrderMode::Maintain(_), .. }) {
-            ui.colored_label(TEXT_MUTED, "维持单扣除现货和在制产量后，按剩余缺口备料一次。");
+            ui.colored_label(TEXT_MUTED, lang::tr("ui.workshop.maintenance_bill_net_spot_once"));
         }
         if !plan.missing.is_empty() {
             ui.add_space(10.0);
-            ui.strong("仍需准备的物品");
+            ui.strong(lang::tr("ui.workshop.items_still_prepared"));
             for (idx, gap) in plan.missing.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    if !gap.choices.is_empty() && ui.button("找原料")
-                        .on_hover_text("查看农田或野外采集点，定位不会提交工单或派工").clicked() {
+                    if !gap.choices.is_empty() && ui.button(lang::tr("ui.workshop.looking_raw_materials"))
+                        .on_hover_text(lang::tr("ui.workshop.check_agricultural_fields_field_collection")).clicked() {
                         *action = Action::Locate(idx);
                     }
                     ui.colored_label(TEXT_WARN, format!("{} × {}", gap.name, gap.count));
                 });
                 if let Some(job) = gap.paused {
-                    ui.colored_label(TEXT_WARN, format!("{}工坊已暂停，请恢复后刷新计划。", world.job_display_name(owner, job)));
+                    ui.colored_label(TEXT_WARN, lang::trf("ui.workshop.workshop_suspended_please_resume_update", &[format_args!("{}", world.job_display_name(owner, job))]));
                 }
                 if let Some((row, reason)) = &self.blocked && *row == idx {
                     ui.colored_label(Color32::LIGHT_RED, reason);
@@ -151,13 +153,13 @@ impl Preview {
         }
         ui.add_space(10.0);
         if self.rows.is_empty() {
-            let message = if plan.missing.iter().any(|g| g.paused.is_some()) { "等待工坊恢复，未重复追加停工中的配方。" }
-                else if plan.missing.is_empty() { "已备齐或已有工单在制作，无需补单。" }
-                else { "剩余原料没有可直接安排的制作方式。" };
+            let message = if plan.missing.iter().any(|g| g.paused.is_some()) { lang::tr("ui.workshop.waiting_workshop_resume_without_adding") }
+                else if plan.missing.is_empty() { lang::tr("ui.workshop.worksheets_have_prepared_already_production") }
+                else { lang::tr("ui.workshop.direct_production_options_remaining_raw") };
             ui.label(message);
             return;
         }
-        ui.strong(format!("准备加入 {} 张工单", self.rows.len()));
+        ui.strong(lang::trf("ui.workshop.ready_join_sheet", &[format_args!("{}", self.rows.len())]));
         for (index, (text, warnings)) in self.rows.iter().enumerate() {
             ui.separator();
             ui.label(RichText::new(format!("{}. {text}", index + 1)).strong().size(15.0));
@@ -170,26 +172,26 @@ impl Preview {
 //按工单列出工作台、等级和暂停条件，等待中的工坊也允许提前排单。
 fn describe(world: &GameWorld, owner: u8, order: &PlannedCraft, benches: &BenchPlan) -> (String, Vec<String>) {
     let job = order.job;
-    let recipe = world.workshop_recipe(owner, job, &order.recipe_id).expect("备料计划只含本城可用的配方");
+    let recipe = world.workshop_recipe(owner, job, &order.recipe_id).expect_text("ui.workshop.reserve_plan_contains_only_formulas");
     let target = match order.mode {
-        CraftOrderMode::Make(n) => format!("{n} 批"),
-        CraftOrderMode::Maintain(n) => format!("维持 {n} 件"),
+        CraftOrderMode::Make(n) => lang::trf("ui.workshop.batch", &[format_args!("{n}")]),
+        CraftOrderMode::Maintain(n) => lang::trf("ui.workshop.maintenance_items", &[format_args!("{n}")]),
     };
     let name = world.job_display_name(owner, job);
     let mut text = format!("{} · {name} · {target}", recipe.name);
-    if let Some(before) = order.before { text.push_str(&format!(" · 排在 #{before} 前")); }
+    if let Some(before) = order.before { text.push_str(&lang::trf("ui.workshop.line_up_front", &[format_args!("{before}")])); }
     let mut warnings = Vec::new();
     let (staff, level) = world.job_staff_stats(owner, job);
     if staff == 0 {
-        warnings.push(format!("本城还没有{name}"));
+        warnings.push(lang::trf("ui.workshop.town_yet", &[format_args!("{name}")]));
     } else if level < recipe.min_level {
-        warnings.push(format!("需要 {} 级工匠，当前最高 {level} 级", recipe.min_level));
+        warnings.push(lang::trf("ui.workshop.yes_class_trades_crafts_current", &[format_args!("{}", recipe.min_level), format_args!("{level}")]));
     } else if !world.available_crafter_level(owner, job).is_some_and(|v| v >= recipe.min_level) {
-        warnings.push("合格工匠暂时无法接单，请检查本职开关和健康状况".into());
+        warnings.push(lang::tr("ui.workshop.please_check_functional_switch_health").into());
     }
     let (bench, ready) = super::bench_status(world, recipe, &benches.overview(world, owner, recipe));
     if !ready { warnings.push(bench); }
-    if world.workshops[job.index()].paused(owner) { warnings.push("工坊已暂停，恢复后才能开工".into()); }
+    if world.workshops[job.index()].paused(owner) { warnings.push(lang::tr("ui.workshop.workshop_suspended_so_we_t").into()); }
     (text, warnings)
 }
 
@@ -199,14 +201,14 @@ pub(super) fn open(ui: &mut Ui, rect: Rect, view: &RecipeView<'_>, recipe: &Reso
     if recipe.ingredients.is_empty() { return; }
     let queue = &view.world.workshops[view.job.index()];
     if page.source_order.is_some_and(|id| queue.visible_orders(view.owner).any(|o| o.id == id && queue.order_paused(o))) {
-        let label = if queue.paused(view.owner) { "恢复工坊后可补料" } else { "恢复工单后可补料" };
+        let label = if queue.paused(view.owner) { lang::tr("ui.workshop.i_ll_make_up_when_2") } else { lang::tr("ui.workshop.i_ll_make_up_when") };
         ui.put(rect, Button::new(RichText::new(label).size(16.0)).sense(egui::Sense::hover()).fill(BTN_FILL));
         return;
     }
     let (title, tip) = if page.source_order.is_some() {
-        ("为这张工单补原料", "根据剩余批数安排中间制品，保留原工单")
+        (lang::tr("ui.workshop.sheet"), lang::tr("ui.workshop.arrange_intermediates_based_remaining_batches"))
     } else {
-        ("预览备料并制作", "按上方数量和模式，查看需要一起制作的原料")
+        (lang::tr("ui.workshop.preview_production_materials"), lang::tr("ui.workshop.see_raw_materials_need_made"))
     };
     let button = Button::new(RichText::new(title).size(16.0).color(TEXT_WARM)).fill(BTN_FILL);
     let response = ui.put(rect, button).on_hover_text(tip);
@@ -263,14 +265,14 @@ fn draw_footer(ui: &mut Ui, block_reason: Option<&str>) -> Action {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
 
-        let back_btn = Button::new(RichText::new("返回").color(TEXT_WARM).size(14.0))
+        let back_btn = Button::new(RichText::new(lang::tr("ui.workshop.back")).color(TEXT_WARM).size(14.0))
             .fill(BTN_FILL)
             .min_size(vec2(side_w, btn_h));
         if ui.add(back_btn).clicked() {
             action = Action::Back;
         }
 
-        let refresh_btn = Button::new(RichText::new("刷新").color(TEXT_WARM).size(14.0))
+        let refresh_btn = Button::new(RichText::new(lang::tr("ui.workshop.refresh")).color(TEXT_WARM).size(14.0))
             .fill(BTN_FILL)
             .min_size(vec2(side_w, btn_h));
         if ui.add(refresh_btn).clicked() {
@@ -285,7 +287,7 @@ fn draw_footer(ui: &mut Ui, block_reason: Option<&str>) -> Action {
             BTN_DISABLED_FILL
         };
         let submit_btn = Button::new(
-            RichText::new("确认下单")
+            RichText::new(lang::tr("ui.workshop.confirm_order"))
                 .color(submit_text_color)
                 .size(14.0)
                 .strong(),
@@ -307,9 +309,9 @@ fn draw_footer(ui: &mut Ui, block_reason: Option<&str>) -> Action {
 //检查当前备料结果是否禁止确认下单并返回原因。
 fn submit_block_reason(plan: &Result<CraftPlan, String>) -> Option<&'static str> {
     match plan {
-        Err(_) => Some("配方或工单已失效"),
-        Ok(plan) if !plan.full.is_empty() => Some("工坊空位不足，请先腾出位置"),
-        Ok(plan) if plan.orders.is_empty() => Some("没有可提交的新增工单"),
+        Err(_) => Some(lang::tr("ui.workshop.recipe_worksheet_valid")),
+        Ok(plan) if !plan.full.is_empty() => Some(lang::tr("ui.workshop.s_enough_space_workshop_please")),
+        Ok(plan) if plan.orders.is_empty() => Some(lang::tr("ui.workshop.additional_work_orders_submit")),
         Ok(_) => None,
     }
 }

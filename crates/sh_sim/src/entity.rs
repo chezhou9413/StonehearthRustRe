@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::VecDeque;
 
 use glam::{IVec3, Vec3};
@@ -41,11 +42,11 @@ impl CitizenRace {
 
     pub fn label(self) -> &'static str {
         match self {
-            CitizenRace::Human => "人类",
-            CitizenRace::Rabbit => "兔人族",
-            CitizenRace::Orc => "兽人族",
-            CitizenRace::Goblin => "哥布林",
-            CitizenRace::Construct => "石构助手",
+            CitizenRace::Human => lang::tr("sim.entity.human"),
+            CitizenRace::Rabbit => lang::tr("sim.entity.rabbitfolk"),
+            CitizenRace::Orc => lang::tr("sim.entity.orc"),
+            CitizenRace::Goblin => lang::tr("sim.entity.goblin"),
+            CitizenRace::Construct => lang::tr("sim.entity.stone_assistant"),
         }
     }
 }
@@ -83,16 +84,16 @@ impl OutfitStyle {
 
     pub fn label(self) -> &'static str {
         match self {
-            OutfitStyle::JobDefault => "职业专属装",
-            OutfitStyle::Winter => "冬季棉服",
-            OutfitStyle::Fine => "精致工装",
-            OutfitStyle::RayyaDesert => "拉雅沙漠装",
-            OutfitStyle::RayyaGold => "拉雅金线华服",
-            OutfitStyle::Northern => "北方风雪装",
-            OutfitStyle::ArmorCloth => "棉甲背心",
-            OutfitStyle::ArmorLeather => "轻皮甲",
-            OutfitStyle::ArmorIron => "锁子铁甲",
-            OutfitStyle::ArmorSteel => "精钢重甲",
+            OutfitStyle::JobDefault => lang::tr("sim.entity.occupational_exclusive"),
+            OutfitStyle::Winter => lang::tr("sim.entity.winter_cotton"),
+            OutfitStyle::Fine => lang::tr("sim.entity.fine_suit"),
+            OutfitStyle::RayyaDesert => lang::tr("sim.entity.laya_desert_dress"),
+            OutfitStyle::RayyaGold => lang::tr("sim.entity.laiagin_s_fragrance_suit"),
+            OutfitStyle::Northern => lang::tr("sim.entity.north_blizzard"),
+            OutfitStyle::ArmorCloth => lang::tr("sim.entity.cotton_vest"),
+            OutfitStyle::ArmorLeather => lang::tr("sim.entity.light_leather"),
+            OutfitStyle::ArmorIron => lang::tr("sim.entity.locked_armour"),
+            OutfitStyle::ArmorSteel => lang::tr("sim.entity.steel_heavy_armor"),
         }
     }
 }
@@ -261,9 +262,9 @@ impl HumanAppearanceSpec {
     pub const HAIR_COLOR_COUNT: u8 = 6;
     pub const EYE_COLOR_COUNT: u8 = 6;
 
-    pub const SKIN_LABELS: [&'static str; 3] = ["白皙", "麦色", "深棕"];
-    pub const HAIR_COLOR_LABELS: [&'static str; 6] = ["乌黑", "深棕", "赤红", "沙棕", "金黄", "银白"];
-    pub const MALE_FACE_HAIR_LABELS: [&'static str; 5] = ["无", "浓眉", "下巴胡", "络腮胡", "大胡子"];
+    pub const SKIN_LABELS: [&'static str; 3] = ["sim.entity.fair", "sim.entity.tan", "sim.entity.dark_brown"];
+    pub const HAIR_COLOR_LABELS: [&'static str; 6] = ["sim.entity.black", "sim.entity.dark_brown", "sim.entity.auburn", "sim.entity.sandy_brown", "sim.entity.blond", "sim.entity.silver"];
+    pub const MALE_FACE_HAIR_LABELS: [&'static str; 5] = ["sim.entity.none", "sim.entity.bushy_eyebrows", "sim.entity.goatee", "sim.entity.sideburns", "sim.entity.full_beard"];
 
     //压缩到紧凑 appearance_id 中，无需变动联机与存档字段结构。
     pub fn encode(self) -> usize {
@@ -1202,7 +1203,7 @@ impl Citizen {
     #[inline]
     fn visit_bonus<'a>(&self, resources: &'a ResourceCatalog) -> Option<&'a sh_assets::vanilla::amberstone::Visit> {
         self.buffs.has(crate::buffs::BuffKind::AmberstoneVisit)
-            .then(|| &resources.vanilla.as_ref().expect("访学需要氏族定义").amberstone.visit)
+            .then(|| &resources.vanilla.as_ref().expect_text("sim.entity.visiting_schools_need_clan_definition").amberstone.visit)
     }
 
     //勤勉先计入职业和访学加值，再计算幸运和精力补剂。
@@ -1309,7 +1310,7 @@ impl Citizen {
         let storm = if self.buffs.has(crate::buffs::BuffKind::TitanWave)
             || self.buffs.has(crate::buffs::BuffKind::Sandstorm) { 0.2 } else { 1.0 };
         let infection = if self.buffs.has(crate::buffs::BuffKind::UndeadInfection) {
-            world.resources.vanilla.as_ref().expect("感染需要战斗定义").constants.melee.infection_willpower
+            world.resources.vanilla.as_ref().expect_text("sim.entity.infection_requires_definition_combat").constants.melee.infection_willpower
         } else { 1.0 };
         let will = (f32::from(self.condition_spirit(&world.resources)) * 10.0 + self.attributes.willpower as f32 + herb + rest) * self.gear.bonuses.willpower
             * self.luck_multiplier() * storm * infection * effects.rates.willpower * self.weather_effects().map(|e| e.willpower).product::<f32>();
@@ -1589,245 +1590,246 @@ impl Citizen {
     pub fn status_text(&self, resources: &ResourceCatalog) -> String {
         if self.is_incapacitated() {
             return match self.anim_state {
-                AnimState::Carried => "同伴护送中",
-                AnimState::SleepFlat => "卧床休养中",
-                _ if self.rescue_reserved_by.is_some() => "同伴正在赶来",
-                _ if self.recuperating_on_ground => "营地休养中",
-                _ if !self.rescue_requested => "倒地，尚未呼救",
-                _ => "倒地等待救援",
+                AnimState::Carried => lang::tr("sim.entity.we_re_escorting"),
+                AnimState::SleepFlat => lang::tr("sim.entity.i_m_bed_2"),
+                _ if self.rescue_reserved_by.is_some() => lang::tr("sim.entity.we_re_our_way"),
+                _ if self.recuperating_on_ground => lang::tr("sim.entity.camp_rest_recuperation"),
+                _ if !self.rescue_requested => lang::tr("sim.entity.down_call_help_yet"),
+                _ => lang::tr("sim.entity.falling_help"),
             }.to_owned();
         }
-        if self.anim_state == AnimState::CarriedPanic { return "被触手缠住，等待营救".into(); }
+        if self.anim_state == AnimState::CarriedPanic { return lang::tr("sim.entity.i_m_stuck_my_tentacles").into(); }
         if let Some(chat) = self.conversation && matches!(self.task, CitizenTask::Idle) {
             let subject = chat.subject.label(resources);
             return match chat.stage {
-                crate::survival::ConversationStage::Greeting => "和同伴打招呼".into(),
-                crate::survival::ConversationStage::Move => "靠近同伴聊聊天".into(),
-                crate::survival::ConversationStage::Bridge(_) if chat.teacher == Some(self.id) => "向同伴传授经验".into(),
-                crate::survival::ConversationStage::Bridge(_) if chat.teacher.is_some() => "向同伴请教".into(),
-                _ => format!("和同伴聊起了{subject}"),
+                crate::survival::ConversationStage::Greeting => lang::tr("sim.entity.say_hello_companions").into(),
+                crate::survival::ConversationStage::Move => lang::tr("sim.entity.let_s_talk_our_friends").into(),
+                crate::survival::ConversationStage::Bridge(_) if chat.teacher == Some(self.id) => lang::tr("sim.entity.transfer_experience_peers").into(),
+                crate::survival::ConversationStage::Bridge(_) if chat.teacher.is_some() => lang::tr("sim.entity.i_ll_ask_help").into(),
+                _ => lang::trf("sim.entity.talked_fellow_man", &[format_args!("{subject}")]),
             };
         }
         match self.task {
-            CitizenTask::Idle if self.carrying.is_some() => "正在寻找可用货位".to_string(),
+            CitizenTask::Idle if self.carrying.is_some() => lang::tr("sim.entity.searching_available_cargo").to_string(),
             CitizenTask::Idle => {
                 if self.path.is_empty() {
-                    "城镇待命中".to_string()
+                    lang::tr("sim.entity.town_s_standby").to_string()
                 } else {
-                    "在领地内巡逻".to_string()
+                    lang::tr("sim.entity.patrols_within_territory").to_string()
                 }
             }
-            CitizenTask::MoveTo => "前往指定位置".to_string(),
-            CitizenTask::Panic { cower: false, .. } => "正逃离威胁".to_owned(),
-            CitizenTask::Panic { cower: true, .. } => "惊恐地蜷缩着".to_owned(),
-            CitizenTask::Celebrate { round: 0, .. } if !self.path.is_empty() => "前往竣工集合点".to_owned(),
-            CitizenTask::Celebrate { round: 0, .. } => "欣赏新建筑".to_owned(),
-            CitizenTask::Celebrate { .. } => "庆祝建筑竣工".to_owned(),
-            CitizenTask::VictoryParty { .. } if !self.path.is_empty() => "前往庆典".to_owned(),
-            CitizenTask::VictoryParty { .. } => "参加庆典".to_owned(),
-            CitizenTask::Farewell { .. } if !self.path.is_empty() => "前往欢送会".to_owned(),
-            CitizenTask::Farewell { .. } => "欢送远征队".to_owned(),
-            CitizenTask::DepartTown { .. } => "出发前往新的定居点".to_owned(),
-            CitizenTask::PetChat { .. } => "和小动物玩耍".to_owned(),
+            CitizenTask::MoveTo => lang::tr("sim.entity.go_assigned_position").to_string(),
+            CitizenTask::Panic { cower: false, .. } => lang::tr("sim.entity.escaped_threat").to_owned(),
+            CitizenTask::Panic { cower: true, .. } => lang::tr("sim.entity.scrambling_horror").to_owned(),
+            CitizenTask::Celebrate { round: 0, .. } if !self.path.is_empty() => lang::tr("sim.entity.go_completion_point").to_owned(),
+            CitizenTask::Celebrate { round: 0, .. } => lang::tr("sim.entity.enjoy_new_building").to_owned(),
+            CitizenTask::Celebrate { .. } => lang::tr("sim.entity.celebrate_completion_building").to_owned(),
+            CitizenTask::VictoryParty { .. } if !self.path.is_empty() => lang::tr("sim.entity.let_s_go_festival").to_owned(),
+            CitizenTask::VictoryParty { .. } => lang::tr("sim.entity.festival").to_owned(),
+            CitizenTask::Farewell { .. } if !self.path.is_empty() => lang::tr("sim.entity.go_party").to_owned(),
+            CitizenTask::Farewell { .. } => lang::tr("sim.entity.i_m_glad_see_expedition").to_owned(),
+            CitizenTask::DepartTown { .. } => lang::tr("sim.entity.moving_new_settlements").to_owned(),
+            CitizenTask::PetChat { .. } => lang::tr("sim.entity.play_little_animals").to_owned(),
             CitizenTask::ModWork { slot, activity, .. } => activity.label(resources, slot),
             CitizenTask::ConsumeNeed(work) => work.label(resources),
-            CitizenTask::Dance { .. } => "开心地跳舞".to_owned(),
-            CitizenTask::Teleport { .. } => "正在紧急解困".to_owned(),
-            CitizenTask::Pray { .. } if self.trait_effects.watch_lights => "追逐萤火虫".to_owned(),
-            CitizenTask::Pray { .. } if !self.path.is_empty() => "前往兔子雕像".to_owned(),
-            CitizenTask::Pray { .. } => "在兔子雕像前祈祷".to_owned(),
+            CitizenTask::Dance { .. } => lang::tr("sim.entity.dance_happily").to_owned(),
+            CitizenTask::Teleport { .. } => lang::tr("sim.entity.we_re_middle_emergency").to_owned(),
+            CitizenTask::Pray { .. } if self.trait_effects.watch_lights => lang::tr("sim.entity.catch_fireflies").to_owned(),
+            CitizenTask::Pray { .. } if !self.path.is_empty() => lang::tr("sim.entity.go_rabbit_statue").to_owned(),
+            CitizenTask::Pray { .. } => lang::tr("sim.entity.pray_front_rabbit_statue").to_owned(),
             CitizenTask::LightFire(work) => work.label().to_owned(),
-            CitizenTask::AdmireFire { .. } if !self.path.is_empty() => "前往火塘旁休息".to_owned(),
-            CitizenTask::AdmireFire { .. } => "在火塘旁休息".to_owned(),
-            CitizenTask::CollectTool(p) => format!("前往领取{}的转职工具", p.job.label()),
-            CitizenTask::CollectGear(p) => format!("{}{}", if self.path.is_empty() { "正在穿戴" } else { "前往领取" },
+            CitizenTask::AdmireFire { .. } if !self.path.is_empty() => lang::tr("sim.entity.go_fire_pond_rest").to_owned(),
+            CitizenTask::AdmireFire { .. } => lang::tr("sim.entity.rest_fire_pond").to_owned(),
+            CitizenTask::CollectTool(p) => lang::trf("sim.entity.go_collect_transfer_tools", &[format_args!("{}", p.job.label())]),
+            CitizenTask::CollectGear(p) => format!("{}{}", if self.path.is_empty() { lang::tr("sim.entity.i_m_wearing") } else { lang::tr("sim.entity.go_collect_2") },
                 resources.get(p.kind).display_name),
-            CitizenTask::Promoting { job, .. } => format!("正在就任{}", job.label()),
+            CitizenTask::Promoting { job, .. } => lang::trf("sim.entity.board", &[format_args!("{}", job.label())]),
             CitizenTask::Harvest { .. } => {
                 if self.path.is_empty() {
-                    "正在砍伐/采集资源".to_string()
+                    lang::tr("sim.entity.resources_being_cut_down_collected").to_string()
                 } else {
-                    "前往资源点采集".to_string()
+                    lang::tr("sim.entity.go_resource_point_collection").to_string()
                 }
             }
             CitizenTask::FarmWork { kind, .. } => match (self.path.is_empty(), kind) {
-                (false, FarmWorkKind::Till) => "前往农田开垦",
-                (true, FarmWorkKind::Till) => "正在挥锄翻土",
-                (false, FarmWorkKind::Plant) => "前往农田播种",
-                (true, FarmWorkKind::Plant) => "正在播种作物",
-                (false, FarmWorkKind::Harvest) => "前往农田收获",
-                (true, FarmWorkKind::Harvest) => "正在收获成熟作物",
+                (false, FarmWorkKind::Till) => lang::tr("sim.entity.i_m_going_fields"),
+                (true, FarmWorkKind::Till) => lang::tr("sim.entity.s_rocking"),
+                (false, FarmWorkKind::Plant) => lang::tr("sim.entity.we_re_going_plant_fields"),
+                (true, FarmWorkKind::Plant) => lang::tr("sim.entity.we_re_planting_crop"),
+                (false, FarmWorkKind::Harvest) => lang::tr("sim.entity.we_re_going_harvest_fields"),
+                (true, FarmWorkKind::Harvest) => lang::tr("sim.entity.growing_crops"),
             }
             .to_string(),
-            CitizenTask::DropHarvest { target: Some(_) } if self.path.is_empty() => "正在放下收获物".to_string(),
-            CitizenTask::DropHarvest { target: None } if self.path.is_empty() => "正在整理收获物".to_string(),
-            CitizenTask::DropHarvest { .. } => "搬着收获物离开田垄".to_string(),
-            CitizenTask::BuildWork { .. } | CitizenTask::WorkSupply(_) if self.picking_supply() => "正在拿取施工物品".to_owned(),
-            CitizenTask::BuildWork { .. } | CitizenTask::WorkSupply(_) if self.placing_fixture() => "正在放下待装物品".to_owned(),
+            CitizenTask::DropHarvest { target: Some(_) } if self.path.is_empty() => lang::tr("sim.entity.we_re_dropping_harvest").to_string(),
+            CitizenTask::DropHarvest { target: None } if self.path.is_empty() => lang::tr("sim.entity.we_re_sorting_out_harvest").to_string(),
+            CitizenTask::DropHarvest { .. } => lang::tr("sim.entity.take_harvest_leave_field").to_string(),
+            CitizenTask::BuildWork { .. } | CitizenTask::WorkSupply(_) if self.picking_supply() => lang::tr("sim.entity.we_re_process_picking_up").to_owned(),
+            CitizenTask::BuildWork { .. } | CitizenTask::WorkSupply(_) if self.placing_fixture() => lang::tr("sim.entity.i_m_putting_down_things").to_owned(),
             CitizenTask::WorkSupply(trip) if trip.fixture_job().is_some() => {
                 if self.carrying.is_some() || self.carrying_reserve.is_some() {
-                    "正将配件送往安装位置".to_owned()
+                    lang::tr("sim.entity.spare_parts_being_sent_installation").to_owned()
                 } else if trip.has_physical_reservation() {
-                    "前往领取工地配件".to_owned()
+                    lang::tr("sim.entity.travel_pick_up_site_accessories").to_owned()
                 } else {
-                    "前往营地领取配件".to_owned()
+                    lang::tr("sim.entity.travel_camp_collect_spare_parts").to_owned()
                 }
             }
             CitizenTask::BuildWork { kind: BuildWorkKind::BuildStandaloneFurniture { .. }, .. }
                 if self.anim_state == AnimState::CastGeomancer => {
                 let left = self.geomancer_cast_seconds(resources) - self.anim_time;
-                if left > 0.0 { format!("正在施展地术，剩余 {left:.1} 秒") }
-                else { "等待居民让出召唤位置".to_owned() }
+                if left > 0.0 { lang::trf("sim.entity.we_re_working_rest_s", &[format_args!("{left:.1}")]) }
+                else { lang::tr("sim.entity.waiting_hearthlings_give_up_their").to_owned() }
             }
             CitizenTask::BuildWork { kind: BuildWorkKind::BuildStandaloneFurniture { .. }, .. }
-                if self.carrying.is_some() && !self.path.is_empty() => "正在把成品送往安装位置".to_owned(),
+                if self.carrying.is_some() && !self.path.is_empty() => lang::tr("sim.entity.we_re_sending_finished_product").to_owned(),
             CitizenTask::BuildWork { kind, .. } => match (self.path.is_empty(), kind) {
-                (false, BuildWorkKind::BuildStandaloneLadder { .. }) => "前往搭建木梯",
-                (true, BuildWorkKind::BuildStandaloneLadder { .. }) => "正在搭建木梯",
-                (_, BuildWorkKind::TeardownStandaloneLadder { .. }) => "正在拆除木梯",
+                (false, BuildWorkKind::BuildStandaloneLadder { .. }) => lang::tr("sim.entity.go_build_ladder"),
+                (true, BuildWorkKind::BuildStandaloneLadder { .. }) => lang::tr("sim.entity.we_re_building_ladder"),
+                (_, BuildWorkKind::TeardownStandaloneLadder { .. }) => lang::tr("sim.entity.dismantling_ladder"),
                 (false, BuildWorkKind::BuildLadder { .. } | BuildWorkKind::BuildScaffold { .. }) => {
-                    "前往搭建脚手架与木梯"
+                    lang::tr("sim.entity.go_build_scaffolds_ladders")
                 }
                 (true, BuildWorkKind::BuildLadder { .. } | BuildWorkKind::BuildScaffold { .. }) => {
-                    "正在搭建脚手架"
+                    lang::tr("sim.entity.we_re_building_scaffolds")
                 }
-                (false, BuildWorkKind::DigFoundation { .. }) => "前往工地挖地基",
-                (true, BuildWorkKind::DigFoundation { .. }) => "正在开挖地基",
-                (false, BuildWorkKind::ClearSiteItem { .. }) => "前往工地搬开散货",
-                (true, BuildWorkKind::ClearSiteItem { .. }) => "正在搬开施工位置的物品",
-                (false, BuildWorkKind::BuildVoxel { .. }) => "前往工地砌筑建筑",
-                (true, BuildWorkKind::BuildVoxel { .. }) => "正在挥锤建造房屋",
+                (false, BuildWorkKind::DigFoundation { .. }) => lang::tr("sim.entity.go_site_dig_foundations"),
+                (true, BuildWorkKind::DigFoundation { .. }) => lang::tr("sim.entity.we_re_digging_foundations"),
+                (false, BuildWorkKind::ClearSiteItem { .. }) => lang::tr("sim.entity.go_site_move_bulk"),
+                (true, BuildWorkKind::ClearSiteItem { .. }) => lang::tr("sim.entity.items_being_moved_construction_positions"),
+                (false, BuildWorkKind::BuildVoxel { .. }) => lang::tr("sim.entity.go_construction_site_build_building"),
+                (true, BuildWorkKind::BuildVoxel { .. }) => lang::tr("sim.entity.they_re_squeezing_building"),
                 (false, BuildWorkKind::PlaceSiteFixture { .. } | BuildWorkKind::BuildStandaloneFurniture { .. }) => {
-                    "前往安装家具与门窗"
+                    lang::tr("sim.entity.go_install_furniture_doors_windows")
                 }
                 (true, BuildWorkKind::PlaceSiteFixture { .. } | BuildWorkKind::BuildStandaloneFurniture { .. }) => {
-                    "正在布置家具与门窗"
+                    lang::tr("sim.entity.furniture_windows_being_set_up")
                 }
                 (_, BuildWorkKind::TeardownScaffold { .. } | BuildWorkKind::TeardownLadder { .. }) => {
-                    "正在拆除脚手架与木梯"
+                    lang::tr("sim.entity.dismantling_scaffolding_ladders")
                 }
             }
             .to_string(),
             //同一站位连续取件时，原地交接不短暂显示为赶路。
             CitizenTask::HaulPickup { .. } if self.path.back().is_none_or(|&p| p == self.cell_pos()) =>
-                "正在拾取物资".to_owned(),
+                lang::tr("sim.entity.i_m_picking_up_supplies").to_owned(),
             CitizenTask::HaulPickup { .. } if !self.backpack.is_empty() =>
-                format!("顺路取货 · 已装包 {} 件", self.backpack.len()),
-            CitizenTask::HaulPickup { source: HaulSource::Deployed { .. }, .. } => "前往收起家具".to_string(),
-            CitizenTask::HaulPickup { source: HaulSource::Box { .. }, .. } => "前往箱柜调拨物资".to_string(),
-            CitizenTask::HaulPickup { .. } => "前往拾取地面物资".to_string(),
-            CitizenTask::PickingUp { .. } => "正在拾取物资".to_string(),
-            CitizenTask::HaulLoose { target: None } => "正在寻找临时放货位置".to_owned(),
-            CitizenTask::HaulLoose { .. } if self.path.is_empty() => "正在空地放下物资".to_owned(),
-            CitizenTask::HaulLoose { .. } => "将物资搬往附近空地".to_owned(),
+                lang::trf("sim.entity.we_ll_pick_up_goods", &[format_args!("{}", self.backpack.len())]),
+            CitizenTask::HaulPickup { source: HaulSource::Deployed { .. }, .. } => lang::tr("sim.entity.go_collect_furniture").to_string(),
+            CitizenTask::HaulPickup { source: HaulSource::Box { .. }, .. } => lang::tr("sim.entity.sending_supplies_cabinet").to_string(),
+            CitizenTask::HaulPickup { .. } => lang::tr("sim.entity.go_pick_up_ground_supplies").to_string(),
+            CitizenTask::PickingUp { .. } => lang::tr("sim.entity.i_m_picking_up_supplies").to_string(),
+            CitizenTask::HaulLoose { target: None } => lang::tr("sim.entity.i_m_looking_temporary_drop").to_owned(),
+            CitizenTask::HaulLoose { .. } if self.path.is_empty() => lang::tr("sim.entity.i_m_dropping_my_stuff").to_owned(),
+            CitizenTask::HaulLoose { .. } => lang::tr("sim.entity.move_material_nearby_open_area").to_owned(),
             CitizenTask::HaulDeliver { .. } | CitizenTask::PuttingDown { .. } => match self.carrying {
-                Some(res) if !self.backpack.is_empty() => format!("运送{}等 {} 件物资", resources.get(res).display_name, self.backpack.len() + 1),
-                Some(res) => format!("搬运{}回仓库", resources.get(res).display_name),
-                None => "搬运物资中".to_string(),
+                Some(res) if !self.backpack.is_empty() => lang::trf("sim.entity.transport_wait_material", &[format_args!("{}", resources.get(res).display_name),
+                    format_args!("{}", self.backpack.len() + 1)]),
+                Some(res) => lang::trf("sim.entity.hauling_back_warehouse", &[format_args!("{}", resources.get(res).display_name)]),
+                None => lang::tr("sim.entity.process_moving_goods").to_string(),
             },
             CitizenTask::MineWork { .. } => {
                 if self.path.is_empty() {
-                    "正在挥镐挖掘矿石".to_string()
+                    lang::tr("sim.entity.we_re_splattering_dig_up").to_string()
                 } else {
-                    "前往矿区挖掘".to_string()
+                    lang::tr("sim.entity.go_mine").to_string()
                 }
             }
             CitizenTask::CraftHandling(action) => action.status(resources),
             CitizenTask::CraftDelivery(dest) => dest.status().to_owned(),
             CitizenTask::CraftWork { job, elapsed, .. } => {
                 if !self.path.is_empty() {
-                    format!("前往{}工坊开工", job.label())
+                    lang::trf("sim.entity.go_ahead_let_s_get", &[format_args!("{}", job.label())])
                 } else if elapsed == 0.0 {
-                    format!("为{}工坊备料", job.label())
+                    lang::trf("sim.entity.yes_industry_materials", &[format_args!("{}", job.label())])
                 } else {
-                    format!("正在{}工坊制作物品", job.label())
+                    lang::trf("sim.entity.process_production_items_workshops", &[format_args!("{}", job.label())])
                 }
             }
             CitizenTask::TrapPatrol { survey, .. } => {
                 if survey {
-                    "勘察狩猎区".to_string()
+                    lang::tr("sim.entity.survey_hunting_areas").to_string()
                 } else if self.path.is_empty() {
-                    "正在检查狩猎陷阱".to_string()
+                    lang::tr("sim.entity.checking_hunting_traps").to_string()
                 } else {
-                    "前往狩猎区巡逻".to_string()
+                    lang::tr("sim.entity.patrol_hunting_area").to_string()
                 }
             }
             CitizenTask::SeekFood { resource, container, .. } => {
-                let Some(kind) = self.carrying.or(resource) else { return "前往营地领口粮".to_owned() };
+                let Some(kind) = self.carrying.or(resource) else { return lang::tr("sim.entity.travel_camp_rations").to_owned() };
                 let dish = &resources.get(kind).display_name;
                 match self.anim_state {
-                    AnimState::Fiddle | AnimState::CarryPickup if self.carrying.is_none() => format!("正在分餐 · {dish}"),
-                    AnimState::CarryPutdown => format!("放下{dish}准备分餐"),
-                    _ if self.carrying.is_some() && !self.path.is_empty() => format!("端着{dish}找地方分餐"),
-                    _ if self.carrying.is_some() => format!("正在拿取{dish}"),
-                    _ if container.is_some() => format!("去储物柜取{dish}"),
-                    _ => format!("前往领取{dish}"),
+                    AnimState::Fiddle | AnimState::CarryPickup if self.carrying.is_none() => lang::trf("sim.entity.we_re_having_dinner", &[format_args!("{dish}")]),
+                    AnimState::CarryPutdown => lang::trf("sim.entity.put_down_get_ready_dinner", &[format_args!("{dish}")]),
+                    _ if self.carrying.is_some() && !self.path.is_empty() => lang::trf("sim.entity.take_find_place_eat", &[format_args!("{dish}")]),
+                    _ if self.carrying.is_some() => lang::trf("sim.entity.fetching", &[format_args!("{dish}")]),
+                    _ if container.is_some() => lang::trf("sim.entity.get_locker", &[format_args!("{dish}")]),
+                    _ => lang::trf("sim.entity.go_collect", &[format_args!("{dish}")]),
                 }
             }
             CitizenTask::Eat { chair_id, food, food_quality, .. } => {
-                let dish = food.map_or("餐食", |kind| resources.get(kind).display_name.as_str());
+                let dish = food.map_or(lang::tr("sim.entity.food"), |kind| resources.get(kind).display_name.as_str());
                 if !self.path.is_empty() {
-                    if chair_id.is_some() { format!("端着{dish}前往座位") } else { format!("端着{dish}寻找空地") }
+                    if chair_id.is_some() { lang::trf("sim.entity.take_go_seats", &[format_args!("{dish}")]) } else { lang::trf("sim.entity.take_search_clearings", &[format_args!("{dish}")]) }
                 } else if food_quality >= 4 {
-                    format!("正在享用{dish}")
+                    lang::trf("sim.entity.enjoying", &[format_args!("{dish}")])
                 } else {
-                    format!("正在吃{dish}")
+                    lang::trf("sim.entity.i_m_eating", &[format_args!("{dish}")])
                 }
             }
-            CitizenTask::AwaitExit { .. } => "出口被堵住，等待起身".to_string(),
-            CitizenTask::SeekBed { for_injury: true, .. } => "前往病床休养".to_string(),
-            CitizenTask::SeekBed { .. } => "前往床铺准备就寝".to_string(),
-            CitizenTask::Sleep { for_injury: true, .. } => "正在卧床养伤".to_string(),
-            CitizenTask::Sleep { .. } if self.anim_state == AnimState::Yawn => "打着哈欠准备入睡".to_string(),
-            CitizenTask::Sleep { .. } if self.anim_state == AnimState::GoToSleep => "正在上床休息".to_string(),
-            CitizenTask::Sleep { .. } if self.anim_state == AnimState::LieDown => "困极了，准备打地铺".to_string(),
+            CitizenTask::AwaitExit { .. } => lang::tr("sim.entity.exit_blocked_waiting_get_up").to_string(),
+            CitizenTask::SeekBed { for_injury: true, .. } => lang::tr("sim.entity.go_bed_rest").to_string(),
+            CitizenTask::SeekBed { .. } => lang::tr("sim.entity.go_bed_get_ready_bed").to_string(),
+            CitizenTask::Sleep { for_injury: true, .. } => lang::tr("sim.entity.he_s_bed").to_string(),
+            CitizenTask::Sleep { .. } if self.anim_state == AnimState::Yawn => lang::tr("sim.entity.getting_ready_sleep_yawns").to_string(),
+            CitizenTask::Sleep { .. } if self.anim_state == AnimState::GoToSleep => lang::tr("sim.entity.i_m_bed").to_string(),
+            CitizenTask::Sleep { .. } if self.anim_state == AnimState::LieDown => lang::tr("sim.entity.i_m_so_sleepy_i").to_string(),
             CitizenTask::Sleep { in_bed, .. } => {
                 if in_bed {
-                    "正在床上香甜入睡".to_string()
+                    lang::tr("sim.entity.i_m_sleeping_bed").to_string()
                 } else {
-                    "困极了，在地上打盹".to_string()
+                    lang::tr("sim.entity.s_so_sleepy_take_nap").to_string()
                 }
             }
-            CitizenTask::Fight { target: Some(crate::combat::CombatTarget::Wildlife { .. }), .. } => "正在狩猎".to_owned(),
-            CitizenTask::Fight { supporting: Some(_), .. } => "赶去支援队友".to_owned(),
-            CitizenTask::Fight { target: None, .. } => "前往指令位置".to_owned(),
+            CitizenTask::Fight { target: Some(crate::combat::CombatTarget::Wildlife { .. }), .. } => lang::tr("sim.entity.hunting").to_owned(),
+            CitizenTask::Fight { supporting: Some(_), .. } => lang::tr("sim.entity.go_back_teammates").to_owned(),
+            CitizenTask::Fight { target: None, .. } => lang::tr("sim.entity.go_command_position").to_owned(),
             CitizenTask::Fight { .. } => match self.anim_state {
-                AnimState::BowDouble => "连续射击",
-                AnimState::BowFast => "快速射击",
-                AnimState::BowShot => "瞄准射击",
-                _ => "正在迎战敌对怪物！",
+                AnimState::BowDouble => lang::tr("sim.entity.keep_shooting"),
+                AnimState::BowFast => lang::tr("sim.entity.quick_fire"),
+                AnimState::BowShot => lang::tr("sim.entity.aim"),
+                _ => lang::tr("sim.entity.he_s_fighting_hostile_monster"),
             }.to_string(),
-            CitizenTask::Rescue { stage: 0, .. } if self.path.is_empty() => "正在扶起伤员".to_owned(),
-            CitizenTask::Rescue { stage: 0, .. } => "前往救助倒地的同伴".to_owned(),
-            CitizenTask::Rescue { bed_id: Some(_), .. } if self.path.is_empty() => "正在将伤员安置到床上".to_owned(),
-            CitizenTask::Rescue { .. } if self.path.is_empty() => "正在营地安置伤员".to_owned(),
-            CitizenTask::Rescue { bed_id: Some(_), .. } => "护送伤员到床边休养".to_string(),
-            CitizenTask::Rescue { .. } => "护送伤员返回营地".to_string(),
+            CitizenTask::Rescue { stage: 0, .. } if self.path.is_empty() => lang::tr("sim.entity.we_re_picking_up_wounded").to_owned(),
+            CitizenTask::Rescue { stage: 0, .. } => lang::tr("sim.entity.go_rescue_fallen_companions").to_owned(),
+            CitizenTask::Rescue { bed_id: Some(_), .. } if self.path.is_empty() => lang::tr("sim.entity.we_re_putting_wounded_bed").to_owned(),
+            CitizenTask::Rescue { .. } if self.path.is_empty() => lang::tr("sim.entity.wounded_being_accommodated_camp").to_owned(),
+            CitizenTask::Rescue { bed_id: Some(_), .. } => lang::tr("sim.entity.escort_wounded_bedside_rest").to_string(),
+            CitizenTask::Rescue { .. } => lang::tr("sim.entity.escort_wounded_back_camp").to_string(),
             CitizenTask::AnimalWork(work) if work.fetching_feed() && self.anim_state == AnimState::CarryPickup =>
-                "正在领取牧场饲料".to_owned(),
+                lang::tr("sim.entity.we_re_getting_ranch_feed").to_owned(),
             CitizenTask::AnimalWork(work) => work.label().to_string(),
             CitizenTask::Planter(work) => work.label().to_owned(),
             CitizenTask::Activity(work) => work.label().to_owned(),
             CitizenTask::Alter(work) => work.label(resources),
             CitizenTask::Fertilize(work) => work.label().to_owned(),
-            CitizenTask::WorkSupply(_) if self.carrying.is_some() || self.carrying_reserve.is_some() => "抱着原料返回工作地点".to_string(),
-            CitizenTask::WorkSupply(_) => "前往仓库领取工作原料".to_string(),
-            CitizenTask::TendPasture { .. } if self.anim_state == AnimState::Fiddle => "投喂牧场动物".to_string(),
-            CitizenTask::TendPasture { .. } => "运送饲料到牧场".to_string(),
-            CitizenTask::RepairSiege { .. } if self.anim_state != AnimState::Wrench => "前往维护设施".to_owned(),
-            CitizenTask::RepairSiege { .. } => "正在维护设施".to_owned(),
-            CitizenTask::ClericCare { casting: true, .. } if self.cleric_recovering(resources) => "治疗后收势".to_owned(),
-            CitizenTask::ClericCare { casting: true, .. } => "正在施展治疗术".to_owned(),
-            CitizenTask::ClericCare { .. } => "前往能看见伤员的位置".to_owned(),
-            CitizenTask::PatrolDuty { leader } if leader == self.id => "正在巡逻".to_owned(),
-            CitizenTask::PatrolDuty { .. } => "跟随队长巡逻".to_owned(),
+            CitizenTask::WorkSupply(_) if self.carrying.is_some() || self.carrying_reserve.is_some() => lang::tr("sim.entity.return_duty_station_raw_materials").to_string(),
+            CitizenTask::WorkSupply(_) => lang::tr("sim.entity.go_warehouse_collect_work_materials").to_string(),
+            CitizenTask::TendPasture { .. } if self.anim_state == AnimState::Fiddle => lang::tr("sim.entity.feed_rangers").to_string(),
+            CitizenTask::TendPasture { .. } => lang::tr("sim.entity.delivery_feed_ranch").to_string(),
+            CitizenTask::RepairSiege { .. } if self.anim_state != AnimState::Wrench => lang::tr("sim.entity.travel_maintenance_facilities").to_owned(),
+            CitizenTask::RepairSiege { .. } => lang::tr("sim.entity.facilities_being_maintained").to_owned(),
+            CitizenTask::ClericCare { casting: true, .. } if self.cleric_recovering(resources) => lang::tr("sim.entity.after_treatment").to_owned(),
+            CitizenTask::ClericCare { casting: true, .. } => lang::tr("sim.entity.he_s_therapy").to_owned(),
+            CitizenTask::ClericCare { .. } => lang::tr("sim.entity.go_where_we_see_wounded").to_owned(),
+            CitizenTask::PatrolDuty { leader } if leader == self.id => lang::tr("sim.entity.we_re_patrol").to_owned(),
+            CitizenTask::PatrolDuty { .. } => lang::tr("sim.entity.follow_captain_patrol").to_owned(),
             CitizenTask::HealPatient { pickup, patient_id, .. } => {
-                let name = self.treatment_item().map_or("药品", |kind| resources.get(kind).display_name.as_str());
-                if pickup.is_some() { format!("前往领取{name}") }
-                else if self.picking_supply() { format!("正在取出{name}") }
-                else if patient_id == self.id { format!("用{name}给自己包扎") }
-                else if self.anim_state == AnimState::Fiddle { format!("用{name}给伤员包扎") }
-                else { format!("送{name}到病床旁") }
+                let name = self.treatment_item().map_or(lang::tr("sim.entity.drugs"), |kind| resources.get(kind).display_name.as_str());
+                if pickup.is_some() { lang::trf("sim.entity.go_collect", &[format_args!("{name}")]) }
+                else if self.picking_supply() { lang::trf("sim.entity.checking_out", &[format_args!("{name}")]) }
+                else if patient_id == self.id { lang::trf("sim.entity.use_wrap_yourself_up", &[format_args!("{name}")]) }
+                else if self.anim_state == AnimState::Fiddle { lang::trf("sim.entity.use_combination_wounded", &[format_args!("{name}")]) }
+                else { lang::trf("sim.entity.send_get_bed", &[format_args!("{name}")]) }
             }
         }
     }

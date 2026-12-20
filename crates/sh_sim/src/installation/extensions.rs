@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec3, Quat, Vec3};
 use sh_assets::{defs::ResourceCatalog, fixtures::{Extension, ExtensionAxis, ExtensionKind}};
 use crate::{GameWorld, PlacedFurniture, VoxelWorld, campaigns_visitors::VisitorPose};
@@ -77,30 +78,30 @@ impl GameWorld {
     //缩短时保护桥上和梯中的居民。伸长只检查新接部分，避开其他设施、梯子和实体地形。
     pub fn extension_problem(&self, owner: u8, f: &PlacedFurniture, axis: u8, length: u8) -> Option<&'static str> {
         if !f.built || f.owner != owner || f.should_restock || self.dismantling_fixture(f) || self.fixture_relocating(f.id) {
-            return Some("设施不可用或不属于本城");
+            return Some(lang::tr("sim.installation.facilities_available_do_belong_city"));
         }
-        let Some(rule) = f.extension_rule(&self.resources) else { return Some("设施没有伸缩部件") };
-        if rule.kind == ExtensionKind::Pipe { return Some("请使用泵的接管指令"); }
-        let Some(spec) = rule.axes.get(usize::from(axis)) else { return Some("所选方向不可用") };
+        let Some(rule) = f.extension_rule(&self.resources) else { return Some(lang::tr("sim.installation.facility_stretching_component")) };
+        if rule.kind == ExtensionKind::Pipe { return Some(lang::tr("sim.installation.please_use_pump_take_over")); }
+        let Some(spec) = rule.axes.get(usize::from(axis)) else { return Some(lang::tr("sim.installation.selected_direction_available")) };
         let old = f.extensions[usize::from(axis)];
-        if length == old || length > rule.max_length { return Some("长度已达限制"); }
+        if length == old || length > rule.max_length { return Some(lang::tr("sim.installation.length_limited")); }
         if length < old {
             if matches!(rule.kind, ExtensionKind::Bridge | ExtensionKind::Ladder)
                 && self.citizens.iter().any(|c| {
                     let p = c.cell_pos() - if rule.kind == ExtensionKind::Bridge { IVec3::Y } else { IVec3::ZERO };
                     (length + 1..=old).any(|n| section(f, spec, n).any(|cell| cell == p))
-                }) { return Some("仍有居民正在通行"); }
+                }) { return Some(lang::tr("sim.installation.still_hearthlings_passing_through")); }
             return None;
         }
         for p in (extent(rule, old) + 1..=extent(rule, length)).flat_map(|n| section(f, spec, n)) {
             if !self.terrain.in_bounds(p.x, p.y, p.z) || self.terrain.is_blocked(p.x, p.y, p.z)
                 || self.terrain.is_ladder(p.x, p.y, p.z) || self.terrain.is_solid_support(p.x, p.y, p.z)
                 || self.furniture.iter().any(|other| other.id != f.id && other.covers_cell(&self.resources, p)) {
-                return Some("伸展范围有障碍或超出地图");
+                return Some(lang::tr("sim.installation.impediments_stretch_beyond_map"));
             }
             if rule.kind == ExtensionKind::Bridge && (self.citizens.iter().any(|c| c.cell_pos() == p)
                 || (1..=2).any(|dy| self.terrain.is_blocked(p.x, p.y + dy, p.z))) {
-                return Some("桥面上方需要两格通行空间");
+                return Some(lang::tr("sim.installation.we_ll_need_two_passages"));
             }
         }
         None

@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec2, IVec3, Vec3};
 use sh_assets::settlement_events::Settler;
 use sh_assets::i18n::{resolve_text, t_or};
@@ -17,7 +18,7 @@ use crate::world::GameWorld;
 impl GameWorld {
     //外派居民仍占据本城名额，构装体不参与移民审核。
     pub fn immigration_capacity(&self, owner: u8) -> (usize, usize) {
-        let limit = self.resources.vanilla.as_ref().expect("移民审核需要人口规则").constants.default_max_citizens;
+        let limit = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.immigration_audits_require_population_rules").constants.default_max_citizens;
         let used = self.citizens.iter().chain(self.away_citizens())
             .filter(|c| c.owner == owner && c.race != CitizenRace::Construct && !self.is_temporary_ally(c)).count();
         (used, limit)
@@ -64,8 +65,8 @@ impl GameWorld {
             self.town_mut(owner).daily_report = Some(report);
             self.push_bulletin(
                 BulletinKind::Immigration,
-                t_or("stonehearth.data.gm.campaigns.encounters.daily_report_encounter.update_title", "每日新闻"),
-                t_or("stonehearth.ui.game.bulletin.immigration_report.immigration_report_title", "移民报告"),
+                t_or("stonehearth.data.gm.campaigns.encounters.daily_report_encounter.update_title", "i18n(sim.world_gameplay.daily_news)"),
+                t_or("stonehearth.ui.game.bulletin.immigration_report.immigration_report_title", "i18n(sim.world_gameplay.immigration_reports)"),
                 None, Vec::new(),
             );
             self.bulletins[0].recipient = Some(owner);
@@ -212,8 +213,8 @@ impl GameWorld {
             let (used, limit) = self.immigration_capacity(owner);
             self.push_bulletin(
                 BulletinKind::Info,
-                "城镇人口已达上限".into(),
-                format!("当前城镇人口已达上限（{used}/{limit}），暂时无法接纳新居民。"),
+                "i18n(sim.world_gameplay.urban_population_reached_limit)".into(),
+                lang::message("sim.world_gameplay.current_urban_population_reached_limit", &[format_args!("{used}"), format_args!("{limit}")]),
                 None,
                 Vec::new(),
             );
@@ -242,7 +243,7 @@ impl GameWorld {
         let data = self.resources.vanilla.clone().unwrap();
         let names = &data.orc_war.recruitment;
         let recruit = Recruit {
-            job: s.job.clone(), level: s.level, title: format!("{} 加入了城镇", s.name),
+            job: s.job.clone(), level: s.level, title: lang::trf("sim.world_gameplay.joined_town", &[format_args!("{}", s.name)]),
             allowed_jobs: if s.allowed_jobs.is_empty() { vec![s.job.clone()] } else { s.allowed_jobs.clone() },
             gear: s.equipment.iter().map(|id| self.resources.find(id).unwrap()).collect(),
             attributes: names.immigrant.attributes,
@@ -271,8 +272,8 @@ impl GameWorld {
         let route = at.map(|pos| (pos, super::standing_cell(pos), Vec::new())).or_else(|| self.immigration_arrival(owner));
         let Some((start_pos, camp_goal, walk_path)) = route else {
             if story.is_some() { return None; }
-            self.push_bulletin(BulletinKind::Info, "新居民无法抵达营地".into(),
-                "请在营火附近留出能通往居民所在区域的空地，再打开邀请接纳新居民。".into(),
+            self.push_bulletin(BulletinKind::Info, "i18n(sim.world_gameplay.new_hearthlings_cannot_reach_camp)".into(),
+                "i18n(sim.world_gameplay.please_leave_open_space_near)".into(),
                 None, Vec::new());
             self.bulletins[0].recipient = Some(owner);
             return None;
@@ -286,7 +287,7 @@ impl GameWorld {
             let mut initial = None;
             for alias in &entry.allowed_jobs {
                 let Some(job) = JobId::by_alias(&self.resources, alias) else {
-                    log::error!("外来居民职业尚未接入模拟 {alias}");
+                    log::error!("{}", lang::trf("sim.world_gameplay.foreign_hearthlings_professions_connected_simula", &[format_args!("{alias}")]));
                     return None;
                 };
                 mask.push(job);
@@ -314,13 +315,13 @@ impl GameWorld {
                 (CitizenRace::Orc, format!("{first} {last}"))
             };
             let allowed = story.is_none_or(|s| !s.allowed_jobs.is_empty()).then_some(mask);
-            (initial.expect("加入事件已校验初始职业"), entry.level, allowed, race,
+            (initial.expect_text("sim.world_gameplay.entry_event_verified_initial_occupation"), entry.level, allowed, race,
                 OutfitStyle::JobDefault, HumanAppearanceSpec::CUSTOM_FLAG | usize::from(female), stats, name)
         } else {
             let stats = self.roll_kingdom_attributes(kingdom);
             let (race, name) = if let Some(index) = profile {
                 let profile = &self.resources.vanilla.as_ref()?.kingdoms[index as usize];
-                (profile.race.into(), profile.names[(r >> 8) as usize % profile.names.len()].clone())
+                (profile.race.into(), lang::resolve_text(&profile.names[(r >> 8) as usize % profile.names.len()]))
             } else {
                 (CitizenRace::Human, self.roll_kingdom_citizen_name(kingdom, gender))
             };
@@ -448,7 +449,7 @@ impl GameWorld {
         let title = match offer {
             Some((entry, _)) => resolve_text(&entry.title),
             None => t_or("stonehearth.data.gm.campaigns.encounters.daily_report_encounter.success_title",
-                "[name(i18n_data.citizen)] 加入了 [str(i18n_data.town_name)]城镇！"),
+                lang::tr("sim.world_gameplay.name_i18n_data_citizen_yes")),
         }.replace("[name(i18n_data.citizen)]", &newcomer_name).replace("[str(i18n_data.town_name)]", &town_name);
         self.push_bulletin(BulletinKind::Info, title, String::new(), None, Vec::new());
         self.bulletins[0].recipient = Some(owner);

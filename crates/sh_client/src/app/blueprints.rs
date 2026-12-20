@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use sh_assets::building_template::CompiledBlueprint;
 use sh_sim::{BlueprintMode, BlueprintPayload, ConnectionState, PlayerCommand};
@@ -40,7 +41,7 @@ pub(super) fn edit_site(state: &mut RunningState, action: SiteEditAction, brushe
         SiteEditAction::Open(id) => {
             if state.ui_state.site_edit.is_none() {
                 let draft = state.world.buildings.iter().find(|s| s.id == id && s.owner == state.world.viewer)
-                    .ok_or("找不到自己的蓝图").and_then(|site| crate::build_editor::BuildingDraft::from_site(site, brushes));
+                    .ok_or(lang::tr("client.app.t_find_own_blueprint")).and_then(|site| crate::build_editor::BuildingDraft::from_site(site, brushes));
                 let draft = match draft {
                     Ok(draft) => draft,
                     Err(reason) => {
@@ -101,11 +102,11 @@ pub(super) fn save_template(state: &mut RunningState, site_id: Option<u32>, name
     let design = if let Some(id) = site_id {
         state.world.buildings.iter().find(|s| s.id == id && s.owner == state.world.viewer
             && s.phase != sh_sim::ConstructionPhase::Demolishing)
-            .ok_or_else(|| "无法保存，工地已不存在或正在拆除".to_owned())
+            .ok_or_else(|| lang::tr("client.app.unable_preserve_site_longer_exists").to_owned())
             .map(|site| site.to_blueprint())
     } else {
         state.ui_state.active_draft.compile(&state.world)
-            .ok_or_else(|| "无法保存空白草图".to_owned())
+            .ok_or_else(|| lang::tr("client.app.unable_save_blank_sketch").to_owned())
             .map(|(_, bp)| bp)
     };
     let result = design.and_then(|mut bp| {
@@ -115,7 +116,7 @@ pub(super) fn save_template(state: &mut RunningState, site_id: Option<u32>, name
     let (message, sound) = match result {
         Ok(_) => {
             reload_templates(state);
-            (format!("已保存模板「{name}」"), SfxKind::BuildSave)
+            (lang::trf("client.app.saved_templates", &[format_args!("{name}")]), SfxKind::BuildSave)
         }
         Err(err) => (err, SfxKind::BuildError),
     };
@@ -129,7 +130,10 @@ pub(super) fn place_draft(state: &mut RunningState, start: bool) {
     if let Some((origin, bp)) = draft.compile(&state.world) {
         let unsupported = state.world.unsupported_cells(&bp, origin);
         if let Some(p) = unsupported.first() {
-            let message = format!("有 {} 格未连接支撑，首处在 ({}, {}, {})", unsupported.len(), p.x, p.y, p.z);
+            let message = lang::trf("client.app.yes_grid_unconnected_support_first", &[format_args!("{}", unsupported.len()),
+                format_args!("{}", p.x),
+                format_args!("{}", p.y),
+                format_args!("{}", p.z)]);
             state.ui_state.active_draft.unsupported = unsupported;
             state.ui_state.active_draft.feedback = Some(message);
             state.audio.play_ui(SfxKind::BuildError);
@@ -163,7 +167,7 @@ pub(super) fn submit(state: &mut RunningState, bp: &CompiledBlueprint, origin: I
         Submission::Revision { id, start, .. } => (Some(id), if start { build } else { BlueprintMode::Plan }),
         Submission::Draft { start: false, .. } => (None, BlueprintMode::Plan),
         Submission::Draft { start: true, .. } => (None, if state.ui_state.dev_god_mode { BlueprintMode::Instant } else { build }),
-        Submission::Start => unreachable!("已有蓝图无需提交图纸"),
+        Submission::Start => unreachable!("{}", lang::tr("client.app.don_t_have_submit_drawings")),
     };
     if state.remote_client.is_some() {
         send(state, source, PlayerCommand::PlaceBlueprint {
@@ -186,7 +190,7 @@ fn send(state: &mut RunningState, source: Submission, command: PlayerCommand) {
             source, tool: state.tool, selected: state.selected, template: template_choice(state),
         });
     } else {
-        finish(state, source, Err("尚未连接到房主".to_owned()), true);
+        finish(state, source, Err(lang::tr("client.app.yet_connected_owner").to_owned()), true);
     }
 }
 
@@ -195,7 +199,7 @@ pub(super) fn receive_confirmation(state: &mut RunningState) {
     let Some(pending) = &state.pending_blueprint else { return };
     let result = match &mut state.remote_client {
         Some(r) if r.state == ConnectionState::Connected => r.blueprint_result.take(),
-        _ => Some(Err("与房主的连接已断开".to_owned())),
+        _ => Some(Err(lang::tr("client.app.connection_owner_disconnected").to_owned())),
     };
     if let Some(result) = result {
         let same_target = pending.tool == state.tool && pending.selected == state.selected
@@ -240,8 +244,8 @@ fn finish(state: &mut RunningState, source: Submission, result: Result<u32, Stri
         }
         Submission::Draft { start, .. } | Submission::Revision { start, .. } => {
             if draft_changed {
-                let message = if start { "已按提交时的设计开工，后续改动仍保留在草图中" }
-                    else { "已保存提交时的蓝图，后续改动仍保留在草图中" };
+                let message = if start { lang::tr("client.app.work_started_design_time_submission") }
+                    else { lang::tr("client.app.blueprints_time_submission_have_saved") };
                 state.ui_state.custom_build.notice = Some((state.egui_ctx.input(|i| i.time) + 5.0, message.into()));
                 return;
             }

@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::sync::{Arc, Mutex};
@@ -32,7 +33,7 @@ impl Seek for ArchiveCursor {
             SeekFrom::Start(n) => Some(n),
             SeekFrom::Current(n) => self.position.checked_add_signed(n),
             SeekFrom::End(n) => self.length.checked_add_signed(n),
-        }.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "资源包读取位置越界"))?;
+        }.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, lang::tr("assets.vfs.resource_package_reading_position_crossed")))?;
         Ok(self.position)
     }
 }
@@ -40,7 +41,7 @@ impl Seek for ArchiveCursor {
 impl Read for ArchiveCursor {
     //顺序读取直接沿用缓冲，其他条目读过文件后才重新定位。
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let mut source = self.source.lock().expect("资源包文件锁异常");
+        let mut source = self.source.lock().expect_text("assets.vfs.resource_pack_file_lock_abnormal");
         if source.position != self.position {
             source.reader.seek(SeekFrom::Start(self.position))?;
             source.position = self.position;

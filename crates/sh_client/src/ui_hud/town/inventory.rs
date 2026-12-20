@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod locate;
 mod tooltip;
 
@@ -51,15 +52,15 @@ pub(super) fn draw(
     let body_top = (header_bottom + 3.0).min(footer.top());
     let body = Rect::from_min_max(pos2(area.left(), body_top), pos2(area.right(), footer.top()));
     let cap_color = if full { Color32::LIGHT_RED } else { GOLD };
-    let label = format!("物品总数  {} / {}", town.scores.items, town.inventory_capacity());
-    let gold = format!("金币  {}", world.shop_gold(owner));
+    let label = lang::trf("ui.hud.total_number_items", &[format_args!("{}", town.scores.items), format_args!("{}", town.inventory_capacity())]);
+    let gold = lang::trf("ui.hud.gold", &[format_args!("{}", world.shop_gold(owner))]);
     let split = footer.left() + avail_w * 0.62;
     let left = Rect::from_min_max(footer.min, pos2(split - 3.0, footer.bottom()));
     let right = Rect::from_min_max(pos2(split + 3.0, footer.top()), footer.max);
     skin::fitted_caption(ui, left, Align2::LEFT_CENTER, &label, 22.0, 14.0, cap_color);
     skin::fitted_caption(ui, right, Align2::RIGHT_CENTER, &gold, 20.0, 14.0, GOLD);
-    ui.interact(footer, base_id.with("capacity"), Sense::hover()).on_hover_text(if full { FULL_TIP.to_owned() }
-        else { format!("历史最高人口 {} 人。每人增加 150 件，最低上限 1200 件。箱柜只提供存放位置。", town.peak_population) });
+    ui.interact(footer, base_id.with("capacity"), Sense::hover()).on_hover_text(if full { lang::t(FULL_TIP) }
+        else { lang::trf("ui.hud.highest_population_history_cabinets_only", &[format_args!("{}", town.peak_population)]) });
     if body.height() <= 0.0 || !ui.is_rect_visible(body) { return; }
     let q = state.town_inv_search.trim().to_lowercase();
     let filter = state.town_inv_filter;
@@ -93,7 +94,7 @@ pub(super) fn draw(
                     entries.sort_unstable_by_key(|&(id, quality, stock)| (stock.expires_first.unwrap_or(u64::MAX), id, quality));
                 }
                 any = true;
-                ui.strong(if placeable { "可放置成品" } else { "物资" });
+                ui.strong(if placeable { lang::tr("ui.hud.s_finished_product") } else { lang::tr("ui.hud.material") });
                 ui.scope(|ui| {
                     for (i, r) in visible_cells(ui, entries.len()) {
                         let (id, quality, stock) = entries[i];
@@ -116,10 +117,10 @@ pub(super) fn draw(
                             if let Some(h) = hours.filter(|&h| h <= 24) {
                                 let badge = Rect::from_min_size(r.right_top() + vec2(-45.0, 4.0), vec2(41.0, 19.0));
                                 ui.painter().rect_filled(badge, 3.0, Color32::from_rgb(124, 51, 26));
-                                skin::fitted_caption(ui, badge, Align2::CENTER_CENTER, &format!("{h}小时"), 13.0, 10.0, GOLD);
+                                skin::fitted_caption(ui, badge, Align2::CENTER_CENTER, &lang::trf("ui.hud.hours", &[format_args!("{h}")]), 13.0, 10.0, GOLD);
                             }
                             let color = if stock.food_portions > 0 { Color32::WHITE } else { Color32::LIGHT_GRAY };
-                            skin::fitted_caption(ui, r.shrink(4.0), Align2::RIGHT_BOTTOM, &format!("{}份", stock.food_portions), 16.0, 11.0, color);
+                            skin::fitted_caption(ui, r.shrink(4.0), Align2::RIGHT_BOTTOM, &lang::trf("ui.hud.grandpa", &[format_args!("{}", stock.food_portions)]), 16.0, 11.0, color);
                         } else {
                             skin::caption(ui, r.shrink(4.0), Align2::RIGHT_BOTTOM, &stock.count.to_string(), 16.0, Color32::WHITE);
                         }
@@ -161,7 +162,7 @@ pub(super) fn draw(
                 });
             }
             if filter == 0 || filter == 1 { any |= reserves(ui, tex, assets, world, owner, &q, &lines); }
-            if !any { ui.weak("暂无匹配库存"); }
+            if !any { ui.weak(lang::tr("ui.hud.matching_inventory_time")); }
         });
     });
 }
@@ -173,9 +174,9 @@ fn draw_header(
 ) -> f32 {
     let avail_w = area.width().max(1.0);
     let tabs = if avail_w >= 441.0 {
-        [(0, "全部", 73.0), (1, "物资", 73.0), (2, "可放置成品", 137.0), (3, "食物", 73.0), (4, "装备", 73.0)]
+        [(0, lang::tr("ui.hud.all"), 73.0), (1, lang::tr("ui.hud.material"), 73.0), (2, lang::tr("ui.hud.s_finished_product"), 137.0), (3, lang::tr("ui.hud.food"), 73.0), (4, lang::tr("ui.hud.equipment"), 73.0)]
     } else {
-        [(0, "全部", 58.0), (1, "物资", 58.0), (2, "成品", 58.0), (3, "食物", 58.0), (4, "装备", 58.0)]
+        [(0, lang::tr("ui.hud.all"), 58.0), (1, lang::tr("ui.hud.material"), 58.0), (2, lang::tr("ui.hud.finished_goods"), 58.0), (3, lang::tr("ui.hud.food"), 58.0), (4, lang::tr("ui.hud.equipment"), 58.0)]
     };
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
@@ -186,8 +187,8 @@ fn draw_header(
             }
         }
         if state.town_inv_filter == 3 {
-            let sort = egui::Button::new("临期优先").selected(*sort_expiring);
-            if ui.add_sized(vec2(90.0, 30.0), sort).on_hover_text("同一分类内按剩余保质期从短到长排列").clicked() {
+            let sort = egui::Button::new(lang::tr("ui.hud.interim_priority")).selected(*sort_expiring);
+            if ui.add_sized(vec2(90.0, 30.0), sort).on_hover_text(lang::tr("ui.hud.sort_short_long_remaining_shelf")).clicked() {
                 *sort_expiring = !*sort_expiring;
                 ui.data_mut(|d| d.insert_temp(sort_id, *sort_expiring));
                 actions.small_click = true;
@@ -195,7 +196,7 @@ fn draw_header(
         }
         let space = ui.available_width();
         let width = if space < 110.0 { avail_w } else { space };
-        ui.add(egui::TextEdit::singleline(&mut state.town_inv_search).hint_text("搜索物品名")
+        ui.add(egui::TextEdit::singleline(&mut state.town_inv_search).hint_text(lang::tr("ui.hud.search_item_name"))
             .desired_width((width - 12.0).clamp(1.0, 194.0)));
     }).response.rect.bottom()
 }
@@ -214,7 +215,7 @@ fn reserves(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &G
     if !q.is_empty() { other.retain(|(name, _)| name.to_lowercase().contains(q)); }
     let mut any = !other.is_empty();
     if any {
-        ui.heading("其他成品");
+        ui.heading(lang::tr("ui.hud.other_finished_products"));
         other.sort_unstable();
         for (name, count) in other { ui.label(format!("{name}　×{count}")); }
     }
@@ -231,7 +232,7 @@ fn reserves(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &G
         let name = &world.resources.get(id).display_name;
         if !q.is_empty() && !name.to_lowercase().contains(q) && !def.display_name.to_lowercase().contains(q) { continue; }
         if show_heading {
-            ui.heading("职业信物");
+            ui.heading(lang::tr("ui.hud.professionals"));
             show_heading = false;
             any = true;
         }
@@ -240,8 +241,8 @@ fn reserves(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &G
         let (n, level) = staff[job.index()];
         ui.horizontal_wrapped(|ui| {
             ui_icon_contain(ui, &tex.resource_icon(ui.ctx(), assets, id), Vec2::splat(28.0));
-            ui.label(format!("{name}　可领取 {count}"));
-            ui.weak(format!("{} · 在职 {n} 人 · 最高 {level} 级", def.display_name));
+            ui.label(lang::trf("ui.hud.receivable", &[format_args!("{name}"), format_args!("{count}")]));
+            ui.weak(lang::trf("ui.hud.service_hearthlings_highest_levels", &[format_args!("{}", def.display_name), format_args!("{n}"), format_args!("{level}")]));
         });
     }
     any

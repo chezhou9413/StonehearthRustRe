@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, hash_map::RandomState};
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -41,7 +42,7 @@ fn read_clip(
     let path = match assets.registry.resolve_uri(uri, "") {
         Ok(path) => path,
         Err(err) => {
-            log::warn!("无法解析音频 {uri}，原因是 {err}");
+            log::warn!("{}", lang::trf("client.audio.could_parse_audio_s_because", &[format_args!("{uri}"), format_args!("{err}")]));
             return None;
         }
     };
@@ -55,7 +56,7 @@ fn read_clip(
             Some(clip)
         }
         Err(err) => {
-            log::warn!("无法读取音频 {path}，原因是 {err}");
+            log::warn!("{}", lang::trf("client.audio.could_read_audio_s_because", &[format_args!("{path}"), format_args!("{err}")]));
             None
         }
     }
@@ -213,7 +214,7 @@ fn decode_ogg_to_stereo_48k(bytes: &Arc<[u8]>) -> Result<Arc<[f32]>, String> {
         if frames < MIX_FRAMES { break; }
     }
     if out.is_empty() {
-        return Err("音效没有可解码的音频帧".to_owned());
+        return Err(lang::tr("client.audio.sound_decodeable_audio_frame").to_owned());
     }
     Ok(Arc::from(out))
 }
@@ -230,7 +231,7 @@ fn cached_pcm(bytes: &Arc<[u8]>, cache: &mut HashMap<usize, Arc<[f32]>>) -> Opti
             Some(pcm)
         }
         Err(err) => {
-            log::warn!("音效解码失败，原因是 {err}");
+            log::warn!("{}", lang::trf("client.audio.sound_decoding_failed_because", &[format_args!("{err}")]));
             None
         }
     }
@@ -332,7 +333,7 @@ fn run_winmm_mixer_thread(
     let mut hwo: isize = 0;
     let open_res = unsafe { waveOutOpen(&mut hwo, WAVE_MAPPER, &wfx, 0, 0, CALLBACK_NULL) };
     if open_res != MMSYSERR_NOERROR {
-        let _ = init_tx.send(Err(format!("WinMM waveOutOpen 失败 (错误码 {open_res})")));
+        let _ = init_tx.send(Err(lang::trf("client.audio.winmm_waveoutopen_failed_microcode", &[format_args!("{open_res}")])));
         return;
     }
 
@@ -362,7 +363,7 @@ fn run_winmm_mixer_thread(
             unsafe {
                 waveOutClose(hwo);
             }
-            let _ = init_tx.send(Err(format!("WinMM waveOutPrepareHeader 失败 ({prep})")));
+            let _ = init_tx.send(Err(lang::trf("client.audio.winmm_wave_outprepareheader_failed", &[format_args!("{prep}")])));
             return;
         }
     }
@@ -567,7 +568,7 @@ impl AudioEngine {
                 }) {
                 Ok(handle) => opening = Some(OpeningDevice { ready: init_rx, tx: cmd_tx, thread: handle }),
                 Err(err) => {
-                    let msg = format!("创建音频混音线程失败: {err}");
+                    let msg = lang::trf("client.audio.failed_create_audio_mixer_thread", &[format_args!("{err}")]);
                     log::error!("{msg}");
                     last_error = Some(msg);
                 }
@@ -760,7 +761,7 @@ impl AudioEngine {
         }
         let mut sound_constants = assets.registry.load_merged_json(&assets.vfs, "stonehearth:data:sound_constants")
             .unwrap_or_else(|err| {
-                log::error!("无法加载原版声音配置，配乐和环境声不可用，原因是 {err}");
+                log::error!("{}", lang::trf("client.audio.could_load_original_sound_configuration", &[format_args!("{err}")]));
                 serde_json::Value::Null
             });
         let options = &assets.resources.encounters.alterations.options;
@@ -811,7 +812,7 @@ impl AudioEngine {
                 self.opening = Some(device);
                 return;
             }
-            Err(mpsc::TryRecvError::Disconnected) => Err("混音线程在音频设备就绪前退出".to_string()),
+            Err(mpsc::TryRecvError::Disconnected) => Err(lang::tr("client.audio.mixer_thread_exits_before_audio").to_string()),
         };
         if let Err(msg) = result {
             log::error!("{msg}");
@@ -824,7 +825,7 @@ impl AudioEngine {
         if !in_world {
             self.set_bgm_track(BgmTrack::Title, assets);
         }
-        log::info!("WinMM WAVE_MAPPER 48kHz 立体声音频混音线程已启动");
+        log::info!("{}", lang::tr("client.audio.winmm_wave_maper_khz_stereo"));
     }
 
     //把音量与静音设置一次同步到混音线程。
@@ -839,18 +840,18 @@ impl AudioEngine {
     //显示当前曲表及设备播放进度。
     pub fn current_bgm_label(&self) -> String {
         if self.opening.is_some() {
-            return "正在连接音频设备".to_string();
+            return lang::tr("client.audio.connecting_audio_devices").to_string();
         }
         if let Some(err) = &self.last_error {
-            return format!("音频异常: {err}");
+            return lang::trf("client.audio.audio_abnormal", &[format_args!("{err}")]);
         }
         let secs = self.frames_written.load(Ordering::Relaxed) / MIX_RATE as u64;
         let name = self
             .current_bgm
             .map(|t| t.label())
-            .unwrap_or_else(|| "静音".to_string());
+            .unwrap_or_else(|| lang::tr("client.audio.mute").to_string());
         if self.muted {
-            format!("{name} [已静音]")
+            lang::trf("client.audio.muted", &[format_args!("{name}")])
         } else {
             format!("{name} · WinMM ({secs}s)")
         }

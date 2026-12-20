@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::sync::Arc;
 
 use egui::{Color32, RichText, Ui};
@@ -108,6 +109,6 @@ pub(super) fn draw(ui: &mut Ui, assets: &AssetDatabase, tab: AboutTab, s: f32) {
         }
         AboutTab::License => license(ui, s),
         AboutTab::Original => original(ui, assets, s),
-        AboutTab::Credits | AboutTab::Feedback => unreachable!("制作名单和反馈群单独绘制"),
+        AboutTab::Credits | AboutTab::Feedback => unreachable!("{}", lang::tr("ui.shell.credits_feedback_drawn_separately")),
     }
 }

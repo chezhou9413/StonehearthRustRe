@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec2, IVec3, Vec3};
 use sh_assets::{AssetDatabase, building_template::BrushCache};
 
@@ -96,7 +97,7 @@ impl BuildingDraft {
     pub fn manipulate(&mut self, before: &BuildingDraft, handle: Handle, delta: IVec3, shift: bool, terrain: &sh_sim::VoxelWorld,
                       assets: &AssetDatabase, cache: &mut BrushCache) -> Result<(), &'static str> {
         use Operation::*;
-        let id = self.selected_structure.ok_or("请选择要编辑的结构")?;
+        let id = self.selected_structure.ok_or(lang::tr("client.build_editor.please_select_structure_edit"))?;
         let status = match handle.op {
             Direct(hit) => self.drag_structure(hit, delta, shift, terrain, assets, cache)?,
             Extrude => self.extrude_blocks(before, delta, terrain, assets, cache)?,
@@ -104,7 +105,7 @@ impl BuildingDraft {
             Push => self.push_wall(self.selected_walls[0], delta, shift, terrain, assets, cache)?,
             Height | Stretch if self.selected_stairs().is_some() => {
                 self.resize_stairs(handle.axis, delta, terrain, assets, cache)?;
-                "楼梯已调整"
+                lang::tr("client.build_editor.stairs_have_adjusted")
             }
             Height | Offset if self.selected_roof().is_some() => {
                 let (cfg, _, max) = self.selected_roof().unwrap();
@@ -116,29 +117,29 @@ impl BuildingDraft {
                 }
                 cfg.normalize();
                 self.change_roof(cfg, terrain, assets, cache)?;
-                "屋顶高度已调整"
+                lang::tr("client.build_editor.roof_adjusted")
             }
             Height => {
                 self.change_wall_height(delta.y, terrain, assets, cache)?;
-                "墙高已调整"
+                lang::tr("client.build_editor.wall_adjusted")
             }
             Stretch if self.selected_roof().is_some() => {
                 self.stretch_roof(id, handle.axis, delta, terrain, assets, cache)?;
-                "已调整屋顶边界"
+                lang::tr("client.build_editor.roof_boundary_adjusted")
             }
             Stretch => {
                 let i = self.selected_walls[0];
                 let mut next = self.snapshot();
                 let wall = &mut next.layout.walls[i];
                 if handle.axis.element_sum() < 0 { wall.a += delta; } else { wall.b += delta; }
-                if wall.length() < 1 { return Err("独立墙需要保留两个端点"); }
+                if wall.length() < 1 { return Err(lang::tr("client.build_editor.stand_alone_wall_needs_two")); }
                 let y = wall.a.y;
                 self.rebuild_walls(&mut next, y, None, assets, cache)?;
                 self.finish_part_edit(next, id, terrain, assets, cache)?;
                 self.selected_walls.push(i);
-                "墙段长度已调整"
+                lang::tr("client.build_editor.length_wall_adjusted")
             }
-            Offset => return Err("所选结构没有起坡高度"),
+            Offset => return Err(lang::tr("client.build_editor.selected_structure_slope_height")),
         };
         if self.feedback.is_none() { self.feedback = Some(status.into()); }
         Ok(())
@@ -154,8 +155,8 @@ impl BuildingDraft {
         let n = IVec2::new(dir.x, dir.z);
         let edge = a.dot(n).max(b.dot(n));
         if dir.element_sum() > 0 { b += shift; } else { a += shift; }
-        if (b - a).min_element() < 1 { return Err("屋顶需要保留宽度和进深"); }
-        if a.min_element() < 0 || b.x >= terrain.size_x() || b.y >= terrain.size_z() { return Err("屋面越出地图"); }
+        if (b - a).min_element() < 1 { return Err(lang::tr("client.build_editor.roof_needs_kept_wide_deep")); }
+        if a.min_element() < 0 || b.x >= terrain.size_x() || b.y >= terrain.size_z() { return Err(lang::tr("client.build_editor.s_coming_out_map")); }
         let follows = |p: IVec3| p.dot(dir) == edge;
         self.slide_gable(&mut next.fixtures, &mut next.layout.portal_fill, id, follows, delta)?;
         r.wall_edits = r.wall_edits.drain().map(|(p, v)| (if follows(p) { p + delta } else { p }, v)).collect();

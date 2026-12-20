@@ -2,7 +2,7 @@
   "statuses": [
     {
       "id": "gunner:steady",
-      "label": "屏息凝神",
+      "label": "i18n(gunner:rust.data.combat.take_aim)",
       "ticks": 120,
       "dealt_pct": 25
     }
@@ -10,7 +10,7 @@
   "skills": [
     {
       "id": "gunner:focus",
-      "label": "屏息凝神",
+      "label": "i18n(gunner:rust.data.combat.take_aim)",
       "job": "gunner:jobs:gunner",
       "target": "caster",
       "min_level": 1,

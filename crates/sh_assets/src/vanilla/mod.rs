@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 pub mod amberstone;
 pub mod constants;
 pub mod health;
@@ -63,7 +64,7 @@ impl TryFrom<[f32; 2]> for NeedPriority {
     //只允许归一化的升序区间，两个端点相等时优先级固定。
     fn try_from([min, max]: [f32; 2]) -> Result<Self, Self::Error> {
         if !(0.0..=1.0).contains(&min) || !(min..=1.0).contains(&max) {
-            return Err("任务优先级应是 0 到 1 之间的升序区间");
+            return Err(lang::tr("assets.vanilla.task_priority_should_between_ascending"));
         }
         Ok(Self([min, max]))
     }
@@ -84,14 +85,14 @@ fn human_effect_seconds(vfs: &ModVfs, registry: &ModRegistry, effect: &str) -> c
     let doc = registry.load_merged_json(vfs, &path)?;
     let track = &doc["tracks"]["animation"];
     let file = track["animation"].as_str()
-        .ok_or_else(|| AssetError::Definition(format!("{path} 缺少动画轨道")))?;
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_animated_tracks_2", &[format_args!("{path}")])))?;
     let speed = track["speed"].as_f64().unwrap_or(1.0) as f32;
     let mut seconds = [0.0; 2];
     for (gender, dir) in ["male", "female"].into_iter().enumerate() {
         let uri = format!("stonehearth/data/rigs/entities/humans/animations/{dir}/{file}");
         let duration = crate::rig::load_animation(vfs, registry, file, &uri)?.duration_sec() / speed;
         if !duration.is_finite() || duration <= 0.0 {
-            return Err(AssetError::Definition(format!("{uri} 的时长或播放速度无效")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.invalid_time_speed_play", &[format_args!("{uri}")])));
         }
         seconds[gender] = duration;
     }
@@ -181,7 +182,7 @@ impl VanillaData {
         let labor: labor::LaborRules = registry.definition(vfs, "sh_core:labor")?;
         let [min, max] = labor.wander_radius;
         if min == 0 || min > max || !(0.0 < labor.wander_speed && labor.wander_speed <= 1.0) {
-            return Err(crate::error::AssetError::Definition("散步半径须为正数且下限不大于上限，速度倍率应大于零且不超过一".into()));
+            return Err(crate::error::AssetError::Definition(lang::tr("assets.vanilla.walk_radius_shall_positive_more").into()));
         }
         let construction = construction::BuildingMaterials::load(&constants, resources, &materials)?;
         let jobs = JobCatalog::load(vfs, registry, resources)?;
@@ -216,8 +217,7 @@ impl VanillaData {
         let mut landmarks = landmarks::Landmarks::load(vfs, &reader)?;
         for mineral in &landmarks.minerals {
             if !ecology.biomes.iter().any(|b| b.mining_loot_by_kind.contains_key(&mineral.kind)) {
-                return Err(crate::error::AssetError::Definition(format!(
-                    "地层 {} 没有可用的采矿掉落表 {}", mineral.tag, mineral.kind)));
+                return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.layer_mining_drop_sheet_available", &[format_args!("{}", mineral.tag), format_args!("{}", mineral.kind)])));
             }
         }
         landmarks.compile_saplings(crops, &reader)?;
@@ -239,16 +239,14 @@ impl VanillaData {
         }
 
         log::info!(
-            "原版数据预编译完成：物品 {}，作物 {}，配方 {}，特质 {}，想法 {}，怪物 {}，商店 {}，战役 {}",
-            resources.len(),
-            crops.len(),
-            recipes.recipes.len(),
-            traits_thoughts.traits.len(),
-            traits_thoughts.thoughts.len(),
-            monsters_gm.monsters.len(),
-            monsters_gm.shops.len(),
-            monsters_gm.campaigns.len(),
-        );
+            "{}", lang::trf("assets.vanilla.original_data_pre_compilation_completed", &[format_args!("{}", resources.len()),
+                format_args!("{}", crops.len()),
+                format_args!("{}", recipes.recipes.len()),
+                format_args!("{}", traits_thoughts.traits.len()),
+                format_args!("{}", traits_thoughts.thoughts.len()),
+                format_args!("{}", monsters_gm.monsters.len()),
+                format_args!("{}", monsters_gm.shops.len()),
+                format_args!("{}", monsters_gm.campaigns.len())]));
 
         let data = Self {
             embark,

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 use rayon::prelude::*;
 
@@ -36,7 +37,7 @@ impl GameWorld {
     fn enemy_patient(&self, caster: &HostileUnit, sight: f32, area: CareArea,
         nearby: &mut Vec<usize>) -> Option<usize> {
         let pos = Vec3::from_array(caster.pos);
-        let rules = self.resources.vanilla.as_ref().expect("治疗需要战斗规则").constants.healing;
+        let rules = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.treatment_requires_rules_combat").constants.healing;
         let score = |p: &HostileUnit| {
             if !self.allied_patient(caster, p) { return None; }
             let at = Vec3::from_array(p.pos);
@@ -74,7 +75,7 @@ impl GameWorld {
 
     //各施法者独立选人，伤员离开可施法范围后才重新寻路。
     pub(crate) fn prepare_enemy_heals(&mut self, dt: f32, nearby: &mut Vec<usize>) {
-        let data = self.resources.vanilla.as_ref().expect("治疗需要怪物模板");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.treatment_needs_monster_template");
         let mut paths = Vec::new();
         for i in 0..self.hostiles.len() {
             let m = &self.hostiles[i];
@@ -125,7 +126,7 @@ impl GameWorld {
                 m.path.clear();
                 m.path.extend(cells.into_iter().skip_while(|&p| p == start));
             } else {
-                let id = m.healing_target.expect("治疗路径绑定了伤员");
+                let id = m.healing_target.expect_text("sim.world_gameplay.path_treatment_bound_wounded");
                 self.enemy_memory.entry(m.id).or_default().blocked_patient =
                     Some((id, standing_cell(at), self.tick_count + FAILED_TARGET_COOLDOWN_TICKS));
                 m.cancel_heal();
@@ -140,8 +141,8 @@ impl GameWorld {
             let Some(j) = self.spatial.battle_hostiles.get(id) else { continue };
             let p = &self.hostiles[j];
             if caster.hp <= 0.0 || !self.allied_patient(caster, p) { continue; }
-            let data = self.resources.vanilla.as_ref().expect("治疗需要怪物模板");
-            let spell = caster.tuning(data).and_then(|def| def.moves.healing(caster.id)).expect("施法者缺少治疗动作");
+            let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.treatment_needs_monster_template");
+            let spell = caster.tuning(data).and_then(|def| def.moves.healing(caster.id)).expect_text("sim.world_gameplay.s_lack_therapeutic_action_part");
             let area = CareArea { range: spell.range, zone: None, travel: false };
             let pos = Vec3::from_array(p.pos);
             if !area.can_cast(&self.terrain, caster.pos.into(), pos) { continue; }

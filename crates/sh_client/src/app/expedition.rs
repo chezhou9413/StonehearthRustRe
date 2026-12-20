@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_sim::{ReEmbarkCrew, reembark};
 
 use super::{RunningState, SfxKind};
@@ -52,10 +53,9 @@ pub(super) fn process(state: &mut RunningState, submit: bool, recover: bool) {
         Ok(crew) => {
             ui.crew_picker.open = false;
             ui.reembark_recovery = None;
-            ui.reembark_feedback = Some(Ok(format!(
-                "远征队档案已保存。{} 名队员带走 {} 项配方与 {} 种解锁作物。",
-                crew.citizens.len(), crew.unlocked_recipes.len(), crew.unlocked_crops.len()
-            )));
+            ui.reembark_feedback = Some(Ok(lang::trf("client.app.expedition_s_files_have_preserved", &[format_args!("{}", crew.citizens.len()),
+                    format_args!("{}", crew.unlocked_recipes.len()),
+                    format_args!("{}", crew.unlocked_crops.len())])));
             state.audio.play_ui(SfxKind::UiConfirm);
         }
         Err(reason) => {

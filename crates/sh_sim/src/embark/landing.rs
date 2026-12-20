@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::{HashMap, HashSet};
 
 use glam::IVec3;
@@ -41,7 +42,7 @@ impl GameWorld {
             let (x, z) = (cx + dx, cz + dz);
             let cell = IVec3::new(x, self.terrain.surface_y(x, z)? + 1, z);
             self.camp_hearth_cell(cell, 0).ok().map(|_| cell)
-        }).ok_or("所选区域没有能安置旗帜和炉火的陆地，请重新选址")
+        }).ok_or(lang::tr("sim.embark.land_flags_fires_selected_area"))
     }
 
     //玩家请求推荐时，从选定地块中心向外找可达木材和能摆下开局小屋的平地。
@@ -107,7 +108,7 @@ impl GameWorld {
             cells.push((cell, region));
         }
         //以营地附近连片面积最大的地面为准，避免把同队成员分到悬崖两边。
-        let region = cells.iter().max_by_key(|(_, id)| sizes[id]).expect("选址时已保留居民落脚点").1;
+        let region = cells.iter().max_by_key(|(_, id)| sizes[id]).expect_text("sim.embark.keeps_residence_time_location").1;
         let mut ground: Vec<_> = cells.into_iter().filter_map(|(p, id)| (id == region).then_some(p)).collect();
         let mut positions = vec![None; count];
         //已有居民占用的格子先记入已占集合，避免联机落营时与在场居民重叠。
@@ -177,12 +178,12 @@ impl GameWorld {
 
     //物资包和王国自带的信物都是实物，金币只记入对应玩家的账户。
     pub(crate) fn seed_starting_pack_for_town(&mut self, owner: u8, kingdom: KingdomKind, key: &str, first: usize) {
-        let data = self.resources.vanilla.clone().expect("落营需要王国与物资包目录");
+        let data = self.resources.vanilla.clone().expect_text("sim.embark.camping_needs_kingdom_package_catalogue");
         let start = &data.ecology.kingdoms[kingdom as usize];
         let pack = data.ecology.loadouts_by_kingdom[kingdom as usize].iter()
-            .find(|p| p.key == key).expect("选址时已核对物资包");
-        let talisman = start.starting_talisman.expect("载入时已核对开局职业信物");
-        let material = start.starting_resource.expect("载入时已核对王国基础材料");
+            .find(|p| p.key == key).expect_text("sim.embark.material_packages_checked_site_selection");
+        let talisman = start.starting_talisman.expect_text("sim.embark.professional_tokens_checked_loading");
+        let material = start.starting_resource.expect_text("sim.embark.time_loading_kingdom_s_basic");
         let amount = data.embark.starting_resource_count;
         let carried = self.hand_out_starting_material(first, material, amount);
         let mut items = vec![(talisman, 1, ItemQuality::Normal)];
@@ -211,7 +212,7 @@ impl GameWorld {
                 if let Some(id) = self.physical_talisman_res(0, job) {
                     lots.push((id, item.count as usize, item.quality));
                 } else {
-                    log::error!("远征队的{}信物缺少物品定义", job.label());
+                    log::error!("{}", lang::trf("sim.embark.expedition_s_definition_item_token", &[format_args!("{}", job.label())]));
                 }
             } else if let Some(id) = self.resources.find(&item.key) {
                 lots.push((id, item.count as usize, item.quality));

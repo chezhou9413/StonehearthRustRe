@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 mod patrol;
 mod placement;
 mod visits;
@@ -59,7 +60,7 @@ impl GameWorld {
 
     //伴宠与野生动物共用收获目录中的物种。
     pub(crate) fn trapping_catalog(&self) -> &Catalog {
-        &self.resources.vanilla.as_ref().expect("狩猎区需要生态目录").animal_products.trapping
+        &self.resources.vanilla.as_ref().expect_text("sim.trapping.hunting_area_needs_ecological_catalogue").animal_products.trapping
     }
 
     //客户端提示和房主派工读取同一份已校验的区域定义。
@@ -69,7 +70,7 @@ impl GameWorld {
 
     //猎场选项按本城王国的猎场索引判断，与群系的出没表分开。
     pub fn trapping_options(&self, owner: u8) -> &[sh_assets::vanilla::crops_ecology::TrappingOption; 2] {
-        let ecology = &self.resources.vanilla.as_ref().expect("猎场需要王国定义").ecology;
+        let ecology = &self.resources.vanilla.as_ref().expect_text("sim.trapping.hunting_grounds_need_royal_definition").ecology;
         &ecology.kingdoms[self.player_kingdom(owner) as usize].trapping_options
     }
 

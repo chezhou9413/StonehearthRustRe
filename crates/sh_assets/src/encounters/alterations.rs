@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use crate::{defs::{ResourceCatalog, ResourceId}, vfs::ModVfs};
@@ -75,16 +76,16 @@ impl Actions {
     //所有界面命令和特效都按固定加载顺序编号。
     pub(super) fn add(&mut self, raw: Alter<String>, resources: &ResourceCatalog, vfs: &ModVfs) -> Result<(), String> {
         let fixture = |key: &str| resources.find(key).is_some_and(|id| resources.get(id).meta.furniture.is_some());
-        let resolve = |s: &str| resources.find(s).ok_or_else(|| format!("现场作业缺少物品 {s}"));
-        let file = |path: &str| if vfs.contains_file(path) { Ok(()) } else { Err(format!("现场作业缺少资源 {path}")) };
-        let index = u16::try_from(self.options.len()).map_err(|_| "现场作业数量超限")?;
+        let resolve = |s: &str| resources.find(s).ok_or_else(|| lang::trf("assets.encounters.lack_items_field_operations", &[format_args!("{s}")]));
+        let file = |path: &str| if vfs.contains_file(path) { Ok(()) } else { Err(lang::trf("assets.encounters.lack_resources_site_operations", &[format_args!("{path}")])) };
+        let index = u16::try_from(self.options.len()).map_err(|_| lang::tr("assets.encounters.overload_fieldwork"))?;
         if raw.actions == 0 || raw.label.is_empty() || raw.source.is_empty()
             || !raw.landscape && !fixture(&raw.source)
             || raw.target.as_deref().is_some_and(|s| !fixture(s))
             || raw.landscape && raw.stop.is_none() && raw.target.is_none()
             || raw.stop.is_some() && !raw.landscape
             || raw.auto && raw.landscape {
-            return Err(format!("现场作业 {} 的动作、对象或目标无效", raw.source));
+            return Err(lang::trf("assets.encounters.site_work_invalid_action_object", &[format_args!("{}", raw.source)]));
         }
         file(&raw.icon)?;
         let effect_index = if let Some(path) = &raw.effect {
@@ -99,11 +100,11 @@ impl Actions {
             file(&s.model)?;
             if s.actions == 0 || s.products.is_empty() || s.products.len() > 256
                 || s.products.iter().any(|(k, w)| *w == 0 || !fixture(k)) {
-                return Err(format!("{} 的雕刻产物无效", raw.source));
+                return Err(lang::trf("assets.encounters.engraving_invalid", &[format_args!("{}", raw.source)]));
             }
         }
         if let Some(m) = &raw.music {
-            if m.hours == 0 || m.tracks.is_empty() || m.volume > 100 { return Err(format!("{} 的乐曲参数无效", raw.source)); }
+            if m.hours == 0 || m.tracks.is_empty() || m.volume > 100 { return Err(lang::trf("assets.encounters.music_parameter_invalid", &[format_args!("{}", raw.source)])); }
             for path in &m.tracks { file(path)?; }
         }
         let inputs = raw.inputs.iter().map(|s| resolve(s)).collect::<Result<_, _>>()?;
@@ -112,7 +113,7 @@ impl Actions {
             let [min, max] = prize.rolls;
             if min > max || max > 64 || prize.items.is_empty() || prize.items.len() > 4096
                 || prize.items.iter().any(|(_, w)| *w == 0) {
-                return Err(format!("{} 的礼品权重或抽取次数无效", raw.source));
+                return Err(lang::trf("assets.encounters.invalid_weight_number_withdrawals_gifts", &[format_args!("{}", raw.source)]));
             }
             let items = prize.items.iter().map(|(s, w)| resolve(s).map(|id| (id, *w))).collect::<Result<_, _>>()?;
             drops.push(Prize { rolls: prize.rolls, items });

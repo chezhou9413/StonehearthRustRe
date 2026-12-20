@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::{collections::BTreeMap, sync::Arc};
 
 use glam::{IVec3, Vec3};
@@ -40,7 +41,7 @@ fn read_brush(data: &Landmarks, path: &str, scale: f32, translation: IVec3, rota
         }
     }
     if points.is_empty() || !scale.is_finite() || scale <= 0.0 || rotation % 90 != 0 {
-        return Err(AssetError::Definition(format!("地标 {path} 没有体素或缩放、旋转无效")));
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.landmark_vivo_zoom_rotation", &[format_args!("{path}")])));
     }
     let mid = ((lo + hi).as_vec3() * 0.5).floor().as_ivec3();
     let offset = ((translation + IVec3::Y * mid.y).as_vec3() * scale).floor().as_ivec3();
@@ -82,7 +83,7 @@ impl TerrainShape {
         match effect {
             Geomancy::Block { tag, size } => {
                 if size.min_element() <= 0 {
-                    return Err(AssetError::Definition(format!("召唤地块尺寸无效 {size}")));
+                    return Err(AssetError::Definition(lang::trf("assets.vanilla.size_call_plot_invalid", &[format_args!("{size}")])));
                 }
                 let lo = IVec3::new(-size.x / 2, 0, -size.z / 2);
                 let cells = groups.entry((tag.as_deref().unwrap_or("color_mimic_tag"), None)).or_default();

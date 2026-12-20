@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, FontId, Pos2, Rect, Ui, Vec2, vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::{resolve_text, t};
@@ -82,7 +83,7 @@ pub(super) fn draw(
     fitted_area(ctx, "sh_city_tier_success", size, WindowPosition::Centered, |ui, window| {
         let origin = window.min;
         paint_gui_window(ui.painter(), ctx, tex, assets, window, 1.0);
-        let heading = doc.map_or_else(|| notice.title.clone(), |d| resolve_text(&d.dialog_title));
+        let heading = doc.map_or_else(|| lang::resolve_text(&notice.title), |d| resolve_text(&d.dialog_title));
         let rect = Rect::from_min_size(origin + vec2(14.0, 8.0), vec2(655.0, 46.0));
         paint_gui_title(ui.painter(), ctx, tex, assets, rect, &heading, 26.0, 1.0);
         let close = Rect::from_min_size(origin + vec2(636.0, 13.0), Vec2::splat(30.0));
@@ -103,7 +104,7 @@ pub(super) fn draw(
             paragraph(ui, resolve_text(&doc.reward_message), area(215.0, 74.0), control_font(24.0), false);
             paragraph(ui, resolve_text(&doc.reward_message_ctd), area(374.0, 92.0), control_font(24.0), false);
         } else {
-            paragraph(ui, notice.message.clone(), area(374.0, 92.0), control_font(24.0), false);
+            paragraph(ui, lang::resolve_text(&notice.message), area(374.0, 92.0), control_font(24.0), false);
         }
         paragraph(ui, name.clone(), area(292.0, 78.0), script_font(50.0), true);
         for (index, award) in awards.iter().take(shown).enumerate() {

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{
     Align2, Color32, Context, CursorIcon, Id, Order, Rect, RichText, Sense, TextFormat, Ui, UiBuilder, Vec2,
     pos2, text::LayoutJob, vec2,
@@ -270,8 +271,8 @@ pub(super) fn draw_notifications(
         } else { 1.0 };
         let response = if let Some(rows) = notices.as_deref_mut() {
             let path = b.portrait_path.clone().unwrap_or_else(|| format!("{IMAGES}/{}_icon.png", icon(b)));
-            let message = preview_text(&b.message, 120);
-            rows.row(ctx, tex, assets, Id::new(("sh_notice", b.id)), &path, &b.title, &message,
+            let message = preview_text(&lang::resolve_text(&b.message), 120);
+            rows.row(ctx, tex, assets, Id::new(("sh_notice", b.id)), &path, &lang::resolve_text(&b.title), &message,
                 alert, alpha, pulse(age)).on_hover_cursor(CursorIcon::PointingHand)
         } else {
             let above = alert && state.notifications.slots[0].is_some();
@@ -326,24 +327,24 @@ fn banner(
                 paint_icon_contain(ui.painter(), rect, &image, Color32::WHITE);
             }
             let max_title_w = 547.0;
-            let width = ui.painter().layout_no_wrap(b.title.clone(), control_font(24.0), ink).size().x.max(1.0);
+            let width = ui.painter().layout_no_wrap(lang::resolve_text(&b.title), control_font(24.0), ink).size().x.max(1.0);
             let font_px = (24.0 * (max_title_w / width).min(1.0)).clamp(13.0, 24.0) * zoom;
             let title_clip = frame.shrink2(vec2(18.0 * zoom, 6.0 * zoom)).intersect(screen);
             paint_outlined_text(
                 &ui.painter().with_clip_rect(title_clip),
                 center + vec2(0.0, 8.0) * zoom,
                 Align2::CENTER_CENTER,
-                &b.title,
+                &lang::resolve_text(&b.title),
                 control_font(font_px),
                 ink,
                 1.5 * zoom,
             );
             let response = response.on_hover_cursor(CursorIcon::PointingHand);
-            let hint = if alert { "点击定位并确认 · 右键收起" } else { "点击查看 · 右键收起" };
+            let hint = if alert { lang::tr("ui.bulletins.click_locate_confirm_right") } else { lang::tr("ui.bulletins.click_view_right") };
             let tip = if b.message.is_empty() {
                 hint.to_owned()
             } else {
-                format!("{}\n{}", preview_text(&b.message, 140), hint)
+                format!("{}\n{}", preview_text(&lang::resolve_text(&b.message), 140), hint)
             };
             response.on_hover_text(tip)
         }).inner

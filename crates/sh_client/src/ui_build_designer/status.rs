@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 
 mod costs;
@@ -25,7 +26,7 @@ fn edit_name(ui: &mut egui::Ui, name: Rect, ink: Color32, site: Option<&sh_sim::
         ui.visuals_mut().override_text_color = Some(ink);
         let response = ui.add_sized(name.size(), egui::TextEdit::singleline(&mut text)
             .id_salt(("building_name", id)).char_limit(28)
-            .font(crate::ui_game_skin::blueprint_font(17.0)).text_color(ink).frame(false).hint_text("建筑名称"));
+            .font(crate::ui_game_skin::blueprint_font(17.0)).text_color(ink).frame(false).hint_text(lang::tr("ui.build_designer.building_name")));
         if response.has_focus() {
             state.custom_build.name_edit = Some((id, text));
         } else if response.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -70,11 +71,11 @@ pub(super) fn draw(
         |site| site.free_build,
     );
     let order_tip = if free_build {
-        "无需准备物资，也不会向工坊下单。"
+        lang::tr("ui.build_designer.don_t_have_prepare_materials")
     } else if auto_queue {
-        "开工按整张图纸订购，不抵扣库存和已有订单。队列放不下时会通知你，可稍后按缺口补单。"
+        lang::tr("ui.build_designer.will_informed_when_queue_closed")
     } else {
-        "自动下单已关闭，缺少的建材和配件需要自行准备。"
+        lang::tr("ui.build_designer.auto_down_orders_closed_missing")
     };
     let showing = state.draft_preview.as_ref().unwrap_or(&state.active_draft);
     let template = if *tool == ToolMode::PlaceTemplate {
@@ -126,10 +127,10 @@ pub(super) fn draw(
     //已被领走的材料仍可在明细中查看，余料只显示本建筑实际能抵扣的部分。
     let detail = |i: usize| {
         let mut tip = String::new();
-        if supply.collecting[i] > 0 { tip.push_str(&format!("\n已预约待取 {} 格", supply.collecting[i])); }
-        if supply.held[i] > 0 { tip.push_str(&format!("\n工人手持 {} 格", supply.held[i])); }
+        if supply.collecting[i] > 0 { tip.push_str(&lang::trf("ui.build_designer.scheduled_pick_up_blocks", &[format_args!("{}", supply.collecting[i])])); }
+        if supply.held[i] > 0 { tip.push_str(&lang::trf("ui.build_designer.worker_s_handheld_blocks", &[format_args!("{}", supply.held[i])])); }
         let offset = unpaid[i].min(salvage[i]);
-        if offset > 0 { tip.push_str(&format!("\n已抵扣余料 {offset} 格")); }
+        if offset > 0 { tip.push_str(&lang::trf("ui.build_designer.offset_balance_blocks", &[format_args!("{offset}")])); }
         tip
     };
     let mats: Vec<_> = world.resources.building_materials().map(|mat| {
@@ -159,18 +160,18 @@ pub(super) fn draw(
             let size = Vec2::new(104.0, 32.0);
             if let Some(site) = selected_site {
                 let label = match site.phase {
-                    ConstructionPhase::Designing => "开始建造",
-                    ConstructionPhase::Demolishing => "正在拆除",
-                    ConstructionPhase::Completed => "已竣工",
-                    ConstructionPhase::Paused => "恢复施工",
-                    _ => "暂停施工",
+                    ConstructionPhase::Designing => lang::tr("ui.build_designer.start_building"),
+                    ConstructionPhase::Demolishing => lang::tr("ui.build_designer.dismantling"),
+                    ConstructionPhase::Completed => lang::tr("ui.build_designer.completed"),
+                    ConstructionPhase::Paused => lang::tr("ui.build_designer.resume_construction"),
+                    _ => lang::tr("ui.build_designer.pause_construction"),
                 };
                 let enabled = site.owner == owner && !matches!(site.phase, ConstructionPhase::Demolishing | ConstructionPhase::Completed);
                 let button = ui.add_enabled_ui(enabled, |ui| paper_btn(ui, label, enabled, size)).inner;
                 let button = match site.phase {
                     ConstructionPhase::Designing => button.on_hover_text(order_tip),
                     ConstructionPhase::Paused => button.on_hover_text(crew::resume_tip(site)),
-                    ConstructionPhase::Clearing => button.on_hover_text("暂停搬离散货和开挖地基，已派出的采集任务和工坊订单保留。"),
+                    ConstructionPhase::Clearing => button.on_hover_text(lang::tr("ui.build_designer.suspended_removal_bulk_cargo_excavation")),
                     _ => button,
                 };
                 if button.clicked() {
@@ -182,14 +183,14 @@ pub(super) fn draw(
                     }
                 }
             } else if let Some(sunk) = template_sunk {
-                let button = paper_btn(ui, if sunk { "抬高地基" } else { "下沉地基" }, false, size);
+                let button = paper_btn(ui, if sunk { lang::tr("ui.build_designer.raise_foundation") } else { lang::tr("ui.build_designer.lower_foundation") }, false, size);
                 if layout.triggered(button, BuildKey::Foundation(!sunk)) {
                     state.template_sunk = Some(!sunk);
                     actions.sfx.push(crate::audio::SfxKind::BuildRotate);
                 }
             } else {
                 let can_build = !state.active_draft.is_empty() && *tool != ToolMode::PlaceTemplate;
-                let label = if *tool == ToolMode::PlaceTemplate { "选择位置" } else { "开始建造" };
+                let label = if *tool == ToolMode::PlaceTemplate { lang::tr("ui.build_designer.organisation") } else { lang::tr("ui.build_designer.start_building") };
                 if ui.add_enabled_ui(can_build, |ui| paper_btn(ui, label, can_build, size)).inner
                     .on_hover_text(order_tip).clicked() {
                     actions.commit_build_draft = true;
@@ -214,12 +215,12 @@ pub(super) fn draw(
                 crew::paused_summary(world, site)
             } else if let Some(status) = site.closing_status() {
                 let (scaffolds, ladders) = site.active_support_counts();
-                if issue.is_some() { format!("{status} · {} 处", site.unreachable_cells.len()) }
+                if issue.is_some() { lang::trf("ui.build_designer.location", &[format_args!("{status}"), format_args!("{}", site.unreachable_cells.len())]) }
                 else if site.debris_settling() { status.to_owned() }
                 else if site.phase == ConstructionPhase::Demolishing && scaffolds + ladders == 0 {
-                    format!("{status} · 尚余 {} 格", site.voxels.len())
+                    lang::trf("ui.build_designer.shang_yu_blocks", &[format_args!("{status}"), format_args!("{}", site.voxels.len())])
                 }
-                else { format!("{status} · 支架 {scaffolds} 格 · 梯子 {ladders} 节") }
+                else { lang::trf("ui.build_designer.arsenal_blocks_ladder_section", &[format_args!("{status}"), format_args!("{scaffolds}"), format_args!("{ladders}")]) }
             } else if let Some(help) = work_help {
                 help.title.to_owned()
             } else if let Some(ref reason) = site.missing_reason {
@@ -227,23 +228,28 @@ pub(super) fn draw(
             } else if site.phase == ConstructionPhase::Clearing {
                 ground_summary(world, site)
             } else if site.voxels.is_empty() {
-                format!("{} · 配件 {}/{}", site.phase.label(), site.placed_fixture_count(), site.fixtures.len())
+                lang::trf("ui.build_designer.spare_parts_2", &[format_args!("{}", site.phase.label()),
+                            format_args!("{}", site.placed_fixture_count()),
+                            format_args!("{}", site.fixtures.len())])
             } else {
-                format!("{} · 方块 {}/{} · 配件 {}/{}", site.phase.label(), site.placed_voxel_count(),
-                    site.voxels.len(), site.placed_fixture_count(), site.fixtures.len())
+                lang::trf("ui.build_designer.diamonds_spare_parts", &[format_args!("{}", site.phase.label()),
+                            format_args!("{}", site.placed_voxel_count()),
+                            format_args!("{}", site.voxels.len()),
+                            format_args!("{}", site.placed_fixture_count()),
+                            format_args!("{}", site.fixtures.len())])
             }
         } else if *tool == ToolMode::PlaceTemplate {
             state.blueprint_problem.clone().unwrap_or_else(|| {
-                if state.template_adjusted { return "已避开障碍，单击按预览位置放置".into(); }
+                if state.template_adjusted { return lang::tr("ui.build_designer.blocked_click_preview_location").into(); }
                 if template_sunk.is_none() {
-                    return format!("单击放置配件 · {}", layout.settings.rotation_hint());
+                    return lang::trf("ui.build_designer.click_place_fitting", &[format_args!("{}", layout.settings.rotation_hint())]);
                 }
-                let height = if template_sunk == Some(true) { "下沉一格" } else { "表面上方" };
+                let height = if template_sunk == Some(true) { lang::tr("ui.build_designer.take_down") } else { lang::tr("ui.build_designer.above_surface") };
                 format!("{height} · {}", layout.settings.rotation_hint())
             })
         } else {
             state.active_draft.feedback.clone().unwrap_or_else(|| {
-                tool.tip().map_or("选择模板，或用下方工具绘制草图", |(title, _)| title).into()
+                tool.tip().map_or(lang::tr("ui.build_designer.select_template_draw_sketches_bottom"), |(title, _)| title).into()
             })
         };
         let can_edit = selected_site.filter(|s| s.owner == owner && s.phase == ConstructionPhase::Designing && s.design.is_some());
@@ -283,46 +289,46 @@ pub(super) fn draw(
                 actions.focus_pos = Some(pos);
                 actions.sfx.push(crate::audio::SfxKind::BuildButton);
             } else {
-                state.custom_build.notice = Some((ctx.input(|i| i.time) + 2.0, "暂无待装或在途配件".to_owned()));
+                state.custom_build.notice = Some((ctx.input(|i| i.time) + 2.0, lang::tr("ui.build_designer.spare_parts_fitted_transported").to_owned()));
             }
         }
         if revising {
             skin::region(ui, block(154.0, 32.0, 124.0, 23.0), |ui| {
                 ui.horizontal(|ui| {
                     if ui.add_enabled_ui(!state.active_draft.is_empty(), |ui| {
-                        paper_btn(ui, "应用修改", true, Vec2::new(72.0, 22.0))
-                    }).inner.on_hover_text("更新原址蓝图，暂不开工").clicked() {
+                        paper_btn(ui, lang::tr("ui.build_designer.apply_changes"), true, Vec2::new(72.0, 22.0))
+                    }).inner.on_hover_text(lang::tr("ui.build_designer.update_original_site_blueprint_work")).clicked() {
                         actions.site_edit = Some(crate::ui_build::SiteEditAction::Plan);
                     }
-                    if paper_btn(ui, "放弃", false, Vec2::new(44.0, 22.0)).clicked() {
+                    if paper_btn(ui, lang::tr("ui.build_designer.abandon"), false, Vec2::new(44.0, 22.0)).clicked() {
                         state.build_confirmation = Some(BuildConfirmation::CancelEdit);
                     }
                 });
             });
             if let Some(cell) = issue {
                 skin::region(ui, block(286.0, 43.0, 92.0, 19.0), |ui| {
-                    if paper_btn(ui, "定位受阻", false, Vec2::new(92.0, 19.0)).clicked() {
+                    if paper_btn(ui, lang::tr("ui.build_designer.locate_obstruction"), false, Vec2::new(92.0, 19.0)).clicked() {
                         actions.focus_pos = Some(cell.as_vec3() + glam::Vec3::splat(0.5));
                     }
                 });
             }
         } else if can_plan {
             skin::region(ui, block(200.0, 32.0, 76.0, 22.0), |ui| {
-                if paper_btn(ui, "放置蓝图", true, Vec2::new(76.0, 22.0))
-                    .on_hover_text("在原址保留设计，稍后可继续改图。确认开工前不会清障或下单。").clicked() {
+                if paper_btn(ui, lang::tr("ui.build_designer.place_blueprints"), true, Vec2::new(76.0, 22.0))
+                    .on_hover_text(lang::tr("ui.build_designer.retain_design_original_location_continue")).clicked() {
                     actions.site_edit = Some(crate::ui_build::SiteEditAction::Plan);
                 }
             });
         } else if let Some(site) = can_edit {
             skin::region(ui, block(200.0, 32.0, 76.0, 22.0), |ui| {
-                let action = if state.site_edit.is_some() { "返回改图" } else { "编辑蓝图" };
+                let action = if state.site_edit.is_some() { lang::tr("ui.build_designer.back_change") } else { lang::tr("ui.build_designer.edit_blueprint") };
                 if paper_btn(ui, action, true, Vec2::new(76.0, 22.0)).clicked() {
                     actions.site_edit = Some(crate::ui_build::SiteEditAction::Open(site.id));
                 }
             });
         } else if let Some(cell) = issue {
             skin::region(ui, block(200.0, 32.0, 76.0, 21.0), |ui| {
-                let button = paper_btn(ui, "定位受阻", false, Vec2::new(76.0, 21.0));
+                let button = paper_btn(ui, lang::tr("ui.build_designer.locate_obstruction"), false, Vec2::new(76.0, 21.0));
                 if let Some(site) = selected_site {
                     if button.on_hover_text(state.custom_build.issue_tip(world, site)).clicked() {
                         state.custom_build.focus_issue(site, actions);
@@ -347,18 +353,18 @@ pub(super) fn draw(
             has_cost(i) || (!compact && i < BuildMaterial::CORE.len() && i != BuildMaterial::Clay.slot())
         }).collect();
         let step = if visible.len() >= 4 { 56.0 } else { 69.0 };
-        let items = (mats.len(), (ICON_ITEMS, "配件", total_fixtures, 0));
+        let items = (mats.len(), (ICON_ITEMS, lang::tr("ui.build_designer.spare_parts"), total_fixtures, 0));
         for (row, &(i, (icon, label, n, count))) in visible.iter().chain([&items]).enumerate() {
             if visible.len() > 4 && i != mats.len() && row >= 3 {
                 if row == 3 {
                     let badge = block(x, 63.0, 56.0, 31.0);
                     let tip = visible[3..].iter().map(|(_, (_, name, n, have))| {
-                        format!("{name}需要 {n}，库存 {have}")
+                        lang::trf("ui.build_designer.yes_inventory_2", &[format_args!("{name}"), format_args!("{n}"), format_args!("{have}")])
                     }).collect::<Vec<_>>().join("\n");
                     let color = if !free_build && visible[3..].iter().any(|(_, (_, _, n, have))| have < n) {
                         Color32::from_rgb(161, 42, 21)
                     } else { ink };
-                    super::line(ui, badge, &format!("+{} 种", visible.len() - 3), 14.0, color);
+                    super::line(ui, badge, &lang::trf("ui.build_designer.plant", &[format_args!("{}", visible.len() - 3)]), 14.0, color);
                     ui.interact(badge, ui.id().with("extra_cost"), Sense::hover()).on_hover_text(tip);
                     x += step;
                 }
@@ -367,9 +373,12 @@ pub(super) fn draw(
             let badge = block(x, 63.0, 56.0, 31.0);
             skin::picture(ui, tex, assets, icon, block(x, 67.0, 22.0, 22.0));
             let color = if !free_build && count < n && icon != ICON_ITEMS { Color32::from_rgb(161, 42, 21) } else { ink };
-            let tip = if free_build { format!("图纸用量 · {label} {n} 件\n{order_tip}") }
-                else if icon == ICON_ITEMS { format!("尚需配件 {n} 件") }
-                else { format!("{label}需要 {n}，库存 {count}{}", detail(i)) };
+            let tip = if free_build { lang::trf("ui.build_designer.chart_usage_items", &[format_args!("{label}"), format_args!("{n}"), format_args!("{order_tip}")]) }
+                else if icon == ICON_ITEMS { lang::trf("ui.build_designer.spare_parts_required_items", &[format_args!("{n}")]) }
+                else { lang::trf("ui.build_designer.yes_inventory", &[format_args!("{label}"),
+                    format_args!("{n}"),
+                    format_args!("{count}"),
+                    format_args!("{}", detail(i))]) };
             ui.painter().with_clip_rect(badge.intersect(ui.clip_rect())).text(badge.left_center() + egui::vec2(23.0, 0.0),
                 Align2::LEFT_CENTER, n.to_string(), egui::FontId::proportional(if n > 999 { 11.0 } else { 14.0 }), color);
             ui.interact(badge, ui.id().with(("material_cost", i)), Sense::hover()).on_hover_text(tip);
@@ -379,7 +388,7 @@ pub(super) fn draw(
         let response = ui.interact(arrow, ui.id().with("cost"), Sense::click());
         let down = if response.hovered() { &ICON_DOWN.replace("down.png", "down_hover.png") } else { ICON_DOWN };
         skin::picture(ui, tex, assets, down, arrow);
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("展开或收起造价明细").clicked() {
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(lang::tr("ui.build_designer.expand_close_price_details")).clicked() {
             state.custom_build.toggle_drawer(BuildDrawer::Costs, tool);
             actions.sfx.push(BuildDrawer::Costs.sound());
         }
@@ -413,7 +422,7 @@ pub(super) fn draw(
         if all_rows.is_empty() {
             skin::region(ui, list, |ui| {
                 ui.visuals_mut().override_text_color = Some(ink);
-                ui.label("当前无需补充材料或配件");
+                ui.label(lang::tr("ui.build_designer.additional_materials_accessories_required_time"));
             });
             return;
         }

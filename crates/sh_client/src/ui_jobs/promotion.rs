@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align, Align2, Color32, Context, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::promotion_pickup::{PromotionOption, PromotionStage};
@@ -44,11 +45,11 @@ fn parent_requirement_met(world: &GameWorld, c: &Citizen, job: JobId) -> bool {
 //等候时按本城最新的实物去向给出下一步提示。
 pub(super) fn waiting_note(option: &PromotionOption) -> &'static str {
     if option.tools > 0 {
-        "委任已保留。已有现货，居民可以行动且通往货位的道路畅通后会自行领取。"
+        lang::tr("ui.jobs.assignment_retained_goods_available_hearthlings")
     } else if option.in_transit > 0 {
-        "委任已保留。信物正在运送，送达后居民会自行领取。"
+        lang::tr("ui.jobs.mail_being_delivered_will_collected")
     } else {
-        "委任已保留。暂时没有可领取的信物，补货后居民会自行领取。"
+        lang::tr("ui.jobs.appointment_reserved")
     }
 }
 
@@ -56,35 +57,35 @@ pub(super) fn waiting_note(option: &PromotionOption) -> &'static str {
 fn job_status_tag(world: &GameWorld, c: &Citizen, job: JobId, option: &PromotionOption) -> (&'static str, Color32) {
     if let Some(stage) = c.promotion_stage(job) {
         let label = match stage {
-            PromotionStage::Waiting => "已委任，等候领取",
-            PromotionStage::Collecting => "领取信物中",
-            PromotionStage::Changing => "转职仪式中",
+            PromotionStage::Waiting => lang::tr("ui.jobs.appointed_awaiting_receipt"),
+            PromotionStage::Collecting => lang::tr("ui.jobs.receipt_tokens"),
+            PromotionStage::Changing => lang::tr("ui.jobs.during_transfer_ceremony"),
         };
         return (label, Color32::from_rgb(122, 220, 248));
     }
     if job == c.job {
-        return ("当前职业", Color32::LIGHT_GREEN);
+        return (lang::tr("ui.jobs.current_occupation_2"), Color32::LIGHT_GREEN);
     }
     if option.reason.is_none() {
         if option.tools == 0 && option.in_transit > 0 {
-            return ("信物在途，可委任", Color32::LIGHT_GREEN);
+            return (lang::tr("ui.jobs.s_way_s_commission"), Color32::LIGHT_GREEN);
         }
-        return ("可转职", Color32::LIGHT_GREEN);
+        return (lang::tr("ui.jobs.transferable"), Color32::LIGHT_GREEN);
     }
     let has_tool_def = world.job_definition(c.owner, job).and_then(|d| d.talisman_resource).is_some();
     if job != JobId::Worker && has_tool_def && !option.has_tool() && c.allows_job(job) && !c.is_incapacitated() {
         if parent_requirement_met(world, c, job) {
-            return ("缺少信物", Color32::from_rgb(248, 194, 82));
+            return (lang::tr("ui.jobs.synchronising_folder"), Color32::from_rgb(248, 194, 82));
         }
-        return ("缺前置与信物", Color32::LIGHT_RED);
+        return (lang::tr("ui.jobs.missing_prefixes_tokens"), Color32::LIGHT_RED);
     }
-    ("未满足条件", Color32::LIGHT_RED)
+    (lang::tr("ui.jobs.unmet_condition"), Color32::LIGHT_RED)
 }
 
 //按职业树顺序列出可见分支，屏幕外的模组职业也能直接定位。
 fn job_picker(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     c: &Citizen, tree: &layout::TreeLayout, selected: JobId) -> Option<JobId> {
-    let button = skin_button_variant(ui, tex, assets, "全部职业", ui.available_size(), SkinButtonStyle::Blue);
+    let button = skin_button_variant(ui, tex, assets, lang::tr("ui.jobs.total_occupation"), ui.available_size(), SkinButtonStyle::Blue);
     let id = button.id.with(("job_picker", c.id));
     if button.clicked() {
         ui.memory_mut(|m| m.toggle_popup(id));
@@ -98,7 +99,7 @@ fn job_picker(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: 
             for (node, _) in &tree.nodes[rows] {
                 let name = world.job_display_name(c.owner, node.job);
                 let row = match node.parent {
-                    Some(parent) => format!("{name}　（{}分支）", world.job_display_name(c.owner, parent)),
+                    Some(parent) => lang::trf("ui.jobs.branch", &[format_args!("{name}"), format_args!("{}", world.job_display_name(c.owner, parent))]),
                     None => name.to_owned(),
                 };
                 let label = egui::RichText::new(&row).size(15.0);
@@ -145,11 +146,11 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
     });
     skin::region(ui, locate_rect, |ui| {
         let tip = if tree.scroll_axes.contains(&true) {
-            "将职业树滚动并居中定位到当前选中的职业节点"
+            lang::tr("ui.jobs.scroll_center_occupational_tree_currently")
         } else {
-            "定位当前选中的职业节点"
+            lang::tr("ui.jobs.position_currently_selected_occupational_nodes")
         };
-        if skin_button_variant(ui, tex, assets, "定位选中", vec2(locate_w, 24.0), SkinButtonStyle::Metal)
+        if skin_button_variant(ui, tex, assets, lang::tr("ui.jobs.position_selection"), vec2(locate_w, 24.0), SkinButtonStyle::Metal)
             .on_hover_text(tip)
             .clicked()
         {
@@ -169,7 +170,7 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
     let current_name = world.job_title(c);
     let selected_name = world.job_display_name(c.owner, selected_job);
     let (sel_tag, sel_color) = job_status_tag(world, c, selected_job, &options[selected_job.index()]);
-    let summary = format!("当前：{current_name}  |  已选：{selected_name}（{sel_tag}）");
+    let summary = lang::trf("ui.jobs.current_selected", &[format_args!("{current_name}"), format_args!("{selected_name}"), format_args!("{sel_tag}")]);
     let summary_rect = Rect::from_min_max(pos2(bar_rect.left() + 8.0, bar_rect.top()), pos2(picker_rect.left() - 6.0, bar_rect.bottom()));
     if skin::fitted_caption(ui, summary_rect, Align2::LEFT_CENTER, &summary, 14.0, 11.0, sel_color) {
         ui.interact(summary_rect, ui.id().with(("tree_summary", c.id)), Sense::hover()).on_hover_text(&summary);
@@ -344,22 +345,24 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
                         }
                         if job != c.job && !in_progress && let Some(t_name) = tool_name {
                             let tip = if option.has_tool() {
-                                format!("「{t_name}」可领取 {} 件，在途 {} 件", option.tools, option.in_transit)
+                                lang::trf("ui.jobs.receivable_yes_transit_items", &[format_args!("{t_name}"),
+                                    format_args!("{}", option.tools),
+                                    format_args!("{}", option.in_transit)])
                             } else {
-                                format!("暂无可供委任的「{t_name}」")
+                                lang::trf("ui.jobs.available_appointment", &[format_args!("{t_name}")])
                             };
                             ui.colored_label(if option.has_tool() { Color32::LIGHT_GREEN } else { Color32::from_rgb(248, 194, 82) }, tip);
                         }
                         if level > 0 && job != JobId::Worker {
                             let title = assets.vanilla.constants.job_text.title(def, level);
-                            ui.weak(format!("历史最高等级 {level} · {title}"));
+                            ui.weak(lang::trf("ui.jobs.highest_level_history", &[format_args!("{level}"), format_args!("{title}")]));
                         }
                         if job != selected_job && !stamping {
-                            ui.weak("点击节点切换委任状");
+                            ui.weak(lang::tr("ui.jobs.click_node_switch_mandate"));
                         }
                     });
                     if teach_carpenter && job == JobId::Carpenter && state.promotion_selected_job != job {
-                        crate::ui_tutorial::highlight(ui, icon_rect, "点击木匠职业图标", "", -250.0);
+                        crate::ui_tutorial::highlight(ui, icon_rect, lang::tr("ui.jobs.click_carpenter_career_icon"), "", -250.0);
                     }
                 }
             });

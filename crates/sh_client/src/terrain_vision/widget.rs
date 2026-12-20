@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Area, Color32, Context, Id, Order, Pos2, Rect, Sense, Vec2};
 use sh_assets::AssetDatabase;
 
@@ -44,18 +45,18 @@ pub fn draw(
         let slice = matches!(view.mode, TerrainMode::Slice(_));
         let underground = matches!(view.mode, TerrainMode::Underground(_));
         for (i, (image, label, active, tip)) in [
-            (bg, "", false, "建筑视图 [V]：切换墙壁和屋顶的可见性"),
+            (bg, "", false, lang::tr("client.terrain_vision.building_view_v_toggle_visibility")),
             (
                 if slice { "clip" } else { "normal" },
-                "切层",
+                lang::tr("client.terrain_vision.decoration"),
                 slice,
-                "地形切层 [\\]：查看指定高度以下的世界",
+                lang::tr("client.terrain_vision.slice_view_show_world_below"),
             ),
             (
                 if underground { "clip" } else { "xray" },
-                "透视",
+                lang::tr("client.terrain_vision.perspective"),
                 underground,
-                "地下透视 [X]：查看巷道、洞壁与坑底",
+                lang::tr("client.terrain_vision.underground_perspective_x_look_alleys"),
             ),
             (
                 if view.appeal_enabled {
@@ -63,9 +64,9 @@ pub fn draw(
                 } else {
                     "heatmap_button_disabled"
                 },
-                "魅力",
+                lang::tr("client.terrain_vision.charm"),
                 view.appeal_enabled,
-                "魅力视图：查看居民眼中周围环境的吸引力",
+                lang::tr("client.terrain_vision.charm_view_see_attraction_surrounding"),
             ),
         ]
         .into_iter()
@@ -111,22 +112,22 @@ pub fn draw(
                     .rect_filled(rect, 0.0, Color32::from_black_alpha(150));
                 let x = rect.left() + 4.0 * scale;
                 for (y, asset, tip, up, single) in [
-                    (4.0, "clip_up", "向上切一层（右方括号）", true, false),
+                    (4.0, "clip_up", lang::tr("client.terrain_vision.slash_up_right_square_brackets"), true, false),
                     (
                         35.0,
                         "clip_up_single",
-                        "向上切一格（Ctrl + 右方括号）",
+                        lang::tr("client.terrain_vision.cut_up_ctrl_right_square"),
                         true,
                         true,
                     ),
                     (
                         111.0,
                         "clip_down_single",
-                        "向下切一格（Ctrl + 左方括号）",
+                        lang::tr("client.terrain_vision.cut_down_ctrl_left_square"),
                         false,
                         true,
                     ),
-                    (142.0, "clip_down", "向下切一层（左方括号）", false, false),
+                    (142.0, "clip_down", lang::tr("client.terrain_vision.cut_down_one_layer_left"), false, false),
                 ] {
                     let r = Rect::from_min_size(
                         egui::pos2(x, rect.top() + y * scale),
@@ -157,8 +158,8 @@ pub fn draw(
                 ui.painter()
                     .rect_filled(rect, 0.0, Color32::from_black_alpha(150));
                 for (i, (mode, label)) in [
-                    (UndergroundMode::Full, "完整"),
-                    (UndergroundMode::Flat, "平面"),
+                    (UndergroundMode::Full, lang::tr("client.terrain_vision.full")),
+                    (UndergroundMode::Flat, lang::tr("client.terrain_vision.plane")),
                 ]
                 .into_iter()
                 .enumerate()

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod exchange;
 pub(crate) use exchange::{TradeUi, draw_player_trade_window};
 
@@ -20,7 +21,7 @@ use crate::ui_shell_kit::{
 
 //房间列表和客机状态栏共用房主测得的往返时间。
 fn latency_text(ms: u16) -> String {
-    if ms == 0 { "正在测量延迟".into() } else { format!("往返 {ms} ms") }
+    if ms == 0 { lang::tr("ui.multiplayer.measuring_latency").into() } else { lang::trf("ui.multiplayer.ping_ms", &[format_args!("{ms}")]) }
 }
 
 //客城选址时地图保持活动，物资包和名册由服务端核定。
@@ -33,26 +34,26 @@ pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
         WindowPosition::TitleDrag(Pos2::new(18.0, 68.0)), |ui, rect| {
             paint_gui_window(ui.painter(), ctx, tex, assets, rect, 1.0);
             let head = Rect::from_min_size(rect.min + Vec2::new(12.0, 8.0), Vec2::new(rect.width() - 24.0, 40.0));
-            paint_gui_title(ui.painter(), ctx, tex, assets, head, &format!("为「{}」选址", player.town_name), 18.0, 1.0);
+            paint_gui_title(ui.painter(), ctx, tex, assets, head, &lang::trf("ui.multiplayer.choose_site", &[format_args!("{}", player.town_name)]), 18.0, 1.0);
             let area = Rect::from_min_max(rect.min + Vec2::new(20.0, 60.0), rect.max - Vec2::splat(20.0));
             sh_scrolling_child(ui, area, |ui| {
-                ui.label(RichText::new("左键点击蓝色方格落营，金色区域为炉火。红色位置无法建营。").size(15.0));
+                ui.label(RichText::new(lang::tr("ui.multiplayer.left_click_blue_tile_settle")).size(15.0));
                 ui.horizontal(|ui| crate::ui_tutorial::camp_rotation(ui, steps, actions));
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.strong(party.kingdom_name(&assets.vanilla));
                     ui.label(world.game_mode.label());
-                    if ui.small_button("编辑队伍").clicked() {
+                    if ui.small_button(lang::tr("ui.multiplayer.edit_party")).clicked() {
                         actions.goto_roster = true;
                         actions.small_click = true;
                     }
                 });
                 egui::Grid::new("guest_settlers").num_columns(4).striped(true).show(ui, |ui| {
-                    for title in ["开拓者", "心智", "体魄", "精神"] { ui.label(RichText::new(title).size(14.0)); }
+                    for title in [lang::tr("ui.multiplayer.settler"), lang::tr("ui.multiplayer.mind"), lang::tr("ui.multiplayer.body"), lang::tr("ui.multiplayer.spirit")] { ui.label(RichText::new(title).size(14.0)); }
                     ui.end_row();
                     for member in &party.roster {
                         let traits = crate::ui_character_sheet::trait_rows(&member.traits, &member.extra_traits, assets)
-                            .map(|t| t.0).collect::<Vec<_>>().join("、");
+                            .map(|t| t.0).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
                         ui.add(egui::Label::new(RichText::new(&member.name).size(14.0)).truncate())
                             .on_hover_text(format!("{}\n{traits}", member.name));
                         for stat in [member.mind, member.body, member.spirit] { ui.label(stat.to_string()); }
@@ -60,7 +61,7 @@ pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                     }
                 });
                 ui.separator();
-                ui.strong("开局物资");
+                ui.strong(lang::tr("ui.multiplayer.commencement_material"));
                 if packs.is_empty() { ui.label(party.loadout.label()); }
                 for pack in packs {
                     if ui.selectable_label(party.loadout_key == pack.key, RichText::new(&pack.display_name).size(15.0))
@@ -70,7 +71,7 @@ pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                     }
                 }
                 ui.separator();
-                ui.label("落营后将收到建城来信，届时可以命名并选择旗帜。");
+                ui.label(lang::tr("ui.multiplayer.after_settling_letter_will_invite"));
             });
         });
 }
@@ -136,7 +137,7 @@ pub fn draw_title_multiplayer_modal(
                     let pending = ui_state.mp_pending.is_some() || remote.is_some();
                     if pending { ui.disable(); }
                     ui.label(
-                        RichText::new("填写域名或 IP 和端口，也可粘贴 play.example.com:27550。内网穿透请填公网端口。")
+                        RichText::new(lang::tr("ui.multiplayer.enter_domain_ip_port_paste"))
                             .size(13.0)
                             .color(Color32::from_rgb(220, 212, 192)),
                     );
@@ -147,7 +148,7 @@ pub fn draw_title_multiplayer_modal(
                             .hint_text("play.example.com").desired_width(290.0)).lost_focus() {
                             split_join_address(ui_state);
                         }
-                        ui.label(RichText::new("端口").size(14.0).color(Color32::WHITE));
+                        ui.label(RichText::new(lang::tr("ui.multiplayer.port")).size(14.0).color(Color32::WHITE));
                         ui.add(egui::TextEdit::singleline(&mut ui_state.mp_join_port).desired_width(74.0));
                     });
                     ui.add_space(6.0);
@@ -173,9 +174,9 @@ pub fn draw_title_multiplayer_modal(
                     ui.add_space(16.0);
                     let btn_r = ui.allocate_exact_size(Vec2::new(220.0, 42.0), Sense::hover()).0;
                     let caption = match remote {
-                        Some(ConnectionState::Connecting) => "等待房主确认…".to_owned(),
-                        Some(ConnectionState::Connected) => "正在接收地图…".to_owned(),
-                        _ if pending => "正在连接…".to_owned(),
+                        Some(ConnectionState::Connecting) => lang::tr("ui.multiplayer.waiting_host").to_owned(),
+                        Some(ConnectionState::Connected) => lang::tr("ui.multiplayer.receiving_map").to_owned(),
+                        _ if pending => lang::tr("ui.multiplayer.connecting").to_owned(),
                         _ => t("ui.mp.connect_btn").to_string(),
                     };
                     if sh_green_button(ui, ctx, tex, assets, btn_r, &caption, 15.0, 0.88).clicked() {
@@ -195,7 +196,7 @@ pub fn draw_title_multiplayer_modal(
                     }
                 } else {
                     ui.label(
-                        RichText::new("房主直开时，朋友可通过你的域名或 IP 和端口加入房间。")
+                        RichText::new(lang::tr("ui.multiplayer.friends_join_domain_ip_address"))
                             .size(13.0)
                             .color(Color32::from_rgb(220, 212, 192)),
                     );
@@ -203,7 +204,7 @@ pub fn draw_title_multiplayer_modal(
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(t("ui.mp.room_name")).size(14.0).color(Color32::WHITE));
                         ui.add(egui::TextEdit::singleline(&mut ui_state.mp_host_room_name).desired_width(202.0));
-                        ui.label("房主昵称");
+                        ui.label(lang::tr("ui.multiplayer.host_nickname"));
                         ui.add(egui::TextEdit::singleline(&mut ui_state.mp_host_name).desired_width(172.0).char_limit(24));
                     });
                     ui.add_space(6.0);
@@ -219,7 +220,7 @@ pub fn draw_title_multiplayer_modal(
                     ui.add_space(10.0);
                     ui.separator();
                     ui.add_space(6.0);
-                    ui.label(RichText::new(format!("房间难度 · {}（所有玩家共享）", embark.game_mode.label()))
+                    ui.label(RichText::new(lang::trf("ui.multiplayer.difficulty_all_players", &[format_args!("{}", embark.game_mode.label())]))
                         .size(15.0).color(Color32::from_rgb(255, 222, 148)));
                     let width = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0;
                     ui.horizontal_top(|ui| {
@@ -238,7 +239,7 @@ pub fn draw_title_multiplayer_modal(
                     });
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("房主派系：").size(14.0).color(Color32::WHITE));
+                        ui.label(RichText::new(lang::tr("ui.multiplayer.host_kingdom")).size(14.0).color(Color32::WHITE));
                         for (slot, name) in KingdomKind::choices(&assets.vanilla).enumerate() {
                             if ui.selectable_label(embark.kingdom_slot() == slot, name).clicked()
                                 && embark.kingdom_slot() != slot {
@@ -249,7 +250,7 @@ pub fn draw_title_multiplayer_modal(
                     });
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("地图生态：").size(14.0).color(Color32::WHITE));
+                        ui.label(RichText::new(lang::tr("ui.multiplayer.biome")).size(14.0).color(Color32::WHITE));
                         for b in assets.resources.biomes.iter().map(|b| b.kind) {
                             if ui.selectable_label(embark.biome == b, assets.resources.biome_label(b)).clicked() {
                                 embark.select_biome(b);
@@ -265,9 +266,10 @@ pub fn draw_title_multiplayer_modal(
                     });
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("开局季节：").size(14.0).color(Color32::WHITE));
+                        ui.label(RichText::new(lang::tr("ui.multiplayer.starting_season")).size(14.0).color(Color32::WHITE));
                         for seas in Season::ALL {
-                            let lbl = format!("{}季({}天)", seas.label(), assets.vanilla.ecology.biome(embark.biome).season_config(seas).duration_days);
+                            let lbl = lang::trf("ui.multiplayer.days", &[format_args!("{}", seas.label()),
+                                format_args!("{}", assets.vanilla.ecology.biome(embark.biome).season_config(seas).duration_days)]);
                             if ui.selectable_label(embark.starting_season == seas, lbl).clicked() {
                                 embark.starting_season = seas;
                                 actions.small_click = true;
@@ -276,7 +278,7 @@ pub fn draw_title_multiplayer_modal(
                     });
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("初始物资：").size(14.0).color(Color32::WHITE));
+                        ui.label(RichText::new(lang::tr("ui.multiplayer.starting_supplies")).size(14.0).color(Color32::WHITE));
                         let kidx = KingdomKind::ALL.iter().position(|&k| k == embark.kingdom).unwrap_or(0);
                         let packs = assets
                             .resources
@@ -303,14 +305,14 @@ pub fn draw_title_multiplayer_modal(
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         let btn_r = ui.allocate_exact_size(Vec2::new(220.0, 42.0), Sense::hover()).0;
-                        if sh_green_button(ui, ctx, tex, assets, btn_r, "选择队伍并开房", 15.0, 0.88).clicked() {
+                        if sh_green_button(ui, ctx, tex, assets, btn_r, lang::tr("ui.multiplayer.choose_party_host"), 15.0, 0.88).clicked() {
                             actions.start_host_multiplayer = true;
                             ui_state.show_mp_join_modal = false;
                             actions.clicked_ui = true;
                         }
                         ui.add_space(12.0);
                         let story_r = ui.allocate_exact_size(Vec2::new(240.0, 42.0), Sense::hover()).0;
-                        if sh_flat_button(ui, ctx, tex, assets, story_r, "自定义完整开局并开房", 15.0, 0.88, true).clicked() {
+                        if sh_flat_button(ui, ctx, tex, assets, story_r, lang::tr("ui.multiplayer.customize_host"), 15.0, 0.88, true).clicked() {
                             actions.start_host_story = true;
                             ui_state.show_mp_join_modal = false;
                             actions.clicked_ui = true;
@@ -352,15 +354,14 @@ pub fn draw_multiplayer_hud_badges(
     //房主和客机共用一行，避开开发者栏和时钟。
     let status_text = if let Some(port) = host_listening_port {
         let online = world.players.iter().filter(|p| p.online).count();
-        Some(format!(
-            "联机主机运行中 · 端口 {port} · 在线 {online}/{} 人（点击管理房间）",
-            world.mp_settings.max_players
-        ))
+        Some(lang::trf("ui.multiplayer.hosting_port_online_click_manage", &[format_args!("{port}"),
+                format_args!("{online}"),
+                format_args!("{}", world.mp_settings.max_players)]))
     } else if let Some((st, addr, rtt)) = remote_state {
         match st {
-            ConnectionState::Connected => Some(format!("已连接联机服务器 {addr} · {}", latency_text(rtt))),
-            ConnectionState::Connecting => Some(format!("正在连接联机服务器 {addr} ...")),
-            ConnectionState::Disconnected => Some("联机连接已断开".to_string()),
+            ConnectionState::Connected => Some(lang::trf("ui.multiplayer.connected", &[format_args!("{addr}"), format_args!("{}", latency_text(rtt))])),
+            ConnectionState::Connecting => Some(lang::trf("ui.multiplayer.connecting_online_server", &[format_args!("{addr}")])),
+            ConnectionState::Disconnected => Some(lang::tr("ui.multiplayer.disconnected").to_string()),
         }
     } else {
         None
@@ -428,7 +429,7 @@ pub fn draw_multiplayer_hud_badges(
                 }
                 actions.small_click = true;
             }
-            resp.on_hover_text("打开/关闭联机聊天窗口与地图信号 [Enter]");
+            resp.on_hover_text(lang::tr("ui.multiplayer.toggle_chat_map_signals_enter"));
         });
     top
 }
@@ -483,9 +484,9 @@ pub fn draw_original_multiplayer_menu(
             if is_host {
                 let host_btn_r = Rect::from_min_size(Pos2::new(bar_r.right() - 188.0, bar_r.top() + 6.0), Vec2::new(180.0, 34.0));
                 let lbl = if let Some(port) = host_listening_port {
-                    format!("房间开放中 (:{port})")
+                    lang::trf("ui.multiplayer.room_open_port", &[format_args!("{port}")])
                 } else {
-                    "开启直连房间 (允许加入)".to_string()
+                    lang::tr("ui.multiplayer.open_direct_connection").to_string()
                 };
                 if sh_green_button(ui, ctx, tex, assets, host_btn_r, &lbl, 13.0, 0.78).clicked() {
                     actions.toggle_host_server = true;
@@ -525,7 +526,7 @@ pub fn draw_original_multiplayer_menu(
                                 "{} ({}) {}",
                                 pl.town_name,
                                 pl.display_name,
-                                if pl.is_host { "[房主]" } else { "" }
+                                if pl.is_host { lang::tr("ui.multiplayer.host") } else { "" }
                             ),
                             FontId::proportional(14.5),
                             Color32::from_rgb(255, 236, 168),
@@ -533,15 +534,12 @@ pub fn draw_original_multiplayer_menu(
                         ui.painter().text(
                             row_r.min + Vec2::new(46.0, 34.0),
                             Align2::LEFT_TOP,
-                            format!(
-                                "{} · {} · 居民 {} · 净值 {} · {} 级城镇{}",
-                                if pl.online { "在线" } else { "离线" },
-                                world.kingdom_profile(pl.player_id).map_or_else(|| pl.kingdom().short_label(), |p| p.name.as_str()),
-                                pl.citizen_count,
-                                pl.net_worth,
-                                pl.town_tier,
-                                if pl.online && !pl.is_host { format!(" · {}", latency_text(pl.rtt_ms)) } else { String::new() }
-                            ),
+                            lang::trf("ui.multiplayer.hearthlings_net_worth_tier", &[format_args!("{}", if pl.online { lang::tr("ui.multiplayer.online") } else { lang::tr("ui.multiplayer.offline") }),
+                                    format_args!("{}", world.kingdom_profile(pl.player_id).map_or_else(|| pl.kingdom().short_label(), |p| p.name.as_str())),
+                                    format_args!("{}", pl.citizen_count),
+                                    format_args!("{}", pl.net_worth),
+                                    format_args!("{}", pl.town_tier),
+                                    format_args!("{}", if pl.online && !pl.is_host { format!(" · {}", latency_text(pl.rtt_ms)) } else { String::new() })]),
                             FontId::proportional(12.0),
                             if pl.online { Color32::from_rgb(162, 236, 168) } else { Color32::from_rgb(186, 154, 142) },
                         );
@@ -561,11 +559,9 @@ pub fn draw_original_multiplayer_menu(
                 ui.painter(),
                 Pos2::new(win_r.left() + 24.0, info_y),
                 Align2::LEFT_CENTER,
-                &format!(
-                    "在线玩家: {online_cnt} / {}  |  速度规则: {}",
-                    world.mp_settings.max_players,
-                    if world.mp_settings.game_speed_anarchy { "全员自由调速" } else { "房主控速" }
-                ),
+                &lang::trf("ui.multiplayer.online_speed_control", &[format_args!("{online_cnt}"),
+                        format_args!("{}", world.mp_settings.max_players),
+                        format_args!("{}", if world.mp_settings.game_speed_anarchy { lang::tr("ui.multiplayer.anyone_change_speed") } else { lang::tr("ui.multiplayer.host_controls_speed") })]),
                 FontId::proportional(13.0),
                 Color32::from_rgb(236, 226, 198),
                 1.0,
@@ -642,27 +638,27 @@ pub fn draw_original_multiplayer_menu(
                     tex,
                     assets,
                     Rect::from_min_size(set_r.min + Vec2::new(12.0, 8.0), Vec2::new(set_r.width() - 24.0, 34.0)),
-                    "联机房间设置",
+                    lang::tr("ui.multiplayer.multiplayer_settings"),
                     15.5,
                     1.0,
                 );
                 sh_clipped_child(ui, Rect::from_min_max(set_r.min + Vec2::new(18.0, 52.0), set_r.max - Vec2::splat(16.0)), |ui| {
                     let mut cfg = world.mp_settings.clone();
                     let mut dirty = false;
-                    dirty |= ui.checkbox(&mut cfg.allow_remote_connections, "允许远程玩家加入房间").changed();
+                    dirty |= ui.checkbox(&mut cfg.allow_remote_connections, lang::tr("ui.multiplayer.allow_remote_players_join")).changed();
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        ui.label("最大联机人数:");
+                        ui.label(lang::tr("ui.multiplayer.player_limit"));
                         dirty |= ui.add(egui::Slider::new(&mut cfg.max_players, 2..=8)).changed();
                     });
                     ui.add_space(6.0);
-                    dirty |= ui.checkbox(&mut cfg.game_speed_anarchy, "允许任意玩家控制游戏速度与暂停").changed();
+                    dirty |= ui.checkbox(&mut cfg.game_speed_anarchy, lang::tr("ui.multiplayer.allow_all_players_change_speed")).changed();
                     ui.add_space(14.0);
                     if dirty {
                         actions.player_commands.push(PlayerCommand::UpdateMpSettings(cfg));
                     }
                     let ok_r = ui.allocate_exact_size(Vec2::new(110.0, 34.0), Sense::hover()).0;
-                    if sh_green_button(ui, ctx, tex, assets, ok_r, "完成", 14.0, 0.8).clicked() {
+                    if sh_green_button(ui, ctx, tex, assets, ok_r, lang::tr("ui.multiplayer.done"), 14.0, 0.8).clicked() {
                         ui_state.show_mp_settings = false;
                         actions.small_click = true;
                     }
@@ -695,12 +691,12 @@ pub fn draw_original_chat_window(
             paint_gui_window(ui.painter(), ctx, tex, assets, win_r, 0.92);
             sh_clipped_child(ui, win_r.shrink(12.0), |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("联机频道 · 聊天与信号").size(13.5).strong().color(Color32::from_rgb(252, 224, 134)));
+                    ui.label(RichText::new(lang::tr("ui.multiplayer.multiplayer_chat_signals")).size(13.5).strong().color(Color32::from_rgb(252, 224, 134)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("×").clicked() {
                             ui_state.show_chat_window = false;
                         }
-                        if ui.small_button("信号光柱").on_hover_text("点击后在地图任意位置发送 5 秒彩色信号光柱").clicked() {
+                        if ui.small_button(lang::tr("ui.multiplayer.signal_ping")).on_hover_text(lang::tr("ui.multiplayer.click_point_map_send_colored")).clicked() {
                             ui_state.activate_tool(tool, ToolMode::SignalPing);
                             actions.small_click = true;
                         }
@@ -729,9 +725,9 @@ pub fn draw_original_chat_window(
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut ui_state.chat_input)
                             .desired_width(276.0)
-                            .hint_text("输入消息，按 Enter 发送..."),
+                            .hint_text(lang::tr("ui.multiplayer.type_message_press_enter")),
                     );
-                    let send = ui.button("发送").clicked()
+                    let send = ui.button(lang::tr("ui.multiplayer.send")).clicked()
                         || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                     if send && !ui_state.chat_input.trim().is_empty() {
                         let text = std::mem::take(&mut ui_state.chat_input);

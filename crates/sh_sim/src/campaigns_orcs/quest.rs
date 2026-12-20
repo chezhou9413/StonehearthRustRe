@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::{Chapter, GameModeKind, GameWorld, GoblinWarStage, Stage, Tier, TitanGaryStage, HOUR};
 use crate::{ActiveQuest, HostileUnit, QuestObjective, QuestReward, SimEvent};
 use sh_assets::vanilla::orc_war::Challenge;
@@ -8,11 +9,11 @@ impl GameWorld {
         let (speaker, portrait) = self.faction_herald_identity(owner);
         self.add_active_quest(ActiveQuest {
             owner,
-            id: 0, tag: "old_khan".into(), title: "老可汗的挑战".into(),
-            description: "摆放战锣接受挑战。击败营地首领，或在蓝锣阶段完成约定的贡品。".into(),
+            id: 0, tag: "old_khan".into(), title: "i18n(sim.campaigns_orcs.old_khan_s_challenge)".into(),
+            description: "i18n(sim.campaigns_orcs.set_up_war_take_up)".into(),
             speaker_name: speaker.into(), portrait_path: portrait.into(),
             focus_pos: None, objective: QuestObjective::KhanChallenge,
-            reward: QuestReward { summary: "解锁下一面战锣的配方，最终与战酋会面。".into(), ..Default::default() },
+            reward: QuestReward { summary: "i18n(sim.campaigns_orcs.unlock_next_gong_recipe_eventually)".into(), ..Default::default() },
             can_abandon: false, bulletin_id: None,
         });
     }
@@ -41,46 +42,47 @@ impl GameWorld {
 
     //城镇面板显示实际门槛与下一步，任务窗口另外提供物品和战斗操作。
     pub fn khan_status(&self, owner: u8) -> String {
-        if self.game_mode == GameModeKind::Peaceful { return "和平模式下不触发".into(); }
-        if self.towns[owner as usize].story.goblin_war != GoblinWarStage::Completed { return "等待哥布林战役结束".into(); }
+        if self.game_mode == GameModeKind::Peaceful { return lang::tr("sim.campaigns_orcs.do_trigger_peace_mode").into(); }
+        if self.towns[owner as usize].story.goblin_war != GoblinWarStage::Completed { return lang::tr("sim.campaigns_orcs.waiting_battle_end_coblin").into(); }
         let rules = &self.resources.vanilla.as_ref().unwrap().orc_war;
         let state = &self.towns[owner as usize].story.khan;
         match self.towns[owner as usize].story.orc_war {
-            Stage::NotStarted => format!("等待城镇净值达到 {}", rules.worth),
-            Stage::Invitation if state.due.is_some() => "战酋即将来信".into(),
-            Stage::Invitation | Stage::Debrief(_) => "请在通知中答复来信".into(),
+            Stage::NotStarted => lang::trf("sim.campaigns_orcs.waiting_net_town_value_reached", &[format_args!("{}", rules.worth)]),
+            Stage::Invitation if state.due.is_some() => lang::tr("sim.campaigns_orcs.expect_letter_warchief").into(),
+            Stage::Invitation | Stage::Debrief(_) => lang::tr("sim.campaigns_orcs.please_respond_letter_notification").into(),
             Stage::WaitingForGong(tier) => match self.challenge_gong(owner) {
-                Some(goal) => format!("{}，请摆放{}", rules.camps[&tier].name, self.resources.get(goal.item).display_name),
-                None => "战锣已摆放，等待挑战者回应".into(),
+                Some(goal) => lang::trf("sim.campaigns_orcs.please_set_up", &[format_args!("{}", rules.camps[&tier].name),
+                    format_args!("{}", self.resources.get(goal.item).display_name)]),
+                None => lang::tr("sim.campaigns_orcs.battle_set_waiting_challenger_respond").into(),
             },
-            Stage::Assembling(tier) => format!("{}正在选择驻地", rules.camps[&tier].name),
+            Stage::Assembling(tier) => lang::trf("sim.campaigns_orcs.selection", &[format_args!("{}", rules.camps[&tier].name)]),
             Stage::Challenge(Tier::Blue) if self.khan_leader(owner).is_some_and(|m| self.hostile_at_truce(m)) =>
-                format!("蓝锣营地暂时停战，已交付 {}/{} 次。请查看贡品来信。", self.blue_payments(owner), rules.tribute.successes),
+                lang::trf("sim.campaigns_orcs.camp_blueway_temporarily_suspended_delivered", &[format_args!("{}", self.blue_payments(owner)), format_args!("{}", rules.tribute.successes)]),
             Stage::Challenge(tier) => {
                 let name = &rules.camps[&tier].name;
                 if let Some(at) = state.raid_at {
-                    format!("{name}，距下次出兵还有 {:.1} 小时", (at - self.sim_time).max(0.0) / HOUR)
-                } else { format!("{name}，击败营地首领") }
+                    lang::trf("sim.campaigns_orcs.s_more_next_round_hours", &[format_args!("{name}"), format_args!("{:.1}", (at - self.sim_time).max(0.0) / HOUR)])
+                } else { lang::trf("sim.campaigns_orcs.defeat_camp_leader", &[format_args!("{name}")]) }
             }
-            Stage::WarchiefPending if state.due.is_some() => "四级挑战完成，等待战酋返回".into(),
-            Stage::WarchiefPending => "战酋已返回，请答复战书".into(),
-            Stage::Completed if self.has_khan_chapter(owner, Chapter::Disciple) => "埃尔德内希望你接纳她的弟子，请答复来信".into(),
-            Stage::Completed if self.has_khan_chapter(owner, Chapter::Immigrant) => "有兽人工人申请加入，请答复来信".into(),
+            Stage::WarchiefPending if state.due.is_some() => lang::tr("sim.campaigns_orcs.tier_four_complete_waiting_warchief").into(),
+            Stage::WarchiefPending => lang::tr("sim.campaigns_orcs.warchief_returned_answer_challenge").into(),
+            Stage::Completed if self.has_khan_chapter(owner, Chapter::Disciple) => lang::tr("sim.campaigns_orcs.eldne_wants_take_her_disciple").into(),
+            Stage::Completed if self.has_khan_chapter(owner, Chapter::Immigrant) => lang::tr("sim.campaigns_orcs.we_have_application_orc_worker").into(),
             Stage::Completed if self.titan_stage(owner) == TitanGaryStage::Defeated => {
                 let gong = self.resources.get(rules.recruitment.cleanse.new);
                 if let Some(at) = state.disciple_at {
-                    format!("泰坦已落败，埃尔德内将在 {:.1} 小时内来信", (at - self.sim_time).max(0.0) / HOUR)
+                    lang::trf("sim.campaigns_orcs.titan_defeated_elderne_will_defeated", &[format_args!("{:.1}", (at - self.sim_time).max(0.0) / HOUR)])
                 } else if !self.has_challenge_gong(owner, &gong.uri) {
-                    format!("摆放{}可迎来兽人移民", gong.display_name)
+                    lang::trf("sim.campaigns_orcs.put_down_i_ve_got", &[format_args!("{}", gong.display_name)])
                 } else if self.population_full(owner) {
-                    "城镇人口已满，兽人招募暂停".into()
+                    lang::tr("sim.campaigns_orcs.town_full_orc_recruitment_suspended").into()
                 } else {
-                    let at = state.immigrant_at.expect("战役开始后已启动周期邀请");
-                    format!("已摆放友谊之锣，距下次移民检查还有 {:.1} 小时", (at - self.sim_time).max(0.0) / HOUR)
+                    let at = state.immigrant_at.expect_text("sim.campaigns_orcs.since_start_campaign_cycle_invitations");
+                    lang::trf("sim.campaigns_orcs.we_ve_set_up_friendship", &[format_args!("{:.1}", (at - self.sim_time).max(0.0) / HOUR)])
                 }
             }
-            Stage::Completed if self.has_khan_chapter(owner, Chapter::Titan) => "埃尔德内送来了泰坦委托，请答复来信".into(),
-            Stage::Completed => "战酋已落败，仍摆放的战锣会引来挑战者".into(),
+            Stage::Completed if self.has_khan_chapter(owner, Chapter::Titan) => lang::tr("sim.campaigns_orcs.eldne_sent_letter_titan_please").into(),
+            Stage::Completed => lang::tr("sim.campaigns_orcs.warchief_fallen_any_gongs_still").into(),
         }
     }
 }

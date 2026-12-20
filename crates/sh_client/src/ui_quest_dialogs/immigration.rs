@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::t;
@@ -153,7 +154,7 @@ fn buttons(
         } else if first && show_decision {
             t("stonehearth.ui.game.common.accept")
         } else if first && can_focus {
-            "定位新居民".into()
+            lang::tr("ui.quest_dialogs.targeting_new_hearthlings").into()
         } else {
             t("stonehearth.ui.game.common.ok")
         };
@@ -169,14 +170,11 @@ fn buttons(
                 })
                 .inner;
             if blocked_by_submit {
-                response.on_disabled_hover_text("已提交答复，等待服务端确认");
+                response.on_disabled_hover_text(lang::tr("ui.quest_dialogs.response_submitted_pending_confirmation_service"));
                 return;
             }
             if blocked_by_cap {
-                response.on_disabled_hover_text(format!(
-                    "当前城镇人口已达上限（{}/{}），暂时无法接纳新居民",
-                    status.pop_used, status.pop_limit
-                ));
+                response.on_disabled_hover_text(lang::trf("ui.quest_dialogs.current_urban_population_reached_limit", &[format_args!("{}", status.pop_used), format_args!("{}", status.pop_limit)]));
                 return;
             }
             if !response.clicked() { return; }
@@ -270,21 +268,21 @@ pub fn draw_immigration_report_dialog(
 
         if elapsed >= CONCLUSION_TIME {
             let text = if status.expired {
-                "本次日报已过期".into()
+                lang::tr("ui.quest_dialogs.daily_out_date").into()
             } else if status.pending_submit {
-                "已提交答复，等待确认…".into()
+                lang::tr("ui.quest_dialogs.response_submitted_pending_confirmation").into()
             } else if daily.is_none() {
                 if status.pop_full() {
-                    format!("城镇人口已达上限（{}/{}），暂停每日审核", status.pop_used, status.pop_limit)
+                    lang::trf("ui.quest_dialogs.urban_population_reached_limit_suspension", &[format_args!("{}", status.pop_used), format_args!("{}", status.pop_limit)])
                 } else {
-                    "实时预览 · 每日 07:59 审核".into()
+                    lang::tr("ui.quest_dialogs.real_time_preview_daily_audit").into()
                 }
             } else if report.admitted_id.is_some() {
-                "已接纳新居民".into()
+                lang::tr("ui.quest_dialogs.new_hearthlings_admitted").into()
             } else if !report.pending_decision && report.all_met() {
-                "已拒绝本次申请".into()
+                lang::tr("ui.quest_dialogs.application_denied").into()
             } else if report.all_met() && status.pop_full() {
-                format!("城镇人口已达上限（{}/{}），暂时无法接纳", status.pop_used, status.pop_limit)
+                lang::trf("ui.quest_dialogs.urban_population_reached_limit_accepted", &[format_args!("{}", status.pop_used), format_args!("{}", status.pop_limit)])
             } else if report.all_met() {
                 t("stonehearth.data.gm.campaigns.encounters.daily_report_encounter.conclusion_positive")
             } else {

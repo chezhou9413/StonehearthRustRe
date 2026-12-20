@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -19,7 +20,7 @@ pub(super) fn template_key(registry: &ModRegistry, vfs: &ModVfs, uri: &str) -> c
     let path = registry.resolve_uri(uri, "")?;
     let file = registry.entity_json_path_in(vfs, &path);
     file.strip_prefix("stonehearth/data/monster_tuning/").and_then(|p| p.strip_suffix(".json"))
-        .map(str::to_owned).ok_or_else(|| crate::error::AssetError::Definition(format!("怪物模板路径无效 {uri} → {file}")))
+        .map(str::to_owned).ok_or_else(|| crate::error::AssetError::Definition(lang::trf("assets.vanilla.monster_template_path_invalid", &[format_args!("{uri}"), format_args!("{file}")])))
 }
 
 //怪物出场时按发起遭遇的城镇净值或军力确定的属性。
@@ -133,14 +134,14 @@ impl MonstersAndGmCatalog {
         creatures.load_entities(reader, &mut out)?;
         for template in creatures.templates.keys() {
             if !out.monsters.contains_key(template) {
-                return Err(crate::error::AssetError::Definition(format!("sh_core:creature_combat 引用了未加载的模板 {template}")));
+                return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.sh_core_creature_combat_unmounted", &[format_args!("{template}")])));
             }
         }
         out.load_gm_campaigns(vfs, registry, resources, materials);
         for (index, hard) in [false, true].into_iter().enumerate() {
             match super::raids::AmbientRaids::load(vfs, registry, hard) {
                 Ok(rules) => out.raids[index] = Some(rules),
-                Err(err) => log::error!("加载环境袭击规则失败，困难模式={hard}，{err}"),
+                Err(err) => log::error!("{}", lang::trf("assets.vanilla.failed_load_environmental_attack_rules", &[format_args!("{hard}"), format_args!("{err}")])),
             }
         }
         Ok(out)
@@ -159,7 +160,7 @@ impl MonstersAndGmCatalog {
         for (path, spawn) in files.iter().map(|p| (p.as_str(), None)).chain(extra) {
             let doc = registry.load_merged_json(vfs, path)?;
             if let Some(uri) = spawn && (doc["type"] != "monster_tuning" || !doc["attributes"].is_object()) {
-                return Err(crate::error::AssetError::Definition(format!("{uri} 的怪物调校 {path} 无效")));
+                return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.monster_calibration_invalid", &[format_args!("{uri}"), format_args!("{path}")])));
             }
             if doc.get("type").and_then(|v| v.as_str()) != Some("monster_tuning") {
                 continue;
@@ -183,7 +184,7 @@ impl MonstersAndGmCatalog {
             let scaled_by = |field: &str| attrs.as_object().is_some_and(|map| map.values().any(|v| v.get(field).is_some()));
             let by_army = spawn.is_some() && scaled_by("military_strength_effect");
             if by_army && scaled_by("net_worth_effect") {
-                return Err(crate::error::AssetError::Definition(format!("{key} 不能同时按净值和军力成长")));
+                return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.we_t_grow_net_military", &[format_args!("{key}")])));
             }
             let scaled = |id, base| parse_scaled(attrs.get(id), base, by_army);
             let military = by_army.then(|| (scaled("menace", 10.0), scaled("additive_armor_modifier", 0.0)));
@@ -194,7 +195,7 @@ impl MonstersAndGmCatalog {
             let courage = scaled("courage", 100.0);
             let target_armor = attrs.get("multiplicative_target_armor_modifier").map(|v| {
                 v.as_f64().map(|n| n as f32).filter(|n| n.is_finite() && *n >= 0.0)
-                    .ok_or_else(|| crate::error::AssetError::Definition(format!("{key} 的目标护甲倍率无效")))
+                    .ok_or_else(|| crate::error::AssetError::Definition(lang::trf("assets.vanilla.target_s_ax_rate_working", &[format_args!("{key}")])))
             }).transpose()?.unwrap_or(1.0);
             let difficulty = std::array::from_fn(|i| modes[i].for_template(&key));
             let speed = attrs.get("speed").and_then(|v| v.as_f64()).unwrap_or(80.0) as f32;
@@ -210,7 +211,7 @@ impl MonstersAndGmCatalog {
 
             let entity = spawn.or_else(|| rigs.get(&key).map(String::as_str));
             let moves = super::enemy_moves::EnemyMoves::read(vfs, registry, &key, &doc, entity)
-                .map_err(|err| crate::error::AssetError::Definition(format!("怪物模板 {key} 的动作定义无效，{err}")))?;
+                .map_err(|err| crate::error::AssetError::Definition(lang::trf("assets.vanilla.monster_template_invalid_action_definition", &[format_args!("{key}"), format_args!("{err}")])))?;
             if let (Some(uri), Some(body)) = (spawn, body.as_ref())
                 && reader.resources.creatures.spawns[uri].entity_model {
                 self.read_spawn_model(reader, uri, body, moves.rig_table.as_deref())?;

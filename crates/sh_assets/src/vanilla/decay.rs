@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -53,11 +54,11 @@ impl DecaySpec {
             let Some(spec) = &mut item.meta.decay else { continue };
             let [lo, hi] = spec.initial;
             if lo == 0 || lo > hi {
-                return Err(AssetError::Definition(format!("{} 的腐败初值区间无效", item.uri)));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.s_working_beginning_corruption", &[format_args!("{}", item.uri)])));
             }
             if let Some(alias) = spec.alias.take() {
                 spec.rotten = Some(*ids.get(&alias).ok_or_else(|| AssetError::Definition(
-                    format!("{} 的腐坏形态 {alias} 未注册为物品", item.uri)))?);
+                    lang::trf("assets.vanilla.s_corrupt_form_registered_item", &[format_args!("{}", item.uri), format_args!("{alias}")])))?);
             }
         }
         Ok(())

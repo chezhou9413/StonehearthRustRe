@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::goblin_tribute::Invasion;
@@ -48,11 +49,11 @@ impl GameWorld {
         let (speaker, portrait) = self.faction_herald_identity(owner);
         self.add_active_quest(ActiveQuest {
             owner,
-            id: 0, tag: "goblin_act3_ogo".into(), title: "奥戈与山岳".into(),
-            description: "击败奥戈，或让山岳看见已摆放的山岳风铃，争取停战。".into(),
+            id: 0, tag: "goblin_act3_ogo".into(), title: "i18n(sim.campaigns_tribute.ogo_mountains)".into(),
+            description: "i18n(sim.campaigns_tribute.beat_ogo_let_mountains_see)".into(),
             speaker_name: speaker.into(), portrait_path: portrait.into(),
             focus_pos: None, objective: QuestObjective::EndGoblinWar,
-            reward: QuestReward { summary: "结束这场远征，等待埃尔德内回访。".into(), ..Default::default() },
+            reward: QuestReward { summary: "i18n(sim.campaigns_tribute.end_expedition_wait_eldne_s)".into(), ..Default::default() },
             can_abandon: false, bulletin_id: None,
         });
     }
@@ -64,7 +65,7 @@ impl GameWorld {
             let at = Some(self.sim_time + rules.search_delay * SIM_SECONDS_PER_HOUR);
             let state = &mut self.towns[owner as usize].story.tribute.invasion;
             if revenge { state.revenge_at = at; } else { state.main_at = at; }
-            log::warn!("哥布林远征队没有可供全队集结的连通地面，将在 {} 个游戏小时后重新选址", rules.search_delay);
+            log::warn!("{}", lang::trf("sim.campaigns_tribute.goblin_expeditions_have_connected_ground", &[format_args!("{}", rules.search_delay)]));
             return;
         };
         let state = &mut self.towns[owner as usize].story.tribute.invasion;
@@ -210,29 +211,29 @@ impl GameWorld {
     //城镇面板区分停战、战斗和等待回访。
     pub fn expedition_status(&self, owner: u8) -> &'static str {
         let state = &self.towns[owner as usize].story.tribute.invasion;
-        if state.parley { "山岳停战，等待答复" }
-        else if state.victory { "远征结束，等待埃尔德内回访" }
-        else { "奥戈大军压境" }
+        if state.parley { lang::tr("sim.campaigns_tribute.mountain_truce_waiting_answer") }
+        else if state.victory { lang::tr("sim.campaigns_tribute.expedition_over_waiting_eldne_return") }
+        else { lang::tr("sim.campaigns_tribute.ogo_s_army_under_pressure") }
     }
 
     //只在任务面板打开时汇总当前还在场的主力和风铃进度。
     pub fn expedition_progress(&self, owner: u8) -> String {
         let state = &self.towns[owner as usize].story.tribute.invasion;
-        if state.victory { return "奥戈的远征已经结束，等待埃尔德内的消息。".into(); }
-        if state.parley { return "暂时停战中，请在通知列表答复山岳。".into(); }
-        let Some(band) = &state.main else { return "奥戈的部队正在集结。".into() };
+        if state.victory { return lang::tr("sim.campaigns_tribute.ogo_s_expedition_over_waiting").into(); }
+        if state.parley { return lang::tr("sim.campaigns_tribute.please_answer_mountain_notice_list").into(); }
+        let Some(band) = &state.main else { return lang::tr("sim.campaigns_tribute.ogo_s_troops_gathering").into() };
         let count = self.hostiles.iter().filter(|h| h.wave_id == band.wave && h.hp > 0.0 && self.hostile_in_view(h)).count();
         let rules = &self.resources.vanilla.as_ref().unwrap().tribute.aftermath;
         let chime = &rules.invasion.chime;
         let status = if state.listened || self.army_member(owner, MonsterKind::Mountain).is_none() {
-            "已无法再谈判，击败奥戈。"
+            lang::tr("sim.campaigns_tribute.we_t_negotiate_any_more")
         } else if self.furniture.iter().any(|f| f.owner == owner && f.built && &f.uri == chime) {
-            "风铃已摆放。山岳看到它时会停下来。"
+            lang::tr("sim.campaigns_tribute.wind_bells_set_mountains_stop")
         } else if self.installation_stock(owner, chime) > 0 {
-            "风铃已备好，请摆在山岳能看见的地方。"
+            lang::tr("sim.campaigns_tribute.wind_bells_ready_place_them")
         } else if self.town(owner).unlocked_recipes.contains(&rules.recipe) {
-            "已学会风铃配方，可在木匠工坊制作。"
-        } else { "尚未学会风铃配方，留意埃尔德内的来信。" };
-        format!("视野内有 {count} 名远征军。{status}")
+            lang::tr("sim.campaigns_tribute.we_ve_learned_wind_bell")
+        } else { lang::tr("sim.campaigns_tribute.i_haven_t_learned_wind") };
+        lang::trf("sim.campaigns_tribute.s_visual_expedition", &[format_args!("{count}"), format_args!("{status}")])
     }
 }

@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 pub mod stairs;
 pub mod design;
 mod design_transform;
@@ -259,26 +260,26 @@ fn localize_brush_name(uri: &str, raw_name: &str) -> String {
     if crate::i18n::current_language() != "zh-CN" { return resolve_template_i18n(raw_name); }
     let tail = uri.rsplit(':').next().unwrap_or(uri);
     match tail {
-        "wooden_wall" => "木质壁板墙".to_string(),
-        "cobblestone_wall" => "鹅卵石砌墙".to_string(),
-        "plastered_wall" => "白灰木筋墙".to_string(),
-        "tan_clay_wall" => "黄褐黏土墙".to_string(),
-        "red_clay_wall" => "赤红黏土墙".to_string(),
-        "gray_clay_wall" => "青灰黏土墙".to_string(),
-        "gold_clay_wall" => "金沙黏土墙".to_string(),
-        "clay_wall_oasis" => "绿洲黏土墙".to_string(),
-        "clay_wall_sage" => "鼠尾草墙".to_string(),
-        "wood_dark_diagonal" => "深色斜木地板".to_string(),
-        "cobblestone" => "鹅卵石铺地".to_string(),
-        "brick_tiled" => "红砖地砖".to_string(),
-        "clay_tiles" => "陶瓦花砖".to_string(),
-        "slate_blue_checkered" => "蓝板岩棋盘地".to_string(),
-        "wooden_peaked_roof" => "木瓦人字顶".to_string(),
-        "blue_slate_peaked_roof" => "蓝板岩人字顶".to_string(),
-        "red_clay_peaked_roof" => "红陶瓦人字顶".to_string(),
-        "thatch_peaked_roof" => "茅草人字顶".to_string(),
-        "peaked_roof_oak_leaf" => "橡叶人字顶".to_string(),
-        "castle_roof" => "城堡石顶".to_string(),
+        "wooden_wall" => lang::tr("assets.building_template.wood_wall_walls").to_string(),
+        "cobblestone_wall" => lang::tr("assets.building_template.pebbles_build_walls").to_string(),
+        "plastered_wall" => lang::tr("assets.building_template.whitewood_wall").to_string(),
+        "tan_clay_wall" => lang::tr("assets.building_template.brown_clay_wall").to_string(),
+        "red_clay_wall" => lang::tr("assets.building_template.red_clay_wall").to_string(),
+        "gray_clay_wall" => lang::tr("assets.building_template.ash_clay_wall").to_string(),
+        "gold_clay_wall" => lang::tr("assets.building_template.gold_sand_clay_walls").to_string(),
+        "clay_wall_oasis" => lang::tr("assets.building_template.oasis_clay_wall").to_string(),
+        "clay_wall_sage" => lang::tr("assets.building_template.squid_wall").to_string(),
+        "wood_dark_diagonal" => lang::tr("assets.building_template.dark_slash_floor").to_string(),
+        "cobblestone" => lang::tr("assets.building_template.goose_pebbles_laid").to_string(),
+        "brick_tiled" => lang::tr("assets.building_template.red_bricks").to_string(),
+        "clay_tiles" => lang::tr("assets.building_template.tovar_brick").to_string(),
+        "slate_blue_checkered" => lang::tr("assets.building_template.bluestone").to_string(),
+        "wooden_peaked_roof" => lang::tr("assets.building_template.muwa_quote").to_string(),
+        "blue_slate_peaked_roof" => lang::tr("assets.building_template.blue_slate_rock_man_top").to_string(),
+        "red_clay_peaked_roof" => lang::tr("assets.building_template.red_tuvalent").to_string(),
+        "thatch_peaked_roof" => lang::tr("assets.building_template.grassman_s_top").to_string(),
+        "peaked_roof_oak_leaf" => lang::tr("assets.building_template.acorn_man_top").to_string(),
+        "castle_roof" => lang::tr("assets.building_template.top_castle").to_string(),
         _ => resolve_template_i18n(raw_name),
     }
 }
@@ -313,7 +314,7 @@ impl BrushCache {
             let model = match load_brush_qb(vfs, registry, brush) {
                 Ok(qb) => Some(std::sync::Arc::new(qb)),
                 Err(e) => {
-                    log::warn!("读取蓝图画刷 {brush} 失败，{e}");
+                    log::warn!("{}", lang::trf("assets.building_template.read_blueprint_brushes_failed", &[format_args!("{brush}"), format_args!("{e}")]));
                     None
                 }
             };
@@ -384,7 +385,7 @@ fn load_brush_qb(vfs: &ModVfs, registry: &ModRegistry, brush: &str) -> crate::er
     let bytes = vfs.read_bytes(&path)?;
     let model = parse_qb(&path, &bytes)?;
     if model.matrices.is_empty() {
-        return Err(crate::error::AssetError::Definition(format!("画刷 {path} 没有体素矩阵")));
+        return Err(crate::error::AssetError::Definition(lang::trf("assets.building_template.paint_brush_body_matrix", &[format_args!("{path}")])));
     }
     Ok(model)
 }
@@ -416,9 +417,9 @@ pub fn load_all_preset_templates(vfs: &ModVfs, registry: &ModRegistry, catalog: 
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
             let mod_name = match tab_key.as_str() {
-                "ascendancy" => "优势王国".to_string(),
-                "rayyas_children" => "瑞亚之子".to_string(),
-                "northern_alliance" => "北方联盟".to_string(),
+                "ascendancy" => lang::tr("assets.building_template.kingdom_dominance").to_string(),
+                "rayyas_children" => lang::tr("assets.building_template.son_rhea").to_string(),
+                "northern_alliance" => lang::tr("assets.building_template.northern_alliance").to_string(),
                 other => other.replace('_', " "),
             };
             let Some(cats) = tab_val.get("categories").and_then(|v| v.as_object()) else {
@@ -542,51 +543,51 @@ fn localize_preset_template_name(base_id: &str) -> Option<String> {
     if crate::i18n::current_language() != "zh-CN" { return None; }
     let zh = match base_id {
         // 优势王国（Ascendancy）
-        "tiny_cottage" => "温馨小屋",
-        "cottage_for_two" => "双人农舍",
-        "shared_sleeping_quarters" => "公共宿舍",
-        "dining_hall" => "城镇食堂",
-        "carpenter_house" => "木匠工坊",
-        "blacksmith_house" => "铁匠铺",
-        "herbalist_house" => "草药师小屋",
-        "weaver_house" => "织布坊",
-        "cozy_townhouse" => "双层联排屋",
-        "corner_house" => "街角民居",
-        "tall_townhouse" => "高挑联排楼",
-        "tavern" => "城镇酒馆",
-        "black_forest_inn" => "黑森林旅店",
+        "tiny_cottage" => lang::tr("assets.building_template.sweet_house"),
+        "cottage_for_two" => lang::tr("assets.building_template.two_person_farmhouse"),
+        "shared_sleeping_quarters" => lang::tr("assets.building_template.public_hostels"),
+        "dining_hall" => lang::tr("assets.building_template.urban_cafeteria"),
+        "carpenter_house" => lang::tr("assets.building_template.carpenter_workshop"),
+        "blacksmith_house" => lang::tr("assets.building_template.blacksmith_s_shop"),
+        "herbalist_house" => lang::tr("assets.building_template.herbal_pharmacist_s_cabin"),
+        "weaver_house" => lang::tr("assets.building_template.weaverry"),
+        "cozy_townhouse" => lang::tr("assets.building_template.two_storey_line_up"),
+        "corner_house" => lang::tr("assets.building_template.corner_street"),
+        "tall_townhouse" => lang::tr("assets.building_template.high_choice_row"),
+        "tavern" => lang::tr("assets.building_template.town_tavern"),
+        "black_forest_inn" => lang::tr("assets.building_template.black_forest_inn"),
         // 瑞亚之子（Rayya's Children）
-        "clay_dormitory" => "黏土公共宿舍",
-        "clay_house_for_two" => "双人黏土民居",
-        "little_clay_house" => "小巧陶土屋",
-        "clay_dining_hall" | "clay_dining_room" => "陶土食堂",
-        "pottery_studio" => "陶艺工坊",
-        "weavers_hut" => "沙漠织布屋",
-        "masons_workshop" => "石匠工坊",
-        "herbalists_workshop" => "草药师工坊",
-        "communal_kitchen" => "公共厨房",
-        "blacksmiths_workshop" => "沙漠铁匠坊",
-        "desert_lodge" => "沙海旅舍",
-        "little_red_hut" => "红陶小筑",
-        "rayyas_shadow" => "瑞亚荫庭",
-        "red_clay_homes" => "红陶联排宅",
-        "engineers_workshop" => "工程师工坊",
+        "clay_dormitory" => lang::tr("assets.building_template.clay_public_dormitories"),
+        "clay_house_for_two" => lang::tr("assets.building_template.two_person_clay_dwelling"),
+        "little_clay_house" => lang::tr("assets.building_template.little_tactile_house"),
+        "clay_dining_hall" | "clay_dining_room" => lang::tr("assets.building_template.taste_canteen"),
+        "pottery_studio" => lang::tr("assets.building_template.pottery_factory"),
+        "weavers_hut" => lang::tr("assets.building_template.desert_weaver_house"),
+        "masons_workshop" => lang::tr("assets.building_template.mason_workshop"),
+        "herbalists_workshop" => lang::tr("assets.building_template.herbalist_workshop"),
+        "communal_kitchen" => lang::tr("assets.building_template.public_kitchen"),
+        "blacksmiths_workshop" => lang::tr("assets.building_template.desert_blacksmith_s"),
+        "desert_lodge" => lang::tr("assets.building_template.sandhae_brigade"),
+        "little_red_hut" => lang::tr("assets.building_template.hong_tao_xiao_seok"),
+        "rayyas_shadow" => lang::tr("assets.building_template.ria_s_shaquille"),
+        "red_clay_homes" => lang::tr("assets.building_template.red_tao_house"),
+        "engineers_workshop" => lang::tr("assets.building_template.engineer_workshop"),
         // 北方联盟（Northern Alliance）
-        "thatched_stone_hut" => "茅顶石屋",
-        "thatched_stone_cottage" => "茅顶双人石舍",
-        "stone_dining_hall" => "北境石食堂",
-        "stone_sleeping_quarters" => "石砌公共宿舍",
-        "workshop_mason" => "北境石匠坊",
-        "workshop_carpenter" => "北境木匠坊",
-        "workshop_cook" => "北境厨房",
-        "workshop_herbalist" => "北境草药坊",
-        "workshop_potter" => "北境陶艺坊",
-        "workshop_weaver" => "北境织布坊",
-        "cozy_stone_cottage" => "温馨石砌农舍",
-        "cozy_stone_cottage_for_two" => "双人石砌农舍",
-        "great_hall" => "北境大厅",
-        "workshop_engineer" => "北境工程师坊",
-        "workshop_blacksmith" => "北境铁匠坊",
+        "thatched_stone_hut" => lang::tr("assets.building_template.puddle_house"),
+        "thatched_stone_cottage" => lang::tr("assets.building_template.powder_top_pebbles"),
+        "stone_dining_hall" => lang::tr("assets.building_template.stone_cafeteria_north"),
+        "stone_sleeping_quarters" => lang::tr("assets.building_template.stoneboard_public_dormitory"),
+        "workshop_mason" => lang::tr("assets.building_template.northern_rockmaker_s_factory"),
+        "workshop_carpenter" => lang::tr("assets.building_template.north_carpenter_s_factory"),
+        "workshop_cook" => lang::tr("assets.building_template.kitchen_north"),
+        "workshop_herbalist" => lang::tr("assets.building_template.north_herbs"),
+        "workshop_potter" => lang::tr("assets.building_template.north_pottery"),
+        "workshop_weaver" => lang::tr("assets.building_template.weaverry_north"),
+        "cozy_stone_cottage" => lang::tr("assets.building_template.sweet_rock_built_farmhouse"),
+        "cozy_stone_cottage_for_two" => lang::tr("assets.building_template.two_person_stone_farmhouses"),
+        "great_hall" => lang::tr("assets.building_template.north_hall"),
+        "workshop_engineer" => lang::tr("assets.building_template.north_engineers_workshop"),
+        "workshop_blacksmith" => lang::tr("assets.building_template.blacksmith_s_north"),
         _ => return None,
     };
     Some(zh.to_string())
@@ -704,7 +705,7 @@ fn compile_building2_template(
                 let road = class == "stonehearth:RoadData";
                 let code = if road { 0 } else { val.get("kind").and_then(Value::as_i64).unwrap_or(0) };
                 let Some(block) = BlockKind::from_preset(code) else {
-                    log::warn!("建筑模板 {id} 的构件 {structure} 使用未知方块类型 {code}");
+                    log::warn!("{}", lang::trf("assets.building_template.building_templates_components_use_unknown", &[format_args!("{id}"), format_args!("{structure}"), format_args!("{code}")]));
                     return None;
                 };
                 let (mut kind, wall) = block.voxel(false);
@@ -1140,13 +1141,13 @@ pub fn compile_custom_room(
 
     finalize_blueprint(
         "custom_room",
-        &format!("自定义房屋 ({w}×{d})"),
+        &lang::trf("assets.building_template.custom_house", &[format_args!("{w}"), format_args!("{d}")]),
         None,
         true,
         voxel_map,
         fixtures,
     )
-    .expect("自定义房屋蓝图非空")
+    .expect_text("assets.building_template.custom_home_blueprints_empty")
 }
 
 fn finalize_blueprint(

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 
 //列表在模拟中会交换删除，传递最终长度与变化的数组位置，保持货位、农田和施工任务的下标。
@@ -39,11 +40,11 @@ impl<T: Clone + PartialEq> ListChanges<T> {
         target.truncate(self.len);
         for (i, item) in self.rows {
             if i >= self.len || i > target.len() {
-                return Err(format!("城镇同步行号 {i} 超出列表范围 {}", target.len()));
+                return Err(lang::trf("sim.save_types.town_walk_beyond_list", &[format_args!("{i}"), format_args!("{}", target.len())]));
             }
             if i == target.len() { target.push(item); } else { target[i] = item; }
         }
-        if target.len() != self.len { return Err("城镇同步缺少新增条目".into()); }
+        if target.len() != self.len { return Err(lang::tr("sim.save_types.town_sync_missing_new_entries").into()); }
         Ok(())
     }
 }
@@ -159,19 +160,19 @@ impl GameWorld {
     //货物、农作物和工单的变化不触发全图碰撞重建。整栋建筑只在有变化时送入网格更新。
     pub fn apply_domain_changes(&mut self, mut delta: WorldDomainDelta) -> Result<(), String> {
         if delta.mod_components.honors.iter().any(|(id, r)| r.as_ref().is_some_and(|r| !self.valid_title_record(*id, r))) {
-            return Err("居民或装备称号更新无效".into());
+            return Err(lang::tr("sim.save_types.invalid_update_residential_equipment_title").into());
         }
         if delta.furniture.as_ref().is_some_and(|d| d.rows.iter().any(|(_, f)| !f.valid_pipe(self))) {
-            return Err("设施更新中的管路或存水无效".into());
+            return Err(lang::tr("sim.save_types.ineffective_pipe_water_storage_upgraded").into());
         }
         if delta.furniture.as_ref().is_some_and(|d| d.rows.iter().any(|(_, f)| !f.valid_extensions(self))) {
-            return Err("设施更新中的伸缩方向或长度无效".into());
+            return Err(lang::tr("sim.save_types.invalid_extension_direction_length_facility").into());
         }
         if delta.furniture.as_ref().is_some_and(|d| d.rows.iter().any(|(_, f)| !f.valid_planter(self) || !f.valid_activity(self))) {
-            return Err("设施更新中的盆栽或库存无效".into());
+            return Err(lang::tr("sim.save_types.ineffective_plant_stockpile_upgraded_facility").into());
         }
         if delta.farm_zones.as_ref().is_some_and(|d| d.rows.iter().any(|(_, z)| !z.valid_bounds(self))) {
-            return Err("农田更新引用了无效布局或区域".into());
+            return Err(lang::tr("sim.save_types.farmer_update_refers_invalid_layout").into());
         }
         for id in delta.new_ores { self.reveal_ore(id)?; }
         //网络会交换删除并在同一批次插入新实体，不能只比较数组长度。
@@ -292,7 +293,7 @@ impl GameWorld {
             self.spatial.layout.sight += 1;
         }
         for (idx, queue) in delta.workshops {
-            *self.workshops.get_mut(idx).ok_or("城镇同步的工坊编号无效")? = queue;
+            *self.workshops.get_mut(idx).ok_or(lang::tr("sim.save_types.workshop_number_town_sync_invalid"))? = queue;
         }
         if !delta.mod_components.is_empty() { self.mod_state.components.apply(delta.mod_components); }
         self.mod_state.needs.apply(delta.mod_needs);

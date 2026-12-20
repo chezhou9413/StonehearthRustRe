@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::{HashMap, HashSet};
 
 use crate::scheduler::{fresh_food, interrupt_citizen_task, place_owned_resource};
@@ -7,7 +8,7 @@ use crate::{CitizenTask, GameWorld, JobId, ResourceId};
 impl GameWorld {
     //每小时腐败量由全局常量与当前群系倍率共同决定。
     pub fn decay_per_hour(&self) -> f32 {
-        let data = self.resources.vanilla.as_ref().expect("腐败规则尚未加载");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.survival_tasks.rules_corruption_have_loaded_yet");
         data.constants.meals.decay_per_hour * data.ecology.biome(self.biome).decay_multiplier
     }
 
@@ -109,7 +110,7 @@ fn release_expired_placements(world: &mut GameWorld) {
     for id in ids {
         if let Some(index) = world.furniture.iter().position(|f| f.id == id && !f.built
             && matches!(f.delivery, Delivery::Waiting(_) | Delivery::Carrying(_))) {
-            world.cancel_invalid_placement(index, "预约的物品已变质，请选择新的物品。");
+            world.cancel_invalid_placement(index, lang::tr("sim.survival_tasks.item_appointment_modified_please_select"));
         }
     }
 }

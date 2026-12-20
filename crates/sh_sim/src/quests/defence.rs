@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{ActiveQuest, BulletinKind, GameWorld, upsert_thought};
 use crate::{GameModeKind, gm::runner::Defence};
 use glam::Vec3;
@@ -46,8 +47,8 @@ impl GameWorld {
                 self.town_mut(owner).story.gm.defences.insert(key.into(), state);
                 return;
             }
-            let text = if peaceful { format!("午夜开始，完成一次访客请求推进 {} 波。", def.peaceful_points) }
-                else { format!("午夜开始戒备，共 {} 波。", def.waves) };
+            let text = if peaceful { lang::message("sim.quests.start_midnight_finish_visitor_s", &[format_args!("{}", def.peaceful_points)]) }
+                else { lang::message("sim.quests.we_re_alert_midnight_all", &[format_args!("{}", def.waves)]) };
             state.notice = self.push_bulletin_for(owner, BulletinKind::Info, def.title.clone(), text, None, Vec::new());
             self.bulletins[0].focus_pos = Some(state.markers[0]);
             self.town_mut(owner).story.gm.defences.insert(key.into(), state);
@@ -97,19 +98,19 @@ impl GameWorld {
                     }
                 }
                 if !state.hostiles.is_empty() {
-                    let title = if state.cleared + 1 == def.waves { format!("{} · 最终决战", def.title) }
-                        else { format!("{} · 第 {} 波", def.title, state.cleared + 1) };
+                    let title = if state.cleared + 1 == def.waves { lang::message("sim.quests.final_duel", &[format_args!("{}", def.title)]) }
+                        else { lang::message("sim.quests.i_don_t_think_so", &[format_args!("{}", def.title), format_args!("{}", state.cleared + 1)]) };
                     state.notice = self.push_bulletin_for(owner, BulletinKind::Info, title, String::new(), None, Vec::new());
                     self.bulletins[0].focus_pos = Some(site);
                 }
             }
             if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == state.notice) {
-                let tail = if state.cleared == def.waves { "守卫成功。".to_owned() }
-                    else if now < state.start { format!("距离午夜还有 {} 小时。", state.start - now) }
-                    else if peaceful { format!("每次访客交付推进 {} 波。", def.peaceful_points) }
-                    else if state.hostiles.is_empty() { format!("下一波还有 {} 小时。", state.due.saturating_sub(now)) }
-                    else { format!("本波还剩 {} 名敌人。", state.hostiles.len()) };
-                b.message = format!("已完成 {} / {} 波。{tail}", state.cleared, def.waves);
+                let tail = if state.cleared == def.waves { "i18n(sim.quests.guards_have_succeeded)".to_owned() }
+                    else if now < state.start { lang::message("sim.quests.s_still_until_midnight_hours", &[format_args!("{}", state.start - now)]) }
+                    else if peaceful { lang::message("sim.quests.each_visitor_delivers_further_wave", &[format_args!("{}", def.peaceful_points)]) }
+                    else if state.hostiles.is_empty() { lang::message("sim.quests.next_wave_hours", &[format_args!("{}", state.due.saturating_sub(now))]) }
+                    else { lang::message("sim.quests.we_ve_got_more_than", &[format_args!("{}", state.hostiles.len())]) };
+                b.message = lang::message("sim.quests.completed_wave", &[format_args!("{}", state.cleared), format_args!("{}", def.waves), format_args!("{tail}")]);
             }
         }
         self.town_mut(owner).story.gm.defences = states;
@@ -141,7 +142,7 @@ impl GameWorld {
             }
         }
         if trick.spoil_meat_percent > 0 { self.age_meat(q.owner, trick.spoil_meat_percent); }
-        let text = trick.effect.map_or_else(|| "来客没拿到礼物，留下了一场恶作剧。".to_owned(), |e| e.label);
+        let text = trick.effect.map_or_else(|| "i18n(sim.quests.guests_didn_t_get_present)".to_owned(), |e| e.label);
         self.push_bulletin_for(q.owner, BulletinKind::Info, trick.label, text, None, Vec::new());
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }

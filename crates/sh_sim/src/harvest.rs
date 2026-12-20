@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 mod access;
 mod demand;
 mod gathering;
@@ -23,7 +24,7 @@ pub(crate) struct HarvestIndex {
 impl HarvestIndex {
     //派工时按标记顺序一次取出下标，同轮居民共享候选。
     pub(crate) fn marked_indices(&self) -> impl ExactSizeIterator<Item = usize> {
-        self.marked.iter().map(|&id| self.ids.get(id).expect("标记的采集点应存在"))
+        self.marked.iter().map(|&id| self.ids.get(id).expect_text("sim.harvest.marked_collection_point_should_exist"))
     }
 
     //读档或整批替换采集点后，按实际状态重建索引。
@@ -67,7 +68,7 @@ impl HarvestIndex {
     //只推进已经枯竭且可再生的植物。
     pub(crate) fn step_regrow(&mut self, nodes: &mut [HarvestNode], dt: f32, requests: &mut [crate::scheduler::LaborRequests]) {
         self.regrowing.retain(|&id| {
-            let node = &mut nodes[self.ids.get(id).expect("再生的采集点应存在")];
+            let node = &mut nodes[self.ids.get(id).expect_text("sim.harvest.regenerative_collection_points_should_exist")];
             node.regrow_timer -= dt;
             if node.regrow_timer > 0.0 { return true; }
             node.depleted = false;
@@ -202,7 +203,7 @@ impl GameWorld {
     pub(crate) fn nearby_harvest_nodes(&self, center: Vec3, radius: f32) -> impl Iterator<Item = &HarvestNode> {
         let mut ids = Vec::new();
         self.spatial.harvest_nodes.query_radius(center, radius, &mut ids);
-        ids.into_iter().map(|id| self.harvest_node(id as u32).expect("采集点空间索引和编号索引必须一致"))
+        ids.into_iter().map(|id| self.harvest_node(id as u32).expect_text("sim.harvest.spatial_index_index_numbering_acquisition"))
     }
 
     //天然采集点和已验过落点的栽种任务共用编号、碰撞与占地登记。
@@ -275,7 +276,7 @@ impl GameWorld {
         self.spatial.layout.nodes += 1;
         for &id in ids {
             let index = &mut self.harvest_index;
-            let i = index.ids.get(id).expect("待清除的采集点应存在");
+            let i = index.ids.get(id).expect_text("sim.harvest.collection_sites_cleared_should_exist");
             let node = index.ids.swap_remove_at(&mut self.harvest_nodes, i, |n| n.id);
             self.wildlife.roe.remove(&id);
             self.wildlife.hives.remove(&id);

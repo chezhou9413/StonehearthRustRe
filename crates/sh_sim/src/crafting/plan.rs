@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use crate::blueprint_restock::MAX_BATCHES;
@@ -219,16 +220,16 @@ impl GameWorld {
             CraftRequest::Feed { pasture_id } => return self.feed_plan(owner, *pasture_id),
             CraftRequest::Queue { job, recipe_id, mode } => {
                 let (CraftOrderMode::Make(n) | CraftOrderMode::Maintain(n)) = mode;
-                if !(1..=MAX_BATCHES).contains(n) { return Err("制作数量超出范围。".into()); }
-                let recipe = self.workshop_recipe(owner, *job, recipe_id).ok_or("配方已不可用。")?;
+                if !(1..=MAX_BATCHES).contains(n) { return Err(lang::tr("sim.crafting.number_productions_out_range").into()); }
+                let recipe = self.workshop_recipe(owner, *job, recipe_id).ok_or(lang::tr("sim.crafting.recipe_longer_available"))?;
                 (recipe, *mode, None)
             }
             CraftRequest::Supply { job, order_id } => {
-                if self.workshops[job.index()].paused(owner) { return Err("工坊已暂停，请先恢复再补料。".into()); }
+                if self.workshops[job.index()].paused(owner) { return Err(lang::tr("sim.crafting.workshop_suspended_please_restore_finish").into()); }
                 let order = self.workshops[job.index()].visible_orders(owner).find(|o| o.id == *order_id)
-                    .ok_or("原工单已完成或已撤销。")?;
-                if order.paused { return Err("工单已暂停，请先恢复再补料。".into()); }
-                let recipe = self.workshop_recipe(owner, *job, &order.recipe_id).ok_or("原工单配方已不可用。")?;
+                    .ok_or(lang::tr("sim.crafting.original_work_order_completed_cancelled"))?;
+                if order.paused { return Err(lang::tr("sim.crafting.work_order_suspended_please_restore").into()); }
+                let recipe = self.workshop_recipe(owner, *job, &order.recipe_id).ok_or(lang::tr("sim.crafting.original_recipe_longer_available"))?;
                 (recipe, order.mode, Some(order))
             }
         };
@@ -237,7 +238,7 @@ impl GameWorld {
             CraftOrderMode::Make(n) => n.saturating_sub(source.map_or(0, |o| o.completed)),
             CraftOrderMode::Maintain(n) => {
                 if recipe.maintenance_yield() == 0 {
-                    return Err("主产物没有净增量，请改用定量制作。".into());
+                    return Err(lang::tr("sim.crafting.net_increase_main_product_please").into());
                 }
                 super::Production::collect(self, owner).output(self, recipe).supply_batches(self, recipe, n, source)
             }
@@ -257,9 +258,9 @@ impl GameWorld {
     //整批校验通过后才写队列。同职业的前置材料插在原工单前，不打断已经开工的批次。
     pub(crate) fn confirm_craft_plan(&mut self, owner: u8, request: &CraftRequest, confirmed: &[PlannedCraft]) -> Result<(), String> {
         let plan = self.craft_plan(owner, request)?;
-        if !plan.full.is_empty() { return Err("工坊队列空位不足，腾出位置后请重新查看计划。".into()); }
+        if !plan.full.is_empty() { return Err(lang::tr("sim.crafting.s_enough_room_workshop_please").into()); }
         if plan.orders.is_empty() || plan.orders != confirmed {
-            return Err("库存或工单进度已经变化，请重新查看备料计划。没有追加订单。".into());
+            return Err(lang::tr("sim.crafting.additional_orders").into());
         }
         for step in plan.orders {
             let next = self.next_order_id;

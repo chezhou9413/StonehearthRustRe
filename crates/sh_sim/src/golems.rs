@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::items::GolemSpec;
 
@@ -17,7 +18,7 @@ impl Citizen {
     //模型、派工和搬运从同一件成品读取编译好的职业定义。
     pub fn golem_spec(&self, world: &GameWorld) -> Option<GolemSpec> {
         let item = self.golem?;
-        Some(world.resources.get(item.kind).meta.golem.expect("已部署魔像必须有对应的职业定义"))
+        Some(world.resources.get(item.kind).meta.golem.expect_text("sim.golems.deployed_statue_must_have_corresponding"))
     }
 }
 

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::calendar::SIM_SECONDS_PER_HOUR;
 use crate::quests::QuestObjective;
 use crate::{BulletinKind, GameWorld, TownBannerBuff};
@@ -128,7 +129,7 @@ impl GameWorld {
                     b.continued_from = Some(previous);
                 }
             }
-            _ => log::error!("城镇 {owner} 未识别的战役出口 {edge}"),
+            _ => log::error!("{}", lang::trf("sim.campaigns_town.town_unrecognized_battle_exits", &[format_args!("{owner}"), format_args!("{edge}")])),
         }
     }
 

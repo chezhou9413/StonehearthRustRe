@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec3, Vec3};
 use sh_assets::vanilla::orc_war::Group;
 
@@ -60,7 +61,7 @@ impl GameWorld {
         let worth = self.town(owner).scores.net_worth();
         let home = self.player_camp(owner);
         let mut leader = None;
-        let data = self.resources.vanilla.as_ref().expect("兽人战役需要怪物模板");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns_orcs.orcs_need_monster_template");
         for (h, (role, pos)) in self.hostiles.iter_mut().filter(|h| h.wave_id == wave).zip(members) {
             leader.get_or_insert(h.id);
             let unit = &rules.units[&role];
@@ -70,7 +71,7 @@ impl GameWorld {
             h.assign_template(&data.monsters_gm.monsters[&unit.template], worth, self.game_mode, data);
             self.towns[owner as usize].story.khan.units.insert(h.id, (role, tier));
         }
-        leader.expect("战役编队至少有一名成员")
+        leader.expect_text("sim.campaigns_orcs.s_least_one_member_battle")
     }
 
     //兵营、物资与宝箱各自使用营地部件的偏移。
@@ -83,7 +84,7 @@ impl GameWorld {
             .and_then(|p| Some((p, self.khan_positions(p, &spec.groups)?)));
         let Some((center, members)) = site else {
             self.towns[owner as usize].story.khan.due = Some(self.khan_deadline(spec.retry));
-            log::warn!("{}没有可供驻军和建筑落地的连通地面，将按原版选址计时器重试", spec.name);
+            log::warn!("{}", lang::trf("sim.campaigns_orcs.connected_ground_military_presence_building", &[format_args!("{}", spec.name)]));
             return;
         };
         let guards = members.iter().map(|&(role, _)| (kind(role), None)).collect();
@@ -117,7 +118,7 @@ impl GameWorld {
     //装备和帽子由单位模板结算，只有当前营地首领会触发战后剧情。
     pub(crate) fn resolve_khan_casualty(&mut self, owner: u8, id: u32, pos: Vec3) -> bool {
         if self.towns[owner as usize].story.khan.units.remove(&id).is_none() { return false; }
-        let data = self.resources.vanilla.clone().expect("兽人战役需要剧情数据");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_orcs.orcs_will_need_data");
         let rules = &data.orc_war;
         if self.towns[owner as usize].story.khan.boss == Some(id) && let Stage::Challenge(tier) = self.towns[owner as usize].story.orc_war {
             if tier == Tier::Blue {

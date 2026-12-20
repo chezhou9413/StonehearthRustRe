@@ -3,7 +3,7 @@
    "resources": {
       "wood": {
          "uri": "stonehearth:resources:wood:oak_log",
-         "display_name": "木材",
+         "display_name": "i18n(sh_core:rust.data.resources.wood)",
          "category": "wood",
          "qb": "stonehearth/entities/resources/wood/oak_log/oak_log.qb",
          "icon": "stonehearth/entities/resources/wood/oak_log/log.png",
@@ -12,7 +12,7 @@
       },
       "stone": {
          "uri": "stonehearth:resources:stone:hunk_of_stone",
-         "display_name": "石料",
+         "display_name": "i18n(sh_core:rust.data.resources.stone)",
          "category": "stone",
          "qb": "stonehearth/entities/resources/stone/hunk_of_stone/hunk_of_stone.qb",
          "icon": "stonehearth/entities/resources/stone/stone.png",
@@ -21,7 +21,7 @@
       },
       "berry": {
          "uri": "stonehearth:food:berries:berry_basket",
-         "display_name": "浆果",
+         "display_name": "i18n(sh_core:rust.data.resources.berries)",
          "category": "food",
          "qb": "stonehearth/entities/food/berries/berry_basket/berry_basket.qb",
          "icon": "stonehearth/entities/food/berries/berry_basket/berry_basket.png",
@@ -30,7 +30,7 @@
       },
       "fiber": {
          "uri": "stonehearth:resources:fiber:silkweed_bundle",
-         "display_name": "纤维",
+         "display_name": "i18n(sh_core:rust.data.resources.fiber)",
          "category": "fiber",
          "qb": "stonehearth/entities/resources/fiber/silkweed_bundle/silkweed_bundle.qb",
          "icon": "stonehearth/entities/resources/fiber/silkweed_bundle/silkweed_bundle.png",
@@ -39,7 +39,7 @@
       },
       "turnip": {
          "uri": "stonehearth:food:turnip:turnip_basket",
-         "display_name": "萝卜篮",
+         "display_name": "i18n(sh_core:rust.data.resources.basket_turnips)",
          "category": "food",
          "qb": "stonehearth/entities/food/turnip/turnip_basket/turnip_basket.qb",
          "icon": "stonehearth/entities/food/turnip/turnip_basket/turnip_basket.png",
@@ -48,7 +48,7 @@
       },
       "carrot": {
          "uri": "stonehearth:food:carrot:carrot_basket",
-         "display_name": "胡萝卜篮",
+         "display_name": "i18n(sh_core:rust.data.resources.basket_carrots)",
          "category": "food",
          "qb": "stonehearth/entities/food/carrot/carrot_basket/carrot_basket.qb",
          "icon": "stonehearth/entities/food/carrot/carrot_basket/carrot_basket.png",
@@ -57,7 +57,7 @@
       },
       "pumpkin": {
          "uri": "stonehearth:food:pumpkin:pumpkin_basket",
-         "display_name": "南瓜篮",
+         "display_name": "i18n(sh_core:rust.data.resources.basket_pumpkins)",
          "category": "food",
          "qb": "stonehearth/entities/food/pumpkin/pumpkin_basket/pumpkin_basket.qb",
          "icon": "stonehearth/entities/food/pumpkin/pumpkin_basket/pumpkin_basket.png",
@@ -66,7 +66,7 @@
       },
       "corn": {
          "uri": "stonehearth:food:corn:corn_basket",
-         "display_name": "玉米篮",
+         "display_name": "i18n(sh_core:rust.data.resources.basket_corn)",
          "category": "food",
          "qb": "stonehearth/entities/food/corn/corn_basket/corn_basket.qb",
          "icon": "stonehearth/entities/food/corn/corn_basket/corn_basket.png",
@@ -75,7 +75,7 @@
       },
       "wheat": {
          "uri": "stonehearth:food:wheat:wheat_bale",
-         "display_name": "小麦捆",
+         "display_name": "i18n(sh_core:rust.data.resources.sheaf_wheat)",
          "category": "food",
          "qb": "stonehearth/entities/food/wheat_bale/wheat_bale.qb",
          "icon": "stonehearth/entities/food/wheat_bale/wheat_bale.png",

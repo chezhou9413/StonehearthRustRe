@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::{defs::ResourceCatalog, vanilla::PastureAnimalDef};
@@ -31,7 +32,7 @@ pub(crate) enum HerdAction {
 impl LivestockKind {
     //选择前预览和入栏后的模拟读取同一份畜种定义。
     pub fn pasture_definition(self, resources: &ResourceCatalog) -> &PastureAnimalDef {
-        let ecology = &resources.vanilla.as_ref().expect("牧场缺少已加载的物种目录").ecology;
+        let ecology = &resources.vanilla.as_ref().expect_text("sim.animal_work.rangelands_lacked_loaded_species_catalogues").ecology;
         &ecology.pasture_animals[ecology.pasture_indices[self.index()]]
     }
 
@@ -238,7 +239,7 @@ impl LivestockAnimal {
         let mature = before > 0.0 && self.growth_left == 0.0;
         let hatch = was_egg && !self.is_egg(resources);
         if mature || hatch {
-            let stats = self.stage(resources).animal.as_ref().expect("已经孵化的动物必须有生理属性");
+            let stats = self.stage(resources).animal.as_ref().expect_text("sim.animal_work.hatched_animal_must_have_physical");
             self.hp = stats.health;
             self.calories = stats.max_calories;
             self.social = crate::pets::AnimalSocial::new(stats.social.initial(self.id));

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
@@ -17,7 +18,7 @@ pub(super) struct PendingSave {
 impl PendingSave {
     //文件提交和线程退出都成功才向用户确认。
     fn finish(self) -> Result<(), String> {
-        self.task.join().map_err(|_| "后台存档线程异常退出".to_string())?
+        self.task.join().map_err(|_| lang::tr("client.app.backstage_archive_thread_exited_abnormally").to_string())?
     }
 }
 
@@ -25,7 +26,7 @@ impl PendingSave {
 impl Drop for RunningState {
     fn drop(&mut self) {
         if let Some(job) = self.save_job.take() && let Err(e) = job.finish() {
-            log::error!("退出时提交存档失败，{e}");
+            log::error!("{}", lang::trf("client.app.failed_file_exit", &[format_args!("{e}")]));
         }
     }
 }
@@ -48,14 +49,14 @@ pub(super) fn poll(state: &mut RunningState) -> Option<QuitTarget> {
                 state.ui_state.save_confirmation = None;
                 state.ui_state.focus_saved_slot = true;
                 state.ui_state.new_save_name.clear();
-                state.ui_state.save_feedback = Some(format!("已保存 {slot}"));
+                state.ui_state.save_feedback = Some(lang::trf("client.app.saved", &[format_args!("{slot}")]));
                 state.audio.play_ui(SfxKind::UiConfirm);
             }
         }
         Err(e) => {
-            log::error!("写入存档 {slot} 失败，{e}");
-            let source = if automatic { "自动存档" } else { "保存" };
-            report_error(state, format!("{source}失败，{e}"));
+            log::error!("{}", lang::trf("client.app.write_save_failed", &[format_args!("{slot}"), format_args!("{e}")]));
+            let source = if automatic { lang::tr("client.app.autosave") } else { lang::tr("client.app.save") };
+            report_error(state, lang::trf("client.app.failed", &[format_args!("{source}"), format_args!("{e}")]));
         }
     }
     None
@@ -79,14 +80,14 @@ pub(super) fn start(state: &mut RunningState, slot: String, automatic: bool) {
     let blob = prepare_save_payload(&state.world, &slot, automatic);
     let root = state.project_root.clone();
     let task = std::thread::spawn(move || write_save_files_atomic(&root, &blob));
-    if !automatic { state.ui_state.save_feedback = Some(format!("正在保存 {slot}…")); }
+    if !automatic { state.ui_state.save_feedback = Some(lang::trf("client.app.saving", &[format_args!("{slot}")])); }
     state.save_job = Some(PendingSave { slot, automatic, task });
 }
 
 //只有明确点击覆盖时才能复用已有名称。客机不持有完整模拟数据。
 pub(super) fn manual(state: &mut RunningState, overwrite: Option<String>) -> Result<(), String> {
-    if state.remote_client.is_some() { return Err("联机存档由房主保存".into()); }
-    if state.save_job.is_some() { return Err("正在写入存档，请稍候".into()); }
+    if state.remote_client.is_some() { return Err(lang::tr("client.app.online_archive_maintained_owner").into()); }
+    if state.save_job.is_some() { return Err(lang::tr("client.app.writing_archive_please_wait").into()); }
     let slot = match overwrite {
         Some(slot) => slot,
         None => new_slot_id(&state.project_root, &state.ui_state.new_save_name)?,
@@ -97,8 +98,8 @@ pub(super) fn manual(state: &mut RunningState, overwrite: Option<String>) -> Res
 
 //退出前新建独立存档，不复用存档窗口里尚未提交的名字，也不覆盖玩家选中的存档。
 pub(super) fn before_quit(state: &mut RunningState) -> Result<(), String> {
-    if state.remote_client.is_some() { return Err("联机存档由房主保存".into()); }
-    if state.save_job.is_some() { return Err("已有存档正在写入，请稍候".into()); }
+    if state.remote_client.is_some() { return Err(lang::tr("client.app.online_archive_maintained_owner").into()); }
+    if state.save_job.is_some() { return Err(lang::tr("client.app.save_already_writing_please_wait").into()); }
     let slot = new_slot_id(&state.project_root, "")?;
     start(state, slot, false);
     state.ui_state.quit_saving = true;
@@ -108,7 +109,7 @@ pub(super) fn before_quit(state: &mut RunningState) -> Result<(), String> {
 //读取或删除时避免碰到正在提交的同一槽位。
 fn check_available(state: &RunningState, slot: &str) -> Result<(), String> {
     if state.save_job.as_ref().is_some_and(|job| job.slot.eq_ignore_ascii_case(slot)) {
-        return Err("这个存档仍在写入，请稍候".into());
+        return Err(lang::tr("client.app.archive_still_writing_please_wait").into());
     }
     Ok(())
 }
@@ -120,7 +121,7 @@ pub(super) fn delete(state: &mut RunningState, slot: String) -> Result<(), Strin
     state.save_slots = list_save_slots(&state.project_root);
     state.ui_state.selected_save_slot = None;
     state.ui_state.save_confirmation = None;
-    state.ui_state.save_feedback = Some(format!("已删除 {slot}"));
+    state.ui_state.save_feedback = Some(lang::trf("client.app.deleted", &[format_args!("{slot}")]));
     Ok(())
 }
 
@@ -128,7 +129,7 @@ pub(super) fn delete(state: &mut RunningState, slot: String) -> Result<(), Strin
 pub(super) fn load(state: &mut RunningState, assets: &AssetDatabase, slot: String) -> Result<(), String> {
     check_available(state, &slot)?;
     if state.remote_client.is_some() || state.host_server.as_ref().is_some_and(|h| h.peer_count() > 0) {
-        return Err("联机中不能替换当前地图，请先退出房间".into());
+        return Err(lang::tr("client.app.current_map_cannot_replaced_line").into());
     }
     let root = state.project_root.clone();
     let resources = assets.resources.clone();
@@ -143,7 +144,7 @@ pub(super) fn load(state: &mut RunningState, assets: &AssetDatabase, slot: Strin
     });
     state.loader = Some(AsyncWorldLoader {
         title, rx, ready_payload: None, restore_from: Some(state.screen),
-        progress: Arc::new(Mutex::new((0.85, "正在读取存档并重建地图…".into()))),
+        progress: Arc::new(Mutex::new((0.85, lang::tr("client.app.reading_archive_rebuilding_maps").into()))),
         display_progress: 0.0, elapsed: 0.0, bg_seed: 0,
     });
     state.screen = ScreenState::Loading;

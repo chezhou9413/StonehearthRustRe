@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -214,7 +215,9 @@ impl GameWorld {
         };
         let page = || JournalDay {
             day,
-            date: format!("第 {} 年 · {}季第 {} 天", self.calendar.year, self.season.label(), self.calendar.day),
+            date: lang::trf("sim.town.i_don_t_think_so", &[format_args!("{}", self.calendar.year),
+                            format_args!("{}", self.season.label()),
+                            format_args!("{}", self.calendar.day)]),
             entries: Vec::new(),
         };
         if memory.latest.as_ref().is_none_or(|p| p.day != day) { memory.latest = Some(page()); }
@@ -256,7 +259,7 @@ impl GameWorld {
         if hearty { m.adjust_nutrition(rules.eat_nutritious_food); }
         m.ate = true;
         if first.is_none() && !changed && !hearty { return; }
-        let dish = food.map_or("营地餐食", |id| self.resources.get(id).serving_name()).to_owned();
+        let dish = food.map_or(lang::tr("sim.town.camp_meals"), |id| self.resources.get(id).serving_name()).to_owned();
         for event in [first, changed.then_some(DifferentMeal), hearty.then_some(HeartyMeal)].into_iter().flatten() {
             self.journal_note(i, event, &dish);
         }

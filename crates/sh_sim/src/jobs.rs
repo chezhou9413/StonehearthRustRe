@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod directory;
 mod set;
 pub(crate) use set::JobSet;
@@ -129,24 +130,24 @@ impl JobId {
 
     pub fn label(self) -> &'static str {
         match self {
-            JobId::Worker => "工人",
-            JobId::Carpenter => "木匠",
-            JobId::Mason => "石匠",
-            JobId::Blacksmith => "铁匠",
-            JobId::Weaver => "织布工",
-            JobId::Farmer => "农夫",
-            JobId::Herbalist => "草药师",
-            JobId::Trapper => "猎人",
-            JobId::Cook => "厨师",
-            JobId::Footman => "步兵",
-            JobId::Archer => "弓箭手",
-            JobId::Knight => "骑士",
-            JobId::Cleric => "牧师",
-            JobId::Shepherd => "牧羊人",
-            JobId::Engineer => "工程师",
-            JobId::Potter => "陶工",
-            JobId::Geomancer => "地术师",
-            JobId::Extension { .. } => "扩展职业",
+            JobId::Worker => lang::tr("sim.jobs.worker"),
+            JobId::Carpenter => lang::tr("sim.jobs.carpenter"),
+            JobId::Mason => lang::tr("sim.jobs.mason"),
+            JobId::Blacksmith => lang::tr("sim.jobs.blacksmith"),
+            JobId::Weaver => lang::tr("sim.jobs.weaver"),
+            JobId::Farmer => lang::tr("sim.jobs.farmer"),
+            JobId::Herbalist => lang::tr("sim.jobs.herbalist"),
+            JobId::Trapper => lang::tr("sim.jobs.trapper"),
+            JobId::Cook => lang::tr("sim.jobs.cook"),
+            JobId::Footman => lang::tr("sim.jobs.footman"),
+            JobId::Archer => lang::tr("sim.jobs.archer"),
+            JobId::Knight => lang::tr("sim.jobs.knight"),
+            JobId::Cleric => lang::tr("sim.jobs.cleric"),
+            JobId::Shepherd => lang::tr("sim.jobs.shepherd"),
+            JobId::Engineer => lang::tr("sim.jobs.engineer"),
+            JobId::Potter => lang::tr("sim.jobs.potter"),
+            JobId::Geomancer => lang::tr("sim.jobs.geomancer"),
+            JobId::Extension { .. } => lang::tr("sim.jobs.expansion_employment"),
         }
     }
 
@@ -177,24 +178,24 @@ impl JobId {
 
     pub fn description(self) -> &'static str {
         match self {
-            JobId::Worker => "城镇的基石，负责采集伐木、矿道挖掘、搬运物资与营建房屋。",
-            JobId::Carpenter => "精通木工技艺，打造木制家具、工作台与多种基础转职工具。",
-            JobId::Mason => "雕琢原石与大理石，打造石制设施、石墙建材与高阶工匠工具。",
-            JobId::Blacksmith => "熔炼矿石铸造金属锭、武器甲胄以及骑士与工程师徽记。",
-            JobId::Weaver => "纺纱织布，制作精良布匹、床褥、挂毯与轻甲装束。",
-            JobId::Farmer => "开垦农田、播撒各类作物种子并高效照料收获城镇口粮。",
-            JobId::Herbalist => "研习草药炼制治疗药剂与绷带，守护开拓团成员健康。",
-            JobId::Trapper => "在野外划定狩猎区布设陷阱，获取毛皮、肉干与野外补给。",
-            JobId::Cook => "用农田与狩猎食材烹制炖菜、玉米面包与盛宴蛋糕提升士气。",
-            JobId::Footman => "手持利剑巡逻城镇，在警戒响起时第一时间集结迎敌。",
-            JobId::Archer => "远程精准射手，从高台与防线后方压制来犯之敌。",
-            JobId::Knight => "身披重甲手持盾牌的前排铁壁，为全镇分担致命攻击。",
-            JobId::Cleric => "施展神圣治愈光环与鼓舞祝福，在战场上维系小队生命线。",
-            JobId::Shepherd => "驯养与照料羊群家畜，稳定产出羊毛与优质农场物资。",
-            JobId::Engineer => "制造精密齿轮、机械大门与自动炮塔的顶尖机关大师。",
-            JobId::Potter => "拉坯烧窑的陶艺大师，制作陶砖、彩釉陶罐、储物缸与地术师信物。",
-            JobId::Geomancer => "掌控大地灵脉的大师，可召唤石魔像助手、重塑地形并制作地标徽章。",
-            JobId::Extension { .. } => "由扩展模组定义的职业。",
+            JobId::Worker => lang::tr("sim.jobs.cornerstones_town_which_responsible_logging"),
+            JobId::Carpenter => lang::tr("sim.jobs.expertise_carpentry_building_wood_furniture"),
+            JobId::Mason => lang::tr("sim.jobs.sculpting_stone_marble_building_stone"),
+            JobId::Blacksmith => lang::tr("sim.jobs.smelting_ore_casting_metal_ingots"),
+            JobId::Weaver => lang::tr("sim.jobs.wearing_fabric_making_fine_cloths"),
+            JobId::Farmer => lang::tr("sim.jobs.reclamation_agricultural_land_seeding_various"),
+            JobId::Herbalist => lang::tr("sim.jobs.study_herbs_refining_therapeutic_agents"),
+            JobId::Trapper => lang::tr("sim.jobs.set_trap_hunting_areas_wild"),
+            JobId::Cook => lang::tr("sim.jobs.cooking_stew_corn_bread_feast"),
+            JobId::Footman => lang::tr("sim.jobs.patrol_town_sword_assemble_meet"),
+            JobId::Archer => lang::tr("sim.jobs.long_range_precision_shooters_suppressing"),
+            JobId::Knight => lang::tr("sim.jobs.front_wall_shield_heavy_armor"),
+            JobId::Cleric => lang::tr("sim.jobs.sacred_healing_ring_blessing_keep"),
+            JobId::Shepherd => lang::tr("sim.jobs.rotation_care_sheep_livestock_stabilize"),
+            JobId::Engineer => lang::tr("sim.jobs.top_board_machine_masters_who"),
+            JobId::Potter => lang::tr("sim.jobs.pottery_master_platinum_making_bricks"),
+            JobId::Geomancer => lang::tr("sim.jobs.master_who_controls_earth_s"),
+            JobId::Extension { .. } => lang::tr("sim.jobs.occupations_defined_extended_mod_groups"),
         }
     }
 

@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use egui::{Color32, FontId, Pos2, Rect, Stroke, Vec2 as EguiVec2};
 use glam::{Mat4, Vec3};
 use sh_assets::AssetDatabase;
@@ -168,25 +169,25 @@ pub fn draw_world_overlays(
             );
             let (status_tag, cross_col, tag_bg) = if being_carried {
                 (
-                    "护送救治中",
+                    lang::tr("client.world_overlays.escort_treatment"),
                     Color32::from_rgb(108, 220, 255),
                     Color32::from_rgba_unmultiplied(20, 52, 66, 224),
                 )
             } else if c.rescue_reserved_by.is_some() {
                 (
-                    "同伴赶来中",
+                    lang::tr("client.world_overlays.we_re_our_way"),
                     Color32::from_rgb(255, 210, 112),
                     Color32::from_rgba_unmultiplied(82, 51, 17, 224),
                 )
             } else if on_bed || c.recuperating_on_ground {
                 (
-                    if on_bed { "卧床休养" } else { "营地休养" },
+                    if on_bed { lang::tr("client.world_overlays.bedtime_rest") } else { lang::tr("client.world_overlays.camp_rest") },
                     Color32::from_rgb(112, 232, 134),
                     Color32::from_rgba_unmultiplied(24, 62, 46, 224),
                 )
             } else {
                 (
-                    if c.rescue_requested { "倒地待救" } else { "尚未呼救" },
+                    if c.rescue_requested { lang::tr("client.world_overlays.stay_down") } else { lang::tr("client.world_overlays.call_help_yet") },
                     Color32::from_rgb(255, 112, 98),
                     Color32::from_rgba_unmultiplied(154, 28, 28, 232),
                 )
@@ -324,9 +325,9 @@ pub fn draw_world_overlays(
     for guard in world.visits().filter_map(|v| v.dragon_guard).filter(|g| g.visible()) {
         use sh_sim::campaigns_visitors::DragonGuard;
         for (p, height, label) in [
-            Some((guard.king, 7.2, format!("弗洛克斯  {:.0}/{:.0}", guard.king_hp, DragonGuard::KING_HEALTH))),
-            Some((guard.egg, 2.6, "铜龙蛋".to_owned())),
-            guard.gate_hp.map(|hp| (guard.gate, 5.1, format!("闸门  {hp:.0}/{:.0}", DragonGuard::GATE_HEALTH))),
+            Some((guard.king, 7.2, lang::trf("client.world_overlays.felix", &[format_args!("{:.0}", guard.king_hp), format_args!("{:.0}", DragonGuard::KING_HEALTH)]))),
+            Some((guard.egg, 2.6, lang::tr("client.world_overlays.bronze_eggs").to_owned())),
+            guard.gate_hp.map(|hp| (guard.gate, 5.1, lang::trf("client.world_overlays.gate", &[format_args!("{hp:.0}"), format_args!("{:.0}", DragonGuard::GATE_HEALTH)]))),
         ].into_iter().flatten() {
             let pos = Vec3::from_array(p);
             if pos.distance_squared(eye) > max_dist2 || !cut.entity_visible(pos.floor().as_ivec3()) { continue; }
@@ -409,7 +410,7 @@ pub fn draw_world_overlays(
         );
         let mut top = anchor.y - hh;
         if m.kind.is_boss() || is_sel {
-            let prefix = if is_locked { "锁定 · " } else { "" };
+            let prefix = if is_locked { lang::tr("client.world_overlays.lock") } else { "" };
             let label = format!("{prefix}{}  {:.0}/{:.0}", m.kind.localized_label(), m.hp.max(0.0), m.max_hp);
             let fg = if m.kind.is_boss() {
                 Color32::from_rgb(255, 224, 132)
@@ -478,7 +479,7 @@ pub fn draw_world_overlays(
         }
         let max_hp = f.max_hp.max(1.0);
         let damaged = f.hp < max_hp;
-        let threshold = world.resources.vanilla.as_ref().expect("机关提示需要职业表").constants.engineer.threshold;
+        let threshold = world.resources.vanilla.as_ref().expect_text("client.world_overlays.need_job_chart_body_tip").constants.engineer.threshold;
         if !is_sel && !f.needs_engineer_service(threshold) {
             continue;
         }
@@ -520,10 +521,10 @@ pub fn draw_world_overlays(
         }
         if let Some(anchor) = project_to_screen(vp, pos + Vec3::Y * 3.4, screen) {
             let order_tag = match party.order {
-                sh_sim::PartyOrder::Defend(_) => "驻防",
-                sh_sim::PartyOrder::Attack(_) => "进攻",
-                sh_sim::PartyOrder::Move(_) => "行军",
-                sh_sim::PartyOrder::Patrol(_) => "巡逻",
+                sh_sim::PartyOrder::Defend(_) => lang::tr("client.world_overlays.guard"),
+                sh_sim::PartyOrder::Attack(_) => lang::tr("client.world_overlays.attack"),
+                sh_sim::PartyOrder::Move(_) => lang::tr("client.world_overlays.march"),
+                sh_sim::PartyOrder::Patrol(_) => lang::tr("client.world_overlays.patrol"),
                 sh_sim::PartyOrder::Siege { .. } | sh_sim::PartyOrder::None => continue,
             };
             let (label, [r, g, b]) = if world.players.len() > 1 {
@@ -552,7 +553,7 @@ pub fn draw_world_overlays(
         let pos = Vec3::from_array(ping.pos) + Vec3::Y * 5.0;
         if let Some(anchor) = project_to_screen(vp, pos, screen) {
             let [r, g, b] = ping.color_rgb;
-            let label = painter.layout_no_wrap(format!("{} · 信号", ping.sender_name), FontId::proportional(13.0), Color32::WHITE);
+            let label = painter.layout_no_wrap(lang::trf("client.world_overlays.signal", &[format_args!("{}", ping.sender_name)]), FontId::proportional(13.0), Color32::WHITE);
             let rect = Rect::from_center_size(anchor, label.size() + EguiVec2::new(12.0, 6.0));
             painter.rect_filled(rect, 3.0, Color32::from_black_alpha(205));
             painter.rect_stroke(rect, 3.0, Stroke::new(1.5_f32, Color32::from_rgb(r, g, b)), egui::StrokeKind::Outside);
@@ -570,13 +571,15 @@ pub fn draw_world_overlays(
         let total_props = camp.props.len();
         if let Some(anchor) = project_to_screen(vp, base + Vec3::Y * 5.2, screen) {
             let label = if camp.peaceful_truce {
-                format!("{} [停火]", camp.name)
+                lang::trf("client.world_overlays.cease_fire", &[format_args!("{}", camp.name)])
             } else if let Some((_, minutes)) = world.scout_cage(camp.id) {
-                format!("{} · 放狼倒计时 {}:{:02}", camp.name, minutes / 60, minutes % 60)
+                lang::trf("client.world_overlays.count_wolves_down", &[format_args!("{}", camp.name),
+                            format_args!("{}", minutes / 60),
+                            format_args!("{:02}", minutes % 60)])
             } else if total_props > 0 {
-                format!("{} · 建筑 {alive_props}/{total_props}", camp.name)
+                lang::trf("client.world_overlays.buildings", &[format_args!("{}", camp.name), format_args!("{alive_props}"), format_args!("{total_props}")])
             } else {
-                camp.name.clone()
+                lang::resolve_text(&camp.name)
             };
             let bg = if camp.peaceful_truce {
                 Color32::from_rgba_unmultiplied(28, 62, 46, 205)
@@ -629,7 +632,7 @@ pub fn draw_world_overlays(
             continue;
         }
         if let Some(anchor) = project_to_screen(vp, pose.pos + Vec3::Y * 3.65, screen) {
-            let label = format!("旅人 · {}", tr.name);
+            let label = lang::trf("client.world_overlays.travelers", &[format_args!("{}", tr.name)]);
             let fg = Color32::from_rgb(255, 232, 140);
             let galley = painter.layout_no_wrap(label, FontId::proportional(10.5), fg);
             let rect = Rect::from_center_size(anchor, galley.size() + EguiVec2::new(8.0, 3.0));

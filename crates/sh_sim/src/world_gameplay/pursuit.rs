@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
@@ -46,8 +47,8 @@ pub(super) fn take_batch(routes: &mut Vec<Route>, cursor: &mut usize, targets: &
 //只有追击确实失败时才收集可破坏设施的作业位，同一批的破门者共用。
 pub(super) fn solve(world: &GameWorld, routes: &[Route], targets: &[Option<usize>]) -> Vec<Option<Vec<IVec3>>> {
     if routes.is_empty() { return Vec::new(); }
-    let _timing = sh_assets::profile::system("敌方追击寻路");
-    let data = world.resources.vanilla.as_deref().expect("追击需要怪物模板");
+    let _timing = sh_assets::profile::system("sim.world_gameplay.enemy_pursues_path");
+    let data = world.resources.vanilla.as_deref().expect_text("sim.world_gameplay.we_need_monster_template_pursuit");
     let mut paths: Vec<_> = routes.par_iter().map(|r| {
         let m = &world.hostiles[r.mi];
         let weapon = m.ranged(data);

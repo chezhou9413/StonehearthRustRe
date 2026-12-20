@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod controls;
 mod links;
 mod orders;
@@ -36,7 +37,7 @@ fn label(name: &str) -> String {
 
 //入职即可制作的配方没有额外的等级要求。
 fn level_requirement(level: u8) -> String {
-    if level <= 1 { label("level_requirement_none") } else { format!("{level} 级") }
+    if level <= 1 { label("level_requirement_none") } else { lang::trf("ui.workshop.level", &[format_args!("{level}")]) }
 }
 
 //各职业的搜索、页签和下单条件在关窗及切换工坊后保留。
@@ -109,7 +110,7 @@ fn workshop_art(job: JobId) -> (&'static str, &'static str) {
         JobId::Engineer => ("engineer", "wrench"),
         JobId::Herbalist => ("herbalist", "saw"),
         JobId::Geomancer => ("geomancer", "talisman"),
-        _ => unreachable!("只有工匠职业有工作台"),
+        _ => unreachable!("{}", lang::tr("ui.workshop.only_craftsmen_have_workstations")),
     }
 }
 
@@ -191,7 +192,7 @@ pub fn draw_original_workshop_window(
             );
             if ui
                 .interact(close.expand(3.0), ui.id().with("close_workshop"), Sense::click())
-                .on_hover_text("关闭")
+                .on_hover_text(lang::tr("ui.workshop.close"))
                 .clicked()
             {
                 open = false;
@@ -213,20 +214,20 @@ pub fn draw_original_workshop_window(
             };
             //缺料、缺工匠或通路阻塞时保留工单诊断，不催促玩家关窗等待。
             if visible && matches!(tutorial, sh_sim::tutorial::IntroTutorial::ExplainPlacement | sh_sim::tutorial::IntroTutorial::PlaceBench) {
-                crate::ui_tutorial::highlight(ui, close, "关闭工坊", "工作台已做好，可以安排摆放。", 80.0);
+                crate::ui_tutorial::highlight(ui, close, lang::tr("ui.workshop.close_workshop"), lang::tr("ui.workshop.desk_ready_we_set_up"), 80.0);
             } else if visible && teach_bench && bench_queued && !crate::ui_tutorial::bench_paused(world) {
                 let blocked = world.tutorial_bench_order().is_some_and(|o| {
                     o.paused || world.workshop_recipe(owner, job, &o.recipe_id).is_some_and(|r| world.order_status(o, r, &stock).1)
                 });
                 if !blocked {
-                    crate::ui_tutorial::highlight(ui, close, "关闭工坊", "工作台送达后就能安排摆放。", 80.0);
+                    crate::ui_tutorial::highlight(ui, close, lang::tr("ui.workshop.close_workshop"), lang::tr("ui.workshop.when_desk_arrives_we_set"), 80.0);
                 }
             }
             if queue.paused(owner) || count > 0 {
                 let sign = at(1025.0, 0.0, 175.0, 128.0);
                 controls::sign(ui, tex, assets, sign, job, queue.paused(owner), actions);
                 if teach_bench && crate::ui_tutorial::bench_paused(world) {
-                    crate::ui_tutorial::highlight(ui, sign, "点击挂牌恢复制作", "工作台已经排入队列，恢复后木匠会继续制作。", 80.0);
+                    crate::ui_tutorial::highlight(ui, sign, lang::tr("ui.workshop.click_resume_creation_card"), lang::tr("ui.workshop.workstation_lined_up_carpenter_will"), 80.0);
                 }
             }
             if page.orders_view {
@@ -249,7 +250,7 @@ pub fn draw_original_workshop_window(
                 let recipes = recipes::matching(&view, page);
                 if teach_bench && !bench_queued && !page.search.is_empty()
                     && !recipes.iter().any(|rec| rec.placeable_uri.as_deref() == Some(world.tutorial_bench())) {
-                    crate::ui_tutorial::highlight(ui, at(45.0, 139.0, 689.0, 50.0), "清空配方搜索框", "在工作台与设施中找到木匠工作台。", 80.0);
+                    crate::ui_tutorial::highlight(ui, at(45.0, 139.0, 689.0, 50.0), lang::tr("ui.workshop.empty_recipe_search_box"), lang::tr("ui.workshop.found_carpenter_workstations_workstations_facili"), 80.0);
                 }
                 let list = at(45.0 + shift, 201.0, 685.0, 500.0);
                 ui.painter().rect_filled(list, 0.0, Color32::from_black_alpha(128));
@@ -297,7 +298,7 @@ pub fn draw_original_workshop_window(
             });
             if !state.workshop_history.is_empty() {
                 skin::region(ui, at(482.0, tab_y, 240.0, 46.0), |ui| {
-                    let btn = skin_tab(ui, tex, assets, "返回上级配方", egui::vec2(240.0, 46.0), false);
+                    let btn = skin_tab(ui, tex, assets, lang::tr("ui.workshop.return_parent_recipe"), egui::vec2(240.0, 46.0), false);
                     hover_sound(&btn, actions);
                     back = btn.clicked();
                 });
@@ -364,7 +365,7 @@ fn tabs(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, state: &mut W
             );
             hover_sound(&response, actions);
             if teaching && !orders && state.orders_view {
-                crate::ui_tutorial::highlight(ui, response.rect, "切回配方页", "这里可以选择要制作的物品。", -250.0);
+                crate::ui_tutorial::highlight(ui, response.rect, lang::tr("ui.workshop.cutback_recipe_page"), lang::tr("ui.workshop.here_choose_what_want_make"), -250.0);
             }
             if response.clicked() && state.orders_view != orders {
                 state.orders_view = orders;

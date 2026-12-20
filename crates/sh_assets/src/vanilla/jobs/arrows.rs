@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -42,7 +43,7 @@ impl ArrowMenu {
 
     //按装备切换组件的序号绑定指令，拒绝重复能力或错配的指令参数。
     fn load(vfs: &ModVfs, registry: &ModRegistry, data: &Value, uri: &str) -> Result<Self> {
-        let invalid = || AssetError::Definition(format!("{uri} 的箭袋选项、序号或默认指令无效"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.arrow_bag_option_serial_number", &[format_args!("{uri}")]));
         let entries = data["swap_options"].as_object().ok_or_else(invalid)?;
         let mut commands = Vec::with_capacity(entries.len());
         let mut default = None;
@@ -99,7 +100,7 @@ pub struct ArrowRules {
 
 //指令和状态的图标都相对于各自定义文件解析。
 fn icon_path(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, uri: &str) -> Result<String> {
-    let icon = doc["icon"].as_str().ok_or_else(|| AssetError::Definition(format!("{uri} 缺少图标")))?;
+    let icon = doc["icon"].as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_icon_2", &[format_args!("{uri}")])))?;
     let path = registry.resolve_uri(icon, "")?;
     if !vfs.contains_file(&path) { return Err(AssetError::NotFound(path)); }
     Ok(path)
@@ -108,7 +109,7 @@ fn icon_path(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, uri: &str) -> Re
 //状态计时保留游戏分钟，加载时排除零周期和无效时长。
 fn minutes(value: &Value, uri: &str) -> Result<f32> {
     value.as_str().and_then(parse_duration_minutes).filter(|m| m.is_finite() && *m > 0.0)
-        .ok_or_else(|| AssetError::Definition(format!("{uri} 的时间无效，{value}")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.time_invalid", &[format_args!("{uri}"), format_args!("{value}")])))
 }
 
 impl ArrowRules {
@@ -130,7 +131,7 @@ impl ArrowRules {
             let ability = read(uri)?;
             let data = &ability["entity_data"];
             let effect = &data["stonehearth:buffs"]["inflictable_debuffs"]["infection"];
-            let invalid = || AssetError::Definition(format!("{uri} 的状态引用或概率无效"));
+            let invalid = || AssetError::Definition(lang::trf("assets.vanilla.state_reference_probability_invalid", &[format_args!("{uri}")]));
             let chance = effect["chance"].as_f64().filter(|n| (0.0..=1.0).contains(n)).ok_or_else(invalid)? as f32;
             let buff = read(effect["uri"].as_str().ok_or_else(invalid)?)?;
             let visual = ProjectileKind::read(&data["stonehearth:projectile_data"], uri)?;
@@ -140,15 +141,15 @@ impl ArrowRules {
         let (slow, slow_doc) = status("stonehearth:archer:abilities:slow_arrow")?;
         let speed_multiplier = slow_doc["modifiers"]["speed"]["multiply"].as_f64().map(|n| n as f32)
             .filter(|n| n.is_finite() && *n >= 0.0)
-            .ok_or_else(|| AssetError::Definition("减速状态缺少有效移速倍率".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.we_re_losing_effective_speed").into()))?;
         let (fire, fire_doc) = status("stonehearth:archer:abilities:fire_arrow")?;
         let script = &fire_doc["script_info"];
         let pulse_damage = script["health_change"].as_f64().map(|n| -n as f32)
             .filter(|n| n.is_finite() && *n > 0.0)
-            .ok_or_else(|| AssetError::Definition("灼烧状态缺少有效生命变化量".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.burning_states_lack_effective_life").into()))?;
         Ok(Self { menus, slow, speed_multiplier, fire, pulse_damage,
             fire_effect: fire_doc["effect"].as_str().map(str::to_owned),
-            pulse_minutes: minutes(&script["pulse"], "灼烧状态")?,
+            pulse_minutes: minutes(&script["pulse"], lang::tr("assets.vanilla.burning_state"))?,
             pulse_immediately: script["pulse_immediately"] == true,
             pulse_on_destroy: script["pulse_on_destroy"] == true,
         })

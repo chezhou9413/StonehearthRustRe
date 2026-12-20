@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::HashMap;
 
 use super::{GameWorld, HerdAction, JobId, LivestockAnimal};
@@ -89,8 +90,8 @@ impl GameWorld {
             self.reconcile_animal_work();
         }
         for (owner, kind, pos) in deaths {
-            let id = self.push_bulletin(crate::BulletinKind::Alert, format!("一只{kind}饿死了"),
-                "请检查牧羊人能否抵达牧场，并准备对应的饲料。".into(), None, Vec::new());
+            let id = self.push_bulletin(crate::BulletinKind::Alert, lang::message("sim.animal_work.one_i_m_starving", &[format_args!("{kind}")]),
+                "i18n(sim.animal_work.please_check_shepherds_access_pastures)".into(), None, Vec::new());
             if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
                 b.recipient = Some(owner);
                 b.focus_pos = Some(pos);

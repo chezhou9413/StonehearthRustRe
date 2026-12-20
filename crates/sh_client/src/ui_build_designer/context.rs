@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::*;
 
 //参数栏跟随当前工具或选中结构，按选项行数保留空间。
@@ -50,25 +51,25 @@ pub(super) fn draw(
                 ToolMode::Select if walls.is_some() => {
                     let (lo, hi) = walls.unwrap();
                     let n = state.active_draft.wall_count();
-                    let label = if n == 0 { "整圈墙".to_owned() } else { format!("已选 {n} 段") };
+                    let label = if n == 0 { lang::tr("ui.build_designer.whole_wall").to_owned() } else { lang::trf("ui.build_designer.selected_paragraph", &[format_args!("{n}")]) };
                     let height = if hi == lo { lo.to_string() } else { format!("{lo}–{hi}") };
-                    ui.colored_label(PAPER_BORDER, format!("{label}  ·  高 {height} 格"));
-                    for (label, delta) in [("降低", -1), ("升高", 1)] {
+                    ui.colored_label(PAPER_BORDER, lang::trf("ui.build_designer.high_blocks", &[format_args!("{label}"), format_args!("{height}")]));
+                    for (label, delta) in [(lang::tr("ui.build_designer.lower"), -1), (lang::tr("ui.build_designer.raise"), 1)] {
                         //所有选中墙段均已到 1 格最低高度时禁用降低按钮。
                         let button = ui.add_enabled_ui(delta > 0 || hi > 1, |ui| {
                             paper_btn(ui, label, false, Vec2::new(46.0, 24.0))
-                        }).inner.on_disabled_hover_text("至少保留一格墙高");
+                        }).inner.on_disabled_hover_text(lang::tr("ui.build_designer.keep_least_one_wall_high"));
                         if button.clicked() {
                             actions.change_wall_height = delta;
                             actions.sfx.push(crate::audio::SfxKind::BuildDrag);
                         }
                     }
-                    ui.add(egui::Label::new(if n > 0 { "拖箭头调高，双击选整圈" } else { "带动上层和屋顶" }).truncate());
+                    ui.add(egui::Label::new(if n > 0 { lang::tr("ui.build_designer.pull_arrow_up_double_click") } else { lang::tr("ui.build_designer.push_top_floor_roof") }).truncate());
                 }
                 ToolMode::BuildCustomRoom | ToolMode::BuildCustomWall => {
-                    ui.colored_label(PAPER_BORDER, "墙高");
+                    ui.colored_label(PAPER_BORDER, lang::tr("ui.build_designer.wall_high"));
                     for h in assets.building.wall_heights {
-                        if paper_btn(ui, &format!("{h}格"), state.custom_build.wall_height == h, Vec2::new(38.0, 24.0)).clicked() {
+                        if paper_btn(ui, &lang::trf("ui.build_designer.blocks", &[format_args!("{h}")]), state.custom_build.wall_height == h, Vec2::new(38.0, 24.0)).clicked() {
                             state.custom_build.wall_height = h;
                             actions.sfx.push(crate::audio::SfxKind::BuildButton);
                         }
@@ -78,25 +79,25 @@ pub(super) fn draw(
                     use sh_assets::building_template::stairs::StairStyle;
                     let shape = stairs.unwrap();
                     let mut hollow = shape.style == StairStyle::Free;
-                    if crate::ui_game_skin::checkbox(ui, tex, assets, "镂空", &mut hollow).changed() {
+                    if crate::ui_game_skin::checkbox(ui, tex, assets, lang::tr("ui.build_designer.quizumi"), &mut hollow).changed() {
                         actions.hollow_stairs = Some(hollow);
                         actions.sfx.push(crate::audio::SfxKind::BuildCheckbox);
                     }
                     ui.separator();
                     let height = shape.depth().min(shape.height + 1);
                     let width = (shape.max - shape.min).element_sum() - shape.depth();
-                    ui.colored_label(PAPER_BORDER, format!("宽 {width} 格  ·  深 {} 格  ·  高 {height} 格", shape.depth()));
-                    ui.add(egui::Label::new("蓝箭头调高，紫箭头伸缩").truncate());
+                    ui.colored_label(PAPER_BORDER, lang::trf("ui.build_designer.kwang_blocks_deep_blocks_high", &[format_args!("{width}"), format_args!("{}", shape.depth()), format_args!("{height}")]));
+                    ui.add(egui::Label::new(lang::tr("ui.build_designer.blue_arrows_up_purple_arrows")).truncate());
                 }
                 ToolMode::BuildStairs => {
-                    if crate::ui_game_skin::checkbox(ui, tex, assets, "镂空", &mut state.active_draft.stairs_hollow).changed() {
+                    if crate::ui_game_skin::checkbox(ui, tex, assets, lang::tr("ui.build_designer.quizumi"), &mut state.active_draft.stairs_hollow).changed() {
                         actions.sfx.push(crate::audio::SfxKind::BuildCheckbox);
                     }
                     ui.separator();
-                    ui.add(egui::Label::new(format!("墙侧自动定高，{}", layout.settings.rotation_hint())).truncate());
+                    ui.add(egui::Label::new(lang::trf("ui.build_designer.wall_will_raised_automatically", &[format_args!("{}", layout.settings.rotation_hint())])).truncate());
                 }
                 ToolMode::BuildPortal => {
-                    let (choices, indices) = portals.expect("门窗工具需要当前城镇的配件目录");
+                    let (choices, indices) = portals.expect_text("ui.build_designer.door_window_tools_require_catalogue");
                     let draft = &state.active_draft;
                     let cur_name = assets.catalog.get(&draft.portal_uri)
                         .map_or(draft.portal_uri.as_str(), |entry| entry.display_name.as_str());
@@ -112,9 +113,9 @@ pub(super) fn draw(
                         let selected = state.active_draft.portal_uri == item.uri
                             && choice.is_some_and(|q| q.filter(|v| *v > 1) == quality);
                         let button = ui.add_enabled_ui(choice.is_some(), |ui| {
-                            paper_btn(ui, if i == 0 { "常用门" } else { "常用窗" }, selected, Vec2::new(62.0, 24.0))
+                            paper_btn(ui, if i == 0 { lang::tr("ui.build_designer.common_door") } else { lang::tr("ui.build_designer.common_windows") }, selected, Vec2::new(62.0, 24.0))
                         }).inner.on_hover_text(&item.display_name).on_disabled_hover_text(
-                            format!("{} · 本城没有成品或能够制作它的工匠", item.display_name));
+                            lang::trf("ui.build_designer.finished_products_craftsmen_town_who", &[format_args!("{}", item.display_name)]));
                         if button.clicked() && let Some(quality) = choice {
                             drawers::pick_portal(state, i as u8, item, quality);
                             actions.sfx.push(crate::audio::SfxKind::BuildButton);
@@ -123,7 +124,7 @@ pub(super) fn draw(
                     let tab = state.active_draft.portal_tab;
                     let drawer = BuildDrawer::Fixtures(tab);
                     let open = state.custom_build.drawers.contains(&drawer);
-                    let text = if tab == 0 { "门列表" } else { "窗列表" };
+                    let text = if tab == 0 { lang::tr("ui.build_designer.door_list") } else { lang::tr("ui.build_designer.window_list") };
                     if paper_btn(ui, text, open, Vec2::new(74.0, 24.0)).clicked() {
                         if open { state.custom_build.close_drawer(drawer); }
                         else { state.custom_build.open_drawer(drawer); }
@@ -137,9 +138,9 @@ pub(super) fn draw(
             ui.horizontal(|ui| {
                 let cfg = &mut state.custom_build;
                 for (label, value, tip) in [
-                    ("扩建", &mut cfg.fuse_room, "与接触的同层房间合并并去掉隔墙"),
-                    ("自动封顶", &mut cfg.with_roof, "在新房间上方生成屋顶"),
-                    ("自动开正门", &mut cfg.with_door, "为新房间放置正门"),
+                    (lang::tr("ui.build_designer.extension"), &mut cfg.fuse_room, lang::tr("ui.build_designer.combining_contact_room_removing_wall")),
+                    (lang::tr("ui.build_designer.autocap"), &mut cfg.with_roof, lang::tr("ui.build_designer.roof_above_new_room")),
+                    (lang::tr("ui.build_designer.open_main_door_automatically"), &mut cfg.with_door, lang::tr("ui.build_designer.place_front_door_new_room")),
                 ] {
                     if crate::ui_game_skin::checkbox(ui, tex, assets, label, value).on_hover_text(tip).changed() {
                         actions.sfx.push(crate::audio::SfxKind::BuildCheckbox);

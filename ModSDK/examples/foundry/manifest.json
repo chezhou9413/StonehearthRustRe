@@ -1,8 +1,8 @@
 {
   "info": {
     "namespace": "foundry",
-    "name": "山谷铸造坊",
-    "description": "模组开发示例。增加一座使用煤块的坩埚、木炭配方和可选的山谷群系。",
+    "name": "i18n(foundry:info.name)",
+    "description": "i18n(foundry:info.description)",
     "version": 1,
     "dependencies": ["sh_core"]
   },

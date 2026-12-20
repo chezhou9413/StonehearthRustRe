@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 
 const CELL_SHIFT: i32 = 3;
@@ -90,7 +91,7 @@ impl SpatialLayer {
     pub(crate) fn remove(&mut self, id: usize, x: i32, z: i32) {
         let bucket = self.bucket_at(x, z);
         let entries = &mut self.buckets[bucket];
-        let slot = entries.iter().position(|&entry| entry == id).expect("待移除的采集点必须已登记");
+        let slot = entries.iter().position(|&entry| entry == id).expect_text("sim.nav.collection_points_removed_must_registered");
         entries.swap_remove(slot);
         if entries.is_empty() { self.occupied.retain(|&b| b != bucket); }
     }

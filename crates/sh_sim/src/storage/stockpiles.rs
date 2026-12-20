@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use crate::entity::HaulSource;
 use crate::resources::{StockpileFilter, StockpileSlot, StockpileZone};
 use crate::GameWorld;
@@ -56,7 +57,7 @@ impl GameWorld {
         let filter = StockpileFilter::default();
         let number = self.stockpile_zones.len() + 1;
         self.stockpile_zones.push(StockpileZone {
-            owner, id: zone_id, name: format!("仓储堆场 #{number}"), filter,
+            owner, id: zone_id, name: lang::trf("sim.storage.stockpile", &[format_args!("{number}")]), filter,
         });
         for z in a.y.min(b.y)..=a.y.max(b.y) {
             for x in a.x.min(b.x)..=a.x.max(b.x) {
@@ -79,7 +80,7 @@ impl GameWorld {
         let Some(&si) = self.stockpile_lookup.get(&d.cell) else { return false };
         let slot = &self.stockpile_slots[si];
         if slot.occupied_by.is_some() { return false; }
-        let zone = self.stockpile_zones.iter().find(|z| z.id == slot.zone_id).expect("货位必须属于已登记的堆场");
+        let zone = self.stockpile_zones.iter().find(|z| z.id == slot.zone_id).expect_text("sim.storage.cargo_must_belong_registered_dump");
         if zone.owner != self.drop_owner(d) || !zone.filter.accepts(d.kind, &self.resources) { return false; }
         let slot = &mut self.stockpile_slots[si];
         slot.occupied_by = Some(d.id);

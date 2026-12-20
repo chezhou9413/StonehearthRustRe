@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{GOLD, skin};
 use crate::ui_assets::UiTextures;
 use egui::{Align2, Color32, Label, RichText, Sense, TextWrapMode, Ui, Vec2};
@@ -52,9 +53,9 @@ fn draw_blessing(
             }
             if let Some(minutes) = next_minutes {
                 let wait = if minutes == 0 {
-                    "下次周期效果：即将生效".to_owned()
+                    lang::tr("ui.hud.next_cycle_effects_coming_force").to_owned()
                 } else {
-                    format!("下次周期效果：{minutes} 分钟后")
+                    lang::trf("ui.hud.next_periodic_effects_minute", &[format_args!("{minutes}")])
                 };
                 ui.add(Label::new(RichText::new(wait).size(14.0).color(MUTED)).wrap());
             }
@@ -85,15 +86,15 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         bonus(ui, tex, assets, spec.icon_path, spec.name, &desc);
         let worth = world.immigration_bonus(owner);
         if path == 0 && let Some(day) = town.cheer_day {
-            draw_blessing(ui, tex, assets, world, day, Some("今日祝福"), world.cheer_next_minutes(owner));
-            ui.colored_label(GOLD, format!("移民审核净值 +{worth}"));
+            draw_blessing(ui, tex, assets, world, day, Some(lang::tr("ui.hud.today_s_blessing")), world.cheer_next_minutes(owner));
+            ui.colored_label(GOLD, lang::trf("ui.hud.net_value_immigration_audits_2", &[format_args!("{worth}")]));
         } else {
             let effect = match path {
-                0 => "清晨六点获得祝福".to_owned(),
-                1 => format!("按当前金币计算的日息 {} 金", (world.shop_gold(owner) / 20).min(300)),
-                _ => format!("荣耀等级 {}", city.glory_level),
+                0 => lang::tr("ui.hud.blessed_m").to_owned(),
+                1 => lang::trf("ui.hud.daily_interest_current_gold_coins", &[format_args!("{}", (world.shop_gold(owner) / 20).min(300))]),
+                _ => lang::trf("ui.hud.honour_level", &[format_args!("{}", city.glory_level)]),
             };
-            ui.colored_label(GOLD, format!("{effect}  ·  移民审核净值 +{worth}"));
+            ui.colored_label(GOLD, lang::trf("ui.hud.net_value_immigration_audits", &[format_args!("{effect}"), format_args!("{worth}")]));
         }
         ui.add_space(10.0);
     }
@@ -118,6 +119,6 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         bonus(ui, tex, assets, "stonehearth/data/buffs/mood/jubilant/jubilant.png",
             &t(&format!("{key}.name")), &t(&format!("{key}.description")));
     } else if !has_banner && city.tier2_hearth.is_none() {
-        ui.label("城镇安营后，旗帜提供的加成会显示在这里。");
+        ui.label(lang::tr("ui.hud.when_town_set_up_increase"));
     }
 }

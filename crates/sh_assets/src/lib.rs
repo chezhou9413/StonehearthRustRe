@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 pub mod building_template;
 pub mod catalog;
 pub mod color_map;
@@ -78,31 +79,31 @@ impl AssetDatabase {
         let mut progress = Progress::new(&mut headless);
         let (db, locales) = Self::load(paths, language, None, None, &mut progress)?;
         locales.commit();
-        progress.stage(100, "服务端内容加载完成");
+        progress.stage(100, lang::tr("assets.lib.service_content_loaded_complete"));
         Ok(db)
     }
 
     //先在独立目录内完成解析和绑定，调用者确认可切换后才提交词典。
     pub fn load(paths: &AssetPaths, language: &str, cfg: Option<&ModConfig>, base: Option<BasePack>,
         progress: &mut Progress) -> Result<(Self, i18n::LocaleUpdate)> {
-        progress.stage(2, "读取模组配置");
+        progress.stage(2, lang::tr("assets.lib.reading_mod_configuration"));
         let saved;
         let cfg = match cfg {
             Some(draft) => draft,
             None => { saved = ModConfig::load(&paths.root)?; &saved }
         };
-        progress.stage(3, "扫描本体与玩家模组");
+        progress.stage(3, lang::tr("assets.lib.scanning_core_content_player_mods"));
         let base = match base { Some(base) => base, None => BasePack::open(paths)? };
         let discovered_mods = mod_manager::discover_extensions(paths, base.manifest)?;
-        progress.stage(5, "检查依赖、冲突和加载顺序");
+        progress.stage(5, lang::tr("assets.lib.checking_dependencies_conflicts_load_order"));
         let mut mod_config = reconcile_config(&discovered_mods, cfg);
         for id in &cfg.active_order {
             if !mod_config.active_order.iter().any(|m| m.eq_ignore_ascii_case(id)) {
-                return Err(error::AssetError::Definition(format!("找不到已启用的模组 {id}，请检查模组目录或重新选择模组。")));
+                return Err(error::AssetError::Definition(lang::trf("assets.lib.unable_find_enabled_mod_check", &[format_args!("{id}")])));
             }
         }
         let (order, issues) = mod_manager::auto_sort_active_order(&discovered_mods, &mod_config.active_order);
-        if !issues.is_empty() { return Err(error::AssetError::Definition(issues.join("，"))); }
+        if !issues.is_empty() { return Err(error::AssetError::Definition(issues.join(lang::tr("ui.common.clause_separator")))); }
         mod_config.active_order = order;
         let mut mod_issues = validate_load_order(&discovered_mods, &mod_config.active_order);
         for issue in &mod_issues {
@@ -114,37 +115,37 @@ impl AssetDatabase {
         if let Some(issue) = mod_issues.iter().find(|i| i.severity == crate::mod_manager::ModIssueSeverity::Error) {
             return Err(error::AssetError::Definition(issue.message.clone()));
         }
-        progress.stage(7, "核对源码补丁与构建标识");
+        progress.stage(7, lang::tr("assets.lib.checking_source_patches_build_id"));
         native::source::check_build(&discovered_mods, &mod_config, &mut mod_issues)?;
         let vfs = Arc::new(ModVfs::open_ordered(paths, &discovered_mods, &mod_config.active_order, base.pack, progress)?);
         let mut registry = ModRegistry::build(&vfs, progress)?;
         let native = Arc::new(native::NativeMods::load(&vfs, &mut registry, &mod_config, progress)?);
-        progress.stage(35, format!("加载语言 · {language}"));
-        let locales = i18n::prepare(paths, &vfs, &registry, language)?;
-        progress.stage(39, "地形配色与材质");
+        progress.stage(35, lang::trf("assets.lib.loading_language", &[format_args!("{language}")]));
+        let locales = i18n::prepare(paths, &vfs, &registry, &discovered_mods, language)?;
+        progress.stage(39, lang::tr("assets.lib.terrain_palettes_materials"));
         let biomes = biomes::load(&vfs, &registry)?;
         let mut materials = MaterialRegistry::load(&vfs, &registry);
-        progress.stage(43, "物品、资源与配方");
+        progress.stage(43, lang::tr("assets.lib.items_resources_recipes"));
         let mut resources_raw = ResourceCatalog::load_with_materials(&vfs, &registry, &mut materials)?;
         resources_raw.native = native;
         resources_raw.biomes = biomes;
         resources_raw.map_options = map_options::load(&vfs, &registry)?;
         resources_raw.creatures = registry.definition(&vfs, "sh_core:creature_combat")?;
         if resources_raw.creatures.spawn_chance.is_some_and(|m| m.iter().any(|v| !v.is_finite() || *v < 0.0)) {
-            return Err(crate::error::AssetError::Definition("遭遇概率倍率必须为有限的非负数".into()));
+            return Err(crate::error::AssetError::Definition(lang::tr("assets.lib.probability_encounter_must_limited_negative").into()));
         }
         resources_raw.fuels = fuel::load(&vfs, &registry, &resources_raw, &materials)?;
         resources_raw.active_mods = mod_config.versions(&discovered_mods);
-        progress.stage(51, "剧情事件与建筑模板");
+        progress.stage(51, lang::tr("assets.lib.story_events_building_templates"));
         resources_raw.settlement_events = settlement_events::load(&vfs, &registry)?;
         for node in &resources_raw.settlement_events {
             if let settlement_events::EventAction::Native { handler } = &node.action
                 && !resources_raw.native.hooks(native::Point::Story).iter().any(|h| h.def.id == *handler) {
-                return Err(error::AssetError::InvalidEvent(format!("{} 缺少剧情处理器 {handler}", node.id)));
+                return Err(error::AssetError::InvalidEvent(lang::trf("assets.lib.lack_feature_processor", &[format_args!("{}", node.id), format_args!("{handler}")])));
             }
         }
         let building_monitor = registry.definition(&vfs, "sh_core:building_monitor")?;
-        progress.stage(58, "作物、掉落与事件规则");
+        progress.stage(58, lang::tr("assets.lib.crops_loot_event_rules"));
         let constants = vanilla::constants::VanillaConstants::load(&vfs, &registry, &resources_raw)?;
         let treasure = vanilla::treasure::TreasureRules::load(&vfs, &registry, &resources_raw)?;
         let reader = vanilla::treasure::TableReader {
@@ -156,21 +157,21 @@ impl AssetDatabase {
         resources_raw.activities = activities::load(&vfs, &registry, &resources_raw)?;
         resources_raw.titles = titles::load(&vfs, &registry)?;
         for uri in resources_raw.activities.piles.keys() {
-            let id = resources_raw.find(uri).expect("资源堆已校验");
+            let id = resources_raw.find(uri).expect_text("assets.lib.resource_stack_verified");
             resources_raw.items[id.0 as usize].tracked_object = true;
         }
         resources_raw.event_rules = event_rules::load(&vfs, &registry, &resources_raw, &crops, &mut mod_issues);
-        progress.stage(63, "职业、战斗与世界规则");
+        progress.stage(63, lang::tr("assets.lib.jobs_combat_world_rules"));
         let vanilla = Arc::new(VanillaData::load(&vfs, &registry, &resources_raw, &crops, materials, constants, treasure)?);
         if let Some(defs) = &crops.planters
             && !vanilla.jobs.by_kingdom.iter().any(|jobs| jobs.get(&defs.job).is_some_and(|j| j.is_crafter))
         {
-            return Err(error::AssetError::Definition(format!("栽培容器需要有效的制作职业 {}", defs.job)));
+            return Err(error::AssetError::Definition(lang::trf("assets.lib.planting_containers_requires_effective_manufactu", &[format_args!("{}", defs.job)])));
         }
         let biome_palettes = load_all_biome_palettes(&vfs, &registry, &resources_raw.biomes, &vanilla.landmarks.minerals)?;
         let brushes = BrushCatalog::load(&vfs, &registry, &vanilla.construction.rules)?;
         let mut building_templates = load_all_preset_templates(&vfs, &registry, &brushes);
-        progress.stage(70, "工作、组件、技能与派工");
+        progress.stage(70, lang::tr("assets.lib.tasks_components_skills_work_assignments"));
         resources_raw.mod_work = native::WorkPlan::compile(&resources_raw, &vanilla)?;
         vanilla::items::SiegeGizmoSpec::bind_reloads(&mut resources_raw)?;
         resources_raw.habitats = habitats::load(&vfs, &registry, &resources_raw, &vanilla)?;
@@ -186,34 +187,32 @@ impl AssetDatabase {
                 for item in &mut resources_raw.items { item.tracked_object = true; }
                 break;
             }
-            let id = resources_raw.find(&d.subject).expect("组件物品已校验");
+            let id = resources_raw.find(&d.subject).expect_text("assets.lib.component_items_verified");
             resources_raw.items[id.0 as usize].tracked_object = true;
         }
         //已编译生长链的树苗和种子在库存中开放栽种入口。
         for (&id, &species) in &vanilla.landmarks.saplings {
             if vanilla.landmarks.flora[usize::from(species)].node.transplant == Some(id) { continue; }
-            let spec = resources_raw.items[id.0 as usize].meta.furniture.as_mut().expect("植株已检查过放置定义");
+            let spec = resources_raw.items[id.0 as usize].meta.furniture.as_mut().expect_text("assets.lib.plantation_checked_placement_definition");
             spec.hide_placement_ui = false;
             spec.hide_move_ui = true;
             spec.hide_undeploy_ui = true;
         }
         vanilla::geomancy::compile_shapes(&mut resources_raw, &vanilla.landmarks)?;
-        progress.stage(74, "建筑规则与实体目录");
+        progress.stage(74, lang::tr("assets.lib.building_codes_physical_catalogues"));
         let catalog = EntityCatalog::from_resources(&resources_raw);
         let building = gameplay::BuildingRules::load(&vfs, &registry, &brushes, &catalog, &resources_raw)?;
         building_templates.push(building_template::starter_cabin(&brushes, &vfs, &registry, &building));
         resources_raw.vanilla = Some(Arc::clone(&vanilla));
         resources_raw.encounters = encounters::load(&vfs, &registry, &resources_raw)?;
         settlement_events::validate(&resources_raw, &vfs)?;
-        progress.stage(77, "核对定义与联机标识");
+        progress.stage(77, lang::tr("assets.lib.check_definitions_line_identification"));
         resources_raw.definition_stamp = registry.definition_stamp(&vfs, &resources_raw, &building, &brushes, &crops)?;
         let resources = Arc::new(resources_raw);
         log::info!(
-            "资产与模组加载完成：已启用 {}/{} 个模组（诊断问题 {} 项）",
-            mod_config.active_order.len(),
-            discovered_mods.len(),
-            mod_issues.len()
-        );
+            "{}", lang::trf("assets.lib.assets_modules_loaded_enabled_model", &[format_args!("{}", mod_config.active_order.len()),
+                format_args!("{}", discovered_mods.len()),
+                format_args!("{}", mod_issues.len())]));
         let db = Self {
             building,
             building_monitor,

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Pos2, Rect, RichText, Sense, Ui, Vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{Citizen, survival::Preference};
@@ -9,12 +10,12 @@ const GOLD: Color32 = Color32::from_rgb(188, 160, 88);
 
 //按分组顺序绘制偏好，已发现的物品按实体标识降序排在前面。
 pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, c: &Citizen) {
-    ui.label(RichText::new(format!("{}的物品偏好", c.name)).color(GOLD).font(control_font(23.0)));
+    ui.label(RichText::new(lang::trf("ui.character_sheet.object_s_preference", &[format_args!("{}", c.name)])).color(GOLD).font(control_font(23.0)));
     ui.add_space(10.0);
     for (group, name, image, color) in [
-        (Preference::Love, "挚爱", "love", Color32::from_rgb(239, 146, 189)),
-        (Preference::Like, "喜欢", "like", Color32::from_rgb(239, 222, 127)),
-        (Preference::Dislike, "厌恶", "dislike", Color32::from_rgb(129, 147, 203)),
+        (Preference::Love, lang::tr("ui.character_sheet.love"), "love", Color32::from_rgb(239, 146, 189)),
+        (Preference::Like, lang::tr("ui.character_sheet.yeah"), "like", Color32::from_rgb(239, 222, 127)),
+        (Preference::Dislike, lang::tr("ui.character_sheet.disgusting"), "dislike", Color32::from_rgb(129, 147, 203)),
     ] {
         let mut items: Vec<_> = c.preferences.group(group).collect();
         items.sort_by(|a, b| b.map(|id| &assets.resources.get(id).uri).cmp(&a.map(|id| &assets.resources.get(id).uri)));
@@ -35,15 +36,15 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, c:
                 if let Some(icon) = tex.subject_icon(ui.ctx(), assets, def.icon_path.as_deref().unwrap_or(&def.qb_path)) {
                     paint_icon_contain(ui.painter(), rect.shrink(4.0), &icon, Color32::WHITE);
                 }
-                format!("{}\n美观值 {:+.1}", def.display_name, def.meta.appeal)
+                lang::trf("ui.character_sheet.appearances", &[format_args!("{}", def.display_name), format_args!("{:+.1}", def.meta.appeal)])
             } else {
-                "尚未发现".to_string()
+                lang::tr("ui.character_sheet.yet_discovered").to_string()
             };
             ui.interact(rect, ui.id().with((image, idx)), Sense::hover()).on_hover_text(tooltip);
         }
     }
     ui.add_space(15.0);
-    ui.label(RichText::new("周围环境与当前美观感受").color(GOLD).font(control_font(19.0)));
+    ui.label(RichText::new(lang::tr("ui.character_sheet.surrounding_environment_current_aesthetic_experi")).color(GOLD).font(control_font(19.0)));
     appeal_bar(ui, tex, assets, c.last_appeal_score, c.preferences.effective_appeal);
 }
 
@@ -57,8 +58,8 @@ fn appeal_bar(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, target:
     let mut left = bar.left();
     ui.painter().rect_filled(bar.expand(2.0), 0.0, Color32::BLACK);
     for (end, label, color) in [
-        (-5.0, "糟透了", negative), (-1.0, "难看", negative), (2.0, "一般", Color32::from_gray(148)),
-        (4.0, "悦目", positive), (6.0, "美丽", positive), (10.0, "令人惊叹", positive), (18.0, "叹为观止", positive),
+        (-5.0, lang::tr("ui.character_sheet.awful"), negative), (-1.0, lang::tr("ui.character_sheet.ugly"), negative), (2.0, lang::tr("ui.character_sheet.general"), Color32::from_gray(148)),
+        (4.0, lang::tr("ui.character_sheet.nice_meet"), positive), (6.0, lang::tr("ui.character_sheet.beautiful"), positive), (10.0, lang::tr("ui.character_sheet.stunning"), positive), (18.0, lang::tr("ui.character_sheet.breathtaking"), positive),
     ] {
         let right = x(end);
         let rect = Rect::from_min_max(Pos2::new(left, bar.top()), Pos2::new(right, bar.bottom()));
@@ -67,8 +68,8 @@ fn appeal_bar(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, target:
         left = right;
     }
     for (value, path, dir, hint) in [
-        (target, "target", -1.0, "附近摆设的美观值，会随居民移动而变化。"),
-        (current, "effective", 1.0, "居民现在的感受，随时间逐渐接近周围环境的美观值。"),
+        (target, "target", -1.0, lang::tr("ui.character_sheet.beauty_surroundings_changes_population_moves")),
+        (current, "effective", 1.0, lang::tr("ui.character_sheet.way_people_feel_now_s")),
     ] {
         let anchor = Pos2::new(x(value), bar.center().y);
         let marker = Rect::from_center_size(anchor + Vec2::new(0.0, dir * 19.0), Vec2::new(38.0, 19.0));

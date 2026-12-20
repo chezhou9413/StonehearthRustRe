@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{CraftDelivery, orders};
 use crate::scheduler::{drop_carried_for, interrupt_citizen_task};
 use crate::{AnimState, Citizen, CitizenTask, GameWorld, JobId, ResourceCatalog, ResourceId};
@@ -93,9 +94,9 @@ impl CraftHandling {
     //居民信息框显示正在操作的具体物品。
     pub(crate) fn status(self, resources: &ResourceCatalog) -> String {
         let verb = match self.step {
-            Step::Gather => "拾取原料",
-            Step::Lay => "放下原料",
-            Step::Take { .. } => "收取成品",
+            Step::Gather => lang::tr("sim.work_supplies.collecting_raw_materials"),
+            Step::Lay => lang::tr("sim.work_supplies.drop_raw_materials"),
+            Step::Take { .. } => lang::tr("sim.work_supplies.collection_finished_products"),
         };
         format!("{verb}　{}", resources.get(self.kind).display_name)
     }

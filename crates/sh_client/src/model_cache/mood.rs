@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::{collections::HashMap, sync::Arc};
 
 use sh_assets::{AssetDatabase, rig::RigAnimation};
@@ -36,13 +37,13 @@ impl Variants {
                     let path = format!("{base}/effects/{effect}.json");
                     let def = read(&path)?;
                     let file = def["tracks"]["animation"]["animation"].as_str()
-                        .ok_or_else(|| format!("心情动作 {path} 未指定动画"))?;
+                        .ok_or_else(|| lang::trf("client.model_cache.intense_action_animation_specified", &[format_args!("{path}")]))?;
                     if file == "run.json" && matches!(key, "run" | "combat_run") { continue; }
                     let clip = match clips.entry(file.to_owned()) {
                         std::collections::hash_map::Entry::Occupied(slot) => Arc::clone(slot.get()),
                         std::collections::hash_map::Entry::Vacant(slot) => {
                             let animation = assets.load_animation(file, &format!("{base}/{folder}/{file}"))
-                                .map_err(|e| format!("无法加载心情动作 {path}，{e}"))?;
+                                .map_err(|e| lang::trf("client.model_cache.cannot_load_mood_action", &[format_args!("{path}"), format_args!("{e}")]))?;
                             Arc::clone(slot.insert(Arc::new(animation)))
                         }
                     };
@@ -50,7 +51,7 @@ impl Variants {
                 }
             }
             bank.swim = Some(assets.load_animation("idle_swim", &format!("{base}/{folder}/idle_swim.json"))
-                .map_err(|e| format!("无法加载水中待机动作，{e}"))?);
+                .map_err(|e| lang::trf("client.model_cache.i_t_load_water_manoeuvre", &[format_args!("{e}")]))?);
         }
         Ok(banks)
     }
@@ -63,7 +64,7 @@ impl Variants {
         for (id, def) in rules.conditions.iter().enumerate().filter(|(_, d)| d.appearance.is_some()) {
             let source = read(&def.uri)?;
             let Some(posture) = source["set_posture"].as_str() else { continue };
-            let (namespace, _) = def.uri.split_once(':').ok_or_else(|| format!("姿态来源缺少命名空间 {}", def.uri))?;
+            let (namespace, _) = def.uri.split_once(':').ok_or_else(|| lang::trf("client.model_cache.posture_source_lacks_naming_space", &[format_args!("{}", def.uri)]))?;
             let path = format!("{namespace}/data/rigs/entities/{rig}");
             let mapping = format!("{path}/postures.json");
             if !assets.vfs.contains_file(&mapping) { continue; }
@@ -79,7 +80,7 @@ impl Variants {
                 let uri = if assets.vfs.contains_file(&local) { local } else { format!("{base}/effects/{effect}.json") };
                 let doc = read(&uri)?;
                 let track = &doc["tracks"]["animation"];
-                let file = track["animation"].as_str().ok_or_else(|| format!("姿态动作 {uri} 未指定动画"))?;
+                let file = track["animation"].as_str().ok_or_else(|| lang::trf("client.model_cache.posture_actions_animation_specified", &[format_args!("{uri}")]))?;
                 let mut clip = assets.load_animation(file, &format!("{base}/{folder}/{file}")).map_err(|e| e.to_string())?;
                 clip.fps *= track["speed"].as_f64().unwrap_or(1.0) as f32;
                 self.postures.insert((id, state), (clip, track["loop"] == true));

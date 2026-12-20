@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::Ui;
 use sh_sim::{Citizen, CitizenTask, DeliveryLocation, FarmPlotCell, FarmPlotState, FarmWorkKind, GameWorld, ResourceId};
 
@@ -48,7 +49,7 @@ pub(super) fn product(world: &GameWorld, c: &Citizen) -> Option<ResourceId> {
 //活动栏区分收获与清理枯株。
 pub(super) fn label(world: &GameWorld, c: &Citizen) -> String {
     if plot(world, c).is_some_and(|p| matches!(p.state, FarmPlotState::Withered { .. })) {
-        return if c.path.is_empty() { "正在清理枯株" } else { "前往清理枯株" }.to_owned();
+        return if c.path.is_empty() { lang::tr("ui.hud.clearing_dead_strain") } else { lang::tr("ui.hud.go_clean_dead_plant") }.to_owned();
     }
     c.status_text(&world.resources)
 }
@@ -58,33 +59,35 @@ pub(super) fn describe(ui: &mut Ui, world: &GameWorld, c: &Citizen, text: &str, 
     ui.strong(text);
     if let Some(p) = progress && let CitizenTask::FarmWork { kind, elapsed, .. } = c.task {
         let total = world.resources.farming.duration(kind == FarmWorkKind::Harvest);
-        ui.label(format!("当前动作 {:.0}%（{:.1}/{:.1} 秒）", p * 100.0, elapsed.min(total), total));
+        ui.label(lang::trf("ui.hud.current_action_s", &[format_args!("{:.0}", p * 100.0),
+                            format_args!("{:.1}", elapsed.min(total)),
+                            format_args!("{:.1}", total)]));
     }
     if let Some(p) = plot(world, c)
         && let Some(zone) = world.farm_zones.iter().find(|z| z.id == p.zone_id) {
         if let Some(def) = crop(world, c, p) {
             ui.label(format!("{} · {}", zone.name, def.display_name));
             if let Some(next) = zone.crop.filter(|&id| id != def.id) {
-                ui.weak(format!("下一茬种植{}", world.crops.get(next).display_name));
+                ui.weak(lang::trf("ui.hud.next_planting", &[format_args!("{}", world.crops.get(next).display_name)]));
             }
         } else { ui.label(&zone.name); }
     }
     if let Some(id) = c.carrying {
         let item = world.resources.get(id);
-        ui.label(format!("{} · 已收集 {} 个", item.display_name, c.carrying_food.harvest_stacks));
-        if item.meta.food.is_some() { ui.label(format!("可供 {} 份餐食", c.carrying_food.portions)); }
+        ui.label(lang::trf("ui.hud.collected_items", &[format_args!("{}", item.display_name), format_args!("{}", c.carrying_food.harvest_stacks)]));
+        if item.meta.food.is_some() { ui.label(lang::trf("ui.hud.available_meal", &[format_args!("{}", c.carrying_food.portions)])); }
     }
 }
 
 //定位时复核最新的田格或仓位，避免跳到已经撤销的目标。
 pub(super) fn destination(world: &GameWorld, c: &Citizen) -> Option<(glam::Vec3, Option<SelectedTarget>, &'static str)> {
     if let Some(p) = plot(world, c) {
-        return Some((p.world_center(), Some(SelectedTarget::FarmZone(p.zone_id)), "点击定位并选中农田"));
+        return Some((p.world_center(), Some(SelectedTarget::FarmZone(p.zone_id)), lang::tr("ui.hud.click_locate_select_fields")));
     }
     let (pos, location) = world.delivery_location(c)?;
     Some(match location {
-        DeliveryLocation::Cabinet(id) => (pos, Some(SelectedTarget::Furniture(id)), "点击查看收货箱柜"),
-        DeliveryLocation::Stockpile(id) => (pos, Some(SelectedTarget::StockpileZone(id)), "点击查看收货堆场"),
-        DeliveryLocation::Ground => (pos, None, "点击定位卸货点"),
+        DeliveryLocation::Cabinet(id) => (pos, Some(SelectedTarget::Furniture(id)), lang::tr("ui.hud.click_view_container")),
+        DeliveryLocation::Stockpile(id) => (pos, Some(SelectedTarget::StockpileZone(id)), lang::tr("ui.hud.click_see_receiving_yard")),
+        DeliveryLocation::Ground => (pos, None, lang::tr("ui.hud.click_locate_drop_point")),
     })
 }

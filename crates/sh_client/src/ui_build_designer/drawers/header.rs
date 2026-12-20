@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 
 //固定在格子上方的配件检索、当前物品定位和窗口控制。
@@ -6,7 +7,7 @@ pub(super) fn draw(
     tab_idx: u8, tab: &sh_assets::gameplay::FixtureTab, choices: &FixtureChoices, draft: &stock::DraftStock,
     active: Option<sh_sim::ResourceId>, quality: Option<u8>,
 ) -> (egui::Id, Option<results::Step>, bool) {
-    let title = tab.title.as_str();
+    let title = lang::label(&tab.title);
     let (header, _) = ui.allocate_exact_size(vec2(ui.available_width(), SEARCH_HEIGHT), Sense::hover());
     let close = header.with_min_x(header.right() - 28.0);
     let expanded = state.custom_build.expanded_drawer == Some(BuildDrawer::Fixtures(tab_idx));
@@ -38,27 +39,27 @@ pub(super) fn draw(
         actions.clicked_ui = true;
         actions.sfx.push(crate::audio::SfxKind::BuildButton);
     }
-    let hint = if search.width() < 152.0 { "搜索" } else if search.width() < 228.0 { "名称/品质" } else { "名称、品质、可再放或需补" };
+    let hint = if search.width() < 152.0 { lang::tr("ui.build_designer.search") } else if search.width() < 228.0 { lang::tr("ui.build_designer.name_quality") } else { lang::tr("ui.build_designer.name_quality_re_placeable_need") };
     let (search_id, step) = crate::ui_build_templates::paper_search(ui, tex, assets, search, query, hint,
         "stonehearth/ui/game/modes/build_mode/building_designer_3/fixture_list/images/search_icon.png",
         BuildDrawer::Fixtures(tab_idx));
     skin::region(ui, stock_btn, |ui| {
-        let tip = if *stock_only { "显示全部，包括可制作的配件" } else { "仅显示本城有实物的配件。搜索“可再放”可排除草图已用完的物品" };
-        if paper_btn(ui, "仅库存", *stock_only, stock_btn.size()).on_hover_text(tip).clicked() {
+        let tip = if *stock_only { lang::tr("ui.build_designer.show_all_them_including_spare") } else { lang::tr("ui.build_designer.only_physical_accessories_shown_city") };
+        if paper_btn(ui, lang::tr("ui.build_designer.inventory_only"), *stock_only, stock_btn.size()).on_hover_text(tip).clicked() {
             *stock_only = !*stock_only;
             actions.sfx.push(crate::audio::SfxKind::BuildButton);
         }
     });
     if !expanded {
         skin::region(ui, expand, |ui| {
-            if paper_btn(ui, "放大", false, expand.size()).on_hover_text("放大浏览配件列表").clicked() {
+            if paper_btn(ui, lang::tr("ui.build_designer.zoom"), false, expand.size()).on_hover_text(lang::tr("ui.build_designer.zoom_browsing_accessories_list")).clicked() {
                 state.custom_build.expanded_drawer = Some(BuildDrawer::Fixtures(tab_idx));
                 actions.sfx.push(crate::audio::SfxKind::BuildButton);
                 actions.clicked_ui = true;
             }
         });
         skin::region(ui, close, |ui| {
-            if paper_btn(ui, "×", false, close.size()).on_hover_text("关闭配件列表").clicked() {
+            if paper_btn(ui, "×", false, close.size()).on_hover_text(lang::tr("ui.build_designer.close_accessories_list")).clicked() {
                 let drawer = BuildDrawer::Fixtures(tab_idx);
                 state.custom_build.close_drawer(drawer);
                 actions.sfx.push(drawer.sound());

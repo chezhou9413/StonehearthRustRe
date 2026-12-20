@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::Vec3;
 use super::tentacle::{Target, Tentacle};
 use super::HOUR;
@@ -18,7 +19,7 @@ impl GameWorld {
                 let Some(pos) = self.titan_ground(owner, 60.0, 180.0) else { return };
                 let count = 2 + (self.next_rand_u32() % 2) as usize;
                 self.spawn_town_squad(Some(owner), pos, &[MonsterKind::CorruptHearthling, MonsterKind::CorruptWolf], count);
-                self.titan_alert(Some(owner), "腐化军团突袭".into(), "腐化居民和狼正在逼近。消灭它们也能削弱泰坦。".into(), Vec3::from_array(pos));
+                self.titan_alert(Some(owner), "i18n(sim.campaigns_titan.corps_decays)".into(), "i18n(sim.campaigns_titan.corruption_population_wolf_approaching_they)".into(), Vec3::from_array(pos));
             }
         }
     }
@@ -26,7 +27,7 @@ impl GameWorld {
     //触手可被常规作战命令选中，但不会离开目标追击居民。
     fn spawn_tentacle(&mut self, owner: u8, kind: MonsterKind, pos: Vec3, yaw: f32, target: Target, target_name: String) {
         let unit = self.alloc_entity_id();
-        let rules = &self.resources.vanilla.as_ref().expect("触手需要战役数据").tentacles;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.campaigns_titan.touching_requires_battle_data").tentacles;
         let health = match target {
             Target::Citizen(_) => rules.trap.health,
             Target::Building(_) | Target::LostBuilding => rules.siege.health,
@@ -48,7 +49,7 @@ impl GameWorld {
 
     //按到营火距离的平方抽选非战斗居民，先释放手上的物料和任务锁。
     fn snare_citizen(&mut self, owner: u8) {
-        let data = self.resources.vanilla.clone().expect("缠绕触手需要战役数据");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_titan.entangled_tentacles_require_battle_data");
         let rules = &data.tentacles;
         let home = self.player_camp(owner);
         let mut weight = 0.0;
@@ -72,8 +73,7 @@ impl GameWorld {
         self.citizens[ci].set_anim(crate::AnimState::Idle, true);
         let yaw = (self.next_rand_u32() % 4) as f32 * std::f32::consts::FRAC_PI_2;
         self.spawn_tentacle(owner, MonsterKind::SnaringTentacle, pos, yaw, Target::Citizen(id), name.clone());
-        self.titan_alert(Some(owner), format!("{name}被触手缠住了"), format!(
-            "每 {:.0} 游戏分钟损失 {} 点生命。派战士摧毁缠绕触手，解救居民。", rules.tick_hours * 60.0, rules.damage), pos);
+        self.titan_alert(Some(owner), lang::message("sim.campaigns_titan.s_tangled_tentacle", &[format_args!("{name}")]), lang::message("sim.campaigns_titan.every_game_minutes_lost_give", &[format_args!("{:.0}", rules.tick_hours * 60.0), format_args!("{}", rules.damage)]), pos);
     }
 
     //逐株判定枯死，保留耕地、作物选择和未受害植株，取消失效的收获任务。
@@ -90,7 +90,7 @@ impl GameWorld {
             last = Some(self.farm_plots[i].world_center());
         }
         if let Some(pos) = last {
-            self.titan_alert(Some(owner), format!("泰坦疫病使 {count} 株作物枯死"), "农田仍可使用。农夫会按原有种植计划补种。".into(), pos);
+            self.titan_alert(Some(owner), lang::message("sim.campaigns_titan.titan_s_disease_crop_dead", &[format_args!("{count}")]), "i18n(sim.campaigns_titan.farmers_will_able_replant_their)".into(), pos);
         }
     }
 
@@ -102,7 +102,7 @@ impl GameWorld {
         if candidates.is_empty() { return; }
         self.topology.ensure_fresh(&mut self.terrain);
         let (id, name, origin, size) = candidates[(self.next_rand_u32() as usize) % candidates.len()].clone();
-        let data = self.resources.vanilla.clone().expect("攻城触手需要战役数据");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_titan.we_need_battle_data_attack");
         let rules = &data.tentacles;
         let regions: std::collections::HashSet<_> = self.citizens.iter().filter(|c| {
             c.owner == owner && !c.is_incapacitated() && !self.on_expedition(c)
@@ -131,8 +131,7 @@ impl GameWorld {
                         let wall = pos.clamp(origin.as_vec3(), max.as_vec3());
                         let yaw = (wall.x - pos.x).atan2(wall.z - pos.z);
                         self.spawn_tentacle(owner, MonsterKind::BuildingTentacle, pos, yaw, Target::Building(id), name.clone());
-                        self.titan_alert(Some(owner), format!("攻城触手盯上了{name}"), format!(
-                            "{} 个游戏小时后开始砸击，在命中前摧毁触手就能保住建筑。", rules.delay_hours), pos);
+                        self.titan_alert(Some(owner), lang::message("sim.campaigns_titan.we_ve_got_target_our", &[format_args!("{name}")]), lang::message("sim.campaigns_titan.game_starts_hour_destroys_tentacle", &[format_args!("{}", rules.delay_hours)]), pos);
                         return;
                     }
                 }

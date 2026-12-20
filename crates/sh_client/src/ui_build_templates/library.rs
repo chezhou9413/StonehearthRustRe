@@ -1,22 +1,23 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use super::*;
 use crate::ui_build_designer::search::results;
 use sh_sim::JobId;
 
 //按城镇当前的职业与等级计算，查看其他王国的模板时也保留原要求。
 fn restriction(bp: &CompiledBlueprint, world: &GameWorld, owner: u8, tier: u8, same_kingdom: bool) -> Option<String> {
-    if !same_kingdom { return Some(format!("限{}使用", bp.meta.mod_name)); }
+    if !same_kingdom { return Some(lang::trf("ui.build_templates.limit_use", &[format_args!("{}", bp.meta.mod_name)])); }
     let needs_tier = tier < bp.meta.required_city_tier;
     let missing = bp.meta.required_job.as_deref().and_then(|uri| {
         let Some(job) = JobId::by_alias(&world.resources, uri) else {
-            return Some(format!("未登记的职业 {uri}"));
+            return Some(lang::trf("ui.build_templates.unregistered_occupation", &[format_args!("{uri}")]));
         };
         (!world.citizens.iter().any(|c| c.owner == owner && c.job == job)).then(|| job.label().to_owned())
     });
     let level = bp.meta.required_city_tier;
     match (needs_tier, missing) {
-        (true, Some(job)) => Some(format!("需 {level} 级城镇和{job}")),
-        (true, None) => Some(format!("需 {level} 级城镇")),
-        (false, Some(job)) => Some(format!("需要{job}")),
+        (true, Some(job)) => Some(lang::trf("ui.build_templates.yes_level_town_level", &[format_args!("{level}"), format_args!("{job}")])),
+        (true, None) => Some(lang::trf("ui.build_templates.yes_level_towns", &[format_args!("{level}")])),
+        (false, Some(job)) => Some(lang::trf("ui.build_templates.yes", &[format_args!("{job}")])),
         (false, None) => None,
     }
 }
@@ -92,7 +93,7 @@ pub(crate) fn draw_template_list_panel(
     stock: &MaterialStock,
 ) {
     let active_kingdom = world.player_kingdom(owner);
-    let kingdom = world.kingdom_id(owner).expect("已建立的城镇具有王国编号");
+    let kingdom = world.kingdom_id(owner).expect_text("ui.build_templates.towns_established_royal_numbers");
     let city_tier = world.city_tier(owner);
     let panel = ui.available_rect_before_wrap();
     let header = panel.with_max_y(panel.top() + 26.0);
@@ -106,9 +107,9 @@ pub(crate) fn draw_template_list_panel(
     let mut sort_changed = false;
     skin::region(ui, sort_rect, |ui| {
         let sort = state.custom_build.template_sort;
-        let mut tip = format!("当前按{}排序，点击切换为{}", sort.label(), sort.next().label());
+        let mut tip = lang::trf("ui.build_templates.current_press_sort_click_switch", &[format_args!("{}", sort.label()), format_args!("{}", sort.next().label())]);
         if sort == TemplateSortMode::ShortageFirst || sort.next() == TemplateSortMode::ShortageFirst {
-            tip.push_str("\n缺口按需补齐的建材和配件总件数计算，已抵扣余料。");
+            tip.push_str(lang::tr("ui.build_templates.shortfall_based_total_number_pieces"));
         }
         if paper_btn(ui, sort.label(), false, sort_rect.size()).on_hover_text(tip).clicked() {
             state.custom_build.template_sort = sort.next();
@@ -118,14 +119,14 @@ pub(crate) fn draw_template_list_panel(
     });
     if !expanded {
         skin::region(ui, expand_rect, |ui| {
-            if paper_btn(ui, "放大", false, expand_rect.size()).on_hover_text("在大面板中多列查看建筑模板").clicked() {
+            if paper_btn(ui, lang::tr("ui.build_templates.zoom"), false, expand_rect.size()).on_hover_text(lang::tr("ui.build_templates.multiple_columns_large_panels_view")).clicked() {
                 state.custom_build.expanded_drawer = Some(crate::ui_build::BuildDrawer::Templates);
                 actions.sfx.push(crate::audio::SfxKind::BuildButton);
                 actions.clicked_ui = true;
             }
         });
         skin::region(ui, close_rect, |ui| {
-            if paper_btn(ui, "×", false, close_rect.size()).on_hover_text("关闭模板列表").clicked() {
+            if paper_btn(ui, "×", false, close_rect.size()).on_hover_text(lang::tr("ui.build_templates.close_template_list")).clicked() {
                 state.custom_build.close_drawer(crate::ui_build::BuildDrawer::Templates);
                 actions.sfx.push(crate::ui_build::BuildDrawer::Templates.sound());
             }
@@ -133,7 +134,7 @@ pub(crate) fn draw_template_list_panel(
     }
     let search = Rect::from_min_size(header.left_bottom() + egui::vec2(0.0, 4.0), Vec2::new(panel.width(), 28.0));
     let (search_id, step) = paper_search(ui, tex, assets, search, &mut state.template_search,
-        "搜索模板、派系、配件或品质", ICON_SEARCH, crate::ui_build::BuildDrawer::Templates);
+        lang::tr("ui.build_templates.search_templates_factions_accessories_quality"), ICON_SEARCH, crate::ui_build::BuildDrawer::Templates);
     let filters = Rect::from_min_size(search.left_bottom() + egui::vec2(0.0, 4.0), header.size());
     filters::draw(ui, filters, state, actions);
     let query = state.template_search.trim().to_lowercase();
@@ -141,8 +142,10 @@ pub(crate) fn draw_template_list_panel(
     let ready = state.custom_build.template_materials_ready;
     let fitted = state.custom_build.template_fixtures_ready;
     //筛选结束后再绘制标题，确保右侧模板数与当前结果一致。
-    let title = format!("建筑模板 · {} · {}级 ({})", world.kingdom_profile(owner).map_or(active_kingdom.short_label(), |k| k.name.as_str()), city_tier, rows.len());
-    let compact = format!("建筑模板 ({})", rows.len());
+    let title = lang::trf("ui.build_templates.building_templates_levels", &[format_args!("{}", world.kingdom_profile(owner).map_or(active_kingdom.short_label(), |k| k.name.as_str())),
+                            format_args!("{}", city_tier),
+                            format_args!("{}", rows.len())]);
+    let compact = lang::trf("ui.build_templates.building_templates", &[format_args!("{}", rows.len())]);
     crate::ui_build_designer::list_text(ui, title_rect, if expanded { &title } else { &compact }, 16.0, Color32::WHITE);
     ui.interact(title_rect, ui.id().with("template_title"), egui::Sense::hover())
         .on_hover_text(title);
@@ -160,15 +163,15 @@ pub(crate) fn draw_template_list_panel(
                 || state.template_kingdom_filter != 0
                 || (!state.dev_god_mode && !state.custom_build.show_locked_templates));
         let msg = if no_custom {
-            "暂无自定义模板。可用顶部保存按钮保存当前建筑。"
+            lang::tr("ui.build_templates.custom_template_available_current_building")
         } else if ready && fitted {
-            "没有建材和配件都齐全的匹配模板，可关闭一项筛选查看缺口。"
+            lang::tr("ui.build_templates.matching_template_full_building_materials")
         } else if fitted {
-            "没有配件齐全的匹配模板，可关闭“配件足”查看缺件和品质。"
+            lang::tr("ui.build_templates.fully_equipped_matching_template_close")
         } else if ready {
-            "没有符合筛选且结构建材足够的模板。可关闭“建材足”查看缺口。"
+            lang::tr("ui.build_templates.templates_match_filter_structure_building")
         } else {
-            "没有匹配的建筑模板。"
+            lang::tr("ui.build_templates.matching_building_template")
         };
         let msg_rect = if filter_empty {
             Rect::from_min_size(viewport.min + egui::vec2(0.0, 6.0), Vec2::new(viewport.width(), 44.0))
@@ -181,8 +184,8 @@ pub(crate) fn draw_template_list_panel(
         if filter_empty {
             let reset_rect = Rect::from_min_size(egui::pos2(viewport.left(), msg_rect.bottom() + 6.0), Vec2::new(96.0, 26.0));
             skin::region(&mut list, reset_rect, |ui| {
-                if paper_btn(ui, "重置筛选", false, reset_rect.size())
-                    .on_hover_text("清空搜索，显示本城全部模板和未解锁的建筑").clicked() {
+                if paper_btn(ui, lang::tr("ui.build_templates.clear_filters"), false, reset_rect.size())
+                    .on_hover_text(lang::tr("ui.build_templates.empty_search_show_all_templates")).clicked() {
                     state.template_search.clear();
                     egui::TextEdit::store_state(ui.ctx(), search_id, Default::default());
                     state.template_kingdom_filter = 0;

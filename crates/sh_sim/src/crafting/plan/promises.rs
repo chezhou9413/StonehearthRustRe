@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::ResourceId;
@@ -45,7 +46,7 @@ impl Promises {
         }
         let mut need = entry.total - remaining;
         while need > 0 {
-            let front = entry.sources.front_mut().expect("预计数量必须有对应的在排工单");
+            let front = entry.sources.front_mut().expect_text("sim.crafting.expected_number_must_waiting_list");
             let maker = front.0;
             let take = front.1.min(need);
             front.1 -= take;

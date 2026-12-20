@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use crate::{GameWorld, PartyOrder, combat::CombatTarget};
 
 //同一轮清剿里，暂时绕过这名队员走不到的目标，其他队员仍可进攻。
@@ -18,7 +19,7 @@ impl GameWorld {
         if !self.terrain_explored_for(owner, position.into()) {
             //只探索到外围建筑时，仍允许从已发现的构件发起整营清剿。
             if part.is_some() || !self.camp_scenery().filter(|c| c.id == camp).any(|c| {
-                let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+                let data = self.resources.vanilla.as_ref().expect_text("sim.orders.camp_needs_battle_data");
                 (0..c.props.len()).any(|p| c.attackable_piece(data, p)
                     && self.terrain_explored_for(owner, c.prop_world_pos(&self.terrain, p)))
             }) { return; }
@@ -35,7 +36,7 @@ impl GameWorld {
     //单点命令只跟随原构件。整营命令在最后一座建筑和最后一名守军消失后结束。
     pub(super) fn siege_position_for_order(&self, id: u32, part: Option<usize>) -> Option<[f32; 3]> {
         let camp = self.camp_scenery().find(|c| c.id == id && !c.peaceful_truce)?;
-        let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.orders.camp_needs_battle_data");
         if let Some(part) = part {
             return camp.attackable_piece(data, part).then(|| camp.prop_world_pos(&self.terrain, part).to_array());
         }
@@ -87,8 +88,8 @@ impl GameWorld {
         block.notified = true;
         let camp = block.camp;
         if blocks.iter().any(|(&other, b)| other != id && b.camp == camp && b.notified) { return; }
-        let site = self.camp_scenery().find(|c| c.id == camp).map_or("剩余守军", |c| c.name.as_str());
-        let text = format!("部分队员无法抵达{site}的攻击位置。指令仍然有效，队员会尝试重新寻路。请检查通道、梯子和射击视线。");
-        self.push_bulletin_for(owner, crate::BulletinKind::Info, "进攻受阻".into(), text, None, Vec::new());
+        let site = self.camp_scenery().find(|c| c.id == camp).map_or(lang::tr("sim.orders.rest_guards"), |c| c.name.as_str());
+        let text = lang::trf("sim.orders.some_crew_t_get_command", &[format_args!("{site}")]);
+        self.push_bulletin_for(owner, crate::BulletinKind::Info, "i18n(sim.orders.attack_blocked)".into(), text, None, Vec::new());
     }
 }

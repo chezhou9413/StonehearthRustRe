@@ -2,7 +2,7 @@
   "craftable_recipes": {
     "foundry": {
       "ordinal": 2,
-      "name": "山谷铸造",
+      "name": "i18n(foundry:rust.data.index.valley_foundry)",
       "recipes": {
         "foundry_crucible": { "recipe": "file(crucible.json)" },
         "foundry_charcoal": { "recipe": "file(charcoal.json)" }

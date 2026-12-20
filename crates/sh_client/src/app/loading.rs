@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{ActiveEventLoop, Arc, AssetDatabase, AssetPaths, GameSettings, Instant, LogicalSize, RunningState, Window, mpsc};
 use crate::renderer::display::{Display, UiSurface};
 use crate::ui_game_skin::configure_egui_style;
@@ -21,13 +22,14 @@ pub(super) struct Job {
     status: Arc<Mutex<Status>>,
     result: mpsc::Receiver<Result<Loaded, String>>,
     pub failed: Option<String>,
+    pub language_only: bool,
 }
 
 impl Job {
     //启动、读档前应用模组和管理器热重载共用同一条加载路径。
     pub fn start(paths: &AssetPaths, language: String, cfg: Option<ModConfig>, base: Option<BasePack>) -> Result<Self, String> {
         let paths = paths.clone();
-        let status = Arc::new(Mutex::new(Status { percent: 1, lines: vec!["读取模组目录".into()] }));
+        let status = Arc::new(Mutex::new(Status { percent: 1, lines: vec![lang::tr("client.app.reading_mod_directory").into()] }));
         let sender = status.clone();
         let (tx, result) = mpsc::channel();
         std::thread::Builder::new().name("sh-mod-loader".into()).spawn(move || {
@@ -41,8 +43,8 @@ impl Job {
             let result = AssetDatabase::load(&paths, &language, cfg.as_ref(), base, &mut progress)
                 .map_err(|e| format!("{} · {e}", progress.stage));
             let _ = tx.send(result);
-        }).map_err(|e| format!("无法创建模组加载线程，{e}"))?;
-        Ok(Self { status, result, failed: None })
+        }).map_err(|e| lang::trf("client.app.could_create_mode_load_thread", &[format_args!("{e}")]))?;
+        Ok(Self { status, result, failed: None, language_only: false })
     }
 
     //失败后保留现场等玩家查看，不重复执行 DLL。
@@ -51,7 +53,7 @@ impl Job {
         match self.result.try_recv() {
             Ok(result) => Some(result),
             Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err("模组加载线程异常退出，请查看 Player.log".into())),
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(lang::tr("client.app.mode_loads_threads_out_abnormally").into())),
         }
     }
 
@@ -59,7 +61,7 @@ impl Job {
     fn text(&self) -> (u8, String) {
         let s = self.status.lock().unwrap();
         let detail = match &self.failed {
-            Some(err) => format!("加载失败 · F11 打开日志 · R 重试 · C 仅本次加载本体 · Esc 退出\n{err}"),
+            Some(err) => lang::trf("client.app.loading_failed_f11_open_log", &[format_args!("{err}")]),
             None => s.lines.iter().rev().cloned().collect::<Vec<_>>().join("\n"),
         };
         (s.percent, detail)
@@ -81,7 +83,7 @@ impl Art {
         let output = ctx.run(input, |ctx| {
             page(ctx, percent, text, |path| self.textures.entry(path).or_insert_with(|| {
                 let bytes = self.base.as_ref()?.media(path).inspect_err(|e| log::error!("{e}")).ok()?;
-                let img = image::load_from_memory(&bytes).inspect_err(|e| log::error!("{path} 解码失败，{e}")).ok()?.into_rgba8();
+                let img = image::load_from_memory(&bytes).inspect_err(|e| log::error!("{}", lang::trf("client.app.decoding_failed", &[format_args!("{path}"), format_args!("{e}")]))).ok()?.into_rgba8();
                 let pixels = ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
                 Some(ctx.load_texture(path, pixels, TextureOptions::LINEAR))
             }).clone());
@@ -92,7 +94,7 @@ impl Art {
 
 //使用固定的画卷，不让正在加载的模组替换自己的错误提示。
 fn page(ctx: &Context, percent: u8, detail: &str, texture: impl FnMut(&'static str) -> Option<TextureHandle>) {
-    crate::ui_settlement::loading_page(ctx, percent as f32 / 100.0, &format!("载入游戏内容  {percent}%"), Some(detail), 0, texture);
+    crate::ui_settlement::loading_page(ctx, percent as f32 / 100.0, &lang::trf("client.app.loading_game_content", &[format_args!("{percent}")]), Some(detail), 0, texture);
 }
 
 //启动成功后移交设备、窗口和字体，不再创建第二个交换链。
@@ -108,16 +110,15 @@ pub(super) struct Boot {
 
 impl Boot {
     //先显示界面，再开始读取玩家模组。
-    pub fn start(event_loop: &ActiveEventLoop, paths: &AssetPaths) -> Result<Self, String> {
-        let settings = GameSettings::load(&paths.root);
-        let attrs = Window::default_attributes().with_title("Stonehearth Rust Re · Vulkan")
+    pub fn start(event_loop: &ActiveEventLoop, paths: &AssetPaths, settings: GameSettings) -> Result<Self, String> {
+        let attrs = Window::default_attributes().with_title(lang::tr("client.app.window_title"))
             .with_visible(false).with_inner_size(LogicalSize::new(1440.0, 860.0));
         //初始加载窗口与正式游戏共用内嵌资源，快捷方式无需引用程序。
         #[cfg(target_os = "windows")]
         let attrs = {
             use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
             let icon = |size| winit::window::Icon::from_resource(1, Some(winit::dpi::PhysicalSize::new(size, size)))
-                .inspect_err(|err| log::warn!("无法读取 {size} 像素的程序图标，{err}")).ok();
+                .inspect_err(|err| log::warn!("{}", lang::trf("client.app.unable_read_pixels_program_icon", &[format_args!("{size}"), format_args!("{err}")]))).ok();
             attrs.with_window_icon(icon(32)).with_taskbar_icon(icon(64))
         };
         let window = Arc::new(event_loop.create_window(attrs).map_err(|e| e.to_string())?);
@@ -130,7 +131,7 @@ impl Boot {
         configure_egui_style(&ctx, |path| base.media(path))?;
         let mut art = Art { base: Some(base), textures: HashMap::new() };
         window.set_visible(true);
-        art.draw(&ctx, display.ui_surface(), &window, 1, "读取本体和模组清单");
+        art.draw(&ctx, display.ui_surface(), &window, 1, lang::tr("client.app.read_list_body_mod"));
         let job = Job::start(paths, settings.language.clone(), None, art.base.take())?;
         Ok(Self { window, settings, display, ctx, art, job, surface_state: super::SurfaceState::Ready })
     }
@@ -148,13 +149,13 @@ impl Boot {
             WindowEvent::KeyboardInput { event: key, .. } if !key.repeat && key.state == ElementState::Pressed => {
                 match key.physical_key {
                     PhysicalKey::Code(KeyCode::F11) => {
-                        if let Err(e) = super::diagnostics::open_file() { log::error!("打开日志失败，{e}"); }
+                        if let Err(e) = super::diagnostics::open_file() { log::error!("{}", lang::trf("client.app.failed_open_log", &[format_args!("{e}")])); }
                     }
                     PhysicalKey::Code(KeyCode::Escape) => event_loop.exit(),
                     PhysicalKey::Code(code @ (KeyCode::KeyR | KeyCode::KeyC)) if self.job.failed.is_some() => {
                         //仅在玩家明确选择时临时停用扩展，不写入玩家配置。
                         let config = (code == KeyCode::KeyC).then(|| {
-                            log::info!(target: "mods", "玩家选择仅本次加载本体");
+                            log::info!(target: "mods", "{}", lang::tr("client.app.player_selects_loader_only"));
                             ModConfig { active_order: sh_assets::mod_manager::CORE_ORDER.map(str::to_owned).into(),
                                 ..Default::default() }
                         });
@@ -208,8 +209,9 @@ pub(super) fn draw_reload(state: &mut RunningState, assets: &AssetDatabase, perc
 pub(super) fn reload(state: &mut RunningState, assets: &mut AssetDatabase) {
     let job = state.mod_job.as_mut().unwrap();
     if let Some(loaded) = job.poll() {
+        let language_only = job.language_only;
         state.mod_job = None;
-        let result = loaded.and_then(|db| super::mods::apply(state, assets, db));
+        let result = loaded.and_then(|db| super::mods::apply(state, assets, db, language_only));
         super::mods::feedback(state, result);
         state.last_frame = Instant::now();
     } else {

@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -135,9 +136,9 @@ pub struct Livestock {
 impl Livestock {
     //只有带周期伤害脚本的状态才需要脉冲间隔。
     fn load(vfs: &ModVfs, registry: &ModRegistry, key: &Value) -> Result<Self> {
-        let uri = key.as_str().ok_or_else(|| AssetError::Definition("牲畜天气需要状态标识".into()))?;
+        let uri = key.as_str().ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.livestock_weather_needs_status_markers").into()))?;
         let doc = registry.load_merged_json(vfs, uri)?;
-        let invalid = || AssetError::Definition(format!("{uri} 的牲畜天气状态无效"));
+        let invalid = || AssetError::Definition(lang::trf("assets.vanilla.animal_weather_working", &[format_args!("{uri}")]));
         let rank = doc["rank"].as_u64().filter(|v| (1..=127).contains(v)).ok_or_else(invalid)? as i8;
         let rank = match doc["category"].as_str() {
             Some("weather_hot") => rank,
@@ -170,7 +171,7 @@ impl Livestock {
 //按游戏分钟读取时间，拒绝会造成每步重复触发的零间隔。
 fn minutes(value: &Value, uri: &str, key: &str) -> Result<f32> {
     value[key].as_str().and_then(parse_duration_minutes).filter(|v| v.is_finite() && *v > 0.0)
-        .ok_or_else(|| AssetError::Definition(format!("{uri} 的 {key} 必须是正时长")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_real_time", &[format_args!("{uri}"), format_args!("{key}")])))
 }
 
 impl Rules {
@@ -187,26 +188,26 @@ impl Rules {
     //只解析明确声明的温度状态，其他天气效果仍走各自的结算。
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, data: &Value, uri: &str) -> Result<Self> {
         let load = |key: &str| data.get(key).map(|v| {
-            let target = v.as_str().ok_or_else(|| AssetError::Definition(format!("{uri} 的 {key} 需要状态标识")))?;
+            let target = v.as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_require_status_tags", &[format_args!("{uri}"), format_args!("{key}")])))?;
             let kind = if key == "in_water" { Kind::Water } else { Kind::Air };
             Exposure::load(vfs, registry, target, kind)
         }).transpose();
         let npc_populations = data.get("npc_populations").map(|groups| {
             serde_json::from_value::<std::collections::BTreeSet<String>>(groups.clone())
-                .map_err(|e| AssetError::Definition(format!("{uri} 的 NPC 派系清单无效，{e}")))
+                .map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.npc_faction_list_invalid", &[format_args!("{uri}"), format_args!("{e}")])))
         }).transpose()?.unwrap_or_default();
         let has_npc_rules = data.get("npc").is_some() || data.get("npc_night").is_some();
         if has_npc_rules == npc_populations.is_empty() || npc_populations.iter().any(|group| group.trim().is_empty()) {
-            return Err(AssetError::Definition(format!("{uri} 需要同时指定 NPC 露天状态和适用派系")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.npc_open_air_state_applicable", &[format_args!("{uri}")])));
         }
         let mut phases = Vec::new();
         for row in data["phases"].as_array().into_iter().flatten() {
             let hours = row.get("hours").map(|v| serde_json::from_value::<[f32; 2]>(v.clone())
                 .ok().filter(|[a, b]| *a >= 0.0 && *b <= 24.0 && a < b)
-                .ok_or_else(|| AssetError::Definition(format!("{uri} 的天气时段无效")))).transpose()?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.weather_period_invalid", &[format_args!("{uri}")])))).transpose()?;
             let night = row["night"].as_bool();
             if hours.is_some() == night.is_some() || row["rules"].get("phases").is_some() {
-                return Err(AssetError::Definition(format!("{uri} 需要按日夜或时刻划分天气时段")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.need_divide_weather_time_day", &[format_args!("{uri}")])));
             }
             let profile = row.get("rules").map(|v| Self::load(vfs, registry, v, uri).map(Box::new)).transpose()?;
             phases.push(Phase { night: night.unwrap_or(false), hours, rules: profile });
@@ -229,12 +230,12 @@ impl Rules {
             npc_populations,
         };
         if rules.npc.iter().chain(&rules.npc_night).any(|e| e.damage.is_some() || e.evolution.is_some() || e.wound.is_some()) {
-            return Err(AssetError::Definition(format!("{uri} 的 NPC 露天状态只支持属性和持续时间，不能触发伤口或周期伤害")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.npc_open_state_only_supports", &[format_args!("{uri}")])));
         }
         if rules.town.is_none() && rules.outdoors.is_none() && rules.outdoors_night.is_none() && rules.in_water.is_none()
             && rules.livestock.is_none() && rules.livestock_night.is_none() && rules.npc_populations.is_empty()
             && rules.phases.is_empty() && rules.secondary.is_empty() {
-            return Err(AssetError::Definition(format!("{uri} 没有声明温度状态")));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.temperature_state_declared", &[format_args!("{uri}")])));
         }
         Ok(rules)
     }
@@ -244,7 +245,7 @@ impl Exposure {
     //加载时关联装备抗性，模拟时不需要再查状态标识。
     fn load(vfs: &ModVfs, registry: &ModRegistry, uri: &str, kind: Kind) -> Result<Self> {
         let buff = registry.load_merged_json(vfs, uri)?;
-        let error = |key: &str| AssetError::Definition(format!("{uri} 的温度状态字段 {key} 无效"));
+        let error = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.temperature_status_field_invalid", &[format_args!("{uri}"), format_args!("{key}")]));
         let rank = if matches!(kind, Kind::Hail | Kind::Whiteout) { 0 } else {
             buff["rank"].as_u64().filter(|n| (1..=127).contains(n)).ok_or_else(|| error("rank"))? as i8
         };

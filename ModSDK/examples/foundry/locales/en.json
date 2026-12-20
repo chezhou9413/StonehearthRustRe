@@ -1,0 +1,29 @@
+{
+  "info": {
+    "description": "Sample mod with a coal-fired crucible, a charcoal recipe and an optional valley biome.",
+    "name": "Valley Foundry"
+  },
+  "rust": {
+    "data": {
+      "charcoal": {
+        "charcoal": "Charcoal",
+        "wood_fired_charcoal_steelmaking": "Wood fired into charcoal for steelmaking.",
+        "make_charcoal": "Make Charcoal"
+      },
+      "crucible": {
+        "steel_crucible": "Steel Crucible",
+        "uses_two_units_fuel_per": "Uses two units of fuel per batch. Haulers bring coal from town storage."
+      },
+      "index": {
+        "valley_foundry": "Valley Foundry"
+      },
+      "steel": {
+        "bring_iron_ingots_charcoal_crucible": "Bring iron ingots and charcoal to the crucible. Each batch also needs two units of fuel."
+      },
+      "valley": {
+        "bluestone_valley": "Bluestone Valley",
+        "valley_little_flat_land_long": "A valley with little flat land and a long spring. The riverbanks are ideal for workshops."
+      }
+    }
+  }
+}

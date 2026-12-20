@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -22,11 +23,11 @@ impl AnimalCareRules {
         let effects = &constants["attribute_effects"];
         let number = |key: &str| effects[key].as_f64().map(|n| n as f32)
             .filter(|n| n.is_finite() && *n >= 0.0)
-            .ok_or_else(|| AssetError::Definition(format!("attribute_effects.{key} 必须为非负有限数")));
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.gameplay.attribute_effects_must_non_negative", &[format_args!("{key}")])));
         //属性组件在实体和全局默认表都未声明该属性时返回零。
         let default_reproduction_rate = match constants["attributes"]["defaults"].get("reproduction_rate_multiplier") {
             Some(value) => value.as_f64().map(|n| n as f32).filter(|n| n.is_finite() && *n >= 0.0)
-                .ok_or_else(|| AssetError::Definition("默认繁育倍率必须为非负有限数".into()))?,
+                .ok_or_else(|| AssetError::Definition(lang::tr("assets.gameplay.default_fertility_ratio_must_negative").into()))?,
             None => 0.0,
         };
         Ok(Self {
@@ -41,7 +42,7 @@ impl AnimalCareRules {
 impl crate::defs::ResourceCatalog {
     //职业行为共用加载阶段编译的动物照料参数。
     pub fn animal_care(&self) -> &AnimalCareRules {
-        &self.vanilla.as_ref().expect("动物照料规则尚未编译").constants.animal_care
+        &self.vanilla.as_ref().expect_text("assets.gameplay.rules_animal_care_have_yet").constants.animal_care
     }
 }
 
@@ -113,14 +114,14 @@ pub struct HerdingRules {
 fn hours(uri: &str, effect: &Value) -> Result<f32> {
     effect["duration"].as_str().filter(|s| !s.contains('+')).and_then(parse_duration_minutes)
         .filter(|t| t.is_finite() && *t > 0.0).map(|t| t / 60.0)
-        .ok_or_else(|| AssetError::Definition(format!("{uri} 的 duration 必须是带单位的正时长")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.gameplay.time_frame_must_unit", &[format_args!("{uri}")])))
 }
 
 //再生、繁育与同情心分别读取各自的时间倍率或属性倍率。
 fn multiplier(uri: &str, effect: &Value, key: &str) -> Result<f32> {
     effect["modifiers"][key]["multiply"].as_f64().map(|v| v as f32)
         .filter(|v| v.is_finite() && (*v > 0.0 || key == "compassion" && *v == 0.0))
-        .ok_or_else(|| AssetError::Definition(format!("{uri} 的 modifiers.{key}.multiply 缺失或无效")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.gameplay.modifiers_multipliply_missing_invalid", &[format_args!("{uri}"), format_args!("{key}")])))
 }
 
 impl ShepherdEffects {
@@ -130,7 +131,7 @@ impl ShepherdEffects {
         let stench = registry.load_merged_json(vfs, stench_buff)?;
         let healing = if care["script"] == "stonehearth:buff_scripts:periodic_health_modification" {
             let pulse = &care["script_info"];
-            let invalid = || AssetError::Definition(format!("{care_buff} 的关怀治疗需要固定正数生命值和正时长"));
+            let invalid = || AssetError::Definition(lang::trf("assets.gameplay.care_treatment_requires_fixed_life", &[format_args!("{care_buff}")]));
             if pulse["is_percentage"] == true { return Err(invalid()); }
             let amount = pulse["health_change"].as_u64().and_then(|n| u8::try_from(n).ok())
                 .filter(|v| *v > 0).ok_or_else(invalid)?;
@@ -163,19 +164,19 @@ impl HerdingRules {
             ("lost_distance", cfg.lost_distance), ("wait_seconds", cfg.wait_seconds),
             ("lead_speed_cap", cfg.lead_speed_cap)] {
             if !value.is_finite() || value <= 0.0 {
-                return Err(AssetError::Definition(format!("sh_core:herding 的 {name} 必须为有限正数")));
+                return Err(AssetError::Definition(lang::trf("assets.gameplay.sh_core_herding_s_must", &[format_args!("{name}")])));
             }
         }
         if cfg.lost_distance <= cfg.whistle_distance.max(cfg.follow_distance) {
-            return Err(AssetError::Definition("sh_core:herding 的走失距离必须大于吹哨及跟随距离".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_herding_distance_lost").into()));
         }
         if !(0.0..cfg.lead_speed_cap).contains(&cfg.lead_speed_gap) {
-            return Err(AssetError::Definition("sh_core:herding 的领队速度差必须非负且小于速度上限".into()));
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_herding_lead_s").into()));
         }
         let pasture = registry.load_merged_json(vfs, PASTURE_DEFINITION)?;
         let stray_check_hours = pasture["components"]["stonehearth:shepherd_pasture"]["check_for_strays_interval"]
             .as_str().and_then(parse_duration_hours).filter(|n| n.is_finite() && *n > 0.0)
-            .ok_or_else(|| AssetError::Definition("牧场的 check_for_strays_interval 必须为正时长".into()))?;
+            .ok_or_else(|| AssetError::Definition(lang::tr("assets.gameplay.ranger_s_check_strays_interval").into()))?;
         let regular = ShepherdEffects::load(vfs, registry, &cfg.care_buff, &cfg.stench_buff)?;
         let improved = match cfg.improved_buffs {
             Some(pair) => ShepherdEffects::load(vfs, registry, &pair.care_buff, &pair.stench_buff)?,
@@ -186,7 +187,7 @@ impl HerdingRules {
         let freezing = "stonehearth:buffs:weather:cold:animal";
         let cold = registry.load_merged_json(vfs, freezing)?;
         let pulse = &cold["script_info"];
-        let invalid = || AssetError::Definition(format!("{freezing} 的受冻伤害或周期无效"));
+        let invalid = || AssetError::Definition(lang::trf("assets.gameplay.periodic_ineffectiveness", &[format_args!("{freezing}")]));
         let cold_pulse_hours = pulse["pulse"].as_str().and_then(parse_duration_hours)
             .filter(|v| v.is_finite() && *v > 0.0).ok_or_else(invalid)?;
         let cold_damage = pulse["health_change"].as_i64().and_then(i64::checked_neg)

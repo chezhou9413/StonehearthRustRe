@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 mod sandstorm;
 pub(crate) mod exposure;
 pub(crate) use exposure::NpcClimate;
@@ -158,10 +159,10 @@ impl GameWorld {
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
         }
         for (owner, kind, dead, pos, hot) in alerts {
-            let danger = if hot { "高温" } else { "严寒" };
-            let title = if dead { format!("一只{kind}死于{danger}") } else { format!("牧场动物遭遇{danger}") };
+            let danger = if hot { lang::tr("sim.weather_events.high_temperature") } else { lang::tr("sim.weather_events.cold") };
+            let title = if dead { lang::trf("sim.weather_events.one_died", &[format_args!("{kind}"), format_args!("{danger}")]) } else { lang::trf("sim.weather_events.cattle_animals", &[format_args!("{danger}")]) };
             let id = self.push_bulletin(crate::BulletinKind::Alert, title,
-                "恶劣天气会伤害露天牲畜，请为牧场搭建顶棚。".into(),
+                "i18n(sim.weather_events.bad_weather_harm_open_air)".into(),
                 None, Vec::new());
             if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
                 b.recipient = Some(owner);
@@ -205,7 +206,7 @@ impl GameWorld {
                     self.terrain.remove_collision_box(min, max);
                 }
                 self.finish_harvest_removals(&[id].into_iter().collect());
-                let item = kind.drop_resource(&self.resources, self.biome).expect("树木应有采集产物");
+                let item = kind.drop_resource(&self.resources, self.biome).expect_text("sim.weather_events.trees_should_have_harvest");
                 crate::scheduler::spawn_drops_around(self, cell, item, count);
                 self.events.push(SimEvent::HarvestComplete { owner: self.territory_at(pos), pos, kind, berry_sound: false });
                 pos
@@ -223,7 +224,7 @@ impl GameWorld {
     fn place_rainbow(&mut self) {
         let Some(data) = self.resources.vanilla.clone() else { return };
         let uri = &data.treasure.lucky_pot;
-        let rid = self.resources.find(uri).expect("加载时已核对幸运金罐");
+        let rid = self.resources.find(uri).expect_text("sim.weather_events.we_checked_lucky_gold_cans");
         let (sx, sz) = (self.terrain.size_x(), self.terrain.size_z());
         let mut candidates = Vec::new();
         for z in (2..sz - 2).step_by(4) {

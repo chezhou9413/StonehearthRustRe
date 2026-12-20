@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use crate::ui_game_skin::{SkinButtonStyle, hover_sound, skin_icon_button};
 use egui::{Sense, Stroke, Ui, vec2};
@@ -73,7 +74,7 @@ fn naming(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, area: Rect,
     });
     sh_clipped_child(ui, Rect::from_min_size(area.min + vec2(443.0, 21.0), Vec2::splat(60.0)), |ui| {
         let reroll = skin_icon_button(ui, tex, assets, &format!("{IMAGES}/single_reroll_2d.png"),
-            Vec2::splat(60.0), SkinButtonStyle::Metal, true, "重新取名");
+            Vec2::splat(60.0), SkinButtonStyle::Metal, true, lang::tr("ui.quest_dialogs.rename"));
         hover_sound(&reroll, actions);
         if reroll.clicked() {
             let data = &world.resources.vanilla.as_ref().unwrap().ecology.kingdoms[world.player_kingdom(owner) as usize];
@@ -145,7 +146,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
         paint_gui_window(ui.painter(), ctx, tex, assets, window, 1.0);
         let title = Rect::from_min_size(window.min + vec2(14.0, 8.0), vec2(610.0, 46.0));
         let close = Rect::from_min_size(window.right_top() + vec2(-42.0, 13.0), Vec2::splat(26.0));
-        paint_quest_title(ui.painter(), ctx, tex, assets, title, close.left(), &b.title, 26.0);
+        paint_quest_title(ui.painter(), ctx, tex, assets, title, close.left(), &lang::resolve_text(&b.title), 26.0);
         if sh_close_button(ui, ctx, tex, assets, close) {
             state.show_city_tier_dialog = false;
             actions.extra_sfx.push(SfxKind::BulletinPageUp);

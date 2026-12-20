@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::ui::{SelectedTarget, UiActions, UiState};
 use egui::{Id, Ui};
 use glam::Vec3;
@@ -39,7 +40,7 @@ pub(super) fn targets(
             targets.push(LocateTarget {
                 entity: LocateEntity::Ground(d.id), selected: SelectedTarget::DroppedItem(d.id),
                 soonest: soonest(d.id),
-                pos: d.pos, units: 1, label: format!("地面散货 ({}, {})", d.cell.x, d.cell.z),
+                pos: d.pos, units: 1, label: lang::trf("ui.hud.ground_bulk", &[format_args!("{}", d.cell.x), format_args!("{}", d.cell.z)]),
             });
         }
     }

@@ -1,3 +1,4 @@
+use crate::i18n::{self as lang, ExpectText as _};
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -72,23 +73,23 @@ impl Tonics {
         thoughts: &super::TraitsAndThoughtsCatalog) -> Result<Self> {
         let bindings: Bindings = registry.definition(vfs, "sh_core:tonics")?;
         let read = |kind, uri: &str| -> Result<(Tonic, Value)> {
-            let item = resources.find(uri).ok_or_else(|| AssetError::Definition(format!("找不到全城补剂 {uri}")))?;
+            let item = resources.find(uri).ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.we_t_find_city_wide", &[format_args!("{uri}")])))?;
             let doc = registry.load_merged_json(vfs, uri)?;
             let use_data = &doc["entity_data"]["stonehearth:consumable"];
             if use_data["script"] != "stonehearth:consumables:scripts:buff_town" {
-                return Err(AssetError::Definition(format!("{uri} 未指定全城补剂用途")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.city_wide_supplement_specified", &[format_args!("{uri}")])));
             }
             let buff = &use_data["buff"];
             let buff = buff.as_str().or_else(|| buff.as_array().filter(|rows| rows.len() == 1)?.first()?.as_str())
-                .ok_or_else(|| AssetError::Definition(format!("{uri} 应指定单一增益")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.single_gains_should_assigned", &[format_args!("{uri}")])))?;
             let data = registry.load_merged_json(vfs, buff)?;
             let repeat = if kind == TonicKind::Potion { "stack_and_refresh" } else { "renew_duration" };
             if data["repeat_add_action"] != repeat {
-                return Err(AssetError::Definition(format!("全城补剂 {buff} 叠加方式应为 {repeat}")));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.s_city_wide_patch_superimposed", &[format_args!("{buff}"), format_args!("{repeat}")])));
             }
             let hours = data["duration"].as_str().and_then(super::constants::parse_duration_hours)
                 .filter(|n| n.is_finite() && *n > 0.0)
-                .ok_or_else(|| AssetError::Definition(format!("{buff} 持续时间无效")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.duration_invalid", &[format_args!("{buff}")])))?;
             Ok((Tonic { kind, item, hours }, data))
         };
         let (stamina, s) = read(TonicKind::Stamina, &bindings.stamina)?;
@@ -101,9 +102,9 @@ impl Tonics {
         if let Some(uri) = &bindings.purify {
             let (tonic, value) = read(TonicKind::Purify, uri)?;
             let list = value["disallowed_buffs"].as_array().filter(|rows| !rows.is_empty())
-                .ok_or_else(|| AssetError::Definition(format!("{uri} 缺少净化状态清单")))?;
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_clean_up_list", &[format_args!("{uri}")])))?;
             for node in list {
-                let id = node.as_str().ok_or_else(|| AssetError::Definition(format!("{uri} 净化状态无效")))?;
+                let id = node.as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.purge_status_invalid", &[format_args!("{uri}")])))?;
                 registry.load_merged_json(vfs, id)?;
                 blocked.push(id.to_owned());
             }
@@ -112,7 +113,7 @@ impl Tonics {
         }
         let mut potions = BTreeMap::new();
         for (uri, mut potion) in bindings.potions {
-            let invalid = || AssetError::Definition(format!("药剂 {uri} 的效果或层数无效"));
+            let invalid = || AssetError::Definition(lang::trf("assets.vanilla.medication_invalid_effects_layers", &[format_args!("{uri}")]));
             let tonic = match &mut potion {
                 Potion::Enhance { add, limit } => {
                     let (tonic, data) = read(TonicKind::Potion, &uri)?;
@@ -135,7 +136,7 @@ impl Tonics {
                 Potion::Joy { thought, .. } if thoughts.find_thought(thought)
                     .and_then(|id| thoughts.get_thought(id).duration_hours).is_none() => return Err(invalid()),
                 _ => {
-                    let item = resources.find(&uri).ok_or_else(|| AssetError::Definition(format!("找不到药剂 {uri}")))?;
+                    let item = resources.find(&uri).ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.i_t_find_medicine", &[format_args!("{uri}")])))?;
                     Tonic { kind: TonicKind::Potion, item, hours: 0.0 }
                 }
             };
@@ -144,7 +145,7 @@ impl Tonics {
         }
         for (i, tonic) in items.iter().enumerate() {
             if items[..i].iter().any(|other| other.item == tonic.item) {
-                return Err(AssetError::Definition(format!("全城补剂 {} 重复指定", resources.get(tonic.item).uri)));
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.s_city_wide_patch_organisation", &[format_args!("{}", resources.get(tonic.item).uri)])));
             }
         }
         Ok(Self {
@@ -168,12 +169,12 @@ impl Tonics {
 fn multiplier(doc: &Value, key: &str, uri: &str) -> Result<f32> {
     doc["modifiers"][key]["multiply"].as_f64().map(|n| n as f32)
         .filter(|n| n.is_finite() && *n > 0.0)
-        .ok_or_else(|| AssetError::Definition(format!("补剂 {uri} 的 modifiers.{key}.multiply 必须为正数")))
+        .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.remedial_modifiers_multiply_must_positive", &[format_args!("{uri}"), format_args!("{key}")])))
 }
 
 impl ResourceCatalog {
     //全城补剂与医护药品使用不同规则。
     pub fn tonics(&self) -> &Tonics {
-        &self.vanilla.as_ref().expect("尚未加载全城补剂").tonics
+        &self.vanilla.as_ref().expect_text("assets.vanilla.city_wide_supplement_yet_loaded").tonics
     }
 }

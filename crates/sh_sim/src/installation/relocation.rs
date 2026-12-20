@@ -168,8 +168,8 @@ impl GameWorld {
             } else {
                 installed = false;
                 self.remove_furniture(furn_id);
-                self.push_bulletin(crate::ecology::BulletinKind::Info, "树苗未能栽下".into(),
-                    "预定位置已被占用或失去支撑，树苗已退回。".into(), None, Vec::new());
+                self.push_bulletin(crate::ecology::BulletinKind::Info, "i18n(sim.installation.seedlings_didn_t_plant_them)".into(),
+                    "i18n(sim.installation.predefined_position_occupied_lost_seedlings)".into(), None, Vec::new());
                 self.bulletins[0].recipient = Some(owner);
                 self.bulletins[0].focus_pos = Some(pos.to_array());
             }
@@ -180,8 +180,8 @@ impl GameWorld {
                 InstallationEffect::Rejected => {
                     installed = false;
                     self.remove_furniture(furn_id);
-                    self.push_bulletin(crate::ecology::BulletinKind::Info, "召唤未能生效".into(),
-                        "地形或占地条件不满足，召唤石已退回到放置点。".into(), None, Vec::new());
+                    self.push_bulletin(crate::ecology::BulletinKind::Info, "i18n(sim.installation.call_failed)".into(),
+                        "i18n(sim.installation.terrain_terrain_inadequate_call_stone)".into(), None, Vec::new());
                     self.bulletins[0].recipient = Some(owner);
                     self.bulletins[0].focus_pos = Some(pos.to_array());
                 }

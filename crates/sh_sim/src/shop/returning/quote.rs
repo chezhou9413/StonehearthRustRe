@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{Phase, ReturnTrade};
 use crate::{GameWorld, ResourceId};
 use serde_json::Value;
@@ -88,7 +89,7 @@ impl GameWorld {
         offer: Option<&ReturnOffer>, campaign: Option<&str>) -> Option<u32> {
         let data = &node["script_info"]["data"];
         let Some((want, count)) = self.trade_request(owner, data, offer) else {
-            log::warn!("回访商人 {key} 的需求表中没有可识别物品");
+            log::warn!("{}", lang::trf("sim.shop.go_back_businessmen_identifiable_items", &[format_args!("{key}")]));
             return None;
         };
         let ([min, max], timeout) = if let Some(o) = offer {
@@ -100,7 +101,7 @@ impl GameWorld {
         };
         let days = min + self.next_rand_u32() % (max - min + 1);
         let Some((reward, amount)) = self.trade_reward(data, want, count, offer) else {
-            log::warn!("回访商人 {key} 的报酬表中没有可用物品");
+            log::warn!("{}", lang::trf("sim.shop.go_back_businessmen_available_items", &[format_args!("{key}")]));
             return None;
         };
         let mut trade = ReturnTrade {

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 use sh_assets::vanilla::jobs::{ArrowCommand, ArrowMode, ArrowRules, FlightSpec, ProjectileKind};
 use crate::buffs::{BuffKind, BuffSet};
@@ -36,17 +37,17 @@ impl GameWorld {
     //只接受仍与画面一致的操作，防止重发指令或换装后连续跳过两项。
     pub(crate) fn cycle_arrows(&mut self, owner: u8, id: u32, accessory: ResourceId, from: ArrowMode) {
         let Some(c) = self.citizens.iter_mut().find(|c| c.id == id && c.owner == owner) else { return };
-        let rules = &self.resources.vanilla.as_ref().expect("弓箭手需要职业表").constants.archery.arrows;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.archers_need_career_watch").constants.archery.arrows;
         let Some((item, command, next)) = c.arrow_command(rules) else { return };
         if item != accessory || command.mode != from { return; }
-        let slot = c.gear.slots[GearSlot::Accessory as usize].as_mut().expect("箭袋已在装备栏中");
+        let slot = c.gear.slots[GearSlot::Accessory as usize].as_mut().expect_text("sim.world_gameplay.arrow_bags_equipment_bar");
         slot.arrow_mode = Some(next);
     }
 
     //只在实际接触目标后判定，固定成功或失败的状态不消耗随机数。
     pub(super) fn roll_arrow_status(&mut self, status: Option<BuffKind>) -> Option<BuffKind> {
         let kind = status?;
-        let rules = &self.resources.vanilla.as_ref().expect("箭袋状态需要职业表").constants.archery.arrows;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.arrow_bag_requires_career_chart").constants.archery.arrows;
         let chance = match kind {
             BuffKind::FireArrowDot => rules.fire.chance,
             BuffKind::CrippledSlow => rules.slow.chance,
@@ -57,7 +58,7 @@ impl GameWorld {
 
     //速射替代普通射击，双发和单发按冷却与优先级竞争，同级等概率选招。
     pub(super) fn begin_archer_action(&mut self, i: usize, kind: ProjectileKind) {
-        let rules = &self.resources.vanilla.as_ref().expect("弓箭手需要职业表").constants.archery;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.archers_need_career_watch").constants.archery;
         let c = &self.citizens[i];
         if let ProjectileKind::Weapon(id) = kind {
             let duration = rules.weapons[&id].clip.end;
@@ -79,7 +80,7 @@ impl GameWorld {
         let mut top = ready.filter(|(_, a)| a.priority == priority);
         let count = top.clone().count() as u32;
         let pick = if count == 1 { 0 } else { Self::draw_u32(&mut self.rng_state) % count };
-        let (state, action) = top.nth(pick as usize).expect("已统计就绪的最高优先级射击");
+        let (state, action) = top.nth(pick as usize).expect_text("sim.world_gameplay.highest_priority_shot_accounted");
         let c = &mut self.citizens[i];
         c.path.clear();
         c.set_anim(state, true);
@@ -94,7 +95,7 @@ impl GameWorld {
         launched: &mut Vec<CombatProjectile>,
     ) -> bool {
         let feet = self.combat_target_position(target, truce, self.citizens[i].pos);
-        let rules = &self.resources.vanilla.as_ref().expect("弓箭手需要职业表").constants.archery;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.archers_need_career_watch").constants.archery;
         let (end, release) = if let ProjectileKind::Weapon(id) = launch.kind {
             let weapon = &rules.weapons[&id];
             (weapon.clip.end, &weapon.release)

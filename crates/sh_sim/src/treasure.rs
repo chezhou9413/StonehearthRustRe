@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::defs::ResourceId;
@@ -65,7 +66,7 @@ impl GameWorld {
         let kingdom = &data.ecology.kingdoms[self.player_kingdom(owner) as usize].kingdom_uri;
         if camp.on_clear != cleared || camp.kingdom.as_ref().is_some_and(|k| k != kingdom) { return; }
         let Some((&threshold, tier)) = camp.tiers.range(..=worth).next_back() else { return };
-        let rid = self.resources.find(&tier.uri).expect("加载时已核对营地宝箱");
+        let rid = self.resources.find(&tier.uri).expect_text("sim.treasure.checked_camp_treasure_box_when");
         let [dx, dz] = camp.offset;
         let anchor = Vec3::from_array(center).floor().as_ivec3() + IVec3::new(dx, 0, dz);
         let yaw = (camp.rotation as f32).to_radians();
@@ -82,7 +83,7 @@ impl GameWorld {
                 return;
             }
         }
-        log::warn!("{} 附近没有可放置宝箱的空地，营地编号 {id}", kind.label());
+        log::warn!("{}", lang::trf("sim.treasure.s_empty_area_nearby_treasure", &[format_args!("{}", kind.label()), format_args!("{id}")]));
     }
 
     //战斗结算后给所属城镇一个可定位的开箱提示，已有宝箱不重复生成。
@@ -91,9 +92,9 @@ impl GameWorld {
             matches!(f.treasure, Some(TreasureSource::Camp { id, .. }) if id == camp)) else { return };
         let (owner, pos) = (chest.owner, chest.pos);
         let message = if matches!(chest.treasure, Some(TreasureSource::Camp { kind: CampKind::Khan(_), .. })) {
-            "本次挑战已完成。宝箱现在可以打开，前往时留意剩余守军。"
-        } else { "营地已清剿。前往标记位置，选中宝箱即可打开。" };
-        self.loot_notice(owner, pos, "发现宝箱".into(), message.into());
+            lang::tr("sim.treasure.challenge_completed_treasure_box_now")
+        } else { lang::tr("sim.treasure.camp_cleared_go_marked_location") };
+        self.loot_notice(owner, pos, lang::tr("sim.treasure.found_treasure_box").into(), message.into());
     }
 
     //客户端和房主共用同一套开箱条件，重复命令找不到已取走的箱子。
@@ -117,7 +118,7 @@ impl GameWorld {
             Some(TreasureSource::Camp { kind, threshold, .. }) => {
                 let Some(tier) = kind.treasure_key().and_then(|k| data.treasure.camps.get(k))
                     .and_then(|c| c.tiers.get(&threshold)).filter(|t| t.uri == chest.uri) else {
-                    log::error!("宝箱 {id} 找不到对应的营地奖励档位 {threshold}");
+                    log::error!("{}", lang::trf("sim.treasure.treasure_box_we_t_find", &[format_args!("{id}"), format_args!("{threshold}")]));
                     return;
                 };
                 tier.drops.as_ref().unwrap_or(&object.drops)
@@ -134,13 +135,13 @@ impl GameWorld {
         self.ledger.mark_dirty();
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
         let message = match (count, gold) {
-            (0, 0) => "里面是空的。".to_owned(),
-            (0, gold) => format!("{gold} 金币已入账。"),
-            (_, 0) => format!("发现 {count} 件物品，已标记为待搬运。"),
-            (_, gold) => format!("{gold} 金币已入账，另有 {count} 件物品待搬运。"),
+            (0, 0) => lang::tr("sim.treasure.s_empty").to_owned(),
+            (0, gold) => lang::trf("sim.treasure.gold_recorded", &[format_args!("{gold}")]),
+            (_, 0) => lang::trf("sim.treasure.found_items_marked_removal", &[format_args!("{count}")]),
+            (_, gold) => lang::trf("sim.treasure.gold_recorded_others_items_removed", &[format_args!("{gold}"), format_args!("{count}")]),
         };
-        let rid = self.resources.find(&chest.uri).expect("加载时已核对宝藏物品");
-        let title = format!("已打开{}", self.resources.get(rid).display_name);
+        let rid = self.resources.find(&chest.uri).expect_text("sim.treasure.treasure_items_were_checked_loading");
+        let title = lang::trf("sim.treasure.opened", &[format_args!("{}", self.resources.get(rid).display_name)]);
         self.loot_notice(owner, chest.pos, title, message);
     }
 

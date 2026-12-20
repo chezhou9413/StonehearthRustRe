@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::VecDeque;
 
 use glam::{IVec2, IVec3, Vec3};
@@ -203,7 +204,7 @@ impl GameWorld {
         self.scout_camp(id);
         let (speaker, portrait) = self.faction_herald_identity(owner);
         self.register_camp_quest(id, &format!("goblin_act2_{id}"), name.into(),
-            "抢在狼群醒来前打破狼笼。帐篷和驯狼师身上都能找到破笛。".into(), speaker, portrait, None);
+            "i18n(sim.campaigns_tribute.breaking_wolf_cage_before_wolves)".into(), speaker, portrait, None);
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
         Some(id)
     }
@@ -240,7 +241,7 @@ impl GameWorld {
     fn wake_scout_wolves(&mut self, owner: u8, cage: Cage, waves: &mut Vec<CampRaider>) {
         let Some(camp) = self.enemy_camps.iter_mut().find(|c| c.id == cage.camp) else { return };
         let center = camp.center;
-        let data = self.resources.vanilla.clone().expect("哨站需要战役数据");
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_tribute.post_needs_battle_data");
         camp.set_camp_piece(&mut self.terrain, &data, CAGE, false);
         camp.props[CAGE].hp = 0.0;
         self.topology.ensure_fresh(&mut self.terrain);
@@ -261,7 +262,7 @@ impl GameWorld {
     pub(crate) fn step_scout_camps(&mut self, owner: u8, dt: f32, waves: &mut Vec<CampRaider>) {
         let state = &mut self.towns[owner as usize].story.tribute.scouts;
         let speed = if state.fleeing.is_empty() { 0.0 } else {
-            let data = self.resources.vanilla.as_ref().expect("前锋营地需要怪物模板");
+            let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns_tribute.we_need_monster_template_forward");
             let key = &data.tribute.aftermath.outpost.tame_template;
             data.monsters_gm.monsters[key].speed * crate::animal_work::SPEED_UNIT
         };
@@ -284,9 +285,9 @@ impl GameWorld {
         if mail { self.step_scout_letters(owner, rules); }
         if !place { return; }
         let n = self.towns[owner as usize].story.tribute.scouts.spawned + 1;
-        let name = format!("前锋狼笼哨站 {n} / {}", rules.camp_count);
+        let name = lang::message("sim.campaigns_tribute.front_wolf_cage_outpost", &[format_args!("{n}"), format_args!("{}", rules.camp_count)]);
         let Some(id) = self.place_scout_camp(owner, &name, None) else {
-            log::warn!("前锋哨站 {n} 没有可连通的驻地，等下次战役检查");
+            log::warn!("{}", lang::trf("sim.campaigns_tribute.front_outpost_connected_locations_wait", &[format_args!("{n}")]));
             self.towns[owner as usize].story.tribute.scouts.next_at = Some(self.sim_time + data.tribute.check_hours * SIM_SECONDS_PER_HOUR);
             return;
         };

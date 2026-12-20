@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use super::{FarmPlotState, plot_indices};
 use crate::{GameWorld, calendar::TICKS_PER_HOUR, storage::ItemQuality};
 use glam::{IVec2, IVec3};
@@ -38,7 +39,7 @@ impl GameWorld {
             let mut ids = Vec::new();
             self.spatial.harvest_nodes.query_radius(cell.as_vec3(), rule.range as f32, &mut ids);
             ids.retain(|&id| {
-                let n = self.harvest_node(id as u32).expect("采集点编号与空间索引必须一致");
+                let n = self.harvest_node(id as u32).expect_text("sim.farming.acquisition_point_number_must_consistent");
                 n.pollinated_until <= self.tick_count && n.planted_by.is_none_or(|p| p == owner)
                     && (n.cell - cell).abs().max_element() <= rule.range
                     && n.kind.landscape(&self.resources, self.biome).is_some_and(|e| e.pollinatable)
@@ -66,7 +67,7 @@ impl GameWorld {
             }
             Target::Plant(idx) => {
                 let n = &mut self.harvest_nodes[idx];
-                let hours = rule.plant_cooldown_hours.expect("已启用植株授粉");
+                let hours = rule.plant_cooldown_hours.expect_text("sim.farming.plant_pollination_enabled");
                 n.pollinated_until = self.tick_count.saturating_add((hours * TICKS_PER_HOUR as f32).ceil() as u64);
                 &mut n.quality
             }

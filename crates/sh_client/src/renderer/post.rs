@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::AssetDatabase;
 use wgpu::{self as gpu, util::DeviceExt, TextureFormat as Format, TextureUsages as Usage};
 
@@ -43,10 +44,10 @@ fn texture(name: &str, width: u32, height: u32, format: Format, usage: Usage) ->
 fn table(device: &gpu::Device, queue: &gpu::Queue, assets: &AssetDatabase, name: &str,
          w: u32, h: u32, fmt: Format) -> Result<gpu::TextureView, String> {
     let path = format!("stonehearth/data/horde/textures/smaa/smaa_{name}.raw");
-    let bytes = assets.read_media(&path).map_err(|e| format!("读取 {path} 失败，{e}"))?;
+    let bytes = assets.read_media(&path).map_err(|e| lang::trf("client.renderer.load_failed", &[format_args!("{path}"), format_args!("{e}")]))?;
     let bytes_per_pixel = if fmt == Format::Rg8Unorm { 2 } else { 1 };
     if bytes.len() != (w * h * bytes_per_pixel) as usize {
-        return Err(format!("抗锯齿查找表 {path} 大小不匹配，读到 {} 字节", bytes.len()));
+        return Err(lang::trf("client.renderer.anti_servature_search_table_size", &[format_args!("{path}"), format_args!("{}", bytes.len())]));
     }
     let desc = texture(name, w, h, fmt, Usage::TEXTURE_BINDING);
     Ok(device.create_texture_with_data(queue, &desc, gpu::util::TextureDataOrder::LayerMajor, &bytes)

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 
 //判断想法是否为无倒计时的持续状态。
@@ -12,24 +13,24 @@ pub(super) fn duration_sort_key(thought: &ThoughtEntry) -> u32 {
 
 //格式化列表行内显示的紧凑剩余时长。
 pub(super) fn format_duration_short(hours: f32) -> String {
-    if is_permanent(hours) { return "持续".to_owned(); }
-    if hours <= 0.0 { return "即将结束".to_owned(); }
-    if hours < 1.0 { return format!("{}分", (hours * 60.0).ceil().max(1.0) as u32); }
+    if is_permanent(hours) { return lang::tr("ui.character_sheet.ongoing").to_owned(); }
+    if hours <= 0.0 { return lang::tr("ui.character_sheet.ending_soon").to_owned(); }
+    if hours < 1.0 { return lang::trf("ui.character_sheet.min", &[format_args!("{}", (hours * 60.0).ceil().max(1.0) as u32)]); }
     let total_h = hours.ceil() as u32;
-    if total_h < 24 { return format!("{total_h}时"); }
+    if total_h < 24 { return lang::trf("ui.character_sheet.time", &[format_args!("{total_h}")]); }
     let (days, rem) = (total_h / 24, total_h % 24);
-    if rem == 0 || days >= 10 { format!("{days}天") } else { format!("{days}天{rem}时") }
+    if rem == 0 || days >= 10 { lang::trf("ui.character_sheet.days_2", &[format_args!("{days}")]) } else { lang::trf("ui.character_sheet.days_time", &[format_args!("{days}"), format_args!("{rem}")]) }
 }
 
 //格式化提示框内显示的详细剩余时长。
 pub(super) fn format_duration_detail(hours: f32) -> String {
-    if is_permanent(hours) { return "持续生效（条件解除前保留）".to_owned(); }
-    if hours <= 0.0 { return "即将结束".to_owned(); }
-    if hours < 1.0 { return format!("约 {} 分钟", (hours * 60.0).ceil().max(1.0) as u32); }
-    if hours < 24.0 { return format!("{hours:.1} 游戏小时"); }
+    if is_permanent(hours) { return lang::tr("ui.character_sheet.continuous_entry_force_reservation_pending").to_owned(); }
+    if hours <= 0.0 { return lang::tr("ui.character_sheet.ending_soon").to_owned(); }
+    if hours < 1.0 { return lang::trf("ui.character_sheet.approximately_minutes", &[format_args!("{}", (hours * 60.0).ceil().max(1.0) as u32)]); }
+    if hours < 24.0 { return lang::trf("ui.character_sheet.game_hours", &[format_args!("{hours:.1}")]); }
     let days = (hours / 24.0).floor() as u32;
     let rem = hours - days as f32 * 24.0;
-    if rem < 0.5 { format!("{days} 天") } else { format!("{days} 天 {rem:.1} 小时") }
+    if rem < 0.5 { lang::trf("ui.character_sheet.days", &[format_args!("{days}")]) } else { lang::trf("ui.character_sheet.days_hours", &[format_args!("{days}"), format_args!("{rem:.1}")]) }
 }
 
 //从想法目录查找指定条目。
@@ -73,7 +74,7 @@ fn thought_description(mut template: &str, food: Option<&str>, target: Option<&s
 pub(super) fn thought_tooltip_ui(ui: &mut Ui, world: &GameWorld, thought: &ThoughtEntry, click_hint: Option<&str>) {
     ui.set_max_width(320.0);
     let color = if thought.mood_delta > 0 { POS_COLOR } else { NEG_COLOR };
-    ui.label(RichText::new(&thought.label).strong().size(14.0).color(color));
+    ui.label(RichText::new(lang::label(&thought.label)).strong().size(14.0).color(color));
     let def = thought_def(world, &thought.key);
     let servings = thought.meal.as_ref().map(|m| m.servings.as_slice()).unwrap_or_default();
     let food = servings.last().map(|last| world.resources.get(last.food).serving_name());
@@ -85,11 +86,12 @@ pub(super) fn thought_tooltip_ui(ui: &mut Ui, world: &GameWorld, thought: &Thoug
     ui.separator();
 
     let delta_line = match (thought.stacks > 1, def) {
-        (true, Some(d)) if d.stackable && d.max_stacks > 1 => format!(
-            "心情影响 {:+}（单层 {:+.0} × {} 层，上限 {} 层）",
-            thought.mood_delta, d.happiness_delta, thought.stacks, d.max_stacks),
-        (true, _) => format!("心情影响 {:+}（叠加 {} 层）", thought.mood_delta, thought.stacks),
-        (false, _) => format!("心情影响 {:+}", thought.mood_delta),
+        (true, Some(d)) if d.stackable && d.max_stacks > 1 => lang::trf("ui.character_sheet.s_mood_single_layer_layer", &[format_args!("{:+}", thought.mood_delta),
+                format_args!("{:+.0}", d.happiness_delta),
+                format_args!("{}", thought.stacks),
+                format_args!("{}", d.max_stacks)]),
+        (true, _) => lang::trf("ui.character_sheet.s_mood_overlay_levels", &[format_args!("{:+}", thought.mood_delta), format_args!("{}", thought.stacks)]),
+        (false, _) => lang::trf("ui.character_sheet.s_mood", &[format_args!("{:+}", thought.mood_delta)]),
     };
     ui.label(RichText::new(delta_line).size(12.5).color(color));
 
@@ -97,7 +99,7 @@ pub(super) fn thought_tooltip_ui(ui: &mut Ui, world: &GameWorld, thought: &Thoug
     if servings.len() > 1 {
         for serving in servings {
             let name = world.resources.get(serving.food).serving_name();
-            ui.label(RichText::new(format!("{name} · 剩余 {}", format_duration_detail(serving.remaining_hours)))
+            ui.label(RichText::new(lang::trf("ui.character_sheet.remaining", &[format_args!("{name}"), format_args!("{}", format_duration_detail(serving.remaining_hours))]))
                 .size(12.5).color(Color32::from_gray(220)));
         }
     } else {
@@ -106,8 +108,8 @@ pub(super) fn thought_tooltip_ui(ui: &mut Ui, world: &GameWorld, thought: &Thoug
 
     if let Some(next_key) = &thought.next_thought {
         let next_line = match thought_def(world, next_key) {
-            Some(d) => format!("到期转为 {}（{:+.0}）", d.display_name, d.happiness_delta),
-            None => "到期转为 下一阶段想法".to_owned(),
+            Some(d) => lang::trf("ui.character_sheet.due", &[format_args!("{}", d.display_name), format_args!("{:+.0}", d.happiness_delta)]),
+            None => lang::tr("ui.character_sheet.turning_due_next_phase_thinking").to_owned(),
         };
         ui.label(RichText::new(next_line).size(12.0).color(Color32::from_rgb(218, 206, 174)));
     }
@@ -120,13 +122,14 @@ pub(super) fn thought_tooltip_ui(ui: &mut Ui, world: &GameWorld, thought: &Thoug
 //单一到期时间的想法同时显示总时长和剩余比例。
 fn duration_label(ui: &mut Ui, thought: &ThoughtEntry, total: Option<f32>) {
     let duration_line = if is_permanent(thought.remaining_hours) {
-        "持续时间 持续生效（条件解除前保留）".to_owned()
+        lang::tr("ui.character_sheet.duration_continued_entry_force_reservation").to_owned()
     } else if let Some(total) = total.filter(|&h| h > 0.0) {
         let pct = (thought.remaining_hours / total).clamp(0.0, 1.0) * 100.0;
-        format!("剩余时间 {} / {}（剩余 {:.0}%）",
-            format_duration_detail(thought.remaining_hours), format_duration_detail(total), pct)
+        lang::trf("ui.character_sheet.remaining_time_remaining", &[format_args!("{}", format_duration_detail(thought.remaining_hours)),
+                    format_args!("{}", format_duration_detail(total)),
+                    format_args!("{:.0}", pct)])
     } else {
-        format!("剩余时间 {}", format_duration_detail(thought.remaining_hours))
+        lang::trf("ui.character_sheet.remaining_time", &[format_args!("{}", format_duration_detail(thought.remaining_hours))])
     };
     ui.label(RichText::new(duration_line).size(12.5).color(Color32::from_gray(220)));
 }
@@ -140,40 +143,42 @@ pub(super) fn summary_tooltip_ui(ui: &mut Ui, world: &GameWorld, c: &Citizen, su
         if !desc.is_empty() { ui.label(RichText::new(desc).size(12.5).color(Color32::from_gray(232))); }
         ui.separator();
     }
-    ui.label(RichText::new(format!(
-        "当前心情 {:.1}（{}） · 工效 {:.0}% · 移速 {:.0}%",
-        c.happiness, band.label(), band.work_speed_mult(&world.resources) * 100.0, band.move_speed_mult(&world.resources) * 100.0,
-    )).size(12.5).color(Color32::WHITE));
+    ui.label(RichText::new(lang::trf("ui.character_sheet.happiness_work_speed", &[format_args!("{:.1}", c.happiness),
+            format_args!("{}", band.label()),
+            format_args!("{:.0}", band.work_speed_mult(&world.resources) * 100.0),
+            format_args!("{:.0}", band.move_speed_mult(&world.resources) * 100.0)])).size(12.5).color(Color32::WHITE));
 
     let pressure = happiness_pressure(c, world.resources.vanilla.as_deref());
     let diff = c.morale_target - c.happiness;
-    let trend = if diff.abs() <= 0.1 { format!("目标心情 {:.1}（已趋于稳定）", c.morale_target) }
-        else if diff > 0.0 { format!("目标心情 {:.1}（上升中，约 {:+.1}/小时）", c.morale_target, pressure.abs()) }
-        else { format!("目标心情 {:.1}（下降中，约 {:.1}/小时）", c.morale_target, -pressure.abs()) };
+    let trend = if diff.abs() <= 0.1 { lang::trf("ui.character_sheet.target_mood_s_stable", &[format_args!("{:.1}", c.morale_target)]) }
+        else if diff > 0.0 { lang::trf("ui.character_sheet.target_mood_going_up_about", &[format_args!("{:.1}", c.morale_target), format_args!("{:+.1}", pressure.abs())]) }
+        else { lang::trf("ui.character_sheet.target_mood_falling_around_hours", &[format_args!("{:.1}", c.morale_target), format_args!("{:.1}", -pressure.abs())]) };
     ui.label(RichText::new(trend).size(12.5).color(Color32::from_rgb(230, 222, 196)));
 
     ui.separator();
-    ui.label(RichText::new(format!("基础心情 {:.0}（{}）", summary.mode_base, world.game_mode.label())).size(12.5).color(Color32::from_gray(225)));
+    ui.label(RichText::new(lang::trf("ui.character_sheet.basic_mood", &[format_args!("{:.0}", summary.mode_base), format_args!("{}", world.game_mode.label())])).size(12.5).color(Color32::from_gray(225)));
     let traits = summary.baseline - summary.mode_base;
     if traits != 0.0 {
-        ui.label(RichText::new(format!("特质修正 {traits:+.0}")).size(12.5));
+        ui.label(RichText::new(lang::trf("ui.character_sheet.quality_amendment", &[format_args!("{traits:+.0}")])).size(12.5));
     }
-    ui.label(RichText::new(format!("正面想法 {:+}（{} 项）", summary.pos_sum, summary.pos_count)).size(12.5).color(POS_COLOR));
-    ui.label(RichText::new(format!("负面想法 {:+}（{} 项）", summary.neg_sum, summary.neg_count)).size(12.5).color(NEG_COLOR));
+    ui.label(RichText::new(lang::trf("ui.character_sheet.positive_ideas_item", &[format_args!("{:+}", summary.pos_sum), format_args!("{}", summary.pos_count)])).size(12.5).color(POS_COLOR));
+    ui.label(RichText::new(lang::trf("ui.character_sheet.negative_thinking_item", &[format_args!("{:+}", summary.neg_sum), format_args!("{}", summary.neg_count)])).size(12.5).color(NEG_COLOR));
 
     let raw_target = summary.baseline + (summary.pos_sum + summary.neg_sum) as f32;
-    let clamp_note = if !(0.0..=100.0).contains(&raw_target) { format!("（原始 {:.0}，受限在 0–100）", raw_target) } else { String::new() };
-    ui.label(RichText::new(format!("想法净值 {:+} → 目标 {:.1}{clamp_note}", summary.pos_sum + summary.neg_sum, c.morale_target))
+    let clamp_note = if !(0.0..=100.0).contains(&raw_target) { lang::trf("ui.character_sheet.original_i_m_restricted", &[format_args!("{:.0}", raw_target)]) } else { String::new() };
+    ui.label(RichText::new(lang::trf("ui.character_sheet.net_ideas_objective", &[format_args!("{:+}", summary.pos_sum + summary.neg_sum),
+        format_args!("{:.1}", c.morale_target),
+        format_args!("{clamp_note}")]))
         .size(12.5).color(Color32::WHITE));
 
     if !summary.sorted_all.is_empty() {
         ui.separator();
-        ui.label(RichText::new("当前最主要影响 ").strong().size(12.5).color(Color32::from_rgb(245, 222, 152)));
+        ui.label(RichText::new(lang::tr("ui.character_sheet.current_top_impacts")).strong().size(12.5).color(Color32::from_rgb(245, 222, 152)));
         for thought in summary.sorted_all.iter().take(3) {
             let col = if thought.mood_delta > 0 { POS_COLOR } else { NEG_COLOR };
             let stacks = if thought.stacks > 1 { format!(" ×{}", thought.stacks) } else { String::new() };
             ui.label(RichText::new(format!("• {}{}  {:+}（{}）",
-                thought.label, stacks, thought.mood_delta, format_duration_short(thought.remaining_hours))).size(12.0).color(col));
+                lang::label(&thought.label), stacks, thought.mood_delta, format_duration_short(thought.remaining_hours))).size(12.0).color(col));
         }
     }
 }

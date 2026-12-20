@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 
 //每件材料可铺的格数由资源定义提供，余料已经按格记录。
@@ -9,7 +10,9 @@ pub(super) fn capacity(stock: &MaterialStock, mat: BuildMaterial, stacks: u32) -
 //展示可领取的材料总量，保留整件和余料的来源。
 pub(super) fn stock_text(stock: &MaterialStock, mat: BuildMaterial, stacks: u32) -> String {
     let i = mat.slot();
-    format!("可领 {} 件 · 余料 {} 格 · 合计可建 {} 格", stock.units[i], stock.salvage[i], capacity(stock, mat, stacks))
+    lang::trf("ui.build_designer.accessible_items_rest_blocks_total", &[format_args!("{}", stock.units[i]),
+                format_args!("{}", stock.salvage[i]),
+                format_args!("{}", capacity(stock, mat, stacks))])
 }
 
 //紧凑侧栏只放原料图标，展开后并列显示名称与可铺格数。
@@ -37,13 +40,15 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, st
                 let is_browsing = filter == material;
                 let is_current = can_locate && current == material;
                 let status = match (is_current, is_browsing) {
-                    (true, true) => "（当前使用 · 正在浏览）",
-                    (true, false) => "（当前使用）",
-                    (false, true) => "（正在浏览）",
+                    (true, true) => lang::tr("ui.build_designer.current_use_browsing"),
+                    (true, false) => lang::tr("ui.build_designer.current_use"),
+                    (false, true) => lang::tr("ui.build_designer.browsing"),
                     (false, false) => "",
                 };
-                let tip = format!("{}{}，每件可建 {} 格\n{}", rule.name, status, rule.stacks,
-                    stock_text(stock, material, rule.stacks));
+                let tip = lang::trf("ui.build_designer.each_them_built_blocks_2", &[format_args!("{}", rule.name),
+                    format_args!("{}", status),
+                    format_args!("{}", rule.stacks),
+                    format_args!("{}", stock_text(stock, material, rule.stacks))]);
                 let row_rect = Rect::from_min_size(origin + vec2(0.0, row as f32 * row_step), vec2(bar_w, row_h));
                 let response = ui.interact(row_rect, ui.id().with(("resource", material)), Sense::click());
                 let rect = if expanded { Rect::from_min_size(row_rect.min + vec2(4.0, 4.0), Vec2::splat(SWATCH)) } else { row_rect };
@@ -56,9 +61,9 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, st
                     let mid = text.top() + 23.0;
                     super::super::list_text(ui, text.with_max_y(mid), &rule.name, 15.0, color);
                     let info = if let Some(found) = results {
-                        format!("匹配 {} 种", found.rows(material).len())
+                        lang::trf("ui.build_designer.match_plant", &[format_args!("{}", found.rows(material).len())])
                     } else {
-                        format!("可建 {} 格", capacity(stock, material, rule.stacks))
+                        lang::trf("ui.build_designer.buildable_blocks", &[format_args!("{}", capacity(stock, material, rule.stacks))])
                     };
                     super::super::list_text(ui, text.with_min_y(mid), &info, 12.0, color);
                 }

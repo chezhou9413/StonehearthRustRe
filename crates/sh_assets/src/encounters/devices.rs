@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use super::Catalog;
 use crate::{defs::{ResourceCatalog, ResourceId}, error::{AssetError, Result}, vanilla::{RecipeIngredientMatcher, VanillaRecipeDef}, vfs::ModVfs};
 use serde::{Deserialize, Serialize};
@@ -26,7 +27,7 @@ pub(super) fn prepare(out: &mut Catalog, resources: &ResourceCatalog, vfs: &ModV
     for kingdom in &resources.vanilla.as_ref().unwrap().kingdoms {
         if let Some(b) = kingdom.nursery.as_ref().and_then(|n| n.basket.as_ref())
             && !b.merchants.iter().enumerate().all(|(i, id)| out.merchants.get(id).is_some_and(|m| m.min_tier as usize <= i + 1)) {
-            return Err(AssetError::Definition(format!("{} 对应的商人或城镇等级无效", b.item)));
+            return Err(AssetError::Definition(lang::trf("assets.encounters.corresponding_merchant_municipal_rank_invalid", &[format_args!("{}", b.item)])));
         }
     }
     let mut recycle = false;
@@ -43,7 +44,7 @@ pub(super) fn prepare(out: &mut Catalog, resources: &ResourceCatalog, vfs: &ModV
             Device::Recycler => { recycle = true; a.inputs.is_empty() }
         };
         if !valid || a.landscape || a.auto || !a.keep {
-            return Err(AssetError::Definition(format!("{} 的设备参数、模型或委托引用无效", a.source)));
+            return Err(AssetError::Definition(lang::trf("assets.encounters.invalid_device_parameter_model_commission", &[format_args!("{}", a.source)])));
         }
     }
     if recycle {

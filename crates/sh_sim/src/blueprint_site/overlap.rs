@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec2, IVec3};
 use sh_assets::{building_template::BlueprintFixture, vanilla::items::FurnitureSpec};
 
@@ -62,21 +63,21 @@ impl GameWorld {
             xz.cmpge(area.min).all() && xz.cmple(area.max).all() && test(p)
         };
         if (structure || !rules.stockpile_allows_items) && self.stockpile_slots.iter().any(|s| overlaps(s.cell)) {
-            return Some("占地内有仓储堆场");
+            return Some(lang::tr("sim.blueprint_site.s_storage_yard_ground"));
         }
         if (structure || !rules.field_allows_items) && self.farm_plots.iter().any(|p| overlaps(p.cell)) {
-            return Some("占地内有农田");
+            return Some(lang::tr("sim.blueprint_site.s_agricultural_land_land"));
         }
         if structure || !rules.pasture_allows_items {
             for zone in &self.pasture_zones {
                 if let Some(a) = area.intersect(zone.min_xz.into(), zone.max_xz.into())
-                    && a.blocked(zone.center.y, &test) { return Some("占地内有牧场"); }
+                    && a.blocked(zone.center.y, &test) { return Some(lang::tr("sim.blueprint_site.pastures_land")); }
             }
         }
         if structure || !rules.trapping_allows_items {
             for zone in &self.trapping_zones {
                 if let Some(a) = area.intersect(zone.min_xz, zone.max_xz)
-                    && a.blocked(zone.floor_y, &test) { return Some("占地内有猎场"); }
+                    && a.blocked(zone.floor_y, &test) { return Some(lang::tr("sim.blueprint_site.s_hunting_grounds_land")); }
             }
         }
         None
@@ -95,16 +96,16 @@ impl GameWorld {
             if replacing == Some(site.id) { continue; }
             if site.scaffolds.iter().any(|s| !s.removed && (s.built || s.reserved_by.is_some()) && test(s.cell))
                 || site.ladders.iter().any(|l| !l.removed && (l.built || l.reserved_by.is_some()) && test(l.cell)) {
-                return Some("与在用的脚手架或施工梯重叠");
+                return Some(lang::tr("sim.blueprint_site.overlap_scaffolding_construction_ladders_use"));
             }
             let (lo, hi) = site.bounds_xz();
             if area.intersect(lo, hi).is_some() && site.voxels.iter().any(|v| test(v.world_cell)) {
-                return Some("与另一栋房屋或蓝图重叠");
+                return Some(lang::tr("sim.blueprint_site.overlap_another_house_blueprint"));
             }
             for f in site.fixtures.iter().filter(|f| !f.placed) {
                 let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
                 if self.fixture_cells(&f.uri, f.cell, angle).any(&test) {
-                    return Some("与工地预留的配件位置重叠");
+                    return Some(lang::tr("sim.blueprint_site.overlap_spare_parts_reserved_site"));
                 }
             }
         }
@@ -112,7 +113,7 @@ impl GameWorld {
             if Some(prop.id) == moving_prop { continue; }
             let (lo, hi) = prop.kind.bounds(prop.pos.floor().as_ivec3());
             if let Some(a) = area.intersect(IVec2::new(lo.x, lo.z), IVec2::new(hi.x - 1, hi.z - 1))
-                && (lo.y..hi.y).any(|y| a.blocked(y, &test)) { return Some("占地内有营地设施"); }
+                && (lo.y..hi.y).any(|y| a.blocked(y, &test)) { return Some(lang::tr("sim.blueprint_site.camp_facilities_inside_land")); }
         }
         None
     }
@@ -156,7 +157,7 @@ impl GameWorld {
                         .any(|(lo, hi)| a.cmplt(cell + hi).all() && b.cmpgt(cell + lo).all())
                 })
             } else { contains(f.cell) };
-            if blocked { return Some("与已有家具或工作台重叠"); }
+            if blocked { return Some(lang::tr("sim.blueprint_site.overlap_existing_furniture_workstations")); }
         }
         None
     }

@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use crate::{
     defs::ResourceId,
     i18n::resolve_text,
@@ -19,7 +20,7 @@ impl Transition {
     pub(super) fn read(data: &Value) -> crate::error::Result<Self> {
         let hours = |key: &str| data[key].as_str().and_then(parse_duration_hours)
             .filter(|h| h.is_finite() && *h > 0.0)
-            .ok_or_else(|| crate::error::AssetError::Definition(format!("seasons.{key} 必须是正时长")));
+            .ok_or_else(|| crate::error::AssetError::Definition(lang::trf("assets.vanilla.seasons_real_time", &[format_args!("{key}")])));
         Ok(Self { duration: hours("TRANSITION_LENGTH")?, interval: hours("TRANSITION_UPDATE_INTERVAL")? })
     }
 }
@@ -154,7 +155,7 @@ pub(super) fn from_entity(reader: &TableReader<'_>,
         match reader.read(uri, table) {
             Ok(loot) => Some(loot),
             Err(err) => {
-                log::warn!("植株 {uri} 的额外产物定义无效，{err}");
+                log::warn!("{}", lang::trf("assets.vanilla.plant_definition_additional_product_invalid", &[format_args!("{uri}"), format_args!("{err}")]));
                 None
             }
         }

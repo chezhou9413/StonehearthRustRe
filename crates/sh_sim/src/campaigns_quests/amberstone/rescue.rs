@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::{BulletinKind, GameWorld, HOUR, P_BUNNY_ENVOY, State};
 use crate::{GameModeKind, MonsterKind};
 use crate::campaigns_step::EVT_AMBERSTONE_CANCEL;
@@ -31,16 +32,16 @@ impl GameWorld {
             return false;
         }
         let Some(where_from) = self.raid_origin(owner, 60.0) else {
-            self.push_bulletin_for(owner, BulletinKind::Info, "追兵未能抵达".into(),
-                "没有通往城镇的道路，仍可选择赠送药物。".into(), None, Vec::new());
+            self.push_bulletin_for(owner, BulletinKind::Info, "i18n(sim.campaigns_quests.scouts_didn_t_arrive)".into(),
+                "i18n(sim.campaigns_quests.roads_town_still_choice_give)".into(), None, Vec::new());
             return false;
         };
         let group = [MonsterKind::Wolf, MonsterKind::Wolf, MonsterKind::KoboldArcher, MonsterKind::KoboldArcher];
         let wave = self.spawn_town_squad(Some(owner), where_from, &group, group.len());
         self.towns[owner as usize].story.amberstone_progress.pursuit_wave = wave;
         self.towns[owner as usize].story.amberstone = State::Pursuit;
-        self.clan_message(owner, BulletinKind::Alert, "阻拦追兵",
-            "两名狗头人带着两匹狼接近城镇，赶走狗头人就能保护逃亡者。",
+        self.clan_message(owner, BulletinKind::Alert, "i18n(sim.campaigns_quests.stop_pursuits)",
+            "i18n(sim.campaigns_quests.two_them_come_town_two)",
             P_BUNNY_ENVOY, None, Vec::new(), Some(where_from));
         true
     }
@@ -70,7 +71,7 @@ impl GameWorld {
             return false;
         }
         let Some(id) = self.resources.find(CRYSTAL) else {
-            log::error!("充能基座未登记，无法开始委托");
+            log::error!("{}", lang::tr("sim.campaigns_quests.capable_base_registered_unable_start"));
             return false;
         };
         if !self.has_crystal(owner, id) {
@@ -82,9 +83,9 @@ impl GameWorld {
         p.ready_at = self.sim_time + HOUR;
         p.night_raid = self.sim_time + until * HOUR;
         self.towns[owner as usize].story.amberstone = State::Charging;
-        self.clan_message(owner, BulletinKind::Quest, "守护充能基座",
-            "从物品栏安放充能基座。落地后每小时增加 2 点，达到 70 点时氏族会取回基座。收起期间暂停充能。",
-            P_BUNNY_ENVOY, Some(EVT_AMBERSTONE_CANCEL), vec!["放弃这次委托".into()], Some(self.player_camp(owner).to_array()));
+        self.clan_message(owner, BulletinKind::Quest, "i18n(sim.campaigns_quests.protect_power_base)",
+            "i18n(sim.campaigns_quests.sets_energy_base_field_add)",
+            P_BUNNY_ENVOY, Some(EVT_AMBERSTONE_CANCEL), vec!["i18n(sim.campaigns_quests.give_up_commission)".into()], Some(self.player_camp(owner).to_array()));
         true
     }
 
@@ -107,8 +108,8 @@ impl GameWorld {
         if !self.furniture.iter().any(|f| f.owner == owner && f.built && !f.should_restock && f.uri == CRYSTAL) {
             if tick && self.resources.find(CRYSTAL).is_some_and(|id| !self.has_crystal(owner, id)) {
                 self.resolve_charging_cancel_bulletins(owner);
-                self.clan_note(owner, "充能委托中断",
-                    "充能基座已不知所踪，本次充能委托结束。", P_BUNNY_ENVOY);
+                self.clan_note(owner, "i18n(sim.campaigns_quests.capable_commission_interruption)",
+                    "i18n(sim.campaigns_quests.power_base_gone_mission_over)", P_BUNNY_ENVOY);
                 self.wait_for_clan(owner, 22.0, 28.0);
             }
             return;
@@ -122,8 +123,8 @@ impl GameWorld {
             if let Some(origin) = self.raid_origin(owner, distance) {
                 let n = 2 + self.next_rand_u32() as usize % 2;
                 self.spawn_town_squad(Some(owner), origin, &[MonsterKind::Wolf], n);
-                self.clan_message(owner, BulletinKind::Alert, "狼群被水晶吸引",
-                    &format!("{n} 匹狼循着亮光接近了城镇。"), P_BUNNY_ENVOY, None, Vec::new(), Some(origin));
+                self.clan_message(owner, BulletinKind::Alert, "i18n(sim.campaigns_quests.wolves_attracted_crystals)",
+                    &lang::message("sim.campaigns_quests.wolf_approached_town_light", &[format_args!("{n}")]), P_BUNNY_ENVOY, None, Vec::new(), Some(origin));
             }
         }
     }

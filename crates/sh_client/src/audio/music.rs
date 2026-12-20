@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, mpsc};
 
@@ -57,10 +58,10 @@ impl PendingPlaylist {
                 Value::String(uri) if uri.is_empty() => return Ok(Self { tracks: Vec::new(), loading: None, fade_ms }),
                 Value::String(uri) => vec![uri.as_str()],
                 Value::Array(list) => list.iter().filter_map(Value::as_str).collect(),
-                _ => return Err("曲表缺少有效的 track 字段".to_owned()),
+                _ => return Err(lang::tr("client.audio.track_field_missing").to_owned()),
             };
             if uris.is_empty() {
-                return Err("曲表没有可选曲目".to_owned());
+                return Err(lang::tr("client.audio.optional_tracks_list").to_owned());
             }
             //循环主题只用一首，避免同时解压其余数个天气或战斗音轨。
             let chosen = if looped { std::slice::from_ref(&uris[choose_index(uris.len())]) } else { &uris[..] };
@@ -71,10 +72,10 @@ impl PendingPlaylist {
                         if !media.contains_key(&path) && !missing.contains(&path) { missing.push(path.clone()); }
                         paths.push(path);
                     }
-                    Err(err) => log::warn!("无法解析音频 {uri}，原因是 {err}"),
+                    Err(err) => log::warn!("{}", lang::trf("client.audio.could_parse_audio_s_because", &[format_args!("{uri}"), format_args!("{err}")])),
                 }
             }
-            if paths.is_empty() { return Err(format!("无法解析曲表 {uris:?}")); }
+            if paths.is_empty() { return Err(lang::trf("client.audio.unable_parse_chart", &[format_args!("{uris:?}")])); }
             tracks.push((Track {
                 clips: Vec::with_capacity(paths.len()),
                 repeat_list: track.is_array() && !looped,
@@ -84,7 +85,7 @@ impl PendingPlaylist {
                 previous: None,
             }, paths));
         }
-        let fade_ms = tracks.first().ok_or("播放队列为空")?.0.fade_ms;
+        let fade_ms = tracks.first().ok_or(lang::tr("client.audio.playlist_empty"))?.0.fade_ms;
         let loading = if missing.is_empty() { None } else {
             let (tx, rx) = mpsc::channel();
             let vfs = Arc::clone(&assets.vfs);
@@ -92,7 +93,7 @@ impl PendingPlaylist {
                 let clips = missing.into_iter().filter_map(|path| match vfs.read_bytes(&path) {
                     Ok(bytes) => Some((path, Arc::from(bytes))),
                     Err(err) => {
-                        log::warn!("无法读取音频 {path}，原因是 {err}");
+                        log::warn!("{}", lang::trf("client.audio.could_read_audio_s_because", &[format_args!("{path}"), format_args!("{err}")]));
                         None
                     }
                 }).collect();
@@ -109,13 +110,13 @@ impl PendingPlaylist {
             match rx.try_recv() {
                 Ok(clips) => media.extend(clips),
                 Err(mpsc::TryRecvError::Empty) => return None,
-                Err(mpsc::TryRecvError::Disconnected) => return Some(Err("曲表读取线程已退出".into())),
+                Err(mpsc::TryRecvError::Disconnected) => return Some(Err(lang::tr("client.audio.track_read_thread_exited").into())),
             }
         }
         let mut playlist = Playlist::silence(self.fade_ms);
         for (mut track, paths) in self.tracks.drain(..) {
             track.clips.extend(paths.iter().filter_map(|path| media.get(path).cloned()));
-            if track.clips.is_empty() { return Some(Err(format!("无法读取曲表 {paths:?}"))); }
+            if track.clips.is_empty() { return Some(Err(lang::trf("client.audio.unable_read_track", &[format_args!("{paths:?}")]))); }
             playlist.tracks.push_back(track);
         }
         Some(Ok(playlist))
@@ -186,7 +187,7 @@ impl Channel {
             let voice = match OggVoice::new(track.clips[index].clone()) {
                 Ok(voice) => voice,
                 Err(err) => {
-                    log::error!("配乐或环境声解码失败，原因是 {err}");
+                    log::error!("{}", lang::trf("client.audio.playplay_environmental_acoustic_decode_failed", &[format_args!("{err}")]));
                     self.playlist.tracks.clear();
                     return;
                 }

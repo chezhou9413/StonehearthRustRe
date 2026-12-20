@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use crate::motion::RenderMotion;
@@ -157,7 +158,7 @@ impl ParticleSystem {
 
         //亡灵墓穴的主墓室持续喷出绿雾，两座烛台独立同步火苗与烛光。
         for camp in world.known_enemy_camps().filter(|c| c.kind == sh_sim::CampKind::UndeadCrypt) {
-            let rules = &world.resources.vanilla.as_ref().expect("墓穴需要原版数据").crypt;
+            let rules = &world.resources.vanilla.as_ref().expect_text("client.vfx.tomb_needs_original_data").crypt;
             for (pi, prop) in camp.props.iter().enumerate() {
                 if prop.hp <= 0.0 {
                     continue;

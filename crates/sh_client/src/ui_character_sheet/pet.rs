@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Context, Rect, TextEdit, pos2, vec2};
 use sh_assets::{AssetDatabase, vanilla::MaterialMask};
 use sh_sim::{GameWorld, PlayerCommand};
@@ -34,8 +35,8 @@ pub(crate) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
     let own = owner.owner == world.viewer;
     if window.release && !own { return; }
     let species = sh_sim::survival::TalkSubject::Animal(animal.kind).label(&world.resources);
-    let (title, size) = if window.release { ("放生宠物", vec2(502.0, 282.0)) }
-        else { ("宠物档案", vec2(502.0, 346.0)) };
+    let (title, size) = if window.release { (lang::tr("ui.character_sheet.let_pet_go"), vec2(502.0, 282.0)) }
+        else { (lang::tr("ui.character_sheet.pet_file"), vec2(502.0, 346.0)) };
     let (mut cancel, mut accept, mut locate) = (false, false, false);
     let closed = fitted_modal(ctx, "pet_profile", size, |ui, _| {
         let close = window_content(ui, tex, assets, title, size, true, |ui, tex| {
@@ -45,10 +46,10 @@ pub(crate) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                 skin::fitted_caption(ui, row(y, 29.0), Align2::CENTER_CENTER, text, 17.0, 12.0, color);
             };
             if window.release {
-                caption(ui, 3.0, &format!("确定放生「{name}」吗？"), Color32::WHITE);
-                caption(ui, 36.0, &format!("它将不再跟随 {}，也不会再回家。", owner.name), Color32::WHITE);
-                let warning = if pet.is_companion() { "主人将失去「动物之友」特质。" }
-                    else { "放生后无法撤销。" };
+                caption(ui, 3.0, &lang::trf("ui.character_sheet.make_sure_re_free_i", &[format_args!("{name}")]), Color32::WHITE);
+                caption(ui, 36.0, &lang::trf("ui.character_sheet.will_longer_follow_i_won", &[format_args!("{}", owner.name)]), Color32::WHITE);
+                let warning = if pet.is_companion() { lang::tr("ui.character_sheet.master_will_lose_his_friends") }
+                    else { lang::tr("ui.character_sheet.t_undo_after_re_released") };
                 caption(ui, 69.0, warning, Color32::GOLD);
             } else {
                 let field = ui.put(row(0.0, 39.0), TextEdit::singleline(&mut window.draft)
@@ -56,36 +57,36 @@ pub(crate) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                     .font(control_font(22.0)).text_color(Color32::GOLD).desired_width(row(0.0, 39.0).width()));
                 accept = own && field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let local = world.citizens.iter().any(|c| c.id == owner.id);
-                let owner_line = if local { format!("主人  {}   ·   点击定位", owner.name) }
-                    else { format!("主人  {}   ·   外派中", owner.name) };
+                let owner_line = if local { lang::trf("ui.character_sheet.master_click_locate", &[format_args!("{}", owner.name)]) }
+                    else { lang::trf("ui.character_sheet.master_outposted", &[format_args!("{}", owner.name)]) };
                 caption(ui, 46.0, &owner_line, Color32::LIGHT_BLUE);
                 if local {
                     locate = ui.interact(row(46.0, 29.0), ui.id().with("locate_owner"), egui::Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
                 }
                 let diet = match profile.mask {
-                    MaterialMask::MEAT => "肉食",
-                    MaterialMask::VEGETARIAN => "素食",
-                    _ => "杂食",
+                    MaterialMask::MEAT => lang::tr("ui.character_sheet.meat"),
+                    MaterialMask::VEGETARIAN => lang::tr("ui.character_sheet.vegetables"),
+                    _ => lang::tr("ui.character_sheet.miscellaneous_foods"),
                 };
-                caption(ui, 80.0, &format!("{species}   ·   {diet}   ·   生命上限 {:.0}", profile.health), Color32::WHITE);
+                caption(ui, 80.0, &lang::trf("ui.character_sheet.life_cap", &[format_args!("{species}"), format_args!("{diet}"), format_args!("{:.0}", profile.health)]), Color32::WHITE);
                 let (food, color) = if animal.pet_malnourished(&world.resources) {
-                    ("营养不良，移动减慢", Color32::LIGHT_RED)
-                } else if animal.pet_hungry(&world.resources) { ("饥饿", Color32::GOLD) }
-                else { ("饱足", Color32::LIGHT_GREEN) };
+                    (lang::tr("ui.character_sheet.malnutrition_slower_movement"), Color32::LIGHT_RED)
+                } else if animal.pet_hungry(&world.resources) { (lang::tr("ui.character_sheet.hungry"), Color32::GOLD) }
+                else { (lang::tr("ui.character_sheet.full"), Color32::LIGHT_GREEN) };
                 caption(ui, 111.0, &format!("{}   ·   {food}", pet.status(profile)), color);
                 if own && window.draft.trim().is_empty() {
-                    caption(ui, 142.0, "名字不能为空", Color32::LIGHT_RED);
+                    caption(ui, 142.0, lang::tr("ui.character_sheet.t_leave_name_empty"), Color32::LIGHT_RED);
                 }
             }
             let button = |dx| Rect::from_min_size(pos2(body.center().x + dx, body.bottom() - 44.0), vec2(146.0, 44.0));
             skin::region(ui, button(if own { -153.0 } else { -73.0 }), |ui| {
-                cancel = skin_button_variant(ui, tex, assets, if own { "取消" } else { "关闭" },
+                cancel = skin_button_variant(ui, tex, assets, if own { lang::tr("ui.character_sheet.cancel") } else { lang::tr("ui.character_sheet.close") },
                     button(0.0).size(), SkinButtonStyle::Metal).clicked();
             });
             if own {
-                let (label, style) = if window.release { ("确认放生", SkinButtonStyle::Warn) }
-                    else { ("确定", SkinButtonStyle::Green) };
+                let (label, style) = if window.release { (lang::tr("ui.character_sheet.confirm_release"), SkinButtonStyle::Warn) }
+                    else { (lang::tr("ui.character_sheet.ok"), SkinButtonStyle::Green) };
                 skin::region(ui, button(7.0), |ui| {
                     accept |= skin_button_variant(ui, tex, assets, label, button(0.0).size(), style).clicked();
                 });

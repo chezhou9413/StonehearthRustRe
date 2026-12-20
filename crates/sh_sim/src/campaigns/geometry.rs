@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec3, Vec3};
 use sh_assets::vanilla::{VanillaData, raids::wild::Kind};
 
@@ -18,7 +19,7 @@ impl EnemyCamp {
             CampKind::Wild(kind) => data.raid_parties.wild.sites[&kind].radius,
             CampKind::Ruin(color) => self.ruin_piece(data, color).bounds.iter()
                 .map(|&(lo, hi)| lo.abs().max(hi.abs()).max_element() as u32).max().unwrap_or(1),
-            _ => unreachable!("只有实体布局的营地才有布局半径"),
+            _ => unreachable!("{}", lang::tr("sim.campaigns.only_physical_camps_have_layout")),
         }) as f32
     }
 
@@ -42,7 +43,7 @@ impl EnemyCamp {
         let origin = Vec3::from_array(self.center).floor().as_ivec3();
         for prop in &mut self.props {
             let [x, _, z] = prop.offset;
-            let y = terrain.surface_y(origin.x + x as i32, origin.z + z as i32).expect("营地构件需要地面");
+            let y = terrain.surface_y(origin.x + x as i32, origin.z + z as i32).expect_text("sim.campaigns.camp_components_need_ground");
             prop.offset[1] = (y + 1) as f32 - self.center[1];
         }
         self.sync_layout(terrain, data, None, true);
@@ -51,7 +52,7 @@ impl EnemyCamp {
     //遗迹的角度在放置时确定，读档沿用同一组碰撞盒。
     fn ruin_piece<'a>(&self, data: &'a VanillaData, color: [u8; 3]) -> &'a sh_assets::vanilla::goblin_tribute::Piece {
         let turn = (self.props[0].yaw / std::f32::consts::FRAC_PI_2).round() as i32;
-        let ruin = data.landmarks.entities[&color].ruin.as_ref().expect("遗迹构件需要对应地标定义");
+        let ruin = data.landmarks.entities[&color].ruin.as_ref().expect_text("sim.campaigns.relics_need_definition_landmark");
         &ruin.rotations[turn.rem_euclid(4) as usize]
     }
 
@@ -63,9 +64,9 @@ impl EnemyCamp {
         let piece = match self.kind {
             CampKind::UndeadCrypt => &data.crypt.parts[part].piece,
             CampKind::GoblinWolfOutpost => data.tribute.aftermath.outpost.pieces()[part],
-            CampKind::Wild(kind) => data.raid_parties.wild.sites[&kind].fire.as_ref().expect("野外营地需要火塘"),
+            CampKind::Wild(kind) => data.raid_parties.wild.sites[&kind].fire.as_ref().expect_text("sim.campaigns.field_camp_needs_fire_pond"),
             CampKind::Ruin(color) => self.ruin_piece(data, color),
-            _ => unreachable!("只有实体布局的营地才有构件碰撞"),
+            _ => unreachable!("{}", lang::tr("sim.campaigns.only_physical_camps_have_collision")),
         };
         piece.bounds.iter().map(move |&(lo, hi)| (base + lo, base + hi))
     }
@@ -120,7 +121,7 @@ impl GameWorld {
     pub(crate) fn sync_all_camp_layouts(&mut self, present: bool) {
         for camp in self.enemy_camps.iter().chain(&self.campaigns.crypt_ruins)
             .filter(|c| c.has_layout()) {
-            let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+            let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns.camp_needs_battle_data");
             camp.sync_layout(&mut self.terrain, data, None, present);
         }
     }
@@ -131,7 +132,7 @@ impl GameWorld {
             .filter(|camp| camp.has_layout());
         let current = incoming.iter().chain(&campaigns.crypt_ruins)
             .filter(|camp| camp.has_layout());
-        let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns.camp_needs_battle_data");
         for camp in previous.clone() {
             let other = current.clone().find(|c| c.id == camp.id);
             camp.sync_layout(&mut self.terrain, data, other, false);

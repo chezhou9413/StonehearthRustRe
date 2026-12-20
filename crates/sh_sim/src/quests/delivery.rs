@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use super::{ActiveQuest, BuildMaterial, GameWorld, QuestObjective, QuestRequirementKind as Need,
     RequirementProgress, ResourceCategory, ResourceId};
 
@@ -27,7 +28,7 @@ impl Delivery {
     pub fn pay(self, world: &mut GameWorld, owner: u8) {
         for (id, units) in self.items {
             for _ in 0..units {
-                world.take_owned_item(owner, id).expect("交付库存与核算结果不一致");
+                world.take_owned_item(owner, id).expect_text("sim.quests.delivery_inventory_inconsistent_accounting_resul");
             }
         }
         for (key, units) in self.reserve {

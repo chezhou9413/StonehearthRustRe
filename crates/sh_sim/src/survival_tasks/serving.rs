@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 
 use crate::hauling::within_haul_reach;
@@ -239,7 +240,7 @@ pub(crate) fn reroute_meal(world: &mut GameWorld, i: usize) {
     }
     interrupt_citizen_task(world, i, false);
     if world.campaigns.titan.snared(world.citizens[i].id) { return; }
-    let data = world.resources.vanilla.clone().expect("居民生活需要已加载的进食规则");
+    let data = world.resources.vanilla.clone().expect_text("sim.survival_tasks.hearthlings_need_loaded_food_rules");
     let hour = world.calendar.hour_f32();
     crate::ai::try_daily_needs(world, i, &data.constants.meals, &data.constants.sleep, hour);
 }

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Ui, Vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::campaigns_titan::TitanWorkshop;
@@ -20,11 +21,11 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
     for q in world.campaigns.active_quests.iter().filter(|q| q.owner == owner) {
         match &q.objective {
             QuestObjective::DispatchSelection { mission: ClanDispatch::Workshop } => {
-                ui.label("请在任务面板选择四名居民，派往琥珀石工坊。");
+                ui.label(lang::tr("ui.hud.please_select_four_hearthlings_mission"));
             }
             QuestObjective::DispatchTimer { mission: ClanDispatch::Workshop, label, remaining_hours, .. } => {
-                ui.label(format!("琥珀石巨弩协作 · 余下 {remaining_hours:.1} 游戏小时"));
-                ui.label(format!("外派居民 · {label}"));
+                ui.label(lang::trf("ui.hud.amber_rock_cobble_remaining_game", &[format_args!("{remaining_hours:.1}")]));
+                ui.label(lang::trf("ui.hud.external_hearthlings", &[format_args!("{label}")]));
             }
             _ => {}
         }
@@ -32,23 +33,23 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
     match &device.workshop {
         TitanWorkshop::Working { returns_at, .. } => {
             let left = ((returns_at - world.sim_time) / sh_sim::calendar::SIM_SECONDS_PER_HOUR).max(0.0);
-            ui.label(format!("琥珀石氏族自行建造中 · 余下 {left:.1} 游戏小时"));
+            ui.label(lang::trf("ui.hud.amber_stones_building_their_own", &[format_args!("{left:.1}")]));
         }
-        TitanWorkshop::AwaitingGift => { ui.label("工坊已经完工。请在氏族来信中收取谢礼。"); }
+        TitanWorkshop::AwaitingGift => { ui.label(lang::tr("ui.hud.workshop_completed_please_receive_thank")); }
         TitanWorkshop::Delivered if !defeated && slayer_pos.is_none() => {
-            ui.label("巨弩已送达。请从家具面板摆放，收起或搬迁时暂停蓄能。");
+            ui.label(lang::tr("ui.hud.crossbow_arrived_please_place_furniture"));
         }
         _ => {}
     }
     if !defeated && let Some(pos) = slayer_pos {
         let text = if active {
             if device.firing > 0.0 {
-                "定位琥珀石巨弩 · 发射中".to_string()
+                lang::tr("ui.hud.positioning_amberstone_crossbow_launching").to_string()
             } else {
-                format!("定位琥珀石巨弩 · 蓄能 {}%", device.percent())
+                lang::trf("ui.hud.positioning_amberstone_crossbow_energy", &[format_args!("{}", device.percent())])
             }
         } else {
-            "定位琥珀石巨弩 · 召唤后有 50% 能量".to_string()
+            lang::tr("ui.hud.positioning_amberstone_crossbow_energy_after").to_string()
         };
         if skin_button(ui, tex, assets, &text, Vec2::new(action_w, 31.0), false)
             .on_hover_text(text.as_str())
@@ -65,7 +66,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
             .iter()
             .find(|m| m.kind == sh_sim::MonsterKind::TitanGary && m.hp > 0.0);
         if let Some(m) = live_titan {
-            let label = format!("定位 · {}", crisis.name);
+            let label = lang::trf("ui.hud.positioning", &[format_args!("{}", crisis.name)]);
             if skin_button(ui, tex, assets, &label, Vec2::new(full_w, 31.0), false)
                 .on_hover_text(label.as_str())
                 .clicked()
@@ -85,13 +86,13 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         //与模拟端发射校验保持一致，泰坦未现身、已倒下或发射期间禁用按钮并提示原因。
         if slayer_pos.is_some() && (device.ready() || device.firing > 0.0) {
             let can_fire = device.ready() && live_titan.is_some();
-            let fire_label = if device.firing > 0.0 { "琥珀石巨弩发射中" } else { "发射琥珀石巨弩" };
+            let fire_label = if device.firing > 0.0 { lang::tr("ui.hud.amberstone_crossbow_motion") } else { lang::tr("ui.hud.fire_amberstone_crossbow") };
             let tip = if device.firing > 0.0 {
-                "巨弩正在发射，完成后将重新开始蓄能"
+                lang::tr("ui.hud.crossbows_being_launched_when_they")
             } else if crisis.arriving() {
-                "泰坦尚未现身，现身后即可发射"
+                lang::tr("ui.hud.titan_hasn_t_shown_up")
             } else {
-                "泰坦已倒下，无需继续发射"
+                lang::tr("ui.hud.titan_s_down_we_don")
             };
             let resp = ui
                 .add_enabled_ui(can_fire, |ui| {
@@ -108,7 +109,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
     for target in &crisis.tentacles {
         let alive = world.hostiles.iter().any(|m| m.id == target.unit && m.hp > 0.0);
         if alive {
-            let label = format!("定位 · {}", target.objective(world));
+            let label = lang::trf("ui.hud.positioning", &[format_args!("{}", target.objective(world))]);
             if skin_button(ui, tex, assets, &label, Vec2::new(full_w, 31.0), false)
                 .on_hover_text(label.as_str())
                 .clicked()
@@ -118,12 +119,12 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
                 actions.small_click = true;
             }
         } else {
-            let label = format!("已清除 · {}", target.target_name);
+            let label = lang::trf("ui.hud.cleared", &[format_args!("{}", target.target_name)]);
             ui.add_enabled_ui(false, |ui| {
                 skin_button(ui, tex, assets, &label, Vec2::new(full_w, 31.0), false)
             })
             .inner
-            .on_disabled_hover_text("该触手目标已消失，无需继续定位");
+            .on_disabled_hover_text(lang::tr("ui.hud.tentacle_s_gone_we_don"));
         }
     }
 }

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::{AssetDatabase, AssetPaths};
 use sh_assets::defs::CatalogKeys;
 use sh_assets::mod_manager::{ ModIssueSeverity, create_sample_mod_scaffold, discover_all_mods, reconcile_config};
@@ -15,9 +16,10 @@ pub(super) fn scan(
     if create_sample {
         let path = create_sample_mod_scaffold(&state.project_root.join("mods"))?;
         sh_assets::logger::push_log(sh_assets::logger::LogLevel::Info, "mods",
-            format!("示例模组已生成，{}", path.display()));
+            lang::trf("client.app.example_mod_generated", &[format_args!("{}", path.display())]));
     }
     let discovered = discover_all_mods(paths).map_err(|e| e.to_string())?;
+    lang::refresh_mod_info(&discovered, &assets.vfs);
     let ui = &mut state.ui_state;
     if ui.show_mods_panel {
         let draft = ui.mod_draft_config.as_ref().unwrap_or(&assets.mod_config);
@@ -65,35 +67,8 @@ pub(super) fn feedback(state: &mut RunningState, result: Result<(), String>) {
     }
 }
 
-//全部检查通过才保存和切换。失败时词典自动还原，当前世界仍引用原有资源。
-pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded: super::loading::Loaded) -> Result<(), String> {
-    let (db, locales) = loaded;
-    super::loading::draw_reload(state, assets, 80, "检查世界与联机内容兼容性");
-    if let Some(issue) = db.mod_issues.iter().find(|i| i.severity == ModIssueSeverity::Error) {
-        return Err(issue.message.clone());
-    }
-    if state.remote_client.is_some() || state.host_server.is_some() {
-        sh_net::SessionCatalog::capture(&state.world.resources, &state.world.crops)
-            .check(&db.resources, &db.crops)
-            .map_err(|err| format!("{err}。请结束联机后再应用。"))?;
-    } else if state.screen == ScreenState::InGame || state.loader.is_some() {
-        let current = CatalogKeys::capture(&state.world.resources, &state.world.crops);
-        current.check(&db.resources, &db.crops)
-            .map_err(|e| format!("{e}。请返回主菜单应用此模组组合。"))?;
-    }
-    let recipe_book = state.world.prepare_recipe_book(&db.resources)?;
-    let scripts = ModRuntime::load(&db);
-    super::loading::draw_reload(state, assets, 85, "加载模型与骨骼动画");
-    let models = ModelCache::load(&state.renderer.device, &db)?;
-    super::loading::draw_reload(state, assets, 91, "加载特效、界面与活动标记");
-    let particles = crate::vfx::ParticleSystem::load(&state.renderer.device, &db, &models)?;
-    let textures = UiTextures::load(&state.egui_ctx, &db)?;
-    let activity_overlays = state.renderer.prepare_activity_overlays(&db)?;
-    super::loading::draw_reload(state, assets, 97, "保存加载顺序并切换内容");
-    db.mod_config.save(&state.project_root)?;
-    locales.commit();
-
-    //模板排序会随内容包变化，按标识重新定位，不能把原来的下标交给新目录。
+//模板排序会随内容和语言变化，按标识重新选中原来的模板。
+fn restore_template(state: &mut RunningState, assets: &AssetDatabase, db: &AssetDatabase) {
     if let Some(index) = state.ui_state.selected_template_idx {
         let old = assets.building_templates.get(index);
         state.ui_state.selected_template_idx = old.and_then(|bp| db.building_templates.iter()
@@ -103,6 +78,51 @@ pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded
             state.ui_state.custom_build.open_drawer(crate::ui_build::BuildDrawer::Templates);
         }
     }
+}
+
+//全部检查通过才保存和切换。失败时词典自动还原，当前世界仍引用原有资源。
+pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded: super::loading::Loaded, language_only: bool) -> Result<(), String> {
+    let (db, locales) = loaded;
+    super::loading::draw_reload(state, assets, 80, lang::tr("client.app.checking_world_multiplayer_compatibility"));
+    if let Some(issue) = db.mod_issues.iter().find(|i| i.severity == ModIssueSeverity::Error) {
+        return Err(issue.message.clone());
+    }
+    if language_only || state.remote_client.is_some() || state.host_server.is_some() {
+        sh_net::SessionCatalog::capture(&state.world.resources, &state.world.crops)
+            .check(&db.resources, &db.crops)
+            .map_err(|err| lang::trf("client.app.re_done_online_application_please", &[format_args!("{err}")]))?;
+    } else if state.screen == ScreenState::InGame || state.loader.is_some() {
+        let current = CatalogKeys::capture(&state.world.resources, &state.world.crops);
+        current.check(&db.resources, &db.crops)
+            .map_err(|e| lang::trf("client.app.please_return_main_menu_apply", &[format_args!("{e}")]))?;
+    }
+    let recipe_book = state.world.prepare_recipe_book(&db.resources)?;
+    //切换语言仅替换带译文的目录，保留地图选项、模组状态和正在进行的世界事件。
+    if language_only {
+        restore_template(state, assets, &db);
+        state.world.resources = db.resources.clone();
+        state.world.crops = db.crops.clone();
+        state.world.recipe_book = recipe_book;
+        state.scripts.native = db.resources.native.clone();
+        state.brush_cache = db.brushes.cache();
+        *assets = db;
+        locales.commit();
+        state.settings.language = lang::current_language();
+        state.settings.save(&state.project_root);
+        return Ok(());
+    }
+    let scripts = ModRuntime::load(&db);
+    super::loading::draw_reload(state, assets, 85, lang::tr("client.app.loading_models_skeletal_animations"));
+    let models = ModelCache::load(&state.renderer.device, &db)?;
+    super::loading::draw_reload(state, assets, 91, lang::tr("client.app.loading_effects_interface_activity_markers"));
+    let particles = crate::vfx::ParticleSystem::load(&state.renderer.device, &db, &models)?;
+    let textures = UiTextures::load(&state.egui_ctx, &db)?;
+    let activity_overlays = state.renderer.prepare_activity_overlays(&db)?;
+    super::loading::draw_reload(state, assets, 97, lang::tr("client.app.saving_load_order_applying_content"));
+    db.mod_config.save(&state.project_root)?;
+    locales.commit();
+
+    restore_template(state, assets, &db);
     if state.screen != ScreenState::InGame {
         state.ui_state.workshop_pages.clear();
         state.ui_state.workshop_history.clear();
@@ -140,6 +160,6 @@ pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded
     state.ui_state.mod_draft_config = Some(assets.mod_config.clone());
     state.ui_state.scanned_mods = None;
     state.ui_state.save_mod_review = None;
-    log::info!(target: "mods", "[100%] 已应用模组配置");
+    log::info!(target: "mods", "{}", lang::tr("client.app.mod_configuration_applied"));
     Ok(())
 }

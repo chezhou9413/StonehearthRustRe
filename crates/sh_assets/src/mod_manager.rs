@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
@@ -70,9 +71,9 @@ impl ModConfig {
     pub fn save(&self, project_root: &Path) -> Result<(), String> {
         let path = Self::config_path(project_root);
         let temp = path.with_extension("json.tmp");
-        let json = serde_json::to_string_pretty(self).map_err(|e| format!("序列化 mods_config.json 失败: {e}"))?;
-        fs::write(&temp, json).map_err(|e| format!("写入 {} 失败，{e}", temp.display()))?;
-        fs::rename(&temp, &path).map_err(|e| format!("提交 {} 失败，{e}", path.display()))
+        let json = serde_json::to_string_pretty(self).map_err(|e| lang::trf("assets.mod_manager.sequenced_mods_config_json_failed", &[format_args!("{e}")]))?;
+        fs::write(&temp, json).map_err(|e| lang::trf("assets.mod_manager.writing_failed", &[format_args!("{}", temp.display()), format_args!("{e}")]))?;
+        fs::rename(&temp, &path).map_err(|e| lang::trf("assets.mod_manager.submit_failed", &[format_args!("{}", path.display()), format_args!("{e}")]))
     }
 
     //按挂载顺序建立清单，跳过挂载阶段拒绝的损坏包。
@@ -165,10 +166,10 @@ fn discover_builtin(paths: &AssetPaths, namespace: &str, media: PathBuf) -> crat
     let path = paths.root.join("assets/core/definitions").join(format!("{namespace}.zip"));
     let mut pack = scan_smod_file(&path, true);
     if let Some(reason) = pack.parse_error {
-        return Err(AssetError::Mount(format!("核心定义包 {} 无法加载，{reason}", path.display())));
+        return Err(AssetError::Mount(lang::trf("assets.mod_manager.core_definition_package_cannot_load", &[format_args!("{}", path.display()), format_args!("{reason}")])));
     }
     if pack.namespace != namespace {
-        return Err(AssetError::Mount(format!("{} 的命名空间应为 {namespace}", path.display())));
+        return Err(AssetError::Mount(lang::trf("assets.mod_manager.namespace_should_read", &[format_args!("{}", path.display()), format_args!("{namespace}")])));
     }
     pack.definitions = Some(path);
     pack.is_smod = media.is_file();
@@ -189,7 +190,7 @@ pub(crate) fn discover_extensions(paths: &AssetPaths, core: DiscoveredMod) -> cr
         return Err(AssetError::Mount(format!("{}，{reason}", gameplay.source_path.display())));
     }
     if gameplay.namespace != CORE_ORDER[1] {
-        return Err(AssetError::Mount(format!("{} 必须声明命名空间 sh_core", gameplay.source_path.display())));
+        return Err(AssetError::Mount(lang::trf("assets.mod_manager.must_declare_naming_space_sh", &[format_args!("{}", gameplay.source_path.display())])));
     }
     let mut seen_ns = HashSet::from(CORE_ORDER.map(str::to_owned));
     let mut out = vec![core, gameplay];
@@ -198,7 +199,7 @@ pub(crate) fn discover_extensions(paths: &AssetPaths, core: DiscoveredMod) -> cr
             Some(main) => {
                 let path = main.with_file_name(format!("{ns}.smod"));
                 if !path.is_file() {
-                    return Err(AssetError::Mount(format!("缺少王国资源包 {}，请检查原版游戏的 mods 目录", path.display())));
+                    return Err(AssetError::Mount(lang::trf("assets.mod_manager.lack_kingdom_resource_pack_check", &[format_args!("{}", path.display())])));
                 }
                 path
             }
@@ -223,7 +224,7 @@ pub(crate) fn discover_extensions(paths: &AssetPaths, core: DiscoveredMod) -> cr
             if seen_ns.insert(m.namespace.clone()) {
                 out.push(m);
             } else {
-                log::warn!("跳过重复命名空间 {}，来源 {}", m.namespace, p.display());
+                log::warn!("{}", lang::trf("assets.mod_manager.skip_repeated_naming_space_source", &[format_args!("{}", m.namespace), format_args!("{}", p.display())]));
             }
         }
     }
@@ -243,7 +244,7 @@ fn scan_dir_mod(dir: &Path, is_core: bool) -> DiscoveredMod {
     let mpath = dir.join("manifest.json");
     match fs::read_to_string(&mpath) {
         Ok(raw) => parse_discovered_manifest(&raw, &fallback_ns, dir.to_path_buf(), is_core, false),
-        Err(err) => broken_mod(fallback_ns, dir.to_path_buf(), is_core, false, format!("读取 manifest.json 失败: {err}")),
+        Err(err) => broken_mod(fallback_ns, dir.to_path_buf(), is_core, false, lang::trf("assets.mod_manager.failed_read_climate_json", &[format_args!("{err}")])),
     }
 }
 
@@ -254,11 +255,11 @@ fn scan_smod_file(path: &Path, is_core: bool) -> DiscoveredMod {
     let invalid = |err| broken_mod(ns.to_owned(), path.to_owned(), is_core, true, err);
     let file = match File::open(path) {
         Ok(f) => f,
-        Err(e) => return invalid(format!("打开归档失败，{e}")),
+        Err(e) => return invalid(lang::trf("assets.mod_manager.failed_open_archive", &[format_args!("{e}")])),
     };
     let mut archive = match ZipArchive::new(file) {
         Ok(a) => a,
-        Err(e) => return invalid(format!("解析归档失败，{e}")),
+        Err(e) => return invalid(lang::trf("assets.mod_manager.parsing_archive_failed", &[format_args!("{e}")])),
     };
     let nested = format!("{ns}/manifest.json");
     let mut index = archive.index_for_name(&nested).or_else(|| archive.index_for_name("manifest.json"));
@@ -266,7 +267,7 @@ fn scan_smod_file(path: &Path, is_core: bool) -> DiscoveredMod {
         for (i, entry) in archive.file_names().enumerate() {
             let entry = match entry {
                 Ok(name) => name,
-                Err(e) => return invalid(format!("无法读取压缩包内的文件名，{e}")),
+                Err(e) => return invalid(lang::trf("assets.mod_manager.could_read_filenames_compression_package", &[format_args!("{e}")])),
             };
             let rel = entry.replace('\\', "/");
             if rel.eq_ignore_ascii_case("manifest.json") || rel.eq_ignore_ascii_case(&nested) {
@@ -276,15 +277,15 @@ fn scan_smod_file(path: &Path, is_core: bool) -> DiscoveredMod {
         }
     }
     let Some(idx) = index else {
-        return invalid("压缩包内缺少 manifest.json".to_string());
+        return invalid(lang::tr("assets.mod_manager.shortage_compressed_package").to_string());
     };
     let mut raw = String::new();
     match archive.by_index(idx) {
         Ok(mut f) => match f.read_to_string(&mut raw) {
             Ok(_) => parse_discovered_manifest(&raw, ns, path.to_path_buf(), is_core, true),
-            Err(e) => invalid(format!("读取压缩包 manifest 失败，{e}")),
+            Err(e) => invalid(lang::trf("assets.mod_manager.failed_read_compression_package", &[format_args!("{e}")])),
         },
-        Err(e) => invalid(format!("读取压缩包 manifest 失败，{e}")),
+        Err(e) => invalid(lang::trf("assets.mod_manager.failed_read_compression_package", &[format_args!("{e}")])),
     }
 }
 
@@ -305,7 +306,7 @@ fn parse_discovered_manifest(
                 source_path,
                 is_core,
                 is_smod,
-                format!("manifest.json 语法错误: {e}"),
+                lang::trf("assets.mod_manager.syntax_error", &[format_args!("{e}")]),
             );
         }
     };
@@ -319,14 +320,14 @@ fn parse_discovered_manifest(
         .unwrap_or_else(|| ns.clone());
     let author = info
         .and_then(|i| i.author.clone())
-        .unwrap_or_else(|| if is_core && is_smod { "未注明".into() } else if is_core { "StonehearthRustRe".into() } else { "社区作者".into() });
+        .unwrap_or_else(|| if is_core && is_smod { lang::tr("assets.mod_manager.unspecified").into() } else if is_core { "StonehearthRustRe".into() } else { lang::tr("assets.mod_manager.community_contributor").into() });
     let description = info.and_then(|i| i.description.clone()).unwrap_or_else(|| {
         if is_core && is_smod {
-            "本机外部资源包。引擎只读访问，运行时按需读取。".into()
+            lang::tr("assets.mod_manager.engine_read_only_operated_needs").into()
         } else if is_core {
-            "项目基础数据与资产包。".into()
+            lang::tr("assets.mod_manager.project_fundamental_data_asset_packs").into()
         } else {
-            "外部模组包，支持别名覆盖、mixintos 注入、多语言与 原生 DLL 扩展。".into()
+            lang::tr("assets.mod_manager.external_mod_package_support_aliases").into()
         }
     });
     let version = info.and_then(|i| i.version.clone()).unwrap_or(PackageVersion::Number(1));
@@ -367,7 +368,7 @@ fn broken_mod(ns: String, source_path: PathBuf, is_core: bool, is_smod: bool, er
     DiscoveredMod {
         display_name: ns.clone(),
         namespace: ns,
-        author: "未知".to_string(),
+        author: lang::tr("assets.mod_manager.unknown").to_string(),
         description: err.clone(),
         version: PackageVersion::Number(0),
         source_path,
@@ -440,7 +441,7 @@ pub fn validate_load_order(discovered: &[DiscoveredMod], active_order: &[String]
             issues.push(ModIssue {
                 severity: ModIssueSeverity::Error,
                 mod_ns: ns.clone(),
-                message: format!("[{}] Manifest 异常: {err}", m.display_name),
+                message: lang::trf("assets.mod_manager.manifest_anomaly", &[format_args!("{}", m.display_name), format_args!("{err}")]),
             });
         }
         for dep in &m.dependencies {
@@ -448,12 +449,12 @@ pub fn validate_load_order(discovered: &[DiscoveredMod], active_order: &[String]
                 None => issues.push(ModIssue {
                     severity: ModIssueSeverity::Error,
                     mod_ns: ns.clone(),
-                    message: format!("[{}] 缺少前置依赖模组: {dep}", m.display_name),
+                    message: lang::trf("assets.mod_manager.missing_pre_dependency_mod", &[format_args!("{}", m.display_name), format_args!("{dep}")]),
                 }),
                 Some(&dep_idx) if dep_idx > idx => issues.push(ModIssue {
                     severity: ModIssueSeverity::Warning,
                     mod_ns: ns.clone(),
-                    message: format!("[{}] 应排在前置依赖 [{dep}] 之后（建议点击自动排序）", m.display_name),
+                    message: lang::trf("assets.mod_manager.should_front_dependency_after_recommended", &[format_args!("{}", m.display_name), format_args!("{dep}")]),
                 }),
                 _ => {}
             }
@@ -465,7 +466,7 @@ pub fn validate_load_order(discovered: &[DiscoveredMod], active_order: &[String]
                 issues.push(ModIssue {
                     severity: ModIssueSeverity::Warning,
                     mod_ns: ns.clone(),
-                    message: format!("[{}] 建议在 [{after}] 之后加载", m.display_name),
+                    message: lang::trf("assets.mod_manager.recommendation_load_after", &[format_args!("{}", m.display_name), format_args!("{after}")]),
                 });
             }
         }
@@ -476,7 +477,7 @@ pub fn validate_load_order(discovered: &[DiscoveredMod], active_order: &[String]
                 issues.push(ModIssue {
                     severity: ModIssueSeverity::Warning,
                     mod_ns: ns.clone(),
-                    message: format!("[{}] 建议在 [{before}] 之前加载", m.display_name),
+                    message: lang::trf("assets.mod_manager.recommendation_load_before", &[format_args!("{}", m.display_name), format_args!("{before}")]),
                 });
             }
         }
@@ -485,7 +486,7 @@ pub fn validate_load_order(discovered: &[DiscoveredMod], active_order: &[String]
                 issues.push(ModIssue {
                     severity: ModIssueSeverity::Error,
                     mod_ns: ns.clone(),
-                    message: format!("[{}] 与已启用的模组 [{inc}] 声明互斥", m.display_name),
+                    message: lang::trf("assets.mod_manager.enabled_modules_declarations_against_each", &[format_args!("{}", m.display_name), format_args!("{inc}")]),
                 });
             }
         }
@@ -494,9 +495,7 @@ pub fn validate_load_order(discovered: &[DiscoveredMod], active_order: &[String]
                 issues.push(ModIssue {
                     severity: ModIssueSeverity::Warning,
                     mod_ns: ns.clone(),
-                    message: format!(
-                        "覆盖竞争：{target} 同时被 [{prev_ns}] 与 [{ns}] 覆盖（后加载的 [{ns}] 将生效）"
-                    ),
+                    message: lang::trf("assets.mod_manager.override_competition_overwrite_later_loaded", &[format_args!("{target}"), format_args!("{prev_ns}"), format_args!("{ns}"), format_args!("{ns}")]),
                 });
             }
             override_owner.insert(target.as_str(), ns.as_str());
@@ -552,8 +551,8 @@ pub fn auto_sort_active_order(
         for next in &adj[ns] { *indeg.get_mut(next).unwrap() -= 1; }
     }
     if !indeg.is_empty() {
-        let names = active_order.iter().filter(|s| indeg.contains_key(*s)).cloned().collect::<Vec<_>>().join("、");
-        return (active_order.to_vec(), vec![format!("模组加载顺序存在循环，受影响的包有 {names}")]);
+        let names = active_order.iter().filter(|s| indeg.contains_key(*s)).cloned().collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
+        return (active_order.to_vec(), vec![lang::trf("assets.mod_manager.mod_loading_sequences_circular_affected", &[format_args!("{names}")])]);
     }
     (sorted, Vec::new())
 }
@@ -579,22 +578,23 @@ fn copy_sample_files(source: &Path, dest: &Path) -> std::io::Result<()> {
 
 //预先检查模板，最后写清单，已有的作者副本不会被覆盖。
 pub fn create_sample_mod_scaffold(mods_dir: &Path) -> Result<PathBuf, String> {
-    let template = mods_dir.parent().ok_or("模组目录没有上级目录")?.join("ModSDK").join(SAMPLE_MOD);
+    let template = mods_dir.parent().ok_or(lang::tr("assets.mod_manager.mod_catalogue_does_have_superior"))?.join("ModSDK").join(SAMPLE_MOD);
     let target = mods_dir.join(SAMPLE_MOD);
-    for name in ["manifest.json", "bin/sh_gunner.dll", "data/native.json", "jobs/gunner.json"] {
+    for name in ["manifest.json", "bin/sh_gunner.dll", "data/native.json", "jobs/gunner.json",
+        "locales/en.json", "locales/zh-CN.json"] {
         if !template.join(name).is_file() {
-            return Err(format!("枪手示例缺少文件 {}", template.join(name).display()));
+            return Err(lang::trf("assets.mod_manager.gunman_example_missing_files", &[format_args!("{}", template.join(name).display())]));
         }
     }
-    fs::create_dir_all(mods_dir).map_err(|e| format!("创建模组目录失败，{e}"))?;
-    fs::create_dir(&target).map_err(|e| format!("无法新建 {}，{e}", target.display()))?;
-    for sub in ["data", "jobs", "entities", "effects", "icons"] {
+    fs::create_dir_all(mods_dir).map_err(|e| lang::trf("assets.mod_manager.failed_create_mod_directory", &[format_args!("{e}")]))?;
+    fs::create_dir(&target).map_err(|e| lang::trf("assets.mod_manager.unable_new", &[format_args!("{}", target.display()), format_args!("{e}")]))?;
+    for sub in ["data", "jobs", "entities", "effects", "icons", "locales"] {
         copy_sample_files(&template.join(sub), &target.join(sub))
-            .map_err(|e| format!("复制示例目录 {sub} 失败，{e}"))?;
+            .map_err(|e| lang::trf("assets.mod_manager.copy_example_directory_failed", &[format_args!("{sub}"), format_args!("{e}")]))?;
     }
-    fs::create_dir(target.join("bin")).map_err(|e| format!("创建示例库目录失败，{e}"))?;
+    fs::create_dir(target.join("bin")).map_err(|e| lang::trf("assets.mod_manager.failed_create_example_library_directory", &[format_args!("{e}")]))?;
     for name in ["bin/sh_gunner.dll", "README.md", "manifest.json"] {
-        fs::copy(template.join(name), target.join(name)).map_err(|e| format!("复制示例文件 {name} 失败，{e}"))?;
+        fs::copy(template.join(name), target.join(name)).map_err(|e| lang::trf("assets.mod_manager.copy_example_file_failed", &[format_args!("{name}"), format_args!("{e}")]))?;
     }
     Ok(target)
 }

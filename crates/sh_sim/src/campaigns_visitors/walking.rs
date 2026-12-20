@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::VecDeque;
 
 use glam::{IVec3, Vec3};
@@ -225,23 +226,23 @@ impl GameWorld {
             Meeting::Quest(qid) => {
                 let q = self.campaigns.active_quests.iter().find(|q| q.id == qid)?;
                 let name = if q.speaker_name.is_empty() { q.title.as_str() } else { q.speaker_name.as_str() };
-                (name, if moving { "正在前往城镇" } else { "等待交谈" },
+                (name, if moving { lang::tr("sim.campaigns_visitors.we_re_heading_town") } else { lang::tr("sim.campaigns_visitors.waiting_talk") },
                     self.bulletins.iter().find(|b| b.quest_id == Some(qid)))
             }
             Meeting::Shop(tid) => {
                 let t = self.traders.iter().find(|t| t.id == tid)?;
-                (t.shop_name.as_str(), if moving { "正在前往交易地点" } else { "正在营业" },
+                (t.shop_name.as_str(), if moving { lang::tr("sim.campaigns_visitors.going_place_trade") } else { lang::tr("sim.campaigns_visitors.s_open") },
                     self.bulletins.iter().find(|b| b.kind == BulletinKind::Shop && b.ref_id == Some(tid)))
             }
-            Meeting::Outpost(_) => ("野外访客", if moving { "返回野营地" } else { "正在扎营休息" }, None),
-            Meeting::Offer(id) => ("回访商人", if moving { "携货进城" } else { "等待答复" },
+            Meeting::Outpost(_) => (lang::tr("sim.campaigns_visitors.visitor_wild"), if moving { lang::tr("sim.campaigns_visitors.return_camp") } else { lang::tr("sim.campaigns_visitors.resting_camp") }, None),
+            Meeting::Offer(id) => (lang::tr("sim.campaigns_visitors.go_back_businessmen"), if moving { lang::tr("sim.campaigns_visitors.bring_cargo_city") } else { lang::tr("sim.campaigns_visitors.awaiting_reply") },
                 self.bulletins.iter().find(|b| b.id == id)),
-            Meeting::Leaving(_) => ("访客", "正在离城", None),
+            Meeting::Leaving(_) => (lang::tr("sim.campaigns_visitors.visitor"), lang::tr("sim.campaigns_visitors.leaving_town"), None),
             Meeting::Visiting => {
                 let stay = actor.stay.as_ref()?;
                 (stay.name.as_str(), stay.activity(moving), stay.notice.and_then(|n| self.bulletins.iter().find(|b| b.id == n)))
             }
-            Meeting::Lingering(_) => ("访客", "正在城中逗留", None),
+            Meeting::Lingering(_) => (lang::tr("sim.campaigns_visitors.visitor"), lang::tr("sim.campaigns_visitors.staying_city"), None),
         };
         let notice = notice.filter(|b| owner == self.viewer && b.visible_for(owner));
         Some(VisitorInfo { owner, model: &actor.model, name, activity, notice })

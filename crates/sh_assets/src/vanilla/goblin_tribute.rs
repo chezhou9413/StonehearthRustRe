@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -179,7 +180,7 @@ pub struct Rules {
 
 //无效定义在读包时定位到对应战役节点。
 pub(super) fn invalid(key: &str) -> AssetError {
-    AssetError::Definition(format!("战役节点的 {key} 缺失或无效"))
+    AssetError::Definition(lang::trf("assets.vanilla.battle_node_missing_invalid", &[format_args!("{key}")]))
 }
 
 //使用包含首尾的抽样范围。
@@ -199,7 +200,7 @@ pub(super) fn raid(v: &Value) -> Result<Raid> {
     let mut units = Vec::new();
     for group in members.values() {
         let role = serde_json::from_value(group["tuning"].clone())
-            .map_err(|e| AssetError::Definition(format!("哥布林袭扰队伍的 tuning 无效 {e}")))?;
+            .map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.goblin_s_taunting_team_invalid", &[format_args!("{e}")])))?;
         let spec = &group["from_population"];
         let counts = range(spec, "from_population")?;
         let coord = |key: &str| spec["location"][key].as_i64().and_then(|n| i32::try_from(n).ok())
@@ -224,7 +225,7 @@ pub(super) fn dialog(v: &Value, key: &str) -> Result<Dialog> {
         }
     }
     let tree: Dialog = serde_json::from_value(doc)
-        .map_err(|e| AssetError::Definition(format!("{key} 对话无效 {e}")))?;
+        .map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.dialogue_invalid", &[format_args!("{key}"), format_args!("{e}")])))?;
     if !tree.nodes.contains_key(&tree.start_node) { return Err(invalid(key)); }
     for node in tree.nodes.values() {
         let page = &node.bulletin;
@@ -270,7 +271,7 @@ impl Rules {
             fillers.push(id);
         }
         let letters: BTreeMap<String, Node> = serde_json::from_value(info["nodes"].clone())
-            .map_err(|e| AssetError::Definition(format!("哥布林贡品来信无效 {e}")))?;
+            .map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.letter_corblin_king_invalid", &[format_args!("{e}")])))?;
         for page in ["shakedown", "collection_progress", "collection_due", "shakedown_refused", "collection_failed", "collection_success"] {
             if letters.get(page).is_none_or(|n| n.bulletin.message.is_empty()) { return Err(invalid(page)); }
         }

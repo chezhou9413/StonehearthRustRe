@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 
 //绘制顶部筛选按钮与实时心情构成摘要。
@@ -32,7 +33,10 @@ fn draw_filter_and_breakdown(ui: &mut Ui, world: &GameWorld, c: &Citizen, summar
     ui.painter().rect_filled(info_rect, 3.0, fill);
     ui.painter().rect_stroke(info_rect, 3.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(32, 24, 16, 210)), StrokeKind::Inside);
 
-    let line = format!("基础 {:.0} | 正 {:+} | 负 {:+} → 目标 {:.0}", summary.baseline, summary.pos_sum, summary.neg_sum, c.morale_target);
+    let line = lang::trf("ui.character_sheet.basis_positive_negative_objective", &[format_args!("{:.0}", summary.baseline),
+                        format_args!("{:+}", summary.pos_sum),
+                        format_args!("{:+}", summary.neg_sum),
+                        format_args!("{:.0}", c.morale_target)]);
     let font = control_font(12.5);
     let fitted = fit_text(ui.painter(), &line, &font, info_rect.width() - 16.0);
     let p = ui.painter().with_clip_rect(info_rect.shrink2(vec2(6.0, 0.0)).intersect(ui.clip_rect()));
@@ -89,11 +93,11 @@ fn draw_top_chip(ui: &mut Ui, world: &GameWorld, c: &Citizen, rect: Rect, tag: &
     let label_left = rect.left() + 15.0 + tag_w;
     let label_rect = Rect::from_min_max(pos2(label_left, rect.top()), pos2(label_right.max(label_left), rect.bottom()));
     let label_font = control_font(12.5);
-    let fitted = fit_text(ui.painter(), &thought.label, &label_font, (label_rect.width() - 4.0).max(0.0));
+    let fitted = fit_text(ui.painter(), lang::label(&thought.label), &label_font, (label_rect.width() - 4.0).max(0.0));
     let p = ui.painter().with_clip_rect(label_rect.intersect(ui.clip_rect()));
     paint_outlined_text(&p, pos2(label_left, cy), Align2::LEFT_CENTER, &fitted, label_font, Color32::WHITE, 1.0);
 
-    let hint = if *filter == target_filter { "点击返回全部想法" } else { "点击只看此类想法" };
+    let hint = if *filter == target_filter { lang::tr("ui.character_sheet.click_return_all_ideas") } else { lang::tr("ui.character_sheet.clicking_see_only_such_thoughts") };
     resp.on_hover_ui(|ui| thought_tooltip_ui(ui, world, thought, Some(hint)));
 }
 
@@ -135,7 +139,7 @@ fn draw_thought_row(ui: &mut Ui, world: &GameWorld, c: &Citizen, filter: Thought
     let label_left = dur_rect.right() + 10.0;
     let label_rect = Rect::from_min_max(pos2(label_left, row.top() + 3.0), pos2(label_right.max(label_left), row.bottom() - 9.0));
     let label_font = control_font(13.5);
-    let fitted = fit_text(ui.painter(), &thought.label, &label_font, (label_rect.width() - 4.0).max(0.0));
+    let fitted = fit_text(ui.painter(), lang::label(&thought.label), &label_font, (label_rect.width() - 4.0).max(0.0));
     let p = ui.painter().with_clip_rect(label_rect.intersect(ui.clip_rect()));
     paint_outlined_text(&p, pos2(label_left, cy), Align2::LEFT_CENTER, &fitted, label_font, Color32::WHITE, 1.0);
 
@@ -167,9 +171,9 @@ pub(super) fn thoughts(ui: &mut Ui, world: &GameWorld, c: &Citizen, summary: &Mo
     let half_w = (top_rect.width() - 8.0) * 0.5;
     let pos_chip = Rect::from_min_size(top_rect.min, vec2(half_w, top_rect.height()));
     let neg_chip = Rect::from_min_size(pos2(pos_chip.right() + 8.0, top_rect.top()), vec2(half_w, top_rect.height()));
-    draw_top_chip(ui, world, c, pos_chip, "最大正面", "暂无正面影响", GOLD_ACCENT, POS_COLOR,
+    draw_top_chip(ui, world, c, pos_chip, lang::tr("ui.character_sheet.max"), lang::tr("ui.character_sheet.positive_impact_time"), GOLD_ACCENT, POS_COLOR,
         ThoughtFilter::Positive, summary.top_pos, &mut filter);
-    draw_top_chip(ui, world, c, neg_chip, "最大负面", "暂无负面影响", BLUE_ACCENT, NEG_COLOR,
+    draw_top_chip(ui, world, c, neg_chip, lang::tr("ui.character_sheet.maximum_negative"), lang::tr("ui.character_sheet.negative_impact_time"), BLUE_ACCENT, NEG_COLOR,
         ThoughtFilter::Negative, summary.top_neg, &mut filter);
     ui.data_mut(|d| d.insert_temp(filter_id, filter));
 
@@ -184,7 +188,7 @@ pub(super) fn thoughts(ui: &mut Ui, world: &GameWorld, c: &Citizen, summary: &Mo
                 let msg = match filter {
                     ThoughtFilter::Positive => text("no_happy_thoughts"),
                     ThoughtFilter::Negative => text("no_unhappy_thoughts"),
-                    ThoughtFilter::All => "当前没有正在生效的心情想法".to_owned(),
+                    ThoughtFilter::All => lang::tr("ui.character_sheet.s_mood_moment").to_owned(),
                 };
                 ui.painter().text(area.min + vec2(12.0, 12.0), Align2::LEFT_TOP, msg, control_font(13.5), INK);
                 return;

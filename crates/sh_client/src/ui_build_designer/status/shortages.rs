@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use sh_sim::ConstructionSite;
 
@@ -69,19 +70,19 @@ impl SiteBill {
                 if missing.is_empty() { gather = material; }
                 missing.push(format!("{name} ×{extra}"));
             }
-            if moving > 0 { waiting.push(format!("{name} ×{moving} · 待交付")); }
+            if moving > 0 { waiting.push(lang::trf("ui.build_designer.pending_delivery_2", &[format_args!("{name}"), format_args!("{moving}")])); }
             if incoming > 0 {
                 planned = true;
-                waiting.push(format!("{name} ×{incoming} · 工单预计"));
+                waiting.push(lang::trf("ui.build_designer.projection_work_orders", &[format_args!("{name}"), format_args!("{incoming}")]));
             }
         }
-        let arrival = (missing.is_empty() && !waiting.is_empty()).then_some(if planned { "已排单" } else { "待交付" });
+        let arrival = (missing.is_empty() && !waiting.is_empty()).then_some(if planned { lang::tr("ui.build_designer.other_organiser_2") } else { lang::tr("ui.build_designer.pending_delivery") });
         let primary = if missing.is_empty() { &waiting } else { &missing };
         let first = primary.first().map(|item| if primary.len() == 1 { item.clone() }
-            else { format!("{item} 等 {} 项", primary.len()) });
+            else { lang::trf("ui.build_designer.wait_item", &[format_args!("{item}"), format_args!("{}", primary.len())]) });
         missing.extend(waiting);
         let mut lines = missing[..missing.len().min(6)].join("\n");
-        if missing.len() > 6 { lines.push_str(&format!("\n另有 {} 项", missing.len() - 6)); }
+        if missing.len() > 6 { lines.push_str(&lang::trf("ui.build_designer.s_more_item_2", &[format_args!("{}", missing.len() - 6)])); }
         let staffing = crew::work_help(world, site);
         let priority_activity = site.phase == ConstructionPhase::Clearing
             || site.phase == ConstructionPhase::Paused || !site.unreachable_cells.is_empty();
@@ -98,7 +99,7 @@ impl SiteBill {
 
     //把尚缺的材料与已经在途的物资区分开，保留完整清单供悬停查看。
     pub(crate) fn supply_summary(&self) -> Option<(&str, &str, &str)> {
-        Some((self.arrival.unwrap_or("缺少"), self.first.as_deref()?, &self.lines))
+        Some((self.arrival.unwrap_or(lang::tr("ui.build_designer.missing_2")), self.first.as_deref()?, &self.lines))
     }
 
     //从引导卡或选中框进入同一座工地的造价抽屉，保留未提交的手绘草图。
@@ -117,8 +118,8 @@ impl SiteBill {
         state: &mut UiState, tool: &mut ToolMode, actions: &mut UiActions) {
         let missing = self.first.is_some();
         let (title, color) = if let Some(status) = self.arrival { (status, Color32::from_rgb(149, 205, 225)) }
-            else if missing { ("查缺料", Color32::from_rgb(255, 191, 92)) }
-            else { ("看造价", Color32::from_rgb(149, 204, 92)) };
+            else if missing { (lang::tr("ui.build_designer.check_missing_material"), Color32::from_rgb(255, 191, 92)) }
+            else { (lang::tr("ui.build_designer.look_price"), Color32::from_rgb(149, 204, 92)) };
         let target = site_cost_id(self.owner, self.id);
         let response = ui.interact(rect, target.with("open"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let tag = Rect::from_center_size(egui::pos2(rect.left() + 29.0, rect.center().y), Vec2::new(58.0, 24.0));
@@ -130,11 +131,11 @@ impl SiteBill {
         if response.on_hover_ui(|ui| {
             ui.label(activity);
             if missing {
-                ui.colored_label(color, if self.arrival.is_some() { "预计可补齐，等待交付" } else { "剩余缺料及待交付物资" });
+                ui.colored_label(color, if self.arrival.is_some() { lang::tr("ui.build_designer.expected_completion_pending_delivery") } else { lang::tr("ui.build_designer.remaining_shortfalls_material_awaiting_delivery") });
                 ui.label(&self.lines);
-                ui.weak("点击查看缺料和对应工单");
+                ui.weak(lang::tr("ui.build_designer.click_see_missing_materials_correspondence"));
             } else {
-                ui.weak("当前无库存缺口，点击查看全部造价");
+                ui.weak(lang::tr("ui.build_designer.currently_stock_gap_click_see"));
             }
         }).clicked() {
             self.open(ui.ctx(), state, tool, actions);

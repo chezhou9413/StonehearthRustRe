@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 mod engineer;
 pub(crate) use engineer::{EngineerJobs, step_engineer_repair_siege};
@@ -325,19 +326,19 @@ fn permanent_death(world: &mut GameWorld, dead_idx: usize, cause: DeathCause) {
             world.journal_note(i, crate::town::journal::JournalEvent::Death, &dead.name);
             let c = &mut world.citizens[i];
             crate::survival::add_vanilla_thought(c, world.resources.vanilla.as_ref().map(|v| &v.traits_thoughts),
-                "stonehearth:thoughts:violence:townmember_died", "悼念离世的同伴", -10, 168.0);
+                "stonehearth:thoughts:violence:townmember_died", lang::tr("sim.survival_tasks.i_m_paying_tribute_my"), -10, 168.0);
         }
     }
     let reason = match cause {
-        DeathCause::Injury => "未能及时得到救治，因重伤去世了。",
-        DeathCause::Starvation => "没能找到足够的食物，饿死了。",
-        DeathCause::Forced => "去世了。",
-        DeathCause::Void => "坠入了虚空。",
+        DeathCause::Injury => lang::tr("sim.survival_tasks.he_died_serious_injuries_treated"),
+        DeathCause::Starvation => lang::tr("sim.survival_tasks.i_t_find_enough_food"),
+        DeathCause::Forced => lang::tr("sim.survival_tasks.he_died"),
+        DeathCause::Void => lang::tr("sim.survival_tasks.falling_void"),
     };
     world.push_bulletin(
         BulletinKind::Alert,
-        format!("{} 永远离开了城镇", dead.name),
-        format!("{} {reason}同伴们在这里立起了一座墓碑。", dead.name),
+        lang::message("sim.survival_tasks.he_s_gone_town_forever", &[format_args!("{}", dead.name)]),
+        lang::message("sim.survival_tasks.gravestone_erected_here", &[format_args!("{}", dead.name), format_args!("{reason}")]),
         None,
         Vec::new(),
     );

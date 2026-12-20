@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::traits_thoughts::TraitsAndThoughtsCatalog;
@@ -131,11 +132,11 @@ fn update_space(c: &mut Citizen, score: f32, catalog: Option<&TraitsAndThoughtsC
         catalog.and_then(|cat| cat.get_thought(cat.find_thought(key)?).max_threshold).unwrap_or(default)
     };
     let (key, label, delta) = if score < limit("stonehearth:thoughts:space:very_cramped", 11.0) {
-        ("stonehearth:thoughts:space:very_cramped", "这里太挤了", -8)
+        ("stonehearth:thoughts:space:very_cramped", lang::tr("sim.world_gameplay.s_too_crowded_here"), -8)
     } else if score < limit("stonehearth:thoughts:space:cramped", 14.0) {
-        ("stonehearth:thoughts:space:cramped", "这里有点挤", -4)
+        ("stonehearth:thoughts:space:cramped", lang::tr("sim.world_gameplay.s_little_crowded_here"), -4)
     } else if score >= limit("stonehearth:thoughts:space:neutral", 20.0) {
-        ("stonehearth:thoughts:space:spacious", "房间真宽敞", 6)
+        ("stonehearth:thoughts:space:spacious", lang::tr("sim.world_gameplay.s_big_room"), 6)
     } else {
         c.thoughts.retain(|t| !t.key.starts_with("stonehearth:thoughts:space:"));
         return;
@@ -218,12 +219,12 @@ pub(crate) fn finish_sleep(world: &mut GameWorld, i: usize, bed_id: Option<u32>,
     let c = &mut world.citizens[i];
     c.preferences = prefs;
     let key = &world.resources.mood_rules().appeal.level(appeal).thought_bedroom;
-    crate::survival::add_vanilla_thought(c, thoughts, key, "睡眠环境", 0, f32::MAX);
+    crate::survival::add_vanilla_thought(c, thoughts, key, lang::tr("sim.world_gameplay.sleep_environment"), 0, f32::MAX);
     let Some(id) = bed_id else {
         if groggy {
             c.buffs.apply(crate::buffs::BuffKind::Groggy, rules.groggy_hours * SIM_SECONDS_PER_HOUR, c.id);
         }
-        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_on_ground", "没床可睡，只能打地铺", -6, 12.0);
+        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_on_ground", lang::tr("sim.world_gameplay.s_bed_sleep_only_floor"), -6, 12.0);
         world.journal_sleep(i, None);
         return;
     };
@@ -233,15 +234,15 @@ pub(crate) fn finish_sleep(world: &mut GameWorld, i: usize, bed_id: Option<u32>,
         .and_then(|rid| world.resources.get(rid).meta.furniture.as_ref())
         .map(|s| (s.bed_score, s.shelter_threshold));
     if data.is_some_and(|(score, _)| score > rules.comfy_threshold) {
-        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_in_comfy_bed", "床铺很舒适", 4, 12.0);
+        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_in_comfy_bed", lang::tr("sim.world_gameplay.bed_s_comfortable"), 4, 12.0);
     }
     if !owner {
-        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_in_shared_bed", "与他人共用床铺", -2, 12.0);
+        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_in_shared_bed", lang::tr("sim.world_gameplay.beds_shared_others"), -2, 12.0);
     }
     if c.environment.outside {
-        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_outside", "在露天过夜", -3, 12.0);
+        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_outside", lang::tr("sim.world_gameplay.i_m_spending_night_open"), -3, 12.0);
     } else if owner && !c.environment.roommate {
-        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:well_rested", "休息得很好", 2, 12.0);
+        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:well_rested", lang::tr("sim.world_gameplay.s_good_rest"), 2, 12.0);
     }
     if let Some((score, threshold)) = data { world.journal_sleep(i, Some((score as u8, threshold))); }
 }

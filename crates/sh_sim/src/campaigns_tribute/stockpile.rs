@@ -124,7 +124,7 @@ impl GameWorld {
         self.events.push(SimEvent::ItemDelivered { pos: Vec3::from_array(h.pos), kind: item.resource_id(), animated: false });
         let thoughts = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
         for c in self.citizens.iter_mut().filter(|c| c.owner == owner && c.race != crate::CitizenRace::Construct) {
-            crate::survival::add_vanilla_thought(c, thoughts, &rules.orders.theft_thought, "堆场的物资被偷走了", -2, 48.0);
+            crate::survival::add_vanilla_thought(c, thoughts, &rules.orders.theft_thought, "i18n(sim.campaigns_tribute.stack_stolen)", -2, 48.0);
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }

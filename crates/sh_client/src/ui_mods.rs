@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use egui::{Align2, Color32, Context, Order, Pos2, Rect, RichText, Sense, Vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::mod_manager::{
@@ -45,7 +46,7 @@ pub fn draw_mod_toasts(
     if let Some(rows) = notices {
         let icon = "stonehearth/ui/game/bulletin/bulletin_notification/images/info_icon.png";
         let response = rows.row(ctx, tex, assets, egui::Id::new("mod_notification"), icon,
-            &toast.title, &toast.body, false, 1.0, 1.0);
+            &lang::resolve_text(&toast.title), &lang::resolve_text(&toast.body), false, 1.0, 1.0);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             state.toggle_command_menu(StartSubMenu::Bulletins, tool);
             actions.opened_menu = true;
@@ -66,13 +67,13 @@ pub fn draw_mod_toasts(
         .show(ctx, |ui| {
             ui.set_width(width);
             let body = ui.painter().layout(
-                toast.body.clone(),
+                lang::resolve_text(&toast.body),
                 egui::FontId::proportional(14.0),
                 Color32::WHITE,
                 (width - 40.0).max(1.0),
             );
             let title = ui.painter().layout(
-                toast.title.clone(),
+                lang::resolve_text(&toast.title),
                 control_font(24.0),
                 Color32::from_rgb(179, 155, 91),
                 (width - 40.0).max(1.0),
@@ -166,7 +167,7 @@ pub fn draw_mods_panel(
                 .map(|m| (m.namespace.as_str(), m)).collect();
             let find_mod = |ns: &str| -> Option<&DiscoveredMod> { by_name.get(ns).copied() };
 
-            let draft = ui_state.mod_draft_config.as_mut().expect("模组草稿已初始化");
+            let draft = ui_state.mod_draft_config.as_mut().expect_text("ui.mods.mod_draft_initialized");
             let mut issues = if ui_state.scanned_mods.is_none() && draft.active_order == assets.mod_config.active_order {
                 assets.mod_issues.clone()
             } else {
@@ -174,7 +175,7 @@ pub fn draw_mods_panel(
             };
             if let Some(message) = &ui_state.mod_reload_error {
                 issues.push(sh_assets::mod_manager::ModIssue {
-                    severity: ModIssueSeverity::Error, mod_ns: "模组管理".into(), message: message.clone(),
+                    severity: ModIssueSeverity::Error, mod_ns: lang::tr("ui.mods.mod_manager").into(), message: message.clone(),
                 });
             }
             let err_cnt = issues.iter().filter(|i| i.severity == ModIssueSeverity::Error).count();
@@ -217,19 +218,23 @@ pub fn draw_mods_panel(
                         Color32::from_rgb(168, 236, 174)
                     };
                     let summary = if ui_state.mod_reload_error.is_some() {
-                        "操作失败，已保留原配置。请查看诊断。".to_string()
+                        lang::tr("ui.mods.could_apply_changes_configuration_unchanged").to_string()
                     } else if ui_state.scanned_mods.is_some() || dirty {
-                        format!("草稿启用 {} / {} · 错误 {err_cnt} · 警告 {warn_cnt} · 保存后生效",
-                            draft.active_order.len(), discovered.len())
+                        lang::trf("ui.mods.draft_enabled_errors_warnings_save", &[format_args!("{}", draft.active_order.len()),
+                            format_args!("{}", discovered.len()),
+                            format_args!("{err_cnt}"),
+                            format_args!("{warn_cnt}")])
                     } else {
-                        format!("已启用 {} / 共 {} 个模组 · 错误 {err_cnt} · 警告 {warn_cnt} · 后加载覆盖先加载",
-                            draft.active_order.len(), discovered.len())
+                        lang::trf("ui.mods.mods_enabled_errors_warnings_later", &[format_args!("{}", draft.active_order.len()),
+                            format_args!("{}", discovered.len()),
+                            format_args!("{err_cnt}"),
+                            format_args!("{warn_cnt}")])
                     };
                     ui.label(RichText::new(summary).font(control_font(14.5)).color(summary_col));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut ui_state.mod_search)
-                                .hint_text("搜索模组名称 / 命名空间 / 作者...")
+                                .hint_text(lang::tr("ui.mods.search_name_namespace_author"))
                                 .desired_width(230.0),
                         );
                         let (sr, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
@@ -271,21 +276,21 @@ pub fn draw_mods_panel(
                     return true;
                 }
                 find_mod(ns).is_some_and(|m| {
-                    m.display_name.to_ascii_lowercase().contains(&query)
-                        || m.author.to_ascii_lowercase().contains(&query)
+                    lang::label(&m.display_name).to_ascii_lowercase().contains(&query)
+                        || lang::label(&m.author).to_ascii_lowercase().contains(&query)
                 })
             };
 
             // 左栏：未启用模组
             let mut to_enable: Option<String> = None;
             skin::region(ui, r_inactive.shrink(8.0), |ui| {
-                skin_section_bar(ui, tex, assets, &format!("未启用模组 ({})", draft.disabled.len()));
+                skin_section_bar(ui, tex, assets, &lang::trf("ui.mods.disabled_mods", &[format_args!("{}", draft.disabled.len())]));
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical().id_salt("mods_inactive_list").show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     if draft.disabled.is_empty() {
                         ui.label(
-                            RichText::new("暂无未启用模组。\n可将 .smod 或模组文件夹放入 mods/ 后点击「重新扫描」，或点击下方「生成枪手示例」体验。")
+                            RichText::new(lang::tr("ui.mods.disabled_mods_nput_smod_file"))
                                 .size(12.5)
                                 .color(Color32::from_rgb(186, 178, 160)),
                         );
@@ -301,7 +306,7 @@ pub fn draw_mods_panel(
                             continue;
                         }
                         let m = find_mod(ns);
-                        let name = m.map(|x| x.display_name.as_str()).unwrap_or(ns.as_str());
+                        let name = m.map(|x| lang::label(&x.display_name)).unwrap_or(ns.as_str());
                         let broken = m.is_some_and(|x| x.parse_error.is_some());
                         let selected = ui_state.mod_selected_ns.as_deref() == Some(ns.as_str());
                         let click_r = Rect::from_min_max(row_r.min, egui::pos2(row_r.right() - 34.0, row_r.bottom()));
@@ -336,7 +341,7 @@ pub fn draw_mods_panel(
                                 Vec2::splat(28.0),
                                 SkinButtonStyle::Green,
                                 !broken,
-                                if broken { "Manifest 损坏，无法启用" } else { "启用此模组" },
+                                if broken { lang::tr("ui.mods.invalid_manifest_mod_cannot_enabled") } else { lang::tr("ui.mods.enable_mod") },
                             )
                             .clicked()
                             {
@@ -371,7 +376,7 @@ pub fn draw_mods_panel(
                     ui,
                     tex,
                     assets,
-                    &format!("已启用与加载顺序 ({})", draft.active_order.len()),
+                    &lang::trf("ui.mods.enabled_mods_load_order", &[format_args!("{}", draft.active_order.len())]),
                 );
                 ui.add_space(4.0);
                 let len = draft.active_order.len();
@@ -389,7 +394,7 @@ pub fn draw_mods_panel(
                         }
                         let m = find_mod(ns);
                         let is_core = m.is_some_and(|x| x.is_core);
-                        let name = m.map(|x| x.display_name.as_str()).unwrap_or(ns.as_str());
+                        let name = m.map(|x| lang::label(&x.display_name)).unwrap_or(ns.as_str());
                         let has_err = issues.iter().any(|i| i.mod_ns == *ns && i.severity == ModIssueSeverity::Error);
                         let has_warn = issues.iter().any(|i| i.mod_ns == *ns && i.severity == ModIssueSeverity::Warning);
                         let selected = ui_state.mod_selected_ns.as_deref() == Some(ns.as_str());
@@ -438,22 +443,22 @@ pub fn draw_mods_panel(
 
                         if is_core {
                             let badge_r = Rect::from_min_size(egui::pos2(row_r.right() - 54.0, row_r.top()), Vec2::new(50.0, row_r.height()));
-                            skin::caption(ui, badge_r, Align2::CENTER_CENTER, "核心", 13.0, Color32::from_rgb(172, 212, 248));
+                            skin::caption(ui, badge_r, Align2::CENTER_CENTER, lang::tr("ui.mods.core"), 13.0, Color32::from_rgb(172, 212, 248));
                         } else {
                             let bx = row_r.right() - 90.0;
                             let by = row_r.top() + 4.0;
                             skin::region(ui, Rect::from_min_size(egui::pos2(bx, by), Vec2::splat(28.0)), |ui| {
-                                if skin_icon_button(ui, tex, assets, ICON_UP, Vec2::splat(28.0), SkinButtonStyle::Metal, idx > sh_assets::mod_manager::CORE_ORDER.len(), "上移（更早加载）").clicked() {
+                                if skin_icon_button(ui, tex, assets, ICON_UP, Vec2::splat(28.0), SkinButtonStyle::Metal, idx > sh_assets::mod_manager::CORE_ORDER.len(), lang::tr("ui.mods.move_up_load_earlier")).clicked() {
                                     move_op = Some((idx, -1));
                                 }
                             });
                             skin::region(ui, Rect::from_min_size(egui::pos2(bx + 30.0, by), Vec2::splat(28.0)), |ui| {
-                                if skin_icon_button(ui, tex, assets, ICON_DOWN, Vec2::splat(28.0), SkinButtonStyle::Metal, idx + 1 < len, "下移（更晚加载，优先级更高）").clicked() {
+                                if skin_icon_button(ui, tex, assets, ICON_DOWN, Vec2::splat(28.0), SkinButtonStyle::Metal, idx + 1 < len, lang::tr("ui.mods.move_down_load_later_higher")).clicked() {
                                     move_op = Some((idx, 1));
                                 }
                             });
                             skin::region(ui, Rect::from_min_size(egui::pos2(bx + 60.0, by), Vec2::splat(28.0)), |ui| {
-                                if skin_icon_button(ui, tex, assets, ICON_LEFT, Vec2::splat(28.0), SkinButtonStyle::Red, true, "禁用此模组").clicked() {
+                                if skin_icon_button(ui, tex, assets, ICON_LEFT, Vec2::splat(28.0), SkinButtonStyle::Red, true, lang::tr("ui.mods.disable_mod")).clicked() {
                                     to_disable = Some(ns.clone());
                                 }
                             });
@@ -487,8 +492,8 @@ pub fn draw_mods_panel(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
                     let tw = ((ui.available_width() - 6.0) / 3.0).clamp(80.0, 148.0);
-                    let diag_lbl = format!("诊断 ({})", issues.len());
-                    for (tab, lbl) in [(0u8, "模组详情"), (1, diag_lbl.as_str()), (2, "规则与补丁")] {
+                    let diag_lbl = lang::trf("ui.mods.diagnostics", &[format_args!("{}", issues.len())]);
+                    for (tab, lbl) in [(0u8, lang::tr("ui.mods.mod_details")), (1, diag_lbl.as_str()), (2, lang::tr("ui.mods.rules_patches"))] {
                         if skin_tab(ui, tex, assets, lbl, Vec2::new(tw, 34.0), ui_state.mod_detail_tab == tab).clicked() {
                             ui_state.mod_detail_tab = tab;
                             actions.small_click = true;
@@ -519,55 +524,55 @@ pub fn draw_mods_panel(
                         skin::region(ui, tab_body.shrink(12.0), |ui| {
                             egui::ScrollArea::vertical().id_salt("mod_detail_parchment").show(ui, |ui| {
                                 if let Some(sel) = ui_state.mod_selected_ns.as_deref().and_then(find_mod) {
-                                    ui.label(RichText::new(&sel.display_name).font(control_font(20.0)).color(Color32::from_rgb(110, 44, 18)));
+                                    ui.label(RichText::new(lang::label(&sel.display_name)).font(control_font(20.0)).color(Color32::from_rgb(110, 44, 18)));
                                     let fmt = match (sel.is_core, sel.is_smod) {
-                                        (true, true) => "本体资源包 · 只读",
-                                        (true, false) => "项目核心",
-                                        (false, true) => ".smod 归档",
-                                        (false, false) => "本地文件夹",
+                                        (true, true) => lang::tr("ui.mods.base_game_assets_read_only"),
+                                        (true, false) => lang::tr("ui.mods.core_content"),
+                                        (false, true) => lang::tr("ui.mods.smod_archive"),
+                                        (false, false) => lang::tr("ui.mods.local_folder"),
                                     };
-                                    ui.label(RichText::new(format!("命名空间: {}  ·  版本: v{}  ·  类型: {fmt}", sel.namespace, sel.version)).size(13.0).color(ink_sub));
-                                    ui.label(RichText::new(format!("作者: {}", sel.author)).size(13.0).color(ink_sub));
-                                    ui.label(RichText::new(format!("来源　{}", sel.source_path.display())).size(11.5).color(ink_sub));
+                                    ui.label(RichText::new(lang::trf("ui.mods.namespace_version_type", &[format_args!("{}", sel.namespace), format_args!("{}", sel.version), format_args!("{fmt}")])).size(13.0).color(ink_sub));
+                                    ui.label(RichText::new(lang::trf("ui.mods.by", &[format_args!("{}", sel.author)])).size(13.0).color(ink_sub));
+                                    ui.label(RichText::new(lang::trf("ui.mods.source", &[format_args!("{}", sel.source_path.display())])).size(11.5).color(ink_sub));
                                     if sel.is_smod && let Some(count) = assets.vfs.mounted_packs().iter()
                                         .find(|pack| pack.source_path == sel.source_path)
                                         .and_then(|pack| pack.archive_len())
                                     {
-                                        ui.label(RichText::new(format!("已挂载 · {count} 个文件按需读取")).size(12.5).color(ink));
+                                        ui.label(RichText::new(lang::trf("ui.mods.mounted_files_loaded_demand", &[format_args!("{count}")])).size(12.5).color(ink));
                                     }
                                     ui.add_space(6.0);
-                                    ui.label(RichText::new(&sel.description).size(13.5).color(ink));
+                                    ui.label(RichText::new(lang::label(&sel.description)).size(13.5).color(ink));
                                     ui.add_space(8.0);
                                     ui.label(
-                                        RichText::new(format!(
-                                            "内容统计：别名 {} · mixintos {} · overrides {} · 原生 DLL {}",
-                                            sel.alias_count, sel.mixinto_count, sel.override_count, usize::from(sel.native.is_some())
-                                        ))
+                                        RichText::new(lang::trf("ui.mods.aliases_mixintos_overrides_native_dlls", &[format_args!("{}", sel.alias_count),
+                                                format_args!("{}", sel.mixinto_count),
+                                                format_args!("{}", sel.override_count),
+                                                format_args!("{}", usize::from(sel.native.is_some()))]))
                                         .size(12.5)
                                         .strong()
                                         .color(ink),
                                     );
                                     if let Some(spec) = &sel.native {
-                                        ui.label(RichText::new(format!("加载库  {}", spec.library)).strong().color(ink));
+                                        ui.label(RichText::new(lang::trf("ui.mods.load_library", &[format_args!("{}", spec.library)])).strong().color(ink));
                                     }
                                     if sel.source_patches {
                                         let status = match sh_assets::native::source::BUILD {
-                                            Some(stamp) if assets.mod_config.active_order.contains(&sel.namespace) => format!("已编入定制版  {stamp}"),
-                                            _ => "源码补丁需保存顺序后用 ModSDK 里的 sh_patch 编译".to_owned(),
+                                            Some(stamp) if assets.mod_config.active_order.contains(&sel.namespace) => lang::trf("ui.mods.included_custom_build", &[format_args!("{stamp}")]),
+                                            _ => lang::tr("ui.mods.save_load_order_then_compile").to_owned(),
                                         };
                                         ui.label(RichText::new(status).strong().color(ink));
                                     }
                                     if !sel.is_core && (sel.native.is_some() || sel.source_patches) {
-                                            ui.label(RichText::new("原生代码与游戏权限相同。只启用可信作者的模组，替换 DLL 后需重启游戏。").color(ink));
+                                            ui.label(RichText::new(lang::tr("ui.mods.native_code_same_permissions_game")).color(ink));
                                         let mut trusted = draft.trusted_native.contains(&sel.namespace);
-                                        if ui.checkbox(&mut trusted, RichText::new("信任此模组的原生代码").color(ink)).changed() {
+                                        if ui.checkbox(&mut trusted, RichText::new(lang::tr("ui.mods.trust_native_code_mod")).color(ink)).changed() {
                                             draft.trusted_native.retain(|s| s != &sel.namespace);
                                             if trusted { draft.trusted_native.push(sel.namespace.clone()); }
                                         }
                                     }
                                     if !sel.dependencies.is_empty() {
                                         ui.add_space(6.0);
-                                        ui.label(RichText::new("前置依赖：").strong().color(ink));
+                                        ui.label(RichText::new(lang::tr("ui.mods.requires")).strong().color(ink));
                                         for dep in &sel.dependencies {
                                             let ok = draft.active_order.iter().any(|x| x == dep);
                                             ui.horizontal(|ui| {
@@ -576,7 +581,7 @@ pub fn draw_mods_panel(
                                                     skin::icon(ui, &ic, ir, Color32::WHITE);
                                                 }
                                                 ui.label(
-                                                    RichText::new(if ok { format!("{dep}（已启用）") } else { format!("{dep}（缺失或未启用）") })
+                                                    RichText::new(if ok { lang::trf("ui.mods.enabled", &[format_args!("{dep}")]) } else { lang::trf("ui.mods.missing_disabled", &[format_args!("{dep}")]) })
                                                         .size(13.0)
                                                         .color(if ok { Color32::from_rgb(36, 108, 42) } else { Color32::from_rgb(168, 28, 24) }),
                                                 );
@@ -585,27 +590,24 @@ pub fn draw_mods_panel(
                                     }
                                     if !sel.incompatible_with.is_empty() {
                                         ui.add_space(4.0);
-                                        ui.label(RichText::new("声明互斥：").strong().color(Color32::from_rgb(154, 42, 22)));
+                                        ui.label(RichText::new(lang::tr("ui.mods.conflicts")).strong().color(Color32::from_rgb(154, 42, 22)));
                                         for inc in &sel.incompatible_with {
                                             ui.label(RichText::new(format!("  • {inc}")).color(Color32::from_rgb(154, 42, 22)));
                                         }
                                     }
                                     if let Some(err) = &sel.parse_error {
                                         ui.add_space(6.0);
-                                        ui.label(RichText::new(format!("解析失败：{err}")).strong().color(Color32::from_rgb(174, 24, 20)));
+                                        ui.label(RichText::new(lang::trf("ui.mods.could_parse_manifest", &[format_args!("{err}")])).strong().color(Color32::from_rgb(174, 24, 20)));
                                     }
                                 } else {
-                                    ui.label(RichText::new("点击左侧任意模组查看详细信息、依赖与覆盖说明。").color(ink_sub));
+                                    ui.label(RichText::new(lang::tr("ui.mods.select_mod_left_see_details")).color(ink_sub));
                                 }
                                 ui.add_space(10.0);
                                 ui.label(
-                                    RichText::new(format!(
-                                        "当前已挂载世界资产：建筑模板 {} · 作物 {} · 资源 {} · 目录物品 {}",
-                                        assets.building_templates.len(),
-                                        assets.crops.len(),
-                                        assets.resources.len(),
-                                        assets.catalog.entries.len(),
-                                    ))
+                                    RichText::new(lang::trf("ui.mods.loaded_assets_blueprints_crops_resources", &[format_args!("{}", assets.building_templates.len()),
+                                            format_args!("{}", assets.crops.len()),
+                                            format_args!("{}", assets.resources.len()),
+                                            format_args!("{}", assets.catalog.entries.len())]))
                                     .size(12.0)
                                     .color(ink_sub),
                                 );
@@ -623,7 +625,7 @@ pub fn draw_mods_panel(
                                             skin::icon(ui, &ic, ir, Color32::WHITE);
                                         }
                                         ui.label(
-                                            RichText::new("依赖、加载顺序与覆盖检查全部通过，未发现冲突！")
+                                            RichText::new(lang::tr("ui.mods.all_dependency_load_order_override"))
                                                 .strong()
                                                 .color(Color32::from_rgb(158, 236, 168)),
                                         );
@@ -666,19 +668,19 @@ pub fn draw_mods_panel(
                                     ui,
                                     tex,
                                     assets,
-                                    &format!("Rust 规则 {} 条 · DLL {:.1} µs · 回调 {} 次",
-                                        assets.resources.event_rules.values().map(Vec::len).sum::<usize>(),
-                                        scripts.last_dispatch_us, scripts.total_calls),
+                                    &lang::trf("ui.mods.rust_rules_dll_s_callbacks", &[format_args!("{}", assets.resources.event_rules.values().map(Vec::len).sum::<usize>()),
+                                        format_args!("{:.1}", scripts.last_dispatch_us),
+                                        format_args!("{}", scripts.total_calls)]),
                                 );
                                 ui.add_space(6.0);
                                 for summary in assets.mod_summaries() {
                                     if let Some(path) = &summary.event_rules {
-                                        ui.label(RichText::new(format!("事件规则  {path}")).color(Color32::LIGHT_GRAY));
+                                        ui.label(RichText::new(lang::trf("ui.mods.event_rules", &[format_args!("{path}")])).color(Color32::LIGHT_GRAY));
                                     }
                                 }
                                 let mod_actions = scripts.native.hooks(sh_assets::native::Point::Action);
                                 if !mod_actions.is_empty() {
-                                    ui.label(RichText::new("模组自定义指令：").strong().color(Color32::from_rgb(255, 204, 58)));
+                                    ui.label(RichText::new(lang::tr("ui.mods.custom_mod_commands")).strong().color(Color32::from_rgb(255, 204, 58)));
                                     ui.horizontal_wrapped(|ui| {
                                         for hook in mod_actions {
                                             let act = &hook.def;
@@ -686,11 +688,11 @@ pub fn draw_mods_panel(
                                                 ui,
                                                 tex,
                                                 assets,
-                                                &act.label,
+                                                lang::label(&act.label),
                                                 Vec2::new(168.0, 34.0),
                                                 SkinButtonStyle::Blue,
                                             )
-                                            .on_hover_text(format!("[{}] {}", hook.namespace, act.description))
+                                            .on_hover_text(format!("[{}] {}", hook.namespace, lang::label(&act.description)))
                                             .clicked()
                                             {
                                                 actions.trigger_mod_action = Some(act.id.clone());
@@ -700,15 +702,18 @@ pub fn draw_mods_panel(
                                     });
                                     ui.add_space(6.0);
                                 }
-                                ui.heading("原生补丁执行顺序");
+                                ui.heading(lang::tr("ui.mods.native_patch_order"));
                                 for (ns, file, hash) in &scripts.native.packages {
                                     ui.label(format!("[{ns}] {file} · {hash:016x}"));
                                 }
                                 for (i, hook) in scripts.native.bindings().enumerate() {
                                     let d = &hook.def;
-                                    ui.label(format!("{}  {:?} · {:?} · 优先级 {}", i + 1, d.target, d.phase, d.priority));
+                                    ui.label(lang::trf("ui.mods.priority", &[format_args!("{}", i + 1),
+                                        format_args!("{:?}", d.target),
+                                        format_args!("{:?}", d.phase),
+                                        format_args!("{}", d.priority)]));
                                     ui.label(format!("{} → {}", d.id, d.method));
-                                    if !d.subject.is_empty() { ui.weak(format!("限定  {}", d.subject)); }
+                                    if !d.subject.is_empty() { ui.weak(lang::trf("ui.mods.restricted", &[format_args!("{}", d.subject)])); }
                                     ui.separator();
                                 }
                                 ui.add_space(10.0);
@@ -716,7 +721,7 @@ pub fn draw_mods_panel(
                                     ui,
                                     tex,
                                     assets,
-                                    "查看日志 [F11]",
+                                    lang::tr("ui.mods.view_log_f11"),
                                     Vec2::new(220.0, 36.0),
                                     SkinButtonStyle::Gold,
                                 )
@@ -735,8 +740,8 @@ pub fn draw_mods_panel(
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                if skin_button_variant(ui, tex, assets, "自动排序", Vec2::new(112.0, 38.0), SkinButtonStyle::Warn)
-                    .on_hover_text("按核心优先与 dependencies / load_after / load_before 执行拓扑自动排序")
+                if skin_button_variant(ui, tex, assets, lang::tr("ui.mods.auto_sort"), Vec2::new(112.0, 38.0), SkinButtonStyle::Warn)
+                    .on_hover_text(lang::tr("ui.mods.load_core_first_then_sort"))
                     .clicked()
                 {
                     let (sorted, warns) = auto_sort_active_order(discovered, &draft.active_order);
@@ -746,23 +751,23 @@ pub fn draw_mods_panel(
                     }
                     actions.small_click = true;
                 }
-                if skin_button_variant(ui, tex, assets, "重新扫描", Vec2::new(104.0, 38.0), SkinButtonStyle::Metal)
-                    .on_hover_text("只刷新磁盘清单。新发现的模组会列在左侧，保存前不执行原生代码。").clicked() {
+                if skin_button_variant(ui, tex, assets, lang::tr("ui.mods.rescan"), Vec2::new(104.0, 38.0), SkinButtonStyle::Metal)
+                    .on_hover_text(lang::tr("ui.mods.refresh_manifests_disk_newly_discovered")).clicked() {
                     actions.rescan_mods = true;
                     actions.small_click = true;
                 }
-                if skin_button_variant(ui, tex, assets, "打开 mods/", Vec2::new(118.0, 38.0), SkinButtonStyle::Metal).clicked() {
+                if skin_button_variant(ui, tex, assets, lang::tr("ui.mods.open_mods"), Vec2::new(118.0, 38.0), SkinButtonStyle::Metal).clicked() {
                     actions.open_mods_folder = true;
                     actions.small_click = true;
                 }
-                if skin_button_variant(ui, tex, assets, "生成枪手示例", Vec2::new(136.0, 38.0), SkinButtonStyle::Blue)
-                    .on_hover_text("将枪手职业、专属装备、铁匠配方、射击特效和战术面板复制到 mods/gunner/")
+                if skin_button_variant(ui, tex, assets, lang::tr("ui.mods.create_gunner_example"), Vec2::new(136.0, 38.0), SkinButtonStyle::Blue)
+                    .on_hover_text(lang::tr("ui.mods.copy_gunner_job_equipment_blacksmith"))
                     .clicked()
                 {
                     actions.create_sample_mod = true;
                     actions.clicked_ui = true;
                 }
-                if skin_button_variant(ui, tex, assets, "仅保留核心", Vec2::new(114.0, 38.0), SkinButtonStyle::Metal).clicked() {
+                if skin_button_variant(ui, tex, assets, lang::tr("ui.mods.core_only"), Vec2::new(114.0, 38.0), SkinButtonStyle::Metal).clicked() {
                     let rest: Vec<String> = draft.active_order.drain(sh_assets::mod_manager::CORE_ORDER.len()..).collect();
                     for ns in rest {
                         if !draft.disabled.contains(&ns) {
@@ -772,17 +777,17 @@ pub fn draw_mods_panel(
                     actions.small_click = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let apply_lbl = if dirty { "保存并热重载应用 *" } else { "保存并热重载" };
+                    let apply_lbl = if dirty { lang::tr("ui.mods.save_reload_2") } else { lang::tr("ui.mods.save_reload") };
                     let style = if dirty { SkinButtonStyle::Green } else { SkinButtonStyle::Gold };
                     if skin_button_variant(ui, tex, assets, apply_lbl, Vec2::new(186.0, 38.0), style).clicked() {
                         let (sorted, issues) = auto_sort_active_order(discovered, &draft.active_order);
                         if !issues.is_empty() {
-                            ui_state.mod_reload_error = Some(issues.join("，"));
+                            ui_state.mod_reload_error = Some(issues.join(lang::tr("ui.common.clause_separator")));
                         } else if let Some(ns) = sorted.iter().find(|ns| find_mod(ns).is_some_and(|m| !m.is_core && m.native.is_some())
                             && !draft.trusted_native.contains(ns)) {
                             ui_state.mod_selected_ns = Some(ns.clone());
                             ui_state.mod_detail_tab = 0;
-                            ui_state.mod_reload_error = Some(format!("请在 {ns} 的详情中确认信任原生 DLL。"));
+                            ui_state.mod_reload_error = Some(lang::trf("ui.mods.confirm_trust_native_dll_details", &[format_args!("{ns}")]));
                         } else {
                             draft.active_order = sorted;
                             actions.reload_mods = Some(draft.clone());
@@ -817,25 +822,25 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
     if hooks.iter().any(visible) || windows.iter().any(|h| matches!(h.def.panel.as_str(), "window" | "panel")) {
         egui::Area::new("sh_native_launcher".into()).anchor(Align2::RIGHT_BOTTOM, [-16.0, -136.0])
             .movable(false).show(ctx, |ui| {
-                if ui.selectable_label(state.mod_panel_open, "模组面板").clicked() {
+                if ui.selectable_label(state.mod_panel_open, lang::tr("ui.mods.mod_panel")).clicked() {
                     state.mod_panel_open = !state.mod_panel_open;
                     actions.small_click = true;
                 }
             });
     }
     if state.mod_panel_open {
-        egui::Window::new("模组面板").id("sh_native_panel".into()).open(&mut state.mod_panel_open)
+        egui::Window::new(lang::tr("ui.mods.mod_panel")).id("sh_native_panel".into()).open(&mut state.mod_panel_open)
             .default_size([380.0, 320.0]).vscroll(true).show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for h in windows.iter().filter(|h| h.def.panel == "window") {
                         let active = state.mod_windows.contains(&h.def.id);
-                        if ui.push_id(&h.def.id, |ui| ui.selectable_label(active, &h.def.label)).inner.clicked() {
+                        if ui.push_id(&h.def.id, |ui| ui.selectable_label(active, lang::label(&h.def.label))).inner.clicked() {
                             changes.push((h.def.id.clone(), !active));
                         }
                     }
                 });
                 for h in windows.iter().filter(|h| h.def.panel == "panel") {
-                    egui::CollapsingHeader::new(&h.def.label).id_salt(&h.def.id).default_open(true).show(ui, |ui| {
+                    egui::CollapsingHeader::new(lang::label(&h.def.label)).id_salt(&h.def.id).default_open(true).show(ui, |ui| {
                         widgets::render(ui, tex, assets, world, owner, 0, "", h, actions, &mut changes);
                     });
                 }
@@ -847,9 +852,9 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
                         for row in hooks.iter().filter(|r| visible(r) && r.namespace == h.namespace && r.def.panel == *panel) {
                             let d = &row.def;
                             ui.push_id(&d.id, |ui| {
-                                if let Some(text) = world.mod_state.text.get(&d.id) { ui.label(text); }
+                                if let Some(text) = world.mod_state.text.get(&d.id) { ui.label(lang::resolve_text(text)); }
                                 ui.horizontal_wrapped(|ui| {
-                                    if ui.button(&d.label).clicked() {
+                                    if ui.button(lang::label(&d.label)).clicked() {
                                         actions.player_commands.push(sh_sim::PlayerCommand::ModAction {
                                             id: d.id.clone(), text: d.subject.clone(), value: 0,
                                         });
@@ -857,7 +862,7 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
                                     }
                                     if let Some(n) = world.mod_counters.get(&d.id) { ui.monospace(n.to_string()); }
                                 });
-                                if !d.description.is_empty() { ui.weak(&d.description); }
+                                if !d.description.is_empty() { ui.weak(lang::label(&d.description)); }
                             });
                         }
                     });
@@ -923,7 +928,7 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
         };
         if !d.subject.is_empty() && d.subject != subject { continue; }
         let mut open = true;
-        let mut window = egui::Window::new(&d.label).id(egui::Id::new(("mod_window", &d.id)))
+        let mut window = egui::Window::new(lang::label(&d.label)).id(egui::Id::new(("mod_window", &d.id)))
             .vscroll(true).default_width(360.0).max_size(ctx.screen_rect().size() * 0.9);
         if d.panel == "window" { window = window.open(&mut open); }
         window.show(ctx, |ui| {

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Area, Color32, Context, Frame, Id, Order, RichText, Stroke, Ui, vec2};
 use sh_sim::{ConstructionPhase, GameWorld, JobId, tutorial::IntroTutorial};
 
@@ -38,13 +39,13 @@ pub(super) fn begin_step(step: IntroTutorial, world: &GameWorld, state: &mut UiS
             *tool = ToolMode::PlaceFurniture;
             actions.sfx.push(crate::audio::SfxKind::BulletinPopup);
         }
-        _ => unreachable!("只有可直接操作的引导步骤能打开工具"),
+        _ => unreachable!("{}", lang::tr("ui.tutorial.only_interactive_tutorial_steps_open")),
     }
 }
 
 //定位只切换镜头与选中项，居民仍按原任务继续领料或送货。
 fn locate(ui: &mut Ui, target: SelectedTarget, pos: glam::Vec3, actions: &mut UiActions) {
-    if ui.small_button("定位").clicked() {
+    if ui.small_button(lang::tr("ui.tutorial.locate")).clicked() {
         actions.select_target = Some(target);
         actions.focus_pos = Some(pos);
         actions.small_click = true;
@@ -55,14 +56,14 @@ fn locate(ui: &mut Ui, target: SelectedTarget, pos: glam::Vec3, actions: &mut Ui
 fn craft_bench(ui: &mut Ui, world: &GameWorld, state: &mut UiState,
                tool: &mut ToolMode, actions: &mut UiActions) {
     if let Some(c) = world.tutorial_bench_carrier() {
-        ui.label(format!("{} 正在搬运工作台", c.name));
+        ui.label(lang::trf("ui.tutorial.carrying_workbench", &[format_args!("{}", c.name)]));
         locate(ui, SelectedTarget::Citizen(c.id), c.pos, actions);
     } else {
         let button = if let Some(order) = world.tutorial_bench_order() {
             if let Some(op) = super::bench_resume(world, order) {
                 let (status, button) = if op == CraftQueueOp::TogglePause {
-                    ("木匠工坊已暂停", "恢复木匠工坊")
-                } else { ("工作台工单已暂停", "恢复这一单") };
+                    (lang::tr("ui.tutorial.carpenter_workshop_paused"), lang::tr("ui.tutorial.resume_carpenter_workshop"))
+                } else { (lang::tr("ui.tutorial.workbench_order_paused"), lang::tr("ui.tutorial.resume_order")) };
                 ui.colored_label(Color32::GOLD, status);
                 if ui.small_button(button).clicked() {
                     actions.craft_queue_action = Some((JobId::Carpenter, op));
@@ -70,8 +71,8 @@ fn craft_bench(ui: &mut Ui, world: &GameWorld, state: &mut UiState,
                     actions.clicked_ui = true;
                 }
             } else if !world.town(0).work_enabled.job {
-                ui.colored_label(Color32::GOLD, "全镇本职工作已暂停");
-                if ui.small_button("恢复全镇本职工作").clicked() {
+                ui.colored_label(Color32::GOLD, lang::tr("ui.tutorial.job_duties_paused_town_wide"));
+                if ui.small_button(lang::tr("ui.tutorial.resume_job_duties_all")).clicked() {
                     let mut flags = world.town(0).work_enabled;
                     flags.job = true;
                     actions.player_commands.push(sh_sim::PlayerCommand::SetTownWorkEnabled { flags });
@@ -81,8 +82,8 @@ fn craft_bench(ui: &mut Ui, world: &GameWorld, state: &mut UiState,
             } else {
                 bench::draw(ui, world, order, state, tool, actions);
             }
-            "查看工单"
-        } else { "制作木匠工作台" };
+            lang::tr("ui.tutorial.view_orders")
+        } else { lang::tr("ui.tutorial.craft_carpenter_workbench") };
         if ui.small_button(button).clicked() { begin_step(IntroTutorial::CraftBench, world, state, tool, actions); }
     }
 }
@@ -100,12 +101,12 @@ fn gather(ui: &mut Ui, world: &GameWorld, state: &mut UiState, tool: &mut ToolMo
     use sh_sim::farming::IngredientSource;
     let base = ui.id().with(("intro_harvest", world.world_seed));
     let (label, key) = match supply {
-        Supply::Wood => ("就近采木", base),
-        Supply::Ingredient(ing) => ("就近补采", base.with(&ing.legacy_key)),
-        Supply::Site(site, mat) => ("就近补采", base.with((site.id, mat))),
+        Supply::Wood => (lang::tr("ui.tutorial.chop_nearby_trees"), base),
+        Supply::Ingredient(ing) => (lang::tr("ui.tutorial.gather_nearby"), base.with(&ing.legacy_key)),
+        Supply::Site(site, mat) => (lang::tr("ui.tutorial.gather_nearby"), base.with((site.id, mat))),
     };
     let now = ui.input(|i| i.time);
-    if ui.small_button(label).on_hover_text("标记一处可达的资源并移动镜头，可继续框选周围的资源").clicked() {
+    if ui.small_button(label).on_hover_text(lang::tr("ui.tutorial.mark_reachable_resource_move_camera")).clicked() {
         let result = match supply {
             Supply::Wood => world.tutorial_wood_source().map(|node| IngredientSource::Harvest(node.id)),
             Supply::Site(site, mat) => world.nearest_building_harvest(site, mat).map(|node| IngredientSource::Harvest(node.id)),
@@ -137,32 +138,32 @@ fn progress(ui: &mut Ui, step: IntroTutorial, world: &GameWorld, state: &mut UiS
     let bench = world.tutorial_bench();
     match step {
         Harvest { logs } => {
-            ui.label(format!("原木　{logs} / {}", world.tutorial_log_target()));
+            ui.label(lang::trf("ui.tutorial.logs", &[format_args!("{logs}"), format_args!("{}", world.tutorial_log_target())]));
             if *tool == ToolMode::Harvest {
-                ui.label("拖框选择树木");
-            } else if ui.small_button("采集木材").clicked() {
+                ui.label(lang::tr("ui.tutorial.drag_box_around_trees"));
+            } else if ui.small_button(lang::tr("ui.tutorial.gather_wood")).clicked() {
                 activate(Command::Tool(ToolMode::Harvest), state, tool, actions);
             }
             gather(ui, world, state, tool, actions, Supply::Wood);
         }
         Stockpile => {
             if *tool == ToolMode::Stockpile {
-                ui.label("在平地上拖出一块堆场");
-            } else if ui.small_button("划定堆场").clicked() {
+                ui.label(lang::tr("ui.tutorial.drag_rectangle_flat_ground_make"));
+            } else if ui.small_button(lang::tr("ui.tutorial.create_stockpile")).clicked() {
                 begin_step(step, world, state, tool, actions);
             }
         }
         Carpenter => {
-            if ui.small_button("委任木匠").clicked() {
+            if ui.small_button(lang::tr("ui.tutorial.appoint_carpenter")).clicked() {
                 begin_step(step, world, state, tool, actions);
             }
         }
         AwaitCarpenter => {
             if let Some(c) = world.tutorial_apprentice() {
                 let progress = match c.promotion_stage(JobId::Carpenter) {
-                    Some(sh_sim::promotion_pickup::PromotionStage::Waiting) => "正在等候领取木匠锯",
-                    Some(sh_sim::promotion_pickup::PromotionStage::Collecting) => "正前往领取木匠锯",
-                    _ => "正在就任木匠",
+                    Some(sh_sim::promotion_pickup::PromotionStage::Waiting) => lang::tr("ui.tutorial.waiting_carpenter_saw"),
+                    Some(sh_sim::promotion_pickup::PromotionStage::Collecting) => lang::tr("ui.tutorial.picking_up_carpenter_saw"),
+                    _ => lang::tr("ui.tutorial.becoming_carpenter"),
                 };
                 ui.label(format!("{} {progress}", c.name));
                 locate(ui, SelectedTarget::Citizen(c.id), c.pos, actions);
@@ -171,7 +172,7 @@ fn progress(ui: &mut Ui, step: IntroTutorial, world: &GameWorld, state: &mut UiS
         CraftBench => craft_bench(ui, world, state, tool, actions),
         PlaceBench => {
             if let Some(f) = world.tutorial_pending_bench() {
-                ui.label(if f.reserved_by.is_some() { "工人正在安装工作台" } else { "等待勾选“建造”的居民接单" });
+                ui.label(if f.reserved_by.is_some() { lang::tr("ui.tutorial.worker_installing_workbench") } else { lang::tr("ui.tutorial.waiting_hearthling_build_enabled") });
                 locate(ui, SelectedTarget::Furniture(f.id), f.pos, actions);
             } else if let Some((site, fixture)) = world.tutorial_bench_site() {
                 if site.phase == ConstructionPhase::Paused {
@@ -180,8 +181,8 @@ fn progress(ui: &mut Ui, step: IntroTutorial, world: &GameWorld, state: &mut UiS
                 locate(ui, SelectedTarget::Building(site.id), fixture.cell.as_vec3() + glam::Vec3::splat(0.5), actions);
             } else if world.installation_stock(0, bench) > 0 {
                 if *tool == ToolMode::PlaceFurniture && state.selected_furniture_uri.as_deref() == Some(bench) {
-                    ui.label("点击空地摆放工作台");
-                } else if ui.small_button("摆放木匠工作台").clicked() {
+                    ui.label(lang::tr("ui.tutorial.click_open_ground_place_workbench"));
+                } else if ui.small_button(lang::tr("ui.tutorial.place_carpenter_workbench")).clicked() {
                     begin_step(step, world, state, tool, actions);
                 }
             } else if !world.furniture.iter().any(|f| f.owner == 0 && f.built && f.uri == bench) {
@@ -199,12 +200,12 @@ fn settle(ui: &mut Ui, assets: &sh_assets::AssetDatabase, world: &GameWorld, sta
         construction::draw(ui, world, site, state, tool, actions);
         locate(ui, SelectedTarget::Building(site.id), site.center_world(), actions);
     } else {
-        ui.label("建成第一栋房屋");
-        let label = if state.active_draft.is_empty() { "预览小屋" } else { "继续设计" };
+        ui.label(lang::tr("ui.tutorial.build_first_house"));
+        let label = if state.active_draft.is_empty() { lang::tr("ui.tutorial.preview_cabin") } else { lang::tr("ui.tutorial.continue_designing") };
         if ui.small_button(label).clicked() { super::starter_cabin(assets, state, tool, actions); }
     }
     if !world.first_dawn_passed() {
-        ui.label(if world.paused { "等到次日天亮" } else { "等到次日天亮，可用速度按钮加速" });
+        ui.label(if world.paused { lang::tr("ui.tutorial.wait_dawn") } else { lang::tr("ui.tutorial.wait_dawn_use_speed_controls") });
     }
 }
 
@@ -218,11 +219,11 @@ pub(super) fn draw(ctx: &Context, assets: &sh_assets::AssetDatabase, step: Intro
                 .stroke(Stroke::new(2.0_f32, Color32::BLACK)).inner_margin(8).show(ui, |ui| {
                     ui.set_max_width((screen.width() - 48.0).clamp(120.0, 316.0));
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("开局引导").size(16.0).color(Color32::WHITE));
-                        if world.paused && ui.small_button("继续游戏").clicked() {
+                        ui.label(RichText::new(lang::tr("ui.tutorial.getting_started")).size(16.0).color(Color32::WHITE));
+                        if world.paused && ui.small_button(lang::tr("ui.tutorial.resume_game")).clicked() {
                             actions.playback_speed = Some(world.time_scale);
                         }
-                        if ui.small_button("跳过引导").clicked() {
+                        if ui.small_button(lang::tr("ui.tutorial.skip_tutorial")).clicked() {
                             world.tutorial = IntroTutorial::Inactive;
                             actions.small_click = true;
                         }

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::{HashMap, HashSet};
 use glam::IVec3;
 use sh_assets::{AssetDatabase, building_template::{BrushCache, BuildVoxelKind as Kind, GridTransform}};
@@ -36,7 +37,7 @@ impl BuildingDraft {
             let Some(t) = transforms.get(&v.structure) else { continue };
             if rooms.contains(&v.structure) || roofs.contains(&v.structure) { continue; }
             let cell = DraftVoxel { wall: t.view(v.wall), ..v.clone() };
-            if next.voxels.insert(t.point(p), cell).is_some() { return Err("调整后会与其他楼层或墙柱相交"); }
+            if next.voxels.insert(t.point(p), cell).is_some() { return Err(lang::tr("client.build_editor.adjustment_will_intersect_other_floors")); }
         }
         for r in &mut next.roofs {
             if let Some(&t) = transforms.get(&r.structure) { r.transform(t); }
@@ -59,7 +60,7 @@ impl BuildingDraft {
             for (p, id) in next.layout.floors(y) {
                 let Some(v) = self.voxels.get(&transform(id).source(p)).filter(|v| v.kind == Kind::Floor) else { continue };
                 if next.voxels.insert(p, DraftVoxel { structure: id, ..v.clone() }).is_some() {
-                    return Err("移动后的楼板与其他结构相交");
+                    return Err(lang::tr("client.build_editor.moving_floor_intersects_other_structures"));
                 }
             }
             old.extend(self.layout.posts(y));

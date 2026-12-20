@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use sh_assets::vanilla::town_trials::{GoldGoal, Population, TownTrial, TownTrials, TrialNeed};
 
 use crate::quests::{QuestRequirement, QuestRequirementKind as Need};
@@ -19,7 +20,7 @@ impl GameWorld {
     pub fn town_trials(&self, owner: u8) -> &TownTrials {
         if let Some(p) = self.town_campaign(owner) { return &p.trials; }
         let kingdom = self.player_kingdom(owner) as usize;
-        &self.resources.vanilla.as_ref().expect("城镇升级需要战役目录").town_trials[kingdom]
+        &self.resources.vanilla.as_ref().expect_text("sim.campaigns_town.town_upgrade_requires_battle_catalogue").town_trials[kingdom]
     }
 
     //路径编号是存档与命令共用的固定编号，与菜单显示顺序无关。
@@ -51,12 +52,12 @@ impl GameWorld {
                 TrialNeed::GiveMaterial { count, .. } => Need::PreparedFood(*count),
                 TrialNeed::HaveItemQuality { count, .. } => Need::FineItems(*count),
                 TrialNeed::GiveItem { uri, count, .. } => {
-                    let id = self.resources.find(uri).expect("城镇试炼物品已在加载时校验");
+                    let id = self.resources.find(uri).expect_text("sim.campaigns_town.municipal_test_items_were_checked");
                     Need::CraftedItem { key: uri.clone(), label: self.resources.get(id).display_name.clone(), count: *count }
                 }
                 TrialNeed::JobLevel { uri, level } => {
                     let Some(job) = JobId::by_alias(&self.resources, uri) else {
-                        log::error!("城镇试炼 {} 引用了模拟端不支持的职业 {uri}", trial.scene);
+                        log::error!("{}", lang::trf("sim.campaigns_town.city_testing_reference_occupations_supported", &[format_args!("{}", trial.scene), format_args!("{uri}")]));
                         return None;
                     };
                     Need::JobLevel(job, *level)
@@ -64,7 +65,7 @@ impl GameWorld {
                 TrialNeed::NetWorth { value } => Need::NetWorth(*value),
                 TrialNeed::PlacedItem { uri } => {
                     let Some(id) = self.resources.find(uri) else {
-                        log::error!("城镇试炼 {} 缺少纪念碑 {uri}", trial.scene);
+                        log::error!("{}", lang::trf("sim.campaigns_town.city_testing_missing_memorials", &[format_args!("{}", trial.scene), format_args!("{uri}")]));
                         return None;
                     };
                     Need::Monument { uri: uri.clone(), name: self.resources.get(id).display_name.clone() }

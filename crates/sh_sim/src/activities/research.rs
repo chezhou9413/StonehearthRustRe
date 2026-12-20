@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use super::*;
 use sh_assets::activities::Discovery;
 
@@ -37,9 +38,9 @@ impl GameWorld {
             if pick < weight {
                 if !self.unlock_crop_for(owner, &crop.key) { return false; }
                 let name = &self.resources.get(crop.item).display_name;
-                let title = if count == 1 { "这一类作物已全部发现" } else { "发现新种子" };
+                let title = if count == 1 { lang::tr("sim.activities.crop_all_discovered") } else { lang::tr("sim.activities.found_new_torrents") };
                 self.push_bulletin_for(owner, crate::BulletinKind::Info, title.into(),
-                    format!("{} 研究出了「{name}」的栽培方法，可以直接在合适的花盆中种植。", self.citizens[i].name), None, vec![]);
+                    lang::message("sim.activities.i_ve_working_s_planting", &[format_args!("{}", self.citizens[i].name), format_args!("{name}")]), None, vec![]);
                 return true;
             }
             pick -= weight;

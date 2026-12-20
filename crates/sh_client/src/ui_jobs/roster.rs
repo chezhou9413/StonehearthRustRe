@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use egui::{Align2, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{Citizen, CitizenRace, CitizenTask, GameWorld, PlayerCommand, WorkOrderFlags};
@@ -8,7 +9,7 @@ use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{SkinButtonStyle, checkbox, skin_button, skin_button_variant, skin_icon_button};
 use crate::ui_hud::{mood_icon, skin};
 
-const TASKS: [&str; 4] = ["搬运", "建造", "挖掘", "本职"];
+const TASKS: [&str; 4] = ["ui.jobs.hauling", "ui.jobs.design_build", "ui.jobs.mining", "ui.jobs.job"];
 const ICON_SEARCH: &str = "stonehearth/ui/game/modes/build_mode/building_templates/images/search_icon.png";
 const FILTER_H: f32 = 42.0;
 const HEAD_H: f32 = 46.0;
@@ -26,21 +27,21 @@ fn work_hint(world: &GameWorld, column: usize) -> String {
     let tag = [Haul, Build, Mine, Job][column];
     let rules = world.resources.labor_rules();
     let duties = [
-        (rules.restock.order, "货物搬运"),
-        (rules.harvest.order, "野外采集"),
-        (rules.clearing.order, "独立清障"),
-        (rules.farming_harvest.order, "采收魔像采集和收获"),
-        (rules.placement.order, "摆放和搬迁工作台、家具及建筑配件"),
-        (rules.common_tasks.order, "搭拆独立木梯"),
-        (rules.light_fire, "火塘点火"),
-        (rules.build.order, "工地施工和支架"),
-        (rules.mining.order, "区域挖掘"),
-        (Job, "当前职业的专属工作"),
+        (rules.restock.order, lang::tr("ui.jobs.removal_goods")),
+        (rules.harvest.order, lang::tr("ui.jobs.field_collection")),
+        (rules.clearing.order, lang::tr("ui.jobs.barrier_independence")),
+        (rules.farming_harvest.order, lang::tr("ui.jobs.collecting_images_harvesting")),
+        (rules.placement.order, lang::tr("ui.jobs.placement_relocation_workstations_furniture_cons")),
+        (rules.common_tasks.order, lang::tr("ui.jobs.take_stand_alone_ladder")),
+        (rules.light_fire, lang::tr("ui.jobs.fire_fire")),
+        (rules.build.order, lang::tr("ui.jobs.site_construction_support_structures")),
+        (rules.mining.order, lang::tr("ui.jobs.area_excavation")),
+        (Job, lang::tr("ui.jobs.exclusive_work_current_occupation")),
     ];
     let mut hint = duties.into_iter().filter_map(|(order, label)| (order == tag).then_some(label))
-        .collect::<Vec<_>>().join("、");
+        .collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
     if column == 3 {
-        hint.push_str("\n暂停本职后，战斗职业停止自动巡逻和出击，仍可自卫或按指令行动。");
+        hint.push_str(lang::tr("ui.jobs.after_suspension_duty_combat_profession"));
     }
     hint
 }
@@ -48,22 +49,22 @@ fn work_hint(world: &GameWorld, column: usize) -> String {
 //个人分工和全镇开关共同决定战斗姿态。
 fn combat_work_hint(world: &GameWorld, c: &Citizen) -> String {
     use sh_assets::vanilla::jobs::CombatStance;
-    let seconds = world.resources.vanilla.as_ref().expect("战斗职业需要战斗规则").constants.battle.retaliation_seconds;
+    let seconds = world.resources.vanilla.as_ref().expect_text("ui.jobs.combat_profession_requires_rules_combat").constants.battle.retaliation_seconds;
     let state = if !world.town(c.owner).work_enabled.job {
-        "仅自卫 · 全镇已暂停本职，恢复后按个人勾选执行"
-    } else if !c.work_orders.job { "仅自卫 · 个人本职已关闭" } else {
+        lang::tr("ui.jobs.self_defence_only_whole_town")
+    } else if !c.work_orders.job { lang::tr("ui.jobs.self_defence_only_personal_duties") } else {
         match world.combat_stance(c) {
-            CombatStance::Aggressive => "主动迎敌 · 本职已开启",
-            CombatStance::Defensive => "仅自卫 · 本职已开启",
-            CombatStance::Passive => "被动待命 · 本职已开启",
+            CombatStance::Aggressive => lang::tr("ui.jobs.take_lead_i_ve_started"),
+            CombatStance::Defensive => lang::tr("ui.jobs.self_defence_only_i_ve"),
+            CombatStance::Passive => lang::tr("ui.jobs.passive_standby_i_ve_started"),
         }
     };
     let duty = match c.job {
-        sh_sim::JobId::Cleric => "暂停时不再主动治疗，职业光环保留。",
-        sh_sim::JobId::Archer => "暂停时停止自主狩猎，已射出的箭继续飞行。",
-        _ => "暂停时停止自动巡逻和拆除敌营。",
+        sh_sim::JobId::Cleric => lang::tr("ui.jobs.active_treatment_time_suspension_occupational"),
+        sh_sim::JobId::Archer => lang::tr("ui.jobs.stop_hunting_own_arrows_have"),
+        _ => lang::tr("ui.jobs.suspension_automatic_patrols_dismantling_enemy"),
     };
-    format!("{state}\n{duty}\n自卫时，受袭后 {seconds} 秒内只反击最近的攻击者，仍可点名攻击。")
+    lang::trf("ui.jobs.self_defence_after_attack_only", &[format_args!("{state}"), format_args!("{duty}"), format_args!("{seconds}")])
 }
 
 //切换单个许可，保留其余三项。
@@ -86,17 +87,17 @@ fn work_checkbox(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, worl
         actions.clicked_ui = true;
     }
     if !owned || !allowed {
-        response.on_disabled_hover_text(if !owned { "只能调整本城居民的分工" }
-            else if world.on_expedition(c) { "已加入远征队，等待启程" }
-            else if column == 3 && c.working_for.is_some() { "外援期间无法执行本职工作" }
-            else { "该职业不能执行此类工作" });
+        response.on_disabled_hover_text(if !owned { lang::tr("ui.jobs.we_only_adjust_division_labour") }
+            else if world.on_expedition(c) { lang::tr("ui.jobs.joined_expedition_waited_us_leave") }
+            else if column == 3 && c.working_for.is_some() { lang::tr("ui.jobs.i_t_do_my_job") }
+            else { lang::tr("ui.jobs.profession_cannot_perform_such_work") });
     } else if response.hovered() {
         if column == 3 && c.job.is_combat() {
             response.on_hover_text(combat_work_hint(world, c));
         } else if !flags(world.town(c.owner).work_enabled)[column] {
-            response.on_hover_text("全镇已暂停，个人分工将在恢复后生效");
+            response.on_hover_text(lang::tr("ui.jobs.town_suspended_individual_division_labour"));
         } else if !flags(c.town_work_orders(world))[column] {
-            response.on_hover_text("受雇城镇已暂停这项工作，恢复后按个人分工执行");
+            response.on_hover_text(lang::tr("ui.jobs.work_suspended_employed_towns_being"));
         } else {
             response.on_hover_text(work_hint(world, column));
         }
@@ -109,6 +110,7 @@ pub(crate) fn personal_orders(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetD
     let options = flags(c.work_options(world));
     ui.horizontal_wrapped(|ui| {
         for (j, name) in TASKS.into_iter().enumerate() {
+            let name = lang::tr(name);
             ui.scope(|ui| work_checkbox(ui, tex, assets, world, c, j, options[j], name, actions));
         }
     });
@@ -118,8 +120,8 @@ pub(crate) fn personal_orders(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetD
 fn employer<'a>(world: &'a GameWorld, c: &Citizen) -> (&'a str, Color32) {
     if let Some(p) = world.players.iter().find(|p| p.player_id == c.work_player()) {
         let [r, g, b] = p.color_rgb;
-        (if c.owner == p.player_id { "自己" } else { p.display_name.as_str() }, Color32::from_rgb(r, g, b))
-    } else { ("自己", Color32::WHITE) }
+        (if c.owner == p.player_id { lang::tr("ui.jobs.yourself") } else { p.display_name.as_str() }, Color32::from_rgb(r, g, b))
+    } else { (lang::tr("ui.jobs.yourself"), Color32::WHITE) }
 }
 
 //单人和全员选择共用玩家列表。离线玩家的城镇仍可保留已派出的工人。
@@ -129,7 +131,7 @@ pub(super) fn choose_player(
 ) {
     let id = button.id.with("working_for");
     if citizen.is_some_and(|c| world.on_expedition(c)) {
-        button.on_hover_text("已加入远征队，不能再外派");
+        button.on_hover_text(lang::tr("ui.jobs.joined_expedition_more_fielding"));
         return;
     }
     if button.clicked() {
@@ -138,11 +140,11 @@ pub(super) fn choose_player(
     }
     egui::popup_below_widget(ui, id, &button, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
         ui.set_width(290.0);
-        ui.heading("选择受雇方");
-        ui.label("外援按职业权限搬运、采集、安装、建造和挖掘。非战斗职业的本职工作暂时停用。");
+        ui.heading(lang::tr("ui.jobs.selection_employee"));
+        ui.label(lang::tr("ui.jobs.job_non_combat_occupation_temporarily"));
         for p in world.players.iter().filter(|p| p.is_camp_placed) {
             let own = p.player_id == owner;
-            let name = if own { "自己" } else { p.display_name.as_str() };
+            let name = if own { lang::tr("ui.jobs.yourself") } else { p.display_name.as_str() };
             let label = format!("{name}  ·  {}", p.town_name);
             let selected = citizen.is_some_and(|c| c.work_player() == p.player_id);
             if skin_button(ui, tex, assets, &label, vec2(284.0, 40.0), selected).clicked() {
@@ -209,7 +211,7 @@ pub(super) fn draw(
     } else {
         Color32::WHITE
     };
-    skin::caption(ui, count_rect, Align2::RIGHT_CENTER, &format!("匹配 {matched_count} / 共 {total_count} 人"), 16.5, count_color);
+    skin::caption(ui, count_rect, Align2::RIGHT_CENTER, &lang::trf("ui.jobs.match_total_hearthlings", &[format_args!("{matched_count}"), format_args!("{total_count}")]), 16.5, count_color);
 
     let width = area.width() - 34.0;
     let start = width - 4.0 * 72.0;
@@ -222,7 +224,7 @@ pub(super) fn draw(
     let enabled = world.town(owner).work_enabled;
     let mut next = enabled;
     let mut sort_changed = false;
-    for (i, label) in ["职业", "姓名", "心智", "体魄", "精神", "士气", "当前活动", "受雇方", "搬运", "建造", "挖掘", "本职"].into_iter().enumerate() {
+    for (i, label) in [lang::tr("ui.jobs.job_2"), lang::tr("ui.jobs.name"), lang::tr("ui.jobs.mind"), lang::tr("ui.jobs.body"), lang::tr("ui.jobs.spirit"), lang::tr("ui.jobs.morale"), lang::tr("ui.jobs.current_activity"), lang::tr("ui.jobs.employed"), lang::tr("ui.jobs.hauling"), lang::tr("ui.jobs.design_build"), lang::tr("ui.jobs.mining"), lang::tr("ui.jobs.job")].into_iter().enumerate() {
         if i == 7 && !multi { continue; }
         let r = cell(head, i);
         let key = match i { 0 => "job", 2 => "mind_stat", 3 => "body_stat", 4 => "spirit_stat", _ => "" };
@@ -245,27 +247,28 @@ pub(super) fn draw(
         }
         if key.is_empty() && response.hovered() {
             let tip = if i >= 8 {
-                format!("{}\n按{label}排序，右键暂停或恢复全镇的这类工作", work_hint(world, i - 8))
-            } else { format!("按{label}排序") };
+                lang::trf("ui.jobs.press_sort_right_click_suspend", &[format_args!("{}", work_hint(world, i - 8)), format_args!("{label}")])
+            } else { lang::trf("ui.jobs.press_sort", &[format_args!("{label}")]) };
             response.on_hover_text(tip);
         }
     }
     if multi {
         let r = Rect::from_center_size(cell(foot, 7).center() - vec2(29.0, 0.0), vec2(182.0, 42.0));
         let mut sub = ui.new_child(egui::UiBuilder::new().id_salt("employ_all").max_rect(r));
-        let response = skin_button(&mut sub, tex, assets, "全员更改受雇方", r.size(), false);
+        let response = skin_button(&mut sub, tex, assets, lang::tr("ui.jobs.full_time_change_employee"), r.size(), false);
         choose_player(&mut sub, tex, assets, world, owner, None, response, actions);
     }
     for (i, name) in TASKS.iter().enumerate() {
+        let name = lang::tr(name);
         let running = flags(enabled)[i];
         let key = if running { "suspend" } else { "resume" };
-        let verb = if running { "暂停" } else { "恢复" };
+        let verb = if running { lang::tr("ui.jobs.pause") } else { lang::tr("ui.jobs.resume") };
         let style = if running { SkinButtonStyle::Metal } else { SkinButtonStyle::Red };
         let size = vec2(56.0, 43.0);
         let rect = Rect::from_center_size(cell(foot, i + 8).center(), size);
         let mut sub = ui.new_child(egui::UiBuilder::new().id_salt(("town_work", i)).max_rect(rect));
         if skin_icon_button(&mut sub, tex, assets, &format!("stonehearth/ui/game/citizens/images/{key}.png"),
-            size, style, true, &format!("{verb}全镇{name}，保留每人的分工")).clicked() {
+            size, style, true, &lang::trf("ui.jobs.whole_town_retain_division_labour", &[format_args!("{verb}"), format_args!("{name}")])).clicked() {
             toggle(&mut next, i);
         }
     }
@@ -298,7 +301,7 @@ pub(super) fn draw(
         ui.spacing_mut().item_spacing.y = 0.0;
         if entries.is_empty() {
             let center = body_inner.center();
-            let msg = if total_count == 0 { "当前城镇暂无居民" } else { "没有符合当前检索或筛选条件的居民" };
+            let msg = if total_count == 0 { lang::tr("ui.jobs.currently_hearthlings_town") } else { lang::tr("ui.jobs.hearthlings_who_do_meet_current") };
             skin::caption(
                 ui,
                 Rect::from_center_size(center - vec2(0.0, 22.0), vec2(body_inner.width(), 32.0)),
@@ -310,7 +313,7 @@ pub(super) fn draw(
             if total_count > 0 {
                 let btn = Rect::from_center_size(center + vec2(0.0, 20.0), vec2(124.0, 36.0));
                 let mut sub = ui.new_child(egui::UiBuilder::new().id_salt("roster_empty_clear").max_rect(btn));
-                if skin_button(&mut sub, tex, assets, "清空筛选", btn.size(), false).clicked() {
+                if skin_button(&mut sub, tex, assets, lang::tr("ui.jobs.empty_filter"), btn.size(), false).clicked() {
                     clear_from_empty = true;
                     actions.clicked_ui = true;
                 }
@@ -353,7 +356,7 @@ pub(super) fn draw(
                     }
                     let stats = cell(r, 2).union(cell(r, 4));
                     if teach_stats && selected && !state.tutorial_stats_seen {
-                        crate::ui_tutorial::highlight(ui, stats, "把鼠标移到属性数值上", "心智、体魄和精神会影响居民擅长的工作。", 0.0);
+                        crate::ui_tutorial::highlight(ui, stats, lang::tr("ui.jobs.move_mouse_attribute_value"), lang::tr("ui.jobs.mentally_physically_spiritually_affects_people"), 0.0);
                         if ui.rect_contains_pointer(stats) { state.tutorial_stats_seen = true; }
                     }
                     skin::picture(ui, tex, assets, mood_icon(c.mood_band(&world.resources)), icon(5));
@@ -370,10 +373,11 @@ pub(super) fn draw(
                         }
                     }
                     if response.hovered() {
-                        let tip = if over_mood { format!("{}  ·  {:.0} / 100\n点击查看心情和想法", c.mood_band(&world.resources).label(), c.happiness) }
-                            else if ui.rect_contains_pointer(cell(r, 2)) { "心智　影响学习与制作".to_owned() }
-                            else if ui.rect_contains_pointer(cell(r, 3)) { "体魄　影响力量和耐力".to_owned() }
-                            else if ui.rect_contains_pointer(cell(r, 4)) { "精神　影响勇气和意志".to_owned() }
+                        let tip = if over_mood { lang::trf("ui.jobs.click_see_moods_thoughts", &[format_args!("{}", c.mood_band(&world.resources).label()),
+                            format_args!("{:.0}", c.happiness)]) }
+                            else if ui.rect_contains_pointer(cell(r, 2)) { lang::tr("ui.jobs.mind_impact_learning_production").to_owned() }
+                            else if ui.rect_contains_pointer(cell(r, 3)) { lang::tr("ui.jobs.body_influence_power_endurance").to_owned() }
+                            else if ui.rect_contains_pointer(cell(r, 4)) { lang::tr("ui.jobs.spirit_affects_courage_will").to_owned() }
                             else { format!("{}  ·  {}\n{activity}", c.name, world.job_title(c)) };
                         response.on_hover_text(tip);
                     }
@@ -383,7 +387,7 @@ pub(super) fn draw(
                         let clipped = skin::fitted_caption(
                             ui, bounds.shrink2(vec2(4.0, 2.0)), Align2::CENTER_CENTER, name, 17.0, 12.5, color,
                         );
-                        let tip = if clipped { format!("{name}\n点击更改受雇方") } else { "点击更改受雇方".to_owned() };
+                        let tip = if clipped { lang::trf("ui.jobs.click_change_employee_2", &[format_args!("{name}")]) } else { lang::tr("ui.jobs.click_change_employee").to_owned() };
                         let response = ui.interact(bounds, ui.id().with(("employer", c.id)), Sense::click())
                             .on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
                         choose_player(ui, tex, assets, world, owner, Some(c), response, actions);

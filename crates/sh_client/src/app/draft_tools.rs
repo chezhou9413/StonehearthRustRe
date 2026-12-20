@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use sh_assets::AssetDatabase;
 use sh_sim::VoxelRayHit;
@@ -105,10 +106,10 @@ impl RunningState {
         build.mixed_brush = false;
         build.select_material_tab(assets, tab);
         if self.tool == ToolMode::Select && draft.block_cell_count() > 0 {
-            draft.feedback = Some(format!("已为 {} 格方块换色，可一次撤销", draft.block_cell_count()));
+            draft.feedback = Some(lang::trf("client.app.already_square_colored_revoked_once", &[format_args!("{}", draft.block_cell_count())]));
         } else if self.tool == ToolMode::Select && draft.selection_count() > 1 && draft.feedback.is_none() {
-            draft.feedback = Some(format!("已统一 {} 件的{}材质，可一次撤销", draft.selection_count(), tab.label()));
-        } else if picked && draft.feedback.is_none() { draft.feedback = Some(format!("已为{}吸取颜色", tab.label())); }
+            draft.feedback = Some(lang::trf("client.app.harmonized_s_good_material_revoked", &[format_args!("{}", draft.selection_count()), format_args!("{}", tab.label())]));
+        } else if picked && draft.feedback.is_none() { draft.feedback = Some(lang::trf("client.app.already_draw_colours", &[format_args!("{}", tab.label())])); }
         self.audio.play_ui(SfxKind::BuildMaterial);
     }
 
@@ -130,12 +131,12 @@ impl RunningState {
 
     //预览与点击使用同一个落点，开孔门窗只切除当前蓝图的墙格。
     pub(super) fn draft_fixture(&self) -> Result<sh_assets::building_template::BlueprintFixture, &'static str> {
-        let (o, d) = self.cursor_ray().ok_or("请指向要放置配件的结构")?;
+        let (o, d) = self.cursor_ray().ok_or(lang::tr("client.app.please_point_structure_parts_placed"))?;
         let draft = &self.ui_state.active_draft;
         let uri = if self.tool == ToolMode::BuildPortal { draft.portal_uri.as_str() } else {
-            self.ui_state.selected_furniture_uri.as_deref().ok_or("请先选择配件")?
+            self.ui_state.selected_furniture_uri.as_deref().ok_or(lang::tr("client.app.please_choose_accessories_first"))?
         };
-        let hit = self.fixture_surface(o, d, None, uri).ok_or("请指向地面、楼板或墙面")?;
+        let hit = self.fixture_surface(o, d, None, uri).ok_or(lang::tr("client.app.please_point_ground_floor_wall"))?;
         draft.fixture_at(hit, uri, self.ui_state.placement_rot_steps * 90,
             &self.world, self.ui_state.site_edit.as_ref().map(|edit| edit.id))
     }

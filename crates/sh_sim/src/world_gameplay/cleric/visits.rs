@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use sh_assets::vanilla::jobs::HealingRules;
 
@@ -129,7 +130,7 @@ impl GameWorld {
 
     //各牧师独立评估伤势，可同时支援同一人。只有目标变化时才重选路线。
     pub(super) fn choose_cleric_visit(&mut self, i: usize, nearby: &[usize]) {
-        let rules = self.resources.vanilla.as_ref().expect("牧师需要治疗规则").constants.healing;
+        let rules = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.priest_needs_treatment_rules").constants.healing;
         self.citizens[i].cleric.blocked.retain(|&(_, _, until)| until > self.tick_count);
         let c = &self.citizens[i];
         let area = self.care_area(c, rules);
@@ -188,7 +189,7 @@ impl GameWorld {
             crate::scheduler::interrupt_citizen_task(self, i, false);
             return true;
         }
-        let constants = &self.resources.vanilla.as_ref().expect("牧师需要治疗规则").constants;
+        let constants = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.priest_needs_treatment_rules").constants;
         let rules = constants.healing;
         let spell = &constants.cleric_spell;
         let end = c.cleric_cast_end(spell);

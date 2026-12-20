@@ -1,3 +1,4 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -210,7 +211,7 @@ impl GameWorld {
         let vertical = (bp.profile.peak() as usize + 33).div_ceil(crate::CHUNK_SIZE);
         let offset = crate::embark::landing_offset(cfg.landing_norm, bp.width(), bp.rows);
         let mut terrain = VoxelWorld::generate_from_blueprint(chunks, vertical, chunks, bp, offset);
-        let data = resources.vanilla.as_ref().expect("生成矿床和地标需要生态目录");
+        let data = resources.vanilla.as_ref().expect_text("sim.world.production_mineral_deposits_landmarks_requires");
         terrain.plan_ores(offset, bp, &data.landmarks, data.constants.construction.mine_cell_height);
         let scenery = terrain.place_scenery(offset, bp, &data.landmarks);
         (Self::with_terrain(cfg, resources, crops, terrain), scenery)
@@ -229,7 +230,7 @@ impl GameWorld {
         let camp_center = Vec3::new(cx as f32 + 0.5, camp_y as f32, cz as f32 + 0.5);
 
         let resolved_town = if cfg.town_name.trim().is_empty() {
-            "晨光壁炉".to_string()
+            lang::tr("sim.world.morning_fireplace").to_string()
         } else {
             cfg.town_name.clone()
         };
@@ -389,7 +390,7 @@ impl GameWorld {
         let day = (self.calendar.day_in_year + offset) % crate::calendar::DAYS_PER_YEAR;
         let season = crate::calendar::season_for_day_in_year(day, starts);
         let roll = self.next_rand_u32();
-        let ecology = &self.resources.vanilla.as_ref().expect("生成预报需要生态目录").ecology;
+        let ecology = &self.resources.vanilla.as_ref().expect_text("sim.world.production_forecasts_requires_eco_catalogue").ecology;
         let config = ecology.biome(self.biome).season_config(season);
         config.forecast.choose_variant(roll, day - config.start_day)
     }
@@ -418,7 +419,7 @@ impl GameWorld {
         crops: Arc<CropCatalog>,
         on_progress: impl Fn(f32, &'static str),
     ) -> Result<Self, String> {
-        on_progress(0.08, "正在按生态地貌生成体素山谷与水系...");
+        on_progress(0.08, lang::tr("sim.world.s_producing_hulls_water_systems"));
         let bp = VanillaWorldBlueprint::generate(cfg, &resources)?;
         let (mut world, scenery) = Self::new_from_blueprint(cfg, resources, crops, &bp);
         world.start_scenery(scenery);
@@ -433,7 +434,7 @@ impl GameWorld {
             banner_buff_idx: cfg.banner_buff_idx,
             reembark_crew: cfg.reembark_crew.clone(),
         });
-        on_progress(0.55, "正在生成林木、浆果、野生植物和岩石…");
+        on_progress(0.55, lang::tr("sim.world.they_re_generating_wood_berries"));
         world.populate_natural_resources(&bp, crate::embark::landing_offset(cfg.landing_norm, bp.width(), bp.rows));
         if !world.terrain.is_dry_ground(world.terrain.size_x() / 2, world.terrain.size_z() / 2) {
             let cell = world.initial_camp_cell()?;
@@ -441,9 +442,9 @@ impl GameWorld {
             world.players[0].camp_center = world.camp_center.to_array();
         }
 
-        on_progress(0.90, "正在建立山谷的可通行区域…");
+        on_progress(0.90, lang::tr("sim.world.accessible_area_valley_being_built"));
         world.topology.ensure_fresh(&mut world.terrain);
-        on_progress(1.0, "山谷已就绪，请点击地面选择营地旗帜落址！");
+        on_progress(1.0, lang::tr("sim.world.valley_ready_click_ground_select"));
         Ok(world)
     }
 
@@ -471,7 +472,7 @@ impl GameWorld {
     //季节表在载入时按实际群系编译。一天抽取一次，不在模拟中解析天气名称。
     pub fn roll_weather_for_biome(&mut self, season: Season) -> WeatherKind {
         let roll = self.next_rand_u32();
-        let ecology = &self.resources.vanilla.as_ref().expect("生成预报需要生态目录").ecology;
+        let ecology = &self.resources.vanilla.as_ref().expect_text("sim.world.production_forecasts_requires_eco_catalogue").ecology;
         ecology.biome(self.biome).season_config(season).forecast.choose(roll)
     }
 
@@ -495,8 +496,8 @@ impl GameWorld {
                 return pool[r % pool.len()].clone();
             }
         }
-        const FALLBACK: [&str; 10] = ["晨曦", "松风", "铁砧", "麦穗", "白羽", "橡木", "星火", "林溪", "琥珀", "霜叶"];
-        FALLBACK[r % FALLBACK.len()].to_string()
+        const FALLBACK: [&str; 10] = ["sim.world.morning", "sim.world.zephyr", "sim.world.anvil", "sim.world.mak_ho", "sim.world.white_feather", "sim.world.oaks", "sim.world.starfire", "sim.world.forest_creek", "sim.world.amber", "sim.world.frost_leaves"];
+        lang::tr(FALLBACK[r % FALLBACK.len()]).to_string()
     }
 }
 
@@ -504,19 +505,19 @@ impl GameWorld {
 
     //选址提示和落营结算共用同一次地形判断，绕旗帜旋转整套搜索偏移。
     pub fn camp_hearth_cell(&self, cell: IVec3, turns: u8) -> Result<IVec3, &'static str> {
-        if turns > 3 { return Err("朝向无效"); }
+        if turns > 3 { return Err(lang::tr("sim.world.direction_valid")); }
         let rotation = sh_assets::building_template::GridTransform::new(i32::from(turns), cell);
         let (cx, cz) = (cell.x, cell.z);
         if cx < 12 || cz < 12 || cx >= self.terrain.size_x() - 12 || cz >= self.terrain.size_z() - 12 {
-            return Err("离地图边缘太近，请往内侧移动");
+            return Err(lang::tr("sim.world.s_too_close_edge_map"));
         }
         if self.terrain.surface_y(cx, cz).map(|y| y + 1) != Some(cell.y) || !self.terrain.is_dry_ground(cx, cz) {
-            return Err("请在干燥的地表放置营旗");
+            return Err(lang::tr("sim.world.please_place_battalion_flag_dry"));
         }
         if !self.terrain.is_walkable(cx, cell.y, cz) || self.is_plot_blocked_by_obstacle(cell) {
-            return Err("营旗位置有障碍，请选择空地");
+            return Err(lang::tr("sim.world.camp_flag_position_blocked_please"));
         }
-        let mut problem = "附近没有能容纳炉火的 3×3 平地";
+        let mut problem = lang::tr("sim.world.s_x3_level_fire_nearby");
         for radius in 0..=8i32 {
             for dz in -radius..=radius {
                 for dx in -radius..=radius {
@@ -537,7 +538,7 @@ impl GameWorld {
                         offset.x.max(offset.z) <= if p.kind == PropKind::Firepit { 2 } else { 1 }
                     }) { continue; }
                     if self.has_camp_entry(cell, hearth) { return Ok(hearth); }
-                    problem = "旗帜附近没有居民能站立的空地";
+                    problem = lang::tr("sim.world.open_areas_near_flag_where");
                 }
             }
         }
@@ -566,7 +567,7 @@ impl GameWorld {
     fn populate_natural_resources(&mut self, bp: &VanillaWorldBlueprint, landing_offset: IVec2) {
         let sx = self.terrain.size_x();
         let sz = self.terrain.size_z();
-        let data = self.resources.vanilla.clone().expect("散布植被需要生态目录");
+        let data = self.resources.vanilla.clone().expect_text("sim.world.spreading_vegetation_requires_ecological_catalog");
         let vegetation = &data.vegetation[bp.biome.slot as usize];
         let step = FEATURE_BLOCK_SIZE as i32;
         let fx_min = landing_offset.x.div_euclid(step).clamp(0, FEAT_W as i32 - 1) as usize;
@@ -704,13 +705,13 @@ impl GameWorld {
     pub(crate) fn spawn_extra_colonists(&mut self, cells: &[IVec3]) {
         let baseline = self.happiness_baseline();
         const FIRST_NAMES: [&str; 16] = [
-            "阿伦", "布兰", "塞德里克", "多林", "埃里克", "芬恩", "加雷斯", "哈罗德",
-            "伊万", "乔纳", "凯尔", "莱昂", "马库斯", "诺亚", "奥利弗", "罗兰",
+            "sim.world.aaron", "sim.world.bran", "sim.world.cedric", "sim.world.doreen", "sim.world.eric", "sim.world.finn", "sim.world.gareth", "sim.world.harold",
+            "sim.world.ivan", "sim.world.jonah", "sim.world.kyle", "sim.world.leon", "sim.world.marcus", "sim.world.noah", "sim.world.oliver", "sim.world.roland",
         ];
 
         for (spawned, &home_cell) in cells.iter().enumerate() {
             let id = self.alloc_entity_id();
-            let name = format!("{} #{}", FIRST_NAMES[spawned % FIRST_NAMES.len()], spawned + 1);
+            let name = format!("{} #{}", lang::tr(FIRST_NAMES[spawned % FIRST_NAMES.len()]), spawned + 1);
             let gender = if (spawned & 1) == 0 {
                 CitizenGender::Male
             } else {
@@ -988,7 +989,7 @@ impl GameWorld {
             if let Some(new_idx) = remap[*slot] && c.haul_stops.iter().all(|s| remap[s.slot_idx].is_some()) {
                 *slot = new_idx;
                 for stop in &mut c.haul_stops {
-                    stop.slot_idx = remap[stop.slot_idx].expect("所有顺路货位仍在");
+                    stop.slot_idx = remap[stop.slot_idx].expect_text("sim.world.all_traffic_lines_still_place");
                 }
             } else {
                 self.storage_removed(i);
@@ -1000,7 +1001,7 @@ impl GameWorld {
             item.stored_slot = remap[idx];
             if item.stored_slot.is_none() {
                 let zone = self.stockpile_slots[idx].zone_id;
-                let owner = self.stockpile_zones.iter().find(|z| z.id == zone).expect("货位所属堆场").owner;
+                let owner = self.stockpile_zones.iter().find(|z| z.id == zone).expect_text("sim.world.dump_cargo").owner;
                 item.harvest_owner = Some(owner);
                 item.haul_retry_at = 0.0;
                 self.request_hauling(owner);
@@ -1126,7 +1127,7 @@ impl GameWorld {
         let zone_id = self.prepare_farm_clearance(owner, IVec3::new(min_x, y, min_z), IVec3::new(max_x, y, max_z))?;
         let zone_num = self.farm_zones.len() + 1;
         let shape = self.crops.layouts.get(layout as usize).filter(|_| !underground);
-        let name = if underground { "地下农田" } else { shape.map_or("农田", |s| s.name.as_str()) };
+        let name = if underground { lang::tr("sim.world.underground_agricultural_land") } else { shape.map_or(lang::tr("sim.world.farm"), |s| s.name.as_str()) };
         let size_xz = IVec2::new(max_x - min_x + 1, max_z - min_z + 1);
         self.farm_zones.push(FarmZone {
             owner,
@@ -1264,7 +1265,7 @@ impl GameWorld {
 
         for c in &mut self.citizens {
             if let CitizenTask::FarmWork { plot_idx, .. } | CitizenTask::Fertilize(crate::farming::FertilizeWork { plot_idx, .. }) = &mut c.task {
-                *plot_idx = old_to_new[*plot_idx].expect("已撤销农田的任务应先释放");
+                *plot_idx = old_to_new[*plot_idx].expect_text("sim.world.mission_cancelled_agricultural_land_should");
             }
         }
     }
@@ -1719,7 +1720,7 @@ impl GameWorld {
 
     //直接单步推进时没有显示帧时限。
     pub fn step_one_tick(&mut self) {
-        let _timing = sh_assets::profile::subsystem("固定模拟步", concat!(module_path!(), "::step_one_tick"));
+        let _timing = sh_assets::profile::subsystem("sim.world.fixed_simulation_step", concat!(module_path!(), "::step_one_tick"));
         let dt = FIXED_TICK_DT;
         self.tick_count += 1;
         self.sim_time += dt;
@@ -1848,7 +1849,7 @@ impl GameWorld {
             //奖励随触发者归属，跨城作战时仍在事件发生处落地。
             let cells = crate::scheduler::drop_cells(self, pos.floor().as_ivec3(), rule.count as usize, None);
             if cells.len() < rule.count as usize {
-                log::warn!("奖励 {} 附近仅有 {}/{} 个空位", rule.key, cells.len(), rule.count);
+                log::warn!("{}", lang::trf("sim.world.awards_s_only_one_around", &[format_args!("{}", rule.key), format_args!("{}", cells.len()), format_args!("{}", rule.count)]));
             }
             for cell in cells {
                 crate::scheduler::place_owned_resource(self, rule.resource, cell, None, Some(owner));

@@ -40,7 +40,7 @@ pub(crate) struct FieldJobs {
 impl FieldJobs {
     //空手派工需要所有工序，带篮续收只找本城能装进这一篮的作物。
     pub(crate) fn collect(world: &GameWorld, basket: Option<(u8, ResourceId)>) -> Self {
-        let _timing = sh_assets::profile::subsystem("农田调度", concat!(module_path!(), "::collect"));
+        let _timing = sh_assets::profile::subsystem("sim.farming.movement_agricultural_land", concat!(module_path!(), "::collect"));
         let mut jobs = Self::default();
         let mut plans = HashMap::new();
         for (zone, z) in world.farm_zones.iter().enumerate() {

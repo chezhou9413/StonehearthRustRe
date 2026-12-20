@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use crate::buffs::{BuffKind, CheerDay};
 use crate::calendar::{FIXED_TICK_DT, TICKS_PER_HOUR};
 use crate::resources::SimEvent;
@@ -79,8 +80,8 @@ impl GameWorld {
         self.pulse_cheer_day(owner);
         let description = kind.town_bonus_description(&self.resources);
         let hours = self.resources.town_bonuses().day(day).minutes / 60.0;
-        let id = self.push_bulletin(BulletinKind::Info, format!("欢庆炉火 · {}", kind.label()),
-            format!("{description}，持续 {hours} 小时。"), None, Vec::new());
+        let id = self.push_bulletin(BulletinKind::Info, lang::message("sim.campaigns_town.fire_joy", &[format_args!("{}", kind.label())]),
+            lang::message("sim.campaigns_town.ongoing_hours", &[format_args!("{description}"), format_args!("{hours}")]), None, Vec::new());
         if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) { b.recipient = Some(owner); }
     }
 

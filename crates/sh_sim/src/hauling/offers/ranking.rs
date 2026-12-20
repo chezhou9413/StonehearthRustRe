@@ -73,7 +73,7 @@ impl Ranking {
             let score = rules.item_weight * area.rating + rules.worker_distance_weight * offers.proximity(d);
             self.pending.push((score.to_bits(), true, Reverse(i)));
         }
-        sh_assets::profile::count("搬运可选货源总数", offers.grid.counts[owner as usize]);
+        sh_assets::profile::count("sim.hauling.total_number_alternative_sources_removal", offers.grid.counts[owner as usize]);
     }
 
     //输入箱和普通仓共享排序。连最高分都不能胜出时保留尚未展开的区域供下一轮查询。
@@ -105,6 +105,6 @@ impl Ranking {
 
     //记录实际展开的货源数，用于和本城候选总数比较。
     pub(super) fn report(&self) {
-        sh_assets::profile::count("搬运候选检查件数", self.checked);
+        sh_assets::profile::count("sim.hauling.number_candidates_removed", self.checked);
     }
 }

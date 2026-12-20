@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -120,7 +121,7 @@ impl Tribute {
         let demand = &scene(arc, "blue_tier_shakedown")?["collection_quest_info"];
         let counter = &scene(arc, "shakedown_success_counter")?["counter_info"];
         let letters: BTreeMap<String, Node> = serde_json::from_value(demand["nodes"].clone())
-            .map_err(|e| AssetError::Definition(format!("蓝锣贡品对话无效 {e}")))?;
+            .map_err(|e| AssetError::Definition(lang::trf("assets.vanilla.blue_trophy_dialogue_working", &[format_args!("{e}")])))?;
         for page in ["shakedown", "collection_progress", "collection_due", "shakedown_refused", "collection_failed", "collection_success"] {
             if letters.get(page).is_none_or(|n| n.bulletin.message.is_empty()) { return Err(invalid(page)); }
         }

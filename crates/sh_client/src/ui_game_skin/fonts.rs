@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle};
 
 //标题和按钮共用适合小字号的界面字体。
@@ -35,7 +36,7 @@ pub fn configure_egui_style(ctx: &Context, read: impl Fn(&str) -> sh_assets::err
         ("grobold", "stonehearth/ui/root/css/fonts/grobold/grobold-webfont.ttf"),
     ] {
         let bytes = read(path)
-            .map_err(|err| format!("读取字体 {path} 失败: {err}"))?;
+            .map_err(|err| lang::trf("ui.game_skin.read_fonts_failed", &[format_args!("{path}"), format_args!("{err}")]))?;
         fonts.font_data.insert(name.into(), FontData::from_owned(bytes).into());
     }
     let fallback = fonts.families[&FontFamily::Proportional].clone();
@@ -51,7 +52,7 @@ pub fn configure_egui_style(ctx: &Context, read: impl Fn(&str) -> sh_assets::err
     .map(std::path::Path::new)
     .find(|p| p.is_file())
     {
-        let bytes = std::fs::read(path).map_err(|err| format!("读取中文字体 {} 失败: {err}", path.display()))?;
+        let bytes = std::fs::read(path).map_err(|err| lang::trf("ui.game_skin.read_chinese_fonts_failed", &[format_args!("{}", path.display()), format_args!("{err}")]))?;
         fonts
             .font_data
             .insert("cn_sys".into(), FontData::from_owned(bytes).into());

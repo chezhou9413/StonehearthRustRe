@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod command_button;
 mod items;
 mod widgets;
@@ -101,7 +102,7 @@ pub fn draw_command_bar(
             }
             if item.command == Command::Menu(StartSubMenu::Place) {
                 response.context_menu(|ui| {
-                    if crate::ui_game_skin::skin_button(ui,tex,assets,"放置石块  [K]",egui::vec2(149.0,36.0),false).clicked() {
+                    if crate::ui_game_skin::skin_button(ui,tex,assets,lang::tr("ui.menu.place_stone_k"),egui::vec2(149.0,36.0),false).clicked() {
                         activate(Command::Tool(ToolMode::Place), state, tool, actions);
                         ui.close_menu();
                     }
@@ -162,15 +163,15 @@ fn row_width(items: &[Item]) -> f32 {
 //提示位置按教程各子步骤的上下边距绘制。
 fn tutorial_hint(ui: &egui::Ui, rect: Rect, command: Command) {
     let (title, description, margin) = match command {
-        Command::Menu(StartSubMenu::Harvest) => ("打开“采集与挖掘”", "从附近的树木和植物中采集资源。", -250.0),
-        Command::Tool(ToolMode::Harvest) => ("点击“采集资源”", "拖框选中几棵树，让居民前去砍伐。", -250.0),
-        Command::Menu(StartSubMenu::Zone) => ("打开“分区”", "划分区域来安排镇上各块土地的用途。", -250.0),
-        Command::Tool(ToolMode::Stockpile) => ("选择“仓储堆场”", "在平地上拖出一个矩形，居民会把物品存到这里。", -250.0),
-        Command::Panel(ManagementPanel::Citizens) => ("打开“居民”", "在这里查看居民的属性并安排工作。", -250.0),
-        Command::Menu(StartSubMenu::Crafter) => ("打开“工坊”", "在这里为各个职业的工匠安排制作订单。", -250.0),
-        Command::Panel(ManagementPanel::Workshop(_)) => ("打开木匠工坊", "", -300.0),
-        Command::Menu(StartSubMenu::Place) => ("打开“放置”", "把做好的物品摆放到镇上。", -300.0),
-        Command::Panel(ManagementPanel::Furniture) => ("点击“放置家具”", "", -250.0),
+        Command::Menu(StartSubMenu::Harvest) => (lang::tr("ui.menu.open_harvest_mine"), lang::tr("ui.menu.gather_resources_nearby_trees_plants"), -250.0),
+        Command::Tool(ToolMode::Harvest) => (lang::tr("ui.menu.click_harvest_resources"), lang::tr("ui.menu.drag_box_around_few_trees"), -250.0),
+        Command::Menu(StartSubMenu::Zone) => (lang::tr("ui.menu.open_zones"), lang::tr("ui.menu.mark_out_zones_give_each"), -250.0),
+        Command::Tool(ToolMode::Stockpile) => (lang::tr("ui.menu.choose_stockpile"), lang::tr("ui.menu.drag_rectangle_flat_ground_hearthlings"), -250.0),
+        Command::Panel(ManagementPanel::Citizens) => (lang::tr("ui.menu.open_hearthlings"), lang::tr("ui.menu.check_hearthlings_attributes_assign_work"), -250.0),
+        Command::Menu(StartSubMenu::Crafter) => (lang::tr("ui.menu.open_workshops"), lang::tr("ui.menu.queue_crafting_orders_each_profession"), -250.0),
+        Command::Panel(ManagementPanel::Workshop(_)) => (lang::tr("ui.menu.open_carpenter_workshop"), "", -300.0),
+        Command::Menu(StartSubMenu::Place) => (lang::tr("ui.menu.open_place"), lang::tr("ui.menu.put_crafted_items_town"), -300.0),
+        Command::Panel(ManagementPanel::Furniture) => (lang::tr("ui.menu.click_place_furniture"), "", -250.0),
         _ => return,
     };
     crate::ui_tutorial::highlight(ui, rect, title, description, margin);
@@ -414,7 +415,7 @@ fn draw_submenu(
                 }
                 if blocked_pasture {
                     ui.painter().rect_filled(rect, 4.0, Color32::from_black_alpha(135));
-                    response.on_hover_text("需先任命至少 1 名牧羊人才能划定牧场");
+                    response.on_hover_text(lang::tr("ui.menu.appoint_shepherd_before_designating_pasture"));
                 } else {
                     if open && response.clicked() {
                         activate(item.command, state, tool, actions);
@@ -424,8 +425,8 @@ fn draw_submenu(
                             ui.add(
                                 egui::DragValue::new(&mut state.mine_custom_depth)
                                     .range(1..=8)
-                                    .prefix("矿深 ")
-                                    .suffix(" 层"),
+                                    .prefix(lang::tr("ui.menu.depth"))
+                                    .suffix(lang::tr("ui.menu.layers")),
                             );
                         });
                     }

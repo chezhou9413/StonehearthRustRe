@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::{Deserialize, Serialize};
 
 use super::MaterialRegistry;
@@ -37,28 +38,28 @@ impl FirepitRules {
                        materials: &MaterialRegistry) -> Result<Self> {
         let d: Definition = registry.definition(vfs, "sh_core:firepit")?;
         if d.alarm_jitter_minutes >= 60 {
-            return Err(AssetError::Definition("sh_core:firepit 的闹钟偏移必须在一小时内".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.sh_core_firepit_alarm_clock").into()));
         }
         let Some((mask, extra)) = materials.query_mask(&d.fuel).filter(|_| !d.fuel.trim().is_empty()) else {
-            return Err(AssetError::Definition(format!("sh_core:firepit 的燃料标签无效 {}", d.fuel)));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.sh_core_firepit_fuel_label", &[format_args!("{}", d.fuel)])));
         };
         let fuels: Vec<_> = resources.ids().map(|id| {
             let m = &resources.get(id).meta;
             m.material_mask.contains_all(mask) && extra.iter().all(|key| m.extra_tags.contains(key))
         }).collect();
         if !fuels.contains(&true) {
-            return Err(AssetError::Definition(format!("sh_core:firepit 没有符合 {} 的燃料", d.fuel)));
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.sh_core_firepit_match_fuel", &[format_args!("{}", d.fuel)])));
         }
         let weights = [d.breathing_weight, d.warm_hands_weight, d.sit_weight].map(u32::from);
         if weights == [0; 3] || d.seats.is_empty() || d.seats.iter().enumerate().any(|(n, p)|
             *p == [0, 0] || d.seats[..n].contains(p)) {
-            return Err(AssetError::Definition("sh_core:firepit 需要有效的围炉位置和非零的动作总权重".into()));
+            return Err(AssetError::Definition(lang::tr("assets.vanilla.sh_core_firepit_requires_valid").into()));
         }
         let response = |name: &str| -> Result<f32> {
             let path = format!("stonehearth/data/rigs/entities/humans/effects/{name}.json");
             let doc = registry.load_merged_json(vfs, &path)?;
             doc["tracks"]["animation"]["response_frame"].as_u64().filter(|n| *n > 0)
-                .map(|n| n as f32 / 30.0).ok_or_else(|| AssetError::Definition(format!("{path} 缺少有效的动作响应帧")))
+                .map(|n| n as f32 / 30.0).ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_effective_action_response_frame", &[format_args!("{path}")])))
         };
         Ok(Self {
             fuels, seats: d.seats, weights, alarm_jitter_minutes: d.alarm_jitter_minutes,

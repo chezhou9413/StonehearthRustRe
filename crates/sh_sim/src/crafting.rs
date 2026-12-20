@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod book;
 mod batches;
 mod maintenance;
@@ -39,12 +40,12 @@ impl RecipeCategory {
 
     pub fn label(self) -> &'static str {
         match self {
-            RecipeCategory::Tools => "工具与转职信物",
-            RecipeCategory::Workbenches => "工作台与设施",
-            RecipeCategory::Refined => "精炼材料",
-            RecipeCategory::Furniture => "家具与装饰",
-            RecipeCategory::Equipment => "武器与防具",
-            RecipeCategory::Food => "料理与药剂",
+            RecipeCategory::Tools => lang::tr("sim.crafting.tools_conversions"),
+            RecipeCategory::Workbenches => lang::tr("sim.crafting.workstations_facilities"),
+            RecipeCategory::Refined => lang::tr("sim.crafting.refined_materials"),
+            RecipeCategory::Furniture => lang::tr("sim.crafting.furniture_decorations"),
+            RecipeCategory::Equipment => lang::tr("sim.crafting.weapons_defence_equipment"),
+            RecipeCategory::Food => lang::tr("sim.crafting.cuisine_pharmacists"),
         }
     }
 }

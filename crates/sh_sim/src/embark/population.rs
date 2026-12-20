@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use std::collections::BTreeMap;
 
 use sh_assets::vanilla::{VanillaData, VanillaTraitDef, crops_ecology::AttrDistribution};
@@ -56,13 +57,13 @@ fn compatible(first: &VanillaTraitDef, next: &VanillaTraitDef) -> bool {
 impl crate::Citizen {
     //手动添加特性时，与随机生成共用同组和双向互斥规则。
     pub fn trait_conflict(&self, data: &VanillaData, next: &VanillaTraitDef) -> Option<&'static str> {
-        if self.race == crate::CitizenRace::Construct { return Some("石构助手没有性格特性"); }
-        if self.has_trait_uri(&next.uri) { return Some("已拥有"); }
+        if self.race == crate::CitizenRace::Construct { return Some(lang::tr("sim.embark.stone_assistant_doesn_t_have")); }
+        if self.has_trait_uri(&next.uri) { return Some(lang::tr("sim.embark.possessed")); }
         let gender = if self.gender == CitizenGender::Female { "female" } else { "male" };
-        if next.gender.as_deref().is_some_and(|g| g != gender) { return Some("性别不符"); }
+        if next.gender.as_deref().is_some_and(|g| g != gender) { return Some(lang::tr("sim.embark.gender_mismatch")); }
         let mut current = self.traits.iter().map(|t| t.uri()).chain(self.extra_traits.iter().map(String::as_str));
         if current.any(|uri| data.traits_thoughts.get_trait(uri).is_some_and(|old| !compatible(old, next))) {
-            return Some("与已有特性互斥");
+            return Some(lang::tr("sim.embark.s_against_existing_features"));
         }
         None
     }
@@ -121,7 +122,7 @@ pub(crate) fn roll_traits(
         if let Some(t) = first { used.insert(t.uri.clone()); }
     }
     let Some(first) = first else {
-        log::warn!("特质表中没有适用于 {gender} 居民的候选");
+        log::warn!("{}", lang::trf("sim.embark.quality_table_applicable_candidates_population", &[format_args!("{gender}")]));
         return (Vec::new(), Vec::new());
     };
     let second = if two { pick_trait(all, gender, embarking, Some(first), None, &mut random) } else { None };

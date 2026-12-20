@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 use crate::buffs::BuffKind;
 use crate::combat::CombatTarget;
@@ -29,7 +30,7 @@ impl GameWorld {
     fn flee_wildlife(&mut self, i: usize, threat: Vec3) {
         let w = &self.wild_critters[i];
         if w.escaping && !w.path.is_empty() { return; }
-        let rules = self.resources.vanilla.as_ref().expect("动物逃跑需要战斗规则").constants.battle.panic;
+        let rules = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.animals_need_rules_escape").constants.battle.panic;
         let start = standing_cell(Vec3::from_array(w.pos));
         if let Some(path) = self.escape_route(start, threat, rules) {
             let w = &mut self.wild_critters[i];
@@ -53,7 +54,7 @@ impl GameWorld {
             let w = &self.wild_critters[i];
             if (self.tick_count / 5 + u64::from(w.id)) % 3 != 0
                 || w.escaping && !w.path.is_empty() || !w.available_to_hunt() { continue; }
-            let data = self.resources.vanilla.as_ref().expect("动物避险需要物种目录");
+            let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.animal_safety_requires_species_catalogue");
             let Some(rules) = w.kind.hunt_species(&data.animal_products).and_then(|s| s.avoidance) else { continue };
             let pos = Vec3::from_array(w.pos);
             //不躲避中立居民的物种只检查有狩猎行为的王国。没有威胁的一方不重建索引。
@@ -104,14 +105,14 @@ impl GameWorld {
 
     //猎物敌对关系取决于开局王国的阵营表。
     fn hostile_to_animals(&self, owner: u8) -> bool {
-        let data = self.resources.vanilla.as_ref().expect("狩猎需要王国定义");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.hunting_requires_definition_kingdom");
         data.ecology.kingdoms[self.player_kingdom(owner) as usize].hostile_to_animals
     }
 
     //动物的生命上限来自合并后的实体定义，未受伤时不在存档中重复保存。
     pub fn hunt_health(&self, w: &WildCritter) -> Option<(f32, f32)> {
         if !w.available_to_hunt() { return None; }
-        let data = self.resources.vanilla.as_ref().expect("狩猎需要物种定义");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.hunting_requires_definition_species");
         let species = w.kind.hunt_species(&data.animal_products)?;
         Some((w.hunt.as_ref().map_or(species.max_health, |s| s.hp), species.max_health))
     }
@@ -151,7 +152,7 @@ impl GameWorld {
     //只有实战和拦截均无目标时才主动狩猎。按威胁、伤势和换人阈值选择，可从视野边缘走近射程。
     pub(super) fn choose_hunt(&mut self, i: usize, area: ranged::AttackArea, indexed: &mut bool,
         nearby: &mut Vec<usize>) -> Option<(CombatTarget, Vec3, f32)> {
-        let data = self.resources.vanilla.as_ref().expect("狩猎需要物种定义");
+        let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.hunting_requires_definition_species");
         if !*indexed {
             self.spatial.wild_critters.reset(self.terrain.size_x(), self.terrain.size_z());
             for (j, w) in self.wild_critters.iter().enumerate() {
@@ -172,7 +173,7 @@ impl GameWorld {
             let w = &self.wild_critters[j];
             let at = Vec3::from_array(w.pos);
             if c.pos.floor().distance_squared(at.floor()) > sight { continue; }
-            let species = w.kind.hunt_species(&data.animal_products).expect("只索引有狩猎定义的动物");
+            let species = w.kind.hunt_species(&data.animal_products).expect_text("sim.world_gameplay.only_animals_hunting_definition_indexed");
             let mut threat = species.menace;
             if let Some((center, radius, defend)) = area.leash {
                 if defend {
@@ -206,7 +207,7 @@ impl GameWorld {
         if hit.power.is_some() && hunt.is_none() {
             *hunt = Some(Box::new(HuntState { hp, buffs: Default::default(), burn_owner: hit.owner }));
         }
-        let rules = &self.resources.vanilla.as_ref().expect("狩猎需要职业表").constants.archery.arrows;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.hunting_requires_career_schedule").constants.archery.arrows;
         if let Some(state) = hunt.as_mut()
             && let Some(left) = state.buffs.advance_arrows(&mut state.hp, hit.left, rules)
         {
@@ -221,10 +222,10 @@ impl GameWorld {
         };
         let damage = self.damage_after_armor(power, 0.0, None);
         let applied = self.roll_arrow_status(status);
-        let state = self.wild_critters[i].hunt.as_mut().expect("已建立本次狩猎状态");
+        let state = self.wild_critters[i].hunt.as_mut().expect_text("sim.world_gameplay.hunting_status_established");
         state.hp -= damage;
         if applied == Some(BuffKind::FireArrowDot) { state.burn_owner = hit.owner; }
-        let rules = &self.resources.vanilla.as_ref().expect("狩猎需要职业表").constants.archery.arrows;
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.hunting_requires_career_schedule").constants.archery.arrows;
         let effect = archer::impact(&mut state.buffs, applied.filter(|_| state.hp > 0.0), hit.shooter, hit.feet, hit.at, rules);
         self.events.push(SimEvent::FlightImpact { at: hit.at, effect });
         if state.hp <= 0.0 {
@@ -232,7 +233,7 @@ impl GameWorld {
             self.finish_hunt(w, hit.owner, hit.at);
         } else if let Some(shooter) = self.spatial.battle_citizens.get(hit.shooter)
             && self.wild_critters[i].kind.hunt_species(&self.resources.vanilla.as_ref()
-                .expect("狩猎需要物种定义").animal_products).is_some_and(|s| s.avoidance.is_some())
+                .expect_text("sim.world_gameplay.hunting_requires_definition_species").animal_products).is_some_and(|s| s.avoidance.is_some())
         {
             self.flee_wildlife(i, self.citizens[shooter].pos);
         }
@@ -240,8 +241,8 @@ impl GameWorld {
 
     //直接命中和后续灼烧都在动物实际倒下的位置按所属城镇结算一次。
     pub(super) fn finish_hunt(&mut self, animal: WildCritter, owner: u8, at: f32) {
-        let data = self.resources.vanilla.clone().expect("狩猎需要物种定义");
-        let species = animal.kind.hunt_species(&data.animal_products).expect("狩猎物种需要死亡掉落");
+        let data = self.resources.vanilla.clone().expect_text("sim.world_gameplay.hunting_requires_definition_species");
+        let species = animal.kind.hunt_species(&data.animal_products).expect_text("sim.world_gameplay.hunting_species_need_fall");
         let pos = Vec3::from_array(animal.pos);
         self.events.push(SimEvent::FlightImpact { at, effect: CombatEffect::Defeat { pos, actor: Some(animal.id) } });
         self.flight_removals.wildlife.push((animal, at));

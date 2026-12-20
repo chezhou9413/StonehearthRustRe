@@ -52,11 +52,11 @@ pub(super) fn resolve(world: &GameWorld, pending: &[PendingAssignment]) -> Vec<O
         }
         jobs.push((query, job.worker(), path));
     }
-    profile::count("派工寻路实搜", jobs.len());
-    profile::count("派工寻路复用", repeated.len());
+    profile::count("sim.scheduler.i_ll_send_team_find", jobs.len());
+    profile::count("sim.scheduler.sending_worker_find_way_back", repeated.len());
     jobs.into_par_iter().for_each(|(query, worker, path)| {
         let _resident = if profile::enabled() {
-            profile::citizen(world.citizens[worker].id, "派工寻路")
+            profile::citizen(world.citizens[worker].id, "sim.scheduler.sending_people_find_way_out")
         } else { None };
         *path = match query {
             Search::Site(start, goals) => world.site_path(start, goals),

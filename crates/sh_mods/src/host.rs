@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::palette::Season;
 use sh_mod_api::*;
 use sh_sim::{BulletinKind, CampKind, GameWorld, JobId, ModTimer, PlayerCommand, ResourceId};
@@ -427,7 +428,7 @@ pub(super) unsafe extern "C" fn request(ctx: *mut std::ffi::c_void, op: u32, a: 
     if matches!(op, GEAR_PRIORITY | SET_EQUIPMENT_ROLE | FISH_TRAP_PLACE | TITLE_CREDIT | FESTIVAL_INVITE | PATROL_ROUTE | FIXTURE_STATE | NEED_ADD | WATER_DEVICE | WATER_PIPE | PLANTER_SELECT | FARM_MODIFIER | COMBAT_FOCUS | WORK_GOTO | WORK_MOVE | WORK_ABORT | CAST_SKILL | STATUS_APPLY | STATUS_REMOVE | COMP_ATTACH | COMP_REMOVE | COMP_SET | COMP_ADD | COMP_TEXT | TAKE | WORK_PRODUCT | CHANGE_GOLD | AWARD_XP | START_WORK | CANCEL_WORK | ENQUEUE_CRAFT | UNLOCK_RECIPE | UNLOCK_CROP | SPAWN_ENCOUNTER)
         && result != Some(1) { host.commands.rejected = true; }
     result.unwrap_or_else(|| {
-        log::error!("[{}] 无效原生命令 {op}，参数 {a}", host.ns);
+        log::error!("{}", lang::trf("mods.host.invalid_original_command_parameters", &[format_args!("{}", host.ns), format_args!("{op}"), format_args!("{a}")]));
         INVALID
     })
 }
@@ -466,7 +467,7 @@ impl Pending {
             if !ok { return false; }
         }
         if (!self.costs.is_empty() || self.gold.is_some()) && !w.settle_mod_cost(owner, &self.costs, self.gold) {
-            log::error!("模组结算时物资不足，已放弃本次提交");
+            log::error!("{}", lang::tr("mods.host.material_insufficient_time_mod_settlement"));
             return false;
         }
         if !self.edits.is_empty() { w.apply_mod_components(owner, self.edits); }
@@ -498,19 +499,19 @@ impl Pending {
                 Command::MachineRecipe(id, recipe) => w.set_machine_recipe(owner, id, recipe),
                 Command::Merchant(key, target) => {
                     if w.invite_merchant(owner, &key, target).is_none() {
-                        log::warn!("商人 {key} 的来访条件已经改变，未创建会话");
+                        log::warn!("{}", lang::trf("mods.host.businessman_visit_conditions_have_changed", &[format_args!("{key}")]));
                     }
                 }
                 Command::Crop(key) => { w.unlock_crop_for(owner, &key); }
                 Command::Encounter(entity, cell, title) => w.spawn_encounter(owner, cell.into(), &entity, title.as_deref()),
                 Command::Delivery(key) => {
                     if w.start_mod_delivery(owner, &key).is_none() {
-                        log::warn!("委托 {key} 的接取条件已经改变，未创建委托");
+                        log::warn!("{}", lang::trf("mods.host.quest_access_conditions_have_changed", &[format_args!("{key}")]));
                     }
                 }
                 Command::Cast(id, slot, target) => {
                     if !w.perform_mod_skill(owner, id, slot, target) {
-                        log::warn!("居民 {id} 的技能目标或施放条件已经改变，跳过这次施放");
+                        log::warn!("{}", lang::trf("mods.host.citizens_skill_targets_conditions_have", &[format_args!("{id}")]));
                     }
                 }
                 Command::Status(source, target, slot, remove) => w.set_mod_status(owner, source, target, slot, remove),
@@ -544,10 +545,10 @@ impl Pending {
                 Command::Drop(id, count) => w.mod_supplies(owner, id, count),
                 Command::Season(s) => w.set_season(s),
                 Command::Citizen(name, role) => if w.spawn_single_citizen(owner, name, role).is_none() {
-                    log::error!("原生模组请求招募居民，营地没有可用落点");
+                    log::error!("{}", lang::tr("mods.host.native_model_team_requested_recruit"));
                 },
                 Command::Camp(kind, name) => if w.spawn_enemy_camp(owner, kind, &name, 46.0).is_none() {
-                    log::error!("原生模组请求生成营地，地图没有可用落点");
+                    log::error!("{}", lang::tr("mods.host.site_requested_prototype_team_map"));
                 },
                 Command::Gong => w.ring_orc_titan_gong(owner),
             }

@@ -1,3 +1,4 @@
+use sh_assets::i18n::ExpectText as _;
 use serde::{Deserialize, Serialize};
 
 use super::HOUR;
@@ -45,11 +46,11 @@ impl GameWorld {
         let xp = if let crate::ClanDispatch::Mod { xp, .. } = mission {
             xp
         } else {
-            let rules = self.resources.vanilla.as_ref().expect("返乡需要氏族定义");
+            let rules = self.resources.vanilla.as_ref().expect_text("sim.campaigns_titan.homecoming_requires_definition_clan");
             let task = mission.definition(self, citizen.owner);
             let thought = rules.traits_thoughts.get_thought(task.thought);
             citizen.buffs.apply(crate::buffs::BuffKind::AmberstoneVisit, rules.amberstone.visit.hours * HOUR, 0);
-            crate::survival::add_defined_thought(&mut citizen, thought, thought.duration_hours.expect("已核对返乡想法时长"));
+            crate::survival::add_defined_thought(&mut citizen, thought, thought.duration_hours.expect_text("sim.campaigns_titan.we_ve_checked_our_homecoming"));
             task.xp
         };
         let (owner, job) = (citizen.owner, citizen.job);
@@ -72,12 +73,12 @@ impl GameWorld {
         let TitanWorkshop::Working { returns_at, declined } = self.towns[owner as usize].story.titan.workshop else { return };
         if self.sim_time < returns_at { return; }
         let entry = if declined { "50_titan_finished_weapon_despite_declining" } else { "50_titan_finished_weapon_without_help" };
-        self.deliver_titan_workshop(owner, entry, "氏族的工匠已按约定完成了工作。");
+        self.deliver_titan_workshop(owner, entry, "i18n(sim.campaigns_titan.clan_craftsmen_have_completed_their)");
     }
 
     //等待确认时停止计时，确保一件谢礼只生成一次。
     pub(crate) fn deliver_titan_workshop(&mut self, owner: u8, entry: &str, message: &str) {
         self.towns[owner as usize].story.titan.workshop = TitanWorkshop::AwaitingGift;
-        self.offer_clan_gift(owner, 238, entry, "琥珀石工坊完工", message);
+        self.offer_clan_gift(owner, 238, entry, "i18n(sim.campaigns_titan.amber_stone_finished)", message);
     }
 }

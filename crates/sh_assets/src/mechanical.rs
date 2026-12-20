@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::{collections::BTreeMap, num::{NonZeroU16, NonZeroU32}};
 
 use serde::{Deserialize, Serialize};
@@ -93,57 +94,57 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
         let Some(path) = &package.mechanical_defs else { continue };
         let rows: Vec<Device> = registry.definition(vfs, path)?;
         for mut d in rows {
-            let err = |why: &str| AssetError::Definition(format!("{path} 的机械设备 {}，{why}", d.item));
-            let kind = resources.find(&d.item).ok_or_else(|| err("找不到物品"))?;
+            let err = |why: &str| AssetError::Definition(lang::trf("assets.mechanical.mechanical_equipment", &[format_args!("{path}"), format_args!("{}", d.item), format_args!("{why}")]));
+            let kind = resources.find(&d.item).ok_or_else(|| err(lang::tr("assets.mechanical.objects_found_2")))?;
             let meta = &resources.get(kind).meta;
             if meta.furniture.is_none() || meta.open_loot || meta.player_market_stall || resources.fuels.contains_key(&kind) {
-                return Err(err("机械设备应为可放置家具，不能与燃料仓、摊位或宝箱共用"));
+                return Err(err(lang::tr("assets.mechanical.mechanical_equipment_shall_so_furnished")));
             }
             if d.storage.is_some() && !meta.storage.as_ref().is_some_and(|s| s.public && s.capacity > 0) {
-                return Err(err("storage 需要带容量的公开箱柜"));
+                return Err(err(lang::tr("assets.mechanical.public_cabinet_capacity_required_storage")));
             }
             d.ports.sort_unstable();
             if d.ports.is_empty() || d.ports.contains(&[0; 3]) || d.ports.windows(2).any(|p| p[0] == p[1]) {
-                return Err(err("ports 必须是非零、互异的端口偏移，至少声明一个"));
+                return Err(err(lang::tr("assets.mechanical.ports_must_non_zero_interoperable")));
             }
             if let Some(w) = &d.water && (d.output == 0 || !(1..=MAX_WATER_MASS).contains(&w.minimum)
                 || w.downstream == Some(w.cell)) {
-                return Err(err("水轮需声明正输出、有效最低水量和不同的上下游采样格"));
+                return Err(err(lang::tr("assets.mechanical.water_tankers_required_declare_positive")));
             }
             if let Some(w) = &d.wheel {
                 if d.water.is_some() || d.output == 0 || w.bottom_percent > 100 || w.bottom.is_empty()
                     || w.left.is_empty() || w.right.is_empty() {
-                    return Err(err("wheel 需要正输出、底部及两侧采样点和 0～100 的底部供能百分比，不能与 water 同用"));
+                    return Err(err(lang::tr("assets.mechanical.wheel_requires_percentage_current_output")));
                 }
                 let mut columns = std::collections::BTreeSet::new();
                 if w.left.iter().chain(&w.right).any(|&[x, _, z]| !columns.insert((x, z)))
                     || w.bottom.iter().collect::<std::collections::BTreeSet<_>>().len() != w.bottom.len() {
-                    return Err(err("底部采样点或两侧的落水采样列重复"));
+                    return Err(err(lang::tr("assets.mechanical.duplicate_bottom_sampling_point_water")));
                 }
             }
             let resolve = |row: Item| resources.find(&row.item).map(|id| (id, row.count.get()))
-                .ok_or_else(|| err(&format!("找不到物品 {}", row.item)));
+                .ok_or_else(|| err(&lang::trf("assets.mechanical.objects_found", &[format_args!("{}", row.item)])));
             let rows = match (d.process, d.processes) {
                 (None, None) => Vec::new(),
                 (Some(p), None) => vec![p],
                 (None, Some(rows)) if !rows.is_empty() && rows.len() <= usize::from(u16::MAX) => rows,
-                _ => return Err(err("请使用 process 或包含 1～65535 个配方的 processes，不能同时填写")),
+                _ => return Err(err(lang::tr("assets.mechanical.please_use_process_processes_containing"))),
             };
             let mut processes = Vec::with_capacity(rows.len());
             for p in rows {
                 if d.output != 0 || d.storage.is_some() || p.inputs.is_empty() {
-                    return Err(err("加工设备须有原料，且不可同时发电或接管物品箱"));
+                    return Err(err(lang::tr("assets.mechanical.processing_equipment_must_have_raw")));
                 }
                 let min_power = p.min_power.unwrap_or(p.power).get();
-                if min_power > p.power.get() { return Err(err("min_power 不能超过额定功耗 power")); }
+                if min_power > p.power.get() { return Err(err(lang::tr("assets.mechanical.min_power_cannot_exceed_rated"))); }
                 let mut inputs = p.inputs.into_iter().map(resolve).collect::<Result<Vec<_>>>()?;
                 inputs.sort_unstable();
-                if inputs.windows(2).any(|a| a[0].0 == a[1].0) { return Err(err("相同原料请合并数量")); }
+                if inputs.windows(2).any(|a| a[0].0 == a[1].0) { return Err(err(lang::tr("assets.mechanical.please_consolidate_same_raw_materials"))); }
                 processes.push(Process { power: p.power.get(), min_power, ticks: p.ticks.get(), priority: p.priority,
                     inputs, product: resolve(p.product)?, maintain: p.maintain.map(NonZeroU32::get) });
             }
             let rule = Rule { ports: d.ports, output: d.output, water: d.water, wheel: d.wheel, storage: d.storage, processes };
-            if catalog.insert(kind, rule).is_some() { return Err(err("设备重复注册")); }
+            if catalog.insert(kind, rule).is_some() { return Err(err(lang::tr("assets.mechanical.re_registration_equipment"))); }
         }
     }
     Ok(catalog)

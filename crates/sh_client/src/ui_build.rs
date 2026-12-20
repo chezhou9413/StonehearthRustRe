@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 mod placement;
 pub use placement::draw_furniture_catalog_window;
 pub(crate) use placement::{filter_workbenches, show_stock};
@@ -58,12 +59,12 @@ impl MaterialStructureTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Wall => "墙体",
-            Self::Column => "立柱",
-            Self::Floor => "地板",
-            Self::Roof => "屋顶",
-            Self::Voxel => "方块",
-            Self::Stairs => "楼梯",
+            Self::Wall => lang::tr("ui.build.walls"),
+            Self::Column => lang::tr("ui.build.platinum"),
+            Self::Floor => lang::tr("ui.build.floor"),
+            Self::Roof => lang::tr("ui.build.roof"),
+            Self::Voxel => lang::tr("ui.build.diamonds"),
+            Self::Stairs => lang::tr("ui.build.stairs"),
         }
     }
 }
@@ -84,12 +85,12 @@ impl TemplateSortMode {
     //显示排序按钮当前采用的顺序。
     pub fn label(self) -> &'static str {
         match self {
-            Self::AlphaAsc => "名称 A-Z",
-            Self::AlphaDesc => "名称 Z-A",
-            Self::Recent => "最近使用",
-            Self::SmallFirst => "占地从小",
-            Self::MaterialsFirst => "建材从少",
-            Self::ShortageFirst => "缺口从少",
+            Self::AlphaAsc => lang::tr("ui.build.name_z_2"),
+            Self::AlphaDesc => lang::tr("ui.build.name_z"),
+            Self::Recent => lang::tr("ui.build.recent_use"),
+            Self::SmallFirst => lang::tr("ui.build.land_occupied_since_we_were"),
+            Self::MaterialsFirst => lang::tr("ui.build.building_materials_scarce"),
+            Self::ShortageFirst => lang::tr("ui.build.fewer_gaps"),
         }
     }
 
@@ -239,21 +240,27 @@ impl CustomBuildConfig {
         let cell = site.unreachable_cells[index];
         let count = site.unreachable_cells.len();
         if site.phase.evacuating() {
-            let name = world.citizens.iter().find(|c| c.cell_pos() == cell).map_or("居民", |c| c.name.as_str());
-            format!("定位撤离受阻的{name}（{} / {count}）\n可按 V 查看墙内，检查出口或在楼面外侧搭梯。", index + 1)
+            let name = world.citizens.iter().find(|c| c.cell_pos() == cell).map_or(lang::tr("ui.build.citizens"), |c| c.name.as_str());
+            lang::trf("ui.build.extraction_blocked_press_v_look", &[format_args!("{name}"), format_args!("{}", index + 1), format_args!("{count}")])
         } else {
             let clearing = site.phase == sh_sim::ConstructionPhase::Clearing
                 || site.paused_resume_phase == Some(sh_sim::ConstructionPhase::Clearing);
             let label = if !clearing {
-                "受阻位置"
+                lang::tr("ui.build.blocked_position")
             } else if !site.clear_nodes.is_empty() {
-                "清障点"
+                lang::tr("ui.build.clear_barrier_points")
             } else if let Some(item) = world.dropped_items.iter().find(|d| d.cell == cell && d.stored_slot.is_none()
                 && world.drop_owner(d) == site.owner) {
                 world.resources.get(item.kind).display_name.as_str()
-            } else { "地基" };
-            let reason = site.missing_reason.as_deref().unwrap_or("检查周围的落脚点和通往工地的道路。");
-            format!("定位{label}（{} / {count}）\n{reason}\n坐标 {}，{}，{}", index + 1, cell.x, cell.y, cell.z)
+            } else { lang::tr("ui.build.base") };
+            let reason = site.missing_reason.as_deref().unwrap_or(lang::tr("ui.build.check_surrounding_footholds_roads_leading"));
+            lang::trf("ui.build.positioning_coordinates", &[format_args!("{label}"),
+                        format_args!("{}", index + 1),
+                        format_args!("{count}"),
+                        format_args!("{reason}"),
+                        format_args!("{}", cell.x),
+                        format_args!("{}", cell.y),
+                        format_args!("{}", cell.z)])
         }
     }
 

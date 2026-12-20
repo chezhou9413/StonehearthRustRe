@@ -55,25 +55,25 @@ unsafe extern "C" fn panel(ptr: *mut Call<'_>) -> i32 {
         let (Some(hits), Some(kills), Some(auto)) = (f.component("record", "hits"),
             f.component("record", "kills"), f.component("record", "auto")) else { return ERROR };
         f.send(UI_HEADING, "", &weapon, 0);
-        f.send(UI_LABEL, "", &format!("攻击 {power} × {n}    射程 {range}    穿甲 {pierce}%"), 0);
-        f.send(UI_LABEL, "", &format!("命中 {hits} 发    击败 {kills} 名敌人"), 0);
+        f.send(UI_LABEL, "", &sh_mod_api::message("gunner:rust.lib.attack_range_armor_penetration", &[format_args!("{power}"), format_args!("{n}"), format_args!("{range}"), format_args!("{pierce}")]), 0);
+        f.send(UI_LABEL, "", &sh_mod_api::message("gunner:rust.lib.hits_defeated", &[format_args!("{hits}"), format_args!("{kills}")]), 0);
 
         let rate = f.send(QUERY, "ticks_per_second", "", 0);
         if rate <= 0 { return ERROR; }
         let active = f.send(STATUS_WAIT, "steady", "", 0);
         let status = f.send(SKILL_STATUS, "focus", "", 0);
         let label = if active > 0 {
-            format!("凝神中 · 剩余 {} 秒", (active + rate - 1) / rate)
+            sh_mod_api::message("gunner:rust.lib.aiming_s_left", &[format_args!("{}", (active + rate - 1) / rate)])
         } else if status == SKILL_COOLDOWN {
             let left = f.send(SKILL_WAIT, "focus", "", 0);
-            format!("屏息凝神 · 冷却 {} 秒", (left + rate - 1) / rate)
-        } else if status == SKILL_READY { "屏息凝神".to_owned() }
-        else { "屏息凝神 · 暂不可用".to_owned() };
+            sh_mod_api::message("gunner:rust.lib.take_aim_cooldown_s", &[format_args!("{}", (left + rate - 1) / rate)])
+        } else if status == SKILL_READY { "i18n(gunner:rust.lib.take_aim)".to_owned() }
+        else { "i18n(gunner:rust.lib.take_aim_unavailable)".to_owned() };
         if f.send(UI_BUTTON, "focus", &label, i64::from(status != SKILL_READY)) == 1 {
             f.send(UI_ACTION, "order", "focus", f.actor.into());
         }
-        let (next, label) = if auto > 0 { ("manual", "自动凝神已开启 · 切换手动") }
-            else { ("auto", "手动凝神 · 开启自动") };
+        let (next, label) = if auto > 0 { ("manual", "i18n(gunner:rust.lib.auto_aim_switch_manual)") }
+            else { ("auto", "i18n(gunner:rust.lib.manual_enable_auto_aim)") };
         if f.send(UI_BUTTON, "toggle", label, 0) == 1 {
             f.send(UI_ACTION, "order", next, f.actor.into());
         }

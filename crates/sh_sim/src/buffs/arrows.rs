@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use sh_assets::vanilla::jobs::ArrowRules;
 use crate::calendar::{FIXED_TICK_DT, SIM_SECONDS_PER_HOUR};
 use super::{BuffKind, BuffSet};
@@ -44,7 +45,7 @@ impl BuffSet {
                 rules.fire.minutes
             }
             BuffKind::CrippledSlow => rules.slow.minutes,
-            _ => unreachable!("只有箭袋能力使用这个状态入口"),
+            _ => unreachable!("{}", lang::tr("sim.buffs.only_arrow_bag_capable_using")),
         };
         self.apply(kind, milliseconds(duration) as f32 / 1000.0, source);
     }

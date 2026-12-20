@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -25,7 +26,7 @@ impl HealingRules {
     pub(crate) fn read(constants: &Value, sight_sq: f32) -> Result<Self> {
         let read = |group: &str, key: &str, min: f32, max: f32| {
             constants[group][key].as_f64().map(|v| v as f32).filter(|n| (min..=max).contains(n))
-                .ok_or_else(|| AssetError::Definition(format!("治疗参数 {group}.{key} 超出范围")))
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.treatment_parameters_beyond_range", &[format_args!("{group}"), format_args!("{key}")])))
         };
         Ok(Self {
             sight_sq,
@@ -68,7 +69,7 @@ impl ClericBenefits {
     //沿天赋引用读取光环和实际生效的增益，运行时不用再查物品标识。
     pub(super) fn apply(&mut self, registry: &ModRegistry, vfs: &ModVfs, perk: &Value, training: &mut super::BattleBenefits) -> Result<()> {
         let name = perk["buff_name"].as_str().ok_or_else(||
-            AssetError::Definition(format!("牧师天赋 {} 缺少 buff_name", perk["id"])))?;
+            AssetError::Definition(lang::trf("assets.vanilla.pastoral_talent_missing_buff_name", &[format_args!("{}", perk["id"])])))?;
         let doc = registry.load_merged_json(vfs, name)?;
         if let Some(factor) = parse_modifier(&doc["modifiers"], name, "compassion", "multiply")? {
             self.compassion = factor;
@@ -76,7 +77,7 @@ impl ClericBenefits {
         }
         if doc["script"] != "stonehearth:buff_scripts:aura" { return training.apply(registry, vfs, perk); }
         let info = &doc["script_info"];
-        let invalid = |key: &str| AssetError::Definition(format!("牧师光环 {name} 的 {key} 无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.pastor_halo_s_invalid", &[format_args!("{name}"), format_args!("{key}")]));
         let effect = info["aura_buff"].as_str().ok_or_else(|| invalid("aura_buff"))?;
         let buff = registry.load_merged_json(vfs, effect)?;
         let number = |value: &Value| value.as_f64().map(|n| n as f32).filter(|n| n.is_finite() && *n > 0.0);
@@ -95,7 +96,7 @@ impl ClericBenefits {
 impl JobAura {
     //牧师与骑士都使用光环脚本的半径和脉冲周期，持续时间从受益者的效果读取。
     pub(super) fn read(name: &str, info: &Value, effect: &str, buff: &Value, amount: f32, upgraded: bool) -> Result<Self> {
-        let invalid = |key: &str| AssetError::Definition(format!("职业光环 {name} 的 {key} 无效"));
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.professional_halo_s_invalid", &[format_args!("{name}"), format_args!("{key}")]));
         let hours = |v: &Value| v.as_str().and_then(parse_duration_hours).filter(|n| n.is_finite() && *n > 0.0);
         let radius_sq = info["radius"].as_f64().map(|v| v as f32).filter(|v| *v > 0.0)
             .map(|v| v * v).filter(|v| v.is_finite()).ok_or_else(|| invalid("radius"))?;

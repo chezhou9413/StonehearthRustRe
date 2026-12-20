@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use egui::{
     Align, Align2, Color32, CursorIcon, FontId, Rect, Sense, Shape, Stroke, StrokeKind, TextFormat,
     Ui, Vec2, pos2, vec2,
@@ -194,7 +195,7 @@ pub(super) fn draw_choice_row(
             Stroke::new(1.0_f32, Color32::from_rgb(237, 190, 84)),
             StrokeKind::Inside,
         );
-        skin::caption(ui, badge, Align2::CENTER_CENTER, "当前", 12.0, Color32::from_rgb(254, 219, 23));
+        skin::caption(ui, badge, Align2::CENTER_CENTER, lang::tr("ui.farm.now"), 12.0, Color32::from_rgb(254, 219, 23));
     }
 
     y += name_h + if badge_below { 24.0 } else { 0.0 };

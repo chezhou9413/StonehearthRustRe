@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 use glam::IVec3;
 use sh_assets::building_template::GridTransform;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -165,14 +166,14 @@ impl Layout {
         let mut clipped = HashSet::new();
         for (p, id) in moved {
             if let Some(other) = self.tiles.insert(p, id) {
-                if transforms[&id].rotates() { return Err("旋转会覆盖另一间房的楼板，请先移开"); }
-                if transforms.contains_key(&other) { return Err("联动的两个楼层会移动到相同的位置"); }
+                if transforms[&id].rotates() { return Err(lang::tr("client.build_editor.other_floor_will_covered_rotation")); }
+                if transforms.contains_key(&other) { return Err(lang::tr("client.build_editor.two_adjacent_floors_will_move")); }
                 clipped.insert(other);
             }
         }
         if !clipped.is_empty() {
             for id in self.tiles.values() { clipped.remove(id); }
-            if !clipped.is_empty() { return Err("移动会完全覆盖另一间房，请先挪开或合并房间"); }
+            if !clipped.is_empty() { return Err(lang::tr("client.build_editor.other_room_will_fully_covered")); }
         }
         for (id, flight) in &mut self.stairs {
             if let Some(t) = transforms.get(id) { t.stairs(&mut flight.shape); }
@@ -184,7 +185,7 @@ impl Layout {
             let dest = t.point(p);
             v.wall = t.view(v.wall);
             if moved_fill.insert(dest, v).is_some() {
-                return Err("移动后门窗会重叠，请先移开其中一件");
+                return Err(lang::tr("client.build_editor.move_back_door_window_overlap"));
             }
         }
         self.portal_fill = moved_fill;

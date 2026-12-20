@@ -1,3 +1,4 @@
+use crate::i18n as lang;
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,11 +17,11 @@ impl Kind {
     //游戏中的据点和发现警报共用名称。
     pub fn label(self) -> &'static str {
         match self {
-            Self::Thieves => "哥布林窃贼营地", Self::Wolves => "荒野狼群",
-            Self::Chest => "巨僵尸守护的宝箱", Self::Raiders => "哥布林劫掠营地",
-            Self::Golem => "游荡石魔", Self::Crypt => "荒野亡灵墓穴",
-            Self::Scouts => "狗头人侦察营地", Self::Alligators => "巨蜥群",
-            Self::Pack(_) => "野外兽群",
+            Self::Thieves => lang::tr("assets.vanilla.coblin_thieves_camp"), Self::Wolves => lang::tr("assets.vanilla.wolves"),
+            Self::Chest => lang::tr("assets.vanilla.treasure_box_zombies"), Self::Raiders => lang::tr("assets.vanilla.goblin_looting_camp"),
+            Self::Golem => lang::tr("assets.vanilla.swimming_stones"), Self::Crypt => lang::tr("assets.vanilla.tomb_dead_wilderness"),
+            Self::Scouts => lang::tr("assets.vanilla.doghead_scout_camp"), Self::Alligators => lang::tr("assets.vanilla.giant_lizards"),
+            Self::Pack(_) => lang::tr("assets.vanilla.wild_herds"),
         }
     }
 }
@@ -82,7 +83,7 @@ pub struct Wander {
 
 //日常威胁的等待包含按分钟计的间隔，不按整小时取整。
 pub(super) fn hours(v: &Value) -> Result<[f32; 2]> {
-    let time = v.as_str().ok_or_else(|| invalid("野外事件时限"))?;
+    let time = v.as_str().ok_or_else(|| invalid(lang::tr("assets.vanilla.time_frame_field_events")))?;
     let (base, extra) = time.split_once('+').unwrap_or((time, "0h"));
     let parse = |s| parse_duration_hours(s).ok_or_else(|| invalid(time));
     Ok([parse(base)?, parse(extra)?])
@@ -117,7 +118,7 @@ impl Scenes<'_> {
 
 //火塘使用实际碰撞范围，周围原木以可搬运的物品落地。
 fn camp_parts(reader: &TableReader<'_>, layout: &Value, site: &mut Site) -> Result<()> {
-    let path = layout["info"].as_str().ok_or_else(|| invalid("野外营火"))?;
+    let path = layout["info"].as_str().ok_or_else(|| invalid(lang::tr("assets.vanilla.camp_fire")))?;
     let piece = reader.registry.load_merged_json(reader.vfs, path)?;
     let entities = &piece["entities"];
     let fire = Piece::read(reader, layout, &entities["campfire"])?;
@@ -139,7 +140,7 @@ impl Rules {
         let daily = scenes.node("randomize_daily_threat")?;
         let advanced = scenes.node("randomize_advanced_threats")?;
         let root = &scenes.node("generate_daily_threat")?["generator_info"]["spawn_edge"];
-        let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| invalid("野外事件条件"));
+        let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| invalid(lang::tr("assets.vanilla.field_incident_conditions")));
         let weight = |name: &str| {
             let link = root["out_edges"].as_array().and_then(|v| v.iter().find(|e| e["out_edge"] == name))
                 .ok_or_else(|| invalid(name))?;
@@ -147,8 +148,8 @@ impl Rules {
         };
         let mut sites = BTreeMap::new();
         for branch in [daily, advanced] {
-            for edge in branch["out_edge"]["out_edges"].as_array().ok_or_else(|| invalid("野外事件出口"))? {
-                let key = edge["out_edge"].as_str().ok_or_else(|| invalid("野外任务名"))?;
+            for edge in branch["out_edge"]["out_edges"].as_array().ok_or_else(|| invalid(lang::tr("assets.vanilla.field_event_exit")))? {
+                let key = edge["out_edge"].as_str().ok_or_else(|| invalid(lang::tr("assets.vanilla.field_task_name")))?;
                 let kind = match key {
                     "goblin_thief_camp" => Kind::Thieves, "pack_of_wolves" => Kind::Wolves,
                     "zombie_chest_camp" => Kind::Chest, "goblin_raider_camp" => Kind::Raiders,

@@ -1,3 +1,4 @@
+use sh_assets::i18n as lang;
 pub mod draft;
 mod blocks;
 mod extrude;
@@ -89,8 +90,8 @@ impl SavedTemplateFile {
         let bind = |mat: &mut BuildMaterial| -> Result<(), String> {
             if let BuildMaterial::Extra(index) = *mat {
                 let i = usize::from(index);
-                *mat = slots.get(i).ok_or_else(|| format!("缺少扩展建材 {i} 的标签"))?
-                    .ok_or_else(|| format!("未启用建材 {}", self.material_tags[i]))?;
+                *mat = slots.get(i).ok_or_else(|| lang::trf("client.build_editor.lack_extension_materials_tabs", &[format_args!("{i}")]))?
+                    .ok_or_else(|| lang::trf("client.build_editor.building_materials_enabled", &[format_args!("{}", self.material_tags[i])]))?;
             }
             Ok(())
         };
@@ -155,7 +156,7 @@ pub fn save_custom_template(
 //同名设计各自保留独立文件标识。
 fn write_template(project_root: &Path, mut doc: SavedTemplateFile) -> Result<PathBuf, String> {
     let dir = custom_templates_dir(project_root);
-    fs::create_dir_all(&dir).map_err(|e| format!("创建建筑模板目录失败: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| lang::trf("client.build_editor.failed_create_building_template_directory", &[format_args!("{e}")]))?;
     let safe_stem: String = doc
         .display_name
         .chars()
@@ -163,12 +164,12 @@ fn write_template(project_root: &Path, mut doc: SavedTemplateFile) -> Result<Pat
         .collect();
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| format!("读取模板保存时间失败，{e}"))?.as_nanos();
+        .map_err(|e| lang::trf("client.build_editor.failed_read_template_save_time", &[format_args!("{e}")]))?.as_nanos();
     doc.id = format!("custom_{}_{}", safe_stem.trim_matches('_'), stamp);
     let path = dir.join(format!("{}.json", doc.id));
-    let json = serde_json::to_string_pretty(&doc).map_err(|e| format!("序列化模板失败: {e}"))?;
-    let mut file = fs::File::create_new(&path).map_err(|e| format!("创建模板文件失败，{e}"))?;
-    file.write_all(json.as_bytes()).map_err(|e| format!("写入模板文件失败，{e}"))?;
+    let json = serde_json::to_string_pretty(&doc).map_err(|e| lang::trf("client.build_editor.sequencing_template_failed", &[format_args!("{e}")]))?;
+    let mut file = fs::File::create_new(&path).map_err(|e| lang::trf("client.build_editor.failed_create_template_file", &[format_args!("{e}")]))?;
+    file.write_all(json.as_bytes()).map_err(|e| lang::trf("client.build_editor.failed_write_template_file", &[format_args!("{e}")]))?;
     Ok(path)
 }
 
@@ -180,10 +181,10 @@ fn valid_template_stem(id: &str) -> bool {
 //删除列表实际载入的文件，副本中保存的旧编号不能用于定位原件。
 pub fn delete_custom_template(project_root: &Path, template_id: &str) -> Result<(), String> {
     if !valid_template_stem(template_id) {
-        return Err("无效的模板编号".to_string());
+        return Err(lang::tr("client.build_editor.invalid_template_number").to_string());
     }
     let path = custom_templates_dir(project_root).join(format!("{template_id}.json"));
-    fs::remove_file(&path).map_err(|e| format!("删除模板文件失败，{e}"))
+    fs::remove_file(&path).map_err(|e| lang::trf("client.build_editor.failed_remove_template_file", &[format_args!("{e}")]))
 }
 
 //以文件名区分同名和复制的模板，保证选择、缩略图和删除操作指向同一份文件。
@@ -193,7 +194,7 @@ pub fn load_saved_templates(project_root: &Path, resources: &ResourceCatalog) ->
         Ok(entries) => entries,
         Err(e) if e.kind() == ErrorKind::NotFound => return Vec::new(),
         Err(e) => {
-            log::warn!("读取建筑模板目录 {} 失败，{e}", dir.display());
+            log::warn!("{}", lang::trf("client.build_editor.read_building_template_directory_failed", &[format_args!("{}", dir.display()), format_args!("{e}")]));
             return Vec::new();
         }
     };
@@ -201,25 +202,25 @@ pub fn load_saved_templates(project_root: &Path, resources: &ResourceCatalog) ->
     for entry in entries {
         let p = match entry {
             Ok(entry) => entry.path(),
-            Err(e) => { log::warn!("读取建筑模板目录项失败，{e}"); continue; }
+            Err(e) => { log::warn!("{}", lang::trf("client.build_editor.failed_read_building_template_directory", &[format_args!("{e}")])); continue; }
         };
         if p.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
         let Some(stem) = p.file_stem().and_then(|s| s.to_str()).filter(|id| valid_template_stem(id)) else {
-            log::warn!("无法识别建筑模板文件名 {}", p.display());
+            log::warn!("{}", lang::trf("client.build_editor.could_recognize_building_template_file", &[format_args!("{}", p.display())]));
             continue;
         };
         let raw = match fs::read_to_string(&p) {
             Ok(raw) => raw,
-            Err(e) => { log::warn!("读取建筑模板 {} 失败，{e}", p.display()); continue; }
+            Err(e) => { log::warn!("{}", lang::trf("client.build_editor.read_building_templates_failed", &[format_args!("{}", p.display()), format_args!("{e}")])); continue; }
         };
         let mut doc = match serde_json::from_str::<SavedTemplateFile>(&raw) {
             Ok(doc) => doc,
-            Err(e) => { log::warn!("解析建筑模板 {} 失败，{e}", p.display()); continue; }
+            Err(e) => { log::warn!("{}", lang::trf("client.build_editor.parsing_building_templates_failed", &[format_args!("{}", p.display()), format_args!("{e}")])); continue; }
         };
         if let Err(e) = doc.bind_materials(resources) {
-            log::warn!("无法加载建筑模板 {}，{e}", p.display());
+            log::warn!("{}", lang::trf("client.build_editor.could_load_building_template", &[format_args!("{}", p.display()), format_args!("{e}")]));
             continue;
         }
         let voxels: Vec<BlueprintVoxel> = doc
@@ -261,7 +262,7 @@ pub fn load_saved_templates(project_root: &Path, resources: &ResourceCatalog) ->
                 required_job: None,
                 category_key: "custom".to_string(),
                 category_ordinal: 99,
-                mod_name: "自定义模板".to_string(),
+                mod_name: lang::tr("client.build_editor.custom_templates").to_string(),
                 is_custom: true,
                 file_stem: Some(stem.to_owned()),
             },

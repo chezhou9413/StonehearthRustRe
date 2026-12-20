@@ -1,5 +1,5 @@
 {
-  "description": "将铁锭与木炭送至坩埚，每炉另需两单位燃料。",
+  "description": "i18n(foundry:rust.data.steel.bring_iron_ingots_charcoal_crucible)",
   "workshop": "foundry:blacksmith:crucible",
   "mixintypes": { "ingredients": "override" },
   "ingredients": [
