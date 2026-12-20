@@ -1,7 +1,24 @@
 use sh_assets::vanilla::items::EquipmentModels;
+use sh_assets::vanilla::recipes::work::{Action, Tool};
 use sh_sim::{AnimState, Citizen, CitizenRace, CitizenTask, GameWorld, GearSlot, HeldTool};
 
 use crate::model_cache::CitizenRigKind;
+
+//动作定义可以直接挂载道具，也能使用本职业当前的主手或副手装备。
+pub(crate) fn work_parts<'a>(world: &'a GameWorld, c: &'a Citizen, action: &'a Action, age: f32)
+    -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
+    let female = sh_sim::HumanAppearanceSpec::decode(c.appearance_id).is_female;
+    let (_, phase) = action.cycle(female, age);
+    action.attachments.iter().filter_map(move |item| {
+        if phase < item.start || item.end.is_some_and(|end| phase >= end) { return None; }
+        let models = match &item.tool {
+            Tool::Item(models) => models,
+            Tool::MainHand => models_for(world, c, GearSlot::MainHand)?,
+            Tool::OffHand => models_for(world, c, GearSlot::LeftArm)?,
+        };
+        Some((variant(models, c.race, female)?, item.bone.as_str()))
+    })
+}
 
 //巡逻、交战和牧师施法使用战斗装备。切换到搬运、攀爬或作业时同时收起武器和随身效果。
 pub(crate) fn weapons_drawn(c: &Citizen, anim: AnimState, carrying: bool) -> bool {
@@ -17,6 +34,7 @@ pub(crate) fn weapons_drawn(c: &Citizen, anim: AnimState, carrying: bool) -> boo
 
 //穿戴的实物优先，只有没有升级物品的槽位才使用职业配装。
 pub(super) fn models_for<'a>(world: &'a GameWorld, c: &Citizen, slot: GearSlot) -> Option<&'a EquipmentModels> {
+    if slot == GearSlot::Helmet && c.gear.helmet_locked() { return None; }
     if let Some(item) = c.gear.slot(slot) {
         Some(&world.resources.get(item.resource).meta.equipment.as_ref()?.models)
     } else {
@@ -48,6 +66,7 @@ pub(crate) fn equipment_parts<'a>(world: &'a GameWorld, c: &Citizen, rig: Citize
         (GearSlot::LeftArm, 0, "leftArm"),
         (GearSlot::Helmet, rig.equip_head_mode(), "head"),
         (GearSlot::Accessory, rig.equip_torso_mode(), "torso"),
+        (GearSlot::Cape, rig.equip_torso_mode(), "torso"),
     ].map(|(slot, mode, bone)| {
         if !armed && matches!(slot, GearSlot::MainHand | GearSlot::LeftArm) { return None; }
         if slot == GearSlot::LeftArm && locked { return None; }

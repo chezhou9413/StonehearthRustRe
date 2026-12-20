@@ -104,6 +104,10 @@ pub(super) enum Cue {
     CryptGuards,
     StoryArrival,
     TownUpgrade(usize),
+    MarketStall(u8),
+    Alter(u16),
+    Symptom(usize),
+    Purify,
     Guest(usize),
     TitanSummon(bool),
     TitanRelic(bool),
@@ -174,6 +178,14 @@ fn animation_period(assets: &AssetDatabase, cue: Cue, effect: &str, animation: &
         format!("stonehearth/data/rigs/entities/{rig}/animations/{file}")
     } else if effect.starts_with("stonehearth/data/rigs/entities/rabbit_biped/effects/") {
         format!("stonehearth/data/rigs/entities/rabbit_biped/animations/{file}")
+    } else if matches!(cue, Cue::Craft(_)) {
+        match sh_assets::vanilla::recipes::work::animation_uri(assets, effect, file, "male") {
+            Ok(path) => path,
+            Err(err) => {
+                log::warn!("工作效果 {effect} 无法解析动作 {file}，原因是 {err}");
+                return None;
+            }
+        }
     } else {
         format!("stonehearth/data/rigs/entities/humans/animations/male/{file}")
     };
@@ -300,6 +312,15 @@ pub(super) fn load(
         .map(|(i, action)| (Cue::Guest(i), action.effect.clone())));
     definitions.extend(assets.vanilla.celebrations.effects.iter().enumerate()
         .map(|(i, effect)| (Cue::TownUpgrade(i), effect.uri.clone())));
+    definitions.extend(assets.resources.encounters.alterations.effects.iter().enumerate().map(|(i, uri)| (Cue::Alter(i as u16), uri.clone())));
+    if let Some(rules) = &assets.resources.sleep_rules().health.special {
+        definitions.extend(rules.conditions.iter().enumerate().filter_map(|(i, def)|
+            def.visual.as_ref().map(|uri| (Cue::Symptom(i), uri.clone()))));
+    }
+    if let Some(uri) = &assets.resources.tonics().purify_effect { definitions.push((Cue::Purify, uri.clone())); }
+    if let Some(market) = &assets.resources.encounters.market {
+        definitions.extend(market.effects.iter().enumerate().map(|(i, uri)| (Cue::MarketStall(i as u8), uri.clone())));
+    }
     definitions.extend(meal_tracks());
     definitions.extend(door_tracks(assets));
     if let Some(effect) = &assets.vanilla.constants.archery.arrows.fire_effect {
@@ -462,7 +483,9 @@ pub(super) fn load_tracks(
             let looped = track["loop"].as_bool().unwrap_or(false);
             if !looped && matches!(cue, Cue::Chop | Cue::Mine | Cue::Wrench(_) | Cue::WorkerHammer | Cue::Craft(_) | Cue::Animal(_, "run") | Cue::Guest(_)
                 | Cue::Animal("golems/golem_ogre", "mine" | "work" | "chop")) && period.is_none() {
-                period = animation_period(assets, cue, &uri, &effect["tracks"]["animation"]);
+                let animation = tracks.values().find(|t| t["type"] == "animation_effect")
+                    .unwrap_or(&effect["tracks"]["animation"]);
+                period = animation_period(assets, cue, &uri, animation);
             }
             layers.push(Layer {
                 clips: clips.into(),

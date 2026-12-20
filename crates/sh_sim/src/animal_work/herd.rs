@@ -35,9 +35,23 @@ impl LivestockKind {
         &ecology.pasture_animals[ecology.pasture_indices[self.index()]]
     }
 
+    //引种时检查本城牧羊人的最高等级，已有的畜群不因人员变动而被释放。
+    pub fn can_introduce(self, world: &crate::GameWorld, owner: u8) -> bool {
+        let def = self.pasture_definition(&world.resources);
+        self.habitat(world).pasture && def.feed_resource.is_some()
+            && (def.level_requirement == 0 || world.job_staff_stats(owner, crate::JobId::Shepherd).1 >= def.level_requirement)
+    }
+
     //引种、繁育和收获共用当前群系的物种条件。
     pub fn habitat(self, world: &crate::GameWorld) -> sh_assets::habitats::Rule {
         world.resources.habitats.pastures[world.biome.slot as usize][self.index()]
+    }
+
+    //按当前季节显示周期范围，固定周期的上下限一致。
+    pub fn renewal_hours(self, world: &crate::GameWorld) -> Option<[f32; 2]> {
+        let (_, hours) = self.habitat(world).renewable?;
+        Some(self.pasture_definition(&world.resources).products.as_ref()
+            .map_or([f32::from(hours); 2], |p| p.interval_hours(world.season)))
     }
 }
 
@@ -47,7 +61,8 @@ impl PastureZone {
         let def = kind.pasture_definition(resources);
         def.feed_resource?;
         let area = (self.max_xz[0] - self.min_xz[0] + 1) * (self.max_xz[1] - self.min_xz[1] + 1);
-        Some(((area as f32 / 100.0 * def.max_per_100_sq).round() as u32).max(def.min_population))
+        let count = (area as f32 / 100.0 * def.max_per_100_sq).round() as u32;
+        Some(count.clamp(def.min_population, def.max_population.unwrap_or(u32::MAX)))
     }
 
     //已入栏和在途的动物各计一次。牧羊人只补到最低数量，多余栏位留给自然繁育。
@@ -167,9 +182,9 @@ impl PastureZone {
         for a in herd.filter(|a| a.hp > 0) {
             let Some(stats) = &def.stages.stage(a.growth_left).animal else { continue };
             let mut rate = stats.reproduction_rate.unwrap_or(default_rate);
-            if a.cold_left > 0.0 { rate *= rules.cold_reproduction; }
+            if let Some(effect) = a.climate { rate *= effect.reproduction; }
             if a.calories <= stats.malnourished { rate *= rules.starving_reproduction; }
-            if a.care_hours > 0.0 { rate *= rules.reproduction_multiplier; }
+            if a.care_hours > 0.0 { rate *= rules.shepherd(a.improved_care).reproduction_multiplier; }
             sum += rate;
         }
         let seconds = (def.base_repro_hours * 3600.0 * sum / count as f32).round();
@@ -188,7 +203,8 @@ impl LivestockAnimal {
         let (hp, calories) = stage.animal.as_ref().map_or((1, 0.0), |a| (a.health, a.max_calories));
         Self {
             id, pasture_id, kind, pos, yaw: 0.0, growth_left, hp,
-            renewal_left: 0.0, cold_left: 0.0, cold_pulse: 0.0, care_hours: 0.0,
+            renewal_left: 0.0, climate: None, climate_left: 0.0, climate_pulse: 0.0, care_hours: 0.0,
+            improved_care: false, care_pulse: 0.0,
             calories, burn_timer: Self::calorie_interval(resources, seed, id),
             social: crate::pets::AnimalSocial::new(stage.animal.as_ref().map_or(0.0, |a| a.social.initial(id))),
             stray: false, activity: HerdAction::Roam,
@@ -214,20 +230,6 @@ impl LivestockAnimal {
         self.anim_time = 0.0;
     }
 
-    //已有照料的绵羊剪毛后直接按加速周期生长。
-    pub(super) fn start_wool(&mut self, hours: f32, multiplier: f32) {
-        self.renewal_left = if self.care_hours > 0.0 { hours * multiplier } else { hours };
-    }
-
-    //营养不良时再生计时已停，恢复进食或首次获得关怀才缩短一次羊毛周期。
-    pub(super) fn care(&mut self, resources: &ResourceCatalog, was_malnourished: bool) {
-        if (was_malnourished || self.care_hours <= 0.0) && self.kind == LivestockKind::Sheep
-            && self.growth_left <= 0.0 && !self.malnourished(resources) {
-            self.renewal_left *= resources.herding.renewal_multiplier;
-        }
-        self.care_hours = resources.herding.care_hours;
-    }
-
     //长大后使用成畜的生命和热量，营养不良时停止产毛。
     pub(super) fn grow(&mut self, hours: f32, events: &mut Vec<SimEvent>, resources: &ResourceCatalog, seed: u32) {
         let was_egg = self.is_egg(resources);
@@ -242,6 +244,8 @@ impl LivestockAnimal {
             self.social = crate::pets::AnimalSocial::new(stats.social.initial(self.id));
             self.burn_timer = Self::calorie_interval(resources, seed, self.id);
             self.care_hours = 0.0;
+            self.improved_care = false;
+            self.care_pulse = 0.0;
             self.anim_time = 0.0;
             if matches!(self.activity, HerdAction::Eating | HerdAction::SeekFeed | HerdAction::Chat { .. }) {
                 self.stop_for(HerdAction::Roam);
@@ -251,7 +255,8 @@ impl LivestockAnimal {
         let mut regrown = false;
         if self.kind == LivestockKind::Sheep && self.growth_left <= 0.0 && !self.malnourished(resources) {
             let growing = self.renewal_left > 0.0;
-            self.renewal_left = (self.renewal_left - hours).max(0.0);
+            let renewal = self.climate.map_or(1.0, |effect| effect.renewal);
+            self.renewal_left = (self.renewal_left - hours / renewal).max(0.0);
             regrown = growing && self.renewal_left == 0.0;
         }
         if mature || hatch || regrown {

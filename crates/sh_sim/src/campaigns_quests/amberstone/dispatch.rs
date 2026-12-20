@@ -12,6 +12,7 @@ pub enum ClanDispatch {
     Study,
     Recipes,
     Workshop,
+    Mod { quest_id: u32, xp: u32 },
 }
 
 //按顺序匹配席位，没有指定职业的席位接受任意合格居民。
@@ -27,23 +28,40 @@ impl ClanDispatch {
             Self::Study => "amberstone_geomancy",
             Self::Recipes => "amberstone_recipe_sharing",
             Self::Workshop => "amberstone_titan_workshop",
+            Self::Mod { .. } => unreachable!("模组委托沿用原任务标识"),
         }
     }
 
     //外派选择、归期和结算都从当前战役的同一条定义读取。
-    pub(crate) fn definition(self, world: &GameWorld) -> &Dispatch {
+    pub(crate) fn definition(self, world: &GameWorld, owner: u8) -> &Dispatch {
         let key = match self {
             Self::Borrow(job) => job.alias(&world.resources),
             Self::Study => "30_geomancy_quest",
-            Self::Recipes => "40_recipe_sharing_quest",
-            Self::Workshop => "50_titan_weapon_quest",
+            Self::Recipes => world.clan_profile(owner).map_or("40_recipe_sharing_quest", |p| p.recipe_mission.as_str()),
+            Self::Workshop => world.clan_profile(owner).map_or("50_titan_weapon_quest", |p| p.workshop_mission.as_str()),
+            Self::Mod { .. } => unreachable!("模组委托从交付定义读取派遣参数"),
         };
         &world.resources.vanilla.as_ref().expect("外派需要氏族定义").amberstone.dispatches[key]
     }
 
+    //模组委托从同一条交付记录读取派遣条件和时长。
+    fn assignment(self, world: &GameWorld) -> Option<&sh_assets::encounters::Assignment> {
+        let Self::Mod { quest_id, .. } = self else { return None };
+        let quest = world.campaigns.active_quests.iter().find(|q| q.id == quest_id)?;
+        world.resources.encounters.quests.get(&quest.tag)?.dispatch.as_ref()
+    }
+
+    //同一份席位要求用于选人和派遣校验。
+    fn seats(self, world: &GameWorld, owner: u8) -> &[Seat] {
+        match self {
+            Self::Mod { .. } => self.assignment(world).map_or(&[], |a| std::slice::from_ref(&a.seat)),
+            _ => &self.definition(world, owner).seats,
+        }
+    }
+
     //选人界面与房主校验使用相同的席位数量。
-    pub fn slots(self, world: &GameWorld) -> usize {
-        self.definition(world).seats.len()
+    pub fn slots(self, world: &GameWorld, owner: u8) -> usize {
+        self.seats(world, owner).len()
     }
 }
 
@@ -63,14 +81,19 @@ impl GameWorld {
     //每种有合格人选的职业只参与一次抽签，不按人数加权。
     pub(super) fn borrow_jobs(&self, owner: u8) -> Vec<JobId> {
         let rules = &self.resources.vanilla.as_ref().expect("借调需要氏族定义").amberstone;
-        rules.dispatches.keys().filter_map(|key| JobId::by_alias(&self.resources, key))
+        let profile = self.clan_profile(owner);
+        rules.dispatches.keys().filter(|key| match profile {
+            Some(p) => p.borrow.contains(key),
+            None => key.starts_with("stonehearth:jobs:"),
+        }).filter_map(|key| JobId::by_alias(&self.resources, key))
             .filter(|&job| self.amberstone_candidates(owner, ClanDispatch::Borrow(job)).next().is_some()).collect()
     }
 
     //被困、倒地、构装体、正在转职或即将离队的居民不能作为外派人选。
     pub fn amberstone_candidates(&self, owner: u8, mission: ClanDispatch) -> impl Iterator<Item = &Citizen> {
-        let seats = &mission.definition(self).seats;
+        let seats = mission.seats(self, owner);
         self.citizens.iter().filter(move |c| c.owner == owner && c.race != crate::CitizenRace::Construct
+            && !self.is_child(c) && !self.is_temporary_ally(c)
             && !c.is_incapacitated() && !self.campaigns.titan.snared(c.id) && !self.on_expedition(c)
             && c.pending_promotion().is_none()
             && !matches!(c.task, CitizenTask::Promoting { .. } | CitizenTask::DepartTown { .. })
@@ -80,7 +103,7 @@ impl GameWorld {
 
     //候选列表和最终派遣沿用同一组未满足的席位，每名居民只能占用一次。
     fn open_clan_slots(&self, owner: u8, mission: ClanDispatch, ids: &[u32]) -> Option<Vec<&Seat>> {
-        let mut open: Vec<_> = mission.definition(self).seats.iter().collect();
+        let mut open: Vec<_> = mission.seats(self, owner).iter().collect();
         for (i, &id) in ids.iter().enumerate() {
             if ids[..i].contains(&id) { return None; }
             let c = self.amberstone_candidates(owner, mission).find(|c| c.id == id)?;
@@ -99,7 +122,7 @@ impl GameWorld {
 
     //所有席位必须在当前帧仍能匹配。
     pub fn valid_clan_crew(&self, owner: u8, mission: ClanDispatch, ids: &[u32]) -> bool {
-        ids.len() == mission.slots(self) && self.open_clan_slots(owner, mission, ids).is_some_and(|slots| slots.is_empty())
+        !ids.is_empty() && ids.len() == mission.slots(self, owner) && self.open_clan_slots(owner, mission, ids).is_some_and(|slots| slots.is_empty())
     }
 
     //派遣前可以放弃，出发后只显示归期；已有同类型选人或外派任务时不覆盖，避免丢失在外居民。
@@ -110,17 +133,18 @@ impl GameWorld {
         let (title, extra) = match mission {
             ClanDispatch::Borrow(job) => {
                 self.towns[owner as usize].story.amberstone = State::AwaitingDispatch;
-                (format!("琥珀石借调 · {}", job.localized_label()), "氏族声望 +1".into())
+                (format!("琥珀石借调 · {}", self.job_display_name(owner, job)), "氏族声望 +1".into())
             }
             ClanDispatch::Study => ("琥珀石学徒 · 地术研修".into(), "学成后成为地术师并带回地术材料".into()),
             ClanDispatch::Recipes => {
-                let count = self.resources.vanilla.as_ref().expect("研修需要氏族定义").amberstone.shared_recipes.len();
+                let count = self.clan_recipes(owner).len();
                 ("琥珀石协作 · 学习氏族工艺".into(), format!("解锁 {count} 项工艺"))
             }
             ClanDispatch::Workshop => ("琥珀石巨弩协作".into(), "带回巨弩和搬运石虫".into()),
+            ClanDispatch::Mod { .. } => unreachable!("模组派遣由交付触发"),
         };
-        let description = format!("选派{}。外派 {}，期间无法在城里工作。", mission.crew_text(self, owner), mission.time_text(self));
-        let summary = format!("{extra}。{}", mission.return_reward(self));
+        let description = format!("选派{}。外派 {}，期间无法在城里工作。", mission.crew_text(self, owner), mission.time_text(self, owner));
+        let summary = format!("{extra}。{}", mission.return_reward(self, owner));
         let bid = self.clan_message(owner, BulletinKind::Quest, &title, &description, P_BUNNY_CLAN,
             None, Vec::new(), Some(self.player_camp(owner).to_array()));
         let qid = self.add_active_quest(ActiveQuest {
@@ -141,7 +165,9 @@ impl GameWorld {
         let QuestObjective::DispatchSelection { mission } = self.campaigns.active_quests[qidx].objective else { return };
         if !self.valid_clan_crew(owner, mission, ids) { return; }
         if matches!(mission, ClanDispatch::Borrow(_)) { self.towns[owner as usize].story.amberstone = State::FinalTrialSent; }
-        let [base, extra] = mission.definition(self).hours;
+        let [base, extra] = if let Some(a) = mission.assignment(self) {
+            [f32::from(a.hours[0]), f32::from(a.hours[1] - a.hours[0])]
+        } else { mission.definition(self, owner).hours };
         let duration = if extra > 0.0 { base + self.next_rand_f32() * extra } else { base };
         let mut volunteers = Vec::with_capacity(ids.len());
         for i in (0..self.citizens.len()).rev() {
@@ -154,14 +180,21 @@ impl GameWorld {
             self.release_away_work(c.owner, c.id, c.job);
         }
         let label = volunteers.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join("、");
+        if matches!(mission, ClanDispatch::Mod { .. }) { self.depart_visitors(owner, quest_id, false); }
         let q = &mut self.campaigns.active_quests[qidx];
         q.can_abandon = false;
-        q.description = format!("{label}正在琥珀石氏族学习和工作。{}。", q.reward.summary);
+        q.description = if matches!(mission, ClanDispatch::Mod { .. }) {
+            q.focus_pos = None;
+            format!("{label}正在外出研修。{}。", q.reward.summary)
+        } else {
+            format!("{label}正在琥珀石氏族学习和工作。{}。", q.reward.summary)
+        };
         q.objective = QuestObjective::DispatchTimer {
             mission, volunteers, label, remaining_hours: duration, total_hours: duration,
         };
         if let Some(b) = self.bulletins.iter_mut().find(|b| b.quest_id == Some(q.id)) {
             b.message = q.description.clone();
+            b.focus_pos = q.focus_pos;
         }
         self.refresh_after_dispatch(owner);
     }
@@ -188,6 +221,7 @@ impl GameWorld {
         let student = volunteers.first().map(|c| c.id);
         for c in volunteers { self.return_amberstone_volunteer(c, mission); }
         match mission {
+            ClanDispatch::Mod { .. } => {}
             ClanDispatch::Borrow(_) => {
                 if self.dialog_bulletin(owner, super::EVT_AMBERSTONE_1).is_none() {
                     self.begin_clan_dialog(owner, super::EVT_AMBERSTONE_1, "23_borrow_crafter_outro");
@@ -211,7 +245,7 @@ impl GameWorld {
                     && self.dialog_bulletin(owner, 238).is_none()
                 {
                     self.deliver_titan_workshop(owner, "50_titan_weapon_help_complete",
-                        &format!("{names}平安归来。{}。", mission.return_reward(self)));
+                        &format!("{names}平安归来。{}。", mission.return_reward(self, owner)));
                 }
             }
             ClanDispatch::Recipes => {

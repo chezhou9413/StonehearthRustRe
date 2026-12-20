@@ -24,6 +24,11 @@ pub struct VanillaTraitDef {
     pub passion_job: Option<String>,
     pub fixed_subjects: Vec<(String, i8)>,
     pub immigration_only: bool,
+    pub assignment_only: bool,
+    pub companion: Option<String>,
+    pub jokester: bool,
+    pub social_loss: f32,
+    pub watch_lights: bool,
     pub gender: Option<String>,
 }
 
@@ -175,6 +180,11 @@ impl TraitsAndThoughtsCatalog {
                 passion_job,
                 fixed_subjects,
                 immigration_only,
+                assignment_only: entry_val["assignment_only"] == true,
+                companion: entry_val["companion"].as_str().map(str::to_owned),
+                jokester: entry_val["jokester"] == true,
+                social_loss: entry_val["social_loss"].as_f64().unwrap_or(0.0) as f32,
+                watch_lights: entry_val["watch_lights"] == true,
                 gender,
             });
         }
@@ -186,6 +196,7 @@ impl TraitsAndThoughtsCatalog {
         let traits = self.traits.iter().map(|t| (
             &t.uri, &t.group, &t.excludes, &t.gender, t.immigration_only, &t.passion_job,
             t.baseline_happiness_add, t.pressure_add, t.speed_multiplier, t.speed_modifier, &t.fixed_subjects,
+            (t.assignment_only, &t.companion, t.jokester, t.social_loss, t.watch_lights),
         )).collect::<Vec<_>>();
         let thoughts = self.thoughts.iter().map(|t| (
             &t.key, t.happiness_delta, t.duration_hours, t.mutually_exclusive, t.stackable,

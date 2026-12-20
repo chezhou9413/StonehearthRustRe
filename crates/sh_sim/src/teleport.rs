@@ -32,7 +32,7 @@ impl GameWorld {
     }
 
     //目标脚下必须有实心顶面，不能悬在梯子或深水中。
-    fn teleport_standable(&self, cell: IVec3) -> bool {
+    pub(crate) fn teleport_standable(&self, cell: IVec3) -> bool {
         self.terrain.is_solid_support(cell.x, cell.y - 1, cell.z)
             && self.terrain.is_walkable(cell.x, cell.y, cell.z)
     }
@@ -64,5 +64,6 @@ impl GameWorld {
         }
         c.task = CitizenTask::Idle;
         c.set_anim(AnimState::Idle, true);
+        if valid { self.record_stat(i, "totals/teleportation", 1); }
     }
 }

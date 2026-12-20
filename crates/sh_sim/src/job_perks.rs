@@ -64,7 +64,8 @@ impl GameWorld {
         let products = &data.animal_products;
         let rule = kind.habitat(self);
         let custom = rule.product.map(|item| sh_assets::vanilla::animal_products::Product { item, extra: None });
-        let product = match (custom.as_ref(), kind) {
+        let node = &data.ecology.pasture_animals[data.ecology.pasture_indices[kind.index()]].products;
+        let product = match (node.as_ref().map(|p| &p.slaughter).or(custom.as_ref()), kind) {
             (Some(product), _) => product,
             (_, LivestockKind::Sheep) => &products.sheep,
             (_, LivestockKind::Poyo) => &products.poyo,
@@ -126,7 +127,7 @@ impl GameWorld {
                 pet_of: None,
                 identity: None,
                 pet: None,
-                handler: None, lure: None, poultry: None, hunt: None, escaping: false,
+                handler: None, lure: None, poultry: None, hunt: None, summon: None, escaping: false,
                 idle_timer: 1.5,
                 anim_time: a.anim_time,
                 moving: false,

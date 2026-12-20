@@ -164,7 +164,9 @@ impl GameWorld {
         let trap = self.take_snare(zi, idx);
         if let Some(animal) = trap.caught {
             let limit = 1 + usize::from(self.citizens[citizen].compassion(self) >= self.resources.animal_care().extra_pet_compassion);
-            if perks.tame_chance > 0.0
+            if perks.tame_chance > 0.0 && !self.citizens[citizen].avoid_taming
+                && self.trapping_rules().allowed_pets.as_ref().is_none_or(|pets|
+                    animal.kind.species().is_some_and(|kind| pets.contains(&kind)))
                 && self.wild_critters.iter().filter(|w| w.pet_of == Some(who)).count() < limit
                 && self.next_rand_f32() < perks.tame_chance {
                 let nearby = crate::scheduler::adjacent_preferred_cells(&self.terrain, cell);

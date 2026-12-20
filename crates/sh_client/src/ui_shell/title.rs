@@ -248,10 +248,10 @@ pub fn draw_title_screen(
                 ui.label(format!("Rust · {gpu_name}"));
                 ui.label(audio.current_bgm_label());
                 ui.separator();
-                ui.horizontal(|ui| {
-                    for k in KingdomKind::ALL {
-                        if ui.selectable_label(embark.kingdom == k, k.short_label()).clicked() {
-                            embark.apply_kingdom(k, assets.resources.vanilla.as_deref());
+                ui.horizontal_wrapped(|ui| {
+                    for (slot, name) in KingdomKind::choices(&assets.vanilla).enumerate() {
+                        if ui.selectable_label(embark.kingdom_slot() == slot, name).clicked() {
+                            embark.select_kingdom(slot, &assets.vanilla, false);
                             actions.small_click = true;
                         }
                     }
@@ -259,7 +259,7 @@ pub fn draw_title_screen(
                 ui.horizontal_wrapped(|ui| {
                     for b in assets.resources.biomes.iter().map(|b| b.kind) {
                         if ui.selectable_label(embark.biome == b, assets.resources.biome_label(b)).clicked() {
-                            embark.biome = b;
+                            embark.select_biome(b);
                             embark.starting_season = assets
                                 .resources
                                 .vanilla

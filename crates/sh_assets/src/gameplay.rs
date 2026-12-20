@@ -9,7 +9,7 @@ use serde::Deserialize;
 mod careers;
 pub use careers::CareerRules;
 mod herding;
-pub use herding::{AnimalCareRules, HerdingRules};
+pub use herding::{AnimalCareRules, CareHealing, HerdingRules, ShepherdEffects};
 
 //采集和农夫优先清障各自的派工距离，内层循环直接比较距离平方。
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]

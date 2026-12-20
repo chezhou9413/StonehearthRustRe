@@ -39,9 +39,9 @@ impl GameWorld {
                 let walk = model.walk.filter(|_| moving && matches!(party.stage, Stage::Celebrating { .. }));
                 let action = g.emote.or(walk).unwrap_or(model.actions[usize::from(moving)]);
                 let actor = VisitorPose {
-                    qb: &model.model, position: g.pos, scale: model.scale, yaw: Some(g.yaw),
+                    qb: &model.model, position: g.pos, scale: model.scale, yaw: Some(g.yaw), outfit: None,
                     moving, gesturing: g.emote.is_some(), time: g.time,
-                    celebration: Some(&catalog.actions[action]),
+                    action: None, celebration: Some(&catalog.actions[action]),
                 };
                 (g.id, action, actor)
             })
@@ -124,6 +124,11 @@ impl GameWorld {
     //排除来宾与已受邀居民占用的位置，避免多人重叠。
     fn free_party_cells(&self, party: &TownCeremony) -> Vec<IVec3> {
         let mut goals = self.victory_party_cells(party.center);
+        for &(_, pos, _) in party.instruments.iter().skip(1) {
+            for cell in self.victory_party_cells(pos) {
+                if !goals.contains(&cell) { goals.push(cell); }
+            }
+        }
         for g in &party.guests {
             let spot = g.path.back().copied().unwrap_or_else(|| guest_cell(g.pos));
             goals.retain(|&p| p != spot);
@@ -259,6 +264,7 @@ impl GameWorld {
                 self.release_victory_citizens(owner);
             } else if invite_due {
                 let mut goals = self.free_party_cells(party);
+                let spread = party.instruments.len();
                 for c in &mut self.citizens {
                     if goals.is_empty() { break; }
                     if c.owner != owner || c.working_for.is_some() || c.race == crate::CitizenRace::Construct
@@ -267,9 +273,10 @@ impl GameWorld {
                     let start = c.cell_pos();
                     let region = self.topology.region_of(start);
                     if region == 0 { continue; }
+                    let focus = if spread > 1 { party.instruments[c.id as usize % spread].1.floor().as_ivec3() } else { start };
                     let Some((index, &spot)) = goals.iter().enumerate()
                         .filter(|(_, p)| self.topology.region_of(**p) == region)
-                        .min_by_key(|(_, p)| (**p - start).length_squared()) else { continue };
+                        .min_by_key(|(_, p)| (**p - focus).length_squared()) else { continue };
                     let Some(path) = find_path(&self.terrain, start, spot) else { continue };
                     goals.swap_remove(index);
                     c.task = CitizenTask::VictoryParty { next: 0.0 };
@@ -296,7 +303,9 @@ impl GameWorld {
             return;
         };
         if self.sim_time < next { return; }
-        let face = party.center - self.citizens[i].pos;
+        let center = if party.instruments.is_empty() { party.center }
+            else { party.instruments[self.citizens[i].id as usize % party.instruments.len()].1 };
+        let face = center - self.citizens[i].pos;
         self.citizens[i].yaw = face.x.atan2(face.z);
         if !matches!(party.stage, Stage::Celebrating { .. }) {
             self.citizens[i].set_anim(AnimState::Reservation, false);
@@ -307,7 +316,7 @@ impl GameWorld {
             let start = self.citizens[i].cell_pos();
             let region = self.topology.region_of(start);
             let radius = self.resources.construction_rules().completion.walk_radius;
-            if let Some(pos) = self.party_destination(party.center, radius, |id| id == region) {
+            if let Some(pos) = self.party_destination(center, radius, |id| id == region) {
                 *budget -= 1;
                 if let Some(path) = find_path(&self.terrain, start, guest_cell(pos)) {
                     self.citizens[i].path = path.into();

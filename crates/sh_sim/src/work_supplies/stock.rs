@@ -168,6 +168,10 @@ impl GameWorld {
                     trip.box_pickup()
                 }
                 CitizenTask::AnimalWork(work) if Some(c.id) != collector => work.box_pickup(),
+                CitizenTask::Planter(work) if Some(c.id) != collector => work.box_pickup(),
+                CitizenTask::Activity(work) if Some(c.id) != collector => work.box_pickup(),
+                CitizenTask::Alter(work) if Some(c.id) != collector => work.box_pickup(),
+                CitizenTask::Fertilize(work) if Some(c.id) != collector => work.box_pickup(),
                 CitizenTask::LightFire(work) => work.box_pickup(),
                 _ => None,
             };

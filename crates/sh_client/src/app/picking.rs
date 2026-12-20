@@ -7,6 +7,10 @@ impl super::RunningState {
     //离开视野时取消追踪，认领和放归时保留同一个体的选中框。
     pub(super) fn sync_selected_unit(&mut self) {
         let id = match self.selected {
+            Some(SelectedTarget::Visitor(id)) => {
+                if self.world.visitor_info(id).is_none() { self.selected = None; }
+                return;
+            }
             Some(SelectedTarget::Signal(id)) => {
                 if !self.world.signal_pings.iter().any(|p| p.id == id) { self.selected = None; }
                 return;
@@ -17,6 +21,13 @@ impl super::RunningState {
             }
             Some(SelectedTarget::CampProp(id)) => {
                 if !self.world.props.iter().any(|p| p.id == id) { self.selected = None; }
+                return;
+            }
+            Some(SelectedTarget::EnemyCampPiece(id, part)) => {
+                let data = self.world.resources.vanilla.as_ref().expect("营地需要战役数据");
+                if !self.world.camp_scenery().any(|c| c.id == id && c.attackable_piece(data, part)) {
+                    self.selected = None;
+                }
                 return;
             }
             Some(SelectedTarget::HarvestNode(id)) => {
@@ -40,24 +51,32 @@ impl super::RunningState {
         };
     }
 
-    //进攻旗落在最先命中的墙面底格。保留实际命中距离，墙前的敌人仍可选中。
-    pub(super) fn pick_attack_surface(&self, origin: Vec3, dir: Vec3, mut hit: Option<VoxelRayHit>) -> Option<VoxelRayHit> {
-        for camp in self.world.camp_scenery().filter(|c| c.has_layout() && !c.peaceful_truce) {
-            let data = self.world.resources.vanilla.as_ref().expect("营地需要战役数据");
+    //有实体占地的营地保留门洞和围栏空隙，其余建筑按渲染模型的旋转和缩放拾取。
+    pub(super) fn pick_attack_target(&self, assets: &AssetDatabase, origin: Vec3, dir: Vec3, mut limit: f32)
+        -> Option<(SelectedTarget, f32)> {
+        let mut picked = None;
+        for camp in self.world.camp_scenery() {
             for (part, prop) in camp.props.iter().enumerate() {
-                if prop.hp <= 0.0 || camp.is_decoration(data, part) { continue; }
+                if !camp.attackable_piece(&assets.vanilla, part) { continue; }
                 let base = camp.prop_world_pos(&self.world.terrain, part);
                 if !self.world.terrain_explored(base) || !self.renderer.mining_cut.entity_visible(base.floor().as_ivec3()) { continue; }
-                for (lo, hi) in camp.piece_boxes(data, part) {
-                    let Some(distance) = ray_box_hit(origin, dir, lo.as_vec3(), hi.as_vec3()) else { continue };
-                    if distance >= hit.map_or(self.camera.far, |h| h.distance) { continue; }
-                    let mut cell = (origin + dir * distance).floor().as_ivec3().clamp(lo, hi - IVec3::ONE);
-                    cell.y = lo.y;
-                    hit = Some(VoxelRayHit { cell, normal: IVec3::ZERO, distance });
+                let hit = if camp.has_piece_bounds(&assets.vanilla, part) {
+                    camp.piece_boxes(&assets.vanilla, part)
+                        .filter_map(|(lo, hi)| ray_box_hit(origin, dir, lo.as_vec3(), hi.as_vec3())).min_by(f32::total_cmp)
+                } else {
+                    let Some(mesh) = self.models.entity_mesh(&prop.qb_path) else { continue };
+                    let inverse = glam::Quat::from_rotation_y(-prop.yaw);
+                    ray_box_hit(inverse * (origin - base), inverse * dir, mesh.model_min * prop.scale, mesh.model_max * prop.scale)
+                };
+                if let Some(distance) = hit && distance < limit {
+                    limit = distance;
+                    picked = Some((SelectedTarget::EnemyCampPiece(camp.id, part), distance));
                 }
             }
         }
-        hit
+        //墙后的敌人不能截获指令，墙前的守军按实际射线距离选中。
+        pick_hostile(self, assets, origin, dir, limit)
+            .map(|(id, distance)| (SelectedTarget::Hostile(id), distance)).or(picked)
     }
 }
 
@@ -109,10 +128,9 @@ pub(super) fn pick_world_target(
     let (world, renderer, models) = (&state.world, &state.renderer, &state.models);
     let display_time = state.motion.display_time(world.sim_time);
     let aiming = state.combat_selection().is_some();
-    if aiming && let Some(id) = state.aim_enemy(assets, origin, dir) {
-        return Some(SelectedTarget::Hostile(id));
-    }
     let limit = ground.map_or(state.camera.far, |hit| hit.distance);
+    let attack = state.pick_attack_target(assets, origin, dir, limit);
+    if aiming && let Some((target, _)) = attack { return Some(target); }
     if !aiming && state.tool == crate::ui::ToolMode::Select && let Some(cursor) = state.cursor_pixels() {
         let clip = state.camera.view_proj() * (origin + dir * limit).extend(1.0);
         if let Some(target) = renderer.activity_overlays.pick(cursor, clip.z / clip.w) {
@@ -159,8 +177,8 @@ pub(super) fn pick_world_target(
             ray_sphere_hit(origin, dir, center, 1.5),
         );
     }
-    if !aiming && let Some((id, distance)) = pick_hostile(state, assets, origin, dir, limit) {
-        consider(SelectedTarget::Hostile(id), Some(distance));
+    if let Some((target, distance)) = attack {
+        consider(target, Some(distance));
     }
     for w in &world.wild_critters {
         if !world.wildlife_in_view(w) { continue; }
@@ -176,6 +194,18 @@ pub(super) fn pick_world_target(
     for t in &world.travelers {
         if !renderer.mining_cut.entity_visible(t.pos.floor().as_ivec3()) { continue; }
         consider(SelectedTarget::Traveler(t.id), ray_sphere_hit(origin, dir, t.pos + Vec3::Y * 1.4, 1.35));
+    }
+    for (id, visitor) in world.walking_visitors() {
+        let pos = state.motion.sample(id, crate::motion::Pose::guest(&visitor)).pos;
+        if !renderer.mining_cut.entity_visible(pos.floor().as_ivec3()) { continue; }
+        let height = visitor.scale * 14.0;
+        consider(SelectedTarget::Visitor(id), ray_sphere_hit(origin, dir, pos + Vec3::Y * height, height));
+    }
+    for (id, find) in world.seasonal_finds() {
+        let pos = Vec3::from_array(find.position);
+        if renderer.mining_cut.entity_visible(pos.floor().as_ivec3()) {
+            consider(SelectedTarget::Visitor(id), ray_sphere_hit(origin, dir, pos + Vec3::Y * 0.5, 0.64));
+        }
     }
     //旗布会伸出旗杆的占地，以实际模型的局部包围盒判断，仍受地形遮挡。
     for prop in &world.props {
@@ -230,6 +260,14 @@ pub(super) fn pick_world_target(
     }
     for index in renderer.scene.furniture.ray_candidates(within_ray) {
         let furniture = &world.furniture[index];
+        if let Some(trap) = furniture.fish_trap() {
+            for p in [furniture.cell, trap.water] {
+                if !renderer.mining_cut.entity_visible(p) { continue; }
+                let hit = ray_box_hit(origin, dir, p.as_vec3(), p.as_vec3() + Vec3::new(1.0, 1.5, 1.0));
+                consider(SelectedTarget::Furniture(furniture.id), hit);
+            }
+            continue;
+        }
         let Some(entry) = assets.catalog.get(&furniture.uri) else {
             continue;
         };

@@ -44,3 +44,18 @@
 //在本包的模拟回调中切换到运转外观，actor 是已安装的家具编号。
 let accepted = unsafe { call.send(FIXTURE_STATE, "running", "", call.actor.into()) };
 ```
+
+## 分段设施与漂浮物
+
+在 `fixture_defs` 的物品行声明 `extension`，也可以用 `floating_mm` 指定摆件相对水面的高度，单位为千分之一格。伸展长度、收回和迁址由房主结算，选择设施后从面板操作。水路的 `pipe` 仍通过泵的接管命令操作。
+
+| 字段 | 约束及用途 |
+| --- | --- |
+| `kind` | `bridge` 可站立，`ladder` 可攀爬，`axle` 末端接入传动网，`fixture` 和 `decoration` 绘制伸缩段，`pipe` 使用水路 |
+| `max_length` | 每个方向最多可接 1 至 64 段 |
+| `axes` | 1 至 6 项，`direction` 是无重复的局部单位轴向。第 n 段占用 `direction × n` 加 `lo` 至 `hi` 的闭区间，第 1 段从锚点外开始 |
+| `axes[].model` | 非空模型列表，使用 `命名空间/目录/模型.qb#矩阵名`。根层的 `random` 决定按段抽取或依次循环 |
+| `axes[].origin`、`offset`、`turn`、`scale` | 首段位置及旋转后的枢轴偏移用千分之一格，转角为 90 度的整数倍，缩放为万分之一格 |
+| `opened`、`end` | 可选，伸长时替换根部模型或附加端点模型。齿轮箱的端点在最后一段外额外占用一格 |
+
+活动表中的 `refits` 可为感应门提供两条同物品指令。用 `door: true` 关闭畜门，`door: false` 打开，工种按各条的 `jobs` 列表限制。关闭后牧场动物无法自行穿越。

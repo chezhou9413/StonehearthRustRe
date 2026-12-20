@@ -165,10 +165,15 @@ impl GameWorld {
 
     //静态建筑在探索后保留。战役标注的据点只揭示给接到消息的城镇。
     pub fn terrain_explored(&self, pos: Vec3) -> bool {
+        self.terrain_explored_for(self.viewer, pos)
+    }
+
+    //房主按发令玩家收到的战役情报校验营地位置。
+    pub(crate) fn terrain_explored_for(&self, owner: u8, pos: Vec3) -> bool {
         if self.terrain_visibility.is_empty() { return true; }
         let Some((i, mask)) = self.terrain_sight_bit(pos) else { return false };
         if self.terrain_visibility[i][1] & mask != 0 { return true; }
-        let known = &self.town(self.viewer).scouted_terrain;
+        let known = &self.town(owner).scouted_terrain;
         known.binary_search_by_key(&(i as u32), |&(index, _)| index)
             .is_ok_and(|j| known[j].1 & mask != 0)
     }

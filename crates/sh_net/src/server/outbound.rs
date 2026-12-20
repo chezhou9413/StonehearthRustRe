@@ -1,6 +1,7 @@
 use std::io::{self, Write};
 use std::net::TcpStream;
-use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 
@@ -36,16 +37,23 @@ enum Outgoing {
 
 const OUTBOX_CAPACITY: usize = 64;
 
-pub(super) struct Outbox(SyncSender<Outgoing>);
+//记录已排队的最新画面，写线程在压缩之前跳过过时的姿态。
+pub(super) struct Outbox {
+    tx: SyncSender<Outgoing>,
+    latest_tick: Arc<AtomicU32>,
+}
 
 impl Outbox {
     //写线程限制待发包数量，避免慢速客机积压过多内存。
     pub(super) fn start(mut stream: TcpStream, assigned: Sender<PlayerId>) -> Self {
         let (tx, rx) = mpsc::sync_channel(OUTBOX_CAPACITY);
+        let latest_tick = Arc::new(AtomicU32::new(0));
+        let latest = latest_tick.clone();
         thread::spawn(move || {
             while let Ok(msg) = rx.recv() {
                 let result = match msg {
                     Outgoing::Single(packet) => {
+                        let Some(packet) = packet.for_latest_tick(latest.load(Ordering::Relaxed)) else { continue };
                         //只有尚未写出帧头时才能另发错误包，半途断开的帧不能续写。
                         let frame = match encode_packet(&packet) {
                             Ok(frame) => frame,
@@ -80,7 +88,7 @@ impl Outbox {
             }
             let _ = stream.shutdown(std::net::Shutdown::Both);
         });
-        Self(tx)
+        Self { tx, latest_tick }
     }
 
     //发送关键控制和快照包，房主日志保留每次拒绝入房的原因。
@@ -88,19 +96,19 @@ impl Outbox {
         if let ServerPacket::Kicked(reason) = &packet {
             log::warn!("房主拒绝入房或断开联机，{reason}");
         }
-        self.0.try_send(Outgoing::Single(packet)).map_err(|_| ())
-    }
-
-    // 发送可丢弃的高频姿态增量（满队列时丢弃本帧而非断连或爆内存）
-    pub(super) fn send_delta(&self, packet: ServerPacket) -> Result<(), ()> {
-        match self.0.try_send(Outgoing::Single(packet)) {
-            Ok(()) | Err(TrySendError::Full(_)) => Ok(()),
-            Err(TrySendError::Disconnected(_)) => Err(()),
+        if let ServerPacket::TickDelta(delta) = &packet {
+            self.latest_tick.store(delta.server_tick, Ordering::Relaxed);
         }
+        self.enqueue(Outgoing::Single(packet))
     }
 
-    // 共用一次压缩后的经营增量
+    //共用一次压缩后的经营增量。
     pub(super) fn broadcast(&self, payload: &Arc<Broadcast>) -> Result<(), ()> {
-        self.0.try_send(Outgoing::Shared(Arc::clone(payload))).map_err(|_| ())
+        self.enqueue(Outgoing::Shared(Arc::clone(payload)))
+    }
+
+    //可靠更新已无法入队时终止同步，不能让客机带着缺失的地图变更继续运行。
+    fn enqueue(&self, msg: Outgoing) -> Result<(), ()> {
+        self.tx.try_send(msg).map_err(|error| log::warn!("无法排入联机数据，{error}"))
     }
 }

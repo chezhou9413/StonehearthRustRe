@@ -40,6 +40,19 @@ pub(crate) struct Notifications {
 }
 
 impl Notifications {
+    //只确认本人的横幅展示，保留公告正文。切回完整通知时不会补弹积压的消息。
+    pub(crate) fn silence_routine(&mut self, world: &GameWorld, owner: u8, actions: &mut UiActions) {
+        for b in &world.bulletins {
+            if !b.unshown_for(owner) && !self.slots.iter().flatten().any(|&(id, _)| id == b.id) { continue; }
+            if b.sticky() || b.raid_wave.is_some() || !b.choices.is_empty() || b.quest_id.is_some() { continue; }
+            //倒地求救和低血量共用居民警报，倒地时仍需提醒玩家安排救援。
+            if b.is_alert() && let Some(id) = b.zoom_to_citizen
+                && world.citizens.iter().any(|c| c.id == id && c.is_incapacitated()) { continue; }
+            self.hide(b.id);
+            self.mark_shown(b, owner, actions);
+        }
+    }
+
     //打开公告列表中的未展示条目，也要阻止它随后再次弹出。
     fn mark_shown(&mut self, b: &BulletinItem, owner: u8, actions: &mut UiActions) {
         if b.unshown_for(owner) && !self.pending.contains(&b.id) {

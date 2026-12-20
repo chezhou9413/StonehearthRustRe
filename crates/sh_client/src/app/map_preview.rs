@@ -114,6 +114,7 @@ impl RunningState {
         if let Some(SelectedTarget::Citizen(id)) = self.selected
             && let Some((order, target)) = self.world.town(self.world.viewer).orders.personal_order(id)
             && !(matches!(order, sh_sim::PartyOrder::Attack(_)) && target.is_some())
+            && !matches!(order, sh_sim::PartyOrder::Siege { .. })
             && let Some(point) = order.target_pos()
         {
             let c = IVec2::new(point.x.floor() as i32, point.z.floor() as i32);
@@ -128,6 +129,10 @@ impl RunningState {
             marks.draft_box(hit.cell, hit.cell, Paint::new([255, 224, 98], 24, 255, 0.08));
         }
         let clip = cut.clip_height();
+        if let Some(remote) = &self.remote_client {
+            for cmd in remote.pending_marks() { marks.pending(&self.world, cmd, clip); }
+            for request in &self.pending_placements { request.draw(&mut marks, &self.world); }
+        }
         scene.mining_shells.draw(&mut marks, &self.world.mining_zones, &frustum, clip,
             |id| options.mining || overview || mine_tool || highlighted(SelectedTarget::MiningZone(id)));
 
@@ -139,7 +144,7 @@ impl RunningState {
                 sh_sim::PartyOrder::Defend(_) => self.world.defense_radius(),
                 sh_sim::PartyOrder::Attack(_) => 3,
                 sh_sim::PartyOrder::Move(_) | sh_sim::PartyOrder::Patrol(_) => 2,
-                sh_sim::PartyOrder::None => continue,
+                sh_sim::PartyOrder::Siege { .. } | sh_sim::PartyOrder::None => continue,
             };
             let sel = highlighted(target);
             let color = if self.world.players.len() > 1 { player.color_rgb } else { party.color_rgb };
@@ -156,7 +161,7 @@ impl RunningState {
         }
         //点名敌人时隐藏地面旗帜和区域预览。
         if matches!(self.tool, ToolMode::PartyDefend | ToolMode::PartyAttack | ToolMode::PartyMove)
-            && !(self.tool == ToolMode::PartyAttack && matches!(hovered, Some(SelectedTarget::Hostile(_))))
+            && !(self.tool == ToolMode::PartyAttack && hovered.is_some())
             && let Some(hit) = self.hover_hit
         {
             let cell = hit.cell + hit.normal;
@@ -229,6 +234,13 @@ impl RunningState {
                     Paint::designation(map_marks::FARM, 255),
                     |_, _| Some(area.min.y + 1),
                 );
+                if let Some(shape) = self.world.crops.layouts.get(self.ui_state.farm_layout as usize)
+                    && self.world.terrain.surface_y(min.x, min.y) == Some(area.min.y) {
+                    let size = max - min + IVec2::ONE;
+                    map_marks::zone_preview(&mut marks, min, max, Paint::new([196, 255, 116], 95, 218, 0.1),
+                        |x, z| (shape.slot(x - min.x, z - min.y, size.x, size.y, self.ui_state.farm_rotated) == 2)
+                            .then_some(area.min.y + 1));
+                }
             }
             ToolMode::ZoneTrapping | ToolMode::ZonePasture => {
                 let color = if self.world.animal_zone_center(min, max, self.tool == ToolMode::ZoneTrapping).is_none() {
@@ -245,6 +257,7 @@ impl RunningState {
                 );
             }
             ToolMode::Harvest
+            | ToolMode::Forage
             | ToolMode::ClearItem
             | ToolMode::LootItem
             | ToolMode::Cancel
@@ -256,6 +269,7 @@ impl RunningState {
             | ToolMode::BuildRoof => {
                 let rgb = match self.tool {
                     ToolMode::Harvest => [0, 255, 0],
+                    ToolMode::Forage => [224, 224, 0],
                     ToolMode::ClearItem => [188, 52, 43],
                     ToolMode::LootItem => [255, 235, 0],
                     ToolMode::Cancel => [180, 180, 180],

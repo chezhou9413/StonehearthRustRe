@@ -98,10 +98,11 @@ pub(super) fn draw(
                     for (i, r) in visible_cells(ui, entries.len()) {
                         let (id, quality, stock) = entries[i];
                         let seed = stock.physical_available > 0 && world.can_use_seed(owner, id);
+                        let scroll = stock.physical_available > 0 && world.resources.encounters.scrolls.contains_key(&id);
                         let tonic = world.resources.tonics().find(id).filter(|_| stock.physical_available > 0);
                         let can_place = !seed && placeable && stock.available > 0;
                         let can_locate = !stock.drops.is_empty() || !stock.containers.is_empty();
-                        let interactive = seed || tonic.is_some() || can_place || can_locate;
+                        let interactive = seed || scroll || tonic.is_some() || can_place || can_locate;
                         let sense = if interactive { Sense::click() } else { Sense::hover() };
                         let mut response = ui.interact(r, base_id.with(("inv_item", owner, id, quality)), sense);
                         let def = world.resources.get(id);
@@ -132,6 +133,10 @@ pub(super) fn draw(
                                 item_key: def.key.clone(), source: sh_sim::TonicSource::Stock(StockSelection::Quality(quality)),
                             });
                             actions.clicked_ui = true;
+                        } else if scroll && primary {
+                            let source = StockSelection::Quality(quality);
+                            actions.player_commands.push(PlayerCommand::UseRecipeScroll { item_key: def.key.clone(), source });
+                            actions.clicked_ui = true;
                         } else if seed && primary {
                             let source = StockSelection::Quality(quality);
                             actions.player_commands.push(PlayerCommand::UseCropSeed { item_key: def.key.clone(), source });
@@ -151,7 +156,7 @@ pub(super) fn draw(
                             response = response.on_hover_cursor(CursorIcon::PointingHand);
                         }
                         let hint = tonic.map(|t| crate::ui_hud::tonics::description(world.resources.tonics(), t));
-                        tooltip::show(response, &def.display_name, quality, placeable, seed, hint, can_place, stock, hours, &targets, current_idx);
+                        tooltip::show(response, &def.display_name, quality, placeable, seed, scroll, hint, can_place, stock, hours, &targets, current_idx);
                     }
                 });
             }

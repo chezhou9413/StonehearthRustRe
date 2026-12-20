@@ -31,6 +31,14 @@ fn load_core_assets() -> Result<(), Box<dyn std::error::Error>> {
         println!("中英文联机校验值一致 {:016x}", db.resources.definition_stamp);
     }
 
+    //击败烟尘只爆发一次，避免合并时保留原有的持续发射和长寿命曲线。
+    let smoke = db.load_cubemitter("stonehearth/data/horde/particles/death/death_poof.cubemitter.json")?;
+    assert!(!smoke.loops && smoke.rate.continuous.is_none());
+    assert_eq!(smoke.rate.bursts.len(), 1);
+    assert_eq!(smoke.rate.bursts[0].max, 12);
+    assert!(smoke.lifetime_sec.sample(0.0, 1.0) < 0.35);
+    assert!(smoke.sample_color_srgb(0.0, 0.0, smoke.color_start.sample(0.0))[3] < 0.35);
+
     //关于页和环境效果按需读取，主菜单加载成功时这些跨包引用仍可能缺失。
     progress.stage(82, "核对声明、环境音和灯光挂点");
     let notice = db.vfs.read_string("stonehearth/ui/shell/about/attributions.html")?;

@@ -70,7 +70,7 @@ pub struct WorldDomainDelta {
     new_ores: Vec<u32>,
     workshops: Vec<(usize, WorkshopQueue)>,
     mod_counters: Option<HashMap<String, i64>>,
-    mod_components: Vec<(u64, Option<crate::mod_components::Fields>)>,
+    mod_components: crate::mod_components::Updates,
     mod_needs: Vec<(u32, Option<Vec<u32>>)>,
     work_cooldowns: Option<std::collections::BTreeMap<u32, std::collections::BTreeMap<usize, u64>>>,
     mod_battle: Vec<(u64, Option<crate::mod_combat::Entry>)>,
@@ -158,6 +158,21 @@ impl WorldDomainSnapshot {
 impl GameWorld {
     //货物、农作物和工单的变化不触发全图碰撞重建。整栋建筑只在有变化时送入网格更新。
     pub fn apply_domain_changes(&mut self, mut delta: WorldDomainDelta) -> Result<(), String> {
+        if delta.mod_components.honors.iter().any(|(id, r)| r.as_ref().is_some_and(|r| !self.valid_title_record(*id, r))) {
+            return Err("居民或装备称号更新无效".into());
+        }
+        if delta.furniture.as_ref().is_some_and(|d| d.rows.iter().any(|(_, f)| !f.valid_pipe(self))) {
+            return Err("设施更新中的管路或存水无效".into());
+        }
+        if delta.furniture.as_ref().is_some_and(|d| d.rows.iter().any(|(_, f)| !f.valid_extensions(self))) {
+            return Err("设施更新中的伸缩方向或长度无效".into());
+        }
+        if delta.furniture.as_ref().is_some_and(|d| d.rows.iter().any(|(_, f)| !f.valid_planter(self) || !f.valid_activity(self))) {
+            return Err("设施更新中的盆栽或库存无效".into());
+        }
+        if delta.farm_zones.as_ref().is_some_and(|d| d.rows.iter().any(|(_, z)| !z.valid_bounds(self))) {
+            return Err("农田更新引用了无效布局或区域".into());
+        }
         for id in delta.new_ores { self.reveal_ore(id)?; }
         //网络会交换删除并在同一批次插入新实体，不能只比较数组长度。
         let layout = &mut self.spatial.layout;
@@ -185,7 +200,7 @@ impl GameWorld {
                 &self.harvest_nodes, |n| (n.cell, n.kind),
             ))
             || delta.furniture.as_ref().is_some_and(|d| d.changes_cells(
-                &self.furniture, |f| (f.id, f.cell, f.yaw, f.built, f.blocks_walk, f.locked),
+                &self.furniture, |f| (f.id, f.cell, f.yaw, f.built, f.blocks_walk, f.locked, f.gate_closed, f.extensions),
             ));
         let slots = delta.stockpile_slots.as_ref().is_some_and(|d| d.changes_cells(&self.stockpile_slots, |s| s.cell));
         let plots = delta.farm_plots.as_ref().is_some_and(|d| d.changes_cells(&self.farm_plots, |p| (p.cell, p.zone_id)));
@@ -291,8 +306,7 @@ impl GameWorld {
             self.rebuild_stockpile_lookup();
         }
         if plots {
-            self.farm_lookup.clear();
-            self.farm_lookup.extend(self.farm_plots.iter().map(|p| (p.cell, p.zone_id)));
+            self.rebuild_farm_lookup();
         }
         if occupancy { self.rebuild_map_occupancy(); }
         self.ledger.mark_dirty();

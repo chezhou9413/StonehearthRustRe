@@ -11,6 +11,7 @@ use crate::motion::Pose;
 pub(super) struct Variants {
     moods: [[Option<Arc<RigAnimation>>; 5]; 2],
     swim: Option<RigAnimation>,
+    postures: HashMap<(usize, AnimState), (RigAnimation, bool)>,
 }
 
 impl Variants {
@@ -26,6 +27,7 @@ impl Variants {
             let base = format!("stonehearth/data/rigs/entities/{rig}");
             let table = read(&format!("{base}/moods.json"))?;
             let bank = &mut banks[kind as usize];
+            bank.load_postures(assets, rig, folder)?;
             let mut clips = HashMap::new();
             for (index, mood) in ["stonehearth:happy", "stonehearth:sad"].into_iter().enumerate() {
                 let actions = ["idle_breathe", "run", "patrol_walk", "carry_walk", "combat_run"];
@@ -51,6 +53,46 @@ impl Variants {
                 .map_err(|e| format!("无法加载水中待机动作，{e}"))?);
         }
         Ok(banks)
+    }
+
+    //变身仅覆盖姿态表明确指定的动作。每种骨架在加载时就确定剪辑、速率与循环方式。
+    fn load_postures(&mut self, assets: &AssetDatabase, rig: &str, folder: &str) -> Result<(), String> {
+        let Some(rules) = &assets.resources.sleep_rules().health.special else { return Ok(()) };
+        let read = |uri: &str| assets.registry.load_merged_json(&assets.vfs, uri).map_err(|e| e.to_string());
+        let base = format!("stonehearth/data/rigs/entities/{rig}");
+        for (id, def) in rules.conditions.iter().enumerate().filter(|(_, d)| d.appearance.is_some()) {
+            let source = read(&def.uri)?;
+            let Some(posture) = source["set_posture"].as_str() else { continue };
+            let (namespace, _) = def.uri.split_once(':').ok_or_else(|| format!("姿态来源缺少命名空间 {}", def.uri))?;
+            let path = format!("{namespace}/data/rigs/entities/{rig}");
+            let mapping = format!("{path}/postures.json");
+            if !assets.vfs.contains_file(&mapping) { continue; }
+            let table = read(&mapping)?;
+            for (state, key) in [
+                (AnimState::Idle, "idle_breathe"), (AnimState::Run, "run"),
+                (AnimState::LookAround, "idle_look_around"), (AnimState::IdleSway, "idle_sway"),
+                (AnimState::MeleeSwing, "combat_1h_forehand"), (AnimState::MeleeBackhand, "combat_1h_backhand"),
+                (AnimState::MeleeSpin, "combat_1h_forehand_spin"), (AnimState::MeleeTwoHanded, "combat_2h_attack"),
+            ] {
+                let Some(effect) = table[posture][key].as_str() else { continue };
+                let local = format!("{path}/effects/{effect}.json");
+                let uri = if assets.vfs.contains_file(&local) { local } else { format!("{base}/effects/{effect}.json") };
+                let doc = read(&uri)?;
+                let track = &doc["tracks"]["animation"];
+                let file = track["animation"].as_str().ok_or_else(|| format!("姿态动作 {uri} 未指定动画"))?;
+                let mut clip = assets.load_animation(file, &format!("{base}/{folder}/{file}")).map_err(|e| e.to_string())?;
+                clip.fps *= track["speed"].as_f64().unwrap_or(1.0) as f32;
+                self.postures.insert((id, state), (clip, track["loop"] == true));
+            }
+        }
+        Ok(())
+    }
+
+    //水中动作优先，陆地变身姿态优先于心情动作。
+    pub(super) fn posture(&self, pose: &Pose, state: AnimState) -> Option<(&RigAnimation, bool, bool)> {
+        if pose.swimming { return None; }
+        let (clip, looping) = self.postures.get(&(pose.posture?, state))?;
+        Some((clip, *looping, true))
     }
 
     //水中待机优先于心情姿势，工具和装备也使用这条轨道。

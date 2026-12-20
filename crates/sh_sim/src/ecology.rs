@@ -22,6 +22,7 @@ pub enum CritterKind {
     Koda,
     CopperWhelp,
     ShopPet(sh_assets::defs::ResourceId, u8),
+    Aquatic { species: u16, fry: bool, owner: Option<u8>, dry: u32, damage: u8 },
     Grazing(LivestockKind),
     Caribou,
     Boar,
@@ -92,6 +93,7 @@ impl CritterKind {
             Self::Koda => "来访猫 · 科达",
             Self::CopperWhelp => "铜色幼龙",
             Self::ShopPet(..) => "宠物",
+            Self::Aquatic { .. } => "鱼",
             Self::Grazing(kind) => kind.label(),
         }
     }
@@ -112,6 +114,7 @@ impl CritterKind {
             Self::Koda => "stonehearth/entities/pets/koda/koda.qb",
             Self::CopperWhelp => "stonehearth/entities/pets/dragon_whelp_copper/dragon_whelp_copper.qb",
             Self::ShopPet(id, model) => &resources.get(id).meta.pet.as_ref().unwrap().models[model as usize],
+            Self::Aquatic { species, fry, .. } => &resources.activities.aquatic[species as usize].stages[fry as usize].model,
             Self::Grazing(kind) => kind.pasture_definition(resources).stages.adult.default_model(),
         }
     }
@@ -142,6 +145,8 @@ impl CritterKind {
             Self::Jacko => 0.15,
             Self::CopperWhelp => 0.1,
             Self::ShopPet(..) => 0.1,
+            Self::Aquatic { species, fry, .. } =>
+                f32::from(resources.activities.aquatic[species as usize].stages[fry as usize].scale) * 0.0001,
             Self::Grazing(kind) => kind.pasture_definition(resources).stages.stage(growth_left).scale,
         }
     }
@@ -195,6 +200,8 @@ pub struct WildCritter {
     pub(crate) poultry: Option<crate::wildlife::PoyoVisit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) hunt: Option<Box<HuntState>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) summon: Option<crate::mod_combat::BoundBeast>,
     //逃跑路线与普通游荡共用路径队列，抵达前不再挑选威胁。
     #[serde(skip)]
     pub(crate) escaping: bool,
@@ -208,10 +215,18 @@ pub struct WildCritter {
 }
 
 impl WildCritter {
+    //读取召唤技能的外观定义，寻路和战斗状态只由模拟端写入。
+    pub fn summon_spec<'a>(&self, resources: &'a ResourceCatalog) -> Option<&'a sh_assets::abilities::Summon> {
+        resources.abilities.skills.get(self.summon?.slot)?.summon.as_ref()
+    }
+
     //选择面板和开发者工具都按当前成长阶段显示名称。
     pub fn species_name<'a>(&self, resources: &'a ResourceCatalog) -> &'a str {
+        if let Some(binding) = self.summon { return &resources.abilities.skills[binding.slot].label; }
         match self.kind {
             CritterKind::OstrichEgg(_) => &resources.get(ostriches(resources).egg).display_name,
+            CritterKind::Aquatic { species, fry, .. } =>
+                &resources.activities.aquatic[species as usize].stages[fry as usize].label,
             CritterKind::TownOstrich(_) if self.growth_left > 0.0 => &ostriches(resources).young_name,
             CritterKind::Ostrich | CritterKind::TownOstrich(_) => &resources.get(ostriches(resources).pet).display_name,
             kind => crate::survival::TalkSubject::Animal(kind).label(resources),
@@ -249,6 +264,7 @@ impl WildCritter {
 
     //放归幼畜保留成长阶段，极地涂鸦虫在冬季切换越冬外观。
     pub fn qb_path<'a>(&self, world: &'a crate::GameWorld) -> &'a str {
+        if let Some(path) = self.summon_spec(&world.resources).and_then(|s| s.model.as_deref()) { return path; }
         match self.kind {
             CritterKind::Jacko if world.visits().any(|v| v.guarding_cat() == Some(self.id)) =>
                 "stonehearth/entities/monsters/forest/jacko/jacko.qb",
@@ -328,10 +344,13 @@ pub struct LivestockAnimal {
     pub renewal_left: f32,
     pub growth_left: f32,
     pub hp: u8,
-    pub cold_left: f32,
-    pub cold_pulse: f32,
+    pub climate: Option<sh_assets::vanilla::weather::exposure::Livestock>,
+    pub climate_left: f32,
+    pub(crate) climate_pulse: f32,
     pub calories: f32,
     pub care_hours: f32,
+    pub improved_care: bool,
+    pub(crate) care_pulse: f32,
     pub(crate) burn_timer: f32,
     pub(crate) social: crate::pets::AnimalSocial,
     pub stray: bool,
@@ -349,6 +368,11 @@ pub struct LivestockAnimal {
 }
 
 impl LivestockAnimal {
+    //牧场与选中提示共用同一种状态说明。
+    pub fn climate_label(&self) -> Option<&'static str> {
+        self.climate.map(|effect| match effect.rank { 0 => "淋湿", 1.. => "受热", _ => "受冻" })
+    }
+
     //模拟、估值与客户端共用当前成长阶段。
     pub fn stage<'a>(&self, resources: &'a ResourceCatalog) -> &'a Stage {
         self.kind.pasture_definition(resources).stages.stage(self.growth_left)
@@ -375,8 +399,14 @@ pub struct ShopItemOffer {
 }
 
 impl ShopItemOffer {
-    //先套单项或全店倍率和品质，再向上取整到五金币。
+    //按商品、品质与售卖倍率定价，低于集市门槛的货按单枚金币进位。
     pub fn buy_price(&self, resources: &sh_assets::defs::ResourceCatalog) -> u32 {
+        if let Some(market) = &resources.encounters.market {
+            let price = f64::from((self.price_multiplier * 100.0).round()) * f64::from(market.sale_percent.get());
+            let cost = self.quality.adjust_worth(resources, f64::from(self.base_value) * price / 10000.0);
+            if cost < f64::from(market.round_at.get()) { return cost.ceil().max(2.0) as u32; }
+            return ((cost / 5.0).ceil() as u32).max(1).saturating_mul(5);
+        }
         let base = f64::from(self.base_value) * resources.shop_rules().sale_multiplier * f64::from(self.price_multiplier);
         let cost = self.quality.adjust_worth(resources, base);
         ((cost / 5.0).ceil() as u32).max(1).saturating_mul(5)
@@ -384,9 +414,15 @@ impl ShopItemOffer {
 
 }
 
-//事件商店在玩家打开对话后一直保留到关窗，已付款的货物随会话存档。
+//集市商人驻留到收摊，事件商店在玩家关窗时离场。已付款的货物随会话存档。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraderVisit {
+    pub origin: Option<String>,
+    pub artisan: Option<String>,
+    pub(crate) exhibit: Option<crate::shop::StallDisplay>,
+    pub market: bool,
+    //按求购价从高到低保存条目下标和剩余额度，同类实物共享额度。
+    pub(crate) wanted: Vec<(usize, u32)>,
     //模组商人沿用普通会话，摊位被拆除或搬迁时结束来访。
     pub merchant: Option<String>,
     pub stall: Option<u32>,

@@ -26,6 +26,7 @@ pub struct LootGroup {
 pub struct LootItem {
     pub weight: f64,
     pub rolls: [u32; 2],
+    pub quality: super::LootQuality,
     pub reward: Reward,
 }
 
@@ -36,6 +37,18 @@ pub enum Reward {
     Gold,
     Item(ResourceId),
     Bag(LootTable),
+    Gathering(String),
+    Spawn(Box<Encounter>),
+}
+
+//遭遇项在开采或采集现场触发，不加入物品库存。
+#[derive(Debug, Clone, Serialize)]
+pub struct Encounter {
+    pub entity: String,
+    pub depth_bias: bool,
+    pub multiplier: Option<f32>,
+    #[serde(skip)]
+    pub title: Option<String>,
 }
 
 //允许省略次数、给出固定次数或指定首尾都包含的区间。
@@ -60,10 +73,27 @@ pub(crate) struct TableReader<'a> {
 }
 
 impl TableReader<'_> {
+    //实体与调校必须在同一份战斗登记表里配对。
+    fn encounter(&self, source: &str, uri: &str, options: &Value) -> Result<Reward> {
+        let invalid = || AssetError::Definition(format!("{source} 的遭遇 {uri} 未登记或调校、概率参数无效"));
+        let spawn = self.resources.creatures.spawns.get(uri).ok_or_else(invalid)?;
+        if options["hostile"] != true || options.get("tuning").is_some_and(|t| t != &spawn.tuning) {
+            return Err(invalid());
+        }
+        let multiplier = options.get("override_spawn_chance_multiplier").map(|v| v.as_f64().map(|n| n as f32)
+            .filter(|n| n.is_finite() && *n >= 0.0).ok_or_else(invalid)).transpose()?;
+        let depth_bias = options.get("depth_bias").map(|v| v.as_bool().ok_or_else(invalid)).transpose()?.unwrap_or(false);
+        let title = options["bulletin"]["title"].as_str().map(crate::i18n::resolve_text);
+        Ok(Reward::Spawn(Box::new(Encounter { entity: uri.to_owned(), depth_bias, multiplier, title })))
+    }
+
     //先按实际目录解析物品。部分卧室套装省略了袋子类型，目标定义的 entries 仍能确定它是掉落表。
     fn reward(&self, uri: &str, bag: bool, stack: &mut Vec<String>) -> Result<Reward> {
         if uri.is_empty() { return Ok(Reward::Empty); }
         if uri == self.currency { return Ok(Reward::Gold); }
+        if !bag && self.resources.activities.gathering.as_ref().is_some_and(|rules| rules.nodes.contains(uri)) {
+            return Ok(Reward::Gathering(uri.to_owned()));
+        }
         if !bag && let Some(id) = self.resources.find(uri) { return Ok(Reward::Item(id)); }
         if stack.iter().any(|key| key == uri) {
             return Err(AssetError::Definition(format!("宝藏掉落表循环引用 {} → {uri}", stack.join(" → "))));
@@ -109,7 +139,12 @@ impl TableReader<'_> {
                 if !each && weight == 0.0 { continue; }
                 items.push(LootItem {
                     weight, rolls: rolls(row, &source)?,
-                    reward: self.reward(uri, row["type"] == "bag", stack)?,
+                    quality: super::LootQuality::read(&row["quality"], &source, key, name)?,
+                    reward: if row["type"] == "spawn" {
+                        self.encounter(&source, uri, &row["options"])?
+                    } else {
+                        self.reward(uri, row["type"] == "bag", stack)?
+                    },
                 });
             }
             if items.is_empty() {

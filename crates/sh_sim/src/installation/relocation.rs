@@ -31,9 +31,9 @@ impl GameWorld {
 
     //使用中、已预约或绑定事件的家具不能搬迁。
     pub fn can_move_furniture(&self, owner: u8, f: &PlacedFurniture) -> bool {
-        f.owner == owner && f.built && !f.should_restock && !f.gizmo_in_action() && f.reserved_by.is_none()
+        f.owner == owner && f.built && !f.should_restock && !f.gizmo_in_action() && !f.opening_pile() && f.reserved_by.is_none()
             && f.occupant_citizen.is_none() && f.treasure.is_none() && !self.traveler_has_bed(f.id)
-            && !self.ceremony_monument(f.id) && !self.summoner_locked(f.id) && !f.is_patch_stone(&self.resources) && !self.dismantling_fixture(f)
+            && !self.device_locked(f) && !self.nest_locked(f.id) && !self.ceremony_monument(f.id) && !self.summoner_locked(f.id) && !f.is_patch_stone(&self.resources) && !self.dismantling_fixture(f)
             && self.resources.find(&f.uri).and_then(|id| self.resources.get(id).meta.furniture.as_ref())
                 .is_some_and(|spec| !spec.hide_placement_ui && !spec.hide_move_ui)
             && !self.furniture.iter().any(|g| !g.built && g.delivery == Delivery::Relocating(f.id))
@@ -93,6 +93,7 @@ impl GameWorld {
                 target.quality = item.quality;
                 target.maker = item.maker;
                 target.component_id = item.component_id;
+                if worker.is_none() { target.place_portions(&self.resources, item.food); }
                 target.delivery = next;
                 Some(item)
             }
@@ -113,6 +114,8 @@ impl GameWorld {
                 old.yaw = target.yaw;
                 old.building_id = None;
                 old.built = false;
+                old.water_device = Default::default();
+                old.extensions = [0; 6];
                 if let Some(ward) = &mut old.titan_ward { ward.next_pulse = None; }
                 old.fire.extinguish();
                 old.reserved_by = worker;
@@ -139,6 +142,7 @@ impl GameWorld {
         let furn_id = self.furniture[fidx].id;
         let delivered = worker.and_then(|i| self.citizens[i].take_hand_cargo());
         if let Some(item) = &delivered {
+            self.furniture[fidx].place_portions(&self.resources, item.food);
             self.furniture[fidx].quality = item.quality;
             self.furniture[fidx].maker = item.maker;
             self.furniture[fidx].component_id = item.component_id;
@@ -158,8 +162,9 @@ impl GameWorld {
         } else if let Some(rid) = self.resources.find(&uri) && let Some(species) = self.sapling_species(rid) {
             //运送途中地面可能已被挖空。保留退回实物所需的交付信息，验证通过才消耗蓝图。
             if self.installation_fits(rid, cell, yaw, None, None, Some(furn_id)) {
+                let quality = self.furniture[fidx].quality;
                 self.remove_furniture_raw(fidx);
-                self.plant_sapling(owner, species, cell, yaw);
+                self.plant_sapling(owner, species, cell, yaw, quality);
             } else {
                 installed = false;
                 self.remove_furniture(furn_id);
@@ -187,6 +192,7 @@ impl GameWorld {
                     f.sync_occupancy(&mut self.terrain, &self.resources, true);
                     self.workshop_installed(owner, &uri);
                     self.cabinet_opened(fidx);
+                    self.start_automatic_alteration(fidx);
                     if self.furniture[fidx].is_repairable() { self.request_repair(fidx); }
                 }
             }

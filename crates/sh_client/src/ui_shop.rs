@@ -27,6 +27,8 @@ pub(crate) struct ShopUi {
 //买卖页使用相同的物品卡片，价格和余量由模拟层给出。
 #[derive(Clone, Copy)]
 struct Offer<'a> {
+    price_percent: u16,
+    wanted_left: u32,
     key: &'a str,
     name: &'a str,
     quality: ItemQuality,
@@ -118,14 +120,16 @@ impl ShopUi {
         let area = ui.max_rect();
         let mut goods: Vec<_> = if buy {
             trader.items.iter().filter(|it| it.stock > 0).map(|it| Offer {
+                price_percent: 100, wanted_left: 0,
                 key: &it.key, name: &it.name, quality: it.quality, count: it.stock, price: it.buy_price(&world.resources),
             }).collect()
         } else {
             world.shop_sales(trader.owner, trader).into_iter().filter(|it| it.available > 0).map(|it| Offer {
+                price_percent: it.price_percent, wanted_left: it.wanted_left,
                 key: it.key, name: it.name, quality: it.quality, count: it.available, price: it.unit_price,
             }).collect()
         };
-        goods.sort_by_key(|it| (it.name, it.key, it.quality));
+        goods.sort_by_key(|it| (it.price_percent <= 100, it.name, it.key, it.quality));
 
         let search_rect = Rect::from_min_size(area.min + vec2(10.0, 4.0), vec2(area.width() - 20.0, 30.0));
         let mut count_rect = Rect::NOTHING;
@@ -228,7 +232,7 @@ impl ShopUi {
         if chosen.is_none() { *selected = None; }
         let gold = world.shop_gold(trader.owner);
         let quote = chosen.map(|offer| {
-            TradeQuote::new(offer, buy, gold, trader.shopkeeper_gold, trader.opened && trader.remaining_hours > 0.0)
+            TradeQuote::new(offer, buy, world, trader, gold)
         });
 
         for (key, value, y) in [("shopkeeper_gold_label", trader.shopkeeper_gold, 43.0), ("shop_gold_label", gold, 16.0)] {
@@ -318,11 +322,18 @@ impl Offer<'_> {
         }
         item::badge(ui, tex, assets, Rect::from_min_size(rect.min - Vec2::splat(5.0), Vec2::splat(25.0)), self.quality);
         let price = Rect::from_min_max(rect.min, rect.max + vec2(6.0, -20.0));
-        skin::caption(ui, price, Align2::RIGHT_BOTTOM, &format!("{}g", self.price), 16.0, GOLD);
+        let color = if self.price_percent > 100 { OK_GREEN } else if self.price_percent < 100 { WARN_RED } else { GOLD };
+        skin::caption(ui, price, Align2::RIGHT_BOTTOM, &format!("{}g", self.price), 16.0, color);
         skin::caption(ui, Rect::from_min_max(rect.min, rect.max - vec2(4.0, 0.0)),
             Align2::RIGHT_BOTTOM, &self.count.to_string(), 16.0, Color32::WHITE);
         response.on_hover_ui(|ui| {
             ui.strong(self.name);
+            if self.price_percent != 100 {
+                ui.colored_label(color, format!("收购价为常价的 {}%", self.price_percent));
+                if self.wanted_left < u32::MAX {
+                    ui.label(format!("这档报价还收 {} 件，满额后按下一档计价", self.wanted_left));
+                }
+            }
             ui.label(format!("{}　×{}　{}g", item::description(self.quality, None), self.count, self.price));
             ui.weak(self.key);
             if let Some(def) = resource && def.meta.appeal != 0.0 {

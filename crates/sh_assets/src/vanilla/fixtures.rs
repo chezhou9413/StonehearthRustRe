@@ -52,6 +52,8 @@ impl FixtureDurability {
 #[derive(Debug, Clone)]
 pub struct DoorSpec {
     pub radius: f32,
+    pub allow_larger: bool,
+    pub allow_critters: bool,
     pub lockable: bool,
     pub durability: Option<FixtureDurability>,
     pub rig: String,
@@ -75,7 +77,9 @@ impl DoorSpec {
             log::error!("门扇 {rig} 的耐久或维修工时无效");
             return None;
         }
-        Some(Self { radius, lockable, rig, durability })
+        let allow_larger = c["stonehearth:door"]["allow_larger"].as_bool() != Some(false);
+        let allow_critters = c["stonehearth:door"]["allow_critters"].as_bool() != Some(false);
+        Some(Self { radius, allow_larger, allow_critters, lockable, rig, durability })
     }
 
     //动作和声音共用同一份开关门效果声明。

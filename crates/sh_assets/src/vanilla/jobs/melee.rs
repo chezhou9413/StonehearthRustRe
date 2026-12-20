@@ -17,7 +17,7 @@ pub(in crate::vanilla) fn action_id(name: &str) -> u64 {
 
 //动作名决定冷却，效果名决定播放的剪辑。骑士的几种嘲讽共用正手动作。
 #[derive(Clone, Copy, Debug, Serialize)]
-pub enum MeleeMotion { Forehand, Backhand, Spin, Power, TwoHanded, Stomp, Cast, Slam }
+pub enum MeleeMotion { Forehand, Backhand, Spin, Power, TwoHanded, Stomp, Cast, Slam, Thrust, Bite, Claws, Twist, PowerStrike }
 
 impl MeleeMotion {
     //客户端骨架对应的效果文件名。
@@ -31,6 +31,11 @@ impl MeleeMotion {
             Self::Stomp => "combat_stomp",
             Self::Cast => "combat_cast",
             Self::Slam => "combat_slam",
+            Self::Thrust => "combat_1h_thrust",
+            Self::Bite => "combat_bite",
+            Self::Claws => "combat_claws",
+            Self::Twist => "combat_twist",
+            Self::PowerStrike => "combat_power",
         }
     }
 }
@@ -60,7 +65,7 @@ pub struct MeleeRules {
     pub taunt_effect: String,
     pub taunt_icon: String,
     pub taunt_hidden: bool,
-    pub infection_hours: f32,
+    pub infection_hours: [f32; 2],
     pub infection_willpower: f32,
     pub infection_icon: String,
     pub infection_effect: String,
@@ -97,8 +102,8 @@ impl MeleeRules {
             AssetError::Definition("骑士嘲讽缺少状态图标".into()))?, "")?;
         let infection = registry.load_merged_json(vfs, UNDEAD_INFECTION)?;
         let invalid = |key: &str| AssetError::Definition(format!("{UNDEAD_INFECTION} 的 {key} 无效"));
-        let infection_hours = infection["duration"].as_str().and_then(parse_duration_hours)
-            .filter(|h| h.is_finite() && *h > 0.0).ok_or_else(|| invalid("duration"))?;
+        let infection_hours = infection["duration"].as_str().and_then(crate::vanilla::constants::wait_hours)
+            .ok_or_else(|| invalid("duration"))?;
         let infection_willpower = super::parse_modifier(&infection["modifiers"], UNDEAD_INFECTION, "willpower", "multiply")?
             .ok_or_else(|| invalid("modifiers.willpower.multiply"))?;
         let infection_icon = registry.resolve_uri(infection["icon"].as_str().ok_or_else(|| invalid("icon"))?, "")?;

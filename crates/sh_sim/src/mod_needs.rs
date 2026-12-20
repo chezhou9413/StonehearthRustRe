@@ -51,6 +51,10 @@ fn band(def: &Need, level: u32) -> u8 {
 //以百分比统一汇总。零工速会导致已预约的工作永不完成，因此最低保留百分之一。
 #[derive(Default)]
 pub struct ResidentEffects {
+    pub cold_resist: u8,
+    pub heat_resist: u8,
+    pub heatstroke_resist: bool,
+    pub collapse_loss: f32,
     pub diligence: f32,
     pub curiosity: f32,
     pub inspiration: f32,
@@ -60,26 +64,64 @@ pub struct ResidentEffects {
     pub compassion: f32,
     pub stamina: f32,
     pub muscle: f32,
+    pub menace: f32,
     pub happiness: f32,
+    pub rates: Rates,
     work: f32,
     experience: f32,
     calories: f32,
+}
+
+//百分比修正在基础属性和固定加值结算后相乘。
+pub struct Rates {
+    pub speed: f32,
+    pub diligence: f32,
+    pub willpower: f32,
+    pub stamina: f32,
+    pub social_loss: f32,
+    pub courage: f32,
+    pub healing: f32,
+}
+
+impl Default for Rates {
+    fn default() -> Self {
+        Self { speed: 1.0, diligence: 1.0, willpower: 1.0, stamina: 1.0, social_loss: 1.0, courage: 1.0, healing: 1.0 }
+    }
 }
 
 impl ResidentEffects {
     //同类修正按层数累加。
     fn add(&mut self, effects: sh_assets::needs::Modifiers, stacks: u32) {
         let levels = stacks as f32;
-        self.diligence += f32::from(effects.diligence) * levels;
-        self.curiosity += f32::from(effects.curiosity) * levels;
-        self.inspiration += f32::from(effects.inspiration) * levels;
-        self.speed += f32::from(effects.speed) * levels;
-        self.courage += f32::from(effects.courage) * levels;
-        self.willpower += f32::from(effects.willpower) * levels;
-        self.compassion += f32::from(effects.compassion) * levels;
-        self.stamina += f32::from(effects.stamina) * levels;
-        self.muscle += f32::from(effects.muscle) * levels;
+        self.cold_resist = self.cold_resist.max(effects.cold_resist);
+        self.heat_resist = self.heat_resist.max(effects.heat_resist);
+        self.heatstroke_resist |= effects.heatstroke_resist;
+        self.collapse_loss += f32::from(effects.collapse_loss) * levels;
+        //临时三围加成只参与当前派工与战斗，不能写回角色天赋。
+        let mind = f32::from(effects.mind);
+        let body = f32::from(effects.body);
+        let spirit = f32::from(effects.spirit);
+        self.diligence += (f32::from(effects.diligence) + mind * 10.0) * levels;
+        self.curiosity += (f32::from(effects.curiosity) + mind * 10.0) * levels;
+        self.inspiration += (f32::from(effects.inspiration) + spirit) * levels;
+        self.speed += (f32::from(effects.speed) + body * 3.0) * levels;
+        self.courage += (f32::from(effects.courage) + spirit * 10.0) * levels;
+        self.willpower += (f32::from(effects.willpower) + spirit * 10.0) * levels;
+        self.compassion += (f32::from(effects.compassion) + spirit * 10.0) * levels;
+        self.stamina += (f32::from(effects.stamina) + body * 10.0) * levels;
+        self.muscle += (f32::from(effects.muscle) + body * 10.0) * levels;
+        self.menace += f32::from(effects.menace) * levels;
         self.happiness += f32::from(effects.happiness) * levels;
+        let factor = |pct: i16| (1.0 + f32::from(pct) * 0.01).max(0.0);
+        self.rates.speed *= factor(effects.speed_pct);
+        self.rates.courage *= factor(effects.courage_pct);
+        self.rates.healing *= factor(effects.healing_pct);
+        self.rates.diligence *= factor(effects.diligence_pct);
+        self.rates.willpower *= factor(effects.willpower_pct);
+        self.rates.stamina *= factor(effects.stamina_pct);
+        if effects.social_loss_pct != 0 {
+            self.rates.social_loss *= factor(effects.social_loss_pct).powi(stacks as i32);
+        }
         self.work += f32::from(effects.work_rate_pct) * levels;
         self.experience += f32::from(effects.experience_pct) * levels;
         self.calories += f32::from(effects.calorie_burn_pct) * levels;
@@ -162,7 +204,14 @@ impl GameWorld {
         for i in 0..self.citizens.len() {
             if self.citizens[i].race == CitizenRace::Construct { continue; }
             for slot in 0..self.resources.needs.len() {
-                let loss = self.resources.needs[slot].decay_per_hour;
+                let need = &self.resources.needs[slot];
+                let mut loss = need.decay_per_hour;
+                if need.drink_satiety && let Some(effect) = self.citizens[i].buffs.exposure {
+                    //按累计值取差，使每小时不足一点的额外消耗也能生效。
+                    let hour = (self.tick_count / crate::calendar::TICKS_PER_HOUR % 100) as f64;
+                    let hourly = f64::from(loss) * f64::from(effect.modifiers.drink_loss);
+                    loss = (((hour + 1.0) * hourly).round() - (hour * hourly).round()) as u32;
+                }
                 if loss != 0 { self.update_need(i, slot, -i64::from(loss), None); }
             }
         }

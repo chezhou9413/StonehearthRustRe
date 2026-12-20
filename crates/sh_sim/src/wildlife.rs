@@ -7,7 +7,9 @@ use crate::voxel_world::scenery::Site;
 use crate::world::GameWorld;
 
 mod discovery;
+mod aquatic;
 mod eggs;
+mod hives;
 mod poultry;
 mod products;
 pub(crate) use poultry::PoyoVisit;
@@ -19,6 +21,8 @@ pub(crate) struct Wildlife {
     #[serde(skip)]
     grid: discovery::Grid,
     eggs: HashMap<u32, eggs::EggClock>,
+    pub(crate) roe: std::collections::BTreeMap<u32, aquatic::Roe>,
+    pub(crate) hives: std::collections::BTreeMap<u32, hives::Colony>,
     poll: f32,
     pub searches: HashMap<u32, crate::animal_work::Search>,
 }
@@ -56,19 +60,34 @@ impl GameWorld {
             pos[1] = y as f32;
             true
         };
-        for w in &mut self.wild_critters {
-            if w.is_falling_poyo() || !land(&mut w.pos, w.path.is_empty()) { continue; }
+        let mut lost = Vec::new();
+        for (i, w) in self.wild_critters.iter_mut().enumerate() {
+            if matches!(w.kind, CritterKind::Aquatic { .. }) || w.is_falling_poyo()
+                || !land(&mut w.pos, w.path.is_empty()) { continue; }
+            if w.pos[1] == 0.0 { lost.push(i); continue; }
             w.path.clear();
             w.moving = false;
             w.escaping = false;
             w.idle_timer = 0.0;
             if let Some(pet) = &mut w.pet { pet.landed(); }
         }
-        for a in &mut self.livestock {
-            if !land(&mut a.pos, a.path.is_empty()) { continue; }
+        let mut removed = !lost.is_empty();
+        self.livestock.retain_mut(|a| {
+            if !land(&mut a.pos, a.path.is_empty()) { return true; }
+            if a.pos[1] == 0.0 { removed = true; return false; }
             a.path.clear();
             a.moving = false;
             a.idle_timer = 0.0;
+            true
+        });
+        for i in lost.into_iter().rev() {
+            let w = &self.wild_critters[i];
+            if let Some(owner) = self.pet_owner(w) { self.release_pet(owner.owner, w.id); }
+            self.wild_critters.swap_remove(i);
+        }
+        if removed {
+            self.reconcile_animal_work();
+            self.rev_world_state = self.rev_world_state.wrapping_add(1);
         }
     }
 
@@ -92,6 +111,8 @@ impl GameWorld {
         self.wildlife.poll %= 1.0;
         self.settle_animals(None);
         self.step_eggs();
+        self.step_roe();
+        self.step_hives();
         self.discover_scenery();
     }
 
@@ -102,7 +123,7 @@ impl GameWorld {
         let (count, footprint) = match &spec.kind {
             ScenarioKind::Brush { .. } => {
                 let shape = self.terrain.reveal_shapes[&site.index].clone();
-                let origin = site.center(&self.terrain, spec.size);
+                let Some(origin) = site.center(&self.terrain, spec.size) else { return };
                 let below = self.terrain.get(origin.x, origin.y - 1, origin.z);
                 self.cast_landmark(owner, &shape, origin, site.angle, below);
                 return;
@@ -134,7 +155,14 @@ impl GameWorld {
                         if let Some(cell) = self.wildlife_ground(target, |_| true) {
                             for _ in 0..self.animal_rolls(rate) { self.spawn_critter(kind, cell); }
                         }
-                    } else {
+                    } else if let Some(&id) = data.landmarks.gathering.get(uri) {
+                        let flora = &data.landmarks.flora[id as usize];
+                        let yaw = (self.next_rand_u32() >> 30) as f32 * std::f32::consts::FRAC_PI_2;
+                        let kind = crate::HarvestKind::flora(id, flora, yaw);
+                        if let Some(cell) = self.wildlife_ground(target, |c| self.harvest_site_free(kind, c)) {
+                            self.insert_harvest_node(kind, cell, yaw, flora.scale);
+                        }
+                    } else if !self.spawn_aquatic_nest(uri, target) {
                         log::warn!("巢群中存在无法识别的野生动物 {uri}");
                     }
                 }
@@ -180,7 +208,7 @@ impl GameWorld {
         self.wild_critters.push(WildCritter {
             pasture_visit: None,
             id, kind, growth_left: 0.0, wool_left: 0.0, pos, yaw, wander_target: pos,
-            pet_of: None, pet: None, identity: None, handler: None, lure: None, poultry: None, hunt: None, escaping: false,
+            pet_of: None, pet: None, identity: None, handler: None, lure: None, poultry: None, hunt: None, summon: None, escaping: false,
             idle_timer: 1.5 + (id % 3) as f32, anim_time: (id % 10) as f32 * 0.25,
             moving: false, path: Default::default(),
         });

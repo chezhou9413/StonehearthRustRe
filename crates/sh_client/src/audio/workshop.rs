@@ -44,11 +44,7 @@ impl WorkshopAudio {
             if name == "work" { return Some(Cue::WorkerHammer); }
             if let Some(&cue) = actions.get(name) { return Some(cue); }
             let cue = Cue::Craft(actions.len());
-            let path = if name.contains(':') || name.ends_with(".json") {
-                name.trim_start_matches('/').to_owned()
-            } else {
-                format!("stonehearth/data/rigs/entities/humans/effects/{name}.json")
-            };
+            let path = sh_assets::vanilla::recipes::work::effect_uri(name);
             definitions.push((cue, path));
             actions.insert(name.to_owned(), cue);
             Some(cue)

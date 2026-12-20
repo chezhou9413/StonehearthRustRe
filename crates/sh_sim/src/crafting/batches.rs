@@ -6,7 +6,7 @@ impl CraftOrder {
     pub(super) fn new(owner: u8, id: u32, recipe_id: String, mode: CraftOrderMode, parent_id: Option<u32>) -> Self {
         Self {
             owner, id, recipe_id, mode, paused: false, parent_id, completed: 0, progress: 0.0,
-            batch_seconds: None, assigned_to: None, ingredient_wait: None, bench_id: None,
+            batch_seconds: None, sealed: false, assigned_to: None, ingredient_wait: None, bench_id: None,
             claims: Vec::new(), supplies: Vec::new(), laid: 0, products: Vec::new(), reserve_supplies: Vec::new(), supply_cell: None,
         }
     }

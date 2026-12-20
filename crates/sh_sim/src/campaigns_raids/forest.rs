@@ -29,7 +29,7 @@ pub(crate) enum Letter {
     Paid(u32),
     Refused(Demand),
     Taken(Vec<(ResourceId, u32)>),
-    Gift { items: Vec<(String, usize)>, gold: u32 },
+    Gift { items: Vec<crate::treasure::Gift>, gold: u32 },
 }
 
 //脚本以整数抽取两端均可取到的份数，按实际库存和货值分别计算。

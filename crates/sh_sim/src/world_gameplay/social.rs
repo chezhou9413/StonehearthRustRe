@@ -109,9 +109,9 @@ impl GameWorld {
         let rules = *self.resources.social_rules();
         if c.social_timer != 0.0 && c.social_satisfaction > 0.0 {
             let c = &self.citizens[i];
-            let loss = self.job_social_multiplier(c).map_or(rules.outgoing_loss, |factor| {
+            let loss = c.trait_effects.social_loss + self.job_social_multiplier(c).map_or(rules.outgoing_loss, |factor| {
                 (rules.loss[0] + rules.loss[1] * c.spirit as f32) * factor
-            });
+            }) * self.mod_state.resident_effects(&self.resources, c).rates.social_loss;
             let c = &mut self.citizens[i];
             c.social_satisfaction = (c.social_satisfaction - loss).max(0.0);
         }
@@ -217,7 +217,7 @@ impl GameWorld {
         }
         match outcome {
             Outcome::Agreement if joke => social_thought(c, catalog, name, "stonehearth:thoughts:social:great_joke", "听了个好笑的笑话", 5),
-            Outcome::Disagreement if c.has_trait_uri("stonehearth:traits:jokester") =>
+            Outcome::Disagreement if c.trait_effects.jokester =>
                 social_thought(c, catalog, name, "stonehearth:thoughts:social:tough_crowd", "笑话没人捧场", -5),
             Outcome::Agreement => social_thought(c, catalog, name, "stonehearth:thoughts:social:great_talk", "和同伴相谈甚欢", 3),
             Outcome::Disagreement => social_thought(c, catalog, name, "stonehearth:thoughts:social:unpleasant_talk", "与同伴意见相左", -3),
@@ -233,11 +233,16 @@ impl GameWorld {
         let charisma = other.has_trait_uri("stonehearth:traits:charismatic").then(|| other.mood_band(&self.resources));
         let taught = self.citizens[i].conversation.as_ref().is_some_and(|chat| chat.teacher == Some(other.id))
             && teaches(self, other, &self.citizens[i]);
-        let joke = other.has_trait_uri("stonehearth:traits:jokester");
+        let joke = other.trait_effects.jokester;
         let beard = other.has_trait_uri("stonehearth:traits:magnificent_beard");
         self.finish_talk(i, &name, same_species, joke, beard, outcome);
+        let impression = self.resources.titles.conversation.as_ref().filter(|_| outcome == Outcome::Agreement)
+            .and_then(|rule| rule.impression(self.renown(&self.citizens[i]), self.renown(&self.citizens[j])));
         let catalog = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
         let c = &mut self.citizens[i];
+        if let Some(key) = impression {
+            social_thought(c, catalog, &name, key, "相谈甚欢", 0);
+        }
         match charisma {
             Some(MoodBand::Cheerful | MoodBand::Ecstatic) if outcome != Outcome::Disagreement =>
                 social_thought(c, catalog, &name, "stonehearth:thoughts:traits:charismatic:inspired", "受到同伴鼓舞", 3),

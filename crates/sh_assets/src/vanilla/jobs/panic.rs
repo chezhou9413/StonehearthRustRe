@@ -49,6 +49,7 @@ pub struct PanicRules {
     pub min_path_sq: f32,
     pub flee_chance: f32,
     pub cower_seconds: f32,
+    pub cower_loop_seconds: f32,
 }
 
 impl PanicRules {
@@ -83,6 +84,7 @@ impl PanicRules {
             min_path_sq: positive(combat, "PANIC_MIN_PATH")?.powi(2),
             flee_chance: flee / (flee + cower),
             cower_seconds: clip.end * positive(combat, "PANIC_COWER_LOOPS")?,
+            cower_loop_seconds: clip.end,
         })
     }
 }

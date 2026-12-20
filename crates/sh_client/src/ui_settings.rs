@@ -183,6 +183,9 @@ pub fn draw_settings_window(
                                     .on_hover_text("仅影响之后倒地的居民。选中伤员可单独呼叫或取消救援。");
                                 ui.label("按整张图纸追加可制作的门窗、家具和建材订单，不扣除库存和已排工单。关闭后保留已有订单。");
                                 ui.add_space(12.0);
+                                checkbox(ui, tex, assets, &t("ui.settings.reduced_notifications"), &mut draft.reduced_notifications);
+                                ui.label(t("ui.settings.reduced_notifications_tip"));
+                                ui.add_space(12.0);
                                 ui.label("默认开局人口");
                                 ui.horizontal_wrapped(|ui| {
                                     for count in [5, 20, 50] {

@@ -34,7 +34,7 @@ impl GameWorld {
         self.town_mut(owner).story.titan.stage = TitanGaryStage::GongReady;
         let rules = &self.resources.vanilla.as_ref().unwrap().orc_war;
         self.towns[owner as usize].story.titan.next_gong_check = self.sim_time + HOUR * rules.gong_check;
-        self.give_town_gifts(owner, &[(rules.gong.clone(), 1)], 0);
+        self.give_town_gifts(owner, &[(rules.gong.clone(), 1, crate::storage::ItemQuality::Normal)], 0);
     }
 
     //每种召唤物只选一件，优先在原位置净化。没有部署时在落营点交付成品。

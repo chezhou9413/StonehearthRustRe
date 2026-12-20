@@ -98,7 +98,7 @@ pub fn draw_status_bar(
             let days = [world.weather, world.weather_forecast[0], world.weather_forecast[1]];
             for (i, weather) in days.into_iter().enumerate() {
                 let rect = Rect::from_min_size(strip.min + egui::vec2(5.0 + i as f32 * 33.0, 5.0), Vec2::splat(32.0));
-                let definition = world.weather_definition(weather);
+                let definition = world.forecast_definition(i);
                 if let Some(icon) = tex.get_or_load_icon(ctx, assets, &definition.icon) {
                     let uv = Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0));
                     let tint = Color32::from_white_alpha(if i == 0 { 255 } else { 128 });
@@ -106,7 +106,8 @@ pub fn draw_status_bar(
                 }
                 let day = if i == 0 { "当前" } else { forecast_days[i - 1] };
                 ui.interact(rect, ui.id().with(i), Sense::hover()).on_hover_ui(|ui| {
-                    ui.strong(format!("{day} · {}", weather.localized_label()));
+                    let name = definition.label.clone().unwrap_or_else(|| weather.localized_label());
+                    ui.strong(format!("{day} · {name}"));
                     ui.label(format!("天气影响下的生长速度 {:.0}%", definition.growth_rate * 100.0));
                     if weather.is_cold() { ui.label("注意为居民保暖"); }
                     if weather.is_wet() { ui.label("户外有降水"); }
@@ -135,7 +136,10 @@ pub fn draw_status_bar(
                 ui.label(world.calendar.formatted_date(world.season));
                 ui.label(world.calendar.phase_label());
                 let fc: Vec<String> = forecast_days.into_iter().zip(world.weather_forecast)
-                    .map(|(day, weather)| format!("{day} {}", weather.localized_label()))
+                    .enumerate().map(|(i, (day, weather))| {
+                        let name = world.forecast_definition(i + 1).label.clone().unwrap_or_else(|| weather.localized_label());
+                        format!("{day} {name}")
+                    })
                     .collect();
                 ui.label(format!("每日 04:30 换天　{}", fc.join(" · ")));
                 let inv = world.town_inventory();

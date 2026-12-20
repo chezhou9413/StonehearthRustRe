@@ -9,7 +9,7 @@ mod lighting;
 mod rest;
 pub use lighting::Lighting;
 pub(crate) use lighting::dispatch;
-pub(crate) use rest::{choose, rest_by_fire, seats};
+pub(crate) use rest::{choose, choose_for, fire_at, rest_by_fire, seats};
 
 //落营火塘和可搬迁火塘沿用同一套燃烧状态，常燃炉台不消耗木料。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

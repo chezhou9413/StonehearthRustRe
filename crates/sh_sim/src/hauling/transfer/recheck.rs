@@ -1,5 +1,5 @@
 use super::{AnimState, CitizenTask, GameWorld, HaulSource, carry_animation, continue_or_reroute_delivery,
-    decode_container_idx, face, find_path_to_any, is_container_slot, pickup, release_dest_lock, release_source,
+    decode_container_idx, face, is_container_slot, pickup, release_dest_lock, release_source,
     transfer_time, valid_delivery_cell};
 
 //同趟搬运共用一个堆场或箱柜。筛选变化时只保留仍能接收的货物和未取货站点。
@@ -109,7 +109,7 @@ pub(crate) fn advance_pickup(world: &mut GameWorld, i: usize, source: HaulSource
     if !goals.contains(&stand) {
         if *budget == 0 { return; }
         *budget -= 1;
-        if let Some(path) = find_path_to_any(&world.terrain, stand, &goals)
+        if let Some(path) = crate::pathfinder::work_path(world, stand, &goals)
             && (world.citizens[i].backpack.is_empty() || path.len() <= world.resources.hauling.next_pickup_steps)
         {
             world.citizens[i].path = path.into();

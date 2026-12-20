@@ -245,6 +245,7 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
     }
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     world.encounter_subject(worker, crate::survival::TalkSubject::Building);
+    world.record_stat(worker, "performed_actions/build", count as u32);
 
     let site = &world.buildings[index];
     if !site.free_build && world.citizens[worker].carrying.is_none() { return false; }

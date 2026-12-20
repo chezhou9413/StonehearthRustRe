@@ -7,13 +7,16 @@ use sh_sim::{GameWorld, ResolvedRecipe, work_supplies::BenchOverview};
 use crate::ui::SelectedTarget;
 
 //工位等待不受工匠速度影响，配方详情和悬停提示显示独立的时长区间。
-pub(super) fn unattended_text(recipe: &ResolvedRecipe) -> Option<String> {
+pub(super) fn unattended_text(world: &GameWorld, recipe: &ResolvedRecipe) -> Option<String> {
     if recipe.unattended_times.is_empty() { return None; }
     let mut low = 0.0;
     let mut high = 0.0;
-    for &[base, extra] in &recipe.unattended_times {
-        low += base;
-        high += base + extra;
+    for stage in &recipe.unattended_times {
+        let [base, extra] = stage.hours;
+        let factor = stage.multiplier(world.biome, world.season, world.weather);
+        if factor == 0.0 { return Some("当季停产，换季后自动继续加工。".into()); }
+        low += base * factor;
+        high += (base + extra) * factor;
     }
     let duration = |hours: f32| {
         let minutes = (hours * 60.0).ceil() as u32;
@@ -25,7 +28,7 @@ pub(super) fn unattended_text(recipe: &ResolvedRecipe) -> Option<String> {
     };
     let mut range = duration(low);
     if high > low { range.push_str(&format!("至{}", duration(high))); }
-    Some(format!("工位自行加工 {range}，期间工匠可以离开。"))
+    Some(format!("工位分 {} 段自行加工，预计 {range}，期间工匠可以离开。", recipe.unattended_times.len()))
 }
 
 //保留各类工位数量，等待空台的配方仍可先排入队列。
@@ -92,7 +95,7 @@ impl RecipeView<'_> {
         let job = self.world.job_display_name(self.owner, recipe.job);
         ui.label(format!("{job} {}　基础工时 {:.1} 游戏分钟", super::level_requirement(recipe.min_level),
             recipe.work_secs * 60.0 / sh_sim::calendar::SIM_SECONDS_PER_HOUR));
-        if let Some(text) = unattended_text(recipe) { ui.label(text); }
+        if let Some(text) = unattended_text(self.world, recipe) { ui.label(text); }
         if self.staff == 0 {
             ui.colored_label(Color32::LIGHT_RED, format!("本城尚无{job}"));
         } else {

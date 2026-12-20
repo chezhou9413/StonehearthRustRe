@@ -13,11 +13,29 @@ use crate::paths::AssetPaths;
 //本体的职业、人口和战役会跨王国引用，临时停用玩家模组时也要保留这些定义。
 pub const CORE_ORDER: [&str; 4] = ["stonehearth", "sh_core", "rayyas_children", "northern_alliance"];
 
+//清单中的整数版本和文本版本在存档与联机校验中保留原值。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PackageVersion {
+    Number(u32),
+    Text(String),
+}
+
+impl std::fmt::Display for PackageVersion {
+    //模组列表与版本差异提示共用清单中的版本号。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Number(n) => n.fmt(f),
+            Self::Text(s) => f.write_str(s),
+        }
+    }
+}
+
 //存档只记录实际挂载的模组和清单版本，路径及脚本留在本机。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModVersion {
     pub namespace: String,
-    pub version: u32,
+    pub version: PackageVersion,
 }
 
 //持久化模组启停与加载顺序。
@@ -60,21 +78,21 @@ impl ModConfig {
     //按挂载顺序建立清单，跳过挂载阶段拒绝的损坏包。
     pub(crate) fn versions(&self, discovered: &[DiscoveredMod]) -> Vec<ModVersion> {
         let available: HashMap<_, _> = discovered.iter().filter(|m| m.parse_error.is_none())
-            .map(|m| (m.namespace.as_str(), m.version)).collect();
+            .map(|m| (m.namespace.as_str(), &m.version)).collect();
         self.active_order.iter().filter_map(|ns| {
-            available.get(ns.as_str()).map(|&version| ModVersion { namespace: ns.clone(), version })
+            available.get(ns.as_str()).map(|&version| ModVersion { namespace: ns.clone(), version: version.clone() })
         }).collect()
     }
 }
 
-// 磁盘上扫描到的单个模组完整元数据（包含启用与禁用的所有 Mod）
+//磁盘上扫描到的模组信息，包含已启用和已禁用的模组。
 #[derive(Debug, Clone)]
 pub struct DiscoveredMod {
     pub namespace: String,
     pub display_name: String,
     pub author: String,
     pub description: String,
-    pub version: u32,
+    pub version: PackageVersion,
     pub source_path: PathBuf,
     pub(crate) definitions: Option<PathBuf>,
     pub is_core: bool,
@@ -122,7 +140,7 @@ struct ScanManifest {
 struct ScanManifestInfo {
     name: Option<String>,
     namespace: Option<String>,
-    version: Option<u32>,
+    version: Option<PackageVersion>,
     author: Option<String>,
     description: Option<String>,
     #[serde(default)]
@@ -311,7 +329,7 @@ fn parse_discovered_manifest(
             "外部模组包，支持别名覆盖、mixintos 注入、多语言与 原生 DLL 扩展。".into()
         }
     });
-    let version = info.and_then(|i| i.version).unwrap_or(1);
+    let version = info.and_then(|i| i.version.clone()).unwrap_or(PackageVersion::Number(1));
 
     let is_official_vanilla = is_core
         || info.and_then(|i| i.is_base_mod).unwrap_or(false)
@@ -351,7 +369,7 @@ fn broken_mod(ns: String, source_path: PathBuf, is_core: bool, is_smod: bool, er
         namespace: ns,
         author: "未知".to_string(),
         description: err.clone(),
-        version: 0,
+        version: PackageVersion::Number(0),
         source_path,
         is_core,
         is_official_base: is_core,

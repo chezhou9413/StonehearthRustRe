@@ -13,7 +13,8 @@ impl GameWorld {
         let roll = 1 + (self.next_rand_u32() >> 8) % 100;
         let chance = self.citizens[worker].compassion(self) * self.resources.animal_care().care_chance;
         if roll as f32 <= chance {
-            self.livestock[animal].care(&self.resources, false);
+            let improved = self.job_benefits(&self.citizens[worker]).improved_care;
+            self.livestock[animal].care(&self.resources, false, improved);
         }
     }
 

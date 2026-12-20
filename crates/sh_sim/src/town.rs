@@ -131,13 +131,11 @@ impl TownState {
         }
     }
 
-    //按派系初始化开局默认可种植作物清单（来自 initial_crops.json）
-    pub fn init_kingdom_crops(&mut self, resources: &ResourceCatalog, kingdom: KingdomKind) {
+    //按本城的王国清单授予开局种子。
+    pub fn init_kingdom_crops(&mut self, resources: &ResourceCatalog, kingdom: KingdomKind, profile: Option<u8>) {
         self.unlocked_crops.clear();
-        let kidx = KingdomKind::ALL.iter().position(|&k| k == kingdom).unwrap_or(0);
         if let Some(vanilla) = &resources.vanilla {
-            self.unlocked_crops
-                .extend(vanilla.ecology.kingdoms[kidx].initial_crops.iter().cloned());
+            self.unlocked_crops.extend(vanilla.initial_crops(kingdom as u8, profile).iter().cloned());
         }
     }
 }
@@ -199,6 +197,23 @@ impl GameWorld {
             self.unlock_crop_for(owner, &key);
         }
         self.events.push(crate::SimEvent::CropSeedUsed { owner, crop, success });
+    }
+
+    //先传授入门配方，再抽普通和压轴配方。本城没有可学配方时保留卷轴。
+    pub fn use_recipe_scroll(&mut self, owner: PlayerId, key: &str, source: crate::installation::StockSelection) -> bool {
+        let resources = self.resources.clone();
+        let Some(kind) = resources.find(key) else { return false };
+        let Some(groups) = resources.encounters.scrolls.get(&kind) else { return false };
+        for group in groups {
+            let choices: Vec<_> = group.iter().filter(|id| self.can_learn_mod_recipe(owner, id)).collect();
+            if choices.is_empty() { continue; }
+            if !self.consume_selected_item(owner, kind, source) { return false; }
+            let picked = self.next_rand_u32() as usize % choices.len();
+            return self.unlock_recipe_for(owner, choices[picked]);
+        }
+        self.push_bulletin_for(owner, crate::BulletinKind::Info, resources.get(kind).display_name.clone(),
+            "本城已学齐此卷轴的所有图样，卷轴仍可保留或出售。".into(), None, Vec::new());
+        false
     }
 
     //种子与剧情奖励共用城镇解锁记录。

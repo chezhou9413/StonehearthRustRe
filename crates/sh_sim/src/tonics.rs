@@ -1,3 +1,4 @@
+mod potions;
 use sh_assets::vanilla::tonics::TonicKind;
 
 use crate::buffs::BuffKind;
@@ -10,18 +11,6 @@ pub enum TonicSource {
     Town,
     Stock(StockSelection),
     Placed(u32),
-}
-
-impl From<TonicKind> for BuffKind {
-    //资源定义和居民状态分别使用物品用途与增益编号。
-    fn from(kind: TonicKind) -> Self {
-        match kind {
-            TonicKind::Stamina => Self::StaminaTonic,
-            TonicKind::Courage => Self::CourageTonic,
-            TonicKind::Energy => Self::EnergyTonic,
-            TonicKind::Strength => Self::StrengthTonic,
-        }
-    }
 }
 
 impl GameWorld {
@@ -39,7 +28,10 @@ impl GameWorld {
             TonicSource::Placed(id) => {
                 let Some(index) = self.furniture.iter().position(|f| f.id == id
                     && self.placed_tonic(owner, f).is_some_and(|t| t.item == item)) else { return false };
-                self.remove_furniture_raw(index);
+                let bottle = self.remove_furniture_raw(index);
+                if self.resources.activities.replace.contains(&bottle.uri) {
+                    self.request_fixture_replacement(&bottle, item);
+                }
                 self.ledger.mark_dirty();
                 return true;
             }
@@ -57,28 +49,89 @@ impl GameWorld {
         let Some(item) = self.resources.find(key) else { return };
         let Some(&tonic) = self.resources.tonics().find(item) else { return };
         let eligible = |c: &Citizen| c.owner == owner && c.race != CitizenRace::Construct;
-        let success = self.citizens.iter().any(eligible) && self.consume_tonic(owner, item, source);
+        let allowed = match self.resources.tonics().potions.get(&item) {
+            Some(rule) => self.can_use_potion(owner, rule),
+            None => self.citizens.iter().any(eligible),
+        };
+        let success = allowed && self.consume_tonic(owner, item, source);
         self.events.push(SimEvent::TownTonicResult { owner, item, success });
         if !success { return; }
-        let buff = BuffKind::from(tonic.kind);
+        let buff = match tonic.kind {
+            TonicKind::Stamina => Some(BuffKind::StaminaTonic),
+            TonicKind::Courage => Some(BuffKind::CourageTonic),
+            TonicKind::Energy => Some(BuffKind::EnergyTonic),
+            TonicKind::Strength => Some(BuffKind::StrengthTonic),
+            TonicKind::Purify => None,
+            TonicKind::Potion => return self.apply_potion(owner, tonic),
+        };
         let duration = tonic.hours * crate::calendar::SIM_SECONDS_PER_HOUR;
         for i in 0..self.citizens.len() {
             if !eligible(&self.citizens[i]) { continue; }
-            self.citizens[i].buffs.apply(buff, duration, 0);
-            if buff == BuffKind::StaminaTonic { self.refresh_citizen_health(i); }
+            if let Some(buff) = buff {
+                self.citizens[i].buffs.apply(buff, duration, 0);
+                if buff == BuffKind::StaminaTonic { self.refresh_citizen_health(i); }
+            } else {
+                self.purify_conditions(i, tonic.hours);
+                self.events.push(SimEvent::TonicUsed { pos: self.citizens[i].pos, kind: tonic.kind as u8 });
+            }
         }
-        self.events.push(SimEvent::TonicUsed { pos: self.player_camp(owner), kind: tonic.kind as u8 });
+        if buff.is_some() { self.events.push(SimEvent::TonicUsed { pos: self.player_camp(owner), kind: tonic.kind as u8 }); }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
     //升级和补剂失效时都按当前职业重新计算耐力。
     pub(crate) fn refresh_citizen_health(&mut self, i: usize) {
-        let bonus = self.job_benefits(&self.citizens[i]).battle.stamina;
+        if self.is_child(&self.citizens[i]) { return; }
+        self.citizens[i].update_health_reduction(&self.resources, self.game_mode as usize);
+        let c = &self.citizens[i];
+        let bonus = self.job_benefits(c).battle.stamina;
+        self.citizens[i].buffs.job_body = self.training_body(c);
         self.citizens[i].refresh_health_limit(&self.resources, bonus);
     }
 
-    //仅在耐力补剂到期的那一步查询职业加值。
+    //职业提高的体魄不写回天生属性，转职后可以直接撤销。
+    pub(crate) fn training_body(&self, c: &Citizen) -> u8 {
+        self.job_work(c).training.as_ref().filter(|(t, _)| c.job_level >= t.body.0).map_or(0, |(t, _)| t.body.1)
+    }
+
+    //自疗按就职时间结算，战意只计算连续作战的时间。
+    fn advance_training(&mut self, i: usize, dt: f32, suspended: bool) {
+        let c = &self.citizens[i];
+        let Some((rule, _)) = &self.job_work(c).training else {
+            if c.buffs.combat_time != 0.0 || c.buffs.healing_time != 0.0 {
+                let b = &mut self.citizens[i].buffs;
+                b.combat_time = 0.0;
+                b.healing_time = 0.0;
+                b.fervor = 0;
+            }
+            return;
+        };
+        let (tier, minutes, hp) = rule.recovery;
+        let ramp = rule.fervor;
+        let minute = crate::calendar::SIM_SECONDS_PER_HOUR / 60.0;
+        let c = &mut self.citizens[i];
+        if !suspended && !c.is_incapacitated() && c.job_level >= tier {
+            c.buffs.healing_time += dt;
+            let period = minute * f32::from(minutes.get());
+            if c.buffs.healing_time >= period {
+                c.buffs.healing_time -= period;
+                c.hp = (c.hp + f32::from(hp) * c.healing_received(&self.resources, &self.mod_state)).min(c.max_hp);
+            }
+        }
+        if !suspended && c.job_level >= ramp.level && matches!(c.task, crate::CitizenTask::Fight { .. }) {
+            c.buffs.combat_time += dt;
+            c.buffs.fervor = ((c.buffs.combat_time / (minute * f32::from(ramp.minutes.get()))) as u8).min(ramp.limit);
+        } else {
+            c.buffs.combat_time = 0.0;
+            c.buffs.fervor = 0;
+        }
+    }
+
+    //补剂和职业效果与全城模拟使用相同的时钟。
     pub(crate) fn advance_citizen_buffs(&mut self, i: usize, dt: f32, suspended: bool) {
+        if !self.resources.abilities.training.is_empty() { self.advance_training(i, dt, suspended); }
+        self.advance_exposure(i, dt, suspended);
+        if !self.citizens[i].buffs.conditions.is_empty() { self.advance_conditions(i); }
         if self.citizens[i].advance_buffs(&self.resources, dt, suspended) {
             self.refresh_citizen_health(i);
         }
@@ -99,12 +152,12 @@ impl Citizen {
     //倒地和暂时离场期间仍计算个人祝福、补剂和职业光环的剩余时长。
     fn advance_buffs(&mut self, resources: &ResourceCatalog, dt: f32, suspended: bool) -> bool {
         if self.buffs.active.is_empty() { return false; }
-        let recalc = self.buffs.active.iter().any(|b| b.kind == BuffKind::StaminaTonic && b.remaining_secs <= dt);
+        let recalc = self.buffs.active.iter().any(|b| matches!(b.kind, BuffKind::StaminaTonic | BuffKind::Potion(_)) && b.remaining_secs <= dt);
         if suspended {
             self.buffs.active.retain_mut(|b| {
-                if matches!(b.kind, BuffKind::Cheer(_) | BuffKind::StaminaTonic | BuffKind::EnergyTonic | BuffKind::StrengthTonic
+                if matches!(b.kind, BuffKind::Cheer(_) | BuffKind::Potion(_) | BuffKind::StaminaTonic | BuffKind::EnergyTonic | BuffKind::StrengthTonic
                     | BuffKind::CourageTonic | BuffKind::KnightCourageAura | BuffKind::TownAlertCourage | BuffKind::UndeadInfection
-                    | BuffKind::Furious | BuffKind::Winded | BuffKind::AmberstoneVisit
+                    | BuffKind::Furious | BuffKind::Winded | BuffKind::AmberstoneVisit | BuffKind::Guest(..)
                     | BuffKind::ClericMinorMuscleAura | BuffKind::ClericMajorMuscleAura | BuffKind::ClericHealing(_)) {
                     b.elapse(dt, resources);
                     return b.remaining_secs > 0.0;

@@ -1,6 +1,6 @@
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
-use sh_assets::vanilla::town_trials::Celebration;
+use sh_assets::{encounters::devices::Device, vanilla::town_trials::Celebration};
 
 use super::party::Guest;
 use crate::calendar::SIM_SECONDS_PER_HOUR as HOUR;
@@ -31,12 +31,17 @@ pub struct TownCeremony {
     pub(super) stage: Stage,
     pub(super) next_invite: f32,
     upgrade: Option<Upgrade>,
+    festival: Option<String>,
+    pub(super) instruments: Vec<(u32, Vec3, u16)>,
+    notes_due: f32,
 }
 
 impl TownCeremony {
     //王国及选择的路线决定嘉宾、庆祝时长和播放的效果。
     pub(super) fn rules<'a>(&self, world: &'a GameWorld) -> &'a Celebration {
-        if let Some(u) = self.upgrade {
+        if let Some(key) = &self.festival {
+            &world.resources.vanilla.as_ref().unwrap().celebrations.festivals[key]
+        } else if let Some(u) = self.upgrade {
             &world.town_trials(self.owner).celebrations[(u.tier - 1) as usize][u.path as usize]
         } else {
             &world.resources.vanilla.as_ref().expect("泰坦庆典需要战役目录").celebrations.victory
@@ -64,6 +69,16 @@ impl TownCeremony {
             } else if let Some(f) = world.furniture.iter_mut().find(|f| f.id == u.target && f.built) {
                 f.uri = uri;
                 f.init_storage(&world.resources);
+                if let Some(shrine) = world.custom_shrine(self.owner) {
+                    for i in 0..world.citizens.len() {
+                        let c = &world.citizens[i];
+                        if c.owner != self.owner || c.race == CitizenRace::Construct || c.job == crate::jobs::JobId::Worker { continue; }
+                        while world.citizens[i].job_level < shrine.job_start_level && world.job_can_level(&world.citizens[i]) {
+                            let last = world.citizens[i].job_level + 1 == shrine.job_start_level;
+                            world.raise_job_level(i, last);
+                        }
+                    }
+                }
             }
             world.ledger.mark_dirty();
         }
@@ -71,6 +86,15 @@ impl TownCeremony {
         let rules = self.rules(world);
         let [base, spread] = rules.duration_hours;
         let fireworks = rules.fireworks.then_some(world.sim_time);
+        if self.festival.is_some() && self.instruments.is_empty() && let Some(key) = &rules.thought {
+            let catalog = &world.resources.vanilla.as_ref().unwrap().traits_thoughts;
+            if let Some(thought) = catalog.find_thought(key) {
+                let def = catalog.get_thought(thought);
+                for c in world.citizens.iter_mut().filter(|c| c.owner == self.owner && c.race != CitizenRace::Construct) {
+                    crate::survival::add_defined_thought(c, def, 24.0);
+                }
+            }
+        }
         let end = world.sim_time + (base + spread * world.next_rand_f32()) * HOUR;
         //庆祝开始时七成居民想交谈，保留随机社交值，让谈话错开。
         let max = f32::from(world.resources.social_rules().human.maximum);
@@ -87,6 +111,16 @@ impl TownCeremony {
     //达到八成到场率或等满半小时即开始演出，不让远处居民阻塞晋升。
     fn advance(&mut self, world: &mut GameWorld) {
         let now = world.sim_time;
+        if matches!(self.stage, Stage::Celebrating { end, .. } if now < end) && !self.instruments.is_empty() && now >= self.notes_due {
+            self.notes_due = now + 2.0;
+            for &(_, at, index) in &self.instruments {
+                let action = &world.resources.encounters.alterations.options[index as usize];
+                if let Some(Device::Concert { height_cm, .. }) = action.device && let Some(effect) = action.effect_index {
+                    let pos = at + Vec3::Y * (f32::from(height_cm) * 0.01);
+                    world.events.push(SimEvent::AlterEffect { pos, effect });
+                }
+            }
+        }
         match self.stage {
             Stage::Gathering { until, needed } => {
                 let arrived = self.guests.iter().filter(|g| g.path.is_empty()).count()
@@ -129,12 +163,12 @@ impl GameWorld {
 
     //只保护晋升时已选中的那一座纪念碑。
     pub fn ceremony_monument(&self, id: u32) -> bool {
-        self.campaigns.ceremonies.iter().any(|c| c.pending(3) == Some(id))
+        self.campaigns.ceremonies.iter().any(|c| c.pending(3) == Some(id) || c.instruments.iter().any(|i| i.0 == id))
     }
 
     //拆楼也会移走图纸中的固定配件。
     pub fn ceremony_in_building(&self, site: u32) -> bool {
-        self.campaigns.ceremonies.iter().filter_map(|c| c.pending(3))
+        self.campaigns.ceremonies.iter().flat_map(|c| c.pending(3).into_iter().chain(c.instruments.iter().map(|i| i.0)))
             .any(|target| self.furniture.iter().any(|f| f.id == target && f.building_id == Some(site)))
     }
 
@@ -154,7 +188,7 @@ impl GameWorld {
             let Some(monument) = self.trial_monument(owner, &trial.old_facility_uri) else { return center };
             (monument.id, monument.pos)
         };
-        self.start_ceremony(owner, pos, Some(Upgrade { tier, path, target }));
+        self.start_ceremony(owner, pos, Some(Upgrade { tier, path, target }), None, Vec::new());
         pos
     }
 
@@ -162,24 +196,73 @@ impl GameWorld {
     pub(crate) fn start_victory_party(&mut self, owner: u8) {
         let pos = self.props.iter().find(|p| p.kind == PropKind::Firepit && p.owner == owner)
             .map_or_else(|| self.player_camp(owner), |p| p.pos);
-        self.start_ceremony(owner, pos, None);
+        self.start_ceremony(owner, pos, None, None, Vec::new());
+    }
+
+    //节庆也由居民走到炉边参加，时长与烟花由当前剧情决定。
+    pub(crate) fn start_festival_party(&mut self, owner: u8, ceremony: &str) {
+        let rules = &self.resources.vanilla.as_ref().unwrap().celebrations.festivals[ceremony];
+        let pos = rules.center.as_deref().and_then(|uri| self.trial_monument(owner, uri).map(|f| f.pos))
+            .or_else(|| self.props.iter().find(|p| p.kind == PropKind::Firepit && p.owner == owner).map(|p| p.pos))
+            .unwrap_or_else(|| self.player_camp(owner));
+        self.start_ceremony(owner, pos, None, Some(ceremony.into()), Vec::new());
+    }
+
+    //以乐器为中心按方形距离逐层连接，允许通过中间的鼓把两端串成一场演奏。
+    pub(crate) fn start_concert(&mut self, owner: u8, idx: usize, ceremony: &str, index: u16, radius: u8) {
+        let first = &self.furniture[idx];
+        let mut band = vec![(first.id, first.pos, index)];
+        let mut candidates = self.furniture.iter().filter_map(|f| {
+            if !f.built || f.owner != owner || f.id == first.id || f.should_restock || self.fixture_relocating(f.id)
+                || self.dismantling_fixture(f) { return None; }
+            let (n, Device::Concert { ceremony: key, .. }) = self.resources.encounters.alterations.device(&f.uri)? else { return None };
+            (key == ceremony).then_some((f.id, f.pos, n))
+        }).collect::<Vec<_>>();
+        let mut i = 0;
+        while i < band.len() {
+            let center = band[i].1;
+            candidates.retain(|&entry| {
+                let linked = (entry.1 - center).abs().max_element() <= f32::from(radius);
+                if linked { band.push(entry); }
+                !linked
+            });
+            i += 1;
+        }
+        self.start_ceremony(owner, first.pos, None, Some(ceremony.into()), band);
+    }
+
+    //集结完成后切换到演奏者选择的曲目，散场立即交还环境配乐。
+    pub fn concert_track(&self, owner: u8) -> Option<u16> {
+        self.campaigns.ceremonies.iter().find_map(|p| {
+            if p.owner != owner || !matches!(p.stage, Stage::Celebrating { .. }) { return None; }
+            Some(p.instruments.first()?.2)
+        })
     }
 
     //按庆典恢复到场前的饱食、睡意和社交需求，不解除伤病或战斗任务。
-    fn start_ceremony(&mut self, owner: u8, pos: Vec3, upgrade: Option<Upgrade>) {
+    fn start_ceremony(&mut self, owner: u8, pos: Vec3, upgrade: Option<Upgrade>, festival: Option<String>,
+        instruments: Vec<(u32, Vec3, u16)>) {
         let mut party = TownCeremony {
-            owner, center: pos, upgrade, guests: Vec::new(), next_invite: self.sim_time,
+            owner, center: pos, upgrade, festival, instruments, notes_due: 0.0, guests: Vec::new(), next_invite: self.sim_time,
             stage: Stage::Gathering { until: self.sim_time + HOUR / 2.0, needed: 0 },
         };
         self.invite_guests(&mut party);
         let rules = party.rules(self);
         let mut topics: Vec<_> = rules.subjects.iter().copied().map(crate::survival::TalkSubject::Item).collect();
         if rules.town_subject { topics.push(crate::survival::TalkSubject::Town); }
+        let factor = if party.instruments.is_empty() { 1.0 } else { 0.5 };
+        let thought = if !party.instruments.is_empty() && let Some(key) = &rules.thought {
+            let catalog = &self.resources.vanilla.as_ref().unwrap().traits_thoughts;
+            catalog.find_thought(key).map(|id| catalog.get_thought(id))
+        } else { None };
         let mut count = party.guests.len();
         for c in self.citizens.iter_mut().filter(|c| c.owner == owner && c.race != CitizenRace::Construct) {
-            c.food_energy = c.max_food_energy(self.resources.meal_rules());
-            c.sleepiness = 0.0;
-            c.social_satisfaction = f32::from(self.resources.social_rules().human.maximum);
+            c.food_energy += (c.max_food_energy(self.resources.meal_rules()) - c.food_energy) * factor;
+            c.sleepiness *= 1.0 - factor;
+            c.social_satisfaction += (f32::from(self.resources.social_rules().human.maximum) - c.social_satisfaction) * factor;
+            if let Some(def) = thought {
+                crate::survival::add_defined_thought(c, def, def.duration_hours.unwrap_or(24.0));
+            }
             for &topic in &topics { c.preferences.remember(topic, 1, self.sim_time); }
             count += 1;
         }

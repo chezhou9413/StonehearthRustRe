@@ -189,8 +189,12 @@ pub struct HarvestNode {
     pub scale: f32,
     pub durability: f32,
     pub renewal_period: Option<f32>,
+    pub quality: ItemQuality,
+    pub pollinated_until: u64,
     pub depleted: bool,
     pub regrow_timer: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) spread: Option<crate::vines::Spread>,
     pub planted_by: Option<u8>,
     pub harvest_owner: Option<u8>,
     pub uproot: bool,
@@ -500,6 +504,7 @@ pub enum SimEvent {
     ItemCrafted { pos: Vec3, job: JobId, owner: u8, citizen_id: u32, level: u8, product: Option<(u32, ResourceId)> },
     TerrainPatchSpawn { pos: Vec3 },
     TonicUsed { pos: Vec3, kind: u8 },
+    ConditionEffect { pos: Vec3, effect: usize },
     TownAlertToggled { owner: u8, active: bool },
     Combat(CombatEffect),
     //从动作第一帧播放机关自己的声音与粒子。
@@ -517,6 +522,8 @@ pub enum SimEvent {
     LightningStrike { pos: Vec3, corrupted: bool, ground: bool, alternate: bool },
     VictoryFireworks { pos: Vec3 },
     TownUpgradeEffect { pos: Vec3, effect: usize },
+    MarketStall { pos: Vec3, effect: u8 },
+    AlterEffect { pos: Vec3, effect: u16 },
     TitanDissolved { pos: Vec3 },
     TentacleClose { pos: Vec3 },
     TentacleDeath { pos: Vec3, vanished: bool },
@@ -572,8 +579,10 @@ impl SimEvent {
             | Self::TerrainPatchSpawn { pos }
             | Self::AnimalRenewed { pos } | Self::TrapperWork { pos, .. } | Self::TrapHarvest { pos } | Self::GolemUndeployed { pos }
             | Self::TonicUsed { pos, .. }
+            | Self::ConditionEffect { pos, .. }
             | Self::TownTierUp { pos, .. } | Self::HearthBlessed { pos }
-            | Self::TownUpgradeEffect { pos, .. } | Self::VictoryFireworks { pos }
+            | Self::TownUpgradeEffect { pos, .. } | Self::VictoryFireworks { pos } | Self::MarketStall { pos, .. }
+            | Self::AlterEffect { pos, .. }
             | Self::BannerPlaced { pos, .. } | Self::TitanRelic { pos, .. } => Some(pos),
             _ => None,
         }

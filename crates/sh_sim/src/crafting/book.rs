@@ -81,7 +81,7 @@ impl ResolvedRecipe {
     //已经领取的实物和占用的工位必须仍然适用，不能用同名的另一份配方直接结算。
     fn accepts_batch(&self, other: &Self) -> bool {
         self.ingredients == other.ingredients && self.produces == other.produces
-            && self.unattended_times == other.unattended_times
+            && self.unattended_times == other.unattended_times && self.variable_yields == other.variable_yields
             && self.workshop_uri == other.workshop_uri && self.talisman_job == other.talisman_job
             && self.output_key == other.output_key && self.reserve_yield == other.reserve_yield
     }
@@ -98,16 +98,17 @@ impl GameWorld {
         self.players.iter().find(|p| p.player_id == owner).map_or(self.kingdom, |p| p.kingdom())
     }
 
-    //城镇保存带职业的完整配方编号。成品名与其他工坊的同名配方不能作为凭据。
+    //共享基础王国的派系仍按本城职业表筛选配方和自动补料来源。
     fn recipe_unlocked(&self, owner: u8, rec: &ResolvedRecipe) -> bool {
-        !rec.manual_unlock || self.town(owner).unlocked_recipes.contains(&rec.id)
+        (!matches!(rec.job, JobId::Extension { .. }) || self.job_definition(owner, rec.job).is_some())
+            && (!rec.manual_unlock || self.town(owner).unlocked_recipes.contains(&rec.id))
     }
 
     //剧情与远征只授予本城王国目录中需要单独学习的配方。
     pub(crate) fn learnable_recipe_job(&self, owner: u8, id: &str) -> Option<JobId> {
         let kingdom = self.player_kingdom(owner);
         JobId::crafters(&self.resources).find(|&job| self.recipe_book.get(kingdom, job, id)
-            .is_some_and(|r| r.manual_unlock && r.source_id.is_some()))
+            .is_some_and(|r| r.manual_unlock && r.source_id.is_some() && self.job_definition(owner, job).is_some()))
     }
 
     //界面只借用当前城镇可见的配方，搜索时不复制图标路径和原料列表。
@@ -120,7 +121,8 @@ impl GameWorld {
     pub fn dev_locked_recipes(&self) -> impl Iterator<Item = &ResolvedRecipe> {
         self.recipe_book.jobs[self.player_kingdom(0) as usize].iter()
             .flat_map(|job| &job.rows).map(AsRef::as_ref)
-            .filter(|r| r.source_id.is_some() && !self.recipe_unlocked(0, r))
+            .filter(|r| r.manual_unlock && r.source_id.is_some() && self.job_definition(0, r.job).is_some()
+                && !self.town(0).unlocked_recipes.contains(&r.id))
     }
 
     //阵营目录随内容包重建，建城后解锁的配方每次按当前玩家权限筛选。

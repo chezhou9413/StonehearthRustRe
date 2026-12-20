@@ -32,7 +32,7 @@ pub(super) fn draw(
         let banner_rect = Rect::from_min_size(card.left_bottom() + egui::vec2(10.0 * s, -size.y), size);
         paint_icon_contain(&painter, banner_rect, &banner, Color32::WHITE);
     }
-    let kingdom = KingdomKind::ALL.get(slot.kingdom_idx as usize).map(|k| k.short_label()).unwrap_or("最近城镇");
+    let kingdom = slot.kingdom_name.as_deref().or_else(|| KingdomKind::ALL.get(slot.kingdom_idx as usize).map(|k| k.short_label())).unwrap_or("最近城镇");
     paint_outlined_text(&painter, rect(100.0, 28.0, 300.0, 30.0).left_center(),
         Align2::LEFT_CENTER, kingdom, stage.font(20.0), Color32::WHITE, s);
     let name = rect(100.0, 66.0, 550.0, 48.0);

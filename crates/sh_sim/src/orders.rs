@@ -9,6 +9,7 @@ use crate::{Citizen, CitizenTask, GameWorld, PartyOrder};
 mod formation;
 mod patrol;
 mod routes;
+mod siege;
 pub use routes::PatrolRoute;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -30,6 +31,9 @@ pub struct TownOrders {
     pub(crate) gear_priorities: BTreeMap<u32, BTreeMap<crate::ResourceId, i16>>,
     personal: BTreeMap<u32, Assignment>,
     patrols: BTreeMap<u32, Patrol>,
+    //寻路失败只影响当前模拟，不写入存档与联机快照。
+    #[serde(skip)]
+    siege_blocks: BTreeMap<u32, siege::SiegeBlock>,
     visited: BTreeMap<u32, u64>,
 }
 
@@ -124,10 +128,15 @@ impl GameWorld {
                 _ => return,
             };
         }
+        self.assign_order(owner, index, citizen, order, target);
+    }
+
+    //营地和普通战术命令共用个人优先级、编队归属与撤令规则。
+    fn assign_order(&mut self, owner: u8, index: u8, citizen: Option<u32>, order: PartyOrder, target: Option<u32>) {
         if let Some(id) = citizen {
             let Some(i) = self.citizens.iter().position(|c| c.owner == owner && c.id == id
                 && (c.job.is_combat() || c.party.is_some())) else { return };
-            if kind == 0 {
+            if order == PartyOrder::None {
                 if self.town_mut(owner).orders.personal.remove(&id).is_none() { return; }
                 self.join_party_order(i);
             } else {
@@ -147,6 +156,7 @@ impl GameWorld {
     fn interrupt_order_task(&mut self, i: usize) {
         //再次点名正在攻击的敌人时保留拉弓、连射和近战的出手进度。
         let c = &self.citizens[i];
+        self.towns[c.owner as usize].orders.siege_blocks.remove(&c.id);
         if let Some(enemy) = self.ordered_enemy(c)
             && (c.fighting_monster() == Some(enemy) || matches!(c.task, CitizenTask::ClericCare { casting: true, .. }))
         {
@@ -162,6 +172,13 @@ impl GameWorld {
 
     //失去视野后只前往最后目击点，保留编号供重见时辨认，不转成任意索敌的攻移。
     fn follow_order(&self, order: &mut PartyOrder, target: Option<u32>) -> bool {
+        if let PartyOrder::Siege { camp, part, position } = order {
+            if let Some(pos) = self.siege_position_for_order(*camp, *part) {
+                *position = pos;
+                return true;
+            }
+            return part.is_none() && self.camp_defenders(*camp).next().is_some();
+        }
         let Some(id) = target else { return true };
         match order {
             PartyOrder::Attack(pos) => {
@@ -180,8 +197,8 @@ impl GameWorld {
 
     //跟随目标消失或停战时清掉对应命令，其他队伍的旗帜不受影响。
     pub(crate) fn refresh_orders(&mut self) {
-        for player in &self.players {
-            let owner = player.player_id;
+        for index in 0..self.players.len() {
+            let owner = self.players[index].player_id;
             let mut assignments = std::mem::take(&mut self.towns[owner as usize].orders.personal);
             assignments.retain(|&id, a| {
                 let Some(c) = self.citizens.iter().find(|c| c.owner == owner && c.id == id) else { return false; };
@@ -191,7 +208,7 @@ impl GameWorld {
             self.towns[owner as usize].orders.personal = assignments;
             for i in 0..crate::PARTY_COUNT {
                 let party = &self.towns[owner as usize].parties[i];
-                if party.target_id.is_none() { continue; }
+                if party.target_id.is_none() && !matches!(party.order, PartyOrder::Siege { .. }) { continue; }
                 let mut order = party.order;
                 let keep = self.follow_order(&mut order, party.target_id);
                 let party = &mut self.towns[owner as usize].parties[i];
@@ -201,12 +218,15 @@ impl GameWorld {
                     party.clear_order();
                 }
             }
+            if !self.towns[owner as usize].orders.siege_blocks.is_empty() {
+                self.refresh_siege_blocks(owner);
+            }
         }
         if self.tick_count % 20 == 0 { self.refresh_patrols(); }
     }
 
     //先到的队员可恢复自由工作，不用等其他人到齐。
-    pub(crate) fn current_order(&self, c: &Citizen) -> (PartyOrder, Option<u32>) {
+    pub fn current_order(&self, c: &Citizen) -> (PartyOrder, Option<u32>) {
         let town = self.town(c.owner);
         if let Some(a) = town.orders.personal.get(&c.id) { return (a.order, a.target); }
         if let Some(p) = c.party.and_then(|i| town.parties.get(i as usize)) && p.has_order_for(c.id) {

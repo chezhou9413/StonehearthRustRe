@@ -112,6 +112,13 @@ pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded
     state.ui_state.mod_windows.retain(|id| scripts.native.hooks(sh_assets::native::Point::Ui)
         .iter().any(|hook| hook.def.id == *id));
     state.ui_state.blueprint_problem = None;
+    if state.embark.kingdom_profile.is_some() || state.embark.biome.slot >= 3 {
+        state.embark.apply_kingdom(sh_sim::KingdomKind::Ascendancy, Some(&db.vanilla));
+    }
+    state.ui_state.mp_join_kingdom = 0;
+    state.embark.map_options.clear();
+    state.map_cache = Default::default();
+    state.ui_state.settlement_pinned = false;
     *assets = db;
     state.audio.reload_work_sounds(assets);
     state.renderer.activity_overlays = activity_overlays;

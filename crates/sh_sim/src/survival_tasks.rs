@@ -135,7 +135,7 @@ fn needs_path<T: Copy>(world: &GameWorld, start: IVec3, candidates: impl Iterato
     Some((targets[&end], path))
 }
 
-//睡觉和救援优先使用专属床位，主动就医则寻找最近的可用床位。
+//护理床留给伤病居民，同类床位按实际距离选取。
 fn available_bed(world: &mut GameWorld, start: IVec3, user: usize, for_injury: bool,
     releasing: Option<u32>) -> Option<(u32, IVec3, Vec<IVec3>)> {
     world.sync_rest_fixtures();
@@ -149,11 +149,14 @@ fn available_bed(world: &mut GameWorld, start: IVec3, user: usize, for_injury: b
         {
             continue;
         }
+        let caring = for_injury || c.is_incapacitated();
         let priority = match f.owner_citizen {
-            _ if for_injury => 0,
-            Some(id) if id == c.id => 0,
-            None => 1,
-            Some(_) if c.is_incapacitated() => 2,
+            _ if f.priority_care && caring => 0,
+            _ if f.priority_care => continue,
+            _ if for_injury && world.resources.sleep_rules().health.special.is_none() => 1,
+            Some(id) if id == c.id => 1,
+            None => 2,
+            Some(_) if caring => 3,
             _ => continue,
         };
         candidates.push((priority, f.pos.distance_squared(c.pos), f.id, f));
@@ -175,7 +178,7 @@ fn reserve_bed(world: &mut GameWorld, id: u32, resident: u32) {
 pub(crate) fn reroute_bed(world: &mut GameWorld, i: usize) {
     let c = &world.citizens[i];
     let CitizenTask::SeekBed { bed_id, for_injury, .. } = c.task else { return };
-    if for_injury && (c.hp >= c.max_hp * world.resources.sleep_rules().stop_resting
+    if for_injury && ((c.hp >= c.max_hp * world.resources.sleep_rules().stop_resting && !c.needs_condition_care(world))
         || !world.town(c.owner).medic_requests.contains(&c.id)) {
         interrupt_citizen_task(world, i, false);
         return;
@@ -256,7 +259,7 @@ fn resting_on_bed(world: &GameWorld, patient: &crate::Citizen, f: &PlacedFurnitu
 
 //只有普通重伤需要在所有治疗结算后复核意志。
 #[derive(Clone, Copy)]
-pub(crate) enum DeathCause { Injury, Starvation, Forced }
+pub(crate) enum DeathCause { Injury, Starvation, Forced, Void }
 
 //候选按居民顺序记录，倒序移除后只更新一次居民索引和城镇统计。
 pub(crate) fn settle_deaths(world: &mut GameWorld, indices: &[usize], cause: DeathCause) {
@@ -282,6 +285,10 @@ fn permanent_death(world: &mut GameWorld, dead_idx: usize, cause: DeathCause) {
     }
     world.wildlife.searches.remove(&world.citizens[dead_idx].id);
     world.spatial.blocked_meals.remove(&world.citizens[dead_idx].id);
+    //虚空下方没有安放墓碑和遗物的地面，交由本城营地接收。
+    if matches!(cause, DeathCause::Void) {
+        world.citizens[dead_idx].pos = world.player_camp(world.citizens[dead_idx].owner);
+    }
     world.stop_work(dead_idx);
     crate::work_supplies::drop_craft_pack(world, dead_idx);
     world.clear_party_duties(dead_idx);
@@ -325,6 +332,7 @@ fn permanent_death(world: &mut GameWorld, dead_idx: usize, cause: DeathCause) {
         DeathCause::Injury => "未能及时得到救治，因重伤去世了。",
         DeathCause::Starvation => "没能找到足够的食物，饿死了。",
         DeathCause::Forced => "去世了。",
+        DeathCause::Void => "坠入了虚空。",
     };
     world.push_bulletin(
         BulletinKind::Alert,

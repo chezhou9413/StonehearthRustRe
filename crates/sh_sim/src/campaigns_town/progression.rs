@@ -27,15 +27,17 @@ impl GameWorld {
     //从落营开始计时。直接指定旗帜的场景已完成命名。
     pub(crate) fn start_town_story(&mut self, owner: u8) {
         self.town_mut(owner).story.settled_day = self.calendar.elapsed_days;
+        self.town_mut(owner).story.gm.settled_minute = (self.calendar.hour * 60.0) as u16;
         self.town_mut(owner).serial = 50 + (self.next_rand_u32() % 101) as u8;
         if self.town(owner).banner_buff != TownBannerBuff::None {
             self.grant_town_progression_thought(owner, 1);
-            self.wait_for_town(owner, TownStep::HearthLetter, 120.0);
+            if self.town_campaign(owner).is_none() { self.wait_for_town(owner, TownStep::HearthLetter, 120.0); }
             return;
         }
         self.town_mut(owner).town_progression.tier = 0;
         if owner == 0 { self.town_progression.tier = 0; }
         self.players.iter_mut().find(|p| p.player_id == owner).unwrap().town_tier = 0;
+        if self.town_campaign(owner).is_some() { return; }
         let delay = 2.5 + self.next_rand_f32() / 12.0;
         self.wait_for_town(owner, TownStep::Founding, delay);
     }
@@ -147,7 +149,7 @@ impl GameWorld {
     }
 
     //城镇列表与服务器都以正式宣言为选择入口，已有待选或试炼时不重复投递。
-    fn post_town_choice(&mut self, owner: u8, previous: Option<u32>) {
+    pub(crate) fn post_town_choice(&mut self, owner: u8, previous: Option<u32>) {
         let has_trial = self.campaigns.active_quests.iter().any(|q| {
             q.owner == owner && matches!(q.objective, QuestObjective::TownUpgradeTrial { .. })
         });
@@ -183,6 +185,7 @@ impl GameWorld {
         {
             return;
         }
+        if !self.town_trials(owner).choices[0].iter().any(|card| card.path == path) { return; }
         let banner = match path {
             0 => TownBannerBuff::Vitality,
             1 => TownBannerBuff::Strength,
@@ -204,8 +207,10 @@ impl GameWorld {
         self.bulletins.retain(|b| b.kind != BulletinKind::CityTier || b.recipient != Some(owner));
         self.schedule_ceremony(owner, 1, path, pos);
         self.grant_town_progression_thought(owner, 1);
-        self.wait_for_town(owner, TownStep::HearthLetter, 120.0);
-        self.begin_town_letter(owner, "town_founding_food_donation");
+        if self.town_campaign(owner).is_none() {
+            self.wait_for_town(owner, TownStep::HearthLetter, 120.0);
+            self.begin_town_letter(owner, "town_founding_food_donation");
+        }
         self.refresh_player_summaries();
     }
 }

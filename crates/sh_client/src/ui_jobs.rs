@@ -11,6 +11,7 @@ use sh_sim::{Citizen, CitizenRace, GameWorld, OutfitStyle};
 
 use crate::ui::{SelectedTarget, UiActions, UiState};
 use crate::ui_assets::UiTextures;
+use crate::ui_character_sheet::{trait_rows, trait_tooltip};
 use crate::ui_game_skin::{
     VanillaBarStyle, WindowPosition, game_window, skin_button, vanilla_progress_bar,
 };
@@ -87,21 +88,21 @@ pub fn draw_original_citizens_window(
                                 VanillaBarStyle::Exp,
                                 Some(&label),
                             );
-                            if let Some(data) = &world.resources.vanilla {
-                                let traits: Vec<_> = c.extra_traits.iter().filter_map(|uri| data.traits_thoughts.get_trait(uri))
-                                    .filter(|t| t.icon_path.is_some()).collect();
-                                if !traits.is_empty() {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        for tr in traits {
-                                            if let Some(img) = tex.get_or_load_icon(ctx, assets, tr.icon_path.as_deref().unwrap()) {
-                                                let (r, resp) = ui.allocate_exact_size(Vec2::splat(42.0), Sense::hover());
-                                                skin::icon(ui, &img, r, Color32::WHITE);
-                                                crate::ui_character_sheet::trait_tooltip(resp, &c.name, &tr.display_name, &tr.description);
-                                            }
-                                        }
-                                    });
-                                }
+                            let mut traits = trait_rows(&c.traits, &c.extra_traits, assets).peekable();
+                            if traits.peek().is_some() {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    for (name, description, path) in traits {
+                                        let response = if let Some(img) = path.and_then(|p| tex.get_or_load_icon(ctx, assets, p)) {
+                                            let (r, resp) = ui.allocate_exact_size(egui::vec2(60.0, 40.0), Sense::hover());
+                                            skin::icon(ui, &img, r, Color32::WHITE);
+                                            resp
+                                        } else {
+                                            ui.label(name)
+                                        };
+                                        trait_tooltip(response, &c.name, name, description);
+                                    }
+                                });
                             }
                             let promote = skin_button(ui, tex, assets, "变更职业",
                                 egui::vec2(ui.available_width().min(200.0), 40.0), false);

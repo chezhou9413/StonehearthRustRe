@@ -114,6 +114,7 @@ impl SpawnTable {
 //一个群系内所有猎场共享的设置，时间统一用游戏小时表示。
 #[derive(Debug, Clone, Serialize)]
 pub struct TrappingConfigDef {
+    pub allowed_pets: Option<Vec<Species>>,
     pub max_traps: usize,
     pub min_distance_between_traps: i32,
     pub placement_attempts: u8,
@@ -145,7 +146,13 @@ impl TrappingConfigDef {
         };
         let table = |key: &str| SpawnTable::load(&data["trappable_animal_weights"][key], sources,
             &format!("{} {key}", biome.label()));
+        let allowed_pets = data.get("allowed_pets").map(|v| {
+            let table = v.as_object().ok_or_else(|| invalid("allowed_pets"))?;
+            if table.values().any(|enabled| !enabled.is_boolean()) { return Err(invalid("allowed_pets")); }
+            Ok(sources.iter().filter_map(|(kind, uri, _)| table.get(*uri)?.as_bool()?.then_some(*kind)).collect())
+        }).transpose()?;
         Ok(Self {
+            allowed_pets,
             max_traps: usize::from(positive("max_traps")?),
             placement_attempts: positive("placement_attempts")?,
             clearance_radius: i32::from(positive("clearance_radius")?),

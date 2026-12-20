@@ -6,8 +6,13 @@ use crate::{qb::{QbModel, parse_qb}, vfs::ModVfs};
 mod scenarios;
 pub use scenarios::{Habitat, Landmark, ScenarioCategory, ScenarioKind};
 
+mod minerals;
+pub use minerals::{Mineral, MINERAL_SLOTS};
+
 mod entities;
 mod growth;
+mod vines;
+pub use vines::{Vine, VineFaces};
 pub mod vegetation;
 pub use entities::{LandmarkEntity, LandmarkFlora, LandmarkSpawn, Ruin};
 pub use growth::GrowthStep;
@@ -58,11 +63,18 @@ pub struct Landmarks {
     vfs: Arc<ModVfs>,
     pub terrain_tags: HashMap<[u8; 3], String>,
     pub entities: BTreeMap<[u8; 3], LandmarkEntity>,
+    pub(crate) local_colors: std::collections::BTreeSet<[u8; 3]>,
+    pub(crate) palettes: BTreeMap<String, BTreeMap<[u8; 3], [u8; 3]>>,
     pub flora: Vec<LandmarkFlora>,
+    pub aquatic_roe: Vec<u16>,
+    pub vines: BTreeMap<u16, VineFaces>,
+    pub gathering: BTreeMap<String, u16>,
+    pub foraging_spots: std::collections::BTreeSet<u16>,
     pub saplings: BTreeMap<crate::defs::ResourceId, u16>,
     pub entries: Vec<Landmark>,
     pub categories: Vec<ScenarioCategory>,
     pub ores: Vec<OreDeposit>,
+    pub minerals: Vec<Mineral>,
     pub ore_density: f64,
 }
 
@@ -85,9 +97,11 @@ impl Landmarks {
             .ok_or_else(|| AssetError::Definition(format!("{index} 的 {key} 密度无效")));
         let mut out = Self {
             vfs: Arc::clone(vfs), terrain_tags: HashMap::new(), entities: BTreeMap::new(),
-            flora: Vec::new(), saplings: BTreeMap::new(), entries: Vec::new(),
+            aquatic_roe: Vec::new(), vines: BTreeMap::new(), gathering: BTreeMap::new(), foraging_spots: Default::default(),
+            local_colors: Default::default(), palettes: BTreeMap::new(), flora: Vec::new(), saplings: BTreeMap::new(), entries: Vec::new(),
             categories: ScenarioCategory::read(&doc["static"]["categories"])?,
             ores: Vec::new(), ore_density: density("ore")?,
+            minerals: Mineral::load(reader)?,
         };
         let blocks = registry.load_merged_json(vfs, "stonehearth:landmark_blocks")?;
         let color = |s: &str| {
@@ -113,6 +127,39 @@ impl Landmarks {
         for key in ["color_water", "color_water_lowered", "color_mimic_tag"] {
             if let Some(c) = blocks[key].as_str().and_then(color) { out.terrain_tags.insert(c, key.into()); }
         }
+        //同一颜色在不同画刷里可以代表不同树种。把独立色表编成互不冲突的标记编号。
+        let mut palettes = BTreeMap::<String, Vec<&str>>::new();
+        for item in &reader.resources.items {
+            let Some(super::geomancy::Geomancy::Landmark { brush, .. }) = &item.meta.geomancy else { continue };
+            if item.uri.starts_with("stonehearth:") { continue; }
+            let doc = registry.load_merged_json(vfs, &item.uri)?;
+            if let Some(key) = doc.pointer("/components/stonehearth:landmark/landmark/landmark_block_types")
+                .and_then(Value::as_str).filter(|key| *key != "stonehearth:landmark_blocks") {
+                palettes.entry(key.to_owned()).or_default().push(brush);
+            }
+        }
+        let mut next = 0u32;
+        for (key, brushes) in palettes {
+            let table: BTreeMap<String, Value> = registry.definition(vfs, &key)?;
+            let mut remap = BTreeMap::new();
+            for (name, entry) in table {
+                let Some(rgb) = color(&name) else { continue };
+                let id = loop {
+                    if next > 0xff_ffff { return Err(AssetError::Definition(format!("{key} 超出地标色表上限"))); }
+                    let [_, r, g, b] = next.to_be_bytes();
+                    next += 1;
+                    if !out.entities.contains_key(&[r,g,b]) && !out.terrain_tags.contains_key(&[r,g,b]) { break [r,g,b]; }
+                };
+                if let Some(tag) = entry["terrain_tag"].as_str() {
+                    out.terrain_tags.insert(id, tag.into());
+                } else if entry.get("loot_bag").is_some() {
+                    out.entities.insert(id, LandmarkEntity::read(&entry, reader, &mut out.flora)?);
+                } else { continue; }
+                out.local_colors.insert(id);
+                remap.insert(rgb, id);
+            }
+            for brush in brushes { out.palettes.insert(brush.to_owned(), remap.clone()); }
+        }
         for link in scenarios.iter().filter_map(Value::as_str) {
             let file = registry.resolve_uri(link, index)?;
             let d = registry.load_merged_json(vfs, &file)?;
@@ -125,6 +172,40 @@ impl Landmarks {
                 let scenario = Landmark::read(&d, &file, reader, &out.categories, &mut out.flora)?;
                 out.entries.push(scenario);
             }
+        }
+        if let Some(g) = &reader.resources.activities.gathering {
+            let spots = std::iter::once(&g.default).chain(g.regions.values().flat_map(|s| s.values()));
+            for uri in g.nodes.iter().chain(spots.map(|s| &s.uri)) {
+                if out.gathering.contains_key(uri) { continue; }
+                let spot = !g.nodes.contains(uri);
+                let mut doc = registry.load_merged_json(vfs, uri)?;
+                //觅食点只显示任务图标，不需要地面实体模型。
+                if spot && doc["components"]["model_variants"].is_null() {
+                    doc["components"]["model_variants"] = serde_json::json!({});
+                }
+                let invalid = || AssetError::Definition(format!("{uri} 不是有效的地面采集物"));
+                let mut flora = LandmarkFlora::read(uri, &doc, reader)
+                    .filter(|s| s.harvestable && (s.node.harvest.is_some() || s.node.loot.is_some()))
+                    .ok_or_else(invalid)?;
+                let id = u16::try_from(out.flora.len()).map_err(|_| invalid())?;
+                if spot || doc["components"]["region_collision_shape"]["region_collision_type"] == "none" {
+                    flora.collision = [None; 4];
+                }
+                if spot { out.foraging_spots.insert(id); }
+                out.gathering.insert(uri.clone(), id);
+                out.flora.push(flora);
+            }
+        }
+        //受精卵沿用采集点的掉落、预约和采集动画，孵化由水生物种控制。
+        for species in &reader.resources.activities.aquatic {
+            let doc = registry.load_merged_json(vfs, &species.roe)?;
+            let invalid = || AssetError::Definition(format!("{} 不是有效的水下采集物", species.roe));
+            let mut flora = LandmarkFlora::read(&species.roe, &doc, reader)
+                .filter(|s| s.harvestable && doc["components"]["region_collision_shape"]["region_collision_type"] == "none")
+                .ok_or_else(invalid)?;
+            flora.collision = [None; 4];
+            out.aquatic_roe.push(u16::try_from(out.flora.len()).map_err(|_| invalid())?);
+            out.flora.push(flora);
         }
         Ok(out)
     }

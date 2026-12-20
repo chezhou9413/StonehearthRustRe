@@ -19,7 +19,7 @@ pub(super) struct HuntHit {
 impl WildCritter {
     //捕兽、领养和牧场任务优先于自由狩猎。
     pub(crate) fn available_to_hunt(&self) -> bool {
-        self.pet_of.is_none() && self.pet.is_none() && self.handler.is_none()
+        self.summon.is_none() && self.pet_of.is_none() && self.pet.is_none() && self.handler.is_none()
             && self.lure.is_none() && self.poultry.is_none() && self.pasture_visit.is_none()
     }
 }

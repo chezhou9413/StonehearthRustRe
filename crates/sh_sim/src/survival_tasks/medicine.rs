@@ -1,4 +1,5 @@
 mod supplies;
+mod bedside;
 mod triage;
 pub(super) use supplies::Medicines;
 pub(super) use triage::end_visit;
@@ -36,12 +37,20 @@ impl Citizen {
 
     //按病人当前缺口显示预计实得量，已恢复部分不重复计入。
     pub fn expected_treatment(&self, world: &GameWorld, patient: &Citizen) -> Option<f32> {
-        let CitizenTask::HealPatient { patient_id, .. } = self.task else { return None; };
+        let CitizenTask::HealPatient { patient_id, magic, .. } = self.task else { return None; };
         if patient_id != patient.id { return None; }
-        let spec = world.resources.get(self.treatment_item()?).meta.consumable_heal.as_ref()?;
         let downed = patient.is_incapacitated();
         let missing = if downed { world.resources.max_guts() - patient.guts } else { patient.max_hp - patient.hp };
-        Some(spec.effect(self.treatment_grade() as u8, downed, self.herbalist_heal_mult(world)).min(missing).max(0.0))
+        let multiplier = self.herbalist_heal_mult(world);
+        let amount = if magic {
+            let spell = world.job_benefits(self).magic_medic?;
+            if downed { spell.guts } else { spell.hp * multiplier }
+        } else {
+            let spec = world.resources.get(self.treatment_item()?).meta.consumable_heal.as_ref()?;
+            spec.effect(self.treatment_grade() as u8, downed, multiplier)
+        };
+        let scale = if downed { 1.0 } else { patient.healing_received(&world.resources, &world.mod_state) };
+        Some((amount * scale).min(missing).max(0.0))
     }
 
     //救援与包扎进度按实际任务剩余量计算，移动时不播放进度。
@@ -50,7 +59,8 @@ impl Citizen {
             return Some(self.anim_time / crate::work_supplies::TRANSFER_TIME);
         }
         if !self.path.is_empty() { return None; }
-        if matches!(self.task, CitizenTask::ClericCare { casting: true, .. }) && self.anim_state == AnimState::ClericCast {
+        if matches!(self.task, CitizenTask::ClericCare { casting: true, .. } | CitizenTask::HealPatient { magic: true, .. })
+            && self.anim_state == AnimState::ClericCast {
             let active = world.resources.vanilla.as_ref()?.constants.cleric_spell.active;
             return (self.anim_time < active).then_some((self.anim_time / active).clamp(0.0, 1.0));
         }
@@ -88,7 +98,7 @@ impl GameWorld {
     //自疗属于个人养伤需求，不受职业工作开关和床旁给药间隔限制。
     pub fn can_self_treat(&self, c: &Citizen) -> bool {
         c.race != CitizenRace::Construct && !c.is_incapacitated() && c.hp > 0.0
-            && c.hp < c.max_hp * self.resources.sleep_rules().rest_when_injured
+            && (c.hp < c.max_hp * self.resources.sleep_rules().rest_when_injured || c.needs_condition_care(self))
             && self.job_work(c).groups.has(TaskGroupMask::HEALING)
     }
 
@@ -125,7 +135,7 @@ impl GameWorld {
         let mut patients = crate::nav::FastIdMap::default();
         for (i, c) in self.citizens.iter().enumerate() {
             if (c.is_incapacitated() && c.guts < max_guts)
-                || (c.hp < c.max_hp * rules.stop_resting && matches!(c.task,
+                || ((c.hp < c.max_hp * rules.stop_resting || c.needs_condition_care(self)) && matches!(c.task,
                     CitizenTask::SeekBed { for_injury: true, .. }
                     | CitizenTask::Sleep { in_bed: true, approach: Some(_), .. })) {
                 let Some(&fi) = self.spatial.occupied_fixtures.get(&c.id) else { continue };
@@ -158,7 +168,7 @@ impl GameWorld {
                 interrupt_citizen_task(self, i, false);
                 continue;
             }
-            if (c.is_incapacitated() || c.hp < c.max_hp * start)
+            if (c.is_incapacitated() || c.hp < c.max_hp * start || c.needs_condition_care(self))
                 && !matches!(c.task, CitizenTask::SeekBed { .. })
                 && patients.contains_key(&c.id) {
                 self.commit_medic_request(i);
@@ -170,8 +180,9 @@ impl GameWorld {
 //普通伤员必须已经躺下，正在被搬运的倒地者也要等救援者交接床位。
 fn needs_treatment(world: &GameWorld, p: &Citizen) -> bool {
     let stop = world.resources.sleep_rules().stop_resting;
-    p.race != CitizenRace::Construct && p.tonic_cd_hours <= 0.0
-        && ((p.is_incapacitated() && p.guts < world.resources.max_guts()) || (p.hp < p.max_hp * stop
+    p.race != CitizenRace::Construct && (p.tonic_cd_hours <= 0.0 || (world.resources.sleep_rules().health.special.is_some()
+        && p.buffs.magic_treated_until <= world.tick_count))
+        && ((p.is_incapacitated() && p.guts < world.resources.max_guts()) || ((p.hp < p.max_hp * stop || p.needs_condition_care(world))
             && matches!(p.task, CitizenTask::Sleep { in_bed: true, approach: Some(_), .. })))
 }
 
@@ -186,6 +197,11 @@ pub(super) fn fetch_medicine(world: &mut GameWorld, i: usize, patient: usize, be
                             medicines: &mut Medicines) -> bool {
     let c = &world.citizens[i];
     if c.carrying.is_some() || c.carrying_reserve.is_some() { return false; }
+    if let Some(bed) = bed_id {
+        if bedside::dispatch(world, i, patient, bed) { return true; }
+        if world.citizens[patient].tonic_cd_hours > 0.0 { return false; }
+    }
+    let c = &world.citizens[i];
     let patient_id = world.citizens[patient].id;
     let Some((pickup, path)) = supplies::route(world, i, patient, bed_id, medicines) else { return false };
     let medic = c.id;
@@ -200,7 +216,7 @@ pub(super) fn fetch_medicine(world: &mut GameWorld, i: usize, patient: usize, be
     let c = &mut world.citizens[i];
     c.path = path.into();
     c.task = CitizenTask::HealPatient {
-        patient_id, bed_id, pickup: Some(pickup), remaining,
+        patient_id, bed_id, pickup: Some(pickup), remaining, magic: false,
     };
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     true
@@ -227,15 +243,16 @@ pub(crate) fn try_dispatch_medic(world: &mut GameWorld, i: usize) -> bool {
 //取药和送药前共用同一份接诊记录，病人换床、康复或离队后取消本次诊治。
 fn patient_at_bed(world: &GameWorld, i: usize) -> Option<(usize, Option<&crate::building::PlacedFurniture>)> {
     let c = &world.citizens[i];
-    let CitizenTask::HealPatient { patient_id, bed_id, .. } = c.task else { return None };
+    let CitizenTask::HealPatient { patient_id, bed_id, magic, .. } = c.task else { return None };
     if let Some(bid) = bed_id {
         world.citizens.iter().position(|p| p.id == patient_id && p.owner == c.owner && needs_treatment(world, p)
+            && (if magic { bedside::available(world, c, p).is_some() } else { p.tonic_cd_hours <= 0.0 })
             && world.town(c.owner).medic_requests.contains(&patient_id))
             .and_then(|pi| recovery_bed(world, pi).filter(|f| f.id == bid && !f.should_restock
                 && !world.dismantling_fixture(f)).map(|f| (pi, Some(f))))
     } else {
         //动身后按实际伤势复核，已经恢复到擦伤时不再消耗药品。
-        (c.id == patient_id && c.injury(&world.resources).is_some()
+        (c.id == patient_id && (c.injury(&world.resources).is_some() || c.needs_condition_care(world))
             && world.job_work(c).groups.has(TaskGroupMask::HEALING))
             .then_some((i, None))
     }
@@ -277,14 +294,14 @@ pub(super) fn reconcile_medicine(world: &mut GameWorld, affected: &std::collecti
 //先到货位实际领药，抵达床旁且包扎完成后才消耗手中的药品。
 pub(crate) fn step_medication(world: &mut GameWorld, i: usize, dt: f32) {
     let c = &world.citizens[i];
-    let CitizenTask::HealPatient { patient_id, bed_id, pickup, remaining } = c.task else { return };
+    let CitizenTask::HealPatient { patient_id, bed_id, pickup, remaining, magic } = c.task else { return };
     let Some((pi, bed)) = patient_at_bed(world, i) else {
         end_visit(world, i);
         return;
     };
     if let Some(pickup) = pickup {
         let stands = bed.map(|f| world.installation_stands(f));
-        if !supplies::effective(world, c, pickup.kind, world.citizens[pi].is_incapacitated())
+        if !supplies::effective(world, c, pickup.kind, &world.citizens[pi])
             || !supplies::collect(world, i, pickup, stands) {
             reroute_medic(world, i);
         }
@@ -294,8 +311,9 @@ pub(crate) fn step_medication(world: &mut GameWorld, i: usize, dt: f32) {
         reroute_medic(world, i);
         return;
     }
+    if magic { return bedside::cast(world, i, pi, dt); }
     let Some(kind) = c.carrying.filter(|&k| !c.carrying_food.expired(world.tick_count)
-        && supplies::effective(world, c, k, world.citizens[pi].is_incapacitated())) else {
+        && supplies::effective(world, c, k, &world.citizens[pi])) else {
         interrupt_citizen_task(world, i, false);
         fetch_medicine(world, i, pi, bed_id, &mut Medicines::default());
         return;
@@ -314,14 +332,15 @@ pub(crate) fn step_medication(world: &mut GameWorld, i: usize, dt: f32) {
     if remaining > 0.0001 {
         //每轮都从第一帧重新包扎，跨过响应时刻的零头留给下一轮。
         if c.anim_time + 0.0001 >= period { c.anim_time = (c.anim_time - period).max(0.0); }
-        c.task = CitizenTask::HealPatient { patient_id, bed_id, pickup: None, remaining };
+        c.task = CitizenTask::HealPatient { patient_id, bed_id, pickup: None, remaining, magic };
         return;
     }
-    let Some(amount) = world.citizens[i].expected_treatment(world, &world.citizens[pi]).filter(|n| *n > 0.0) else {
+    let Some(amount) = world.citizens[i].expected_treatment(world, &world.citizens[pi]) else {
         end_visit(world, i);
         return;
     };
     let c = &mut world.citizens[i];
+    let grade = c.carrying_quality as u8;
     c.take_hand_cargo();
     c.task = CitizenTask::Idle;
     c.set_anim(AnimState::Idle, true);
@@ -335,6 +354,8 @@ pub(crate) fn step_medication(world: &mut GameWorld, i: usize, dt: f32) {
     if patient.tonic_cd_hours <= 0.0 {
         patient.tonic_cd_hours = world.resources.sleep_rules().health.treatment_hours;
     }
+    bedside::apply_dose(world, pi, kind, grade);
+    let patient = &mut world.citizens[pi];
     let downed = patient.is_incapacitated();
     world.events.push(SimEvent::MedicineUsed { pos: patient.pos, downed, amount });
     if downed {

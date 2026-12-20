@@ -32,7 +32,7 @@ pub const BULLETIN: u32 = 13;
 pub const PUT_TEXT: u32 = 14;
 
 //宿主提供的接口等级，对应模组清单中的 native.min_api。
-pub const API_LEVEL: u32 = 3;
+pub const API_LEVEL: u32 = 7;
 pub const SELECT: u32 = 15;
 pub const FIELD: u32 = 16;
 pub const SELECT_NTH: u32 = 17;
@@ -50,6 +50,10 @@ pub const CAN_WORK: u32 = 23;
 pub const CANCEL_TIMER: u32 = 24;
 pub const ENQUEUE_CRAFT: u32 = 25;
 pub const UNLOCK_RECIPE: u32 = 26;
+//在本镇居民身边安排登记过的敌对遭遇。
+pub const SPAWN_ENCOUNTER: u32 = 360;
+//传授本城尚未掌握的作物，参数为作物目录中的短键。
+pub const UNLOCK_CROP: u32 = 361;
 pub const TOWN_BULLETIN: u32 = 27;
 //工作预览只返回状态，不执行寻路或占用货源。
 pub const WORK_STATUS: u32 = 28;
@@ -58,6 +62,18 @@ pub const WORK_PRODUCT: u32 = 29;
 //方形区域水量、设备模式和农田生长修正。
 pub const WATER_VOLUME: u32 = 220;
 pub const WATER_DEVICE: u32 = 221;
+//调整水管方向与长度，参数依次为家具编号、方向和管节数。
+pub const WATER_PIPE: u32 = 362;
+//按家具编号和品种键安排栽培。空键请求清盆，取种与采收由居民完成。
+pub const PLANTER_SELECT: u32 = 363;
+//切换选中居民的职业装备角色，按当前王国的角色标识校验。
+pub const SET_EQUIPMENT_ROLE: u32 = 364;
+//在岸边选点布置本包声明的鱼笼。参数为选点数组、鱼笼标识和捕兽师编号。
+pub const FISH_TRAP_PLACE: u32 = 365;
+//为已选居民累计 a 指定的称号统计，n 是本次完成的数量。
+pub const TITLE_CREDIT: u32 = 366;
+//邀请本包中允许手动开启的当季活动，a 为节庆标识。
+pub const FESTIVAL_INVITE: u32 = 367;
 pub const FARM_MODIFIER: u32 = 222;
 //切换已安装配件的表现状态，或只读检查待放位置。
 pub const FIXTURE_STATE: u32 = 280;
@@ -149,7 +165,37 @@ pub const OPEN_MERCHANT: u32 = 260;
 pub const START_DELIVERY: u32 = 261;
 pub const SUBMIT_DELIVERY: u32 = 262;
 pub const ABANDON_DELIVERY: u32 = 263;
+pub const MAP_PROFILE: u32 = 340;
+pub const MAP_CELLS: u32 = 341;
 pub const INVALID: i64 = i64::MIN;
+
+//建图参数仅在 map_profile 回调期间借用，尺寸单位为瓦片。
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MapProfile {
+    pub tiles: u8,
+    pub lakes: u8,
+    pub valleys: u8,
+    pub octaves: u8,
+    pub plains_percent: f32,
+    pub persistence: f32,
+    pub bandlimit: f32,
+    pub aspect_ratio: f32,
+    pub relief: f32,
+    pub rock_shift: i32,
+    pub land_density: f32,
+    pub water_density: f32,
+}
+
+//高程和地形带由宿主生成。厚度为零表示虚空，最大值表示延伸到基岩。
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MapCell {
+    pub elevation: i32,
+    pub terrain: u8,
+    pub water: u8,
+    pub thickness: u16,
+}
 
 //绘制阶段的界面命令。文本使用 UTF-8，控件状态按窗口与局部键隔离。
 pub const UI_LABEL: u32 = 100;
@@ -231,6 +277,20 @@ impl<'a> Call<'a> {
         Self { phase: EVENT, flags: 0, owner: 0, actor: 0, tick: 0, pos: [0.0; 3],
             level: 0, input, result: input, args: [0.0; 4], params: [0.0; 4], subject: subject.into(), id: "".into(),
             context: std::ptr::null_mut(), service: None, read: None }
+    }
+
+    //仅在宿主的 map_profile 回调中使用，不得跨回调持有或重复借用。
+    pub unsafe fn map_profile(&mut self) -> Option<&mut MapProfile> {
+        let ptr = unsafe { self.send(MAP_PROFILE, "", "", 0) };
+        if ptr == INVALID { return None; }
+        unsafe { (ptr as *mut MapProfile).as_mut() }
+    }
+
+    //按行借用整张特征图，长度由宿主提供。回调结束后借用失效。
+    pub unsafe fn map_cells(&mut self) -> Option<&mut [MapCell]> {
+        let ptr = unsafe { self.send(MAP_CELLS, "", "", 0) };
+        if ptr == INVALID { return None; }
+        Some(unsafe { std::slice::from_raw_parts_mut(ptr as *mut MapCell, self.args[0] as usize * self.args[1] as usize) })
     }
 
     //读取宿主复制的文本。@ 访问控件，冒号访问选中对象，其余键访问本包状态。

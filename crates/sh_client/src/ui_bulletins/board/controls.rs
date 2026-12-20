@@ -96,7 +96,7 @@ pub(in crate::ui_bulletins) fn choice_button(
 //显示单条随信赠礼，统一金币与物品图标并支持长名称换行。
 pub(in crate::ui_bulletins) fn gift_row(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
-    (uri, count): &(String, usize), color: Color32,
+    (uri, count, quality): &sh_sim::treasure::Gift, color: Color32,
 ) {
     let ctx = ui.ctx().clone();
     ui.horizontal(|ui| {
@@ -117,6 +117,8 @@ pub(in crate::ui_bulletins) fn gift_row(
             ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
             uri.as_str()
         };
-        ui.add(egui::Label::new(RichText::new(format!("{name} × {count}")).size(15.0).color(color)).wrap());
+        let label = if *quality == sh_sim::storage::ItemQuality::Normal { format!("{name} × {count}") }
+            else { format!("{name}（{}）× {count}", quality.label()) };
+        ui.add(egui::Label::new(RichText::new(label).size(15.0).color(color)).wrap());
     });
 }

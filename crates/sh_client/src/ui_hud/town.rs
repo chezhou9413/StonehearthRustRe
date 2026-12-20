@@ -1,6 +1,7 @@
 mod bonuses;
 mod inventory;
 mod journal;
+mod market;
 mod overview;
 mod titan;
 
@@ -53,9 +54,12 @@ pub fn draw_original_town_window(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
                     let story = sh_assets::i18n::t("ui.town.campaigns");
-                    for (tab, label) in ["城镇总览", "库存", "日志", "加成", story.as_str()].into_iter().enumerate() {
+                    let has_market = world.resources.encounters.market.is_some();
+                    let width = if has_market { (ui.available_width() - 15.0) / 6.0 } else { 121.0 };
+                    for (tab, label) in ["城镇总览", "库存", "日志", "加成", story.as_str(), "集市"].into_iter()
+                        .take(if has_market { 6 } else { 5 }).enumerate() {
                         let tab = tab as u8;
-                        let response = skin_tab(ui, tex, assets, label, vec2(121.0, 40.0), state.town_tab == tab);
+                        let response = skin_tab(ui, tex, assets, label, vec2(width, 40.0), state.town_tab == tab);
                         if response.clicked() && state.town_tab != tab {
                             state.town_tab = tab;
                             state.journal_day = None;
@@ -78,6 +82,7 @@ pub fn draw_original_town_window(
                             match tab {
                                 0 => overview::draw(ui, tex, assets, world, state, owner, actions),
                                 3 => bonuses::draw(ui, tex, assets, world, owner),
+                                5 => market::draw(ui, tex, assets, world, state, owner, actions),
                                 _ => draw_campaigns(ui, tex, assets, world, owner, actions),
                             }
                         });
@@ -311,6 +316,26 @@ fn draw_campaigns(
             if ui.small_button("定位镜头").clicked() {
                 actions.focus_pos = Some(glam::Vec3::from_array(camp.center));
                 actions.small_click = true;
+            }
+            if !camp.peaceful_truce {
+                ui.menu_button("清剿营地", |ui| {
+                    let mut available = false;
+                    for party in &town.parties {
+                        if !world.citizens.iter().any(|c| c.owner == owner && c.party == Some(party.index) && !c.is_incapacitated()) {
+                            continue;
+                        }
+                        available = true;
+                        if ui.button(&party.name).clicked() {
+                            actions.player_commands.push(PlayerCommand::AttackCamp {
+                                party_idx: party.index, citizen_id: None, camp_id: camp.id, part: None,
+                            });
+                            actions.select_target = Some(crate::ui::SelectedTarget::Party(party.index));
+                            actions.small_click = true;
+                            ui.close_menu();
+                        }
+                    }
+                    if !available { ui.weak("请先将战士编入小队"); }
+                });
             }
         });
     }

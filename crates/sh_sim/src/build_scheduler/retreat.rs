@@ -113,7 +113,7 @@ impl crate::GameWorld {
                 }
             }
         }
-        find_build_path(t, start, goals)
+        find_build_path(self, start, goals)
     }
 }
 

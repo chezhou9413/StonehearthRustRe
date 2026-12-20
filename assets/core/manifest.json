@@ -41,6 +41,7 @@
     "stonehearth/data/rigs/entities/monster/forest/entling/effects/combat_1h_forehand.json": "file(data/effects/entling_attack.json)",
     "stonehearth/data/rigs/entities/monster/forest/entling/effects/combat_1h_backhand.json": "file(data/effects/entling_attack.json)",
     "stonehearth/data/rigs/entities/monster/forest/entling/effects/combat_1h_parry.json": "file(data/effects/entling_attack.json)",
+    "stonehearth/data/horde/particles/death/death_poof.cubemitter.json": "file(data/effects/death_poof.json)",
     "stonehearth/data/horde/particles/titan/corrupt_squid/death/corrupt_squid.explosion_main.rays.cubemitter.json": "file(data/effects/particle_cube.json)",
     "stonehearth/data/horde/particles/titan/corrupt_squid/death/corrupt_squid.explosion_aftermath.rays.cubemitter.json": "file(data/effects/particle_cube.json)",
     "stonehearth/data/constants.json": "file(data/defs/combat.json)",

@@ -5,7 +5,8 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 use glam::IVec3;
 
-use crate::voxel_world::VoxelWorld;
+use crate::nav::TopologyRegions;
+use crate::voxel_world::{CHUNK_SIZE, VoxelWorld};
 
 const MAX_EXPANDED_NODES: usize = 3200;
 const COARSE_STEP: i32 = 8;
@@ -186,21 +187,26 @@ pub fn find_path_to_any(world: &VoxelWorld, start: IVec3, goals: &[IVec3]) -> Op
     })
 }
 
+//派工与送货使用实际连通的分块引导远途搜索，地下站位不投影到地表。
+pub(crate) fn work_path(game: &crate::GameWorld, start: IVec3, goals: &[IVec3]) -> Option<Vec<IVec3>> {
+    SEARCH.with_borrow_mut(|search| search_inside(search, &game.terrain, start, goals, Some(&game.topology), |_| true))
+}
+
 //工位全部高于一步台阶时，从楼面同时沿梯子往回找工人，避免先搜遍楼下的空地。
-pub(crate) fn find_build_path(world: &VoxelWorld, start: IVec3, goals: &[IVec3]) -> Option<Vec<IVec3>> {
+pub(crate) fn find_build_path(game: &crate::GameWorld, start: IVec3, goals: &[IVec3]) -> Option<Vec<IVec3>> {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::find_build_path"));
+    let world = &game.terrain;
     if goals.is_empty() { return None; }
     if goals.iter().any(|p| p.y <= start.y + 1) || !world.is_walkable(start.x, start.y, start.z) {
-        return find_path_to_any(world, start, goals);
+        return work_path(game, start, goals);
     }
     SEARCH.with_borrow_mut(|search| {
         search.reset(world);
         for &p in goals {
             if search.costs(world, p).is_some() { search.visit(p, p, 0, start, start); }
         }
-        if search_open(search, world, (start, start), true, |_, _| true, |_, p| p == start).is_none() {
-            return hierarchical_fallback(search, world, start, goals, false);
-        }
+        search_open(search, world, (start, start), true, Some((&game.topology, start, goals)),
+            |_, _| true, |_, p| p == start)?;
         //反向搜索的前驱就是工人下一步要走的格子，根节点为选中的真实工位。
         let mut path = Vec::new();
         let mut at = start;
@@ -226,7 +232,7 @@ fn hierarchical_fallback(
     let target = goals
         .iter()
         .copied()
-        .filter(|g| (!hostile || !world.is_portal(g.x, g.y, g.z)) && world.is_walkable(g.x, g.y, g.z))
+        .filter(|g| (!hostile || !world.hostile_blocked(*g)) && world.is_walkable(g.x, g.y, g.z))
         .min_by_key(|g| (g.x - start.x).abs() + (g.z - start.z).abs())?;
     let manhattan = (target.x - start.x).abs() + (target.z - start.z).abs();
     if manhattan <= 24 {
@@ -346,17 +352,18 @@ fn hierarchical_fallback(
 
 //普通寻路不限制可行区域。
 fn search_path(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, goals: &[IVec3], hostile: bool) -> Option<Vec<IVec3>> {
-    search_inside(search, world, start, goals, |p| !hostile || !world.is_portal(p.x, p.y, p.z))
+    search_inside(search, world, start, goals, None, |p| !hostile || !world.hostile_blocked(p))
 }
 
 //牧场最多五十格见方，直接在栏内搜索，避免跨界捷径掩盖栏内的绕行路线。
 pub(crate) fn pasture_path(world: &VoxelWorld, start: IVec3, goals: &[IVec3], zone: &crate::PastureZone) -> Option<Vec<IVec3>> {
     if !zone.contains(start) { return None; }
-    SEARCH.with_borrow_mut(|search| search_inside(search, world, start, goals, |p| zone.contains(p)))
+    SEARCH.with_borrow_mut(|search| search_inside(search, world, start, goals, None, |p|
+        zone.contains(p) && !world.pasture_barriers.contains(&p)))
 }
 
 //搜索时同时限制候选目标、中途落脚点和斜向行走需要的两侧空地。
-fn search_inside(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, goals: &[IVec3],
+fn search_inside(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, goals: &[IVec3], topology: Option<&TopologyRegions>,
                  inside: impl Fn(IVec3) -> bool) -> Option<Vec<IVec3>> {
     search.reset(world);
     let mut goal_min = IVec3::splat(i32::MAX);
@@ -371,18 +378,17 @@ fn search_inside(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, goal
     if search.goals.is_empty() {
         return None;
     }
-    search_stands(search, world, start, (goal_min, goal_max), |_, p| inside(p),
+    search_stands(search, world, start, (goal_min, goal_max), topology.map(|t| (t, goals)), |_, p| inside(p),
         |s, cell| s.goals.contains(&cell))
 }
 
-//仓库已经枚举并校验了目标格，复用同一张表和原有远途分层引导。
-pub(crate) fn receiving_path(world: &VoxelWorld, start: IVec3, bounds: (IVec3, IVec3), goals: &[IVec3],
+//改送时复用仓库站位表，远途与原预约使用相同的通路。
+pub(crate) fn receiving_path(game: &crate::GameWorld, start: IVec3, bounds: (IVec3, IVec3), goals: &[IVec3],
     accepts: impl Fn(IVec3) -> bool) -> Option<Vec<IVec3>> {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::receiving_path"));
     SEARCH.with_borrow_mut(|search| {
-        search.reset(world);
-        search_stands(search, world, start, bounds, |_, _| true, |_, p| accepts(p))
-            .or_else(|| hierarchical_fallback(search, world, start, goals, false))
+        search.reset(&game.terrain);
+        search_stands(search, &game.terrain, start, bounds, Some((&game.topology, goals)), |_, _| true, |_, p| accepts(p))
     })
 }
 
@@ -392,7 +398,7 @@ pub(crate) fn path_to_stand(world: &VoxelWorld, start: IVec3, bounds: (IVec3, IV
     let (lo, hi) = bounds;
     SEARCH.with_borrow_mut(|search| {
         search.reset(world);
-        search_stands(search, world, start, bounds, |_, p| !hostile || !world.is_portal(p.x, p.y, p.z), |_, cell| {
+        search_stands(search, world, start, bounds, None, |_, p| !hostile || !world.hostile_blocked(p), |_, cell| {
             cell.cmpge(lo).all() && cell.cmple(hi).all()
                 && (cell != start || world.is_walkable(cell.x, cell.y, cell.z)) && accepts(cell)
         })
@@ -405,7 +411,7 @@ pub(crate) fn nearby_path(world: &VoxelWorld, start: IVec3, allowed_step: impl F
     let extent = IVec3::new(world.size_x(), world.size_y(), world.size_z());
     SEARCH.with_borrow_mut(|search| {
         search.reset(world);
-        search_stands(search, world, start, (IVec3::ZERO, extent), allowed_step, |_, cell| {
+        search_stands(search, world, start, (IVec3::ZERO, extent), None, allowed_step, |_, cell| {
             (cell != start || world.is_walkable(cell.x, cell.y, cell.z)) && accepts(cell)
         })
     })
@@ -413,16 +419,18 @@ pub(crate) fn nearby_path(world: &VoxelWorld, start: IVec3, allowed_step: impl F
 
 //目标包围盒只用于估算剩余路程，经过的格子仍受通行规则和任务区域约束。
 fn search_stands(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, bounds: (IVec3, IVec3),
+                 guide: Option<(&TopologyRegions, &[IVec3])>,
                  allowed_step: impl Fn(IVec3, IVec3) -> bool,
                  arrived: impl Fn(&PathSearch, IVec3) -> bool) -> Option<Vec<IVec3>> {
     search.visit(start, start, 0, bounds.0, bounds.1);
-    let end = search_open(search, world, bounds, false, allowed_step, arrived)?;
+    let end = search_open(search, world, bounds, false, guide.map(|(t, goals)| (t, start, goals)), allowed_step, arrived)?;
     if end == start { return Some(vec![start]); }
     Some(reconstruct_path(&search.reached, start, end))
 }
 
 //两个方向共用通行规则和搜索预算。道路与水域费用始终按工人实际走入的格子计算。
 fn search_open(search: &mut PathSearch, world: &VoxelWorld, bounds: (IVec3, IVec3), reverse: bool,
+               guide: Option<(&TopologyRegions, IVec3, &[IVec3])>,
                allowed_step: impl Fn(IVec3, IVec3) -> bool,
                arrived: impl Fn(&PathSearch, IVec3) -> bool) -> Option<IVec3> {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::search_open"));
@@ -430,6 +438,7 @@ fn search_open(search: &mut PathSearch, world: &VoxelWorld, bounds: (IVec3, IVec
     const ORTHO_DIRS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
     const DIAG_DIRS: [(i32, i32); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
 
+    let mut corridor = None;
     let mut expanded = 0usize;
     while let Some(current) = search.open.pop() {
         if current.g_score > search.reached[&current.pos].0 {
@@ -439,10 +448,14 @@ fn search_open(search: &mut PathSearch, world: &VoxelWorld, bounds: (IVec3, IVec
             sh_assets::profile::count("寻路展开节点", expanded);
             return Some(current.pos);
         }
-        expanded += 1;
-        if expanded > MAX_EXPANDED_NODES {
-            break;
+        //保留已经搜过的前驱和队列，到达常规上限后只在连通路线经过的分块内继续展开。
+        if expanded == MAX_EXPANDED_NODES && corridor.is_none() {
+            let Some((topology, start, goals)) = guide else { break };
+            corridor = topology.corridor(world, start, goals);
+            if corridor.is_none() { break; }
         }
+        if let Some(chunks) = &corridor && !chunks.contains(&(current.pos / CHUNK_SIZE as i32)) { continue; }
+        expanded += 1;
 
         let from = if reverse { search.costs(world, current.pos) } else { None };
         //上下攀爬木梯。

@@ -38,37 +38,48 @@ impl GameWorld {
         for (slot, def) in self.resources.needs.iter().enumerate() {
             let level = self.mod_need_level(who, slot);
             if level <= def.threshold && (level <= def.critical) == urgent {
-                wanted.extend(def.supplies.iter().enumerate().map(|(index, &(kind, _))| (kind, slot, index)));
+                wanted.extend(def.supplies.iter().enumerate().map(|(index, &(kind, _))|
+                    (kind, slot, (std::cmp::Reverse(self.meal_preference(c, kind)), index))));
             }
         }
         let mut best = None;
         work_supplies::visit_sources(self, owner, false, |kind, _| wanted.iter().any(|row| row.0 == kind), |offer| {
             let &(_, slot, supply) = wanted.iter().find(|row| row.0 == offer.kind).unwrap();
             let score = (slot, supply, offer.expiry_order, (offer.cell - start).length_squared(), offer.id());
-            if best.as_ref().is_some_and(|(old, _, _)| *old <= score)
+            if best.as_ref().is_some_and(|(old, _, _, _)| *old <= score)
                 || self.cooldowns.is_cooling(FailureCooldowns::pack_id(8, offer.id()), self.tick_count) { return false; }
             let mut goals = offer.stands(self);
             goals.retain(|p| self.topology.are_connected(start, *p));
-            if !goals.is_empty() { best = Some((score, offer, goals)); }
+            if !goals.is_empty() { best = Some((score, offer.source, offer.kind, goals)); }
             false
         });
-        let Some(((slot, supply, ..), offer, goals)) = best else {
+        for (idx, item, food) in self.table_servings(owner, true) {
+            let Some(&(_, slot, supply)) = wanted.iter().find(|row| row.0 == item) else { continue };
+            let f = &self.furniture[idx];
+            let score = (slot, supply, food.expiry_order(), (f.cell - start).length_squared(), f.id);
+            if best.as_ref().is_some_and(|(old, _, _, _)| *old <= score)
+                || self.cooldowns.is_cooling(FailureCooldowns::pack_id(8, f.id), self.tick_count) { continue; }
+            let mut goals = self.installation_stands(f);
+            goals.retain(|p| self.topology.are_connected(start, *p));
+            if !goals.is_empty() { best = Some((score, Source::Container(f.id, f.quality), item, goals)); }
+        }
+        let Some(((slot, (_, supply), _, _, target), source, item, goals)) = best else {
             self.cooldowns.mark_failed(FailureCooldowns::pack_id(15 + u8::from(urgent), who), self.tick_count);
             return false;
         };
         let Some(path) = self.site_path(start, &goals) else {
-            self.cooldowns.mark_failed(FailureCooldowns::pack_id(8, offer.id()), self.tick_count);
+            self.cooldowns.mark_failed(FailureCooldowns::pack_id(8, target), self.tick_count);
             return false;
         };
         interrupt_citizen_task(self, i, false);
         crate::survival_tasks::drop_held_item_now(self, i);
-        if let Source::Ground(id) = offer.source {
+        if let Source::Ground(id) = source {
             let Some(d) = self.dropped_items.iter_mut().find(|d| d.id == id && d.reserved_by.is_none()) else { return false; };
             d.reserved_by = Some(who);
         }
         self.citizens[i].path = path.into();
         self.citizens[i].task = CitizenTask::ConsumeNeed(ConsumeNeed {
-            slot, supply, item: offer.kind, source: offer.source, elapsed: 0,
+            slot, supply, item, source, elapsed: 0,
         });
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
         true
@@ -120,10 +131,12 @@ impl ConsumeNeed {
             return;
         }
         let restore = def.supplies[self.supply].1;
-        if self.box_pickup().is_none_or(|(box_id, kind, grade)| world.reserved_unit_in_box(&world.citizens[i], box_id, kind, grade))
+        let poured = self.box_pickup().is_some_and(|(v, kind, grade)| world.serve_one(owner, v, kind, grade).is_some());
+        if poured || self.box_pickup().is_none_or(|(box_id, kind, grade)| world.reserved_unit_in_box(&world.citizens[i], box_id, kind, grade))
             && work_supplies::take_unit(world, self.source, self.item, id).is_some() {
-            world.workshop_item_used(owner, self.item);
+            if !poured { world.workshop_item_used(owner, self.item); }
             world.update_need(i, self.slot, restore.into(), Some(self.item));
+            world.finish_taste(i, self.item);
         }
         interrupt_citizen_task(world, i, false);
     }

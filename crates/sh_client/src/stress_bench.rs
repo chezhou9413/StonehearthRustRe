@@ -88,7 +88,7 @@ impl ColonyLiveSnapshot {
                 CitizenTask::Harvest { .. } | CitizenTask::MineWork { .. } | CitizenTask::TrapPatrol { .. } => {
                     s.active_harvest += 1
                 }
-                CitizenTask::AnimalWork(_) | CitizenTask::TendPasture { .. }
+                CitizenTask::AnimalWork(_) | CitizenTask::TendPasture { .. } | CitizenTask::Planter(_) | CitizenTask::Activity(_) | CitizenTask::Alter(_) | CitizenTask::Fertilize(_)
                 | CitizenTask::FarmWork { .. } | CitizenTask::DropHarvest { .. } => s.active_farm += 1,
                 CitizenTask::ModWork { .. } => s.active_mod_work += 1,
                 CitizenTask::BuildWork { .. }
@@ -107,7 +107,7 @@ impl ColonyLiveSnapshot {
                 | CitizenTask::ClericCare { .. } => s.active_care += 1,
                 CitizenTask::Idle
                 | CitizenTask::MoveTo
-                | CitizenTask::Teleport { .. }
+                | CitizenTask::Teleport { .. } | CitizenTask::Dance { .. }
                 | CitizenTask::Celebrate { .. }
                 | CitizenTask::VictoryParty { .. } | CitizenTask::Farewell { .. } | CitizenTask::DepartTown { .. }
                 | CitizenTask::PetChat { .. }

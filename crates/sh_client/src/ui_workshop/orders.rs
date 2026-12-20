@@ -275,9 +275,11 @@ fn detail(
     };
     let mut progress = queue.family(order.id).filter(|o| o.assigned_to.is_some() || o.on_bench())
         .map(|o| match o.unattended_period() {
+            Some(_) if o.seasonal_pause() => "当季停产".to_owned(),
             Some((start, until)) => {
                 let elapsed = world.tick_count.min(until).saturating_sub(start);
-                format!("工位 {:.0}%", elapsed as f32 * 100.0 / (until - start) as f32)
+                format!("工位 {}/{} {:.0}%", o.unattended_stage().unwrap(), recipe.unattended_times.len(),
+                    elapsed as f32 * 100.0 / (until - start) as f32)
             }
             None if !recipe.unattended_times.is_empty() && o.batch_seconds.is_some() =>
                 format!("收尾 {:.0}%", o.progress * 100.0),

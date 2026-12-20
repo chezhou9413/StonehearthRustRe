@@ -25,6 +25,7 @@ pub struct Ruin {
     pub name: String,
     pub rotations: [Piece; 4],
     pub loot: Option<LootTable>,
+    pub guard: Option<crate::vanilla::kingdoms::encounters::Unit>,
 }
 
 //可再生植物保留物种，成品按标记选择实物或已安装的实体。
@@ -34,6 +35,7 @@ pub enum LandmarkSpawn {
     Item(ResourceId),
     Fixture(ResourceId),
     Ruin,
+    NightLight,
     Wolf { sight: f32, health: f32 },
 }
 
@@ -137,13 +139,19 @@ impl LandmarkEntity {
         };
         let uri = entry["loot_bag"].as_str().ok_or_else(|| AssetError::Definition("地标缺少掉落表".into()))?;
         let doc = registry.load_merged_json(vfs, uri)?;
-        if matches!(entry["owner"].as_str(), Some("goblins" | "undead")) {
+        if entry["night_light"] == true {
+            result.choices.push((1, LandmarkSpawn::NightLight));
+            return Ok(result);
+        }
+        let guard = entry.get("guard").map(|v| serde_json::from_value(v.clone()))
+            .transpose().map_err(|e| AssetError::Definition(format!("地标 {uri} 的守卫类型无效，{e}")))?;
+        if guard.is_some() || matches!(entry["owner"].as_str(), Some("goblins" | "undead")) {
             let piece = |i: i32| Piece::from_entity(reader, &doc, uri, [0, 0], i as f32 * std::f32::consts::FRAC_PI_2, true);
             let label = doc["entity_data"]["stonehearth:catalog"]["display_name"].as_str().unwrap_or(uri);
             let loot = doc["components"].get("stonehearth:loot_drops").map(|v| reader.read(uri, v)).transpose()?;
             result.ruin = Some(Box::new(Ruin {
                 name: crate::i18n::resolve_text(label),
-                rotations: [piece(0)?, piece(1)?, piece(2)?, piece(3)?], loot,
+                rotations: [piece(0)?, piece(1)?, piece(2)?, piece(3)?], loot, guard,
             }));
             result.choices.push((1, LandmarkSpawn::Ruin));
             return Ok(result);

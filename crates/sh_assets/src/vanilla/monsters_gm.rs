@@ -11,7 +11,7 @@ use super::treasure::{LootTable, TableReader};
 
 mod creatures;
 mod difficulty;
-pub use creatures::BodyVariants;
+pub use creatures::{BodyVariants, Creatures, SpawnDef, SpawnRig};
 pub use difficulty::MonsterModifiers;
 
 //任务引用可能指向文件或目录，统一解析为怪物索引使用的相对路径。
@@ -22,22 +22,22 @@ pub(super) fn template_key(registry: &ModRegistry, vfs: &ModVfs, uri: &str) -> c
         .map(str::to_owned).ok_or_else(|| crate::error::AssetError::Definition(format!("怪物模板路径无效 {uri} → {file}")))
 }
 
-//怪物出场时按发起遭遇的城镇净值确定的属性。
+//怪物出场时按发起遭遇的城镇净值或军力确定的属性。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ScaledNumber {
     pub base: f32,
     pub increase_by: f32,
-    pub per_net_worth: f32,
+    pub interval: f32,
     pub max_val: f32,
 }
 
 impl ScaledNumber {
-    //净值每跨过一档增加一次，固定属性直接使用基础值。
-    pub fn evaluate(&self, net_worth: u32) -> f32 {
-        if self.per_net_worth <= 0.0 || self.increase_by == 0.0 {
+    //每跨过一档增加一次，固定属性直接使用基础值。
+    pub fn evaluate(&self, score: u32) -> f32 {
+        if self.interval <= 0.0 || self.increase_by == 0.0 {
             return self.base;
         }
-        let steps = (net_worth as f32 / self.per_net_worth).floor();
+        let steps = (score as f32 / self.interval).floor();
         (self.base + steps * self.increase_by).min(self.max_val)
     }
 }
@@ -46,6 +46,7 @@ impl ScaledNumber {
 #[derive(Debug, Clone)]
 pub struct MonsterTuningDef {
     pub key: String,
+    pub population: String,
     pub display_name: String,
     pub max_health: ScaledNumber,
     pub muscle: ScaledNumber,
@@ -56,6 +57,7 @@ pub struct MonsterTuningDef {
     pub difficulty: [MonsterModifiers; 3],
     pub speed: f32,
     pub armor: f32,
+    pub military: Option<(ScaledNumber, ScaledNumber)>,
     pub armor_multiplier: f32,
     pub scale: Option<f32>,
     pub moves: super::enemy_moves::EnemyMoves,
@@ -69,6 +71,7 @@ pub struct ShopOfferRule {
     pub price_multiplier: f32,
     pub min_qty: u32,
     pub max_qty: u32,
+    pub fine_percent: Option<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +115,9 @@ pub struct GmCampaignDef {
 pub struct MonstersAndGmCatalog {
     pub monsters: HashMap<String, MonsterTuningDef>,
     pub body_variants: HashMap<String, BodyVariants>,
+    pub spawn_models: HashMap<String, Vec<String>>,
+    pub spawn_outfits: HashMap<String, Vec<String>>,
+    pub spawn_rigs: HashMap<String, SpawnRig>,
     pub shops: Vec<ShopEncounterDef>,
     pub campaigns: Vec<GmCampaignDef>,
     pub raids: [Option<super::raids::AmbientRaids>; 2],
@@ -122,7 +128,7 @@ impl MonstersAndGmCatalog {
     pub(super) fn load(reader: &TableReader<'_>, materials: &MaterialRegistry) -> crate::error::Result<Self> {
         let (vfs, registry, resources) = (reader.vfs, reader.registry, reader.resources);
         let mut out = Self::default();
-        let creatures: creatures::Creatures = registry.definition(vfs, "sh_core:creature_combat")?;
+        let creatures = &resources.creatures;
         out.load_monsters(reader, &creatures.templates)?;
         creatures.load_entities(reader, &mut out)?;
         for template in creatures.templates.keys() {
@@ -149,30 +155,43 @@ impl MonstersAndGmCatalog {
             difficulty::Difficulty::load(vfs, registry, "hard")?,
         ];
         let files = vfs.list_files("stonehearth", "data/monster_tuning", "json");
-        for path in files {
-            let doc = registry.load_merged_json(vfs, &path)?;
+        let extra = reader.resources.creatures.spawns.iter().map(|(uri, def)| (def.tuning.as_str(), Some(uri.as_str())));
+        for (path, spawn) in files.iter().map(|p| (p.as_str(), None)).chain(extra) {
+            let doc = registry.load_merged_json(vfs, path)?;
+            if let Some(uri) = spawn && (doc["type"] != "monster_tuning" || !doc["attributes"].is_object()) {
+                return Err(crate::error::AssetError::Definition(format!("{uri} 的怪物调校 {path} 无效")));
+            }
             if doc.get("type").and_then(|v| v.as_str()) != Some("monster_tuning") {
                 continue;
             }
             let Some(attrs) = doc.get("attributes") else {
                 continue;
             };
-            let key = path
+            let key = spawn.unwrap_or_else(|| path
                 .strip_prefix("stonehearth/data/monster_tuning/")
-                .unwrap_or(&path)
-                .trim_end_matches(".json")
+                .unwrap_or(path)
+                .trim_end_matches(".json"))
                 .to_string();
-            let display_name = doc
-                .pointer("/unit_info/display_name")
+            let body = spawn.map(|uri| registry.load_merged_json(vfs, uri)).transpose()?;
+            let display_name = body.as_ref().and_then(|v| v.pointer("/entity_data/stonehearth:catalog/display_name"))
+                .or_else(|| doc.pointer("/unit_info/display_name"))
                 .and_then(|v| v.as_str())
                 .map(resolve_text)
                 .unwrap_or_else(|| key.rsplit('/').next().unwrap_or(&key).to_string());
 
-            let max_health = parse_scaled(attrs.get("max_health"), 100.0);
-            let muscle = parse_scaled(attrs.get("muscle"), 10.0);
-            let exp_reward = parse_scaled(attrs.get("exp_reward"), 0.0);
+            //同一批现场敌人的属性只选一种计分方式，避免把军力按净值放大。
+            let scaled_by = |field: &str| attrs.as_object().is_some_and(|map| map.values().any(|v| v.get(field).is_some()));
+            let by_army = spawn.is_some() && scaled_by("military_strength_effect");
+            if by_army && scaled_by("net_worth_effect") {
+                return Err(crate::error::AssetError::Definition(format!("{key} 不能同时按净值和军力成长")));
+            }
+            let scaled = |id, base| parse_scaled(attrs.get(id), base, by_army);
+            let military = by_army.then(|| (scaled("menace", 10.0), scaled("additive_armor_modifier", 0.0)));
+            let max_health = scaled("max_health", 100.0);
+            let muscle = scaled("muscle", 10.0);
+            let exp_reward = scaled("exp_reward", 0.0);
             let menace = attrs.get("menace").and_then(|v| v.as_f64()).unwrap_or(10.0) as f32;
-            let courage = parse_scaled(attrs.get("courage"), 100.0);
+            let courage = scaled("courage", 100.0);
             let target_armor = attrs.get("multiplicative_target_armor_modifier").map(|v| {
                 v.as_f64().map(|n| n as f32).filter(|n| n.is_finite() && *n >= 0.0)
                     .ok_or_else(|| crate::error::AssetError::Definition(format!("{key} 的目标护甲倍率无效")))
@@ -184,16 +203,23 @@ impl MonstersAndGmCatalog {
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0) as f32;
             let armor_multiplier = attrs["multiplicative_armor_modifier"].as_f64().unwrap_or(1.0) as f32;
-            let scale = doc["scale"].as_f64().map(|n| n as f32);
+            let scale = doc["scale"].as_f64().or_else(|| body.as_ref()?["components"]["render_info"]["scale"].as_f64()).map(|n| n as f32);
             //战役和普通战斗都要保留空奖、分组、次数与嵌套战利品袋。
-            let loot_drops = doc.get("loot_drops").map(|table| reader.read(&path, table)).transpose()?;
+            let loot_drops = doc.get("loot_drops").or_else(|| body.as_ref()?["components"].get("stonehearth:loot_drops"))
+                .map(|table| reader.read(path, table)).transpose()?;
 
-            let entity = rigs.get(&key).map(String::as_str);
+            let entity = spawn.or_else(|| rigs.get(&key).map(String::as_str));
             let moves = super::enemy_moves::EnemyMoves::read(vfs, registry, &key, &doc, entity)
                 .map_err(|err| crate::error::AssetError::Definition(format!("怪物模板 {key} 的动作定义无效，{err}")))?;
+            if let (Some(uri), Some(body)) = (spawn, body.as_ref())
+                && reader.resources.creatures.spawns[uri].entity_model {
+                self.read_spawn_model(reader, uri, body, moves.rig_table.as_deref())?;
+            }
             self.monsters.insert(
                 key.clone(),
                 MonsterTuningDef {
+                    population: doc["sh_core:population"].as_str().or_else(|| key.split_once('/').map(|(name, _)| name))
+                        .unwrap_or_default().to_owned(),
                     key,
                     display_name,
                     max_health,
@@ -203,6 +229,7 @@ impl MonstersAndGmCatalog {
                     courage,
                     target_armor,
                     difficulty,
+                    military,
                     speed,
                     armor,
                     armor_multiplier,
@@ -320,12 +347,12 @@ impl MonstersAndGmCatalog {
     }
 }
 
-pub(super) fn parse_scaled(val: Option<&Value>, default_base: f32) -> ScaledNumber {
+fn parse_scaled(val: Option<&Value>, default_base: f32, by_army: bool) -> ScaledNumber {
     let Some(v) = val else {
         return ScaledNumber {
             base: default_base,
             increase_by: 0.0,
-            per_net_worth: 0.0,
+            interval: 0.0,
             max_val: default_base,
         };
     };
@@ -334,30 +361,25 @@ pub(super) fn parse_scaled(val: Option<&Value>, default_base: f32) -> ScaledNumb
         return ScaledNumber {
             base: f,
             increase_by: 0.0,
-            per_net_worth: 0.0,
+            interval: 0.0,
             max_val: f,
         };
     }
     let base = v.get("base").and_then(|x| x.as_f64()).unwrap_or(default_base as f64) as f32;
-    let increase_by = v
-        .pointer("/net_worth_effect/increase_by")
-        .and_then(|x| x.as_f64())
-        .unwrap_or(0.0) as f32;
-    let per_net_worth = v
-        .pointer("/net_worth_effect/per")
-        .and_then(|x| x.as_f64())
-        .unwrap_or(0.0) as f32;
+    let steps = &v[if by_army { "military_strength_effect" } else { "net_worth_effect" }];
+    let increase_by = steps["increase_by"].as_f64().unwrap_or(0.0) as f32;
+    let interval = steps["per"].as_f64().unwrap_or(0.0) as f32;
     let max_val = v.get("max").and_then(|x| x.as_f64()).unwrap_or(base as f64) as f32;
     ScaledNumber {
         base,
         increase_by,
-        per_net_worth,
+        interval,
         max_val,
     }
 }
 
 //逐项对照可售目录，预先解析每条货单的匹配列表，来访时只掷库存和品质。
-fn parse_shop_encounter(
+pub(crate) fn parse_shop_encounter(
     campaign: &str,
     key: &str,
     doc: &Value,
@@ -405,6 +427,7 @@ fn parse_shop_encounter(
                 price_multiplier: e["price_multiplier"].as_f64().unwrap_or(overall) as f32,
                 min_qty,
                 max_qty: max_qty.max(min_qty),
+                fine_percent: None,
             });
         }
     }

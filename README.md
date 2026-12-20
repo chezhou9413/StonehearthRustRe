@@ -10,21 +10,21 @@ An unofficial Rust reimplementation for Windows x64. Building requires no game d
 
 ## 参加试玩
 
-**[下载最新版 Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [反馈问题](https://github.com/chezhou9413/StonehearthRustRe/issues)
+**[下载最新版安装包和模组](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [玩家安装指南](docs/Install-zh-CN.md) · [反馈问题](https://github.com/chezhou9413/StonehearthRustRe/issues)
 
-在发布页的「Assets」下选择文件名以 `win64-Setup.exe` 结尾的安装包。首次试玩请新建地图，旧开发版存档与本次首测不兼容。
+在发布页的「Assets」下选择以 `win64-Setup.exe` 结尾的 Windows x64 安装包。ACE 社区扩展、自定义地图和沼泽哥布林可按需下载，三个模组均为 0.1.0。请先更新游戏，再将所选 ZIP 解压到试玩版的 `mods` 目录。
 
 1. 准备 Windows x64 和本机安装的 Stonehearth，运行试玩版安装包。向导中先选择含有 `mods/stonehearth.smod` 的原版目录，再单独选择试玩版安装目录。
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 反馈问题时附上主菜单左下角的版本号、复现步骤和截图。出现闪退时，请在再次启动前保存安装目录里的 `logs/Player.log`。分享日志前先移除私人信息。性能问题可附上同一次采集的 `profile-*.json` 和 `profile-*.jsonl`。
 
-### 试玩版 0.1.3 · 联机、施工与居民生活
+### 试玩版 0.1.6 · 联机开局和模组扩展
 
-拉远镜头后，炉民走路、跑步和搬运的动作仍逐帧插值，装备和手持物跟随同一时刻的姿势。
+房主可以选择和平、普通或困难模式。建图时沿用确认的队伍和难度，开局名册、居民列表与个人档案按相同顺序显示特质。联机时优先回传队伍指令和工单结果，减少客机等待。
 
-联机开局可以分别选择队伍和物资。指令图标按玩家着色，点击可查看发令者。交易窗口分开显示库存和报价，敌袭通知显示波次和怪物头像。房主、独立服务端和客机请一起更新。
+减少居民反复拾放物资的情况，调整水流和战斗烟雾。打开「设置 → 玩法 → 精简通知」后，宝箱、职业升级和低生命值等消息只保留在公告列表，敌袭、倒地求救和需要答复的消息仍会提醒。
 
-工人优先逐层施工，减少重复领料。空闲居民会分散活动、围炉休息和交谈。窗帘可以挂在窗框两面。矿坑接通后，工人会继续收取矿石，失去脚下支撑的动物会落到坑底。
+模组管理器支持显示完整版本号。联机时请让房主、客机和独立服务端使用同一批安装包、模组文件和加载顺序。三个模组的下载链接和启用步骤见[玩家安装指南](docs/Install-zh-CN.md)。
 
 ### 大型城镇性能优化
 
@@ -63,8 +63,10 @@ pwsh -File .\scripts\build.ps1
 ### 联机
 
 ```powershell
-.\sh_server.exe --port 27550 --max-players 8
+.\sh_server.exe --port 27550 --max-players 8 --difficulty normal
 ```
+
+房主新建房间时可以选择和平、普通或困难，全员共用同一难度。独立服务端的 `--difficulty` 依次对应 `peaceful`、`normal`、`hard`，默认普通。已有城镇开放联机时沿用该世界的难度。客机在线时房主打开菜单会继续游戏，需要暂停时请使用速度栏。
 
 在客户端的「多人联机」中分别填写域名或 IP 和端口，也可直接粘贴 `play.example.com:27550` 或 `127.0.0.1:27550`。内网穿透使用 TCP，加入方填写穿透服务提供的公网域名和公网端口。各端应使用同一提交构建的程序、相同的原版资源、模组 DLL 和加载顺序。更新后无法加载旧存档时请保留备份并新建地图。
 

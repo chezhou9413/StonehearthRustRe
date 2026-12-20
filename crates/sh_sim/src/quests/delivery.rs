@@ -49,6 +49,11 @@ impl GameWorld {
             Need::Fiber(_) => self.resources.get(item).category == ResourceCategory::Fiber,
             Need::Vegetables(_) => self.is_vegetable_basket(item),
             Need::Food(_) => self.resources.get(item).category == ResourceCategory::Food,
+            Need::OneOf(ids) | Need::StockGroup { items: ids, .. } => ids.contains(&item),
+            Need::PreparedFood(_) => {
+                use sh_assets::vanilla::MaterialMask;
+                self.resources.get(item).meta.material_mask.intersects(MaterialMask(MaterialMask::PREPARED_FOOD))
+            }
             _ => false,
         }
     }
@@ -105,11 +110,14 @@ impl GameWorld {
             }
             //蔬菜的范围比通用食物窄，按范围由小到大安排，显示仍保留定义中的次序。
             let mut groups = used.filter(|(_, r)| !matches!(r.kind, Need::CraftedItem { .. } | Need::Gold(_))).collect::<Vec<_>>();
-            groups.sort_by_key(|(_, r)| matches!(r.kind, Need::Food(_)));
+            groups.sort_by_key(|(_, r)| match r.kind { Need::OneOf(_) => 0, Need::Food(_) => 2, _ => 1 });
             for (i, r) in groups {
                 let mut required = match r.kind {
                     Need::Wood(n) | Need::Stone(n) | Need::Clay(n) | Need::Fiber(n) | Need::Vegetables(n) => n,
                     Need::Food(n) => n.div_ceil(4),
+                    Need::OneOf(_) => 1,
+                    Need::StockGroup { count, .. } => count,
+                    Need::PreparedFood(n) => n,
                     _ => continue,
                 };
                 let mut available = 0u32;
@@ -129,7 +137,8 @@ impl GameWorld {
         plan.rows = needs.iter().zip(remaining).map(|(r, available)| {
             self.evaluate_quest_requirement(owner, &quest.objective, r, available)
         }).collect();
-        plan.ready = eligible && plan.rows.iter().all(|row| row.met);
+        plan.ready = eligible && !self.awaiting_buyer(owner, quest.id) && plan.rows.iter().all(|row| row.met)
+            && !(self.resources.encounters.quests.get(&quest.tag).is_some_and(|d| d.recruit) && self.population_full(owner));
         plan
     }
 

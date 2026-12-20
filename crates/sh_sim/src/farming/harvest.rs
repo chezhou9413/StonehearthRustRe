@@ -3,13 +3,12 @@ use glam::{IVec3, Vec3};
 use super::{FarmPlotState, dispatch, work};
 use crate::ai::JobCapabilities;
 use crate::nav::FailureCooldowns;
-use crate::pathfinder::{find_path, find_path_to_any};
+use crate::pathfinder::{find_path, work_path};
 use crate::scheduler::{drop_cells, fresh_food, place_owned_resource};
-use crate::storage::ItemQuality;
 use crate::work_supplies::placement;
 use crate::{AnimState, CitizenTask, GameWorld, ResourceId, SimEvent};
 
-//增产专长从第二株开始生效，整轮采收使用同一增量。
+//固定增产按旧有单株计数，比例增产在采收时按该株定义单独结算。
 pub(crate) fn increment(world: &GameWorld, i: usize) -> u16 {
     let c = &world.citizens[i];
     let rules = &world.resources.farming;
@@ -25,9 +24,11 @@ pub(super) fn gather(world: &mut GameWorld, i: usize, plot_idx: usize, increment
         _ => return,
     };
     let state = plot.state;
+    let (quality, giant) = (plot.quality, plot.giant_scale != 1.0);
     let next = world.after_harvest(plot_idx, crop);
     world.crop_growth.replace(plot_idx, state, next);
     world.farm_plots[plot_idx].state = next;
+    if !matches!(next, FarmPlotState::Renewing { .. }) { world.farm_plots[plot_idx].fertilizer = None; }
     world.farm_requests[owner as usize] = true;
     let crops = world.crops.clone();
     let def = crops.get(crop);
@@ -35,34 +36,62 @@ pub(super) fn gather(world: &mut GameWorld, i: usize, plot_idx: usize, increment
     //每株都触发园艺爱好，清理枯株没有产物也不发新篮经验。
     crate::world_gameplay::traits::plant_contact(world, i);
     if matches!(state, FarmPlotState::Withered { .. }) { return; }
+    if !world.resources.titles.harvest.is_empty() {
+        let resources = world.resources.clone();
+        if let Some(stat) = resources.titles.harvest.get(&def.uri) { world.record_stat(i, stat, 1); }
+    }
     let kind = def.drop_resource;
+    //巨型作物的额外满篮和特殊物品单独落地，普通采收量仍按职业专长装篮。
+    if let Some(g) = def.giant.as_ref().filter(|_| giant) {
+        let mut yields = Vec::new();
+        for &(item, count) in &g.products {
+            yields.extend(std::iter::repeat_n((item, quality), count as usize));
+        }
+        yields.extend(std::iter::repeat_n((kind, quality), g.count as usize));
+        world.drop_gathered_items(owner, cell, yields);
+        if !g.harvest_basket {
+            world.award_crop_xp(i, crop);
+            world.events.push(SimEvent::FarmCropHarvested { pos, crop, owner, citizen_id: world.citizens[i].id });
+            return;
+        }
+    }
     let first = world.citizens[i].carrying.is_none();
     if first {
         let food = fresh_food(world, kind);
         let c = &mut world.citizens[i];
         c.carrying = Some(kind);
-        c.carrying_quality = ItemQuality::Normal;
+        c.carrying_quality = quality;
         c.carrying_maker = None;
         c.carrying_component = None;
         c.carrying_voxels = 0;
         c.carrying_food = food;
         world.award_crop_xp(i, crop);
+    } else {
+        //同一篮始终保留其中最高的品质，后续普通作物不会降低施肥成果。
+        let c = &mut world.citizens[i];
+        c.carrying_quality = c.carrying_quality.max(quality);
     }
-    let spec = world.resources.get(kind).meta.food.as_ref();
-    world.citizens[i].carrying_food.add_harvest(if first { 1 } else { increment }, spec);
+    let base = def.stacks_per_harvest;
+    let extra = world.job_benefits(&world.citizens[i]).harvest_extra;
+    let count = if extra > 0.0 {
+        let low = f32::from(base) - 0.999;
+        (low + world.next_rand_f32() * (f32::from(base) * extra + 0.999)).ceil() as u16
+    } else if first { base } else { base.saturating_mul(increment) };
+    let meta = &world.resources.get(kind).meta;
+    let room = meta.max_stacks.saturating_sub(world.citizens[i].carrying_food.harvest_stacks);
+    world.citizens[i].carrying_food.add_harvest(count.min(room), meta.food.as_ref());
     world.events.push(SimEvent::FarmCropHarvested { pos, crop, owner, citizen_id: world.citizens[i].id });
 }
 
-//在下一次追加将达到或超过容量时停手。没有堆叠组件的树苗一次只取一株。
+//下一次追加将超过容量时停手。没有堆叠组件的树苗一次只取一株。
 pub(super) fn cannot_add(world: &GameWorld, i: usize, increment: u16) -> bool {
     let c = &world.citizens[i];
     c.carrying.is_some_and(|kind| {
-        c.carrying_quality != ItemQuality::Normal
-            || c.carrying_maker.is_some()
+        c.carrying_maker.is_some()
             || c.carrying_voxels > 0
             || c.carrying_food.harvest_stacks == 0
-            || c.carrying_food.harvest_stacks.saturating_add(increment)
-                >= world.resources.get(kind).meta.max_stacks
+            || u32::from(c.carrying_food.harvest_stacks) + u32::from(increment)
+                > u32::from(world.resources.get(kind).meta.max_stacks)
     })
 }
 
@@ -83,7 +112,7 @@ fn another_field(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool {
         return work::begin(world, i, idx, kind, amount, Vec::new());
     }
     *budget -= 1;
-    let Some(path) = find_path_to_any(&world.terrain, start, &goals) else {
+    let Some(path) = work_path(world, start, &goals) else {
         let cell = world.farm_plots[idx].cell;
         world.cooldowns.mark_failed(FailureCooldowns::pack_cell(3, cell), world.tick_count);
         return false;

@@ -10,6 +10,8 @@ use super::ParticleSystem;
 pub(super) enum CitizenEffect {
     Beard,
     Furious,
+    Guest(u16),
+    Summon(usize),
     Burning,
     Weapon(sh_sim::ResourceId),
     Teleport,
@@ -35,6 +37,7 @@ pub(super) enum CitizenEffect {
     Expression(sh_sim::AnimState),
     Cast(usize),
     GeomancerWork(usize),
+    Craft { action: usize, group: usize, cycle: u32 },
     Hammer { smith: bool, cycle: u32 },
 }
 
@@ -57,7 +60,7 @@ impl ParticleSystem {
         let anchors = &mut self.citizen_anchors;
         let mut bind = |id: u32, kind: CitizenEffect, bone: Mat4, elapsed: f32| {
             let batch = match kind {
-                CitizenEffect::Hammer { .. } | CitizenEffect::GeomancerWork(_) => motion.craft_batch(id),
+                CitizenEffect::Hammer { .. } | CitizenEffect::GeomancerWork(_) | CitizenEffect::Craft { .. } => motion.craft_batch(id),
                 _ => None,
             };
             let fresh = anchors.get(&(id, kind)).is_none_or(|old| {
@@ -66,6 +69,15 @@ impl ParticleSystem {
             anchors.insert((id, kind), Anchor { bone, elapsed, batch, fresh, seen: true });
         };
         for c in citizens {
+            //访客状态的循环粒子跟随居民脚底，状态结束后停止发射。
+            if !self.effects.guest_effects.is_empty() {
+                for (id, _, _) in c.buffs.guest_effects(&world.resources) {
+                    if self.effects.guest_effects.contains_key(&id) {
+                        let pose = motion.sample(c.id, Pose::citizen(c));
+                        bind(c.id, CitizenEffect::Guest(id), Mat4::from_translation(pose.pos), 0.0);
+                    }
+                }
+            }
             let furious = c.buffs.furious_elapsed(&world.resources);
             if matches!(c.task, sh_sim::CitizenTask::Teleport { .. }) {
                 bind(c.id, CitizenEffect::Teleport, Mat4::from_translation(c.pos), c.anim_time);
@@ -98,7 +110,7 @@ impl ParticleSystem {
                 self.effects.held_effects.contains_key(&item.resource)
                     && models.equipment_mesh(&item.equipped_qb, 0).is_some()
             });
-            if weapon.is_none() && !block && !hammer && !geomancer && !casting && !healing && furious.is_none() && !expression
+            if weapon.is_none() && !block && !working && !casting && !healing && furious.is_none() && !expression
                 && !c.has_trait_uri("stonehearth:traits:magnificent_beard") { continue; }
             let key = CitizenVisualKey::from_citizen(world, c);
             let rig = CitizenRigKind::for_model(key);
@@ -131,7 +143,20 @@ impl ParticleSystem {
                 if let Some(elapsed) = furious { bind(c.id, CitizenEffect::Furious, head, elapsed); }
             }
             if key.epic_beard { bind(c.id, CitizenEffect::Beard, sample("head"), 0.0); }
-            if hammer {
+            if let Some(action) = models.crafts.index(motion.craft_recipe(c.id), rig) {
+                let groups = &self.effects.craft[action];
+                if !groups.is_empty() {
+                    let clip = models.crafts.entries[action].as_ref();
+                    let age = crate::motion::craft_age(c, pose.anim_time);
+                    let (cycle, phase) = clip.cycle(rig == CitizenRigKind::HumanFemale, age);
+                    let local = models.citizen_bones(rig, &pose, None, Some((clip, age)));
+                    for (group, (bone, _)) in groups.iter().enumerate() {
+                        let mat = bone.as_ref().map_or(entity, |bone| entity * local(bone));
+                        let (_, rotation, pos) = mat.to_scale_rotation_translation();
+                        bind(c.id, CitizenEffect::Craft { action, group, cycle }, Mat4::from_rotation_translation(rotation, pos), phase);
+                    }
+                }
+            } else if hammer {
                 //普通锤击的尘土落在人物前方，锻造火花跟随主手，每轮动作只开一组发射器。
                 let smith = c.held_tool == Some(sh_sim::HeldTool::BlacksmithHammer);
                 let period = models.hammer_period(rig);
@@ -215,7 +240,7 @@ impl ParticleSystem {
             if let Some(kind) = ground {
                 bind(m.id, kind, base * facing, pose.anim_time);
             } else if (pose.anim_state == sh_sim::AnimState::ShieldBlock || corrupt || flame || healing || breath.is_some())
-                && let Some(model) = models.rigged_creature(m.kind.qb_path_for_biome(world.biome))
+                && let Some(model) = models.rigged_creature(world.hostile_model(m))
                 && let Some(clip) = model.melee.get(&pose.anim_state)
             {
                 let root = base * Mat4::from_scale(Vec3::splat(world.hostile_scale(m)));
@@ -244,6 +269,14 @@ impl ParticleSystem {
                     let backhand = pose.anim_state == sh_sim::AnimState::MeleeBackhand;
                     bind(m.id, CitizenEffect::EntlingMageAttack { backhand }, sample("head"), pose.anim_time);
                 }
+            }
+        }
+        //召唤物在同一个挂点播放入场粒子和持续的灵光。
+        if !self.effects.summons.is_empty() {
+            for w in &world.wild_critters {
+                let Some((slot, elapsed)) = w.summon_effect(world) else { continue };
+                let pose = motion.sample(w.id, Pose::moving(w.pos, w.yaw, w.anim_time, w.moving));
+                bind(w.id, CitizenEffect::Summon(slot), Mat4::from_translation(pose.pos), elapsed);
             }
         }
         //灼烧跟随受影响的实体。状态结束或实体离场时，粒子与灯光一起脱离。
@@ -281,6 +314,8 @@ impl ParticleSystem {
                 CitizenEffect::Expression(action) => &self.effects.expressions[&action],
                 CitizenEffect::Beard => &self.effects.beard,
                 CitizenEffect::Furious => &self.effects.furious,
+                CitizenEffect::Guest(index) => &self.effects.guest_effects[&index],
+                CitizenEffect::Summon(slot) => &self.effects.summons[&slot],
                 CitizenEffect::Burning => &self.effects.burning,
                 CitizenEffect::Weapon(resource) => &self.effects.held_effects[&resource],
                 CitizenEffect::Teleport => &self.effects.teleport,
@@ -301,6 +336,7 @@ impl ParticleSystem {
                 CitizenEffect::TentacleHold => &self.effects.tentacle_hold,
                 CitizenEffect::Cast(i) => &self.effects.cast[i],
                 CitizenEffect::GeomancerWork(i) => &self.effects.geomancer_work[i],
+                CitizenEffect::Craft { action, group, .. } => &self.effects.craft[action][group].1,
                 CitizenEffect::Hammer { smith, .. } => &self.effects.hammer[usize::from(smith)],
             };
             if anchor.fresh {

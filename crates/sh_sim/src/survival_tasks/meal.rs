@@ -66,7 +66,8 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
         if spec.satisfaction <= 0.0 { return; }
         let quality = food_rating(c, meta.material_mask, spec.quality_tier);
         //同一柜或地块只有一组取餐格，只让其中最合口味的餐食参与后续排序。
-        let rank = (std::cmp::Reverse(quality), food.meal_order(spec), (cell - start).length_squared(), sequence);
+        let preference = if quality == 0 { -1 } else { world.meal_preference(c, kind) };
+        let rank = (std::cmp::Reverse((preference, quality)), food.meal_order(spec), (cell - start).length_squared(), sequence);
         sequence += 1;
         let key = (cell, container.map(|(idx, _)| idx));
         let candidate = (rank, cell, ground, container, kind);
@@ -82,6 +83,10 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
     for lot in world.free_box_meals(owner) {
         let f = &world.furniture[lot.furniture];
         consider(f.cell, lot.kind, lot.meal_food(world), None, Some((lot.furniture, lot.quality)));
+    }
+    for (idx, kind, food) in world.table_servings(owner, false) {
+        let f = &world.furniture[idx];
+        consider(f.cell, kind, food, None, Some((idx, f.quality)));
     }
     //评分相同时用原始顺序决定先后，结果与散列表遍历顺序无关。
     let mut candidates: Vec<_> = sources.into_values().collect();
@@ -207,7 +212,8 @@ pub(crate) fn take_physical_portion(
 //分出单份或拿到直接食用的物品后，按实际就餐姿势选择动作和热量。
 pub(super) fn begin_dining(world: &mut GameWorld, i: usize, kind: ResourceId, item_quality: ItemQuality) {
     let spec = world.resources.get(kind).meta.food.as_ref().unwrap();
-    let food_quality = food_rating(&world.citizens[i], spec.diet, spec.quality_tier);
+    let food_quality = if world.meal_preference(&world.citizens[i], kind) < 0 { 0 }
+        else { food_rating(&world.citizens[i], spec.diet, spec.quality_tier) };
     let (satisfaction, chair_satisfaction) = (spec.satisfaction, spec.chair_satisfaction);
     world.ledger.mark_dirty();
     world.rev_world_state = world.rev_world_state.wrapping_add(1);

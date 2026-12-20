@@ -1,5 +1,6 @@
 mod access;
 mod demand;
+mod gathering;
 mod work;
 pub use access::HarvestBlock;
 pub(crate) use demand::{HarvestChoices, HarvestDemand};
@@ -226,8 +227,11 @@ impl GameWorld {
             scale,
             durability: kind.durability_in(&self.resources, self.biome),
             renewal_period: self.renewal_period(kind),
+            quality: crate::storage::ItemQuality::Normal,
+            pollinated_until: 0,
             depleted: false,
             regrow_timer: 0.0,
+            spread: None,
             planted_by: None,
             harvest_owner: None,
             uproot: false,
@@ -267,11 +271,14 @@ impl GameWorld {
     pub(crate) fn finish_harvest_removals(&mut self, ids: &BTreeSet<u32>) {
         if ids.is_empty() { return; }
         self.growing_saplings.retain(|s| !ids.contains(&s.id));
+        for t in &mut self.towns { t.story.gm.alterations.retain(|id, _| !ids.contains(id)); }
         self.spatial.layout.nodes += 1;
         for &id in ids {
             let index = &mut self.harvest_index;
             let i = index.ids.get(id).expect("待清除的采集点应存在");
             let node = index.ids.swap_remove_at(&mut self.harvest_nodes, i, |n| n.id);
+            self.wildlife.roe.remove(&id);
+            self.wildlife.hives.remove(&id);
             self.spatial.harvest_nodes.remove(id as usize, node.cell.x, node.cell.z);
             index.marked.remove(&id);
             index.regrowing.remove(&id);

@@ -170,6 +170,11 @@ impl GameWorld {
                 else { "等不到援军了。我已无力守护宝库，族人最后的希望也随之熄灭……" }, &["很抱歉……"]),
             Guard | Fading => unreachable!(),
         };
+        let message = match (page, self.kingdom_profile(owner).and_then(|k| k.dragon_dialogue.as_ref())) {
+            (Years, Some(lines)) => lines[0].as_str(),
+            (Hatch, Some(lines)) => lines[1].as_str(),
+            _ => message,
+        };
         let (speaker, portrait) = if matches!(page, Plea | Failed) { ("幽灵般的声音", GHOST) } else { ("弗洛克斯·冰龙", FLOX) };
         let focus = if page == Hatch { guard.egg } else { guard.king };
         guard.page = page;

@@ -22,6 +22,32 @@ fn settlement(count: usize) -> GameWorld {
     world
 }
 
+//台地上的成组出水石应形成落水，出水口饱和后不能继续垒高水面。
+#[test]
+#[ignore = "需要本地媒体包和已构建的 sh_core.dll"]
+fn waterfall_stones() {
+    use crate::hydrology::{WATER_TICK, get_mass, step_water_hydrology};
+    let mut world = settlement(0);
+    let ground = world.terrain.surface_y(10, 10).unwrap() + 1;
+    let outlet = ground + 3;
+    for x in 10..17 {
+        for z in 10..12 {
+            for y in ground..outlet {
+                world.set_terrain_voxel(IVec3::new(x, y, z), VoxelMaterial::Rock1);
+            }
+            world.dev_instant_place_furniture(0, "stonehearth:manipulation:wet_stone".into(),
+                IVec3::new(x, outlet, z), 0.0, true);
+        }
+    }
+    let mut downstream = false;
+    for _ in 0..200 {
+        step_water_hydrology(&mut world, WATER_TICK);
+        downstream |= get_mass(&world, IVec3::new(12, ground, 9)) > 0;
+        assert!(world.voxel_diffs.iter().all(|(p, mat)| p.y <= outlet || !mat.is_water()));
+    }
+    assert!(downstream, "台地下方没有水流");
+}
+
 //多个职业应能在点火后各自落座，并在同一火塘旁完成交谈。
 #[test]
 #[ignore = "需要本地媒体包和已构建的 sh_core.dll"]

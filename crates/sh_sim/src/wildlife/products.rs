@@ -35,6 +35,8 @@ impl WildCritter {
             CritterKind::TownOstrich(_) if self.growth_left > 0.0 => animals.ostrich_family.young_speed,
             CritterKind::TownOstrich(_) => animals.ostrich.speed,
             CritterKind::ShopPet(..) | CritterKind::CopperWhelp => return self.pet_move_speed(resources),
+            CritterKind::Aquatic { species, fry, .. } =>
+                f32::from(resources.activities.aquatic[species as usize].stages[fry as usize].speed),
             kind => kind.hunt_species(animals).expect("野生物种缺少移动属性").speed,
         };
         speed * crate::animal_work::SPEED_UNIT * self.hunt.as_ref().map_or(1.0, |s| s.buffs.move_speed_mult(resources))
@@ -55,7 +57,7 @@ impl GameWorld {
 
     //屠宰和剪毛各产生一件主产物，附加产物按一次作业抽取。
     pub(crate) fn collect_animal_product(&mut self, owner: u8, cell: IVec3, product: &Product) {
-        self.drop_animal_products(owner, cell, product.item, 1);
+        self.drop_animal_product(owner, cell, product.item, crate::storage::ItemQuality::Normal);
         if let Some(extra) = &product.extra {
             self.drop_animal_loot(Some(owner), cell, extra);
         }
@@ -64,12 +66,15 @@ impl GameWorld {
     //牧场和职业产物归作业城镇，野鸟的散货跟随落点所在领地。
     pub(crate) fn drop_animal_loot(&mut self, owner: Option<u8>, cell: IVec3, table: &LootTable) {
         let city = owner.unwrap_or_else(|| self.territory_at(cell.as_vec3()));
-        let (items, _) = self.draw_owned_loot(city, table);
-        for item in items {
+        let (items, _) = self.draw_owned_loot(city, cell, table);
+        for (item, quality) in items {
             if let Some(town) = owner {
-                self.drop_animal_products(town, cell, item, 1);
+                self.drop_animal_product(town, cell, item, quality);
+            } else if let Some(p) = crate::scheduler::drop_cells(self, cell, 1, None).first().copied() {
+                let index = crate::scheduler::place_owned_resource(self, item, p, None, None);
+                self.dropped_items[index].quality = quality;
             } else {
-                crate::scheduler::spawn_drops_around(self, cell, item, 1);
+                log::warn!("在 {cell} 附近没有可放置动物产物的地面");
             }
         }
     }

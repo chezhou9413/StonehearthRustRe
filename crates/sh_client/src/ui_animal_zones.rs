@@ -48,7 +48,7 @@ impl Zone {
                 let young = herd.clone().filter(|a| a.growth_left > 0.0).count();
                 let marked = herd.clone().filter(|a| a.slaughter_marked).count();
                 let hungry = herd.clone().filter(|a| a.hungry(&world.resources)).count();
-                let cold = herd.clone().filter(|a| a.cold_left > 0.0).count();
+                let exposed = herd.clone().filter(|a| a.climate.is_some()).count();
                 let stray = herd.clone().filter(|a| a.stray).count();
                 let feed = p.feed_portions();
                 let cycle = p.breeding_progress(world.tick_count);
@@ -64,7 +64,7 @@ impl Zone {
                         if hours == 0.0 { "繁育完成，等待可用的出生位置".into() }
                         else { format!("繁育 {:.0}% · 还需 {hours:.1} 小时", progress * 100.0) }
                     } else { "等待开始繁育".into() };
-                for (label, n) in [("待处理", marked), ("走失", stray), ("受冻", cold), ("饥饿", hungry)] {
+                for (label, n) in [("待处理", marked), ("走失", stray), ("受天气影响", exposed), ("饥饿", hungry)] {
                     if n > 0 { status = format!("{label} {n} · {status}"); }
                 }
                 let (detail, link) = if p.owner == owner { care::feeding(ctx, world, p) }
@@ -109,7 +109,7 @@ impl Zone {
         }
     }
 
-    //畜种使用生态对应图标，狩猎目标按王国和本城在职捕兽者等级解锁。
+    //牧场和狩猎区分别按本城牧羊人和捕兽者的等级解锁。
     fn choices<'a>(&self, world: &'a GameWorld) -> Vec<Choice<'a>> {
         if self.pasture {
             let Some(p) = world.pasture_zones.iter().find(|p| p.id == self.id) else { return Vec::new() };
@@ -133,17 +133,19 @@ impl Zone {
                 let def = kind.pasture_definition(&world.resources);
                 let feed = def.feed_resource;
                 let rule = kind.habitat(world);
+                let locked = !kind.can_introduce(world, self.owner);
                 let detail = match (capacity, feed) {
                     (Some(n), Some(id)) if n <= 2 => format!("可养 {n} 只，无法繁育 · {}", world.resources.get(id).display_name),
                     (Some(n), Some(id)) => format!("本栏可养 {n} 只 · {}", world.resources.get(id).display_name),
                     _ => String::new(),
                 };
                 Choice {
-                    value: kind.index() as u16, icon, locked: !rule.pasture || capacity.is_none(), detail,
+                    value: kind.index() as u16, icon, locked, detail,
                     name: if key.is_empty() { def.display_name.clone() }
                         else { t(&format!("stonehearth.ui.game.zones_mode.pasture.{key}_pasture_name")) },
                     description: if !rule.pasture { "当前群系无法饲养".into() }
                         else if capacity.is_none() { "畜种或饲料定义不可用".into() }
+                        else if locked { format!("需要本城至少一名 Lv.{} 牧羊人", def.level_requirement) }
                         else if let Some(id) = rule.product { format!("屠宰可获得{}", world.resources.get(id).display_name) }
                         else { t(&format!("stonehearth.ui.game.zones_mode.pasture.{key}_pasture_description")) },
                 }

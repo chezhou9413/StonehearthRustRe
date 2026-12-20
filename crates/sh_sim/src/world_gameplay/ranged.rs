@@ -75,7 +75,7 @@ impl AttackArea {
         let open = |cell: IVec3| {
             terrain.is_walkable(cell.x, cell.y, cell.z)
                 && !terrain.is_ladder(cell.x, cell.y, cell.z)
-                && (!hostile || !terrain.is_portal(cell.x, cell.y, cell.z))
+                && (!hostile || !terrain.hostile_blocked(cell))
         };
         while left > 0.0 {
             let distance = left.min(0.5);

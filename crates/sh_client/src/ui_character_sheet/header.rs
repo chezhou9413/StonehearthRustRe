@@ -2,7 +2,7 @@ use egui::{Align2, Color32, Rect, Sense, Ui, vec2};
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::{Citizen, GameWorld, JobId, PlayerCommand};
 
-use super::{image, text, trait_tooltip};
+use super::{image, text, trait_rows, trait_tooltip};
 use crate::ui::{ToolMode, UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::control_font;
@@ -132,23 +132,13 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
     paint_outlined_text(ui.painter(), window.min + vec2(24.0, 220.0), Align2::LEFT_TOP,
         &text("traits"), control_font(23.0), WHEAT, 1.0);
     let mut count = 0;
-    let mut trait_icon = |path: &str, label: &str, tip: &str| {
+    for (label, tip, path) in trait_rows(&c.traits, &c.extra_traits, assets) {
         let rect = at(22.0 + count as f32 * 66.0, 257.0, 60.0, 60.0);
-        if let Some(icon) = tex.get_or_load_icon(ui.ctx(), assets, path) {
+        if let Some(icon) = path.and_then(|path| tex.get_or_load_icon(ui.ctx(), assets, path)) {
             paint_icon_contain(ui.painter(), rect, &icon, Color32::WHITE);
             let response = ui.interact(rect, ui.id().with(("trait", count)), Sense::hover());
             trait_tooltip(response, &c.name, label, tip);
             count += 1;
-        }
-    };
-    for tr in &c.traits { trait_icon(tr.icon_path(), tr.label(), tr.description()); }
-    if let Some(data) = &world.resources.vanilla {
-        for uri in &c.extra_traits {
-            if !c.traits.iter().any(|tr| tr.uri() == uri)
-                && let Some(tr) = data.traits_thoughts.get_trait(uri)
-                && let Some(icon) = tr.icon_path.as_deref() {
-                trait_icon(icon, &tr.display_name, &tr.description);
-            }
         }
     }
 

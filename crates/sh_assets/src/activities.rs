@@ -1,0 +1,294 @@
+use std::collections::{BTreeMap, BTreeSet};
+use serde::{Deserialize, Serialize};
+use crate::{defs::{ResourceCatalog, ResourceId}, error::{AssetError, Result}, manifest::ModRegistry, vfs::ModVfs};
+mod refits;
+pub use refits::{Refit, Recovery};
+mod aquatic;
+pub use aquatic::{Aquatic, AquaticStage};
+
+//设施按完整标识寻址，当前阶段和奖励表同时参与存档校验及联机校验。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Catalog {
+    pub training: BTreeMap<String, Training>,
+    pub research: BTreeMap<String, Research>,
+    pub native: BTreeMap<String, BTreeSet<String>>,
+    pub fishing: BTreeMap<String, Fishing>,
+    pub aquatic: Vec<Aquatic>,
+    pub vines: BTreeMap<String, crate::vanilla::landmarks::Vine>,
+    pub gathering: Option<Gathering>,
+    pub refits: BTreeMap<String, Vec<Refit>>,
+    pub replace: BTreeSet<String>,
+    pub service: BTreeMap<String, Service>,
+    pub piles: BTreeMap<String, Pile>,
+}
+
+//群系和季节的觅食密度、野性加成与门槛均按百万分比保存。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gathering {
+    pub side: [u8; 2],
+    pub minimum: u32,
+    pub icon: String,
+    pub default: Forage,
+    pub regions: BTreeMap<String, BTreeMap<String, Forage>>,
+    pub nodes: BTreeSet<String>,
+    pub hive: Option<Hive>,
+}
+
+//活巢在伐木结束时生成，攻击和冷却对应疾病目录中的独立状态。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hive {
+    pub live: String,
+    pub dead: String,
+    pub attack: String,
+    pub swarm: String,
+    pub cooldown: String,
+    pub base: u16,
+    pub odds: BTreeMap<String, u16>,
+    pub radius: u8,
+    pub minutes: u16,
+    pub duration: [u16; 2],
+    pub inactive: BTreeSet<String>,
+    pub immune: BTreeSet<String>,
+}
+
+//每个季节可以使用不同的地面采集物和掉落表。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Forage {
+    pub uri: String,
+    pub density: u32,
+    pub gain: u32,
+}
+
+impl Catalog {
+    //仅判断需居民主动接单的设施，供餐和补货走各自的选择流程。
+    pub fn is_empty(&self) -> bool {
+        self.training.is_empty() && self.research.is_empty() && self.refits.is_empty() && self.fishing.is_empty() && self.piles.is_empty()
+    }
+}
+
+//每次开堆的数量由玩法指定，整堆的默认内容取自实体上的资源节点。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pile {
+    pub rate: u16,
+    #[serde(default)]
+    pub unit: Option<(ResourceId, u16)>,
+}
+
+//放在世界中的食物和饮品按份取用，耗尽时可留下空容器或申请补货。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    pub cup: Option<String>,
+    pub count: u16,
+    pub empty: Option<String>,
+    pub replace: bool,
+    #[serde(default)] pub item: Option<ResourceId>,
+}
+
+//耐久低于百分比阈值时停训，修好后重新开放。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Training {
+    pub jobs: BTreeMap<String, u8>,
+    pub seconds: u16,
+    pub health: u16,
+    pub disable: u8,
+    pub repair_job: String,
+}
+
+//有限次研究。完成或提前发现作物后消耗一次使用次数。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Research {
+    pub uses: u8,
+    pub expired: String,
+    pub modes: Vec<Mode>,
+}
+
+//首项为默认方向。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mode {
+    pub job: String,
+    pub level: u8,
+    pub label: String,
+    pub hours: u16,
+    pub xp: u16,
+    pub stages: Vec<Stage>,
+}
+
+//每步在指定次数的劳动后独立结算。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stage {
+    pub hours: u16,
+    pub actions: u8,
+    pub model: String,
+    pub xp: u16,
+    pub prize: Option<Discovery>,
+}
+
+//两组按本地、异地排序。候选为空时可将对应权重转给未发现。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Discovery {
+    pub category: String,
+    pub none: u16,
+    pub weights: [u16; 2],
+    pub miss: [bool; 2],
+}
+
+pub type Pools = BTreeMap<String, BTreeMap<String, Vec<Pool>>>;
+
+//水量档位依次为最低、较低和丰富，模型依次为岸上的支架与水中的笼体。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fishing {
+    pub job: String,
+    pub radius: i32,
+    pub hours: [u16; 2],
+    pub seconds: u16,
+    pub volumes: [u32; 3],
+    pub models: [String; 2],
+    pub scale: u16,
+    pub harvest: Pools,
+    pub capture: Pools,
+}
+
+//每个产物组独立抽取次数，再按水量筛选权重。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pool {
+    pub rolls: [u8; 2],
+    pub entries: Vec<Catch>,
+}
+
+//空标识表示这一抽没有产物。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Catch {
+    pub uri: String,
+    pub weight: u16,
+    pub minimum: u32,
+    pub count: u8,
+    #[serde(default)]
+    pub item: Option<ResourceId>,
+}
+
+//绑定物品和模型，拒绝跨包同名设施和不可结算的表。
+pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog) -> Result<Catalog> {
+    let mut out = Catalog::default();
+    let mut keys = BTreeSet::new();
+    for package in registry.summaries() {
+        let Some(path) = &package.activity_defs else { continue };
+        let mut data: Catalog = registry.definition(vfs, path)?;
+        let error = |id: &str, msg: &str| AssetError::Definition(format!("{path} 的 {id} {msg}"));
+        let furniture = |id: &str| items.find(id).is_some_and(|k| items.get(k).meta.furniture.is_some());
+        let model = |uri: &str| uri.ends_with(".qb") && vfs.contains_file(uri);
+        for (uri, vine) in data.vines {
+            if !vine.valid() || out.vines.insert(uri.clone(), vine).is_some() {
+                return Err(error(&uri, "蔓生植物的生长时长、方向或扩散距离无效，或定义重复"));
+            }
+        }
+        for mut family in data.aquatic {
+            family.bind(items, vfs, &mut keys)?;
+            out.aquatic.push(family);
+        }
+        if let Some(rule) = data.gathering {
+            if let Some(h) = &rule.hive && (!rule.nodes.contains(&h.live) || !rule.nodes.contains(&h.dead)
+                || h.duration[0] == 0 || h.minutes == 0 || h.radius == 0) {
+                return Err(error("gathering", "蜂巢的采集物、生命期、影响半径或间隔无效"));
+            }
+            let invalid = |region: &Forage| region.density > 1_000_000 || region.gain > 1_000_000
+                || rule.nodes.contains(&region.uri);
+            if out.gathering.is_some() || rule.side[0] == 0 || rule.side[1] < rule.side[0]
+                || !vfs.contains_file(&rule.icon) || invalid(&rule.default)
+                || rule.regions.values().flat_map(|s| s.values()).any(invalid) {
+                return Err(error("gathering", "觅食规则重复，或区域大小、图标、密度及采集物无效"));
+            }
+            out.gathering = Some(rule);
+        }
+        for (key, mut def) in data.piles {
+            if !keys.insert(key.clone()) || !furniture(&key) || def.rate == 0 || def.unit.is_some() {
+                return Err(error(&key, "资源堆或每次取用的数量无效"));
+            }
+            let doc = registry.load_merged_json(vfs, &key)?;
+            let node = &doc["components"]["stonehearth:resource_node"];
+            let item = node["resource"].as_str().and_then(|id| items.find(id))
+                .filter(|id| Some(*id) != items.find(&key)).ok_or_else(|| error(&key, "资源堆原料未注册"))?;
+            let count = node["durability"].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|&n| n >= def.rate)
+                .ok_or_else(|| error(&key, "资源堆容量无效"))?;
+            def.unit = Some((item, count));
+            out.piles.insert(key, def);
+        }
+        for key in data.replace {
+            if !furniture(&key) { return Err(error(&key, "不能作为补建目标")); }
+            out.replace.insert(key);
+        }
+        for (key, mut def) in data.service {
+            if !keys.insert(key.clone()) || !furniture(&key) || def.count == 0 || def.item.is_some()
+                || def.empty.as_ref().is_some_and(|id| !furniture(id)) {
+                return Err(error(&key, "餐饮设施或份数无效"));
+            }
+            let source = def.cup.as_ref().unwrap_or(&key);
+            def.item = Some(items.find(source).ok_or_else(|| error(source, "餐饮物品未注册"))?);
+            out.service.insert(key, def);
+        }
+        for (id, mut options) in data.refits {
+            if !furniture(&id) || !keys.insert(id.clone()) || options.is_empty() {
+                return Err(error(&id, "改装主体无效或重复"));
+            }
+            for opt in &mut options { opt.bind(items, vfs, &id)?; }
+            out.refits.insert(id, options);
+        }
+        for (id, t) in data.training {
+            if !keys.insert(id.clone()) || !furniture(&id) || t.jobs.is_empty() || t.seconds == 0
+                || t.health == 0 || !(1..=100).contains(&t.disable) || t.repair_job.is_empty() {
+                return Err(error(&id, "训练设施、职业或耐久规则无效"));
+            }
+            out.training.insert(id, t);
+        }
+        for (id, g) in data.research {
+            if !keys.insert(id.clone()) || !furniture(&id) || !furniture(&g.expired) || g.uses == 0
+                || g.modes.is_empty() || g.modes.iter().any(|m| m.stages.is_empty() || m.job.is_empty()
+                    || m.stages.iter().any(|s| s.actions == 0 || !model(&s.model))) {
+                return Err(error(&id, "研究设施、耗尽产物或阶段无效"));
+            }
+            out.research.insert(id, g);
+        }
+        for (biome, keys) in data.native {
+            out.native.entry(biome).or_default().extend(keys);
+        }
+        for (id, f) in &mut data.fishing {
+            if !keys.insert(id.clone()) || id.split_once(':').is_none_or(|(ns, _)| ns != package.namespace)
+                || items.find(id).is_some() || !(1..=32).contains(&f.radius) || !f.volumes.is_sorted()
+                || f.hours[0] == 0 || f.seconds == 0 || f.job.is_empty() || f.scale == 0
+                || f.models.iter().any(|v| !model(v)) {
+                return Err(error(id, "鱼笼标识、范围、计时或模型无效"));
+            }
+            for pools in [&mut f.capture, &mut f.harvest] {
+                if !pools.contains_key("*") || pools.values().any(|s| !s.contains_key("*")) {
+                    return Err(error(id, "缺少默认群系或季节的捕捞表"));
+                }
+                for group in pools.values_mut().flat_map(|s| s.values_mut()).flatten() {
+                    if !group.rolls.is_sorted() || group.entries.is_empty() {
+                        return Err(error(id, "捕捞次数或候选列表无效"));
+                    }
+                    for row in &mut group.entries {
+                        if row.item.is_some() || row.count == 0 { return Err(error(id, "捕捞条目无效")); }
+                        if !row.uri.is_empty() {
+                            row.item = Some(items.find(&row.uri).ok_or_else(|| error(&row.uri, "捕捞物品未注册"))?);
+                        }
+                    }
+                }
+            }
+        }
+        out.fishing.extend(data.fishing);
+    }
+    Ok(out)
+}

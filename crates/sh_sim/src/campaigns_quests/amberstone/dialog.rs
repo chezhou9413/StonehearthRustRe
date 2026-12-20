@@ -12,7 +12,7 @@ pub(super) struct Dialog {
     encounter: String,
     portrait: String,
     edges: Vec<(bool, String)>,
-    gifts: Vec<(String, usize)>,
+    gifts: Vec<crate::treasure::Gift>,
 }
 
 //头像路径相对于对话文件解析。
@@ -47,6 +47,7 @@ impl GameWorld {
                     ClanDispatch::Study => event == super::relations::STUDY,
                     ClanDispatch::Recipes => event == super::relations::RECIPES,
                     ClanDispatch::Workshop => event == super::relations::WORKSHOP,
+                    ClanDispatch::Mod { .. } => false,
                 },
                 _ => event == EVT_AMBERSTONE_1 && q.tag == "amberstone_delivery",
             }).and_then(|q| q.bulletin_id))
@@ -88,9 +89,10 @@ impl GameWorld {
 
     //先抽取完整回礼并保存，只有玩家在有效期内确认才在旗帜旁生成实物。
     pub(crate) fn offer_clan_gift(&mut self, owner: u8, event: u32, encounter: &str, title: &str, message: &str) {
-        let mut gifts = self.roll_clan_loot(encounter);
+        let mut gifts: Vec<_> = self.roll_clan_loot(encounter).into_iter()
+            .map(|(key, n)| (key, n, crate::storage::ItemQuality::Normal)).collect();
         if self.titan_stage(owner) == crate::TitanGaryStage::Defeated {
-            for (key, _) in &mut gifts {
+            for (key, _, _) in &mut gifts {
                 if key == crate::campaigns_titan::SLAYER { *key = crate::campaigns_titan::MONUMENT.into(); }
             }
         }
@@ -116,7 +118,7 @@ impl GameWorld {
     }
 
     //客户端按公告编号展示清单，避免并行来信时混用其他任务的物品。
-    pub fn clan_gift_items(&self, owner: u8, id: u32) -> &[(String, usize)] {
+    pub fn clan_gift_items(&self, owner: u8, id: u32) -> &[crate::treasure::Gift] {
         self.towns[owner as usize].story.amberstone_progress.dialogs.iter().find(|d| d.id == id)
             .map_or(&[], |d| d.gifts.as_slice())
     }
@@ -124,7 +126,7 @@ impl GameWorld {
     //获胜前尚未领取的巨弩也随已部署的巨弩转为纪念碑。
     pub(super) fn convert_clan_slayer_gift(&mut self, owner: u8) {
         for d in &mut self.towns[owner as usize].story.amberstone_progress.dialogs {
-            for (key, _) in &mut d.gifts {
+            for (key, _, _) in &mut d.gifts {
                 if key == crate::campaigns_titan::SLAYER { *key = crate::campaigns_titan::MONUMENT.into(); }
             }
         }
@@ -161,6 +163,7 @@ impl GameWorld {
             return false;
         };
         let (title, message, labels) = text::page(name, page, self, owner);
+        let message = self.clan_profile(owner).and_then(|p| p.dialogue.get(name)?.get(page)).cloned().unwrap_or(message);
         let mut choices = Vec::new();
         let mut entries: Vec<_> = actions.iter().collect();
         entries.sort_by_key(|(key, _)| *key);
@@ -193,7 +196,7 @@ impl GameWorld {
         let Some((next, edge)) = d.edges.get(choice as usize).cloned() else { return false };
         let previous = d.id;
         let done = if next { self.clan_page(owner, d, &edge) } else if edge == "accept_donation" {
-            for (key, count) in d.gifts { self.clan_gift(owner, &key, count); }
+            self.give_town_gifts(owner, &d.gifts, 0);
             if event == EVT_AMBERSTONE_1 {
                 if d.encounter == "15_crystal_charging_outro" { self.reclaim_crystal(owner); }
                 self.towns[owner as usize].story.amberstone_progress.gift_expires = None;
@@ -239,7 +242,7 @@ impl GameWorld {
             }
             "20_partnership_reward" => self.clan_loot(owner, edge),
             "40_grant_recipes_mason" => {
-                let ids = self.resources.vanilla.as_ref().unwrap().amberstone.shared_recipes.clone();
+                let ids = self.clan_recipes(owner).to_vec();
                 self.unlock_recipes_for(owner, ids);
             }
             "add_reputation_1" => {

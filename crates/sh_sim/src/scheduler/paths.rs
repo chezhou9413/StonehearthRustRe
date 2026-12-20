@@ -3,7 +3,7 @@ use rayon::prelude::*;
 use sh_assets::profile;
 
 use super::{GameWorld, PendingAssignment};
-use crate::pathfinder::{FastMap, find_path, find_path_to_any};
+use crate::pathfinder::{FastMap, find_path, work_path};
 
 //目标顺序参与相同代价时的选点。工地通道和普通寻路不能共用结果。
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -60,7 +60,7 @@ pub(super) fn resolve(world: &GameWorld, pending: &[PendingAssignment]) -> Vec<O
         } else { None };
         *path = match query {
             Search::Site(start, goals) => world.site_path(start, goals),
-            Search::Any(start, goals) => find_path_to_any(&world.terrain, start, goals),
+            Search::Any(start, goals) => work_path(world, start, goals),
             Search::Single(start, goal) => find_path(&world.terrain, start, goal),
         };
     });

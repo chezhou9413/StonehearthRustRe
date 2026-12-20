@@ -4,11 +4,14 @@ use sh_sim::work_supplies::PickupTarget;
 use sh_sim::world_gameplay::health::Injury;
 
 //头像和人物资料共用实时推导的状态，职业被动不另存为有时限的增益。
-pub(crate) fn derived_states<'a>(world: &'a GameWorld, c: &Citizen)
+pub(crate) fn derived_states<'a>(world: &'a GameWorld, c: &'a Citizen)
     -> Vec<(&'a str, String, f32)> {
     let mut states = Vec::new();
     let resources = &world.resources;
     let h = &resources.sleep_rules().health;
+    states.extend(c.conditions(resources).map(|(def, rank, stacks)| {
+        (def.icon.as_str(), format!("{} · 等级 {rank:.2} · {stacks} 层", def.label), 0.0)
+    }));
     let icons = &h.icons;
     if world.campaigns.titan.snared(c.id) && let Some(data) = &resources.vanilla {
         let rules = &data.tentacles;
@@ -93,7 +96,13 @@ fn rescue_details(world: &sh_sim::GameWorld, c: &sh_sim::Citizen, r: &sh_sim::Ci
 
 //区分取药途中、交接动作、送药和实际包扎，避免自疗者刚领药就显示包扎完成。
 fn treatment_details(world: &sh_sim::GameWorld, c: &sh_sim::Citizen, m: &sh_sim::Citizen) -> Care {
-    let CitizenTask::HealPatient { pickup, remaining, .. } = m.task else { unreachable!() };
+    let CitizenTask::HealPatient { pickup, remaining, magic, .. } = m.task else { unreachable!() };
+    if magic {
+        let label = if m.anim_state == AnimState::ClericCast { "床边施法" } else { "牧师正在赶来" };
+        let amount = m.expected_treatment(world, c).unwrap_or_default();
+        let stat = if c.is_incapacitated() { "意志" } else { "生命" };
+        return care(label, format!("{} 正在照料 {} · 预计恢复 {amount:.0} 点{stat}并净化可治疗的伤病\n施法还需 {remaining:.1} 秒", m.name, c.name));
+    }
     let own = m.id == c.id;
     let item = m.treatment_item().map_or("药品", |id| world.resources.get(id).display_name.as_str());
     let label = if pickup.is_some() || m.picking_supply() {
@@ -194,9 +203,10 @@ pub(crate) fn describe(world: &sh_sim::GameWorld, c: &sh_sim::Citizen) -> Care {
         };
     }
     let in_bed = matches!(c.task, CitizenTask::Sleep { in_bed: true, approach: Some(_), .. });
-    if c.task.resting_from_injury() || (in_bed && c.hp < c.max_hp * rules.rest_when_injured) {
+    if c.task.resting_from_injury() || (in_bed && (c.hp < c.max_hp * rules.rest_when_injured || c.needs_condition_care(world))) {
         let label = if in_bed { "卧床休养中" } else { "前往卧床休养" };
-        let stage = if !in_bed { "正前往床位休养" } else if c.hp < c.max_hp * rules.stop_resting { "正卧床休养，待伤势达标后起身" } else { "已达到康复线，即将起身" };
+        let stage = if !in_bed { "正前往床位休养" } else if c.needs_condition_care(world) { "正在等待对症治疗" }
+            else if c.hp < c.max_hp * rules.stop_resting { "正卧床休养，待伤势达标后起身" } else { "已达到康复线，即将起身" };
         if c.hp >= c.max_hp * rules.stop_resting { return care(label, format!("{} {stage}", c.name)); }
         return care(label, format!("{} {stage}\n{hint}", c.name));
     }

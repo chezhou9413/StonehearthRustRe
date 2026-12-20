@@ -86,7 +86,7 @@ impl GameWorld {
                 }
             }
             let interval = personal_interval(self.world_seed, c.id, meals.behavior.calorie_interval_seconds);
-            regions.add(self, i, 24.0 * c.calorie_burn(meals) / interval);
+            regions.add(self, i, 24.0 * c.calorie_burn(meals, &self.town(c.owner).story.gm) / interval);
         }
         let tomorrow = self.tick_count + 24 * TICKS_PER_HOUR;
         let mut batches = BTreeMap::new();
@@ -148,6 +148,10 @@ impl GameWorld {
                 *left -= keep;
                 count(kind, keep * size, expires, &access);
             }
+        }
+        for (idx, kind, food) in self.table_servings(owner, false) {
+            let access = regions.stands(self, self.installation_stands(&self.furniture[idx]));
+            count(kind, food.portions.into(), food.expires_at, &access);
         }
         let mut camp = None;
         self.camp_meal_stock(owner, |kind, units| {

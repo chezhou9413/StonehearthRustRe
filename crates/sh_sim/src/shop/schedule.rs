@@ -6,9 +6,16 @@ use sh_assets::vanilla::shop::{CARAVAN_GIFT, CaravanRules};
 //每个城镇的商队时钟和已经约定的回访独立存档。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Caravans {
+    pub(super) closing: Vec<super::StallDisplay>,
+    pub(super) history: super::history::TownHistory,
+    pub(super) preferences: super::MarketPreferences,
+    pub(super) market: super::market::MarketDay,
     stage: Stage,
     hours: f32,
     pub(super) offers: Vec<ReturnTrade>,
+    route_hours: Option<f32>,
+    pub(super) reputation: std::collections::BTreeMap<String, u16>,
+    pub(super) campaign_due: std::collections::BTreeMap<String, u64>,
 }
 
 //瑞亚的前三次指定货单依次等待上一家离开，常规抽选则独立计时。
@@ -26,6 +33,12 @@ enum Stage {
 }
 
 impl GameWorld {
+    //每座城镇分别累积完成合作订单获得的声望。
+    pub fn trade_reputation(&self, owner: u8, quest: &str) -> Option<u16> {
+        self.resources.encounters.trade_campaigns.get(quest)?;
+        Some(self.town(owner).caravans.reputation.get(quest).copied().unwrap_or(0))
+    }
+
     //首次午后事件同时开始监听摊位呼叫，无需等到常规商队解锁。
     pub fn trader_calls_open(&self, owner: u8) -> bool {
         !matches!(self.town(owner).caravans.stage, Stage::Start | Stage::Afternoon)
@@ -39,11 +52,17 @@ impl GameWorld {
     }
 
     //从营地建立后首次午后推进，和移民报告、人口上限分开。
-    pub(crate) fn step_caravans(&mut self, hours: f32) {
+    pub fn step_caravans(&mut self, hours: f32) {
         for pi in 0..self.players.len() {
             let player = &self.players[pi];
             if !player.is_camp_placed { continue; }
             let owner = player.player_id;
+            if player.online && self.resources.encounters.market.is_some() {
+                self.step_market(owner, hours);
+            }
+            if self.players[pi].online && !self.resources.encounters.return_routes.is_empty() {
+                self.step_return_route(owner, hours);
+            }
             self.step_return_trades(owner, hours);
             let clock = &mut self.town_mut(owner).caravans;
             clock.hours -= hours;
@@ -79,7 +98,12 @@ impl GameWorld {
                 Stage::Iskender(number) => {
                     let stop = &rules.stops[usize::from(number - 1)];
                     let shop = &data.monsters_gm.shops[stop.shop];
-                    if let Some(id) = self.open_shop(owner, shop) {
+                    let event = self.resources.encounters.market.as_ref().and_then(|m| m.event_stops.get(&shop.key)).cloned();
+                    let visit = match event {
+                        Some(id) => self.invite_merchant(owner, &id, 0),
+                        None => self.open_shop(owner, shop),
+                    };
+                    if let Some(id) = visit {
                         (Stage::Visiting(number, id), 0.0)
                     } else {
                         log::warn!("瑞亚指定商队 {} 无法开店", shop.key);
@@ -88,13 +112,48 @@ impl GameWorld {
                 }
                 Stage::Visiting(number, _) => self.next_caravan(rules, number),
                 Stage::Wealth | Stage::Regular => {
-                    self.spawn_trader_visit(owner, false);
+                    if self.resources.encounters.market.is_none() { self.spawn_trader_visit(owner, false); }
                     (Stage::Regular, self.caravan_delay(schedule.repeat))
                 }
             };
             let clock = &mut self.town_mut(owner).caravans;
             clock.stage = next;
             clock.hours = delay;
+        }
+    }
+
+    //独立回访路线沿用本城商队的开通条件、报价托管和拒绝退款流程。
+    fn step_return_route(&mut self, owner: u8, hours: f32) {
+        if !self.trader_calls_open(owner) { return; }
+        if let Some(left) = &mut self.town_mut(owner).caravans.route_hours {
+            *left -= hours;
+            if *left > 0.0 { return; }
+        }
+        let kingdom = self.player_kingdom(owner);
+        let resources = self.resources.clone();
+        let Some(route) = resources.encounters.return_routes.get(&(kingdom as u8)) else { return };
+        let [lo, hi] = route.interval_hours;
+        let delay = self.caravan_delay([f32::from(lo), f32::from(hi - lo)]);
+        if self.town_mut(owner).caravans.route_hours.replace(delay).is_none() || self.weather == crate::WeatherKind::Titanstorm {
+            return;
+        }
+        let data = resources.vanilla.as_ref().expect("回访路线需要商队战役");
+        let schedule = data.caravans.schedule(kingdom == KingdomKind::RayyasChildren);
+        let campaign = &data.monsters_gm.campaigns[schedule.campaign_index];
+        let mut total = u32::from(route.skip_weight);
+        let mut choices = Vec::new();
+        for offer in &route.trades {
+            let node = campaign.encounter_by_edge(&offer.template).expect("回访模板已校验");
+            if self.can_offer_return_trade(owner, node, Some(offer)) {
+                total += u32::from(offer.weight);
+                choices.push((total, offer, node));
+            }
+        }
+        if choices.is_empty() { return; }
+        let roll = self.next_rand_u32() % total;
+        if roll < u32::from(route.skip_weight) { return; }
+        if let Some((_, offer, node)) = choices.into_iter().find(|(end, _, _)| roll < *end) {
+            self.offer_return_trade(owner, &offer.template, node, Some(offer), None);
         }
     }
 

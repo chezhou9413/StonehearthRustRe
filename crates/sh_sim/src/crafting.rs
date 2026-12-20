@@ -66,7 +66,7 @@ pub(crate) enum IngredientWait {
     //本轮找料失败，先让队列中其余能开工的订单通过。
     Stuck,
     //原料已放齐，工位自行加工。存档保留抽取后的时间，读档无需重新计时。
-    Processing { started: u64, until: u64 },
+    Processing { stage: usize, started: u64, until: u64, factor: f32, frozen: Option<u64> },
 }
 
 //工坊单条排队订单。
@@ -84,6 +84,8 @@ pub struct CraftOrder {
     pub progress: f32,
     //本批首次开工时确定的总时长。中断、交接和读档都沿用该工时。
     pub batch_seconds: Option<f32>,
+    //投料完成至实际收尾前原料封存在设备里，取消时按原有到期日退料。
+    pub(crate) sealed: bool,
     pub assigned_to: Option<u32>,
     pub(crate) ingredient_wait: Option<IngredientWait>,
     //备齐原料后才预约工位，同一台面上已有的批次保留工位编号。
@@ -104,9 +106,22 @@ impl CraftOrder {
     //实际占用工位的起止时刻，供派工、倒计时和进度展示使用。
     pub fn unattended_period(&self) -> Option<(u64, u64)> {
         match self.ingredient_wait {
-            Some(IngredientWait::Processing { started, until }) => Some((started, until)),
+            Some(IngredientWait::Processing { started, until, .. }) => Some((started, until)),
             _ => None,
         }
+    }
+
+    //工位面板显示当前阶段，序号从一开始。
+    pub fn unattended_stage(&self) -> Option<usize> {
+        match self.ingredient_wait {
+            Some(IngredientWait::Processing { stage, .. }) => Some(stage + 1),
+            _ => None,
+        }
+    }
+
+    //季节停产期间暂停进度和倒计时，工位仍归原批次使用。
+    pub fn seasonal_pause(&self) -> bool {
+        matches!(self.ingredient_wait, Some(IngredientWait::Processing { frozen: Some(_), .. }))
     }
 
     //停工和换人期间仍按原工位的进度显示剩余工时。
@@ -135,7 +150,7 @@ impl CraftOrder {
 
     //物品到期到统一结算变质之间，不能再领用、加工或交付这一批。
     pub fn has_expired_items(&self, tick: u64) -> bool {
-        self.unattended_period().is_none() && self.supplies.iter().any(|(_, item)| item.food.expired(tick))
+        !self.sealed && self.supplies.iter().any(|(_, item)| item.food.expired(tick))
             || self.products.iter().any(|item| item.food.expired(tick))
     }
 
@@ -273,7 +288,8 @@ pub struct ResolvedRecipe {
     pub min_level: u8,
     pub manual_unlock: bool,
     pub workshop_uri: Option<String>,
-    pub unattended_times: Vec<[f32; 2]>,
+    pub unattended_times: Vec<sh_assets::vanilla::recipes::UnattendedStage>,
+    pub variable_yields: Vec<(usize, u16)>,
     pub work_secs: f32,
     pub worth: u32,
     pub ingredients: Vec<ResolvedIngredient>,
@@ -401,6 +417,7 @@ fn from_vanilla_def(resources: &ResourceCatalog, rdef: &VanillaRecipeDef) -> Opt
         manual_unlock: rdef.manual_unlock,
         workshop_uri: rdef.workshop_uri.clone(),
         unattended_times: rdef.unattended_times.clone(),
+        variable_yields: rdef.variable_yields.clone(),
         work_secs,
         worth,
         ingredients: ings,
@@ -424,11 +441,17 @@ pub fn workshop_matches(
 impl crate::GameWorld {
     //同批所有成品使用完工者当前的等级和灵感。配方预览只算概率，不消耗随机数。
     pub fn craft_quality_chances(&self, c: &crate::Citizen, required: u8, source: Option<RecipeId>) -> [f32; 4] {
+        let quality = source.and_then(|id| self.resources.vanilla.as_ref()?.recipes.get(id).quality_scale.as_deref());
+        self.category_quality_chances(c, required, quality)
+    }
+
+    //照料与制作按各自分类取熟练度，品质上限和灵感沿用同一张职业表。
+    pub(crate) fn category_quality_chances(&self, c: &crate::Citizen, required: u8,
+        quality: Option<&sh_assets::vanilla::recipes::QualityScale>) -> [f32; 4] {
         let rules = self.resources.workshop_rules();
         let guild = self.town(c.owner).town_progression.tier3_shrine == Some(1);
         let table = if guild { &rules.settings.guild_quality_chances } else { &rules.quality_chances };
         let row = &table[usize::from(c.job_level.saturating_sub(1)).min(table.len() - 1)];
-        let quality = source.and_then(|id| self.resources.vanilla.as_ref()?.recipes.get(id).quality_scale.as_deref());
         let scale = if let Some(rule) = quality {
             let entity = crate::mod_components::key(sh_assets::components::Kind::Citizen, c.id);
             let value = self.mod_state.components.read(entity, &rule.component)

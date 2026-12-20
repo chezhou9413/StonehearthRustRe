@@ -116,6 +116,8 @@ pub fn draw_original_party_editor(
                         ui_icon_contain(ui, &ic, Vec2::splat(22.0));
                     }
                     if ui.button(t("ui.party.attack")).clicked() {
+                        ui_state.selected_party_idx = p_idx as u8;
+                        ui_state.ordering_citizen = None;
                         *tool = ToolMode::PartyAttack;
                         ui_state.show_party_editor = false;
                         actions.select_target = Some(crate::ui::SelectedTarget::Party(p_idx as u8));

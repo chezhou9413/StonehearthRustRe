@@ -19,9 +19,9 @@ pub(crate) struct Site {
 
 impl Site {
     //场景内坐标从一开始，取中心后转为世界坐标。
-    pub(crate) fn center(self, terrain: &VoxelWorld, size: IVec2) -> IVec3 {
+    pub(crate) fn center(self, terrain: &VoxelWorld, size: IVec2) -> Option<IVec3> {
         let p = self.origin + (size / 2 - IVec2::ONE).max(IVec2::ZERO);
-        IVec3::new(p.x, terrain.surface_y(p.x, p.y).expect("地标中心必须位于地图内") + 1, p.y)
+        Some(IVec3::new(p.x, terrain.surface_y(p.x, p.y)? + 1, p.y))
     }
 }
 
@@ -33,7 +33,7 @@ pub(crate) struct Scenery {
 }
 
 //把场景标记表的地层名称映射到模拟可开挖的材质。
-pub(crate) fn material(tag: &str) -> Option<VoxelMaterial> {
+pub(crate) fn material(tag: &str, catalog: &Landmarks) -> Option<VoxelMaterial> {
     use VoxelMaterial::*;
     Some(match tag {
         "null" => Air, "bedrock" => Bedrock, "rock_layer_1" => Rock1, "rock_layer_2" => Rock2,
@@ -44,7 +44,8 @@ pub(crate) fn material(tag: &str) -> Option<VoxelMaterial> {
         "grass_hills_edge_2" => GrassHillsEdge2, "soil_light" => SoilLight, "soil_dark" => SoilDark,
         "coal" => CoalVein, "copper_ore" => CopperVein, "tin_ore" => TinVein, "iron_ore" => IronVein,
         "silver_ore" => SilverVein, "gold_ore" => GoldVein, "color_water" => WaterDeep,
-        "color_water_lowered" => WaterShallow, _ => return None,
+        "color_water_lowered" => WaterShallow,
+        _ => super::MINERALS[catalog.minerals.iter().position(|m| m.tag == tag)?],
     })
 }
 
@@ -71,9 +72,9 @@ impl VoxelWorld {
                 }
                 out.sites.push(site);
             } else {
-                let origin = site.center(self, spec.size);
+                let Some(origin) = site.center(self, spec.size) else { continue };
                 match TerrainShape::compile(&effect(), catalog) {
-                    Ok(shape) => self.paint_scenery(&shape, origin, site.angle, &mut out.markers),
+                    Ok(shape) => self.paint_scenery(&shape, origin, site.angle, &mut out.markers, catalog),
                     Err(e) => log::error!("地表地标 {brush} 加载失败，{e}"),
                 }
             }
@@ -82,14 +83,15 @@ impl VoxelWorld {
     }
 
     //基础地形直接写入区块，统一重算受影响的地表高度，不产生存档差分。
-    fn paint_scenery(&mut self, shape: &TerrainShape, origin: IVec3, angle: i32, markers: &mut Vec<Marker>) {
+    fn paint_scenery(&mut self, shape: &TerrainShape, origin: IVec3, angle: i32,
+        markers: &mut Vec<Marker>, catalog: &Landmarks) {
         let ground = self.get(origin.x, origin.y - 1, origin.z);
         let world = |p| origin + TerrainShape::turn(p, angle);
         let mut min = IVec2::MAX;
         let mut max = IVec2::MIN;
         for layer in &shape.layers {
             let mat = if layer.tag == "color_mimic_tag" { ground }
-                else if let Some(mat) = material(&layer.tag) { mat }
+                else if let Some(mat) = material(&layer.tag, catalog) { mat }
                 else { log::warn!("无法识别地标地层 {}", layer.tag); continue; };
             for &p in &layer.cells {
                 let q = world(p);

@@ -92,18 +92,37 @@ pub(super) fn window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase
                     }
                     return;
                 }
-                let public = !bed.for_travelers && bed.owner_citizen.is_none();
+                let public = !bed.for_travelers && !bed.priority_care && bed.owner_citizen.is_none();
+                let medical = world.resources.sleep_rules().health.special.is_some();
                 ui.horizontal(|ui| {
-                    let size = vec2((ui.available_width() - 8.0) * 0.5, 40.0);
+                    let width = ui.available_width();
+                    let size = vec2(if medical { (width - 16.0) / 3.0 } else { (width - 8.0) * 0.5 }, 40.0);
                     let shared = skin_tab(ui, tex, assets, "公共床位", size, public);
                     hover_sound(&shared, actions);
                     if shared.on_hover_text("取消个人或旅客专用，允许本城居民使用").clicked() && !public {
                         assign(actions, bed.id, Some(0));
                         submitted = true;
                     }
+                    if medical {
+                        let care = skin_tab(ui, tex, assets, "优先护理", size, bed.priority_care);
+                        hover_sound(&care, actions);
+                        if care.on_hover_text("只供受伤、患病或被救援的居民使用，优先于个人床位").clicked() && !bed.priority_care {
+                            actions.player_commands.push(PlayerCommand::FurnitureControl {
+                                furniture_id: bed.id, op: 10, target_id: 0, cell: [0; 3], yaw: 0.0,
+                            });
+                            actions.small_click = true;
+                            actions.clicked_ui = true;
+                            submitted = true;
+                        }
+                    }
                     let guests = skin_tab(ui, tex, assets, "旅客专用", size, bed.for_travelers);
                     hover_sound(&guests, actions);
-                    if guests.on_hover_text("解除个人归属，保留给来访的旅客").clicked() && !bed.for_travelers {
+                    if guests.on_hover_ui(|ui| {
+                        let (day, night) = world.traveler_capacity(bed.owner);
+                        ui.label("解除个人归属，保留给来访的旅客");
+                        ui.label(format!("当前接待上限 · 白天 {day} 人，夜间 {night} 人"));
+                        ui.label(format!("本城累计接待 {} 人", world.traveler_total(bed.owner)));
+                    }).clicked() && !bed.for_travelers {
                         assign(actions, bed.id, None);
                         submitted = true;
                     }

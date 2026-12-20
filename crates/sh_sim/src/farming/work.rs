@@ -31,7 +31,7 @@ pub(super) fn work_priority(
 }
 
 //农活需站在目标正交邻格或同格，高度差不超过一格。
-fn within_reach(stand: IVec3, target: IVec3) -> bool {
+pub(super) fn within_reach(stand: IVec3, target: IVec3) -> bool {
     let delta = (stand - target).abs();
     stand == target || (delta.x + delta.z == 1 && delta.y <= 1)
 }
@@ -54,7 +54,14 @@ fn available(world: &GameWorld, p: &FarmPlotCell, i: usize, kind: FarmWorkKind, 
             c.carrying.is_none() && !p.is_furrow && p.soil_block(world).is_none(),
         (FarmWorkKind::Harvest, FarmPlotState::Mature { crop, .. }) =>
             (c.carrying.is_some() || !world.town(c.owner).inventory_full())
-                && !harvest::cannot_add(world, i, increment)
+                && !harvest::cannot_add(world, i, {
+                    let base = world.crops.get(crop).stacks_per_harvest;
+                    let extra = world.job_benefits(c).harvest_extra;
+                    if extra > 0.0 { (f32::from(base) * (1.0 + extra)).ceil() as u16 }
+                    else { base.saturating_mul(increment) }
+                })
+                && world.farm_zones.binary_search_by_key(&p.zone_id, |z| z.id)
+                    .is_ok_and(|idx| !world.farm_zones[idx].keeps_crop(p.state))
                 && c.carrying.is_none_or(|id| id == world.crops.get(crop).drop_resource),
         (FarmWorkKind::Harvest, FarmPlotState::Withered { .. }) => c.carrying.is_none(),
         _ => false,
@@ -188,7 +195,7 @@ pub(crate) fn reroute(world: &mut GameWorld, i: usize, budget: &mut usize) {
     let goals = super::dispatch::reachable_stands(world, start, cell);
     if !goals.is_empty() {
         *budget -= 1;
-        if let Some(path) = find_path_to_any(&world.terrain, start, &goals) {
+        if let Some(path) = crate::pathfinder::work_path(world, start, &goals) {
             world.citizens[i].path = path.into();
             return;
         }
@@ -245,7 +252,9 @@ pub(crate) fn advance(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usi
         }
         FarmWorkKind::Plant => {
             if let Some(crop) = sowing_crop(world, &world.farm_plots[plot_idx]) {
-                world.sow_plot(plot_idx, crop);
+                world.sow_plot(plot_idx, crop, world.citizens[i].job_level);
+                world.record_stat(i, "job_activities/farmer_plants", 1);
+                if world.citizens[i].job_level <= 2 { world.award_job_action(i, "base_exp_per_plant"); }
                 world.events.push(SimEvent::FarmCropPlanted { pos, crop });
                 crate::world_gameplay::traits::plant_contact(world, i);
             }

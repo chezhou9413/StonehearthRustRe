@@ -12,27 +12,11 @@ use sh_sim::{
 
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
-use crate::ui_character_sheet::{trait_description, trait_tooltip};
+use crate::ui_character_sheet::{trait_description, trait_rows, trait_tooltip};
 use crate::ui_shell_kit::{
     Stage1080, paint_highlight_corners, paint_icon_contain, paint_nine_slice, paint_outlined_text,
     sh_clipped_child, sh_flat_button, sh_green_button, ui_icon_contain,
 };
-
-//名册卡片和详情页使用相同的特质列表，扩展特质从已挂载资源表读取名称和图标。
-pub(crate) fn trait_rows<'a>(m: &'a RosterMember, assets: &'a AssetDatabase) -> Vec<(&'a str, &'a str, Option<&'a str>)> {
-    let mut rows: Vec<(&'a str, &'a str, Option<&'a str>)> = Vec::with_capacity(m.traits.len() + m.extra_traits.len());
-    for &t in &m.traits {
-        rows.push((t.label(), t.description(), Some(t.icon_path())));
-    }
-    if let Some(vanilla) = &assets.resources.vanilla {
-        for uri in &m.extra_traits {
-            if let Some(t) = vanilla.traits_thoughts.get_trait(uri) {
-                rows.push((&t.display_name, &t.description, t.icon_path.as_deref()));
-            }
-        }
-    }
-    rows
-}
 
 //按开局名册的手绘桌面坐标排列居民。
 pub fn draw_roster_screen(
@@ -66,7 +50,7 @@ pub fn draw_roster_screen(
                 Align2::LEFT_TOP,
                 &format!(
                     "自定义你的队伍 · {} · {}（{}）",
-                    embark.kingdom.short_label(),
+                    embark.kingdom_name(&assets.vanilla),
                     assets.resources.biome_label(embark.biome),
                     faction_hint
                 ),
@@ -74,6 +58,8 @@ pub fn draw_roster_screen(
                 Color32::from_rgb(0xff, 0xc0, 0x00),
                 (2.0 * s).max(1.0),
             );
+            paint_outlined_text(ui.painter(), stage.pos(1650.0, 38.0), Align2::RIGHT_CENTER,
+                embark.game_mode.label(), stage.font(24.0), Color32::from_rgb(255, 222, 148), (2.0 * s).max(1.0));
             if sh_green_button(ui, ctx, tex, assets, stage.rect(1686.0, 14.0, 206.0, 48.0), "返回主菜单", 19.0 * s, s).clicked() {
                 ui_state.quit_request = Some(crate::ui_settings::QuitTarget::Menu);
                 actions.small_click = true;
@@ -391,7 +377,7 @@ pub fn draw_roster_screen(
                                 .color(Color32::from_rgb(28, 20, 12)),
                         );
                         ui.add_space(stage.px(12.0));
-                        for (name, description, icon) in trait_rows(m, assets) {
+                        for (name, description, icon) in trait_rows(&m.traits, &m.extra_traits, assets) {
                             ui.horizontal(|ui| {
                                 if let Some(ic) = icon.and_then(|path| tex.get_or_load_icon(ctx, assets, path)) {
                                     ui_icon_contain(ui, &ic, Vec2::new(stage.px(66.0), stage.px(44.0)));
@@ -579,7 +565,7 @@ fn draw_roster_entry_card(
         [Pos2::new(rect.left() + 148.0 * scale, line_y), Pos2::new(rect.right() - 16.0 * scale, line_y)],
         Stroke::new(1.0_f32, Color32::from_rgb(0x7b, 0x75, 0x5e)),
     );
-    for (ti, (name, description, icon)) in trait_rows(m, assets).into_iter().enumerate() {
+    for (ti, (name, description, icon)) in trait_rows(&m.traits, &m.extra_traits, assets).enumerate() {
         let tr_r = Rect::from_min_size(
             Pos2::new(rect.left() + 12.0 * scale + ti as f32 * 56.0 * scale, rect.top() + 148.0 * scale),
             Vec2::new(51.0 * scale, 34.0 * scale),

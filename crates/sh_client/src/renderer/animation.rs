@@ -16,21 +16,23 @@ struct Sample {
     id: u32,
     template: usize,
     state: AnimState,
+    recipe: Option<usize>,
     time: f32,
     mood: Option<u8>,
+    posture: Option<usize>,
     swimming: bool,
 }
 
 impl BodyFrame {
     //只在动作时间完全相同时复用。过渡和武器动作还有其他采样条件，逐帧计算。
-    pub fn reuse(&mut self, id: u32, template: usize, pose: &Pose) -> bool {
+    pub fn reuse(&mut self, id: u32, template: usize, pose: &Pose, recipe: Option<usize>) -> bool {
         if pose.anim_blend < 0.999 || pose.fighting || Pose::uses_weapon_clip(pose.anim_state) {
             self.last = None;
             return false;
         }
         let current = Sample {
-            id, template, state: pose.anim_state, time: pose.anim_time,
-            mood: pose.mood, swimming: pose.swimming,
+            id, template, recipe, state: pose.anim_state, time: pose.anim_time,
+            mood: pose.mood, posture: pose.posture, swimming: pose.swimming,
         };
         let unchanged = self.last.as_ref() == Some(&current);
         self.last = Some(current);

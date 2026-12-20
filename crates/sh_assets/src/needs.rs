@@ -6,6 +6,15 @@ use std::num::NonZeroU32;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Modifiers {
+    pub cold_resist: u8,
+    pub heat_resist: u8,
+    pub heatstroke_resist: bool,
+    pub mind: i16,
+    pub body: i16,
+    pub spirit: i16,
+    pub collapse_loss: i16,
+    pub healing_pct: i16,
+    pub courage_pct: i16,
     pub diligence: i16,
     pub curiosity: i16,
     pub inspiration: i16,
@@ -15,7 +24,13 @@ pub struct Modifiers {
     pub compassion: i16,
     pub stamina: i16,
     pub muscle: i16,
+    pub menace: i16,
     pub happiness: i16,
+    pub speed_pct: i16,
+    pub diligence_pct: i16,
+    pub willpower_pct: i16,
+    pub stamina_pct: i16,
+    pub social_loss_pct: i16,
     pub work_rate_pct: i16,
     pub experience_pct: i16,
     pub calorie_burn_pct: i16,
@@ -38,6 +53,7 @@ struct Definition {
     maximum: u32,
     initial: u32,
     decay_per_hour: u32,
+    #[serde(default)] drink_satiety: bool,
     threshold: u32,
     critical: u32,
     #[serde(default)] threshold_effect: Modifiers,
@@ -54,6 +70,7 @@ pub struct Need {
     pub maximum: u32,
     pub initial: u32,
     pub decay_per_hour: u32,
+    pub drink_satiety: bool,
     pub threshold: u32,
     pub critical: u32,
     pub threshold_effect: Modifiers,
@@ -88,6 +105,7 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
                 supplies.push((kind, supply.restore.get()));
             }
             needs.push(Need {
+                drink_satiety: d.drink_satiety,
                 id: d.id, label: d.label, maximum: d.maximum, initial: d.initial, decay_per_hour: d.decay_per_hour,
                 threshold: d.threshold, critical: d.critical, consume_ticks: d.consume_ticks.get(), supplies,
                 threshold_effect: d.threshold_effect, critical_effect: d.critical_effect,

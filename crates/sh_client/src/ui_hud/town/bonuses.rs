@@ -97,7 +97,11 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         }
         ui.add_space(10.0);
     }
-    if let Some(path) = city.tier3_shrine {
+    if let Some(path) = city.tier3_shrine && let Some(p) = world.town_campaign(owner) {
+        if let Some(card) = p.trials.choices[2].iter().find(|c| c.path == path) {
+            bonus(ui, tex, assets, &card.icon, &card.name, &card.description);
+        }
+    } else if let Some(path) = city.tier3_shrine {
         let key = ["deity", "guildmaster", "valor"][path as usize];
         let spec = TownProgression::upgrade_choices(kingdom, 3)[path as usize];
         let desc = if kingdom == sh_sim::KingdomKind::Ascendancy {

@@ -4,7 +4,7 @@ use crate::error::{AssetError, Result};
 use crate::vanilla::{GmCampaignDef, ThoughtId, constants::wait_hours, jobs::parse_modifier};
 
 //空席位接受任意职业，限定席位按清单顺序分配。
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Seat {
     pub job: Option<String>,
     #[serde(default)]

@@ -47,11 +47,21 @@ pub(crate) fn choose(world: &GameWorld, i: usize, seats: &mut Vec<Seat>) -> Opti
     {
         return None;
     }
-    let start = c.cell_pos();
-    let &best = seats.iter().filter(|s| s.owner == c.owner && world.topology.are_connected(start, s.cell))
+    choose_for(world, c.owner, c.cell_pos(), seats)
+}
+
+//居民和本城暂住的来客共用围坐点。
+pub(crate) fn choose_for(world: &GameWorld, owner: u8, start: IVec3, seats: &mut Vec<Seat>) -> Option<(u32, IVec3)> {
+    let &best = seats.iter().filter(|s| s.owner == owner && world.topology.are_connected(start, s.cell))
         .min_by_key(|s| (s.cell - start).length_squared())?;
     seats.retain(|s| s.cell != best.cell);
     Some((best.pit, best.cell))
+}
+
+//熄火、搬迁或座位被封堵时结束围坐。
+pub(crate) fn fire_at(world: &GameWorld, owner: u8, id: u32, seat: IVec3) -> Option<Vec3> {
+    world.firepits().find(|p| p.id == id && p.owner == owner && p.state.is_lit()
+        && available(world, *p, seat)).map(|p| p.pos)
 }
 
 //每次动作到响应帧再参与派工，没有工作时继续围炉。
@@ -68,8 +78,7 @@ pub(crate) fn rest_by_fire(world: &mut GameWorld, i: usize, id: u32, seat: IVec3
     };
     if c.anim_time < duration { return false; }
     let [breathing, warming, sitting] = rules.weights;
-    let Some(pit) = world.firepits().find(|p| p.id == id && p.owner == c.owner && p.state.is_lit()
-        && c.cell_pos() == seat && available(world, *p, seat)) else {
+    let Some(pos) = fire_at(world, c.owner, id, seat).filter(|_| c.cell_pos() == seat) else {
         interrupt_citizen_task(world, i, false);
         return true;
     };
@@ -83,7 +92,7 @@ pub(crate) fn rest_by_fire(world: &mut GameWorld, i: usize, id: u32, seat: IVec3
         else { AnimState::SitDown }
     };
     let c = &mut world.citizens[i];
-    face(c, pit.pos);
+    face(c, pos);
     c.set_anim(action, true);
     finished
 }

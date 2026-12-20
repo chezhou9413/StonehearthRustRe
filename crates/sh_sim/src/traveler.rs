@@ -45,6 +45,7 @@ pub struct Traveler {
     pub name: String,
     pub gender: CitizenGender,
     pub appearance_id: usize,
+    pub hat: Option<u8>,
     pub pos: Vec3,
     pub yaw: f32,
     pub bed_id: u32,
@@ -110,15 +111,15 @@ fn leave_gift(world: &mut GameWorld, i: usize, cell: IVec3) -> Option<String> {
     Some(format!("{budget} 枚金币"))
 }
 
-//夜宿中确认床铺仍在原位且未被拆走、搬迁或所属建筑进入拆除。
-fn sleeping_bed_valid(world: &GameWorld, t: &Traveler) -> bool {
-    t.bed_id != 0
-        && world.furniture.iter()
-            .find(|f| f.id == t.bed_id && admission::usable_bed(world, f, t.owner))
-            .is_some_and(|bed| {
-                t.pos.distance_squared(bed.mounted_position(&world.resources)) <= 0.01
-                    && (bed.yaw - t.yaw).cos() >= 0.99
-            })
+//原地升级床铺时沿用房客预约，按新床的挂点调整姿势，保留剩余睡眠时长。
+fn refresh_sleeping_bed(world: &mut GameWorld, i: usize) -> bool {
+    let t = &world.travelers[i];
+    let Some(bed) = world.furniture.iter().find(|f| f.id == t.bed_id && admission::usable_bed(world, f, t.owner)) else {
+        return false;
+    };
+    world.travelers[i].pos = bed.mounted_position(&world.resources);
+    world.travelers[i].yaw = bed.yaw;
+    true
 }
 
 //起身落脚格被堵时，优先改站在床铺外围或邻近可行走格，避免滞留在碰撞体内。
@@ -264,7 +265,7 @@ pub(crate) fn step_travelers(world: &mut GameWorld, dt: f32, sim_hours: f32) {
             VisitStage::Sleeping => {
                 let finished = world.travelers[i].stay_hours_left <= 0.0;
                 if finished || world.travelers[i].next_bed_check <= 0.0 {
-                    let valid = sleeping_bed_valid(world, &world.travelers[i]);
+                    let valid = refresh_sleeping_bed(world, i);
                     if finished || !valid {
                         start_departure(world, i, finished && valid);
                     } else {

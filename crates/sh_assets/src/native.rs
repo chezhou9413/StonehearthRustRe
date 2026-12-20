@@ -32,7 +32,8 @@ pub enum Point {
     FurnitureBuilt, SeasonChanged, CitizenPromoted, CraftCompleted, CraftBatchCompleted,
     CitizenLevelUp, GearEquipped, TownTierUp, TownAlertToggled, ShopTraded,
     QuestAccepted, QuestCompleted, QuestFailed, WeatherChanged, ClericHealed, Work,
-    Story, Timer, Action, ComponentChanged, WorkPlanner, AttackDamage, SkillCast, StatusChanged, CombatHit, CombatPlanner, WorkStep, NeedChanged, Ui,
+    Story, Timer, Action, ComponentChanged, WorkPlanner, AttackDamage, SkillCast, StatusChanged, CombatHit, CombatPlanner, WorkStep, NeedChanged,
+    MapProfile, MapFeatures, PlanterTended, Ui,
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -150,6 +151,17 @@ impl NativeMods {
     //为界面显示实际顺序，避免另做一套排序。
     pub fn bindings(&self) -> impl Iterator<Item = &Hook> {
         self.groups.iter().flatten()
+    }
+
+    //还原基础地形依赖建图回调顺序、参数、动态库内容和群系默认选项。
+    pub(crate) fn map_stamp(&self, options: &[crate::map_options::MapOption]) -> u64 {
+        let generators: Vec<_> = self.bindings().filter(|h| matches!(h.def.target, Point::MapProfile | Point::MapFeatures))
+            .map(|h| {
+                let package = self.packages.iter().find(|p| p.0 == h.namespace).expect("回调必须属于已加载的包");
+                (package.2, &h.def)
+            }).collect();
+        let data = serde_json::to_vec(&(options, generators)).expect("已校验建图定义");
+        load::stamp(0xcbf29ce484222325, &data)
     }
 
     //前置可修改输入或替代计算，第一次替代后跳过剩余前置。后置按确定顺序组成结果链。

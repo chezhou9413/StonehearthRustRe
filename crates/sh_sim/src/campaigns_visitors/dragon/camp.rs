@@ -92,9 +92,10 @@ impl GameWorld {
         let (anchor, enemy) = self.dragon_site(owner)?;
         let data = self.resources.vanilla.clone()?;
         let catalog = &data.landmarks;
-        let model = match catalog.brush(CASTLE) {
+        let brush = self.resources.biomes[self.biome.slot as usize].dragon_castle.as_deref().unwrap_or(CASTLE);
+        let model = match catalog.brush(brush) {
             Ok(model) => model,
-            Err(e) => { log::warn!("无法读取龙王城堡地标 {CASTLE}，{e}"); return None; }
+            Err(e) => { log::warn!("无法读取龙王城堡地标 {brush}，{e}"); return None; }
         };
         //按完整占地清理跨边界的自然障碍，避免城堡边缘残留碰撞体。
         let lo = horizontal(anchor) - IVec2::splat(32);
@@ -116,7 +117,7 @@ impl GameWorld {
                 let p = anchor + matrix.pos + IVec3::new((n % w) as i32, (n / w % h) as i32, (n / w / h) as i32);
                 if p.y <= 0 || self.terrain.get(p.x, p.y, p.z) == VoxelMaterial::Bedrock { continue; }
                 let rgb = [r, g, b];
-                if let Some(tag) = catalog.terrain_tags.get(&rgb).and_then(|tag| material(tag)) {
+                if let Some(tag) = catalog.terrain_tags.get(&rgb).and_then(|tag| material(tag, catalog)) {
                     if p.y == anchor.y - 1 {
                         let top = self.terrain.surface_y(p.x, p.z).unwrap();
                         for y in anchor.y..=top { self.set_terrain_voxel(IVec3::new(p.x, y, p.z), VoxelMaterial::Air); }

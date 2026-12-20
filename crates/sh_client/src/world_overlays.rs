@@ -430,7 +430,7 @@ pub fn draw_world_overlays(
             && let Some(tex) = effect.frame((taunt_duration - status.remaining_secs - display_delay).max(0.0)) {
             //没有独立头顶挂点的模型沿用血量位置，标签和感叹号分层显示。
             let pos = if !m.kind.is_tentacle()
-                && let Some(rc) = models.rigged_creature(m.kind.qb_path_for_biome(world.biome))
+                && let Some(rc) = models.rigged_creature(world.hostile_model(m))
                 && rc.rig.bones.contains_key(&effect.bone) {
                 let entity = Mat4::from_translation(pose.pos) * Mat4::from_rotation_y(pose.yaw)
                     * Mat4::from_scale(Vec3::splat(world.hostile_scale(m)));
@@ -524,7 +524,7 @@ pub fn draw_world_overlays(
                 sh_sim::PartyOrder::Attack(_) => "进攻",
                 sh_sim::PartyOrder::Move(_) => "行军",
                 sh_sim::PartyOrder::Patrol(_) => "巡逻",
-                sh_sim::PartyOrder::None => continue,
+                sh_sim::PartyOrder::Siege { .. } | sh_sim::PartyOrder::None => continue,
             };
             let (label, [r, g, b]) = if world.players.len() > 1 {
                 (format!("{} · {} · {order_tag}", player.display_name, party.name), player.color_rgb)

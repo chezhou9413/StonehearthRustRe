@@ -32,6 +32,7 @@ pub struct Pose {
     pub prev_anim_time: f32,
     pub anim_blend: f32,
     pub(crate) mood: Option<u8>,
+    pub(crate) posture: Option<usize>,
     pub(crate) fighting: bool,
     pub(crate) swimming: bool,
 }
@@ -56,13 +57,14 @@ impl Pose {
             prev_anim_state: if prev_waiting { c.combat_idle_anim() } else { c.prev_anim_state },
             prev_anim_time: if prev_waiting { 0.0 } else { c.prev_anim_time },
             anim_blend: c.anim_blend,
-            mood: None, fighting: false, swimming: false,
+            mood: None, posture: None, fighting: false, swimming: false,
         }
     }
 
     //只在要采样模型时查一次心情和水面，位置插值无需查询地形。
     pub(crate) fn styled(mut self, world: &GameWorld, c: &Citizen) -> Self {
         self.mood = citizen_mood(world, c).map(|index| index as u8);
+        self.posture = c.condition_appearance(&world.resources);
         self.fighting = matches!(c.task, CitizenTask::Fight { .. });
         if matches!(self.anim_state, AnimState::Idle | AnimState::CarryIdle) {
             let p = c.cell_pos();
@@ -82,7 +84,7 @@ impl Pose {
             prev_anim_state: t.anim_state,
             prev_anim_time: t.anim_time,
             anim_blend: 1.0,
-            mood: None, fighting: false, swimming: false,
+            mood: None, posture: None, fighting: false, swimming: false,
         }
     }
 
@@ -91,7 +93,7 @@ impl Pose {
         let state = if moving { AnimState::Walk } else { AnimState::Idle };
         Self { pos: Vec3::from_array(pos), yaw, anim_state: state, anim_time: time,
             prev_anim_state: state, prev_anim_time: time, anim_blend: 1.0,
-            mood: None, fighting: false, swimming: false }
+            mood: None, posture: None, fighting: false, swimming: false }
     }
 
     //行走的访客和庆典嘉宾都有独立的朝向与动作时钟。
@@ -175,7 +177,7 @@ pub struct RenderMotion {
     citizens: FastIdMap<usize>,
     hostiles: FastIdMap<usize>,
     benches: FastIdMap<BenchMotion>,
-    crafts: FastIdMap<(u32, u32)>,
+    crafts: FastIdMap<((u32, u32), Option<usize>)>,
     previous_time: Option<f32>,
     last_effect_time: Option<f32>,
     pub fraction: f32,
@@ -190,8 +192,9 @@ impl RenderMotion {
         self.crafts.clear();
         for (index, c) in world.citizens.iter().enumerate() {
             self.citizens.insert(c.id, index);
-            let Some((_, _, order)) = craft_action(world, c, None) else { continue };
-            self.crafts.insert(c.id, (order.id, order.completed));
+            let Some((job, _, order)) = craft_action(world, c, None) else { continue };
+            let recipe = world.workshop_recipe(c.owner, job, &order.recipe_id).and_then(|r| r.source_id);
+            self.crafts.insert(c.id, ((order.id, order.completed), recipe.map(|r| r.0 as usize)));
             let Some(bench) = order.bench_id.filter(|_| order.on_bench()) else { continue };
             let age = craft_age(c, self.sample(c.id, Pose::citizen(c)).anim_time);
             self.benches.insert(bench, BenchMotion { batch: (c.id, order.id, order.completed), age });
@@ -217,7 +220,12 @@ impl RenderMotion {
 
     //没有固定设备的手工作业也要按工匠和批次区分。
     pub(crate) fn craft_batch(&self, id: u32) -> Option<(u32, u32)> {
-        self.crafts.get(&id).copied()
+        self.crafts.get(&id).map(|v| v.0)
+    }
+
+    //音画轨道使用同一个配方目录编号。
+    pub(crate) fn craft_recipe(&self, id: u32) -> Option<usize> {
+        self.crafts.get(&id)?.1
     }
 
     //在推进下一模拟步或应用网络增量前采样，实体增删按唯一编号匹配。

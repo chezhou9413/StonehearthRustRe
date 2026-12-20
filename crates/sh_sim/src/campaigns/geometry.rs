@@ -27,6 +27,16 @@ impl EnemyCamp {
         self.kind == CampKind::UndeadCrypt && data.crypt.parts[part].candle
     }
 
+    //鼠标拾取、服务端验令和清剿都跳过已拆除的构件与纯装饰。
+    pub fn attackable_piece(&self, data: &VanillaData, part: usize) -> bool {
+        !self.peaceful_truce && self.props.get(part).is_some_and(|p| p.hp > 0.0) && !self.is_decoration(data, part)
+    }
+
+    //同一座营地中也可能混有未定义碰撞盒的火塘等构件。
+    pub fn has_piece_bounds(&self, data: &VanillaData, part: usize) -> bool {
+        self.has_layout() && self.piece_boxes(data, part).next().is_some()
+    }
+
     //绑定各构件所在地面的高度并登记占地，选址阶段已核对这些格子。
     pub(crate) fn install_layout(&mut self, terrain: &mut VoxelWorld, data: &VanillaData) {
         let origin = Vec3::from_array(self.center).floor().as_ivec3();

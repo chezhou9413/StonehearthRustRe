@@ -148,6 +148,40 @@ impl GameWorld {
         }
     }
 
+    //召唤物只在脱战时使用动物交谈流程，不占用居民的宠物名额。
+    pub(crate) fn summon_chat(&mut self, wi: usize, owner: u8, dt: f32) {
+        let w = &mut self.wild_critters[wi];
+        w.idle_timer -= dt;
+        if let Some(mut pet) = w.pet.take() {
+            if let PetAction::Chat { friend, stage, left } = pet.action {
+                self.advance_pet_chat(wi, &mut pet, friend, stage, left - dt);
+                if matches!(pet.action, PetAction::Chat { .. }) {
+                    self.wild_critters[wi].pet = Some(pet);
+                } else {
+                    self.wild_critters[wi].idle_timer = SIM_SECONDS_PER_HOUR;
+                }
+            }
+        } else if w.idle_timer <= 0.0 {
+            let (pos, id) = (w.pos, w.id);
+            w.idle_timer = SIM_SECONDS_PER_HOUR / 12.0;
+            if let Some(i) = self.animal_friend(pos, owner, None, true) {
+                let mut pet = PetState::new(&self.resources, id, false);
+                self.begin_pet_chat(wi, self.citizens[i].id, &mut pet);
+                if matches!(pet.action, PetAction::Chat { .. }) { self.wild_critters[wi].pet = Some(pet); }
+            }
+        }
+    }
+
+    //重新加入战斗或退场时解除正在听它说话的居民。
+    pub(crate) fn stop_summon_chat(&mut self, wi: usize) {
+        let w = &mut self.wild_critters[wi];
+        if let Some(pet) = w.pet.take() {
+            let id = w.id;
+            w.path.clear();
+            self.cancel_pet_chat(id, pet.action);
+        }
+    }
+
     //科达主动拜访正在休息的本城居民，只有实际结束的对话才消耗次数。
     pub(crate) fn step_koda_chat(&mut self, owner: u8, wi: usize, dt: f32) {
         let mut pet = self.wild_critters[wi].pet.unwrap();

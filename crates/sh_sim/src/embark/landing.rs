@@ -7,11 +7,11 @@ use crate::entity::{AnimState, PropKind};
 use crate::storage::ItemQuality;
 use crate::{GameWorld, KingdomKind};
 
-//从中心向外逐圈检查偶数格。先看四个轴向，再展开侧边和角落，找到营地即可停止。
-fn camp_offsets(radius: i32) -> impl Iterator<Item = (i32, i32)> {
-    let rings = (2..=radius).step_by(2).flat_map(|d| {
+//从中心向外逐圈检查，先看四个轴向，再展开侧边和角落。
+fn camp_offsets(radius: i32, step: i32) -> impl Iterator<Item = (i32, i32)> {
+    let rings = (step..=radius).step_by(step as usize).flat_map(move |d| {
         let axes = [(d, 0), (-d, 0), (0, d), (0, -d)];
-        let sides = (2..d).step_by(2).flat_map(move |t| [
+        let sides = (step..d).step_by(step as usize).flat_map(move |t| [
             (d, t), (d, -t), (-d, t), (-d, -t), (t, d), (-t, d), (t, -d), (-t, -d),
         ]);
         axes.into_iter().chain(sides).chain([(d, d), (d, -d), (-d, d), (-d, -d)])
@@ -34,6 +34,16 @@ impl GameWorld {
             && !self.is_plot_blocked_by_obstacle(cell)).then_some(cell)
     }
 
+    //开局视角和独立服务端共用落点搜索，避免停在水域或虚空上方。
+    pub fn initial_camp_cell(&self) -> Result<IVec3, &'static str> {
+        let (cx, cz) = (self.terrain.size_x() / 2, self.terrain.size_z() / 2);
+        camp_offsets(cx.max(cz), 1).find_map(|(dx, dz)| {
+            let (x, z) = (cx + dx, cz + dz);
+            let cell = IVec3::new(x, self.terrain.surface_y(x, z)? + 1, z);
+            self.camp_hearth_cell(cell, 0).ok().map(|_| cell)
+        }).ok_or("所选区域没有能安置旗帜和炉火的陆地，请重新选址")
+    }
+
     //玩家请求推荐时，从选定地块中心向外找可达木材和能摆下开局小屋的平地。
     pub fn recommended_camp(&self, cabin: &sh_assets::gameplay::StarterCabin, turns: u8) -> Option<IVec3> {
         let rules = &self.resources.vanilla.as_ref()?.embark;
@@ -48,7 +58,7 @@ impl GameWorld {
                 .any(|id| self.tutorial_wood(id))))
             .map(|node| (node, None)).collect();
         if wood.is_empty() { return None; }
-        for (dx, dz) in camp_offsets(search) {
+        for (dx, dz) in camp_offsets(search, 2) {
             let Some(cell) = self.landing_ground(origin.x + dx, origin.z + dz) else { continue };
             let region = self.topology.region_of(cell);
             if region == 0 { continue; }
@@ -182,6 +192,9 @@ impl GameWorld {
                 items.push((id, entry.amount, ItemQuality::Normal));
             }
         }
+        if let Some(profile) = self.kingdom_profile(owner) {
+            items.extend(profile.supplies.iter().map(|&(id, n)| (id, n as usize, ItemQuality::Normal)));
+        }
         self.land_supplies(owner, data.embark.pack_radius, &items);
         self.set_player_gold(owner, pack.starting_gold());
         self.ledger.mark_dirty();
@@ -210,7 +223,9 @@ impl GameWorld {
         self.land_supplies(0, radius, &lots);
         self.unlock_recipes_for(0, crew.unlocked_recipes);
         for key in crew.unlocked_crops {
-            if self.crops.find(&key).is_some() { self.unlock_crop_for(0, &key); }
+            if self.crops.find(&key).is_some() || self.crops.planters.as_ref().is_some_and(|p| p.crops.iter().any(|c| c.key == key)) {
+                self.unlock_crop_for(0, &key);
+            }
         }
     }
 }

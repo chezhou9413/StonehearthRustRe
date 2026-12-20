@@ -22,7 +22,7 @@ impl GameWorld {
     pub(crate) fn call_stall_trader(&mut self, owner: u8, stall_id: u32) {
         if !self.trader_calls_open(owner) || self.traders.iter().any(|t| t.stall == Some(stall_id)) { return; }
         let Some(index) = self.furniture.iter().position(|f| f.id == stall_id && f.owner == owner
-            && f.built && f.is_market_stall() && f.stall_cooldown_hours <= 0.0
+            && f.built && f.is_market_stall() && !self.managed_stall(f) && f.stall_cooldown_hours <= 0.0
             && !f.should_restock && !self.dismantling_fixture(f) && !self.fixture_relocating(stall_id)) else { return };
         if self.spawn_trader_visit(owner, true).is_some() {
             self.furniture[index].stall_cooldown_hours = self.resources.shop_rules().call_cooldown_hours;
@@ -50,12 +50,13 @@ impl GameWorld {
                 name
             } else if let Some(names) = target["out_edges"].as_array() {
                 let Some(name) = names.iter().filter_map(Value::as_str).find(|key| {
-                    campaign.encounter_by_edge(key).is_some_and(|node| self.can_offer_return_trade(owner, node))
+                    campaign.encounter_by_edge(key).is_some_and(|node| self.can_offer_return_trade(owner, node, None))
                 }) else { continue };
                 name
             } else { continue };
             if name.contains("returning_") {
-                if !campaign.encounter_by_edge(name).is_some_and(|node| self.can_offer_return_trade(owner, node)) { continue; }
+                if !manual && self.resources.encounters.return_routes.contains_key(&(self.player_kingdom(owner) as u8)) { continue; }
+                if !campaign.encounter_by_edge(name).is_some_and(|node| self.can_offer_return_trade(owner, node, None)) { continue; }
             } else if name != "iskender_caravan" {
                 let Some(tier) = name.strip_prefix("tier_").and_then(|k| k.strip_suffix("_shops"))
                     .and_then(|n| n.parse::<u8>().ok()) else { continue };
@@ -65,7 +66,7 @@ impl GameWorld {
         }
         let tier = weighted(&tiers, self.next_rand_f32())?;
         if tier.contains("returning_") {
-            return self.offer_return_trade(owner, tier, campaign.encounter_by_edge(tier)?);
+            return self.offer_return_trade(owner, tier, campaign.encounter_by_edge(tier)?, None, None);
         }
         let shop = if tier == "iskender_caravan" {
             shops(tier)?
@@ -73,10 +74,14 @@ impl GameWorld {
             let table = &campaign.encounter_by_edge(tier)?["out_edge"]["out_edges"];
             let choices: Vec<_> = table.as_array()?.iter().filter_map(|edge| {
                 let name = edge["out_edge"].as_str()?;
-                shops(name)?;
+                if self.resources.encounters.merchants.contains_key(name) {
+                    self.plan_merchant(owner, name, 0)?;
+                } else { shops(name)?; }
                 Some((name, edge["weight"].as_f64()? as f32))
             }).collect();
-            shops(weighted(&choices, self.next_rand_f32())?)?
+            let key = weighted(&choices, self.next_rand_f32())?;
+            if self.resources.encounters.merchants.contains_key(key) { return self.invite_merchant(owner, key, 0); }
+            shops(key)?
         };
         self.open_shop(owner, shop)
     }
@@ -95,9 +100,38 @@ impl GameWorld {
         let cunning = self.town(owner).has_banner(TownBannerBuff::Cunning);
         let scale = if cunning { settings.cunning_stock_multiplier } else { 1 };
         let gold = if cunning { shop.shopkeeper_gold.saturating_mul(settings.cunning_gold_multiplier) } else { shop.shopkeeper_gold };
+        let items = if merchant.is_some() && self.resources.encounters.market.as_ref().is_some_and(|m| m.handles(&shop.key)) {
+            self.market_stock(shop, scale)
+        } else { self.caravan_stock(shop, scale) };
+        if items.is_empty() {
+            log::warn!("商店 {} 本轮没有可售货品，取消来访", shop.key);
+            return None;
+        }
+        let id = self.alloc_entity_id();
+        let count = items.len();
+        self.traders.push(TraderVisit {
+            merchant, stall, market: false, wanted: Vec::new(), exhibit: None, origin: None, artisan: None,
+            id, owner, shop_name: shop.name.clone(), shopkeeper_gold: gold,
+            remaining_hours: settings.visit_hours as f32, opened: false, escrow: Vec::new(), items,
+        });
+        let bid = self.push_bulletin(
+            BulletinKind::Shop, shop.title.clone(),
+            format!("商队带来了 {count} 种货品，请在 {} 小时内接待。", settings.visit_hours), Some(id), Vec::new(),
+        );
+        if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == bid) {
+            b.recipient = Some(owner);
+            b.focus_pos = Some(pos.to_array());
+        }
+        Some(id)
+    }
+
+    //普通商队按货单顺序选择首条正数库存。
+    fn caravan_stock(&mut self, shop: &ShopEncounterDef, scale: u32) -> Vec<ShopItemOffer> {
+        let rules = *self.resources.shop_rules();
         let mut items = Vec::new();
         let mut listed = vec![false; self.resources.len()];
         for rule in &shop.entries {
+            let fine_chance = rule.fine_percent.map_or(rules.fine_chance, |n| f32::from(n) / 100.0);
             for &rid in &rule.items {
                 if listed[rid.0 as usize] { continue; }
                 let min = rule.min_qty.saturating_mul(scale);
@@ -115,32 +149,13 @@ impl GameWorld {
                     stock: qty, is_talisman_job: None, quality: ItemQuality::Normal,
                 };
                 items.push(offer);
-                if variable && self.next_rand_f32() < rules.fine_chance {
+                if variable && self.next_rand_f32() < fine_chance {
                     items.push(ShopItemOffer {
                         stock: 1, quality: ItemQuality::Fine, ..items.last().unwrap().clone()
                     });
                 }
             }
         }
-        if items.is_empty() {
-            log::warn!("商店 {} 本轮没有可售货品，取消来访", shop.key);
-            return None;
-        }
-        let id = self.alloc_entity_id();
-        let count = items.len();
-        self.traders.push(TraderVisit {
-            merchant, stall,
-            id, owner, shop_name: shop.name.clone(), shopkeeper_gold: gold,
-            remaining_hours: settings.visit_hours as f32, opened: false, escrow: Vec::new(), items,
-        });
-        let bid = self.push_bulletin(
-            BulletinKind::Shop, shop.title.clone(),
-            format!("商队带来了 {count} 种货品，请在 {} 小时内接待。", settings.visit_hours), Some(id), Vec::new(),
-        );
-        if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == bid) {
-            b.recipient = Some(owner);
-            b.focus_pos = Some(pos.to_array());
-        }
-        Some(id)
+        items
     }
 }

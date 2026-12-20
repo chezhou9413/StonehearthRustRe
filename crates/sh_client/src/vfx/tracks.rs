@@ -118,6 +118,7 @@ pub(super) struct SceneEffects {
     pub story_pet_arrived: Tracks,
     pub jacko_flash: Tracks,
     pub cat_aura: [Tracks; 3],
+    pub night: Vec<(u8, Tracks)>,
     pub destroyed: Tracks,
     pub departure: Tracks,
     pub goblin_work: Tracks,
@@ -134,6 +135,7 @@ pub(super) struct SceneEffects {
     pub tentacle_vanish: Tracks,
     pub cast: [Tracks; 3],
     pub geomancer_work: [Tracks; 3],
+    pub craft: Vec<Vec<(Option<String>, Tracks)>>,
     pub hammer: [Tracks; 2],
     pub hoe: [Tracks; 3],
     pub chop: Tracks,
@@ -141,6 +143,9 @@ pub(super) struct SceneEffects {
     pub tree_harvest: Tracks,
     pub beard: Tracks,
     pub furious: Tracks,
+    pub guest_effects: HashMap<u16, Tracks>,
+    pub symptoms: HashMap<usize, Tracks>,
+    pub purify: Option<Tracks>,
     pub emotes: [Tracks; 2],
     pub expressions: HashMap<sh_sim::AnimState, Tracks>,
     pub teleport: Tracks,
@@ -162,6 +167,9 @@ pub(super) struct SceneEffects {
     pub hearth_blessing: Tracks,
     pub wards: HashMap<(sh_sim::ResourceId, bool), Tracks>,
     pub upgrades: Vec<Tracks>,
+    pub market: Vec<Tracks>,
+    pub alterations: Vec<Tracks>,
+    pub summons: HashMap<usize, Tracks>,
     pub titan: HashMap<&'static str, Tracks>,
     pub slayer: [Tracks; 3],
 }
@@ -277,6 +285,21 @@ impl Tracks {
         }
     }
 
+    //工坊动作的挂点由特效指定，同一骨骼上的多个发射器共用姿态。
+    fn craft_bones(mut self) -> Vec<(Option<String>, Self)> {
+        let mut groups = Vec::<(Option<String>, Self)>::new();
+        for mut emitter in std::mem::take(&mut self.emitters) {
+            let bone = emitter.bone.take();
+            if let Some((_, tracks)) = groups.iter_mut().find(|(name, _)| *name == bone) {
+                tracks.emitters.push(emitter);
+            } else {
+                groups.push((bone, Self { emitters: vec![emitter], ..Default::default() }));
+            }
+        }
+        if !self.lights.is_empty() { groups.push((None, self)); }
+        groups
+    }
+
     //按施法动作的三个挂点分组，同一个骨骼每帧只需采样一次。
     fn cast_bones(self) -> [Self; 3] {
         let mut bones = [Self::default(), Self::default(), Self::default()];
@@ -372,6 +395,21 @@ impl SceneEffects {
         let mut weapon_effects: HashMap<_, _> = assets.vanilla.constants.archery.weapons.values().map(|w| {
             (w.flight.kind, (load(&w.effect, Vec3::ZERO), load(&w.impact, Vec3::ZERO)))
         }).collect();
+        let mut summons = HashMap::new();
+        for (slot, skill) in assets.resources.abilities.skills.iter().enumerate() {
+            if let Some(uri) = skill.projectile.as_ref().and_then(|p| p.impact.as_deref()) {
+                weapon_effects.insert(sh_sim::ProjectileKind::Skill(slot), (Tracks::default(), load(uri, Vec3::ZERO)));
+            }
+            if let Some(pack) = &skill.summon && !pack.effects.is_empty() {
+                let mut combined = Tracks::default();
+                for uri in &pack.effects {
+                    let tracks = load(uri, Vec3::ZERO);
+                    combined.emitters.extend(tracks.emitters);
+                    combined.lights.extend(tracks.lights);
+                }
+                summons.insert(slot, combined);
+            }
+        }
         let mut wards = HashMap::new();
         let mut equip_tracks = Vec::new();
         let mut equip_effects = HashMap::new();
@@ -439,6 +477,12 @@ impl SceneEffects {
         let spell = &assets.vanilla.constants.cleric_spell;
         Self {
             lamps, fountains, workshops, gizmos, equip_tracks, equip_effects, held_effects, fixture_states,
+            guest_effects: assets.resources.encounters.guest_effects.iter().enumerate().filter_map(|(i, effect)|
+                effect.visual.as_ref().map(|uri| (i as u16, load(uri, Vec3::ZERO)))).collect(),
+            symptoms: assets.resources.sleep_rules().health.special.iter().flat_map(|r| &r.conditions).enumerate()
+                .filter_map(|(i, def)| def.visual.as_ref().map(|uri| (i, load(uri, Vec3::ZERO)))).collect(),
+            purify: assets.resources.tonics().purify_effect.as_deref().map(|uri| load(uri, Vec3::ZERO)),
+            craft: models.crafts.entries.iter().map(|action| load(&action.uri, Vec3::ZERO).craft_bones()).collect(),
             cleric_cast: load(&spell.casting, Vec3::ZERO).cast_bones(),
             receiving: load(&spell.receiving, Vec3::ZERO),
             healed: load(&spell.healed, Vec3::ZERO),
@@ -448,6 +492,7 @@ impl SceneEffects {
             burning: assets.vanilla.constants.archery.arrows.fire_effect.as_deref()
                 .map(|uri| load(uri, Vec3::ZERO)).unwrap_or_default(),
             weapon_effects,
+            summons,
             flights: models.flights.iter().map(|(&kind, visual)| {
                 let Some(effect) = &visual.effect else { return (kind, Tracks::default()) };
                 let mut tracks = load(effect, Vec3::ZERO);
@@ -498,6 +543,8 @@ impl SceneEffects {
             undead_infection: load(&assets.vanilla.constants.melee.infection_effect, Vec3::ZERO),
             story_pet_arrived: load("stonehearth/data/effects/spawn_entity/spawn_entity.json", Vec3::ZERO),
             jacko_flash: load("stonehearth:effects:lightning_blast", Vec3::ZERO),
+            night: assets.vanilla.kingdoms.iter().enumerate().filter_map(|(i,k)|
+                Some((i as u8, load(k.night_effect.as_ref()?, Vec3::ZERO)))).collect(),
             cat_aura: ["pets/jacko", "pets/koda", "monster/forest/jacko"].map(|rig| load(
                 &format!("stonehearth/data/rigs/entities/{rig}/effects/idle_breathe.json"), Vec3::ZERO)),
             destroyed: load("stonehearth:effects:object_destroyed", Vec3::ZERO),
@@ -557,6 +604,9 @@ impl SceneEffects {
             hearth_blessing: load("stonehearth:effects:heal_aura_effect:aoe_effect", Vec3::ZERO),
             wards,
             upgrades: assets.vanilla.celebrations.effects.iter().map(|e| load(&e.uri, Vec3::ZERO)).collect(),
+            market: assets.resources.encounters.market.iter().flat_map(|m| &m.effects)
+                .map(|uri| load(uri, Vec3::ZERO)).collect(),
+            alterations: assets.resources.encounters.alterations.effects.iter().map(|uri| load(uri, Vec3::ZERO)).collect(),
         }
     }
 }

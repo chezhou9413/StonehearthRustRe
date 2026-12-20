@@ -7,10 +7,10 @@ use crate::{GameWorld, ResourceId};
 impl GameWorld {
     //收起命令可在取走前随时撤回。使用中的座位、宝箱、旅客床和正在搬迁的家具不能重复预约。
     pub fn can_undeploy(&self, owner: u8, f: &PlacedFurniture) -> bool {
-        if !f.built || f.owner != owner || f.treasure.is_some() { return false; }
+        if !f.built || f.owner != owner || f.treasure.is_some() || f.open_servings(&self.resources) || f.opening_pile() { return false; }
         if f.should_restock { return true; }
         !f.gizmo_in_action() && f.reserved_by.is_none() && f.occupant_citizen.is_none() && !self.traveler_has_bed(f.id)
-            && !self.ceremony_monument(f.id) && !self.summoner_locked(f.id) && !f.is_patch_stone(&self.resources) && !self.dismantling_fixture(f)
+            && !self.device_locked(f) && !self.nest_locked(f.id) && !self.ceremony_monument(f.id) && !self.summoner_locked(f.id) && !f.is_patch_stone(&self.resources) && !self.dismantling_fixture(f)
             && !self.furniture.iter().any(|g| !g.built && g.delivery == super::Delivery::Relocating(f.id))
             && self.resources.find(&f.uri).and_then(|id| self.resources.get(id).meta.furniture.as_ref())
                 .is_some_and(|s| !s.hide_placement_ui && !s.hide_undeploy_ui)
@@ -69,7 +69,11 @@ impl GameWorld {
         })?;
         self.furniture[idx].reserved_by = None;
         let f = self.remove_furniture_raw(idx);
-        let item = CarriedItem { component_id: f.component_id, maker: f.maker, ..CarriedItem::new(kind, f.quality, 1) };
+        let mut item = CarriedItem { component_id: f.component_id, maker: f.maker, ..CarriedItem::new(kind, f.quality, 1) };
+        if let Some(mut food) = f.servings() {
+            food.portions = self.resources.get(kind).meta.food.as_ref().map_or(0, |d| d.servings);
+            item.food = food;
+        }
         self.empty_removed_storage(f);
         self.refresh_town_caps(owner);
         self.ledger.mark_dirty();

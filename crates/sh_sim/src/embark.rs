@@ -3,17 +3,19 @@ use sh_assets::palette::{BiomeKind, Climate, BiomePalette, Season};
 
 use crate::entity::{CitizenRace, HumanAppearanceSpec, OutfitStyle};
 use crate::voxel_world::{
-    FEAT_H, FEAT_W, FeatureCell, OVERVIEW_SIZE, SETTLEMENT_WIDTH, TerrainKind,
+    FEAT_W, FEATURE_BLOCK_SIZE, FeatureCell, SETTLEMENT_WIDTH, TerrainKind,
     VanillaWorldBlueprint,
 };
+use sh_assets::map_options::MapSettings;
 use sh_assets::vanilla::VanillaData;
 
 mod landing;
+mod kingdoms;
 mod props;
 mod population;
 mod guest;
 pub use guest::GuestMember;
-pub(crate) use population::{distribution, roll_attributes, roll_traits};
+pub(crate) use population::{adapt_traits, distribution, roll_attributes, roll_traits};
 
 //三大可游玩派系（优势王国 / 瑞亚之子 / 北方联盟）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -551,6 +553,7 @@ impl RosterMember {
 #[derive(Debug, Clone)]
 pub struct EmbarkConfig {
     pub kingdom: KingdomKind,
+    pub kingdom_profile: Option<u8>,
     pub biome: BiomeKind,
     pub starting_season: Season,
     pub game_mode: GameModeKind,
@@ -558,6 +561,7 @@ pub struct EmbarkConfig {
     pub loadout_key: String,
     pub roster_kingdom: Option<KingdomKind>,
     pub world_seed: u32,
+    pub map_options: MapSettings,
     pub landing_norm: [f32; 2],
     pub town_name: String,
     pub roster: Vec<RosterMember>,
@@ -578,7 +582,7 @@ impl EmbarkConfig {
     }
 
     //世界生成前按同一套编号表校验存档和联机快照。
-    pub fn from_snapshot(seed: u32, town_name: String, landing_norm: [f32; 2],
+    pub fn from_snapshot(seed: u32, town_name: String, landing_norm: [f32; 2], map_options: MapSettings,
         kingdom: u8, biome: u8, mode: u8, season: u8, resources: &sh_assets::defs::ResourceCatalog) -> Result<Self, &'static str> {
         Ok(Self {
             kingdom: *KingdomKind::ALL.get(kingdom as usize).ok_or("王国编号无效")?,
@@ -586,6 +590,7 @@ impl EmbarkConfig {
             game_mode: *GameModeKind::ALL.get(mode as usize).ok_or("难度编号无效")?,
             starting_season: *Season::ALL.get(season as usize).ok_or("季节编号无效")?,
             landing_norm,
+            map_options,
             town_name,
             ..Self::settings(seed, 7)
         })
@@ -595,6 +600,7 @@ impl EmbarkConfig {
     fn settings(seed: u32, default_colony_scale: usize) -> Self {
         Self {
             kingdom: KingdomKind::Ascendancy,
+            kingdom_profile: None,
             biome: BiomeKind::TEMPERATE,
             starting_season: BiomeKind::TEMPERATE.default_season(),
             game_mode: GameModeKind::Normal,
@@ -602,6 +608,7 @@ impl EmbarkConfig {
             loadout_key: LoadoutKind::FoodForDays.key().to_string(),
             roster_kingdom: None,
             world_seed: seed,
+            map_options: MapSettings::new(),
             landing_norm: [0.5, 0.5],
             town_name: "橡木溪谷".to_string(),
             roster: Vec::new(),
@@ -626,7 +633,7 @@ impl EmbarkConfig {
         kingdom: KingdomKind,
         vanilla: Option<&sh_assets::vanilla::VanillaData>,
     ) {
-        self.biome = kingdom.preferred_biome();
+        self.select_biome(kingdom.preferred_biome());
         self.starting_season = vanilla
             .map(|v| v.ecology.biome(self.biome).default_starting_season)
             .unwrap_or_else(|| self.biome.default_season());
@@ -639,7 +646,13 @@ impl EmbarkConfig {
         kingdom: KingdomKind,
         vanilla: Option<&sh_assets::vanilla::VanillaData>,
     ) {
+        self.choose_party(kingdom, None, vanilla);
+    }
+
+    //切换派系时同时更新名册来源，避免沿用相同基础王国的另一支居民。
+    pub(super) fn choose_party(&mut self, kingdom: KingdomKind, profile: Option<u8>, vanilla: Option<&VanillaData>) {
         self.kingdom = kingdom;
+        self.kingdom_profile = profile;
         let kidx = KingdomKind::ALL.iter().position(|&k| k == kingdom).unwrap_or(0);
         if let Some(first_pack) = vanilla.and_then(|v| v.ecology.loadouts_by_kingdom[kidx].first()) {
             self.set_loadout(&first_pack.key);
@@ -728,6 +741,11 @@ impl EmbarkConfig {
         m.outfit_style = self.kingdom.default_outfit_style();
         let Some(v) = vanilla else { return m };
         let kidx = KingdomKind::ALL.iter().position(|&k| k == self.kingdom).unwrap_or(0);
+        if let Some(profile) = self.profile(v) {
+            m.race = profile.race.into();
+            m.name = profile.names[self.next_u32() as usize % profile.names.len()].clone();
+            return m;
+        }
         let kc = &v.ecology.kingdoms[kidx];
         let pool = match m.gender {
             CitizenGender::Male => &kc.male_names,
@@ -780,6 +798,10 @@ impl EmbarkConfig {
     //开局与商店产地使用同一组王国地名词根。
     pub fn reroll_town_name(&mut self, vanilla: Option<&sh_assets::vanilla::VanillaData>) {
         if let Some(v) = vanilla {
+            if let Some(profile) = self.profile(v) {
+                self.town_name = profile.towns[self.next_u32() as usize % profile.towns.len()].clone();
+                return;
+            }
             self.town_name = generate_town_name(&v.ecology.kingdoms[self.kingdom as usize], || self.next_u32());
             return;
         }
@@ -856,14 +878,21 @@ impl EmbarkConfig {
         }
     }
 
-    //把选址图上的落点换算成世界坐标偏移。
-    pub fn landing_world_offset(&self) -> IVec2 {
-        let origin = |axis: usize| {
-            let cell = ((self.landing_norm[axis].clamp(0.0, 1.0) * (OVERVIEW_SIZE[axis] / 16) as f32) as usize).min(OVERVIEW_SIZE[axis] / 16 - 1);
-            (cell * 16 + 8) as i32 - (SETTLEMENT_WIDTH / 2) as i32
-        };
-        IVec2::new(origin(0), origin(1))
+    //切换群系时重新使用该群系的地图预设。
+    pub fn select_biome(&mut self, biome: BiomeKind) {
+        if self.biome != biome { self.map_options.clear(); }
+        self.biome = biome;
     }
+}
+
+//默认地图沿用原有中心点，其他尺寸将落地区完整限制在选址图内。
+pub(crate) fn landing_offset(norm: [f32; 2], side: usize, rows: usize) -> IVec2 {
+    let origin = |t: f32, cells: usize| {
+        let cell = ((t.clamp(0.0, 1.0) * cells as f32) as usize).min(cells - 1);
+        let start = (cell * FEATURE_BLOCK_SIZE + FEATURE_BLOCK_SIZE / 2) as i32 - (side / 2) as i32;
+        if side == SETTLEMENT_WIDTH { start } else { start.clamp(0, (cells * FEATURE_BLOCK_SIZE - side) as i32) }
+    };
+    IVec2::new(origin(norm[0], FEAT_W), origin(norm[1], rows))
 }
 
 //用零到四格表示落点的资源丰度。
@@ -913,6 +942,7 @@ impl SiteRatings {
 pub struct WorldMapPreview {
     pub width: usize,
     pub height: usize,
+    pub side: usize,
     pub rgba: Vec<u8>,
     heights: Vec<i32>,
     kinds: Vec<TerrainKind>,
@@ -929,11 +959,12 @@ pub(crate) fn wildlife_density(plains: f32, hills: f32, mountains: f32) -> f32 {
 
 impl WorldMapPreview {
     //选址图与落地使用同一份植被、地形定义和种子。
-    pub fn generate(seed: u32, biome: BiomeKind, palette: &BiomePalette, data: &VanillaData) -> Self {
-        let bp = VanillaWorldBlueprint::generate(seed, biome, data);
+    pub fn generate(cfg: &EmbarkConfig, palette: &BiomePalette, resources: &sh_assets::defs::ResourceCatalog) -> Result<Self, String> {
+        let bp = VanillaWorldBlueprint::generate(cfg, resources)?;
+        let biome = bp.biome;
         let profile = bp.profile;
         let w = FEAT_W;
-        let h = FEAT_H;
+        let h = bp.rows;
         let mut heights = bp.elevation_map.clone();
         let mut kinds = vec![TerrainKind::Plains; w * h];
         let mut forest = vec![0u8; w * h];
@@ -942,7 +973,9 @@ impl WorldMapPreview {
         for i in 0..w * h {
             let feat = bp.feature_map[i];
             let elev = bp.elevation_map[i];
-            if feat.is_water() {
+            if feat == FeatureCell::Void {
+                heights[i] = -1;
+            } else if feat.is_water() {
                 kinds[i] = TerrainKind::Water;
                 let depth = if matches!(feat, FeatureCell::WaterDeep) {
                     profile.water_depth[1]
@@ -978,8 +1011,14 @@ impl WorldMapPreview {
                     || feat.is_water() != bp.feature_map[left_i].is_water()
                     || feat.is_water() != bp.feature_map[up_i].is_water();
 
+                if feat == FeatureCell::Void {
+                    rgba[i * 4..i * 4 + 4].copy_from_slice(&[216, 233, 245, 255]);
+                    continue;
+                }
                 let mut rgb = match kind {
                     TerrainKind::Water => match feat {
+                        FeatureCell::WaterDeep if biome.slot >= 3 => palette.water_deep,
+                        _ if biome.slot >= 3 => palette.water_shallow,
                         FeatureCell::WaterDeep => [16, 152, 224],
                         _ => [28, 191, 255],
                     },
@@ -1032,9 +1071,10 @@ impl WorldMapPreview {
         }
 
         let peak_threshold = profile.foothills_max() + profile.mountains.step_size * 3;
-        Self {
+        Ok(Self {
             width: w,
             height: h,
+            side: bp.width(),
             rgba,
             heights,
             kinds,
@@ -1042,13 +1082,20 @@ impl WorldMapPreview {
             forest,
             biome,
             peak_threshold,
-        }
+        })
+    }
+
+    //预览框和实际建图共用落点舍入与边界约束。
+    pub fn bounds(&self, norm: [f32; 2]) -> [[f32; 2]; 2] {
+        let start = landing_offset(norm, self.side, self.height).as_vec2();
+        let size = glam::Vec2::new(self.width as f32, self.height as f32) * FEATURE_BLOCK_SIZE as f32;
+        [(start / size).to_array(), ((start + glam::Vec2::splat(self.side as f32)) / size).to_array()]
     }
 
     //评估所选落脚点周边区域的地形类型（平原/丘陵/山地/山峰/水域）与 0..=4 级资源评价
     pub fn evaluate_site(&self, norm: [f32; 2]) -> SiteRatings {
-        let cx = ((norm[0].clamp(0.06, 0.94)) * self.width as f32) as i32;
-        let cy = ((norm[1].clamp(0.06, 0.94)) * self.height as f32) as i32;
+        let cx = (norm[0].clamp(0.0, 1.0) * self.width as f32) as i32;
+        let cy = (norm[1].clamp(0.0, 1.0) * self.height as f32) as i32;
         let center_idx = (cx as usize).min(self.width - 1) + (cy as usize).min(self.height - 1) * self.width;
         let center_kind = self.kinds[center_idx];
         let center_elev = self.heights[center_idx];
@@ -1069,6 +1116,7 @@ impl WorldMapPreview {
                 }
                 let idx = x as usize + y as usize * self.width;
                 total += 1;
+                if self.heights[idx] < 0 { continue; }
                 forest_sum += usize::from(self.forest[idx] != 0);
                 match self.land[idx] {
                     TerrainKind::Water => unreachable!(),
@@ -1085,6 +1133,7 @@ impl WorldMapPreview {
         let forest_avg = forest_sum as f32 / t;
 
         let (terrain_label, terrain_desc) = match (self.biome.climate, center_kind) {
+            _ if center_elev < 0 => ("虚空", "这里没有地面，请选择邻近的岛屿落营。"),
             (Climate::Desert, TerrainKind::Water) => (
                 "沙漠绿洲",
                 "干热沙原中极为珍贵的绿洲水域，临近水岸利于引水农耕与采集仙人掌果。",

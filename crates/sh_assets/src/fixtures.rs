@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
+mod extensions;
+pub use extensions::{Extension, ExtensionAxis, ExtensionKind};
 use crate::{
     defs::{ResourceCatalog, ResourceId}, error::{AssetError, Result}, manifest::ModRegistry,
     vanilla::{geomancy::TerrainShape, hydrology::MAX_WATER_MASS}, vfs::ModVfs,
@@ -38,12 +40,16 @@ pub struct Visual {
 #[serde(deny_unknown_fields)]
 struct Definition {
     item: String,
+    extension: Option<Extension>,
+    floating_mm: Option<i16>,
     #[serde(default)] requires: Vec<Requirement>,
     #[serde(default)] states: Vec<Visual>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
+    pub extension: Option<Extension>,
+    pub floating_mm: Option<i16>,
     pub package: String,
     pub requires: Vec<Requirement>,
     pub states: BTreeMap<String, u16>,
@@ -66,7 +72,15 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
             let error = |why: &str| AssetError::Definition(format!("{path} 的配件 {} {why}", def.item));
             let id = items.find(&def.item).filter(|id| items.get(*id).meta.furniture.is_some())
                 .ok_or_else(|| error("不是可安装的家具"))?;
-            if def.requires.is_empty() && def.states.is_empty() { return Err(error("没有安装条件或表现状态")); }
+            if def.requires.is_empty() && def.states.is_empty() && def.extension.is_none() && def.floating_mm.is_none() {
+                return Err(error("没有安装条件或表现状态"));
+            }
+            if let Some(extension) = &def.extension && !extension.valid(vfs) {
+                return Err(error("伸缩长度、方向、碰撞范围或分段模型无效"));
+            }
+            if def.floating_mm.is_some_and(|mm| !(-1000..=1000).contains(&mm)) {
+                return Err(error("水面偏移须在一格以内"));
+            }
             let mut cells = BTreeSet::new();
             for req in &def.requires {
                 let offset = req.offset(0).to_array();
@@ -96,7 +110,8 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
                 }
                 catalog.visuals.push(v);
             }
-            let rule = Rule { package: package.namespace.clone(), requires: def.requires, states };
+            let rule = Rule { package: package.namespace.clone(), requires: def.requires, states,
+                extension: def.extension, floating_mm: def.floating_mm };
             if catalog.rules.insert(id, rule).is_some() { return Err(error("重复声明了安装条件或表现状态")); }
         }
     }

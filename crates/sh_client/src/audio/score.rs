@@ -11,30 +11,38 @@ use super::{AudioEngine, MixerCmd, Scope, Shot, choose_index, read_clip, music::
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BgmTrack {
     Title,
-    InGame(KingdomKind, u8, bool),
+    InGame(KingdomKind, Option<u8>, u8, bool),
     Combat,
     CombatEnding,
     Titan,
-    Festival,
+    Instrument(u16),
+    Seasonal(usize, sh_assets::encounters::festival::Music),
+    Festival(Option<u8>),
 }
 
 impl BgmTrack {
     //取出已合并王国模组覆盖的曲表，仅在缺少整个王国定义时使用默认王国。
-    fn info(self, music: &Value) -> &Value {
+    fn info<'a>(self, music: &'a Value, assets: &AssetDatabase) -> &'a Value {
+        let profile = |slot: u8| music["kingdoms"].get(&assets.vanilla.kingdoms[slot as usize].id);
         match self {
             Self::Title => &music["title"],
             Self::Combat => &music["combat"]["combat_playlist"],
             Self::CombatEnding => &music["combat"]["kill_combat_music"],
             Self::Titan => &music["titanstorm"],
-            Self::Festival => &music["celebration"],
-            Self::InGame(kingdom, tier, night) => {
+            Self::Instrument(index) => &music["instruments"][index as usize],
+            Self::Seasonal(index, cue) => {
+                let event = assets.resources.encounters.festivals.values().nth(index).unwrap();
+                &music[&event.music[&cue]]
+            }
+            Self::Festival(slot) => slot.and_then(profile).and_then(|k| k.get("celebration")).unwrap_or(&music["celebration"]),
+            Self::InGame(kingdom, slot, tier, night) => {
                 let kingdom_uri = match kingdom {
                     KingdomKind::Ascendancy => "stonehearth:kingdoms:ascendancy",
                     KingdomKind::RayyasChildren => "rayyas_children:kingdoms:rayyas_children",
                     KingdomKind::NorthernAlliance => "northern_alliance:kingdoms:northern_alliance",
                 };
                 let kingdoms = &music["kingdoms"];
-                let data = kingdoms.get(kingdom_uri).unwrap_or_else(|| {
+                let data = slot.and_then(profile).or_else(|| kingdoms.get(kingdom_uri)).unwrap_or_else(|| {
                     log::warn!("曲表缺少王国 {kingdom_uri}，按原版规则使用优势王国曲表");
                     &kingdoms["stonehearth:kingdoms:ascendancy"]
                 });
@@ -51,8 +59,11 @@ impl BgmTrack {
             Self::Combat => "战斗配乐".into(),
             Self::CombatEnding => "战斗结束".into(),
             Self::Titan => "泰坦风暴".into(),
-            Self::Festival => "城镇庆典".into(),
-            Self::InGame(kingdom, tier, night) => format!(
+            Self::Instrument(_) => "城镇演奏".into(),
+            Self::Seasonal(..) => "节庆配乐".into(),
+            Self::Festival(_) => "城镇庆典".into(),
+            Self::InGame(_, Some(_), tier, night) => format!("王国 · T{tier} {}主题曲", if night { "夜晚" } else { "白昼" }),
+            Self::InGame(kingdom, None, tier, night) => format!(
                 "{} · T{tier} {}主题曲", kingdom.short_label(), if night { "夜晚" } else { "白昼" }
             ),
         }
@@ -128,7 +139,7 @@ impl AudioEngine {
             self.set_ambient(None, assets);
             self.reset_world_audio();
         }
-        let info = track.info(&self.sound_constants["music"]);
+        let info = track.info(&self.sound_constants["music"], assets);
         let fade_ms = self.sound_constants["default_fade_in"].as_u64().unwrap_or(0);
         self.current_bgm = Some(track);
         match PendingPlaylist::prepare(assets, &self.media, info, fade_ms) {
@@ -239,18 +250,29 @@ impl AudioEngine {
         let calendar = &assets.vanilla.constants;
         self.update_clock(world, calendar, fighting);
         let night = !(calendar.sunrise_end..calendar.sunset_hour).contains(&world.calendar.hour);
+        let slot = world.players.iter().find(|p| p.player_id == local_player).and_then(|p| p.kingdom_profile);
+        let seasonal = world.festival_music(local_player, night).map(|(n, cue)| BgmTrack::Seasonal(n, cue));
+        use sh_assets::encounters::festival::Music;
         let track = if titan {
             BgmTrack::Titan
+        } else if let Some(index) = world.concert_track(local_player) {
+            BgmTrack::Instrument(index)
+        } else if let Some(track @ BgmTrack::Seasonal(_, Music::Invasion | Music::Boss | Music::Celebration)) = seasonal {
+            track
         } else if festival {
-            BgmTrack::Festival
+            BgmTrack::Festival(slot)
         } else if battle {
             BgmTrack::Combat
         } else if fighting {
             BgmTrack::CombatEnding
+        } else if let Some(index) = world.active_instrument(local_player) {
+            BgmTrack::Instrument(index)
+        } else if let Some(track) = seasonal {
+            track
         } else {
             let kingdom = world.player_kingdom(local_player);
             let tier = self.pending_tier.map_or_else(|| world.city_tier(local_player), |n| n.saturating_sub(1));
-            BgmTrack::InGame(kingdom, tier.clamp(1, 3), night)
+            BgmTrack::InGame(kingdom, slot, tier.clamp(1, 3), night)
         };
         self.set_bgm_track(track, assets);
         let ambient = if fighting { None } else {

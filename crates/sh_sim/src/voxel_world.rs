@@ -1,9 +1,10 @@
 pub(crate) mod scenery;
 pub(crate) mod ore;
 mod landmark_color;
+mod map_hooks;
 mod vanilla_gen;
 
-pub use vanilla_gen::{FEAT_H, FEAT_W, FEATURE_BLOCK_SIZE, FeatureCell, VanillaWorldBlueprint};
+pub use vanilla_gen::{FEAT_W, FEATURE_BLOCK_SIZE, FeatureCell, VanillaWorldBlueprint};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -14,8 +15,9 @@ use sh_assets::palette::BiomePalette;
 
 pub const CHUNK_SIZE: usize = 16;
 pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
-//选址大图为十二乘八块，落地区从所选位置展开五乘五块。
+//默认选址图为十二乘八块，落地区默认五乘五块。
 pub const MAP_TILE: usize = 256;
+pub const MAX_MAP_TILES: usize = 9;
 pub const SETTLEMENT_WIDTH: usize = MAP_TILE * 5;
 pub const OVERVIEW_SIZE: [usize; 2] = [12 * MAP_TILE, 8 * MAP_TILE];
 
@@ -62,9 +64,30 @@ pub enum VoxelMaterial {
     SilverVein = 24,
     GoldVein = 25,
     CoalVein = 26,
+    OreSlot0, OreSlot1, OreSlot2, OreSlot3, OreSlot4, OreSlot5, OreSlot6, OreSlot7,
+    OreSlot8, OreSlot9, OreSlot10, OreSlot11, OreSlot12, OreSlot13, OreSlot14, OreSlot15,
+    OreSlot16, OreSlot17, OreSlot18, OreSlot19, OreSlot20, OreSlot21, OreSlot22, OreSlot23,
+    OreSlot24, OreSlot25, OreSlot26, OreSlot27, OreSlot28, OreSlot29, OreSlot30, OreSlot31,
 }
 
+//地层编号直接写入体素、存档与网络帧，避免每格额外保存矿种和颜色。
+const MINERALS: [VoxelMaterial; sh_assets::vanilla::landmarks::MINERAL_SLOTS] = [
+    VoxelMaterial::OreSlot0, VoxelMaterial::OreSlot1, VoxelMaterial::OreSlot2, VoxelMaterial::OreSlot3,
+    VoxelMaterial::OreSlot4, VoxelMaterial::OreSlot5, VoxelMaterial::OreSlot6, VoxelMaterial::OreSlot7,
+    VoxelMaterial::OreSlot8, VoxelMaterial::OreSlot9, VoxelMaterial::OreSlot10, VoxelMaterial::OreSlot11,
+    VoxelMaterial::OreSlot12, VoxelMaterial::OreSlot13, VoxelMaterial::OreSlot14, VoxelMaterial::OreSlot15,
+    VoxelMaterial::OreSlot16, VoxelMaterial::OreSlot17, VoxelMaterial::OreSlot18, VoxelMaterial::OreSlot19,
+    VoxelMaterial::OreSlot20, VoxelMaterial::OreSlot21, VoxelMaterial::OreSlot22, VoxelMaterial::OreSlot23,
+    VoxelMaterial::OreSlot24, VoxelMaterial::OreSlot25, VoxelMaterial::OreSlot26, VoxelMaterial::OreSlot27,
+    VoxelMaterial::OreSlot28, VoxelMaterial::OreSlot29, VoxelMaterial::OreSlot30, VoxelMaterial::OreSlot31,
+];
+
 impl VoxelMaterial {
+    //返回矿石在本次加载的地层目录中的位置。
+    pub(crate) fn mineral_index(self) -> Option<usize> {
+        (self as usize).checked_sub(Self::OreSlot0 as usize)
+    }
+
     pub fn from_u8(v: u8) -> Self {
         match v {
             1 => Self::Bedrock,
@@ -93,7 +116,7 @@ impl VoxelMaterial {
             24 => Self::SilverVein,
             25 => Self::GoldVein,
             26 => Self::CoalVein,
-            _ => Self::Air,
+            _ => v.checked_sub(Self::OreSlot0 as u8).and_then(|i| MINERALS.get(i as usize)).copied().unwrap_or(Self::Air),
         }
     }
 
@@ -142,6 +165,7 @@ impl VoxelMaterial {
             VoxelMaterial::SilverVein => palette.silver_ore,
             VoxelMaterial::GoldVein => palette.gold_ore,
             VoxelMaterial::CoalVein => palette.coal,
+            _ => palette.minerals[self as usize - Self::OreSlot0 as usize],
         }
     }
 
@@ -402,6 +426,9 @@ pub struct VoxelWorld {
     pub(crate) known_ores: Vec<u32>,
     entity_occupancy: HashMap<usize, Occupancy>,
     pub door_cells: HashMap<IVec3, (u32, u8, bool)>,
+    //屏障可重叠，只影响敌方寻路，不占用居民走格和建筑占地。
+    pub(crate) hostile_barriers: HashMap<IVec3, u32>,
+    pub(crate) pasture_barriers: HashSet<IVec3>,
     pub(crate) window_cells: HashMap<IVec3, sh_assets::vanilla::fixtures::WindowFrame>,
     pub nav_revision: u64,
     //楼层之间共享通道，按水平分块记录整列最后一次通行变化。
@@ -445,6 +472,7 @@ impl VoxelWorld {
                     let wx = x as i32 + landing_offset.x;
                     let h = detailed_heights[row_off + x].clamp(2, size_y - 4);
                     let feat = bp.feature_at(wx, wz);
+                    if feat == FeatureCell::Void { continue; }
                     if feat.is_water() {
                         let lake_top = bp.micro_elevation_at(wx, wz).clamp(4, size_y - 3);
                         // 若邻近丘陵岩突凸入水体边缘，保留凸崖实体，仅在平缓盆地内下挖湖底
@@ -520,6 +548,8 @@ impl VoxelWorld {
                         let world_x = wx as i32 + landing_offset.x;
                         let col = wx + wz * size_x;
                         let solid_h = solid_heights[col];
+                        if solid_h == 0 { continue; }
+                        let bottom = (solid_h + 1 - i32::from(bp.thickness_at(world_x, world_z))).max(0);
                         let water_top = water_tops[col];
                         let is_deep_water = water_is_deep[col];
                         let edge_dist = edge_dists[col];
@@ -527,7 +557,7 @@ impl VoxelWorld {
                         let is_foothill = solid_h > plains_max && !is_mountain;
                         let under_rock = bp.underground_rock_at(world_x, world_z);
 
-                        for ly in 0..CHUNK_SIZE {
+                        for ly in (bottom - base_y).max(0) as usize..CHUNK_SIZE {
                             let wy = base_y + ly as i32;
                             let mat = if wy == 0 {
                                 VoxelMaterial::Bedrock
@@ -614,6 +644,8 @@ impl VoxelWorld {
             known_ores: Vec::new(),
             entity_occupancy: HashMap::new(),
             door_cells: HashMap::new(),
+            hostile_barriers: HashMap::new(),
+            pasture_barriers: HashSet::new(),
             window_cells: HashMap::new(),
             nav_revision: 1,
             nav_columns: vec![1; chunks_x * chunks_z],
@@ -701,6 +733,8 @@ impl VoxelWorld {
             known_ores: Vec::new(),
             entity_occupancy: HashMap::new(),
             door_cells: HashMap::new(),
+            hostile_barriers: HashMap::new(),
+            pasture_barriers: HashSet::new(),
             window_cells: HashMap::new(),
             nav_revision: 1,
             nav_columns: vec![1; chunks_x * chunks_z],
@@ -879,7 +913,8 @@ impl VoxelWorld {
             return None;
         }
         let sx = self.size_x() as usize;
-        Some(i32::from(self.surface_cache[x as usize + z as usize * sx][0]))
+        let top = i32::from(self.surface_cache[x as usize + z as usize * sx][0]);
+        (top > 0 || self.get(x, 0, z).is_solid()).then_some(top)
     }
 
     //积雪只在第一次出现或顶面有变化时交接对应列，晴天不需要上传。
@@ -961,9 +996,15 @@ impl VoxelWorld {
             .is_some_and(|count| count.harvest > 0)
     }
 
+    //路径选择和移动前的检查共用相同的敌方阻挡条件。
+    pub(crate) fn hostile_blocked(&self, p: IVec3) -> bool {
+        self.is_portal(p.x, p.y, p.z) || (!self.hostile_barriers.is_empty() && self.hostile_barriers.contains_key(&p))
+    }
+
     //读档或网络同步时清空占地，保留地形实心位。
     pub fn reset_structure_and_entity_nav_flags(&mut self) {
         self.entity_occupancy.clear();
+        self.hostile_barriers.clear();
         self.road_cells = 0;
         self.nav_changes.clear();
         self.nav_changes.extend(0..self.chunks.len());
@@ -1219,10 +1260,10 @@ impl VoxelWorld {
         (self.nav_flags(x, y, z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_SCAFFOLD)) != 0
     }
 
-    //支撑消失时只沿当前列下落，不能越过洞顶、楼板或实体。
+    //支撑消失时只沿当前列下落。没有基岩或楼板的列会落出世界。
     pub(crate) fn landing_y(&self, p: IVec3) -> i32 {
         let mut y = p.y;
-        while y > 1 && !self.is_solid_support(p.x, y - 1, p.z) && !self.is_blocked(p.x, y - 1, p.z) {
+        while y > 0 && !self.is_solid_support(p.x, y - 1, p.z) && !self.is_blocked(p.x, y - 1, p.z) {
             y -= 1;
         }
         y

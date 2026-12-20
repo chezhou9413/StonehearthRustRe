@@ -71,12 +71,14 @@ impl GameWorld {
         if !self.crops.items.iter().any(|d| choices.contains(&d.drop_resource)) { return wild(); }
         let matches = |crop| choices.contains(&self.crops.get(crop).drop_resource);
         let selected: std::collections::HashSet<_> = self.farm_zones.iter()
-            .filter(|z| z.owner == owner && z.crop.is_some_and(matches)).map(|z| z.id).collect();
+            .filter(|z| z.owner == owner && !z.harvest_disabled && z.crop.is_some_and(matches)).map(|z| z.id).collect();
         let (_, harvesters) = self.farm_crew(owner);
         let center = self.player_camp(owner);
         let plan = self.growth_plan(owner);
         let mut best = None;
         for p in self.farm_plots.iter().filter(|p| p.owner == owner && !p.is_furrow) {
+            if self.farm_zones.binary_search_by_key(&p.zone_id, |z| z.id)
+                .is_ok_and(|idx| self.farm_zones[idx].keeps_crop(p.state)) { continue; }
             let (tier, hours) = match p.state {
                 FarmPlotState::Mature { crop, .. } if matches(crop) => {
                     let ready = p.reserved_by.is_some() || (harvesters.reaches(self, p)
@@ -112,7 +114,7 @@ impl GameWorld {
         let ready = zone.sowing_crop(self).is_some();
         let mut stats = collect_stats(&self.farm_plots, zone.id, |plot, stats| {
             let block = plot.soil_block(self);
-            if let Some(kind) = plot.pending_work(ready, block.is_some()) {
+            if !zone.keeps_crop(plot.state) && let Some(kind) = plot.pending_work(ready, block.is_some()) {
                 let crew = if kind == FarmWorkKind::Harvest { &harvesters } else { &tillers };
                 crew.inspect(self, plot, stats);
             }

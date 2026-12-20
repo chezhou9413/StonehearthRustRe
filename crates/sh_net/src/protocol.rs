@@ -14,7 +14,7 @@ use sh_sim::{
 };
 
 //客户端与服务端在进入同一世界前核对协议。
-pub const NET_PROTOCOL_VERSION: u32 = 7;
+pub const NET_PROTOCOL_VERSION: u32 = 14;
 //常规姿态快照的发送间隔，以实际时间计。
 pub const SNAPSHOT_SECS: f32 = 0.10;
 const MAX_PACKET_BYTES: usize = 8 * 1024 * 1024;
@@ -88,11 +88,15 @@ pub struct CompactCitizenPose {
     pub held: Option<sh_sim::storage::CarriedItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<sh_sim::CitizenTask>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path_end: Option<glam::IVec3>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub promotion_order: Option<sh_sim::promotion_pickup::PromotionOrder>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub backpack: Vec<sh_sim::storage::CarriedItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub craft_pack: Vec<sh_sim::storage::CarriedItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub haul_stops: Vec<sh_sim::entity::HaulStop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parcel: Option<String>,
@@ -128,6 +132,7 @@ impl CompactCitizenPose {
             held: c.hand_cargo(),
             promotion_order: c.promotion_order,
             activity: c.task.sync_with_pose().then_some(c.task),
+            path_end: c.path.back().copied(),
             backpack: c.backpack.clone(),
             craft_pack: c.craft_pack.clone(),
             haul_stops: c.haul_stops.clone(),
@@ -170,6 +175,7 @@ pub struct NetCitizenMeta {
     pub thoughts: Vec<sh_sim::survival::ThoughtEntry>,
     pub journal_page: Option<sh_sim::town::journal::JournalDay>,
     pub task: sh_sim::CitizenTask,
+    pub path_end: Option<glam::IVec3>,
     pub promotion_order: Option<sh_sim::promotion_pickup::PromotionOrder>,
     pub social_satisfaction: f32,
     pub morale_target: f32,
@@ -183,8 +189,12 @@ pub struct NetCitizenMeta {
     pub buffs: sh_sim::buffs::BuffSet,
     pub backpack: Vec<sh_sim::storage::CarriedItem>,
     pub craft_pack: Vec<sh_sim::storage::CarriedItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fertilizer_bags: Vec<sh_sim::farming::FertilizerBag>,
     pub haul_stops: Vec<sh_sim::entity::HaulStop>,
     pub work_orders: sh_sim::WorkOrderFlags,
+    pub avoid_taming: bool,
+    pub avoid_training: bool,
     pub working_for: Option<u8>,
     pub work_speed: f32,
     pub job_levels_history: Vec<u8>,
@@ -226,6 +236,7 @@ impl NetCitizenMeta {
             thoughts: c.thoughts.clone(),
             journal_page: c.journal.latest.clone(),
             task: c.task,
+            path_end: c.path.back().copied(),
             promotion_order: c.promotion_order,
             social_satisfaction: c.social_satisfaction,
             morale_target: c.morale_target,
@@ -239,8 +250,11 @@ impl NetCitizenMeta {
             buffs: c.buffs.clone(),
             backpack: c.backpack.clone(),
             craft_pack: c.craft_pack.clone(),
+            fertilizer_bags: c.fertilizer_bags.clone(),
             haul_stops: c.haul_stops.clone(),
             work_orders: c.work_orders,
+            avoid_taming: c.avoid_taming,
+            avoid_training: c.avoid_training,
             working_for: c.working_for,
             work_speed: c.work_speed,
             job_levels_history: c.job_levels_history.clone(),
@@ -293,6 +307,7 @@ pub struct WorldSnapshotPacket {
     pub town_name: String,
     pub gold: u32,
     pub landing_norm: [f32; 2],
+    pub map_options: sh_assets::map_options::MapSettings,
     pub is_camp_placed: bool,
     pub calendar_day: u32,
     pub calendar_elapsed_days: u32,
@@ -324,13 +339,42 @@ pub struct WorldSnapshotPacket {
     pub pending_trades: Vec<PlayerTradeOffer>,
 }
 
-//增量包携带动作、地形变化和本帧事件。
+//经营和名册不依赖各自的镜头，所有客机共享同一份压缩结果。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TownSyncPacket {
+    pub towns: Vec<sh_sim::TownState>,
+    pub reuse_journal: u8,
+    pub town_progression: TownProgression,
+    pub mp_settings: MultiplayerSettings,
+    pub citizen_roster: Option<Vec<NetCitizenMeta>>,
+    pub enemy_camps: Vec<EnemyCamp>,
+    pub campaigns: CampaignState,
+    pub bulletins: Vec<BulletinItem>,
+    pub traders: Vec<TraderVisit>,
+    pub pending_trades: Vec<PlayerTradeOffer>,
+}
+
+//即使跳过过时的画面，世界变更也要按原顺序送达。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TickUpdates {
+    pub events: Vec<sh_sim::SimEvent>,
+    pub voxel_diffs: Vec<([i32; 3], u8, u8, Option<[u8; 3]>)>,
+}
+
+impl TickUpdates {
+    //没有画面要发时，空的增量不占用网络帧。
+    pub(crate) fn into_packet(self) -> Option<ServerPacket> {
+        if self.events.is_empty() && self.voxel_diffs.is_empty() { return None; }
+        Some(ServerPacket::TickUpdates(Box::new(self)))
+    }
+}
+
+//只有当前视野内的动作和时钟等连续状态需要高频刷新。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TickDeltaPacket {
     pub weather_events: sh_sim::weather_events::WeatherEvents,
-    pub towns: [sh_sim::TownState; sh_sim::MAX_TOWNS],
     pub tick_count: u64,
-    pub events: Vec<sh_sim::SimEvent>,
+    pub updates: TickUpdates,
     pub server_tick: u32,
     pub sim_time: f32,
     pub is_camp_placed: bool,
@@ -348,26 +392,41 @@ pub struct TickDeltaPacket {
     pub paused: bool,
     pub time_scale: f32,
     pub gold: u32,
-    pub town_progression: TownProgression,
-    pub mp_settings: MultiplayerSettings,
     pub players: Vec<ConnectedPlayer>,
     pub poses: Vec<CompactCitizenPose>,
-    pub citizen_roster: Option<Vec<NetCitizenMeta>>,
-    pub voxel_diffs: Vec<([i32; 3], u8, u8, Option<[u8; 3]>)>,
     pub hostiles: Vec<HostileUnit>,
-    #[serde(default)]
-    pub enemy_camps: Vec<EnemyCamp>,
-    #[serde(default)]
-    pub campaigns: CampaignState,
     pub projectiles: Vec<CombatProjectile>,
     pub wild_critters: Vec<WildCritter>,
     pub travelers: Vec<sh_sim::Traveler>,
     pub livestock: Vec<LivestockAnimal>,
     pub signal_pings: Vec<MapSignalPing>,
-    pub new_chats: Vec<ChatMessage>,
-    pub bulletins: Vec<BulletinItem>,
-    pub traders: Vec<TraderVisit>,
-    pub pending_trades: Vec<PlayerTradeOffer>,
+}
+
+//分工、编队等可直接编辑的字段随指令回执同步，无需等待整张名册。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResidentSettings {
+    pub id: u32,
+    pub name: String,
+    pub work: sh_sim::WorkOrderFlags,
+    pub employer: Option<PlayerId>,
+    pub party: Option<u8>,
+    pub avoid_training: bool,
+    pub avoid_taming: bool,
+    pub race: CitizenRace,
+    pub outfit: OutfitStyle,
+}
+
+//同一玩家在一次结算前发来的指令共用一份最终结果。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InputReceipt {
+    pub through: u64,
+    pub residents: Vec<ResidentSettings>,
+    pub placements: Vec<(u64, sh_sim::installation::PlacementResult)>,
+    pub town_work: sh_sim::WorkOrderFlags,
+    pub town_alert: bool,
+    pub auto_rescue: bool,
+    pub paused: bool,
+    pub time_scale: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -379,10 +438,9 @@ pub enum ClientPacket {
         town_name: String,
         kingdom_idx: u8,
     },
-    Command(PlayerCommand),
+    Command(u64, PlayerCommand),
     ExportCrew { citizens: Vec<u32>, items: Vec<sh_sim::ReEmbarkItem> },
-    Ping(u64),
-    CameraFocus([f32; 3]),
+    FrameSeen { tick: u32, focus: [f32; 3] },
     Disconnect,
 }
 
@@ -393,7 +451,16 @@ pub enum ServerPacket {
         room_name: String,
     },
     WorldSnapshot(Box<WorldSnapshotPacket>),
+    TownSync(Box<TownSyncPacket>),
     TickDelta(Box<TickDeltaPacket>),
+    TickUpdates(Box<TickUpdates>),
+    Chat(Vec<ChatMessage>),
+    Orders {
+        owner: PlayerId,
+        parties: Box<[sh_sim::CombatParty; sh_sim::PARTY_COUNT]>,
+        orders: Box<sh_sim::TownOrders>,
+    },
+    InputReceipt(InputReceipt),
     WorldDomainSync {
         rev: u64,
         changes: Box<sh_sim::save_types::WorldDomainDelta>,
@@ -403,9 +470,17 @@ pub enum ServerPacket {
     CampDeclined(String),
     BlueprintPlaced(Result<u32, String>),
     BuildingRestocked { site_id: u32, result: Result<String, String> },
-    FurniturePlaced(sh_sim::installation::PlacementResult),
-    Pong(u64),
     Kicked(String),
+}
+
+impl ServerPacket {
+    //发送和接收积压时都只处理最新姿态，原位置保留地形和事件。
+    pub(crate) fn for_latest_tick(self, latest: u32) -> Option<Self> {
+        match self {
+            Self::TickDelta(delta) if delta.server_tick != latest => delta.updates.into_packet(),
+            packet => Some(packet),
+        }
+    }
 }
 
 //统一编码完整网络帧，同一份经营更新可由多条连接直接写出。

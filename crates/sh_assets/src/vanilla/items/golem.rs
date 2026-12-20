@@ -3,16 +3,17 @@ use serde_json::Value;
 
 use crate::{manifest::ModRegistry, vanilla::{TaskGroupMask, jobs::read_task_groups}, vfs::ModVfs};
 
-//石构助手由实体的初始职业决定分工。序号对应已有的三套模型与头像。
+//石构助手由实体的初始职业决定分工。多工魔像与采矿魔像共用骨架。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[repr(u8)]
-pub enum GolemJob { Harvest, Mine, Restock }
+pub enum GolemJob { Harvest, Mine, Restock, Worker }
 
 impl GolemJob {
     //放置窗口和选中框共用实际能领取的工作说明。
     pub fn description(self) -> &'static str {
         match self {
             Self::Harvest => "采集已标记的资源、收获农田作物和搭拆独立梯子",
+            Self::Worker => "收获农田、挖矿、清障和搬运补货",
             Self::Mine => "挖掘已划定的矿区和搭拆独立梯子",
             Self::Restock => "搬运补货、清障和搭拆独立梯子",
         }
@@ -38,6 +39,7 @@ impl GolemSpec {
             "stonehearth:jobs:npc:harvester" => GolemJob::Harvest,
             "stonehearth:jobs:npc:miner" => GolemJob::Mine,
             "stonehearth:jobs:npc:restocker" => GolemJob::Restock,
+            _ if doc.pointer("/entity_data/stonehearth:item_placement_limit/tag")?.as_str()? == "golem" => GolemJob::Worker,
             _ => return None,
         };
         let limited = doc.pointer("/entity_data/stonehearth:item_placement_limit/tag")

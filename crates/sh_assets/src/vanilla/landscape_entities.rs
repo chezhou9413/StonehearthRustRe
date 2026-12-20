@@ -2,7 +2,7 @@ use crate::{
     defs::ResourceId,
     i18n::resolve_text,
     palette::{BiomeKind, Season},
-    vanilla::constants::parse_duration_hours,
+    vanilla::constants::{extract_material_tags, parse_duration_hours},
     vanilla::treasure::{LootTable, Reward, TableReader},
 };
 use serde_json::Value;
@@ -38,6 +38,7 @@ pub struct LandscapeEntity {
     #[serde(skip)]
     pub depleted: Option<String>,
     pub harvest: Option<ResourceId>,
+    pub pollinatable: bool,
     pub transplant: Option<ResourceId>,
     pub guaranteed: Vec<ResourceId>,
     pub durability: usize,
@@ -165,7 +166,10 @@ pub(super) fn from_entity(reader: &TableReader<'_>,
         collect_rewards(table, &mut extra_items, &mut extra_gold);
         collect_guaranteed(table, &mut guaranteed);
     }
-    let name = entity.pointer("/entity_data/stonehearth:catalog/display_name").and_then(Value::as_str)
+    let catalog = &entity["entity_data"]["stonehearth:catalog"];
+    let pollinatable = catalog["category"] == "plants"
+        && !extract_material_tags(catalog.get("material_tags")).iter().any(|tag| tag == "no_pollination");
+    let name = catalog["display_name"].as_str()
         .map(resolve_text).unwrap_or_else(|| uri.to_owned());
     Some(LandscapeEntity {
         uri: uri.to_owned(),
@@ -175,6 +179,7 @@ pub(super) fn from_entity(reader: &TableReader<'_>,
         seasonal,
         depleted: model("depleted"),
         harvest,
+        pollinatable,
         transplant,
         guaranteed,
         durability: durability.max(1),

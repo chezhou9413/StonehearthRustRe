@@ -50,6 +50,8 @@ pub struct ReEmbarkCitizen {
     pub work_orders: crate::jobs::WorkOrderFlags,
     pub social_satisfaction: f32,
     pub gear: EquippedGear,
+    pub titles: Option<crate::titles::Record>,
+    pub item_titles: std::collections::BTreeMap<usize, crate::titles::Record>,
 }
 
 //远征清单按品种和品质分行，同一物品可带不同档次。
@@ -116,7 +118,7 @@ impl GameWorld {
 pub fn departure_town(world: &GameWorld, owner: u8) -> Result<&crate::ConnectedPlayer, String> {
     let town = world.players.iter().find(|p| p.player_id == owner).ok_or("找不到出发城镇")?;
     let cur_tier = if owner == 0 { world.town_progression.tier } else { town.town_tier };
-    if cur_tier < 3 {
+    if cur_tier < 3 && !world.kingdom_profile(owner).is_some_and(|k| k.travel_stall.is_some()) {
         return Err("需要达到 3 级神殿城镇才可组建再出发远征队".into());
     }
     let wait = world.reembark_wait(owner).ok_or("尚未收到再出发邀请")?;
@@ -132,7 +134,7 @@ pub fn departure_town(world: &GameWorld, owner: u8) -> Result<&crate::ConnectedP
 //物资装载期间居民仍会生病或离队，提交时再次检查人选。
 pub fn can_depart(world: &GameWorld, owner: u8, c: &crate::Citizen) -> bool {
     c.owner == owner && c.race != CitizenRace::Construct && !c.is_incapacitated() && !world.campaigns.titan.snared(c.id)
-        && !world.on_expedition(c) && c.pending_promotion().is_none()
+        && !world.is_child(c) && !world.is_temporary_ally(c) && !world.on_expedition(c) && c.pending_promotion().is_none()
         && !matches!(c.task, crate::CitizenTask::Promoting { .. } | crate::CitizenTask::DepartTown { .. })
 }
 
@@ -194,6 +196,11 @@ fn assemble_crew(
                     c.saved_work_orders[owner as usize].unwrap_or(c.work_orders)
                 } else { c.work_orders },
                 social_satisfaction: c.social_satisfaction,
+                titles: world.title_record(sh_assets::components::Kind::Citizen, c.id).cloned(),
+                item_titles: c.gear.slots.iter().enumerate().filter_map(|(slot, g)| {
+                    let id = g.as_ref()?.component_id?;
+                    Some((slot, world.title_record(sh_assets::components::Kind::Object, id.get())?.clone()))
+                }).collect(),
                 gear: {
                     //署名索引只在原城有效，远征档案不保存物品作者。
                     let mut gear = c.gear.clone();
@@ -210,7 +217,7 @@ fn assemble_crew(
     unlocked_recipes.sort();
     //农夫手动解锁的作物随队伍传承，王国自带的初始种子由新城决定。
     let initial = world.resources.vanilla.as_ref()
-        .map(|v| &v.ecology.kingdoms[town.kingdom_idx as usize].initial_crops);
+        .map(|v| v.initial_crops(town.kingdom_idx, town.kingdom_profile));
     let mut unlocked_crops: Vec<_> = world.town(owner).unlocked_crops.iter()
         .filter(|key| initial.is_none_or(|defaults| !defaults.contains(*key))).cloned().collect();
     unlocked_crops.sort();

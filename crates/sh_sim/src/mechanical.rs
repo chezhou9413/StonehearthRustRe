@@ -59,6 +59,7 @@ struct Node {
     id: u32,
     cell: IVec3,
     yaw: f32,
+    extensions: [u8; 6],
     kind: ResourceId,
     recipe: u16,
 }
@@ -125,7 +126,11 @@ impl Grid {
         self.nodes = nodes;
         self.circuits.clear();
         let mut cells: HashMap<IVec3, Vec<usize>> = HashMap::new();
-        for node in &self.nodes { cells.entry(node.cell).or_default().push(node.index); }
+        for node in &self.nodes {
+            for p in world.furniture[node.index].mechanical_cells(&world.resources) {
+                cells.entry(p).or_default().push(node.index);
+            }
+        }
         let mut seen = std::collections::HashSet::new();
         for node in &self.nodes {
             if !seen.insert(node.index) { continue; }
@@ -139,13 +144,18 @@ impl Grid {
                 if !def.processes.is_empty() { net.processors.push(i); }
                 if matches!(def.storage, Some(Storage::Input | Storage::Shared)) { net.sources.push(i); }
                 if matches!(def.storage, Some(Storage::Output | Storage::Shared)) { net.sinks.push(i); }
-                for &port in &def.ports {
-                    let Some(neighbors) = cells.get(&target(f, port)) else { continue };
-                    for &j in neighbors {
-                        if seen.contains(&j) { continue; }
-                        if rule(world, j).ports.iter().any(|&p| target(&world.furniture[j], p) == f.cell) {
-                            seen.insert(j);
-                            pending.push(j);
+                for origin in f.mechanical_cells(&world.resources) {
+                    for &port in &def.ports {
+                        let end = origin + f.rotate_offset(IVec3::from_array(port.map(i32::from)));
+                        let Some(neighbors) = cells.get(&end) else { continue };
+                        for &j in neighbors {
+                            if seen.contains(&j) { continue; }
+                            let other = &world.furniture[j];
+                            if rule(world, j).ports.iter().any(|&p|
+                                end + other.rotate_offset(IVec3::from_array(p.map(i32::from))) == origin) {
+                                seen.insert(j);
+                                pending.push(j);
+                            }
                         }
                     }
                 }
@@ -201,6 +211,7 @@ impl GameWorld {
             }
             towns.entry(f.owner).or_default().push(Node {
                 index, id: f.id, cell: f.cell, yaw: f.yaw, kind: d.kind, recipe: d.recipe,
+                extensions: f.extensions,
             });
         }
         let mut networks = std::mem::take(&mut self.mechanical);

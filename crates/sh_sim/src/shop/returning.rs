@@ -1,5 +1,6 @@
 mod notice;
 mod quote;
+mod campaign;
 
 use crate::storage::{CarriedItem, ItemQuality};
 use crate::{GameWorld, ResourceId};
@@ -18,6 +19,7 @@ enum Phase {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct ReturnTrade {
     key: String,
+    campaign: Option<(String, u16)>,
     want: ResourceId,
     count: u32,
     days: u32,
@@ -49,11 +51,13 @@ impl ReturnTrade {
 
     //未成交的原物连同品质、署名、食物到期时间一起放回城镇。
     fn refund(self, world: &mut GameWorld, owner: u8) {
+        if let Some((key, _)) = &self.campaign { world.close_trade_campaign_offer(owner, key, 0); }
         if !self.held.is_empty() { world.deliver_trader_goods(owner, self.held, 0..=20); }
     }
 
     //交付时才创建报酬，已预交的货物随本次成交一起消耗。
     fn complete(self, world: &mut GameWorld, owner: u8) {
+        if let Some((key, points)) = &self.campaign { world.close_trade_campaign_offer(owner, key, *points); }
         let id = self.reward;
         let mut items = Vec::new();
         for _ in 0..self.amount {
@@ -87,6 +91,7 @@ impl GameWorld {
             if trade.phase == Phase::Waiting {
                 trade.arrive(self, owner);
             } else {
+                self.depart_visitors(owner, trade.bulletin, false);
                 trades.remove(i).refund(self, owner);
             }
         }
@@ -99,6 +104,7 @@ impl GameWorld {
         let Some(i) = offers.iter().position(|t| t.bulletin == id && t.phase != Phase::Waiting) else { return };
         let mut trade = offers.remove(i);
         self.bulletins.retain(|b| b.id != id);
+        self.depart_visitors(owner, id, false);
         match (trade.phase, choice) {
             (Phase::Offer, 0) => {
                 trade.hours = trade.days as f32 * 24.0;
@@ -115,6 +121,7 @@ impl GameWorld {
     pub(crate) fn cancel_return_trades(&mut self, owner: u8) {
         for trade in std::mem::take(&mut self.town_mut(owner).caravans.offers) {
             self.bulletins.retain(|b| b.id != trade.bulletin);
+            self.depart_visitors(owner, trade.bulletin, false);
             trade.refund(self, owner);
         }
     }

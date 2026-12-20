@@ -145,7 +145,7 @@ impl GameWorld {
             let area = CareArea { range: spell.range, zone: None, travel: false };
             let pos = Vec3::from_array(p.pos);
             if !area.can_cast(&self.terrain, caster.pos.into(), pos) { continue; }
-            let amount = spell.amount.min(p.max_hp - p.hp);
+            let amount = p.received_healing(&self.resources, spell.amount);
             self.hostiles[j].hp += amount;
             self.events.push(SimEvent::EnemyHealed { id, pos, amount });
         }

@@ -15,7 +15,7 @@ fn reserved_for(world: &GameWorld, bed: &PlacedFurniture, c: &Citizen, for_injur
         && bed.occupant_citizen == Some(c.id)
         && !world.traveler_has_bed(bed.id)
         && !world.dismantling_fixture(bed)
-        && (for_injury || bed.owner_citizen.is_none_or(|id| id == c.id))
+        && (for_injury || (!bed.priority_care && bed.owner_citizen.is_none_or(|id| id == c.id)))
 }
 
 //记录下床落脚点，养伤直接上床，只有睡觉才采样房间和室友。
@@ -34,7 +34,7 @@ fn mount(world: &mut GameWorld, i: usize, pos: Vec3, yaw: f32) {
     let c = &world.citizens[i];
     if world.town(c.owner).medic_requests.contains(&c.id) {
         world.request_medics(c.owner);
-    } else if c.hp < c.max_hp * world.resources.sleep_rules().rest_when_injured {
+    } else if c.hp < c.max_hp * world.resources.sleep_rules().rest_when_injured || c.needs_condition_care(world) {
         world.commit_medic_request(i);
     }
 }
@@ -52,7 +52,7 @@ pub(crate) fn begin(world: &mut GameWorld, i: usize, bed_id: Option<u32>, for_in
         crate::survival_tasks::reroute_bed(world, i);
         return;
     }
-    if for_injury && (!in_bed || c.hp >= c.max_hp * rules.stop_resting
+    if for_injury && (!in_bed || (c.hp >= c.max_hp * rules.stop_resting && !c.needs_condition_care(world))
         || !world.town(c.owner).medic_requests.contains(&c.id)) {
         interrupt_citizen_task(world, i, false);
         return;
@@ -124,19 +124,24 @@ pub(super) fn step(world: &mut GameWorld, i: usize, dt: f32, rules: &SleepRules)
         }
     }
     //卧床的意志力加成由自然恢复统一结算。
+    let needs_care = world.citizens[i].needs_condition_care(world);
     let c = &mut world.citizens[i];
+    if in_bed && needs_care && c.buffs.medical_rest_until == 0 {
+        let hours = rules.health.special.as_ref().unwrap().rest_hours;
+        c.buffs.medical_rest_until = world.tick_count + crate::medicine::ticks(hours);
+    }
     if let CitizenTask::Sleep { remaining, total_duration, .. } = &mut c.task {
         *remaining -= dt;
         if *remaining > 0.0 { return; }
         //伤员达到康复比例后播完当前一轮休养动作再下床。
-        if for_injury && c.hp < c.max_hp * rules.stop_resting {
+        if for_injury && (c.hp < c.max_hp * rules.stop_resting || needs_care) {
             *remaining += *total_duration;
             return;
         }
     }
     //睡满后仍在接受治疗时留在原床，保留床边预约和已领出的药品。
-    if !for_injury && in_bed && c.hp < c.max_hp * rules.stop_resting
-        && (c.hp < c.max_hp * rules.rest_when_injured || world.towns[c.owner as usize].medic_requests.contains(&c.id)) {
+    if !for_injury && in_bed && (needs_care || (c.hp < c.max_hp * rules.stop_resting
+        && (c.hp < c.max_hp * rules.rest_when_injured || world.towns[c.owner as usize].medic_requests.contains(&c.id)))) {
         super::space::finish_sleep(world, i, bed_id, 1.0);
         let duration = rules.injury[gender];
         let c = &mut world.citizens[i];

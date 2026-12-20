@@ -203,6 +203,10 @@ impl BattleRules {
 //静态加值按职业等级展开。高阶效果撤销对应低阶效果，其他系继续保留。
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct BattleBenefits {
+    pub muscle: f32,
+    pub willpower: f32,
+    pub collapse_loss: f32,
+    pub debuff_resistance: f32,
     pub stamina: f32,
     pub courage: f32,
     pub menace: f32,
@@ -217,6 +221,7 @@ pub struct BattleBenefits {
 
 impl BattleBenefits {
     pub const NONE: Self = Self {
+        muscle: 0.0, willpower: 0.0, collapse_loss: 0.0, debuff_resistance: 0.0,
         stamina: 0.0, courage: 0.0, menace: 0.0, dodge: 0.0, damage: 0.0, armor: 0.0,
         target_armor: 0.0, range: 0.0, speed: 0.0, aura: None,
     };
@@ -248,6 +253,9 @@ impl BattleBenefits {
     //每个被动效果只影响定义声明的属性。
     pub(super) fn apply_stats(&mut self, doc: &Value, uri: &str, sign: f32) -> Result<()> {
         for (name, value) in [
+            ("muscle", &mut self.muscle), ("willpower", &mut self.willpower),
+            ("additive_guts_subtraction_modifier", &mut self.collapse_loss),
+            ("debuff_resistance", &mut self.debuff_resistance),
             ("stamina", &mut self.stamina), ("courage", &mut self.courage),
             ("menace", &mut self.menace), ("dodge_chance", &mut self.dodge), ("speed", &mut self.speed),
             ("multiplicative_dmg_modifier", &mut self.damage),

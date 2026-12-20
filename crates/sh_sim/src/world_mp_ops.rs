@@ -65,6 +65,7 @@ impl GameWorld {
         display_name: String,
         town_name: String,
         kingdom: KingdomKind,
+        kingdom_profile: Option<u8>,
     ) -> Option<PlayerId> {
         // 断线重连支持：复用同名离线非房主城镇，不再生成僵尸重复城镇
         if let Some(existing) = self
@@ -73,6 +74,7 @@ impl GameWorld {
             .find(|p| !p.is_host && !p.online && p.display_name == display_name)
         {
             existing.online = true;
+            existing.rtt_ms = 0;
             let pid = existing.player_id;
             let town = existing.town_name.clone();
             self.push_chat(0, format!("{display_name} 已重新连回「{town}」！"));
@@ -123,6 +125,7 @@ impl GameWorld {
             display_name: display_name.clone(),
             town_name: town_name.clone(),
             kingdom_idx: kidx,
+            kingdom_profile,
             color_rgb: color,
             online: true,
             is_host: false,
@@ -133,7 +136,7 @@ impl GameWorld {
             net_worth: 0,
             town_tier: 1,
             reserve_items: Default::default(),
-            rtt_ms: 12,
+            rtt_ms: 0,
         });
 
         self.remote_crews.remove(&pid);
@@ -145,7 +148,11 @@ impl GameWorld {
 
     //首次入房时按玩家自己的派系生成名册。
     pub fn guest_roster(&self, owner: u8, seed: u32) -> EmbarkConfig {
-        EmbarkConfig::guest(seed, self.player_kingdom(owner), self.resources.vanilla.as_deref())
+        let profile = self.players.iter().find(|p| p.player_id == owner).and_then(|p| p.kingdom_profile);
+        let mut party = EmbarkConfig::guest(seed, self.player_kingdom(owner), profile, self.resources.vanilla.as_deref());
+        party.biome = self.biome;
+        party.game_mode = self.game_mode;
+        party
     }
 
     //只准在本人未落营时从本王国可用的物资包中选择一次。
@@ -161,6 +168,7 @@ impl GameWorld {
         }
         let mut party = EmbarkConfig::new(self.world_seed, 5);
         party.kingdom = kingdom;
+        party.kingdom_profile = player.kingdom_profile;
         party.replay_guest(members, data)?;
         let camp = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
         if let Some(p) = self.players.iter_mut().find(|p| p.player_id == owner) {
@@ -168,7 +176,7 @@ impl GameWorld {
             p.camp_center = camp.to_array();
         }
         let resources = self.resources.clone();
-        self.town_mut(owner).init_kingdom_crops(&resources, kingdom);
+        self.town_mut(owner).init_kingdom_crops(&resources, kingdom, party.kingdom_profile);
         self.town_mut(owner).last_daily_report_day = self.calendar.total_day();
         self.exclude_camp_scenery(cell);
         self.populate_camp_props(owner, cell, hearth, turns);
@@ -492,18 +500,23 @@ impl GameWorld {
             PlayerCommand::MarkHarvestRect { a, b } => {
                 self.mark_harvest_rect(sender, IVec2::from_array(a), IVec2::from_array(b));
             }
+            PlayerCommand::ForageRect { a, b, floor_y } => {
+                self.forage_rect(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y);
+            }
             PlayerCommand::CreateStockpileRect { a, b, floor_y } => {
                 let zone_id = self.create_owned_stockpile(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y);
                 if sender == 0 && zone_id.is_some() { self.advance_tutorial(); }
                 self.events.push(SimEvent::StockpileCreated { owner: sender, zone_id });
             }
-            PlayerCommand::CreateFarmRect { a, b, floor_y } => {
+            PlayerCommand::CreateFarmRect { a, b, floor_y, layout, rotated } => {
                 //画框期间可能发生借调或转职，按收到指令时的在职人员复核。
                 let zone_id = if self.job_staff_stats(sender, JobId::Farmer).0 > 0 {
-                    self.create_farm_rect_owned(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y)
+                    self.create_farm_layout(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y, layout, rotated)
                 } else { None };
                 self.events.push(SimEvent::FarmCreated { owner: sender, zone_id });
             }
+            PlayerCommand::SetFarmHarvest { zone_id, enabled } => self.set_farm_harvest(sender, zone_id, enabled),
+            PlayerCommand::SetFarmFertilizer { zone_id, choice } => self.set_farm_fertilizer(sender, zone_id, choice),
             PlayerCommand::CreateMiningRect { a, b, top_y, depth, is_tunnel } => {
                 self.create_mining_rect_owned(sender, IVec2::from_array(a), IVec2::from_array(b), top_y, depth, is_tunnel);
             }
@@ -553,6 +566,7 @@ impl GameWorld {
                     self.set_citizen_race(citizen_id, race);
                 }
             }
+            PlayerCommand::SetEquipmentRole { citizen_id, role } => self.set_equipment_role(sender, citizen_id, role),
             PlayerCommand::SetCitizenOutfit { citizen_id, outfit_idx } => {
                 if self.citizens.iter().any(|c| c.id == citizen_id && c.owner == sender && c.golem.is_none())
                     && let Some(&style) = OutfitStyle::ALL.get(outfit_idx as usize)
@@ -645,7 +659,7 @@ impl GameWorld {
                         0 => q.toggle_pause(sender),
                         1 | 2 => q.move_order(sender, order_id, op == 1),
                         3 if q.visible_orders(sender).any(|o| o.id == order_id) => crate::work_supplies::cancel_order(self, job, order_id),
-                        _ => {}
+                        _ => return,
                     }
                     self.request_workshop(sender, job);
                 }
@@ -705,9 +719,13 @@ impl GameWorld {
             PlayerCommand::SetPartyOrder { party_idx, citizen_id, target_id, order_kind, target_pos } => {
                 self.issue_order(sender, party_idx, citizen_id, order_kind, target_pos, target_id);
             }
+            PlayerCommand::AttackCamp { party_idx, citizen_id, camp_id, part } => {
+                self.issue_siege(sender, party_idx, citizen_id, camp_id, part);
+            }
             PlayerCommand::AcceptImmigration { day, accept } => {
                 self.resolve_immigration(sender, day, accept);
             }
+            PlayerCommand::SetMarketPreference { choice } => self.apply_market_preference(sender, choice),
             PlayerCommand::SetShopOpen { trader_id, open } => {
                 self.set_shop_open(sender, trader_id, open);
             }
@@ -722,6 +740,15 @@ impl GameWorld {
             PlayerCommand::UseCropSeed { item_key, source } => {
                 self.use_crop_seed(sender, &item_key, source);
             }
+            PlayerCommand::UseRecipeScroll { item_key, source } => {
+                self.use_recipe_scroll(sender, &item_key, source);
+            }
+            PlayerCommand::SearchFind { id, reveal } => {
+                self.request_find(sender, id, reveal);
+            }
+            PlayerCommand::Recycle { id, item } => self.request_recycling(sender, id, item),
+            PlayerCommand::Alter { id, order } => self.request_alteration(sender, id, order),
+            PlayerCommand::ChangeAppearance { citizen_id } => self.resolve_appearance(sender, citizen_id),
             PlayerCommand::UseTownTonic { item_key, source } => {
                 self.use_town_tonic(sender, &item_key, source);
             }
@@ -732,6 +759,9 @@ impl GameWorld {
             PlayerCommand::ChooseTownUpgradePath { target_tier, path_id } => {
                 self.choose_town_upgrade_path(sender, target_tier, path_id);
             }
+            PlayerCommand::Incubate { furniture_id, cancel } => self.request_egg(sender, furniture_id, cancel),
+            PlayerCommand::OpenExpedition { furniture_id } => self.open_expedition(sender, furniture_id),
+            PlayerCommand::SummonAllies { workers } => self.summon_allies(sender, workers),
             PlayerCommand::GloryChallenge { abandon } => {
                 self.glory_challenge(sender, abandon);
             }
@@ -802,9 +832,10 @@ impl GameWorld {
                 _ => {}
             },
             PlayerCommand::FurnitureControl { furniture_id, .. }
-                if self.furniture.iter().any(|f| f.id == furniture_id && f.treasure.is_some()) => {}
+                if self.furniture.iter().any(|f| f.id == furniture_id && (f.treasure.is_some() || f.fish_trap().is_some())) => {}
             PlayerCommand::FurnitureControl { furniture_id, op: 0 | 1 | 5 | 6, .. }
-                if self.ceremony_monument(furniture_id) || self.summoner_locked(furniture_id) => {}
+                if self.furniture.iter().any(|f| f.id == furniture_id && self.device_locked(f))
+                    || self.nest_locked(furniture_id) || self.ceremony_monument(furniture_id) || self.summoner_locked(furniture_id) => {}
             PlayerCommand::FurnitureControl { furniture_id, op, .. }
                 if !matches!(op, 8 | 9) && !self.furniture.iter().any(|f| f.id == furniture_id && f.owner == sender) => {}
             PlayerCommand::FurnitureControl {
@@ -822,7 +853,8 @@ impl GameWorld {
                         f.sync_door(&mut self.terrain, &self.resources, true);
                     }
                 }
-                3 | 4 => {
+                3 | 4 | 10 => {
+                    if op == 10 && self.resources.sleep_rules().health.special.is_none() { return; }
                     //先验证新床和居民，再解除原来的专床。指派公共床也必须取消旅客专用。
                     let Some(index) = self.furniture.iter().position(|f| f.id == furniture_id
                         && self.bed_change_problem(sender, f).is_none()) else { return; };
@@ -840,6 +872,7 @@ impl GameWorld {
                     let bed = &mut self.furniture[index];
                     bed.owner_citizen = assigned;
                     bed.for_travelers = guests;
+                    bed.priority_care = op == 10;
                 }
                 1 | 5 => {
                     //所有搬迁都先校验落点，再由工人取件和安装。
@@ -872,6 +905,28 @@ impl GameWorld {
                 _ => {}
             },
             PlayerCommand::ReleasePet { animal_id } => self.release_pet(sender, animal_id),
+            PlayerCommand::AllowTaming { citizen_id, enabled } => {
+                if self.trapping_rules().allowed_pets.is_some()
+                    && let Some(i) = self.citizens.iter().position(|c| c.id == citizen_id && c.owner == sender
+                        && c.job == crate::JobId::Trapper && self.job_benefits(c).tame_chance > 0.0) {
+                    self.citizens[i].avoid_taming = !enabled;
+                    self.rev_world_state = self.rev_world_state.wrapping_add(1);
+                }
+            }
+            PlayerCommand::Planter { furniture_id, order } => {
+                self.configure_planter(sender, furniture_id, order);
+            }
+            PlayerCommand::ChooseTitle { citizen_id, choice } => self.choose_title(sender, citizen_id, choice),
+            PlayerCommand::AllowTraining { citizen_id, enabled } => {
+                if let Some(c) = self.citizens.iter_mut().find(|c| c.id == citizen_id && c.owner == sender)
+                    && self.resources.activities.training.values().any(|t| t.jobs.contains_key(c.job.alias(&self.resources))) {
+                    c.avoid_training = !enabled;
+                    self.rev_world_state = self.rev_world_state.wrapping_add(1);
+                }
+            }
+            PlayerCommand::Activity { furniture_id, order } => self.configure_activity(sender, furniture_id, order),
+            PlayerCommand::ExtendFixture { furniture_id, axis, length } =>
+                self.extend_fixture(sender, furniture_id, axis, length),
             PlayerCommand::RenamePet { animal_id, name } => self.rename_pet(sender, animal_id, &name),
             PlayerCommand::UprootPlant { node_id } => {
                 self.request_uproot(sender, node_id, None);
@@ -921,7 +976,7 @@ impl GameWorld {
                         }
                     } else if usize::from(sub_opt) < self.resources.habitats.species.len() {
                         let next_kind = LivestockKind::from_u8(sub_opt as u8);
-                        if !next_kind.habitat(self).pasture { return; }
+                        if !next_kind.can_introduce(self, sender) { return; }
                         let Some(index) = self.pasture_zones.iter().position(|p| p.id == zone_id
                             && p.owner == sender && p.animal_kind != Some(next_kind)) else { return; };
                         //先核对新畜种，定义缺失时不能释放旧畜群或清除饲料。

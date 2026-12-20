@@ -28,6 +28,8 @@ pub enum PartyOrder {
     Attack([f32; 3]),
     Move([f32; 3]),
     Patrol([f32; 3]),
+    //构件按营地编号和固定序号锁定，整营清剿不限定构件。
+    Siege { camp: u32, part: Option<usize>, position: [f32; 3] },
 }
 
 impl PartyOrder {
@@ -38,13 +40,15 @@ impl PartyOrder {
             Self::Attack(_) => "进攻旗帜（攻移索敌）",
             Self::Move(_) => "集结行军（忽略沿途）",
             Self::Patrol(_) => "定点警戒巡逻",
+            Self::Siege { part: Some(_), .. } => "攻击建筑",
+            Self::Siege { part: None, .. } => "清剿营地",
         }
     }
 
     pub fn target_pos(self) -> Option<Vec3> {
         match self {
             Self::None => None,
-            Self::Defend(p) | Self::Attack(p) | Self::Move(p) | Self::Patrol(p) => {
+            Self::Defend(p) | Self::Attack(p) | Self::Move(p) | Self::Patrol(p) | Self::Siege { position: p, .. } => {
                 Some(Vec3::from_array(p))
             }
         }
@@ -76,7 +80,7 @@ impl CombatParty {
 
     //点名时让出敌人身上的拾取区域。
     pub fn banner_position(&self) -> Option<Vec3> {
-        self.order.target_pos().filter(|_| self.attack_target().is_none())
+        self.order.target_pos().filter(|_| self.attack_target().is_none() && !matches!(self.order, PartyOrder::Siege { .. }))
     }
 
     //界面按实际仍在执行指令的人数显示队令进度。
@@ -113,7 +117,7 @@ impl CombatParty {
     }
 }
 
-//5 装备槽位（主手武器、躯干护甲/工装、头盔/帽饰、副手盾牌、饰品）
+//装备槽位编号同时用于存档和职业配装索引。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum GearSlot {
@@ -122,11 +126,12 @@ pub enum GearSlot {
     Helmet = 2,
     LeftArm = 3,
     Accessory = 4,
+    Cape = 5,
 }
 
 impl GearSlot {
-    pub const COUNT: usize = 5;
-    pub const ALL: [Self; Self::COUNT] = [Self::MainHand, Self::Torso, Self::Helmet, Self::LeftArm, Self::Accessory];
+    pub const COUNT: usize = 6;
+    pub const ALL: [Self; Self::COUNT] = [Self::MainHand, Self::Torso, Self::Helmet, Self::LeftArm, Self::Accessory, Self::Cape];
 
     //未知槽位不参与自动换装，避免将职业能力误作上衣。
     pub(crate) fn recognize(slot: &str) -> Option<Self> {
@@ -135,12 +140,13 @@ impl GearSlot {
             "helmet" | "head" | "hat" => Some(Self::Helmet),
             "leftarm" | "shield" | "offhand" => Some(Self::LeftArm),
             "accessory" | "ring" | "circlet" => Some(Self::Accessory),
+            "cape" => Some(Self::Cape),
             "torso" | "armor" => Some(Self::Torso),
             _ => None,
         }
     }
 
-    //预设随身装备沿用原有的五槽映射。
+    //预设随身装备默认穿在躯干。
     pub fn from_vanilla_slot(slot: &str) -> Self {
         Self::recognize(slot).unwrap_or(Self::Torso)
     }
@@ -152,6 +158,7 @@ impl GearSlot {
             Self::Helmet => "头部",
             Self::LeftArm => "副手",
             Self::Accessory => "饰品",
+            Self::Cape => "披风",
         }
     }
 }
@@ -170,6 +177,7 @@ pub struct GearSlotItem {
     pub ilevel: f32,
     pub bonuses: sh_assets::vanilla::items::GearBonuses,
     pub blocks_offhand: bool,
+    pub blocks_helmet: bool,
     pub(crate) pulse_remaining: Option<f32>,
     pub atk: f32,
     pub def: f32,
@@ -188,6 +196,7 @@ impl GearSlotItem {
             uri: def.uri.clone(), key: def.key.clone(), name: def.display_name.clone(),
             equipped_qb: eq.equipped_qb.clone(),
             ilevel: eq.ilevel, bonuses: eq.bonuses, blocks_offhand: eq.blocks_offhand,
+            blocks_helmet: eq.blocks_helmet,
             pulse_remaining: eq.recovery.map(|r| if r.immediate { 0.0 }
                 else { r.minutes * crate::calendar::SIM_SECONDS_PER_HOUR / 60.0 }),
             atk: eq.base_damage, def: eq.base_armor, range: eq.range, is_ranged: eq.projectile.is_some(),
@@ -199,6 +208,7 @@ impl GearSlotItem {
 //居民各部位的装备和攻防合计。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EquippedGear {
+    pub preference: u8,
     // 离职时归还实际领用的那一档品质
     #[serde(default)]
     pub promotion_tool_quality: crate::storage::ItemQuality,
@@ -223,6 +233,11 @@ impl EquippedGear {
         self.slot(GearSlot::MainHand).is_some_and(|item| item.blocks_offhand)
     }
 
+    //连帽服的占位件会挡住职业头盔和可领取的帽饰。
+    pub fn helmet_locked(&self) -> bool {
+        self.slot(GearSlot::Torso).is_some_and(|item| item.blocks_helmet)
+    }
+
     //换装时汇总属性，移动、治疗和状态栏无需重复读取物品定义。
     pub fn sync_summary(&mut self) {
         self.bonuses = Default::default();
@@ -244,6 +259,7 @@ impl EquippedGear {
         self.armor_name = torso.or(helm).map(|x| x.name.clone());
         self.armor_def = torso.map_or(0.0, |x| x.def)
             + helm.map_or(0.0, |x| x.def)
+            + self.slot(GearSlot::Cape).map_or(0.0, |x| x.def)
             + acc.map_or(0.0, |x| x.def);
         if let Some(s) = &self.slots[GearSlot::LeftArm as usize] {
             self.shield_name = Some(s.name.clone());
@@ -741,6 +757,9 @@ impl MonsterKind {
 impl crate::GameWorld {
     //巨型野兽和亡灵按任务指定的比例显示，血条和骨骼挂点共用这个比例。
     pub fn hostile_scale(&self, m: &HostileUnit) -> f32 {
+        if let Some(scale) = m.target_story(&self.towns).and_then(|s| s.gm.wave_members.get(&m.id)?.scale) {
+            return scale;
+        }
         if m.kind.is_tentacle() && let Some(data) = &self.resources.vanilla {
             return if m.kind == MonsterKind::SnaringTentacle { data.tentacles.trap.scale } else { data.tentacles.siege.scale };
         }
@@ -869,6 +888,7 @@ pub enum SiegeTarget {
     Gate(u32),
     King(u32),
     Egg(u32),
+    Nest(u32),
 }
 
 //动作与飞行实体共用目标。营地在列表中会移动，构件序号在本营地内保持不变。
@@ -883,9 +903,14 @@ pub enum CombatTarget {
 }
 
 //攻击来源独立于飞行模型。敌方武器的破甲倍率属于本次动作，箭塔使用机关自身的攻击力。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) enum ProjectileAttack {
     Archer,
+    //同次施法共享候选名单，只有权威端在悬停结束时选敌。
+    Skill {
+        slot: usize, owner: u8, damage: f32, release: f32,
+        #[serde(skip)] candidates: Option<std::sync::Arc<[u32]>>,
+    },
     Enemy { pierce: f32 },
     Turret { damage: f32 },
     //发射后的机关可能已耗尽或毁坏，命中时仍使用原型号及所属城镇。

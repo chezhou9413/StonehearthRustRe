@@ -26,7 +26,7 @@ use crate::world::GameWorld;
 
 //单文件原子存档头包括魔数、格式版本和压缩载荷的校验值。
 pub const SAVE_MAGIC: [u8; 4] = *b"SHSV";
-pub const SAVE_FORMAT_VERSION: u32 = 6;
+pub const SAVE_FORMAT_VERSION: u32 = 10;
 const MAX_META_BYTES: usize = 256 * 1024;
 const MAX_DECOMPRESSED_SAVE_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -44,6 +44,7 @@ pub struct SaveSlotMeta {
     pub version: u32,
     pub town_name: String,
     pub kingdom_idx: u8,
+    #[serde(default)] pub kingdom_name: Option<String>,
     pub biome_idx: u8,
     pub biome_label: String,
     pub season_idx: u8,
@@ -95,6 +96,7 @@ pub struct SavedWorldBlob {
     world_seed: u32,
     game_mode_idx: u8,
     landing_norm: [f32; 2],
+    map_options: sh_assets::map_options::MapSettings,
     is_camp_placed: bool,
     pending_embark: Option<crate::world::PendingEmbarkData>,
     gold: u32,
@@ -183,6 +185,7 @@ pub fn prepare_save_payload(
         version: SAVE_FORMAT_VERSION,
         town_name: world.town_name.clone(),
         kingdom_idx: world.kingdom as u8,
+        kingdom_name: world.kingdom_profile(0).map(|p| p.name.clone()),
         biome_idx: world.biome.slot,
         biome_label: world.resources.biome_label(world.biome).into(),
         season_idx: world.season as u8,
@@ -229,6 +232,7 @@ pub fn prepare_save_payload(
         world_seed: world.world_seed,
         game_mode_idx: world.game_mode as u8,
         landing_norm: world.landing_norm,
+        map_options: world.map_options.clone(),
         is_camp_placed: world.is_camp_placed,
         gold: world.gold,
         pending_embark: world.pending_embark.clone(),
@@ -339,12 +343,18 @@ pub fn load_world_from_slot(
     //物品和作物在多个子系统中以数字编号保存，不能用重排后的模组目录解释。
     blob.catalog
         .check(&resources, &crops)
-        .map_err(|e| format!("与存档相比，{e}。请核对存档的模组清单和顺序。"))?;
-    let cfg = EmbarkConfig::from_snapshot(blob.world_seed, blob.meta.town_name, blob.landing_norm,
+        .map_err(|e| format!("与存档相比，{}。请核对存档的模组清单和顺序。", e.trim_end_matches('。')))?;
+    for player in &blob.players {
+        if let Some(index) = player.kingdom_profile && !resources.vanilla.as_ref()
+            .and_then(|v| v.kingdoms.get(index as usize)).is_some_and(|k| k.base == player.kingdom_idx) {
+            return Err(format!("城镇 {} 的王国与目录不一致", player.town_name));
+        }
+    }
+    let cfg = EmbarkConfig::from_snapshot(blob.world_seed, blob.meta.town_name, blob.landing_norm, blob.map_options,
         blob.meta.kingdom_idx, blob.meta.biome_idx, blob.game_mode_idx, blob.meta.season_idx, &resources)
         .map_err(|e| format!("存档{e}"))?;
 
-    let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops);
+    let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops)?;
     world.gold = blob.gold;
     world.is_camp_placed = blob.is_camp_placed;
     world.pending_embark = blob.pending_embark;

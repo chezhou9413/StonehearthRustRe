@@ -7,6 +7,7 @@ use glam::IVec3;
 //各镇独立保存接待上限、上次招徕时段和分批到达的进度。
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct VisitSchedule {
+    total: u32,
     last_period: u32,
     groups: u8,
     remaining: u8,
@@ -61,6 +62,24 @@ pub(super) fn claim_bed(world: &GameWorld, owner: PlayerId, start: IVec3, exclud
 }
 
 impl GameWorld {
+    //按实际成功预约的旅人计数，不重复统计读档和床位升级。
+    pub fn traveler_total(&self, owner: PlayerId) -> u32 {
+        self.town(owner).visits.total
+    }
+
+    //抵达时只抽一次帽饰，行程中固定外观。
+    fn traveler_hat(&mut self) -> Option<u8> {
+        let total: u32 = self.resources.encounters.traveler_hats.iter().map(|h| u32::from(h.weight.get())).sum();
+        if total == 0 { return None; }
+        let mut pick = self.next_rand_u32() % total;
+        for (index, hat) in self.resources.encounters.traveler_hats.iter().enumerate() {
+            let weight = u32::from(hat.weight.get());
+            if pick < weight { return hat.models.as_ref().map(|_| index as u8); }
+            pick -= weight;
+        }
+        unreachable!()
+    }
+
     //返回日间与夜间接待上限，旅客数量需另行扣除。
     pub fn traveler_capacity(&self, owner: PlayerId) -> (usize, usize) {
         let beds = self.furniture.iter().filter(|f| usable_bed(self, f, owner)).count();
@@ -113,6 +132,8 @@ pub(super) fn step_arrivals(world: &mut GameWorld) {
         let Some((exit, pos)) = world.town_arrival(owner) else { continue };
         let start = super::traveler_cell(pos);
         let Some((bed_id, _)) = claim_bed(world, owner, start, 0) else { continue };
+        let Some(path) = crate::pathfinder::find_path(&world.terrain, super::traveler_cell(exit), start) else { continue };
+        let hat = world.traveler_hat();
         let id = world.alloc_entity_id();
         let r = world.next_rand_u32() as usize;
         let name = TRAVELER_NAMES[r % TRAVELER_NAMES.len()].to_string();
@@ -121,14 +142,15 @@ pub(super) fn step_arrivals(world: &mut GameWorld) {
         let appearance_id = r % APPEARANCE_PRESETS.len();
         //晚间批次跨过零点抵达时直接进入夜宿，避免顺延到次日夜晚。
         let stay_hours_left = if hour < 8.0 { 0.0 } else { (sleep_hour - hour).max(0.0) };
+        world.town_mut(owner).visits.total += 1;
         world.travelers.push(Traveler {
-            id, owner, name: name.clone(), pos, yaw: 0.0, bed_id, appearance_id,
+            id, owner, name: name.clone(), pos: exit, yaw: 0.0, bed_id, appearance_id, hat,
             gender: if APPEARANCE_PRESETS[appearance_id].is_female { CitizenGender::Female } else { CitizenGender::Male },
             stage: VisitStage::Sightseeing, exit: super::traveler_cell(exit),
             itinerary: Default::default(), next_bed_check, stay_hours_left,
             preferences: crate::survival::ItemPreferences::generate(&world.resources, r as u32),
             last_sample: None, activity: Default::default(), stand: None,
-            activity_timer: 0.0, anim_state: crate::entity::AnimState::Idle, anim_time: 0.0, path: Default::default(),
+            activity_timer: 0.0, anim_state: crate::entity::AnimState::Idle, anim_time: 0.0, path: path.into(),
         });
         if !world.town(owner).visits.announced {
             world.town_mut(owner).visits.announced = true;
@@ -136,7 +158,7 @@ pub(super) fn step_arrivals(world: &mut GameWorld) {
                 format!("{name} 将在旅客床位过夜。布置景点能吸引更多旅人白天来访。"), None, Vec::new());
             if let Some(b) = world.bulletins.iter_mut().find(|b| b.id == notice) {
                 b.recipient = Some(owner);
-                b.focus_pos = Some(pos.to_array());
+                b.focus_pos = Some(exit.to_array());
             }
         }
     }

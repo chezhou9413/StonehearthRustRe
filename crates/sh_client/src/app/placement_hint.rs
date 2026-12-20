@@ -57,8 +57,8 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
         }
         if let Some(reason) = f.problem {
             (format!("{title}\n{reason}"), Color32::LIGHT_RED)
-        } else if !draft && state.pending_placement.is_some() {
-            (format!("{title}\n等待房主确认"), attention)
+        } else if !draft && !state.pending_placements.is_empty() {
+            (format!("{title}\n{} 件待确认", state.pending_placements.len()), attention)
         } else { (title, ready) }
     });
     (Some(f), hint)

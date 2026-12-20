@@ -46,6 +46,7 @@ pub(super) struct MovingObjects {
     patients: HashSet<u32>,
     carried: sh_sim::nav::FastIdMap<usize>,
     pub travelers: Vec<(usize, Pose, usize)>,
+    pub merchants: Vec<(u32, Pose, usize)>,
     pub hostiles: Vec<(CreatureRef, Pose)>,
     pub wildlife: Vec<(CreatureRef, Pose)>,
     pub livestock: Vec<(usize, Pose)>,
@@ -142,6 +143,13 @@ impl VulkanRenderer {
                 if resources == 0 { break; }
                 if models.ensure_equipment_mesh(device, assets, qb, mode) { resources -= 1; }
             }
+            if resources > 0 && let Some(action) = models.crafts.get(motion.craft_recipe(citizen.id), rig_kind).cloned() {
+                let age = crate::motion::craft_age(citizen, pose.anim_time);
+                for (qb, _) in crate::citizen_models::work_parts(world, citizen, &action, age) {
+                    if resources == 0 { break; }
+                    if models.ensure_equipment_mesh(device, assets, qb, 0) { resources -= 1; }
+                }
+            }
         }
         super::rescue::attach(world, models, &mut self.moving.citizens, &self.scene.furniture_by_id, &self.moving.carried);
         //筛选并缓存可见旅人，沿用对应性别与外观的居民模板。
@@ -158,6 +166,17 @@ impl VulkanRenderer {
             }
             let tpl = models.traveler_template(device, assets, traveler);
             self.moving.travelers.push((index, pose, tpl));
+        }
+        self.moving.merchants.clear();
+        for (id, actor) in world.walking_visitors() {
+            let Some(outfit) = actor.outfit else { continue };
+            let mut pose = motion.sample(id, Pose::guest(&actor));
+            let center = pose.pos + Vec3::Y * 1.6;
+            if !cut.entity_visible(pose.pos.floor().as_ivec3())
+                || !main.intersects_sphere(center, 2.6) && !shadow.is_some_and(|s| s.intersects_sphere(center, 2.6)) { continue; }
+            if actor.gesturing { pose.anim_state = sh_sim::AnimState::Reservation; }
+            let tpl = models.merchant_template(device, assets, outfit);
+            self.moving.merchants.push((id, pose, tpl));
         }
         for order in world.workshops.iter().flat_map(|q| &q.orders).filter(|o| o.laid > 0 || !o.products.is_empty()) {
             if resources == 0 { break; }
@@ -247,10 +266,41 @@ impl VulkanRenderer {
                 }
             }
         }
-        if !world.resources.fixtures.visuals.is_empty() || !self.moving.sleeping_beds.is_empty() || !self.moving.patients.is_empty() {
+        if world.has_nests() || world.crops.planters.is_some() || !world.resources.water.pipes.is_empty() || !world.resources.fixtures.visuals.is_empty()
+            || !world.resources.encounters.alterations.fixtures.is_empty()
+            || !world.resources.activities.fishing.is_empty() || !world.resources.activities.research.is_empty()
+            || !self.moving.sleeping_beds.is_empty() || !self.moving.patients.is_empty() {
             for &i in &self.scene.furniture.visible {
                 if furnishings == 0 { break; }
                 let f = &world.furniture[i];
+                if f.fish_trap().is_some() {
+                    for path in &world.resources.activities.fishing[&f.uri].models {
+                        if models.ensure_equipment_mesh(device, assets, path, 0) {
+                            furnishings -= 1;
+                            if furnishings == 0 { break; }
+                        }
+                    }
+                    continue;
+                }
+                if let Some(egg) = world.egg_model(f) && models.ensure_equipment_mesh(device, assets, egg, 0) {
+                    furnishings -= 1;
+                    continue;
+                }
+                if let Some(defs) = &world.crops.planters
+                    && let Some(p) = f.planter.as_ref().and_then(|s| s.plant.as_ref()) {
+                    for part in &defs.crops[p.crop].stages[p.stage].parts {
+                        if models.ensure_equipment_mesh(device, assets, &part.model, 0) {
+                            furnishings -= 1;
+                            if furnishings == 0 { break; }
+                        }
+                    }
+                    if furnishings == 0 { break; }
+                }
+                if let Some(qb) = f.pipe_model(&world.resources)
+                    && models.ensure_equipment_mesh(device, assets, qb, 0) {
+                    furnishings -= 1;
+                    if furnishings == 0 { break; }
+                }
                 if let Some(qb) = self.moving.fixture_model(world, f)
                     && !models.has_entity_mesh(qb) && self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri))
                 {
@@ -267,6 +317,19 @@ impl MovingObjects {
     //模组状态模型与床的被褥共用原家具的比例和坐标系。
     pub(super) fn fixture_model<'a>(&self, world: &'a GameWorld, f: &sh_sim::PlacedFurniture) -> Option<&'a str> {
         if !f.built { return None; }
+        if let Some(model) = world.device_model(f) { return Some(model); }
+        if let Some(n) = f.sculpture {
+            return Some(&world.resources.encounters.alterations.options[n as usize].sculpture.as_ref()?.model);
+        }
+        if f.extensions != [0; 6] && let Some(model) = f.extension_rule(&world.resources)?.opened.as_deref() {
+            return Some(model);
+        }
+        if let Some(sh_sim::activities::Activity::Research { mode, stage, .. }) = f.activity.as_deref() {
+            return Some(&world.resources.activities.research[&f.uri].modes[*mode].stages[*stage].model);
+        }
+        if let Some(sh_sim::activities::Activity::Variant(n)) = f.activity.as_deref() {
+            return world.resources.activities.refits[&f.uri][*n].variant.as_deref();
+        }
         if let Some(qb) = f.visual_state.and_then(|v| world.resources.fixtures.visuals[v as usize].model.as_deref()) {
             return Some(qb);
         }
@@ -311,13 +374,16 @@ impl MovingObjects {
             let radius = if m.kind == sh_sim::MonsterKind::TitanGary { 120.0 } else if m.kind.is_boss() { 5.0 } else { 2.5 };
             if !visible_sphere(pose.pos + Vec3::Y * 1.5, radius) { continue; }
             self.hostiles.push((slot, pose.align_bow(m, world)));
-            request(m.kind.qb_path_for_biome(world.biome));
+            request(world.hostile_model(m));
             if let Some(outfit) = world.expedition_outfit(m) { request(outfit); }
         }
         if world.scout_wolves().any(|(p, _, _)| world.terrain_visible(p.into()) && visible_sphere(Vec3::from_array(p) + Vec3::Y, 3.0)) {
             request(sh_sim::MonsterKind::GoblinWolf.qb_path());
         }
-        for (id, visitor) in world.visitor_poses() {
+        let extensions = world.furniture.iter().filter(|f| f.built && f.extensions != [0; 6])
+            .flat_map(|f| world.extension_poses(f).map(|p| (None, p)));
+        for (id, visitor) in world.visitor_poses().chain(extensions) {
+            if visitor.outfit.is_some() { continue; }
             let pos = id.map_or_else(|| Vec3::from_array(visitor.position), |id| motion.sample(id, Pose::guest(&visitor)).pos);
             if visible_sphere(pos + Vec3::Y, 3.0) {
                 request(visitor.qb);
@@ -358,6 +424,10 @@ impl MovingObjects {
         for &(slot, _) in &self.hostiles {
             if budget == 0 { break; }
             let m = slot.get(&world.hostiles, &world.flight_removals.hostiles);
+            if let Some(model) = world.restraint_model(m.id) && models.ensure_equipment_mesh(device, assets, model, 0) {
+                budget -= 1;
+                if budget == 0 { break; }
+            }
             for (model, _) in world.hostile_gear(m) {
                 if models.ensure_equipment_mesh(device, assets, model, 0) {
                     budget -= 1;

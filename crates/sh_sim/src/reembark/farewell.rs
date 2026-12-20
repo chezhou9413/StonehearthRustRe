@@ -42,7 +42,7 @@ impl GameWorld {
     }
 
     //临行前归还工位、预约和手边物资，原城中的床位留到离开时释放。
-    fn release_cargo(&mut self, i: usize) {
+    pub(crate) fn release_cargo(&mut self, i: usize) {
         stop_current_job(self, i);
         drop_held_item_now(self, i);
         self.citizens[i].conversation = None;
@@ -64,7 +64,7 @@ impl GameWorld {
     }
 
     //离场后释放个人锁、床主、巡逻队长、救援治疗目标及无人接手的工坊台面。
-    fn cleanup_departed_citizen(&mut self, owner: u8, id: u32, job: JobId) {
+    pub(crate) fn cleanup_departed_citizen(&mut self, owner: u8, id: u32, job: JobId) {
         release_citizen_personal_locks(self, id);
         for f in &mut self.furniture {
             if f.owner_citizen == Some(id) { f.owner_citizen = None; }

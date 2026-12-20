@@ -66,6 +66,7 @@ impl GameWorld {
 
     //自定义治疗不能复活或越过最大生命值。
     pub(super) fn mod_heal(&mut self, target: Unit, i: usize, amount: f32) {
+        let amount = if target.enemy { self.hostiles[i].received_healing(&self.resources, amount) } else { amount };
         let (hp, max) = if target.enemy {
             let m = &mut self.hostiles[i];
             (&mut m.hp, m.max_hp)
@@ -92,7 +93,9 @@ impl GameWorld {
             c.sleepiness = (c.sleepiness + delta * stacks).clamp(0.0, max);
         }
         let hp = if unit.enemy { self.hostiles[i].max_hp } else { self.citizens[i].max_hp };
-        let amount = (pulse.hp as f32 + hp * f32::from(pulse.hp_pct) * 0.01) * stacks;
+        let current = if unit.enemy { self.hostiles[i].hp } else { self.citizens[i].hp };
+        let amount = (pulse.hp as f32 + hp * f32::from(pulse.hp_pct) * 0.01) * stacks
+            + current * f32::from(pulse.current_hp_pct) * 0.01;
         if amount == 0.0 { return; }
         if amount > 0.0 {
             self.mod_heal(unit, i, amount);

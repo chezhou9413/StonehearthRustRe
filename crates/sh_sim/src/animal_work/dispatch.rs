@@ -180,7 +180,7 @@ fn collect_stock(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool {
         let now = world.sim_time;
         let search = world.wildlife.searches.entry(who).or_default();
         let ready = *search.ready_at.get_or_insert(now + HOUR / 6.0);
-        if now >= ready && *budget > 0 && !world.citizens[i].buffs.has(BuffKind::Stenched) {
+        if now >= ready && *budget > 0 && world.citizens[i].buffs.stench().is_none() {
             *budget -= 1;
             if search_outside(world, i, pasture, kind) { return true; }
         }

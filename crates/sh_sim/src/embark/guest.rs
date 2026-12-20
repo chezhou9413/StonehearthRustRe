@@ -21,10 +21,10 @@ pub struct GuestMember {
 
 impl EmbarkConfig {
     //队员使用与单人一致的五张开局卡，整个选人过程不改变共享地图。
-    pub(crate) fn guest(seed: u32, kingdom: KingdomKind, data: Option<&VanillaData>) -> Self {
+    pub(crate) fn guest(seed: u32, kingdom: KingdomKind, profile: Option<u8>, data: Option<&VanillaData>) -> Self {
         let mut party = Self::new(seed, 5);
         party.guest_rolls = vec![GuestRoll::default(); party.colony_scale];
-        party.apply_kingdom(kingdom, data);
+        party.choose_party(kingdom, profile, data);
         party
     }
 

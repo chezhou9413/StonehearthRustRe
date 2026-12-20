@@ -18,6 +18,8 @@ pub struct WorkshopSettings {
     pub geomancer_unlocks: Vec<String>,
     pub titan_ward_unlocks: Vec<String>,
     pub level_quality_bonus: f32,
+    #[serde(default)]
+    pub equipment_quality_value: f32,
     pub groggy_speed_multiplier: f32,
     pub guild_quality_chances: QualityTable,
     pub delivery_wait_minutes: f32,
@@ -117,6 +119,7 @@ impl WorkshopRules {
         for (key, number) in [
             ("INSPIRATION_QUALITY_CHANCE_MODIFIER", inspiration_bonus),
             ("sh_core:workshop.level_quality_bonus", settings.level_quality_bonus),
+            ("sh_core:workshop.equipment_quality_value", settings.equipment_quality_value),
             ("sh_core:workshop.delivery_wait_minutes", settings.delivery_wait_minutes),
             ("sh_core:workshop.output_box_distance_factor", settings.output_box_distance_factor),
         ] {

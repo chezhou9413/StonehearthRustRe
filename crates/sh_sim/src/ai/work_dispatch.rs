@@ -70,7 +70,7 @@ impl JobCapabilities {
 
     //所有任务组先经过城镇和个人开关，再分配具体任务。
     pub fn for_citizen(world: &GameWorld, c: &Citizen) -> Self {
-        if world.on_expedition(c) { return Self::default(); }
+        if world.on_expedition(c) || world.is_child(c) { return Self::default(); }
         let town = c.town_work_orders(world);
         let wo = crate::WorkOrderFlags {
             haul: town.haul && c.work_orders.haul,
@@ -135,7 +135,7 @@ impl Citizen {
 
     //职业能力决定哪些分工可以勾选，不因全镇暂停而清空个人选择。
     pub fn work_options(&self, world: &GameWorld) -> crate::WorkOrderFlags {
-        if world.on_expedition(self) {
+        if world.on_expedition(self) || world.is_child(self) {
             return crate::WorkOrderFlags { haul: false, mine: false, build: false, job: false };
         }
         let groups = self.work_groups(world);
@@ -173,7 +173,7 @@ impl Citizen {
                 !caps.can_gather(node.clear_permanently) && !(caps.farm && node.clear_permanently)
             }),
             CraftWork { .. } | CraftHandling(_) | CraftDelivery(_) => !caps.craft,
-            ModWork { .. } => !caps.mod_work,
+            ModWork { .. } | Activity(_) => !caps.mod_work,
             FarmWork { .. } | DropHarvest { .. } => !caps.harvest_field && !caps.farm,
             TrapPatrol { .. } => !caps.trap,
             TendPasture { .. } | AnimalWork(_) => !caps.herd,

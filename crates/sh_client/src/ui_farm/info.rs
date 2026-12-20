@@ -1,7 +1,7 @@
 use super::progress::duration;
 use egui::{Color32, Ui};
 use sh_assets::i18n::t;
-use sh_sim::{CropDef, CropId, FarmZone, FarmZoneStats, GameWorld, JobId, KingdomKind};
+use sh_sim::{CropDef, CropId, FarmZone, FarmZoneStats, GameWorld, JobId};
 
 const COLOR_OK: Color32 = Color32::from_rgb(174, 224, 140);
 const COLOR_WARN: Color32 = Color32::from_rgb(244, 198, 108);
@@ -75,13 +75,9 @@ pub(super) fn season_tooltip_line(world: &GameWorld, crop: &CropDef) -> (String,
 
 //查询作物对应的种子物品与王国初始解锁来源。
 fn seed_source_line(world: &GameWorld, owner: u8, crop: &CropDef) -> Option<String> {
-    let kingdom = world.player_kingdom(owner);
-    let kidx = KingdomKind::ALL.iter().position(|&k| k == kingdom)?;
-    let is_initial = world
-        .resources
-        .vanilla
-        .as_ref()
-        .is_some_and(|v| v.ecology.kingdoms[kidx].initial_crops.contains(&crop.key));
+    let player = world.players.iter().find(|p| p.player_id == owner)?;
+    let is_initial = world.resources.vanilla.as_ref()
+        .is_some_and(|v| v.initial_crops(player.kingdom_idx, player.kingdom_profile).contains(&crop.key));
     let seed_name = world
         .resources
         .items

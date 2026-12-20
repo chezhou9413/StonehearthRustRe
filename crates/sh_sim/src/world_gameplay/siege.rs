@@ -1,11 +1,40 @@
 use glam::{IVec3, Vec3};
 
-use crate::{CampKind, EnemyCamp, GameWorld, combat::CombatTarget};
+use crate::{CampKind, Citizen, CitizenTask, EnemyCamp, GameWorld, combat::CombatTarget};
 use crate::pathfinder::find_path_to_any;
 
-use super::combat_sight;
+use super::ranged::AttackArea;
 
 impl GameWorld {
+    //指定构件时不转火。整营清剿先迎击附近守军，再拆除建筑，最后追击可见的剩余守军。
+    pub(super) fn siege_target(&self, c: &Citizen, id: u32, part: Option<usize>, sight: f32)
+        -> Option<(CombatTarget, Vec3)> {
+        let excluded = self.siege_exclusions(c);
+        let guard = if part.is_none() {
+            let locked = c.fighting_monster();
+            self.camp_defenders(id).filter(|h| self.hostile_in_view(h) && !excluded.contains(&CombatTarget::Monster(h.id)))
+                .min_by(|a, b| {
+                    let distance = |h: &crate::HostileUnit| Vec3::from_array(h.pos).distance_squared(c.pos);
+                    (Some(a.id) != locked).cmp(&(Some(b.id) != locked)).then_with(|| distance(a).total_cmp(&distance(b)))
+                })
+                .map(|h| (CombatTarget::Monster(h.id), Vec3::from_array(h.pos)))
+        } else { None };
+        if guard.is_some_and(|(_, pos)| pos.distance_squared(c.pos) <= sight * sight) { return guard; }
+        let Some(camp) = self.camp_scenery().find(|site| site.id == id && !site.peaceful_truce) else { return guard };
+        let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
+        let piece = |part| {
+            let target = CombatTarget::Camp { id, part };
+            (camp.attackable_piece(data, part) && !excluded.contains(&target))
+                .then(|| (target, self.camp_contact(camp, part, c.pos)))
+        };
+        if let Some(part) = part { return piece(part); }
+        //绕墙时保留已选构件，避免相邻两座建筑交替打断行走。
+        if let CitizenTask::Fight { target: Some(CombatTarget::Camp { id: current, part }), .. } = c.task
+            && current == id && let Some(target) = piece(part) { return Some(target); }
+        (0..camp.props.len()).filter_map(piece)
+            .min_by(|a, b| a.1.distance_squared(c.pos).total_cmp(&b.1.distance_squared(c.pos))).or(guard)
+    }
+
     //主墓室和狼笼可按任务标记进攻，直接点击墙面时也能单独拆除相应构件。
     pub(super) fn ordered_camp_piece(&self, flag: Vec3, from: Vec3) -> Option<(CombatTarget, Vec3)> {
         let cell = flag.floor().as_ivec3();
@@ -52,7 +81,7 @@ impl GameWorld {
     }
 
     //只在需要新路径时枚举外围落脚格，让寻路器一次选出可达的墙边或入口。
-    pub(super) fn siege_path(&self, camp: &EnemyCamp, part: usize, start: IVec3) -> Option<Vec<IVec3>> {
+    pub(super) fn siege_path(&self, camp: &EnemyCamp, part: usize, start: IVec3, area: AttackArea) -> Option<Vec<IVec3>> {
         let data = self.resources.vanilla.as_ref().expect("营地需要战役数据");
         let mut goals = Vec::new();
         let mut consider = |x, z| {
@@ -60,12 +89,12 @@ impl GameWorld {
             let p = IVec3::new(x, y + 1, z);
             if !self.terrain.is_walkable(x, p.y, z) || !self.topology.are_connected(start, p) { return; }
             let feet = p.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-            let contact = camp.piece_contact(data, part, feet);
-            if feet.distance_squared(contact) <= 2.6 * 2.6 && combat_sight(&self.terrain, feet, contact) {
+            let contact = self.camp_contact(camp, part, feet);
+            if p != start && area.can_attack(&self.terrain, feet, contact) {
                 goals.push(p);
             }
         };
-        for (lo, hi) in camp.piece_boxes(data, part) {
+        let mut perimeter = |lo: IVec3, hi: IVec3| {
             for r in 1..=2 {
                 let (left, right) = (lo.x - r, hi.x + r - 1);
                 let (front, back) = (lo.z - r, hi.z + r - 1);
@@ -78,6 +107,12 @@ impl GameWorld {
                     consider(right, z);
                 }
             }
+        };
+        if camp.has_piece_bounds(data, part) {
+            for (lo, hi) in camp.piece_boxes(data, part) { perimeter(lo, hi); }
+        } else {
+            let base = camp.prop_world_pos(&self.terrain, part).floor().as_ivec3();
+            perimeter(base, base + IVec3::ONE);
         }
         if goals.is_empty() { return None; }
         find_path_to_any(&self.terrain, start, &goals)

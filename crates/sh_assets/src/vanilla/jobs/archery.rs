@@ -30,6 +30,8 @@ pub enum ProjectileKind {
     CorruptionBeam,
     Weapon(ResourceId),
     Gizmo(ResourceId),
+    Enemy(u64),
+    Skill(usize),
 }
 
 impl ProjectileKind {
@@ -58,7 +60,7 @@ impl ProjectileKind {
             Self::Bolt => "stonehearth:weapons:bolt",
             Self::TurnipBullet => "stonehearth:weapons:turnip_bullet",
             Self::CorruptionBeam => "stonehearth:weapons:corruption_beam:projectile",
-            Self::Weapon(_) | Self::Gizmo(_) => unreachable!("模组投射物通过装备或机关定义查询"),
+            Self::Weapon(_) | Self::Gizmo(_) | Self::Enemy(_) | Self::Skill(_) => unreachable!("模组投射物通过所属武器、机关或技能定义查询"),
         }
     }
 }

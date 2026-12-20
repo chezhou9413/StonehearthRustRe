@@ -76,8 +76,8 @@ pub(crate) fn try_daily_needs(world: &mut GameWorld, i: usize, meals: &MealRules
             .then(|| meals.behavior.priority.score(hunger))),
         (Need::Sleep, (effective >= sleep.thresholds.min_sleepiness_to_sleep)
             .then(|| sleep.behavior.sleep_priority.score(sleep.urgency(effective)))),
-        (Need::Recovery, (c.hp < rest_threshold)
-            .then(|| sleep.behavior.injury_priority.score(1.0 - c.hp / rest_threshold))),
+        (Need::Recovery, (c.hp < rest_threshold || c.needs_condition_care(world))
+            .then(|| sleep.behavior.injury_priority.score((1.0 - c.hp / rest_threshold).max(0.0)))),
         (Need::Mod(true), urgent),
         (Need::Mod(false), regular),
     ];

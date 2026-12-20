@@ -21,6 +21,7 @@ pub(crate) struct EnemyStats {
     pub power: f32,
     pub pierce: f32,
     pub courage: f32,
+    pub menace: f32,
     pub reward: f32,
 }
 
@@ -39,9 +40,10 @@ impl EnemyStats {
         };
         let stats = Self {
             power, pierce: 1.0 - def.target_armor, courage: def.courage.evaluate(worth),
+            menace: def.military.as_ref().map_or(def.menace, |(m, _)| m.evaluate(worth)),
             reward: def.exp_reward.evaluate(worth).floor(),
         };
-        (def.max_health.evaluate(worth) * factors.health, def.defense(id, factors.armor), stats)
+        (def.max_health.evaluate(worth) * factors.health, def.defense(id, factors.armor, worth), stats)
     }
 }
 
@@ -56,12 +58,13 @@ pub(crate) enum GearPulse {
 
 impl HostileUnit {
     //按游戏分钟计算恢复间隔，满血不暂停时钟，死亡后不再触发。
-    pub(crate) fn advance_gear_pulse(&mut self, data: &VanillaData, now: u64) {
+    pub(crate) fn advance_gear_pulse(&mut self, resources: &sh_assets::defs::ResourceCatalog, now: u64) {
         match self.gear_pulse {
             GearPulse::Inactive => return,
             GearPulse::Waiting { next, expires } if now < next && now < expires => return,
             _ => {}
         }
+        let data = resources.vanilla.as_ref().unwrap();
         let Some(rule) = self.tuning(data).and_then(|def| def.moves.recovery(self.id)) else {
             self.gear_pulse = GearPulse::Inactive;
             return;
@@ -83,7 +86,7 @@ impl HostileUnit {
         };
         if apply {
             let amount = if rule.percentage { self.max_hp * rule.amount } else { rule.amount };
-            self.hp = (self.hp + amount).min(self.max_hp);
+            self.hp += self.received_healing(resources, amount);
         }
     }
 
@@ -122,7 +125,7 @@ impl GameWorld {
 
     //面板显示实战使用的武器和肌力合计值。
     pub fn hostile_power(&self, m: &HostileUnit) -> f32 {
-        m.stats.power
+        m.attack_power()
     }
 
     //战士选敌、居民避险和战斗配乐都使用遭遇实际指定的敌人。
@@ -140,7 +143,8 @@ impl GameWorld {
             crate::MonsterKind::SnaringTentacle => (data.tentacles.trap.menace, sight, 0.5),
             _ => {
                 let def = m.tuning(data).expect("敌人缺少威慑模板");
-                (def.menace, def.moves.sight.unwrap_or(sight), def.moves.radius)
+                let menace = if def.military.is_some() { m.stats.menace } else { def.menace };
+                (menace * self.mod_state.battle.vigor(m.id, &self.resources, false), def.moves.sight.unwrap_or(sight), def.moves.radius)
             }
         }
     }
@@ -154,7 +158,11 @@ impl GameWorld {
         let rules = &self.resources.vanilla.as_ref().expect("尚未加载战斗参数").constants.battle;
         let power = base * (1.0 + self.job_benefits(c).battle.damage + c.buffs.temper_damage())
             + c.muscle(self) * rules.muscle_factor + rules.muscle_base;
-        power * self.campaigns.attack_mult()
+        let power = if c.buffs.fervor > 0 && let Some((rule, _)) = &self.job_work(c).training {
+            power + f32::from(c.buffs.fervor) * rule.fervor.damage
+        } else { power };
+        let attack = c.conditions(&self.resources).fold(power, |p, (def, _, n)| p * def.damage.powi(n as i32));
+        attack * self.campaigns.attack_mult() * c.buffs.exposure.map_or(1.0, |e| e.modifiers.attack)
     }
 
     //领到的装备替换同槽默认装备，双手装备占用的副手不提供护甲。
@@ -163,6 +171,10 @@ impl GameWorld {
             if slot == GearSlot::LeftArm && c.gear.offhand_locked() { return 0.0; }
             c.gear.slot(slot).map_or_else(|| self.issued_gear(c, slot).map_or(0.0, |item| item.stats.armor), |item| item.def)
         }).sum();
+        let armor = if let Some((rule, job)) = &self.job_work(c).training
+            && self.citizens.iter().any(|p| p.owner == c.owner && p.highest_level_for(*job) >= rule.support.1) {
+            armor + f32::from(rule.support.2)
+        } else { armor };
         (armor * (1.0 + self.job_benefits(c).battle.armor)).round().max(0.0)
     }
 
@@ -196,8 +208,10 @@ impl GameWorld {
                 .and_then(|item| self.resources.get(item.resource).meta.equipment.as_ref()?.projectile)
                 .unwrap_or(rules.archery.bow))
         } else { None };
-        let bonus = if launch.is_some() { self.job_benefits(c).battle.range } else { rules.battle.human_reach };
-        AttackReach { base: range + bonus, launch }
+        let bonus = if launch.is_some() {
+            self.job_benefits(c).battle.range + c.weather_effects().map(|e| e.range).sum::<f32>()
+        } else { rules.battle.human_reach };
+        AttackReach { base: (range + bonus).max(0.0), launch }
     }
 
     //面板没有指定目标，按默认的半格半径展示近战距离。

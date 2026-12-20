@@ -337,6 +337,7 @@ impl GameWorld {
         furniture.sync_occupancy(&mut self.terrain, &self.resources, true);
         furniture.init_storage(&self.resources);
         self.furniture.push(furniture);
+        self.start_automatic_alteration(self.furniture.len() - 1);
         self.ledger.mark_dirty();
         id
     }

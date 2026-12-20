@@ -150,6 +150,7 @@ pub(super) fn submenu(menu: StartSubMenu) -> (&'static str, &'static [Item<'stat
                 item!("cancel", "取消任务", "", Tool(ToolMode::Cancel)),
                 item!("loot", "优先搬运", "Shift+L", Tool(ToolMode::LootItem)),
                 item!("clear", "清除障碍", "", Tool(ToolMode::ClearItem)),
+                Item { title: "野外觅食", image: "", command: Tool(ToolMode::Forage), key: "", job: None },
             ],
         ),
         StartSubMenu::Zone => (

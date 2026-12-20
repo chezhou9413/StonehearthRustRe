@@ -44,7 +44,7 @@ impl HostileUnit {
     //主手和附加动作按可用优先级选择，同级动作共用世界随机序列。
     pub(crate) fn start_enemy_melee(&mut self, data: &VanillaData, memory: &mut FastIdMap<EnemyMemory>,
         rng: &mut u32, target: CombatTarget) -> Option<MeleeStrike> {
-        let power = self.stats.power;
+        let power = self.attack_power();
         let timers = memory.get(&self.id).map_or(&[][..], |m| m.cooldowns.as_slice());
         let attacks = self.tuning(data).into_iter().flat_map(|def| def.moves.attacks(self.id));
         let ready = attacks.clone().filter(|a| !timers.iter().any(|(key, _)| *key == a.action.id));
@@ -160,16 +160,40 @@ impl GameWorld {
             .filter(|&j| self.hostiles[j].hp > 0.0 && !self.hostile_at_truce(&self.hostiles[j]));
         if let Some(j) = enemy {
             let data = self.resources.vanilla.as_ref().expect("命中状态需要怪物模板");
-            let chance = self.hostiles[j].tuning(data).map_or(0.0, |def| def.moves.infection_chance);
+            let chance = self.hostiles[j].tuning(data).map_or(0.0, |def| {
+                let chance = def.moves.infection_chance;
+                if !def.moves.infection_resistable { return chance; }
+                let resistance = self.job_benefits(&self.citizens[ci]).battle.debuff_resistance;
+                if resistance < 0.0 { chance * (1.0 - resistance) } else { chance - resistance }
+            });
             if chance > 0.0 && self.citizens[ci].race != crate::CitizenRace::Construct
+                && !self.has_condition_ward(ci, &self.resources.abilities.infection_wards)
                 && (Self::draw_u32(&mut self.rng_state) % 100 + 1) as f32 <= chance * 100.0 {
-                let duration = data.constants.melee.infection_hours * crate::calendar::SIM_SECONDS_PER_HOUR;
+                let [mut hours, extra] = data.constants.melee.infection_hours;
+                if extra > 0.0 { hours += self.next_rand_f32() * extra; }
+                let duration = hours * crate::calendar::SIM_SECONDS_PER_HOUR;
                 let c = &mut self.citizens[ci];
                 let kind = crate::buffs::BuffKind::UndeadInfection;
                 if !c.buffs.has(kind) {
                     self.events.push(SimEvent::UndeadInfection { citizen_id: c.id, pos: c.pos });
                 }
                 c.buffs.apply(kind, duration, attacker);
+                c.buffs.medical_rest_until = 0;
+            }
+        }
+        if let Some(j) = enemy && self.citizens[ci].race != crate::CitizenRace::Construct
+            && self.resources.sleep_rules().health.special.is_some() {
+            let resources = self.resources.clone();
+            if let Some(def) = self.hostiles[j].tuning(resources.vanilla.as_ref().unwrap()) {
+                let mut resistance = None;
+                for hit in def.moves.conditions.hits(attacker) {
+                    let mut chance = hit.chance;
+                    if hit.resistable {
+                        let r = *resistance.get_or_insert_with(|| self.job_benefits(&self.citizens[ci]).battle.debuff_resistance);
+                        chance = if r < 0.0 { chance * (1.0 - r) } else { chance - r };
+                    }
+                    if chance > 0.0 && self.next_rand_f32() < chance { self.apply_condition(ci, hit.condition); }
+                }
             }
         }
         let actual = self.resident_hit(ci, attacker, kind, net_dmg);

@@ -52,6 +52,7 @@
     }
   },
   "ui": {
+    "map_options": { "title": "自定义地图", "defaults": "恢复群系默认" },
     "about": {
       "version": "版本声明",
       "permissions": "权限说明",
@@ -137,6 +138,8 @@
       "tab_audio": "音频",
       "tab_system": "系统",
       "tab_gameplay": "玩法",
+      "reduced_notifications": "精简通知",
+      "reduced_notifications_tip": "宝箱、职业升级、低生命值等消息只留在公告列表。敌袭、倒地求救和需要答复的消息仍会提醒。",
       "tab_controls": "控制",
       "language": "界面语言",
       "developer_mode": "开发者模式 [F12]",

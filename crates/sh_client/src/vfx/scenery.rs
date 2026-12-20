@@ -16,6 +16,7 @@ pub(super) enum Slot {
     Workshop(u32),
     Fountain(u32),
     FixtureState(u32, u16),
+    Barrier(u32),
     Lamp(u32),
 }
 
@@ -205,6 +206,16 @@ impl ParticleSystem {
         }
 
         for f in world.furniture.iter().filter(|f| f.built) {
+            let actions = &world.resources.encounters.alterations;
+            if f.charge == 0 && let Some(index) = f.device_action
+                && matches!(actions.options[index as usize].device, Some(sh_assets::encounters::devices::Device::Barrier { .. }))
+                && let Some(effect) = actions.options[index as usize].effect_index {
+                let tracks = &effects.alterations[effect as usize];
+                scenery.sync(Slot::Barrier(f.id), f.pos, f.yaw, &f.uri, SlotState::None, |out| {
+                    tracks.attach(out, f.pos, f.yaw, true);
+                });
+                tracks.push_lights(effect_lights, f.pos, f.yaw);
+            }
             if let Some(id) = f.visual_state && let Some(tracks) = &effects.fixture_states[id as usize] {
                 let pos = world.resources.fixture_position(&f.uri, f.pos, f.yaw);
                 scenery.sync(Slot::FixtureState(f.id, id), pos, f.yaw, &f.uri, SlotState::None, |out| {

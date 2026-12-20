@@ -122,11 +122,17 @@ impl GameWorld {
         }).collect();
         if !lost.is_empty() { self.remove_stockpile_slots(|i, _| lost.contains(&i)); }
         let mut moved = false;
-        for i in 0..self.dropped_items.len() {
+        //落入虚空的货物会交换删除，倒序处理以免漏掉尾项。
+        for i in (0..self.dropped_items.len()).rev() {
             let d = &mut self.dropped_items[i];
             if d.stored_slot.is_some() || (d.id < first_new && !stands.contains(&d.cell)) { continue; }
             let p = d.cell;
             let y = self.terrain.landing_y(p);
+            if y == 0 {
+                self.remove_ground_item(i);
+                moved = true;
+                continue;
+            }
             if y == p.y { continue; }
             d.cell.y = y;
             d.pos.y = y as f32;

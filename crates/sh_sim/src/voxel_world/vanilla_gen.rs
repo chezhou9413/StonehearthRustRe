@@ -1,6 +1,7 @@
 use glam::IVec2;
 use sh_assets::palette::BiomeKind;
-use sh_assets::vanilla::VanillaData;
+use sh_assets::defs::ResourceCatalog;
+use sh_assets::native::abi::MapProfile;
 use sh_assets::vanilla::landmarks::vegetation::Vegetation;
 use sh_assets::vanilla::terrain::{DetailFnParams, TerrainProfile};
 
@@ -12,9 +13,7 @@ pub use sh_assets::vanilla::landmarks::vegetation::FEATURE_BLOCK_SIZE;
 pub const TILES_X: usize = OVERVIEW_SIZE[0] / MAP_TILE; // 12
 pub const TILES_Z: usize = OVERVIEW_SIZE[1] / MAP_TILE; // 8
 pub const MICRO_W: usize = TILES_X * (MAP_TILE / MACRO_BLOCK_SIZE) + 1; // 97
-pub const MICRO_H: usize = TILES_Z * (MAP_TILE / MACRO_BLOCK_SIZE) + 1; // 65
 pub const FEAT_W: usize = (MICRO_W - 1) * 2; // 192
-pub const FEAT_H: usize = (MICRO_H - 1) * 2; // 128
 
 //盆地模板中 0 表示下陷，1 表示保留平原。
 const VALLEY_SHAPES: [[u8; 9]; 11] = [
@@ -51,6 +50,7 @@ const KERNEL_0125_10: [f32; 11] = [
 pub enum FeatureCell {
     #[default]
     None,
+    Void,
     WaterShallow,
     WaterDeep,
     //保留森林密度供选址图使用。没有放置项的标记仍会占用地块。
@@ -87,18 +87,29 @@ pub struct VanillaWorldBlueprint {
     pub biome_id: String,
     pub biome: BiomeKind,
     pub profile: TerrainProfile,
-    // 97×65 宏块（32×32 体素）地表高程图与地下岩面高程图
+    pub settings: MapProfile,
+    pub rows: usize,
+    pub(super) thickness: Vec<u16>,
+    //宏块地表高程与地下岩面高程。
     pub micro_map: Vec<i32>,
     pub underground_micro_map: Vec<i32>,
-    // 192×128 特征格（16×16 体素）高程图与生态地貌特征图
+    //每个特征格拥有独立的高程和生态标记。
     pub elevation_map: Vec<i32>,
     pub feature_map: Vec<FeatureCell>,
 }
 
 impl VanillaWorldBlueprint {
     //按世界种子生成选址和落地共用的地形与植被标记。
-    pub fn generate(seed: u32, biome: BiomeKind, data: &VanillaData) -> Self {
+    pub fn generate(cfg: &crate::EmbarkConfig, resources: &ResourceCatalog) -> Result<Self, String> {
+        let (seed, biome) = (cfg.world_seed, cfg.biome);
+        let data = resources.vanilla.as_ref().expect("生成世界需要生态目录");
+        let biome_id = &data.ecology.biome(biome).id;
+        let generator = super::map_hooks::Generator::new(resources, biome_id, seed, &cfg.map_options)?;
         let profile = data.terrain[biome.slot as usize];
+        let settings = generator.profile(profile)?;
+        let tiles_z = TILES_Z.max(usize::from(settings.tiles));
+        let micro_h = tiles_z * (MAP_TILE / MACRO_BLOCK_SIZE) + 1;
+        let feat_h = (micro_h - 1) * 2;
         let vegetation = &data.vegetation[biome.slot as usize];
         let mut rng = LcgRng::new(seed ^ 0x5EED_CAFE);
         let centroids = terrain_elevations(profile);
@@ -108,26 +119,25 @@ impl VanillaWorldBlueprint {
         let m_base = profile.foothills_max() as f32;
         let m_max = profile.peak() as f32;
         let noise_range = (m_max - m_base) * 2.0;
-        let ns = profile.noise_map_settings;
-        let mut raw_micro = vec![0.0f32; MICRO_W * MICRO_H];
-        for j in 0..MICRO_H {
+        let mut raw_micro = vec![0.0f32; MICRO_W * micro_h];
+        for j in 0..micro_h {
             for i in 0..MICRO_W {
                 raw_micro[i + j * MICRO_W] = proportional_simplex_noise(
-                    ns.octaves,
-                    ns.persistence_ratio,
-                    ns.bandlimit,
+                    settings.octaves,
+                    settings.persistence,
+                    settings.bandlimit,
                     m_base,
                     noise_range,
-                    ns.aspect_ratio,
+                    settings.aspect_ratio,
                     seed,
                     (i + 1) as f32,
                     (j + 1) as f32,
-                );
+                ) * settings.relief;
             }
         }
 
         //按目标平原占比调整高度图的基准值。
-        let p_alt = percentile_altitude(&raw_micro, profile.plains_percentage);
+        let p_alt = percentile_altitude(&raw_micro, settings.plains_percent);
         let alt_diff = p_alt - profile.foothills_max() as f32;
         for v in &mut raw_micro {
             *v -= alt_diff;
@@ -147,7 +157,7 @@ impl VanillaWorldBlueprint {
 
         //平原统一到基准高度，山地吸附到相应台阶。
         let plains_max = profile.plains_max();
-        let mut micro_map = vec![plains_max; MICRO_W * MICRO_H];
+        let mut micro_map = vec![plains_max; MICRO_W * micro_h];
         for (dst, &src) in micro_map.iter_mut().zip(raw_micro.iter()) {
             *dst = if src <= plains_max as f32 {
                 plains_max
@@ -160,17 +170,17 @@ impl VanillaWorldBlueprint {
         remove_juts_micro(&mut micro_map);
         fill_holes_micro(&mut micro_map);
         grow_peaks_micro(&mut micro_map);
-        if profile.valley_level() < plains_max {
+        if settings.valleys != 0 && profile.valley_level() < plains_max {
             add_plains_valleys(&mut micro_map, profile, &mut rng);
         }
 
         //平滑山脉高度以确定地下岩面。
-        let underground_micro_map = generate_underground_micro(&micro_map, profile, &mtn_centroids);
+        let underground_micro_map = generate_underground_micro(&micro_map, profile, &mtn_centroids, settings.rock_shift);
 
         //以半个宏块为间隔，将宏块高度插值到特征格。
-        let mut elevation_map = vec![plains_max; FEAT_W * FEAT_H];
-        for fz in 0..FEAT_H {
-            let mz = fz.div_ceil(2).min(MICRO_H - 1);
+        let mut elevation_map = vec![plains_max; FEAT_W * feat_h];
+        for fz in 0..feat_h {
+            let mz = fz.div_ceil(2).min(micro_h - 1);
             for fx in 0..FEAT_W {
                 let mx = fx.div_ceil(2).min(MICRO_W - 1);
                 elevation_map[fx + fz * FEAT_W] = micro_map[mx + mz * MICRO_W];
@@ -178,63 +188,77 @@ impl VanillaWorldBlueprint {
         }
 
         //依次标记水域、林木、浆果、散生植物和岩石堆。
-        let mut feature_map = vec![FeatureCell::None; FEAT_W * FEAT_H];
-        mark_water_bodies(&elevation_map, &mut feature_map, profile, seed);
+        let mut feature_map = vec![FeatureCell::None; FEAT_W * feat_h];
+        if settings.lakes != 0 { mark_water_bodies(&elevation_map, &mut feature_map, profile, seed); }
+        let thickness = generator.features(profile, &elevation_map, &mut feature_map)?;
         mark_trees(&elevation_map, &mut feature_map, vegetation, &mut rng);
         mark_berries(&elevation_map, &mut feature_map, profile, vegetation, &mut rng);
         mark_scattered(&elevation_map, &mut feature_map, vegetation, seed, &mut rng);
 
-        Self {
-            seed,
-            biome_id: data.ecology.biome(biome).id.clone(),
+        Ok(Self {
+            seed, settings, rows: feat_h, thickness,
+            biome_id: biome_id.clone(),
             biome,
             profile,
             micro_map,
             underground_micro_map,
             elevation_map,
             feature_map,
-        }
+        })
     }
 
-    // 零分配查询世界绝对坐标所在的宏块索引（0..97, 0..65）
+    //按本局瓦片数换算实际地图边长。
+    pub fn width(&self) -> usize {
+        usize::from(self.settings.tiles) * MAP_TILE
+    }
+
+    //按地貌格查询地层厚度，常规地形不分配厚度图。
     #[inline]
-    pub fn world_to_micro(wx: i32, wz: i32) -> (usize, usize) {
+    pub fn thickness_at(&self, wx: i32, wz: i32) -> u16 {
+        if self.thickness.is_empty() { return u16::MAX; }
+        let (x, z) = self.world_to_feat(wx, wz);
+        self.thickness[x + z * FEAT_W]
+    }
+
+    //查询世界绝对坐标所在的宏块索引。
+    #[inline]
+    pub fn world_to_micro(&self, wx: i32, wz: i32) -> (usize, usize) {
         let mx = (wx + (MACRO_BLOCK_SIZE as i32 / 2))
             .div_euclid(MACRO_BLOCK_SIZE as i32)
             .clamp(0, MICRO_W as i32 - 1) as usize;
         let mz = (wz + (MACRO_BLOCK_SIZE as i32 / 2))
             .div_euclid(MACRO_BLOCK_SIZE as i32)
-            .clamp(0, MICRO_H as i32 - 1) as usize;
+            .clamp(0, (self.rows / 2) as i32) as usize;
         (mx, mz)
     }
 
-    // 零分配查询世界绝对坐标所在的 16×16 特征格索引（0..192, 0..128）
+    //查询世界绝对坐标所在的地貌格索引。
     #[inline]
-    pub fn world_to_feat(wx: i32, wz: i32) -> (usize, usize) {
+    pub fn world_to_feat(&self, wx: i32, wz: i32) -> (usize, usize) {
         let fx = wx
             .div_euclid(FEATURE_BLOCK_SIZE as i32)
             .clamp(0, FEAT_W as i32 - 1) as usize;
         let fz = wz
             .div_euclid(FEATURE_BLOCK_SIZE as i32)
-            .clamp(0, FEAT_H as i32 - 1) as usize;
+            .clamp(0, self.rows as i32 - 1) as usize;
         (fx, fz)
     }
 
     #[inline]
     pub fn micro_elevation_at(&self, wx: i32, wz: i32) -> i32 {
-        let (mx, mz) = Self::world_to_micro(wx, wz);
+        let (mx, mz) = self.world_to_micro(wx, wz);
         self.micro_map[mx + mz * MICRO_W]
     }
 
     #[inline]
     pub fn underground_rock_at(&self, wx: i32, wz: i32) -> i32 {
-        let (mx, mz) = Self::world_to_micro(wx, wz);
+        let (mx, mz) = self.world_to_micro(wx, wz);
         self.underground_micro_map[mx + mz * MICRO_W]
     }
 
     #[inline]
     pub fn feature_at(&self, wx: i32, wz: i32) -> FeatureCell {
-        let (fx, fz) = Self::world_to_feat(wx, wz);
+        let (fx, fz) = self.world_to_feat(wx, wz);
         self.feature_map[fx + fz * FEAT_W]
     }
 
@@ -630,7 +654,8 @@ fn percentile_altitude(values: &[f32], percentile: f32) -> f32 {
 
 //削去三面被包围的单格突刺。
 fn remove_juts_micro(map: &mut [i32]) {
-    for j in 1..MICRO_H - 1 {
+    let micro_h = map.len() / MICRO_W;
+    for j in 1..micro_h - 1 {
         for i in 1..MICRO_W - 1 {
             let off = i + j * MICRO_W;
             let val = map[off];
@@ -660,9 +685,10 @@ fn remove_juts_micro(map: &mut [i32]) {
     }
 }
 
-// _fill_holes：填平四面环高的孤立坑洞
+//填平四面环高的孤立坑洞。
 fn fill_holes_micro(map: &mut [i32]) {
-    for j in 1..MICRO_H - 1 {
+    let micro_h = map.len() / MICRO_W;
+    for j in 1..micro_h - 1 {
         for i in 1..MICRO_W - 1 {
             let off = i + j * MICRO_W;
             let val = map[off];
@@ -679,7 +705,8 @@ fn fill_holes_micro(map: &mut [i32]) {
 
 // _grow_peaks：将单格山尖扩成 2×2 宽阔平顶台地
 fn grow_peaks_micro(map: &mut [i32]) {
-    for j in 1..MICRO_H - 1 {
+    let micro_h = map.len() / MICRO_W;
+    for j in 1..micro_h - 1 {
         for i in 1..MICRO_W - 1 {
             let off = i + j * MICRO_W;
             let val = map[off];
@@ -695,7 +722,7 @@ fn grow_peaks_micro(map: &mut [i32]) {
                 for di in -2i32..=-1 {
                     let x0 = i as i32 + di;
                     let y0 = j as i32 + dj;
-                    if x0 < 1 || y0 < 1 || x0 + 4 >= MICRO_W as i32 || y0 + 4 >= MICRO_H as i32 {
+                    if x0 < 1 || y0 < 1 || x0 + 4 >= MICRO_W as i32 || y0 + 4 >= micro_h as i32 {
                         continue;
                     }
                     let mut ok = true;
@@ -722,12 +749,13 @@ fn grow_peaks_micro(map: &mut [i32]) {
 
 //在开阔平原上按 11 种 3×3 模板刻出下沉 2 格的泥土/沙地盆地
 fn add_plains_valleys(map: &mut [i32], profile: TerrainProfile, rng: &mut LcgRng) {
+    let micro_h = map.len() / MICRO_W;
     let plains_max = profile.plains_max();
     let valley_h = profile.valley_level();
-    let mut raw = vec![0.0f32; MICRO_W * MICRO_H];
-    for j in 0..MICRO_H {
+    let mut raw = vec![0.0f32; MICRO_W * micro_h];
+    for j in 0..micro_h {
         for i in 0..MICRO_W {
-            let is_edge = i == 0 || j == 0 || i + 1 == MICRO_W || j + 1 == MICRO_H;
+            let is_edge = i == 0 || j == 0 || i + 1 == MICRO_W || j + 1 == micro_h;
             raw[i + j * MICRO_W] = if is_edge {
                 -10.0
             } else if map[i + j * MICRO_W] != plains_max {
@@ -737,9 +765,9 @@ fn add_plains_valleys(map: &mut [i32], profile: TerrainProfile, rng: &mut LcgRng
             };
         }
     }
-    let filtered = filter_2d_0125(&raw, MICRO_W, MICRO_H);
+    let filtered = filter_2d_0125(&raw, MICRO_W, micro_h);
     let mut sites: Vec<(usize, usize)> = Vec::new();
-    for j in 2..MICRO_H.saturating_sub(5) {
+    for j in 2..micro_h.saturating_sub(5) {
         for i in 2..MICRO_W.saturating_sub(5) {
             if filtered[i + j * MICRO_W] > 0.0 {
                 sites.push((i - 1, j - 1));
@@ -752,7 +780,7 @@ fn add_plains_valleys(map: &mut [i32], profile: TerrainProfile, rng: &mut LcgRng
     let attempts = ((sites.len() as f32) * 0.015).round().max(1.0) as usize;
     for _ in 0..attempts {
         let (sx, sy) = sites[rng.range_usize(sites.len())];
-        if sx < 2 || sy < 2 || sx + 5 >= MICRO_W || sy + 5 >= MICRO_H {
+        if sx < 2 || sy < 2 || sx + 5 >= MICRO_W || sy + 5 >= micro_h {
             continue;
         }
         let mut all_plains = true;
@@ -794,16 +822,18 @@ fn add_plains_valleys(map: &mut [i32], profile: TerrainProfile, rng: &mut LcgRng
     }
 }
 
-// generate_underground_micro_map：保证丘陵崖壁露出土层条带，深层山体下方才过渡为裸岩
+//保证丘陵崖壁露出土层条带，深层山体下方才过渡为裸岩
 fn generate_underground_micro(
     surface_micro: &[i32],
     profile: TerrainProfile,
     mtn_centroids: &[i32],
+    shift: i32,
 ) -> Vec<i32> {
+    let micro_h = surface_micro.len() / MICRO_W;
     let m_base = profile.foothills_max();
     let m_step = profile.mountains.step_size.max(1);
     let rock_line = m_step;
-    let mut unfiltered = vec![0.0f32; MICRO_W * MICRO_H];
+    let mut unfiltered = vec![0.0f32; MICRO_W * micro_h];
     for (dst, &s) in unfiltered.iter_mut().zip(surface_micro.iter()) {
         *dst = if s > m_base {
             s as f32
@@ -811,8 +841,8 @@ fn generate_underground_micro(
             (s - m_step * 2).max(rock_line) as f32
         };
     }
-    let filtered = filter_2d_0125(&unfiltered, MICRO_W, MICRO_H);
-    let mut out = vec![rock_line; MICRO_W * MICRO_H];
+    let filtered = filter_2d_0125(&unfiltered, MICRO_W, micro_h);
+    let mut out = vec![rock_line; MICRO_W * micro_h];
     for i in 0..out.len() {
         let s = surface_micro[i];
         out[i] = if s > m_base {
@@ -824,6 +854,7 @@ fn generate_underground_micro(
             }
             if r <= 0 { rock_line } else { r }
         };
+        if shift != 0 { out[i] = (out[i] + shift).clamp(1, s); }
     }
     out
 }
@@ -837,7 +868,7 @@ fn is_flat_elev(elev: &[i32], x: usize, z: usize, radius: usize) -> bool {
     let x0 = x.saturating_sub(radius);
     let x1 = (x + radius).min(FEAT_W - 1);
     let z0 = z.saturating_sub(radius);
-    let z1 = (z + radius).min(FEAT_H - 1);
+    let z1 = (z + radius).min(elev.len() / FEAT_W - 1);
     for zz in z0..=z1 {
         let row = zz * FEAT_W;
         for xx in x0..=x1 {
@@ -855,10 +886,11 @@ fn mark_water_bodies(
     profile: TerrainProfile,
     seed: u32,
 ) {
+    let feat_h = feature_map.len() / FEAT_W;
     let wc = profile.water_noise;
     //平滑平坦度掩码，让湖泊远离悬崖边缘。
-    let mut raw_mod = vec![0.0f32; FEAT_W * FEAT_H];
-    for z in 0..FEAT_H {
+    let mut raw_mod = vec![0.0f32; FEAT_W * feat_h];
+    for z in 0..feat_h {
         for x in 0..FEAT_W {
             raw_mod[x + z * FEAT_W] = if is_flat_elev(elevation_map, x, z, 1) {
                 0.0
@@ -867,10 +899,10 @@ fn mark_water_bodies(
             };
         }
     }
-    let modifier = filter_2d_0125(&raw_mod, FEAT_W, FEAT_H);
+    let modifier = filter_2d_0125(&raw_mod, FEAT_W, feat_h);
 
     //按群系的噪声阈值标记浅水区。
-    for z in 1..FEAT_H - 1 {
+    for z in 1..feat_h - 1 {
         for x in 1..FEAT_W - 1 {
             let idx = x + z * FEAT_W;
             let elev = elevation_map[idx];
@@ -897,7 +929,7 @@ fn mark_water_bodies(
     }
 
     //填平三面环水的细半岛并去掉孤立水坑。
-    for z in 1..FEAT_H - 1 {
+    for z in 1..feat_h - 1 {
         for x in 1..FEAT_W - 1 {
             let idx = x + z * FEAT_W;
             if !feature_map[idx].is_water() {
@@ -911,7 +943,7 @@ fn mark_water_bodies(
             }
         }
     }
-    for z in 1..FEAT_H - 1 {
+    for z in 1..feat_h - 1 {
         for x in 1..FEAT_W - 1 {
             let idx = x + z * FEAT_W;
             if feature_map[idx].is_water() {
@@ -928,7 +960,7 @@ fn mark_water_bodies(
 
     //八个相邻格水位一致时将中心格标为深水。
     let shallow_copy = feature_map.to_vec();
-    for z in 1..FEAT_H - 1 {
+    for z in 1..feat_h - 1 {
         for x in 1..FEAT_W - 1 {
             let idx = x + z * FEAT_W;
             if !shallow_copy[idx].is_water() {
@@ -967,8 +999,9 @@ fn mark_trees(
     vegetation: &Vegetation,
     rng: &mut LcgRng,
 ) {
-    let mut noise = vec![0.0f32; FEAT_W * FEAT_H];
-    for z in 0..FEAT_H {
+    let feat_h = feature_map.len() / FEAT_W;
+    let mut noise = vec![0.0f32; FEAT_W * feat_h];
+    for z in 0..feat_h {
         for x in 0..FEAT_W {
             let idx = x + z * FEAT_W;
             let band = vegetation.band(elevation_map[idx]).forest;
@@ -979,7 +1012,7 @@ fn mark_trees(
             if !is_flat_elev(elevation_map, x, z, 1) {
                 mean += vegetation.forest_offset.boundary;
             }
-            if x == 0 || z == 0 || x + 1 == FEAT_W || z + 1 == FEAT_H {
+            if x == 0 || z == 0 || x + 1 == FEAT_W || z + 1 == feat_h {
                 mean -= 20.0;
             }
             noise[idx] = if band.std_dev > 0.01 {
@@ -989,7 +1022,7 @@ fn mark_trees(
             };
         }
     }
-    let density = filter_2d_0125(&noise, FEAT_W, FEAT_H);
+    let density = filter_2d_0125(&noise, FEAT_W, feat_h);
     for (idx, &value) in density.iter().enumerate() {
         if feature_map[idx] != FeatureCell::None || value <= 0.0 { continue; }
         let band = vegetation.band(elevation_map[idx]);
@@ -1018,12 +1051,13 @@ fn mark_berries(
     vegetation: &Vegetation,
     rng: &mut LcgRng,
 ) {
+    let feat_h = feature_map.len() / FEAT_W;
     const KERNEL_050_6: [f32; 7] = [
         -0.008724918, 0.00031118345, 0.25193834, 0.5129508, 0.25193834, 0.00031118345, -0.008724918,
     ];
     let berry = &vegetation.berries;
-    let mut noise = vec![0.0f32; FEAT_W * FEAT_H];
-    for z in 0..FEAT_H {
+    let mut noise = vec![0.0f32; FEAT_W * feat_h];
+    for z in 0..feat_h {
         for x in 0..FEAT_W {
             let idx = x + z * FEAT_W;
             let mut mean = berry.mean;
@@ -1033,7 +1067,7 @@ fn mark_berries(
             noise[idx] = rng.gaussian(mean, berry.std_dev);
         }
     }
-    let filtered = filter_2d(&noise, FEAT_W, FEAT_H, &KERNEL_050_6);
+    let filtered = filter_2d(&noise, FEAT_W, feat_h, &KERNEL_050_6);
     for (idx, &value) in filtered.iter().enumerate() {
         let height = elevation_map[idx];
         if feature_map[idx] == FeatureCell::None && value > 0.0

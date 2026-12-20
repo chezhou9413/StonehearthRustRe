@@ -18,6 +18,11 @@ use crate::ui_shell_kit::{
     sh_close_button, sh_flat_button, sh_green_button, sh_scrolling_child,
 };
 
+//房间列表和客机状态栏共用房主测得的往返时间。
+fn latency_text(ms: u16) -> String {
+    if ms == 0 { "正在测量延迟".into() } else { format!("往返 {ms} ms") }
+}
+
 //客城选址时地图保持活动，物资包和名册由服务端核定。
 pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
                           owner: PlayerId, party: &mut EmbarkConfig, steps: &mut i32, actions: &mut UiActions) {
@@ -35,7 +40,8 @@ pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                 ui.horizontal(|ui| crate::ui_tutorial::camp_rotation(ui, steps, actions));
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.strong(party.kingdom.short_label());
+                    ui.strong(party.kingdom_name(&assets.vanilla));
+                    ui.label(world.game_mode.label());
                     if ui.small_button("编辑队伍").clicked() {
                         actions.goto_roster = true;
                         actions.small_click = true;
@@ -45,7 +51,8 @@ pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                     for title in ["开拓者", "心智", "体魄", "精神"] { ui.label(RichText::new(title).size(14.0)); }
                     ui.end_row();
                     for member in &party.roster {
-                        let traits = crate::ui_roster::trait_rows(member, assets).into_iter().map(|t| t.0).collect::<Vec<_>>().join("、");
+                        let traits = crate::ui_character_sheet::trait_rows(&member.traits, &member.extra_traits, assets)
+                            .map(|t| t.0).collect::<Vec<_>>().join("、");
                         ui.add(egui::Label::new(RichText::new(&member.name).size(14.0)).truncate())
                             .on_hover_text(format!("{}\n{traits}", member.name));
                         for stat in [member.mind, member.body, member.spirit] { ui.label(stat.to_string()); }
@@ -92,7 +99,8 @@ pub fn draw_title_multiplayer_modal(
     if !ui_state.show_mp_join_modal {
         return;
     }
-    let dismiss = fitted_modal(ctx, "sh_title_mp_modal", Vec2::new(660.0, 520.0), |ui, win_r| {
+    let size = if ui_state.mp_modal_tab == 0 { Vec2::new(660.0, 520.0) } else { Vec2::new(720.0, 692.0) };
+    let dismiss = fitted_modal(ctx, "sh_title_mp_modal", size, |ui, win_r| {
             paint_gui_window(ui.painter(), ctx, tex, assets, win_r, 1.0);
             paint_gui_title(
                 ui.painter(),
@@ -110,7 +118,7 @@ pub fn draw_title_multiplayer_modal(
                 actions.closed_menu = true;
             }
 
-            // 顶部双页签：加入联机房间 vs 房主直开房间
+            //切换加入和创建房间。
             let tab_y = win_r.top() + 56.0;
             for (idx, key) in [(0u8, "ui.mp.tab_join"), (1u8, "ui.mp.tab_host")] {
                 let tr = Rect::from_min_size(Pos2::new(win_r.left() + 20.0 + idx as f32 * 210.0, tab_y), Vec2::new(200.0, 32.0));
@@ -153,10 +161,10 @@ pub fn draw_title_multiplayer_modal(
                         ui.add(egui::TextEdit::singleline(&mut ui_state.mp_town_name).desired_width(220.0));
                     });
                     ui.add_space(6.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(t("ui.mp.kingdom")).size(14.0).color(Color32::WHITE));
-                        for (i, k) in KingdomKind::ALL.iter().enumerate() {
-                            if ui.selectable_label(ui_state.mp_join_kingdom == i as u8, k.short_label()).clicked() {
+                        for (i, name) in KingdomKind::choices(&assets.vanilla).enumerate() {
+                            if ui.selectable_label(ui_state.mp_join_kingdom == i as u8, name).clicked() {
                                 ui_state.mp_join_kingdom = i as u8;
                                 actions.small_click = true;
                             }
@@ -211,11 +219,30 @@ pub fn draw_title_multiplayer_modal(
                     ui.add_space(10.0);
                     ui.separator();
                     ui.add_space(6.0);
+                    ui.label(RichText::new(format!("房间难度 · {}（所有玩家共享）", embark.game_mode.label()))
+                        .size(15.0).color(Color32::from_rgb(255, 222, 148)));
+                    let width = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0;
+                    ui.horizontal_top(|ui| {
+                        for mode in GameModeKind::ALL {
+                            let card = Rect::from_min_size(ui.cursor().min, Vec2::new(width, 168.0));
+                            if crate::ui_shell::draw_story_picker_card(ui, ctx, tex, assets, card, 1.0,
+                                mode.card_image(), mode.label(), mode.description()) {
+                                embark.game_mode = mode;
+                                actions.small_click = true;
+                            }
+                            if mode == embark.game_mode {
+                                ui.painter().rect_stroke(card, 3.0, Stroke::new(2.0_f32, Color32::from_rgb(255, 192, 0)),
+                                    egui::StrokeKind::Inside);
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("房主派系：").size(14.0).color(Color32::WHITE));
-                        for k in KingdomKind::ALL {
-                            if ui.selectable_label(embark.kingdom == k, k.short_label()).clicked() {
-                                embark.apply_kingdom(k, assets.resources.vanilla.as_deref());
+                        for (slot, name) in KingdomKind::choices(&assets.vanilla).enumerate() {
+                            if ui.selectable_label(embark.kingdom_slot() == slot, name).clicked()
+                                && embark.kingdom_slot() != slot {
+                                embark.select_kingdom(slot, &assets.vanilla, false);
                                 actions.small_click = true;
                             }
                         }
@@ -225,7 +252,7 @@ pub fn draw_title_multiplayer_modal(
                         ui.label(RichText::new("地图生态：").size(14.0).color(Color32::WHITE));
                         for b in assets.resources.biomes.iter().map(|b| b.kind) {
                             if ui.selectable_label(embark.biome == b, assets.resources.biome_label(b)).clicked() {
-                                embark.biome = b;
+                                embark.select_biome(b);
                                 embark.starting_season = assets
                                     .resources
                                     .vanilla
@@ -243,16 +270,6 @@ pub fn draw_title_multiplayer_modal(
                             let lbl = format!("{}季({}天)", seas.label(), assets.vanilla.ecology.biome(embark.biome).season_config(seas).duration_days);
                             if ui.selectable_label(embark.starting_season == seas, lbl).clicked() {
                                 embark.starting_season = seas;
-                                actions.small_click = true;
-                            }
-                        }
-                    });
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("游戏模式：").size(14.0).color(Color32::WHITE));
-                        for m in GameModeKind::ALL {
-                            if ui.selectable_label(embark.game_mode == m, m.label()).clicked() {
-                                embark.game_mode = m;
                                 actions.small_click = true;
                             }
                         }
@@ -341,7 +358,7 @@ pub fn draw_multiplayer_hud_badges(
         ))
     } else if let Some((st, addr, rtt)) = remote_state {
         match st {
-            ConnectionState::Connected => Some(format!("已连接联机服务器 {addr} · 延迟 {rtt}ms")),
+            ConnectionState::Connected => Some(format!("已连接联机服务器 {addr} · {}", latency_text(rtt))),
             ConnectionState::Connecting => Some(format!("正在连接联机服务器 {addr} ...")),
             ConnectionState::Disconnected => Some("联机连接已断开".to_string()),
         }
@@ -451,10 +468,12 @@ pub fn draw_original_multiplayer_menu(
                 actions.closed_menu = true;
             }
 
-            //顶部 #partybar：每个玩家的彩色小人剪影 + 一键开启/关闭房主监听
+            //房间采用已生成世界的难度，开关监听不改变玩法。
             let bar_r = Rect::from_min_size(Pos2::new(win_r.left() + 18.0, win_r.top() + 54.0), Vec2::new(win_r.width() - 36.0, 46.0));
             paint_gui_well(ui.painter(), ctx, tex, assets, bar_r);
             let p = ui.painter();
+            p.text(Pos2::new(bar_r.left() + 336.0, bar_r.center().y), Align2::CENTER_CENTER,
+                world.game_mode.label(), FontId::proportional(16.0), Color32::from_rgb(255, 222, 148));
             for (i, pl) in world.players.iter().enumerate() {
                 let col = Color32::from_rgb(pl.color_rgb[0], pl.color_rgb[1], pl.color_rgb[2]);
                 let cx = bar_r.left() + 24.0 + i as f32 * 30.0;
@@ -515,13 +534,13 @@ pub fn draw_original_multiplayer_menu(
                             row_r.min + Vec2::new(46.0, 34.0),
                             Align2::LEFT_TOP,
                             format!(
-                                "{} · {} · 居民 {} · 净值 {} · {} 级城镇 · 延迟 {}ms",
+                                "{} · {} · 居民 {} · 净值 {} · {} 级城镇{}",
                                 if pl.online { "在线" } else { "离线" },
-                                pl.kingdom().short_label(),
+                                world.kingdom_profile(pl.player_id).map_or_else(|| pl.kingdom().short_label(), |p| p.name.as_str()),
                                 pl.citizen_count,
                                 pl.net_worth,
                                 pl.town_tier,
-                                pl.rtt_ms
+                                if pl.online && !pl.is_host { format!(" · {}", latency_text(pl.rtt_ms)) } else { String::new() }
                             ),
                             FontId::proportional(12.0),
                             if pl.online { Color32::from_rgb(162, 236, 168) } else { Color32::from_rgb(186, 154, 142) },

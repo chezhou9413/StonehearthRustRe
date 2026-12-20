@@ -177,8 +177,11 @@ pub(super) fn submit(state: &mut RunningState, bp: &CompiledBlueprint, origin: I
 
 //同一时间只等待一份回执。网络未连接时立即保留设计并提示原因。
 fn send(state: &mut RunningState, source: Submission, command: PlayerCommand) {
-    if let Some(remote) = state.remote_client.as_ref().filter(|r| r.state == ConnectionState::Connected) {
-        remote.send_command(command);
+    if let Some(remote) = state.remote_client.as_mut().filter(|r| r.state == ConnectionState::Connected) {
+        if let Err(reason) = remote.send_command(command) {
+            finish(state, source, Err(reason), true);
+            return;
+        }
         state.pending_blueprint = Some(Pending {
             source, tool: state.tool, selected: state.selected, template: template_choice(state),
         });

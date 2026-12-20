@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -100,7 +100,7 @@ pub struct KingdomStartConfig {
     pub starting_resource_icon: Option<String>,
     pub camp_standard_uri: String,
     pub attr_dist: AttrDistribution,
-    pub initial_crops: HashSet<String>,
+    pub initial_crops: BTreeSet<String>,
     pub male_names: Vec<String>,
     pub female_names: Vec<String>,
     pub surnames: Vec<String>,
@@ -148,6 +148,9 @@ pub struct PastureAnimalDef {
     #[serde(skip)]
     pub display_name: String,
     pub min_population: u32,
+    pub max_population: Option<u32>,
+    pub level_requirement: u8,
+    pub products: Option<super::animal_products::PastureProducts>,
     pub max_per_100_sq: f32,
     pub base_repro_hours: f32,
     pub min_repro_hours: f32,
@@ -177,6 +180,9 @@ impl EcologyCatalog {
             def.stages.validate_social(&def.uri, social)?;
             if def.min_population == 0 {
                 return Err(AssetError::Definition(format!("牧场 {} 的 min_population 必须是正整数", def.uri)));
+            }
+            if def.max_population.is_some_and(|n| n < def.min_population) {
+                return Err(AssetError::Definition(format!("牧场 {} 的 max_population 小于 min_population", def.uri)));
             }
             if [def.max_per_100_sq, def.base_repro_hours, def.min_repro_hours, def.calorie_gain]
                 .iter().any(|v| !v.is_finite() || *v <= 0.0) || def.feed_servings == 0 || def.eat_loops == 0
@@ -223,7 +229,7 @@ impl EcologyCatalog {
         let kingdoms = [ascendancy, rayyas, alliance];
         let loadouts_by_kingdom = [base, desert, north];
 
-        let pasture_animals = load_pasture_animals(vfs, registry, resources)?;
+        let pasture_animals = load_pasture_animals(reader)?;
         let index = |uri: &str| pasture_animals.iter().position(|d| d.uri == uri)
             .ok_or_else(|| AssetError::Definition(format!("牧场缺少畜种 {uri}")));
         //与存档中的 LivestockKind 顺序一致，模拟与绘制时直接按编号访问。
@@ -293,11 +299,19 @@ fn load_biome_config(
         .unwrap_or(1.0) as f32;
 
     let weather = WeatherDef::load_all(vfs, registry, &doc["seasons"])?;
-    let read_season = |season: Season| -> crate::error::Result<BiomeSeasonConfig> {
-        let s_obj = doc.pointer(&format!("/seasons/{}", season.key()));
-        let start_day = s_obj.and_then(|v| v.get("start_day")).and_then(Value::as_u64)
+    let mut starts = [0, 0, 0, 0, 84];
+    for season in [Season::Spring, Season::Summer, Season::Autumn, Season::Winter] {
+        starts[season as usize] = doc["seasons"][season.key()]["start_day"].as_u64()
             .filter(|&day| day < 84)
             .ok_or_else(|| AssetError::Definition(format!("{uri} 的 {} 起始日无效", season.key())))? as u32;
+    }
+    if starts[0] != 0 || starts.windows(2).any(|p| p[0] >= p[1]) {
+        return Err(AssetError::Definition(format!("{uri} 四季需从第 0 天开始依次排列")));
+    }
+    let read_season = |season: Season| -> crate::error::Result<BiomeSeasonConfig> {
+        let s_obj = doc.pointer(&format!("/seasons/{}", season.key()));
+        let start_day = starts[season as usize];
+        let duration_days = starts[season as usize + 1] - start_day;
         let s_name = s_obj
             .and_then(|v| v.get("display_name"))
             .and_then(|v| v.as_str())
@@ -310,28 +324,20 @@ fn load_biome_config(
             .map(resolve_text)
             .filter(|s| !s.starts_with("i18n("))
             .unwrap_or_default();
-        let forecast = Forecast::read(&doc["seasons"][season.key()]["weather"], &format!("{uri} {}", season.key()), &weather)?;
+        let forecast = Forecast::read(&doc["seasons"][season.key()]["weather"], &format!("{uri} {}", season.key()), &weather, duration_days)?;
         Ok(BiomeSeasonConfig {
             season,
             display_name: s_name,
             description: s_desc,
             start_day,
-            duration_days: 21,
+            duration_days,
             forecast,
         })
     };
-    let mut seasons = [
+    let seasons = [
         read_season(Season::Spring)?, read_season(Season::Summer)?,
         read_season(Season::Autumn)?, read_season(Season::Winter)?,
     ];
-    //模拟日历按春夏秋冬排列。最后一季跨年接到下一年春天。
-    if seasons[0].start_day != 0 || seasons.windows(2).any(|pair| pair[0].start_day >= pair[1].start_day) {
-        return Err(AssetError::Definition(format!("{uri} 四季需从第 0 天开始依次排列")));
-    }
-    for i in 0..4 {
-        let next = seasons.get(i + 1).map_or(84, |s| s.start_day);
-        seasons[i].duration_days = next - seasons[i].start_day;
-    }
 
     //沙漠和极地在基础表上覆盖部分矿物权重，合并后保留完整的抽取组与数量。
     let loot_uri = registry.resolve_uri(doc["mining_loot_table"].as_str()
@@ -450,7 +456,7 @@ fn load_kingdom_start(
     let starting_resource_icon = starting_resource
         .and_then(|rid| resources.get(rid).icon_path.clone());
 
-    let mut initial_crops = HashSet::new();
+    let mut initial_crops = BTreeSet::new();
     if let Some(list) = initial_crops_doc.and_then(|ic| ic.pointer(&format!("/crops_by_kingdom/{kingdom_uri}"))) {
         crate::defs::collect_initial_crops(list, &mut initial_crops);
     }
@@ -663,11 +669,8 @@ fn load_loadouts(
 pub(crate) const PASTURE_DEFINITION: &str = "stonehearth/jobs/shepherd/shepherd_pasture/shepherd_pasture.json";
 
 //饲料袋与散落的饲料堆是两个实体，只有放到牧场后才按份数消耗。
-fn load_pasture_animals(
-    vfs: &ModVfs,
-    registry: &ModRegistry,
-    resources: &ResourceCatalog,
-) -> crate::error::Result<Vec<PastureAnimalDef>> {
+fn load_pasture_animals(reader: &TableReader<'_>) -> crate::error::Result<Vec<PastureAnimalDef>> {
+    let (vfs, registry, resources) = (reader.vfs, reader.registry, reader.resources);
     let doc = registry.load_merged_json(vfs, PASTURE_DEFINITION)?;
     //沙漠清单只决定该地形下的外观，不能让覆盖泄漏到其他世界。
     let desert = registry.load_merged_json(vfs, "stonehearth/data/biome/desert/manifest.json")?;
@@ -691,9 +694,15 @@ fn load_pasture_animals(
         let stages = super::pasture::Stages::load(vfs, registry, uri, val["reproduction_uri"].as_str(), &desert["overrides"])?;
         out.push(PastureAnimalDef {
             uri: uri.clone(),
+            products: val.get("sh_core:animal_products")
+                .map(|row| super::animal_products::PastureProducts::read(reader, uri, row)).transpose()?,
             display_name: val["name"].as_str().map(resolve_text).unwrap_or_else(|| uri.clone()),
             min_population: val["min_population"].as_u64().and_then(|n| u32::try_from(n).ok())
                 .ok_or_else(|| invalid("min_population"))?,
+            max_population: val.get("max_population").map(|n| n.as_u64()
+                .and_then(|v| u32::try_from(v).ok()).ok_or_else(|| invalid("max_population"))).transpose()?,
+            level_requirement: val.get("level_requirement").map(|n| n.as_u64()
+                .and_then(|v| u8::try_from(v).ok()).ok_or_else(|| invalid("level_requirement"))).transpose()?.unwrap_or(0),
             max_per_100_sq: val["max_num_per_10_square_unit"].as_f64()
                 .ok_or_else(|| invalid("max_num_per_10_square_unit"))? as f32,
             base_repro_hours: duration("base_reproduction_period")?,

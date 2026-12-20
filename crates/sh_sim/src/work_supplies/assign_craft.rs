@@ -100,12 +100,20 @@ fn choose<'a>(world: &'a GameWorld, worker: usize, stock: &mut CraftDispatch, st
     let (owner, job, level) = (c.owner, c.job, c.job_level);
     let queue = &world.workshops[job.index()];
     if queue.paused(owner) { return None; }
+    //已到期的封存批次先收尾，避免排在前面的持续订单长期占住唯一的合格工匠。
+    for batch in &queue.orders {
+        if batch.owner != owner || !batch.sealed || batch.assigned_to.is_some()
+            || batch.unattended_period().is_some() || !ready(world, batch) { continue; }
+        let Some(recipe) = world.workshop_recipe(owner, job, &batch.recipe_id) else { continue };
+        if level >= recipe.min_level
+            && let Some(pick) = stock.consider(world, start, batch, false, recipe) { return Some(pick); }
+    }
     let mut parallel = Vec::new();
     for root in queue.visible_orders(owner) {
         let Some(recipe) = world.workshop_recipe(owner, job, &root.recipe_id) else { continue };
         //先接手停留在台面的物资，换人不丢进度，也不重复领料。
         for batch in queue.family(root.id) {
-            if batch.assigned_to.is_some() || !batch.on_bench() || batch.unattended_period().is_some()
+            if batch.assigned_to.is_some() || !batch.on_bench() || batch.sealed
                 || !ready(world, batch) { continue; }
             if batch.products.is_empty() && level < recipe.min_level { continue; }
             if let Some(pick) = stock.consider(world, start, batch, false, recipe) { return Some(pick); }

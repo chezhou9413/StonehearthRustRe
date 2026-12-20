@@ -108,26 +108,41 @@ impl GameWorld {
     }
 
     //农夫完成播种后才开始生长。
-    pub(super) fn sow_plot(&mut self, i: usize, crop: CropId) {
+    pub(super) fn sow_plot(&mut self, i: usize, crop: CropId, level: u8) {
         let rate = self.crop_clock_rate() * self.town(self.farm_plots[i].owner).crop_growth_mult();
         let factor = self.farm_rate(self.farm_plots[i].zone_id, crop);
         let timer = GrowthDeadline::sow(self.tick_count, self.crops.get(crop), self.biome, self.season, rate * factor);
         let state = FarmPlotState::Growing { crop, stage: 0, timer };
         self.crop_growth.replace(i, self.farm_plots[i].state, state);
-        self.farm_plots[i].state = state;
+        let variants = self.crops.get(crop).mature_models.len() as u32;
+        let mature_model = self.loot_count([0, variants]) as u8;
+        let giant = self.crops.get(crop).giant.as_ref().filter(|g| level >= g.level).map(|g| (g.chance, g.scale));
+        let giant_roll = giant.map(|_| self.next_rand_f32());
+        let giant_scale = if let Some((chance, scale)) = giant && giant_roll.is_some_and(|roll| roll < chance) {
+            scale + self.next_rand_f32() * 0.1 - 0.05
+        } else { 1.0 };
+        let p = &mut self.farm_plots[i];
+        p.state = state;
+        p.pollinated = false;
+        p.fertilizer = None;
+        p.giant_roll = giant_roll;
+        p.quality = crate::storage::ItemQuality::Normal;
+        p.mature_model = mature_model;
+        p.giant_scale = giant_scale;
     }
 
     //灾害、动物啃食和催熟会使在途农活失效，只撤销指向此格的任务。
     pub(super) fn replace_field_crop(&mut self, i: usize, state: FarmPlotState) {
         if let Some(id) = self.farm_plots[i].reserved_by
             && let Some(worker) = self.citizens.iter().position(|c| c.id == id
-                && matches!(c.task, CitizenTask::FarmWork { plot_idx, .. } if plot_idx == i))
+                && matches!(c.task, CitizenTask::FarmWork { plot_idx, .. } | CitizenTask::Fertilize(super::FertilizeWork { plot_idx, .. }) if plot_idx == i))
         {
             crate::scheduler::interrupt_citizen_task(self, worker, false);
         }
         let plot = &mut self.farm_plots[i];
         self.crop_growth.replace(i, plot.state, state);
         plot.state = state;
+        if matches!(state, FarmPlotState::TilledEmpty | FarmPlotState::Withered { .. }) { plot.fertilizer = None; }
         plot.reserved_by = None;
         self.farm_requests[plot.owner as usize] = true;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -226,6 +241,7 @@ impl GameWorld {
                     let stage = stage + 1;
                     if Some(stage) == def.rot_stage {
                         self.farm_requests[plot.owner as usize] = true;
+                        plot.fertilizer = None;
                         FarmPlotState::Withered { crop }
                     } else {
                         let next = GrowthDeadline::after(timer.due, def.stage_duration, rate);

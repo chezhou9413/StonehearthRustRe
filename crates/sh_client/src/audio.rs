@@ -758,11 +758,17 @@ impl AudioEngine {
                 clips.insert(kind, variants);
             }
         }
-        let sound_constants = assets.registry.load_merged_json(&assets.vfs, "stonehearth:data:sound_constants")
+        let mut sound_constants = assets.registry.load_merged_json(&assets.vfs, "stonehearth:data:sound_constants")
             .unwrap_or_else(|err| {
                 log::error!("无法加载原版声音配置，配乐和环境声不可用，原因是 {err}");
                 serde_json::Value::Null
             });
+        let options = &assets.resources.encounters.alterations.options;
+        if options.iter().any(|a| a.music.is_some()) {
+            sound_constants["music"]["instruments"] = serde_json::Value::Array(options.iter().map(|a| {
+                a.music.as_ref().map_or(serde_json::Value::Null, |m| serde_json::json!({"track":m.tracks, "volume":m.volume}))
+            }).collect());
+        }
         let stingers = score::Stingers::load(assets, &mut media, &sound_constants);
         let scene = scene::Scene::new(assets, &mut media, &mut clips);
 
@@ -933,6 +939,10 @@ impl AudioEngine {
             SimEvent::TrapHarvest { pos } => return self.scene.trigger(Cue::TrapHarvest, pos, 0.0, self.tx.as_ref()),
             SimEvent::TerrainPatchSpawn { .. } | SimEvent::AnimalRenewed { .. }
             | SimEvent::GolemUndeployed { .. } => return,
+            SimEvent::ConditionEffect { pos, effect } =>
+                return self.scene.trigger(Cue::Symptom(effect), pos, 0.0, self.tx.as_ref()),
+            SimEvent::TonicUsed { pos, kind } if kind == sh_assets::vanilla::tonics::TonicKind::Purify as u8 =>
+                return self.scene.trigger(Cue::Purify, pos, 0.0, self.tx.as_ref()),
             SimEvent::TonicUsed { pos, .. } => (SfxKind::HealAura, pos, 0.85, 0.25),
             SimEvent::TownAlertToggled { active, .. } => {
                 //城镇警报的开启和解除分别播放不同音效。
@@ -1063,6 +1073,10 @@ impl AudioEngine {
             SimEvent::TownTierUp { .. } => return,
             SimEvent::TownUpgradeEffect { pos, effect } =>
                 return self.scene.trigger(Cue::TownUpgrade(effect), pos, 0.0, self.tx.as_ref()),
+            SimEvent::MarketStall { pos, effect } =>
+                return self.scene.trigger(Cue::MarketStall(effect), pos, 0.0, self.tx.as_ref()),
+            SimEvent::AlterEffect { pos, effect } =>
+                return self.scene.trigger(Cue::Alter(effect), pos, 0.0, self.tx.as_ref()),
             SimEvent::BannerPlaced { .. } => {
                 self.play_ui(SfxKind::BannerGrab);
                 return;

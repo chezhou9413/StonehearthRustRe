@@ -4,6 +4,25 @@ use sh_assets::i18n::t;
 const MONTH: f32 = 30.0 * 24.0;
 
 impl GameWorld {
+    //远行摊位允许所属城镇主动组织远征，已有邀请时沿用原来的选择窗口。
+    pub fn travel_stall_icon(&self, owner: u8, f: &crate::PlacedFurniture) -> Option<&str> {
+        let (uri, icon) = self.kingdom_profile(owner)?.travel_stall.as_ref()?;
+        (f.owner == owner && f.built && &f.uri == uri && !f.should_restock && !self.fixture_relocating(f.id)
+            && !self.dismantling_fixture(f) && self.town(owner).farewell.is_none()).then_some(icon)
+    }
+
+    //只有房主核对摊位后才能跳过常规城镇的来访倒计时。
+    pub(crate) fn open_expedition(&mut self, owner: u8, id: u32) {
+        if self.reembark_notice(owner).is_some() || !self.furniture.iter()
+            .any(|f| f.id == id && self.travel_stall_icon(owner, f).is_some()) { return; }
+        let now = self.calendar.total_day() as f32 * 24.0 + self.calendar.hour;
+        let city = &mut self.town_mut(owner).town_progression;
+        city.reembark_hour = Some(now);
+        city.reembark_met_mer = true;
+        if owner == 0 { self.town_progression = city.clone(); }
+        self.post_reembark(owner);
+    }
+
     //邀请按城镇分开计时，读过的公告仍可从城镇概况重新打开。
     pub fn reembark_notice(&self, owner: u8) -> Option<&BulletinItem> {
         self.bulletins.iter().find(|b| b.kind == BulletinKind::Reembark && b.recipient == Some(owner) && !b.resolved)
@@ -46,6 +65,10 @@ impl GameWorld {
 
     //回应介绍后立刻发出邀请。选择下个月时回到下一轮邀请的既定日期。
     pub(crate) fn reply_reembark(&mut self, owner: u8) {
+        if self.kingdom_profile(owner).is_some_and(|k| k.travel_stall.is_some()) {
+            self.finish_reembark(owner);
+            return;
+        }
         let now = self.calendar.total_day() as f32 * 24.0 + self.calendar.hour;
         let departing = self.town(owner).farewell.is_some();
         let city = &mut self.town_mut(owner).town_progression;

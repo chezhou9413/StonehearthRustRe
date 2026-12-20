@@ -8,6 +8,6 @@ pub use session_catalog::SessionCatalog;
 pub use client::RemoteClientSession;
 pub use protocol::{
     ClientPacket, CompactCitizenPose, NET_PROTOCOL_VERSION, NetCitizenMeta, ServerPacket,
-    TickDeltaPacket, WorldSnapshotPacket,
+    TickDeltaPacket, TickUpdates, TownSyncPacket, WorldSnapshotPacket,
 };
 pub use server::{HostNetworkServer, build_full_snapshot};

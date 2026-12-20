@@ -1,6 +1,7 @@
 pub mod amberstone;
 pub mod constants;
 pub mod health;
+pub mod medicine;
 pub mod shop;
 pub mod construction;
 pub mod conversation;
@@ -14,6 +15,7 @@ pub mod fixtures;
 pub mod geomancy;
 pub mod hydrology;
 pub mod jobs;
+pub mod kingdoms;
 pub mod labor;
 pub mod journal;
 pub mod proclamation;
@@ -146,6 +148,7 @@ pub struct VanillaData {
     pub tonics: tonics::Tonics,
     pub recipes: RecipeCatalog,
     pub ecology: EcologyCatalog,
+    pub kingdoms: Vec<kingdoms::Kingdom>,
     pub traits_thoughts: TraitsAndThoughtsCatalog,
     pub meal_thoughts: meals::MealThoughts,
     pub journal: journal::JournalCatalog,
@@ -157,6 +160,12 @@ pub struct VanillaData {
 }
 
 impl VanillaData {
+    //扩展王国声明开局作物时使用自己的清单，其余王国沿用基础派系。
+    pub fn initial_crops(&self, base: u8, profile: Option<u8>) -> &std::collections::BTreeSet<String> {
+        profile.and_then(|id| self.kingdoms[id as usize].initial_crops.as_ref())
+            .unwrap_or(&self.ecology.kingdoms[base as usize].initial_crops)
+    }
+
     //从资源包建立客户端与服务端共用的玩法数据。
     pub fn load(
         vfs: &std::sync::Arc<ModVfs>,
@@ -186,10 +195,15 @@ impl VanillaData {
         let meal_thoughts = meals::MealThoughts::load(vfs, registry, &constants.meals, &traits_thoughts)?;
         constants.mood.appeal.validate(&traits_thoughts)?;
         constants.sleep.health.validate_thoughts(&traits_thoughts)?;
-        let monsters_gm = MonstersAndGmCatalog::load(&reader, &materials)?;
+        let mut monsters_gm = MonstersAndGmCatalog::load(&reader, &materials)?;
+        if let Some(rules) = &constants.sleep.health.special {
+            rules.load_attacks(vfs, registry, &constants.sleep.health.behavior.special_care.as_ref().unwrap(),
+                resources, &mut monsters_gm)?;
+        }
         let caravans = shop::CaravanRules::load(&monsters_gm, &reader)?;
         let animal_products = animal_products::AnimalProducts::load(&reader, &materials)?;
         let (town_trials, celebrations) = town_trials::load(&monsters_gm, &ecology, &reader, &jobs, &constants)?;
+        let kingdoms = kingdoms::load(vfs, registry, resources, &ecology, &jobs, &town_trials, &materials, &traits_thoughts, crops)?;
         let tribute = goblin_tribute::Rules::load(&monsters_gm, &reader, &materials)?;
         let hestia = hestia::Rules::load(&reader)?;
         let visits = visits::Visits::load(&reader)?;
@@ -200,6 +214,12 @@ impl VanillaData {
         let tentacles = tentacles::TentacleRules::load(vfs, registry)?;
 
         let mut landmarks = landmarks::Landmarks::load(vfs, &reader)?;
+        for mineral in &landmarks.minerals {
+            if !ecology.biomes.iter().any(|b| b.mining_loot_by_kind.contains_key(&mineral.kind)) {
+                return Err(crate::error::AssetError::Definition(format!(
+                    "地层 {} 没有可用的采矿掉落表 {}", mineral.tag, mineral.kind)));
+            }
+        }
         landmarks.compile_saplings(crops, &reader)?;
         let mut terrain = Vec::new();
         let mut vegetation = Vec::new();
@@ -254,9 +274,10 @@ impl VanillaData {
             promotion: jobs::PromotionClips::load(vfs, registry)?,
             geomancer_cast: geomancy::CastClips::load(vfs, registry)?,
             labor,
-            tonics: tonics::Tonics::load(vfs, registry, resources)?,
+            tonics: tonics::Tonics::load(vfs, registry, resources, &traits_thoughts)?,
             recipes,
             ecology,
+            kingdoms,
             traits_thoughts,
             meal_thoughts,
             journal: journal::JournalCatalog::load(vfs, registry),

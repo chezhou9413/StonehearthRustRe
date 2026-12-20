@@ -2,7 +2,7 @@ use egui::{
     Align2, Color32, CursorIcon, FontId, Painter, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     Vec2, pos2, vec2,
 };
-use sh_assets::{AssetDatabase, i18n::t};
+use sh_assets::{AssetDatabase, i18n::t, vanilla::weather::exposure::Kind};
 use sh_sim::{
     Citizen, CitizenRace, GameWorld, GearSlot, GearSlotItem, OutfitStyle, PlayerCommand,
     ResourceId, storage::ItemQuality,
@@ -15,13 +15,7 @@ use crate::ui_game_skin::control_font;
 use crate::ui_hud::item;
 use crate::ui_shell_kit::{paint_icon_contain, paint_outlined_text, sh_green_button};
 
-const SLOTS: [GearSlot; GearSlot::COUNT] = [
-    GearSlot::MainHand,
-    GearSlot::Torso,
-    GearSlot::Helmet,
-    GearSlot::LeftArm,
-    GearSlot::Accessory,
-];
+const SLOTS: [GearSlot; GearSlot::COUNT] = GearSlot::ALL;
 const CARD_HEIGHT: f32 = 54.0;
 const CARD_GAP_X: f32 = 8.0;
 const CARD_GAP_Y: f32 = 6.0;
@@ -82,7 +76,8 @@ fn slot_summary(slot: GearSlot, it: &GearSlotItem) -> String {
     if slot == GearSlot::LeftArm { parts.push("格挡".to_owned()); }
     if it.blocks_offhand { parts.push("双手".to_owned()); }
     if it.bonuses.speed != 0.0 { parts.push(format!("速度 {:+}", it.bonuses.speed)); }
-    if it.bonuses.cold_resist { parts.push("防寒".to_owned()); }
+    if it.bonuses.cold_resist > 0 { parts.push(format!("防寒 {}", it.bonuses.cold_resist)); }
+    if it.bonuses.heat_resist > 0 { parts.push(format!("防暑 {}", it.bonuses.heat_resist)); }
     parts.join(" · ")
 }
 
@@ -105,7 +100,14 @@ fn equipped_tooltip(ui: &mut Ui, world: &GameWorld, slot: GearSlot, it: &GearSlo
     if slot == GearSlot::LeftArm { bonuses.push("可格挡".to_owned()); }
     if it.blocks_offhand { bonuses.push("双手装备，占用副手".to_owned()); }
     let b = it.bonuses;
-    if b.cold_resist { bonuses.push("防寒".to_owned()); }
+    if it.blocks_helmet { bonuses.push("占用头部".to_owned()); }
+    if b.cold_resist > 0 { bonuses.push(format!("防寒等级 {}", b.cold_resist)); }
+    if b.heat_resist > 0 { bonuses.push(format!("防暑等级 {}", b.heat_resist)); }
+    if b.heatstroke_resist { bonuses.push("预防中暑".to_owned()); }
+    if let Some(eq) = &world.resources.get(it.resource).meta.equipment {
+        let change = eq.seasonal_values[world.season as usize];
+        if change != 0.0 { bonuses.push(format!("当季换装评分 {:+}", change)); }
+    }
     if b.speed != 0.0 { bonuses.push(format!("速度 {:+}", b.speed)); }
     if b.courage_add != 0.0 { bonuses.push(format!("勇气 {:+}", b.courage_add)); }
     for (label, factor) in [("同情心", b.compassion), ("意志", b.willpower), ("勇气", b.courage)] {
@@ -223,7 +225,9 @@ fn draw_slot_card(
     } else {
         painter.text(pos2(text_left, rect.top() + 18.0), Align2::LEFT_CENTER, slot.label(), control_font(13.5), Color32::from_rgb(174, 164, 146));
         let locked = slot == GearSlot::LeftArm && c.gear.offhand_locked();
-        let label = if locked { "双手装备占用" } else { "未穿戴" };
+        let label = if locked { "双手装备占用" }
+            else if slot == GearSlot::Helmet && c.gear.helmet_locked() { "连帽服占用" }
+            else { "未穿戴" };
         painter.text(pos2(text_left, rect.top() + 38.0), Align2::LEFT_CENTER, label, control_font(12.0), Color32::from_rgb(161, 150, 127));
         if locked && let Some(primary) = c.gear.slot(GearSlot::MainHand) {
             resp.on_hover_text(format!("{}需要双手使用，暂时无法装备副手", primary.name));
@@ -283,7 +287,7 @@ fn draw_pending_upgrade(
     }
 }
 
-//绘制人物档案装备页的五槽位卡片、待领取提示及下方种族、装束与转职入口。
+//绘制装备、当前温度影响和待领取提示。
 pub(super) fn draw(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     c: &Citizen, ui_state: &mut UiState, actions: &mut UiActions,
@@ -305,6 +309,40 @@ pub(super) fn draw(
     }
 
     draw_pending_upgrade(ui, tex, assets, world, c, total_w, actions);
+    if let Some(job) = world.job_definition(c.owner, c.job) && job.equipment_roles.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("装备偏好").strong().color(SECTION_GOLD));
+            for (index, role) in job.equipment_roles.iter().enumerate() {
+                if ui.selectable_label(c.gear.preference as usize == index, &role.label).clicked() {
+                    actions.player_commands.push(PlayerCommand::SetEquipmentRole { citizen_id: c.id, role: index as u8 });
+                    actions.small_click = true;
+                }
+            }
+        });
+    }
+    let (cold, heat) = world.climate_protection(c);
+    let shielded = world.heatstroke_protected(c);
+    if c.weather_effects().next().is_some() || cold > 0 || heat > 0 || shielded || c.cold_wound_stacks() > 0 {
+        let mut text = format!("防寒 {cold}  ·  防暑 {heat}");
+        if shielded { text.push_str("  ·  预防中暑"); }
+        if c.cold_wound_stacks() > 0 { text.push_str(&format!("  ·  冻伤 {} 层", c.cold_wound_stacks())); }
+        for (index, effect) in c.weather_effects().enumerate() {
+            let rank = effect.rank;
+            let label = match effect.kind {
+                Kind::Heatstroke => "中暑",
+                Kind::Soaked => "淋湿",
+                Kind::Hail => "冰雹",
+                Kind::Whiteout => "雪盲",
+                Kind::Water => "浸水",
+                Kind::Air if rank < 0 => "受寒",
+                Kind::Air => "受热",
+            };
+            text.push_str(&format!("  ·  {label}"));
+            if rank != 0 { text.push_str(&format!(" {} 级", rank.unsigned_abs())); }
+            if index == 0 && c.exposure_stacks() > 1 { text.push_str(&format!("（{} 层）", c.exposure_stacks())); }
+        }
+        ui.label(RichText::new(text).size(13.0).color(SECTION_GOLD));
+    }
 
     ui.add_space(12.0);
     ui.label(RichText::new(t("ui.sheet.race")).size(14.0).strong().color(SECTION_GOLD));

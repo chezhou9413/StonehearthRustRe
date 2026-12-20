@@ -1,4 +1,4 @@
-mod common;
+pub mod common;
 
 use common::core_assets;
 use glam::{IVec2, IVec3, Vec3};

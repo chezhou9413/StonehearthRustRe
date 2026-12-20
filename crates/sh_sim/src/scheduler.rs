@@ -120,6 +120,7 @@ pub fn step_citizens_and_jobs(
     dt: f32,
     pathfind_budget: &mut usize,
     failed_this_frame: &mut [bool],
+    fallen: &mut Vec<usize>,
 ) {
     let _timing = sh_assets::profile::subsystem("居民调度", concat!(module_path!(), "::step_citizens_and_jobs"));
     //取走家具会重排仓柜下标，统一寻路时再从居民任务读取当前货位。
@@ -259,6 +260,7 @@ pub fn step_citizens_and_jobs(
                             crate::animal_work::reroute_feed(world, i, pathfind_budget);
                         }
                         CitizenTask::TendPasture { .. } => crate::animal_work::reroute_feed(world, i, pathfind_budget),
+                        CitizenTask::Planter(_) | CitizenTask::Activity(_) | CitizenTask::Alter(_) | CitizenTask::Fertilize(_) => interrupt_citizen_task(world, i, false),
                         //空地途中封路时撤回落点预约，保留手中和背包内的物资。
                         CitizenTask::DropHarvest { .. } => {
                             let c = &mut world.citizens[i];
@@ -398,7 +400,12 @@ pub fn step_citizens_and_jobs(
                 }
             }
             if !landed {
-                // 下方无支撑（极端悬崖/深坑）时在周围 3 格内找最近同层附近可行走脱困点
+                //落出世界的居民等本次派工结束后再移除，避免打乱其余任务的下标。
+                if world.terrain.landing_y(cur_c) == 0 {
+                    fallen.push(i);
+                    continue;
+                }
+                //深坑内有阻挡时在周围三格寻找可站立的位置。
                 'unstick: for r in 1..=3i32 {
                     for dz in -r..=r {
                         for dx in -r..=r {
@@ -422,10 +429,21 @@ pub fn step_citizens_and_jobs(
             CitizenTask::ModWork { slot, remaining, activity } =>
                 activity.advance(world, i, slot, remaining, pathfind_budget),
             CitizenTask::ConsumeNeed(work) => work.advance(world, i),
+            CitizenTask::Dance { duration } => {
+                let c = &mut world.citizens[i];
+                if c.anim_time >= duration {
+                    c.task = CitizenTask::Idle;
+                    c.set_anim(AnimState::Idle, true);
+                }
+            }
             CitizenTask::Teleport { cell, duration } => {
                 if world.citizens[i].anim_time >= duration { world.finish_teleport(i, cell); }
             }
             CitizenTask::LightFire(job) => job.step(world, i, pathfind_budget),
+            CitizenTask::Planter(job) => job.step(world, i, dt, pathfind_budget),
+            CitizenTask::Activity(job) => job.step(world, i, dt, pathfind_budget),
+            CitizenTask::Alter(job) => job.step(world, i, dt, pathfind_budget),
+            CitizenTask::Fertilize(job) => job.step(world, i, dt, pathfind_budget),
             CitizenTask::AdmireFire { pit, seat } => {
                 if world.citizens[i].conversation.is_some() { continue; }
                 if crate::firepit::rest_by_fire(world, i, pit, seat) { idle_citizens.push(i); }
@@ -537,8 +555,8 @@ pub fn step_citizens_and_jobs(
                         workbench_pos = chosen;
                         //制作进度随工位保留，换人不再计算一次工速。
                         duration = batch_seconds.unwrap_or_else(|| recipe.duration_for(&world.citizens[i], world));
-                        if batch_seconds.is_none() && !recipe.unattended_times.is_empty() {
-                            world.begin_processing(i, job, order_id, duration, &recipe.unattended_times);
+                        if batch_seconds.is_none() && let Some(first) = recipe.unattended_times.first() {
+                            world.begin_processing(i, job, order_id, duration, first);
                             continue;
                         }
                         elapsed = saved * duration;
@@ -640,6 +658,17 @@ pub fn step_citizens_and_jobs(
                     }
                 } else if cargo.is_some() {
                     world.citizens[i].set_anim(AnimState::CarryIdle, false);
+                } else if world.citizens[i].buffs.dance_radius(&world.resources).is_some() {
+                    let c = &world.citizens[i];
+                    let dances = [AnimState::DanceHandsUp, AnimState::DanceShuffle, AnimState::DanceMonkey, AnimState::Laugh];
+                    if !dances.contains(&c.anim_state) || c.anim_time >= 2.5 {
+                        let next = dances[world.next_rand_u32() as usize % dances.len()];
+                        world.citizens[i].set_anim(next, true);
+                        world.citizens[i].idle_timer = 2.4;
+                    }
+                } else if world.citizens[i].buffs.guest_effects(&world.resources)
+                    .any(|(_, _, e)| matches!(e, sh_assets::encounters::GuestEffectKind::Fog { .. })) {
+                    world.citizens[i].set_anim(AnimState::Cower, false);
                 } else if world.citizens[i].anim_state != AnimState::Despair || !world.citizens[i].can_despair(&world.resources) {
                     world.citizens[i].set_anim(AnimState::Idle, false);
                 }
@@ -811,6 +840,7 @@ pub fn step_citizens_and_jobs(
     let mut harvest_demand = std::collections::HashMap::<u8, crate::harvest::HarvestDemand>::new();
     let mut fire_targets = world.unassigned_fires();
     let mut engineer_jobs = None;
+    let mut activity_stations = None;
     let mut yield_idle = false;
     let urgent = has_downed_ally || !world.spatial.buildings.open.is_empty() || world.towns.iter().any(|town| town.town_alert);
     'worker: for (slot, c_idx) in idle_citizens.into_iter().enumerate() {
@@ -868,9 +898,21 @@ pub fn step_citizens_and_jobs(
             if yield_idle || world.on_expedition(c) { continue; }
         }
 
+        //舞步之间只在近处走动，不抢占救援、疏散与主动下达的小队命令。
+        if world.citizens[c_idx].buffs.dance_radius(&world.resources).is_some() {
+            if notice.is_none() { wander_candidates.push(c_idx); }
+            continue;
+        }
+        //玩家指定的开堆使用采集权限。可用设施按轮收集，拆取和普通设施复用同一批候选。
+        if caps.harvest && caps.regular_harvest && !world.resources.activities.piles.is_empty() {
+            let stations = activity_stations.get_or_insert_with(|| world.available_stations());
+            if !stations.is_empty() && world.dispatch_activity(c_idx, pathfind_budget, stations, true) { continue; }
+        }
         let equipment = notice.is_none() && world.gear_requested(c_idx);
         let farm_clear = notice.is_none() && caps.farm && has_farm_obstacles && !world.town(c_owner).inventory_full();
-        let field = if caps.harvest_field { farm_jobs.priority(owner, !caps.farm).or(farm_clear.then_some(0.0)) } else { None };
+        let fertilize = caps.farm && !farm_jobs.fertilizer[owner as usize].is_empty()
+            && world.job_benefits(&world.citizens[c_idx]).fertilize;
+        let field = if caps.harvest_field { farm_jobs.priority(owner, !caps.farm).or((farm_clear || fertilize).then_some(0.0)) } else { None };
         let trap = if caps.trap && has_ready_traps {
             world.trap_patrol_goal(c_idx, |id| pending.iter()
                 .any(|p| matches!(p, PendingAssignment::TrapPatrol { zone_id, .. } if *zone_id == id)))
@@ -887,7 +929,8 @@ pub fn step_citizens_and_jobs(
                     lit
                 }
                 Work::Heal => crate::survival_tasks::try_dispatch_medic(world, c_idx),
-                Work::Craft => crate::work_supplies::assign_craft(world, c_idx, &mut craft_stock),
+                Work::Craft => crate::work_supplies::assign_craft(world, c_idx, &mut craft_stock)
+                    || world.dispatch_planter(c_idx, pathfind_budget),
                 Work::Mod => mod_work.assign(world, c_idx, sh_assets::native::automation::Stage::Profession),
                 Work::Herd(kind) => {
                     let mut remaining = *pathfind_budget - pending.len();
@@ -925,7 +968,13 @@ pub fn step_citizens_and_jobs(
                             continue 'worker;
                         }
                     }
-                    let Some((plot_idx, kind, goals)) = offer else { continue };
+                    let Some((plot_idx, kind, goals)) = offer else {
+                        if fertilize && world.dispatch_fertilizer(c_idx, &farm_jobs.fertilizer[owner as usize], pathfind_budget) {
+                            labor.invalidate_boxes(owner);
+                            continue 'worker;
+                        }
+                        continue;
+                    };
                     farm_jobs.reserve(world, plot_idx, c_idx, &mut harvest_demand);
                     pending.push(PendingAssignment::FarmWork { citizen_idx: c_idx, plot_idx, kind, start, goals });
                     true
@@ -966,6 +1015,15 @@ pub fn step_citizens_and_jobs(
         }
         if pending.len() >= *pathfind_budget { continue; }
 
+        if caps.mod_work && world.dispatch_alteration(c_idx, pathfind_budget) {
+            labor.invalidate_boxes(owner);
+            continue;
+        }
+        if notice.is_none() && caps.mod_work && !world.resources.activities.is_empty() {
+            let stations = activity_stations.get_or_insert_with(|| world.available_stations());
+            if !stations.is_empty() && world.dispatch_activity(c_idx, pathfind_budget, stations, false) { continue; }
+        }
+
         //空闲工作只使用本轮尚未领到常规任务的居民。
         if caps.mod_work && mod_work.assign(world, c_idx, sh_assets::native::automation::Stage::Idle) {
             labor.invalidate_boxes(owner);
@@ -996,6 +1054,7 @@ pub fn step_citizens_and_jobs(
 
     let mut occupied = HashSet::new();
     if !wander_candidates.is_empty() {
+        occupied.extend(world.guest_seats());
         for c in &world.citizens {
             occupied.insert(c.cell_pos());
             if let Some(&goal) = c.path.back() { occupied.insert(goal); }
@@ -1008,6 +1067,16 @@ pub fn step_citizens_and_jobs(
         }
         let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "巡逻与休闲");
         let start = world.citizens[c_idx].cell_pos();
+        if let Some(radius) = world.citizens[c_idx].buffs.dance_radius(&world.resources) {
+            if let Some(goal) = wander_goal(world, c_idx, &occupied, Some(radius)) {
+                occupied.insert(goal);
+                seats.retain(|s| s.cell != goal);
+                pending.push(PendingAssignment::Wander { citizen_idx: c_idx, start, goal, next_wait: 0.0, fire: None });
+            } else {
+                world.citizens[c_idx].idle_timer = 2.4;
+            }
+            continue;
+        }
         if let Some((leader, goal)) = world.patrol_waypoint(c_idx) {
             pending.push(PendingAssignment::Patrol { citizen_idx: c_idx, start, goal, leader });
             continue;
@@ -1023,7 +1092,7 @@ pub fn step_citizens_and_jobs(
             continue;
         }
         let next_wait = 2.0 + world.next_rand_f32() * 4.5;
-        if let Some(goal) = wander_goal(world, c_idx, &occupied) {
+        if let Some(goal) = wander_goal(world, c_idx, &occupied, None) {
             occupied.insert(goal);
             seats.retain(|s| s.cell != goal);
             pending.push(PendingAssignment::Wander {
@@ -1042,11 +1111,11 @@ pub fn step_citizens_and_jobs(
 }
 
 //优先在住处附近散步。身处矿洞或楼层时沿脚下的地面选点，避开梯口和他人的落脚点。
-fn wander_goal(world: &mut GameWorld, i: usize, occupied: &HashSet<IVec3>) -> Option<IVec3> {
+fn wander_goal(world: &mut GameWorld, i: usize, occupied: &HashSet<IVec3>, dance: Option<i32>) -> Option<IVec3> {
     let c = &world.citizens[i];
     let start = c.cell_pos();
-    let [min, max] = world.resources.labor_rules().wander_radius.map(i32::from);
-    let home = c.home_cell;
+    let [min, max] = dance.map_or_else(|| world.resources.labor_rules().wander_radius.map(i32::from), |r| [1, r]);
+    let home = if dance.is_some() { start } else { c.home_cell };
     let offset = home - start;
     let near_home = offset.abs().max_element() <= max && world.topology.are_connected(start, home);
     let origin = if near_home { home } else { start };
@@ -1321,6 +1390,10 @@ pub(crate) fn interrupt_citizen_task(world: &mut GameWorld, c_idx: usize, backof
     let cid = world.citizens[c_idx].id;
     match world.citizens[c_idx].task {
         CitizenTask::ModWork { slot, activity, .. } => activity.release(world, c_idx, slot),
+        CitizenTask::Planter(work) => work.release(world, cid),
+        CitizenTask::Activity(work) => work.release(world, cid),
+        CitizenTask::Alter(work) => work.release(world, cid),
+        CitizenTask::Fertilize(work) => work.release(world, cid),
         CitizenTask::ConsumeNeed(work) => work.release(world, cid),
         CitizenTask::PatrolDuty { .. } | CitizenTask::Idle => world.release_patrol(c_idx, false),
         CitizenTask::Panic { .. } => {
@@ -1436,8 +1509,10 @@ pub(crate) fn collect_adjacent_cells_for_node(terrain: &VoxelWorld, node: &Harve
     if terrain.fixture_support_at(node.cell) { return Vec::new(); }
     let mut cells = Vec::new();
     let Some((mn, mx)) = node.collision_bounds() else {
-        // 丝绸草无碰撞盒，可直接站在原地或四周
-        return adjacent_or_self_cells(terrain, node.cell);
+        //水下采集点从水面旁的岸边收取，陆生植株可直接站在原地或四周。
+        let mut cell = node.cell;
+        while terrain.get(cell.x, cell.y, cell.z).is_water() { cell.y += 1; }
+        return adjacent_or_self_cells(terrain, cell);
     };
 
     // 扫描 [mn.x, mx.x) x [mn.z, mx.z) 外圈 4 条正交邻边

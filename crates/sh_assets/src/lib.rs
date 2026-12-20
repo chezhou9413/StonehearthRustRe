@@ -12,10 +12,13 @@ pub mod components;
 pub mod needs;
 pub mod water;
 pub mod fixtures;
+pub mod activities;
+pub mod titles;
 pub mod habitats;
 pub mod abilities;
 pub mod gameplay;
 pub mod i18n;
+pub mod map_options;
 pub mod logger;
 pub mod loading;
 use loading::{BasePack, Progress};
@@ -120,17 +123,20 @@ impl AssetDatabase {
         let locales = i18n::prepare(paths, &vfs, &registry, language)?;
         progress.stage(39, "地形配色与材质");
         let biomes = biomes::load(&vfs, &registry)?;
-        let biome_palettes = load_all_biome_palettes(&vfs, &registry, &biomes)?;
         let mut materials = MaterialRegistry::load(&vfs, &registry);
         progress.stage(43, "物品、资源与配方");
         let mut resources_raw = ResourceCatalog::load_with_materials(&vfs, &registry, &mut materials)?;
         resources_raw.native = native;
         resources_raw.biomes = biomes;
+        resources_raw.map_options = map_options::load(&vfs, &registry)?;
+        resources_raw.creatures = registry.definition(&vfs, "sh_core:creature_combat")?;
+        if resources_raw.creatures.spawn_chance.is_some_and(|m| m.iter().any(|v| !v.is_finite() || *v < 0.0)) {
+            return Err(crate::error::AssetError::Definition("遭遇概率倍率必须为有限的非负数".into()));
+        }
         resources_raw.fuels = fuel::load(&vfs, &registry, &resources_raw, &materials)?;
         resources_raw.active_mods = mod_config.versions(&discovered_mods);
         progress.stage(51, "剧情事件与建筑模板");
         resources_raw.settlement_events = settlement_events::load(&vfs, &registry)?;
-        resources_raw.encounters = encounters::load(&vfs, &registry, &resources_raw)?;
         for node in &resources_raw.settlement_events {
             if let settlement_events::EventAction::Native { handler } = &node.action
                 && !resources_raw.native.hooks(native::Point::Story).iter().any(|h| h.def.id == *handler) {
@@ -147,16 +153,28 @@ impl AssetDatabase {
         let crops = Arc::new(CropCatalog::load(&reader, &constants)?);
         resources_raw.water = water::load(&vfs, &registry, &resources_raw, &crops)?;
         resources_raw.fixtures = fixtures::load(&vfs, &registry, &resources_raw)?;
+        resources_raw.activities = activities::load(&vfs, &registry, &resources_raw)?;
+        resources_raw.titles = titles::load(&vfs, &registry)?;
+        for uri in resources_raw.activities.piles.keys() {
+            let id = resources_raw.find(uri).expect("资源堆已校验");
+            resources_raw.items[id.0 as usize].tracked_object = true;
+        }
         resources_raw.event_rules = event_rules::load(&vfs, &registry, &resources_raw, &crops, &mut mod_issues);
         progress.stage(63, "职业、战斗与世界规则");
         let vanilla = Arc::new(VanillaData::load(&vfs, &registry, &resources_raw, &crops, materials, constants, treasure)?);
+        if let Some(defs) = &crops.planters
+            && !vanilla.jobs.by_kingdom.iter().any(|jobs| jobs.get(&defs.job).is_some_and(|j| j.is_crafter))
+        {
+            return Err(error::AssetError::Definition(format!("栽培容器需要有效的制作职业 {}", defs.job)));
+        }
+        let biome_palettes = load_all_biome_palettes(&vfs, &registry, &resources_raw.biomes, &vanilla.landmarks.minerals)?;
         let brushes = BrushCatalog::load(&vfs, &registry, &vanilla.construction.rules)?;
         let mut building_templates = load_all_preset_templates(&vfs, &registry, &brushes);
         progress.stage(70, "工作、组件、技能与派工");
         resources_raw.mod_work = native::WorkPlan::compile(&resources_raw, &vanilla)?;
         vanilla::items::SiegeGizmoSpec::bind_reloads(&mut resources_raw)?;
         resources_raw.habitats = habitats::load(&vfs, &registry, &resources_raw, &vanilla)?;
-        resources_raw.components = components::load(&vfs, &registry, &resources_raw, &vanilla)?;
+        resources_raw.components = components::load(&vfs, &registry, &resources_raw, &vanilla, &crops)?;
         resources_raw.needs = needs::load(&vfs, &registry, &resources_raw)?;
         resources_raw.abilities = abilities::Catalog::load(&vfs, &registry, &resources_raw, &vanilla)?;
         vanilla::items::SiegeGizmoSpec::bind_statuses(&mut resources_raw)?;
@@ -185,6 +203,8 @@ impl AssetDatabase {
         let building = gameplay::BuildingRules::load(&vfs, &registry, &brushes, &catalog, &resources_raw)?;
         building_templates.push(building_template::starter_cabin(&brushes, &vfs, &registry, &building));
         resources_raw.vanilla = Some(Arc::clone(&vanilla));
+        resources_raw.encounters = encounters::load(&vfs, &registry, &resources_raw)?;
+        settlement_events::validate(&resources_raw, &vfs)?;
         progress.stage(77, "核对定义与联机标识");
         resources_raw.definition_stamp = registry.definition_stamp(&vfs, &resources_raw, &building, &brushes, &crops)?;
         let resources = Arc::new(resources_raw);

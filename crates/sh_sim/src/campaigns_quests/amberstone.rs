@@ -82,6 +82,18 @@ impl Progress {
 }
 
 impl GameWorld {
+    //按发起任务的城镇选择盟约，避免联机玩家共用外派条件。
+    fn clan_profile(&self, owner: u8) -> Option<&sh_assets::vanilla::amberstone::Partnership> {
+        let kingdom = self.kingdom_profile(owner)?;
+        self.resources.vanilla.as_ref()?.amberstone.partnerships.get(&kingdom.id)
+    }
+
+    //公告给出的配方数量与最终解锁清单保持一致。
+    fn clan_recipes(&self, owner: u8) -> &[String] {
+        if let Some(p) = self.clan_profile(owner) { return &p.recipes; }
+        &self.resources.vanilla.as_ref().expect("研修需要氏族定义").amberstone.shared_recipes
+    }
+
     //蔬菜要求同时满足三种材料标签，熟食和果篮不能抵用。
     pub(crate) fn is_vegetable_basket(&self, id: ResourceId) -> bool {
         self.resources.vanilla.as_ref().expect("氏族定义尚未加载")
@@ -136,7 +148,10 @@ impl GameWorld {
         if p.stage == 0 { options.push(Sighting); }
         if (1..=10).contains(&p.stage) && p.reputation <= 5 { options.push(Trade); }
         if p.stage == 1 && p.reputation >= 4 { options.push(Welcome); }
-        if p.stage >= 10 { options.extend([Relief, Heirbloom, Pursuit, Crystal]); }
+        if p.stage >= 10 {
+            options.extend([Relief, Pursuit, Crystal]);
+            if self.clan_profile(owner).is_none_or(|p| p.heirbloom) { options.push(Heirbloom); }
+        }
         if p.stage >= 20 && !self.towns[owner as usize].story.rabbit_residents_settled { options.push(Housing); }
         if p.stage >= 20 {
             let jobs = self.borrow_jobs(owner);
@@ -157,7 +172,7 @@ impl GameWorld {
             Pursuit => "14_chase_scene_intro",
             Crystal => "15_crystal_charging_intro",
             Housing => "21_residents_intro",
-            Borrow(job) => &format!("borrow_intro_{}", job.key()),
+            Borrow(job) => &format!("borrow_intro_{}", job.alias(&self.resources).rsplit(':').next().unwrap()),
             Bandages | Rescue => unreachable!(),
         };
         self.begin_clan_dialog(owner, EVT_AMBERSTONE_1, intro);
@@ -200,11 +215,11 @@ impl GameWorld {
             Sighting if self.player_kingdom(owner) == KingdomKind::Ascendancy => &rules.carrots,
             Sighting | Trade => &rules.trade,
             Heirbloom => &rules.heirbloom,
-            Relief => &rules.relief,
-            Bandages => &rules.bandages,
+            Relief => self.clan_profile(owner).map_or(&rules.relief, |p| &p.relief),
+            Bandages => self.clan_profile(owner).map_or(&rules.bandages, |p| &p.bandages),
             Crystal => return self.start_charging(owner),
             Pursuit => return self.start_pursuit(owner),
-            Rescue => &rules.rescue,
+            Rescue => self.clan_profile(owner).map_or(&rules.rescue, |p| &p.rescue),
         };
         let title = order.title.clone();
         let requirements = order.items.iter().map(|supply| {

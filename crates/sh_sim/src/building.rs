@@ -375,7 +375,10 @@ pub struct PlacedFurniture {
     pub occupant_citizen: Option<u32>,
     #[serde(default)]
     pub for_travelers: bool,
+    #[serde(default)]
+    pub priority_care: bool,
     pub locked: bool,
+    pub gate_closed: Option<bool>,
     //可破坏的门扇与结界不占用炮台和陷阱名额。
     pub door_work_units: Option<u32>,
     pub titan_ward: Option<TitanWard>,
@@ -401,8 +404,17 @@ pub struct PlacedFurniture {
     //泵和闸的开关及上次实际流量随家具一同搬迁和同步。
     #[serde(default)]
     pub water_device: crate::hydrology::DeviceState,
+    pub extensions: [u8; 6],
     //表现目录与存档和联机定义一起校验，切换时只传递索引。
     pub visual_state: Option<u16>,
+    pub pollination: Option<crate::farming::Pollination>,
+    pub planter: Option<Box<crate::planters::Planter>>,
+    pub activity: Option<Box<crate::activities::Activity>>,
+    pub sculpture: Option<u16>,
+    //充能和待拆解物品随家具同步，中断工人不会清除已投入的材料。
+    pub device_action: Option<u16>,
+    pub charge: u8,
+    pub recycling: Option<sh_assets::defs::ResourceId>,
     #[serde(default)]
     pub lamp_mode: LampMode,
     //只有带火塘组件的家具才需要工人添柴或提供围坐位置。
@@ -447,6 +459,7 @@ impl PlacedFurniture {
 
     //整栋模板和单独摆放的设施共用物品定义。
     pub(crate) fn init_storage(&mut self, catalog: &sh_assets::defs::ResourceCatalog) {
+        self.device_action = catalog.encounters.alterations.device(&self.uri).map(|(n, _)| n);
         let low = self.uri.split_once(':').map_or(self.uri.as_str(), |(_, name)| name).to_ascii_lowercase();
         if let Some(def) = catalog.find(&self.uri).map(|id| catalog.get(id)) {
             if def.meta.open_loot {
@@ -459,6 +472,9 @@ impl PlacedFurniture {
                 return;
             }
             self.is_bed = def.meta.furniture.as_ref().is_some_and(|spec| spec.is_bed);
+            self.gate_closed = catalog.activities.refits.get(&self.uri)
+                .filter(|rows| rows.iter().any(|o| o.door.is_some())).map(|_| false);
+            self.priority_care = def.meta.furniture.as_ref().is_some_and(|spec| spec.priority_care);
             self.safety_point = def.meta.furniture.as_ref().is_some_and(|spec| spec.safety_point);
             if catalog.mechanical.contains_key(&def.id) {
                 self.mechanical = Some(Box::new(crate::mechanical::Device::new(def.id)));
@@ -621,6 +637,7 @@ impl PlacedFurniture {
             owner_citizen: None,
             occupant_citizen: None,
             for_travelers: false,
+            priority_care: false,
             locked: false,
             door_work_units: None,
             titan_ward: None,
@@ -635,7 +652,16 @@ impl PlacedFurniture {
             last_load: None,
             stall_cooldown_hours: 0.0,
             water_device: Default::default(),
+            extensions: [0; 6],
+            gate_closed: None,
             visual_state: None,
+            pollination: None,
+            planter: None,
+            activity: None,
+            sculpture: None,
+            device_action: None,
+            charge: 0,
+            recycling: None,
             lamp_mode: LampMode::None,
             fire: crate::firepit::FireState::None,
             is_bed: false,

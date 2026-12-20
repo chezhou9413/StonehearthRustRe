@@ -181,6 +181,7 @@ pub struct BiomePalette {
     pub silver_ore: [u8; 3],
     pub gold_ore: [u8; 3],
     pub coal: [u8; 3],
+    pub minerals: Vec<[u8; 3]>,
     pub soil_light: [u8; 3],
     pub soil_dark: [u8; 3],
     pub dirt: [u8; 3],
@@ -232,10 +233,11 @@ struct RawBiomeGen {
 }
 
 //各群系按自己的地形定义加载四季色板。
-pub fn load_all_biome_palettes(vfs: &ModVfs, registry: &ModRegistry, biomes: &[crate::biomes::Biome]) -> Result<AllBiomePalettes> {
+pub fn load_all_biome_palettes(vfs: &ModVfs, registry: &ModRegistry, biomes: &[crate::biomes::Biome],
+    minerals: &[crate::vanilla::landmarks::Mineral]) -> Result<AllBiomePalettes> {
     let mut by_biome = HashMap::new();
     for biome in biomes {
-        let sp = load_biome_palettes(vfs, registry, biome.kind, &biome.generation)?;
+        let sp = load_biome_palettes(vfs, registry, biome.kind, &biome.generation, minerals)?;
         by_biome.insert(biome.kind, sp);
     }
     Ok(AllBiomePalettes { by_biome })
@@ -246,6 +248,7 @@ fn load_biome_palettes(
     registry: &ModRegistry,
     biome: BiomeKind,
     uri: &str,
+    minerals: &[crate::vanilla::landmarks::Mineral],
 ) -> Result<SeasonalPalettes> {
     let doc = registry.load_merged_json(vfs, uri)?;
     let raw: RawBiomeGen = serde_json::from_value(doc).map_err(|source| AssetError::Json {
@@ -282,6 +285,10 @@ fn load_biome_palettes(
             silver_ore: pick("silver_ore")?,
             gold_ore: pick("gold_ore")?,
             coal: pick("coal")?,
+            minerals: minerals.iter().map(|ore| match map.get(&ore.tag) {
+                Some(color) => parse_hex_rgb(color),
+                None => Ok(ore.color),
+            }).collect::<Result<_>>()?,
             soil_light: pick("soil_light")?,
             soil_dark: pick("soil_dark")?,
             dirt: pick("dirt")?,
@@ -292,8 +299,8 @@ fn load_biome_palettes(
             grass_hills: pick("grass_hills")?,
             grass_hills_edge_1: pick("grass_hills_edge_1")?,
             grass_hills_edge_2: pick("grass_hills_edge_2")?,
-            water_shallow,
-            water_deep,
+            water_shallow: map.get("water_shallow").map(|s| parse_hex_rgb(s)).transpose()?.unwrap_or(water_shallow),
+            water_deep: map.get("water_deep").map(|s| parse_hex_rgb(s)).transpose()?.unwrap_or(water_deep),
         };
         palettes.insert(season, palette);
     }

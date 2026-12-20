@@ -3,6 +3,7 @@ mod occupants;
 mod orders;
 mod placement;
 mod requirements;
+mod extensions;
 mod relocation;
 mod restock;
 mod slots;
@@ -67,13 +68,14 @@ impl GameWorld {
         let pos = furniture.pos;
         //随建筑栽下的树苗从实际交付起作为植株管理，不再额外保留一件家具。
         if let Some(species) = self.resources.find(&furniture.uri).and_then(|rid| self.sapling_species(rid)) {
-            self.plant_sapling(furniture.owner, species, furniture.cell, furniture.yaw);
+            self.plant_sapling(furniture.owner, species, furniture.cell, furniture.yaw, furniture.quality);
             self.ledger.mark_dirty();
         } else {
             furniture.sync_occupancy(&mut self.terrain, &self.resources, true);
             self.workshop_installed(furniture.owner, &furniture.uri);
             self.furniture.push(furniture);
             self.cabinet_opened(self.furniture.len() - 1);
+            self.start_automatic_alteration(self.furniture.len() - 1);
             self.spatial.layout.furniture += 1;
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);

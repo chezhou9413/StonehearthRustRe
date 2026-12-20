@@ -42,7 +42,7 @@ pub struct ChoiceCard {
     pub name: String,
     pub description: String,
     pub icon: String,
-    sort_order: i64,
+    pub(super) sort_order: i64,
 }
 
 //炉火邀请由游戏内日期、城镇净值和复查周期共同决定。
@@ -96,6 +96,7 @@ pub enum Population { Count(u32), All(String) }
 pub enum TrialNeed {
     Happiness { min_value: u8, min_citizens: Population },
     GiveMaterial { material: String, count: u32, keep_items: bool },
+    StockGroup { material: String, label: String, count: u32, #[serde(skip_deserializing)] items: Vec<crate::defs::ResourceId> },
     GiveItem { uri: String, count: u32, keep_items: bool },
     Gold { subtype: GoldGoal, count: u32 },
     HaveItemQuality { quality: u8, count: u32 },
@@ -166,7 +167,7 @@ pub(super) fn load(gm: &MonstersAndGmCatalog, ecology: &EcologyCatalog, reader: 
     let ending = gm.campaigns.iter().find_map(|c| c.encounter("ending_celebration"))
         .ok_or_else(|| AssetError::Definition("泰坦战役缺少结束庆典".into()))?;
     let victory = guests.read(reader, &ending["town_upgrade_info"])?;
-    Ok((trials, guests.finish(victory)))
+    Ok((trials, guests.finish(reader, victory)?))
 }
 
 //建城时先抽取并展示物资，炉火预告的物资则随最后一页直接发放。

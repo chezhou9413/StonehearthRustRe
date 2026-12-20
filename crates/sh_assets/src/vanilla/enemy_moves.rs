@@ -82,11 +82,15 @@ pub struct EnemyWeapon {
 //直接从怪物模板的装备引用编译，服务器与单机使用相同数据。
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct EnemyMoves {
+    pub conditions: super::medicine::Strikes,
     pub rig_table: Option<String>,
     pub hit_stun: Option<JobClip>,
     pub radius: f32,
     pub sight: Option<f32>,
     pub infection_chance: f32,
+    pub infection_resistable: bool,
+    pub species: Option<String>,
+    pub siege_object: bool,
     weapons: Vec<EnemyWeapon>,
     shields: Vec<Attachment>,
     armor_choices: Vec<Vec<f32>>,
@@ -157,6 +161,9 @@ impl EnemyMoves {
         out.radius = rig.as_ref().map_or(0.5, |r| r.radius);
         out.sight = rig.as_ref().map(|r| r.sight);
         out.infection_chance = rig.as_ref().map_or(0.0, |r| r.infection_chance);
+        out.infection_resistable = rig.as_ref().is_some_and(|r| r.resistable);
+        out.species = rig.as_ref().and_then(|r| r.species.clone());
+        out.siege_object = rig.as_ref().is_some_and(|r| r.siege_object);
         if let Some(rig) = &rig { out.hit_stun = rig.hit_stun(vfs, registry)?; }
         out.rig_table = rig.map(|r| r.table);
         Ok(out)
@@ -193,6 +200,14 @@ impl EnemyMoves {
     //模型缓存按模板收集可能用到的全部远程剪辑。
     pub fn shots(&self) -> impl Iterator<Item = &EnemyShot> {
         self.weapons.iter().filter_map(|w| w.ranged.as_ref()).flat_map(|w| &w.actions)
+    }
+
+    //敌军法术和弓弩可以声明仅用于战斗的投射物，不需要登记成库存物品。
+    pub fn projectiles(&self) -> impl Iterator<Item = (super::jobs::ProjectileKind, &str)> {
+        self.weapons.iter().filter_map(|w| {
+            let ranged = w.ranged.as_ref()?;
+            Some((ranged.flight.kind, ranged.projectile.as_deref()?))
+        })
     }
 
     //同一模板里的不同主手可以有各自的臂展和基础伤害。

@@ -5,7 +5,7 @@ use crate::embark::GameModeKind;
 use crate::{BulletinKind, CitizenRace, GameWorld, GearSlot};
 use sh_assets::vanilla::raids::AmbientRaids;
 
-mod formation;
+pub(crate) mod formation;
 pub(crate) mod forest;
 
 //活跃队伍与下一波生成器各自推进，允许多个城镇同时遇袭。

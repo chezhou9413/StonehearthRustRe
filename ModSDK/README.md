@@ -2,6 +2,8 @@
 
 本手册面向 Windows x64 模组开发者。核心玩法包位于 `assets/core`，扩展放在 `mods/<命名空间>`。引擎先加载原版资源包 `stonehearth` 和核心玩法包 `sh_core`，再按依赖关系和玩家设置加载扩展。
 
+模组清单的 `info.version` 可填写版本字符串（如 `"0.1.0"`）或整数。模组管理器、存档与联机校验共用这个值，发布时请与下载包的版本号保持一致。
+
 ## 枪手示例
 
 1. 主菜单打开「模组管理」，点击「生成枪手示例」。如果 `mods/gunner` 已存在，生成器会拒绝覆盖。
@@ -33,7 +35,7 @@
 
 ## 模拟与交互接口
 
-当前接口等级为 3，入口仍为 `sh_mod_bind_v1`。使用多配方动力设备的 DLL 应声明 `native.min_api = 3`。纯数据包无需 DLL。存档格式和联机协议均为 6，请使用相同版本的客户端、服务端和模组新建地图。具体迁移边界和待验收场景见 [ACE 迁移清单](ACE-Roadmap.md)。
+当前接口等级为 7，入口为 `sh_mod_bind_v1`。多配方动力设备需要 `native.min_api = 3`，地图生成回调需要 4，[现场遭遇](Encounters.md#现场遭遇)、作物解锁和[伸缩水管](Water.md#伸缩水管与水闸)需要 5。[栽培容器](Planters.md)的选种指令和人工照料事件需要 6。[设施操作、称号与声望](Activities.md)需要 7。纯数据包无需 DLL。存档格式为 10，联机协议为 14。请使用相同版本的客户端、服务端和模组新建地图。具体迁移范围见 [ACE 迁移清单](ACE-Roadmap.md)。
 
 已有职业也可以兼做工匠。给职业定义补上 `crafter.recipe_list`、`stonehearth:task_groups:crafting` 和每个可制作等级的 `xp_rewards.craft_level_N`，工坊、排单和补货就会使用合并后的配方表。王国专属职业可分别提供配方表。
 
@@ -41,7 +43,7 @@
 | --- | --- |
 | 生产 | [工位燃料与批次](Fuel.md) · [机械网络、共享仓储与自动加工](Mechanical.md) |
 | 居民与小队 | [需求与饮品](Needs.md) · [装备偏好及巡逻](Patrol.md) · [地图选点](UI.md#地图选点) |
-| 生态 | [群系与生成](Biomes.md) · [动物与养殖](Animals.md) · [灌溉、水泵与闸门](Water.md) |
+| 生态 | [王国与战兽](Kingdoms.md) · [注册群系](Biomes.md) · [地图选项与生成回调](MapGeneration.md) · [动物与养殖](Animals.md) · [灌溉、水泵与闸门](Water.md) |
 | 城镇 | [商人、摊位与剧情委托](Encounters.md) · [安装条件、模型与特效](Fixtures.md) |
 
 **山谷铸造坊示例**随 SDK 放在 [examples/foundry](examples/foundry/manifest.json)，默认不参与加载。将整个目录复制到 `mods/foundry`，启用后新建世界，即可选青岩山谷。铁匠用石料制作坩埚，在锻炉用木材烧制木炭，4 级后在坩埚用铁锭和木炭炼钢。另备煤块供搬运工补充燃料。示例复用本体模型和词条，未附带 ACE 的资源或代码。
@@ -121,6 +123,26 @@
 
 基础职业可由不同王国分别覆盖，跨王国应保持同一职业的工匠与战斗类型一致。职业数由实际目录决定。职业槽、队列和等级表会随目录分配。增加职业会增加每个居民的进度存储。已有任务组可以复用。在 `work` 中声明职业、工位、原料、产物、工时和结算入口。引擎会寻找货源，逐件取料、送达并执行工作。更换底层寻路算法或自行编排任意 AI 步骤仍需源码扩展。
 
+## 工坊动作
+
+职业的 `crafter.work_effect` 指定默认动作，配方的 `work_effect` 可单独覆盖。支持人形效果短名、清单别名和带包名的路径。例如，在配方中写 `"work_effect": "my_pack:effects:stir"`，在清单 `aliases` 下将 `"effects:stir"` 指向 `"file(data/rigs/entities/humans/effects/stir.json)"`。效果文件可写成以下形式。
+
+```json
+{
+  "tracks": {
+    "animation": {"type": "animation_effect", "animation": "stir.json", "loop": true, "speed": 1.2},
+    "spoon": {"type": "attach_item_effect", "item_in_slot": "mainhand", "bone": "mainHand"},
+    "bowl": {"type": "attach_item_effect", "item": "my_pack:tools:bowl", "bone": "offHand"},
+    "sound": {"type": "sound_effect", "track": "my_pack:sounds:stir", "start_time": 250},
+    "steam": {"type": "cubemitter", "bone": "carry", "cubemitter": "/my_pack/data/horde/particles/steam.cubemitter.json", "loop": true}
+  }
+}
+```
+
+人形动画文件放在与 `effects` 同级的 `animations/male` 和 `animations/female` 目录。裸文件名先在该骨架下查找，再使用本体人形目录及其模组覆盖。也可以在 `animation` 填完整路径或别名，让两种体型共用剪辑。非人形骨架沿用其职业动作。动作速度只控制画面和同步声轨，配方工时由制作规则结算。
+
+道具可以用 `item` 指定带有默认模型的实体，或用 `item_in_slot` 选取 `mainhand`、`offhand`。道具的 `start_time` 和 `end_time` 为单次循环内的毫秒数，结束时间为零时显示到本轮结束。声效的 `track` 可引用单个音频别名，也支持带 `items` 的 `one_of`。粒子按 `bone` 跟随工作动作。中断或换单时会解除旧道具和粒子。
+
 ## 让工位自行加工
 
 晾晒、发酵和熟成可以直接使用普通工坊配方。在原有配方内指定固定设备 `workshop`，并添加 `unattended_times`。下面的片段演示一张需要两段晾晒的配方。
@@ -137,7 +159,11 @@
 
 工匠放齐原料后即可离开。每批独占原工位，保留已预约的燃料，其他空工位仍可并行接单。等待过程随游戏时钟推进，读档沿用本批已确定的到期时刻。工坊暂停时设备仍按时加工，恢复派工后由符合等级要求的同职业工匠收尾。
 
-正常等待期间，已投入的食材暂停腐坏。中途取消或撤走设备会解除工位占用，按原到期日退还食材。完成等待后，食材恢复剩余保鲜时间。工匠收尾时按普通工单结算原料、燃料、产出、经验和 `craft_batch_completed`。分段等待和换人接手均不会额外触发完工事件。
+每段在开始时抽取一次时长，结束后自动进入下一段。可将某段的字符串换成对象。例如 `{"evolve_time":"2d+6h","seasons":{"winter":{"evolve_time_multiplier":1.5}},"cold":{"evolve_time_multiplier":1.2}}`。还可在 `biomes` 中以群系 URI 为键指定相同格式的倍率。季节、群系和寒冷天气的时长倍率相乘，未声明的倍率为 1。天气使用游戏已有的寒冷判定，适用于降雪、晴雪和暴风雪。环境变化只折算剩余工作量。
+
+食材从投料完成到实际收尾期间封存。中途取消或撤走设备会解除工位占用，按原到期日退还食材。工匠优先接手已到期的批次，按普通工单结算原料、燃料、产出、经验和 `craft_batch_completed`。分段等待和换人接手均不会额外触发完工事件。
+
+每行 `produces` 可用 `count` 和 `max_count` 指定含上下限的产量范围。例如 `{"item":"my_pack:tea","count":5,"max_count":7}` 每批交付 5 至 7 份。排产按保底数量计算，收尾时抽取一次实际数量，再应用产量补丁。
 
 ## 日志与诊断
 

@@ -1,11 +1,19 @@
 use std::collections::BTreeMap;
 mod lifecycle;
+mod market;
+mod history;
+pub use history::{TradeArtisan, TradeTown};
+mod preferences;
+pub use preferences::{MarketChoice, MarketNotice, MarketPreferences, MarketPriority};
 mod merchant;
 mod pricing;
 pub(crate) use pricing::{affordable_quantity, decode_sale_key};
 mod returning;
 mod schedule;
 mod stock;
+mod assortment;
+mod displays;
+pub(crate) use displays::StallDisplay;
 pub(crate) use schedule::Caravans;
 
 use crate::ecology::TraderVisit;
@@ -16,6 +24,8 @@ use crate::ResourceId;
 
 //按品种与品质分别合并已入库的完整物品。
 pub struct SaleOffer<'a> {
+    pub wanted_left: u32,
+    pub price_percent: u16,
     pub key: &'a str,
     pub name: &'a str,
     pub quality: ItemQuality,
@@ -145,12 +155,14 @@ impl GameWorld {
         counts
             .into_iter()
             .filter_map(|((key, quality), available)| {
-                let unit_price = self.sale_price(trader, key, quality)?;
+                let (unit_price, wanted_left, price_percent) = self.sale_price(trader, key, quality)?;
                 let name = self
                     .resources
                     .find(key)
                     .map_or(key, |id| self.resources.get(id).display_name.as_str());
                 Some(SaleOffer {
+                    wanted_left,
+                    price_percent,
                     key,
                     name,
                     quality,
@@ -238,13 +250,12 @@ impl GameWorld {
             trader.shopkeeper_gold += limit * price;
             (gold - limit * price, limit)
         } else {
-            let price = self.sale_price(trader, key, quality)?;
-            let limit = affordable_quantity(count, price, cash, gold);
+            let (limit, _, _) = self.shop_sale_quote(trader, key, quality, count);
             if limit == 0 { return None; }
             let sold = self.withdraw_sale_stock(owner, key, quality, limit, false);
             if sold == 0 { return None; }
-            self.traders[ti].shopkeeper_gold -= sold * price;
-            (gold + sold * price, sold)
+            let paid = self.settle_sale(ti, key, quality, sold);
+            (gold + paid, sold)
         };
         self.set_player_gold(owner, balance);
         self.record_town_trade(owner, buy, gold.abs_diff(balance));

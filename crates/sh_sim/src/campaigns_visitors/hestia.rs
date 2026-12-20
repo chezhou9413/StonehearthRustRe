@@ -46,8 +46,8 @@ impl HestiaVisit {
     //按实体定义返回骨架模型与缩放，不把来客加入可派工居民。
     pub(super) fn actors<'a>(&'a self, rules: &'a Rules) -> impl Iterator<Item = (u32, VisitorPose<'a>)> {
         self.trio.iter().zip(&rules.friends).map(|(g, def)| (g.id, VisitorPose {
-            qb: &def.model, position: g.pos, scale: def.scale, yaw: Some(g.yaw),
-            moving: !g.path.is_empty(), gesturing: g.gesturing, celebration: None, time: g.time,
+            qb: &def.model, position: g.pos, scale: def.scale, yaw: Some(g.yaw), outfit: None,
+            moving: !g.path.is_empty(), gesturing: g.gesturing, action: None, celebration: None, time: g.time,
         }))
     }
 

@@ -12,7 +12,7 @@ pub(crate) struct TownLetter {
     scene: String,
     page: String,
     portrait_offset: i32,
-    gifts: Vec<(String, usize)>,
+    gifts: Vec<crate::treasure::Gift>,
     gold: u32,
 }
 
@@ -33,7 +33,7 @@ impl BulletinItem {
     }
 
     //各城镇的赠礼共用逐行显现和物品图标。
-    pub fn letter_gifts<'a>(&'a self, world: &'a GameWorld) -> &'a [(String, usize)] {
+    pub fn letter_gifts<'a>(&'a self, world: &'a GameWorld) -> &'a [crate::treasure::Gift] {
         if let Some(gifts) = self.forest_gifts() { return gifts; }
         match &self.town_letter {
             Some(l) => &l.gifts,
@@ -119,13 +119,13 @@ impl GameWorld {
     }
 
     //把本城的战役赠礼送到自己的营地，金币直接入账。
-    pub(crate) fn give_town_gifts(&mut self, owner: u8, gifts: &[(String, usize)], gold: u32) {
+    pub(crate) fn give_town_gifts(&mut self, owner: u8, gifts: &[crate::treasure::Gift], gold: u32) {
         let data = self.resources.vanilla.as_ref().unwrap();
         let mut lots = Vec::new();
-        for (key, count) in gifts {
+        for (key, count, quality) in gifts {
             if key == &data.treasure.currency { continue; }
             if let Some(id) = self.resources.find(key) {
-                lots.push((id, *count, crate::storage::ItemQuality::Normal));
+                lots.push((id, *count, *quality));
             } else {
                 log::error!("城镇 {owner} 的来信赠礼缺少物品 {key}");
             }

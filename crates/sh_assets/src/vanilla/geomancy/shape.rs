@@ -96,17 +96,21 @@ impl TerrainShape {
             Geomancy::Landmark { brush, mask, scale, translation, rotation } => {
                 let read = |path: &str| read_brush(data, path, *scale, *translation, *rotation);
                 let mask = mask.as_deref().map(read).transpose()?;
-                for (pos, rgb) in read(brush)? {
+                let palette = data.palettes.get(brush);
+                let lookup = |c: &[u8; 3]| palette.and_then(|p| p.get(c)).copied()
+                    .or_else(|| (!data.local_colors.contains(c)).then_some(*c));
+                for (pos, source) in read(brush)? {
+                    let rgb = lookup(&source);
                     let p = IVec3::from_array(pos);
-                    let layer = if let Some(entity) = data.entities.get(&rgb) {
+                    let layer = if let Some(rgb) = rgb && let Some(entity) = data.entities.get(&rgb) {
                         markers.push((p, rgb));
                         (entity.tag, None)
-                    } else if let Some(tag) = data.terrain_tags.get(&rgb) {
+                    } else if let Some(tag) = rgb.and_then(|c| data.terrain_tags.get(&c)) {
                         (tag.as_str(), None)
                     } else {
                         let tag = mask.as_ref().and_then(|m| m.get(&pos))
-                            .and_then(|color| data.terrain_tags.get(color)).map_or("dirt", String::as_str);
-                        (tag, Some(rgb))
+                            .and_then(lookup).and_then(|color| data.terrain_tags.get(&color)).map_or("dirt", String::as_str);
+                        (tag, Some(source))
                     };
                     groups.entry(layer).or_default().push(p);
                 }
@@ -120,6 +124,13 @@ impl TerrainShape {
 
 //目录构建前只解码一次。地面以下的格子会改造地形，预览选址时只检查地面以上的空间。
 pub(crate) fn compile_shapes(resources: &mut ResourceCatalog, data: &Landmarks) -> Result<()> {
+    for node in &mut resources.settlement_events {
+        if let crate::settlement_events::EventAction::Outpost { landmark: Some(spec), .. } = &mut node.action {
+            let effect = Geomancy::Landmark { brush: spec.brush.clone(), mask: spec.mask.clone(),
+                translation: spec.translation.into(), scale: 1.0, rotation: 0 };
+            spec.shape = Some(Arc::new(TerrainShape::compile(&effect, data)?));
+        }
+    }
     for item in &mut resources.items {
         let meta = &mut item.meta;
         let Some(effect @ (Geomancy::Block { .. } | Geomancy::Landmark { .. })) = &meta.geomancy else { continue };

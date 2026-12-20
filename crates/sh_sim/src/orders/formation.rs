@@ -55,7 +55,7 @@ impl GameWorld {
         let (owner, id) = (self.citizens[i].owner, self.citizens[i].id);
         let party = &self.town(owner).parties[index as usize];
         let Some(flag) = party.order.target_pos() else { return };
-        let goal = if party.target_id.is_some() { flag } else {
+        let goal = if party.target_id.is_some() || matches!(party.order, PartyOrder::Siege { .. }) { flag } else {
             let spacing = self.resources.vanilla.as_ref().expect("编队需要战斗规则").constants.battle.formation_spacing;
             formation_point(&self.terrain, flag, offset(rank, count), spacing)
         };

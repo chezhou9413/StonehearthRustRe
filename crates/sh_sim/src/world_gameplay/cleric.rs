@@ -114,11 +114,15 @@ impl GameWorld {
                 let aura = self.job_benefits(c).battle.aura;
                 (None, None, pulse(&mut self.citizens[i].courage_pulse, aura, hours))
             } else {
-                let perks = self.job_benefits(c).cleric;
+                let perks = self.cleric_perks(c);
                 let state = &mut self.citizens[i].cleric;
                 state.cooldown = (state.cooldown - dt).max(0.0);
                 (pulse(&mut state.healing, perks.healing, hours), pulse(&mut state.strength, perks.strength, hours), None)
             };
+            if let Some(aura) = strength.filter(|a| a.target_enemies) {
+                self.apply_weakening_aura(i, aura);
+            }
+            let strength = strength.filter(|a| !a.target_enemies);
             let radius_sq = [healing, strength, courage].into_iter().flatten().map(|a| a.radius_sq).reduce(f32::max);
             if let Some(radius) = radius_sq {
                 query(self, i, radius.sqrt(), &mut nearby);
@@ -134,6 +138,18 @@ impl GameWorld {
             let sight = self.resources.vanilla.as_ref().expect("牧师需要治疗规则").constants.healing.sight_sq.sqrt();
             query(self, i, sight, &mut nearby);
             self.choose_cleric_visit(i, &nearby);
+        }
+    }
+
+    //光环早于本步战斗索引更新，脉冲到期时只检查当前仍在交战的敌军。
+    fn apply_weakening_aura(&mut self, i: usize, aura: JobAura) {
+        let caster = &self.citizens[i];
+        let jobs = &self.resources.vanilla.as_ref().unwrap().jobs;
+        for j in 0..self.hostiles.len() {
+            let m = &self.hostiles[j];
+            if m.hp <= 0.0 || self.hostile_at_truce(m)
+                || caster.pos.distance_squared(glam::Vec3::from_array(m.pos)) > aura.radius_sq { continue; }
+            self.hostiles[j].buffs.weaken(caster.id, aura, jobs);
         }
     }
 
@@ -158,7 +174,12 @@ impl GameWorld {
             }
             if let Some(aura) = strength.filter(within) {
                 let kind = if aura.upgraded { BuffKind::ClericMajorMuscleAura } else { BuffKind::ClericMinorMuscleAura };
-                target.buffs.apply_attribute(kind, aura.duration * SIM_SECONDS_PER_HOUR, source, aura.amount);
+                if !aura.unique || aura.upgraded || !target.buffs.has(BuffKind::ClericMajorMuscleAura) {
+                    if aura.unique && aura.upgraded {
+                        target.buffs.active.retain(|b| b.kind != BuffKind::ClericMinorMuscleAura);
+                    }
+                    target.buffs.apply_attribute(kind, aura.duration * SIM_SECONDS_PER_HOUR, source, aura.amount);
+                }
             }
             if let Some(aura) = healing.filter(within) {
                 //首次施加时回血，重复施加不续期。脉冲仍取决于目标是否带有效果。
@@ -170,7 +191,7 @@ impl GameWorld {
                 if target.hp >= target.max_hp { continue; }
                 target.buffs.apply(kind, aura.duration * SIM_SECONDS_PER_HOUR, source);
                 let previous = target.hp;
-                target.hp = (previous + aura.amount).min(target.max_hp);
+                target.hp = (previous + aura.amount * target.healing_received(&self.resources, &self.mod_state)).min(target.max_hp);
                 self.events.push(SimEvent::ClericHealed {
                     owner: target.owner, citizen_id: target.id, pos: target.pos, aura: true, amount: target.hp - previous,
                 });
@@ -187,7 +208,7 @@ impl GameWorld {
         let p = &mut self.citizens[j];
         let target = p.id;
         let owner = p.owner;
-        let restored = (p.hp + amount).min(p.max_hp);
+        let restored = (p.hp + amount * p.healing_received(&self.resources, &self.mod_state)).min(p.max_hp);
         if restored <= p.hp { return; }
         let amount = restored - p.hp;
         p.hp = restored;

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use sh_assets::{AssetDatabase, AssetPaths};
 use sh_net::HostNetworkServer;
 use sh_mods::ModRuntime;
-use sh_sim::{DEFAULT_SERVER_PORT, EmbarkConfig, GameWorld};
+use sh_sim::{DEFAULT_SERVER_PORT, EmbarkConfig, GameModeKind, GameWorld};
 
 // 无头独立联机服务器（零 GPU/音频/窗口依赖，固定 20Hz 权威模拟 + 10Hz 压缩增量广播）
 fn main() -> Result<(), String> {
@@ -20,9 +20,13 @@ fn serve(root: PathBuf) -> Result<(), String> {
     let mut port = DEFAULT_SERVER_PORT;
     let mut max_players: u8 = 8;
     let mut seed: u32 = 20260401;
-    let mut biome = "temperate";
+    let mut biome = None;
+    let mut kingdom = None;
+    let mut difficulty = GameModeKind::Normal;
+    let mut map_options = sh_assets::map_options::MapSettings::new();
     let mut room_name = "石炉独立联机服务器".to_string();
     let mut anarchy = false;
+    let mut market_history = false;
 
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let cli = AssetPaths::take_game_assets_arg(&mut args).map_err(|e| e.to_string())?;
@@ -42,7 +46,26 @@ fn serve(root: PathBuf) -> Result<(), String> {
                 i += 2;
             }
             "--biome" if i + 1 < args.len() => {
-                biome = &args[i + 1];
+                biome = Some(args[i + 1].as_str());
+                i += 2;
+            }
+            "--kingdom" => {
+                kingdom = Some(args.get(i + 1).ok_or("--kingdom 需要王国完整标识")?);
+                i += 2;
+            }
+            "--difficulty" => {
+                difficulty = match args.get(i + 1).map(String::as_str) {
+                    Some("peaceful") => GameModeKind::Peaceful,
+                    Some("normal") => GameModeKind::Normal,
+                    Some("hard") => GameModeKind::Hard,
+                    _ => return Err("--difficulty 需要指定 peaceful、normal 或 hard".into()),
+                };
+                i += 2;
+            }
+            "--map-option" => {
+                let (key, value) = args.get(i + 1).and_then(|s| s.split_once('='))
+                    .ok_or("--map-option 需要提供 命名空间:选项=整数")?;
+                map_options.insert(key.to_owned(), value.parse().map_err(|_| format!("地图选项 {key} 需要非负整数"))?);
                 i += 2;
             }
             "--room" if i + 1 < args.len() => {
@@ -51,6 +74,10 @@ fn serve(root: PathBuf) -> Result<(), String> {
             }
             "--anarchy" => {
                 anarchy = true;
+                i += 1;
+            }
+            "--market-history" => {
+                market_history = true;
                 i += 1;
             }
             _ => i += 1,
@@ -62,9 +89,19 @@ fn serve(root: PathBuf) -> Result<(), String> {
     let assets = AssetDatabase::open(&paths, "zh-CN").map_err(|e| e.to_string())?;
 
     let mut cfg = EmbarkConfig::new(seed, 7);
-    cfg.biome = assets.resources.biomes.iter()
-        .find(|b| b.id == biome || b.kind.slot < 3 && b.kind.key().eq_ignore_ascii_case(biome))
-        .ok_or_else(|| format!("未知群系 {biome}"))?.kind;
+    if let Some(id) = kingdom {
+        let slot = assets.vanilla.ecology.kingdoms.iter().map(|k| &k.kingdom_uri)
+            .chain(assets.vanilla.kingdoms.iter().map(|k| &k.id))
+            .position(|key| key == id).ok_or_else(|| format!("未知王国 {id}"))?;
+        cfg.select_kingdom(slot, &assets.vanilla, false);
+    }
+    cfg.game_mode = difficulty;
+    cfg.map_options = map_options;
+    if let Some(biome) = biome {
+        cfg.biome = assets.resources.biomes.iter()
+            .find(|b| b.id == biome || b.kind.slot < 3 && b.kind.key().eq_ignore_ascii_case(biome))
+            .ok_or_else(|| format!("未知群系 {biome}"))?.kind;
+    }
     cfg.starting_season = assets.vanilla.ecology.biome(cfg.biome).default_starting_season;
     cfg.town_name = room_name.clone();
     let mut world = GameWorld::new_from_embark(
@@ -72,37 +109,25 @@ fn serve(root: PathBuf) -> Result<(), String> {
         assets.resources.clone(),
         assets.crops.clone(),
         |pct, stage| log::info!("[sh_server] 世界初始化 {:3.0}% - {stage}", pct * 100.0),
-    );
+    )?;
     world.mp_settings.allow_remote_connections = true;
     world.mp_settings.max_players = max_players;
     world.mp_settings.game_speed_anarchy = anarchy;
     world.mp_settings.server_port = port;
     world.mp_settings.room_name = room_name.clone();
 
-    // 独立服务器启动时自动在地图中心附近搜索安全陆地完成房主落营并解除暂停，避免永久冻结
-    let (cx0, cz0) = (world.terrain.size_x() / 2, world.terrain.size_z() / 2);
-    let mut camp_cell = None;
-    'find_center: for r in 0..=48i32 {
-        for dz in -r..=r {
-            for dx in -r..=r {
-                if dx.abs().max(dz.abs()) != r { continue; }
-                let x = (cx0 + dx).clamp(24, world.terrain.size_x() - 25);
-                let z = (cz0 + dz).clamp(24, world.terrain.size_z() - 25);
-                if let Some(sy) = world.terrain.surface_y(x, z)
-                    && sy > world.terrain.water_level + 1
-                    && world.camp_hearth_cell(glam::IVec3::new(x, sy + 1, z), 0).is_ok()
-                {
-                    camp_cell = Some(glam::IVec3::new(x, sy + 1, z));
-                    break 'find_center;
-                }
-            }
-        }
-    }
-    world.finalize_camp_placement(camp_cell.ok_or("地图中心没有能安置旗帜和炉火的陆地")?, 0, 0);
+    //独立服务端自动在可用陆地落营并解除暂停。
+    let camp_cell = world.initial_camp_cell()?;
+    world.finalize_camp_placement(camp_cell, 0, 0);
     if !world.is_camp_placed { return Err("房主落营失败，请检查初始物资包".into()); }
 
     let mut scripts = ModRuntime::load(&assets);
     scripts.fire_world_init(&mut world);
+    if market_history {
+        world.apply_player_command(0, sh_sim::PlayerCommand::SetMarketPreference {
+            choice: sh_sim::shop::MarketChoice::History(true),
+        });
+    }
 
     let mut net = HostNetworkServer::bind(port).expect("启动独立服务器监听失败");
     log::info!(
@@ -119,6 +144,7 @@ fn serve(root: PathBuf) -> Result<(), String> {
     loop {
         let frame_start = Instant::now();
         net.poll_commands(&mut world);
+        if market_history { world.service_market_history(&paths.root); }
         scripts.advance(&mut world, sh_sim::calendar::FIXED_TICK_DT, |_| {});
         net.broadcast(&mut world, sh_sim::calendar::FIXED_TICK_DT);
         world.events.clear();

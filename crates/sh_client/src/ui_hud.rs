@@ -2,9 +2,15 @@ mod activity;
 mod arrows;
 mod animals;
 mod beds;
+mod devices;
+use sh_assets::encounters::devices::Device;
 mod engineer;
 mod field;
+mod guide;
 mod meal;
+mod planters;
+mod activities;
+mod extensions;
 pub(crate) mod care;
 pub(crate) mod item;
 pub(crate) mod skin;
@@ -57,6 +63,7 @@ pub fn draw_original_unit_frame(
     let mut production = None;
     let mut service = None;
     let mut replacement_recipe = None;
+    let mut book = None;
     let mut bill = None;
     let mut care_tip = None;
     let mut active_citizen = None;
@@ -74,7 +81,9 @@ pub fn draw_original_unit_frame(
                 format!("HP {:.0}/{:.0}", c.hp, c.max_hp)
             };
             let golem = c.golem_spec(world);
-            let details = if let Some(spec) = golem {
+            let details = if let Some((eaten, target)) = world.child_growth(c) {
+                format!("幼崽 · {hp_text} · 成长 {eaten:.0}/{target:.0} · 饱食 {:.0}%", c.food_percent(world.resources.meal_rules()))
+            } else if let Some(spec) = golem {
                 format!("{} · {hp_text}", spec.job.description())
             } else {
                 format!(
@@ -91,7 +100,7 @@ pub fn draw_original_unit_frame(
             }
             let buttons = if golem.is_some() { usize::from(c.owner == owner) }
                 else { usize::from(c.job.is_crafter(&world.resources)) + usize::from(care::rescue_command(c, owner).is_some())
-                    + usize::from(c.owner == owner && !c.is_incapacitated()) + usize::from(arrow_command.is_some()) + 2 };
+                    + usize::from(c.owner == owner && !world.is_child(c) && !c.is_incapacitated()) + usize::from(arrow_command.is_some()) + 2 };
             if golem.is_none() { care_tip = Some(care::describe(world, c)); }
             service = engineer::Service::worker(world, c);
             let farming = field::visible(c);
@@ -121,7 +130,7 @@ pub fn draw_original_unit_frame(
             let fixed = node.kind.harvest_products(&world.resources, world.biome).next();
             let extras = plant.map_or(&[][..], |p| p.extra_items.as_slice());
             let gold = plant.is_some_and(|p| p.extra_gold);
-            let (detail, icon) = if node.uproot && let Some(id) = whole {
+            let (mut detail, icon) = if node.uproot && let Some(id) = whole {
                 (format!("收起整株{}", world.resources.get(id).display_name), Some(tex.resource_icon(ctx, assets, id)))
             } else if !ready && next.is_some() {
                 ("生长中，尚不能采集".to_owned(), None)
@@ -155,6 +164,8 @@ pub fn draw_original_unit_frame(
                 };
                 (tip.to_owned(), tex.get_or_load_icon(ctx, assets, &format!("stonehearth/entities/corruption/{file}.png")))
             };
+            if node.pollinated_until > world.tick_count { detail.push_str(" · 已授粉"); }
+            if node.quality as u8 > 1 { detail.push_str(&format!(" · {}", node.quality.label())); }
             let status = if node.depleted && node.uproot {
                 format!("约 {:.1} 游戏小时后再生并收起", node.regrow_timer / sh_sim::calendar::SIM_SECONDS_PER_HOUR)
             } else if node.depleted && !node.clear_permanently {
@@ -188,16 +199,36 @@ pub fn draw_original_unit_frame(
                     + usize::from(node.can_clear(owner) && !node.clear_permanently && !node.uproot),
             )
         }
+        SelectedTarget::EnemyCampPiece(id, part) => {
+            let Some(camp) = world.camp_scenery().find(|c| c.id == id && c.attackable_piece(&assets.vanilla, part)) else {
+                return;
+            };
+            let piece = &camp.props[part];
+            (
+                format!("{} · 建筑 {}", camp.name, part + 1),
+                format!("耐久 {:.0}/{:.0} · 可见守军 {} 名", piece.hp, piece.max_hp, world.visible_camp_guards(id)),
+                "选中战士或小队后右键攻击，Shift + 右键清剿整座营地".to_owned(),
+                tex.subject_icon(ctx, assets, &piece.qb_path),
+                0,
+            )
+        }
         SelectedTarget::Hostile(id) => {
             let Some(m) = world.hostiles.iter().find(|h| h.id == id && h.hp > 0.0 && world.hostile_in_view(h)) else {
                 return;
             };
-            let camp_info = m
+            let mut camp_info = m
                 .camp_id
                 .and_then(|cid| world.known_enemy_camps().find(|c| c.id == cid))
                 .map(|c| format!("所属营地：{}", c.name))
                 .or_else(|| world.campaigns.titan.tentacles.iter().find(|t| t.unit == id).map(|t| t.objective(world)))
                 .unwrap_or_else(|| "游荡敌对生物".to_owned());
+            if let Some(climate) = m.climate_modifiers() {
+                camp_info.push_str(match climate.rank.cmp(&0) {
+                    std::cmp::Ordering::Less => " · 受寒",
+                    std::cmp::Ordering::Greater => " · 受热",
+                    std::cmp::Ordering::Equal => " · 淋湿",
+                });
+            }
             (
                 format!("{}{}", m.custom_name.clone().unwrap_or_else(|| m.kind.localized_label()),
                     if m.kind.is_boss() { " [首领]" } else { "" }),
@@ -210,7 +241,7 @@ pub fn draw_original_unit_frame(
                     world.hostile_menace(m)
                 ),
                 if m.hit_stunned() { format!("硬直 {:.1} 秒 · {camp_info}", m.attack_anim_timer) } else { camp_info },
-                tex.subject_icon(ctx, assets, m.kind.qb_path_for_biome(world.biome)),
+                tex.subject_icon(ctx, assets, world.hostile_model(m)),
                 0,
             )
         }
@@ -224,6 +255,12 @@ pub fn draw_original_unit_frame(
             let species = w.species_name(&world.resources);
             let raised = w.raised_bird(&world.resources);
             let pet_line = if let Some(status) = visit { status }
+            else if let sh_sim::CritterKind::Aquatic { fry, dry, .. } = w.kind {
+                if dry > 0 { "缺水窒息中，请立即恢复水位".to_owned() }
+                else if fry { format!("约 {:.1} 游戏小时后成年", w.growth_left) }
+                else if w.wool_left < w.growth_left { format!("约 {:.1} 游戏小时后产卵", w.wool_left.max(0.0)) }
+                else { "游动中".to_owned() }
+            }
             else if let (Some(c), Some(pet), Some(profile)) = (person, w.pet, w.pet_profile(&world.resources)) {
                 format!("主人 {} · {}", c.name, pet.status(profile))
             } else if matches!(w.kind, sh_sim::CritterKind::OstrichEgg(_)) {
@@ -251,9 +288,13 @@ pub fn draw_original_unit_frame(
                 }.to_owned()
             };
             (
-                w.pet_name().unwrap_or(species).to_owned(),
+                if matches!(w.kind, sh_sim::CritterKind::Aquatic { .. }) { sh_assets::i18n::resolve_text(species) }
+                else { w.pet_name().unwrap_or(species).to_owned() },
                 //野生动物受伤时在标签旁简短显示剩余与总生命值。
                 if guest { "神秘来客".to_owned() }
+                else if let Some((hp, max)) = w.aquatic_health(&world.resources) {
+                    format!("水生动物 · 生命 {hp}/{max}")
+                }
                 else if w.pet_malnourished(&world.resources) { format!("{species} · 营养不良") }
                 else if w.pet.as_ref().is_some_and(sh_sim::PetState::is_companion) { format!("{species} · 特质伴宠") }
                 else if w.pet_of.is_some() { format!("{species} · 城镇宠物") }
@@ -303,7 +344,10 @@ pub fn draw_original_unit_frame(
             } else if a.growth_left > 0.0 {
                 format!("幼畜，约 {:.1} 小时后成年", a.growth_left)
             } else if let Some((item, _)) = a.kind.habitat(world).renewable {
-                format!("约 {:.1} 小时后产出{}", a.renewal_left, world.resources.get(item).display_name)
+                let action = if a.kind.pasture_definition(&world.resources).products.as_ref().is_some_and(|p| p.collect_node) {
+                    "有机会找到"
+                } else { "产出" };
+                format!("约 {:.1} 小时后{action}{}", a.renewal_left, world.resources.get(item).display_name)
             } else if matches!(a.kind, sh_sim::LivestockKind::Rabbit | sh_sim::LivestockKind::Custom(_)) {
                 "成年，可参与繁育".to_owned()
             } else {
@@ -328,11 +372,21 @@ pub fn draw_original_unit_frame(
                     format!("牧场 #{} · 生命 {}/{} · 热量 {:.0} · 社交 {:.0}/{}",
                         a.pasture_id, a.hp, stats.health, a.calories, a.social_satisfaction(), stats.social.maximum)
                 } else { format!("牧场 #{}", a.pasture_id) },
-                if a.cold_left > 0.0 {
-                    format!("受冻 · 移速降低 {:.0}% · {status}", (1.0 - world.resources.herding.cold_speed) * 100.0)
+                if let Some(effect) = a.climate {
+                    format!("{} · 移速降低 {:.0}% · {status}", a.climate_label().unwrap(), (1.0 - effect.speed) * 100.0)
                 } else { status },
                 None,
                 usize::from(a.can_slaughter(&world.resources) || a.slaughter_marked),
+            )
+        }
+        SelectedTarget::Visitor(id) => {
+            let Some(v) = world.visitor_info(id) else { return; };
+            (
+                v.name.to_owned(),
+                v.activity.to_owned(),
+                v.notice.map_or_else(String::new, |b| b.title.clone()),
+                tex.subject_icon(ctx, assets, v.model),
+                usize::from(v.notice.is_some()) + usize::from(world.find_action(owner, id).is_some()),
             )
         }
         SelectedTarget::Traveler(id) => {
@@ -385,6 +439,8 @@ pub fn draw_original_unit_frame(
                 format!("建材余料 · 还可砌 {} 格", d.build_voxels)
             } else if seed {
                 sh_assets::i18n::t("stonehearth.data.commands.use_seeds.description")
+            } else if world.resources.encounters.scrolls.contains_key(&d.kind) {
+                "研读卷轴，学会一张尚未掌握的图样".into()
             } else if let Some(t) = tonic {
                 tonics::description(world.resources.tonics(), t)
             } else if placeable {
@@ -526,6 +582,14 @@ pub fn draw_original_unit_frame(
             let Some(b) = world.furniture.iter().find(|b| b.id == id) else {
                 return;
             };
+            if b.built && b.owner == owner {
+                book = assets.vanilla.kingdoms.iter().filter_map(|k| k.guide.as_ref()).find(|g| g.item == b.uri);
+                if let Some(guide) = book { guide::window(ctx, tex, assets, guide, id); }
+            }
+            if b.built && b.fish_trap().is_some() {
+                activities::draw(ctx, tex, assets, world, b, !remote && b.owner == owner, actions);
+                return;
+            }
             if b.treasure.is_some() {
                 let Some(entry) = assets.catalog.get(&b.uri) else { return };
                 let Some(data) = &world.resources.vanilla else { return };
@@ -551,11 +615,40 @@ pub fn draw_original_unit_frame(
                 && let Some(recipe) = world.workshop_recipe(b.owner, job, &order.recipe_id) {
                 production = Some((order, recipe));
             }
-            if !remote && b.built && let Some(st) = &b.storage && st.fuel.is_none() {
+            if b.built && (world.resources.activities.training.contains_key(&b.uri)
+                || world.resources.activities.aquatic.iter().any(|species| species.captive == b.uri)
+                || world.resources.activities.piles.contains_key(&b.uri)
+                || world.resources.activities.research.contains_key(&b.uri)
+                || world.resources.activities.refits.contains_key(&b.uri)
+                || matches!(b.activity.as_deref(), Some(sh_sim::activities::Activity::Recover { .. }))) {
+                activities::draw(ctx, tex, assets, world, b, !remote && b.owner == owner, actions);
+            } else if b.built && let Some(rule) = b.extension_rule(&world.resources)
+                && rule.kind != sh_assets::fixtures::ExtensionKind::Pipe {
+                extensions::draw(ctx, tex, assets, world, b, owner, rule, actions);
+            } else if b.built && let Some(defs) = &world.crops.planters && let Some(pot) = defs.pots.get(&b.uri) {
+                planters::draw(ctx, tex, assets, world, b, !remote && b.owner == owner, defs, pot, actions);
+            } else if !remote && b.built && let Some(st) = &b.storage && st.fuel.is_none() {
                 stockpile::draw_window(ctx, tex, assets, state, world, owner, stockpile::Store::Box(b, st), actions);
             }
             let mut detail = item.map_or("家具", |e| e.category.label()).to_owned();
-            if b.built && let Some(ward) = b.titan_ward {
+            if let Some(food) = b.servings() {
+                let d = &world.resources.activities.service[&b.uri];
+                let kind = if d.cup.is_some() { "饮料" } else { "餐食" };
+                detail = format!("{kind} · 剩余 {}/{} 份", food.portions, d.count);
+                if d.replace { detail.push_str(" · 用完自动补货"); }
+            }
+            if b.built && let Some(rule) = world.crops.pollinators.get(&b.uri) {
+                let status = if !rule.active[world.season as usize] { "当季休眠" }
+                    else if world.terrain.is_sheltered(b.cell.x, b.cell.y + 3, b.cell.z) { "顶部有遮挡" }
+                    else { match b.pollination.and_then(|s| s.available) {
+                        Some(0) => "缺少花源",
+                        Some(n) if n > rule.targets.saturating_mul(4) => "花源充足",
+                        Some(_) => "正常授粉",
+                        None => "等待授粉",
+                    } };
+                let score = b.pollination.map_or(0, |s| s.score);
+                detail = format!("{status} · 范围 {} 格 · 积分 {score}/{}", rule.range, rule.max_score);
+            } else if b.built && let Some(ward) = b.titan_ward {
                 let spec = world.resources.get(ward.kind).meta.titan_ward.as_ref().expect("已部署结界缺少光环定义");
                 if b.owner == owner && !b.should_restock {
                     service = Some(engineer::Service::fixture(world, b));
@@ -574,14 +667,15 @@ pub fn draw_original_unit_frame(
                     .owner_citizen
                     .and_then(|oid| world.citizens.iter().find(|c| c.id == oid))
                     .map(|c| c.name.as_str())
-                    .unwrap_or(if b.for_travelers { "旅人专用" } else { "公共床位" });
+                    .or_else(|| world.travelers.iter().find(|t| t.bed_id == b.id).map(|t| t.name.as_str()))
+                    .unwrap_or(if b.priority_care { "优先护理" } else if b.for_travelers { "旅人专用" } else { "公共床位" });
                 detail = format!("{detail} · {owner_name}");
             } else if b.delivery == sh_sim::installation::Delivery::AwaitingReplacement {
-                let kind = b.gizmo.expect("补建目标必须是机关").kind;
+                let kind = world.resources.find(&b.uri).expect("补建蓝图必须是已登记的实物");
                 if b.owner == owner {
                     replacement_recipe = world.blueprint_recipe(owner, kind, None);
                 }
-                detail = "原址补建 · 已预留名额 · 品质不限".to_owned();
+                detail = "原址补建 · 等待同款成品".to_owned();
             } else if b.is_siege_gizmo() {
                 if b.owner == owner && b.built && !b.should_restock {
                     service = Some(engineer::Service::fixture(world, b));
@@ -594,8 +688,13 @@ pub fn draw_original_unit_frame(
                     b.hp.max(0.0),
                     b.max_hp
                 );
+            } else if let Some(text) = devices::status(world, b) {
+                detail = text;
             } else if b.is_market_stall() {
-                detail = if world.weather == sh_sim::WeatherKind::Titanstorm { "市场摊位 · 风暴中暂停".to_owned() }
+                detail = if let Some(t) = world.traders.iter().find(|t| t.stall == Some(id)) {
+                    format!("{} · {}", t.shop_name, if world.stall_ready(id) { "营业中" } else { "正在准备开摊" })
+                } else if world.managed_stall(b) { "市场摊位 · 每日开市时安排商人".to_owned() }
+                    else if world.weather == sh_sim::WeatherKind::Titanstorm { "市场摊位 · 风暴中暂停".to_owned() }
                     else if !world.trader_calls_open(b.owner) { "市场摊位 · 等待商路开通".to_owned() }
                     else if b.stall_cooldown_hours > 0.0 { format!("市场摊位 · 冷却 {:.1}h", b.stall_cooldown_hours) }
                     else { "市场摊位 · 可呼叫商队".to_owned() };
@@ -636,6 +735,7 @@ pub fn draw_original_unit_frame(
                         .map_or_else(|| "等待搬运工和可用仓位 · 可取消收起".into(),
                             |c| format!("{} 正在取件 · 可取消收起", c.name))
                 } else if b.is_patch_stone(&world.resources) { "地形生成中 · 暂时无法移动".into() }
+                else if let Some(status) = world.nest_status(b) { status }
                 else if world.ceremony_monument(id) { "晋升庆典中 · 纪念碑正在升级".into() }
                 else if world.summoner_locked(id) { "召唤风暴中 · 暂时无法移动".into() } else { detail },
                 if b.should_restock {
@@ -668,6 +768,7 @@ pub fn draw_original_unit_frame(
                 } }.to_owned(),
                 image,
                 if b.owner != owner || world.ceremony_monument(id) { 0 }
+                else if world.nest_locked(id) { usize::from(world.egg_model(b).is_none()) }
                 else if world.summoner_locked(id) { usize::from(b.uri == sh_sim::campaigns_titan::SLAYER) }
                 else { 1 + usize::from(world.can_undeploy(owner, b)) + usize::from(is_door)
                     + usize::from(replacement_recipe.is_some())
@@ -680,6 +781,9 @@ pub fn draw_original_unit_frame(
                     + usize::from(is_bed && b.built && !b.should_restock)
                     + usize::from(is_bed && world.bed_change_problem(owner, b).is_none())
                     + usize::from(is_bench && b.built && b.owner == owner)
+                    + usize::from(world.travel_stall_icon(owner, b).is_some())
+                    + usize::from(book.is_some())
+                    + usize::from(world.nursery(b).is_some())
                     + usize::from(b.is_market_stall() && b.built && b.owner == owner)
                     + usize::from(is_lamp && !is_door && !is_bed) },
             )
@@ -762,7 +866,13 @@ pub fn draw_original_unit_frame(
             )
         }
     };
-    let buttons = if remote { 0 } else { buttons };
+    let alteration = match target {
+        SelectedTarget::Furniture(id) | SelectedTarget::HarvestNode(id) if !remote => Some(id),
+        _ => None,
+    };
+    let pending = alteration.and_then(|id| world.alteration_order(owner, id));
+    let choices = alteration.filter(|_| pending.is_none()).map_or(&[][..], |id| world.alteration_choices(owner, id));
+    let buttons = if remote { 0 } else { buttons + choices.len() + usize::from(pending.is_some()) };
     let screen = ctx.screen_rect();
     //在排版后依据活动、描述和命令宽度扩展选中框。
     let measure = |text: &str, size| ctx.fonts(|f| {
@@ -857,6 +967,8 @@ pub fn draw_original_unit_frame(
                             (c.hp.max(0.0), c.max_hp.max(1.0), false, false)
                         }
                     }),
+                SelectedTarget::EnemyCampPiece(id, part) => world.camp_scenery().find(|c| c.id == id)
+                    .and_then(|c| c.props.get(part)).map(|p| (p.hp, p.max_hp, false, true)),
                 SelectedTarget::Hostile(id) => world
                     .hostiles
                     .iter()
@@ -1050,7 +1162,61 @@ pub fn draw_original_unit_frame(
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
             };
+            if let Some(id) = alteration {
+                let opts = &world.resources.encounters.alterations.options;
+                if let Some(n) = pending {
+                    let tip = format!("取消{}", sh_assets::i18n::resolve_text(&opts[n as usize].label));
+                    if command(ui, tex, "stonehearth/data/commands/cancel_marker/cancel_marker.png", &tip) {
+                        actions.player_commands.push(sh_sim::PlayerCommand::Alter { id, order: None });
+                        actions.clicked_ui = true;
+                    }
+                }
+                for &n in choices {
+                    let opt = &opts[n as usize];
+                    let mut tip = sh_assets::i18n::resolve_text(&opt.label);
+                    let mut icon = opt.icon.as_str();
+                    let mut needs_item = !opt.inputs.is_empty();
+                    if let Some(device) = &opt.device {
+                        let f = world.furniture.iter().find(|b| b.id == id).unwrap();
+                        match device {
+                            Device::Weather { models, use_icon, .. } if f.charge as usize == models.len() => {
+                                tip = "请萨满改变天气".into();
+                                icon = use_icon;
+                                needs_item = false;
+                            }
+                            Device::Barrier { .. } if f.charge != 0 => tip = "开启屏障".into(),
+                            Device::Recycler => {
+                                let clicked = command(ui, tex, icon, &tip);
+                                devices::recycler(ctx, world, owner, id, clicked, actions);
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if needs_item {
+                        let items = opt.inputs.iter().map(|&k| world.resources.get(k).display_name.as_str()).collect::<Vec<_>>();
+                        tip.push_str(&format!("\n需要其中一件材料 · {}", items.join("、")));
+                    }
+                    if command(ui, tex, icon, &tip) {
+                        actions.player_commands.push(sh_sim::PlayerCommand::Alter { id, order: Some(n) });
+                        actions.clicked_ui = true;
+                    }
+                }
+            }
             match target {
+                SelectedTarget::Visitor(id) => {
+                    if let Some(reveal) = world.find_action(owner, id)
+                        && command(ui, tex, "stonehearth/ui/game/start_menu/images/harvest.png", if reveal { "揭开伪装" } else { "收集" }) {
+                        actions.player_commands.push(sh_sim::PlayerCommand::SearchFind { id, reveal });
+                        actions.clicked_ui = true;
+                    }
+                    if let Some(b) = world.visitor_info(id).and_then(|v| v.notice)
+                        && command(ui, tex, "stonehearth/data/commands/trigger_trader_encounter/trigger_trader_encounter.png",
+                            if b.kind == sh_sim::BulletinKind::Shop { "与商人交易" } else { "打开来客委托" }) {
+                        state.open_bulletin(b, world, owner, actions);
+                        actions.clicked_ui = true;
+                    }
+                }
                 SelectedTarget::DroppedItem(id) => {
                     if let Some(d) = world.dropped_items.iter().find(|d| d.id == id && d.build_voxels == 0 && d.reserved_by.is_none())
                         && world.drop_owner(d) == owner
@@ -1063,6 +1229,11 @@ pub fn draw_original_unit_frame(
                                 actions.player_commands.push(sh_sim::PlayerCommand::UseCropSeed { item_key: def.key.clone(), source });
                                 actions.clicked_ui = true;
                                 actions.clear_selection = true;
+                            }
+                        } else if world.resources.encounters.scrolls.contains_key(&d.kind) {
+                            if command(ui, tex, "stonehearth/data/commands/use_consumable/use_consumable.png", "研读卷轴") {
+                                actions.player_commands.push(sh_sim::PlayerCommand::UseRecipeScroll { item_key: def.key.clone(), source });
+                                actions.clicked_ui = true;
                             }
                         } else if let Some(t) = world.resources.tonics().find(d.kind) {
                             let mut tip = format!("使用一瓶{}\n{}", def.display_name, tonics::description(world.resources.tonics(), t));
@@ -1168,7 +1339,7 @@ pub fn draw_original_unit_frame(
                         state.character_sheet_citizen_id = Some(id);
                         actions.opened_menu = true;
                     }
-                    if c.owner == owner && !c.is_incapacitated() && command(ui, tex, "stonehearth/ui/game/images/job.png", "变更职业") {
+                    if c.owner == owner && !world.is_child(c) && !c.is_incapacitated() && command(ui, tex, "stonehearth/ui/game/images/job.png", "变更职业") {
                         state.promotion_citizen_id = Some(id);
                         state.promotion_selected_job = c.pending_promotion().unwrap_or(c.job);
                         state.promotion_error = None;
@@ -1378,6 +1549,30 @@ pub fn draw_original_unit_frame(
                             return;
                         }
 
+                        if let Some(icon) = world.travel_stall_icon(owner, f)
+                            && command(ui, tex, icon, "再出发 · 组建远征队") {
+                            if let Some(b) = world.reembark_notice(owner) {
+                                state.open_bulletin(b, world, owner, actions);
+                            } else {
+                                actions.player_commands.push(sh_sim::PlayerCommand::OpenExpedition { furniture_id: id });
+                            }
+                            actions.clicked_ui = true;
+                        }
+                        if let Some(guide) = book && command(ui, tex, &guide.icon, &sh_assets::i18n::resolve_text(&guide.title)) {
+                            guide::open(ctx, id);
+                            actions.clicked_ui = true;
+                        }
+                        if f.owner == owner && let Some(nursery) = world.nursery(f) {
+                            if world.egg_model(f).is_some() { return; }
+                            let cancel = world.nest_locked(id);
+                            let (icon, tip) = if cancel { (&nursery.cancel_icon, "取消等待产蛋") }
+                                else { (&nursery.start_icon, "安排一名氏族工来产蛋") };
+                            if command(ui, tex, icon, tip) {
+                                actions.player_commands.push(sh_sim::PlayerCommand::Incubate { furniture_id: id, cancel });
+                                actions.clicked_ui = true;
+                            }
+                            if cancel { return; }
+                        }
                         if f.owner == owner && f.built && matches!(f.uri.as_str(),
                             sh_sim::campaigns_titan::GONG | sh_sim::campaigns_titan::SLAYER)
                         {
@@ -1403,7 +1598,17 @@ pub fn draw_original_unit_frame(
                             }
                             if world.summoner_locked(id) || world.ceremony_monument(id) { return; }
                         }
-                        if f.built && f.owner == owner && f.is_market_stall() {
+                        if f.built && f.owner == owner
+                            && let Some(t) = world.traders.iter().find(|t| t.stall == Some(id) && t.owner == owner)
+                            && world.stall_ready(id)
+                        {
+                            let tip = if t.market { format!("{} · 约 {:.1} 小时后收摊", t.shop_name, t.remaining_hours) }
+                                else { format!("与{}交易", t.shop_name) };
+                            if command(ui, tex, "stonehearth/data/commands/trigger_trader_encounter/trigger_trader_encounter.png", &tip) {
+                                state.active_shop_trader_id = Some(t.id);
+                                actions.clicked_ui = true;
+                            }
+                        } else if f.built && f.owner == owner && f.is_market_stall() && !world.managed_stall(f) {
                             let open = world.trader_calls_open(owner);
                             let ready = open && f.stall_cooldown_hours <= 0.0 && world.weather != sh_sim::WeatherKind::Titanstorm;
                             let tip = if world.weather == sh_sim::WeatherKind::Titanstorm { "泰坦风暴期间暂停商旅".to_owned() }
@@ -1454,7 +1659,7 @@ pub fn draw_original_unit_frame(
                                 ui,
                                 tex,
                                 "stonehearth/ui/game/start_menu/images/zone.png",
-                                if f.for_travelers { "取消旅人床位（改回居民使用）" } else { "设为旅人专用床位（吸引二/三级城镇旅人入住）" },
+                                if f.for_travelers { "取消旅人床位（改回居民使用）" } else { "设为旅人专用床位，吸引旅人过夜" },
                             ) {
                                 actions.player_commands.push(sh_sim::PlayerCommand::FurnitureControl {
                                     furniture_id: id,
@@ -1615,7 +1820,7 @@ pub fn draw_original_unit_frame(
                 let btns: [(&str, &str, u8); 4] = [
                     ("stonehearth/ui/game/unit_frame/images/cancel_order.png", "取消个人指令后重新领取有效队令。撤旗只取消小队指令", 0),
                     ("stonehearth/ui/game/unit_frame/images/defend_location.png", "驻守地点或护卫居民。选中个人时只向本人下令", 1),
-                    ("stonehearth/ui/game/unit_frame/images/attack_entity_or_place.png", "右键敌人直接锁定，右键地面移动。也可点此按钮后左键指定敌人或向地点进攻", 2),
+                    ("stonehearth/ui/game/unit_frame/images/attack_entity_or_place.png", "右键锁定敌人或建筑，Shift + 右键建筑清剿整营。点此按钮后可左键指定目标或向地点进攻", 2),
                     ("stonehearth/ui/game/unit_frame/images/move_to_icon.png", "忽略沿途敌人，队员到达各自的集结位置后恢复自由行动", 3),
                 ];
                 for (bi, (icon_path, tip, kind)) in btns.iter().enumerate() {

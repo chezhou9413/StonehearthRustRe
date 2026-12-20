@@ -63,6 +63,11 @@ pub fn animation(motion: MeleeMotion) -> AnimState {
         MeleeMotion::Stomp => AnimState::OgreStomp,
         MeleeMotion::Cast => AnimState::MonsterCast,
         MeleeMotion::Slam => AnimState::GolemSlam,
+        MeleeMotion::Thrust => AnimState::Thrust,
+        MeleeMotion::Bite => AnimState::Bite,
+        MeleeMotion::Claws => AnimState::Claws,
+        MeleeMotion::Twist => AnimState::Twist,
+        MeleeMotion::PowerStrike => AnimState::PowerStrike,
     }
 }
 
@@ -81,7 +86,12 @@ impl Citizen {
 impl GameWorld {
     //威慑由肌力和职业被动组成，同一居民在一轮索敌中只算一次。
     pub(super) fn citizen_menace(&self, c: &Citizen) -> f32 {
-        c.muscle(self) + self.job_benefits(c).battle.menace
+        let menace = c.muscle(self) + self.job_benefits(c).battle.menace + self.mod_state.resident_effects(&self.resources, c).menace;
+        let menace = c.condition_stat(&self.resources, menace, |d| d.menace);
+        c.buffs.guest_effects(&self.resources).fold(menace, |v, (_, _, e)| match e {
+            sh_assets::encounters::GuestEffectKind::Fright { menace_percent, .. } => v * f32::from(*menace_percent) / 100.0,
+            _ => v,
+        })
     }
 
     //按实际命中或战吼的威胁值登记，允许同一步内多名攻击者命中同一目标。
@@ -179,7 +189,7 @@ impl GameWorld {
             if self.hostiles[j].hp <= 0.0 || self.hostile_at_truce(&self.hostiles[j]) { return; }
             let feet = Vec3::from_array(self.hostiles[j].pos);
             self.events.push(SimEvent::Combat(CombatEffect::body_impact(feet)));
-            self.strike_monster(attacker, j, base, action.primary);
+            self.strike_monster(i, j, base, action.primary);
             (Some(j), self.spatial.battle_radius[j])
         } else {
             let Some(feet) = self.combat_target_position(target, &[], pos) else { return };
@@ -205,16 +215,24 @@ impl GameWorld {
             //副目标必须已在攻击者的战斗记录中，或在这一刻能被看见。
             if !self.enemy_memory.get(&m.id).is_some_and(|memory| memory.seen_by.contains_key(&attacker))
                 && !self.sees_opponent(&self.citizens[i], Vec3::from_array(m.pos)) { continue; }
-            self.strike_monster(attacker, j, base, area);
+            self.strike_monster(i, j, base, area);
             hits += 1;
         }
     }
 
     //主目标和波及目标共用伤害、仇恨和嘲讽，受击火花只由主目标的接触帧触发。
-    fn strike_monster(&mut self, attacker: u32, j: usize, base: f32, hit: MeleeHit) {
-        let damage = self.damage_after_armor(base * hit.damage, self.hostiles[j].armor, hit.minimum);
+    fn strike_monster(&mut self, i: usize, j: usize, base: f32, hit: MeleeHit) {
+        let attacker = self.citizens[i].id;
+        let pierce = if self.citizens[i].buffs.fervor > 0 { self.armor_pierce(&self.citizens[i]) } else { 0.0 };
+        let damage = self.damage_after_armor(base * hit.damage, self.hostiles[j].armor * (1.0 - pierce), hit.minimum);
         let taunt = hit.taunt_chance >= 1.0 || (hit.taunt_chance > 0.0 && self.next_rand_f32() < hit.taunt_chance);
         let damage = self.monster_hit(j, attacker, sh_assets::native::abi::HIT_MELEE, damage);
+        if hit.damage > 0.0 && self.hostiles[j].hp > 0.0
+            && let Some(weapon) = self.citizens[i].gear.slot(GearSlot::MainHand).map(|item| item.resource)
+            && self.resources.get(weapon).meta.equipment.as_ref().is_some_and(|item| item.rebuke.is_some()) {
+            let roll = self.next_rand_f32();
+            self.hostiles[j].rebuke_on_hit(&self.resources, attacker, weapon, roll);
+        }
         let m = &mut self.hostiles[j];
         if m.hp > 0.0 && taunt {
             let hours = self.resources.vanilla.as_ref().expect("尚未加载近战动作").constants.melee.taunt_hours;

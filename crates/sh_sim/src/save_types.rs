@@ -84,6 +84,17 @@ impl GameWorld {
 
     //一次接管完整实体列表，只重建可由地图和实体推导的索引。
     pub fn apply_domain_snapshot(&mut self, snap: WorldDomainSnapshot) -> Result<(), &'static str> {
+        if snap.mod_components.honors.iter().any(|(&id, r)| !self.valid_title_record(id, r)) {
+            return Err("居民或装备称号与当前定义不匹配");
+        }
+        if snap.furniture.iter().any(|f| !f.valid_pipe(self)) { return Err("设施快照中的管路或存水无效"); }
+        if snap.furniture.iter().any(|f| !f.valid_extensions(self)) { return Err("设施快照中的伸缩方向或长度无效"); }
+        if snap.furniture.iter().any(|f| !f.valid_planter(self) || !f.valid_activity(self)) {
+            return Err("设施快照中的盆栽、库存或工作进度无效");
+        }
+        if snap.farm_zones.iter().any(|z| !z.valid_bounds(self)) {
+            return Err("农田快照引用了无效布局或区域");
+        }
         let slots = self.resources.building_materials().len();
         if snap.buildings.iter().any(|s| s.voxels.iter().any(|v| v.mat.slot() >= slots)
             || s.design.as_ref().is_some_and(|d| !d.valid_materials(slots))) {
@@ -138,8 +149,7 @@ impl GameWorld {
     //格子的实际预约已经随数组恢复，索引只登记位置。
     fn rebuild_zone_indexes(&mut self) {
         self.rebuild_stockpile_lookup();
-        self.farm_lookup.clear();
-        self.farm_lookup.extend(self.farm_plots.iter().map(|p| (p.cell, p.zone_id)));
+        self.rebuild_farm_lookup();
         for zone in &mut self.mining_zones {
             zone.refresh_frontier(&self.terrain);
         }
@@ -191,6 +201,7 @@ impl GameWorld {
             }
         }
         terrain.door_cells.clear();
+        terrain.pasture_barriers.clear();
         terrain.window_cells.clear();
         for g in self.towns.iter().filter_map(|t| t.story.visits.dragon_gate()) {
             g.set_gate(terrain, true);

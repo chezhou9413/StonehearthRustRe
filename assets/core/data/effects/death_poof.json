@@ -1,0 +1,22 @@
+{
+  "duration": 80,
+  "loops": false,
+  "emission": {
+    "mixintypes": { "rate": "override" },
+    "rate": { "kind": "BURST", "values": [[0, 12]] }
+  },
+  "particle": {
+    "mixintypes": { "lifetime": "override", "scale": "override" },
+    "lifetime": {
+      "start": { "kind": "RANDOM_BETWEEN", "values": [240, 340] }
+    },
+    "scale": {
+      "start": { "kind": "RANDOM_BETWEEN", "values": [0.18, 0.34] },
+      "over_lifetime": { "kind": "CURVE", "values": [[0, 0.65], [0.2, 1], [1, 0.25]] }
+    },
+    "color": {
+      "mixintypes": { "over_lifetime_a": "override" },
+      "over_lifetime_a": { "kind": "CURVE", "values": [[0, 0.32], [0.4, 0.22], [1, 0]] }
+    }
+  }
+}

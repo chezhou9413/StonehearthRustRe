@@ -41,6 +41,7 @@ impl GameWorld {
     //近战接触和远程命中前都复查目标的身份和位置。
     pub(crate) fn siege_position(&self, target: SiegeTarget) -> Option<Vec3> {
         match target {
+            SiegeTarget::Nest(id) => self.towns.iter().find_map(|t| t.story.gm.egg_position(id)),
             SiegeTarget::Fixture { id, cell } => {
                 let f = self.furniture.iter().find(|f| f.id == id && f.cell == cell)?;
                 Some(Objective::fixture(f)?.pos)
@@ -56,11 +57,12 @@ impl GameWorld {
     //战损和耗尽共用一次占地与派工清理。名额按设施注销前的状态判断。
     fn destroy_siege_fixture(&mut self, index: usize) {
         let f = &self.furniture[index];
-        let replace = f.gizmo.filter(|g| !self.dismantling_fixture(f)
-            && self.placement_limit(f.owner, g.kind).is_none());
+        let replace = self.resources.find(&f.uri).filter(|&kind| (f.gizmo.is_some()
+            || self.resources.activities.replace.contains(&f.uri)) && !self.dismantling_fixture(f)
+            && self.placement_limit(f.owner, kind).is_none());
         let removed = self.remove_furniture_raw(index);
-        if let Some(gizmo) = replace {
-            self.request_gizmo_replacement(&removed, gizmo.kind);
+        if let Some(kind) = replace {
+            self.request_fixture_replacement(&removed, kind);
         }
         self.refresh_town_caps(removed.owner);
         self.ledger.mark_dirty();
@@ -91,9 +93,12 @@ impl GameWorld {
             }
             SiegeTarget::Guardian(id) => {
                 let Some(i) = self.towns.iter().position(|t| t.story.visits.guardian_target() == Some(id)) else { return };
-                let armor = self.guardian_form().defense(id, 1.0) * (1.0 - pierce.min(1.0));
+                let armor = self.guardian_form().defense(id, 1.0, 0) * (1.0 - pierce.min(1.0));
                 let dealt = self.damage_after_armor(damage, armor, None);
                 self.towns[i].story.visits.hurt_guardian(dealt);
+            }
+            SiegeTarget::Nest(id) => {
+                if !self.towns.iter_mut().any(|t| t.story.gm.hurt_egg(id, damage)) { return; }
             }
             _ => {
                 let Some(guard) = self.towns.iter_mut().filter_map(|t| t.story.visits.dragon_guard.as_mut())

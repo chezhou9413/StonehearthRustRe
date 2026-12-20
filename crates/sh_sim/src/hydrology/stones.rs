@@ -1,8 +1,8 @@
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::HashMap;
 use glam::IVec3;
 use sh_assets::{profile, vanilla::geomancy::Geomancy};
-use super::connected::{Survey, Visited};
-use super::{DIRS, GameWorld, MAX_WATER_MASS, blocked, enqueue_neighbors, enqueue_water, get_mass, set_mass};
+use super::connected::Survey;
+use super::{GameWorld, MAX_WATER_MASS, blocked, enqueue_neighbors, enqueue_water, get_mass, set_mass};
 
 //水石共享搜索额度，轮流先处理，避免多个大水池在同一步各自扫完整张图。
 const SEARCH_LIMIT: usize = 512;
@@ -20,127 +20,28 @@ pub(crate) struct WaterWork {
     pub(super) wetting: super::wetting::Evaporation,
 }
 
-//每个水石只保存当前一次尚未完成的水量，封闭水池不累积欠账。
+//出水石只在自身格补水，吸水石保留尚未完成的连通水面搜索。
 #[derive(Default)]
 struct Stone {
     id: u32,
     base: IVec3,
     volume: u32,
-    remaining: u32,
     drain: bool,
     survey: Survey,
     wetting: super::wetting::Patches,
-    fill: Fill,
-}
-
-//队首保留还没填满的出口。饱和水池保留连通范围，直到其中出现空位。
-#[derive(Default)]
-struct Fill {
-    rise: Option<IVec3>,
-    seen: Visited,
-    queue: VecDeque<IVec3>,
-    holes: BTreeSet<[i32; 3]>,
-    started: bool,
 }
 
 impl WaterWork {
-    //抽水或落水腾出的空间优先补充。水路被切断时必须重新确认连通性。
-    pub(super) fn lost_water(&mut self, p: IVec3, disconnected: bool) {
-        if disconnected { self.pressure.disconnect(p); }
+    //水路切断时取消受影响的传压和吸水搜索。
+    pub(super) fn disconnect(&mut self, p: IVec3) {
+        self.pressure.disconnect(p);
         for stone in &mut self.sources {
             if stone.drain {
-                if disconnected {
-                    stone.survey.disconnect(p);
-                    stone.wetting.disconnect(p);
-                }
-                continue;
-            }
-            let fill = &mut stone.fill;
-            if disconnected && fill.rise.is_some_and(|q| q.x == p.x && q.z == p.z && p.y <= q.y) {
-                fill.rise = None;
-            }
-            if !fill.started || !fill.seen.contains(p) || fill.queue.front() == Some(&p) { continue; }
-            if disconnected { fill.reset(); } else { fill.holes.insert(p.to_array()); }
-        }
-    }
-
-    //只唤醒接触开挖面或拆墙位置的水池。
-    pub(super) fn opened(&mut self, p: IVec3) {
-        for stone in &mut self.sources {
-            let fill = &mut stone.fill;
-            if fill.started && DIRS.iter().any(|&d| fill.seen.contains(p + d)) { fill.reset(); }
-        }
-    }
-}
-
-impl Fill {
-    //通路变化后复用原有的内存。
-    fn reset(&mut self) {
-        self.rise = None;
-        self.started = false;
-        self.queue.clear();
-        self.holes.clear();
-        self.seen.clear();
-    }
-
-    //先沿水石上方的连续水柱升层。有顶时才需要查找相通的出口。
-    fn pump(&mut self, world: &mut GameWorld, base: IVec3, amount: &mut u32, budget: &mut usize) {
-        if !self.started {
-            let mut p = self.rise.unwrap_or(base);
-            while !blocked(world, p) {
-                self.rise = Some(p);
-                if *budget == 0 { return; }
-                *budget -= 1;
-                if get_mass(world, p + IVec3::Y) == 0 {
-                    fill_cell(world, p, amount);
-                    if *amount == 0 { return; }
-                }
-                p += IVec3::Y;
-            }
-            self.rise = None;
-            self.started = true;
-            self.seen.insert(base);
-            self.queue.push_back(base);
-        }
-        while *budget > 0 {
-            if let Some(&key) = self.holes.first() {
-                *budget -= 1;
-                let p = IVec3::from_array(key);
-                if blocked(world, p) || fill_cell(world, p, amount) { self.holes.pop_first(); }
-                if *amount == 0 { return; }
-                continue;
-            }
-            let Some(&p) = self.queue.front() else {
-                *amount = 0;
-                return;
-            };
-            *budget -= 1;
-            if blocked(world, p) {
-                self.queue.pop_front();
-                continue;
-            }
-            fill_cell(world, p, amount);
-            if *amount == 0 { return; }
-            self.queue.pop_front();
-            for d in DIRS {
-                let q = p + d;
-                if !blocked(world, q) && self.seen.insert(q) { self.queue.push_back(q); }
+                stone.survey.disconnect(p);
+                stone.wetting.disconnect(p);
             }
         }
-        if self.queue.is_empty() && self.holes.is_empty() { *amount = 0; }
     }
-}
-
-//按实际写入的体积扣减，返回该格是否已满。
-fn fill_cell(world: &mut GameWorld, p: IVec3, amount: &mut u32) -> bool {
-    let old = get_mass(world, p);
-    let add = (*amount).min(u32::from(MAX_WATER_MASS - old)) as u8;
-    if add == 0 { return true; }
-    set_mass(world, p, old, old + add);
-    enqueue_water(world, p);
-    enqueue_neighbors(world, p);
-    *amount -= u32::from(add);
-    old + add == MAX_WATER_MASS
 }
 
 //只在家具布局变化时解析定义。无关家具变化不打断水石的工作。
@@ -177,23 +78,25 @@ pub(super) fn step(world: &mut GameWorld) {
         let start = profile::enabled().then(std::time::Instant::now);
         let source = &world.water_work.sources[i];
         let base = source.base;
-        let idle = blocked(world, base) || if source.drain { get_mass(world, base) == 0 }
-            else { source.fill.started && source.fill.queue.is_empty() && source.fill.holes.is_empty() };
+        let mass = get_mass(world, base);
+        let idle = if source.drain { mass == 0 } else { mass == MAX_WATER_MASS || blocked(world, base) };
         let granted = available.min(SOURCE_LIMIT);
         let mut budget = granted;
-        if !idle {
+        if !idle && source.drain {
             let mut s = std::mem::take(&mut world.water_work.sources[i]);
-            if s.drain {
-                if (s.survey.root.is_some() || !s.wetting.drain(world, base, &mut budget))
-                    && s.survey.scan(world, base, &mut budget) {
-                    s.survey.drain(world, s.volume);
-                    s.survey.clear();
-                }
-            } else {
-                if s.remaining == 0 { s.remaining = s.volume; }
-                s.fill.pump(world, base, &mut s.remaining, &mut budget);
+            if (s.survey.root.is_some() || !s.wetting.drain(world, base, &mut budget))
+                && s.survey.scan(world, base, &mut budget) {
+                s.survey.drain(world, s.volume);
+                s.survey.clear();
             }
             world.water_work.sources[i] = s;
+        } else if !idle {
+            //出水口满时停止供水，落水和横向扩散由水流模拟处理。
+            budget -= 1;
+            let add = source.volume.min(u32::from(MAX_WATER_MASS - mass)) as u8;
+            set_mass(world, base, mass, mass + add);
+            enqueue_water(world, base);
+            enqueue_neighbors(world, base);
         }
         let visited = granted - budget;
         available -= visited;

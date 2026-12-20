@@ -4,6 +4,43 @@ use crate::vanilla::{constants::parse_duration_minutes, jobs::parse_modifier};
 use crate::vfs::ModVfs;
 use serde_json::Value;
 
+//主手命中时施加的勇气和受治疗倍率，按实际物品保留各等级的图标和适用对象。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Rebuke {
+    pub chance: f32,
+    pub rank: u8,
+    pub minutes: f32,
+    pub courage: f32,
+    pub healing: f32,
+    pub icon: String,
+    pub exclude_siege: bool,
+    pub excluded: Vec<String>,
+}
+
+impl Rebuke {
+    //只解析装备声明的命中效果，武器概率和目标状态分别来自各自定义。
+    pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, path: &str) -> Result<Option<Self>> {
+        let Some(entry) = doc.pointer("/entity_data/stonehearth:buffs/inflictable_debuffs/rebuked") else { return Ok(None) };
+        let invalid = |key: &str| AssetError::Definition(format!("武器 {path} 的命中减益字段 {key} 无效"));
+        let name = entry["uri"].as_str().ok_or_else(|| invalid("uri"))?;
+        let effect = registry.load_merged_json(vfs, name)?;
+        let icon = registry.resolve_uri(effect["icon"].as_str().ok_or_else(|| invalid("icon"))?, "")?;
+        if !vfs.contains_file(&icon) { return Err(AssetError::NotFound(icon)); }
+        let factor = |key: &str| parse_modifier(&effect["modifiers"], name, key, "multiply")?
+            .filter(|n| *n <= 1.0).ok_or_else(|| invalid(key));
+        let excluded = effect["cant_affect"].as_array().into_iter().flatten()
+            .map(|v| v.as_str().map(str::to_owned).ok_or_else(|| invalid("cant_affect"))).collect::<Result<_>>()?;
+        Ok(Some(Self {
+            chance: entry["chance"].as_f64().filter(|v| (0.0..=1.0).contains(v)).ok_or_else(|| invalid("chance"))? as f32,
+            rank: effect["rank"].as_u64().and_then(|v| u8::try_from(v).ok()).ok_or_else(|| invalid("rank"))?,
+            minutes: effect["duration"].as_str().and_then(parse_duration_minutes).filter(|v| *v > 0.0)
+                .ok_or_else(|| invalid("duration"))?,
+            courage: factor("courage")?, healing: factor("multiplicative_heal_received_modifier")?,
+            icon, exclude_siege: effect["cant_affect_siege"] == true, excluded,
+        }))
+    }
+}
+
 //职业配装和仓库装备共用实体声明的外观。没有专属变体时沿用标准模型。
 #[derive(Debug, Clone, Default)]
 pub struct EquipmentModels {
@@ -38,13 +75,16 @@ pub struct GearBonuses {
     pub courage: f32,
     pub willpower: f32,
     pub compassion: f32,
-    pub cold_resist: bool,
+    pub cold_resist: u8,
+    pub heat_resist: u8,
+    pub heatstroke_resist: bool,
 }
 
 impl Default for GearBonuses {
     //未穿戴时加值为零，倍率为一。
     fn default() -> Self {
-        Self { speed: 0.0, courage_add: 0.0, courage: 1.0, willpower: 1.0, compassion: 1.0, cold_resist: false }
+        Self { speed: 0.0, courage_add: 0.0, courage: 1.0, willpower: 1.0, compassion: 1.0,
+            cold_resist: 0, heat_resist: 0, heatstroke_resist: false }
     }
 }
 
@@ -56,7 +96,9 @@ impl GearBonuses {
         self.courage *= other.courage;
         self.willpower *= other.willpower;
         self.compassion *= other.compassion;
-        self.cold_resist |= other.cold_resist;
+        self.cold_resist = self.cold_resist.max(other.cold_resist);
+        self.heat_resist = self.heat_resist.max(other.heat_resist);
+        self.heatstroke_resist |= other.heatstroke_resist;
     }
 }
 
@@ -78,7 +120,19 @@ pub(in crate::vanilla) fn bonuses(vfs: &ModVfs, registry: &ModRegistry, piece: &
     for uri in piece["injected_buffs"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         let buff = registry.load_merged_json(vfs, uri)?;
         let mods = &buff["modifiers"];
-        result.cold_resist |= uri == "stonehearth:buffs:weather:cold_resist";
+        result.heatstroke_resist |= buff["category"] == "weather_heatstroke_resistance";
+        //同类气候抗性只取最高等级，普通冬装没有分级时提供基础防寒。
+        let resistance = match buff["category"].as_str() {
+            Some("weather_cold_resistance") => Some(&mut result.cold_resist),
+            Some("weather_hot_resistance") => Some(&mut result.heat_resist),
+            _ if uri == "stonehearth:buffs:weather:cold_resist" => Some(&mut result.cold_resist),
+            _ => None,
+        };
+        if let Some(value) = resistance {
+            let rank = buff.get("rank").map_or(Some(1), Value::as_u64).filter(|n| (1..=127).contains(n))
+                .ok_or_else(|| AssetError::Definition(format!("{uri} 的气候抗性等级必须在 1 到 127 之间")))?;
+            *value = (*value).max(rank as u8);
+        }
         result.speed += parse_modifier(mods, uri, "speed", "add")?.unwrap_or_default();
         result.courage_add += parse_modifier(mods, uri, "courage", "add")?.unwrap_or_default();
         result.courage *= parse_modifier(mods, uri, "courage", "multiply")?.unwrap_or(1.0);
@@ -107,15 +161,28 @@ pub(in crate::vanilla) fn bonuses(vfs: &ModVfs, registry: &ModRegistry, piece: &
     Ok((result, recovery))
 }
 
-//双手装备通过负装等的附属件占用副手，该占位件没有可掉落的实物。
-pub(super) fn blocks_offhand(vfs: &ModVfs, registry: &ModRegistry, piece: &Value) -> Result<bool> {
+//按季节编号编译装备的加减分。未声明的季节保持基础装等。
+pub(super) fn seasonal_values(piece: &Value, path: &str) -> Result<[f32; 4]> {
+    let mut values = [0.0; 4];
+    let Some(table) = piece["conditional_values"].get("season") else { return Ok(values) };
+    let invalid = || AssetError::Definition(format!("{path} 的装备季节权重无效"));
+    for (name, score) in table.as_object().ok_or_else(invalid)? {
+        let season = crate::palette::Season::ALL.into_iter().find(|s| s.key() == name).ok_or_else(invalid)?;
+        values[season as usize] = score.as_f64().map(|v| v as f32).filter(|v| v.is_finite()).ok_or_else(invalid)?;
+    }
+    Ok(values)
+}
+
+//双手武器和连帽服的占位件没有可掉落的实物。
+pub(super) fn occupied_slots(vfs: &ModVfs, registry: &ModRegistry, piece: &Value) -> Result<(bool, bool)> {
+    let (mut offhand, mut helmet) = (false, false);
     for (uri, enabled) in piece["additional_equipment"].as_object().into_iter().flatten() {
         if enabled != true { continue; }
         let linked = registry.load_merged_json(vfs, uri)?;
+        if super::equipment_level(&linked) >= 0.0 { continue; }
         let slot = &linked["components"]["stonehearth:equipment_piece"]["slot"];
-        if (slot == "leftArm" || slot == "offhand") && super::equipment_level(&linked) < 0.0 {
-            return Ok(true);
-        }
+        offhand |= slot == "leftArm" || slot == "offhand";
+        helmet |= slot == "helmet" || slot == "head" || slot == "hat";
     }
-    Ok(false)
+    Ok((offhand, helmet))
 }

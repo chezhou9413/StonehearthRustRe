@@ -12,8 +12,40 @@ pub fn key(kind: Kind, id: u32) -> u64 { (u64::from(kind as u32) << 32) | u64::f
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Store {
     pub(crate) data: BTreeMap<u64, Fields>,
+    pub(crate) piles: BTreeMap<u32, Vec<CarriedItem>>,
+    pub(crate) honors: BTreeMap<u64, crate::titles::Record>,
     #[serde(skip)]
     pub(crate) revision: u64,
+}
+
+//只同步变动的实物，开堆时不会把其他堆的原料清单一起发给客机。
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub(crate) struct Updates {
+    fields: Vec<(u64, Option<Fields>)>,
+    piles: Vec<(u32, Option<Vec<CarriedItem>>)>,
+    pub(crate) honors: Vec<(u64, Option<crate::titles::Record>)>,
+}
+
+impl Updates {
+    //空差量无需发送。
+    pub(crate) fn is_empty(&self) -> bool { self.fields.is_empty() && self.piles.is_empty() && self.honors.is_empty() }
+}
+
+//比较快照时同步更新基线，删除最后一项时发送空记录。
+fn changed<K: Copy + Ord, V: Clone + PartialEq>(base: &mut BTreeMap<K, V>, current: &BTreeMap<K, V>) -> Vec<(K, Option<V>)> {
+    let mut out = Vec::new();
+    base.retain(|id, _| {
+        if current.contains_key(id) { return true; }
+        out.push((*id, None));
+        false
+    });
+    for (&id, value) in current {
+        if base.get(&id) != Some(value) {
+            out.push((id, Some(value.clone())));
+            base.insert(id, value.clone());
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -30,30 +62,27 @@ impl Store {
         self.data.get(&entity)?.get(id)
     }
 
-    //只发送相对上一次快照有变化的实体。删除最后一项时发送空记录。
-    pub(crate) fn changes(&mut self, current: &Self) -> Vec<(u64, Option<Fields>)> {
-        if self.revision == current.revision { return Vec::new(); }
-        let mut changes = Vec::new();
-        self.data.retain(|id, _| {
-            if current.data.contains_key(id) { return true; }
-            changes.push((*id, None));
-            false
-        });
-        for (&id, fields) in &current.data {
-            if self.data.get(&id) != Some(fields) {
-                changes.push((id, Some(fields.clone())));
-                self.data.insert(id, fields.clone());
-            }
-        }
+    //没有写入时跳过整张稀疏表。
+    pub(crate) fn changes(&mut self, current: &Self) -> Updates {
+        if self.revision == current.revision { return Updates::default(); }
         self.revision = current.revision;
-        changes
+        Updates { fields: changed(&mut self.data, &current.data), piles: changed(&mut self.piles, &current.piles),
+            honors: changed(&mut self.honors, &current.honors) }
     }
 
     //联机端只应用已经确认的结果，不重复触发 DLL 事件。
-    pub(crate) fn apply(&mut self, changes: Vec<(u64, Option<Fields>)>) {
-        for (id, fields) in changes {
+    pub(crate) fn apply(&mut self, changes: Updates) {
+        for (id, fields) in changes.fields {
             if let Some(fields) = fields { self.data.insert(id, fields); }
             else { self.data.remove(&id); }
+        }
+        for (id, items) in changes.piles {
+            if let Some(items) = items { self.piles.insert(id, items); }
+            else { self.piles.remove(&id); }
+        }
+        for (id, title) in changes.honors {
+            if let Some(title) = title { self.honors.insert(id, title); }
+            else { self.honors.remove(&id); }
         }
         self.revision = self.revision.wrapping_add(1);
     }
@@ -101,18 +130,22 @@ impl GameWorld {
     //已消耗的物品与已销毁的实体不占用永久存档。仅存在对应组件时清点该类对象。
     pub(crate) fn prune_mod_components(&mut self) {
         let store = &self.mod_state.components;
-        if store.data.is_empty() { return; }
+        if store.data.is_empty() && store.piles.is_empty() && store.honors.is_empty() { return; }
         let mut live = HashSet::new();
-        let has = |kind| store.data.range(key(kind, 0)..=key(kind, u32::MAX)).next().is_some();
+        let has = |kind| {
+            let range = key(kind, 0)..=key(kind, u32::MAX);
+            store.data.range(range.clone()).next().is_some() || store.honors.range(range).next().is_some()
+        };
         if has(Kind::Citizen) { live.extend(self.citizens.iter().map(|c| key(Kind::Citizen, c.id))); }
         if has(Kind::Building) { live.extend(self.buildings.iter().map(|b| key(Kind::Building, b.id))); }
         if has(Kind::Furniture) { live.extend(self.furniture.iter().map(|f| key(Kind::Furniture, f.id))); }
-        if has(Kind::Object) {
+        if has(Kind::Object) || !store.piles.is_empty() {
             self.visit_mod_objects(None, |item| { live.insert(key(Kind::Object, item.id)); });
             //尚未上台、暂存交易或正在施工交接的实物不能视作消耗。
             let mut keep = |item: &CarriedItem| {
                 if let Some(id) = item.component_id { live.insert(key(Kind::Object, id.get())); }
             };
+            for item in store.piles.values().flatten() { keep(item); }
             for item in self.mod_state.work_inputs.values().flatten() { keep(item); }
             for item in self.traders.iter().flat_map(|t| &t.escrow).chain(self.return_trade_items()) { keep(item); }
             for b in &self.buildings {
@@ -136,9 +169,11 @@ impl GameWorld {
             }
         }
         let store = &mut self.mod_state.components;
-        let before = store.data.len();
+        let before = store.data.len() + store.piles.len() + store.honors.len();
+        store.honors.retain(|id, _| live.contains(id));
         store.data.retain(|id, _| live.contains(id));
-        if store.data.len() != before {
+        store.piles.retain(|&id, _| live.contains(&key(Kind::Object, id)));
+        if store.data.len() + store.piles.len() + store.honors.len() != before {
             store.revision = store.revision.wrapping_add(1);
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
         }

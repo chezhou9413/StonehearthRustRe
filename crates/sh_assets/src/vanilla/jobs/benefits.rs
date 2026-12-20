@@ -17,9 +17,11 @@ pub struct JobBenefits {
     pub willpower: f32,
     pub social_loss: f32,
     pub patients: u16,
+    pub magic_medic: Option<crate::vanilla::medicine::Magic>,
     pub golems: u16,
     pub turrets: u16,
     pub traps: u16,
+    pub fish_traps: u16,
     pub tame_chance: f32,
     pub harvest_bonus: bool,
     pub extra_loot: bool,
@@ -28,16 +30,22 @@ pub struct JobBenefits {
     pub extra_harvest: bool,
     pub quick_search: bool,
     pub healing_bonus: bool,
+    pub healing_multiplier: Option<f32>,
+    pub planter_tend: f32,
+    pub harvest_extra: f32,
+    pub fertilize: bool,
+    pub improved_care: bool,
 }
 
 impl JobBenefits {
     //未获得专长时，社交消耗保持原速。
     pub const NONE: Self = Self {
-        cleric: ClericBenefits::NONE, battle: BattleBenefits::NONE,
+        cleric: ClericBenefits::NONE, battle: BattleBenefits::NONE, magic_medic: None,
         speed: 0.0, diligence: 0.0, willpower: 0.0, social_loss: 1.0, patients: 0, golems: 0,
-        turrets: 0, traps: 0, tame_chance: 0.0,
+        turrets: 0, traps: 0, fish_traps: 0, tame_chance: 0.0,
         harvest_bonus: false, extra_loot: false, enhanced: false, survivalist: false,
         extra_harvest: false, quick_search: false, healing_bonus: false,
+        healing_multiplier: None, planter_tend: 1.0, harvest_extra: 0.0, fertilize: false, improved_care: false,
     };
 
     //在内容包合并后一次性展开职业各级能力，空等级继承上一级。
@@ -67,7 +75,7 @@ impl JobBenefits {
                         earned.battle.apply(registry, vfs, perk)?;
                     }
                     if job.ends_with(":cleric") && matches!(perk["type"].as_str(), Some("apply_buff" | "apply_chained_buff")) {
-                        earned.cleric.apply(registry, vfs, perk)?;
+                        earned.cleric.apply(registry, vfs, perk, &mut earned.battle)?;
                     }
                     if perk["type"] == "apply_buff" && matches!(job.rsplit(':').next(),
                         Some("farmer" | "shepherd" | "trapper" | "herbalist" | "engineer"))
@@ -94,12 +102,28 @@ impl JobBenefits {
         };
         self.turrets = count("turret")?;
         self.traps = count("trap")?;
+        self.fish_traps = count("fish_trap")?;
         Ok(())
     }
 
     //按天赋类型读取数值，按稳定标识识别由模拟端执行的专长。
     fn apply_perk(&mut self, job: &str, perk: &Value) -> Result<()> {
+        let positive = |key: &str| perk[key].as_f64().map(|n| n as f32)
+            .filter(|n| n.is_finite() && *n > 0.0)
+            .ok_or_else(|| AssetError::Definition(format!("{job} 的 {key} 应为正数")));
         match perk["type"].as_str() {
+            Some("set_medic_capabilities") => {
+                self.magic_medic = Some(crate::vanilla::medicine::Magic::read(&perk["medic_capabilities"])?);
+            }
+            Some("increase_healing_item_effect") if perk.get("healing_item_effect_multiplier").is_some() => {
+                self.healing_multiplier = Some(positive("healing_item_effect_multiplier")?);
+            }
+            Some("increase_planter_tend_amount") => self.planter_tend = positive("planter_tend_amount")?,
+            Some("set_lookup_values") if perk["lookup_values"].get("harvest_increase_amount").is_some() => {
+                self.harvest_extra = perk["lookup_values"]["harvest_increase_amount"].as_f64()
+                    .filter(|v| (0.0..=1.0).contains(v)).ok_or_else(||
+                        AssetError::Definition(format!("{job} 的采收增量必须介于 0 和 1 之间")))? as f32;
+            }
             Some("increase_max_placeable_siege" | "increase_max_placeable_traps") => {
                 self.placement_slots(job, &perk["max_num_siege_weapons"])?;
             }
@@ -121,11 +145,13 @@ impl JobBenefits {
             _ => {}
         }
         match perk["id"].as_str() {
+            Some("farmer_fertilizer") => self.fertilize = true,
             Some("farmer_harvest_increase") => self.harvest_bonus = true,
             Some("trapper_efficient_rendering") => self.extra_loot = true,
             Some("trapper_critter_enhancement") => self.enhanced = true,
             Some("trapper_master_survivalist") => self.survivalist = true,
             Some("shepherd_extra_bonuses") => self.extra_harvest = true,
+            Some("improved_buffs") => self.improved_care = true,
             Some("shepherd_improved_find_rate") => self.quick_search = true,
             Some("increase_healing_item_effect_50_percent") => self.healing_bonus = true,
             _ => {}

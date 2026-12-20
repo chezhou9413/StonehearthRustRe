@@ -310,7 +310,7 @@ pub fn creature_rig_spec(
             Some("stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/bite.json"),
         ));
     }
-    if qb_path.contains("/wolf/") || qb_path.contains("/goblin_wolf/") || qb_path.contains("/kobold_wolf/") {
+    if qb_path.contains("/wolf/") || qb_path.contains("/big_wolf/") || qb_path.contains("/goblin_wolf/") || qb_path.contains("/kobold_wolf/") {
         return Some((
             "stonehearth/data/rigs/entities/critters/wolf/wolf.json",
             "stonehearth/data/rigs/entities/critters/wolf/animations/idle_breathe.json",
@@ -432,6 +432,13 @@ pub fn build_rigged_creature(
         let rules = &assets.vanilla.tentacles;
         let idle = rules.idle.clip.path.as_str();
         (rules.table.as_str(), idle, idle, None)
+    } else if let Some(body) = assets.resources.encounters.visitors.get(qb_path) {
+        (body.rig.as_str(), body.idle.as_str(), body.run.as_str(), body.gesture.as_deref())
+    } else if let Some(fish) = assets.resources.activities.aquatic.iter()
+        .find(|d| d.stages.iter().any(|s| s.model == qb_path)) {
+        (fish.rig.as_str(), fish.motions[0].as_str(), fish.motions[1].as_str(), Some(fish.motions[2].as_str()))
+    } else if let Some(body) = assets.vanilla.monsters_gm.spawn_rigs.get(qb_path) {
+        (body.rig.as_str(), body.idle.as_str(), body.run.as_str(), None)
     } else if let Some(npc) = assets.vanilla.celebrations.guests.iter().find(|npc| npc.model == qb_path) {
         //各王国的使者包含人类、动物、兔人和哥布林，按人口表实际指定的骨架与动作播放。
         let [idle, run] = npc.actions.map(|i| assets.vanilla.celebrations.actions[i].clip.as_str());
@@ -485,7 +492,9 @@ pub fn build_rigged_creature(
             Err(err) => log::warn!("怪物模型 {qb_path} 的受击动作 {} 读取失败，{err}", clip.path),
         }
     }
-    for shot in templates.iter().filter_map(|kind| kind.tuning(&assets.vanilla)).flat_map(|def| def.moves.shots()) {
+    let spawned = assets.vanilla.monsters_gm.monsters.values()
+        .filter(|d| d.moves.rig_table.as_deref() == Some(rig_path) && assets.vanilla.monsters_gm.spawn_models.contains_key(&d.key));
+    for shot in templates.iter().filter_map(|kind| kind.tuning(&assets.vanilla)).chain(spawned).flat_map(|def| def.moves.shots()) {
         let state = sh_sim::AnimState::enemy_shot(shot.motion);
         if melee.contains_key(&state) { continue; }
         let path = &shot.clip.path;
@@ -496,6 +505,7 @@ pub fn build_rigged_creature(
     }
     if let Some((folder, _)) = idle_path.rsplit_once('/') && matches!(folder,
         "stonehearth/data/rigs/entities/humans/animations/male"
+        | "stonehearth/data/rigs/entities/humans/animations/female"
         | "stonehearth/data/rigs/entities/monster/goblins/goblin/animations"
         | "stonehearth/data/rigs/entities/monster/ogre/animations")
     {
@@ -561,7 +571,7 @@ pub fn build_rigged_creature(
         || qb_path.contains("/corrupt_hearthling/")
     {
         Some("stonehearth/data/rigs/entities/humans/animations/male/combat_1h_idle.json")
-    } else if qb_path.contains("/wolf/")
+    } else if qb_path.contains("/wolf/") || qb_path.contains("/big_wolf/")
         || qb_path.contains("/goblin_wolf/")
         || qb_path.contains("/corrupt_wolf/")
         || qb_path.contains("/kobold_wolf/")

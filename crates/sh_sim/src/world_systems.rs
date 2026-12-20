@@ -95,6 +95,8 @@ impl GameWorld {
                         work_orders: vet.work_orders,
                         working_for: None,
                         saved_work_orders: Default::default(),
+                        avoid_taming: false,
+                        avoid_training: false,
                         promotion_order: None,
                         gender: if vet.female { CitizenGender::Female } else { CitizenGender::Male },
                         mind: vet.mind,
@@ -124,6 +126,7 @@ impl GameWorld {
                         carrying_component: None,
                         carrying_food: Default::default(),
                         carrying_voxels: 0,
+                        fertilizer_bags: Vec::new(),
                         carrying_reserve: None,
                         backpack: Vec::new(),
                         craft_pack: Vec::new(),
@@ -167,6 +170,7 @@ impl GameWorld {
                     };
                     self.init_personality(&mut citizen);
                     self.citizens.push(citizen);
+                    self.restore_titles(self.citizens.len() - 1, vet.titles, vet.item_titles);
                 }
             }
             self.spawn_extra_colonists(&positions[newcomers + veterans..]);
@@ -190,12 +194,21 @@ impl GameWorld {
 
     //职业等级与工具取自该居民所属王国的职业描述。
     pub fn job_definition(&self, owner: u8, job: JobId) -> Option<&sh_assets::vanilla::jobs::VanillaJobDef> {
-        let kingdom = self.players.iter().find(|p| p.player_id == owner)?.kingdom_idx;
-        self.resources.vanilla.as_ref()?.jobs.get(kingdom, job.alias(&self.resources))
+        let player = self.players.iter().find(|p| p.player_id == owner)?;
+        let data = self.resources.vanilla.as_ref()?;
+        let alias = job.alias(&self.resources);
+        if matches!(job, JobId::Extension { .. }) && data.kingdoms.iter().any(|k| k.exclusive_jobs.contains(alias))
+            && !player.kingdom_profile.is_some_and(|n| data.kingdoms[n as usize].exclusive_jobs.contains(alias)) {
+            return None;
+        }
+        data.jobs.get(player.kingdom_idx, alias)
     }
 
     //委任、派遣和转职界面共用王国职业名。
     pub fn job_display_name(&self, owner: u8, job: JobId) -> &str {
+        if let Some(name) = self.kingdom_profile(owner).and_then(|k| k.job_names.get(job.alias(&self.resources))) {
+            return name;
+        }
         self.job_definition(owner, job).map_or_else(|| job.label(), |d| d.display_name.as_str())
     }
 
@@ -249,7 +262,9 @@ impl GameWorld {
         //只在实际换岗后退出旧编队，取信物时撤回委任仍能继续原来的分工。
         if !target.is_combat() { self.clear_party_duties(idx); }
         let previous_level = self.citizens[idx].job_levels_history[target.index()];
-        let restored_lv = previous_level.max(1);
+        let restored_lv = if previous_level == 0 && target != JobId::Worker && let Some(shrine) = self.custom_shrine(owner) {
+            shrine.job_start_level.min(self.job_definition(owner, target).unwrap().max_level.max(1))
+        } else { previous_level.max(1) };
         //换岗影响两个工坊的人手和等级，解除旧的等待时间，下一轮按新资格派工。
         self.reconsider_workshop(owner, previous_job);
         self.reconsider_workshop(owner, target);
@@ -278,6 +293,7 @@ impl GameWorld {
         c.outfit_style = OutfitStyle::JobDefault;
         c.idle_timer = 0.05;
         self.change_job_equipment(idx);
+        self.update_level_stat(idx);
         if joining { self.join_party_order(idx); }
         self.refresh_alert_role(idx);
         self.refresh_citizen_health(idx);
@@ -390,7 +406,30 @@ impl GameWorld {
         if outputs.is_empty() {
             *self.reserve_entry(owner, &rec.output_key) += rec.reserve_yield;
         }
-        let products = self.make_craft_items(worker, rec.min_level, rec.source_id, outputs.iter().copied());
+        let mut rolled;
+        let outputs = if rec.variable_yields.is_empty() { outputs } else {
+            rolled = outputs.to_vec();
+            for &(row, max) in &rec.variable_yields {
+                rolled[row].1 = self.loot_count([rolled[row].1, u32::from(max)]);
+            }
+            &rolled[..]
+        };
+        let mut products = self.make_craft_items(worker, rec.min_level, rec.source_id, outputs.iter().copied());
+        //授粉设备的主产物和伴生产物继承设备品质。分群等其他工序不重复抽取。
+        let crops = self.crops.clone();
+        if let Some(f) = bench.and_then(|id| self.furniture.iter().find(|f| f.id == id))
+            && let Some(rule) = crops.pollinators.get(&f.uri)
+            && outputs.first().is_some_and(|&(id, _)| id == rule.product) {
+            let (quality, cell) = (f.quality, f.cell);
+            if let Some(extra) = &rule.bonus {
+                let (bonus, _) = self.draw_owned_loot(owner, cell, extra);
+                products.extend(self.make_craft_items(worker, rec.min_level, rec.source_id, bonus.into_iter().map(|(id, _)| (id, 1))));
+            }
+            for product in &mut products {
+                product.quality = quality;
+                product.maker = None;
+            }
+        }
         self.ledger.mark_dirty();
         for i in 0..products.len().max(1) {
             let product = products.get(i).map(|p| (p.component_id.map_or(0, |id| id.get()), p.resource_id()));
@@ -407,18 +446,23 @@ impl GameWorld {
         let mut chances = None;
         for (id, count) in outputs {
             let product = self.resources.get(id);
-            let variable = product.meta.variable_quality;
+            let pile = self.resources.activities.piles.contains_key(&product.uri);
+            let variable = product.meta.variable_quality && !pile;
             let tracked = product.tracked_object;
             let mut call = self.citizens[worker].mod_call(&product.uri, f64::from(count));
             call.tick = self.tick_count;
-            let count = self.resources.native.numeric(sh_assets::native::Point::CraftYield, call, &product.uri, |n| n)
-                .round().clamp(0.0, f64::from(u16::MAX)) as u32;
+            //合堆只是包装原件，产量加成不能复制堆内的物资。
+            let count = if pile { count } else {
+                self.resources.native.numeric(sh_assets::native::Point::CraftYield, call, &product.uri, |n| n)
+                    .round().clamp(0.0, f64::from(u16::MAX)) as u32
+            };
             for _ in 0..count {
                 let quality = if variable {
                     let row = chances.get_or_insert_with(|| self.craft_quality_chances(&self.citizens[worker], min_level, source));
                     crate::crafting::roll_item_quality(*row, self.next_rand_f32())
                 } else { ItemQuality::Normal };
                 let food = crate::scheduler::fresh_food(self, id);
+                if quality != ItemQuality::Normal { self.remember_craft(worker, id, quality); }
                 products.push(crate::storage::CarriedItem {
                     food,
                     maker: self.stamp_item(worker, quality),
@@ -686,6 +730,7 @@ impl GameWorld {
             return;
         }
         if !self.set_terrain_voxel(cell, VoxelMaterial::Air) { return; }
+        self.record_stat(worker, "performed_actions/mine", 1);
         let c = &self.citizens[worker];
         let (owner, stand) = (c.work_player(), c.cell_pos());
         self.events.push(SimEvent::HarvestHit {
@@ -694,6 +739,7 @@ impl GameWorld {
         let pos = Vec3::new(cell.x as f32 + 0.5, cell.y as f32 + 0.5, cell.z as f32 + 0.5);
         self.events.push(SimEvent::TerrainDug { pos });
 
+        let rules = self.resources.vanilla.as_ref().unwrap().clone();
         let block_key = match mat {
             VoxelMaterial::Grass
             | VoxelMaterial::GrassEdge1
@@ -712,18 +758,17 @@ impl GameWorld {
             | VoxelMaterial::Rock4
             | VoxelMaterial::Rock5
             | VoxelMaterial::Rock6 => "rock",
-            _ => match mat.ore_key() {
+            _ => match mat.ore_key(&rules.landmarks) {
                 Some(key) => key,
                 None => return,
             },
         };
 
-        let rules = self.resources.vanilla.as_ref().unwrap().clone();
         let blocks = &rules.ecology.biome(self.biome).mining_loot_by_kind;
         //显式放置的黏土格优先使用专用掉落表，自然黏土随泥土开采。
         let key = if mat == VoxelMaterial::Clay && !blocks.contains_key("clay") { "dirt" } else { block_key };
         let Some(table) = blocks.get(key) else { return; };
-        let (mut items, gold) = self.draw_owned_loot(owner, table);
+        let (mut items, gold) = self.draw_owned_loot(owner, cell, table);
         //宿主负责抽签和物品归属，产出倍率交给本体及扩展按顺序结算。
         use sh_assets::native::{Point, abi};
         let mut call = abi::Call::new(key, 1.0);

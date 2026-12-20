@@ -37,12 +37,14 @@ impl GameWorld {
     }
 
     //工人交付后才开始生长，交付前只有安装预约。
-    pub(crate) fn plant_sapling(&mut self, owner: u8, species: u16, cell: IVec3, yaw: f32) {
+    pub(crate) fn plant_sapling(&mut self, owner: u8, species: u16, cell: IVec3, yaw: f32, quality: crate::storage::ItemQuality) {
         let plant = &self.resources.vanilla.as_ref().unwrap().landmarks.flora[species as usize];
         let kind = HarvestKind::flora(species, plant, yaw);
         let growth = plant.growth;
         let id = self.insert_harvest_node(kind, cell, yaw, plant.scale);
-        self.harvest_nodes.last_mut().expect("刚栽种的植株已入列").planted_by = Some(owner);
+        let node = self.harvest_nodes.last_mut().expect("刚栽种的植株已入列");
+        node.planted_by = Some(owner);
+        node.quality = quality;
         if let Some(step) = growth {
             let rate = self.crop_clock_rate() * self.town(owner).crop_growth_mult();
             let timer = GrowthDeadline::after(self.tick_count as f64, self.tree_period(step), rate);
@@ -152,7 +154,13 @@ impl GameWorld {
             let HarvestKind::Flora { species, .. } = node.kind else { return false };
             let flora = &self.resources.vanilla.as_ref().unwrap().landmarks.flora;
             let Some(step) = flora[species as usize].growth else { return false };
-            let Some(next) = self.advance_tree(index, step) else { return false };
+            let next = self.advance_tree(index, step);
+            let kind = self.harvest_nodes[index].kind;
+            if kind.landscape_index() != species as usize && self.stop_growth_at(s.owner, s.id, kind) { return false; }
+            let Some(next) = next else {
+                self.town_mut(s.owner).story.gm.alterations.remove(&s.id);
+                return false;
+            };
             let rate = base * self.town(s.owner).crop_growth_mult();
             s.timer = GrowthDeadline::after(self.tick_count as f64, self.tree_period(next), rate);
             true

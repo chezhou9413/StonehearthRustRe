@@ -22,6 +22,8 @@ pub(in crate::vanilla) use melee::{action_id, UNDEAD_INFECTION};
 mod experience;
 mod engineer;
 mod promotion;
+mod equipment_role;
+pub use equipment_role::{EquipmentRole, Weakening};
 mod titles;
 pub use titles::JobText;
 pub use archery::{Archery, FlightSpec, ProjectileKind, ShotAction};
@@ -124,6 +126,9 @@ pub struct JobPerkDef {
 #[derive(Debug, Default, Clone, serde::Serialize)]
 pub struct JobEquipment {
     pub resource: Option<ResourceId>,
+    pub cold_resist: u8,
+    pub heat_resist: u8,
+    pub heatstroke_resist: bool,
     pub slot: String,
     pub score: u32,
     pub level: f32,
@@ -163,6 +168,7 @@ pub struct VanillaJobDef {
     pub is_crafter: bool,
     pub task_groups: TaskGroupMask,
     pub roles: Vec<String>,
+    pub equipment_roles: Vec<EquipmentRole>,
     pub workshop_type: Option<String>,
     pub work_effect: Option<String>,
     pub recipe_list_path: Option<String>,
@@ -178,6 +184,7 @@ pub struct VanillaJobDef {
 #[derive(Debug, Clone, Default)]
 pub struct JobCatalog {
     pub by_kingdom: [HashMap<String, VanillaJobDef>; 3],
+    pub weaknesses: std::collections::BTreeMap<u64, Weakening>,
     pub extensions: Vec<(String, bool, bool)>,
     //原有职业获得制作能力后，模拟端按固定槽位编译为位图。
     pub added_workshops: std::sync::OnceLock<u32>,
@@ -216,7 +223,7 @@ impl JobCatalog {
                     .get("description")
                     .and_then(|v| v.as_str())
                     .unwrap_or(job_alias.as_str());
-                if let Some(def) = parse_job_def(vfs, registry, resources, kidx as u8, job_alias, desc_uri)? {
+                if let Some(def) = parse_job_def(vfs, registry, resources, kidx as u8, job_alias, desc_uri, &mut cat.weaknesses)? {
                     cat.by_kingdom[kidx].insert(job_alias.clone(), def);
                 }
             }
@@ -309,6 +316,7 @@ fn parse_job_def(
     kingdom_idx: u8,
     job_alias: &str,
     desc_uri: &str,
+    weaknesses: &mut std::collections::BTreeMap<u64, Weakening>,
 ) -> crate::error::Result<Option<VanillaJobDef>> {
     let resolved = registry.resolve_uri(desc_uri, "")?;
     let base_path = registry.entity_json_path(&resolved).into_owned();
@@ -425,8 +433,14 @@ fn parse_job_def(
                         base.apply_stats(&registry.load_merged_json(vfs, buff)?, buff, 1.0)?;
                     }
                 }
+                let protection = if matches!(slot, "torso" | "helmet" | "cape") {
+                    super::items::equipment_bonuses(vfs, registry, &item["components"]["stonehearth:equipment_piece"])?.0
+                } else { Default::default() };
                 Ok(JobEquipment {
                     resource: resources.find(uri),
+                    cold_resist: protection.cold_resist,
+                    heat_resist: protection.heat_resist,
+                    heatstroke_resist: protection.heatstroke_resist,
                     slot: slot.to_owned(),
                     score: super::items::equipment_military_score(&item),
                     level: super::items::equipment_level(&item),
@@ -497,6 +511,7 @@ fn parse_job_def(
         is_crafter,
         task_groups: TaskGroupMask(mask),
         roles,
+        equipment_roles: EquipmentRole::load(vfs, registry, &doc, job_alias, weaknesses)?,
         workshop_type,
         work_effect: doc.pointer("/crafter/work_effect").and_then(Value::as_str).map(str::to_owned),
         recipe_list_path,

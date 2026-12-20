@@ -13,6 +13,8 @@ mod migration;
 pub use migration::{HuntCampaign, Migrant, Migration};
 mod ostrich;
 pub use ostrich::OstrichFamily;
+mod pasture;
+pub use pasture::PastureProducts;
 
 //核心包只选择物种，产物、权重和次数由合并后的实体定义提供。
 #[derive(Deserialize)]
@@ -160,6 +162,12 @@ fn renewal_hours(raw: &str) -> Option<(f32, u32)> {
 //只有实体组件上的再生节点实际运行，普通实体数据中的同名字段不产蛋。
 fn renewal(reader: &TableReader<'_>, uri: &str, doc: &Value) -> Result<Renewal> {
     let node = &doc["components"]["stonehearth:renewable_resource_node"];
+    renewal_for(uri, doc, product(reader, uri, node)?)
+}
+
+//直接产物和可继续采集的资源节点共用个体周期与物种倍率。
+fn renewal_for(uri: &str, doc: &Value, product: Product) -> Result<Renewal> {
+    let node = &doc["components"]["stonehearth:renewable_resource_node"];
     let (hours, jitter_seconds) = node["renewal_time"].as_str().and_then(renewal_hours)
         .ok_or_else(|| AssetError::Definition(format!("{uri} 的再生周期无效，{}", node["renewal_time"])))?;
     //再生组件读取倍率时明确指定默认值为一，与繁育的属性默认值不同。
@@ -168,7 +176,7 @@ fn renewal(reader: &TableReader<'_>, uri: &str, doc: &Value) -> Result<Renewal> 
             .ok_or_else(|| AssetError::Definition(format!("{uri} 的资源再生倍率必须为非负有限数")))?,
         None => 1.0,
     };
-    Ok(Renewal { product: product(reader, uri, node)?, hours, jitter_seconds, rate })
+    Ok(Renewal { product, hours, jitter_seconds, rate })
 }
 
 //物种没有食性限制时接受全部餐食，声明的标签必须能与餐食定义匹配。

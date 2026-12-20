@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -14,9 +15,11 @@ struct Bindings {
     courage: String,
     energy: String,
     strength: String,
+    purify: Option<String>,
+    #[serde(default)] potions: BTreeMap<String, Potion>,
 }
 
-//编号与客户端已有的四种补剂粒子一致。
+//编号对应客户端的补剂粒子。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[repr(u8)]
 pub enum TonicKind {
@@ -24,6 +27,20 @@ pub enum TonicKind {
     Courage,
     Energy,
     Strength,
+    Purify,
+    Potion,
+}
+
+//即时效果从模组声明读取，属性和加速药水按物品引用的原始增益结算。
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Potion {
+    Enhance { #[serde(skip_deserializing)] add: [i8; 3], #[serde(skip_deserializing)] limit: u8 },
+    Haste { #[serde(skip_deserializing)] speed: f32, #[serde(skip_deserializing)] hp_cap: u16 },
+    Joy { thought: String, calories: u8 },
+    Forget,
+    Recall { radius: u8, sleepiness: u8 },
+    Appearance,
 }
 
 //按资源编号查找需要消耗的整瓶药剂。
@@ -37,7 +54,10 @@ pub struct Tonic {
 //居民属性计算只读取编译好的倍率，无需在派工或移动时查询物品。
 #[derive(Clone, Debug, Serialize)]
 pub struct Tonics {
-    pub items: [Tonic; 4],
+    pub items: Vec<Tonic>,
+    pub potions: BTreeMap<ResourceId, Potion>,
+    pub blocked: Vec<String>,
+    pub purify_effect: Option<String>,
     pub stamina: f32,
     pub courage: f32,
     pub muscle: f32,
@@ -48,7 +68,8 @@ pub struct Tonics {
 
 impl Tonics {
     //验证物品可用于全城，且重复使用只续期。同一实物不能同时配给两种效果。
-    pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog) -> Result<Self> {
+    pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog,
+        thoughts: &super::TraitsAndThoughtsCatalog) -> Result<Self> {
         let bindings: Bindings = registry.definition(vfs, "sh_core:tonics")?;
         let read = |kind, uri: &str| -> Result<(Tonic, Value)> {
             let item = resources.find(uri).ok_or_else(|| AssetError::Definition(format!("找不到全城补剂 {uri}")))?;
@@ -57,10 +78,13 @@ impl Tonics {
             if use_data["script"] != "stonehearth:consumables:scripts:buff_town" {
                 return Err(AssetError::Definition(format!("{uri} 未指定全城补剂用途")));
             }
-            let buff = use_data["buff"].as_str().ok_or_else(|| AssetError::Definition(format!("{uri} 缺少增益引用")))?;
+            let buff = &use_data["buff"];
+            let buff = buff.as_str().or_else(|| buff.as_array().filter(|rows| rows.len() == 1)?.first()?.as_str())
+                .ok_or_else(|| AssetError::Definition(format!("{uri} 应指定单一增益")))?;
             let data = registry.load_merged_json(vfs, buff)?;
-            if data["repeat_add_action"] != "renew_duration" {
-                return Err(AssetError::Definition(format!("全城补剂 {buff} 应当以续期方式生效")));
+            let repeat = if kind == TonicKind::Potion { "stack_and_refresh" } else { "renew_duration" };
+            if data["repeat_add_action"] != repeat {
+                return Err(AssetError::Definition(format!("全城补剂 {buff} 叠加方式应为 {repeat}")));
             }
             let hours = data["duration"].as_str().and_then(super::constants::parse_duration_hours)
                 .filter(|n| n.is_finite() && *n > 0.0)
@@ -71,14 +95,60 @@ impl Tonics {
         let (courage, c) = read(TonicKind::Courage, &bindings.courage)?;
         let (energy, e) = read(TonicKind::Energy, &bindings.energy)?;
         let (strength, m) = read(TonicKind::Strength, &bindings.strength)?;
-        let items = [stamina, courage, energy, strength];
+        let mut items = vec![stamina, courage, energy, strength];
+        let mut blocked = Vec::new();
+        let mut purify_effect = None;
+        if let Some(uri) = &bindings.purify {
+            let (tonic, value) = read(TonicKind::Purify, uri)?;
+            let list = value["disallowed_buffs"].as_array().filter(|rows| !rows.is_empty())
+                .ok_or_else(|| AssetError::Definition(format!("{uri} 缺少净化状态清单")))?;
+            for node in list {
+                let id = node.as_str().ok_or_else(|| AssetError::Definition(format!("{uri} 净化状态无效")))?;
+                registry.load_merged_json(vfs, id)?;
+                blocked.push(id.to_owned());
+            }
+            purify_effect = value["effect"].as_str().map(str::to_owned);
+            items.push(tonic);
+        }
+        let mut potions = BTreeMap::new();
+        for (uri, mut potion) in bindings.potions {
+            let invalid = || AssetError::Definition(format!("药剂 {uri} 的效果或层数无效"));
+            let tonic = match &mut potion {
+                Potion::Enhance { add, limit } => {
+                    let (tonic, data) = read(TonicKind::Potion, &uri)?;
+                    *limit = data["max_stacks"].as_u64().and_then(|n| u8::try_from(n).ok()).filter(|&n| n > 0).ok_or_else(invalid)?;
+                    for (delta, key) in add.iter_mut().zip(["mind", "body", "spirit"]) {
+                        let m = &data["modifiers"][key];
+                        *delta = m["add"].as_i64().and_then(|n| i8::try_from(n).ok()).ok_or_else(invalid)?;
+                        if *delta < 0 && m["min"] != 1 { return Err(invalid()); }
+                    }
+                    tonic
+                }
+                Potion::Haste { speed, hp_cap } => {
+                    let (tonic, data) = read(TonicKind::Potion, &uri)?;
+                    *speed = multiplier(&data, "speed", &uri)?;
+                    *hp_cap = data["modifiers"]["max_health"]["max"].as_u64()
+                        .and_then(|n| u16::try_from(n).ok()).filter(|&n| n > 0).ok_or_else(invalid)?;
+                    tonic
+                }
+                Potion::Recall { radius: 0, .. } => return Err(invalid()),
+                Potion::Joy { thought, .. } if thoughts.find_thought(thought)
+                    .and_then(|id| thoughts.get_thought(id).duration_hours).is_none() => return Err(invalid()),
+                _ => {
+                    let item = resources.find(&uri).ok_or_else(|| AssetError::Definition(format!("找不到药剂 {uri}")))?;
+                    Tonic { kind: TonicKind::Potion, item, hours: 0.0 }
+                }
+            };
+            potions.insert(tonic.item, potion);
+            items.push(tonic);
+        }
         for (i, tonic) in items.iter().enumerate() {
             if items[..i].iter().any(|other| other.item == tonic.item) {
                 return Err(AssetError::Definition(format!("全城补剂 {} 重复指定", resources.get(tonic.item).uri)));
             }
         }
         Ok(Self {
-            items,
+            items, potions, blocked, purify_effect,
             stamina: multiplier(&s, "stamina", &bindings.stamina)?,
             courage: multiplier(&c, "courage", &bindings.courage)?,
             muscle: multiplier(&m, "muscle", &bindings.strength)?,

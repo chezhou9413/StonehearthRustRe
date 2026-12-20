@@ -7,6 +7,15 @@ use crate::calendar::SIM_SECONDS_PER_HOUR;
 impl GameWorld {
     //工作结果只向有相应经验条目的职业发奖。
     pub(crate) fn award_job_action(&mut self, i: usize, action: &str) {
+        if let Some(stat) = self.resources.titles.job_actions.get(action).cloned() {
+            self.record_stat(i, &stat, 1);
+        }
+        if matches!(action, "heal_entity" | "heal_entity_in_combat") {
+            self.record_stat(i, "totals/heals", 1);
+            if self.citizens[i].job == crate::JobId::Herbalist {
+                self.record_stat(i, "job_activities/herbalist_treatments", 1);
+            }
+        }
         let c = &self.citizens[i];
         let Some(reward) = self.job_definition(c.owner, c.job).and_then(|d| d.xp_rewards.get(action)) else { return };
         self.award_experience(i, *reward as f32, true);
@@ -14,6 +23,7 @@ impl GameWorld {
 
     //作物专属条目优先于统一的收获经验。
     pub(crate) fn award_crop_xp(&mut self, i: usize, crop: CropId) {
+        self.record_stat(i, "job_activities/farmer_harvests", 1);
         if let Some(&reward) = self.job_work(&self.citizens[i]).harvest_xp.get(crop.0 as usize) {
             self.award_experience(i, reward as f32, true);
         }
@@ -76,7 +86,7 @@ impl GameWorld {
 
     //参战想法独立于经验。见过敌人或在击杀双方附近的同城居民只参与一次结算。
     pub(crate) fn reward_combat_participants(&mut self, (owner, origin): (u8, glam::Vec3), pos: glam::Vec3,
-        reward: f32, threatening: bool, memory: Option<&crate::combat::defense::EnemyMemory>) {
+        reward: f32, threatening: bool, memory: Option<&crate::combat::defense::EnemyMemory>, attacker: u32) {
         let data = self.resources.vanilla.as_ref().expect("参战奖励需要怪物和职业定义");
         let radius_sq = data.constants.experience.combat_radius_sq;
         let (enemy, ally) = (pos.floor(), origin.floor());
@@ -84,11 +94,14 @@ impl GameWorld {
             let c = &self.citizens[i];
             if c.owner != owner || c.golem.is_some() || self.on_expedition(c) { continue; }
             let earns_xp = reward > 0.0 && self.job_work(c).is_combat && self.job_can_level(c);
-            if !earns_xp && !c.has_trait_uri("stonehearth:traits:courageous") { continue; }
+            let assist = c.id != attacker && self.job_work(c).is_combat
+                && self.resources.titles.population.contains_key("totals/assists");
+            if !earns_xp && !assist && !c.has_trait_uri("stonehearth:traits:courageous") { continue; }
             let cell = c.pos.floor();
             if cell.distance_squared(enemy) > radius_sq && cell.distance_squared(ally) > radius_sq
                 && !memory.is_some_and(|m| m.seen_by.contains_key(&c.id))
                 && !(threatening && !c.is_incapacitated() && self.sees_opponent(c, pos)) { continue; }
+            if assist { self.record_stat(i, "totals/assists", 1); }
             if earns_xp { self.award_experience(i, reward, true); }
             crate::world_gameplay::traits::protected(&mut self.citizens[i], self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts));
         }
@@ -152,11 +165,12 @@ impl GameWorld {
     }
 
     //工作、社会教学、外派和开发者指令共用逐级结算，保留受伤程度和生活需求。
-    fn raise_job_level(&mut self, i: usize, announce: bool) {
-        let before = self.job_benefits(&self.citizens[i]).cleric;
+    pub(crate) fn raise_job_level(&mut self, i: usize, announce: bool) {
+        let before = self.cleric_perks(&self.citizens[i]);
         let c = &mut self.citizens[i];
         c.job_level += 1;
         c.job_levels_history[c.job.index()] = c.job_level;
+        self.update_level_stat(i);
         self.refresh_citizen_health(i);
         let c = &mut self.citizens[i];
         crate::survival::add_vanilla_thought(c, self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts),
@@ -165,7 +179,7 @@ impl GameWorld {
         let (owner, job) = (c.owner, c.job);
         self.reconsider_workshop(owner, job);
         self.reconsider_zone_work(owner, job);
-        let after = self.job_benefits(&self.citizens[i]).cleric;
+        let after = self.cleric_perks(&self.citizens[i]);
         self.citizens[i].cleric.refresh_auras(before, after);
         self.equipment_dirty = true;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);

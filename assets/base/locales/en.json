@@ -5,6 +5,7 @@
     "author": "StonehearthRustRe"
   },
   "ui": {
+    "map_options": { "title": "Map options", "defaults": "Biome defaults" },
     "about": {
       "version": "Version",
       "permissions": "Permissions",
@@ -84,6 +85,8 @@
       "tab_audio": "Audio",
       "tab_system": "System",
       "tab_gameplay": "Gameplay",
+      "reduced_notifications": "Fewer notifications",
+      "reduced_notifications_tip": "Keep treasure, level-up and low health notices in the bulletin list. Raids, rescue calls and messages that need a response still pop up.",
       "tab_controls": "Controls",
       "language": "Language",
       "developer_mode": "Developer mode [F12]",

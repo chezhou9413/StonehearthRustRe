@@ -5,16 +5,17 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::{AssetError, Result};
+use crate::mod_manager::PackageVersion;
 use crate::vfs::ModVfs;
 
 mod effect;
 
-// 单个资产包或 Mod 的 manifest 元数据
+//单个资源包或模组的清单信息。
 #[derive(Debug, Clone)]
 pub struct ModSummary {
     pub namespace: String,
     pub display_name: String,
-    pub version: u32,
+    pub version: PackageVersion,
     pub is_core: bool,
     pub is_smod: bool,
     pub alias_count: usize,
@@ -26,12 +27,17 @@ pub struct ModSummary {
     pub need_defs: Option<String>,
     pub water_defs: Option<String>,
     pub fixture_defs: Option<String>,
+    pub activity_defs: Option<String>,
+    pub title_defs: Option<String>,
     pub animal_defs: Option<String>,
     pub fuel_defs: Option<String>,
     pub biome_defs: Option<String>,
+    pub kingdom_defs: Option<String>,
+    pub map_options: Option<String>,
     pub combat_defs: Option<String>,
     pub mechanical_defs: Option<String>,
     pub encounter_defs: Option<String>,
+    pub celebration_defs: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,19 +55,24 @@ struct RawManifest {
     need_defs: Option<String>,
     water_defs: Option<String>,
     fixture_defs: Option<String>,
+    activity_defs: Option<String>,
+    title_defs: Option<String>,
     animal_defs: Option<String>,
     fuel_defs: Option<String>,
     biome_defs: Option<String>,
+    kingdom_defs: Option<String>,
+    map_options: Option<String>,
     combat_defs: Option<String>,
     mechanical_defs: Option<String>,
     encounter_defs: Option<String>,
+    celebration_defs: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct RawManifestInfo {
     name: Option<String>,
     namespace: Option<String>,
-    version: Option<u32>,
+    version: Option<PackageVersion>,
 }
 
 // Mod 注册表：处理 URI 别名寻址、overrides 覆盖以及 mixins/mixintos 深度合并
@@ -115,7 +126,7 @@ impl ModRegistry {
                 .as_ref()
                 .and_then(|i| i.name.clone())
                 .unwrap_or_else(|| ns.clone());
-            let version = manifest.info.as_ref().and_then(|i| i.version).unwrap_or(1);
+            let version = manifest.info.and_then(|i| i.version).unwrap_or(PackageVersion::Number(1));
 
             for (alias_key, target) in &manifest.aliases {
                 let full_alias = format!("{ns}:{alias_key}");
@@ -139,13 +150,18 @@ impl ModRegistry {
                     combat_defs: manifest.combat_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     mechanical_defs: manifest.mechanical_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     encounter_defs: manifest.encounter_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    celebration_defs: manifest.celebration_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     component_defs: manifest.component_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     need_defs: manifest.need_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     water_defs: manifest.water_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     fixture_defs: manifest.fixture_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    activity_defs: manifest.activity_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    title_defs: manifest.title_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     animal_defs: manifest.animal_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     fuel_defs: manifest.fuel_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    kingdom_defs: manifest.kingdom_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     biome_defs: manifest.biome_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    map_options: manifest.map_options.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     event_rules: manifest.event_rules.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     namespace: ns,
                     display_name,
@@ -241,7 +257,7 @@ impl ModRegistry {
             let f = def.meta.furniture.as_ref()?;
             (f.is_bed || f.is_chair || f.safety_point || f.is_window || f.placeable_on_windows).then_some((
                 &def.uri, f.is_bed, f.is_chair, f.safety_point, f.mount_offset.to_array(), &f.mounted_qb,
-                f.bed_score, f.shelter_threshold, f.footprint.to_array(), f.is_window, f.placeable_on_windows,
+                f.bed_score, f.sleeping_cover, f.shelter_threshold, f.footprint.to_array(), f.is_window, f.placeable_on_windows,
                 f.portal_cut.map(|(lo, hi)| (lo.to_array(), hi.to_array()))))
         }).collect();
         let lamps: Vec<_> = resources.items.iter().filter_map(|def| {
@@ -254,8 +270,8 @@ impl ModRegistry {
         }).collect();
         let equipment: Vec<_> = resources.items.iter().filter_map(|def| {
             let e = def.meta.equipment.as_ref()?;
-            Some((&def.uri, &e.slot, &e.roles, e.ilevel, e.required_job_level, (e.no_drop, e.destroy_on_drop),
-                (e.bonuses, e.recovery, e.blocks_offhand, &e.melee, &e.defenses), &e.equip_effect,
+            Some((&def.uri, &e.slot, (&e.roles, &e.equipment_types), e.ilevel, e.required_job_level, (e.no_drop, e.destroy_on_drop),
+                (e.bonuses, e.recovery, e.blocks_offhand, e.blocks_helmet, e.seasonal_values, &e.melee, &e.defenses, &e.rebuke), &e.equip_effect,
                 e.military_score, e.healing, e.projectile, e.base_damage, e.base_armor, e.range))
         }).collect();
         let medicines: Vec<_> = resources.items.iter().filter_map(|def| {
@@ -277,10 +293,10 @@ impl ModRegistry {
             let speeds: Vec<_> = resources.biomes.iter().map(|b|
                 crate::palette::Season::ALL.map(|season| crop.growth_rate_in_biome(b.kind, season))).collect();
             (&crop.uri, crop.drop_resource, crop.level_requirement, crop.stage_duration, crop.mature_stage(),
-                crop.rot_stage, crop.field_worth, crop.field_appeal, speeds, &crop.harvest_loot, &crop.renewal)
+                crop.rot_stage, crop.field_worth, crop.field_appeal, speeds, &crop.harvest_loot, &crop.renewal,
+                (crop.pollinatable, &crop.giant, crop.mature_models.len(), crop.stacks_per_harvest, crop.post_harvest_stage))
         }).collect();
-        let initial = vanilla.ecology.kingdoms.each_ref().map(|kingdom|
-            kingdom.initial_crops.iter().collect::<std::collections::BTreeSet<_>>());
+        let initial = vanilla.ecology.kingdoms.each_ref().map(|kingdom| &kingdom.initial_crops);
         let doors: Vec<_> = resources.items.iter().filter_map(|def| {
             let door = def.meta.furniture.as_ref()?.door.as_ref()?;
             Some((&def.uri, door.lockable, door.durability))
@@ -302,14 +318,17 @@ impl ModRegistry {
             let mut rows: Vec<_> = jobs.iter().map(|(alias, job)| (alias, job.display_order,
                 &job.parent_job, job.parent_level_requirement, &job.talisman_uri, job.talisman_resource,
                 job.max_level, job.no_levels, job.recipe_list_path.is_some(), job.task_groups.0, job.benefits.as_ref(),
-                (&job.roles, job.default_stance, &job.military_gear, job.military_abilities, &job.melee, job.panic),
+                (&job.roles, &job.equipment_roles, job.default_stance, &job.military_gear, job.military_abilities, &job.melee, job.panic),
                 job.xp_rewards.iter().collect::<std::collections::BTreeMap<_, _>>())).collect();
             rows.sort_unstable_by(|a, b| a.0.cmp(b.0));
             rows
         });
         let world = &vanilla.landmarks;
         let markers: Vec<_> = world.entities.iter().collect();
-        let scenery = (&world.categories, &world.entries, world.ore_density, &world.ores, &resources.mechanical);
+        let mut terrain_tags: Vec<_> = world.terrain_tags.iter().collect();
+        terrain_tags.sort_unstable_by_key(|(rgb, _)| *rgb);
+        let scenery = (&world.categories, &world.entries, world.ore_density, &world.ores,
+            &world.minerals, terrain_tags, &resources.mechanical);
         let starts: Vec<_> = vanilla.ecology.kingdoms.iter().zip(&vanilla.ecology.loadouts_by_kingdom)
             .map(|(kingdom, packs)| {
                 let content: Vec<_> = packs.iter().map(|pack| (&pack.key, pack.items.iter()
@@ -322,7 +341,7 @@ impl ModRegistry {
         //怪物表使用散列索引，按模板标识排序后再纳入联机校验。
         let mut enemy_moves: Vec<_> = vanilla.monsters_gm.monsters.values().map(|d| (&d.key, (
             &d.moves, &d.muscle, &d.max_health, &d.exp_reward, d.armor, d.armor_multiplier, d.target_armor,
-            d.scale, d.menace, &d.courage, d.speed, &d.loot_drops, &d.difficulty,
+            d.scale, d.menace, &d.military, &d.courage, d.speed, &d.loot_drops, &d.difficulty,
         ))).collect();
         enemy_moves.sort_unstable_by_key(|(key, _)| *key);
         let c = &vanilla.constants;
@@ -331,17 +350,19 @@ impl ModRegistry {
         let bytes = serde_json::to_vec(&(&items, (hauling, &resources.harvesting, &resources.farming,
             (&resources.herding, &resources.animal_work, &vanilla.constants.animal_care, &vanilla.animal_products,
                 &vanilla.ecology.pasture_animals, pets),
-            (&resources.careers, &vanilla.promotion, &vanilla.geomancer_cast, &c.hydrology, &resources.water, &resources.fixtures, &resources.habitats),
-            (&c.healing, &c.battle, &c.melee, (enemy_moves, &vanilla.monsters_gm.raids, &vanilla.raid_parties, &vanilla.tentacles), &c.cleric_spell, equipment, medicines, &c.archery, &c.engineer, gizmos, doors, wards),
+            (&resources.careers, &vanilla.promotion, &vanilla.geomancer_cast, &c.hydrology, &resources.water, &resources.fixtures, &resources.habitats, &resources.activities, &resources.titles),
+            (&c.healing, &c.battle, &c.melee, (enemy_moves, &vanilla.monsters_gm.raids, &vanilla.raid_parties, &vanilla.tentacles,
+                &resources.creatures.spawns, resources.creatures.spawn_chance), &c.cleric_spell, equipment, medicines, &c.archery, &c.engineer, gizmos, doors, wards),
             &vanilla.constants.experience,
             (&vanilla.constants.shop, &vanilla.caravans, shops, trade_items, &resources.encounters),
-            &vanilla.labor, &vanilla.tonics, (&crops.scoring, &crops.underfarm), harvests, initial),
+            &vanilla.labor, &vanilla.tonics, (&crops.scoring, &crops.underfarm, &crops.layouts, &crops.pollinators, &crops.fertilizers, &crops.planters), harvests, initial),
             building, (materials, &resources.fuels), brushes.simulation_data(),
             &vanilla.constants.construction, (&vanilla.constants.workshop, &vanilla.constants.mood, &vanilla.constants.social,
                 vanilla.traits_thoughts.simulation_data()), vanilla.recipes.simulation_data(),
-            (&resources.settlement_events, &resources.components, &resources.needs, &resources.abilities.skills, &resources.abilities.statuses, resources.native.stamp, crate::native::source::BUILD), &self.definition_patches, golems, stones, markers,
-            (scenery, &world.flora, &world.saplings, &vanilla.landscape_entities, &vanilla.vegetation, &vanilla.terrain),
-            (&vanilla.treasure, (&vanilla.town_trials, &vanilla.town_bonuses, &vanilla.celebrations), &vanilla.embark, starts, promotions,
+            (&resources.settlement_events, &resources.components, &resources.needs, &resources.abilities.skills, &resources.abilities.statuses,
+                &resources.abilities.training, &resources.abilities.tastes, &resources.abilities.by_food, resources.native.stamp, crate::native::source::BUILD), &self.definition_patches, golems, stones, markers,
+            (scenery, &world.flora, &world.saplings, &vanilla.landscape_entities, &vanilla.vegetation, &vanilla.terrain, &resources.map_options, &vanilla.kingdoms),
+            (&vanilla.treasure, (&vanilla.town_trials, &vanilla.town_bonuses, &vanilla.celebrations), &vanilla.embark, starts, (promotions, &vanilla.jobs.weaknesses),
                 (&vanilla.constants.meals, &vanilla.meal_thoughts), servings, decay, biomes, &vanilla.constants.sleep, fixtures, &vanilla.firepit, lamps,
                 (&vanilla.tribute, &vanilla.crypt, &vanilla.hestia, &vanilla.visits), &vanilla.orc_war, &vanilla.amberstone)))
             .map_err(|err| AssetError::Definition(format!("无法生成联机定义摘要，{err}")))?;

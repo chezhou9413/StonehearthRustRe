@@ -1,5 +1,9 @@
 mod delivery;
 mod mod_delivery;
+mod defence;
+mod tricks;
+pub(crate) mod festival;
+pub(crate) use tricks::Shower;
 
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -42,6 +46,8 @@ pub enum QuestRequirementKind {
     TradeEarned(u32),
     JobLevel(JobId, u8),
     Monument { uri: String, name: String },
+    StockGroup { items: Vec<ResourceId>, label: String, count: u32 },
+    OneOf(Vec<ResourceId>),
 }
 
 // 任务目标条目（keep_items = true 仅校验达标不扣除，false 表示交付时消耗对应物品/金币）
@@ -293,7 +299,14 @@ impl GameWorld {
                 (format!("Lv.{min_level}+ 战斗职业人数"), n_ok, *count as u32, IC_COMBAT)
             }
             QuestRequirementKind::PreparedFood(n) => (
-                "烹饪成品".into(), self.trial_prepared_food(owner), *n, IC_FOOD,
+                "烹饪成品".into(), available.unwrap_or_else(|| self.trial_prepared_food(owner)), *n, IC_FOOD,
+            ),
+            QuestRequirementKind::StockGroup { items, label, count } => (
+                label.clone(), available.unwrap_or_else(|| self.count_matching_resource(owner, |id| items.contains(&id))), *count, IC_QUALITY,
+            ),
+            QuestRequirementKind::OneOf(ids) => (
+                ids.iter().map(|&id| self.resources.get(id).display_name.as_str()).collect::<Vec<_>>().join("或"),
+                available.unwrap_or_else(|| self.count_matching_resource(owner, |id| ids.contains(&id))), 1, IC_QUALITY,
             ),
             QuestRequirementKind::HappyCitizens { minimum, count } => {
                 let mut population = 0;
@@ -316,7 +329,7 @@ impl GameWorld {
             QuestRequirementKind::JobLevel(job, level) => {
                 let best = self.citizens.iter().filter(|c| c.owner == owner && c.job == *job)
                     .map(|c| c.job_level).max().unwrap_or(0);
-                (format!("{}等级", job.label()), u32::from(best), u32::from(*level), IC_COMBAT)
+                (format!("{}等级", self.job_display_name(owner, *job)), u32::from(best), u32::from(*level), IC_COMBAT)
             }
             QuestRequirementKind::Monument { uri, name } => {
                 let placed = self.trial_monument(owner, uri).is_some();
@@ -374,8 +387,9 @@ impl GameWorld {
         let trial = self.town_trial(owner, target_tier, path_id);
         let Some(reqs) = self.trial_requirements(trial) else { return };
         let spec = TownProgression::upgrade_choices(self.player_kingdom(owner), target_tier)[path_id as usize];
-        let card = self.town_trials(owner).choices[(target_tier - 1) as usize].iter()
-            .find(|c| c.path == path_id).expect("试炼与路线卡片一一对应");
+        let Some(card) = self.town_trials(owner).choices[(target_tier - 1) as usize].iter()
+            .find(|c| c.path == path_id) else { return };
+        let summary = if self.town_campaign(owner).is_some() { card.description.clone() } else { spec.buff_summary.to_owned() };
         let path_name = sh_assets::i18n::resolve_text(&card.name);
         let icon_path = card.icon.trim_start_matches('/').to_owned();
         let notice = sh_assets::i18n::resolve_text(&trial.quest.title);
@@ -407,7 +421,7 @@ impl GameWorld {
                 gold: 0,
                 items: Vec::new(),
                 talisman_job: None,
-                summary: spec.buff_summary.to_owned(),
+                summary,
             },
             can_abandon: true,
             bulletin_id: Some(bid),
@@ -421,9 +435,15 @@ impl GameWorld {
         };
         let payment = self.plan_delivery(owner, &self.campaigns.active_quests[pos_idx]);
         if !payment.ready { return false; }
+        //先确定能入籍再扣款，营地不通时可保留委托和原料。
+        let tag = &self.campaigns.active_quests[pos_idx].tag;
+        if self.resources.encounters.quests.get(tag).is_some_and(|d| d.recruit)
+            && self.welcome_immigrant(owner, None).is_none() { return false; }
         payment.pay(self, owner);
+        if self.request_mod_dispatch(pos_idx) { return true; }
         let quest = self.campaigns.active_quests.remove(pos_idx);
-        self.finish_mod_delivery(owner, &quest.tag, true);
+        self.thank_guest(&quest);
+        self.finish_mod_delivery(owner, quest.id, &quest.tag, true);
         if let Some(bid) = quest.bulletin_id
             && let Some(b) = self.bulletins.iter_mut().find(|b| b.id == bid)
         {
@@ -481,7 +501,8 @@ impl GameWorld {
             return false;
         };
         let q = self.campaigns.active_quests.remove(idx);
-        self.finish_mod_delivery(owner, &q.tag, false);
+        self.guest_trick(&q);
+        self.finish_mod_delivery(owner, q.id, &q.tag, false);
         if let QuestObjective::TownUpgradeTrial { .. } = q.objective {
             self.repeat_town_choice(owner);
         }
@@ -501,6 +522,7 @@ impl GameWorld {
 
     // 每帧推进活跃任务的限时倒计时、外派计时器与敌营清除同步
     pub fn step_active_quests(&mut self, dt: f32) {
+        self.step_walking_visitors(dt);
         let sim_h = dt / crate::calendar::SIM_SECONDS_PER_HOUR;
         let mut expired = Vec::new();
         let mut finished_dispatch: Vec<u32> = Vec::new();
@@ -531,12 +553,16 @@ impl GameWorld {
         for (qid, owner, title) in expired {
             let idx = self.campaigns.active_quests.iter().position(|q| q.id == qid).unwrap();
             let quest = self.campaigns.active_quests.remove(idx);
-            self.finish_mod_delivery(owner, &quest.tag, false);
+            if let Some(id) = quest.bulletin_id && let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
+                b.resolved = true;
+            }
+            self.guest_trick(&quest);
+            self.finish_mod_delivery(owner, quest.id, &quest.tag, false);
             self.events.push(SimEvent::QuestFailed { quest_id: qid, owner });
             self.push_bulletin_for(owner,
                 BulletinKind::Info,
                 format!("限时委托已过期：{title}"),
-                "商队/兽群已离开周边区域，下次机会到来时可再次接取委托。".into(),
+                "委托已结束，来访者离开了城镇。".into(),
                 None,
                 Vec::new(),
             );
@@ -549,6 +575,9 @@ impl GameWorld {
                         b.resolved = true;
                     }
                     self.complete_amberstone_dispatch(q.owner, qid, mission, volunteers, label);
+                    if matches!(mission, crate::ClanDispatch::Mod { .. }) {
+                        self.finish_mod_delivery(q.owner, q.id, &q.tag, true);
+                    }
                 }
             }
         }
@@ -564,7 +593,9 @@ impl GameWorld {
     fn apply_town_upgrade_ceremony(&mut self, owner: u8, target_tier: u8, path_id: u8, path_name: &str) {
         let kingdom = self.player_kingdom(owner);
         let spec = TownProgression::upgrade_choices(kingdom, target_tier)[path_id as usize];
-        let blessing = format!("{}（{}）", path_name, spec.buff_summary);
+        let blessing = if self.town_campaign(owner).is_some() {
+            path_name.to_owned()
+        } else { format!("{}（{}）", path_name, spec.buff_summary) };
         let p = self.players.iter_mut().find(|p| p.player_id == owner).expect("晋升任务必须属于已扎营的玩家");
         p.town_tier = target_tier;
         let center = Vec3::from_array(p.camp_center);
@@ -587,7 +618,7 @@ impl GameWorld {
             let recipes = self.town_trial(owner, target_tier, path_id).recipes.clone();
             self.unlock_recipes_for(owner, recipes);
         }
-        self.after_town_trial(owner, target_tier, path_id);
+        if self.town_campaign(owner).is_none() { self.after_town_trial(owner, target_tier, path_id); }
         self.grant_town_progression_thought(owner, target_tier);
         let center = self.schedule_ceremony(owner, target_tier, path_id, center);
         self.grant_event_drops(owner, sh_assets::event_rules::Trigger::TownTierUp, center, None);

@@ -15,12 +15,13 @@ impl TaskUtilityBand {
     pub const IDLE_SOCIAL: f32 = 0.15;
 }
 
-// 计算居民当前正在执行任务的效用带宽
+//根据居民当前的任务确定抢占优先级。
 pub fn active_task_band(task: &CitizenTask) -> f32 {
     match task {
         CitizenTask::AwaitExit { .. } => TaskUtilityBand::INCAPACITATED,
         CitizenTask::Idle | CitizenTask::MoveTo | CitizenTask::PetChat { .. } | CitizenTask::Pray { .. } | CitizenTask::Celebrate { .. }
-        | CitizenTask::VictoryParty { .. } | CitizenTask::Farewell { .. } | CitizenTask::AdmireFire { .. } => TaskUtilityBand::IDLE_SOCIAL,
+        | CitizenTask::Dance { .. } | CitizenTask::VictoryParty { .. } | CitizenTask::Farewell { .. }
+        | CitizenTask::AdmireFire { .. } => TaskUtilityBand::IDLE_SOCIAL,
         CitizenTask::Fight { .. } | CitizenTask::Panic { .. } | CitizenTask::Teleport { .. }
         | CitizenTask::DepartTown { .. } => TaskUtilityBand::COMBAT_OR_STARVING,
         CitizenTask::Rescue { .. } => TaskUtilityBand::RESCUE_ALLY,
@@ -33,6 +34,10 @@ pub fn active_task_band(task: &CitizenTask) -> f32 {
         | CitizenTask::TrapPatrol { .. }
         | CitizenTask::PatrolDuty { .. }
         | CitizenTask::TendPasture { .. }
+        | CitizenTask::Planter(_)
+        | CitizenTask::Activity(_)
+        | CitizenTask::Alter(_)
+        | CitizenTask::Fertilize(_)
         | CitizenTask::RepairSiege { .. }
         | CitizenTask::ClericCare { .. } | CitizenTask::HealPatient { .. } => TaskUtilityBand::JOB_SPECIALTY,
         CitizenTask::BuildWork { .. } | CitizenTask::LightFire(_)

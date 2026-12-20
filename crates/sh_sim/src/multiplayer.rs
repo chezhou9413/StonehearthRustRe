@@ -66,6 +66,7 @@ pub struct ConnectedPlayer {
     pub display_name: String,
     pub town_name: String,
     pub kingdom_idx: u8,
+    #[serde(default)] pub kingdom_profile: Option<u8>,
     pub color_rgb: [u8; 3],
     pub online: bool,
     pub is_host: bool,
@@ -95,6 +96,7 @@ impl ConnectedPlayer {
             display_name: "房主".to_string(),
             town_name,
             kingdom_idx: kidx,
+            kingdom_profile: None,
             color_rgb: PLAYER_COLORS[0],
             online: true,
             is_host: true,
@@ -240,6 +242,13 @@ pub enum PlayerCommand {
         a: [i32; 2],
         b: [i32; 2],
         floor_y: i32,
+        layout: u8,
+        rotated: bool,
+    },
+    SetFarmFertilizer { zone_id: u32, choice: crate::farming::FertilizerChoice },
+    SetFarmHarvest {
+        zone_id: u32,
+        enabled: bool,
     },
     CreateMiningRect {
         a: [i32; 2],
@@ -300,6 +309,7 @@ pub enum PlayerCommand {
     UndeployGolem { citizen_id: u32 },
     RenameBuilding { site_id: u32, name: String },
     TeleportCitizen { citizen_id: u32, cell: [i32; 3] },
+    SetEquipmentRole { citizen_id: u32, role: u8 },
     SetCitizenOutfit {
         citizen_id: u32,
         outfit_idx: u8,
@@ -383,10 +393,19 @@ pub enum PlayerCommand {
         order_kind: u8,
         target_pos: [f32; 3],
     },
+    //目标位置由房主按营地及构件编号解析。
+    AttackCamp {
+        party_idx: u8,
+        citizen_id: Option<u32>,
+        camp_id: u32,
+        part: Option<usize>,
+    },
     AcceptImmigration {
         day: u32,
         accept: bool,
     },
+    //房主按发送方所属城镇检查偏好额度和商人标识。
+    SetMarketPreference { choice: crate::shop::MarketChoice },
     SetShopOpen {
         trader_id: u32,
         open: bool,
@@ -404,6 +423,9 @@ pub enum PlayerCommand {
         path_id: u8,
     },
     GloryChallenge { abandon: bool },
+    SummonAllies { workers: bool },
+    Incubate { furniture_id: u32, cancel: bool },
+    OpenExpedition { furniture_id: u32 },
     DispatchAmberstone { quest_id: u32, citizen_ids: Vec<u32> },
     CompleteQuest {
         quest_id: u32,
@@ -483,6 +505,12 @@ pub enum PlayerCommand {
     ClearHarvestNode { node_id: u32 },
     MovePlant { node_id: u32, cell: [i32; 3], yaw: f32 },
     ReleasePet { animal_id: u32 },
+    AllowTaming { citizen_id: u32, enabled: bool },
+    AllowTraining { citizen_id: u32, enabled: bool },
+    ChooseTitle { citizen_id: u32, choice: crate::titles::Choice },
+    Activity { furniture_id: u32, order: crate::activities::Order },
+    ExtendFixture { furniture_id: u32, axis: u8, length: u8 },
+    Planter { furniture_id: u32, order: crate::planters::PlanterOrder },
     RenamePet { animal_id: u32, name: String },
     SetZoneConfig {
         zone_kind: u8,
@@ -509,6 +537,15 @@ pub enum PlayerCommand {
         item_key: String,
         source: crate::installation::StockSelection,
     },
+    UseRecipeScroll {
+        item_key: String,
+        source: crate::installation::StockSelection,
+    },
+    SearchFind { id: u32, reveal: bool },
+    Alter { id: u32, order: Option<u16> },
+    Recycle { id: u32, item: sh_assets::defs::ResourceId },
+    //外观药水只允许发令玩家选择本城的一名居民，放弃时清除待选状态。
+    ChangeAppearance { citizen_id: Option<u32> },
     //城镇概览按库存取一瓶，地图和箱柜必须精确匹配所选货物。
     UseTownTonic {
         item_key: String,
@@ -519,4 +556,5 @@ pub enum PlayerCommand {
         request: crate::CraftRequest,
         confirmed: Vec<crate::PlannedCraft>,
     },
+    ForageRect { a: [i32; 2], b: [i32; 2], floor_y: i32 },
 }

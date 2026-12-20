@@ -12,7 +12,7 @@ use sh_sim::{FarmZone, FarmZoneStats, GameWorld};
 pub(super) fn status(ctx: &egui::Context, world: &GameWorld, zone: &FarmZone) -> FarmZoneStats {
     let town = world.town(zone.owner);
     let key = egui::Id::new(("farm_status", world.world_seed, zone.owner, zone.id,
-        zone.crop, zone.has_set_crop, town.town_alert, town.work_enabled.job));
+        zone.crop, zone.has_set_crop, zone.harvest_disabled, town.town_alert, town.work_enabled.job));
     let now = ctx.input(|input| input.time);
     if let Some((at, tick, stats)) = ctx.data(|d| d.get_temp::<(f64, u64, FarmZoneStats)>(key))
         && tick <= world.tick_count && (0.0..0.2).contains(&(now - at)) {
@@ -39,12 +39,15 @@ pub(super) fn draw(
     tool: &mut ToolMode, actions: &mut UiActions,
 ) {
     let town = world.town(zone.owner);
-    let full = town.inventory_full() && (stats.mature_cells > 0 || stats.obstructed_cells > 0);
+    let full = town.inventory_full() && ((!zone.harvest_disabled && stats.mature_cells > 0) || stats.obstructed_cells > 0);
     let urgent = stats.first_rot_hours.is_some_and(|t| t <= world.resources.farming.urgent_rot_hours);
-    let needs_crew = if stats.mature_cells + stats.withered_cells > 0 { stats.harvesters == 0 }
+    let needs_crew = if !zone.harvest_disabled && stats.mature_cells + stats.withered_cells > 0 { stats.harvesters == 0 }
         else { stats.waiting_cells > 0 && stats.tillers == 0 };
     let mut notes = Vec::new();
+    if zone.harvest_disabled { notes.push("保留成熟作物".into()); }
     if let Some(t) = stats.first_rot_hours { notes.push(format!("最早枯萎 {}", duration(t))); }
+    if stats.giant_cells > 0 { notes.push(format!("巨型 {} 株", stats.giant_cells)); }
+    if stats.pollinated_cells > 0 { notes.push(format!("已授粉 {} 株", stats.pollinated_cells)); }
     if stats.unreachable_cells > 0 { notes.push(format!("断路 {} 格", stats.unreachable_cells)); }
     if stats.unusable_cells > 0 { notes.push(format!("无法耕作 {} 格", stats.unusable_cells)); }
     if stats.retry_cells > 0 { notes.push(format!("等重试 {} 格", stats.retry_cells)); }

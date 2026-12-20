@@ -31,6 +31,7 @@ struct Offer {
 #[derive(Default)]
 pub(crate) struct FieldJobs {
     work: [Vec<Offer>; MAX_TOWNS],
+    pub(crate) fertilizer: [Vec<(usize, usize)>; MAX_TOWNS],
     harvest: [bool; MAX_TOWNS],
     fields: FastMap<u32, Field>,
     needs: [HashMap<ResourceId, u32>; MAX_TOWNS],
@@ -47,8 +48,17 @@ impl FieldJobs {
             jobs.fields.insert(z.id, Field { origin: z.origin_xz, workers: 0, zone, ready: None });
         }
         for (idx, plot) in world.farm_plots.iter().enumerate() {
-            if matches!(plot.state, FarmPlotState::TilledFurrow | FarmPlotState::Growing { .. }) { continue; }
+            if matches!(plot.state, FarmPlotState::TilledFurrow) { continue; }
             let Some(field) = jobs.fields.get_mut(&plot.zone_id) else { continue };
+            if let FarmPlotState::Growing { crop, .. } = plot.state {
+                if basket.is_none() && !world.crops.fertilizers.is_empty() && plot.fertilizer.is_none()
+                    && world.farm_zones[field.zone].crop == Some(crop)
+                    && plot.reserved_by.is_none() && world.farm_zones[field.zone].fertilizer != super::FertilizerChoice::Off {
+                    jobs.fertilizer[plot.owner as usize].push((idx, field.zone));
+                }
+                continue;
+            }
+            if world.farm_zones[field.zone].keeps_crop(plot.state) { continue; }
             if plot.reserved_by.is_some() {
                 field.workers += 1;
                 continue;

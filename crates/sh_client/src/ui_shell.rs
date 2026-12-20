@@ -140,11 +140,11 @@ pub fn draw_story_screen(
                             let pre = "一群勇敢的开拓者，来自";
                             if ui_state.story_step >= StoryStep::PickBiome {
                                 ui.label(RichText::new(pre).size(stage.px(32.0)).color(ink));
-                                if story_crimson_link(ui, embark.kingdom.short_label(), stage.px(32.0), can_reopen) {
+                                if story_crimson_link(ui, embark.kingdom_name(&assets.vanilla), stage.px(32.0), can_reopen) {
                                     ui_state.story_popup = Some(StoryPickerTab::Kingdom);
                                     actions.small_click = true;
                                 }
-                                let post_full = embark.kingdom.story_post_text();
+                                let post_full = embark.profile(&assets.vanilla).map_or_else(|| embark.kingdom.story_post_text(), |p| p.story.as_str());
                                 let post = if ui_state.story_step == StoryStep::PickBiome {
                                     reveal_chars(post_full, typed_chars)
                                 } else {
@@ -161,7 +161,7 @@ pub fn draw_story_screen(
                     }
 
                     // 第二段：生态与难度模式
-                    let post_len = embark.kingdom.story_post_text().chars().count();
+                    let post_len = embark.profile(&assets.vanilla).map_or_else(|| embark.kingdom.story_post_text(), |p| p.story.as_str()).chars().count();
                     let show_p2 = ui_state.story_step > StoryStep::PickBiome
                         || (ui_state.story_step == StoryStep::PickBiome && typed_chars >= post_len);
                     if show_p2 {
@@ -221,7 +221,7 @@ pub fn draw_story_screen(
                     )
                     .clicked()
                 {
-                    if embark.biome != embark.kingdom.preferred_biome() {
+                    if embark.biome != embark.home_biome(&assets.vanilla) {
                         ui_state.story_biome_warning = true;
                         actions.small_click = true;
                     } else {
@@ -279,17 +279,38 @@ pub fn draw_story_screen(
                 let start_x = 343.0;
                 let start_y = pop_y + 56.0;
 
+                let page_for = |ui: &mut egui::Ui, id: &str, count: usize, selected: usize| {
+                    let pages = count.div_ceil(3);
+                    let key = ui.id().with(id);
+                    let mut page = ui.data(|d| d.get_temp::<usize>(key)).unwrap_or(selected / 3).min(pages - 1);
+                    if pages > 1 {
+                        let rect = stage.rect(910.0, pop_y + 9.0, 150.0, 36.0);
+                        if ui.put(rect, egui::Button::new(format!("下一页  {}/{}", page + 1, pages))).clicked() {
+                            page = (page + 1) % pages;
+                            ui.data_mut(|d| d.insert_temp(key, page));
+                        }
+                    }
+                    page
+                };
                 match tab {
                     StoryPickerTab::Kingdom => {
-                        for (i, k) in KingdomKind::ALL.iter().copied().enumerate() {
+                        let count = KingdomKind::ALL.len() + assets.vanilla.kingdoms.len();
+                        let page = page_for(ui, "kingdom_page", count, embark.kingdom_slot());
+                        for (i, slot) in (page * 3..count).take(3).enumerate() {
                             let r = stage.rect(start_x + i as f32 * (card_w + gap), start_y, card_w, card_h);
-                            let full_desc = format!("{}\n{}", k.description(), k.starting_specialty());
-                            if draw_story_picker_card(ui, ctx, tex, assets, r, s, k.card_image(), k.label(), &full_desc) {
-                                let vanilla = assets.resources.vanilla.as_deref();
-                                if !ready {
-                                    embark.apply_kingdom(k, vanilla);
-                                } else if k != embark.kingdom {
-                                    embark.apply_kingdom_to_party(k, vanilla);
+                            let desc;
+                            let (card, name, details) = if let Some(&k) = KingdomKind::ALL.get(slot) {
+                                desc = format!("{}\n{}", k.description(), k.starting_specialty());
+                                (k.card_image(), k.label(), desc.as_str())
+                            } else {
+                                let p = &assets.vanilla.kingdoms[slot - KingdomKind::ALL.len()];
+                                (p.card.as_str(), p.name.as_str(), p.description.as_str())
+                            };
+                            if draw_story_picker_card(ui, ctx, tex, assets, r, s, card, name, details) {
+                                if embark.roster_kingdom.is_none() || slot != embark.kingdom_slot() {
+                                    embark.select_kingdom(slot, &assets.vanilla, ready);
+                                    let key = ui.id().with("biome_page");
+                                    ui.data_mut(|d| d.remove::<usize>(key));
                                 }
                                 ui_state.story_popup = None;
                                 if ui_state.story_step == StoryStep::PickKingdom {
@@ -303,36 +324,26 @@ pub fn draw_story_screen(
                     }
                     StoryPickerTab::Biome => {
                         let entries = &assets.resources.biomes;
-                        let pages = entries.len().div_ceil(3);
-                        let key = ui.id().with("biome_page");
-                        let mut page = ui.data(|d| d.get_temp::<usize>(key))
-                            .unwrap_or(usize::from(embark.biome.slot) / 3).min(pages - 1);
-                        if pages > 1 {
-                            let rect = stage.rect(910.0, pop_y + 9.0, 150.0, 36.0);
-                            if ui.put(rect, egui::Button::new(format!("下一页  {}/{}", page + 1, pages))).clicked() {
-                                page = (page + 1) % pages;
-                                ui.data_mut(|d| d.insert_temp(key, page));
-                            }
-                        }
+                        let page = page_for(ui, "biome_page", entries.len(), embark.biome.slot as usize);
                         for (i, entry) in entries.iter().skip(page * 3).take(3).enumerate() {
                             let b = entry.kind;
                             let ecology = assets.vanilla.ecology.biome(b);
                             let r = stage.rect(start_x + i as f32 * (card_w + gap), start_y, card_w, card_h);
-                            let name = if b == embark.kingdom.preferred_biome() {
+                            let name = if b == embark.home_biome(&assets.vanilla) {
                                 format!("{}（推荐）", assets.resources.biome_label(b))
                             } else {
                                 assets.resources.biome_label(b).to_string()
                             };
                             let def_s = ecology.default_starting_season;
                             let full_desc = format!(
-                                "{}\n默认开局：{}季（{}天）",
+                                "{}\n默认开局：{}（{}天）",
                                 if b.slot < 3 { b.description() } else { &ecology.description },
-                                def_s.label(),
+                                ecology.season_config(def_s).display_name,
                                 ecology.season_config(def_s).duration_days,
                             );
                             if draw_story_picker_card(ui, ctx, tex, assets, r, s, &entry.card, &name, &full_desc) {
                                 if !ready || b != embark.biome {
-                                    embark.biome = b;
+                                    embark.select_biome(b);
                                     embark.starting_season = def_s;
                                 }
                                 ui_state.story_popup = None;
@@ -389,7 +400,7 @@ fn draw_biome_warning(
         paint_gui_title(ui.painter(), ctx, tex, assets, at(0.0,0.0,530.0,52.0), "非推荐生态", 24.0 * scale, scale);
         sh_clipped_child(ui, at(26.0,66.0,478.0,118.0), |ui| {
             ui.label(RichText::new(format!("「{}」最适应的生态是「{}」，前往「{}」定居将面临额外的生存挑战。是否继续？",
-                embark.kingdom.short_label(), embark.kingdom.preferred_biome().label(), assets.resources.biome_label(embark.biome)))
+                embark.kingdom_name(&assets.vanilla), assets.resources.biome_label(embark.home_biome(&assets.vanilla)), assets.resources.biome_label(embark.biome)))
                 .size(20.0 * scale).color(Color32::WHITE));
         });
         let confirm = sh_green_button(ui, ctx, tex, assets, at(55.0,198.0,190.0,52.0), "继续", 20.0 * scale, scale).clicked();
@@ -422,7 +433,7 @@ fn story_crimson_link(ui: &mut egui::Ui, text: &str, font_px: f32, clickable: bo
 
 //按素材原始宽高比绘制故事书选择卡。
 #[allow(clippy::too_many_arguments)]
-fn draw_story_picker_card(ui: &mut egui::Ui, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
+pub(crate) fn draw_story_picker_card(ui: &mut egui::Ui, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
     rect: Rect, scale: f32, img_path: &str, title: &str, desc: &str) -> bool {
     let response = ui.allocate_rect(rect, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.hovered() {

@@ -41,8 +41,9 @@ impl DefenseAction {
             let name = action["name"].as_str().filter(|s| !s.is_empty())
                 .ok_or_else(|| AssetError::Definition("近战防御动作缺少名称".into()))?;
             let invalid = |key: &str| AssetError::Definition(format!("防御动作 {name} 的 {key} 无效"));
-            let motion = DefenseMotion::ALL.into_iter().find(|m| action["effect"] == m.effect())
-                .ok_or_else(|| invalid("effect"))?;
+            let motion = if action["effect"] == "combat_dodge" { DefenseMotion::Dodge } else {
+                DefenseMotion::ALL.into_iter().find(|m| action["effect"] == m.effect()).ok_or_else(|| invalid("effect"))?
+            };
             let frame = action["active_frame"].as_u64().ok_or_else(|| invalid("active_frame"))?;
             let priority = action["priority"].as_u64().and_then(|n| n.try_into().ok()).ok_or_else(|| invalid("priority"))?;
             let cooldown = action["cooldown"].as_u64().ok_or_else(|| invalid("cooldown"))?;

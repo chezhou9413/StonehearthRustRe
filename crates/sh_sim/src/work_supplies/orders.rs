@@ -354,6 +354,7 @@ pub(crate) fn return_supplies(world: &mut GameWorld, job: JobId, id: u32) {
     order.ingredient_wait = None;
     order.progress = 0.0;
     order.batch_seconds = None;
+    order.sealed = false;
     let released = order.bench_id.take().is_some();
     order.laid = 0;
     let supplies = std::mem::take(&mut order.supplies);

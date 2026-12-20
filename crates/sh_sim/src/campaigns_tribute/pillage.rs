@@ -133,6 +133,13 @@ impl GameWorld {
 
     //外衣在读包时已解析，渲染与战斗都按同一支队伍和成员类别查找。
     pub fn expedition_outfit(&self, unit: &HostileUnit) -> Option<&str> {
+        if let Some(look) = unit.target_story(&self.towns).and_then(|s| s.gm.wave_members.get(&unit.id)) {
+            return look.outfit.as_deref();
+        }
+        if let Some(key) = unit.template.as_deref()
+            && let Some(variants) = self.resources.vanilla.as_ref()?.monsters_gm.spawn_outfits.get(key) {
+            return Some(&variants[unit.id as usize % variants.len()]);
+        }
         if let Some(outfit) = self.khan_outfit(unit) { return Some(outfit); }
         let state = &unit.target_story(&self.towns)?.tribute.invasion;
         let invasion = &self.resources.vanilla.as_ref()?.tribute.aftermath.invasion;

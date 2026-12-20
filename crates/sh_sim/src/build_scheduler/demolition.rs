@@ -281,8 +281,8 @@ fn remove_structures(world: &mut GameWorld, index: usize, mode: &Removal, stands
             at.z += (world.next_rand_u32() % (s.max.z - s.min.z + 1) as u32) as i32;
             let max_y = (world.terrain.size_y() - 1).min(s.max.y + 1);
             while at.y < max_y && world.terrain.is_solid_support(at.x, at.y, at.z) { at.y += 1; }
-            while at.y > 1 && !world.terrain.is_solid_support(at.x, at.y - 1, at.z)
-                && !world.terrain.is_blocked(at.x, at.y - 1, at.z) { at.y -= 1; }
+            at.y = world.terrain.landing_y(at);
+            if at.y == 0 { continue; }
             world.drop_build_material(owner, at, mat, amounts[i]);
         }
     }

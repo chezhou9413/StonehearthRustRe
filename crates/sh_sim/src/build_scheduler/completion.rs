@@ -209,7 +209,7 @@ pub(super) fn advance(world: &mut GameWorld, index: usize) {
 }
 
 //把核心 Mod 里的庆祝动作对应到居民骨骼状态。
-fn animation(action: CelebrationAction) -> AnimState {
+pub(crate) fn animation(action: CelebrationAction) -> AnimState {
     match action {
         CelebrationAction::EmoteConfetti => AnimState::Confetti,
         CelebrationAction::EmoteDanceHandsup => AnimState::DanceHandsUp,

@@ -1,4 +1,4 @@
-mod common;
+pub mod common;
 
 use common::core_assets;
 use sh_assets::building_template::TowerLayout;

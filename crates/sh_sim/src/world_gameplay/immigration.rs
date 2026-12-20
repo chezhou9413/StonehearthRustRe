@@ -1,4 +1,5 @@
 use glam::{IVec2, IVec3, Vec3};
+use sh_assets::settlement_events::Settler;
 use sh_assets::i18n::{resolve_text, t_or};
 use sh_assets::vanilla::orc_war::{Recruit, Recruitment};
 
@@ -18,7 +19,7 @@ impl GameWorld {
     pub fn immigration_capacity(&self, owner: u8) -> (usize, usize) {
         let limit = self.resources.vanilla.as_ref().expect("移民审核需要人口规则").constants.default_max_citizens;
         let used = self.citizens.iter().chain(self.away_citizens())
-            .filter(|c| c.owner == owner && c.race != CitizenRace::Construct).count();
+            .filter(|c| c.owner == owner && c.race != CitizenRace::Construct && !self.is_temporary_ally(c)).count();
         (used, limit)
     }
 
@@ -40,6 +41,7 @@ impl GameWorld {
         for i in 0..self.players.len() {
             if !self.players[i].is_camp_placed { continue; }
             let owner = self.players[i].player_id;
+            if self.kingdom_profile(owner).is_some_and(|k| k.disable_daily_immigration) { continue; }
             let due = hour >= DAILY_REPORT_HOURS.start && self.town(owner).last_daily_report_day < day;
             if self.town(owner).daily_report.as_ref().is_some_and(|r| {
                 due || r.date.total_day() != day || (r.pending_decision && !DAILY_REPORT_HOURS.contains(&hour))
@@ -227,10 +229,48 @@ impl GameWorld {
 
     //日报和战役共用入城路线与入籍流程。路线受阻时保留原来的邀请。
     pub(crate) fn welcome_immigrant(&mut self, owner: u8, offer: Option<(&Recruit, &Recruitment)>) -> Option<u32> {
+        self.arrive_immigrant(owner, offer, None, None, None)
+    }
+
+    //剧情居民沿用正常入城、装备和转职逻辑，保留指定姓名和种族。
+    pub(crate) fn invite_story_settler(&mut self, owner: u8, s: &Settler) -> bool {
+        !self.population_full(owner) && self.create_story_settler(owner, s, None).is_some()
+    }
+
+    //指定出生位置的居民在设施旁就位，无需从地图边界进城。
+    pub(crate) fn create_story_settler(&mut self, owner: u8, s: &Settler, at: Option<Vec3>) -> Option<u32> {
+        let data = self.resources.vanilla.clone().unwrap();
+        let names = &data.orc_war.recruitment;
+        let recruit = Recruit {
+            job: s.job.clone(), level: s.level, title: format!("{} 加入了城镇", s.name),
+            allowed_jobs: if s.allowed_jobs.is_empty() { vec![s.job.clone()] } else { s.allowed_jobs.clone() },
+            gear: s.equipment.iter().map(|id| self.resources.find(id).unwrap()).collect(),
+            attributes: names.immigrant.attributes,
+        };
+        self.arrive_immigrant(owner, Some((&recruit, names)), Some(s), at, None)
+    }
+
+    //在指定位置生成本族居民，沿用城镇的种族和姓名表。
+    pub(crate) fn add_local_resident(&mut self, owner: u8, pos: Vec3) -> Option<u32> {
+        self.arrive_immigrant(owner, None, None, Some(pos), None)
+    }
+
+    //收养的幼崽从出生王国抽取种族和姓名。
+    pub(crate) fn add_foundling(&mut self, owner: u8, pos: Vec3, profile: u8) -> Option<u32> {
+        let id = self.arrive_immigrant(owner, None, None, Some(pos), Some(profile))?;
+        self.town_mut(owner).story.gm.foundlings.insert(id, profile);
+        Some(id)
+    }
+
+    //使用同一条入城路线并登记居民的职业历史。
+    fn arrive_immigrant(&mut self, owner: u8, offer: Option<(&Recruit, &Recruitment)>, story: Option<&Settler>, at: Option<Vec3>, origin: Option<u8>) -> Option<u32> {
         let player = self.players.iter().find(|p| p.player_id == owner && p.is_camp_placed)?;
         let kingdom = player.kingdom();
+        let profile = origin.or(player.kingdom_profile);
         let town_name = player.town_name.clone();
-        let Some((start_pos, camp_goal, walk_path)) = self.immigration_arrival(owner) else {
+        let route = at.map(|pos| (pos, super::standing_cell(pos), Vec::new())).or_else(|| self.immigration_arrival(owner));
+        let Some((start_pos, camp_goal, walk_path)) = route else {
+            if story.is_some() { return None; }
             self.push_bulletin(BulletinKind::Info, "新居民无法抵达营地".into(),
                 "请在营火附近留出能通往居民所在区域的空地，再打开邀请接纳新居民。".into(),
                 None, Vec::new());
@@ -239,7 +279,7 @@ impl GameWorld {
         };
         let start_task = if walk_path.is_empty() { CitizenTask::Idle } else { CitizenTask::MoveTo };
         let r = self.next_rand_u32();
-        let gender = if r % 2 == 0 { CitizenGender::Male } else { CitizenGender::Female };
+        let gender = if story.map_or(r % 2 != 0, |s| s.female) { CitizenGender::Female } else { CitizenGender::Male };
         let mut gear = EquippedGear::default();
         let (job, job_level, allowed_jobs, race, outfit_style, appearance_id, stats, name) = if let Some((entry, names)) = offer {
             let mut mask = Vec::new();
@@ -256,27 +296,49 @@ impl GameWorld {
                 let def = self.resources.get(id);
                 let slot = GearSlot::from_vanilla_slot(&def.meta.equipment.as_ref().unwrap().slot);
                 if slot == GearSlot::LeftArm && gear.offhand_locked() { continue; }
+                if slot == GearSlot::Helmet && gear.helmet_locked() { continue; }
                 let item = GearSlotItem::from_resource(def, Default::default(), None);
                 if item.blocks_offhand { gear.slots[GearSlot::LeftArm as usize] = None; }
+                if item.blocks_helmet { gear.slots[GearSlot::Helmet as usize] = None; }
                 gear.equip_slot(slot, item);
             }
-            let stats = crate::embark::roll_attributes(entry.attributes, || self.next_rand_u32());
+            let stats = story.and_then(|s| s.attributes).map(|[m,b,s]| (m,b,s))
+                .unwrap_or_else(|| crate::embark::roll_attributes(entry.attributes, || self.next_rand_u32()));
             let female = gender == CitizenGender::Female;
-            let given = if female { &names.female } else { &names.male };
-            let first = &given[self.next_rand_u32() as usize % given.len()];
-            let last = &names.surnames[self.next_rand_u32() as usize % names.surnames.len()];
-            (initial.expect("加入事件已校验初始职业"), entry.level, Some(mask), CitizenRace::Orc,
-                OutfitStyle::JobDefault, HumanAppearanceSpec::CUSTOM_FLAG | usize::from(female), stats, format!("{first} {last}"))
+            let (race, name) = if let Some(s) = story {
+                (s.race.into(), s.name.clone())
+            } else {
+                let given = if female { &names.female } else { &names.male };
+                let first = &given[self.next_rand_u32() as usize % given.len()];
+                let last = &names.surnames[self.next_rand_u32() as usize % names.surnames.len()];
+                (CitizenRace::Orc, format!("{first} {last}"))
+            };
+            let allowed = story.is_none_or(|s| !s.allowed_jobs.is_empty()).then_some(mask);
+            (initial.expect("加入事件已校验初始职业"), entry.level, allowed, race,
+                OutfitStyle::JobDefault, HumanAppearanceSpec::CUSTOM_FLAG | usize::from(female), stats, name)
         } else {
-            (JobId::Worker, 1, None, CitizenRace::Human, Self::default_kingdom_outfit(kingdom),
-                r as usize % APPEARANCE_PRESETS.len(), self.roll_kingdom_attributes(kingdom), self.roll_kingdom_citizen_name(kingdom, gender))
+            let stats = self.roll_kingdom_attributes(kingdom);
+            let (race, name) = if let Some(index) = profile {
+                let profile = &self.resources.vanilla.as_ref()?.kingdoms[index as usize];
+                (profile.race.into(), profile.names[(r >> 8) as usize % profile.names.len()].clone())
+            } else {
+                (CitizenRace::Human, self.roll_kingdom_citizen_name(kingdom, gender))
+            };
+            (JobId::Worker, 1, None, race, Self::default_kingdom_outfit(kingdom),
+                r as usize % APPEARANCE_PRESETS.len(), stats, name)
         };
         let id = self.alloc_entity_id();
         let (mind, body, spirit) = stats;
         let mut hist = vec![0u8; self.workshops.len()];
         hist[JobId::Worker.index()] = 1;
         hist[job.index()] = job_level;
-        let (traits, extra_traits) = self.immigrant_traits(gender);
+        let (mut traits, mut extra_traits) = if let Some(s) = story {
+            (Vec::new(), s.traits.clone())
+        } else { self.immigrant_traits(gender) };
+        if let Some(index) = profile && let Some(data) = self.resources.vanilla.as_ref()
+            && race == CitizenRace::from(data.kingdoms[index as usize].race) {
+            crate::embark::adapt_traits(data, index, &mut traits, &mut extra_traits);
+        }
         let work_speed = 1.0;
         let move_speed = crate::embark::RosterMember::move_speed_for_body(body);
         let baseline = self.happiness_baseline();
@@ -297,6 +359,8 @@ impl GameWorld {
             work_orders: WorkOrderFlags::default(),
             working_for: None,
             saved_work_orders: Default::default(),
+            avoid_taming: false,
+            avoid_training: false,
             promotion_order: None,
             gender,
             mind,
@@ -326,6 +390,7 @@ impl GameWorld {
             carrying_component: None,
             carrying_food: Default::default(),
             carrying_voxels: 0,
+            fertilizer_bags: Vec::new(),
             carrying_reserve: None,
             backpack: Vec::new(),
             craft_pack: Vec::new(),
@@ -370,8 +435,16 @@ impl GameWorld {
         c.reset_vitals(self);
         let newcomer_name = c.name.clone();
         self.add_pioneer(c);
-        self.spawn_animal_companions(self.citizens.len() - 1);
+        if let Some(uri) = story.and_then(|s| s.companion.as_ref()) {
+            let kind = self.pet_appearance(self.resources.find(uri).unwrap());
+            let cell = self.citizens.last().unwrap().cell_pos();
+            let pet = self.alloc_entity_id();
+            self.place_pet(pet, kind, cell, Some(id), true);
+        } else {
+            self.spawn_animal_companions(self.citizens.len() - 1);
+        }
         self.equipment_dirty = true;
+        if at.is_some() { return Some(id); }
         let title = match offer {
             Some((entry, _)) => resolve_text(&entry.title),
             None => t_or("stonehearth.data.gm.campaigns.encounters.daily_report_encounter.success_title",

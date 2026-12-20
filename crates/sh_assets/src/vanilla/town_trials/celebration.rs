@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -39,6 +39,8 @@ pub struct UpgradeEffect {
 //普通晋升和泰坦胜利共用集会、烟花及散场逻辑。
 #[derive(Debug, Clone, Serialize)]
 pub struct Celebration {
+    pub thought: Option<String>,
+    pub center: Option<String>,
     pub guests: Vec<usize>,
     pub subjects: Vec<crate::defs::ResourceId>,
     pub town_subject: bool,
@@ -55,6 +57,7 @@ pub struct Celebrations {
     #[serde(skip)]
     pub actions: Vec<GuestAction>,
     pub victory: Celebration,
+    pub festivals: BTreeMap<String, Celebration>,
 }
 
 //同一角色常在多个城镇阶段到访，载入时只解析一次人口表和模型。
@@ -82,7 +85,7 @@ impl<'a> Guests<'a> {
         let role = entry["role"].as_str().ok_or_else(invalid)?;
         let gender = entry["gender"].as_str().ok_or_else(invalid)?;
         if !self.populations.contains_key(faction) {
-            let uri = format!("stonehearth:kingdoms:{faction}");
+            let uri = if faction.contains(':') { faction.into() } else { format!("stonehearth:kingdoms:{faction}") };
             self.populations.insert(faction.into(), reader.registry.load_merged_json(reader.vfs, &uri)?);
         }
         let choices = &self.populations[faction]["roles"][role];
@@ -119,7 +122,7 @@ impl<'a> Guests<'a> {
             self.actions.push(GuestAction { effect, clip, animation, speed, confetti: action == "emote_confetti" });
             Ok(id)
         };
-        let actions = [resolve("emote_reservation")?, resolve("run")?];
+        let actions = [resolve(entry["idle"].as_str().unwrap_or("emote_reservation"))?, resolve("run")?];
         let (emotes, walk) = match name {
             "male" | "female" => (
                 self.emotes.iter().map(|s| resolve(s)).collect::<Result<Vec<_>>>()?,
@@ -158,11 +161,22 @@ impl<'a> Guests<'a> {
         let topics = info["conversation_subjects"].as_array().into_iter().flatten().filter_map(Value::as_str);
         let town_subject = topics.clone().any(|uri| uri == "stonehearth:subjects:town_status");
         let subjects = topics.filter_map(|uri| reader.resources.find(uri)).collect();
-        Ok(Celebration { guests, effect, duration_hours, subjects, town_subject, fireworks: info["has_fireworks"] == true })
+        Ok(Celebration { guests, effect, duration_hours, subjects, town_subject, fireworks: info["has_fireworks"] == true,
+            thought: info["thought"].as_str().map(str::to_owned),
+            center: info["old_facility_uri"].as_str().map(str::to_owned) })
     }
 
     //战役共同使用的嘉宾和效果全部解析后无需保留原始人口表。
-    pub(super) fn finish(self, victory: Celebration) -> Celebrations {
-        Celebrations { effects: self.effects, guests: self.guests, actions: self.actions, victory }
+    pub(super) fn finish(mut self, reader: &TableReader<'_>, victory: Celebration) -> Result<Celebrations> {
+        let mut festivals = BTreeMap::new();
+        for package in reader.registry.summaries() {
+            let Some(path) = &package.celebration_defs else { continue };
+            let entries: BTreeMap<String, Value> = reader.registry.definition(reader.vfs, path)?;
+            for (name, data) in entries {
+                let key = format!("{}:{name}", package.namespace);
+                festivals.insert(key, self.read(reader, &data)?);
+            }
+        }
+        Ok(Celebrations { effects: self.effects, guests: self.guests, actions: self.actions, victory, festivals })
     }
 }

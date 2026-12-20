@@ -84,7 +84,7 @@ impl GameWorld {
                 (group, Some(Cue::Reaction(chat.subject, attitude)))
             }
             Stage::Conclusion => (match chat.outcome {
-                Outcome::Agreement if self.citizens[j].has_trait_uri("stonehearth:traits:jokester") => "jokester",
+                Outcome::Agreement if self.citizens[j].trait_effects.jokester => "jokester",
                 Outcome::Agreement if chat.sentiment == Some(1) => "conclusion/agreement/positive",
                 Outcome::Agreement => "conclusion/agreement/negative",
                 Outcome::Disagreement => "conclusion/disagreement",

@@ -13,24 +13,29 @@ impl TopologyRegions {
     //每条跨块边只由正向面记录。相邻层的横向台阶由下层分块负责。
     pub(super) fn affected_faces(&self, world: &VoxelWorld, changed: &[usize]) -> Vec<usize> {
         let mut indices = Vec::with_capacity(changed.len() * 8);
-        let sx = self.chunks_x;
-        let sz = self.chunks_z;
         for &i in changed {
-            let p = world.chunks()[i].coord;
-            indices.push(i);
-            if p.x > 0 { indices.push(i - 1); }
-            if p.z > 0 { indices.push(i - sx); }
-            if p.y == 0 { continue; }
-            let below = i - sx * sz;
-            indices.push(below);
-            if p.x > 0 { indices.push(below - 1); }
-            if p.z > 0 { indices.push(below - sx); }
-            if p.x as usize + 1 < sx { indices.push(below + 1); }
-            if p.z as usize + 1 < sz { indices.push(below + sx); }
+            self.boundary_sources(world, i, &mut indices);
         }
         indices.sort_unstable();
         indices.dedup();
         indices
+    }
+
+    //更新边界和双向通行查询都要检查可能记录本块出入口的相邻分块。
+    pub(super) fn boundary_sources(&self, world: &VoxelWorld, i: usize, indices: &mut Vec<usize>) {
+        let sx = self.chunks_x;
+        let sz = self.chunks_z;
+        let p = world.chunks()[i].coord;
+        indices.push(i);
+        if p.x > 0 { indices.push(i - 1); }
+        if p.z > 0 { indices.push(i - sx); }
+        if p.y == 0 { return; }
+        let below = i - sx * sz;
+        indices.push(below);
+        if p.x > 0 { indices.push(below - 1); }
+        if p.z > 0 { indices.push(below - sx); }
+        if p.x as usize + 1 < sx { indices.push(below + 1); }
+        if p.z as usize + 1 < sz { indices.push(below + sx); }
     }
 
     //检查变更块的三个正向面。一个局部区域对只保留一条边。

@@ -1,4 +1,7 @@
 mod grants;
+mod stage;
+pub use stage::UnattendedStage;
+pub mod work;
 
 pub(super) use grants::{check_grants, recipe_grant, recipe_grants};
 use std::collections::{BTreeMap, HashMap};
@@ -62,10 +65,13 @@ pub struct VanillaRecipeDef {
     pub portrait_path: Option<String>,
     pub level_requirement: u8,
     pub manual_unlock: bool,
+    pub ignore_recycling: bool,
     pub quality_scale: Option<Box<QualityScale>>,
     pub workshop_uri: Option<String>,
     //每段独立抽取附加时长，编译后保留基础小时数和浮动上限。
-    pub unattended_times: Vec<[f32; 2]>,
+    pub unattended_times: Vec<UnattendedStage>,
+    //计划按保底数量计算，收尾时再抽取有浮动的产物行。
+    pub variable_yields: Vec<(usize, u16)>,
     pub effort: Option<f32>,
     pub work_units: f32,
     pub ingredients: Vec<VanillaIngredient>,
@@ -221,7 +227,8 @@ impl RecipeCatalog {
                 (&i.material, ids, i.count)
             }).collect();
             (&r.full_id, r.kingdom_mask, &r.job_alias, r.level_requirement, r.manual_unlock, &r.workshop_uri,
-                &r.work_effect, r.effort, r.work_units, ingredients, &r.produces, &r.quality_scale, &r.unattended_times)
+                &r.work_effect, r.effort, r.work_units, ingredients, &r.produces, &r.quality_scale,
+                &r.unattended_times, &r.variable_yields)
         }).collect();
         (rows, &self.workshop_equivalents)
     }
@@ -292,9 +299,9 @@ fn parse_recipe_file(
         let waits = raw.as_array().filter(|v| !v.is_empty())
             .ok_or_else(|| invalid("unattended_times 应为非空时长数组"))?;
         for (i, value) in waits.iter().enumerate() {
-            let hours = value.as_str().and_then(super::constants::wait_hours)
-                .ok_or_else(|| invalid(&format!("unattended_times[{i}] 时长无效，收到 {value}")))?;
-            unattended_times.push(hours);
+            let stage = UnattendedStage::read(value, resources)
+                .ok_or_else(|| invalid(&format!("unattended_times[{i}] 时长或环境倍率无效，收到 {value}")))?;
+            unattended_times.push(stage);
         }
     }
     let effort = doc.get("effort").and_then(Value::as_f64).map(|v| v as f32);
@@ -308,10 +315,17 @@ fn parse_recipe_file(
     let products = doc["produces"].as_array().filter(|rows| !rows.is_empty())
         .ok_or_else(|| invalid("缺少有效的产物列表 produces"))?;
     let mut produces = Vec::with_capacity(products.len());
+    let mut variable_yields = Vec::new();
     for (index, product) in products.iter().enumerate() {
         let uri = product["item"].as_str().ok_or_else(|| invalid(&format!("produces[{index}] 缺少 item")))?;
         let rid = resources.find(uri).ok_or_else(|| invalid(&format!("produces[{index}] 引用了未登记的产物 {uri}")))?;
-        produces.push((rid, quantity(product, "produces", index)?));
+        let count = quantity(product, "produces", index)?;
+        if let Some(max) = product.get("max_count") {
+            let upper = max.as_u64().and_then(|v| u16::try_from(v).ok()).filter(|&n| n >= count)
+                .ok_or_else(|| invalid(&format!("produces[{index}].max_count 必须是 {count} 至 65535 的整数")))?;
+            if upper > count { variable_yields.push((index, upper)); }
+        }
+        produces.push((rid, count));
     }
 
     let mut ingredients = Vec::new();
@@ -384,9 +398,11 @@ fn parse_recipe_file(
         portrait_path,
         level_requirement,
         manual_unlock,
+        ignore_recycling: doc["ace_smart_crafter_ignore"] == true,
         quality_scale,
         workshop_uri,
         unattended_times,
+        variable_yields,
         effort,
         work_units,
         ingredients,

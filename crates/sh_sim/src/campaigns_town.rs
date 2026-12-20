@@ -1,3 +1,4 @@
+mod allies;
 mod blessings;
 mod cheer;
 mod letters;
@@ -99,6 +100,7 @@ impl GameWorld {
             if city.glory_wave.is_some() || level > 511 {
                 return;
             }
+            if self.offer_glory_wave(owner, level) { return; }
             let Some((_, near_hearth)) = self.town_arrival(owner) else {
                 let id = self.push_bulletin(BulletinKind::Info, "暂时无法开启挑战".into(),
                     "请先在炉火周边清理出可供挑战者站立的空地。".into(), None, Vec::new());

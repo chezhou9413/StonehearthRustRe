@@ -45,6 +45,9 @@ impl GameWorld {
     pub fn job_change_allowed(&self, c: &Citizen, target: JobId) -> Result<(), String> {
         if self.on_expedition(c) { return Err("远征队员已确定随行职业和装备".into()); }
         if c.race == CitizenRace::Construct { return Err("石构助手只能承担劳作任务".into()); }
+        if matches!(target, JobId::Extension { .. }) && self.job_definition(c.owner, target).is_none() {
+            return Err("该王国未开放此职业".into());
+        }
         if !c.allows_job(target) {
             return Err(if c.race == CitizenRace::Rabbit {
                 "琥珀石氏族居民只能担任工人、弓箭手、石匠或地术师".into()

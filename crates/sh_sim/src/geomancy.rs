@@ -109,7 +109,7 @@ impl GameWorld {
             Geomancy::Water { .. } => unreachable!(),
             Geomancy::Patch { tag, limit, interval_hours } => {
                 let mat = match tag {
-                    Some(tag) => material(tag),
+                    Some(tag) => self.terrain_material(tag),
                     None => below.is_solid().then_some(below),
                 };
                 let Some(mat) = mat else { return Rejected; };
@@ -126,11 +126,16 @@ impl GameWorld {
                 self.cast_landmark(owner, &shape, cell, angle, below)
             }
             Geomancy::Vein { tag, count, length, radius, lode } => {
-                let Some(mat) = material(tag) else { return Rejected; };
+                let Some(mat) = self.terrain_material(tag) else { return Rejected; };
                 self.summon_ore(cell, mat, *count, *length, *radius, *lode)
             }
         };
         if changed { Consumed } else { Rejected }
+    }
+
+    //地卜师与地图生成共用本局的扩展地层目录。
+    pub fn terrain_material(&self, tag: &str) -> Option<Material> {
+        material(tag, &self.resources.vanilla.as_ref()?.landmarks)
     }
 
     //地标的地形、水体与实体使用同一个旋转中心。
@@ -140,7 +145,7 @@ impl GameWorld {
         for layer in &shape.layers {
             let tag = &layer.tag;
             let mat = if tag == "color_mimic_tag" { below }
-                else if let Some(mat) = material(tag) { mat }
+                else if let Some(mat) = self.terrain_material(tag) { mat }
                 else { log::warn!("无法识别地标地形材质 {tag}"); continue; };
             for &p in &layer.cells {
                 changed |= self.cast_cell(world_cell(p), mat, layer.color);

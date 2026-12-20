@@ -6,14 +6,18 @@ use crate::ui_assets::UiTextures;
 //使用对应状态的图标，持续时间由模拟状态给出。
 pub(super) fn icon(kind: BuffKind, resources: &sh_assets::defs::ResourceCatalog) -> &str {
     match kind {
+        BuffKind::Guest(id, _) => &resources.encounters.guest_effects[id as usize].icon,
+        BuffKind::Weakening(id) => &resources.vanilla.as_ref().unwrap().jobs.weaknesses[&id].icon,
+        BuffKind::Rebuke(item) => &resources.get(item).meta.equipment.as_ref().unwrap().rebuke.as_ref().unwrap().icon,
         BuffKind::Furious => "stonehearth/data/buffs/hothead/furious_buff.png",
         BuffKind::Winded => "stonehearth/data/buffs/hothead/winded_buff.png",
         BuffKind::Groggy => "stonehearth/data/buffs/groggy/groggy_buff.png",
         BuffKind::UndeadInfection => &resources.vanilla.as_ref().expect("感染需要战斗定义").constants.melee.infection_icon,
-        BuffKind::Stenched => "stonehearth/data/buffs/shepherding/stenched_shepherd_buff.png",
+        BuffKind::Stenched | BuffKind::MinorStench => "stonehearth/data/buffs/shepherding/stenched_shepherd_buff.png",
         BuffKind::StrengthTonic => "stonehearth/data/buffs/strength_tonic/strength_tonic_buff.png",
         BuffKind::StaminaTonic => "stonehearth/data/buffs/stamina_tonic/stamina_tonic_buff.png",
         BuffKind::CourageTonic => "stonehearth/data/buffs/courage_tonic/courage_tonic_buff.png",
+        BuffKind::Potion(item) => resources.get(item).icon_path.as_deref().unwrap_or_default(),
         BuffKind::EnergyTonic => "stonehearth/data/buffs/energy_tonic/energy_tonic_buff.png",
         BuffKind::ClericMinorMuscleAura | BuffKind::ClericMajorMuscleAura => {
             let icons = &resources.vanilla.as_ref().expect("力量光环需要职业表").constants.cleric_spell.muscle_icons;
@@ -64,11 +68,13 @@ pub(super) fn livestock(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatab
     if a.malnourished(&assets.resources) {
         states.push(("stonehearth/data/buffs/starving/starving_buff.png", "营养不良，急需饲料", 0.0));
     }
-    if a.cold_left > 0.0 {
-        states.push((icon(BuffKind::WeatherChill, &assets.resources), "受冻", a.cold_left * 60.0));
+    if let Some(label) = a.climate_label() {
+        let kind = if a.climate.is_some_and(|v| v.rank > 0) { BuffKind::Sandstorm } else { BuffKind::WeatherChill };
+        states.push((icon(kind, &assets.resources), label, a.climate_left * 60.0));
     }
     if a.care_hours > 0.0 {
-        states.push(("stonehearth/data/buffs/shepherding/compassionate_shepherd_buff.png", "受到关怀", a.care_hours * 60.0));
+        let care = if a.improved_care { "细心照料" } else { "受到关怀" };
+        states.push(("stonehearth/data/buffs/shepherding/compassionate_shepherd_buff.png", care, a.care_hours * 60.0));
     }
     draw_icons(ctx, tex, assets, frame, states.into_iter());
 }

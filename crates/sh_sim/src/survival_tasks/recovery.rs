@@ -19,12 +19,20 @@ pub(super) fn rescue_message(requested: bool) -> String {
 //交战和受伤共用倒地流程，同一次倒地只扣一次意志并通知本城。
 pub(crate) fn collapse(world: &mut GameWorld, i: usize) {
     if world.citizens[i].is_incapacitated() { return; }
+    world.record_stat(i, "buffs_gained/incapacitated", 1);
     world.clear_critical_alert(i);
     world.stop_work(i);
     crate::work_supplies::drop_craft_pack(world, i);
     let rules = world.resources.sleep_rules().rescue;
-    let loss = if world.job_benefits(&world.citizens[i]).survivalist {
-        rules.survivalist_guts_loss
+    //天气影响倒地时的首次损失，生存专家只承受一半额外损失。
+    let perks = world.job_benefits(&world.citizens[i]);
+    let wound_loss = world.citizens[i].conditions(&world.resources).map(|(d, _, n)| d.guts_loss * f32::from(n)).sum::<f32>();
+    let food = world.mod_state.resident_effects(&world.resources, &world.citizens[i]).collapse_loss;
+    let extra = perks.battle.collapse_loss + wound_loss + food + world.citizens[i].weather_effects().map(|e| e.collapse_loss).sum::<f32>();
+    let loss = if perks.survivalist {
+        if extra > 0.0 { ((extra + 0.5) / 2.0).floor().max(1.0) } else { rules.survivalist_guts_loss }
+    } else if extra != 0.0 {
+        (rules.guts_loss_on_collapse + extra).max(1.0)
     } else { rules.guts_loss_on_collapse };
     let requested = world.town(world.citizens[i].owner).auto_rescue;
     let c = &mut world.citizens[i];

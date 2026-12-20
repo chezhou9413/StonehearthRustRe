@@ -51,7 +51,7 @@ pub struct Party {
     pub key: String,
     pub weight: u32,
     pub blocked_hours: Option<[u8; 2]>,
-    pub biome: Option<String>,
+    pub biomes: Vec<u8>,
     pub distance: [i32; 2],
     pub pillage: [i32; 2],
     pub sighting: String,
@@ -71,9 +71,14 @@ pub struct Group {
 }
 
 //野外生物与亡灵由种群决定外观，兽人军团沿用同一套角色和装备定义。
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, serde::Deserialize)]
+#[serde(rename_all(deserialize = "snake_case"))]
 pub enum PartyRole {
-    Orc(orc_war::Role), Wolf, Alligator, Entling, StoneGolem, LittleStoneGolem, Zilla, Skeleton, Zombie,
+    #[serde(skip_deserializing)]
+    Orc(orc_war::Role),
+    Wolf, Alligator, Entling, StoneGolem, LittleStoneGolem, Zilla, Skeleton,
+    #[serde(alias = "zombie_giant")]
+    Zombie,
 }
 
 //按袭击模板定位战役中的同一角色，外观和编队沿用其身份。
@@ -86,7 +91,8 @@ pub struct Profile {
 pub(super) fn group(reader: &TableReader<'_>, gm: &MonstersAndGmCatalog, orcs: &orc_war::Rules,
     profiles: &mut BTreeMap<String, Profile>, member: &Value, origin: [i32; 2]) -> Result<Group> {
     let uri = member["tuning"].as_str().ok_or_else(|| invalid("环境袭击成员 tuning"))?;
-    let template = template_key(reader.registry, reader.vfs, uri)?;
+    let spawn = reader.resources.creatures.spawns.get(uri);
+    let template = if spawn.is_some() { uri.to_owned() } else { template_key(reader.registry, reader.vfs, uri)? };
     if !gm.monsters.contains_key(&template) { return Err(invalid(uri)); }
     let profile = match profiles.entry(template.clone()) {
         std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -96,18 +102,9 @@ pub(super) fn group(reader: &TableReader<'_>, gm: &MonstersAndGmCatalog, orcs: &
         }
     };
     let from = &member["from_population"];
-    let role = if let Some(role) = profile.orc { PartyRole::Orc(role) } else {
-        match from["role"].as_str() {
-            Some("wolf") => PartyRole::Wolf,
-            Some("entling") => PartyRole::Entling,
-            Some("alligator") => PartyRole::Alligator,
-            Some("stone_golem") => PartyRole::StoneGolem,
-            Some("little_stone_golem") => PartyRole::LittleStoneGolem,
-            Some("zilla") => PartyRole::Zilla,
-            Some("skeleton") => PartyRole::Skeleton,
-            Some("zombie" | "zombie_giant") => PartyRole::Zombie,
-            _ => return Err(invalid(&format!("{uri} 的种群角色 {}", from["role"]))),
-        }
+    let role = if let Some(body) = spawn { body.role } else if let Some(role) = profile.orc { PartyRole::Orc(role) } else {
+        serde_json::from_value(from["role"].clone())
+            .map_err(|_| invalid(&format!("{uri} 的种群角色 {}", from["role"])))?
     };
     let offset = position(&from["location"], uri)?;
     let leash = member.get("combat_leash_range").map(|v| v.as_f64().filter(|&r| r > 0.0)
@@ -140,8 +137,11 @@ pub(super) fn party(reader: &TableReader<'_>, gm: &MonstersAndGmCatalog, orcs: &
     let data = &info["mission"];
     let tests = &mission["can_start"]["test_1"];
     let blocked_hours = tests.pointer("/time_of_day_check/value").map(|v| range(v, key)).transpose()?;
-    let biome = tests.pointer("/biome_check/value").map(|v| v.as_str().and_then(|s| s.rsplit(':').next())
-        .map(str::to_owned).ok_or_else(|| invalid(key))).transpose()?;
+    //不同测试组是并列入口，保留完整群系标识以区分共用气候的地图。
+    let biomes = mission["can_start"].as_object().into_iter().flat_map(|tests| tests.values())
+        .filter_map(|test| test["biome_check"]["value"].as_str())
+        .map(|id| reader.resources.biomes.iter().find(|b| b.id == id)
+            .map(|b| b.kind.slot).ok_or_else(|| invalid(id))).collect::<Result<Vec<_>>>()?;
     let origin = position(&data["offset"], key)?;
     let members = data["members"].as_object().ok_or_else(|| invalid(key))?;
     let mut groups = Vec::new();
@@ -152,7 +152,7 @@ pub(super) fn party(reader: &TableReader<'_>, gm: &MonstersAndGmCatalog, orcs: &
     //固定位置的成员优先落地，避免可散开的队友占去唯一的格子。
     groups.sort_by_key(|g| g.radius);
     Ok(Party {
-        key: key.to_owned(), weight, blocked_hours, biome, groups,
+        key: key.to_owned(), weight, blocked_hours, biomes, groups,
         distance: range(&info["spawn_range"], key)?, pillage: range(&data["pillage_radius"], key)?,
         sighting: data["sighted_bulletin"]["title"].as_str().ok_or_else(|| invalid(key))?.to_owned(),
     })
@@ -166,6 +166,7 @@ impl Parties {
         let wait = |doc: &Value| doc["wait_info"]["duration"].as_str().and_then(parse_duration_hours)
             .filter(|h| *h > 0.0).ok_or_else(|| invalid("环境袭击等待时间"));
         let mut profiles = BTreeMap::new();
+        let story = gm.campaigns.iter().find(|c| c.key == "ambient_threats").ok_or_else(|| invalid("ambient_threats"))?;
         let mut tiers = Vec::new();
         for tier in TIERS {
             let doc = encounter(&format!("trash_mobs/raid_difficulty/{tier}_raids"))?;
@@ -178,8 +179,8 @@ impl Parties {
                         .filter(|w| *w > 0).ok_or_else(|| invalid(key))?;
                     (key, weight)
                 };
-                let mission = encounter(&format!("trash_mobs/{key}"))?;
-                choices.push(party(reader, gm, orcs, &mut profiles, key, weight, &mission)?);
+                let mission = story.encounter_by_edge(key).ok_or_else(|| invalid(key))?;
+                choices.push(party(reader, gm, orcs, &mut profiles, key, weight, mission)?);
             }
             tiers.push(Tier { delay: wait(&doc)?, choices });
         }

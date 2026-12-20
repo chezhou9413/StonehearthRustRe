@@ -70,6 +70,8 @@ impl GameWorld {
         let w = &self.wild_critters[wi];
         if w.pet_of.is_some() {
             self.pet_owner(w).map(|c| c.owner)
+        } else if let Some(binding) = w.summon {
+            Some(binding.owner)
         } else if w.kind == crate::CritterKind::Koda {
             Some(0)
         } else {
@@ -137,7 +139,7 @@ impl GameWorld {
         };
         let c = &self.citizens[i];
         let pos = Vec3::from_array(w.pos);
-        let radius = super::pet_profile(w.kind, &self.resources).radius;
+        let radius = if w.summon.is_some() { 0.5 } else { super::pet_profile(w.kind, &self.resources).radius };
         let stop = self.resources.social_rules().standing_distance(radius);
         let waiting = stage == Move && (!w.path.is_empty() || !c.path.is_empty());
         let arrived = !waiting && stage != Greet;
@@ -191,7 +193,14 @@ impl GameWorld {
         let friend = self.citizens[i].id;
         let own = self.wild_critters[wi].pet_of == Some(friend);
         let kind = self.wild_critters[wi].kind;
-        self.finish_animal_visit(i, kind, own);
+        if self.wild_critters[wi].summon.is_some() {
+            interrupt_citizen_task(self, i, false);
+            let name = self.wild_critters[wi].species_name(&self.resources);
+            let catalog = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
+            social_thought(&mut self.citizens[i], catalog, name, "stonehearth:thoughts:traits:enjoys_company", "和同伴聊天", 5);
+        } else {
+            self.finish_animal_visit(i, kind, own);
+        }
         pet.social.value = self.social_refill(pet.social.value, self.resources.social_rules().animal.maximum);
         pet.next_visit = 1.0;
         if kind == crate::CritterKind::Koda {

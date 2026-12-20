@@ -2,7 +2,7 @@ use super::*;
 
 //按当前空余席位顺序过滤已选居民，剔除重复、超额和转职后不再匹配的成员。
 fn sanitize_crew(world: &GameWorld, owner: u8, mission: sh_sim::ClanDispatch, saved: Vec<u32>) -> Vec<u32> {
-    let slots = mission.slots(world);
+    let slots = mission.slots(world, owner);
     let mut valid = Vec::with_capacity(saved.len().min(slots));
     for id in saved {
         if valid.len() >= slots || valid.contains(&id) {
@@ -25,7 +25,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
     let pending = submit_pending(ctx, submit_key, world);
     let saved: Vec<u32> = ctx.data(|d| d.get_temp(key)).unwrap_or_default();
     let mut crew = sanitize_crew(world, owner, mission, saved);
-    let slots = mission.slots(world);
+    let slots = mission.slots(world, owner);
     let mut clear_selection = false;
     fitted_area(ctx, "clan_dispatch_window", Vec2::new(565.0, 550.0), WindowPosition::Centered, |ui, rect| {
         paint_gui_window(ui.painter(), ctx, tex, assets, rect, 1.0);

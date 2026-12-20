@@ -342,7 +342,7 @@ impl ReceivingStands {
     fn route(&self, world: &GameWorld, start: IVec3) -> Option<Vec<IVec3>> {
         let (lo, hi) = self.bounds;
         if self.goals.len() > 16 && lo.y >= start.y - 1 && hi.y <= start.y + 1 {
-            return crate::pathfinder::receiving_path(&world.terrain, start, self.bounds, &self.goals,
+            return crate::pathfinder::receiving_path(world, start, self.bounds, &self.goals,
                 |cell| self.slots.contains_key(&cell));
         }
         world.site_path(start, &self.goals)

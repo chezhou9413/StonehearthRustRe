@@ -9,6 +9,7 @@ struct Definition {
     ecology: String,
     generation: String,
     card: String,
+    dragon_castle: Option<String>,
 }
 
 //显示顺序和存档目录使用同一编号，跨包引用使用完整标识。
@@ -19,6 +20,7 @@ pub struct Biome {
     pub ecology: String,
     pub generation: String,
     pub card: String,
+    pub dragon_castle: Option<String>,
 }
 
 //固定前三个内置编号，扩展按加载顺序追加。
@@ -26,7 +28,7 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Vec<Biome>> {
     let mut out = BiomeKind::ALL.map(|kind| Biome {
         kind, id: format!("stonehearth:biome:{}", kind.key()),
         ecology: format!("stonehearth/data/biome/{}.json", kind.key()),
-        generation: kind.generation_json_path().into(), card: kind.card_image().into(),
+        generation: kind.generation_json_path().into(), card: kind.card_image().into(), dragon_castle: None,
     }).to_vec();
     for package in registry.summaries() {
         let Some(path) = &package.biome_defs else { continue };
@@ -39,8 +41,12 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Vec<Biome>> {
             let slot = u8::try_from(out.len()).map_err(|_| AssetError::Definition("群系总数超出 256".into()))?;
             let card = registry.resolve_uri(&d.card, path)?;
             if !vfs.contains_file(&card) { return Err(AssetError::Definition(format!("{path} 缺少群系图片 {card}"))); }
+            let dragon_castle = d.dragon_castle.map(|uri| registry.resolve_uri(&uri, path)).transpose()?;
+            if let Some(brush) = &dragon_castle && !vfs.contains_file(brush) {
+                return Err(AssetError::Definition(format!("{path} 缺少城堡地标 {brush}")));
+            }
             out.push(Biome {
-                kind: BiomeKind { slot, climate: d.climate }, id: d.id, card,
+                kind: BiomeKind { slot, climate: d.climate }, id: d.id, card, dragon_castle,
                 ecology: registry.resolve_uri(&d.ecology, path)?,
                 generation: registry.resolve_uri(&d.generation, path)?,
             });

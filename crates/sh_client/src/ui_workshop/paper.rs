@@ -40,7 +40,11 @@ pub(super) fn draw(
         }
     }
     let product_text = products.iter().map(|&(id, n)| {
-        format!("{} ×{n}", view.world.resources.get(id).display_name)
+        let extra: u32 = rec.variable_yields.iter().filter(|&&(i, _)| rec.produces[i].0 == id)
+            .map(|&(i, max)| u32::from(max) - rec.produces[i].1).sum();
+        let mut label = format!("{} ×{n}", view.world.resources.get(id).display_name);
+        if extra > 0 { label.push_str(&format!("～{}", n + extra)); }
+        label
     }).collect::<Vec<_>>().join("、");
     if !products.is_empty() {
         ui.interact(at(85.0, 70.0, 200.0, 200.0), ui.id().with("product"), Sense::hover())
@@ -140,10 +144,10 @@ pub(super) fn draw(
                     }
                 }
                 ui.add_space(6.0);
-                if products.len() > 1 || products.first().is_some_and(|(_, n)| *n > 1) {
+                if products.len() > 1 || products.first().is_some_and(|(_, n)| *n > 1) || !rec.variable_yields.is_empty() {
                     ui.label(RichText::new(format!("每批产出　{product_text}")).size(15.0).color(INK));
                 }
-                if let Some(text) = super::requirements::unattended_text(rec) {
+                if let Some(text) = super::requirements::unattended_text(view.world, rec) {
                     ui.label(RichText::new(text).size(15.0).color(INK));
                 }
                 ui.label(RichText::new(&rec.description).size(16.0).color(INK));

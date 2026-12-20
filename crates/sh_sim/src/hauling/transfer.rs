@@ -389,6 +389,7 @@ fn put_down(world: &mut GameWorld, i: usize, slot: usize) -> Option<()> {
     world.ledger.mark_dirty();
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     world.events.push(SimEvent::ItemDelivered { pos, kind, animated: true });
+    world.record_stat(i, "performed_actions/restock", 1);
     Some(())
 }
 

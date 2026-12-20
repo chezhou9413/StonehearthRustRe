@@ -16,6 +16,7 @@ impl SelectedTarget {
                 let pasture = world.livestock.iter().find(|a| a.id == id)?.pasture_id;
                 world.pasture_zones.iter().find(|z| z.id == pasture)?.owner
             }
+            Self::Visitor(id) => world.visitor_info(id)?.owner,
             Self::StandaloneLadder(id) => world.standalone_ladders.iter().find(|l| l.id == id)?.owner,
             Self::HarvestNode(id) => world.harvest_node(id)?.harvest_owner?,
             Self::StockpileZone(id) => world.stockpile_zones.iter().find(|z| z.id == id)?.owner,
@@ -30,7 +31,7 @@ impl SelectedTarget {
                 let item = world.dropped_items.iter().find(|d| d.id == id)?;
                 item.loot_requested_by.unwrap_or_else(|| world.drop_owner(item))
             }
-            Self::Hostile(_) | Self::Traveler(_) => return None,
+            Self::Hostile(_) | Self::EnemyCampPiece(..) | Self::Traveler(_) => return None,
         };
         world.players.iter().find(|p| p.player_id == owner)
     }

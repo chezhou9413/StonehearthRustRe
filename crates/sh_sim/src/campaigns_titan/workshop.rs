@@ -42,12 +42,16 @@ impl GameWorld {
         let stamina = self.job_benefits(&citizen).battle.stamina;
         citizen.sync_shrine(self.shrine_blessing(citizen.owner), &self.resources, stamina);
         self.events.push(crate::SimEvent::CitizenDispatch { pos: citizen.pos });
-        let rules = self.resources.vanilla.as_ref().expect("返乡需要氏族定义");
-        let task = mission.definition(self);
-        let xp = task.xp;
-        let thought = rules.traits_thoughts.get_thought(task.thought);
-        citizen.buffs.apply(crate::buffs::BuffKind::AmberstoneVisit, rules.amberstone.visit.hours * HOUR, 0);
-        crate::survival::add_defined_thought(&mut citizen, thought, thought.duration_hours.expect("已核对返乡想法时长"));
+        let xp = if let crate::ClanDispatch::Mod { xp, .. } = mission {
+            xp
+        } else {
+            let rules = self.resources.vanilla.as_ref().expect("返乡需要氏族定义");
+            let task = mission.definition(self, citizen.owner);
+            let thought = rules.traits_thoughts.get_thought(task.thought);
+            citizen.buffs.apply(crate::buffs::BuffKind::AmberstoneVisit, rules.amberstone.visit.hours * HOUR, 0);
+            crate::survival::add_defined_thought(&mut citizen, thought, thought.duration_hours.expect("已核对返乡想法时长"));
+            task.xp
+        };
         let (owner, job) = (citizen.owner, citizen.job);
         self.introduce_crafter(&mut citizen);
         self.citizens.push(citizen);

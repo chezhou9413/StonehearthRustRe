@@ -56,7 +56,7 @@ impl GameWorld {
     }
 
     //由营地和袭扰队共用，首领依实体编号区分，避免同类驻军的死亡推进剧情。
-    pub(super) fn place_khan_units(&mut self, owner: u8, tier: Tier, wave: u32, members: Vec<(Role, [f32; 3])>, rules: &Rules) -> u32 {
+    pub(crate) fn place_khan_units(&mut self, owner: u8, tier: Tier, wave: u32, members: Vec<(Role, [f32; 3])>, rules: &Rules) -> u32 {
         let worth = self.town(owner).scores.net_worth();
         let home = self.player_camp(owner);
         let mut leader = None;

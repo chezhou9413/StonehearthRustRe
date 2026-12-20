@@ -23,13 +23,23 @@ impl GameWorld {
     ) {
         if projectiles.is_empty() { return; }
         let now = self.sim_time;
-        let span = |shot: &CombatProjectile| if shot.launched_at > now - dt { now - shot.launched_at } else { dt };
+        let span = |shot: &CombatProjectile| {
+            let start = match &shot.attack {
+                ProjectileAttack::Skill { release, .. } => *release,
+                _ => shot.launched_at,
+            };
+            (now - start).min(dt)
+        };
         let mut contacts = Vec::new();
         projectiles.retain_mut(|proj| {
             //只推进本步出手后的时间，防御倒计时和碰撞沿用同一段。
             let dt = span(proj);
             if dt <= 0.0 { return true; }
             let start = Vec3::from_array(proj.pos);
+            if proj.vel == [0.0; 3] && !self.release_skill_shot(proj, truce_camps) {
+                proj.finish(&mut self.events, start, self.sim_time, dt, false);
+                return false;
+            }
             let incoming = Vec3::from_array(proj.vel);
             let from = start - Vec3::Y * proj.target_height;
             let Some(feet) = self.combat_target_position(proj.target, truce_camps, from) else {
@@ -67,7 +77,7 @@ impl GameWorld {
         let mut turret_hits = crate::nav::FastIdMap::<u32>::default();
         for hit in contacts {
             let Contact { mut shot, feet, pos, at, travel, left } = hit;
-            let (target, shooter, attack) = (shot.target, shot.shooter_id, shot.attack);
+            let (target, shooter, attack) = (shot.target, shot.shooter_id, shot.attack.clone());
             match target {
                 CombatTarget::Citizen(id) => {
                     let Some(i) = self.spatial.battle_citizens.get(id) else { continue };
@@ -91,7 +101,17 @@ impl GameWorld {
                     }
                     self.advance_flight_defense(&mut shot, travel, -left);
                     if self.deflect_flight(Defender::Enemy(j), shot.defense.response, pos, at) { continue; }
-                    let Some((power, pierce, status)) = self.projectile_power(shooter, attack) else {
+                    if let ProjectileAttack::Skill { slot, owner, damage, .. } = attack {
+                        let resources = self.resources.clone();
+                        let first = self.events.len();
+                        self.apply_skill_hit(owner, shooter, &resources.abilities.skills[slot],
+                            crate::mod_combat::Unit::hostile(id), j, damage);
+                        flight::time_contacts(&mut self.events[first..], at);
+                        if self.hostiles[j].hp <= 0.0 { defeated_at.insert(id, at); }
+                        self.events.push(SimEvent::FlightImpact { at, effect: crate::CombatEffect::body_impact(pos) });
+                        continue;
+                    }
+                    let Some((power, pierce, status)) = self.projectile_power(shooter, attack.clone()) else {
                         self.events.push(SimEvent::FlightImpact { at, effect: crate::CombatEffect::body_impact(feet) });
                         continue;
                     };
@@ -154,6 +174,7 @@ impl GameWorld {
     //命中时才读取射手的主手、职业和箭袋。射手离场或转为近战后，击中角色仍有火花，但不再造成伤害。
     fn projectile_power(&self, shooter: u32, attack: ProjectileAttack) -> Option<(f32, f32, Option<BuffKind>)> {
         match attack {
+            ProjectileAttack::Skill { .. } => None,
             ProjectileAttack::Archer => {
                 let c = &self.citizens[self.spatial.battle_citizens.get(shooter)?];
                 if self.ranged_weapon(c).is_some() {
@@ -172,7 +193,7 @@ impl GameWorld {
                 let m = &self.hostiles[self.spatial.battle_hostiles.get(shooter)?];
                 //动作和物种分别修正有效护甲，两个剩余比例相乘。
                 let armor = (1.0 - pierce) * (1.0 - m.stats.pierce);
-                Some((m.stats.power, 1.0 - armor, None))
+                Some((m.attack_power(), 1.0 - armor, None))
             }
             ProjectileAttack::Turret { damage } => Some((damage, 0.0, None)),
             ProjectileAttack::Gizmo { kind, .. } => Some((self.resources.get(kind).meta.siege_gizmo.as_ref()?.damage, 0.0, None)),

@@ -57,6 +57,35 @@ struct HerdingDef {
     lead_speed_gap: f32,
     care_buff: String,
     stench_buff: String,
+    improved_buffs: Option<ImprovedBuffs>,
+}
+
+//关怀和屠宰异味在牧羊人取得同一项专长时一起切换。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImprovedBuffs {
+    care_buff: String,
+    stench_buff: String,
+}
+
+//每次恢复固定生命值，首次接触和状态结束是否触发由动物关怀定义指定。
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct CareHealing {
+    pub amount: u8,
+    pub pulse_hours: f32,
+    pub immediate: bool,
+    pub on_end: bool,
+}
+
+//同一档技能的关怀持续时间、产出倍率和异味惩罚。
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct ShepherdEffects {
+    pub care_hours: f32,
+    pub reproduction_multiplier: f32,
+    pub renewal_multiplier: f32,
+    pub healing: Option<CareHealing>,
+    pub stench_hours: f32,
+    pub stench_compassion: f32,
 }
 
 //牧场派工和牲畜周期共用的参数。距离按格计，状态时长按游戏小时计。
@@ -69,11 +98,7 @@ pub struct HerdingRules {
     pub lead_speed_cap: f32,
     pub lead_speed_gap: f32,
     pub stray_check_hours: f32,
-    pub care_hours: f32,
-    pub reproduction_multiplier: f32,
-    pub renewal_multiplier: f32,
-    pub stench_hours: f32,
-    pub stench_compassion: f32,
+    effects: [ShepherdEffects; 2],
     pub starving_speed: f32,
     pub starving_reproduction: f32,
     pub cold_speed: f32,
@@ -98,7 +123,39 @@ fn multiplier(uri: &str, effect: &Value, key: &str) -> Result<f32> {
         .ok_or_else(|| AssetError::Definition(format!("{uri} 的 modifiers.{key}.multiply 缺失或无效")))
 }
 
+impl ShepherdEffects {
+    //原始关怀只有繁育和产出倍率，带周期治疗的规则还需核对脉冲时长和恢复量。
+    fn load(vfs: &ModVfs, registry: &ModRegistry, care_buff: &str, stench_buff: &str) -> Result<Self> {
+        let care = registry.load_merged_json(vfs, care_buff)?;
+        let stench = registry.load_merged_json(vfs, stench_buff)?;
+        let healing = if care["script"] == "stonehearth:buff_scripts:periodic_health_modification" {
+            let pulse = &care["script_info"];
+            let invalid = || AssetError::Definition(format!("{care_buff} 的关怀治疗需要固定正数生命值和正时长"));
+            if pulse["is_percentage"] == true { return Err(invalid()); }
+            let amount = pulse["health_change"].as_u64().and_then(|n| u8::try_from(n).ok())
+                .filter(|v| *v > 0).ok_or_else(invalid)?;
+            let pulse_hours = pulse["pulse"].as_str().and_then(parse_duration_hours)
+                .filter(|v| v.is_finite() && *v > 0.0).ok_or_else(invalid)?;
+            Some(CareHealing { amount, pulse_hours, immediate: pulse["pulse_immediately"] == true,
+                on_end: pulse["pulse_on_destroy"] == true })
+        } else { None };
+        Ok(Self {
+            care_hours: hours(care_buff, &care)?,
+            reproduction_multiplier: multiplier(care_buff, &care, "reproduction_rate_multiplier")?,
+            renewal_multiplier: multiplier(care_buff, &care, "renewable_resource_rate_multiplier")?,
+            healing,
+            stench_hours: hours(stench_buff, &stench)?,
+            stench_compassion: multiplier(stench_buff, &stench, "compassion")?,
+        })
+    }
+}
+
 impl HerdingRules {
+    //饲料使用普通关怀，直接接触按牧羊人已学会的专长选取。
+    pub fn shepherd(&self, improved: bool) -> &ShepherdEffects {
+        &self.effects[usize::from(improved)]
+    }
+
     //走失范围必须覆盖吹哨和跟随范围，避免刚认领就放弃目标。
     pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Self> {
         let cfg: HerdingDef = registry.definition(vfs, "sh_core:herding")?;
@@ -119,8 +176,11 @@ impl HerdingRules {
         let stray_check_hours = pasture["components"]["stonehearth:shepherd_pasture"]["check_for_strays_interval"]
             .as_str().and_then(parse_duration_hours).filter(|n| n.is_finite() && *n > 0.0)
             .ok_or_else(|| AssetError::Definition("牧场的 check_for_strays_interval 必须为正时长".into()))?;
-        let care = registry.load_merged_json(vfs, &cfg.care_buff)?;
-        let stench = registry.load_merged_json(vfs, &cfg.stench_buff)?;
+        let regular = ShepherdEffects::load(vfs, registry, &cfg.care_buff, &cfg.stench_buff)?;
+        let improved = match cfg.improved_buffs {
+            Some(pair) => ShepherdEffects::load(vfs, registry, &pair.care_buff, &pair.stench_buff)?,
+            None => regular,
+        };
         let starvation = "stonehearth:buffs:starving_animal";
         let starving = registry.load_merged_json(vfs, starvation)?;
         let freezing = "stonehearth:buffs:weather:cold:animal";
@@ -139,11 +199,7 @@ impl HerdingRules {
             lead_speed_cap: cfg.lead_speed_cap,
             lead_speed_gap: cfg.lead_speed_gap,
             stray_check_hours,
-            care_hours: hours(&cfg.care_buff, &care)?,
-            reproduction_multiplier: multiplier(&cfg.care_buff, &care, "reproduction_rate_multiplier")?,
-            renewal_multiplier: multiplier(&cfg.care_buff, &care, "renewable_resource_rate_multiplier")?,
-            stench_hours: hours(&cfg.stench_buff, &stench)?,
-            stench_compassion: multiplier(&cfg.stench_buff, &stench, "compassion")?,
+            effects: [regular, improved],
             starving_speed: multiplier(starvation, &starving, "speed")?,
             starving_reproduction: multiplier(starvation, &starving, "reproduction_rate_multiplier")?,
             cold_speed: multiplier(freezing, &cold, "speed")?,

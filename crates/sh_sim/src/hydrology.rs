@@ -83,9 +83,7 @@ fn set_mass(world: &mut GameWorld, cell: IVec3, old: u8, mass: u8) {
         else { VoxelMaterial::WaterShallow };
     apply_voxel_level(world, cell, mat, mass);
     world.water_work.irrigation.changed(cell);
-    if old == MAX_WATER_MASS || mass == 0 {
-        world.water_work.lost_water(cell, mass == 0);
-    }
+    if mass == 0 { world.water_work.disconnect(cell); }
     wetting::changed(world, cell, old, mass);
     if world.net_broadcast_active {
         world.pending_net_voxel_diffs.push((cell, mat));
@@ -164,6 +162,12 @@ fn step_flow(world: &mut GameWorld) {
         budget -= 1;
         let mut mass = get_mass(world, cell);
         if mass == 0 { continue; }
+        //没有基岩的列向世界外排水，避免在虚空底部堆积水层。
+        if cell.y == 1 && !world.terrain.is_solid_support(cell.x, 0, cell.z) {
+            set_mass(world, cell, mass, 0);
+            enqueue_neighbors(world, cell);
+            continue;
+        }
         if let Some(below) = waterfall_landing(world, cell) {
             let old = get_mass(world, below);
             let flow = mass.min(MAX_WATER_MASS - old);
@@ -248,7 +252,6 @@ fn step_flow(world: &mut GameWorld) {
 //拆墙和开挖都可能让静止水体重新连通。
 pub(crate) fn notify_air_opened(world: &mut GameWorld, cell: IVec3) {
     world.water_work.wetting.disturb(cell);
-    world.water_work.opened(cell);
     enqueue_neighbors(world, cell);
 }
 
@@ -256,8 +259,7 @@ pub(crate) fn notify_air_opened(world: &mut GameWorld, cell: IVec3) {
 pub(crate) fn terrain_changed(world: &mut GameWorld, cell: IVec3, mat: VoxelMaterial, prior: u8) {
     world.water_work.irrigation.changed(cell);
     world.water_work.wetting.disturb(cell);
-    if prior > 0 || mat.is_solid() { world.water_work.lost_water(cell, true); }
-    if mat.is_water() { world.water_work.opened(cell); }
+    if prior > 0 || mat.is_solid() { world.water_work.disconnect(cell); }
     if prior > 0 {
         world.water_mass.remove(&cell);
         world.wetting.remove(&cell.to_array());

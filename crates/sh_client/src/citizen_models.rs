@@ -8,16 +8,20 @@ use sh_sim::{Citizen, CitizenRace, GameWorld, GearSlot, HumanAppearanceSpec, Job
 use crate::model_cache::{BodyMeshes, CitizenRigKind, CitizenTemplate};
 
 mod equipment;
-pub(crate) use equipment::{equipment_parts, weapons_drawn};
+pub(crate) use equipment::{equipment_parts, weapons_drawn, work_parts};
 
 //护甲改变身体网格，头饰仅在遮挡发型时影响身体模板，手持物不占用新模板。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CitizenVisualKey {
     pub race: CitizenRace,
+    pub child: bool,
+    pub goblin_profile: Option<u8>,
     pub is_female: bool,
     pub variant: u8,
     pub golem: Option<sh_sim::ResourceId>,
     pub human_spec: Option<HumanAppearanceSpec>,
+    pub hair_dye: Option<(u16, u8)>,
+    pub symptom: Option<usize>,
     pub epic_beard: bool,
     pub job: JobId,
     pub outfit: OutfitStyle,
@@ -31,25 +35,38 @@ impl CitizenVisualKey {
     pub fn from_citizen(world: &GameWorld, c: &Citizen) -> Self {
         let spec = HumanAppearanceSpec::decode(c.appearance_id);
         let is_female = spec.is_female;
+        let goblin_profile = if c.race == CitizenRace::Goblin {
+            world.birth_kingdom(c)
+                .filter(|&i| world.resources.vanilla.as_ref().unwrap().kingdoms[i as usize].goblin_models.is_some())
+        } else { None };
         let (variant, human_spec) = match c.race {
             CitizenRace::Human => (0, Some(spec)),
             CitizenRace::Rabbit => ((c.appearance_id % 4) as u8, None),
             CitizenRace::Orc => ((c.appearance_id % 2) as u8, None),
+            CitizenRace::Goblin if goblin_profile.is_some() => {
+                let style = if c.appearance_id & HumanAppearanceSpec::CUSTOM_FLAG != 0 { c.appearance_id as u8 } else { c.id as u8 };
+                (style, None)
+            }
             CitizenRace::Goblin => ((c.appearance_id % 2) as u8, None),
             CitizenRace::Construct => ((c.appearance_id % 3) as u8, None),
         };
         Self {
             race: c.race,
+            child: world.is_child(c),
+            goblin_profile,
             golem: c.golem.map(|item| item.kind),
             is_female,
             variant,
             human_spec,
+            symptom: c.condition_appearance(&world.resources),
+            hair_dye: c.buffs.guest_effects(&world.resources).find_map(|(id, variant, e)|
+                matches!(e, sh_assets::encounters::GuestEffectKind::HairDye { .. }).then_some((id, variant))),
             epic_beard: c.race == CitizenRace::Human && !is_female && c.has_trait_uri("stonehearth:traits:magnificent_beard"),
             job: c.job,
             outfit: c.outfit_style,
             kingdom: if c.job == JobId::Worker { 0 } else { world.player_kingdom(c.owner) as u8 },
             armor: c.gear.slot(GearSlot::Torso).map(|it| it.resource),
-            covered_hair: c.race == CitizenRace::Human
+            covered_hair: (c.race == CitizenRace::Human || goblin_profile.is_some())
                 && equipment::models_for(world, c, GearSlot::Helmet).is_some_and(|m| m.covers_hair),
         }
     }
@@ -268,12 +285,19 @@ pub fn build_citizen_variant(
             .and_then(|job| job.military_gear.iter().find(|piece| piece.slot == "torso"))
             .map(|piece| &piece.models)
     } else { None };
-    let mut outfit_opt = if let Some(path) = clothes.and_then(|m| equipment::variant(m, key.race, key.is_female)) {
+    let goblin = key.goblin_profile.and_then(|i| assets.vanilla.kingdoms[i as usize].goblin_models.as_ref());
+    let costume = goblin.map(|g| g.outfits.get(key.job.catalog_alias(&assets.vanilla.jobs))
+        .unwrap_or(&g.outfits["stonehearth:jobs:worker"]));
+    let mut outfit_opt = if key.child { None } else if let Some(outfit) = costume.filter(|_| key.armor.is_none()) {
+        let path = if key.is_female { outfit.female.as_ref().unwrap_or(&outfit.body) } else { &outfit.body };
+        Some(assets.load_qb(path).map_err(|e| format!("加载哥布林服装 {path} 失败，{e}"))?)
+    } else if let Some(path) = clothes.and_then(|m| equipment::variant(m, key.race, key.is_female)) {
         Some(assets.load_qb(path).map_err(|e| format!("加载职业服装 {path} 失败，{e}"))?)
     } else if key.race != CitizenRace::Construct {
         load_first_qb(assets, &outfit_qb_candidates(key))
     } else { None };
     let mut outfit_bones: HashSet<String> = HashSet::new();
+    let appearance = key.symptom.and_then(|id| assets.resources.sleep_rules().health.special.as_ref()?.conditions[id].appearance.as_ref());
 
     match key.race {
         CitizenRace::Construct => return build_golem_template(device, assets, rig, rig_kind, key, meshes),
@@ -281,16 +305,20 @@ pub fn build_citizen_variant(
             let spec = key
                 .human_spec
                 .unwrap_or_else(|| HumanAppearanceSpec::decode(key.variant as usize));
-            let remap = assets
-                .build_color_remap(
-                    "stonehearth:color_map:human",
-                    &[
-                        spec.hair_material_path(),
-                        spec.skin_material_path(),
-                        spec.eyes_material_path(),
-                    ],
-                )
-                .ok();
+            let colors = if let Some(a) = appearance {
+                a.human.each_ref().map(String::as_str)
+            } else {
+                let hair = match key.hair_dye {
+                    Some((id, variant)) => {
+                        let sh_assets::encounters::GuestEffectKind::HairDye { colors } =
+                            &assets.resources.encounters.guest_effects[id as usize].effect else { unreachable!() };
+                        colors[variant as usize].as_str()
+                    }
+                    None => spec.hair_material_path(),
+                };
+                [hair, spec.skin_material_path(), spec.eyes_material_path()]
+            };
+            let remap = assets.build_color_remap("stonehearth:color_map:human", &colors).ok();
             if let Some(ref mut of) = outfit_opt {
                 if let Some(ref r) = remap {
                     r.apply_to_model(of);
@@ -359,7 +387,7 @@ pub fn build_citizen_variant(
                 "stonehearth/data/materials/material_maps/rabbit_biped_fur_gray_material_map.json",
                 "stonehearth/data/materials/material_maps/rabbit_biped_fur_pink2_material_map.json",
             ];
-            let fur = FUR_MAPS[key.variant as usize % FUR_MAPS.len()];
+            let fur = appearance.map_or(FUR_MAPS[key.variant as usize % FUR_MAPS.len()], |a| a.rabbit.as_str());
             let remap = assets
                 .build_color_remap("stonehearth:color_map:rabbit_biped:skin", &[fur])
                 .ok();
@@ -398,8 +426,14 @@ pub fn build_citizen_variant(
                     "stonehearth/entities/monsters/orcs/orc/male/orc_male_head.qb",
                 )
             };
-            let body = assets.load_qb(body_p).map_err(|e| format!("加载兽人身体失败: {e}"))?;
-            let head = assets.load_qb(head_p).map_err(|e| format!("加载兽人头部失败: {e}"))?;
+            let mut body = assets.load_qb(body_p).map_err(|e| format!("加载兽人身体失败: {e}"))?;
+            let mut head = assets.load_qb(head_p).map_err(|e| format!("加载兽人头部失败: {e}"))?;
+            if let Some(a) = appearance {
+                let map = assets.build_color_remap("stonehearth_ace:color_map:orc", &[&a.orc]).map_err(|e| e.to_string())?;
+                map.apply_to_model(&mut body);
+                map.apply_to_model(&mut head);
+                if let Some(of) = &mut outfit_opt { map.apply_to_model(of); }
+            }
             if let Some(of) = outfit_opt {
                 for m in &of.matrices {
                     outfit_bones.insert(map_citizen_bone_name(&m.name));
@@ -419,12 +453,24 @@ pub fn build_citizen_variant(
             }
         }
         CitizenRace::Goblin => {
-            let body_p = if (key.variant & 1) == 0 {
+            let body_p = if key.child {
+                assets.vanilla.kingdoms[key.goblin_profile.unwrap() as usize].nursery.as_ref().unwrap().child.as_str()
+            } else if let Some(g) = goblin { g.body.as_str() } else if (key.variant & 1) == 0 {
                 "stonehearth/entities/monsters/goblins/goblin/goblin_body.qb"
             } else {
                 "stonehearth/entities/monsters/goblins/goblin/goblin_desert/goblin_body_desert.qb"
             };
             let body = assets.load_qb(body_p).map_err(|e| format!("加载哥布林身体失败: {e}"))?;
+            if let Some(g) = goblin.filter(|_| !key.child) {
+                let style = key.variant as usize;
+                let hair = &g.hair[style % g.hair.len()];
+                let tattoo = &g.tattoos[(style / g.hair.len()) % g.tattoos.len()];
+                let hat = costume.and_then(|o| o.helmet.as_ref()).unwrap_or(hair);
+                for part in std::iter::once(tattoo).chain((!key.covered_hair).then_some(hat)) {
+                    let model = assets.load_qb(part).map_err(|e| format!("加载哥布林饰件 {part} 失败，{e}"))?;
+                    for m in model.matrices { push_mat(&mut grouped, m); }
+                }
+            }
             if let Some(of) = outfit_opt {
                 for m in &of.matrices {
                     outfit_bones.insert(map_citizen_bone_name(&m.name));
@@ -443,5 +489,5 @@ pub fn build_citizen_variant(
     }
 
     let parts = meshes.bind(device, rig, grouped);
-    Ok(CitizenTemplate { rig_kind, render_scale: 0.1, parts })
+    Ok(CitizenTemplate { rig_kind, render_scale: if key.child { 0.08 } else { 0.1 }, parts })
 }

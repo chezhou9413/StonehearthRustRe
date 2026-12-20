@@ -2,11 +2,11 @@ use glam::{IVec2, IVec3};
 use sh_assets::vanilla::landmarks::Landmarks;
 use crate::GameWorld;
 use super::{FEATURE_BLOCK_SIZE, MAP_TILE, VanillaWorldBlueprint, VoxelMaterial, VoxelWorld, hash3d_u32, scenery::material};
-use super::vanilla_gen::{TILES_X, TILES_Z};
+use super::vanilla_gen::TILES_X;
 
 impl VoxelMaterial {
     //采矿结算和指针提示共用同一个矿种标识。
-    pub(crate) fn ore_key(self) -> Option<&'static str> {
+    pub(crate) fn ore_key(self, catalog: &Landmarks) -> Option<&str> {
         Some(match self {
             Self::CopperVein => "copper_ore",
             Self::TinVein => "tin_ore",
@@ -14,7 +14,7 @@ impl VoxelMaterial {
             Self::SilverVein => "silver_ore",
             Self::GoldVein => "gold_ore",
             Self::CoalVein => "coal",
-            _ => return None,
+            _ => &catalog.minerals.get(self.mineral_index()?)?.kind,
         })
     }
 }
@@ -23,8 +23,12 @@ impl GameWorld {
     //只标注矿脉，普通岩石的随机伴生矿不作为矿种提示。
     pub fn ore_name(&self, mat: VoxelMaterial) -> Option<&str> {
         use sh_assets::vanilla::treasure::Reward;
-        let key = mat.ore_key()?;
-        let biome = self.resources.vanilla.as_ref()?.ecology.biome(self.biome);
+        let data = self.resources.vanilla.as_ref()?;
+        if let Some(i) = mat.mineral_index() && let Some(name) = data.landmarks.minerals.get(i)?.name.as_deref() {
+            return Some(name);
+        }
+        let key = mat.ore_key(&data.landmarks)?;
+        let biome = data.ecology.biome(self.biome);
         let table = biome.mining_loot_by_kind.get(key)?;
         let (_, id) = table.0.iter().flat_map(|group| &group.items)
             .filter_map(|entry| match &entry.reward {
@@ -131,7 +135,8 @@ fn collect_sites(bp: &VanillaWorldBlueprint, tile: IVec2, height: i32, sites: &m
         for x in 0..TILE / STEP {
             let p = tile + IVec2::new(x, z) * STEP + IVec2::splat(STEP / 2);
             let elevation = bp.underground_rock_at(p.x, p.y);
-            let levels = ((elevation - minimum) / height).min(DEPTH);
+            let bottom = bp.micro_elevation_at(p.x, p.y) + 1 - i32::from(bp.thickness_at(p.x, p.y));
+            let levels = ((elevation - minimum.max(bottom)) / height).min(DEPTH);
             let end = elevation / height;
             for slice in end - levels..end {
                 sites.push(IVec3::new(p.x, slice * height, p.y));
@@ -150,7 +155,7 @@ impl VoxelWorld {
             if spec.weight == 0.0 || !spec.biomes.is_empty()
                 && !spec.biomes.iter().any(|b| b == &bp.biome_id || b == bp.biome.key()
                     || b.strip_prefix("stonehearth:biome:") == Some(bp.biome.key())) { continue; }
-            let Some(ore) = material(&spec.kind).filter(|m| m.is_solid() && *m != VoxelMaterial::Bedrock) else {
+            let Some(ore) = material(&spec.kind, catalog).filter(|m| m.is_solid() && *m != VoxelMaterial::Bedrock) else {
                 log::warn!("无法识别矿床材质 {}", spec.kind);
                 continue;
             };
@@ -166,7 +171,7 @@ impl VoxelWorld {
         //矿带可以从邻块延伸过来，但大地图以外没有矿床，不能重复使用边缘柱的岩层高度。
         let first = (offset - pad).div_euclid(IVec2::splat(TILE)).max(IVec2::ZERO);
         let last = (offset + size - IVec2::ONE + pad).div_euclid(IVec2::splat(TILE))
-            .min(IVec2::new(TILES_X as i32 - 1, TILES_Z as i32 - 1));
+            .min(IVec2::new(TILES_X as i32 - 1, bp.rows as i32 * STEP / TILE - 1));
         let mut sites = Vec::with_capacity((TILE / STEP * TILE / STEP * DEPTH) as usize);
         let mut occupied: Vec<(i32, IVec2, IVec2)> = Vec::new();
         for tz in first.y..=last.y {

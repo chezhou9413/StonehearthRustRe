@@ -20,6 +20,34 @@ pub(crate) use choice::zone_choice;
 
 const PALETTE_SESSION_ID: &str = "sh_farm_palette_session";
 
+//划田前选择种植图案，拉框时高亮实际可播种的格子。
+pub(crate) fn layout_picker(ctx: &Context, world: &GameWorld, state: &mut UiState, actions: &mut UiActions) {
+    let layouts = &world.crops.layouts;
+    if state.farm_layout as usize >= layouts.len() { state.farm_layout = 0; }
+    egui::Area::new(Id::new("farm_layout_picker"))
+        .anchor(Align2::LEFT_TOP, vec2(14.0, 92.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_max_width(380.0);
+                ui.horizontal_wrapped(|ui| {
+                    for (index, layout) in layouts.iter().enumerate() {
+                        if ui.selectable_value(&mut state.farm_layout, index as u8, &layout.name).clicked() {
+                            actions.clicked_ui = true;
+                        }
+                    }
+                });
+                let layout = &layouts[state.farm_layout as usize];
+                ui.horizontal(|ui| {
+                    ui.label(format!("边长 {}～{} 格", layout.size.min, layout.size.max));
+                    if ui.checkbox(&mut state.farm_rotated, "旋转 90°").changed() { actions.clicked_ui = true; }
+                    if state.farm_layout == 0 && let Some(cave) = &world.crops.underfarm {
+                        ui.label(format!("地下最多 {} 格", cave.max_side));
+                    }
+                });
+            });
+        });
+}
+
 //下次打开时将当前作物滚入视野，期间允许手动滚动。
 fn clear_palette_session(ctx: &Context) {
     ctx.data_mut(|data| data.remove::<u32>(Id::new(PALETTE_SESSION_ID)));
@@ -66,7 +94,10 @@ pub fn draw_farm_window(
         return;
     }
 
-    let size = vec2(358.0, 366.0);
+    let toggle = own && zone.can_toggle_harvest(world);
+    let fertilize = own && !world.crops.fertilizers.is_empty() && (zone.underground
+        || world.crops.layouts.get(zone.layout as usize).is_none_or(|s| s.allow_fertilizing));
+    let size = vec2(358.0, 366.0 + if toggle { 44.0 } else { 0.0 } + if fertilize { 44.0 } else { 0.0 });
     let avail = ctx.available_rect();
     let (_, _, dock) = crate::ui_menu::dock_geometry(ctx.screen_rect());
     let left = (avail.right() - size.x - 8.0)
@@ -149,6 +180,43 @@ pub fn draw_farm_window(
                         .on_hover_text(&summary_text);
                 }
 
+                if toggle {
+                    let rect = Rect::from_min_size(body.min + vec2(0.0, 208.0), vec2(body.width(), 38.0));
+                    skin::region(ui, rect, |ui| {
+                        let mut enabled = !zone.harvest_disabled;
+                        if ui.checkbox(&mut enabled, "成熟后自动采收").changed() {
+                            actions.player_commands.push(sh_sim::PlayerCommand::SetFarmHarvest { zone_id: id, enabled });
+                            actions.clicked_ui = true;
+                        }
+                    });
+                }
+                if fertilize {
+                    use sh_sim::farming::FertilizerChoice as Choice;
+                    let rect = Rect::from_min_size(body.min + vec2(0.0, if toggle { 252.0 } else { 208.0 }), vec2(body.width(), 38.0));
+                    skin::region(ui, rect, |ui| {
+                        let name = |choice| match choice {
+                            Choice::Off => "不施肥",
+                            Choice::Best => "优先高效肥",
+                            Choice::Lowest => "优先普通肥",
+                            Choice::Only(item) => world.resources.get(item).display_name.as_str(),
+                        };
+                        let mut selected = zone.fertilizer;
+                        ui.horizontal(|ui| {
+                            let used = world.farm_plots.iter().filter(|p| p.zone_id == id && p.fertilizer.is_some()).count();
+                            ui.label(format!("施肥 {used} 株")).on_hover_text("需要学会施肥的农夫和可取用的肥料");
+                            egui::ComboBox::from_id_salt("farm_fertilizer").width(176.0).selected_text(name(selected)).show_ui(ui, |ui| {
+                                for choice in [Choice::Off, Choice::Best, Choice::Lowest].into_iter()
+                                    .chain(world.crops.fertilizers.keys().copied().map(Choice::Only)) {
+                                    ui.selectable_value(&mut selected, choice, name(choice));
+                                }
+                            });
+                        });
+                        if selected != zone.fertilizer {
+                            actions.player_commands.push(sh_sim::PlayerCommand::SetFarmFertilizer { zone_id: id, choice: selected });
+                            actions.clicked_ui = true;
+                        }
+                    });
+                }
                 if own {
                     let remove = Rect::from_min_size(body.left_bottom() - vec2(0.0, 44.0), vec2(130.0, 44.0));
                     skin::region(ui, remove, |ui| {

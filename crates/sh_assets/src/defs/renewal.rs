@@ -7,6 +7,7 @@ use crate::{error::{AssetError, Result}, palette::Season, vanilla::constants::wa
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct CropRenewal {
     pub duration: [Option<f32>; 4],
+    pub spread: f32,
     pub shed: [bool; 4],
 }
 
@@ -29,19 +30,22 @@ struct Period {
 }
 
 impl CropRenewal {
-    //沿用资源节点的季节字段，随机区间取均值，与农田的确定性计时共用到期队列。
+    //季节倍率同时缩放基础时长和随机增量。
     pub(super) fn load(key: &str, row: &Value, seconds: f32) -> Result<Self> {
         let fail = |why: &str| AssetError::Definition(format!("作物 {key} 的 sh_core:renewal 无效，{why}"));
         let rule: Rule = serde_json::from_value(row.clone()).map_err(|e| fail(&e.to_string()))?;
         let [base, extra] = wait_hours(&rule.renewal_time).ok_or_else(|| fail("请检查 renewal_time"))?;
-        let interval = (base + extra * 0.5) * seconds;
-        if !interval.is_finite() || interval <= 0.0 { return Err(fail("结果周期超出范围")); }
-        let mut out = Self { duration: [Some(interval); 4], shed: [false; 4] };
+        let interval = base * seconds;
+        let spread = extra / base;
+        if interval <= 0.0 || spread < 0.0 || !(interval * (1.0 + spread)).is_finite() {
+            return Err(fail("结果周期超出范围"));
+        }
+        let mut out = Self { duration: [Some(interval); 4], spread, shed: [false; 4] };
         for (name, p) in rule.seasons {
             let season = Season::ALL.iter().position(|s| s.key() == name)
                 .ok_or_else(|| fail(&format!("找不到季节 {name}")))?;
             let duration = interval * p.renewal_time_multiplier.unwrap_or(1.0);
-            if !duration.is_finite() || duration <= 0.0 {
+            if !(duration * (1.0 + spread)).is_finite() || duration <= 0.0 {
                 return Err(fail(&format!("{name} 的结果周期必须为正数")));
             }
             out.duration[season] = (!p.disable_renewal).then_some(duration);

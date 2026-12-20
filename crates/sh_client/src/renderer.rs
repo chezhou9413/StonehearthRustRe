@@ -209,6 +209,8 @@ pub struct VulkanRenderer {
     post: post::Post,
     depth: wgpu::Texture,
     depth_view: wgpu::TextureView,
+    frame_layout: wgpu::BindGroupLayout,
+    shadow_sampler: wgpu::Sampler,
     shadow_view: wgpu::TextureView,
     frame_buffer: wgpu::Buffer,
     sight_texture: wgpu::Texture,
@@ -241,6 +243,61 @@ pub struct VulkanRenderer {
     sky_clouds: crate::clouds::SkyCloudLayer,
     highlight_box: GpuMesh,
     pub egui_renderer: egui_wgpu::Renderer,
+}
+
+//按地图边长分配视野和积雪数据，扩容时沿用管线布局与阴影资源。
+fn terrain_bindings(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout, frame_buffer: &wgpu::Buffer,
+    shadow_view: &wgpu::TextureView, shadow_sampler: &wgpu::Sampler, width: usize)
+    -> (wgpu::Texture, wgpu::Buffer, wgpu::BindGroup) {
+    let sight_texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("terrain_sight"),
+        size: wgpu::Extent3d { width: width as u32, height: width as u32, depth_or_array_layers: 1 },
+        format: wgpu::TextureFormat::Rg8Unorm,
+        dimension: wgpu::TextureDimension::D2,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        mip_level_count: 1, sample_count: 1, view_formats: &[],
+    });
+    let sight_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    let skyline_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("skyline"),
+        size: (width * width * std::mem::size_of::<[u16; 2]>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("frame_bg"),
+        layout: frame_layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(shadow_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(shadow_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&sight_texture.create_view(&Default::default())),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: skyline_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::Sampler(&sight_sampler),
+            },
+        ],
+    });
+    (sight_texture, skyline_buffer, frame_bind_group)
 }
 
 impl VulkanRenderer {
@@ -371,56 +428,8 @@ impl VulkanRenderer {
             ],
         });
 
-        //即使模组把视野步长缩至一格，换地图时也可以复用同一组绑定。
-        let width = sh_sim::voxel_world::SETTLEMENT_WIDTH;
-        let sight_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("terrain_sight"),
-            size: wgpu::Extent3d { width: width as u32, height: width as u32, depth_or_array_layers: 1 },
-            format: wgpu::TextureFormat::Rg8Unorm,
-            dimension: wgpu::TextureDimension::D2,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            mip_level_count: 1, sample_count: 1, view_formats: &[],
-        });
-        let sight_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        let skyline_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("skyline"),
-            size: (width * width * std::mem::size_of::<[u16; 2]>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("frame_bg"),
-            layout: &frame_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: frame_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&shadow_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&sight_texture.create_view(&Default::default())),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: skyline_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::Sampler(&sight_sampler),
-                },
-            ],
-        });
+        let (sight_texture, skyline_buffer, frame_bind_group) = terrain_bindings(&device, &frame_layout,
+            &frame_buffer, &shadow_view, &shadow_sampler, sh_sim::voxel_world::SETTLEMENT_WIDTH);
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("voxel_instanced_shader"),
@@ -469,6 +478,8 @@ impl VulkanRenderer {
             post,
             depth,
             depth_view,
+            frame_layout,
+            shadow_sampler,
             shadow_view,
             frame_buffer,
             sight_texture,
@@ -520,6 +531,11 @@ impl VulkanRenderer {
     //只保留有可绘制表面的分块，按原分块顺序提交地形和透明水面。
     pub fn sync_dirty_chunks(&mut self, world: &mut GameWorld, assets: &AssetDatabase) {
         let _timing = sh_assets::profile::subsystem("地形网格", concat!(module_path!(), "::sync_dirty_chunks"));
+        let width = world.terrain.size_x().max(world.terrain.size_z()) as usize;
+        if width > self.sight_texture.width() as usize {
+            (self.sight_texture, self.skyline_buffer, self.frame_bind_group) = terrain_bindings(&self.device,
+                &self.frame_layout, &self.frame_buffer, &self.shadow_view, &self.shadow_sampler, width);
+        }
         //已砌屋顶可能改变遮蔽而不改变地形网格。
         if world.snow_amount() > 0.0 {
             let (first, heights) = world.terrain.take_skyline();
@@ -803,10 +819,11 @@ impl VulkanRenderer {
         };
         if let Some(CampPreview::Land { cell, hearth, turns }) = camp_preview {
             let kingdom = world.player_kingdom(world.viewer);
+            let profile = world.players.iter().find(|p| p.player_id == world.viewer).and_then(|p| p.kingdom_profile);
             let buff = world.pending_embark.as_ref().map_or(sh_sim::TownBannerBuff::None,
                 |p| sh_sim::TownBannerBuff::from_style(p.banner_buff_idx));
             for (kind, center) in [(PropKind::CampStandard, cell), (PropKind::Firepit, hearth)] {
-                planned.push(models.prop_mesh(kind, kingdom, buff), camp_ghost(center, turns, sh_sim::WorldProp::INITIAL_SCALE),
+                planned.push(models.prop_mesh(kind, kingdom, profile, buff), camp_ghost(center, turns, sh_sim::WorldProp::INITIAL_SCALE),
                     [1.0, 1.0, 1.0, 0.75]);
             }
         }
@@ -893,6 +910,7 @@ impl VulkanRenderer {
         //合并田垄、沟渠和作物的绘制批次。
         let mut plantable_dirt_bucket: Vec<InstanceRaw> = Vec::new();
         let mut furrow_dirt_bucket: Vec<InstanceRaw> = Vec::new();
+        let mut fertilizer_buckets: HashMap<usize, Vec<InstanceRaw>> = HashMap::new();
         let mut crop_buckets: HashMap<(CropId, u8), Vec<InstanceRaw>> = HashMap::new();
 
         for &index in &self.scene.plots.visible {
@@ -909,17 +927,35 @@ impl VulkanRenderer {
                 highlighted.push(soil, dirt_mat, color);
             }
             bucket.push(InstanceRaw { model: dirt_mat.to_cols_array_2d(), tint: [1.0, 1.0, 1.0, 0.0] });
+            if let Some(item) = plot.fertilizer
+                && let Ok(zone_idx) = world.farm_zones.binary_search_by_key(&plot.zone_id, |z| z.id) {
+                let zone = &world.farm_zones[zone_idx];
+                let layout = if zone.underground { u8::MAX } else { zone.layout };
+                if let Some(&mesh) = models.fertilizer_models.get(&(item, layout)) {
+                    fertilizer_buckets.entry(mesh).or_default().push(InstanceRaw {
+                        model: dirt_mat.to_cols_array_2d(), tint: [1.0, 1.0, 1.0, 0.0],
+                    });
+                }
+            }
             let (crop, stage) = match plot.state {
                 FarmPlotState::Growing { crop, stage, .. } => (crop, stage),
+                FarmPlotState::Mature { crop, .. } if plot.mature_model > 0 => {
+                    let def = world.crops.get(crop);
+                    (crop, def.mature_stage() + u8::from(def.rot_qb_path.is_some()) + plot.mature_model)
+                }
                 FarmPlotState::Mature { crop, .. } | FarmPlotState::Renewing { crop, .. } =>
                     (crop, world.crops.get(crop).mature_stage()),
-                FarmPlotState::Withered { crop } => (crop, world.crops.get(crop).mature_stage() + 1),
+                FarmPlotState::Withered { crop } => {
+                    let def = world.crops.get(crop);
+                    (crop, def.mature_stage() + u8::from(def.rot_qb_path.is_some()))
+                }
                 _ => continue,
             };
             let yaw = (((plot.cell.x * 73 + plot.cell.z * 31) & 3) as f32) * std::f32::consts::FRAC_PI_2;
+            let scale = if matches!(plot.state, FarmPlotState::Mature { .. }) { plot.giant_scale } else { 1.0 };
             let crop_mat = Mat4::from_translation(p + Vec3::Y * models.crop_model(crop).origin_y)
                 * Mat4::from_rotation_y(yaw)
-                * Mat4::from_scale(Vec3::splat(world.crops.get(crop).model_scale));
+                * Mat4::from_scale(Vec3::splat(world.crops.get(crop).model_scale * scale));
             crop_buckets.entry((crop, stage)).or_default().push(InstanceRaw {
                 model: crop_mat.to_cols_array_2d(),
                 tint: vision.probe.tint(plot.cell, [1.0, 1.0, 1.0, 0.0]),
@@ -939,6 +975,9 @@ impl VulkanRenderer {
             &mut main_draws,
             &mut shadow_draws,
         );
+        for (mesh, bucket) in fertilizer_buckets {
+            push_bucket(&mut self.instance_staging, &bucket, &models.fertilizer_meshes[mesh], &mut main_draws, &mut shadow_draws);
+        }
         for ((crop, stage), bucket) in crop_buckets {
             push_bucket(
                 &mut self.instance_staging,
@@ -955,7 +994,12 @@ impl VulkanRenderer {
 
         let mut scaf_body_bucket: Vec<InstanceRaw> = Vec::new();
         let mut scaf_top_bucket: Vec<InstanceRaw> = Vec::new();
-        let mut ladder_bucket: Vec<InstanceRaw> = Vec::new();
+        //临时梯、独立梯和悬停预览均按建造者所属王国选择模型。
+        let ladder_slot = |owner| world.players.iter().find(|p| p.player_id == owner)
+            .and_then(|p| p.kingdom_profile).map_or(0, |slot| slot as usize + 1);
+        let ladder_mesh = |slot: usize| if slot == 0 { &models.ladder_segment }
+            else { models.custom_ladders[slot - 1].as_ref().unwrap_or(&models.ladder_segment) };
+        let mut ladder_buckets: Vec<Vec<InstanceRaw>> = (0..=models.custom_ladders.len()).map(|_| Vec::new()).collect();
         for site in world.unfinished_buildings() {
             for s in &site.scaffolds {
                 if s.removed || !s.built && s.reserved_by.is_none() || !self.mining_cut.entity_visible(s.cell) {
@@ -982,6 +1026,7 @@ impl VulkanRenderer {
                     scaf_body_bucket.push(inst);
                 }
             }
+            let slot = ladder_slot(site.owner);
             for l in &site.ladders {
                 if l.removed || !l.built && l.reserved_by.is_none() || !self.mining_cut.entity_visible(l.cell) {
                     continue;
@@ -993,19 +1038,20 @@ impl VulkanRenderer {
                 let yaw = (l.normal_xz.x as f32).atan2(l.normal_xz.y as f32);
                 let mat = Mat4::from_translation(p) * Mat4::from_rotation_y(yaw) * Mat4::from_scale(Vec3::splat(0.1));
                 if !l.built {
-                    planned.push(&models.ladder_segment, mat, [0.52, 0.9, 1.0, 0.47]);
+                    planned.push(ladder_mesh(slot), mat, [0.52, 0.9, 1.0, 0.47]);
                     continue;
                 }
-                ladder_bucket.push(InstanceRaw {
+                ladder_buckets[slot].push(InstanceRaw {
                     model: mat.to_cols_array_2d(),
                     tint: [1.0, 1.0, 1.0, 0.0],
                 });
             }
         }
         //悬停预览和已下单的梯节共用同一组变换，完工后切换到实体与阴影批次。
-        let ladders = world.standalone_ladders.iter().map(|l| (Some(l.id), l.base, l.normal_xz, l.height, Some(l.built.as_slice())))
-            .chain(ladder_preview.map(|(base, normal, height)| (None, base, normal, height, None)));
-        for (lad_id, base, normal, height, built) in ladders {
+        let ladders = world.standalone_ladders.iter().map(|l| (l.owner, Some(l.id), l.base, l.normal_xz, l.height, Some(l.built.as_slice())))
+            .chain(ladder_preview.map(|(base, normal, height)| (world.viewer, None, base, normal, height, None)));
+        for (owner, lad_id, base, normal, height, built) in ladders {
+            let slot = ladder_slot(owner);
             let rotation = Mat4::from_rotation_y((normal.x as f32).atan2(normal.y as f32));
             let lad_hl = lad_id.and_then(|id| selection.color(SelectedTarget::StandaloneLadder(id)));
             for dy in 0..height {
@@ -1015,26 +1061,118 @@ impl VulkanRenderer {
                 if !main_frustum.intersects_sphere(pos, 1.8) && !shadow_frustum.as_ref().is_some_and(|s| s.intersects_sphere(pos, 1.8)) { continue; }
                 let mat = Mat4::from_translation(pos) * rotation * Mat4::from_scale(Vec3::splat(0.1));
                 if let Some(color) = lad_hl {
-                    highlighted.push(&models.ladder_segment, mat, color);
+                    highlighted.push(ladder_mesh(slot), mat, color);
                 }
                 if built.is_some_and(|parts| parts[dy as usize]) {
-                    ladder_bucket.push(InstanceRaw { model: mat.to_cols_array_2d(), tint: [1.0, 1.0, 1.0, 0.0] });
+                    ladder_buckets[slot].push(InstanceRaw { model: mat.to_cols_array_2d(), tint: [1.0, 1.0, 1.0, 0.0] });
                 } else {
-                    planned.push(&models.ladder_segment, mat, [0.52, 0.9, 1.0, 0.47]);
+                    planned.push(ladder_mesh(slot), mat, [0.52, 0.9, 1.0, 0.47]);
                 }
             }
         }
         push_bucket(&mut self.instance_staging, &scaf_body_bucket, &models.scaffold_body, &mut main_draws, &mut shadow_draws);
         push_bucket(&mut self.instance_staging, &scaf_top_bucket, &models.scaffold_top, &mut main_draws, &mut shadow_draws);
-        push_bucket(&mut self.instance_staging, &ladder_bucket, &models.ladder_segment, &mut main_draws, &mut shadow_draws);
+        for (slot, bucket) in ladder_buckets.iter().enumerate() {
+            push_bucket(&mut self.instance_staging, bucket, ladder_mesh(slot), &mut main_draws, &mut shadow_draws);
+        }
 
         let furniture_time = sh_assets::profile::system("家具与设备");
+        //孵化期间按原蛋模型的原点叠放在台座上。
+        if world.has_nests() {
+            for &index in &self.scene.furniture.visible {
+                let f = &world.furniture[index];
+                let Some(mesh) = world.egg_model(f).and_then(|path| models.equipment_mesh(path, 0)) else { continue };
+                if !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { continue; }
+                let axis = Quat::from_rotation_y(f.yaw);
+                let mat = Mat4::from_scale_rotation_translation(Vec3::splat(0.08), axis, f.pos);
+                let instance = InstanceRaw { model: mat.to_cols_array_2d(), tint: vision.probe.tint(f.cell, [1.0, 1.0, 1.0, 0.0]) };
+                push_bucket(&mut self.instance_staging, &[instance], mesh, &mut main_draws, &mut shadow_draws);
+            }
+        }
+        //岸桩与水下鱼笼共用选中轮廓，笼体随水面升降，触发后浮出水面。
+        if !world.resources.activities.fishing.is_empty() {
+            for &index in &self.scene.furniture.visible {
+                let f = &world.furniture[index];
+                let Some(trap) = f.fish_trap() else { continue };
+                let rule = &world.resources.activities.fishing[&f.uri];
+                let ready = trap.due.is_some_and(|n| n <= world.tick_count);
+                let tint = vision.probe.tint(f.cell, [1.0, 1.0, 1.0, 0.0]);
+                let rotation = Quat::from_rotation_y(f.yaw);
+                let basket = trap.water.as_vec3() + Vec3::new(0.5, if ready { 0.9 } else { 0.3 }, 0.5);
+                for (qb, pos) in rule.models.iter().zip([f.pos, basket]) {
+                    let Some(mesh) = models.equipment_mesh(qb, 0) else { continue };
+                    if !self.mining_cut.entity_visible(pos.floor().as_ivec3()) { continue; }
+                    let scale = Vec3::splat(f32::from(rule.scale) / 1000.0);
+                    let transform = Mat4::from_scale_rotation_translation(scale, rotation, pos);
+                    if let Some(color) = selection.item_color(SelectedTarget::Furniture(f.id), tint) {
+                        highlighted.push(mesh, transform, color);
+                    }
+                    let instance = InstanceRaw { model: transform.to_cols_array_2d(), tint };
+                    push_bucket(&mut self.instance_staging, &[instance], mesh, &mut main_draws, &mut shadow_draws);
+                }
+            }
+        }
+        //植株位置随盆旋转，叠层花瓣共用同一生长阶段，随机花色在读档后保持一致。
+        if let Some(defs) = &world.crops.planters {
+            for &index in &self.scene.furniture.visible {
+                let f = &world.furniture[index];
+                let Some(p) = f.planter.as_ref().and_then(|s| s.plant.as_ref()) else { continue };
+                if !f.built || !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { continue; }
+                let pot = &defs.pots[&f.uri];
+                let crop = &defs.crops[p.crop];
+                let stage = &crop.stages[p.stage];
+                let origin = world.resources.fixture_position(&f.uri, f.pos, f.yaw);
+                let axis = Quat::from_rotation_y(f.yaw);
+                for (n, loc) in pot.slots.iter().enumerate() {
+                    let [x, y, z] = loc.offset;
+                    let pos = origin + axis * Vec3::new(-x, y, -z);
+                    for (k, part) in stage.parts.iter().enumerate() {
+                        if stage.random && k != (f.id as usize + n) % stage.parts.len() { continue; }
+                        let Some(mesh) = models.equipment_mesh(&part.model, 0) else { continue };
+                        let angle = part.rotation.unwrap_or(loc.rotation).to_radians();
+                        let rotation = axis * Quat::from_rotation_y(angle);
+                        let scale = Vec3::splat(crop.scale * pot.scale * part.scale);
+                        let mat = Mat4::from_scale_rotation_translation(scale, rotation, pos)
+                            * Mat4::from_translation(-Vec3::from_array(part.offset));
+                        let color = if part.glow { [1.35, 1.35, 1.35, 0.0] }
+                            else if p.pollinated_until > world.tick_count { [1.24, 1.16, 0.84, 0.0] }
+                            else { [1.0, 1.0, 1.0, 0.0] };
+                        let instance = InstanceRaw { model: mat.to_cols_array_2d(), tint: vision.probe.tint(f.cell, color) };
+                        push_bucket(&mut self.instance_staging, &[instance], mesh, &mut main_draws, &mut shadow_draws);
+                    }
+                }
+            }
+        }
+        if !world.resources.water.pipes.is_empty() {
+            for &index in &self.scene.furniture.visible {
+                let f = &world.furniture[index];
+                let Some(path) = f.pipe_model(&world.resources) else { continue };
+                let Some(mesh) = models.equipment_mesh(path, 0) else { continue };
+                if !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { continue; }
+                let axis = f.pipe_axis();
+                let rotation = if axis.x != 0 { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
+                let mut segments = [InstanceRaw { model: [[0.0; 4]; 4], tint: [0.0; 4] }; 32];
+                let mut count = 0;
+                for n in 1..=i32::from(f.water_device.length) {
+                    let cell = f.cell + axis * n;
+                    if !self.mining_cut.entity_visible(cell) { continue; }
+                    let pos = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+                    let mat = Mat4::from_scale_rotation_translation(Vec3::splat(0.095), rotation, pos);
+                    let tint = vision.probe.tint(cell, [1.0, 1.0, 1.0, 0.0]);
+                    segments[count] = InstanceRaw { model: mat.to_cols_array_2d(), tint };
+                    count += 1;
+                }
+                if count > 0 { push_bucket(&mut self.instance_staging, &segments[..count], mesh, &mut main_draws, &mut shadow_draws); }
+            }
+        }
         let mut furn_buckets: HashMap<&str, usize> = HashMap::new();
         let batches = &mut self.scene.furniture_batches;
         let fixtures = self.scene.furniture.visible.iter().filter_map(|&index| {
             let f = &world.furniture[index];
+            if f.fish_trap().is_some() { return None; }
             if !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { return None; }
-            let mat = self.scene.fixture_models[index];
+            let mut mat = self.scene.fixture_models[index];
+            if let Some(height) = world.floating_height(f) { mat.w_axis.y += height - f.pos.y; }
             let variant = self.moving.fixture_model(world, f).filter(|path| models.entity_mesh(path).is_some());
             let staged = !f.built && f.delivery == sh_sim::installation::Delivery::OnSite;
             Some((f.id, f.uri.as_str(), mat, f.cell, f.built, staged, variant, f.gizmo.map(|g| (f, g.kind))))
@@ -1277,8 +1415,11 @@ impl VulkanRenderer {
             {
                 world.ranged_weapon(citizen).and_then(|weapon| models.flights[&weapon.flight.kind].shot.as_ref())
             } else { None };
-            let local = models.citizen_bones(rig_kind, &pose, shot);
-            let reused = body.reuse(citizen.id, tpl_idx, &pose);
+            let recipe = motion.craft_recipe(citizen.id);
+            let work = models.crafts.get(recipe, rig_kind)
+                .map(|action| (action.as_ref(), crate::motion::craft_age(citizen, pose.anim_time)));
+            let local = models.citizen_bones(rig_kind, &pose, shot, work);
+            let reused = body.reuse(citizen.id, tpl_idx, &pose, recipe);
             if !reused {
                 body.parts.clear();
                 body.parts.extend(tpl.parts.iter().map(|part| local(&part.bone_name)));
@@ -1304,11 +1445,24 @@ impl VulkanRenderer {
                     equips.push((qb, mode, attachment(bone)));
                 }
             }
-            let tool = citizen.held_tool
+            //配方定义的工具和静态职业工具不能同时出现在同一只手中。
+            let mut use_held_tool = work.is_none();
+            if let Some((action, age)) = work {
+                let mut main_hand = false;
+                for (qb, bone) in crate::citizen_models::work_parts(world, citizen, action, age) {
+                    main_hand |= bone == "mainHand";
+                    if models.equipment_mesh(qb, 0).is_some() {
+                        equips.push((qb, 0, attachment(bone)));
+                    }
+                }
+                use_held_tool = !main_hand && action.attachments.iter().any(|a|
+                    matches!(a.tool, sh_assets::vanilla::recipes::work::Tool::MainHand));
+            }
+            let tool = citizen.held_tool.filter(|_| use_held_tool)
                 .filter(|t| !matches!(t, HeldTool::Blade | HeldTool::Bow | HeldTool::Mace))
                 .map(|tool| (tool, attachment("mainHand")));
             //凿刻和研磨都有独立的副手工具，跟随副手骨骼运动。
-            let offhand = match citizen.held_tool {
+            let offhand = match citizen.held_tool.filter(|_| work.is_none()) {
                 Some(HeldTool::MasonHammer) => Some(HeldTool::Chisel),
                 Some(HeldTool::Pestle) => Some(HeldTool::Mortar),
                 _ => None,
@@ -1387,15 +1541,17 @@ impl VulkanRenderer {
         }
 
         sh_assets::profile::count("居民骨骼复用人次", reused);
-        //旅人沿用相应的外观模板和选中描边。
-        for &(t_idx, pose, tpl_idx) in &self.moving.travelers {
-            let traveler = &world.travelers[t_idx];
+        //旅客和分层着装的商人共用人形模板，按各自实体编号描边。
+        let travelers = self.moving.travelers.iter().map(|&(i, pose, tpl)|
+            (SelectedTarget::Traveler(world.travelers[i].id), pose, tpl));
+        let merchants = self.moving.merchants.iter().map(|&(id, pose, tpl)| (SelectedTarget::Visitor(id), pose, tpl));
+        for (target, pose, tpl_idx) in travelers.chain(merchants) {
             let tpl = &models.citizen_templates[tpl_idx];
             let entity_mat = Mat4::from_translation(pose.pos)
                 * Mat4::from_rotation_y(pose.yaw)
                 * Mat4::from_scale(Vec3::splat(tpl.render_scale));
-            let hl = selection.color(SelectedTarget::Traveler(traveler.id));
-            let local = models.citizen_bones(tpl.rig_kind, &pose, None);
+            let hl = selection.color(target);
+            let local = models.citizen_bones(tpl.rig_kind, &pose, None, None);
             for part in &tpl.parts {
                 let mat = entity_mat * local(&part.bone_name);
                 if let Some(color) = hl {
@@ -1433,6 +1589,12 @@ impl VulkanRenderer {
                 visible_hostiles += 1;
             }
             let scale = world.hostile_scale(m);
+            if let Some(trap) = world.restraint_model(m.id) && models.equipment_mesh(trap, 0).is_some() {
+                let mat = Mat4::from_translation(p) * Mat4::from_scale(Vec3::splat((scale * 2.0).clamp(0.1, 1.0)));
+                hostile_weapon_buckets.entry(trap).or_default().push(InstanceRaw {
+                    model: mat.to_cols_array_2d(), tint: [1.0, 1.0, 1.0, 0.0],
+                });
+            }
             let tint = if m.kind == sh_sim::MonsterKind::TitanGary {
                 [0.92, 0.72, 1.0, 0.0]
             } else if m.kind.is_boss() {
@@ -1443,7 +1605,7 @@ impl VulkanRenderer {
             let entity_mat = Mat4::from_translation(p)
                 * Mat4::from_rotation_y(pose.yaw)
                 * Mat4::from_scale(Vec3::splat(scale));
-            let qb = m.kind.qb_path_for_biome(world.biome);
+            let qb = world.hostile_model(m);
             let hl = selection.color(SelectedTarget::Hostile(m.id));
             if let Some(rc) = models.rigged_creature(qb) {
                 let parts_b = rigged_buckets
@@ -1588,6 +1750,13 @@ impl VulkanRenderer {
                 }
             }
         }
+        //选中队伍或个人时，标出仍在进攻的构件。整营命令覆盖所有可拆建筑。
+        let siege_order = match selection.selected {
+            Some(SelectedTarget::Party(index)) => world.town(world.viewer).parties.get(index as usize).map(|p| p.order),
+            Some(SelectedTarget::Citizen(id)) => world.citizens.iter().find(|c| c.id == id && c.owner == world.viewer)
+                .map(|c| world.current_order(c).0),
+            _ => None,
+        };
         //主墓室毁坏后，墓碑和围栏仍按各自所在的格子判断可见性。
         for camp in world.camp_scenery() {
             for (index, prop) in camp.props.iter().enumerate() {
@@ -1606,6 +1775,13 @@ impl VulkanRenderer {
                 let mat = Mat4::from_translation(pos)
                     * Mat4::from_rotation_y(prop.yaw)
                     * Mat4::from_scale(Vec3::splat(prop.scale));
+                let locked = matches!(siege_order, Some(sh_sim::PartyOrder::Siege { camp: id, part, .. })
+                    if id == camp.id && part.is_none_or(|p| p == index) && camp.attackable_piece(&assets.vanilla, index));
+                let color = selection.color(SelectedTarget::EnemyCampPiece(camp.id, index))
+                    .or_else(|| locked.then_some([1.0, 0.32, 0.12, 1.0]));
+                if let Some(color) = color && let Some(mesh) = models.entity_mesh(&prop.qb_path) {
+                    highlighted.push(mesh, mat, color);
+                }
                 creature_buckets.entry(prop.qb_path.as_str()).or_default().push(InstanceRaw {
                     model: mat.to_cols_array_2d(),
                     tint,
@@ -1687,7 +1863,10 @@ impl VulkanRenderer {
             });
         }
         //来客使用各自骨架，铜龙蛋走静态模型批次。
-        for (id, visitor) in world.visitor_poses() {
+        let extensions = world.furniture.iter().filter(|f| f.built && f.extensions != [0; 6])
+            .flat_map(|f| world.extension_poses(f).map(|p| (None, p)));
+        for (id, visitor) in world.visitor_poses().chain(extensions) {
+            if visitor.outfit.is_some() { continue; }
             let (qb, scale) = (visitor.qb, visitor.scale);
             let pose = id.map(|id| motion.sample(id, crate::motion::Pose::guest(&visitor)));
             let pos = pose.map_or_else(|| Vec3::from_array(visitor.position), |p| p.pos);
@@ -1698,6 +1877,7 @@ impl VulkanRenderer {
             }
             let look = world.camp_center - pos;
             let yaw = pose.map(|p| p.yaw).or(visitor.yaw).unwrap_or_else(|| look.x.atan2(look.z));
+            let highlight = id.and_then(|id| selection.color(SelectedTarget::Visitor(id)));
             let time = pose.map_or(scene_time + pos.x, |p| p.anim_time);
             let model = Mat4::from_translation(pos)
                 * Mat4::from_rotation_y(yaw)
@@ -1706,12 +1886,16 @@ impl VulkanRenderer {
             if let Some(rc) = models.rigged_creature(qb) {
                 let batches = rigged_buckets.entry(qb)
                     .or_insert_with(|| (0..rc.parts.len()).map(|_| Vec::new()).collect());
+                let rest = visitor.action.map(|state| models.anim_for_state(crate::model_cache::CitizenRigKind::HumanMale, state));
                 for (part, instances) in rc.parts.iter().zip(batches) {
                     let mat = if let Some(action) = visitor.celebration {
                         rc.sample_clip(model, &part.bone_name, &action.animation, time * action.speed, !visitor.gesturing)
+                    } else if let Some((clip, looping, _)) = rest {
+                        rc.sample_clip(model, &part.bone_name, clip, time, looping)
                     } else {
                         rc.sample_part_matrix(model, &part.bone_name, time, visitor.moving, visitor.gesturing)
                     };
+                    if let Some(color) = highlight { highlighted.push(&part.mesh, mat, color); }
                     instances.push(InstanceRaw { model: mat.to_cols_array_2d(), tint });
                 }
             } else {
@@ -1731,7 +1915,8 @@ impl VulkanRenderer {
                 * Mat4::from_scale(Vec3::splat(match w.kind {
                     sh_sim::CritterKind::Jacko if guardian => world.guardian_form().scale.expect("守护形态需要实体大小"),
                     sh_sim::CritterKind::ShopPet(id, _) => world.resources.get(id).scale,
-                    kind => kind.render_scale(&world.resources, w.growth_left),
+                    kind => w.summon_spec(&world.resources).and_then(|s| s.scale)
+                        .unwrap_or_else(|| kind.render_scale(&world.resources, w.growth_left)),
                 }));
             let qb = w.qb_path(world);
             let hl = selection.color(SelectedTarget::WildCritter(w.id));
@@ -1740,6 +1925,7 @@ impl VulkanRenderer {
                     .entry(qb)
                     .or_insert_with(|| (0..rc.parts.len()).map(|_| Vec::new()).collect());
                 //居民开始观察后动物继续表演，非循环动作到达末帧就恢复普通待机。
+                let gasping = matches!(w.kind, sh_sim::CritterKind::Aquatic { dry, .. } if dry > 0);
                 let action = if guardian {
                     scratch.and_then(|state| rc.melee.get(&state)).map(|clip| (clip, false))
                 } else {
@@ -1752,7 +1938,7 @@ impl VulkanRenderer {
                     let mat = if let Some((clip, looping)) = action {
                         rc.sample_clip(entity_mat, &part.bone_name, clip, pose.anim_time, looping)
                     } else {
-                        rc.sample_part_matrix(entity_mat, &part.bone_name, pose.anim_time, w.moving, false)
+                        rc.sample_part_matrix(entity_mat, &part.bone_name, pose.anim_time, w.moving, gasping)
                     };
                     if let Some(color) = hl {
                         highlighted.push(&part.mesh, mat, color);

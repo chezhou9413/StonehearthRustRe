@@ -10,3 +10,7 @@ sh_assets = { path = "../sh_assets" }
 sh_sim = { path = "../sh_sim" }
 glam.workspace = true
 log.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+sh_net = { path = "../sh_net" }

@@ -46,7 +46,7 @@ pub(super) fn draw_summary(
     let stats = if buy {
         format!("单价 {}g · 库存 {} · 可买 {}", q.offer.price, q.offer.count, q.max_tradeable)
     } else {
-        format!("单价 {}g · 持有 {} · 可卖 {}", q.offer.price, q.offer.count, q.max_tradeable)
+        format!("首件 {}g · 持有 {} · 可卖 {}", q.offer.price, q.offer.count, q.max_tradeable)
     };
     let stats_color = if q.max_tradeable > 0 { GOLD } else { WARN_RED };
     skin::caption(ui, stats_rect, Align2::RIGHT_CENTER, &stats, 14.0, stats_color);
@@ -60,17 +60,25 @@ pub(super) fn draw_summary(
 
 impl<'a> TradeQuote<'a> {
     //成交量同时受供货数、付款余额和收款容量限制。乘法先扩展到 64 位。
-    pub(super) fn new(offer: Offer<'a>, buy: bool, player_gold: u32, shopkeeper_gold: u32, active: bool) -> Self {
+    pub(super) fn new(offer: Offer<'a>, buy: bool, world: &GameWorld, trader: &TraderVisit, player_gold: u32) -> Self {
+        let shopkeeper_gold = trader.shopkeeper_gold;
+        let active = trader.opened && trader.remaining_hours > 0.0;
         let (payer, receiver) = if buy { (player_gold, shopkeeper_gold) } else { (shopkeeper_gold, player_gold) };
-        let max_tradeable = if active {
+        let quote = |n| world.shop_sale_quote(trader, offer.key, offer.quality, n);
+        let max_tradeable = if !active { 0 } else if buy {
             offer.count.min(payer / offer.price).min((u32::MAX - receiver) / offer.price)
-        } else { 0 };
+        } else { quote(offer.count).0 };
         let action = if buy { "购买" } else { "出售" };
         let wallet = if buy { "金币" } else { "商人金币" };
         let batch = |count: u32, all: bool| {
             let need = if all { offer.count } else { count };
-            let total = u64::from(count) * u64::from(offer.price);
-            let short = (u64::from(need) * u64::from(offer.price)).saturating_sub(u64::from(payer));
+            let (total, required) = if buy {
+                (u64::from(count) * u64::from(offer.price), u64::from(need) * u64::from(offer.price))
+            } else {
+                let (_, paid, full) = quote(need);
+                (u64::from(paid), full)
+            };
+            let short = required.saturating_sub(u64::from(payer));
             let enabled = count > 0 && count <= max_tradeable;
             let tip = if !active {
                 "商队即将离开，当前不可成交".to_owned()

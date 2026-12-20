@@ -92,7 +92,7 @@ pub(crate) fn draw_template_list_panel(
     stock: &MaterialStock,
 ) {
     let active_kingdom = world.player_kingdom(owner);
-    let kingdom = &assets.vanilla.ecology.kingdoms[active_kingdom as usize].kingdom_uri;
+    let kingdom = world.kingdom_id(owner).expect("已建立的城镇具有王国编号");
     let city_tier = world.city_tier(owner);
     let panel = ui.available_rect_before_wrap();
     let header = panel.with_max_y(panel.top() + 26.0);
@@ -141,7 +141,7 @@ pub(crate) fn draw_template_list_panel(
     let ready = state.custom_build.template_materials_ready;
     let fitted = state.custom_build.template_fixtures_ready;
     //筛选结束后再绘制标题，确保右侧模板数与当前结果一致。
-    let title = format!("建筑模板 · {} · {}级 ({})", active_kingdom.short_label(), city_tier, rows.len());
+    let title = format!("建筑模板 · {} · {}级 ({})", world.kingdom_profile(owner).map_or(active_kingdom.short_label(), |k| k.name.as_str()), city_tier, rows.len());
     let compact = format!("建筑模板 ({})", rows.len());
     crate::ui_build_designer::list_text(ui, title_rect, if expanded { &title } else { &compact }, 16.0, Color32::WHITE);
     ui.interact(title_rect, ui.id().with("template_title"), egui::Sense::hover())

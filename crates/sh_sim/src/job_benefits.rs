@@ -15,7 +15,9 @@ pub(crate) struct JobLevels {
 //派工、接诊和工作经验直接按职业、等级与作物编号查表。
 pub(crate) struct JobWork {
     benefits: Arc<[JobBenefits]>,
+    pub role_auras: Vec<Vec<(u8, sh_assets::vanilla::jobs::JobAura)>>,
     pub is_combat: bool,
+    pub training: Option<(sh_assets::abilities::Training, JobId)>,
     pub hunter: bool,
     pub panic: Option<sh_assets::vanilla::jobs::JobPanic>,
     pub default_stance: sh_assets::vanilla::jobs::CombatStance,
@@ -68,7 +70,10 @@ impl JobLevels {
                 }
             }
             let melee = def.map(|d| d.melee.clone()).unwrap_or_default();
-            JobWork { benefits, is_combat, hunter, panic: def.and_then(|d| d.panic), default_stance, groups, melee, default_equipment, gear,
+            let role_auras = def.into_iter().flat_map(|d| &d.equipment_roles).map(|role| role.auras.clone()).collect();
+            let training = def.and_then(|d| resources.abilities.training.get(&d.job_alias))
+                .map(|rule| (rule.clone(), JobId::by_alias(resources, &rule.support.0).unwrap()));
+            JobWork { benefits, role_auras, is_combat, training, hunter, panic: def.and_then(|d| d.panic), default_stance, groups, melee, default_equipment, gear,
                 level_cap, craft_xp, harvest_xp, protection_xp }
         }).collect());
         let parents = std::array::from_fn(|kingdom| compile_parents(resources, kingdom as u8));
@@ -138,10 +143,11 @@ impl GameWorld {
         &self.job_levels.work[self.player_kingdom(c.owner) as usize][c.job.index()]
     }
 
-    //升级装备替换同槽自带物，双手武器锁住副手时也隐藏原配盾牌。
+    //升级装备替换同槽自带物，双手武器和连帽服同时隐藏被占用的配件。
     pub fn issued_gear(&self, c: &Citizen, slot: crate::GearSlot) -> Option<&JobEquipment> {
         if c.golem.is_some() || c.gear.slot(slot).is_some()
-            || slot == crate::GearSlot::LeftArm && c.gear.offhand_locked() { return None; }
+            || slot == crate::GearSlot::LeftArm && c.gear.offhand_locked()
+            || slot == crate::GearSlot::Helmet && c.gear.helmet_locked() { return None; }
         let choices = &self.job_work(c).default_equipment[slot as usize];
         if choices.len() <= 1 { return choices.first(); }
         //同槽多选时由地图种子和居民编号确定，存读档和联机无需另存随机状态。
@@ -165,7 +171,27 @@ impl GameWorld {
     #[inline]
     pub(crate) fn job_benefits(&self, c: &Citizen) -> JobBenefits {
         if c.golem.is_some() { return JobBenefits::NONE; }
-        self.benefits_at(c.owner, c.job, c.job_level)
+        let mut perks = self.benefits_at(c.owner, c.job, c.job_level);
+        if c.buffs.fervor > 0 && let Some((t, _)) = &self.job_work(c).training {
+            let n = f32::from(c.buffs.fervor);
+            perks.battle.muscle += n * t.fervor.muscle;
+            perks.battle.speed += n * t.fervor.speed;
+            perks.battle.courage += n * t.fervor.courage;
+            perks.battle.willpower += n * t.fervor.willpower;
+            perks.battle.menace += n * t.fervor.menace;
+            perks.battle.target_armor -= n * t.fervor.pierce;
+        }
+        perks
+    }
+
+    //角色专长只替换同一条属性光环，治疗量、治疗光环和接诊能力仍按原职业计算。
+    pub(crate) fn cleric_perks(&self, c: &Citizen) -> sh_assets::vanilla::jobs::ClericBenefits {
+        let mut perks = self.job_benefits(c).cleric;
+        if let Some(tiers) = self.job_work(c).role_auras.get(c.gear.preference as usize)
+            && let Some((_, aura)) = tiers.iter().rev().find(|(level, _)| *level <= c.job_level) {
+            perks.strength = Some(*aura);
+        }
+        perks
     }
 
     //创建居民和转职前按归属、职业与等级查询数值。

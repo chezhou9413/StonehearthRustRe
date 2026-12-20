@@ -13,7 +13,14 @@ use crate::vanilla::materials::MaterialRegistry;
 use crate::vanilla::treasure::{LootTable, TableReader};
 use crate::vfs::ModVfs;
 
+mod fields;
+mod pollination;
+mod fertilizer;
+pub use fertilizer::Fertilizer;
+pub mod planters;
+pub use pollination::{GiantCrop, Pollinator};
 mod renewal;
+pub use fields::FieldLayout;
 pub use renewal::CropRenewal;
 
 // 资源物品大类（兼容旧堆场简类，完整分类由 MaterialMask 承担）
@@ -74,6 +81,7 @@ pub struct ResourceCatalog {
     pub mod_work: Vec<crate::native::WorkPlan>,
     pub fuels: crate::fuel::Catalog,
     pub biomes: Vec<crate::biomes::Biome>,
+    pub map_options: Vec<crate::map_options::MapOption>,
     pub mod_schedule: crate::native::automation::Schedule,
     pub mechanical: crate::mechanical::Catalog,
     pub encounters: crate::encounters::Catalog,
@@ -81,8 +89,11 @@ pub struct ResourceCatalog {
     pub needs: Vec<crate::needs::Need>,
     pub water: crate::water::Catalog,
     pub fixtures: crate::fixtures::Catalog,
+    pub activities: crate::activities::Catalog,
+    pub titles: crate::titles::Catalog,
     pub habitats: crate::habitats::Catalog,
     pub abilities: crate::abilities::Catalog,
+    pub creatures: crate::vanilla::monsters_gm::Creatures,
     pub definition_stamp: u64,
     pub active_mods: Vec<crate::mod_manager::ModVersion>,
     pub event_rules: crate::event_rules::RuleBook,
@@ -149,6 +160,7 @@ impl ResourceCatalog {
             mod_work: Vec::new(),
             fuels: Default::default(),
             biomes: Vec::new(),
+            map_options: Vec::new(),
             mod_schedule: Default::default(),
             mechanical: Default::default(),
             encounters: Default::default(),
@@ -156,8 +168,11 @@ impl ResourceCatalog {
             needs: Vec::new(),
             water: Default::default(),
             fixtures: Default::default(),
+            activities: Default::default(),
+            titles: Default::default(),
             habitats: Default::default(),
             abilities: Default::default(),
+            creatures: Default::default(),
             definition_stamp: 0,
             active_mods: Vec::new(),
             settlement_events: Vec::new(),
@@ -207,16 +222,22 @@ pub struct CropDef {
     pub field_worth: f64,
     pub field_appeal: f32,
     pub stage_qb_paths: Vec<String>,
+    pub mature_models: Vec<String>,
+    pub pollinatable: bool,
+    pub giant: Option<GiantCrop>,
     pub rot_qb_path: Option<String>,
     pub stage_duration: f32,
     off_season_rate: f32,
     pub preferred_seasons: Vec<Season>,
     pub preferred_by_biome: HashMap<BiomeKind, Vec<Season>>,
     pub drop_resource: ResourceId,
+    pub stacks_per_harvest: u16,
     //每清理一株独立抽一次，附产物不占用农夫手里的收获篮。
     pub harvest_loot: Option<LootTable>,
     //留株采收使用独立的结果期，休眠季和落果季由作物定义指定。
     pub renewal: Option<CropRenewal>,
+    //收获后从指定的生长阶段重新计时，不需要再次播种。
+    pub post_harvest_stage: Option<u8>,
     pub level_requirement: u8,
     pub is_initial_default: bool,
     //空产物阶段的下标，成熟后没有模型变化的阶段也逐次计时。
@@ -272,12 +293,17 @@ pub struct CropCatalog {
     pub items: Vec<CropDef>,
     pub scoring: crate::vanilla::farming::FieldScoring,
     pub underfarm: Option<Underfarm>,
+    pub layouts: Vec<FieldLayout>,
+    pub pollinators: std::collections::BTreeMap<String, Pollinator>,
+    pub fertilizers: std::collections::BTreeMap<ResourceId, Fertilizer>,
+    pub planters: Option<planters::Planters>,
     key_to_id: HashMap<String, CropId>,
 }
 
 //矿洞种植单独声明地面和作物限制，按作物编号直接查询播种资格。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Underfarm {
+    pub allow_disable_harvest: bool,
     pub max_side: u8,
     pub dirt: bool,
     pub rock: bool,
@@ -292,12 +318,17 @@ pub struct CatalogKeys {
     encounters: crate::encounters::Catalog,
     fuels: crate::fuel::Catalog,
     biomes: Vec<(String, crate::palette::Climate)>,
+    #[serde(default)] kingdoms: Vec<(String, u8)>,
+    map_stamp: u64,
+    minerals: Vec<(String, String)>,
     skills: Vec<(String, String)>,
     statuses: Vec<String>,
     components: crate::components::Catalog,
     needs: Vec<crate::needs::Need>,
     water: crate::water::Catalog,
     fixtures: crate::fixtures::Catalog,
+    activities: crate::activities::Catalog,
+    titles: crate::titles::Catalog,
     habitats: crate::habitats::Catalog,
     work: Vec<(String, String, u32, u8, crate::native::WorkPlan)>,
     occupations: Vec<(String, bool, bool)>,
@@ -305,6 +336,7 @@ pub struct CatalogKeys {
     crops: Vec<(String, String)>,
     renewal_seasons: Vec<(CropId, [bool; 4])>,
     underfarm: Option<Underfarm>,
+    layouts: Vec<FieldLayout>,
     golems: Vec<(ResourceId, crate::vanilla::items::GolemJob)>,
     flora: Vec<String>,
     treasures: Vec<ResourceId>,
@@ -340,9 +372,15 @@ impl CatalogKeys {
             needs: resources.needs.clone(),
             water: resources.water.clone(),
             fixtures: resources.fixtures.clone(),
+            activities: resources.activities.clone(),
+            titles: resources.titles.clone(),
             habitats: resources.habitats.clone(),
             fuels: resources.fuels.clone(),
             biomes: resources.biomes.iter().map(|b| (b.id.clone(), b.kind.climate)).collect(),
+            kingdoms: resources.vanilla.iter().flat_map(|d| &d.kingdoms).map(|p| (p.id.clone(), p.base)).collect(),
+            map_stamp: resources.native.map_stamp(&resources.map_options),
+            minerals: resources.vanilla.iter().flat_map(|data| &data.landmarks.minerals)
+                .map(|m| (m.tag.clone(), m.kind.clone())).collect(),
             work: work_keys(resources).map(|(id, job, ticks, level, plan)| {
                 (id.to_owned(), job.to_owned(), ticks, level, plan.clone())
             }).collect(),
@@ -351,6 +389,7 @@ impl CatalogKeys {
             crops: crops.items.iter().map(|c| (c.key.clone(), c.uri.clone())).collect(),
             renewal_seasons: crops.renewal_seasons().collect(),
             underfarm: crops.underfarm.clone(),
+            layouts: crops.layouts.clone(),
             golems: resources.items.iter().filter_map(|r| Some((r.id, r.meta.golem?.job))).collect(),
             flora: resources.vanilla.iter().flat_map(|data| &data.landmarks.flora).map(|f| f.node.uri.clone()).collect(),
             treasures: resources.items.iter().filter(|r| r.meta.open_loot).map(|r| r.id).collect(),
@@ -374,6 +413,17 @@ impl CatalogKeys {
         if !self.biomes.iter().map(|(id, c)| (id, c)).eq(resources.biomes.iter().map(|b| (&b.id, &b.kind.climate))) {
             return Err("群系标识、顺序或气候原型不一致".into());
         }
+        if self.minerals.iter().map(|(tag, kind)| (tag, kind)).ne(resources.vanilla.iter()
+            .flat_map(|data| &data.landmarks.minerals).map(|m| (&m.tag, &m.kind))) {
+            return Err("矿石材质或开采类别已变化，请恢复对应的地形定义。".into());
+        }
+        if self.kingdoms.iter().map(|(id, base)| (id, *base)).ne(resources.vanilla.iter()
+            .flat_map(|v| &v.kingdoms).map(|k| (&k.id, k.base))) {
+            return Err("王国标识、基础王国或顺序不一致".into());
+        }
+        if self.map_stamp != resources.native.map_stamp(&resources.map_options) {
+            return Err("地图选项或生成器已变化，请恢复建图时的模组和加载顺序。".into());
+        }
         if self.fuels != resources.fuels { return Err("工位燃料定义不一致，无法恢复已装填的工位".into()); }
         check_order("技能", &self.skills, resources.abilities.skills.iter().map(|s| (&s.id, &s.job)))?;
         if self.needs != resources.needs {
@@ -387,6 +437,12 @@ impl CatalogKeys {
         }
         if self.fixtures != resources.fixtures {
             return Err("配件安装限制或表现状态已变化，请恢复对应的模组定义。".into());
+        }
+        if self.activities != resources.activities {
+            return Err("设施操作或供餐规则已变化，请恢复对应的模组定义。".into());
+        }
+        if self.titles != resources.titles {
+            return Err("称号与声望规则已变化，请恢复对应的模组定义。".into());
         }
         if self.statuses.iter().ne(resources.abilities.statuses.iter().map(|s| &s.id)) {
             return Err("状态定义或顺序已变化，请恢复对应的战斗定义。".into());
@@ -426,6 +482,9 @@ impl CatalogKeys {
         if self.underfarm != crops.underfarm {
             return Err("地下农田的地面或选种限制已变化，请恢复对应的种植定义。".into());
         }
+        if self.layouts != crops.layouts {
+            return Err("农田布局或选种限制已变化，请恢复对应的种植定义。".into());
+        }
         Ok(())
     }
 }
@@ -451,7 +510,7 @@ fn check_order<'a>(
 }
 
 //种植清单支持布尔键值表和字符串数组，禁用项不计入可选范围。
-pub(crate) fn collect_initial_crops(value: &Value, keys: &mut std::collections::HashSet<String>) {
+pub(crate) fn collect_initial_crops(value: &Value, keys: &mut impl Extend<String>) {
     match value {
         Value::Object(entries) => keys.extend(entries.iter().filter(|(_, v)| v.as_bool() == Some(true))
             .map(|(k, _)| k.clone())),
@@ -507,10 +566,27 @@ impl CropCatalog {
         let mut key_to_id = HashMap::new();
 
         for (ord, key, uri, level_requirement, is_initial_default) in candidates {
+            let row = &doc["crops"][&key];
+            let giant = row.get("sh_core:giant").map(|r| GiantCrop::read(r, &key, resources)).transpose()?;
+            let pollinatable = row.get("pollinatable").map(|v| v.as_bool()
+                .ok_or_else(|| AssetError::Definition(format!("作物 {key} 的 pollinatable 必须为布尔值"))))
+                .transpose()?.unwrap_or(true);
+            let mut mature_models = Vec::new();
+            if let Some(models) = row.get("mature_models") {
+                let invalid = || AssetError::Definition(format!("作物 {key} 成熟模型无效"));
+                for model in models.as_array().ok_or_else(invalid)? {
+                    let path = registry.resolve_uri(model.as_str().ok_or_else(invalid)?, "stonehearth:farmer:all_crops")?;
+                    if !vfs.contains_file(&path) { return Err(AssetError::Definition(format!("作物 {key} 缺少模型 {path}"))); }
+                    mature_models.push(path);
+                }
+            }
             let vfs_path = registry.resolve_uri(&uri, "")?;
             let doc = registry.load_merged_json(vfs, &uri)?;
             let vfs_path = registry.entity_json_path(&vfs_path);
             let (stage_qb_paths, rot_qb_path, rot_stage) = extract_crop_stage_qbs(vfs, registry, &doc, &vfs_path, &key)?;
+            if stage_qb_paths.len() + usize::from(rot_qb_path.is_some()) + mature_models.len() > 256 {
+                return Err(AssetError::Definition(format!("作物 {key} 模型总数超过 256")));
+            }
 
             let icon_path = doc
                 .pointer("/entity_data/stonehearth:catalog/icon")
@@ -536,10 +612,20 @@ impl CropCatalog {
                 .cloned()
                 .unwrap_or_else(|| vec![Season::Spring, Season::Summer, Season::Autumn, Season::Winter]);
             let drop_resource = harvest_product(&doc, &key, resources)?;
+            let stacks_per_harvest = row.get("stacks_per_harvest").map(|n| {
+                n.as_u64().and_then(|v| u16::try_from(v).ok())
+                    .filter(|&v| v != 0 && v <= resources.get(drop_resource).meta.max_stacks)
+                    .ok_or_else(|| AssetError::Definition(format!("作物 {key} 的采收量必须为正数且不能超过篮子容量")))
+            }).transpose()?.unwrap_or(1);
             let harvest_loot = doc["components"].get("stonehearth:loot_drops")
                 .map(|table| reader.read(&uri, table)).transpose()?;
             let renewal = doc["components"]["stonehearth:crop"].get("sh_core:renewal")
                 .map(|row| CropRenewal::load(&key, row, constants.sim_secs_per_hour)).transpose()?;
+            let post_harvest_stage = doc["components"]["stonehearth:crop"].get("post_harvest_stage")
+                .map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok())
+                    .filter(|&n| usize::from(n) + 1 < stage_qb_paths.len() && renewal.is_none())
+                    .ok_or_else(|| AssetError::Definition(format!("作物 {key} 采后生长阶段无效或与结果期冲突"))))
+                .transpose()?;
             let model_scale = doc
                 .pointer("/components/render_info/scale")
                 .and_then(|v| v.as_f64())
@@ -563,14 +649,17 @@ impl CropCatalog {
                 field_worth: doc.pointer("/entity_data/stonehearth:net_worth/value_in_gold")
                     .and_then(|n| n.as_f64()).unwrap_or(0.0),
                 stage_qb_paths,
+                mature_models, pollinatable, giant,
                 rot_qb_path,
                 stage_duration,
                 off_season_rate: constants.fields.off_season_rate,
                 preferred_seasons,
                 preferred_by_biome,
                 drop_resource,
+                stacks_per_harvest,
                 harvest_loot,
                 renewal,
+                post_harvest_stage,
                 level_requirement,
                 is_initial_default,
                 rot_stage,
@@ -590,9 +679,14 @@ impl CropCatalog {
             if !(dirt || rock) || !allowed.contains(&true) {
                 return Err(AssetError::Definition("地下农田至少需要一种允许的地面和一种可播种作物".into()));
             }
-            Ok(Underfarm { max_side, dirt, rock, allowed })
+            let allow_disable_harvest = rule["allow_disable_harvest"] == true;
+            Ok(Underfarm { max_side, dirt, rock, allowed, allow_disable_harvest })
         }).transpose()?;
-        Ok(Self { items, key_to_id, scoring: constants.fields, underfarm })
+        let layouts = FieldLayout::load(&doc, &items)?;
+        let pollinators = Pollinator::load(reader, &doc)?;
+        let fertilizers = Fertilizer::load(reader, &doc)?;
+        let planters = planters::Planters::load(reader, &doc)?;
+        Ok(Self { items, key_to_id, scoring: constants.fields, underfarm, layouts, pollinators, fertilizers, planters })
     }
 
     #[inline]

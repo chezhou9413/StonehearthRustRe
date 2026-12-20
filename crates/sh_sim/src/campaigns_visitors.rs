@@ -7,6 +7,9 @@ mod dragon;
 pub use dragon::DragonGuard;
 mod hestia;
 use hestia::HestiaVisit;
+mod walking;
+pub use walking::{ShopOutfit, VisitorInfo};
+mod outpost;
 use crate::campaigns_step::EVT_DRAGONBORN;
 use crate::ecology::{BulletinKind, CritterKind, WildCritter};
 use crate::embark::GameModeKind;
@@ -17,6 +20,8 @@ use crate::world::GameWorld;
 //各来访事件独立抽取，来客、截止时间和本次守卫的敌群编号一起存档。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Visits {
+    walkers: Vec<walking::Walker>,
+    outposts: Vec<outpost::Outpost>,
     next_cat: f32,
     cat_seen: [bool; 2],
     cats: [Option<Cat>; 2],
@@ -73,20 +78,22 @@ impl Visits {
 
 //剧情来客不占用本城岗位，客户端根据当前姿态选取骨骼动作。
 pub struct VisitorPose<'a> {
+    pub outfit: Option<&'a ShopOutfit>,
     pub qb: &'a str,
     pub position: [f32; 3],
     pub scale: f32,
     pub yaw: Option<f32>,
     pub moving: bool,
     pub gesturing: bool,
+    pub action: Option<crate::AnimState>,
     pub celebration: Option<&'a sh_assets::vanilla::town_trials::GuestAction>,
     pub time: f32,
 }
 
-impl VisitorPose<'_> {
+impl<'a> VisitorPose<'a> {
     //固定物和站立的来客默认朝向营地。
-    fn standing(qb: &'static str, position: [f32; 3], scale: f32) -> Self {
-        Self { qb, position, scale, yaw: None, moving: false, gesturing: false, celebration: None, time: 0.0 }
+    pub(crate) fn standing(qb: &'a str, position: [f32; 3], scale: f32) -> Self {
+        Self { qb, position, scale, yaw: None, moving: false, gesturing: false, outfit: None, action: None, celebration: None, time: 0.0 }
     }
 }
 
@@ -101,14 +108,45 @@ impl GameWorld {
         self.visits().filter_map(|v| v.hestia.as_ref()).flat_map(|visit| {
             visit.actors(&self.resources.vanilla.as_ref().expect("旅人需要来访定义").hestia)
         }).chain(self.celebration_actors().map(|(id, _, actor)| (id, actor)))
+            .chain(self.walking_visitors())
     }
 
     //来客的移动、发言和注视方向与剧情时钟同步。
     pub fn visitor_poses(&self) -> impl Iterator<Item = (Option<u32>, VisitorPose<'_>)> {
         let fixed = self.visits().filter_map(|v| v.dragon_guard.filter(DragonGuard::visible))
             .flat_map(DragonGuard::actors).map(|actor| (None, actor));
-        self.visiting_guests().map(|(id, actor)| (Some(id), actor)).chain(fixed)
+        let visitors = self.campaigns.active_quests.iter().filter_map(|quest| {
+            let pos = quest.focus_pos?;
+            let def = self.resources.encounters.quests.get(&quest.tag)?;
+            let guest = def.guests.iter().find(|g| g.portrait == quest.portrait_path);
+            Some((pos, def.actors.iter().chain(guest.map(|g| &g.model))))
+        }).flat_map(move |(pos, actors)| actors.enumerate().filter_map(move |(i, qb)| {
+            if self.resources.encounters.visitors.contains_key(qb) { return None; }
+            let mut p = glam::Vec3::from_array(pos);
+            p.x += i as f32;
+            p.y = self.terrain.landing_y(p.floor().as_ivec3()) as f32;
+            (p.y > 0.0).then(|| (None, VisitorPose::standing(qb, p.to_array(), 0.1)))
+        }));
+        let markers = self.towns.iter().flat_map(|town| &town.story.gm.defences).flat_map(move |(key, state)| {
+            let model = &self.resources.encounters.quests[key].defence.as_ref().unwrap().marker;
+            state.markers.iter().map(move |&p| (None, VisitorPose::standing(model, p, 0.1)))
+        });
+        let camps = self.towns.iter().filter_map(|t| t.story.gm.outpost.as_ref()).flat_map(|camp| {
+            let props = camp.pieces.iter().map(|(qb, pos, yaw)| {
+                let mut piece = VisitorPose::standing(qb, *pos, 0.1);
+                piece.yaw = Some(*yaw);
+                piece
+            });
+            let people = camp.residents.iter().filter(|_| camp.friendly).flat_map(|(actor, pos)| {
+                std::iter::once(&actor.model).chain(&actor.outfit).map(move |qb| VisitorPose::standing(qb, *pos, 0.1))
+            });
+            props.chain(people).map(|p| (None, p))
+        });
+        self.visiting_guests().map(|(id, actor)| (Some(id), actor)).chain(fixed).chain(visitors).chain(markers).chain(camps)
+            .chain(self.outpost_poses()).chain(self.shower_poses()).chain(self.stall_poses()).chain(self.festival_poses())
     }
+
+
 
     //生成器在激活时抽取一次，固定间隔不额外消耗随机数。
     fn draw_visit(&mut self, now: f32, generator: &sh_assets::vanilla::visits::Generator) -> (f32, Option<usize>) {
@@ -119,6 +157,7 @@ impl GameWorld {
 
     //猫、赫斯提亚和龙王按各自的等待区间与权重生成。
     pub(crate) fn step_story_visits(&mut self, owner: u8, dt: f32) {
+        if !self.town(owner).story.gm.showers.is_empty() { self.step_showers(owner); }
         let now = visit_hour(self);
         if self.town(owner).story.visits.cats_active() { self.step_visiting_cats(owner, now, dt); }
         if let Some(guard) = self.town(owner).story.visits.dragon_guard { self.check_dragon_guard(owner, guard); }
@@ -164,7 +203,7 @@ impl GameWorld {
         self.wild_critters.push(WildCritter {
             pasture_visit: None,
             growth_left: 0.0, wool_left: 0.0,
-            id, kind, pos, yaw: 0.0, wander_target: pos, pet_of: companion, identity, handler: None, lure: None, poultry: None, hunt: None, escaping: false,
+            id, kind, pos, yaw: 0.0, wander_target: pos, pet_of: companion, identity, handler: None, lure: None, poultry: None, hunt: None, summon: None, escaping: false,
             pet: Some(crate::PetState::new(&self.resources, id, false)),
             idle_timer: 0.0, anim_time: 0.0, moving: false, path: Default::default(),
         });

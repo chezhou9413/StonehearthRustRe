@@ -28,7 +28,7 @@ pub(super) fn landing(ctx: &Context, assets: &AssetDatabase, world: &GameWorld, 
             egui::Frame::NONE.fill(Color32::from_black_alpha(207)).inner_margin(10).show(ui, |ui| {
                 ui.set_max_width((ctx.screen_rect().width() - 40.0).clamp(120.0, 480.0));
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("选择营地").strong().size(18.0).color(Color32::WHITE));
+                    ui.label(RichText::new(format!("选择营地 · {}", world.game_mode.label())).strong().size(18.0).color(Color32::WHITE));
                     ui.colored_label(Color32::from_rgb(122, 213, 255), "蓝色为营旗");
                     ui.colored_label(Color32::GOLD, "金色为炉火");
                     ui.label("左键确认落营");

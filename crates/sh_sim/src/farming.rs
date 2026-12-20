@@ -1,5 +1,9 @@
 pub(crate) mod dispatch;
+mod fertilizer;
+pub use fertilizer::{FertilizeWork, FertilizerBag, FertilizerChoice};
 mod growth;
+mod pollination;
+pub use pollination::Pollination;
 mod renewal;
 mod irrigation;
 pub use irrigation::FieldWater;
@@ -52,13 +56,19 @@ pub enum FarmWorkKind {
     Harvest,
 }
 
-//偶数行为种植垄，奇数行为沟渠。
+//翻土格分为种植垄和沟渠，图案内留空的格子不派工。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FarmPlotCell {
     pub owner: u8,
     pub zone_id: u32,
     pub cell: IVec3,
     pub is_furrow: bool,
+    pub pollinated: bool,
+    pub fertilizer: Option<crate::ResourceId>,
+    pub giant_roll: Option<f32>,
+    pub quality: crate::storage::ItemQuality,
+    pub mature_model: u8,
+    pub giant_scale: f32,
     pub state: FarmPlotState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserved_by: Option<u32>,
@@ -120,13 +130,50 @@ pub struct FarmZone {
     pub size_xz: IVec2,
     pub y: i32,
     pub underground: bool,
+    pub layout: u8,
+    pub harvest_disabled: bool,
+    pub fertilizer: FertilizerChoice,
     pub water: FieldWater,
 }
 
 impl FarmZone {
-    //地表选种维持普通作物表，地下只提供包内显式允许的品种。
+    //恢复占地前检查矩形，避免无效快照把留空区扩张到地图外。
+    pub(crate) fn valid_bounds(&self, world: &GameWorld) -> bool {
+        let lo = self.origin_xz;
+        if !world.terrain.in_bounds(lo.x, self.y, lo.y) || self.size_xz.min_element() < 1
+            || self.size_xz.x > world.terrain.size_x() - lo.x || self.size_xz.y > world.terrain.size_z() - lo.y {
+            return false;
+        }
+        if self.underground {
+            return self.layout == 0 && world.crops.underfarm.as_ref()
+                .is_some_and(|u| self.size_xz.max_element() <= i32::from(u.max_side));
+        }
+        if world.crops.layouts.is_empty() { return self.layout == 0 && self.size_xz.max_element() <= 11; }
+        let (x, z) = (self.size_xz.x, self.size_xz.y);
+        world.crops.layouts.get(self.layout as usize)
+            .is_some_and(|s| [false, true].into_iter().any(|r| s.snap(x, z, r) == Some((x, z))))
+    }
+
+    //按地表布局或地下农田的许可表选种。
     pub fn allows(&self, world: &GameWorld, crop: CropId) -> bool {
-        !self.underground || world.crops.underfarm.as_ref().is_some_and(|u| u.allowed[crop.0 as usize])
+        if self.underground {
+            return world.crops.underfarm.as_ref().is_some_and(|u| u.allowed[crop.0 as usize]);
+        }
+        world.crops.layouts.is_empty() || world.crops.layouts.get(self.layout as usize)
+            .is_some_and(|layout| layout.allowed[crop.0 as usize])
+    }
+
+    //固定观赏用途的地块没有自动采收开关。
+    pub fn can_toggle_harvest(&self, world: &GameWorld) -> bool {
+        if self.underground {
+            return world.crops.underfarm.as_ref().is_some_and(|u| u.allow_disable_harvest);
+        }
+        world.crops.layouts.get(self.layout as usize).is_some_and(|layout| layout.allow_disable_harvest)
+    }
+
+    //改种后允许采完田里剩下的成熟作物。
+    fn keeps_crop(&self, state: FarmPlotState) -> bool {
+        self.harvest_disabled && matches!(state, FarmPlotState::Mature { crop, .. } if Some(crop) == self.crop)
     }
 
     //等级只限制选种。确定品种后，本城的其他农夫也能接手播种和补种。
@@ -145,6 +192,8 @@ pub struct FarmZoneStats {
     pub renewing_cells: usize,
     pub dormant_cells: usize,
     pub mature_cells: usize,
+    pub pollinated_cells: usize,
+    pub giant_cells: usize,
     pub withered_cells: usize,
     pub reserved_cells: usize,
     pub tillers: usize,
@@ -221,19 +270,56 @@ impl GameWorld {
         self.set_field_choice(idx, crop)
     }
 
-    //从起点逐行收窄可选范围，取离鼠标最近且整块同高的矩形终点。
+    //关闭自动采收仅保留当前品种，换种或休耕后仍会清理上一茬。
+    pub(crate) fn set_farm_harvest(&mut self, owner: u8, id: u32, enabled: bool) {
+        let Some(idx) = self.farm_zones.iter().position(|z| z.id == id && z.owner == owner) else { return };
+        if !self.farm_zones[idx].can_toggle_harvest(self) { return; }
+        self.farm_zones[idx].harvest_disabled = !enabled;
+        self.farm_requests[owner as usize] = true;
+    }
+
+    //稀疏种植的空隙仍属于整块农田，读档和联机同步都从区域边界恢复占用。
+    pub(crate) fn rebuild_farm_lookup(&mut self) {
+        self.farm_lookup.clear();
+        for zone in &self.farm_zones {
+            for z in 0..zone.size_xz.y {
+                for x in 0..zone.size_xz.x {
+                    let cell = IVec3::new(zone.origin_xz.x + x, zone.y, zone.origin_xz.y + z);
+                    self.farm_lookup.insert(cell, zone.id);
+                }
+            }
+        }
+    }
+
+    //普通农田沿用默认排列。
     pub fn farm_endpoint(&self, start: IVec3, end: IVec2) -> Option<IVec2> {
+        self.farm_layout_endpoint(start, end, 0, false)
+    }
+
+    //按布局限制收窄画框，画框预览和房主创建使用相同的边界。
+    pub fn farm_layout_endpoint(&self, start: IVec3, end: IVec2, layout: u8, rotated: bool) -> Option<IVec2> {
         let underground = self.farm_cell(start)?;
-        let max = if underground { i32::from(self.crops.underfarm.as_ref()?.max_side) } else { 11 };
+        let shape = self.crops.layouts.get(layout as usize).filter(|_| !underground);
+        if layout != 0 && shape.is_none() { return None; }
+        let max = if underground { i32::from(self.crops.underfarm.as_ref()?.max_side) }
+            else { shape.map_or(11, |s| i32::from(s.size.max)) };
         let a = IVec2::new(start.x, start.z);
         let span = IVec2::splat(max - 1);
-        Self::designation_endpoint(a, end.clamp(a - span, a + span), |x, z| {
+        Self::fitted_endpoint(a, end.clamp(a - span, a + span), |x, z| {
             self.farm_cell(IVec3::new(x, start.y, z)) == Some(underground)
+        }, |width, depth| {
+            if let Some(s) = shape { s.snap(width, depth, rotated) } else { Some((width, depth)) }
         })
     }
 
     //农田和堆场都按首格所在平面扩张，遇障碍时保留离拖动终点最近的完整矩形。
     pub(crate) fn designation_endpoint(start: IVec2, end: IVec2, valid: impl Fn(i32, i32) -> bool) -> Option<IVec2> {
+        Self::fitted_endpoint(start, end, valid, |w, d| Some((w, d)))
+    }
+
+    //逐行缩小宽度，只比较满足尺寸约束的候选矩形。
+    fn fitted_endpoint(start: IVec2, end: IVec2, valid: impl Fn(i32, i32) -> bool,
+        fit: impl Fn(i32, i32) -> Option<(i32, i32)>) -> Option<IVec2> {
         let step = (end - start).signum();
         let span = (end - start).abs();
         let mut width = span.x + 1;
@@ -248,7 +334,8 @@ impl GameWorld {
                 }
             }
             if width == 0 { break; }
-            let candidate = IVec2::new(start.x + step.x * (width - 1), z);
+            let Some((w, d)) = fit(width, dz + 1) else { continue };
+            let candidate = start + step * IVec2::new(w - 1, d - 1);
             let score = (candidate - end).length_squared();
             if score < distance {
                 distance = score;
@@ -273,6 +360,9 @@ fn collect_stats(plots: &[FarmPlotCell], zone_id: u32, mut inspect: impl FnMut(&
     for plot in &plots[plot_indices(plots, zone_id)] {
         stats.total_cells += 1;
         stats.reserved_cells += usize::from(plot.reserved_by.is_some());
+        if matches!(plot.state, FarmPlotState::Growing { .. } | FarmPlotState::Mature { .. } | FarmPlotState::Renewing { .. }) {
+            stats.pollinated_cells += usize::from(plot.pollinated);
+        }
         inspect(plot, &mut stats);
         sum += plot.world_center();
         if !plot.is_furrow {
@@ -296,6 +386,7 @@ fn collect_stats(plots: &[FarmPlotCell], zone_id: u32, mut inspect: impl FnMut(&
             FarmPlotState::Mature { .. } => {
                 stats.tilled_cells += 1;
                 stats.mature_cells += 1;
+                stats.giant_cells += usize::from(plot.giant_scale != 1.0);
             }
             FarmPlotState::Withered { .. } => {
                 stats.tilled_cells += 1;

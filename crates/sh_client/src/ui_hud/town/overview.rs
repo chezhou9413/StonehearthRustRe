@@ -252,7 +252,7 @@ pub(super) fn draw(
                 actions.extra_sfx.push(crate::audio::SfxKind::BulletinPopup);
             }
         }
-        if let Some(stall) = world.furniture.iter().filter(|f| f.owner == owner && f.built && f.is_market_stall())
+        if let Some(stall) = world.furniture.iter().filter(|f| f.owner == owner && f.built && f.is_market_stall() && !world.managed_stall(f))
             .min_by(|a, b| a.stall_cooldown_hours.total_cmp(&b.stall_cooldown_hours))
         {
             let open = world.trader_calls_open(owner);
@@ -267,6 +267,14 @@ pub(super) fn draw(
             }
         }
         let city = &world.town(owner).town_progression;
+        for (workers, name) in [(false, "召唤盟军"), (true, "召唤工人")] {
+            let Some(minutes) = world.ally_cooldown(owner, workers) else { continue };
+            let label = if minutes == 0 { name.to_owned() } else { format!("{name} {}时{}分", minutes / 60, minutes % 60) };
+            if crate::ui_game_skin::skin_button(ui, tex, assets, &label, Vec2::new(170.0, 34.0), minutes == 0).clicked() && minutes == 0 {
+                actions.player_commands.push(PlayerCommand::SummonAllies { workers });
+                actions.clicked_ui = true;
+            }
+        }
         if city.tier2_hearth == Some(2) {
             let abandon = city.glory_wave.is_some();
             let label = if abandon { "放弃荣耀挑战".to_string() } else { format!("荣耀挑战 · 第 {} 级", city.glory_level) };

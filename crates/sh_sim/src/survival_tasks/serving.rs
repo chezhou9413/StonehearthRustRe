@@ -131,7 +131,22 @@ pub(crate) fn interrupt_meal(world: &mut GameWorld, i: usize) {
     }
 }
 
-//篮子保留在地面，分餐期间持续复核实物与预约，达到响应帧才实际扣除一份。
+//地面餐篮和餐台按食物定义播放分餐动作。直接拿取一份时不搬走整件容器。
+fn serving_ready(world: &mut GameWorld, i: usize, kind: ResourceId, pos: Vec3) -> bool {
+    let effect = world.resources.get(kind).meta.food.as_ref().and_then(|food| food.serving_effect.as_deref());
+    let (anim, duration) = if effect == Some("carry_pickup") {
+        (AnimState::CarryPickup, TRANSFER_TIME)
+    } else {
+        (AnimState::Fiddle, world.resources.meal_rules().serving_seconds)
+    };
+    let c = &mut world.citizens[i];
+    if c.anim_state == anim { return c.anim_time >= duration; }
+    face(c, pos);
+    c.set_anim(anim, true);
+    false
+}
+
+//篮子保留在地面，分餐期间持续复核实物与预约，动作完成才扣除一份。
 fn serve(world: &mut GameWorld, i: usize, id: u32, cell: IVec3, kind: ResourceId) -> Option<()> {
     let c = &world.citizens[i];
     let (owner, cid) = (c.owner, c.id);
@@ -139,14 +154,7 @@ fn serve(world: &mut GameWorld, i: usize, id: u32, cell: IVec3, kind: ResourceId
     let d_pos = world.dropped_items.iter().find(|d| d.id == id && d.kind == kind && d.cell == cell
         && d.reserved_by == Some(cid) && d.food.portions > 0 && !d.food.expired(world.tick_count)
         && world.drop_owner(d) == owner)?.pos;
-    if c.anim_state != AnimState::Fiddle {
-        let c = &mut world.citizens[i];
-        face(c, d_pos);
-        c.task = CitizenTask::SeekFood { food_cell: cell, food_item_id: Some(id), container: None, resource: Some(kind) };
-        c.set_anim(AnimState::Fiddle, true);
-        return Some(());
-    }
-    if c.anim_time < world.resources.meal_rules().serving_seconds { return Some(()); }
+    if !serving_ready(world, i, kind, d_pos) { return Some(()); }
     let (_, quality) = take_physical_portion(world, owner, Some(cid), Source::Ground(id), kind, cell)?;
     begin_dining(world, i, kind, quality);
     Some(())
@@ -201,6 +209,12 @@ fn collect(world: &mut GameWorld, i: usize) -> Option<()> {
         }
         (None, Some((id, grade)), Some(kind)) => {
             let pos = Source::Container(id, grade).contact(world, owner, feet)?;
+            if world.furniture.iter().any(|f| f.id == id && f.servings().is_some()) {
+                if !serving_ready(world, i, kind, pos) { return Some(()); }
+                world.serve_one(owner, id, kind, grade)?;
+                begin_dining(world, i, kind, grade);
+                return Some(());
+            }
             (take_from_box(world, i, id, grade, kind, food_cell)?, pos)
         }
         (None, None, None) if within_haul_reach(feet, food_cell) => {

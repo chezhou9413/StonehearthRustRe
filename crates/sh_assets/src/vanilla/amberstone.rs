@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{JobCatalog, MaterialRegistry, MonstersAndGmCatalog, TraitsAndThoughtsCatalog, treasure::TableReader};
@@ -15,7 +16,9 @@ pub struct Rules {
     #[serde(skip_deserializing)]
     pub shared_recipes: Vec<String>,
     #[serde(skip_deserializing)]
-    pub dispatches: std::collections::BTreeMap<String, Dispatch>,
+    pub dispatches: BTreeMap<String, Dispatch>,
+    #[serde(default)]
+    pub partnerships: BTreeMap<String, Partnership>,
     #[serde(skip_deserializing)]
     pub visit: Visit,
     pub carrots: Delivery,
@@ -25,6 +28,20 @@ pub struct Rules {
     pub bandages: Delivery,
     pub rescue: Delivery,
     pub housing: Housing,
+}
+
+//各王国通过战役补丁指定本族可交付的物资、外派任务和返乡工艺。
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Partnership {
+    pub relief: Delivery,
+    pub bandages: Delivery,
+    pub rescue: Delivery,
+    pub heirbloom: bool,
+    pub borrow: Vec<String>,
+    pub recipe_mission: String,
+    pub workshop_mission: String,
+    pub recipes: Vec<String>,
+    pub dialogue: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 //委托保留显示顺序，同一清单可包含指定物品和任意品种的菜篮。
@@ -93,6 +110,21 @@ impl Rules {
                             return Err(invalid(&format!("{name} 的菜篮数量或材料条件")));
                         }
                     }
+                }
+            }
+        }
+        for (kingdom, p) in &rules.partnerships {
+            for key in p.borrow.iter().chain([&p.recipe_mission, &p.workshop_mission]) {
+                if !rules.dispatches.contains_key(key) {
+                    return Err(invalid(&format!("{kingdom} 缺少外派任务 {key}")));
+                }
+            }
+            for order in [&p.relief, &p.bandages, &p.rescue] {
+                if order.title.trim().is_empty() || order.items.is_empty() || order.items.iter().any(|item| match item {
+                    Supply::Item { key, label, count } => reader.resources.find(key).is_none() || label.is_empty() || *count == 0,
+                    Supply::Vegetables { count } => *count == 0,
+                }) {
+                    return Err(invalid(&format!("{kingdom} 交付任务 {}", order.title)));
                 }
             }
         }

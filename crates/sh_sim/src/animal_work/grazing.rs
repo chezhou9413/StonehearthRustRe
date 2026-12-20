@@ -57,7 +57,7 @@ impl LivestockAnimal {
     pub(super) fn movement_speed(&self, resources: &ResourceCatalog, speed_bonus: f32) -> f32 {
         let Some(stats) = &self.stage(resources).animal else { return 0.0 };
         let mut speed = stats.speed + speed_bonus;
-        if self.cold_left > 0.0 { speed *= resources.herding.cold_speed; }
+        if let Some(effect) = self.climate { speed *= effect.speed; }
         if self.calories <= stats.malnourished { speed *= resources.herding.starving_speed; }
         speed * super::SPEED_UNIT
     }
@@ -75,7 +75,7 @@ impl LivestockAnimal {
                 if zone.feed_piles[index].servings == 0 { zone.feed_piles.remove(index); }
                 let was_malnourished = self.calories <= stats.malnourished;
                 self.calories = (self.calories + def.calorie_gain).min(stats.max_calories);
-                self.care(resources, was_malnourished);
+                self.care(resources, was_malnourished, false);
                 self.stop_for(HerdAction::Roam);
                 self.idle_timer = 1.0;
                 return;
@@ -135,7 +135,7 @@ impl GameWorld {
         let Some(stats) = &def.stages.stage(a.growth_left).animal else { return };
         a.anim_time += dt;
         a.burn_timer -= hours;
-        a.care_hours = (a.care_hours - hours).max(0.0);
+        a.step_care(&self.resources, hours, stats.health);
         if a.burn_timer <= 0.0 {
             let growing = a.kind == LivestockKind::Sheep && a.renewal_left > 0.0 && a.calories > stats.malnourished;
             a.burn(stats, &self.resources, self.world_seed);
@@ -181,6 +181,11 @@ impl GameWorld {
         }
         a.stray = false;
         a.idle_timer -= dt;
+        //牧人可能在牲畜行走途中关门，原路线到达门口时重新寻路。
+        if a.path.front().is_some_and(|p| self.terrain.pasture_barriers.contains(p)) {
+            a.path.clear();
+            a.idle_timer = 0.0;
+        }
         if a.calories <= stats.hungry && !zone.feed_piles.is_empty() {
             let before = a.calories;
             a.graze(zone, &self.terrain, def, &self.resources, stats);

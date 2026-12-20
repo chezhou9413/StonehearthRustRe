@@ -6,6 +6,7 @@ use glam::{IVec3, Vec3};
 use sh_assets::vanilla::jobs::{JobPanic, PanicRules};
 use std::collections::VecDeque;
 use super::{combat_sight, standing_cell};
+mod compelled;
 
 //同一观察者的勇气不变，按威慑平方除以距离平方排序。
 pub(super) fn threat_score(menace: f32, courage: f32, d2: f32, min: f32, max: f32) -> f32 {
@@ -44,7 +45,8 @@ impl GameWorld {
     pub(crate) fn panic_on_hit(&mut self, i: usize, attacker: u32) {
         self.citizens[i].buffs.active.retain(|b| b.kind != BuffKind::TownAlertCourage);
         let c = &self.citizens[i];
-        if c.hp <= 0.0 || matches!(c.task, CitizenTask::Panic { .. }) { return; }
+        if c.hp <= 0.0 || matches!(c.task, CitizenTask::Panic { .. })
+            || c.conditions(&self.resources).any(|(d, _, _)| d.cannot_panic) { return; }
         let job = self.job_work(c);
         let Some(actions) = job.panic else { return };
         let Some(j) = self.spatial.battle_hostiles.get(attacker) else { return };
@@ -87,6 +89,15 @@ impl GameWorld {
 
     //逃到终点或蜷缩结束后记录当日安全感。停战、威胁离场或进入愤怒状态时直接中止。
     pub(super) fn continue_panic(&mut self, i: usize) -> bool {
+        let c = &self.citizens[i];
+        if matches!(c.task, CitizenTask::Panic { threat: 0, cower: true }) && c.compelled_panic() {
+            self.citizens[i].set_anim(AnimState::Cower, false);
+            return true;
+        }
+        if !matches!(c.task, CitizenTask::Panic { threat: 1.., .. })
+            && let Some(rule) = self.condition_panic_rule(c) && self.continue_condition_panic(i, rule) {
+            return true;
+        }
         let c = &self.citizens[i];
         let CitizenTask::Panic { threat, cower } = c.task else { return false };
         let active = !c.buffs.has(BuffKind::Furious) && self.spatial.battle_hostiles.get(threat)
@@ -196,7 +207,7 @@ impl GameWorld {
             } else {
                 self.spatial.battle_citizens.get(attacker).map_or(0.0, |i| self.citizen_menace(&self.citizens[i]))
             };
-            if menace <= m.stats.courage { return; }
+            if menace <= m.effective_courage(&self.resources) * self.mod_state.battle.vigor(m.id, &self.resources, false) { return; }
         }
         if let Some(at) = self.enemy_threat_position(attacker) {
             self.begin_enemy_panic(j, attacker, at, actions, rules);
@@ -266,9 +277,10 @@ impl GameWorld {
             self.spatial.citizens.query_radius(pos, sight.min(rules.default_max_distance), nearby);
             let mut best = None;
             let mut score = 0.0;
+            let courage = m.effective_courage(&self.resources) * self.mod_state.battle.vigor(m.id, &self.resources, false);
             for &i in nearby.iter() {
                 let c = &self.citizens[i];
-                let rating = threat_score(menace[i], m.stats.courage, pos.distance_squared(c.pos),
+                let rating = threat_score(menace[i], courage, pos.distance_squared(c.pos),
                     rules.default_min_distance, rules.default_max_distance);
                 if rating > score && pos.floor().distance_squared(c.pos.floor()) <= sight * sight
                     && !self.on_expedition(c) && combat_sight(&self.terrain, pos, c.pos)

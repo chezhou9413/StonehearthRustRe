@@ -71,7 +71,7 @@ fn matches_save_filter(meta: &SaveSlotMeta, kind: SaveFilterKind, query: &str) -
     let town_name = meta.town_name.to_lowercase();
     let details = format!(
         "{} {} {}季 {} {} 第{}天 第 {} 天 tier{} tier {} v{} {}",
-        k.short_label(),
+        meta.kingdom_name.as_deref().unwrap_or(k.short_label()),
         meta.biome_label,
         s.label(),
         meta.clock_text,
@@ -242,7 +242,7 @@ pub(super) fn draw_save_row(
         Align2::LEFT_TOP,
         format!(
             "{} · {} · {}季 · 居民 {} 人 · 城镇净值 {} · 槽位 {}",
-            k.short_label(),
+            meta.kingdom_name.as_deref().unwrap_or(k.short_label()),
             meta.biome_label,
             s.label(),
             meta.citizen_count,

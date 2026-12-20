@@ -70,7 +70,7 @@ fn redirect_dose(world: &mut GameWorld, i: usize) -> bool {
     }
     let start = c.cell_pos();
     for (j, bed_id) in waiting(world, c.owner, false) {
-        if i == j || !supplies::effective(world, c, kind, world.citizens[j].is_incapacitated()) { continue; }
+        if i == j || world.citizens[j].tonic_cd_hours > 0.0 || !supplies::effective(world, c, kind, &world.citizens[j]) { continue; }
         let Some(bed) = recovery_bed(world, j).filter(|b| b.id == bed_id) else { continue; };
         let goals = world.installation_stands(bed);
         if !world.topology.any_connected(start, &goals) { continue; }
@@ -81,7 +81,7 @@ fn redirect_dose(world: &mut GameWorld, i: usize) -> bool {
         c.path = path.into();
         //换病人重新计算包扎时长，保留已经领取的药品、品质、制作者和保质期。
         c.task = CitizenTask::HealPatient {
-            patient_id, bed_id: Some(bed_id), pickup: None, remaining,
+            patient_id, bed_id: Some(bed_id), pickup: None, remaining, magic: false,
         };
         if !c.picking_supply() { c.set_anim(AnimState::CarryIdle, true); }
         world.rev_world_state = world.rev_world_state.wrapping_add(1);

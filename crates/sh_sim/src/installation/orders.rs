@@ -138,7 +138,7 @@ impl GameWorld {
             }
             if let Some(species) = self.sapling_species(rid) {
                 if !self.installation_cell_allowed(rid, cell, yaw, None, None) { return Err(PlacementError::InvalidLocation); }
-                self.plant_sapling(owner, species, cell, yaw);
+                self.plant_sapling(owner, species, cell, yaw, ItemQuality::Normal);
                 return Ok(PlacementReceipt { furniture_id: None, more_items: true });
             }
             use crate::geomancy::InstallationEffect;
@@ -176,7 +176,7 @@ impl GameWorld {
     }
 
     //只在原件移走、占地释放后验证地面。炮身瞄准方向不影响底座朝向。
-    pub(crate) fn request_gizmo_replacement(&mut self, old: &crate::PlacedFurniture, kind: ResourceId) {
+    pub(crate) fn request_fixture_replacement(&mut self, old: &crate::PlacedFurniture, kind: ResourceId) {
         if !self.installation_cell_allowed(kind, old.cell, old.yaw, None, Some(IVec3::Y)) { return; }
         self.place_furniture_blueprint(old.owner, old.uri.clone(), old.cell, old.yaw, old.blocks_walk);
         let target = self.furniture.last_mut().expect("补建蓝图已登记");
@@ -185,12 +185,12 @@ impl GameWorld {
     }
 
     //同一轮内，同城同款缺货只查一次。每笔成功预约都会立刻从后续候选里扣除。
-    pub(crate) fn supply_gizmo_replacements(&mut self) {
+    pub(crate) fn supply_fixture_replacements(&mut self) {
         let mut missing = Vec::new();
         for index in 0..self.furniture.len() {
             let f = &self.furniture[index];
             if f.delivery != Delivery::AwaitingReplacement || self.dismantling_fixture(f) { continue; }
-            let kind = f.gizmo.expect("战损补建必须对应机关").kind;
+            let kind = self.resources.find(&f.uri).expect("补建蓝图必须是已登记的实物");
             let key = (f.owner, kind);
             if missing.contains(&key) { continue; }
             match self.placement_stock(f.owner, kind, f, None) {

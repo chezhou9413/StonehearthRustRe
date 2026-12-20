@@ -1,4 +1,6 @@
 mod table;
+mod quality;
+pub use quality::LootQuality;
 
 use std::collections::BTreeMap;
 
@@ -11,7 +13,7 @@ use crate::i18n::resolve_text;
 use crate::manifest::ModRegistry;
 use crate::vfs::ModVfs;
 pub(crate) use table::TableReader;
-pub use table::{LootTable, Reward};
+pub use table::{Encounter, LootTable, Reward};
 
 //核心包只指向遭遇，奖励内容随遭遇与物品定义一起合并。
 #[derive(Deserialize)]

@@ -5,6 +5,8 @@ use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::vfs::ModVfs;
 
+pub mod exposure;
+
 //天气状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum WeatherKind {
@@ -135,43 +137,91 @@ impl WeatherKind {
 //季节表在读包时编译，运行时不再按字符串解析或重新累加权重。
 #[derive(Clone, Debug, Serialize)]
 pub struct Forecast {
-    entries: Vec<(WeatherKind, f64)>,
+    entries: Vec<Vec<(WeatherKind, f64, u8)>>,
+    seasonal: Vec<(WeatherKind, f64, u8)>,
     pub mean_growth_rate: f32,
 }
 
 impl Forecast {
     //保持原始条目顺序和小数权重，零权重不加入候选。
-    pub(super) fn read(data: &Value, context: &str, weather: &[WeatherDef]) -> Result<Self> {
-        let invalid = || AssetError::Definition(format!("{context} 的天气表、标识或权重无效，{data}"));
-        let mut entries = Vec::new();
-        let mut total = 0.0;
-        let mut growth = 0.0;
-        for item in data.as_array().ok_or_else(invalid)? {
-            let kind = item["uri"].as_str().and_then(WeatherKind::from_uri).ok_or_else(invalid)?;
-            let weight = item["weight"].as_f64().filter(|w| w.is_finite() && *w >= 0.0).ok_or_else(invalid)?;
-            if weight == 0.0 { continue; }
-            total += weight;
-            growth += f64::from(weather[kind as usize].growth_rate) * weight;
-            if !total.is_finite() { return Err(invalid()); }
-            entries.push((kind, total));
+    pub(super) fn read(data: &Value, context: &str, weather: &[WeatherDef], duration: u32) -> Result<Self> {
+        let invalid = || AssetError::Definition(format!("{context} 的天气表、标识或权重无效"));
+        let items = data.as_array().ok_or_else(invalid)?;
+        let days = if items.iter().any(|item| item["weight"].is_array()) { duration as usize } else { 1 };
+        let mut entries = vec![Vec::new(); days];
+        let mut growth = vec![0.0; days];
+        let mut seasonal = Vec::new();
+        for item in items {
+            let invalid = || AssetError::Definition(format!("{context} 的天气标识或权重无效，{item}"));
+            let uri = item["uri"].as_str().ok_or_else(invalid)?;
+            let kind = WeatherKind::from_uri(item["base"].as_str().unwrap_or(uri)).ok_or_else(invalid)?;
+            let variant = if item.get("base").is_some() {
+                let index = weather.iter().position(|w| w.uri == uri).ok_or_else(invalid)?;
+                u8::try_from(index).map_err(|_| invalid())?
+            } else { 0 };
+            let index = if variant == 0 { kind as usize } else { variant as usize };
+            let weights = match &item["weight"] {
+                Value::Array(values) => values.as_slice(),
+                value => std::slice::from_ref(value),
+            };
+            if weights.is_empty() || weights.iter().any(|v| !v.as_f64().is_some_and(|w| w.is_finite() && w >= 0.0)) {
+                return Err(invalid());
+            }
+            let peak = weights.iter().map(|w| w.as_f64().unwrap()).fold(0.0, f64::max);
+            if peak > 0.0 { seasonal.push((kind, peak, variant)); }
+            //每种天气独立分段，同季的两段、三段和固定权重可以混用。
+            for (day, choices) in entries.iter_mut().enumerate() {
+                let weight = weights[day * weights.len() / days].as_f64().unwrap();
+                if weight == 0.0 { continue; }
+                let total = choices.last().map_or(0.0, |&(_, sum, _)| sum) + weight;
+                if !total.is_finite() { return Err(invalid()); }
+                growth[day] += f64::from(weather[index].growth_rate) * weight;
+                choices.push((kind, total, variant));
+            }
         }
-        if entries.is_empty() { return Err(invalid()); }
-        let mean_growth_rate = (growth / total) as f32;
+        for (choices, rate) in entries.iter().zip(&mut growth) {
+            *rate /= choices.last().ok_or_else(invalid)?.1;
+        }
+        let mean_growth_rate = (growth.iter().sum::<f64>() / days as f64) as f32;
         if !mean_growth_rate.is_finite() || mean_growth_rate <= 0.0 { return Err(invalid()); }
-        Ok(Self { entries, mean_growth_rate })
+        Ok(Self { entries, seasonal, mean_growth_rate })
+    }
+
+    //调候从当季其余天气中抽取，分段天气以全季最大权重参加一次。
+    pub fn alternative(&self, current: (WeatherKind, u8), roll: u32) -> Option<(WeatherKind, u8)> {
+        let options = self.seasonal.iter().copied().filter(|&(kind, _, variant)| (kind, variant) != current);
+        let total = options.clone().map(|(_, weight, _)| weight).sum::<f64>();
+        let mut pick = f64::from(roll) * (1.0 / 4294967296.0) * total;
+        for (kind, weight, variant) in options {
+            if pick < weight { return Some((kind, variant)); }
+            pick -= weight;
+        }
+        None
     }
 
     //随机数取自房主的世界状态，预估成熟时间不消耗这个序列。
     pub fn choose(&self, roll: u32) -> WeatherKind {
-        let total = self.entries.last().expect("天气表已校验").1;
+        self.choose_variant(roll, 0).0
+    }
+
+    //同一基础天气可以有多份季节定义，预报和当天共用一次抽取结果。
+    pub fn choose_variant(&self, roll: u32, day: u32) -> (WeatherKind, u8) {
+        let choices = &self.entries[day as usize % self.entries.len()];
+        let total = choices.last().expect("天气表已校验").1;
         let target = f64::from(roll) * (1.0 / 4294967296.0) * total;
-        self.entries[self.entries.partition_point(|e| e.1 <= target)].0
+        let (kind, _, variant) = choices[choices.partition_point(|e| e.1 <= target)];
+        (kind, variant)
     }
 }
 
 //生长、地形视距和积雪变化取自天气定义，图标和环境音不参与联机校验。
 #[derive(Debug, Clone, Serialize)]
 pub struct WeatherDef {
+    pub uri: String,
+    pub bad_weather: bool,
+    #[serde(skip)]
+    pub label: Option<String>,
+    pub exposure: Option<exposure::Rules>,
     pub growth_rate: f32,
     pub vision_multiplier: f32,
     pub snow_accumulation_per_minute: f64,
@@ -206,19 +256,25 @@ impl WeatherDef {
         let icon = registry.resolve_uri(icon, "")?;
         if !vfs.contains_file(&icon) { return Err(AssetError::NotFound(icon)); }
         let ambient_sound_key = doc["ambient_sound_key"].as_str().map(str::to_owned);
-        Ok(Self { growth_rate, vision_multiplier, snow_accumulation_per_minute, icon, ambient_sound_key })
+        let exposure = doc.get("sh_core:exposure").map(|data| exposure::Rules::load(vfs, registry, data, uri)).transpose()?;
+        let label = doc["sh_core:weather_label"].as_str().map(str::to_owned);
+        Ok(Self { uri: uri.into(), bad_weather: doc["is_bad_weather"] == true, label, exposure, growth_rate,
+            vision_multiplier, snow_accumulation_per_minute, icon, ambient_sound_key })
     }
 
     //先选用群系实际引用的天气定义，其余编号供剧情和手动调候使用。
     pub(super) fn load_all(vfs: &ModVfs, registry: &ModRegistry, seasons: &Value) -> Result<Vec<Self>> {
         let mut uris: [&str; 14] = WeatherKind::URIS;
+        let mut extra = std::collections::BTreeSet::new();
         for season in seasons.as_object().into_iter().flat_map(|s| s.values()) {
             for entry in season["weather"].as_array().into_iter().flatten() {
-                if let Some(uri) = entry["uri"].as_str() && let Some(kind) = WeatherKind::from_uri(uri) {
+                if let Some(uri) = entry["uri"].as_str() && entry.get("base").is_some() {
+                    extra.insert(uri);
+                } else if let Some(uri) = entry["uri"].as_str() && let Some(kind) = WeatherKind::from_uri(uri) {
                     uris[kind as usize] = uri;
                 }
             }
         }
-        uris.into_iter().map(|uri| Self::load(vfs, registry, uri)).collect()
+        uris.into_iter().chain(extra).map(|uri| Self::load(vfs, registry, uri)).collect()
     }
 }

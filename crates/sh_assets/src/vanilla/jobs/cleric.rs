@@ -47,6 +47,8 @@ pub struct JobAura {
     pub period: f32,
     pub immediate: bool,
     pub affect_self: bool,
+    pub target_enemies: bool,
+    pub unique: bool,
     pub amount: f32,
     pub duration: f32,
     pub upgraded: bool,
@@ -64,7 +66,7 @@ impl ClericBenefits {
     pub const NONE: Self = Self { healing: None, strength: None, compassion: 1.0 };
 
     //沿天赋引用读取光环和实际生效的增益，运行时不用再查物品标识。
-    pub(super) fn apply(&mut self, registry: &ModRegistry, vfs: &ModVfs, perk: &Value) -> Result<()> {
+    pub(super) fn apply(&mut self, registry: &ModRegistry, vfs: &ModVfs, perk: &Value, training: &mut super::BattleBenefits) -> Result<()> {
         let name = perk["buff_name"].as_str().ok_or_else(||
             AssetError::Definition(format!("牧师天赋 {} 缺少 buff_name", perk["id"])))?;
         let doc = registry.load_merged_json(vfs, name)?;
@@ -72,7 +74,7 @@ impl ClericBenefits {
             self.compassion = factor;
             return Ok(());
         }
-        if doc["script"] != "stonehearth:buff_scripts:aura" { return Ok(()); }
+        if doc["script"] != "stonehearth:buff_scripts:aura" { return training.apply(registry, vfs, perk); }
         let info = &doc["script_info"];
         let invalid = |key: &str| AssetError::Definition(format!("牧师光环 {name} 的 {key} 无效"));
         let effect = info["aura_buff"].as_str().ok_or_else(|| invalid("aura_buff"))?;
@@ -103,6 +105,8 @@ impl JobAura {
             duration: hours(&buff["duration"]).ok_or_else(|| invalid("duration"))?,
             immediate: info["pulse_immediately"] == true,
             affect_self: info["affect_self"] == true,
+            target_enemies: info["target_enemies"] == true,
+            unique: buff["unique_in_category"] == true,
         })
     }
 }

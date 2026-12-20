@@ -41,6 +41,7 @@ pub struct GameSettings {
     pub default_colony_scale: usize,
     pub autosave_enabled: bool,
     pub auto_rescue: bool,
+    pub reduced_notifications: bool,
     //仅对之后确认开工的蓝图生效。
     pub building_auto_queue_crafters: bool,
     // 当前界面语言代码（对应 locales/<code >.json，支持热切换与自定义语言包）
@@ -73,6 +74,7 @@ impl Default for GameSettings {
             default_colony_scale: 5,
             autosave_enabled: true,
             auto_rescue: false,
+            reduced_notifications: false,
             building_auto_queue_crafters: true,
             language: "zh-CN".to_string(),
             dev_mode: false,

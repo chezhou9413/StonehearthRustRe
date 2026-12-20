@@ -12,7 +12,7 @@ use crate::{AnimState, Citizen, CitizenTask, GameWorld, GearSlot, ResourceId, Si
 pub struct GearPickup {
     pub(crate) kind: ResourceId,
     source: Option<Source>,
-    grade: ItemQuality,
+    pub(super) grade: ItemQuality,
     stand: IVec3,
     pos: Vec3,
 }
@@ -95,18 +95,19 @@ impl GameWorld {
             let distance = (cell - start).length_squared();
             let best = &mut choices[u.slot as usize];
             let priority = self.gear_priority(c, u.kind);
-            if best.as_ref().is_some_and(|b| (b.priority, b.level, b.grade, -b.distance) >= (priority, u.level, grade, -distance)) { return; }
+            let level = u.value(self, c) + self.gear_quality_value(grade);
+            if best.as_ref().is_some_and(|b| (b.priority, b.level, b.grade, -b.distance) >= (priority, level, grade, -distance)) { return; }
             let mut stands = stands();
             stands.retain(|&p| self.topology.are_connected(start, p));
             if stands.is_empty() { return; }
-            *best = Some(Choice { kind: u.kind, source, grade, priority, level: u.level, cell, distance, stands });
+            *best = Some(Choice { kind: u.kind, source, grade, priority, level, cell, distance, stands });
         };
-        visit_sources(self, c.owner, false, |id, _| self.upgrade_for(c, id).is_some(), |offer| {
-            let u = self.upgrade_for(c, offer.kind).expect("货源已经通过职业筛选");
+        visit_sources(self, c.owner, false, |id, grade| self.upgrade_for(c, id, grade).is_some(), |offer| {
+            let u = self.upgrade_for(c, offer.kind, offer.grade).expect("货源已经通过职业筛选");
             consider(u, Some(offer.source), offer.grade, offer.cell, &|| offer.stands(self));
             false
         });
-        for u in self.job_work(c).gear.iter().filter(|entry| entry.improves(self, c)) {
+        for u in self.job_work(c).gear.iter().filter(|entry| entry.improves(self, c, ItemQuality::Normal)) {
             if self.reserve_count(c.owner, &self.resources.get(u.kind).key) > 0
                 && let Some((cell, stands)) = camp_pickup(self, c.owner) {
                 consider(u, None, ItemQuality::Normal, cell, &|| stands.clone());
@@ -159,7 +160,7 @@ impl GameWorld {
         let c = &self.citizens[i];
         let picking = matches!(c.anim_state, AnimState::CarryPickup | AnimState::CarryPickupMid | AnimState::CarryPickupHigh);
         if picking && c.anim_time < TRANSFER_TIME { return; }
-        let Some((target, slot)) = trip.contact(self, c).zip(self.upgrade_for(c, trip.kind).map(|u| u.slot)) else {
+        let Some((target, slot)) = trip.contact(self, c).zip(self.upgrade_for(c, trip.kind, trip.grade).map(|u| u.slot)) else {
             interrupt_citizen_task(self, i, false);
             return;
         };
@@ -180,6 +181,7 @@ impl GameWorld {
         gear.component_id = item.component_id;
         let c = &mut self.citizens[i];
         let offhand = if gear.blocks_offhand { c.gear.slots[GearSlot::LeftArm as usize].take() } else { None };
+        let helmet = if gear.blocks_helmet { c.gear.slots[GearSlot::Helmet as usize].take() } else { None };
         let old = c.gear.equip_slot(slot, gear);
         c.step_gear_recovery(&self.resources, 0.0);
         let (owner, citizen_id, pos) = (c.owner, c.id, c.pos);
@@ -187,7 +189,7 @@ impl GameWorld {
         c.set_anim(AnimState::Idle, true);
         c.idle_timer = 0.0;
         if slot == GearSlot::Torso { self.refresh_gear_outfit(i); }
-        for old in [old, offhand].into_iter().flatten() { self.return_gear(i, old); }
+        for old in [old, offhand, helmet].into_iter().flatten() { self.return_gear(i, old); }
         self.workshop_item_used(owner, trip.kind);
         self.equipment_dirty = true;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);

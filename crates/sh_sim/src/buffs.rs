@@ -1,4 +1,5 @@
 mod arrows;
+mod rebuke;
 
 use serde::{Deserialize, Serialize};
 use sh_assets::defs::ResourceCatalog;
@@ -12,6 +13,7 @@ pub enum BuffKind {
     StaminaTonic,
     CourageTonic,
     EnergyTonic,
+    Potion(sh_assets::defs::ResourceId),
     //两级力量光环各有独立的效果和剩余时间。
     ClericMinorMuscleAura,
     ClericMajorMuscleAura,
@@ -46,6 +48,11 @@ pub enum BuffKind {
     AlertReady,
     //同一治疗效果在短暂的生效期间只恢复一次生命。
     ClericHealing(u64),
+    //来客效果与该居民抽中的外观编号，保存期间不更换颜色。
+    Guest(u16, u8),
+    Weakening(u64),
+    Rebuke(sh_assets::defs::ResourceId),
+    MinorStench,
 }
 
 impl BuffKind {
@@ -56,9 +63,13 @@ impl BuffKind {
             Self::StaminaTonic => "耐力药剂",
             Self::CourageTonic => "勇气药剂",
             Self::EnergyTonic => "活力药剂",
+            Self::Potion(_) => "药水",
             Self::ClericMinorMuscleAura => "牧师初级力量光环",
             Self::ClericMajorMuscleAura => "牧师强效力量光环",
             Self::ClericHealing(_) => "治疗光环",
+            Self::Guest(..) => "来客的恶作剧",
+            Self::Weakening(_) => "虚弱光环",
+            Self::Rebuke(_) => "斥责",
             Self::KnightCourageAura => "骑士勇气光环",
             Self::KnightTaunted => "被骑士嘲讽",
             Self::FireArrowDot => "火焰箭灼烧",
@@ -88,6 +99,7 @@ impl BuffKind {
             Self::Furious => "怒火中烧",
             Self::Winded => "气喘吁吁",
             Self::Stenched => "身有异味",
+            Self::MinorStench => "轻微异味",
             Self::Groggy => "睡眼惺忪",
             Self::UndeadInfection => "亡灵感染 · 无法依靠意志力自然回血",
         }
@@ -101,13 +113,23 @@ pub struct ActiveBuff {
     pub remaining_secs: f32,
     pub source_id: u32,
     pub stacks: u32,
-    attribute_bonus: f32,
+    pub(crate) attribute_bonus: f32,
 }
 
 impl ActiveBuff {
     //头像和档案共用实际生效的数值与层数。
     pub fn status_label(&self, resources: &sh_assets::defs::ResourceCatalog) -> String {
         match self.kind {
+            BuffKind::Potion(item) => format!("{} × {}", resources.get(item).display_name, self.stacks),
+            BuffKind::Guest(id, _) => resources.encounters.guest_effects[id as usize].label.clone(),
+            BuffKind::Rebuke(item) => {
+                let effect = resources.get(item).meta.equipment.as_ref().unwrap().rebuke.as_ref().unwrap();
+                format!("斥责 {} · 勇气 {:.0}% · 受治疗 {:.0}%", effect.rank, effect.courage * 100.0, effect.healing * 100.0)
+            }
+            BuffKind::Weakening(id) => {
+                let speed = resources.vanilla.as_ref().unwrap().jobs.weaknesses[&id].speed * self.stacks as f32;
+                format!("虚弱 × {} · 攻击力剩余 {:.0}% · 移速 {speed:+}", self.stacks, self.attribute_bonus.powi(self.stacks as i32) * 100.0)
+            }
             BuffKind::FireArrowDot => {
                 let a = &resources.vanilla.as_ref().expect("灼烧需要箭袋定义").constants.archery.arrows;
                 format!("{} · 每 {} 分钟损失 {} 点生命", self.kind.label(), a.pulse_minutes, a.pulse_damage)
@@ -156,6 +178,13 @@ impl ActiveBuff {
         } else {
             self.remaining_secs -= dt;
         }
+        if let BuffKind::Weakening(id) = self.kind && self.remaining_secs <= 0.0 {
+            let rule = &resources.vanilla.as_ref().unwrap().jobs.weaknesses[&id];
+            while self.remaining_secs <= 0.0 && self.stacks > u32::from(rule.decay) {
+                self.stacks -= u32::from(rule.decay);
+                self.remaining_secs += rule.duration * crate::calendar::SIM_SECONDS_PER_HOUR;
+            }
+        }
         //只有自然到期才进入疲惫，保留本步越过到期时刻的时间。
         if self.kind == BuffKind::Furious && self.remaining_secs <= 0.0 {
             let rules = resources.vanilla.as_ref().expect("暴脾气需要受击状态定义").constants.battle.hothead;
@@ -169,6 +198,25 @@ impl ActiveBuff {
 //增益集合保存各状态持续时间和沙尘天气的生效间隔。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BuffSet {
+    pub(crate) exposure: Option<crate::weather_events::exposure::Active>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) secondary_weather: Vec<crate::weather_events::exposure::Secondary>,
+    pub(crate) cold_wound: Option<(sh_assets::vanilla::weather::exposure::ColdWound, u8)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) conditions: Vec<crate::medicine::Condition>,
+    pub(crate) ward_until: u64,
+    #[serde(default)]
+    pub(crate) medical_rest_until: u64,
+    #[serde(default)]
+    pub(crate) magic_treated_until: u64,
+    #[serde(default)]
+    pub(crate) magic_ready: u64,
+    #[serde(default)]
+    pub(crate) health_reduction: f32,
+    pub(crate) job_body: u8,
+    pub(crate) healing_time: f32,
+    pub(crate) combat_time: f32,
+    pub fervor: u8,
     pub active: Vec<ActiveBuff>,
     sand_pulse: f32,
     next_burn_ms: u32,
@@ -179,6 +227,51 @@ pub struct BuffSet {
 }
 
 impl BuffSet {
+    //高级光环覆盖低级，同级重复命中只叠层并刷新计时。
+    pub(crate) fn weaken(&mut self, source: u32, aura: sh_assets::vanilla::jobs::JobAura, jobs: &sh_assets::vanilla::jobs::JobCatalog) {
+        let def = &jobs.weaknesses[&aura.effect_id];
+        let mut stacks = 1;
+        if let Some(old) = self.active.iter().find(|b| matches!(b.kind, BuffKind::Weakening(_)))
+            && let BuffKind::Weakening(id) = old.kind {
+            if jobs.weaknesses[&id].rank > def.rank { return; }
+            if id == aura.effect_id { stacks = (old.stacks + 1).min(u32::from(def.max_stacks)); }
+        }
+        self.active.retain(|b| !matches!(b.kind, BuffKind::Weakening(_)));
+        self.active.push(ActiveBuff { kind: BuffKind::Weakening(aura.effect_id), source_id: source, stacks,
+            remaining_secs: aura.duration * crate::calendar::SIM_SECONDS_PER_HOUR, attribute_bonus: aura.amount });
+    }
+
+    //每层攻击力按倍率连乘，与已有的护甲、天气分别计算。
+    pub(crate) fn weakened_power(&self) -> f32 {
+        self.active.iter().find(|b| matches!(b.kind, BuffKind::Weakening(_)))
+            .map_or(1.0, |b| b.attribute_bonus.powi(b.stacks as i32))
+    }
+
+    //移动属性逐层相加后再交给陷阱、箭矢等速度倍率。
+    pub(crate) fn weakened_speed(&self, base: f32, jobs: &sh_assets::vanilla::jobs::JobCatalog) -> f32 {
+        self.active.iter().find_map(|b| match b.kind {
+            BuffKind::Weakening(id) => Some((base + jobs.weaknesses[&id].speed * b.stacks as f32).max(0.0)),
+            _ => None,
+        }).unwrap_or(base)
+    }
+
+    //属性、派工和外观按同一状态的到期时间恢复。
+    pub fn guest_effects<'a>(&'a self, resources: &'a ResourceCatalog)
+        -> impl Iterator<Item = (u16, u8, &'a sh_assets::encounters::GuestEffectKind)> + 'a {
+        self.active.iter().filter_map(|b| match b.kind {
+            BuffKind::Guest(id, variant) => Some((id, variant, &resources.encounters.guest_effects[id as usize].effect)),
+            _ => None,
+        })
+    }
+
+    //舞步间的散步只使用附近格，遇到战斗和急救照常让路。
+    pub(crate) fn dance_radius(&self, resources: &ResourceCatalog) -> Option<i32> {
+        self.guest_effects(resources).find_map(|(_, _, e)| match e {
+            sh_assets::encounters::GuestEffectKind::Dance { radius } => Some(i32::from(*radius)),
+            _ => None,
+        })
+    }
+
     //首次接触立即结算，反复接触只续期，不重置三分钟间隔。
     pub(crate) fn sand_pulse_due(&mut self, dt: f32) -> bool {
         if !self.has(BuffKind::Sandstorm) { return false; }
@@ -193,10 +286,29 @@ impl BuffSet {
         self.active.iter().filter(|b| !matches!(b.kind, BuffKind::ClericHealing(_)))
     }
 
+    //按实际获得的异味计算同情心，升级或转职不会改变已有状态的强度。
+    pub(crate) fn stench(&self) -> Option<bool> {
+        self.active.iter().find_map(|b| match b.kind {
+            BuffKind::Stenched => Some(false),
+            BuffKind::MinorStench => Some(true),
+            _ => None,
+        })
+    }
+
+    //屠宰累加同档异味的时长，轻微异味会排斥普通异味。
+    pub(crate) fn apply_stench(&mut self, improved: bool, resources: &ResourceCatalog, who: u32) {
+        if improved {
+            self.active.retain(|b| b.kind != BuffKind::Stenched);
+        } else if self.has(BuffKind::MinorStench) { return; }
+        let kind = if improved { BuffKind::MinorStench } else { BuffKind::Stenched };
+        let hours = resources.herding.shepherd(improved).stench_hours;
+        self.apply(kind, hours * crate::calendar::SIM_SECONDS_PER_HOUR, who);
+    }
+
     //同一效果续期，来自不同增益定义的属性分别结算。
     pub fn apply(&mut self, kind: BuffKind, duration_secs: f32, source_id: u32) {
         if let Some(ex) = self.active.iter_mut().find(|b| b.kind == kind) {
-            if kind == BuffKind::Stenched {
+            if matches!(kind, BuffKind::Stenched | BuffKind::MinorStench) {
                 ex.remaining_secs += duration_secs;
             } else {
                 ex.remaining_secs = ex.remaining_secs.max(duration_secs);

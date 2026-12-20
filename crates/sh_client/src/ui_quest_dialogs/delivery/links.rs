@@ -15,7 +15,7 @@ pub(super) fn hint(kind: &Need, met: bool) -> Option<&'static str> {
         Need::CraftedItem { .. } => "点击查看库存、已有工单或制作配方",
         Need::HappyCitizens { .. } | Need::TownMorale(_) => "点击查看幸福值最低的居民",
         Need::JobLevel(_, _) | Need::CombatJobLevel { .. } | Need::Citizens(_) => "点击查看本城居民与职业",
-        Need::FineItems(_) | Need::PreparedFood(_) | Need::Gold(_) => "点击查看城镇库存",
+        Need::FineItems(_) | Need::PreparedFood(_) | Need::StockGroup { .. } | Need::OneOf(_) | Need::Gold(_) => "点击查看城镇库存",
         Need::CompletedBuildings(_) => "点击打开建筑设计器",
         Need::PlacedFurniture { .. } => "点击打开家具库存",
         Need::NetWorth(_) | Need::TradeEarned(_) | Need::TradeSpent(_) => "点击查看城镇概览",
@@ -87,7 +87,7 @@ pub(super) fn follow(ctx: &Context, world: &GameWorld, owner: u8, kind: &Need, p
             panel(state, tool, actions, ManagementPanel::Citizens);
             if let Some(c) = focus { actions.focus_citizen(world, c.id); }
         }
-        Need::PreparedFood(_) | Need::FineItems(_) | Need::Gold(_) => {
+        Need::PreparedFood(_) | Need::StockGroup { .. } | Need::OneOf(_) | Need::FineItems(_) | Need::Gold(_) => {
             panel(state, tool, actions, ManagementPanel::Town);
             state.town_tab = 1;
             state.town_inv_filter = if matches!(kind, Need::PreparedFood(_)) { 3 } else { 0 };

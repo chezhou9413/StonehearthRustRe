@@ -209,7 +209,8 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
                     let def = world.resources.get(kind);
                     let seed = own && world.can_use_seed(player, kind);
                     let tonic = world.resources.tonics().find(kind).is_some();
-                    let usable = own && voxels == 0 && (seed || tonic || def.meta.furniture.is_some());
+                    let scroll = world.resources.encounters.scrolls.contains_key(&kind);
+                    let usable = own && voxels == 0 && (seed || scroll || tonic || def.meta.furniture.is_some());
                     let source = stock.source.filter(|_| usable);
                     let sense = if source.is_some() { Sense::click() } else { Sense::hover() };
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(63.0), Sense::hover());
@@ -235,6 +236,9 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
                             actions.player_commands.push(PlayerCommand::UseTownTonic {
                                 item_key: def.key.clone(), source: sh_sim::TonicSource::Stock(source),
                             });
+                            actions.clicked_ui = true;
+                        } else if scroll {
+                            actions.player_commands.push(PlayerCommand::UseRecipeScroll { item_key: def.key.clone(), source });
                             actions.clicked_ui = true;
                         } else if seed {
                             actions.player_commands.push(PlayerCommand::UseCropSeed { item_key: def.key.clone(), source });

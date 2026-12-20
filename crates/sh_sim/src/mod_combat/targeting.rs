@@ -16,6 +16,9 @@ impl GameWorld {
         let c = &self.citizens[i];
         let d = &self.resources.abilities.skills[slot];
         if c.job.alias(&self.resources) != d.job || c.job_level < d.min_level { return Err(abi::SKILL_ROLE); }
+        if !d.races.is_empty() && !d.races.iter().any(|&r| c.race == crate::CitizenRace::from(r)) {
+            return Err(abi::SKILL_ROLE);
+        }
         if !matches!(c.task, CitizenTask::Fight { .. } | CitizenTask::Idle)
             || c.hp <= 0.0 || c.is_incapacitated() || c.working_for.is_some() || c.promotion_order.is_some()
             || self.on_expedition(c) || self.campaigns.titan.snared(c.id) || c.carrying.is_some()
@@ -24,6 +27,13 @@ impl GameWorld {
         }
         if self.mod_state.battle.wait(c.id, slot, self.tick_count) > 0 { return Err(abi::SKILL_COOLDOWN); }
         if c.attack_cd > 0.0 || c.attack_recovery > 0.0 { return Err(abi::SKILL_RECOVERY); }
+        //协同技能在施术者脱离冷却后才检查本城是否已培养出对应的职业。
+        if let Some((job, level)) = &d.partner {
+            let partner = crate::JobId::by_alias(&self.resources, job).unwrap();
+            if !self.citizens.iter().any(|p| p.owner == c.owner && p.job_levels_history[partner.index()] >= *level) {
+                return Err(abi::SKILL_ROLE);
+            }
+        }
         if self.mod_state.battle.units.get(&Unit::citizen(c.id).key()).is_some_and(|row|
             row.statuses.keys().any(|&n| self.resources.abilities.statuses[n].silence)) {
             return Err(abi::SKILL_SILENCED);

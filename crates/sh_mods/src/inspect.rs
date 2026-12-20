@@ -2,7 +2,7 @@ mod components;
 mod battle;
 
 use std::{borrow::Cow, cell::OnceCell};
-use sh_assets::{defs::{ResourceDef, CropDef}, native::Point};
+use sh_assets::{defs::{ResourceDef, CropDef}, native::Point, vanilla::weather::exposure::Kind};
 use sh_mod_api::{SKILL_STATUS, SKILL_WAIT, STATUS_STACKS, STATUS_WAIT, AUTO_STATUS, AUTO_PRIORITY, AUTO_WAIT, COMP_HAS, COMP_GET, SELECT, SELECT_NTH, FIELD, CAN_WORK, WORK_STATUS, WORK_READY};
 use sh_sim::{Citizen, CitizenTask, GameWorld, JobId, crafting::ResolvedRecipe};
 
@@ -269,7 +269,21 @@ impl<'a> Inspector<'a> {
             Selected::Citizen(c) => match key {
                 "party" => c.party.map_or(-1, i64::from),
                 "gear_priority" => w.gear_priority(c, r.find(arg)?).into(),
+                "equipment_role" => c.gear.preference.into(),
+                "equipment_role_count" => w.job_definition(c.owner, c.job).map_or(0, |job| job.equipment_roles.len() as i64),
+                "gear_value" => w.gear_score(c, r.find(arg)?)?.round() as i64,
                 "gear_upgrade" => w.can_upgrade_gear(c, r.find(arg)?).into(),
+                "cold_resist" => w.climate_protection(c).0.into(),
+                "heat_resist" => w.climate_protection(c).1.into(),
+                "exposure" => c.exposure_rank().into(),
+                "exposure_stacks" => c.exposure_stacks().into(),
+                "cold_wound" => c.cold_wound_stacks().into(),
+                "heatstroke" => (c.exposure_kind() == Some(Kind::Heatstroke)).into(),
+                "water_exposure" => (c.exposure_kind() == Some(Kind::Water)).into(),
+                "soaked" => c.weather_effects().any(|m| m.kind == Kind::Soaked).into(),
+                "hail" => c.weather_effects().any(|m| m.kind == Kind::Hail).into(),
+                "whiteout" => c.weather_effects().any(|m| m.kind == Kind::Whiteout).into(),
+                "heatstroke_resist" => w.heatstroke_protected(c).into(),
                 "need_level" | "need_max" | "need_threshold" | "need_critical" => {
                     if c.race == sh_sim::CitizenRace::Construct { return None; }
                     let (slot, def) = r.needs.iter().enumerate().find(|(_, d)| d.id == arg)?;
@@ -282,6 +296,8 @@ impl<'a> Inspector<'a> {
                 }
                 "id" => c.id.into(), "owner" => c.owner.into(), "job" => c.job.index() as i64,
                 "level" => c.job_level.into(), "xp" => c.job_xp.floor() as i64,
+                "fish_trap_count" => w.fish_trap_slots(c.owner).0 as i64,
+                "fish_trap_limit" => w.fish_trap_slots(c.owner).1 as i64,
                 "xp_next" => c.xp_to_next_level(r).into(), "can_level" => w.job_can_level(c).into(),
                 "highest_level" => c.highest_level_for(JobId::by_alias(r, arg)?).into(),
                 "mind" => c.mind.into(), "body" => c.body.into(), "spirit" => c.spirit.into(),
@@ -314,6 +330,9 @@ impl<'a> Inspector<'a> {
                 _ => return None,
             },
             Selected::Hostile(m) => match key {
+                "exposure" => m.climate_modifiers().map_or(0, |e| e.rank.into()),
+                "soaked" => m.climate_modifiers().is_some_and(|e| e.kind == Kind::Soaked).into(),
+                "attack" => w.hostile_power(m).round() as i64,
                 "id" => m.id.into(), "hp" => m.hp.ceil() as i64, "max_hp" => m.max_hp.ceil() as i64,
                 "armor" => m.armor.round() as i64, "x" => m.pos[0].floor() as i64,
                 "y" => m.pos[1].floor() as i64, "z" => m.pos[2].floor() as i64, _ => return None,
@@ -351,6 +370,10 @@ impl<'a> Inspector<'a> {
             Selected::Crop(d) => match key {
                 "index" => d.id.0.into(), "min_level" => d.level_requirement.into(),
                 "stages" => d.stage_qb_paths.len() as i64,
+                "mature_variants" => 1 + d.mature_models.len() as i64,
+                "pollinatable" => d.pollinatable.into(),
+                "giant_level" => d.giant.as_ref()?.level.into(),
+                "giant_chance_ppm" => (d.giant.as_ref()?.chance * 1_000_000.0).round() as i64,
                 _ => return None,
             },
             Selected::Species(k) => match key {
@@ -358,20 +381,33 @@ impl<'a> Inspector<'a> {
                 "spawn" => k.habitat(w).spawn.into(), "breeding" => k.habitat(w).breeding.into(),
                 "yield" => k.habitat(w).production.into(),
                 "renewal_hours" => k.habitat(w).renewable?.1.into(),
+                "renewal_min_minutes" => (k.renewal_hours(w)?[0] * 60.0).round() as i64,
+                "renewal_max_minutes" => (k.renewal_hours(w)?[1] * 60.0).round() as i64,
+                "collect_node" => k.pasture_definition(r).products.as_ref().is_some_and(|p| p.collect_node).into(),
                 "minimum" => k.pasture_definition(r).min_population.into(),
+                "maximum" => k.pasture_definition(r).max_population?.into(),
+                "min_level" => k.pasture_definition(r).level_requirement.into(),
+                "can_introduce" => k.can_introduce(w, self.owner).into(),
                 _ => return None,
             },
             Selected::Pasture(p) => match key {
                 "id" => p.id.into(), "owner" => p.owner.into(),
                 "x" => p.center.x.into(), "y" => p.center.y.into(), "z" => p.center.z.into(),
                 "max" => p.max_animals.into(), "feed" => p.feed_portions().into(),
-                "count" | "hungry" | "young" => w.livestock.iter().filter(|a| a.pasture_id == p.id && match key {
-                    "hungry" => a.hungry(r), "young" => a.growth_left > 0.0, _ => true,
+                "count" | "hungry" | "young" | "cared_for" | "improved_care" => w.livestock.iter().filter(|a| a.pasture_id == p.id && match key {
+                    "hungry" => a.hungry(r),
+                    "young" => a.growth_left > 0.0,
+                    "cared_for" => a.care_hours > 0.0,
+                    "improved_care" => a.improved_care,
+                    _ => true,
                 }).count() as i64,
                 _ => return None,
             },
             Selected::Farm(f) => match key {
                 "id" => f.id.into(), "owner" => f.owner.into(),
+                "harvest_enabled" => (!f.harvest_disabled).into(),
+                "fertilized" => w.farm_plots.iter().filter(|p| p.zone_id == f.id && p.fertilizer.is_some()).count() as i64,
+                "can_toggle_harvest" => f.can_toggle_harvest(w).into(),
                 "x" => f.origin_xz.x.into(), "y" => f.y.into(), "z" => f.origin_xz.y.into(),
                 "width" => f.size_xz.x.into(), "depth" => f.size_xz.y.into(),
                 "flooded" => f.water.flooded.into(),
@@ -381,7 +417,25 @@ impl<'a> Inspector<'a> {
                 _ => return None,
             },
             Selected::Station(f) => match key {
+                "planter" => w.crops.planters.as_ref().is_some_and(|d| d.pots.contains_key(&f.uri)).into(),
+                "planter_selected" => {
+                    let defs = w.crops.planters.as_ref()?;
+                    f.planter.as_ref()?.selected.is_some_and(|i| defs.crops[i].key == arg).into()
+                }
+                "planter_stage" => f.planter.as_ref()?.plant.as_ref().map_or(0, |p| p.stage as i64 + 1),
+                "planter_quality" => (f.planter.as_ref()?.plant.as_ref()?.quality * 1000.0).round() as i64,
+                "planter_stored" => f.planter.as_ref()?.stored.len() as i64,
+                "pollination_score" => f.pollination?.score.into(),
+                "pollination_targets" => f.pollination?.available?.into(),
+                "pollination_range" => w.crops.pollinators.get(&f.uri)?.range.into(),
+                "pollination_active" => (w.crops.pollinators.get(&f.uri)?.active[w.season as usize]
+                    && !w.terrain.is_sheltered(f.cell.x, f.cell.y + 3, f.cell.z)).into(),
                 "water_mode" => f.water_device.mode.into(),
+                "pipe_length" => f.water_device.length.into(),
+                "pipe_direction" => f.water_device.direction.into(),
+                "water_stored" => f.water_device.stored.into(),
+                "pipe_limit" => r.water.pipes.get(&r.find(&f.uri)?)?.max_length.into(),
+                "water_capacity" => r.water.pipes.get(&r.find(&f.uri)?)?.capacity.into(),
                 "water_moved" => f.water_device.moved.into(),
                 "water_device" => match r.water.devices.get(&r.find(&f.uri)?).map(|d| d.1) {
                     None => 0, Some(sh_assets::water::Device::Pump { .. }) => 1,
@@ -492,6 +546,7 @@ impl<'a> Inspector<'a> {
 
     //静态字段直接借用目录中的字符串，只有居民状态需要生成显示文字。
     pub fn text(&self, key: &str) -> Option<Cow<'_, str>> {
+        if key == "kingdom" { return self.world.kingdom_id(self.owner).map(Cow::Borrowed); }
         if key == "biome" {
             return Some(Cow::Borrowed(&self.world.resources.biomes[self.world.biome.slot as usize].id));
         }
@@ -509,6 +564,11 @@ impl<'a> Inspector<'a> {
             Selected::Party(party) => match key { "name" => &w.town(self.owner).parties[party].name, _ => return None },
             Selected::Citizen(c) => match key {
                 "name" => &c.name, "job" => c.job.alias(r),
+                field if field.starts_with("equipment_role/") || field.starts_with("equipment_role_label/") => {
+                    let (key, index) = field.split_once('/')?;
+                    let role = w.job_definition(c.owner, c.job)?.equipment_roles.get(index.parse::<usize>().ok()?)?;
+                    if key == "equipment_role" { &role.key } else { &role.label }
+                }
                 "mainhand" => match c.gear.slot(sh_sim::GearSlot::MainHand) {
                     Some(item) => &r.get(item.resource).display_name,
                     None => w.issued_gear(c, sh_sim::GearSlot::MainHand)?.display_name.as_deref()?,
@@ -567,6 +627,9 @@ impl<'a> Inspector<'a> {
             },
             Selected::Farm(f) => match key {
                 "name" => &f.name,
+                "layout" if f.underground => "underfarm",
+                "layout" if w.crops.layouts.is_empty() => "farm",
+                "layout" => &w.crops.layouts.get(f.layout as usize)?.key,
                 "crop" => &w.crops.get(f.crop?).uri,
                 _ => return None,
             },

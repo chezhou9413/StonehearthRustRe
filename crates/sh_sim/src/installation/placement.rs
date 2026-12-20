@@ -38,6 +38,7 @@ impl PlacedFurniture {
 
     //待安装蓝图和不阻挡行走的摆件也占用对应的地形格。
     pub(crate) fn covers_cell(&self, catalog: &ResourceCatalog, p: IVec3) -> bool {
+        if self.extension_covers(catalog, p) { return true; }
         let Some(spec) = self.shape(catalog) else { return self.cell == p; };
         let d = p - self.cell;
         spec.rotated_regions(degrees(self.yaw)).any(|(lo, hi)| d.cmpge(lo).all() && d.cmplt(hi).all())
@@ -48,6 +49,10 @@ impl PlacedFurniture {
         if let Some(spec) = self.shape(catalog).filter(|s| s.door.is_some()) {
             for d in spec.fixture_cells(degrees(self.yaw)) {
                 terrain.door_cell(self.cell + d, self.id, self.owner, self.locked, present);
+                if let Some(closed) = self.gate_closed {
+                    if closed && present { terrain.pasture_barriers.insert(self.cell + d); }
+                    else { terrain.pasture_barriers.remove(&(self.cell + d)); }
+                }
             }
         }
     }
@@ -55,6 +60,8 @@ impl PlacedFurniture {
     //安装和拆除按相同顺序登记所有碰撞盒。读档重建导航也使用这组形状。
     pub(crate) fn sync_occupancy(&self, terrain: &mut VoxelWorld, catalog: &ResourceCatalog, present: bool) {
         if !self.built { return; }
+        self.sync_extensions(terrain, catalog, present);
+        self.sync_barrier(terrain, catalog, present);
         let spec = self.shape(catalog);
         if let Some(s) = spec && let Some(frame) = s.window_frame(self.cell, degrees(self.yaw)) {
             for d in s.fixture_cells(degrees(self.yaw)) {
@@ -115,6 +122,10 @@ impl GameWorld {
     pub fn bed_change_problem(&self, owner: u8, f: &PlacedFurniture) -> Option<&'static str> {
         if f.owner != owner || !f.is_bed { return Some("只能分配本城的床位"); }
         if !f.built { return Some("安装完成后才能分配床位"); }
+        if f.priority_care && self.resources.find(&f.uri).is_some_and(|kind|
+            self.resources.get(kind).meta.furniture.as_ref().is_some_and(|spec| spec.priority_care)) {
+            return Some("这张护理床专供伤病居民使用");
+        }
         if f.should_restock { return Some("正在收起，取消后才能分配床位"); }
         if self.dismantling_fixture(f) { return Some("房屋正在拆除"); }
         if self.fixture_relocating(f.id) { return Some("床正在搬迁，安装完成后才能重新分配"); }
@@ -146,19 +157,28 @@ impl GameWorld {
         if let Some(problem) = self.fixture_requirement_error(kind, cell, angle, |_| (false, false)) { return Some(problem); }
         let source = if let Some(id) = moving {
             let Some(f) = self.furniture.iter().find(|f| f.id == id && f.built) else { return Some("原家具已不在场上") };
-            if f.cell == cell && degrees(f.yaw) == angle { return Some("请移动位置或调整朝向"); }
+            if f.uri == self.resources.get(kind).uri && f.cell == cell && degrees(f.yaw) == angle {
+                return Some("请移动位置或调整朝向");
+            }
             if f.occupant_citizen.is_some() || self.traveler_has_bed(id) { return Some("家具正被使用"); }
+            if self.device_locked(f) { return Some("设备正在使用，暂时无法搬迁"); }
+            if self.nest_locked(id) { return Some("孵蛋台正在使用，暂时无法搬迁"); }
             if self.summoner_locked(id) { return Some("召唤进行中，暂时无法搬迁"); }
             if self.ceremony_monument(id) { return Some("晋升庆典进行中，请等纪念碑完成升级"); }
-            Some(f)
+            let Some(previous) = f.shape(&self.resources) else { return Some("找不到原家具占地") };
+            Some((f, previous))
         } else { None };
+        let floating = (self.resources.fixtures.rules.get(&kind).is_some_and(|rule| rule.floating_mm.is_some())
+            || self.resources.activities.aquatic.iter().any(|s| s.captive == self.resources.get(kind).uri))
+            && face.is_none_or(|n| n == IVec3::Y)
+            && (self.terrain.get(cell.x, cell.y, cell.z).is_water() || self.terrain.get(cell.x, cell.y - 1, cell.z).is_water());
         let supported = |n| face.is_none_or(|normal| normal == n)
             && spec.fixture_support(angle, n).all(|d| self.terrain.supports_fixture(cell + d, n, spec));
         if meta.terrain_shape.is_some() {
             //地标以中心地格为锚点，允许跨越坑洼，地下画刷不参与地面碰撞。
             if !spec.placeable_on_ground || face.is_some_and(|n| n != IVec3::Y)
                 || !self.terrain.get(cell.x, cell.y - 1, cell.z).is_solid() { return Some("请将地标中心对准实心地面"); }
-        } else if !(spec.placeable_on_ground && supported(IVec3::Y)
+        } else if !(floating || spec.placeable_on_ground && supported(IVec3::Y)
             || spec.placeable_on_walls && supported(wall_normal(angle))) {
             return Some(if spec.placeable_on_walls && (!spec.placeable_on_ground || face.is_some_and(|n| n.y == 0)) {
                 "请对准有足够支撑的墙面"
@@ -168,8 +188,8 @@ impl GameWorld {
         for d in spec.fixture_cells(angle) {
             let p = cell + d;
             if planting && self.is_plot_blocked_by_obstacle(p) { return Some("这里已有植株，请选择空地"); }
-            let blocked = if let Some(f) = source {
-                self.terrain.blocked_for_move(p, f.occupied_count(spec, p))
+            let blocked = if let Some((f, previous)) = source {
+                self.terrain.blocked_for_move(p, f.occupied_count(previous, p))
             } else { self.terrain.is_blocked(p.x, p.y, p.z) };
             if blocked { return Some("占地内有障碍，或空间不足"); }
         }

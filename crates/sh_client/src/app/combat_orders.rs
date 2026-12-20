@@ -1,4 +1,4 @@
-use super::{RunningState, dispatch_player_command, picking::pick_hostile};
+use super::{RunningState, dispatch_player_command};
 use crate::audio::SfxKind;
 use crate::ui::{SelectedTarget, ToolMode};
 use glam::Vec3;
@@ -17,19 +17,23 @@ impl RunningState {
     }
 
     //友军和队旗不挡瞄准射线，地形和敌营围墙仍会挡住后方的目标。
-    pub(super) fn aim_enemy(&self, assets: &AssetDatabase, origin: Vec3, dir: Vec3) -> Option<u32> {
+    pub(super) fn aim_attack(&self, assets: &AssetDatabase, origin: Vec3, dir: Vec3) -> Option<SelectedTarget> {
         let limit = self.hover_hit.map_or(self.camera.far, |hit| hit.distance);
-        let (id, distance) = pick_hostile(self, assets, origin, dir, limit)?;
-        if self.tool != ToolMode::PartyAttack
-            && self.pick_attack_surface(origin, dir, self.hover_hit).is_some_and(|hit| hit.distance < distance)
-        {
-            return None;
-        }
-        Some(id)
+        self.pick_attack_target(assets, origin, dir, limit).map(|(target, _)| target)
     }
 
     //点名目标失效时取消本次下令，避免把一次锁敌误发成向后方地面进攻。
     pub(super) fn issue_order(&mut self, party_idx: u8, citizen_id: Option<u32>, mode: ToolMode, target: Option<SelectedTarget>) {
+        if let (ToolMode::PartyAttack, Some(SelectedTarget::EnemyCampPiece(camp_id, part))) = (mode, target) {
+            let data = self.world.resources.vanilla.as_ref().expect("营地需要战役数据");
+            if !self.world.camp_scenery().any(|c| c.id == camp_id && c.attackable_piece(data, part)) {
+                self.audio.play_ui(SfxKind::UiCancel);
+                return;
+            }
+            let part = (!self.modifiers.shift_key()).then_some(part);
+            self.submit_order(party_idx, citizen_id, PlayerCommand::AttackCamp { party_idx, citizen_id, camp_id, part });
+            return;
+        }
         let entity = match (mode, target) {
             (ToolMode::PartyAttack, Some(SelectedTarget::Hostile(id))) => {
                 let Some(enemy) = self.world.hostiles.iter().find(|m| m.id == id && self.world.can_target_enemy(m)) else {
@@ -50,9 +54,14 @@ impl RunningState {
             ToolMode::PartyMove => 4,
             _ => unreachable!(),
         };
-        dispatch_player_command(self, PlayerCommand::SetPartyOrder {
+        self.submit_order(party_idx, citizen_id, PlayerCommand::SetPartyOrder {
             party_idx, citizen_id, order_kind, target_pos, target_id: entity.map(|(id, _)| id),
         });
+    }
+
+    //下令后保留施令者，继续右键可以直接切换目标。
+    fn submit_order(&mut self, party_idx: u8, citizen_id: Option<u32>, command: PlayerCommand) {
+        dispatch_player_command(self, command);
         self.selected = Some(citizen_id.map(SelectedTarget::Citizen).unwrap_or(SelectedTarget::Party(party_idx)));
         self.ui_state.ordering_citizen = None;
         self.tool = ToolMode::Select;

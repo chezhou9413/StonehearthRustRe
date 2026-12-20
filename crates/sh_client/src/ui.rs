@@ -111,9 +111,11 @@ pub(crate) mod ownership;
 pub enum SelectedTarget {
     Citizen(u32),
     Hostile(u32),
+    EnemyCampPiece(u32, usize),
     WildCritter(u32),
     Livestock(u32),
     Traveler(u32),
+    Visitor(u32),
     StandaloneLadder(u32),
     HarvestNode(u32),
     StockpileZone(u32),
@@ -182,6 +184,8 @@ pub struct UiState {
     pub promotion_stamp_anim: Option<(u32, JobId, f64)>,
     pub show_clock_popup: bool,
     pub mine_custom_depth: i32,
+    pub farm_layout: u8,
+    pub farm_rotated: bool,
     pub show_mods_panel: bool,
     pub show_settings_panel: bool,
     pub show_esc_menu: bool,
@@ -350,6 +354,8 @@ impl Default for UiState {
             promotion_stamp_anim: None,
             show_clock_popup: false,
             mine_custom_depth: 1,
+            farm_layout: 0,
+            farm_rotated: false,
             show_mods_panel: false,
             show_settings_panel: false,
             show_esc_menu: false,
@@ -720,6 +726,9 @@ pub fn build_ui(
         ui_state.bed_picker_open_for = None;
     }
     if !designing && !ui_state.show_esc_menu && !ui_state.show_settings_panel {
+        if *tool == ToolMode::Farm && !world.crops.layouts.is_empty() {
+            crate::ui_farm::layout_picker(ctx, world, ui_state, &mut actions);
+        }
         let mut map = ctx.screen_rect();
         if ui_state.show_furniture_panel {
             let left = ctx.available_rect().left() + crate::ui_build::PLACEMENT_WIDTH + 20.0;
@@ -774,6 +783,7 @@ pub fn build_ui(
 
     draw_furniture_catalog_window(ctx, tex, assets, world, local_player_id, ui_state, tool, &mut actions);
     draw_original_town_window(ctx, tex, assets, world, ui_state, local_player_id, &mut actions);
+    crate::ui_hud::tonics::choose_appearance(ctx, world, local_player_id, &mut actions);
     draw_original_citizens_window(ctx, tex, assets, world, local_player_id, selected, ui_state, &mut actions);
     draw_original_workshop_window(ctx, tex, assets, world, ui_state, local_player_id, tool, &mut actions);
     draw_original_multiplayer_menu(ctx, tex, assets, world, ui_state, local_player_id, host_listening_port, &mut actions);
@@ -790,8 +800,13 @@ pub fn build_ui(
     }
     draw_citizen_character_sheet(ctx, tex, assets, world, ui_state, tool, &mut actions);
     crate::ui_character_sheet::pet::draw(ctx, tex, assets, world, selected, ui_state, &mut actions);
+    if settings.reduced_notifications {
+        ui_state.notifications.silence_routine(world, local_player_id, &mut actions);
+    }
     draw_original_bulletins_and_dialogs(ctx, tex, assets, world, ui_state, local_player_id, tool, notices.as_mut(), &mut actions);
-    draw_mod_toasts(ctx, tex, assets, scripts, ui_state, tool, notices.as_mut(), &mut actions);
+    if !settings.reduced_notifications {
+        draw_mod_toasts(ctx, tex, assets, scripts, ui_state, tool, notices.as_mut(), &mut actions);
+    }
     if actions.select_reembark && !ui_state.crew_picker.open {
         ui_state.reembark_feedback = None;
         ui_state.crew_picker.begin();

@@ -29,10 +29,18 @@ pub(super) struct Pending {
 enum Command {
     Merchant(String, u32),
     Delivery(String),
+    Crop(String),
+    Encounter(String, [i32; 3], Option<String>),
     Need(u32, usize, i64),
     GearPriority(u32, ResourceId, i16),
+    EquipmentRole(u32, u8),
     PatrolRoute(usize, sh_sim::PatrolRoute),
+    FishTrap(u32, String, String),
+    Festival(String),
+    Title(u32, String, u32),
     WaterDevice(String, u32, i8),
+    WaterPipe(String, u32, u8, u8),
+    Planter(u32, Option<usize>),
     FixtureState(u32, Option<u16>),
     Pasture(u32, u16),
     FarmModifier(String, u32, u16),
@@ -82,6 +90,7 @@ impl<'a> Host<'a> {
                 w.delivery_completed(self.owner, arg).into(),
             "can_start_delivery" => w.can_start_delivery(self.owner, arg).into(),
             "can_invite" => w.plan_merchant(self.owner, arg, 0).is_some().into(),
+            "can_invite_festival" => w.can_invite_festival(self.owner, arg).into(),
             "biome" => i64::from(w.biome.slot),
             "is_biome" => i64::from(w.resources.biomes[w.biome.slot as usize].id == arg),
             "ticks_per_second" => sh_sim::calendar::FIXED_TICK_DT.recip().round() as i64,
@@ -96,6 +105,9 @@ impl<'a> Host<'a> {
             "work_count" => w.resources.native.hooks(sh_assets::native::Point::Work).len() as i64,
             "stock" => self.available(w.resources.find(arg)?).into(),
             "can_learn" => w.can_learn_mod_recipe(self.owner, arg).into(),
+            "crop_known" if w.crops.find(arg).is_some() => w.crop_known(self.owner, arg).into(),
+            "encounter_registered" => w.resources.creatures.spawns.contains_key(arg).into(),
+            "trade_reputation" => w.trade_reputation(self.owner, arg)?.into(),
             "alert" => w.town(self.owner).town_alert.into(),
             "citizens" => w.citizens.len() as i64,
             "farms" => w.farm_zones.len() as i64,
@@ -175,7 +187,7 @@ impl<'a> Host<'a> {
                     && p.animal_kind.is_none()) else { return Some(0) };
                 let Some(index) = w.resources.habitats.species.iter().position(|s| s == a) else { return Some(0) };
                 let kind = sh_sim::LivestockKind::from_u8(index as u8);
-                if !kind.habitat(w).pasture || p.capacity_for(&w.resources, kind).is_none()
+                if !kind.can_introduce(w, self.owner)
                     || self.commands.queue.iter().any(|c| matches!(c, Command::Pasture(id, _) if *id == p.id)) {
                     return Some(0);
                 }
@@ -186,6 +198,27 @@ impl<'a> Host<'a> {
                 let id = n.try_into().ok()?;
                 let Some(state) = self.world.fixture_state(self.owner, self.ns, id, a) else { return Some(0) };
                 Command::FixtureState(id, state)
+            }
+            PLANTER_SELECT if b.is_empty() => {
+                let id = u32::try_from(n).ok()?;
+                let Some(f) = self.world.furniture.iter().find(|f| f.id == id && f.owner == self.owner
+                    && f.built && !f.should_restock && f.uri.split_once(':').is_some_and(|(ns, _)| ns == self.ns))
+                    else { return Some(0) };
+                let Some(defs) = &self.world.crops.planters else { return Some(0) };
+                let Some(pot) = defs.pots.get(&f.uri) else { return Some(0) };
+                let choice = pot.choices.iter().copied().find(|&i| defs.crops[i].key == a);
+                if choice.is_none() && (!a.is_empty() || !pot.clear)
+                    || self.commands.queue.iter().any(|c| matches!(c, Command::Planter(other, _) if *other == id)) {
+                    return Some(0);
+                }
+                Command::Planter(id, choice)
+            }
+            WATER_PIPE => {
+                let id = a.parse().ok()?;
+                let direction = b.parse().ok()?;
+                let length = u8::try_from(n).ok()?;
+                if !self.world.can_set_water_pipe(self.owner, self.ns, id, direction, length) { return Some(0); }
+                Command::WaterPipe(self.ns.into(), id, direction, length)
             }
             WATER_DEVICE => {
                 let id = a.parse().ok()?;
@@ -264,10 +297,36 @@ impl<'a> Host<'a> {
                 }
                 Command::GearPriority(citizen.id, item, n.try_into().ok()?)
             }
+            SET_EQUIPMENT_ROLE if b.is_empty() && n == 0 => {
+                let citizen = self.view.citizen()?;
+                if citizen.race == sh_sim::CitizenRace::Construct { return Some(0); }
+                let job = self.world.job_definition(self.owner, citizen.job)?;
+                let Some(index) = job.equipment_roles.iter().position(|role| role.key == a) else { return Some(0) };
+                Command::EquipmentRole(citizen.id, index as u8)
+            }
             PATROL_ROUTE => {
                 let party = usize::try_from(n).ok()?;
                 let Some(route) = self.world.parse_patrol_route(self.owner, party, a) else { return Some(0); };
                 Command::PatrolRoute(party, route)
+            }
+            FISH_TRAP_PLACE if b.split_once(':').is_some_and(|(ns, _)| ns == self.ns) => {
+                let actor = u32::try_from(n).ok()?;
+                if self.commands.queue.iter().any(|c| matches!(c, Command::FishTrap(..)))
+                    || self.world.fish_trap_site(self.owner, actor, b, a).is_none() { return Some(0); }
+                Command::FishTrap(actor, b.into(), a.into())
+            }
+            FESTIVAL_INVITE if b.is_empty() && n == 0 => {
+                if !a.split_once(':').is_some_and(|(ns, _)| ns == self.ns)
+                    || self.commands.queue.iter().any(|c| matches!(c, Command::Festival(id) if id == a))
+                    || !self.world.can_invite_festival(self.owner, a) { return Some(0); }
+                Command::Festival(a.into())
+            }
+            TITLE_CREDIT if n > 0 => {
+                let c = self.view.citizen()?;
+                if c.owner != self.owner || c.golem.is_some() || !self.world.resources.titles.population.contains_key(a) {
+                    return Some(0);
+                }
+                Command::Title(c.id, a.into(), n.try_into().ok()?)
             }
             AWARD_XP if n > 0 => {
                 let citizen = self.view.citizen()?;
@@ -300,6 +359,19 @@ impl<'a> Host<'a> {
                 let pending = self.commands.queue.iter().filter(|c| matches!(c, Command::Craft(j, ..) if *j == job)).count();
                 if !self.world.can_queue_mod_craft(self.owner, job, b, count, pending) { return Some(0); }
                 Command::Craft(job, b.into(), count)
+            }
+            SPAWN_ENCOUNTER => {
+                if self.commands.queue.iter().any(|cmd| matches!(cmd, Command::Encounter(..))) { return Some(0); }
+                let actor = if n == 0 { self.actor } else { u32::try_from(n).ok()? };
+                let Some(citizen) = self.world.citizens.iter().find(|c| c.owner == self.owner && c.id == actor) else { return Some(0) };
+                let Some(cell) = self.world.encounter_site(self.owner, citizen.cell_pos(), a) else { return Some(0) };
+                Command::Encounter(a.to_owned(), cell.to_array(), (!b.is_empty()).then(|| b.to_owned()))
+            }
+            UNLOCK_CROP => {
+                self.world.crops.find(a)?;
+                if self.world.crop_known(self.owner, a)
+                    || self.commands.queue.iter().any(|c| matches!(c, Command::Crop(id) if id == a)) { return Some(0); }
+                Command::Crop(a.into())
             }
             UNLOCK_RECIPE => {
                 if !self.world.can_learn_mod_recipe(self.owner, a)
@@ -352,7 +424,7 @@ pub(super) unsafe extern "C" fn request(ctx: *mut std::ffi::c_void, op: u32, a: 
     let (Some(a), Some(b)) = (unsafe { a.read() }, unsafe { b.read() }) else { return INVALID };
     let result = host.handle(op, a, b, n);
     //任意一项支付或玩法操作未获批准，整组奖励、扣款和状态写入同时撤销。
-    if matches!(op, GEAR_PRIORITY | PATROL_ROUTE | FIXTURE_STATE | NEED_ADD | WATER_DEVICE | FARM_MODIFIER | COMBAT_FOCUS | WORK_GOTO | WORK_MOVE | WORK_ABORT | CAST_SKILL | STATUS_APPLY | STATUS_REMOVE | COMP_ATTACH | COMP_REMOVE | COMP_SET | COMP_ADD | COMP_TEXT | TAKE | WORK_PRODUCT | CHANGE_GOLD | AWARD_XP | START_WORK | CANCEL_WORK | ENQUEUE_CRAFT | UNLOCK_RECIPE)
+    if matches!(op, GEAR_PRIORITY | SET_EQUIPMENT_ROLE | FISH_TRAP_PLACE | TITLE_CREDIT | FESTIVAL_INVITE | PATROL_ROUTE | FIXTURE_STATE | NEED_ADD | WATER_DEVICE | WATER_PIPE | PLANTER_SELECT | FARM_MODIFIER | COMBAT_FOCUS | WORK_GOTO | WORK_MOVE | WORK_ABORT | CAST_SKILL | STATUS_APPLY | STATUS_REMOVE | COMP_ATTACH | COMP_REMOVE | COMP_SET | COMP_ADD | COMP_TEXT | TAKE | WORK_PRODUCT | CHANGE_GOLD | AWARD_XP | START_WORK | CANCEL_WORK | ENQUEUE_CRAFT | UNLOCK_RECIPE | UNLOCK_CROP | SPAWN_ENCOUNTER)
         && result != Some(1) { host.commands.rejected = true; }
     result.unwrap_or_else(|| {
         log::error!("[{}] 无效原生命令 {op}，参数 {a}", host.ns);
@@ -405,6 +477,10 @@ impl Pending {
         for cmd in self.queue {
             match cmd {
                 Command::WaterDevice(ns, id, mode) => w.set_water_device(owner, &ns, id, mode),
+                Command::WaterPipe(ns, id, axis, len) => w.set_water_pipe(owner, &ns, id, axis, len),
+                Command::Planter(id, choice) => {
+                    w.configure_planter(owner, id, sh_sim::planters::PlanterOrder::Select(choice));
+                }
                 Command::FixtureState(id, state) => w.set_fixture_state(owner, id, state),
                 Command::Pasture(zone_id, sub_opt) => w.apply_player_command(owner, PlayerCommand::SetZoneConfig {
                     zone_kind: 2, zone_id, sub_opt, mask: 0, crop_key: None, delete: false,
@@ -425,6 +501,8 @@ impl Pending {
                         log::warn!("商人 {key} 的来访条件已经改变，未创建会话");
                     }
                 }
+                Command::Crop(key) => { w.unlock_crop_for(owner, &key); }
+                Command::Encounter(entity, cell, title) => w.spawn_encounter(owner, cell.into(), &entity, title.as_deref()),
                 Command::Delivery(key) => {
                     if w.start_mod_delivery(owner, &key).is_none() {
                         log::warn!("委托 {key} 的接取条件已经改变，未创建委托");
@@ -439,7 +517,17 @@ impl Pending {
                 Command::Experience(id, amount) => w.mod_experience(owner, id, amount),
                 Command::Need(id, slot, delta) => w.change_mod_need(owner, id, slot, delta),
                 Command::GearPriority(id, item, value) => w.set_gear_priority(owner, id, item, value),
+                Command::EquipmentRole(id, role) => w.set_equipment_role(owner, id, role),
                 Command::PatrolRoute(party, route) => w.set_patrol_route(owner, party, route),
+                Command::FishTrap(actor, key, point) => {
+                    if !w.place_fish_trap(owner, actor, key, &point) { return false; }
+                }
+                Command::Festival(key) => {
+                    if !w.invite_festival(owner, &key) { return false; }
+                }
+                Command::Title(actor, stat, amount) => {
+                    if !w.credit_title(owner, actor, &stat, amount) { return false; }
+                }
                 Command::Work(id, slot, cancel, station) => w.set_mod_work(owner, id, slot, cancel, station),
                 Command::Craft(job, recipe_id, count) => w.apply_player_command(owner, PlayerCommand::EnqueueCraft {
                     job_idx: job.index(), recipe_id, count, maintain: false,

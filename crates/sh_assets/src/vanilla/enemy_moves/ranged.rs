@@ -4,7 +4,7 @@ use serde_json::Value;
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::rig::FRAMES_PER_SECOND;
-use crate::vanilla::jobs::{FlightSpec, JobClip};
+use crate::vanilla::jobs::{FlightSpec, JobClip, ProjectileKind, action_id};
 use crate::vfs::ModVfs;
 
 //腐化居民的两个效果共享施法剪辑，音轨和手部特效仍按各自动作选择。
@@ -29,6 +29,7 @@ pub struct EnemyShot {
 #[derive(Debug, Clone, Serialize)]
 pub struct EnemyRanged {
     pub flight: FlightSpec,
+    pub projectile: Option<String>,
     pub range: f32,
     pub damage: f32,
     pub actions: Vec<EnemyShot>,
@@ -71,7 +72,18 @@ impl EnemyRanged {
         let range = number(&weapon["range"])?;
         let damage = number(&weapon["base_ranged_damage"])?;
         if range <= 0.0 || actions.is_empty() { return Err(invalid()); }
-        Ok(Some(Self { flight: FlightSpec::read(doc, uri)?, range, damage, actions }))
+        let projectile = data["sh_core:ranged_attack"]["projectile"].as_str()
+            .or_else(|| weapon["projectile_uri"].as_str()).filter(|uri| ProjectileKind::builtin(uri).is_none());
+        let flight = if let Some(key) = projectile {
+            let entity = registry.load_merged_json(vfs, key)?;
+            if !entity["components"]["stonehearth:projectile"].is_object() {
+                return Err(AssetError::Definition(format!("{uri} 指向的 {key} 不是飞行实体")));
+            }
+            FlightSpec::with_kind(weapon, uri, ProjectileKind::Enemy(action_id(key)))?
+        } else {
+            FlightSpec::read(doc, uri)?
+        };
+        Ok(Some(Self { flight, projectile: projectile.map(str::to_owned), range, damage, actions }))
     }
 
     //同级效果按动作序号轮换，加载存档后仍能找回本次起手时的动作。

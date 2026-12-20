@@ -44,6 +44,8 @@ pub(super) struct Door {
     index: Option<usize>,
     kind: ResourceId,
     radius: f32,
+    allow_larger: bool,
+    allow_critters: bool,
     yaw: f32,
     pos: Vec3,
     hold_until: f32,
@@ -170,7 +172,8 @@ impl Doors {
                 Some(d) if d.kind == kind && d.pos == pos && d.yaw.to_bits() == yaw.to_bits() => d,
                 previous => {
                     if previous.is_some() { audio.stop_door(id); }
-                    Door { index, kind, radius: spec.radius, yaw, pos, hold_until: 0.0, action: None }
+                    Door { index, kind, radius: spec.radius, yaw, pos, hold_until: 0.0, action: None,
+                        allow_larger: spec.allow_larger, allow_critters: spec.allow_critters }
                 }
             };
             door.index = index;
@@ -283,6 +286,7 @@ impl Doors {
             self.push_span(prev, pos, raw_pos, 4.0, dt, allow_prev);
             self.next_actors.insert(t.id, PrevActor { pos, teleporting: false });
         }
+        let critters = self.actors.len();
         for a in world.wild_critters.iter().filter(|a| can_critter_open(a, world)) {
             let raw_pos = Vec3::from_array(a.pos);
             let pos = motion.sample(a.id, Pose::moving(a.pos, a.yaw, a.anim_time, a.moving)).pos;
@@ -292,6 +296,7 @@ impl Doors {
             self.push_span(prev, pos, raw_pos, max_speed, dt, allow_prev);
             self.next_actors.insert(a.id, PrevActor { pos, teleporting: false });
         }
+        let livestock = self.actors.len();
         for a in world.livestock.iter().filter(|a| !a.is_egg(&world.resources) && a.hp > 0) {
             let raw_pos = Vec3::from_array(a.pos);
             let pos = motion.sample(a.id, Pose::moving(a.pos, a.yaw, a.anim_time, a.moving)).pos;
@@ -299,6 +304,7 @@ impl Doors {
             self.push_span(prev, pos, raw_pos, 5.5, dt, allow_prev);
             self.next_actors.insert(a.id, PrevActor { pos, teleporting: false });
         }
+        let guests = self.actors.len();
         for (id, guest) in world.visiting_guests() {
             let pos = motion.sample(id, Pose::guest(&guest)).pos;
             let prev = self.prev_actors.get(&id).map(|p| p.pos);
@@ -328,11 +334,15 @@ impl Doors {
             let close_r2 = close_r * close_r;
             let query_r = if was_open { close_r } else { door.radius };
             self.grid.query_radius(door.pos, query_r, &mut self.nearby);
-            let mut in_open = false;
-            let mut in_close = false;
+            let gate = fixture.and_then(|f| f.gate_closed);
+            let mut in_open = gate == Some(false);
+            let mut in_close = in_open;
             let mut swept = false;
             let mut approaching = false;
             for &i in &self.nearby {
+                if (!door.allow_larger && (i < critters || i >= guests))
+                    || (!door.allow_critters && (critters..livestock).contains(&i))
+                    || (gate == Some(true) && (livestock..guests).contains(&i)) { continue; }
                 let span = self.actors[i];
                 let cur_d2 = span.cur.distance_squared(door.pos);
                 if cur_d2 <= open_r2 {

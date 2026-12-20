@@ -149,6 +149,8 @@ pub(super) fn show_tooltip(
             ui.label(crate::ui_hud::tonics::description(world.resources.tonics(), t));
             let hint = if def.meta.furniture.is_some() { "点击放置，按住 Shift 点击使用一瓶" } else { "点击使用一瓶" };
             ui.colored_label(Color32::GOLD, hint);
+        } else if world.resources.encounters.scrolls.contains_key(&kind) {
+            ui.colored_label(Color32::GOLD, "点击研读一张卷轴");
         } else {
             ui.colored_label(Color32::GOLD, if seed { "点击使用种子" } else { "点击放置" });
         }

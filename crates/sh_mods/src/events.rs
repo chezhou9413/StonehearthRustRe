@@ -42,7 +42,8 @@ impl ModRuntime {
         let slow = !self.native.hooks(Point::SlowTick).is_empty();
         let planners = !self.native.hooks(Point::WorkPlanner).is_empty();
         let combat = !self.native.hooks(Point::CombatPlanner).is_empty();
-        let notices = [Point::SkillCast, Point::CombatHit, Point::StatusChanged, Point::NeedChanged, Point::CraftBatchCompleted].into_iter()
+        let notices = [Point::SkillCast, Point::CombatHit, Point::StatusChanged, Point::NeedChanged,
+            Point::CraftBatchCompleted, Point::PlanterTended].into_iter()
             .any(|point| !self.native.hooks(point).is_empty());
         if !self.listens && !slow && !planners && !combat && !notices && self.native.hooks(Point::Story).is_empty()
             && world.mod_state.timers.is_empty() && world.mod_state.notices.is_empty()

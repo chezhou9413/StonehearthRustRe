@@ -33,7 +33,12 @@ impl ReturnTrade {
             }
             line
         };
-        (format_line(title), format_line(body))
+        if let Some((key, points)) = &self.campaign {
+            let campaign = &world.resources.encounters.trade_campaigns[key];
+            let name = resolve_text(&campaign.title);
+            let reputation = world.trade_reputation(owner, key).unwrap();
+            (format!("{name} · {}", format_line(title)), format!("{}\n商队声望 {reputation}，成交后 +{points}。", format_line(body)))
+        } else { (format_line(title), format_line(body)) }
     }
 
     //待回访的通知只有关闭入口，报价和交货分别需要一次确认。
@@ -46,6 +51,17 @@ impl ReturnTrade {
         };
         self.bulletin = world.push_bulletin(BulletinKind::TradeOffer, title, body, None, choices);
         world.bulletins[0].recipient = Some(owner);
+        if self.phase != Phase::Waiting {
+            let kingdom = world.player_kingdom(owner) as u8;
+            let resources = world.resources.clone();
+            let catalog = &resources.encounters;
+            let routes = self.campaign.as_ref().map_or(&catalog.return_routes,
+                |(key, _)| &catalog.trade_campaigns[key].routes);
+            if let Some(route) = routes.get(&kingdom)
+                && let Some(model) = &route.model && route.trades.iter().any(|t| t.template == self.key) {
+                world.arrive_return_trader(owner, self.bulletin, model);
+            }
+        }
     }
 
     //原地改动剩余时间，保留公告的已读状态。

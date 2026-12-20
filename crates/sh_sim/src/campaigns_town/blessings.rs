@@ -95,6 +95,9 @@ impl Citizen {
 impl GameWorld {
     //三国共用神明路线，只有北方联盟的勇武路线提供苍狼祝福。
     pub fn shrine_blessing(&self, owner: u8) -> Option<BuffKind> {
+        if let Some(shrine) = self.custom_shrine(owner) {
+            return (shrine.attributes != [0; 3]).then_some(BuffKind::DeityBlessing(shrine.attributes));
+        }
         match self.town(owner).town_progression.tier3_shrine {
             Some(0) => Some(BuffKind::DeityBlessing(self.resources.town_bonuses().deity.attributes)),
             Some(2) if self.player_kingdom(owner) == KingdomKind::NorthernAlliance =>

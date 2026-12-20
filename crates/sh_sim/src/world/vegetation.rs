@@ -26,7 +26,7 @@ impl GameWorld {
         plant: &LandmarkFlora, x: i32, z: i32) {
         let center_x = (x + WIDTH / 2).clamp(0, self.terrain.size_x() - 1);
         let center_z = (z + WIDTH / 2).clamp(0, self.terrain.size_z() - 1);
-        let center = self.terrain.surface_y(center_x, center_z).expect("植被中心位于地图内");
+        let Some(center) = self.terrain.surface_y(center_x, center_z) else { return };
         let terrain = match bp.terrain_kind_of(center) {
             TerrainKind::Plains => 0,
             TerrainKind::Foothills => 1,

@@ -3,6 +3,7 @@ use egui::{
     TextureHandle, TextureOptions, Vec2,
 };
 use sh_assets::AssetDatabase;
+use sh_assets::{map_options::MapSettings, i18n::t};
 use sh_assets::palette::{BiomeKind, Climate, Season};
 use sh_sim::{EmbarkConfig, WorldMapPreview};
 
@@ -30,11 +31,16 @@ const LOADING_TIPS: [&str; 4] = [
     "提供充足的食物，让居民安心生活。",
 ];
 
-// 缓存 3:2 选址大地图的实时预览纹理与评价器（种子、生态或季节变更时瞬时刷新）
+mod options;
+
+//种子、群系、季节或地图选项改变时才重新生成预览。
 pub struct SettlementMapCache {
     cached_seed: u32,
     cached_biome: Option<BiomeKind>,
     cached_season: Option<Season>,
+    cached_options: MapSettings,
+    draft: Option<MapSettings>,
+    error: Option<String>,
     preview: Option<WorldMapPreview>,
     texture: Option<TextureHandle>,
     pub seed_input: String,
@@ -48,6 +54,9 @@ impl Default for SettlementMapCache {
             hover_norm: None,
             cached_biome: None,
             cached_season: None,
+            cached_options: MapSettings::new(),
+            draft: None,
+            error: None,
             preview: None,
             texture: None,
             seed_input: "20261210".to_string(),
@@ -56,34 +65,39 @@ impl Default for SettlementMapCache {
 }
 
 impl SettlementMapCache {
-    pub fn ensure(
-        &mut self,
-        ctx: &Context,
-        assets: &AssetDatabase,
-        seed: u32,
-        biome: BiomeKind,
-        season: Season,
-    ) {
+    //失败信息随预览一起缓存，修改输入后才再次调用生成器。
+    fn ensure(&mut self, ctx: &Context, assets: &AssetDatabase, cfg: &EmbarkConfig) {
+        let (seed, biome, season) = (cfg.world_seed, cfg.biome, cfg.starting_season);
         if self.cached_seed == seed
             && self.cached_biome == Some(biome)
             && self.cached_season == Some(season)
-            && self.texture.is_some()
+            && self.cached_options == cfg.map_options
+            && (self.texture.is_some() || self.error.is_some())
         {
             return;
         }
         let palette = assets.palette(biome, season);
-        let prev = WorldMapPreview::generate(seed, biome, palette, &assets.vanilla);
-        let img = ColorImage::from_rgba_unmultiplied([prev.width, prev.height], &prev.rgba);
-        let tex = ctx.load_texture("embark_world_map_2d", img, TextureOptions::NEAREST);
-        if self.cached_seed != seed || self.cached_biome != Some(biome) {
+        if self.cached_seed != seed || self.cached_biome != Some(biome) || self.cached_options != cfg.map_options {
             self.hover_norm = None;
         }
         self.cached_seed = seed;
         self.cached_biome = Some(biome);
         self.cached_season = Some(season);
-        self.preview = Some(prev);
-        self.texture = Some(tex);
+        self.cached_options.clone_from(&cfg.map_options);
         self.seed_input = seed.to_string();
+        match WorldMapPreview::generate(cfg, palette, &assets.resources) {
+            Ok(prev) => {
+                let img = ColorImage::from_rgba_unmultiplied([prev.width, prev.height], &prev.rgba);
+                self.texture = Some(ctx.load_texture("embark_world_map_2d", img, TextureOptions::NEAREST));
+                self.preview = Some(prev);
+                self.error = None;
+            }
+            Err(e) => {
+                self.texture = None;
+                self.preview = None;
+                self.error = Some(e);
+            }
+        }
     }
 }
 
@@ -99,7 +113,8 @@ pub fn draw_settlement_screen(
     _shell_time: f32,
     actions: &mut UiActions,
 ) {
-    map_cache.ensure(ctx, assets, embark.world_seed, embark.biome, embark.starting_season);
+    map_cache.ensure(ctx, assets, embark);
+    if map_cache.error.is_some() { ui_state.settlement_pinned = false; }
 
     let full_uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
 
@@ -125,8 +140,27 @@ pub fn draw_settlement_screen(
                 actions.small_click = true;
             }
 
+            if !assets.resources.map_options.is_empty() {
+                if sh_green_button(ui, ctx, tex, assets, stage.rect(1360.0, 14.0, 288.0, 48.0),
+                    &t("ui.map_options.title"), 19.0 * s, s).clicked() {
+                    map_cache.draft = Some(embark.map_options.clone());
+                    ui_state.settlement_pinned = false;
+                    actions.small_click = true;
+                }
+                if let Some(preview) = &map_cache.preview {
+                    paint_outlined_text(ui.painter(), stage.pos(1320.0, 38.0), Align2::RIGHT_CENTER,
+                        &format!("{} × {}", preview.side, preview.side), stage.font(24.0),
+                        Color32::from_rgb(255, 221, 130), (1.4 * s).max(1.0));
+                }
+            }
+
             //地图从制图桌的图框左上角起算。
             let map_rect = stage.rect(65.0, 129.0, 1140.0, 756.0);
+            if let Some(err) = &map_cache.error {
+                sh_clipped_child(ui, map_rect.shrink(36.0 * s), |ui| {
+                    ui.label(RichText::new(err).color(Color32::LIGHT_RED).size(stage.px(24.0)));
+                });
+            }
             let map_resp = ui.allocate_rect(map_rect, if ui_state.settlement_pinned { Sense::hover() } else { Sense::click() });
             if map_resp.hovered() && !ui_state.settlement_pinned {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -143,7 +177,7 @@ pub fn draw_settlement_screen(
 
             //地图按 12 像素格取样，点下后冻结选址，直至确认或取消。
             let cell_size = 12.0 * s;
-            if !ui_state.settlement_pinned && let Some(pointer) = map_resp.hover_pos() {
+            if !ui_state.settlement_pinned && map_cache.preview.is_some() && let Some(pointer) = map_resp.hover_pos() {
                 let last = (map_rect.size() / cell_size).ceil() - Vec2::splat(1.0);
                 let cell = ((pointer - map_rect.min) / cell_size).floor().clamp(Vec2::ZERO, last);
                 let center = (cell + Vec2::splat(0.5)) * cell_size;
@@ -158,9 +192,11 @@ pub fn draw_settlement_screen(
             let inspect_norm = map_cache.hover_norm.unwrap_or(embark.landing_norm);
             let center = map_rect.min + map_rect.size() * Vec2::new(inspect_norm[0], inspect_norm[1]);
             let pin = Rect::from_center_size(center, Vec2::splat(cell_size));
-            if map_cache.hover_norm.is_some() {
+            if map_cache.hover_norm.is_some() && let Some(preview) = &map_cache.preview {
                 let painter = ui.painter().with_clip_rect(map_rect);
-                let clear = Rect::from_center_size(center, Vec2::splat(38.0 * cell_size)).intersect(map_rect);
+                let [lo, hi] = preview.bounds(inspect_norm);
+                let point = |p: [f32; 2]| map_rect.min + Vec2::from(p) * map_rect.size();
+                let clear = Rect::from_min_max(point(lo), point(hi)).intersect(map_rect);
                 for shadow in [
                     Rect::from_min_max(map_rect.min, Pos2::new(map_rect.right(), clear.top())),
                     Rect::from_min_max(Pos2::new(map_rect.left(), clear.bottom()), map_rect.max),
@@ -436,7 +472,7 @@ pub fn draw_settlement_screen(
                     ui.label(
                         RichText::new(format!(
                             "{} · {} · {} 人 · 地势平整 {}/5",
-                            embark.kingdom.short_label(),
+                            embark.kingdom_name(&assets.vanilla),
                             assets.resources.biome_label(embark.biome),
                             embark.colony_scale,
                             r.flat_score
@@ -463,7 +499,7 @@ pub fn draw_settlement_screen(
                     tex,
                     assets,
                     Rect::from_min_size(tip_rect.min + Vec2::new(16.0 * s, 16.0 * s), Vec2::new(tip_w - 32.0 * s, 54.0 * s)),
-                    "在此定居！",
+                    &format!("在此定居 · {}", embark.game_mode.label()),
                     24.0 * s,
                     s,
                     true,
@@ -491,6 +527,7 @@ pub fn draw_settlement_screen(
                 }
             }
         });
+    options::show(ctx, tex, assets, embark, &mut map_cache.draft);
 }
 
 //绘制一次选定的加载插图、真实进度及本次提示。

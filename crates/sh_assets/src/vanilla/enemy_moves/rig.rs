@@ -8,6 +8,9 @@ pub(super) struct AttackRig {
     pub radius: f32,
     pub sight: f32,
     pub infection_chance: f32,
+    pub resistable: bool,
+    pub species: Option<String>,
+    pub siege_object: bool,
     animations: String,
     effects: String,
 }
@@ -36,7 +39,10 @@ impl AttackRig {
             infection.get("chance").map(|chance| chance.as_f64().filter(|n| (0.0..=1.0).contains(n))
                 .map(|n| n as f32).ok_or_else(|| invalid("infection.chance"))).transpose()?.unwrap_or(1.0)
         } else { 0.0 };
-        Ok(Self { table, reach, radius, sight, infection_chance, animations: root("animation_root")?, effects: root("effects_root")? })
+        Ok(Self { table, reach, radius, sight, infection_chance, resistable: infection["resistable"] == true,
+            species: doc["entity_data"]["stonehearth:species"]["id"].as_str().map(str::to_owned),
+            siege_object: doc["entity_data"].get("stonehearth:siege_object").is_some(),
+            animations: root("animation_root")?, effects: root("effects_root")? })
     }
 
     //部分野兽用呼吸动作表现硬直，只有没有受击效果的物种才按固定时长停顿。
@@ -66,7 +72,8 @@ impl AttackRig {
 impl EnemyAttack {
     //人形职业沿用共用动作表，特殊物种逐招查询自己的效果。
     pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, rig: Option<&AttackRig>, item: &Value) -> Result<Vec<Self>> {
-        let special = [MeleeMotion::Stomp, MeleeMotion::Cast, MeleeMotion::Slam];
+        let special = [MeleeMotion::Stomp, MeleeMotion::Cast, MeleeMotion::Slam, MeleeMotion::Thrust,
+            MeleeMotion::Bite, MeleeMotion::Claws, MeleeMotion::Twist, MeleeMotion::PowerStrike];
         MeleeAction::read_with(item, &special)?.into_iter().map(|action| {
             match rig {
                 Some(rig) => rig.attack(vfs, registry, action),

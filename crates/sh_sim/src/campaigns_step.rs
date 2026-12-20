@@ -175,11 +175,14 @@ impl GameWorld {
             self.step_story_visits(owner, dt);
             if !online[owner as usize] { continue; }
             self.step_amberstone(owner);
-            self.step_tribute(owner, &mut spawn_raiders);
-            self.step_scout_warning(owner);
-            self.step_scout_camps(owner, dt, &mut spawn_raiders);
-            self.step_goblin_invasion(owner);
-            self.step_orc_war(owner);
+            //独立王国的阵营接触与战争由战役节点驱动，避免重复召集同一支军队。
+            if self.town_campaign(owner).is_none() {
+                self.step_tribute(owner, &mut spawn_raiders);
+                self.step_scout_warning(owner);
+                self.step_scout_camps(owner, dt, &mut spawn_raiders);
+                self.step_goblin_invasion(owner);
+                self.step_orc_war(owner);
+            }
             self.step_wild(owner, dt, &mut spawn_raiders);
         }
         self.step_crypts(&online);
@@ -357,7 +360,7 @@ impl GameWorld {
                 );
             }
             CampKind::GoblinRaidCamp => {
-                self.give_town_gifts(owner, &[("stonehearth:refined:iron_ingot".into(), 4)], 0);
+                self.give_town_gifts(owner, &[("stonehearth:refined:iron_ingot".into(), 4, crate::storage::ItemQuality::Normal)], 0);
                 self.push_story_bulletin_at(
                     owner, BulletinKind::LevelUp,
                     "胜利！哥布林掠夺营地已彻底剿灭".into(),
@@ -475,6 +478,8 @@ impl GameWorld {
             work_orders: WorkOrderFlags::default(),
             working_for: None,
             saved_work_orders: Default::default(),
+            avoid_taming: false,
+            avoid_training: false,
             promotion_order: None,
             gender,
             mind,
@@ -504,6 +509,7 @@ impl GameWorld {
             carrying_component: None,
             carrying_food: Default::default(),
             carrying_voxels: 0,
+            fertilizer_bags: Vec::new(),
             carrying_reserve: None,
             backpack: Vec::new(),
             craft_pack: Vec::new(),

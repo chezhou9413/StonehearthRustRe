@@ -36,7 +36,7 @@ impl GameWorld {
         let mut beds = Vec::new();
         let mut unreachable = Vec::new();
         for bed in self.furniture.iter().filter(|f| {
-            f.owner == base.owner && f.is_bed && !f.for_travelers && f.owner_citizen.is_none()
+            f.owner == base.owner && f.is_bed && !f.for_travelers && !f.priority_care && f.owner_citizen.is_none()
                 && f.occupant_citizen.is_none() && f.reserved_by.is_none()
                 && (f.cell - base.cell).abs().max_element() <= h.radius
                 && self.clan_fixture_in_place(f) && !self.traveler_has_bed(f.id)

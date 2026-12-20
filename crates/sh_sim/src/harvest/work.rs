@@ -3,6 +3,7 @@ use sh_assets::vanilla::materials::MaterialMask;
 
 use crate::calendar::SIM_SECONDS_PER_HOUR;
 use crate::scheduler::place_owned_resource;
+use crate::storage::ItemQuality;
 use crate::town::journal::JournalEvent;
 use crate::{AnimState, CitizenTask, GameWorld, HarvestKind, HeldTool, SimEvent, TownBannerBuff};
 
@@ -69,8 +70,10 @@ impl GameWorld {
             let owner = worker.work_player();
             let stand = worker.cell_pos();
             let cost = node.durability;
+            let quality = node.quality;
             let cell = self.harvest_drop_cell(stand, 0, 2);
             let index = place_owned_resource(self, item.expect("收起的植株必须有对应实物"), cell, None, Some(owner));
+            self.dropped_items[index].quality = quality;
             self.supply_transplant(node_id, index);
             cost
         } else {
@@ -83,6 +86,7 @@ impl GameWorld {
             return false;
         }
 
+        let harvested = !uproot && !node.depleted;
         if uproot {
             self.events.push(SimEvent::ItemPickedUp { pos });
         } else {
@@ -102,6 +106,23 @@ impl GameWorld {
                 self.journal_note(i, JournalEvent::Chop, "");
             } else if matches!(kind, HarvestKind::EvilRoot | HarvestKind::Bramble(_)) {
                 self.reward_titan_harvest(i, kind);
+            }
+        }
+        if harvested && kind.is_tree() && remove {
+            self.drop_tree_hive(i, kind);
+        }
+        if harvested && !self.resources.titles.harvest.is_empty() {
+            let resources = self.resources.clone();
+            let table = &resources.titles.harvest;
+            let group = match kind {
+                HarvestKind::BerryBush | HarvestKind::GiftBerry => "berry",
+                k if k.uses_pickaxe() => "boulder",
+                k if k.is_tree() => "tree",
+                _ => "",
+            };
+            if let Some(key) = kind.landscape(&resources, self.biome)
+                .and_then(|e| table.get(&e.uri)).or_else(|| table.get(group)) {
+                self.record_stat(i, key, 1);
             }
         }
         if !kind.uses_chop_anim() && !kind.uses_pickaxe() {
@@ -125,11 +146,13 @@ impl GameWorld {
         let kind = node.kind;
         let stand = self.citizens[i].cell_pos();
         let renewable = node.renewal_period.is_some();
+        let quality = node.quality;
         //普通植株和地标共用完整的掉落组，概率产物和固定产物分别落地。
         let resources = self.resources.clone();
         let mut first = None;
         if let Some(table) = kind.landscape(&resources, self.biome).and_then(|e| e.loot.as_ref()) {
-            let (items, _) = self.draw_owned_loot(owner, table);
+            let (mut items, _) = self.draw_owned_loot(owner, node.cell, table);
+            for (_, grade) in &mut items { *grade = (*grade).max(quality); }
             first = items.first().copied();
             self.drop_gathered_items(owner, stand, items);
         }
@@ -143,8 +166,9 @@ impl GameWorld {
         } else {
             self.harvest_drop_cell(stand, 0, 4)
         };
-        place_owned_resource(self, item, p, None, Some(owner));
-        if renewable { self.extra_renewable_product(i, item); }
+        let index = place_owned_resource(self, item, p, None, Some(owner));
+        self.dropped_items[index].quality = quality;
+        if renewable { self.extra_renewable_product(i, (item, quality)); }
         if kind.is_tree() && self.town(owner).has_banner(TownBannerBuff::Vitality)
             && self.resources.get(item).meta.material_mask.intersects(MaterialMask(MaterialMask::WOOD)) {
             1.0 / 1.3333
@@ -154,31 +178,32 @@ impl GameWorld {
     }
 
     //牧羊人的额外收获复制本次得到的单件主产物，不重复抽取伴生物。
-    pub(crate) fn extra_renewable_product(&mut self, worker: usize, item: crate::ResourceId) {
+    pub(crate) fn extra_renewable_product(&mut self, worker: usize, (item, quality): (crate::ResourceId, ItemQuality)) {
         let c = &self.citizens[worker];
         if !self.job_benefits(c).extra_harvest { return; }
         let (owner, stand) = (c.owner, c.cell_pos());
         for _ in 1..self.resources.careers.abundant_shearing {
             let cell = self.harvest_drop_cell(stand, 1, 5);
-            place_owned_resource(self, item, cell, None, Some(owner));
+            let index = place_owned_resource(self, item, cell, None, Some(owner));
+            self.dropped_items[index].quality = quality;
         }
     }
 
     //采矿和植株的额外产物散落在工人身边，归下达任务的城镇。
-    pub(crate) fn drop_gathered_items(&mut self, owner: u8, stand: IVec3, items: Vec<crate::ResourceId>) {
-        for item in items {
+    pub(crate) fn drop_gathered_items(&mut self, owner: u8, stand: IVec3, items: Vec<(crate::ResourceId, ItemQuality)>) {
+        for (item, quality) in items {
             let cell = self.harvest_drop_cell(stand, 1, 3);
-            place_owned_resource(self, item, cell, None, Some(owner));
+            let index = place_owned_resource(self, item, cell, None, Some(owner));
+            self.dropped_items[index].quality = quality;
             if self.resources.get(item).meta.equipment.is_some() { self.equipment_dirty = true; }
         }
     }
 
     //牧场和猎场可能位于营地边界，落点按作业位置选择，物品归属跟随作业城镇。
-    pub(crate) fn drop_animal_products(&mut self, owner: u8, stand: IVec3, kind: crate::ResourceId, count: usize) {
-        for _ in 0..count {
-            let cell = self.harvest_drop_cell(stand, 0, 2);
-            place_owned_resource(self, kind, cell, None, Some(owner));
-        }
+    pub(crate) fn drop_animal_product(&mut self, owner: u8, stand: IVec3, kind: crate::ResourceId, quality: ItemQuality) {
+        let cell = self.harvest_drop_cell(stand, 0, 2);
+        let index = place_owned_resource(self, kind, cell, None, Some(owner));
+        self.dropped_items[index].quality = quality;
     }
 
     //已经检查过站位，落货时再避开植株、散货和仓位。

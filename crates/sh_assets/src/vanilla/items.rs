@@ -13,7 +13,7 @@ use crate::vfs::ModVfs;
 mod golem;
 mod equipment;
 pub(in crate::vanilla) use equipment::bonuses as equipment_bonuses;
-pub use equipment::{EquipmentModels, GearBonuses, GearRecovery};
+pub use equipment::{EquipmentModels, GearBonuses, GearRecovery, Rebuke};
 mod gizmo;
 pub use gizmo::{GizmoProjectile, SiegeGizmoSpec, SiegeSlot, TrapEffect};
 mod ward;
@@ -85,6 +85,8 @@ pub struct FurnitureSpec {
     pub hide_undeploy_ui: bool,
     pub safety_point: bool,
     pub is_bed: bool,
+    pub priority_care: bool,
+    pub sleeping_cover: u8,
     pub bed_score: f32,
     pub shelter_threshold: u8,
     pub is_chair: bool,
@@ -105,6 +107,7 @@ pub struct FurnitureSpec {
 //主手、护甲与职业服装的装备属性。
 #[derive(Debug, Clone)]
 pub struct EquipmentSpec {
+    pub rebuke: Option<Rebuke>,
     pub melee: Vec<super::jobs::MeleeAction>,
     pub defenses: Vec<super::jobs::DefenseAction>,
     pub slot: String,
@@ -118,9 +121,12 @@ pub struct EquipmentSpec {
     pub bonuses: GearBonuses,
     pub recovery: Option<GearRecovery>,
     pub blocks_offhand: bool,
+    pub blocks_helmet: bool,
+    pub seasonal_values: [f32; 4],
     pub equip_effect: Option<String>,
     pub held_effect: Option<String>,
     pub roles: Vec<String>,
+    pub equipment_types: Vec<String>,
     pub required_job_level: u8,
     pub base_damage: f32,
     pub range: f32,
@@ -132,6 +138,9 @@ pub struct EquipmentSpec {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ConsumableHealSpec {
     pub work_units: u32,
+    pub cures: super::medicine::Ranks,
+    pub required_level: u8,
+    pub doses: Box<[super::medicine::Dose; 4]>,
     //普通、精良、优秀和大师品质在装载时分别确定生命、意志恢复量。
     amounts: [[f32; 2]; 4],
 }
@@ -327,7 +336,7 @@ pub(crate) fn matches_shop_filter(rule: &Value, m: &ItemMeta, materials: &Materi
 //破笛和可购买的宠物也可能位于怪物目录。
 fn is_candidate_item_alias(alias: &str, path: &str) -> bool {
     if alias == "stonehearth:monsters:goblins:broken_flute" || alias.starts_with("stonehearth:pets:")
-        || alias.starts_with("stonehearth:monsters:kobolds:loot:") {
+        || alias.starts_with("stonehearth:monsters:kobolds:loot:") || alias.contains(":monsters:golems:") {
         return true;
     }
     if alias.ends_with(":ghost")
@@ -601,6 +610,20 @@ fn parse_from_vanilla_alias(
     let mut furniture = parse_furniture_spec(&root_doc, ghost_doc.as_ref(), placed_qb, alias, &root_path, open_loot);
     if let Some(spec) = &mut furniture {
         spec.is_window = spec.portal_cut.is_some() && spec.door.is_none() && tag_strings.iter().any(|t| t == "window");
+    }
+    if let Some(spec) = &mut furniture && spec.is_bed {
+        for value in root_doc["components"]["stonehearth:mount"]["applied_buffs"].as_array().into_iter().flatten() {
+            let Some(uri) = value.as_str() else { continue };
+            let buff = registry.load_merged_json(vfs, uri)
+                .inspect_err(|e| log::warn!("床铺 {alias} 无法读取状态 {uri}，{e}")).ok()?;
+            if buff["category"] == "sleeping_cover" {
+                let rank = buff["rank"].as_u64().filter(|r| (1..=127).contains(r)).or_else(|| {
+                    log::warn!("床铺 {alias} 的保暖等级 {uri} 无效");
+                    None
+                })?;
+                spec.sleeping_cover = spec.sleeping_cover.max(rank as u8);
+            }
+        }
     }
     if let Some(spec) = &mut furniture
         && let Some(variant) = root_doc.pointer("/components/stonehearth:mount/mounted_model_variant").and_then(Value::as_str)
@@ -906,6 +929,8 @@ fn parse_furniture_spec(
         hide_undeploy_ui: open_loot || ef["hide_undeploy_ui"].as_bool().unwrap_or(false),
         safety_point: root_doc["entity_data"]["stonehearth:safety_point"] == true,
         is_bed,
+        priority_care: root_doc.pointer("/entity_data/stonehearth:bed/priority_care").and_then(Value::as_bool).unwrap_or(false),
+        sleeping_cover: 0,
         bed_score,
         shelter_threshold: root_doc.pointer("/entity_data/stonehearth:bed/shelter/contribution_threshold")
             .and_then(|v| v.as_u64()).unwrap_or(0) as u8,
@@ -947,6 +972,7 @@ fn parse_equipment_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, 
     qb_path: &str) -> crate::error::Result<Option<EquipmentSpec>> {
     let Some(ep) = root_doc.pointer("/components/stonehearth:equipment_piece") else { return Ok(None) };
     let (bonuses, recovery) = equipment::bonuses(vfs, registry, ep)?;
+    let (blocks_offhand, blocks_helmet) = equipment::occupied_slots(vfs, registry, ep)?;
     let slot = ep.get("slot").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let required_job_level = ep.get("required_job_level").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
     let roles: Vec<String> = match &ep["roles"] {
@@ -959,6 +985,7 @@ fn parse_equipment_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, 
     let projectile = wd.and_then(|w| w.get("projectile_speed"))
         .map(|_| super::jobs::FlightSpec::read(root_doc, root_path)).transpose()?;
     Ok(Some(EquipmentSpec {
+        rebuke: Rebuke::read(vfs, registry, root_doc, root_path)?,
         defenses: super::jobs::DefenseAction::read(root_doc)?,
         //可领用的主手靠职业标签识别。陷阱和怪物的内置部件使用各自骨架的动作。
         melee: if !roles.is_empty() && matches!(slot.as_str(), "mainhand" | "weapon") {
@@ -972,8 +999,11 @@ fn parse_equipment_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, 
         ilevel: equipment_level(root_doc),
         no_drop: ep["no_drop"] == true,
         destroy_on_drop: ep["destroy_on_drop"] == true,
-        bonuses, recovery, blocks_offhand: equipment::blocks_offhand(vfs, registry, ep)?,
+        bonuses, recovery, blocks_offhand, blocks_helmet,
+        seasonal_values: equipment::seasonal_values(ep, root_path)?,
         equip_effect: ep["equip_effect"].as_str().map(str::to_owned),
+        equipment_types: ep["equipment_types"].as_array().into_iter().flatten()
+            .filter_map(Value::as_str).map(str::to_owned).collect(),
         held_effect: root_doc["components"]["effect_list"]["default"].as_str().map(str::to_owned),
         roles,
         required_job_level,
@@ -987,6 +1017,7 @@ fn parse_equipment_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, 
 //空档沿用上一个有效档位，档内缺少的字段只从顶层继承。治疗脚本未写意志时默认一点。
 fn parse_consumable_spec(root_doc: &Value) -> crate::error::Result<Option<ConsumableHealSpec>> {
     let Some(cons) = root_doc.pointer("/entity_data/stonehearth:consumable") else { return Ok(None) };
+    if cons["equipped_only"] == true { return Ok(None); }
     let hp = cons.get("health_healed").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     let default_guts = if cons["script"] == "stonehearth:consumables:scripts:heal_target" { 1.0 } else { 0.0 };
     let guts = cons.get("guts_healed").and_then(Value::as_f64).unwrap_or(default_guts) as f32;
@@ -1009,9 +1040,19 @@ fn parse_consumable_spec(root_doc: &Value) -> crate::error::Result<Option<Consum
             *amount = current;
         }
     }
-    if !amounts.iter().flatten().any(|&value| value > 0.0) { return Ok(None); }
+    let cures = super::medicine::cures(&cons["cures_conditions"])?;
+    if !amounts.iter().flatten().any(|&value| value > 0.0) && cures.iter().all(|&v| v == 0) { return Ok(None); }
+    let mut doses = std::array::from_fn(|_| super::medicine::Dose::default());
+    let mut row = &Value::Null;
+    for (index, dose) in doses.iter_mut().enumerate() {
+        if let Some(v) = cons["consumable_qualities"].get(index).filter(|v| !v.is_null()) { row = v; }
+        *dose = super::medicine::Dose::read(cons, row)?;
+    }
     Ok(Some(ConsumableHealSpec {
         work_units: cons.get("work_units").and_then(Value::as_u64).unwrap_or(1) as u32,
+        required_level: u8::try_from(cons["required_level"].as_u64().unwrap_or(0))
+            .map_err(|_| crate::error::AssetError::Definition("药品最低使用等级须在 0 至 255 之间".into()))?,
+        cures, doses: Box::new(doses),
         amounts,
     }))
 }

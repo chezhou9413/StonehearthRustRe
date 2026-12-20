@@ -89,8 +89,12 @@ impl MealRules {
             return Err(AssetError::Definition("sh_core:meals 的热量消耗间隔需要按升序填写正整数秒数".into()));
         }
         for def in &resources.items {
-            if let Some(food) = &def.meta.food && food.quality_tier > 6 {
+            let Some(food) = &def.meta.food else { continue };
+            if food.quality_tier > 6 {
                 return Err(AssetError::Definition(format!("{} 的食物口味等级 {} 超出 0 至 6", def.uri, food.quality_tier)));
+            }
+            if let Some(effect) = food.serving_effect.as_deref() && !matches!(effect, "fiddle" | "carry_pickup") {
+                return Err(AssetError::Definition(format!("{} 的食物容器分餐动作无效或不支持 {effect:?}", def.uri)));
             }
         }
         let mut camp_food = Vec::new();
@@ -112,15 +116,7 @@ impl MealRules {
             if personal.pointer(path).is_some() { number(personal, path) } else { number(constants, key) }
         };
         let glutton = registry.load_merged_json(vfs, "stonehearth:traits:glutton")?;
-        for id in resources.ids() {
-            let def = resources.get(id);
-            if let Some(effect) = def.meta.food.as_ref().and_then(|food| food.serving_effect.as_deref())
-                && effect != "fiddle"
-            {
-                return Err(AssetError::Definition(format!("{} 的食物容器分餐动作无效或不支持 {effect:?}", def.uri)));
-            }
-        }
-        //分餐在动作的响应帧结束，循环动画的尾帧不参与等待。
+        //循环分餐动作只等到响应帧，直接拿取使用拾取动作的交接时间。
         let serving = registry.load_merged_json(vfs, "stonehearth/data/rigs/entities/humans/effects/fiddle.json")?;
         let serving_seconds = number(&serving, "/tracks/animation/response_frame")? / 30.0;
         if serving_seconds <= 0.0 {

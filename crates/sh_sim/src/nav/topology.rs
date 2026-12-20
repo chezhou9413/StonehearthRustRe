@@ -1,4 +1,5 @@
 mod boundaries;
+mod corridor;
 
 use boundaries::Boundary;
 use std::collections::{BTreeSet, HashMap};
@@ -92,23 +93,33 @@ impl TopologyRegions {
         self.last_nav_revision = world.nav_revision;
     }
 
-    // O(1) 查询某体素格所属全局连通域编号（0 表示不可站立）
+    //全局连通域用于判定能否到达，零表示不可站立。
     #[inline]
     pub fn region_of(&self, cell: IVec3) -> u32 {
+        let Some((chunk, local)) = self.component_at(cell) else { return 0 };
+        self.global_ids[(self.chunk_data[chunk].base_id + u32::from(local)) as usize]
+    }
+
+    //同一分块中的矿道和山顶可能互不相通，跨块选路时保留局部编号。
+    #[inline]
+    fn component_at(&self, cell: IVec3) -> Option<(usize, u16)> {
         if cell.x < 0 || cell.y < 0 || cell.z < 0 {
-            return 0;
+            return None;
         }
         let cx = cell.x as usize / CHUNK_SIZE;
         let cy = cell.y as usize / CHUNK_SIZE;
         let cz = cell.z as usize / CHUNK_SIZE;
         if cx >= self.chunks_x || cy >= self.chunks_y || cz >= self.chunks_z {
-            return 0;
+            return None;
         }
         let cidx = cx + cz * self.chunks_x + cy * self.chunks_x * self.chunks_z;
+        let chunk = &self.chunk_data[cidx];
+        if chunk.comp_count == 0 { return None; }
         let lx = cell.x as usize % CHUNK_SIZE;
         let ly = cell.y as usize % CHUNK_SIZE;
         let lz = cell.z as usize % CHUNK_SIZE;
-        self.global_ids[self.local_gid(cidx, lx, ly, lz) as usize]
+        let local = chunk.comp[lx + lz * CHUNK_SIZE + ly * CHUNK_SIZE * CHUNK_SIZE];
+        (local != 0).then_some((cidx, local))
     }
 
     //只展开含指定连通区的分块。边缘块按实际站位核对，避免隔墙或隔层误判为可达。
@@ -183,18 +194,6 @@ impl TopologyRegions {
         for i in 1..parent.len() {
             parent[i] = uf_find(parent, i as u32);
         }
-    }
-
-    //将块内编号映射到当前图，零号区域对应不可站立的格子。
-    #[inline]
-    fn local_gid(&self, cidx: usize, lx: usize, ly: usize, lz: usize) -> u32 {
-        let cr = &self.chunk_data[cidx];
-        //没有可站立格的分块不分配编号数组，跨块查询也使用零号区域。
-        if cr.comp_count == 0 {
-            return 0;
-        }
-        let local = cr.comp[lx + lz * CHUNK_SIZE + ly * CHUNK_SIZE * CHUNK_SIZE];
-        if local == 0 { 0 } else { cr.base_id + local as u32 }
     }
 
 }

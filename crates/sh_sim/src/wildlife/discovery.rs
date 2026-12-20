@@ -1,11 +1,10 @@
 use glam::{IVec2, IVec3};
 use serde::{Deserialize, Serialize};
 use crate::GameWorld;
-use crate::voxel_world::{FEATURE_BLOCK_SIZE, SETTLEMENT_WIDTH, scenery::{Scenery, Site}};
+use crate::voxel_world::{FEATURE_BLOCK_SIZE, scenery::{Scenery, Site}};
 
 const STEP: i32 = FEATURE_BLOCK_SIZE as i32;
-const SIDE: usize = SETTLEMENT_WIDTH.div_ceil(FEATURE_BLOCK_SIZE);
-const _: () = assert!(SIDE <= u128::BITS as usize);
+const BITS: usize = u128::BITS as usize;
 
 //每个场景只保存一份，多格占地通过索引共用同一个编号。
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -17,14 +16,18 @@ pub(super) enum Scenario {
 //每行的位图只标出仍需检查的地貌格，居民反复走过已探索区域时不再读取场景列表。
 #[derive(Clone, Debug, Default)]
 pub(super) struct Grid {
+    side: usize,
     rows: Vec<u128>,
     cells: Vec<Vec<usize>>,
     remaining: usize,
 }
 
-//起点包含、终点不包含，保留一行中与探索范围相交的地貌格。
-fn mask(lo: i32, hi: i32) -> u128 {
-    (u128::MAX << lo) & (u128::MAX >> (128 - hi))
+//将半开区间按位图字切分，大地图跨越第 128 格时分两次检查。
+fn masks(lo: usize, hi: usize) -> impl Iterator<Item = (usize, u128)> {
+    (lo / BITS..hi.div_ceil(BITS)).map(move |word| {
+        let x = word * BITS;
+        (word, (u128::MAX << lo.saturating_sub(x)) & (u128::MAX >> (x + BITS).saturating_sub(hi)))
+    })
 }
 
 impl super::Wildlife {
@@ -34,6 +37,8 @@ impl super::Wildlife {
             pending: self.pending.iter().copied().filter(Option::is_some).collect(),
             grid: Grid::default(),
             eggs: self.eggs.clone(),
+            roe: self.roe.clone(),
+            hives: self.hives.clone(),
             poll: self.poll,
             searches: self.searches.clone(),
         }
@@ -44,19 +49,22 @@ impl super::Wildlife {
         if self.grid.remaining == 0 { return; }
         let p = IVec2::new(center.x, center.z);
         let lo = (p - IVec2::splat(radius)).max(IVec2::ZERO) / STEP;
-        let hi = ((p + IVec2::splat(radius + STEP)) / STEP).min(IVec2::splat(SIDE as i32));
+        let side = self.grid.side;
+        let hi = ((p + IVec2::splat(radius + STEP)) / STEP).min(IVec2::splat(side as i32));
         if lo.cmpge(hi).any() { return; }
-        let range = mask(lo.x, hi.x);
-        for z in lo.y as usize..hi.y as usize {
-            let mut bits = self.grid.rows[z] & range;
-            self.grid.rows[z] &= !range;
-            while bits != 0 {
-                let x = bits.trailing_zeros() as usize;
-                bits &= bits - 1;
-                for id in std::mem::take(&mut self.grid.cells[z * SIDE + x]) {
-                    if let Some(scene) = self.pending[id].take() {
-                        self.grid.remaining -= 1;
-                        found(scene);
+        for (word, range) in masks(lo.x as usize, hi.x as usize) {
+            for z in lo.y as usize..hi.y as usize {
+                let row = &mut self.grid.rows[z * side.div_ceil(BITS) + word];
+                let mut bits = *row & range;
+                *row &= !range;
+                while bits != 0 {
+                    let x = word * BITS + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    for id in std::mem::take(&mut self.grid.cells[z * side + x]) {
+                        if let Some(scene) = self.pending[id].take() {
+                            self.grid.remaining -= 1;
+                            found(scene);
+                        }
                     }
                 }
             }
@@ -91,8 +99,10 @@ impl GameWorld {
         if self.wildlife.pending.is_empty() { return Ok(()); }
         let grid = &mut self.wildlife.grid;
         grid.remaining = self.wildlife.pending.len();
-        grid.cells.resize_with(SIDE * SIDE, Vec::new);
-        grid.rows.resize(SIDE, 0);
+        let side = (self.terrain.size_x() as usize).div_ceil(FEATURE_BLOCK_SIZE);
+        grid.side = side;
+        grid.cells.resize_with(side * side, Vec::new);
+        grid.rows.resize(side * side.div_ceil(BITS), 0);
         for (id, scene) in self.wildlife.pending.iter().enumerate() {
             let (lo, hi) = match scene.ok_or("待发现场景缺失")? {
                 Scenario::Ore(id) => {
@@ -106,12 +116,14 @@ impl GameWorld {
                     (lo, lo + (spec.size + IVec2::splat(STEP - 1)) / STEP)
                 }
             };
-            if lo.min_element() < 0 || lo.cmpge(hi).any() || hi.max_element() > SIDE as i32 {
+            if lo.min_element() < 0 || lo.cmpge(hi).any() || hi.max_element() > side as i32 {
                 return Err("待发现场景范围超出地图");
             }
             for z in lo.y as usize..hi.y as usize {
-                grid.rows[z] |= mask(lo.x, hi.x);
-                for x in lo.x as usize..hi.x as usize { grid.cells[z * SIDE + x].push(id); }
+                for (word, range) in masks(lo.x as usize, hi.x as usize) {
+                    grid.rows[z * side.div_ceil(BITS) + word] |= range;
+                }
+                for x in lo.x as usize..hi.x as usize { grid.cells[z * side + x].push(id); }
             }
         }
         Ok(())

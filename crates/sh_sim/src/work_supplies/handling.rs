@@ -211,6 +211,24 @@ pub(crate) fn complete_work(world: &mut GameWorld, i: usize, job: JobId, id: u32
         });
     }
     crate::world_gameplay::traits::crafted(world, i);
+    if !world.resources.titles.population.is_empty() {
+        let job_key = format!("job_crafts/{}", job.alias(&world.resources));
+        world.record_stat(i, "totals/crafts", products.len() as u32);
+        world.record_stat(i, &job_key, products.len() as u32);
+        if !recipe.unattended_times.is_empty() && let Some((kind, _)) = recipe.produces.first() {
+            let resources = world.resources.clone();
+            if let Some(stat) = resources.titles.batches.get(&resources.get(*kind).uri) {
+                world.record_stat(i, stat, 1);
+            }
+        }
+        for product in &products {
+            match product.quality {
+                crate::storage::ItemQuality::Excellent => world.record_stat(i, "quality_crafts/3", 1),
+                crate::storage::ItemQuality::Masterwork => world.record_stat(i, "quality_crafts/4", 1),
+                _ => {}
+            }
+        }
+    }
     world.award_craft_xp(i, &recipe, products.len());
     let c = &mut world.citizens[i];
     c.held_tool = None;
@@ -218,10 +236,12 @@ pub(crate) fn complete_work(world: &mut GameWorld, i: usize, job: JobId, id: u32
     queue.record_completed(idx);
     let order = &mut queue.orders[idx];
     order.products = products;
+    world.mod_state.components.pack_pile(&world.resources, order);
     order.supplies.clear();
     order.reserve_supplies.clear();
     order.laid = 0;
     order.batch_seconds = None;
+    order.sealed = false;
     order.progress = 1.0;
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     if !CraftHandling::at_workshop(c, job, order, bench) {

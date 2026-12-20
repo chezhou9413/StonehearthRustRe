@@ -1,7 +1,6 @@
 use glam::{IVec3, Vec3};
 use sh_assets::defs::ResourceId;
 
-use crate::buffs::BuffKind;
 use crate::ecology::{CritterKind, LivestockAnimal, LivestockKind, PastureZone};
 use crate::entity::{AnimState, CitizenTask};
 use crate::jobs::JobId;
@@ -13,6 +12,7 @@ use crate::GameWorld;
 //速度属性按居民基础速度换算为每秒移动的格数。
 pub(crate) const SPEED_UNIT: f32 = 2.95 / 77.0;
 
+mod care;
 mod dispatch;
 mod feed;
 mod feed_areas;
@@ -103,7 +103,7 @@ fn can_join_pasture(w: &crate::WildCritter, owner: u8, kind: LivestockKind) -> b
         _ => return false,
     };
     species == kind && w.growth_left <= 0.0 && !w.is_falling_poyo()
-        && w.pet_of.is_none() && w.lure.is_none()
+        && w.summon.is_none() && w.pet_of.is_none() && w.lure.is_none()
         && w.pasture_visit.is_none_or(|visit| visit.owner == owner)
 }
 
@@ -198,19 +198,19 @@ fn harvest(world: &mut GameWorld, i: usize, pasture: u32, animal: u32, shear: bo
         let data = world.resources.vanilla.clone().expect("剪毛需要牧场物种定义");
         let wool = &data.animal_products.wool;
         let hours = world.animal_renewal_hours(wool);
-        world.livestock[index].start_wool(hours, world.resources.herding.renewal_multiplier);
+        world.livestock[index].start_wool(hours, &world.resources);
         //本次采集晋级时，立即按新等级判定关怀和额外收获。
         world.award_job_action(i, "harvest_animal_resources");
         world.care_for_livestock(i, index);
         let rate = LivestockKind::Sheep.habitat(world).production;
         for _ in 0..world.animal_rolls(rate) {
             world.collect_animal_product(owner, cell, &wool.product);
-            world.extra_renewable_product(i, wool.product.item);
+            world.extra_renewable_product(i, (wool.product.item, crate::storage::ItemQuality::Normal));
         }
     } else if world.slaughter_pasture_animal(owner, pasture, animal) {
         world.award_job_action(i, "harvest_animal");
-        let duration = world.resources.herding.stench_hours * crate::calendar::SIM_SECONDS_PER_HOUR;
-        world.citizens[i].buffs.apply(BuffKind::Stenched, duration, who);
+        let improved = world.job_benefits(&world.citizens[i]).improved_care;
+        world.citizens[i].buffs.apply_stench(improved, &world.resources, who);
     }
     interrupt_citizen_task(world, i, false);
 }

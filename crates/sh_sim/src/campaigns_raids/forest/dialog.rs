@@ -11,7 +11,7 @@ impl BulletinItem {
     }
 
     //回礼与建城礼共享物品行和限时领取规则。
-    pub(crate) fn forest_gifts(&self) -> Option<&[(String, usize)]> {
+    pub(crate) fn forest_gifts(&self) -> Option<&[crate::treasure::Gift]> {
         match self.forest_letter.as_deref()? {
             Letter::Gift { items, .. } => Some(items),
             _ => None,

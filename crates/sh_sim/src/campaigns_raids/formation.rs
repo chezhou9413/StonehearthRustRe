@@ -11,7 +11,7 @@ fn spread(party: &Party) -> i32 {
 }
 
 //骨架由种群决定，具体属性、掉落和装备按成员的调校模板读取。
-fn kind(role: PartyRole) -> MonsterKind {
+pub(crate) fn kind(role: PartyRole) -> MonsterKind {
     match role {
         PartyRole::Orc(rank) => orc_kind(rank),
         PartyRole::Entling => MonsterKind::Entling,
@@ -29,9 +29,9 @@ impl GameWorld {
     //不能出发的任务不占权重，亡灵按出发时的游戏时钟判断。
     fn choose_ambient<'a>(&mut self, choices: &'a [Party]) -> Option<&'a Party> {
         let minute = (self.calendar.hour * 60.0).floor() as u16;
-        let biome = self.biome.key();
+        let biome = self.biome.slot;
         let eligible = choices.iter().filter(|p| {
-            p.biome.as_deref().is_none_or(|key| key == biome)
+            (p.biomes.is_empty() || p.biomes.contains(&biome))
                 && !p.blocked_hours.is_some_and(|[min, max]| (u16::from(min) * 60..=u16::from(max) * 60).contains(&minute))
         });
         let total = eligible.clone().map(|p| p.weight).sum::<u32>();

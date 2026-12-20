@@ -12,7 +12,7 @@ impl ClanDispatch {
     pub(super) fn crew_text(self, world: &GameWorld, owner: u8) -> String {
         let mut roles = Vec::new();
         let mut free = 0;
-        for seat in &self.definition(world).seats {
+        for seat in &self.definition(world, owner).seats {
             let Some(alias) = &seat.job else { free += 1; continue; };
             let job = JobId::by_alias(&world.resources, alias).expect("派遣职业已核对");
             let label = world.job_display_name(owner, job);
@@ -27,14 +27,14 @@ impl ClanDispatch {
     }
 
     //随机时长在确认外派后才抽取。
-    pub(super) fn time_text(self, world: &GameWorld) -> String {
-        let [base, extra] = self.definition(world).hours;
+    pub(super) fn time_text(self, world: &GameWorld, owner: u8) -> String {
+        let [base, extra] = self.definition(world, owner).hours;
         if extra > 0.0 { format!("{base} 至 {} 小时", base + extra) } else { duration(base) }
     }
 
     //委托展示基础奖励，实际经验仍受职业等级上限和智慧日影响。
-    pub(super) fn return_reward(self, world: &GameWorld) -> String {
-        let task = self.definition(world);
+    pub(super) fn return_reward(self, world: &GameWorld, owner: u8) -> String {
+        let task = self.definition(world, owner);
         let visit = &world.resources.vanilla.as_ref().expect("访学需要氏族定义").amberstone.visit;
         let mut result = format!("访学加成持续 {}", duration(visit.hours));
         if task.xp > 0 {
@@ -121,25 +121,25 @@ pub(super) fn page(name: &str, node: &str, world: &GameWorld, owner: u8) -> Page
             let Request::Borrow(job) = world.towns[owner as usize].story.amberstone_progress.request else { unreachable!() };
             let mission = ClanDispatch::Borrow(job);
             if name == "23_borrow_crafter_outro" {
-                return (title, format!("你们的伙伴已经回来了！{}。氏族声望增加 1 点。", mission.return_reward(world)), &["欢迎回来！"]);
+                return (title, format!("你们的伙伴已经回来了！{}。氏族声望增加 1 点。", mission.return_reward(world, owner)), &["欢迎回来！"]);
             }
             return (title, format!("氏族需要{}帮忙。大约 {} 后，我们就会送人回来。",
-                mission.crew_text(world, owner), mission.time_text(world)), &["选择一名居民", "人手不够"]);
+                mission.crew_text(world, owner), mission.time_text(world, owner)), &["选择一名居民", "人手不够"]);
         }
         ("30_geomancy_intro", "offer") => return (title, format!("愿意派{}来地洞学地术吗？入门要花 {}。长老们也许很快就会改变主意。",
-            ClanDispatch::Study.crew_text(world, owner), ClanDispatch::Study.time_text(world)), &["好啊！", "还是算了"]),
+            ClanDispatch::Study.crew_text(world, owner), ClanDispatch::Study.time_text(world, owner)), &["好啊！", "还是算了"]),
         ("30_geomancy_intro", "accept") => return (title, format!("慢慢挑选吧。学徒将离开城镇 {}，回来时就是一名地术师了。",
-            ClanDispatch::Study.time_text(world)), &["挑选学徒"]),
+            ClanDispatch::Study.time_text(world, owner)), &["挑选学徒"]),
         ("40_recipe_sharing_intro", "msg1") => return (title, format!("我看过你们的工匠干活了。要不要派{}来学学氏族的手艺？",
             ClanDispatch::Recipes.crew_text(world, owner)), &["好主意", "不必了"]),
         ("40_recipe_sharing_intro", "accept") => return (title, format!("一人一门手艺。{} 后他们就能带着新配方回来。",
-            ClanDispatch::Recipes.time_text(world)), &["选择工匠"]),
+            ClanDispatch::Recipes.time_text(world, owner)), &["选择工匠"]),
         ("40_recipe_sharing_outro", _) => return (title, format!("工匠们平安归来。{}。他们带回了 {} 项新工艺。",
-            ClanDispatch::Recipes.return_reward(world), world.resources.vanilla.as_ref().expect("研修需要氏族定义").amberstone.shared_recipes.len()), &["收下配方"]),
+            ClanDispatch::Recipes.return_reward(world, owner), world.clan_recipes(owner).len()), &["收下配方"]),
         ("50_titan_dialog", "favor2") => return (title, format!("请借给我们{}。{} 后，我们会把巨弩送到这里。接下来的围攻可能很漫长。",
-            ClanDispatch::Workshop.crew_text(world, owner), ClanDispatch::Workshop.time_text(world)), &["我们愿意帮忙", "暂时抽不出人手", "我们无意开战"]),
+            ClanDispatch::Workshop.crew_text(world, owner), ClanDispatch::Workshop.time_text(world, owner)), &["我们愿意帮忙", "暂时抽不出人手", "我们无意开战"]),
         ("50_titan_dialog", "accept") => return (title, format!("谢谢你们。请在派遣委托里选好 {} 名居民，一起出发。",
-            ClanDispatch::Workshop.slots(world)), &["好"]),
+            ClanDispatch::Workshop.slots(world, owner)), &["好"]),
         _ => history(name, node),
     };
     (title, body.into(), replies)

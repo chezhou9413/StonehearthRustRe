@@ -5,7 +5,10 @@ use crate::GameWorld;
 
 mod damage;
 mod skills;
+mod summons;
+pub(crate) use summons::BoundBeast;
 mod targeting;
+mod meals;
 
 //实体类型参与存档键，宿主不向 DLL 返回世界内存地址。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +75,18 @@ pub struct Notice {
 }
 
 impl State {
+    //周期毒素每次跳伤增加一层衰弱，移动、威慑和恐慌判定读取相同的倍率。
+    pub(crate) fn vigor(&self, id: u32, res: &sh_assets::defs::ResourceCatalog, movement: bool) -> f32 {
+        let Some(entry) = self.units.get(&Unit::hostile(id).key()) else { return 1.0 };
+        entry.statuses.iter().fold(1.0, |v, (&slot, state)| {
+            let def = &res.abilities.statuses[slot];
+            if def.restraint.is_some() { return 0.0; }
+            let v = def.enemy_rates.map_or(v, |rates| v * f32::from(rates[usize::from(!movement)]) * 0.01);
+            let Some(p) = def.pulse.filter(|p| p.weaken_pct > 0) else { return v };
+            v * (1.0 - f32::from(p.weaken_pct) * 0.01).powi(state.stacks as i32)
+        })
+    }
+
     //调用方只读已编译的效果，不必把每位居民的属性计算转发给 DLL。
     pub(crate) fn resident_effects<'a>(&'a self, id: u32, r: &'a sh_assets::defs::ResourceCatalog)
         -> impl Iterator<Item = (sh_assets::needs::Modifiers, u32)> + 'a {
@@ -175,12 +190,35 @@ impl GameWorld {
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
+    //陷阱模型随状态消失，死亡和离开的单位不再渲染。
+    pub fn restraint_model(&self, enemy: u32) -> Option<&str> {
+        let row = self.mod_state.battle.units.get(&Unit::hostile(enemy).key())?;
+        row.statuses.keys().find_map(|&i| self.resources.abilities.statuses[i].restraint.as_ref().map(|r| r.model.as_str()))
+    }
+
     //层数到顶仍可刷新时限，但不会把脉冲推迟到效果结束以后。
     pub fn set_mod_status(&mut self, owner: u8, source: u32, target: Unit, slot: usize, remove: bool) {
         let Some(i) = self.active_unit(target) else { return };
-        let def = &self.resources.abilities.statuses[slot];
-        let state = &mut self.mod_state.battle;
+        let resources = self.resources.clone();
+        let def = &resources.abilities.statuses[slot];
         let key = target.key();
+        if !remove && !def.excluded.is_empty() && self.mod_state.battle.units.get(&key)
+            .is_some_and(|row| def.excluded.iter().any(|s| row.statuses.contains_key(s))) { return; }
+        if !remove {
+            for &other in &def.cleared {
+                if self.mod_state.battle.status(target, other, self.tick_count).0 > 0 {
+                    self.set_mod_status(owner, source, target, other, true);
+                }
+            }
+        }
+        let mut ticks = u64::from(def.ticks.get());
+        if !remove && target.enemy && let Some(trap) = &def.restraint {
+            let minute = crate::calendar::TICKS_PER_HOUR as f32 / 60.0;
+            let base = ticks as f32 / minute - self.hostiles[i].max_hp.cbrt() * trap.health_factor;
+            let jitter = self.next_rand_f32() * f32::from(trap.jitter_minutes);
+            ticks = ((base.ceil().max(1.0) + jitter) * minute).round() as u64;
+        }
+        let state = &mut self.mod_state.battle;
         let (operation, value) = if remove {
             let Some(row) = state.units.get_mut(&key) else { return };
             let Some(old) = row.statuses.remove(&slot) else { return };
@@ -192,16 +230,36 @@ impl GameWorld {
             let operation = if old.is_some() { abi::STATUS_REFRESHED } else { abi::STATUS_GAINED };
             let stacks = old.map_or(1, |s| s.stacks.saturating_add(1)).min(def.max_stacks.map_or(1, |n| n.get()));
             let next = old.and_then(|s| s.next).or_else(|| def.pulse.as_ref().map(|p| self.tick_count + u64::from(p.interval.get())));
-            let active = Active { owner, source, stacks, until: self.tick_count + u64::from(def.ticks.get()), next };
+            let active = Active { owner, source, stacks, until: self.tick_count + ticks, next };
             statuses.insert(slot, active);
             state.due = state.due.min(active.until).min(next.unwrap_or(u64::MAX));
             (operation, active)
         };
+        if !target.enemy && operation == abi::STATUS_GAINED && !def.blocked.is_empty() {
+            self.clear_blocked_conditions(i, &def.blocked);
+        }
         if operation == abi::STATUS_GAINED && let Some(pulse) = def.pulse.filter(|p| p.immediate) {
             self.mod_pulse(target, i, value, pulse);
         }
+        if !target.enemy && operation == abi::STATUS_GAINED
+            && let Some(stat) = self.resources.titles.supplies.get(&self.resources.abilities.statuses[slot].id).cloned() {
+            self.record_stat(i, &stat, 1);
+        }
         self.status_event(target, i, slot, value, operation);
         self.battle_changed();
+        if !remove && let Some(&(partner, next)) = def.combined.iter()
+            .find(|&&(other, _)| self.mod_state.battle.status(target, other, self.tick_count).0 > 0) {
+            self.set_mod_status(owner, source, target, partner, true);
+            self.set_mod_status(owner, source, target, slot, true);
+            self.set_mod_status(owner, source, target, next, false);
+            return;
+        }
+        if !remove && let Some(next) = &def.evolve
+            && def.max_stacks.is_some_and(|n| value.stacks == n.get())
+            && (next.chance == 1.0 || self.next_rand_f32() < next.chance) {
+            self.set_mod_status(owner, source, target, slot, true);
+            self.set_mod_status(owner, source, target, next.slot, false);
+        }
     }
 
     //状态事件以目标为主体，移除时保留原施加者与最后层数。
@@ -237,8 +295,18 @@ impl GameWorld {
                 true
             });
             row.statuses.retain(|&slot, s| {
+                let def = &self.resources.abilities.statuses[slot];
+                if s.until <= now && let Some(count) = def.remove_stacks_on_expire
+                    && s.stacks > count.get() {
+                    s.stacks -= count.get();
+                    s.until = now + u64::from(def.ticks.get());
+                    changed = true;
+                }
                 let pulse = s.next.is_some_and(|t| t <= now);
                 let expired = s.until <= now;
+                if pulse && !expired && def.pulse.is_some_and(|p| p.weaken_pct > 0) {
+                    s.stacks = (s.stacks + 1).min(def.max_stacks.map_or(1, |n| n.get()));
+                }
                 if pulse || expired { updates.push((unit, i, slot, *s, pulse, expired)); }
                 if expired { return false; }
                 if pulse {
@@ -256,7 +324,15 @@ impl GameWorld {
             if pulse && let Some(p) = self.resources.abilities.statuses[slot].pulse {
                 self.mod_pulse(unit, i, s, p);
             }
-            if expired { self.status_event(unit, i, slot, s, abi::STATUS_EXPIRED); }
+            if expired {
+                self.status_event(unit, i, slot, s, abi::STATUS_EXPIRED);
+                if let Some(next) = &self.resources.abilities.statuses[slot].on_expire {
+                    let (to, chance) = (next.slot, next.chance);
+                    if chance == 1.0 || self.next_rand_f32() < chance {
+                        self.set_mod_status(s.owner, s.source, unit, to, false);
+                    }
+                }
+            }
         }
     }
 }

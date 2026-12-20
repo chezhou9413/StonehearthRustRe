@@ -75,7 +75,7 @@ fn pick_trait<'a>(
 ) -> Option<&'a VanillaTraitDef> {
     let mut groups: BTreeMap<&str, Vec<&VanillaTraitDef>> = BTreeMap::new();
     for t in all {
-        if used.is_some_and(|s| s.contains(&t.uri)) { continue; }
+        if t.assignment_only || used.is_some_and(|s| s.contains(&t.uri)) { continue; }
         let key = if t.group.is_empty() { &t.uri } else { &t.group };
         if first.is_some_and(|a| a.uri == t.uri || (!a.group.is_empty() && a.group == t.group)) { continue; }
         groups.entry(key).or_default().push(t);
@@ -137,13 +137,34 @@ pub(crate) fn roll_traits(
     (traits, extra)
 }
 
+//同类职业偏好只保留一项，原有特质全部被移除时使用王国指定的保底特质。
+pub(crate) fn adapt_traits(data: &VanillaData, origin: u8, traits: &mut Vec<TraitId>, extra: &mut Vec<String>) {
+    let Some(rules) = &data.kingdoms[origin as usize].customs else { return };
+    let mut kept = Vec::new();
+    for uri in traits.iter().map(|t| t.uri()).chain(extra.iter().map(String::as_str)) {
+        if rules.remove.contains(uri) { continue; }
+        let key = rules.replace.get(uri).map_or(uri, String::as_str);
+        if !kept.iter().any(|s| s == key) { kept.push(key.to_owned()); }
+    }
+    if kept.is_empty() { kept.push(rules.if_empty.clone()); }
+    traits.clear();
+    extra.clear();
+    for key in kept {
+        if let Some(id) = TraitId::ALL.into_iter().find(|t| t.uri() == key) { traits.push(id); }
+        else { extra.push(key); }
+    }
+}
+
 impl EmbarkConfig {
     //开拓者的第一项特质在当前名册中尽量不重复。
     pub(super) fn starting_traits(
         &mut self, gender: CitizenGender, vanilla: Option<&VanillaData>,
     ) -> (Vec<TraitId>, Vec<String>) {
         let mut primes = std::mem::take(&mut self.prime_traits);
-        let result = roll_traits(gender, vanilla, Some(&mut primes), || self.next_u32());
+        let mut result = roll_traits(gender, vanilla, Some(&mut primes), || self.next_u32());
+        if let (Some(data), Some(origin)) = (vanilla, self.kingdom_profile) {
+            adapt_traits(data, origin, &mut result.0, &mut result.1);
+        }
         self.prime_traits = primes;
         result
     }

@@ -140,7 +140,7 @@ pub(super) fn regenerate(world: &mut GameWorld, i: usize) {
     let willpower = c.willpower(world);
     let c = &mut world.citizens[i];
     let points = regenerated_points(willpower, h.multiplier, h.exponent, &mut c.environment.health_remainder);
-    c.hp = (c.hp + points).min(c.max_hp);
+    c.hp = (c.hp + points * c.healing_received(&world.resources, &world.mod_state)).min(c.max_hp);
 }
 
 //伤势跨档时替换互斥的疼痛想法，康复后清除，不把隐藏的中性项写进日记。

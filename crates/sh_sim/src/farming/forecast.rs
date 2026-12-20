@@ -59,17 +59,31 @@ impl GrowthPlan<'_> {
 }
 
 impl GameWorld {
+    //剧情可以覆盖预报，此时不可让以前的天气变体替代剧情天气。
+    pub(crate) fn weather_slot(&self, kind: WeatherKind, day: usize) -> usize {
+        let expected = if day == 0 { self.weather } else { self.weather_forecast[day - 1] };
+        let index = self.weather_events.variants[day];
+        if index != 0 && expected == kind { index as usize } else { kind as usize }
+    }
+
+    //预报条上的多个相同图标可以分别对应不同的温度与生长速度。
+    pub fn forecast_definition(&self, day: usize) -> &WeatherDef {
+        let kind = if day == 0 { self.weather } else { self.weather_forecast[day - 1] };
+        let ecology = &self.resources.vanilla.as_ref().expect("天气需要生态目录").ecology;
+        &ecology.biome(self.biome).weather[self.weather_slot(kind, day)]
+    }
+
     //预报图标和模拟取群系最终采用的同一份天气定义。
     pub fn weather_definition(&self, kind: WeatherKind) -> &WeatherDef {
         let ecology = &self.resources.vanilla.as_ref().expect("天气需要生态目录").ecology;
-        &ecology.biome(self.biome).weather[kind as usize]
+        &ecology.biome(self.biome).weather[self.weather_slot(kind, 0)]
     }
 
     //实际生长只使用当前天气，未来变化由模拟时钟推进。
     pub(crate) fn crop_clock_rate(&self) -> f32 {
         let ecology = &self.resources.vanilla.as_ref().expect("农田需要生态目录").ecology;
         let biome = ecology.biome(self.biome);
-        biome.weather[self.weather as usize].growth_rate * self.jungle_day_growth() / biome.growth_duration_multiplier
+        biome.weather[self.weather_slot(self.weather, 0)].growth_rate * self.jungle_day_growth() / biome.growth_duration_multiplier
     }
 
     //只读取已抽取的天气。午夜换季、清晨换天和日出祝福分别结算。
@@ -90,14 +104,14 @@ impl GameWorld {
         let storm = self.campaigns.titan.owner.is_some();
         let mut spans = [Span { end: 0.0, rate: base, season }; 10];
         let mut count = 0;
-        for weather in std::iter::once(current).chain(self.weather_forecast) {
+        for (offset, weather) in std::iter::once(current).chain(self.weather_forecast).enumerate() {
             while now < weather_end {
                 let mut end = weather_end.min(midnight);
                 if now < bonus_end { end = end.min(bonus_end); }
                 if now < sunny_end { end = end.min(sunny_end); }
                 let kind = if storm { WeatherKind::Titanstorm } else if now < sunny_end { WeatherKind::Sunny } else { weather };
                 let bonus = if now < bonus_end { blessing } else { 1.0 };
-                let rate = base * biome.weather[kind as usize].growth_rate * bonus;
+                let rate = base * biome.weather[self.weather_slot(kind, offset)].growth_rate * bonus;
                 let until = self.tick_count as f64 + f64::from(end - self.calendar.hour) * TICKS_PER_HOUR as f64;
                 spans[count] = Span { end: until, rate, season };
                 count += 1;

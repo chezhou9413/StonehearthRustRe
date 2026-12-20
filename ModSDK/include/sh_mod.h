@@ -48,7 +48,7 @@ struct ShCall {
 #define SH_AFTER (12)
 #define SH_BULLETIN (13)
 #define SH_PUT_TEXT (14)
-#define SH_API_LEVEL (3)
+#define SH_API_LEVEL (7)
 #define SH_SELECT (15)
 #define SH_FIELD (16)
 #define SH_SELECT_NTH (17)
@@ -64,11 +64,19 @@ struct ShCall {
 #define SH_CANCEL_TIMER (24)
 #define SH_ENQUEUE_CRAFT (25)
 #define SH_UNLOCK_RECIPE (26)
+#define SH_SPAWN_ENCOUNTER (360)
+#define SH_UNLOCK_CROP (361)
 #define SH_TOWN_BULLETIN (27)
 #define SH_WORK_STATUS (28)
 #define SH_WORK_PRODUCT (29)
 #define SH_WATER_VOLUME (220)
 #define SH_WATER_DEVICE (221)
+#define SH_WATER_PIPE (362)
+#define SH_PLANTER_SELECT (363)
+#define SH_SET_EQUIPMENT_ROLE (364)
+#define SH_FISH_TRAP_PLACE (365)
+#define SH_TITLE_CREDIT (366)
+#define SH_FESTIVAL_INVITE (367)
 #define SH_FARM_MODIFIER (222)
 #define SH_FIXTURE_STATE (280)
 #define SH_FIXTURE_CAN_PLACE (281)
@@ -150,6 +158,20 @@ struct ShCall {
 #define SH_START_DELIVERY (261)
 #define SH_SUBMIT_DELIVERY (262)
 #define SH_ABANDON_DELIVERY (263)
+#define SH_MAP_PROFILE (340)
+#define SH_MAP_CELLS (341)
+//建图回调期间使用，格子按行排列。
+typedef struct ShMapProfile {
+    uint8_t tiles, lakes, valleys, octaves;
+    float plains_percent, persistence, bandlimit, aspect_ratio, relief;
+    int32_t rock_shift;
+    float land_density, water_density;
+} ShMapProfile;
+typedef struct ShMapCell {
+    int32_t elevation;
+    uint8_t terrain, water;
+    uint16_t thickness;
+} ShMapCell;
 #define SH_INVALID (INT64_MIN)
 #define SH_UI_LABEL (100)
 #define SH_UI_HEADING (101)

@@ -4,8 +4,20 @@ use crate::quests::{QuestRequirement, QuestRequirementKind as Need};
 use crate::{GameWorld, JobId};
 
 impl GameWorld {
+    //独立战役共用本体晋升流程，但只展示本王国登记的路线。
+    pub fn town_campaign(&self, owner: u8) -> Option<&sh_assets::vanilla::kingdoms::Progression> {
+        self.kingdom_profile(owner)?.progression.as_deref()
+    }
+
+    //只在完成神龛试炼后启用该路线的常驻加成。
+    pub fn custom_shrine(&self, owner: u8) -> Option<sh_assets::vanilla::kingdoms::Shrine> {
+        let path = self.town(owner).town_progression.tier3_shrine?;
+        self.town_campaign(owner)?.shrines[path as usize]
+    }
+
     //选项、邀请和任务按当前玩家所属的王国查询。
     pub fn town_trials(&self, owner: u8) -> &TownTrials {
+        if let Some(p) = self.town_campaign(owner) { return &p.trials; }
         let kingdom = self.player_kingdom(owner) as usize;
         &self.resources.vanilla.as_ref().expect("城镇升级需要战役目录").town_trials[kingdom]
     }
@@ -31,6 +43,10 @@ impl GameWorld {
                     GoldGoal::Have => Need::Gold(*count),
                     GoldGoal::Spent => Need::TradeSpent(*count),
                     GoldGoal::Earned => Need::TradeEarned(*count),
+                },
+                TrialNeed::StockGroup { items, count, label, .. } => Need::StockGroup {
+                    items: items.clone(),
+                    count: *count, label: label.clone(),
                 },
                 TrialNeed::GiveMaterial { count, .. } => Need::PreparedFood(*count),
                 TrialNeed::HaveItemQuality { count, .. } => Need::FineItems(*count),

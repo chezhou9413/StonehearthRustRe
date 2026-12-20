@@ -186,11 +186,15 @@ impl GameWorld {
     //暂停、等待空闲工位和库存达标都无需显示警告。
     fn batch_status(&self, order: &CraftOrder, rec: &ResolvedRecipe, stock: &super::WorkshopStock) -> (String, bool) {
         if let Some((_, until)) = order.unattended_period() {
+            if order.seasonal_pause() { return ("当季停产，换季后自动继续加工".into(), false); }
             let left = super::search::minutes_left(self, until);
             let time = if left >= 1440 { format!("{} 天 {} 小时", left / 1440, left / 60 % 24) }
                 else if left >= 60 { format!("{} 小时 {} 分", left / 60, left % 60) }
                 else { format!("{left} 分钟") };
-            return (format!("工位自行加工中　还需 {time}，到时由工匠收尾"), false);
+            let step = order.unattended_stage().unwrap();
+            let total = rec.unattended_times.len();
+            let next = if step < total { "到时自动进入下一阶段" } else { "到时由工匠收尾" };
+            return (format!("工位自行加工 {step}/{total}　本段还需 {time}，{next}"), false);
         }
         if order.has_expired_items(self.tick_count) {
             return ("工位上的物品已过期，等待清理后再派工".into(), true);
@@ -227,6 +231,9 @@ impl GameWorld {
                 return (format!("已暂停　剩余 {minutes:.1} 游戏分钟"), false);
             }
             return (format!("已暂停　备料 {received}/{needed}　完成 {:.0}%", order.progress * 100.0), false);
+        }
+        if order.sealed && order.assigned_to.is_none() {
+            return (format!("加工已完成，等待 {} 级或更高等级的工匠收尾", rec.min_level), false);
         }
         if let Some(id) = order.assigned_to {
             let worker = self.citizens.iter().find(|c| c.id == id);

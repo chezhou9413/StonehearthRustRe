@@ -45,7 +45,7 @@ impl Landmarks {
                 self.compile_plant(product, reader)?;
             }
         }
-        Ok(())
+        self.compile_vines(reader)
     }
 
     //将每段生长编译为一次编号跳转。蔬菜成熟腐烂后可以重新落种。

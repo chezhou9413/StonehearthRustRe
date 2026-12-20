@@ -9,13 +9,18 @@ pub struct TraitEffects {
     pub(crate) speed: f32,
     pub(crate) carrying: f32,
     pub(crate) hothead: bool,
+    pub(crate) companion: Option<sh_assets::defs::ResourceId>,
+    pub(crate) jokester: bool,
+    pub(crate) social_loss: f32,
+    pub(crate) watch_lights: bool,
     preferred_jobs: Vec<JobId>,
 }
 
 impl Default for TraitEffects {
     //无特质的居民保持原本的速度与心情曲线。
     fn default() -> Self {
-        Self { baseline: 0.0, pressure: 0.0, speed: 1.0, carrying: 1.0, hothead: false, preferred_jobs: Vec::new() }
+        Self { baseline: 0.0, pressure: 0.0, speed: 1.0, carrying: 1.0, hothead: false, companion: None,
+            jokester: false, social_loss: 0.0, watch_lights: false, preferred_jobs: Vec::new() }
     }
 }
 
@@ -27,6 +32,10 @@ impl TraitEffects {
         for uri in traits.iter().map(|t| t.uri()).chain(extra.iter().map(String::as_str)) {
             effects.hothead |= uri == sh_assets::vanilla::jobs::HotheadRules::TRAIT;
             let Some(def) = data.traits_thoughts.get_trait(uri) else { continue };
+            if let Some(key) = &def.companion { effects.companion = resources.find(key); }
+            effects.jokester |= def.jokester || uri == "stonehearth:traits:jokester";
+            effects.social_loss += def.social_loss;
+            effects.watch_lights |= def.watch_lights;
             effects.baseline += def.baseline_happiness_add;
             effects.pressure += def.pressure_add;
             effects.speed *= def.speed_multiplier;

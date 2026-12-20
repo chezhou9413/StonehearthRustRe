@@ -40,7 +40,8 @@ fn local_name(s: &str) -> bool {
 }
 
 //数据包无需 DLL 即可声明组件，路径和补丁沿用现有定义加载器。
-pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog, vanilla: &VanillaData) -> Result<Catalog> {
+pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog, vanilla: &VanillaData,
+                   crops: &crate::defs::CropCatalog) -> Result<Catalog> {
     let mut catalog = Catalog::new();
     for package in registry.summaries() {
         let Some(path) = &package.component_defs else { continue };
@@ -81,16 +82,18 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
             catalog.insert(d.id.clone(), d);
         }
     }
-    //配方先于组件目录加载，至此才能核对工匠及其数值字段。
-    for recipe in &vanilla.recipes.recipes {
-        let Some(rule) = &recipe.quality_scale else { continue };
+    //配方和盆栽共用居民的分类熟练度，组件目录加载完成后再核对数值字段。
+    let recipes = vanilla.recipes.recipes.iter().map(|r| (&r.full_id, &r.job_alias, &r.quality_scale));
+    let plants = crops.planters.iter().flat_map(|p| p.crops.iter().map(|c| (&c.key, &p.job, &c.quality_scale)));
+    for (key, job, scale) in recipes.chain(plants) {
+        let Some(rule) = scale else { continue };
         if !catalog.get(&rule.component).is_some_and(|d| {
             d.entity == Kind::Citizen && d.automatic
-                && (d.subject.is_empty() || d.subject == recipe.job_alias)
+                && (d.subject.is_empty() || d.subject == *job)
                 && d.defaults.numbers.contains_key(&rule.field)
         }) {
-            return Err(AssetError::Definition(format!("配方 {} 的品质倍率需要自动居民组件 {} 的数值字段 {}",
-                recipe.full_id, rule.component, rule.field)));
+            return Err(AssetError::Definition(format!("{} 的品质倍率需要自动居民组件 {} 的数值字段 {}",
+                key, rule.component, rule.field)));
         }
     }
     Ok(catalog)

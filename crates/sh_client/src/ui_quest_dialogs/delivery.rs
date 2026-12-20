@@ -112,7 +112,9 @@ fn row(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWo
         &amount, control_font(amount_size), if p.met { GOLD } else { WARNING }, 1.5);
     let hint = match &req.kind {
         Need::CraftedItem { .. } if trial => "放入本城公共堆场、公开箱柜或交易暂存区后计入。完成后保留。",
-        Need::PreparedFood(_) => "按本城地面和储物处的熟食篮数计算。已预约但尚未取走的也计入。完成后保留。",
+        Need::PreparedFood(_) if req.keep_items => "按本城地面和储物处的熟食篮数计算。已预约但尚未取走的也计入。完成后保留。",
+        Need::PreparedFood(_) => "可交付本城未被占用的熟食，按实物篮数计算。",
+        Need::OneOf(_) => "任选一种，以可用库存交付一件。",
         Need::FineItems(_) => "统计本城达到所需品质的物品，包括搬运中和已摆放的物品。完成后保留。",
         _ if p.keep_items => "只核对条件，完成后保留",
         _ => "交付时扣除所需数量",

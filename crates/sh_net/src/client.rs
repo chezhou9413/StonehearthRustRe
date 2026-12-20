@@ -1,28 +1,28 @@
-use std::collections::VecDeque;
 mod connection;
+mod inputs;
 pub use connection::PendingConnection;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Instant;
 use glam::{IVec3, Vec3};
 use sh_assets::defs::{CropCatalog, ResourceCatalog};
 use sh_assets::palette::Season;
 use sh_sim::nav::EntityIndex;
 use sh_sim::{
     AnimState, Citizen, CitizenGender, ConnectionState, EmbarkConfig,
-    GameWorld, KingdomKind, PlayerCommand, PlayerId, VoxelMaterial,
+    GameWorld, PlayerCommand, PlayerId, VoxelMaterial,
     WeatherKind,
 };
 
 use crate::protocol::{
     ClientPacket, NET_PROTOCOL_VERSION, NetCitizenMeta, ServerPacket, TickDeltaPacket,
-    WorldSnapshotPacket, read_packet, write_packet,
+    TickUpdates, TownSyncPacket, WorldSnapshotPacket, read_packet, write_packet,
 };
 
 
 
-// 客机联机客户端会话（可连接任意房主直开或独立服务端 sh_server）
+//客机接收房主或独立服务端的权威状态。
 pub struct RemoteClientSession {
     pub state: ConnectionState,
     pub server_addr: String,
@@ -33,19 +33,17 @@ pub struct RemoteClientSession {
     pub crew_pending: bool,
     pub blueprint_result: Option<Result<u32, String>>,
     pub restock_result: Option<(u32, Result<String, String>)>,
-    pub furniture_result: Option<sh_sim::installation::PlacementResult>,
+    pub furniture_results: std::collections::VecDeque<(u64, sh_sim::installation::PlacementResult)>,
     pub rejected_promotion: Option<(u32, String)>,
     pub rejected_camp: Option<String>,
     pub exported_crew: Option<Result<sh_sim::ReEmbarkCrew, String>>,
     pub recovered_crew: Option<sh_sim::ReEmbarkCrew>,
     tx_out: Sender<ClientPacket>,
+    inputs: inputs::Inputs,
     rx_in: Receiver<ServerPacket>,
     citizen_index: EntityIndex,
     pose_age: f32,
-    ping_timer: f32,
-    ping_sent_at: Option<(u64, Instant)>,
-    ping_seq: u64,
-    cam_focus_timer: f32,
+    latest_tick: Arc<AtomicU32>,
 }
 
 impl RemoteClientSession {
@@ -54,7 +52,7 @@ impl RemoteClientSession {
         pending: PendingConnection,
         player_name: String,
         town_name: String,
-        kingdom: KingdomKind,
+        kingdom_idx: u8,
         catalog: crate::SessionCatalog,
     ) -> Result<Self, String> {
         let (server_addr, stream) = pending.finish()?;
@@ -70,7 +68,7 @@ impl RemoteClientSession {
             catalog: Box::new(catalog),
             player_name,
             town_name,
-            kingdom_idx: kingdom as u8,
+            kingdom_idx,
         });
 
         let failures = tx_in.clone();
@@ -88,6 +86,8 @@ impl RemoteClientSession {
             let _ = write_stream.shutdown(std::net::Shutdown::Both);
         });
 
+        let latest_tick = Arc::new(AtomicU32::new(0));
+        let latest = latest_tick.clone();
         thread::spawn(move || {
             let mut stage = "等待房主确认入房";
             loop {
@@ -96,6 +96,7 @@ impl RemoteClientSession {
                         match &pkt {
                             ServerPacket::Welcome { .. } => stage = "接收初始地图",
                             ServerPacket::WorldSnapshot(_) => stage = "同步世界",
+                            ServerPacket::TickDelta(delta) => latest.store(delta.server_tick, Ordering::Relaxed),
                             _ => {}
                         }
                         //房主发出拒绝原因后会关闭连接，不能再把正常关闭当成第二次错误。
@@ -127,19 +128,17 @@ impl RemoteClientSession {
             crew_pending: false,
             blueprint_result: None,
             restock_result: None,
-            furniture_result: None,
+            furniture_results: Default::default(),
             rejected_promotion: None,
             rejected_camp: None,
             exported_crew: None,
             recovered_crew: None,
             tx_out,
+            inputs: inputs::Inputs::default(),
             rx_in,
             citizen_index: EntityIndex::default(),
             pose_age: 0.0,
-            ping_timer: 0.0,
-            ping_sent_at: None,
-            ping_seq: 1,
-            cam_focus_timer: 0.0,
+            latest_tick,
         })
     }
 
@@ -157,24 +156,18 @@ impl RemoteClientSession {
     }
 
     //只有发送成功才能进入等待补单回执的状态。
-    pub fn request_restock(&self, site_id: u32, op: u8) -> Result<(), String> {
-        if self.state != ConnectionState::Connected { return Err("尚未连接到房主".into()); }
-        self.tx_out.send(ClientPacket::Command(PlayerCommand::BuildingControl { site_id, op }))
-            .map_err(|_| "与房主的连接已关闭".to_owned())
-    }
-
-    //把无需单独回执的操作交给房主结算。
-    pub fn send_command(&self, cmd: PlayerCommand) {
-        let _ = self.tx_out.send(ClientPacket::Command(cmd));
+    pub fn request_restock(&mut self, site_id: u32, op: u8) -> Result<(), String> {
+        self.send_command(PlayerCommand::BuildingControl { site_id, op }).map(|_| ())
     }
 
     //主动退出后不再处理连接中残留的包。
     pub fn disconnect(&mut self) {
         let _ = self.tx_out.send(ClientPacket::Disconnect);
+        self.inputs = inputs::Inputs::default();
         self.state = ConnectionState::Disconnected;
     }
 
-    // 轮询服务端包（若收到初始全量快照则返回新构建的本地镜像世界；日常帧实时应用 10Hz 增量并做平滑插值）
+    //先恢复权威状态，再保留晚于回执的本地选择。
     pub fn poll(
         &mut self,
         world: &mut GameWorld,
@@ -190,21 +183,10 @@ impl RemoteClientSession {
         self.pose_age += dt;
         let mut rebuilt_world = None;
 
-        // 定期发送 Ping 测延迟 & 上报视野中心用于服务端 AOI 裁剪
-        self.ping_timer += dt;
-        if self.ping_timer >= 2.0 && self.state == ConnectionState::Connected {
-            self.ping_timer = 0.0;
-            self.ping_seq += 1;
-            self.ping_sent_at = Some((self.ping_seq, Instant::now()));
-            let _ = self.tx_out.send(ClientPacket::Ping(self.ping_seq));
-        }
-        self.cam_focus_timer += dt;
-        if self.cam_focus_timer >= 0.4 && self.state == ConnectionState::Connected {
-            self.cam_focus_timer = 0.0;
-            let _ = self.tx_out.send(ClientPacket::CameraFocus(camera_target.to_array()));
-        }
-
+        let mut frame_seen = None;
+        let mut controls_changed = false;
         while let Ok(pkt) = self.rx_in.try_recv() {
+            let Some(pkt) = pkt.for_latest_tick(self.latest_tick.load(Ordering::Relaxed)) else { continue };
             match pkt {
                 ServerPacket::Welcome { assigned_player_id, room_name } => {
                     self.local_player_id = assigned_player_id;
@@ -224,7 +206,40 @@ impl RemoteClientSession {
                     self.citizen_index.rebuild(&world.citizens, |c| c.id);
                     rebuilt_world = Some(world);
                 }
+                ServerPacket::InputReceipt(receipt) => {
+                    self.accept_input(rebuilt_world.as_mut().unwrap_or(&mut *world), receipt);
+                    controls_changed = true;
+                }
+                ServerPacket::Chat(messages) => {
+                    let log = &mut rebuilt_world.as_mut().unwrap_or(&mut *world).chat_log;
+                    log.extend(messages);
+                    let excess = log.len().saturating_sub(sh_sim::multiplayer::MAX_CHAT_HISTORY_SIZE);
+                    log.drain(..excess);
+                }
+                ServerPacket::Orders { owner, parties, orders } => {
+                    let target = rebuilt_world.as_mut().unwrap_or(&mut *world);
+                    let Some(town) = target.towns.get_mut(owner as usize) else {
+                        self.last_error = Some("联机队令的城镇编号无效".into());
+                        self.disconnect();
+                        break;
+                    };
+                    town.parties = *parties;
+                    town.orders = *orders;
+                }
+                ServerPacket::TownSync(towns) => {
+                    controls_changed = true;
+                    let target = rebuilt_world.as_mut().unwrap_or(&mut *world);
+                    if let Err(reason) = self.apply_towns(target, *towns) {
+                        self.last_error = Some(reason.into());
+                        self.disconnect();
+                        break;
+                    }
+                }
+                ServerPacket::TickUpdates(updates) => {
+                    Self::apply_updates(rebuilt_world.as_mut().unwrap_or(&mut *world), *updates);
+                }
                 ServerPacket::TickDelta(delta) => {
+                    controls_changed = true;
                     let Some(&season) = Season::ALL.get(delta.season_idx as usize) else {
                         self.last_error = Some("联机更新的季节编号无效".into());
                         self.disconnect();
@@ -232,6 +247,7 @@ impl RemoteClientSession {
                     };
                     let target = rebuilt_world.as_mut().unwrap_or(&mut *world);
                     before_delta(target);
+                    frame_seen = Some(delta.server_tick);
                     self.apply_tick_delta(target, *delta, season);
                     self.pose_age = 0.0;
                 }
@@ -246,7 +262,6 @@ impl RemoteClientSession {
                 }
                 ServerPacket::BlueprintPlaced(result) => self.blueprint_result = Some(result),
                 ServerPacket::BuildingRestocked { site_id, result } => self.restock_result = Some((site_id, result)),
-                ServerPacket::FurniturePlaced(result) => self.furniture_result = Some(result),
                 ServerPacket::ExportedCrew(result) => {
                     if self.crew_pending {
                         self.exported_crew = Some(result);
@@ -260,25 +275,26 @@ impl RemoteClientSession {
                 ServerPacket::PromotionDeclined { citizen_id, reason } => {
                     self.rejected_promotion = Some((citizen_id, reason));
                 }
-                ServerPacket::Pong(seq) => {
-                    if let Some((s, t0)) = self.ping_sent_at
-                        && s == seq
-                    {
-                        self.rtt_ms = t0.elapsed().as_millis().min(9999) as u16;
-                    }
-                }
                 ServerPacket::Kicked(reason) => {
                     if self.crew_pending {
                         self.crew_pending = false;
                         self.exported_crew = Some(Err("保存期间与房主断开。请重连原城镇，在城镇概览查看远征队。".into()));
                     }
                     self.last_error = Some(reason);
+                    self.inputs = inputs::Inputs::default();
                     self.state = ConnectionState::Disconnected;
                     break;
                 }
             }
         }
 
+        //处理完本帧所有变更后只确认最新画面，镜头位置随确认一起上报。
+        if let Some(tick) = frame_seen && self.state == ConnectionState::Connected {
+            let _ = self.tx_out.send(ClientPacket::FrameSeen { tick, focus: camera_target.to_array() });
+        }
+        if controls_changed {
+            self.inputs.replay(rebuilt_world.as_mut().unwrap_or(world));
+        }
         rebuilt_world
     }
 
@@ -287,10 +303,46 @@ impl RemoteClientSession {
         (self.pose_age / crate::protocol::SNAPSHOT_SECS).min(1.0)
     }
 
+    //只有房间实际使用的城镇会收到更新，复用未变动的日记。
+    fn apply_towns(&mut self, world: &mut GameWorld, d: TownSyncPacket) -> Result<(), &'static str> {
+        for mut town in d.towns {
+            let owner = town.owner;
+            let previous = world.towns.get_mut(owner as usize).ok_or("联机更新的城镇编号无效")?;
+            town.story.visits.sync_dragon_gate(&previous.story.visits, &mut world.terrain);
+            if owner == world.viewer && !previous.same_scouting(&town) { world.spatial.layout.sight += 1; }
+            if d.reuse_journal & (1 << owner) != 0 {
+                town.journal = std::mem::take(&mut previous.journal);
+            }
+            *previous = town;
+        }
+        world.town_progression = d.town_progression;
+        world.mp_settings = d.mp_settings;
+        world.sync_remote_camp_layouts(&d.enemy_camps, &d.campaigns);
+        world.enemy_camps = d.enemy_camps;
+        world.campaigns = d.campaigns;
+        world.bulletins = d.bulletins;
+        world.traders = d.traders;
+        world.pending_trades = d.pending_trades;
+        if let Some(roster) = d.citizen_roster {
+            self.apply_citizen_roster(world, roster);
+        }
+        Ok(())
+    }
+
+    //按发送顺序应用一次性变更，跳过旧画面时也不能遗漏。
+    fn apply_updates(world: &mut GameWorld, updates: TickUpdates) {
+        world.events.extend(updates.events);
+        for (cell, mat_u8, mass, color) in updates.voxel_diffs {
+            let c = IVec3::from_array(cell);
+            sh_sim::hydrology::apply_voxel_level(world, c, VoxelMaterial::from_u8(mat_u8), mass);
+            world.terrain.set_landmark_color(c, color);
+        }
+    }
+
     //先接住旧快照中的飞行命中目标，再替换本轮的单位与事件。
     fn apply_tick_delta(&mut self, world: &mut GameWorld, d: TickDeltaPacket, season: Season) {
-        world.replace_remote_creatures(d.hostiles, d.wild_critters, &d.events);
-        world.events.extend(d.events);
+        world.replace_remote_creatures(d.hostiles, d.wild_critters, &d.updates.events);
+        Self::apply_updates(world, d.updates);
         world.sim_time = d.sim_time;
         world.tick_count = d.tick_count;
         world.is_camp_placed = d.is_camp_placed;
@@ -307,54 +359,27 @@ impl RemoteClientSession {
         world.time_scale = d.time_scale;
         world.gold = d.gold;
         world.weather_events = d.weather_events;
-        for (current, previous) in d.towns.iter().zip(&world.towns) {
-            current.story.visits.sync_dragon_gate(&previous.story.visits, &mut world.terrain);
-        }
-        let viewer = world.viewer as usize;
-        if !world.towns[viewer].same_scouting(&d.towns[viewer]) { world.spatial.layout.sight += 1; }
-        world.towns = d.towns;
-        world.town_progression = d.town_progression;
-        world.mp_settings = d.mp_settings;
         world.players = d.players;
+        if let Some(player) = world.players.iter().find(|p| p.player_id == self.local_player_id) {
+            self.rtt_ms = player.rtt_ms;
+        }
         if let Some(host) = world.players.iter().find(|p| p.is_host) {
             world.town_name.clone_from(&host.town_name);
             world.camp_center = glam::Vec3::from(host.camp_center);
         }
-        world.sync_remote_camp_layouts(&d.enemy_camps, &d.campaigns);
-        world.enemy_camps = d.enemy_camps;
-        world.campaigns = d.campaigns;
         world.projectiles = d.projectiles;
         world.travelers = d.travelers;
         world.livestock = d.livestock;
         world.signal_pings = d.signal_pings;
-        world.bulletins = d.bulletins;
-        world.traders = d.traders;
-        world.pending_trades = d.pending_trades;
 
-        for m in d.new_chats {
-            world.chat_log.push(m);
-            if world.chat_log.len() > sh_sim::multiplayer::MAX_CHAT_HISTORY_SIZE {
-                world.chat_log.remove(0);
-            }
-        }
-        for (cell, mat_u8, mass, color) in d.voxel_diffs {
-            let c = IVec3::from_array(cell);
-            let mat = VoxelMaterial::from_u8(mat_u8);
-            sh_sim::hydrology::apply_voxel_level(world, c, mat, mass);
-            world.terrain.set_landmark_color(c, color);
-
-        }
-
-        if let Some(roster) = d.citizen_roster {
-            self.apply_citizen_roster(world, roster);
-        }
-
-        // 更新高频量化动作插值目标
+        //客机只需终点区分赶路与到达，实际移动由房主结算。
         for pose in d.poses {
             if let Some(i) = self.citizen_index.get(pose.id) {
                 let c = &mut world.citizens[i];
                 c.pos = pose.pos();
                 c.yaw = pose.yaw();
+                c.path.clear();
+                c.path.extend(pose.path_end);
                 let anim = AnimState::from_u8(pose.anim_q);
                 if let Some((id, mode)) = pose.arrows
                     && let Some(item) = &mut c.gear.slots[sh_sim::GearSlot::Accessory as usize]
@@ -415,6 +440,7 @@ impl RemoteClientSession {
             c.outfit_style = meta.outfit();
             let job = meta.job();
             c.name = meta.name;
+            c.gender = if meta.female { CitizenGender::Female } else { CitizenGender::Male };
             if c.job != job {
                 c.job = job;
                 c.role = job.label().to_owned();
@@ -439,6 +465,8 @@ impl RemoteClientSession {
             c.thoughts = meta.thoughts;
             c.journal.latest = meta.journal_page;
             c.task = meta.task;
+            c.path.clear();
+            c.path.extend(meta.path_end);
             c.promotion_order = meta.promotion_order;
             c.social_satisfaction = meta.social_satisfaction;
             c.morale_target = meta.morale_target;
@@ -450,8 +478,11 @@ impl RemoteClientSession {
             c.buffs = meta.buffs;
             c.backpack = meta.backpack;
             c.craft_pack = meta.craft_pack;
+            c.fertilizer_bags = meta.fertilizer_bags;
             c.haul_stops = meta.haul_stops;
             c.work_orders = meta.work_orders;
+            c.avoid_taming = meta.avoid_taming;
+            c.avoid_training = meta.avoid_training;
             c.working_for = meta.working_for;
             c.work_speed = meta.work_speed;
             c.party = meta.party;
@@ -470,15 +501,15 @@ impl RemoteClientSession {
 }
 
 //世界参数校验通过后才替换本机地图。
-fn apply_world_snapshot(
+pub fn apply_world_snapshot(
     snap: WorldSnapshotPacket,
     resources: Arc<ResourceCatalog>,
     crops: Arc<CropCatalog>,
-) -> Result<GameWorld, &'static str> {
-    let cfg = EmbarkConfig::from_snapshot(snap.world_seed, snap.town_name, snap.landing_norm,
+) -> Result<GameWorld, String> {
+    let cfg = EmbarkConfig::from_snapshot(snap.world_seed, snap.town_name, snap.landing_norm, snap.map_options,
         snap.kingdom_idx, snap.biome_idx, snap.game_mode_idx, snap.season_idx, &resources)?;
 
-    let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops);
+    let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops)?;
     world.sim_time = snap.sim_time;
     world.tick_count = snap.tick_count;
     world.gold = snap.gold;
@@ -549,6 +580,8 @@ fn citizen_from_meta(m: &NetCitizenMeta, resources: &ResourceCatalog) -> Citizen
         job_levels_history: m.job_levels_history.clone(),
         allowed_jobs: m.allowed_jobs.clone(),
         work_orders: m.work_orders,
+        avoid_taming: m.avoid_taming,
+        avoid_training: m.avoid_training,
         working_for: m.working_for,
         saved_work_orders: Default::default(),
         promotion_order: m.promotion_order,
@@ -569,7 +602,7 @@ fn citizen_from_meta(m: &NetCitizenMeta, resources: &ResourceCatalog) -> Citizen
         prev_anim_state: AnimState::from_u8(m.anim_q),
         prev_anim_time: m.anim_time,
         anim_blend: 1.0,
-        path: VecDeque::new(),
+        path: m.path_end.into_iter().collect(),
         move_speed: m.move_speed,
         idle_timer: 0.2,
         path_fail_streak: 0,
@@ -580,6 +613,7 @@ fn citizen_from_meta(m: &NetCitizenMeta, resources: &ResourceCatalog) -> Citizen
         carrying_component: None,
         carrying_food: Default::default(),
         carrying_voxels: 0,
+        fertilizer_bags: m.fertilizer_bags.clone(),
         carrying_reserve: None,
         backpack: m.backpack.clone(),
         craft_pack: m.craft_pack.clone(),

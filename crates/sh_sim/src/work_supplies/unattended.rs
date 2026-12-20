@@ -9,21 +9,29 @@ enum Handoff {
     Keep,
     Wait,
     Release,
-    Mature { elapsed: u64 },
+    Start { stage: usize, started: u64, hours: [f32; 2], factor: f32 },
+    Adjust(IngredientWait),
 }
 
 impl GameWorld {
+    //每段开始时独立抽取一次时长，交接和读档沿用同一到期时刻。
+    fn processing_clock(&mut self, stage: usize, started: u64, [base, jitter]: [f32; 2], factor: f32) -> IngredientWait {
+        let hours = if jitter == 0.0 { base } else { base + self.next_rand_f32() * jitter };
+        let frozen = (factor == 0.0).then_some(started);
+        let factor = if frozen.is_some() { 1.0 } else { factor };
+        let ticks = (hours * factor * TICKS_PER_HOUR as f32).ceil() as u64;
+        IngredientWait::Processing { stage, started, until: started.saturating_add(ticks.max(1)), factor, frozen }
+    }
+
     //工匠把整批原料交给固定工位后即可接别的订单，收尾工时和设备仍属于本批。
-    pub(crate) fn begin_processing(&mut self, i: usize, job: JobId, id: u32, duration: f32, times: &[[f32; 2]]) {
-        let started = self.tick_count;
-        let mut until = started;
-        for &[base, jitter] in times {
-            let hours = if jitter == 0.0 { base } else { base + self.next_rand_f32() * jitter };
-            until = until.saturating_add((hours * TICKS_PER_HOUR as f32).ceil() as u64);
-        }
+    pub(crate) fn begin_processing(&mut self, i: usize, job: JobId, id: u32, duration: f32,
+        first: &sh_assets::vanilla::recipes::UnattendedStage) {
+        let factor = first.multiplier(self.biome, self.season, self.weather);
+        let clock = self.processing_clock(0, self.tick_count, first.hours, factor);
         let order = self.workshops[job.index()].orders.iter_mut().find(|o| o.id == id)
             .expect("工匠已将本批原料交给工作台");
-        order.ingredient_wait = Some(IngredientWait::Processing { started, until });
+        order.ingredient_wait = Some(clock);
+        order.sealed = true;
         order.batch_seconds = Some(duration);
         order.assigned_to = None;
         let c = &mut self.citizens[i];
@@ -69,10 +77,32 @@ impl GameWorld {
         let mut stock = HashMap::new();
         let mut updates = Vec::new();
         for order in &queue.orders {
-            if let Some((started, until)) = order.unattended_period() {
-                if now >= until {
-                    updates.push((order.id, order.owner, None, Handoff::Mature { elapsed: until - started }));
-                }
+            if let Some(IngredientWait::Processing { stage, started, until, factor, frozen }) = order.ingredient_wait {
+                let Some(recipe) = self.workshop_recipe(order.owner, job, &order.recipe_id) else {
+                    updates.push((order.id, order.owner, None, Handoff::Release));
+                    continue;
+                };
+                //用前一段的到期时刻衔接下一段，避免轮流检查职业导致累计延误。
+                let at = frozen.unwrap_or(now);
+                let step = stage + usize::from(at >= until);
+                let action = if let Some(rule) = recipe.unattended_times.get(step) {
+                    let next = rule.multiplier(self.biome, self.season, self.weather);
+                    if step != stage {
+                        Handoff::Start { stage: step, started: until, hours: rule.hours, factor: next }
+                    } else if next == 0.0 {
+                        if frozen.is_some() { continue; }
+                        Handoff::Adjust(IngredientWait::Processing { stage, started, until, factor, frozen: Some(now) })
+                    } else {
+                        if next == factor && frozen.is_none() { continue; }
+                        let ratio = f64::from(next) / f64::from(factor);
+                        let elapsed = ((at - started) as f64 * ratio).round() as u64;
+                        let left = ((until - at) as f64 * ratio).ceil() as u64;
+                        Handoff::Adjust(IngredientWait::Processing {
+                            stage, started: now.saturating_sub(elapsed), until: now.saturating_add(left), factor: next, frozen: None,
+                        })
+                    }
+                } else { Handoff::Keep };
+                updates.push((order.id, order.owner, None, action));
                 continue;
             }
             if order.assigned_to.is_some() || !order.on_bench() || order.has_expired_items(now) { continue; }
@@ -91,7 +121,10 @@ impl GameWorld {
         //退料会移除已结清的并行批次，后续更新只认工单编号。
         for (id, owner, previous, action) in updates {
             let wait = match action {
-                Handoff::Keep | Handoff::Mature { .. } => None,
+                Handoff::Keep => None,
+                Handoff::Start { stage, started, hours, factor } =>
+                    Some(self.processing_clock(stage, started, hours, factor)),
+                Handoff::Adjust(clock) => Some(clock),
                 Handoff::Wait => {
                     let deadline = previous.unwrap_or_else(|| after_minutes(self, self.resources.workshop_rules().search));
                     let retry = (now + FAILED_TARGET_COOLDOWN_TICKS).min(deadline);
@@ -105,13 +138,6 @@ impl GameWorld {
             };
             let order = self.workshops[job.index()].orders.iter_mut().find(|o| o.id == id)
                 .expect("待交接批次仍有台面，不能提前结单");
-            //封存期间不按散装食品腐坏。只有加工完毕才补回这段时间，中途退料仍用原到期日。
-            if let Handoff::Mature { elapsed } = action {
-                for (_, item) in &mut order.supplies {
-                    let expiry = &mut item.food.expires_at;
-                    if *expiry != 0 { *expiry = expiry.saturating_add(elapsed); }
-                }
-            }
             order.ingredient_wait = wait;
             if wait.is_none() { self.request_workshop(owner, job); }
             self.rev_world_state = self.rev_world_state.wrapping_add(1);

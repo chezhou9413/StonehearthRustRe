@@ -8,15 +8,36 @@ use super::{RunningState, SelectedTarget, SfxKind, ToolMode};
 
 //只跟踪已经发给房主的放置请求。回执到达前允许玩家取消工具或改选别的品质。
 pub(super) struct Pending {
+    seq: u64,
+    cell: IVec3,
+    angle: i32,
     tool: ToolMode,
     uri: String,
     source: Option<StockSelection>,
     instant: bool,
 }
 
+impl Pending {
+    //工具切换后旧回执仍需出队，但不能关闭玩家后来选择的工具。
+    fn active(&self, state: &RunningState) -> bool {
+        state.tool == self.tool && (matches!(self.tool, ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_))
+            || (state.ui_state.selected_furniture_uri.as_ref() == Some(&self.uri)
+                && state.ui_state.selected_furniture_source == self.source
+                && (state.ui_state.dev_god_mode && self.source.is_none()) == self.instant))
+    }
+
+    //按提交时的朝向显示待确认占地，移动鼠标或旋转下一件不会影响已提交位置。
+    pub(super) fn draw(&self, marks: &mut crate::map_marks::MapMarks, world: &sh_sim::GameWorld) {
+        if let Some(kind) = world.resources.find(&self.uri)
+            && let Some(spec) = &world.resources.get(kind).meta.furniture {
+            let (lo, hi) = spec.fixture_bounds(self.angle);
+            marks.fixture_footprint(self.cell + lo, self.cell + hi, self.angle, false);
+        }
+    }
+}
+
 //由房主预约货源，单机也走同一条路径。
 pub(super) fn submit(state: &mut RunningState, cell: IVec3, yaw: f32) {
-    if state.pending_placement.is_some() { return; }
     let tool = state.tool;
     let uri = match tool {
         ToolMode::MoveFurniture(id) => state.world.furniture.iter().find(|f| f.id == id).map(|f| f.uri.clone()),
@@ -28,12 +49,13 @@ pub(super) fn submit(state: &mut RunningState, cell: IVec3, yaw: f32) {
     let instant = tool == ToolMode::PlaceFurniture && state.ui_state.dev_god_mode && source.is_none();
     state.ui_state.placement_notice = None;
     if let Some(remote) = state.remote_client.as_mut() {
-        if remote.state != ConnectionState::Connected {
-            remote.furniture_result = None;
-            show_error(state, "尚未连接到房主");
+        //一件指定实物只能使用一次，同格连点也只发一次。
+        if state.pending_placements.iter().any(|p| p.cell == cell
+            || (tool != ToolMode::PlaceFurniture && p.tool == tool)
+            || (matches!(source, Some(StockSelection::Exact(_))) && p.source == source)) {
+            show_error(state, "该位置或物品正在等待房主确认");
             return;
         }
-        remote.furniture_result = None;
         let command = if let ToolMode::MovePlant(node_id) = tool {
             PlayerCommand::MovePlant { node_id, cell: cell.to_array(), yaw }
         } else if let ToolMode::MoveFurniture(furniture_id) = tool {
@@ -41,8 +63,12 @@ pub(super) fn submit(state: &mut RunningState, cell: IVec3, yaw: f32) {
         } else {
             PlayerCommand::PlaceStandaloneFurniture { uri: uri.clone(), cell: cell.to_array(), yaw, instant, source }
         };
-        remote.send_command(command);
-        state.pending_placement = Some(Pending { tool, uri, source, instant });
+        match remote.send_command(command) {
+            Ok(seq) => state.pending_placements.push_back(Pending {
+                seq, cell, angle: (yaw.to_degrees().round() as i32).rem_euclid(360), tool, uri, source, instant,
+            }),
+            Err(reason) => show_error(state, &reason),
+        }
     } else {
         let result = if let ToolMode::MovePlant(id) = tool {
             state.world.move_plant(0, id, cell, yaw)
@@ -57,29 +83,21 @@ pub(super) fn submit(state: &mut RunningState, cell: IVec3, yaw: f32) {
 
 //取消或切换工具后丢弃过期回执，不改变新工具的选择。
 pub(super) fn receive_confirmation(state: &mut RunningState) {
-    let Some(request) = &state.pending_placement else {
-        if let Some(remote) = state.remote_client.as_mut() {
-            remote.furniture_result = None;
-        }
-        return;
-    };
-    let active = state.tool == request.tool && match request.tool {
-        ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_) => true,
-        _ => state.ui_state.selected_furniture_uri.as_ref() == Some(&request.uri)
-            && state.ui_state.selected_furniture_source == request.source
-            && (state.ui_state.dev_god_mode && request.source.is_none()) == request.instant,
-    };
-    let Some(remote) = state.remote_client.as_mut().filter(|r| r.state == ConnectionState::Connected) else {
-        if let Some(remote) = state.remote_client.as_mut() {
-            remote.furniture_result = None;
-        }
-        state.pending_placement = None;
+    let Some(remote) = state.remote_client.as_mut() else { return };
+    if remote.state != ConnectionState::Connected {
+        remote.furniture_results.clear();
+        let active = state.pending_placements.iter().any(|p| p.active(state));
+        state.pending_placements.clear();
         if active { show_error(state, "与房主的连接已断开"); }
         return;
-    };
-    let Some(result) = remote.furniture_result.take() else { return; };
-    state.pending_placement = None;
-    if active { finish(state, result); }
+    }
+    if remote.furniture_results.is_empty() { return; }
+    for (seq, result) in std::mem::take(&mut remote.furniture_results) {
+        if state.pending_placements.front().is_some_and(|p| p.seq == seq) {
+            let request = state.pending_placements.pop_front().unwrap();
+            if request.active(state) { finish(state, result); }
+        }
+    }
 }
 
 //拒绝的请求不播成功音。位置冲突时保留朝向和物品，让玩家直接换一格。

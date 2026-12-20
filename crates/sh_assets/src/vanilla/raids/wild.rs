@@ -10,7 +10,7 @@ use super::{Group, parties::{Profile, group}};
 
 //每日威胁与普通袭击独立计时，事件标识用于存档和活动数量检查。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum Kind { Thieves, Wolves, Chest, Raiders, Golem, Crypt, Scouts, Alligators }
+pub enum Kind { Thieves, Wolves, Chest, Raiders, Golem, Crypt, Scouts, Alligators, Pack(u16) }
 
 impl Kind {
     //游戏中的据点和发现警报共用名称。
@@ -20,6 +20,7 @@ impl Kind {
             Self::Chest => "巨僵尸守护的宝箱", Self::Raiders => "哥布林劫掠营地",
             Self::Golem => "游荡石魔", Self::Crypt => "荒野亡灵墓穴",
             Self::Scouts => "狗头人侦察营地", Self::Alligators => "巨蜥群",
+            Self::Pack(_) => "野外兽群",
         }
     }
 }
@@ -31,8 +32,14 @@ pub struct Rules {
     pub military: u32,
     pub worth: u32,
     pub weights: [u32; 3],
+    #[serde(serialize_with = "serialize_sites")]
     pub sites: BTreeMap<Kind, Site>,
     pub golem: Wander,
+}
+
+//兽群标识包含编号，联机摘要按键序写入完整的标识和据点，避免用复合值作 JSON 键。
+fn serialize_sites<S: serde::Serializer>(sites: &BTreeMap<Kind, Site>, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_seq(sites)
 }
 
 //只有营地使用火塘和堆场，野外兽群按活动半径驻守。
@@ -41,6 +48,8 @@ pub struct Site {
     pub advanced: bool,
     pub weight: u32,
     pub active_limit: u32,
+    pub biome: Option<(String, bool)>,
+    pub excluded_kingdom: Option<String>,
     pub delay: [f32; 2],
     pub at_clock: bool,
     pub distance: [u32; 2],
@@ -145,9 +154,15 @@ impl Rules {
                     "zombie_chest_camp" => Kind::Chest, "goblin_raider_camp" => Kind::Raiders,
                     "wandering_golem" => Kind::Golem, "necromancer_crypt" => Kind::Crypt,
                     "kobold_scout_camp" => Kind::Scouts, "pack_of_alligators" => Kind::Alligators,
+                    _ if key.starts_with("pack_of_") => Kind::Pack(u16::try_from(sites.len()).map_err(|_| invalid(key))?),
                     _ => return Err(invalid(key)),
                 };
                 let entry = scenes.node(key)?;
+                let tests = &entry["can_start"]["test_1"];
+                let biome = &tests["biome_check"];
+                let excluded_kingdom = tests.as_object().into_iter().flat_map(|t| t.values())
+                    .find(|v| v["item"] == "kingdom" && v["type"] == "deny_if")
+                    .and_then(|v| v["value"].as_str()).map(str::to_owned);
                 let at_clock = entry["encounter_type"] == "wait_for_time_of_day";
                 let delay = if at_clock { crypt::clock(entry)? }
                     else if entry["encounter_type"] == "wait" { hours(&entry["wait_info"]["duration"])? }
@@ -163,7 +178,9 @@ impl Rules {
                 };
                 let mut site = Site {
                     advanced: branch["in_edge"] == "randomize_advanced_threats", weight: number(&edge["weight"])?,
-                    active_limit: number(&entry["can_start"]["test_1"]["number_active_check"]["value"])?,
+                    active_limit: number(&tests["number_active_check"]["value"])?,
+                    biome: biome["value"].as_str().map(|id| (id.to_owned(), biome["type"] == "deny_if_not")),
+                    excluded_kingdom,
                     delay, at_clock, distance: range(&info["spawn_range"], key)?,
                     radius: info.get("radius").map(number).transpose()?.unwrap_or(0),
                     fire: None, stock: None, supplies: Vec::new(), groups: Vec::new(), raids: None,

@@ -10,6 +10,7 @@ use crate::vfs::ModVfs;
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HealthBehavior {
+    pub special_care: Option<super::medicine::Sources>,
     pub regeneration_interval_seconds: [u16; 2],
     pub pain_limits: [f32; 4],
     pub pain_thoughts: [String; 4],
@@ -54,6 +55,7 @@ pub struct CareIcons {
 //伤势、休养和自然恢复由同一套合并后的职业与居民数据驱动。
 #[derive(Debug, Clone, Serialize)]
 pub struct HealthRules {
+    pub special: Option<super::medicine::Rules>,
     pub behavior: HealthBehavior,
     pub severe_ratio: f32,
     pub alert_ratio: f32,
@@ -99,6 +101,7 @@ impl HealthRules {
         let (bed, resting) = buff("bed_ridden")?;
         let (_, treated) = buff("recently_treated")?;
         let (_, recovering) = buff("recuperating")?;
+        let special = behavior.special_care.as_ref().map(|data| super::medicine::Rules::load(vfs, registry, data)).transpose()?;
         let treatment_hours = constants["health"]["RECENTLY_TREATED_DURATION"].as_str()
             .and_then(parse_duration_hours).filter(|t| t.is_finite() && *t >= 0.0)
             .ok_or_else(|| AssetError::Definition("RECENTLY_TREATED_DURATION 用药间隔无效".into()))?;
@@ -114,7 +117,8 @@ impl HealthRules {
             return Err(AssetError::Definition("重伤界线必须低于卧床界线，待机总权重须为正数".into()));
         }
         Ok(Self {
-            behavior, severe_ratio, alert_ratio, treatment_hours, despair_chance: despair / total,
+            treatment_hours: special.as_ref().map_or(treatment_hours, |r| r.treated_hours),
+            behavior, special, severe_ratio, alert_ratio, despair_chance: despair / total,
             alert_hp: number(constants, "/health/IMMINENT_DEATH")?,
             severe_speed: number(&severe, "/modifiers/speed/multiply")?,
             injured_speed: number(&injured, "/modifiers/speed/multiply")?,

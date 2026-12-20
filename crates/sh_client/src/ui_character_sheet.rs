@@ -16,6 +16,7 @@ mod appeal;
 mod equipment;
 mod header;
 mod morale;
+mod titles;
 pub(crate) mod pet;
 
 const IMAGES: &str = "stonehearth/ui/game/character_sheets/citizen_character_sheet/images";
@@ -23,6 +24,18 @@ const IMAGES: &str = "stonehearth/ui/game/character_sheets/citizen_character_she
 //读取人物档案的语言条目。
 fn text(key: &str) -> String {
     t(&format!("stonehearth.ui.game.citizen_character_sheet.{key}"))
+}
+
+//开局名册、居民列表和档案按同一顺序显示基础与扩展特质，同一标识只展示一次。
+pub(crate) fn trait_rows<'a>(traits: &'a [TraitId], extra: &'a [String], assets: &'a AssetDatabase)
+    -> impl Iterator<Item = (&'a str, &'a str, Option<&'a str>)> {
+    let base = traits.iter().map(|t| (t.label(), t.description(), Some(t.icon_path())));
+    let extended = extra.iter().filter_map(move |uri| {
+        if traits.iter().any(|t| t.uri() == uri) { return None; }
+        let t = assets.vanilla.traits_thoughts.get_trait(uri)?;
+        Some((t.display_name.as_str(), t.description.as_str(), t.icon_path.as_deref()))
+    });
+    base.chain(extended)
 }
 
 //特质定义由所有居民共用，显示时才代入名册或档案中的当前姓名。
@@ -94,7 +107,7 @@ pub fn draw_citizen_character_sheet(
                 tex,
                 assets,
                 Rect::from_min_size(win_r.min + Vec2::new(14.0, 8.0), Vec2::new(win_r.width() - 28.0, 38.0)),
-                &text("title"),
+                &titles::heading(world, c),
                 16.5,
                 1.0,
             );
@@ -106,9 +119,12 @@ pub fn draw_citizen_character_sheet(
 
             header::draw(ui, tex, assets, world, c, ui_state, tool, actions, win_r);
             let tab_y = win_r.top() + 348.0;
-            let tabs = ["morale_title", "attributes", "equipment", "backpack_tab_name", "abilities", "appeal"].map(text);
+            let mut tabs = ["morale_title", "attributes", "equipment", "backpack_tab_name", "abilities", "appeal"].map(text).to_vec();
+            if !world.resources.titles.population.is_empty() { tabs.push("称号".into()); }
+            if ui_state.character_sheet_tab as usize >= tabs.len() { ui_state.character_sheet_tab = 0; }
+            let width = 690.0 / tabs.len() as f32;
             for (idx, lbl) in tabs.into_iter().enumerate() {
-                let tr = Rect::from_min_size(Pos2::new(win_r.left() + 18.0 + idx as f32 * 115.0, tab_y), Vec2::new(111.0, 38.0));
+                let tr = Rect::from_min_size(Pos2::new(win_r.left() + 18.0 + idx as f32 * width, tab_y), Vec2::new(width - 4.0, 38.0));
                 if sh_flat_button(ui, ctx, tex, assets, tr, &lbl, 16.0, 0.95, true).clicked() {
                     ui_state.character_sheet_tab = idx as u8;
                     actions.small_click = true;
@@ -135,21 +151,21 @@ pub fn draw_citizen_character_sheet(
                             (
                                 "stonehearth/ui/game/images/mind_stat.png",
                                 t("ui.sheet.mind"),
-                                c.mind,
+                                c.condition_mind(&world.resources),
                                 Color32::from_rgb(0x4b, 0xf6, 0x00),
                                 VanillaBarStyle::Exp,
                             ),
                             (
                                 "stonehearth/ui/game/images/body_stat.png",
                                 t("ui.sheet.body"),
-                                c.body,
+                                c.condition_body(&world.resources),
                                 Color32::from_rgb(0xff, 0x40, 0x5b),
                                 VanillaBarStyle::Danger,
                             ),
                             (
                                 "stonehearth/ui/game/images/spirit_stat.png",
                                 t("ui.sheet.spirit"),
-                                c.spirit,
+                                c.condition_spirit(&world.resources),
                                 Color32::from_rgb(0x00, 0xb9, 0xf6),
                                 VanillaBarStyle::Meter,
                             ),
@@ -190,7 +206,7 @@ pub fn draw_citizen_character_sheet(
                             "勤勉 {:.0} · 好奇 {:.0} · 巧思 {:.0}  |  肌力 {:.0} · 体能 {:.0} · 速度 {:.0}",
                             c.diligence(world),
                             c.curiosity(world),
-                            c.inventiveness(),
+                            c.inventiveness(&world.resources),
                             c.muscle(world),
                             c.stamina(world),
                             c.movement_stat(world),
@@ -241,6 +257,21 @@ pub fn draw_citizen_character_sheet(
                     }
                     ui.add_space(8.0);
                     let companion = TraitId::AnimalCompanion;
+                    if c.owner == world.viewer && world.resources.activities.training.values()
+                        .any(|t| t.jobs.contains_key(c.job.alias(&world.resources))) {
+                        let mut enabled = !c.avoid_training;
+                        if ui.checkbox(&mut enabled, "空闲时使用训练设施").changed() {
+                            actions.player_commands.push(sh_sim::PlayerCommand::AllowTraining { citizen_id: c.id, enabled });
+                        }
+                    }
+                    if c.job == JobId::Trapper && c.owner == world.viewer && world.trapping_rules().allowed_pets.is_some()
+                        && world.job_definition(c.owner, c.job).is_some_and(|d| d.benefits.get(c.job_level as usize)
+                            .is_some_and(|p| p.tame_chance > 0.0)) {
+                        let mut enabled = !c.avoid_taming;
+                        if ui.checkbox(&mut enabled, "允许驯服小动物").on_hover_text("关闭后只收取猎物，已驯服的宠物不受影响").changed() {
+                            actions.player_commands.push(sh_sim::PlayerCommand::AllowTaming { citizen_id: c.id, enabled });
+                        }
+                    }
                     if c.has_trait_uri(companion.uri()) {
                         if let Some(pet) = world.wild_critters.iter().find(|w| {
                             w.pet_of == Some(c.id) && w.pet.as_ref().is_some_and(sh_sim::PetState::is_companion)
@@ -310,6 +341,7 @@ pub fn draw_citizen_character_sheet(
                 2 => equipment::draw(ui, tex, assets, world, c, ui_state, actions),
                 4 => crate::ui_jobs::perks::abilities(ui, tex, assets, world, c),
                 5 => appeal::draw(ui, tex, assets, c),
+                6 => titles::draw(ui, world, c, actions),
                 _ => {
                     ui.label(RichText::new("工作分配").size(14.5).strong().color(Color32::from_rgb(255, 224, 128)));
                     crate::ui_jobs::personal_orders(ui, tex, assets, world, c, actions);

@@ -69,11 +69,15 @@ impl GameWorld {
         if worth < rules.worth { advanced = 0; }
         let roll = self.loot_count([1, basic + advanced + empty]);
         if roll > basic + advanced { return; }
+        let biome = &self.resources.biomes[self.biome.slot as usize].id;
+        let kingdom = self.kingdom_profile(owner);
         let candidates = rules.sites.iter().filter(|&(&kind, site)| {
+            if site.biome.as_ref().is_some_and(|(id, required)| (id == biome) != *required)
+                || kingdom.is_some_and(|k| site.excluded_kingdom.as_ref() == Some(&k.id)) { return false; }
             if site.advanced != (roll > basic) { return false; }
             let count = match kind {
                 Kind::Crypt => self.enemy_camps.iter().filter(|c| c.owner == owner && c.kind == CampKind::UndeadCrypt).count(),
-                Kind::Wolves | Kind::Alligators | Kind::Golem =>
+                Kind::Wolves | Kind::Alligators | Kind::Golem | Kind::Pack(_) =>
                     self.towns[owner as usize].story.wild.sites.iter().filter(|s| s.kind == kind).count(),
                 _ => self.enemy_camps.iter().filter(|c| c.owner == owner && c.kind == CampKind::Wild(kind)).count(),
             };

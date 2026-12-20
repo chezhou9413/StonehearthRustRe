@@ -21,7 +21,7 @@ pub(super) enum PointerOwner {
 pub(super) struct PointerGesture {
     buttons: HashSet<MouseButton>,
     owner: PointerOwner,
-    right_enemy: Option<u32>,
+    right_attack: Option<SelectedTarget>,
 }
 
 //模态窗口独占操作，普通面板只占用自己的屏幕区域。
@@ -105,14 +105,9 @@ impl RunningState {
     //悬停、按下与松开鼠标共用地形及建筑的遮挡规则。
     pub(super) fn pointer_terrain_hit(&self, origin: Vec3, dir: Vec3) -> Option<sh_sim::VoxelRayHit> {
         let subtract = self.subtracting_mine();
-        let ground = self.world.terrain.raycast_visible(origin, dir, self.camera.far,
+        self.world.terrain.raycast_visible(origin, dir, self.camera.far,
             |cell| self.renderer.mining_cut.hidden_for_pointer(cell, subtract),
-            |cell| self.renderer.building_cut.hidden(&self.world, cell));
-        if self.tool == ToolMode::PartyAttack {
-            self.pick_attack_surface(origin, dir, ground)
-        } else {
-            ground
-        }
+            |cell| self.renderer.building_cut.hidden(&self.world, cell))
     }
 
     //丢弃尚未提交的框选。
@@ -233,9 +228,9 @@ impl RunningState {
             (MouseButton::Right, ElementState::Pressed) if in_world => {
                 self.clear_marquee();
                 //按下时记住正在瞄准的敌人，松开时再区分点选和旋转镜头。
-                self.pointer_gesture.right_enemy = if self.combat_selection().is_some() {
+                self.pointer_gesture.right_attack = if self.combat_selection().is_some() {
                     self.update_world_pointer();
-                    self.cursor_ray().and_then(|(origin, dir)| self.aim_enemy(assets, origin, dir))
+                    self.cursor_ray().and_then(|(origin, dir)| self.aim_attack(assets, origin, dir))
                 } else { None };
                 self.right_dragging = true;
                 self.right_drag_dist = 0.0;
@@ -250,7 +245,7 @@ impl RunningState {
                 if self.tool != ToolMode::Select && self.tool != ToolMode::PlaceCampBanner {
                     self.cancel_map_tool();
                 } else if let Some((party, citizen)) = self.combat_selection() {
-                    let enemy = self.pointer_gesture.right_enemy.take().map(SelectedTarget::Hostile);
+                    let enemy = self.pointer_gesture.right_attack.take();
                     let mode = if enemy.is_some() { ToolMode::PartyAttack } else { ToolMode::PartyMove };
                     self.update_world_pointer();
                     self.issue_order(party, citizen, mode, enemy);

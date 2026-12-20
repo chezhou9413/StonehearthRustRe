@@ -534,6 +534,11 @@ pub enum AnimState {
     LowerPatientOnBed = 108,
     Lifted = 109,
     Lowered = 110,
+    Thrust = 111,
+    Bite = 112,
+    Claws = 113,
+    Twist = 114,
+    PowerStrike = 115,
 }
 
 impl AnimState {
@@ -695,6 +700,11 @@ impl AnimState {
             108 => Self::LowerPatientOnBed,
             109 => Self::Lifted,
             110 => Self::Lowered,
+            111 => Self::Thrust,
+            112 => Self::Bite,
+            113 => Self::Claws,
+            114 => Self::Twist,
+            115 => Self::PowerStrike,
             _ => Self::Idle,
         }
     }
@@ -769,6 +779,7 @@ pub enum CitizenTask {
     Farewell { next: f32 },
     DepartTown { exit: IVec3 },
     Teleport { cell: IVec3, duration: f32 },
+    Dance { duration: f32 },
     PetChat { pet_id: u32 },
     Pray { statue: u32, action: AnimState, played: u8 },
     LightFire(crate::firepit::Lighting),
@@ -793,6 +804,10 @@ pub enum CitizenTask {
         swing_timer: f32,
     },
     AnimalWork(crate::animal_work::AnimalWork),
+    Planter(crate::planters::PlanterWork),
+    Activity(crate::activities::Work),
+    Alter(crate::alterations::Work),
+    Fertilize(crate::farming::FertilizeWork),
     WorkSupply(crate::work_supplies::WorkTrip),
     CraftHandling(crate::work_supplies::CraftHandling),
     CraftDelivery(crate::work_supplies::CraftDelivery),
@@ -888,6 +903,7 @@ pub enum CitizenTask {
         patient_id: u32,
         bed_id: Option<u32>,
         pickup: Option<MedicinePickup>,
+        magic: bool,
         remaining: f32,
     },
     //牧师记住规划路径时的伤员位置，靠近后在当前位置完成治疗动作。
@@ -1011,6 +1027,8 @@ pub struct Citizen {
     //外援不改变居民归属，按受雇城镇保存个人勾选。
     pub working_for: Option<PlayerId>,
     pub saved_work_orders: [Option<WorkOrderFlags>; crate::town::MAX_TOWNS],
+    pub avoid_taming: bool,
+    pub avoid_training: bool,
     //转职委任独立于眼下的动作，普通任务中断和读档都能继续领取。
     pub promotion_order: Option<crate::promotion_pickup::PromotionOrder>,
     pub gender: CitizenGender,
@@ -1046,6 +1064,9 @@ pub struct Citizen {
     pub carrying_food: crate::storage::FoodState,
     //手持建材的实际余量，零表示完整物品。
     pub carrying_voxels: u16,
+    //已经开封的肥料按原袋保存余量，改种、撤田和中断不会退还一整袋。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fertilizer_bags: Vec<crate::farming::FertilizerBag>,
     pub carrying_reserve: Option<String>,
     pub backpack: Vec<CarriedItem>,
     //从工位收走的成品单独保管，临时去用餐或避险不占用普通搬运背包。
@@ -1120,9 +1141,11 @@ impl Citizen {
     }
 
     //饕餮特质影响每次消耗的热量，和个人的进食间隔分别计算。
-    pub(crate) fn calorie_burn(&self, rules: &MealRules) -> f32 {
-        if self.has_trait_uri("stonehearth:traits:glutton") { rules.hourly_loss * rules.glutton_burn }
-        else { rules.hourly_loss }
+    pub(crate) fn calorie_burn(&self, rules: &MealRules, gm: &crate::gm::GmGraphRunner) -> f32 {
+        let amount = gm.children.get(&self.id).map_or(rules.hourly_loss, |child| f32::from(child.hourly_loss));
+        let burn = self.weather_effects().map(|e| e.calorie_burn).product::<f32>();
+        if self.has_trait_uri("stonehearth:traits:glutton") { amount * rules.glutton_burn * burn }
+        else { amount * burn }
     }
 
     //保留饥饿时的负热量，显示值最低为零。
@@ -1132,17 +1155,24 @@ impl Citizen {
 
     //以累计等级和当前职业耐力更新生命上限，额外热量和生命使用同一饕餮特质。
     pub(crate) fn natural_max_hp(&self, resources: &ResourceCatalog, bonus: f32) -> f32 {
-        let base = citizen_max_hp(self.body, &self.job_levels_history, self.attributes, bonus);
+        let body = self.condition_body(resources);
+        let base = citizen_max_hp(body, &self.job_levels_history, self.attributes, bonus);
+        let stamina = self.attributes.stamina(body, bonus);
         let extra = if self.buffs.has(crate::buffs::BuffKind::StaminaTonic) {
-            self.attributes.stamina(self.body, bonus) * (resources.tonics().stamina - 1.0)
+            stamina * (resources.tonics().stamina - 1.0)
         } else { 0.0 };
-        (base + extra) * Self::appetite(&self.extra_traits)
+        let limit = 1.0 - self.buffs.health_reduction;
+        let hp = (base - stamina + self.condition_stat(resources, stamina + extra, |d| d.stamina))
+            * Self::appetite(&self.extra_traits) * limit;
+        hp.min(self.potion_haste(resources).1)
     }
 
     //按属性恢复生命、体力和社交需求，保留个人偏好。
     pub fn reset_vitals(&mut self, world: &crate::GameWorld) {
         let resources = &world.resources;
-        self.max_hp = self.natural_max_hp(resources, world.job_benefits(self).battle.stamina);
+        self.update_health_reduction(resources, world.game_mode as usize);
+        self.buffs.job_body = world.training_body(self);
+        if !world.is_child(self) { self.max_hp = self.natural_max_hp(resources, world.job_benefits(self).battle.stamina); }
         self.hp = self.max_hp;
         self.guts = resources.max_guts();
         self.guts_ticks = 0;
@@ -1181,26 +1211,30 @@ impl Citizen {
         let visit = self.visit_bonus(&world.resources).map_or(0.0, |v| v.diligence);
         let energy = if self.buffs.has(crate::buffs::BuffKind::EnergyTonic) { world.resources.tonics().diligence } else { 1.0 };
         let effects = world.mod_state.resident_effects(&world.resources, self);
-        (self.mind as f32 * 10.0 + self.attributes.diligence as f32 + perk + visit + effects.diligence)
-            .max(0.0) * self.luck_multiplier() * energy
+        let value = (f32::from(self.condition_mind(&world.resources)) * 10.0 + self.attributes.diligence as f32 + perk + visit + effects.diligence)
+            .max(0.0) * self.luck_multiplier() * energy * effects.rates.diligence * self.weather_effects().map(|e| e.diligence).product::<f32>();
+        self.condition_stat(&world.resources, value, |d| d.diligence)
     }
 
     //好奇心参与本次工作奖励。
     #[inline]
     pub fn curiosity(&self, world: &crate::GameWorld) -> f32 {
         let bonus = world.mod_state.resident_effects(&world.resources, self).curiosity;
-        (self.mind as f32 * 10.0 + self.attributes.curiosity as f32 + bonus).max(0.0) * self.luck_multiplier()
+        let multiplier = world.custom_shrine(self.owner).map_or(1.0, |s| f32::from(s.curiosity));
+        let value = (f32::from(self.condition_mind(&world.resources)) * 10.0 + self.attributes.curiosity as f32 + bonus)
+            .max(0.0) * self.luck_multiplier() * multiplier;
+        self.condition_stat(&world.resources, value, |d| d.curiosity)
     }
 
     //创造力取决于心智与个人修正。
     #[inline]
-    pub fn inventiveness(&self) -> f32 {
-        self.mind as f32 * 10.0 + self.attributes.inventiveness as f32
+    pub fn inventiveness(&self, resources: &ResourceCatalog) -> f32 {
+        f32::from(self.condition_mind(resources)) * 10.0 + self.attributes.inventiveness as f32
     }
 
     //先加个人修正和光环，再依次应用节日与补剂的倍率。
     pub(crate) fn combat_muscle_bonus(&self, resources: &ResourceCatalog) -> f32 {
-        let base = self.body as f32 * 10.0;
+        let base = self.condition_body(resources) as f32 * 10.0;
         let hero = if self.buffs.has(crate::buffs::BuffKind::Cheer(crate::buffs::CheerDay::Hero)) { resources.town_bonuses().hero_muscle } else { 1.0 };
         let tonic = if self.buffs.has(crate::buffs::BuffKind::StrengthTonic) { resources.tonics().muscle } else { 1.0 };
         (base + self.attributes.muscle as f32 + self.buffs.muscle_bonus()) * hero * tonic - base
@@ -1209,17 +1243,20 @@ impl Citizen {
     //人物面板展示当前肌力。
     #[inline]
     pub fn muscle(&self, world: &crate::GameWorld) -> f32 {
-        let bonus = world.mod_state.resident_effects(&world.resources, self).muscle;
-        (self.body as f32 * 10.0 + self.combat_muscle_bonus(&world.resources) + bonus).max(0.0) * self.luck_multiplier()
+        let bonus = world.job_benefits(self).battle.muscle + world.mod_state.resident_effects(&world.resources, self).muscle;
+        let muscle = self.condition_body(&world.resources) as f32 * 10.0 + self.combat_muscle_bonus(&world.resources) + bonus;
+        self.condition_stat(&world.resources, muscle * self.luck_multiplier(), |d| d.muscle)
     }
 
     //耐力补剂按当前职业与基础耐力共同计算。
     #[inline]
     pub fn stamina(&self, world: &crate::GameWorld) -> f32 {
         let resources = &world.resources;
-        let bonus = world.job_benefits(self).battle.stamina + world.mod_state.resident_effects(resources, self).stamina;
+        let effects = world.mod_state.resident_effects(resources, self);
+        let bonus = world.job_benefits(self).battle.stamina + effects.stamina;
         let tonic = if self.buffs.has(crate::buffs::BuffKind::StaminaTonic) { resources.tonics().stamina } else { 1.0 };
-        self.attributes.stamina(self.body, bonus) * self.luck_multiplier() * tonic
+        let stamina = self.attributes.stamina(self.condition_body(resources), bonus) * self.luck_multiplier() * tonic * effects.rates.stamina;
+        self.condition_stat(resources, stamina, |d| d.stamina)
     }
 
     #[inline]
@@ -1233,34 +1270,54 @@ impl Citizen {
         if let Some(spec) = self.golem_spec(world) { return f32::from(spec.speed); }
         let energy = if self.buffs.has(crate::buffs::BuffKind::EnergyTonic) { world.resources.tonics().speed } else { 1.0 };
         let perks = world.job_benefits(self);
-        let bonus = world.mod_state.resident_effects(&world.resources, self).speed;
-        (self.speed_stat() + perks.speed + perks.battle.speed + bonus).max(0.0) * self.trait_effects.speed
-            * energy * self.injury_speed(&world.resources)
+        let effects = world.mod_state.resident_effects(&world.resources, self);
+        let body_effect = self.potion_attribute(&world.resources, 1, self.body.saturating_add(self.buffs.job_body)) - f32::from(self.body);
+        let speed = (self.speed_stat() + body_effect * 3.0 + perks.speed + perks.battle.speed + effects.speed).max(0.0) * self.trait_effects.speed
+            * effects.rates.speed * energy * self.potion_haste(&world.resources).0 * self.injury_speed(&world.resources);
+        let speed = self.weather_effects().fold(speed, |v, e| (v * e.speed).max(e.min_speed));
+        let speed = self.condition_stat(&world.resources, speed, |d| d.speed);
+        self.buffs.guest_effects(&world.resources).fold(speed, |v, (_, _, e)| match e {
+            sh_assets::encounters::GuestEffectKind::Fog { speed_cap } => v.min(f32::from(*speed_cap)),
+            _ => v,
+        })
     }
 
     //勇气补剂对已有职业加成和光环一同生效。
     #[inline]
     pub fn courage(&self, world: &crate::GameWorld) -> f32 {
         let resources = &world.resources;
-        let knight_bonus = world.job_benefits(self).battle.courage + world.mod_state.resident_effects(resources, self).courage;
+        let effects = world.mod_state.resident_effects(resources, self);
+        let knight_bonus = world.job_benefits(self).battle.courage + effects.courage;
         let hero = if self.buffs.has(crate::buffs::BuffKind::Cheer(crate::buffs::CheerDay::Hero)) { resources.town_bonuses().hero_courage } else { 1.0 };
         let tonic = if self.buffs.has(crate::buffs::BuffKind::CourageTonic) { resources.tonics().courage } else { 1.0 };
-        let base = self.spirit as f32 * 10.0 + self.attributes.courage as f32 + knight_bonus + self.gear.bonuses.courage_add;
-        self.buffs.courage(base) * self.gear.bonuses.courage * self.luck_multiplier() * hero * tonic
+        let base = f32::from(self.condition_spirit(resources)) * 10.0 + self.attributes.courage as f32 + knight_bonus + self.gear.bonuses.courage_add;
+        let courage = self.buffs.courage(base) * self.gear.bonuses.courage * self.luck_multiplier() * hero * tonic * effects.rates.courage;
+        let courage = self.condition_stat(resources, courage, |d| d.courage);
+        self.buffs.guest_effects(resources).fold(courage, |v, (_, _, e)| match e {
+            sh_assets::encounters::GuestEffectKind::Fright { courage_percent, .. } => v * f32::from(*courage_percent) / 100.0,
+            _ => v,
+        })
     }
 
     //感染倍率作用于职业、装备和卧床加成后的意志力，不改变昏迷时的意志条。
     #[inline]
     pub fn willpower(&self, world: &crate::GameWorld) -> f32 {
-        let herb = world.job_benefits(self).willpower + world.mod_state.resident_effects(&world.resources, self).willpower;
+        let perks = world.job_benefits(self);
+        let effects = world.mod_state.resident_effects(&world.resources, self);
+        let herb = perks.willpower + perks.battle.willpower + effects.willpower;
         let rest = if self.resting_in_bed() { world.resources.sleep_rules().health.resting_willpower } else { 0.0 };
         let storm = if self.buffs.has(crate::buffs::BuffKind::TitanWave)
             || self.buffs.has(crate::buffs::BuffKind::Sandstorm) { 0.2 } else { 1.0 };
         let infection = if self.buffs.has(crate::buffs::BuffKind::UndeadInfection) {
             world.resources.vanilla.as_ref().expect("感染需要战斗定义").constants.melee.infection_willpower
         } else { 1.0 };
-        (self.spirit as f32 * 10.0 + self.attributes.willpower as f32 + herb + rest) * self.gear.bonuses.willpower
-            * self.luck_multiplier() * storm * infection
+        let will = (f32::from(self.condition_spirit(&world.resources)) * 10.0 + self.attributes.willpower as f32 + herb + rest) * self.gear.bonuses.willpower
+            * self.luck_multiplier() * storm * infection * effects.rates.willpower * self.weather_effects().map(|e| e.willpower).product::<f32>();
+        let will = self.condition_stat(&world.resources, will, |d| d.willpower);
+        self.buffs.guest_effects(&world.resources).fold(will, |v, (_, _, e)| match e {
+            sh_assets::encounters::GuestEffectKind::Fatigue { willpower_percent } => v * f32::from(*willpower_percent) / 100.0,
+            _ => v,
+        })
     }
 
     //访学增加基础同情心，牧师专长、装备和异味各自应用倍率。
@@ -1268,9 +1325,10 @@ impl Citizen {
     pub fn compassion(&self, world: &crate::GameWorld) -> f32 {
         let visit = self.visit_bonus(&world.resources).map_or(0.0, |v| v.compassion);
         let bonus = world.mod_state.resident_effects(&world.resources, self).compassion;
-        let base = (self.spirit as f32 * 10.0 + self.attributes.compassion as f32 + visit + bonus) * world.job_benefits(self).cleric.compassion
+        let base = (f32::from(self.condition_spirit(&world.resources)) * 10.0 + self.attributes.compassion as f32 + visit + bonus) * world.job_benefits(self).cleric.compassion
             * self.gear.bonuses.compassion;
-        if self.buffs.has(crate::buffs::BuffKind::Stenched) { base * world.resources.herding.stench_compassion } else { base }
+        let base = self.condition_stat(&world.resources, base, |d| d.compassion);
+        self.buffs.stench().map_or(base, |improved| base * world.resources.herding.shepherd(improved).stench_compassion)
     }
 
     //灵感日和访学可以叠加，配方预览与实际制作使用同一数值。
@@ -1280,14 +1338,15 @@ impl Citizen {
         let bonus = if self.buffs.has(crate::buffs::BuffKind::Cheer(crate::buffs::CheerDay::Muse)) {
             resources.town_bonuses().muse_inspiration
         } else { 0.0 };
-        self.spirit as f32 - 3.0 + bonus + self.visit_bonus(resources).map_or(0.0, |v| v.inspiration)
+        f32::from(self.condition_spirit(resources)) - 3.0 + bonus + self.visit_bonus(resources).map_or(0.0, |v| v.inspiration)
             + world.mod_state.resident_effects(resources, self).inspiration
     }
 
     //治疗专长影响选药和实际包扎，以同一倍率计算有效恢复量。
     #[inline]
     pub(crate) fn herbalist_heal_mult(&self, world: &crate::GameWorld) -> f32 {
-        if world.job_benefits(self).healing_bonus { world.resources.careers.herbalist_heal_multiplier } else { 1.0 }
+        let benefits = world.job_benefits(self);
+        benefits.healing_multiplier.unwrap_or(if benefits.healing_bonus { world.resources.careers.herbalist_heal_multiplier } else { 1.0 })
     }
 
     // 全部职业累计等级（参与最大生命与升级经验）
@@ -1433,7 +1492,7 @@ impl Citizen {
             CitizenTask::CraftHandling(action) => action.held_item(),
             CitizenTask::BuildWork { .. } if self.anim_state == AnimState::Work => None,
             CitizenTask::CraftDelivery(dest) if !dest.searching() => self.craft_pack.first().map(|it| it.resource_id()),
-            CitizenTask::FarmWork { .. } | CitizenTask::TendPasture { .. } | CitizenTask::HealPatient { .. }
+            CitizenTask::FarmWork { .. } | CitizenTask::TendPasture { .. } | CitizenTask::Planter(_) | CitizenTask::Fertilize(_) | CitizenTask::HealPatient { .. }
                 if self.anim_state == AnimState::Fiddle => None,
             _ => self.carrying,
         }
@@ -1572,7 +1631,9 @@ impl Citizen {
             CitizenTask::PetChat { .. } => "和小动物玩耍".to_owned(),
             CitizenTask::ModWork { slot, activity, .. } => activity.label(resources, slot),
             CitizenTask::ConsumeNeed(work) => work.label(resources),
+            CitizenTask::Dance { .. } => "开心地跳舞".to_owned(),
             CitizenTask::Teleport { .. } => "正在紧急解困".to_owned(),
+            CitizenTask::Pray { .. } if self.trait_effects.watch_lights => "追逐萤火虫".to_owned(),
             CitizenTask::Pray { .. } if !self.path.is_empty() => "前往兔子雕像".to_owned(),
             CitizenTask::Pray { .. } => "在兔子雕像前祈祷".to_owned(),
             CitizenTask::LightFire(work) => work.label().to_owned(),
@@ -1647,6 +1708,9 @@ impl Citizen {
                 }
             }
             .to_string(),
+            //同一站位连续取件时，原地交接不短暂显示为赶路。
+            CitizenTask::HaulPickup { .. } if self.path.back().is_none_or(|&p| p == self.cell_pos()) =>
+                "正在拾取物资".to_owned(),
             CitizenTask::HaulPickup { .. } if !self.backpack.is_empty() =>
                 format!("顺路取货 · 已装包 {} 件", self.backpack.len()),
             CitizenTask::HaulPickup { source: HaulSource::Deployed { .. }, .. } => "前往收起家具".to_string(),
@@ -1692,7 +1756,7 @@ impl Citizen {
                 let Some(kind) = self.carrying.or(resource) else { return "前往营地领口粮".to_owned() };
                 let dish = &resources.get(kind).display_name;
                 match self.anim_state {
-                    AnimState::Fiddle => format!("正在分餐 · {dish}"),
+                    AnimState::Fiddle | AnimState::CarryPickup if self.carrying.is_none() => format!("正在分餐 · {dish}"),
                     AnimState::CarryPutdown => format!("放下{dish}准备分餐"),
                     _ if self.carrying.is_some() && !self.path.is_empty() => format!("端着{dish}找地方分餐"),
                     _ if self.carrying.is_some() => format!("正在拿取{dish}"),
@@ -1742,6 +1806,10 @@ impl Citizen {
             CitizenTask::AnimalWork(work) if work.fetching_feed() && self.anim_state == AnimState::CarryPickup =>
                 "正在领取牧场饲料".to_owned(),
             CitizenTask::AnimalWork(work) => work.label().to_string(),
+            CitizenTask::Planter(work) => work.label().to_owned(),
+            CitizenTask::Activity(work) => work.label().to_owned(),
+            CitizenTask::Alter(work) => work.label(resources),
+            CitizenTask::Fertilize(work) => work.label().to_owned(),
             CitizenTask::WorkSupply(_) if self.carrying.is_some() || self.carrying_reserve.is_some() => "抱着原料返回工作地点".to_string(),
             CitizenTask::WorkSupply(_) => "前往仓库领取工作原料".to_string(),
             CitizenTask::TendPasture { .. } if self.anim_state == AnimState::Fiddle => "投喂牧场动物".to_string(),

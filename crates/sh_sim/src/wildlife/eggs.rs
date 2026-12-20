@@ -5,10 +5,11 @@ use crate::calendar::SIM_SECONDS_PER_HOUR as HOUR;
 use crate::ecology::{CritterKind, LivestockKind};
 use crate::{GameWorld, SimEvent};
 
-//本体鸟类保留原始随机掉落表，模组畜种使用群系指定的固定产物和周期。
+//鸟类和牧场按各自的产物定义结算，畜种也能直接指定固定周期。
 #[derive(Clone, Copy)]
 enum Output<'a> {
     Bird(&'a sh_assets::vanilla::animal_products::Renewal),
+    Entity(&'a sh_assets::vanilla::animal_products::PastureProducts),
     Pasture((crate::ResourceId, u16)),
 }
 
@@ -17,6 +18,7 @@ enum Output<'a> {
 pub(super) struct EggClock {
     interval: f32,
     next: f32,
+    season_factor: f32,
     paused: bool,
     cared_for: bool,
 }
@@ -81,7 +83,9 @@ impl GameWorld {
             let rule = if a.kind == LivestockKind::Poyo {
                 Output::Bird(&products.eggs)
             } else {
-                Output::Pasture(a.kind.habitat(self).renewable?)
+                let fixed = a.kind.habitat(self).renewable?;
+                let def = &data.ecology.pasture_animals[data.ecology.pasture_indices[a.kind.index()]];
+                def.products.as_ref().map_or(Output::Pasture(fixed), Output::Entity)
             };
             Some((a.id, a.pos, rule, Some(index), false, None))
         });
@@ -95,17 +99,32 @@ impl GameWorld {
         self.wildlife.eggs.retain(|id, _| layers.binary_search_by_key(id, |entry| entry.0).is_ok());
         let now = self.sim_time;
         for (id, point, rule, index, inactive, owner) in layers {
+            let season_factor = match rule {
+                Output::Entity(p) => p.seasons[self.season as usize],
+                _ => 1.0,
+            };
             if !self.wildlife.eggs.contains_key(&id) {
                 let interval = match rule {
                     Output::Bird(rule) => self.animal_renewal_hours(rule),
+                    Output::Entity(p) => self.animal_renewal_hours(&p.renewal),
                     Output::Pasture((_, hours)) => f32::from(hours),
-                } * HOUR;
-                self.wildlife.eggs.insert(id, EggClock { interval, next: now + interval, paused: false, cared_for: false });
+                } * HOUR * season_factor;
+                self.wildlife.eggs.insert(id, EggClock {
+                    interval, next: now + interval, season_factor, paused: false, cared_for: false,
+                });
             }
             let paused = inactive || index.is_some_and(|i| self.livestock[i].malnourished(&self.resources));
-            let cared_for = index.is_some_and(|i| self.livestock[i].care_hours > 0.0);
+            let care = index.map(|i| &self.livestock[i]).filter(|a| a.care_hours > 0.0);
+            let multiplier = care.map_or(1.0, |a| self.resources.herding.shepherd(a.improved_care).renewal_multiplier);
             let clock = self.wildlife.eggs.get_mut(&id).unwrap();
-            let ready = clock.advance(now, paused, cared_for, self.resources.herding.renewal_multiplier);
+            //换季只折算尚未完成的时间，不重抽个体周期。
+            if season_factor != clock.season_factor {
+                let ratio = season_factor / clock.season_factor;
+                clock.interval *= ratio;
+                clock.next = now + (clock.next - now) * ratio;
+                clock.season_factor = season_factor;
+            }
+            let ready = clock.advance(now, paused, care.is_some(), multiplier);
             if let Some(i) = index {
                 let remaining = if paused { clock.interval } else { (clock.next - now).max(0.0) };
                 self.livestock[i].renewal_left = remaining / HOUR;
@@ -118,13 +137,24 @@ impl GameWorld {
             let cell = pos.floor().as_ivec3();
             let rate = index.map_or(1000, |i| self.livestock[i].kind.habitat(self).production);
             let rolls = self.animal_rolls(rate);
+            if let Output::Entity(p) = rule
+                && let Some(&species) = p.node_uri.as_ref().and_then(|uri| data.landmarks.gathering.get(uri))
+                && let Some(owner) = owner {
+                for _ in 0..rolls {
+                    if self.place_gathering_node(Some(owner), species, cell).is_some() {
+                        self.events.push(SimEvent::AnimalRenewed { pos });
+                    }
+                }
+                continue;
+            }
             let (item, extra) = match rule {
-                Output::Bird(rule) => (rule.product.item, rule.product.extra.as_ref()),
-                Output::Pasture((item, _)) => (item, None),
+                Output::Bird(rule) => (Some(rule.product.item), rule.product.extra.as_ref()),
+                Output::Entity(p) => ((!p.collect_node).then_some(p.renewal.product.item), p.renewal.product.extra.as_ref()),
+                Output::Pasture((item, _)) => (Some(item), None),
             };
             if rolls > 0 { self.events.push(SimEvent::AnimalRenewed { pos }); }
             for _ in 0..rolls {
-                crate::scheduler::place_owned_resource(self, item, cell, None, owner);
+                if let Some(item) = item { crate::scheduler::place_owned_resource(self, item, cell, None, owner); }
                 if let Some(extra) = extra {
                     self.drop_animal_loot(owner, cell, extra);
                 }

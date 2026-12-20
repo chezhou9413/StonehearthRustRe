@@ -1,6 +1,7 @@
 mod gpu;
 mod landmarks;
 mod mining;
+mod pending;
 mod ruler;
 mod terrain;
 mod zones;

@@ -105,7 +105,7 @@ impl RunningState {
         let hovered = if picking && draft_hit.is_none() {
             self.cursor_ray().and_then(|(origin, dir)| {
                 if self.tool == ToolMode::PartyAttack {
-                    return self.aim_enemy(assets, origin, dir).map(SelectedTarget::Hostile);
+                    return self.aim_attack(assets, origin, dir);
                 }
                 pick_world_target(self, assets, origin, dir, self.hover_hit)
             })
@@ -145,6 +145,8 @@ impl RunningState {
         if self.middle_dragging || self.keys_down.contains(&KeyCode::Space) {
             return "camera_pan";
         }
+        if matches!(hovered, Some(SelectedTarget::EnemyCampPiece(..)))
+            && (self.tool == ToolMode::PartyAttack || self.combat_selection().is_some()) { return "attack_cursor"; }
         if let Some(SelectedTarget::Hostile(id)) = hovered
             && (self.tool == ToolMode::PartyAttack || self.combat_selection().is_some())
         {
@@ -190,7 +192,8 @@ impl RunningState {
                         || !self.renderer.mining_cut.supports_zone_mark(hit.cell)
                         || self.renderer.building_cut.hidden(&self.world, hit.cell)
                 }
-                ToolMode::Farm => !flat || self.world.farm_cell(hit.cell + IVec3::Y).is_none()
+                ToolMode::Farm => !flat || self.world.farm_cell(hit.cell + IVec3::Y)
+                    .is_none_or(|underground| underground && self.ui_state.farm_layout != 0)
                     || !self.renderer.mining_cut.supports_zone_mark(hit.cell)
                     || self.renderer.building_cut.hidden(&self.world, hit.cell),
                 ToolMode::ZoneTrapping | ToolMode::ZonePasture => {
@@ -215,6 +218,7 @@ impl RunningState {
         match self.tool {
             ToolMode::Select | ToolMode::PlaceCampBanner => "default",
             ToolMode::Harvest => "harvest",
+            ToolMode::Forage => "terrain",
             ToolMode::MineTunnel | ToolMode::MineCustom => "mine",
             ToolMode::LootItem => "loot",
             ToolMode::ClearItem => "clear",

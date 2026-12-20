@@ -31,6 +31,9 @@ impl crate::vanilla::VanillaData {
             ("地质师", &workshop.geomancer_unlocks), ("泰坦防护", &workshop.titan_ward_unlocks)] {
             for key in recipes { check(source, u8::MAX, key)?; }
         }
+        for (kingdom, partnership) in &self.amberstone.partnerships {
+            for key in &partnership.recipes { check(kingdom, u8::MAX, key)?; }
+        }
         for challenge in self.orc_war.challenges.values() {
             if let Some((key, _)) = &challenge.unlock { check("兽人战役", u8::MAX, key)?; }
         }

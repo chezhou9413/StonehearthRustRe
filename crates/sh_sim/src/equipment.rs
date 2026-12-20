@@ -1,11 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use sh_assets::defs::ResourceCatalog;
 use sh_assets::vanilla::jobs::VanillaJobDef;
 
 use crate::combat::{GearSlot, GearSlotItem};
 use crate::entity::{Citizen, CitizenRace, OutfitStyle};
-use crate::storage::CarriedItem;
+use crate::storage::{CarriedItem, ItemQuality};
 use crate::{GameWorld, ResourceId};
 
 mod pickup;
@@ -16,7 +16,9 @@ pub(crate) struct Upgrade {
     pub kind: ResourceId,
     pub slot: GearSlot,
     pub minimum: u8,
-    level: f32,
+    initial: f32,
+    levels: [f32; 4],
+    multipliers: Vec<f32>,
 }
 
 impl Upgrade {
@@ -31,17 +33,33 @@ impl Upgrade {
             let eq = meta.equipment.as_ref()?;
             let slot = GearSlot::recognize(&eq.slot)?;
             let initial = base[slot as usize];
-            if meta.talisman_job.is_some() || initial < 0.0 || eq.ilevel <= initial
+            let levels = eq.seasonal_values.map(|weight| eq.ilevel + weight);
+            if meta.talisman_job.is_some() || initial < 0.0 || eq.ilevel <= 0.0
                 || !eq.roles.iter().any(|role| job.roles.contains(role)) { return None; }
-            Some(Self { kind, slot, minimum: eq.required_job_level, level: eq.ilevel })
+            let multipliers = job.equipment_roles.iter().map(|role| {
+                if role.types.iter().any(|t| eq.equipment_types.contains(t)) { role.multiplier } else { 1.0 }
+            }).collect::<Vec<_>>();
+            let max = multipliers.iter().copied().fold(1.0, f32::max);
+            if levels.iter().all(|v| *v * max <= initial) { return None; }
+            Some(Self { kind, slot, minimum: eq.required_job_level, initial, levels, multipliers })
         }).collect()
     }
 
-    //先核实职业等级和副手锁定，再比较同槽偏好与装等。相同装等不会因品质差异反复换装。
-    fn improves(&self, world: &GameWorld, c: &Citizen) -> bool {
-        c.job_level >= self.minimum && (self.slot != GearSlot::LeftArm || !c.gear.offhand_locked())
-            && c.gear.slot(self.slot).is_none_or(|old| old.ilevel >= 0.0
-                && (world.gear_priority(c, old.resource), old.ilevel) < (world.gear_priority(c, self.kind), self.level))
+    //按当季装等和居民选定的职业偏好计算评分。
+    fn value(&self, world: &GameWorld, c: &Citizen) -> f32 {
+        self.levels[world.season as usize] * self.multipliers.get(c.gear.preference as usize).copied().unwrap_or(1.0)
+    }
+
+    //先核实职业等级和副手锁定，品质分在当季装等与偏好倍率之后加入。
+    fn improves(&self, world: &GameWorld, c: &Citizen, grade: ItemQuality) -> bool {
+        let level = self.value(world, c);
+        if c.job_level < self.minimum || level <= self.initial
+            || self.slot == GearSlot::LeftArm && c.gear.offhand_locked()
+            || self.slot == GearSlot::Helmet && c.gear.helmet_locked() { return false; }
+        let Some(old) = c.gear.slot(self.slot) else { return true };
+        let old_score = world.gear_score(c, old.resource).unwrap_or_else(|| world.worn_level(old));
+        old.ilevel >= 0.0 && (world.gear_priority(c, old.resource), old_score + world.gear_quality_value(old.quality))
+            < (world.gear_priority(c, self.kind), level + world.gear_quality_value(grade))
     }
 }
 
@@ -66,11 +84,67 @@ impl Citizen {
 //只缓存可能需要领取的居民。存读档保留具体取件任务，待派名单从库存重建。
 #[derive(Default)]
 pub(crate) struct Requests {
+    season: Option<sh_assets::palette::Season>,
     waiting: HashSet<u32>,
     blocked_at: Option<u64>,
 }
 
 impl GameWorld {
+    //评分按实物品质档位计算，普通品质为第一档。
+    pub fn gear_quality_value(&self, grade: ItemQuality) -> f32 {
+        self.resources.workshop_rules().settings.equipment_quality_value * grade as u8 as f32
+    }
+
+    //只对已编入本职业候选表的物品返回评分。
+    pub fn gear_score(&self, c: &Citizen, kind: ResourceId) -> Option<f32> {
+        let choices = &self.job_work(c).gear;
+        let index = choices.binary_search_by_key(&kind.0, |entry| entry.kind.0).ok()?;
+        Some(choices[index].value(self, c))
+    }
+
+    //更换偏好时只撤销本人的在途领取，保留当前实物直到找到替代品。
+    pub fn set_equipment_role(&mut self, owner: u8, citizen_id: u32, role: u8) {
+        let Some(i) = self.citizens.iter().position(|c| c.owner == owner && c.id == citizen_id) else { return };
+        let c = &self.citizens[i];
+        if c.gear.preference == role || c.race == CitizenRace::Construct ||
+            self.job_definition(owner, c.job).is_none_or(|job| role as usize >= job.equipment_roles.len()) { return; }
+        if matches!(c.task, crate::CitizenTask::CollectGear(_)) {
+            crate::scheduler::interrupt_citizen_task(self, i, false);
+        }
+        self.citizens[i].gear.preference = role;
+        self.citizens[i].cleric.strength = None;
+        self.equipment_dirty = true;
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
+    //季节修正只参与换装，不改动武器和护甲的基础属性。
+    fn worn_level(&self, item: &GearSlotItem) -> f32 {
+        let eq = self.resources.get(item.resource).meta.equipment.as_ref().expect("已穿戴物品缺少装备定义");
+        item.ilevel + eq.seasonal_values[self.season as usize]
+    }
+
+    //换季时撤销过期预约，退还评分为负的衣物。正分装备保留到拿到替代品。
+    fn change_season_equipment(&mut self) {
+        for i in 0..self.citizens.len() {
+            let c = &self.citizens[i];
+            if let crate::CitizenTask::CollectGear(trip) = c.task && self.upgrade_for(c, trip.kind, trip.grade).is_none() {
+                crate::scheduler::interrupt_citizen_task(self, i, false);
+            }
+            for slot in GearSlot::ALL {
+                let Some(item) = self.citizens[i].gear.slot(slot) else { continue };
+                if item.ilevel <= 0.0 || self.worn_level(item) >= 0.0 { continue; }
+                let c = &mut self.citizens[i];
+                let old = c.gear.slots[slot as usize].take().expect("装备已在槽位中");
+                if slot == GearSlot::Torso { c.outfit_style = OutfitStyle::JobDefault; }
+                c.gear.sync_summary();
+                self.return_gear(i, old);
+                self.rev_world_state = self.rev_world_state.wrapping_add(1);
+            }
+        }
+        self.gear_requests.season = Some(self.season);
+        self.equipment_dirty = true;
+    }
+
     //偏好只参与已经通过职业筛选的候选排序，不改变装备资格。
     pub fn gear_priority(&self, c: &Citizen, item: ResourceId) -> i16 {
         self.town(c.owner).orders.gear_priorities.get(&c.id).and_then(|row| row.get(&item)).copied().unwrap_or(0)
@@ -98,6 +172,7 @@ impl GameWorld {
     //库存、职业或道路变化时集中找出需要换装的居民，不在每个模拟步逐人清点仓库。
     pub(crate) fn refresh_gear_requests(&mut self) {
         let _timing = sh_assets::profile::subsystem("装备需求", concat!(module_path!(), "::refresh_gear_requests"));
+        if self.gear_requests.season != Some(self.season) { self.change_season_equipment(); }
         if !self.equipment_dirty && !self.gear_requests.blocked_at.is_some_and(|r| r != self.terrain.nav_revision) {
             return;
         }
@@ -105,24 +180,30 @@ impl GameWorld {
         let mut requests = std::mem::take(&mut self.gear_requests);
         requests.waiting.clear();
         requests.blocked_at = None;
-        let mut stock = HashSet::new();
+        let mut stock = HashMap::new();
+        let mut record = |owner, kind, grade| {
+            let best = stock.entry((owner, kind)).or_insert(grade);
+            *best = std::cmp::max(*best, grade);
+        };
         for d in &self.dropped_items {
             if self.resources.get(d.kind).meta.equipment.is_some() {
-                stock.insert((self.drop_owner(d), d.kind));
+                record(self.drop_owner(d), d.kind, d.quality);
             }
         }
         for f in &self.furniture {
             let Some(st) = &f.storage else { continue };
             for item in &st.items {
                 let kind = item.resource_id();
-                if self.resources.get(kind).meta.equipment.is_some() { stock.insert((f.owner, kind)); }
+                if self.resources.get(kind).meta.equipment.is_some() { record(f.owner, kind, item.quality); }
             }
         }
         for c in &self.citizens {
             if c.race == CitizenRace::Construct { continue; }
-            if self.job_work(c).gear.iter().any(|candidate| candidate.improves(self, c)
-                && (stock.contains(&(c.owner, candidate.kind))
-                    || self.reserve_count(c.owner, &self.resources.get(candidate.kind).key) > 0)) {
+            if self.job_work(c).gear.iter().any(|candidate| {
+                let grade = stock.get(&(c.owner, candidate.kind)).copied();
+                candidate.improves(self, c, grade.unwrap_or_default())
+                    && (grade.is_some() || self.reserve_count(c.owner, &self.resources.get(candidate.kind).key) > 0)
+            }) {
                 requests.waiting.insert(c.id);
             }
         }
@@ -130,15 +211,20 @@ impl GameWorld {
     }
 
     //派工和抵达时使用相同的职业资格与槽位检查。
-    fn upgrade_for(&self, c: &Citizen, kind: ResourceId) -> Option<&Upgrade> {
+    fn upgrade_for(&self, c: &Citizen, kind: ResourceId, grade: ItemQuality) -> Option<&Upgrade> {
         let choices = &self.job_work(c).gear;
         let index = choices.binary_search_by_key(&kind.0, |entry| entry.kind.0).ok()?;
-        choices[index].improves(self, c).then_some(&choices[index])
+        choices[index].improves(self, c, grade).then_some(&choices[index])
     }
 
     //界面预览仅判断职业、槽位和替换价值，不扫描库存或执行寻路。
     pub fn can_upgrade_gear(&self, c: &Citizen, kind: ResourceId) -> bool {
-        c.race != CitizenRace::Construct && self.upgrade_for(c, kind).is_some()
+        self.can_upgrade_gear_quality(c, kind, ItemQuality::Normal)
+    }
+
+    //交易和装备界面可以按指定品质预览是否能替换当前实物。
+    pub fn can_upgrade_gear_quality(&self, c: &Citizen, kind: ResourceId, grade: ItemQuality) -> bool {
+        c.race != CitizenRace::Construct && self.upgrade_for(c, kind, grade).is_some()
     }
 
     //安置伤员或居民去世时卸下可掉落的装备，职业信物仍由转职和离城流程处理。
@@ -157,6 +243,7 @@ impl GameWorld {
 
     //转职先腾出新职业配发的槽位，其他槽位按职业标签留用。装等和等级门槛只在重新领取时检查。
     pub(crate) fn change_job_equipment(&mut self, i: usize) {
+        self.citizens[i].gear.preference = 0;
         for slot in GearSlot::ALL {
             let c = &self.citizens[i];
             let Some(item) = c.gear.slot(slot) else { continue };
@@ -186,7 +273,7 @@ impl GameWorld {
     fn refresh_gear_outfit(&mut self, i: usize) {
         let c = &mut self.citizens[i];
         let Some(item) = c.gear.slot(GearSlot::Torso) else { return };
-        c.outfit_style = if item.bonuses.cold_resist { OutfitStyle::Winter }
+        c.outfit_style = if item.bonuses.cold_resist > 0 { OutfitStyle::Winter }
             else if item.def >= 18.0 { OutfitStyle::ArmorSteel }
             else if item.def >= 12.0 { OutfitStyle::ArmorIron }
             else if item.def >= 7.0 { OutfitStyle::ArmorLeather }

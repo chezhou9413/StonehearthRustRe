@@ -36,6 +36,7 @@ pub(super) fn show(
     quality: ItemQuality,
     placeable: bool,
     seed: bool,
+    scroll: bool,
     tonic: Option<String>,
     can_place: bool,
     stock: &InventoryLine,
@@ -136,7 +137,10 @@ pub(super) fn show(
             ui.label(hint);
             ui.colored_label(GOLD, "按住 Shift 左键使用这一品质的补剂");
         }
-        if seed {
+        if scroll {
+            ui.colored_label(GOLD, "左键研读一张卷轴");
+            if can_locate { ui.weak(locate_hint("右键", targets.len())); }
+        } else if seed {
             ui.label(sh_assets::i18n::t("stonehearth.data.commands.use_seeds.description"));
             ui.colored_label(GOLD, "左键：使用种子解锁作物");
             if can_locate {

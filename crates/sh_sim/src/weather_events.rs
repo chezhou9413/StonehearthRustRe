@@ -1,4 +1,6 @@
 mod sandstorm;
+pub(crate) mod exposure;
+pub(crate) use exposure::NpcClimate;
 
 use crate::{CombatEffect, GameWorld, SimEvent, WeatherKind};
 use crate::buffs::BuffKind;
@@ -9,9 +11,15 @@ use serde::{Deserialize, Serialize};
 //存档和联机快照共用积雪、雷击时刻、彩虹位置与沙尘前沿。
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
 pub struct WeatherEvents {
+    //当天和随后三天使用群系天气目录下标，零表示基础天气。
+    #[serde(default)]
+    pub(crate) variants: [u8; 4],
     snow_amount: f64,
     strike_wait: f32,
     pasture_clock: f32,
+    exposure_wait: f32,
+    #[serde(skip)]
+    npc_check: bool,
     cold_warning: u8,
     rainbow_pending: bool,
     pub rainbow: Option<Vec3>,
@@ -26,7 +34,8 @@ impl GameWorld {
 
     //进入新天气时只重置上一场天气的临时效果。
     pub(crate) fn begin_weather_effects(&mut self) {
-        self.weather_events = WeatherEvents { snow_amount: self.weather_events.snow_amount, ..Default::default() };
+        self.weather_events = WeatherEvents { snow_amount: self.weather_events.snow_amount,
+            variants: self.weather_events.variants, ..Default::default() };
         match self.weather {
             WeatherKind::Thunderstorm | WeatherKind::Titanstorm => self.schedule_lightning(),
             WeatherKind::Sandstorm => self.start_sandstorm(),
@@ -64,6 +73,7 @@ impl GameWorld {
             self.weather_events.snow_amount = (self.weather_events.snow_amount + delta).clamp(0.0, 1.0);
         }
         self.step_pasture_weather(dt / SIM_SECONDS_PER_HOUR);
+        self.step_exposure(dt);
         match self.weather {
             WeatherKind::Sandstorm => self.step_sandstorm(dt),
             WeatherKind::Thunderstorm | WeatherKind::Titanstorm => {
@@ -86,43 +96,60 @@ impl GameWorld {
         }
     }
 
-    //雪天每二十分钟检查遮蔽，续期只刷新受冻状态，保留下一次扣血的时间。
+    //天气按间隔检查顶棚。状态续期时保留下一次扣血时间。
     fn step_pasture_weather(&mut self, hours: f32) {
+        use sh_assets::vanilla::weather::exposure::Livestock;
         let snowy = matches!(self.weather, WeatherKind::Snow | WeatherKind::SnowSunny | WeatherKind::Blizzard);
-        let mut check = false;
-        if snowy {
+        let rules = &self.resources.herding;
+        let custom = self.resources.vanilla.as_ref().and_then(|v|
+            v.ecology.biome(self.biome).weather[self.weather_slot(self.weather, 0)].exposure.as_ref());
+        let effect = custom.and_then(|r| r.at(self.calendar.hour, self.calendar.is_night)).and_then(|r| {
+            if self.calendar.is_night { r.livestock_night.or(r.livestock) } else { r.livestock }
+        }).or_else(|| (snowy && custom.is_none()).then_some(Livestock {
+            rank: -1, speed: rules.cold_speed, reproduction: rules.cold_reproduction, renewal: 1.0,
+            hours: rules.cold_hours, pulse: rules.cold_pulse_hours, immediate: rules.cold_immediate,
+            percentage: false, damage: f32::from(rules.cold_damage), minimum: 0.0,
+        }));
+        let mut check = None;
+        if let Some(effect) = effect {
+            let interval = custom.map_or(20.0, |r| r.minutes) / 60.0;
             self.weather_events.pasture_clock += hours;
-            if self.weather_events.pasture_clock >= 20.0 / 60.0 {
-                self.weather_events.pasture_clock -= 20.0 / 60.0;
-                check = true;
+            if self.weather_events.pasture_clock >= interval {
+                self.weather_events.pasture_clock -= interval;
+                check = Some(effect);
             }
         }
         let mut alerts = Vec::new();
         let mut deaths = false;
-        let rules = &self.resources.herding;
         for a in &mut self.livestock {
-            if (a.cold_left <= 0.0 && !check) || a.is_egg(&self.resources) { continue; }
-            let p = Vec3::from_array(a.pos).floor().as_ivec3();
-            let exposed = check && !self.terrain.has_roof(p);
-            if a.cold_left <= 0.0 && !exposed { continue; }
-            if exposed {
-                if a.cold_left <= 0.0 {
-                    a.cold_pulse = if rules.cold_immediate { 0.0 } else { rules.cold_pulse_hours };
+            if (a.climate.is_none() && check.is_none()) || a.is_egg(&self.resources) { continue; }
+            if let Some(new) = check && !self.terrain.has_roof(Vec3::from_array(a.pos).floor().as_ivec3()) {
+                if a.climate.is_none_or(|old| old.rank != new.rank) {
+                    a.climate_pulse = if new.immediate { 0.0 } else { new.pulse };
                 }
-                a.cold_left = rules.cold_hours;
+                a.climate_left = new.hours;
+                a.climate = Some(new);
             }
-            a.cold_pulse -= hours.min(a.cold_left);
-            a.cold_left = (a.cold_left - hours).max(0.0);
-            if a.cold_pulse > 0.0 { continue; }
-            a.cold_pulse += rules.cold_pulse_hours;
-            a.hp = a.hp.saturating_sub(rules.cold_damage);
+            let Some(active) = a.climate else { continue };
+            a.climate_pulse -= hours.min(a.climate_left);
+            a.climate_left = (a.climate_left - hours).max(0.0);
+            if a.climate_left == 0.0 { a.climate = None; }
+            if active.damage == 0.0 || a.climate_pulse > 0.0 { continue; }
+            a.climate_pulse += active.pulse;
+            let mut loss = active.damage;
+            if active.percentage {
+                let max_hp = f32::from(a.stage(&self.resources).animal.as_ref().unwrap().health);
+                loss = (max_hp * loss).round().max(1.0).min((f32::from(a.hp) - max_hp * active.minimum).max(0.0));
+            }
+            if loss < 1.0 { continue; }
+            a.hp = a.hp.saturating_sub(loss as u8);
             let dead = a.hp == 0;
             deaths |= dead;
             if let Some(pasture) = self.pasture_zones.iter().find(|z| z.id == a.pasture_id) {
                 let owner = pasture.owner;
                 if dead || self.weather_events.cold_warning & (1 << owner) == 0 {
                     self.weather_events.cold_warning |= 1 << owner;
-                    alerts.push((owner, a.kind.label(), dead, a.pos));
+                    alerts.push((owner, a.kind.label(), dead, a.pos, active.rank > 0));
                 }
             }
         }
@@ -130,10 +157,11 @@ impl GameWorld {
             self.livestock.retain(|a| a.hp > 0);
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
         }
-        for (owner, kind, dead, pos) in alerts {
-            let title = if dead { format!("一只{kind}冻死了") } else { "牧场动物受冻".into() };
+        for (owner, kind, dead, pos, hot) in alerts {
+            let danger = if hot { "高温" } else { "严寒" };
+            let title = if dead { format!("一只{kind}死于{danger}") } else { format!("牧场动物遭遇{danger}") };
             let id = self.push_bulletin(crate::BulletinKind::Alert, title,
-                "雪天露天的动物会减速、损失生命并延长繁育周期。请为牧场搭建顶棚。".into(),
+                "恶劣天气会伤害露天牲畜，请为牧场搭建顶棚。".into(),
                 None, Vec::new());
             if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
                 b.recipient = Some(owner);
@@ -157,6 +185,9 @@ impl GameWorld {
             }
             let pos = c.pos;
             crate::scheduler::interrupt_citizen_task(self, i, false);
+            if !self.citizens[i].buffs.has(BuffKind::Lightning) {
+                self.record_stat(i, "buffs_gained/lightning", 1);
+            }
             let c = &mut self.citizens[i];
             c.buffs.apply(BuffKind::Lightning, SIM_SECONDS_PER_HOUR / 3.0, 0);
             self.apply_citizen_damage(i, 30.0);

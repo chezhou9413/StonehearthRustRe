@@ -222,6 +222,7 @@ fn root_active(command: Command, state: &UiState, tool: ToolMode, world: &GameWo
                     StartSubMenu::Harvest => matches!(
                         tool,
                         ToolMode::Harvest
+                            | ToolMode::Forage
                             | ToolMode::MineTunnel
                             | ToolMode::MineCustom
                             | ToolMode::ClearItem
@@ -313,6 +314,10 @@ fn draw_submenu(
 ) {
     let tutorial = if open { tutorial_command(world, state, *tool) } else { None };
     let (title, items) = submenu(menu);
+    let gathering = world.resources.activities.gathering.as_ref();
+    let items = if menu == StartSubMenu::Harvest && gathering.is_none() {
+        &items[..items.len() - 1]
+    } else { items };
     //保留底排按钮顺序，兼任工匠和扩展职业从底栏左侧向上续排。
     let workshops = (menu == StartSubMenu::Crafter).then(|| tex.extra_workshops.clone());
     let extra = workshops.iter().flat_map(|entries| entries.iter()).filter_map(|(job, icon)| {
@@ -355,7 +360,10 @@ fn draw_submenu(
             let has_shepherd = state.dev_god_mode
                 || world.citizens.iter().any(|c| c.job == sh_sim::JobId::Shepherd);
             let mut row_bottom = body.bottom();
-            for (i, item) in items.iter().copied().chain(extra).enumerate() {
+            for (i, mut item) in items.iter().copied().chain(extra).enumerate() {
+                if item.command == Command::Tool(ToolMode::Forage) {
+                    item.image = &gathering.unwrap().icon;
+                }
                 if i > 0 && i % columns == 0 {
                     x = all.left() + 5.0 * scale;
                     row_bottom -= row_step;
