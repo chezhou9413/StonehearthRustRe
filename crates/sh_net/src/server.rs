@@ -48,7 +48,6 @@ pub struct HostNetworkServer {
     listener_stop: Sender<()>,
     rx_in: Receiver<PeerInbound>,
     peers: HashMap<PlayerId, PeerSlot>,
-    pub walkers: crate::protocol::Walkers,
     server_tick: u32,
     sync_accum: f32,
     town_dirty: bool,
@@ -98,7 +97,6 @@ impl HostNetworkServer {
             listener_stop: stop_tx,
             rx_in,
             peers: HashMap::new(),
-            walkers: Default::default(),
             server_tick: 0,
             sync_accum: 0.0,
             town_dirty: false,
@@ -301,12 +299,8 @@ impl HostNetworkServer {
                             let camera = Vec3::from_array(focus);
                             if camera.is_finite() { peer.camera_focus = camera; }
                             //客机只能更新自己的幽灵，未落营和越界的姿态不转发。
-                            self.walkers[player_id as usize] = walk.filter(|pose| {
-                                let feet = Vec3::from_array(pose.feet);
-                                let cell = feet.floor().as_ivec3();
-                                player.is_camp_placed && pose.yaw.is_finite() && feet.is_finite()
-                                    && world.terrain.in_bounds(cell.x, cell.y, cell.z)
-                            });
+                            let walk = walk.filter(|_| player.is_camp_placed);
+                            world.walkers[player_id as usize] = walk.and_then(|pose| pose.validated(world));
                         }
                     }
                     ClientPacket::Disconnect => {
@@ -360,6 +354,7 @@ impl HostNetworkServer {
     //模拟与模组提交后再累计可见事件，按网络频率广播增量。
     pub fn broadcast(&mut self, world: &mut GameWorld, dt: f32) {
         if !self.running { return; }
+        world.advance_remote_reactions(dt);
         let mut dead_peers = Vec::new();
         for (&pid, peer) in &mut self.peers {
             //聊天不等下一次画面刷新，已在入房快照中的记录不再发送。
@@ -453,7 +448,7 @@ impl HostNetworkServer {
                     time_scale: world.time_scale,
                     gold: world.gold,
                     players: world.players.clone(),
-                    walkers: self.walkers,
+                    walkers: world.walkers,
                     poses,
                     hostiles: world.hostiles.clone(),
                     projectiles: world.projectiles.clone(),
@@ -531,7 +526,7 @@ impl HostNetworkServer {
     //移除连接并在城镇列表更新在线状态。
     fn disconnect_peer(&mut self, world: &mut GameWorld, pid: PlayerId) {
         self.peers.remove(&pid);
-        self.walkers[pid as usize] = None;
+        world.walkers[pid as usize] = None;
         if let Some(p) = world.players.iter_mut().find(|p| p.player_id == pid) {
             p.online = false;
             let name = p.display_name.clone();

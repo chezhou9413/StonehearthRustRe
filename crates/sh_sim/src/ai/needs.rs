@@ -49,9 +49,10 @@ fn meal_threshold(c: &Citizen, rules: &MealRules, hour: f32, tick: u64) -> f32 {
 pub(crate) fn try_daily_needs(world: &mut GameWorld, i: usize, meals: &MealRules, sleep: &SleepRules, hour: f32) {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::try_daily_needs"));
     let c = &world.citizens[i];
-    //警戒、执行战术指令、倒地或被雷击定身时暂停个人需求，避免和集结或硬直反复打断。
+    //警戒、执行战术指令、倒地、被雷击或回应玩家时暂缓切换个人任务。
     if world.town(c.owner).town_alert
         || c.is_incapacitated()
+        || world.walk_response(c).is_some()
         || world.current_order(c).0 != crate::PartyOrder::None
         || c.buffs.has(crate::buffs::BuffKind::Lightning)
     {

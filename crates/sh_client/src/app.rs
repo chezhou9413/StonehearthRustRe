@@ -1657,6 +1657,11 @@ fn tick_and_render(
     }
 
     let is_remote_client = state.remote_client.is_some();
+    //回传的姿态比当前输入晚一轮，本人始终使用这帧的漫步目标。
+    if state.remote_client.as_ref().is_some_and(|r| r.state == sh_sim::ConnectionState::Disconnected) {
+        state.world.walkers = Default::default();
+    }
+    state.world.walkers[state.world.viewer as usize] = local_walk;
     //客机打开菜单时房主仍在推进世界，只有本地模拟停下和读档等待才冻结场景声。
     let local_game = state.screen == ScreenState::InGame && !is_remote_client;
     let mut sim_ms = 0.0;
@@ -1664,7 +1669,6 @@ fn tick_and_render(
         || state.ui_state.show_save_panel || state.ui_state.quit_request.is_some();
     //客机在线时房主打开菜单也要继续结算并同步，整局暂停仍由速度栏控制。
     if local_game && let Some(host) = state.host_server.as_mut() {
-        host.walkers[0] = local_walk;
         host.poll_commands(&mut state.world);
     }
     let menu_pauses = menu_open && state.host_server.as_ref().is_none_or(|host| host.peer_count() == 0);
@@ -1719,10 +1723,11 @@ fn tick_and_render(
 
     //保留房主结算、事件和自动存档，窗口恢复前不取显示帧或消耗界面贴图增量。
     if state.surface_state == SurfaceState::Hidden { return false; }
-    let walkers = state.host_server.as_ref().map(|host| &host.walkers).or_else(|| {
-        state.remote_client.as_ref().filter(|r| r.state == sh_sim::ConnectionState::Connected).map(|r| &r.walkers)
-    });
-    state.motion.update_ghosts(walkers, state.world.viewer, raw_dt);
+    state.motion.update_ghosts(&state.world, raw_dt);
+    //模拟或客机快照更新后重新取景，准星、提示和描边都跟随本帧实际绘制的位置。
+    if let Some(walk) = &mut state.walk {
+        walk.refresh_target(&state.world, &state.camera, &state.motion, &state.renderer.scene.doors);
+    }
     if let Some(zone) = state.world.mining_zones.first() {
         state.ui_state.vision.note_mining_zone(zone.min.y,state.world.terrain.size_y());
     }
@@ -2395,6 +2400,7 @@ fn tick_and_render(
     if ui_actions.toggle_host_server {
         if let Some(mut h) = state.host_server.take() {
             h.shutdown();
+            state.world.walkers = Default::default();
             state.world.mp_settings.allow_remote_connections = false;
         } else {
             state.world.mp_settings.allow_remote_connections = true;
@@ -2518,8 +2524,13 @@ fn tick_and_render(
     let fixture_valid = matches!(camp, Some(Ok(_))) || furn_preview.as_ref().is_some_and(|f| f.problem.is_none());
     let (hovered, draft_hit) = state.update_cursor_shape(assets, cursor_icon, hovered_handle.is_some(), fixture_valid);
     state.hovered_order = hovered;
-    let selection = crate::renderer::EntitySelection { hovered,
-        selected: if state.screen == ScreenState::InGame && state.walk.is_none() { state.selected } else { None } };
+    //准星只控制描边，不把目标传给俯视模式的指令、属性面板和地图标记。
+    let selection = if let Some(walk) = &state.walk {
+        crate::renderer::EntitySelection { hovered: walk.highlight(), selected: None }
+    } else {
+        crate::renderer::EntitySelection { hovered,
+            selected: if state.screen == ScreenState::InGame { state.selected } else { None } }
+    };
     let mut map_marks = state.build_map_marks(hovered, assets, furn_preview.as_ref(), draft_hit);
     if state.ui_state.vision.appeal_enabled { state.ui_state.vision.probe.draw_tiles(&mut map_marks); }
     let ladder_preview = state.hover_hit.filter(|_| state.screen == ScreenState::InGame && state.tool == ToolMode::BuildLadder).and_then(|hit| {

@@ -1,11 +1,11 @@
 use glam::{IVec3, Vec3};
 use sh_sim::VoxelWorld;
+use sh_sim::walk::EYE;
 use sh_sim::voxel_world::{NAV_BUILT_SOLID, NAV_ENTITY_BLOCKED, NAV_PORTAL, NAV_SCAFFOLD, NAV_TERRAIN_SOLID};
 use crate::renderer::doors::Doors;
 
 const RADIUS: f32 = 0.27;
 const HEIGHT: f32 = 1.875;
-const EYE: f32 = 1.7;
 
 //只读本帧的地形和门扇状态，不向居民寻路图添加玩家碰撞。
 pub(super) struct Space<'a> {

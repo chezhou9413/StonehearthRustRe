@@ -29,7 +29,6 @@ pub struct RemoteClientSession {
     pub server_addr: String,
     pub room_name: String,
     pub local_player_id: PlayerId,
-    pub walkers: crate::protocol::Walkers,
     pub rtt_ms: u16,
     pub last_error: Option<String>,
     pub crew_pending: bool,
@@ -125,7 +124,6 @@ impl RemoteClientSession {
             server_addr,
             room_name: String::new(),
             local_player_id: 1,
-            walkers: Default::default(),
             rtt_ms: 0,
             last_error: None,
             crew_pending: false,
@@ -185,6 +183,7 @@ impl RemoteClientSession {
             return None;
         }
         self.pose_age += dt;
+        world.advance_remote_reactions(dt);
         let mut rebuilt_world = None;
 
         let mut frame_seen = None;
@@ -364,7 +363,7 @@ impl RemoteClientSession {
         world.gold = d.gold;
         world.weather_events = d.weather_events;
         world.players = d.players;
-        self.walkers = d.walkers;
+        world.walkers = d.walkers;
         if let Some(player) = world.players.iter().find(|p| p.player_id == self.local_player_id) {
             self.rtt_ms = player.rtt_ms;
         }

@@ -1,15 +1,14 @@
 use glam::Vec3;
-use sh_net::protocol::Walkers;
-use sh_sim::{AnimState, ConnectedPlayer, GameWorld, PlayerId};
+use sh_sim::{AnimState, ConnectedPlayer, GameWorld};
 
 use super::{Pose, RenderMotion};
 
 impl RenderMotion {
     //联机幽灵按真实时间追随足点。离开漫步就清除，重新落在远处时不穿过沿途房间。
-    pub(crate) fn update_ghosts(&mut self, walkers: Option<&Walkers>, viewer: PlayerId, dt: f32) {
+    pub(crate) fn update_ghosts(&mut self, world: &GameWorld, dt: f32) {
         let t = 1.0 - (-14.0 * dt).exp();
         for (id, slot) in self.ghosts.iter_mut().enumerate() {
-            let Some(walk) = walkers.and_then(|poses| poses[id]).filter(|_| id != viewer as usize) else {
+            let Some(walk) = world.walkers[id].filter(|_| id != world.viewer as usize) else {
                 *slot = None;
                 continue;
             };

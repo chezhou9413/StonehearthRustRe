@@ -593,7 +593,7 @@ impl Scene {
             if let Some(elapsed) = citizen.buffs.furious_elapsed(&world.resources) {
                 add(Entity::Citizen(citizen.id), Cue::Furious, citizen.pos, Some(elapsed));
             }
-            if let Some(cue) = citizen_cue(world, citizen, &self.workshop) {
+            if let Some(cue) = citizen_cue(world, citizen, &self.workshop) && world.walk_response(citizen).is_none() {
                 //主手音轨与攻击动作一起采样，装填和连续出手共用同一个起点。
                 let cue = if cue == Cue::BowShot {
                     world.ranged_weapon(citizen).map_or(cue, |weapon| Cue::Ranged(weapon.item))

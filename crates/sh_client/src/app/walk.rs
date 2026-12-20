@@ -5,6 +5,7 @@ mod movement;
 
 use glam::{Vec2, Vec3};
 use sh_assets::i18n as lang;
+use sh_sim::walk::{Reaction, WalkPose};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::CursorGrabMode;
@@ -28,16 +29,26 @@ pub(super) struct Walk {
     jump: bool,
     action: Option<Action>,
     target: Option<Target>,
+    reaction: Option<Reaction>,
     reply: String,
     using_pad: bool,
 }
 
 impl Walk {
     //镜头前方是负 Z，人形模型正面朝正 Z。
-    pub(super) fn network_pose(&self, yaw: f32) -> sh_net::protocol::WalkPose {
-        sh_net::protocol::WalkPose {
+    pub(super) fn network_pose(&self, yaw: f32) -> WalkPose {
+        WalkPose {
             feet: self.walker.feet.to_array(),
             yaw: yaw + std::f32::consts::PI,
+            reaction: self.reaction,
+        }
+    }
+
+    //使用与互动提示相同的射线结果，墙后和门后的小人不会被高亮。
+    pub(super) fn highlight(&self) -> Option<SelectedTarget> {
+        match self.target {
+            Some(Target::Citizen { id, .. }) => Some(SelectedTarget::Citizen(id)),
+            _ => None,
         }
     }
 }
@@ -99,7 +110,7 @@ impl RunningState {
         self.walk = Some(Walk {
             previous: std::mem::replace(&mut self.camera, camera),
             vision: std::mem::take(&mut self.ui_state.vision),
-            walker, jump: false, action: None, target: None, reply: String::new(), using_pad: false,
+            walker, jump: false, action: None, target: None, reaction: None, reply: String::new(), using_pad: false,
         });
         self.audio.play_ui(SfxKind::UiMenuOpen);
     }
@@ -118,7 +129,7 @@ impl RunningState {
         }
         self.window.set_cursor_visible(true);
         self.renderer.scene.doors.release_manual(self.world.paused, &self.audio);
-        self.motion.reaction = None;
+        self.world.walkers[self.world.viewer as usize] = None;
         walk.previous.aspect = self.camera.aspect;
         self.camera = walk.previous;
         self.ui_state.vision = walk.vision;
@@ -216,6 +227,6 @@ impl RunningState {
         set_eye(&mut self.camera, eye);
         walk.walker.hold_passage(&self.world.terrain, doors);
         walk.action = pad.action.or(walk.action);
-        walk.interact(&self.world, &self.camera, &mut self.motion, doors, &mut self.audio, dt);
+        walk.interact(&self.world, &self.camera, &self.motion, doors, &mut self.audio, dt);
     }
 }

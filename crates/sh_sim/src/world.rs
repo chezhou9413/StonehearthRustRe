@@ -115,6 +115,8 @@ pub struct GameWorld {
     pub(crate) journal_deck: crate::town::journal::JournalDeck,
     pub mp_settings: MultiplayerSettings,
     pub players: Vec<ConnectedPlayer>,
+    //漫步和回应只在当前会话生效，读档时居民直接接着原任务工作。
+    pub walkers: crate::walk::Walkers,
     pub chat_log: Vec<ChatMessage>,
     pub signal_pings: Vec<MapSignalPing>,
     pub pending_trades: Vec<PlayerTradeOffer>,
@@ -310,6 +312,7 @@ impl GameWorld {
             journal_deck: Default::default(),
             mp_settings: MultiplayerSettings::default(),
             players: vec![host_player],
+            walkers: Default::default(),
             chat_log: Vec::new(),
             signal_pings: Vec::new(),
             pending_trades: Vec::new(),

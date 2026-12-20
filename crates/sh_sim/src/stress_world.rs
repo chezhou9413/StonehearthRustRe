@@ -117,6 +117,7 @@ impl GameWorld {
             journal_deck: Default::default(),
             mp_settings: MultiplayerSettings::default(),
             players: vec![host_player],
+            walkers: Default::default(),
             chat_log: Vec::new(),
             signal_pings: Vec::new(),
             pending_trades: Vec::new(),

@@ -164,19 +164,9 @@ pub(crate) struct BenchMotion {
     pub age: f32,
 }
 
-//第一人称互动使用现实时间，回应只混入显示姿态，不更改派工或联机快照。
-#[derive(Clone, Copy)]
-pub(crate) struct Reaction {
-    pub citizen: u32,
-    pub action: AnimState,
-    pub viewer: Vec3,
-    pub age: f32,
-}
-
 //单机固定步和联机快照共用前一帧的轻量姿态缓存。
 #[derive(Default)]
 pub struct RenderMotion {
-    pub(crate) reaction: Option<Reaction>,
     ghosts: [Option<Pose>; sh_sim::MAX_TOWNS],
     previous: FastIdMap<Pose>,
     previous_flights: FastIdMap<Vec3>,
@@ -206,6 +196,7 @@ impl RenderMotion {
         for (index, c) in world.citizens.iter().enumerate() {
             self.citizens.insert(c.id, index);
             let Some((job, _, order)) = craft_action(world, c, None) else { continue };
+            if world.walk_response(c).is_some() { continue; }
             let recipe = world.workshop_recipe(c.owner, job, &order.recipe_id).and_then(|r| r.source_id);
             self.crafts.insert(c.id, ((order.id, order.completed), recipe.map(|r| r.0 as usize)));
             let Some(bench) = order.bench_id.filter(|_| order.on_bench()) else { continue };

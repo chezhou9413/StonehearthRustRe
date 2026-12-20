@@ -1422,6 +1422,7 @@ impl VulkanRenderer {
             in_main: bool,
             tpl_idx: usize,
             highlight: Option<[f32; 4]>,
+            pat: Option<sh_sim::walk::Reaction>,
             carry: Option<(ResourceId, Option<&'a str>, Mat4)>,
             tools: [Option<(HeldTool, Mat4)>; 2],
             equips: Vec<(&'a str, u8, Mat4)>,
@@ -1435,8 +1436,8 @@ impl VulkanRenderer {
             let tpl_idx = visible.template;
             let tpl = &models.citizen_templates[tpl_idx];
             let rig_kind = tpl.rig_kind;
-            let reaction = motion.reaction.filter(|r| r.citizen == citizen.id && r.age < reaction::DURATION);
-            let nod = reaction.map(|r| r.respond(&mut pose, models, rig_kind));
+            let reaction = world.walk_response(citizen);
+            let nod = reaction.map(|(_, viewer, r)| reaction::respond(r, viewer, &mut pose, models, rig_kind));
             let entity_mat = if let Some(carry) = visible.grabbed {
                 carry * Mat4::from_scale(Vec3::splat(tpl.render_scale))
             } else {
@@ -1464,7 +1465,7 @@ impl VulkanRenderer {
                 body.parts.extend(tpl.parts.iter().map(|part| part.sample(&local, &pose, citizen.id)));
             }
             let attachment = |bone: &str| entity_mat * local(bone);
-            let carry = visible.carry.map(|id| {
+            let carry = visible.carry.filter(|_| reaction.is_none()).map(|id| {
                 let mat = if pose.anim_state == sh_sim::AnimState::Promote
                     && pose.anim_time >= citizen.promotion_clip(&world.resources).main_hand
                 {
@@ -1485,7 +1486,7 @@ impl VulkanRenderer {
                 }
             }
             //配方定义的工具和静态职业工具不能同时出现在同一只手中。
-            let mut use_held_tool = work.is_none();
+            let mut use_held_tool = work.is_none() && reaction.is_none();
             if let Some((action, age)) = work {
                 let mut main_hand = false;
                 for (qb, bone) in crate::citizen_models::work_parts(world, citizen, action, age) {
@@ -1501,7 +1502,7 @@ impl VulkanRenderer {
                 .filter(|t| !matches!(t, HeldTool::Blade | HeldTool::Bow | HeldTool::Mace))
                 .map(|tool| (tool, attachment("mainHand")));
             //凿刻和研磨都有独立的副手工具，跟随副手骨骼运动。
-            let offhand = match citizen.held_tool.filter(|_| work.is_none()) {
+            let offhand = match citizen.held_tool.filter(|_| work.is_none() && reaction.is_none()) {
                 Some(HeldTool::MasonHammer) => Some(HeldTool::Chisel),
                 Some(HeldTool::Pestle) => Some(HeldTool::Mortar),
                 _ => None,
@@ -1512,6 +1513,7 @@ impl VulkanRenderer {
                 in_main,
                 tpl_idx,
                 highlight,
+                pat: reaction.filter(|(id, _, _)| *id == world.viewer as usize).map(|(_, _, r)| r),
                 carry,
                 tools: [tool, offhand],
                 equips,
@@ -1528,14 +1530,14 @@ impl VulkanRenderer {
 
         let mut visible_citizens = 0usize;
         let mut reused = 0;
-        for ((prep, body), resident) in prepared.into_iter().zip(matrices.iter()).zip(visible) {
+        for (prep, body) in prepared.into_iter().zip(matrices.iter()) {
             reused += usize::from(prep.reused);
             if prep.in_main {
                 visible_citizens += 1;
             }
             let tpl = &models.citizen_templates[prep.tpl_idx];
-            if let Some(r) = motion.reaction.filter(|r| r.citizen == world.citizens[resident.index].id)
-                && let Some(hand) = r.pat(camera, models, tpl, prep.root, &body.parts)
+            if let Some(r) = prep.pat
+                && let Some(hand) = reaction::pat(r, camera, models, tpl, prep.root, &body.parts)
             {
                 push_bucket(&mut self.instance_staging, &hand, &self.highlight_box, &mut main_draws, &mut shadow_draws);
             }

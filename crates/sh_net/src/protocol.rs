@@ -370,14 +370,7 @@ impl TickUpdates {
     }
 }
 
-//漫步足点和模型朝向只在联机画面中使用，玩家编号由连接决定。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub struct WalkPose {
-    pub feet: [f32; 3],
-    pub yaw: f32,
-}
-
-pub type Walkers = [Option<WalkPose>; sh_sim::MAX_TOWNS];
+pub use sh_sim::walk::{WalkPose, Walkers};
 
 //只有当前视野内的动作和时钟等连续状态需要高频刷新。
 #[derive(Debug, Clone, Serialize, Deserialize)]

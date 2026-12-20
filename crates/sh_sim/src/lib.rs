@@ -96,6 +96,7 @@ pub mod town;
 pub mod tutorial;
 pub mod traveler;
 pub mod voxel_world;
+pub mod walk;
 pub mod world;
 pub mod weather_events;
 pub mod treasure;

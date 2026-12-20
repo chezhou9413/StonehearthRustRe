@@ -55,7 +55,7 @@ fn resting(c: &Citizen) -> bool {
 
 //只打断可让出的低优先级活动，保留玩家下达的移动和专职工作。
 pub(crate) fn interruptible(world: &GameWorld, c: &Citizen) -> bool {
-    c.conversation.is_none() && free(world, c) && matches!(c.task,
+    c.conversation.is_none() && free(world, c) && world.walk_response(c).is_none() && matches!(c.task,
         CitizenTask::Idle | CitizenTask::Harvest { .. } | CitizenTask::HaulPickup { .. }
         | CitizenTask::PickingUp { .. } | CitizenTask::Celebrate { round: 1.., .. }
         | CitizenTask::VictoryParty { .. }

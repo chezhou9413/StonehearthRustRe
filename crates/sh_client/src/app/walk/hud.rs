@@ -4,7 +4,7 @@ use sh_assets::{AssetDatabase, i18n as lang};
 use sh_sim::{AnimState, GameWorld};
 
 use super::Walk;
-use super::interaction::{DoorAction, Target, unavailable};
+use super::interaction::{DoorAction, Target};
 use crate::camera::OrbitCamera;
 use crate::motion::{Pose, RenderMotion};
 use crate::ui_assets::UiTextures;
@@ -47,7 +47,7 @@ impl Walk {
             }
             Target::Citizen { id, close } => {
                 let c = world.citizens.iter().find(|c| c.id == id)?;
-                if unavailable(c) { return Some(format!("{}   ·   {}", c.name, c.status_text(&world.resources))); }
+                if !c.can_respond_to_walk() { return Some(format!("{}   ·   {}", c.name, c.status_text(&world.resources))); }
                 let actions = if self.using_pad { lang::tr("client.walk.pad_actions") } else { lang::tr("client.walk.actions") };
                 let pat = if !close { lang::tr("client.walk.closer") }
                     else if self.using_pad { lang::tr("client.walk.pad_pat") }
@@ -89,7 +89,7 @@ impl Walk {
             p.line_segment(line, (3.5, Color32::from_black_alpha(180)));
             p.line_segment(line, (1.5, tint));
         }
-        if let Some(r) = motion.reaction
+        if let Some(r) = self.reaction
             && let Some(c) = world.citizens.iter().find(|c| c.id == r.citizen) {
             if r.action == AnimState::TalkDelighted {
                 self.hearts(ctx, tex, assets, camera, motion.sample(c.id, Pose::citizen(c)).pos, r.age);

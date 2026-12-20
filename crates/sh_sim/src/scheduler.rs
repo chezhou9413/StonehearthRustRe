@@ -137,6 +137,8 @@ pub fn step_citizens_and_jobs(
         if world.citizens[i].melee.post_tick.is_some_and(|tick| tick != world.tick_count) {
             world.finish_protection(i);
         }
+        //在计时和寻路之前暂停，互动结束后从原来的动作帧和工作进度继续。
+        if world.walk_response(&world.citizens[i]).is_some() { continue; }
         let previous_time = world.citizens[i].anim_time;
         //拉弓和防御由战斗时钟推进，避免重复走过起手帧。
         if !world.citizens[i].anim_state.is_bow_action() && !world.citizens[i].anim_state.is_defense() {
