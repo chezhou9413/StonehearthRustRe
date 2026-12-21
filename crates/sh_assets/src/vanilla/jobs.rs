@@ -121,6 +121,8 @@ pub struct JobPerkDef {
     pub name: String,
     pub description: String,
     pub buff_uri: Option<String>,
+    pub show_status: bool,
+    pub replaced_at: Option<u8>,
 }
 
 //职业自带装备不占库存。军力、攻防和显示信息取自同一件装备。
@@ -395,25 +397,8 @@ fn parse_job_def(
         .filter_map(|(key, value)| Some((key.clone(), u32::try_from(value.as_u64()?).ok()?)))
         .collect();
 
-    let mut perks = Vec::new();
-    let mut level_titles = vec![None; usize::from(max_level) + 1];
-    if let Some(ld) = doc.get("level_data").and_then(|v| v.as_object()) {
-        let mut levels: Vec<_> = ld.iter().filter_map(|(key, data)| Some((key.parse::<u8>().ok()?, data))).collect();
-        levels.sort_by_key(|&(lv, _)| lv);
-        for (lv, level) in levels {
-            if let Some(title) = level_titles.get_mut(usize::from(lv)) {
-                *title = level["title"].as_str().map(titles::text_key);
-            }
-            if let Some(arr) = level["perks"].as_array() {
-                for p in arr {
-                    let icon = p.get("icon").and_then(Value::as_str)
-                        .and_then(|uri| registry.resolve_uri(uri, &base_path).ok())
-                        .filter(|path| vfs.contains_file(path));
-                    perks.push(parse_perk(lv, p, icon));
-                }
-            }
-        }
-    }
+    let level_titles = (0..=max_level).map(|lv|
+        doc["level_data"][lv.to_string()]["title"].as_str().map(titles::text_key)).collect();
 
     //自带装备同时提供军力和换装门槛，转职后按新职业的初始槽位判断。
     let mut panic = None;
@@ -431,7 +416,7 @@ fn parse_job_def(
                     for injected in piece["injected_buffs"].as_array().into_iter().flatten() {
                         let buff = injected.as_str().ok_or_else(||
                             crate::error::AssetError::Definition(lang::trf("assets.vanilla.job_gain_mark_invalid", &[format_args!("{uri}")])))?;
-                        base.apply_stats(&registry.load_merged_json(vfs, buff)?, buff, 1.0)?;
+                        base.apply_stats(&registry.load_merged_json(vfs, buff)?, buff)?;
                     }
                 }
                 let protection = if matches!(slot, "torso" | "helmet" | "cape") {
@@ -484,7 +469,7 @@ fn parse_job_def(
     } else { 0 };
     melee.learn(registry, vfs, &doc, max_level)?;
 
-    let benefits = JobBenefits::compile(vfs, registry, job_alias, &doc, max_level, base)?;
+    let (benefits, perks) = JobBenefits::compile(vfs, registry, job_alias, &doc, &base_path, max_level, base)?;
     Ok(Some(VanillaJobDef {
         benefits,
         panic,
@@ -521,15 +506,17 @@ fn parse_job_def(
     }))
 }
 
-//天赋条目供职业说明使用，实际效果在职业能力表中结算。
-fn parse_perk(lv: u8, p: &Value, icon_path: Option<String>) -> JobPerkDef {
+//部分职业只在增益定义里提供训练名称、图标与说明，天赋自身的文案优先。
+fn parse_perk(lv: u8, p: &Value, buff: &Value, icon_path: Option<String>) -> JobPerkDef {
     JobPerkDef {
         icon_path,
         level: lv,
         id: p.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         kind: p.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        name: p.get("name").and_then(|v| v.as_str()).map(resolve_text).unwrap_or_default(),
-        description: p.get("description").and_then(|v| v.as_str()).map(resolve_text).unwrap_or_default(),
+        name: p["name"].as_str().or_else(|| buff["display_name"].as_str()).map(resolve_text).unwrap_or_default(),
+        description: p["description"].as_str().or_else(|| buff["description"].as_str()).map(resolve_text).unwrap_or_default(),
         buff_uri: p.get("buff_name").and_then(|v| v.as_str()).map(|s| s.to_string()),
+        show_status: !buff.is_null() && buff["invisible_to_player"] != true,
+        replaced_at: None,
     }
 }

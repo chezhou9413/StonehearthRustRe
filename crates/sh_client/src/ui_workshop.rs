@@ -9,7 +9,7 @@ mod recipes;
 mod requirements;
 mod supplies;
 mod workers;
-pub(crate) use links::{ReturnPage, WorkshopTarget};
+pub(crate) use links::{ReturnPage, WorkshopTarget, locate_ingredient};
 pub(crate) use requirements::bench_status;
 use requirements::RecipeView;
 use crate::audio::SfxKind;
@@ -27,7 +27,8 @@ enum RequirementLink {
     Place(sh_sim::ResourceId),
     Product(sh_sim::ResourceId, sh_sim::storage::ItemQuality),
     Ingredient(sh_sim::farming::IngredientSource),
-    Pickup(glam::IVec3, Option<crate::ui::SelectedTarget>),
+    Worker(u32),
+    Pickup(glam::IVec3, sh_sim::work_supplies::PickupTarget),
 }
 
 //工坊按钮和提示沿用当前语言的文案。
@@ -64,6 +65,23 @@ impl Default for WorkshopPage {
 }
 
 impl UiState {
+    //图鉴和工坊共用库存定位，镜头落在能实际领取的实物或箱柜上。
+    pub(crate) fn focus_pickup(&mut self, cell: glam::IVec3, target: sh_sim::work_supplies::PickupTarget,
+        mode: &mut crate::ui::ToolMode, actions: &mut UiActions) {
+        use crate::ui::SelectedTarget;
+        use sh_sim::work_supplies::PickupTarget;
+        self.activate_tool(mode, crate::ui::ToolMode::Select);
+        actions.focus_pos = Some(cell.as_vec3() + glam::Vec3::splat(0.5));
+        actions.select_target = match target {
+            PickupTarget::Ground(id) => Some(SelectedTarget::DroppedItem(id)),
+            PickupTarget::Container(id) => Some(SelectedTarget::Furniture(id)),
+            PickupTarget::Camp => None,
+        };
+        actions.clear_selection = actions.select_target.is_none();
+        actions.clicked_ui = true;
+        actions.sfx.push(SfxKind::WorkshopHighlight);
+    }
+
     //仅从建造或转职直达指定配方时清空搜索并定位配方页。
     pub(crate) fn open_workshop(&mut self, job: JobId, recipe: Option<String>) {
         while !self.workshop_history.is_empty() { self.back_to_recipe(); }
@@ -98,10 +116,9 @@ impl WorkshopPage {
     }
 }
 
-//每个工匠的工作台和配方格位于同一张职业图集，下单按钮使用该职业的工具图。
+//职业能否制作由配方表决定。木匠、扩展工匠和模组赋予制作能力的本体职业共用木匠图集。
 fn workshop_art(job: JobId) -> (&'static str, &'static str) {
     match job {
-        JobId::Carpenter | JobId::Extension { crafter: true, .. } => ("carpenter", "saw"),
         JobId::Mason => ("mason", "chisel"),
         JobId::Potter => ("potter", "knife"),
         JobId::Blacksmith => ("blacksmith", "hammer"),
@@ -110,7 +127,7 @@ fn workshop_art(job: JobId) -> (&'static str, &'static str) {
         JobId::Engineer => ("engineer", "wrench"),
         JobId::Herbalist => ("herbalist", "saw"),
         JobId::Geomancer => ("geomancer", "talisman"),
-        _ => unreachable!("{}", lang::tr("ui.workshop.only_craftsmen_have_workstations")),
+        _ => ("carpenter", "saw"),
     }
 }
 
@@ -330,14 +347,12 @@ pub fn draw_original_workshop_window(
                 actions.clicked_ui = true;
             }
             RequirementLink::Ingredient(source) => state.focus_ingredient(world, source, mode, actions),
-            RequirementLink::Pickup(cell, selection) => {
+            RequirementLink::Worker(id) => {
                 state.activate_tool(mode, crate::ui::ToolMode::Select);
-                actions.focus_pos = Some(cell.as_vec3() + glam::Vec3::splat(0.5));
-                actions.select_target = selection;
-                actions.clear_selection = selection.is_none();
+                actions.focus_citizen(world, id);
                 actions.clicked_ui = true;
-                actions.sfx.push(SfxKind::WorkshopHighlight);
             }
+            RequirementLink::Pickup(cell, target) => state.focus_pickup(cell, target, mode, actions),
         }
     }
 }

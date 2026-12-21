@@ -1,9 +1,9 @@
 use glam::Vec3;
 use sh_assets::i18n as lang;
 use sh_sim::{AnimState, Citizen, GameWorld, MoodBand, VoxelWorld};
-use sh_sim::walk::{REACH, RESPONSE_SECS, TOUCH, Reaction};
+use sh_sim::walk::{FACE, REACH, RESPONSE_SECS, TOUCH, Reaction};
 
-use super::{Walk, movement::Space};
+use super::{Walk, movement::{Ladder, Space}};
 use crate::app::picking::ray_box_hit;
 use crate::audio::{AudioEngine, SfxKind};
 use crate::camera::OrbitCamera;
@@ -21,6 +21,8 @@ pub(super) enum DoorAction { Open, Close, Locked, Occupied, Inside }
 //只保留稳定编号，画面与输入之间可能有联机快照或居民离队。
 #[derive(Clone, Copy)]
 pub(super) enum Target {
+    Ladder(Ladder),
+    Release,
     Door { id: u32, action: DoorAction },
     Citizen { id: u32, close: bool },
 }
@@ -56,6 +58,7 @@ impl Walk {
 
     //准星先找到最近的墙面或门洞，再用同帧的插值位置检查前方居民。
     fn aim(&self, world: &GameWorld, camera: &OrbitCamera, motion: &RenderMotion, doors: &Doors) -> Option<Target> {
+        if self.walker.ladder.is_some() { return Some(Target::Release); }
         let eye = self.walker.eye();
         let dir = camera.target - eye;
         let t = &world.terrain;
@@ -73,7 +76,7 @@ impl Walk {
         for c in &world.citizens {
             if c.pos.distance_squared(eye) > 100.0 || world.campaigns.titan.snared(c.id) { continue; }
             let pos = motion.sample(c.id, Pose::citizen(c)).pos;
-            let delta = pos + Vec3::Y * 1.55 - eye;
+            let delta = pos + Vec3::Y * FACE - eye;
             let dist = delta.length();
             if dist > REACH || delta.dot(dir) <= 0.0 { continue; }
             let height = if c.is_incapacitated() || c.recuperating_on_ground || matches!(c.anim_state,
@@ -84,7 +87,7 @@ impl Walk {
             target = Some(Target::Citizen { id: c.id, close: dist <= TOUCH });
             limit = d;
         }
-        target
+        target.or_else(|| self.walker.nearby_ladder(world, &space, camera.flat_forward()).map(Target::Ladder))
     }
 
     //离开互动范围、视线受阻或遇险时提前结束回应，让居民继续原任务。
@@ -94,17 +97,22 @@ impl Walk {
             r.age += dt;
             let eye = self.walker.eye();
             let active = world.citizens.iter().find(|c| c.id == r.citizen).is_some_and(|c| {
-                let to = motion.sample(c.id, Pose::citizen(c)).pos + Vec3::Y * 1.55 - eye;
+                let to = motion.sample(c.id, Pose::citizen(c)).pos + Vec3::Y * FACE - eye;
                 let pat = r.action == AnimState::TalkDelighted;
                 let space = Space { terrain: &world.terrain, doors };
                 c.can_respond_to_walk() && !world.campaigns.titan.snared(c.id) && to.length_squared() <= r.reach().powi(2)
-                    && (!pat || to.dot(camera.target - eye) > 0.0)
+                    && (!pat || to.dot(camera.target - eye) > 0.7 * to.length())
                     && VoxelWorld::trace_cells(eye, to, to.length(), |p| space.blocked(p)).is_none()
             });
             self.reaction = (active && r.age < RESPONSE_SECS).then_some(r);
         }
         let Some(action) = self.action.take() else { return };
         match self.aim(world, camera, motion, doors) {
+            Some(Target::Ladder(ladder)) if action == Action::Use => {
+                self.reaction = None;
+                self.walker.ladder = Some(ladder);
+            }
+            Some(Target::Release) if action == Action::Use => self.walker.ladder = None,
             Some(Target::Door { id, action: DoorAction::Open | DoorAction::Close }) if action == Action::Use => {
                 doors.toggle(id, world, audio);
             }

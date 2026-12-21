@@ -227,18 +227,9 @@ impl BattleBenefits {
         target_armor: 0.0, range: 0.0, speed: 0.0, aura: None,
     };
 
-    //同一等级里可能有同名天赋，用增益的完整标识关联替换关系。
-    pub(super) fn apply(&mut self, registry: &ModRegistry, vfs: &ModVfs, perk: &Value) -> Result<()> {
-        let uri = |key: &str| perk[key].as_str().ok_or_else(||
-            AssetError::Definition(lang::trf("assets.vanilla.s_combat_gift_missing", &[format_args!("{}", perk["id"]), format_args!("{key}")])));
-        let chained = perk["type"] == "apply_chained_buff";
-        if chained {
-            let last = uri("last_buff")?;
-            self.apply_stats(&registry.load_merged_json(vfs, last)?, last, -1.0)?;
-        }
-        let name = uri("buff_name")?;
-        let doc = registry.load_merged_json(vfs, name)?;
-        self.apply_stats(&doc, name, 1.0)?;
+    //只累计本级仍然生效的增益，光环的作用对象和半径来自同一份定义。
+    pub(super) fn apply(&mut self, registry: &ModRegistry, vfs: &ModVfs, name: &str, doc: &Value, chained: bool) -> Result<()> {
+        self.apply_stats(doc, name)?;
         if doc["script"] == "stonehearth:buff_scripts:aura" {
             let info = &doc["script_info"];
             let effect = info["aura_buff"].as_str().ok_or_else(||
@@ -252,7 +243,7 @@ impl BattleBenefits {
     }
 
     //每个被动效果只影响定义声明的属性。
-    pub(super) fn apply_stats(&mut self, doc: &Value, uri: &str, sign: f32) -> Result<()> {
+    pub(super) fn apply_stats(&mut self, doc: &Value, uri: &str) -> Result<()> {
         for (name, value) in [
             ("muscle", &mut self.muscle), ("willpower", &mut self.willpower),
             ("additive_guts_subtraction_modifier", &mut self.collapse_loss),
@@ -265,7 +256,7 @@ impl BattleBenefits {
             ("additive_weapon_range_modifier", &mut self.range),
         ] {
             if let Some(delta) = parse_modifier(&doc["modifiers"], uri, name, "add")? {
-                *value += delta * sign;
+                *value += delta;
             }
         }
         Ok(())

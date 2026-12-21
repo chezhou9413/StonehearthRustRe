@@ -78,6 +78,15 @@ fn yield_summary(cand: &Supplier<'_>) -> String {
 }
 
 impl RecipeView<'_> {
+    //指定草药和可替换的药草组都优先查采集点，制成的药品仍按普通配方处理。
+    pub(super) fn raw_herbs(&self, choices: &[ResourceId]) -> bool {
+        use sh_assets::vanilla::MaterialMask;
+        !choices.is_empty() && choices.iter().all(|&id| {
+            let meta = &self.world.resources.get(id).meta;
+            meta.consumable_heal.is_none() && meta.material_mask.intersects(MaterialMask(MaterialMask::HERB))
+        })
+    }
+
     //暂停的来源已有同配方工单时直接定位，方便恢复生产。
     fn supplier_target(&self, supplier: &Supplier<'_>, extra: u32) -> WorkshopTarget {
         let recipe = supplier.recipe;
@@ -185,9 +194,14 @@ impl RecipeView<'_> {
         let count = self.world.ingredient_count(self.owner, ing, self.stock);
         ui.strong(lang::trf("ui.workshop.each_batch_items_accessible_items", &[format_args!("{}", ing.label), format_args!("{}", ing.amount), format_args!("{count}")]));
         if choices.len() > 1 {
-            for &kind in choices {
+            let mut kinds = choices.to_vec();
+            kinds.sort_by_key(|id| std::cmp::Reverse(self.stock[id.0 as usize]));
+            for &kind in kinds.iter().take(6) {
                 let qty = self.stock[kind.0 as usize];
-                if qty > 0 { ui.label(format!("{} ×{qty}", self.world.resources.get(kind).display_name)); }
+                ui.label(format!("{} ×{qty}", self.world.resources.get(kind).display_name));
+            }
+            if kinds.len() > 6 {
+                ui.weak(lang::trf("ui.workshop.more_candidates", &[format_args!("{}", kinds.len() - 6)]));
             }
         }
         if n == 0 {
@@ -223,7 +237,9 @@ impl RecipeView<'_> {
             if first.parent_cycle {
                 ui.colored_label(Color32::from_rgb(245, 175, 85), lang::tr("ui.workshop.note_formulation_mutually_reinforcing_current"));
             }
-            if first.paused {
+            if self.raw_herbs(choices) {
+                ui.label(lang::tr("ui.workshop.left_click_find_agricultural_fields"));
+            } else if first.paused {
                 ui.weak(lang::tr("ui.workshop.left_click_workshop_confirm_number"));
             } else if extra > 0 {
                 let qty = extra.div_ceil(first.net);
@@ -245,6 +261,9 @@ impl RecipeView<'_> {
             if !choices.is_empty() {
                 ui.label(lang::tr("ui.workshop.left_click_find_agricultural_fields"));
             }
+        }
+        if !choices.is_empty() {
+            ui.label(lang::tr("ui.workshop.locate_shortcuts"));
         }
     }
 

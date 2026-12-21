@@ -67,6 +67,18 @@ impl RunningState {
         }
         self.draft_marks(&mut marks, preview, draft_hit);
         let frustum = self.camera.frustum();
+        //金色标注过滤条件来源，绿色标注同组多选目标。
+        if let Some(links) = &self.ui_state.storage_links {
+            for f in self.world.furniture.iter().filter(|f| links.chosen.contains(&f.id)) {
+                let Some(kind) = self.world.resources.find(&f.uri) else { continue };
+                let Some(spec) = &self.world.resources.get(kind).meta.furniture else { continue };
+                let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
+                let (lo, hi) = spec.fixture_bounds(angle);
+                if !frustum.intersects_aabb((f.cell + lo).as_vec3(), (f.cell + hi).as_vec3()) { continue; }
+                let rgb = if f.id == links.anchor { [255, 207, 62] } else { [91, 226, 130] };
+                marks.draft_box(f.cell + lo, f.cell + hi - IVec3::ONE, Paint::new(rgb, 38, 225, 0.055));
+            }
+        }
         let scene = &mut self.renderer.scene;
         for &(index, kind) in &scene.pending_landmarks {
             let f = &self.world.furniture[index];
@@ -85,6 +97,9 @@ impl RunningState {
                 preview.map(|_| self.world.viewer));
         }
         let cut = &self.renderer.mining_cut;
+        if self.settings.show_citizen_paths {
+            marks.citizen_paths(&self.world, &self.camera, &frustum, cut, &self.renderer.building_cut, self.selected);
+        }
         let options = self.settings.zone_visibility;
         let overview = self.ui_state.open_submenu == Some(StartSubMenu::Zone);
         let highlighted = |zone| self.tool == ToolMode::Select && (self.selected == Some(zone) || hovered == Some(zone));
@@ -124,10 +139,11 @@ impl RunningState {
             marks.ground(c - reach, c + reach, point.y + 0.04, 15, Paint::new([255, 212, 68], 65, 245, 0.18));
         }
         let mine_tool = matches!(self.tool, ToolMode::MineTunnel | ToolMode::MineCustom);
-        marks.voxel_grid = mine_tool || self.settings.building_grid && self.ui_state.designing(self.tool);
-        if mine_tool && let Some(hit) = self.hover_hit {
-            marks.draft_box(hit.cell, hit.cell, Paint::new([255, 224, 98], 24, 255, 0.08));
+        if self.tool == ToolMode::Select && let Some(SelectedTarget::Ore(p)) = self.selected
+            && self.world.ore_name(self.world.terrain.get(p.x, p.y, p.z)).is_some() {
+            marks.draft_box(p, p, Paint::new([255, 224, 98], 24, 255, 0.08));
         }
+        marks.voxel_grid = mine_tool || self.settings.building_grid && self.ui_state.designing(self.tool);
         let clip = cut.clip_height();
         if let Some(remote) = &self.remote_client {
             for cmd in remote.pending_marks() { marks.pending(&self.world, cmd, clip); }
@@ -208,6 +224,10 @@ impl RunningState {
         let max = IVec2::new(area.max.x, area.max.z);
         match self.tool {
             ToolMode::MineTunnel | ToolMode::MineCustom => {
+                //大刷印悬停时标出落点，单格和拖动中的选区只画一次。
+                if area.min != area.max && self.drag_start_cell.is_none() && let Some(hit) = self.hover_hit {
+                    marks.draft_box(hit.cell, hit.cell, Paint::new([255, 224, 98], 24, 255, 0.08));
+                }
                 map_marks::mining_preview(
                     &mut marks,
                     area.min,

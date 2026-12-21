@@ -536,7 +536,7 @@ pub fn draw_loading_screen(ctx: &Context, tex: &mut UiTextures, assets: &AssetDa
 }
 
 //世界生成与模组加载共用原版画卷、字体、进度框和九宫格填充。
-pub(crate) fn loading_page(ctx: &Context, progress: f32, stage_text: &str, details: Option<&str>,
+pub(crate) fn loading_page(ctx: &Context, progress: f32, stage_text: &str, details: Option<(&str, &mut f32)>,
     bg_seed: usize, mut texture: impl FnMut(&'static str) -> Option<TextureHandle>) {
     let screen = ctx.screen_rect();
     let stage = Stage1080::from_screen(screen);
@@ -565,11 +565,22 @@ pub(crate) fn loading_page(ctx: &Context, progress: f32, stage_text: &str, detai
         }
         paint_outlined_text(p, frame.center_top()+egui::vec2(0.0,24.0*s), Align2::CENTER_TOP, stage_text,
             crate::ui_game_skin::control_font(18.0*s), Color32::WHITE, s);
-        if let Some(detail) = details {
-            let galley = p.layout(detail.to_owned(), stage.font(23.0), Color32::WHITE, 1100.0*s);
-            let area = Rect::from_center_size(frame.center_bottom() + egui::vec2(0.0, 120.0*s),
-                egui::vec2(1130.0*s, 220.0*s));
-            let pos = egui::pos2(area.center().x - galley.size().x/2.0, area.top()+10.0*s);
+        if let Some((detail, scroll)) = details {
+            let half = (565.0*s).min(screen.width()*0.47);
+            let area = Rect::from_min_max(egui::pos2(screen.center().x-half, frame.bottom()+20.0*s),
+                egui::pos2(screen.center().x+half, screen.bottom()-115.0*s));
+            let mut job = egui::text::LayoutJob::simple(detail.to_owned(), stage.font(23.0), Color32::WHITE, area.width()-18.0*s);
+            job.wrap.break_anywhere = true;
+            let galley = p.layout_job(job);
+            let overflow = (galley.size().y - area.height()).max(0.0);
+            *scroll = scroll.clamp(0.0, overflow);
+            if overflow > 0.0 {
+                let ratio = area.height() / galley.size().y;
+                let thumb = Rect::from_min_size(egui::pos2(area.right()-5.0*s, area.top()+*scroll*ratio),
+                    egui::vec2(5.0*s, area.height()*ratio));
+                p.rect_filled(thumb, 0.0, Color32::from_rgb(239, 204, 132));
+            }
+            let pos = egui::pos2(area.center().x - galley.size().x/2.0, area.top()-*scroll);
             let text = p.with_clip_rect(area);
             for delta in [egui::vec2(-s, 0.0), egui::vec2(s, 0.0), egui::vec2(0.0, s), egui::vec2(0.0, -s)] {
                 text.galley_with_override_text_color(pos + delta, galley.clone(), Color32::BLACK);

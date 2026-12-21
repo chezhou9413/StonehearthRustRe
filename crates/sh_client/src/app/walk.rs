@@ -5,15 +5,15 @@ mod movement;
 
 use glam::{Vec2, Vec3};
 use sh_assets::i18n as lang;
-use sh_sim::walk::{Reaction, WalkPose};
+use sh_sim::walk::{FACE, Reaction, WalkPose};
 use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{ModifiersState, PhysicalKey};
 use winit::window::CursorGrabMode;
 
 use super::RunningState;
 use crate::audio::SfxKind;
 use crate::camera::OrbitCamera;
-use crate::settings::hotkeys::{WALK, combination};
+use crate::settings::hotkeys::{Command, Hold, SYSTEM, WALK, WALKING, combination, held};
 use crate::terrain_vision::TerrainVision;
 use crate::ui::{SelectedTarget, ToolMode};
 use interaction::{Action, Target};
@@ -37,9 +37,10 @@ pub(super) struct Walk {
 impl Walk {
     //镜头前方是负 Z，人形模型正面朝正 Z。
     pub(super) fn network_pose(&self, yaw: f32) -> WalkPose {
+        let mounted = self.walker.ladder.and_then(|ladder| ladder.mounted_pose(self.walker.feet));
+        let (feet, yaw) = mounted.unwrap_or((self.walker.feet, yaw + std::f32::consts::PI));
         WalkPose {
-            feet: self.walker.feet.to_array(),
-            yaw: yaw + std::f32::consts::PI,
+            feet: feet.to_array(), yaw, climbing: mounted.is_some(),
             reaction: self.reaction,
         }
     }
@@ -73,7 +74,7 @@ impl RunningState {
             Some(SelectedTarget::Citizen(id)) => self.world.citizens.iter().find(|c| c.id == id).map(|c| c.pos),
             _ => None,
         };
-        let center = person.map_or(self.camera.target, |p| p - self.camera.flat_forward() * 2.5);
+        let center = person.map_or(self.camera.target, |p| p - self.camera.flat_forward() * 1.55);
         let space = Space { terrain: &self.world.terrain, doors: &self.renderer.scene.doors };
         let Some(walker) = space.spawn(center, person) else {
             self.walk_error(lang::tr("client.walk.no_ground"));
@@ -102,7 +103,7 @@ impl RunningState {
         camera.yaw = self.camera.yaw;
         camera.pitch = 0.08;
         if let Some(person) = person {
-            let offset = walker.eye() - (person + Vec3::Y * 1.65);
+            let offset = walker.eye() - (person + Vec3::Y * FACE);
             camera.yaw = offset.x.atan2(offset.z);
             camera.pitch = (offset.y / offset.length()).asin().clamp(-1.48, 1.48);
         }
@@ -146,7 +147,6 @@ impl RunningState {
 
     //漫步的操作不向地图工具、城镇指令和隐藏的界面继续传递。
     pub(super) fn walk_event(&mut self, event: &WindowEvent) -> bool {
-        use KeyCode::*;
         let Some(walk) = &mut self.walk else { return false };
         match event {
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
@@ -157,16 +157,24 @@ impl RunningState {
                 }
                 if event.repeat || *is_synthetic { return true; }
                 walk.using_pad = false;
-                if code == Escape || combination(code, self.modifiers).is_some_and(|key| self.settings.matches_key(WALK, &key)) {
+                let combo = combination(code, self.modifiers);
+                if self.settings.matches_key(WALK, &combo)
+                    || SYSTEM.iter().any(|&row| row.3 == Command::Back && self.settings.matches_key(row, &combo)) {
                     self.leave_walk();
                     return true;
                 }
-                self.keys_down.insert(code);
-                match code {
-                    Space => walk.jump = true,
-                    KeyE => walk.action = Some(Action::Use),
-                    KeyQ => walk.action = Some(Action::Ask),
-                    KeyF => walk.action = Some(Action::Pat),
+                let find = |key: &str| WALKING.iter().find(|&&row| self.settings.matches_key(row, key)).map(|row| row.3);
+                let command = find(&combo).or_else(|| {
+                    if self.modifiers.is_empty() { None } else { find(&combination(code, ModifiersState::empty())) }
+                });
+                match command {
+                    Some(Command::Jump) => walk.jump = true,
+                    Some(Command::Interact) => walk.action = Some(Action::Use),
+                    Some(Command::Ask) => walk.action = Some(Action::Ask),
+                    Some(Command::Pat) => walk.action = Some(Action::Pat),
+                    Some(Command::Held(_)) | None => {
+                        self.keys_down.insert(code, self.settings.held_actions(code, self.modifiers, true));
+                    }
                     _ => {}
                 }
                 true
@@ -189,7 +197,6 @@ impl RunningState {
 
     //手柄和键鼠共用同一个移动控制器，世界暂停和加速都不改变步速。
     pub(super) fn update_walk(&mut self, dt: f32) {
-        use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, KeyA, KeyD, KeyS, KeyW};
         if !self.world_input_enabled() || !self.window.has_focus() || self.tool == ToolMode::PlaceCampBanner {
             self.leave_walk();
             return;
@@ -210,16 +217,16 @@ impl RunningState {
         if pad.toggle || pad.jump || pad.action.is_some() || pad.movement != Vec2::ZERO || pad.look != Vec2::ZERO {
             walk.using_pad = true;
         }
-        let axis = |a, b| (i8::from(self.keys_down.contains(&a)) - i8::from(self.keys_down.contains(&b))) as f32;
-        let turn = Vec2::new(axis(ArrowRight, ArrowLeft), axis(ArrowDown, ArrowUp));
+        let axis = |a, b| (i8::from(held(&self.keys_down, a)) - i8::from(held(&self.keys_down, b))) as f32;
+        let turn = Vec2::new(axis(Hold::TurnRight, Hold::TurnLeft), axis(Hold::LookDown, Hold::LookUp));
         look(&mut self.camera, (turn + Vec2::new(pad.look.x, -pad.look.y)) * (dt * 2.65));
-        let movement = (pad.movement + Vec2::new(axis(KeyD, KeyA), axis(KeyW, KeyS))).clamp_length_max(1.0);
+        let movement = (pad.movement + Vec2::new(axis(Hold::Right, Hold::Left), axis(Hold::Forward, Hold::Back))).clamp_length_max(1.0);
         let dir = self.camera.flat_forward() * movement.y + self.camera.flat_right() * movement.x;
-        let speed = if pad.sprint || self.modifiers.shift_key() { 7.5 } else { 4.2 };
+        let speed = if pad.sprint || held(&self.keys_down, Hold::Sprint) { 7.5 } else { 4.2 };
         let jump = std::mem::take(&mut walk.jump) || pad.jump;
         let doors = &mut self.renderer.scene.doors;
         let space = Space { terrain: &self.world.terrain, doors };
-        let Some(eye) = walk.walker.advance(&space, dir * speed, jump, dt) else {
+        let Some(eye) = walk.walker.advance(&space, dir * speed, movement.y, jump, dt) else {
             self.leave_walk();
             self.walk_error(lang::tr("client.walk.blocked"));
             return;

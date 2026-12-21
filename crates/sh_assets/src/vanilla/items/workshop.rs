@@ -24,7 +24,10 @@ impl WorkshopSpec {
             job_alias: workshop["job_alias"].as_str()?.to_owned(),
             stands: work_positions(&c["destination"], collision),
             drop_offset: extract_vec3(doc.pointer("/entity_data/stonehearth:table/drop_offset")),
-            idle_effect: path(&c["effect_list"]["default"]),
+            //燃料驱动的工位把待机动作放在消耗组件里，预览和实际摆放共用这条轨道。
+            idle_effect: path(&c["effect_list"]["default"]).or_else(|| {
+                c.as_object()?.values().find_map(|component| path(&component["fuel_settings"]["fuel_effect"]))
+            }),
             work_effect: path(&workshop["workshop_effect"]),
             animation_table: path(&c["render_info"]["animation_table"]),
         })

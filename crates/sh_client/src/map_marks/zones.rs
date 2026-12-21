@@ -73,7 +73,7 @@ pub fn zone_marks(
         if !frustum.intersects_sphere(cell.as_vec3() + Vec3::splat(0.5), 1.5) { continue; }
         let edges = cell_edges(cell, |n| cells.get(&n).is_some_and(|&(other, _)| other == id));
         let at = IVec2::new(cell.x, cell.z);
-        marks.ground(at, at, cell.y as f32 + 0.012, edges, paint);
+        marks.ground(at, at, cell.y as f32, edges, paint);
     }
 }
 
@@ -105,7 +105,7 @@ pub fn zone_preview(
             let cell = IVec3::new(x, y, z);
             let edge = cell_edges(cell, |p| get(p.x, p.z) == Some(p.y));
             let at = IVec2::new(x, z);
-            marks.ground(at, at, y as f32 + 0.006, edge, paint);
+            marks.ground(at, at, y as f32, edge, paint);
         }
     }
 }

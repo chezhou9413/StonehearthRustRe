@@ -122,7 +122,7 @@ pub use crafting::{
     CraftOrder, CraftOrderMode, CraftPlan, CraftRequest, PlannedCraft,
     RecipeCategory, ResolvedIngredient, ResolvedRecipe, WorkshopQueue, roll_item_quality, workshop_matches,
 };
-pub use dev_ops::{DevAction, DevUnit};
+pub use dev_ops::{DevAction, DevAttribute, DevUnit};
 pub use ecology::{
     BulletinItem, BulletinKind, CritterKind, LivestockAnimal, LivestockKind, PastureZone,
     ShopItemOffer, TownProgression, TownUpgradeChoiceSpec, TraderVisit, WeatherKind, WildCritter,

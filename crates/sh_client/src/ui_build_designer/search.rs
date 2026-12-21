@@ -18,6 +18,17 @@ pub(crate) fn id(drawer: BuildDrawer) -> Id {
     }
 }
 
+//侧栏和放大窗口都按当前抽屉定位搜索框。
+pub(super) fn focus(ctx: &Context, state: &crate::ui::UiState, drawer: BuildDrawer) {
+    let query = match drawer {
+        BuildDrawer::Templates => &state.template_search,
+        BuildDrawer::Fixtures(tab) => &state.custom_build.fixture_search[tab as usize],
+        BuildDrawer::Materials => &state.custom_build.material_search,
+        BuildDrawer::Costs => return,
+    };
+    crate::ui_build_templates::focus_search(ctx, id(drawer), query);
+}
+
 //返回侧栏搜索图标的检索方式提示文本。
 pub(crate) fn hint(drawer: BuildDrawer) -> &'static str {
     match drawer {
@@ -76,7 +87,7 @@ pub(crate) fn capture(ui: &egui::Ui, id: Id, query: &str) -> Option<Step> {
     })
 }
 
-//计算当前帧 Ctrl+F 应命中的可见可搜索侧栏面板。
+//计算当前帧搜索快捷键应命中的可见侧栏面板。
 pub(super) fn target(
     ctx: &Context,
     drawers: &[BuildDrawer],

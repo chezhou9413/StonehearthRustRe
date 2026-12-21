@@ -17,7 +17,7 @@ pub(crate) enum Command {
 pub(super) struct Item<'a> {
     pub image: &'a str,
     pub title: &'static str,
-    pub key: &'static str,
+    pub key: &'a str,
     pub command: Command,
     pub job: Option<JobId>,
 }

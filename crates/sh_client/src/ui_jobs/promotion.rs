@@ -190,7 +190,15 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
                 let (canvas, _) = ui.allocate_exact_size(tree.canvas_size, Sense::hover());
                 let placed: Vec<(&Node, Pos2)> = tree.nodes.iter().map(|(n, off)| (n, canvas.min + *off)).collect();
 
-                let focus_job = if first_open && teach_carpenter { JobId::Carpenter } else { selected_job };
+                //工人首次查看职业树时优先展示本王国的专属分支，手动定位仍跟随选中项。
+                let focus_job = if first_open && teach_carpenter {
+                    JobId::Carpenter
+                } else if first_open && selected_job == JobId::Worker
+                    && let Some(profile) = world.kingdom_profile(c.owner)
+                    && let Some((node, _)) = placed.iter().find(|(node, _)|
+                        profile.exclusive_jobs.contains(node.job.alias(&world.resources))) {
+                    node.job
+                } else { selected_job };
                 if locate_selected
                     && let Some((_, sel_center)) = placed.iter().find(|(n, _)| n.job == focus_job)
                 {

@@ -277,6 +277,7 @@ pub enum PlayerCommand {
     ClearItemsRect {
         a: [i32; 2],
         b: [i32; 2],
+        floor_y: i32,
     },
     CancelAllTasksRect {
         a: [i32; 2],
@@ -558,4 +559,6 @@ pub enum PlayerCommand {
         confirmed: Vec<crate::PlannedCraft>,
     },
     ForageRect { a: [i32; 2], b: [i32; 2], floor_y: i32 },
+    //提交包含当前箱的完整名单，空名单只让当前箱退出。
+    LinkStorage { anchor: u32, members: Vec<u32> },
 }

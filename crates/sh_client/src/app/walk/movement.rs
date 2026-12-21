@@ -1,6 +1,9 @@
+mod ladder;
+pub(super) use ladder::Ladder;
+
 use glam::{IVec3, Vec3};
 use sh_sim::VoxelWorld;
-use sh_sim::walk::EYE;
+use sh_sim::walk::{EYE, FACE, REACH, TOUCH, eye_ceiling};
 use sh_sim::voxel_world::{NAV_BUILT_SOLID, NAV_ENTITY_BLOCKED, NAV_PORTAL, NAV_SCAFFOLD, NAV_TERRAIN_SOLID};
 use crate::renderer::doors::Doors;
 
@@ -16,6 +19,7 @@ pub(super) struct Space<'a> {
 //脚底保持真实落点，跨台阶时只平滑视线高度。
 pub(super) struct Walker {
     pub feet: Vec3,
+    pub ladder: Option<Ladder>,
     velocity: f32,
     eye_y: f32,
 }
@@ -28,6 +32,11 @@ fn overlaps(feet: Vec3, mut test: impl FnMut(IVec3) -> bool) -> bool {
 }
 
 impl Space<'_> {
+    //站立高度和眼睛上限分别计算，跨台阶时视线仍能平滑升降。
+    fn eye_limit(&self, feet: Vec3) -> f32 {
+        eye_ceiling(feet, |p| self.blocked(p))
+    }
+
     //窗洞和关着的门不能穿过。已落锁的门也由地形碰撞阻挡。
     pub fn blocked(&self, p: IVec3) -> bool {
         let t = self.terrain;
@@ -56,15 +65,18 @@ impl Space<'_> {
                 for dx in -6..=6 {
                     let p = base + IVec3::new(dx, dy, dz);
                     let feet = p.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-                    let score = feet.distance_squared(center) + (dy * dy) as f32;
+                    let mut score = feet.distance_squared(center) + (dy * dy) as f32;
                     if score >= best || !t.is_walkable(p.x, p.y, p.z)
                         || !t.is_solid_support(p.x, p.y - 1, p.z) || t.is_portal(p.x, p.y, p.z)
                         || overlaps(feet, |q| self.blocked(q)) { continue; }
                     if let Some(person) = facing {
-                        let delta = person - feet;
+                        let eye = feet.with_y((feet.y + EYE).min(self.eye_limit(feet)));
+                        let delta = person + Vec3::Y * FACE - eye;
                         let distance = delta.length();
-                        if distance < 1.5 || distance > 4.5 || VoxelWorld::trace_cells(
-                            feet + Vec3::Y * EYE, delta, distance, |q| self.blocked(q),
+                        //选中居民进入漫步时优先落在能自然伸手够到的位置。
+                        if distance > TOUCH { score += 2.0; }
+                        if score >= best || distance < 1.15 || distance > REACH || VoxelWorld::trace_cells(
+                            eye, delta, distance, |q| self.blocked(q),
                         ).is_some() { continue; }
                     }
                     found = Some(feet);
@@ -72,7 +84,9 @@ impl Space<'_> {
                 }
             }
         }
-        found.map(|feet| Walker { feet, velocity: 0.0, eye_y: feet.y + EYE })
+        found.map(|feet| Walker {
+            feet, velocity: 0.0, ladder: None, eye_y: (feet.y + EYE).min(self.eye_limit(feet)),
+        })
     }
 }
 
@@ -118,35 +132,43 @@ impl Walker {
         }
     }
 
+    //离开梯子后恢复重力，地面移动仍按原有方式跨越楼梯。
+    fn ground_step(&mut self, space: &Space, speed: Vec3, jump: bool, step: f32) {
+        let grounded = self.velocity == 0.0 && self.feet.y.fract() == 0.0 && space.supported(self.feet);
+        if jump && grounded { self.velocity = 7.0; }
+        let walking = grounded && self.velocity == 0.0;
+        self.slide(space, Vec3::X * speed.x * step, walking);
+        self.slide(space, Vec3::Z * speed.z * step, walking);
+        if !walking {
+            self.velocity = (self.velocity - 21.0 * step).max(-24.0);
+            let next = self.feet + Vec3::Y * self.velocity * step;
+            if !overlaps(next, |p| space.blocked(p)) {
+                self.feet = next;
+            } else if self.velocity > 0.0 {
+                self.feet.y = (next.y + HEIGHT).floor() - HEIGHT;
+                self.velocity = 0.0;
+            } else {
+                self.feet.y = next.y.ceil();
+                self.velocity = 0.0;
+            }
+        }
+    }
+
     //按现实时间分小步结算，低帧率下也不会穿过单格墙或漏掉踏步。
-    pub fn advance(&mut self, space: &Space, speed: Vec3, jump: bool, dt: f32) -> Option<Vec3> {
+    pub fn advance(&mut self, space: &Space, speed: Vec3, climb: f32, jump: bool, dt: f32) -> Option<Vec3> {
         if overlaps(self.feet, |p| space.blocked(p)) { return None; }
+        if jump && self.ladder.take().is_some() { self.velocity = 7.0; }
         let steps = (dt * 90.0).ceil().max(1.0) as i32;
         let step = dt / steps as f32;
         for i in 0..steps {
-            let grounded = self.velocity == 0.0 && self.feet.y.fract() == 0.0 && space.supported(self.feet);
-            if jump && i == 0 && grounded { self.velocity = 7.0; }
-            let walking = grounded && self.velocity == 0.0;
-            self.slide(space, Vec3::X * speed.x * step, walking);
-            self.slide(space, Vec3::Z * speed.z * step, walking);
-            if !walking {
-                self.velocity = (self.velocity - 21.0 * step).max(-24.0);
-                let next = self.feet + Vec3::Y * self.velocity * step;
-                if !overlaps(next, |p| space.blocked(p)) {
-                    self.feet = next;
-                } else if self.velocity > 0.0 {
-                    self.feet.y = (next.y + HEIGHT).floor() - HEIGHT;
-                    self.velocity = 0.0;
-                } else {
-                    self.feet.y = next.y.ceil();
-                    self.velocity = 0.0;
-                }
+            if let Some(ladder) = self.ladder {
+                self.ladder = ladder.step(space, &mut self.feet, climb, step);
+            } else {
+                self.ground_step(space, speed, jump && i == 0, step);
             }
             self.eye_y += (self.feet.y + EYE - self.eye_y) * (1.0 - (-16.0 * step).exp());
         }
-        let ceiling = self.feet.floor().as_ivec3() + IVec3::Y * 2;
-        let high = if space.blocked(ceiling) { ceiling.y as f32 - 0.18 } else { self.feet.y + 2.7 };
-        self.eye_y = self.eye_y.clamp(self.feet.y + 0.3, high);
+        self.eye_y = self.eye_y.clamp(self.feet.y + 0.3, space.eye_limit(self.feet));
         Some(self.eye())
     }
 }

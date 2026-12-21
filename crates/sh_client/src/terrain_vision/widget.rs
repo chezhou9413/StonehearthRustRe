@@ -23,7 +23,9 @@ pub fn draw(
     left: f32,
     scale: f32,
     walk_tip: &str,
+    settings: &crate::settings::GameSettings,
 ) -> bool {
+    use crate::settings::hotkeys::{CAMERA, Command};
     let mut walk = false;
     let origin = Pos2::new(left, ctx.screen_rect().bottom() - (BUTTON + 5.0) * scale);
     let area = |id: &'static str, at| {
@@ -46,19 +48,23 @@ pub fn draw(
         };
         let slice = matches!(view.mode, TerrainMode::Slice(_));
         let underground = matches!(view.mode, TerrainMode::Underground(_));
+        let tip = |id: &'static str, command| lang::trf(id, &[format_args!("{}", settings.shown_key(CAMERA, command))]);
+        let building_tip = tip("client.terrain_vision.building_view_v_toggle_visibility", Command::BuildingView);
+        let slice_tip = tip("client.terrain_vision.slice_view_show_world_below", Command::Slice);
+        let underground_tip = tip("client.terrain_vision.underground_perspective_x_look_alleys", Command::Underground);
         for (i, (image, label, active, tip)) in [
-            (bg, "", false, lang::tr("client.terrain_vision.building_view_v_toggle_visibility")),
+            (bg, "", false, building_tip.as_str()),
             (
                 if slice { "clip" } else { "normal" },
                 lang::tr("client.terrain_vision.decoration"),
                 slice,
-                lang::tr("client.terrain_vision.slice_view_show_world_below"),
+                slice_tip.as_str(),
             ),
             (
                 if underground { "clip" } else { "xray" },
                 lang::tr("client.terrain_vision.perspective"),
                 underground,
-                lang::tr("client.terrain_vision.underground_perspective_x_look_alleys"),
+                underground_tip.as_str(),
             ),
             (
                 if view.appeal_enabled {

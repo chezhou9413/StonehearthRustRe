@@ -17,6 +17,7 @@ pub(crate) mod item;
 pub(crate) mod skin;
 mod status_icons;
 mod stockpile;
+pub(crate) use stockpile::StorageLinks;
 mod town;
 pub(crate) mod tonics;
 
@@ -591,6 +592,8 @@ pub fn draw_original_unit_frame(
         }
         SelectedTarget::Furniture(id) => {
             let Some(b) = world.furniture.iter().find(|b| b.id == id) else {
+                state.storage_links = None;
+                actions.clear_selection = true;
                 return;
             };
             if b.built && b.owner == owner {
@@ -638,7 +641,7 @@ pub fn draw_original_unit_frame(
                 extensions::draw(ctx, tex, assets, world, b, owner, rule, actions);
             } else if b.built && let Some(defs) = &world.crops.planters && let Some(pot) = defs.pots.get(&b.uri) {
                 planters::draw(ctx, tex, assets, world, b, !remote && b.owner == owner, defs, pot, actions);
-            } else if !remote && b.built && let Some(st) = &b.storage && st.fuel.is_none() {
+            } else if !remote && b.built && !is_bed && let Some(st) = &b.storage && st.fuel.is_none() {
                 stockpile::draw_window(ctx, tex, assets, state, world, owner, stockpile::Store::Box(b, st), actions);
             }
             let mut detail = item.map_or(lang::tr("ui.hud.furniture"), |e| e.category.label()).to_owned();
@@ -766,6 +769,7 @@ pub fn draw_original_unit_frame(
                     sh_sim::installation::Delivery::AwaitingReplacement if b.owner == owner && world.installation_stock(owner, &b.uri) > 0 =>
                         lang::tr("ui.hud.same_product_waiting_workers_delivery"),
                     sh_sim::installation::Delivery::AwaitingReplacement => lang::tr("ui.hud.waiting_same_product_completed_automatically"),
+                    sh_sim::installation::Delivery::Construct => lang::tr("ui.build.build_on_site"),
                     sh_sim::installation::Delivery::AwaitingPlant(_) => lang::tr("ui.hud.waiting_workers_gather_their_plants"),
                     sh_sim::installation::Delivery::Relocating(_) => lang::tr("ui.hud.pending_relocation_originals"),
                     sh_sim::installation::Delivery::Waiting(_) if b.requires_geomancer(&world.resources) => lang::tr("ui.hud.waiting_geologist_placed"),
@@ -838,13 +842,18 @@ pub fn draw_original_unit_frame(
             crate::ui_animal_zones::draw(ctx, tex, assets, state, tool, world, owner, target, actions);
             return;
         }
+        SelectedTarget::Ore(p) => {
+            let Some(name) = world.ore_name(world.terrain.get(p.x, p.y, p.z)) else { return };
+            (name.to_owned(), lang::tr("ui.hud.ore_vein").to_owned(),
+                format!("X {}   Y {}   Z {}", p.x, p.y, p.z), None, 0)
+        }
         SelectedTarget::MiningZone(id) => {
             let Some(mz) = world.mining_zones.iter().find(|z| z.id == id) else {
                 return;
             };
             let rem = mz.remaining_count();
             (
-                format!("{} #{}", if mz.is_tunnel { lang::tr("ui.hud.mine_area") } else { lang::tr("ui.hud.custom_mine") }, mz.id),
+                format!("{} {}", if mz.is_tunnel { lang::tr("ui.hud.mine_area") } else { lang::tr("ui.hud.custom_mine") }, mz.id),
                 lang::trf("ui.hud.rest_diamonds_dig_up", &[format_args!("{rem}"), format_args!("{}", mz.cells.len())]),
                 if mz.paused { lang::tr("ui.hud.paused_undrilled").to_owned() }
                 else if mz.exposed_indices.is_empty() { lang::tr("ui.hud.s_job_opening_we_need").to_owned() }
@@ -1346,8 +1355,7 @@ pub fn draw_original_unit_frame(
                         if c.owner != owner { return; }
                         let clicked = command(ui, tex, "stonehearth/data/commands/undeploy_golem/undeploy_golem.png",
                             lang::tr("ui.hud.put_away_statue_keep_statue"));
-                        if clicked || (!ctx.wants_keyboard_input() && *tool == ToolMode::Select
-                            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::U))) {
+                        if clicked {
                             actions.player_commands.push(sh_sim::PlayerCommand::UndeployGolem { citizen_id: id });
                             actions.clear_selection = true;
                             actions.small_click = true;
@@ -1449,10 +1457,8 @@ pub fn draw_original_unit_frame(
                         }
                     }
                     if node.can_clear(owner) && !node.clear_permanently && !node.uproot
-                        && (command(ui, tex, "stonehearth/data/commands/destroy_item/destroy_item.png",
-                            lang::tr("ui.hud.clean_up_when_worker_arrives"))
-                            || (*tool == ToolMode::Select && !ctx.wants_keyboard_input()
-                                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)))) {
+                        && command(ui, tex, "stonehearth/data/commands/destroy_item/destroy_item.png",
+                            lang::tr("ui.hud.clean_up_when_worker_arrives")) {
                         actions.player_commands.push(sh_sim::PlayerCommand::ClearHarvestNode { node_id: id });
                         actions.small_click = true;
                         actions.clicked_ui = true;

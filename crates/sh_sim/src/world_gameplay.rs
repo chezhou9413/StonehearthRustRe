@@ -81,8 +81,8 @@ impl GameWorld {
         use sh_assets::vanilla::animal_products::Companion;
         for i in residents {
             let c = &self.citizens[i];
+            if !c.has_companion_trait() { continue; }
             let pet = c.trait_effects.companion;
-            if pet.is_none() && !c.has_trait_uri("stonehearth:traits:animal_companion") { continue; }
             let owner = c.id;
             let start = c.cell_pos();
             let mut offset = start - IVec3::new(2, 0, 2);
@@ -184,7 +184,7 @@ impl GameWorld {
         crate::traveler::step_travelers(self, scaled_dt, sim_hours);
         if !self.tower_test {
             self.step_campaigns(scaled_dt);
-            crate::gm::GmGraphRunner::step(self);
+            crate::gm::GmGraphRunner::step(self, None);
         }
         self.step_combat_and_monsters(scaled_dt);
         //同一轮内的箭矢、近战和装置都已结算，最后一击能打断触手。
@@ -407,7 +407,7 @@ impl GameWorld {
     }
 
     //进入战斗时先释放原作业的预订，防止生产调度覆盖本次攻击动作。
-    fn begin_fighter_task(&mut self, i: usize, target: Option<CombatTarget>) {
+    pub(crate) fn begin_fighter_task(&mut self, i: usize, target: Option<CombatTarget>) {
         if !matches!(self.citizens[i].task, CitizenTask::Fight { target: current, supporting: None, .. } if current == target) {
             if let Some(CombatTarget::Monster(id)) = target {
                 self.enemy_memory.entry(id).or_default().seen_by.entry(self.citizens[i].id).or_default();
@@ -477,6 +477,11 @@ impl GameWorld {
                     //先找射程内有视线的站位。远途或正面受阻时沿建筑各面寻找可达的进攻位置。
                     area.path(self, start, destination, false)
                         .or_else(|| self.siege_path(camp, part, start, area))
+                } else if let Some(area) = attack
+                    && self.terrain.is_walkable(start.x, start.y, start.z)
+                    && area.can_attack(&self.terrain, start.as_vec3() + Vec3::new(0.5, 0.0, 0.5), destination) {
+                    //队员停在格边时，走回本格中心就能出手，不必另找站位。
+                    Some(vec![start])
                 } else if let Some(area) = attack {
                     area.path(self, start, destination, false)
                 } else if self.topology.are_connected(start, goal) {
@@ -490,11 +495,16 @@ impl GameWorld {
                     crate::pathfinder::work_path(self, start, &goals)
                 } else { None };
                 let c = &mut self.citizens[i];
-                c.path.clear();
                 if let Some(path) = path {
-                    c.path.extend(path.into_iter().skip_while(|p| *p == start));
+                    c.path.clear();
+                    let skip_start = path.len() > 1;
+                    c.path.extend(path.into_iter().skip_while(|p| skip_start && *p == start));
                 } else if let Some(target) = target {
+                    //活物移动时沿用同一目标上次可达的路线，下一轮再更新出手点。
+                    if !matches!(target, CombatTarget::Monster(_)) { c.path.clear(); }
                     self.block_siege_target(i, target);
+                } else {
+                    c.path.clear();
                 }
             }
         }
@@ -591,6 +601,7 @@ impl GameWorld {
         let mut dead_indices: Vec<usize> = Vec::new();
         let mut projectiles = std::mem::take(&mut self.projectiles);
         let mut available_for_support = Vec::new();
+        let mut attack_arrivals = Vec::new();
         let safety_radius = constants.healing.safety_radius;
         let outside_penalty = constants.healing.outside_penalty;
         let sight = constants.battle.sight_sq.sqrt();
@@ -687,7 +698,6 @@ impl GameWorld {
             let defending = alert_militia || matches!(party_order, crate::PartyOrder::Defend(_));
             let patrol = matches!(party_order, crate::PartyOrder::Patrol(_));
             let leash = (defending || patrol).then_some((search_center, aggro_radius, defending));
-            let proactive = stance == CombatStance::Aggressive;
             let cur_fight_id = self.citizens[i].fighting_monster();
             //驻防跟随的是友军。只有点名攻击才覆盖自卫目标，攻移和巡逻本身不指定敌人。
             let siege = matches!(party_order, crate::PartyOrder::Siege { .. });
@@ -695,6 +705,8 @@ impl GameWorld {
                 self.siege_target(&self.citizens[i], camp, part, sight)
             } else { None };
             let attacking = siege || matches!(party_order, crate::PartyOrder::Attack(_));
+            //明确的进攻令覆盖日常被动和自卫姿态，撤令后仍使用各职业的原有设置。
+            let proactive = attacking || stance == CombatStance::Aggressive;
             let designated = match objective {
                 Some((CombatTarget::Monster(id), _)) => Some(id),
                 _ if attacking => target_id,
@@ -705,7 +717,7 @@ impl GameWorld {
                 .is_none_or(|j| !self.hostile_in_view(&self.hostiles[j])));
             let ignore_enemies = ignore_enemies || lost || (siege && objective.is_none());
             let forced = designated.or_else(|| match stance {
-                CombatStance::Defensive => self.citizens[i].melee.retaliation_target(self.sim_time),
+                CombatStance::Defensive if !attacking => self.citizens[i].melee.retaliation_target(self.sim_time),
                 _ => None,
             });
             //姿态变化可以收弓，已离手的箭和已开始的近战各自完成结算。
@@ -755,7 +767,7 @@ impl GameWorld {
                 }
             } else if ordered_structure.is_none() && !ignore_enemies && !self.hostiles.is_empty() {
                 let c = &self.citizens[i];
-                let floor = if self.job_work(c).hunter { 0.0 } else { min_menace };
+                let floor = if attacking || self.job_work(c).hunter { 0.0 } else { min_menace };
                 //防区外只搜到武器能覆盖的最远一格。先评价当前目标，绕墙过程中保留已锁定的敌人。
                 let query = if defending { aggro_radius + attack.against(largest_radius) } else { aggro_radius };
                 self.spatial.hostiles.query_radius(search_center.floor(), query, &mut nearby);
@@ -871,6 +883,16 @@ impl GameWorld {
                         && self.citizens[i].job.is_combat() && matches!(self.citizens[i].task, CitizenTask::Idle | CitizenTask::Fight { .. }) {
                         self.accrue_protection(i, true);
                     }
+                    if matches!(party_order, crate::PartyOrder::Attack(_)) && target_id.is_none()
+                        && let Some(p) = self.citizens[i].party
+                        && self.town(owner).parties[p as usize].has_order_for(self.citizens[i].id) {
+                        self.begin_fighter_task(i, None);
+                        self.citizens[i].path.clear();
+                        let pose = self.citizens[i].combat_idle_anim();
+                        self.citizens[i].set_anim(pose, false);
+                        attack_arrivals.push((i, owner, p));
+                        continue;
+                    }
                     if (target_id.is_none() || lost) && matches!(party_order, crate::combat::PartyOrder::Move(_) | crate::combat::PartyOrder::Attack(_)) {
                         self.finish_position_order(i);
                     }
@@ -885,6 +907,7 @@ impl GameWorld {
                 available_for_support.push(i);
             }
         }
+        self.finish_attack_arrivals(&attack_arrivals);
         self.join_party_combat(&available_for_support, &truce_camps, dt);
         settle_deaths(self, &dead_indices, DeathCause::Injury);
 
@@ -1910,8 +1933,8 @@ impl GameWorld {
         }
         if self.reply_glory_wave(sender, bulletin_id, choice_idx) { return; }
         if self.reply_festival(sender, bulletin_id, choice_idx) { return; }
-        if self.town_mut(sender).story.gm.choose(bulletin_id, choice_idx) {
-            crate::gm::GmGraphRunner::step(self);
+        if let Some(node) = self.town_mut(sender).story.gm.choose(bulletin_id, choice_idx) {
+            crate::gm::GmGraphRunner::step(self, Some((sender, bulletin_id, &node)));
             return;
         }
 
@@ -1989,7 +2012,7 @@ impl GameWorld {
         let c = Citizen {
             id,
             owner,
-            name: format!("{role} #{id}"),
+            name: format!("{role} {id}"),
             role,
             race: CitizenRace::Construct,
             outfit_style: OutfitStyle::ArmorSteel,

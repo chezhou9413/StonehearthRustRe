@@ -188,6 +188,7 @@ impl GameWorld {
                 InstallationEffect::Installed => {
                     let f = &mut self.furniture[fidx];
                     f.built = true;
+                    f.delivery = Delivery::OnSite;
                     self.spatial.layout.furniture += 1;
                     f.sync_occupancy(&mut self.terrain, &self.resources, true);
                     self.workshop_installed(owner, &uri);
@@ -235,7 +236,7 @@ impl GameWorld {
             if !self.installation_fits(kind, f.cell, f.yaw, moving, None, Some(id))
                 || self.installation_plants(f).next().is_some()
                 || self.installation_blocker(kind, f.cell, f.yaw).is_some() { continue; }
-            if f.delivery != Delivery::OnSite && self.take_installation(index, None).is_none() { continue; }
+            if !matches!(f.delivery, Delivery::OnSite | Delivery::Construct) && self.take_installation(index, None).is_none() { continue; }
             //搬走原件会改变目标蓝图的下标。
             let at = self.furniture.iter().position(|f| f.id == id).unwrap();
             if self.finish_installation(at, None) { done += 1; }

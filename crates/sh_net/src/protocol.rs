@@ -16,7 +16,7 @@ use sh_sim::{
 };
 
 //客户端与服务端在进入同一世界前核对协议。
-pub const NET_PROTOCOL_VERSION: u32 = 22;
+pub const NET_PROTOCOL_VERSION: u32 = 24;
 //常规姿态快照的发送间隔，以实际时间计。
 pub const SNAPSHOT_SECS: f32 = 0.10;
 const MAX_PACKET_BYTES: usize = 8 * 1024 * 1024;
@@ -121,8 +121,8 @@ pub struct CitizenState {
     pub held: Option<sh_sim::storage::CarriedItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<sh_sim::CitizenTask>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub path_end: Option<glam::IVec3>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<glam::IVec3>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub promotion_order: Option<sh_sim::promotion_pickup::PromotionOrder>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -139,6 +139,23 @@ pub struct CitizenState {
     pub care: Option<NetCare>,
 }
 
+//直线段只同步末格，保留拐角、台阶和梯子上的方向变化。
+fn path_turns(c: &Citizen) -> Vec<glam::IVec3> {
+    let mut turns = Vec::new();
+    let mut prev = c.cell_pos();
+    let mut direction = glam::IVec3::ZERO;
+    for &next in &c.path {
+        let step = next - prev;
+        if direction != glam::IVec3::ZERO && step != direction {
+            turns.push(prev);
+        }
+        direction = step;
+        prev = next;
+    }
+    turns.extend(c.path.back().copied());
+    turns
+}
+
 impl CitizenState {
     //健康居民省略护理数据，客机按相同的定义恢复意志上限。
     pub fn from_citizen(c: &Citizen, max_guts: f32) -> Self {
@@ -151,7 +168,7 @@ impl CitizenState {
             held: c.hand_cargo(),
             promotion_order: c.promotion_order,
             activity: c.task.sync_with_pose().then_some(c.task),
-            path_end: c.path.back().copied(),
+            path: path_turns(c),
             backpack: c.backpack.clone(),
             craft_pack: c.craft_pack.clone(),
             haul_stops: c.haul_stops.clone(),
@@ -195,7 +212,7 @@ pub struct NetCitizenMeta {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub journal_page: Option<JournalDay>,
     pub task: sh_sim::CitizenTask,
-    pub path_end: Option<glam::IVec3>,
+    pub path: Vec<glam::IVec3>,
     pub promotion_order: Option<sh_sim::promotion_pickup::PromotionOrder>,
     pub social_satisfaction: f32,
     pub morale_target: f32,
@@ -256,7 +273,7 @@ impl NetCitizenMeta {
             thoughts: c.thoughts.clone(),
             journal_page: None,
             task: c.task,
-            path_end: c.path.back().copied(),
+            path: path_turns(c),
             promotion_order: c.promotion_order,
             social_satisfaction: c.social_satisfaction,
             morale_target: c.morale_target,

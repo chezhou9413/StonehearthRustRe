@@ -28,7 +28,7 @@ impl BulletinItem {
     }
 
     //需要交货、答复或选择路线的公告由对应流程撤下。
-    fn close_on_handle(&self) -> bool {
+    pub fn close_on_handle(&self) -> bool {
         self.choices.is_empty() && self.quest_id.is_none() && matches!(self.kind,
             BulletinKind::Alert | BulletinKind::Info | BulletinKind::LevelUp | BulletinKind::Profession { .. }
             | BulletinKind::Quest | BulletinKind::CityTierAchieved { .. })

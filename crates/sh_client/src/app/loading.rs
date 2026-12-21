@@ -11,7 +11,7 @@ use winit::window::Fullscreen;
 
 pub(super) type Loaded = (AssetDatabase, LocaleUpdate);
 
-//仅保留最近几个阶段供画面展示，完整顺序和耗时保存在日志中。
+//保留本轮加载阶段，失败时可以从错误向下回看已经执行的步骤。
 struct Status {
     percent: u8,
     lines: Vec<String>,
@@ -36,7 +36,6 @@ impl Job {
             let mut update = |percent, text: &str| {
                 let mut s = sender.lock().unwrap();
                 s.percent = percent;
-                if s.lines.len() == 3 { s.lines.remove(0); }
                 s.lines.push(text.to_owned());
             };
             let mut progress = Progress::new(&mut update);
@@ -60,9 +59,17 @@ impl Job {
     //当前步骤排在首行，快速完成的小包也可回看。
     fn text(&self) -> (u8, String) {
         let s = self.status.lock().unwrap();
-        let detail = match &self.failed {
-            Some(err) => lang::trf("client.app.loading_failed_f11_open_log", &[format_args!("{err}")]),
-            None => s.lines.iter().rev().cloned().collect::<Vec<_>>().join("\n"),
+        let lines = s.lines.iter().rev().map(String::as_str);
+        let detail = if let Some(err) = &self.failed {
+            let mut detail = lang::trf("client.app.loading_failed_f11_open_log", &[format_args!("{err}")]);
+            //错误已经附带当前阶段，后面从上一个阶段开始列出。
+            for line in lines.skip(1) {
+                detail.push('\n');
+                detail.push_str(line);
+            }
+            detail
+        } else {
+            lines.take(3).collect::<Vec<_>>().join("\n")
         };
         (s.percent, detail)
     }
@@ -71,6 +78,7 @@ impl Job {
 //仅在首次启动时缓存画卷，游戏中的重载使用已有界面纹理。
 pub(super) struct Art {
     base: Option<BasePack>,
+    scroll: f32,
     textures: HashMap<&'static str, Option<TextureHandle>>,
 }
 
@@ -81,7 +89,7 @@ impl Art {
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.width as f32, size.height as f32));
         let input = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
         let output = ctx.run(input, |ctx| {
-            page(ctx, percent, text, |path| self.textures.entry(path).or_insert_with(|| {
+            page(ctx, percent, text, &mut self.scroll, |path| self.textures.entry(path).or_insert_with(|| {
                 let bytes = self.base.as_ref()?.media(path).inspect_err(|e| log::error!("{e}")).ok()?;
                 let img = image::load_from_memory(&bytes).inspect_err(|e| log::error!("{}", lang::trf("client.app.decoding_failed", &[format_args!("{path}"), format_args!("{e}")]))).ok()?.into_rgba8();
                 let pixels = ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
@@ -93,8 +101,8 @@ impl Art {
 }
 
 //使用固定的画卷，不让正在加载的模组替换自己的错误提示。
-fn page(ctx: &Context, percent: u8, detail: &str, texture: impl FnMut(&'static str) -> Option<TextureHandle>) {
-    crate::ui_settlement::loading_page(ctx, percent as f32 / 100.0, &lang::trf("client.app.loading_game_content", &[format_args!("{percent}")]), Some(detail), 0, texture);
+fn page(ctx: &Context, percent: u8, detail: &str, scroll: &mut f32, texture: impl FnMut(&'static str) -> Option<TextureHandle>) {
+    crate::ui_settlement::loading_page(ctx, percent as f32 / 100.0, &lang::trf("client.app.loading_game_content", &[format_args!("{percent}")]), Some((detail, scroll)), 0, texture);
 }
 
 //启动成功后移交设备、窗口和字体，不再创建第二个交换链。
@@ -129,7 +137,7 @@ impl Boot {
         let base = BasePack::open(paths).map_err(|e| e.to_string())?;
         let ctx = Context::default();
         configure_egui_style(&ctx, |path| base.media(path))?;
-        let mut art = Art { base: Some(base), textures: HashMap::new() };
+        let mut art = Art { base: Some(base), scroll: 0.0, textures: HashMap::new() };
         window.set_visible(true);
         art.draw(&ctx, display.ui_surface(), &window, 1, lang::tr("client.app.read_list_body_mod"));
         let job = Job::start(paths, settings.language.clone(), None, art.base.take())?;
@@ -146,12 +154,24 @@ impl Boot {
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::MouseWheel { delta, .. } if self.job.failed.is_some() => {
+                self.art.scroll -= match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => y * 56.0,
+                    winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                };
+                self.window.request_redraw();
+            }
             WindowEvent::KeyboardInput { event: key, .. } if !key.repeat && key.state == ElementState::Pressed => {
                 match key.physical_key {
                     PhysicalKey::Code(KeyCode::F11) => {
                         if let Err(e) = super::diagnostics::open_file() { log::error!("{}", lang::trf("client.app.failed_open_log", &[format_args!("{e}")])); }
                     }
                     PhysicalKey::Code(KeyCode::Escape) => event_loop.exit(),
+                    PhysicalKey::Code(code @ (KeyCode::PageUp | KeyCode::PageDown)) if self.job.failed.is_some() => {
+                        let step = self.window.inner_size().height as f32 * 0.2;
+                        self.art.scroll += if code == KeyCode::PageDown { step } else { -step };
+                        self.window.request_redraw();
+                    }
                     PhysicalKey::Code(code @ (KeyCode::KeyR | KeyCode::KeyC)) if self.job.failed.is_some() => {
                         //仅在玩家明确选择时临时停用扩展，不写入玩家配置。
                         let config = (code == KeyCode::KeyC).then(|| {
@@ -160,7 +180,7 @@ impl Boot {
                                 ..Default::default() }
                         });
                         match Job::start(paths, self.settings.language.clone(), config, None) {
-                            Ok(job) => self.job = job,
+                            Ok(job) => { self.art.scroll = 0.0; self.job = job; }
                             Err(e) => { log::error!("{e}"); self.job.failed = Some(e); }
                         }
                     }
@@ -200,7 +220,7 @@ pub(super) fn draw_reload(state: &mut RunningState, assets: &AssetDatabase, perc
     }
     let input = state.egui_winit.take_egui_input(&state.window);
     let output = state.egui_ctx.run(input, |ctx| {
-        page(ctx, percent, text, |path| state.ui_textures.get_or_load_icon(ctx, assets, path))
+        page(ctx, percent, text, &mut 0.0, |path| state.ui_textures.get_or_load_icon(ctx, assets, path))
     });
     state.renderer.ui_surface().loading(&state.egui_ctx, output);
 }

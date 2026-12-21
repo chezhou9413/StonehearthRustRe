@@ -220,7 +220,11 @@ impl GameWorld {
         self.crops = crops;
         self.recipe_book = recipe_book;
         self.crop_growth.invalidate_rates();
-        for c in &mut self.citizens { c.refresh_trait_effects(&self.resources); }
+        //在按新职业耐力刷新城镇生命上限前，先更新训练提供的体魄。
+        for i in 0..self.citizens.len() {
+            self.citizens[i].refresh_trait_effects(&self.resources);
+            self.citizens[i].buffs.job_body = self.training_body(&self.citizens[i]);
+        }
         for i in 0..self.players.len() {
             let owner = self.players[i].player_id;
             self.sync_town_shrine(owner);

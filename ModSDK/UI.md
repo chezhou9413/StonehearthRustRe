@@ -25,7 +25,7 @@
 | `furniture` | 选中本城已安装家具时打开，`actor` 为家具编号，`subject` 为家具 URI |
 | `object` | 选中本城地面实物或有实物编号的已安装家具时打开，`actor` 为实物编号，`subject` 为物品 URI |
 
-`workshop`、`citizen` 可以在 Def 中加 `subject` 筛选，例如 `gunner:jobs:gunner`。一个方法也能通过多条 Def 服务多个窗口。只需固定按钮时，直接在 `action` 上填写 `panel` 分组名称、`label` 与 `description`。
+`workshop`、`citizen` 可以在 Def 中加 `subject` 筛选，例如 `gunner:jobs:gunner`。多个职业用 `|` 分隔，例如 `stonehearth:jobs:carpenter|stonehearth:jobs:mason`，匹配后才会创建窗口。一个方法也能通过多条 Def 服务多个窗口。只需固定按钮时，直接在 `action` 上填写 `panel` 分组名称、`label` 与 `description`。
 
 ## 绘制与输入
 

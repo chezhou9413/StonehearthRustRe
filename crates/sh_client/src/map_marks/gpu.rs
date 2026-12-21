@@ -57,11 +57,7 @@ impl MarkRenderer {
                     depth_write_enabled: false,
                     depth_compare: compare,
                     stencil: Default::default(),
-                    bias: wgpu::DepthBiasState {
-                        constant: -4,
-                        slope_scale: -0.05,
-                        clamp: 0.0,
-                    },
+                    bias: Default::default(),
                 }),
                 multisample: Default::default(),
                 multiview: None,

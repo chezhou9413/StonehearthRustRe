@@ -2,8 +2,7 @@ use sh_assets::i18n as lang;
 use crate::ui_build_designer::list_clicked;
 use crate::ui_hud::skin::fitted_caption;
 use egui::{Align2, Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use sh_sim::work_supplies::{PickupIssue, PickupTarget};
-use crate::ui::SelectedTarget;
+use sh_sim::work_supplies::PickupIssue;
 
 //渲染工坊配方页的原料断路提示，点击返回货源定位链接。
 pub(super) fn notice(ui: &mut Ui, problem: &PickupIssue) -> Option<super::RequirementLink> {
@@ -32,10 +31,5 @@ pub(super) fn notice(ui: &mut Ui, problem: &PickupIssue) -> Option<super::Requir
             format_args!("{}", c.y),
             format_args!("{}", c.z)]);
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
-    let selection = match problem.target {
-        PickupTarget::Ground(id) => Some(SelectedTarget::DroppedItem(id)),
-        PickupTarget::Container(id) => Some(SelectedTarget::Furniture(id)),
-        PickupTarget::Camp => None,
-    };
-    list_clicked(&resp).then_some(super::RequirementLink::Pickup(c, selection))
+    list_clicked(&resp).then_some(super::RequirementLink::Pickup(c, problem.target))
 }

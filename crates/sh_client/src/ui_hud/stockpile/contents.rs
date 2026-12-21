@@ -129,7 +129,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
     let mut filter_changed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let clear_w = if filter.query.is_empty() { 0.0 } else { 48.0 };
+        let clear_w = if filter.query.is_empty() { 0.0 } else { 76.0 };
         let search_w = (ui.available_width() - 126.0 - clear_w).clamp(120.0, 280.0);
         if ui.add(
             egui::TextEdit::singleline(&mut filter.query)
@@ -138,7 +138,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         ).changed() {
             filter_changed = true;
         }
-        if !filter.query.is_empty() && ui.small_button(lang::tr("ui.hud.clear")).clicked() {
+        if !filter.query.is_empty() && skin_button(ui, tex, assets, lang::tr("ui.hud.clear"), vec2(70.0, 33.0), false).clicked() {
             filter.query.clear();
             filter_changed = true;
             actions.small_click = true;

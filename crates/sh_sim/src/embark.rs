@@ -669,8 +669,7 @@ impl EmbarkConfig {
     pub(super) fn choose_party(&mut self, kingdom: KingdomKind, profile: Option<u8>, vanilla: Option<&VanillaData>) {
         self.kingdom = kingdom;
         self.kingdom_profile = profile;
-        let kidx = KingdomKind::ALL.iter().position(|&k| k == kingdom).unwrap_or(0);
-        if let Some(first_pack) = vanilla.and_then(|v| v.ecology.loadouts_by_kingdom[kidx].first()) {
+        if let Some(first_pack) = vanilla.and_then(|v| v.loadouts(kingdom as u8, profile).first()) {
             self.set_loadout(&first_pack.key);
         } else {
             let def_lo = kingdom.default_loadout();

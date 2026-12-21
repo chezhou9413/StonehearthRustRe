@@ -1,7 +1,7 @@
 use sh_assets::i18n as lang;
 use sh_assets::{AssetDatabase, AssetPaths};
 use sh_assets::defs::CatalogKeys;
-use sh_assets::mod_manager::{ ModIssueSeverity, create_sample_mod_scaffold, discover_all_mods, reconcile_config};
+use sh_assets::mod_manager::{check_mod_errors, create_sample_mod_scaffold, discover_all_mods, reconcile_config};
 use sh_mods::ModRuntime;
 
 use super::RunningState;
@@ -84,9 +84,7 @@ fn restore_template(state: &mut RunningState, assets: &AssetDatabase, db: &Asset
 pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded: super::loading::Loaded, language_only: bool) -> Result<(), String> {
     let (db, locales) = loaded;
     super::loading::draw_reload(state, assets, 80, lang::tr("client.app.checking_world_multiplayer_compatibility"));
-    if let Some(issue) = db.mod_issues.iter().find(|i| i.severity == ModIssueSeverity::Error) {
-        return Err(issue.message.clone());
-    }
+    check_mod_errors(&db.mod_issues)?;
     if language_only || state.remote_client.is_some() || state.host_server.is_some() {
         sh_net::SessionCatalog::capture(&state.world.resources, &state.world.crops)
             .check(&db.resources, &db.crops)
@@ -123,6 +121,8 @@ pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded
     locales.commit();
 
     restore_template(state, assets, &db);
+    //重载后物品、作物和特性的目录编号可能已变，旧书签不能指向新目录。
+    state.ui_state.compendium = Default::default();
     if state.screen != ScreenState::InGame {
         state.ui_state.workshop_pages.clear();
         state.ui_state.workshop_history.clear();

@@ -164,7 +164,7 @@ impl GameWorld {
         let kingdom = player.kingdom();
         let hearth = self.camp_hearth_cell(cell, turns)?;
         let data = self.resources.vanilla.as_deref().ok_or(lang::tr("sim.world_mp_ops.lack_definition_starting_material"))?;
-        if !data.ecology.loadouts_by_kingdom[player.kingdom_idx as usize].iter().any(|p| p.key == key) {
+        if !data.loadouts(player.kingdom_idx, player.kingdom_profile).iter().any(|p| p.key == key) {
             return Err(lang::tr("sim.world_mp_ops.selection_starters_does_belong_current"));
         }
         let mut party = EmbarkConfig::new(self.world_seed, 5);
@@ -537,8 +537,8 @@ impl GameWorld {
             PlayerCommand::LootItemsRect { a, b } => {
                 self.loot_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b));
             }
-            PlayerCommand::ClearItemsRect { a, b } => {
-                self.clear_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b));
+            PlayerCommand::ClearItemsRect { a, b, floor_y } => {
+                self.clear_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y);
             }
             PlayerCommand::CancelAllTasksRect { a, b } => {
                 self.cancel_all_tasks_rect_owned(Some(sender), IVec2::from_array(a), IVec2::from_array(b));
@@ -937,6 +937,7 @@ impl GameWorld {
                     self.cancel_harvest_node(sender, node_id);
                 }
             }
+            PlayerCommand::LinkStorage { anchor, members } => self.link_storage(sender, anchor, members),
             PlayerCommand::SetZoneConfig {
                 zone_kind,
                 zone_id,
@@ -1031,28 +1032,7 @@ impl GameWorld {
                         self.rev_world_state = self.rev_world_state.wrapping_add(1);
                     }
                 }
-                5 => {
-                    if let Some(f) = self.furniture.iter_mut().find(|f| f.id == zone_id && f.owner == sender)
-                        && let Some(st) = &mut f.storage
-                        && st.fuel.is_none()
-                    {
-                        if st.single_filter {
-                            //零表示清空，其他值是输入箱目录从一开始的序号。
-                            let selected = sub_opt.checked_sub(1);
-                            if mask != 0 || selected.is_some_and(|index| self.resources.vanilla.as_ref()
-                                .is_none_or(|v| v.materials.input_box_filter(index).is_none()))
-                            {
-                                return;
-                            }
-                            st.input_filter = selected;
-                        } else {
-                            st.all_allowed = sub_opt != 0;
-                            st.filter_mask = mask;
-                        }
-                        crate::hauling::filter_changed(self, zone_id);
-                        self.rev_world_state = self.rev_world_state.wrapping_add(1);
-                    }
-                }
+                5 => self.set_storage_filter(sender, zone_id, mask, sub_opt),
                 _ => {}
             },
             PlayerCommand::CraftQueuePlaceAt {

@@ -44,6 +44,18 @@ pub fn border(ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, path: &str,
     }
 }
 
+//日志和图鉴共用书页贴图。左页只取图集左半边，内侧给书脊留出距离。
+pub fn book_page(ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, page: Rect, left: bool) -> Rect {
+    let image = if left { "stonehearth/ui/root/css/images/book/page_left.png" }
+        else { "stonehearth/ui/root/css/images/book/page_right.png" };
+    if let Some(tex) = tex.get_or_load_icon(ui.ctx(), assets, image) {
+        let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(if left { 0.5 } else { 1.0 }, 1.0));
+        ui.painter().image(tex.id(), page, uv, Color32::WHITE);
+    }
+    let inset = if left { 41.0 } else { 25.0 };
+    Rect::from_min_max(page.min + egui::vec2(inset, 15.0), page.max - egui::vec2(66.0 - inset, 21.0))
+}
+
 //管理窗口的凹陷列表背景。
 pub fn well(ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rect) {
     border(

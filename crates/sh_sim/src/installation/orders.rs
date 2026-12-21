@@ -138,7 +138,9 @@ impl GameWorld {
                 return Err(PlacementError::InvalidLocation);
             }
             if let Some(species) = self.sapling_species(rid) {
-                if !self.installation_cell_allowed(rid, cell, yaw, None, None) { return Err(PlacementError::InvalidLocation); }
+                if !self.installation_cell_allowed(rid, cell, yaw, None, None) || self.installation_blocker(rid, cell, yaw).is_some() {
+                    return Err(PlacementError::InvalidLocation);
+                }
                 self.plant_sapling(owner, species, cell, yaw, ItemQuality::Normal);
                 return Ok(PlacementReceipt { furniture_id: None, more_items: true });
             }
@@ -155,6 +157,14 @@ impl GameWorld {
             return Ok(PlacementReceipt { furniture_id, more_items: true });
         }
         if let Some(error) = self.placement_limit(owner, rid) { return Err(error); }
+        if spec.build_on_site && selected.is_none() {
+            if !self.installation_cell_allowed(rid, cell, yaw, None, None) {
+                return Err(PlacementError::InvalidLocation);
+            }
+            let id = self.place_furniture_blueprint(owner, self.resources.get(rid).uri.clone(), cell, yaw, blocks);
+            self.furniture.last_mut().unwrap().delivery = Delivery::Construct;
+            return Ok(PlacementReceipt { furniture_id: Some(id), more_items: false });
+        }
         let id = self.order_installation(owner, rid, cell, yaw, blocks, selected)?;
         let more_items = !matches!(selected, Some(StockSelection::Exact(_))) && self.placement_limit(owner, rid).is_none() &&
             (self.placement_sources(owner, rid, selected).next().is_some()

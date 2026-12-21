@@ -152,7 +152,7 @@ impl Monitor {
             for (name, stat) in samples { run.samples.entry(name).or_default().merge(stat); }
         }
         for c in &world.citizens {
-            run.names.entry(c.id).or_insert_with(|| format!("#{} · {}", c.id, c.name));
+            run.names.entry(c.id).or_insert_with(|| format!("{} · {}", c.id, c.name));
         }
         self.latest = run.recent.summary();
         if world.is_camp_placed || self.report.active_mods.is_empty() {

@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
 use crate::vfs::ModVfs;
-use super::{BattleBenefits, ClericBenefits};
+use super::{BattleBenefits, ClericBenefits, JobPerkDef, parse_perk};
 
 //当前职业到达指定等级后的累计效果。名额和概率取最近一次授予的数值。
 #[derive(Debug, Clone, Copy, serde::Serialize)]
@@ -50,8 +50,8 @@ impl JobBenefits {
     };
 
     //在内容包合并后一次性展开职业各级能力，空等级继承上一级。
-    pub(super) fn compile(vfs: &ModVfs, registry: &ModRegistry, job: &str, doc: &Value, max: u8, base: BattleBenefits)
-        -> Result<Arc<[Self]>>
+    pub(super) fn compile(vfs: &ModVfs, registry: &ModRegistry, job: &str, doc: &Value, base_path: &str,
+        max: u8, base: BattleBenefits) -> Result<(Arc<[Self]>, Vec<JobPerkDef>)>
     {
         let mut earned = Self { battle: base, ..Self::NONE };
         if let Some(initial) = doc.get("initial_num_siege_weapons") {
@@ -63,20 +63,47 @@ impl JobBenefits {
                 AssetError::Definition(lang::trf("assets.vanilla.integer_num_attended_healthlings_must", &[format_args!("{job}")])))?;
         }
         //战斗专长由职业角色决定，扩展职业也能通过等级表获得攻防和射程加成。
-        let combat = doc["roles"].as_array().is_some_and(|roles| roles.iter().any(|role| role == "combat"));
+        let cleric = job.ends_with(":cleric");
+        let combat = cleric || doc["roles"].as_array().is_some_and(|roles| roles.iter().any(|role| role == "combat"));
         let levels = &doc["level_data"];
         let mut table = Vec::with_capacity(max as usize + 1);
+        let mut entries = Vec::new();
+        let mut active: Vec<(usize, &str, Value)> = Vec::new();
         for level in 0..=max {
+            let mut changed = false;
             if let Some(perks) = levels[level.to_string()]["perks"].as_array() {
                 for perk in perks {
                     earned.apply_perk(job, perk)?;
-                    if combat && !job.ends_with(":cleric")
-                        && matches!(perk["type"].as_str(), Some("apply_buff" | "apply_chained_buff"))
-                    {
-                        earned.battle.apply(registry, vfs, perk)?;
-                    }
-                    if job.ends_with(":cleric") && matches!(perk["type"].as_str(), Some("apply_buff" | "apply_chained_buff")) {
-                        earned.cleric.apply(registry, vfs, perk, &mut earned.battle)?;
+                    let grant = if combat && matches!(perk["type"].as_str(), Some("apply_buff" | "apply_chained_buff")) {
+                        Some(buff_field(perk, "buff_name")?)
+                    } else { None };
+                    let buff = match grant {
+                        Some(uri) => registry.load_merged_json(vfs, uri)?,
+                        None => Value::Null,
+                    };
+                    let icon = [&perk["icon"], &buff["icon"]].into_iter().find_map(|value| {
+                        registry.resolve_uri(value.as_str()?, base_path).ok().filter(|path| vfs.contains_file(path))
+                    });
+                    let index = entries.len();
+                    entries.push(parse_perk(level, perk, &buff, icon));
+                    if let Some(uri) = grant {
+                        let last = if perk["type"] == "apply_chained_buff" {
+                            Some(buff_field(perk, "last_buff")?)
+                        } else { None };
+                        //同名天赋可能授予不同效果。按增益标识和独占类别替换，缺失的前级不会倒扣数值。
+                        let same_group = |old: &Value| buff["unique_in_category"] == true
+                            && buff["category"].is_string() && old["category"] == buff["category"];
+                        if active.iter().any(|(_, _, old)| same_group(old) && old["rank"].as_i64() > buff["rank"].as_i64()) {
+                            entries[index].replaced_at = Some(level);
+                        } else {
+                            active.retain(|(i, name, old)| {
+                                let replace = *name == uri || Some(*name) == last || same_group(old);
+                                if replace { entries[*i].replaced_at = Some(level); }
+                                !replace
+                            });
+                            active.push((index, uri, buff));
+                            changed = true;
+                        }
                     }
                     if perk["type"] == "apply_buff" && matches!(job.rsplit(':').next(),
                         Some("farmer" | "shepherd" | "trapper" | "herbalist" | "engineer"))
@@ -87,9 +114,21 @@ impl JobBenefits {
                     }
                 }
             }
+            if changed {
+                earned.battle = base;
+                earned.cleric = ClericBenefits::NONE;
+                for (index, name, buff) in &active {
+                    let chained = entries[*index].kind == "apply_chained_buff";
+                    if cleric {
+                        earned.cleric.apply(registry, vfs, name, buff, chained, &mut earned.battle)?;
+                    } else {
+                        earned.battle.apply(registry, vfs, name, buff, chained)?;
+                    }
+                }
+            }
             table.push(earned);
         }
-        Ok(table.into())
+        Ok((table.into(), entries))
     }
 
     //同一职业的新档位替换旧名额，未提供的类别不贡献名额。
@@ -175,6 +214,12 @@ impl JobBenefits {
         }
         Ok(())
     }
+}
+
+//战斗专长必须能定位本级效果和明确声明要替换的前级。
+fn buff_field<'a>(perk: &'a Value, key: &str) -> Result<&'a str> {
+    perk[key].as_str().ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_combat_gift_missing",
+        &[format_args!("{}", perk["id"]), format_args!("{key}")])))
 }
 
 //读取并校验增益定义里的单个数值修正

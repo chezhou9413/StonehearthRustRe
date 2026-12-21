@@ -7,6 +7,7 @@ use super::Walk;
 use super::interaction::{DoorAction, Target};
 use crate::camera::OrbitCamera;
 use crate::motion::{Pose, RenderMotion};
+use crate::settings::{GameSettings, hotkeys::{Command, Hold, SYSTEM, WALKING}};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{control_font, outlined};
 use crate::ui_hud::skin;
@@ -33,10 +34,15 @@ pub(in crate::app) fn draw_names(ctx: &Context, world: &GameWorld, camera: &Orbi
 
 impl Walk {
     //根据最近使用的设备显示操作，距离不足时说明需要靠近。
-    fn prompt(&self, world: &GameWorld) -> Option<String> {
+    fn prompt(&self, world: &GameWorld, settings: &GameSettings) -> Option<String> {
+        let key = if self.using_pad { "X" } else { settings.shown_key(WALKING, Command::Interact) };
         match self.target? {
+            Target::Ladder(ladder) => {
+                let text = if ladder.from_top() { "client.walk.ladder_down" } else { "client.walk.ladder_up" };
+                Some(format!("[{key}]  {}", lang::tr(text)))
+            }
+            Target::Release => Some(format!("[{key}]  {}", lang::tr("client.walk.ladder_release"))),
             Target::Door { action, .. } => {
-                let key = if self.using_pad { "X" } else { "E" };
                 Some(match action {
                     DoorAction::Open => format!("[{key}]  {}", lang::tr("client.walk.open")),
                     DoorAction::Close => format!("[{key}]  {}", lang::tr("client.walk.close")),
@@ -48,10 +54,11 @@ impl Walk {
             Target::Citizen { id, close } => {
                 let c = world.citizens.iter().find(|c| c.id == id)?;
                 if !c.can_respond_to_walk() { return Some(format!("{}   ·   {}", c.name, c.status_text(&world.resources))); }
-                let actions = if self.using_pad { lang::tr("client.walk.pad_actions") } else { lang::tr("client.walk.actions") };
-                let pat = if !close { lang::tr("client.walk.closer") }
-                    else if self.using_pad { lang::tr("client.walk.pad_pat") }
-                    else { lang::tr("client.walk.pat") };
+                let actions = if self.using_pad { lang::tr("client.walk.pad_actions").to_owned() }
+                    else { lang::trf("client.walk.actions", &[format_args!("{key}"), format_args!("{}", settings.shown_key(WALKING, Command::Ask))]) };
+                let pat = if !close { lang::tr("client.walk.closer").to_owned() }
+                    else if self.using_pad { lang::tr("client.walk.pad_pat").to_owned() }
+                    else { lang::trf("client.walk.pat", &[format_args!("{}", settings.shown_key(WALKING, Command::Pat))]) };
                 Some(format!("{}    {actions}    {pat}", c.name))
             }
         }
@@ -78,7 +85,7 @@ impl Walk {
 
     //只保留准星、当前操作和短暂回复，脚下与屏幕两侧不遮挡视野。
     pub(in crate::app) fn draw(&self, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
-                               world: &GameWorld, camera: &OrbitCamera, motion: &RenderMotion) {
+                               world: &GameWorld, camera: &OrbitCamera, motion: &RenderMotion, settings: &GameSettings) {
         ctx.set_cursor_icon(egui::CursorIcon::None);
         let screen = ctx.screen_rect();
         let center = screen.center();
@@ -107,15 +114,30 @@ impl Walk {
         }
         let scale = (screen.width() / 760.0).min(1.0);
         let bottom = screen.center_bottom();
-        if let Some(prompt) = self.prompt(world) {
+        if let Some(prompt) = self.prompt(world, settings) {
             let font = control_font(19.0 * scale);
             let size = p.layout_no_wrap(prompt.clone(), font.clone(), GOLD).size() + vec2(32.0, 16.0);
             let at = bottom - vec2(0.0, 83.0 * scale);
             p.rect_filled(Rect::from_center_size(at, size), 2.0, Color32::from_black_alpha(190));
             outlined(&p, at, Align2::CENTER_CENTER, &prompt, font, GOLD, Color32::BLACK);
         }
-        let keys = if self.using_pad { lang::tr("client.walk.pad_controls") } else { lang::tr("client.walk.controls") };
-        outlined(&p, bottom - vec2(0.0, 28.0 * scale), Align2::CENTER_CENTER, keys,
-            control_font(16.0 * scale), Color32::WHITE, Color32::BLACK);
+        let climbing = self.walker.ladder.is_some();
+        let key = |action| settings.shown_key(WALKING, Command::Held(action));
+        let back = settings.shown_key(SYSTEM, Command::Back);
+        let jump = settings.shown_key(WALKING, Command::Jump);
+        let keys = if self.using_pad {
+            lang::tr(if climbing { "client.walk.pad_climb" } else { "client.walk.pad_controls" }).to_owned()
+        } else if climbing {
+            lang::trf("client.walk.climb", &[format_args!("{}", key(Hold::Forward)), format_args!("{}", key(Hold::Back)),
+                format_args!("{jump}"), format_args!("{back}")])
+        } else {
+            let movement = [Hold::Forward, Hold::Left, Hold::Back, Hold::Right].map(key).join(" ");
+            lang::trf("client.walk.controls", &[format_args!("{movement}"), format_args!("{}", key(Hold::Sprint)),
+                format_args!("{jump}"), format_args!("{}", settings.shown_key(WALKING, Command::Interact)), format_args!("{back}")])
+        };
+        let width = p.layout_no_wrap(keys.clone(), control_font(16.0), Color32::WHITE).size().x;
+        let fit = scale.min((screen.width() - 16.0).max(1.0) / width.max(1.0));
+        outlined(&p, bottom - vec2(0.0, 28.0 * scale), Align2::CENTER_CENTER, &keys,
+            control_font(16.0 * fit), Color32::WHITE, Color32::BLACK);
     }
 }

@@ -77,10 +77,11 @@ fn categories<'a>(
             && (empty || !sh_sim::workshop_matches(&entry.uri, &world.resources.get(required).uri, recipes)) {
             continue;
         }
-        let recipe = links.as_ref().and_then(|by_id| by_id[id.0 as usize]);
+        let on_site = world.resources.get(id).meta.furniture.as_ref().is_some_and(|f| f.build_on_site);
+        let recipe = links.as_ref().filter(|_| !on_site).and_then(|by_id| by_id[id.0 as usize]);
         if !god {
             match filter {
-                CatalogFilter::Stock if empty && recipe.is_none() => continue,
+                CatalogFilter::Stock if empty && recipe.is_none() && !on_site => continue,
                 CatalogFilter::Craftable if !empty || recipe.is_none() => continue,
                 _ => {}
             }
@@ -146,8 +147,8 @@ fn sync_selection(
         let Some(furn) = meta.furniture.as_ref() else { return false; };
         if meta.open_loot { return false; }
         if god { return quality.is_none(); }
-        let Some(q) = quality else { return false; };
         if furn.hide_placement_ui { return false; }
+        let Some(q) = quality else { return furn.build_on_site && world.placement_limit(owner, id).is_none(); };
         let idx = q as usize - 1;
         if stock[id.0 as usize][idx] == 0 { return false; }
         world.placement_limit(owner, id).is_none()
@@ -423,16 +424,15 @@ impl Slot<'_> {
     //选中框和滚动定位按同一件实物的种类与品质匹配，配方入口和禁用格不算有效选中。
     fn selected(&self, state: &UiState, tool: ToolMode) -> bool {
         tool == ToolMode::PlaceFurniture && self.recipe.is_none() && !self.is_full(state)
-            && (state.dev_god_mode || self.count > 0)
             && state.selected_furniture_uri.as_deref() == Some(self.entry.uri.as_str())
-            && state.selected_furniture_source == (!state.dev_god_mode).then_some(StockSelection::Quality(self.quality))
+            && state.selected_furniture_source == (self.count > 0).then_some(StockSelection::Quality(self.quality))
     }
 
     //品质宝石与角标均绘制在格子矩形内，避免越界或压住凹槽边框。
     fn draw(&self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
         rect: Rect, state: &mut UiState, tool: &mut ToolMode, actions: &mut UiActions, teach: bool, scrolled: bool) {
         let entry = self.entry;
-        let source = (!state.dev_god_mode).then_some(StockSelection::Quality(self.quality));
+        let source = (self.count > 0).then_some(StockSelection::Quality(self.quality));
         let selected = self.selected(state, *tool);
         let full = self.is_full(state);
         //交互标识绑定物品、品质、模式与具体配方，避免库存或配方变化时松手误触。
@@ -496,6 +496,8 @@ impl Slot<'_> {
                 ui.label(lang::trf("ui.build.s_inventory_click_open_s", &[format_args!("{}", recipe.job.localized_label()), format_args!("{}", recipe.name)]));
             } else if state.dev_god_mode {
                 ui.label(lang::tr("ui.build.developer_mode_set_immediately_after"));
+            } else if self.count == 0 {
+                ui.label(lang::tr("ui.build.build_on_site"));
             } else {
                 ui.label(lang::trf("ui.build.quality_setable_items", &[format_args!("{}", self.quality.label()), format_args!("{}", self.count)]));
                 if let Some(id) = entry.resource_id {

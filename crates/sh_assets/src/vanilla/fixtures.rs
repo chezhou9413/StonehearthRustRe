@@ -1,7 +1,7 @@
 use crate::i18n as lang;
 use glam::{IVec3, Vec3};
 
-use super::items::FurnitureSpec;
+use super::items::{FixtureRegions, FurnitureSpec};
 use crate::defs::ResourceCatalog;
 
 const MIDDLE: Vec3 = Vec3::new(0.5, 0.0, 0.5);
@@ -125,6 +125,19 @@ impl ResourceCatalog {
 }
 
 impl FurnitureSpec {
+    //灌木的原始边界可以落在半格上，按采集点编译后的四向占地选择工位。
+    pub(crate) fn bind_plant_collision(&mut self, collision: [Option<[i16; 6]>; 4]) {
+        let [Some(a), Some(b), Some(c), Some(d)] = collision else { return };
+        let bounds = [a, b, c, d].map(|region| {
+            let [x, y, z, u, v, w] = region.map(i32::from);
+            (IVec3::new(x, y, z), IVec3::new(u, v, w))
+        });
+        (self.collision_min, self.collision_max) = bounds[0];
+        self.footprint = self.collision_max - self.collision_min;
+        self.blocks_walk = true;
+        self.regions = FixtureRegions::Plant(Box::new(bounds));
+    }
+
     //已安装的窗和草图上的窗使用相同的格子范围。
     pub fn window_frame(&self, cell: IVec3, angle: i32) -> Option<WindowFrame> {
         if !self.is_window { return None; }
@@ -146,8 +159,12 @@ impl FurnitureSpec {
 
     //围绕区域原点转向，再把各格中心对齐到放置点。偶数宽度不能只交换长和宽。
     pub fn rotated_regions(&self, degrees: i32) -> impl Iterator<Item = (IVec3, IVec3)> + '_ {
-        let shift = rotate(MIDDLE, degrees) - MIDDLE - self.grid_origin(degrees);
-        self.regions.iter().map(move |&(lo, hi)| {
+        let (regions, shift) = match &self.regions {
+            FixtureRegions::Plant(bounds) => (std::slice::from_ref(&bounds[(degrees.rem_euclid(360) / 90) as usize]), None),
+            FixtureRegions::Boxes(boxes) => (boxes.as_slice(), Some(rotate(MIDDLE, degrees) - MIDDLE - self.grid_origin(degrees))),
+        };
+        regions.iter().map(move |&(lo, hi)| {
+            let Some(shift) = shift else { return (lo, hi) };
             let a = (rotate(lo.as_vec3(), degrees) + shift).as_ivec3();
             let b = (rotate((hi - IVec3::ONE).as_vec3(), degrees) + shift).as_ivec3();
             (a.min(b), a.max(b) + IVec3::ONE)

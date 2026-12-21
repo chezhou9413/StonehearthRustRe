@@ -2,7 +2,7 @@ use sh_assets::i18n as lang;
 use super::{Store, skin};
 use crate::ui::UiActions;
 use crate::ui_assets::UiTextures;
-use crate::ui_game_skin::checkbox;
+use crate::ui_game_skin::{SkinButtonStyle, checkbox, skin_button_variant};
 use egui::{Align2, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use sh_assets::{AssetDatabase, vanilla::StockpileFilterCategory};
 use sh_sim::{PlayerCommand, StockpileFilter};
@@ -79,7 +79,9 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
         ui.horizontal_wrapped(|ui| {
             let name = input.and_then(|idx| groups.iter().flat_map(|g| &g.categories).nth(idx as usize));
             if let Some(cat) = name {
-                if ui.small_button(lang::tr("ui.hud.clear_selection")).clicked() { input = None; }
+                if skin_button_variant(ui, tex, assets, lang::tr("ui.hud.clear_selection"), vec2(126.0, 33.0), SkinButtonStyle::Metal).clicked() {
+                    input = None;
+                }
                 ui.label(lang::trf("ui.hud.target_replenishment", &[format_args!("{}", cat.display_name)]));
             } else { ui.label(lang::tr("ui.hud.choose_catch_up_item_cancel")); }
         });
@@ -142,7 +144,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                         else if picked == len { (lang::tr("ui.hud.select_all"), Color32::LIGHT_GREEN) }
                         else { (lang::tr("ui.hud.partial"), Color32::from_rgb(245, 198, 110)) };
                     let summary = format!("{status} {picked}/{len}");
-                    let only = header.with_min_x(header.right() - 65.0);
+                    let only = header.with_min_x(header.right() - 87.0);
                     let stats = header.with_min_x(only.left() - 94.0).with_max_x(only.left() - 4.0);
                     let title = header.with_max_x(stats.left() - 2.0);
                     skin::fitted_caption(ui, title, Align2::LEFT_CENTER, &group.display_name, 16.0, 12.0, Color32::WHITE);
@@ -153,11 +155,10 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                             format_args!("{}", if picked == len { lang::tr("ui.hud.clear_group") } else { lang::tr("ui.hud.select_group") })]));
                     if toggle.hovered() { ui.painter().rect_filled(toggle.rect, 1.0, Color32::from_white_alpha(26)); }
                     if toggle.clicked() { mask = (if picked == len { mask & !bits } else { mask | bits }) & visible; }
-                    let button = ui.interact(only.shrink2(vec2(0.0, 3.0)), ui.id().with(("only", row)), Sense::click());
-                    ui.painter().rect_filled(button.rect, 2.0, Color32::from_white_alpha(if button.hovered() { 55 } else { 24 }));
-                    skin::caption(ui, only, Align2::CENTER_CENTER, lang::tr("ui.hud.group_only"), 14.0, Color32::WHITE);
-                    if button.on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(lang::tr("ui.hud.only_group_items_allowed_stored")).clicked() { mask = bits; }
+                    skin::region(ui, only, |ui| {
+                        if skin_button_variant(ui, tex, assets, lang::tr("ui.hud.group_only"), only.size(), SkinButtonStyle::Blue)
+                            .on_hover_text(lang::tr("ui.hud.only_group_items_allowed_stored")).clicked() { mask = bits; }
+                    });
                 }
                 for (i, cat) in group.categories.iter().take(len).enumerate() {
                     let index = first + i;

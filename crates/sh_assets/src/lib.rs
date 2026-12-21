@@ -97,13 +97,14 @@ impl AssetDatabase {
         let discovered_mods = mod_manager::discover_extensions(paths, base.manifest)?;
         progress.stage(5, lang::tr("assets.lib.checking_dependencies_conflicts_load_order"));
         let mut mod_config = reconcile_config(&discovered_mods, cfg);
-        for id in &cfg.active_order {
-            if !mod_config.active_order.iter().any(|m| m.eq_ignore_ascii_case(id)) {
-                return Err(error::AssetError::Definition(lang::trf("assets.lib.unable_find_enabled_mod_check", &[format_args!("{id}")])));
-            }
-        }
+        //同一轮发现的缺失模组一起报告，避免逐个补齐后才能看到下一条。
+        let missing: Vec<_> = cfg.active_order.iter()
+            .filter(|id| !mod_config.active_order.iter().any(|m| m.eq_ignore_ascii_case(id)))
+            .map(|id| lang::trf("assets.lib.unable_find_enabled_mod_check", &[format_args!("{id}")]))
+            .collect();
+        if !missing.is_empty() { return Err(error::AssetError::Definition(missing.join("\n"))); }
         let (order, issues) = mod_manager::auto_sort_active_order(&discovered_mods, &mod_config.active_order);
-        if !issues.is_empty() { return Err(error::AssetError::Definition(issues.join(lang::tr("ui.common.clause_separator")))); }
+        if !issues.is_empty() { return Err(error::AssetError::Definition(issues.join("\n"))); }
         mod_config.active_order = order;
         let mut mod_issues = validate_load_order(&discovered_mods, &mod_config.active_order);
         for issue in &mod_issues {
@@ -112,9 +113,7 @@ impl AssetDatabase {
                 crate::mod_manager::ModIssueSeverity::Warning => log::warn!("{}", issue.message),
             }
         }
-        if let Some(issue) = mod_issues.iter().find(|i| i.severity == crate::mod_manager::ModIssueSeverity::Error) {
-            return Err(error::AssetError::Definition(issue.message.clone()));
-        }
+        mod_manager::check_mod_errors(&mod_issues).map_err(error::AssetError::Definition)?;
         progress.stage(7, lang::tr("assets.lib.checking_source_patches_build_id"));
         native::source::check_build(&discovered_mods, &mod_config, &mut mod_issues)?;
         let vfs = Arc::new(ModVfs::open_ordered(paths, &discovered_mods, &mod_config.active_order, base.pack, progress)?);
@@ -200,10 +199,13 @@ impl AssetDatabase {
             let id = resources_raw.find(&d.subject).expect_text("assets.lib.component_items_verified");
             resources_raw.items[id.0 as usize].tracked_object = true;
         }
-        //已编译生长链的树苗和种子在库存中开放栽种入口。
+        //整株移栽和播种都按落地后的植株占地，只有树苗和种子需要开放栽种入口。
         for (&id, &species) in &vanilla.landmarks.saplings {
-            if vanilla.landmarks.flora[usize::from(species)].node.transplant == Some(id) { continue; }
-            let spec = resources_raw.items[id.0 as usize].meta.furniture.as_mut().expect_text("assets.lib.plantation_checked_placement_definition");
+            let plant = &vanilla.landmarks.flora[usize::from(species)];
+            let spec = &mut resources_raw.items[id.0 as usize].meta.furniture;
+            if let Some(s) = spec { s.bind_plant_collision(plant.collision); }
+            if plant.node.transplant == Some(id) { continue; }
+            let spec = spec.as_mut().expect_text("assets.lib.plantation_checked_placement_definition");
             spec.hide_placement_ui = false;
             spec.hide_move_ui = true;
             spec.hide_undeploy_ui = true;

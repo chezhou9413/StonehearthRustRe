@@ -161,6 +161,7 @@ impl HostNetworkServer {
                     | PlayerCommand::CreateMiningRect { .. } | PlayerCommand::SubtractMiningVolume { .. }
                     | PlayerCommand::MarkHarvestRect { .. } | PlayerCommand::CreateStockpileRect { .. }
                     | PlayerCommand::CreateFarmRect { .. } | PlayerCommand::SetZoneConfig { .. }
+                    | PlayerCommand::LinkStorage { .. }
                     | PlayerCommand::PlaceStandaloneFurniture { .. } => peer.inputs.after_map = true,
                     _ => {
                         peer.inputs.after_map = true;

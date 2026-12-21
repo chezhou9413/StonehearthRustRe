@@ -13,7 +13,7 @@ use crate::voxel_world::VoxelMaterial;
 use crate::world::GameWorld;
 
 mod units;
-pub use units::DevUnit;
+pub use units::{DevAttribute, DevUnit};
 
 //开发者面板提交给模拟层的调试指令。
 #[derive(Debug, Clone)]
@@ -30,7 +30,9 @@ pub enum DevAction {
     MaxCitizenExperience(u32),
     MaxAllExperience,
     ForceJob(u32, JobId),
+    AdjustAttribute(u32, DevAttribute, i8),
     AddTrait(u32, String),
+    RemoveTrait(u32, String),
     KillUnit(DevUnit),
     FinishAllBuildings,
     FinishAllFurniture,
@@ -82,7 +84,9 @@ impl GameWorld {
         match action {
             DevAction::Unlock(job, key) => self.dev_unlock(job, key),
             DevAction::ForceJob(id, job) => self.dev_force_job(id, job),
-            DevAction::AddTrait(id, uri) => self.dev_add_trait(id, uri),
+            DevAction::AdjustAttribute(id, attribute, step) => self.dev_adjust_attribute(id, attribute, step),
+            DevAction::AddTrait(id, uri) => self.dev_edit_trait(id, uri, true),
+            DevAction::RemoveTrait(id, uri) => self.dev_edit_trait(id, uri, false),
             DevAction::KillUnit(target) => self.dev_kill_unit(target),
             DevAction::AddGold(amount) => {
                 self.gold = self.gold.saturating_add(amount);

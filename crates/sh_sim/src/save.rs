@@ -442,6 +442,7 @@ pub fn load_world_from_slot(
     world.bulletins = blob.bulletins;
     world.pending_trades = blob.pending_trades;
     world.restore_fixture_storage();
+    world.settle_loose_furniture();
     world.topology.ensure_fresh(&mut world.terrain);
     world.terrain.mark_all_dirty();
     world.refresh_player_summaries();

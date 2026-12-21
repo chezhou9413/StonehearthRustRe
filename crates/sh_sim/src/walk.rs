@@ -1,18 +1,32 @@
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::{AnimState, Citizen, CitizenTask, GameWorld, MAX_TOWNS};
 
 pub const REACH: f32 = 4.5;
-pub const TOUCH: f32 = 2.8;
-pub const EYE: f32 = 1.7;
+pub const TOUCH: f32 = 1.75;
+pub const EYE: f32 = 2.3;
+pub const FACE: f32 = 1.95;
+pub const CLIMB_SPEED: f32 = 3.2;
 pub const RESPONSE_SECS: f32 = 3.0;
+
+//站直时视线略高于居民，穿过矮门或上方有楼板时给近裁剪面留出净空。
+pub fn eye_ceiling(feet: Vec3, blocked: impl Fn(IVec3) -> bool) -> f32 {
+    let cell = feet.floor().as_ivec3();
+    for h in [2, 3] {
+        let above = cell + IVec3::Y * h;
+        if blocked(above) { return above.y as f32 - 0.18; }
+    }
+    feet.y + EYE + 0.65
+}
 
 //玩家身份沿用连接编号，动作和目标只随本次漫步姿态传递。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct WalkPose {
     pub feet: [f32; 3],
     pub yaw: f32,
+    #[serde(default)]
+    pub climbing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reaction: Option<Reaction>,
 }
@@ -28,11 +42,13 @@ impl WalkPose {
             return None;
         }
         self.reaction = self.reaction.filter(|r| {
+            if self.climbing { return false; }
             if !matches!(r.action, AnimState::Wave | AnimState::Talk | AnimState::TalkDelighted)
                 || !(0.0..RESPONSE_SECS).contains(&r.age) { return false; }
-            let eye = feet + Vec3::Y * EYE;
+            let ceiling = eye_ceiling(feet, |p| world.terrain.is_blocked(p.x, p.y, p.z));
+            let eye = feet.with_y((feet.y + EYE).min(ceiling));
             world.citizens.iter().find(|c| c.id == r.citizen).is_some_and(|c| {
-                let head = c.pos + Vec3::Y * 1.55;
+                let head = c.pos + Vec3::Y * FACE;
                 c.can_respond_to_walk() && !world.campaigns.titan.snared(c.id)
                     && eye.distance_squared(head) <= r.reach().powi(2) && world.terrain.has_line_of_sight(eye, head)
             })
@@ -52,7 +68,7 @@ pub struct Reaction {
 impl Reaction {
     //开始后给双方少许移动余量，避免在触及距离边缘反复打断。
     pub fn reach(self) -> f32 {
-        if self.action == AnimState::TalkDelighted { TOUCH + 0.45 } else { REACH + 0.5 }
+        if self.action == AnimState::TalkDelighted { TOUCH + 0.16 } else { REACH + 0.5 }
     }
 }
 

@@ -196,22 +196,12 @@ impl EcologyCatalog {
 
     //缺少实物会导致名册承诺的材料、食物或职业信物无法发放。
     pub(super) fn validate_loadouts(&self) -> crate::error::Result<()> {
-        for (kingdom, packs) in self.kingdoms.iter().zip(&self.loadouts_by_kingdom) {
+        for kingdom in &self.kingdoms {
             let name = &kingdom.kingdom_uri;
             if kingdom.starting_talisman.is_none() || kingdom.starting_resource.is_none() {
                 return Err(AssetError::Definition(lang::trf("assets.vanilla.t_decipher_opening_token_base", &[format_args!("{name}"),
                     format_args!("{}", kingdom.starting_talisman_uri),
                     format_args!("{}", kingdom.starting_resource_uri)])));
-            }
-            if packs.is_empty() {
-                return Err(AssetError::Definition(lang::trf("assets.vanilla.lack_start_up_kits", &[format_args!("{name}")])));
-            }
-            for pack in packs {
-                for item in &pack.items {
-                    if item.resource.is_none() && item.gold == 0 {
-                        return Err(AssetError::Definition(lang::trf("assets.vanilla.material_kit_missing_items", &[format_args!("{name}"), format_args!("{}", pack.key), format_args!("{}", item.uri)])));
-                    }
-                }
             }
         }
         Ok(())
@@ -562,7 +552,7 @@ fn load_kingdom_start(
 }
 
 //按文字与图像的声明来源解析开局物资，客户端与服务端使用同一组物品编号。
-fn load_loadouts(
+pub(super) fn load_loadouts(
     vfs: &ModVfs,
     registry: &ModRegistry,
     resources: &ResourceCatalog,
@@ -571,6 +561,9 @@ fn load_loadouts(
     let doc = registry.load_merged_json(vfs, uri)?;
     let map = doc.get("loadouts").and_then(Value::as_object)
         .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_start_up_material_tables", &[format_args!("{uri}")])))?;
+    if map.is_empty() {
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.lack_start_up_kits", &[format_args!("{uri}")])));
+    }
     let mut packs: Vec<(i32, LoadoutPackDef)> = Vec::new();
     for (key, val) in map {
         let ord = (val.get("ordinal").and_then(|v| v.as_f64()).unwrap_or(10.0) * 100.0) as i32;
@@ -611,17 +604,17 @@ fn load_loadouts(
             for (_, ck, cv) in c_list {
                 let typ = cv.get("type").and_then(|v| v.as_str()).unwrap_or("entity");
                 let amount = cv.get("amount").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
-                let item_name = cv
-                    .get("display_name")
-                    .and_then(|v| v.as_str())
-                    .map(resolve_text)
-                    .unwrap_or_else(|| ck.clone());
                 let item_uri = cv.get("uri").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let res_id = if typ != "gold" && !item_uri.is_empty() {
-                    resources.find(&item_uri)
+                    Some(resources.find(&item_uri).ok_or_else(|| {
+                        AssetError::Definition(lang::trf("assets.vanilla.material_kit_missing_items",
+                            &[format_args!("{uri}"), format_args!("{key}"), format_args!("{item_uri}")]))
+                    })?)
                 } else {
                     None
                 };
+                let item_name = cv.get("display_name").and_then(Value::as_str).map(resolve_text)
+                    .or_else(|| res_id.map(|id| resources.get(id).display_name.clone())).unwrap_or_else(|| ck.clone());
                 let icon_path = cv
                     .get("icon")
                     .and_then(|v| v.as_str())

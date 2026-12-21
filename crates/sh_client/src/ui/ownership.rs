@@ -31,7 +31,7 @@ impl SelectedTarget {
                 let item = world.dropped_items.iter().find(|d| d.id == id)?;
                 item.loot_requested_by.unwrap_or_else(|| world.drop_owner(item))
             }
-            Self::Hostile(_) | Self::EnemyCampPiece(..) | Self::Traveler(_) => return None,
+            Self::Hostile(_) | Self::EnemyCampPiece(..) | Self::Traveler(_) | Self::Ore(_) => return None,
         };
         world.players.iter().find(|p| p.player_id == owner)
     }

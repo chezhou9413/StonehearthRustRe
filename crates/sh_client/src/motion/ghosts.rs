@@ -24,6 +24,19 @@ impl RenderMotion {
             pose.pos += step;
             let turn = walk.yaw - pose.yaw;
             pose.yaw += turn.sin().atan2(turn.cos()) * t;
+            //攀爬动作只随实际升降推进，停在梯中时保持抓梯姿势。
+            if walk.climbing {
+                let descending = if step.y.abs() > dt * 0.05 {
+                    step.y < 0.0
+                } else {
+                    pose.anim_state == AnimState::ClimbDown
+                };
+                pose.anim_state = if descending { AnimState::ClimbDown } else { AnimState::ClimbUp };
+                pose.anim_time += step.y.abs() / sh_sim::walk::CLIMB_SPEED;
+                pose.anim_blend = 1.0;
+                continue;
+            }
+            pose.anim_state = AnimState::Walk;
             //步幅只看水平距离，跳跃和台阶高度不会加快摆臂。
             let distance = step.with_y(0.0).length();
             pose.anim_time += distance / 4.2;

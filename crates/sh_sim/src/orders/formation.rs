@@ -2,7 +2,7 @@ use sh_assets::i18n::ExpectText as _;
 use glam::{IVec2, IVec3, Vec3};
 
 use crate::nav::topology::can_step_between;
-use crate::{Citizen, GameWorld, PartyOrder, VoxelWorld};
+use crate::{Citizen, CitizenTask, GameWorld, PartyOrder, VoxelWorld};
 
 //队长占据中心格，其他居民按编号依次填充方阵并跳过队长的位置。
 fn offset(rank: usize, count: usize) -> IVec2 {
@@ -102,11 +102,34 @@ impl GameWorld {
         }
     }
 
-    //防区仍以旗帜为中心，只有走向地面旗帜时才使用成员落点。
+    //先到的队员守住进攻点，等同队行军和交战结束。倒地或无路的成员不阻塞其余人。
+    pub(crate) fn finish_attack_arrivals(&mut self, arrived: &[(usize, u8, u8)]) {
+        if arrived.is_empty() { return; }
+        let busy: std::collections::BTreeSet<_> = self.citizens.iter().filter_map(|c| {
+            let party = c.party?;
+            let CitizenTask::Fight { target, .. } = c.task else { return None };
+            if c.path.is_empty() && (target.is_none() || (c.attack_cd <= 0.0 && c.attack_recovery <= 0.0)) {
+                return None;
+            }
+            self.town(c.owner).parties[party as usize].has_order_for(c.id).then_some((c.owner, party))
+        }).collect();
+        for &(i, owner, party) in arrived {
+            if !busy.contains(&(owner, party)) {
+                self.finish_position_order(i);
+                crate::scheduler::interrupt_citizen_task(self, i, false);
+            }
+        }
+    }
+
+    //防区仍以旗帜为中心。队形落点后来被封住时，改往同一面可达的队旗。
     pub(crate) fn order_destination(&self, c: &Citizen, order: PartyOrder, target: Option<u32>) -> Option<Vec3> {
         let flag = order.target_pos()?;
         if target.is_none() && let Some(index) = c.party
             && let Some(&goal) = self.town(c.owner).parties[index as usize].destinations.get(&c.id) {
+            if goal != flag && !self.topology.are_connected(c.cell_pos(), goal.floor().as_ivec3())
+                && self.topology.are_connected(c.cell_pos(), flag.floor().as_ivec3()) {
+                return Some(flag);
+            }
             return Some(goal);
         }
         Some(flag)

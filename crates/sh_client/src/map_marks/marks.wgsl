@@ -38,11 +38,16 @@ struct MarkOut {
     return out;
 }
 
+struct MarkPixel {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+}
+
 //程序条纹锁在世界格线上，只在实际轮廓绘制边线。
-@fragment fn mark_fs(in: MarkOut) -> @location(0) vec4<f32> {
+@fragment fn mark_fs(in: MarkOut) -> MarkPixel {
     let dist = vec4(in.uv.x, 1.0 - in.uv.x, in.uv.y, 1.0 - in.uv.y) * in.dimensions.xxyy;
     let pixel = max(fwidth(in.uv) * in.dimensions, vec2(0.0001));
-    let widths = select(pixel.xxyy * 1.25, vec4(in.width), in.width > 0.0);
+    let widths = select(pixel.xxyy * 1.25, max(vec4(in.width), pixel.xxyy * 0.75), in.width > 0.0);
     let edges = vec4<bool>((in.edges & 1u) != 0u, (in.edges & 2u) != 0u,
                            (in.edges & 4u) != 0u, (in.edges & 8u) != 0u);
     let weights = select(vec4(0.0), vec4(1.0) - smoothstep(widths - pixel.xxyy * 0.5,
@@ -55,5 +60,8 @@ struct MarkOut {
     let color = mix(fill, in.line_color, edge);
     let linear = select(pow((color.rgb + vec3(0.055)) / 1.055, vec3(2.4)),
                         color.rgb / 12.92, color.rgb <= vec3(0.04045));
-    return vec4(linear, color.a);
+    //片元的 w 是视距倒数。近处按约 0.006 格分离共面像素，远处留四个深度精度单位。
+    //沿视线调整深度，不让掠射角下的斜率偏移把后方选框拉到墙前。
+    let bias = max((1.0 - in.position.z) * in.position.w * 0.006, 4.0 / 16777216.0);
+    return MarkPixel(vec4(linear, color.a), max(in.position.z - bias, 0.0));
 }

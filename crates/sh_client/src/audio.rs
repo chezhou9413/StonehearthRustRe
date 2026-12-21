@@ -253,7 +253,7 @@ enum MixerCmd {
     SetVolumes {
         master: f32,
         music: f32,
-        sfx: f32,
+        sfx: [f32; 2],
         muted: bool,
     },
     Shutdown,
@@ -315,7 +315,7 @@ fn run_winmm_mixer_thread(
     frames_written: Arc<AtomicU64>,
     init_master: f32,
     init_music: f32,
-    init_sfx: f32,
+    init_sfx: [f32; 2],
     init_muted: bool,
 ) {
     use winmm::*;
@@ -382,9 +382,10 @@ fn run_winmm_mixer_thread(
     let mut sfx_voices = ShortSounds::default();
     let mut combat = crate::combat_sound::CombatBank::new(MIX_RATE);
     let mut music_buf = [0.0; MIX_SAMPLES];
-    let mut ambient_ui = [0.0; MIX_SAMPLES];
+    let mut ui_buf = [0.0; MIX_SAMPLES];
+    let mut ambient_buf = [0.0; MIX_SAMPLES];
     let mut world_buf = [0.0; MIX_SAMPLES];
-    let mut levels = [0.0f32; 3];
+    let mut levels = [0.0f32; 4];
     'mixer: loop {
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
@@ -438,17 +439,19 @@ fn run_winmm_mixer_thread(
             }
             wrote_any = true;
             music_buf.fill(0.0);
-            ambient_ui.fill(0.0);
+            ui_buf.fill(0.0);
+            ambient_buf.fill(0.0);
             world_buf.fill(0.0);
 
             //暂停只淡出场景，静音时仍按原速推进所有未暂停的音轨。
             let volume = if muted { 0.0 } else { master };
-            let sv = volume * sfx_vol;
-            let target = [volume * music_vol, sv, if sources.paused() { 0.0 } else { sv }];
+            //环境底声跟随地图音量，暂停时保留环境与界面反馈。
+            let [ui, world] = sfx_vol.map(|v| volume * v);
+            let target = [volume * music_vol, ui, if sources.paused() { 0.0 } else { world }, world];
             let run_world = !sources.paused() || levels[2] > 0.0;
             bgm.mix(&mut music_buf);
-            ambient.mix(&mut ambient_ui);
-            sfx_voices.mix(&mut ambient_ui, &mut world_buf, run_world);
+            ambient.mix(&mut ambient_buf);
+            sfx_voices.mix(&mut ui_buf, &mut world_buf, run_world);
             if run_world {
                 sources.mix(&mut world_buf);
                 combat.mix(&mut world_buf, 1.0);
@@ -456,12 +459,13 @@ fn run_winmm_mixer_thread(
 
             //音量和暂停切换在一个混音块内渐变，合并声道后统一软限幅。
             let dst = buffers[i].as_mut();
-            let delta = [0, 1, 2].map(|bus| (target[bus] - levels[bus]) / MIX_FRAMES as f32);
+            let delta = [0, 1, 2, 3].map(|bus| (target[bus] - levels[bus]) / MIX_FRAMES as f32);
             for (f, frame) in dst.chunks_exact_mut(2).enumerate() {
-                for bus in 0..3 { levels[bus] += delta[bus]; }
+                for bus in 0..levels.len() { levels[bus] += delta[bus]; }
                 for ch in 0..2 {
                     let j = f * 2 + ch;
-                    let s = music_buf[j] * levels[0] + ambient_ui[j] * levels[1] + world_buf[j] * levels[2];
+                    let s = music_buf[j] * levels[0] + ui_buf[j] * levels[1]
+                        + world_buf[j] * levels[2] + ambient_buf[j] * levels[3];
                     let shaped = if s.abs() > 0.92 {
                         s.signum() * (0.92 + (s.abs() - 0.92).tanh() * 0.08)
                     } else { s };
@@ -521,7 +525,13 @@ pub struct AudioEngine {
     pub muted: bool,
     pub master_volume: f32,
     pub music_volume: f32,
-    pub sfx_volume: f32,
+    sfx_volume: [f32; 2],
+}
+
+//启动、预览和恢复设置时共用界面与地图两路音效增益。
+fn effect_levels(settings: &GameSettings) -> [f32; 2] {
+    let total = settings.sfx_volume.clamp(0.0, 1.0);
+    [settings.ui_volume, settings.world_volume].map(|v| total * v.clamp(0.0, 1.0))
 }
 
 //同材质的铺墙、楼梯和铺地音效共用媒体数据。
@@ -549,7 +559,7 @@ impl AudioEngine {
     pub fn new(assets: &AssetDatabase, settings: &GameSettings) -> Self {
         let master = settings.master_volume.clamp(0.0, 1.0);
         let music = settings.music_volume.clamp(0.0, 1.0);
-        let sfx = settings.sfx_volume.clamp(0.0, 1.0);
+        let sfx = effect_levels(settings);
         let muted = settings.muted;
         let frames_written = Arc::new(AtomicU64::new(0));
 
@@ -833,7 +843,7 @@ impl AudioEngine {
         self.muted = settings.muted;
         self.master_volume = settings.master_volume.clamp(0.0, 1.0);
         self.music_volume = settings.music_volume.clamp(0.0, 1.0);
-        self.sfx_volume = settings.sfx_volume.clamp(0.0, 1.0);
+        self.sfx_volume = effect_levels(settings);
         self.push_volumes();
     }
 
@@ -1128,7 +1138,7 @@ impl AudioEngine {
 
     //只对同一小片区域的重复事件限频，远处音效不占用近处动作的冷却。
     fn play_internal(&mut self, kind: SfxKind, volume: f32, cooldown_sec: f32, pos: Option<Vec3>, scope: Scope) {
-        if self.muted || self.master_volume <= 0.001 || self.sfx_volume <= 0.001 {
+        if self.muted || self.master_volume <= 0.001 || self.sfx_volume[usize::from(scope != Scope::Ui)] <= 0.001 {
             return;
         }
         let Some(tx) = &self.tx else { return; };

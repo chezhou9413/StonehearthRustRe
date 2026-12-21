@@ -71,7 +71,7 @@ impl RunningState {
         let draft = &self.ui_state.active_draft;
         let floor = &self.ui_state.custom_build.floor_brush;
         let selection = Selection {
-            target, shift: self.modifiers.shift_key(), revision: draft.revision,
+            target, shift: super::held(&self.keys_down, super::Hold::MultiSelect), revision: draft.revision,
             terrain: self.world.terrain.nav_revision, site: self.ui_state.site_edit.as_ref().map(|s| s.id),
             floor: draft.floor_offset, hide_roof: draft.hide_roof,
         };

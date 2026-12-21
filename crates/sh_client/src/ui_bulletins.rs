@@ -57,14 +57,14 @@ fn draw_generic_story_bulletin_dialog(
     if let Some((event, previous)) = ui_state.pending_visit_dialog.take()
         && ui_state.active_bulletin_id.is_none() && ui_state.active_quest_id.is_none()
     {
-        let next = if let Some(event) = event {
-            world.dialog_bulletin(owner, event).and_then(|id| world.bulletins.iter().find(|b| b.id == id))
-        } else {
-            world.bulletins.iter().find(|b| b.continued_from == Some(previous))
-        };
-        if let Some(next) = next.filter(|b| b.id != previous && b.visible_for(owner)) {
+        let next = world.bulletins.iter().find(|b| b.continued_from == Some(previous) && b.visible_for(owner))
+            .or_else(|| {
+                let id = world.dialog_bulletin(owner, event?)?;
+                world.bulletins.iter().find(|b| b.id == id && id != previous && b.visible_for(owner))
+            });
+        if let Some(next) = next {
             ui_state.open_bulletin(next, world, owner, actions);
-        } else if world.bulletins.iter().any(|b| b.id == previous && !b.choices.is_empty() && b.visible_for(owner)) {
+        } else if world.bulletins.iter().any(|b| b.id == previous && ui_state.notifications.waiting_for_reply(b, owner)) {
             ui_state.pending_visit_dialog = Some((event, previous));
         }
     }

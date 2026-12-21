@@ -71,7 +71,10 @@ pub fn draw_command_bar(
     let toasts = scripts.toasts_snapshot();
     let bulletin_total = toasts.len() + world.bulletins.iter().filter(|b| b.visible_for(owner)).count();
     let mut x = left + 2.0 * scale;
-    for item in ROOT {
+    for root in ROOT {
+        let mut item = *root;
+        item.key = menu_key(settings, item.command);
+        let item = &item;
         let active = root_active(item.command, state, *tool, world);
         let lift = if active { 8.0 * scale } else { 0.0 };
         let size = icon_size(item) * scale;
@@ -126,6 +129,7 @@ pub fn draw_command_bar(
                 ctx,
                 tex,
                 assets,
+                settings,
                 world,
                 state,
                 tool,
@@ -141,8 +145,8 @@ pub fn draw_command_bar(
     }
     let keys = settings.binding_text(crate::settings::hotkeys::WALK);
     let tip = lang::trf("client.walk.tip", &[format_args!("{}", keys.as_deref().unwrap_or(lang::tr("client.settings.unbound")))]);
-    actions.enter_walk = crate::terrain_vision::draw(ctx, tex, assets, &mut state.vision, world.terrain.size_y(), vision_left, scale, &tip);
-    draw_speed_controls(ctx, tex, assets, world, actions, scale);
+    actions.enter_walk = crate::terrain_vision::draw(ctx, tex, assets, &mut state.vision, world.terrain.size_y(), vision_left, scale, &tip, settings);
+    draw_speed_controls(ctx, tex, assets, world, actions, scale, settings);
     if state.open_submenu == Some(StartSubMenu::Bulletins) {
         crate::ui_bulletins::draw_list(ctx, tex, assets, world, owner, toasts, state, actions);
     }
@@ -156,6 +160,18 @@ fn area(id: impl std::hash::Hash, pos: Pos2) -> Area {
         .movable(false)
         .constrain(false)
         .fade_in(false)
+}
+
+//底栏和二级菜单都显示当前键位，清空后不再显示旧键帽。
+fn menu_key(settings: &crate::settings::GameSettings, command: Command) -> &str {
+    use crate::settings::hotkeys::{Command as Key, GLOBAL, MAP};
+    let key = match command {
+        Command::Panel(panel) => Key::Panel(panel),
+        Command::Tool(tool) => Key::Map(tool),
+        Command::Menu(menu) => Key::Menu(menu),
+        Command::Alert => Key::Alert,
+    };
+    GLOBAL.iter().chain(MAP).find(|r| r.3 == key).map_or("", |&r| settings.key_label(r))
 }
 
 //每个按钮水平各留两点外边距。
@@ -207,6 +223,7 @@ fn tutorial_command(world: &GameWorld, state: &UiState, tool: ToolMode) -> Optio
 fn root_active(command: Command, state: &UiState, tool: ToolMode, world: &GameWorld) -> bool {
     match command {
         Command::Panel(ManagementPanel::Town) => state.show_town_panel,
+        Command::Panel(ManagementPanel::Compendium) => state.compendium.open,
         Command::Panel(ManagementPanel::Citizens) => state.show_citizens_panel,
         Command::Panel(ManagementPanel::Multiplayer) => state.show_mp_menu,
         Command::Panel(ManagementPanel::Party(i)) => state.show_party_editor && state.selected_party_idx == i,
@@ -305,6 +322,7 @@ fn draw_submenu(
     ctx: &Context,
     tex: &mut UiTextures,
     assets: &AssetDatabase,
+    settings: &crate::settings::GameSettings,
     world: &GameWorld,
     state: &mut UiState,
     tool: &mut ToolMode,
@@ -365,6 +383,7 @@ fn draw_submenu(
                 || world.citizens.iter().any(|c| c.job == sh_sim::JobId::Shepherd);
             let mut row_bottom = body.bottom();
             for (i, mut item) in items.iter().copied().chain(extra).enumerate() {
+                item.key = menu_key(settings, item.command);
                 if item.command == Command::Tool(ToolMode::Forage) {
                     item.image = &gathering.unwrap().icon;
                 }

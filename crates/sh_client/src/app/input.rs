@@ -6,7 +6,7 @@ use glam::{IVec2, IVec3, Vec2, Vec3};
 use sh_assets::AssetDatabase;
 use std::collections::HashSet;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
-use winit::keyboard::KeyCode;
+use crate::settings::hotkeys::{Hold, held};
 
 //一次鼠标手势只由界面或地图中的一方接收。
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -97,16 +97,18 @@ impl RunningState {
         Some(self.camera.screen_ray(self.cursor_pixels()?, viewport))
     }
 
-    //左右 Ctrl 在两种采矿工具中都让刷子从既有矿区减去体积。
+    //按住矿区移除键时从既有矿区减去体积。
     pub(super) fn subtracting_mine(&self) -> bool {
-        matches!(self.tool, ToolMode::MineTunnel | ToolMode::MineCustom) && self.modifiers.control_key()
+        matches!(self.tool, ToolMode::MineTunnel | ToolMode::MineCustom) && held(&self.keys_down, Hold::SubtractMine)
     }
 
     //悬停、按下与松开鼠标共用地形及建筑的遮挡规则。
     pub(super) fn pointer_terrain_hit(&self, origin: Vec3, dir: Vec3) -> Option<sh_sim::VoxelRayHit> {
         let subtract = self.subtracting_mine();
+        let mining = matches!(self.tool, ToolMode::MineTunnel | ToolMode::MineCustom);
         self.world.terrain.raycast_visible(origin, dir, self.camera.far,
-            |cell| self.renderer.mining_cut.hidden_for_pointer(cell, subtract),
+            |cell| self.renderer.mining_cut.hidden_for_pointer(cell, subtract)
+                || mining && self.world.terrain.get(cell.x, cell.y, cell.z).is_water(),
             |cell| self.renderer.building_cut.hidden(&self.world, cell))
     }
 
@@ -156,10 +158,10 @@ impl RunningState {
             MouseScrollDelta::PixelDelta(pos) => pos.y as f32 * 0.02,
         };
         if self.tool == ToolMode::MineCustom && scroll != 0.0
-            && (self.modifiers.shift_key() || self.modifiers.alt_key())
+            && (held(&self.keys_down, Hold::MineWidth) || held(&self.keys_down, Hold::MineDepth))
         {
             let step = scroll.signum() as i32;
-            if self.modifiers.alt_key() {
+            if held(&self.keys_down, Hold::MineDepth) {
                 self.ui_state.mine_custom_depth = (self.ui_state.mine_custom_depth + step).clamp(1, 8);
             } else {
                 self.mine_brush_width = (self.mine_brush_width + step).clamp(1, 8);
@@ -169,7 +171,7 @@ impl RunningState {
         }
     }
 
-    //右键越过阈值后旋转，空格或中键按住时移动视野。
+    //右键越过阈值后旋转，按住平移键或中键时移动视野。
     pub(super) fn camera_mouse_motion(&mut self, dx: f32, dy: f32) {
         if self.walk.is_some() {
             self.walk_mouse(dx, dy);
@@ -183,7 +185,7 @@ impl RunningState {
             if self.right_drag_dist >= self.drag_threshold() {
                 self.camera.rotate_mouse(dx, dy);
             }
-        } else if self.middle_dragging || (self.keys_down.contains(&KeyCode::Space) && self.pointer_in_world()) {
+        } else if self.middle_dragging || (held(&self.keys_down, Hold::Drag) && self.pointer_in_world()) {
             self.camera.pan_mouse(dx, dy);
         }
     }
@@ -193,7 +195,7 @@ impl RunningState {
         if !self.pointer_in_world()
             || self.right_dragging
             || self.middle_dragging
-            || self.keys_down.contains(&KeyCode::Space)
+            || held(&self.keys_down, Hold::Drag)
         {
             self.hover_hit = None;
             self.drag_current_xz = None;
@@ -246,6 +248,10 @@ impl RunningState {
                     return;
                 }
                 if self.ui_state.mod_picker.take().is_some() { return; }
+                if self.ui_state.storage_links.take().is_some() {
+                    self.audio.play_ui(SfxKind::UiCancel);
+                    return;
+                }
                 if self.tool != ToolMode::Select && self.tool != ToolMode::PlaceCampBanner {
                     self.cancel_map_tool();
                 } else if let Some((party, citizen)) = self.combat_selection() {
@@ -272,7 +278,7 @@ impl RunningState {
                 if in_world
                     && !self.right_dragging
                     && !self.middle_dragging
-                    && !self.keys_down.contains(&KeyCode::Space) =>
+                    && !held(&self.keys_down, Hold::Drag) =>
             {
                 if !self.draft_drag.as_ref().is_some_and(|d| d.waiting_for_end) {
                     begin_left_action(self, assets);
@@ -298,7 +304,6 @@ impl RunningState {
 
     //区分水平平移、水平旋转和俯仰的组合键。
     pub(super) fn update_camera_input(&mut self, dt: f32) {
-        use KeyCode::*;
         if !self.world_input_enabled() {
             self.reset_world_input();
             return;
@@ -308,22 +313,8 @@ impl RunningState {
             self.camera.stop_keyboard_motion();
             return;
         }
-        let down = |k| self.keys_down.contains(&k);
-        let axis = |positive, negative| (i8::from(positive) - i8::from(negative)) as f32;
-        let shift = self.modifiers.shift_key();
-        let forward = down(KeyW) || down(ArrowUp);
-        let back = down(KeyS) || down(ArrowDown);
-        let right = down(KeyD) || (!shift && down(ArrowRight));
-        let left = down(KeyA) || (!shift && down(ArrowLeft));
-        self.camera
-            .pan_keyboard(axis(!shift && forward, !shift && back), axis(right, left), dt);
-        self.camera.rotate_keyboard(
-            axis(
-                down(KeyE) || (shift && down(ArrowRight)),
-                down(KeyQ) || (shift && down(ArrowLeft)),
-            ),
-            axis(shift && forward, shift && back),
-            dt,
-        );
+        let axis = |a, b| (i8::from(held(&self.keys_down, a)) - i8::from(held(&self.keys_down, b))) as f32;
+        self.camera.pan_keyboard(axis(Hold::Forward, Hold::Back), axis(Hold::Right, Hold::Left), dt);
+        self.camera.rotate_keyboard(axis(Hold::TurnRight, Hold::TurnLeft), axis(Hold::LookUp, Hold::LookDown), dt);
     }
 }

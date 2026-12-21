@@ -46,7 +46,8 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::keyboard::{ModifiersState, PhysicalKey};
+use crate::settings::hotkeys::{Hold, PressedKeys, held};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::audio::{AudioEngine, BgmTrack, SfxKind};
@@ -161,7 +162,7 @@ struct RunningState {
     hovered_order: Option<SelectedTarget>,
     drag_start_cell: Option<IVec3>,
     drag_current_xz: Option<IVec2>,
-    keys_down: HashSet<KeyCode>,
+    keys_down: PressedKeys,
     modifiers: ModifiersState,
     world_input_rect: egui::Rect,
     pointer_gesture: input::PointerGesture,
@@ -288,7 +289,7 @@ impl GameApp {
             hovered_order: None,
             drag_start_cell: None,
             drag_current_xz: None,
-            keys_down: HashSet::new(),
+            keys_down: PressedKeys::new(),
             modifiers: ModifiersState::empty(),
             world_input_rect: egui::Rect::NOTHING,
             pointer_gesture: Default::default(),
@@ -400,61 +401,20 @@ impl ApplicationHandler for GameApp {
             return;
         }
 
-        //录制快捷键时优先交给设置窗口，Esc 只取消录制。
-        if state.ui_state.show_settings_panel && state.ui_state.hotkey_capturing.is_some()
-            && let WindowEvent::KeyboardInput { event: key, is_synthetic, .. } = &event
-            && key.state == ElementState::Pressed
-        {
-            if !is_synthetic && !key.repeat && let PhysicalKey::Code(code) = key.physical_key {
-                crate::ui_settings::controls::capture(&mut state.ui_state, code, state.modifiers);
-            }
-            return;
-        }
-
-        //Ctrl+F11 为分析器，F11 控制日志，F12 控制开发者工具栏。
+        //录制期间先截取按下和松开事件，避免录入的功能键同时触发游戏操作。
         if let WindowEvent::KeyboardInput { event: key, is_synthetic, .. } = &event
-            && key.state == ElementState::Pressed
-            && !is_synthetic
-            && !key.repeat
+            && let PhysicalKey::Code(code) = key.physical_key
         {
-            match key.physical_key {
-                PhysicalKey::Code(KeyCode::F11) if state.modifiers.control_key() => {
-                    state.ui_state.show_profiler = !state.ui_state.show_profiler;
-                    return;
+            if state.ui_state.show_settings_panel && state.ui_state.hotkey_capturing.is_some() {
+                if !is_synthetic && !key.repeat {
+                    crate::ui_settings::controls::capture(&mut state.ui_state, code, state.modifiers, key.state.is_pressed());
                 }
-                PhysicalKey::Code(KeyCode::F11) => {
-                    state.ui_state.show_dev_log = !state.ui_state.show_dev_log;
-                    state.audio.play_ui(if state.ui_state.show_dev_log {
-                        SfxKind::UiMenuOpen
-                    } else {
-                        SfxKind::UiMenuClose
-                    });
-                    return;
-                }
-                PhysicalKey::Code(KeyCode::F12) => {
-                    state.settings.dev_mode = !state.settings.dev_mode;
-                    state.settings.save(&state.project_root);
-                    state.audio.play_ui(if state.settings.dev_mode {
-                        SfxKind::UiMenuOpen
-                    } else {
-                        SfxKind::UiMenuClose
-                    });
-                    log::info!(
-                        "{}", lang::trf("client.app.developer_mode_already_shortcut_f12", &[format_args!("{}", if state.settings.dev_mode { lang::tr("client.app.on") } else { lang::tr("client.app.close") })]));
-                    return;
-                }
-                _ => {}
+                return;
             }
-        }
-
-        if let WindowEvent::KeyboardInput { event: key, is_synthetic, .. } = &event
-            && key.physical_key == PhysicalKey::Code(KeyCode::Escape)
-            && key.state == ElementState::Pressed && state.handles_escape()
-        {
-            if !is_synthetic && !key.repeat {
-                state.dismiss_top_layer();
+            if key.state.is_pressed() && !is_synthetic
+                && state.system_shortcut(code, key.repeat) {
+                return;
             }
-            return;
         }
         if let WindowEvent::MouseInput { button, state: edge, .. } = &event {
             match state.button_owner(*button, *edge) {
@@ -481,7 +441,12 @@ impl ApplicationHandler for GameApp {
                 state.window.request_redraw();
             }
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::ModifiersChanged(modifiers) => state.modifiers = modifiers.state(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                state.modifiers = modifiers.state();
+                for (&code, actions) in &mut state.keys_down {
+                    *actions = state.settings.held_actions(code, state.modifiers, state.walk.is_some());
+                }
+            }
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if event.state == ElementState::Released {
@@ -496,7 +461,7 @@ impl ApplicationHandler for GameApp {
                 state.last_cursor = Some((device_id, position));
                 if state.tool == ToolMode::BuildPaint && state.drag_start_cell.is_some()
                     && let Some(start) = previous && state.pointer_in_world()
-                    && !state.keys_down.contains(&KeyCode::Space)
+                    && !held(&state.keys_down, Hold::Drag)
                 {
                     state.paint_to_cursor(start);
                 }
@@ -759,7 +724,24 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
             state.ui_state.active_draft.select_part(None);
             state.ui_state.custom_build.close_drawer(crate::ui_build::BuildDrawer::Materials);
             state.ui_state.open_submenu = None;
-            state.selected = pick_world_target(state, assets, ray_o, ray_d, state.hover_hit);
+            let picked = pick_world_target(state, assets, ray_o, ray_d, state.hover_hit);
+            //链接页内点选另一只箱子只切换勾选，始终保留原箱和过滤条件。
+            if let Some(links) = &mut state.ui_state.storage_links {
+                if let Some(SelectedTarget::Furniture(id)) = picked
+                    && links.toggle_map(&state.world, id) {
+                    state.audio.play_ui(SfxKind::UiSmallClick);
+                }
+                return;
+            }
+            state.selected = picked;
+            //点选本城已安装的床直接打开原有床位分配窗，背包里的成品仍进入放置模式。
+            if let Some(SelectedTarget::Furniture(id)) = state.selected
+                && state.world.furniture.iter().any(|f| f.id == id && f.owner == state.world.viewer
+                    && f.is_bed && f.built && !f.should_restock)
+            {
+                state.ui_state.bed_search.clear();
+                state.ui_state.bed_picker_open_for = Some(id);
+            }
             if let Some(SelectedTarget::DroppedItem(id)) = state.selected
                 && let Some(d) = state.world.dropped_items.iter().find(|d| d.id == id)
                 && d.loot_requested_by.is_none() && d.reserved_by.is_none() && state.world.drop_owner(d) == state.world.viewer
@@ -790,11 +772,14 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
         | ToolMode::BuildRoad
         | ToolMode::BuildRoof
         | ToolMode::Cancel => {
-            // 单击树冠或石体时以该资源所占格为起点。
-            let resource_cell = if matches!(state.tool, ToolMode::Harvest | ToolMode::ClearItem | ToolMode::Cancel)
-                && let Some(SelectedTarget::HarvestNode(id)) = pick_world_target(state, assets, ray_o, ray_d, state.hover_hit)
-            {
-                state.world.harvest_node(id).map(|node| node.cell - IVec3::Y)
+            //点到树冠或堆场实物时以实际占用格为起点，避免斜视时选到后方地面。
+            let resource_cell = if matches!(state.tool, ToolMode::Harvest | ToolMode::ClearItem | ToolMode::Cancel) {
+                match pick_world_target(state, assets, ray_o, ray_d, state.hover_hit) {
+                    Some(SelectedTarget::HarvestNode(id)) => state.world.harvest_node(id).map(|node| node.cell - IVec3::Y),
+                    Some(SelectedTarget::DroppedItem(id)) if state.tool == ToolMode::ClearItem =>
+                        state.world.dropped_items.iter().find(|d| d.id == id && d.stored_slot.is_some()).map(|d| d.cell - IVec3::Y),
+                    _ => None,
+                }
             } else {
                 None
             };
@@ -1041,6 +1026,7 @@ fn finish_left_drag(state: &mut RunningState, assets: &AssetDatabase) {
                 PlayerCommand::ClearItemsRect {
                     a: a.to_array(),
                     b: b.to_array(),
+                    floor_y: area.min.y + 1,
                 },
             );
         }
@@ -1814,7 +1800,7 @@ fn tick_and_render(
             walk::draw_names(ctx, &state.world, &state.camera, &state.motion, &state.renderer.mining_cut);
         }
         if let Some(walk) = &state.walk {
-            walk.draw(ctx, &mut state.ui_textures, assets, &state.world, &state.camera, &state.motion);
+            walk.draw(ctx, &mut state.ui_textures, assets, &state.world, &state.camera, &state.motion, &state.settings);
             return;
         }
         if state.screen == ScreenState::InGame {
@@ -1934,6 +1920,10 @@ fn tick_and_render(
         }
         ui_actions.clicked_ui = false;
         ui_actions.small_click = false;
+    }
+    if let Some(index) = ui_actions.dismiss_toast {
+        state.scripts.dismiss_toast(index);
+        state.audio.play_ui(SfxKind::BulletinPageUp);
     }
     for sound in ui_actions.sfx.drain(..) {
         state.audio.play_ui(sound);
@@ -2491,7 +2481,8 @@ fn tick_and_render(
             if matches!(act, sh_sim::DevAction::SetSeason(_)) {
                 need_chunk_sync = true;
             }
-            let show_result = matches!(act, sh_sim::DevAction::ForceJob(..) | sh_sim::DevAction::AddTrait(..)
+            let show_result = matches!(act, sh_sim::DevAction::ForceJob(..) | sh_sim::DevAction::AdjustAttribute(..)
+                | sh_sim::DevAction::AddTrait(..) | sh_sim::DevAction::RemoveTrait(..)
                 | sh_sim::DevAction::KillUnit(_) | sh_sim::DevAction::Unlock(..));
             let summary = state.world.execute_dev_action(act);
             if show_result {

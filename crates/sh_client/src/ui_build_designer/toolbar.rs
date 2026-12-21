@@ -30,11 +30,13 @@ pub(super) fn draw(
                 actions.clear_selection = true;
                 actions.sfx.push(crate::audio::SfxKind::BuildButton);
             }
-            if paper_icon_btn(ui, tex, assets, ICON_UNDO, icon, false, editable && state.active_draft.can_undo(), lang::tr("ui.build_designer.undo_previous_ctrl_z")).clicked() {
+            let undo = paper_icon_btn(ui, tex, assets, ICON_UNDO, icon, false, editable && state.active_draft.can_undo(), lang::tr("ui.settings.keys.undo"));
+            if layout.triggered(undo, BuildKey::Undo) {
                 state.active_draft.undo();
                 actions.sfx.push(crate::audio::SfxKind::BuildHistory);
             }
-            if paper_icon_btn(ui, tex, assets, ICON_REDO, icon, false, editable && state.active_draft.can_redo(), lang::tr("ui.build_designer.redo_next_ctrl_y")).clicked() {
+            let redo = paper_icon_btn(ui, tex, assets, ICON_REDO, icon, false, editable && state.active_draft.can_redo(), lang::tr("ui.settings.keys.redo"));
+            if layout.triggered(redo, BuildKey::Redo) {
                 state.active_draft.redo();
                 actions.sfx.push(crate::audio::SfxKind::BuildHistory);
             }

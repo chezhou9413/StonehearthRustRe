@@ -59,7 +59,7 @@ fn matches_term(view: &RecipeView<'_>, rec: &ResolvedRecipe, term: &str) -> bool
     let has = |s: &str| s.contains(term) || (folded && s.to_lowercase().contains(term));
     let item = |id| {
         let res = view.world.resources.get(id);
-        has(&res.display_name) || has(&res.key)
+        has(&res.display_name) || has(&res.key) || has(&res.uri)
     };
     has(&rec.name) || has(&rec.id) || has(&rec.category_name) || has(rec.category.label())
         || has(&rec.output_key) || rec.placeable_uri.as_deref().is_some_and(has)

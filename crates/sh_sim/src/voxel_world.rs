@@ -587,7 +587,11 @@ impl VoxelWorld {
                         let edge_dist = edge_dists[col];
                         let is_mountain = solid_h > foothills_max;
                         let is_foothill = solid_h > plains_max && !is_mountain;
-                        let under_rock = bp.underground_rock_at(world_x, world_z);
+                        //崖边细化会降低实际地表，按最终柱高保留草地下的土层。
+                        let mut under_rock = bp.underground_rock_at(world_x, world_z);
+                        if !is_mountain && !bp.is_cavern() && water_top == 0 {
+                            under_rock = under_rock.min(solid_h - profile.mountains.step_size);
+                        }
 
                         for ly in (bottom - base_y).max(0) as usize..CHUNK_SIZE {
                             let wy = base_y + ly as i32;

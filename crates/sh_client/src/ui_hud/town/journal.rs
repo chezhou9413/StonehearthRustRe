@@ -15,18 +15,12 @@ const OCHRE: Color32 = Color32::from_rgb(160, 64, 0);
 
 //左右页各自滚动，落款始终紧跟对应的日志条目。
 fn page(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, page: Rect, left: bool, day: &JournalDay) {
-    let (side, icon, label, empty) = if left {
-        ("left", "gripes", "gripes", "gripe_empty")
+    let (icon, label, empty) = if left {
+        ("gripes", "gripes", "gripe_empty")
     } else {
-        ("right", "praises", "praises", "praise_empty")
+        ("praises", "praises", "praise_empty")
     };
-    let image = format!("stonehearth/ui/root/css/images/book/page_{side}.png");
-    if let Some(tex) = tex.get_or_load_icon(ui.ctx(), assets, &image) {
-        let uv = Rect::from_min_max(egui::Pos2::ZERO, pos2(if left { 0.5 } else { 1.0 }, 1.0));
-        ui.painter().image(tex.id(), page, uv, Color32::WHITE);
-    }
-    let inset = if left { 41.0 } else { 25.0 };
-    let inner = Rect::from_min_max(page.min + vec2(inset, 15.0), page.max - vec2(66.0 - inset, 21.0));
+    let inner = skin::book_page(ui, tex, assets, page, left);
     let header = Rect::from_min_size(inner.min, vec2(inner.width(), 44.0));
     let x = if left { header.right() - 44.0 } else { header.left() };
     skin::picture(ui, tex, assets, &format!("stonehearth/ui/game/town/images/{icon}.png"),

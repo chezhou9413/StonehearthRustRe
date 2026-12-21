@@ -8,7 +8,7 @@ use crate::{defs::{ResourceCatalog, ResourceId}, error::{AssetError, Result}, ma
 use super::{EcologyCatalog, jobs::JobCatalog};
 use super::town_trials::{ChoiceCard, TownTrials, TrialNeed};
 
-//扩展王国沿用指定王国的生产、战役和物资包，单独登记居民、职业和开局物资。
+//扩展王国沿用基础王国的生产与战役，可指定独立的物资包。
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Definition {
@@ -26,6 +26,7 @@ struct Definition {
     #[serde(default)] exclusive_jobs: BTreeSet<String>,
     #[serde(default)] job_names: BTreeMap<String, String>,
     #[serde(default)] supplies: BTreeMap<String, u32>,
+    loadouts: Option<String>,
     progression: Option<String>,
     nursery: Option<String>,
     customs: Option<String>,
@@ -118,6 +119,7 @@ pub struct Kingdom {
     pub exclusive_jobs: BTreeSet<String>,
     pub job_names: BTreeMap<String, String>,
     pub supplies: Vec<(ResourceId, u32)>,
+    #[serde(skip)] pub loadouts: Option<Vec<super::LoadoutPackDef>>,
     pub initial_crops: Option<BTreeSet<String>>,
     pub progression: Option<Box<Progression>>,
     pub nursery: Option<Nursery>,
@@ -267,6 +269,14 @@ fn progression(vfs: &ModVfs, registry: &ModRegistry, path: &str, resources: &Res
     Ok(p)
 }
 
+impl super::VanillaData {
+    //选人、联机校验和落营发放都以城镇所属派系为准。
+    pub fn loadouts(&self, base: u8, profile: Option<u8>) -> &[super::LoadoutPackDef] {
+        profile.and_then(|i| self.kingdoms[i as usize].loadouts.as_deref())
+            .unwrap_or(&self.ecology.loadouts_by_kingdom[base as usize])
+    }
+}
+
 //前三个王国编号保留给本体，联机选人时同一份目录最多容纳 256 项。
 pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog,
     ecology: &EcologyCatalog, jobs: &JobCatalog, trials: &[TownTrials], materials: &super::MaterialRegistry,
@@ -297,6 +307,8 @@ pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
             if row.exclusive_jobs.iter().any(|id| !id.starts_with(&format!("{}:jobs:", package.namespace))) {
                 return Err(invalid(lang::tr("assets.vanilla.only_exclusive_occupation_package_restricted")));
             }
+            let loadouts = row.loadouts.map(|uri| super::crops_ecology::load_loadouts(
+                vfs, registry, resources, &registry.resolve_uri(&uri, path)?)).transpose()?;
             let initial_crops = seeds["crops_by_kingdom"].get(&row.id).map(|list| {
                 let mut keys = BTreeSet::new();
                 crate::defs::collect_initial_crops(list, &mut keys);
@@ -374,7 +386,7 @@ pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
             result.push(Kingdom { id: row.id, name: row.name, description: row.description, story: row.story, progression, guide, nursery, customs, glory_waves,
                 dragon_dialogue: row.dragon_dialogue, travel_stall: row.travel_stall, minimum_founders: row.minimum_founders, night_effect: row.night_effect, disable_daily_immigration: row.disable_daily_immigration,
                 camp_models: row.camp_models, goblin_models: row.goblin_models, base, biome, card, race, residents, names: row.names, towns: row.towns, supplies,
-                initial_crops, exclusive_jobs: row.exclusive_jobs, job_names: row.job_names });
+                initial_crops, loadouts, exclusive_jobs: row.exclusive_jobs, job_names: row.job_names });
         }
     }
     Ok(result)

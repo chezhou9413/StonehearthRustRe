@@ -1,6 +1,7 @@
 mod gpu;
 mod landmarks;
 mod mining;
+mod paths;
 mod pending;
 mod ruler;
 mod terrain;
@@ -106,7 +107,7 @@ pub struct MapMarks {
 impl MapMarks {
     //只画选区的外表面。相邻格的共面部分不描边，内凹转角仍保留边线。
     fn voxel_shell(&mut self, cells: impl Iterator<Item = IVec3>, contains: impl Fn(IVec3) -> bool,
-        visible: Paint, through: Option<Paint>, offset: f32) {
+        visible: Paint, through: Option<Paint>) {
         for p in cells {
             for (corner, u, v, n) in FACES {
                 if contains(p + n) { continue; }
@@ -115,7 +116,7 @@ impl MapMarks {
                     let side = p + tangent;
                     if !contains(side) || contains(side + n) { edges |= 1 << i; }
                 }
-                let origin = (p + corner).as_vec3() + n.as_vec3() * offset;
+                let origin = (p + corner).as_vec3();
                 let (u, v) = (u.as_vec3(), v.as_vec3());
                 if let Some(paint) = through {
                     self.through.push(MarkFace::new(origin, u, v, edges, paint));
@@ -129,7 +130,7 @@ impl MapMarks {
     pub fn removal_faces(cells: &std::collections::HashSet<IVec3>) -> Vec<MarkFace> {
         let mut marks = Self::default();
         marks.voxel_shell(cells.iter().copied(), |p| cells.contains(&p),
-            Paint::new([255, 0, 0], 56, 255, 0.09), None, 0.006);
+            Paint::new([255, 0, 0], 56, 255, 0.09), None);
         marks.visible
     }
 
@@ -139,7 +140,7 @@ impl MapMarks {
         let mut marks = Self::default();
         marks.voxel_shell(set.iter().copied(), |p| set.contains(&p),
             Paint::new([255, 0, 0], 108, 255, 0.09),
-            Some(Paint::new([255, 0, 0], 30, 155, 0.07)), 0.006);
+            Some(Paint::new([255, 0, 0], 30, 155, 0.07)));
         marks
     }
 
@@ -157,23 +158,17 @@ impl MapMarks {
 
     //受阻的结构体素在墙后也保留淡红色轮廓。
     pub fn construction_issue(&mut self, cell: glam::IVec3) {
-        let p = cell.as_vec3();
         let style = Paint::new([255, 65, 53], 75, 236, 0.12);
         let faint = Paint::new([255, 65, 53], 12, 100, 0.07);
-        for (u, v, normal) in [(Vec3::X, Vec3::Z, Vec3::Y), (Vec3::Y, Vec3::Z, Vec3::X), (Vec3::X, Vec3::Y, Vec3::Z)] {
-            for offset in [Vec3::ZERO, normal] {
-                self.visible.push(MarkFace::new(p + offset, u, v, 15, style));
-                self.through.push(MarkFace::new(p + offset, u, v, 15, faint));
-            }
-        }
+        self.voxel_shell(std::iter::once(cell), |_| false, style, Some(faint));
     }
 
-    //在草图命中面上包住实际选中的格子，略微外扩避免与墙面深度冲突。
+    //选框共用整数格角点，贴面偏移只作用于深度，避免边线伸进相邻体素。
     pub fn draft_box(&mut self, min: glam::IVec3, max: glam::IVec3, paint: Paint) {
-        let p = min.as_vec3() - Vec3::splat(0.006);
-        let size = (max - min + glam::IVec3::ONE).as_vec3() + Vec3::splat(0.012);
+        let size = max - min + IVec3::ONE;
         for (corner, u, v, _) in FACES {
-            self.visible.push(MarkFace::new(p + corner.as_vec3() * size, u.as_vec3() * size, v.as_vec3() * size, 15, paint));
+            self.visible.push(MarkFace::new((min + corner * size).as_vec3(),
+                (u * size).as_vec3(), (v * size).as_vec3(), 15, paint));
         }
     }
 

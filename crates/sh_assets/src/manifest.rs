@@ -259,8 +259,8 @@ impl ModRegistry {
         }).collect();
         let fixtures: Vec<_> = resources.items.iter().filter_map(|def| {
             let f = def.meta.furniture.as_ref()?;
-            (f.is_bed || f.is_chair || f.safety_point || f.is_window || f.placeable_on_windows).then_some((
-                &def.uri, f.is_bed, f.is_chair, f.safety_point, f.mount_offset.to_array(), &f.mounted_qb,
+            (f.is_bed || f.is_chair || f.safety_point || f.is_window || f.placeable_on_windows || f.build_on_site).then_some((
+                &def.uri, f.build_on_site, f.is_bed, f.is_chair, f.safety_point, f.mount_offset.to_array(), &f.mounted_qb,
                 f.bed_score, f.sleeping_cover, f.shelter_threshold, f.footprint.to_array(), f.is_window, f.placeable_on_windows,
                 f.portal_cut.map(|(lo, hi)| (lo.to_array(), hi.to_array()))))
         }).collect();
@@ -333,13 +333,18 @@ impl ModRegistry {
         terrain_tags.sort_unstable_by_key(|(rgb, _)| *rgb);
         let scenery = (&world.categories, &world.entries, world.ore_density, &world.ores,
             &world.minerals, terrain_tags, &resources.mechanical);
+        //物资包的名称和插图允许随客户端语言变化，只校验键、实物和金额。
         let starts: Vec<_> = vanilla.ecology.kingdoms.iter().zip(&vanilla.ecology.loadouts_by_kingdom)
-            .map(|(kingdom, packs)| {
+            .map(|(k, packs)| (&k.kingdom_uri, k, packs))
+            .chain(vanilla.kingdoms.iter().filter_map(|k| {
+                Some((&k.id, &vanilla.ecology.kingdoms[k.base as usize], k.loadouts.as_ref()?))
+            }))
+            .map(|(id, kingdom, packs)| {
                 let content: Vec<_> = packs.iter().map(|pack| (&pack.key, pack.items.iter()
                     .map(|item| (item.resource, item.amount, item.gold)).collect::<Vec<_>>())).collect();
                 //按固定猎物编号校验顺序和等级，名称与图标由各端的本地资源决定。
                 let trapping = kingdom.trapping_options.each_ref().map(|option| (option.ordinal, option.level));
-                (kingdom.starting_talisman, kingdom.starting_resource, content, &kingdom.pet_names,
+                (id, kingdom.starting_talisman, kingdom.starting_resource, content, &kingdom.pet_names,
                     trapping, kingdom.hostile_to_animals)
             }).collect();
         //怪物表使用散列索引，按模板标识排序后再纳入联机校验。

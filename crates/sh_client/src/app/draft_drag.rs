@@ -54,7 +54,7 @@ impl RunningState {
         }
         let moving = self.draft_drag.as_ref().and_then(|drag| drag.handle)
             .is_some_and(|h| matches!(h.op, Operation::Move | Operation::Lift));
-        let handles = draft.handles(assets, moving || self.modifiers.shift_key());
+        let handles = draft.handles(assets, moving || super::held(&self.keys_down, super::Hold::MultiSelect));
         let size = &self.renderer.config;
         let screen = Vec2::new(size.width as f32, size.height as f32);
         //俯视时新出现的金色箭头可能正好挡住第二击，优先让原方块接收双击。
@@ -93,13 +93,13 @@ impl RunningState {
         selected
     }
 
-    //箭头优先于配件和墙面。双击墙面选整圈，Shift 允许跨层增减选区。
+    //箭头优先于配件和墙面。双击墙面选整圈，按住多选键可跨层增减选区。
     pub(super) fn begin_draft_drag(&mut self, assets: &AssetDatabase, mouse: Vec2, ray: (Vec3, Vec3)) -> bool {
         let (handles, hover) = self.draft_handles(assets);
         let target = if hover.is_none() { self.pick_draft(ray) } else { None };
         if let Some(DraftHit::Fixture(i)) = target {
             let draft = &mut self.ui_state.active_draft;
-            let add = self.modifiers.shift_key();
+            let add = super::held(&self.keys_down, super::Hold::MultiSelect);
             let selected = draft.selected_fixtures.contains(&i);
             let deselect_on_click = selected && !add;
             if !deselect_on_click {
@@ -136,7 +136,7 @@ impl RunningState {
             });
             if (wall.is_some() || block) && !double { self.last_draft_click = Some((Instant::now(), hit.cell, hit.normal, mouse)); }
             if block { block_start = Some((hit.cell, hit.normal)); }
-            let add = self.modifiers.shift_key();
+            let add = super::held(&self.keys_down, super::Hold::MultiSelect);
             let selected = !double && draft.part_selected_at(hit.cell, wall);
             //按住已选构件可以直接拖动整组，只有原地松手才取消选择。
             deselect_on_click = selected && !add;
@@ -250,7 +250,7 @@ impl RunningState {
             return self.preview_block_rect(start, normal, assets);
         }
         if let Some(i) = drag.fixture { return self.preview_fixture_drag(i); }
-        let shift = self.modifiers.shift_key();
+        let shift = super::held(&self.keys_down, super::Hold::MultiSelect);
         let area = if drag.handle.is_none() { self.active_area() } else { None };
         let point = if !self.pointer_in_world() { None }
             else if let Some(h) = drag.handle { self.handle_delta(h).filter(|d| *d != IVec3::ZERO) }

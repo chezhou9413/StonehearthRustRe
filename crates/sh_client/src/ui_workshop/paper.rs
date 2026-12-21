@@ -183,7 +183,7 @@ fn ingredients(
             let choices = ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice());
             let sources = view.supplier_count(rec, choices);
             has_multiple |= sources > 1;
-            let path = ing.material_icon.as_deref().or_else(|| choices.iter().max_by_key(|id| view.stock[id.0 as usize])
+            let path = ing.material_icon.as_deref().or_else(|| choices.iter().min_by_key(|id| std::cmp::Reverse(view.stock[id.0 as usize]))
                 .and_then(|&id| view.world.resources.get(id).icon_path.as_deref()));
             let icon = Rect::from_center_size(slot.center_top() + vec2(0.0, 25.0), Vec2::splat(50.0));
             if let Some(texture) = path.and_then(|path| tex.get_or_load_icon(ui.ctx(), assets, path)) {
@@ -208,8 +208,7 @@ fn ingredients(
             ink(ui, number, &format!("{have}/{}", ing.amount), 16.0, color);
             let key = ui.id().with(("ingredient", rec.job, &rec.id, index, page.source_order));
             let resp = ui.interact(slot, key, Sense::click());
-            let gather = sources == 0 && !choices.is_empty();
-            if (sources > 0 || gather) && resp.hovered() {
+            if !choices.is_empty() && resp.hovered() {
                 ui.painter().rect_stroke(
                     slot.shrink(1.0),
                     3.0,
@@ -217,11 +216,19 @@ fn ingredients(
                     egui::StrokeKind::Inside,
                 );
             }
-            //不能制作的原料只在点击时查询地图，失败时保留当前工单和已填数量。
-            if gather && crate::ui_build_designer::list_clicked(&resp) {
-                match super::links::locate_ingredient(view.world, view.owner, choices) {
-                    Ok(source) => {
-                        target = Some(RequirementLink::Ingredient(source));
+            //同一组原料可以同时有制作、种植和采集来源，模组配方不能挡住地图定位。
+            let modifiers = ui.input(|i| i.modifiers);
+            if !choices.is_empty() && crate::ui_build_designer::list_clicked(&resp)
+                && (sources == 0 || modifiers.shift || modifiers.ctrl || view.raw_herbs(choices)) {
+                let location = if modifiers.ctrl {
+                    view.sources.ingredient_pickup(choices).map(|(cell, item)| RequirementLink::Pickup(cell, item))
+                        .ok_or_else(|| lang::tr("ui.workshop.no_pickup").to_owned())
+                } else {
+                    super::links::locate_ingredient(view.world, view.owner, choices).map(RequirementLink::Ingredient)
+                };
+                match location {
+                    Ok(link) => {
+                        target = Some(link);
                         ui.data_mut(|d| d.remove_temp::<(f64, String)>(feedback));
                     }
                     Err(reason) => {
@@ -230,8 +237,9 @@ fn ingredients(
                         ui.data_mut(|d| d.insert_temp(feedback, (until, message)));
                     }
                 }
+                continue;
             }
-            let resp = if gather { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+            let resp = if !choices.is_empty() { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
             if let Some(next) = view.ingredient_link(tex, assets, resp, rec, page, source, index, sources) {
                 target = Some(RequirementLink::Craft(next));
             }

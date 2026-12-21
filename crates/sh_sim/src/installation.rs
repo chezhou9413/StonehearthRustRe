@@ -39,6 +39,8 @@ pub enum Delivery {
     AwaitingReplacement,
     //移栽要等指定植株收起，不能改领仓库里的另一株。
     AwaitingPlant(u32),
+    //就地施工不预约库存，完工前取消也没有成品可退。
+    Construct,
 }
 
 impl GameWorld {
@@ -240,9 +242,7 @@ impl GameWorld {
     fn drop_installation_item(&mut self, id: u32, item: CarriedItem, cell: IVec3, owner: u8, expected: Delivery) {
         let target = self.furniture.iter().position(|f| f.id == id && !f.built && f.delivery == expected
             && f.owner == owner && self.resources.find(&f.uri) == Some(item.resource_id()));
-        let cell = if self.terrain.is_walkable(cell.x, cell.y, cell.z) { cell } else {
-            crate::scheduler::drop_cells(self, cell, 1, None).into_iter().next().unwrap_or(cell)
-        };
+        let cell = self.fixture_drop_cell(cell);
         let at = place_owned_resource(self, item.resource_id(), cell, None, Some(owner));
         let d = &mut self.dropped_items[at];
         d.quality = item.quality;

@@ -1,5 +1,5 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
-use super::{GpuMesh, RiggedPart, fixture::{animation_path, parts}};
+use super::{GpuMesh, RiggedPart, fixture::{animation_path, animation_track, parts}};
 use glam::{Mat4, Vec3};
 use sh_assets::AssetDatabase;
 use sh_assets::catalog::CatalogEntry;
@@ -39,7 +39,7 @@ fn load_rig(
     let idle_path = animation_path(assets, idle_effect
         .ok_or_else(|| lang::trf("client.model_cache.workspace_skeleton_missing_standby_effect", &[format_args!("{path}")]))?, folder)?;
     let idle = assets.load_animation("idle", &idle_path).map_err(|e| e.to_string())?;
-    let work = work_effect.map(|uri| animation_path(assets, uri, folder)).transpose()?
+    let work = work_effect.map(|uri| animation_track(assets, uri, folder)).transpose()?.flatten()
         .filter(|uri| *uri != idle_path)
         .map(|uri| assets.load_animation("work", &uri)).transpose().map_err(|e| e.to_string())?;
     Ok((rig, WorkshopModel { parts: Vec::new(), origin, idle, work }))

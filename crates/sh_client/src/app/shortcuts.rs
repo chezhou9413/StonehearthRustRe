@@ -1,7 +1,7 @@
 use sh_assets::i18n as lang;
 use super::RunningState;
 use crate::audio::SfxKind;
-use crate::settings::hotkeys::{BUILD, GLOBAL, BuildKey, Command, combination};
+use crate::settings::hotkeys::{BUILD, CAMERA, GLOBAL, MAP, SYSTEM, TIME, BuildKey, Command, Hold, combination};
 use crate::stress_bench::StressBenchPhase;
 use crate::ui::{ManagementPanel, ScreenState, StartSubMenu, ToolMode, UiState};
 use sh_assets::AssetDatabase;
@@ -74,6 +74,8 @@ impl RunningState {
             SfxKind::UiMenuClose
         } else if ui.bed_picker_open_for.take().is_some() {
             SfxKind::UiMenuClose
+        } else if ui.storage_links.take().is_some() {
+            SfxKind::UiCancel
         } else if ui.promotion_citizen_id.take().is_some() {
             ui.promotion_stamp_anim = None;
             SfxKind::BulletinPageDown
@@ -188,8 +190,7 @@ impl RunningState {
     }
 
     //同一组合键在不同工具下可以有不同含义，当前显示的参数栏优先。
-    fn custom_shortcut(&mut self, code: KeyCode, assets: &AssetDatabase) -> bool {
-        let Some(combo) = combination(code, self.modifiers) else { return false };
+    fn designer_shortcut(&mut self, combo: &str, assets: &AssetDatabase) -> bool {
         let designing = self.ui_state.designing(self.tool);
         let selected_prop = if self.tool == ToolMode::Select && !designing
             && let Some(crate::ui::SelectedTarget::CampProp(id)) = self.selected {
@@ -200,13 +201,16 @@ impl RunningState {
         if designing || placing {
             let mut best = None;
             for &row in BUILD {
-                if !self.settings.matches_key(row, &combo) { continue; }
+                if !self.settings.matches_key(row, combo) { continue; }
                 let Command::Designer(key) = row.3 else { continue };
                 if !designing && !matches!(key, BuildKey::Rotate(_)) { continue; }
                 let draft = &self.ui_state.active_draft;
                 let editing = self.ui_state.editing_draft(self.tool, self.selected);
                 let selection = editing && self.tool == ToolMode::Select;
                 let priority = match key {
+                    BuildKey::Undo | BuildKey::Redo if !editing => continue,
+                    BuildKey::DeleteFixture if !selection || draft.selected_fixtures.is_empty() => continue,
+                    BuildKey::Search if self.ui_state.custom_build.drawers.is_empty() => continue,
                     BuildKey::Rotate(_) => {
                         if !(placing || matches!(self.tool, ToolMode::PlaceTemplate | ToolMode::BuildPortal
                             | ToolMode::BuildFixture | ToolMode::BuildStairs) || selection && draft.selection_count() > 0)
@@ -234,6 +238,27 @@ impl RunningState {
             }
             if let Some((_, key)) = best {
                 match key {
+                    BuildKey::Undo | BuildKey::Redo => {
+                        let draft = &mut self.ui_state.active_draft;
+                        let changed = if key == BuildKey::Undo { draft.undo() } else { draft.redo() };
+                        if changed { self.audio.play_ui(SfxKind::BuildHistory); }
+                    }
+                    BuildKey::DeleteFixture => {
+                        self.clear_marquee();
+                        let draft = &mut self.ui_state.active_draft;
+                        let result = if draft.mixed_fixture_selection() {
+                            Err(lang::tr("client.app.could_close_temporary_folder_s"))
+                        } else {
+                            draft.remove_selected_fixtures(&self.world.resources).map(|_| SfxKind::BuildErase)
+                        };
+                        match result {
+                            Ok(sound) => self.audio.play_ui(sound),
+                            Err(reason) => {
+                                draft.feedback = Some(reason.into());
+                                self.audio.play_ui(SfxKind::BuildError);
+                            }
+                        }
+                    }
                     BuildKey::Rotate(step) => {
                         if let Some(id) = selected_prop { self.rotate_camp_prop(id, step); }
                         else { self.rotate_building(step, assets); }
@@ -250,143 +275,147 @@ impl RunningState {
                 return true;
             }
         }
-        if self.tool == ToolMode::PlaceCampBanner { return false; }
-        let Some(row) = GLOBAL.iter().find(|&&r| self.settings.matches_key(r, &combo)) else { return false };
-        match row.3 {
-            Command::Panel(panel) => self.management_panel(panel),
-            Command::Map(mode) => self.map_tool(mode),
-            Command::Alert => self.toggle_town_alert(),
-            Command::Walk => self.enter_walk(),
-            Command::Designer(_) => unreachable!(),
+        false
+    }
+
+    //系统指令优先处理，输入文字和录制按键时不抢占焦点。
+    pub(super) fn system_shortcut(&mut self, code: KeyCode, repeat: bool) -> bool {
+        if self.ui_state.show_settings_panel || self.popup_open() { return false; }
+        let combo = combination(code, self.modifiers);
+        if self.ui_state.custom_build.expanded_drawer.is_some() && self.ui_state.build_confirmation.is_none()
+            && !self.egui_ctx.wants_keyboard_input()
+            && BUILD.iter().any(|&r| r.3 == Command::Designer(BuildKey::Search) && self.settings.matches_key(r, &combo)) {
+            if !repeat { self.ui_state.custom_build.shortcut = Some(BuildKey::Search); }
+            return true;
         }
+        let Some(row) = SYSTEM.iter().find(|&&r| self.settings.matches_key(r, &combo)) else { return false; };
+        if row.3 == Command::Back {
+            if !self.handles_escape() { return false; }
+            if !repeat { self.dismiss_top_layer(); }
+            return true;
+        }
+        if self.egui_ctx.wants_keyboard_input() || self.egui_ctx.memory(|m| m.top_modal_layer().is_some()) { return false; }
+        if repeat { return true; }
+        let open = match row.3 {
+            Command::Profiler => {
+                self.ui_state.show_profiler = !self.ui_state.show_profiler;
+                self.ui_state.show_profiler
+            }
+            Command::Log => {
+                self.ui_state.show_dev_log = !self.ui_state.show_dev_log;
+                self.ui_state.show_dev_log
+            }
+            Command::Developer => {
+                self.settings.dev_mode = !self.settings.dev_mode;
+                self.settings.save(&self.project_root);
+                self.settings.dev_mode
+            }
+            _ => unreachable!(),
+        };
+        self.audio.play_ui(if open { SfxKind::UiMenuOpen } else { SfxKind::UiMenuClose });
         true
     }
 
-    //只在实际按下时分发指令，文字输入、系统组合键和键盘连发均不触发。
-    pub(super) fn press_game_key(&mut self, code: KeyCode, consumed: bool, assets: &AssetDatabase) {
-        use KeyCode::*;
-        if consumed || !self.world_input_enabled() || self.popup_open() || self.egui_ctx.wants_keyboard_input() {
-            return;
-        }
+    //场景限定的指令只在对应目标有效时占用按键。
+    fn target_shortcut(&mut self, combo: &str) -> bool {
+        let matches = |command| MAP.iter().any(|&r| r.3 == command && self.settings.matches_key(r, combo));
         if let Some(picker) = &mut self.ui_state.mod_picker {
-            if code == Backspace { picker.undo(); return; }
-            if matches!(code, Enter | NumpadEnter) {
+            if matches(Command::PickerUndo) { picker.undo(); return true; }
+            if matches(Command::PickerFinish) {
                 if picker.can_finish() {
                     let cmd = self.ui_state.mod_picker.take().unwrap().finish();
                     super::dispatch_player_command(self, cmd);
                 }
-                return;
+                return true;
             }
         }
-        //落营时只处理旋转、镜头和聊天，避免管理快捷键抢走营旗工具。
-        if self.custom_shortcut(code, assets) { return; }
-        if self.tool == ToolMode::PlaceCampBanner {
-            self.keys_down.insert(code);
-            if !matches!(code, Home | KeyG | Equal | NumpadAdd | Minus | NumpadSubtract | Enter | NumpadEnter) { return; }
-        }
-        if self.modifiers.control_key() && !self.modifiers.alt_key() && !self.modifiers.super_key()
-            && !self.modifiers.shift_key() && matches!(code, BracketLeft | BracketRight)
-        {
-            self.ui_state.vision.change_height(code == BracketRight, true, self.world.terrain.size_y());
-            self.audio.play_ui(SfxKind::UiSmallClick);
-            return;
-        }
-        if self.modifiers.control_key()
-            && !self.modifiers.alt_key()
-            && !self.modifiers.super_key()
-            && self.ui_state.editing_draft(self.tool, self.selected)
-        {
-            if code == KeyZ {
-                if self.ui_state.active_draft.undo() {
-                    self.audio.play_ui(SfxKind::BuildHistory);
-                }
-                return;
+        if self.tool != ToolMode::Select { return false; }
+        let owner = self.world.viewer;
+        match self.selected {
+            Some(crate::ui::SelectedTarget::Citizen(id)) if matches(Command::PackGolem)
+                && self.world.citizens.iter().any(|c| c.id == id && c.owner == owner && c.golem.is_some()) => {
+                super::dispatch_player_command(self, sh_sim::PlayerCommand::UndeployGolem { citizen_id: id });
+                self.selected = None;
             }
-            if code == KeyY {
-                if self.ui_state.active_draft.redo() {
-                    self.audio.play_ui(SfxKind::BuildHistory);
-                }
-                return;
+            Some(crate::ui::SelectedTarget::HarvestNode(id)) if matches(Command::ClearNode)
+                && self.world.harvest_node(id).is_some_and(|n| n.can_clear(owner) && !n.clear_permanently && !n.uproot) => {
+                super::dispatch_player_command(self, sh_sim::PlayerCommand::ClearHarvestNode { node_id: id });
             }
+            _ => return false,
         }
-        if self.modifiers.control_key() || self.modifiers.alt_key() || self.modifiers.super_key() {
-            return;
-        }
-        if self.ui_state.editing_draft(self.tool, self.selected) && self.tool == ToolMode::Select
-            && !self.ui_state.active_draft.selected_fixtures.is_empty()
-            && code == Delete
-        {
-            self.clear_marquee();
-            let draft = &mut self.ui_state.active_draft;
-            let result = if draft.mixed_fixture_selection() {
-                Err(lang::tr("client.app.could_close_temporary_folder_s"))
-            } else {
-                draft.remove_selected_fixtures(&self.world.resources).map(|_| SfxKind::BuildErase)
-            };
-            match result {
-                Ok(sound) => self.audio.play_ui(sound),
-                Err(reason) => {
-                    draft.feedback = Some(reason.into());
-                    self.audio.play_ui(SfxKind::BuildError);
-                }
-            }
-            return;
-        }
-        if code == Space {
-            if self.pointer_in_world() {
+        self.audio.play_ui(SfxKind::UiSmallClick);
+        true
+    }
+
+    //地图动作只响应一次按下，镜头和鼠标修饰键持续到对应物理键松开。
+    pub(super) fn press_game_key(&mut self, code: KeyCode, consumed: bool, assets: &AssetDatabase) {
+        if (consumed && code != KeyCode::Tab) || !self.world_input_enabled() || self.popup_open()
+            || self.egui_ctx.wants_keyboard_input() { return; }
+        let combo = combination(code, self.modifiers);
+        if self.designer_shortcut(&combo, assets) || self.target_shortcut(&combo) { return; }
+        let placing = self.tool == ToolMode::PlaceCampBanner;
+        let row = GLOBAL.iter().chain(TIME).chain(CAMERA).chain(MAP).find(|&&r| {
+            !matches!(r.3, Command::Held(_) | Command::PickerUndo | Command::PickerFinish | Command::PackGolem | Command::ClearNode)
+                && (!placing || matches!(r.3, Command::Center | Command::Zoom(_) | Command::Chat))
+                && self.settings.matches_key(r, &combo)
+        });
+        let Some(row) = row else {
+            let actions = self.settings.held_actions(code, self.modifiers, false);
+            if actions.contains(&Hold::Drag) {
+                if !self.pointer_in_world() { return; }
                 self.clear_marquee();
-                self.keys_down.insert(code);
             }
+            self.keys_down.insert(code, actions);
             return;
-        }
-        self.keys_down.insert(code);
-        match (code, self.modifiers.shift_key()) {
-            (Digit7 | Digit8 | Digit9 | Digit0, false) if self.ui_state.mod_picker.is_none()
-                && !self.ui_state.editing_draft(self.tool, self.selected) => {
-                let party = match code { Digit7 => 0, Digit8 => 1, Digit9 => 2, _ => 3 };
+        };
+        match row.3 {
+            Command::Panel(ManagementPanel::Party(party)) => {
+                if self.ui_state.mod_picker.is_some() || self.ui_state.editing_draft(self.tool, self.selected) { return; }
                 self.map_tool(ToolMode::Select);
                 self.ui_state.selected_party_idx = party;
                 self.ui_state.ordering_citizen = None;
                 self.selected = Some(crate::ui::SelectedTarget::Party(party));
             }
-            (Digit1, true) => self.command_menu(StartSubMenu::Bulletins),
-            (KeyH, true) => self.command_menu(StartSubMenu::Harvest),
-            (KeyL, true) => self.map_tool(ToolMode::LootItem),
-            (KeyZ, false) => self.command_menu(StartSubMenu::Zone),
-            (KeyN, false) => self.map_tool(ToolMode::MineCustom),
-            (KeyL, false) => self.map_tool(ToolMode::BuildLadder),
-            (KeyK, false) => self.map_tool(ToolMode::Place),
-            (KeyF, false) if self.world.job_staff_stats(self.world.viewer, sh_sim::JobId::Farmer).0 > 0 => self.map_tool(ToolMode::Farm),
-            (KeyT, false) if self.world.job_staff_stats(self.world.viewer, sh_sim::JobId::Trapper).0 > 0 => self.map_tool(ToolMode::ZoneTrapping),
-            (KeyV, false) => self.ui_state.vision.cycle_buildings(),
-            (KeyX, false) => self.ui_state.vision.toggle_underground(None),
-            (Backslash, false) => self.ui_state.vision.toggle_slice(self.world.terrain.size_y()),
-            (KeyG | Home, false) => self.camera.reset(self.world.camp_center),
-            (Equal | NumpadAdd, _) => self.camera.zoom(1.0),
-            (Minus | NumpadSubtract, false) => self.camera.zoom(-1.0),
-            (BracketLeft | BracketRight, false) if self.tool == ToolMode::MineCustom => {
-                let step = if code == BracketLeft { -1 } else { 1 };
-                self.ui_state.mine_custom_depth =
-                    (self.ui_state.mine_custom_depth + step).clamp(1, 8);
+            Command::Panel(panel) => self.management_panel(panel),
+            Command::Map(mode) => {
+                let job = match mode {
+                    ToolMode::Farm => Some(sh_sim::JobId::Farmer),
+                    ToolMode::ZoneTrapping => Some(sh_sim::JobId::Trapper),
+                    ToolMode::ZonePasture => Some(sh_sim::JobId::Shepherd),
+                    ToolMode::Forage if self.world.resources.activities.gathering.is_none() => return,
+                    _ => None,
+                };
+                if !self.ui_state.dev_god_mode && job.is_some_and(|job| self.world.job_staff_stats(self.world.viewer, job).0 == 0) { return; }
+                self.map_tool(mode);
+            }
+            Command::Menu(menu) => self.command_menu(menu),
+            Command::Alert => self.toggle_town_alert(),
+            Command::Walk => self.enter_walk(),
+            Command::Speed(speed) => self.set_playback_speed(f32::from(speed)),
+            Command::BuildingView => self.ui_state.vision.cycle_buildings(),
+            Command::Underground => self.ui_state.vision.toggle_underground(None),
+            Command::Slice => self.ui_state.vision.toggle_slice(self.world.terrain.size_y()),
+            Command::Center => self.camera.reset(self.world.camp_center),
+            Command::Zoom(step) => self.camera.zoom(f32::from(step)),
+            Command::Height(up, fine) => {
+                if !fine && self.tool == ToolMode::MineCustom {
+                    let step = if up { 1 } else { -1 };
+                    self.ui_state.mine_custom_depth = (self.ui_state.mine_custom_depth + step).clamp(1, 8);
+                } else {
+                    self.ui_state.vision.change_height(up, fine, self.world.terrain.size_y());
+                }
                 self.audio.play_ui(SfxKind::UiSmallClick);
             }
-            (BracketLeft | BracketRight, false) => {
-                self.ui_state.vision.change_height(code == BracketRight,false,self.world.terrain.size_y());
-                self.audio.play_ui(SfxKind::UiSmallClick);
+            Command::Chat => {
+                if self.world.players.len() > 1 || self.host_server.is_some() || self.remote_client.is_some() {
+                    self.ui_state.show_chat_window = !self.ui_state.show_chat_window;
+                    self.audio.play_ui(SfxKind::UiClick);
+                }
             }
-            (Digit1, false) => self.set_playback_speed(0.0),
-            (Digit2, false) => self.set_playback_speed(1.0),
-            (Digit3, false) => self.set_playback_speed(2.0),
-            (Digit4, false) => self.set_playback_speed(4.0),
-            (Enter | NumpadEnter, false) if self.world.players.len() > 1 || self.host_server.is_some() || self.remote_client.is_some() => {
-                self.ui_state.show_chat_window = !self.ui_state.show_chat_window;
-                self.audio.play_ui(SfxKind::UiClick);
-            }
-            _ => {}
+            _ => unreachable!(),
         }
     }
 }
-
 //叠放的管理窗口按画面前后顺序响应 Esc，聊天框保留自己的输入焦点。
 fn close_front_window(ctx: &egui::Context, state: &mut UiState) -> bool {
     let top = ctx.memory(|m| m.layer_ids()
@@ -397,6 +426,7 @@ fn close_front_window(ctx: &egui::Context, state: &mut UiState) -> bool {
         ("stonehearth_team_workshop", &mut state.show_workshop_panel),
         ("stonehearth_citizens_manager", &mut state.show_citizens_panel),
         ("stonehearth_town_overview", &mut state.show_town_panel),
+        ("sh_compendium", &mut state.compendium.open),
         ("stonehearth_reembark", &mut state.crew_picker.open),
         ("stonehearth_furniture_catalog", &mut state.show_furniture_panel),
         ("sh_party_editor", &mut state.show_party_editor),

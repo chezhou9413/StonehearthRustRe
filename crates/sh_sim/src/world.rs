@@ -237,12 +237,11 @@ impl GameWorld {
         } else {
             cfg.town_name.clone()
         };
-        let kidx = cfg.kingdom as usize;
         let starting_gold = resources
             .vanilla
             .as_ref()
             .and_then(|v| {
-                let packs = &v.ecology.loadouts_by_kingdom[kidx];
+                let packs = v.loadouts(cfg.kingdom as u8, cfg.kingdom_profile);
                 packs
                     .iter()
                     .find(|p| p.key == cfg.loadout_key)
@@ -270,7 +269,8 @@ impl GameWorld {
             resources: resources.clone(),
             crops,
             kingdom: cfg.kingdom,
-            tutorial: crate::tutorial::IntroTutorial::new(cfg.kingdom),
+            tutorial: if cfg.kingdom_profile.is_some() { crate::tutorial::IntroTutorial::Inactive }
+                else { crate::tutorial::IntroTutorial::new(cfg.kingdom) },
             biome: cfg.biome,
             game_mode: cfg.game_mode,
             town_name: resolved_town,
@@ -430,8 +430,18 @@ impl GameWorld {
         world.is_camp_placed = false;
         world.paused = true;
         world.players[0].is_camp_placed = false;
+        //扩展派系的扩编居民也从同一名册生成，保留末尾老兵的顺序。
+        let mut roster = cfg.roster.clone();
+        if cfg.kingdom_profile.is_some() && cfg.colony_scale > roster.len() {
+            let mut party = cfg.clone();
+            let veterans = cfg.reembark_crew.as_ref().map_or(0, |crew| crew.citizens.len());
+            let at = roster.len() - veterans;
+            let count = cfg.colony_scale - roster.len();
+            roster.splice(at..at, (0..count).map(|_| party.roll_member_for_gender_vanilla(
+                JobId::Worker.label(), None, world.resources.vanilla.as_deref())));
+        }
         world.pending_embark = Some(PendingEmbarkData {
-            roster: cfg.roster.clone(),
+            roster,
             loadout: cfg.loadout,
             loadout_key: cfg.loadout_key.clone(),
             colony_scale: cfg.colony_scale,
@@ -714,7 +724,7 @@ impl GameWorld {
 
         for (spawned, &home_cell) in cells.iter().enumerate() {
             let id = self.alloc_entity_id();
-            let name = format!("{} #{}", lang::tr(FIRST_NAMES[spawned % FIRST_NAMES.len()]), spawned + 1);
+            let name = format!("{} {}", lang::tr(FIRST_NAMES[spawned % FIRST_NAMES.len()]), spawned + 1);
             let gender = if (spawned & 1) == 0 {
                 CitizenGender::Male
             } else {
@@ -1135,7 +1145,7 @@ impl GameWorld {
         self.farm_zones.push(FarmZone {
             owner,
             id: zone_id,
-            name: format!("{name} #{zone_num}"),
+            name: format!("{name} {zone_num}"),
             y,
             underground,
             layout,
@@ -1420,7 +1430,8 @@ impl GameWorld {
         removed.sync_occupancy(&mut self.terrain, &self.resources, false);
         if removed.water_device.stored > 0 { self.empty_pump(&mut removed); }
         if let Some(state) = &mut removed.planter && !state.stored.is_empty() {
-            self.drop_gathered_items(removed.owner, removed.cell, std::mem::take(&mut state.stored));
+            let cell = self.fixture_drop_cell(removed.cell);
+            self.drop_gathered_items(removed.owner, cell, std::mem::take(&mut state.stored));
         }
         //新下标生效后再剔除消失的取货点，避免释放相邻箱柜的容量。
         for ci in changed_sources {
@@ -1457,7 +1468,7 @@ impl GameWorld {
                 self.return_installation(furn_id, who);
             }
             let mut f = self.remove_furniture_raw(idx);
-            if matches!(f.delivery, crate::installation::Delivery::AwaitingReplacement | crate::installation::Delivery::AwaitingPlant(_)
+            if matches!(f.delivery, crate::installation::Delivery::Construct | crate::installation::Delivery::AwaitingReplacement | crate::installation::Delivery::AwaitingPlant(_)
                 | crate::installation::Delivery::Relocating(_) | crate::installation::Delivery::Carrying(_)) {
                 self.ledger.mark_dirty();
                 self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -1468,7 +1479,8 @@ impl GameWorld {
                 if f.storage.is_some() && let Some(cell) = self.delivery_cell(source) { f.cell = cell; }
                 self.cancel_installation(f.id, source);
             } else if let Some(id) = self.resources.find(&f.uri) {
-                let at = crate::scheduler::place_owned_resource(self, id, f.cell, None, Some(f.owner));
+                let cell = self.fixture_drop_cell(f.cell);
+                let at = crate::scheduler::place_owned_resource(self, id, cell, None, Some(f.owner));
                 let item = &mut self.dropped_items[at];
                 item.quality = f.quality;
                 item.maker = f.maker;

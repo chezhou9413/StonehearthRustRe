@@ -69,6 +69,11 @@ impl GameWorld {
         let c = &self.citizens[i];
         if c.carrying.is_some() || c.carrying_reserve.is_some() || !c.backpack.is_empty()
             || c.conversation.is_some() || c.buffs.has(BuffKind::Lightning) { return false; }
+        //进攻行军时跟紧队伍，抵达战斗站位后仍可就地施法。
+        if matches!(self.current_order(c).0, PartyOrder::Attack(_) | PartyOrder::Siege { .. })
+            && (!c.path.is_empty() || !matches!(c.task, CitizenTask::Fight { target: Some(_), .. })) {
+            return false;
+        }
         let available = match c.task {
             CitizenTask::Idle | CitizenTask::PatrolDuty { .. }
             | CitizenTask::AdmireFire { .. } | CitizenTask::HaulPickup { .. } => true,

@@ -14,17 +14,17 @@ An unofficial Rust reimplementation for Windows x64. Building requires no game d
 
 **[下载最新版安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [安装指南和可选模组](docs/Install-zh-CN.md) · [反馈问题](https://github.com/chezhou9413/StonehearthRustRe/issues)
 
-在发布页的「Assets」下选择以 `win64-Setup.exe` 结尾的 Windows x64 安装包。ACE 社区扩展、自定义地图和沼泽哥布林可按需下载，三个模组均为 0.1.1。请先更新游戏，再将所选 ZIP 解压到试玩版的 `mods` 目录。
+运行以 `win64-Setup.exe` 结尾的 Windows x64 安装包。想体验 ACE 社区扩展、自定义地图、萤火虫氏族和穗灯谷鼠族时，再将同版本的 `Mods-win64.zip` 整合包解压到 `StonehearthRustRe.exe` 所在目录。压缩包已包含 `mods` 文件夹。
 
 1. 准备 Windows x64 和本机安装的 Stonehearth，运行试玩版安装包。向导中先选择含有 `mods/stonehearth.smod` 的原版目录，再单独选择试玩版安装目录。
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 反馈问题时附上主菜单左下角的版本号、复现步骤和截图。出现闪退时，请在再次启动前保存安装目录里的 `logs/Player.log`。分享日志前先移除私人信息。性能问题可附上同一次采集的 `profile-*.json` 和 `profile-*.jsonl`。
 
-### 试玩版 0.1.12 · 联机与画面
+### 试玩版 0.1.13 · 城镇图鉴与储物箱链接
 
-联机时减少重复同步，客机在收到新位置后平滑追赶。玩家可以第一人称漫步、与居民互动，也可以在「设置 → 画面」选择渲染分辨率、锐化强度、高清阴影、体积雾、丁达尔光束和水面反射。
+按 Esc 从游戏菜单打开城镇图鉴，或使用默认快捷键 J。点击条目中的链接可查看相关材料和配方，再返回上一页。普通储物箱可以批量链接、同步筛选条件并汇总库存。快捷键可在设置中调整。
 
-本版使用存档格式 11 和联机协议 22。升级前请备份存档，0.1.7 的格式 10 存档需用对应旧版打开。
+本版使用存档格式 11 和联机协议 24。升级前请备份存档，0.1.7 的格式 10 存档需用对应旧版打开。
 
 ### 简体中文、英文和模组翻译
 
@@ -32,7 +32,7 @@ An unofficial Rust reimplementation for Windows x64. Building requires no game d
 
 模组可以自带词典，覆盖清单、物品、任务和原生 DLL 面板。制作语言包请参阅[翻译说明](locales/README.md)和[模组多语言指南](ModSDK/Localization.md)。
 
-联机时请让房主、客机和独立服务端使用同一批安装包、模组文件和加载顺序。三个模组的下载链接和启用步骤见[玩家安装指南](docs/Install-zh-CN.md)。
+联机时请让房主、客机和独立服务端使用同一批安装包、模组文件和加载顺序。整合包的安装和启用步骤见[玩家安装指南](docs/Install-zh-CN.md)。
 
 ### 大型城镇性能优化
 

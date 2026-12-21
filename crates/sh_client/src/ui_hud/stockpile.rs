@@ -1,6 +1,8 @@
 use sh_assets::i18n as lang;
 mod contents;
 mod filters;
+mod links;
+pub(crate) use links::StorageLinks;
 
 use super::skin;
 use crate::ui::{UiActions, UiState};
@@ -10,7 +12,7 @@ use egui::{Align2, Color32, Context, Rect, Sense, Ui, Vec2, pos2, vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{GameWorld, StockpileZone, building::PlacedFurniture, storage::ContainerStorage};
 
-//地面仓储和已建好的箱柜共用同一对页签。
+//地面仓储和已建好的箱柜共用过滤与库存页，普通箱柜还可管理链接。
 #[derive(Clone, Copy)]
 pub(super) enum Store<'a> {
     Zone(&'a StockpileZone),
@@ -40,9 +42,11 @@ impl<'a> Store<'a> {
 
     //箱柜按实体槽位计数，地面堆场额外排除被散货占用或不能站立的格子。
     fn capacity(self, world: &GameWorld) -> (usize, usize, usize, usize) {
-        let Self::Zone(zone) = self else {
-            let st = self.container().unwrap();
-            return (st.capacity, st.items.len() + st.installation_claims.len(), st.reserved_slots, st.free_slots());
+        let zone = match self {
+            Self::Zone(zone) => zone,
+            Self::Box(f, st) => return world.storage_members(f, st).fold((0, 0, 0, 0),
+                |(total, used, reserved, free), (_, s)| (total + s.capacity, used + s.used_slots(),
+                    reserved + s.reserved_slots, free + s.free_slots())),
         };
         let (mut total, mut used, mut reserved) = (0, 0, 0);
         let mut open = std::collections::HashSet::new();
@@ -85,17 +89,22 @@ fn selected_input(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     response.on_hover_text(text);
 }
 
-//筛选即时生效，绿勾只确认并关闭当前仓库。
+//筛选即时生效，链接页的多选名单在按绿勾后一起提交。
 fn confirm(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, check: Rect,
-           tutorial: bool, actions: &mut UiActions) {
+           tutorial: bool, links: &mut Option<StorageLinks>, actions: &mut UiActions) {
     skin::region(ui, check, |ui| {
         let ok = skin_button_variant(ui, tex, assets, "", check.size(), SkinButtonStyle::Green);
         skin::picture(ui, tex, assets, "stonehearth/ui/root/css/images/gui/ok_check.png", check.shrink2(vec2(12.0, 8.0)));
         if tutorial {
             crate::ui_tutorial::highlight(ui, check, lang::tr("ui.hud.click_greenlink_confirm"), lang::tr("ui.hud.select_type_item_allowed_stored"), 0.0);
         }
-        if ok.on_hover_text(lang::tr("ui.hud.confirm_close")).clicked() {
-            actions.clear_selection = true;
+        let hint = if links.is_some() { "ui.hud.storage_apply_links" } else { "ui.hud.confirm_close" };
+        if ok.on_hover_text(lang::tr(hint)).clicked() {
+            if let Some(edit) = links.take() {
+                actions.player_commands.push(sh_sim::PlayerCommand::LinkStorage {
+                    anchor: edit.anchor, members: edit.chosen.into_iter().collect(),
+                });
+            } else { actions.clear_selection = true; }
             actions.submenu_select = true;
         }
     });
@@ -105,6 +114,11 @@ fn confirm(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, check: Rec
 pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
                          state: &mut UiState, world: &GameWorld, player: u8, store: Store<'_>, actions: &mut UiActions) {
     let own = store.owner() == player;
+    let linkable = match store {
+        Store::Box(f, st) if world.linkable_cabinet(player, f) => Some((f, st)),
+        _ => None,
+    };
+    if linkable.is_none() { state.storage_links = None; }
     let single = store.container().is_some_and(|s| s.single_filter);
     let selected = store.container().and_then(|s| s.input_filter)
         .and_then(|i| assets.resources.vanilla.as_ref()?.materials.input_box_filter(i));
@@ -114,6 +128,8 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
     };
     if single && own {
         title.push_str(&format!("（{}）", selected.map_or(lang::tr("ui.hud.selection"), |cat| cat.display_name.as_str())));
+    } else if let Some((f, st)) = linkable && st.link_group.is_some() {
+        title.push_str(&lang::trf("ui.hud.storage_linked_count", &[format_args!("{}", world.storage_members(f, st).count())]));
     }
     let (_, _, dock) = crate::ui_menu::dock_geometry(ctx.screen_rect());
     let top = (ctx.available_rect().height() - 515.0 - 116.0 * dock).clamp(0.0, 200.0);
@@ -140,10 +156,18 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                             selected_input(ui, tex, assets, selected);
                         }
                         for (contents, label) in [(false, lang::tr("ui.hud.filter_conditions")), (true, lang::tr("ui.hud.inventory_2"))] {
-                            if skin_tab(ui, tex, assets, label, vec2(88.0, 41.0), state.stockpile_contents == contents).clicked() {
+                            let active = state.storage_links.is_none() && state.stockpile_contents == contents;
+                            if skin_tab(ui, tex, assets, label, vec2(88.0, 41.0), active).clicked() {
                                 state.stockpile_contents = contents;
+                                state.storage_links = None;
                                 actions.small_click = true;
                             }
+                        }
+                        if let Some((f, st)) = linkable
+                            && skin_tab(ui, tex, assets, lang::tr("ui.hud.storage_links"), vec2(80.0, 41.0),
+                                state.storage_links.is_some()).on_hover_text(lang::tr("ui.hud.storage_link_hint")).clicked() {
+                            state.storage_links.get_or_insert_with(|| StorageLinks::new(world, f, st));
+                            actions.small_click = true;
                         }
                     } else {
                         let is_shelf = store.container().is_some() && world.is_sale_shelf(store.id());
@@ -154,13 +178,15 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
             });
             let tutorial = own && matches!(store, Store::Zone(_))
                 && crate::ui_tutorial::step(world) == sh_sim::tutorial::IntroTutorial::ExplainCarpenter;
-            confirm(ui, tex, assets, check, tutorial, actions);
+            confirm(ui, tex, assets, check, tutorial, &mut state.storage_links, actions);
             let list = body.with_max_y(y - 6.0);
             skin::well(ui, tex, assets, list);
             skin::region(ui, list.shrink(10.0), |ui| {
                 //按仓库隔离筛选开关与搜索框编号，避免切换仓库后串用焦点或误改另一处。
                 ui.push_id(store.key(), |ui| {
-                    if !own || state.stockpile_contents {
+                    if let Some((f, st)) = linkable && let Some(edit) = &mut state.storage_links {
+                        if edit.draw(ui, tex, assets, world, f, st, actions) { state.storage_links = None; }
+                    } else if !own || state.stockpile_contents {
                         contents::draw(ui, tex, assets, world, store, player, actions);
                     } else {
                         filters::draw(ui, tex, assets, store, actions);
@@ -169,6 +195,7 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
             });
         });
     if !open {
+        state.storage_links = None;
         actions.clear_selection = true;
         actions.closed_menu = true;
     }

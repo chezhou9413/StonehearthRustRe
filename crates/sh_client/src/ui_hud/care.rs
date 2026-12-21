@@ -39,6 +39,19 @@ pub(crate) fn derived_states<'a>(world: &'a GameWorld, c: &'a Citizen)
         let label = lang::trf("ui.hud.social_consumption_normal", &[format_args!("{}", buff.label()), format_args!("{:.0}", rate * 100.0)]);
         states.push((super::status_icons::icon(buff, resources), label, 0.0));
     }
+    //职业被动与结算共用替换等级，换职后不再显示原职业的训练。
+    if c.golem.is_none() && let Some(job) = world.job_definition(c.owner, c.job) {
+        for perk in &job.perks {
+            if !perk.show_status || perk.level > c.job_level || perk.replaced_at.is_some_and(|lv| c.job_level >= lv) {
+                continue;
+            }
+            if let Some(icon) = perk.icon_path.as_deref() {
+                let name = if perk.name.is_empty() { &perk.id } else { &perk.name };
+                let label = if perk.description.is_empty() { name.clone() } else { format!("{name} · {}", perk.description) };
+                states.push((icon, label, 0.0));
+            }
+        }
+    }
     states
 }
 
@@ -288,7 +301,7 @@ pub(super) fn destination(world: &GameWorld, c: &Citizen, helper: Option<&Citize
     if shift && let Some(p) = injured() { return Some(p); }
     let fixture = |id: u32, bed: bool| {
         world.furniture.iter().find(|f| f.id == id && f.owner == c.owner && f.built && !f.should_restock
-            && if bed { f.is_bed } else { f.storage.is_some() })
+            && if bed { f.is_bed } else { !f.is_bed && f.storage.is_some() })
             .map(|f| (f.pos, Some(SelectedTarget::Furniture(f.id)),
                 if bed { lang::tr("ui.hud.click_position_bed") } else { lang::tr("ui.hud.click_view_storage_cabinet") }))
     };

@@ -79,6 +79,9 @@ pub fn draw_building_designer_hud(
             return None;
         }
         if state.build_confirmation.is_none() {
+            if shortcut == Some(BuildKey::Search) {
+                search::focus(ctx, state, drawer);
+            }
             expanded::draw(ctx, tex, assets, world, owner, state, tool, actions, drawer);
         }
         return None;

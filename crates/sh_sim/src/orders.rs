@@ -164,10 +164,14 @@ impl GameWorld {
             //小队集火时允许牧师完成当前治疗，强制行军和撤令仍可中断施法。
             return;
         }
-        if matches!(self.citizens[i].task, CitizenTask::Fight { .. } | CitizenTask::MoveTo | CitizenTask::Idle
+        if matches!(self.current_order(c).0, PartyOrder::Attack(_) | PartyOrder::Siege { .. })
+            && self.can_join_party(c) && !c.is_incapacitated() && !self.campaigns.titan.snared(c.id)
+            && !matches!(c.task, CitizenTask::Fight { .. } | CitizenTask::Teleport { .. } | CitizenTask::Panic { .. }) {
+            //收到进攻令就交还日常工作的预约和手中物品，避免在下一轮派工前又被分配任务。
+            self.begin_fighter_task(i, None);
+        } else if matches!(c.task, CitizenTask::Fight { .. } | CitizenTask::MoveTo | CitizenTask::Idle
             | CitizenTask::PatrolDuty { .. } | CitizenTask::ConsumeNeed(_) | CitizenTask::ClericCare { .. }) {
             crate::scheduler::interrupt_citizen_task(self, i, false);
-            self.citizens[i].idle_timer = 0.0;
         }
     }
 
@@ -226,7 +230,7 @@ impl GameWorld {
         if self.tick_count % 20 == 0 { self.refresh_patrols(); }
     }
 
-    //先到的队员可恢复自由工作，不用等其他人到齐。
+    //个人命令优先，其余队员按尚未完成的队令行动。
     pub fn current_order(&self, c: &Citizen) -> (PartyOrder, Option<u32>) {
         let town = self.town(c.owner);
         if let Some(a) = town.orders.personal.get(&c.id) { return (a.order, a.target); }
@@ -250,11 +254,11 @@ impl GameWorld {
         if c.party == party || (party.is_some() && !self.can_join_party(c)) { return; }
         let ordered = party.is_some_and(|p| self.town(owner).parties[p as usize].order != PartyOrder::None);
         let keep_personal = !ordered && (party.is_some() || c.job.is_combat()) && self.town(owner).orders.personal.contains_key(&id);
-        if !keep_personal { self.interrupt_order_task(i); }
         self.detach_party(i);
         if !keep_personal { self.finish_personal_order(i); }
         self.citizens[i].party = party;
         self.join_party_order(i);
+        if !keep_personal { self.interrupt_order_task(i); }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 

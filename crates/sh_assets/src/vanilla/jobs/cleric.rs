@@ -67,15 +67,13 @@ impl ClericBenefits {
     pub const NONE: Self = Self { healing: None, strength: None, compassion: 1.0 };
 
     //沿天赋引用读取光环和实际生效的增益，运行时不用再查物品标识。
-    pub(super) fn apply(&mut self, registry: &ModRegistry, vfs: &ModVfs, perk: &Value, training: &mut super::BattleBenefits) -> Result<()> {
-        let name = perk["buff_name"].as_str().ok_or_else(||
-            AssetError::Definition(lang::trf("assets.vanilla.pastoral_talent_missing_buff_name", &[format_args!("{}", perk["id"])])))?;
-        let doc = registry.load_merged_json(vfs, name)?;
+    pub(super) fn apply(&mut self, registry: &ModRegistry, vfs: &ModVfs, name: &str, doc: &Value,
+        chained: bool, training: &mut super::BattleBenefits) -> Result<()> {
         if let Some(factor) = parse_modifier(&doc["modifiers"], name, "compassion", "multiply")? {
             self.compassion = factor;
             return Ok(());
         }
-        if doc["script"] != "stonehearth:buff_scripts:aura" { return training.apply(registry, vfs, perk); }
+        if doc["script"] != "stonehearth:buff_scripts:aura" { return training.apply_stats(doc, name); }
         let info = &doc["script_info"];
         let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.pastor_halo_s_invalid", &[format_args!("{name}"), format_args!("{key}")]));
         let effect = info["aura_buff"].as_str().ok_or_else(|| invalid("aura_buff"))?;
@@ -88,7 +86,7 @@ impl ClericBenefits {
                 .ok_or_else(|| invalid("modifiers.muscle.add"))?;
             (&mut self.strength, add)
         };
-        *slot = Some(JobAura::read(name, info, effect, &buff, amount, perk["type"] == "apply_chained_buff")?);
+        *slot = Some(JobAura::read(name, info, effect, &buff, amount, chained)?);
         Ok(())
     }
 }

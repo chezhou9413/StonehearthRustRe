@@ -197,12 +197,14 @@ fn step_flow(world: &mut GameWorld) {
         let mut open_nbs: [(IVec3, u8); 4] = [(IVec3::ZERO, 0); 4];
         let mut open_cnt = 0usize;
         let mut total_m = u32::from(mass);
+        let mut higher_neighbor = false;
 
         for d in HORIZ {
             let nb = cell + d;
             if blocked(world, nb) { continue; }
             let nm = get_mass(world, nb);
-            if nm == 0 && mass < rules.wetting * 2 { continue; }
+            higher_neighbor |= nm > mass;
+            if nm == 0 && mass <= rules.wetting { continue; }
             if nm < mass {
                 open_nbs[open_cnt] = (nb, nm);
                 open_cnt += 1;
@@ -223,8 +225,9 @@ fn step_flow(world: &mut GameWorld) {
                     let edge = if blocked(world, nb - IVec3::Y) || get_mass(world, nb - IVec3::Y) > 0 {
                         rules.wetting
                     } else { rules.waterfall };
-                    if want == 0 || mass < rules.wetting * 2 { continue; }
-                    want.max(edge.min(mass - rules.wetting))
+                    //只要求新格达到润湿量，入口保留一份水量维持连通，余量由湖面补齐。
+                    if want == 0 || mass <= rules.wetting { continue; }
+                    want.max(edge.min(mass - 1))
                 } else { want };
                 if flow > 0 {
                     mass -= flow;
@@ -240,7 +243,8 @@ fn step_flow(world: &mut GameWorld) {
             }
         }
 
-        if blocked(world, cell + IVec3::Y) {
+        //相邻水位只差一份时局部分流已经停止，但远处湖面可能仍有余量。
+        if blocked(world, cell + IVec3::Y) || (higher_neighbor && get_mass(world, cell + IVec3::Y) == 0) {
             channels[count] = cell;
             count += 1;
         }

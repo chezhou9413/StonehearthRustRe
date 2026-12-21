@@ -9,8 +9,8 @@ use sh_mods::ModRuntime;
 use crate::ui::{SelectedTarget, StartSubMenu, ToolMode, UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{
-    SkinButtonStyle, WindowPosition, border_image, control_font, game_modal, paint_skin_row,
-    skin_button_variant, skin_icon_button, skin_section_bar, skin_tab,
+    SkinButtonStyle, border_image, control_font, fitted_modal, paint_skin_row,
+    skin_button_variant, skin_icon_button, skin_section_bar, skin_tab, window_content,
 };
 use crate::ui_hud::skin;
 
@@ -43,14 +43,20 @@ pub fn draw_mod_toasts(
     if state.open_submenu == Some(StartSubMenu::Bulletins) {
         return;
     }
+    let mut interact = |response: egui::Response| {
+        if response.secondary_clicked() {
+            actions.dismiss_toast = Some(toasts.len() - 1);
+        } else if response.clicked() {
+            state.toggle_command_menu(StartSubMenu::Bulletins, tool);
+            actions.opened_menu = true;
+        }
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(lang::tr("ui.bulletins.right_delete"));
+    };
     if let Some(rows) = notices {
         let icon = "stonehearth/ui/game/bulletin/bulletin_notification/images/info_icon.png";
         let response = rows.row(ctx, tex, assets, egui::Id::new("mod_notification"), icon,
             &lang::resolve_text(&toast.title), &lang::resolve_text(&toast.body), false, 1.0, 1.0);
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            state.toggle_command_menu(StartSubMenu::Bulletins, tool);
-            actions.opened_menu = true;
-        }
+        interact(response);
         return;
     }
     let screen = ctx.available_rect();
@@ -125,10 +131,7 @@ pub fn draw_mod_toasts(
                     Color32::WHITE,
                 );
             }
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                state.toggle_command_menu(StartSubMenu::Bulletins, tool);
-                actions.opened_menu = true;
-            }
+            interact(response);
         });
 }
 
@@ -152,17 +155,11 @@ pub fn draw_mods_panel(
         ui_state.mod_selected_ns = assets.mod_config.active_order.first().cloned();
     }
 
-    let mut open = true;
-    game_modal(
-        ctx,
-        tex,
-        assets,
-        "mods_panel",
-        &sh_assets::i18n::t("ui.mods.title"),
-        Vec2::new(1140.0, 710.0),
-        WindowPosition::Centered,
-        &mut open,
-        |ui, tex| {
+    //三栏与底部按钮在同一画布内缩放，窄窗口也保留诊断栏的阅读宽度。
+    let size = Vec2::new(1140.0, 710.0);
+    let mut closed = false;
+    let dismissed = fitted_modal(ctx, "mods_panel", size, |ui, _| {
+        closed = window_content(ui, tex, assets, &sh_assets::i18n::t("ui.mods.title"), size, true, |ui, tex| {
             let by_name: std::collections::HashMap<_, _> = discovered.iter()
                 .map(|m| (m.namespace.as_str(), m)).collect();
             let find_mod = |ns: &str| -> Option<&DiscoveredMod> { by_name.get(ns).copied() };
@@ -173,6 +170,18 @@ pub fn draw_mods_panel(
             } else {
                 validate_load_order(discovered, &draft.active_order)
             };
+            //每个待确认模组单列一条，勾选或停用后立即从诊断中移除。
+            let needs_trust = |ns: &String| find_mod(ns).is_some_and(|m| !m.is_core && (m.native.is_some() || m.source_patches));
+            let mut pending = 0;
+            for ns in &draft.active_order {
+                if needs_trust(ns) && !draft.trusted_native.contains(ns) {
+                    pending += 1;
+                    issues.push(sh_assets::mod_manager::ModIssue {
+                        severity: ModIssueSeverity::Error, mod_ns: ns.clone(),
+                        message: lang::trf("ui.mods.confirm_trust_native_dll_details", &[format_args!("{ns}")]),
+                    });
+                }
+            }
             if let Some(message) = &ui_state.mod_reload_error {
                 issues.push(sh_assets::mod_manager::ModIssue {
                     severity: ModIssueSeverity::Error, mod_ns: lang::tr("ui.mods.mod_manager").into(), message: message.clone(),
@@ -217,7 +226,9 @@ pub fn draw_mods_panel(
                     } else {
                         Color32::from_rgb(168, 236, 174)
                     };
-                    let summary = if ui_state.mod_reload_error.is_some() {
+                    let summary = if pending > 0 {
+                        lang::trf("ui.mods.pending_trust", &[format_args!("{pending}")])
+                    } else if ui_state.mod_reload_error.is_some() {
                         lang::tr("ui.mods.could_apply_changes_configuration_unchanged").to_string()
                     } else if ui_state.scanned_mods.is_some() || dirty {
                         lang::trf("ui.mods.draft_enabled_errors_warnings_save", &[format_args!("{}", draft.active_order.len()),
@@ -409,7 +420,7 @@ pub fn draw_mods_panel(
                             ui,
                             order_r,
                             Align2::LEFT_CENTER,
-                            &format!("#{}", idx + 1),
+                            &format!("{}", idx + 1),
                             14.0,
                             Color32::from_rgb(255, 204, 58),
                         );
@@ -522,7 +533,18 @@ pub fn draw_mods_panel(
                         let ink = Color32::from_rgb(46, 32, 18);
                         let ink_sub = Color32::from_rgb(92, 68, 42);
                         skin::region(ui, tab_body.shrink(12.0), |ui| {
-                            egui::ScrollArea::vertical().id_salt("mod_detail_parchment").show(ui, |ui| {
+                            //信任操作固定在卷轴上方，始终显示对应的命名空间和权限提示。
+                            if let Some(sel) = ui_state.mod_selected_ns.as_ref().filter(|ns| needs_trust(ns)) {
+                                ui.add(egui::Label::new(RichText::new(sel).strong().color(ink)).wrap());
+                                ui.add(egui::Label::new(RichText::new(lang::tr("ui.mods.native_code_same_permissions_game")).color(ink)).wrap());
+                                let mut trusted = draft.trusted_native.contains(sel);
+                                if ui.checkbox(&mut trusted, RichText::new(lang::tr("ui.mods.trust_native_code_mod")).color(ink)).changed() {
+                                    if trusted { draft.trusted_native.push(sel.clone()); }
+                                    else { draft.trusted_native.retain(|s| s != sel); }
+                                }
+                                ui.separator();
+                            }
+                            egui::ScrollArea::vertical().id_salt(("mod_detail_parchment", &ui_state.mod_selected_ns)).show(ui, |ui| {
                                 if let Some(sel) = ui_state.mod_selected_ns.as_deref().and_then(find_mod) {
                                     ui.label(RichText::new(lang::label(&sel.display_name)).font(control_font(20.0)).color(Color32::from_rgb(110, 44, 18)));
                                     let fmt = match (sel.is_core, sel.is_smod) {
@@ -561,14 +583,6 @@ pub fn draw_mods_panel(
                                             _ => lang::tr("ui.mods.save_load_order_then_compile").to_owned(),
                                         };
                                         ui.label(RichText::new(status).strong().color(ink));
-                                    }
-                                    if !sel.is_core && (sel.native.is_some() || sel.source_patches) {
-                                            ui.label(RichText::new(lang::tr("ui.mods.native_code_same_permissions_game")).color(ink));
-                                        let mut trusted = draft.trusted_native.contains(&sel.namespace);
-                                        if ui.checkbox(&mut trusted, RichText::new(lang::tr("ui.mods.trust_native_code_mod")).color(ink)).changed() {
-                                            draft.trusted_native.retain(|s| s != &sel.namespace);
-                                            if trusted { draft.trusted_native.push(sel.namespace.clone()); }
-                                        }
                                     }
                                     if !sel.dependencies.is_empty() {
                                         ui.add_space(6.0);
@@ -616,7 +630,13 @@ pub fn draw_mods_panel(
                     }
                     1 => {
                         skin::region(ui, tab_body.shrink(4.0), |ui| {
-                            egui::ScrollArea::vertical().id_salt("mod_diag_scroll").show(ui, |ui| {
+                            if !issues.is_empty() && skin_button_variant(ui, tex, assets, lang::tr("ui.mods.copy_diagnostics"),
+                                Vec2::new(172.0, 34.0), SkinButtonStyle::Metal).clicked() {
+                                ctx.copy_text(issues.iter().map(|i| format!("[{}] {}", i.mod_ns, i.message))
+                                    .collect::<Vec<_>>().join("\n"));
+                                actions.small_click = true;
+                            }
+                            egui::ScrollArea::vertical().id_salt("mod_diag_scroll").auto_shrink([false, false]).show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 4.0;
                                 if issues.is_empty() {
                                     ui.horizontal(|ui| {
@@ -645,15 +665,24 @@ pub fn draw_mods_panel(
                                             .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(28, 22, 16)))
                                             .inner_margin(egui::Margin::same(6))
                                             .show(ui, |ui| {
-                                                ui.horizontal(|ui| {
+                                                ui.horizontal_top(|ui| {
                                                     let (ir, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
                                                     if let Some(ic) = tex.get_or_load_icon(ctx, assets, if is_err { ICON_ERR } else { ICON_WARN }) {
                                                         skin::icon(ui, &ic, ir, Color32::WHITE);
                                                     }
-                                                    ui.colored_label(
-                                                        if is_err { Color32::from_rgb(255, 142, 134) } else { Color32::from_rgb(255, 224, 118) },
-                                                        &iss.message,
-                                                    );
+                                                    let color = if is_err { Color32::from_rgb(255, 142, 134) } else { Color32::from_rgb(255, 224, 118) };
+                                                    //长路径、命名空间和多行错误都按图标右侧的实际宽度排版。
+                                                    let mut job = egui::text::LayoutJob::simple(
+                                                        format!("[{}]\n{}", iss.mod_ns, iss.message),
+                                                        egui::TextStyle::Body.resolve(ui.style()), color, ui.available_width());
+                                                    job.wrap.break_anywhere = true;
+                                                    let label = egui::Label::new(ui.painter().layout_job(job));
+                                                    if find_mod(&iss.mod_ns).is_some() {
+                                                        if ui.add(label.sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                                            ui_state.mod_selected_ns = Some(iss.mod_ns.clone());
+                                                            ui_state.mod_detail_tab = 0;
+                                                        }
+                                                    } else { ui.add(label); }
                                                 });
                                             });
                                     }
@@ -746,8 +775,10 @@ pub fn draw_mods_panel(
                 {
                     let (sorted, warns) = auto_sort_active_order(discovered, &draft.active_order);
                     draft.active_order = sorted;
-                    for w in warns {
-                        log::warn!("{w}");
+                    for w in &warns { log::warn!("{w}"); }
+                    if !warns.is_empty() {
+                        ui_state.mod_reload_error = Some(warns.join("\n"));
+                        ui_state.mod_detail_tab = 1;
                     }
                     actions.small_click = true;
                 }
@@ -782,12 +813,12 @@ pub fn draw_mods_panel(
                     if skin_button_variant(ui, tex, assets, apply_lbl, Vec2::new(186.0, 38.0), style).clicked() {
                         let (sorted, issues) = auto_sort_active_order(discovered, &draft.active_order);
                         if !issues.is_empty() {
-                            ui_state.mod_reload_error = Some(issues.join(lang::tr("ui.common.clause_separator")));
-                        } else if let Some(ns) = sorted.iter().find(|ns| find_mod(ns).is_some_and(|m| !m.is_core && m.native.is_some())
-                            && !draft.trusted_native.contains(ns)) {
+                            ui_state.mod_reload_error = Some(issues.join("\n"));
+                            ui_state.mod_detail_tab = 1;
+                        } else if let Some(ns) = sorted.iter().find(|ns| needs_trust(ns) && !draft.trusted_native.contains(ns)) {
                             ui_state.mod_selected_ns = Some(ns.clone());
                             ui_state.mod_detail_tab = 0;
-                            ui_state.mod_reload_error = Some(lang::trf("ui.mods.confirm_trust_native_dll_details", &[format_args!("{ns}")]));
+                            ui_state.mod_reload_error = None;
                         } else {
                             draft.active_order = sorted;
                             actions.reload_mods = Some(draft.clone());
@@ -796,10 +827,10 @@ pub fn draw_mods_panel(
                     }
                 });
             });
-        },
-    );
+        });
+    });
 
-    if !open {
+    if closed || dismissed {
         ui_state.show_mods_panel = false;
         ui_state.mod_draft_config = None;
         ui_state.mod_reload_error = None;
@@ -926,7 +957,8 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
             }
             _ => continue,
         };
-        if !d.subject.is_empty() && d.subject != subject { continue; }
+        //同一居民面板可绑定多个职业，先匹配再创建窗口，避免留下空标题栏。
+        if !d.subject.is_empty() && !d.subject.split('|').any(|key| key == subject) { continue; }
         let mut open = true;
         let mut window = egui::Window::new(lang::label(&d.label)).id(egui::Id::new(("mod_window", &d.id)))
             .vscroll(true).default_width(360.0).max_size(ctx.screen_rect().size() * 0.9);

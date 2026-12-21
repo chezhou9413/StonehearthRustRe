@@ -41,6 +41,11 @@ pub(crate) struct Notifications {
 }
 
 impl Notifications {
+    //服务器拒绝选择后会恢复未读标记，允许原来信重新进入通知队列。
+    pub(super) fn waiting_for_reply(&self, b: &BulletinItem, owner: u8) -> bool {
+        b.visible_for(owner) && !b.choices.is_empty() && (!b.unshown_for(owner) || self.pending.contains(&b.id))
+    }
+
     //只确认本人的横幅展示，保留公告正文。切回完整通知时不会补弹积压的消息。
     pub(crate) fn silence_routine(&mut self, world: &GameWorld, owner: u8, actions: &mut UiActions) {
         for b in &world.bulletins {
@@ -165,6 +170,25 @@ pub(super) fn is_bulletin_active(state: &UiState, world: &GameWorld, b: &Bulleti
 }
 
 impl UiState {
+    //普通通知由服务端按玩家移除。仍需处理的任务只收起横幅，保留答复入口。
+    fn dismiss_bulletin(&mut self, b: &BulletinItem, owner: u8, actions: &mut UiActions) {
+        self.notifications.hide(b.id);
+        if b.close_on_handle() {
+            if b.unshown_for(owner) && !self.notifications.pending.contains(&b.id) {
+                self.notifications.pending.push(b.id);
+            }
+            actions.player_commands.push(PlayerCommand::HandleBulletin { bulletin_id: b.id });
+            if self.active_bulletin_id == Some(b.id) {
+                self.active_bulletin_id = None;
+                self.story_reveal = None;
+            }
+        } else {
+            self.notifications.mark_shown(b, owner, actions);
+        }
+        actions.clicked_ui = true;
+        actions.extra_sfx.push(SfxKind::BulletinPageUp);
+    }
+
     //查看另一封信时暂时隐藏商店，返回商店无需再次开店或交付物品。
     pub(super) fn reading_bulletin(&self) -> bool {
         self.active_bulletin_id.is_some() || self.active_quest_id.is_some() || self.show_city_tier_dialog
@@ -280,13 +304,14 @@ pub(super) fn draw_notifications(
         };
         hover_sound(&response, actions);
         if response.secondary_clicked() {
-            state.notifications.hide(b.id);
-            actions.clicked_ui = true;
-            actions.extra_sfx.push(SfxKind::BulletinPageUp);
+            state.dismiss_bulletin(b, owner, actions);
         } else if response.clicked() {
             actions.clicked_ui = true;
             state.open_bulletin(b, world, owner, actions);
         }
+        response.on_hover_text(lang::tr(if b.close_on_handle() {
+            "ui.bulletins.right_delete"
+        } else { "ui.bulletins.right_hide" }));
     }
 }
 

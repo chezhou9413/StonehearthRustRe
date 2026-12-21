@@ -119,6 +119,11 @@ impl ModRuntime {
     //只读展示当前通知，不逐帧复制文本。
     pub fn toasts_snapshot(&self) -> &[ModToast] { &self.toasts }
 
+    //同一帧内按通知列表中的位置移除，重名提示互不影响。
+    pub fn dismiss_toast(&mut self, index: usize) {
+        self.toasts.remove(index);
+    }
+
     //游戏暂停期间界面通知仍自然消退。
     pub fn update_toasts(&mut self, dt: f32) {
         self.toasts.retain_mut(|t| { t.remaining_secs -= dt; t.remaining_secs > 0.0 });

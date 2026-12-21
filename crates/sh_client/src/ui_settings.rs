@@ -76,6 +76,7 @@ pub fn draw_settings_window(
                                         }
                                     }
                                 });
+                                checkbox(ui, tex, assets, lang::tr("ui.settings.citizen_paths"), &mut draft.show_citizen_paths);
                                 ui.label(lang::tr("ui.settings.always_show_zone_borders"));
                                 for (label, enabled) in [
                                     (lang::tr("ui.settings.mining_zones"), &mut draft.zone_visibility.mining),
@@ -92,6 +93,8 @@ pub fn draw_settings_window(
                                     (&mut draft.master_volume, lang::tr("ui.settings.master_volume")),
                                     (&mut draft.music_volume, lang::tr("ui.settings.music")),
                                     (&mut draft.sfx_volume, lang::tr("ui.settings.sound_effects")),
+                                    (&mut draft.ui_volume, lang::tr("ui.settings.ui_volume")),
+                                    (&mut draft.world_volume, lang::tr("ui.settings.world_volume")),
                                 ] {
                                     preview |= slider(ui, label, value, 0.0..=1.0, 0.01, |v| {
                                         format!("{:.0}%", v * 100.0)
@@ -212,29 +215,6 @@ pub fn draw_settings_window(
                                     slider(ui, label, value, 0.4..=2.2, 0.1, |v| format!("{v:.1}×"));
                                 }
                                 controls::draw(ui, tex, assets, &mut draft, state, actions);
-                                egui::Grid::new("map_bindings").spacing(vec2(30.0, 8.0)).show(ui, |ui| {
-                                    for (label, key) in [
-                                        (lang::tr("ui.settings.pan"), lang::tr("ui.settings.w_s_d_arrow_keys")),
-                                        (lang::tr("ui.settings.rotate"), lang::tr("ui.settings.hold_right_mouse_button_q")),
-                                        (lang::tr("ui.settings.custom_mining"), "N"),
-                                        (lang::tr("ui.settings.adjust_mining_width"), lang::tr("ui.settings.shift_wheel")),
-                                        (lang::tr("ui.settings.adjust_mining_depth"), lang::tr("ui.settings.alt_wheel")),
-                                        (lang::tr("ui.settings.mark_zone"), "Z"),
-                                        (lang::tr("ui.settings.remove_mining_zone"), lang::tr("ui.settings.ctrl_drag")),
-                                        (lang::tr("ui.settings.toggle_building_view"), "V"),
-                                        (lang::tr("ui.settings.toggle_underground_view"), "X"),
-                                        (lang::tr("ui.settings.toggle_slice_view"), "\\"),
-                                        (lang::tr("ui.settings.adjust_slice_height"), lang::tr("ui.settings.blocks_ctrl_block")),
-                                        (lang::tr("ui.settings.view_log"), "F11"),
-                                        (lang::tr("ui.settings.profiler"), "Ctrl+F11"),
-                                        (lang::tr("ui.settings.developer_mode_label"), "F12"),
-                                        (lang::tr("ui.settings.select_exit_current_tool"), lang::tr("ui.settings.right_click_esc")),
-                                    ] {
-                                        ui.label(label);
-                                        ui.label(key);
-                                        ui.end_row();
-                                    }
-                                });
                             }
                         }
                     });
@@ -306,18 +286,19 @@ pub fn draw_settings_window(
     actions.closed_menu = true;
 }
 
-//系统菜单沿用 300 像素窗口与继续按钮下方的额外间距。
+//落营后可从系统菜单翻阅本城图鉴，关书时回到同一层菜单。
 pub fn draw_esc_menu(
     ctx: &Context,
     tex: &mut UiTextures,
     assets: &AssetDatabase,
     state: &mut UiState,
+    in_town: bool,
     actions: &mut UiActions,
 ) {
     if !state.show_esc_menu || state.show_settings_panel || state.quit_request.is_some() {
         return;
     }
-    let size = vec2(300.0, 476.0).min(ctx.screen_rect().size());
+    let size = vec2(300.0, if in_town { 543.0 } else { 476.0 }).min(ctx.screen_rect().size());
     let response = egui::Modal::new("system_menu".into())
         .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
@@ -333,6 +314,10 @@ pub fn draw_esc_menu(
                     if skin_button(ui, tex, assets, &t("ui.esc.save_load"), size, false).clicked() {
                         state.show_esc_menu = false;
                         state.show_save_panel = true;
+                        actions.opened_menu = true;
+                    }
+                    if in_town && skin_button(ui, tex, assets, lang::tr("ui.compendium.title"), size, false).clicked() {
+                        state.compendium.open = true;
                         actions.opened_menu = true;
                     }
                     if skin_button(ui, tex, assets, &t("ui.esc.settings"), size, false).clicked() {

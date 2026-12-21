@@ -9,8 +9,29 @@ use crate::world::GameWorld;
 const LOVES_JOB: &str = "stonehearth:thoughts:traits:loves_their_job";
 const FRUITFUL: &str = "stonehearth:thoughts:traits:fruitful_labors";
 const IDLE: &str = "stonehearth:thoughts:traits:idle_hands";
+const EMPATHY: &str = "stonehearth:thoughts:traits:empathetic:";
 
 impl Citizen {
+    //普通伴宠与定义指定的伴宠共用同一份认主关系。
+    pub fn has_companion_trait(&self) -> bool {
+        self.trait_effects.companion.is_some() || self.has_trait_uri(crate::TraitId::AnimalCompanion.uri())
+    }
+
+    //按标识同时清理内置和扩展特性，结束依赖该性格维持的想法。
+    pub(crate) fn remove_trait(&mut self, uri: &str) {
+        self.traits.retain(|t| t.uri() != uri);
+        self.extra_traits.retain(|t| t != uri);
+        match uri {
+            "stonehearth:traits:heart_of_a_crafter" => self.thoughts.retain(|t| !matches!(t.key.as_str(), IDLE | FRUITFUL)),
+            "stonehearth:traits:empathetic" => self.thoughts.retain(|t| !t.key.starts_with(EMPATHY)),
+            "stonehearth:traits:loner" => self.thoughts.retain(|t| !matches!(t.key.as_str(),
+                "stonehearth:thoughts:traits:alone_with_thoughts" | "stonehearth:thoughts:traits:annoyed_with_others")),
+            "stonehearth:traits:gregarious" => self.thoughts.retain(|t| !matches!(t.key.as_str(),
+                "stonehearth:thoughts:traits:enjoys_company" | "stonehearth:thoughts:traits:lonely")),
+            _ => {}
+        }
+    }
+
     //重新载入定义或居民返回城镇时，按现有特质重算，无需重新抽取属性。
     pub(crate) fn refresh_trait_effects(&mut self, resources: &sh_assets::defs::ResourceCatalog) {
         self.trait_effects = crate::entity::TraitEffects::collect(resources, &self.traits, &self.extra_traits);
@@ -74,7 +95,6 @@ pub(crate) fn protected(c: &mut Citizen, catalog: Option<&Catalog>) {
 
 //共情比较的是本城居民心情分档的中位数。
 pub(super) fn empathy(citizens: &mut [Citizen], resources: &sh_assets::defs::ResourceCatalog, catalog: Option<&Catalog>) {
-    const PREFIX: &str = "stonehearth:thoughts:traits:empathetic:";
     if !citizens.iter().any(|c| c.has_trait_uri("stonehearth:traits:empathetic")) { return; }
     let mut towns = std::collections::BTreeMap::<u8, Vec<u8>>::new();
     for c in citizens.iter() {
@@ -91,7 +111,7 @@ pub(super) fn empathy(citizens: &mut [Citizen], resources: &sh_assets::defs::Res
             ("stonehearth:thoughts:traits:empathetic:everyone_worse_off", lang::tr("sim.world_gameplay.people_worse_than_me"), -3)
         };
         let predicted = (c.mood_at(c.morale_target + delta as f32, resources) as u8 + 1) as f32;
-        c.thoughts.retain(|t| !t.key.starts_with(PREFIX));
+        c.thoughts.retain(|t| !t.key.starts_with(EMPATHY));
         if score != median && predicted != median {
             add_vanilla_thought(c, catalog, key, label, delta, f32::MAX);
         }

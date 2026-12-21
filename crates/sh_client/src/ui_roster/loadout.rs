@@ -15,22 +15,22 @@ use crate::ui_shell_kit::{
 
 const GOLD: Color32 = Color32::from_rgb(255, 192, 0);
 const INK: Color32 = Color32::from_rgb(36, 28, 16);
-const COLUMN: f32 = 85.0;
-const LINE: f32 = 108.0;
+const LINE: f32 = 112.0;
 
 //两页共用原包的物品顺序，金币沿用自己的数量和图标。
 fn contents(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, pack: &LoadoutPackDef,
     area: Rect, columns: usize, centered: bool) {
     let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+    let stride = area.width() / columns as f32;
     for (line, entries) in pack.items.chunks(columns).enumerate() {
-        let width = COLUMN * entries.len() as f32;
+        let width = stride * entries.len() as f32;
         let pad = if centered { (area.width() - width) * 0.5 } else { 0.0 };
         let start = area.left_top() + vec2(pad, line as f32 * LINE);
         for (column, entry) in entries.iter().enumerate() {
-            let at = start + vec2(column as f32 * COLUMN, 0.0);
-            let bounds = Rect::from_min_size(at, vec2(COLUMN, LINE));
+            let at = start + vec2(column as f32 * stride, 0.0);
+            let bounds = Rect::from_min_size(at, vec2(stride, LINE));
             if !ui.is_rect_visible(bounds) { continue; }
-            let rect = Rect::from_min_size(at + vec2((COLUMN - 60.0) * 0.5, 0.0), Vec2::splat(60.0));
+            let rect = Rect::from_min_size(at + vec2((stride - 60.0) * 0.5, 0.0), Vec2::splat(60.0));
             painter.rect_filled(rect, 0.0, Color32::from_rgb(117, 108, 84));
             if let Some(path) = &entry.icon_path && let Some(icon) = tex.get_or_load_icon(ui.ctx(), assets, path) {
                 paint_icon_contain(&painter, rect, &icon, Color32::WHITE);
@@ -38,11 +38,14 @@ fn contents(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, pack: &Lo
             let amount = if entry.gold > 0 { entry.gold as usize } else { entry.amount };
             paint_outlined_text(&painter, rect.right_bottom() + vec2(-6.0, 8.0), Align2::RIGHT_BOTTOM,
                 &amount.to_string(), control_font(20.0), Color32::WHITE, 1.5);
-            let mut job = egui::text::LayoutJob::simple(entry.display_name.clone(), control_font(16.0), INK, COLUMN - 4.0);
+            let longest = entry.display_name.split_whitespace().map(|word|
+                painter.layout_no_wrap(word.to_owned(), control_font(16.0), INK).size().x).fold(1.0, f32::max);
+            let size = (16.0 * (stride - 6.0) / longest).clamp(12.0, 16.0);
+            let mut job = egui::text::LayoutJob::simple(entry.display_name.clone(), control_font(size), INK, stride - 4.0);
             job.halign = egui::Align::Center;
             job.wrap.max_rows = 2;
             let text = painter.layout_job(job);
-            painter.galley(at + vec2(COLUMN * 0.5, 68.0), text, INK);
+            painter.galley(at + vec2(stride * 0.5, 68.0), text, INK);
             if centered {
                 ui.interact(bounds, ui.id().with((line, column)), Sense::hover()).on_hover_text(&entry.display_name);
             }
@@ -55,7 +58,7 @@ fn list(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, packs: &[Load
     embark: &mut EmbarkConfig, actions: &mut UiActions) {
     ui.spacing_mut().item_spacing.y = 0.0;
     for pack in packs {
-        let h = 125.0 + LINE * (pack.items.len().div_ceil(10).saturating_sub(1)) as f32;
+        let h = 18.0 + LINE * pack.items.len().div_ceil(9) as f32;
         let (_, slot) = ui.allocate_space(vec2(940.0, h + 15.0));
         if !ui.is_rect_visible(slot) { continue; }
         let row = Rect::from_min_size(slot.min + vec2(20.0, 15.0), vec2(920.0, h));
@@ -72,26 +75,31 @@ fn list(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, packs: &[Load
         paint_outlined_text(painter, row.min + vec2(30.0, 0.0), Align2::LEFT_CENTER,
             &pack.display_name, control_font(23.0), GOLD, 1.5);
         let area = Rect::from_min_max(row.min + vec2(20.0, 16.0), row.max);
-        contents(ui, tex, assets, pack, area, 10, false);
+        contents(ui, tex, assets, pack, area, 9, false);
     }
     ui.add_space(6.0);
 }
 
 //右页居中显示选中包。王国随行信物和基础材料另列在印章提示中。
 fn details(ui: &mut Ui, stage: &Stage1080, tex: &mut UiTextures, assets: &AssetDatabase,
-    index: usize, pack: &LoadoutPackDef) {
+    embark: &EmbarkConfig, pack: &LoadoutPackDef) {
     let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
     if let Some(path) = &pack.splash_image && let Some(image) = tex.get_or_load_icon(ui.ctx(), assets, path) {
-        ui.painter().image(image.id(), stage.rect(1180.0, 290.0, 655.0, 360.0), uv, Color32::WHITE);
+        paint_icon_contain(ui.painter(), stage.rect(1180.0, 286.0, 655.0, 322.0), &image, Color32::WHITE);
     }
     if let Some(path) = &pack.seal_image && let Some(seal) = tex.get_or_load_icon(ui.ctx(), assets, path) {
         let rect = Rect::from_min_size(stage.pos(1180.0, 120.0), seal.size_vec2());
         ui.painter().image(seal.id(), rect, uv, Color32::WHITE);
-        let kingdom = &assets.vanilla.ecology.kingdoms[index];
-        let mut gifts = lang::trf("ui.roster.supplies_n", &[format_args!("{}", kingdom.display_name),
-            format_args!("{}", kingdom.starting_talisman_name)]);
-        let count = assets.vanilla.embark.starting_resource_count;
-        if count > 0 { gifts.push_str(&format!("\n{} × {count}", kingdom.starting_resource_name)); }
+        let gifts = if embark.profile(&assets.vanilla).is_some_and(|p| p.loadouts.is_some()) {
+            embark.kingdom_name(&assets.vanilla).to_owned()
+        } else {
+            let kingdom = &assets.vanilla.ecology.kingdoms[embark.kingdom as usize];
+            let mut gifts = lang::trf("ui.roster.supplies_n", &[format_args!("{}", kingdom.display_name),
+                format_args!("{}", kingdom.starting_talisman_name)]);
+            let count = assets.vanilla.embark.starting_resource_count;
+            if count > 0 { gifts.push_str(&format!("\n{} × {count}", kingdom.starting_resource_name)); }
+            gifts
+        };
         ui.interact(rect, ui.id().with("camp_supplies"), Sense::hover()).on_hover_text(gifts);
     }
     let title = stage.rect(1340.0, 130.0, 470.0, 40.0);
@@ -102,9 +110,9 @@ fn details(ui: &mut Ui, stage: &Stage1080, tex: &mut UiTextures, assets: &AssetD
         ui.label(RichText::new(&pack.description).size(16.0).color(INK));
     });
     ui.push_id(&pack.key, |ui| {
-        let area = stage.rect(1200.0, 705.0, 610.0, 150.0);
-        if pack.items.len() <= 7 {
-            contents(ui, tex, assets, pack, area, 7, true);
+        let area = stage.rect(1200.0, 620.0, 610.0, 232.0);
+        if pack.items.len() <= 12 {
+            contents(ui, tex, assets, pack, area, 6, true);
         } else {
             sh_scrolling_child(ui, area, |ui| {
                 let h = LINE * pack.items.len().div_ceil(6) as f32;
@@ -134,16 +142,15 @@ pub fn draw_loadout_screen(ctx: &Context, tex: &mut UiTextures, assets: &AssetDa
             state.quit_request = Some(crate::ui_settings::QuitTarget::Menu);
             actions.small_click = true;
         }
-        let index = embark.kingdom as usize;
-        let packs = &assets.vanilla.ecology.loadouts_by_kingdom[index];
+        let packs = assets.vanilla.loadouts(embark.kingdom as u8, embark.kingdom_profile);
         if !packs.iter().any(|p| p.key == embark.loadout_key) { embark.set_loadout(&packs[0].key); }
-        ui.push_id(index, |ui| {
+        ui.push_id(embark.kingdom_slot(), |ui| {
             sh_scrolling_child(ui, stage.rect(90.0, 188.0, 980.0, 720.0), |ui| {
                 list(ui, tex, assets, packs, embark, actions);
             });
         });
         let selected = packs.iter().find(|p| p.key == embark.loadout_key).unwrap();
-        details(ui, &stage, tex, assets, index, selected);
+        details(ui, &stage, tex, assets, embark, selected);
         if let Some(coins) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/shell/loadout_screen/images/coins.png") {
             let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
             ui.painter().image(coins.id(), stage.rect(10.0, 803.0, 281.0, 228.0), uv, Color32::WHITE);

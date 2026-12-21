@@ -35,7 +35,7 @@ impl TerrainPreviews {
             let cells: HashSet<_> = shape.cells().map(|p| TerrainShape::turn(p, angle)).collect();
             let mut shell = MapMarks::default();
             shell.voxel_shell(shape.cells().map(|p| TerrainShape::turn(p, angle)),
-                |p| cells.contains(&p), paint, None, 0.006);
+                |p| cells.contains(&p), paint, None);
             shell.visible
         });
         let offset = cell.as_vec3();

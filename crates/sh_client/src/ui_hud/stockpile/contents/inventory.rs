@@ -40,34 +40,29 @@ pub(super) fn inventory(world: &GameWorld, store: Store<'_>) -> BTreeMap<StockKe
             }
         }
         Store::Box(f, st) => {
-            for it in &st.items {
-                let kind = it.resource_id();
-                let row = rows.entry((kind, it.quality, it.maker, it.build_voxels)).or_default();
-                row.total += u32::from(it.stacks_left);
-                if it.build_voxels > 0 {
-                    row.box_fragment = true;
-                } else {
-                    row.food.record(world, kind, it.food, it.stacks_left);
-                    row.unusable_food += non_intact_units(world, kind, it.food, it.stacks_left);
+            for (_, storage) in world.storage_members(f, st) {
+                let items = storage.items.iter().map(|it| (it, false))
+                    .chain(storage.installation_claims.iter().map(|(_, it)| (it, true)));
+                for (it, reserved) in items {
+                    let kind = it.resource_id();
+                    let row = rows.entry((kind, it.quality, it.maker, it.build_voxels)).or_default();
+                    let count = u32::from(it.stacks_left);
+                    row.total += count;
+                    if reserved { row.occupied += count; }
+                    if it.build_voxels > 0 {
+                        row.box_fragment = true;
+                    } else {
+                        row.food.record(world, kind, it.food, it.stacks_left);
+                        if !reserved { row.unusable_food += non_intact_units(world, kind, it.food, it.stacks_left); }
+                    }
                 }
             }
-            for (_, it) in &st.installation_claims {
-                let kind = it.resource_id();
-                let row = rows.entry((kind, it.quality, it.maker, it.build_voxels)).or_default();
-                let count = u32::from(it.stacks_left);
-                row.total += count;
-                row.occupied += count;
-                if it.build_voxels > 0 {
-                    row.box_fragment = true;
-                } else {
-                    row.food.record(world, kind, it.food, it.stacks_left);
-                }
-            }
-            for (index, units) in world.available_container_units(f.owner, f.id) {
-                let it = st.items[index];
+            for (source, it, units) in world.available_storage_units(f.owner, f.id, st.link_group) {
                 if let Some(row) = rows.get_mut(&(it.resource_id(), it.quality, it.maker, 0)) {
                     row.free += units;
-                    row.source = Some(ItemSource::Container(f.id, it.quality, it.maker));
+                    if row.source.is_none() || source == f.id {
+                        row.source = Some(ItemSource::Container(source, it.quality, it.maker));
+                    }
                 }
             }
             for (&(_, _, _, voxels), row) in &mut rows {

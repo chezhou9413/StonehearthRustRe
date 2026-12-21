@@ -3,7 +3,7 @@ use super::{UiState, WorkshopPage};
 use sh_sim::{CraftOrder, CraftOrderMode, JobId, ResolvedRecipe};
 
 //找不到现成来源时，按本城种子和职业进度提示最容易种出的原料。
-pub(super) fn locate_ingredient(world: &sh_sim::GameWorld, owner: u8, choices: &[sh_sim::ResourceId])
+pub(crate) fn locate_ingredient(world: &sh_sim::GameWorld, owner: u8, choices: &[sh_sim::ResourceId])
     -> Result<sh_sim::farming::IngredientSource, String> {
     world.ingredient_source(owner, choices).map_err(|reason| {
         let problem = crate::ui_hud::harvest_issue(reason);

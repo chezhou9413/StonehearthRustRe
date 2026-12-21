@@ -35,7 +35,7 @@ impl GameWorld {
             || self.kingdom.default_loadout().key(),
             |p| if p.loadout_key.is_empty() { p.loadout.key() } else { p.loadout_key.as_str() },
         ).to_owned();
-        if !self.resources.vanilla.as_ref().is_some_and(|data| data.ecology.loadouts_by_kingdom[self.kingdom as usize]
+        if !self.resources.vanilla.as_ref().is_some_and(|data| data.loadouts(self.kingdom as u8, self.players[0].kingdom_profile)
             .iter().any(|p| p.key == loadout_key)) {
             log::error!("{}", lang::trf("sim.world_systems.we_t_make_camp_kingdom", &[format_args!("{loadout_key}")]));
             return;
@@ -564,8 +564,8 @@ impl GameWorld {
         Some(id)
     }
 
-    //框选需要永久清除的自然障碍，保留其他城镇的订单。
-    pub fn clear_items_rect(&mut self, owner: u8, a: IVec2, b: IVec2) -> usize {
+    //自然障碍交给工人，露天堆场只清除选中楼层本城尚未被领取的实物。
+    pub fn clear_items_rect(&mut self, owner: u8, a: IVec2, b: IVec2, floor_y: i32) -> usize {
         let min_x = a.x.min(b.x);
         let max_x = a.x.max(b.x);
         let min_z = a.y.min(b.y);
@@ -583,7 +583,22 @@ impl GameWorld {
                 count += 1;
             }
         }
-        count
+        //取货会交换删除尾项，倒序遍历并沿用库存扣减和工坊补货逻辑。
+        let mut removed = 0;
+        for i in (0..self.dropped_items.len()).rev() {
+            let item = &self.dropped_items[i];
+            if item.cell.y != floor_y || !(min_x..=max_x).contains(&item.cell.x)
+                || !(min_z..=max_z).contains(&item.cell.z) || item.reserved_by.is_some() { continue; }
+            let Some(slot) = item.stored_slot.map(|s| &self.stockpile_slots[s]) else { continue };
+            if slot.occupied_by != Some(item.id) || slot.reserved_by.is_some() || self.drop_owner(item) != owner { continue; }
+            self.withdraw_lot(crate::shop::StoredLot::Ground(i), 1);
+            removed += 1;
+        }
+        if removed > 0 {
+            self.ledger.mark_dirty();
+            self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        }
+        count + removed
     }
 
     //标记框内散货，保留正在接货的居民和货位预约。

@@ -5,7 +5,7 @@ use crate::ui_hud::skin;
 use egui::{Align2, Color32, Rect, Ui};
 use sh_assets::AssetDatabase;
 use sh_sim::{GameWorld, ResolvedRecipe, work_supplies::BenchOverview};
-use crate::ui::SelectedTarget;
+use sh_sim::work_supplies::PickupTarget;
 
 //工位等待不受工匠速度影响，配方详情和悬停提示显示独立的时长区间。
 pub(super) fn unattended_text(world: &GameWorld, recipe: &ResolvedRecipe) -> Option<String> {
@@ -183,7 +183,7 @@ impl RecipeView<'_> {
                 if info.unreachable > 0 { ui.weak(lang::tr("ui.workshop.please_check_trades_crafts_access")); }
                 ui.weak(lang::tr("ui.workshop.click_locate_desk_give_priority"));
             });
-            return clicked.then_some(RequirementLink::Pickup(cell, Some(SelectedTarget::Furniture(id))));
+            return clicked.then_some(RequirementLink::Pickup(cell, PickupTarget::Container(id)));
         }
         let Some(uri) = recipe.workshop_uri.as_deref() else {
             response.on_hover_text(text);

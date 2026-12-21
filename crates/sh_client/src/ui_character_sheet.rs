@@ -261,7 +261,7 @@ pub fn draw_citizen_character_sheet(
                             actions.player_commands.push(sh_sim::PlayerCommand::AllowTaming { citizen_id: c.id, enabled });
                         }
                     }
-                    if c.has_trait_uri(companion.uri()) {
+                    if c.has_companion_trait() {
                         if let Some(pet) = world.wild_critters.iter().find(|w| {
                             w.pet_of == Some(c.id) && w.pet.as_ref().is_some_and(sh_sim::PetState::is_companion)
                         }) {
@@ -273,7 +273,7 @@ pub fn draw_citizen_character_sheet(
                                 actions.clicked_ui = true;
                                 actions.small_click = true;
                             }
-                        } else {
+                        } else if c.has_trait_uri(companion.uri()) {
                             ui.label(companion.label()).on_hover_text(companion.description());
                         }
                     }

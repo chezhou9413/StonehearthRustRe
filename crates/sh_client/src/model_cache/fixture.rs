@@ -29,12 +29,19 @@ pub(crate) fn fixture_transform(entry: Option<&CatalogEntry>, pos: Vec3, yaw: f3
     Mat4::from_scale_rotation_translation(Vec3::splat(scale), glam::Quat::from_rotation_y(yaw), pos)
 }
 
-//家具的骨架目录决定动作文件位置，动作名由效果轨指定。
-pub(super) fn animation_path(assets: &AssetDatabase, effect: &str, folder: &str) -> Result<String, String> {
+//工位工作效果可以只播放火星和声音，只有声明了骨骼动作才读取动画文件。
+pub(super) fn animation_track(assets: &AssetDatabase, effect: &str, folder: &str) -> Result<Option<String>, String> {
     let doc = assets.registry.load_merged_json(&assets.vfs, effect).map_err(|e| e.to_string())?;
-    let name = doc.pointer("/tracks/animation/animation").and_then(|v| v.as_str())
+    let Some(track) = doc.pointer("/tracks/animation") else { return Ok(None) };
+    let name = track["animation"].as_str()
         .ok_or_else(|| lang::trf("client.model_cache.appliance_effects_missing_animated_tracks", &[format_args!("{effect}")]))?;
-    Ok(format!("{folder}/animations/{name}"))
+    Ok(Some(format!("{folder}/animations/{name}")))
+}
+
+//门、机关和工位的初始姿态必须有明确的骨骼动作。
+pub(super) fn animation_path(assets: &AssetDatabase, effect: &str, folder: &str) -> Result<String, String> {
+    animation_track(assets, effect, folder)?
+        .ok_or_else(|| lang::trf("client.model_cache.appliance_effects_missing_animated_tracks", &[format_args!("{effect}")]))
 }
 
 //门窗和工位使用原始矩阵枢轴，预览则合并为静止姿态，避免替换网格时跳位。

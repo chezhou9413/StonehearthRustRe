@@ -1,8 +1,9 @@
 use crate::building::PlacedFurniture;
 use crate::entity::HaulSource;
-use crate::scheduler::drop_carried_for;
+use crate::scheduler::{drop_carried_for, drop_cells};
 use crate::storage::CarriedItem;
-use crate::{GameWorld, ResourceId};
+use crate::{CitizenTask, GameWorld, ResourceId};
+use glam::{IVec3, Vec3};
 
 impl GameWorld {
     //收起命令可在取走前随时撤回。使用中的座位、宝箱、旅客床和正在搬迁的家具不能重复预约。
@@ -45,9 +46,45 @@ impl GameWorld {
         true
     }
 
+    //挂件拆下后先落到本层支撑面，正下方被占用时沿地面找空位。
+    pub(crate) fn fixture_drop_cell(&self, cell: IVec3) -> IVec3 {
+        let y = self.terrain.landing_y(cell);
+        let floor = if y > 0 { cell.with_y(y) } else { cell };
+        drop_cells(self, floor, 1, None).into_iter().next().unwrap_or(floor)
+    }
+
+    //读档时让悬空成品落地，保留实物编号和有效预约，正在取件的工人从当前位置重新选路。
+    pub(crate) fn settle_loose_furniture(&mut self) {
+        for i in 0..self.dropped_items.len() {
+            let d = &self.dropped_items[i];
+            let p = d.cell;
+            if d.stored_slot.is_some() || self.terrain.is_solid_support(p.x, p.y - 1, p.z)
+                || self.resources.get(d.kind).meta.furniture.is_none() { continue; }
+            let cell = self.fixture_drop_cell(p);
+            if cell == p { continue; }
+            let d = &mut self.dropped_items[i];
+            d.cell = cell;
+            d.pos = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+            d.haul_retry_at = 0.0;
+            if let Some(cid) = d.reserved_by
+                && let Some(c) = self.citizens.iter_mut().find(|c| c.id == cid)
+                && let CitizenTask::HaulPickup { source, slot_idx } | CitizenTask::PickingUp { source, slot_idx, .. } = c.task
+                && source == HaulSource::Ground(d.id) && c.carrying.is_none() {
+                c.path.clear();
+                c.task = CitizenTask::HaulPickup { source, slot_idx };
+            }
+            if !self.stock_ground_item(i) {
+                self.request_hauling(self.drop_owner(&self.dropped_items[i]));
+            }
+            self.spatial.layout.items += 1;
+            self.ledger.mark_dirty();
+        }
+    }
+
     //收起箱柜时清空内容，已经用于其他安装任务的物品按原蓝图续领。
     pub(crate) fn empty_removed_storage(&mut self, f: PlacedFurniture) {
         let Some(storage) = f.storage else { return; };
+        if let Some(group) = storage.link_group { self.clear_lone_storage(f.owner, group); }
         self.release_storage(f.id, f.cell, f.owner, storage);
     }
 
@@ -55,9 +92,10 @@ impl GameWorld {
     pub(crate) fn restore_fixture_storage(&mut self) {
         for index in 0..self.furniture.len() {
             let f = &mut self.furniture[index];
-            if f.storage.is_none() { continue; }
             let Some(kind) = self.resources.find(&f.uri) else { continue };
-            if self.resources.get(kind).meta.storage.is_some() || self.resources.fuels.contains_key(&kind) { continue; }
+            let meta = &self.resources.get(kind).meta;
+            f.is_bed = meta.furniture.as_ref().is_some_and(|spec| spec.is_bed);
+            if f.storage.is_none() || meta.storage.is_some() || self.resources.fuels.contains_key(&kind) { continue; }
             let (id, cell, owner) = (f.id, f.cell, f.owner);
             if let Some(storage) = f.storage.take() {
                 self.release_storage(id, cell, owner, storage);
@@ -66,7 +104,8 @@ impl GameWorld {
     }
 
     //容器消失后，已认领的物品继续交给原蓝图，其余物品留在原地。
-    fn release_storage(&mut self, fixture: u32, cell: glam::IVec3, owner: u8, storage: crate::storage::ContainerStorage) {
+    fn release_storage(&mut self, fixture: u32, cell: IVec3, owner: u8, storage: crate::storage::ContainerStorage) {
+        let cell = self.fixture_drop_cell(cell);
         for (id, item) in storage.installation_claims {
             let source = super::ItemSource::Container(fixture, item.quality, item.maker);
             self.drop_installation_item(id, item, cell, owner, super::Delivery::Waiting(source));

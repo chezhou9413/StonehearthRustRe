@@ -56,9 +56,13 @@ fn branches(children: &[Vec<JobId>]) -> Vec<Node> {
 //职业顺序和父级取自居民所属王国，保证最小节点间距并在超出视口时交由滚动区承载。
 pub(super) fn layout(world: &GameWorld, citizen: &Citizen, view_size: Vec2, bar: f32) -> TreeLayout {
     let mut children = vec![Vec::new(); world.workshops.len()];
+    let profile = world.kingdom_profile(citizen.owner);
     let mut ordered: Vec<_> = JobId::all(&world.resources).filter_map(|job| {
         let def = world.job_definition(citizen.owner, job)?;
-        (citizen.allows_job(job, &world.resources) && def.display_order > 0).then_some((job, def.display_order))
+        //派系分支排在通用职业之前，职业列表和横向滚动树的首屏都能看到。
+        let exclusive = profile.is_some_and(|p| p.exclusive_jobs.contains(&def.job_alias));
+        (citizen.allows_job(job, &world.resources) && def.display_order > 0)
+            .then_some((job, (!exclusive, def.display_order)))
     }).collect();
     ordered.sort_by_key(|&(_, order)| order);
     for (job, _) in ordered {

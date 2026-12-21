@@ -89,8 +89,8 @@ impl ResolvedRecipe {
 }
 
 impl GameWorld {
-    //入库通知按王国、品种直接查表，不在每次交货时扫描配方。
-    pub(crate) fn workshop_consumers(&self, owner: u8, item: ResourceId) -> &[JobId] {
+    //入库通知和图鉴按王国、品种直接查找使用该原料的职业。
+    pub fn workshop_consumers(&self, owner: u8, item: ResourceId) -> &[JobId] {
         &self.recipe_book.consumers[self.player_kingdom(owner) as usize][item.0 as usize]
     }
 

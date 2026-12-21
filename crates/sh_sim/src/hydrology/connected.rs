@@ -69,6 +69,7 @@ struct Channel {
 #[derive(Default)]
 pub(super) struct Survey {
     seen: Visited,
+    open_surface: bool,
     channel: Option<Channel>,
     caps: Vec<IVec3>,
     queue: VecDeque<IVec3>,
@@ -162,6 +163,34 @@ impl Survey {
         self.ascent.is_none() && self.descent.is_none() && self.queue.is_empty()
     }
 
+    //沿低水面的同层水格找补给，跨步保留队列。只穿过有水的截面，不越过干堤。
+    fn scan_surface(&mut self, world: &GameWorld, base: IVec3, budget: &mut usize) -> bool {
+        if self.root.is_none() {
+            self.channel = None;
+            self.seen.clear();
+            self.open_surface = true;
+            self.root = Some(base);
+            self.seen.insert(base);
+            self.queue.push_back(base);
+        }
+        while *budget > 0 {
+            let Some(p) = self.queue.pop_front() else { return true };
+            *budget -= 1;
+            if get_mass(world, p) == 0 { continue; }
+            self.surface(world, top(world, p));
+            for d in HORIZ {
+                let q = p + d;
+                if !self.seen.contains(q) && get_mass(world, q) > 0 && self.seen.insert(q) {
+                    self.queue.push_back(q);
+                }
+            }
+            //已有足够的高水柱补给本轮最低点，先交换再从变化处继续。
+            if self.high.len() == PORTS && !self.low.is_empty()
+                && -self.high[PORTS - 1].0 - self.low[0].0 >= 2 { return true; }
+        }
+        self.queue.is_empty()
+    }
+
     //水柱断开时不能沿旧通路抽水或传压。
     pub fn disconnect(&mut self, p: IVec3) {
         if self.root.is_some() && (self.seen.contains(p) || self.root == Some(p)
@@ -171,6 +200,7 @@ impl Survey {
     //清空本轮的水头。完成的连通区保留位图供相同入口复用。
     pub fn clear(&mut self) {
         self.root = None;
+        self.open_surface = false;
         self.queue.clear();
         self.ascent = None;
         self.descent = None;
@@ -268,15 +298,19 @@ pub(super) fn equalize(world: &mut GameWorld, channels: &[IVec3]) {
     let fresh = channels.iter().enumerate().map(|(i, &p)| (Some(i), p));
     for (i, cell) in pending.into_iter().chain(fresh) {
         if i.is_some_and(|idx| skip[idx]) { continue; }
-        if get_mass(world, cell) == 0 || !blocked(world, cell + IVec3::Y) {
+        let open = !blocked(world, cell + IVec3::Y);
+        if get_mass(world, cell) == 0 || (open && get_mass(world, cell + IVec3::Y) > 0) {
             if scan.root == Some(cell) { scan.clear(); }
             continue;
         }
+        if scan.root == Some(cell) && scan.open_surface != open { scan.clear(); }
         if scan.root.is_some_and(|root| root != cell) || budget == 0 {
             if scan.root.is_none() || !scan.seen.contains(cell) { enqueue_water(world, cell); }
             continue;
         }
-        if !scan.scan(world, cell, &mut budget) {
+        let done = if open { scan.scan_surface(world, cell, &mut budget) }
+            else { scan.scan(world, cell, &mut budget) };
+        if !done {
             enqueue_water(world, cell);
             continue;
         }

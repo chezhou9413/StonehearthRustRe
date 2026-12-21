@@ -17,6 +17,7 @@ pub(super) fn draw_speed_controls(
     world: &GameWorld,
     actions: &mut UiActions,
     scale: f32,
+    settings: &crate::settings::GameSettings,
 ) {
     let current = if world.paused { 0.0 } else { world.time_scale };
     let screen = ctx.screen_rect();
@@ -37,7 +38,9 @@ pub(super) fn draw_speed_controls(
             let response = ui
                 .interact(rect, Id::new(("speed", file)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(lang::trf("ui.menu.nright_click_choose_faster_speed", &[format_args!("{tip}"), format_args!("{}", i + 1), format_args!("{current:.0}")]));
+                .on_hover_text(lang::trf("ui.menu.nright_click_choose_faster_speed", &[format_args!("{tip}"),
+                    format_args!("{}", settings.shown_key(crate::settings::hotkeys::TIME, crate::settings::hotkeys::Command::Speed(speed as u8))),
+                    format_args!("{current:.0}")]));
             let suffix = if current == speed || (speed == 4.0 && current > 4.0) {
                 "_selected"
             } else {

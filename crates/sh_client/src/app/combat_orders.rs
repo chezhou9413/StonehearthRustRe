@@ -31,7 +31,7 @@ impl RunningState {
                 self.audio.play_ui(SfxKind::UiCancel);
                 return;
             }
-            let part = (!self.modifiers.shift_key()).then_some(part);
+            let part = (!super::held(&self.keys_down, super::Hold::AttackGroup)).then_some(part);
             self.submit_order(party_idx, citizen_id, PlayerCommand::AttackCamp { party_idx, citizen_id, camp_id, part });
             return;
         }

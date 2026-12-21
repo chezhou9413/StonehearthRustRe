@@ -132,12 +132,6 @@ pub(super) fn pick_world_target(
     let limit = ground.map_or(state.camera.far, |hit| hit.distance);
     let attack = state.pick_attack_target(assets, origin, dir, limit);
     if aiming && let Some((target, _)) = attack { return Some(target); }
-    if !aiming && state.tool == crate::ui::ToolMode::Select && let Some(cursor) = state.cursor_pixels() {
-        let clip = state.camera.view_proj() * (origin + dir * limit).extend(1.0);
-        if let Some(target) = renderer.activity_overlays.pick(cursor, clip.z / clip.w) {
-            return Some(target);
-        }
-    }
     let within_ray = |min, max| ray_box_hit(origin, dir, min, max).is_some_and(|t| t <= limit);
     let mut nearest = limit;
     let mut selected = None;
@@ -273,6 +267,12 @@ pub(super) fn pick_world_target(
             continue;
         };
         if !renderer.mining_cut.entity_visible(furniture.cell) || !renderer.building_cut.fixture_visible(furniture,Some(entry)) { continue; }
+        //床单与床头会超出行走碰撞区，使用绘制时的朝向和缩放拦住床后的箱子及地面堆场。
+        if furniture.is_bed && let Some(mesh) = models.entity_mesh(&furniture.uri) {
+            let inv = renderer.scene.fixture_models[index].inverse();
+            let hit = ray_box_hit(inv.transform_point3(origin), inv.transform_vector3(dir), mesh.model_min, mesh.model_max);
+            consider(SelectedTarget::Furniture(furniture.id), hit);
+        }
         let Some(spec) = entry.resource_id.and_then(|id| world.resources.get(id).meta.furniture.as_ref()) else { continue };
         let degrees = (furniture.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
         for (lo, hi) in spec.rotated_regions(degrees) {
@@ -307,6 +307,13 @@ pub(super) fn pick_world_target(
             );
         }
     }
+    //悬浮标记和实体比较同一条射线的深度，避免命中家具背后的搬运标记。
+    if !aiming && state.tool == crate::ui::ToolMode::Select && let Some(cursor) = state.cursor_pixels() {
+        let clip = state.camera.view_proj() * (origin + dir * nearest).extend(1.0);
+        if let Some(target) = renderer.activity_overlays.pick(cursor, clip.z / clip.w) {
+            return Some(target);
+        }
+    }
     selected.or_else(|| {
         let hit = ground?;
         //点在堆场楼板上优先打开堆场，点墙体仍然选中建筑。
@@ -326,6 +333,11 @@ pub(super) fn pick_world_target(
                 && z.pending_at(hit.cell).is_some()
         }) {
             return Some(SelectedTarget::MiningZone(zone.id));
+        }
+        //矿脉侧壁同样可选，已有工地和矿区仍优先响应点击。
+        let p = hit.cell;
+        if world.ore_name(world.terrain.get(p.x, p.y, p.z)).is_some() {
+            return Some(SelectedTarget::Ore(p));
         }
         if hit.normal != IVec3::Y || !renderer.mining_cut.entity_visible(hit.cell + IVec3::Y) {
             return None;

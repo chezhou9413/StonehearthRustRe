@@ -28,8 +28,7 @@ fn latency_text(ms: u16) -> String {
 pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
                           owner: PlayerId, party: &mut EmbarkConfig, steps: &mut i32, actions: &mut UiActions) {
     let Some(player) = world.players.iter().find(|p| p.player_id == owner) else { return };
-    let packs = assets.resources.vanilla.as_ref()
-        .map(|v| v.ecology.loadouts_by_kingdom[player.kingdom_idx as usize].as_slice()).unwrap_or_default();
+    let packs = assets.vanilla.loadouts(player.kingdom_idx, player.kingdom_profile);
     fitted_area(ctx, "guest_landing", Vec2::new(372.0, 476.0),
         WindowPosition::TitleDrag(Pos2::new(18.0, 68.0)), |ui, rect| {
             paint_gui_window(ui.painter(), ctx, tex, assets, rect, 1.0);
@@ -280,13 +279,7 @@ pub fn draw_title_multiplayer_modal(
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(lang::tr("ui.multiplayer.starting_supplies")).size(14.0).color(Color32::WHITE));
-                        let kidx = KingdomKind::ALL.iter().position(|&k| k == embark.kingdom).unwrap_or(0);
-                        let packs = assets
-                            .resources
-                            .vanilla
-                            .as_ref()
-                            .map(|v| v.ecology.loadouts_by_kingdom[kidx].as_slice())
-                            .unwrap_or(&[]);
+                        let packs = assets.vanilla.loadouts(embark.kingdom as u8, embark.kingdom_profile);
                         if !packs.is_empty() {
                             for pk in packs {
                                 if ui.selectable_label(embark.loadout_key == pk.key, &pk.display_name).clicked() {

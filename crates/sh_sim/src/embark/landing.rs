@@ -180,20 +180,26 @@ impl GameWorld {
     pub(crate) fn seed_starting_pack_for_town(&mut self, owner: u8, kingdom: KingdomKind, key: &str, first: usize) {
         let data = self.resources.vanilla.clone().expect_text("sim.embark.camping_needs_kingdom_package_catalogue");
         let start = &data.ecology.kingdoms[kingdom as usize];
-        let pack = data.ecology.loadouts_by_kingdom[kingdom as usize].iter()
+        let slot = self.players.iter().find(|p| p.player_id == owner).unwrap().kingdom_profile;
+        let profile = slot.map(|i| &data.kingdoms[i as usize]);
+        let pack = data.loadouts(kingdom as u8, slot).iter()
             .find(|p| p.key == key).expect_text("sim.embark.material_packages_checked_site_selection");
-        let talisman = start.starting_talisman.expect_text("sim.embark.professional_tokens_checked_loading");
-        let material = start.starting_resource.expect_text("sim.embark.time_loading_kingdom_s_basic");
-        let amount = data.embark.starting_resource_count;
-        let carried = self.hand_out_starting_material(first, material, amount);
-        let mut items = vec![(talisman, 1, ItemQuality::Normal)];
-        if amount > carried { items.push((material, amount - carried, ItemQuality::Normal)); }
+        let mut items = Vec::new();
+        //独立物资包已包含起始工具和原料，不再附送基础王国的信物。
+        if !profile.is_some_and(|p| p.loadouts.is_some()) {
+            let talisman = start.starting_talisman.expect_text("sim.embark.professional_tokens_checked_loading");
+            let material = start.starting_resource.expect_text("sim.embark.time_loading_kingdom_s_basic");
+            let amount = data.embark.starting_resource_count;
+            let carried = self.hand_out_starting_material(first, material, amount);
+            items.push((talisman, 1, ItemQuality::Normal));
+            if amount > carried { items.push((material, amount - carried, ItemQuality::Normal)); }
+        }
         for entry in &pack.items {
             if let Some(id) = entry.resource {
                 items.push((id, entry.amount, ItemQuality::Normal));
             }
         }
-        if let Some(profile) = self.kingdom_profile(owner) {
+        if let Some(profile) = profile {
             items.extend(profile.supplies.iter().map(|&(id, n)| (id, n as usize, ItemQuality::Normal)));
         }
         self.land_supplies(owner, data.embark.pack_radius, &items);

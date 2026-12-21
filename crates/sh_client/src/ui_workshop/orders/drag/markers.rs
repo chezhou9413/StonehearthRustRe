@@ -23,7 +23,7 @@ pub(in crate::ui_workshop::orders) fn placeholder(ui: &Ui, rect: Rect, preview: 
             Stroke::NONE,
         ));
         let text = if strip {
-            format!("#{}", preview.to + 1)
+            (preview.to + 1).to_string()
         } else {
             lang::trf("ui.workshop.insert_first_bits", &[format_args!("{}", preview.to + 1), format_args!("{}", total)])
         };

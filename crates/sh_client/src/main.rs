@@ -33,6 +33,7 @@ mod ui_bulletins;
 mod ui_quest_dialogs;
 mod ui_character_sheet;
 mod ui_combat;
+mod ui_compendium;
 mod ui_commands;
 mod ui_dev_log;
 mod ui_dev_tools;

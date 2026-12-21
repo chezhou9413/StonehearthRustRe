@@ -91,6 +91,16 @@ impl GameWorld {
         self.box_items(owner, Some(id), None, true).filter(|lot| lot.units > 0).map(|lot| (lot.slot, lot.units))
     }
 
+    //组内预约只统计一次，同时返回实物所在箱号，界面领用时仍从那只箱子取货。
+    pub fn available_storage_units(&self, owner: u8, id: u32, group: Option<u32>)
+        -> impl Iterator<Item = (u32, &crate::storage::CarriedItem, u32)> {
+        self.box_items(owner, group.is_none().then_some(id), None, true).filter_map(move |lot| {
+            let f = &self.furniture[lot.furniture];
+            let st = f.storage.as_ref()?;
+            (lot.units > 0 && (f.id == id || st.link_group == group)).then(|| (f.id, &st.items[lot.slot], lot.units))
+        })
+    }
+
     //到柜前复核剩余实物，只排除本次领餐者自己的预约。先取开封的，其次取较早到期的。
     pub(crate) fn meal_slot(&self, owner: u8, id: u32, kind: ResourceId, grade: crate::storage::ItemQuality,
                             collector: Option<u32>) -> Option<BoxLot> {

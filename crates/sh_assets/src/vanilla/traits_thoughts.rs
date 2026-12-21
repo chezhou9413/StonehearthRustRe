@@ -66,15 +66,15 @@ pub struct TraitsAndThoughtsCatalog {
 
 impl TraitsAndThoughtsCatalog {
     //职业倾向使用合并后的职业别名，任一王国可用即可。
-    pub fn load(vfs: &ModVfs, registry: &ModRegistry, jobs: &super::jobs::JobCatalog) -> Result<Self> {
+    pub fn load(vfs: &ModVfs, registry: &ModRegistry, jobs: &super::jobs::JobCatalog, resources: &crate::defs::ResourceCatalog) -> Result<Self> {
         let mut out = Self::default();
-        out.load_traits(vfs, registry, jobs)?;
+        out.load_traits(vfs, registry, jobs, resources)?;
         out.load_thoughts(vfs, registry);
         Ok(out)
     }
 
     //特质按标识排序，保证抽取顺序和联机校验一致。
-    fn load_traits(&mut self, vfs: &ModVfs, registry: &ModRegistry, jobs: &super::jobs::JobCatalog) -> Result<()> {
+    fn load_traits(&mut self, vfs: &ModVfs, registry: &ModRegistry, jobs: &super::jobs::JobCatalog, resources: &crate::defs::ResourceCatalog) -> Result<()> {
         let doc = registry.load_merged_json(vfs, "stonehearth/data/traits/traits_index.json")?;
         let mut entries: Vec<(String, String, &Value)> = Vec::new();
         if let Some(groups) = doc.get("groups").and_then(|v| v.as_object()) {
@@ -112,6 +112,12 @@ impl TraitsAndThoughtsCatalog {
                 .and_then(|v| v.as_str())
                 .map(resolve_text)
                 .unwrap_or_default();
+            //名册阶段伴宠还未命名，使用物种和待填的居民姓名描述相遇经历。
+            if description.contains("[name(i18n_data.savior)]")
+                && let Some(id) = entry_val["companion"].as_str().and_then(|uri| resources.find(uri)) {
+                description = lang::trf("ui.character_sheet.i_saved_one_once_they",
+                    &[format_args!("[name(i18n_data.entity)]"), format_args!("{}", resources.get(id).display_name)]);
+            }
             let icon_path = tdoc
                 .get("icon")
                 .and_then(|v| v.as_str())

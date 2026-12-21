@@ -649,6 +649,17 @@ pub fn step_citizens_and_jobs(
                 c.set_anim(AnimState::Idle, false);
             }
             CitizenTask::Idle => {
+                //已站在植株碰撞区里的居民先走到相邻空地，再从可通行格接单。
+                let feet = world.citizens[i].cell_pos();
+                if world.terrain.is_blocked(feet.x, feet.y, feet.z) && world.terrain.harvest_at(feet) {
+                    let mut exits = adjacent_preferred_cells(&world.terrain, feet);
+                    exits.retain(|&p| crate::nav::topology::can_step_between(&world.terrain, feet, p));
+                    if let Some(exit) = world.closest_exit(i, feet, exits) {
+                        world.citizens[i].task = CitizenTask::MoveTo;
+                        world.citizens[i].path.push_back(exit);
+                        continue;
+                    }
+                }
                 if world.citizens[i].conversation.is_some()
                     && !world.town(world.citizens[i].owner).town_alert { continue; }
                 world.citizens[i].held_tool = None;

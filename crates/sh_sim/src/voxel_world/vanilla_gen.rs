@@ -887,7 +887,9 @@ fn generate_underground_micro(
             }
             if r <= 0 { rock_line } else { r }
         };
-        if shift != 0 { out[i] = (out[i] + shift).clamp(1, s); }
+        //山地分位点和地图选项都可能抬高岩面，普通地表至少保留一个台阶的底土。
+        let ceiling = if s > m_base { s } else { (s - m_step).max(1) };
+        out[i] = (out[i] + shift).clamp(1, ceiling);
     }
     out
 }

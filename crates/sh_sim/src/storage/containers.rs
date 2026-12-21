@@ -170,7 +170,7 @@ impl CarriedItem {
     }
 }
 
-// 家具箱柜/输入箱/工坊输出箱的运行时储物组件（支持容量上限、输入箱优先级与多级材质过滤）
+//箱柜按实物保管库存和预约，链接组只共享筛选条件。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ContainerStorage {
     pub fuel: Option<Box<super::fuel::FuelBin>>,
@@ -187,6 +187,8 @@ pub struct ContainerStorage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub installation_claims: Vec<(u32, CarriedItem)>,
     pub reserved_slots: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_group: Option<u32>,
 }
 
 impl ContainerStorage {
@@ -208,6 +210,7 @@ impl ContainerStorage {
             items: Vec::new(),
             installation_claims: Vec::new(),
             reserved_slots: 0,
+            link_group: None,
         }
     }
 

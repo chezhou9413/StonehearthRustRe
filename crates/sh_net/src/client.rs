@@ -356,7 +356,7 @@ impl RemoteClientSession {
             if let Some(i) = self.citizen_index.get(pose.id) {
                 let c = &mut world.citizens[i];
                 c.path.clear();
-                c.path.extend(pose.path_end);
+                c.path.extend(pose.path);
                 if let Some((id, mode)) = pose.arrows
                     && let Some(item) = &mut c.gear.slots[sh_sim::GearSlot::Accessory as usize]
                     && item.resource == id
@@ -511,7 +511,7 @@ impl RemoteClientSession {
             if c.owner != self.local_player_id { c.journal.latest = None; }
             c.task = meta.task;
             c.path.clear();
-            c.path.extend(meta.path_end);
+            c.path.extend(meta.path);
             c.promotion_order = meta.promotion_order;
             c.social_satisfaction = meta.social_satisfaction;
             c.morale_target = meta.morale_target;
@@ -645,7 +645,7 @@ fn citizen_from_meta(m: &NetCitizenMeta, resources: &ResourceCatalog) -> Citizen
         prev_anim_state: AnimState::from_u8(m.anim_q),
         prev_anim_time: m.anim_time,
         anim_blend: 1.0,
-        path: m.path_end.into_iter().collect(),
+        path: m.path.iter().copied().collect(),
         move_speed: m.move_speed,
         idle_timer: 0.2,
         path_fail_streak: 0,

@@ -1,6 +1,6 @@
-# Stonehearth Rust Playtest 0.1.12 for Windows x64
+# Stonehearth Rust Playtest 0.1.13 for Windows x64
 
-[Download the Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.12/StonehearthRustRe-0.1.12-win64-Setup.exe) · [Release files and checksums](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.12)
+Use `StonehearthRustRe-0.1.13-win64-Setup.exe` to install or update the client and dedicated server. The four optional mods come together in `StonehearthRustRe-0.1.13-Mods-win64.zip`. You can check both files against `SHA256SUMS.txt` with PowerShell's `Get-FileHash`.
 
 Install Stonehearth first. The playtest reads models, audio, dictionaries and building templates from your local game. Keep both installations in separate folders.
 
@@ -13,10 +13,11 @@ Install Stonehearth first. The playtest reads models, audio, dictionaries and bu
 
 ## Optional mods
 
-Use the 0.1.1 builds with this release. Download [ACE](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.7/stonehearth_ace-0.1.1-win64.zip), [Extra Map Options](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.7/extra_map_options-0.1.1-win64.zip) or [Swamp Goblins](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.7/swamp_goblins-0.1.1-win64.zip) separately. Updating the game keeps your existing mod files, so update the mods you use as well.
+1. Close the game and server. If updating, back up the previous `stonehearth_ace`, `extra_map_options`, `swamp_goblins` and `reedfolk` folders outside the playtest's `mods` folder.
+2. Extract the mod bundle **directly into the folder containing `StonehearthRustRe.exe`**. The ZIP includes the `mods` folder. Check that you have `mods\stonehearth_ace\manifest.json` and `mods\stonehearth_ace\bin\stonehearth_ace.dll`.
+3. Open **Mod Manager**, rescan and enable the mods you want. Keep the core packages first, followed by **ACE → Extra Map Options → Firefly Clan → Reedfolk of Reedwick**. Skip any you don't use.
+4. The first three mods are version **0.1.1** and run native code. Verify each source before trusting its DLL, including when replacing an existing mod. Reedfolk **0.3.1** requires no DLL. Save and reload the configuration, then restart the game and create a world.
 
-Extract each mod into the playtest's `mods` folder. Each folder should contain a manifest and a DLL. For example, ACE uses `mods\stonehearth_ace\manifest.json` and `mods\stonehearth_ace\bin\stonehearth_ace.dll`. Keep its `locales` folder with it. When updating a mod, back up the previous folder outside the playtest first.
+## Multiplayer
 
-Open **Mod Manager**, rescan, and enable the mods you want. Keep the core packages first, followed by ACE, Extra Map Options and Swamp Goblins in that order. Skip any you do not use. Native mods execute code on your computer. Verify each source before trusting its DLL, including when replacing an existing mod. Save and reload the configuration, then start a new world.
-
-For multiplayer, install the same 0.1.12 build on all computers, including dedicated servers. This release uses network protocol 22 and mod API level 8. Match content, mod versions and load order. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
+Use the same 0.1.13 build, mod bundle and load order on every computer, including dedicated servers. This release uses network protocol 24 and mod API level 8. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.

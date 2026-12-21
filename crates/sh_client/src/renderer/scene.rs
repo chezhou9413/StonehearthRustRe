@@ -113,7 +113,7 @@ pub(crate) struct SceneIndex {
     pub(super) node_models: Vec<Mat4>,
     pub items: Layer,
     pub furniture: Layer,
-    pub(super) fixture_models: Vec<Mat4>,
+    pub(crate) fixture_models: Vec<Mat4>,
     pub(super) furniture_by_id: HashMap<u32, usize>,
     pub terrain_previews: crate::map_marks::TerrainPreviews,
     pub mining_shells: crate::map_marks::MiningShells,

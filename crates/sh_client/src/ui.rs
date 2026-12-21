@@ -124,6 +124,7 @@ pub enum SelectedTarget {
     PastureZone(u32),
     TrappingZone(u32),
     MiningZone(u32),
+    Ore(glam::IVec3),
     Building(u32),
     CampProp(u32),
     Furniture(u32),
@@ -158,13 +159,14 @@ pub struct QuestFeedbackBanner {
     pub duration: f32,
 }
 
-// UI 面板持久化状态
+//界面面板的持久化状态。
 pub struct UiState {
     pub vision: crate::terrain_vision::TerrainVision,
     pub walk_error: Option<(f64, &'static str)>,
     pub(crate) storm_meter: crate::ui_status::titan::StormMeter,
     pub open_submenu: Option<StartSubMenu>,
     pub show_town_panel: bool,
+    pub(crate) compendium: crate::ui_compendium::Compendium,
     pub town_tab: u8,
     pub journal_day: Option<u32>,
     pub town_inv_search: String,
@@ -177,6 +179,7 @@ pub struct UiState {
     pub(crate) workshop_pages: std::collections::HashMap<JobId, crate::ui_workshop::WorkshopPage>,
     pub(crate) workshop_history: Vec<crate::ui_workshop::ReturnPage>,
     pub stockpile_contents: bool,
+    pub(crate) storage_links: Option<crate::ui_hud::StorageLinks>,
     pub tutorial_stats_seen: bool,
     pub tutorial_delay: Option<(sh_sim::tutorial::IntroTutorial, f64)>,
     pub promotion_citizen_id: Option<u32>,
@@ -333,6 +336,7 @@ impl Default for UiState {
             walk_error: None,
             storm_meter: Default::default(),
             show_town_panel: false,
+            compendium: Default::default(),
             town_tab: 0,
             journal_day: None,
             town_inv_search: String::new(),
@@ -345,6 +349,7 @@ impl Default for UiState {
             workshop_pages: Default::default(),
             workshop_history: Vec::new(),
             stockpile_contents: false,
+            storage_links: None,
             tutorial_stats_seen: false,
             tutorial_delay: None,
             promotion_citizen_id: None,
@@ -556,6 +561,7 @@ pub struct UiActions {
     pub craft_queue_action: Option<(JobId, CraftQueueOp)>,
     pub toggle_town_alert: bool,
     pub trigger_mod_action: Option<String>,
+    pub dismiss_toast: Option<usize>,
     // 统一联机权威指令队列（单人直执，联机经网络上报服务端）
     pub player_commands: Vec<PlayerCommand>,
     pub start_host_multiplayer: bool,
@@ -703,7 +709,7 @@ pub fn build_ui(
         }
         draw_original_multiplayer_menu(ctx, tex, assets, world, ui_state, local_player_id, host_listening_port, &mut actions);
         draw_original_save_view(ctx, tex, assets, save_slots, &mut settings.autosave_enabled, true, remote_status.is_some(), ui_state, &mut actions);
-        draw_esc_menu(ctx, tex, assets, ui_state, &mut actions);
+        draw_esc_menu(ctx, tex, assets, ui_state, false, &mut actions);
         draw_settings_window(ctx, tex, assets, audio, settings, ui_state, screen, &mut actions);
         draw_mods_panel(ctx, tex, assets, scripts, ui_state, &mut actions);
         draw_quit_confirm(ctx, tex, assets, ui_state, screen, &mut actions, can_save);
@@ -754,13 +760,18 @@ pub fn build_ui(
                 painter.rect_filled(egui::Rect::from_min_size(pos, size), 3.0, egui::Color32::from_black_alpha(215));
                 painter.galley(pos + egui::vec2(8.0, 4.0), label, egui::Color32::GOLD);
             }
-            let placement;
-            let body = if matches!(*tool, ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_)
-                | ToolMode::MovePlant(_) | ToolMode::MoveCampProp(_)) {
-                placement = format!("{}，{body}", settings.rotation_hint());
-                placement.as_str()
-            } else { body };
-            crate::ui_game_skin::tool_tip(ctx, map, title, body);
+            use crate::settings::hotkeys::{Command, Hold, MAP};
+            let key = |action| settings.shown_key(MAP, Command::Held(action));
+            let text = match *tool {
+                ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_) | ToolMode::MoveCampProp(_) =>
+                    format!("{}，{body}", settings.rotation_hint()),
+                ToolMode::MineCustom => lang::trf("ui.commands.shift_wheel_adjusts_width_alt", &[format_args!("{}", key(Hold::MineWidth)),
+                    format_args!("{}", key(Hold::MineDepth)), format_args!("{}", key(Hold::SubtractMine))]),
+                ToolMode::MineTunnel => lang::trf("ui.commands.hold_ctrl_subtract_right_click", &[format_args!("{}", key(Hold::SubtractMine))]),
+                ToolMode::PartyAttack => lang::trf("ui.commands.shift_click_building_clear_entire", &[format_args!("{}", key(Hold::AttackGroup))]),
+                _ => body.to_owned(),
+            };
+            crate::ui_game_skin::tool_tip(ctx, map, title, &text);
         }
     }
     if selected != ui_state.viewed_farm.map(SelectedTarget::FarmZone) {
@@ -771,6 +782,10 @@ pub fn build_ui(
         ui_state.viewed_animal_zone = None;
         ui_state.animal_palette = false;
         ui_state.animal_change = None;
+    }
+    if ui_state.storage_links.as_ref().is_some_and(|s| selected != Some(SelectedTarget::Furniture(s.anchor))
+        || *tool != ToolMode::Select || designing || ui_state.open_submenu.is_some()) {
+        ui_state.storage_links = None;
     }
     if let Some(target) = selected
         && !designing && ui_state.open_submenu.is_none()
@@ -822,7 +837,11 @@ pub fn build_ui(
     if local_player_id == 0 && stress_bench.phase == crate::stress_bench::StressBenchPhase::Inactive {
         crate::ui_tutorial::draw(ctx, tex, assets, world, ui_state, tool, selected, &mut actions);
     }
-    draw_esc_menu(ctx, tex, assets, ui_state, &mut actions);
+    if ui_state.compendium.open {
+        crate::ui_compendium::draw(ctx, tex, assets, world, ui_state, tool, &mut actions);
+    } else {
+        draw_esc_menu(ctx, tex, assets, ui_state, true, &mut actions);
+    }
     draw_settings_window(ctx, tex, assets, audio, settings, ui_state, screen, &mut actions);
     draw_mods_panel(ctx, tex, assets, scripts, ui_state, &mut actions);
     draw_dev_tools(ctx, tex, assets, world, screen, selected, remote_status.is_some(), hover_cell, fps, stats, settings, ui_state, &mut actions);

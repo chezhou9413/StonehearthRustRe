@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use glam::IVec3;
 use sh_assets::AssetDatabase;
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::KeyCode;
+use crate::settings::hotkeys::{Hold, held};
 use winit::window::CustomCursor;
 
 use super::{RunningState, pick_world_target};
@@ -98,7 +98,7 @@ impl RunningState {
             && matches!(self.tool, ToolMode::Select | ToolMode::PartyAttack)
             && !self.right_dragging
             && !self.middle_dragging
-            && !self.keys_down.contains(&KeyCode::Space);
+            && !held(&self.keys_down, Hold::Drag);
         //草图挡住其后的场景实体，光标与占地框沿用同一次射线拾取。
         let draft_hit = if picking && self.ui_state.editing_draft(self.tool, self.selected) {
             self.cursor_ray().and_then(|ray| self.pick_draft(ray))
@@ -143,7 +143,7 @@ impl RunningState {
 
     //使用工具自身的地表判定，地图拾取热点与点击提交的位置一致。
     fn map_cursor(&self, hovered: Option<SelectedTarget>, fixture_valid: bool) -> &'static str {
-        if self.middle_dragging || self.keys_down.contains(&KeyCode::Space) {
+        if self.middle_dragging || held(&self.keys_down, Hold::Drag) {
             return "camera_pan";
         }
         if matches!(hovered, Some(SelectedTarget::EnemyCampPiece(..)))

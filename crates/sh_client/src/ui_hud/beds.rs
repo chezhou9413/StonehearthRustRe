@@ -8,7 +8,7 @@ use sh_sim::{Citizen, CitizenRace, GameWorld, PlacedFurniture, PlayerCommand};
 use super::skin;
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
-use crate::ui_game_skin::{WindowPosition, game_window, hover_sound, skin_tab};
+use crate::ui_game_skin::{WindowPosition, game_modal, hover_sound, skin_tab};
 
 //更改用途只发送一次命令，等房主确认后再更新床主。
 fn assign(actions: &mut UiActions, bed: u32, resident: Option<u32>) {
@@ -82,7 +82,8 @@ pub(super) fn window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase
     let start = pos2(frame.left(), frame.top() - size.y - 8.0);
     let mut open = true;
     let mut submitted = false;
-    game_window(ctx, tex, assets, "bed_owner_picker", lang::tr("ui.hud.allocation_beds"), size, WindowPosition::TitleDrag(start),
+    //分配期间由原版模态窗口接管鼠标，点空白处关闭也不会选中背后的仓储区。
+    game_modal(ctx, tex, assets, "bed_owner_picker", lang::tr("ui.hud.allocation_beds"), size, WindowPosition::TitleDrag(start),
         &mut open, |ui, tex| {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             ui.push_id(bed.id, |ui| {

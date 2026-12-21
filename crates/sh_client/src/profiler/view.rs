@@ -152,7 +152,7 @@ impl Monitor {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
                 paint_skin_row(ui, r, false, resp.hovered(), i % 2 == 0);
                 let kind = if s.drain { lang::tr("client.profiler.drystone") } else { lang::tr("client.profiler.wet_stone") };
-                columns(ui, r, &[format!("{kind} #{}  {:?}", s.id, s.cell), s.calls.to_string(), s.idle.to_string(),
+                columns(ui, r, &[format!("{kind} {}  {:?}", s.id, s.cell), s.calls.to_string(), s.idle.to_string(),
                     format!("{:.3}", s.total_ns as f64 / 1e6), format!("{:.3}", s.max_ns as f64 / 1e6),
                     s.visited.to_string(), s.max_visited.to_string()], Color32::WHITE);
             }

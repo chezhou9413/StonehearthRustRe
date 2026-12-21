@@ -93,7 +93,7 @@ pub(super) fn draw(
         if let Some(selected) = selected {
             if matches!(selected, SelectedTarget::StockpileZone(_))
                 || matches!(selected, SelectedTarget::Furniture(id)
-                    if world.furniture.iter().any(|f| f.id == id && f.storage.is_some())) {
+                    if world.furniture.iter().any(|f| f.id == id && !f.is_bed && f.storage.is_some())) {
                 state.stockpile_contents = true;
             }
             actions.select_target = Some(selected);

@@ -228,7 +228,7 @@ impl GameWorld {
                     let mut citizen = Citizen {
                         id,
                         owner: 0,
-                        name: format!("{} #{:03}", lang::tr(NAMES[serial % NAMES.len()]), serial + 1),
+                        name: format!("{} {:03}", lang::tr(NAMES[serial % NAMES.len()]), serial + 1),
                         role: job.label().to_string(),
                         race,
                         outfit_style,

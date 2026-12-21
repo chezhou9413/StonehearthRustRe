@@ -122,15 +122,20 @@ pub(crate) fn draw_list(
                             bulletin_row(ui, tex, assets, b, &meta, kind, active, can_focus)
                         }).inner;
                         hover_sound(&response, actions);
-                        if response.clicked() {
+                        if response.secondary_clicked() {
+                            state.dismiss_bulletin(b, owner, actions);
+                        } else if response.clicked() {
                             actions.clicked_ui = true;
                             state.open_bulletin(b, world, owner, actions);
                         }
-                        if !b.message.is_empty() {
-                            response.on_hover_text(preview_text(&lang::resolve_text(&b.message), 160));
-                        } else if active {
-                            response.on_hover_text(lang::tr("ui.bulletins.currently_viewing"));
-                        }
+                        response.on_hover_ui(|ui| {
+                            if !b.message.is_empty() {
+                                ui.label(preview_text(&lang::resolve_text(&b.message), 160));
+                            } else if active { ui.label(lang::tr("ui.bulletins.currently_viewing")); }
+                            ui.weak(lang::tr(if b.close_on_handle() {
+                                "ui.bulletins.right_delete"
+                            } else { "ui.bulletins.right_hide" }));
+                        });
                         if let Some(loc) = locate {
                             hover_sound(&loc, actions);
                             let loc = loc.on_hover_text(lang::tr("ui.bulletins.positioning_bulletin_associated_mission_target"));
@@ -142,12 +147,14 @@ pub(crate) fn draw_list(
                     }
                 }
                 if filter != BulletinFilter::Alert {
-                    for toast in toasts.iter().filter(|t| matches_query(&lang::resolve_text(&t.title), &lang::resolve_text(&t.body), &query)) {
+                    for (index, toast) in toasts.iter().enumerate().filter(|(_, t)| matches_query(&lang::resolve_text(&t.title), &lang::resolve_text(&t.body), &query)) {
                         any = true;
                         let response = info_row(ui, tex, assets, "info", &lang::resolve_text(&toast.title));
-                        if !toast.body.is_empty() {
-                            response.on_hover_text(preview_text(&lang::resolve_text(&toast.body), 160));
-                        }
+                        if response.secondary_clicked() { actions.dismiss_toast = Some(index); }
+                        response.on_hover_ui(|ui| {
+                            if !toast.body.is_empty() { ui.label(preview_text(&lang::resolve_text(&toast.body), 160)); }
+                            ui.weak(lang::tr("ui.bulletins.right_delete"));
+                        });
                     }
                 }
                 if !any {
@@ -247,11 +254,11 @@ fn bulletin_row(
     (response, locate)
 }
 
-//脚本提示条仅用于回看，不显示可点击手势。
+//脚本通知可以直接右键移除。
 fn info_row(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, kind: &str, title: &str) -> egui::Response {
     let w = ui.available_width();
     let text = ui.painter().layout(title.to_owned(), control_font(16.0), Color32::WHITE, (w - 50.0).max(40.0));
-    let (rect, response) = ui.allocate_exact_size(vec2(w, (text.size().y + 15.0).max(45.0)), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(w, (text.size().y + 15.0).max(45.0)), Sense::click());
     if response.hovered() {
         ui.painter().rect_filled(rect, 0.0, Color32::from_white_alpha(18));
     }

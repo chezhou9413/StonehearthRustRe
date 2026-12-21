@@ -194,7 +194,7 @@ impl VanillaData {
         let ecology = EcologyCatalog::load(&reader, crops)?;
         ecology.validate_loadouts()?;
         ecology.validate_animal_zones(&constants.social)?;
-        let traits_thoughts = TraitsAndThoughtsCatalog::load(vfs, registry, &jobs)?;
+        let traits_thoughts = TraitsAndThoughtsCatalog::load(vfs, registry, &jobs, resources)?;
         let meal_thoughts = meals::MealThoughts::load(vfs, registry, &constants.meals, &traits_thoughts)?;
         constants.mood.appeal.validate(&traits_thoughts)?;
         constants.sleep.health.validate_thoughts(&traits_thoughts)?;

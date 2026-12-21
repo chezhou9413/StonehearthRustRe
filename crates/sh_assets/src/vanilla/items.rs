@@ -70,7 +70,14 @@ pub struct LampSpec {
     pub is_firepit: bool,
 }
 
-// 可放置家具与建筑配件属性（来自 entity_forms + region_collision_shape + bed/table/portal）
+//普通配件保留各段方盒，植株直接按朝向取栽下后的碰撞范围。
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum FixtureRegions {
+    Boxes(Vec<(IVec3, IVec3)>),
+    Plant(Box<[(IVec3, IVec3); 4]>),
+}
+
+//可放置家具与建筑配件属性。
 #[derive(Debug, Clone)]
 pub struct FurnitureSpec {
     pub placed_qb: String,
@@ -84,6 +91,7 @@ pub struct FurnitureSpec {
     pub wall_mount_at_base: bool,
     pub is_window: bool,
     pub hide_placement_ui: bool,
+    pub build_on_site: bool,
     pub hide_move_ui: bool,
     pub hide_undeploy_ui: bool,
     pub safety_point: bool,
@@ -101,7 +109,7 @@ pub struct FurnitureSpec {
     pub collision_min: IVec3,
     pub collision_max: IVec3,
     //摆放检查保留各段碰撞盒及模型的体素旋转中心。
-    pub(super) regions: Vec<(IVec3, IVec3)>,
+    pub(super) regions: FixtureRegions,
     pub(super) region_origin: Vec3,
     pub workshop: Option<WorkshopSpec>,
     pub portal_cut: Option<(IVec2, IVec2)>,
@@ -600,7 +608,6 @@ fn parse_from_vanilla_alias(
 
     let food = parse_food_spec(vfs, registry, &root_doc, max_stacks);
     let category = if food.is_some() { ResourceCategory::Food } else { infer_resource_category(&raw_cat, material_mask) };
-    let storage = parse_storage_spec(&root_doc);
     let equipped_qb_src = placed_qb.clone().unwrap_or_else(|| qb_path.clone());
     let geomancy = super::geomancy::Geomancy::read(&root_doc, ghost_doc.as_ref());
     //地标的放置实体只有地形轮廓，搬运和待施法标记使用背包模型。
@@ -610,6 +617,8 @@ fn parse_from_vanilla_alias(
         _ => placed_qb,
     };
     let mut furniture = parse_furniture_spec(&root_doc, ghost_doc.as_ref(), placed_qb, alias, &root_path, open_loot);
+    //床位由归属和睡眠系统管理，不向搬运任务开放普通仓位。
+    let storage = if furniture.as_ref().is_some_and(|f| f.is_bed) { None } else { parse_storage_spec(&root_doc) };
     if let Some(spec) = &mut furniture {
         spec.is_window = spec.portal_cut.is_some() && spec.door.is_none() && tag_strings.iter().any(|t| t == "window");
     }
@@ -876,7 +885,8 @@ fn parse_furniture_spec(
     let model_origin = extract_vec3(root_doc.pointer("/components/mob/model_origin"))
         .or_else(|| ghost_doc.and_then(|g| extract_vec3(g.pointer("/components/mob/model_origin"))))
         .unwrap_or(Vec3::ZERO);
-    let is_bed = root_doc.pointer("/entity_data/stonehearth:bed").is_some();
+    let is_bed = root_doc.pointer("/entity_data/stonehearth:bed").is_some()
+        || root_doc.pointer("/components/stonehearth:ownable_object/ownership_type").and_then(Value::as_str) == Some("bed");
     let bed_score = root_doc
         .pointer("/entity_data/stonehearth:bed/shelter/score")
         .and_then(|v| v.as_f64())
@@ -931,6 +941,7 @@ fn parse_furniture_spec(
         wall_mount_at_base: ef["wall_mount_at_base"] == true,
         is_window: false,
         hide_placement_ui: open_loot || ef["hide_placement_ui"].as_bool().unwrap_or(false),
+        build_on_site: ef["build_on_site"] == true,
         hide_move_ui: open_loot || ef["hide_move_ui"].as_bool().unwrap_or(false),
         hide_undeploy_ui: open_loot || ef["hide_undeploy_ui"].as_bool().unwrap_or(false),
         safety_point: root_doc["entity_data"]["stonehearth:safety_point"] == true,
@@ -948,7 +959,7 @@ fn parse_furniture_spec(
         footprint,
         collision_min,
         collision_max,
-        regions,
+        regions: FixtureRegions::Boxes(regions),
         region_origin,
         workshop,
         portal_cut,

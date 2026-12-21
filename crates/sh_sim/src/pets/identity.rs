@@ -65,8 +65,7 @@ impl GameWorld {
         });
         let Some(c) = self.citizens.iter_mut().chain(away).find(|c| c.id == who && c.owner == owner) else { return };
         if pet.companion {
-            c.traits.retain(|t| *t != crate::embark::TraitId::AnimalCompanion);
-            c.extra_traits.retain(|uri| uri != "stonehearth:traits:animal_companion");
+            c.remove_trait(crate::TraitId::AnimalCompanion.uri());
             c.refresh_trait_effects(&self.resources);
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
         }
@@ -74,7 +73,7 @@ impl GameWorld {
     }
 
     //主动放生和主人永久离场共用清理流程，先通知还在互动的居民。
-    pub(super) fn stop_pet_duties(&mut self, wi: usize) {
+    pub(crate) fn stop_pet_duties(&mut self, wi: usize) {
         let w = &self.wild_critters[wi];
         if let Some(pet) = w.pet { self.cancel_pet_chat(w.id, pet.action); }
         let hours = self.resources.vanilla.as_ref().expect_text("sim.pets.release_requires_animal_definition").animal_products.release_hours;

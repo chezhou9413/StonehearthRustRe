@@ -3,9 +3,11 @@ use super::*;
 use crate::ui_game_skin::game_modal;
 use sh_sim::{DevUnit, JobId};
 
+mod resident;
+
 //开发者选择窗口共用搜索栏和执行反馈。
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Panel { Jobs, Traits, Kill, Unlock }
+enum Panel { Jobs, Resident, Kill, Unlock }
 
 //记录调试面板当前目标、身份与未确认的操作。
 #[derive(Default)]
@@ -62,7 +64,7 @@ impl UnitTools {
         };
         if matches!(target, DevUnit::Citizen(_)) {
             button(lang::tr("ui.dev_tools.forced_transfer_2"), SkinButtonStyle::Gold, Panel::Jobs);
-            button(lang::tr("ui.dev_tools.add_feature"), SkinButtonStyle::Green, Panel::Traits);
+            button(lang::tr("ui.dev_tools.stats_traits"), SkinButtonStyle::Green, Panel::Resident);
         }
         button(lang::tr("ui.dev_tools.kill_unit"), SkinButtonStyle::Red, Panel::Kill);
     }
@@ -70,6 +72,14 @@ impl UnitTools {
     //显示模拟层返回的实际结果，包括执行前状态变化导致的失败。
     pub(super) fn feedback(&self, ui: &mut egui::Ui) {
         if !self.result.is_empty() { ui.colored_label(Color32::from_rgb(255, 224, 124), &self.result); }
+    }
+
+    //转职和特性都支持按名称或定义标识搜索。
+    fn search(&mut self, ui: &mut egui::Ui) -> String {
+        ui.add(egui::TextEdit::singleline(&mut self.query)
+            .hint_text(lang::tr("ui.dev_tools.search_name_definition_identifier")).desired_width(ui.available_width()));
+        ui.add_space(6.0);
+        self.query.trim().to_ascii_lowercase()
     }
 
     //解锁以房主城镇为目标，不要求先选中居民。
@@ -160,52 +170,39 @@ impl UnitTools {
                 });
         } else if let DevUnit::Citizen(id) = target {
             let Some(c) = world.citizens.iter().find(|c| c.id == id) else { return };
-            let jobs = panel == Panel::Jobs;
-            let title = if jobs { lang::tr("ui.dev_tools.forced_transfer") } else { lang::tr("ui.dev_tools.add_feature") };
-            game_modal(ctx, tex, assets, "dev_unit_picker", title, Vec2::new(480.0, 540.0),
+            let (title, size) = if panel == Panel::Resident {
+                (lang::tr("ui.dev_tools.stats_traits"), Vec2::new(630.0, 560.0))
+            } else {
+                (lang::tr("ui.dev_tools.forced_transfer"), Vec2::new(480.0, 540.0))
+            };
+            game_modal(ctx, tex, assets, "dev_unit_picker", title, size,
                 WindowPosition::Centered, &mut open, |ui, tex| {
                     skin_section_bar(ui, tex, assets, &format!("{label} · {}", world.job_label(c)));
-                    ui.label(if jobs { lang::tr("ui.dev_tools.reload_immediately_without_needing_collect") }
-                        else { lang::tr("ui.dev_tools.suspended_viewing_instructions_duplicate_mutuall") });
-                    ui.add(egui::TextEdit::singleline(&mut self.query)
-                        .hint_text(lang::tr("ui.dev_tools.search_name_definition_identifier")).desired_width(ui.available_width()));
-                    ui.add_space(6.0);
-                    let query = self.query.trim().to_ascii_lowercase();
+                    if panel == Panel::Resident {
+                        submit = self.resident_editor(ui, tex, assets, world, c);
+                        return;
+                    }
+                    ui.label(lang::tr("ui.dev_tools.reload_immediately_without_needing_collect"));
+                    let query = self.search(ui);
                     let well = ui.available_rect_before_wrap();
                     ui.allocate_rect(well, Sense::hover());
                     skin::well(ui, tex, assets, well);
                     skin::region(ui, well.shrink(8.0), |ui| {
-                        ScrollArea::vertical().id_salt(("unit_choices", jobs, id, &query)).show(ui, |ui| {
+                        ScrollArea::vertical().id_salt(("unit_jobs", id, &query)).show(ui, |ui| {
                             let mut found = false;
-                            let mut choice = |name: &str, key: &str, reason: Option<&str>, description: Option<&str>| {
-                                if !query.is_empty() && !name.to_ascii_lowercase().contains(&query)
-                                    && !key.to_ascii_lowercase().contains(&query) { return false; }
+                            for job in JobId::all(&world.resources).filter(|&j| world.dev_job_available(c, j)) {
+                                let name = world.job_display_name(c.owner, job);
+                                let key = job.alias(&world.resources);
+                                if !matches_search(&query, name, key) { continue; }
                                 found = true;
-                                let label = reason.map_or_else(|| name.to_owned(), |r| format!("{name} · {r}"));
+                                let reason = world.job_change_allowed(c, job).err();
+                                let label = reason.as_deref().map_or_else(|| name.to_owned(), |r| format!("{name} · {r}"));
                                 let response = ui.add_enabled_ui(reason.is_none(), |ui| {
                                     let size = Vec2::new(ui.available_width(), 34.0);
                                     skin_button_variant(ui, tex, assets, &label, size, SkinButtonStyle::Metal)
                                 }).inner;
-                                let clicked = response.clicked();
-                                if let Some(desc) = description {
-                                    crate::ui_character_sheet::trait_tooltip(response, &c.name, name, desc);
-                                } else {
-                                    response.on_hover_text(key);
-                                }
-                                clicked
-                            };
-                            if jobs {
-                                for job in JobId::all(&world.resources).filter(|&j| world.dev_job_available(c, j)) {
-                                    let reason = world.job_change_allowed(c, job).err();
-                                    if choice(world.job_display_name(c.owner, job), job.alias(&world.resources), reason.as_deref(), None) {
-                                        submit = Some(DevAction::ForceJob(id, job));
-                                    }
-                                }
-                            } else if let Some(data) = world.resources.vanilla.as_ref() {
-                                for def in &data.traits_thoughts.traits {
-                                    if choice(&def.display_name, &def.uri, c.trait_conflict(data, def), Some(&def.description)) {
-                                        submit = Some(DevAction::AddTrait(id, def.uri.clone()));
-                                    }
+                                if response.on_hover_text(key).clicked() {
+                                    submit = Some(DevAction::ForceJob(id, job));
                                 }
                             }
                             if !found { ui.label(lang::tr("ui.dev_tools.eligible_options_found")); }
@@ -216,12 +213,17 @@ impl UnitTools {
         if let Some(action) = submit {
             actions.dev_actions.push(action);
             actions.small_click = true;
-            self.panel = None;
+            if panel != Panel::Resident { self.panel = None; }
         } else if !open || cancel {
             actions.closed_menu = true;
             self.panel = None;
         }
     }
+}
+
+//定义标识和英文名称忽略大小写，空搜索显示全部选项。
+fn matches_search(query: &str, name: &str, key: &str) -> bool {
+    query.is_empty() || name.to_ascii_lowercase().contains(query) || key.to_ascii_lowercase().contains(query)
 }
 
 //确认前按当前世界解析名称，编号相同的不同类型也不会串用。
@@ -236,5 +238,5 @@ fn unit_label(world: &GameWorld, target: DevUnit) -> Option<String> {
         DevUnit::Livestock(id) => (id, world.livestock.iter().find(|a| a.id == id)?.kind.label()),
         DevUnit::Traveler(id) => (id, world.travelers.iter().find(|t| t.id == id)?.name.as_str()),
     };
-    Some(format!("{name} #{id}"))
+    Some(format!("{name} {id}"))
 }

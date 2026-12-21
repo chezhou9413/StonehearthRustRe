@@ -28,6 +28,7 @@ pub enum StartSubMenu {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagementPanel {
     Town,
+    Compendium,
     Citizens,
     Build,
     Furniture,
@@ -208,6 +209,7 @@ impl UiState {
         self.custom_build.expanded_drawer = None;
         self.open_submenu = None;
         self.show_town_panel = false;
+        self.compendium.open = false;
         self.show_citizens_panel = false;
         self.show_build_panel = false;
         self.show_furniture_panel = false;
@@ -235,6 +237,7 @@ impl UiState {
     pub fn toggle_management(&mut self, panel: ManagementPanel, tool: &mut ToolMode) -> bool {
         let open = !match panel {
             ManagementPanel::Town => self.show_town_panel,
+            ManagementPanel::Compendium => self.compendium.open,
             ManagementPanel::Citizens => self.show_citizens_panel,
             ManagementPanel::Build => self.show_build_panel,
             ManagementPanel::Furniture => self.show_furniture_panel,
@@ -249,6 +252,7 @@ impl UiState {
                 self.journal_day = None;
             }
             ManagementPanel::Citizens => self.show_citizens_panel = open,
+            ManagementPanel::Compendium => self.compendium.open = open,
             ManagementPanel::Build => {
                 self.show_build_panel = open;
                 if open && self.active_draft.is_empty() {

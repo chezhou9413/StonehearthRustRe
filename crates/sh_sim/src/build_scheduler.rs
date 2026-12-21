@@ -489,7 +489,8 @@ fn pick_installation(world: &mut GameWorld, worker_idx: usize, pending: &[usize]
             }
             crate::installation::Delivery::AwaitingReplacement | crate::installation::Delivery::AwaitingPlant(_)
                 | crate::installation::Delivery::Carrying(_) => continue,
-            crate::installation::Delivery::OnSite => world.installation_stands(f),
+            crate::installation::Delivery::Construct if worker.job != crate::JobId::Worker => continue,
+            crate::installation::Delivery::OnSite | crate::installation::Delivery::Construct => world.installation_stands(f),
         };
         if world.topology.any_connected(start, &goals) {
             best_distance = distance;

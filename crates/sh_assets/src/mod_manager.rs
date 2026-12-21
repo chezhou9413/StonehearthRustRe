@@ -125,6 +125,13 @@ pub struct ModIssue {
     pub message: String,
 }
 
+//启动校验和局内重载按相同顺序列出本轮阻止加载的全部问题。
+pub fn check_mod_errors(issues: &[ModIssue]) -> Result<(), String> {
+    let errors: Vec<_> = issues.iter().filter(|i| i.severity == ModIssueSeverity::Error)
+        .map(|i| format!("[{}] {}", i.mod_ns, i.message)).collect();
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
+}
+
 #[derive(Debug, Deserialize)]
 struct ScanManifest {
     native: Option<crate::native::NativeManifest>,

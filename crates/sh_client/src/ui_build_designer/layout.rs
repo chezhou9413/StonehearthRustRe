@@ -186,7 +186,7 @@ impl<'a> Layout<'a> {
 
     //快捷键分派在侧栏绘制前进行，使用本帧的位置和缩放判断鼠标所在清单。
     pub fn search_target(&self, ctx: &Context, panels: &Panels, drawers: &[BuildDrawer]) -> Option<BuildDrawer> {
-        if !ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) { return None; }
+        if self.shortcut != Some(BuildKey::Search) { return None; }
         let screen = egui::emath::TSTransform::new(self.origin, self.scale);
         super::search::target(ctx, drawers, panels.templates.map(|r| screen * r),
             panels.fixtures.map(|(tab, r)| (tab, screen * r)), panels.materials.map(|r| screen * r))

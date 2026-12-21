@@ -103,20 +103,14 @@ pub(super) fn draw(layout: &Layout, panels: &Panels, ctx: &Context, tex: &mut Ui
     if state.build_confirmation.is_none()
         && let Some(drawer) = layout.search_target(ctx, panels, &state.custom_build.drawers)
     {
-        let query = match drawer {
-            BuildDrawer::Templates => &state.template_search,
-            BuildDrawer::Fixtures(tab) => &state.custom_build.fixture_search[tab as usize],
-            BuildDrawer::Materials => {
-                state.custom_build.expanded_drawer = Some(drawer);
-                actions.sfx.push(crate::audio::SfxKind::BuildButton);
-                actions.clicked_ui = true;
-                //由放大窗口在本帧消费快捷键，直接让色板搜索框获得焦点。
-                super::expanded::draw(ctx, tex, assets, world, owner, state, tool, actions, drawer);
-                return;
-            }
-            BuildDrawer::Costs => unreachable!("{}", lang::tr("ui.build_designer.s_search_box_bill")),
-        };
-        crate::ui_build_templates::focus_search(ctx, super::search::id(drawer), query);
+        super::search::focus(ctx, state, drawer);
+        if drawer == BuildDrawer::Materials {
+            state.custom_build.expanded_drawer = Some(drawer);
+            actions.sfx.push(crate::audio::SfxKind::BuildButton);
+            actions.clicked_ui = true;
+            super::expanded::draw(ctx, tex, assets, world, owner, state, tool, actions, drawer);
+            return;
+        }
     }
     if let Some(rect) = panels.templates {
         layout.area(ctx, "building3_template_list", rect, 10.0, |ui| {

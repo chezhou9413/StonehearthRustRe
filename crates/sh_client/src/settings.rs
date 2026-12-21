@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use winit::keyboard::KeyCode;
 pub(crate) mod hotkeys;
 
 //分别保存各类区域在普通视图中的常显偏好。
@@ -71,16 +70,19 @@ impl GraphicsSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GameSettings {
-    // 音频设置
+    //界面与地图音量都受音效总控约束。
     pub master_volume: f32,
     pub music_volume: f32,
     pub sfx_volume: f32,
+    pub ui_volume: f32,
+    pub world_volume: f32,
     pub muted: bool,
     //沿用原有的顶层画面选项名称。
     #[serde(flatten)]
     pub graphics: GraphicsSettings,
     pub fullscreen: bool,
     pub show_perf_hud: bool,
+    pub show_citizen_paths: bool,
     pub zone_visibility: ZoneVisibility,
     pub hud_scale_percent: u16,
     // 游戏与镜头控制设置
@@ -101,7 +103,7 @@ pub struct GameSettings {
     pub mp_host_room_name: String,
     // 当前界面语言代码（对应 locales/<code >.json，支持热切换与自定义语言包）
     pub language: String,
-    //首次启动收起开发工具栏，F12 或系统设置可以随时切换。
+    //首次启动收起开发工具栏，快捷键或系统设置可以随时切换。
     pub dev_mode: bool,
     //主键和备用键分别保存，未指定的动作沿用默认值。
     pub hotkeys: HashMap<String, String>,
@@ -114,10 +116,13 @@ impl Default for GameSettings {
             master_volume: 0.85,
             music_volume: 0.72,
             sfx_volume: 0.85,
+            ui_volume: 1.0,
+            world_volume: 0.55,
             muted: false,
             graphics: GraphicsSettings::default(),
             fullscreen: false,
             show_perf_hud: false,
+            show_citizen_paths: false,
             zone_visibility: ZoneVisibility::default(),
             hud_scale_percent: 100,
             camera_pan_speed: 1.0,
@@ -136,7 +141,7 @@ impl Default for GameSettings {
             language: "zh-CN".to_string(),
             dev_mode: false,
             hotkeys: Self::default_hotkeys(),
-            secondary_hotkeys: HashMap::new(),
+            secondary_hotkeys: Self::default_secondary_hotkeys(),
         }
     }
 }
@@ -156,7 +161,12 @@ impl GameSettings {
 
     //全局默认键和按键设置页共用一组指令。
     pub fn default_hotkeys() -> HashMap<String, String> {
-        hotkeys::GLOBAL.iter().map(|&(id, _, key, _)| (id.to_owned(), key.to_owned())).collect()
+        hotkeys::bindings().map(|(id, _, key, _)| (id.to_owned(), key.to_owned())).collect()
+    }
+
+    //备用键单独保存，允许玩家清空原有的小键盘和方向键。
+    pub fn default_secondary_hotkeys() -> HashMap<String, String> {
+        hotkeys::bindings().map(|(id, ..)| (id.to_owned(), hotkeys::default_secondary(id).to_owned())).collect()
     }
     //缩放为 100% 时使用逻辑像素，窗口后端统一处理系统 DPI。
     pub fn hud_zoom(&self) -> f32 {
@@ -167,32 +177,38 @@ impl GameSettings {
         project_root.join("settings.json")
     }
 
+    //只补齐未配置的动作，已经明确清空的键位保留空值。
     pub fn load(project_root: &Path) -> Self {
         let path = Self::settings_path(project_root);
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return Self::default();
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) => {
+                if err.kind() != std::io::ErrorKind::NotFound { log::error!("读取设置失败 {} · {err}", path.display()); }
+                return Self::default();
+            }
         };
-        serde_json::from_str::<Self>(&text).unwrap_or_default()
+        let mut settings = match serde_json::from_str::<Self>(&text) {
+            Ok(settings) => settings,
+            Err(err) => {
+                log::error!("解析设置失败 {} · {err}", path.display());
+                return Self::default();
+            }
+        };
+        for (id, _, key, _) in hotkeys::bindings() {
+            settings.hotkeys.entry(id.to_owned()).or_insert_with(|| key.to_owned());
+            settings.secondary_hotkeys.entry(id.to_owned()).or_insert_with(|| hotkeys::default_secondary(id).to_owned());
+        }
+        settings
     }
 
+    //确认设置时将两组键位一并写入游戏目录。
     pub fn save(&self, project_root: &Path) {
         let path = Self::settings_path(project_root);
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path, json);
+        match serde_json::to_string_pretty(self) {
+            Ok(json) => if let Err(err) = std::fs::write(&path, json) {
+                log::error!("写入设置失败 {} · {err}", path.display());
+            },
+            Err(err) => log::error!("序列化设置失败 · {err}"),
         }
     }
-}
-
-// 统一将常用游戏按键转为简短键名以便持久化于 settings.json 并在快捷键栏显示
-pub fn key_name_from_code(code: KeyCode) -> Option<&'static str> {
-    use KeyCode::*;
-    Some(match code {
-        KeyA => "A", KeyB => "B", KeyC => "C", KeyD => "D", KeyE => "E",
-        KeyF => "F", KeyG => "G", KeyH => "H", KeyI => "I", KeyJ => "J",
-        KeyK => "K", KeyL => "L", KeyM => "M", KeyN => "N", KeyO => "O",
-        KeyP => "P", KeyQ => "Q", KeyR => "R", KeyS => "S", KeyT => "T",
-        KeyU => "U", KeyV => "V", KeyW => "W", KeyX => "X", KeyY => "Y",
-        KeyZ => "Z",
-        _ => return None,
-    })
 }

@@ -42,6 +42,17 @@ impl GameWorld {
 }
 
 impl WorkshopStock {
+    //沿用工坊实际可领的货源，优先定位能提供最多整件原料的一处。
+    pub fn ingredient_pickup(&self, choices: &[ResourceId]) -> Option<(glam::IVec3, super::PickupTarget)> {
+        let offer = choices.iter().filter_map(|id| self.offers.get(id)).flatten()
+            .max_by_key(|offer| offer.units)?;
+        let target = match offer.source {
+            Source::Ground(id) => super::PickupTarget::Ground(id),
+            Source::Container(id, _) => super::PickupTarget::Container(id),
+        };
+        Some((offer.cell, target))
+    }
+
     //同一帧的队列、原料格和取货提示复用完整产物清点，单纯查原料时不做额外遍历。
     pub fn output(&self, world: &GameWorld, recipe: &crate::ResolvedRecipe) -> crate::crafting::OutputStock {
         self.production.get_or_init(|| crate::crafting::Production::collect(world, self.owner)).output(world, recipe)

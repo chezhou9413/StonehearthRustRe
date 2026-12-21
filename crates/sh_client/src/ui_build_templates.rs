@@ -86,9 +86,8 @@ impl<'a> MaterialStock<'a> {
     }
 }
 
-//按 Ctrl+F 后选中搜索词，按字符计数以支持中文输入。
+//触发搜索快捷键后选中搜索词，按字符计数以支持中文输入。
 pub(crate) fn focus_search(ctx: &Context, id: egui::Id, query: &str) {
-    if !ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) { return; }
     ctx.memory_mut(|m| m.request_focus(id));
     let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
     state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
@@ -101,8 +100,6 @@ pub(crate) fn paper_search(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetData
                            rect: Rect, query: &mut String, hint: &'static str, icon_path: &str,
                            drawer: crate::ui_build::BuildDrawer) -> (egui::Id, Option<crate::ui_build_designer::search::results::Step>) {
     let id = crate::ui_build_designer::search::id(drawer);
-    //放大窗口只显示一份清单，多侧栏的搜索焦点在排版后统一分派。
-    if ui.layer_id().order == egui::Order::Foreground { focus_search(ui.ctx(), id, query); }
     let step = crate::ui_build_designer::search::capture(ui, id, query);
     let clear = rect.with_min_x(rect.right() - 40.0);
     let border = rect.with_max_x(clear.left() - 4.0);

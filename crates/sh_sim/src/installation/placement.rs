@@ -261,7 +261,7 @@ impl GameWorld {
             for x in lo.x - 2..hi.x + 2 { add(x, lo.z - 2); add(x, hi.z + 1); }
             for z in lo.z - 1..hi.z + 1 { add(lo.x - 2, z); add(hi.x + 1, z); }
         }
-        if stands.is_empty() && !f.blocks_walk && !meta.is_some_and(|m| m.summon_stone || m.golem.is_some())
+        if stands.is_empty() && !spec.blocks_walk && !meta.is_some_and(|m| m.summon_stone || m.golem.is_some())
             && self.terrain.is_walkable(f.cell.x, f.cell.y, f.cell.z) { stands.push(f.cell); }
         stands
     }

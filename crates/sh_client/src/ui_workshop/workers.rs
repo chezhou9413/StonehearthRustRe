@@ -1,5 +1,4 @@
 use sh_assets::i18n as lang;
-use crate::ui::SelectedTarget;
 use crate::ui_hud::skin;
 use egui::{Align2, Color32, CursorIcon, Rect, Sense, Ui};
 use sh_sim::{Citizen, ResolvedRecipe, storage::ItemQuality, work_supplies::CraftReadiness};
@@ -41,7 +40,7 @@ impl RecipeView<'_> {
             if workers.len() > 5 { ui.weak(lang::trf("ui.workshop.s_more_s_roster", &[format_args!("{}", workers.len() - 5)])); }
             ui.weak(lang::trf("ui.workshop.click_locate_based_current_status", &[format_args!("{}", first.name)]));
         });
-        clicked.then_some(RequirementLink::Pickup(first.cell_pos(), Some(SelectedTarget::Citizen(first.id))))
+        clicked.then_some(RequirementLink::Worker(first.id))
     }
 
     //只预估第一件的经验。批次内升级时，后续成品按新等级另算。

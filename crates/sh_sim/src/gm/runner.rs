@@ -59,7 +59,7 @@ impl GmGraphRunner {
     }
 
     //战役按游戏分钟计时，常规委托和日报仍然每小时检查一次。
-    pub(crate) fn step(world: &mut GameWorld) {
+    pub(crate) fn step(world: &mut GameWorld, reply: Option<(u8, u32, &str)>) {
         //即使没有额外的城镇事件，遗迹守卫、援军和开拓队仍有独立的计时。
         let stamp = (world.calendar.total_day(), (world.calendar.hour * 60.0) as u16);
         for i in 0..world.players.len() {
@@ -71,13 +71,14 @@ impl GmGraphRunner {
             if !hourly { world.step_festivals(owner, false); }
             let gm = &world.town(owner).story.gm;
             if !hourly && gm.nests.is_empty() && gm.helpers.is_empty() && world.town_campaign(owner).is_none() { continue; }
-            Self::step_town(world, owner, stamp.0, u64::from(stamp.0) * 1440 + u64::from(stamp.1), hourly);
+            let previous = reply.and_then(|(sender, id, node)| (sender == owner).then_some((id, node)));
+            Self::step_town(world, owner, stamp.0, u64::from(stamp.0) * 1440 + u64::from(stamp.1), hourly, previous);
             if hourly { world.step_mod_arrivals(owner); }
         }
     }
 
     //剧情按扎营后的天数和本城人口、财富及前置选择判定，日报仍按世界日历发放。
-    fn step_town(world: &mut GameWorld, owner: u8, today: u32, now: u64, hourly: bool) {
+    fn step_town(world: &mut GameWorld, owner: u8, today: u32, now: u64, hourly: bool, previous: Option<(u32, &str)>) {
         let resources = world.resources.clone();
         if !world.town(owner).story.gm.founders_checked { world.check_founders(owner); }
         if hourly { world.step_landmark_guards(owner); }
@@ -133,10 +134,15 @@ impl GmGraphRunner {
             let new_offer = node.campaign.is_none() && node.after.is_empty() && node.choice.is_none()
                 && !matches!(node.action, EventAction::Trader);
             if new_offer && !world.can_offer_story(owner) { continue; }
+            //只接续这次选择直接触发的下一页，定时来信和其他城镇的剧情仍各自通知。
+            let continued = previous.and_then(|(id, parent)| {
+                (node.after.iter().any(|s| s == parent) || node.choice.as_ref().is_some_and(|(s, _)| s == parent)
+                    || node.campaign.as_ref().is_some_and(|c| c.any_after.iter().any(|s| s == parent))).then_some(id)
+            });
             match &node.action {
                 EventAction::TownChoice { tier } => {
                     if world.city_tier(owner) + 1 < *tier { continue; }
-                    if world.city_tier(owner) < *tier { world.post_town_choice(owner, None); }
+                    if world.city_tier(owner) < *tier { world.post_town_choice(owner, continued); }
                 }
                 EventAction::Outpost { camp, residents, landmark } => {
                     if !world.establish_outpost(owner, camp, residents, landmark.as_ref().and_then(|l| l.shape.as_deref())) {
@@ -190,6 +196,7 @@ impl GmGraphRunner {
                         choices.iter().map(|text| resolve_text(text)).collect(),
                     );
                     world.bulletins[0].portrait_path = portrait.clone();
+                    world.bulletins[0].continued_from = continued;
                     if !choices.is_empty() {
                         let gm = &mut world.town_mut(owner).story.gm;
                         gm.choices.remove(&node.id);
@@ -205,13 +212,11 @@ impl GmGraphRunner {
     }
 
     //先记录所选分支，再求值后继节点。同一公告只能结算一次。
-    pub(crate) fn choose(&mut self, bulletin: u32, index: u8) -> bool {
-        let Some(node) = self.pending.remove(&bulletin) else {
-            return false;
-        };
-        self.choices.insert(node, index);
+    pub(crate) fn choose(&mut self, bulletin: u32, index: u8) -> Option<String> {
+        let node = self.pending.remove(&bulletin)?;
+        self.choices.insert(node.clone(), index);
         self.checked = None;
-        true
+        Some(node)
     }
 }
 
