@@ -24,6 +24,7 @@ mod workshop;
 mod craft;
 mod mood;
 mod landscape;
+mod mount;
 mod tentacles;
 mod fixture;
 mod gizmo;
@@ -147,6 +148,7 @@ pub fn harvest_bucket(kind: HarvestKind, depleted: bool) -> usize {
 
 //全部体素模型与骨骼动画缓存
 pub struct ModelCache {
+    pub(crate) mounts: Vec<Option<mount::MountRig>>,
     pub camp_standard: GpuMesh,
     //三大派系各自对应的基础营地旗帜与 3 种升级建城旗帜（[kingdom][0=营地旗,1=活力,2=力量,3=巧思]）。
     camp_banners: [[Option<GpuMesh>; 4]; 3],
@@ -188,7 +190,7 @@ pub struct ModelCache {
     equipment_meshes: HashMap<String, [Option<Option<Arc<GpuMesh>>>; 16]>,
     pub rigged_creatures: HashMap<String, Option<RiggedCreature>>,
     tentacle_clips: HashMap<String, RigAnimation>,
-    pub tool_meshes: [GpuMesh; HeldTool::COUNT],
+    pub tool_meshes: [GpuMesh; HeldTool::Shovel as usize],
     pub rigs: [RigSkeleton; CitizenRigKind::COUNT],
     anims: [HashMap<AnimState, (RigAnimation, bool)>; CitizenRigKind::COUNT],
     variations: [mood::Variants; CitizenRigKind::COUNT],
@@ -599,6 +601,7 @@ impl ModelCache {
                     epic_beard: false,
                     kingdom: 0,
                     armor: None,
+                    boots: None,
                     covered_hair: false,
                     job: sh_sim::JobId::Worker,
                     outfit: sh_sim::OutfitStyle::JobDefault,
@@ -641,6 +644,8 @@ impl ModelCache {
             flights.insert(weapon.flight.kind, visual);
         }
         Ok(Self {
+            mounts: assets.resources.biomes.iter().map(|b| b.mount.as_ref()
+                .map(|m| mount::MountRig::load(device, assets, m)).transpose()).collect::<Result<_, _>>()?,
             camp_standard,
             camp_banners,
             custom_camps,
@@ -1019,7 +1024,7 @@ impl ModelCache {
 
     #[inline]
     pub fn tool_mesh(&self, tool: HeldTool) -> &GpuMesh {
-        &self.tool_meshes[(tool as usize).min(HeldTool::COUNT - 1)]
+        &self.tool_meshes[(tool as usize).min(self.tool_meshes.len() - 1)]
     }
 
     pub fn has_entity_mesh(&self, uri: &str) -> bool {

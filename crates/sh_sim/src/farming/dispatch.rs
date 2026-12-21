@@ -8,7 +8,6 @@ use super::work::work_priority;
 use crate::nav::FailureCooldowns;
 use crate::pathfinder::FastMap;
 use crate::scheduler::adjacent_preferred_cells;
-use crate::town::MAX_TOWNS;
 use crate::harvest::HarvestDemand;
 use crate::{GameWorld, ResourceId};
 
@@ -28,20 +27,30 @@ struct Offer {
 }
 
 //每轮按城镇收集一次农活，保留同分任务原有的地块顺序。
-#[derive(Default)]
 pub(crate) struct FieldJobs {
-    work: [Vec<Offer>; MAX_TOWNS],
-    pub(crate) fertilizer: [Vec<(usize, usize)>; MAX_TOWNS],
-    harvest: [bool; MAX_TOWNS],
+    work: Vec<Vec<Offer>>,
+    pub(crate) fertilizer: Vec<Vec<(usize, usize)>>,
+    harvest: Vec<bool>,
     fields: FastMap<u32, Field>,
-    needs: [HashMap<ResourceId, u32>; MAX_TOWNS],
+    needs: Vec<HashMap<ResourceId, u32>>,
 }
 
 impl FieldJobs {
+    //只为世界中实际分配的城镇建表。
+    pub(crate) fn empty(towns: usize) -> Self {
+        Self {
+            work: (0..towns).map(|_| Vec::new()).collect(),
+            fertilizer: vec![Vec::new(); towns],
+            harvest: vec![false; towns],
+            fields: Default::default(),
+            needs: (0..towns).map(|_| HashMap::new()).collect(),
+        }
+    }
+
     //空手派工需要所有工序，带篮续收只找本城能装进这一篮的作物。
     pub(crate) fn collect(world: &GameWorld, basket: Option<(u8, ResourceId)>) -> Self {
         let _timing = sh_assets::profile::subsystem("sim.farming.movement_agricultural_land", concat!(module_path!(), "::collect"));
-        let mut jobs = Self::default();
+        let mut jobs = Self::empty(world.towns.len());
         let mut plans = HashMap::new();
         for (zone, z) in world.farm_zones.iter().enumerate() {
             if basket.is_some_and(|(owner, _)| z.owner != owner) { continue; }

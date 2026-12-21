@@ -128,7 +128,9 @@ pub(crate) fn step_water_hydrology(world: &mut GameWorld, dt: f32) {
         wetting::evaporate(world);
         //水石响应本轮水文更新完成事件，产生的水量从下一步开始流动。
         stones::step(world);
-        world.refresh_irrigation();
+        //水流按原步长模拟，农田水量信号按房主设定合并处理。
+        let interval = if world.ace_enabled() { u64::from(world.town(0).preferences.water_signal_update_frequency) } else { 1 };
+        if world.water_ticks.is_multiple_of(interval) { world.refresh_irrigation(); }
     }
 }
 

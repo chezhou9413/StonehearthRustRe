@@ -220,11 +220,9 @@ impl RemoteClientSession {
                 }
                 ServerPacket::Orders { owner, parties, orders } => {
                     let target = rebuilt_world.as_mut().unwrap_or(&mut *world);
-                    let Some(town) = target.towns.get_mut(owner as usize) else {
-                        self.last_error = Some(lang::tr("net.client.town_number_online_team_order").into());
-                        self.disconnect();
-                        break;
-                    };
+                    //即时队令可能先于下一个玩家名册到达。
+                    target.ensure_town(owner);
+                    let town = target.town_mut(owner);
                     town.parties = *parties;
                     town.orders = *orders;
                 }
@@ -239,6 +237,7 @@ impl RemoteClientSession {
                 }
                 ServerPacket::Players(players) => {
                     let target = rebuilt_world.as_mut().unwrap_or(&mut *world);
+                    if let Some(last) = players.iter().map(|p| p.player_id).max() { target.ensure_town(last); }
                     target.players = players;
                     if let Some(host) = target.players.iter().find(|p| p.is_host) {
                         target.town_name.clone_from(&host.town_name);
@@ -248,7 +247,7 @@ impl RemoteClientSession {
                 ServerPacket::Idle { tick, walkers, rtt_ms } => {
                     let target = rebuilt_world.as_mut().unwrap_or(&mut *world);
                     target.walkers = walkers;
-                    self.update_rtt(target, rtt_ms);
+                    self.update_rtt(target, &rtt_ms);
                     frame_seen = Some(tick);
                 }
                 ServerPacket::TickUpdates(updates) => {
@@ -310,11 +309,11 @@ impl RemoteClientSession {
     }
 
     //延迟独立于城镇资料，按玩家编号匹配重连后的房间成员。
-    fn update_rtt(&mut self, world: &mut GameWorld, rtt: [u16; sh_sim::MAX_TOWNS]) {
+    fn update_rtt(&mut self, world: &mut GameWorld, rtt: &[u16]) {
         for player in &mut world.players {
             if let Some(&ms) = rtt.get(player.player_id as usize) { player.rtt_ms = ms; }
         }
-        self.rtt_ms = rtt[self.local_player_id as usize];
+        if let Some(&ms) = rtt.get(self.local_player_id as usize) { self.rtt_ms = ms; }
     }
 
     //只有房间实际使用的城镇会收到更新，复用未变动的日记。
@@ -431,7 +430,7 @@ impl RemoteClientSession {
         world.time_scale = d.time_scale;
         world.gold = d.gold;
         world.walkers = d.walkers;
-        self.update_rtt(world, d.rtt_ms);
+        self.update_rtt(world, &d.rtt_ms);
         world.projectiles = d.projectiles;
         world.travelers = d.travelers;
         world.signal_pings = d.signal_pings;
@@ -555,10 +554,13 @@ pub fn apply_world_snapshot(
     resources: Arc<ResourceCatalog>,
     crops: Arc<CropCatalog>,
 ) -> Result<GameWorld, String> {
+    if !GameWorld::valid_town_slots(&snap.towns, &snap.players) {
+        return Err(lang::tr("net.client.online_updated_town_number_invalid").into());
+    }
     let cfg = EmbarkConfig::from_snapshot(snap.world_seed, snap.town_name, snap.landing_norm, snap.map_options,
         snap.kingdom_idx, snap.biome_idx, snap.game_mode_idx, snap.date.season as u8, &resources)?;
 
-    let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops)?;
+    let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops, &snap.domain)?;
     world.sim_time = snap.sim_time;
     world.tick_count = snap.tick_count;
     world.gold = snap.gold;
@@ -581,6 +583,7 @@ pub fn apply_world_snapshot(
     world.traders = snap.traders;
     world.weather_events = snap.weather.into();
     world.towns = snap.towns;
+    world.resize_town_requests();
     world.town_progression = snap.town_progression;
     world.bulletins = snap.bulletins;
     world.chat_log = snap.chat_log;

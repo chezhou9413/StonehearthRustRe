@@ -14,17 +14,25 @@ An unofficial Rust reimplementation for Windows x64. Building requires no game d
 
 **[下载最新版安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [安装指南和可选模组](docs/Install-zh-CN.md) · [反馈问题](https://github.com/chezhou9413/StonehearthRustRe/issues)
 
-运行以 `win64-Setup.exe` 结尾的 Windows x64 安装包。想体验 ACE 社区扩展、自定义地图、萤火虫氏族和穗灯谷鼠族时，再将同版本的 `Mods-win64.zip` 整合包解压到 `StonehearthRustRe.exe` 所在目录。压缩包已包含 `mods` 文件夹。
+运行以 `win64-Setup.exe` 结尾的 Windows x64 安装包。可选模组包二选一，`Mods-win64.zip` 包含 ACE 社区扩展、自定义地图、萤火虫氏族和穗灯谷鼠族，`Mods-Plus-DragonRider-win64.zip` 还包含龙骑士和风栖群岛。直接解压到 `StonehearthRustRe.exe` 所在目录，压缩包已包含 `mods` 文件夹。
 
 1. 准备 Windows x64 和本机安装的 Stonehearth，运行试玩版安装包。向导中先选择含有 `mods/stonehearth.smod` 的原版目录，再单独选择试玩版安装目录。
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
-3. 反馈问题时附上主菜单左下角的版本号、复现步骤和截图。出现闪退时，请在再次启动前保存安装目录里的 `logs/Player.log`。分享日志前先移除私人信息。性能问题可附上同一次采集的 `profile-*.json` 和 `profile-*.jsonl`。
+3. 反馈问题时附上主菜单左下角的版本号、复现步骤和截图。出现闪退时，请在再次启动前保存安装目录里的 `logs/Player.log`。如果已经重启过一次，请一并保留 `logs/Player.prev.log`。分享日志前先移除私人信息。性能问题可附上同一次采集的 `profile-*.json` 和 `profile-*.jsonl`。
+
+### 试玩版 0.1.14 · 房屋改建与成排摆放
+
+选中保留设计图的已竣工房屋，点击「改建房屋」即可开孔、改墙或补砌。确认前可查看拆除和新砌的格数。
+
+摆放家具时，从空地按住右键拖动可按库存成排摆放。从待放家具上按住右键划过，可连续取消订单。点击搜索栏或按 Ctrl+F 输入搜索词，按 Esc 保留筛选结果并返回地图。
+
+启用 ACE 后，可在「设置 → ACE」调整自动制作、任务专仓、采集和种植等选项。本版修复了选择觅食工具后将鼠标移入地图时的闪退。
+
+本版使用存档格式 11 和联机协议 30。升级前请备份存档，0.1.7 的格式 10 存档需用对应旧版打开。
 
 ### 试玩版 0.1.13 · 城镇图鉴与储物箱链接
 
 按 Esc 从游戏菜单打开城镇图鉴，或使用默认快捷键 J。点击条目中的链接可查看相关材料和配方，再返回上一页。普通储物箱可以批量链接、同步筛选条件并汇总库存。快捷键可在设置中调整。
-
-本版使用存档格式 11 和联机协议 24。升级前请备份存档，0.1.7 的格式 10 存档需用对应旧版打开。
 
 ### 简体中文、英文和模组翻译
 
@@ -71,8 +79,10 @@ pwsh -File .\scripts\build.ps1
 ### 联机
 
 ```powershell
-.\sh_server.exe --port 27550 --max-players 8 --difficulty normal
+.\sh_server.exe --port 27550 --difficulty normal
 ```
+
+客户端建房可选 2 至 16 人，包含房主。独立服默认不限制同时在线人数，也可以用 `--max-players 0` 明确选择不限，或用 `--max-players 16` 限制为 16 位真人。系统城镇不占在线名额。每个独立服世界有 255 个玩家城镇编号，离线城镇保留编号，使用原名重连即可回到自己的城镇。实际承载人数取决于地图空间、机器性能和网络带宽。
 
 房主新建房间时可以选择和平、普通或困难，全员共用同一难度。独立服务端的 `--difficulty` 依次对应 `peaceful`、`normal`、`hard`，默认普通。已有城镇开放联机时沿用该世界的难度。客机在线时房主打开菜单会继续游戏，需要暂停时请使用速度栏。
 

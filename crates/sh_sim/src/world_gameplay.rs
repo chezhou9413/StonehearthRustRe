@@ -124,11 +124,11 @@ impl GameWorld {
                 title,
                 message,
                 day: self.calendar.total_day(),
-                shown_to: 0,
+                shown_to: Default::default(),
                 continued_from: None,
                 town_letter: None,
                 forest_letter: None,
-                handled_by: 0,
+                handled_by: Default::default(),
                 ref_id,
                 choices,
                 resolved: false,
@@ -221,7 +221,7 @@ impl GameWorld {
             let _timing = sh_assets::profile::system("sim.world_gameplay.ambulance_weather");
             self.survival_sample_timer = 0.0;
             self.refresh_medic_requests();
-            crate::survival_tasks::dispatch_urgent_care(self);
+            crate::survival_tasks::dispatch_care(self);
             traits::weather_opinions(self, false);
             traits::empathy(&mut self.citizens, &self.resources, thoughts_cat);
         }
@@ -452,6 +452,7 @@ impl GameWorld {
 
     //追击和集结沿可通行的格子移动，保留职业移速加成与出招动作。
     fn move_fighter(&mut self, i: usize, destination: Vec3, dt: f32, attack: Option<ranged::AttackArea>) {
+        if self.citizens[i].pavise(self).is_some() { return; }
         let speed = self.citizens[i].effective_move_speed(self)
             * self.campaigns.move_speed_mult();
         let c = &mut self.citizens[i];
@@ -510,8 +511,13 @@ impl GameWorld {
         }
         let c = &mut self.citizens[i];
         let mut pos = c.pos.to_array();
+        let following = !c.path.is_empty();
         let moved = step_along_voxel_path(&self.terrain, &mut pos, &mut c.yaw, &mut c.path, speed, dt);
         c.pos = Vec3::from_array(pos);
+        //走完旧路或遇到封路后立即追踪新位置，真正无路时仍保留寻路间隔。
+        if following && c.path.is_empty() && let CitizenTask::Fight { swing_timer, .. } = &mut c.task {
+            *swing_timer = 0.0;
+        }
         if !c.is_combat_anim_locked() {
             let idle_pose = c.combat_idle_anim();
             c.set_anim(if moved { AnimState::Run } else { idle_pose }, false);
@@ -595,6 +601,7 @@ impl GameWorld {
         let (player_threshold, focus_max, npc_threshold) = (targeting.player_threshold, targeting.focus_max, targeting.npc_threshold);
         let arrival_sq = constants.battle.arrival_sq;
         let recovery = constants.battle.attack_recovery;
+        let melee_margin = constants.battle.melee_margin;
         let kite_margin = constants.battle.kite_margin;
         let archer_kites = constants.archery.can_kite;
         let mut nearby = Vec::new();
@@ -628,6 +635,9 @@ impl GameWorld {
             if self.citizens[i].is_incapacitated() {
                 if crate::survival_tasks::step_downed(self, i) { dead_indices.push(i); }
                 continue;
+            }
+            if self.citizens[i].gear.deployed && self.citizens[i].pavise(self).is_none() {
+                self.citizens[i].gear.deployed = false;
             }
             if self.continue_panic(i) { continue; }
             if self.citizens[i].anim_state.is_defense() {
@@ -831,21 +841,27 @@ impl GameWorld {
                 self.begin_fighter_task(i, Some(target));
                 let monster = matches!(target, CombatTarget::Monster(_));
                 let area = ranged::AttackArea { range: reach, launch: attack.launch, leash };
-                let can_attack = area.can_attack(&self.terrain, cpos, pos);
-                let dir = Vec3::new(pos.x - cpos.x, 0.0, pos.z - cpos.z);
-                if dir.length_squared() > 0.001 {
-                    self.citizens[i].yaw = dir.x.atan2(dir.z);
-                }
                 if let Some((j, _)) = nearest_enemy
                     && !self.resources.abilities.tactics.is_empty()
                     && (!defending || in_order_area(search_center, aggro_radius, true, cpos, 0.0))
                     && self.try_mod_skill(i, j, forced.is_some() || focus == Some(self.hostiles[j].id), search_center, aggro_radius, defending) {
                     continue;
                 }
-                if !can_attack {
+                let pursuing = !area.can_attack(&self.terrain, cpos, pos);
+                if pursuing {
                     let seek_stand = attacking || matches!(target, CombatTarget::Camp { .. }) || attack.launch.is_some() || defending;
                     self.move_fighter(i, pos, dt, seek_stand.then_some(area));
-                } else if self.citizens[i].attack_cd <= 0.0 && self.citizens[i].attack_recovery <= 0.0 {
+                    //本步追入射程就起手，不给目标再移动一步后才检查距离。
+                    let c = &self.citizens[i];
+                    if c.pos == cpos || !area.after_pursuit(&self.terrain, c.pos, pos, monster && c.path.is_empty(), melee_margin) {
+                        continue;
+                    }
+                }
+                let c = &mut self.citizens[i];
+                let dir = pos - c.pos;
+                if dir.x * dir.x + dir.z * dir.z > 0.001 { c.yaw = dir.x.atan2(dir.z); }
+                if let CitizenTask::Fight { swing_timer, .. } = &mut c.task { *swing_timer = 0.0; }
+                if c.attack_cd <= 0.0 && c.attack_recovery <= 0.0 {
                     if let Some(launch) = attack.launch {
                         self.begin_archer_action(i, launch.kind);
                     } else {
@@ -853,7 +869,7 @@ impl GameWorld {
                     }
                 } else if !self.citizens[i].is_combat_anim_locked() {
                     let mut stance = self.citizens[i].combat_idle_anim();
-                    if attack.launch.is_some() && monster && self.citizens[i].job == JobId::Archer && archer_kites && self.citizens[i].attack_recovery > 0.0
+                    if !pursuing && attack.launch.is_some() && monster && self.citizens[i].job == JobId::Archer && archer_kites && self.citizens[i].attack_recovery > 0.0
                         && self.topology.are_connected(standing_cell(cpos), standing_cell(pos))
                     {
                         let step = self.citizens[i].effective_move_speed(self) * self.campaigns.move_speed_mult() * dt;
@@ -1382,17 +1398,21 @@ impl GameWorld {
 
             {
                 let cpos = self.citizens[ci].pos;
-                let diff = Vec3::new(cpos.x - mpos.x, 0.0, cpos.z - mpos.z);
-                let dist = cpos.distance(mpos);
-                if dist > 0.05 {
-                    m.yaw = diff.x.atan2(diff.z);
-                }
                 let range = m.range(data);
                 let area = ranged::AttackArea::enemy(ranged, range, guard_zone(m, &self.towns));
-                let can_attack = area.can_attack(&self.terrain, mpos, cpos);
-                if !can_attack {
+                let pursuing = !area.can_attack(&self.terrain, mpos, cpos);
+                if pursuing {
+                    let following = !m.path.is_empty();
                     m.moving = step_along_voxel_path(&self.terrain, &mut m.pos, &mut m.yaw, &mut m.path, move_spd, dt);
-                } else if ranged.is_some() && m.attack_cd > 0.0 && m.attack_anim_timer <= 0.0
+                    if following && m.path.is_empty() { m.repath_timer = 0.0; }
+                    if !m.moving || !area.after_pursuit(&self.terrain, m.pos.into(), cpos, m.path.is_empty(), melee_margin) {
+                        continue;
+                    }
+                }
+                let mpos = Vec3::from_array(m.pos);
+                let diff = cpos - mpos;
+                if diff.x * diff.x + diff.z * diff.z > 0.0001 { m.yaw = diff.x.atan2(diff.z); }
+                if !pursuing && ranged.is_some() && m.attack_cd > 0.0 && m.attack_anim_timer <= 0.0
                     && m.tuning(data).is_some_and(|def| def.moves.can_kite)
                     && self.topology.are_connected(standing_cell(mpos), standing_cell(cpos))
                     && let Some((next, yaw)) = area.retreat(&self.terrain, mpos, cpos, move_spd * dt, kite_margin, true)
@@ -1404,6 +1424,8 @@ impl GameWorld {
                     m.repath_timer = 0.0;
                 } else if m.attack_cd <= 0.0 {
                     m.path.clear();
+                    m.repath_timer = 0.0;
+                    m.moving = false;
                     if let Some(weapon) = ranged {
                         m.swing_count = m.swing_count.wrapping_add(1);
                         m.aim(weapon);
@@ -1896,7 +1918,7 @@ impl GameWorld {
             && cost.is_none_or(|price| self.player_gold(sender) < price) {
             return;
         }
-        self.bulletins[idx].shown_to |= 1 << sender;
+        self.bulletins[idx].shown_to.insert(sender);
         if b.forest_letter.is_some() {
             let current = self.bulletins.remove(idx);
             self.answer_forest(sender, current, choice_idx);
@@ -1948,7 +1970,7 @@ impl GameWorld {
                 //失败反馈会在队列开头插入新公告，按编号恢复原有选择。
                 if let Some(original) = self.bulletins.iter_mut().find(|b| b.id == bulletin_id) {
                     original.resolved = false;
-                    original.shown_to &= !(1 << sender);
+                    original.shown_to.remove(sender);
                 }
                 return;
             }

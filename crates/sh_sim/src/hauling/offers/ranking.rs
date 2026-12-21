@@ -11,8 +11,8 @@ use std::collections::BinaryHeap;
 pub(super) struct PickupGrid {
     cells: FastMap<(u8, i32, i32), usize>,
     areas: Vec<Area>,
-    counts: [usize; crate::MAX_TOWNS],
-    pub(super) eligible: [[bool; 2]; crate::MAX_TOWNS],
+    counts: Vec<usize>,
+    pub(super) eligible: Vec<[bool; 2]>,
 }
 
 //实际货源的包围盒和最高物资分给出本区所有工人的评分上界。
@@ -26,8 +26,8 @@ struct Area {
 
 impl PickupGrid {
     //区域的创建顺序与候选顺序一致，城镇相邻时仍各自派工。
-    pub(super) fn build(pickups: &[Pickup], radius: i32) -> Self {
-        let mut grid = Self::default();
+    pub(super) fn build(pickups: &[Pickup], radius: i32, towns: usize) -> Self {
+        let mut grid = Self { counts: vec![0; towns], eligible: vec![[false; 2]; towns], ..Self::default() };
         for (i, p) in pickups.iter().enumerate() {
             let key = (p.owner, p.cell.x.div_euclid(radius), p.cell.z.div_euclid(radius));
             let index = grid.cells.entry(key).or_insert_with(|| {

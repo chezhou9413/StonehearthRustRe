@@ -668,12 +668,12 @@ pub struct BulletinItem {
     pub title: String,
     pub message: String,
     pub day: u32,
-    //横幅出现与玩家确认是两个独立状态，各用一位记录本地和七位客机。
-    pub shown_to: u8,
+    //横幅出现与玩家确认是两个独立状态，分别按玩家编号记录。
+    pub shown_to: crate::PlayerSet,
     pub continued_from: Option<u32>,
     pub(crate) town_letter: Option<crate::campaigns_town::TownLetter>,
     pub(crate) forest_letter: Option<Box<crate::campaigns_raids::forest::Letter>>,
-    pub handled_by: u8,
+    pub handled_by: crate::PlayerSet,
     pub ref_id: Option<u32>,
     pub choices: Vec<String>,
     pub resolved: bool,

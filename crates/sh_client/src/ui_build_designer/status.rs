@@ -66,8 +66,10 @@ pub(super) fn draw(
     materials: &crate::ui_build_templates::MaterialStock,
 ) {
     //即时放置不执行开工流程。编辑已落地的图纸仍按正常规则开工。
+    let remodel = state.site_edit.as_ref().filter(|_| selected_site.is_none() && *tool != ToolMode::PlaceTemplate)
+        .and_then(|edit| Some((world.building(edit.id)?, edit.remodel.as_ref()?)));
     let free_build = selected_site.map_or_else(
-        || state.dev_god_mode && (state.site_edit.is_none() || *tool == ToolMode::PlaceTemplate),
+        || remodel.map_or_else(|| state.dev_god_mode && (state.site_edit.is_none() || *tool == ToolMode::PlaceTemplate), |(s, _)| s.free_build),
         |site| site.free_build,
     );
     let order_tip = if free_build {
@@ -90,6 +92,7 @@ pub(super) fn draw(
         sh_sim::work_supplies::SiteMaterials::new(vec![0; world.resources.building_materials().len()])
     });
     let mut unpaid = supply.unpaid();
+    let mut removed = 0;
     if let Some(site) = selected_site {
         total_fixtures = world.pending_fixtures(site, expanded.then_some(&mut grouped));
     } else {
@@ -98,16 +101,27 @@ pub(super) fn draw(
             &bp.fixtures
         } else {
             for voxel in showing.voxels.values() { unpaid[voxel.mat.slot()] += 1; }
+            if let Some((old, _)) = remodel {
+                for v in &old.voxels {
+                    if showing.voxels.get(&v.world_cell).is_some_and(|new| new.mat == v.mat && new.kind == v.kind) {
+                        unpaid[v.mat.slot()] -= 1;
+                    } else { removed += 1; }
+                }
+            }
             &showing.fixtures
         };
-        total_fixtures = fixtures.len() as u32;
-        if expanded {
-            for f in fixtures {
+        let mut pending = 0;
+        for f in fixtures {
+            if remodel.is_some_and(|(_, r)| r.installed.get(&f.local_pos) == Some(&f.uri)) { continue; }
+            pending += 1;
+            if expanded {
                 let grade = sh_sim::FixtureSupply::quality_slot(f.quality);
                 grouped.entry(world.fixture_group(&f.uri)).or_default()[grade] += 1;
             }
         }
+        total_fixtures = pending;
     }
+    let remodel_counts = remodel.map(|(s, _)| (s.id, removed, unpaid.iter().sum::<u32>()));
     let fixture_list: Vec<_> = grouped.into_iter().map(|(uri, needs)| (uri.to_owned(), needs)).collect();
     let template_name = template.map(|bp| bp.display_name.clone());
     let template_sunk = template.filter(|bp| !bp.voxels.is_empty())
@@ -190,11 +204,19 @@ pub(super) fn draw(
                 }
             } else {
                 let can_build = !state.active_draft.is_empty() && *tool != ToolMode::PlaceTemplate;
-                let label = if *tool == ToolMode::PlaceTemplate { lang::tr("ui.build_designer.organisation") } else { lang::tr("ui.build_designer.start_building") };
+                let label = if *tool == ToolMode::PlaceTemplate { lang::tr("ui.build_designer.organisation") }
+                    else if remodel_counts.is_some() { lang::tr("ui.build_designer.start_remodel") }
+                    else { lang::tr("ui.build_designer.start_building") };
                 if ui.add_enabled_ui(can_build, |ui| paper_btn(ui, label, can_build, size)).inner
                     .on_hover_text(order_tip).clicked() {
-                    actions.commit_build_draft = true;
-                    *tool = ToolMode::Select;
+                    if let Some((id, removed, added)) = remodel_counts {
+                        state.build_confirmation = Some(BuildConfirmation::Remodel {
+                            id, revision: state.active_draft.revision, removed, added, fixtures: total_fixtures,
+                        });
+                    } else {
+                        actions.commit_build_draft = true;
+                        *tool = ToolMode::Select;
+                    }
                 }
             }
         });
@@ -252,7 +274,7 @@ pub(super) fn draw(
                 tool.tip().map_or(lang::tr("ui.build_designer.select_template_draw_sketches_bottom"), |(title, _)| title).into()
             })
         };
-        let can_edit = selected_site.filter(|s| s.owner == owner && s.phase == ConstructionPhase::Designing && s.design.is_some());
+        let can_edit = selected_site.filter(|s| s.owner == owner && s.editable() && (state.site_edit.is_none() || state.revising_site(s.id)));
         let revising = state.site_edit.is_some() && selected_site.is_none() && *tool != ToolMode::PlaceTemplate;
         let can_plan = selected_site.is_none() && !revising && *tool != ToolMode::PlaceTemplate
             && !state.active_draft.is_empty() && issue.is_none();
@@ -295,7 +317,7 @@ pub(super) fn draw(
         if revising {
             skin::region(ui, block(154.0, 32.0, 124.0, 23.0), |ui| {
                 ui.horizontal(|ui| {
-                    if ui.add_enabled_ui(!state.active_draft.is_empty(), |ui| {
+                    if remodel_counts.is_none() && ui.add_enabled_ui(!state.active_draft.is_empty(), |ui| {
                         paper_btn(ui, lang::tr("ui.build_designer.apply_changes"), true, Vec2::new(72.0, 22.0))
                     }).inner.on_hover_text(lang::tr("ui.build_designer.update_original_site_blueprint_work")).clicked() {
                         actions.site_edit = Some(crate::ui_build::SiteEditAction::Plan);
@@ -321,7 +343,9 @@ pub(super) fn draw(
             });
         } else if let Some(site) = can_edit {
             skin::region(ui, block(200.0, 32.0, 76.0, 22.0), |ui| {
-                let action = if state.site_edit.is_some() { lang::tr("ui.build_designer.back_change") } else { lang::tr("ui.build_designer.edit_blueprint") };
+                let action = if state.site_edit.is_some() { lang::tr("ui.build_designer.back_change") }
+                    else if site.phase == ConstructionPhase::Completed { lang::tr("ui.build_designer.remodel") }
+                    else { lang::tr("ui.build_designer.edit_blueprint") };
                 if paper_btn(ui, action, true, Vec2::new(76.0, 22.0)).clicked() {
                     actions.site_edit = Some(crate::ui_build::SiteEditAction::Open(site.id));
                 }

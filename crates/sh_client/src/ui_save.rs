@@ -170,7 +170,7 @@ pub fn draw_original_save_view(
         let auto_r = Rect::from_min_size(Pos2::new(win_r.left() + 20.0, list_r.bottom() + 8.0), Vec2::new(380.0, 24.0));
         sh_clipped_child(ui, auto_r, |ui| {
             ui.horizontal(|ui| {
-                if ui.checkbox(autosave_enabled, t("ui.save.autosave")).changed() {
+                if ui.checkbox(autosave_enabled, t(if assets.vanilla.constants.heatmaps.is_some() { "ace_autosave" } else { "ui.save.autosave" })).changed() {
                     actions.save_settings = true;
                 }
                 if allow_save {

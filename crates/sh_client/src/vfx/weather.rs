@@ -14,8 +14,9 @@ pub(super) struct WeatherEffects {
 
 impl ParticleSystem {
     //雨雪挂在镜头附近，已经发射的粒子留在世界坐标内，天气切换时可自然消散。
-    pub(super) fn sync_weather(&mut self, world: &GameWorld, camera: &OrbitCamera, dt: f32) {
-        let rain = match world.weather {
+    pub(super) fn sync_weather(&mut self, world: &GameWorld, camera: &OrbitCamera, dt: f32, hide_weather: bool) {
+        let weather = if hide_weather { WeatherKind::Sunny } else { world.weather };
+        let rain = match weather {
             WeatherKind::Rain | WeatherKind::RainSunny => Some(0),
             WeatherKind::Thunderstorm => Some(1),
             WeatherKind::Snow | WeatherKind::SnowSunny => Some(2),
@@ -32,7 +33,7 @@ impl ParticleSystem {
             }
             self.weather.precipitation = rain;
         }
-        let storm = (world.weather == WeatherKind::Sandstorm)
+        let storm = (weather == WeatherKind::Sandstorm)
             .then_some(world.weather_events.sandstorm.as_ref())
             .flatten();
         let storm_dir = storm.map(|s| s.direction);
@@ -59,7 +60,7 @@ impl ParticleSystem {
                 for em in &mut self.active_emitters[start..] { em.sand_index = Some(i); }
             }
         }
-        if world.weather == WeatherKind::Windy {
+        if weather == WeatherKind::Windy {
             if !world.paused && dt > 0.0 {
                 self.weather.gust_wait -= dt;
                 //镜头对着山壁时也要等到下一次阵风，避免每帧搜索空地。

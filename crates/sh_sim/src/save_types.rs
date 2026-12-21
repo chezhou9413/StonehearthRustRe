@@ -47,7 +47,10 @@ pub struct WorldDomainSnapshot {
     pasture_zones: Vec<PastureZone>,
     livestock: Vec<LivestockAnimal>,
     terrain_visibility: Vec<[u32; 2]>,
-    known_ores: Vec<u32>,
+    //早期格式 11 没有岩层标记，只在本地读档时根据矿床分布判定。
+    #[serde(default)]
+    pub(crate) rock_layers: Option<crate::voxel_world::RockLayers>,
+    pub(crate) known_ores: Vec<u32>,
 }
 
 impl GameWorld {
@@ -79,6 +82,7 @@ impl GameWorld {
             pasture_zones: self.pasture_zones.clone(),
             livestock: self.livestock.clone(),
             terrain_visibility: self.terrain_visibility.clone(),
+            rock_layers: Some(self.terrain.rock_layers),
             known_ores: self.terrain.known_ores.clone(),
         }
     }

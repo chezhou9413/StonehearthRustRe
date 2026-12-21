@@ -44,6 +44,7 @@ fn direct_route(terrain: &VoxelWorld, start: IVec3, offset: Vec3, min_path_sq: f
 impl GameWorld {
     //正常命中会打散全部鼓舞。战斗职业只在受击后按剩余生命、勇气和攻击者的威慑判断。
     pub(crate) fn panic_on_hit(&mut self, i: usize, attacker: u32) {
+        if self.citizens[i].pavise(self).is_some() { return; }
         self.citizens[i].buffs.active.retain(|b| b.kind != BuffKind::TownAlertCourage);
         let c = &self.citizens[i];
         if c.hp <= 0.0 || matches!(c.task, CitizenTask::Panic { .. })

@@ -146,6 +146,9 @@ impl GameWorld {
                 if let Some(id) = item.component_id { live.insert(key(Kind::Object, id.get())); }
             };
             for item in store.piles.values().flatten() { keep(item); }
+            for depot in self.campaigns.quest_storage.values() {
+                for (_, item) in &depot.items { keep(item); }
+            }
             for item in self.mod_state.work_inputs.values().flatten() { keep(item); }
             for item in self.traders.iter().flat_map(|t| &t.escrow).chain(self.return_trade_items()) { keep(item); }
             for b in &self.buildings {

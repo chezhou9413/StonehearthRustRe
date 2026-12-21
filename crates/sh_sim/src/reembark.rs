@@ -196,7 +196,7 @@ fn assemble_crew(
                 preference_uris,
                 //外援的临时分工留在雇主城镇，新营地沿用居民在家时的分工。
                 work_orders: if c.working_for.is_some() {
-                    c.saved_work_orders[owner as usize].unwrap_or(c.work_orders)
+                    c.saved_work_orders.get(owner as usize).copied().flatten().unwrap_or(c.work_orders)
                 } else { c.work_orders },
                 social_satisfaction: c.social_satisfaction,
                 titles: world.title_record(sh_assets::components::Kind::Citizen, c.id).cloned(),

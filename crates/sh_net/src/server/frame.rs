@@ -35,22 +35,22 @@ impl<T: PartialEq> LastPose<T> {
 
 impl HostNetworkServer {
     //画面放在对应地形和经营数据之后，客机确认时这些增量已经应用。
-    pub(super) fn send_frames(&mut self, world: &mut GameWorld, ready: u8) {
-        let mut rtt_ms = [0; sh_sim::MAX_TOWNS];
+    pub(super) fn send_frames(&mut self, world: &mut GameWorld, ready: PlayerSet) {
+        let mut rtt_ms = vec![0; world.towns.len()];
         for player in &world.players { rtt_ms[player.player_id as usize] = player.rtt_ms; }
         let mut disconnected = Vec::new();
         let tick = self.server_tick;
         let date = crate::protocol::NetDate::capture(world);
         let weather = world.weather_events.view();
         for (&pid, peer) in &mut self.peers {
-            if ready & (1 << pid) == 0 { continue; }
+            if !ready.contains(pid) { continue; }
             let town = if std::mem::take(&mut peer.pending.towns) { peer.pending.mail.changes(world, pid) } else { None };
             //暂停期间仍上报镜头和漫步，保留周期校正及操作产生的变化。
             let idle = world.paused && peer.pending.paused && peer.events.is_empty() && town.is_none()
                 && !peer.inputs.after_map && tick % 10 != 0;
             peer.pending.paused = world.paused;
             let packet = if idle {
-                ServerPacket::Idle { tick, walkers: world.walkers, rtt_ms }
+                ServerPacket::Idle { tick, walkers: world.walkers.clone(), rtt_ms: rtt_ms.clone() }
             } else {
                 let elapsed = world.tick_count.saturating_sub(peer.pending.pose_tick) as f32 * sh_sim::calendar::FIXED_TICK_DT;
                 peer.pending.pose_tick = world.tick_count;
@@ -65,8 +65,25 @@ impl HostNetworkServer {
                 }
                 let mut poses = Vec::with_capacity(peer.pending.citizens.len());
                 let mut progress = Vec::new();
+                use sh_sim::quests::NetworkData;
+                let stride = if world.ace_enabled() {
+                    match world.town(pid).preferences.network_data {
+                        NetworkData::Unlimited => 1,
+                        NetworkData::Limited => 2,
+                        NetworkData::VeryLimited => 4,
+                    }
+                } else { 1 };
                 for c in &world.citizens {
-                    if c.owner != pid && c.pos.distance_squared(peer.camera_focus) > 160.0 * 160.0 { continue; }
+                    if c.owner != pid {
+                        let distance = c.pos.distance_squared(peer.camera_focus);
+                        if distance > 160.0 * 160.0 { continue; }
+                        //只降低远处其他城镇的姿态频率，首次入镜及附近单位仍即时同步。
+                        if distance > 48.0 * 48.0 && !tick.wrapping_add(c.id).is_multiple_of(stride)
+                            && let Some(last) = peer.pending.citizens.get_mut(&c.id) {
+                            last.seen = tick;
+                            continue;
+                        }
+                    }
                     poses.push(CompactCitizenPose::from_citizen(c));
                     peer.pending.citizen_update(world, c, tick, &mut updates, &mut progress);
                 }
@@ -78,7 +95,7 @@ impl HostNetworkServer {
                     is_camp_placed: world.is_camp_placed,
                     calendar_hour: world.calendar.hour_f32(),
                     paused: world.paused, time_scale: world.time_scale,
-                    gold: world.gold, rtt_ms, walkers: world.walkers, poses, progress,
+                    gold: world.gold, rtt_ms: rtt_ms.clone(), walkers: world.walkers.clone(), poses, progress,
                     hostiles: peer.pending.hostile_update(world, tick, elapsed), projectiles: world.projectiles.clone(),
                     animals: peer.pending.animal_update(world, tick, elapsed),
                     travelers: travelers(world), signal_pings: world.signal_pings.clone(),

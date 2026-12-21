@@ -163,7 +163,7 @@ pub struct SpatialGrid {
     pub(crate) battle_citizens: super::EntityIndex,
     pub(crate) battle_hostiles: super::EntityIndex,
     //按城镇和连通区域记录最近一次目击的来袭者。
-    pub(crate) raid_contacts: [super::FastIdMap<RaidContact>; crate::MAX_TOWNS],
+    pub(crate) raid_contacts: Vec<super::FastIdMap<RaidContact>>,
     //与当轮战斗索引同序，多名战士搜索目标时共用。
     pub(crate) battle_menace: Vec<f32>,
     //按本轮怪物下标记录感知半径，索敌、治疗和支援读取同一份物种数据。
@@ -189,6 +189,7 @@ pub struct SpatialGrid {
     pub(crate) meal_items: Vec<usize>,
     //有餐食却走不到时，按居民记录出发格、通行版本和下次检查时间。
     pub(crate) blocked_meals: super::FastIdMap<(glam::IVec3, u64, u64)>,
+    pub(crate) meal_search_started: super::FastIdMap<u64>,
     pub(crate) appeal_furniture: Option<(u64, usize)>,
     //床位和座椅共用已安装且未搬迁的索引，占用情况在使用时核对。
     pub(crate) rest_revision: Option<(u64, usize)>,

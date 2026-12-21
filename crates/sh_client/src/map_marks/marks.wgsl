@@ -1,5 +1,7 @@
+//与主场景共用帧参数的前两项，逐格标记和合并地面使用相同的投影原点。
 struct Camera {
-    view_proj: mat4x4<f32>,
+    relative_vp: mat4x4<f32>,
+    camera_pos: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> frame: Camera;
 
@@ -28,7 +30,7 @@ struct MarkOut {
     //朝向箭头的远端两个顶点合到尖端，沿用同一批标记面绘制。
     if ((edges & 16u) != 0u && out.uv.y == 1.0) { out.uv.x = 0.5; }
     out.world = origin + u * out.uv.x + v * out.uv.y;
-    out.position = frame.view_proj * vec4(out.world, 1.0);
+    out.position = frame.relative_vp * vec4(out.world - frame.camera_pos.xyz, 1.0);
     out.dimensions = vec2(length(u), length(v));
     out.striped = striped;
     out.edges = edges;

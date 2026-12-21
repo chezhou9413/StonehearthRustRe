@@ -189,21 +189,47 @@ impl RunningState {
         self.audio.play_ui(SfxKind::UiSubmenuSelect);
     }
 
+    //摆放时先处理物理旋转键，防止同一次按键在搜索框里留下标点。
+    fn rotation_shortcut(&mut self, combo: &str, repeat: bool, assets: &AssetDatabase) -> bool {
+        let prop = match (self.tool, self.selected) {
+            (ToolMode::Select, Some(crate::ui::SelectedTarget::CampProp(id))) if !self.ui_state.designing(self.tool) => Some(id),
+            _ => None,
+        };
+        let active = match self.tool {
+            ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_)
+            | ToolMode::PlaceCampBanner | ToolMode::MoveCampProp(_) | ToolMode::PlaceTemplate
+            | ToolMode::BuildPortal | ToolMode::BuildFixture | ToolMode::BuildStairs => true,
+            ToolMode::Select => prop.is_some() || self.ui_state.editing_draft(self.tool, self.selected)
+                && self.ui_state.active_draft.selection_count() > 0,
+            _ => false,
+        };
+        if !active || !self.world_input_enabled() { return false; }
+        let Some(step) = BUILD.iter().find_map(|&row| match row.3 {
+            Command::Designer(BuildKey::Rotate(step)) if self.settings.matches_key(row, combo) => Some(step),
+            _ => None,
+        }) else { return false };
+        if let Some(id) = self.egui_ctx.memory(|m| m.focused()) {
+            let search = id == crate::ui_build::placement_search_id()
+                || self.ui_state.custom_build.drawers.iter().any(|&drawer| {
+                    drawer != crate::ui_build::BuildDrawer::Costs && id == crate::ui_build_designer::search::id(drawer)
+                });
+            if !search { return false; }
+            self.egui_ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+        if !repeat {
+            if let Some(id) = prop { self.rotate_camp_prop(id, step); }
+            else { self.rotate_building(step, assets); }
+        }
+        true
+    }
+
     //同一组合键在不同工具下可以有不同含义，当前显示的参数栏优先。
-    fn designer_shortcut(&mut self, combo: &str, assets: &AssetDatabase) -> bool {
-        let designing = self.ui_state.designing(self.tool);
-        let selected_prop = if self.tool == ToolMode::Select && !designing
-            && let Some(crate::ui::SelectedTarget::CampProp(id)) = self.selected {
-            Some(id)
-        } else { None };
-        let placing = selected_prop.is_some() || matches!(self.tool, ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_)
-            | ToolMode::MovePlant(_) | ToolMode::PlaceCampBanner | ToolMode::MoveCampProp(_));
-        if designing || placing {
+    fn designer_shortcut(&mut self, combo: &str) -> bool {
+        if self.ui_state.designing(self.tool) {
             let mut best = None;
             for &row in BUILD {
                 if !self.settings.matches_key(row, combo) { continue; }
                 let Command::Designer(key) = row.3 else { continue };
-                if !designing && !matches!(key, BuildKey::Rotate(_)) { continue; }
                 let draft = &self.ui_state.active_draft;
                 let editing = self.ui_state.editing_draft(self.tool, self.selected);
                 let selection = editing && self.tool == ToolMode::Select;
@@ -211,12 +237,7 @@ impl RunningState {
                     BuildKey::Undo | BuildKey::Redo if !editing => continue,
                     BuildKey::DeleteFixture if !selection || draft.selected_fixtures.is_empty() => continue,
                     BuildKey::Search if self.ui_state.custom_build.drawers.is_empty() => continue,
-                    BuildKey::Rotate(_) => {
-                        if !(placing || matches!(self.tool, ToolMode::PlaceTemplate | ToolMode::BuildPortal
-                            | ToolMode::BuildFixture | ToolMode::BuildStairs) || selection && draft.selection_count() > 0)
-                        { continue; }
-                        2
-                    }
+                    BuildKey::Rotate(_) => continue,
                     BuildKey::Foundation(_) => {
                         if self.tool != ToolMode::PlaceTemplate
                             || !self.template_preview.as_ref().is_some_and(|p| p.has_foundation()) { continue; }
@@ -259,10 +280,6 @@ impl RunningState {
                             }
                         }
                     }
-                    BuildKey::Rotate(step) => {
-                        if let Some(id) = selected_prop { self.rotate_camp_prop(id, step); }
-                        else { self.rotate_building(step, assets); }
-                    }
                     BuildKey::Foundation(sunk) => {
                         self.ui_state.template_sunk = Some(sunk);
                         self.audio.play_ui(SfxKind::BuildRotate);
@@ -279,9 +296,18 @@ impl RunningState {
     }
 
     //系统指令优先处理，输入文字和录制按键时不抢占焦点。
-    pub(super) fn system_shortcut(&mut self, code: KeyCode, repeat: bool) -> bool {
+    pub(super) fn system_shortcut(&mut self, code: KeyCode, repeat: bool, assets: &AssetDatabase) -> bool {
         if self.ui_state.show_settings_panel || self.popup_open() { return false; }
         let combo = combination(code, self.modifiers);
+        if self.rotation_shortcut(&combo, repeat, assets) { return true; }
+        if self.ui_state.show_furniture_panel && self.world_input_enabled()
+            && BUILD.iter().any(|&r| r.3 == Command::Designer(BuildKey::Search) && self.settings.matches_key(r, &combo)) {
+            let id = crate::ui_build::placement_search_id();
+            if self.egui_ctx.memory(|m| m.focused().is_none_or(|f| f == id)) {
+                if !repeat { crate::ui_build_templates::focus_search(&self.egui_ctx, id, &self.ui_state.furniture_search); }
+                return true;
+            }
+        }
         if self.ui_state.custom_build.expanded_drawer.is_some() && self.ui_state.build_confirmation.is_none()
             && !self.egui_ctx.wants_keyboard_input()
             && BUILD.iter().any(|&r| r.3 == Command::Designer(BuildKey::Search) && self.settings.matches_key(r, &combo)) {
@@ -290,6 +316,12 @@ impl RunningState {
         }
         let Some(row) = SYSTEM.iter().find(|&&r| self.settings.matches_key(r, &combo)) else { return false; };
         if row.3 == Command::Back {
+            //先退出搜索，保留筛选结果和手中的家具，不把同一次退回传给摆放工具。
+            let id = crate::ui_build::placement_search_id();
+            if self.ui_state.show_furniture_panel && self.egui_ctx.memory(|m| m.has_focus(id)) {
+                self.egui_ctx.memory_mut(|m| m.surrender_focus(id));
+                return true;
+            }
             if !self.handles_escape() { return false; }
             if !repeat { self.dismiss_top_layer(); }
             return true;
@@ -306,7 +338,8 @@ impl RunningState {
                 self.ui_state.show_dev_log
             }
             Command::Developer => {
-                self.settings.dev_mode = !self.settings.dev_mode;
+                self.settings.dev_mode = self.ui_state.dev_toolbar_hidden || !self.settings.dev_mode;
+                self.ui_state.dev_toolbar_hidden = false;
                 self.settings.save(&self.project_root);
                 self.settings.dev_mode
             }
@@ -332,6 +365,12 @@ impl RunningState {
         if self.tool != ToolMode::Select { return false; }
         let owner = self.world.viewer;
         match self.selected {
+            Some(crate::ui::SelectedTarget::Mount(id)) if id == owner
+                && crate::settings::hotkeys::WALKING.iter()
+                    .any(|&r| r.3 == Command::Interact && self.settings.matches_key(r, combo)) => {
+                self.enter_saddle();
+                return true;
+            }
             Some(crate::ui::SelectedTarget::Citizen(id)) if matches(Command::PackGolem)
                 && self.world.citizens.iter().any(|c| c.id == id && c.owner == owner && c.golem.is_some()) => {
                 super::dispatch_player_command(self, sh_sim::PlayerCommand::UndeployGolem { citizen_id: id });
@@ -348,11 +387,11 @@ impl RunningState {
     }
 
     //地图动作只响应一次按下，镜头和鼠标修饰键持续到对应物理键松开。
-    pub(super) fn press_game_key(&mut self, code: KeyCode, consumed: bool, assets: &AssetDatabase) {
+    pub(super) fn press_game_key(&mut self, code: KeyCode, consumed: bool) {
         if (consumed && code != KeyCode::Tab) || !self.world_input_enabled() || self.popup_open()
             || self.egui_ctx.wants_keyboard_input() { return; }
         let combo = combination(code, self.modifiers);
-        if self.designer_shortcut(&combo, assets) || self.target_shortcut(&combo) { return; }
+        if self.designer_shortcut(&combo) || self.target_shortcut(&combo) { return; }
         let placing = self.tool == ToolMode::PlaceCampBanner;
         let row = GLOBAL.iter().chain(TIME).chain(CAMERA).chain(MAP).find(|&&r| {
             !matches!(r.3, Command::Held(_) | Command::PickerUndo | Command::PickerFinish | Command::PackGolem | Command::ClearNode)

@@ -21,8 +21,8 @@ use crate::entity::Citizen;
 use crate::multiplayer::{ConnectedPlayer, MultiplayerSettings};
 use crate::save_types::WorldDomainSnapshot;
 use crate::survival::compute_town_net_worth;
-use crate::town::{MAX_TOWNS, TownState};
-use crate::voxel_world::VoxelMaterial;
+use crate::town::TownState;
+use crate::voxel_world::{RockLayers, VanillaWorldBlueprint, VoxelMaterial};
 use crate::world::GameWorld;
 
 //单文件原子存档头包括魔数、格式版本和压缩载荷的校验值。
@@ -82,8 +82,8 @@ pub struct SavedWorldBlob {
     next_entity_id: u32,
     next_order_id: u32,
     dispatch_cursor: usize,
-    job_requests: [crate::jobs::JobSet; crate::MAX_TOWNS],
-    farm_requests: [bool; MAX_TOWNS],
+    job_requests: Vec<crate::jobs::JobSet>,
+    farm_requests: Vec<bool>,
     cooldowns: crate::nav::FailureCooldowns,
     survival_sample_timer: f32,
     raid_timer: f32,
@@ -216,7 +216,7 @@ pub fn prepare_save_payload(
         paused: world.paused,
         dispatch_cursor: world.dispatch_cursor,
         job_requests: world.job_requests.clone(),
-        farm_requests: world.farm_requests,
+        farm_requests: world.farm_requests.clone(),
         cooldowns: world.cooldowns.clone(),
         survival_sample_timer: world.survival_sample_timer,
         rng_state: world.rng_state,
@@ -244,7 +244,7 @@ pub fn prepare_save_payload(
         camp_center: world.camp_center.to_array(),
         town_progression: world.town_progression.clone(),
         tutorial: world.tutorial,
-        towns: world.towns.to_vec(),
+        towns: world.towns.clone(),
         remote_crews: world.remote_crews.clone(),
         journal_deck: world.journal_deck.clone(),
         mp_settings: world.mp_settings.clone(),
@@ -345,6 +345,10 @@ pub fn load_world_from_slot(
     blob.catalog
         .check(&resources, &crops)
         .map_err(|e| lang::trf("sim.save.compared_archive_please_check_archived", &[format_args!("{}", e.trim_end_matches('。'))]))?;
+    if !GameWorld::valid_town_slots(&blob.towns, &blob.players)
+        || blob.job_requests.len() != blob.towns.len() || blob.farm_requests.len() != blob.towns.len() {
+        return Err(lang::tr("sim.save.invalid_town_slots").into());
+    }
     for player in &blob.players {
         if let Some(index) = player.kingdom_profile && !resources.vanilla.as_ref()
             .and_then(|v| v.kingdoms.get(index as usize)).is_some_and(|k| k.base == player.kingdom_idx) {
@@ -355,7 +359,19 @@ pub fn load_world_from_slot(
         blob.meta.kingdom_idx, blob.meta.biome_idx, blob.game_mode_idx, blob.meta.season_idx, &resources)
         .map_err(|e| lang::trf("sim.save.save_game", &[format_args!("{e}")]))?;
 
-    let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops)?;
+    let mut bp = VanillaWorldBlueprint::generate(&cfg, &resources)?;
+    bp.rock_layers = blob.domain.rock_layers.unwrap_or_default();
+    let mut ores = bp.plan_ores(&cfg, &resources);
+    //仅无标记的格式 11 存档需要辨认岩层，确定矿床顺序后再生成整张地形。
+    if blob.domain.rock_layers.is_none() && !blob.wildlife.matches_ore_plan(&ores, &blob.domain.known_ores) {
+        bp.rock_layers = RockLayers::Original;
+        ores = bp.plan_ores(&cfg, &resources);
+        if !blob.wildlife.matches_ore_plan(&ores, &blob.domain.known_ores) {
+            return Err(lang::tr("sim.voxel_world.unmatched_ore_layout").into());
+        }
+    }
+    let mut world = GameWorld::new_from_blueprint(&cfg, resources, crops, &bp, ores).0;
+    drop(bp);
     world.gold = blob.gold;
     world.is_camp_placed = blob.is_camp_placed;
     world.pending_embark = blob.pending_embark;
@@ -368,9 +384,10 @@ pub fn load_world_from_slot(
     world.camp_center = Vec3::from_array(blob.camp_center);
     world.town_progression = blob.town_progression;
     world.tutorial = blob.tutorial;
-    for (i, t) in blob.towns.into_iter().take(MAX_TOWNS).enumerate() {
-        world.towns[i] = t;
-    }
+    world.towns = blob.towns;
+    world.job_requests = blob.job_requests;
+    world.farm_requests = blob.farm_requests;
+    world.resize_town_requests();
     world.remote_crews = blob.remote_crews;
     world.journal_deck = blob.journal_deck;
     world.mp_settings = blob.mp_settings;
@@ -411,8 +428,6 @@ pub fn load_world_from_slot(
     world.terrain_patches = blob.terrain_patches;
     world.next_entity_id = blob.next_entity_id;
     world.dispatch_cursor = blob.dispatch_cursor;
-    world.job_requests = blob.job_requests;
-    world.farm_requests = blob.farm_requests;
     world.cooldowns = blob.cooldowns;
     world.survival_sample_timer = blob.survival_sample_timer;
     world.tick_accum = blob.tick_accum;

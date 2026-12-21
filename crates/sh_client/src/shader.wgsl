@@ -6,10 +6,10 @@ struct WallShadow {
 
 //全局帧、大气天空、雪景覆盖与最多 48 盏彩色动态点光源参数
 struct FrameUniforms {
-    view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
-    light_view_proj: mat4x4<f32>,
+    relative_vp: mat4x4<f32>,
     camera_pos: vec4<f32>,       //第四分量是镜面高度，负值关闭平面反射
+    inv_relative_vp: mat4x4<f32>,
+    light_view_proj: mat4x4<f32>,
     sun_dir: vec4<f32>,
     sun_color: vec4<f32>,
     sky_color: vec4<f32>,         //第四分量为当前生态平原高度
@@ -28,7 +28,8 @@ struct FrameUniforms {
     grid_instance: u32,
     tile_scale: vec2<f32>,
     light_tiles: array<vec4<u32>, 64>, // 前两项为列掩码，后两项为行掩码
-    effects: vec4<u32>,          //体积雾、光束、增强光照、水面反射
+    effects: vec3<u32>,          //体积雾、光束、增强光照
+    reflection_mix: f32,         //负值关闭水反，零到一为平面倒影权重
 }
 
 @group(0) @binding(0)
@@ -48,6 +49,11 @@ var<storage, read> skyline: array<u32>;
 
 @group(0) @binding(5)
 var sight_sampler: sampler;
+
+//主场景、选中蒙版和倒影都在相机附近计算裁剪坐标，光照仍用世界坐标。
+fn project_world(pos: vec3<f32>) -> vec4<f32> {
+    return frame.relative_vp * vec4<f32>(pos - frame.camera_pos.xyz, 1.0);
+}
 
 struct VertexIn {
     @location(0) position: vec3<f32>,
@@ -93,8 +99,8 @@ fn hash31(p: vec3<f32>) -> f32 {
 // 大气渐变天空、太阳圆盘与日晕、月亮圆盘及夜间闪烁星空
 @fragment
 fn fs_sky(in: SkyVsOut) -> @location(0) vec4<f32> {
-    let far_world = frame.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
-    let dir = normalize(far_world.xyz / far_world.w - frame.camera_pos.xyz);
+    let far_ray = frame.inv_relative_vp * vec4<f32>(in.ndc, 1.0, 1.0);
+    let dir = normalize(far_ray.xyz);
 
     //视线越过岩脊时看见晶层和岩顶，不再显示日月和云。
     if frame.ground_color.w > 0.0 {
@@ -171,7 +177,7 @@ struct SelectionOut {
     let model = mat4x4<f32>(inst.m0, inst.m1, inst.m2, inst.m3);
     var out: SelectionOut;
     let world_pos = model * vec4<f32>(in.position, 1.0);
-    out.position = frame.view_proj * world_pos;
+    out.position = project_world(world_pos.xyz);
     out.color = inst.tint;
     return out;
 }
@@ -207,7 +213,7 @@ fn scene_vertex(in: VertexIn, inst: InstanceIn, instance: u32) -> MainVsOut {
     var out: MainVsOut;
     let world_pos = model * vec4<f32>(in.position, 1.0);
     let world_normal = normalize((model * vec4<f32>(in.normal, 0.0)).xyz);
-    out.clip_pos = frame.view_proj * world_pos;
+    out.clip_pos = project_world(world_pos.xyz);
     out.world_pos = world_pos.xyz;
     out.world_normal = world_normal;
     out.color = in.color;
@@ -306,10 +312,10 @@ fn accumulate_point_lights(pixel: vec2<f32>, world_pos: vec3<f32>, n: vec3<f32>)
     return accum * (night_glow / (1.0 + 0.24 * max(peak - 1.0, 0.0)));
 }
 
-//按世界坐标平滑采样，限制在有效视野格的中心范围内，地图边缘不混入空白纹素。
+//地图外壁恰好位于边界，插值会落在边界两侧。统一取最外圈视野格，避免雾色逐像素跳变。
 fn exploration_mist(pos: vec2<f32>) -> f32 {
+    if frame.sight_step == 0.0 { return 0.0; }
     let size = vec2<f32>(frame.terrain_size);
-    if frame.sight_step == 0.0 || any(pos < vec2<f32>(0.0)) || any(pos >= size) { return 0.0; }
     let last = ceil(size / frame.sight_step) - 0.5;
     let tile = clamp(pos / frame.sight_step, vec2<f32>(0.5), last);
     let levels = textureSampleLevel(sight, sight_sampler, tile / vec2<f32>(textureDimensions(sight)), 0.0).rg;
@@ -453,7 +459,7 @@ fn shade_voxel(in: MainVsOut, mirrored: bool) -> vec4<f32> {
     }
     var pixel = in.clip_pos.xy;
     if mirrored && frame.point_light_meta.x > 0.0 {
-        let original = frame.view_proj * vec4<f32>(in.world_pos, 1.0);
+        let original = project_world(in.world_pos);
         pixel = screen_uv(original.xy / max(original.w, 0.001)) * 64.0 / frame.tile_scale;
     }
     lit += base_color * accumulate_point_lights(pixel, in.world_pos, n);
@@ -519,25 +525,26 @@ fn fs_water(in: MainVsOut) -> @location(0) vec4<f32> {
     let pixel = in.clip_pos.xy;
     let bed_z = textureLoad(opaque_depth, vec2<i32>(pixel), 0);
     let ndc = pixel / vec2<f32>(textureDimensions(opaque_depth)) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
-    let bed = frame.inv_view_proj * vec4<f32>(ndc, bed_z, 1.0);
-    let column = in.world_pos - bed.xyz / max(bed.w, 0.00001);
+    let bed = frame.inv_relative_vp * vec4<f32>(ndc, bed_z, 1.0);
+    let eye = frame.camera_pos.xyz - in.world_pos;
+    let column = -eye - bed.xyz / max(bed.w, 0.00001);
     let thickness = length(column);
     let top = max(in.world_normal.y, 0.0);
     let depth = mix(thickness, max(column.y, 0.0), top);
     let deep = 1.0 - exp2(-0.62 * depth);
 
     //反射沿连续波面取样，避免倒影在相邻水纹格子之间跳变。
-    let eye = frame.camera_pos.xyz - in.world_pos;
     let detail = (1.0 - smoothstep(32.0, 105.0, length(eye))) * top;
     let tile = (floor(in.world_pos.xz * 4.0) + 0.5) * 0.25;
-    let p = mix(in.world_pos.xz, tile, select(detail, 0.0, frame.effects.w != 0u));
+    let reflect_water = frame.reflection_mix >= 0.0;
+    let p = mix(in.world_pos.xz, tile, select(detail, 0.0, reflect_water));
     let t = frame.fog_params.z;
     let large = field_noise(p * 0.38 + t * vec2<f32>(0.085, -0.06));
     var fine = vec2<f32>(0.0);
     if detail > 0.0 {
         fine = field_noise(p.yx * vec2<f32>(1.35, 1.72) + t * vec2<f32>(0.24, 0.31)) * detail;
     }
-    let slope = select(0.052 * large + 0.032 * fine, 0.027 * large + 0.009 * fine, frame.effects.w != 0u) * top;
+    let slope = select(0.052 * large + 0.032 * fine, 0.027 * large + 0.009 * fine, reflect_water) * top;
     let n = normalize(in.world_normal + vec3<f32>(slope.x, 0.0, slope.y));
     let l = normalize(frame.sun_dir.xyz);
     let v = normalize(eye);
@@ -557,9 +564,9 @@ fn fs_water(in: MainVsOut) -> @location(0) vec4<f32> {
     var lit = water * (ambient + direct + 0.72 * accumulate_point_lights(pixel, in.world_pos, n));
     let absorption = 1.0 - exp2(-0.58 * thickness);
     var alpha = min(0.94, 0.20 + 0.72 * absorption + 0.21 * shore + 0.08 * skim * skim);
-    if frame.effects.w != 0u && top > 0.9 {
+    if reflect_water && top > 0.9 {
         let ray = reflect(-v, n);
-        let reflected = river_reflection(in.world_pos, ray, shadow, slope, thickness);
+        let reflected = river_reflection(in.world_pos, ndc, ray, shadow, slope, thickness);
         let fresnel = (0.16 + 0.67 * pow(skim, 2.5) + 0.12 * deep) * smoothstep(0.02, 0.42, thickness);
         //反射只衰减一次，透明河床仍能透过未反射的部分。
         alpha += (1.0 - alpha) * fresnel;

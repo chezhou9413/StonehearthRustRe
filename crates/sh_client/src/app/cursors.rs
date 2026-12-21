@@ -33,6 +33,7 @@ impl GameCursors {
             "mine",
             "invalid",
             "harvest",
+            "terrain",
             "clear",
             "loot",
             "cancel",

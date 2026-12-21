@@ -12,6 +12,45 @@ struct Definition {
     card: String,
     dragon_castle: Option<String>,
     cavern: Option<Cavern>,
+    archipelago: Option<Archipelago>,
+    mount: Option<Mount>,
+}
+
+//群岛在原版宏块高度图上划分海陆，海拱和风道随海岸生成。
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Archipelago {
+    pub sea: i32,
+    pub ocean_percent: u8,
+    pub lift_radius: i32,
+}
+
+//共享伙伴可在其他群系骑乘，速度以每秒格数表示。
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mount {
+    #[serde(default)]
+    pub all_biomes: bool,
+    //名称和头像只用于显示，不参与联机玩法校验。
+    #[serde(skip_serializing)]
+    pub name: Option<String>,
+    #[serde(skip_serializing)]
+    pub icon: Option<String>,
+    pub model: String,
+    pub rig: String,
+    pub cruise: f32,
+    pub dive: f32,
+    pub scale: f32,
+    pub seat: [f32; 3],
+    pub flap_seconds: f32,
+    pub sounds: [String; 3],
+}
+
+impl Mount {
+    //选中面板和骑乘提示共用模组指定的物种名。
+    pub fn display_name(&self) -> &str {
+        lang::label(self.name.as_deref().unwrap_or("@client.walk.mount"))
+    }
 }
 
 //河带参数和栖息地居民都由所属群系提供，开局按王国的家园筛选。
@@ -60,6 +99,9 @@ pub struct Biome {
     pub card: String,
     pub dragon_castle: Option<String>,
     pub cavern: Option<Cavern>,
+    pub archipelago: Option<Archipelago>,
+    pub mount: Option<Mount>,
+    pub mount_slot: u8,
 }
 
 //固定前三个内置编号，扩展按加载顺序追加。
@@ -67,7 +109,8 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Vec<Biome>> {
     let mut out = BiomeKind::ALL.map(|kind| Biome {
         kind, id: format!("stonehearth:biome:{}", kind.key()),
         ecology: format!("stonehearth/data/biome/{}.json", kind.key()),
-        generation: kind.generation_json_path().into(), card: kind.card_image().into(), dragon_castle: None, cavern: None,
+        generation: kind.generation_json_path().into(), card: kind.card_image().into(), dragon_castle: None,
+        cavern: None, archipelago: None, mount: None, mount_slot: kind.slot,
     }).to_vec();
     for package in registry.summaries() {
         let Some(path) = &package.biome_defs else { continue };
@@ -95,11 +138,35 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Vec<Biome>> {
                         || species.scale <= 0.0 || !species.scale.is_finite() { return Err(invalid(&species.model)); }
                 }
             }
+            let invalid = |field: &str| AssetError::Definition(format!("{} · {} · {field}", d.id, path));
+            if let Some(a) = &d.archipelago {
+                if cavern.is_some() || !(8..=256).contains(&a.sea)
+                    || !(1..=90).contains(&a.ocean_percent) || !(16..=128).contains(&a.lift_radius) {
+                    return Err(invalid("archipelago"));
+                }
+            }
+            let mut mount = d.mount;
+            if let Some(m) = &mut mount {
+                if !(10.0..=50.0).contains(&m.cruise) || !(m.cruise..=80.0).contains(&m.dive)
+                    || !(0.05..=0.2).contains(&m.scale) || !(0.4..=3.0).contains(&m.flap_seconds)
+                    || m.seat.iter().any(|v| !v.is_finite() || v.abs() > 8.0) { return Err(invalid("mount")); }
+                for file in [&mut m.model, &mut m.rig].into_iter().chain(&mut m.sounds).chain(&mut m.icon) {
+                    *file = registry.resolve_uri(file, path)?;
+                    if !vfs.contains_file(file) { return Err(invalid(file)); }
+                }
+            }
             out.push(Biome {
+                archipelago: d.archipelago, mount, mount_slot: slot,
                 kind: BiomeKind { slot, climate: d.climate }, id: d.id, card, dragon_castle, cavern,
                 ecology: registry.resolve_uri(&d.ecology, path)?,
                 generation: registry.resolve_uri(&d.generation, path)?,
             });
+        }
+    }
+    //只引用来源编号，所有地图共用已上传的骨架、网格和音频。
+    if let Some(slot) = out.iter().rev().find(|b| b.mount.as_ref().is_some_and(|m| m.all_biomes)).map(|b| b.kind.slot) {
+        for biome in &mut out {
+            if biome.mount.is_none() { biome.mount_slot = slot; }
         }
     }
     Ok(out)

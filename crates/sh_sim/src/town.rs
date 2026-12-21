@@ -11,7 +11,8 @@ use crate::multiplayer::PlayerId;
 use crate::survival::DailyImmigrationReport;
 use crate::world::GameWorld;
 
-pub const MAX_TOWNS: usize = 8;
+//临时索引覆盖全部玩家编号，城镇实体只按已分配的编号创建。
+pub const MAX_TOWNS: usize = PlayerId::MAX as usize + 1;
 
 pub mod journal;
 mod combat;
@@ -23,7 +24,7 @@ mod seeds;
 pub use seeds::SeedStock;
 pub use scores::{FoodLocation, TownScores, InventoryLine};
 
-//单个玩家的独立城镇状态（8 人联机各自独立警报、等级、旗帜祝福、农作物与配方解锁、编队与每日报告）
+//每位玩家独立维护城镇警报、等级、解锁内容、编队与每日报告。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TownState {
     pub owner: PlayerId,
@@ -32,6 +33,8 @@ pub struct TownState {
     pub(crate) safety: safety::Alert,
     //只决定之后倒地的居民是否主动求救，单人指令另行保留。
     pub auto_rescue: bool,
+    #[serde(default)]
+    pub preferences: crate::quests::TownPreferences,
     //全镇工作许可独立于每位居民的个人分工。
     pub work_enabled: crate::WorkOrderFlags,
     //已获接诊、正在前往病床或卧床等待送药的居民，按登记次序保存。
@@ -95,6 +98,7 @@ impl TownState {
             combat: Default::default(),
             safety: Default::default(),
             auto_rescue: false,
+            preferences: Default::default(),
             work_enabled: crate::WorkOrderFlags::default(),
             medic_requests: Vec::new(),
             town_progression: TownProgression::default(),
@@ -141,16 +145,39 @@ impl TownState {
 }
 
 impl GameWorld {
-    //读取指定玩家的城镇状态，越界安全回落至 0 号主城
+    //读档和联机快照都按编号直接访问城镇，先检查城镇与成员的对应关系。
+    pub fn valid_town_slots(towns: &[TownState], players: &[crate::ConnectedPlayer]) -> bool {
+        (1..=MAX_TOWNS).contains(&towns.len())
+            && towns.iter().enumerate().all(|(i, t)| t.owner as usize == i)
+            && players.iter().all(|p| (p.player_id as usize) < towns.len())
+    }
+
+    //同步各城的工作通知槽位，保留已收到的任务。
+    pub fn resize_town_requests(&mut self) {
+        self.job_requests.resize_with(self.towns.len(), Default::default);
+        self.farm_requests.resize(self.towns.len(), false);
+        self.labor_requests.resize_with(self.towns.len(), Default::default);
+    }
+
+    //入房和客机同步共用编号顺序，空出来的编号留给下次分配。
+    pub fn ensure_town(&mut self, owner: PlayerId) {
+        if (owner as usize) < self.towns.len() { return; }
+        while self.towns.len() <= owner as usize {
+            self.towns.push(TownState::new(self.towns.len() as PlayerId));
+        }
+        self.resize_town_requests();
+    }
+
+    //读取指定玩家的城镇状态。
     #[inline]
     pub fn town(&self, owner: PlayerId) -> &TownState {
-        &self.towns[(owner as usize).min(MAX_TOWNS - 1)]
+        &self.towns[owner as usize]
     }
 
     //获取指定玩家城镇的可变引用
     #[inline]
     pub fn town_mut(&mut self, owner: PlayerId) -> &mut TownState {
-        &mut self.towns[(owner as usize).min(MAX_TOWNS - 1)]
+        &mut self.towns[owner as usize]
     }
 
     //查询指定城镇当前最高农夫等级（未有农夫时为 0）

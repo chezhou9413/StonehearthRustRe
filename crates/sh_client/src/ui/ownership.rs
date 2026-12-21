@@ -8,7 +8,7 @@ impl SelectedTarget {
         if world.players.len() < 2 { return None; }
         let owner = match self {
             Self::Party(_) => world.viewer,
-            Self::AlliedParty(owner, _) => owner,
+            Self::AlliedParty(owner, _) | Self::Mount(owner) => owner,
             Self::Signal(id) => world.signal_pings.iter().find(|p| p.id == id)?.sender_id,
             Self::Citizen(id) => world.citizens.iter().find(|c| c.id == id)?.owner,
             Self::WildCritter(id) => world.pet_owner(world.wild_critters.iter().find(|w| w.id == id)?)?.owner,

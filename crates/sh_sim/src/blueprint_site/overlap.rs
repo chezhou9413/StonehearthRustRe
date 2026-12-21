@@ -42,6 +42,27 @@ impl GameWorld {
 
     //送货只避开施工会占据的格子，室内未占用的地面和其他楼层仍可收货。
     pub(crate) fn construction_at(&self, cell: IVec3) -> bool {
+        self.build_site_at(cell) || self.furniture.iter().any(|f| !f.built && f.covers_cell(&self.resources, cell))
+    }
+
+    //独立待装家具按实际朝向展开一次，直接在本轮货位表上排除重叠格。
+    pub(crate) fn receiving_slots(&self) -> Vec<bool> {
+        let _timing = sh_assets::profile::function(concat!(module_path!(), "::receiving_slots"));
+        let mut slots: Vec<_> = self.stockpile_slots.iter().map(|s| {
+            s.is_available() && self.terrain.is_walkable(s.cell.x, s.cell.y, s.cell.z) && !self.build_site_at(s.cell)
+        }).collect();
+        if !slots.contains(&true) { return slots; }
+        for f in self.furniture.iter().filter(|f| !f.built) {
+            let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
+            for cell in self.fixture_cells(&f.uri, f.cell, angle) {
+                if let Some(&i) = self.stockpile_lookup.get(&cell) { slots[i] = false; }
+            }
+        }
+        slots
+    }
+
+    //单格查询和批量派工共用工地、脚手架与梯子的占地规则。
+    fn build_site_at(&self, cell: IVec3) -> bool {
         for site in self.unfinished_buildings() {
             if !matches!(site.work_phase(), ConstructionPhase::Clearing | ConstructionPhase::Building
                 | ConstructionPhase::PlacingFixtures) { continue; }
@@ -51,7 +72,7 @@ impl GameWorld {
                 return true;
             }
         }
-        self.furniture.iter().any(|f| !f.built && f.covers_cell(&self.resources, cell))
+        false
     }
 
     //模板的结构与独立物品共用分区位置，按分区定义分别检查摆放权限。

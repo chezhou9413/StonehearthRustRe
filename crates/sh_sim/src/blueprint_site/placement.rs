@@ -67,7 +67,7 @@ impl TemplateFootprint {
     }
 
     //边界先于世界坐标加法检查，模板的部分挂件会突出主体尺寸。
-    fn fits(&self, world: &GameWorld, origin: IVec3) -> bool {
+    pub(super) fn fits(&self, world: &GameWorld, origin: IVec3) -> bool {
         let size = IVec3::new(world.terrain.size_x(), world.terrain.size_y(), world.terrain.size_z());
         origin.cmpge(IVec3::ZERO).all() && origin.cmplt(size).all()
             && self.min.cmpge(-origin).all() && self.max.cmplt(size - origin).all()
@@ -93,8 +93,33 @@ impl TemplateFootprint {
         None
     }
 
+    //支撑按改建后的整栋房屋判断，占地只检查新砌部分和新增配件。
+    pub(super) fn check_remodel(mut self, world: &GameWorld, bp: &CompiledBlueprint,
+        site: &crate::ConstructionSite, old: &HashSet<IVec3>) -> Result<(), &'static str> {
+        let origin = site.origin;
+        //拆掉的旧墙也不能再给新挂件提供背板。
+        self.removed.extend(old.iter().map(|p| *p - origin).filter(|p| !self.structure.contains(p)));
+        self.support(world, bp, origin, |p| old.contains(&p))?;
+        self.fixtures.clear();
+        for (f, slot) in bp.fixtures.iter().zip(&site.fixtures) {
+            if slot.placed { continue; }
+            for p in world.fixture_cells(&f.uri, f.local_pos, f.rotation_deg) {
+                if self.structure.contains(&p) {
+                    return Err(lang::tr("sim.blueprint_fixtures.parts_intersect_terrain_existing_objects"));
+                }
+                self.fixtures.insert(p);
+            }
+        }
+        for v in site.voxels.iter().filter(|v| v.placed) {
+            self.structure.remove(&(v.world_cell - origin));
+        }
+        if let Some(reason) = self.obstruction(world, origin, Some(site.id)) { return Err(reason); }
+        Ok(())
+    }
+
     //场地没有其他物件后再检查支撑。不可把将被工人挖去的地形算入支撑。
-    fn support(&self, world: &GameWorld, bp: &CompiledBlueprint, origin: IVec3) -> Result<(), &'static str> {
+    fn support(&self, world: &GameWorld, bp: &CompiledBlueprint, origin: IVec3,
+        excluded: impl Fn(IVec3) -> bool) -> Result<(), &'static str> {
         //地基开挖不能移除基岩，预览和真正开工都应在扣料前说明原因。
         if !bp.voxels.is_empty() && self.removed.iter().any(|p| {
             let q = origin + *p;
@@ -108,7 +133,7 @@ impl TemplateFootprint {
         if self.bottom.iter().any(|(p, y)| world.terrain.get(origin.x + p.x, origin.y + y, origin.z + p.y).is_water()) {
             return Err(lang::tr("sim.blueprint_site.foundation_taking_over_water"));
         }
-        if self.groups.unsupported(&world.terrain, origin).next().is_some() {
+        if self.groups.unsupported(&world.terrain, origin, excluded).next().is_some() {
             return Err(lang::tr("sim.blueprint_site.s_stand_alone_structure_blueprint"));
         }
         Ok(())
@@ -121,7 +146,7 @@ impl GameWorld {
         let shape = TemplateFootprint::new(self, bp)?;
         if !shape.fits(self, origin) { return Err(lang::tr("sim.blueprint_site.construction_beyond_map_boundaries")); }
         if let Some(reason) = shape.obstruction(self, origin, replacing) { return Err(reason); }
-        shape.support(self, bp, origin)
+        shape.support(self, bp, origin, |_| false)
     }
 
     //贴边放置只沿鼠标移动的主轴回找，另一轴和高度沿用上个落点。
@@ -129,7 +154,7 @@ impl GameWorld {
         origin: IVec3, previous: Option<IVec3>) -> Result<IVec3, &'static str> {
         if !shape.fits(self, origin) { return Err(lang::tr("sim.blueprint_site.construction_beyond_map_boundaries")); }
         let Some(reason) = shape.obstruction(self, origin, None) else {
-            shape.support(self, bp, origin)?;
+            shape.support(self, bp, origin, |_| false)?;
             return Ok(origin);
         };
         let Some(last) = previous else { return Err(reason); };
@@ -138,7 +163,7 @@ impl GameWorld {
         let mut candidate = last;
         candidate[axis] = origin[axis];
         let direction = delta[axis].signum();
-        let valid = |p| shape.fits(self, p) && shape.obstruction(self, p, None).is_none() && shape.support(self, bp, p).is_ok();
+        let valid = |p| shape.fits(self, p) && shape.obstruction(self, p, None).is_none() && shape.support(self, bp, p, |_| false).is_ok();
         for _ in 0..self.resources.construction_rules().placement.template_slide_checks {
             if candidate == last { break; }
             if candidate != origin && valid(candidate) { return Ok(candidate); }

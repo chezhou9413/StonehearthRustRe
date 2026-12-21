@@ -28,6 +28,7 @@ pub struct CitizenVisualKey {
     pub outfit: OutfitStyle,
     pub kingdom: u8,
     pub armor: Option<sh_sim::ResourceId>,
+    pub boots: Option<sh_sim::ResourceId>,
     pub covered_hair: bool,
 }
 
@@ -71,6 +72,7 @@ impl CitizenVisualKey {
             outfit: c.outfit_style,
             kingdom: if c.job == JobId::Worker { 0 } else { world.player_kingdom(c.owner) as u8 },
             armor: c.gear.slot(GearSlot::Torso).map(|it| it.resource),
+            boots: c.gear.slot(GearSlot::Boots).map(|it| it.resource),
             covered_hair: (matches!(c.race, CitizenRace::Human | CitizenRace::Custom(_)) || goblin_profile.is_some())
                 && equipment::models_for(world, c, GearSlot::Helmet).is_some_and(|m| m.covers_hair),
         }
@@ -308,6 +310,20 @@ pub fn build_citizen_variant(
     } else if key.race != CitizenRace::Construct {
         load_first_qb(assets, &outfit_qb_candidates(key))
     } else { None };
+    //鞋子由左右脚的独立矩阵组成，合入衣物后随步态分别移动。
+    let boots = if let Some(id) = key.boots {
+        assets.resources.get(id).meta.equipment.as_ref().map(|eq| &eq.models)
+    } else {
+        assets.vanilla.jobs.get(key.kingdom, job)
+            .and_then(|d| d.military_gear.iter().find(|item| item.slot == "boots")).map(|item| &item.models)
+    };
+    if !key.child && let Some(path) = boots.and_then(|m| equipment::variant(m, key.race, key.is_female)) {
+        let shoes = assets.load_qb(path).map_err(|e| format!("{path} {e}"))?;
+        if let Some(outfit) = &mut outfit_opt {
+            outfit.matrices.retain(|m| !shoes.matrices.iter().any(|s| s.name == m.name));
+            outfit.matrices.extend(shoes.matrices);
+        } else { outfit_opt = Some(shoes); }
+    }
     let mut outfit_bones: HashSet<String> = HashSet::new();
     let appearance = key.symptom.and_then(|id| assets.resources.sleep_rules().health.special.as_ref()?.conditions[id].appearance.as_ref());
 

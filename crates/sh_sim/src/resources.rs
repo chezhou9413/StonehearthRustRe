@@ -268,6 +268,9 @@ pub struct DroppedItem {
     //拾取优先级标记归下令玩家，货物本身的归属不变。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loot_requested_by: Option<u8>,
+    //待清除时用实物自身的实体编号锁定库存，接单后由工人持有预约。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_requested_by: Option<u8>,
     // 寻路失败后暂缓派发这件散货，给居民处理其他物资的机会
     pub(crate) haul_retry_at: f32,
 }

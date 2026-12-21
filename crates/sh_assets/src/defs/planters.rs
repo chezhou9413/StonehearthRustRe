@@ -79,6 +79,7 @@ pub struct Slot {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Pot {
+    pub planter_type: Option<usize>,
     pub choices: Vec<usize>,
     pub clear: bool,
     pub initial: Option<usize>,
@@ -173,7 +174,8 @@ impl Planters {
                 AssetError::Definition(lang::trf("assets.defs.containers_unknown_crop_quoted", &[format_args!("{uri}"), format_args!("{k}")])));
             let initial = p.initial.as_ref().map(index).transpose()?;
             let choices = p.choices.iter().map(index).collect::<Result<_>>()?;
-            pots.insert(uri, Pot { initial, choices, clear: p.clear, harvest: p.harvest, tending: p.tending,
+            let planter_type = reader.resources.find(&uri).and_then(|id| reader.resources.get(id).meta.furniture.as_ref()?.planter_type);
+            pots.insert(uri, Pot { planter_type, initial, choices, clear: p.clear, harvest: p.harvest, tending: p.tending,
                 yield_count: p.yield_count, capacity: p.capacity, scale: p.scale, slots: p.slots });
         }
         Ok(Some(Self { job: src.job, cooldown: cooldown[0], decay_interval: duration(&src.decay_interval)?,

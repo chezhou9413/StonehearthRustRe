@@ -34,7 +34,7 @@ struct Block {
 #[derive(Default)]
 pub(super) struct Buildings {
     layout: Option<u64>,
-    view: Option<(BuildingVision, IVec2, u64)>,
+    view: Option<(BuildingVision, IVec2, u64, Option<u32>)>,
     layers: HashMap<u32, Vec<Layer>>,
     active: Vec<u32>,
     blocks: HashMap<IVec3, Block>,
@@ -99,7 +99,7 @@ impl Buildings {
     //原地施工只看未竣工列表，透视相机跨格时再由每栋楼判断遮罩是否变化。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn sync(&mut self, world: &mut GameWorld, device: &wgpu::Device, queue: &wgpu::Queue,
-        cut: &mut BuildingCut, ground: &MiningCut, mode: BuildingVision, eye: Vec3) {
+        cut: &mut BuildingCut, ground: &MiningCut, mode: BuildingVision, eye: Vec3, edited: Option<u32>) {
         let _timing = sh_assets::profile::function(concat!(module_path!(), "::sync"));
         let layout = world.spatial.layout.buildings;
         let changed = self.layout != Some(layout);
@@ -111,7 +111,7 @@ impl Buildings {
         let camera = if mode == BuildingVision::Xray {
             IVec2::new(eye.x.floor() as i32, eye.z.floor() as i32)
         } else { IVec2::ZERO };
-        let view = (mode, camera, ground.visibility_revision);
+        let view = (mode, camera, ground.visibility_revision, edited);
         let all = changed || self.view != Some(view);
         self.view = Some(view);
         let count = if all { world.buildings.len() } else { world.unfinished_building_indices().len() };
@@ -119,7 +119,7 @@ impl Buildings {
             let i = if all { k } else { world.unfinished_building_indices()[k] };
             let site = &mut world.buildings[i];
             if !all && !site.mesh_dirty && site.changed_rows.is_empty() { continue; }
-            let view_changed = cut.update(site, mode, eye, ground);
+            let view_changed = cut.update(site, mode, eye, ground, edited == Some(site.id) && site.phase == ConstructionPhase::Completed);
             let layers = self.layers.entry(site.id).or_default();
             let reshape = site.mesh_dirty || layers.is_empty();
             if reshape { partition(site, layers); }

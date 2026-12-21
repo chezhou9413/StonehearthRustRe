@@ -1,7 +1,8 @@
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+pub mod mount;
 
-use crate::{AnimState, Citizen, CitizenTask, GameWorld, MAX_TOWNS};
+use crate::{AnimState, Citizen, CitizenTask, GameWorld, PlayerId};
 
 pub const REACH: f32 = 4.5;
 pub const TOUCH: f32 = 1.75;
@@ -29,9 +30,12 @@ pub struct WalkPose {
     pub climbing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reaction: Option<Reaction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mount: Option<mount::MountPose>,
 }
 
-pub type Walkers = [Option<WalkPose>; MAX_TOWNS];
+//只同步正在漫步的玩家，按编号排序以保持回应顺序一致。
+pub type Walkers = std::collections::BTreeMap<PlayerId, WalkPose>;
 
 impl WalkPose {
     //房主只接受近处能看到的居民和三种互动，目标无效时仍保留漫步幽灵。
@@ -41,7 +45,9 @@ impl WalkPose {
         if !self.yaw.is_finite() || !feet.is_finite() || !world.terrain.in_bounds(cell.x, cell.y, cell.z) {
             return None;
         }
+        self.mount = self.mount.filter(|m| m.valid(world) && (!m.ridden || m.bonded && m.pos.distance(feet) < 6.0));
         self.reaction = self.reaction.filter(|r| {
+            if self.mount.is_some_and(|m| m.ridden) { return false; }
             if self.climbing { return false; }
             if !matches!(r.action, AnimState::Wave | AnimState::Talk | AnimState::TalkDelighted)
                 || !(0.0..RESPONSE_SECS).contains(&r.age) { return false; }
@@ -91,19 +97,18 @@ impl Citizen {
 impl GameWorld {
     //模拟和渲染按同一玩家顺序选择回应对象，途中遇险立即让出控制权。
     pub fn walk_response(&self, c: &Citizen) -> Option<(usize, Vec3, Reaction)> {
-        self.walkers.iter().enumerate().find_map(|(player, pose)| {
-            let walk = pose.as_ref()?;
+        self.walkers.iter().find_map(|(&player, walk)| {
             let r = walk.reaction?;
             if r.citizen != c.id || !c.can_respond_to_walk() || self.campaigns.titan.snared(c.id) { return None; }
-            Some((player, Vec3::from_array(walk.feet), r))
+            Some((player as usize, Vec3::from_array(walk.feet), r))
         })
     }
 
     //客机短暂断流时继续按现实时间收尾，不能让居民永久停工。
     pub fn advance_remote_reactions(&mut self, dt: f32) {
-        for (id, pose) in self.walkers.iter_mut().enumerate() {
-            if id == self.viewer as usize { continue; }
-            if let Some(pose) = pose && let Some(r) = &mut pose.reaction {
+        for (&id, pose) in &mut self.walkers {
+            if id == self.viewer { continue; }
+            if let Some(r) = &mut pose.reaction {
                 r.age += dt;
                 if r.age >= RESPONSE_SECS { pose.reaction = None; }
             }

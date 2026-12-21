@@ -40,6 +40,7 @@ impl GameWorld {
         if self.tick_count % 10 != 0 { return; }
         let rules = &self.resources.vanilla.as_ref().expect_text("sim.town.vigilance_requires_combat_parameters").constants.battle;
         let sight = rules.sight_sq.sqrt();
+        self.spatial.raid_contacts.resize_with(self.towns.len(), Default::default);
         for contacts in &mut self.spatial.raid_contacts { contacts.clear(); }
         for (j, h) in self.hostiles.iter().enumerate() {
             if !h.raiding || h.hp <= 0.0 || h.kind == MonsterKind::TitanGary

@@ -55,6 +55,12 @@ impl AttackArea {
             && terrain.has_line_of_sight(from, target + Vec3::Y * launch.height)
     }
 
+    //追到原定站位时允许目标在这段路上移开少许。索敌、选位和远射仍使用正常距离。
+    pub fn after_pursuit(mut self, terrain: &VoxelWorld, pos: Vec3, target: Vec3, arrived: bool, margin: f32) -> bool {
+        if arrived && self.launch.is_none() { self.range += margin; }
+        self.can_attack(terrain, pos, target)
+    }
+
     //在能走到且可出手的格子停步，跨沟或隔墙时无需走到目标脚下。
     pub fn path(self, game: &crate::GameWorld, start: IVec3, target: Vec3, hostile: bool) -> Option<Vec<IVec3>> {
         let reach = if self.launch.is_some() { self.range.floor() } else { self.range.ceil() };

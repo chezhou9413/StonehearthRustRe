@@ -4,7 +4,7 @@ use sh_sim::{AnimState, Citizen, GameWorld, MoodBand, VoxelWorld};
 use sh_sim::walk::{FACE, REACH, RESPONSE_SECS, TOUCH, Reaction};
 
 use super::{Walk, movement::{Ladder, Space}};
-use crate::app::picking::ray_box_hit;
+use crate::app::picking::{mount_hit, ray_box_hit};
 use crate::audio::{AudioEngine, SfxKind};
 use crate::camera::OrbitCamera;
 use crate::motion::{Pose, RenderMotion};
@@ -25,6 +25,7 @@ pub(super) enum Target {
     Release,
     Door { id: u32, action: DoorAction },
     Citizen { id: u32, close: bool },
+    Mount { close: bool },
 }
 
 //问候随昼夜和心情变化。近况沿用人物面板显示的当前工作和心情。
@@ -52,20 +53,26 @@ fn answer(world: &GameWorld, c: &Citizen, action: Action) -> (AnimState, String)
 
 impl Walk {
     //绘制时保留一份目标供提示和描边共用。
-    pub(in crate::app) fn refresh_target(&mut self, world: &GameWorld, camera: &OrbitCamera, motion: &RenderMotion, doors: &Doors) {
-        self.target = self.aim(world, camera, motion, doors);
+    pub(in crate::app) fn refresh_target(&mut self, world: &GameWorld, camera: &OrbitCamera, motion: &RenderMotion,
+                                         doors: &Doors, models: &crate::model_cache::ModelCache, time: f32) {
+        if self.riding.mounted() { self.target = None; return; }
+        let mount = self.riding.pose.filter(|m| m.pos.distance_squared(self.walker.feet) < 24.0 * 24.0)
+            .and_then(|m| mount_hit(models, world, m, Some(self.walker.feet), time, self.walker.eye(),
+                camera.target - self.walker.eye()));
+        self.target = self.aim(world, camera, motion, doors, mount);
     }
 
-    //准星先找到最近的墙面或门洞，再用同帧的插值位置检查前方居民。
-    fn aim(&self, world: &GameWorld, camera: &OrbitCamera, motion: &RenderMotion, doors: &Doors) -> Option<Target> {
+    //准星先找到最近的墙面或门洞，再按距离比较居民和伙伴。
+    fn aim(&self, world: &GameWorld, camera: &OrbitCamera, motion: &RenderMotion, doors: &Doors, mount: Option<f32>) -> Option<Target> {
         if self.walker.ladder.is_some() { return Some(Target::Release); }
         let eye = self.walker.eye();
         let dir = camera.target - eye;
         let t = &world.terrain;
         let space = Space { terrain: t, doors };
-        let hit = VoxelWorld::trace_cells(eye, dir, REACH, |p| t.door_cells.contains_key(&p) || space.blocked(p));
-        let mut limit = hit.map_or(REACH, |h| h.distance);
-        let mut target = hit.and_then(|h| t.door_cells.get(&h.cell)).map(|&(id, _, locked)| {
+        let range = mount.map_or(REACH, |d| d.max(REACH));
+        let hit = VoxelWorld::trace_cells(eye, dir, range, |p| t.door_cells.contains_key(&p) || space.blocked(p));
+        let mut limit = hit.map_or(f32::INFINITY, |h| h.distance);
+        let mut target = hit.filter(|h| h.distance <= REACH).and_then(|h| t.door_cells.get(&h.cell)).map(|&(id, _, locked)| {
             let action = if locked { DoorAction::Locked }
                 else if !doors.open(id) { DoorAction::Open }
                 else if self.walker.inside(t, id) { DoorAction::Inside }
@@ -87,7 +94,18 @@ impl Walk {
             target = Some(Target::Citizen { id: c.id, close: dist <= TOUCH });
             limit = d;
         }
-        target.or_else(|| self.walker.nearby_ladder(world, &space, camera.flat_forward()).map(Target::Ladder))
+        target = target.or_else(|| self.walker.nearby_ladder(world, &space, camera.flat_forward()).map(Target::Ladder));
+        if let Some(m) = self.riding.pose {
+            let to = m.pos + Vec3::Y * 2.0 - eye;
+            let close = m.pos.distance_squared(self.walker.feet) <= 8.0 * 8.0
+                && VoxelWorld::trace_cells(eye, to, to.length(), |p| space.blocked(p)).is_none();
+            if mount.is_some_and(|d| d < limit) { return Some(Target::Mount { close }); }
+            //在鞍边允许准星略偏，居民、门和梯子仍优先响应。
+            if target.is_none() && close && to.dot(dir) > 0.65 * to.length() {
+                target = Some(Target::Mount { close });
+            }
+        }
+        target
     }
 
     //离开互动范围、视线受阻或遇险时提前结束回应，让居民继续原任务。
@@ -107,7 +125,7 @@ impl Walk {
             self.reaction = (active && r.age < RESPONSE_SECS).then_some(r);
         }
         let Some(action) = self.action.take() else { return };
-        match self.aim(world, camera, motion, doors) {
+        match self.target {
             Some(Target::Ladder(ladder)) if action == Action::Use => {
                 self.reaction = None;
                 self.walker.ladder = Some(ladder);

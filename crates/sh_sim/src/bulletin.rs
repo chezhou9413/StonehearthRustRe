@@ -4,12 +4,12 @@ use crate::{ActiveQuest, BulletinItem, BulletinKind, GameWorld, QuestObjective};
 impl BulletinItem {
     //列表包含已经展示过、尚未确认的通知，处理共享通知只影响自己的列表。
     pub fn visible_for(&self, owner: u8) -> bool {
-        !self.resolved && self.recipient.is_none_or(|id| owner == id) && self.handled_by & (1 << owner) == 0
+        !self.resolved && self.recipient.is_none_or(|id| owner == id) && !self.handled_by.contains(owner)
     }
 
     //已经在屏幕上出现的消息不再占用下一条通知的位置。
     pub fn unshown_for(&self, owner: u8) -> bool {
-        self.visible_for(owner) && self.shown_to & (1 << owner) == 0
+        self.visible_for(owner) && !self.shown_to.contains(owner)
     }
 
     //带选项或任务的战役来信必须保留对话入口，不能按一次性警报处理。
@@ -77,7 +77,7 @@ impl GameWorld {
         let Some(idx) = self.bulletins.iter().position(|b| b.id == id && b.visible_for(owner)) else { return; };
         let b = &mut self.bulletins[idx];
         if !b.close_on_handle() { return; }
-        b.handled_by |= 1 << owner;
+        b.handled_by.insert(owner);
         if b.recipient.is_some() || !self.players.iter().any(|p| b.visible_for(p.player_id)) {
             self.bulletins.remove(idx);
         }

@@ -103,7 +103,7 @@ fn rock_collision(reader: &TableReader<'_>, base: &str, file: &str) -> crate::er
 
 impl LandmarkFlora {
     //读取地表资源的采集动作、产物、碰撞与季节外观。
-    pub(super) fn read(uri: &str, doc: &Value, reader: &TableReader<'_>) -> Option<Self> {
+    pub(in crate::vanilla) fn read(uri: &str, doc: &Value, reader: &TableReader<'_>) -> Option<Self> {
         let registry = reader.registry;
         let path = registry.resolve_uri(uri, "").ok()?;
         let base = registry.entity_json_path(&path);

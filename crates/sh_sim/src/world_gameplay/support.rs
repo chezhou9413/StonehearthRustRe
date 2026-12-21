@@ -9,7 +9,7 @@ impl GameWorld {
     //没有单独命令的战士可赶去接应，不能打断救援、养伤或越过封闭地形。
     pub(super) fn intercept_point(&self, i: usize) -> Option<Vec3> {
         let c = &self.citizens[i];
-        let contacts = &self.spatial.raid_contacts[c.owner as usize];
+        let contacts = self.spatial.raid_contacts.get(c.owner as usize)?;
         if contacts.is_empty() || c.conversation.is_some() || c.carrying.is_some() || c.is_combat_anim_locked()
             || c.buffs.has(crate::buffs::BuffKind::Lightning) { return None; }
         if !matches!(c.task, CitizenTask::Idle | CitizenTask::PatrolDuty { .. }

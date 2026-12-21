@@ -36,7 +36,39 @@ impl Walk {
     //根据最近使用的设备显示操作，距离不足时说明需要靠近。
     fn prompt(&self, world: &GameWorld, settings: &GameSettings) -> Option<String> {
         let key = if self.using_pad { "X" } else { settings.shown_key(WALKING, Command::Interact) };
+        if let Some(spec) = world.mount_spec() {
+            let r = &self.riding;
+            if r.blocked > 0.0 { return Some(lang::tr("client.walk.clearance").into()); }
+            if let Some(m) = r.pose {
+                let pat = if self.using_pad { "RB" } else { settings.shown_key(WALKING, Command::Pat) };
+                if m.ridden {
+                    let f = &r.flight;
+                    if f.landing { return Some(lang::tr("client.walk.landing").into()); }
+                    if f.danger > 0.0 { return Some(lang::tr("client.walk.avoid").into()); }
+                    if !m.airborne {
+                        return Some(lang::trf("client.walk.saddle", &[
+                            format_args!("{key}"), format_args!("{pat}"), format_args!("{}", spec.display_name()),
+                        ]));
+                    }
+                    if f.tired > 0.8 { return Some(lang::trf("client.walk.tired", &[format_args!("{}", spec.display_name())])); }
+                    if f.lift > 0.12 { return Some(lang::tr("client.walk.lift").into()); }
+                    return None;
+                }
+            }
+            if self.target.is_none() {
+                let call = if self.using_pad { "Y" } else { settings.shown_key(WALKING, Command::Ask) };
+                return Some(lang::trf("client.walk.call", &[format_args!("{call}"), format_args!("{}", spec.display_name())]));
+            }
+        }
         match self.target? {
+            Target::Mount { close } => {
+                if !close {
+                    let call = if self.using_pad { "Y" } else { settings.shown_key(WALKING, Command::Ask) };
+                    return Some(lang::trf("client.walk.approach", &[format_args!("{call}")]));
+                }
+                let pat = if self.using_pad { "RB" } else { settings.shown_key(WALKING, Command::Pat) };
+                Some(lang::trf("client.walk.bond", &[format_args!("{key}"), format_args!("{pat}")]))
+            }
             Target::Ladder(ladder) => {
                 let text = if ladder.from_top() { "client.walk.ladder_down" } else { "client.walk.ladder_up" };
                 Some(format!("[{key}]  {}", lang::tr(text)))
@@ -90,6 +122,21 @@ impl Walk {
         let screen = ctx.screen_rect();
         let center = screen.center();
         let p = ctx.layer_painter(egui::LayerId::background());
+        //高速气流只掠过视野外围，环顾时淡出，避免遮住前方航道。
+        let strength = ((self.riding.rush - 0.42) / 0.58).clamp(0.0, 1.0);
+        if strength > 0.0 && !self.riding.looking {
+            let time = ctx.input(|i| i.time as f32);
+            for i in 0..54 {
+                let phase = i as f32 * 2.39996;
+                let t = (time * (1.45 + (i % 5) as f32 * 0.14) + phase).fract();
+                let ray = vec2(phase.cos(), phase.sin());
+                let edge = ray / (ray.x.abs() / screen.width()).max(ray.y.abs() / screen.height()) * 0.5;
+                let tail = 0.58 + t * t * 0.44;
+                let opacity = strength * (t * std::f32::consts::PI).sin();
+                p.line_segment([center + edge * tail, center + edge * (tail + 0.15 * strength * t)],
+                    (1.4, Color32::from_rgba_unmultiplied(199, 237, 255, (92.0 * opacity) as u8)));
+            }
+        }
         let tint = if self.target.is_some() { GOLD } else { Color32::WHITE };
         for dir in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
             let line = [center + dir * 4.0, center + dir * 9.0];
@@ -125,7 +172,14 @@ impl Walk {
         let key = |action| settings.shown_key(WALKING, Command::Held(action));
         let back = settings.shown_key(SYSTEM, Command::Back);
         let jump = settings.shown_key(WALKING, Command::Jump);
-        let keys = if self.using_pad {
+        let keys = if self.riding.mounted() {
+            if self.using_pad { lang::tr("client.walk.pad_flight").into() }
+            else { lang::trf("client.walk.flight", &[format_args!("{jump}"),format_args!("{}",key(Hold::Forward)),
+                format_args!("{}",key(Hold::Back)),format_args!("{}",key(Hold::Left)),format_args!("{}",key(Hold::Right)),
+                format_args!("{}",settings.shown_key(WALKING, Command::Interact)),
+                format_args!("{}",settings.shown_key(WALKING, Command::RideView)),
+                format_args!("{}",settings.key_label(crate::settings::hotkeys::WALK))]) }
+        } else if self.using_pad {
             lang::tr(if climbing { "client.walk.pad_climb" } else { "client.walk.pad_controls" }).to_owned()
         } else if climbing {
             lang::trf("client.walk.climb", &[format_args!("{}", key(Hold::Forward)), format_args!("{}", key(Hold::Back)),

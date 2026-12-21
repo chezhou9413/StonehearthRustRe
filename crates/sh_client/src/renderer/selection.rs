@@ -17,6 +17,7 @@ impl EntitySelection {
             return None;
         }
         Some(match target {
+            SelectedTarget::Mount(_) => [1.0, 0.72, 0.19, 1.0],
             SelectedTarget::HarvestNode(_) => [0.7, 0.5, 0.2, 1.0],
             _ => [1.0; 4],
         })

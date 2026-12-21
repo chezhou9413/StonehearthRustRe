@@ -60,6 +60,16 @@ impl GameWorld {
         }
     }
 
+    //独立服保留零号城镇参与模拟，房间成员只列出真人。
+    pub fn room_players(&self) -> impl Iterator<Item = &ConnectedPlayer> {
+        self.players.iter().filter(|p| !self.mp_settings.dedicated || !p.is_host)
+    }
+
+    //离线城镇保留编号，不计入在线人数。
+    pub fn online_player_count(&self) -> usize {
+        self.room_players().filter(|p| p.online).count()
+    }
+
     //重连沿用原城镇，首次加入只为选址镜头推荐一块陆地。
     pub fn add_remote_player(
         &mut self,
@@ -68,7 +78,9 @@ impl GameWorld {
         kingdom: KingdomKind,
         kingdom_profile: Option<u8>,
     ) -> Option<PlayerId> {
-        // 断线重连支持：复用同名离线非房主城镇，不再生成僵尸重复城镇
+        if self.mp_settings.player_limit().is_some_and(|n| self.online_player_count() >= n as usize) {
+            return None;
+        }
         if let Some(existing) = self
             .players
             .iter_mut()
@@ -83,9 +95,10 @@ impl GameWorld {
             return Some(pid);
         }
 
-        let max_p = self.mp_settings.max_players.clamp(2, 8);
-        let used: Vec<PlayerId> = self.players.iter().map(|p| p.player_id).collect();
-        let pid = (1..max_p).find(|id| !used.contains(id))?;
+        let mut used = crate::PlayerSet::default();
+        for p in &self.players { used.insert(p.player_id); }
+        let last = if self.mp_settings.dedicated { PlayerId::MAX } else { crate::MAX_MULTIPLAYER_PLAYERS - 1 };
+        let pid = (1..=last).find(|&id| !used.contains(id))?;
 
         let angle = (pid as f32) * 0.92 + 0.4;
         let radius = 38.0 + (pid as f32) * 5.0;
@@ -132,6 +145,7 @@ impl GameWorld {
             is_host: false,
             is_camp_placed: false,
             camp_center: camp.to_array(),
+            perch: None,
             gold: 0,
             citizen_count: 0,
             net_worth: 0,
@@ -141,7 +155,11 @@ impl GameWorld {
         });
 
         self.remote_crews.remove(&pid);
-        self.towns[pid as usize] = crate::TownState::new(pid);
+        if let Some(town) = self.towns.get_mut(pid as usize) {
+            *town = crate::TownState::new(pid);
+        } else {
+            self.ensure_town(pid);
+        }
         self.push_chat(0, lang::trf("sim.world_mp_ops.yes_i_m_choose_location", &[format_args!("{display_name}"), format_args!("{town_name}")]));
         self.refresh_player_summaries();
         Some(pid)
@@ -351,6 +369,7 @@ impl GameWorld {
                         self.harvest_index.set_marked(node, None);
                     }
                 }
+                self.cancel_item_clearing(Some(target), |_| true);
                 for item in &mut self.dropped_items {
                     if item.harvest_owner == Some(target) { item.harvest_owner = None; }
                 }
@@ -386,6 +405,7 @@ impl GameWorld {
                 for item in &mut self.dropped_items {
                     if item.harvest_owner == Some(target) { item.harvest_owner = Some(0); }
                     if item.loot_requested_by == Some(target) { item.loot_requested_by = Some(0); }
+                    if item.clear_requested_by == Some(target) { item.clear_requested_by = Some(0); }
                 }
                 for b in &mut self.buildings {
                     if b.owner == target { b.owner = 0; }
@@ -483,7 +503,7 @@ impl GameWorld {
     //单人、房主和独立服务端共用的指令入口。
     pub fn apply_player_command(&mut self, sender: PlayerId, cmd: PlayerCommand) {
         //客机接到首份快照时可能尚未落营，先同步本人城镇的救援偏好。
-        let preference = matches!(cmd, PlayerCommand::SetAutoRescue { .. });
+        let preference = matches!(cmd, PlayerCommand::SetAutoRescue { .. } | PlayerCommand::SetTownPreferences { .. });
         if sender != 0 && !self.players.iter().any(|p| p.player_id == sender && (p.is_camp_placed || preference))
             && !matches!(&cmd, PlayerCommand::PlaceGuestCamp { .. } | PlayerCommand::SendChat { .. }
                 | PlayerCommand::SendSignalPing { .. }) {
@@ -537,8 +557,8 @@ impl GameWorld {
             PlayerCommand::LootItemsRect { a, b } => {
                 self.loot_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b));
             }
-            PlayerCommand::ClearItemsRect { a, b, floor_y } => {
-                self.clear_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y);
+            PlayerCommand::ClearItemsRect { a, b, floor_y, targets } => {
+                self.clear_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y, targets);
             }
             PlayerCommand::CancelAllTasksRect { a, b } => {
                 self.cancel_all_tasks_rect_owned(Some(sender), IVec2::from_array(a), IVec2::from_array(b));
@@ -567,7 +587,9 @@ impl GameWorld {
                     self.set_citizen_race(citizen_id, CitizenRace::from_index(race_idx));
                 }
             }
+            PlayerCommand::DeployPavise { citizen_id, deploy } => self.deploy_pavise(sender, citizen_id, deploy),
             PlayerCommand::SetEquipmentRole { citizen_id, role } => self.set_equipment_role(sender, citizen_id, role),
+            PlayerCommand::SelectGear { citizen_id, slot, kind } => self.select_gear(sender, citizen_id, slot, kind),
             PlayerCommand::SetCitizenOutfit { citizen_id, outfit_idx } => {
                 if self.citizens.iter().any(|c| c.id == citizen_id && c.owner == sender && c.golem.is_none())
                     && let Some(&style) = OutfitStyle::ALL.get(outfit_idx as usize)
@@ -701,8 +723,10 @@ impl GameWorld {
                     self.host_manage_player(target_player, action);
                 }
             }
-            PlayerCommand::UpdateMpSettings(cfg) => {
-                if sender == 0 {
+            PlayerCommand::UpdateMpSettings(mut cfg) => {
+                if sender == 0 && !self.mp_settings.dedicated {
+                    cfg.dedicated = false;
+                    cfg.max_players = cfg.max_players.clamp(2, crate::MAX_MULTIPLAYER_PLAYERS);
                     self.mp_settings = cfg;
                 }
             }
@@ -761,6 +785,8 @@ impl GameWorld {
             PlayerCommand::DispatchAmberstone { quest_id, citizen_ids } => {
                 self.dispatch_amberstone_citizens(sender, quest_id, &citizen_ids);
             }
+            PlayerCommand::SetTownPreferences { preferences } => self.apply_town_preferences(sender, preferences),
+            PlayerCommand::QuestStorage { quest_id, enabled, empty } => self.toggle_quest_storage(sender, quest_id, enabled, empty),
             PlayerCommand::CompleteQuest { quest_id } => {
                 let _ = self.complete_active_quest(sender, quest_id);
             }
@@ -769,7 +795,7 @@ impl GameWorld {
             }
             PlayerCommand::MarkBulletinShown { bulletin_id } => {
                 if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == bulletin_id && b.visible_for(sender)) {
-                    b.shown_to |= 1 << sender;
+                    b.shown_to.insert(sender);
                 }
             }
             PlayerCommand::HandleBulletin { bulletin_id } => self.handle_bulletin(sender, bulletin_id),
@@ -795,8 +821,14 @@ impl GameWorld {
             PlayerCommand::PlaceBlueprint { replace, bp, origin, mode } => {
                 let _ = self.submit_blueprint(sender, replace, &bp.into_compiled(), IVec3::from_array(origin), mode);
             }
-            PlayerCommand::PlaceStandaloneFurniture { source, uri, cell, yaw, instant } => {
-                let _ = self.submit_placement(sender, uri, IVec3::from_array(cell), yaw, instant, source);
+            PlayerCommand::PlaceStandaloneFurniture { source, uri, cell, end, yaw, instant } => {
+                let _ = self.submit_placement_line(sender, uri, IVec3::from_array(cell), IVec3::from_array(end), yaw, instant, source);
+            }
+            PlayerCommand::CancelPlacement { furniture_id } => {
+                //命令到达时可能已完工，取消操作不能拆走成品。
+                if self.furniture.iter().any(|f| f.id == furniture_id && f.owner == sender && !f.built && f.building_id.is_none()) {
+                    self.remove_furniture(furniture_id);
+                }
             }
             PlayerCommand::PlaceGuestCamp { cell, loadout_key, members, turns } => {
                 if let Err(reason) = self.place_guest_camp(sender, IVec3::from_array(cell), &loadout_key, members, turns) {

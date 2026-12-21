@@ -125,6 +125,7 @@ pub struct BattleRules {
     pub threat_escaped_seconds: f32,
     pub retaliation_seconds: f32,
     pub attack_recovery: f32,
+    pub melee_margin: f32,
     pub kite_margin: f32,
 }
 
@@ -151,8 +152,9 @@ impl BattleRules {
         if town_threat_threshold < 0.0 || threat_escaped_seconds < 0.0 {
             return Err(AssetError::Definition(lang::tr("assets.vanilla.urban_engagement_threat_threshold_waiting").into()));
         }
+        let melee_margin = number(&constants["combat"], "MELEE_RANGE_MARGIN")?;
         let kite_margin = number(&constants["combat"], "KITE_RANGE_MARGIN")?;
-        if attack_recovery < 0.0 || kite_margin < 0.0 {
+        if attack_recovery < 0.0 || melee_margin < 0.0 || kite_margin < 0.0 {
             return Err(AssetError::Definition(lang::tr("assets.vanilla.time_recovery_attack_distance_reserved").into()));
         }
         let visibility = |key: &str| constants["terrain"][key].as_u64().and_then(|n| u16::try_from(n).ok())
@@ -161,7 +163,7 @@ impl BattleRules {
             panic: super::PanicRules::read(vfs, registry, &constants["combat"], human)?,
             alert: super::AlertRules::read(vfs, registry, &constants["combat"])?,
             hothead: HotheadRules::read(vfs, registry)?,
-            attack_recovery, kite_margin, town_threat_threshold, threat_escaped_seconds,
+            attack_recovery, melee_margin, kite_margin, town_threat_threshold, threat_escaped_seconds,
             muscle_factor: number(&constants["attribute_effects"], "MUSCLE_MELEE_MULTIPLIER")?,
             muscle_base: number(&constants["attribute_effects"], "MUSCLE_MELEE_MULTIPLIER_BASE")?,
             human_reach: number(&human["entity_data"], "stonehearth:entity_reach")?,

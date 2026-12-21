@@ -58,6 +58,7 @@ pub fn draw_original_unit_frame(
     world: &GameWorld,
     owner: u8,
     target: SelectedTarget,
+    settings: &crate::settings::GameSettings,
     actions: &mut UiActions,
 ) {
     let mut quality = sh_sim::storage::ItemQuality::Normal;
@@ -105,7 +106,9 @@ pub fn draw_original_unit_frame(
             }
             let buttons = if golem.is_some() { usize::from(c.owner == owner) }
                 else { usize::from(c.job.is_crafter(&world.resources)) + usize::from(care::rescue_command(c, owner).is_some())
-                    + usize::from(c.owner == owner && !world.is_child(c) && !c.is_incapacitated()) + usize::from(arrow_command.is_some()) + 2 };
+                    + usize::from(c.owner == owner && !world.is_child(c) && !c.is_incapacitated())
+                        * (1 + usize::from(world.ace_enabled() && settings.show_job_toggle_button))
+                    + usize::from(arrow_command.is_some()) + 2 };
             if golem.is_none() { care_tip = Some(care::describe(world, c)); }
             service = engineer::Service::worker(world, c);
             let farming = field::visible(c);
@@ -469,7 +472,8 @@ pub fn draw_original_unit_frame(
             (
                 def.display_name.clone(),
                 detail,
-                if d.reserved_by.is_some() { lang::tr("ui.hud.he_s_moved_worker_s") } else if d.loot_requested_by.is_some() { lang::tr("ui.hud.marked_pick_up") }
+                if d.clear_requested_by.is_some() { lang::tr("ui.hud.waiting_clearance") }
+                else if d.reserved_by.is_some() { lang::tr("ui.hud.he_s_moved_worker_s") } else if d.loot_requested_by.is_some() { lang::tr("ui.hud.marked_pick_up") }
                 else if remote { lang::tr("ui.hud.materials_other_towns") } else if seed { lang::tr("ui.hud.feeds_used_unlock_crops") }
                 else if tonic.is_some() && world.drop_owner(d) == owner { lang::tr("ui.hud.reagents_used_cover_city_s") }
                 else if placeable { lang::tr("ui.hud.click_put_directly_right") } else { lang::tr("ui.hud.waiting_move_storage_area_use") }.to_owned(),
@@ -483,7 +487,7 @@ pub fn draw_original_unit_frame(
             };
             let is_designing = b.phase == sh_sim::ConstructionPhase::Designing;
             let (scaffolds, ladders) = b.active_support_counts();
-            let resume = is_designing && state.revising_site(id);
+            let resume = b.editable() && state.revising_site(id);
             if b.owner == owner && !resume && !b.free_build && !b.work_phase().evacuating()
                 && b.phase != sh_sim::ConstructionPhase::Completed {
                 bill = Some(crate::ui_build_designer::SiteBill::selected(ctx, world, b));
@@ -561,7 +565,7 @@ pub fn draw_original_unit_frame(
                 Some(tex.build_menu.clone()),
                 if resume { 1 } else { usize::from(b.owner == owner && !b.unreachable_cells.is_empty())
                     + usize::from(b.owner == owner && b.phase != sh_sim::ConstructionPhase::Demolishing) * (usize::from(is_designing)
-                    + usize::from(is_designing && b.design.is_some() && state.site_edit.is_none())
+                    + usize::from(b.editable() && state.site_edit.is_none())
                     + usize::from(!is_designing && b.phase != sh_sim::ConstructionPhase::Completed)
                     + usize::from(state.dev_god_mode && b.phase != sh_sim::ConstructionPhase::Completed) + 1) },
             )
@@ -873,6 +877,22 @@ pub fn draw_original_unit_frame(
             }
             return;
         }
+        SelectedTarget::Mount(id) => {
+            use crate::settings::hotkeys::{Command, WALK, WALKING};
+            let biome = &world.resources.biomes[world.mount_slot() as usize];
+            let Some(spec) = &biome.mount else { return };
+            let name = spec.display_name();
+            let icon = spec.icon.as_deref().unwrap_or(&biome.card);
+            let mount = settings.shown_key(WALKING, Command::Interact);
+            let walk = settings.key_label(WALK);
+            let circling = world.players.iter().find(|p| p.player_id == id)
+                .is_some_and(|p| p.perch.is_some_and(|anchor| anchor.circling));
+            (name.to_owned(),
+                lang::trf("client.walk.mount_now", &[format_args!("{mount}")]),
+                if circling { lang::tr("client.walk.circling").to_owned() }
+                else { lang::trf("client.walk.visit", &[format_args!("{walk}"), format_args!("{name}")]) },
+                tex.get_or_load_icon(ctx, assets, icon), 0)
+        }
         SelectedTarget::Signal(id) => {
             let Some(ping) = world.signal_pings.iter().find(|p| p.id == id) else { return };
             (lang::tr("ui.hud.map_signal").to_owned(), lang::trf("ui.hud.s_signal", &[format_args!("{}", ping.sender_name)]),
@@ -898,6 +918,21 @@ pub fn draw_original_unit_frame(
             )
         }
     };
+    let info = world.ace_enabled() && settings.show_component_info && !details.is_empty();
+    if !info || state.entity_info != Some(target) { state.entity_info = None; }
+    if state.entity_info.is_some() {
+        let mut opened = true;
+        egui::Window::new(&name).id(egui::Id::new("ace_entity_details")).open(&mut opened)
+            .default_width(340.0).resizable(false).show(ctx, |ui| {
+                ui.label(&details);
+                if !activity.is_empty() { ui.separator(); ui.label(&activity); }
+                if let SelectedTarget::Citizen(id) = target && let Some(c) = world.citizens.iter().find(|c| c.id == id) {
+                    ui.separator();
+                    for item in c.gear.slots.iter().flatten() { ui.label(&item.name); }
+                }
+            });
+        if !opened { state.entity_info = None; }
+    }
     let alteration = match target {
         SelectedTarget::Furniture(id) | SelectedTarget::HarvestNode(id) if !remote => Some(id),
         _ => None,
@@ -984,6 +1019,13 @@ pub fn draw_original_unit_frame(
             );
             if let Some(t) = portrait {
                 skin::icon(ui, &t, portrait_rect, Color32::WHITE);
+            }
+            if info {
+                let r = Rect::from_min_size(portrait_rect.min, Vec2::splat(20.0));
+                if ui.put(r, egui::Button::new("i")).on_hover_text(lang::tr("ace_info")).clicked() {
+                    state.entity_info = (state.entity_info != Some(target)).then_some(target);
+                    actions.clicked_ui = true;
+                }
             }
             let x = portrait_rect.right() + 3.0;
             //红心血量气泡与可视血条（居民重伤时显示红色意志/救援条，怪物与正常居民显示红心+数值+血条）
@@ -1371,6 +1413,19 @@ pub fn draw_original_unit_frame(
                         state.character_sheet_citizen_id = Some(id);
                         actions.opened_menu = true;
                     }
+                    if world.ace_enabled() && settings.show_job_toggle_button && c.owner == owner && !world.is_child(c)
+                        && c.golem.is_none() && !c.is_incapacitated() {
+                        let flags = c.work_orders;
+                        let (icon, tip) = if flags.job {
+                            ("stonehearth/ui/game/show_workshop/images/pause_button.png", "ace_job_pause")
+                        } else { ("stonehearth/ui/game/images/job.png", "ace_job_resume") };
+                        if command(ui, tex, icon, lang::tr(tip)) {
+                            actions.player_commands.push(sh_sim::PlayerCommand::SetCitizenWorkOrders {
+                                citizen_id: id, haul: flags.haul, mine: flags.mine, build: flags.build, job: !flags.job,
+                            });
+                            actions.clicked_ui = true;
+                        }
+                    }
                     if c.owner == owner && !world.is_child(c) && !c.is_incapacitated() && command(ui, tex, "stonehearth/ui/game/images/job.png", lang::tr("ui.hud.change_profession")) {
                         state.promotion_citizen_id = Some(id);
                         state.promotion_selected_job = c.pending_promotion().unwrap_or(c.job);
@@ -1474,10 +1529,11 @@ pub fn draw_original_unit_frame(
                     }
                     if b.phase == sh_sim::ConstructionPhase::Demolishing { return; }
                     let is_done = b.phase == sh_sim::ConstructionPhase::Completed;
-                    if is_designing && b.design.is_some() && (state.site_edit.is_none() || state.revising_site(id)) {
+                    if b.editable() && (state.site_edit.is_none() || state.revising_site(id)) {
                         let resume = state.revising_site(id);
                         if command(ui, tex, "stonehearth/ui/game/modes/build_mode/building_designer_3/tool_palette/images/pointer.png",
-                            if resume { lang::tr("ui.hud.back_change") } else { lang::tr("ui.hud.edit_blueprints_adjust_rooms_roofs") }) {
+                            if resume { lang::tr("ui.hud.back_change") } else if is_done { lang::tr("ui.build_designer.remodel_tip") }
+                            else { lang::tr("ui.hud.edit_blueprints_adjust_rooms_roofs") }) {
                             actions.site_edit = Some(crate::ui_build::SiteEditAction::Open(id));
                         }
                         if resume { return; }

@@ -91,6 +91,11 @@ impl Space<'_> {
 }
 
 impl Walker {
+    //从空中接管伙伴时直接从鞍位观察，着陆下鞍时再寻找脚下的平地。
+    pub fn in_saddle(feet: Vec3) -> Self {
+        Self { feet, velocity: 0.0, ladder: None, eye_y: feet.y + EYE }
+    }
+
     //刚进入模式时无需等待第一次移动就能得到准确的视点。
     pub fn eye(&self) -> Vec3 {
         self.feet.with_y(self.eye_y)

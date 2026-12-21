@@ -222,7 +222,7 @@ impl GameWorld {
         //只替战损设施补单，药瓶等日常消耗品仍按原有规则等候现货。
         let mut pending = std::collections::BTreeMap::new();
         for ((owner, kind), count) in missing {
-            if count == 0 { continue; }
+            if count == 0 || !self.town(owner).preferences.auto_craft_killed_items { continue; }
             let stock = pending.entry(owner).or_insert_with(|| {
                 let mut stock = vec![0; self.resources.len()];
                 self.add_pending_products(owner, None, &mut stock);

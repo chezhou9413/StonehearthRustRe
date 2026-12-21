@@ -198,6 +198,9 @@ impl VulkanRenderer {
             } else if models.ensure_resource_mesh(device, assets, item.kind) { resources -= 1; }
         }
 
+        if !world.campaigns.quest_storage.is_empty() {
+            models.ensure_qb_mesh(device, assets, super::QUEST_CHEST);
+        }
         let mut furnishings = 2;
         let mut request = |models: &mut ModelCache, uri: &str| {
             if furnishings > 0 && !models.has_entity_mesh(uri) {
@@ -220,7 +223,10 @@ impl VulkanRenderer {
             request(models, sh_sim::campaigns_visitors::DragonGuard::GATE_URI);
             self.scene.doors.visible_gates.push((gate.gate_id, pos));
         }
-        if let Some(p) = preview { request(models, &p.uri); }
+        if let Some(p) = preview {
+            request(models, &p.uri);
+            for uri in &p.variants { if !request(models, uri) { break; } }
+        }
         if let Some(t) = template {
             for fx in &t.bp.fixtures {
                 if !request(models, &fx.uri) { break; }

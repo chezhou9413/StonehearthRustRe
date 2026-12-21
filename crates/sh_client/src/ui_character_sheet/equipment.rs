@@ -16,6 +16,8 @@ use crate::ui_game_skin::control_font;
 use crate::ui_hud::item;
 use crate::ui_shell_kit::{paint_icon_contain, paint_outlined_text, sh_green_button};
 
+mod picker;
+
 const SLOTS: [GearSlot; GearSlot::COUNT] = GearSlot::ALL;
 const CARD_HEIGHT: f32 = 54.0;
 const CARD_GAP_X: f32 = 8.0;
@@ -137,20 +139,26 @@ fn issued_summary(gear: &sh_assets::vanilla::jobs::JobEquipment) -> String {
     parts.join(" · ")
 }
 
-//只显示当前生效的槽位，物品名和属性行都裁剪到卡片内。
+//主行显示实际穿戴物，尚未取到的指定装备只占用副行。
 fn draw_slot_card(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
-    c: &Citizen, slot: GearSlot, rect: Rect,
-) {
+    c: &Citizen, slot: GearSlot, rect: Rect, active: bool, editable: bool,
+) -> bool {
     let equipped = c.gear.slot(slot);
+    let pinned = c.gear.selected[slot as usize];
+    let waiting = pinned.filter(|&id| equipped.is_none_or(|item| item.resource != id))
+        .map(|id| picker::waiting(world, c, id));
     let issued = world.issued_gear(c, slot).filter(|piece| {
         (slot != GearSlot::Torso || c.outfit_style == sh_sim::OutfitStyle::JobDefault)
             && (piece.models.standard.is_some() || piece.display_name.is_some())
     });
     let filled = equipped.is_some() || issued.is_some();
     let quality = equipped.map_or(ItemQuality::Normal, |it| it.quality);
-    let resp = ui.interact(rect, ui.id().with(("equip_slot", c.id, slot as u8)), Sense::hover());
-    let hovered = resp.hovered();
+    let sense = if editable { Sense::click() } else { Sense::hover() };
+    let mut resp = ui.interact(rect, ui.id().with(("equip_slot", c.id, slot as u8)), sense);
+    if editable { resp = resp.on_hover_cursor(CursorIcon::PointingHand); }
+    let clicked = resp.clicked();
+    let hovered = resp.hovered() || active;
 
     let (fill, border, stripe) = if filled {
         let fill = if hovered { Color32::from_rgba_unmultiplied(76, 62, 43, 232) }
@@ -164,7 +172,8 @@ fn draw_slot_card(
         (fill, Color32::from_rgba_unmultiplied(78, 68, 54, 165), None)
     };
     ui.painter().rect_filled(rect, 3.0, fill);
-    ui.painter().rect_stroke(rect, 3.0, Stroke::new(1.0_f32, border), StrokeKind::Inside);
+    let stroke = if active { Stroke::new(2.0_f32, SECTION_GOLD) } else { Stroke::new(1.0_f32, border) };
+    ui.painter().rect_stroke(rect, 3.0, stroke, StrokeKind::Inside);
     if let Some(accent) = stripe {
         ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 0.0, accent);
     }
@@ -192,7 +201,12 @@ fn draw_slot_card(
     }
 
     let text_left = icon_r.right() + 9.0;
-    let text_right = rect.right() - 8.0;
+    let mut text_right = rect.right() - 8.0;
+    if pinned.is_some() {
+        let label = lang::tr("ui.character_sheet.gear_pinned");
+        let mark = ui.painter().text(pos2(text_right, rect.top() + 16.5), Align2::RIGHT_CENTER, label, control_font(11.5), SECTION_GOLD);
+        text_right = mark.left() - 5.0;
+    }
     let text_w = (text_right - text_left).max(0.0);
     let text_clip = Rect::from_min_max(pos2(text_left, rect.top() + 2.0), pos2(text_right, rect.bottom() - 2.0));
     let painter = ui.painter().with_clip_rect(text_clip.intersect(ui.clip_rect()));
@@ -216,8 +230,9 @@ fn draw_slot_card(
         paint_outlined_text(&painter, pos2(name_x, rect.top() + 16.5), Align2::LEFT_CENTER, &name_fit, name_font, quality_color(quality), 1.0);
 
         let sub_font = control_font(12.0);
-        let sub_fit = fit_text(&painter, &summary, &sub_font, text_w);
-        painter.text(pos2(text_left, rect.top() + 39.0), Align2::LEFT_CENTER, sub_fit, sub_font, Color32::from_rgb(206, 198, 180));
+        let sub_fit = fit_text(&painter, waiting.as_deref().unwrap_or(&summary), &sub_font, text_w);
+        let color = if waiting.is_some() { SECTION_GOLD } else { Color32::from_rgb(206, 198, 180) };
+        painter.text(pos2(text_left, rect.top() + 39.0), Align2::LEFT_CENTER, sub_fit, sub_font, color);
         if let Some(it) = equipped {
             resp.on_hover_ui(|ui| equipped_tooltip(ui, world, slot, it));
         } else {
@@ -229,11 +244,14 @@ fn draw_slot_card(
         let label = if locked { lang::tr("ui.character_sheet.occupancy_hands_equipment") }
             else if slot == GearSlot::Helmet && c.gear.helmet_locked() { lang::tr("ui.character_sheet.occupation_hoodie") }
             else { lang::tr("ui.character_sheet.undressed") };
-        painter.text(pos2(text_left, rect.top() + 38.0), Align2::LEFT_CENTER, label, control_font(12.0), Color32::from_rgb(161, 150, 127));
+        let color = if waiting.is_some() { SECTION_GOLD } else { Color32::from_rgb(161, 150, 127) };
+        let sub = fit_text(&painter, waiting.as_deref().unwrap_or(label), &control_font(12.0), text_w);
+        painter.text(pos2(text_left, rect.top() + 38.0), Align2::LEFT_CENTER, sub, control_font(12.0), color);
         if locked && let Some(primary) = c.gear.slot(GearSlot::MainHand) {
             resp.on_hover_text(lang::trf("ui.character_sheet.we_need_use_both_hands", &[format_args!("{}", primary.name)]));
         }
     }
+    clicked
 }
 
 //绘制居民正在前往领取的升级装备条，点击可将镜头定位到目标位置。
@@ -295,20 +313,47 @@ pub(super) fn draw(
 ) {
     let ctx = ui.ctx().clone();
     let total_w = ui.available_width();
+    let editable = c.owner == world.viewer && c.race != sh_sim::CitizenRace::Construct;
+    let picker_id = ui.id().with(("gear_picker", c.id, c.job));
+    let mut selected = ui.data(|d| d.get_temp::<GearSlot>(picker_id)).filter(|_| editable);
+    if editable {
+        ui.label(RichText::new(lang::tr("ui.character_sheet.gear_hint")).size(13.0).color(SECTION_GOLD));
+    }
     let col_w = ((total_w - CARD_GAP_X) * 0.5).floor();
-    let grid_h = CARD_HEIGHT * 3.0 + CARD_GAP_Y * 2.0;
+    let slots = SLOTS.into_iter().filter(|slot| world.uses_gear_slot(c, *slot));
+    let rows = slots.clone().count().div_ceil(2) as f32;
+    let grid_h = CARD_HEIGHT * rows + CARD_GAP_Y * (rows - 1.0);
     let (grid_r, _) = ui.allocate_exact_size(vec2(total_w, grid_h), Sense::hover());
 
-    for (idx, slot) in SLOTS.into_iter().enumerate() {
+    for (idx, slot) in slots.enumerate() {
         let col = (idx % 2) as f32;
         let row = (idx / 2) as f32;
         let card_r = Rect::from_min_size(
             pos2(grid_r.left() + col * (col_w + CARD_GAP_X), grid_r.top() + row * (CARD_HEIGHT + CARD_GAP_Y)),
             vec2(col_w, CARD_HEIGHT),
         );
-        draw_slot_card(ui, tex, assets, world, c, slot, card_r);
+        if draw_slot_card(ui, tex, assets, world, c, slot, card_r, selected == Some(slot), editable) {
+            selected = (selected != Some(slot)).then_some(slot);
+            ui.data_mut(|d| match selected {
+                Some(next) => d.insert_temp(picker_id, next),
+                None => d.remove::<GearSlot>(picker_id),
+            });
+            actions.small_click = true;
+            actions.clicked_ui = true;
+        }
     }
 
+    if editable && c.attachments(world, GearSlot::Pavise).is_some_and(|a| a.pavise.is_some()) {
+        let deploy = !c.gear.deployed;
+        let available = !deploy || matches!(c.task, sh_sim::CitizenTask::Fight { target: Some(_), .. });
+        let label = lang::tr(if deploy { "ace_deploy" } else { "ace_retract" });
+        if ui.add_enabled(available, egui::Button::new(label)).on_hover_text(lang::tr("ace_deploy_hint")).clicked() {
+            actions.player_commands.push(PlayerCommand::DeployPavise { citizen_id: c.id, deploy });
+            actions.clicked_ui = true;
+            actions.small_click = true;
+        }
+    }
+    if let Some(slot) = selected { picker::draw(ui, tex, assets, world, c, slot, actions); }
     draw_pending_upgrade(ui, tex, assets, world, c, total_w, actions);
     if let Some(job) = world.job_definition(c.owner, c.job) && job.equipment_roles.len() > 1 {
         ui.horizontal_wrapped(|ui| {

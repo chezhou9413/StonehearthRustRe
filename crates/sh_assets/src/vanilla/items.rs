@@ -15,6 +15,8 @@ mod golem;
 mod equipment;
 pub(in crate::vanilla) use equipment::bonuses as equipment_bonuses;
 pub use equipment::{EquipmentModels, GearBonuses, GearRecovery, Rebuke};
+mod attachments;
+pub use attachments::{Attachments, Pavise, WorkTool};
 mod gizmo;
 pub use gizmo::{GizmoProjectile, SiegeGizmoSpec, SiegeSlot, TrapEffect};
 mod ward;
@@ -92,6 +94,9 @@ pub struct FurnitureSpec {
     pub is_window: bool,
     pub hide_placement_ui: bool,
     pub build_on_site: bool,
+    //围栏段长度，以及是否为立柱或门。
+    pub fence: Option<(i32, bool)>,
+    pub planter_type: Option<usize>,
     pub hide_move_ui: bool,
     pub hide_undeploy_ui: bool,
     pub safety_point: bool,
@@ -126,6 +131,7 @@ pub struct EquipmentSpec {
     pub military_score: u32,
     pub equipped_qb: String,
     pub models: EquipmentModels,
+    pub attachments: Attachments,
     pub ilevel: f32,
     pub no_drop: bool,
     pub destroy_on_drop: bool,
@@ -645,7 +651,7 @@ fn parse_from_vanilla_alias(
     if let Some(spec) = &mut furniture && matches!(geomancy, Some(super::geomancy::Geomancy::Patch { .. })) {
         spec.blocks_walk = false;
     }
-    let equipment = parse_equipment_spec(vfs, registry, &root_doc, &root_path, &equipped_qb_src)
+    let equipment = parse_equipment_spec(vfs, registry, alias, &root_doc, &root_path, &equipped_qb_src)
         .inspect_err(|e| log::error!("{}", lang::trf("assets.vanilla.read_devices_failed", &[format_args!("{alias}"), format_args!("{e}")]))).ok()?;
     let consumable_heal = parse_consumable_spec(&root_doc)
         .inspect_err(|e| log::error!("{}", lang::trf("assets.vanilla.access_medicines_failed", &[format_args!("{alias}"), format_args!("{e}")]))).ok()?;
@@ -942,6 +948,12 @@ fn parse_furniture_spec(
         is_window: false,
         hide_placement_ui: open_loot || ef["hide_placement_ui"].as_bool().unwrap_or(false),
         build_on_site: ef["build_on_site"] == true,
+        planter_type: root_doc.pointer("/components/stonehearth_ace:herbalist_planter/type").and_then(Value::as_str)
+            .and_then(|name| ["decorative_planter", "herb_pot", "tree_pot", "herb_planter", "fungi_planter"]
+                .iter().position(|&kind| kind == name)),
+        fence: ghost_doc.and_then(|g| g.pointer("/entity_data/stonehearth_ace:fence_data"))
+            .or_else(|| root_doc.pointer("/entity_data/stonehearth_ace:fence_data"))
+            .map(|d| (d["length"].as_i64().unwrap_or(1).max(1) as i32, matches!(d["type"].as_str(), Some("end" | "gate")))),
         hide_move_ui: open_loot || ef["hide_move_ui"].as_bool().unwrap_or(false),
         hide_undeploy_ui: open_loot || ef["hide_undeploy_ui"].as_bool().unwrap_or(false),
         safety_point: root_doc["entity_data"]["stonehearth:safety_point"] == true,
@@ -985,11 +997,15 @@ pub(super) fn equipment_level(root_doc: &Value) -> f32 {
 }
 
 //角色标签允许数组和以空白分隔的写法。
-fn parse_equipment_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, root_path: &str,
+fn parse_equipment_spec(vfs: &ModVfs, registry: &ModRegistry, alias: &str, root_doc: &Value, root_path: &str,
     qb_path: &str) -> crate::error::Result<Option<EquipmentSpec>> {
     let Some(ep) = root_doc.pointer("/components/stonehearth:equipment_piece") else { return Ok(None) };
-    let (bonuses, recovery) = equipment::bonuses(vfs, registry, ep)?;
-    let (blocks_offhand, blocks_helmet) = equipment::occupied_slots(vfs, registry, ep)?;
+    let (mut bonuses, recovery) = equipment::bonuses(vfs, registry, ep)?;
+    let mut attachments = Attachments::read(vfs, registry, alias, ep, &mut bonuses)?;
+    attachments.quiver = matches!(ep["slot"].as_str(), Some("quiver_arrows" | "quiver_bolts"))
+        || root_doc["entity_data"]["stonehearth:catalog"]["material_tags"].as_array()
+            .is_some_and(|tags| tags.iter().any(|tag| tag == "quiver"));
+    let (blocks_offhand, blocks_helmet) = (attachments.offhand, attachments.hood);
     let slot = ep.get("slot").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let required_job_level = ep.get("required_job_level").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
     let roles: Vec<String> = match &ep["roles"] {
@@ -1016,7 +1032,7 @@ fn parse_equipment_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, 
         ilevel: equipment_level(root_doc),
         no_drop: ep["no_drop"] == true,
         destroy_on_drop: ep["destroy_on_drop"] == true,
-        bonuses, recovery, blocks_offhand, blocks_helmet,
+        bonuses, recovery, blocks_offhand, blocks_helmet, attachments,
         seasonal_values: equipment::seasonal_values(ep, root_path)?,
         equip_effect: ep["equip_effect"].as_str().map(str::to_owned),
         equipment_types: ep["equipment_types"].as_array().into_iter().flatten()

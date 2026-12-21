@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use egui::{Align2, Color32, Context, Painter, Pos2, Rect, Vec2};
-use sh_assets::AssetDatabase;
+use sh_assets::{AssetDatabase, i18n as lang};
 use sh_sim::{GameWorld, MonsterKind};
 
 use crate::ui_assets::UiTextures;
@@ -74,7 +74,8 @@ impl StormMeter {
                 painter.rect_stroke(inner, 2.0, (1.0, Color32::from_black_alpha(102 - 20 * edge)), egui::StrokeKind::Inside);
             }
         }
-        let label = &crisis.name;
+        //称号和本名是嵌套词条，先按客户端语言展开，再测量丝带宽度。
+        let label = lang::resolve_text(&crisis.name);
         let base_size = painter.layout_no_wrap(label.clone(), control_font(24.0), Color32::WHITE).size().x;
         let name_w = (base_size + 64.0).min(width);
         let name = Rect::from_min_size(corner + Vec2::new(-137.0 - name_w, 56.0), Vec2::new(name_w, 40.0));
@@ -95,7 +96,7 @@ impl StormMeter {
             &painter.with_clip_rect(text_clip),
             name.center(),
             Align2::CENTER_CENTER,
-            label,
+            &label,
             control_font(font_px),
             Color32::from_gray(235),
             1.6,

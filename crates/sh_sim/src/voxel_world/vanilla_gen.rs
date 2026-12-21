@@ -6,7 +6,7 @@ use sh_assets::native::abi::MapProfile;
 use sh_assets::vanilla::landmarks::vegetation::Vegetation;
 use sh_assets::vanilla::terrain::{DetailFnParams, TerrainProfile};
 
-use super::{MAP_TILE, OVERVIEW_SIZE, TerrainKind};
+use super::{MAP_TILE, OVERVIEW_SIZE, RockLayers, TerrainKind};
 
 //世界网格常量：单瓦片 256×256，宏块 32×32（8×8/瓦片），地貌格 16×16（16×16/瓦片）
 pub const MACRO_BLOCK_SIZE: usize = 32;
@@ -84,9 +84,11 @@ impl FeatureCell {
 //选址图和三维地形共用的世界蓝图。
 #[derive(Debug, Clone)]
 pub struct VanillaWorldBlueprint {
+    pub(crate) rock_layers: RockLayers,
     pub seed: u32,
     pub biome_id: String,
     pub(super) cavern: Option<super::cavern::CavernLayout>,
+    pub(super) isles: Option<super::archipelago::Isles>,
     pub biome: BiomeKind,
     pub profile: TerrainProfile,
     pub settings: MapProfile,
@@ -138,14 +140,17 @@ impl VanillaWorldBlueprint {
             }
         }
 
-        //按目标平原占比调整高度图的基准值。
-        let p_alt = percentile_altitude(&raw_micro, settings.plains_percent);
+        //群岛用同一张原版噪声图的低处分海，平原比例只作用于剩余陆地。
+        let sea = resources.biomes[biome.slot as usize].archipelago.as_ref();
+        let ocean = sea.map_or(0.0, |a| f32::from(a.ocean_percent));
+        let p_alt = percentile_altitude(&raw_micro, ocean + (1.0 - ocean * 0.01) * settings.plains_percent);
         let alt_diff = p_alt - profile.foothills_max() as f32;
+        let flood = sea.map(|a| (percentile_altitude(&raw_micro, ocean) - alt_diff, a.sea - 7));
         for v in &mut raw_micro {
             *v -= alt_diff;
         }
 
-        //以幂函数拉伸山地高差。
+        //群岛用陆地的高程分位拉开峰谷，沿海陆地保留一段连续的可建平原。
         let p99 = percentile_altitude(&raw_micro, 99.0);
         let raw_m_range = (p99 - m_base).max(1.0);
         let target_m_range = (m_max - 0.5 * profile.mountains.step_size as f32 - m_base).max(1.0);
@@ -153,7 +158,9 @@ impl VanillaWorldBlueprint {
         let exponent = (target_m_range.ln() / blended.ln()).clamp(0.4, 2.4);
         for v in &mut raw_micro {
             if *v > m_base {
-                *v = m_base + (*v - m_base).powf(exponent);
+                let rise = *v - m_base;
+                *v = m_base + if sea.is_some() { rise * target_m_range / raw_m_range }
+                    else { rise.powf(exponent) };
             }
         }
 
@@ -161,11 +168,19 @@ impl VanillaWorldBlueprint {
         let plains_max = profile.plains_max();
         let mut micro_map = vec![plains_max; MICRO_W * micro_h];
         for (dst, &src) in micro_map.iter_mut().zip(raw_micro.iter()) {
-            *dst = if src <= plains_max as f32 {
-                plains_max
-            } else {
-                quantize_nearest(&centroids, src)
-            };
+            //先按原始高程序列划分海陆，避免平原拉伸后再次跨过海岸线。
+            let mut height = src;
+            if let Some((shore, floor)) = flood {
+                if src <= shore {
+                    *dst = floor;
+                    continue;
+                }
+                if src < m_base {
+                    let slope = (m_base - src) / (m_base - shore);
+                    height = m_base - slope * (m_base - plains_max as f32) * 2.0;
+                }
+            }
+            if height > plains_max as f32 { *dst = quantize_nearest(&centroids, height); }
         }
 
         //修平突刺和孤坑，扩展山峰后再在平原中刻出盆地。
@@ -188,6 +203,7 @@ impl VanillaWorldBlueprint {
             }
         }
 
+        let isles = sea.map(|a| super::archipelago::Isles::new(a, seed, &micro_map));
         //平滑山脉高度以确定地下岩面。
         let underground_micro_map = generate_underground_micro(&micro_map, profile, &mtn_centroids, settings.rock_shift);
 
@@ -216,6 +232,12 @@ impl VanillaWorldBlueprint {
                     }
                 }
             }
+        } else if let Some(isles) = &isles {
+            let stride = FEATURE_BLOCK_SIZE as i32;
+            isles.sculpt(&micro_map, &mut elevation_map, FEAT_W, IVec2::splat(stride / 2), stride, profile);
+            for (&h, cell) in elevation_map.iter().zip(&mut feature_map) {
+                *cell = isles.feature(h);
+            }
         } else if settings.lakes != 0 { mark_water_bodies(&elevation_map, &mut feature_map, profile, seed); }
         let thickness = generator.features(profile, &elevation_map, &mut feature_map)?;
         mark_trees(&elevation_map, &mut feature_map, vegetation, &mut rng);
@@ -223,7 +245,8 @@ impl VanillaWorldBlueprint {
         mark_scattered(&elevation_map, &mut feature_map, vegetation, seed, &mut rng);
 
         Ok(Self {
-            seed, settings, rows: feat_h, thickness, cavern,
+            rock_layers: RockLayers::default(),
+            seed, settings, rows: feat_h, thickness, cavern, isles,
             biome_id: biome_id.clone(),
             biome,
             profile,
@@ -280,10 +303,17 @@ impl VanillaWorldBlueprint {
         self.micro_map[mx + mz * MICRO_W]
     }
 
+    //保留原始岩面供旧地图重建矿床，新地图在平原和丘陵留出一层底土。
     #[inline]
     pub fn underground_rock_at(&self, wx: i32, wz: i32) -> i32 {
         let (mx, mz) = self.world_to_micro(wx, wz);
-        self.underground_micro_map[mx + mz * MICRO_W]
+        let i = mx + mz * MICRO_W;
+        let rock = self.underground_micro_map[i];
+        if self.rock_layers == RockLayers::Original { return rock; }
+        let surface = self.micro_map[i];
+        let ceiling = if surface > self.profile.foothills_max() { surface }
+            else { (surface - self.profile.mountains.step_size.max(1)).max(1) };
+        rock.min(ceiling)
     }
 
     #[inline]
@@ -887,9 +917,7 @@ fn generate_underground_micro(
             }
             if r <= 0 { rock_line } else { r }
         };
-        //山地分位点和地图选项都可能抬高岩面，普通地表至少保留一个台阶的底土。
-        let ceiling = if s > m_base { s } else { (s - m_step).max(1) };
-        out[i] = (out[i] + shift).clamp(1, ceiling);
+        if shift != 0 { out[i] = (out[i] + shift).clamp(1, s); }
     }
     out
 }

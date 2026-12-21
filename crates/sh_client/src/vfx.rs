@@ -100,7 +100,7 @@ pub struct ParticleSystem {
     debris: Vec<debris::Debris>,
     combat: crate::combat_vfx::CombatVisuals,
     active_emitters: Vec<ActiveEmitter>,
-    night_towns: u64,
+    night_towns: sh_sim::PlayerSet,
     flights: std::collections::HashMap<u32, tracks::flight::Anchor>,
     flight_segments: Vec<tracks::flight::Segment>,
     citizen_anchors: std::collections::HashMap<(u32, traits::CitizenEffect), traits::Anchor>,
@@ -201,7 +201,7 @@ impl ParticleSystem {
             debris: Vec::new(),
             combat: Default::default(),
             active_emitters: Vec::new(),
-            night_towns: 0,
+            night_towns: Default::default(),
             flights: Default::default(),
             flight_segments: Vec::new(),
             citizen_anchors: Default::default(),
@@ -300,7 +300,7 @@ impl ParticleSystem {
         self.debris.clear();
         self.combat = Default::default();
         self.active_emitters.clear();
-        self.night_towns = 0;
+        self.night_towns = Default::default();
         self.flights.clear();
         self.citizen_anchors.clear();
         self.scenery.clear();
@@ -631,20 +631,19 @@ impl ParticleSystem {
     fn night_swarms(&mut self, world: &sh_sim::GameWorld, dark: bool) {
         if self.effects.night.is_empty() { return; }
         if !dark {
-            if self.night_towns != 0 {
+            if !self.night_towns.is_empty() {
                 self.active_emitters.retain(|em| !em.nocturnal);
-                self.night_towns = 0;
+                self.night_towns = Default::default();
             }
             return;
         }
         let data = world.resources.vanilla.as_ref().unwrap();
         for p in &world.players {
             let owner = p.player_id;
-            let bit = 1u64 << owner;
-            if !p.is_camp_placed || self.night_towns & bit != 0 { continue; }
+            if !p.is_camp_placed || self.night_towns.contains(owner) { continue; }
             let Some(slot) = self.effects.night.iter().position(|(i, _)| p.kingdom_profile == Some(*i)
                 || data.kingdoms[*i as usize].biome == world.biome) else { continue };
-            self.night_towns |= bit;
+            self.night_towns.insert(owner);
             let start = self.active_emitters.len();
             for &pos in world.landmark_lights(owner) {
                 self.effects.night[slot].1.attach(&mut self.active_emitters, pos.into(), 0.0, true);
@@ -665,6 +664,7 @@ impl ParticleSystem {
         motion: &crate::motion::RenderMotion,
         world: &sh_sim::GameWorld,
         rainbow: Option<Vec3>,
+        hide_weather: bool,
         is_dark: bool,
         camera: &crate::camera::OrbitCamera,
     ) {
@@ -672,10 +672,10 @@ impl ParticleSystem {
         self.combat.advance(dt);
         self.step_relic_lights(dt);
         self.lightning = (self.lightning - dt * 2.0).max(0.0);
-        self.sync_scenery(motion, world, rainbow, is_dark, dt);
+        self.sync_scenery(motion, world, if hide_weather { None } else { rainbow }, is_dark, dt);
 
         //暂停时仍同步镜头和天气挂点，不推进发射时钟。
-        self.sync_weather(world, camera, dt);
+        self.sync_weather(world, camera, dt, hide_weather);
         if dt <= 0.0 || world.paused {
             return;
         }

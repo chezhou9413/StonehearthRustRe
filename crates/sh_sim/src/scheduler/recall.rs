@@ -59,14 +59,13 @@ impl GameWorld {
 
     //转职、升级和借调归来后，按实际在任职业重新检查区域任务。
     pub(crate) fn reconsider_zone_work(&mut self, owner: u8, job: JobId) {
-        match job {
-            JobId::Farmer => self.farm_requests[owner as usize] = true,
-            JobId::Extension { .. } if self.job_definition(owner, job).is_some_and(|d|
-                d.task_groups.has(sh_assets::vanilla::jobs::TaskGroupMask::FARMING)) => {
-                self.farm_requests[owner as usize] = true;
-            }
-            JobId::Shepherd | JobId::Trapper | JobId::Herbalist | JobId::Cleric | JobId::Engineer => self.request_job(owner, job),
-            _ => {}
+        use sh_assets::vanilla::jobs::TaskGroupMask as Group;
+        let Some(groups) = self.job_definition(owner, job).map(|d| d.task_groups) else { return };
+        if groups.has(Group::FARMING | Group::FARMING_HARVEST) {
+            self.farm_requests[owner as usize] = true;
+        }
+        if groups.has(Group::HERDING | Group::TRAPPING | Group::HEALING | Group::REPAIRING) {
+            self.request_job(owner, job);
         }
     }
 }
@@ -75,8 +74,7 @@ impl GameWorld {
 pub(super) fn collect(world: &mut GameWorld, idle: &mut Vec<usize>, failed: &[bool], mut build_slots: usize)
     -> Vec<Option<JobCapabilities>> {
     let jobs = &world.job_requests;
-    let fields = std::mem::take(&mut world.farm_requests);
-    let mut labor = if build_slots > 0 { std::mem::take(&mut world.labor_requests) } else { Default::default() };
+    let fields = &world.farm_requests;
     //同一城镇这一轮完成的砌块和梯段只通知一次，无寻路名额时留到下一步处理。
     let mut sites = [false; crate::MAX_TOWNS];
     if build_slots > 0 {
@@ -89,8 +87,9 @@ pub(super) fn collect(world: &mut GameWorld, idle: &mut Vec<usize>, failed: &[bo
             }
         }
     }
-    let has_roles = jobs.iter().any(|jobs| !jobs.is_empty()) || fields.contains(&true) || sites.contains(&true);
-    if !has_roles && labor.iter().all(LaborRequests::is_empty) { return Vec::new(); }
+    let gear = build_slots > 0 && world.has_gear_requests();
+    let has_roles = gear || jobs.iter().any(|jobs| !jobs.is_empty()) || fields.contains(&true) || sites.contains(&true);
+    if !has_roles && (build_slots == 0 || world.labor_requests.iter().all(LaborRequests::is_empty)) { return Vec::new(); }
     let simple_slots = build_slots;
     let mut awakened = 0;
     let ordinary = idle.len();
@@ -101,9 +100,10 @@ pub(super) fn collect(world: &mut GameWorld, idle: &mut Vec<usize>, failed: &[bo
         let notified = c.working_for.is_none() && jobs[owner].contains(c.job);
         let on_patrol = matches!(c.task, CitizenTask::PatrolDuty { .. });
         let construction = build_slots > 0 && sites[employer] && c.path_fail_streak == 0;
-        let simple = awakened < simple_slots && !on_patrol && c.path_fail_streak == 0 && !labor[employer].is_empty();
+        let simple = awakened < simple_slots && !on_patrol && c.path_fail_streak == 0 && !world.labor_requests[employer].is_empty();
         let farming = c.working_for.is_none() && fields[owner];
-        if (!notified && !farming && !construction && !simple)
+        let equip = gear && world.gear_requested(i);
+        if (!notified && !farming && !construction && !simple && !equip)
             || !(on_patrol || matches!(c.task, CitizenTask::Idle | CitizenTask::AdmireFire { .. }))
             || failed.get(i).copied().unwrap_or(false) || idle[..ordinary].binary_search(&i).is_ok()
             || c.is_incapacitated() || c.conversation.is_some() || c.carrying.is_some()
@@ -111,32 +111,38 @@ pub(super) fn collect(world: &mut GameWorld, idle: &mut Vec<usize>, failed: &[bo
             || world.town(c.owner).town_alert || world.current_order(c).0 != crate::PartyOrder::None
             || world.campaigns.titan.snared(c.id) || c.buffs.has(crate::buffs::BuffKind::Lightning) { continue; }
         let caps = JobCapabilities::for_citizen(world, c);
-        //巡逻中的牧师仅在有护理通知时尝试接诊，确认有药且通路可达才退出巡逻。
+        //确认能接诊或找到可达的装备后才退出巡逻。
         let heal = notified && caps.heal;
-        if on_patrol && !heal { continue; }
-        let repair = notified && caps.repair;
-        let herd = notified && c.job == JobId::Shepherd && caps.herd;
-        let trap = notified && c.job == JobId::Trapper && caps.trap;
-        let field = farming && caps.harvest_field;
+        if on_patrol && !heal && !equip { continue; }
+        let profession = notified && (caps.craft || caps.herd || caps.trap || caps.heal || caps.repair);
         let build = construction && caps.build;
         let place = construction && caps.place;
-        //厨师和工程师等兼任其他工作的工匠先检查已到料的本职订单。
-        let craft = caps.craft && (notified || field || build || place);
         if build || place { build_slots -= 1; }
-        let mut work = JobCapabilities {
-            craft, herd, trap, heal, repair, build, place, farm: field && caps.farm, harvest_field: field,
-            ..JobCapabilities::default()
-        };
-        if simple && labor[employer].take(caps, &mut work) {
+        let mut work = JobCapabilities { heal, build, place, ..JobCapabilities::default() };
+        if simple && world.labor_requests[employer].take(caps, &mut work) {
             awakened += 1;
-        } else if !craft && !herd && !trap && !heal && !repair && !field && !build && !place { continue; }
+        } else if !equip && !profession && !(farming && caps.harvest_field) && !build && !place { continue; }
+        //通知只决定谁提前醒来，兼任的本职工作仍按平时的优先级参与派工。
+        if !on_patrol {
+            work.craft = caps.craft;
+            work.patrol = caps.patrol;
+            work.farm = caps.farm;
+            work.harvest_field = caps.harvest_field;
+            work.trap = caps.trap;
+            work.herd = caps.herd;
+            work.repair = caps.repair;
+            work.light_fire = caps.light_fire;
+            work.heal |= caps.heal && !world.town(c.owner).medic_requests.is_empty();
+        }
         if recalled.is_empty() { recalled.resize(world.citizens.len(), None); }
         recalled[i] = Some(work);
         idle.push(i);
-        if !has_roles && (awakened == simple_slots || labor.iter().all(LaborRequests::is_empty)) { break; }
+        if !has_roles && (awakened == simple_slots || world.labor_requests.iter().all(LaborRequests::is_empty)) { break; }
     }
     sh_assets::profile::count("sim.scheduler.s_normal_work_awakens_people", awakened);
     for notices in &mut world.job_requests { notices.clear(); }
+    world.farm_requests.fill(false);
+    if simple_slots > 0 { world.labor_requests.fill_with(Default::default); }
     recalled
 }
 

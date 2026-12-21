@@ -47,6 +47,12 @@ enum PendingAssignment {
         start: IVec3,
         goals: Vec<IVec3>,
     },
+    ClearItem {
+        citizen_idx: usize,
+        item_id: u32,
+        start: IVec3,
+        goals: Vec<IVec3>,
+    },
     FarmWork {
         citizen_idx: usize,
         plot_idx: usize,
@@ -107,6 +113,7 @@ impl PendingAssignment {
         match *self {
             Self::HaulPickup { citizen_idx, .. } | Self::HaulDeliver { citizen_idx, .. }
             | Self::Harvest { citizen_idx, .. } | Self::FarmWork { citizen_idx, .. }
+            | Self::ClearItem { citizen_idx, .. }
             | Self::BuildWork { citizen_idx, .. } | Self::MineWork { citizen_idx, .. }
             | Self::TrapPatrol { citizen_idx, .. } | Self::EvacuateRoof { citizen_idx, .. }
             | Self::RunToSafety { citizen_idx, .. } | Self::Patrol { citizen_idx, .. }
@@ -142,7 +149,10 @@ pub fn step_citizens_and_jobs(
         let previous_time = world.citizens[i].anim_time;
         //拉弓和防御由战斗时钟推进，避免重复走过起手帧。
         if !world.citizens[i].anim_state.is_bow_action() && !world.citizens[i].anim_state.is_defense() {
-            world.citizens[i].anim_time += dt;
+            let c = &mut world.citizens[i];
+            let handling = c.anim_state.is_pickup() || matches!(c.anim_state, AnimState::CarryPutdown
+                | AnimState::CarryPutdownMid | AnimState::CarryPutdownHigh | AnimState::PickupFromTable | AnimState::PutdownOnTable);
+            c.anim_time += if handling { dt * c.gear.bonuses.handling } else { dt };
         }
         world.citizens[i].prev_anim_time += dt;
         world.citizens[i].anim_blend = (world.citizens[i].anim_blend + dt / 0.14).min(1.0);
@@ -474,6 +484,7 @@ pub fn step_citizens_and_jobs(
                 }
             }
 
+            CitizenTask::ClearItem { item_id, elapsed } => hauling::clearing::advance(world, i, item_id, elapsed, dt),
             CitizenTask::Harvest { node_id, swing_timer } => {
                 let Some(node_idx) = world.reserved_harvest(node_id, &world.citizens[i]) else {
                     interrupt_citizen_task(world, i, false);
@@ -830,7 +841,7 @@ pub fn step_citizens_and_jobs(
     }) {
         fields::FieldJobs::collect(world, None)
     } else {
-        fields::FieldJobs::default()
+        fields::FieldJobs::empty(world.towns.len())
     };
     let has_ready_traps = world.trapping_zones.iter().any(crate::TrappingZone::needs_patrol);
     let has_downed_ally = world
@@ -844,6 +855,9 @@ pub fn step_citizens_and_jobs(
         let shift = world.dispatch_cursor % idle_citizens.len();
         idle_citizens.rotate_left(shift);
         world.dispatch_cursor = world.dispatch_cursor.wrapping_add(1);
+        if world.has_gear_requests() {
+            idle_citizens.sort_by_key(|&i| !world.manual_gear_requested(i));
+        }
     }
 
     crate::work_supplies::prioritize_apprentices(world, &mut idle_citizens);
@@ -872,10 +886,11 @@ pub fn step_citizens_and_jobs(
         }
         let c = &world.citizens[c_idx];
         let _resident = sh_assets::profile::citizen(c.id, "sim.scheduler.send_job");
+        let equipment = world.gear_requested(c_idx);
         if let Some(caps) = notice {
-            //召回不打断在途作业。巡逻中的牧师只为接诊离开。
+            //巡逻只为接诊和领取装备让路，其他在途作业不受召回影响。
             if !matches!(c.task, CitizenTask::Idle | CitizenTask::AdmireFire { .. })
-                && !(caps.heal && matches!(c.task, CitizenTask::PatrolDuty { .. })) { continue; }
+                && !((caps.heal || equipment) && matches!(c.task, CitizenTask::PatrolDuty { .. })) { continue; }
         } else if pending.len() >= *pathfind_budget {
             if recalled.is_empty() { break; }
             continue;
@@ -922,8 +937,7 @@ pub fn step_citizens_and_jobs(
             let stations = activity_stations.get_or_insert_with(|| world.available_stations());
             if !stations.is_empty() && world.dispatch_activity(c_idx, pathfind_budget, stations, true) { continue; }
         }
-        let equipment = notice.is_none() && world.gear_requested(c_idx);
-        let farm_clear = notice.is_none() && caps.farm && has_farm_obstacles && !world.town(c_owner).inventory_full();
+        let farm_clear = caps.farm && has_farm_obstacles && !world.town(c_owner).inventory_full();
         let fertilize = caps.farm && !farm_jobs.fertilizer[owner as usize].is_empty()
             && world.job_benefits(&world.citizens[c_idx]).fertilize;
         let field = if caps.harvest_field { farm_jobs.priority(owner, !caps.farm).or((farm_clear || fertilize).then_some(0.0)) } else { None };
@@ -946,6 +960,11 @@ pub fn step_citizens_and_jobs(
                 Work::Craft => crate::work_supplies::assign_craft(world, c_idx, &mut craft_stock)
                     || world.dispatch_planter(c_idx, pathfind_budget),
                 Work::Mod => mod_work.assign(world, c_idx, sh_assets::native::automation::Stage::Profession),
+                Work::Patrol => {
+                    let Some((leader, goal)) = world.patrol_waypoint(c_idx) else { continue };
+                    pending.push(PendingAssignment::Patrol { citizen_idx: c_idx, start, goal, leader });
+                    true
+                }
                 Work::Herd(kind) => {
                     let mut remaining = *pathfind_budget - pending.len();
                     let assigned = crate::animal_work::dispatch(world, c_idx, kind, &mut remaining);
@@ -1091,10 +1110,6 @@ pub fn step_citizens_and_jobs(
             }
             continue;
         }
-        if let Some((leader, goal)) = world.patrol_waypoint(c_idx) {
-            pending.push(PendingAssignment::Patrol { citizen_idx: c_idx, start, goal, leader });
-            continue;
-        }
         if world.citizens[c_idx].job.is_combat() && world.citizens[c_idx].party.is_some() {
             world.citizens[c_idx].idle_timer = 1.0;
             continue;
@@ -1197,6 +1212,19 @@ fn resolve_pending_jobs(
                     let CitizenTask::HaulDeliver { slot_idx } = world.citizens[citizen_idx].task else { continue };
                     hauling::reroute(world, citizen_idx, slot_idx);
                     failed_this_frame[citizen_idx] = true;
+                }
+            }
+            PendingAssignment::ClearItem { citizen_idx, item_id, .. } => {
+                let worker = &mut world.citizens[citizen_idx];
+                if let Some(path) = path_opt {
+                    worker.path = path.into();
+                    worker.path_fail_streak = 0;
+                    worker.idle_rounds = 0;
+                    worker.task = CitizenTask::ClearItem { item_id, elapsed: 0.0 };
+                } else {
+                    let who = worker.id;
+                    hauling::clearing::release(world, item_id, who, true);
+                    on_citizen_path_failed(world, citizen_idx, fail_scale, failed_this_frame);
                 }
             }
             PendingAssignment::Harvest {
@@ -1422,6 +1450,7 @@ pub(crate) fn interrupt_citizen_task(world: &mut GameWorld, c_idx: usize, backof
             c.set_anim(c.combat_idle_anim(), true);
         }
         CitizenTask::PetChat { .. } => world.citizens[c_idx].bubble = None,
+        CitizenTask::ClearItem { item_id, .. } => hauling::clearing::release(world, item_id, cid, backoff_build),
         CitizenTask::Harvest { node_id, .. } => {
             world.release_harvest(node_id, cid);
         }
@@ -1699,6 +1728,7 @@ pub(crate) fn place_owned_resource(
         harvest_owner,
         reserved_by: None,
         loot_requested_by: None,
+        clear_requested_by: None,
         haul_retry_at: 0.0,
     });
     world.ledger.mark_dirty();

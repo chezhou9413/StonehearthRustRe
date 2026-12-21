@@ -1,4 +1,5 @@
 mod approach;
+mod line;
 mod occupants;
 mod orders;
 mod placement;
@@ -9,6 +10,7 @@ mod restock;
 mod slots;
 
 pub use slots::SiegeSlots;
+pub use line::line_cells;
 
 pub use orders::{PlacementError, PlacementReceipt, PlacementResult};
 

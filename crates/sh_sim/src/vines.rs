@@ -13,6 +13,31 @@ pub(crate) struct Spread {
 }
 
 impl GameWorld {
+    //同一株可以绕过墙角，地面、侧面和顶面模型共用根种类。
+    pub fn vine_group(&self, id: u32) -> std::collections::HashSet<u32> {
+        let mut group = std::collections::HashSet::new();
+        let Some(node) = self.harvest_node(id) else { return group };
+        let HarvestKind::Flora { species, .. } = node.kind else { return group };
+        let Some(catalog) = &self.resources.vanilla else { return group };
+        let vines = &catalog.landmarks.vines;
+        let Some(root) = vines.get(&species) else { return group };
+        let mut pending = vec![node];
+        group.insert(id);
+        while let Some(current) = pending.pop() {
+            for next in self.nearby_harvest_nodes(current.pos, 2.0) {
+                if next.depleted || group.contains(&next.id) { continue; }
+                let HarvestKind::Flora { species, .. } = next.kind else { continue };
+                let d = (next.cell - current.cell).abs();
+                if d.max_element() == 1 && d.element_sum() <= 2
+                    && vines.get(&species).is_some_and(|v| v.ground == root.ground) {
+                    group.insert(next.id);
+                    pending.push(next);
+                }
+            }
+        }
+        group
+    }
+
     //每轮按尚余次数选等待区间，野生植株和玩家栽种的植株起点不同。
     fn spread_timer(&mut self, def: &Vine, remaining: u8, rate: f32) -> Spread {
         if remaining == 0 { return Spread { remaining, due: 0 }; }

@@ -27,6 +27,18 @@
 - `guardians` 的 `entity` 引用 [战斗定义](examples/reedfolk/biomes/guardians.json)中的 `spawns`，`leash` 为 1 至 64 格的守巢范围。和平模式不放置守卫。
 - 洞内[发光植物](examples/reedfolk/flora/tide_large.json)在 `entity_data` 下用 `sh_core:glow` 指定 `color`、`height` 和 `radius`。采空后停止发光。[头灯](examples/reedfolk/entities/headlamp.json)使用头盔槽和 `stonehearth:lamp`，光源轨道跟随佩戴者转向。
 
+## 群岛与飞行坐骑
+
+[龙骑士](examples/windroost/biomes.json)在任意群系提供骑乘，并单独提供可选的「风栖群岛」地图。将 `ModSDK/examples/windroost` 复制到 `mods/windroost` 后，在模组管理中启用。
+
+- `archipelago` 与 `cavern` 互斥。原版生成器按地图种子、尺寸和地形参数生成宏块，再沿低处分海。平原比例作用于剩余陆地。海峡宽度与两岸高差决定海拱和风道的位置，预览与落地共用同一份蓝图。
+- `sea` 是最上层海水格上方的整数高度。`ocean_percent` 取 1 至 90，指定分海所用的高度百分位，岸线细化后实际水面面积会有变化。`lift_radius` 取 16 至 128 格，控制临海高崖前的上升气流半径。
+- `mount.all_biomes` 为 true 时，其他未配置坐骑的群系也可使用这只坐骑。多个模组提供共享坐骑时取加载顺序中的最后一个。模型、骨架和音效只加载一次。
+- `card` 指定选图预览。`mount.icon` 可单独指定坐骑头像，省略时沿用 `card`。`mount.name` 指定选中面板和骑乘提示中的名称，支持模组词条，如 `@windroost.species`。
+- `mount` 指定多矩阵 QB 的 `model`、骨架表 `rig`、每体素格数 `scale`、以爪底为原点的骑手眼位 `seat`、巡航和俯冲速度 `cruise` 与 `dive`、拍翼周期秒数 `flap_seconds`。音频 `sounds` 依次是拍翼、回应和风声三个 Ogg 文件。
+- [骨架表](examples/windroost/rig.json)按父级在前排列，每个 `name` 对应 QB 中唯一的同名矩阵，最多 64 个。枢轴 `pivot` 使用模型体素坐标，Y 向上，头朝负 Z。关节默认继承父级旋转。`absolute` 仅继承连接点，便于沿翼展分别指定角度。
+- `rest`、`air` 在地面与展翼间插值。`beat`、`turn`、`brake`、`tuck`、`breath`、`sway`、`pet` 分别控制拍翼、侧头或转弯、制动、收翼、呼吸、摆尾和抚摸。角度单位为度，依次绕 X、Y、Z 旋转。`delay` 是拍翼与摆尾的相位差，单位为弧度。`compress` 是收翼时沿局部 Z 的缩短比例。`blink` 是闭眼时眼睑矩阵的平移量。`rider_only` 部件只在本地骑手的第一人称视角绘制，第三人称显示坐在鞍上的骑手。
+
 ## 选图和联机
 
 新建地图时在群系卡片间翻页。独立服务端可用 `--biome foundry:biome:valley`。DLL 通过 `read_string(":biome")` 读取当前完整标识，`send(QUERY, "is_biome", "foundry:biome:valley", 0)` 判断是否匹配，`send(QUERY, "biome", "", 0)` 返回本局目录编号。存档和联机会检查目录身份，改变加载顺序后不能沿用之前缓存的编号。

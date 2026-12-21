@@ -47,6 +47,7 @@ Source: "{#SourceRoot}\assets\core\bin\sh_core.dll"; DestDir: "{app}\assets\core
 Source: "{#SourceRoot}\ModSDK\*.md"; DestDir: "{app}\ModSDK"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\examples\foundry\*.json"; DestDir: "{app}\ModSDK\examples\foundry"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\ModSDK\examples\reedfolk\*"; DestDir: "{app}\ModSDK\examples\reedfolk"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\ModSDK\examples\windroost\*"; DestDir: "{app}\ModSDK\examples\windroost"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\ModSDK\Cargo.lock"; DestDir: "{app}\ModSDK"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\Cargo.toml"; DestDir: "{app}\ModSDK"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\include\sh_mod.h"; DestDir: "{app}\ModSDK\include"; Flags: ignoreversion

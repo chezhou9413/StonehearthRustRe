@@ -1,0 +1,43 @@
+{
+  "mixins": "stonehearth/data/biome/temperate_generation_data.json",
+  "terrain": {
+    "height_base": 48,
+    "plains_percentage": 56,
+    "noise_map_settings": {
+      "octaves": 4,
+      "persistence_ratio": 0.065,
+      "bandlimit": 2.35,
+      "aspect_ratio": 1.45
+    },
+    "plains": { "step_count": 4, "step_size": 4, "valley_count": 0 },
+    "mountains": { "step_count": 8, "step_size": 16 }
+  },
+  "palettes": {
+    "spring": {
+      "water_shallow": "#51BCB2", "water_deep": "#236584",
+      "rock_layer_1": "#45535B", "rock_layer_2": "#55636A", "rock_layer_3": "#67777C",
+      "rock_layer_4": "#7B898F", "rock_layer_5": "#A2B4BB", "rock_layer_6": "#DFEFF0",
+      "dirt": "#C4AF83", "dirt_edge_1": "#DFCA9C",
+      "grass": "#65A46B", "grass_edge_1": "#98BE70", "grass_edge_2": "#7AB472"
+    },
+    "summer": {
+      "water_shallow": "#4EC2B6", "water_deep": "#1D5E81",
+      "rock_layer_1": "#43535C", "rock_layer_2": "#57696D", "rock_layer_3": "#68787B",
+      "rock_layer_4": "#7E8C91", "rock_layer_5": "#A5B5BD", "rock_layer_6": "#E5F2F1",
+      "dirt": "#CBB589", "dirt_edge_1": "#E9D3A6",
+      "grass": "#559365", "grass_edge_1": "#95B958", "grass_edge_2": "#74A85B",
+      "grass_hills": "#497D5D", "grass_hills_edge_1": "#86A759", "grass_hills_edge_2": "#69945A"
+    },
+    "autumn": {
+      "water_shallow": "#52ACA8", "water_deep": "#245674",
+      "rock_layer_1": "#494F5B", "rock_layer_2": "#59616A", "rock_layer_3": "#73737B",
+      "rock_layer_4": "#8D8B90", "rock_layer_5": "#B9B6BA", "rock_layer_6": "#EBF1EC",
+      "dirt": "#C2A67C", "dirt_edge_1": "#DEC598"
+    },
+    "winter": {
+      "water_shallow": "#74B7BA", "water_deep": "#345C78",
+      "rock_layer_1": "#414D60", "rock_layer_2": "#5D6D7F", "rock_layer_3": "#8397AA",
+      "rock_layer_4": "#B8D0DB", "rock_layer_5": "#D4E8ED", "rock_layer_6": "#F1FAFF"
+    }
+  }
+}

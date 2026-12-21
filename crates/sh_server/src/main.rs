@@ -22,7 +22,7 @@ fn serve(root: PathBuf) -> Result<(), String> {
         .map(|pair| pair[1].clone()).unwrap_or_else(|| "zh-CN".to_owned());
     lang::bootstrap(&root, &language);
     let mut port = DEFAULT_SERVER_PORT;
-    let mut max_players: u8 = 8;
+    let mut max_players: u8 = 0;
     let mut seed: u32 = 20260401;
     let mut biome = None;
     let mut kingdom = None;
@@ -41,8 +41,9 @@ fn serve(root: PathBuf) -> Result<(), String> {
                 port = args[i + 1].parse().unwrap_or(DEFAULT_SERVER_PORT);
                 i += 2;
             }
-            "--max-players" if i + 1 < args.len() => {
-                max_players = args[i + 1].parse::<u8>().unwrap_or(8).clamp(2, 8);
+            "--max-players" => {
+                max_players = args.get(i + 1).and_then(|n| n.parse().ok())
+                    .ok_or(lang::tr("server.main.invalid_player_limit"))?;
                 i += 2;
             }
             "--seed" if i + 1 < args.len() => {
@@ -115,6 +116,7 @@ fn serve(root: PathBuf) -> Result<(), String> {
         |pct, stage| log::info!("{}", lang::trf("server.main.sh_server_initialization_world", &[format_args!("{:3.0}", pct * 100.0), format_args!("{stage}")])),
     )?;
     world.mp_settings.allow_remote_connections = true;
+    world.mp_settings.dedicated = true;
     world.mp_settings.max_players = max_players;
     world.mp_settings.game_speed_anarchy = anarchy;
     world.mp_settings.server_port = port;
@@ -137,7 +139,7 @@ fn serve(root: PathBuf) -> Result<(), String> {
     log::info!(
         "{}", lang::trf("server.main.sh_server_port_started_room", &[format_args!("{port}"),
             format_args!("{room_name}"),
-            format_args!("{max_players}"),
+            format_args!("{}", world.mp_settings.player_limit_label()),
             format_args!("{}", assets.resources.biome_label(cfg.biome)),
             format_args!("{seed}")]));
     log::info!("{}", lang::trf("server.main.sh_server_clients_enter_online", &[format_args!("{port}"), format_args!("{port}")]));

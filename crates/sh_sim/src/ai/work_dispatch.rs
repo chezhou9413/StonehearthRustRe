@@ -169,6 +169,7 @@ impl Citizen {
                 Some((kind, _)) => !caps.allows_build(kind),
                 None => !caps.craft,
             },
+            ClearItem { .. } => !caps.clear,
             Harvest { node_id, .. } => world.harvest_node(node_id).is_none_or(|node| {
                 !caps.can_gather(node.clear_permanently) && !(caps.farm && node.clear_permanently)
             }),
@@ -230,9 +231,10 @@ impl GameWorld {
         }
         crate::work_supplies::drop_craft_pack(self, i);
         let c = &mut self.citizens[i];
+        if c.saved_work_orders.len() <= old { c.saved_work_orders.resize(old + 1, None); }
         c.saved_work_orders[old] = Some(c.work_orders);
         c.working_for = (employer != c.owner).then_some(employer);
-        if let Some(saved) = c.saved_work_orders[employer as usize] { c.work_orders = saved; }
+        if let Some(&Some(saved)) = c.saved_work_orders.get(employer as usize) { c.work_orders = saved; }
         if matches!(c.task, crate::CitizenTask::Idle) { c.idle_timer = 0.0; }
         let (owner, job) = (c.owner, c.job);
         if employer == owner { self.reconsider_zone_work(owner, job); }
@@ -245,13 +247,12 @@ impl GameWorld {
 
     //城镇被删除或合并才清理历史。玩家临时离线期间仍保留受雇关系。
     pub(crate) fn remove_working_town(&mut self, target: u8) {
-        if target as usize >= crate::MAX_TOWNS { return; }
         for i in 0..self.citizens.len() {
             let owner = self.citizens[i].owner;
             if self.citizens[i].working_for == Some(target) || (owner == target && self.citizens[i].working_for.is_some()) {
                 self.assign_employer(i, owner);
             }
-            self.citizens[i].saved_work_orders[target as usize] = None;
+            if let Some(saved) = self.citizens[i].saved_work_orders.get_mut(target as usize) { *saved = None; }
         }
     }
 }

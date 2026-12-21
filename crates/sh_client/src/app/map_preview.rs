@@ -17,8 +17,11 @@ impl RunningState {
             && let Some(spec) = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
         {
             let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
-            let (lo, hi) = spec.fixture_bounds(angle);
-            marks.fixture_footprint(f.cell + lo, f.cell + hi, angle, f.problem.is_some());
+            for (uri, cell) in f.pieces() {
+                let Some(piece) = catalog.find(uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { continue };
+                let (lo, hi) = piece.fixture_bounds(angle);
+                marks.fixture_footprint(cell + lo, cell + hi, angle, f.problem.is_some());
+            }
             if f.problem.is_some() {
                 let paint = Paint::new([255, 55, 38], 30, 185, 0.0);
                 for (a, b) in spec.rotated_regions(angle) {
@@ -97,8 +100,28 @@ impl RunningState {
                 preview.map(|_| self.world.viewer));
         }
         let cut = &self.renderer.mining_cut;
-        if self.settings.show_citizen_paths {
-            marks.citizen_paths(&self.world, &self.camera, &frustum, cut, &self.renderer.building_cut, self.selected);
+        if self.world.ace_enabled() && self.settings.show_farm_water_regions
+            && let Some(SelectedTarget::FarmZone(id)) = self.selected
+            && let Some(field) = self.world.farm_zones.iter().find(|z| z.id == id)
+            && let Some(rule) = field.crop.and_then(|c| self.world.resources.water.crops.get(&c)) {
+            let radius = IVec2::splat(i32::from(rule.radius));
+            let lo = field.origin_xz - radius;
+            let hi = field.origin_xz + field.size_xz - IVec2::ONE + radius;
+            let color = if field.water.flooded > 0 { [245, 84, 48] }
+                else if field.water.volume[rule.radius as usize] >= rule.minimum { [62, 177, 244] }
+                else { [240, 174, 68] };
+            marks.ground(lo, hi, field.y as f32 + 0.04, 15, Paint::new(color, 24, 220, 0.13));
+        }
+        if self.world.ace_enabled() && self.settings.show_connector_regions
+            && let Some(SelectedTarget::Furniture(id)) = self.selected
+            && let Some(f) = self.world.furniture.iter().find(|f| f.id == id)
+            && let Some(machine) = &f.mechanical {
+            for origin in f.mechanical_cells(&self.world.resources) {
+                for port in &self.world.resources.mechanical[&machine.kind].ports {
+                    let cell = origin + f.rotate_offset(IVec3::from_array(port.map(i32::from)));
+                    marks.draft_box(cell, cell, Paint::new([81, 233, 196], 48, 210, 0.08));
+                }
+            }
         }
         let options = self.settings.zone_visibility;
         let overview = self.ui_state.open_submenu == Some(StartSubMenu::Zone);
@@ -144,6 +167,13 @@ impl RunningState {
             marks.draft_box(p, p, Paint::new([255, 224, 98], 24, 255, 0.08));
         }
         marks.voxel_grid = mine_tool || self.settings.building_grid && self.ui_state.designing(self.tool);
+        //保留单格细线，额外标出鼠标所在的大网格边界。
+        if self.world.ace_enabled() && marks.voxel_grid && !mine_tool && let Some(hit) = self.hover_hit {
+            let side = i32::from(self.settings.building_grid_size.clamp(1, 64));
+            let lo = IVec2::new(hit.cell.x.div_euclid(side), hit.cell.z.div_euclid(side)) * side;
+            marks.ground(lo, lo + IVec2::splat(side - 1), hit.cell.y as f32 + 1.02,
+                15, Paint::new([255, 216, 95], 0, 232, 0.1));
+        }
         let clip = cut.clip_height();
         if let Some(remote) = &self.remote_client {
             for cmd in remote.pending_marks() { marks.pending(&self.world, cmd, clip); }

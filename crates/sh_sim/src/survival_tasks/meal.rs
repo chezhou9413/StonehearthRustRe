@@ -42,6 +42,7 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
             super::drop_held_item_now(world, i);
             return false;
         }
+        world.spatial.meal_search_started.remove(&cid);
         return true;
     }
     //低处受困时不反复搜索同一片高地。居民移动或梯段接通后，下次需求检查立即重新寻路。
@@ -124,12 +125,22 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
         }
     }
     let Some((food_cell, food_item_id, container, resource, path)) = chosen else {
+        //地面与容器都取不到食物，持续到下次寻路冷却结束才提醒一次。
+        if world.town(owner).preferences.show_food_unfindable_notification {
+            let started = world.spatial.meal_search_started.entry(cid).or_insert(world.tick_count);
+            if world.tick_count.saturating_sub(*started) >= crate::nav::FAILED_TARGET_COOLDOWN_TICKS {
+                *started = u64::MAX;
+                world.push_bulletin_for(owner, crate::BulletinKind::Info, sh_assets::i18n::tr("ace_no_food").into(),
+                    world.citizens[i].name.clone(), None, Vec::new());
+            }
+        }
         if has_food {
             world.spatial.blocked_meals.insert(cid, (start, world.terrain.nav_revision,
                 world.tick_count + crate::nav::FAILED_TARGET_COOLDOWN_TICKS));
         }
         return false;
     };
+    world.spatial.meal_search_started.remove(&cid);
     interrupt_citizen_task(world, i, false);
     crate::survival_tasks::drop_held_item_now(world, i);
     let now = world.tick_count;

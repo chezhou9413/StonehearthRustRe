@@ -52,7 +52,9 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
     ui.horizontal(|ui| {
         ui.label(lang::tr("ui.hud.announcements_visits"));
         for (n, label) in [(MarketNotice::All, lang::tr("ui.hud.all")), (MarketNotice::Exclusive, lang::tr("ui.hud.only")), (MarketNotice::None, lang::tr("ui.hud.close"))] {
-            if ui.selectable_label(n == prefs.notice, label).clicked() { choose(actions, MarketChoice::Notice(n)); }
+            if ui.selectable_label(n == world.town(owner).preferences.merchant_notifications, label).clicked() {
+                choose(actions, MarketChoice::Notice(n));
+            }
         }
     });
     ui.separator();

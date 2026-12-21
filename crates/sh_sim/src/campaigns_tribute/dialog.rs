@@ -74,7 +74,7 @@ impl GameWorld {
             let next = self.alloc_entity_id();
             if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
                 b.id = next;
-                b.shown_to = 0;
+                b.shown_to = Default::default();
                 self.towns[owner as usize].story.tribute.bulletin = Some(next);
             }
             return;

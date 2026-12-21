@@ -100,10 +100,17 @@ impl GrowthIndex {
 }
 
 impl GameWorld {
+    //按已分配的城镇填写倍率，未分配的编号不参与生长计算。
+    fn town_growth_rates(&self) -> [f32; MAX_TOWNS] {
+        let mut rates = [0.0; MAX_TOWNS];
+        for town in &self.towns { rates[town.owner as usize] = town.crop_growth_mult(); }
+        rates
+    }
+
     //恢复快照时以存档季节和各城加成为基准，重建索引不改写已经保存的起止时间。
     pub(crate) fn restore_plant_timers(&mut self) {
         self.crop_growth.rebuild(&self.farm_plots);
-        let rates = std::array::from_fn(|i| self.towns[i].crop_growth_mult());
+        let rates = self.town_growth_rates();
         self.crop_growth.rates = Some((self.biome, self.season, rates));
         self.crop_growth.recalculate = false;
     }
@@ -163,7 +170,7 @@ impl GameWorld {
 
     //普通换天供下一阶段取样。适宜季切换、繁茂日和城镇生长加成才影响当前计时。
     fn refresh_growth_rates(&mut self, base: f32) {
-        let rates = std::array::from_fn(|i| self.towns[i].crop_growth_mult());
+        let rates = self.town_growth_rates();
         let current = (self.biome, self.season, rates);
         let previous = self.crop_growth.rates.replace(current).unwrap_or(current);
         let reset = std::mem::take(&mut self.crop_growth.recalculate) || previous.0 != self.biome;

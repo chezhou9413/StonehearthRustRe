@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
-use sh_sim::{GameWorld, KingdomKind, PlayerCommand, PlayerId};
+use sh_sim::{GameWorld, KingdomKind, PlayerCommand, PlayerId, PlayerSet};
 
 use crate::protocol::{
     ClientPacket, CompactCitizenPose, NET_PROTOCOL_VERSION, NetCitizenMeta, ServerPacket,
@@ -150,6 +150,7 @@ impl HostNetworkServer {
                     PlayerCommand::SetPartyOrder { .. } | PlayerCommand::AttackCamp { .. }
                     | PlayerCommand::AssignPartyMember { .. } => orders_changed[*player_id as usize] = true,
                     PlayerCommand::ToggleTownAlert => self.town_dirty = true,
+                    PlayerCommand::DeployPavise { .. } | PlayerCommand::SelectGear { .. } | PlayerCommand::SetEquipmentRole { .. } => self.roster_dirty = true,
                     PlayerCommand::SetCitizenWorkOrders { .. } | PlayerCommand::RenameCitizen { .. }
                     | PlayerCommand::SetCitizenRace { .. } | PlayerCommand::SetCitizenOutfit { .. }
                     | PlayerCommand::SetAutoRescue { .. } | PlayerCommand::SetTownWorkEnabled { .. }
@@ -162,6 +163,7 @@ impl HostNetworkServer {
                     | PlayerCommand::MarkHarvestRect { .. } | PlayerCommand::CreateStockpileRect { .. }
                     | PlayerCommand::CreateFarmRect { .. } | PlayerCommand::SetZoneConfig { .. }
                     | PlayerCommand::LinkStorage { .. }
+                    | PlayerCommand::CancelPlacement { .. }
                     | PlayerCommand::PlaceStandaloneFurniture { .. } => peer.inputs.after_map = true,
                     _ => {
                         peer.inputs.after_map = true;
@@ -191,7 +193,12 @@ impl HostNetworkServer {
                         continue;
                     }
                     let Some(pid) = world.add_remote_player(player_name, town_name, kingdom, profile) else {
-                        let _ = stream_tx.send(ServerPacket::Kicked(lang::tr("net.server.rooms_full").into()));
+                        let reason = if world.players.len() == sh_sim::MAX_TOWNS {
+                            "net.server.no_town_slots"
+                        } else {
+                            "net.server.rooms_full"
+                        };
+                        let _ = stream_tx.send(ServerPacket::Kicked(lang::tr(reason).into()));
                         continue;
                     };
                     let _ = stream_tx.send(ServerPacket::Welcome {
@@ -260,9 +267,9 @@ impl HostNetworkServer {
                             let _ = peer.tx_out.send(ServerPacket::PromotionDeclined { citizen_id, reason });
                         }
                     }
-                    ClientPacket::Command(seq, PlayerCommand::PlaceStandaloneFurniture { uri, cell, yaw, instant, source }) => {
+                    ClientPacket::Command(seq, PlayerCommand::PlaceStandaloneFurniture { uri, cell, end, yaw, instant, source }) => {
                         if let Some(peer) = self.peers.get_mut(&player_id) {
-                            let placed = world.submit_placement(player_id, uri, glam::IVec3::from_array(cell), yaw, instant, source);
+                            let placed = world.submit_placement_line(player_id, uri, glam::IVec3::from_array(cell), glam::IVec3::from_array(end), yaw, instant, source);
                             peer.inputs.placements.push((seq, placed));
                         }
                     }
@@ -320,7 +327,7 @@ impl HostNetworkServer {
                             }
                             //客机只能更新自己的幽灵，未落营和越界的姿态不转发。
                             let walk = walk.filter(|_| player.is_camp_placed);
-                            world.walkers[player_id as usize] = walk.and_then(|pose| pose.validated(world));
+                            world.set_walker(player_id, walk.and_then(|pose| pose.validated(world)));
                         }
                     }
                     ClientPacket::Disconnect => {
@@ -341,10 +348,10 @@ impl HostNetworkServer {
                     parties: Box::new(town.parties.clone()),
                     orders: Box::new(town.orders.clone()),
                 };
-                self.send_shared(world, u8::MAX, packet);
+                self.send_shared(world, PlayerSet::ALL, packet);
             }
             //地图操作合并到下一次网络节拍，一帧内多次下令也只扫描一次世界。
-            self.confirm_inputs(world, 0);
+            self.confirm_inputs(world, PlayerSet::default());
         }
         //清退已被房主移出的玩家。
         let kicked: Vec<PlayerId> = self
@@ -399,10 +406,10 @@ impl HostNetworkServer {
     }
 
     //相同的经营和地形数据只压缩一次，发送失败的连接不再接收后续增量。
-    fn send_shared(&mut self, world: &mut GameWorld, recipients: u8, packet: ServerPacket) {
+    fn send_shared(&mut self, world: &mut GameWorld, recipients: PlayerSet, packet: ServerPacket) {
         let update = Broadcast::new(packet);
         let disconnected: Vec<_> = self.peers.iter().filter_map(|(&id, p)| {
-            (recipients & (1 << id) != 0 && p.tx_out.broadcast(&update).is_err()).then_some(id)
+            (recipients.contains(id) && p.tx_out.broadcast(&update).is_err()).then_some(id)
         }).collect();
         for id in disconnected { self.disconnect_peer(world, id); }
     }
@@ -410,7 +417,7 @@ impl HostNetworkServer {
     //移除连接并在城镇列表更新在线状态。
     fn disconnect_peer(&mut self, world: &mut GameWorld, pid: PlayerId) {
         if self.remove_peer(pid).is_none() { return; }
-        world.walkers[pid as usize] = None;
+        world.set_walker(pid, None);
         if let Some(p) = world.players.iter_mut().find(|p| p.player_id == pid) {
             p.online = false;
             let name = p.display_name.clone();
@@ -421,8 +428,8 @@ impl HostNetworkServer {
     //连接移除时一并释放它保留的同步基准。
     fn remove_peer(&mut self, pid: PlayerId) -> Option<PeerSlot> {
         self.domains.retain_mut(|group| {
-            group.peers &= !(1 << pid);
-            group.peers != 0
+            group.peers.remove(pid);
+            !group.peers.is_empty()
         });
         self.peers.remove(&pid)
     }

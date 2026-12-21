@@ -47,6 +47,7 @@ pub mod ecology;
 pub mod embark;
 pub mod entity;
 mod equipment;
+pub use equipment::GearOption;
 mod attributes;
 pub mod farming;
 pub mod planters;
@@ -156,7 +157,7 @@ pub use trapping::{PatrolAccess, TrapTarget};
 pub use multiplayer::{
     BlueprintMode, BlueprintPayload, ChatMessage, ConnectedPlayer, ConnectionState, DEFAULT_SERVER_PORT,
     HostPlayerAction, MAX_MULTIPLAYER_PLAYERS, MapSignalPing, MultiplayerSettings, PLAYER_COLORS,
-    PlayerCommand, PlayerId, PlayerTradeOffer,
+    PlayerCommand, PlayerId, PlayerSet, PlayerTradeOffer,
 };
 pub use reembark::{
     ReEmbarkCitizen, ReEmbarkCrew, ReEmbarkItem, export_reembark_crew, list_reembark_crews,

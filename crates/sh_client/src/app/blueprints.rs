@@ -40,18 +40,22 @@ pub(super) fn edit_site(state: &mut RunningState, action: SiteEditAction, brushe
     match action {
         SiteEditAction::Open(id) => {
             if state.ui_state.site_edit.is_none() {
-                let draft = state.world.buildings.iter().find(|s| s.id == id && s.owner == state.world.viewer)
-                    .ok_or(lang::tr("client.app.t_find_own_blueprint")).and_then(|site| crate::build_editor::BuildingDraft::from_site(site, brushes));
-                let draft = match draft {
-                    Ok(draft) => draft,
+                let site = state.world.building(id).filter(|s| s.owner == state.world.viewer)
+                    .ok_or(lang::tr("client.app.t_find_own_blueprint"));
+                let (site, draft) = match site.and_then(|s| crate::build_editor::BuildingDraft::from_site(&state.world, s, brushes).map(|d| (s, d))) {
+                    Ok(pair) => pair,
                     Err(reason) => {
                         state.ui_state.custom_build.notice = Some((state.egui_ctx.input(|i| i.time) + 3.0, reason.into()));
                         state.audio.play_ui(SfxKind::BuildError);
                         return;
                     }
                 };
+                let remodel = (site.phase == sh_sim::ConstructionPhase::Completed).then(|| crate::ui_build::Remodel {
+                    revision: site.remodels,
+                    installed: draft.fixtures.iter().map(|f| (f.local_pos, f.uri.clone())).collect(),
+                });
                 let previous = Box::new(std::mem::replace(&mut state.ui_state.active_draft, draft));
-                state.ui_state.site_edit = Some(SiteEdit { id, previous });
+                state.ui_state.site_edit = Some(SiteEdit { id, remodel, previous });
             }
             state.ui_state.activate_tool(&mut state.tool, ToolMode::Select);
             state.ui_state.custom_build.name_edit = None;
@@ -161,10 +165,24 @@ pub(super) fn start(state: &mut RunningState, site_id: u32) {
 //直接开工与提交图纸共用一条指令，避免图纸已保存却没有真正开始施工。
 pub(super) fn submit(state: &mut RunningState, bp: &CompiledBlueprint, origin: IVec3, source: Submission) {
     if state.pending_blueprint.is_some() { return; }
+    //只在套用模板时解除品质要求，保留手绘图纸和已建房屋的指定品质。
+    let mut template;
+    let bp = if matches!(source, Submission::Template { .. }) && state.world.ace_enabled()
+        && state.settings.ignore_building_template_fixture_quality && bp.fixtures.iter().any(|f| f.quality.is_some()) {
+        template = bp.clone();
+        for fixture in &mut template.fixtures { fixture.quality = None; }
+        &template
+    } else { bp };
     let build = BlueprintMode::Start { auto_queue: state.settings.building_auto_queue_crafters };
     let (replace, mode) = match source {
         Submission::Template { instant } => (None, if instant { BlueprintMode::Instant } else { BlueprintMode::Plan }),
-        Submission::Revision { id, start, .. } => (Some(id), if start { build } else { BlueprintMode::Plan }),
+        Submission::Revision { id, start, .. } => {
+            let mode = if let Some(remodel) = state.ui_state.site_edit.as_ref().and_then(|e| e.remodel.as_ref()) {
+                if !start { return; }
+                BlueprintMode::Remodel { revision: remodel.revision, auto_queue: state.settings.building_auto_queue_crafters }
+            } else if start { build } else { BlueprintMode::Plan };
+            (Some(id), mode)
+        }
         Submission::Draft { start: false, .. } => (None, BlueprintMode::Plan),
         Submission::Draft { start: true, .. } => (None, if state.ui_state.dev_god_mode { BlueprintMode::Instant } else { build }),
         Submission::Start => unreachable!("{}", lang::tr("client.app.don_t_have_submit_drawings")),

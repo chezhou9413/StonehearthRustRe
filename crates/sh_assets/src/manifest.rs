@@ -288,7 +288,9 @@ impl ModRegistry {
         }).collect();
         let decay: Vec<_> = resources.items.iter().filter_map(|def| Some((&def.uri, def.meta.decay.as_deref()?))).collect();
         let biomes: Vec<_> = vanilla.ecology.biomes.iter().map(|b| (
-            &resources.biomes[b.biome.slot as usize].id, &resources.biomes[b.biome.slot as usize].cavern, b.biome, b.default_starting_season as u8,
+            &resources.biomes[b.biome.slot as usize].id, &resources.biomes[b.biome.slot as usize].cavern,
+            &resources.biomes[b.biome.slot as usize].archipelago, &resources.biomes[b.biome.slot as usize].mount,
+            b.biome, b.default_starting_season as u8,
             b.decay_multiplier, b.growth_duration_multiplier, &b.weather, &b.mining_loot_by_kind,
             b.seasons.each_ref().map(|s| (s.start_day, &s.forecast)),
         )).collect();

@@ -1,29 +1,15 @@
-use super::{InstancedDraw, post::SCENE_FORMAT};
+use super::{GpuMesh, InstancedDraw, post::SCENE_FORMAT};
 use crate::camera::Frustum;
 use glam::{Mat4, Vec3};
 use wgpu as gpu;
-
-//按可见水块的面积和距离选择主水面，其他高度仍走屏幕空间反射。
-pub(super) fn surface(draws: &[InstancedDraw<'_>], eye: Vec3) -> f32 {
-    let mut plane = -1.0;
-    let mut best = 0.0;
-    for draw in draws {
-        let mesh = draw.mesh;
-        let size = mesh.model_max - mesh.model_min;
-        let center = (mesh.model_min + mesh.model_max) * 0.5;
-        let area = size.x * size.z / eye.distance_squared(center).max(1.0);
-        if area > best && mesh.model_max.y < eye.y {
-            plane = mesh.model_max.y;
-            best = area;
-        }
-    }
-    plane
-}
 
 //倒影使用独立的颜色和深度，不参与主画面的拾取和深度测试。
 pub(super) struct Mirror {
     pub(super) color: gpu::TextureView,
     depth: gpu::TextureView,
+    levels: Vec<(f32, f32)>,
+    height: f32,
+    weight: f32,
 }
 
 impl Mirror {
@@ -39,7 +25,47 @@ impl Mirror {
         Self {
             color: make("mirror_color", SCENE_FORMAT, gpu::TextureUsages::TEXTURE_BINDING),
             depth: make("mirror_depth", gpu::TextureFormat::Depth32Float, gpu::TextureUsages::empty()),
+            levels: Vec::new(),
+            height: -1.0,
+            weight: 0.0,
         }
+    }
+
+    //同水位的区块合并计分，另一片水域明显占优时才切换，避免跨区块反复跳动。
+    pub(super) fn surface<'a>(&mut self, water: impl Iterator<Item = &'a GpuMesh>, eye: Vec3, dt: f32) -> (f32, f32) {
+        self.levels.clear();
+        for mesh in water {
+            let h = mesh.model_max.y;
+            if h >= eye.y { continue; }
+            let size = mesh.model_max - mesh.model_min;
+            let center = (mesh.model_min + mesh.model_max) * 0.5;
+            let area = size.x * size.z / eye.distance_squared(center).max(1.0);
+            if area == 0.0 { continue; }
+            if let Some((_, score)) = self.levels.iter_mut().find(|(level, _)| *level == h) {
+                *score += area;
+            } else {
+                self.levels.push((h, area));
+            }
+        }
+        let mut next = -1.0;
+        let mut best = 0.0;
+        for &(h, area) in &self.levels {
+            let score = if h == self.height { area * 1.35 } else { area };
+            if score > best { next = h; best = score; }
+        }
+        //切换前先淡回屏幕空间反射。直接插值高度会让倒影悬离岸线。
+        let step = (dt * 7.0).min(1.0);
+        if next < 0.0 || self.height >= eye.y {
+            self.height = -1.0;
+            self.weight = 0.0;
+        } else if self.height < 0.0 || self.height == next {
+            self.height = next;
+            self.weight = (self.weight + step).min(1.0);
+        } else {
+            self.weight = (self.weight - step).max(0.0);
+            if self.weight == 0.0 { self.height = next; }
+        }
+        (self.height, self.weight)
     }
 
     //只反射实体，剔除水下区块和镜像视锥外的地形。透明区域由水面着色器填入天空。

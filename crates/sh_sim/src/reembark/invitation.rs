@@ -39,7 +39,8 @@ impl GameWorld {
 
     //本国先驱只介绍一次。暂时关闭选择窗口不会移除远征邀请。
     pub(crate) fn step_reembark_invitations(&mut self) {
-        for owner in 0..self.towns.len() as u8 {
+        for index in 0..self.towns.len() {
+            let owner = index as u8;
             if self.reembark_wait(owner) == Some(0.0) {
                 self.post_reembark(owner);
             }

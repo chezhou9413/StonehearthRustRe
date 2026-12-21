@@ -20,6 +20,30 @@ pub struct ResourceStackRule {
     pub auto_queue_crafter_job: Option<String>,
 }
 
+//矿石与荒野沿用模组定义的采样范围、阈值和图标。
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct HeatLevel {
+    pub max: f32,
+    pub heatmap_color: [u8; 4],
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub struct OreMap {
+    pub base_depth: i32,
+    pub sample_radius: i32,
+    pub levels: Vec<HeatLevel>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub struct WildernessMap {
+    pub sample_radius: i32,
+    pub sample_denominator: f32,
+    pub levels: Vec<HeatLevel>,
+}
+
 //从核心 JSON 编译的全局玩法常数表
 #[derive(Debug, Clone)]
 pub struct VanillaConstants {
@@ -51,6 +75,7 @@ pub struct VanillaConstants {
 
     // 居民基础生存与背包常数
     pub backpack_capacity: usize,
+    pub heatmaps: Option<(OreMap, WildernessMap)>,
     pub meals: super::meals::MealRules,
     pub sleep: super::sleep::SleepRules,
     pub social: super::social::SocialRules,
@@ -114,6 +139,7 @@ impl VanillaConstants {
             default_gender: default_gender.to_owned(),
             mood,
             backpack_capacity: 4,
+            heatmaps: None,
             meals,
             sleep,
             default_max_citizens: 30,
@@ -164,6 +190,19 @@ impl VanillaConstants {
             c["building"]["templates"]["RECENTLY_USED"].as_u64().and_then(|n| usize::try_from(n).ok())
                 .ok_or_else(|| crate::error::AssetError::Definition(lang::tr("assets.vanilla.building_templates_recently_used_must").into()))?,
         );
+        if registry.summaries().iter().any(|m| m.namespace == "stonehearth_ace") {
+            let uri = "stonehearth_ace:data:constants";
+            let data = registry.load_merged_json(vfs, uri)?;
+            let values = &data["constants"];
+            let (ore, wild): (OreMap, WildernessMap) = serde_json::from_value(serde_json::json!([
+                values["heatmaps"]["ore"], values["wilderness"]
+            ])).map_err(|source| crate::error::AssetError::Json { uri: uri.into(), source })?;
+            if !(1..=32).contains(&ore.sample_radius) || !(1..=32).contains(&wild.sample_radius)
+                || ore.base_depth <= 0 || wild.sample_denominator <= 0.0 || ore.levels.is_empty() || wild.levels.is_empty() {
+                return Err(crate::error::AssetError::Definition(format!("{uri} 热力图采样参数无效")));
+            }
+            out.heatmaps = Some((ore, wild));
+        }
         out.load_calendar(vfs, registry);
         out.load_constants(c);
         out.load_base_human(&human);

@@ -5,12 +5,13 @@ use sh_assets::vanilla::fixtures::wall_rotation;
 use sh_sim::installation::{PlacementError, PlacementResult, StockSelection};
 use sh_sim::{ConnectionState, PlayerCommand};
 
-use super::{RunningState, SelectedTarget, SfxKind, ToolMode};
+use super::{FurniturePreview, RunningState, SelectedTarget, SfxKind, ToolMode};
 
 //只跟踪已经发给房主的放置请求。回执到达前允许玩家取消工具或改选别的品质。
 pub(super) struct Pending {
     seq: u64,
     cell: IVec3,
+    extra: Vec<IVec3>,
     angle: i32,
     tool: ToolMode,
     uri: String,
@@ -19,6 +20,14 @@ pub(super) struct Pending {
 }
 
 impl Pending {
+    //组合围栏中的每个款式独立扣除待回执的库存。
+    pub(super) fn for_uri(&self, uri: &str) -> usize {
+        if self.uri == uri && self.tool == ToolMode::PlaceFurniture { self.count() } else { 0 }
+    }
+
+    //一条放置请求可包含一整列家具。
+    pub(super) fn count(&self) -> usize { 1 + self.extra.len() }
+
     //工具切换后旧回执仍需出队，但不能关闭玩家后来选择的工具。
     fn active(&self, state: &RunningState) -> bool {
         state.tool == self.tool && (matches!(self.tool, ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_))
@@ -32,43 +41,59 @@ impl Pending {
         if let Some(kind) = world.resources.find(&self.uri)
             && let Some(spec) = &world.resources.get(kind).meta.furniture {
             let (lo, hi) = spec.fixture_bounds(self.angle);
-            marks.fixture_footprint(self.cell + lo, self.cell + hi, self.angle, false);
+            for cell in std::iter::once(self.cell).chain(self.extra.iter().copied()) {
+                marks.fixture_footprint(cell + lo, cell + hi, self.angle, false);
+            }
         }
     }
 }
 
+//房主尚未回执的同类订单也要扣除可用库存。
+pub(super) fn pending_count(state: &RunningState) -> usize {
+    state.pending_placements.iter().filter(|p| p.active(state)).map(Pending::count).sum()
+}
+
 //由房主预约货源，单机也走同一条路径。
-pub(super) fn submit(state: &mut RunningState, cell: IVec3, yaw: f32) {
+pub(super) fn submit(state: &mut RunningState, target: FurniturePreview) {
+    if !target.variants.is_empty() {
+        //沿用单件的房主校验和回执，混合排列不能当作同款首尾连线。
+        for (uri, cell) in target.pieces() {
+            let piece = FurniturePreview { uri: uri.to_owned(), cell, yaw: target.yaw, extra: Vec::new(), variants: Vec::new(), problem: None };
+            if !submit_piece(state, piece, true) { break; }
+        }
+    } else {
+        submit_piece(state, target, false);
+    }
+}
+
+//单机和联机均按预览顺序提交，任一已知失败都停止后续订单。
+fn submit_piece(state: &mut RunningState, target: FurniturePreview, pattern: bool) -> bool {
+    let (cell, yaw) = (target.cell, target.yaw);
+    let end = target.extra.last().copied().unwrap_or(cell);
     let tool = state.tool;
-    let uri = match tool {
-        ToolMode::MoveFurniture(id) => state.world.furniture.iter().find(|f| f.id == id).map(|f| f.uri.clone()),
-        ToolMode::PlaceFurniture | ToolMode::MovePlant(_) => state.ui_state.selected_furniture_uri.clone(),
-        _ => None,
-    };
-    let Some(uri) = uri else { return; };
     let source = if tool == ToolMode::PlaceFurniture { state.ui_state.selected_furniture_source } else { None };
     let instant = tool == ToolMode::PlaceFurniture && state.ui_state.dev_god_mode && source.is_none();
     state.ui_state.placement_notice = None;
     if let Some(remote) = state.remote_client.as_mut() {
         //一件指定实物只能使用一次，同格连点也只发一次。
-        if state.pending_placements.iter().any(|p| p.cell == cell
+        if state.pending_placements.iter().any(|p| target.cells().any(|c| p.cell == c || p.extra.contains(&c))
             || (tool != ToolMode::PlaceFurniture && p.tool == tool)
             || (matches!(source, Some(StockSelection::Exact(_))) && p.source == source)) {
             show_error(state, lang::tr("client.app.location_item_awaiting_confirmation_owner"));
-            return;
+            return false;
         }
         let command = if let ToolMode::MovePlant(node_id) = tool {
             PlayerCommand::MovePlant { node_id, cell: cell.to_array(), yaw }
         } else if let ToolMode::MoveFurniture(furniture_id) = tool {
             PlayerCommand::FurnitureControl { furniture_id, op: 5, cell: cell.to_array(), yaw, target_id: 0 }
         } else {
-            PlayerCommand::PlaceStandaloneFurniture { uri: uri.clone(), cell: cell.to_array(), yaw, instant, source }
+            PlayerCommand::PlaceStandaloneFurniture { uri: target.uri.clone(), cell: cell.to_array(), end: end.to_array(), yaw, instant, source }
         };
         match remote.send_command(command) {
             Ok(seq) => state.pending_placements.push_back(Pending {
-                seq, cell, angle: (yaw.to_degrees().round() as i32).rem_euclid(360), tool, uri, source, instant,
+                seq, cell, extra: target.extra, angle: (yaw.to_degrees().round() as i32).rem_euclid(360), tool, uri: target.uri, source, instant,
             }),
-            Err(reason) => show_error(state, &reason),
+            Err(reason) => { show_error(state, &reason); return false; },
         }
     } else {
         let result = if let ToolMode::MovePlant(id) = tool {
@@ -76,10 +101,13 @@ pub(super) fn submit(state: &mut RunningState, cell: IVec3, yaw: f32) {
         } else if let ToolMode::MoveFurniture(id) = tool {
             state.world.move_furniture(0, id, cell, yaw)
         } else {
-            state.world.submit_placement(0, uri, cell, yaw, instant, source)
+            state.world.submit_placement_line(0, target.uri, cell, end, yaw, instant, source)
         };
-        finish(state, result);
+        let success = result.is_ok();
+        if !pattern || !success { finish(state, result); }
+        return success;
     }
+    true
 }
 
 //取消或切换工具后丢弃过期回执，不改变新工具的选择。
@@ -190,6 +218,6 @@ impl RunningState {
                 }
             })
         };
-        Some(super::FurniturePreview { uri: uri.to_owned(), cell, yaw, problem })
+        Some(FurniturePreview { uri: uri.to_owned(), cell, extra: Vec::new(), variants: Vec::new(), yaw, problem })
     }
 }

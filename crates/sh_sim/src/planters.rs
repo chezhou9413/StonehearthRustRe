@@ -45,9 +45,10 @@ pub struct Plant {
 impl Planter {
     //初始植株由家具定义决定，已种植的装饰盆可以禁止清空。
     fn new(w: &mut GameWorld, owner: u8, defs: &Planters, pot: &Pot) -> Self {
+        let [harvest, tend] = pot.planter_type.map_or([pot.harvest, pot.tending], |i| w.town(owner).preferences.planters[i]);
         Self {
             selected: pot.initial, plant: pot.initial.map(|crop| Plant::new(w, owner, defs, crop, 0.0)),
-            harvest: pot.harvest, tend: pot.tending, whole: false, stored: Vec::new(),
+            harvest, tend, whole: false, stored: Vec::new(),
         }
     }
 }

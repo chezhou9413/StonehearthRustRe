@@ -5,6 +5,7 @@ mod landmark_color;
 mod map_hooks;
 mod vanilla_gen;
 mod cavern;
+mod archipelago;
 
 pub use vanilla_gen::{FEAT_W, FEATURE_BLOCK_SIZE, FeatureCell, VanillaWorldBlueprint};
 
@@ -405,12 +406,24 @@ struct Occupancy {
     harvest: u8,
 }
 
+//岩层高度同时决定矿床候选点和地表材质，存档与联机必须共用同一规则。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum RockLayers {
+    Original,
+    #[default]
+    Subsoil,
+}
+
 //分块地形、实体占地和导航标记共用同一格坐标。
 pub struct VoxelWorld {
+    pub(crate) rock_layers: RockLayers,
     pub chunks_x: usize,
     pub chunks_y: usize,
     pub chunks_z: usize,
     pub water_level: i32,
+    //由本次建图选出的海拱及风道，坐标相对于玩家选择的落地区。
+    pub sea_gates: Vec<IVec2>,
+    pub updrafts: Vec<IVec2>,
     //自然顶岩从这一层开始，露天地图取世界上界。
     pub ceiling_y: i32,
     chunks: Vec<VoxelChunk>,
@@ -454,11 +467,17 @@ impl VoxelWorld {
         let size_y = (chunks_y * CHUNK_SIZE) as i32;
         let size_z = chunks_z * CHUNK_SIZE;
         let profile = bp.profile;
-        let water_level = profile.water_level();
+        let water_level = bp.isles.as_ref().map_or(profile.water_level(), |a| a.layout.sea - 1);
         let ceiling_y = if bp.is_cavern() { size_y - CHUNK_SIZE as i32 } else { size_y };
 
         //细化悬崖和缓坡高度。
-        let detailed_heights = bp.build_detailed_heightmap(size_x, size_z, landing_offset);
+        let mut detailed_heights = bp.build_detailed_heightmap(size_x, size_z, landing_offset);
+        let (openings, sea_gates, updrafts) = if let Some(isles) = &bp.isles {
+            let openings = isles.sculpt(&bp.micro_map, &mut detailed_heights, size_x, landing_offset, 1, profile);
+            let gates = isles.gates(landing_offset, IVec2::new(size_x as i32, size_z as i32));
+            let lifts = isles.updrafts(&detailed_heights, size_x);
+            (openings, gates, lifts)
+        } else { Default::default() };
 
         //深浅只决定湖底高度，同一高程的天然水面统一留半格余量。
         let cell_count = size_x * size_z;
@@ -475,6 +494,11 @@ impl VoxelWorld {
                 for x in 0..size_x {
                     let wx = x as i32 + landing_offset.x;
                     let h = detailed_heights[row_off + x].clamp(2, ceiling_y - 4);
+                    if bp.isles.is_some() {
+                        s_row[x] = h;
+                        if h <= water_level { w_row[x] = water_level; }
+                        continue;
+                    }
                     if let Some(channel) = &river {
                         let edge = x.min(size_x - x - 1).min(z.min(size_z - z - 1));
                         let bank = channel.bank(wx);
@@ -584,18 +608,29 @@ impl VoxelWorld {
                             (solid_h + 1 - i32::from(bp.thickness_at(world_x, world_z))).max(0)
                         };
                         let water_top = water_tops[col];
+                        let arch = if bp.isles.is_some() { openings[col] } else { 0 };
                         let edge_dist = edge_dists[col];
-                        let is_mountain = solid_h > foothills_max;
+                        //海边陡坡露出岩壁，平缓的低地保留草甸，只有潮线附近露出沙滩。
+                        let sea_cliff = bp.isles.is_some() && solid_h > water_level + 3 && edge_dist == 1
+                            && wx > 0 && wx + 1 < size_x && wz > 0 && wz + 1 < size_z
+                            && [col - 1, col + 1, col - size_x, col + size_x].into_iter()
+                                .any(|i| solid_h.abs_diff(solid_heights[i]) >= 3);
+                        let is_mountain = solid_h > foothills_max || sea_cliff;
                         let is_foothill = solid_h > plains_max && !is_mountain;
                         //崖边细化会降低实际地表，按最终柱高保留草地下的土层。
                         let mut under_rock = bp.underground_rock_at(world_x, world_z);
-                        if !is_mountain && !bp.is_cavern() && water_top == 0 {
+                        if bp.isles.is_some() {
+                            under_rock = solid_h - 3;
+                        } else if bp.rock_layers == RockLayers::Subsoil && !is_mountain && !bp.is_cavern() && water_top == 0 {
                             under_rock = under_rock.min(solid_h - profile.mountains.step_size);
                         }
 
                         for ly in (bottom - base_y).max(0) as usize..CHUNK_SIZE {
                             let wy = base_y + ly as i32;
-                            let mat = if wy == 0 || sealed || wy >= crown {
+                            let mat = if arch > wy && wy > water_level - 4 {
+                                if wy > water_level { continue; }
+                                if wy == water_level { VoxelMaterial::WaterShallow } else { VoxelMaterial::WaterDeep }
+                            } else if wy == 0 || sealed || wy >= crown {
                                 VoxelMaterial::Bedrock
                             } else if wy < solid_h {
                                 if is_mountain || wy < under_rock {
@@ -631,8 +666,8 @@ impl VoxelWorld {
                                     } else {
                                         VoxelMaterial::SoilDark
                                     }
-                                } else if solid_h < plains_max {
-                                    // 平原下沉泥土/沙地盆地（含 1 格可通行步阶边沿）
+                                } else if solid_h < if bp.isles.is_some() { water_level + 4 } else { plains_max } {
+                                    //平原下沉的泥土和沙地盆地。
                                     if edge_dist <= dirt_e1 {
                                         VoxelMaterial::DirtEdge
                                     } else {
@@ -664,10 +699,13 @@ impl VoxelWorld {
             .collect();
 
         Self {
+            rock_layers: bp.rock_layers,
             chunks_x,
             chunks_y,
             chunks_z,
             water_level,
+            sea_gates,
+            updrafts,
             ceiling_y,
             chunks,
             dirty_chunks: (0..total_chunks).collect(),
@@ -758,9 +796,12 @@ impl VoxelWorld {
             chunks_y,
             chunks_z,
             water_level,
+            sea_gates: Vec::new(),
+            updrafts: Vec::new(),
             ceiling_y: (chunks_y * CHUNK_SIZE) as i32,
             chunks,
             dirty_chunks: (0..total_chunks).collect(),
+            rock_layers: RockLayers::default(),
             surface_cache: heights,
             skyline_dirty: 0..size_x * size_z,
             interior_cells: HashSet::new(),

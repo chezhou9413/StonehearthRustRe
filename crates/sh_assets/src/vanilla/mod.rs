@@ -234,6 +234,17 @@ impl VanillaData {
             vegetation.push(landmarks::vegetation::Vegetation::load(&reader, &mut landmarks, &doc, profile)?);
             landscape_entities.push(landscape_entities::load(&reader, biome, &doc));
         }
+        //按别名排序后一次性编译所有树桩，保证两端的采集点编号相同。
+        let stumps: std::collections::BTreeSet<_> = landmarks.flora.iter().map(|f| &f.node)
+            .chain(landscape_entities.iter().flatten().flatten()).filter_map(|e| e.stump.clone()).collect();
+        for uri in stumps {
+            let doc = registry.load_merged_json(vfs, &uri)?;
+            let invalid = || crate::error::AssetError::Definition(format!("无效的树桩定义 {uri}"));
+            let flora = landmarks::LandmarkFlora::read(&uri, &doc, &reader).filter(|f| f.harvestable).ok_or_else(invalid)?;
+            let species = u16::try_from(landmarks.flora.len()).map_err(|_| invalid())?;
+            landmarks.stumps.insert(uri, species);
+            landmarks.flora.push(flora);
+        }
         //野生植株不一定有独立的种子或农田配方，整株重栽仍应生成同一种可采集实体。
         for (index, plant) in landmarks.flora.iter().enumerate() {
             if let Some(item) = plant.node.transplant {

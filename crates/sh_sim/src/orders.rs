@@ -158,12 +158,10 @@ impl GameWorld {
         //再次点名正在攻击的敌人时保留拉弓、连射和近战的出手进度。
         let c = &self.citizens[i];
         self.towns[c.owner as usize].orders.siege_blocks.remove(&c.id);
-        if let Some(enemy) = self.ordered_enemy(c)
-            && (c.fighting_monster() == Some(enemy) || matches!(c.task, CitizenTask::ClericCare { casting: true, .. }))
-        {
-            //小队集火时允许牧师完成当前治疗，强制行军和撤令仍可中断施法。
-            return;
-        }
+        if let Some(enemy) = self.ordered_enemy(c) && c.fighting_monster() == Some(enemy) { return; }
+        //进攻和驻防不抢占战地治疗，新防区在选位时生效。强制行军和撤令仍会中断任务。
+        if matches!(c.task, CitizenTask::ClericCare { .. })
+            && !matches!(self.current_order(c).0, PartyOrder::Move(_) | PartyOrder::None) { return; }
         if matches!(self.current_order(c).0, PartyOrder::Attack(_) | PartyOrder::Siege { .. })
             && self.can_join_party(c) && !c.is_incapacitated() && !self.campaigns.titan.snared(c.id)
             && !matches!(c.task, CitizenTask::Fight { .. } | CitizenTask::Teleport { .. } | CitizenTask::Panic { .. }) {
@@ -234,6 +232,9 @@ impl GameWorld {
     pub fn current_order(&self, c: &Citizen) -> (PartyOrder, Option<u32>) {
         let town = self.town(c.owner);
         if let Some(a) = town.orders.personal.get(&c.id) { return (a.order, a.target); }
+        if !town.preferences.issue_party_commands_when_job_disabled && !(c.work_orders.job && town.work_enabled.job) {
+            return (PartyOrder::None, None);
+        }
         if let Some(p) = c.party.and_then(|i| town.parties.get(i as usize)) && p.has_order_for(c.id) {
             return (p.order, p.target_id);
         }

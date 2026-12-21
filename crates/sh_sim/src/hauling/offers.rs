@@ -62,7 +62,7 @@ pub(crate) struct HaulOffers {
     distance_sq: f32,
     max_extra: usize,
     //每座城普通仓、输入箱尚可分配的货位上限。
-    slots: [[usize; 2]; crate::MAX_TOWNS],
+    slots: Vec<[usize; 2]>,
     boxes: FastMap<u8, BoxStock>,
     //本轮工人共享最近货位和各货位的交接连通域，预约变化按命中时的状态复核。
     destinations: FastMap<(usize, u32, bool), Option<(usize, f32)>>,
@@ -91,10 +91,11 @@ impl HaulOffers {
         let closed = world.unavailable_cabinets();
         let containers = open_containers(world, &closed);
         //仓库满载或仅剩工地封住的格子时，无需反复统计全城散货和箱内库存。
-        if containers.is_empty() && !world.stockpile_slots.iter().any(|s| super::can_receive(world, s)) {
+        let receiving = world.receiving_slots();
+        if containers.is_empty() && !receiving.contains(&true) {
             return Self::default();
         }
-        let mut slots = [[0; 2]; crate::MAX_TOWNS];
+        let mut slots = vec![[0; 2]; world.towns.len()];
         for c in &containers {
             slots[c.owner as usize][c.is_input_bin as usize] += world.furniture[c.furn_idx].storage.as_ref().unwrap().free_slots();
         }
@@ -144,7 +145,7 @@ impl HaulOffers {
         }
         //散货和补货同分时保留物品数组的原有顺序。
         if ground.len() != loose_len { ground.sort_unstable_by_key(|&(i, _)| i); }
-        let zones = open_stockpiles(world, &loose);
+        let zones = open_stockpiles(world, &loose, &receiving);
         if zones.is_empty() && containers.is_empty() { return Self::default(); }
         //统计库存时顺便排除整城没有可搬箱货的情况，免去对工单和居民预约的复核。
         let mut box_sources = [false; crate::MAX_TOWNS];
@@ -207,8 +208,8 @@ impl HaulOffers {
         }
         for zone in &zones { slots[zone.owner as usize][0] += zone.slots.len(); }
         let regions = (0..world.stockpile_slots.len()).map(|_| std::cell::OnceCell::new()).collect();
-        let grid = PickupGrid::build(&pickups, rules.pickup_radius);
-        for (free, eligible) in slots.iter_mut().zip(grid.eligible) {
+        let grid = PickupGrid::build(&pickups, rules.pickup_radius, slots.len());
+        for (free, eligible) in slots.iter_mut().zip(&grid.eligible) {
             if !eligible[0] { free[0] = 0; }
             if !eligible[1] { free[1] = 0; }
         }
@@ -251,7 +252,7 @@ impl HaulOffers {
         let rules = world.resources.hauling;
         let worker = &world.citizens[i];
         let (feet, owner) = (worker.cell_pos(), worker.work_player());
-        let free = self.slots[owner as usize];
+        let free = *self.slots.get(owner as usize)?;
         if free == [0, 0] || world.topology.region_of(feet) == 0 { return None; }
         let limit = worker.extra_pickups(world)?;
         self.refresh_boxes(world, owner);

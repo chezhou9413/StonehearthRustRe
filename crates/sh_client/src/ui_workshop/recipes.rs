@@ -61,12 +61,13 @@ fn matches_term(view: &RecipeView<'_>, rec: &ResolvedRecipe, term: &str) -> bool
         let res = view.world.resources.get(id);
         has(&res.display_name) || has(&res.key) || has(&res.uri)
     };
-    has(&rec.name) || has(&rec.id) || has(&rec.category_name) || has(rec.category.label())
+    view.search[0] && (has(&rec.name) || has(&rec.id) || has(&rec.category_name) || has(rec.category.label())
         || has(&rec.output_key) || rec.placeable_uri.as_deref().is_some_and(has)
         || rec.talisman_job.is_some_and(|job| has(view.world.job_display_name(view.owner, job))
             || has(job.alias(&view.world.resources)) || has(job.key()))
-        || rec.produces.iter().any(|&(id, _)| item(id))
-        || rec.ingredients.iter().any(|ing| {
+        || rec.produces.iter().any(|&(id, _)| item(id)))
+        || view.search[1] && (has(&rec.description) || has(&rec.flavor))
+        || view.search[2] && rec.ingredients.iter().any(|ing| {
             has(&ing.label) || has(&ing.legacy_key) || ing.material.as_deref().is_some_and(has)
                 || ing.exact_res.is_some_and(item) || ing.candidates.iter().any(|ids| ids.iter().copied().any(item))
         })
@@ -150,6 +151,13 @@ pub(super) fn grid(
                 }
                 if selected {
                     crate::ui_game_skin::selection_frame(ui, r, true);
+                }
+                if view.station.is_some_and(|bench| match (bench, rec.workshop_uri.as_deref()) {
+                    (None, None) => true,
+                    (Some(placed), Some(required)) => sh_sim::crafting::workshop_matches(placed, required, Some(&assets.vanilla.recipes)),
+                    _ => false,
+                }) {
+                    ui.painter().circle_filled(r.right_top() + egui::vec2(-9.0, 9.0), 5.0, Color32::LIGHT_GREEN);
                 }
                 if !selected && rec.placeable_uri.as_deref() == Some(view.world.tutorial_bench())
                     && crate::ui_tutorial::step(view.world) == sh_sim::tutorial::IntroTutorial::CraftBench

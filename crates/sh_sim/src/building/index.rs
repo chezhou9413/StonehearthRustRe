@@ -6,12 +6,18 @@ use crate::nav::{EntityIndex, SpatialLayer};
 use crate::{GameWorld, MAX_TOWNS};
 
 //建筑按编号和水平占地查询，未竣工下标保持原数组顺序。
-#[derive(Default)]
 pub(crate) struct BuildingIndex {
     ids: EntityIndex,
     cells: SpatialLayer,
     pub(crate) open: Vec<usize>,
     pub(crate) worth: [u32; MAX_TOWNS],
+}
+
+impl Default for BuildingIndex {
+    //所有城镇的建筑净值从零累计。
+    fn default() -> Self {
+        Self { ids: Default::default(), cells: Default::default(), open: Vec::new(), worth: [0; MAX_TOWNS] }
+    }
 }
 
 //每个构件独立计价，竣工后只保留总额。

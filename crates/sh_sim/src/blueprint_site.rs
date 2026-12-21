@@ -10,6 +10,7 @@ use crate::{BlueprintMode, GameWorld, SimEvent};
 
 mod overlap;
 mod placement;
+mod remodel;
 mod support;
 pub use placement::TemplateFootprint;
 
@@ -24,12 +25,12 @@ fn occupied_cells<'a>(resources: &'a sh_assets::defs::ResourceCatalog, uri: &str
 impl ConstructionSite {
     //墙体和家具占据实际体积。地基挖空前，地面散货也需要先搬离。
     pub(crate) fn reserve_clearing_cells(&mut self, resources: &sh_assets::defs::ResourceCatalog) {
-        let fixtures = self.fixtures.iter().flat_map(|f| {
+        let fixtures = self.fixtures.iter().filter(|f| !f.placed).flat_map(|f| {
             let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
             occupied_cells(resources, &f.uri, f.cell, angle)
         });
         let ground = self.excavation.iter().filter(|e| !e.done).map(|e| e.cell + IVec3::Y);
-        self.plan.reserve_footprint(self.voxels.iter().map(|v| v.world_cell).chain(fixtures).chain(ground));
+        self.plan.reserve_footprint(self.voxels.iter().filter(|v| !v.placed).map(|v| v.world_cell).chain(fixtures).chain(ground));
     }
 }
 
@@ -46,7 +47,7 @@ impl GameWorld {
             removed.extend(self.fixture_cells(&f.uri, f.local_pos, f.rotation_deg));
         }
         let groups = support::SupportGroups::new(bp, &removed);
-        let mut cells: Vec<_> = groups.unsupported(&self.terrain, origin).collect();
+        let mut cells: Vec<_> = groups.unsupported(&self.terrain, origin, |_| false).collect();
         cells.sort_unstable_by_key(|p| (p.y, p.z, p.x));
         cells
     }
@@ -122,6 +123,10 @@ impl GameWorld {
     //放置、改图和直接开工共用一次校验与一次回执，失败时保留原设计。
     pub fn submit_blueprint(&mut self, owner: u8, replace: Option<u32>, bp: &CompiledBlueprint,
         origin: IVec3, mode: BlueprintMode) -> Result<u32, &'static str> {
+        if let BlueprintMode::Remodel { revision, auto_queue } = mode {
+            let id = replace.ok_or(lang::tr("sim.blueprint_site.i_didn_t_find_my"))?;
+            return self.remodel_building(owner, id, revision, bp, origin, auto_queue);
+        }
         if matches!(mode, BlueprintMode::Instant) && owner != 0 && !self.mp_settings.game_speed_anarchy {
             return Err(lang::tr("sim.blueprint_site.owner_did_allow_client_use"));
         }
@@ -153,6 +158,7 @@ impl GameWorld {
             BlueprintMode::Plan => self.rev_world_state = self.rev_world_state.wrapping_add(1),
             BlueprintMode::Start { auto_queue } => self.begin_construction(index, auto_queue),
             BlueprintMode::Instant => { self.dev_instant_finish_building(id); }
+            BlueprintMode::Remodel { .. } => unreachable!(),
         }
         Ok(id)
     }
@@ -164,8 +170,8 @@ impl GameWorld {
             self.buildings[idx].reserve_clearing_cells(&self.resources);
             return;
         }
-        let mut space = excavation_cells(site.voxels.iter().map(|v| (v.world_cell, v.kind)));
-        for f in &site.fixtures {
+        let mut space = excavation_cells(site.voxels.iter().filter(|v| !v.placed).map(|v| (v.world_cell, v.kind)));
+        for f in site.fixtures.iter().filter(|f| !f.placed) {
             let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
             space.extend(self.fixture_cells(&f.uri, f.cell, angle));
         }

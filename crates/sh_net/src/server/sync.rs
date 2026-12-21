@@ -41,7 +41,7 @@ impl Pending {
 
 //已收到相同增量的客机共用一个比较基准，只有部分连接停发时才分开。
 pub(super) struct DomainGroup {
-    pub(super) peers: u8,
+    pub(super) peers: PlayerSet,
     snapshot: WorldDomainSnapshot,
     revision: u64,
     dirty: bool,
@@ -50,21 +50,21 @@ pub(super) struct DomainGroup {
 impl DomainGroup {
     //新玩家使用自己的入房时刻作为起点。
     pub(super) fn new(pid: PlayerId, snapshot: WorldDomainSnapshot) -> Self {
-        Self { peers: 1 << pid, snapshot, revision: 0, dirty: true }
+        Self { peers: PlayerSet::single(pid), snapshot, revision: 0, dirty: true }
     }
 }
 
 impl HostNetworkServer {
     //一次确认覆盖前面的全部可靠状态。未确认窗口已满时不再向 TCP 追加过时数据。
     pub(super) fn sync_frame(&mut self, world: &mut GameWorld) {
-        let mut ready = 0;
+        let mut ready = PlayerSet::default();
         let mut expired = Vec::new();
         for (&pid, peer) in &self.peers {
             if peer.frames.front().is_some_and(|(_, sent)| sent.elapsed() >= Duration::from_secs(90)) {
                 log::warn!("联机玩家 {pid} 超过 90 秒未确认画面，连接已关闭");
                 expired.push(pid);
             } else if peer.frames.len() < peer.pending.window {
-                ready |= 1 << pid;
+                ready.insert(pid);
             }
         }
         for pid in expired { self.disconnect_peer(world, pid); }
@@ -82,19 +82,19 @@ impl HostNetworkServer {
     }
 
     //同一轮水位变化只传最终结果。正常连接共用压缩包，停发连接只合并改过的格子。
-    fn sync_terrain(&mut self, world: &mut GameWorld, ready: u8) {
+    fn sync_terrain(&mut self, world: &mut GameWorld, ready: PlayerSet) {
         let mut changed = std::mem::take(&mut world.pending_net_voxel_diffs);
         changed.sort_by_key(|(p, _)| (p.y, p.z, p.x));
         changed.reverse();
         changed.dedup_by_key(|(p, _)| *p);
-        let mut shared = 0;
+        let mut shared = PlayerSet::default();
         let mut catch_up = Vec::new();
         for (&pid, peer) in &mut self.peers {
             let cells = &mut peer.pending.cells;
-            if ready & (1 << pid) == 0 {
+            if !ready.contains(pid) {
                 cells.extend(changed.iter().copied());
             } else if cells.is_empty() {
-                shared |= 1 << pid;
+                shared.insert(pid);
             } else {
                 cells.extend(changed.iter().copied());
                 let mut merged: Vec<_> = cells.drain().collect();
@@ -102,18 +102,18 @@ impl HostNetworkServer {
                 catch_up.push((pid, merged));
             }
         }
-        if shared != 0 && !changed.is_empty() {
+        if !shared.is_empty() && !changed.is_empty() {
             self.send_shared(world, shared, terrain_packet(world, &changed));
         }
         for (pid, cells) in catch_up {
-            self.send_shared(world, 1 << pid, terrain_packet(world, &cells));
+            self.send_shared(world, PlayerSet::single(pid), terrain_packet(world, &cells));
         }
         changed.clear();
         world.pending_net_voxel_diffs = changed;
     }
 
     //延迟单独随画面更新，姓名、营地、库存和在线状态发生变化时才发送玩家资料。
-    fn sync_summary(&mut self, world: &mut GameWorld, ready: u8) {
+    fn sync_summary(&mut self, world: &mut GameWorld, ready: PlayerSet) {
         for (old, player) in self.last_players.iter_mut().zip(&world.players) { old.rtt_ms = player.rtt_ms; }
         let players_changed = self.last_players != world.players;
         if players_changed { self.last_players.clone_from(&world.players); }
@@ -129,27 +129,27 @@ impl HostNetworkServer {
             1 << ((self.server_tick as usize / 5) % ROSTER_PARTS)
         } else { 0 };
         let towns = std::mem::take(&mut self.town_dirty) || roster != 0;
-        let mut summaries = 0;
-        let mut batches = [0u8; 1 << ROSTER_PARTS];
+        let mut summaries = PlayerSet::default();
+        let mut batches = [PlayerSet::default(); 1 << ROSTER_PARTS];
         for (&pid, peer) in &mut self.peers {
             let p = &mut peer.pending;
             p.players |= players_changed;
             p.towns |= towns;
             p.roster |= roster;
-            if ready & (1 << pid) == 0 { continue; }
-            if std::mem::take(&mut p.players) { summaries |= 1 << pid; }
+            if !ready.contains(pid) { continue; }
+            if std::mem::take(&mut p.players) { summaries.insert(pid); }
             if p.towns {
-                batches[std::mem::take(&mut p.roster) as usize] |= 1 << pid;
+                batches[std::mem::take(&mut p.roster) as usize].insert(pid);
             }
         }
-        if summaries != 0 { self.send_shared(world, summaries, ServerPacket::Players(world.players.clone())); }
+        if !summaries.is_empty() { self.send_shared(world, summaries, ServerPacket::Players(world.players.clone())); }
         for (parts, recipients) in batches.into_iter().enumerate() {
-            if recipients != 0 { self.sync_towns(world, recipients, parts as u8); }
+            if !recipients.is_empty() { self.sync_towns(world, recipients, parts as u8); }
         }
     }
 
     //公共包不携带日志，个人和本城的内容单独随可靠变更发送。
-    fn sync_towns(&mut self, world: &mut GameWorld, recipients: u8, roster: u8) {
+    fn sync_towns(&mut self, world: &mut GameWorld, recipients: PlayerSet, roster: u8) {
         let towns = world.players.iter().map(|p| {
             let i = p.player_id as usize;
             let town = &mut world.towns[i];
@@ -169,20 +169,20 @@ impl HostNetworkServer {
     }
 
     //落后者追赶时从它最后收到的列表直接比对当前世界，包含交换删除和期间新增的条目。
-    fn sync_domains(&mut self, world: &mut GameWorld, ready: u8, terrain_changed: bool) {
+    fn sync_domains(&mut self, world: &mut GameWorld, ready: PlayerSet, terrain_changed: bool) {
         let force = self.server_tick % 20 == 0 || terrain_changed || self.domains.len() > 1
-            || self.peers.iter().any(|(&pid, p)| ready & (1 << pid) != 0 && p.inputs.after_map);
+            || self.peers.iter().any(|(&pid, p)| ready.contains(pid) && p.inputs.after_map);
         let mut aligned: Option<DomainGroup> = None;
         let mut packets = Vec::new();
         for i in (0..self.domains.len()).rev() {
             let group = &mut self.domains[i];
             group.dirty |= force || group.revision != world.rev_world_state;
-            let recipients = group.peers & ready;
-            if !group.dirty || recipients == 0 { continue; }
+            let recipients = group.peers.intersection(ready);
+            if !group.dirty || recipients.is_empty() { continue; }
             let mut current = if recipients == group.peers {
                 self.domains.swap_remove(i)
             } else {
-                group.peers &= !ready;
+                group.peers.exclude(ready);
                 DomainGroup { peers: recipients, snapshot: group.snapshot.change_baseline(), revision: group.revision, dirty: true }
             };
             if let Some(changes) = current.snapshot.take_changes(world) {
@@ -191,7 +191,7 @@ impl HostNetworkServer {
                 }));
             }
             if let Some(previous) = &mut aligned {
-                previous.peers |= recipients;
+                previous.peers.extend(recipients);
             } else {
                 current.revision = world.rev_world_state;
                 current.dirty = false;

@@ -48,7 +48,7 @@ pub(super) fn begin(world: &mut GameWorld, index: usize) {
     //施工工序已经结束，楼上的工人仍需沿刚才的通道下楼。
     let retreat = std::mem::take(&mut site.plan).retreat;
     site.plan.retreat = retreat;
-    let celebrate = site.plan_steps > rules.min_plan_nodes
+    let celebrate = site.remodels == 0 && site.plan_steps > rules.min_plan_nodes
         && world.sim_time - site.started_at > rules.min_game_hours * SIM_SECONDS_PER_HOUR;
     site.phase = ConstructionPhase::TeardownScaffolding;
     site.unveil = Some(Unveil { gathering: true, celebrate, elapsed: 0.0 });
@@ -63,7 +63,7 @@ pub(super) fn begin(world: &mut GameWorld, index: usize) {
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     //最后一段墙完工时，其他工人可能仍在赶往支架。
     super::cancel_site_jobs(world, site_id);
-    if world.town(owner).town_alert { return; }
+    if world.buildings[index].remodels != 0 || world.town(owner).town_alert { return; }
     let guests: Vec<_> = world.citizens.iter().enumerate().filter_map(|(i, c)| {
         let p = c.cell_pos();
         (c.owner == owner && c.working_for.is_none() && !c.is_incapacitated() && matches!(c.task, CitizenTask::Idle)
@@ -189,7 +189,7 @@ pub(super) fn advance(world: &mut GameWorld, index: usize) {
             state.elapsed = 0.0;
             if state.celebrate { world.events.push(SimEvent::BuildingCelebration { pos: site.center_world() }); }
             else { dismiss(world, id); }
-            recover_materials(world, index);
+            if world.buildings[index].remodels == 0 { recover_materials(world, index); }
         }
     } else {
         let interval = rules.support_interval();
@@ -200,7 +200,9 @@ pub(super) fn advance(world: &mut GameWorld, index: usize) {
             if cleared {
                 world.complete_building(index);
                 let site = &world.buildings[index];
-                world.events.push(SimEvent::BuildingCompleted { pos: site.center_world(), site_id: site.id, owner: site.owner });
+                if site.remodels == 0 {
+                    world.events.push(SimEvent::BuildingCompleted { pos: site.center_world(), site_id: site.id, owner: site.owner });
+                }
                 world.rev_world_state = world.rev_world_state.wrapping_add(1);
                 return;
             }

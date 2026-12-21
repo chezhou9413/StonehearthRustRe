@@ -26,7 +26,9 @@ pub fn draw(
     settings: &crate::settings::GameSettings,
 ) -> bool {
     use crate::settings::hotkeys::{CAMERA, Command};
+    use super::appeal::Layer;
     let mut walk = false;
+    let surveys = assets.vanilla.constants.heatmaps.is_some();
     let origin = Pos2::new(left, ctx.screen_rect().bottom() - (BUTTON + 5.0) * scale);
     let area = |id: &'static str, at| {
         Area::new(Id::new(id))
@@ -72,9 +74,13 @@ pub fn draw(
                 } else {
                     "heatmap_button_disabled"
                 },
-                lang::tr("client.terrain_vision.charm"),
+                lang::tr(match view.probe.layer {
+                    Layer::Appeal => "client.terrain_vision.charm",
+                    Layer::Ore => "ace_ore",
+                    Layer::Wilderness => "ace_wild",
+                }),
                 view.appeal_enabled,
-                lang::tr("client.terrain_vision.charm_view_see_attraction_surrounding"),
+                lang::tr(if surveys { "ace_map_tip" } else { "client.terrain_vision.charm_view_see_attraction_surrounding" }),
             ),
             ("rpg", lang::tr("client.walk.label"), false, walk_tip),
         ]
@@ -103,7 +109,14 @@ pub fn draw(
                     0 => view.cycle_buildings(),
                     1 => view.toggle_slice(height),
                     2 => view.toggle_underground(None),
-                    3 => view.appeal_enabled = !view.appeal_enabled,
+                    3 => match (view.appeal_enabled, surveys, view.probe.layer) {
+                        (true, true, Layer::Appeal) => view.probe.layer = Layer::Ore,
+                        (true, true, Layer::Ore) => view.probe.layer = Layer::Wilderness,
+                        _ => {
+                            view.appeal_enabled = !view.appeal_enabled;
+                            view.probe.layer = Layer::Appeal;
+                        }
+                    },
                     _ => walk = true,
                 }
             }

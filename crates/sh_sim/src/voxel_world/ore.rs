@@ -1,13 +1,13 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec2, IVec3};
-use sh_assets::vanilla::landmarks::Landmarks;
-use crate::GameWorld;
-use super::{FEATURE_BLOCK_SIZE, MAP_TILE, VanillaWorldBlueprint, VoxelMaterial, VoxelWorld, hash3d_u32, scenery::material};
+use sh_assets::{defs::ResourceCatalog, vanilla::landmarks::Landmarks};
+use crate::{EmbarkConfig, GameWorld};
+use super::{FEATURE_BLOCK_SIZE, MAP_TILE, VanillaWorldBlueprint, VoxelMaterial, hash3d_u32, scenery::material};
 use super::vanilla_gen::TILES_X;
 
 impl VoxelMaterial {
     //采矿结算和指针提示共用同一个矿种标识。
-    pub(crate) fn ore_key(self, catalog: &Landmarks) -> Option<&str> {
+    pub fn ore_key(self, catalog: &Landmarks) -> Option<&str> {
         Some(match self {
             Self::CopperVein => "copper_ore",
             Self::TinVein => "tin_ore",
@@ -146,16 +146,21 @@ fn collect_sites(bp: &VanillaWorldBlueprint, tile: IVec2, height: i32, sites: &m
     }
 }
 
-impl VoxelWorld {
+impl VanillaWorldBlueprint {
     //按大地图的绝对瓦片播种。相邻瓦片也能伸入当前落地区，换落点不会截断边界矿脉。
-    pub(crate) fn plan_ores(&mut self, offset: IVec2, bp: &VanillaWorldBlueprint, catalog: &Landmarks, height: i32) {
+    pub(crate) fn plan_ores(&self, cfg: &EmbarkConfig, resources: &ResourceCatalog) -> Vec<Option<Deposit>> {
+        let offset = crate::embark::landing_offset(cfg.landing_norm, self.width(), self.rows);
+        let data = resources.vanilla.as_ref().expect_text("sim.world.production_mineral_deposits_landmarks_requires");
+        let catalog = &data.landmarks;
+        let height = data.constants.construction.mine_cell_height;
+        let mut deposits = Vec::new();
         let mut pool = Vec::new();
         let mut total = 0.0;
         let mut reach = 0;
         for (index, spec) in catalog.ores.iter().enumerate() {
             if spec.weight == 0.0 || !spec.biomes.is_empty()
-                && !spec.biomes.iter().any(|b| b == &bp.biome_id || b == bp.biome.key()
-                    || b.strip_prefix("stonehearth:biome:") == Some(bp.biome.key())) { continue; }
+                && !spec.biomes.iter().any(|b| b == &self.biome_id || b == self.biome.key()
+                    || b.strip_prefix("stonehearth:biome:") == Some(self.biome.key())) { continue; }
             let Some(ore) = material(&spec.kind, catalog).filter(|m| m.is_solid() && *m != VoxelMaterial::Bedrock) else {
                 log::warn!("{}", lang::trf("sim.voxel_world.t_identify_mineral_deposits", &[format_args!("{}", spec.kind)]));
                 continue;
@@ -165,23 +170,23 @@ impl VoxelWorld {
             reach = reach.max((spec.length[1] as i32).max(12) + spec.radius).max(spec.lode[1] as i32 + 1);
             pool.push(Candidate { index, ore, size, cumulative: total });
         }
-        if pool.is_empty() || catalog.ore_density == 0.0 { return; }
+        if pool.is_empty() || catalog.ore_density == 0.0 { return deposits; }
 
-        let size = IVec2::new(self.size_x(), self.size_z());
+        let size = IVec2::splat(self.width() as i32);
         let pad = IVec2::splat(reach);
         //矿带可以从邻块延伸过来，但大地图以外没有矿床，不能重复使用边缘柱的岩层高度。
         let first = (offset - pad).div_euclid(IVec2::splat(TILE)).max(IVec2::ZERO);
         let last = (offset + size - IVec2::ONE + pad).div_euclid(IVec2::splat(TILE))
-            .min(IVec2::new(TILES_X as i32 - 1, bp.rows as i32 * STEP / TILE - 1));
+            .min(IVec2::new(TILES_X as i32 - 1, self.rows as i32 * STEP / TILE - 1));
         let mut sites = Vec::with_capacity((TILE / STEP * TILE / STEP * DEPTH) as usize);
         let mut occupied: Vec<(i32, IVec2, IVec2)> = Vec::new();
         for tz in first.y..=last.y {
             for tx in first.x..=last.x {
                 let tile = IVec2::new(tx, tz) * TILE;
-                collect_sites(bp, tile, height, &mut sites);
+                collect_sites(self, tile, height, &mut sites);
                 if sites.is_empty() { continue; }
                 occupied.clear();
-                let mut state = hash3d_u32(tx, 0, tz, bp.seed);
+                let mut state = hash3d_u32(tx, 0, tz, self.seed);
                 let expected = sites.len() as f64 * catalog.ore_density;
                 let attempts = expected as usize + usize::from(unit(&mut state) < expected.fract());
                 for _ in 0..attempts {
@@ -199,10 +204,10 @@ impl VoxelWorld {
                     //矿体在地图外但矿带可伸入时，从对应的边缘地貌格触发。
                     let start = (tile + lo * STEP - offset).div_euclid(IVec2::splat(STEP));
                     let end = size / STEP;
-                    self.deposits.push(Some(Deposit {
+                    deposits.push(Some(Deposit {
                         index: entry.index,
                         origin: IVec3::new(local.x, site.y, local.y),
-                        seed: hash3d_u32(site.x, site.y, site.z, bp.seed),
+                        seed: hash3d_u32(site.x, site.y, site.z, self.seed),
                         ore: entry.ore,
                         lo: start.clamp(IVec2::ZERO, end - IVec2::ONE),
                         hi: (start + entry.size).clamp(IVec2::ONE, end),
@@ -210,6 +215,7 @@ impl VoxelWorld {
                 }
             }
         }
+        deposits
     }
 }
 

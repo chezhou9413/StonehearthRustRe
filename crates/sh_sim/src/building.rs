@@ -103,11 +103,13 @@ pub struct SiteFixture {
     pub skip_until: f32,
 }
 
-// 世界中的一座建筑工地/已竣工建筑
+//工地和竣工建筑共用同一编号，改建时递增修订号。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ConstructionSite {
     pub owner: u8,
     pub id: u32,
+    #[serde(default)]
+    pub remodels: u32,
     pub name: String,
     pub origin: IVec3,
     pub size: IVec3,
@@ -163,7 +165,7 @@ impl ConstructionSite {
     //入房和保存始终保留全部几何数据。
     fn copy_site(&self, geometry: bool) -> Self {
         Self {
-            id: self.id, owner: self.owner, name: self.name.clone(), origin: self.origin, size: self.size,
+            id: self.id, owner: self.owner, remodels: self.remodels, name: self.name.clone(), origin: self.origin, size: self.size,
             sunk_floor: self.sunk_floor, design: if geometry { self.design.clone() } else { None }, phase: self.phase, started_at: self.started_at,
             demolition_time: self.demolition_time, plan_steps: self.plan_steps, unveil: self.unveil,
             voxels: if geometry { self.voxels.clone() } else { Vec::new() },
@@ -235,6 +237,7 @@ impl ConstructionSite {
         Self {
             id,
             owner: 0,
+            remodels: 0,
             name: bp.display_name.clone(),
             origin,
             size: bp.size,
@@ -575,7 +578,7 @@ impl PlacedFurniture {
     }
 
     //以家具锚点旋转局部体素，操作格和碰撞格共用朝向。
-    pub(crate) fn rotate_offset(&self, p: IVec3) -> IVec3 {
+    pub fn rotate_offset(&self, p: IVec3) -> IVec3 {
         let turns = (self.yaw / std::f32::consts::FRAC_PI_2).round() as i32;
         match turns.rem_euclid(4) {
             1 => IVec3::new(p.z, p.y, -p.x),

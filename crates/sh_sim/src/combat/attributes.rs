@@ -163,7 +163,7 @@ impl GameWorld {
             power + f32::from(c.buffs.fervor) * rule.fervor.damage
         } else { power };
         let attack = c.conditions(&self.resources).fold(power, |p, (def, _, n)| p * def.damage.powi(n as i32));
-        attack * self.campaigns.attack_mult() * c.buffs.exposure.map_or(1.0, |e| e.modifiers.attack)
+        attack * c.pavise(self).map_or(1.0, |p| p.damage) * self.campaigns.attack_mult() * c.buffs.exposure.map_or(1.0, |e| e.modifiers.attack)
     }
 
     //领到的装备替换同槽默认装备，双手装备占用的副手不提供护甲。
@@ -210,7 +210,7 @@ impl GameWorld {
                 .unwrap_or(rules.archery.bow))
         } else { None };
         let bonus = if launch.is_some() {
-            self.job_benefits(c).battle.range + c.weather_effects().map(|e| e.range).sum::<f32>()
+            self.job_benefits(c).battle.range + c.pavise(self).map_or(0.0, |p| p.range) + c.weather_effects().map(|e| e.range).sum::<f32>()
         } else { rules.battle.human_reach };
         AttackReach { base: (range + bonus).max(0.0), launch }
     }

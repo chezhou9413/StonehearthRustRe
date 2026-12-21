@@ -15,6 +15,15 @@ pub struct ZoneVisibility {
     pub trapping: bool,
 }
 
+//仅覆盖王国的日夜曲目，战斗、庆典和剧情有自己的选曲规则。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Soundtrack {
+    #[default]
+    Kingdom,
+    Candledark,
+    Frostfeast,
+}
+
 //三维场景独立选择像素数，界面和拾取始终使用窗口的物理尺寸。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
@@ -31,6 +40,10 @@ pub struct GraphicsSettings {
     pub light_shafts: bool,
     pub water_reflections: bool,
     pub planar_reflections: bool,
+    pub disable_weather_effect_rendering: bool,
+    pub enable_building_filter: bool,
+    pub terrain_slice_buildings: bool,
+    pub highlight_entire_vine_on_select: bool,
 }
 
 impl Default for GraphicsSettings {
@@ -41,7 +54,9 @@ impl Default for GraphicsSettings {
             shadows_enabled: true, high_res_shadows: false,
             ssao: true, bloom: true, smaa: true,
             enhanced_lighting: true, volumetric_fog: false, light_shafts: false,
-            water_reflections: false, planar_reflections: true,
+            water_reflections: false, planar_reflections: true, disable_weather_effect_rendering: false,
+            enable_building_filter: true,
+            terrain_slice_buildings: false, highlight_entire_vine_on_select: false,
         }
     }
 }
@@ -83,6 +98,7 @@ pub struct GameSettings {
     pub fullscreen: bool,
     pub show_perf_hud: bool,
     pub show_citizen_paths: bool,
+    pub fence_presets: Vec<Vec<String>>,
     pub zone_visibility: ZoneVisibility,
     pub hud_scale_percent: u16,
     // 游戏与镜头控制设置
@@ -92,6 +108,23 @@ pub struct GameSettings {
     pub default_colony_scale: usize,
     pub autosave_enabled: bool,
     pub auto_rescue: bool,
+    pub ace: sh_sim::quests::TownPreferences,
+    pub load_paused: bool,
+    pub show_farm_water_regions: bool,
+    pub show_connector_regions: bool,
+    pub show_job_toggle_button: bool,
+    pub show_component_info: bool,
+    pub show_selected_workshop_crafting: bool,
+    pub show_processing_meter: bool,
+    pub show_debugtools_on_load: bool,
+    pub ignore_building_template_fixture_quality: bool,
+    pub recipe_search: [bool; 3],
+    pub soundtrack_override: Soundtrack,
+    pub english_backup: bool,
+    pub building_grid_size: u8,
+    pub auto_save_unique_files: bool,
+    pub auto_save_max_files: u8,
+    pub auto_save_interval: u8,
     pub reduced_notifications: bool,
     //仅对之后确认开工的蓝图生效。
     pub building_auto_queue_crafters: bool,
@@ -123,6 +156,7 @@ impl Default for GameSettings {
             fullscreen: false,
             show_perf_hud: false,
             show_citizen_paths: false,
+            fence_presets: Vec::new(),
             zone_visibility: ZoneVisibility::default(),
             hud_scale_percent: 100,
             camera_pan_speed: 1.0,
@@ -131,6 +165,14 @@ impl Default for GameSettings {
             default_colony_scale: 5,
             autosave_enabled: true,
             auto_rescue: false,
+            ace: Default::default(),
+            show_farm_water_regions: true, show_connector_regions: true,
+            show_job_toggle_button: true, building_grid_size: 16,
+            show_component_info: true, show_selected_workshop_crafting: false,
+            show_processing_meter: true, show_debugtools_on_load: true,
+            ignore_building_template_fixture_quality: true, recipe_search: [true, false, false],
+            soundtrack_override: Soundtrack::Kingdom, english_backup: true,
+            load_paused: true, auto_save_unique_files: false, auto_save_max_files: 3, auto_save_interval: 5,
             reduced_notifications: false,
             building_auto_queue_crafters: true,
             building_grid: false,

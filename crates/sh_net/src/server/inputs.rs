@@ -60,10 +60,10 @@ impl Inputs {
 
 impl HostNetworkServer {
     //在地图增量之后发送对应回执，避免临时选区与正式区域之间出现一帧空白。
-    pub(super) fn confirm_inputs(&mut self, world: &mut GameWorld, map_sent: u8) {
+    pub(super) fn confirm_inputs(&mut self, world: &mut GameWorld, map_sent: sh_sim::PlayerSet) {
         let mut disconnected = Vec::new();
         for (&pid, peer) in &mut self.peers {
-            if peer.inputs.after_map && map_sent & (1 << pid) == 0 { continue; }
+            if peer.inputs.after_map && !map_sent.contains(pid) { continue; }
             if let Some(receipt) = peer.inputs.take(world, pid)
                 && peer.tx_out.send(ServerPacket::InputReceipt(receipt)).is_err() {
                 disconnected.push(pid);

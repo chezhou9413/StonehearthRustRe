@@ -56,7 +56,7 @@ impl RunningState {
                     self.pointer_gesture.owner = if self.pointer_in_world() { PointerOwner::Map } else { PointerOwner::Ui };
                 }
                 self.pointer_gesture.buttons.insert(button);
-                if self.pointer_gesture.owner == PointerOwner::Map && button == MouseButton::Left {
+                if self.pointer_gesture.owner == PointerOwner::Map && matches!(button, MouseButton::Left | MouseButton::Right) {
                     self.egui_ctx.memory_mut(|m| m.stop_text_input());
                 }
                 Some(self.pointer_gesture.owner)
@@ -119,6 +119,7 @@ impl RunningState {
         self.paint_cells.clear();
         self.last_paint_cell = None;
         self.draft_drag = None;
+        self.furniture_drag = None;
         if self.ui_state.draft_preview.take().is_some() {
             self.ui_state.active_draft.mesh_dirty = true;
         }
@@ -199,6 +200,7 @@ impl RunningState {
         {
             self.hover_hit = None;
             self.drag_current_xz = None;
+            self.furniture_drag = None;
             return;
         }
         let Some((origin, dir)) = self.cursor_ray() else {
@@ -233,6 +235,11 @@ impl RunningState {
         match (button, edge) {
             (MouseButton::Right, ElementState::Pressed) if in_world => {
                 self.clear_marquee();
+                if self.tool == ToolMode::PlaceFurniture || (self.tool == ToolMode::Select && self.ui_state.show_furniture_panel) {
+                    self.update_world_pointer();
+                    self.begin_furniture_drag(assets);
+                    return;
+                }
                 //按下时记住正在瞄准的敌人，松开时再区分点选和旋转镜头。
                 self.pointer_gesture.right_attack = if self.combat_selection().is_some() {
                     self.update_world_pointer();
@@ -242,6 +249,12 @@ impl RunningState {
                 self.right_drag_dist = 0.0;
             }
             (MouseButton::Right, ElementState::Released) => {
+                if self.furniture_drag.is_some() {
+                    self.update_world_pointer();
+                    self.update_furniture_drag(assets);
+                    self.finish_furniture_drag();
+                    return;
+                }
                 let was_down = std::mem::take(&mut self.right_dragging);
                 let click = self.right_drag_dist < self.drag_threshold();
                 if !was_down || !in_world || !click {
@@ -276,6 +289,7 @@ impl RunningState {
             (MouseButton::Middle, ElementState::Released) => self.middle_dragging = false,
             (MouseButton::Left, ElementState::Pressed)
                 if in_world
+                    && self.furniture_drag.is_none()
                     && !self.right_dragging
                     && !self.middle_dragging
                     && !held(&self.keys_down, Hold::Drag) =>

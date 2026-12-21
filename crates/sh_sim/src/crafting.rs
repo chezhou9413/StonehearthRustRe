@@ -310,7 +310,7 @@ impl ResolvedRecipe {
             if self.effort.is_none() { return input; }
             let rules = resources.workshop_rules();
             let mut rate = worker.mood_band(resources).work_speed_mult(resources);
-            rate *= world.mod_state.resident_effects(resources, worker).work_rate();
+            rate *= world.mod_state.resident_effects(resources, worker).work_rate() * worker.gear.bonuses.work;
             if worker.buffs.has(crate::buffs::BuffKind::Groggy) {
                 rate *= rules.settings.groggy_speed_multiplier;
             }

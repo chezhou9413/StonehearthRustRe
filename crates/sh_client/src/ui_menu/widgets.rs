@@ -18,10 +18,26 @@ pub(super) fn draw_speed_controls(
     actions: &mut UiActions,
     scale: f32,
     settings: &crate::settings::GameSettings,
+    phase_ms: [f32; 4],
 ) {
     let current = if world.paused { 0.0 } else { world.time_scale };
     let screen = ctx.screen_rect();
     let origin = screen.right_bottom() - Vec2::new(SPEED_WIDTH, 33.0) * scale;
+    if world.ace_enabled() && settings.show_processing_meter {
+        area("ace_processing_meter", origin - Vec2::new(0.0, 10.0) * scale).show(ctx, |ui| {
+            let (r, response) = ui.allocate_exact_size(Vec2::new(152.0, 9.0) * scale, Sense::hover());
+            ui.painter().rect_filled(r, 1.0, Color32::BLACK);
+            let span = phase_ms.iter().sum::<f32>().max(1000.0 / 60.0);
+            let mut x = r.left();
+            for (ms, color) in phase_ms.into_iter().zip([Color32::LIGHT_GREEN, Color32::LIGHT_BLUE, Color32::GOLD, Color32::LIGHT_RED]) {
+                let w = ms * r.width() / span;
+                ui.painter().rect_filled(Rect::from_min_size(egui::pos2(x, r.top() + 1.0), Vec2::new(w, r.height() - 2.0)), 0.0, color);
+                x += w;
+            }
+            response.on_hover_text(format!("{}\n{:.2} / {:.2} / {:.2} / {:.2} ms", lang::tr("ace_times"),
+                phase_ms[0], phase_ms[1], phase_ms[2], phase_ms[3]));
+        });
+    }
     area("game_speed", origin).show(ctx, |ui| {
         let (all, _) = ui.allocate_exact_size(Vec2::new(152.0, 31.0) * scale, Sense::hover());
         for (i, (speed, file, tip)) in [

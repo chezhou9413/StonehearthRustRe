@@ -64,7 +64,7 @@ impl PlacedFurniture {
     }
 
     //一台齿轮箱可以同时在几个方向接出短轴，末端与根部共享同一传动网。
-    pub(crate) fn mechanical_cells(&self, resources: &ResourceCatalog) -> impl Iterator<Item = IVec3> {
+    pub fn mechanical_cells(&self, resources: &ResourceCatalog) -> impl Iterator<Item = IVec3> {
         let axle = (self.extensions != [0; 6]).then(|| self.extension_rule(resources)).flatten()
             .filter(|r| r.kind == ExtensionKind::Axle);
         std::iter::once(self.cell).chain(axle.into_iter().flat_map(move |rule| {

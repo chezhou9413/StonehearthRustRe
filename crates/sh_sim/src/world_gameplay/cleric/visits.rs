@@ -13,7 +13,6 @@ use crate::{AnimState, Citizen, CitizenTask, GameWorld, JobId, PartyOrder};
 pub(super) struct CareArea {
     pub(super) range: f32,
     pub(super) zone: Option<(Vec3, f32)>,
-    pub(super) travel: bool,
 }
 
 impl CareArea {
@@ -69,11 +68,8 @@ impl GameWorld {
         let c = &self.citizens[i];
         if c.carrying.is_some() || c.carrying_reserve.is_some() || !c.backpack.is_empty()
             || c.conversation.is_some() || c.buffs.has(BuffKind::Lightning) { return false; }
-        //进攻行军时跟紧队伍，抵达战斗站位后仍可就地施法。
-        if matches!(self.current_order(c).0, PartyOrder::Attack(_) | PartyOrder::Siege { .. })
-            && (!c.path.is_empty() || !matches!(c.task, CitizenTask::Fight { target: Some(_), .. })) {
-            return false;
-        }
+        //强制移动优先于战地治疗，进攻和巡逻途中则先照顾伤员。
+        if matches!(self.current_order(c).0, PartyOrder::Move(_)) { return false; }
         let available = match c.task {
             CitizenTask::Idle | CitizenTask::PatrolDuty { .. }
             | CitizenTask::AdmireFire { .. } | CitizenTask::HaulPickup { .. } => true,
@@ -85,7 +81,7 @@ impl GameWorld {
             && JobCapabilities::for_citizen(self, c).heal
     }
 
-    //强制行军不接诊，攻移和巡逻途中只原地施法。个人命令沿用小队的优先级规则。
+    //施法位置受驻防和警戒边界约束，其他命令可以绕开障碍寻找施法点。
     fn care_area(&self, c: &Citizen, rules: HealingRules) -> Option<CareArea> {
         let order = self.current_order(c).0;
         if matches!(order, PartyOrder::Move(_)) { return None; }
@@ -96,7 +92,7 @@ impl GameWorld {
                 self.town(c.owner).safety.center(c).map(|center| (center, rules.safety_radius)),
             _ => None,
         };
-        Some(CareArea { range, zone, travel: matches!(order, PartyOrder::None | PartyOrder::Defend(_)) })
+        Some(CareArea { range, zone })
     }
 
     //先排除轻伤和等待救援者，再扣除防区外距离。近处按伤势排序，远处按路程折算。
@@ -124,7 +120,7 @@ impl GameWorld {
             let better = best.is_none_or(|(previous, _)| rank < previous);
             if !keep && !better { continue; }
             let blocked = c.cleric.blocked.iter().any(|&(id, cell, _)| id == p.id && cell == p.cell_pos());
-            if (!area.travel || blocked) && !area.can_cast(&self.terrain, c.pos, p.pos) { continue; }
+            if blocked && !area.can_cast(&self.terrain, c.pos, p.pos) { continue; }
             if keep { current = Some((score, j)); }
             if better { best = Some((rank, j)); }
         }
@@ -206,7 +202,7 @@ impl GameWorld {
             crate::scheduler::interrupt_citizen_task(self, i, false);
             return true;
         };
-        //起手后锁定伤员，光环回血改变选人评分时不打断。生效时仍检查伤势、距离和视线。
+        //射程和视线只在起手时检查。施法过程中伤员移动仍命中原目标，不对倒地或已离场者结算。
         if casting && c.anim_time < spell.active { return true; }
         let Some(j) = self.citizens.iter().position(|p| p.id == patient_id)
             .filter(|&j| if casting { self.can_receive_spell(&self.citizens[j]) }
@@ -215,11 +211,13 @@ impl GameWorld {
             return true;
         };
         let p = &self.citizens[j];
+        if casting {
+            let finished = c.anim_time >= end;
+            self.heal_citizen(i, j);
+            if finished { self.finish_cleric_cast(i); }
+            return true;
+        }
         if !area.can_cast(&self.terrain, c.pos, p.pos) {
-            if !area.travel || casting {
-                crate::scheduler::interrupt_citizen_task(self, i, false);
-                return true;
-            }
             return self.approach_patient(i, j, area, budget);
         }
         let actual_cell = p.cell_pos();
@@ -227,19 +225,13 @@ impl GameWorld {
         let c = &mut self.citizens[i];
         c.path.clear();
         if delta.x != 0.0 || delta.z != 0.0 { c.yaw = delta.x.atan2(delta.z); }
-        if !casting {
-            if c.attack_recovery > 0.0 {
-                c.set_anim(c.combat_idle_anim(), false);
-                return true;
-            }
-            c.task = CitizenTask::ClericCare { patient_id, patient_cell: actual_cell, casting: true };
-            c.cleric.cooldown = spell.cooldown;
-            c.set_anim(AnimState::ClericCast, true);
+        if c.attack_recovery > 0.0 {
+            c.set_anim(c.combat_idle_anim(), false);
             return true;
         }
-        let finished = c.anim_time >= end;
-        self.heal_citizen(i, j);
-        if finished { self.finish_cleric_cast(i); }
+        c.task = CitizenTask::ClericCare { patient_id, patient_cell: actual_cell, casting: true };
+        c.cleric.cooldown = spell.cooldown;
+        c.set_anim(AnimState::ClericCast, true);
         true
     }
 

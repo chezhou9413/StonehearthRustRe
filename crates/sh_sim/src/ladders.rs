@@ -155,7 +155,12 @@ impl GameWorld {
             return Some(ladder.id);
         }
         let id = self.alloc_entity_id();
+        let mining_zone = if self.ace_enabled() {
+            self.mining_zones.iter().find(|zone| zone.owner == owner && !zone.paused
+                && base.cmpge(zone.min).all() && base.cmple(zone.max).all()).map(|zone| zone.id)
+        } else { None };
         self.standalone_ladders.push(StandaloneLadder {
+            mining_zone,
             id,
             owner,
             base,
@@ -167,6 +172,22 @@ impl GameWorld {
         });
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
         Some(id)
+    }
+
+    //完工时沿用逐节拆除指令。取消矿区或关闭选项时保留木梯。
+    pub(crate) fn finish_mining_ladders(&mut self) {
+        if self.standalone_ladders.is_empty() { return; }
+        let mut dismantle = Vec::new();
+        for ladder in &mut self.standalone_ladders {
+            let Some(id) = ladder.mining_zone else { continue };
+            let zone = self.mining_zones.iter().find(|zone| zone.id == id);
+            if zone.is_some_and(|zone| zone.remaining_count() != 0) { continue; }
+            ladder.mining_zone = None;
+            if zone.is_some() && !ladder.teardown && self.towns[ladder.owner as usize].preferences.auto_remove_mining_zone_ladders {
+                dismantle.push((ladder.owner, ladder.id));
+            }
+        }
+        for (owner, id) in dismantle { self.request_ladder_teardown(owner, id); }
     }
 
     //标记独立木梯进入工人逐节拆除状态（若尚无已建成梯节则直接取消蓝图）

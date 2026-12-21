@@ -213,7 +213,7 @@ pub fn draw_title_multiplayer_modal(
                         ui.add(egui::DragValue::new(&mut ui_state.mp_host_port).range(1024..=65535));
                         ui.add_space(14.0);
                         ui.label(RichText::new(t("ui.mp.max_players")).size(14.0).color(Color32::WHITE));
-                        ui.add(egui::Slider::new(&mut ui_state.mp_host_max_players, 2..=8));
+                        ui.add(egui::Slider::new(&mut ui_state.mp_host_max_players, 2..=sh_sim::MAX_MULTIPLAYER_PLAYERS));
                     });
                     ui.add_space(6.0);
                     ui.checkbox(&mut ui_state.mp_host_anarchy, t("ui.mp.speed_anarchy"));
@@ -347,7 +347,7 @@ pub fn draw_multiplayer_hud_badges(
 
     //房主和客机共用一行，避开开发者栏和时钟。
     let status_text = if let Some(port) = host_listening_port {
-        let online = world.players.iter().filter(|p| p.online).count();
+        let online = world.online_player_count();
         Some(lang::trf("ui.multiplayer.hosting_port_online_click_manage", &[format_args!("{port}"),
                 format_args!("{online}"),
                 format_args!("{}", world.mp_settings.max_players)]))
@@ -469,9 +469,10 @@ pub fn draw_original_multiplayer_menu(
             let p = ui.painter();
             p.text(Pos2::new(bar_r.left() + 336.0, bar_r.center().y), Align2::CENTER_CENTER,
                 world.game_mode.label(), FontId::proportional(16.0), Color32::from_rgb(255, 222, 148));
-            for (i, pl) in world.players.iter().enumerate() {
+            //顶栏最多放一排色标，完整名单可在下方滚动查看。
+            for (i, pl) in world.room_players().take(sh_sim::PLAYER_COLORS.len()).enumerate() {
                 let col = Color32::from_rgb(pl.color_rgb[0], pl.color_rgb[1], pl.color_rgb[2]);
-                let cx = bar_r.left() + 24.0 + i as f32 * 30.0;
+                let cx = bar_r.left() + 20.0 + i as f32 * 16.0;
                 p.circle_filled(Pos2::new(cx, bar_r.top() + 14.0), 6.0, col);
                 p.rect_filled(Rect::from_center_size(Pos2::new(cx, bar_r.top() + 30.0), Vec2::new(14.0, 14.0)), 3.0, col);
             }
@@ -488,12 +489,12 @@ pub fn draw_original_multiplayer_menu(
                 }
             }
 
-            // 中部玩家列表（#list downSection）
+            //可滚动的房间成员列表。
             let list_r = Rect::from_min_max(Pos2::new(win_r.left() + 18.0, bar_r.bottom() + 10.0), Pos2::new(win_r.right() - 18.0, win_r.bottom() - 94.0));
             paint_gui_well(ui.painter(), ctx, tex, assets, list_r);
             sh_clipped_child(ui, list_r.shrink(8.0), |ui| {
                 egui::ScrollArea::vertical().id_salt("mp_player_rows").show(ui, |ui| {
-                    for pl in &world.players {
+                    for pl in world.room_players() {
                         let sel = ui_state.mp_selected_player == Some(pl.player_id);
                         let row_r = ui.allocate_exact_size(Vec2::new(list_r.width() - 24.0, 56.0), Sense::click()).0;
                         let resp = ui.interact(row_r, ui.id().with(("mp_row", pl.player_id)), Sense::click());
@@ -547,14 +548,14 @@ pub fn draw_original_multiplayer_menu(
             });
 
             // 底部人数统计 + 工具栏（贸易 / 踢出 / 清除 / 接收流民 / 联机设置）
-            let online_cnt = world.players.iter().filter(|p| p.online).count();
+            let online_cnt = world.online_player_count();
             let info_y = list_r.bottom() + 14.0;
             paint_outlined_text(
                 ui.painter(),
                 Pos2::new(win_r.left() + 24.0, info_y),
                 Align2::LEFT_CENTER,
                 &lang::trf("ui.multiplayer.online_speed_control", &[format_args!("{online_cnt}"),
-                        format_args!("{}", world.mp_settings.max_players),
+                        format_args!("{}", world.mp_settings.player_limit_label()),
                         format_args!("{}", if world.mp_settings.game_speed_anarchy { lang::tr("ui.multiplayer.anyone_change_speed") } else { lang::tr("ui.multiplayer.host_controls_speed") })]),
                 FontId::proportional(13.0),
                 Color32::from_rgb(236, 226, 198),
@@ -643,7 +644,7 @@ pub fn draw_original_multiplayer_menu(
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.label(lang::tr("ui.multiplayer.player_limit"));
-                        dirty |= ui.add(egui::Slider::new(&mut cfg.max_players, 2..=8)).changed();
+                        dirty |= ui.add(egui::Slider::new(&mut cfg.max_players, 2..=sh_sim::MAX_MULTIPLAYER_PLAYERS)).changed();
                     });
                     ui.add_space(6.0);
                     dirty |= ui.checkbox(&mut cfg.game_speed_anarchy, lang::tr("ui.multiplayer.allow_all_players_change_speed")).changed();

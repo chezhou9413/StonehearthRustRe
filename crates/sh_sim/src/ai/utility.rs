@@ -43,6 +43,7 @@ pub fn active_task_band(task: &CitizenTask) -> f32 {
         CitizenTask::BuildWork { .. } | CitizenTask::LightFire(_)
         | CitizenTask::MineWork { .. }
         | CitizenTask::Harvest { .. }
+        | CitizenTask::ClearItem { .. }
         | CitizenTask::HaulPickup { .. }
         | CitizenTask::PickingUp { .. }
         | CitizenTask::HaulDeliver { .. }

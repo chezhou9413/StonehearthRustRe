@@ -77,6 +77,7 @@ pub(super) fn draw(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets: &As
         if !state.dev_god_mode { available.tip(ui, quality); }
     });
     if confirm || super::super::card_clicked(&resp, scrolled) {
+        ui.memory_mut(|m| m.stop_text_input());
         actions.clicked_ui = true;
         state.custom_build.close_drawer(BuildDrawer::Materials);
         if expanded {

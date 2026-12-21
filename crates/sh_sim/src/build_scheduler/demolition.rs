@@ -74,6 +74,7 @@ impl ConstructionSite {
 enum Removal {
     Immediate,
     Layer,
+    Remodel(HashSet<IVec3>),
     OpenExit { feet: i32, protected: HashSet<IVec3> },
 }
 
@@ -197,6 +198,17 @@ fn dismantle(world: &mut GameWorld, index: usize, mode: Removal) {
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
 }
 
+impl GameWorld {
+    //局部拆墙沿用逐层拆除的返料、落物和水流处理，保留所有未动的物件。
+    pub(crate) fn remove_remodel_cells(&mut self, index: usize, cells: HashSet<IVec3>) {
+        if cells.is_empty() { return; }
+        let first_new = self.next_entity_id;
+        let mut stands = HashSet::new();
+        remove_structures(self, index, &Removal::Remodel(cells), &mut stands);
+        super::teardown::settle_drops(self, &stands, first_new);
+    }
+}
+
 //每个构件单独结算回收比例，拆前与拆后的可回收量之差就是本轮实际返料。
 struct Structure {
     min: IVec3,
@@ -243,6 +255,7 @@ fn remove_structures(world: &mut GameWorld, index: usize, mode: &Removal, stands
         let s = groups.get_mut(&v.structure).unwrap();
         match mode {
             Removal::Layer if s.min.y != layer => return true,
+            Removal::Remodel(cells) if !cells.contains(&v.world_cell) => return true,
             Removal::OpenExit { .. } if !mode.opens(v) => return true,
             _ => {}
         }

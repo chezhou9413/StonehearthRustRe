@@ -755,6 +755,7 @@ pub enum CitizenTask {
         node_id: u32,
         swing_timer: f32,
     },
+    ClearItem { item_id: u32, elapsed: f32 },
     FarmWork {
         plot_idx: usize,
         kind: FarmWorkKind,
@@ -914,7 +915,7 @@ impl CitizenTask {
             | Self::CollectTool(_) | Self::CollectGear(_) | Self::CraftHandling(_) | Self::CraftDelivery(_) | Self::CraftWork { .. }
             | Self::HaulPickup { .. } | Self::PickingUp { .. } | Self::HaulLoose { .. }
             | Self::HaulDeliver { .. } | Self::PuttingDown { .. }
-            | Self::Harvest { .. } | Self::MineWork { .. } | Self::FarmWork { .. } | Self::DropHarvest { .. }
+            | Self::Harvest { .. } | Self::ClearItem { .. } | Self::MineWork { .. } | Self::FarmWork { .. } | Self::DropHarvest { .. }
             | Self::BuildWork { .. } | Self::WorkSupply(_) | Self::Promoting { .. } | Self::Teleport { .. } | Self::Farewell { .. } | Self::DepartTown { .. })
     }
 
@@ -953,10 +954,11 @@ pub enum HeldTool {
     MasonHammer = 17,
     Pestle = 18,
     Mortar = 19,
+    Shovel = 20,
 }
 
 impl HeldTool {
-    pub const COUNT: usize = 20;
+    pub const COUNT: usize = 21;
 
     //职业动作只显示效果文件绑定的主手工具，摆弄物料的动作空手完成。
     pub fn for_crafter_job(job: JobId) -> Option<Self> {
@@ -993,7 +995,7 @@ pub struct Citizen {
     pub work_orders: WorkOrderFlags,
     //外援不改变居民归属，按受雇城镇保存个人勾选。
     pub working_for: Option<PlayerId>,
-    pub saved_work_orders: [Option<WorkOrderFlags>; crate::town::MAX_TOWNS],
+    pub saved_work_orders: Vec<Option<WorkOrderFlags>>,
     pub avoid_taming: bool,
     pub avoid_training: bool,
     //转职委任独立于眼下的动作，普通任务中断和读档都能继续领取。
@@ -1228,7 +1230,7 @@ impl Citizen {
 
     #[inline]
     pub fn speed_stat(&self) -> f32 {
-        77.0 + self.body as f32 * 3.0 + self.attributes.speed as f32 + self.gear.bonuses.speed
+        (77.0 + self.body as f32 * 3.0 + self.attributes.speed as f32 + self.gear.bonuses.speed) * self.gear.bonuses.movement
     }
 
     //先结算职业属性点，再应用特质、补剂和当前伤势。
@@ -1259,7 +1261,7 @@ impl Citizen {
         let tonic = if self.buffs.has(crate::buffs::BuffKind::CourageTonic) { resources.tonics().courage } else { 1.0 };
         let base = f32::from(self.condition_spirit(resources)) * 10.0 + self.attributes.courage as f32 + knight_bonus + self.gear.bonuses.courage_add;
         let courage = self.buffs.courage(base) * self.gear.bonuses.courage * self.luck_multiplier() * hero * tonic * effects.rates.courage;
-        let courage = self.condition_stat(resources, courage, |d| d.courage);
+        let courage = self.condition_stat(resources, courage, |d| d.courage) * self.pavise(world).map_or(1.0, |p| p.courage);
         self.buffs.guest_effects(resources).fold(courage, |v, (_, _, e)| match e {
             sh_assets::encounters::GuestEffectKind::Fright { courage_percent, .. } => v * f32::from(*courage_percent) / 100.0,
             _ => v,
@@ -1328,7 +1330,7 @@ impl Citizen {
         if self.golem.is_some() { return self.work_speed; }
         let resources = &world.resources;
         let modifiers = world.mod_state.resident_effects(resources, self);
-        (self.work_speed * self.mood_band(resources).work_speed_mult(resources)).clamp(0.6, 2.8) * modifiers.work_rate()
+        (self.work_speed * self.mood_band(resources).work_speed_mult(resources)).clamp(0.6, 2.8) * modifiers.work_rate() * self.gear.bonuses.work
     }
 
     //工匠的备料记在批次里，移动时只读行程上记录的负重，不必扫描工坊。
@@ -1615,6 +1617,9 @@ impl Citizen {
             CitizenTask::CollectGear(p) => format!("{}{}", if self.path.is_empty() { lang::tr("sim.entity.i_m_wearing") } else { lang::tr("sim.entity.go_collect_2") },
                 resources.get(p.kind).display_name),
             CitizenTask::Promoting { job, .. } => lang::trf("sim.entity.board", &[format_args!("{}", job.label())]),
+            CitizenTask::ClearItem { .. } => {
+                lang::tr(if self.path.is_empty() { "sim.entity.clearing_item" } else { "sim.entity.go_clear_item" }).to_owned()
+            }
             CitizenTask::Harvest { .. } => {
                 if self.path.is_empty() {
                     lang::tr("sim.entity.resources_being_cut_down_collected").to_string()

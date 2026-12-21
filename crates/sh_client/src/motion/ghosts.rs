@@ -7,8 +7,9 @@ impl RenderMotion {
     //联机幽灵按真实时间追随足点。离开漫步就清除，重新落在远处时不穿过沿途房间。
     pub(crate) fn update_ghosts(&mut self, world: &GameWorld, dt: f32) {
         let t = 1.0 - (-14.0 * dt).exp();
+        self.ghosts.resize_with(world.towns.len(), || None);
         for (id, slot) in self.ghosts.iter_mut().enumerate() {
-            let Some(walk) = world.walkers[id].filter(|_| id != world.viewer as usize) else {
+            let Some(walk) = world.walkers.get(&(id as u8)).filter(|_| id != world.viewer as usize) else {
                 *slot = None;
                 continue;
             };
@@ -24,6 +25,12 @@ impl RenderMotion {
             pose.pos += step;
             let turn = walk.yaw - pose.yaw;
             pose.yaw += turn.sin().atan2(turn.cos()) * t;
+            if walk.mount.is_some_and(|m| m.ridden) {
+                pose.anim_state = AnimState::SitChair;
+                pose.anim_blend = 1.0;
+                pose.anim_time += dt;
+                continue;
+            }
             //攀爬动作只随实际升降推进，停在梯中时保持抓梯姿势。
             if walk.climbing {
                 let descending = if step.y.abs() > dt * 0.05 {
@@ -49,7 +56,7 @@ impl RenderMotion {
     //模型和名牌使用同一份平滑姿态与玩家身份。
     pub(crate) fn ghosts<'a>(&'a self, world: &'a GameWorld) -> impl Iterator<Item = (&'a ConnectedPlayer, &'a Pose)> {
         world.players.iter().filter(|p| p.online).filter_map(|player| {
-            self.ghosts[player.player_id as usize].as_ref().map(|pose| (player, pose))
+            self.ghosts.get(player.player_id as usize)?.as_ref().map(|pose| (player, pose))
         })
     }
 }

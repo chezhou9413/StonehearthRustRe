@@ -87,8 +87,8 @@ impl GameWorld {
                 b.kind = BulletinKind::Quest;
                 b.title.clone_from(&q.title);
                 b.message.clone_from(&q.description);
-                b.handled_by = 0;
-                b.shown_to = 0;
+                b.handled_by = Default::default();
+                b.shown_to = Default::default();
             }
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
             false

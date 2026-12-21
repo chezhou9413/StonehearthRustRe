@@ -86,7 +86,8 @@ impl ColonyLiveSnapshot {
                 }
             }
             match c.task {
-                CitizenTask::Harvest { .. } | CitizenTask::MineWork { .. } | CitizenTask::TrapPatrol { .. } => {
+                CitizenTask::Harvest { .. } | CitizenTask::ClearItem { .. }
+                | CitizenTask::MineWork { .. } | CitizenTask::TrapPatrol { .. } => {
                     s.active_harvest += 1
                 }
                 CitizenTask::AnimalWork(_) | CitizenTask::TendPasture { .. } | CitizenTask::Planter(_) | CitizenTask::Activity(_) | CitizenTask::Alter(_) | CitizenTask::Fertilize(_)

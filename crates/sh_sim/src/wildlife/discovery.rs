@@ -1,8 +1,9 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
+use std::collections::HashSet;
 use glam::{IVec2, IVec3};
 use serde::{Deserialize, Serialize};
 use crate::GameWorld;
-use crate::voxel_world::{FEATURE_BLOCK_SIZE, scenery::{Scenery, Site}};
+use crate::voxel_world::{FEATURE_BLOCK_SIZE, ore::Deposit, scenery::{Scenery, Site}};
 
 const STEP: i32 = FEATURE_BLOCK_SIZE as i32;
 const BITS: usize = u128::BITS as usize;
@@ -33,6 +34,25 @@ fn masks(lo: usize, hi: usize) -> impl Iterator<Item = (usize, u128)> {
 }
 
 impl super::Wildlife {
+    //没有岩层标记的存档按探索记录辨认矿床布局。落营会移除矿床，编号可以有空缺。
+    pub(crate) fn matches_ore_plan(&self, deposits: &[Option<Deposit>], known: &[u32]) -> bool {
+        let mut pending = vec![false; deposits.len()];
+        let mut unexplored = HashSet::new();
+        for scene in self.pending.iter().flatten() {
+            let Scenario::Ore(id) = *scene else { continue };
+            let Some(Some(d)) = deposits.get(id as usize) else { return false };
+            if std::mem::replace(&mut pending[id as usize], true) { return false; }
+            for z in d.lo.y..d.hi.y {
+                for x in d.lo.x..d.hi.x { unexplored.insert((x, z)); }
+            }
+        }
+        if known.iter().any(|&id| pending.get(id as usize) != Some(&false)) { return false; }
+        //同一格的场景会一起触发，已发现或落营移除的矿床至少有一格不再覆盖待发现矿床。
+        deposits.iter().zip(pending).all(|(d, waiting)| waiting || d.as_ref().is_some_and(|d| {
+            (d.lo.y..d.hi.y).any(|z| (d.lo.x..d.hi.x).any(|x| !unexplored.contains(&(x, z))))
+        }))
+    }
+
     //存档只复制还在等待发现的内容，展开后的地貌格索引留在运行中的世界。
     pub(crate) fn snapshot(&self) -> Self {
         Self {

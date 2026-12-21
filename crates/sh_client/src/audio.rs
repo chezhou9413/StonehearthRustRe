@@ -70,6 +70,7 @@ fn choose_index(count: usize) -> usize {
 //界面反馈与一次性事件音效。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SfxKind {
+    Mount(u8, u8),
     Combat(crate::combat_sound::CombatSound),
     UiClick,
     UiHover,
@@ -508,6 +509,7 @@ pub struct AudioEngine {
     thread: Option<JoinHandle<()>>,
     frames_written: Arc<AtomicU64>,
     current_bgm: Option<BgmTrack>,
+    soundtrack: crate::settings::Soundtrack,
     current_ambient: Option<(String, bool)>,
     pending_bgm: Option<music::PendingPlaylist>,
     pending_ambient: Option<music::PendingPlaylist>,
@@ -769,6 +771,15 @@ impl AudioEngine {
                 clips.insert(kind, variants);
             }
         }
+        for b in &assets.resources.biomes {
+            if let Some(m) = &b.mount {
+                for (i, path) in m.sounds.iter().enumerate() {
+                    if let Some(bytes) = read_clip(assets,&mut media,path) {
+                        clips.insert(SfxKind::Mount(b.kind.slot,i as u8),vec![bytes]);
+                    }
+                }
+            }
+        }
         let mut sound_constants = assets.registry.load_merged_json(&assets.vfs, "stonehearth:data:sound_constants")
             .unwrap_or_else(|err| {
                 log::error!("{}", lang::trf("client.audio.could_load_original_sound_configuration", &[format_args!("{err}")]));
@@ -789,6 +800,7 @@ impl AudioEngine {
             thread: None,
             frames_written,
             current_bgm: None,
+            soundtrack: settings.soundtrack_override,
             current_ambient: None,
             pending_bgm: None,
             pending_ambient: None,
@@ -840,6 +852,7 @@ impl AudioEngine {
 
     //把音量与静音设置一次同步到混音线程。
     pub fn apply_settings(&mut self, settings: &GameSettings) {
+        self.soundtrack = settings.soundtrack_override;
         self.muted = settings.muted;
         self.master_volume = settings.master_volume.clamp(0.0, 1.0);
         self.music_volume = settings.music_volume.clamp(0.0, 1.0);
@@ -883,6 +896,11 @@ impl AudioEngine {
     pub fn play_ui(&mut self, kind: SfxKind) {
         let cooldown = if matches!(kind, SfxKind::BuildPaint | SfxKind::BuildDrag) { 0.0 } else { 0.04 };
         self.play_internal(kind, 0.72, cooldown, None, Scope::Ui);
+    }
+
+    //骑手近耳声随漫步时间推进，风声以短包络重叠衔接。
+    pub(crate) fn play_mount(&mut self, biome: u8, cue: u8, volume: f32) {
+        self.play_internal(SfxKind::Mount(biome,cue),volume,if cue == 2 { 0.72 } else { 0.25 },None,Scope::World);
     }
 
     //将单次模拟事件分发到界面或场景声道。

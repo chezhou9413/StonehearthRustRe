@@ -119,7 +119,39 @@ impl GameWorld {
         let requests = &mut self.towns[c.owner as usize].medic_requests;
         if !requests.contains(&c.id) {
             requests.push(c.id);
-            self.request_medics(c.owner);
+            let owner = c.owner;
+            self.request_medics(owner);
+            if self.ace_enabled() && self.town(owner).preferences.auto_queue_medicine {
+                self.order_medicine(i, owner);
+            }
+        }
+    }
+
+    //登记新患者时查一次库存和在制药品，不让同一批候诊者反复下单。
+    fn order_medicine(&mut self, i: usize, owner: u8) {
+        let job = crate::JobId::Herbalist;
+        let (members, level) = self.job_staff_stats(owner, job);
+        if members == 0 || self.workshops[job.index()].paused(owner) { return; }
+        let patient = &self.citizens[i];
+        let downed = patient.is_incapacitated();
+        if !downed && patient.hp >= patient.max_hp { return; }
+        let stock = self.physical_stock(owner);
+        let mut best = None;
+        for recipe in self.workshop_recipes(owner, job) {
+            if recipe.min_level > level { continue; }
+            for &(kind, _) in &recipe.produces {
+                let Some(med) = self.resources.get(kind).meta.consumable_heal.as_ref() else { continue };
+                if med.required_level > level || med.effect(1, downed, 1.0) <= 0.0 { continue; }
+                if stock[kind.0 as usize] > 0 || self.workshops[job.index()].visible_orders(owner)
+                    .any(|o| !o.paused && o.recipe_id == recipe.id) { return; }
+                if best.as_ref().is_none_or(|(min, _)| recipe.min_level < *min) {
+                    best = Some((recipe.min_level, recipe.id.clone()));
+                }
+            }
+        }
+        if let Some((_, recipe)) = best
+            && let Err(reason) = self.queue_with_supplies(owner, job, recipe, crate::CraftOrderMode::Make(1)) {
+            log::warn!("自动安排药品失败 {reason}");
         }
     }
 
@@ -187,10 +219,10 @@ fn needs_treatment(world: &GameWorld, p: &Citizen) -> bool {
             && matches!(p.task, CitizenTask::Sleep { in_bed: true, approach: Some(_), .. })))
 }
 
-//定期救援仅处理倒地且已送上床的患者，普通就医由本城空闲医护人员接诊。
-pub(super) fn urgent_patients(world: &GameWorld) -> Vec<(usize, u32)> {
+//主动派工与空闲接诊共用候诊顺序，普通卧床伤员也能召回正在做杂活的医护人员。
+pub(super) fn bedside_patients(world: &GameWorld) -> Vec<(usize, u32)> {
     world.towns.iter().filter(|t| !t.town_alert && !t.medic_requests.is_empty() && world.medic_capacity(t.owner) > 0)
-        .flat_map(|t| triage::waiting(world, t.owner, true)).collect()
+        .flat_map(|t| triage::waiting(world, t.owner)).collect()
 }
 
 //选好药品并确认两段通路后才中断原工作，避免缺药时反复丢下正在制作的药物。
@@ -237,7 +269,7 @@ pub(crate) fn try_dispatch_medic(world: &mut GameWorld, i: usize) -> bool {
     let c = &world.citizens[i];
     if world.medic_slots(c) == 0 { return false; }
     let mut medicines = Medicines::default();
-    triage::waiting(world, c.owner, false).into_iter()
+    triage::waiting(world, c.owner).into_iter()
         .any(|(j, bed)| i != j && fetch_medicine(world, i, j, Some(bed), &mut medicines))
 }
 

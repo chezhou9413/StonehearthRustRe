@@ -28,6 +28,7 @@ pub struct LocaleInfo {
 // 统一多语言词典仓库（支持核心资产 + 外部 Mod/.smod + 用户 locales/ 三层覆盖与热切换）
 struct I18nStore {
     active_code: String,
+    english_backup: bool,
     locales: BTreeMap<String, LocaleBundle>,
 }
 
@@ -50,6 +51,7 @@ fn store() -> &'static RwLock<I18nStore> {
     GLOBAL_I18N.get_or_init(|| {
         RwLock::new(I18nStore {
             active_code: "zh-CN".to_string(),
+            english_backup: true,
             locales: BTreeMap::new(),
         })
     })
@@ -77,7 +79,7 @@ pub fn bootstrap(root: &Path, code: &str) {
     let mut locales = BTreeMap::new();
     load_locales_from_dir(&root.join("assets/base/locales"), None, &mut locales);
     load_locales_from_dir(&root.join("locales"), None, &mut locales);
-    *store().write().unwrap() = I18nStore { active_code: code.to_owned(), locales };
+    *store().write().unwrap() = I18nStore { active_code: code.to_owned(), english_backup: true, locales };
 }
 
 //只读取生效的资源包并应用 overrides/mixintos，项目语言与用户词典保留独立覆盖顺序。
@@ -116,9 +118,14 @@ pub(crate) fn prepare(
         locales.keys().next().cloned().unwrap_or_else(|| "zh-CN".to_string())
     };
 
-    let next = I18nStore { active_code: chosen, locales };
+    let next = I18nStore { active_code: chosen, english_backup: store().read().unwrap().english_backup, locales };
     let previous = std::mem::replace(&mut *store().write().unwrap(), next);
     Ok(LocaleUpdate(Some(previous)))
+}
+
+//控制未翻译词条是否继续查找英文词典。
+pub fn set_english_backup(enabled: bool) {
+    store().write().unwrap().english_backup = enabled;
 }
 
 //切换到已经加载的语言。
@@ -163,7 +170,7 @@ impl I18nStore {
         let get = |key: &str| {
             let lookup = |code: &str| self.locales.get(code)?.entries.get(key);
             lookup(&self.active_code)
-                .or_else(|| if self.active_code == "en" { None } else { lookup("en") })
+                .or_else(|| if self.english_backup && self.active_code != "en" { lookup("en") } else { None })
                 .or_else(|| if include_chinese { lookup("zh-CN") } else { None })
         };
         let mut entry = get(key)?;

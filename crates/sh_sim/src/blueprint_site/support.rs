@@ -58,12 +58,13 @@ impl SupportGroups {
     }
 
     //只用现场仍会保留的地形及永久建筑作支点，接地后跳过整块其余体素。
-    pub fn unsupported(&self, terrain: &VoxelWorld, origin: IVec3) -> impl Iterator<Item = IVec3> + '_ {
+    pub fn unsupported(&self, terrain: &VoxelWorld, origin: IVec3, excluded: impl Fn(IVec3) -> bool)
+        -> impl Iterator<Item = IVec3> + '_ {
         let mut supported = vec![false; self.0.len()];
         let mut stack = Vec::new();
         for (i, group) in self.0.iter().enumerate() {
             if supported[i] || !group.cells.iter().any(|&(p, kind, ground)|
-                fixed_support(terrain, origin + p, kind, ground)) { continue; }
+                fixed_support(terrain, origin + p, kind, ground, &excluded)) { continue; }
             supported[i] = true;
             stack.push(i);
             while let Some(j) = stack.pop() {

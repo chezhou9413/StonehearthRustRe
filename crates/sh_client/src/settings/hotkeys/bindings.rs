@@ -76,6 +76,7 @@ pub(crate) const WALKING: &[Binding] = &[
     ("walk:use", "ui.settings.keys.use", "E", Interact),
     ("walk:ask", "ui.settings.keys.ask", "Q", Ask),
     ("walk:pat", "ui.settings.keys.pat", "F", Pat),
+    ("walk:ride_view", "client.walk.ride_view", "V", RideView),
 ];
 
 //设置、冲突检测和配置补全共用这份顺序。

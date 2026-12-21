@@ -1,13 +1,15 @@
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use sh_sim::VoxelWorld;
 
-// 视锥体 6 平面（Gribb-Hartmann 提取法，用于 Chunk 与实体的高速裁剪）
+//视锥体的六个平面用来裁剪区块和实体。
 #[derive(Debug, Clone, Copy)]
 pub struct Frustum {
     planes: [Vec4; 6],
+    mirror: Option<f32>,
 }
 
 impl Frustum {
+    //从视图投影矩阵取出朝向视锥内部的单位平面。
     pub fn from_view_proj(vp: Mat4) -> Self {
         let r0 = vp.row(0);
         let r1 = vp.row(1);
@@ -19,7 +21,7 @@ impl Frustum {
             r3 - r0, // 右
             r3 + r1, // 下
             r3 - r1, // 上
-            r2,      // 近 (wgpu NDC z in [0, 1])
+            r2,      //近平面，深度范围为零到一
             r3 - r2, // 远
         ];
         for p in &mut planes {
@@ -28,12 +30,25 @@ impl Frustum {
                 *p /= len;
             }
         }
-        Self { planes }
+        Self { planes, mirror: None }
     }
 
-    // 判定轴对齐包围盒是否与视锥相交或在视锥内
+    //场景和倒影共用绘制列表。主画面外的岸边物体也要保留到镜像裁剪。
+    pub fn with_mirror(mut self, height: f32) -> Self {
+        self.mirror = (height >= 0.0).then_some(height);
+        self
+    }
+
+    //只在原包围盒被剔除时检查水面以上的镜像。
     #[inline]
     pub fn intersects_aabb(&self, min: Vec3, max: Vec3) -> bool {
+        self.test_box(min, max) || self.mirror.is_some_and(|h| max.y > h &&
+            self.test_box(min.with_y(2.0 * h - max.y), max.with_y(2.0 * h - min.y.max(h))))
+    }
+
+    //按各平面法线选择最远角点。
+    #[inline]
+    fn test_box(&self, min: Vec3, max: Vec3) -> bool {
         for p in &self.planes {
             let px = if p.x >= 0.0 { max.x } else { min.x };
             let py = if p.y >= 0.0 { max.y } else { min.y };
@@ -45,15 +60,22 @@ impl Frustum {
         true
     }
 
-    //对每个平面取最靠外的角，六面都通过就能整体接收分块。
+    //只有整个分块在主视锥内时才跳过逐个实体检查。
     #[inline]
     pub fn contains_aabb(&self, min: Vec3, max: Vec3) -> bool {
-        self.intersects_aabb(max, min)
+        self.test_box(max, min)
     }
 
-    //判定球体是否与视锥相交。
+    //物体或其水中倒影可见时保留实例。
     #[inline]
     pub fn intersects_sphere(&self, center: Vec3, radius: f32) -> bool {
+        self.test_sphere(center, radius) || self.mirror.is_some_and(|h| center.y + radius > h &&
+            self.test_sphere(center.with_y(2.0 * h - center.y), radius))
+    }
+
+    //球体完全落到任一裁剪平面背后时剔除。
+    #[inline]
+    fn test_sphere(&self, center: Vec3, radius: f32) -> bool {
         for p in &self.planes {
             if p.x * center.x + p.y * center.y + p.z * center.z + p.w < -radius {
                 return false;
@@ -77,6 +99,7 @@ pub struct OrbitCamera {
     pub target: Vec3,
     pub yaw: f32,
     pub pitch: f32,
+    pub roll: f32,
     pub distance: f32,
     pub fov_y: f32,
     pub aspect: f32,
@@ -89,6 +112,7 @@ pub struct OrbitCamera {
     desired_yaw: f32,
     desired_pitch: f32,
     desired_distance: f32,
+    flight_focus: Option<Vec3>,
     move_velocity: Vec3,
     yaw_velocity: f32,
     observed_world: bool,
@@ -105,6 +129,7 @@ impl OrbitCamera {
             target: camp_center,
             yaw,
             pitch,
+            roll: 0.0,
             distance,
             fov_y: 45.0_f32.to_radians(),
             aspect: aspect.max(0.1),
@@ -117,6 +142,7 @@ impl OrbitCamera {
             desired_yaw: yaw,
             desired_pitch: pitch,
             desired_distance: distance,
+            flight_focus: None,
             move_velocity: Vec3::ZERO,
             yaw_velocity: 0.0,
             observed_world: false,
@@ -143,10 +169,25 @@ impl OrbitCamera {
 
     //从面板定位目标时保留玩家当前的朝向和缩放。
     pub fn focus_on(&mut self, pos: Vec3) {
+        self.flight_focus = None;
         self.transition = None;
         self.desired_target = pos;
         self.move_velocity = Vec3::ZERO;
         self.yaw_velocity = 0.0;
+    }
+
+    //退出骑乘后俯看离鞍空域，平移离开时恢复地面跟随。
+    pub fn watch_flight(&mut self, pos: Vec3, yaw: f32) {
+        let focus = pos + Vec3::Y * 11.0;
+        self.focus_on(focus);
+        self.flight_focus = Some(focus);
+        self.target = focus;
+        self.yaw = yaw;
+        self.desired_yaw = yaw;
+        self.pitch = 0.53;
+        self.desired_pitch = self.pitch;
+        self.distance = 68.0;
+        self.desired_distance = self.distance;
     }
 
     //按压测场景的范围直接切入全景，重测时清除上次的定位动画。
@@ -298,7 +339,10 @@ impl OrbitCamera {
         self.desired_target.x = self.desired_target.x.clamp(margin, max_x);
         self.desired_target.z = self.desired_target.z.clamp(margin, max_z);
 
-        if !keep_focus_height {
+        if self.flight_focus.is_some_and(|p| p.distance_squared(self.desired_target) > 18.0 * 18.0 || slice.is_some()) {
+            self.flight_focus = None;
+        }
+        if !keep_focus_height && self.flight_focus.is_none() {
             //切层隐藏的山体和水面均不参与抬高镜头。
             let ceiling = slice.unwrap_or(terrain.size_y() - 1);
             let avg_h = sample_smooth_terrain_height(terrain, self.desired_target.x, self.desired_target.z, ceiling);
@@ -329,7 +373,8 @@ impl OrbitCamera {
     }
 
     pub fn view_matrix(&self) -> Mat4 {
-        Mat4::look_at_rh(self.eye_position(), self.target, Vec3::Y)
+        let view = Mat4::look_at_rh(self.eye_position(), self.target, Vec3::Y);
+        if self.roll == 0.0 { view } else { Mat4::from_rotation_z(-self.roll) * view }
     }
 
     pub fn proj_matrix(&self) -> Mat4 {

@@ -88,7 +88,7 @@ impl GameWorld {
         if let Some(stall) = stall { self.prepare_stall(visit, key, stall); }
         self.arrive_shopkeeper(owner, visit, def, stall);
         if let Some(hours) = close_in {
-            let announce = match self.market_preferences(owner).notice {
+            let announce = match self.town(owner).preferences.merchant_notifications {
                 super::MarketNotice::All => true,
                 super::MarketNotice::Exclusive => resources.encounters.market.as_ref()
                     .and_then(|m| m.merchants.get(key)).is_some_and(|m| m.category.is_none()),
@@ -98,7 +98,7 @@ impl GameWorld {
             trader.market = true;
             trader.remaining_hours = hours;
             if let Some(b) = self.bulletins.iter_mut().find(|b| b.kind == crate::BulletinKind::Shop && b.ref_id == Some(visit)) {
-                if !announce { b.shown_to |= 1 << owner; }
+                if !announce { b.shown_to.insert(owner); }
                 b.message = lang::trf("sim.shop.fair_s_here_plantation_approximation", &[format_args!("{}", trader.items.len()), format_args!("{hours:.1}")]);
             }
             if !self.town(owner).caravans.market.announced {

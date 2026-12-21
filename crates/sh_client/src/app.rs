@@ -9,6 +9,7 @@ mod draft_remove;
 mod draft_stroke;
 mod expedition;
 mod placement;
+mod placement_drag;
 mod placement_hint;
 mod restock;
 mod cursors;
@@ -187,6 +188,7 @@ struct RunningState {
     remote_client: Option<RemoteClientSession>,
     save_slots: Vec<SaveSlotMeta>,
     last_autosave_day: u32,
+    save_elapsed: f32,
     save_job: Option<saves::PendingSave>,
     //开房后选人、物资和选址共用这份名册，标题页和试玩使用各自的配置。
     host_embark: Option<EmbarkConfig>,
@@ -195,6 +197,7 @@ struct RunningState {
     removal_preview: Option<draft_remove::RemovalPreview>,
     pending_blueprint: Option<blueprints::Pending>,
     pending_placements: VecDeque<placement::Pending>,
+    furniture_drag: Option<placement_drag::Gesture>,
 }
 
 impl GameApp {
@@ -227,7 +230,7 @@ impl GameApp {
         let ui_textures = UiTextures::load(&egui_ctx, &assets)?;
         let game_cursors = cursors::GameCursors::load(event_loop, &assets)?;
 
-        let egui_winit = egui_winit::State::new(
+        let mut egui_winit = egui_winit::State::new(
             egui_ctx.clone(),
             egui::ViewportId::ROOT,
             &window,
@@ -235,8 +238,11 @@ impl GameApp {
             None,
             Some(renderer.device.limits().max_texture_dimension_2d as usize),
         );
+        //窗口在加载画面期间就可能获得焦点，工单拖动从首帧起就需要真实状态。
+        egui_winit.egui_input_mut().focused = window.has_focus();
 
         art.draw(&egui_ctx, renderer.ui_surface(), &window, 97, lang::tr("client.app.when_loading_sound_mod_running"));
+        sh_assets::i18n::set_english_backup(!world.ace_enabled() || settings.english_backup);
         let audio = AudioEngine::new(&assets, &settings);
         let scripts = ModRuntime::load(&assets);
         let size = window.inner_size();
@@ -313,6 +319,7 @@ impl GameApp {
             remote_client: None,
             save_slots,
             last_autosave_day,
+            save_elapsed: 0.0,
             save_job: None,
             host_embark: None,
             brush_cache,
@@ -320,6 +327,7 @@ impl GameApp {
             removal_preview: None,
             pending_blueprint: None,
             pending_placements: VecDeque::new(),
+            furniture_drag: None,
         });
         log::info!(target: "mods", "{}", lang::tr("client.app.interface_resources_place"));
         Ok(())
@@ -384,6 +392,10 @@ impl ApplicationHandler for GameApp {
             state.modifiers = ModifiersState::empty();
             state.pointer_gesture = Default::default();
             state.last_cursor = None;
+            //后台可能暂停绘制，切回后不能继续提交切出前的拖动。
+            if let Some(page) = state.ui_state.workshop_pages.get_mut(&state.ui_state.workshop_job) {
+                page.cancel_sorting();
+            }
         }
         if matches!(event, WindowEvent::RedrawRequested) && state.background_tick() {
             return;
@@ -392,6 +404,9 @@ impl ApplicationHandler for GameApp {
         if state.mod_job.is_some() {
             match event {
                 WindowEvent::RedrawRequested => loading::reload(state, assets),
+                WindowEvent::Focused(_) => {
+                    let _ = state.egui_winit.on_window_event(&state.window, &event);
+                }
                 WindowEvent::CloseRequested if state.screen == ScreenState::InGame => {
                     state.ui_state.quit_request.get_or_insert(crate::ui_settings::QuitTarget::Desktop);
                 }
@@ -412,7 +427,7 @@ impl ApplicationHandler for GameApp {
                 return;
             }
             if key.state.is_pressed() && !is_synthetic
-                && state.system_shortcut(code, key.repeat) {
+                && state.system_shortcut(code, key.repeat, assets) {
                 return;
             }
         }
@@ -452,7 +467,7 @@ impl ApplicationHandler for GameApp {
                     if event.state == ElementState::Released {
                         state.keys_down.remove(&code);
                     } else if !is_synthetic && !event.repeat {
-                        state.press_game_key(code, egui_resp.consumed, assets);
+                        state.press_game_key(code, egui_resp.consumed);
                     }
                 }
             }
@@ -650,6 +665,8 @@ fn begin_async_debug_loading(
 // 将用户设置实时应用到音频、Vulkan 渲染器、窗口全屏状态与镜头灵敏度
 fn apply_live_settings(state: &mut RunningState) {
     sh_assets::i18n::set_language(&state.settings.language);
+    sh_assets::i18n::set_english_backup(!state.world.ace_enabled() || state.settings.english_backup);
+    state.ui_state.dev_toolbar_hidden = false;
     state.audio.apply_settings(&state.settings);
     state.renderer.apply_graphics(state.settings.graphics);
     state.camera.pan_speed_mult = state.settings.camera_pan_speed;
@@ -667,6 +684,7 @@ fn apply_live_settings(state: &mut RunningState) {
 fn begin_stored_placement(state: &mut RunningState, kind: sh_sim::ResourceId, source: StockSelection) {
     let def = state.world.resources.get(kind);
     if def.meta.furniture.is_none() { return; }
+    state.egui_ctx.memory_mut(|m| m.stop_text_input());
     state.ui_state.selected_furniture_uri = Some(def.uri.clone());
     state.ui_state.selected_furniture_source = Some(source);
     state.ui_state.placement_notice = None;
@@ -776,8 +794,9 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
             let resource_cell = if matches!(state.tool, ToolMode::Harvest | ToolMode::ClearItem | ToolMode::Cancel) {
                 match pick_world_target(state, assets, ray_o, ray_d, state.hover_hit) {
                     Some(SelectedTarget::HarvestNode(id)) => state.world.harvest_node(id).map(|node| node.cell - IVec3::Y),
-                    Some(SelectedTarget::DroppedItem(id)) if state.tool == ToolMode::ClearItem =>
-                        state.world.dropped_items.iter().find(|d| d.id == id && d.stored_slot.is_some()).map(|d| d.cell - IVec3::Y),
+                    Some(SelectedTarget::DroppedItem(id)) if matches!(state.tool, ToolMode::ClearItem | ToolMode::Cancel) =>
+                        state.world.dropped_items.iter().find(|d| d.id == id && (d.stored_slot.is_some() || d.clear_requested_by.is_some()))
+                            .map(|d| d.cell - IVec3::Y),
                     _ => None,
                 }
             } else {
@@ -882,7 +901,7 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
                 placement::show_error(state, problem);
                 return;
             }
-            placement::submit(state, target.cell, target.yaw);
+            placement::submit(state, target);
         }
         ToolMode::Place => {
             if let Some(hit) = state.hover_hit {
@@ -1021,14 +1040,16 @@ fn finish_left_drag(state: &mut RunningState, assets: &AssetDatabase) {
             );
         }
         ToolMode::ClearItem => {
-            dispatch_player_command(
-                state,
-                PlayerCommand::ClearItemsRect {
-                    a: a.to_array(),
-                    b: b.to_array(),
-                    floor_y: area.min.y + 1,
-                },
-            );
+            let floor_y = area.min.y + 1;
+            let targets = state.world.clear_targets(state.world.viewer, a, b, floor_y);
+            if targets.is_empty() {
+                state.audio.play_ui(SfxKind::UiCancel);
+            } else {
+                state.ui_state.build_confirmation = Some(crate::ui_build_designer::BuildConfirmation::ClearItems {
+                    a: a.to_array(), b: b.to_array(), floor_y, targets,
+                });
+            }
+            return;
         }
         ToolMode::Stockpile => {
             dispatch_player_command(
@@ -1098,6 +1119,7 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
         &state.motion,
         &state.world,
         state.world.weather_events.rainbow,
+        state.settings.graphics.disable_weather_effect_rendering && state.world.ace_enabled(),
         state.world.is_dark_for_lamps(),
         &state.camera,
     );
@@ -1452,8 +1474,12 @@ fn tick_and_render(
         state.audio.reset_world_audio();
         state.world = payload.world;
         state.world.town_mut(0).auto_rescue = state.settings.auto_rescue;
+        state.world.apply_town_preferences(0, state.settings.ace);
         state.renderer.scene = Default::default();
         state.last_autosave_day = state.world.calendar.total_day();
+        state.save_elapsed = 0.0;
+        if restored && state.world.ace_enabled() { state.world.paused = state.settings.load_paused; }
+        state.ui_state.dev_toolbar_hidden = state.settings.dev_mode && state.world.ace_enabled() && !state.settings.show_debugtools_on_load;
         state.motion = Default::default();
         state.renderer.mining_cut = Default::default();
         state.renderer.building_cut = Default::default();
@@ -1530,6 +1556,7 @@ fn tick_and_render(
     }
     if state.screen == ScreenState::InGame && state.walk.is_none() {
         state.update_world_pointer();
+        if state.furniture_drag.is_some() { state.update_furniture_drag(assets); }
         state.preview_drag(assets);
     }
     let report_modal_open = state.stress_bench.phase == StressBenchPhase::ReportOpen;
@@ -1541,7 +1568,8 @@ fn tick_and_render(
             host.display_name = host_name.to_owned();
         }
         state.world.mp_settings.server_port = state.ui_state.mp_host_port;
-        state.world.mp_settings.max_players = state.ui_state.mp_host_max_players.clamp(2, 8);
+        state.world.mp_settings.dedicated = false;
+        state.world.mp_settings.max_players = state.ui_state.mp_host_max_players.clamp(2, sh_sim::MAX_MULTIPLAYER_PLAYERS);
         state.world.mp_settings.game_speed_anarchy = state.ui_state.mp_host_anarchy;
         match HostNetworkServer::bind(state.ui_state.mp_host_port) {
             Ok(srv) => {
@@ -1616,6 +1644,9 @@ fn tick_and_render(
         state.audio.reset_world_audio();
         state.world = synced_world;
         dispatch_player_command(state, PlayerCommand::SetAutoRescue { enabled: state.settings.auto_rescue });
+        if state.world.ace_enabled() {
+            dispatch_player_command(state, PlayerCommand::SetTownPreferences { preferences: state.settings.ace });
+        }
         state.ui_state.active_shop_trader_id = None;
         state.ui_state.shop = Default::default();
         state.renderer.scene = Default::default();
@@ -1652,7 +1683,7 @@ fn tick_and_render(
     if state.remote_client.as_ref().is_some_and(|r| r.state == sh_sim::ConnectionState::Disconnected) {
         state.world.walkers = Default::default();
     }
-    state.world.walkers[state.world.viewer as usize] = local_walk;
+    state.world.set_walker(state.world.viewer, local_walk);
     //客机打开菜单时房主仍在推进世界，只有本地模拟停下和读档等待才冻结场景声。
     let local_game = state.screen == ScreenState::InGame && !is_remote_client;
     let mut sim_ms = 0.0;
@@ -1680,15 +1711,30 @@ fn tick_and_render(
         present_world_events(state, assets);
         state.scripts.update_toasts(raw_dt);
 
-        //完成本帧的模组结算后，再采集每日存档快照。
+        //ACE 使用实际游玩分钟数，暂停和菜单时不推进自动存档计时。
         let cur_day = state.world.calendar.total_day();
-        if state.settings.autosave_enabled
-            && cur_day > state.last_autosave_day
+        let ace = state.world.ace_enabled();
+        if !state.world.paused && state.settings.autosave_enabled { state.save_elapsed += raw_dt; }
+        let due = if ace { state.save_elapsed >= f32::from(state.settings.auto_save_interval.clamp(1, 30)) * 60.0 }
+            else { cur_day > state.last_autosave_day };
+        if state.settings.autosave_enabled && due
             && state.stress_bench.phase == StressBenchPhase::Inactive
             && state.save_job.is_none()
         {
             state.last_autosave_day = cur_day;
-            saves::start(state, format!("autosave_v{}", sh_sim::SAVE_FORMAT_VERSION), true);
+            state.save_elapsed = 0.0;
+            let mut slot = format!("autosave_v{}", sh_sim::SAVE_FORMAT_VERSION);
+            if ace && state.settings.auto_save_unique_files {
+                //跨启动优先选空槽，再覆盖最早一次自动存档，不清理玩家手动存档。
+                let oldest = (1..=state.settings.auto_save_max_files.clamp(1, 30)).map(|i| format!("{slot}_{i}"))
+                    .filter_map(|name| match state.save_slots.iter().find(|s| s.slot_id == name) {
+                        None => Some((0, name)),
+                        Some(s) if s.is_autosave => Some((s.saved_unix_secs, name)),
+                        _ => None,
+                    }).min();
+                if let Some((_, name)) = oldest { slot = name; }
+            }
+            saves::start(state, slot, true);
         }
 
         if state.stress_bench.record_frame(
@@ -1716,9 +1762,11 @@ fn tick_and_render(
     //保留房主结算、事件和自动存档，窗口恢复前不取显示帧或消耗界面贴图增量。
     if state.background_tick() { return false; }
     state.motion.update_ghosts(&state.world, raw_dt);
+    state.motion.update_patrols(&state.world, raw_dt);
     //模拟或客机快照更新后重新取景，准星、提示和描边都跟随本帧实际绘制的位置。
     if let Some(walk) = &mut state.walk {
-        walk.refresh_target(&state.world, &state.camera, &state.motion, &state.renderer.scene.doors);
+        walk.refresh_target(&state.world, &state.camera, &state.motion, &state.renderer.scene.doors,
+            &state.models, state.egui_ctx.input(|i| i.time as f32));
     }
     if let Some(zone) = state.world.mining_zones.first() {
         state.ui_state.vision.note_mining_zone(zone.min.y,state.world.terrain.size_y());
@@ -1797,6 +1845,10 @@ fn tick_and_render(
     let ui_start = Instant::now();
     let mut full_output = state.egui_ctx.run(raw_input, |ctx| {
         if state.screen == ScreenState::InGame {
+            if state.settings.show_citizen_paths {
+                crate::map_marks::draw_citizen_paths(ctx, &state.world, &state.camera,
+                    &state.renderer.mining_cut, state.selected);
+            }
             walk::draw_names(ctx, &state.world, &state.camera, &state.motion, &state.renderer.mining_cut);
         }
         if let Some(walk) = &state.walk {
@@ -1900,6 +1952,8 @@ fn tick_and_render(
         let _ = state.egui_winit.on_window_event(&state.window, &movement);
     }
     let cursor_icon = full_output.platform_output.cursor_icon;
+    //搜索框先绘制、物品卡后选中时，不把已失焦的输入法请求再传给窗口。
+    if !state.egui_ctx.wants_keyboard_input() { full_output.platform_output.ime = None; }
     state
         .egui_winit
         .handle_platform_output(&state.window, std::mem::take(&mut full_output.platform_output));
@@ -1986,6 +2040,10 @@ fn tick_and_render(
         || ui_actions.connect_remote_server.is_some() {
         apply_live_settings(state);
         state.settings.save(&state.project_root);
+        if state.screen == ScreenState::InGame && state.world.ace_enabled()
+            && state.world.town(local_player_id).preferences != state.settings.ace {
+            dispatch_player_command(state, PlayerCommand::SetTownPreferences { preferences: state.settings.ace });
+        }
         if state.screen == ScreenState::InGame && state.world.town(local_player_id).auto_rescue != state.settings.auto_rescue {
             dispatch_player_command(state, PlayerCommand::SetAutoRescue { enabled: state.settings.auto_rescue });
         }
@@ -2503,11 +2561,13 @@ fn tick_and_render(
     }
     let mesh_start = Instant::now();
     let cuts = if state.mining_view() { state.world.mining_zones.as_slice() } else { &[] };
+    state.renderer.building_cut.whole_buildings = state.world.ace_enabled() && !state.settings.graphics.terrain_slice_buildings
+        && matches!(state.ui_state.vision.mode, crate::terrain_vision::TerrainMode::Slice(_));
     state.renderer.mining_cut.update(&mut state.world.terrain, cuts,state.ui_state.vision.mode);
     state.renderer.sync_dirty_chunks(&mut state.world, assets);
-    state.renderer.sync_dirty_buildings(&mut state.world,state.ui_state.vision.building,state.camera.eye_position());
     let editing = state.ui_state.editing_draft(state.tool, state.selected) && state.screen == ScreenState::InGame;
     state.renderer.edited_site = state.ui_state.site_edit.as_ref().filter(|_| editing).map(|edit| edit.id);
+    state.renderer.sync_dirty_buildings(&mut state.world,state.ui_state.vision.building,state.camera.eye_position());
     if editing {
         let showing = state.ui_state.draft_preview.as_mut().unwrap_or(&mut state.ui_state.active_draft);
         state.renderer.sync_draft_mesh(showing);
@@ -2524,7 +2584,7 @@ fn tick_and_render(
     state.hovered_order = hovered;
     //准星只控制描边，不把目标传给俯视模式的指令、属性面板和地图标记。
     let selection = if let Some(walk) = &state.walk {
-        crate::renderer::EntitySelection { hovered: walk.highlight(), selected: None }
+        crate::renderer::EntitySelection { hovered: walk.highlight(state.world.viewer), selected: None }
     } else {
         crate::renderer::EntitySelection { hovered,
             selected: if state.screen == ScreenState::InGame { state.selected } else { None } }
@@ -2593,6 +2653,11 @@ fn tick_and_render(
 
 //客机先显示本次输入，实际操作由房主统一结算。
 fn dispatch_player_command(state: &mut RunningState, cmd: PlayerCommand) {
+    if let PlayerCommand::SetMarketPreference { choice: sh_sim::shop::MarketChoice::Notice(notice) } = &cmd
+        && state.world.ace_enabled() {
+        state.settings.ace.merchant_notifications = *notice;
+        state.settings.save(&state.project_root);
+    }
     if let PlayerCommand::BuildingControl { site_id, op: op @ (2 | 3) } = cmd {
         restock::submit(state, site_id, op);
         return;

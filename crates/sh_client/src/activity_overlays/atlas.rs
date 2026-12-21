@@ -7,13 +7,13 @@ use super::{IMAGES, Notice};
 
 //普通指令保留单人原色，联机使用同一前景和发令玩家的底色。
 pub(super) fn order_layer(image: u32, owner: Option<u8>) -> u32 {
-    image * (PLAYER_COLORS.len() as u32 + 1) + owner.map_or(0, |id| 1 + u32::from(id))
+    image * (PLAYER_COLORS.len() as u32 + 1) + owner.map_or(0, |id| 1 + u32::from(id) % PLAYER_COLORS.len() as u32)
 }
 
 //工地警示自带底色，紧接在普通指令图层之后。
 pub(super) fn layer(kind: Notice, owner: u8) -> u32 {
     let group = match kind { Notice::Material => 0, Notice::Blocked => 1 };
-    order_layer(IMAGES.len() as u32, None) + (group * PLAYER_COLORS.len() + usize::from(owner)) as u32
+    order_layer(IMAGES.len() as u32, None) + (group * PLAYER_COLORS.len() + usize::from(owner) % PLAYER_COLORS.len()) as u32
 }
 
 //图集与普通界面共用资源覆盖，解码失败时指出原始路径。

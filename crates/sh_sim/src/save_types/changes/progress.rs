@@ -74,7 +74,8 @@ pub(super) struct SiteProgress {
 impl SiteProgress {
     //跳过只存在于模拟端的施工计划、估值缓存和渲染脏标记。
     pub(super) fn collect(index: usize, old: &mut ConstructionSite, site: &ConstructionSite, out: &mut Vec<Self>) -> bool {
-        if old.id != site.id || old.owner != site.owner || old.phase != site.phase || old.name != site.name {
+        if old.id != site.id || old.owner != site.owner || old.phase != site.phase || old.name != site.name
+            || old.remodels != site.remodels {
             return false;
         }
         if site.phase == ConstructionPhase::Completed { return true; }

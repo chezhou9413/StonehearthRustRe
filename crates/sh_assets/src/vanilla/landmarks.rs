@@ -69,6 +69,7 @@ pub struct Landmarks {
     pub flora: Vec<LandmarkFlora>,
     pub aquatic_roe: Vec<u16>,
     pub vines: BTreeMap<u16, VineFaces>,
+    pub stumps: BTreeMap<String, u16>,
     pub gathering: BTreeMap<String, u16>,
     pub foraging_spots: std::collections::BTreeSet<u16>,
     pub saplings: BTreeMap<crate::defs::ResourceId, u16>,
@@ -99,6 +100,7 @@ impl Landmarks {
         let mut out = Self {
             vfs: Arc::clone(vfs), terrain_tags: HashMap::new(), entities: BTreeMap::new(),
             aquatic_roe: Vec::new(), vines: BTreeMap::new(), gathering: BTreeMap::new(), foraging_spots: Default::default(),
+            stumps: BTreeMap::new(),
             local_colors: Default::default(), palettes: BTreeMap::new(), flora: Vec::new(), saplings: BTreeMap::new(), entries: Vec::new(),
             categories: ScenarioCategory::read(&doc["static"]["categories"])?,
             ores: Vec::new(), ore_density: density("ore")?,

@@ -146,6 +146,14 @@ pub(super) fn wait_for_ingredient(world: &mut GameWorld, i: usize, job: JobId, i
         super::return_supplies(world, job, id);
         if let Some(order) = world.workshops[job.index()].orders.iter_mut().find(|o| o.id == id) {
             order.ingredient_wait = Some(IngredientWait::Stuck);
+            let owner = order.owner;
+            let key = order.recipe_id.clone();
+            if world.town(owner).preferences.show_unreachable_ingredients_notification
+                && let Some(recipe) = world.workshop_recipe(owner, job, &key) {
+                let message = format!("{} · {}", world.citizens[i].name, recipe.name);
+                world.push_bulletin_for(owner, crate::BulletinKind::Info,
+                    sh_assets::i18n::tr("ace_no_ingredients").into(), message, None, Vec::new());
+            }
         }
     } else {
         let retry = (world.tick_count + FAILED_TARGET_COOLDOWN_TICKS).min(deadline);

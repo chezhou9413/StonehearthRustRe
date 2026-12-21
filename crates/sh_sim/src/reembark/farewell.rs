@@ -213,7 +213,8 @@ impl GameWorld {
 
     //每个营地独立推进集合、欢送和离场，警报期间不再召集居民。
     pub(crate) fn step_farewells(&mut self) {
-        for owner in 0..self.towns.len() as u8 {
+        for index in 0..self.towns.len() {
+            let owner = index as u8;
             let Some(mut party) = self.town_mut(owner).farewell.take() else { continue };
             if party.leaving {
                 self.finish_departures(owner, &mut party);

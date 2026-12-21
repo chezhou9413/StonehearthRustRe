@@ -2,18 +2,20 @@ use sh_assets::i18n::ExpectText as _;
 use crate::pathfinder::FastMap;
 use crate::resources::{DroppedItem, StockpileSlot};
 use crate::{GameWorld, ResourceId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 //散货按原数组顺序派发，堆场物资按区域和品种分组。预约、过期和失败冷却在派工时核对。
 #[derive(Default)]
 pub(crate) struct GroundCargo {
     pub(super) loose: BTreeSet<usize>,
+    pub(super) clearing: BTreeMap<u32, usize>,
     pub(super) stored: FastMap<(u32, ResourceId), BTreeSet<usize>>,
 }
 
 impl GroundCargo {
     //同一堆场的实物归属随区域变化，索引不保存城镇编号。
     pub(crate) fn add(&mut self, i: usize, item: &DroppedItem, slots: &[StockpileSlot]) {
+        if item.clear_requested_by.is_some() { self.clearing.insert(item.id, i); }
         if let Some(s) = item.stored_slot {
             self.stored.entry((slots[s].zone_id, item.kind)).or_default().insert(i);
         } else {
@@ -29,6 +31,7 @@ impl GroundCargo {
 
     //清掉最后一件货时也撤销整个品种的记录。
     fn remove(&mut self, i: usize, item: &DroppedItem, slots: &[StockpileSlot]) {
+        if item.clear_requested_by.is_some() { self.clearing.remove(&item.id); }
         if let Some(s) = item.stored_slot {
             let key = (slots[s].zone_id, item.kind);
             let entries = self.stored.get_mut(&key).expect_text("sim.hauling.stacked_cargo_should_registered");

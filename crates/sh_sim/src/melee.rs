@@ -62,7 +62,7 @@ impl HostileUnit {
             strike.damage = power * a.primary.damage;
             strike.remaining = a.contact;
             strike.area = a.area.map(|hit| AreaStrike {
-                damage: power * hit.damage, radius: a.radius.unwrap_or_else(|| self.range(data) + 2.0), limit: a.limit,
+                damage: power * hit.damage, radius: a.radius.unwrap_or_else(|| self.range(data) + data.constants.battle.melee_margin), limit: a.limit,
             });
             let end = attack.clip.as_ref().map(|clip| clip.end).or_else(|| {
                 let clip = data.constants.melee.clips.get(a.motion as usize)?;
@@ -156,7 +156,10 @@ impl GameWorld {
     //防御成功时不会进入这里。护甲抵消全部伤害仍算一次实际命中。
     pub(crate) fn hit_citizen(&mut self, ci: usize, attacker: u32, damage: f32, pierce: f32, kind: u32) {
         let armor = self.defense(&self.citizens[ci]) * (1.0 - pierce.min(1.0));
-        let net_dmg = self.damage_after_armor(damage, armor, None);
+        let shield = self.citizens[ci].pavise(self);
+        let extra_resistance = shield.map_or(0.0, |p| p.resistance);
+        let received = shield.map_or(1.0, |p| p.received);
+        let net_dmg = self.damage_after_armor(damage, armor, None) * received;
         let enemy = self.spatial.battle_hostiles.get(attacker)
             .filter(|&j| self.hostiles[j].hp > 0.0 && !self.hostile_at_truce(&self.hostiles[j]));
         if let Some(j) = enemy {
@@ -164,7 +167,7 @@ impl GameWorld {
             let chance = self.hostiles[j].tuning(data).map_or(0.0, |def| {
                 let chance = def.moves.infection_chance;
                 if !def.moves.infection_resistable { return chance; }
-                let resistance = self.job_benefits(&self.citizens[ci]).battle.debuff_resistance;
+                let resistance = self.job_benefits(&self.citizens[ci]).battle.debuff_resistance + extra_resistance;
                 if resistance < 0.0 { chance * (1.0 - resistance) } else { chance - resistance }
             });
             if chance > 0.0 && self.citizens[ci].race != crate::CitizenRace::Construct
@@ -190,7 +193,7 @@ impl GameWorld {
                 for hit in def.moves.conditions.hits(attacker) {
                     let mut chance = hit.chance;
                     if hit.resistable {
-                        let r = *resistance.get_or_insert_with(|| self.job_benefits(&self.citizens[ci]).battle.debuff_resistance);
+                        let r = *resistance.get_or_insert_with(|| self.job_benefits(&self.citizens[ci]).battle.debuff_resistance + extra_resistance);
                         chance = if r < 0.0 { chance * (1.0 - r) } else { chance - r };
                     }
                     if chance > 0.0 && self.next_rand_f32() < chance { self.apply_condition(ci, hit.condition); }

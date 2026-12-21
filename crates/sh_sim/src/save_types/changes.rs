@@ -200,7 +200,7 @@ impl GameWorld {
         ));
         if nodes_replaced { layout.nodes += 1; }
         if delta.dropped_items.as_ref().is_some_and(|d| d.changes_cells(
-            &self.dropped_items, |i| (i.kind, i.pos, i.loot_requested_by),
+            &self.dropped_items, |i| (i.kind, i.pos, i.loot_requested_by, i.clear_requested_by),
         )) {
             layout.items += 1;
         }
@@ -249,12 +249,12 @@ impl GameWorld {
         if let Some(d) = delta.trapping_zones { d.apply(&mut self.trapping_zones)?; }
         if let Some(mut d) = delta.buildings {
             let layout_changed = d.changes_cells(&self.buildings, |s| {
-                (s.id, s.origin, s.size, s.owner, s.phase == crate::ConstructionPhase::Completed)
+                (s.id, s.origin, s.size, s.owner, s.phase == crate::ConstructionPhase::Completed, s.remodels)
             });
             for (i, site) in &mut d.rows {
                 let old = self.buildings.get(*i);
                 //普通砌筑只改变放置标记，接收进度时保留蓝图的水平占地。
-                if let Some(prev) = old && prev.id == site.id && prev.origin == site.origin
+                if let Some(prev) = old && prev.id == site.id && prev.origin == site.origin && prev.remodels == site.remodels
                     && prev.phase != crate::ConstructionPhase::Designing && prev.voxels.len() == site.voxels.len() {
                     site.territory = prev.territory.clone();
                 }

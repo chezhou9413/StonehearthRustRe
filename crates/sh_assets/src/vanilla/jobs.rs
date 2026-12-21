@@ -277,7 +277,7 @@ pub(super) fn read_task_groups(doc: &Value, job_alias: &str) -> crate::error::Re
             } else if s.ends_with(":restock") {
                 mask |= TaskGroupMask::RESTOCK;
             } else if s.ends_with(":placement") {
-                //安装和点火属于同一个任务组，名册可分别控制。
+                //安装和点火同属放置任务组，分工由核心包指定。
                 mask |= TaskGroupMask::PLACEMENT | TaskGroupMask::LIGHT_FIRE;
             } else if s.ends_with(":build") {
                 mask |= TaskGroupMask::BUILD;

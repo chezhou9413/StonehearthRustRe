@@ -1,0 +1,7 @@
+{
+  "mixins": "stonehearth/data/biome/temperate.json",
+  "alias": "windroost:biome:skerries",
+  "display_name": "i18n(windroost:isles)",
+  "description": "i18n(windroost:about)",
+  "default_starting_season": "summer"
+}

@@ -43,7 +43,7 @@ use crate::resources::{
 };
 use crate::scheduler::{interrupt_citizen_task, spawn_drops_around, step_citizens_and_jobs};
 use crate::storage::TownInventoryLedger;
-use crate::town::{GrowingSapling, MAX_TOWNS, TownState};
+use crate::town::{GrowingSapling, TownState};
 use crate::voxel_world::{
     FEAT_W, FEATURE_BLOCK_SIZE, FeatureCell, VanillaWorldBlueprint, VoxelMaterial,
     VoxelWorld,
@@ -88,7 +88,7 @@ pub struct GameWorld {
     pub farm_plots: Vec<FarmPlotCell>,
     //到期顺序由田格恢复，待派农活只由房主消费。
     pub(crate) crop_growth: GrowthIndex,
-    pub(crate) farm_requests: [bool; MAX_TOWNS],
+    pub(crate) farm_requests: Vec<bool>,
     pub growing_saplings: Vec<GrowingSapling>,
     pub buildings: Vec<ConstructionSite>,
     pub furniture: Vec<PlacedFurniture>,
@@ -111,7 +111,7 @@ pub struct GameWorld {
     //每座客机城镇保留最后一次派出的队伍，只随房主存档保存。
     pub(crate) remote_crews: HashMap<u8, ReEmbarkCrew>,
     //联机多城镇、聊天、地图信号与玩家间交易状态
-    pub towns: [TownState; MAX_TOWNS],
+    pub towns: Vec<TownState>,
     pub(crate) journal_deck: crate::town::journal::JournalDeck,
     pub mp_settings: MultiplayerSettings,
     pub players: Vec<ConnectedPlayer>,
@@ -183,38 +183,42 @@ pub struct GameWorld {
     pub(crate) farm_lookup: crate::pathfinder::FastMap<IVec3, u32>,
     pub dispatch_cursor: usize,
     //每座城只保留一份等待重新派工的职业集合，由下一轮派工取走。
-    pub(crate) job_requests: [crate::jobs::JobSet; crate::MAX_TOWNS],
+    pub(crate) job_requests: Vec<crate::jobs::JobSet>,
     //本轮额外通知的闲工人数。实际工作与预约仍由采集点、矿区和货物保存。
-    pub(crate) labor_requests: [crate::scheduler::LaborRequests; MAX_TOWNS],
+    pub(crate) labor_requests: Vec<crate::scheduler::LaborRequests>,
     pub(crate) next_entity_id: u32,
     pub(crate) next_order_id: u32,
     pub(crate) rng_state: u32,
 }
 
 impl GameWorld {
-    //读档和客机入房只重建地形，居民与营地从快照恢复。
+    //客机用房主的岩层规则重建地形，居民与营地从快照恢复。
     pub fn new_empty_for_load(
         cfg: &EmbarkConfig,
         resources: Arc<ResourceCatalog>,
         crops: Arc<CropCatalog>,
+        domain: &crate::WorldDomainSnapshot,
     ) -> Result<Self, String> {
-        let bp = VanillaWorldBlueprint::generate(cfg, &resources)?;
-        Ok(Self::new_from_blueprint(cfg, resources, crops, &bp).0)
+        let mut bp = VanillaWorldBlueprint::generate(cfg, &resources)?;
+        bp.rock_layers = domain.rock_layers.ok_or_else(|| lang::tr("sim.voxel_world.missing_rock_layers").to_owned())?;
+        let ores = bp.plan_ores(cfg, &resources);
+        Ok(Self::new_from_blueprint(cfg, resources, crops, &bp, ores).0)
     }
 
     //读档和开局都复用蓝图重建地形，只有新局需要按标记生成地标实体。
-    fn new_from_blueprint(
+    pub(crate) fn new_from_blueprint(
         cfg: &EmbarkConfig,
         resources: Arc<ResourceCatalog>,
         crops: Arc<CropCatalog>,
         bp: &VanillaWorldBlueprint,
+        ores: Vec<Option<crate::voxel_world::ore::Deposit>>,
     ) -> (Self, crate::voxel_world::scenery::Scenery) {
         let chunks = bp.width() / crate::CHUNK_SIZE;
         let vertical = (bp.profile.peak() as usize + 33).div_ceil(crate::CHUNK_SIZE);
         let offset = crate::embark::landing_offset(cfg.landing_norm, bp.width(), bp.rows);
         let mut terrain = VoxelWorld::generate_from_blueprint(chunks, vertical, chunks, bp, offset);
         let data = resources.vanilla.as_ref().expect_text("sim.world.production_mineral_deposits_landmarks_requires");
-        terrain.plan_ores(offset, bp, &data.landmarks, data.constants.construction.mine_cell_height);
+        terrain.deposits = ores;
         //洞内只布设矿脉和洞穴生态，避免露天村落、地表森林覆盖地下河。
         let scenery = if bp.is_cavern() { Default::default() } else { terrain.place_scenery(offset, bp, &data.landmarks) };
         (Self::with_terrain(cfg, resources, crops, terrain), scenery)
@@ -260,7 +264,7 @@ impl GameWorld {
 
         host_player.kingdom_profile = cfg.kingdom_profile;
         let rng_state = cfg.world_seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        let mut towns: [TownState; MAX_TOWNS] = std::array::from_fn(|i| TownState::new(i as u8));
+        let mut towns = vec![TownState::new(0)];
         towns[0].init_kingdom_crops(&resources, cfg.kingdom, cfg.kingdom_profile);
 
         let mut world = Self {
@@ -287,7 +291,7 @@ impl GameWorld {
             farm_zones: Vec::new(),
             farm_plots: Vec::new(),
             crop_growth: GrowthIndex::default(),
-            farm_requests: [false; MAX_TOWNS],
+            farm_requests: vec![false],
             growing_saplings: Vec::new(),
             buildings: Vec::new(),
             furniture: Vec::new(),
@@ -374,8 +378,8 @@ impl GameWorld {
             stockpile_lookup: Default::default(),
             farm_lookup: Default::default(),
             dispatch_cursor: 0,
-            job_requests: Default::default(),
-            labor_requests: Default::default(),
+            job_requests: vec![Default::default()],
+            labor_requests: vec![Default::default()],
             next_entity_id: 1,
             next_order_id: 1,
             rng_state,
@@ -425,7 +429,8 @@ impl GameWorld {
     ) -> Result<Self, String> {
         on_progress(0.08, lang::tr("sim.world.s_producing_hulls_water_systems"));
         let bp = VanillaWorldBlueprint::generate(cfg, &resources)?;
-        let (mut world, scenery) = Self::new_from_blueprint(cfg, resources, crops, &bp);
+        let ores = bp.plan_ores(cfg, &resources);
+        let (mut world, scenery) = Self::new_from_blueprint(cfg, resources, crops, &bp, ores);
         world.start_scenery(scenery);
         world.is_camp_placed = false;
         world.paused = true;
@@ -1151,7 +1156,11 @@ impl GameWorld {
             layout,
             harvest_disabled: shape.is_some_and(|s| s.default_disable_harvest),
             fertilizer: if shape.is_some_and(|s| !s.allow_fertilizing) { crate::farming::FertilizerChoice::Off }
-                else { crate::farming::FertilizerChoice::Best },
+                else { match self.town(owner).preferences.default_fertilizer {
+                    0 => crate::farming::FertilizerChoice::Off,
+                    -1 => crate::farming::FertilizerChoice::Lowest,
+                    _ => crate::farming::FertilizerChoice::Best,
+                } },
             water: Default::default(),
             crop: None,
             has_set_crop: false,
@@ -1793,6 +1802,7 @@ impl GameWorld {
         self.step_vines(growth_rate);
         self.harvest_index.step_regrow(&mut self.harvest_nodes, dt, &mut self.labor_requests);
         update_construction_phases(self);
+        if self.mining_zones.iter().any(|z| z.remaining_count() == 0) { self.finish_mining_ladders(); }
         self.mining_zones.retain(|z| z.remaining_count() > 0);
         self.step_weather_effects(dt);
         self.step_extended_gameplay(dt);

@@ -45,12 +45,6 @@ impl GameWorld {
             if d2 > sight * sight { return None; }
             area.score(rules, d2, at, p.hp, p.max_hp)
         };
-        if caster.casting_heal() {
-            let j = self.spatial.battle_hostiles.get(caster.healing_target?)?;
-            let p = &self.hostiles[j];
-            score(p)?;
-            return (!self.hostile_at_truce(p) && area.can_cast(&self.terrain, pos, p.pos.into())).then_some(j);
-        }
         let blocked = self.enemy_memory.get(&caster.id).and_then(|m| m.blocked_patient);
         self.spatial.hostiles.query_radius(pos.floor(), sight, nearby);
         let mut current = None;
@@ -86,10 +80,12 @@ impl GameWorld {
                 self.hostiles[i].cancel_heal();
                 continue;
             }
+            //已起手的法术不再寻路或重选目标，生效时按编号核对伤员。
+            if m.casting_heal() { continue; }
             let zone = if m.raiding { None } else {
                 m.target_story(&self.towns).and_then(|story| story.khan.guard_tier(m.id)).map(|tier| (m.spawn_pos.into(), data.orc_war.camps[&tier].leash))
             };
-            let area = CareArea { range: spell.range, zone, travel: true };
+            let area = CareArea { range: spell.range, zone };
             let Some(j) = self.enemy_patient(m, self.spatial.battle_sight[i], area, nearby) else {
                 self.hostiles[i].cancel_heal();
                 continue;
@@ -109,7 +105,7 @@ impl GameWorld {
                 m.path.clear();
                 let dir = at - pos;
                 if dir.x != 0.0 || dir.z != 0.0 { m.yaw = dir.x.atan2(dir.z); }
-                if !m.casting_heal() && m.attack_cd <= dt {
+                if m.attack_cd <= dt {
                     m.melee_pose = Some((AnimState::ClericCast, spell.clip.end));
                     m.attack_anim_timer = spell.clip.end + dt;
                     m.attack_cd = spell.cooldown.max(spell.clip.end) + dt;
@@ -134,18 +130,16 @@ impl GameWorld {
         }
     }
 
-    //同一步的伤害和移动全部结束后再确认双方存活、距离和视线，不能复活已阵亡的队员。
+    //同一步的伤害和移动全部结束后确认双方存活且仍为友军。
     pub(crate) fn finish_enemy_heals(&mut self, due: &[(usize, u32)]) {
         for &(i, id) in due {
             let caster = &self.hostiles[i];
             let Some(j) = self.spatial.battle_hostiles.get(id) else { continue };
             let p = &self.hostiles[j];
-            if caster.hp <= 0.0 || !self.allied_patient(caster, p) { continue; }
+            if caster.hp <= 0.0 || self.hostile_at_truce(p) || !self.allied_patient(caster, p) { continue; }
             let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.treatment_needs_monster_template");
             let spell = caster.tuning(data).and_then(|def| def.moves.healing(caster.id)).expect_text("sim.world_gameplay.s_lack_therapeutic_action_part");
-            let area = CareArea { range: spell.range, zone: None, travel: false };
             let pos = Vec3::from_array(p.pos);
-            if !area.can_cast(&self.terrain, caster.pos.into(), pos) { continue; }
             let amount = p.received_healing(&self.resources, spell.amount);
             self.hostiles[j].hp += amount;
             self.events.push(SimEvent::EnemyHealed { id, pos, amount });

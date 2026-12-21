@@ -19,6 +19,8 @@ pub enum Choice {
 pub struct Record {
     pub counts: BTreeMap<String, u32>,
     pub choice: Choice,
+    #[serde(default)]
+    manual: bool,
     latest: Option<String>,
 }
 
@@ -113,7 +115,9 @@ impl GameWorld {
         let store = &mut self.mod_state.components;
         if let Choice::Fixed(stat) = &choice
             && store.honors.get(&k).and_then(|r| r.rank(&self.resources.titles.population, stat)).is_none() { return; }
-        store.honors.entry(k).or_default().choice = choice;
+        let record = store.honors.entry(k).or_default();
+        record.choice = choice;
+        record.manual = true;
         store.revision = store.revision.wrapping_add(1);
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
@@ -122,9 +126,33 @@ impl GameWorld {
     pub(crate) fn record_stat(&mut self, i: usize, stat: &str, amount: u32) {
         let table = &self.resources.titles.population;
         if amount == 0 || !table.contains_key(stat) || self.citizens[i].golem.is_some() { return; }
+        let owner = self.citizens[i].owner;
+        let prefs = self.town(owner).preferences;
+        let ace = self.ace_enabled();
         let store = &mut self.mod_state.components;
-        store.honors.entry(key(Kind::Citizen, self.citizens[i].id)).or_default().credit(table, stat, amount);
+        let record = store.honors.entry(key(Kind::Citizen, self.citizens[i].id)).or_default();
+        if ace && !record.manual {
+            record.choice = if prefs.auto_select_new_titles {
+                if prefs.highest_renown { Choice::Highest } else { Choice::Latest }
+            } else {
+                match &record.choice {
+                    Choice::Latest => record.latest.clone().map(Choice::Fixed).unwrap_or(Choice::Hidden),
+                    Choice::Highest => record.counts.keys().filter_map(|s| record.rank(table, s).map(|r| (r.renown, s)))
+                        .max_by_key(|(renown, _)| *renown).map(|(_, s)| Choice::Fixed(s.clone())).unwrap_or(Choice::Hidden),
+                    _ => record.choice.clone(),
+                }
+            };
+        }
+        let previous = record.counts.get(stat).copied().unwrap_or(0);
+        record.credit(table, stat, amount);
+        let rank = record.rank(table, stat).filter(|r| previous < r.required);
         store.revision = store.revision.wrapping_add(1);
+        if ace && prefs.show_new_title_notification && let Some(rank) = rank
+            && rank.renown >= prefs.new_title_notification_threshold {
+            let title = format!("{} · {}", self.citizens[i].name, sh_assets::i18n::resolve_text(&rank.name));
+            self.push_bulletin_for(owner, crate::ecology::BulletinKind::Info,
+                sh_assets::i18n::tr("ace_title").into(), title, None, Vec::new());
+        }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 

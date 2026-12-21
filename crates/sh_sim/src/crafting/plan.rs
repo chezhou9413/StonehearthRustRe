@@ -247,8 +247,10 @@ impl GameWorld {
         self.add_incoming_products(owner, &mut stock);
         let mut planner = Planner::for_recipe(self, owner, stock, recipe, batches, source);
         planner.supplying = source.map(|o| (recipe.job, o.id));
-        if batches > 0 { planner.prepare(recipe, batches, source); }
-        planner.supply_linked();
+        if source.is_some() || self.town(owner).preferences.auto_craft_recipe_dependencies {
+            if batches > 0 { planner.prepare(recipe, batches, source); }
+            planner.supply_linked();
+        }
         if source.is_none() && planner.plan.full.is_empty() {
             planner.append(recipe, mode);
         }

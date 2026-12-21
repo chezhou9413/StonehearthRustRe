@@ -136,7 +136,8 @@ pub(crate) fn dispatch(world: &mut GameWorld, i: usize, kind: HerdWork, budget: 
     match kind {
         HerdWork::FeedAndButcher => feed(world, i, budget)
             || visit_stock(world, i, budget, |a, r| (a.slaughter_marked && !a.malnourished(r)).then_some(Action::Butcher(a.id))),
-        HerdWork::ReturnStrays => visit_stock(world, i, budget, |a, _| a.stray.then_some(Action::Approach(a.id))),
+        HerdWork::ReturnStrays => world.town(world.citizens[i].work_player()).preferences.default_pasture_collect_strays
+            && visit_stock(world, i, budget, |a, _| a.stray.then_some(Action::Approach(a.id))),
         HerdWork::ShearAndStock => visit_stock(world, i, budget, |a, r| a.wool_ready(r).then_some(Action::Shear(a.id)))
             || collect_stock(world, i, budget),
     }
@@ -216,7 +217,8 @@ pub(super) fn call_nearby(world: &mut GameWorld, i: usize, p: &PastureZone) -> b
             && p.reachable_destination_for(&world.terrain, &world.topology, start, Some(cell)).is_some()
     };
     let stray = world.livestock.iter().enumerate().filter(|(_, a)| {
-        a.pasture_id == p.id && a.kind == kind && a.hp > 0 && !a.is_egg(&world.resources) && a.stray
+        world.town(p.owner).preferences.default_pasture_collect_strays
+            && a.pasture_id == p.id && a.kind == kind && a.hp > 0 && !a.is_egg(&world.resources) && a.stray
             && a.activity == HerdAction::Roam && !a.slaughter_marked
             && !p.contains(Vec3::from_array(a.pos).floor().as_ivec3())
             && !world.cooldowns.is_cooling(stock_route(a.id), world.tick_count) && nearby(a.pos)

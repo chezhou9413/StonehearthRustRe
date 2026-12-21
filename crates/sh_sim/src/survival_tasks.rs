@@ -10,7 +10,7 @@ mod serving;
 pub(crate) use serving::{finish_seek_food, interrupt_meal, reroute_meal};
 mod medicine;
 mod aid;
-pub(crate) use aid::dispatch_urgent_care;
+pub(crate) use aid::dispatch_care;
 mod rescue;
 pub(crate) use rescue::{try_dispatch_rescue, request_rescue, step_citizen_rescue, reroute_rescue, interrupt_rescue};
 mod recovery;
@@ -286,6 +286,7 @@ fn permanent_death(world: &mut GameWorld, dead_idx: usize, cause: DeathCause) {
     }
     world.wildlife.searches.remove(&world.citizens[dead_idx].id);
     world.spatial.blocked_meals.remove(&world.citizens[dead_idx].id);
+    world.spatial.meal_search_started.remove(&world.citizens[dead_idx].id);
     //虚空下方没有安放墓碑和遗物的地面，交由本城营地接收。
     if matches!(cause, DeathCause::Void) {
         world.citizens[dead_idx].pos = world.player_camp(world.citizens[dead_idx].owner);

@@ -46,6 +46,7 @@ pub fn draw_command_bar(
     state: &mut UiState,
     tool: &mut ToolMode,
     settings: &crate::settings::GameSettings,
+    phase_ms: [f32; 4],
     actions: &mut UiActions,
 ) {
     let tutorial = tutorial_command(world, state, *tool);
@@ -93,7 +94,7 @@ pub fn draw_command_bar(
             );
         let badge = match item.command {
             Command::Panel(ManagementPanel::Citizens) => Some(world.citizens.iter().filter(|c| c.owner == owner).count()),
-            Command::Panel(ManagementPanel::Multiplayer) if world.players.len() > 1 => Some(world.players.iter().filter(|p| p.online).count()),
+            Command::Panel(ManagementPanel::Multiplayer) if world.players.len() > 1 => Some(world.online_player_count()),
             Command::Menu(StartSubMenu::Bulletins) if bulletin_total > 0 => Some(bulletin_total),
             _ => None,
         };
@@ -146,7 +147,7 @@ pub fn draw_command_bar(
     let keys = settings.binding_text(crate::settings::hotkeys::WALK);
     let tip = lang::trf("client.walk.tip", &[format_args!("{}", keys.as_deref().unwrap_or(lang::tr("client.settings.unbound")))]);
     actions.enter_walk = crate::terrain_vision::draw(ctx, tex, assets, &mut state.vision, world.terrain.size_y(), vision_left, scale, &tip, settings);
-    draw_speed_controls(ctx, tex, assets, world, actions, scale, settings);
+    draw_speed_controls(ctx, tex, assets, world, actions, scale, settings, phase_ms);
     if state.open_submenu == Some(StartSubMenu::Bulletins) {
         crate::ui_bulletins::draw_list(ctx, tex, assets, world, owner, toasts, state, actions);
     }

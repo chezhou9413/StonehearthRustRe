@@ -39,10 +39,10 @@ pub(super) fn aid_rank(world: &GameWorld, i: usize, emergency: bool) -> Option<u
 }
 
 
-//按危急程度检查无人护送的伤员。营地里已经休养的居民等空闲人手转床。
-pub(crate) fn dispatch_urgent_care(world: &mut GameWorld) {
+//先抢救倒地且无人护送的居民，再为已卧床的候诊伤员分派本城医护人员。
+pub(crate) fn dispatch_care(world: &mut GameWorld) {
     let mut stranded = Vec::new();
-    let resting = medicine::urgent_patients(world);
+    let resting = medicine::bedside_patients(world);
     for (j, p) in world.citizens.iter().enumerate() {
         if !p.is_incapacitated() || p.rescue_reserved_by.is_some() { continue; }
         if p.rescue_requested && !p.recuperating_on_ground && recovery_bed(world, j).is_none() {

@@ -82,7 +82,7 @@ impl GameWorld {
                     //传输途中物品被预约时重新打开原清单，旧答复随公告编号失效。
                     current.id = self.alloc_entity_id();
                     current.continued_from = Some(previous);
-                    current.shown_to = 0;
+                    current.shown_to = Default::default();
                     current.forest_letter = Some(Box::new(Letter::Due(demand)));
                     self.bulletins.insert(0, current);
                     return;

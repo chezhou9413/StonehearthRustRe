@@ -158,7 +158,7 @@ impl SceneIndex {
         }) {
             self.marked_items.clear();
             self.marked_items.extend(world.dropped_items.iter().enumerate()
-                .filter_map(|(i, item)| item.loot_requested_by.map(|_| i)));
+                .filter_map(|(i, item)| item.clear_requested_by.or(item.loot_requested_by).map(|_| i)));
         }
         if self.furniture.sync(&world.furniture, layout.furniture, 0, |f| {
             let size = assets.catalog.get(&f.uri).map_or(Vec3::ZERO, |entry| entry.footprint_xz.as_vec3());

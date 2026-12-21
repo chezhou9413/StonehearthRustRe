@@ -111,6 +111,12 @@ impl Optics {
         self.targets = Targets::new(device, &self.layout, depth, color, graphics);
     }
 
+    //在收集模型前确定本帧的镜面高度和混合权重。
+    pub(super) fn surface<'a>(&mut self, water: impl Iterator<Item = &'a super::GpuMesh>, eye: glam::Vec3, dt: f32) -> (f32, f32) {
+        let Some(mirror) = &mut self.targets.mirror else { return (-1.0, 0.0); };
+        mirror.surface(water, eye, dt)
+    }
+
     //复用本帧的不透明实例，不重复准备模型、骨骼和光源。
     pub(super) fn draw_mirror(&self, encoder: &mut gpu::CommandEncoder, frame: &gpu::BindGroup, instances: &gpu::Buffer,
                             draws: &[super::InstancedDraw<'_>], vp: glam::Mat4, height: f32) -> usize {

@@ -24,6 +24,47 @@ impl GameWorld {
         Some(id)
     }
 
+    //热图复用觅食的占地规则。局部前缀和让每个格子的邻域统计只读四个数。
+    pub fn wilderness_field(&self, center: IVec2, y: i32, radius: i32) -> Vec<i32> {
+        let lo = center - IVec2::splat(radius * 2);
+        let hi = center + IVec2::splat(radius * 2 + 1);
+        let stride = (4 * radius + 2) as usize;
+        let mut cells = vec![0; stride * stride];
+        let at = |p: IVec2| (p.y - lo.y + 1) as usize * stride + (p.x - lo.x + 1) as usize;
+        let pos = Vec3::new(center.x as f32, y as f32, center.y as f32);
+        for node in self.nearby_harvest_nodes(pos, (radius * 4) as f32) {
+            let (min, max) = node.occupied_bounds();
+            if y < min.y || y >= max.y || node.kind.uses_pickaxe() { continue; }
+            let (a, b) = node.footprint_bounds();
+            for z in a.y.max(lo.y)..b.y.min(hi.y) {
+                for x in a.x.max(lo.x)..b.x.min(hi.x) { cells[at(IVec2::new(x, z))] += 1; }
+            }
+        }
+        for c in &self.wild_critters {
+            let p = Vec3::from_array(c.pos).floor().as_ivec3();
+            if p.y == y && (lo.x..hi.x).contains(&p.x) && (lo.y..hi.y).contains(&p.z) {
+                cells[at(IVec2::new(p.x, p.z))] += 5;
+            }
+        }
+        for z in lo.y..hi.y {
+            for x in lo.x..hi.x {
+                let i = at(IVec2::new(x, z));
+                if self.terrain.in_bounds(x, y, z) && self.terrain.fixture_support_at(IVec3::new(x, y, z))
+                    && self.terrain.get(x, y, z).is_air() { cells[i] -= 2; }
+                cells[i] += cells[i - 1] + cells[i - stride] - cells[i - stride - 1];
+            }
+        }
+        let side = (radius * 2 + 1) as usize;
+        let mut result = Vec::with_capacity(side * side);
+        for z in 0..side {
+            for x in 0..side {
+                let i = z * stride + x;
+                result.push(cells[i] + cells[i + side * (stride + 1)] - cells[i + side] - cells[i + side * stride]);
+            }
+        }
+        result
+    }
+
     //在游戏主机计算野性值。植物取相交占地，动物贡献五点，建筑按占用格扣分。
     pub fn forage_rect(&mut self, owner: u8, a: IVec2, b: IVec2, y: i32) -> usize {
         let Some(rule) = self.resources.activities.gathering.as_ref() else { return 0 };

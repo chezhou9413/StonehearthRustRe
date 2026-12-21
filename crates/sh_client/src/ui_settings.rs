@@ -10,6 +10,7 @@ use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{checkbox, skin_button, skin_tab, slider, window_content};
 pub(crate) mod controls;
 mod graphics;
+mod ace;
 
 mod quit;
 pub use quit::{QuitTarget, draw_quit_confirm};
@@ -176,6 +177,7 @@ pub fn draw_settings_window(
                                     }
                                 });
                             }
+                            SettingsTab::Ace => ace::draw(ui, tex, assets, &mut draft),
                             SettingsTab::Gameplay => {
                                 ui.heading(t("ui.settings.tab_gameplay"));
                                 checkbox(ui, tex, assets, lang::tr("ui.build_designer.grid_tip"), &mut draft.building_grid);
@@ -240,14 +242,17 @@ pub fn draw_settings_window(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.add_space(10.0);
-                let width = ((size.x - 20.0) / 5.0).clamp(1.0, 112.0);
+                let ace = assets.vanilla.constants.heatmaps.is_some();
+                let width = ((size.x - 20.0) / if ace { 6.0 } else { 5.0 }).clamp(1.0, 112.0);
                 for (tab, key) in [
                     (SettingsTab::Graphics, "ui.settings.tab_graphics"),
                     (SettingsTab::Audio, "ui.settings.tab_audio"),
                     (SettingsTab::System, "ui.settings.tab_system"),
                     (SettingsTab::Gameplay, "ui.settings.tab_gameplay"),
                     (SettingsTab::Controls, "ui.settings.tab_controls"),
+                    (SettingsTab::Ace, "ace_tab"),
                 ] {
+                    if tab == SettingsTab::Ace && !ace { continue; }
                     if skin_tab(
                         ui,
                         tex,

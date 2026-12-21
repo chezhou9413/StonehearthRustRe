@@ -11,12 +11,14 @@ use crate::map_marks::MiningCut;
 //缓存每栋建筑实际隐藏的体素，显示网格、蓝图和点选共用相同结果。
 #[derive(Default)]
 pub struct BuildingCut {
+    pub whole_buildings: bool,
     sites: HashMap<u32, SiteCut>,
 }
 
 #[derive(Default)]
 struct SiteCut {
-    key: Option<(BuildingVision, IVec2, u64)>,
+    key: Option<(BuildingVision, IVec2, u64, bool)>,
+    editing: bool,
     hidden: HashSet<IVec3>,
 }
 
@@ -33,8 +35,18 @@ impl BuildingCut {
         mode: BuildingVision,
         eye: Vec3,
         ground: &MiningCut,
+        editing: bool,
     ) -> bool {
         let cut = self.sites.entry(site.id).or_default();
+        //改建草图接管原房屋的绘制和点选，保留模拟世界中的实体与碰撞。
+        if editing {
+            if cut.editing && !site.mesh_dirty { return false; }
+            cut.editing = true;
+            cut.key = None;
+            cut.hidden = site.voxels.iter().map(|v| v.world_cell).collect();
+            return true;
+        }
+        cut.editing = false;
         let min = IVec2::new(site.origin.x, site.origin.z);
         let max = min + IVec2::new(site.size.x, site.size.z) - IVec2::ONE;
         let camera = if mode == BuildingVision::Xray {
@@ -43,13 +55,13 @@ impl BuildingCut {
         } else {
             IVec2::ZERO
         };
-        let key = Some((mode, camera, ground.visibility_revision));
+        let key = Some((mode, camera, ground.visibility_revision, self.whole_buildings));
         if key == cut.key && !site.mesh_dirty {
             return false;
         }
         cut.key = key;
         //切面没有碰到这栋楼时复用整栋网格，原本被遮住的楼层才需要恢复。
-        if mode == BuildingVision::Normal && (ground.unrestricted()
+        if mode == BuildingVision::Normal && (self.whole_buildings || ground.unrestricted()
             || ground.clip_height().is_some_and(|h| site.origin.y + site.size.y - 1 <= h)) {
             let changed = !cut.hidden.is_empty();
             cut.hidden.clear();
@@ -59,7 +71,7 @@ impl BuildingCut {
         let mut changed = false;
         for v in &site.voxels {
             let cell = v.world_cell;
-            let keep = ground.entity_visible(cell)
+            let keep = (self.whole_buildings || ground.entity_visible(cell))
                 && match (mode, v.kind) {
                     (BuildingVision::Normal, _) => true,
                     (_, BuildVoxelKind::Roof) => false,
@@ -98,6 +110,7 @@ impl BuildingCut {
         let Some(site) = self.sites.get(&id) else {
             return true;
         };
+        if site.editing { return false; }
         if !entry.is_some_and(|e| e.is_portal || e.is_wall_mounted) {
             return true;
         }

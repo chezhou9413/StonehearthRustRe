@@ -9,12 +9,25 @@ use crate::map_marks::{MapMarks, Paint};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::control_font;
 
+mod survey;
+
+//热图共用鼠标命中、地格绘制和悬浮信息。
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum Layer {
+    #[default]
+    Appeal,
+    Ore,
+    Wilderness,
+}
+
 //鼠标周围真实摆放的物件及其各自的魅力值。
 #[derive(Default)]
 pub struct AppealProbe {
+    pub layer: Layer,
+    sampled: Layer,
     sources: Vec<(IVec3, f32)>,
     origin: Option<IVec3>,
-    layout_sig: (u64, u64, u64, u64, u64),
+    layout_sig: (u64, u64, u64, u64, u64, u64),
     value: f32,
     tiles: Vec<(IVec2, [u8; 4])>,
     highlights: HashMap<IVec3, [f32; 4]>,
@@ -30,11 +43,21 @@ impl AppealProbe {
             return;
         };
         let l = &world.spatial.layout;
-        let sig = (world.rev_world_state, l.nodes, l.items, l.furniture, l.plots);
+        let animals = if self.layer == Layer::Wilderness { world.tick_count / 9 } else { 0 };
+        let sig = (world.rev_world_state, l.nodes, l.items, l.furniture, l.plots, world.terrain.nav_revision.wrapping_add(animals));
+        if self.layer != self.sampled {
+            self.sampled = self.layer;
+            self.origin = None;
+            self.highlights.clear();
+        }
         if self.origin == Some(center) && self.layout_sig == sig {
             return;
         }
         self.layout_sig = sig;
+        if self.layer != Layer::Appeal {
+            self.survey(world, center);
+            return;
+        }
         let standing = center + IVec3::Y * 2;
         let rules = &world.resources.mood_rules().appeal;
         let radius = rules.radius;
@@ -133,6 +156,11 @@ impl AppealProbe {
             return;
         };
         let level = assets.vanilla.constants.mood.appeal.level(self.value);
+        let (icon, label) = match (&assets.vanilla.constants.heatmaps, self.layer) {
+            (Some((ore, _)), Layer::Ore) => (Self::level(&ore.levels, self.value).icon.trim_start_matches('/'), sh_assets::i18n::tr("ace_ore")),
+            (Some((_, wild)), Layer::Wilderness) => (Self::level(&wild.levels, self.value).icon.trim_start_matches('/'), sh_assets::i18n::tr("ace_wild")),
+            _ => (level.icon.as_str(), level.ui_label.as_str()),
+        };
         let viewport = ctx.screen_rect();
         let size = egui::vec2(116.0, 82.0);
         let min = (cursor + egui::vec2(16.0 - size.x * 0.5, 50.0))
@@ -147,7 +175,7 @@ impl AppealProbe {
         painter.rect_filled(rect.shrink(3.0), 6.0, Color32::from_gray(235));
         for (path, r) in [
             (
-                level.icon.clone(),
+                icon.to_owned(),
                 Rect::from_min_size(min + egui::vec2(8.0, 4.0), Vec2::splat(48.0)),
             ),
             (
@@ -175,7 +203,7 @@ impl AppealProbe {
         painter.text(
             min + egui::vec2(size.x * 0.5, 63.0),
             Align2::CENTER_CENTER,
-            &level.ui_label,
+            label,
             control_font(17.0),
             color,
         );

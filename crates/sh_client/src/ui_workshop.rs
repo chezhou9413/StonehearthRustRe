@@ -139,6 +139,8 @@ pub fn draw_original_workshop_window(
     world: &GameWorld,
     state: &mut UiState,
     owner: u8,
+    selected: Option<crate::ui::SelectedTarget>,
+    settings: &crate::settings::GameSettings,
     mode: &mut crate::ui::ToolMode,
     actions: &mut UiActions,
 ) {
@@ -225,7 +227,19 @@ pub fn draw_original_workshop_window(
             }
             let (staff, level) = world.job_staff_stats(owner, job);
             let (stock, placement) = world.workshop_panel_stock(owner);
+            use crate::ui::SelectedTarget;
+            let station = if world.ace_enabled() && settings.show_selected_workshop_crafting {
+                match selected {
+                    Some(SelectedTarget::Furniture(id)) => world.furniture.iter()
+                        .find(|f| f.id == id && f.built && f.owner == owner && workbench_job_for_uri(world, &f.uri).is_some())
+                        .map(|f| Some(f.uri.as_str())),
+                    Some(SelectedTarget::Citizen(id)) if world.citizens.iter()
+                        .any(|c| c.id == id && c.owner == owner && c.job == job) => Some(None),
+                    _ => None,
+                }
+            } else { None };
             let view = RecipeView {
+                station, search: if world.ace_enabled() { settings.recipe_search } else { [true, false, true] },
                 world, owner, job, staff, level, stock: &stock.totals, sources: &stock, placement: &placement,
                 full: count >= world.resources.workshop_rules().max_orders,
             };

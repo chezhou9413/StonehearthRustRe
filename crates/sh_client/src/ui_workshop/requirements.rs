@@ -76,6 +76,9 @@ pub(super) struct RecipeView<'a> {
     pub stock: &'a [u32],
     pub placement: &'a [[u32; 4]],
     pub sources: &'a sh_sim::work_supplies::WorkshopStock,
+    pub search: [bool; 3],
+    //外层表示是否标注，内层空值表示选中工匠时的徒手配方。
+    pub station: Option<Option<&'a str>>,
     pub full: bool,
 }
 

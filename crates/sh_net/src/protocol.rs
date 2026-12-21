@@ -16,7 +16,7 @@ use sh_sim::{
 };
 
 //客户端与服务端在进入同一世界前核对协议。
-pub const NET_PROTOCOL_VERSION: u32 = 24;
+pub const NET_PROTOCOL_VERSION: u32 = 30;
 //常规姿态快照的发送间隔，以实际时间计。
 pub const SNAPSHOT_SECS: f32 = 0.10;
 const MAX_PACKET_BYTES: usize = 8 * 1024 * 1024;
@@ -32,7 +32,7 @@ pub struct NetCare {
     pub on_ground: bool,
     pub cooldown: f32,
     //安置后先同步仍穿戴的槽位，完整装备信息沿用低频名册。
-    pub equipped_slots: u8,
+    pub equipped_slots: u16,
 }
 
 impl NetCare {
@@ -41,7 +41,7 @@ impl NetCare {
         (c.is_incapacitated() || c.tonic_cd_hours > 0.0 || c.guts != max_guts).then(|| Self {
             guts_ticks: c.guts_ticks, guts: c.guts, rescuer: c.rescue_reserved_by,
             requested: c.rescue_requested, on_ground: c.recuperating_on_ground, cooldown: c.tonic_cd_hours,
-            equipped_slots: c.gear.slots.iter().enumerate().fold(0, |mask, (i, item)| mask | (u8::from(item.is_some()) << i)),
+            equipped_slots: c.gear.slots.iter().enumerate().fold(0, |mask, (i, item)| mask | (u16::from(item.is_some()) << i)),
         })
     }
 
@@ -364,7 +364,7 @@ impl NetDate {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorldSnapshotPacket {
     pub weather: sh_sim::weather_events::WeatherView,
-    pub towns: [sh_sim::TownState; sh_sim::MAX_TOWNS],
+    pub towns: Vec<sh_sim::TownState>,
     pub tick_count: u64,
     pub world_seed: u32,
     pub sim_time: f32,
@@ -451,11 +451,6 @@ impl TickUpdates {
 
 pub use sh_sim::walk::{WalkPose, Walkers};
 
-//无人漫步时省去所有空槽，接收端仍会清掉上一帧离开的身影。
-fn no_walkers(walkers: &Walkers) -> bool {
-    walkers.iter().all(Option::is_none)
-}
-
 mod hostiles;
 pub use hostiles::{HostilePose, HostileUpdate};
 
@@ -481,8 +476,8 @@ pub struct TickDeltaPacket {
     pub paused: bool,
     pub time_scale: f32,
     pub gold: u32,
-    pub rtt_ms: [u16; sh_sim::MAX_TOWNS],
-    #[serde(default, skip_serializing_if = "no_walkers")]
+    pub rtt_ms: Vec<u16>,
+    #[serde(default, skip_serializing_if = "Walkers::is_empty")]
     pub walkers: Walkers,
     pub poses: Vec<CompactCitizenPose>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -556,9 +551,9 @@ pub enum ServerPacket {
     Players(Vec<ConnectedPlayer>),
     Idle {
         tick: u32,
-        #[serde(default, skip_serializing_if = "no_walkers")]
+        #[serde(default, skip_serializing_if = "Walkers::is_empty")]
         walkers: Walkers,
-        rtt_ms: [u16; sh_sim::MAX_TOWNS],
+        rtt_ms: Vec<u16>,
     },
     TickDelta(Box<TickDeltaPacket>),
     TickUpdates(Box<TickUpdates>),

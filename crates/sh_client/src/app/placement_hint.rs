@@ -33,10 +33,13 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
     let f = if draft {
         match state.draft_fixture() {
             Ok(f) => FurniturePreview {
-                uri: f.uri, cell: f.local_pos, yaw: (f.rotation_deg as f32).to_radians(), problem: None,
+                uri: f.uri, cell: f.local_pos, extra: Vec::new(), variants: Vec::new(), yaw: (f.rotation_deg as f32).to_radians(), problem: None,
             },
             Err(reason) => return (None, Some((reason.to_owned(), Color32::LIGHT_RED))),
         }
+    } else if let Some(gesture) = &state.furniture_drag {
+        let Some(f) = gesture.preview() else { return (None, None) };
+        f.clone()
     } else {
         let Some(f) = state.furniture_target() else { return (None, None) };
         f
@@ -58,8 +61,11 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
         }
         if let Some(reason) = f.problem {
             (format!("{title}\n{reason}"), Color32::LIGHT_RED)
+        } else if state.furniture_drag.is_some() {
+            (lang::trf("client.app.placement_line", &[format_args!("{title}"), format_args!("{}", 1 + f.extra.len())]), ready)
         } else if !draft && !state.pending_placements.is_empty() {
-            (lang::trf("client.app.confirmed", &[format_args!("{title}"), format_args!("{}", state.pending_placements.len())]), attention)
+            let count: usize = state.pending_placements.iter().map(|p| p.count()).sum();
+            (lang::trf("client.app.confirmed", &[format_args!("{title}"), format_args!("{count}")]), attention)
         } else { (title, ready) }
     });
     (Some(f), hint)

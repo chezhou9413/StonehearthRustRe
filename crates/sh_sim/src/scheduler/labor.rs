@@ -26,6 +26,7 @@ pub(super) enum Work {
     Heal,
     Craft,
     Mod,
+    Patrol,
     Field,
     Herd(HerdWork),
     Site(SiteWork),
@@ -44,10 +45,11 @@ pub(super) enum SiteWork {
     Ladder,
 }
 
-//普通劳作内部的评分只在这三类工作间比较。
+//普通劳作按任务组分数选择具体工种。
 #[derive(Clone, Copy)]
 enum Chore {
     Harvest,
+    ClearItem,
     Deliver,
     Excavate,
 }
@@ -118,6 +120,7 @@ impl Labor {
             (Work::Heal, caps.heal.then(|| rules.healing.score(0.0))),
             (Work::Craft, caps.craft.then(|| rules.crafting.score(0.0))),
             (Work::Mod, caps.mod_work.then(|| rules.crafting.score(0.0))),
+            (Work::Patrol, caps.patrol.then(|| rules.patrolling.score(0.0))),
             (Work::Field, field.map(|s| farming.score(s))),
             (Work::Herd(HerdWork::FeedAndButcher), caps.herd.then(|| rules.herding.score(1.0))),
             (Work::Site(SiteWork::Install), (caps.place && self.place).then(|| rules.placement.priority.score(0.0))),
@@ -156,20 +159,26 @@ impl Labor {
             pick_harvest_node(world, start, pos, caps, false, choices)
         } else { None };
         let gathering = harvest.as_ref().map(|entry| entry.2);
+        let mut clearing = if caps.clear { crate::hauling::clearing::pick(world, owner, start) } else { None };
+        let clear_score = clearing.as_ref().map(|_| {
+            let group = if caps.regular_harvest { rules.harvest } else { rules.clearing };
+            group.priority.score(rules.clear_item.score(0.0))
+        });
         let mut mining = (caps.mine && self.mine).then(|| rules.mining.priority.score(0.0));
         let mut excavate = |world: &mut GameWorld| {
             let (zone_id, cell, goals) = self.mine_search.pick(world, owner, start, who)?;
             Some(PendingAssignment::MineWork { citizen_idx: i, zone_id, cell, start, goals })
         };
         //已有工人在运货而本城无人开挖，先让一名兼岗闲工接可达矿位，其他人照常评分。
-        if mining.is_some() && caps.haul && self.hauling[owner as usize] && gathering.is_none()
+        if mining.is_some() && caps.haul && self.hauling[owner as usize] && gathering.is_none() && clearing.is_none()
             && !world.mining_zones.iter().any(|z| z.owner == owner && !z.active.is_empty())
         {
             if let Some(job) = excavate(world) { return Some(job); }
             mining = None;
         }
         //已确定有更高分的采集任务时，省去整趟箱柜和货位的搜索。
-        let mut delivery = if caps.haul && self.haul && gathering.is_none_or(|s| s < rules.restock.priority.score(1.0)) {
+        let mut delivery = if caps.haul && self.haul && [gathering, clear_score].into_iter().flatten()
+            .all(|s| s < rules.restock.priority.score(1.0)) {
             let offers = self.offers.get_or_insert_with(|| HaulOffers::new(world));
             offers.plan(world, i).map(|plan| (offers, plan))
         } else { None };
@@ -177,6 +186,7 @@ impl Labor {
         let mut harvest = harvest;
         for choice in rank([
             (Chore::Harvest, gathering),
+            (Chore::ClearItem, clear_score),
             (Chore::Deliver, hauling),
             (Chore::Excavate, mining),
         ]) {
@@ -186,6 +196,12 @@ impl Labor {
                     let node = &mut world.harvest_nodes[idx];
                     node.reserved_by = Some(who);
                     return Some(PendingAssignment::Harvest { citizen_idx: i, node_id: node.id, start, goals });
+                }
+                Chore::ClearItem => {
+                    let (index, goals) = clearing.take().unwrap();
+                    let item = &mut world.dropped_items[index];
+                    item.reserved_by = Some(who);
+                    return Some(PendingAssignment::ClearItem { citizen_idx: i, item_id: item.id, start, goals });
                 }
                 Chore::Deliver => {
                     let (offers, plan) = delivery.take().unwrap();

@@ -347,9 +347,6 @@ impl GameWorld {
         if restart {
             if job.is_crafter(&self.resources) { self.reconsider_workshop(owner, job); }
             self.reconsider_zone_work(owner, job);
-            if crate::ai::JobCapabilities::for_citizen(self, &self.citizens[idx]).harvest_field {
-                self.farm_requests[owner as usize] = true;
-            }
         }
         self.interrupt_disabled_work(idx);
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -372,6 +369,14 @@ impl GameWorld {
 
     //界面下单和工地补单都从同一个编号序列取得订单号。
     pub fn enqueue_craft_order(&mut self, owner: u8, job: JobId, recipe_id: impl Into<String>, mode: CraftOrderMode) {
+        let recipe_id = recipe_id.into();
+        if matches!(mode, CraftOrderMode::Maintain(_)) && self.town(owner).preferences.update_maintain_orders
+            && let Some(order) = self.workshops[job.index()].orders.iter_mut()
+                .find(|o| o.owner == owner && o.recipe_id == recipe_id && matches!(o.mode, CraftOrderMode::Maintain(_))) {
+            order.mode = mode;
+            self.request_workshop(owner, job);
+            return;
+        }
         let oid = self.next_order_id;
         self.next_order_id += 1;
         self.workshops[job.index()].enqueue(owner, oid, recipe_id, mode);
@@ -446,6 +451,11 @@ impl GameWorld {
             let product = products.get(i).map(|p| (p.component_id.map_or(0, |id| id.get()), p.resource_id()));
             self.events.push(SimEvent::ItemCrafted { pos: created, job, owner, product,
                 citizen_id: self.citizens[worker].id, level: self.citizens[worker].job_level });
+        }
+        if self.ace_enabled() && self.town(owner).preferences.show_legendary_craft_notification
+            && let Some(item) = products.iter().find(|p| p.quality == ItemQuality::Masterwork) {
+            let text = format!("{} · {}", self.citizens[worker].name, self.resources.get(item.resource_id()).display_name);
+            self.push_bulletin_for(owner, crate::ecology::BulletinKind::Info, lang::tr("ace_masterwork").into(), text, None, Vec::new());
         }
         Some(products)
     }
@@ -564,43 +574,6 @@ impl GameWorld {
         Some(id)
     }
 
-    //自然障碍交给工人，露天堆场只清除选中楼层本城尚未被领取的实物。
-    pub fn clear_items_rect(&mut self, owner: u8, a: IVec2, b: IVec2, floor_y: i32) -> usize {
-        let min_x = a.x.min(b.x);
-        let max_x = a.x.max(b.x);
-        let min_z = a.y.min(b.y);
-        let max_z = a.y.max(b.y);
-        let mut count = 0usize;
-        for i in 0..self.harvest_nodes.len() {
-            let node = &self.harvest_nodes[i];
-            if node.can_clear(owner) && !node.uproot
-                && node.cell.x >= min_x
-                && node.cell.x <= max_x
-                && node.cell.z >= min_z
-                && node.cell.z <= max_z
-            {
-                self.mark_for_clearing(i, owner);
-                count += 1;
-            }
-        }
-        //取货会交换删除尾项，倒序遍历并沿用库存扣减和工坊补货逻辑。
-        let mut removed = 0;
-        for i in (0..self.dropped_items.len()).rev() {
-            let item = &self.dropped_items[i];
-            if item.cell.y != floor_y || !(min_x..=max_x).contains(&item.cell.x)
-                || !(min_z..=max_z).contains(&item.cell.z) || item.reserved_by.is_some() { continue; }
-            let Some(slot) = item.stored_slot.map(|s| &self.stockpile_slots[s]) else { continue };
-            if slot.occupied_by != Some(item.id) || slot.reserved_by.is_some() || self.drop_owner(item) != owner { continue; }
-            self.withdraw_lot(crate::shop::StoredLot::Ground(i), 1);
-            removed += 1;
-        }
-        if removed > 0 {
-            self.ledger.mark_dirty();
-            self.rev_world_state = self.rev_world_state.wrapping_add(1);
-        }
-        count + removed
-    }
-
     //标记框内散货，保留正在接货的居民和货位预约。
     pub fn loot_items_rect(&mut self, owner: u8, a: IVec2, b: IVec2) -> usize {
         let min_x = a.x.min(b.x);
@@ -615,7 +588,7 @@ impl GameWorld {
                 && item.cell.z >= min_z
                 && item.cell.z <= max_z
             {
-                if item.loot_requested_by.is_none() {
+                if item.loot_requested_by.is_none() && item.clear_requested_by.is_none() {
                     item.loot_requested_by = Some(owner);
                     self.spatial.layout.items += 1;
                     item.haul_retry_at = 0.0;
@@ -629,6 +602,9 @@ impl GameWorld {
     // 按归属过滤取消框选范围内的指令（联机隔离矿区、狩猎区与独立木梯）
     pub fn cancel_all_tasks_rect_owned(&mut self, owner: Option<u8>, a: IVec2, b: IVec2) -> usize {
         let mut count = self.cancel_orders_rect(owner, a, b);
+        count += self.cancel_item_clearing(owner, |cell| {
+            (a.x.min(b.x)..=a.x.max(b.x)).contains(&cell.x) && (a.y.min(b.y)..=a.y.max(b.y)).contains(&cell.z)
+        });
         let min_x = a.x.min(b.x);
         let max_x = a.x.max(b.x);
         let min_z = a.y.min(b.y);
@@ -795,6 +771,22 @@ impl GameWorld {
         let key = if mat == VoxelMaterial::Clay && !blocks.contains_key("clay") { "dirt" } else { block_key };
         let Some(table) = blocks.get(key) else { return; };
         let (mut items, gold) = self.draw_owned_loot(owner, cell, table);
+        //按镐的品质表从高到低抽取，保留矿脉本身提供的更高品质。
+        let resources = self.resources.clone();
+        if !items.is_empty() && let Some(slot) = self.citizens[worker].gear.slot(crate::GearSlot::Tools)
+            && let Some(pick) = resources.get(slot.resource).meta.equipment.as_ref().and_then(|eq| eq.attachments.pick.as_ref())
+            && !pick.quality.is_empty() {
+            for (_, quality) in &mut items {
+                let mut roll = self.next_rand_f32();
+                for &(grade, chance) in &pick.quality {
+                    roll -= chance;
+                    if roll < 0.0 {
+                        *quality = (*quality).max(crate::storage::ItemQuality::from_u8(grade));
+                        break;
+                    }
+                }
+            }
+        }
         //宿主负责抽签和物品归属，产出倍率交给本体及扩展按顺序结算。
         use sh_assets::native::{Point, abi};
         let mut call = abi::Call::new(key, 1.0);

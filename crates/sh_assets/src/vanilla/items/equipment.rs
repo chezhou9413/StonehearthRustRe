@@ -70,8 +70,12 @@ impl EquipmentModels {
 
 //同职业专长共用属性修正的定义。装备发生变动时才重新合计。
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct GearBonuses {
     pub speed: f32,
+    pub movement: f32,
+    pub handling: f32,
+    pub work: f32,
     pub courage_add: f32,
     pub courage: f32,
     pub willpower: f32,
@@ -84,7 +88,7 @@ pub struct GearBonuses {
 impl Default for GearBonuses {
     //未穿戴时加值为零，倍率为一。
     fn default() -> Self {
-        Self { speed: 0.0, courage_add: 0.0, courage: 1.0, willpower: 1.0, compassion: 1.0,
+        Self { speed: 0.0, movement: 1.0, handling: 1.0, work: 1.0, courage_add: 0.0, courage: 1.0, willpower: 1.0, compassion: 1.0,
             cold_resist: 0, heat_resist: 0, heatstroke_resist: false }
     }
 }
@@ -93,6 +97,9 @@ impl GearBonuses {
     //先累计加值，倍率在角色属性结算时统一应用。
     pub fn combine(&mut self, other: Self) {
         self.speed += other.speed;
+        self.movement *= other.movement;
+        self.handling *= other.handling;
+        self.work *= other.work;
         self.courage_add += other.courage_add;
         self.courage *= other.courage;
         self.willpower *= other.willpower;
@@ -135,6 +142,8 @@ pub(in crate::vanilla) fn bonuses(vfs: &ModVfs, registry: &ModRegistry, piece: &
             *value = (*value).max(rank as u8);
         }
         result.speed += parse_modifier(mods, uri, "speed", "add")?.unwrap_or_default();
+        result.movement *= parse_modifier(mods, uri, "speed", "multiply")?.unwrap_or(1.0);
+        result.work *= parse_modifier(mods, uri, "multiplicative_work_rate_modifier", "multiply")?.unwrap_or(1.0);
         result.courage_add += parse_modifier(mods, uri, "courage", "add")?.unwrap_or_default();
         result.courage *= parse_modifier(mods, uri, "courage", "multiply")?.unwrap_or(1.0);
         result.willpower *= parse_modifier(mods, uri, "willpower", "multiply")?.unwrap_or(1.0);
@@ -172,18 +181,4 @@ pub(super) fn seasonal_values(piece: &Value, path: &str) -> Result<[f32; 4]> {
         values[season as usize] = score.as_f64().map(|v| v as f32).filter(|v| v.is_finite()).ok_or_else(invalid)?;
     }
     Ok(values)
-}
-
-//双手武器和连帽服的占位件没有可掉落的实物。
-pub(super) fn occupied_slots(vfs: &ModVfs, registry: &ModRegistry, piece: &Value) -> Result<(bool, bool)> {
-    let (mut offhand, mut helmet) = (false, false);
-    for (uri, enabled) in piece["additional_equipment"].as_object().into_iter().flatten() {
-        if enabled != true { continue; }
-        let linked = registry.load_merged_json(vfs, uri)?;
-        if super::equipment_level(&linked) >= 0.0 { continue; }
-        let slot = &linked["components"]["stonehearth:equipment_piece"]["slot"];
-        offhand |= slot == "leftArm" || slot == "offhand";
-        helmet |= slot == "helmet" || slot == "head" || slot == "hat";
-    }
-    Ok((offhand, helmet))
 }

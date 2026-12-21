@@ -25,8 +25,8 @@ fn score(world: &GameWorld, patient: &Citizen) -> f32 {
     }
 }
 
-//按候诊编号核对病床，登记后尚在走路的居民继续保留名额。
-pub(super) fn waiting(world: &GameWorld, owner: u8, urgent_only: bool) -> Vec<(usize, u32)> {
+//只派人照顾已卧床且无人接诊的患者，倒地者排在普通伤员前面。
+pub(super) fn waiting(world: &GameWorld, owner: u8) -> Vec<(usize, u32)> {
     let requests = &world.town(owner).medic_requests;
     if requests.is_empty() { return Vec::new(); }
     let mut unassigned = HashMap::with_capacity(requests.len());
@@ -39,7 +39,7 @@ pub(super) fn waiting(world: &GameWorld, owner: u8, urgent_only: bool) -> Vec<(u
             unassigned.remove(&patient_id);
         }
         if let Some((_, index)) = unassigned.get_mut(&c.id)
-            && (!urgent_only || c.is_incapacitated()) && c.rescue_reserved_by.is_none() && needs_treatment(world, c) {
+            && c.rescue_reserved_by.is_none() && needs_treatment(world, c) {
             *index = Some(i);
         }
     }
@@ -69,7 +69,7 @@ fn redirect_dose(world: &mut GameWorld, i: usize) -> bool {
         return false;
     }
     let start = c.cell_pos();
-    for (j, bed_id) in waiting(world, c.owner, false) {
+    for (j, bed_id) in waiting(world, c.owner) {
         if i == j || world.citizens[j].tonic_cd_hours > 0.0 || !supplies::effective(world, c, kind, &world.citizens[j]) { continue; }
         let Some(bed) = recovery_bed(world, j).filter(|b| b.id == bed_id) else { continue; };
         let goals = world.installation_stands(bed);

@@ -8,6 +8,7 @@ use crate::building::PlacedFurniture;
 use crate::entity::{AnimState, Citizen, CitizenTask, HaulSource, HaulStop};
 use crate::work_supplies::CraftDelivery;
 mod loose;
+pub(crate) mod clearing;
 mod ground;
 mod offers;
 mod reopen;
@@ -115,14 +116,8 @@ impl crate::storage::ContainerStorage {
     }
 }
 
-//收货格必须能落脚，工地占用的空格也不能派人送货。
-fn can_receive(world: &GameWorld, slot: &StockpileSlot) -> bool {
-    slot.is_available() && world.terrain.is_walkable(slot.cell.x, slot.cell.y, slot.cell.z)
-        && !world.construction_at(slot.cell)
-}
-
 //按堆场收集这一轮可用的货位。同格有多件散货时，搬起其中一件也不能原地入库。
-fn open_stockpiles(world: &GameWorld, loose: &[u8]) -> Vec<OpenStockpile> {
+fn open_stockpiles(world: &GameWorld, loose: &[u8], receiving: &[bool]) -> Vec<OpenStockpile> {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::open_stockpiles"));
     let zone_indices: crate::pathfinder::FastMap<_, _> = world
         .stockpile_zones
@@ -143,7 +138,7 @@ fn open_stockpiles(world: &GameWorld, loose: &[u8]) -> Vec<OpenStockpile> {
         })
         .collect();
     for (idx, slot) in world.stockpile_slots.iter().enumerate() {
-        if loose[idx] > 1 || !can_receive(world, slot) { continue; }
+        if loose[idx] > 1 || !receiving[idx] { continue; }
         let zone = &mut zones[zone_indices[&slot.zone_id]];
         let pos = slot.cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
         zone.min = zone.min.min(pos);
@@ -408,7 +403,7 @@ pub(crate) fn reroute_cargo(world: &mut GameWorld, carriers: &[(usize, ResourceI
             loose[slot] = loose[slot].saturating_add(1);
         }
     }
-    let zones = open_stockpiles(world, &loose);
+    let zones = open_stockpiles(world, &loose, &world.receiving_slots());
     let containers = open_containers(world, &world.unavailable_cabinets());
     let mut targets = HashMap::new();
     let mut requests = Vec::with_capacity(carriers.len().min(*budget));

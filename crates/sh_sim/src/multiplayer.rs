@@ -7,18 +7,21 @@ use sh_assets::building_template::{
 
 use crate::embark::KingdomKind;
 
+mod player_set;
+pub use player_set::PlayerSet;
+
 //房主或单人城镇使用编号 0，客机使用其余编号。
 pub type PlayerId = u8;
 
-//联机人数和房间设置的边界。
-pub const MAX_MULTIPLAYER_PLAYERS: u8 = 8;
+//客户端建房人数包含房主，独立服务端另按在线真人计数。
+pub const MAX_MULTIPLAYER_PLAYERS: u8 = 16;
 pub const MAX_CHAT_HISTORY_SIZE: usize = 128;
 pub const MAX_CHAT_MESSAGE_SIZE: usize = 1024;
 pub const MAX_SIGNAL_EFFECT_SECS: f32 = 5.0;
 pub const DEFAULT_SERVER_PORT: u16 = 27550;
 
 //按玩家编号分配的旗帜颜色。
-pub const PLAYER_COLORS: [[u8; 3]; 8] = [
+pub const PLAYER_COLORS: [[u8; 3]; MAX_MULTIPLAYER_PLAYERS as usize] = [
     [66, 152, 238],  // 1: 晴空蓝
     [224, 78, 72],   // 2: 朱砂红
     [82, 198, 96],   // 3: 翡翠绿
@@ -27,6 +30,14 @@ pub const PLAYER_COLORS: [[u8; 3]; 8] = [
     [242, 134, 56],  // 6: 暖阳橙
     [54, 206, 214],  // 7: 碧水青
     [234, 114, 178], // 8: 樱花粉
+    [156, 218, 56],  // 9: 青柠绿
+    [93, 90, 212],   // 10: 靛蓝
+    [172, 106, 68],  // 11: 栗棕
+    [236, 228, 198], // 12: 象牙白
+    [27, 151, 124],  // 13: 松石绿
+    [188, 52, 112],  // 14: 玫红
+    [134, 169, 188], // 15: 雾蓝
+    [255, 168, 136], // 16: 桃橙
 ];
 
 //联机连接状态。
@@ -42,6 +53,8 @@ pub enum ConnectionState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MultiplayerSettings {
     pub allow_remote_connections: bool,
+    #[serde(default)]
+    pub dedicated: bool,
     pub max_players: u8,
     pub game_speed_anarchy: bool,
     pub server_port: u16,
@@ -52,11 +65,28 @@ impl Default for MultiplayerSettings {
     fn default() -> Self {
         Self {
             allow_remote_connections: false,
+            dedicated: false,
             max_players: 4,
             game_speed_anarchy: false,
             server_port: DEFAULT_SERVER_PORT,
             room_name: lang::tr("sim.multiplayer.stonehearth_opens_room").to_string(),
         }
+    }
+}
+
+impl MultiplayerSettings {
+    //独立服用 0 表示不额外限制在线人数。
+    pub fn player_limit(&self) -> Option<u8> {
+        if self.dedicated {
+            (self.max_players != 0).then_some(self.max_players)
+        } else {
+            Some(self.max_players.clamp(2, MAX_MULTIPLAYER_PLAYERS))
+        }
+    }
+
+    //房间面板和服务端日志使用同一个人数上限说明。
+    pub fn player_limit_label(&self) -> String {
+        self.player_limit().map_or_else(|| lang::tr("ui.multiplayer.no_limit").to_string(), |n| n.to_string())
     }
 }
 
@@ -73,6 +103,8 @@ pub struct ConnectedPlayer {
     pub is_host: bool,
     pub is_camp_placed: bool,
     pub camp_center: [f32; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perch: Option<crate::walk::mount::Perch>,
     pub gold: u32,
     pub citizen_count: u32,
     pub net_worth: u32,
@@ -103,6 +135,7 @@ impl ConnectedPlayer {
             is_host: true,
             is_camp_placed: true,
             camp_center,
+            perch: None,
             gold,
             citizen_count: 0,
             net_worth: 0,
@@ -163,6 +196,8 @@ pub enum BlueprintMode {
     Plan,
     Start { auto_queue: bool },
     Instant,
+    //只允许改建打开编辑器时的那一版房屋。
+    Remodel { revision: u32, auto_queue: bool },
 }
 
 //只传原始设计数据，造价和有效性由房主根据当前资源表计算。
@@ -278,6 +313,7 @@ pub enum PlayerCommand {
         a: [i32; 2],
         b: [i32; 2],
         floor_y: i32,
+        targets: Vec<u32>,
     },
     CancelAllTasksRect {
         a: [i32; 2],
@@ -312,6 +348,9 @@ pub enum PlayerCommand {
     RenameBuilding { site_id: u32, name: String },
     TeleportCitizen { citizen_id: u32, cell: [i32; 3] },
     SetEquipmentRole { citizen_id: u32, role: u8 },
+    DeployPavise { citizen_id: u32, deploy: bool },
+    //只提交款式，货源、品质和穿戴资格由房主决定。空值恢复自动换装。
+    SelectGear { citizen_id: u32, slot: crate::GearSlot, kind: Option<crate::ResourceId> },
     SetCitizenOutfit {
         citizen_id: u32,
         outfit_idx: u8,
@@ -429,6 +468,8 @@ pub enum PlayerCommand {
     Incubate { furniture_id: u32, cancel: bool },
     OpenExpedition { furniture_id: u32 },
     DispatchAmberstone { quest_id: u32, citizen_ids: Vec<u32> },
+    SetTownPreferences { preferences: crate::quests::TownPreferences },
+    QuestStorage { quest_id: u32, enabled: bool, empty: bool },
     CompleteQuest {
         quest_id: u32,
     },
@@ -464,8 +505,12 @@ pub enum PlayerCommand {
         source: Option<crate::installation::StockSelection>,
         uri: String,
         cell: [i32; 3],
+        end: [i32; 3],
         yaw: f32,
         instant: bool,
+    },
+    CancelPlacement {
+        furniture_id: u32,
     },
     PlaceGuestCamp {
         cell: [i32; 3],

@@ -105,11 +105,11 @@ pub(super) fn work_help(world: &GameWorld, site: &ConstructionSite) -> Option<Wo
     if world.town(site.owner).town_alert {
         return Some(alert);
     }
-    if !world.town(site.owner).work_enabled.build {
-        return Some(WorkHelp::roster(lang::tr("ui.build_designer.construction_whole_town_suspended"), lang::tr("ui.build_designer.right_click_construction_column_heading")));
-    }
     if placing {
         return Some(WorkHelp::roster(lang::tr("ui.build_designer.installation_workers_available_time"), lang::tr("ui.build_designer.please_open_list_hearthlings_check")));
+    }
+    if !world.town(site.owner).work_enabled.build {
+        return Some(WorkHelp::roster(lang::tr("ui.build_designer.construction_whole_town_suspended"), lang::tr("ui.build_designer.right_click_construction_column_heading")));
     }
     let mut local = world.citizens.iter().filter(|c| c.owner == site.owner && c.work_options(world).build);
     if local.any(|c| c.work_player() == site.owner && !c.is_incapacitated() && !c.work_orders.build) {

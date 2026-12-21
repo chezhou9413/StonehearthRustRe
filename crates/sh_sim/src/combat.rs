@@ -128,11 +128,21 @@ pub enum GearSlot {
     LeftArm = 3,
     Accessory = 4,
     Cape = 5,
+    Tools = 6,
+    Backpack = 7,
+    BeeHat = 8,
+    Pavise = 9,
+    Boots = 10,
+    Mask = 11,
+    RightArm = 12,
 }
 
 impl GearSlot {
-    pub const COUNT: usize = 6;
-    pub const ALL: [Self; Self::COUNT] = [Self::MainHand, Self::Torso, Self::Helmet, Self::LeftArm, Self::Accessory, Self::Cape];
+    pub const COUNT: usize = 13;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::MainHand, Self::Torso, Self::Helmet, Self::LeftArm, Self::Accessory, Self::Cape,
+        Self::Tools, Self::Backpack, Self::BeeHat, Self::Pavise, Self::Boots, Self::Mask, Self::RightArm,
+    ];
 
     //未知槽位不参与自动换装，避免将职业能力误作上衣。
     pub(crate) fn recognize(slot: &str) -> Option<Self> {
@@ -140,8 +150,15 @@ impl GearSlot {
             "mainhand" | "weapon" => Some(Self::MainHand),
             "helmet" | "head" | "hat" => Some(Self::Helmet),
             "leftarm" | "shield" | "offhand" => Some(Self::LeftArm),
-            "accessory" | "ring" | "circlet" => Some(Self::Accessory),
+            "accessory" | "ring" | "circlet" | "quiver_arrows" | "quiver_bolts" => Some(Self::Accessory),
             "cape" => Some(Self::Cape),
+            "tools" => Some(Self::Tools),
+            "backpack" => Some(Self::Backpack),
+            "beekeeping_hat" => Some(Self::BeeHat),
+            "pavise_shield" => Some(Self::Pavise),
+            "boots" => Some(Self::Boots),
+            "mask" => Some(Self::Mask),
+            "rightarm" => Some(Self::RightArm),
             "torso" | "armor" => Some(Self::Torso),
             _ => None,
         }
@@ -160,6 +177,13 @@ impl GearSlot {
             Self::LeftArm => lang::tr("sim.combat.off_hand"),
             Self::Accessory => lang::tr("sim.combat.accessories"),
             Self::Cape => lang::tr("sim.combat.cape"),
+            Self::Tools => lang::tr("sim.combat.gear_tools"),
+            Self::Backpack => lang::tr("sim.combat.gear_backpack"),
+            Self::BeeHat => lang::tr("sim.combat.gear_beekeeping_hat"),
+            Self::Pavise => lang::tr("sim.combat.gear_pavise_shield"),
+            Self::Boots => lang::tr("sim.combat.gear_boots"),
+            Self::Mask => lang::tr("sim.combat.gear_mask"),
+            Self::RightArm => lang::tr("sim.combat.gear_rightarm"),
         }
     }
 }
@@ -206,11 +230,33 @@ impl GearSlotItem {
     }
 }
 
+//快照只传到最后一个已占用的槽位，普通居民无需为整套扩展装备传空值。
+fn write_slots<T: Serialize, S: serde::Serializer>(slots: &[Option<T>; GearSlot::COUNT], out: S) -> Result<S::Ok, S::Error> {
+    let len = slots.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+    slots[..len].serialize(out)
+}
+
+//槽号与装备类别一一对应，拒绝当前协议以外的槽号。
+fn read_slots<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(input: D) -> Result<[Option<T>; GearSlot::COUNT], D::Error> {
+    let slots = Vec::<Option<T>>::deserialize(input)?;
+    if slots.len() > GearSlot::COUNT {
+        return Err(serde::de::Error::invalid_length(slots.len(), &"装备槽位数量超限"));
+    }
+    let mut slots = slots.into_iter();
+    Ok(std::array::from_fn(|_| slots.next().flatten()))
+}
+
 //居民各部位的装备和攻防合计。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EquippedGear {
     pub preference: u8,
-    // 离职时归还实际领用的那一档品质
+    //盾牌留在装备栏，部署状态只在交战中生效。
+    #[serde(default)]
+    pub deployed: bool,
+    //按槽位指定款式，同款仍自动换用品质更高的实物。
+    #[serde(default, serialize_with = "write_slots", deserialize_with = "read_slots")]
+    pub selected: [Option<crate::ResourceId>; GearSlot::COUNT],
+    //离职时归还实际领用的那一档品质。
     #[serde(default)]
     pub promotion_tool_quality: crate::storage::ItemQuality,
     pub promotion_tool_maker: Option<u32>,
@@ -224,7 +270,7 @@ pub struct EquippedGear {
     pub armor_def: f32,
     pub shield_name: Option<String>,
     pub shield_def: f32,
-    #[serde(default)]
+    #[serde(default, serialize_with = "write_slots", deserialize_with = "read_slots")]
     pub slots: [Option<GearSlotItem>; GearSlot::COUNT],
 }
 
@@ -256,12 +302,10 @@ impl EquippedGear {
         }
         let torso = self.slots[GearSlot::Torso as usize].as_ref();
         let helm = self.slots[GearSlot::Helmet as usize].as_ref();
-        let acc = self.slots[GearSlot::Accessory as usize].as_ref();
+        if self.slot(GearSlot::Pavise).is_none() { self.deployed = false; }
         self.armor_name = torso.or(helm).map(|x| x.name.clone());
-        self.armor_def = torso.map_or(0.0, |x| x.def)
-            + helm.map_or(0.0, |x| x.def)
-            + self.slot(GearSlot::Cape).map_or(0.0, |x| x.def)
-            + acc.map_or(0.0, |x| x.def);
+        self.armor_def = GearSlot::ALL.into_iter().filter(|slot| !matches!(slot, GearSlot::MainHand | GearSlot::LeftArm))
+            .filter_map(|slot| self.slot(slot)).map(|item| item.def).sum();
         if let Some(s) = &self.slots[GearSlot::LeftArm as usize] {
             self.shield_name = Some(s.name.clone());
             self.shield_def = s.def;

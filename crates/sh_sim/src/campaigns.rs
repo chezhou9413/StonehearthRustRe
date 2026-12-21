@@ -343,6 +343,8 @@ pub struct CampaignState {
     //活跃任务包含收集、交付、营地讨伐、外派和城镇晋升试炼。
     #[serde(default)]
     pub active_quests: Vec<crate::quests::ActiveQuest>,
+    #[serde(default)]
+    pub quest_storage: std::collections::BTreeMap<u32, crate::quests::QuestStorage>,
     //晋升时保留原建筑，庆典轨道运行到换装时间才切换外观。
     pub ceremonies: Vec<crate::campaigns_town::TownCeremony>,
     //战役结束时全城获得的持续加成。

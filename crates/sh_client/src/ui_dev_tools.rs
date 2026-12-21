@@ -48,7 +48,7 @@ pub fn draw_dev_tools(
     state: &mut UiState,
     actions: &mut UiActions,
 ) {
-    if !settings.dev_mode {
+    if !settings.dev_mode || screen == ScreenState::InGame && state.dev_toolbar_hidden {
         state.dev_units.reset();
         return;
     }

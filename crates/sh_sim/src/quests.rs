@@ -1,5 +1,7 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
 mod delivery;
+mod storage;
+pub use storage::{NetworkData, QuestStorage, TownPreferences};
 mod mod_delivery;
 mod defence;
 mod tricks;
@@ -371,6 +373,7 @@ impl GameWorld {
         self.campaigns.active_quests.retain(|q| q.owner != owner || q.tag != quest.tag);
         self.link_quest_bulletin(&mut quest);
         self.campaigns.active_quests.push(quest);
+        self.open_quest_storage(self.campaigns.active_quests.len() - 1);
         self.events.push(SimEvent::QuestAccepted { quest_id: qid, pos, owner });
         qid
     }
@@ -441,6 +444,7 @@ impl GameWorld {
         if self.resources.encounters.quests.get(tag).is_some_and(|d| d.recruit)
             && self.welcome_immigrant(owner, None).is_none() { return false; }
         payment.pay(self, owner);
+        self.campaigns.quest_storage.remove(&quest_id);
         if self.request_mod_dispatch(pos_idx) { return true; }
         let quest = self.campaigns.active_quests.remove(pos_idx);
         self.thank_guest(&quest);
@@ -502,6 +506,7 @@ impl GameWorld {
             return false;
         };
         let q = self.campaigns.active_quests.remove(idx);
+        self.release_quest_storage(q.id);
         self.guest_trick(&q);
         self.finish_mod_delivery(owner, q.id, &q.tag, false);
         if let QuestObjective::TownUpgradeTrial { .. } = q.objective {
@@ -554,6 +559,7 @@ impl GameWorld {
         for (qid, owner, title) in expired {
             let idx = self.campaigns.active_quests.iter().position(|q| q.id == qid).unwrap();
             let quest = self.campaigns.active_quests.remove(idx);
+            self.release_quest_storage(quest.id);
             if let Some(id) = quest.bulletin_id && let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
                 b.resolved = true;
             }
@@ -587,6 +593,7 @@ impl GameWorld {
             QuestObjective::DefeatCamp { camp_id, .. } => self.enemy_camps.iter().any(|camp| camp.id == camp_id),
             _ => true,
         });
+        self.step_quest_storage();
         self.prune_bulletins();
     }
 

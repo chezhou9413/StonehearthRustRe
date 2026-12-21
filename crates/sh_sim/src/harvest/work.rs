@@ -22,7 +22,10 @@ impl GameWorld {
     pub(crate) fn step_harvest(&mut self, i: usize, idx: usize, elapsed: f32, dt: f32) -> bool {
         let node = &self.harvest_nodes[idx];
         let (node_id, kind, pos) = (node.id, node.kind, node.pos);
-        let (anim, tool, duration, speed) = if kind.uses_chop_anim() {
+        let shovel = node.uproot || kind.landscape(&self.resources, self.biome).is_some_and(|e| e.shovel);
+        let (anim, tool, duration, speed) = if shovel && self.citizens[i].kit_tool(self, HeldTool::Shovel).is_some() {
+            (AnimState::Work, Some(HeldTool::Shovel), 100.0 / 30.0, 1.0)
+        } else if kind.uses_chop_anim() {
             (AnimState::Chop, Some(HeldTool::Axe), 35.0 / 30.0, 1.0)
         } else if kind.uses_pickaxe() {
             let rules = self.resources.construction_rules();
@@ -31,7 +34,7 @@ impl GameWorld {
             (AnimState::Fiddle, None, 100.0 / 30.0, 1.0)
         };
         let worker = &self.citizens[i];
-        let now = elapsed + dt * worker.effective_work_speed(self);
+        let now = elapsed + dt * worker.effective_work_speed(self) * tool.map_or(1.0, |t| worker.tool_speed(self, t));
         //到达和真正收取时复核落脚点，封路或地形变化后不能隔墙继续清障。
         if (elapsed == 0.0 || now >= duration)
             && !crate::scheduler::collect_adjacent_cells_for_node(&self.terrain, node).contains(&worker.cell_pos()) {
@@ -80,6 +83,7 @@ impl GameWorld {
         } else {
             self.collect_harvest(i, idx)
         };
+        let repeat = self.town(self.citizens[i].work_player()).preferences.enable_auto_harvest;
         let node = &mut self.harvest_nodes[idx];
         node.durability -= cost;
         if node.durability > 0.0 {
@@ -98,7 +102,9 @@ impl GameWorld {
         if let Some(period) = node.renewal_period.filter(|_| !remove) {
             node.depleted = true;
             node.regrow_timer = period;
+            let owner = node.harvest_owner.filter(|_| repeat);
             self.harvest_index.set_marked(node, None);
+            if owner.is_some() { self.harvest_index.set_marked(node, owner); }
         } else {
             if let Some((min, max)) = node.collision_bounds() {
                 self.terrain.remove_collision_box(min, max);
@@ -111,6 +117,9 @@ impl GameWorld {
         }
         if harvested && kind.is_tree() && remove {
             self.drop_tree_hive(i, kind);
+            if !self.harvest_nodes[idx].clear_permanently {
+                self.leave_tree_stump(idx, self.citizens[i].work_player());
+            }
         }
         if harvested && !self.resources.titles.harvest.is_empty() {
             let resources = self.resources.clone();
@@ -138,6 +147,26 @@ impl GameWorld {
         worker.task = CitizenTask::Idle;
         worker.idle_timer = 0.05;
         remove
+    }
+
+    //砍树留下同位置、朝向和品质的树桩，移栽和施工清障不占回刚腾出的地块。
+    fn leave_tree_stump(&mut self, idx: usize, owner: u8) {
+        let tree = &self.harvest_nodes[idx];
+        let Some(alias) = tree.kind.landscape(&self.resources, self.biome).and_then(|node| node.stump.as_ref()) else { return };
+        let catalog = &self.resources.vanilla.as_ref().unwrap().landmarks;
+        let species = catalog.stumps[alias];
+        let stump = &catalog.flora[species as usize];
+        let kind = HarvestKind::flora(species, stump, tree.yaw);
+        let (quality, planted) = (tree.quality, tree.planted_by);
+        self.insert_harvest_node(kind, tree.cell, tree.yaw, stump.scale);
+        let auto = self.town(owner).preferences.auto_harvest_tree_stumps;
+        let node = self.harvest_nodes.last_mut().unwrap();
+        node.quality = quality;
+        node.planted_by = planted;
+        if auto {
+            self.harvest_index.set_marked(node, Some(owner));
+            self.labor_requests[owner as usize].harvest += 1;
+        }
     }
 
     //伴生种子单独抽取，活力旗只降低产出木材时的耐久消耗。

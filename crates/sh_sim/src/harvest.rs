@@ -81,7 +81,7 @@ impl HarvestIndex {
             node.depleted = false;
             node.durability = 1.0;
             node.regrow_timer = 0.0;
-            if node.uproot && let Some(owner) = node.harvest_owner {
+            if let Some(owner) = node.harvest_owner {
                 requests[owner as usize].harvest += 1;
             }
             false

@@ -8,6 +8,8 @@ pub(super) struct Input {
     pub look: Vec2,
     pub sprint: bool,
     pub jump: bool,
+    pub ride_view: bool,
+    pub flapping: bool,
     pub toggle: bool,
     pub exit: bool,
     pub action: Option<Action>,
@@ -79,6 +81,8 @@ impl Gamepad {
             sprint: pad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB != 0
                 || u16::from(pad.bLeftTrigger) > XINPUT_GAMEPAD_TRIGGER_THRESHOLD,
             jump: pressed & XINPUT_GAMEPAD_A != 0,
+            ride_view: pressed & XINPUT_GAMEPAD_RIGHT_THUMB != 0,
+            flapping: pad.wButtons & XINPUT_GAMEPAD_A != 0,
             toggle: pressed & XINPUT_GAMEPAD_BACK != 0,
             exit: pressed & XINPUT_GAMEPAD_B != 0,
             action: if pressed & XINPUT_GAMEPAD_X != 0 { Some(Action::Use) }

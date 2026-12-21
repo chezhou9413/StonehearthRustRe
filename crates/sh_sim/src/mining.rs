@@ -193,6 +193,9 @@ pub struct StandaloneLadder {
     pub base: IVec3,
     pub height: i32,
     pub normal_xz: IVec2,
+    //只跟踪开工后在矿区内新架设的木梯，既有木梯不随矿区消失。
+    #[serde(default)]
+    pub mining_zone: Option<u32>,
     #[serde(default)]
     pub teardown: bool,
 }

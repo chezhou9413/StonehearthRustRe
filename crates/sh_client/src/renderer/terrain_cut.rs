@@ -27,9 +27,12 @@ impl CutMeshes {
         self.chunks.values().filter_map(|(solid, _)| solid.as_ref())
     }
 
-    //水面和普通地形共用透明通道。
-    pub(super) fn water(&self) -> impl Iterator<Item = &GpuMesh> {
-        self.chunks.values().filter_map(|(_, water)| water.as_ref())
+    //选择反射高度和绘制水面都只看主视锥，镜像中的水不能反过来影响选面。
+    pub(super) fn water<'a>(&'a self, regular: &'a BTreeMap<usize, GpuMesh>, world: &'a GameWorld,
+        cut: &'a crate::map_marks::MiningCut, view: &'a Frustum) -> impl Iterator<Item = &'a GpuMesh> {
+        regular.iter().filter_map(|(&i, mesh)| cut.uses_base(world.terrain.chunks()[i].coord.y).then_some(mesh))
+            .chain(self.chunks.values().filter_map(|(_, water)| water.as_ref()))
+            .filter(|mesh| view.intersects_aabb(mesh.model_min, mesh.model_max))
     }
 }
 

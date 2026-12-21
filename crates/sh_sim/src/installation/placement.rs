@@ -5,7 +5,7 @@ use sh_assets::{defs::ResourceCatalog, vanilla::{fixtures::wall_normal, items::F
 use crate::{GameWorld, ResourceId, VoxelWorld, building::PlacedFurniture};
 
 //实体朝向以弧度保存，放置区域按最接近的九十度取整。
-fn degrees(yaw: f32) -> i32 {
+pub(super) fn degrees(yaw: f32) -> i32 {
     ((yaw / std::f32::consts::FRAC_PI_2).round() as i32).rem_euclid(4) * 90
 }
 

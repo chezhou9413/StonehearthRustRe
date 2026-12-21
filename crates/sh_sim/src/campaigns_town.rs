@@ -39,7 +39,8 @@ impl GameWorld {
     pub(crate) fn step_town_bonuses(&mut self) {
         let day = self.calendar.total_day();
         let hour = self.calendar.hour;
-        for owner in 0..self.towns.len() as u8 {
+        for index in 0..self.towns.len() {
+            let owner = index as u8;
             let city = &self.town(owner).town_progression;
             let Some(path) = city.tier2_hearth else { continue };
             let due = city.next_bonus_day <= day;

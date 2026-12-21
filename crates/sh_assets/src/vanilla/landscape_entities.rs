@@ -50,6 +50,8 @@ pub struct LandscapeEntity {
     pub depleted: Option<String>,
     pub harvest: Option<ResourceId>,
     pub pollinatable: bool,
+    pub stump: Option<String>,
+    pub shovel: bool,
     pub transplant: Option<ResourceId>,
     pub guaranteed: Vec<ResourceId>,
     pub durability: usize,
@@ -188,8 +190,13 @@ pub(super) fn from_entity(reader: &TableReader<'_>,
             || !source.color.iter().all(|v| (0.0..=4.0).contains(v)) { return None; }
         Some(source)
     } else { None };
+    let stump = &entity["entity_data"]["stonehearth:stump_data"];
     Some(LandscapeEntity {
         glow,
+        stump: if source["harvester_effect"] == "chop" && stump["ignore_listener"] != true {
+            stump["stump_alias"].as_str().map(str::to_owned)
+        } else { None },
+        shovel: source["harvester_effect"] == "shovel",
         uri: uri.to_owned(),
         appeal: super::appeal::entity_value(entity),
         name,

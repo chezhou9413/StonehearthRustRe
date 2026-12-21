@@ -8,7 +8,9 @@ mod supply;
 pub(crate) enum BuildConfirmation {
     New,
     Clear,
+    ClearItems { a: [i32; 2], b: [i32; 2], floor_y: i32, targets: Vec<u32> },
     CancelEdit,
+    Remodel { id: u32, revision: u64, removed: u32, added: u32, fixtures: u32 },
     Save { site: Option<u32>, name: String },
     Remove(u32),
     DeleteTemplate(String),
@@ -45,7 +47,16 @@ pub(crate) fn confirm_action(ctx: &Context, tex: &mut UiTextures, assets: &Asset
             (lang::tr("ui.build_designer.new_construction"), message.to_owned(), lang::tr("ui.build_designer.new"), false)
         }
         Clear => (lang::tr("ui.build_designer.empty_sketches"), lang::trf("ui.build_designer.confirm_emptiness_design", &[format_args!("{}", state.active_draft.template_name)]), lang::tr("ui.build_designer.clear"), true),
+        ClearItems { targets, .. } => (lang::tr("ui.menu.clear_items"),
+            lang::trf("ui.commands.confirm_clear_items", &[format_args!("{}", targets.len())]),
+            lang::tr("ui.commands.mark_for_clear"), true),
         CancelEdit => (lang::tr("ui.build_designer.drop_figure"), lang::tr("ui.build_designer.discard_unapplied_change_return_original").into(), lang::tr("ui.build_designer.discard_changes"), true),
+        Remodel { id, revision, removed, added, fixtures } => {
+            if !state.revising_site(*id) || *revision != state.active_draft.revision { return; }
+            let question = lang::trf("ui.build_designer.remodel_confirm", &[format_args!("{removed}"),
+                format_args!("{added}"), format_args!("{fixtures}")]);
+            (lang::tr("ui.build_designer.remodel"), question, lang::tr("ui.build_designer.start_remodel"), *removed > 0)
+        }
         Save { .. } => (lang::tr("ui.build_designer.save_building_templates"), String::new(), lang::tr("ui.build_designer.save"), false),
         Remove(id) => {
             let Some(name) = site_name(*id) else { return };
@@ -112,7 +123,13 @@ pub(crate) fn confirm_action(ctx: &Context, tex: &mut UiTextures, assets: &Asset
             state.active_draft.clear(false);
             actions.sfx.push(crate::audio::SfxKind::BuildErase);
         }
+        ClearItems { a, b, floor_y, targets } =>
+            actions.player_commands.push(sh_sim::PlayerCommand::ClearItemsRect { a, b, floor_y, targets }),
         CancelEdit => actions.site_edit = Some(crate::ui_build::SiteEditAction::Cancel),
+        Remodel { .. } => {
+            actions.commit_build_draft = true;
+            *tool = ToolMode::Select;
+        }
         Save { site, name } => actions.save_building_template = Some((site, name.trim().to_owned())),
         Remove(id) => actions.remove_building = Some(id),
         DeleteTemplate(id) => actions.delete_custom_template = Some(id),

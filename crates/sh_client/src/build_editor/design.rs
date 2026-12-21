@@ -50,8 +50,8 @@ impl BuildingDraft {
     }
 
     //把已落地的设计还原为手绘草图，保留房间归属、开孔、屋面参数和配件品质。
-    pub fn from_site(site: &ConstructionSite, brushes: &BrushCatalog) -> Result<Self, &'static str> {
-        if site.phase != ConstructionPhase::Designing { return Err(lang::tr("client.build_editor.only_edit_blueprints_have_yet")); }
+    pub fn from_site(world: &sh_sim::GameWorld, site: &ConstructionSite, brushes: &BrushCatalog) -> Result<Self, &'static str> {
+        if !site.editable() { return Err(lang::tr("client.build_editor.only_edit_blueprints_have_yet")); }
         let mut plan = site.design.clone().ok_or(lang::tr("client.build_editor.blueprint_does_have_editable_component"))?;
         plan.transform(0, site.origin);
         let mut draft = Self::default();
@@ -79,7 +79,9 @@ impl BuildingDraft {
             });
         }
         draft.assign_shared_cells();
-        draft.fixtures = site.fixtures.iter().map(|f| BlueprintFixture {
+        let fixtures = if site.phase == ConstructionPhase::Completed { world.installed_fixtures(site) }
+            else { site.fixtures.iter().collect() };
+        draft.fixtures = fixtures.into_iter().map(|f| BlueprintFixture {
             uri: f.uri.clone(), local_pos: f.cell, rotation_deg: (f.yaw.to_degrees().round() as i32).rem_euclid(360),
             wall_mounted: f.wall_mounted, quality: f.quality.map(|q| q as u8),
         }).collect();

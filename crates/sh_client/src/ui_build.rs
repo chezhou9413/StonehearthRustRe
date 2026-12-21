@@ -1,7 +1,7 @@
 use sh_assets::i18n as lang;
 mod placement;
 pub use placement::draw_furniture_catalog_window;
-pub(crate) use placement::{filter_workbenches, show_stock};
+pub(crate) use placement::{filter_workbenches, placement_search_id, show_stock};
 pub(crate) use placement::WIDTH as PLACEMENT_WIDTH;
 
 use crate::ui::{SelectedTarget, ToolMode, UiActions, UiState};
@@ -433,7 +433,14 @@ pub fn draw_build_window(
 //修改工地时暂存上一个手绘草图和它的完整撤销记录。
 pub(crate) struct SiteEdit {
     pub id: u32,
+    pub remodel: Option<Remodel>,
     pub previous: Box<crate::build_editor::BuildingDraft>,
+}
+
+//记录打开房屋时的修订号和原位配件，用于核对工程量。
+pub(crate) struct Remodel {
+    pub revision: u32,
+    pub installed: std::collections::HashMap<glam::IVec3, String>,
 }
 
 //手绘和改图均可先保留为待建蓝图。

@@ -1,0 +1,27 @@
+[
+  {
+    "id": "windroost:biome:skerries",
+    "climate": "temperate",
+    "ecology": "file(skerries.json)",
+    "generation": "file(terrain.json)",
+    "card": "file(skerries.png)",
+    "mount": {
+      "all_biomes": true,
+      "name": "@windroost.species",
+      "icon": "file(cover.png)",
+      "model": "file(tideshear.qb)",
+      "rig": "file(rig.json)",
+      "sounds": ["file(beat.ogg)", "file(call.ogg)", "file(wind.ogg)"],
+      "scale": 0.1,
+      "seat": [0, 4.7, 0.1],
+      "cruise": 24,
+      "dive": 48,
+      "flap_seconds": 0.8
+    },
+    "archipelago": {
+      "sea": 16,
+      "ocean_percent": 53,
+      "lift_radius": 56
+    }
+  }
+]

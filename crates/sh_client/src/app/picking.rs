@@ -4,6 +4,20 @@ use glam::{IVec3, Vec3};
 use sh_assets::AssetDatabase;
 use sh_sim::{HarvestKind, VoxelRayHit};
 
+//按飞行伙伴当前姿态逐段拾取，收翼、转头和摆尾都沿用绘制矩阵。
+pub(super) fn mount_hit(models: &crate::model_cache::ModelCache, world: &sh_sim::GameWorld,
+    pose: sh_sim::walk::mount::MountPose, feet: Option<Vec3>, time: f32, origin: Vec3, dir: Vec3) -> Option<f32> {
+    let rig = models.mounts[world.mount_slot() as usize].as_ref()?;
+    let mut nearest = f32::INFINITY;
+    rig.sample(pose, world.mount_spec()?.scale, time + world.viewer as f32, feet, false, |mesh, transform| {
+        let inv = transform.inverse();
+        if let Some(t) = ray_box_hit(inv.transform_point3(origin), inv.transform_vector3(dir), mesh.model_min, mesh.model_max) {
+            nearest = nearest.min(t);
+        }
+    });
+    nearest.is_finite().then_some(nearest)
+}
+
 impl super::RunningState {
     //离开视野时取消追踪，认领和放归时保留同一个体的选中框。
     pub(super) fn sync_selected_unit(&mut self) {
@@ -143,6 +157,12 @@ pub(super) fn pick_world_target(
             selected = Some(target);
         }
     };
+    if let Some(pose) = world.players.iter().find(|p| p.player_id == world.viewer)
+        .and_then(|player| state.motion.companion(world, player))
+        && renderer.mining_cut.entity_visible(pose.pos.floor().as_ivec3()) {
+        let time = state.egui_ctx.input(|i| i.time as f32);
+        consider(SelectedTarget::Mount(world.viewer), mount_hit(models, world, pose, None, time, origin, dir));
+    }
     for (target, _, _, pos) in crate::ui::ownership::flags(world) {
         if renderer.mining_cut.entity_visible(pos.floor().as_ivec3()) {
             consider(target, ray_sphere_hit(origin, dir, pos + Vec3::Y * 1.4, 1.35));

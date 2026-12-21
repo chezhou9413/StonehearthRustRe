@@ -1,7 +1,9 @@
 mod gamepad;
+mod chase;
 mod hud;
 mod interaction;
 mod movement;
+mod riding;
 
 use glam::{Vec2, Vec3};
 use sh_assets::i18n as lang;
@@ -26,6 +28,7 @@ pub(super) struct Walk {
     previous: OrbitCamera,
     vision: TerrainVision,
     walker: Walker,
+    riding: riding::Riding,
     jump: bool,
     action: Option<Action>,
     target: Option<Target>,
@@ -39,16 +42,20 @@ impl Walk {
     pub(super) fn network_pose(&self, yaw: f32) -> WalkPose {
         let mounted = self.walker.ladder.and_then(|ladder| ladder.mounted_pose(self.walker.feet));
         let (feet, yaw) = mounted.unwrap_or((self.walker.feet, yaw + std::f32::consts::PI));
+        let (feet,yaw) = self.riding.pose.filter(|m| m.ridden).map_or((feet,yaw), |m|
+            (m.pos + m.rotation() * Vec3::Y * 2.2, m.yaw + std::f32::consts::PI));
         WalkPose {
+            mount: self.riding.pose,
             feet: feet.to_array(), yaw, climbing: mounted.is_some(),
             reaction: self.reaction,
         }
     }
 
     //使用与互动提示相同的射线结果，墙后和门后的小人不会被高亮。
-    pub(super) fn highlight(&self) -> Option<SelectedTarget> {
+    pub(super) fn highlight(&self, owner: u8) -> Option<SelectedTarget> {
         match self.target {
             Some(Target::Citizen { id, .. }) => Some(SelectedTarget::Citizen(id)),
+            Some(Target::Mount { .. }) => Some(SelectedTarget::Mount(owner)),
             _ => None,
         }
     }
@@ -66,17 +73,41 @@ fn look(camera: &mut OrbitCamera, delta: Vec2) {
 }
 
 impl RunningState {
-    //选中居民时落在他身旁，其余情况以当前地图焦点为准。
+    //选中伙伴时直接接管当前飞行或从鞍旁上鞍。
+    pub(super) fn enter_saddle(&mut self) {
+        self.start_walk(true);
+    }
+
+    //选中居民或伙伴时落在身旁，其余情况以当前地图焦点为准。
     pub(super) fn enter_walk(&mut self) {
+        self.start_walk(false);
+    }
+
+    //只有空中接管可跳过地面落脚检查，骑手和伙伴沿用同一飞行位置。
+    fn start_walk(&mut self, board: bool) {
         if self.walk.is_some() || !self.world_input_enabled() || self.popup_open()
             || self.tool == ToolMode::PlaceCampBanner || !self.window.has_focus() { return; }
         let person = match self.selected {
             Some(SelectedTarget::Citizen(id)) => self.world.citizens.iter().find(|c| c.id == id).map(|c| c.pos),
             _ => None,
         };
-        let center = person.map_or(self.camera.target, |p| p - self.camera.flat_forward() * 1.55);
+        let visiting = self.selected == Some(SelectedTarget::Mount(self.world.viewer));
+        let mut riding = riding::Riding::new(&self.world, &self.motion, visiting);
+        let mount = riding.pose.filter(|_| visiting);
+        if visiting && mount.is_none() {
+            self.walk_error(lang::tr("client.walk.clearance"));
+            return;
+        }
+        let center = if let Some(m) = mount {
+            m.pos + Vec3::new(m.yaw.cos(), 0.0, -m.yaw.sin()) * 4.1
+        } else { person.map_or(self.camera.target, |p| p - self.camera.flat_forward() * 1.55) };
+        let focus = mount.map(|m| m.pos).or(person);
         let space = Space { terrain: &self.world.terrain, doors: &self.renderer.scene.doors };
-        let Some(walker) = space.spawn(center, person) else {
+        let walker = if let Some(m) = mount.filter(|m| m.airborne) {
+            Walker::in_saddle(m.pos)
+        } else if let Some(walker) = space.spawn(center, focus) {
+            walker
+        } else {
             self.walk_error(lang::tr("client.walk.no_ground"));
             return;
         };
@@ -102,8 +133,10 @@ impl RunningState {
         camera.rot_speed_mult = self.camera.rot_speed_mult;
         camera.yaw = self.camera.yaw;
         camera.pitch = 0.08;
-        if let Some(person) = person {
-            let offset = walker.eye() - (person + Vec3::Y * FACE);
+        if board || mount.is_some_and(|m| m.airborne) {
+            riding.board(&mut camera, self.world.mount_spec().unwrap().cruise);
+        } else if let Some(point) = focus {
+            let offset = walker.eye() - (point + Vec3::Y * FACE);
             camera.yaw = offset.x.atan2(offset.z);
             camera.pitch = (offset.y / offset.length()).asin().clamp(-1.48, 1.48);
         }
@@ -112,6 +145,7 @@ impl RunningState {
             previous: std::mem::replace(&mut self.camera, camera),
             vision: std::mem::take(&mut self.ui_state.vision),
             walker, jump: false, action: None, target: None, reaction: None, reply: String::new(), using_pad: false,
+            riding,
         });
         self.audio.play_ui(SfxKind::UiMenuOpen);
     }
@@ -130,7 +164,10 @@ impl RunningState {
         }
         self.window.set_cursor_visible(true);
         self.renderer.scene.doors.release_manual(self.world.paused, &self.audio);
-        self.world.walkers[self.world.viewer as usize] = None;
+        self.world.set_walker(self.world.viewer, None);
+        if let Some(m) = walk.riding.pose.filter(|m| m.ridden) {
+            walk.previous.watch_flight(m.pos, m.yaw);
+        }
         walk.previous.aspect = self.camera.aspect;
         self.camera = walk.previous;
         self.ui_state.vision = walk.vision;
@@ -142,7 +179,8 @@ impl RunningState {
     pub(super) fn walk_mouse(&mut self, dx: f32, dy: f32) {
         let Some(walk) = &mut self.walk else { return };
         walk.using_pad = false;
-        look(&mut self.camera, Vec2::new(dx, dy) * 0.0028);
+        let delta = Vec2::new(dx, dy)*0.0028;
+        if !walk.riding.steer(delta*self.camera.rot_speed_mult) { look(&mut self.camera,delta); }
     }
 
     //漫步的操作不向地图工具、城镇指令和隐藏的界面继续传递。
@@ -152,6 +190,7 @@ impl RunningState {
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return true };
                 if event.state == ElementState::Released {
+                    if walk.riding.held == Some(code) { walk.riding.held = None; }
                     self.keys_down.remove(&code);
                     return false;
                 }
@@ -168,10 +207,14 @@ impl RunningState {
                     if self.modifiers.is_empty() { None } else { find(&combination(code, ModifiersState::empty())) }
                 });
                 match command {
-                    Some(Command::Jump) => walk.jump = true,
+                    Some(Command::Jump) => {
+                        walk.jump = true;
+                        if walk.riding.mounted() { walk.riding.held = Some(code); }
+                    }
                     Some(Command::Interact) => walk.action = Some(Action::Use),
                     Some(Command::Ask) => walk.action = Some(Action::Ask),
                     Some(Command::Pat) => walk.action = Some(Action::Pat),
+                    Some(Command::RideView) if walk.riding.mounted() => walk.riding.third_person ^= true,
                     Some(Command::Held(_)) | None => {
                         self.keys_down.insert(code, self.settings.held_actions(code, self.modifiers, true));
                     }
@@ -180,6 +223,10 @@ impl RunningState {
                 true
             }
             WindowEvent::MouseInput { button, state, .. } => {
+                if *button == MouseButton::Right && walk.riding.mounted() {
+                    walk.riding.looking = *state == ElementState::Pressed;
+                    return true;
+                }
                 if *state == ElementState::Pressed {
                     walk.using_pad = false;
                     match button {
@@ -214,18 +261,27 @@ impl RunningState {
             self.leave_walk();
             return;
         }
-        if pad.toggle || pad.jump || pad.action.is_some() || pad.movement != Vec2::ZERO || pad.look != Vec2::ZERO {
+        if pad.ride_view && walk.riding.mounted() { walk.riding.third_person ^= true; }
+        if pad.toggle || pad.jump || pad.ride_view || pad.action.is_some() || pad.movement != Vec2::ZERO || pad.look != Vec2::ZERO {
             walk.using_pad = true;
         }
         let axis = |a, b| (i8::from(held(&self.keys_down, a)) - i8::from(held(&self.keys_down, b))) as f32;
         let turn = Vec2::new(axis(Hold::TurnRight, Hold::TurnLeft), axis(Hold::LookDown, Hold::LookUp));
-        look(&mut self.camera, (turn + Vec2::new(pad.look.x, -pad.look.y)) * (dt * 2.65));
+        let delta = (turn + Vec2::new(pad.look.x, -pad.look.y)) * (dt * 2.65);
+        if !walk.riding.steer(delta*self.camera.rot_speed_mult) { look(&mut self.camera,delta); }
         let movement = (pad.movement + Vec2::new(axis(Hold::Right, Hold::Left), axis(Hold::Forward, Hold::Back))).clamp_length_max(1.0);
         let dir = self.camera.flat_forward() * movement.y + self.camera.flat_right() * movement.x;
         let speed = if pad.sprint || held(&self.keys_down, Hold::Sprint) { 7.5 } else { 4.2 };
-        let jump = std::mem::take(&mut walk.jump) || pad.jump;
+        let jump = std::mem::take(&mut walk.jump) || pad.jump || (pad.flapping && walk.riding.mounted());
         let doors = &mut self.renderer.scene.doors;
         let space = Space { terrain: &self.world.terrain, doors };
+        walk.action = pad.action.or(walk.action);
+        if walk.action.is_some() && !walk.riding.mounted() {
+            set_eye(&mut self.camera, walk.walker.eye());
+            walk.refresh_target(&self.world, &self.camera, &self.motion, doors, &self.models,
+                self.egui_ctx.input(|i| i.time as f32));
+        }
+        if walk.ride(&self.world,&mut self.camera,&space,&mut self.audio,movement,jump,dt.min(0.1)) { return; }
         let Some(eye) = walk.walker.advance(&space, dir * speed, movement.y, jump, dt) else {
             self.leave_walk();
             self.walk_error(lang::tr("client.walk.blocked"));
@@ -233,7 +289,6 @@ impl RunningState {
         };
         set_eye(&mut self.camera, eye);
         walk.walker.hold_passage(&self.world.terrain, doors);
-        walk.action = pad.action.or(walk.action);
         walk.interact(&self.world, &self.camera, &self.motion, doors, &mut self.audio, dt);
     }
 }

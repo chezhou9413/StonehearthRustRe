@@ -249,6 +249,7 @@ pub(crate) fn draw_template_list_panel(
         state.build_confirmation = Some(crate::ui_build_designer::BuildConfirmation::DeleteTemplate(id));
         actions.small_click = true;
     } else if let Some((preset, id, key)) = pick {
+        ctx.memory_mut(|m| m.stop_text_input());
         choose_template(state, tool, actions, assets, preset, id, key);
     }
 }

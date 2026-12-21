@@ -34,10 +34,24 @@ pub(crate) fn weapons_drawn(c: &Citizen, anim: AnimState, carrying: bool) -> boo
 
 //穿戴的实物优先，只有没有升级物品的槽位才使用职业配装。
 pub(super) fn models_for<'a>(world: &'a GameWorld, c: &Citizen, slot: GearSlot) -> Option<&'a EquipmentModels> {
+    if matches!(slot, GearSlot::Helmet | GearSlot::Mask)
+        && let Some(hat) = c.attachments(world, GearSlot::BeeHat) && world.harvesting_hive(c) {
+        return if slot == GearSlot::Helmet { hat.helmet.as_deref() } else { hat.mask.as_deref() };
+    }
     if slot == GearSlot::Helmet && c.gear.helmet_locked() { return None; }
+    if slot == GearSlot::Pavise && let Some(p) = c.pavise(world) { return Some(&p.models); }
     if let Some(item) = c.gear.slot(slot) {
         Some(&world.resources.get(item.resource).meta.equipment.as_ref()?.models)
     } else {
+        if matches!(slot, GearSlot::Helmet | GearSlot::RightArm | GearSlot::Mask)
+            && let Some(armor) = c.attachments(world, GearSlot::Torso) {
+            let model = match slot {
+                GearSlot::Helmet => armor.helmet.as_deref(),
+                GearSlot::RightArm => armor.right_arm.as_deref(),
+                _ => armor.mask.as_deref(),
+            };
+            if model.is_some() { return model; }
+        }
         Some(&world.issued_gear(c, slot)?.models)
     }
 }
@@ -61,16 +75,22 @@ pub(crate) fn equipment_parts<'a>(world: &'a GameWorld, c: &Citizen, rig: Citize
     let female = sh_sim::HumanAppearanceSpec::decode(c.appearance_id).is_female;
     let race = c.race;
     let locked = c.gear.offhand_locked();
+    let deployed = c.pavise(world).is_some();
+    let tool = c.held_tool.and_then(|t| c.kit_tool(world, t)).and_then(|item| variant(&item.models, race, female));
     [
         (GearSlot::MainHand, 0, "mainHand"),
         (GearSlot::LeftArm, 0, "leftArm"),
         (GearSlot::Helmet, rig.equip_head_mode(), "head"),
         (GearSlot::Accessory, rig.equip_torso_mode(), "torso"),
         (GearSlot::Cape, rig.equip_torso_mode(), "torso"),
+        (GearSlot::Backpack, rig.equip_torso_mode(), "torso"),
+        (GearSlot::RightArm, 0, "rightArm"),
+        (GearSlot::Mask, 0, "head"),
+        if deployed { (GearSlot::Pavise, 0, "pavise") } else { (GearSlot::Pavise, rig.equip_torso_mode(), "torso") },
     ].map(|(slot, mode, bone)| {
         if !armed && matches!(slot, GearSlot::MainHand | GearSlot::LeftArm) { return None; }
         if slot == GearSlot::LeftArm && locked { return None; }
         let model = variant(models_for(world, c, slot)?, race, female)?;
         Some((model, mode, bone))
-    }).into_iter().flatten()
+    }).into_iter().flatten().chain(tool.map(|model| (model, 0, "mainHand")))
 }

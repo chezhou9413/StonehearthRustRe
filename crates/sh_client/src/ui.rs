@@ -82,6 +82,7 @@ pub enum SettingsTab {
     Audio,
     System,
     Gameplay,
+    Ace,
     Controls,
 }
 
@@ -111,6 +112,7 @@ pub(crate) mod ownership;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectedTarget {
     Citizen(u32),
+    Mount(PlayerId),
     Hostile(u32),
     EnemyCampPiece(u32, usize),
     WildCritter(u32),
@@ -237,6 +239,9 @@ pub struct UiState {
     pub show_furniture_panel: bool,
     pub placement_notice: Option<(f64, String)>,
     pub furniture_search: String,
+    pub fence_pattern: Vec<String>,
+    pub editing_fence: bool,
+    pub placing_fence: bool,
     pub selected_furniture_uri: Option<String>,
     pub selected_furniture_source: Option<sh_sim::installation::StockSelection>,
     pub placement_rot_steps: i32,
@@ -316,6 +321,8 @@ pub struct UiState {
     pub log_show_warn: bool,
     pub log_show_info: bool,
     pub log_show_debug: bool,
+    pub dev_toolbar_hidden: bool,
+    pub entity_info: Option<SelectedTarget>,
     pub log_auto_scroll: bool,
     pub log_search: String,
     pub log_category_filter: String,
@@ -404,6 +411,9 @@ impl Default for UiState {
             show_furniture_panel: false,
             placement_notice: None,
             furniture_search: String::new(),
+            fence_pattern: Vec::new(),
+            editing_fence: false,
+            placing_fence: false,
             selected_furniture_uri: None,
             selected_furniture_source: None,
             placement_rot_steps: 0,
@@ -478,6 +488,8 @@ impl Default for UiState {
             log_show_warn: true,
             log_show_info: true,
             log_show_debug: false,
+            dev_toolbar_hidden: false,
+            entity_info: None,
             log_auto_scroll: true,
             log_search: String::new(),
             log_category_filter: "all".to_string(),
@@ -716,11 +728,12 @@ pub fn build_ui(
         return actions;
     }
     //先给常驻的联机和战况信息留位，建筑工具栏从它们的下沿开始排布。
+    let dev_space = crate::ui_dev_tools::toolbar_space(settings.dev_mode && !ui_state.dev_toolbar_hidden);
     let top = draw_multiplayer_hud_badges(ctx, tex, assets, world, ui_state, host_listening_port, remote_status,
-        crate::ui_dev_tools::toolbar_space(settings.dev_mode), &mut actions);
+        dev_space, &mut actions);
     let top = draw_status_bar(ctx, tex, assets, world, ui_state, tool, settings.show_perf_hud.then_some((fps, stats)),
         top, &mut actions);
-    draw_command_bar(ctx, tex, assets, scripts, world, local_player_id, ui_state, tool, settings, &mut actions);
+    draw_command_bar(ctx, tex, assets, scripts, world, local_player_id, ui_state, tool, settings, stats.phase_ms, &mut actions);
     if let Some((until, message)) = ui_state.walk_error && ctx.input(|i| i.time) < until {
         crate::ui_game_skin::tool_tip(ctx, ctx.screen_rect(), lang::tr("client.walk.title"), message);
     }
@@ -790,18 +803,18 @@ pub fn build_ui(
     if let Some(target) = selected
         && !designing && ui_state.open_submenu.is_none()
     {
-        draw_original_unit_frame(ctx, tex, assets, ui_state, tool, world, local_player_id, target, &mut actions);
+        draw_original_unit_frame(ctx, tex, assets, ui_state, tool, world, local_player_id, target, settings, &mut actions);
     }
     draw_crop_palette(ctx, tex, assets, ui_state, world, local_player_id, selected, &mut actions);
     let mut notices = draw_build_window(ctx, tex, assets, world, local_player_id, selected,
         settings, top, ui_state, tool, &mut actions);
     crate::ui_build_designer::confirm_action(ctx, tex, assets, world, local_player_id, ui_state, tool, &mut actions);
 
-    draw_furniture_catalog_window(ctx, tex, assets, world, local_player_id, ui_state, tool, &mut actions);
+    draw_furniture_catalog_window(ctx, tex, assets, world, local_player_id, ui_state, tool, &mut actions, settings);
     draw_original_town_window(ctx, tex, assets, world, ui_state, local_player_id, &mut actions);
     crate::ui_hud::tonics::choose_appearance(ctx, world, local_player_id, &mut actions);
     draw_original_citizens_window(ctx, tex, assets, world, local_player_id, selected, ui_state, &mut actions);
-    draw_original_workshop_window(ctx, tex, assets, world, ui_state, local_player_id, tool, &mut actions);
+    draw_original_workshop_window(ctx, tex, assets, world, ui_state, local_player_id, selected, settings, tool, &mut actions);
     draw_original_multiplayer_menu(ctx, tex, assets, world, ui_state, local_player_id, host_listening_port, &mut actions);
     draw_original_chat_window(ctx, tex, assets, world, ui_state, tool, &mut actions);
     draw_player_trade_window(ctx, tex, assets, world, local_player_id, ui_state, &mut actions);

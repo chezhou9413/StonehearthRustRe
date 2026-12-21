@@ -9,7 +9,14 @@ use sh_assets::{AssetDatabase, catalog::CatalogEntry, i18n::t_or};
 use sh_sim::{GameWorld, JobId, ResolvedRecipe, installation::StockSelection, storage::ItemQuality};
 use sh_sim::tutorial::IntroTutorial;
 
+mod fences;
+
 pub(crate) const WIDTH: f32 = 424.0;
+
+//目录与快捷键共用同一个搜索框焦点。
+pub(crate) fn placement_search_id() -> egui::Id {
+    egui::Id::new("placement_search")
+}
 
 //放置目录筛选模式，默认仅看库存，切换后可浏览缺货的可制作配方。
 #[derive(Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -148,6 +155,9 @@ fn sync_selection(
         if meta.open_loot { return false; }
         if god { return quality.is_none(); }
         if furn.hide_placement_ui { return false; }
+        if state.placing_fence && furn.fence.is_some() && quality.is_none() {
+            return stock[id.0 as usize].iter().any(|&count| count > 0);
+        }
         let Some(q) = quality else { return furn.build_on_site && world.placement_limit(owner, id).is_none(); };
         let idx = q as usize - 1;
         if stock[id.0 as usize][idx] == 0 { return false; }
@@ -163,11 +173,13 @@ fn sync_selection(
 pub fn draw_furniture_catalog_window(
     ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     owner: u8, state: &mut UiState, tool: &mut ToolMode, actions: &mut UiActions,
+    settings: &mut crate::settings::GameSettings,
 ) {
     let filter_id = egui::Id::new("stonehearth_furniture_catalog_filter");
     let open_id = egui::Id::new("stonehearth_furniture_catalog_open");
     let session_id = egui::Id::new("stonehearth_furniture_catalog_session");
     if !state.show_furniture_panel {
+        ctx.memory_mut(|m| m.surrender_focus(placement_search_id()));
         ctx.data_mut(|data| {
             data.remove_temp::<CatalogFilter>(filter_id);
             data.remove_temp::<bool>(open_id);
@@ -218,22 +230,30 @@ pub fn draw_furniture_catalog_window(
                 } else {
                     lang::tr("ui.build.search_inventory_make_formulae").to_owned()
                 };
-                let search_id = ui.id().with("placement_search");
-                if ui.memory(|m| m.top_modal_layer().is_none() && m.focused().is_none_or(|id| id == search_id)) {
-                    crate::ui_build_templates::focus_search(ui.ctx(), search_id, &state.furniture_search);
-                }
+                //平时只显示筛选词，点击或按搜索快捷键后才接收键盘和输入法事件。
+                let search_id = placement_search_id();
+                let editing = ui.memory(|m| m.has_focus(search_id));
                 let edit = ui.add_sized(
                     vec2(edit_w, 30.0),
                     egui::TextEdit::singleline(&mut state.furniture_search)
                         .id(search_id)
+                        .interactive(editing)
                         .desired_width(edit_w)
                         .hint_text(hint),
-                ).on_hover_text(lang::tr("ui.build.ctrl_f_search"));
+                );
+                if !editing {
+                    let activate = edit.interact(Sense::click() - Sense::focusable_noninteractive())
+                        .on_hover_cursor(egui::CursorIcon::Text)
+                        .on_hover_text(lang::tr("ui.build.ctrl_f_search"));
+                    if activate.clicked() {
+                        crate::ui_build_templates::focus_search(ui.ctx(), search_id, &state.furniture_search);
+                    }
+                }
                 let clear = ui.add_sized(vec2(clear_w, 30.0), egui::Button::new("×")).on_hover_text(lang::tr("ui.build.empty_search_workspace_filter")).clicked();
                 if clear {
                     state.furniture_search.clear();
                     egui::TextEdit::store_state(ui.ctx(), search_id, Default::default());
-                    ui.memory_mut(|m| m.request_focus(search_id));
+                    edit.surrender_focus();
                     actions.small_click = true;
                 }
                 if (clear || edit.changed()) && matches!(catalog_filter, CatalogFilter::Workbench(_)) {
@@ -268,6 +288,9 @@ pub fn draw_furniture_catalog_window(
                 });
             }
             let query = state.furniture_search.trim().to_lowercase();
+            if assets.vanilla.constants.heatmaps.is_some() && !teach {
+                fences::draw(ui, world, &stock, state, tool, actions, settings);
+            }
             let groups = categories(world, assets, owner, &stock, &query, god, catalog_filter, teach);
             let has_bench = groups.iter().flat_map(|(_, _, list)| list)
                 .any(|s| s.entry.uri == world.tutorial_bench() && s.count > 0);
@@ -402,6 +425,7 @@ pub fn draw_furniture_catalog_window(
                 });
         });
     if !open {
+        ctx.memory_mut(|m| m.surrender_focus(placement_search_id()));
         ctx.data_mut(|data| {
             data.remove_temp::<CatalogFilter>(filter_id);
             data.remove_temp::<bool>(open_id);
@@ -508,8 +532,16 @@ impl Slot<'_> {
             }
         });
         if full || !crate::ui_build_designer::card_clicked(&response, scrolled) { return; }
+        ui.memory_mut(|m| m.stop_text_input());
         actions.clear_selection = true;
         state.placement_notice = None;
+        if state.editing_fence && self.recipe.is_none()
+            && world.resources.find(&entry.uri).is_some_and(|id| world.resources.get(id).meta.furniture.as_ref().is_some_and(|s| s.fence.is_some())) {
+            state.fence_pattern.push(entry.uri.clone());
+            return;
+        }
+        state.placing_fence = false;
+        state.editing_fence = false;
         if let Some(recipe) = self.recipe {
             state.selected_furniture_source = None;
             state.activate_tool(tool, ToolMode::Select);

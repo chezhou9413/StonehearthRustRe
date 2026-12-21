@@ -13,6 +13,7 @@ use super::{AudioEngine, MixerCmd, Scope, Shot, choose_index, read_clip, music::
 pub enum BgmTrack {
     Title,
     InGame(KingdomKind, Option<u8>, u8, bool),
+    Theme(&'static str, bool),
     Combat,
     CombatEnding,
     Titan,
@@ -27,6 +28,7 @@ impl BgmTrack {
         let profile = |slot: u8| music["kingdoms"].get(&assets.vanilla.kingdoms[slot as usize].id);
         match self {
             Self::Title => &music["title"],
+            Self::Theme(key, night) => &music[key][if night { "night" } else { "day" }],
             Self::Combat => &music["combat"]["combat_playlist"],
             Self::CombatEnding => &music["combat"]["kill_combat_music"],
             Self::Titan => &music["titanstorm"],
@@ -57,6 +59,7 @@ impl BgmTrack {
     pub(super) fn label(self) -> String {
         match self {
             Self::Title => lang::tr("client.audio.original_main_title").into(),
+            Self::Theme(key, _) => lang::tr(if key == "candledark" { "ace_candledark" } else { "ace_frostfeast" }).into(),
             Self::Combat => lang::tr("client.audio.fight_have_fun").into(),
             Self::CombatEnding => lang::tr("client.audio.battle_over").into(),
             Self::Titan => lang::tr("client.audio.storm_titan").into(),
@@ -274,7 +277,12 @@ impl AudioEngine {
         } else {
             let kingdom = world.player_kingdom(local_player);
             let tier = self.pending_tier.map_or_else(|| world.city_tier(local_player), |n| n.saturating_sub(1));
-            BgmTrack::InGame(kingdom, slot, tier.clamp(1, 3), night)
+            use crate::settings::Soundtrack;
+            match self.soundtrack {
+                Soundtrack::Candledark if world.ace_enabled() => BgmTrack::Theme("candledark", night),
+                Soundtrack::Frostfeast if world.ace_enabled() => BgmTrack::Theme("frostfeast", night),
+                _ => BgmTrack::InGame(kingdom, slot, tier.clamp(1, 3), night),
+            }
         };
         self.set_bgm_track(track, assets);
         let ambient = if fighting { None } else {

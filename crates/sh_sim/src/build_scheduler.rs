@@ -81,7 +81,11 @@ pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, bud
         return;
     }
     let feet = world.citizens[c_idx].cell_pos();
-    let elapsed = dt * world.citizens[c_idx].effective_work_speed(world);
+    let worker = &world.citizens[c_idx];
+    let tool = if matches!(kind, BuildWorkKind::DigFoundation { .. }) {
+        if worker.kit_tool(world, HeldTool::Shovel).is_some() { HeldTool::Shovel } else { HeldTool::Pickaxe }
+    } else { HeldTool::Hammer };
+    let elapsed = dt * worker.effective_work_speed(world) * worker.tool_speed(world, tool);
     let mut cast_duration = None;
     if let BuildWorkKind::BuildStandaloneFurniture { furn_id } = kind {
         let c = &mut world.citizens[c_idx];
@@ -176,7 +180,7 @@ pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, bud
         }
         swing_timer += elapsed;
         c.anim_time = swing_timer * if digging { rules.mine_speed } else { rules.speed };
-        c.held_tool = Some(if digging { HeldTool::Pickaxe } else { HeldTool::Hammer });
+        c.held_tool = Some(tool);
         remaining -= elapsed;
     }
     if remaining > 0.0 {
@@ -899,24 +903,22 @@ fn pick_buildable_voxel(
 
 //地板从地面或梁柱展开，墙和屋檐必须与已成形的结构相接。
 fn structural_support(terrain: &VoxelWorld, cell: IVec3, kind: BuildVoxelKind) -> bool {
-    fixed_support(terrain, cell, kind, true)
+    fixed_support(terrain, cell, kind, true, |_| false)
 }
 
 //规划阶段只允许使用开挖之后会留下的地形，脚手架只作工位。
-pub(crate) fn fixed_support(terrain: &VoxelWorld, cell: IVec3, kind: BuildVoxelKind, ground: bool) -> bool {
+pub(crate) fn fixed_support(terrain: &VoxelWorld, cell: IVec3, kind: BuildVoxelKind, ground: bool,
+    excluded: impl Fn(IVec3) -> bool) -> bool {
+    let built = |p: IVec3| terrain.nav_flags(p.x, p.y, p.z) & crate::voxel_world::NAV_BUILT_SOLID != 0 && !excluded(p);
     //坡屋面及镂空楼梯相邻两级在下侧棱边相接。
     if matches!(kind, BuildVoxelKind::Roof | BuildVoxelKind::Stairs)
         && [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].into_iter().any(|d| {
-            let p = cell + d - IVec3::Y;
-            terrain.nav_flags(p.x, p.y, p.z) & crate::voxel_world::NAV_BUILT_SOLID != 0
+            built(cell + d - IVec3::Y)
         }) { return true; }
     let below = terrain.nav_flags(cell.x, cell.y - 1, cell.z);
-    if below & crate::voxel_world::NAV_BUILT_SOLID != 0
+    if below & crate::voxel_world::NAV_BUILT_SOLID != 0 && !excluded(cell - IVec3::Y)
         || ground && below & crate::voxel_world::NAV_TERRAIN_SOLID != 0 { return true; }
-    [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y].into_iter().any(|d| {
-        let p = cell + d;
-        terrain.nav_flags(p.x, p.y, p.z) & crate::voxel_world::NAV_BUILT_SOLID != 0
-    })
+    [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y].into_iter().any(|d| built(cell + d))
 }
 
 //先枚举能站立并且锤路畅通的工作面，断开的楼层也能据此找到接梯位置。

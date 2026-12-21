@@ -21,7 +21,7 @@ pub struct WeatherEvents {
     exposure_wait: f32,
     #[serde(skip)]
     npc_check: bool,
-    cold_warning: u8,
+    cold_warning: crate::PlayerSet,
     rainbow_pending: bool,
     pub rainbow: Option<Vec3>,
     pub sandstorm: Option<sandstorm::Sandstorm>,
@@ -174,8 +174,8 @@ impl GameWorld {
             deaths |= dead;
             if let Some(pasture) = self.pasture_zones.iter().find(|z| z.id == a.pasture_id) {
                 let owner = pasture.owner;
-                if dead || self.weather_events.cold_warning & (1 << owner) == 0 {
-                    self.weather_events.cold_warning |= 1 << owner;
+                if dead || !self.weather_events.cold_warning.contains(owner) {
+                    self.weather_events.cold_warning.insert(owner);
                     alerts.push((owner, a.kind.label(), dead, a.pos, active.rank > 0));
                 }
             }

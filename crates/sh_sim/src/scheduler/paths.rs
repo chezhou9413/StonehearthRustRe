@@ -24,6 +24,7 @@ impl PendingAssignment {
                 Some(Search::Site(*start, goals)),
             Self::HaulPickup { start, goals, .. } | Self::HaulDeliver { start, goals, .. }
             | Self::Harvest { start, goals, .. } | Self::FarmWork { start, goals, .. }
+            | Self::ClearItem { start, goals, .. }
             | Self::MineWork { start, goals, .. } | Self::TrapPatrol { start, goals, .. }
             | Self::RunToSafety { start, goals, .. } => Some(Search::Any(*start, goals)),
             Self::Patrol { start, goal, .. } | Self::Wander { start, goal, .. } =>

@@ -171,7 +171,27 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                     .color(if rem < 5.0 { WARNING } else { GOLD }));
                 ui.add_space(6.0);
             }
-            for (req, p) in requirements.iter().zip(&progress) {
+            if let Some(depot) = world.campaigns.quest_storage.get(&quest.id) {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(format!("{} · {}", lang::tr("ace_depot"), depot.total())).clicked() {
+                        actions.focus_pos = Some(depot.cell.as_vec3());
+                        actions.clicked_ui = true;
+                        state.active_quest_id = None;
+                    }
+                    let mut enabled = depot.enabled;
+                    let changed = ui.checkbox(&mut enabled, lang::tr("ace_collect")).changed();
+                    let empty = ui.add_enabled(depot.total() > 0, egui::Button::new(lang::tr("ace_unload"))).clicked();
+                    if changed || empty {
+                        actions.player_commands.push(PlayerCommand::QuestStorage { quest_id: quest.id, enabled, empty });
+                        actions.clicked_ui = true;
+                    }
+                });
+                ui.add_space(8.0);
+            }
+            for (i, (req, p)) in requirements.iter().zip(&progress).enumerate() {
+                if let Some(depot) = world.campaigns.quest_storage.get(&quest.id) && depot.count(i) > 0 {
+                    ui.colored_label(GOLD, format!("{}  {}", lang::tr("ace_stored"), depot.count(i)));
+                }
                 if row(ui, tex, assets, world, req, p, trial, pending) {
                     selected = Some((&req.kind, p));
                 }

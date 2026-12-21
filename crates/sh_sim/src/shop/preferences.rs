@@ -34,7 +34,6 @@ pub enum MarketNotice {
 pub struct MarketPreferences {
     categories: BTreeMap<String, MarketPriority>,
     disabled: BTreeSet<String>,
-    pub notice: MarketNotice,
     pub history: bool,
 }
 
@@ -87,7 +86,7 @@ impl GameWorld {
                 let disabled = &mut self.town_mut(owner).caravans.preferences.disabled;
                 if enabled { disabled.remove(&id); } else { disabled.insert(id); }
             }
-            MarketChoice::Notice(n) => self.town_mut(owner).caravans.preferences.notice = n,
+            MarketChoice::Notice(n) => self.town_mut(owner).preferences.merchant_notifications = n,
             MarketChoice::History(enabled) => {
                 if market.history.is_none() { return; }
                 let caravans = &mut self.town_mut(owner).caravans;
