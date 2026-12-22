@@ -133,7 +133,7 @@ impl GameWorld {
             if state.phase != GizmoPhase::Ready { continue; }
             let id = state.target.expect_text("sim.world_gameplay.we_ve_got_lock_target");
             //起手时已检查射程，合拢途中离开触发圈也会结算，飞行途中的遮挡由弹道处理。
-            let target = self.spatial.battle_hostiles.get(id).filter(|&j| {
+            let target = self.hostiles.index_of(id).filter(|&j| {
                 let m = &self.hostiles[j];
                 m.hp > 0.0 && !self.hostile_at_truce(m)
             });
@@ -209,7 +209,7 @@ impl GameWorld {
         let elapsed = self.sim_time - state.started.expect_text("sim.world_gameplay.we_re_starting_trap") - spec.duration;
         if elapsed < 0.0 { return false; }
         state.phase = GizmoPhase::Cooldown;
-        if let Some(j) = state.target.and_then(|id| self.spatial.battle_hostiles.get(id)) {
+        if let Some(j) = state.target.and_then(|id| self.hostiles.index_of(id)) {
             self.stun_trap_target(j, (dt - elapsed).max(0.0));
         }
         true

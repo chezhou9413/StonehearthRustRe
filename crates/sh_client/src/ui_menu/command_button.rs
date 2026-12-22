@@ -10,16 +10,16 @@ use crate::ui_shell_kit::{paint_icon_contain, paint_outlined_text};
 
 pub(super) const UV: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
 
-//公告和联机共用窄按钮尺寸，绘制和点击都按原图的宽高布局。
+//底栏和展开菜单使用同一套紧凑尺寸，窄按钮保留原图比例。
 pub(super) fn icon_size(item: &Item) -> Vec2 {
     if item.image.ends_with("/manage_bulletins.png") || item.image.ends_with("/multiplayer_menu.png") {
-        Vec2::new(49.0, 74.0)
+        Vec2::new(40.0, 60.0)
     } else if item.image.contains("/party_") {
-        Vec2::new(45.0, 75.0)
+        Vec2::new(36.0, 60.0)
     } else if item.image.ends_with("/town_defense.png") {
-        Vec2::new(70.0, 75.0)
+        Vec2::new(56.0, 60.0)
     } else {
-        Vec2::splat(74.0)
+        Vec2::splat(60.0)
     }
 }
 
@@ -84,7 +84,7 @@ pub(super) fn command_button(
             rect.left_bottom() + Vec2::new(5.0 * scale, 0.0),
             Align2::LEFT_BOTTOM,
             &count.to_string(),
-            control_font(20.0 * scale),
+            control_font((17.0 * scale).max(12.0)),
             Color32::from_rgb(255, 192, 0),
             2.0 * scale,
         );
@@ -95,7 +95,7 @@ pub(super) fn command_button(
             rect.right_bottom() + Vec2::new(4.0, 6.0) * scale,
             Align2::RIGHT_BOTTOM,
             item.key,
-            FontId::proportional(16.0 * scale),
+            FontId::proportional((14.0 * scale).max(10.0)),
             Color32::WHITE,
             scale,
         );

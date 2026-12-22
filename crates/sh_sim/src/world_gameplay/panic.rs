@@ -51,7 +51,7 @@ impl GameWorld {
             || c.conditions(&self.resources).any(|(d, _, _)| d.cannot_panic) { return; }
         let job = self.job_work(c);
         let Some(actions) = job.panic else { return };
-        let Some(j) = self.spatial.battle_hostiles.get(attacker) else { return };
+        let Some(j) = self.hostiles.index_of(attacker) else { return };
         let enemy = &self.hostiles[j];
         if enemy.hp <= 0.0 || self.hostile_at_truce(enemy) { return; }
         let rules = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.we_need_rules_engagement_when").constants.battle.panic;
@@ -102,7 +102,7 @@ impl GameWorld {
         }
         let c = &self.citizens[i];
         let CitizenTask::Panic { threat, cower } = c.task else { return false };
-        let active = !c.buffs.has(BuffKind::Furious) && self.spatial.battle_hostiles.get(threat)
+        let active = !c.buffs.has(BuffKind::Furious) && self.hostiles.index_of(threat)
             .is_some_and(|j| self.hostiles[j].hp > 0.0 && !self.hostile_at_truce(&self.hostiles[j]));
         if active {
             if cower {
@@ -184,7 +184,7 @@ impl GameWorld {
 
     //来袭者可以是居民、守护兽或机关，离场后不再引起恐慌。
     fn enemy_threat_position(&self, id: u32) -> Option<Vec3> {
-        if let Some(i) = self.spatial.battle_citizens.get(id) {
+        if let Some(i) = self.citizens.index_of(id) {
             let c = &self.citizens[i];
             return (!c.is_incapacitated() && !self.on_expedition(c)).then_some(c.pos);
         }
@@ -207,7 +207,7 @@ impl GameWorld {
             let menace = if self.visits().any(|v| v.guardian_target() == Some(attacker)) {
                 self.guardian_form().menace
             } else {
-                self.spatial.battle_citizens.get(attacker).map_or(0.0, |i| self.citizen_menace(&self.citizens[i]))
+                self.citizens.index_of(attacker).map_or(0.0, |i| self.citizen_menace(&self.citizens[i]))
             };
             if menace <= m.effective_courage(&self.resources) * self.mod_state.battle.vigor(m.id, &self.resources, false) { return; }
         }

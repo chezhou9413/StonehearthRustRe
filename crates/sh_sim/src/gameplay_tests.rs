@@ -43,7 +43,7 @@ fn waterfall_stones() {
     for _ in 0..200 {
         step_water_hydrology(&mut world, WATER_TICK);
         downstream |= get_mass(&world, IVec3::new(12, ground, 9)) > 0;
-        assert!(world.voxel_diffs.iter().all(|(p, mat)| p.y <= outlet || !mat.is_water()));
+        assert!(world.voxel_diffs.iter().all(|(p, (mat, _))| p.y <= outlet || !mat.is_water()));
     }
     assert!(downstream, "台地下方没有水流");
 }

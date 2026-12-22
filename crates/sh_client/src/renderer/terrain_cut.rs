@@ -1,7 +1,8 @@
 use super::*;
+use ironvoxel_render::mesh::MeshData;
 use crate::terrain_vision::TerrainMode;
 use sh_sim::CHUNK_SIZE;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 //剖面独立于地表网格，退出切层直接恢复地表，切换高度时淘汰旧任务。
 #[derive(Default)]
@@ -22,6 +23,13 @@ impl CutMeshes {
         }
     }
 
+    //区域离开所有视图时一并释放剖面网格，重新可见后按距离重建。
+    pub(super) fn release(&mut self, index: usize) {
+        if self.chunks.remove(&index).is_some() {
+            self.pending.insert(index);
+        }
+    }
+
     //切面实体参与主视图和投影。
     pub(super) fn solids(&self) -> impl Iterator<Item = &GpuMesh> {
         self.chunks.values().filter_map(|(solid, _)| solid.as_ref())
@@ -38,9 +46,8 @@ impl CutMeshes {
 
 impl VulkanRenderer {
     //先处理镜头中心，再补边缘和阴影，避免房主一次切层占用整张地图的网格生成时间。
-    pub(super) fn sync_cut_meshes(&mut self, world: &GameWorld, assets: &AssetDatabase,
-        main: &Frustum, shadow: Option<&Frustum>, target: Vec3) {
-        const BATCH: usize = 96;
+    pub(super) fn sync_cut_meshes(&mut self, world: &GameWorld, assets: &AssetDatabase, views: Views<'_>) {
+        let batch = if self.terrain.upload_busy() { 16 } else { 48 };
         let cache = &mut self.cut_meshes;
         let cut = &self.mining_cut;
         let terrain = &world.terrain;
@@ -48,7 +55,7 @@ impl VulkanRenderer {
             cache.mode = cut.mode();
             cache.chunks.clear();
             cache.pending.clear();
-            let layer = terrain.chunks_x * terrain.chunks_z;
+            let layer = terrain.grid().layer_len();
             match cache.mode {
                 TerrainMode::Normal => return,
                 TerrainMode::Slice(h) => {
@@ -67,16 +74,18 @@ impl VulkanRenderer {
             let chunk = &terrain.chunks()[i];
             let lo = chunk.coord.as_vec3() * size;
             let hi = lo + size;
-            let onscreen = main.intersects_aabb(lo, hi);
-            if !onscreen && !shadow.is_some_and(|f| f.intersects_aabb(lo, hi)) { return None; }
-            Some((!onscreen, target.distance_squared(lo + size * 0.5) as u32, i))
+            views.in_range(lo, hi, false).then(|| (views.priority(lo, hi), i))
         }).collect();
-        if visible.len() > BATCH {
-            visible.select_nth_unstable(BATCH);
-            visible.truncate(BATCH);
+        if visible.len() > batch {
+            visible.select_nth_unstable(batch);
+            visible.truncate(batch);
         }
+        if visible.is_empty() { return; }
+        visible.sort_unstable();
+        let active = visible.partition_point(|&((tier, _), _)| tier < 2);
+        visible.truncate(active.max(batch / 4));
         let palette = assets.palette(world.biome, sh_assets::palette::Season::Spring);
-        let meshes: Vec<_> = visible.par_iter().map(|&(_, _, i)| {
+        let meshes: Vec<_> = visible.par_iter().map(|&(_, i)| {
             let (solid, water) = build_chunk_mesh(world, &terrain.chunks()[i], palette, cut, true);
             (i, solid, water)
         }).collect();

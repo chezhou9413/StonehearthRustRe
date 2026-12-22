@@ -1,6 +1,6 @@
 use sh_assets::i18n as lang;
 use egui::{
-    Align2, Color32, CursorIcon, FontId, Painter, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+    Align2, Color32, CursorIcon, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     Vec2, pos2, vec2,
 };
 use sh_assets::{AssetDatabase, i18n::t, vanilla::weather::exposure::Kind};
@@ -9,11 +9,11 @@ use sh_sim::{
     ResourceId, storage::ItemQuality,
 };
 
-use super::header;
+use super::{fit_text, header};
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::control_font;
-use crate::ui_hud::item;
+use crate::ui_hud::item::{self, quality_color};
 use crate::ui_shell_kit::{paint_icon_contain, paint_outlined_text, sh_green_button};
 
 mod picker;
@@ -24,38 +24,10 @@ const CARD_GAP_X: f32 = 8.0;
 const CARD_GAP_Y: f32 = 6.0;
 const SECTION_GOLD: Color32 = Color32::from_rgb(252, 224, 134);
 
-//按品质配色区分装备名称与装饰条。
-fn quality_color(quality: ItemQuality) -> Color32 {
-    match quality {
-        ItemQuality::Normal => Color32::WHITE,
-        ItemQuality::Fine => Color32::from_rgb(107, 233, 231),
-        ItemQuality::Excellent => Color32::from_rgb(206, 113, 210),
-        ItemQuality::Masterwork => Color32::from_rgb(221, 176, 99),
-    }
-}
-
 //整数数值省略小数零，其他数值保留一位小数。
 fn fmt_stat(value: f32) -> String {
     let rounded = (value * 10.0).round() / 10.0;
     if (rounded - rounded.round()).abs() < 0.05 { format!("{rounded:.0}") } else { format!("{rounded:.1}") }
-}
-
-//按可用像素宽度截断单行长文本并补省略号，防止撑开槽位影响下方选择。
-fn fit_text(painter: &Painter, text: &str, font: &FontId, max_width: f32) -> String {
-    if max_width <= 8.0 { return String::new(); }
-    if painter.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size().x <= max_width {
-        return text.to_owned();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let (mut lo, mut hi) = (0usize, chars.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        let mut candidate: String = chars[..mid].iter().collect();
-        candidate.push('…');
-        if painter.layout_no_wrap(candidate, font.clone(), Color32::WHITE).size().x <= max_width { lo = mid; }
-        else { hi = mid - 1; }
-    }
-    if lo == 0 { "…".to_owned() } else { let mut out: String = chars[..lo].iter().collect(); out.push('…'); out }
 }
 
 //优先读取物品平面图标，缺少平面图时回退到模型缩略图。

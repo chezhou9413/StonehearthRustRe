@@ -296,6 +296,8 @@ impl<'a> Inspector<'a> {
                 }
                 "id" => c.id.into(), "owner" => c.owner.into(), "job" => c.job.index() as i64,
                 "level" => c.job_level.into(), "xp" => c.job_xp.floor() as i64,
+                "can_leave" => (w.can_leave_town(self.owner, c)
+                    && w.players.iter().any(|p| p.player_id == self.owner && p.is_camp_placed)).into(),
                 "fish_trap_count" => w.fish_trap_slots(c.owner).0 as i64,
                 "fish_trap_limit" => w.fish_trap_slots(c.owner).1 as i64,
                 "xp_next" => c.xp_to_next_level(r).into(), "can_level" => w.job_can_level(c).into(),
@@ -311,6 +313,7 @@ impl<'a> Inspector<'a> {
                     CitizenTask::ModWork { activity, .. } => activity.station.unwrap_or(0).into(), _ => 0,
                 },
                 "attack_power" => w.attack_power(c).round() as i64,
+                "defense" => w.defense(c).round() as i64,
                 "attack_range" => w.attack_range(c).round() as i64,
                 "armor_pierce_pct" => (100.0 * w.armor_pierce(c)).round() as i64,
                 "volley" => w.ranged_weapon(c).map_or(1, |v| v.release.len() as i64),

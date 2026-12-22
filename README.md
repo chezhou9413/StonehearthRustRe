@@ -20,6 +20,18 @@ An unofficial Rust reimplementation for Windows x64. Building requires no game d
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 反馈问题时附上主菜单左下角的版本号、复现步骤和截图。出现闪退时，请在再次启动前保存安装目录里的 `logs/Player.log`。如果已经重启过一次，请一并保留 `logs/Player.prev.log`。分享日志前先移除私人信息。性能问题可附上同一次采集的 `profile-*.json` 和 `profile-*.jsonl`。
 
+### 试玩版 0.1.15 · 地形预加载与建造体验
+
+旋转镜头时会提前准备焦点周围的地表、水面和挖掘切层，优先显示画面中央的地形。调整了树木换季、道路预览和室内光照。Windows 玩家可在「设置 → 画面」选择 Vulkan 或 DirectX 12，重启游戏后生效。
+
+放置菜单支持连续输入和多关键词搜索。退出搜索后可以用 WASD 移动镜头，也可以用快捷键旋转家具。选中可移动的植物或容器后，默认按 Shift+M 搬移、Shift+U 收起。单人城镇可在「设置 → 游戏玩法」将人口上限调整至 1000。
+
+使用龙骑士联机时，旁观者看到的飞行、转向和拍翼会连续播放。骑手、名牌和掠水水花跟随同一套姿态。
+
+**升级前请备份存档。** 本版采用 IronVoxel 1.0.0-rc.1，使用存档格式 12、联机协议 33 和模组接口等级 11。转移城镇时请同时复制 `.shsave` 文件和同名的 `.regions` 目录。原有格式 11 城镇需用对应旧版打开。联机各方请在「关于 → 版本声明」核对协议和模组。
+
+外派队伍由引擎独立调度。模组场景可独占画面，使用返回键即可重新查看城镇，队员仍留在原来的地图。打开开发者工具的「性能分析」，开始采集后选择 IronVoxel 页签，可以查看地形内存、显存、GPU 绘制耗时、寻路与外派人数。
+
 ### 试玩版 0.1.14 · 房屋改建与成排摆放
 
 选中保留设计图的已竣工房屋，点击「改建房屋」即可开孔、改墙或补砌。确认前可查看拆除和新砌的格数。
@@ -27,8 +39,6 @@ An unofficial Rust reimplementation for Windows x64. Building requires no game d
 摆放家具时，从空地按住右键拖动可按库存成排摆放。从待放家具上按住右键划过，可连续取消订单。点击搜索栏或按 Ctrl+F 输入搜索词，按 Esc 保留筛选结果并返回地图。
 
 启用 ACE 后，可在「设置 → ACE」调整自动制作、任务专仓、采集和种植等选项。本版修复了选择觅食工具后将鼠标移入地图时的闪退。
-
-本版使用存档格式 11 和联机协议 30。升级前请备份存档，0.1.7 的格式 10 存档需用对应旧版打开。
 
 ### 试玩版 0.1.13 · 城镇图鉴与储物箱链接
 
@@ -64,9 +74,11 @@ Set-Location StonehearthRustRe
 pwsh -File .\scripts\build.ps1
 ```
 
-[构建脚本](scripts/build.ps1)依次编译主工作区和 ModSDK，把客户端、服务端、核心玩法 DLL、枪手示例 DLL 和源码补丁工具放到各自的运行目录。编译缓存位于 `%LOCALAPPDATA%\StonehearthRustRe\target`。重新构建前请关闭正在使用这些文件的程序。
+[构建脚本](scripts/build.ps1)按各自的锁文件依次编译 IronVoxel 和编辑器、游戏主工作区、ModSDK，把客户端、服务端、核心玩法 DLL、枪手示例 DLL 和源码补丁工具放到各自的运行目录。编译缓存位于 `%LOCALAPPDATA%\StonehearthRustRe\target`。重新构建前请关闭正在使用这些文件的程序。
 
-工程目录、接口维护和安装包制作见[开发指南](CONTRIBUTING.md)。
+可将 [StonehearthRustRe.ivproject](StonehearthRustRe.ivproject) 拖到 IronVoxel 编辑器，查看并编辑游戏源码、资源定义和模组，检查工程并导出当前平台的发行包。打包命令与各平台依赖见[工程指南](docs/IronVoxel-Projects.md)。
+
+客户端和独立服务端共用 [IronVoxel](crates/ironvoxel/README.md) 体素引擎。引擎有独立的 Cargo 工作区，附带无需石炉资源的地形编辑器。工程目录、接口维护和安装包制作见[开发指南](CONTRIBUTING.md)。
 
 ### 指定原版安装
 

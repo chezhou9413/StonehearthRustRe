@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["render", "io", "audio", "editor"]
+default-members = [".", "render", "io", "audio", "editor"]
+
+[workspace.package]
+version = "1.0.0-rc.1"
+
+[package]
+name = "ironvoxel"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+description = "IronVoxel 体素引擎的世界、模拟、空间查询与网格生成"
+
+[dependencies]
+glam = { version = "0.29", features = ["serde"] }
+rayon = "1.10"
+serde = { version = "1.0", features = ["derive"] }

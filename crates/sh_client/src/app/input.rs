@@ -29,6 +29,7 @@ impl RunningState {
     //判断局内是否允许操作地图。
     pub(super) fn world_input_enabled(&self) -> bool {
         self.screen == ScreenState::InGame
+            && crate::ui_mods::active_scene(&self.scripts, &self.ui_state).is_none()
             && !self.ui_state.show_esc_menu
             && !self.ui_state.show_settings_panel
             && !self.ui_state.show_clock_popup
@@ -322,7 +323,7 @@ impl RunningState {
             self.reset_world_input();
             return;
         }
-        if self.egui_ctx.wants_keyboard_input() || self.popup_open() {
+        if self.editing_text() || self.popup_open() {
             self.keys_down.clear();
             self.camera.stop_keyboard_motion();
             return;

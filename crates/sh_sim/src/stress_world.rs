@@ -88,7 +88,7 @@ impl GameWorld {
             props: Vec::new(),
             harvest_nodes: Vec::new(),
             harvest_index: Default::default(),
-            dropped_items: Vec::new(),
+            dropped_items: Default::default(),
             stockpile_zones: Vec::new(),
             stockpile_slots: Vec::new(),
             farm_zones: Vec::new(),
@@ -96,10 +96,10 @@ impl GameWorld {
             crop_growth: Default::default(),
             farm_requests: vec![false],
             growing_saplings: Vec::new(),
-            buildings: Vec::new(),
+            buildings: Default::default(),
             furniture: Vec::new(),
             mechanical: Default::default(),
-            citizens: Vec::new(),
+            citizens: Default::default(),
             events: Vec::new(),
             mod_counters: HashMap::new(),
             mod_state: Default::default(),
@@ -116,15 +116,16 @@ impl GameWorld {
             remote_crews: Default::default(),
             journal_deck: Default::default(),
             mp_settings: MultiplayerSettings::default(),
+            single_player_limit: None,
             players: vec![host_player],
             walkers: Default::default(),
             chat_log: Vec::new(),
             signal_pings: Vec::new(),
             pending_trades: Vec::new(),
-            voxel_diffs: HashMap::new(),
-            pending_net_voxel_diffs: Vec::new(),
+            voxel_diffs: Default::default(),
+            pending_net_voxel_diffs: Default::default(),
             net_broadcast_active: false,
-            hostiles: Vec::new(),
+            hostiles: Default::default(),
             enemy_camps: Vec::new(),
             campaigns: CampaignState::default(),
             projectiles: Vec::new(),
@@ -434,7 +435,7 @@ impl GameWorld {
             let body = 3 + (self.next_rand_u32() % 4) as u8;
             let spirit = 2 + (self.next_rand_u32() % 5) as u8;
             let tr = TraitId::ALL[(self.next_rand_u32() as usize) % TraitId::ALL.len()];
-            let move_speed = 3.4 + (body as f32 - 3.0) * 0.14;
+            let move_speed = self.resources.careers.hearthling_move_speed;
             let work_speed = 1.0;
             let anim_time = self.next_rand_f32() * 4.0;
             // 错峰极短启动等待，0.6 秒内 500 人平滑展开三线任务而不造成首帧峰值

@@ -9,15 +9,16 @@ pub fn tr(key: &'static str) -> &'static str {
     lookup(key).unwrap_or(key)
 }
 
+//清单预览和实际显示共用同一套词条路径。
+pub(super) fn label_key(raw: &str) -> Option<std::borrow::Cow<'_, str>> {
+    if let Some(key) = raw.strip_prefix('@') { return Some(key.into()); }
+    let key = raw.strip_prefix("i18n(")?.strip_suffix(')')?;
+    Some(key.replace(':', ".").into())
+}
+
 //从定义借用普通名称，词条则随当前语言选择，避免每帧复制标签。
 pub fn label(raw: &str) -> &str {
-    if let Some(key) = raw.strip_prefix('@') {
-        return lookup(key).unwrap_or(raw);
-    }
-    if let Some(key) = raw.strip_prefix("i18n(").and_then(|s| s.strip_suffix(')')) {
-        return lookup(&key.replace(':', ".")).unwrap_or(raw);
-    }
-    raw
+    label_key(raw).and_then(|key| lookup(&key)).unwrap_or(raw)
 }
 
 //仅驻留已加载词典中的固定值，参数和玩家输入不入池。

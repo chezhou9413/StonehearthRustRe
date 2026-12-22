@@ -57,8 +57,8 @@ impl Monitor {
                 };
                 skin_section_bar(ui, tex, assets, &status);
                 ui.horizontal(|ui| {
-                    for (tab, label) in [lang::tr("client.profiler.system"), lang::tr("client.profiler.function_timing"), lang::tr("client.profiler.citizens"), lang::tr("client.profiler.model_group_echo"), lang::tr("client.profiler.main_line_scale_sampling"), lang::tr("client.profiler.backlog_finding_way"), lang::tr("client.profiler.frames_water")].iter().enumerate() {
-                        if skin_tab(ui, tex, assets, label, vec2(116.0, 33.0), self.tab == tab).clicked() {
+                    for (tab, label) in [lang::tr("client.profiler.system"), lang::tr("client.profiler.function_timing"), lang::tr("client.profiler.citizens"), lang::tr("client.profiler.model_group_echo"), lang::tr("client.profiler.main_line_scale_sampling"), lang::tr("client.profiler.backlog_finding_way"), lang::tr("client.profiler.frames_water"), "IronVoxel"].iter().enumerate() {
+                        if skin_tab(ui, tex, assets, label, vec2(103.0, 33.0), self.tab == tab).clicked() {
                             self.tab = tab;
                             self.selected = None;
                             self.search.clear();
@@ -68,6 +68,7 @@ impl Monitor {
                 match self.tab {
                     5 => self.counters(ui),
                     6 => self.frame_times(ui),
+                    7 => self.engine(ui),
                     _ => self.table(ui, tex, assets),
                 }
                 let note = if self.message.is_empty() { lang::tr("client.profiler.report_second_data_saved_logs") } else { &self.message };
@@ -157,6 +158,33 @@ impl Monitor {
                     s.visited.to_string(), s.max_visited.to_string()], Color32::WHITE);
             }
         });
+    }
+
+    //保持采样窗口和导出报告口径一致，未取得显卡时间戳时不显示零毫秒。
+    fn engine(&self, ui: &mut Ui) {
+        let e = self.report.engine;
+        if self.report.frame.frames == 0 { return; }
+        let t = e.terrain;
+        let [simulation, gui, meshes, render] = e.cpu_ms;
+        let gpu = t.gpu_ms.map(|ms| format!("{ms:.2} ms"))
+            .unwrap_or_else(|| lang::tr("client.profiler.iv_unavailable").to_owned());
+        let rows = [
+            ("client.profiler.iv_cpu", format!("{simulation:.2} / {gui:.2} / {meshes:.2} / {render:.2} ms")),
+            ("client.profiler.iv_gpu", gpu),
+            ("client.profiler.iv_regions", format!("{} / {} / {}", t.regions, e.visible, e.chunks)),
+            ("client.profiler.iv_memory", format!("{:.2} / {:.2} MiB", e.chunk_bytes as f64 / 1048576.0, t.buffer_bytes as f64 / 1048576.0)),
+            ("client.profiler.iv_mesh", format!("{} / {:.2} ms", t.meshes, t.mesh_ms)),
+            ("client.profiler.iv_maps", format!("{} / {}", e.residents, e.remote_maps)),
+            ("client.profiler.iv_people", format!("{} / {}", e.away, e.sleeping)),
+            ("client.profiler.iv_paths", format!("{} / {} / {:.2} ms", e.paths, e.expanded, e.path_ms)),
+        ];
+        for (i, (key, value)) in rows.into_iter().enumerate() {
+            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+            paint_skin_row(ui, r, false, resp.hovered(), i % 2 == 0);
+            let font = control_font(16.0);
+            ui.painter().text(r.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, lang::tr(key), font.clone(), Color32::WHITE);
+            ui.painter().text(r.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, value, font, Color32::from_rgb(251, 218, 145));
+        }
     }
 
     //统计的是事件发生人次，不能当成唯一居民人数。

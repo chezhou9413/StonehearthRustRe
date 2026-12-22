@@ -201,7 +201,7 @@ fn pickup_goals(
                 d.id == id && d.kind == kind && d.reserved_by == Some(who)
                     && world.drop_owner(d) == owner && world.intact_unit(d)
             })?;
-            crate::scheduler::adjacent_preferred_cells(&world.terrain, d.cell)
+            crate::scheduler::adjacent_or_self_cells(&world.terrain, d.cell)
         }
         Some((Source::Container(id, _), _)) => {
             let f = world.furniture.iter().find(|f| {

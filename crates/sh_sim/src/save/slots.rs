@@ -18,7 +18,7 @@ pub(super) fn validate_slot(slot: &str) -> Result<(), String> {
     Ok(())
 }
 
-//新存档不得占用已存在的单文件槽位。
+//新存档不得占用已存在的槽位。
 pub fn new_slot_id(project_root: &Path, name: &str) -> Result<String, String> {
     let name = name.trim();
     let slot = if name.is_empty() {
@@ -74,10 +74,12 @@ pub fn list_save_slots(project_root: &Path) -> Vec<SaveSlotMeta> {
 //用户确认删除后才移除指定槽位，文件系统拒绝删除时保留具体原因。
 pub fn delete_save_slot(project_root: &Path, slot_id: &str) -> Result<(), String> {
     validate_slot(slot_id)?;
-    let path = saves_dir(project_root).join(format!("{slot_id}.shsave"));
+    let dir = saves_dir(project_root);
+    let path = dir.join(format!("{slot_id}.shsave"));
     match fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(lang::trf("sim.save.delete_failed", &[format_args!("{}", path.display()), format_args!("{e}")])),
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(lang::trf("sim.save.delete_failed", &[format_args!("{}", path.display()), format_args!("{e}")])),
     }
+    super::regions::store(&dir, slot_id, 0).retain_snapshots(&[]).map_err(super::regions::diagnostic)
 }

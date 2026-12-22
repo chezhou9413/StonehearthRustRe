@@ -12,6 +12,9 @@ pub struct ModTimer {
 //只保存命名空间、持久数据和回调标识，不保存 DLL 地址或线程状态。
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModState {
+    //服务端保管地图与回调的关联，客户端只接收地图内容和外派居民。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) maps: Vec<crate::mod_maps::Link>,
     //文本与计数器随世界快照同步，定时器和待处理操作只在权威端保存。
     #[serde(skip)]
     pub text: BTreeMap<String, String>,

@@ -4,7 +4,7 @@ use sh_sim::{AnimState, HostileUnit, combat::{EnemyPanic, SiegeTarget}, storage:
 //增删、换序时可靠替换名册，中间帧只带显示和战斗反馈需要的状态。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum HostileUpdate {
-    Roster(Vec<HostileUnit>),
+    Roster(ironvoxel::ecs::Dense<HostileUnit>),
     Motion(Vec<(usize, HostilePose, f32)>),
 }
 
@@ -39,7 +39,7 @@ impl HostilePose {
 
 impl HostileUpdate {
     //名册变动时把旧实体留给飞行命中结算，普通移动复用原来的实体和列表。
-    pub(crate) fn apply(self, units: &mut Vec<HostileUnit>, elapsed: f32) -> Vec<HostileUnit> {
+    pub(crate) fn apply(self, units: &mut ironvoxel::ecs::Dense<HostileUnit>, elapsed: f32) -> ironvoxel::ecs::Dense<HostileUnit> {
         match self {
             Self::Roster(roster) => roster,
             Self::Motion(poses) => {

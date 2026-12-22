@@ -551,12 +551,7 @@ pub fn build_full_snapshot(world: &GameWorld) -> WorldSnapshotPacket {
         time_scale: world.time_scale,
         mp_settings: world.mp_settings.clone(),
         players: world.players.clone(),
-        voxel_diffs: world
-            .voxel_diffs
-            .iter()
-            .map(|(c, m)| (c.to_array(), *m as u8, if m.is_water() { sh_sim::hydrology::stored_mass(world, *c) } else { 0 },
-                world.terrain.landmark_color(*c)))
-            .collect(),
+        voxel_diffs: crate::protocol::terrain::capture(world, &world.voxel_diffs),
         citizens: world.citizens.iter().map(|c| {
             let mut meta = NetCitizenMeta::from_citizen(c, world.resources.max_guts());
             meta.journal_page = c.journal.latest.clone();

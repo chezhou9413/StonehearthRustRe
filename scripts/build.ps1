@@ -7,8 +7,8 @@ if ($LASTEXITCODE -ne 0 -or $triple -notlike 'x86_64-pc-windows-*') {
     throw '请使用 Windows x64 Rust 工具链'
 }
 
-# 两个工作区都编译完成后，再同步客户端、服务端和原生模组。
-foreach ($manifest in 'Cargo.toml', 'ModSDK/Cargo.toml') {
+#引擎与编辑器独立构建，游戏和模组工具通过锁文件复用同一版本。
+foreach ($manifest in 'crates/ironvoxel/Cargo.toml', 'Cargo.toml', 'ModSDK/Cargo.toml') {
     cargo build --workspace --locked --release --target $triple --target-dir $target --manifest-path (Join-Path $root $manifest)
     if ($LASTEXITCODE -ne 0) { throw "编译失败 $manifest" }
 }

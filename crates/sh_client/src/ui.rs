@@ -512,6 +512,7 @@ pub enum DebugScene {
 
 #[derive(Default)]
 pub struct UiActions {
+    pub(crate) scene_frame: bool,
     pub(crate) mod_picker: Option<crate::ui_mods::map::Picker>,
     pub sfx: Vec<crate::audio::SfxKind>,
     pub start_new_story: bool,
@@ -699,6 +700,12 @@ pub fn build_ui(
             return actions;
         }
         ScreenState::InGame => {}
+    }
+
+    if crate::ui_mods::draw_scene(ctx, tex, assets, scripts, world, local_player_id, ui_state, &mut actions) {
+        actions.scene_frame = true;
+        draw_quit_confirm(ctx, tex, assets, ui_state, screen, &mut actions, can_save);
+        return actions;
     }
 
     if let Some(ruler) = drag_ruler {

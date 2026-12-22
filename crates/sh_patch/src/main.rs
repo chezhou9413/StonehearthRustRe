@@ -12,6 +12,8 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         fs::create_dir_all(to)?;
         for entry in fs::read_dir(from)? {
             let entry = entry?;
+            //独立工作区的编译目录不属于源码或可分发的模组。
+            if entry.file_name() == "target" && from.join("Cargo.toml").is_file() { continue; }
             copy_tree(&entry.path(), &to.join(entry.file_name()))?;
         }
     } else if kind.is_file() {
@@ -77,7 +79,7 @@ fn build() -> Result<()> {
     fs::create_dir(&dest).map_err(|e| lang::trf("patch.main.unable_new", &[format_args!("{}", dest.display()), format_args!("{e}")]))?;
     let src = dest.join("source");
     fs::create_dir(&src)?;
-    for name in ["Cargo.toml", "Cargo.lock", "crates", "LICENSE", "LICENSE.zh-CN.txt"] {
+    for name in ["Cargo.toml", "Cargo.lock", "crates", "ModSDK/sh_mod_api/src", "LICENSE", "LICENSE.zh-CN.txt"] {
         copy_tree(&template.join(name), &src.join(name))?;
     }
     println!("{}", lang::trf("patch.main.model_order_patch_verification", &[format_args!("{}", config.active_order.join(" → ")), format_args!("{stamp}")]));

@@ -98,9 +98,8 @@ fn release_source(world: &mut GameWorld, source: HaulSource, cid: u32) {
     if let HaulSource::Ground(id) = source
         && let Some(d) = world.dropped_items.iter_mut().find(|d| d.id == id && d.reserved_by == Some(cid)) {
         d.reserved_by = None;
-    } else if let HaulSource::Deployed { id, .. } = source
-        && let Some(f) = world.furniture.iter_mut().find(|f| f.id == id && f.reserved_by == Some(cid)) {
-        f.reserved_by = None;
+    } else if let HaulSource::Deployed { id, .. } = source {
+        world.release_furniture(id, cid);
     }
 }
 
@@ -233,7 +232,7 @@ fn grab(world: &mut GameWorld, i: usize, source: HaulSource, slot: usize) -> Opt
         HaulSource::Box { id, kind, voxels, quality } =>
             take_unit_of_quality(world, Source::Container(id, quality), kind, cid, Some(quality), voxels),
         HaulSource::Ground(id) => {
-            let idx = world.dropped_items.iter().position(|it| it.id == id)?;
+            let idx = world.dropped_items.index_of(id)?;
             let item = world.remove_ground_item(idx);
             world.ledger.mark_dirty();
             Some(item.as_carried())

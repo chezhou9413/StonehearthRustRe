@@ -458,8 +458,17 @@ impl SceneEffects {
                 }
             }
             if let Some(effect) = item.meta.lamp.as_ref().and_then(|lamp| lamp.light_effect.as_deref()) {
-                //light_origin 只用于照明范围判定，灯焰和点光源轨道相对于灯具模型定位。
-                lamps.insert(item.uri.clone(), load(effect, Vec3::ZERO));
+                let mut tracks = load(effect, Vec3::ZERO);
+                //工位效果的局部正面与模型相反，烛芯、光晕和点光源共用同一变换。
+                if let Some(spec) = &item.meta.furniture && spec.workshop.is_some() {
+                    let turn = Quat::from_rotation_y(std::f32::consts::PI + spec.model_yaw);
+                    for track in &mut tracks.emitters {
+                        track.offset = turn * track.offset;
+                        track.rotation = turn * track.rotation;
+                    }
+                    for light in &mut tracks.lights { light.offset = turn * light.offset; }
+                }
+                lamps.insert(item.uri.clone(), tracks);
             }
             if item.uri.contains("fountain") || item.uri.contains(":decoration:hearth:") || item.uri.ends_with(":blessed")
                 || item.meta.titan_ward.is_some()

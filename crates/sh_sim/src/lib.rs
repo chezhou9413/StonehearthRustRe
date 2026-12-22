@@ -145,6 +145,7 @@ pub use farming::{
 };
 pub use jobs::{JobId, WorkOrderFlags};
 mod mod_state;
+pub mod mod_maps;
 pub mod mod_components;
 mod mod_needs;
 pub use mod_needs::ConsumeNeed;

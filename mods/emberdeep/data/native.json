@@ -1,0 +1,16 @@
+[
+  {
+    "id": "emberdeep:board",
+    "target": "ui",
+    "method": "board",
+    "panel": "scene",
+    "label": "i18n(emberdeep:title)"
+  },
+  {
+    "id": "emberdeep:run",
+    "target": "action",
+    "method": "run",
+    "remote": true,
+    "label": "i18n(emberdeep:title)"
+  }
+]

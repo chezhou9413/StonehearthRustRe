@@ -455,7 +455,7 @@ impl GameWorld {
         let name = if name.is_empty() { self.roll_kingdom_citizen_name(kingdom, gender) } else { name.to_owned() };
         let (traits, extra_traits) = self.immigrant_traits(gender);
         let work_speed = 1.0;
-        let move_speed = crate::embark::RosterMember::move_speed_for_body(body);
+        let move_speed = self.resources.careers.hearthling_move_speed;
         let mut hist = vec![0u8; self.workshops.len()];
         hist[JobId::Worker.index()] = 1;
         hist[job.index()] = level;

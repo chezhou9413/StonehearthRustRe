@@ -69,18 +69,6 @@ impl BiomeKind {
         }
     }
 
-    //三生态各季持续月数（每月7天，全年12月84天）。
-    pub fn season_months(self, season: Season) -> u8 {
-        match (self.climate, season) {
-            (Climate::Temperate, _) => 3,
-            (Climate::Desert, Season::Spring | Season::Winter) => 2,
-            (Climate::Desert, Season::Summer | Season::Autumn) => 4,
-            (Climate::Arctic, Season::Spring | Season::Autumn) => 1,
-            (Climate::Arctic, Season::Summer) => 3,
-            (Climate::Arctic, Season::Winter) => 7,
-        }
-    }
-
     //各群系的季节气候简介。
     pub fn season_hint(self, season: Season) -> &'static str {
         match (self.climate, season) {

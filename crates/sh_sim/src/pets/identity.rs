@@ -59,10 +59,7 @@ impl GameWorld {
         let Some(wi) = self.wild_critters.iter().position(|w| w.id == animal) else { return };
         let w = &self.wild_critters[wi];
         let (Some(who), Some(pet)) = (w.pet_of, w.pet) else { return };
-        let away = self.campaigns.active_quests.iter_mut().flat_map(|quest| match &mut quest.objective {
-            crate::quests::QuestObjective::DispatchTimer { volunteers, .. } => volunteers.as_mut_slice(),
-            _ => &mut [],
-        });
+        let away = self.campaigns.expeditions.iter_mut().flat_map(|(_, crew)| crew);
         let Some(c) = self.citizens.iter_mut().chain(away).find(|c| c.id == who && c.owner == owner) else { return };
         if pet.companion {
             c.remove_trait(crate::TraitId::AnimalCompanion.uri());

@@ -17,7 +17,7 @@ impl GameWorld {
             | CitizenTask::Sleep { for_injury: false, .. }) { return None; }
         let region = self.topology.region_of(self.departure_cell(i)?);
         let contact = contacts.get(&region)?;
-        let j = self.spatial.battle_hostiles.get(contact.id)?;
+        let j = self.hostiles.index_of(contact.id)?;
         let h = &self.hostiles[j];
         if h.hp <= 0.0 || self.hostile_at_truce(h) { return None; }
         (self.topology.region_of(super::standing_cell(contact.point)) == region).then_some(contact.point)
@@ -31,7 +31,7 @@ impl GameWorld {
         for ally in &self.citizens {
             let (Some(party), Some(enemy)) = (ally.party, ally.fighting_monster()) else { continue };
             if ally.is_incapacitated() { continue; }
-            let Some(j) = self.spatial.battle_hostiles.get(enemy) else { continue };
+            let Some(j) = self.hostiles.index_of(enemy) else { continue };
             if self.spatial.battle_menace[j] < rules.min_menace
                 || self.combat_target_position(CombatTarget::Monster(enemy), truce, ally.pos).is_none() { continue; }
             let region = self.topology.region_of(ally.cell_pos());

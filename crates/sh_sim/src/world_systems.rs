@@ -75,7 +75,7 @@ impl GameWorld {
                         .iter()
                         .filter_map(|&ti| TraitId::ALL.get(ti as usize).copied())
                         .collect();
-                    let move_speed = crate::embark::RosterMember::move_speed_for_body(vet.body);
+                    let move_speed = self.resources.careers.hearthling_move_speed;
                     let attributes = vet.attributes;
                     let bonus = self.benefits_at(0, job, vet.job_levels_history[job.index()]).battle.stamina;
                     let max_hp = citizen_max_hp(vet.body, &vet.job_levels_history.clone(), attributes, bonus) * Citizen::appetite(&vet.extra_traits);

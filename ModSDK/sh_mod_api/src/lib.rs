@@ -47,7 +47,7 @@ pub const BULLETIN: u32 = 13;
 pub const PUT_TEXT: u32 = 14;
 
 //宿主提供的接口等级，对应模组清单中的 native.min_api。
-pub const API_LEVEL: u32 = 8;
+pub const API_LEVEL: u32 = 11;
 pub const SELECT: u32 = 15;
 pub const FIELD: u32 = 16;
 pub const SELECT_NTH: u32 = 17;
@@ -182,6 +182,45 @@ pub const SUBMIT_DELIVERY: u32 = 262;
 pub const ABANDON_DELIVERY: u32 = 263;
 pub const MAP_PROFILE: u32 = 340;
 pub const MAP_CELLS: u32 = 341;
+//地图操作限定在本包 action 内，宿主按入口和玩家核对整支队伍。
+pub const MAP_DEPART: u32 = 342;
+pub const MAP_RETURN: u32 = 343;
+pub const MAP_COLUMNS: u32 = 344;
+
+//地图图层以 64 × 64 列成批生成。距离为零的列属于原地图，不会被覆盖。
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MapColumn {
+    pub distance: u32,
+    pub edge: i32,
+    pub height: i32,
+    pub surface: u8,
+    pub soil: u8,
+    pub rock: u8,
+    pub depth: u8,
+}
+
+//实例中心和完整边长以世界格计。相同非零编号的多个部件共用拾取结果。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SceneBox {
+    pub center: [f32; 3],
+    pub size: [f32; 3],
+    pub rgb: [u8; 3],
+    pub id: u32,
+}
+
+//仅在本次绘制内借用方块数组，宿主提交绘制前复制数据。
+#[repr(C)]
+pub struct SceneView {
+    pub focus: [f32; 3],
+    pub width: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub aspect: f32,
+    pub blocks: *const SceneBox,
+    pub count: usize,
+}
 pub const INVALID: i64 = i64::MIN;
 
 //建图参数仅在 map_profile 回调期间借用，尺寸单位为瓦片。
@@ -233,6 +272,8 @@ pub const UI_TOOLTIP: u32 = 116;
 pub const UI_COMBO: u32 = 117;
 pub const UI_RESET: u32 = 118;
 pub const UI_MAP_PICK: u32 = 119;
+pub const UI_SCENE: u32 = 120;
+pub const UI_BUTTONS: u32 = 121;
 pub const UI_REMOTE: u32 = 8;
 
 //长度按 UTF-8 字节数计算，指针只在当前回调内有效。
@@ -306,6 +347,20 @@ impl<'a> Call<'a> {
         let ptr = unsafe { self.send(MAP_CELLS, "", "", 0) };
         if ptr == INVALID { return None; }
         Some(unsafe { std::slice::from_raw_parts_mut(ptr as *mut MapCell, self.args[0] as usize * self.args[1] as usize) })
+    }
+
+    //仅在 map_columns 回调内使用，列号按 Z 行、X 列递增。
+    pub unsafe fn map_columns(&mut self) -> Option<&mut [MapColumn]> {
+        let ptr = unsafe { self.send(MAP_COLUMNS, "", "", 0) };
+        if ptr == INVALID { return None; }
+        Some(unsafe { std::slice::from_raw_parts_mut(ptr as *mut MapColumn, 64 * 64) })
+    }
+
+    //正交相机的角度用弧度表示。点击返回拾取编号，悬停返回其负值。
+    pub unsafe fn scene(&self, key: &str, focus: [f32; 3], width: f32, yaw: f32, pitch: f32,
+        aspect: f32, blocks: &[SceneBox]) -> i64 {
+        let view = SceneView { focus, width, yaw, pitch, aspect, blocks: blocks.as_ptr(), count: blocks.len() };
+        unsafe { self.send(UI_SCENE, key, "", std::ptr::from_ref(&view) as i64) }
     }
 
     //读取宿主复制的文本。@ 访问控件，冒号访问选中对象，其余键访问本包状态。

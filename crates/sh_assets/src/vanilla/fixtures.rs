@@ -119,7 +119,14 @@ pub(super) fn rotate(p: Vec3, degrees: i32) -> Vec3 {
 impl ResourceCatalog {
     //偶数宽度的配件以格线为轴，奇数宽度以格心为轴。物品和蓝图共用相同偏移。
     pub fn fixture_position(&self, uri: &str, center: Vec3, yaw: f32) -> Vec3 {
-        let Some(spec) = self.find(uri).and_then(|id| self.get(id).meta.furniture.as_ref()) else { return center };
+        let Some(meta) = self.find(uri).map(|id| &self.get(id).meta) else { return center };
+        let Some(spec) = &meta.furniture else { return center };
+        //静态箱柜及其替换模型以底面中心建网格，按当前朝向直接落在实际占地中央。
+        if meta.storage.is_some() && spec.workshop.is_none() && !spec.is_portal && meta.siege_gizmo.is_none() {
+            let angle = (yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
+            let (lo, hi) = spec.fixture_bounds(angle);
+            return center - MIDDLE + (lo + hi).as_vec3().with_y(0.0) * 0.5;
+        }
         spec.fixture_position(center, yaw)
     }
 }

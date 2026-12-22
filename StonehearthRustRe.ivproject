@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "StonehearthRustRe",
+  "title": "石炉重制版",
+  "version": "0.1.15",
+  "engine": "1.0.0-rc.1",
+  "client": "sh_client",
+  "server": "sh_server",
+  "libraries": { "sh_core": "assets/core/bin" },
+  "assets": ["assets/base/locales", "assets/core", "LICENSE", "LICENSE.zh-CN.txt"],
+  "sources": ["Cargo.toml", "crates", "ModSDK", "scripts"],
+  "mods": "mods"
+}

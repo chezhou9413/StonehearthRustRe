@@ -11,7 +11,7 @@ use sh_sim::tutorial::IntroTutorial;
 
 mod fences;
 
-pub(crate) const WIDTH: f32 = 424.0;
+pub(crate) const WIDTH: f32 = 368.0;
 
 //目录与快捷键共用同一个搜索框焦点。
 pub(crate) fn placement_search_id() -> egui::Id {
@@ -98,8 +98,9 @@ fn categories<'a>(
         if !query.is_empty() {
             let name = entry.display_name.to_lowercase();
             let uri = entry.uri.to_lowercase();
+            let words = uri.split_once(':').map_or(uri.as_str(), |(_, path)| path).replace(['_', ':', '-'], "");
             let cat_title = t_or(&format!("stonehearth.ui.game.entities.item_categories.{category}"), category).to_lowercase();
-            if !query.split_whitespace().all(|t| name.contains(t) || uri.contains(t) || cat_title.contains(t)) { continue; }
+            if !query.split_whitespace().all(|t| name.contains(t) || uri.contains(t) || words.contains(t) || cat_title.contains(t)) { continue; }
         }
         let slots = if let Some(spec) = meta.siege_slot() {
             Some(siege.get_or_insert_with(|| world.siege_slots(owner)).counts_for(spec))
@@ -230,24 +231,17 @@ pub fn draw_furniture_catalog_window(
                 } else {
                     lang::tr("ui.build.search_inventory_make_formulae").to_owned()
                 };
-                //平时只显示筛选词，点击或按搜索快捷键后才接收键盘和输入法事件。
+                //固定输入框标识和编辑状态，允许输入法持续组词及在文本中移动光标。
                 let search_id = placement_search_id();
-                let editing = ui.memory(|m| m.has_focus(search_id));
                 let edit = ui.add_sized(
                     vec2(edit_w, 30.0),
                     egui::TextEdit::singleline(&mut state.furniture_search)
                         .id(search_id)
-                        .interactive(editing)
                         .desired_width(edit_w)
                         .hint_text(hint),
-                );
-                if !editing {
-                    let activate = edit.interact(Sense::click() - Sense::focusable_noninteractive())
-                        .on_hover_cursor(egui::CursorIcon::Text)
-                        .on_hover_text(lang::tr("ui.build.ctrl_f_search"));
-                    if activate.clicked() {
-                        crate::ui_build_templates::focus_search(ui.ctx(), search_id, &state.furniture_search);
-                    }
+                ).on_hover_text(lang::tr("ui.build.ctrl_f_search"));
+                if edit.has_focus() && !edit.contains_pointer() && ui.input(|i| i.pointer.any_pressed()) {
+                    edit.surrender_focus();
                 }
                 let clear = ui.add_sized(vec2(clear_w, 30.0), egui::Button::new("×")).on_hover_text(lang::tr("ui.build.empty_search_workspace_filter")).clicked();
                 if clear {
@@ -311,7 +305,7 @@ pub fn draw_furniture_catalog_window(
             const GAP_Y: f32 = 6.0;
             let width = (ui.available_width() - ui.spacing().scroll.allocated_width()).max(0.0);
             let inner_w = (width - PAD_X * 2.0).max(1.0);
-            let cell = 72.0_f32.min(inner_w);
+            let cell = 60.0_f32.min(inner_w);
             let step_x = cell + GAP_X;
             let row_step = cell + GAP_Y;
             let cols = ((inner_w + GAP_X) / step_x).floor().max(1.0) as usize;
@@ -532,7 +526,7 @@ impl Slot<'_> {
             }
         });
         if full || !crate::ui_build_designer::card_clicked(&response, scrolled) { return; }
-        ui.memory_mut(|m| m.stop_text_input());
+        ui.memory_mut(|m| m.surrender_focus(placement_search_id()));
         actions.clear_selection = true;
         state.placement_notice = None;
         if state.editing_fence && self.recipe.is_none()

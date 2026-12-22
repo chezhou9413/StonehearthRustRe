@@ -42,6 +42,16 @@ impl HostNetworkServer {
         let tick = self.server_tick;
         let date = crate::protocol::NetDate::capture(world);
         let weather = world.weather_events.view();
+        //所有连接共用本次区域索引。本城居民始终同步，其他城镇按镜头粗筛后再计算精确距离。
+        let visibility = std::cell::LazyCell::new(|| {
+            let mut regions = ironvoxel::stream::RegionIndex::default();
+            let mut towns = vec![Vec::new(); world.towns.len()];
+            for (i, c) in world.citizens.iter().enumerate() {
+                regions.insert(c.pos, i);
+                if let Some(town) = towns.get_mut(usize::from(c.owner)) { town.push(i); }
+            }
+            (regions, towns)
+        });
         for (&pid, peer) in &mut self.peers {
             if !ready.contains(pid) { continue; }
             let town = if std::mem::take(&mut peer.pending.towns) { peer.pending.mail.changes(world, pid) } else { None };
@@ -73,7 +83,12 @@ impl HostNetworkServer {
                         NetworkData::VeryLimited => 4,
                     }
                 } else { 1 };
-                for c in &world.citizens {
+                let (regions, towns) = &*visibility;
+                let local = towns[usize::from(pid)].iter().copied();
+                let nearby = regions.candidates(peer.camera_focus, 160.0 * 160.0)
+                    .filter_map(|(_, &i)| (world.citizens[i].owner != pid).then_some(i));
+                for i in local.chain(nearby) {
+                    let c = &world.citizens[i];
                     if c.owner != pid {
                         let distance = c.pos.distance_squared(peer.camera_focus);
                         if distance > 160.0 * 160.0 { continue; }

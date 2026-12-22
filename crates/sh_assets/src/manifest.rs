@@ -600,27 +600,9 @@ fn is_known_namespace(first: &str, namespaces: &HashSet<String>) -> bool {
         || namespaces.contains(&first.to_ascii_lowercase())
 }
 
-// 递归将 JSON 值中全部相对 file(...) 引用规范化为带前导 / 的绝对 VFS 路径
+//基础资源包和扩展包共用引擎的路径展开逻辑。
 fn expand_relative_file_refs(val: &mut Value, ns: &str, base_vfs_path: &str, namespaces: &HashSet<String>) {
-    match val {
-        Value::String(s) => {
-            if s.starts_with("file(") && s.ends_with(')') {
-                let abs = resolve_file_expr_ns(ns, base_vfs_path, s, namespaces);
-                *s = format!("/{abs}");
-            }
-        }
-        Value::Array(arr) => {
-            for item in arr {
-                expand_relative_file_refs(item, ns, base_vfs_path, namespaces);
-            }
-        }
-        Value::Object(map) => {
-            for v in map.values_mut() {
-                expand_relative_file_refs(v, ns, base_vfs_path, namespaces);
-            }
-        }
-        _ => {}
-    }
+    ironvoxel_io::assets::expand_relative_file_refs(val, ns, base_vfs_path, &|name| is_known_namespace(name, namespaces));
 }
 
 fn collect_string_refs(val: &Value, out: &mut Vec<String>) {
@@ -637,95 +619,9 @@ fn collect_string_refs(val: &Value, out: &mut Vec<String>) {
     }
 }
 
-pub fn resolve_file_expr_ns(
-    namespace: &str,
-    base_vfs_path: &str,
-    expr: &str,
-    namespaces: &HashSet<String>,
-) -> String {
-    let inner = expr
-        .strip_prefix("file(")
-        .and_then(|s| s.strip_suffix(')'))
-        .unwrap_or(expr)
-        .trim();
-
-    if let Some(abs) = inner.strip_prefix('/') {
-        // 如果以已挂载命名空间开头直接规范化，否则视为当前 namespace 根路径
-        if abs.starts_with(&format!("{namespace}/")) {
-            return normalize_vfs_path(abs);
-        }
-        if abs.contains('/') {
-            let first = abs.split('/').next().unwrap_or("");
-            if is_known_namespace(first, namespaces) {
-                return normalize_vfs_path(abs);
-            }
-        }
-        return normalize_vfs_path(&format!("{namespace}/{abs}"));
-    }
-
-    let base_dir = if let Some((dir, _)) = base_vfs_path.rsplit_once('/') {
-        dir.to_string()
-    } else {
-        namespace.to_string()
-    };
-    normalize_vfs_path(&format!("{base_dir}/{inner}"))
+//资源目录负责识别本体和已挂载扩展的命名空间。
+pub fn resolve_file_expr_ns(namespace: &str, base_vfs_path: &str, expr: &str, namespaces: &HashSet<String>) -> String {
+    ironvoxel_io::assets::resolve_file(namespace, base_vfs_path, expr, &|name| is_known_namespace(name, namespaces))
 }
 
-//解析虚拟路径中的 `.` 和 `..`。
-pub fn normalize_vfs_path(path: &str) -> String {
-    let replaced = path.replace('\\', "/");
-    let mut parts: Vec<&str> = Vec::new();
-    for seg in replaced.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            s => parts.push(s),
-        }
-    }
-    parts.join("/")
-}
-
-//递归合并对象并追加数组，按 mixintypes 处理删除和覆盖。
-pub fn merge_json(base: &mut Value, overlay: Value) {
-    match (base, overlay) {
-        (Value::Object(base_map), Value::Object(mut overlay_map)) => {
-            let mixintypes = overlay_map
-                .remove("mixintypes")
-                .and_then(|v| if let Value::Object(m) = v { Some(m) } else { None });
-
-            if let Some(ref mt) = mixintypes {
-                for (k, mode_val) in mt {
-                    if mode_val.as_str() == Some("remove") {
-                        base_map.remove(k);
-                        overlay_map.remove(k);
-                    }
-                }
-            }
-
-            for (k, v) in overlay_map {
-                let mode = mixintypes
-                    .as_ref()
-                    .and_then(|mt| mt.get(&k))
-                    .and_then(|m| m.as_str());
-                if mode == Some("override") {
-                    base_map.insert(k, v);
-                    continue;
-                }
-                match base_map.get_mut(&k) {
-                    Some(existing) => merge_json(existing, v),
-                    None => {
-                        base_map.insert(k, v);
-                    }
-                }
-            }
-        }
-        (Value::Array(base_arr), Value::Array(overlay_arr)) => {
-            base_arr.extend(overlay_arr);
-        }
-        (base_slot, overlay_val) => {
-            *base_slot = overlay_val;
-        }
-    }
-}
+pub use ironvoxel_io::assets::{merge_json, normalize_vfs_path};

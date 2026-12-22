@@ -66,7 +66,7 @@ pub(super) struct ShortSounds {
 
 //正在播放的短音退出并发计数后，保留最后几毫秒的淡出。
 fn release(tails: &mut Vec<ScopedVoice>, mut entry: ScopedVoice) {
-    if entry.voice.cursor > 0 {
+    if entry.voice.started() {
         entry.voice.release();
         tails.push(entry);
     }
@@ -125,7 +125,7 @@ impl ShortSounds {
         for entry in &mut self.voices {
             if let Some(origin) = entry.origin {
                 entry.target = origin.gain(pos, right);
-                if entry.voice.cursor == 0 { entry.voice.gain = entry.target; }
+                if !entry.voice.started() { entry.voice.gain = entry.target; }
             }
         }
     }

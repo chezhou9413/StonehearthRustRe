@@ -1,4 +1,5 @@
 use sh_assets::i18n as lang;
+use crate::ui_hud::item::quality_color;
 use super::super::GOLD;
 use super::locate::LocateTarget;
 use sh_sim::town::InventoryLine;
@@ -8,17 +9,6 @@ use sh_sim::storage::ItemQuality;
 const MAX_VISIBLE_SOURCES: usize = 6;
 const COLOR_READY: Color32 = Color32::from_rgb(161, 226, 115);
 const COLOR_BUSY: Color32 = Color32::from_rgb(245, 198, 110);
-
-//按品质配色区分名称与标签。
-fn quality_color(quality: ItemQuality) -> Color32 {
-    match quality {
-        ItemQuality::Normal => Color32::WHITE,
-        ItemQuality::Fine => Color32::from_rgb(107, 233, 231),
-        ItemQuality::Excellent => Color32::from_rgb(206, 113, 210),
-        ItemQuality::Masterwork => Color32::from_rgb(221, 176, 99),
-    }
-}
-
 
 //根据本城可定位货源数量生成简明操作提示。
 fn locate_hint(gesture: &str, count: usize) -> String {

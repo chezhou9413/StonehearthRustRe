@@ -1,5 +1,6 @@
 use sh_assets::i18n as lang;
-use super::VulkanRenderer;
+use super::{VulkanRenderer, diagnostics::Diagnostics};
+use std::time::Instant;
 use std::sync::Arc;
 use winit::window::Window;
 
@@ -10,79 +11,42 @@ pub(crate) struct Display {
     pub surface: wgpu::Surface<'static>,
     pub config: wgpu::SurfaceConfiguration,
     pub gpu_name: String,
+    pub diagnostics: Diagnostics,
     pub egui_renderer: egui_wgpu::Renderer,
 }
 
 impl Display {
-    //主菜单和加载画面共用同一套 Vulkan 设备。
-    pub fn new(window: Arc<Window>) -> Result<Self, String> {
-        let size = window.inner_size();
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN,
-            ..Default::default()
-        });
-
-        let surface = instance
-            .create_surface(window)
-            .map_err(|e| lang::trf("client.renderer.failed_create_vulkan_window_surface", &[format_args!("{e}")]))?;
-
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        }))
-        .ok_or_else(|| lang::tr("client.renderer.vulkan_graphiccard_adapter_available_detected").to_string())?;
-
-        let info = adapter.get_info();
-        if info.backend != wgpu::Backend::Vulkan {
-            return Err(lang::trf("client.renderer.expected_use_vulkan_backend_actually", &[format_args!("{:?}", info.backend)]));
-        }
-
-        let (device, queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("stonehearth_vulkan_device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
-                memory_hints: wgpu::MemoryHints::Performance,
-            },
-            None,
-        ))
-        .map_err(|e| lang::trf("client.renderer.request_vulkan_logic_device_failed", &[format_args!("{e}")]))?;
-
-        let caps = surface.get_capabilities(&adapter);
-        let output_format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
-            .unwrap_or(caps.formats[0]);
-
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: output_format,
-            width: size.width.max(1),
-            height: size.height.max(1),
-            //使用 FIFO 垂直同步，避免窗口合成时闪屏。
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-        };
-        surface.configure(&device, &config);
+    //加载画面、菜单和正式游戏共用选定的图形设备。
+    pub fn new(window: Arc<Window>, backend: wgpu::Backend) -> Result<Self, String> {
+        use ironvoxel_render::display::{Display as Surface, DisplayError};
+        let Surface { device, queue, surface, config, gpu_name, driver, driver_info } =
+            Surface::with_backend(window, backend).map_err(|error| match error {
+                DisplayError::Surface(e) => lang::trf("client.renderer.surface_failed", &[format_args!("{backend:?}"), format_args!("{e}")]),
+                DisplayError::Adapter => lang::trf("client.renderer.adapter_missing", &[format_args!("{backend:?}")]),
+                DisplayError::Backend(actual) => lang::trf("client.renderer.backend_mismatch", &[format_args!("{backend:?}"), format_args!("{actual:?}")]),
+                DisplayError::Device(e) => lang::trf("client.renderer.device_failed", &[format_args!("{backend:?}"), format_args!("{e}")]),
+            })?;
+        log::info!(target: "gpu", "backend={backend:?} adapter={gpu_name:?} driver={driver:?} driver_info={driver_info:?} size={}x{} format={:?}",
+            config.width, config.height, config.format);
+        let diagnostics = Diagnostics::new(&device, backend);
+        let gpu_name = format!("{gpu_name} · {backend:?}");
+        let output_format = config.format;
         let egui_renderer = egui_wgpu::Renderer::new(&device, output_format, None, 1, false);
-        Ok(Self { device, queue, surface, config, gpu_name: info.name, egui_renderer })
+        Ok(Self { device, queue, surface, config, gpu_name, diagnostics, egui_renderer })
     }
 
     //加载期间不需要地形和阴影通道。
     pub fn ui_surface(&mut self) -> UiSurface<'_> {
-        UiSurface { device: &self.device, queue: &self.queue, config: &self.config, surface: &self.surface, egui_renderer: &mut self.egui_renderer }
+        UiSurface { device: &self.device, queue: &self.queue, config: &self.config, surface: &self.surface,
+            egui_renderer: &mut self.egui_renderer, diagnostics: &mut self.diagnostics }
     }
 }
 
 impl VulkanRenderer {
     //重载和正常帧使用同一套纹理缓存。
     pub(crate) fn ui_surface(&mut self) -> UiSurface<'_> {
-        UiSurface { device: &self.device, queue: &self.queue, config: &self.config, surface: &self.surface, egui_renderer: &mut self.egui_renderer }
+        UiSurface { device: &self.device, queue: &self.queue, config: &self.config, surface: &self.surface,
+            egui_renderer: &mut self.egui_renderer, diagnostics: &mut self.diagnostics }
     }
 }
 
@@ -93,6 +57,7 @@ pub(crate) struct UiSurface<'a> {
     config: &'a wgpu::SurfaceConfiguration,
     surface: &'a wgpu::Surface<'static>,
     egui_renderer: &'a mut egui_wgpu::Renderer,
+    diagnostics: &'a mut Diagnostics,
 }
 
 impl UiSurface<'_> {
@@ -103,9 +68,13 @@ impl UiSurface<'_> {
         for (id, delta) in &egui_output.textures_delta.set {
             self.egui_renderer.update_texture(self.device, self.queue, *id, delta);
         }
-        let frame_tex = match self.surface.get_current_texture() {
+        let start = Instant::now();
+        let frame = self.surface.get_current_texture();
+        self.diagnostics.wait_ms = start.elapsed().as_secs_f32() * 1000.0;
+        let frame_tex = match frame {
             Ok(frame) => frame,
             Err(error) => {
+                self.diagnostics.surface_error(&error);
                 for id in &egui_output.textures_delta.free {
                     self.egui_renderer.free_texture(id);
                 }
@@ -117,14 +86,14 @@ impl UiSurface<'_> {
 
     //只绘制加载画面，交换链失效时按当前窗口尺寸重建。
     pub fn loading(mut self, ctx: &egui::Context, output: egui::FullOutput) {
+        if self.diagnostics.failed() { return; }
         let frame = match self.begin(&output) {
             Ok(frame) => frame,
-            Err(err @ (wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Timeout)) => {
-                log::warn!("{}", lang::trf("client.renderer.loading_image_could_get_frames", &[format_args!("{err}")]));
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) if !self.diagnostics.failed() => {
                 self.surface.configure(self.device, self.config);
                 return;
             }
-            Err(e) => { log::error!("{}", lang::trf("client.renderer.loading_interface_drawing_failed", &[format_args!("{e}")])); return; }
+            Err(_) => return,
         };
         let view = frame.texture.create_view(&Default::default());
         let encoder = self.device.create_command_encoder(&Default::default());
@@ -137,7 +106,9 @@ impl UiSurface<'_> {
         let _timing = sh_assets::profile::subsystem("client.renderer.interface_drawing_presentation", concat!(module_path!(), "::present"));
         //文字、裁剪区和绘制顶点都沿用该帧布局采用的像素密度。
         let pixels_per_point = egui_output.pixels_per_point;
-        let tris = egui_ctx.tessellate(egui_output.shapes, pixels_per_point);
+        let mut tris = egui_ctx.tessellate(egui_output.shapes, pixels_per_point);
+        crate::ui_mods::viewport::prepare(self.device, self.queue, &mut encoder,
+            self.egui_renderer, &mut tris, pixels_per_point);
         let screen_desc = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [self.config.width, self.config.height],
             pixels_per_point,
@@ -162,13 +133,19 @@ impl UiSurface<'_> {
             self.egui_renderer
                 .render(&mut pass.forget_lifetime(), &tris, &screen_desc);
         }
-        self.queue.submit(std::iter::once(encoder.finish()));
+        let commands = encoder.finish();
+        if self.diagnostics.failed() { return; }
+        let start = Instant::now();
+        self.queue.submit(std::iter::once(commands));
+        self.diagnostics.submit_ms = start.elapsed().as_secs_f32() * 1000.0;
         for id in &egui_output.textures_delta.free {
             self.egui_renderer.free_texture(id);
         }
         let suboptimal = frame_tex.suboptimal;
+        let start = Instant::now();
         frame_tex.present();
-        if suboptimal {
+        self.diagnostics.present_ms = start.elapsed().as_secs_f32() * 1000.0;
+        if suboptimal && !self.diagnostics.failed() {
             self.surface.configure(self.device, self.config);
         }
     }

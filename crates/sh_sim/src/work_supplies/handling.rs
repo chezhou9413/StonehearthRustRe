@@ -36,6 +36,34 @@ pub(crate) fn carry_animation(height: i32, pickup: bool) -> AnimState {
     }
 }
 
+//改装与施工共用领料动作。确认预约和返程路线后才从货源扣除实物。
+pub(crate) fn collect_for_site(
+    w: &mut GameWorld, i: usize, budget: &mut usize, (source, kind): (super::Source, ResourceId),
+    next: CitizenTask, route: impl FnOnce(&GameWorld, glam::IVec3) -> Option<Vec<glam::IVec3>>,
+) {
+    let c = &w.citizens[i];
+    let (who, feet) = (c.id, c.cell_pos());
+    let Some(pos) = source.contact(w, c.owner, feet) else { return interrupt_citizen_task(w, i, false) };
+    if c.anim_state != AnimState::CarryPickup {
+        face(&mut w.citizens[i], pos);
+        w.citizens[i].set_anim(AnimState::CarryPickup, true);
+        return;
+    }
+    if c.anim_time < w.resources.animal_work.pickup_seconds || *budget == 0 { return; }
+    *budget -= 1;
+    if let super::Source::Container(id, q) = source && !w.reserved_unit_in_box(c, id, kind, q) {
+        return interrupt_citizen_task(w, i, false);
+    }
+    let Some(path) = route(w, feet) else { return interrupt_citizen_task(w, i, false) };
+    let Some(item) = super::take_unit(w, source, kind, who) else { return interrupt_citizen_task(w, i, false) };
+    let c = &mut w.citizens[i];
+    crate::hauling::hold(c, item);
+    c.task = next;
+    c.path = path.into();
+    c.set_anim(AnimState::CarryIdle, true);
+    w.events.push(crate::SimEvent::ItemPickedUp { pos: c.pos });
+}
+
 //面向实际交接位置，地面物品和设备可能处于不同楼层。
 pub(crate) fn face(c: &mut Citizen, target: Vec3) {
     let d = target - c.pos;

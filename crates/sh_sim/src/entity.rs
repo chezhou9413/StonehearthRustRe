@@ -48,6 +48,11 @@ impl OutfitStyle {
         OutfitStyle::ArmorSteel,
     ];
 
+    //网络快照和迁城记录使用相同的服装编号。
+    pub fn from_index(index: u8) -> Self {
+        Self::ALL.get(index as usize).copied().unwrap_or_default()
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             OutfitStyle::JobDefault => lang::tr("sim.entity.occupational_exclusive"),
@@ -1021,6 +1026,7 @@ pub struct Citizen {
     pub prev_anim_time: f32,
     pub anim_blend: f32,
     pub path: VecDeque<IVec3>,
+    //速度属性为 100 时每秒行走的格数。
     pub move_speed: f32,
     pub idle_timer: f32,
     pub path_fail_streak: u8,
@@ -1096,6 +1102,11 @@ pub struct Citizen {
     pub courage_pulse: Option<f32>,
     #[serde(default)]
     pub tonic_cd_hours: f32,
+}
+
+impl ironvoxel::maps::Entity for Citizen {
+    //跨地图移动保留分配给居民的永久编号。
+    fn entity_id(&self) -> u64 { u64::from(self.id) }
 }
 
 impl Citizen {
@@ -1230,7 +1241,7 @@ impl Citizen {
 
     #[inline]
     pub fn speed_stat(&self) -> f32 {
-        (77.0 + self.body as f32 * 3.0 + self.attributes.speed as f32 + self.gear.bonuses.speed) * self.gear.bonuses.movement
+        (crate::RosterMember::base_speed_stat(self.body) + self.attributes.speed as f32 + self.gear.bonuses.speed) * self.gear.bonuses.movement
     }
 
     //先结算职业属性点，再应用特质、补剂和当前伤势。
@@ -1354,7 +1365,7 @@ impl Citizen {
             return self.move_speed * (f32::from(spec.speed) / 100.0) * self.buffs.move_speed_mult(&world.resources);
         }
         let encumbered = if self.carrying_load() { self.trait_effects.carrying } else { 1.0 };
-        let speed_roll = self.movement_stat(world) / (77.0 + self.body as f32 * 3.0);
+        let speed_roll = self.movement_stat(world) * 0.01;
         (self.move_speed * speed_roll * self.mood_band(&world.resources).move_speed_mult(&world.resources) * encumbered * self.buffs.move_speed_mult(&world.resources))
             .clamp(1.2, 9.0)
     }

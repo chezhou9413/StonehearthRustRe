@@ -75,7 +75,7 @@ impl GameWorld {
 
     //击杀者的位置决定参战范围，所属城镇同时决定经验与拾取权。
     pub(crate) fn combat_credit(&self, source: u32) -> Option<(u8, glam::Vec3)> {
-        if let Some(i) = self.spatial.battle_citizens.get(source) {
+        if let Some(i) = self.citizens.index_of(source) {
             let c = &self.citizens[i];
             return Some((c.owner, c.pos));
         }

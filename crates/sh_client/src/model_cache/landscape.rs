@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
+use glam::Vec3;
 use sh_assets::{AssetDatabase, palette::{BiomeKind, Season}};
 use sh_sim::{GameWorld, HarvestKind, HarvestNode};
 
@@ -9,6 +10,8 @@ pub(super) struct Landscape {
     key: Option<(BiomeKind, Season)>,
     meshes: Vec<Option<Arc<GpuMesh>>>,
     previous: Vec<usize>,
+    surfaces: HashMap<String, Arc<[Vec3]>>,
+    batches: Vec<Option<Arc<[Vec3]>>>,
     revision: u64,
     threshold: u32,
     seed: u32,
@@ -19,7 +22,7 @@ pub(super) struct Landscape {
 impl Landscape {
     //切换地图前也保留各基础批次，供鼠标命中查询。
     pub(super) fn new(count: usize) -> Self {
-        Self { key: None, meshes: vec![None; count], previous: (0..count).collect(),
+        Self { surfaces: HashMap::new(), batches: vec![None; count], key: None, meshes: vec![None; count], previous: (0..count).collect(),
             revision: 0, threshold: u32::MAX, seed: 0, progress: 0.0, colors: [[0.0; 4]; 6] }
     }
 
@@ -39,16 +42,23 @@ fn transition(world: &GameWorld, assets: &AssetDatabase) -> (f32, u32) {
     let rules = c.season_transition;
     let start = assets.vanilla.ecology.biome(world.biome).season_config(world.season).start_day;
     let date = &world.calendar;
-    let age = (date.day_in_year as f32 - start as f32) * 24.0 + date.hour;
-    if age < 0.0 || age >= rules.duration { return (1.0, u32::MAX); }
-    let elapsed = date.elapsed_days as f32 * 24.0 + date.hour - c.start_hour;
-    let mut since = elapsed.rem_euclid(rules.interval);
-    let progress = (age - since).max(0.0) / rules.duration;
-    let hour = (date.hour - since).rem_euclid(24.0);
-    if (c.sunrise_hour..c.sunset_hour).contains(&hour) {
-        since += (((hour - c.sunrise_hour) / rules.interval).floor() + 1.0) * rules.interval;
-    }
-    (progress, ((age - since).max(0.0) / rules.duration * u32::MAX as f32) as u32)
+    let days = (date.day_in_year + sh_sim::calendar::DAYS_PER_YEAR - start) % sh_sim::calendar::DAYS_PER_YEAR;
+    let hour = f64::from(date.hour);
+    let duration = f64::from(rules.duration);
+    if f64::from(days) * 24.0 + hour >= duration { return (1.0, u32::MAX); }
+    //用同一条时间轴上的整次刷新计算树色，避免逐帧减余数时在日出边界反复切换。
+    let interval = f64::from(rules.interval);
+    let start_hour = f64::from(c.start_hour);
+    let midnight = f64::from(date.elapsed_days) * 24.0;
+    let step = ((midnight + hour - start_hour) / interval).floor();
+    let sampled = start_hour + step * interval;
+    let age = sampled - midnight + f64::from(days) * 24.0;
+    let time = sampled.rem_euclid(24.0);
+    let dawn = f64::from(c.sunrise_hour);
+    let leaf_age = if (dawn..f64::from(c.sunset_hour)).contains(&time) {
+        age - (((time - dawn) / interval).floor() + 1.0) * interval
+    } else { age };
+    ((age.max(0.0) / duration) as f32, (leaf_age.max(0.0) / duration * f64::from(u32::MAX)) as u32)
 }
 
 impl ModelCache {
@@ -74,9 +84,11 @@ impl ModelCache {
             });
         }
         if self.landscape.key == Some((biome, season)) { return; }
-        self.landscape.key = Some((biome, season));
-        self.landscape.revision = self.landscape.revision.wrapping_add(1);
-        self.landscape.meshes.truncate(self.harvest_models.len());
+        //分帧预备两季模型。整批就绪后再切换，避免逐棵更新时反复重建空间索引。
+        let mut budget = 4;
+        let mut meshes = vec![None; self.harvest_models.len()];
+        let mut batches = vec![None; self.harvest_models.len()];
+        let mut previous_indices = Vec::with_capacity(self.harvest_models.len());
         for i in 0..self.harvest_models.len() {
             let (kind, depleted) = self.harvest_models[i];
             let entity = kind.landscape(&assets.resources, biome);
@@ -87,23 +99,38 @@ impl ModelCache {
                 HarvestKind::Bramble(2) => Some("stonehearth/entities/corruption/bramble/stem/bramble_stem_2.qb"),
                 HarvestKind::Bramble(3) => Some("stonehearth/entities/corruption/bramble/bramble_1.qb"),
                 HarvestKind::Bramble(4) => Some("stonehearth/entities/corruption/bramble/bramble_2.qb"),
+                HarvestKind::OakTree(v) => Some(entity.and_then(|e| e.appearance(biome, season, depleted))
+                    .unwrap_or_else(|| super::oak_tree_qb_path(season, v % 3))),
                 _ => entity.and_then(|e| e.appearance(biome, season, depleted)),
             };
             let current = path(season);
             let previous = path(last);
-            self.landscape.meshes[i] = current.and_then(|p| self.landscape_mesh(device, assets, p));
-            self.landscape.previous[i] = i;
-            if previous != current && let Some(mesh) = previous.and_then(|p| self.landscape_mesh(device, assets, p)) {
-                self.landscape.previous[i] = self.landscape.meshes.len();
-                self.landscape.meshes.push(Some(mesh));
+            for path in [current, previous].into_iter().flatten() {
+                let tree = kind.is_tree();
+                if self.has_entity_mesh(path) && (!tree || self.landscape.surfaces.contains_key(path)) { continue; }
+                if budget == 0 { return; }
+                if tree {
+                    self.load_tree(device, assets, path);
+                } else {
+                    self.ensure_qb_mesh(device, assets, path);
+                }
+                budget -= 1;
+            }
+            batches[i] = current.and_then(|p| self.landscape.surfaces.get(p).cloned());
+            meshes[i] = current.and_then(|p| self.entity_meshes[p].clone());
+            if previous != current && let Some(mesh) = previous.and_then(|p| self.entity_meshes[p].clone()) {
+                previous_indices.push(meshes.len());
+                meshes.push(Some(mesh));
+                batches.push(previous.and_then(|p| self.landscape.surfaces.get(p).cloned()));
+            } else {
+                previous_indices.push(i);
             }
         }
-    }
-
-    //直接持有已上传网格，批次绘制无需再次按模型路径查表。
-    fn landscape_mesh(&mut self, device: &wgpu::Device, assets: &AssetDatabase, path: &str) -> Option<Arc<GpuMesh>> {
-        if !self.ensure_qb_mesh(device, assets, path) { return None; }
-        self.entity_meshes[path].clone()
+        self.landscape.key = Some((biome, season));
+        self.landscape.revision = self.landscape.revision.wrapping_add(1);
+        self.landscape.meshes = meshes;
+        self.landscape.batches = batches;
+        self.landscape.previous = previous_indices;
     }
 
     //只有群系或季节改变时才需要重算植株的空间边界。
@@ -111,6 +138,34 @@ impl ModelCache {
 
     //顶点按地层取色，无需在换季时重新生成地形网格。
     pub fn grass_colors(&self) -> [[f32; 4]; 6] { self.landscape.colors }
+
+    //每个树模型只在加载时提取外露体素。顶点与渲染共用同一次解码和底面中心。
+    fn load_tree(&mut self, device: &wgpu::Device, assets: &AssetDatabase, path: &str) {
+        let data = match super::centered_qb_data(assets, path) {
+            Ok(data) => data,
+            Err(e) => {
+                log::warn!("无法加载树木模型 {path}，{e}");
+                self.entity_meshes.insert(path.into(), None);
+                self.landscape.surfaces.insert(path.into(), Arc::from([]));
+                return;
+            }
+        };
+        let mut cells: Vec<_> = data.vertices.chunks_exact(4).map(|face| {
+            //面中心沿法线退半个模型体素，以二倍坐标去掉同一体素的重复面。
+            let p = Vec3::from(face[0].position) + Vec3::from(face[2].position) - Vec3::from(face[0].normal);
+            p.round().as_ivec3().to_array()
+        }).collect();
+        cells.sort_unstable();
+        cells.dedup();
+        let points: Arc<[Vec3]> = cells.into_iter().map(|p| glam::IVec3::from(p).as_vec3() * 0.5).collect();
+        self.landscape.surfaces.insert(path.into(), points);
+        self.entity_meshes.entry(path.into()).or_insert_with(|| Some(Arc::new(GpuMesh::upload(device, &data, path))));
+    }
+
+    //行走和绘制按同一进度切换每棵树的季节外观。
+    pub(crate) fn tree_surface(&self, batch: usize) -> Option<&[Vec3]> {
+        self.landscape.batches[batch].as_deref()
+    }
 
     //上一季和本季取并集，分批换叶时不重建空间索引。
     pub fn harvest_radius(&self, node: &HarvestNode) -> f32 {

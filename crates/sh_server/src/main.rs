@@ -1,6 +1,5 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::path::PathBuf;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use sh_assets::{AssetDatabase, AssetPaths};
@@ -8,7 +7,7 @@ use sh_net::HostNetworkServer;
 use sh_mods::ModRuntime;
 use sh_sim::{DEFAULT_SERVER_PORT, EmbarkConfig, GameModeKind, GameWorld};
 
-// 无头独立联机服务器（零 GPU/音频/窗口依赖，固定 20Hz 权威模拟 + 10Hz 压缩增量广播）
+//独立服务端以每秒二十步推进世界，每秒十次广播增量。
 fn main() -> Result<(), String> {
     let root = resolve_project_root();
     let _log = sh_assets::logger::init_logger(&root, true);
@@ -89,6 +88,7 @@ fn serve(root: PathBuf) -> Result<(), String> {
         }
     }
 
+    log::info!("IronVoxel {}", ironvoxel::VERSION);
     log::info!("{}", lang::trf("server.main.sh_server_loading_core_asset", &[format_args!("{}", root.display())]));
     let paths = AssetPaths::resolve(root, cli).map_err(|e| e.to_string())?;
     let assets = AssetDatabase::open(&paths, &language).map_err(|e| e.to_string())?;
@@ -144,18 +144,19 @@ fn serve(root: PathBuf) -> Result<(), String> {
             format_args!("{seed}")]));
     log::info!("{}", lang::trf("server.main.sh_server_clients_enter_online", &[format_args!("{port}"), format_args!("{port}")]));
 
-    let tick_dur = Duration::from_millis(50);
+    let tick_dur = Duration::from_secs_f32(sh_sim::calendar::FIXED_TICK_DT);
     let mut stat_timer = Instant::now();
     let mut ticks_in_window = 0u32;
     let mut tick_ms_sum = 0.0f32;
 
-    loop {
+    ironvoxel::runtime::run_headless(tick_dur, |dt| {
         let frame_start = Instant::now();
         net.poll_commands(&mut world);
         if market_history { world.service_market_history(&paths.root); }
-        scripts.advance(&mut world, sh_sim::calendar::FIXED_TICK_DT, |_| {});
-        net.broadcast(&mut world, sh_sim::calendar::FIXED_TICK_DT);
+        scripts.advance(&mut world, dt, |_| {});
+        net.broadcast(&mut world, dt);
         world.events.clear();
+        world.terrain.finish_server_step();
 
         let work_ms = frame_start.elapsed().as_secs_f32() * 1000.0;
         ticks_in_window += 1;
@@ -175,11 +176,7 @@ fn serve(root: PathBuf) -> Result<(), String> {
             ticks_in_window = 0;
             tick_ms_sum = 0.0;
         }
-
-        if let Some(rem) = tick_dur.checked_sub(frame_start.elapsed()) {
-            thread::sleep(rem);
-        }
-    }
+    })
 }
 
 //服务端和客户端都允许通过环境变量指定项目目录。

@@ -189,6 +189,26 @@ impl MapMarks {
         self.visible.push(MarkFace::new(center - right * 0.7, right * 1.4, front * 0.8, 16, ink));
     }
 
+    //门的正面用金色箭头，背面用蓝色短横。两侧门框即使在低视角下也能区分。
+    pub fn door_facing(&mut self, min: IVec3, end: IVec3, degrees: i32, invalid: bool) {
+        let front = sh_assets::vanilla::fixtures::wall_normal(degrees).as_vec3();
+        let side = Vec3::Y.cross(front);
+        let size = (end - min).as_vec3();
+        let width = size.dot(side.abs());
+        let base = min.as_vec3() + size.with_y(0.0) * 0.5;
+        for (sign, color) in [(1.0, [255, 196, 38]), (-1.0, [80, 195, 255])] {
+            let rgb = if invalid { [255, 65, 42] } else { color };
+            let dir = front * sign;
+            let edge = base + dir * (size.dot(front.abs()) * 0.5 + 0.025);
+            self.visible.push(MarkFace::new(edge - side * (width * 0.5), side * width, Vec3::Y * size.y,
+                15, Paint::new(rgb, 34, 245, 0.09)));
+            let floor = edge + Vec3::Y * 0.035 + dir * 0.16;
+            let (length, mask) = if sign > 0.0 { (1.15, 16) } else { (0.24, 15) };
+            self.visible.push(MarkFace::new(floor - side * 0.8, side * 1.6, dir * length, mask,
+                Paint::new(rgb, 242, 255, 0.04)));
+        }
+    }
+
     //在同一高度绘制矩形，边掩码可去掉与同区域邻格之间的接缝。
     pub fn ground(&mut self, min: IVec2, max: IVec2, y: f32, edges: u32, paint: Paint) {
         let size = (max - min + IVec2::ONE).as_vec2();

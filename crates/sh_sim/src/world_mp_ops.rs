@@ -1086,12 +1086,16 @@ impl GameWorld {
         self.ledger.mark_dirty();
     }
 
-    //仅在联机服务端运行时积累待发送的地形变化。
+    //记录最终材质和颜色，联机房主另外积累本轮需要同步的分区。
+    pub(crate) fn remember_voxel(&mut self,cell:IVec3,mat:VoxelMaterial) {
+        let value = (mat,self.terrain.landmark_color(cell));
+        self.voxel_diffs.insert(cell,value);
+        if self.net_broadcast_active { self.pending_net_voxel_diffs.insert(cell,value); }
+    }
+
+    //挖空地块的同时唤醒相邻水体。
     pub fn record_voxel_diff(&mut self, cell: IVec3, mat: VoxelMaterial) {
-        self.voxel_diffs.insert(cell, mat);
-        if self.net_broadcast_active {
-            self.pending_net_voxel_diffs.push((cell, mat));
-        }
+        self.remember_voxel(cell,mat);
         if mat == VoxelMaterial::Air { crate::hydrology::notify_air_opened(self, cell); }
     }
 }

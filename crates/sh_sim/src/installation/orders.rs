@@ -91,7 +91,7 @@ impl GameWorld {
         //暂无工人时仍可预先下单。同样可达时仍选离落点最近的实物。
         let rank = |goals: Vec<IVec3>| goals.into_iter().map(|p| self.topology.region_of(p))
             .filter(|r| regions.contains(r)).map(|r| u8::from(!crew.contains(&r))).min().unwrap_or(2);
-        let ground = |p| rank(crate::scheduler::adjacent_preferred_cells(&self.terrain, p));
+        let ground = |p| rank(crate::scheduler::adjacent_or_self_cells(&self.terrain, p));
         let mut best = None;
         for (pos, stock) in sources {
             let distance = (pos - target.cell).length_squared();
@@ -202,6 +202,20 @@ impl GameWorld {
         let mut missing = std::collections::BTreeMap::new();
         for index in 0..self.furniture.len() {
             let f = &self.furniture[index];
+            if f.built { continue; }
+            //中断或载入后只保留仍由对应安装任务持有的预约，蓝图已锁定的货物不改派给其他订单。
+            if let Some(who) = f.reserved_by {
+                let id = f.id;
+                if !self.citizens.iter().any(|c| c.id == who && matches!(c.task, crate::CitizenTask::BuildWork {
+                    kind: crate::BuildWorkKind::BuildStandaloneFurniture { furn_id }, ..
+                } if furn_id == id)) {
+                    let owner = f.owner;
+                    self.return_installation(id, who);
+                    self.furniture[index].reserved_by = None;
+                    self.labor_requests[owner as usize].install += 1;
+                }
+                continue;
+            }
             if f.delivery != Delivery::AwaitingReplacement || self.dismantling_fixture(f) { continue; }
             let kind = self.resources.find(&f.uri).expect_text("sim.installation.supplementary_blueprint_must_registered_kind");
             let key = (f.owner, kind);

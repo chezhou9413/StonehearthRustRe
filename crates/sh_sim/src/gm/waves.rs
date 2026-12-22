@@ -69,7 +69,7 @@ impl GameWorld {
         let start = self.hostiles.len();
         let wave_id = self.spawn_town_squad(Some(owner), origin, &squad, squad.len());
         let gm = &mut self.towns[owner as usize].story.gm;
-        for (h, (m, rank)) in self.hostiles[start..].iter_mut().zip(members) {
+        for (h, (m, rank)) in self.hostiles.iter_mut().skip(start).zip(members) {
             h.custom_name = m.label.as_deref().map(lang::resolve_text);
             if let Some(hp) = m.health_per_citizen {
                 h.max_hp = f32::from(hp) * level as f32;

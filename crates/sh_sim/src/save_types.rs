@@ -26,7 +26,7 @@ pub struct WorldDomainSnapshot {
     mod_needs: crate::mod_needs::State,
     mod_battle: crate::mod_combat::State,
     work_cooldowns: std::collections::BTreeMap<u32, std::collections::BTreeMap<usize, u64>>,
-    mod_text: std::collections::BTreeMap<String, String>,
+    pub(crate) mod_text: std::collections::BTreeMap<String, String>,
     crafted_items: HashMap<String, u32>,
     maker_names: Vec<crate::storage::ItemAuthor>,
     props: Vec<WorldProp>,
@@ -47,9 +47,8 @@ pub struct WorldDomainSnapshot {
     pasture_zones: Vec<PastureZone>,
     livestock: Vec<LivestockAnimal>,
     terrain_visibility: Vec<[u32; 2]>,
-    //早期格式 11 没有岩层标记，只在本地读档时根据矿床分布判定。
-    #[serde(default)]
-    pub(crate) rock_layers: Option<crate::voxel_world::RockLayers>,
+    //客户端与房主按完全相同的地层规则重建基础地形。
+    pub(crate) rock_layers: crate::voxel_world::RockLayers,
     pub(crate) known_ores: Vec<u32>,
 }
 
@@ -67,7 +66,7 @@ impl GameWorld {
             maker_names: self.maker_names.clone(),
             props: self.props.clone(),
             harvest_nodes: self.harvest_nodes.clone(),
-            dropped_items: self.dropped_items.clone(),
+            dropped_items: self.dropped_items.to_vec(),
             stockpile_zones: self.stockpile_zones.clone(),
             stockpile_slots: self.stockpile_slots.clone(),
             farm_zones: self.farm_zones.clone(),
@@ -82,7 +81,7 @@ impl GameWorld {
             pasture_zones: self.pasture_zones.clone(),
             livestock: self.livestock.clone(),
             terrain_visibility: self.terrain_visibility.clone(),
-            rock_layers: Some(self.terrain.rock_layers),
+            rock_layers: self.terrain.rock_layers,
             known_ores: self.terrain.known_ores.clone(),
         }
     }
@@ -123,7 +122,7 @@ impl GameWorld {
         self.props = snap.props;
         self.harvest_nodes = snap.harvest_nodes;
         self.rebuild_harvest_index();
-        self.dropped_items = snap.dropped_items;
+        self.dropped_items = ironvoxel::ecs::Dense::from_rows(snap.dropped_items).map_err(|_| lang::tr("sim.save_types.duplicate_entity"))?;
         self.stockpile_zones = snap.stockpile_zones;
         self.stockpile_slots = snap.stockpile_slots;
         self.farm_zones = snap.farm_zones;
@@ -133,7 +132,7 @@ impl GameWorld {
         self.mining_zones = snap.mining_zones;
         self.standalone_ladders = snap.standalone_ladders;
         self.trapping_zones = snap.trapping_zones;
-        self.buildings = snap.buildings;
+        self.buildings = ironvoxel::ecs::Dense::from_rows(snap.buildings).map_err(|_| lang::tr("sim.save_types.duplicate_entity"))?;
         for site in &mut self.buildings {
             site.recount_structure(&self.resources);
             site.mesh_dirty = true;

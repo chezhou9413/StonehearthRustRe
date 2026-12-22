@@ -1,6 +1,7 @@
-use super::{CHUNK_SIZE, CHUNK_VOLUME, ChunkNav, ChunkVoxels, NAV_TERRAIN_SOLID, VoxelChunk, VoxelMaterial};
+use super::{CHUNK_SIZE, CHUNK_VOLUME, NAV_TERRAIN_SOLID, VoxelChunk, VoxelMaterial};
 use super::vanilla_gen::{LcgRng, simplex_2d};
 use glam::{IVec2, Vec2};
+use ironvoxel::Chunk;
 use sh_assets::{biomes::Cavern, vanilla::terrain::TerrainProfile};
 
 //大地图和实景以同一个绝对坐标河道为准，逐行计算曲线，不在每个体素上求三角函数。
@@ -127,8 +128,8 @@ impl Channel {
 impl VoxelChunk {
     //整块基岩封顶，保持压缩存储。地面高度缓存仍指向洞底。
     pub(super) fn seal_roof(&mut self) {
-        self.voxels = ChunkVoxels::Uniform(VoxelMaterial::Bedrock);
-        self.nav_flags = ChunkNav::Uniform(NAV_TERRAIN_SOLID);
+        self.voxels = Chunk::Uniform(VoxelMaterial::Bedrock);
+        self.nav_flags = Chunk::Uniform(NAV_TERRAIN_SOLID);
         self.solid_count = CHUNK_VOLUME as u16;
         self.sight_cells = [(CHUNK_SIZE * CHUNK_SIZE) as u16; CHUNK_SIZE];
     }

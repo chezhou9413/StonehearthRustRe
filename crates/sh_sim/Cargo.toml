@@ -5,10 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ironvoxel.workspace = true
 glam.workspace = true
 log.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-flate2.workspace = true
+ironvoxel-io.workspace = true
 sh_assets = { path = "../sh_assets" }

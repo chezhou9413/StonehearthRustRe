@@ -488,8 +488,22 @@ fn pick_installation(world: &mut GameWorld, worker_idx: usize, pending: &[usize]
         let goals = match f.delivery {
             delivery @ (crate::installation::Delivery::Waiting(_) | crate::installation::Delivery::Relocating(_)) => {
                 let unload = world.installation_stands(f);
-                if !world.topology.any_connected(start, &unload) { continue; }
-                world.installation_pickup(delivery)
+                let pickup = world.installation_pickup(delivery);
+                if !world.topology.any_connected(start, &unload) {
+                    //原箱可能占着唯一卸货位，或把通往落点的过道分成两段。
+                    let crate::installation::Delivery::Relocating(id) = delivery else { continue };
+                    let Some(source) = world.furniture.iter().find(|other| other.id == id && other.blocks_walk
+                        && other.storage.is_some()) else { continue };
+                    let adjacent = (source.cell - f.cell).abs();
+                    let Some(spec) = source.shape(&world.resources) else { continue };
+                    let (lo, hi) = spec.fixture_bounds(0);
+                    let span = (hi.x - lo.x).max(hi.z - lo.z);
+                    if (adjacent.x.max(adjacent.z) > span || adjacent.y > 1)
+                        && !pickup.iter().any(|&p| world.topology.any_connected(p, &unload)) {
+                        continue;
+                    }
+                }
+                pickup
             }
             crate::installation::Delivery::AwaitingReplacement | crate::installation::Delivery::AwaitingPlant(_)
                 | crate::installation::Delivery::Carrying(_) => continue,

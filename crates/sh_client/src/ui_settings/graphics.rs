@@ -1,10 +1,32 @@
-use crate::settings::GraphicsSettings;
+use crate::settings::{FRAME_LIMITS, GameSettings, GraphicsSettings};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{checkbox, skin_button, slider};
 use sh_assets::{AssetDatabase, i18n as lang};
 
 //按窗口物理像素预览各档实际尺寸，选项由设置窗口统一应用或取消。
-pub(super) fn draw(ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase, draft: &mut GraphicsSettings) {
+pub(super) fn draw(ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase, settings: &mut GameSettings) {
+    #[cfg(windows)]
+    ui.horizontal_wrapped(|ui| {
+        use crate::settings::GraphicsBackend;
+        ui.label(lang::tr("ui.settings.graphics_backend"));
+        for (backend, name) in [(GraphicsBackend::Vulkan, "Vulkan"), (GraphicsBackend::Dx12, "DirectX 12")] {
+            if skin_button(ui, tex, assets, name, egui::vec2(144.0, 36.0), settings.graphics_backend == backend).clicked() {
+                settings.graphics_backend = backend;
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(lang::tr("ui.settings.frame_limit"));
+        for fps in FRAME_LIMITS {
+            let label = if fps == 0 { lang::tr("ui.settings.uncapped").to_owned() } else { fps.to_string() };
+            let width = if fps == 0 { 128.0 } else { 68.0 };
+            if skin_button(ui, tex, assets, &label, egui::vec2(width, 36.0), settings.frame_limit == fps).clicked() {
+                settings.frame_limit = fps;
+            }
+        }
+    });
+    ui.small(lang::tr("ui.settings.vsync_hint"));
+    let draft = &mut settings.graphics;
     let size = ui.ctx().screen_rect().size() * ui.ctx().pixels_per_point();
     let (w, h) = (size.x.round().max(1.0) as u32, size.y.round().max(1.0) as u32);
     let [width, height] = draft.scene_size(w, h);

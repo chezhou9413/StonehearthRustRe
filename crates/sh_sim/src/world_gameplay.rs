@@ -542,8 +542,6 @@ impl GameWorld {
         }
 
         let truce_camps: Vec<_> = self.enemy_camps.iter().filter(|c| c.peaceful_truce).map(|c| c.id).collect();
-        //机关和飞行物共用本步的目标索引，结算结束前不重排单位。
-        self.spatial.battle_hostiles.rebuild(&self.hostiles, |m| m.id);
         self.spatial.battle_menace.clear();
         self.spatial.battle_sight.clear();
         self.spatial.battle_radius.clear();
@@ -567,11 +565,6 @@ impl GameWorld {
             });
         }
         self.step_alert_banners();
-        //狩猎和拆除据点也可能在没有敌人的同一步内出手并命中。
-        if !self.hostiles.is_empty() || !self.projectiles.is_empty() || !self.melee_strikes.is_empty()
-            || self.citizens.iter().any(|c| c.anim_state.is_bow_action()) {
-            self.spatial.battle_citizens.rebuild(&self.citizens, |c| c.id);
-        }
         self.advance_mod_statuses();
         self.step_gizmo_actions(dt);
         self.index_hunts();
@@ -723,7 +716,7 @@ impl GameWorld {
                 _ => None,
             };
             //点名目标短暂消失时停射，禁止自动改射从旁经过的敌人或营地。
-            let lost = designated.is_some_and(|id| self.spatial.battle_hostiles.get(id)
+            let lost = designated.is_some_and(|id| self.hostiles.index_of(id)
                 .is_none_or(|j| !self.hostile_in_view(&self.hostiles[j])));
             let ignore_enemies = ignore_enemies || lost || (siege && objective.is_none());
             let forced = designated.or_else(|| match stance {
@@ -767,7 +760,7 @@ impl GameWorld {
             let focus = self.mod_state.battle.focus(self.citizens[i].id, self.tick_count);
             let mut nearest_enemy = None;
             if ordered_structure.is_none() && !ignore_enemies && (!proactive || forced.is_some()) {
-                if let Some(id) = forced && let Some(j) = self.spatial.battle_hostiles.get(id)
+                if let Some(id) = forced && let Some(j) = self.hostiles.index_of(id)
                     && self.hostiles[j].kind != MonsterKind::TitanGary
                     && let Some(pos) = self.combat_target_position(CombatTarget::Monster(id), &truce_camps, cpos)
                     && (!defending || in_order_area(search_center, aggro_radius, true, pos,
@@ -781,7 +774,7 @@ impl GameWorld {
                 //防区外只搜到武器能覆盖的最远一格。先评价当前目标，绕墙过程中保留已锁定的敌人。
                 let query = if defending { aggro_radius + attack.against(largest_radius) } else { aggro_radius };
                 self.spatial.hostiles.query_radius(search_center.floor(), query, &mut nearby);
-                let locked = cur_fight_id.and_then(|id| self.spatial.battle_hostiles.get(id))
+                let locked = cur_fight_id.and_then(|id| self.hostiles.index_of(id))
                     .filter(|&j| !self.hostile_at_truce(&self.hostiles[j]) && self.hostiles[j].kind != MonsterKind::TitanGary);
                 let region = self.topology.region_of(c.cell_pos());
                 let mut best_score = (f32::INFINITY, usize::MAX);
@@ -1039,7 +1032,7 @@ impl GameWorld {
                     *objective_slot = Some(site);
                     return None;
                 }
-                if engage && let Some(i) = m.target_citizen.and_then(|id| self.spatial.battle_citizens.get(id))
+                if engage && let Some(i) = m.target_citizen.and_then(|id| self.citizens.index_of(id))
                     && residents[i].is_some()
                 {
                     *target_slot = Some(i);
@@ -1054,7 +1047,7 @@ impl GameWorld {
                 let grid = pos.floor();
                 let region = self.topology.region_of(start);
                 let sight = self.spatial.battle_sight[mi];
-                let locked = m.target_citizen.and_then(|id| self.spatial.battle_citizens.get(id));
+                let locked = m.target_citizen.and_then(|id| self.citizens.index_of(id));
                 let mut best = f32::INFINITY;
                 let mut defending = false;
                 let mut pursuing_guardian = None;
@@ -1536,7 +1529,7 @@ impl GameWorld {
             }
             if mk == MonsterKind::StoneGolem { self.split_wild_golem(owner, wave, pos); }
             if let (Some(credit), Some(source)) = (credit, attacker) {
-                if let Some(i) = self.spatial.battle_citizens.get(source) {
+                if let Some(i) = self.citizens.index_of(source) {
                     self.record_victory(i, tuning.unwrap_or("titans"));
                 }
                 self.reward_combat_participants(credit, pos, reward, def.is_some_and(|d| d.menace > 0.0), memory.as_ref(), source);

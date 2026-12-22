@@ -6,11 +6,6 @@ use crate::calendar::SIM_SECONDS_PER_HOUR;
 use crate::{BulletinItem, BulletinKind, SimEvent, TributeProgress};
 
 impl BulletinItem {
-    //回复时客户端跟随本封信关联的下一页，不会误开另一座城镇的对话。
-    pub fn is_forest_letter(&self) -> bool {
-        self.forest_letter.is_some()
-    }
-
     //回礼与建城礼共享物品行和限时领取规则。
     pub(crate) fn forest_gifts(&self) -> Option<&[crate::treasure::Gift]> {
         match self.forest_letter.as_deref()? {

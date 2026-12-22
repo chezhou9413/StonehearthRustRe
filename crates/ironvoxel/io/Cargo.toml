@@ -1,0 +1,13 @@
+[package]
+name = "ironvoxel-io"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+description = "IronVoxel 资源定义、世界存档与网络帧"
+
+[dependencies]
+ironvoxel = { path = ".." }
+flate2 = "1.1"
+serde = "1.0"
+serde_json = "1.0"
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

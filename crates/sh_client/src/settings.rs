@@ -4,6 +4,17 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 pub(crate) mod hotkeys;
 
+//零值只取消应用层限帧，交换链仍使用垂直同步。
+pub const FRAME_LIMITS: [u16; 8] = [30, 60, 90, 120, 144, 165, 240, 0];
+pub(crate) const SOLO_POPULATION: std::ops::RangeInclusive<usize> = 5..=1000;
+const DEFAULT_FRAME_LIMIT: u16 = 120;
+
+//Windows 支持在下次启动时选择图形接口。
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GraphicsBackend { Vulkan, Dx12 }
+
 //分别保存各类区域在普通视图中的常显偏好。
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -61,6 +72,17 @@ impl Default for GraphicsSettings {
     }
 }
 
+impl From<GraphicsSettings> for ironvoxel_render::Effects {
+    //将游戏选项转换成场景实际需要的渲染通道。
+    fn from(g: GraphicsSettings) -> Self {
+        Self {
+            ssao: g.ssao, bloom: g.bloom, smaa: g.smaa, sharpness: g.sharpness,
+            volume: g.volumetric_fog || g.light_shafts,
+            reflections: g.water_reflections, mirror: g.mirror_enabled(),
+        }
+    }
+}
+
 impl GraphicsSettings {
     //水反总开关关闭后不再分配镜像缓冲。
     pub fn mirror_enabled(&self) -> bool {
@@ -95,6 +117,12 @@ pub struct GameSettings {
     //沿用原有的顶层画面选项名称。
     #[serde(flatten)]
     pub graphics: GraphicsSettings,
+    pub frame_limit: u16,
+    #[cfg(windows)]
+    pub graphics_backend: GraphicsBackend,
+    #[cfg(windows)]
+    #[serde(skip)]
+    pub launch_backend: Option<GraphicsBackend>,
     pub fullscreen: bool,
     pub show_perf_hud: bool,
     pub show_citizen_paths: bool,
@@ -108,6 +136,7 @@ pub struct GameSettings {
     pub default_colony_scale: usize,
     pub autosave_enabled: bool,
     pub auto_rescue: bool,
+    pub population_limit: Option<usize>,
     pub ace: sh_sim::quests::TownPreferences,
     pub load_paused: bool,
     pub show_farm_water_regions: bool,
@@ -153,6 +182,11 @@ impl Default for GameSettings {
             world_volume: 0.55,
             muted: false,
             graphics: GraphicsSettings::default(),
+            frame_limit: DEFAULT_FRAME_LIMIT,
+            #[cfg(windows)]
+            graphics_backend: GraphicsBackend::Vulkan,
+            #[cfg(windows)]
+            launch_backend: None,
             fullscreen: false,
             show_perf_hud: false,
             show_citizen_paths: false,
@@ -165,6 +199,7 @@ impl Default for GameSettings {
             default_colony_scale: 5,
             autosave_enabled: true,
             auto_rescue: false,
+            population_limit: None,
             ace: Default::default(),
             show_farm_water_regions: true, show_connector_regions: true,
             show_job_toggle_button: true, building_grid_size: 16,
@@ -189,6 +224,17 @@ impl Default for GameSettings {
 }
 
 impl GameSettings {
+    //命令行只在本次启动生效，保存其他设置时保留玩家选定的后端。
+    pub fn backend(&self) -> wgpu::Backend {
+        #[cfg(windows)]
+        match self.launch_backend.unwrap_or(self.graphics_backend) {
+            GraphicsBackend::Vulkan => wgpu::Backend::Vulkan,
+            GraphicsBackend::Dx12 => wgpu::Backend::Dx12,
+        }
+        #[cfg(not(windows))]
+        ironvoxel_render::display::Display::DEFAULT_BACKEND
+    }
+
     //语言资源就绪后只填写还没有保存过的名称。
     pub fn init_multiplayer_names(&mut self) {
         for (name, key) in [
@@ -236,6 +282,10 @@ impl GameSettings {
                 return Self::default();
             }
         };
+        if !FRAME_LIMITS.contains(&settings.frame_limit) {
+            log::warn!("不支持的帧率上限 {}，使用 {DEFAULT_FRAME_LIMIT} FPS", settings.frame_limit);
+            settings.frame_limit = DEFAULT_FRAME_LIMIT;
+        }
         for (id, _, key, _) in hotkeys::bindings() {
             settings.hotkeys.entry(id.to_owned()).or_insert_with(|| key.to_owned());
             settings.secondary_hotkeys.entry(id.to_owned()).or_insert_with(|| hotkeys::default_secondary(id).to_owned());

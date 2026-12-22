@@ -554,7 +554,7 @@ pub fn draw_mods_panel(
                                         (false, false) => lang::tr("ui.mods.local_folder"),
                                     };
                                     ui.label(RichText::new(lang::trf("ui.mods.namespace_version_type", &[format_args!("{}", sel.namespace), format_args!("{}", sel.version), format_args!("{fmt}")])).size(13.0).color(ink_sub));
-                                    ui.label(RichText::new(lang::trf("ui.mods.by", &[format_args!("{}", sel.author)])).size(13.0).color(ink_sub));
+                                    ui.label(RichText::new(lang::trf("ui.mods.by", &[format_args!("{}", lang::label(&sel.author))])).size(13.0).color(ink_sub));
                                     ui.label(RichText::new(lang::trf("ui.mods.source", &[format_args!("{}", sel.source_path.display())])).size(11.5).color(ink_sub));
                                     if sel.is_smod && let Some(count) = assets.vfs.mounted_packs().iter()
                                         .find(|pack| pack.source_path == sel.source_path)
@@ -839,7 +839,56 @@ pub fn draw_mods_panel(
 }
 
 mod widgets;
+pub(crate) mod viewport;
 pub(crate) mod map;
+
+//地图拾取期间临时回到城镇，结束拾取后继续显示原场景。
+pub(crate) fn active_scene<'a>(runtime: &'a ModRuntime, state: &UiState) -> Option<&'a sh_assets::native::Hook> {
+    if state.mod_windows.is_empty() || state.mod_picker.is_some() { return None; }
+    runtime.native.hooks(sh_assets::native::Point::Ui).iter()
+        .find(|h| h.def.panel == "scene" && state.mod_windows.contains(&h.def.id))
+}
+
+//一次只显示一个场景，普通窗口在返回城镇时恢复。
+fn apply_windows(runtime: &ModRuntime, state: &mut UiState, changes: Vec<(String, bool)>) {
+    let hooks = runtime.native.hooks(sh_assets::native::Point::Ui);
+    for (id, open) in changes {
+        if !open {
+            state.mod_windows.remove(&id);
+            continue;
+        }
+        if hooks.iter().any(|h| h.def.id == id && h.def.panel == "scene") {
+            for h in hooks.iter().filter(|h| h.def.panel == "scene") {
+                state.mod_windows.remove(&h.def.id);
+            }
+            state.mod_panel_open = false;
+        }
+        state.mod_windows.insert(id);
+    }
+}
+
+//场景由模组独占显示区域，通用返回按钮只关闭视图，不会替玩家下达返城命令。
+pub(crate) fn draw_scene(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, runtime: &ModRuntime,
+    world: &sh_sim::GameWorld, owner: u8, state: &mut UiState, actions: &mut UiActions) -> bool {
+    let Some(h) = active_scene(runtime, state) else { return false };
+    let mut changes = Vec::new();
+    egui::CentralPanel::default().show(ctx, |ui| {
+        ui.horizontal(|ui| {
+            if ui.button(lang::tr("ui.build_designer.back")).clicked() {
+                changes.push((h.def.id.clone(), false));
+                actions.small_click = true;
+            }
+            ui.heading(lang::label(&h.def.label));
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().id_salt(("mod_scene", &h.def.id)).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            widgets::render(ui, tex, assets, world, owner, 0, "", h, actions, &mut changes);
+        });
+    });
+    apply_windows(runtime, state, changes);
+    true
+}
 
 //窗口位置和开关留在客户端，世界操作通过玩家指令提交给房主或独立服务端。
 pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, runtime: &ModRuntime,
@@ -850,7 +899,7 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
     if windows.is_empty() && hooks.is_empty() { return; }
     let visible = |h: &sh_assets::native::Hook| !h.def.panel.is_empty() && (owner == 0 || h.def.remote);
     let mut changes = Vec::new();
-    if hooks.iter().any(visible) || windows.iter().any(|h| matches!(h.def.panel.as_str(), "window" | "panel")) {
+    if hooks.iter().any(visible) || windows.iter().any(|h| matches!(h.def.panel.as_str(), "window" | "scene" | "panel")) {
         egui::Area::new("sh_native_launcher".into()).anchor(Align2::RIGHT_BOTTOM, [-16.0, -136.0])
             .movable(false).show(ctx, |ui| {
                 if ui.selectable_label(state.mod_panel_open, lang::tr("ui.mods.mod_panel")).clicked() {
@@ -863,7 +912,7 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
         egui::Window::new(lang::tr("ui.mods.mod_panel")).id("sh_native_panel".into()).open(&mut state.mod_panel_open)
             .default_size([380.0, 320.0]).vscroll(true).show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    for h in windows.iter().filter(|h| h.def.panel == "window") {
+                    for h in windows.iter().filter(|h| matches!(h.def.panel.as_str(), "window" | "scene")) {
                         let active = state.mod_windows.contains(&h.def.id);
                         if ui.push_id(&h.def.id, |ui| ui.selectable_label(active, lang::label(&h.def.label))).inner.clicked() {
                             changes.push((h.def.id.clone(), !active));
@@ -968,7 +1017,5 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
         });
         if !open { changes.push((d.id.clone(), false)); }
     }
-    for (id, open) in changes {
-        if open { state.mod_windows.insert(id); } else { state.mod_windows.remove(&id); }
-    }
+    apply_windows(runtime, state, changes);
 }

@@ -46,6 +46,13 @@ pub enum Delivery {
 }
 
 impl GameWorld {
+    //任务中断时只归还当前工人持有的家具预约。
+    pub(crate) fn release_furniture(&mut self, id: u32, worker: u32) {
+        if let Some(f) = self.furniture.iter_mut().find(|f| f.id == id && f.reserved_by == Some(worker)) {
+            f.reserved_by = None;
+        }
+    }
+
     //把工人交付的成品装到图纸位置，保留品质、所属城镇、容器容量和碰撞。
     pub(crate) fn finish_site_fixture(&mut self, site_index: usize, index: usize) -> (glam::Vec3, u32) {
         let id = self.alloc_entity_id();

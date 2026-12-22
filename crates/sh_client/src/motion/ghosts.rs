@@ -1,7 +1,24 @@
 use glam::Vec3;
 use sh_sim::{AnimState, ConnectedPlayer, GameWorld};
 
-use super::{Pose, RenderMotion};
+use super::{Pose, RenderMotion, rider_root, riding::Ride};
+use sh_sim::walk::{WalkPose, mount::MountPose};
+
+//步行和骑乘共用同一个人物与名牌，只有远端上鞍时需要缓存飞行采样。
+pub(super) struct Ghost {
+    pose: Pose,
+    ride: Option<Ride>,
+}
+
+impl Ghost {
+    //停在初始足点，移动后按实际步幅混入行走动作。
+    fn walking(walk: &WalkPose) -> Self {
+        let mut pose = Pose::moving(walk.feet, walk.yaw, 0.0, true);
+        pose.prev_anim_state = AnimState::Idle;
+        pose.anim_blend = 0.0;
+        Self { pose, ride: None }
+    }
+}
 
 impl RenderMotion {
     //联机幽灵按真实时间追随足点。离开漫步就清除，重新落在远处时不穿过沿途房间。
@@ -13,24 +30,27 @@ impl RenderMotion {
                 *slot = None;
                 continue;
             };
-            let feet = Vec3::from_array(walk.feet);
-            let Some(pose) = slot.as_mut().filter(|p| p.pos.distance_squared(feet) < 16.0) else {
-                let mut pose = Pose::moving(walk.feet, walk.yaw, 0.0, true);
-                pose.prev_anim_state = AnimState::Idle;
-                pose.anim_blend = 0.0;
-                *slot = Some(pose);
+            let ghost = slot.get_or_insert_with(|| Ghost::walking(walk));
+            if let Some(m) = walk.mount.filter(|m| m.ridden) {
+                let spec = world.mount_spec().unwrap();
+                let ride = ghost.ride.get_or_insert_with(|| Ride::new(m));
+                ride.advance(m, spec.dive, dt);
+                let m = ride.pose;
+                let seat = rider_root(m, spec).w_axis.truncate();
+                ghost.pose = Pose::moving(seat.to_array(), super::mounted_yaw(m.yaw), m.ride_time, false);
+                ghost.pose.anim_state = AnimState::SitChair;
                 continue;
-            };
+            }
+            let feet = Vec3::from_array(walk.feet);
+            if ghost.ride.is_some() || ghost.pose.pos.distance_squared(feet) >= 16.0 {
+                *ghost = Ghost::walking(walk);
+                continue;
+            }
+            let pose = &mut ghost.pose;
             let step = (feet - pose.pos) * t;
             pose.pos += step;
             let turn = walk.yaw - pose.yaw;
             pose.yaw += turn.sin().atan2(turn.cos()) * t;
-            if walk.mount.is_some_and(|m| m.ridden) {
-                pose.anim_state = AnimState::SitChair;
-                pose.anim_blend = 1.0;
-                pose.anim_time += dt;
-                continue;
-            }
             //攀爬动作只随实际升降推进，停在梯中时保持抓梯姿势。
             if walk.climbing {
                 let descending = if step.y.abs() > dt * 0.05 {
@@ -53,10 +73,17 @@ impl RenderMotion {
         }
     }
 
+    //本人使用实时控制姿态，旁观端的模型、鞍座和水花读取同一份插值结果。
+    pub(crate) fn walker_mount(&self, world: &GameWorld, player: u8) -> Option<MountPose> {
+        let m = world.walkers.get(&player)?.mount?;
+        if player == world.viewer || !m.ridden { return Some(m); }
+        Some(self.ghosts.get(player as usize)?.as_ref()?.ride.as_ref()?.pose)
+    }
+
     //模型和名牌使用同一份平滑姿态与玩家身份。
     pub(crate) fn ghosts<'a>(&'a self, world: &'a GameWorld) -> impl Iterator<Item = (&'a ConnectedPlayer, &'a Pose)> {
         world.players.iter().filter(|p| p.online).filter_map(|player| {
-            self.ghosts.get(player.player_id as usize)?.as_ref().map(|pose| (player, pose))
+            self.ghosts.get(player.player_id as usize)?.as_ref().map(|ghost| (player, &ghost.pose))
         })
     }
 }

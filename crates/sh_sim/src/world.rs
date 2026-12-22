@@ -9,7 +9,6 @@ use sh_assets::defs::{CropCatalog, CropId, ResourceCatalog, ResourceId};
 use sh_assets::event_rules::Trigger;
 use sh_assets::palette::{BiomeKind, Climate, Season};
 
-use crate::build_scheduler::update_construction_phases;
 use crate::building::{ConstructionPhase, ConstructionSite, PlacedFurniture};
 use crate::calendar::{FIXED_TICK_DT, GameCalendar};
 use crate::campaigns::{CampaignState, EnemyCamp};
@@ -41,7 +40,7 @@ use crate::resources::{
     DroppedItem, HarvestNode, SimEvent, StockpileFilter, StockpileSlot,
     StockpileZone, TownInventory,
 };
-use crate::scheduler::{interrupt_citizen_task, spawn_drops_around, step_citizens_and_jobs};
+use crate::scheduler::{interrupt_citizen_task, spawn_drops_around};
 use crate::storage::TownInventoryLedger;
 use crate::town::{GrowingSapling, TownState};
 use crate::voxel_world::{
@@ -49,6 +48,10 @@ use crate::voxel_world::{
     VoxelWorld,
 };
 
+//存档与联机共用材质和地标色。水量仍由水文系统权威结算。
+pub type TerrainEdits = ironvoxel::stream::Journal<(VoxelMaterial,Option<[u8;3]>)>;
+
+mod systems;
 mod vegetation;
 
 // 开局等待 3D 落营旗帜确认前的待部署营地配置
@@ -81,7 +84,7 @@ pub struct GameWorld {
     pub props: Vec<WorldProp>,
     pub harvest_nodes: Vec<HarvestNode>,
     pub(crate) harvest_index: crate::harvest::HarvestIndex,
-    pub dropped_items: Vec<DroppedItem>,
+    pub dropped_items: ironvoxel::ecs::Dense<DroppedItem>,
     pub stockpile_zones: Vec<StockpileZone>,
     pub stockpile_slots: Vec<StockpileSlot>,
     pub farm_zones: Vec<FarmZone>,
@@ -90,10 +93,10 @@ pub struct GameWorld {
     pub(crate) crop_growth: GrowthIndex,
     pub(crate) farm_requests: Vec<bool>,
     pub growing_saplings: Vec<GrowingSapling>,
-    pub buildings: Vec<ConstructionSite>,
+    pub buildings: ironvoxel::ecs::Dense<ConstructionSite>,
     pub furniture: Vec<PlacedFurniture>,
     pub(crate) mechanical: crate::mechanical::Networks,
-    pub citizens: Vec<Citizen>,
+    pub citizens: ironvoxel::ecs::Dense<Citizen>,
     pub events: Vec<SimEvent>,
     pub mod_counters: HashMap<String, i64>,
     pub mod_state: crate::ModState,
@@ -114,17 +117,19 @@ pub struct GameWorld {
     pub towns: Vec<TownState>,
     pub(crate) journal_deck: crate::town::journal::JournalDeck,
     pub mp_settings: MultiplayerSettings,
+    //由单人客户端提供，联机时沿用世界定义。
+    pub single_player_limit: Option<usize>,
     pub players: Vec<ConnectedPlayer>,
     //漫步和回应只在当前会话生效，读档时居民直接接着原任务工作。
     pub walkers: crate::walk::Walkers,
     pub chat_log: Vec<ChatMessage>,
     pub signal_pings: Vec<MapSignalPing>,
     pub pending_trades: Vec<PlayerTradeOffer>,
-    pub voxel_diffs: HashMap<IVec3, VoxelMaterial>,
-    pub pending_net_voxel_diffs: Vec<(IVec3, VoxelMaterial)>,
+    pub voxel_diffs: TerrainEdits,
+    pub pending_net_voxel_diffs: TerrainEdits,
     pub net_broadcast_active: bool,
     // 战斗小队、怪物波次、飞行弹丸与防御箭塔
-    pub hostiles: Vec<HostileUnit>,
+    pub hostiles: ironvoxel::ecs::Dense<HostileUnit>,
     pub enemy_camps: Vec<EnemyCamp>,
     pub campaigns: CampaignState,
     pub projectiles: Vec<CombatProjectile>,
@@ -192,7 +197,7 @@ pub struct GameWorld {
 }
 
 impl GameWorld {
-    //客机用房主的岩层规则重建地形，居民与营地从快照恢复。
+    //存档与联机快照记录岩层规则，居民与营地在地形生成后恢复。
     pub fn new_empty_for_load(
         cfg: &EmbarkConfig,
         resources: Arc<ResourceCatalog>,
@@ -200,7 +205,7 @@ impl GameWorld {
         domain: &crate::WorldDomainSnapshot,
     ) -> Result<Self, String> {
         let mut bp = VanillaWorldBlueprint::generate(cfg, &resources)?;
-        bp.rock_layers = domain.rock_layers.ok_or_else(|| lang::tr("sim.voxel_world.missing_rock_layers").to_owned())?;
+        bp.rock_layers = domain.rock_layers;
         let ores = bp.plan_ores(cfg, &resources);
         Ok(Self::new_from_blueprint(cfg, resources, crops, &bp, ores).0)
     }
@@ -219,6 +224,7 @@ impl GameWorld {
         let mut terrain = VoxelWorld::generate_from_blueprint(chunks, vertical, chunks, bp, offset);
         let data = resources.vanilla.as_ref().expect_text("sim.world.production_mineral_deposits_landmarks_requires");
         terrain.deposits = ores;
+        terrain.bind_map_layers(resources.native.clone(), &data.ecology.biome(bp.biome).id, bp.seed);
         //洞内只布设矿脉和洞穴生态，避免露天村落、地表森林覆盖地下河。
         let scenery = if bp.is_cavern() { Default::default() } else { terrain.place_scenery(offset, bp, &data.landmarks) };
         (Self::with_terrain(cfg, resources, crops, terrain), scenery)
@@ -285,7 +291,7 @@ impl GameWorld {
             props: Vec::new(),
             harvest_nodes: Vec::new(),
             harvest_index: Default::default(),
-            dropped_items: Vec::new(),
+            dropped_items: Default::default(),
             stockpile_zones: Vec::new(),
             stockpile_slots: Vec::new(),
             farm_zones: Vec::new(),
@@ -293,10 +299,10 @@ impl GameWorld {
             crop_growth: GrowthIndex::default(),
             farm_requests: vec![false],
             growing_saplings: Vec::new(),
-            buildings: Vec::new(),
+            buildings: Default::default(),
             furniture: Vec::new(),
             mechanical: Default::default(),
-            citizens: Vec::new(),
+            citizens: Default::default(),
             events: Vec::new(),
             mod_counters: HashMap::new(),
             mod_state: Default::default(),
@@ -315,15 +321,16 @@ impl GameWorld {
             remote_crews: HashMap::new(),
             journal_deck: Default::default(),
             mp_settings: MultiplayerSettings::default(),
+            single_player_limit: None,
             players: vec![host_player],
             walkers: Default::default(),
             chat_log: Vec::new(),
             signal_pings: Vec::new(),
             pending_trades: Vec::new(),
-            voxel_diffs: HashMap::new(),
-            pending_net_voxel_diffs: Vec::new(),
+            voxel_diffs: Default::default(),
+            pending_net_voxel_diffs: Default::default(),
             net_broadcast_active: false,
-            hostiles: Vec::new(),
+            hostiles: Default::default(),
             enemy_camps: Vec::new(),
             campaigns: CampaignState::default(),
             projectiles: Vec::new(),
@@ -486,13 +493,6 @@ impl GameWorld {
 
     pub fn next_rand_f32(&mut self) -> f32 {
         (self.next_rand_u32() >> 8) as f32 / ((1u32 << 24) as f32)
-    }
-
-    //季节表在载入时按实际群系编译。一天抽取一次，不在模拟中解析天气名称。
-    pub fn roll_weather_for_biome(&mut self, season: Season) -> WeatherKind {
-        let roll = self.next_rand_u32();
-        let ecology = &self.resources.vanilla.as_ref().expect_text("sim.world.production_forecasts_requires_eco_catalogue").ecology;
-        ecology.biome(self.biome).season_config(season).forecast.choose(roll)
     }
 
     //使用王国基础属性和可分配点数生成居民属性。
@@ -665,7 +665,7 @@ impl GameWorld {
             prev_anim_time: anim_time,
             anim_blend: 1.0,
             path: Default::default(),
-            move_speed: crate::embark::RosterMember::move_speed_for_body(body),
+            move_speed: self.resources.careers.hearthling_move_speed,
             idle_timer,
             path_fail_streak: 0,
             idle_rounds: 0,
@@ -742,7 +742,7 @@ impl GameWorld {
             let (mind, body, spirit) = self.roll_kingdom_attributes(self.kingdom);
             let tr = TraitId::ALL[(self.next_rand_u32() as usize) % TraitId::ALL.len()];
             let yaw = std::f32::consts::PI;
-            let speed = 3.2 + (body as f32 - 3.0) * 0.14;
+            let speed = self.resources.careers.hearthling_move_speed;
             let work_speed = 1.0;
             let anim_time = self.next_rand_f32() * 4.0;
             let idle_timer = 0.2 + self.next_rand_f32() * 4.0;
@@ -1577,7 +1577,7 @@ impl GameWorld {
                             prev_anim_time: 0.0,
                             anim_blend: 1.0,
                             path: Default::default(),
-                            move_speed: 3.3,
+                            move_speed: self.resources.careers.hearthling_move_speed,
                             idle_timer: 0.2,
                             path_fail_streak: 0,
                             idle_rounds: 0,
@@ -1648,7 +1648,7 @@ impl GameWorld {
 
     //确认目标可达后释放旧工作的预约，再执行玩家的移动指令。
     pub fn command_move_citizen(&mut self, citizen_id: u32, target_cell: IVec3) -> bool {
-        let Some(idx) = self.citizens.iter().position(|c| c.id == citizen_id) else {
+        let Some(idx) = self.citizens.index_of(citizen_id) else {
             return false;
         };
         let Some(start) = self.departure_cell(idx) else { return false };
@@ -1708,28 +1708,17 @@ impl GameWorld {
             return 0;
         }
         let added = (raw_dt * self.time_scale).clamp(0.0, 4.0);
-        self.tick_accum = (self.tick_accum + added).min(FIXED_TICK_DT * 24.0);
-        if self.tick_accum < FIXED_TICK_DT { return 0; }
-        const FRAME_BUDGET: Duration = Duration::from_millis(8);
-        let frame_start = Instant::now();
-        //普通派工提前让出最后两毫秒，留给本批寻路、预约提交和模组回调。
-        self.dispatch_deadline = Some(frame_start + FRAME_BUDGET - Duration::from_millis(2));
-        let mut ticks = 0usize;
-        let mut elapsed = 0;
-        let mut peak = 0;
-        while self.tick_accum >= FIXED_TICK_DT {
-            self.tick_accum -= FIXED_TICK_DT;
+        const CLOCK: ironvoxel::runtime::FixedStep = ironvoxel::runtime::FixedStep {
+            seconds: FIXED_TICK_DT, max_steps: 24, budget: Duration::from_millis(8),
+        };
+        let (remaining, ticks) = CLOCK.advance(self.tick_accum + added, |deadline| {
+            //派工提前让出两毫秒，给寻路、预约和模组回调留出时间。
+            self.dispatch_deadline = Some(deadline - Duration::from_millis(2));
             before_tick(self);
             self.step_one_tick();
             after_tick(self);
-            ticks += 1;
-            //按本帧最慢的一步预留时间，避免轻步拉低估算后连续执行重步。
-            if self.tick_accum < FIXED_TICK_DT { break; }
-            let now = frame_start.elapsed().as_micros();
-            peak = peak.max(now - elapsed);
-            elapsed = now;
-            if ticks >= 24 || elapsed + peak > FRAME_BUDGET.as_micros() { break; }
-        }
+        });
+        self.tick_accum = remaining;
         self.dispatch_deadline = None;
         ticks
     }
@@ -1745,90 +1734,8 @@ impl GameWorld {
     //直接单步推进时没有显示帧时限。
     pub fn step_one_tick(&mut self) {
         let _timing = sh_assets::profile::subsystem("sim.world.fixed_simulation_step", concat!(module_path!(), "::step_one_tick"));
-        let dt = FIXED_TICK_DT;
-        self.tick_count += 1;
-        self.sim_time += dt;
-        self.flight_removals.clear();
-
         let first_event = self.events.len();
-        //增量刷新连通域与城镇库存总账。
-        self.topology.ensure_fresh(&mut self.terrain);
-        if self.tick_count % 20 == 1 {
-            self.recheck_installation_sites();
-            self.supply_fixture_replacements();
-        }
-        self.settle_inventory();
-        if self.tick_count.is_multiple_of(200) {
-            self.prune_mod_components();
-            self.mod_state.work_cooldowns.retain(|_, timers| {
-                timers.retain(|_, until| *until > self.tick_count);
-                !timers.is_empty()
-            });
-        }
-        if self.tick_count % 60 == 0 {
-            self.cooldowns.prune(self.tick_count);
-        }
-
-        //推进日历并按预报队列切换天气。
-        let season_starts = self.season_starts();
-        if self.calendar.hour + dt / crate::calendar::SIM_SECONDS_PER_HOUR >= 24.0 {
-            self.close_journal_day();
-        }
-        let (day_phase, nat_season, crossed_weather_hour) = self.calendar.advance_with_biome(dt, season_starts);
-        if let Some(is_night) = day_phase {
-            self.events.push(SimEvent::DayPhaseChanged { is_night });
-        }
-        if let Some(next_season) = nat_season && !self.festival_weather_locked() {
-            self.set_season(next_season);
-        }
-        if crossed_weather_hour && !self.tower_test {
-            let today_weather = self.weather_forecast[0];
-            let today_variant = self.weather_events.variants[1];
-            let (next_roll, variant) = self.forecast_for_day(3, season_starts);
-            self.weather_events.variants[1..].rotate_left(1);
-            self.weather_events.variants[3] = variant;
-            self.weather_forecast[0] = self.weather_forecast[1];
-            self.weather_forecast[1] = self.weather_forecast[2];
-            self.weather_forecast[2] = next_roll;
-            if self.campaigns.titan.owner.is_none() && !self.defer_titan_sunshine(today_weather) {
-                self.set_weather_variant(today_weather, today_variant);
-            }
-        }
-
-        //农田面板和实际生长共用天气、节日和群系倍率。
-        let growth_rate = self.crop_clock_rate();
-        self.step_crop_growth(growth_rate);
-        self.step_growing_saplings(growth_rate);
-        self.step_vines(growth_rate);
-        self.harvest_index.step_regrow(&mut self.harvest_nodes, dt, &mut self.labor_requests);
-        update_construction_phases(self);
-        if self.mining_zones.iter().any(|z| z.remaining_count() == 0) { self.finish_mining_ladders(); }
-        self.mining_zones.retain(|z| z.remaining_count() > 0);
-        self.step_weather_effects(dt);
-        self.step_extended_gameplay(dt);
-        self.step_mechanical();
-
-        //刷新连通域和矿区前沿后派工。
-        self.topology.ensure_fresh(&mut self.terrain);
-        self.step_workshop_handoffs();
-        self.step_planters();
-        self.step_fish_traps();
-        self.step_refits();
-        self.step_servings();
-        self.step_title_durations();
-        self.step_pollination();
-        let large_colony = self.citizens.len() >= 200;
-        let mut pathfind_budget: usize = if large_colony { 24 } else { 16 };
-        self.resume_promotions(&mut pathfind_budget);
-        self.failed_scratch.clear();
-        self.failed_scratch.resize(self.citizens.len(), false);
-        let mut failed = std::mem::take(&mut self.failed_scratch);
-        let mut fallen = Vec::new();
-        step_citizens_and_jobs(self, dt, &mut pathfind_budget, &mut failed, &mut fallen);
-        if !fallen.is_empty() {
-            crate::survival_tasks::settle_deaths(self, &fallen, crate::survival_tasks::DeathCause::Void);
-        }
-        self.failed_scratch = failed;
+        systems::run(self);
         if !self.resources.event_rules.is_empty() && self.events.len() > first_event {
             self.apply_event_rules(first_event);
         }

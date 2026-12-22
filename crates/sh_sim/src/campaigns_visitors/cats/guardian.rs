@@ -116,7 +116,7 @@ impl GameWorld {
         let Some(id) = self.towns[owner as usize].story.visits.guardian_target() else { return };
         let Some(mut swipe) = self.towns[owner as usize].story.visits.cats[0].as_mut()
             .and_then(|cat| cat.guardian.as_mut()).and_then(|g| g.strike.take()) else { return };
-        let Some(j) = self.spatial.battle_hostiles.get(swipe.victim) else { return };
+        let Some(j) = self.hostiles.index_of(swipe.victim) else { return };
         let enemy = &self.hostiles[j];
         if enemy.hp <= 0.0 || self.hostile_at_truce(enemy) { return; }
         let Some(w) = self.wild_critters.iter().find(|w| w.id == id) else { return };

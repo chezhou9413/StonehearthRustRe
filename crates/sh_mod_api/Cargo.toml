@@ -3,3 +3,6 @@ name = "sh_mod_api"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[lib]
+path = "../../ModSDK/sh_mod_api/src/lib.rs"

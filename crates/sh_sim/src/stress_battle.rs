@@ -190,7 +190,7 @@ impl GameWorld {
                     let body = 4 + (self.next_rand_u32() % 3) as u8;
                     let spirit = 3 + (self.next_rand_u32() % 4) as u8;
                     let tr = TraitId::ALL[(self.next_rand_u32() as usize) % TraitId::ALL.len()];
-                    let move_speed = 3.6 + (body as f32 - 3.0) * 0.14;
+                    let move_speed = self.resources.careers.hearthling_move_speed;
                     let archery = &self.resources.vanilla.as_ref().expect_text("sim.stress_battle.need_job_chart_pressure_gauge").constants.archery;
                     let double_id = archery.double.id;
                     let gear = pool.equip_soldier(job, level, serial, &archery.arrows);

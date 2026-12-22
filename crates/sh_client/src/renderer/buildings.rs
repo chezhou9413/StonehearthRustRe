@@ -1,5 +1,5 @@
 use sh_assets::i18n::ExpectText as _;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
 use glam::{IVec2, IVec3, Mat4, Vec3};
@@ -30,6 +30,16 @@ struct Block {
     dirty: bool,
 }
 
+impl Block {
+    //同一街区的结构和视图变化合并为一次重建。
+    fn invalidate(&mut self, key: IVec3, pending: &mut VecDeque<IVec3>) {
+        if !self.dirty {
+            self.dirty = true;
+            pending.push_back(key);
+        }
+    }
+}
+
 //工地独立更新，已完成建筑只在街区成员或剖视遮罩变化时重绘网格。
 #[derive(Default)]
 pub(super) struct Buildings {
@@ -38,6 +48,7 @@ pub(super) struct Buildings {
     layers: HashMap<u32, Vec<Layer>>,
     active: Vec<u32>,
     blocks: HashMap<IVec3, Block>,
+    pending: VecDeque<IVec3>,
 }
 
 //同一栋楼的各段保持独立的高度裁剪，水平相邻的房屋合并提交。
@@ -87,11 +98,15 @@ impl Buildings {
             }
         }
         self.blocks.retain(|key, _| parts.contains_key(key));
+        self.pending.retain(|key| parts.contains_key(key));
         for (key, members) in parts {
             let block = self.blocks.entry(key).or_default();
             if block.parts != members {
                 block.parts = members;
-                block.dirty = true;
+                //旧网格的选取范围可能仍引用已经拆除的建筑。
+                block.mesh = None;
+                block.ranges.clear();
+                block.invalidate(key, &mut self.pending);
             }
         }
     }
@@ -127,7 +142,9 @@ impl Buildings {
             for (n, layer) in layers.iter_mut().enumerate() {
                 if site.phase == ConstructionPhase::Completed {
                     if full || layer.built.is_some() || layer.planned.is_some() || !site.changed_rows.is_empty() {
-                        self.blocks.get_mut(&block_key(site, n)).expect_text("client.renderer.completed_floor_must_registered").dirty = true;
+                        let key = block_key(site, n);
+                        let block = self.blocks.get_mut(&key).expect_text("client.renderer.completed_floor_must_registered");
+                        block.invalidate(key, &mut self.pending);
                         layer.built = None;
                         layer.planned = None;
                     }
@@ -143,8 +160,10 @@ impl Buildings {
             site.mesh_dirty = false;
             site.changed_rows.clear();
         }
-        if !all { return; }
-        for block in self.blocks.values_mut().filter(|b| b.dirty) {
+        //按入队顺序重建竣工街区，连续移动镜头时也能轮到后面的楼层。
+        for _ in 0..4 {
+            let Some(key) = self.pending.pop_front() else { break; };
+            let block = self.blocks.get_mut(&key).expect_text("client.renderer.completed_floor_must_registered");
             let mut merged = MeshData::default();
             block.ranges.clear();
             for &(id, n) in &block.parts {

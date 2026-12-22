@@ -69,7 +69,6 @@ impl GameWorld {
         c.mind = 1;
         c.body = 1;
         c.spirit = 1;
-        c.move_speed = crate::embark::RosterMember::move_speed_for_body(1);
         c.hp = 50.0;
         c.max_hp = 50.0;
         c.role = lang::tr("sim.gm.cubs").into();
@@ -136,7 +135,6 @@ impl GameWorld {
         c.allowed_jobs = None;
         c.work_orders = WorkOrderFlags::default();
         c.role = c.job.label().to_owned();
-        c.move_speed = crate::embark::RosterMember::move_speed_for_body(c.body);
         let name = c.name.clone();
         self.refresh_citizen_health(i);
         self.equipment_dirty = true;

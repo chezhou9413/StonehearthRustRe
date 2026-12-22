@@ -188,8 +188,18 @@ impl GameWorld {
                     self.furniture.iter().find(|f| f.id == source && f.built).map(|f| f.pos),
                 _ => None,
             };
-            //先确认送达路线。搬迁取件会移除原家具，之后不能沿用之前的数组下标。
-            if !self.route_installation(i, &stands, budget) { return None; }
+            //原箱堵住通道时先按搬走后的占地寻路。确认有路之前，原件和箱中物品都留在原处。
+            let blocked_by = moving.filter(|_| !self.topology.any_connected(cell, &stands))
+                .and_then(|old| self.furniture.iter().position(|src| src.id == old && src.blocks_walk && src.storage.is_some()));
+            if let Some(old) = blocked_by {
+                self.furniture[old].sync_occupancy(&mut self.terrain, &self.resources, false);
+                let open = self.installation_stands(&self.furniture[index]);
+                let reachable = self.route_installation(i, &open, budget);
+                self.furniture[old].sync_occupancy(&mut self.terrain, &self.resources, true);
+                if !reachable { return None; }
+            } else if !self.route_installation(i, &stands, budget) {
+                return None;
+            }
             if let Some(pos) = source && let Some(item) = self.take_installation(index, Some(who)) {
                 self.citizens[i].pick_up_item(item, pos);
                 if self.citizens[i].golem.is_none() {

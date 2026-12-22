@@ -42,7 +42,9 @@ impl WalkPose {
     pub fn validated(mut self, world: &GameWorld) -> Option<Self> {
         let feet = Vec3::from_array(self.feet);
         let cell = feet.floor().as_ivec3();
-        if !self.yaw.is_finite() || !feet.is_finite() || !world.terrain.in_bounds(cell.x, cell.y, cell.z) {
+        if !self.yaw.is_finite() || !feet.is_finite() || (!world.terrain.in_bounds(cell.x, cell.y, cell.z)
+            && !(world.terrain.layer_at(cell.x, cell.z) && (0..world.terrain.size_y()).contains(&cell.y)
+                && !world.terrain.landscape_support(cell.x, cell.y, cell.z))) {
             return None;
         }
         self.mount = self.mount.filter(|m| m.valid(world) && (!m.ridden || m.bonded && m.pos.distance(feet) < 6.0));

@@ -119,33 +119,6 @@ impl Work {
         }
     }
 
-    //取货时再次确认容器中的布料尚未耗用，能到达工地后才实际扣除。
-    fn collect(mut self, w: &mut GameWorld, i: usize, site: Site, budget: &mut usize) {
-        let (source, kind) = self.pickup.unwrap();
-        let c = &w.citizens[i];
-        let (who, feet) = (c.id, c.cell_pos());
-        let Some(pos) = source.contact(w, c.owner, feet) else { return interrupt_citizen_task(w, i, false) };
-        if c.anim_state != AnimState::CarryPickup {
-            work_supplies::face(&mut w.citizens[i], pos);
-            w.citizens[i].set_anim(AnimState::CarryPickup, true);
-            return;
-        }
-        if c.anim_time < w.resources.animal_work.pickup_seconds || *budget == 0 { return; }
-        *budget -= 1;
-        if let Source::Container(id, q) = source && !w.reserved_unit_in_box(c, id, kind, q) {
-            return interrupt_citizen_task(w, i, false);
-        }
-        let Some(path) = route(w, feet, site.goals(w)) else { return interrupt_citizen_task(w, i, false) };
-        let Some(item) = work_supplies::take_unit(w, source, kind, who) else { return interrupt_citizen_task(w, i, false) };
-        let c = &mut w.citizens[i];
-        crate::hauling::hold(c, item);
-        self.pickup = None;
-        c.task = CitizenTask::Alter(self);
-        c.path = path.into();
-        c.set_anim(AnimState::CarryIdle, true);
-        w.events.push(SimEvent::ItemPickedUp { pos: c.pos });
-    }
-
     //动作结束时核对订单、材料、职业和站位。雕刻各轮结算独立。
     pub(crate) fn step(mut self, w: &mut GameWorld, i: usize, dt: f32, budget: &mut usize) {
         let res = w.resources.clone();
@@ -155,7 +128,10 @@ impl Work {
         let Some(site) = w.alteration_site(self.id, action.landscape) else { return interrupt_citizen_task(w, i, false) };
         if w.alteration_order(owner, self.id) != Some(self.index) || !site.available(w, owner, Some(c.id), action)
             || !qualified(w, i, action) { return interrupt_citizen_task(w, i, false); }
-        if self.pickup.is_some() { return self.collect(w, i, site, budget); }
+        if let Some(pickup) = self.pickup.take() {
+            return work_supplies::collect_for_site(w, i, budget, pickup, CitizenTask::Alter(self),
+                |w, feet| route(w, feet, site.goals(w)));
+        }
         let inputs = site.inputs(w, action);
         let needs_item = !inputs.is_empty();
         let (anim, tool) = match action.work {

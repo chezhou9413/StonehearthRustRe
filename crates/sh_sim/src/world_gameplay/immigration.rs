@@ -21,7 +21,7 @@ impl GameWorld {
         let limit = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.immigration_audits_require_population_rules").constants.default_max_citizens;
         let used = self.citizens.iter().chain(self.away_citizens())
             .filter(|c| c.owner == owner && c.race != CitizenRace::Construct && !self.is_temporary_ally(c)).count();
-        (used, limit)
+        (used, self.single_player_limit.unwrap_or(limit))
     }
 
     //日报、城镇面板与接纳新居民使用同一人口上限。
@@ -353,7 +353,7 @@ impl GameWorld {
             crate::embark::adapt_traits(data, index, &mut traits, &mut extra_traits);
         }
         let work_speed = 1.0;
-        let move_speed = crate::embark::RosterMember::move_speed_for_body(body);
+        let move_speed = self.resources.careers.hearthling_move_speed;
         let baseline = self.happiness_baseline();
         let mut c = Citizen {
             id,

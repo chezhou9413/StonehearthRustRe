@@ -2,7 +2,6 @@ use sh_assets::i18n as lang;
 use super::{GOLD, skin};
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
-use crate::ui_game_skin::control_font;
 use egui::{Align2, Color32, Rect, RichText, Sense, TextWrapMode, Ui, Vec2, vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{GameWorld, PlayerCommand, WeatherKind, survival::DAILY_REPORT_HOURS as REPORT_HOURS};
@@ -28,10 +27,10 @@ fn gap_summary(worth_gap: u32, food_gap: u32) -> String {
     }
 }
 
-//切换到城镇库存页并筛选食物分类。
-fn open_food_inventory(state: &mut UiState, actions: &mut UiActions) {
+//由分数或金币直接进入相应库存。
+fn open_inventory(state: &mut UiState, actions: &mut UiActions, food: bool) {
     state.town_tab = 1;
-    state.town_inv_filter = 3;
+    state.town_inv_filter = if food { 3 } else { 0 };
     state.town_inv_search.clear();
     actions.small_click = true;
     actions.clicked_ui = true;
@@ -127,7 +126,6 @@ pub(super) fn draw(
     let food_tip = lang::trf("ui.hud.daily_immigration_check_independent_counting", &[format_args!("{}", report.food_available),
                             format_args!("{}", report.food_target),
                             format_args!("{}", met_or(food_gap))]);
-    let (ration_line, ration_color, ration_tip) = food_ration_view(super::food_outlook(ui, world, owner));
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let w = ui.available_width().max(1.0);
@@ -145,8 +143,10 @@ pub(super) fn draw(
             let indent = if sub { if narrow { 24.0 } else { 46.0 } } else { 6.0 };
             let size = if sub { if narrow { 18.0 } else { 20.0 } } else if narrow { 20.0 } else { 22.0 };
             let icon_w = if narrow { 34.0 } else { 40.0 };
-            let sense = if is_food { Sense::click() } else { Sense::hover() };
-            let (row, response) = ui.allocate_exact_size(vec2(w, if sub { 43.0 } else { 53.0 }), sense);
+            let link = is_food || icon == "inventory";
+            let sense = if link { Sense::click() } else { Sense::hover() };
+            let (row, response) = ui.allocate_exact_size(vec2(w, if sub { 34.0 } else { 43.0 }), sense);
+            if response.hovered() { ui.painter().rect_filled(row, 2.0, Color32::from_white_alpha(14)); }
             let section = |left, width: f32| Rect::from_min_size(row.min + vec2(left, 0.0), vec2(width.max(1.0), row.height()));
             let slot = section(indent, icon_w);
             if let Some(img) = tex.get_or_load_icon(ui.ctx(), assets, &format!("stonehearth/ui/game/town/images/{icon}_icon.png")) {
@@ -158,51 +158,27 @@ pub(super) fn draw(
             skin::caption(ui, section(label_x, val_x - label_x - 6.0), Align2::LEFT_CENTER, label, size, Color32::from_rgb(233, 198, 147));
             let val_align = if narrow { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
             skin::caption(ui, section(val_x, val_w), val_align, &value.to_string(), size, GOLD);
-            let goal_info = goal.map(|target| {
-                let effective = if icon == "net_worth" { report.net_worth } else { value };
-                if effective >= target { (lang::trf("ui.hud.objective_satisfactory", &[format_args!("{target}")]), OK) }
-                else { (lang::trf("ui.hud.objective_s_good", &[format_args!("{target}"), format_args!("{}", target - effective)]), WARN) }
+            if let Some(target) = goal && !narrow {
+                let effective = if is_food { value } else { report.net_worth };
+                let color = if effective >= target { OK } else { WARN };
+                let x = val_x + val_w + 8.0;
+                let goal = lang::trf("ui.hud.score_target", &[format_args!("{target}")]);
+                skin::fitted_caption(ui, section(x, w - x - 6.0), Align2::LEFT_CENTER, &goal, 17.0, 13.0, color);
+            }
+            //口粮估算和各区域供需只在需要查看食物详情时计算。
+            let response = response.on_hover_ui(|ui| {
+                ui.set_max_width(360.0);
+                ui.colored_label(GOLD, format!("{label}  {value}"));
+                ui.label(tip);
+                if is_food {
+                    let (line, color, details) = food_ration_view(super::food_outlook(ui, world, owner));
+                    ui.separator();
+                    ui.colored_label(color, line);
+                    ui.label(details);
+                }
             });
-            let goal_x = val_x + val_w + 8.0;
-            let goal_w = (w - goal_x - 4.0).max(0.0);
-            let inline = !narrow && goal_info.as_ref().is_some_and(|(txt, col)| {
-                ui.painter().layout_no_wrap(txt.clone(), control_font(17.0), *col).size().x <= goal_w
-            });
-            if inline && let Some((text, color)) = &goal_info {
-                skin::caption(ui, section(goal_x, goal_w), Align2::LEFT_CENTER, text, 17.0, *color);
-            }
-            let response = response.on_hover_text(tip);
-            if is_food && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                open_food_inventory(state, actions);
-            }
-            if !inline && let Some((text, color)) = goal_info {
-                ui.indent(("goal", icon), |ui| {
-                    let mut goal_label = egui::Label::new(RichText::new(text).size(15.0).color(color)).wrap();
-                    if is_food {
-                        goal_label = goal_label.sense(Sense::click());
-                    }
-                    let goal_resp = ui.add(goal_label).on_hover_text(tip);
-                    if is_food && goal_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        open_food_inventory(state, actions);
-                    }
-                });
-                ui.add_space(4.0);
-            }
-            if is_food {
-                ui.indent("food_outlook", |ui| {
-                    let ration = ui
-                        .add(
-                            egui::Label::new(RichText::new(ration_line.as_str()).size(15.0).color(ration_color))
-                                .wrap()
-                                .sense(Sense::click()),
-                        )
-                        .on_hover_text(ration_tip.as_str())
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if ration.clicked() {
-                        open_food_inventory(state, actions);
-                    }
-                });
-                ui.add_space(4.0);
+            if link && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                open_inventory(state, actions, is_food);
             }
         }
     });
@@ -234,15 +210,24 @@ pub(super) fn draw(
         else { lang::tr("ui.hud.waiting_today_s_review").to_owned() };
         (if report.all_met() { OK } else { WARN }, format!("{gaps}，{timing}。"))
     };
-    ui.add_space(4.0);
-    ui.group(|ui| {
-        ui.set_width(ui.available_width().max(1.0));
-        let away_note = if away > 0 { lang::trf("ui.hud.s_outsider_hearthlings", &[format_args!("{away}")]) } else { String::new() };
-        ui.colored_label(GOLD, lang::trf("ui.hud.next_time_hearthlings_join_us", &[format_args!("{pop_used}"), format_args!("{pop_limit}"), format_args!("{away_note}")]));
-        ui.colored_label(status_color, status_text);
-        if report.hearth_bonus > 0 {
-            ui.colored_label(GOLD, lang::trf("ui.hud.fire_provided_additional_net_value", &[format_args!("{}", report.hearth_bonus), format_args!("{}", report.net_worth)]));
-        }
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        let slots = lang::trf("ui.hud.population_slots", &[format_args!("{pop_used}"), format_args!("{pop_limit}")]);
+        ui.colored_label(status_color, slots).on_hover_ui(|ui| {
+            ui.set_max_width(360.0);
+            let away_note = if away > 0 { lang::trf("ui.hud.s_outsider_hearthlings", &[format_args!("{away}")]) } else { String::new() };
+            ui.colored_label(GOLD, lang::trf("ui.hud.next_time_hearthlings_join_us", &[format_args!("{pop_used}"), format_args!("{pop_limit}"), format_args!("{away_note}")]));
+            ui.colored_label(status_color, &status_text);
+            if report.hearth_bonus > 0 {
+                ui.label(lang::trf("ui.hud.fire_provided_additional_net_value", &[format_args!("{}", report.hearth_bonus), format_args!("{}", report.net_worth)]));
+            }
+        });
+        ui.add_space(16.0);
+        let gold = world.shop_gold(owner);
+        let label = lang::trf("ui.hud.gold", &[format_args!("{gold}")]);
+        let coins = ui.add(egui::Label::new(RichText::new(label).color(GOLD)).sense(Sense::click()))
+            .on_hover_text(lang::trf("ui.hud.city_s_gold_coin_quality", &[format_args!("{gold}")]));
+        if coins.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { open_inventory(state, actions, false); }
     });
     ui.add_space(5.0);
     ui.horizontal_wrapped(|ui| {
@@ -338,7 +323,6 @@ pub(super) fn draw(
             Err(message) => ui.colored_label(WARN, message),
         };
     }
-    ui.label(lang::trf("ui.hud.city_s_gold_coin_quality", &[format_args!("{}", world.shop_gold(owner))]));
     let rules = world.resources.tonics();
     let avail = world.available_resource_counts(owner);
     if rules.items.iter().any(|t| avail[t.item.0 as usize] > 0) {

@@ -211,7 +211,10 @@ impl RecipeCatalog {
 
         //配方要求基础工位时只接受实体明示的替代品，包括琥珀石底座和瑞亚升级窑。
         let workshops: std::collections::BTreeSet<_> = cat.recipes.iter()
-            .filter_map(|r| r.workshop_uri.as_deref()).collect();
+            .filter_map(|r| r.workshop_uri.as_deref())
+            .chain(resources.native.hooks(crate::native::Point::Work).iter()
+                .filter_map(|h| h.def.work.as_ref()?.station.as_deref()))
+            .collect();
         for uri in workshops {
             let doc = registry.load_merged_json(vfs, uri).map_err(|e|
                 AssetError::Definition(lang::trf("assets.vanilla.could_close_temporary_folder_s", &[format_args!("{uri}"), format_args!("{e}")])))?;

@@ -47,6 +47,10 @@ pub fn configure_egui_style(ctx: &Context, read: impl Fn(&str) -> sh_assets::err
         r"C:\Windows\Fonts\msyh.ttc",
         r"C:\Windows\Fonts\Deng.ttf",
         r"C:\Windows\Fonts\simhei.ttf",
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
     ]
     .into_iter()
     .map(std::path::Path::new)

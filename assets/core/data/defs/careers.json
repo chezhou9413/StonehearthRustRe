@@ -2,6 +2,7 @@
   "first_level_xp": 250,
   "additional_level_xp": 115,
   "promotion_retry_minutes": 5,
+  "hearthling_move_speed": 4.8,
   "golem_move_speed": 4.8,
   "golem_work_speed": 1.35,
   "herbalist_heal_multiplier": 1.5,

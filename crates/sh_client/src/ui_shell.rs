@@ -342,8 +342,7 @@ pub fn draw_story_screen(
                                     format_args!("{}", ecology.season_config(def_s).duration_days)]);
                             if draw_story_picker_card(ui, ctx, tex, assets, r, s, &entry.card, &name, &full_desc) {
                                 if !ready || b != embark.biome {
-                                    embark.select_biome(b);
-                                    embark.starting_season = def_s;
+                                    embark.select_biome(b, &assets.vanilla);
                                 }
                                 ui_state.story_popup = None;
                                 if ui_state.story_step == StoryStep::PickBiome {

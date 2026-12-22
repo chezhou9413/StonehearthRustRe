@@ -30,7 +30,7 @@ impl Offer {
     pub(crate) fn stands(self, world: &GameWorld) -> Vec<IVec3> {
         match self.lot {
             StoredLot::Box(idx, _) => world.installation_stands(&world.furniture[idx]),
-            StoredLot::Ground(_) => crate::scheduler::adjacent_preferred_cells(&world.terrain, self.cell),
+            StoredLot::Ground(_) => crate::scheduler::adjacent_or_self_cells(&world.terrain, self.cell),
         }
     }
 }

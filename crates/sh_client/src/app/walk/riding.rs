@@ -38,6 +38,7 @@ impl Riding {
         if !m.bonded { self.pat = 1.45; }
         m.bonded = true;
         m.ridden = true;
+        m.ride_time = 0.0;
         self.flight = Flight::resume(*m, if m.airborne { cruise * 0.56 } else { 0.0 });
         if !m.airborne { self.flight.aim.y = 0.13; }
         camera.yaw = m.yaw;
@@ -143,6 +144,7 @@ impl Walk {
             }
             r.blocked = 1.5;
         }
+        m.ride_time += dt;
         let flap = jump || r.held.is_some();
         let launching = !m.airborne && flap;
         if r.flight.advance(m,world,movement,flap,use_key,dt) {

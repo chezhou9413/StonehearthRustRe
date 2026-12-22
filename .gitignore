@@ -2,7 +2,9 @@
 /asset_paths.json
 /settings.json
 /mods_config.json
-/mods/
+/mods/*
+!/mods/emberdeep/
+!/mods/frontier/
 /logs/
 /saves/
 /locales/*.json
@@ -34,6 +36,7 @@ target/
 *.7z
 
 # 编辑器与本机凭据
+/.ironvoxel/
 /.idea/
 /.vscode/
 .DS_Store

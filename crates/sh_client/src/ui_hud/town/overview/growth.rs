@@ -129,7 +129,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         let (title, detail) = waiting(world, owner, tier);
         (title, detail, Color32::LIGHT_GRAY, "", None)
     };
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
     ui.painter().rect_filled(rect, 3.0, Color32::from_black_alpha(60));
     let mut text = rect.shrink2(vec2(10.0, 2.0));
     if !button.is_empty() {
@@ -149,7 +149,9 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
             }
         });
     }
-    skin::fitted_caption(ui, text.with_max_y(text.center().y), Align2::LEFT_CENTER, &title, 17.0, 13.0, GOLD);
-    skin::fitted_caption(ui, text.with_min_y(text.center().y), Align2::LEFT_CENTER, &detail, 15.0, 12.0, color);
-    ui.interact(text, ui.id().with("town_stage"), Sense::hover()).on_hover_text(format!("{title}\n{detail}"));
+    skin::fitted_caption(ui, text, Align2::LEFT_CENTER, &title, 18.0, 13.0, GOLD);
+    ui.interact(text, ui.id().with("town_stage"), Sense::hover()).on_hover_ui(|ui| {
+        ui.colored_label(GOLD, &title);
+        ui.colored_label(color, &detail);
+    });
 }

@@ -19,6 +19,11 @@ impl crate::TownState {
 impl GameWorld {
     //永久移除玩家前收回该城镇的剧情实体。普通掉线保留进度，重连后继续。
     pub(crate) fn retire_town_story(&mut self, owner: u8, transfer: bool) {
+        for link in self.mod_state.maps.extract_if(.., |link| link.owner == owner) {
+            let crew = self.campaigns.expeditions.unmount(link.map).expect("模组地图必须持有外派队伍");
+            self.mod_state.text.remove(&link.state_key());
+            if transfer { self.citizens.extend(crew); }
+        }
         self.remove_town_herds(owner);
         self.cancel_titan_crisis(owner);
         let visits = &self.towns[owner as usize].story.visits;
@@ -29,8 +34,9 @@ impl GameWorld {
         self.campaigns.raid_searches.retain(|raid| raid.owner != owner);
         for q in self.campaigns.active_quests.extract_if(.., |q| q.owner == owner) {
             //转让时外派居民一并转入接收方，提前返乡不发放未完成的委托奖励。
-            if transfer && let QuestObjective::DispatchTimer { volunteers, .. } = q.objective {
-                self.citizens.extend(volunteers);
+            if let QuestObjective::DispatchTimer { map, .. } = q.objective {
+                let crew = self.campaigns.expeditions.unmount(map).expect("外派任务必须持有队伍");
+                if transfer { self.citizens.extend(crew); }
             }
         }
         if transfer {

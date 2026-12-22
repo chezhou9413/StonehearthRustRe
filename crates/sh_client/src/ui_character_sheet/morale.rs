@@ -1,9 +1,9 @@
 use sh_assets::i18n as lang;
-use egui::{Align2, Color32, FontId, Painter, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use sh_assets::{AssetDatabase, i18n::t, vanilla::traits_thoughts::VanillaThoughtDef};
 use sh_sim::{Citizen, GameWorld, survival::{MoodBand, ThoughtEntry, happiness_pressure}};
 
-use super::{IMAGES, image, text};
+use super::{IMAGES, fit_text, image, text};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::control_font;
 use crate::ui_shell_kit::{paint_icon_contain, paint_outlined_text, sh_clipped_child};
@@ -62,24 +62,6 @@ struct MoraleSummary<'a> {
     top_pos: Option<&'a ThoughtEntry>,
     top_neg: Option<&'a ThoughtEntry>,
     sorted_all: Vec<&'a ThoughtEntry>,
-}
-
-//按可用像素宽度截断长文本并补省略号，防止中文与数值、堆叠或进度条重叠。
-fn fit_text(painter: &Painter, text: &str, font: &FontId, max_width: f32) -> String {
-    if max_width <= 8.0 { return String::new(); }
-    if painter.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size().x <= max_width {
-        return text.to_owned();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let (mut lo, mut hi) = (0usize, chars.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        let mut candidate: String = chars[..mid].iter().collect();
-        candidate.push('…');
-        if painter.layout_no_wrap(candidate, font.clone(), Color32::WHITE).size().x <= max_width { lo = mid; }
-        else { hi = mid - 1; }
-    }
-    if lo == 0 { "…".to_owned() } else { let mut out: String = chars[..lo].iter().collect(); out.push('…'); out }
 }
 
 //按当前模拟数据汇总居民基础值、正负合计与按影响排序的想法列表。

@@ -84,8 +84,11 @@ impl VulkanRenderer {
         let device = &self.device;
         let cut = &self.mining_cut;
         self.scene.collect(world, cut, main, shadow);
-        let mut resources = 6;
-        let mut appearances = 8;
+        //只在地形上传繁忙时减少同帧创建的模型缓冲。
+        let streaming = self.terrain.upload_busy();
+        let mut resources = if streaming { 3 } else { 6 };
+        let mut appearances = if streaming { 2 } else { 8 };
+        let mut creatures = if streaming { 2 } else { 4 };
         self.moving.citizens.clear();
         self.moving.sleeping_beds.clear();
         self.moving.patients.clear();
@@ -95,7 +98,12 @@ impl VulkanRenderer {
         //抓举点可能高出地面十几格，先准备触手模型再按居民的实际位置裁剪。
         let display_time = motion.display_time(world.sim_time);
         for t in &world.campaigns.titan.tentacles {
-            models.ensure_rigged_creature(device, assets, t.kind().qb_path());
+            if creatures == 0 { break; }
+            let path = t.kind().qb_path();
+            if !models.has_rigged_creature(path) {
+                models.ensure_rigged_creature(device, assets, path);
+                creatures -= 1;
+            }
         }
         for (index, citizen) in world.citizens.iter().enumerate() {
             if citizen.anim_state == sh_sim::AnimState::SleepFlat {
@@ -198,10 +206,11 @@ impl VulkanRenderer {
             } else if models.ensure_resource_mesh(device, assets, item.kind) { resources -= 1; }
         }
 
-        if !world.campaigns.quest_storage.is_empty() {
+        if resources > 0 && !world.campaigns.quest_storage.is_empty() && !models.has_entity_mesh(super::QUEST_CHEST) {
             models.ensure_qb_mesh(device, assets, super::QUEST_CHEST);
+            resources -= 1;
         }
-        let mut furnishings = 2;
+        let mut furnishings = if streaming { 1 } else { 2 };
         let mut request = |models: &mut ModelCache, uri: &str| {
             if furnishings > 0 && !models.has_entity_mesh(uri) {
                 models.ensure_entity_mesh(device, assets, uri);
@@ -315,7 +324,7 @@ impl VulkanRenderer {
                 }
             }
         }
-        self.moving.prepare_creatures(world, motion, cut, device, assets, models, main, shadow);
+        self.moving.prepare_creatures(world, motion, cut, device, assets, models, main, shadow, creatures);
     }
 }
 
@@ -350,14 +359,13 @@ impl MovingObjects {
     fn prepare_creatures(
         &mut self, world: &GameWorld, motion: &RenderMotion, cut: &crate::map_marks::MiningCut,
         device: &wgpu::Device, assets: &AssetDatabase, models: &mut ModelCache,
-        main: &Frustum, shadow: Option<&Frustum>,
+        main: &Frustum, shadow: Option<&Frustum>, mut budget: usize,
     ) {
         let display_time = motion.display_time(world.sim_time);
         let visible_sphere = |center: Vec3, radius: f32| -> bool {
             main.intersects_sphere(center, radius)
                 || shadow.is_some_and(|s| s.intersects_sphere(center, radius))
         };
-        let mut budget = 4;
         let mut request = |path: &str| {
             if budget == 0 || models.has_rigged_creature(path) { return; }
             budget -= 1;

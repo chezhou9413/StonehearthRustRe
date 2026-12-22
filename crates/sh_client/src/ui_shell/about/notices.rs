@@ -30,6 +30,7 @@ fn versions(ui: &mut Ui, assets: &AssetDatabase, s: f32) {
     paragraph(ui, &t("ui.about.performance_note"), s);
     paragraph(ui, &t("ui.about.performance_thanks"), s);
     heading(ui, &t("ui.about.compatibility"), s);
+    paragraph(ui, &format!("IronVoxel   {}", ironvoxel::VERSION), s);
     for (key, value) in [
         ("ui.about.save", sh_sim::SAVE_FORMAT_VERSION),
         ("ui.about.protocol", sh_net::NET_PROTOCOL_VERSION),

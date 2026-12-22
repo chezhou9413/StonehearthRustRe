@@ -93,11 +93,7 @@ impl GameWorld {
     //被困、倒地、构装体、正在转职或即将离队的居民不能作为外派人选。
     pub fn amberstone_candidates(&self, owner: u8, mission: ClanDispatch) -> impl Iterator<Item = &Citizen> {
         let seats = mission.seats(self, owner);
-        self.citizens.iter().filter(move |c| c.owner == owner && c.race != crate::CitizenRace::Construct
-            && !self.is_child(c) && !self.is_temporary_ally(c)
-            && !c.is_incapacitated() && !self.campaigns.titan.snared(c.id) && !self.on_expedition(c)
-            && c.pending_promotion().is_none()
-            && !matches!(c.task, CitizenTask::Promoting { .. } | CitizenTask::DepartTown { .. })
+        self.citizens.iter().filter(move |c| self.can_leave_town(owner, c)
             && (mission != ClanDispatch::Study || c.allows_job(JobId::Geomancer, &self.resources))
             && seats.iter().any(|slot| matches_slot(self, slot, c)))
     }
@@ -171,18 +167,11 @@ impl GameWorld {
             [f32::from(a.hours[0]), f32::from(a.hours[1] - a.hours[0])]
         } else { mission.definition(self, owner).hours };
         let duration = if extra > 0.0 { base + self.next_rand_f32() * extra } else { base };
-        let mut volunteers = Vec::with_capacity(ids.len());
-        for i in (0..self.citizens.len()).rev() {
-            if ids.contains(&self.citizens[i].id) {
-                self.clear_expedition_duties(i);
-                volunteers.push(self.take_amberstone_volunteer(i));
-            }
-        }
-        for c in &volunteers {
-            self.release_away_work(c.owner, c.id, c.job);
-        }
+        let map = ironvoxel::MapId(u64::from(quest_id) + 1);
+        let volunteers = self.take_travelers(ids);
         let label = volunteers.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
         if matches!(mission, ClanDispatch::Mod { .. }) { self.depart_visitors(owner, quest_id, false); }
+        self.campaigns.expeditions.mount(map, volunteers).expect("外派任务编号必须唯一");
         let q = &mut self.campaigns.active_quests[qidx];
         q.can_abandon = false;
         q.description = if matches!(mission, ClanDispatch::Mod { .. }) {
@@ -192,7 +181,7 @@ impl GameWorld {
             lang::message("sim.campaigns_quests.he_s_studying_working_amber", &[format_args!("{label}"), format_args!("{}", q.reward.summary)])
         };
         q.objective = QuestObjective::DispatchTimer {
-            mission, volunteers, label, remaining_hours: duration, total_hours: duration,
+            mission, map, label, remaining_hours: duration, total_hours: duration,
         };
         if let Some(b) = self.bulletins.iter_mut().find(|b| b.quest_id == Some(q.id)) {
             b.message = q.description.clone();
@@ -201,16 +190,40 @@ impl GameWorld {
         self.refresh_after_dispatch(owner);
     }
 
+    //模组与剧情外派共用居民资格和离城清理规则。
+    pub fn can_leave_town(&self, owner: u8, c: &Citizen) -> bool {
+        c.owner == owner && c.race != crate::CitizenRace::Construct
+            && !self.is_child(c) && !self.is_temporary_ally(c)
+            && !c.is_incapacitated() && !self.campaigns.titan.snared(c.id) && !self.on_expedition(c)
+            && c.pending_promotion().is_none()
+            && !matches!(c.task, CitizenTask::Promoting { .. } | CitizenTask::DepartTown { .. })
+    }
+
+    //调用方在同一条指令内核验整个名单，随后移交居民和装备。
+    pub(crate) fn take_travelers(&mut self, ids: &[u32]) -> ironvoxel::ecs::Dense<Citizen> {
+        let mut volunteers = ironvoxel::ecs::Dense::default();
+        for i in (0..self.citizens.len()).rev() {
+            if ids.contains(&self.citizens[i].id) {
+                self.clear_expedition_duties(i);
+                self.prepare_amberstone_volunteer(i);
+            }
+        }
+        let group: Vec<_> = ids.iter().copied().map(u64::from).collect();
+        self.citizens.transfer(&mut volunteers, &group).expect("已核验外派居民名单");
+        for c in &volunteers {
+            self.release_unstaffed_batches(c.owner, c.job);
+            self.release_away_work(c.owner, c.id, c.job);
+        }
+        volunteers
+    }
+
     //外派居民保留人口名额和宠物归属，但不在本地接活。
     pub(crate) fn away_citizens(&self) -> impl Iterator<Item = &Citizen> {
-        self.campaigns.active_quests.iter().flat_map(|q| match &q.objective {
-            QuestObjective::DispatchTimer { volunteers, .. } => volunteers.as_slice(),
-            _ => &[],
-        })
+        self.campaigns.expeditions.iter().flat_map(|(_, crew)| crew)
     }
 
     //居民离开或归来时同步本城人口、职业、装备和库存状态。
-    fn refresh_after_dispatch(&mut self, owner: u8) {
+    pub(crate) fn refresh_after_dispatch(&mut self, owner: u8) {
         self.refresh_town_caps(owner);
         self.refresh_player_summaries();
         self.equipment_dirty = true;
@@ -219,7 +232,7 @@ impl GameWorld {
     }
 
     //按本次任务归还整组居民，确保学徒按身份转职且不重复发放完工或研修奖励。
-    pub(crate) fn complete_amberstone_dispatch(&mut self, owner: u8, id: u32, mission: ClanDispatch, volunteers: Vec<Citizen>, names: String) {
+    pub(crate) fn complete_amberstone_dispatch(&mut self, owner: u8, id: u32, mission: ClanDispatch, volunteers: ironvoxel::ecs::Dense<Citizen>, names: String) {
         let student = volunteers.first().map(|c| c.id);
         for c in volunteers { self.return_amberstone_volunteer(c, mission); }
         match mission {

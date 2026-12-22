@@ -1,14 +1,11 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
-use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use flate2::{Compression, Crc};
-use flate2::read::DeflateDecoder;
-use flate2::write::DeflateEncoder;
+use ironvoxel_io::archive::{Archive, ArchiveError};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::defs::{CropCatalog, ResourceCatalog};
@@ -22,21 +19,12 @@ use crate::multiplayer::{ConnectedPlayer, MultiplayerSettings};
 use crate::save_types::WorldDomainSnapshot;
 use crate::survival::compute_town_net_worth;
 use crate::town::TownState;
-use crate::voxel_world::{RockLayers, VanillaWorldBlueprint, VoxelMaterial};
 use crate::world::GameWorld;
 
-//单文件原子存档头包括魔数、格式版本和压缩载荷的校验值。
+//主存档头记录版本和校验值，主体提交当前使用的区域版本。
 pub const SAVE_MAGIC: [u8; 4] = *b"SHSV";
-pub const SAVE_FORMAT_VERSION: u32 = 11;
-const MAX_META_BYTES: usize = 256 * 1024;
-const MAX_DECOMPRESSED_SAVE_BYTES: u64 = 256 * 1024 * 1024;
-
-//压缩和读取共用 flate2 的 IEEE CRC32 实现。
-fn crc32_ieee(bytes: &[u8]) -> u32 {
-    let mut crc = Crc::new();
-    crc.update(bytes);
-    crc.sum()
-}
+pub const SAVE_FORMAT_VERSION: u32 = 12;
+const FORMAT: Archive = Archive { magic: SAVE_MAGIC, version: SAVE_FORMAT_VERSION };
 
 //存档列表只读取文件头部的元数据区，载入时才解压世界载荷。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,10 +102,12 @@ pub struct SavedWorldBlob {
     journal_deck: crate::town::journal::JournalDeck,
     mp_settings: MultiplayerSettings,
     players: Vec<ConnectedPlayer>,
-    voxel_diffs: Vec<([i32; 3], u8, Option<[u8; 3]>)>,
-    citizens: Vec<Citizen>,
+    //只用于传给后台写盘线程，实际体素变化存入区域文件。
+    #[serde(skip)]
+    voxel_diffs: crate::world::TerrainEdits,
+    citizens: ironvoxel::ecs::Dense<Citizen>,
     domain: WorldDomainSnapshot,
-    hostiles: Vec<HostileUnit>,
+    hostiles: ironvoxel::ecs::Dense<HostileUnit>,
     melee_strikes: Vec<crate::melee::MeleeStrike>,
     enemy_memory: crate::nav::FastIdMap<crate::combat::defense::EnemyMemory>,
     enemy_camps: Vec<EnemyCamp>,
@@ -131,32 +121,49 @@ pub struct SavedWorldBlob {
     pending_trades: Vec<crate::multiplayer::PlayerTradeOffer>,
 }
 
+mod regions;
 mod slots;
 pub use slots::{delete_save_slot, list_save_slots, new_slot_id, saves_dir};
 use slots::validate_slot;
 
-//列表只读文件头，读档时从同一文件的当前位置继续读取压缩数据。
+//把引擎的存档诊断转换为游戏界面和服务端日志使用的语言。
+fn archive_error(error: ArchiveError) -> String {
+    use ArchiveError::*;
+    let (key, detail) = match error {
+        Magic => return lang::tr("sim.save.could_close_temporary_folder_s").into(),
+        Version(ver) => return lang::trf("sim.save.archiving_format_current_format_new", &[format_args!("{ver}"), format_args!("{SAVE_FORMAT_VERSION}")]),
+        MetaLength => return lang::tr("sim.save.invalid_length_archived_header_metadata").into(),
+        MetaLimit => return lang::tr("sim.save.archiving_header_metadata_above_maximum").into(),
+        Empty => return lang::tr("sim.save.save_file_incomplete_subject_data").into(),
+        Checksum(actual, expected) => return lang::trf("sim.save.archived_file_corrupted_crc32_verification", &[format_args!("{actual:#010x}"), format_args!("{expected:#010x}")]),
+        PayloadLimit => return lang::tr("sim.save.archival_decompression_volume_above_safety").into(),
+        Open(e) => ("sim.save.failed_open_archive", e),
+        ReadHeader(e) => ("sim.save.failed_read_archive_header", e),
+        ReadMeta(e) => ("sim.save.failed_read_archived_metadata", e),
+        ParseMeta(e) => ("sim.save.failed_parse_archived_metadata", e),
+        EncodeMeta(e) => ("sim.save.sequenced_archive_header_failed", e),
+        EncodeBody(e) => ("sim.save.sequenced_archive_load_failed", e),
+        FlushEncoder(e) => ("sim.save.failed_submit_archived_compression_data", e),
+        Compress(e) => ("sim.save.failed_compress_archive_load", e),
+        Create(e) => ("sim.save.failed_create_archive_temporary_file", e),
+        WriteMagic(e) => ("sim.save.failed_write_archive_header", e),
+        WriteVersion(e) => ("sim.save.writing_version_number_failed", e),
+        WriteLength(e) => ("sim.save.writing_header_length_failed", e),
+        WriteChecksum(e) => ("sim.save.writing_checksum_failed", e),
+        WriteMeta(e) => ("sim.save.writing_metadata_failed", e),
+        WriteBody(e) => ("sim.save.failed_write_compression_subject", e),
+        Sync(e) => ("sim.save.failed_refresh_archived_disk", e),
+        Commit(e) => ("sim.save.failed_submit_save_file", e),
+        ReadBody(e) => ("sim.save.failed_read_save_file", e),
+        Decompress(e) => ("sim.save.unpressure_archive_failed", e),
+        ParseBody(e) => ("sim.save.failed_parse_archive_contents", e),
+    };
+    lang::trf(key, &[format_args!("{detail}")])
+}
+
+//存档列表只读取头部，实际加载时继续读取相同的文件。
 fn read_save_header(path: &Path) -> Result<(SaveSlotMeta, u32, fs::File), String> {
-    let mut file = fs::File::open(path).map_err(|e| lang::trf("sim.save.failed_open_archive", &[format_args!("{e}")]))?;
-    let mut hdr = [0u8; 16];
-    file.read_exact(&mut hdr).map_err(|e| lang::trf("sim.save.failed_read_archive_header", &[format_args!("{e}")]))?;
-    if hdr[0..4] != SAVE_MAGIC {
-        return Err(lang::tr("sim.save.could_close_temporary_folder_s").into());
-    }
-    let ver = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
-    if ver != SAVE_FORMAT_VERSION {
-        return Err(lang::trf("sim.save.archiving_format_current_format_new", &[format_args!("{ver}"), format_args!("{SAVE_FORMAT_VERSION}")]));
-    }
-    let meta_len = u32::from_le_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]) as usize;
-    let payload_crc = u32::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15]]);
-    if meta_len == 0 || meta_len > MAX_META_BYTES {
-        return Err(lang::tr("sim.save.invalid_length_archived_header_metadata").into());
-    }
-    let mut meta_bytes = vec![0u8; meta_len];
-    file.read_exact(&mut meta_bytes).map_err(|e| lang::trf("sim.save.failed_read_archived_metadata", &[format_args!("{e}")]))?;
-    let meta: SaveSlotMeta =
-        serde_json::from_slice(&meta_bytes).map_err(|e| lang::trf("sim.save.failed_parse_archived_metadata", &[format_args!("{e}")]))?;
-    Ok((meta, payload_crc, file))
+    FORMAT.read_header(path).map_err(archive_error)
 }
 
 //主线程只采集自有数据，序列化和压缩由写入线程执行。
@@ -249,11 +256,7 @@ pub fn prepare_save_payload(
         journal_deck: world.journal_deck.clone(),
         mp_settings: world.mp_settings.clone(),
         players: world.players.clone(),
-        voxel_diffs: world
-            .voxel_diffs
-            .iter()
-            .map(|(c, m)| (c.to_array(), *m as u8, world.terrain.landmark_color(*c)))
-            .collect(),
+        voxel_diffs: world.voxel_diffs.clone(),
         citizens: world.citizens.clone(),
         domain: world.capture_domain_snapshot(),
         hostiles: world.hostiles.clone(),
@@ -281,26 +284,13 @@ pub fn write_save_files_atomic(
     let dir = saves_dir(project_root);
     fs::create_dir_all(&dir).map_err(|e| lang::trf("sim.save.failed_create_archive_directory", &[format_args!("{e}")]))?;
 
-    let meta_bytes = serde_json::to_vec(meta).map_err(|e| lang::trf("sim.save.sequenced_archive_header_failed", &[format_args!("{e}")]))?;
-    if meta_bytes.len() > MAX_META_BYTES { return Err(lang::tr("sim.save.archiving_header_metadata_above_maximum").into()); }
-    let mut writer = BufWriter::new(DeflateEncoder::new(Vec::with_capacity(64 * 1024), Compression::fast()));
-    serde_json::to_writer(&mut writer, blob).map_err(|e| lang::trf("sim.save.sequenced_archive_load_failed", &[format_args!("{e}")]))?;
-    let enc = writer.into_inner().map_err(|e| lang::trf("sim.save.failed_submit_archived_compression_data", &[format_args!("{e}")]))?;
-    let payload_compressed = enc.finish().map_err(|e| lang::trf("sim.save.failed_compress_archive_load", &[format_args!("{e}")]))?;
-    let payload_crc = crc32_ieee(&payload_compressed);
-
-    let sav_tmp = dir.join(format!("{slot_id}.shsave.tmp"));
-    let sav_dst = dir.join(format!("{slot_id}.shsave"));
-    let mut file = fs::File::create(&sav_tmp).map_err(|e| lang::trf("sim.save.failed_create_archive_temporary_file", &[format_args!("{e}")]))?;
-    file.write_all(&SAVE_MAGIC).map_err(|e| lang::trf("sim.save.failed_write_archive_header", &[format_args!("{e}")]))?;
-    file.write_all(&SAVE_FORMAT_VERSION.to_le_bytes()).map_err(|e| lang::trf("sim.save.writing_version_number_failed", &[format_args!("{e}")]))?;
-    file.write_all(&(meta_bytes.len() as u32).to_le_bytes()).map_err(|e| lang::trf("sim.save.writing_header_length_failed", &[format_args!("{e}")]))?;
-    file.write_all(&payload_crc.to_le_bytes()).map_err(|e| lang::trf("sim.save.writing_checksum_failed", &[format_args!("{e}")]))?;
-    file.write_all(&meta_bytes).map_err(|e| lang::trf("sim.save.writing_metadata_failed", &[format_args!("{e}")]))?;
-    file.write_all(&payload_compressed).map_err(|e| lang::trf("sim.save.failed_write_compression_subject", &[format_args!("{e}")]))?;
-    file.sync_all().map_err(|e| lang::trf("sim.save.failed_refresh_archived_disk", &[format_args!("{e}")]))?;
-    drop(file);
-    fs::rename(&sav_tmp, &sav_dst).map_err(|e| lang::trf("sim.save.failed_submit_save_file", &[format_args!("{e}")]))?;
+    let storage = regions::store(&dir, slot_id, blob.world_seed);
+    let index = regions::write(&storage, blob)?;
+    FORMAT.write_atomic(&dir.join(format!("{slot_id}.shsave")), meta, &(blob, &index)).map_err(archive_error)?;
+    //主索引已经提交，清理失败只留下未引用的旧版本。
+    if let Err(e) = storage.retain_snapshots(&index) {
+        log::warn!("{}", regions::diagnostic(e));
+    }
     Ok(())
 }
 
@@ -313,31 +303,12 @@ pub fn load_world_from_slot(
 ) -> Result<GameWorld, String> {
     validate_slot(slot_id)?;
     let path = saves_dir(project_root).join(format!("{slot_id}.shsave"));
-    let (meta, expected_crc, mut file) = read_save_header(&path)?;
+    let (meta, expected_crc, file) = read_save_header(&path)?;
     if meta.slot_id != slot_id {
         return Err(lang::tr("sim.save.save_header_slot_name_does").into());
     }
-    let mut payload = Vec::new();
-    file.read_to_end(&mut payload).map_err(|e| lang::trf("sim.save.failed_read_save_file", &[format_args!("{e}")]))?;
-    drop(file);
-    if payload.is_empty() {
-        return Err(lang::tr("sim.save.save_file_incomplete_subject_data").into());
-    }
-    let actual_crc = crc32_ieee(&payload);
-    if actual_crc != expected_crc {
-        return Err(lang::trf("sim.save.archived_file_corrupted_crc32_verification", &[format_args!("{actual_crc:#010x}"), format_args!("{expected_crc:#010x}")]));
-    }
-    let mut raw = Vec::new();
-    DeflateDecoder::new(payload.as_slice()).take(MAX_DECOMPRESSED_SAVE_BYTES + 1)
-        .read_to_end(&mut raw).map_err(|e| lang::trf("sim.save.unpressure_archive_failed", &[format_args!("{e}")]))?;
-    drop(payload);
-    if raw.len() as u64 > MAX_DECOMPRESSED_SAVE_BYTES {
-        return Err(lang::tr("sim.save.archival_decompression_volume_above_safety").into());
-    }
-    let blob: SavedWorldBlob =
-        serde_json::from_slice(&raw).map_err(|e| lang::trf("sim.save.failed_parse_archive_contents", &[format_args!("{e}")]))?;
-
-    drop(raw);
+    let (blob, regions): (SavedWorldBlob, Vec<ironvoxel_io::regions::Revision>) =
+        FORMAT.read_payload(file, expected_crc).map_err(archive_error)?;
     if blob.meta.slot_id != slot_id || blob.meta.version != SAVE_FORMAT_VERSION {
         return Err(lang::tr("sim.save.archiving_main_metadata_failed").into());
     }
@@ -355,23 +326,20 @@ pub fn load_world_from_slot(
             return Err(lang::trf("sim.save.town_kingdom_line_catalogue", &[format_args!("{}", player.town_name)]));
         }
     }
+    blob.mod_state.check_maps(&resources)?;
+    if !blob.campaigns.valid_expeditions(&blob.citizens, &blob.mod_state.maps)
+        || blob.mod_state.maps.iter().any(|link| {
+            !blob.players.iter().any(|player| player.player_id == link.owner)
+                || blob.domain.mod_text.get(&link.state_key()).is_none_or(String::is_empty)
+        }) {
+        return Err(lang::tr("sim.save.invalid_expeditions").into());
+    }
     let cfg = EmbarkConfig::from_snapshot(blob.world_seed, blob.meta.town_name, blob.landing_norm, blob.map_options,
         blob.meta.kingdom_idx, blob.meta.biome_idx, blob.game_mode_idx, blob.meta.season_idx, &resources)
         .map_err(|e| lang::trf("sim.save.save_game", &[format_args!("{e}")]))?;
 
-    let mut bp = VanillaWorldBlueprint::generate(&cfg, &resources)?;
-    bp.rock_layers = blob.domain.rock_layers.unwrap_or_default();
-    let mut ores = bp.plan_ores(&cfg, &resources);
-    //仅无标记的格式 11 存档需要辨认岩层，确定矿床顺序后再生成整张地形。
-    if blob.domain.rock_layers.is_none() && !blob.wildlife.matches_ore_plan(&ores, &blob.domain.known_ores) {
-        bp.rock_layers = RockLayers::Original;
-        ores = bp.plan_ores(&cfg, &resources);
-        if !blob.wildlife.matches_ore_plan(&ores, &blob.domain.known_ores) {
-            return Err(lang::tr("sim.voxel_world.unmatched_ore_layout").into());
-        }
-    }
-    let mut world = GameWorld::new_from_blueprint(&cfg, resources, crops, &bp, ores).0;
-    drop(bp);
+    //读档和联机快照用同一组地层与矿床规则重建基础地形。
+    let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops, &blob.domain)?;
     world.gold = blob.gold;
     world.is_camp_placed = blob.is_camp_placed;
     world.pending_embark = blob.pending_embark;
@@ -397,13 +365,12 @@ pub fn load_world_from_slot(
         player.online = player.is_host;
     }
 
-    for (cell, mat_u8, color) in blob.voxel_diffs {
-        let c = IVec3::from_array(cell);
-        let mat = VoxelMaterial::from_u8(mat_u8);
+    let storage = regions::store(&saves_dir(project_root), slot_id, blob.world_seed);
+    regions::read(&storage, world.terrain.grid(), &regions, |c, mat, color| {
         world.terrain.set_voxel(c, mat);
         world.terrain.set_landmark_color(c, color);
-        world.voxel_diffs.insert(c, mat);
-    }
+        world.voxel_diffs.insert(c, (mat, color));
+    })?;
 
     //重建门洞时需要知道龙王营地的闸门是否已被击毁。
     world.campaigns = blob.campaigns;
@@ -435,6 +402,7 @@ pub fn load_world_from_slot(
     //只在读档时移除非持久的受击状态，联机快照仍传递正在生效的怒气。
     let hothead = world.resources.vanilla.as_ref().expect_text("sim.save.file_requires_definition_combat").constants.battle.hothead;
     for c in &mut world.citizens {
+        c.move_speed = if c.golem.is_some() { world.resources.careers.golem_move_speed } else { world.resources.careers.hearthling_move_speed };
         c.refresh_trait_effects(&world.resources);
         c.buffs.active.retain(|b| match b.kind {
             crate::buffs::BuffKind::Furious => hothead.keep_furious,

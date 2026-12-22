@@ -69,7 +69,7 @@ pub fn apply_voxel_level(world: &mut GameWorld, cell: IVec3, mat: VoxelMaterial,
         world.water_mass.remove(&cell);
     }
     if !world.terrain.set_voxel(cell, mat) && mat.is_water() { refresh_surface(world, cell); }
-    world.voxel_diffs.insert(cell, mat);
+    world.remember_voxel(cell, mat);
 }
 
 //体积和深浅分类一同存档和同步，只有改变分类才刷新寻路。
@@ -85,9 +85,6 @@ fn set_mass(world: &mut GameWorld, cell: IVec3, old: u8, mass: u8) {
     world.water_work.irrigation.changed(cell);
     if mass == 0 { world.water_work.disconnect(cell); }
     wetting::changed(world, cell, old, mass);
-    if world.net_broadcast_active {
-        world.pending_net_voxel_diffs.push((cell, mat));
-    }
 }
 
 //只将含水格排队，单次结算限量，余下的变化按顺序留给下次水文更新。

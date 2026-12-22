@@ -1,16 +1,6 @@
 use sh_assets::i18n as lang;
+use crate::ui_hud::item::quality_color;
 use super::*;
-
-//按品质配色区分物品名和品质标签。
-fn quality_color(quality: ItemQuality) -> Color32 {
-    match quality {
-        ItemQuality::Normal => Color32::WHITE,
-        ItemQuality::Fine => Color32::from_rgb(107, 233, 231),
-        ItemQuality::Excellent => Color32::from_rgb(206, 113, 210),
-        ItemQuality::Masterwork => Color32::from_rgb(221, 176, 99),
-    }
-}
-
 
 //将剩余步数换算为游戏内小时或天数。
 fn format_remaining_hours(rem_ticks: u64) -> String {

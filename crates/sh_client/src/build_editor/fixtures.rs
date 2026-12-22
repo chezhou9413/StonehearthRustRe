@@ -51,6 +51,13 @@ fn check_fixtures<'a>(voxels: &HashMap<IVec3, DraftVoxel>,
     Ok(())
 }
 
+//翻转门扇时保持原洞口不变，双扇门的挂点可能需要移动一格。
+fn flip_door(f: &mut BlueprintFixture, spec: &sh_assets::vanilla::items::FurnitureSpec) {
+    let old_min = spec.fixture_bounds(f.rotation_deg).0;
+    f.rotation_deg = (f.rotation_deg + 180).rem_euclid(360);
+    f.local_pos += old_min - spec.fixture_bounds(f.rotation_deg).0;
+}
+
 impl BuildingDraft {
     //从实际命中的楼板或墙面计算摆放点，悬停与落笔使用相同的旋转、支撑和占用规则。
     pub fn fixture_at(&self, hit: VoxelRayHit, uri: &str, rotation: i32,
@@ -63,7 +70,9 @@ impl BuildingDraft {
         };
         if spec.portal_cut.is_some() && hit.normal.y == 0 {
             if !self.voxels.contains_key(&hit.cell) { return Err(lang::tr("client.build_editor.open_doors_windows_need_installed")); }
-            return check_site(self.portal_at(hit, uri, spec, catalog)?);
+            let mut f = self.portal_at(hit, uri, spec, catalog)?;
+            if spec.door.is_some() && rotation.rem_euclid(180) == 90 { flip_door(&mut f, spec); }
+            return check_site(f);
         }
         let angle = if hit.normal == IVec3::Y && spec.placeable_on_ground {
             rotation
@@ -144,7 +153,11 @@ impl BuildingDraft {
     pub fn move_fixture(&mut self, index: usize, hit: VoxelRayHit, world: &sh_sim::GameWorld, replacing: Option<u32>)
         -> Result<Option<bool>, &'static str> {
         let old = self.detach_fixture(index, &world.resources)?;
-        let mut new = self.fixture_at(hit, &old.uri, old.rotation_deg, world, replacing)?;
+        let rotation = if old.wall_mounted && world.resources.find(&old.uri)
+            .and_then(|id| world.resources.get(id).meta.furniture.as_ref()).is_some_and(|s| s.door.is_some()) {
+            90 * i32::from(wall_rotation(-hit.normal) == Some(old.rotation_deg))
+        } else { old.rotation_deg };
+        let mut new = self.fixture_at(hit, &old.uri, rotation, world, replacing)?;
         if old.local_pos == new.local_pos && old.rotation_deg == new.rotation_deg && old.wall_mounted == new.wall_mounted {
             return Ok(None);
         }
@@ -161,7 +174,9 @@ impl BuildingDraft {
             let spec = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
                 .ok_or(lang::tr("client.build_editor.lack_positioning_data_accessories"))?;
             let angle = (f.rotation_deg + step * 90).rem_euclid(360);
-            if f.wall_mounted && spec.portal_cut.is_some() {
+            if f.wall_mounted && spec.door.is_some() {
+                if step % 2 != 0 { flip_door(f, spec); }
+            } else if f.wall_mounted && spec.portal_cut.is_some() {
                 let old = self.detach_fixture(index, catalog)?;
                 openings.push((index, old, spec, angle));
             } else {

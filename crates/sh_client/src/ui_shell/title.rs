@@ -260,13 +260,7 @@ pub fn draw_title_screen(
                 ui.horizontal_wrapped(|ui| {
                     for b in assets.resources.biomes.iter().map(|b| b.kind) {
                         if ui.selectable_label(embark.biome == b, assets.resources.biome_label(b)).clicked() {
-                            embark.select_biome(b);
-                            embark.starting_season = assets
-                                .resources
-                                .vanilla
-                                .as_ref()
-                                .map(|v| v.ecology.biome(b).default_starting_season)
-                                .unwrap_or_else(|| b.default_season());
+                            embark.select_biome(b, &assets.vanilla);
                             actions.small_click = true;
                         }
                     }

@@ -93,7 +93,7 @@ pub enum QuestObjective {
     DispatchSelection { mission: crate::ClanDispatch },
     DispatchTimer {
         mission: crate::ClanDispatch,
-        volunteers: Vec<crate::Citizen>,
+        map: ironvoxel::MapId,
         label: String,
         remaining_hours: f32,
         total_hours: f32,
@@ -533,7 +533,8 @@ impl GameWorld {
         let mut expired = Vec::new();
         let mut finished_dispatch: Vec<u32> = Vec::new();
         for q in &mut self.campaigns.active_quests {
-            if !self.players.iter().any(|p| p.player_id == q.owner && p.online) { continue; }
+            let online = self.players.iter().any(|p| p.player_id == q.owner && p.online);
+            if !online && !matches!(q.objective, QuestObjective::DispatchTimer { .. }) { continue; }
             match &mut q.objective {
                 QuestObjective::Deliver { deadline_hours: Some(limit), elapsed_hours, .. } => {
                     *elapsed_hours += sim_h;
@@ -541,11 +542,20 @@ impl GameWorld {
                         expired.push((q.id, q.owner, q.title.clone()));
                     }
                 }
-                QuestObjective::DispatchTimer { remaining_hours, .. } => {
-                    *remaining_hours = (*remaining_hours - sim_h).max(0.0);
-                    if *remaining_hours <= 0.0 {
-                        finished_dispatch.push(q.id);
-                    }
+                QuestObjective::DispatchTimer { map, remaining_hours, .. } => {
+                    use ironvoxel::SimulationRate;
+                    //平时每秒合并一步，最后一秒逐步结算，离线不消耗归期。
+                    let rate = if !online {
+                        SimulationRate::Sleeping
+                    } else if *remaining_hours * crate::calendar::SIM_SECONDS_PER_HOUR <= 1.0 {
+                        SimulationRate::Full
+                    } else {
+                        SimulationRate::Reduced(std::num::NonZeroU32::new(20).unwrap())
+                    };
+                    self.campaigns.expeditions.advance(*map, dt, rate, |_, elapsed| {
+                        *remaining_hours = (*remaining_hours - elapsed / crate::calendar::SIM_SECONDS_PER_HOUR).max(0.0);
+                        if *remaining_hours <= 0.0 { finished_dispatch.push(q.id); }
+                    });
                 }
                 QuestObjective::HuntHerd { remaining_hours, .. } => {
                     *remaining_hours = (*remaining_hours - sim_h).max(0.0);
@@ -577,7 +587,8 @@ impl GameWorld {
         for qid in finished_dispatch {
             if let Some(idx) = self.campaigns.active_quests.iter().position(|q| q.id == qid) {
                 let q = self.campaigns.active_quests.remove(idx);
-                if let QuestObjective::DispatchTimer { mission, volunteers, label, .. } = q.objective {
+                if let QuestObjective::DispatchTimer { mission, map, label, .. } = q.objective {
+                    let volunteers = self.campaigns.expeditions.unmount(map).expect("外派任务必须持有队伍");
                     if let Some(b) = self.bulletins.iter_mut().find(|b| b.quest_id == Some(qid)) {
                         b.resolved = true;
                     }

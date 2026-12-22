@@ -3,6 +3,7 @@ mod chase;
 mod hud;
 mod interaction;
 mod movement;
+mod plants;
 mod riding;
 
 use glam::{Vec2, Vec3};
@@ -28,6 +29,7 @@ pub(super) struct Walk {
     previous: OrbitCamera,
     vision: TerrainVision,
     walker: Walker,
+    plants: plants::Plants,
     riding: riding::Riding,
     jump: bool,
     action: Option<Action>,
@@ -102,7 +104,9 @@ impl RunningState {
             m.pos + Vec3::new(m.yaw.cos(), 0.0, -m.yaw.sin()) * 4.1
         } else { person.map_or(self.camera.target, |p| p - self.camera.flat_forward() * 1.55) };
         let focus = mount.map(|m| m.pos).or(person);
-        let space = Space { terrain: &self.world.terrain, doors: &self.renderer.scene.doors };
+        let mut plants = plants::Plants::default();
+        plants.sync(center, &self.world, &mut self.renderer.scene, &self.models);
+        let space = Space { terrain: &self.world.terrain, doors: &self.renderer.scene.doors, plants: &plants.cells };
         let walker = if let Some(m) = mount.filter(|m| m.airborne) {
             Walker::in_saddle(m.pos)
         } else if let Some(walker) = space.spawn(center, focus) {
@@ -144,7 +148,7 @@ impl RunningState {
         self.walk = Some(Walk {
             previous: std::mem::replace(&mut self.camera, camera),
             vision: std::mem::take(&mut self.ui_state.vision),
-            walker, jump: false, action: None, target: None, reaction: None, reply: String::new(), using_pad: false,
+            walker, plants, jump: false, action: None, target: None, reaction: None, reply: String::new(), using_pad: false,
             riding,
         });
         self.audio.play_ui(SfxKind::UiMenuOpen);
@@ -273,8 +277,11 @@ impl RunningState {
         let dir = self.camera.flat_forward() * movement.y + self.camera.flat_right() * movement.x;
         let speed = if pad.sprint || held(&self.keys_down, Hold::Sprint) { 7.5 } else { 4.2 };
         let jump = std::mem::take(&mut walk.jump) || pad.jump || (pad.flapping && walk.riding.mounted());
+        let center = walk.riding.pose.filter(|m| m.ridden).map_or(walk.walker.feet, |m| m.pos);
+        walk.plants.sync(center, &self.world, &mut self.renderer.scene, &self.models);
+        let plants = walk.plants.cells.clone();
         let doors = &mut self.renderer.scene.doors;
-        let space = Space { terrain: &self.world.terrain, doors };
+        let space = Space { terrain: &self.world.terrain, doors, plants: &plants };
         walk.action = pad.action.or(walk.action);
         if walk.action.is_some() && !walk.riding.mounted() {
             set_eye(&mut self.camera, walk.walker.eye());

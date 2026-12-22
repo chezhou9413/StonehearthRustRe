@@ -226,7 +226,7 @@ impl GameWorld {
         }
         if let Some(d) = delta.dropped_items {
             self.spatial.cargo.take();
-            d.apply(&mut self.dropped_items)?;
+            self.dropped_items.patch(d.len, d.rows)?;
         }
         if let Some(d) = delta.stockpile_zones { d.apply(&mut self.stockpile_zones)?; }
         if let Some(d) = delta.stockpile_slots { d.apply(&mut self.stockpile_slots)?; }
@@ -267,7 +267,7 @@ impl GameWorld {
                         || a.world_cell != b.world_cell || a.kind != b.kind || a.color != b.color || a.wall != b.wall));
                 site.mesh_dirty = geometry || old.is_some_and(|prev| prev.mesh_dirty || !prev.changed_rows.is_empty());
             }
-            d.apply(&mut self.buildings)?;
+            self.buildings.patch(d.len, d.rows)?;
             if layout_changed { self.rebuild_building_index(); }
         }
         for change in delta.site_progress { change.apply(self)?; }

@@ -184,7 +184,7 @@ impl Channel {
                 _ => choose_index(n),
             };
             track.previous = Some(index);
-            let voice = match OggVoice::new(track.clips[index].clone()) {
+            let voice = match super::ogg::open(track.clips[index].clone()) {
                 Ok(voice) => voice,
                 Err(err) => {
                     log::error!("{}", lang::trf("client.audio.playplay_environmental_acoustic_decode_failed", &[format_args!("{err}")]));

@@ -16,20 +16,18 @@ pub enum TitanWorkshop {
 
 impl GameWorld {
     //派遣前中断当前任务，释放预约并把手头和背包中的货物留在本城。
-    pub(crate) fn take_amberstone_volunteer(&mut self, index: usize) -> Citizen {
+    pub(crate) fn prepare_amberstone_volunteer(&mut self, index: usize) {
         let id = self.citizens[index].id;
         crate::scheduler::interrupt_citizen_task(self, index, false);
         crate::survival_tasks::release_citizen_personal_locks(self, id);
         crate::survival_tasks::drop_held_item_now(self, index);
-        let mut citizen = self.citizens.remove(index);
-        self.release_unstaffed_batches(citizen.owner, citizen.job);
-        let cell = citizen.cell_pos();
-        for item in citizen.backpack.drain(..) {
-            crate::scheduler::drop_carried_for(self, cell, item, Some(citizen.owner));
-        }
-        self.events.push(crate::SimEvent::CitizenDispatch { pos: citizen.pos });
+        let citizen = &mut self.citizens[index];
+        let (cell, owner) = (citizen.cell_pos(), citizen.owner);
         citizen.conversation = None;
-        citizen
+        self.events.push(crate::SimEvent::CitizenDispatch { pos: citizen.pos });
+        for item in std::mem::take(&mut citizen.backpack) {
+            crate::scheduler::drop_carried_for(self, cell, item, Some(owner));
+        }
     }
 
     //派遣归来的访学与心情分别计时，委托经验不再追加好奇心。

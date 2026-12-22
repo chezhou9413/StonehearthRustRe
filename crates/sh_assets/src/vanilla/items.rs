@@ -908,13 +908,7 @@ fn parse_furniture_spec(
         && root_doc.pointer("/components/region_collision_shape").is_some();
     let raw_regions = root_doc.pointer("/components/region_collision_shape/region")
         .or_else(|| ghost_doc.and_then(|g| g.pointer("/components/region_collision_shape/region")));
-    let mut regions = if open_loot {
-        //宝箱按半格中心描述奇数宽度，碰撞、点选与朝向共用一组半开区间。
-        raw_regions?.as_array()?.iter().filter_map(|b| {
-            let point = |key| extract_vec3(b.get(key)).map(|v| (v + Vec3::splat(0.5)).floor().as_ivec3());
-            Some((point("min")?, point("max")?))
-        }).collect()
-    } else { collision_regions(raw_regions) };
+    let mut regions = collision_regions(raw_regions);
     if regions.is_empty() { regions.push((IVec3::ZERO, IVec3::ONE)); }
     let (collision_min, collision_max) = region_bounds(&regions).unwrap();
     let footprint = IVec3::new(
@@ -1128,12 +1122,13 @@ fn region_bounds(regions: &[(IVec3, IVec3)]) -> Option<(IVec3, IVec3)> {
     regions.iter().copied().reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b)))
 }
 
-//保留碰撞区内独立的方盒。
+//以格心划分半开区间，保留箱柜等物品的半格边界和独立方盒。
 pub(super) fn collision_regions(v: Option<&Value>) -> Vec<(IVec3, IVec3)> {
     let mut regions = Vec::new();
     if let Some(boxes) = v.and_then(Value::as_array) {
         for b in boxes {
-            let (Some(lo), Some(hi)) = (extract_ivec3(b.get("min")), extract_ivec3(b.get("max"))) else { continue };
+            let point = |key| extract_vec3(b.get(key)).map(|v| (v + Vec3::splat(0.5)).floor().as_ivec3());
+            let (Some(lo), Some(hi)) = (point("min"), point("max")) else { continue };
             if lo.cmplt(hi).all() { regions.push((lo, hi)); }
         }
     }

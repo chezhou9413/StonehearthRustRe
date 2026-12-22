@@ -34,7 +34,7 @@ pub enum Point {
     CitizenLevelUp, GearEquipped, TownTierUp, TownAlertToggled, ShopTraded,
     QuestAccepted, QuestCompleted, QuestFailed, WeatherChanged, ClericHealed, Work,
     Story, Timer, Action, ComponentChanged, WorkPlanner, AttackDamage, SkillCast, StatusChanged, CombatHit, CombatPlanner, WorkStep, NeedChanged,
-    MapProfile, MapFeatures, PlanterTended, JobAllowed, CitizenAttribute, Ui,
+    MapProfile, MapFeatures, PlanterTended, JobAllowed, CitizenAttribute, Ui, MapTick, MapColumns,
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -131,6 +131,7 @@ impl Hook {
 #[derive(Debug, Default)]
 pub struct NativeMods {
     groups: Vec<Vec<Hook>>,
+    map_slots: std::collections::HashMap<String, Vec<usize>>,
     libraries: Vec<libloading::Library>,
     work_slots: std::collections::HashMap<String, std::collections::HashMap<String, usize>>,
     pub packages: Vec<(String, String, u64)>,
@@ -142,6 +143,11 @@ impl NativeMods {
     #[inline]
     pub fn hooks(&self, point: Point) -> &[Hook] {
         self.groups.get(point as usize).map_or(&[], Vec::as_slice)
+    }
+
+    //返回当前行动所绑定的后台地图系统，空表表示只响应玩家指令。
+    pub fn map_slots(&self, action: &str) -> &[usize] {
+        self.map_slots.get(action).map_or(&[], Vec::as_slice)
     }
 
     //工作只允许本包发起或取消，模拟步中直接按已解析的序号访问。

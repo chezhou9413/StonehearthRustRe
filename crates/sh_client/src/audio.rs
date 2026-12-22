@@ -12,7 +12,7 @@ use sh_sim::{HarvestKind, JobId, MonsterKind, SimEvent};
 
 use crate::settings::GameSettings;
 use self::effects::Cue;
-use self::ogg::OggVoice;
+use ironvoxel_audio::{MIX_FRAMES, MIX_RATE, MIX_SAMPLES, OggVoice, PcmVoice};
 use self::oneshots::{Origin, Scope, ShortSounds, Shot};
 
 mod effects;
@@ -24,15 +24,8 @@ mod score;
 mod workshop;
 pub use score::BgmTrack;
 
-const MIX_RATE: u32 = 48_000;
-const MIX_FRAMES: usize = 512;
-const MIX_SAMPLES: usize = MIX_FRAMES * 2;
-const RING_BUFFERS: usize = 4;
 const MAX_SFX_VOICES: usize = 24;
 //短音首尾保留短包络，单位为交错立体声样本。
-const ATTACK: usize = MIX_RATE as usize * 2 / 1000;
-const RELEASE: usize = ATTACK * 5;
-
 //按资源别名解析原版和模组媒体，多个声部共用压缩数据。
 fn read_clip(
     assets: &AssetDatabase,
@@ -155,58 +148,9 @@ pub enum SfxKind {
     ZombieAttack,
 }
 
-//持续声音与短音共用预解码的立体声采样。
-struct PcmVoice {
-    pcm: Arc<[f32]>,
-    cursor: usize,
-    end: usize,
-    gain: [f32; 2],
-}
-
-impl PcmVoice {
-    //声音开始后按音频采样率播放，游戏倍速不改变音高。
-    fn new(pcm: Arc<[f32]>, gain: [f32; 2], duration: Option<f32>) -> Self {
-        let samples = |seconds: f32| (seconds * MIX_RATE as f32).round() as usize * 2;
-        let end = duration.map_or(pcm.len(), |s| pcm.len().min(samples(s)));
-        Self { pcm, cursor: 0, end, gain }
-    }
-
-    //保留已响起的尾音，未开播的声音可以立即撤销。
-    fn release(&mut self) {
-        self.end = self.end.min(self.cursor + RELEASE);
-    }
-
-    //循环音在末尾与开头短暂重叠，短音即使被动作时长截短也平滑收尾。
-    fn mix_into(&mut self, out: &mut [f32], target: [f32; 2], looped: bool) -> bool {
-        let delta = [0, 1].map(|ch| (target[ch] - self.gain[ch]) / (out.len() / 2) as f32);
-        let overlap = if looped { RELEASE.min(self.end / 4 * 2) } else { 0 };
-        for frame in out.chunks_exact_mut(2) {
-            if self.cursor >= self.end {
-                if !looped || self.end == 0 { return true; }
-                self.cursor = overlap;
-            }
-            let left = self.end - self.cursor;
-            let attack = self.cursor.min(ATTACK) as f32 / ATTACK as f32;
-            let release = if looped { 1.0 } else { (left - 2).min(RELEASE) as f32 / RELEASE as f32 };
-            for ch in 0..2 {
-                let mut sample = self.pcm[self.cursor + ch];
-                if left <= overlap {
-                    let next = self.pcm[overlap - left + ch];
-                    sample += (next - sample) * ((overlap - left) as f32 / overlap as f32);
-                }
-                self.gain[ch] += delta[ch];
-                frame[ch] += sample * self.gain[ch] * attack.min(release);
-            }
-            self.cursor += 2;
-        }
-        self.gain = target;
-        !looped && self.cursor >= self.end
-    }
-}
-
 //按实际帧数缓存短音，不在末尾补齐混音块。
 fn decode_ogg_to_stereo_48k(bytes: &Arc<[u8]>) -> Result<Arc<[f32]>, String> {
-    let mut voice = OggVoice::new(Arc::clone(bytes))?;
+    let mut voice = ogg::open(Arc::clone(bytes))?;
     let mut out = Vec::with_capacity(MIX_SAMPLES * 8);
     let mut chunk = [0.0f32; MIX_SAMPLES];
     loop {
@@ -260,57 +204,8 @@ enum MixerCmd {
     Shutdown,
 }
 
-#[cfg(windows)]
-mod winmm {
-    pub const WAVE_MAPPER: u32 = u32::MAX;
-    pub const WAVE_FORMAT_PCM: u16 = 1;
-    pub const CALLBACK_NULL: u32 = 0;
-    pub const WHDR_DONE: u32 = 0x0000_0001;
-    pub const MMSYSERR_NOERROR: u32 = 0;
-
-    #[repr(C, packed)]
-    pub struct WaveFormatEx {
-        pub w_format_tag: u16,
-        pub n_channels: u16,
-        pub n_samples_per_sec: u32,
-        pub n_avg_bytes_per_sec: u32,
-        pub n_block_align: u16,
-        pub w_bits_per_sample: u16,
-        pub cb_size: u16,
-    }
-
-    #[repr(C)]
-    pub struct WaveHdr {
-        pub lp_data: *mut u8,
-        pub dw_buffer_length: u32,
-        pub dw_bytes_recorded: u32,
-        pub dw_user: usize,
-        pub dw_flags: u32,
-        pub dw_loops: u32,
-        pub lp_next: *mut WaveHdr,
-        pub reserved: usize,
-    }
-
-    #[link(name = "winmm")]
-    unsafe extern "system" {
-        pub fn waveOutOpen(
-            phwo: *mut isize,
-            u_device_id: u32,
-            pwfx: *const WaveFormatEx,
-            dw_callback: usize,
-            dw_instance: usize,
-            fdw_open: u32,
-        ) -> u32;
-        pub fn waveOutPrepareHeader(hwo: isize, pwh: *mut WaveHdr, cbwh: u32) -> u32;
-        pub fn waveOutUnprepareHeader(hwo: isize, pwh: *mut WaveHdr, cbwh: u32) -> u32;
-        pub fn waveOutWrite(hwo: isize, pwh: *mut WaveHdr, cbwh: u32) -> u32;
-        pub fn waveOutReset(hwo: isize) -> u32;
-        pub fn waveOutClose(hwo: isize) -> u32;
-    }
-}
-
-#[cfg(windows)]
-fn run_winmm_mixer_thread(
+//按游戏状态更新音源，交给引擎混合各总线并提交到声卡。
+fn run_mixer_thread(
     rx: mpsc::Receiver<MixerCmd>,
     init_tx: mpsc::Sender<Result<(), String>>,
     frames_written: Arc<AtomicU64>,
@@ -319,57 +214,23 @@ fn run_winmm_mixer_thread(
     init_sfx: [f32; 2],
     init_muted: bool,
 ) {
-    use winmm::*;
-
-    let wfx = WaveFormatEx {
-        w_format_tag: WAVE_FORMAT_PCM,
-        n_channels: 2,
-        n_samples_per_sec: MIX_RATE,
-        n_avg_bytes_per_sec: MIX_RATE * 4,
-        n_block_align: 4,
-        w_bits_per_sample: 16,
-        cb_size: 0,
-    };
-
-    let mut hwo: isize = 0;
-    let open_res = unsafe { waveOutOpen(&mut hwo, WAVE_MAPPER, &wfx, 0, 0, CALLBACK_NULL) };
-    if open_res != MMSYSERR_NOERROR {
-        let _ = init_tx.send(Err(lang::trf("client.audio.winmm_waveoutopen_failed_microcode", &[format_args!("{open_res}")])));
-        return;
-    }
-
-    // 分配 4 组固定堆地址的立体声 16-bit PCM 环形缓冲（~170ms 总缓冲，支持 100x 不爆音）
-    let mut buffers: Vec<Box<[i16; MIX_SAMPLES]>> =
-        (0..RING_BUFFERS).map(|_| Box::new([0i16; MIX_SAMPLES])).collect();
-    let mut headers: Vec<Box<WaveHdr>> = buffers
-        .iter_mut()
-        .map(|buf| {
-            Box::new(WaveHdr {
-                lp_data: buf.as_mut_ptr() as *mut u8,
-                dw_buffer_length: (MIX_SAMPLES * 2) as u32,
-                dw_bytes_recorded: 0,
-                dw_user: 0,
-                dw_flags: 0,
-                dw_loops: 0,
-                lp_next: std::ptr::null_mut(),
-                reserved: 0,
-            })
-        })
-        .collect();
-
-    let hdr_size = std::mem::size_of::<WaveHdr>() as u32;
-    for hdr in &mut headers {
-        let prep = unsafe { waveOutPrepareHeader(hwo, hdr.as_mut() as *mut WaveHdr, hdr_size) };
-        if prep != MMSYSERR_NOERROR {
-            unsafe {
-                waveOutClose(hwo);
-            }
-            let _ = init_tx.send(Err(lang::trf("client.audio.winmm_wave_outprepareheader_failed", &[format_args!("{prep}")])));
+    use ironvoxel_audio::output::Output;
+    #[cfg(windows)]
+    use ironvoxel_audio::output::OpenError;
+    let mut output = match Output::open() {
+        Ok(device) => device,
+        Err(error) => {
+            #[cfg(windows)]
+            let (key, code) = match error {
+                OpenError::Device(code) => ("client.audio.winmm_waveoutopen_failed_microcode", code),
+                OpenError::Buffer(code) => ("client.audio.winmm_wave_outprepareheader_failed", code),
+            };
+            #[cfg(windows)]
+            let error = lang::trf(key, &[format_args!("{code}")]);
+            let _ = init_tx.send(Err(error));
             return;
         }
-    }
-    let mut in_flight = [false; RING_BUFFERS];
-
+    };
     let _ = init_tx.send(Ok(()));
 
     let mut master = init_master;
@@ -428,17 +289,7 @@ fn run_winmm_mixer_thread(
             }
         }
 
-        let mut wrote_any = false;
-        for i in 0..RING_BUFFERS {
-            if in_flight[i] {
-                let flags = unsafe { std::ptr::read_volatile(&headers[i].dw_flags) };
-                if (flags & WHDR_DONE) == 0 {
-                    continue;
-                }
-                frames_written.fetch_add(MIX_FRAMES as u64, Ordering::Relaxed);
-                in_flight[i] = false;
-            }
-            wrote_any = true;
+        let wrote = output.pump(&frames_written, |dst| {
             music_buf.fill(0.0);
             ui_buf.fill(0.0);
             ambient_buf.fill(0.0);
@@ -458,40 +309,16 @@ fn run_winmm_mixer_thread(
                 combat.mix(&mut world_buf, 1.0);
             }
 
-            //音量和暂停切换在一个混音块内渐变，合并声道后统一软限幅。
-            let dst = buffers[i].as_mut();
-            let delta = [0, 1, 2, 3].map(|bus| (target[bus] - levels[bus]) / MIX_FRAMES as f32);
-            for (f, frame) in dst.chunks_exact_mut(2).enumerate() {
-                for bus in 0..levels.len() { levels[bus] += delta[bus]; }
-                for ch in 0..2 {
-                    let j = f * 2 + ch;
-                    let s = music_buf[j] * levels[0] + ui_buf[j] * levels[1]
-                        + world_buf[j] * levels[2] + ambient_buf[j] * levels[3];
-                    let shaped = if s.abs() > 0.92 {
-                        s.signum() * (0.92 + (s.abs() - 0.92).tanh() * 0.08)
-                    } else { s };
-                    frame[ch] = (shaped.clamp(-1.0, 1.0) * 32767.0) as i16;
-                }
-            }
-            levels = target;
-
-            let wr = unsafe { waveOutWrite(hwo, headers[i].as_mut() as *mut WaveHdr, hdr_size) };
-            if wr == MMSYSERR_NOERROR {
-                in_flight[i] = true;
+            ironvoxel_audio::mix_buses(dst, [&music_buf, &ui_buf, &world_buf, &ambient_buf], &mut levels, target);
+        });
+        match wrote {
+            Ok(true) => {}
+            Ok(false) => thread::sleep(Duration::from_millis(5)),
+            Err(code) => {
+                log::error!("音频设备写入失败 {code}");
+                break;
             }
         }
-
-        if !wrote_any {
-            thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    unsafe {
-        waveOutReset(hwo);
-        for hdr in &mut headers {
-            waveOutUnprepareHeader(hwo, hdr.as_mut() as *mut WaveHdr, hdr_size);
-        }
-        waveOutClose(hwo);
     }
 }
 
@@ -568,7 +395,6 @@ impl AudioEngine {
         let mut opening = None;
         let mut last_error = None;
 
-        #[cfg(windows)]
         {
             let (cmd_tx, cmd_rx) = mpsc::channel();
             let (init_tx, init_rx) = mpsc::channel();
@@ -576,7 +402,7 @@ impl AudioEngine {
             match thread::Builder::new()
                 .name("sh_audio_mixer".to_string())
                 .spawn(move || {
-                    run_winmm_mixer_thread(cmd_rx, init_tx, fw, master, music, sfx, muted);
+                    run_mixer_thread(cmd_rx, init_tx, fw, master, music, sfx, muted);
                 }) {
                 Ok(handle) => opening = Some(OpeningDevice { ready: init_rx, tx: cmd_tx, thread: handle }),
                 Err(err) => {

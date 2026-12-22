@@ -343,6 +343,8 @@ pub struct CampaignState {
     //活跃任务包含收集、交付、营地讨伐、外派和城镇晋升试炼。
     #[serde(default)]
     pub active_quests: Vec<crate::quests::ActiveQuest>,
+    //外派居民只保存在目标地图，战役快照和联机同步同时携带队伍与调度进度。
+    pub(crate) expeditions: ironvoxel::WorldManager<ironvoxel::ecs::Dense<crate::Citizen>>,
     #[serde(default)]
     pub quest_storage: std::collections::BTreeMap<u32, crate::quests::QuestStorage>,
     //晋升时保留原建筑，庆典轨道运行到换装时间才切换外观。
@@ -359,6 +361,45 @@ pub struct CampaignState {
 }
 
 impl CampaignState {
+    //每个外派任务恰好持有一张地图，同一居民不能同时出现在城内与城外。
+    pub(crate) fn valid_expeditions(&self, residents: &[crate::Citizen], links: &[crate::mod_maps::Link]) -> bool {
+        use std::collections::HashSet;
+        let mut people: HashSet<_> = residents.iter().map(|c| c.id).collect();
+        let mut used = HashSet::new();
+        for quest in &self.active_quests {
+            let crate::QuestObjective::DispatchTimer { map, .. } = quest.objective else { continue };
+            let Some(crew) = self.expeditions.get(map) else { return false };
+            if map.0 != u64::from(quest.id) + 1 || !used.insert(map) || crew.is_empty()
+                || crew.iter().any(|c| c.owner != quest.owner || !people.insert(c.id)) {
+                return false;
+            }
+        }
+        let mut entries = HashSet::new();
+        for link in links {
+            let Some(crew) = self.expeditions.get(link.map) else { return false };
+            if !entries.insert((link.owner, &link.action)) || !used.insert(link.map)
+                || crew.is_empty() || crate::mod_maps::map_id(crew[0].id) != link.map
+                || crew.iter().any(|c| c.owner != link.owner || !people.insert(c.id)) {
+                return false;
+            }
+        }
+        used.len() == self.expeditions.iter().len()
+    }
+
+    //按队主的在线状态统计正在模拟和暂停的外派人数。
+    pub fn expedition_counts(&self, players: &[crate::multiplayer::ConnectedPlayer]) -> (usize, usize, usize) {
+        let mut active = 0;
+        let mut sleeping = 0;
+        for (_, crew) in self.expeditions.iter() {
+            if crew.first().is_some_and(|c| players.iter().any(|p| p.player_id == c.owner && p.online)) {
+                active += crew.len();
+            } else {
+                sleeping += crew.len();
+            }
+        }
+        (self.expeditions.iter().len(), active, sleeping)
+    }
+
     //城镇战斗加成来自实际获得的祝福，泰坦胜利单独结算心情。
     pub fn attack_mult(&self) -> f32 {
         1.0 + self.town_attack_bonus

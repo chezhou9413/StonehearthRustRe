@@ -232,9 +232,7 @@ impl Work {
     //中断、删除和正常完成都只释放自己的预约。
     pub(crate) fn release(self, w: &mut GameWorld, who: u32) {
         work_supplies::release_source(w, self.pickup, who);
-        if let Some(f) = w.furniture.iter_mut().find(|f| f.id == self.id && f.reserved_by == Some(who)) {
-            f.reserved_by = None;
-        }
+        w.release_furniture(self.id, who);
     }
 
     //每次抵达后核对归属、职业和任务，取消后不产生经验或掉落。

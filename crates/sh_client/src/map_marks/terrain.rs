@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::terrain_vision::{TerrainMode, UndergroundMode};
 use glam::IVec3;
-use sh_sim::{CHUNK_SIZE, MiningZone, VoxelMaterial, VoxelWorld};
+use ironvoxel::CHUNK_SIZE;
+use ironvoxel::mesh::{ChunkSamples, SAMPLE_SIDE};
+use sh_sim::{MiningZone, VoxelMaterial, VoxelWorld};
 
 type Rows = HashMap<IVec3, Box<[u16; CHUNK_SIZE * CHUNK_SIZE]>>;
 
@@ -82,8 +84,11 @@ impl MiningCut {
         }
     }
 
-    //有挖掘预览的邻域即使完全埋藏也可能露出新表面。
-    pub fn has_designations(&self) -> bool { !self.masks.is_empty() }
+    //埋藏分块只有自身或共面的相邻分块被挖开时才会露出表面。
+    pub fn exposes_chunk(&self, coord: IVec3) -> bool {
+        !self.masks.is_empty() && (self.masks.contains_key(&coord)
+            || IVec3::AXES.into_iter().any(|d| self.masks.contains_key(&(coord + d)) || self.masks.contains_key(&(coord - d))))
+    }
 
     //返回当前水平切层最高可见的一格。
     pub fn clip_height(&self) -> Option<i32> {
@@ -138,9 +143,10 @@ impl MiningCut {
     }
 
     //消隐体素后沿用原有网格生成器计算真正露出的侧壁、坑底和环境遮蔽。
-    pub fn cut_samples(&self, base: IVec3, samples: &mut [VoxelMaterial], view: bool) {
+    pub fn cut_samples(&self, base: IVec3, block: &mut ChunkSamples<VoxelMaterial>, view: bool) {
+        let samples = &mut block.cells;
         let side = CHUNK_SIZE as i32;
-        let size = side + 2;
+        let size = SAMPLE_SIDE as i32;
         match if view { self.mode } else { TerrainMode::Normal } {
             TerrainMode::Slice(h) => {
                 let first = (h - base.y + 2).clamp(0, size);

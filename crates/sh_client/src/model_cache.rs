@@ -169,7 +169,7 @@ pub struct ModelCache {
     //居中家具与保留原点的地面物品使用不同的顶点坐标，分别按解析后的路径复用。
     resource_paths: HashMap<String, Option<Arc<GpuMesh>>>,
     pub(crate) resource_revision: u64,
-    pub fallback_resource_mesh: GpuMesh,
+    fallback_resource_mesh: Arc<GpuMesh>,
     pub farm_plantable_dirt: GpuMesh,
     pub farm_furrow_dirt: GpuMesh,
     pub fertilizer_models: HashMap<(sh_assets::defs::ResourceId, u8), usize>,
@@ -190,7 +190,7 @@ pub struct ModelCache {
     equipment_meshes: HashMap<String, [Option<Option<Arc<GpuMesh>>>; 16]>,
     pub rigged_creatures: HashMap<String, Option<RiggedCreature>>,
     tentacle_clips: HashMap<String, RigAnimation>,
-    pub tool_meshes: [GpuMesh; HeldTool::Shovel as usize],
+    pub tool_meshes: [Option<GpuMesh>; HeldTool::COUNT],
     pub rigs: [RigSkeleton; CitizenRigKind::COUNT],
     anims: [HashMap<AnimState, (RigAnimation, bool)>; CitizenRigKind::COUNT],
     variations: [mood::Variants; CitizenRigKind::COUNT],
@@ -299,15 +299,14 @@ impl ModelCache {
             "silkweed_empty",
         )?;
 
-
-        // 资源模型按需懒加载缓存，仅先加载兜底原木网格避免全量 1000+ 物品卡死启动
-        let fallback_resource_mesh = load_static_qb_mesh(
-            device,
-            assets,
-            &assets.resources.get(assets.resources.wood).qb_path,
-            "res_fallback_wood",
-        )?;
-        let resource_meshes = vec![None; assets.resources.len()];
+        //原木既是常驻占位模型，也是普通物品，两个索引共用同一次上传。
+        let wood = assets.resources.wood;
+        let def = assets.resources.get(wood);
+        let wood_path = assets.registry.resolve_uri(&def.qb_path, "").map_err(|e| e.to_string())?;
+        let fallback_resource_mesh = Arc::new(load_static_qb_mesh(device, assets, &def.qb_path, &def.key)?);
+        let mut resource_meshes = vec![None; assets.resources.len()];
+        resource_meshes[wood.0 as usize] = Some(Some(fallback_resource_mesh.clone()));
+        let resource_paths = HashMap::from([(wood_path, Some(fallback_resource_mesh.clone()))]);
 
         let farm_plantable_dirt = load_static_qb_mesh(
             device,
@@ -359,49 +358,29 @@ impl ModelCache {
             crop_meshes.push(CropModel { stages, origin_y });
         }
 
-        let load_tool_or = |path: &str, label: &str, fallback_path: &str| -> Result<GpuMesh, String> {
-            load_static_qb_mesh(device, assets, path, label)
-                .or_else(|_| load_static_qb_mesh(device, assets, fallback_path, label))
-        };
-        let tool_axe = load_static_qb_mesh(device, assets, "stonehearth/entities/tools/worker_axe/worker_axe.qb", "tool_axe")?;
-        let tool_pickaxe = load_static_qb_mesh(device, assets, "stonehearth/entities/tools/mining_pick/mining_pick.qb", "tool_pickaxe")?;
-        let tool_hoe = load_static_qb_mesh(device, assets, "stonehearth/jobs/farmer/farmer_hoe/farmer_hoe_equipped.qb", "tool_hoe")?;
-        let tool_hammer = load_static_qb_mesh(device, assets, "stonehearth/entities/tools/worker_hammer/worker_hammer.qb", "tool_hammer")?;
-        let tool_blade = load_static_qb_mesh(
-            device,
-            assets,
-            "stonehearth/entities/weapons/wooden_sword/wooden_sword_equipped.qb",
-            "tool_blade",
-        )
-        .unwrap_or_else(|_| GpuMesh::upload(device, &crate::combat_pose::blade_mesh(), "combat_blade"));
-        let tool_bow = load_static_qb_mesh(
-            device,
-            assets,
-            "stonehearth/entities/weapons/bow/bow_equipped.qb",
-            "tool_bow",
-        )
-        .unwrap_or_else(|_| GpuMesh::upload(device, &crate::combat_pose::bow_mesh(), "combat_bow"));
-        let fallback_hammer = "stonehearth/entities/tools/worker_hammer/worker_hammer.qb";
-        let tool_saw = load_tool_or("stonehearth/jobs/carpenter/carpenter_saw/carpenter_saw_equipped.qb", "tool_saw", fallback_hammer)?;
-        let tool_chisel = load_tool_or("stonehearth/jobs/mason/mason_chisel/mason_chisel_equipped.qb", "tool_chisel", fallback_hammer)?;
-        let tool_bs_hammer = load_tool_or("stonehearth/jobs/blacksmith/blacksmith_hammer/blacksmith_hammer_equipped.qb", "tool_bs_hammer", fallback_hammer)?;
-        let tool_spoon = load_tool_or("stonehearth/jobs/cook/cook_spoon/cook_spoon_equipped.qb", "tool_spoon", fallback_hammer)?;
-        let tool_spindle = load_tool_or("stonehearth/jobs/weaver/weaver_spindle/weaver_spindle_equipped.qb", "tool_spindle", fallback_hammer)?;
-        let tool_staff = load_tool_or("stonehearth/jobs/herbalist/herbalist_staff/herbalist_staff_equipped.qb", "tool_staff", fallback_hammer)?;
-        let tool_wrench = load_tool_or("stonehearth/jobs/engineer/engineer_wrench/engineer_wrench_equipped.qb", "tool_wrench", fallback_hammer)?;
-        let tool_talisman = load_tool_or("stonehearth/jobs/geomancer/geomancer_talisman/geomancer_talisman_equipped.qb", "tool_talisman", fallback_hammer)?;
-        let tool_crook = load_tool_or("stonehearth/jobs/shepherd/shepherd_crook/shepherd_crook_equipped.qb", "tool_crook", fallback_hammer)?;
-        let tool_knife = load_tool_or("stonehearth/jobs/trapper/trapper_knife/trapper_knife_equipped.qb", "tool_knife", fallback_hammer)?;
-        let tool_mace = load_tool_or("stonehearth/entities/weapons/bronze_mace/bronze_mace_equipped.qb", "tool_mace", fallback_hammer)?;
-        let mason_hammer = load_static_qb_mesh(device, assets, "stonehearth/jobs/mason/mason_hammer/mason_hammer_equipped.qb", "mason_hammer")?;
-        let pestle = load_static_qb_mesh(device, assets, "stonehearth/jobs/herbalist/herbalist_pestle/herbalist_pestle_equipped.qb", "pestle")?;
-        let mortar = load_static_qb_mesh(device, assets, "stonehearth/jobs/herbalist/herbalist_mortar/herbalist_mortar_equipped.qb", "mortar")?;
-        let tool_meshes = [
-            tool_axe, tool_pickaxe, tool_hoe, tool_hammer, tool_blade, tool_bow,
-            tool_saw, tool_chisel, tool_bs_hammer, tool_spoon, tool_spindle, tool_staff,
-            tool_wrench, tool_talisman, tool_crook, tool_knife, tool_mace,
-            mason_hammer, pestle, mortar,
-        ];
+        //武器和铲子由装备系统提供，静态工具只加载实际使用的模型。
+        let mut tool_meshes = std::array::from_fn(|_| None);
+        for (kind, uri, label) in [
+            (HeldTool::Axe, "stonehearth/entities/tools/worker_axe/worker_axe.qb", "tool_axe"),
+            (HeldTool::Pickaxe, "stonehearth/entities/tools/mining_pick/mining_pick.qb", "tool_pickaxe"),
+            (HeldTool::Hoe, "stonehearth/jobs/farmer/farmer_hoe/farmer_hoe_equipped.qb", "tool_hoe"),
+            (HeldTool::Hammer, "stonehearth/entities/tools/worker_hammer/worker_hammer.qb", "tool_hammer"),
+            (HeldTool::Saw, "stonehearth/jobs/carpenter/carpenter_saw/carpenter_saw_equipped.qb", "tool_saw"),
+            (HeldTool::Chisel, "stonehearth/jobs/mason/mason_chisel/mason_chisel_equipped.qb", "tool_chisel"),
+            (HeldTool::BlacksmithHammer, "stonehearth/jobs/blacksmith/blacksmith_hammer/blacksmith_hammer_equipped.qb", "tool_bs_hammer"),
+            (HeldTool::Spoon, "stonehearth/jobs/cook/cook_spoon/cook_spoon_equipped.qb", "tool_spoon"),
+            (HeldTool::Spindle, "stonehearth/jobs/weaver/weaver_spindle/weaver_spindle_equipped.qb", "tool_spindle"),
+            (HeldTool::Staff, "stonehearth/jobs/herbalist/herbalist_staff/herbalist_staff_equipped.qb", "tool_staff"),
+            (HeldTool::Wrench, "stonehearth/jobs/engineer/engineer_wrench/engineer_wrench_equipped.qb", "tool_wrench"),
+            (HeldTool::Talisman, "stonehearth/jobs/geomancer/geomancer_talisman/geomancer_talisman_equipped.qb", "tool_talisman"),
+            (HeldTool::Crook, "stonehearth/jobs/shepherd/shepherd_crook/shepherd_crook_equipped.qb", "tool_crook"),
+            (HeldTool::Knife, "stonehearth/jobs/trapper/trapper_knife/trapper_knife_equipped.qb", "tool_knife"),
+            (HeldTool::MasonHammer, "stonehearth/jobs/mason/mason_hammer/mason_hammer_equipped.qb", "mason_hammer"),
+            (HeldTool::Pestle, "stonehearth/jobs/herbalist/herbalist_pestle/herbalist_pestle_equipped.qb", "pestle"),
+            (HeldTool::Mortar, "stonehearth/jobs/herbalist/herbalist_mortar/herbalist_mortar_equipped.qb", "mortar"),
+        ] {
+            tool_meshes[kind as usize] = Some(load_static_qb_mesh(device, assets, uri, label)?);
+        }
 
         //将脚手架和木梯的单节模型居中并统一底面高度。
         let (scaffold_body, scaffold_top) = load_scaffolding_meshes(device, assets)?;
@@ -577,7 +556,7 @@ impl ModelCache {
 
         for (rig, bank) in rigs.iter().zip(&mut anims) {
             for (clip, looping) in bank.values_mut() {
-                clip.prepare_citizen(rig, *looping);
+                clip.prepare_clip(rig, *looping);
             }
         }
 
@@ -660,7 +639,7 @@ impl ModelCache {
             silkweed_empty,
             resource_meshes,
             reserve_models: HashMap::new(),
-            resource_paths: HashMap::new(),
+            resource_paths,
             resource_revision: 0,
             fallback_resource_mesh,
             farm_plantable_dirt,
@@ -1022,11 +1001,6 @@ impl ModelCache {
             .and_then(|entry| entry.as_deref())
     }
 
-    #[inline]
-    pub fn tool_mesh(&self, tool: HeldTool) -> &GpuMesh {
-        &self.tool_meshes[(tool as usize).min(self.tool_meshes.len() - 1)]
-    }
-
     pub fn has_entity_mesh(&self, uri: &str) -> bool {
         self.entity_meshes.contains_key(uri)
     }
@@ -1097,7 +1071,8 @@ impl ModelCache {
             return ready;
         }
         let lamp = entry.resource_id.is_some_and(|id| assets.resources.get(id).meta.lamp.is_some());
-        if entry.is_portal || lamp {
+        let storage = entry.resource_id.is_some_and(|id| assets.resources.get(id).meta.storage.is_some());
+        if entry.is_portal || lamp || storage {
             let mesh = fixture::preview_mesh(assets, entry)
                 .map(|mut data| {
                     //材质值 0 和 1 已用于普通表面，超过 1 的部分记录玻璃自发光强度。

@@ -2,6 +2,7 @@ use sh_assets::i18n::ExpectText as _;
 pub(crate) mod scenery;
 pub(crate) mod ore;
 mod landmark_color;
+mod layers;
 mod map_hooks;
 mod vanilla_gen;
 mod cavern;
@@ -13,11 +14,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use glam::{IVec2, IVec3, Vec3};
+use ironvoxel::{Chunk, ChunkGrid, World};
+pub use ironvoxel::{CHUNK_SIZE, CHUNK_VOLUME, VoxelRayHit};
 use rayon::prelude::*;
 use sh_assets::palette::BiomePalette;
 
-pub const CHUNK_SIZE: usize = 16;
-pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
 //默认选址图为十二乘八块，落地区默认五乘五块。
 pub const MAP_TILE: usize = 256;
 pub const MAX_MAP_TILES: usize = 9;
@@ -189,141 +190,72 @@ impl VoxelMaterial {
     }
 }
 
-// 压缩体素分块存储（全空与地下纯岩块仅占 2 字节，大幅降低 1280×1280 地图内存占用）
-enum ChunkVoxels {
-    Empty,
-    Uniform(VoxelMaterial),
-    Dense(Box<[VoxelMaterial; CHUNK_VOLUME]>),
-}
-
-// 压缩导航位图分块存储
-enum ChunkNav {
-    Empty,
-    Uniform(u8),
-    Dense(Box<[u8; CHUNK_VOLUME]>),
-}
-
-// 16x16x16 地形体素分块（内嵌扁平导航位图与拓扑脏标记）
+//游戏区块保存材质、导航标记及与玩法有关的占地和可见性数据。
 pub struct VoxelChunk {
     pub coord: IVec3,
-    voxels: ChunkVoxels,
+    voxels: Chunk<VoxelMaterial>,
     landmark_colors: Option<Box<[Option<[u8; 3]>; CHUNK_VOLUME]>>,
-    nav_flags: ChunkNav,
+    nav_flags: Chunk<u8>,
     //每层可能挡住视线的格数，空层可跳过逐格射线检测。
     sight_cells: [u16; CHUNK_SIZE],
     //复用拓扑的只读分区表，不为无站位的分块分配体素数组。
     stands: Option<Arc<[u16]>>,
     solid_count: u16,
-    dirty: bool,
     pub nav_dirty: bool,
 }
 
 impl VoxelChunk {
+    //空区块按需分配材质与导航数组。
     fn new(coord: IVec3) -> Self {
         Self {
             coord,
-            voxels: ChunkVoxels::Empty,
+            voxels: Chunk::Uniform(VoxelMaterial::Air),
             landmark_colors: None,
-            nav_flags: ChunkNav::Empty,
+            nav_flags: Chunk::Uniform(0),
             sight_cells: [0; CHUNK_SIZE],
             stands: None,
             solid_count: 0,
-            dirty: true,
             nav_dirty: true,
         }
     }
 
+    //体素、导航和地标颜色共用同一局部索引。
     #[inline]
-    pub fn idx(x: usize, y: usize, z: usize) -> usize {
-        x + z * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE
+    pub const fn idx(x: usize, y: usize, z: usize) -> usize {
+        ironvoxel::cell_index(x, y, z)
     }
 
+    //全空区块可直接跳过几何生成。
     #[inline]
     pub fn is_empty(&self) -> bool {
-        matches!(self.voxels, ChunkVoxels::Empty)
+        matches!(self.voxels, Chunk::Uniform(VoxelMaterial::Air))
     }
 
-    // 批量拷贝分块内某一行 16 格体素材质（用于高速贪婪网格构建）
+    //渲染器只读材质，写入仍由区块统一同步导航和地标颜色。
     #[inline]
-    pub fn fill_row(&self, y: usize, z: usize, dst: &mut [VoxelMaterial]) {
-        match &self.voxels {
-            ChunkVoxels::Empty => dst.fill(VoxelMaterial::Air),
-            ChunkVoxels::Uniform(mat) => dst.fill(*mat),
-            ChunkVoxels::Dense(buf) => {
-                let start = (y * CHUNK_SIZE + z) * CHUNK_SIZE;
-                dst.copy_from_slice(&buf[start..start + CHUNK_SIZE]);
-            }
-        }
+    pub fn materials(&self) -> &Chunk<VoxelMaterial> {
+        &self.voxels
     }
 
-    // 压缩均匀分块（将全部材质/导航位相同的 4KB 数组折叠为 2 字节 Uniform）
+    //地形生成结束后，分别压缩材质和导航标记。
     pub fn compact(&mut self) {
-        if let ChunkVoxels::Dense(buf) = &self.voxels {
-            let first = buf[0];
-            if buf.iter().all(|&m| m == first) {
-                self.voxels = if first.is_air() {
-                    ChunkVoxels::Empty
-                } else {
-                    ChunkVoxels::Uniform(first)
-                };
-            }
-        }
-        if let ChunkNav::Dense(buf) = &self.nav_flags {
-            let first = buf[0];
-            if buf.iter().all(|&f| f == first) {
-                self.nav_flags = if first == 0 {
-                    ChunkNav::Empty
-                } else {
-                    ChunkNav::Uniform(first)
-                };
-            }
-        }
+        self.voxels.pack_rows();
+        self.nav_flags.compact();
     }
 
+    //读取当前区块内的地形材质。
     #[inline]
     pub fn get_local(&self, x: usize, y: usize, z: usize) -> VoxelMaterial {
-        match &self.voxels {
-            ChunkVoxels::Empty => VoxelMaterial::Air,
-            ChunkVoxels::Uniform(mat) => *mat,
-            ChunkVoxels::Dense(buf) => buf[Self::idx(x, y, z)],
-        }
+        self.voxels.get(x, y, z)
     }
 
-    fn ensure_dense_voxels(&mut self) -> &mut [VoxelMaterial; CHUNK_VOLUME] {
-        let fill = match self.voxels {
-            ChunkVoxels::Dense(ref mut buf) => return buf,
-            ChunkVoxels::Empty => VoxelMaterial::Air,
-            ChunkVoxels::Uniform(mat) => mat,
-        };
-        self.voxels = ChunkVoxels::Dense(Box::new([fill; CHUNK_VOLUME]));
-        match &mut self.voxels {
-            ChunkVoxels::Dense(buf) => buf,
-            _ => unreachable!(),
-        }
-    }
-
-    fn ensure_dense_nav(&mut self) -> &mut [u8; CHUNK_VOLUME] {
-        let fill = match self.nav_flags {
-            ChunkNav::Dense(ref mut buf) => return buf,
-            ChunkNav::Empty => 0,
-            ChunkNav::Uniform(flag) => flag,
-        };
-        self.nav_flags = ChunkNav::Dense(Box::new([fill; CHUNK_VOLUME]));
-        match &mut self.nav_flags {
-            ChunkNav::Dense(buf) => buf,
-            _ => unreachable!(),
-        }
-    }
-
+    //材质变化时清除地标覆盖色，并同步导航和实心格计数。
     #[inline]
     pub fn set_local(&mut self, x: usize, y: usize, z: usize, mat: VoxelMaterial) {
         let i = Self::idx(x, y, z);
-        let old = self.get_local(x, y, z);
-        if mat == old {
-            return;
-        }
+        let old = self.voxels.replace(i, mat);
+        if mat == old { return; }
         if let Some(colors) = &mut self.landmark_colors { colors[i] = None; }
-        self.ensure_dense_voxels()[i] = mat;
         if old.is_solid() != mat.is_solid() {
             let flags = self.nav_local(x, y, z);
             if mat.is_solid() {
@@ -343,22 +275,19 @@ impl VoxelChunk {
 
     //水面、梯子和后加的结构也可能提供站位。
     pub(crate) fn untouched_air(&self) -> bool {
-        matches!(self.voxels, ChunkVoxels::Empty) && matches!(self.nav_flags, ChunkNav::Empty)
+        self.is_empty() && matches!(self.nav_flags, Chunk::Uniform(0))
     }
 
+    //读取当前区块内的导航标记。
     #[inline]
     pub fn nav_local(&self, x: usize, y: usize, z: usize) -> u8 {
-        match &self.nav_flags {
-            ChunkNav::Empty => 0,
-            ChunkNav::Uniform(flag) => *flag,
-            ChunkNav::Dense(buf) => buf[Self::idx(x, y, z)],
-        }
+        self.nav_flags.get(x, y, z)
     }
 
     //同格的地形、建筑和实体只计一次，最后一个障碍移除后释放该格。
     #[inline]
     fn set_nav_local(&mut self, lidx: usize, val: u8) {
-        let old = std::mem::replace(&mut self.ensure_dense_nav()[lidx], val);
+        let old = self.nav_flags.replace(lidx, val);
         let occupied = val & SIGHT_CANDIDATES != 0;
         if (old & SIGHT_CANDIDATES != 0) != occupied {
             let n = &mut self.sight_cells[lidx / (CHUNK_SIZE * CHUNK_SIZE)];
@@ -369,15 +298,12 @@ impl VoxelChunk {
     //读档清除动态占地时同步重建各层的遮挡计数。
     fn mask_nav_flags(&mut self, keep_mask: u8) {
         match &mut self.nav_flags {
-            ChunkNav::Empty => {}
-            ChunkNav::Uniform(flag) => {
+            Chunk::Packed(_) => unreachable!("导航标记始终使用直接寻址"),
+            Chunk::Uniform(flag) => {
                 *flag &= keep_mask;
                 self.sight_cells.fill(if *flag & SIGHT_CANDIDATES != 0 { (CHUNK_SIZE * CHUNK_SIZE) as u16 } else { 0 });
-                if *flag == 0 {
-                    self.nav_flags = ChunkNav::Empty;
-                }
             }
-            ChunkNav::Dense(buf) => {
+            Chunk::Dense(buf) => {
                 for (layer, n) in buf.chunks_exact_mut(CHUNK_SIZE * CHUNK_SIZE).zip(&mut self.sight_cells) {
                     *n = 0;
                     for f in layer {
@@ -388,14 +314,6 @@ impl VoxelChunk {
             }
         }
     }
-}
-
-// 射线与体素世界的精确碰撞结果
-#[derive(Debug, Clone, Copy)]
-pub struct VoxelRayHit {
-    pub cell: IVec3,
-    pub normal: IVec3,
-    pub distance: f32,
 }
 
 //实体可以重叠。墓室和石墙同时遮挡视线，普通家具及采集物只占据通行格。
@@ -416,18 +334,15 @@ pub(crate) enum RockLayers {
 
 //分块地形、实体占地和导航标记共用同一格坐标。
 pub struct VoxelWorld {
+    layers: Option<Arc<layers::Layers>>,
     pub(crate) rock_layers: RockLayers,
-    pub chunks_x: usize,
-    pub chunks_y: usize,
-    pub chunks_z: usize,
     pub water_level: i32,
     //由本次建图选出的海拱及风道，坐标相对于玩家选择的落地区。
     pub sea_gates: Vec<IVec2>,
     pub updrafts: Vec<IVec2>,
     //自然顶岩从这一层开始，露天地图取世界上界。
     pub ceiling_y: i32,
-    chunks: Vec<VoxelChunk>,
-    dirty_chunks: Vec<usize>,
+    chunks: World<VoxelChunk>,
     //同一列记录自然地形和包含已砌屋顶的最高实心格，保持每列四字节。
     surface_cache: Vec<[u16; 2]>,
     skyline_dirty: std::ops::Range<usize>,
@@ -570,15 +485,9 @@ impl VoxelWorld {
             })
             .collect();
 
-        let total_chunks = chunks_x * chunks_y * chunks_z;
-        let chunks: Vec<VoxelChunk> = (0..total_chunks)
-            .into_par_iter()
-            .map(|idx| {
-                let cy = idx / (chunks_x * chunks_z);
-                let rem = idx % (chunks_x * chunks_z);
-                let cz = rem / chunks_x;
-                let cx = rem % chunks_x;
-
+        let grid = ChunkGrid { x: chunks_x, y: chunks_y, z: chunks_z };
+        let chunks = World::generate(grid,
+            |[cx, cy, cz]| {
                 let mut chunk = VoxelChunk::new(IVec3::new(cx as i32, cy as i32, cz as i32));
                 let base_x = cx * CHUNK_SIZE;
                 let base_y = (cy * CHUNK_SIZE) as i32;
@@ -695,20 +604,16 @@ impl VoxelWorld {
                 }
                 chunk.compact();
                 chunk
-            })
-            .collect();
+            });
 
         Self {
+            layers: None,
             rock_layers: bp.rock_layers,
-            chunks_x,
-            chunks_y,
-            chunks_z,
             water_level,
             sea_gates,
             updrafts,
             ceiling_y,
             chunks,
-            dirty_chunks: (0..total_chunks).collect(),
             surface_cache: solid_heights.into_iter().map(|h| [h as u16; 2]).collect(),
             skyline_dirty: 0..cell_count,
             interior_cells: HashSet::new(),
@@ -729,7 +634,7 @@ impl VoxelWorld {
         }
     }
 
-    // 生成供 500 人压力测试使用的超大规模超平坦草原世界（全场可通行可建造，带柔和棋盘格草坪边界）
+    //生成供居民压力测试使用的超平坦草原。
     pub fn generate_superflat(chunks_x: usize, chunks_y: usize, chunks_z: usize) -> Self {
         let size_x = chunks_x * CHUNK_SIZE;
         let size_y = (chunks_y * CHUNK_SIZE) as i32;
@@ -740,14 +645,9 @@ impl VoxelWorld {
         let cx = (size_x / 2) as i32;
         let cz = (size_z / 2) as i32;
 
-        let total_chunks = chunks_x * chunks_y * chunks_z;
-        let chunks: Vec<VoxelChunk> = (0..total_chunks)
-            .into_par_iter()
-            .map(|cidx| {
-                let cy = cidx / (chunks_x * chunks_z);
-                let rem = cidx % (chunks_x * chunks_z);
-                let cz_c = rem / chunks_x;
-                let cx_c = rem % chunks_x;
+        let grid = ChunkGrid { x: chunks_x, y: chunks_y, z: chunks_z };
+        let chunks = World::generate(grid,
+            |[cx_c, cy, cz_c]| {
                 let mut chunk = VoxelChunk::new(IVec3::new(cx_c as i32, cy as i32, cz_c as i32));
                 let wy_base = (cy * CHUNK_SIZE) as i32;
                 if wy_base > surface_h {
@@ -788,19 +688,15 @@ impl VoxelWorld {
                 }
                 chunk.compact();
                 chunk
-            })
-            .collect();
+            });
 
         Self {
-            chunks_x,
-            chunks_y,
-            chunks_z,
             water_level,
             sea_gates: Vec::new(),
             updrafts: Vec::new(),
             ceiling_y: (chunks_y * CHUNK_SIZE) as i32,
             chunks,
-            dirty_chunks: (0..total_chunks).collect(),
+            layers: None,
             rock_layers: RockLayers::default(),
             surface_cache: heights,
             skyline_dirty: 0..size_x * size_z,
@@ -822,97 +718,101 @@ impl VoxelWorld {
         }
     }
 
+    //建图、导航和渲染使用同一份区块布局。
+    #[inline]
+    pub fn grid(&self) -> ChunkGrid {
+        self.chunks.grid()
+    }
+
+    //地图东西方向的格数。
     #[inline]
     pub fn size_x(&self) -> i32 {
-        (self.chunks_x * CHUNK_SIZE) as i32
+        self.grid().size().x
     }
 
+    //地图垂直方向的格数。
     #[inline]
     pub fn size_y(&self) -> i32 {
-        (self.chunks_y * CHUNK_SIZE) as i32
+        self.grid().size().y
     }
 
+    //地图南北方向的格数。
     #[inline]
     pub fn size_z(&self) -> i32 {
-        (self.chunks_z * CHUNK_SIZE) as i32
+        self.grid().size().z
     }
 
+    //检查世界格是否在地图内。
     #[inline]
     pub fn in_bounds(&self, x: i32, y: i32, z: i32) -> bool {
-        x >= 0 && y >= 0 && z >= 0 && x < self.size_x() && y < self.size_y() && z < self.size_z()
+        self.grid().contains(IVec3::new(x, y, z))
     }
 
-    #[inline]
-    fn chunk_index(&self, cx: usize, cy: usize, cz: usize) -> usize {
-        cx + cz * self.chunks_x + cy * self.chunks_x * self.chunks_z
-    }
-
+    //六面都被实体包围时无需绘制区块，地图底部视作封闭。
     pub fn buried_chunk(&self, chunk: &VoxelChunk) -> bool {
         if !chunk.fully_solid() { return false; }
         [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z].into_iter().all(|d| {
             let p = chunk.coord + d;
-            p.y < 0 || (p.min_element() >= 0 && p.x < self.chunks_x as i32 && p.z < self.chunks_z as i32 && p.y < self.chunks_y as i32
-                && self.chunks[self.chunk_index(p.x as usize,p.y as usize,p.z as usize)].fully_solid())
+            p.y < 0 || self.grid().checked_index(p).is_some_and(|i| self.chunks[i].fully_solid())
         })
     }
 
+    //提供只读地图让渲染器按区域管理常驻网格。
+    pub fn map(&self) -> &World<VoxelChunk> { &self.chunks }
+
     //返回分块视图供绘制与导航复用。
     pub fn chunks(&self) -> &[VoxelChunk] {
-        &self.chunks
+        self.chunks.chunks()
+    }
+
+    //离开主视图和阴影范围后收拢曾被开挖或水流展开的材质，导航仍按原频率维护。
+    pub fn pack_materials(&mut self, indices: impl Iterator<Item = usize>) {
+        for i in indices { self.chunks[i].voxels.pack_rows(); }
+    }
+
+    //块结构、材质、导航标记与地标颜色的实际分配量，不重复统计共享的拓扑表。
+    pub fn chunk_bytes(&self) -> usize {
+        std::mem::size_of_val(self.chunks()) + self.chunks().iter().map(|chunk| {
+            chunk.voxels.heap_bytes() + chunk.nav_flags.heap_bytes()
+                + chunk.landmark_colors.as_deref().map_or(0, std::mem::size_of_val)
+        }).sum::<usize>()
     }
 
     //只交给渲染器实际变化的分块，跨层开挖时无需扫描两者之间的整片地图。
     pub fn dirty_chunks(&self) -> &[usize] {
-        &self.dirty_chunks
+        self.chunks.dirty()
+    }
+
+    //独立服务端没有网格上传阶段，分批回收编辑后展开的材质与导航数组。
+    pub fn finish_server_step(&mut self) {
+        self.chunks.consume_dirty(32, VoxelChunk::compact);
     }
 
     //清除本次已上传的分块标记。
     pub fn finish_chunk_sync(&mut self) {
-        for idx in self.dirty_chunks.drain(..) {
-            self.chunks[idx].dirty = false;
-        }
-    }
-
-    //同一帧内多次编辑或相邻格共用接缝时只入队一次。
-    fn mark_chunk_dirty(&mut self, idx: usize) {
-        if !self.chunks[idx].dirty {
-            self.chunks[idx].dirty = true;
-            self.dirty_chunks.push(idx);
-        }
+        self.chunks.finish_sync();
     }
 
     //地形剖面改变时请求一个分块重建显示网格。
     pub fn invalidate_chunk_mesh(&mut self, coord: IVec3) {
-        if coord.min_element() >= 0 && (coord.x as usize) < self.chunks_x
-            && (coord.y as usize) < self.chunks_y && (coord.z as usize) < self.chunks_z
-        {
-            let index = self.chunk_index(coord.x as usize, coord.y as usize, coord.z as usize);
-            self.mark_chunk_dirty(index);
+        if let Some(index) = self.grid().checked_index(coord) {
+            self.chunks.invalidate(index);
         }
     }
 
     //换季或重新载入世界时重建全部地形网格。
     pub fn mark_all_dirty(&mut self) {
         self.skyline_dirty = 0..self.surface_cache.len();
-        self.dirty_chunks.clear();
-        self.dirty_chunks.extend(0..self.chunks.len());
-        for chunk in &mut self.chunks {
-            chunk.dirty = true;
-        }
+        self.chunks.invalidate_all();
     }
 
+    //材质采样把地图外的格子当作空气。
     #[inline]
     pub fn get(&self, x: i32, y: i32, z: i32) -> VoxelMaterial {
-        if !self.in_bounds(x, y, z) {
+        let Some((i, [lx, ly, lz])) = self.grid().locate(IVec3::new(x, y, z)) else {
             return VoxelMaterial::Air;
-        }
-        let cx = (x as usize) / CHUNK_SIZE;
-        let cy = (y as usize) / CHUNK_SIZE;
-        let cz = (z as usize) / CHUNK_SIZE;
-        let lx = (x as usize) % CHUNK_SIZE;
-        let ly = (y as usize) % CHUNK_SIZE;
-        let lz = (z as usize) % CHUNK_SIZE;
-        self.chunks[self.chunk_index(cx, cy, cz)].get_local(lx, ly, lz)
+        };
+        self.chunks[i].get_local(lx, ly, lz)
     }
 
     //查询开挖出的地下空间及其变更序号，供地下视图读取。
@@ -922,29 +822,22 @@ impl VoxelWorld {
 
     //修改体素并同步维护地表、地下空间与相邻分块。
     pub fn set_voxel(&mut self, pos: IVec3, mat: VoxelMaterial) -> bool {
-        if !self.in_bounds(pos.x, pos.y, pos.z) || pos.y == 0 || pos.y >= self.ceiling_y {
-            return false;
-        }
-        let previous = self.get(pos.x, pos.y, pos.z);
+        if pos.y <= 0 || pos.y >= self.ceiling_y { return false; }
+        let grid = self.grid();
+        let Some((idx, [lx, ly, lz])) = grid.locate(pos) else { return false; };
+        let previous = self.chunks[idx].get_local(lx, ly, lz);
         if previous == mat {
             return false;
         }
 
-        let cx = (pos.x as usize) / CHUNK_SIZE;
-        let cy = (pos.y as usize) / CHUNK_SIZE;
-        let cz = (pos.z as usize) / CHUNK_SIZE;
-        let lx = (pos.x as usize) % CHUNK_SIZE;
-        let ly = (pos.y as usize) % CHUNK_SIZE;
-        let lz = (pos.z as usize) % CHUNK_SIZE;
-
-        let idx = self.chunk_index(cx, cy, cz);
         self.chunks[idx].set_local(lx, ly, lz, mat);
 
-        self.mark_chunk_dirty(idx);
-        //草皮换泥土等同类非水换材只影响本块的表面颜色；深浅水切换会改变可站立/游泳属性，必须刷新导航
+        //草皮换泥土只影响本块颜色，深浅水切换还要刷新通行与相邻水面。
         if previous.is_solid() == mat.is_solid() && !previous.is_water() && !mat.is_water() {
+            self.chunks.invalidate(idx);
             return true;
         }
+        grid.mesh_chunks(pos, |i| self.chunks.invalidate(i));
         let column = pos.x as usize + pos.z as usize * self.size_x() as usize;
         let old_surface = i32::from(self.surface_cache[column][0]);
         let new_surface = if mat.is_solid() {
@@ -974,14 +867,6 @@ impl VoxelWorld {
         //水面升降会改变通行，但只有固体增减会改变整列遮蔽。
         if previous.is_solid() != mat.is_solid() { self.refresh_shelter_column(pos.x, pos.z); }
         self.mark_nav_dirty_around(pos);
-
-        let (cx_n, cy_n, cz_n) = (self.chunks_x, self.chunks_y, self.chunks_z);
-        if lx == 0 && cx > 0 { self.mark_chunk_dirty(idx - 1); }
-        if lx == CHUNK_SIZE - 1 && cx + 1 < cx_n { self.mark_chunk_dirty(idx + 1); }
-        if ly == 0 && cy > 0 { self.mark_chunk_dirty(idx - cx_n * cz_n); }
-        if ly == CHUNK_SIZE - 1 && cy + 1 < cy_n { self.mark_chunk_dirty(idx + cx_n * cz_n); }
-        if lz == 0 && cz > 0 { self.mark_chunk_dirty(idx - cx_n); }
-        if lz == CHUNK_SIZE - 1 && cz + 1 < cz_n { self.mark_chunk_dirty(idx + cx_n); }
         true
     }
 
@@ -1086,10 +971,10 @@ impl VoxelWorld {
         self.hostile_barriers.clear();
         self.road_cells = 0;
         self.nav_changes.clear();
-        self.nav_changes.extend(0..self.chunks.len());
+        self.nav_changes.extend(0..self.chunks.grid().chunk_count());
         self.interior_cells.clear();
         self.interior_revision = self.interior_revision.wrapping_add(1);
-        for chunk in &mut self.chunks {
+        for chunk in self.chunks.chunks_mut() {
             chunk.mask_nav_flags(NAV_TERRAIN_SOLID | NAV_SHELTERED);
             chunk.nav_dirty = true;
         }
@@ -1104,7 +989,7 @@ impl VoxelWorld {
         let b = hi.clamp(IVec2::ZERO, end) / CHUNK_SIZE as i32;
         let mut latest = 0;
         for z in a.y..=b.y {
-            let row = z as usize * self.chunks_x;
+            let row = z as usize * self.grid().x;
             for x in a.x..=b.x {
                 latest = latest.max(self.nav_columns[row + x as usize]);
             }
@@ -1115,30 +1000,16 @@ impl VoxelWorld {
     //读取导航标记，越界按实心地形处理。
     #[inline]
     pub fn nav_flags(&self, x: i32, y: i32, z: i32) -> u8 {
-        if !self.in_bounds(x, y, z) {
+        let Some((i, [lx, ly, lz])) = self.grid().locate(IVec3::new(x, y, z)) else {
             return NAV_TERRAIN_SOLID;
-        }
-        let cx = (x as usize) / CHUNK_SIZE;
-        let cy = (y as usize) / CHUNK_SIZE;
-        let cz = (z as usize) / CHUNK_SIZE;
-        let lx = (x as usize) % CHUNK_SIZE;
-        let ly = (y as usize) % CHUNK_SIZE;
-        let lz = (z as usize) % CHUNK_SIZE;
-        self.chunks[self.chunk_index(cx, cy, cz)].nav_local(lx, ly, lz)
+        };
+        self.chunks[i].nav_local(lx, ly, lz)
     }
 
+    //标记变化时同步道路计数和受影响的导航区块。
     #[inline]
     fn set_nav_flag(&mut self, cell: IVec3, bit: u8, enable: bool) {
-        if !self.in_bounds(cell.x, cell.y, cell.z) {
-            return;
-        }
-        let cx = (cell.x as usize) / CHUNK_SIZE;
-        let cy = (cell.y as usize) / CHUNK_SIZE;
-        let cz = (cell.z as usize) / CHUNK_SIZE;
-        let lx = (cell.x as usize) % CHUNK_SIZE;
-        let ly = (cell.y as usize) % CHUNK_SIZE;
-        let lz = (cell.z as usize) % CHUNK_SIZE;
-        let cidx = self.chunk_index(cx, cy, cz);
+        let Some((cidx, [lx, ly, lz])) = self.grid().locate(cell) else { return; };
         let lidx = VoxelChunk::idx(lx, ly, lz);
         let prev = self.chunks[cidx].nav_local(lx, ly, lz);
         let next = if enable { prev | bit } else { prev & !bit };
@@ -1159,16 +1030,17 @@ impl VoxelWorld {
         let z = cell.z as usize / CHUNK_SIZE;
         //一格变动会影响本列下方两格的净空和上方一格的支撑。
         let first = (cell.y - 2).max(0) as usize / CHUNK_SIZE;
-        let last = ((cell.y + 1) as usize / CHUNK_SIZE).min(self.chunks_y - 1);
+        let last = ((cell.y + 1) as usize / CHUNK_SIZE).min(self.grid().y - 1);
         for y in first..=last {
-            let i = self.chunk_index(x, y, z);
+            let i = self.grid().index(x, y, z);
             if !self.chunks[i].nav_dirty {
                 self.chunks[i].nav_dirty = true;
                 self.nav_changes.push(i);
             }
         }
         self.nav_revision = self.nav_revision.wrapping_add(1);
-        self.nav_columns[z * self.chunks_x + x] = self.nav_revision;
+        let column = z * self.grid().x + x;
+        self.nav_columns[column] = self.nav_revision;
     }
 
     //从可用空间顶部向下刷新，跳过封顶基岩，以免施工把整列洞穴误标成房间。
@@ -1182,25 +1054,14 @@ impl VoxelWorld {
         let lz = (z as usize) % CHUNK_SIZE;
         let mut top = None;
         for cy in (0..self.ceiling_y as usize / CHUNK_SIZE).rev() {
-            let cidx = self.chunk_index(cx, cy, cz);
-            match &self.chunks[cidx].nav_flags {
-                ChunkNav::Empty => {
-                    if top.is_none() {
-                        continue;
-                    }
+            let cidx = self.grid().index(cx, cy, cz);
+            if let Chunk::Uniform(flags) = self.chunks[cidx].nav_flags {
+                if flags & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID) != 0 {
+                    top.get_or_insert(((cy + 1) * CHUNK_SIZE - 1) as u16);
+                    if flags & NAV_SHELTERED == 0 { continue; }
+                } else if (flags & NAV_SHELTERED != 0) == top.is_some() {
+                    continue;
                 }
-                ChunkNav::Uniform(v) => {
-                    let is_solid = (*v & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID)) != 0;
-                    if is_solid {
-                        top.get_or_insert(((cy + 1) * CHUNK_SIZE - 1) as u16);
-                        if (*v & NAV_SHELTERED) == 0 {
-                            continue;
-                        }
-                    } else if ((*v & NAV_SHELTERED) != 0) == top.is_some() {
-                        continue;
-                    }
-                }
-                ChunkNav::Dense(_) => {}
             }
             for ly in (0..CHUNK_SIZE).rev() {
                 let f = self.chunks[cidx].nav_local(lx, ly, lz);
@@ -1232,7 +1093,7 @@ impl VoxelWorld {
         let mut indices = std::mem::take(&mut self.nav_changes);
         if first {
             indices.clear();
-            indices.extend(0..self.chunks.len());
+            indices.extend(0..self.chunks.grid().chunk_count());
         }
         indices
     }
@@ -1420,13 +1281,12 @@ impl VoxelWorld {
     //居民可涉浅水或在深水表层游泳，站板、梯子和门洞允许两格净空。
     #[inline]
     pub fn is_walkable(&self, x: i32, y: i32, z: i32) -> bool {
-        if !self.in_bounds(x, y, z) { return false; }
-        let chunk = &self.chunks[self.chunk_index(x as usize / CHUNK_SIZE, y as usize / CHUNK_SIZE, z as usize / CHUNK_SIZE)];
+        let Some((i, [lx, ly, lz])) = self.grid().locate(IVec3::new(x, y, z)) else { return false; };
+        let chunk = &self.chunks[i];
         if chunk.nav_dirty {
             return self.walkable_with_support(x, y, z, NAV_SCAFFOLD, NAV_LADDER);
         }
-        chunk.stands.as_ref().is_some_and(|cells|
-            cells[VoxelChunk::idx(x as usize % CHUNK_SIZE, y as usize % CHUNK_SIZE, z as usize % CHUNK_SIZE)] != 0)
+        chunk.stands.as_ref().is_some_and(|cells| cells[VoxelChunk::idx(lx, ly, lz)] != 0)
     }
 
     //先查连通分块的站位结果，只有可走格才查询道路和水深。
@@ -1505,7 +1365,7 @@ impl VoxelWorld {
         let z1 = a.z.max(b.z) as usize / CHUNK_SIZE;
         for z in z0..=z1 {
             for x in x0..=x1 {
-                if self.chunks[self.chunk_index(x, y, z)].sight_cells[layer] != 0 { return false; }
+                if self.chunks[self.grid().index(x, y, z)].sight_cells[layer] != 0 { return false; }
             }
         }
         true
@@ -1563,65 +1423,9 @@ impl VoxelWorld {
         })
     }
 
-    //按射线穿过网格的顺序逐格判断，让施工、拾取与第一人称互动共用相同的边界。
-    pub fn trace_cells(origin: Vec3, dir: Vec3, max_dist: f32,
-                       mut hit: impl FnMut(IVec3) -> bool) -> Option<VoxelRayHit> {
-        let dir = dir.normalize_or_zero();
-        if dir.length_squared() < 1e-6 {
-            return None;
-        }
-
-        let mut cell = IVec3::new(
-            origin.x.floor() as i32,
-            origin.y.floor() as i32,
-            origin.z.floor() as i32,
-        );
-        let step = IVec3::new(
-            if dir.x >= 0.0 { 1 } else { -1 },
-            if dir.y >= 0.0 { 1 } else { -1 },
-            if dir.z >= 0.0 { 1 } else { -1 },
-        );
-
-        let inv = Vec3::new(
-            if dir.x.abs() > 1e-7 { 1.0 / dir.x } else { f32::INFINITY },
-            if dir.y.abs() > 1e-7 { 1.0 / dir.y } else { f32::INFINITY },
-            if dir.z.abs() > 1e-7 { 1.0 / dir.z } else { f32::INFINITY },
-        );
-        let t_delta = Vec3::new(inv.x.abs(), inv.y.abs(), inv.z.abs());
-
-        let next_boundary = |o: f32, c: i32, s: i32| -> f32 {
-            if s > 0 { (c + 1) as f32 - o } else { o - c as f32 }
-        };
-        let mut t_max = Vec3::new(
-            next_boundary(origin.x, cell.x, step.x) * t_delta.x,
-            next_boundary(origin.y, cell.y, step.y) * t_delta.y,
-            next_boundary(origin.z, cell.z, step.z) * t_delta.z,
-        );
-
-        let mut normal = IVec3::ZERO;
-        let mut dist = 0.0;
-        while dist <= max_dist {
-            if hit(cell) {
-                return Some(VoxelRayHit { cell, normal, distance: dist });
-            }
-            if t_max.x < t_max.y && t_max.x < t_max.z {
-                dist = t_max.x;
-                t_max.x += t_delta.x;
-                cell.x += step.x;
-                normal = IVec3::new(-step.x, 0, 0);
-            } else if t_max.y < t_max.z {
-                dist = t_max.y;
-                t_max.y += t_delta.y;
-                cell.y += step.y;
-                normal = IVec3::new(0, -step.y, 0);
-            } else {
-                dist = t_max.z;
-                t_max.z += t_delta.z;
-                cell.z += step.z;
-                normal = IVec3::new(0, 0, -step.z);
-            }
-        }
-        None
+    //施工、拾取和第一人称交互共用引擎的逐格射线检测。
+    pub fn trace_cells(origin: Vec3, dir: Vec3, max_dist: f32, hit: impl FnMut(IVec3) -> bool) -> Option<VoxelRayHit> {
+        ironvoxel::trace_cells(origin, dir, max_dist, hit)
     }
 }
 

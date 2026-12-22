@@ -94,7 +94,7 @@ pub(crate) fn protected(c: &mut Citizen, catalog: Option<&Catalog>) {
 }
 
 //共情比较的是本城居民心情分档的中位数。
-pub(super) fn empathy(citizens: &mut [Citizen], resources: &sh_assets::defs::ResourceCatalog, catalog: Option<&Catalog>) {
+pub(super) fn empathy(citizens: &mut ironvoxel::ecs::Dense<Citizen>, resources: &sh_assets::defs::ResourceCatalog, catalog: Option<&Catalog>) {
     if !citizens.iter().any(|c| c.has_trait_uri("stonehearth:traits:empathetic")) { return; }
     let mut towns = std::collections::BTreeMap::<u8, Vec<u8>>::new();
     for c in citizens.iter() {

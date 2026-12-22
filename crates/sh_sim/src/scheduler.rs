@@ -988,29 +988,46 @@ pub fn step_citizens_and_jobs(
                 }
                 Work::Field => {
                     //先收成熟作物和枯株，再清障和整地。清障仍按距离选择，不占用不可达工位。
-                    let offer = farm_jobs.offer(world, c_idx, !caps.farm, &mut harvest_demand);
-                    if farm_clear && !matches!(offer, Some((_, FarmWorkKind::Harvest, _))) {
-                        let choices = harvest_choices.entry(c_owner)
-                            .or_insert_with(|| crate::harvest::HarvestChoices::collect(world, c_owner, &harvest_candidates));
-                        if let Some((idx, goals, _)) = pick_harvest_node(world, start, c_pos, caps, true, choices) {
-                            let node = &world.harvest_nodes[idx];
-                            let node_id = node.id;
-                            harvest_demand.entry(c_owner).or_default().reserve_node(world, &world.citizens[c_idx], node);
-                            world.harvest_nodes[idx].reserved_by = Some(cid);
-                            pending.push(PendingAssignment::Harvest { citizen_idx: c_idx, node_id, start, goals });
-                            continue 'worker;
+                    let mut offer = farm_jobs.offer(world, c_idx, !caps.farm, &mut harvest_demand);
+                    use ironvoxel::ai::{Behavior::*, Status};
+                    #[derive(Clone, Copy)]
+                    enum Field { Ready, Blocked, Clear, Tend, Fertilize }
+                    const PLAN: ironvoxel::ai::Behavior<'static, Field> = Select(&[
+                        Sequence(&[Leaf(Field::Ready), Leaf(Field::Tend)]),
+                        Sequence(&[Leaf(Field::Blocked), Leaf(Field::Clear)]),
+                        Leaf(Field::Tend),
+                        Leaf(Field::Fertilize),
+                    ]);
+                    let result = PLAN.tick(&mut |action| match action {
+                        Field::Ready if matches!(offer, Some((_, FarmWorkKind::Harvest, _))) => Status::Done,
+                        Field::Blocked if farm_clear => Status::Done,
+                        Field::Tend => {
+                            let Some((plot_idx, kind, goals)) = offer.take() else { return Status::Failed };
+                            farm_jobs.reserve(world, plot_idx, c_idx, &mut harvest_demand);
+                            pending.push(PendingAssignment::FarmWork { citizen_idx: c_idx, plot_idx, kind, start, goals });
+                            Status::Done
                         }
-                    }
-                    let Some((plot_idx, kind, goals)) = offer else {
-                        if fertilize && world.dispatch_fertilizer(c_idx, &farm_jobs.fertilizer[owner as usize], pathfind_budget) {
+                        Field::Fertilize if fertilize => {
+                            if !world.dispatch_fertilizer(c_idx, &farm_jobs.fertilizer[owner as usize], pathfind_budget) {
+                                return Status::Failed;
+                            }
                             labor.invalidate_boxes(owner);
-                            continue 'worker;
+                            Status::Done
                         }
-                        continue;
-                    };
-                    farm_jobs.reserve(world, plot_idx, c_idx, &mut harvest_demand);
-                    pending.push(PendingAssignment::FarmWork { citizen_idx: c_idx, plot_idx, kind, start, goals });
-                    true
+                        Field::Clear => {
+                            let choices = harvest_choices.entry(c_owner)
+                                .or_insert_with(|| crate::harvest::HarvestChoices::collect(world, c_owner, &harvest_candidates));
+                            let Some((idx, goals, _)) = pick_harvest_node(world, start, c_pos, caps, true, choices)
+                                else { return Status::Failed };
+                            if !ironvoxel::ai::claim(&mut world.harvest_nodes[idx].reserved_by, cid) { return Status::Failed; }
+                            let node = &world.harvest_nodes[idx];
+                            harvest_demand.entry(c_owner).or_default().reserve_node(world, &world.citizens[c_idx], node);
+                            pending.push(PendingAssignment::Harvest { citizen_idx: c_idx, node_id: node.id, start, goals });
+                            Status::Running
+                        }
+                        _ => Status::Failed,
+                    });
+                    result != Status::Failed
                 }
                 Work::Simple => {
                     //只有前面的工作都未能开工，才按本城缺口计算野外资源评分。
@@ -1484,7 +1501,7 @@ pub(crate) fn interrupt_citizen_task(world: &mut GameWorld, c_idx: usize, backof
         CitizenTask::CollectGear(p) => p.release(world, c_idx),
         CitizenTask::CollectTool(p) => {
             if let crate::work_supplies::Source::Ground(id) = p.source
-                && let Some(item) = world.dropped_items.iter_mut().find(|d| d.id == id && d.reserved_by == Some(cid)) {
+                && let Some(item) = world.dropped_items.by_id_mut(id).filter(|d| d.reserved_by == Some(cid)) {
                 item.reserved_by = None;
             }
             world.rev_world_state = world.rev_world_state.wrapping_add(1);
@@ -1773,7 +1790,7 @@ fn handoff_nearer_pickup(world: &mut GameWorld, available: usize, pending: &mut 
     let old_cid = world.citizens[old].id;
     for source in world.citizens[old].haul_sources() {
         if let HaulSource::Ground(id) = source
-            && let Some(d) = world.dropped_items.iter_mut().find(|d| d.id == id && d.reserved_by == Some(old_cid)) {
+            && let Some(d) = world.dropped_items.by_id_mut(id).filter(|d| d.reserved_by == Some(old_cid)) {
             d.reserved_by = Some(cid);
         } else if let HaulSource::Deployed { id, .. } = source
             && let Some(f) = world.furniture.iter_mut().find(|f| f.id == id && f.reserved_by == Some(old_cid)) {
@@ -1808,9 +1825,7 @@ fn pick_harvest_node(
     let demand = f32::from(world.resources.harvesting.demand_limit);
     let gather = if caps.regular_harvest { rules.harvest } else { rules.farming_harvest };
     let clear = if caps.regular_harvest { rules.harvest } else { rules.clearing };
-    let mut nearest = limit;
-    let mut priority = 0.0;
-    for (idx, score) in candidates.iter() {
+    for (order, idx, score) in candidates.nearby(citizen_pos, limit) {
         let n = &world.harvest_nodes[idx];
         let eligible = if farm_clear { n.clear_permanently } else { caps.can_gather(n.clear_permanently) };
         if n.reserved_by.is_some() || !eligible { continue; }
@@ -1818,26 +1833,20 @@ fn pick_harvest_node(
         let (group, band) = if n.clear_permanently { (clear, rules.clear_item) } else { (gather, rules.harvest_resource) };
         let score = if farm_clear { 0.0 } else { group.priority.score(band.score(f32::from(score) / demand)) };
         let d = n.pos.distance_squared(citizen_pos);
-        if score < priority || d >= limit || (score == priority && d >= nearest)
-            || world.harvest_cooling_down(n.id) {
-            continue;
-        }
-        let goals = collect_adjacent_cells_for_node(&world.terrain, n);
-        if world.topology.any_connected(start, &goals) {
-            priority = score;
-            nearest = d;
-            best = Some((idx, goals, score));
-        }
+        if score < 0.0 || d >= limit { continue; }
+        ironvoxel::ai::Task::offer(&mut best, score, d, order, || {
+            if world.harvest_cooling_down(n.id) { return None; }
+            let goals = collect_adjacent_cells_for_node(&world.terrain, n);
+            world.topology.any_connected(start, &goals).then_some((idx, goals, score))
+        });
     }
-    best
+    best.map(|task| task.payload)
 }
 
 //释放时只清除原预约人持有的地块。
 pub(crate) fn release_plot_lock(plots: &mut [FarmPlotCell], plot_idx: usize, citizen_id: u32) {
-    if let Some(plot) = plots.get_mut(plot_idx)
-        && plot.reserved_by == Some(citizen_id)
-    {
-        plot.reserved_by = None;
+    if let Some(plot) = plots.get_mut(plot_idx) {
+        ironvoxel::ai::release(&mut plot.reserved_by, citizen_id);
     }
 }
 

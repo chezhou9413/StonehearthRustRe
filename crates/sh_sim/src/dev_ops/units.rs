@@ -1,5 +1,5 @@
 use sh_assets::i18n as lang;
-use crate::{Citizen, CitizenRace, CombatEffect, GameWorld, JobId, RosterMember, SimEvent, TraitId};
+use crate::{Citizen, CitizenRace, CombatEffect, GameWorld, JobId, SimEvent, TraitId};
 use crate::combat::MonsterKind;
 
 //指令只保存单位类别和稳定编号，执行前重新定位实体。
@@ -89,7 +89,6 @@ impl GameWorld {
         };
         *value = value.saturating_add_signed(step);
         if attribute == DevAttribute::Body {
-            c.move_speed = RosterMember::move_speed_for_body(c.body);
             self.refresh_citizen_health(i);
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);

@@ -1,0 +1,12 @@
+[package]
+name = "ironvoxel-audio"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+description = "IronVoxel 流式音频、立体声混音和桌面音频输出"
+
+
+[target.'cfg(not(windows))'.dependencies]
+cpal = "0.17.3"
+[dependencies]
+symphonia = { version = "0.5.4", default-features = false, features = ["ogg", "vorbis"] }

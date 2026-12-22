@@ -204,6 +204,14 @@ impl UiState {
         actions.clicked_ui = true;
     }
 
+    //按钮与快捷键从同一个摆放姿态开始搬迁。
+    pub(crate) fn begin_move(&mut self, tool: &mut ToolMode, mode: ToolMode, uri: &str, yaw: f32) {
+        self.activate_tool(tool, mode);
+        self.selected_furniture_uri = Some(uri.to_owned());
+        self.selected_furniture_source = None;
+        self.placement_rot_steps = ((yaw / std::f32::consts::FRAC_PI_2).round() as i32).rem_euclid(4);
+    }
+
     //切换指令时收起上一项的面板，结束它在地图上的操作。
     pub fn activate_tool(&mut self, tool: &mut ToolMode, mode: ToolMode) {
         self.custom_build.expanded_drawer = None;

@@ -265,7 +265,7 @@ impl ParticleSystem {
                     continue;
                 }
             }
-            if !f.is_lamp_lit(is_dark) {
+            if !f.is_lamp_lit(is_dark, &world.terrain) {
                 continue;
             }
             let pos = world.resources.fixture_position(&f.uri, f.pos, f.yaw);

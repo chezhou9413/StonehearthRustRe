@@ -256,8 +256,18 @@ impl GameWorld {
         };
         for x in lo.x..hi.x { add(x, lo.z - 1); add(x, hi.z); }
         for z in lo.z..hi.z { add(lo.x - 1, z); add(hi.x, z); }
+        //箱柜允许从露出的角落交接，手臂两侧都被墙体挡住时不能隔墙取货。
+        if landmark || meta.is_some_and(|m| m.storage.is_some()) {
+            for (x, edge_x) in [(lo.x - 1, lo.x), (hi.x, hi.x - 1)] {
+                for (z, edge_z) in [(lo.z - 1, lo.z), (hi.z, hi.z - 1)] {
+                    if landmark || !self.terrain.is_blocked(edge_x, lo.y + 1, z)
+                        || !self.terrain.is_blocked(x, lo.y + 1, edge_z) {
+                        add(x, z);
+                    }
+                }
+            }
+        }
         if landmark {
-            for x in [lo.x - 1, hi.x] { add(x, lo.z - 1); add(x, hi.z); }
             for x in lo.x - 2..hi.x + 2 { add(x, lo.z - 2); add(x, hi.z + 1); }
             for z in lo.z - 1..hi.z + 1 { add(lo.x - 2, z); add(hi.x + 1, z); }
         }

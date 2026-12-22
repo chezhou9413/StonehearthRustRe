@@ -2,7 +2,7 @@ use glam::IVec3;
 
 use crate::resources::SimEvent;
 use super::{Delivery, ItemSource, PlacementError, PlacementReceipt, PlacementResult};
-use crate::{GameWorld, building::PlacedFurniture, scheduler::adjacent_preferred_cells, storage::CarriedItem};
+use crate::{GameWorld, building::PlacedFurniture, scheduler::adjacent_or_self_cells, storage::CarriedItem};
 
 impl GameWorld {
     //可移动的野生植株必须有可重新栽种的实物，且未被其他工作认领。
@@ -64,7 +64,7 @@ impl GameWorld {
     pub(crate) fn installation_pickup(&self, delivery: Delivery) -> Vec<IVec3> {
         let id = match delivery {
             Delivery::Waiting(source @ ItemSource::Ground(_)) => {
-                return self.delivery_cell(source).map_or_else(Vec::new, |p| adjacent_preferred_cells(&self.terrain, p));
+                return self.delivery_cell(source).map_or_else(Vec::new, |p| adjacent_or_self_cells(&self.terrain, p));
             }
             Delivery::Waiting(ItemSource::Container(id, ..)) => id,
             Delivery::Relocating(id) => {

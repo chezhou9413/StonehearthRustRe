@@ -103,6 +103,11 @@ pub struct CraftOrder {
     pub supply_cell: Option<glam::IVec3>,
 }
 
+impl ironvoxel::maps::Entity for CraftOrder {
+    //持久编号独立于当前行号和所属城镇。
+    fn entity_id(&self) -> u64 { u64::from(self.id) }
+}
+
 impl CraftOrder {
     //实际占用工位的起止时刻，供派工、倒计时和进度展示使用。
     pub fn unattended_period(&self) -> Option<(u64, u64)> {
@@ -170,7 +175,7 @@ impl CraftOrder {
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct WorkshopQueue {
     pub paused_owners: Vec<u8>,
-    pub orders: Vec<CraftOrder>,
+    pub orders: ironvoxel::ecs::Dense<CraftOrder>,
 }
 
 impl WorkshopQueue {
@@ -226,7 +231,7 @@ impl WorkshopQueue {
 
     //按编号移除已经结算的订单。
     pub fn remove(&mut self, order_id: u32) {
-        if let Some(index) = self.orders.iter().position(|o| o.id == order_id) {
+        if let Some(index) = self.orders.index_of(order_id) {
             let owner = self.orders.remove(index).owner;
             self.reconsider(owner);
         }
@@ -234,7 +239,7 @@ impl WorkshopQueue {
 
     //上移或下移只交换本城相邻的两单。
     pub fn move_order(&mut self, owner: u8, order_id: u32, up: bool) {
-        let Some(i) = self.orders.iter().position(|o| o.owner == owner && o.id == order_id && o.parent_id.is_none()) else { return; };
+        let Some(i) = self.orders.index_of(order_id).filter(|&i| self.orders[i].owner == owner && self.orders[i].parent_id.is_none()) else { return; };
         let same_queue = |&p: &usize| self.orders[p].owner == owner && self.orders[p].parent_id.is_none();
         let other = if up {
             (0..i).rev().find(same_queue)
@@ -249,8 +254,8 @@ impl WorkshopQueue {
 
     //拖动期间订单可能完成，松手时重新核对两端的编号和归属。
     pub fn place_at(&mut self, owner: u8, order_id: u32, target_id: u32) {
-        let Some(from) = self.orders.iter().position(|o| o.owner == owner && o.id == order_id && o.parent_id.is_none()) else { return; };
-        let Some(to) = self.orders.iter().position(|o| o.owner == owner && o.id == target_id && o.parent_id.is_none()) else { return; };
+        let Some(from) = self.orders.index_of(order_id).filter(|&i| self.orders[i].owner == owner && self.orders[i].parent_id.is_none()) else { return; };
+        let Some(to) = self.orders.index_of(target_id).filter(|&i| self.orders[i].owner == owner && self.orders[i].parent_id.is_none()) else { return; };
         if from != to {
             let order = self.orders.remove(from);
             self.orders.insert(to, order);

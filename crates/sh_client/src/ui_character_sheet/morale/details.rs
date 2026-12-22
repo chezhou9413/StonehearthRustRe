@@ -44,7 +44,7 @@ fn thought_description(mut template: &str, food: Option<&str>, target: Option<&s
     let mut job = egui::text::LayoutJob::default();
     let normal = Color32::from_gray(232);
     let mut append = |mut text: &str, color| -> Option<()> {
-        let style = egui::TextFormat::simple(FontId::proportional(12.5), color);
+        let style = egui::TextFormat::simple(egui::FontId::proportional(12.5), color);
         while let Some((prefix, arg)) = text.split_once("[str(") {
             let (key, tail) = arg.split_once(")]")?;
             let value = match key {

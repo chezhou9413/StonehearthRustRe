@@ -1,10 +1,8 @@
 use sh_assets::i18n as lang;
-use std::io::{Read, Write};
+use std::io::{self, Write};
 use std::net::TcpStream;
 
-use flate2::Compression;
-use flate2::read::DeflateDecoder;
-use flate2::write::DeflateEncoder;
+use ironvoxel_io::network::{self, FrameError};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use sh_sim::town::journal::JournalDay;
@@ -16,11 +14,10 @@ use sh_sim::{
 };
 
 //客户端与服务端在进入同一世界前核对协议。
-pub const NET_PROTOCOL_VERSION: u32 = 30;
+pub const NET_PROTOCOL_VERSION: u32 = 33;
+pub mod terrain;
 //常规姿态快照的发送间隔，以实际时间计。
 pub const SNAPSHOT_SECS: f32 = 0.10;
-const MAX_PACKET_BYTES: usize = 8 * 1024 * 1024;
-const MAX_DECOMPRESSED_BYTES: u64 = 16 * 1024 * 1024;
 
 //初次加入、低频名册和近处姿态共用伤员状态。健康居民无需反复发送空预约。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -318,7 +315,7 @@ impl NetCitizenMeta {
     }
 
     pub fn outfit(&self) -> OutfitStyle {
-        OutfitStyle::ALL.get(self.outfit_idx as usize).copied().unwrap_or(OutfitStyle::JobDefault)
+        OutfitStyle::from_index(self.outfit_idx)
     }
 
     pub fn job(&self) -> JobId {
@@ -384,9 +381,9 @@ pub struct WorldSnapshotPacket {
     pub time_scale: f32,
     pub mp_settings: MultiplayerSettings,
     pub players: Vec<ConnectedPlayer>,
-    pub voxel_diffs: Vec<([i32; 3], u8, u8, Option<[u8; 3]>)>,
+    pub voxel_diffs: Vec<terrain::Batch>,
     pub citizens: Vec<NetCitizenMeta>,
-    pub hostiles: Vec<HostileUnit>,
+    pub hostiles: ironvoxel::ecs::Dense<HostileUnit>,
     pub projectiles: Vec<CombatProjectile>,
     #[serde(default)]
     pub enemy_camps: Vec<EnemyCamp>,
@@ -433,7 +430,7 @@ pub struct TickUpdates {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) town: Option<Box<TownChanges>>,
     pub events: Vec<sh_sim::SimEvent>,
-    pub voxel_diffs: Vec<([i32; 3], u8, u8, Option<[u8; 3]>)>,
+    pub voxel_diffs: Vec<terrain::Batch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub citizens: Vec<CitizenState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -588,24 +585,20 @@ impl ServerPacket {
     }
 }
 
-//统一编码完整网络帧，同一份经营更新可由多条连接直接写出。
-pub(crate) fn encode_packet<T: Serialize>(pkt: &T) -> std::io::Result<Vec<u8>> {
-    let raw = serde_json::to_vec(pkt).map_err(std::io::Error::other)?;
-    let mut frame = vec![0; 5];
-    if raw.len() > 256 {
-        frame[4] = 1;
-        let mut enc = DeflateEncoder::new(frame, Compression::fast());
-        enc.write_all(&raw)?;
-        frame = enc.finish()?;
-    } else {
-        frame.extend_from_slice(&raw);
-    }
-    let len = frame.len() - 4;
-    if len > MAX_PACKET_BYTES {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, lang::trf("net.protocol.s_too_big_network_bytes", &[format_args!("{len}")])));
-    }
-    frame[..4].copy_from_slice(&(len as u32).to_le_bytes());
-    Ok(frame)
+//连接错误保留原始类型，帧格式错误使用游戏当前语言。
+fn frame_error(error: FrameError) -> io::Error {
+    let message = match error {
+        FrameError::Io(e) => return e,
+        FrameError::Oversize(len) => lang::trf("net.protocol.s_too_big_network_bytes", &[format_args!("{len}")]),
+        FrameError::InvalidLength(n) => lang::trf("net.protocol.anomalous_network_package_length", &[format_args!("{n}")]),
+        FrameError::DecompressedLimit => lang::tr("net.protocol.decompression_frame_above_security_limit").to_string(),
+    };
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+//同一帧可供多条连接复用。
+pub(crate) fn encode_packet<T: Serialize>(pkt: &T) -> io::Result<Vec<u8>> {
+    network::encode_packet(pkt).map_err(frame_error)
 }
 
 //单播包同样包含长度前缀和压缩标记。
@@ -615,34 +608,7 @@ pub fn write_packet<T: Serialize>(stream: &mut TcpStream, pkt: &T) -> std::io::R
     Ok(frame.len())
 }
 
-// 阻塞式完整读包（用于独立读取线程，支持自动解压）
-pub fn read_packet<T: for<'de> Deserialize<'de>>(stream: &mut TcpStream) -> std::io::Result<T> {
-    let mut len_buf = [0u8; 4];
-    stream.read_exact(&mut len_buf)?;
-    let total_len = u32::from_le_bytes(len_buf) as usize;
-    if total_len == 0 || total_len > MAX_PACKET_BYTES {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            lang::trf("net.protocol.anomalous_network_package_length", &[format_args!("{total_len}")]),
-        ));
-    }
-    let mut buf = vec![0u8; total_len];
-    stream.read_exact(&mut buf)?;
-    let flag = buf[0];
-    let body = &buf[1..];
-    let decoded = if flag == 1 {
-        let mut dec = DeflateDecoder::new(body).take(MAX_DECOMPRESSED_BYTES + 1);
-        let mut out = Vec::new();
-        dec.read_to_end(&mut out)?;
-        if out.len() as u64 > MAX_DECOMPRESSED_BYTES {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                lang::tr("net.protocol.decompression_frame_above_security_limit"),
-            ));
-        }
-        out
-    } else {
-        body.to_vec()
-    };
-    serde_json::from_slice(&decoded).map_err(std::io::Error::other)
+//连接线程读取一个完整的客户端或服务端包。
+pub fn read_packet<T: for<'de> Deserialize<'de>>(stream: &mut TcpStream) -> io::Result<T> {
+    network::read_packet(stream).map_err(frame_error)
 }

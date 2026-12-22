@@ -476,7 +476,9 @@ pub fn draw_original_unit_frame(
                 else if d.reserved_by.is_some() { lang::tr("ui.hud.he_s_moved_worker_s") } else if d.loot_requested_by.is_some() { lang::tr("ui.hud.marked_pick_up") }
                 else if remote { lang::tr("ui.hud.materials_other_towns") } else if seed { lang::tr("ui.hud.feeds_used_unlock_crops") }
                 else if tonic.is_some() && world.drop_owner(d) == owner { lang::tr("ui.hud.reagents_used_cover_city_s") }
-                else if placeable { lang::tr("ui.hud.click_put_directly_right") } else { lang::tr("ui.hud.waiting_move_storage_area_use") }.to_owned(),
+                else if placeable { lang::tr("ui.hud.click_put_directly_right") }
+                else if d.stored_slot.is_some() { lang::tr("ui.hud.in_stockpile") }
+                else { lang::tr("ui.hud.waiting_move_storage_area_use") }.to_owned(),
                 Some(tex.resource_icon(ctx, assets, d.kind)),
                 usize::from((placeable || seed || tonic.is_some()) && d.reserved_by.is_none() && world.drop_owner(d) == owner),
             )
@@ -858,7 +860,8 @@ pub fn draw_original_unit_frame(
             let rem = mz.remaining_count();
             (
                 format!("{} {}", if mz.is_tunnel { lang::tr("ui.hud.mine_area") } else { lang::tr("ui.hud.custom_mine") }, mz.id),
-                lang::trf("ui.hud.rest_diamonds_dig_up", &[format_args!("{rem}"), format_args!("{}", mz.cells.len())]),
+                lang::trf("ui.hud.rest_diamonds_dig_up", &[format_args!("{rem}"), format_args!("{}", mz.cells.len()),
+                    format_args!("{}", mz.min.y), format_args!("{}", mz.max.y), format_args!("{}", mz.max.y - mz.min.y + 1)]),
                 if mz.paused { lang::tr("ui.hud.paused_undrilled").to_owned() }
                 else if mz.exposed_indices.is_empty() { lang::tr("ui.hud.s_job_opening_we_need").to_owned() }
                 else { lang::trf("ui.hud.number_extractives", &[format_args!("{}", mz.miners()),
@@ -1231,8 +1234,16 @@ pub fn draw_original_unit_frame(
                 if let Some(t) = tex.get_or_load_icon(ctx, assets, path) {
                     skin::icon(ui, &t, r.shrink(5.0), Color32::WHITE);
                 }
+                use crate::settings::hotkeys::{Command, MAP};
+                let key = match path {
+                    "stonehearth/data/commands/move_item/move_item.png"
+                        if matches!(target, SelectedTarget::Furniture(_) | SelectedTarget::HarvestNode(_)) =>
+                            settings.command_label(MAP, Command::MoveSelected),
+                    "stonehearth/data/commands/undeploy_item/undeploy_item.png" => settings.command_label(MAP, Command::PackSelected),
+                    _ => "",
+                };
                 ui.interact(r, ui.id().with(tip), Sense::click())
-                    .on_hover_text(tip)
+                    .on_hover_text(if key.is_empty() { tip.to_owned() } else { format!("{tip}  [{key}]") })
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
             };
@@ -1498,10 +1509,7 @@ pub fn draw_original_unit_frame(
                         if let Some(item) = world.movable_plant(owner, id)
                             && command(ui, tex, "stonehearth/data/commands/move_item/move_item.png",
                                 lang::tr("ui.hud.moves_given_open_space_emptied")) {
-                            state.activate_tool(tool, ToolMode::MovePlant(id));
-                            state.selected_furniture_uri = Some(world.resources.get(item).uri.clone());
-                            state.selected_furniture_source = None;
-                            state.placement_rot_steps = ((node.yaw / std::f32::consts::FRAC_PI_2).round() as i32).rem_euclid(4);
+                            state.begin_move(tool, ToolMode::MovePlant(id), &world.resources.get(item).uri, node.yaw);
                             actions.clear_selection = true;
                             actions.clicked_ui = true;
                         }
@@ -1792,10 +1800,7 @@ pub fn draw_original_unit_frame(
                         if world.can_move_furniture(owner, f)
                             && command(ui, tex, "stonehearth/data/commands/move_item/move_item.png", lang::tr("ui.hud.move_furniture_workers_will_send"))
                         {
-                            state.activate_tool(tool, ToolMode::MoveFurniture(id));
-                            state.selected_furniture_uri = Some(f.uri.clone());
-                            state.selected_furniture_source = None;
-                            state.placement_rot_steps = ((f.yaw / std::f32::consts::FRAC_PI_2).round() as i32).rem_euclid(4);
+                            state.begin_move(tool, ToolMode::MoveFurniture(id), &f.uri, f.yaw);
                             actions.clear_selection = true;
                             actions.clicked_ui = true;
                         }

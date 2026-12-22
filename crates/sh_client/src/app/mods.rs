@@ -94,6 +94,9 @@ pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded
         current.check(&db.resources, &db.crops)
             .map_err(|e| lang::trf("client.app.please_return_main_menu_apply", &[format_args!("{e}")]))?;
     }
+    if state.screen == ScreenState::InGame {
+        state.world.mod_state.check_maps(&db.resources)?;
+    }
     let recipe_book = state.world.prepare_recipe_book(&db.resources)?;
     //切换语言仅替换带译文的目录，保留地图选项、模组状态和正在进行的世界事件。
     if language_only {
@@ -133,7 +136,7 @@ pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded
         .iter().any(|hook| hook.def.id == *id));
     state.ui_state.blueprint_problem = None;
     if state.embark.kingdom_profile.is_some() || state.embark.biome.slot >= 3 {
-        state.embark.apply_kingdom(sh_sim::KingdomKind::Ascendancy, Some(&db.vanilla));
+        state.embark.select_kingdom(sh_sim::KingdomKind::Ascendancy as usize, &db.vanilla, false);
     }
     state.ui_state.mp_join_kingdom = 0;
     state.embark.map_options.clear();

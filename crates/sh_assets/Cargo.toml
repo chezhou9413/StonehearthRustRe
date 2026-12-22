@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ironvoxel.workspace = true
+ironvoxel-io.workspace = true
 glam.workspace = true
 serde.workspace = true
 serde_json.workspace = true

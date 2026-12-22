@@ -43,7 +43,7 @@ impl<'a> Layout<'a> {
         let free = screen.height() - top - (104.0 * dock).max(100.0);
         if free <= 0.0 || screen.width() <= CLOCK { return None; }
         let header = PANEL_WIDTH * 2.0 + TOOLS_WIDTH + GAP * 3.0;
-        let scale = ((screen.width() - CLOCK) / header).min(free / MIN_HEIGHT).min(1.0);
+        let scale = ((screen.width() - CLOCK) / header).min(free / MIN_HEIGHT).min(0.90);
         Some(Self {
             settings, shortcut,
             origin: screen.min.to_vec2() + vec2(0.0, top),

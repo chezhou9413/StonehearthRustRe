@@ -548,9 +548,9 @@ impl RosterMember {
         .encode()
     }
 
-    //基础移速只由体魄决定，常驻和负重倍率由居民特质结算。
-    pub fn move_speed_for_body(body: u8) -> f32 {
-        2.95 + body as f32 * 0.115
+    //原版速度属性以百分数表示，基础值为 77，每点体魄增加 3。
+    pub fn base_speed_stat(body: u8) -> f32 {
+        77.0 + f32::from(body) * 3.0
     }
 
     //按选定的种族计算开局属性。
@@ -561,7 +561,7 @@ impl RosterMember {
     //名册预览使用与落营相同的身体属性。
     pub fn computed_move_speed(&self, resources: &sh_assets::defs::ResourceCatalog) -> f32 {
         let effects = crate::entity::TraitEffects::collect(resources, &self.traits, &self.extra_traits);
-        Self::move_speed_for_body(self.initial_attributes(resources)[1]) * effects.speed
+        resources.careers.hearthling_move_speed * Self::base_speed_stat(self.initial_attributes(resources)[1]) * 0.01 * effects.speed
     }
 }
 
@@ -641,28 +641,6 @@ impl EmbarkConfig {
     pub fn set_loadout(&mut self, key: &str) {
         self.loadout_key = key.to_string();
         self.loadout = LoadoutKind::from_key(key);
-    }
-
-    //未指定地图的开局使用王国推荐的生态和季节。
-    pub fn apply_kingdom(
-        &mut self,
-        kingdom: KingdomKind,
-        vanilla: Option<&sh_assets::vanilla::VanillaData>,
-    ) {
-        self.select_biome(kingdom.preferred_biome());
-        self.starting_season = vanilla
-            .map(|v| v.ecology.biome(self.biome).default_starting_season)
-            .unwrap_or_else(|| self.biome.default_season());
-        self.apply_kingdom_to_party(kingdom, vanilla);
-    }
-
-    //故事书中单独重选王国时保留玩家选定的地图、季节和难度。
-    pub fn apply_kingdom_to_party(
-        &mut self,
-        kingdom: KingdomKind,
-        vanilla: Option<&sh_assets::vanilla::VanillaData>,
-    ) {
-        self.choose_party(kingdom, None, vanilla);
     }
 
     //切换派系时同时更新名册来源，避免沿用相同基础王国的另一支居民。
@@ -896,10 +874,11 @@ impl EmbarkConfig {
         }
     }
 
-    //切换群系时重新使用该群系的地图预设。
-    pub fn select_biome(&mut self, biome: BiomeKind) {
+    //各开局入口使用同一份群系配置，切换群系时重置地图预设。
+    pub fn select_biome(&mut self, biome: BiomeKind, data: &VanillaData) {
         if self.biome != biome { self.map_options.clear(); }
         self.biome = biome;
+        self.starting_season = data.ecology.biome(biome).default_starting_season;
     }
 }
 

@@ -4,6 +4,7 @@ pub mod design;
 mod design_transform;
 pub use design_transform::GridTransform;
 mod preset_design;
+mod preset_fixtures;
 mod brushes;
 mod roof;
 mod blocks;
@@ -391,7 +392,7 @@ fn load_brush_qb(vfs: &ModVfs, registry: &ModRegistry, brush: &str) -> crate::er
 }
 
 // 从 stonehearth:building_templates:index（自动合并三大派系与外部 Mod mixintos）动态加载全部建筑模板及解锁条件
-pub fn load_all_preset_templates(vfs: &ModVfs, registry: &ModRegistry, catalog: &BrushCatalog) -> Vec<CompiledBlueprint> {
+pub fn load_all_preset_templates(vfs: &ModVfs, registry: &ModRegistry, catalog: &BrushCatalog, resources: &crate::defs::ResourceCatalog) -> Vec<CompiledBlueprint> {
     let index_vfs = registry
         .resolve_uri("stonehearth:building_templates:index", "")
         .unwrap_or_else(|_| "stonehearth/data/saved_objects/building_templates_index.json".to_string());
@@ -521,7 +522,7 @@ pub fn load_all_preset_templates(vfs: &ModVfs, registry: &ModRegistry, catalog: 
             .or_else(|| localize_preset_template_name(&entry.base_id))
             .or_else(|| header_name.map(resolve_template_i18n))
             .unwrap_or_else(|| entry.base_id.replace('_', " "));
-        if let Some(mut bp) = compile_building2_template(vfs, registry, &mut brushes, &entry.base_id, &name, preview, &doc) {
+        if let Some(mut bp) = compile_building2_template(vfs, registry, &mut brushes, &entry.base_id, &name, preview, &doc, resources) {
             bp.meta = entry.meta;
             list.push(bp);
         }
@@ -602,6 +603,7 @@ fn compile_building2_template(
     name: &str,
     preview_png: Option<String>,
     doc: &Value,
+    resources: &crate::defs::ResourceCatalog,
 ) -> Option<CompiledBlueprint> {
     let data = doc.get("data")?.as_object()?;
     let sunk_floor = doc
@@ -754,7 +756,7 @@ fn compile_building2_template(
                         quality: val.get("quality").and_then(|q| q.as_u64()).filter(|n| (1..=4).contains(n)).map(|n| n as u8),
                         wall_mounted: crate::vanilla::fixtures::wall_rotation(parse_ivec3(val.get("direction"))).is_some(),
                         uri: uri.to_string(),
-                        local_pos: owner_origin + origin,
+                        local_pos: owner_origin + origin + preset_fixtures::anchor_offset(resources, uri, val, rot),
                         rotation_deg: rot,
                     });
                 }
@@ -764,6 +766,7 @@ fn compile_building2_template(
     }
 
     let plan = design.finish(&mut voxel_map, sunk_floor)?;
+    preset_fixtures::clear_walls(&voxel_map, &mut fixtures, resources);
     let mut bp = finalize_blueprint(id, name, preview_png, sunk_floor, voxel_map, fixtures)?;
     bp.design = Some(plan);
     Some(bp)

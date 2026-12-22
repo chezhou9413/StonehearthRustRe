@@ -5,7 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-flate2.workspace = true
+ironvoxel.workspace = true
+ironvoxel-io.workspace = true
 glam.workspace = true
 log.workspace = true
 serde.workspace = true

@@ -5,6 +5,16 @@ use egui::{Align2, Color32, Rect, Sense, Ui, Vec2, vec2};
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::{CraftOrder, GameWorld, ResolvedRecipe, storage::{ItemAuthor, ItemQuality}};
 
+//装备、库存和选中框共用品质颜色。
+pub(crate) fn quality_color(quality: ItemQuality) -> Color32 {
+    match quality {
+        ItemQuality::Normal => Color32::WHITE,
+        ItemQuality::Fine => Color32::from_rgb(107, 233, 231),
+        ItemQuality::Excellent => Color32::from_rgb(206, 113, 210),
+        ItemQuality::Masterwork => Color32::from_rgb(221, 176, 99),
+    }
+}
+
 //地面物品、已安装家具和库存共用品质图标。
 pub(crate) fn badge(ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rect, quality: ItemQuality) {
     let key = match quality {
@@ -20,12 +30,8 @@ pub(crate) fn badge(ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect:
 pub(super) fn name_color(
     ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, name_box: Rect, quality: ItemQuality, maker: Option<&ItemAuthor>,
 ) -> Color32 {
-    let color = match quality {
-        ItemQuality::Normal => return Color32::WHITE,
-        ItemQuality::Fine => Color32::from_rgb(107, 233, 231),
-        ItemQuality::Excellent => Color32::from_rgb(206, 113, 210),
-        ItemQuality::Masterwork => Color32::from_rgb(221, 176, 99),
-    };
+    if quality == ItemQuality::Normal { return Color32::WHITE; }
+    let color = quality_color(quality);
     let rect = Rect::from_min_size(name_box.min + vec2(-5.0, 5.0), Vec2::splat(28.0));
     badge(ui, tex, assets, rect, quality);
     ui.interact(rect, ui.id().with("quality_gem"), Sense::hover())

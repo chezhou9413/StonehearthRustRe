@@ -2,12 +2,11 @@ use glam::{IVec2, IVec3};
 use sh_assets::defs::ResourceCatalog;
 
 use super::{ConstructionPhase, ConstructionSite, SiteVoxel};
-use crate::nav::{EntityIndex, SpatialLayer};
+use crate::nav::SpatialLayer;
 use crate::{GameWorld, MAX_TOWNS};
 
 //建筑按编号和水平占地查询，未竣工下标保持原数组顺序。
 pub(crate) struct BuildingIndex {
-    ids: EntityIndex,
     cells: SpatialLayer,
     pub(crate) open: Vec<usize>,
     pub(crate) worth: [u32; MAX_TOWNS],
@@ -16,7 +15,7 @@ pub(crate) struct BuildingIndex {
 impl Default for BuildingIndex {
     //所有城镇的建筑净值从零累计。
     fn default() -> Self {
-        Self { ids: Default::default(), cells: Default::default(), open: Vec::new(), worth: [0; MAX_TOWNS] }
+        Self { cells: Default::default(), open: Vec::new(), worth: [0; MAX_TOWNS] }
     }
 }
 
@@ -121,7 +120,6 @@ impl BuildingIndex {
 
     //跨多个网格的建筑在覆盖的每个桶内只出现一次。
     fn insert(&mut self, i: usize, site: &ConstructionSite) {
-        self.ids.insert(site.id, i);
         self.cells.insert_span(i, site.origin.as_vec3(), (site.origin + site.size - IVec3::ONE).as_vec3());
         if site.phase != ConstructionPhase::Completed { self.open.push(i); }
         self.worth[site.owner as usize] += site.value.total;
@@ -132,7 +130,6 @@ impl GameWorld {
     //载入、替换或删除会改变数组下标或占地。普通落锤不重建空间索引。
     pub(crate) fn rebuild_building_index(&mut self) {
         let index = &mut self.spatial.buildings;
-        index.ids.clear();
         index.cells.reset(self.terrain.size_x(), self.terrain.size_z());
         index.open.clear();
         index.worth.fill(0);
@@ -174,7 +171,7 @@ impl GameWorld {
     pub fn unfinished_building_indices(&self) -> &[usize] { &self.spatial.buildings.open }
 
     //按稳定编号取得可用于分字段借用的数组下标。
-    pub fn building_index(&self, id: u32) -> Option<usize> { self.spatial.buildings.ids.get(id) }
+    pub fn building_index(&self, id: u32) -> Option<usize> { self.buildings.index_of(id) }
 
     //编号不存在时表示建筑已经被拆除。
     pub fn building(&self, id: u32) -> Option<&ConstructionSite> {

@@ -11,6 +11,7 @@ pub struct CareerRules {
     pub first_level_xp: u32,
     pub additional_level_xp: u32,
     pub promotion_retry_minutes: u16,
+    pub hearthling_move_speed: f32,
     pub golem_move_speed: f32,
     pub golem_work_speed: f32,
     pub herbalist_heal_multiplier: f32,
@@ -45,6 +46,7 @@ impl CareerRules {
             }
         }
         for (key, value) in [
+            ("hearthling_move_speed", cfg.hearthling_move_speed),
             ("golem_move_speed", cfg.golem_move_speed),
             ("golem_work_speed", cfg.golem_work_speed),
             ("herbalist_heal_multiplier", cfg.herbalist_heal_multiplier),

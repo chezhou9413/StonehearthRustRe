@@ -24,7 +24,7 @@ impl FlightRemovals {
 impl GameWorld {
     //客机替换快照时接住旧实体。只需在事件中传递编号和落点。
     pub fn replace_remote_creatures(
-        &mut self, hostiles: Vec<crate::HostileUnit>, wildlife: Vec<crate::WildCritter>, events: &[SimEvent],
+        &mut self, hostiles: ironvoxel::ecs::Dense<crate::HostileUnit>, wildlife: Vec<crate::WildCritter>, events: &[SimEvent],
     ) {
         let old_hostiles = std::mem::replace(&mut self.hostiles, hostiles);
         let old_animals = std::mem::replace(&mut self.wild_critters, wildlife);
@@ -99,15 +99,15 @@ impl GameWorld {
         if matches!(guard.response, Response::None | Response::Deflected(_)) { return; }
         let (actor, source) = match shot.target {
             CombatTarget::Citizen(id) => {
-                let i = self.spatial.battle_citizens.get(id).expect_text("sim.world_gameplay.s_confirmed_hearthlings_still_present");
+                let i = self.citizens.index_of(id).expect_text("sim.world_gameplay.s_confirmed_hearthlings_still_present");
                 if self.citizens[i].is_incapacitated() { return; }
-                let from = self.spatial.battle_hostiles.get(shot.shooter_id).map(|j| Vec3::from_array(self.hostiles[j].pos));
+                let from = self.hostiles.index_of(shot.shooter_id).map(|j| Vec3::from_array(self.hostiles[j].pos));
                 (Defender::Resident(i), from)
             }
             CombatTarget::Monster(id) => {
-                let j = self.spatial.battle_hostiles.get(id).expect_text("sim.world_gameplay.we_have_confirmation_monster_still");
+                let j = self.hostiles.index_of(id).expect_text("sim.world_gameplay.we_have_confirmation_monster_still");
                 if self.hostiles[j].hp <= 0.0 { return; }
-                let from = self.spatial.battle_citizens.get(shot.shooter_id).map(|i| self.citizens[i].pos);
+                let from = self.citizens.by_id(shot.shooter_id).map(|c| c.pos);
                 (Defender::Enemy(j), from)
             }
             _ => {
@@ -133,9 +133,9 @@ impl GameWorld {
         match target {
             CombatTarget::Wildlife { id, .. } => self.hunt_position(id),
             CombatTarget::Siege(target) => self.siege_position(target),
-            CombatTarget::Citizen(id) => self.spatial.battle_citizens.get(id).map(|i| &self.citizens[i])
+            CombatTarget::Citizen(id) => self.citizens.by_id(id)
                 .filter(|c| !c.is_incapacitated()).map(|c| c.pos),
-            CombatTarget::Monster(id) => self.spatial.battle_hostiles.get(id).map(|i| &self.hostiles[i])
+            CombatTarget::Monster(id) => self.hostiles.index_of(id).map(|i| &self.hostiles[i])
                 .filter(|m| m.hp > 0.0 && !m.goblin_neutral(&self.towns)
                     && !m.camp_id.is_some_and(|id| truce.contains(&id)))
                 .map(|m| Vec3::from_array(m.pos)),

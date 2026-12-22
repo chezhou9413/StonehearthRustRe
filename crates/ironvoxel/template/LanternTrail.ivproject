@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "name": "LanternTrail",
+  "title": "提灯小径",
+  "version": "0.1.0",
+  "engine": "1.0.0-rc.1",
+  "client": "lantern-trail",
+  "scene": "world.ivworld",
+  "assets": ["world.mods", "README.md", "engine/LICENSE"],
+  "sources": ["src", "Cargo.toml"],
+  "mods": "world.mods"
+}

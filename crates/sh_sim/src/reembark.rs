@@ -257,7 +257,7 @@ impl ReEmbarkCitizen {
 
     //还原出发时的服装风格。
     pub fn outfit(&self) -> OutfitStyle {
-        OutfitStyle::ALL.get(self.outfit_idx as usize).copied().unwrap_or(OutfitStyle::JobDefault)
+        OutfitStyle::from_index(self.outfit_idx)
     }
 
     //确定新城落地后的当前职业。

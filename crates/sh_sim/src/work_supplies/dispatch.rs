@@ -4,7 +4,7 @@ use super::pickup::Access;
 use crate::crafting::{CraftOrder, CraftOrderMode, IngredientWait, ResolvedRecipe};
 use crate::nav::FailureCooldowns;
 use crate::building::PlacedFurniture;
-use crate::scheduler::{adjacent_preferred_cells, try_push_stand_cell};
+use crate::scheduler::try_push_stand_cell;
 use crate::{GameWorld, JobId};
 use glam::{IVec3, Vec3};
 
@@ -30,7 +30,8 @@ pub(crate) fn bench_goals(
     let workshop = world.resources.find(&f.uri)
         .and_then(|id| world.resources.get(id).meta.furniture.as_ref())
         .and_then(|spec| spec.workshop.as_ref());
-    let Some(workshop) = workshop else { return (adjacent_preferred_cells(&world.terrain, f.cell), None); };
+    //没有专用操作区的模组设备也要从完整占地外缘作业，不能站进井身。
+    let Some(workshop) = workshop else { return (world.installation_stands(f), None); };
     let mut cells = Vec::with_capacity(workshop.stands.iter().map(Vec::len).sum());
     let mut center = None;
     for side in &workshop.stands {

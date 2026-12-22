@@ -667,7 +667,7 @@ impl Scene {
             {
                 add(Entity::Furniture(f.id), Cue::Bench(id), f.pos, Some(play.age));
             }
-            if f.is_fire_source() && f.is_lamp_lit(world.is_dark_for_lamps()) {
+            if f.is_fire_source() && f.is_lamp_lit(world.is_dark_for_lamps(), &world.terrain) {
                 add(Entity::Furniture(f.id), Cue::Fire, f.pos, None);
             }
             if f.built && f.uri == sh_sim::campaigns_titan::SLAYER

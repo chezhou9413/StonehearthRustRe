@@ -6,7 +6,7 @@ use sh_assets::vanilla::geomancy::{Geomancy, TerrainShape};
 use sh_assets::vanilla::landmarks::{Landmarks, ScenarioKind};
 
 use crate::geomancy::Marker;
-use super::{CHUNK_SIZE, VanillaWorldBlueprint, VoxelMaterial, VoxelWorld};
+use super::{VanillaWorldBlueprint, VoxelMaterial, VoxelWorld};
 
 mod selector;
 
@@ -96,11 +96,9 @@ impl VoxelWorld {
                 else { log::warn!("{}", lang::trf("sim.voxel_world.could_identify_landmark_layer", &[format_args!("{}", layer.tag)])); continue; };
             for &p in &layer.cells {
                 let q = world(p);
-                if q.y < 1 || !self.in_bounds(q.x, q.y, q.z) || self.get(q.x, q.y, q.z) == VoxelMaterial::Bedrock { continue; }
-                let [x, y, z] = q.to_array().map(|v| v as usize);
-                let index = self.chunk_index(x / CHUNK_SIZE, y / CHUNK_SIZE, z / CHUNK_SIZE);
+                let Some((index, [x, y, z])) = self.grid().locate(q) else { continue; };
                 let chunk = &mut self.chunks[index];
-                let (x, y, z) = (x % CHUNK_SIZE, y % CHUNK_SIZE, z % CHUNK_SIZE);
+                if q.y < 1 || chunk.get_local(x, y, z) == VoxelMaterial::Bedrock { continue; }
                 chunk.set_local(x, y, z, mat);
                 if layer.color.is_some() { chunk.set_landmark_color(super::VoxelChunk::idx(x, y, z), layer.color); }
                 let column = IVec2::new(q.x, q.z);

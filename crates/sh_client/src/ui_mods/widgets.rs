@@ -74,6 +74,22 @@ impl Widgets<'_> {
                 result = selected;
                 r
             }
+            UI_SCENE if !key.is_empty() => {
+                let (r, hit) = unsafe { super::viewport::show(self.ui, id, n)? };
+                result = hit;
+                r
+            }
+            UI_BUTTONS if !key.is_empty() && !label.is_empty() => {
+                result = 0;
+                self.ui.push_id(id, |ui| ui.horizontal_wrapped(|ui| {
+                    for (i, text) in label.lines().take(63).enumerate() {
+                        let text = lang::resolve_text(text);
+                        if ui.add_enabled(n & (1_i64 << i) == 0, egui::Button::new(text)).clicked() {
+                            result = (i + 1) as i64;
+                        }
+                    }
+                })).response
+            }
             UI_LABEL => self.ui.label(label),
             UI_HEADING => self.ui.heading(label),
             UI_COLOR => {
@@ -128,7 +144,7 @@ impl Widgets<'_> {
             UI_TOOLTIP => self.last.take()?.on_hover_text(label),
             UI_OPEN => {
                 let name = self.key(key)?;
-                if !self.world.resources.native.hooks(Point::Ui).iter().any(|h| h.def.id == name && h.def.panel == "window") {
+                if !self.world.resources.native.hooks(Point::Ui).iter().any(|h| h.def.id == name && matches!(h.def.panel.as_str(), "window" | "scene")) {
                     return None;
                 }
                 self.windows.push((name, n != 0));

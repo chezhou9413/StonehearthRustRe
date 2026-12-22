@@ -44,8 +44,7 @@ impl EmbarkConfig {
         let (kingdom, profile) = KingdomKind::resolve(slot as u8, Some(data)).expect_text("sim.embark.options_verified_kingdom_directory");
         if !keep_map {
             let biome = profile.map_or_else(|| kingdom.preferred_biome(), |n| data.kingdoms[n as usize].biome);
-            self.select_biome(biome);
-            self.starting_season = data.ecology.biome(biome).default_starting_season;
+            self.select_biome(biome, data);
         }
         self.choose_party(kingdom, profile, Some(data));
     }

@@ -143,11 +143,9 @@ impl GameWorld {
     //战斗索引在本轮内有效，玩家命令也能选中本步刚创建的对象。
     fn unit_index(&self, unit: Unit) -> Option<usize> {
         if unit.enemy {
-            self.spatial.battle_hostiles.get(unit.id).filter(|&j| self.hostiles.get(j).is_some_and(|m| m.id == unit.id))
-                .or_else(|| self.hostiles.iter().position(|m| m.id == unit.id))
+            self.hostiles.index_of(unit.id)
         } else {
-            self.spatial.battle_citizens.get(unit.id).filter(|&i| self.citizens.get(i).is_some_and(|c| c.id == unit.id))
-                .or_else(|| self.citizens.iter().position(|c| c.id == unit.id))
+            self.citizens.index_of(unit.id)
         }
     }
 

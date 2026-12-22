@@ -11,11 +11,13 @@ pub(super) struct Host<'a> {
     owner: u8,
     actor: u32,
     view: super::Inspector<'a>,
+    pub action: Option<&'a str>,
     pub commands: Pending,
 }
 
 #[derive(Default)]
 pub(super) struct Pending {
+    travel: Option<sh_sim::mod_maps::Travel>,
     delivery: Option<(u32, bool)>,
     pull: Option<(u32, ResourceId, u16)>,
     queue: Vec<Command>,
@@ -59,7 +61,7 @@ enum Command {
 impl<'a> Host<'a> {
     //一次回调共享一份收件箱，不复制整座城镇的库存或居民。
     pub fn new(world: &'a GameWorld, ns: &'a str, owner: u8, actor: u32) -> Self {
-        Self { world, ns, owner, actor, view: super::Inspector::new(world, owner, ns), commands: Pending::default() }
+        Self { world, ns, owner, actor, action: None, view: super::Inspector::new(world, owner, ns), commands: Pending::default() }
     }
 
     //回调成功后才把组件编辑与物资命令交给同一次结算。
@@ -139,7 +141,24 @@ impl<'a> Host<'a> {
 
     //拒绝无法识别的命令和跨包定时器，避免用错误的职业或营地替代。
     fn handle(&mut self, op: u32, a: &str, b: &str, n: i64) -> Option<i64> {
+        //迁移仅由所属操作入口发起，一次回调不得混用其它会转移居民或货源的结算。
+        if self.commands.travel.is_some() && matches!(op, SUBMIT_DELIVERY | ABANDON_DELIVERY | MACHINE_PULL) {
+            self.commands.rejected = true;
+            return Some(0);
+        }
         let cmd = match op {
+            MAP_DEPART | MAP_RETURN => {
+                let action = self.action?;
+                if self.commands.travel.is_some() || self.commands.delivery.is_some() || self.commands.pull.is_some() {
+                    return Some(0);
+                }
+                self.commands.travel = match op {
+                    MAP_DEPART if n == 0 => self.world.plan_departure(self.owner, action, a, b),
+                    MAP_RETURN if b.is_empty() => self.world.plan_return(self.owner, action, a, n.try_into().ok()?),
+                    _ => return None,
+                };
+                return Some(self.commands.travel.is_some().into());
+            }
             OPEN_MERCHANT => {
                 let key = self.key(a)?;
                 let Some(target) = self.world.plan_merchant(self.owner, &key, n.try_into().ok()?) else { return Some(0) };
@@ -425,7 +444,7 @@ pub(super) unsafe extern "C" fn request(ctx: *mut std::ffi::c_void, op: u32, a: 
     let (Some(a), Some(b)) = (unsafe { a.read() }, unsafe { b.read() }) else { return INVALID };
     let result = host.handle(op, a, b, n);
     //任意一项支付或玩法操作未获批准，整组奖励、扣款和状态写入同时撤销。
-    if matches!(op, GEAR_PRIORITY | SET_EQUIPMENT_ROLE | FISH_TRAP_PLACE | TITLE_CREDIT | FESTIVAL_INVITE | PATROL_ROUTE | FIXTURE_STATE | NEED_ADD | WATER_DEVICE | WATER_PIPE | PLANTER_SELECT | FARM_MODIFIER | COMBAT_FOCUS | WORK_GOTO | WORK_MOVE | WORK_ABORT | CAST_SKILL | STATUS_APPLY | STATUS_REMOVE | COMP_ATTACH | COMP_REMOVE | COMP_SET | COMP_ADD | COMP_TEXT | TAKE | WORK_PRODUCT | CHANGE_GOLD | AWARD_XP | START_WORK | CANCEL_WORK | ENQUEUE_CRAFT | UNLOCK_RECIPE | UNLOCK_CROP | SPAWN_ENCOUNTER)
+    if matches!(op, MAP_DEPART | MAP_RETURN | GEAR_PRIORITY | SET_EQUIPMENT_ROLE | FISH_TRAP_PLACE | TITLE_CREDIT | FESTIVAL_INVITE | PATROL_ROUTE | FIXTURE_STATE | NEED_ADD | WATER_DEVICE | WATER_PIPE | PLANTER_SELECT | FARM_MODIFIER | COMBAT_FOCUS | WORK_GOTO | WORK_MOVE | WORK_ABORT | CAST_SKILL | STATUS_APPLY | STATUS_REMOVE | COMP_ATTACH | COMP_REMOVE | COMP_SET | COMP_ADD | COMP_TEXT | TAKE | WORK_PRODUCT | CHANGE_GOLD | AWARD_XP | START_WORK | CANCEL_WORK | ENQUEUE_CRAFT | UNLOCK_RECIPE | UNLOCK_CROP | SPAWN_ENCOUNTER)
         && result != Some(1) { host.commands.rejected = true; }
     result.unwrap_or_else(|| {
         log::error!("{}", lang::trf("mods.host.invalid_original_command_parameters", &[format_args!("{}", host.ns), format_args!("{op}"), format_args!("{a}")]));
@@ -470,6 +489,7 @@ impl Pending {
             log::error!("{}", lang::tr("mods.host.material_insufficient_time_mod_settlement"));
             return false;
         }
+        if let Some(travel) = self.travel { w.apply_travel(travel); }
         if !self.edits.is_empty() { w.apply_mod_components(owner, self.edits); }
         if let Some(step) = self.step { step.commit(w, owner); }
         if let Some((actor, extra)) = self.products {

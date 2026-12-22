@@ -91,7 +91,7 @@ fn categorize_target(target: &str) -> &'static str {
     if target.contains("native") || target.starts_with("sh_mods") { "native" }
     else if target.contains("::mod_") || target.contains("manifest") || target.contains("vfs") || target == "mods" { "mods" }
     else if target.starts_with("sh_net") || target.starts_with("sh_server") { "net" }
-    else if target.contains("render") || target.contains("wgpu") || target.contains("pipeline") { "render" }
+    else if target == "gpu" || target.contains("render") || target.contains("wgpu") || target.contains("pipeline") { "render" }
     else if target.contains("audio") { "audio" }
     else if target.starts_with("sh_sim") { "sim" }
     else if target.starts_with("sh_assets") { "assets" }

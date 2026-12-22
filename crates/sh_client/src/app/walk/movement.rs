@@ -2,18 +2,21 @@ mod ladder;
 pub(super) use ladder::Ladder;
 
 use glam::{IVec3, Vec3};
+use ironvoxel::physics::{Character, Collision};
 use sh_sim::VoxelWorld;
 use sh_sim::walk::{EYE, FACE, REACH, TOUCH, eye_ceiling};
 use sh_sim::voxel_world::{NAV_BUILT_SOLID, NAV_ENTITY_BLOCKED, NAV_PORTAL, NAV_SCAFFOLD, NAV_TERRAIN_SOLID};
 use crate::renderer::doors::Doors;
 
-const RADIUS: f32 = 0.27;
-const HEIGHT: f32 = 1.875;
+const BODY: Character = Character {
+    radius: 0.27, height: 1.875, jump_speed: 7.0, gravity: 21.0, terminal_speed: 24.0,
+};
 
 //只读本帧的地形和门扇状态，不向居民寻路图添加玩家碰撞。
 pub(super) struct Space<'a> {
     pub terrain: &'a VoxelWorld,
     pub doors: &'a Doors,
+    pub plants: &'a std::collections::HashSet<IVec3>,
 }
 
 //脚底保持真实落点，跨台阶时只平滑视线高度。
@@ -24,11 +27,17 @@ pub(super) struct Walker {
     eye_y: f32,
 }
 
-//检查整个身体覆盖的格子，含斜向贴墙时的两个角。
-fn overlaps(feet: Vec3, mut test: impl FnMut(IVec3) -> bool) -> bool {
-    let lo = (feet - Vec3::new(RADIUS, 0.0, RADIUS)).floor().as_ivec3();
-    let hi = (feet + Vec3::new(RADIUS, HEIGHT - 0.001, RADIUS)).floor().as_ivec3();
-    (lo.x..=hi.x).any(|x| (lo.z..=hi.z).any(|z| (lo.y..=hi.y).any(|y| test(IVec3::new(x, y, z)))))
+//门洞判定和梯架移动沿用同一个身体范围。
+fn overlaps(feet: Vec3, test: impl FnMut(IVec3) -> bool) -> bool {
+    BODY.overlaps(feet, test)
+}
+
+impl Collision for Space<'_> {
+    //地图与门扇共同决定能否通过。
+    fn blocked(&self, cell: IVec3) -> bool { self.blocked(cell) }
+
+    //地面与梯段共同决定落脚处。
+    fn supported(&self, feet: Vec3) -> bool { self.supported(feet) }
 }
 
 impl Space<'_> {
@@ -40,18 +49,17 @@ impl Space<'_> {
     //窗洞和关着的门不能穿过。已落锁的门也由地形碰撞阻挡。
     pub fn blocked(&self, p: IVec3) -> bool {
         let t = self.terrain;
+        if self.plants.contains(&p) { return true; }
+        if t.layer_at(p.x, p.z) { return t.landscape_support(p.x, p.y, p.z); }
         let flags = t.nav_flags(p.x, p.y, p.z);
         flags & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_ENTITY_BLOCKED | NAV_SCAFFOLD) != 0
             || t.window_at(p).is_some()
             || (flags & NAV_PORTAL != 0 && t.door_cells.get(&p).is_some_and(|&(id, _, _)| !self.doors.open(id)))
     }
 
-    //沿脚下四角查找地板，离开最后一块踏面才下台阶。
+    //树冠和灌木顶面与地面共用四角落脚判定。
     fn supported(&self, feet: Vec3) -> bool {
-        let y = feet.y as i32 - 1;
-        [-RADIUS, RADIUS].into_iter().any(|dx| [-RADIUS, RADIUS].into_iter().any(|dz| {
-            self.terrain.is_solid_support((feet.x + dx).floor() as i32, y, (feet.z + dz).floor() as i32)
-        }))
+        BODY.supported(feet, |x, y, z| self.terrain.landscape_support(x, y, z) || self.plants.contains(&IVec3::new(x, y, z)))
     }
 
     //在镜头焦点附近选最近的可站立楼层，避开门洞、悬空梯段和深水。
@@ -66,8 +74,9 @@ impl Space<'_> {
                     let p = base + IVec3::new(dx, dy, dz);
                     let feet = p.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
                     let mut score = feet.distance_squared(center) + (dy * dy) as f32;
-                    if score >= best || !t.is_walkable(p.x, p.y, p.z)
-                        || !t.is_solid_support(p.x, p.y - 1, p.z) || t.is_portal(p.x, p.y, p.z)
+                    let on_plant = self.plants.contains(&(p - IVec3::Y));
+                    if score >= best || (!on_plant && !t.layer_at(p.x, p.z) && !t.is_walkable(p.x, p.y, p.z))
+                        || (!on_plant && !t.landscape_support(p.x, p.y - 1, p.z)) || t.is_portal(p.x, p.y, p.z)
                         || overlaps(feet, |q| self.blocked(q)) { continue; }
                     if let Some(person) = facing {
                         let eye = feet.with_y((feet.y + EYE).min(self.eye_limit(feet)));
@@ -114,62 +123,18 @@ impl Walker {
         overlaps(self.feet, |p| terrain.door_cells.get(&p).is_some_and(|d| d.0 == id))
     }
 
-    //分轴滑墙。踏上一级前，原地抬头和前移后的身体都必须有净空。
-    fn slide(&mut self, space: &Space, delta: Vec3, grounded: bool) {
-        if delta == Vec3::ZERO { return; }
-        let next = self.feet + delta;
-        if overlaps(next, |p| space.blocked(p)) {
-            let up = next + Vec3::Y;
-            if grounded && space.supported(up)
-                && !overlaps(self.feet + Vec3::Y, |p| space.blocked(p))
-                && !overlaps(up, |p| space.blocked(p))
-            {
-                self.feet = up;
-            }
-        } else if !grounded || space.supported(next) {
-            self.feet = next;
-        } else {
-            //普通移动止于高落差边缘，主动跳跃时才允许越过。
-            let down = next - Vec3::Y;
-            if space.supported(down) && !overlaps(down, |p| space.blocked(p)) {
-                self.feet = down;
-            }
-        }
-    }
-
-    //离开梯子后恢复重力，地面移动仍按原有方式跨越楼梯。
-    fn ground_step(&mut self, space: &Space, speed: Vec3, jump: bool, step: f32) {
-        let grounded = self.velocity == 0.0 && self.feet.y.fract() == 0.0 && space.supported(self.feet);
-        if jump && grounded { self.velocity = 7.0; }
-        let walking = grounded && self.velocity == 0.0;
-        self.slide(space, Vec3::X * speed.x * step, walking);
-        self.slide(space, Vec3::Z * speed.z * step, walking);
-        if !walking {
-            self.velocity = (self.velocity - 21.0 * step).max(-24.0);
-            let next = self.feet + Vec3::Y * self.velocity * step;
-            if !overlaps(next, |p| space.blocked(p)) {
-                self.feet = next;
-            } else if self.velocity > 0.0 {
-                self.feet.y = (next.y + HEIGHT).floor() - HEIGHT;
-                self.velocity = 0.0;
-            } else {
-                self.feet.y = next.y.ceil();
-                self.velocity = 0.0;
-            }
-        }
-    }
 
     //按现实时间分小步结算，低帧率下也不会穿过单格墙或漏掉踏步。
     pub fn advance(&mut self, space: &Space, speed: Vec3, climb: f32, jump: bool, dt: f32) -> Option<Vec3> {
         if overlaps(self.feet, |p| space.blocked(p)) { return None; }
-        if jump && self.ladder.take().is_some() { self.velocity = 7.0; }
+        if jump && self.ladder.take().is_some() { self.velocity = BODY.jump_speed; }
         let steps = (dt * 90.0).ceil().max(1.0) as i32;
         let step = dt / steps as f32;
         for i in 0..steps {
             if let Some(ladder) = self.ladder {
                 self.ladder = ladder.step(space, &mut self.feet, climb, step);
             } else {
-                self.ground_step(space, speed, jump && i == 0, step);
+                BODY.ground_step(space, &mut self.feet, &mut self.velocity, speed, jump && i == 0, step);
             }
             self.eye_y += (self.feet.y + EYE - self.eye_y) * (1.0 - (-16.0 * step).exp());
         }

@@ -1,0 +1,63 @@
+name: IronVoxel desktop packages
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            triple: x86_64-pc-windows-msvc
+          - os: ubuntu-latest
+            triple: x86_64-unknown-linux-gnu
+          - os: macos-15
+            triple: aarch64-apple-darwin
+          - os: macos-15
+            triple: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
+      - run: rustup target add ${{ matrix.triple }}
+      - name: Build editor and tools
+        run: cargo build --release --locked --workspace --manifest-path crates/ironvoxel/Cargo.toml --target ${{ matrix.triple }}
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/iv-build
+      - name: Package standalone editor and tools
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.triple }}
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP "iv-build/$env:TARGET/release"
+          $pkg = Join-Path $env:RUNNER_TEMP "IronVoxel-$env:TARGET"
+          New-Item -ItemType Directory -Path $pkg | Out-Null
+          Copy-Item -LiteralPath crates/ironvoxel -Destination "$pkg/ironvoxel" -Recurse
+          Copy-Item -LiteralPath crates/ironvoxel/LICENSE -Destination $pkg
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          foreach ($name in 'iv', 'ironvoxel-editor', 'ironvoxel-server') {
+            Copy-Item -LiteralPath "$bin/$name$suffix" -Destination $pkg
+          }
+          tar -czf "IronVoxel-$env:TARGET.tar.gz" -C $env:RUNNER_TEMP "IronVoxel-$env:TARGET"
+          if ($LASTEXITCODE -ne 0) { throw '引擎工具打包失败' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IronVoxel-${{ matrix.triple }}
+          path: IronVoxel-*.tar.gz
+          if-no-files-found: error
+      - name: Export game
+        run: cargo run --release --locked --manifest-path crates/ironvoxel/Cargo.toml -p ironvoxel-io --bin iv -- export StonehearthRustRe.ivproject ${{ matrix.triple }} dist
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/iv-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StonehearthRustRe-${{ matrix.triple }}
+          path: dist/*.zip
+          if-no-files-found: error

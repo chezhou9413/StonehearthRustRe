@@ -70,7 +70,7 @@ impl RunningState {
             if let Some(spec) = uri
                 .and_then(|uri| self.world.resources.find(uri))
                 .and_then(|id| self.world.resources.get(id).meta.furniture.as_ref())
-                && spec.placeable_on_walls && !spec.placeable_on_ground { return; }
+                && spec.placeable_on_walls && !spec.placeable_on_ground && spec.door.is_none() { return; }
             let turns = &mut self.ui_state.placement_rot_steps;
             *turns = (*turns + step).rem_euclid(4);
         }

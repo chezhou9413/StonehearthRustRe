@@ -8,30 +8,40 @@ use super::layout::Wall;
 
 impl BuildingDraft {
     //分墙光标和实际落柱一起检查两侧宽度及整根柱子的空间。
-    pub fn split_target(&self, hit: IVec3) -> Result<(usize, IVec3), &'static str> {
+    pub fn split_target(&self, hit: IVec3) -> Result<(usize, IVec3, IVec3), &'static str> {
         let i = self.wall_index(hit, IVec3::ZERO).ok_or(lang::tr("client.build_editor.please_select_flat_wall"))?;
         let w = &self.layout.walls[i];
-        if w.free { return Err(lang::tr("client.build_editor.we_need_wall_room_floor")); }
         let foot = hit.with_y(w.a.y);
-        if (foot - w.a).element_sum() < 2 || (w.b - foot).element_sum() < 2 {
+        if foot == w.a || foot == w.b {
             return Err(lang::tr("client.build_editor.keep_wall_both_sides_column"));
         }
-        if (0..w.height).any(|y| self.voxels.get(&(foot + IVec3::Y * y)).is_none_or(|v| v.kind != Kind::Wall)) {
+        if (0..w.height).any(|y| self.voxels.get(&(foot + IVec3::Y * y)).is_none_or(|v| v.kind != Kind::Wall || !w.belongs(v.structure))) {
             return Err(lang::tr("client.build_editor.t_go_through_door_window"));
         }
-        Ok((i, foot))
+        Ok((i, foot, foot + IVec3::Y * (w.height - 1)))
     }
 
     //分开的两段墙可以独立调高、刷漆和推拉。
     pub fn split_wall(&mut self, hit: IVec3, assets: &AssetDatabase, cache: &mut BrushCache, brush: &str)
         -> Result<&'static str, &'static str>
     {
-        let (i, foot) = self.split_target(hit)?;
+        let (i, foot, _) = self.split_target(hit)?;
         let mut right = self.layout.walls[i].clone();
         right.a = foot;
         right.column = brush.to_owned();
         self.push_undo();
+        self.select_part(None);
         self.layout.walls[i].b = foot;
+        //独立墙按构件平移，分开的墙身和被门窗遮住的墙格必须一起换归属。
+        if right.free {
+            let owner = self.next_structure();
+            for (p, v) in self.voxels.iter_mut().chain(&mut self.layout.portal_fill) {
+                if v.structure == right.owner && right.contains(*p) && p.with_y(foot.y) != foot {
+                    v.structure = owner;
+                }
+            }
+            right.owner = owner;
+        }
         let mat = assets.brushes.material_for_brush(brush, Kind::Column);
         for y in 0..right.height {
             let v = self.voxels.get_mut(&(foot + IVec3::Y * y)).unwrap();

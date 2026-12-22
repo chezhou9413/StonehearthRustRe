@@ -262,7 +262,7 @@ fn resting_on_bed(world: &GameWorld, patient: &crate::Citizen, f: &PlacedFurnitu
 #[derive(Clone, Copy)]
 pub(crate) enum DeathCause { Injury, Starvation, Forced, Void }
 
-//候选按居民顺序记录，倒序移除后只更新一次居民索引和城镇统计。
+//候选按居民顺序记录，倒序移除后统一更新城镇统计。
 pub(crate) fn settle_deaths(world: &mut GameWorld, indices: &[usize], cause: DeathCause) {
     let before = world.citizens.len();
     for &i in indices.iter().rev() {
@@ -271,7 +271,6 @@ pub(crate) fn settle_deaths(world: &mut GameWorld, indices: &[usize], cause: Dea
         permanent_death(world, i, cause);
     }
     if world.citizens.len() != before {
-        world.spatial.battle_citizens.rebuild(&world.citizens, |c| c.id);
         world.ledger.mark_dirty();
         world.refresh_player_summaries();
     }

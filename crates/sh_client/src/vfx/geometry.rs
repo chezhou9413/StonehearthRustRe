@@ -9,7 +9,7 @@ use sh_assets::cubemitter::{CubemitterDef, ParticleMesh};
 use sh_assets::qb::QbModel;
 
 use crate::mesh::{InstanceRaw, MeshData, build_qb_matrix_mesh, build_unit_box_mesh};
-use crate::pipeline::ParticleLayer;
+use ironvoxel_render::pipeline::ParticleLayer;
 use crate::renderer::GpuMesh;
 use super::CubParticle;
 

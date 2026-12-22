@@ -1,0 +1,13 @@
+[workspace]
+
+[package]
+name = "frontier"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sh_mod_api = { path = "../../ModSDK/sh_mod_api" }

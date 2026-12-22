@@ -100,7 +100,7 @@ impl GameWorld {
             if b.cycle.is_some() {
                 self.defend_outpost(owner, start);
             } else if !b.guards.is_empty() {
-                for h in &mut self.hostiles[start..] {
+                for h in self.hostiles.iter_mut().skip(start) {
                     h.raiding = false;
                     h.guard = Some(crate::combat::Guard { leash: 43.0, leave: None });
                 }
@@ -126,7 +126,7 @@ impl GameWorld {
     //保留寻路选出的落点和波次，只调整战斗参数及装束。
     fn tune_story_squad(&mut self, owner: u8, start: usize, tier: Tier, roles: &[Role]) {
         let data = self.resources.vanilla.clone().unwrap();
-        let members = self.hostiles[start..].iter().zip(roles).map(|(h, &role)| (role, h.pos)).collect();
+        let members = self.hostiles.iter().skip(start).zip(roles).map(|(h, &role)| (role, h.pos)).collect();
         self.place_khan_units(owner, tier, self.wave_counter, members, &data.orc_war);
     }
 
@@ -168,7 +168,7 @@ impl GameWorld {
         let roles = vec![b.attackers[0]; count];
         let wave = self.send_story_squad(owner, f.center, &roles, None);
         f.raids.push(wave);
-        for h in &mut self.hostiles[start..] {
+        for h in self.hostiles.iter_mut().skip(start) {
             let look = super::outpost::actor_stats(&cycle.soldier, h);
             self.towns[owner as usize].story.gm.wave_members.insert(h.id, look);
         }

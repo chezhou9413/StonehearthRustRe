@@ -299,10 +299,7 @@ pub fn draw_settlement_screen(
             }
 
             //按群系显示开局季节、持续时间和气候说明。
-            let biome_cfg = assets.resources.vanilla.as_ref().map(|v| v.ecology.biome(embark.biome));
-            let def_season = biome_cfg
-                .map(|b| b.default_starting_season)
-                .unwrap_or_else(|| embark.biome.default_season());
+            let biome_cfg = assets.vanilla.ecology.biome(embark.biome);
             paint_outlined_text(
                 ui.painter(),
                 stage.pos(1482.5, 138.0),
@@ -318,17 +315,14 @@ pub fn draw_settlement_screen(
                     for row in [[Season::Spring, Season::Summer], [Season::Autumn, Season::Winter]] {
                         ui.horizontal(|ui| {
                             for seas in row {
-                                let months = biome_cfg
-                                    .map(|b| (b.season_config(seas).duration_days / 7).max(1) as u8)
-                                    .unwrap_or_else(|| embark.biome.season_months(seas));
-                                let rec = if seas == def_season { "★" } else { "" };
+                                let config = biome_cfg.season_config(seas);
+                                let months = (config.duration_days / 7).max(1);
+                                let rec = if seas == biome_cfg.default_starting_season { "★" } else { "" };
                                 let label = lang::trf("ui.settlement.month", &[format_args!("{}", seas.label()), format_args!("{months}"), format_args!("{rec}")]);
                                 let active = embark.starting_season == seas;
-                                let tip = biome_cfg
-                                    .map(|b| b.season_config(seas).description.as_str())
-                                    .filter(|d| !d.is_empty())
-                                    .map(|d| format!("{}\n{}", embark.biome.season_hint(seas), d))
-                                    .unwrap_or_else(|| embark.biome.season_hint(seas).to_string());
+                                let hint = embark.biome.season_hint(seas);
+                                let tip = if config.description.is_empty() { hint.to_string() }
+                                    else { format!("{hint}\n{}", config.description) };
                                 let resp = ui
                                     .radio(
                                         active,

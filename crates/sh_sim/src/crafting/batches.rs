@@ -71,7 +71,7 @@ impl WorkshopQueue {
         let batch = &mut self.orders[index];
         batch.completed = batch.completed.saturating_add(1);
         if let Some(root) = batch.parent_id {
-            let parent = self.orders.iter_mut().find(|o| o.id == root).expect_text("sim.crafting.missing_master_list_parallel_batch");
+            let parent = self.orders.by_id_mut(root).expect_text("sim.crafting.missing_master_list_parallel_batch");
             parent.completed = parent.completed.saturating_add(1);
         }
     }

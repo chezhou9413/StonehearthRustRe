@@ -36,9 +36,7 @@ impl GameWorld {
                 crate::hauling::recheck(self, i, slot);
             }
             //清除已失效的收起预约，避免取消收起后家具永久锁死。
-            if let Some(f) = self.furniture.iter_mut().find(|f| f.id == id && f.reserved_by == Some(cid)) {
-                f.reserved_by = None;
-            }
+            self.release_furniture(id, cid);
         }
         if !mark { self.cabinet_opened(idx); }
         self.spatial.layout.furniture += 1;

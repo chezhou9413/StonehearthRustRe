@@ -132,16 +132,17 @@ impl GameWorld {
                     return Some(if f.wall_mounted { lang::tr("sim.blueprint_fixtures.s_complete_wall_behind_fittings") } else { lang::tr("sim.blueprint_fixtures.lack_continuous_ground_floors_bottom") });
                 }
             }
-            if !external { continue; }
-            if (f.wall_mounted && !spec.placeable_on_walls) || (!f.wall_mounted && !spec.placeable_on_ground) {
+            //随楼面安装的实体家具同样要避开结构，贴墙装饰和地毯允许与饰面共格。
+            if !external && (f.wall_mounted || !spec.blocks_walk) { continue; }
+            if external && ((f.wall_mounted && !spec.placeable_on_walls) || (!f.wall_mounted && !spec.placeable_on_ground)) {
                 return Some(lang::tr("sim.blueprint_fixtures.parts_t_installed_surface_direction"));
             }
             for d in spec.fixture_cells(f.rotation_deg) {
                 let cell = pos + d;
-                if self.terrain.is_blocked(cell.x, cell.y, cell.z) || structure.contains(&(f.local_pos + d)) {
+                if structure.contains(&(f.local_pos + d)) || (external && self.terrain.is_blocked(cell.x, cell.y, cell.z)) {
                     return Some(lang::tr("sim.blueprint_fixtures.parts_intersect_terrain_existing_objects"));
                 }
-                if occupied.insert(cell, index).is_some_and(|other| other != index) {
+                if external && occupied.insert(cell, index).is_some_and(|other| other != index) {
                     return Some(lang::tr("sim.blueprint_fixtures.overlapping_items_spare_parts_portfolio"));
                 }
             }

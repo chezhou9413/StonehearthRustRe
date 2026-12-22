@@ -18,7 +18,7 @@ use crate::ui_shell_kit::paint_outlined_text;
 use widgets::{SPEED_WIDTH, draw_speed_controls};
 
 //展开子菜单和管理窗口都避开当前抬起的底栏按钮。
-pub(crate) const DOCK_HEIGHT: f32 = 86.0;
+pub(crate) const DOCK_HEIGHT: f32 = 72.0;
 
 //底栏为视图按钮和速度条留出独立位置，窄屏整排等比缩放，聊天入口仍在速度条上方。
 pub(crate) fn dock_geometry(screen: Rect) -> (f32, f32, f32) {
@@ -354,12 +354,12 @@ fn draw_submenu(
         })
     });
     let columns = items.len();
-    let row_step = 78.0 * scale;
+    let row_step = 64.0 * scale;
     let extra_height = extra.clone().count().div_ceil(columns) as f32 * row_step;
     let width = (row_width(items) + 6.0) * scale;
     //收起时整组滑出屏幕，最下面一排展开后始终贴着主栏。
     let bottom = bottom + (120.0 * scale + extra_height) * (1.0 - progress) - DOCK_HEIGHT * scale * progress;
-    let top = bottom - 98.0 * scale - extra_height;
+    let top = bottom - 84.0 * scale - extra_height;
     let left = left
         .min(ctx.screen_rect().right() - width)
         .max(ctx.screen_rect().left());
@@ -375,7 +375,7 @@ fn draw_submenu(
                 all.min + Vec2::new(6.0 * scale, 0.0),
                 Align2::LEFT_TOP,
                 title,
-                control_font(22.0 * scale),
+                control_font((18.0 * scale).max(12.0)),
                 Color32::from_rgb(230, 196, 74),
                 2.0 * scale,
             );

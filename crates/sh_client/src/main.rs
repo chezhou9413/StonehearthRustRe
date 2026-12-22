@@ -1,6 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-use sh_assets::i18n::{self as lang, ExpectText as _};
+use sh_assets::i18n as lang;
 mod app;
 mod frame_time;
 mod activity_overlays;
@@ -17,7 +17,6 @@ mod motion;
 mod combat_vfx;
 mod combat_pose;
 mod combat_sound;
-mod pipeline;
 mod portrait_renderer;
 mod profiler;
 mod renderer;
@@ -63,7 +62,7 @@ mod world_overlays;
 use std::path::{Path, PathBuf};
 
 use sh_assets::AssetPaths;
-use winit::event_loop::{ControlFlow, EventLoop};
+use ironvoxel_render::display::RunError;
 
 use crate::app::GameApp;
 
@@ -104,18 +103,31 @@ fn has_core_assets(dir: &Path) -> bool {
 fn main() -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     let cli = AssetPaths::take_game_assets_arg(&mut args);
+    #[cfg(windows)]
+    let mut launch_backend = None;
+    #[cfg(windows)]
+    args.retain(|arg| {
+        launch_backend = Some(match arg.as_str() {
+            "--dx12" => settings::GraphicsBackend::Dx12,
+            "--vulkan" => settings::GraphicsBackend::Vulkan,
+            _ => return true,
+        });
+        false
+    });
     let project_root = resolve_project_root(&args);
     let settings = settings::GameSettings::load(&project_root);
+    #[cfg(windows)]
+    let settings = settings::GameSettings { launch_backend, ..settings };
     sh_assets::i18n::bootstrap(&project_root, &settings.language);
     let _log = sh_assets::logger::init_logger(&project_root, false);
     log::info!("{}", lang::trf("client.main.project_root", &[format_args!("{}", project_root.display())]));
     let paths = cli.and_then(|cli| AssetPaths::resolve(project_root, cli))
         .inspect_err(|e| log::error!("{e}")).map_err(|e| e.to_string())?;
 
-    let event_loop = EventLoop::new().expect_text("client.main.could_create_event_loop");
-    event_loop.set_control_flow(ControlFlow::Poll);
-
     let mut app = GameApp::new(paths, settings);
-    event_loop.run_app(&mut app).expect_text("client.main.main_loop_failed");
-    Ok(())
+    match ironvoxel_render::run(&mut app) {
+        Ok(()) => Ok(()),
+        Err(RunError::Create(e)) => Err(format!("{} {e}", lang::tr("client.main.could_create_event_loop"))),
+        Err(RunError::Run(e)) => Err(format!("{} {e}", lang::tr("client.main.main_loop_failed"))),
+    }
 }

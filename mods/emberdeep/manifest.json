@@ -1,0 +1,17 @@
+{
+  "info": {
+    "name": "i18n(emberdeep:title)",
+    "namespace": "emberdeep",
+    "author": "StonehearthRustRe",
+    "version": "0.1.0",
+    "description": "i18n(emberdeep:description)",
+    "dependencies": [
+      "sh_core"
+    ]
+  },
+  "native": {
+    "library": "bin/emberdeep.dll",
+    "defs": "data/native.json",
+    "min_api": 9
+  }
+}

@@ -24,9 +24,9 @@ Put UTF-8 JSON files in the mod's `locales/` folder next to its manifest, inside
 
 ## 清单与内容 / Manifest and content
 
-在 `manifest.json` 的 `info` 中保留固定的 `namespace` 和 `version`。模组未启用时，管理器也能预览 `info` 下的名称、作者和说明。
+在 `manifest.json` 的 `info` 中保留固定的 `namespace` 和 `version`。模组未启用时，管理器会按清单引用预览本包的名称、作者和说明。词典可使用 `i18n(my_pack:title)` 这样的顶层键，也可使用 `i18n(my_pack:info.name)` 这样的嵌套键。
 
-Keep the namespace and version stable. Use the `info` section of the dictionaries for the name, author and description so the manager can preview them while the mod is disabled.
+Keep the namespace and version stable. The manager previews the name, author and description referenced by the manifest even when the mod is disabled. It supports both top-level keys such as `i18n(my_pack:title)` and nested keys such as `i18n(my_pack:info.name)` in the mod’s own namespace.
 
 ```json
 {

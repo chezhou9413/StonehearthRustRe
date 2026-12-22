@@ -1,6 +1,5 @@
 use super::*;
-use glam::IVec3;
-use sh_sim::{VoxelMaterial, WorldDomainSnapshot};
+use sh_sim::{world::TerrainEdits, WorldDomainSnapshot};
 
 //每半秒轮换一组，常规名册仍在两秒内全部更新。
 const ROSTER_PARTS: usize = 4;
@@ -19,7 +18,7 @@ pub(super) struct Pending {
     pub(super) wild_count: usize,
     pub(super) last_animals: u32,
     pub(super) paused: bool,
-    cells: HashMap<IVec3, VoxelMaterial>,
+    cells: TerrainEdits,
     pub(super) towns: bool,
     roster: u8,
     players: bool,
@@ -33,7 +32,7 @@ impl Pending {
             date: crate::protocol::NetDate::capture(world), weather: world.weather_events.view(),
             window: 1, citizens: Default::default(), animals: Vec::new(), wild_count: 0, last_animals: 0, paused: false,
             pose_tick: world.tick_count, hostiles: world.hostiles.iter().map(frame::LastPose::hostile).collect(), last_hostiles: tick,
-            cells: HashMap::new(), towns: false, roster: 0, players: false,
+            cells: TerrainEdits::default(), towns: false, roster: 0, players: false,
             mail,
         }
     }
@@ -84,22 +83,17 @@ impl HostNetworkServer {
     //同一轮水位变化只传最终结果。正常连接共用压缩包，停发连接只合并改过的格子。
     fn sync_terrain(&mut self, world: &mut GameWorld, ready: PlayerSet) {
         let mut changed = std::mem::take(&mut world.pending_net_voxel_diffs);
-        changed.sort_by_key(|(p, _)| (p.y, p.z, p.x));
-        changed.reverse();
-        changed.dedup_by_key(|(p, _)| *p);
         let mut shared = PlayerSet::default();
         let mut catch_up = Vec::new();
         for (&pid, peer) in &mut self.peers {
             let cells = &mut peer.pending.cells;
             if !ready.contains(pid) {
-                cells.extend(changed.iter().copied());
+                cells.merge(&changed);
             } else if cells.is_empty() {
                 shared.insert(pid);
             } else {
-                cells.extend(changed.iter().copied());
-                let mut merged: Vec<_> = cells.drain().collect();
-                merged.sort_unstable_by_key(|(p, _)| (p.y, p.z, p.x));
-                catch_up.push((pid, merged));
+                cells.merge(&changed);
+                catch_up.push((pid, std::mem::take(cells)));
             }
         }
         if !shared.is_empty() && !changed.is_empty() {
@@ -204,10 +198,7 @@ impl HostNetworkServer {
 }
 
 //地形与水量在同一时刻取值，确保矿区进度在相应地形之后应用。
-fn terrain_packet(world: &GameWorld, cells: &[(IVec3, VoxelMaterial)]) -> ServerPacket {
-    let voxel_diffs = cells.iter().map(|&(p, mat)| {
-        let mass = if mat.is_water() { sh_sim::hydrology::stored_mass(world, p) } else { 0 };
-        (p.to_array(), mat as u8, mass, world.terrain.landmark_color(p))
-    }).collect();
+fn terrain_packet(world: &GameWorld, cells: &TerrainEdits) -> ServerPacket {
+    let voxel_diffs = crate::protocol::terrain::capture(world, cells);
     ServerPacket::TickUpdates(Box::new(TickUpdates { voxel_diffs, ..Default::default() }))
 }

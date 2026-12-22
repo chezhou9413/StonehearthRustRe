@@ -130,13 +130,12 @@ pub(crate) struct SceneIndex {
 }
 
 impl SceneIndex {
-    //场景边界既覆盖绘制使用的球体，也覆盖鼠标拾取的碰撞体。
-    pub fn sync(&mut self, world: &GameWorld, assets: &AssetDatabase, models: &ModelCache) {
+    //漫步在绘制前更新，采伐和生长后先同步节点下标与碰撞范围。
+    pub(crate) fn sync_nodes(&mut self, world: &GameWorld, models: &ModelCache) {
         let layout = &world.spatial.layout;
         if self.nodes.sync(&world.harvest_nodes, layout.nodes, models.landscape_revision(), |node| {
             let r = match node.kind {
-                HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } => models.harvest_radius(node),
-                HarvestKind::OakTree(_) => 15.0 * node.scale,
+                HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } | HarvestKind::OakTree(_) => models.harvest_radius(node),
                 _ => 3.0,
             };
             let center = node.pos + Vec3::Y * (r * 0.45);
@@ -150,6 +149,12 @@ impl SceneIndex {
             self.node_models.clear();
             self.node_models.resize(world.harvest_nodes.len(), Mat4::ZERO);
         }
+    }
+
+    //场景边界既覆盖绘制使用的球体，也覆盖鼠标拾取的碰撞体。
+    pub fn sync(&mut self, world: &GameWorld, assets: &AssetDatabase, models: &ModelCache) {
+        self.sync_nodes(world, models);
+        let layout = &world.spatial.layout;
         if self.items.sync(&world.dropped_items, layout.items, models.resource_revision, |item| {
             let mesh = models.resource_mesh(item.kind);
             let scale = world.resources.get(item.kind).iconic_scale;

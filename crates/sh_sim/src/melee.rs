@@ -91,7 +91,7 @@ impl GameWorld {
         let mut nearby = Vec::new();
         strikes.retain_mut(|s| {
             s.remaining -= dt;
-            let Some(mi) = self.spatial.battle_hostiles.get(s.attacker) else { return false };
+            let Some(mi) = self.hostiles.index_of(s.attacker) else { return false };
             let m = &self.hostiles[mi];
             if m.hp <= 0.0 || m.panic.is_some() || m.defending() || m.hit_stunned() || self.hostile_at_truce(m) {
                 return false;
@@ -113,7 +113,7 @@ impl GameWorld {
                 return false;
             }
             let CombatTarget::Citizen(id) = s.target else { unreachable!("{}", lang::tr("sim.melee.monster_must_targeted_population_city")) };
-            let Some(ci) = self.spatial.battle_citizens.get(id) else { return false };
+            let Some(ci) = self.citizens.index_of(id) else { return false };
             let c = &self.citizens[ci];
             if c.is_incapacitated() { return false; }
             let feet = c.pos;
@@ -160,7 +160,7 @@ impl GameWorld {
         let extra_resistance = shield.map_or(0.0, |p| p.resistance);
         let received = shield.map_or(1.0, |p| p.received);
         let net_dmg = self.damage_after_armor(damage, armor, None) * received;
-        let enemy = self.spatial.battle_hostiles.get(attacker)
+        let enemy = self.hostiles.index_of(attacker)
             .filter(|&j| self.hostiles[j].hp > 0.0 && !self.hostile_at_truce(&self.hostiles[j]));
         if let Some(j) = enemy {
             let data = self.resources.vanilla.as_ref().expect_text("sim.melee.we_need_monster_template_hit");

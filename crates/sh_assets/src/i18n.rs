@@ -36,6 +36,8 @@ struct I18nStore {
 struct LocaleBundle {
     display_name: String,
     entries: HashMap<String, Entry>,
+    //未挂载包的清单预览单独保存，重新扫描时可整批替换。
+    preview: HashMap<String, Entry>,
 }
 
 //只在固定标签需要跨帧借用时缓存静态引用。
@@ -168,10 +170,13 @@ impl I18nStore {
     //部分模组的野生动物名称直接引用另一条词典记录。仅跟随完整引用，限制循环别名。
     fn find(&self, key: &str, include_chinese: bool) -> Option<&Entry> {
         let get = |key: &str| {
-            let lookup = |code: &str| self.locales.get(code)?.entries.get(key);
+            let lookup = |code: &str| {
+                let bundle = self.locales.get(code)?;
+                bundle.entries.get(key).or_else(|| bundle.preview.get(key))
+            };
             lookup(&self.active_code)
                 .or_else(|| if self.english_backup && self.active_code != "en" { lookup("en") } else { None })
-                .or_else(|| if include_chinese { lookup("zh-CN") } else { None })
+                .or_else(|| if include_chinese && self.active_code != "zh-CN" { lookup("zh-CN") } else { None })
         };
         let mut entry = get(key)?;
         for _ in 0..12 {
@@ -192,15 +197,6 @@ pub fn t(key: &str) -> String {
 pub fn t_or(key: &str, fallback: &str) -> String {
     let guard = store().read().unwrap();
     guard.find(key, false).map_or(fallback, |e| &e.value).to_owned()
-}
-
-// 带命名占位符 {key} 替换的格式化翻译
-pub fn tf(key: &str, args: &[(&str, &str)]) -> String {
-    let mut s = t(key);
-    for &(k, v) in args {
-        s = s.replace(&format!("{{{k}}}"), v);
-    }
-    s
 }
 
 //仅查询当前语言，便于建筑列表在英文文本之前使用本地名称。

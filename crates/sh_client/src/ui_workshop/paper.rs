@@ -176,9 +176,8 @@ fn ingredients(
         for (col, ing) in row.iter().enumerate() {
             let index = line * 5 + col;
             let slot = Rect::from_min_size(r.min + vec2(65.0 * col as f32, 0.0), vec2(65.0, 75.0));
-            let count = if source.is_some() { ing.amount.saturating_sub(missing[index]) }
-                else { view.world.ingredient_count(view.owner, ing, view.stock) };
-            let have = if count > 999 { label("too_many_symbol") } else { count.to_string() };
+            //分子显示当前真实可领库存，颜色另计本单已经送到或预约的材料。
+            let count = view.world.ingredient_count(view.owner, ing, view.stock);
             let color = if missing[index] > 0 { Color32::from_rgb(120, 25, 25) } else { Color32::from_rgb(3, 98, 3) };
             let choices = ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice());
             let sources = view.supplier_count(rec, choices);
@@ -205,7 +204,7 @@ fn ingredients(
                 );
             }
             let number = Rect::from_min_max(slot.min + vec2(0.0, 50.0), slot.max);
-            ink(ui, number, &format!("{have}/{}", ing.amount), 16.0, color);
+            ink(ui, number, &format!("{count}/{}", ing.amount), 16.0, color);
             let key = ui.id().with(("ingredient", rec.job, &rec.id, index, page.source_order));
             let resp = ui.interact(slot, key, Sense::click());
             if !choices.is_empty() && resp.hovered() {

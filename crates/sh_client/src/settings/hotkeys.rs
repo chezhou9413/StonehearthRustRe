@@ -56,6 +56,8 @@ pub(crate) enum Command {
     Ask,
     Pat,
     RideView,
+    MoveSelected,
+    PackSelected,
     PackGolem,
     ClearNode,
     PickerUndo,

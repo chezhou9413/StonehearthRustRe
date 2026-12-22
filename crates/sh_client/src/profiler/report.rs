@@ -50,6 +50,23 @@ pub(super) struct Summary {
     pub peak_backlog: u32,
 }
 
+//每秒记录最近一帧的地形规模和采样周期内的寻路工作量。
+#[derive(Default, Serialize, Clone, Copy)]
+pub(super) struct Engine {
+    pub terrain: ironvoxel::profile::TerrainStats,
+    pub chunk_bytes: usize,
+    pub chunks: usize,
+    pub visible: usize,
+    pub cpu_ms: [f32; 4],
+    pub residents: usize,
+    pub remote_maps: usize,
+    pub away: usize,
+    pub sleeping: usize,
+    pub paths: u64,
+    pub path_ms: f64,
+    pub expanded: u64,
+}
+
 //每秒一个切片，便于定位帧时间突然抬升时的世界规模和居民状态。
 #[derive(Serialize)]
 pub(super) struct Slice<'a> {
@@ -69,6 +86,7 @@ pub(super) struct Slice<'a> {
     pub furniture: usize,
     pub draw_calls: usize,
     pub visible_citizens: usize,
+    pub engine: Engine,
     pub systems: &'a HashMap<&'static str, Stat>,
     pub functions: &'a HashMap<&'static str, Stat>,
     pub hooks: &'a HashMap<String, Stat>,
@@ -84,7 +102,15 @@ pub(super) fn interval<'a>(b: &'a Batch, world: &GameWorld, at: f64, frame: Summ
     let mut slowest: Vec<_> = residents.into_iter().collect();
     slowest.sort_unstable_by_key(|&(id, n)| (std::cmp::Reverse(n), id));
     slowest.truncate(10);
-    Slice { at_seconds: at, frame, frame_times_ns, water_sources: water_sources(b),
+    let (remote_maps, away, sleeping) = world.campaigns.expedition_counts(&world.players);
+    let paths = b.functions.get("sh_sim::pathfinder::search_open").copied().unwrap_or_default();
+    let engine = Engine {
+        terrain: render.terrain, chunk_bytes: world.terrain.chunk_bytes(), chunks: render.total_chunks,
+        visible: render.visible_chunks, cpu_ms: render.phase_ms, residents: world.citizens.len(),
+        remote_maps, away, sleeping, paths: paths.calls, path_ms: paths.total_ns as f64 / 1e6,
+        expanded: b.counters.get(lang::tr("sim.pathfinder.find_way_spread_nodes")).copied().unwrap_or(0),
+    };
+    Slice { engine, at_seconds: at, frame, frame_times_ns, water_sources: water_sources(b),
         tick: world.tick_count, speed: world.time_scale, paused: world.paused,
         citizens: world.citizens.len(),
         idle: world.citizens.iter().filter(|c| c.path.is_empty() && matches!(c.task, CitizenTask::Idle)).count(),
@@ -122,6 +148,7 @@ impl Row {
 //采样命中与精确调用区分展示。主线程采样不推算调用次数和单次峰值。
 #[derive(Default, Serialize)]
 pub(super) struct Report {
+    pub engine: Engine,
     pub version: &'static str,
     pub gpu: String,
     pub town: String,

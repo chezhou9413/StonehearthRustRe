@@ -275,6 +275,11 @@ pub struct DroppedItem {
     pub(crate) haul_retry_at: f32,
 }
 
+impl ironvoxel::maps::Entity for DroppedItem {
+    //持久编号独立于当前行号和所属城镇。
+    fn entity_id(&self) -> u64 { u64::from(self.id) }
+}
+
 impl DroppedItem {
     //离开地面货位时保留原件的全部属性。
     pub(crate) fn as_carried(&self) -> crate::storage::CarriedItem {

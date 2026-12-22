@@ -68,7 +68,7 @@ impl Walk {
         let eye = self.walker.eye();
         let dir = camera.target - eye;
         let t = &world.terrain;
-        let space = Space { terrain: t, doors };
+        let space = Space { terrain: t, doors, plants: &self.plants.cells };
         let range = mount.map_or(REACH, |d| d.max(REACH));
         let hit = VoxelWorld::trace_cells(eye, dir, range, |p| t.door_cells.contains_key(&p) || space.blocked(p));
         let mut limit = hit.map_or(f32::INFINITY, |h| h.distance);
@@ -117,7 +117,7 @@ impl Walk {
             let active = world.citizens.iter().find(|c| c.id == r.citizen).is_some_and(|c| {
                 let to = motion.sample(c.id, Pose::citizen(c)).pos + Vec3::Y * FACE - eye;
                 let pat = r.action == AnimState::TalkDelighted;
-                let space = Space { terrain: &world.terrain, doors };
+                let space = Space { terrain: &world.terrain, doors, plants: &self.plants.cells };
                 c.can_respond_to_walk() && !world.campaigns.titan.snared(c.id) && to.length_squared() <= r.reach().powi(2)
                     && (!pat || to.dot(camera.target - eye) > 0.7 * to.length())
                     && VoxelWorld::trace_cells(eye, to, to.length(), |p| space.blocked(p)).is_none()

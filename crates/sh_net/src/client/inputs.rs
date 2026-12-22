@@ -129,8 +129,7 @@ impl RemoteClientSession {
         world.paused = receipt.paused;
         world.time_scale = receipt.time_scale;
         for settings in receipt.residents {
-            let Some(i) = self.citizen_index.get(settings.id) else { continue };
-            let c = &mut world.citizens[i];
+            let Some(c) = world.citizens.by_id_mut(settings.id) else { continue };
             if c.owner != owner { continue; }
             c.name = settings.name;
             c.work_orders = settings.work;

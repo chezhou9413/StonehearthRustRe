@@ -1,5 +1,5 @@
 use sh_assets::i18n as lang;
-use std::sync::{Arc, Mutex, mpsc};
+use ironvoxel::loading::LoadTask;
 use std::thread::JoinHandle;
 
 use sh_assets::AssetDatabase;
@@ -136,15 +136,12 @@ pub(super) fn load(state: &mut RunningState, assets: &AssetDatabase, slot: Strin
     let crops = assets.crops.clone();
     let title = state.save_slots.iter().find(|m| m.slot_id == slot)
         .map(|m| m.town_name.clone()).unwrap_or_else(|| slot.clone());
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let result = load_world_from_slot(&root, &slot, resources, crops)
-            .map(|world| LoadedWorldPayload { world, debug_init: None });
-        let _ = tx.send(result);
+    let task = LoadTask::spawn(0.85, lang::tr("client.app.reading_archive_rebuilding_maps"), move |_| {
+        load_world_from_slot(&root, &slot, resources, crops)
+            .map(|world| LoadedWorldPayload { world, debug_init: None })
     });
     state.loader = Some(AsyncWorldLoader {
-        title, rx, ready_payload: None, restore_from: Some(state.screen),
-        progress: Arc::new(Mutex::new((0.85, lang::tr("client.app.reading_archive_rebuilding_maps").into()))),
+        title, task, ready_payload: None, restore_from: Some(state.screen),
         display_progress: 0.0, elapsed: 0.0, bg_seed: 0,
     });
     state.screen = ScreenState::Loading;

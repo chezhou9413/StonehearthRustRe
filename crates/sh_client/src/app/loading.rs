@@ -119,7 +119,9 @@ pub(super) struct Boot {
 impl Boot {
     //先显示界面，再开始读取玩家模组。
     pub fn start(event_loop: &ActiveEventLoop, paths: &AssetPaths, settings: GameSettings) -> Result<Self, String> {
-        let attrs = Window::default_attributes().with_title(lang::tr("client.app.window_title"))
+        let backend = settings.backend();
+        let title = lang::trf("client.app.window_title", &[format_args!("{backend:?}")]);
+        let attrs = Window::default_attributes().with_title(title)
             .with_visible(false).with_inner_size(LogicalSize::new(1440.0, 860.0));
         //初始加载窗口与正式游戏共用内嵌资源，快捷方式无需引用程序。
         #[cfg(target_os = "windows")]
@@ -129,11 +131,16 @@ impl Boot {
                 .inspect_err(|err| log::warn!("{}", lang::trf("client.app.unable_read_pixels_program_icon", &[format_args!("{size}"), format_args!("{err}")]))).ok();
             attrs.with_window_icon(icon(32)).with_taskbar_icon(icon(64))
         };
+        #[cfg(windows)]
+        let attrs = ironvoxel_render::play::client(attrs)?;
         let window = Arc::new(event_loop.create_window(attrs).map_err(|e| e.to_string())?);
-        #[cfg(target_os = "windows")]
-        super::window_size::fit_work_area(&window);
-        if settings.fullscreen { window.set_fullscreen(Some(Fullscreen::Borderless(None))); }
-        let mut display = Display::new(window.clone())?;
+        if !super::embedded() {
+            #[cfg(target_os = "windows")]
+            super::window_size::fit_work_area(&window);
+            if settings.fullscreen { window.set_fullscreen(Some(Fullscreen::Borderless(None))); }
+        }
+        log::info!(target: "gpu", "backend={backend:?} frame_limit={} vsync=FIFO", settings.frame_limit);
+        let mut display = Display::new(window.clone(), backend)?;
         let base = BasePack::open(paths).map_err(|e| e.to_string())?;
         let ctx = Context::default();
         configure_egui_style(&ctx, |path| base.media(path))?;
@@ -142,6 +149,11 @@ impl Boot {
         art.draw(&ctx, display.ui_surface(), &window, 1, lang::tr("client.app.read_list_body_mod"));
         let job = Job::start(paths, settings.language.clone(), None, art.base.take())?;
         Ok(Self { window, settings, display, ctx, art, job, surface_state: super::SurfaceState::Ready })
+    }
+
+    //错误页只在收到操作时重绘，最小化期间暂停动画。
+    pub fn animating(&self) -> bool {
+        self.job.failed.is_none() && self.surface_state != super::SurfaceState::Hidden
     }
 
     //加载失败保留原因，允许玩家修正文件后主动重试。
@@ -202,19 +214,13 @@ impl Boot {
             }
             _ => {}
         }
-        if self.job.failed.is_none() && self.surface_state != super::SurfaceState::Hidden {
-            event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
-            self.window.request_redraw();
-        } else {
-            event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
-        }
         None
     }
 }
 
 //重载阶段不推进模拟，避免新旧词典被同一帧混用。
 pub(super) fn draw_reload(state: &mut RunningState, assets: &AssetDatabase, percent: u8, text: &str) {
-    if state.surface_state == super::SurfaceState::Hidden {
+    if state.background_tick() {
         state.last_frame = Instant::now();
         return;
     }

@@ -6,9 +6,10 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use glam::IVec3;
+use ironvoxel::{CHUNK_SIZE, CHUNK_VOLUME, ChunkGrid, cell_index};
 use rayon::prelude::*;
 
-use crate::voxel_world::{CHUNK_SIZE, CHUNK_VOLUME, VoxelWorld};
+use crate::voxel_world::VoxelWorld;
 
 // 10 游戏分钟对应的固定 Tick 冷却（1 游戏小时 = 32.4s，10m = 5.4s = 108 ticks @ 20Hz）
 pub const FAILED_TARGET_COOLDOWN_TICKS: u64 = 108;
@@ -21,12 +22,10 @@ struct ChunkRegions {
     base_id: u32,
 }
 
-// 全图 3D 可通行拓扑连通域索引（分块并行重算 + 跨块边界并查集，O(1) 判定可达性）
+//按区块并行计算站位，再用跨块边界连接全图的可通行区域。
 #[derive(Default)]
 pub struct TopologyRegions {
-    chunks_x: usize,
-    chunks_y: usize,
-    chunks_z: usize,
+    grid: ChunkGrid,
     last_nav_revision: u64,
     chunk_data: Vec<ChunkRegions>,
     active: BTreeSet<usize>,
@@ -38,15 +37,11 @@ impl TopologyRegions {
     //按变动分块更新站位，只有跨块连通图改变时才重建全图并查集。
     pub fn ensure_fresh(&mut self, world: &mut VoxelWorld) {
         let _timing = sh_assets::profile::subsystem("sim.nav.terrain_connectivity", concat!(module_path!(), "::ensure_fresh"));
-        let total = world.chunks_x * world.chunks_y * world.chunks_z;
-        let first_build = self.chunk_data.len() != total
-            || self.chunks_x != world.chunks_x
-            || self.chunks_y != world.chunks_y
-            || self.chunks_z != world.chunks_z;
+        let grid = world.grid();
+        let total = grid.chunk_count();
+        let first_build = self.grid != grid;
         if first_build {
-            self.chunks_x = world.chunks_x;
-            self.chunks_y = world.chunks_y;
-            self.chunks_z = world.chunks_z;
+            self.grid = grid;
             self.chunk_data = vec![ChunkRegions::default(); total];
             self.links = vec![Vec::new(); total];
             self.active.clear();
@@ -103,22 +98,10 @@ impl TopologyRegions {
     //同一分块中的矿道和山顶可能互不相通，跨块选路时保留局部编号。
     #[inline]
     fn component_at(&self, cell: IVec3) -> Option<(usize, u16)> {
-        if cell.x < 0 || cell.y < 0 || cell.z < 0 {
-            return None;
-        }
-        let cx = cell.x as usize / CHUNK_SIZE;
-        let cy = cell.y as usize / CHUNK_SIZE;
-        let cz = cell.z as usize / CHUNK_SIZE;
-        if cx >= self.chunks_x || cy >= self.chunks_y || cz >= self.chunks_z {
-            return None;
-        }
-        let cidx = cx + cz * self.chunks_x + cy * self.chunks_x * self.chunks_z;
+        let (cidx, [lx, ly, lz]) = self.grid.locate(cell)?;
         let chunk = &self.chunk_data[cidx];
         if chunk.comp_count == 0 { return None; }
-        let lx = cell.x as usize % CHUNK_SIZE;
-        let ly = cell.y as usize % CHUNK_SIZE;
-        let lz = cell.z as usize % CHUNK_SIZE;
-        let local = chunk.comp[lx + lz * CHUNK_SIZE + ly * CHUNK_SIZE * CHUNK_SIZE];
+        let local = chunk.comp[cell_index(lx, ly, lz)];
         (local != 0).then_some((cidx, local))
     }
 
@@ -131,7 +114,7 @@ impl TopologyRegions {
     pub(crate) fn find_in_box(&self, region: u32, lo: IVec3, hi: IVec3, accepts: impl Fn(IVec3) -> bool) -> Option<IVec3> {
         if region == 0 { return None; }
         let side = CHUNK_SIZE as i32;
-        let size = IVec3::new(self.chunks_x as i32, self.chunks_y as i32, self.chunks_z as i32) * side;
+        let size = self.grid.size();
         let lo = lo.max(IVec3::ZERO);
         let hi = hi.min(size - IVec3::ONE);
         if lo.cmpgt(hi).any() { return None; }
@@ -140,7 +123,7 @@ impl TopologyRegions {
         for cy in first.y..=last.y {
             for cz in first.z..=last.z {
                 for cx in first.x..=last.x {
-                    let i = cx as usize + self.chunks_x * (cz as usize + self.chunks_z * cy as usize);
+                    let i = self.grid.index(cx as usize, cy as usize, cz as usize);
                     let chunk = &self.chunk_data[i];
                     if chunk.comp_count == 0 { continue; }
                     let base = chunk.base_id as usize;
@@ -151,7 +134,7 @@ impl TopologyRegions {
                     let b = (hi - origin).min(IVec3::splat(side - 1));
                     for y in a.y..=b.y {
                         for z in a.z..=b.z {
-                            let row = (y as usize * CHUNK_SIZE + z as usize) * CHUNK_SIZE;
+                            let row = cell_index(0, y as usize, z as usize);
                             for x in a.x..=b.x {
                                 let local = chunk.comp[row + x as usize];
                                 if local == 0 || ids[local as usize] != region { continue; }
@@ -224,7 +207,7 @@ pub(crate) fn can_step_between(world: &VoxelWorld, a: IVec3, b: IVec3) -> bool {
 //将一个分块的可站立格按平移、台阶和梯子划分局部区域。
 fn build_chunk_regions(world: &VoxelWorld, cidx: usize) -> ChunkRegions {
     let ch = &world.chunks()[cidx];
-    if ch.fully_solid() || ch.untouched_air() && (ch.coord.y == 0 || world.chunks()[cidx - world.chunks_x * world.chunks_z].untouched_air()) {
+    if ch.fully_solid() || ch.untouched_air() && (ch.coord.y == 0 || world.chunks()[cidx - world.grid().layer_len()].untouched_air()) {
         return ChunkRegions::default();
     }
     let wx0 = ch.coord.x * CHUNK_SIZE as i32;
@@ -240,7 +223,7 @@ fn build_chunk_regions(world: &VoxelWorld, cidx: usize) -> ChunkRegions {
             for lx in 0..CHUNK_SIZE {
                 let wx = wx0 + lx as i32;
                 if world.is_walkable(wx, wy, wz) {
-                    walkable_mask[lx + lz * CHUNK_SIZE + ly * CHUNK_SIZE * CHUNK_SIZE] = true;
+                    walkable_mask[cell_index(lx, ly, lz)] = true;
                     any_walkable = true;
                 }
             }
@@ -256,7 +239,7 @@ fn build_chunk_regions(world: &VoxelWorld, cidx: usize) -> ChunkRegions {
     for ly in 0..CHUNK_SIZE {
         for lz in 0..CHUNK_SIZE {
             for lx in 0..CHUNK_SIZE {
-                let i = lx + lz * CHUNK_SIZE + ly * CHUNK_SIZE * CHUNK_SIZE;
+                let i = cell_index(lx, ly, lz);
                 if !walkable_mask[i] || comp[i] != 0 {
                     continue;
                 }
@@ -277,7 +260,7 @@ fn build_chunk_regions(world: &VoxelWorld, cidx: usize) -> ChunkRegions {
                     for dy in [-1i32, 1] {
                         let nly = cy as i32 + dy;
                         if nly >= 0 && nly < CHUNK_SIZE as i32 {
-                            let ni = cx + cz * CHUNK_SIZE + (nly as usize) * CHUNK_SIZE * CHUNK_SIZE;
+                            let ni = cell_index(cx, nly as usize, cz);
                             if walkable_mask[ni]
                                 && comp[ni] == 0
                                 && (cur_ladder || world.is_ladder(wx, wy + dy, wz))
@@ -306,7 +289,7 @@ fn build_chunk_regions(world: &VoxelWorld, cidx: usize) -> ChunkRegions {
                             if nly < 0 || nly >= CHUNK_SIZE as i32 {
                                 continue;
                             }
-                            let ni = (nlx as usize) + (nlz as usize) * CHUNK_SIZE + (nly as usize) * CHUNK_SIZE * CHUNK_SIZE;
+                            let ni = cell_index(nlx as usize, nly as usize, nlz as usize);
                             if walkable_mask[ni] && comp[ni] == 0 {
                                 comp[ni] = next_id;
                                 queue.push((nlx as usize, nly as usize, nlz as usize));

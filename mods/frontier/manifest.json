@@ -1,0 +1,15 @@
+{
+  "info": {
+    "name": "i18n(frontier:title)",
+    "namespace": "frontier",
+    "author": "StonehearthRustRe",
+    "version": "0.1.0",
+    "description": "i18n(frontier:description)",
+    "dependencies": ["sh_core"]
+  },
+  "native": {
+    "library": "bin/frontier.dll",
+    "defs": "data/native.json",
+    "min_api": 11
+  }
+}

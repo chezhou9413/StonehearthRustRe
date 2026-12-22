@@ -165,7 +165,7 @@ impl GameWorld {
         }
         let remaining = c.attack_cd - mark;
         if let CombatTarget::Monster(mid) = target {
-            let j = self.spatial.battle_hostiles.get(mid).expect_text("sim.world_gameplay.contact_confirmed");
+            let j = self.hostiles.index_of(mid).expect_text("sim.world_gameplay.contact_confirmed");
             let mut guard = c.melee.defense;
             self.advance_response(Defender::Enemy(j), c.pos, remaining, dt, dt, &mut guard);
             self.citizens[i].melee.defense = guard;
@@ -186,7 +186,7 @@ impl GameWorld {
         let c = &self.citizens[i];
         let (attacker, pos, base) = (c.id, c.pos, self.attack_power(c));
         let (primary, body) = if let CombatTarget::Monster(id) = target {
-            let Some(j) = self.spatial.battle_hostiles.get(id) else { return };
+            let Some(j) = self.hostiles.index_of(id) else { return };
             if self.hostiles[j].hp <= 0.0 || self.hostile_at_truce(&self.hostiles[j]) { return; }
             let feet = Vec3::from_array(self.hostiles[j].pos);
             self.events.push(SimEvent::Combat(CombatEffect::body_impact(feet)));

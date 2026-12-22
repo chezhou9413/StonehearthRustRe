@@ -169,7 +169,7 @@ fn in_darkness(world: &GameWorld, feet: IVec3, sleeping: bool) -> bool {
         light.distance_squared(eyes) <= radius * radius && terrain.has_line_of_sight(eyes, light)
     };
     let dark = world.is_dark_for_lamps();
-    !world.furniture.iter().any(|f| f.is_lamp_lit(dark)
+    !world.furniture.iter().any(|f| f.is_lamp_lit(dark, &world.terrain)
         && visible(f.cell, &f.uri, false))
         && !world.props.iter().any(|p| p.kind == PropKind::Firepit && p.fire.is_lit()
             && visible(p.pos.floor().as_ivec3(), p.hearth_uri.as_deref().unwrap_or("stonehearth:decoration:firepit"), true))

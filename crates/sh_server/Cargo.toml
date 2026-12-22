@@ -9,6 +9,7 @@ license.workspace = true
 find-msvc-tools.workspace = true
 
 [dependencies]
+ironvoxel.workspace = true
 glam.workspace = true
 log.workspace = true
 sh_assets = { path = "../sh_assets" }

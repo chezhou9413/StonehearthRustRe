@@ -12,6 +12,12 @@ impl RunningState {
 
     //配件底框采用旋转后的实际占地。拖动过程只标注预览里的新位置。
     fn draft_marks(&self, marks: &mut MapMarks, preview: Option<&super::FurniturePreview>, hit: Option<DraftHit>) {
+        if self.tool == ToolMode::BuildSplitWall
+            && let Some(cell) = self.cursor_ray().and_then(|(o, d)| self.draft_cell(o, d))
+            && let Ok((_, foot, top)) = self.ui_state.active_draft.split_target(cell)
+        {
+            marks.draft_box(foot, top, Paint::new([255, 199, 49], 85, 250, 0.085));
+        }
         let catalog = &self.world.resources;
         if let Some(f) = preview
             && let Some(spec) = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
@@ -20,7 +26,11 @@ impl RunningState {
             for (uri, cell) in f.pieces() {
                 let Some(piece) = catalog.find(uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { continue };
                 let (lo, hi) = piece.fixture_bounds(angle);
-                marks.fixture_footprint(cell + lo, cell + hi, angle, f.problem.is_some());
+                if piece.door.is_some() {
+                    marks.door_facing(cell + lo, cell + hi, angle, f.problem.is_some());
+                } else {
+                    marks.fixture_footprint(cell + lo, cell + hi, angle, f.problem.is_some());
+                }
             }
             if f.problem.is_some() {
                 let paint = Paint::new([255, 55, 38], 30, 185, 0.0);
@@ -29,8 +39,27 @@ impl RunningState {
                 }
             }
         }
-        if self.tool != ToolMode::Select || !self.ui_state.editing_draft(self.tool, self.selected) { return; }
+        //整栋预览和门窗工具都能查看已有门的朝向，其他工具仅标出当前选中的门。
+        let mark_door = |marks: &mut MapMarks, f: &sh_assets::building_template::BlueprintFixture, origin: IVec3| {
+            let Some(spec) = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { return };
+            if spec.door.is_none() { return; }
+            let (lo, hi) = spec.fixture_bounds(f.rotation_deg);
+            let p = origin + f.local_pos;
+            marks.door_facing(p + lo, p + hi, f.rotation_deg, false);
+        };
+        if self.tool == ToolMode::PlaceTemplate && let Some(t) = self.template_preview.as_ref().and_then(|p| p.drawing()) {
+            for f in &t.bp.fixtures { mark_door(marks, f, t.origin); }
+            return;
+        }
+        if !self.ui_state.editing_draft(self.tool, self.selected) { return; }
         let draft = self.ui_state.draft_preview.as_ref().unwrap_or(&self.ui_state.active_draft);
+        if self.tool == ToolMode::BuildPortal {
+            let ceiling = draft.ceiling();
+            for f in &draft.fixtures {
+                if draft.visible_fixture(f, ceiling) { mark_door(marks, f, IVec3::ZERO); }
+            }
+        }
+        if self.tool != ToolMode::Select { return; }
         let hovered = match hit {
             Some(DraftHit::Voxel(hit)) if draft.is_block_cell(hit.cell) => {
                 marks.draft_box(hit.cell, hit.cell, Paint::new([255, 255, 192], 16, 128, 0.0));
@@ -48,6 +77,10 @@ impl RunningState {
             if !draft.visible_fixture(f, ceiling) { continue; }
             let Some(spec) = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { continue };
             let (lo, hi) = spec.fixture_bounds(f.rotation_deg);
+            if spec.door.is_some() {
+                marks.door_facing(f.local_pos + lo, f.local_pos + hi, f.rotation_deg, invalid);
+                continue;
+            }
             marks.fixture_footprint(f.local_pos + lo, f.local_pos + hi, f.rotation_deg, invalid);
             let paint = if invalid { Paint::new([255, 0, 0], 128, 128, 0.0) }
                 else if selected.contains(&i) { Paint::new([255, 255, 0], 16, 128, 0.0) }
@@ -82,6 +115,7 @@ impl RunningState {
                 marks.draft_box(f.cell + lo, f.cell + hi - IVec3::ONE, Paint::new(rgb, 38, 225, 0.055));
             }
         }
+        let mining_view = self.mining_view();
         let scene = &mut self.renderer.scene;
         for &(index, kind) in &scene.pending_landmarks {
             let f = &self.world.furniture[index];
@@ -179,7 +213,7 @@ impl RunningState {
             for cmd in remote.pending_marks() { marks.pending(&self.world, cmd, clip); }
             for request in &self.pending_placements { request.draw(&mut marks, &self.world); }
         }
-        scene.mining_shells.draw(&mut marks, &self.world.mining_zones, &frustum, clip,
+        scene.mining_shells.draw(&mut marks, &self.world.mining_zones, &frustum, clip, mining_view,
             |id| options.mining || overview || mine_tool || highlighted(SelectedTarget::MiningZone(id)));
 
         //驻防绘制实际防区，进攻和行军标记目标位置。

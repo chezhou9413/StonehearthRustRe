@@ -48,7 +48,7 @@ struct ShCall {
 #define SH_AFTER (12)
 #define SH_BULLETIN (13)
 #define SH_PUT_TEXT (14)
-#define SH_API_LEVEL (8)
+#define SH_API_LEVEL (11)
 #define SH_SELECT (15)
 #define SH_FIELD (16)
 #define SH_SELECT_NTH (17)
@@ -160,6 +160,24 @@ struct ShCall {
 #define SH_ABANDON_DELIVERY (263)
 #define SH_MAP_PROFILE (340)
 #define SH_MAP_CELLS (341)
+#define SH_MAP_COLUMNS (344)
+typedef struct ShMapColumn {
+    uint32_t distance;
+    int32_t edge, height;
+    uint8_t surface, soil, rock, depth;
+} ShMapColumn;
+#define SH_MAP_DEPART (342)
+#define SH_MAP_RETURN (343)
+typedef struct ShSceneBox {
+    float center[3], size[3];
+    uint8_t rgb[3];
+    uint32_t id;
+} ShSceneBox;
+typedef struct ShSceneView {
+    float focus[3], width, yaw, pitch, aspect;
+    const ShSceneBox *blocks;
+    size_t count;
+} ShSceneView;
 //建图回调期间使用，格子按行排列。
 typedef struct ShMapProfile {
     uint8_t tiles, lakes, valleys, octaves;
@@ -193,6 +211,8 @@ typedef struct ShMapCell {
 #define SH_UI_COMBO (117)
 #define SH_UI_RESET (118)
 #define SH_UI_MAP_PICK (119)
+#define SH_UI_SCENE (120)
+#define SH_UI_BUTTONS (121)
 #define SH_UI_REMOTE (8)
 
 //使用 Windows x64 默认布局和 C 调用约定。未识别的处理器必须返回空指针。

@@ -110,9 +110,7 @@ impl PlanterWork {
     //取消时只释放自己的预约，手中的实物由现有中断流程接管。
     pub(crate) fn release(self, w: &mut GameWorld, who: u32) {
         work_supplies::release_source(w, self.pickup, who);
-        if let Some(f) = w.furniture.iter_mut().find(|f| f.id == self.id && f.reserved_by == Some(who)) {
-            f.reserved_by = None;
-        }
+        w.release_furniture(self.id, who);
     }
 
     //取种、抵达和动作结束都复核任务。改种或蜂群先一步授粉会取消旧操作。

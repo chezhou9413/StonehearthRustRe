@@ -71,6 +71,18 @@ pub(crate) fn preview_mesh(assets: &AssetDatabase, entry: &CatalogEntry) -> Resu
         (path, bench.idle_effect.clone().ok_or_else(|| lang::trf("client.model_cache.workspace_skeleton_missing_standby_effect", &[format_args!("{path}")]))?)
     } else if spec.is_portal || spec.workshop.is_some() {
         return combine(assets, entry, None, &[], |_, _| {});
+    } else if spec.blocks_walk && entry.resource_id.is_some_and(|id| assets.resources.get(id).meta.storage.is_some()) {
+        //箱体网格保持底面居中，只收紧会伸进相邻墙格的箱盖和包边。
+        let mut mesh = super::centered_qb_data(assets, &entry.qb_path)?;
+        let (lo, hi) = spec.fixture_bounds(0);
+        let turn = glam::Quat::from_rotation_y(entry.model_yaw);
+        let half = (hi - lo).as_vec3() * 0.5;
+        let extent = mesh.vertices.iter().fold(Vec3::ZERO, |bound, v| {
+            bound.max((turn * Vec3::from(v.position)).abs() * entry.scale)
+        });
+        let fit = (half.x / extent.x).min(half.z / extent.z).min(1.0);
+        for v in &mut mesh.vertices { v.position = (Vec3::from(v.position) * fit).to_array(); }
+        return Ok(mesh);
     } else {
         return super::centered_qb_data(assets, &entry.qb_path);
     };

@@ -142,7 +142,7 @@ impl GameWorld {
         let Some((wave, _)) = self.form_encounter(owner, origin, &site.groups, 1, &blocked) else { return };
         let camp = if site.fire.is_some() || kind == Kind::Chest {
             let id = self.place_enemy_camp(owner, CampKind::Wild(kind), kind.label(), center, Vec::new());
-            for h in &mut self.hostiles[first..] { h.camp_id = Some(id); }
+            for h in self.hostiles.iter_mut().skip(first) { h.camp_id = Some(id); }
             if let Some(fire) = &site.fire {
                 let camp = self.enemy_camps.last_mut().expect_text("sim.campaigns_wild.camps_established");
                 camp.props.push(prop(fire));

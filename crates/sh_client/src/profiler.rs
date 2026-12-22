@@ -166,6 +166,7 @@ impl Monitor {
         self.report.update(&run.totals, &run.names, &run.samples);
         self.revision += 1;
         let slice = report::interval(&batch, world, self.report.frame.seconds, self.latest, &run.frame_times_ns, stats);
+        self.report.engine = slice.engine;
         if let Err(err) = serde_json::to_writer(&mut run.stream, &slice).map_err(std::io::Error::from)
             .and_then(|()| run.stream.write_all(b"\n")).and_then(|()| run.stream.flush()) {
             profile::enable(false);

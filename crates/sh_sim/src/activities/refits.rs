@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ResourceId, SimEvent, storage::ItemQuality, work_supplies::Source};
+use crate::{ResourceId, storage::ItemQuality, work_supplies::Source};
 use sh_assets::activities::Refit;
 
 impl PlacedFurniture {
@@ -111,32 +111,13 @@ impl Work {
 
     //从散货或货箱领一件，再去原地改装。失去通路时让出工单和原料。
     pub(super) fn pickup(mut self, w: &mut GameWorld, i: usize, idx: usize, budget: &mut usize) {
-        let (source, kind) = self.pickup.unwrap();
-        let c = &w.citizens[i];
-        let (who, feet) = (c.id, c.cell_pos());
-        let Some(pos) = source.contact(w, c.owner, feet) else { return interrupt_citizen_task(w, i, false) };
-        if c.anim_state != AnimState::CarryPickup {
-            work_supplies::face(&mut w.citizens[i], pos);
-            w.citizens[i].set_anim(AnimState::CarryPickup, true);
-            return;
-        }
-        if c.anim_time < w.resources.animal_work.pickup_seconds || *budget == 0 { return; }
-        *budget -= 1;
-        if let Source::Container(id, q) = source && !w.reserved_unit_in_box(c, id, kind, q) {
-            return interrupt_citizen_task(w, i, false);
-        }
-        let mut goals = w.installation_stands(&w.furniture[idx]);
-        goals.retain(|&g| w.topology.are_connected(feet, g));
-        let path = if goals.contains(&feet) { Vec::new() }
-            else if !goals.is_empty() && let Some(p) = find_path_to_any(&w.terrain, feet, &goals) { p }
-            else { return interrupt_citizen_task(w, i, false) };
-        let Some(item) = work_supplies::take_unit(w, source, kind, who) else { return interrupt_citizen_task(w, i, false) };
-        let c = &mut w.citizens[i];
-        crate::hauling::hold(c, item);
-        self.pickup = None;
-        c.task = CitizenTask::Activity(self);
-        c.path = path.into();
-        c.set_anim(AnimState::CarryIdle, true);
-        w.events.push(SimEvent::ItemPickedUp { pos: c.pos });
+        let pickup = self.pickup.take().unwrap();
+        work_supplies::collect_for_site(w, i, budget, pickup, CitizenTask::Activity(self), |w, feet| {
+            let mut goals = w.installation_stands(&w.furniture[idx]);
+            goals.retain(|&g| w.topology.are_connected(feet, g));
+            if goals.contains(&feet) { Some(Vec::new()) }
+            else if goals.is_empty() { None }
+            else { find_path_to_any(&w.terrain, feet, &goals) }
+        });
     }
 }

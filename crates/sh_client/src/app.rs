@@ -28,10 +28,19 @@ mod walk;
 #[cfg(target_os = "windows")]
 mod window_size;
 
+//只在编辑器内播放时接管全屏和停止快捷键。
+fn embedded() -> bool {
+    #[cfg(windows)]
+    { ironvoxel_render::play::embedded() }
+    #[cfg(not(windows))]
+    { false }
+}
+
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::Instant;
+use std::sync::{Arc, mpsc};
+use ironvoxel::loading::LoadTask;
+use std::time::{Duration, Instant};
 
 use glam::{IVec2, IVec3, Mat4, Vec2, Vec3};
 use sh_assets::{AssetDatabase, AssetPaths};
@@ -82,8 +91,7 @@ struct LoadedWorldPayload {
 //开局和读档共用异步加载界面。读档失败时保留之前的世界和界面。
 struct AsyncWorldLoader {
     title: String,
-    progress: Arc<Mutex<(f32, String)>>,
-    rx: mpsc::Receiver<Result<LoadedWorldPayload, String>>,
+    task: LoadTask<Result<LoadedWorldPayload, String>>,
     restore_from: Option<ScreenState>,
     ready_payload: Option<LoadedWorldPayload>,
     display_progress: f32,
@@ -95,6 +103,7 @@ struct AsyncWorldLoader {
 pub struct GameApp {
     paths: AssetPaths,
     initial_settings: GameSettings,
+    next_frame: Instant,
     assets: Option<AssetDatabase>,
     boot: Option<loading::Boot>,
     state: Option<RunningState>,
@@ -206,10 +215,17 @@ impl GameApp {
         Self {
             paths,
             initial_settings,
+            next_frame: Instant::now(),
             assets: None,
             boot: None,
             state: None,
         }
+    }
+
+    //设备丢失后停止派发渲染任务，避免继续配置失效的交换链。
+    fn gpu_failed(&self) -> bool {
+        self.boot.as_ref().is_some_and(|b| b.display.diagnostics.failed())
+            || self.state.as_ref().is_some_and(|s| s.renderer.diagnostics.failed())
     }
 
     //模组定义通过校验后，沿用启动画面的设备创建场景。
@@ -224,7 +240,7 @@ impl GameApp {
         let models = ModelCache::load(&renderer.device, &assets)?;
         art.draw(&egui_ctx, renderer.ui_surface(), &window, 91, lang::tr("client.app.loading_particles_terrain"));
         let particles = ParticleSystem::load(&renderer.device, &assets, &models)?;
-        renderer.sync_dirty_chunks(&mut world, &assets);
+        renderer.sync_dirty_chunks(&mut world);
         art.draw(&egui_ctx, renderer.ui_surface(), &window, 94, lang::tr("client.app.load_interfaces_fonts_cursors"));
         configure_egui_style(&egui_ctx, |path| assets.read_media(path))?;
         let ui_textures = UiTextures::load(&egui_ctx, &assets)?;
@@ -343,6 +359,14 @@ impl RunningState {
     }
 }
 
+//系统也可能主动触发重绘。按实际开帧时间调度，长帧结束后不追赶错过的帧。
+fn begin_frame(next: &mut Instant, limit: u16) -> bool {
+    let now = Instant::now();
+    if now < *next { return false; }
+    *next = if limit == 0 { now } else { now + Duration::from_secs_f64(1.0 / f64::from(limit)) };
+    true
+}
+
 impl ApplicationHandler for GameApp {
     //窗口创建后先显示加载画卷，主菜单等待模组装配完成。
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -366,7 +390,16 @@ impl ApplicationHandler for GameApp {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if self.gpu_failed() { event_loop.exit(); return; }
+        let event = if embedded() && matches!(&event, WindowEvent::KeyboardInput { event: key, .. }
+            if key.state.is_pressed() && !key.repeat && key.physical_key == PhysicalKey::Code(winit::keyboard::KeyCode::F6)) {
+            WindowEvent::CloseRequested
+        } else { event };
+        if embedded() && matches!(event, WindowEvent::Destroyed) { event_loop.exit(); return; }
         if let Some(boot) = &mut self.boot {
+            if matches!(event, WindowEvent::RedrawRequested) && boot.animating() && !begin_frame(&mut self.next_frame, 30) {
+                return;
+            }
             if let Some(loaded) = boot.event(event_loop, &self.paths, event)
                 && let Err(err) = self.enter_menu(event_loop, loaded) {
                 log::error!("{}", lang::trf("client.app.failed_initialize_main_menu", &[format_args!("{err}")]));
@@ -378,6 +411,11 @@ impl ApplicationHandler for GameApp {
             return;
         };
 
+        if matches!(event, WindowEvent::RedrawRequested) && !state.background_tick() {
+            let loading = state.mod_job.is_some() || state.screen == ScreenState::Loading;
+            let limit = if loading || !state.window.has_focus() { 30 } else { state.settings.frame_limit };
+            if !begin_frame(&mut self.next_frame, limit) { return; }
+        }
         if let Some(size) = state.surface_state.update(&state.window, &event) {
             state.renderer.configure_surface(size.width, size.height);
             state.camera.set_aspect(size.width, size.height);
@@ -496,7 +534,14 @@ impl ApplicationHandler for GameApp {
 
     //最小化后系统可能不再派发重绘事件，按时钟推进后台模拟，不轮询交换链。
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if let (Some(state), Some(assets)) = (&mut self.state, &mut self.assets) {
+        if self.gpu_failed() { event_loop.exit(); return; }
+        let window = if let Some(boot) = &self.boot {
+            if !boot.animating() {
+                event_loop.set_control_flow(ControlFlow::Wait);
+                return;
+            }
+            &boot.window
+        } else if let (Some(state), Some(assets)) = (&mut self.state, &mut self.assets) {
             if state.background_tick() {
                 let period = std::time::Duration::from_millis(33);
                 if state.last_frame.elapsed() >= period {
@@ -509,8 +554,15 @@ impl ApplicationHandler for GameApp {
                 event_loop.set_control_flow(ControlFlow::WaitUntil(state.last_frame + period));
                 return;
             }
-            event_loop.set_control_flow(ControlFlow::Poll);
-            state.window.request_redraw();
+            &state.window
+        } else {
+            return;
+        };
+        if Instant::now() < self.next_frame {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            window.request_redraw();
         }
     }
 }
@@ -520,6 +572,11 @@ fn advance_frame(event_loop: &ActiveEventLoop, state: &mut RunningState, assets:
     state.profiler.begin_frame();
     let was_playing = state.screen == ScreenState::InGame;
     let quit = tick_and_render(state, assets, paths);
+    #[cfg(windows)]
+    if state.surface_state == SurfaceState::Ready {
+        let stats = state.renderer.stats;
+        ironvoxel_render::play::frame(&state.window, stats.draw_calls, stats.terrain.gpu_ms);
+    }
     if was_playing && state.screen != ScreenState::InGame {
         state.profiler.finish(&state.world, state.renderer.stats, &state.renderer.gpu_name);
     } else {
@@ -538,27 +595,15 @@ fn begin_async_embark_loading(cfg: EmbarkConfig, state: &mut RunningState, asset
     };
     let resources = assets.resources.clone();
     let crops = assets.crops.clone();
-    let progress = Arc::new(Mutex::new((0.03_f32, lang::tr("client.app.ecoworld_generator_being_activated").to_string())));
-    let progress_worker = progress.clone();
-    let (tx, rx) = mpsc::channel();
-
-    std::thread::spawn(move || {
-        let new_world = GameWorld::new_from_embark(&cfg, resources, crops, |p, stage| {
-            if let Ok(mut g) = progress_worker.lock() {
-                *g = (p, stage.to_string());
-            }
-        });
-        let _ = tx.send(new_world.map(|world| LoadedWorldPayload {
-            world,
-            debug_init: None,
-        }));
+    let task = LoadTask::spawn(0.03, lang::tr("client.app.ecoworld_generator_being_activated"), move |report| {
+        GameWorld::new_from_embark(&cfg, resources, crops, report)
+            .map(|world| LoadedWorldPayload { world, debug_init: None })
     });
 
     state.stress_bench.reset();
     state.loader = Some(AsyncWorldLoader {
         title,
-        progress,
-        rx,
+        task,
         ready_payload: None,
         restore_from: None,
         display_progress: 0.04,
@@ -603,24 +648,14 @@ fn begin_async_debug_loading(
             4,
         ),
     };
-    let progress = Arc::new(Mutex::new((0.03_f32, init_stage.to_string())));
-    let progress_worker = progress.clone();
-    let (tx, rx) = mpsc::channel();
-
-    std::thread::spawn(move || {
+    let task = LoadTask::spawn(0.03, init_stage, move |report| {
         let t0 = Instant::now();
-        let report = |p: f32, stage: &'static str| {
-            if let Ok(mut g) = progress_worker.lock() {
-                *g = (p, stage.to_string());
-            }
-        };
         let scenario = match scenario {
             DebugScene::Construction(test) => {
                 let result = tower.transpose()
                     .and_then(|layout| GameWorld::new_construction_test(resources, crops, &templates, layout, report))
                     .map(|(world, id)| LoadedWorldPayload { world, debug_init: Some(DebugInit::Construction(id, test)) });
-                let _ = tx.send(result);
-                return;
+                return result;
             }
             DebugScene::Stress(scenario) => scenario,
         };
@@ -633,18 +668,17 @@ fn begin_async_debug_loading(
             }
         };
         let gen_ms = t0.elapsed().as_secs_f32() * 1000.0;
-        let _ = tx.send(Ok(LoadedWorldPayload {
+        Ok(LoadedWorldPayload {
             world: new_world,
             debug_init: Some(DebugInit::Stress(init, gen_ms)),
-        }));
+        })
     });
 
     state.host_embark = None;
     state.stress_bench.reset();
     state.loader = Some(AsyncWorldLoader {
         title: loader_title.to_string(),
-        progress,
-        rx,
+        task,
         ready_payload: None,
         restore_from: None,
         display_progress: 0.04,
@@ -662,7 +696,7 @@ fn begin_async_debug_loading(
     state.audio.play_ui(SfxKind::UiEmbark);
 }
 
-// 将用户设置实时应用到音频、Vulkan 渲染器、窗口全屏状态与镜头灵敏度
+//实时应用音频、画面、全屏与镜头设置。
 fn apply_live_settings(state: &mut RunningState) {
     sh_assets::i18n::set_language(&state.settings.language);
     sh_assets::i18n::set_english_backup(!state.world.ace_enabled() || state.settings.english_backup);
@@ -673,7 +707,7 @@ fn apply_live_settings(state: &mut RunningState) {
     state.camera.rot_speed_mult = state.settings.camera_rot_speed;
     state.camera.zoom_speed_mult = state.settings.camera_zoom_speed;
     let is_fs = state.window.fullscreen().is_some();
-    if state.settings.fullscreen != is_fs {
+    if !embedded() && state.settings.fullscreen != is_fs {
         state.window.set_fullscreen(state.settings.fullscreen.then_some(Fullscreen::Borderless(None)));
         state.surface_state = SurfaceState::Refresh;
         state.window.request_redraw();
@@ -934,8 +968,10 @@ fn clamped_marquee_end(state: &RunningState, start: IVec2, raw_end: IVec2) -> IV
         | ToolMode::BuildCustomWall
         | ToolMode::BuildCustomFloor
         | ToolMode::BuildBlocks
-        | ToolMode::BuildRoad
         | ToolMode::BuildRoof => 32,
+        //道路沿地图连续铺设，拖出地平线时只截到地图边缘。
+        ToolMode::BuildRoad => return raw_end.clamp(IVec2::ZERO,
+            IVec2::new(state.world.terrain.size_x() - 1, state.world.terrain.size_z() - 1)),
         _ => return raw_end,
     };
     let limit = IVec2::splat(max_side - 1);
@@ -1421,26 +1457,22 @@ fn tick_and_render(
         loader.elapsed += raw_dt;
         loading_title = loader.title.clone();
         if loader.ready_payload.is_none() {
-            match loader.rx.try_recv() {
+            match loader.task.poll() {
                 Ok(Ok(payload)) => loader.ready_payload = Some(payload),
                 Ok(Err(reason)) => load_error = Some(reason),
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => load_error = Some(lang::tr("client.app.backstage_map_loads_abnormally").into()),
             }
         }
-        let (target_p, stage) = loader
-            .progress
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_else(|_| (0.5, lang::tr("client.app.building_world").to_string()));
+        let (target_p, stage) = loader.task.progress();
         let effective_target = if loader.ready_payload.is_some() { 1.0 } else { target_p.min(0.94) };
         let step_rate = if loader.ready_payload.is_some() { 0.85 } else { 0.65 };
         loader.display_progress = (loader.display_progress + raw_dt * step_rate).min(effective_target);
         loading_progress = loader.display_progress;
         loading_stage = if loader.ready_payload.is_some() && loader.display_progress > 0.95 {
-            lang::tr("client.app.uploading_vulkan_topographic_segment_grid").to_string()
+            lang::tr("client.app.uploading_terrain_meshes").to_string()
         } else {
-            stage
+            stage.to_owned()
         };
         loading_bg_seed = loader.bg_seed;
 
@@ -1485,7 +1517,7 @@ fn tick_and_render(
         state.renderer.building_cut = Default::default();
         state.world.terrain.mark_all_dirty();
         let t_up = Instant::now();
-        state.renderer.sync_dirty_chunks(&mut state.world, assets);
+        state.renderer.sync_dirty_chunks(&mut state.world);
         state.renderer.sync_dirty_buildings(&mut state.world,Default::default(),state.camera.eye_position());
         let upload_ms = t_up.elapsed().as_secs_f32() * 1000.0;
         state.particles.reset_world_emitters();
@@ -1633,7 +1665,7 @@ fn tick_and_render(
     placement::receive_confirmation(state);
     if let Some(mut synced_world) = remote_snapshot_world {
         state.leave_walk();
-        state.renderer.sync_dirty_chunks(&mut synced_world, assets);
+        state.renderer.sync_dirty_chunks(&mut synced_world);
         let my_pid = state.remote_client.as_ref().map_or(1, |r| r.local_player_id);
         let my_camp = synced_world
             .players
@@ -1686,6 +1718,11 @@ fn tick_and_render(
     state.world.set_walker(state.world.viewer, local_walk);
     //客机打开菜单时房主仍在推进世界，只有本地模拟停下和读档等待才冻结场景声。
     let local_game = state.screen == ScreenState::InGame && !is_remote_client;
+    //开房和加入服务器时立即恢复联机规则，不把本机偏好写入存档或网络快照。
+    state.world.single_player_limit = if local_game && state.host_server.is_none() && state.world.players.len() == 1 {
+        let range = crate::settings::SOLO_POPULATION;
+        state.settings.population_limit.map(|n| n.clamp(*range.start(), *range.end()))
+    } else { None };
     let mut sim_ms = 0.0;
     let menu_open = state.ui_state.show_esc_menu || state.ui_state.show_settings_panel || report_modal_open
         || state.ui_state.show_save_panel || state.ui_state.quit_request.is_some();
@@ -1844,7 +1881,8 @@ fn tick_and_render(
     }
     let ui_start = Instant::now();
     let mut full_output = state.egui_ctx.run(raw_input, |ctx| {
-        if state.screen == ScreenState::InGame {
+        let town = state.screen == ScreenState::InGame && crate::ui_mods::active_scene(&state.scripts, &state.ui_state).is_none();
+        if town {
             if state.settings.show_citizen_paths {
                 crate::map_marks::draw_citizen_paths(ctx, &state.world, &state.camera,
                     &state.renderer.mining_cut, state.selected);
@@ -1855,7 +1893,7 @@ fn tick_and_render(
             walk.draw(ctx, &mut state.ui_textures, assets, &state.world, &state.camera, &state.motion, &state.settings);
             return;
         }
-        if state.screen == ScreenState::InGame {
+        if town {
             if let Some(picker) = &state.ui_state.mod_picker {
                 picker.draw(ctx, state.camera.view_proj(), hover_cell.map(|p| p + IVec3::Y));
             }
@@ -1936,6 +1974,10 @@ fn tick_and_render(
             host_port,
             remote_status,
         );
+        if ui_actions.scene_frame {
+            state.world_input_rect = egui::Rect::NOTHING;
+            return;
+        }
         state.profiler.draw(ctx, &mut state.ui_textures, assets, &mut state.ui_state.show_profiler);
         state.world_input_rect = if state.screen == ScreenState::InGame { ctx.available_rect() } else { egui::Rect::NOTHING };
         if preview_tool == state.tool && let Some((text, color)) = &placement_tip
@@ -1953,7 +1995,7 @@ fn tick_and_render(
     }
     let cursor_icon = full_output.platform_output.cursor_icon;
     //搜索框先绘制、物品卡后选中时，不把已失焦的输入法请求再传给窗口。
-    if !state.egui_ctx.wants_keyboard_input() { full_output.platform_output.ime = None; }
+    if !state.editing_text() { full_output.platform_output.ime = None; }
     state
         .egui_winit
         .handle_platform_output(&state.window, std::mem::take(&mut full_output.platform_output));
@@ -2081,7 +2123,7 @@ fn tick_and_render(
     if ui_actions.start_trial {
         //试玩的和平难度和随机队伍只用于本局，不写回开房配置。
         let mut cfg = EmbarkConfig::new(state.embark.world_seed, state.settings.default_colony_scale);
-        cfg.apply_kingdom(KingdomKind::Ascendancy, assets.resources.vanilla.as_deref());
+        cfg.select_kingdom(KingdomKind::Ascendancy as usize, &assets.vanilla, false);
         cfg.game_mode = sh_sim::GameModeKind::Peaceful;
         begin_async_embark_loading(cfg, state, assets);
     } else if ui_actions.quick_embark {
@@ -2435,7 +2477,7 @@ fn tick_and_render(
     if let Some(season) = ui_actions.new_season {
         let sidx = sh_sim::Season::ALL.iter().position(|s| *s == season).unwrap_or(0) as u8;
         dispatch_player_command(state, PlayerCommand::SetSeason { season_idx: sidx });
-        state.renderer.sync_dirty_chunks(&mut state.world, assets);
+        state.renderer.sync_dirty_chunks(&mut state.world);
         let local_pid = state.remote_client.as_ref().map_or(0, |r| r.local_player_id);
         state.audio.sync_world_audio(&state.world, &state.motion, assets, local_pid);
     }
@@ -2549,7 +2591,7 @@ fn tick_and_render(
             sh_assets::logger::push_log(sh_assets::logger::LogLevel::Info, "dev", summary);
         }
         if need_chunk_sync {
-            state.renderer.sync_dirty_chunks(&mut state.world, assets);
+            state.renderer.sync_dirty_chunks(&mut state.world);
             let local_pid = state.remote_client.as_ref().map_or(0, |r| r.local_player_id);
             state.audio.sync_world_audio(&state.world, &state.motion, assets, local_pid);
         }
@@ -2559,12 +2601,18 @@ fn tick_and_render(
         camp = None;
         template_preview::update_preview(state, assets);
     }
+    //世界模拟和联机指令已结算，独立场景只提交自己的视口与界面。
+    if ui_actions.scene_frame {
+        state.reset_world_input();
+        state.renderer.ui_surface().loading(&state.egui_ctx, full_output);
+        return false;
+    }
     let mesh_start = Instant::now();
     let cuts = if state.mining_view() { state.world.mining_zones.as_slice() } else { &[] };
     state.renderer.building_cut.whole_buildings = state.world.ace_enabled() && !state.settings.graphics.terrain_slice_buildings
         && matches!(state.ui_state.vision.mode, crate::terrain_vision::TerrainMode::Slice(_));
     state.renderer.mining_cut.update(&mut state.world.terrain, cuts,state.ui_state.vision.mode);
-    state.renderer.sync_dirty_chunks(&mut state.world, assets);
+    state.renderer.sync_dirty_chunks(&mut state.world);
     let editing = state.ui_state.editing_draft(state.tool, state.selected) && state.screen == ScreenState::InGame;
     state.renderer.edited_site = state.ui_state.site_edit.as_ref().filter(|_| editing).map(|edit| edit.id);
     state.renderer.sync_dirty_buildings(&mut state.world,state.ui_state.vision.building,state.camera.eye_position());
@@ -2633,17 +2681,17 @@ fn tick_and_render(
     ) {
         Ok(()) => {
             let render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
+            state.renderer.diagnostics.record(render_ms, state.renderer.stats, state.settings.frame_limit);
             //与帧率使用相同的平滑系数，避免高速下每帧模拟步数不同造成读数跳动。
             for (avg, ms) in state.renderer.stats.phase_ms.iter_mut().zip([sim_ms, ui_ms, mesh_ms, render_ms]) {
                 *avg += (ms - *avg) * 0.08;
             }
         }
-        Err(err @ (wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Timeout)) => {
-            log::warn!("{}", lang::trf("client.app.vulkan_display_frame_available_exchange", &[format_args!("{err}")]));
+        Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
             state.surface_state = SurfaceState::Refresh;
-            state.window.request_redraw();
         }
-        Err(err) => log::error!("{}", lang::trf("client.app.vulkan_render_frame_error", &[format_args!("{err}")])),
+        Err(wgpu::SurfaceError::Timeout) => {}
+        Err(_) => return true,
     }
     if let Some((name, pos)) = state.renderer.take_titan_cue() {
         state.audio.titan_action(name, pos);

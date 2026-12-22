@@ -161,7 +161,7 @@ impl GameWorld {
         let start = self.hostiles.len();
         let wave = self.spawn_town_squad(Some(owner), center, &squad, squad.len());
         let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns_raids.field_team_needs_monster_template");
-        for (h, (pos, group)) in self.hostiles[start..].iter_mut().zip(members) {
+        for (h, (pos, group)) in self.hostiles.iter_mut().skip(start).zip(members) {
             let key = &group.template;
             h.guard = group.leash.map(|leash| crate::combat::Guard { leash, leave: None });
             h.raiding = h.guard.is_none();

@@ -81,7 +81,7 @@ impl GameWorld {
             let (target, shooter, attack) = (shot.target, shot.shooter_id, shot.attack.clone());
             match target {
                 CombatTarget::Citizen(id) => {
-                    let Some(i) = self.spatial.battle_citizens.get(id) else { continue };
+                    let Some(i) = self.citizens.index_of(id) else { continue };
                     if self.citizens[i].is_incapacitated() { continue; }
                     self.advance_flight_defense(&mut shot, travel, -left);
                     if self.deflect_flight(Defender::Resident(i), shot.defense.response, pos, at) { continue; }
@@ -92,7 +92,7 @@ impl GameWorld {
                     flight::time_contacts(&mut self.events[first..], at);
                 }
                 CombatTarget::Monster(id) => {
-                    let Some(j) = self.spatial.battle_hostiles.get(id) else { continue };
+                    let Some(j) = self.hostiles.index_of(id) else { continue };
                     let m = &mut self.hostiles[j];
                     if m.hp <= 0.0 { continue; }
                     let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.arrow_bag_requires_career_chart").constants.archery.arrows;
@@ -177,7 +177,7 @@ impl GameWorld {
         match attack {
             ProjectileAttack::Skill { .. } => None,
             ProjectileAttack::Archer => {
-                let c = &self.citizens[self.spatial.battle_citizens.get(shooter)?];
+                let c = &self.citizens[self.citizens.index_of(shooter)?];
                 if self.ranged_weapon(c).is_some() {
                     return Some((self.attack_power(c), self.armor_pierce(c), None));
                 }
@@ -191,7 +191,7 @@ impl GameWorld {
                 Some((self.attack_power(c), self.armor_pierce(c), status))
             }
             ProjectileAttack::Enemy { pierce } => {
-                let m = &self.hostiles[self.spatial.battle_hostiles.get(shooter)?];
+                let m = &self.hostiles[self.hostiles.index_of(shooter)?];
                 //动作和物种分别修正有效护甲，两个剩余比例相乘。
                 let armor = (1.0 - pierce) * (1.0 - m.stats.pierce);
                 Some((m.attack_power(), 1.0 - armor, None))

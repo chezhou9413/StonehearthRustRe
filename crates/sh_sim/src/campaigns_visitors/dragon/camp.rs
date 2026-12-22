@@ -37,7 +37,7 @@ impl GameWorld {
             || self.visitor_poses().any(|(_, a)| inside(Vec3::from_array(a.position).floor().as_ivec3()))
             || self.hostiles.iter().any(|h| inside(Vec3::from_array(h.pos).floor().as_ivec3()))
             || self.enemy_camps.iter().any(|c| inside(Vec3::from_array(c.center).floor().as_ivec3()))
-            || self.voxel_diffs.keys().any(|&p| inside(p))
+            || self.voxel_diffs.iter().any(|(p, _)| inside(p))
         {
             return false;
         }

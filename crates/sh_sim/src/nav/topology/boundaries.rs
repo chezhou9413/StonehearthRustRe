@@ -1,5 +1,6 @@
 use super::{CHUNK_SIZE, TopologyRegions, VoxelWorld, can_step_between};
 use glam::IVec3;
+use ironvoxel::cell_index;
 
 //只记分块和局部编号，其他分块的连通域数量变化不会使缓存失效。
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -23,14 +24,14 @@ impl TopologyRegions {
 
     //更新边界和双向通行查询都要检查可能记录本块出入口的相邻分块。
     pub(super) fn boundary_sources(&self, world: &VoxelWorld, i: usize, indices: &mut Vec<usize>) {
-        let sx = self.chunks_x;
-        let sz = self.chunks_z;
+        let sx = self.grid.x;
+        let sz = self.grid.z;
         let p = world.chunks()[i].coord;
         indices.push(i);
         if p.x > 0 { indices.push(i - 1); }
         if p.z > 0 { indices.push(i - sx); }
         if p.y == 0 { return; }
-        let below = i - sx * sz;
+        let below = i - self.grid.layer_len();
         indices.push(below);
         if p.x > 0 { indices.push(below - 1); }
         if p.z > 0 { indices.push(below - sx); }
@@ -46,13 +47,10 @@ impl TopologyRegions {
         let side = CHUNK_SIZE as i32;
         let origin = world.chunks()[i].coord * side;
         let mut connect = |from: u16, a: IVec3, b: IVec3| {
-            if !world.in_bounds(b.x, b.y, b.z) { return; }
-            let q = b / side;
-            let chunk = q.x as usize + self.chunks_x * (q.z as usize + self.chunks_z * q.y as usize);
+            let Some((chunk, [x, y, z])) = self.grid.locate(b) else { return; };
             let target = &self.chunk_data[chunk];
             if target.comp_count == 0 { return; }
-            let rel = b - q * side;
-            let to = target.comp[crate::voxel_world::VoxelChunk::idx(rel.x as usize, rel.y as usize, rel.z as usize)];
+            let to = target.comp[cell_index(x, y, z)];
             if to == 0 { return; }
             let pass = if a.x == b.x && a.z == b.z {
                 world.is_ladder(a.x, a.y, a.z) || world.is_ladder(b.x, b.y, b.z)
@@ -68,7 +66,7 @@ impl TopologyRegions {
             for v in 0..CHUNK_SIZE {
                 let end = CHUNK_SIZE - 1;
                 for (x, y, z, dir) in [(end, u, v, IVec3::X), (u, v, end, IVec3::Z), (u, end, v, IVec3::Y)] {
-                    let from = cr.comp[crate::voxel_world::VoxelChunk::idx(x, y, z)];
+                    let from = cr.comp[cell_index(x, y, z)];
                     if from == 0 { continue; }
                     let a = origin + IVec3::new(x as i32, y as i32, z as i32);
                     if dir == IVec3::Y {

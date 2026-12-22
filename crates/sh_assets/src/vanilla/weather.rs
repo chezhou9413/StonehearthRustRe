@@ -200,11 +200,6 @@ impl Forecast {
         None
     }
 
-    //随机数取自房主的世界状态，预估成熟时间不消耗这个序列。
-    pub fn choose(&self, roll: u32) -> WeatherKind {
-        self.choose_variant(roll, 0).0
-    }
-
     //同一基础天气可以有多份季节定义，预报和当天共用一次抽取结果。
     pub fn choose_variant(&self, roll: u32, day: u32) -> (WeatherKind, u8) {
         let choices = &self.entries[day as usize % self.entries.len()];

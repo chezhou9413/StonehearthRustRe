@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use ironvoxel::ecs::Column;
 use serde::{Deserialize, Serialize};
 use sh_assets::{components::{Kind, Values}, native::{Point, abi}};
 use crate::{GameWorld, ResourceId, storage::{CarriedItem, ItemQuality}};
@@ -11,9 +12,9 @@ pub fn key(kind: Kind, id: u32) -> u64 { (u64::from(kind as u32) << 32) | u64::f
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Store {
-    pub(crate) data: BTreeMap<u64, Fields>,
-    pub(crate) piles: BTreeMap<u32, Vec<CarriedItem>>,
-    pub(crate) honors: BTreeMap<u64, crate::titles::Record>,
+    pub(crate) data: Column<Fields>,
+    pub(crate) piles: Column<Vec<CarriedItem>, u32>,
+    pub(crate) honors: Column<crate::titles::Record>,
     #[serde(skip)]
     pub(crate) revision: u64,
 }
@@ -29,23 +30,6 @@ pub(crate) struct Updates {
 impl Updates {
     //空差量无需发送。
     pub(crate) fn is_empty(&self) -> bool { self.fields.is_empty() && self.piles.is_empty() && self.honors.is_empty() }
-}
-
-//比较快照时同步更新基线，删除最后一项时发送空记录。
-fn changed<K: Copy + Ord, V: Clone + PartialEq>(base: &mut BTreeMap<K, V>, current: &BTreeMap<K, V>) -> Vec<(K, Option<V>)> {
-    let mut out = Vec::new();
-    base.retain(|id, _| {
-        if current.contains_key(id) { return true; }
-        out.push((*id, None));
-        false
-    });
-    for (&id, value) in current {
-        if base.get(&id) != Some(value) {
-            out.push((id, Some(value.clone())));
-            base.insert(id, value.clone());
-        }
-    }
-    out
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -66,24 +50,15 @@ impl Store {
     pub(crate) fn changes(&mut self, current: &Self) -> Updates {
         if self.revision == current.revision { return Updates::default(); }
         self.revision = current.revision;
-        Updates { fields: changed(&mut self.data, &current.data), piles: changed(&mut self.piles, &current.piles),
-            honors: changed(&mut self.honors, &current.honors) }
+        Updates { fields: self.data.changes(&current.data), piles: self.piles.changes(&current.piles),
+            honors: self.honors.changes(&current.honors) }
     }
 
     //联机端只应用已经确认的结果，不重复触发 DLL 事件。
     pub(crate) fn apply(&mut self, changes: Updates) {
-        for (id, fields) in changes.fields {
-            if let Some(fields) = fields { self.data.insert(id, fields); }
-            else { self.data.remove(&id); }
-        }
-        for (id, items) in changes.piles {
-            if let Some(items) = items { self.piles.insert(id, items); }
-            else { self.piles.remove(&id); }
-        }
-        for (id, title) in changes.honors {
-            if let Some(title) = title { self.honors.insert(id, title); }
-            else { self.honors.remove(&id); }
-        }
+        self.data.apply(changes.fields);
+        self.piles.apply(changes.piles);
+        self.honors.apply(changes.honors);
         self.revision = self.revision.wrapping_add(1);
     }
 }
@@ -136,7 +111,7 @@ impl GameWorld {
             let range = key(kind, 0)..=key(kind, u32::MAX);
             store.data.range(range.clone()).next().is_some() || store.honors.range(range).next().is_some()
         };
-        if has(Kind::Citizen) { live.extend(self.citizens.iter().map(|c| key(Kind::Citizen, c.id))); }
+        if has(Kind::Citizen) { live.extend(self.citizens.iter().chain(self.away_citizens()).map(|c| key(Kind::Citizen, c.id))); }
         if has(Kind::Building) { live.extend(self.buildings.iter().map(|b| key(Kind::Building, b.id))); }
         if has(Kind::Furniture) { live.extend(self.furniture.iter().map(|f| key(Kind::Furniture, f.id))); }
         if has(Kind::Object) || !store.piles.is_empty() {
@@ -164,10 +139,10 @@ impl GameWorld {
                     if let Some(bin) = &st.fuel { for item in &bin.items { keep(item); } }
                 }
             }
-            for c in &self.citizens {
+            for c in self.citizens.iter().chain(self.away_citizens()) {
                 if let crate::CitizenTask::Promoting { tool, .. } = c.task { keep(&tool); }
             }
-            for c in &self.citizens {
+            for c in self.citizens.iter().chain(self.away_citizens()) {
                 if let Some(id) = c.gear.promotion_component { live.insert(key(Kind::Object, id.get())); }
             }
         }
@@ -248,7 +223,8 @@ impl GameWorld {
                 }
             }
         }
-        for c in &self.citizens {
+        //清理组件时外派队员和随身实物仍然存活，城内查询只展示本图物品。
+        for c in self.citizens.iter().chain(self.away_citizens().filter(|_| owner.is_none())) {
             let cell = c.cell_pos();
             if owner.is_none_or(|id| id == c.hand_owner()) && let Some(item) = c.hand_cargo()
                 && let Some(id) = item.component_id {

@@ -1,6 +1,6 @@
 use glam::IVec3;
 
-use super::{CHUNK_SIZE, CHUNK_VOLUME, VoxelChunk, VoxelWorld};
+use super::{CHUNK_VOLUME, VoxelChunk, VoxelWorld};
 
 impl VoxelChunk {
     //普通分块不分配颜色表，网格合并只需检查当前分块。
@@ -21,10 +21,8 @@ impl VoxelChunk {
 impl VoxelWorld {
     //返回世界格所在分块及颜色下标。
     fn color_index(&self, p: IVec3) -> Option<(usize, usize)> {
-        if !self.in_bounds(p.x, p.y, p.z) { return None; }
-        let [x, y, z] = p.to_array().map(|n| n as usize);
-        let chunk = self.chunk_index(x / CHUNK_SIZE, y / CHUNK_SIZE, z / CHUNK_SIZE);
-        Some((chunk, VoxelChunk::idx(x % CHUNK_SIZE, y % CHUNK_SIZE, z % CHUNK_SIZE)))
+        let (chunk, [x, y, z]) = self.grid().locate(p)?;
+        Some((chunk, VoxelChunk::idx(x, y, z)))
     }
 
     //存档与联机差分按最终材质读取这一格的外观。
@@ -37,7 +35,7 @@ impl VoxelWorld {
     pub fn set_landmark_color(&mut self, p: IVec3, color: Option<[u8; 3]>) -> bool {
         let Some((chunk, local)) = self.color_index(p) else { return false; };
         if !self.chunks[chunk].set_landmark_color(local, color) { return false; }
-        self.mark_chunk_dirty(chunk);
+        self.chunks.invalidate(chunk);
         true
     }
 }

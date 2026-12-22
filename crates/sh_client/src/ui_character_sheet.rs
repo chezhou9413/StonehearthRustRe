@@ -1,5 +1,5 @@
 use sh_assets::i18n as lang;
-use egui::{Align2, Color32, Context, Pos2, Rect, RichText, Sense, Vec2};
+use egui::{Align2, Color32, Context, FontId, Painter, Pos2, Rect, RichText, Sense, Vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::t;
 use sh_sim::{GameWorld, JobId, TraitId};
@@ -21,6 +21,26 @@ mod titles;
 pub(crate) mod pet;
 
 const IMAGES: &str = "stonehearth/ui/game/character_sheets/citizen_character_sheet/images";
+
+//按实际字宽截断档案单行文本，给省略号预留位置。
+fn fit_text(painter: &Painter, text: &str, font: &FontId, max_width: f32) -> String {
+    if max_width <= 8.0 { return String::new(); }
+    if painter.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size().x <= max_width {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let mut candidate: String = chars[..mid].iter().collect();
+        candidate.push('…');
+        if painter.layout_no_wrap(candidate, font.clone(), Color32::WHITE).size().x <= max_width { lo = mid; }
+        else { hi = mid - 1; }
+    }
+    let mut out: String = chars[..lo].iter().collect();
+    out.push('…');
+    out
+}
 
 //读取人物档案的语言条目。
 fn text(key: &str) -> String {

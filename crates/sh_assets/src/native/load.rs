@@ -29,7 +29,9 @@ fn open(path: &Path) -> Result<libloading::Library> {
 
 #[cfg(not(windows))]
 fn open(path: &Path) -> Result<libloading::Library> {
-    Err(invalid(lang::trf("assets.native.current_raw_package_requires_windows", &[format_args!("{}", path.display())])))
+    //调用前已校验信任配置、规范路径和文件类型。
+    unsafe { libloading::Library::new(path) }
+        .map_err(|e| invalid(lang::trf("assets.native.cannot_load", &[format_args!("{}", path.display()), format_args!("{e}")])))
 }
 
 //该摘要用于内容一致性校验，不用于判断模组是否可信。
@@ -43,7 +45,7 @@ impl NativeMods {
     pub(crate) fn load(vfs: &ModVfs, registry: &mut ModRegistry, cfg: &ModConfig,
         progress: &mut crate::loading::Progress) -> Result<Self> {
         let mut out = Self { stamp: 0xcbf29ce484222325, ..Default::default() };
-        out.groups.resize_with(Point::Ui as usize + 1, Vec::new);
+        out.groups.resize_with(Point::MapColumns as usize + 1, Vec::new);
         for summary in registry.summaries() {
             let Some(spec) = &summary.native else { continue };
             let ns = &summary.namespace;
@@ -59,7 +61,12 @@ impl NativeMods {
             if !pack.is_core && !cfg.trusted_native.contains(ns) {
                 return Err(invalid(lang::trf("assets.native.please_first_confirm_trust_original", &[format_args!("{ns}")])));
             }
-            let path = package_file(&pack.source_path, &spec.library, "dll")?;
+            //清单沿用逻辑库名。不同平台只选择同一路径下对应扩展名的动态库。
+            let mut library = PathBuf::from(&spec.library);
+            if library.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")) {
+                library.set_extension(std::env::consts::DLL_EXTENSION);
+            }
+            let path = package_file(&pack.source_path, &library.to_string_lossy(), std::env::consts::DLL_EXTENSION)?;
             package_file(&pack.source_path, &spec.defs, "json")?;
             let bytes = std::fs::read(&path).map_err(|e| invalid(lang::trf("assets.native.unable_read_dll", &[format_args!("{ns}"), format_args!("{e}")])))?;
             let hash = stamp(0xcbf29ce484222325, &bytes);
@@ -75,7 +82,7 @@ impl NativeMods {
                     || (def.target == Point::Definition && def.subject.is_empty())
                     || (def.remote && def.target != Point::Action)
                     || (def.target == Point::Ui && (def.label.is_empty()
-                        || !matches!(def.panel.as_str(), "window" | "hud" | "panel" | "workshop" | "citizen" | "building" | "furniture" | "object" | "hostile"))) {
+                        || !matches!(def.panel.as_str(), "window" | "scene" | "hud" | "panel" | "workshop" | "citizen" | "building" | "furniture" | "object" | "hostile"))) {
                     return Err(invalid(lang::trf("assets.native.invalid_def_name_mandatory_parameter", &[format_args!("{file}"), format_args!("{}", def.id)])));
                 }
                 if (def.target == Point::Work) != def.work.is_some()
@@ -95,6 +102,15 @@ impl NativeMods {
         for (slot, hook) in out.groups[Point::Work as usize].iter().enumerate() {
             let key = &hook.def.id[hook.namespace.len() + 1..];
             out.work_slots.entry(hook.namespace.clone()).or_default().insert(key.to_owned(), slot);
+        }
+        //地图系统必须显式指向本包拥有的出发入口，不能接管其他模组的队伍。
+        for (slot, hook) in out.groups[Point::MapTick as usize].iter().enumerate() {
+            let action = &hook.def.subject;
+            if !out.groups[Point::Action as usize].iter().any(|h| h.def.id == *action && h.namespace == hook.namespace) {
+                return Err(invalid(lang::trf("assets.native.invalid_def_name_mandatory_parameter",
+                    &[format_args!("{}", hook.def.id), format_args!("{action}")])));
+            }
+            out.map_slots.entry(action.clone()).or_default().push(slot);
         }
         let defs: Vec<_> = out.bindings().map(|h| &h.def).collect();
         let raw = serde_json::to_vec(&(&out.packages, defs)).map_err(|e| invalid(e.to_string()))?;

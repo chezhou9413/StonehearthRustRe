@@ -57,7 +57,7 @@ pub fn draw_settings_window(
                         match state.settings_tab {
                             SettingsTab::Graphics => {
                                 ui.heading(t("ui.settings.tab_graphics"));
-                                graphics::draw(ui, tex, assets, &mut draft.graphics);
+                                graphics::draw(ui, tex, assets, &mut draft);
                                 checkbox(ui, tex, assets, lang::tr("ui.settings.borderless_fullscreen"), &mut draft.fullscreen);
                                 checkbox(ui, tex, assets, lang::tr("ui.settings.show_frame_rate_rendering_stats"), &mut draft.show_perf_hud);
                                 ui.label(lang::tr("ui.settings.ui_scale"));
@@ -186,8 +186,19 @@ pub fn draw_settings_window(
                                     .on_hover_text(lang::tr("ui.settings.applies_hearthlings_who_fall_after"));
                                 ui.label(lang::tr("ui.settings.orders_all_craftable_doors_windows"));
                                 ui.add_space(12.0);
-                                checkbox(ui, tex, assets, &t("ui.settings.reduced_notifications"), &mut draft.reduced_notifications);
-                                ui.label(t("ui.settings.reduced_notifications_tip"));
+                                checkbox(ui, tex, assets, &t("ui.settings.reduced_notifications"), &mut draft.reduced_notifications)
+                                    .on_hover_text(t("ui.settings.reduced_notifications_tip"));
+                                ui.add_space(12.0);
+                                let default = assets.vanilla.constants.default_max_citizens;
+                                let mut limit = draft.population_limit.unwrap_or(default);
+                                ui.horizontal(|ui| {
+                                    if ui.add(egui::Slider::new(&mut limit, crate::settings::SOLO_POPULATION).logarithmic(true).text(lang::tr("ui.settings.population_limit"))).changed() {
+                                        draft.population_limit = Some(limit);
+                                    }
+                                    if ui.button(lang::tr("ui.settings.population_default")).clicked() {
+                                        draft.population_limit = None;
+                                    }
+                                }).response.on_hover_text(lang::tr("ui.settings.population_limit_tip"));
                                 ui.add_space(12.0);
                                 ui.label(lang::tr("ui.settings.starting_population"));
                                 ui.horizontal_wrapped(|ui| {

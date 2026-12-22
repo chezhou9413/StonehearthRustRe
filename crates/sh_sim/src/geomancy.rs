@@ -80,7 +80,7 @@ impl GameWorld {
             return true;
         }
         if !self.set_terrain_voxel(p, mat) { return false; }
-        if color.is_some() { self.terrain.set_landmark_color(p, color); }
+        if color.is_some() && self.terrain.set_landmark_color(p, color) { self.remember_voxel(p, mat); }
         true
     }
 

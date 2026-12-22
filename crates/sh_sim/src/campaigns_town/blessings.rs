@@ -86,11 +86,7 @@ impl Citizen {
             } else { BuffKind::DeityBlessing(gain) };
             self.buffs.apply(applied, f32::MAX, 0);
         }
-        let old_body = self.body;
         [self.mind, self.body, self.spirit] = values;
-        if self.body != old_body {
-            self.move_speed = crate::embark::RosterMember::move_speed_for_body(self.body);
-        }
     }
 }
 

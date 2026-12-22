@@ -1,14 +1,8 @@
 use crate::i18n::{self as lang, ExpectText as _};
-use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
-mod archive;
-use archive::ArchiveCursor;
-
-use zip::ZipArchive;
+use ironvoxel_io::vfs::{PackError, ZipPack, decode_text, lowercase, normalized_path, valid_relative_path};
 
 use crate::error::{AssetError, Result};
 use crate::mod_manager::DiscoveredMod;
@@ -30,10 +24,7 @@ fn external_asset(rel: &str) -> bool {
 
 //归档只保存文件索引和只读句柄，不向磁盘展开内容。
 enum AssetSource {
-    Smod {
-        archive: ZipArchive<ArchiveCursor>,
-        entries: HashMap<String, usize>,
-    },
+    Smod(ZipPack),
     Directory,
 }
 
@@ -47,30 +38,22 @@ pub struct MountedPack {
     definitions: Option<(PathBuf, AssetSource)>,
 }
 
+//保留资源包所在的路径，供游戏显示加载诊断。
+fn pack_error(path: &Path, error: PackError) -> AssetError {
+    match error {
+        PackError::Io(source) => AssetError::Io { path: path.to_owned(), source },
+        PackError::Zip(source) => AssetError::Zip { archive: path.to_owned(), source },
+    }
+}
+
 impl AssetSource {
     //按虚拟路径建立索引，外部资源、核心定义和玩家模组使用各自的可见范围。
     fn archive(path: &Path, namespace: &str, include: fn(&str) -> bool) -> Result<Self> {
-        let file = File::open(path).and_then(ArchiveCursor::new)
-            .map_err(|source| AssetError::Io { path: path.to_owned(), source })?;
-        let archive = ZipArchive::new(file).map_err(|source| AssetError::Zip { archive: path.to_owned(), source })?;
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
-        let prefix = format!("{namespace}/");
-        let named = format!("{stem}/");
-        let mut entries = HashMap::with_capacity(archive.len());
-        for (i, name) in archive.file_names().enumerate() {
-            let name = name.map_err(|source| AssetError::Zip { archive: path.to_owned(), source })?;
-            let mut normalized = name.replace('\\', "/");
-            normalized.make_ascii_lowercase();
-            let rel = normalized.strip_prefix(&prefix)
-                .or_else(|| normalized.strip_prefix(&named)).unwrap_or(&normalized);
-            if !rel.ends_with('/') && valid_relative_path(rel) && include(rel) {
-                entries.insert(rel.to_owned(), i);
-            }
-        }
+        let pack = ZipPack::open(path, namespace, include).map_err(|e| pack_error(path, e))?;
         log::info!("{}", lang::trf("assets.vfs.read_only_mounting_item", &[format_args!("{namespace}"),
-                    format_args!("{}", entries.len()),
+                    format_args!("{}", pack.files().len()),
                     format_args!("{}", path.display())]));
-        Ok(Self::Smod { archive, entries })
+        Ok(Self::Smod(pack))
     }
 }
 
@@ -86,8 +69,8 @@ impl MountedPack {
         let source = if m.is_smod {
             let include: fn(&str) -> bool = if definitions.is_some() { external_asset } else { |_| true };
             let source = AssetSource::archive(&m.source_path, &m.namespace, include)?;
-            if definitions.is_none() && let AssetSource::Smod { entries, .. } = &source
-                && !entries.contains_key("manifest.json") {
+            if definitions.is_none() && let AssetSource::Smod(archive) = &source
+                && !archive.contains("manifest.json") {
                 return Err(AssetError::Mount(lang::trf("assets.vfs.missing_json", &[format_args!("{}", m.source_path.display())])));
             }
             source
@@ -126,19 +109,7 @@ impl MountedPack {
                     }
                 })
             }
-            AssetSource::Smod { archive, entries } => {
-                let &index = entries.get(key.as_ref()).ok_or_else(missing)?;
-                //ZipArchive 的目录由 Arc 共享，克隆只复制游标。
-                let mut zip = archive.clone();
-                let mut file = zip.by_index(index).map_err(|source| AssetError::Zip {
-                    archive: path.to_owned(), source,
-                })?;
-                let mut bytes = Vec::with_capacity(file.size() as usize);
-                file.read_to_end(&mut bytes).map_err(|source| AssetError::Io {
-                    path: path.to_owned(), source,
-                })?;
-                Ok(bytes)
-            }
+            AssetSource::Smod(pack) => pack.read(&key).map_err(|e| pack_error(path, e))?.ok_or_else(missing),
         }
     }
 
@@ -149,14 +120,14 @@ impl MountedPack {
 
     //复用已经打开的归档，只列出 locales 目录中的词典，并保留语言代码的大小写。
     pub(crate) fn locale_files(&self) -> Vec<String> {
-        let AssetSource::Smod { archive, entries } = &self.source else { return Vec::new() };
-        let mut files: Vec<_> = entries.iter().filter_map(|(rel, &i)| {
+        let AssetSource::Smod(pack) = &self.source else { return Vec::new() };
+        let mut files: Vec<_> = pack.files().filter_map(|rel| {
             let name = rel.strip_prefix("locales/")?;
             if name.contains('/') || !name.ends_with(".json") || name == "supported_languages.json" {
                 return None;
             }
             //挂载时已逐一校验文件名，索引和只读目录来自同一份归档。
-            let full = archive.name_for_index(i)?.expect_text("assets.vfs.filename_mounted_dictionary_should_valid");
+            let full = pack.original_name(rel)?;
             Some(full.rsplit(['/', '\\']).next()?.to_owned())
         }).collect();
         files.sort();
@@ -165,41 +136,13 @@ impl MountedPack {
 
     //统计当前命名空间内可见的资源与定义。
     pub fn archive_len(&self) -> Option<usize> {
-        let AssetSource::Smod { entries, .. } = &self.source else { return None };
+        let AssetSource::Smod(archive) = &self.source else { return None };
         let extra = match &self.definitions {
-            Some((_, AssetSource::Smod { entries, .. })) => entries.len(),
+            Some((_, AssetSource::Smod(archive))) => archive.files().len(),
             _ => 0,
         };
-        Some(entries.len() + extra)
+        Some(archive.files().len() + extra)
     }
-}
-
-//正常的 UTF-8 直接复用读取缓冲区，非标准文本沿用替换字符。
-fn decode_text(bytes: Vec<u8>) -> String {
-    let mut text = String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-    let bom = text.len() - text.trim_start_matches('\u{feff}').len();
-    if bom != 0 { text.drain(..bom); }
-    text
-}
-
-//标准虚拟路径直接借用，只有 Windows 分隔符需要分配新字符串。
-fn normalized_path(path: &str) -> Cow<'_, str> {
-    let path = path.trim_start_matches('/');
-    if path.contains('\\') { Cow::Owned(path.replace('\\', "/")) } else { Cow::Borrowed(path) }
-}
-
-//归档索引忽略 ASCII 大小写，常见小写路径直接查表。
-fn lowercase(path: &str) -> Cow<'_, str> {
-    if path.bytes().any(|b| b.is_ascii_uppercase()) {
-        Cow::Owned(path.to_ascii_lowercase())
-    } else {
-        Cow::Borrowed(path)
-    }
-}
-
-//目录和归档共用路径约束，禁止盘符、父目录和 Windows 数据流。
-fn valid_relative_path(path: &str) -> bool {
-    !path.is_empty() && !path.contains([':', '\0']) && !path.split('/').any(|s| s == ".." || s.is_empty())
 }
 
 //启用顺序已按命名空间去重，跨包覆盖由清单解析。
@@ -254,8 +197,8 @@ impl ModVfs {
             }
         };
         match &pack.source {
-            AssetSource::Smod { entries, .. } => {
-                for rel in entries.keys() { add(rel); }
+            AssetSource::Smod(archive) => {
+                for rel in archive.files() { add(rel); }
             }
             AssetSource::Directory => {
                 let root = &pack.source_path;
@@ -264,8 +207,8 @@ impl ModVfs {
                 });
             }
         }
-        if let Some((_, AssetSource::Smod { entries, .. })) = &pack.definitions {
-            for rel in entries.keys() { add(rel); }
+        if let Some((_, AssetSource::Smod(archive))) = &pack.definitions {
+            for rel in archive.files() { add(rel); }
         }
         out.sort_unstable();
         out.dedup();
@@ -294,7 +237,7 @@ impl ModVfs {
         let key = lowercase(rel);
         let (root, source) = pack.source_for(&key);
         match source {
-            AssetSource::Smod { entries, .. } => entries.contains_key(key.as_ref()),
+            AssetSource::Smod(archive) => archive.contains(&key),
             AssetSource::Directory => root.join(rel).is_file(),
         }
     }

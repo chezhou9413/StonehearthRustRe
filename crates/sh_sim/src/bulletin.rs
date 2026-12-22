@@ -1,5 +1,5 @@
 use sh_assets::i18n as lang;
-use crate::{ActiveQuest, BulletinItem, BulletinKind, GameWorld, QuestObjective};
+use crate::{ActiveQuest, BulletinItem, BulletinKind, GameWorld};
 
 impl BulletinItem {
     //列表包含已经展示过、尚未确认的通知，处理共享通知只影响自己的列表。
@@ -115,10 +115,8 @@ impl GameWorld {
             if b.resolved || b.expires_at.is_some_and(|time| time <= self.sim_time) { return false; }
             if let Some(id) = b.quest_id && !quests.iter().any(|q| q.id == id) { return false; }
             if let Some(id) = b.zoom_to_citizen {
-                return self.citizens.iter().any(|c| c.id == id) || quests.iter().any(|q| {
-                    matches!(&q.objective, QuestObjective::DispatchTimer { volunteers, .. }
-                        if volunteers.iter().any(|c| c.id == id))
-                });
+                return self.citizens.iter().any(|c| c.id == id)
+                    || self.campaigns.expeditions.iter().any(|(_, crew)| crew.iter().any(|c| c.id == id));
             }
             if b.kind == BulletinKind::TradeOffer && let Some(id) = b.ref_id {
                 return self.pending_trades.iter().any(|offer| offer.id == id && offer.accepted.is_none());

@@ -231,7 +231,7 @@ impl GameWorld {
         if state.hp <= 0.0 {
             let w = self.spatial.battle_wildlife.swap_remove_at(&mut self.wild_critters, i, |w| w.id);
             self.finish_hunt(w, hit.owner, hit.at);
-        } else if let Some(shooter) = self.spatial.battle_citizens.get(hit.shooter)
+        } else if let Some(shooter) = self.citizens.index_of(hit.shooter)
             && self.wild_critters[i].kind.hunt_species(&self.resources.vanilla.as_ref()
                 .expect_text("sim.world_gameplay.hunting_requires_definition_species").animal_products).is_some_and(|s| s.avoidance.is_some())
         {

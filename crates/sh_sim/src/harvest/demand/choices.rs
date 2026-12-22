@@ -6,7 +6,7 @@ use crate::{GameWorld, ResourceId};
 //同类采集点共用产物和评分，节点仍保留玩家标记时的顺序。
 #[derive(Default)]
 pub(crate) struct HarvestChoices {
-    nodes: Vec<(usize, usize)>,
+    nodes: ironvoxel::stream::RegionIndex<(usize, usize)>,
     products: Vec<(Vec<ResourceId>, u8)>,
 }
 
@@ -30,7 +30,7 @@ impl HarvestChoices {
                 choices.products.push((ids, 0));
                 choices.products.len() - 1
             });
-            choices.nodes.push((idx, group));
+            choices.nodes.insert(node.pos, (idx, group));
         }
         choices
     }
@@ -48,9 +48,9 @@ impl HarvestChoices {
         }
     }
 
-    //只遍历本城下令的采集点。
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (usize, u8)> + '_ {
-        self.nodes.iter().map(|&(idx, group)| (idx, self.products[group].1))
+    //筛掉半径之外的区域，再返回全城原始标记次序。
+    pub(crate) fn nearby(&self, pos: glam::Vec3, limit: f32) -> impl Iterator<Item = (usize, usize, u8)> + '_ {
+        self.nodes.candidates(pos, limit).map(|(order, &(idx, group))| (order, idx, self.products[group].1))
     }
 
     //本轮没有本城待分配的采集点。

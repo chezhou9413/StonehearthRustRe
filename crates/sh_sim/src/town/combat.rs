@@ -49,7 +49,7 @@ impl GameWorld {
             let point = Vec3::from_array(h.pos);
             let region = self.topology.region_of(crate::world_gameplay::standing_cell(point));
             if region == 0 { continue; }
-            let attacked = h.target_citizen.and_then(|id| self.spatial.battle_citizens.get(id))
+            let attacked = h.target_citizen.and_then(|id| self.citizens.index_of(id))
                 .map(|i| self.citizens[i].owner);
             //跨城增援若先接敌，来援者和原目标城镇各自按实际目击决定是否接应。
             for owner in attacked.into_iter().chain(h.target_town.filter(|town| Some(*town) != attacked)) {
@@ -93,8 +93,8 @@ impl GameWorld {
             let state = &mut self.towns[owner].combat;
             let incoming = state.incoming.take();
             if !state.active() && incoming.is_none() { continue; }
-            let previous = state.witness.and_then(|id| self.spatial.battle_hostiles.get(id));
-            let attacker = incoming.and_then(|id| self.spatial.battle_hostiles.get(id));
+            let previous = state.witness.and_then(|id| self.hostiles.index_of(id));
+            let attacker = incoming.and_then(|id| self.hostiles.index_of(id));
             if let Some(id) = self.visible_threat(owner as u8, previous.or(attacker), nearby) {
                 let state = &mut self.towns[owner].combat;
                 state.witness = Some(id);

@@ -33,7 +33,7 @@ fn gulls(view: &Frustum, center: Vec3, radius: f32, time: f32, out: &mut Vec<Ins
 }
 
 //风道和水花只提交可见的场景粒子，不向水体模拟持续注水。
-pub(super) fn collect(world: &GameWorld, view: &Frustum, time: f32, out: &mut Vec<InstanceRaw>) {
+pub(super) fn collect(world: &GameWorld, motion: &crate::motion::RenderMotion, view: &Frustum, time: f32, out: &mut Vec<InstanceRaw>) {
     let sea = world.terrain.water_level as f32 + 0.5;
     for gate in &world.terrain.sea_gates {
         let center = Vec3::new(gate.x as f32, sea + 23.0, gate.y as f32);
@@ -92,7 +92,7 @@ pub(super) fn collect(world: &GameWorld, view: &Frustum, time: f32, out: &mut Ve
     }
 
     //按翼尖附近真实水面取样，内陆湖泊和海面都能拉出水线。
-    for m in world.walkers.values().filter_map(|w| w.mount).filter(|m| m.airborne) {
+    for m in world.walkers.keys().filter_map(|&id| motion.walker_mount(world, id)).filter(|m| m.airborne) {
         if !view.intersects_sphere(m.pos,20.0) { continue; }
         let back = Quat::from_rotation_y(m.yaw) * Vec3::Z;
         for sign in [-1.0,1.0] {

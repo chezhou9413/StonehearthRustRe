@@ -84,9 +84,7 @@ impl WorkshopStock {
                     let count = &mut rows[idx][offer.grade as usize - 1];
                     *count = count.saturating_add(offer.units);
                 }
-                if !world.cooldowns.is_cooling(FailureCooldowns::pack_id(8, offer.id()), world.tick_count) {
-                    offers.entry(offer.kind).or_default().push(offer);
-                }
+                offers.entry(offer.kind).or_default().push(offer);
                 false
             },
         );
@@ -230,7 +228,10 @@ impl WorkshopStock {
 impl AreaStock {
     //同一箱柜内的不同物资使用相同的取件位置。
     fn reachable(&mut self, world: &GameWorld, region: u32, offer: Offer) -> bool {
-        if region == 0 { return false; }
+        //暂时无法寻路的箱柜仍有库存，保留货源供缺料提示定位，派工时再排除。
+        if region == 0 || world.cooldowns.is_cooling(FailureCooldowns::pack_id(8, offer.id()), world.tick_count) {
+            return false;
+        }
         let check = || offer.stands(world).into_iter().any(|p| world.topology.region_of(p) == region);
         match offer.source {
             Source::Container(id, _) => *self.containers.entry(id).or_insert_with(check),

@@ -18,6 +18,8 @@ pub struct Perch {
 //姿态只用于漫步和联机显示，不向模拟提交任何居民移动。
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct MountPose {
+    //本次骑乘的实际秒数，旁观端据此还原两次输入间隔。
+    pub ride_time: f32,
     pub pos: Vec3,
     pub yaw: f32,
     pub pitch: f32,
@@ -46,7 +48,8 @@ impl MountPose {
 
     //客户端和房主都检查动作范围及伙伴所在的空间。
     pub(super) fn valid(self, world: &GameWorld) -> bool {
-        world.mount_spec().is_some() && self.pos.is_finite() && self.yaw.is_finite()
+        world.mount_spec().is_some() && self.ride_time.is_finite() && self.ride_time >= 0.0
+            && self.pos.is_finite() && self.yaw.is_finite()
             && self.phase.is_finite() && self.bank.abs() <= 1.1 && self.pitch.abs() <= 1.3
             && [self.spread, self.flap, self.tuck, self.brake, self.pet].into_iter().all(|v| (0.0..=1.0).contains(&v))
             && if self.airborne { self.ridden && open(&world.terrain, self.pos) }

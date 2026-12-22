@@ -83,7 +83,7 @@ impl RenderMotion {
     //渲染、选取和重新上鞍都用同一个飞行位置。
     pub(crate) fn companion(&self, world: &GameWorld, player: &ConnectedPlayer) -> Option<MountPose> {
         let id = player.player_id as usize;
-        if let Some(m) = world.walkers.get(&player.player_id).and_then(|w| w.mount) { return Some(m); }
+        if let Some(m) = self.walker_mount(world, player.player_id) { return Some(m); }
         let anchor = player.perch?;
         if anchor.circling {
             self.patrols.get(id)?.as_ref().filter(|p| p.anchor == anchor).map(|p| p.pose)

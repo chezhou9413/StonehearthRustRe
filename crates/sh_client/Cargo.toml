@@ -9,6 +9,9 @@ find-msvc-tools.workspace = true
 naga = { version = "24.0", features = ["wgsl-in"] }
 
 [dependencies]
+ironvoxel.workspace = true
+ironvoxel-audio.workspace = true
+ironvoxel-render.workspace = true
 bytemuck.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true
@@ -16,9 +19,7 @@ egui-winit.workspace = true
 glam.workspace = true
 image.workspace = true
 log.workspace = true
-pollster.workspace = true
 rayon.workspace = true
-symphonia.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 wgpu.workspace = true

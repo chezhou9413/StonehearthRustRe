@@ -72,7 +72,7 @@ impl GameWorld {
         let gm = &mut self.towns[owner as usize].story.gm;
         let camp = gm.outpost.as_mut().unwrap();
         camp.friendly = false;
-        for (h, (actor, pos)) in self.hostiles[start..].iter_mut().zip(&camp.residents) {
+        for (h, (actor, pos)) in self.hostiles.iter_mut().skip(start).zip(&camp.residents) {
             h.pos = *pos;
             h.spawn_pos = *pos;
             h.raiding = false;

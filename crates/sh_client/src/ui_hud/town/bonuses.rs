@@ -1,28 +1,28 @@
 use sh_assets::i18n as lang;
 use super::{GOLD, skin};
 use crate::ui_assets::UiTextures;
-use egui::{Align2, Color32, Label, RichText, Sense, TextWrapMode, Ui, Vec2};
+use egui::{Align2, Color32, Sense, TextWrapMode, Ui, Vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::t;
 use sh_sim::buffs::BuffKind;
 use sh_sim::{GameWorld, TitanGaryStage, TownBannerBuff, TownProgression};
 
-const MUTED: Color32 = Color32::from_rgb(214, 198, 170);
-
-//按加成说明中的段落和项目符号排版。
+//整行都可悬停，说明和列表只在查看加成时展开。
 fn bonus(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, icon: &str, title: &str, desc: &str) {
-    ui.horizontal(|ui| {
-        let (slot, _) = ui.allocate_exact_size(Vec2::splat(54.0), Sense::hover());
-        if let Some(img) = tex.get_or_load_icon(ui.ctx(), assets, icon) {
-            skin::icon(ui, &img, slot, Color32::WHITE);
-        }
-        let (text, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 50.0), Sense::hover());
-        skin::caption(ui, text, Align2::LEFT_CENTER, title, 22.0, GOLD);
+    let (row, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), Sense::hover());
+    if response.hovered() { ui.painter().rect_filled(row, 2.0, Color32::from_white_alpha(14)); }
+    if let Some(img) = tex.get_or_load_icon(ui.ctx(), assets, icon) {
+        let slot = egui::Rect::from_center_size(row.left_center() + egui::vec2(24.0, 0.0), Vec2::splat(40.0));
+        skin::icon(ui, &img, slot, Color32::WHITE);
+    }
+    skin::fitted_caption(ui, row.with_min_x(row.left() + 56.0), Align2::LEFT_CENTER, title, 20.0, 13.0, GOLD);
+    response.on_hover_ui(|ui| {
+        ui.set_max_width(360.0);
+        ui.colored_label(GOLD, title);
+        let body = desc.replace("<i>", "").replace("</i>", "").replace("<ul>", "")
+            .replace("</ul>", "").replace("<li>", "\n  •  ").replace("</li>", "");
+        ui.label(body.trim());
     });
-    let body = desc.replace("<i>", "").replace("</i>", "").replace("<ul>", "")
-        .replace("</ul>", "").replace("<li>", "\n  •  ").replace("</li>", "");
-    ui.label(RichText::new(body).size(17.0));
-    ui.add_space(9.0);
 }
 
 //展示当前生效祝福的小图标、实际说明，以及周期效果的下一次触发倒计时。
@@ -40,28 +40,17 @@ fn draw_blessing(
         None => kind.label().to_owned(),
     };
     let icon = kind.town_bonus_icon(&world.resources);
-    let desc = kind.town_bonus_description(&world.resources);
-    ui.horizontal_top(|ui| {
-        let (slot, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
-        if let Some(img) = tex.get_or_load_icon(ui.ctx(), assets, icon) {
-            skin::icon(ui, &img, slot, Color32::WHITE);
-        }
-        ui.vertical(|ui| {
-            ui.add(Label::new(RichText::new(title).size(17.0).strong().color(GOLD)).wrap());
-            if !desc.is_empty() {
-                ui.add(Label::new(RichText::new(desc).size(15.0)).wrap());
-            }
-            if let Some(minutes) = next_minutes {
-                let wait = if minutes == 0 {
-                    lang::tr("ui.hud.next_cycle_effects_coming_force").to_owned()
-                } else {
-                    lang::trf("ui.hud.next_periodic_effects_minute", &[format_args!("{minutes}")])
-                };
-                ui.add(Label::new(RichText::new(wait).size(14.0).color(MUTED)).wrap());
-            }
-        });
-    });
-    ui.add_space(6.0);
+    let mut desc = kind.town_bonus_description(&world.resources);
+    if let Some(minutes) = next_minutes {
+        let wait = if minutes == 0 {
+            lang::tr("ui.hud.next_cycle_effects_coming_force").to_owned()
+        } else {
+            lang::trf("ui.hud.next_periodic_effects_minute", &[format_args!("{minutes}")])
+        };
+        if !desc.is_empty() { desc.push('\n'); }
+        desc.push_str(&wait);
+    }
+    bonus(ui, tex, assets, icon, &title, &desc);
 }
 
 //选择的旗帜、炉火、神龛和泰坦胜利分别留在加成页，显示当前城镇的实时收益。

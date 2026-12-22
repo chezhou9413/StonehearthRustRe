@@ -151,6 +151,11 @@ pub struct ConstructionSite {
     pub unreachable_cells: Vec<IVec3>,
 }
 
+impl ironvoxel::maps::Entity for ConstructionSite {
+    //持久编号独立于当前行号和所属城镇。
+    fn entity_id(&self) -> u64 { u64::from(self.id) }
+}
+
 impl ConstructionSite {
     //存档和联机只复制可持久化的施工数据，跳过派工图、估值缓存和渲染标记。
     pub(crate) fn snapshot(&self) -> Self {
@@ -557,14 +562,14 @@ impl PlacedFurniture {
         self.fire.is_pit() || name.contains("firepit") || name.contains("hearth") || name.contains("brazier")
     }
 
-    //按灯具策略和当前天色判断是否点亮。
+    //自动灯在夜间、暗天及有顶的室内点亮，火塘仍以实际燃烧状态为准。
     #[inline]
-    pub fn is_lamp_lit(&self, is_dark: bool) -> bool {
+    pub fn is_lamp_lit(&self, is_dark: bool, terrain: &crate::VoxelWorld) -> bool {
         if self.fire.is_pit() { return self.built && self.fire.is_lit(); }
         self.built
             && match self.lamp_mode {
                 LampMode::AlwaysOn => true,
-                LampMode::WhenDark => is_dark,
+                LampMode::WhenDark => is_dark || terrain.has_roof(self.cell),
                 LampMode::None | LampMode::ManualOff => false,
             }
     }

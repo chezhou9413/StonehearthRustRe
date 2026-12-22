@@ -134,7 +134,7 @@ impl GameWorld {
     pub(crate) fn finish_enemy_heals(&mut self, due: &[(usize, u32)]) {
         for &(i, id) in due {
             let caster = &self.hostiles[i];
-            let Some(j) = self.spatial.battle_hostiles.get(id) else { continue };
+            let Some(j) = self.hostiles.index_of(id) else { continue };
             let p = &self.hostiles[j];
             if caster.hp <= 0.0 || self.hostile_at_truce(p) || !self.allied_patient(caster, p) { continue; }
             let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.treatment_needs_monster_template");

@@ -6,6 +6,8 @@ use sh_sim::nav::FastIdMap;
 mod flight;
 mod ghosts;
 mod patrol;
+mod riding;
+pub(crate) use riding::rider_root;
 mod remote;
 pub(crate) use flight::FlightPose;
 
@@ -169,7 +171,7 @@ pub(crate) struct BenchMotion {
 //单机固定步和联机快照共用前一帧的轻量姿态缓存。
 #[derive(Default)]
 pub struct RenderMotion {
-    ghosts: Vec<Option<Pose>>,
+    ghosts: Vec<Option<ghosts::Ghost>>,
     patrols: Vec<Option<patrol::Patrol>>,
     previous: FastIdMap<Pose>,
     remote: remote::Playback,

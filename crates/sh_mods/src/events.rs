@@ -41,12 +41,13 @@ impl ModRuntime {
         let _timing = sh_assets::profile::subsystem("mods.events.simulation_model_group", concat!(module_path!(), "::advance"));
         self.actions(world);
         let slow = !self.native.hooks(Point::SlowTick).is_empty();
+        let maps = !self.native.hooks(Point::MapTick).is_empty();
         let planners = !self.native.hooks(Point::WorkPlanner).is_empty();
         let combat = !self.native.hooks(Point::CombatPlanner).is_empty();
         let notices = [Point::SkillCast, Point::CombatHit, Point::StatusChanged, Point::NeedChanged,
             Point::CraftBatchCompleted, Point::PlanterTended].into_iter()
             .any(|point| !self.native.hooks(point).is_empty());
-        if !self.listens && !slow && !planners && !combat && !notices && self.native.hooks(Point::Story).is_empty()
+        if !self.listens && !slow && !maps && !planners && !combat && !notices && self.native.hooks(Point::Story).is_empty()
             && world.mod_state.timers.is_empty() && world.mod_state.notices.is_empty()
             && world.mod_state.component_events.is_empty() {
             return world.tick_observed(dt, before, |_| {});
@@ -59,6 +60,7 @@ impl ModRuntime {
             self.dispatch(world, &queue[old..]);
             queue.truncate(old);
         }
+        let mut due_maps = Vec::new();
         let ticks = world.tick_observed(dt, before, |w| {
             //先截取本步通知，回调引发的后续事件留到下一步。
             let pending = std::mem::take(&mut w.mod_state.notices);
@@ -98,6 +100,21 @@ impl ModRuntime {
                     call.owner = timer.owner.into();
                     call.actor = timer.actor;
                     self.run(w, hook, call);
+                }
+            }
+            //先结束所有地图的可变借用，再通过同一命令缓冲提交经济与状态变化。
+            if maps {
+                w.advance_mod_maps(&mut due_maps);
+                if !due_maps.is_empty() {
+                    let native = self.native.clone();
+                    for step in due_maps.drain(..) {
+                        let hook = &native.hooks(Point::MapTick)[step.slot];
+                        let mut call = Call::new(&hook.def.subject, f64::from(step.seconds));
+                        call.owner = step.owner.into();
+                        call.actor = step.leader;
+                        call.args[0] = step.members as f64;
+                        self.run(w, hook, call);
+                    }
                 }
             }
             if combat && !w.hostiles.is_empty() && w.tick_count.is_multiple_of(FIXED_TICK_DT.recip().round() as u64) {

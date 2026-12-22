@@ -8,10 +8,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use glam::{IVec3, Vec3};
 use sh_assets::defs::{CropCatalog, ResourceCatalog};
-use sh_sim::nav::EntityIndex;
 use sh_sim::{
     AnimState, Citizen, CitizenGender, ConnectionState, EmbarkConfig,
-    GameWorld, PlayerCommand, PlayerId, VoxelMaterial,
+    GameWorld, PlayerCommand, PlayerId,
 };
 
 use crate::protocol::{
@@ -40,7 +39,6 @@ pub struct RemoteClientSession {
     tx_out: Sender<ClientPacket>,
     inputs: inputs::Inputs,
     rx_in: Receiver<ServerPacket>,
-    citizen_index: EntityIndex,
     animations: sh_sim::nav::FastIdMap<crate::protocol::Animation>,
     latest_tick: Arc<AtomicU32>,
     last_focus: Option<Vec3>,
@@ -136,7 +134,6 @@ impl RemoteClientSession {
             tx_out,
             inputs: inputs::Inputs::default(),
             rx_in,
-            citizen_index: EntityIndex::default(),
             animations: Default::default(),
             latest_tick,
             last_focus: None,
@@ -205,7 +202,6 @@ impl RemoteClientSession {
                     };
                     world.viewer = self.local_player_id;
                     self.animations.clear();
-                    self.citizen_index.rebuild(&world.citizens, |c| c.id);
                     rebuilt_world = Some(world);
                 }
                 ServerPacket::InputReceipt(receipt) => {
@@ -251,13 +247,21 @@ impl RemoteClientSession {
                     frame_seen = Some(tick);
                 }
                 ServerPacket::TickUpdates(updates) => {
-                    self.apply_updates(rebuilt_world.as_mut().unwrap_or(&mut *world), *updates);
+                    if let Err(reason) = self.apply_updates(rebuilt_world.as_mut().unwrap_or(&mut *world), *updates) {
+                        self.last_error = Some(reason);
+                        self.disconnect();
+                        break;
+                    }
                 }
                 ServerPacket::TickDelta(delta) => {
                     controls_changed = true;
                     let target = rebuilt_world.as_mut().unwrap_or(&mut *world);
                     frame_seen = Some(delta.server_tick);
-                    self.apply_tick_delta(target, *delta);
+                    if let Err(reason) = self.apply_tick_delta(target, *delta) {
+                        self.last_error = Some(reason);
+                        self.disconnect();
+                        break;
+                    }
                 }
                 ServerPacket::WorldDomainSync { rev, changes } => {
                     let world = rebuilt_world.as_mut().unwrap_or(&mut *world);
@@ -337,7 +341,8 @@ impl RemoteClientSession {
     }
 
     //按发送顺序应用一次性变更，跳过旧画面时也不能遗漏。
-    fn apply_updates(&mut self, world: &mut GameWorld, updates: TickUpdates) {
+    fn apply_updates(&mut self, world: &mut GameWorld, updates: TickUpdates) -> Result<(), String> {
+        crate::protocol::terrain::apply(world, &updates.voxel_diffs)?;
         if let Some(date) = updates.date { date.apply(world); }
         if let Some(weather) = updates.weather { world.weather_events = (*weather).into(); }
         if let Some(town) = updates.town {
@@ -345,14 +350,14 @@ impl RemoteClientSession {
             if let Some(offers) = town.trades { world.pending_trades = offers; }
             if let Some(journal) = town.journal { world.town_mut(self.local_player_id).journal = journal; }
             for (id, page) in town.pages {
-                if let Some(i) = self.citizen_index.get(id) { world.citizens[i].journal.latest = page; }
+                if let Some(i) = world.citizens.index_of(id) { world.citizens[i].journal.latest = page; }
             }
             if let Some(settings) = town.settings { world.mp_settings = settings; }
             if let Some(city) = town.progression { world.town_progression = city; }
         }
         self.animations.extend(updates.animations);
         for pose in updates.citizens {
-            if let Some(i) = self.citizen_index.get(pose.id) {
+            if let Some(i) = world.citizens.index_of(pose.id) {
                 let c = &mut world.citizens[i];
                 c.path.clear();
                 c.path.extend(pose.path);
@@ -387,15 +392,11 @@ impl RemoteClientSession {
             }
         }
         world.events.extend(updates.events);
-        for (cell, mat_u8, mass, color) in updates.voxel_diffs {
-            let c = IVec3::from_array(cell);
-            sh_sim::hydrology::apply_voxel_level(world, c, VoxelMaterial::from_u8(mat_u8), mass);
-            world.terrain.set_landmark_color(c, color);
-        }
+        Ok(())
     }
 
     //先接住旧快照中的飞行命中目标，再替换本轮的单位与事件。
-    fn apply_tick_delta(&mut self, world: &mut GameWorld, d: TickDeltaPacket) {
+    fn apply_tick_delta(&mut self, world: &mut GameWorld, d: TickDeltaPacket) -> Result<(), String> {
         let elapsed = d.tick_count.saturating_sub(world.tick_count) as f32 * sh_sim::calendar::FIXED_TICK_DT;
         let hostiles = d.hostiles.apply(&mut world.hostiles, elapsed);
         match d.animals {
@@ -421,7 +422,7 @@ impl RemoteClientSession {
                 }
             }
         }
-        self.apply_updates(world, d.updates);
+        self.apply_updates(world, d.updates)?;
         world.sim_time = d.sim_time;
         world.tick_count = d.tick_count;
         world.is_camp_placed = d.is_camp_placed;
@@ -437,7 +438,7 @@ impl RemoteClientSession {
 
         //任务切换已随可靠变更应用，进度条只读取本帧对应的数值。
         for (id, value) in d.progress {
-            if let Some(i) = self.citizen_index.get(id)
+            if let Some(i) = world.citizens.index_of(id)
                 && let Some(progress) = crate::protocol::activity_progress(&mut world.citizens[i].task) {
                 *progress = value;
             }
@@ -446,7 +447,7 @@ impl RemoteClientSession {
         //位置始终取最新帧，连续动作使用最近一次可靠送达的起手时刻。
         for pose in d.poses {
             let id = pose.0;
-            if let Some(i) = self.citizen_index.get(id) {
+            if let Some(i) = world.citizens.index_of(id) {
                 let c = &mut world.citizens[i];
                 c.pos = pose.pos();
                 c.yaw = pose.yaw();
@@ -460,19 +461,18 @@ impl RemoteClientSession {
                 c.anim_blend = (c.anim_blend + elapsed / 0.14).min(1.0);
             }
         }
+        Ok(())
     }
 
     //只有完整名册才能移除居民。分组校正复用已有的编号索引。
     fn apply_citizen_roster(&mut self, world: &mut GameWorld, roster: Vec<NetCitizenMeta>, complete: bool) {
         if complete {
-            self.citizen_index.rebuild(&roster, |m| m.id);
-            self.animations.retain(|id, _| self.citizen_index.get(*id).is_some());
-            world.citizens.retain(|c| self.citizen_index.get(c.id).is_some());
-            self.citizen_index.rebuild(&world.citizens, |c| c.id);
+            let ids = roster.iter().map(|c| c.id).collect::<std::collections::HashSet<_>>();
+            self.animations.retain(|id, _| ids.contains(id));
+            world.citizens.retain(|c| ids.contains(&c.id));
         }
         for meta in roster {
-            let Some(i) = self.citizen_index.get(meta.id) else {
-                self.citizen_index.insert(meta.id, world.citizens.len());
+            let Some(i) = world.citizens.index_of(meta.id) else {
                 world.citizens.push(citizen_from_meta(&meta, &world.resources));
                 continue;
             };
@@ -589,14 +589,10 @@ pub fn apply_world_snapshot(
     world.chat_log = snap.chat_log;
     world.pending_trades = snap.pending_trades;
 
-    for (cell, mat_u8, mass, color) in snap.voxel_diffs {
-        let c = IVec3::from_array(cell);
-        let mat = VoxelMaterial::from_u8(mat_u8);
-        sh_sim::hydrology::apply_voxel_level(&mut world, c, mat, mass);
-        world.terrain.set_landmark_color(c, color);
-    }
+    crate::protocol::terrain::apply(&mut world, &snap.voxel_diffs)?;
 
-    world.citizens = snap.citizens.iter().map(|m| citizen_from_meta(m, &world.resources)).collect();
+    let rows = snap.citizens.iter().map(|m| citizen_from_meta(m, &world.resources)).collect();
+    world.citizens = ironvoxel::ecs::Dense::from_rows(rows).map_err(|_| lang::tr("sim.save.invalid_expeditions").to_owned())?;
     world.apply_domain_snapshot(snap.domain)?;
     world.terrain.mark_all_dirty();
     world.rev_world_state = snap.domain_rev;

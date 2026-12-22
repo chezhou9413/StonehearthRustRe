@@ -179,7 +179,7 @@ impl AssetDatabase {
         }
         let biome_palettes = load_all_biome_palettes(&vfs, &registry, &resources_raw.biomes, &vanilla.landmarks.minerals)?;
         let brushes = BrushCatalog::load(&vfs, &registry, &vanilla.construction.rules)?;
-        let mut building_templates = load_all_preset_templates(&vfs, &registry, &brushes);
+        let mut building_templates = load_all_preset_templates(&vfs, &registry, &brushes, &resources_raw);
         progress.stage(70, lang::tr("assets.lib.tasks_components_skills_work_assignments"));
         resources_raw.mod_work = native::WorkPlan::compile(&resources_raw, &vanilla)?;
         vanilla::items::SiegeGizmoSpec::bind_reloads(&mut resources_raw)?;

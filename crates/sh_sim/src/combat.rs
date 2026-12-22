@@ -899,6 +899,11 @@ pub struct HostileUnit {
     pub path: VecDeque<IVec3>,
 }
 
+impl ironvoxel::maps::Entity for HostileUnit {
+    //敌人换行和阵亡时按永久编号更新战斗目标。
+    fn entity_id(&self) -> u64 { u64::from(self.id) }
+}
+
 pub use sh_assets::vanilla::jobs::ProjectileKind;
 
 impl HostileUnit {

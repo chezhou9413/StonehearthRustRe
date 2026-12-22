@@ -44,6 +44,7 @@ impl ModRuntime {
         let _timing = sh_assets::profile::function(concat!(module_path!(), "::run"));
         let owner = call.owner as u8;
         let mut host = host::Host::new(world, &hook.namespace, owner, call.actor);
+        if hook.def.target == Point::Action { host.action = Some(&hook.def.id); }
         if hook.def.target == Point::Work { host.commands.start_products(call.actor); }
         if hook.def.target == Point::WorkStep {
             let Some(step) = steps::Transition::new(world, owner, call.actor, &hook.namespace) else { return false };
