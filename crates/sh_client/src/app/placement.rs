@@ -40,10 +40,8 @@ impl Pending {
     pub(super) fn draw(&self, marks: &mut crate::map_marks::MapMarks, world: &sh_sim::GameWorld) {
         if let Some(kind) = world.resources.find(&self.uri)
             && let Some(spec) = &world.resources.get(kind).meta.furniture {
-            let (lo, hi) = spec.fixture_bounds(self.angle);
-            for cell in std::iter::once(self.cell).chain(self.extra.iter().copied()) {
-                marks.fixture_footprint(cell + lo, cell + hi, self.angle, false);
-            }
+            let cells = std::iter::once(self.cell).chain(self.extra.iter().copied());
+            marks.fixture_row(cells.map(|cell| (spec, cell)), self.angle, false);
         }
     }
 }

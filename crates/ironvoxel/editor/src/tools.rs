@@ -64,7 +64,19 @@ impl Tools {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 9.0);
                 let playing = project.playing();
                 match self.page {
-                    0 => scene(ui, project.level_mut(), material),
+                    0 => {
+                        let mut active = project.active;
+                        egui::ComboBox::from_id_salt("map").selected_text(&project.level().scene.name).show_ui(ui, |ui| {
+                            for (id, name) in project.scenes() {
+                                ui.selectable_value(&mut active, id, format!("#{}  {name}", id.0));
+                            }
+                        });
+                        project.active = active;
+                        if ui.add_enabled(!playing, egui::Button::new("添加深井地图")).clicked() {
+                            self.status = project.add_depth().err().unwrap_or_default();
+                        }
+                        scene(ui, project.level_mut(), material);
+                    }
                     1 => objects::panel(ui, project.level_mut(), playing),
                     2 => inspector(ui, project),
                     3 => self.resources(ui, project),
@@ -150,6 +162,11 @@ impl Tools {
 //画笔与快捷键共享同一组材质，颜色和日照按场景持久化。
 fn scene(ui: &mut Ui, level: &mut Level, material: &mut u8) {
     ui.heading("场景属性");
+    ui.horizontal(|ui| {
+        ui.label("焦点高度");
+        ui.add(DragValue::new(&mut level.focus.y).speed(1.0).range(-2147480000.0..=2147480000.0));
+    });
+    ui.label("Page Up / Page Down 升降镜头");
     level.dirty |= ui.text_edit_singleline(&mut level.scene.name).changed();
     level.dirty |= ui.add(egui::Slider::new(&mut level.scene.sun, 0.0..=1.5).text("日照")).changed();
     ui.separator();

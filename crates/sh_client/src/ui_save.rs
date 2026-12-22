@@ -23,6 +23,28 @@ use crate::ui_shell_kit::{
 mod list;
 use list::{SaveFilterKind, SaveFilterState, draw_filter_bar, draw_save_row};
 
+//同名存档覆盖后按图片内容刷新缓存。没有截图的存档保持文字布局。
+pub(crate) fn thumbnail(ctx: &Context, meta: &SaveSlotMeta) -> Option<egui::TextureHandle> {
+    if meta.thumbnail.is_empty() { return None; }
+    let key = Id::new(("save_thumbnail", &meta.slot_id));
+    let version = Id::new(&meta.thumbnail);
+    if let Some((id, cached)) = ctx.data(|d| d.get_temp::<(Id, Option<egui::TextureHandle>)>(key))
+        && id == version { return cached; }
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&meta.thumbnail), image::ImageFormat::Jpeg);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(192);
+    limits.max_image_height = Some(192);
+    reader.limits(limits);
+    let texture = reader.decode().inspect_err(|e| log::warn!("无法读取存档 {} 的缩略图。{e}", meta.slot_id))
+        .ok().map(|img| {
+            let rgb = img.into_rgb8();
+            let size = [rgb.width() as usize, rgb.height() as usize];
+            ctx.load_texture("save_thumbnail", egui::ColorImage::from_rgb(size, &rgb), egui::TextureOptions::LINEAR)
+        });
+    ctx.data_mut(|d| d.insert_temp(key, (version, texture.clone())));
+    texture
+}
+
 //存档列表只允许对兼容版本读取和覆盖，客机不具备完整的模拟状态。
 #[allow(clippy::too_many_arguments)]
 pub fn draw_original_save_view(

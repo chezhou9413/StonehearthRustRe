@@ -37,10 +37,11 @@ impl GameWorld {
             }
             //只有从未满转为已满时弹窗，反复腾挪货物时一天内不重复打扰。
             if p.is_camp_placed && !was_full && town.inventory_full()
+                && let Some(limit) = town.preferences.inventory_limit
                 && town.last_full_notice.is_none_or(|t| self.sim_time - t > 24.0 * crate::calendar::SIM_SECONDS_PER_HOUR)
             {
                 town.last_full_notice = Some(self.sim_time);
-                notices.push((pid, town.inventory_capacity()));
+                notices.push((pid, limit));
             }
             if pid == 0 {
                 p.town_name = self.town_name.clone();
@@ -502,7 +503,7 @@ impl GameWorld {
 
     //单人、房主和独立服务端共用的指令入口。
     pub fn apply_player_command(&mut self, sender: PlayerId, cmd: PlayerCommand) {
-        //客机接到首份快照时可能尚未落营，先同步本人城镇的救援偏好。
+        //客机收到首份快照时可能尚未落营，先同步本人城镇的设置。
         let preference = matches!(cmd, PlayerCommand::SetAutoRescue { .. } | PlayerCommand::SetTownPreferences { .. });
         if sender != 0 && !self.players.iter().any(|p| p.player_id == sender && (p.is_camp_placed || preference))
             && !matches!(&cmd, PlayerCommand::PlaceGuestCamp { .. } | PlayerCommand::SendChat { .. }
@@ -518,8 +519,8 @@ impl GameWorld {
                     log::warn!("{}", lang::trf("sim.world_mp_ops.reject_player_modular_commands_sent", &[format_args!("{sender}"), format_args!("{id}")]));
                 }
             }
-            PlayerCommand::MarkHarvestRect { a, b } => {
-                self.mark_harvest_rect(sender, IVec2::from_array(a), IVec2::from_array(b));
+            PlayerCommand::MarkHarvestRect { a, b, floor_y } => {
+                self.mark_harvest_rect(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y);
             }
             PlayerCommand::ForageRect { a, b, floor_y } => {
                 self.forage_rect(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y);

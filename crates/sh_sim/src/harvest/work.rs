@@ -104,7 +104,10 @@ impl GameWorld {
             node.regrow_timer = period;
             let owner = node.harvest_owner.filter(|_| repeat);
             self.harvest_index.set_marked(node, None);
-            if owner.is_some() { self.harvest_index.set_marked(node, owner); }
+            if owner.is_some() {
+                node.auto_harvest = true;
+                self.harvest_index.set_marked(node, owner);
+            }
         } else {
             if let Some((min, max)) = node.collision_bounds() {
                 self.terrain.remove_collision_box(min, max);
@@ -164,6 +167,7 @@ impl GameWorld {
         node.quality = quality;
         node.planted_by = planted;
         if auto {
+            node.auto_harvest = true;
             self.harvest_index.set_marked(node, Some(owner));
             self.labor_requests[owner as usize].harvest += 1;
         }

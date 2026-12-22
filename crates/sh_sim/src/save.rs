@@ -48,6 +48,9 @@ pub struct SaveSlotMeta {
     pub town_tier: u8,
     pub saved_unix_secs: u64,
     pub is_autosave: bool,
+    //只在文件头保存一份缩略图，列表无需解压地图。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thumbnail: Vec<u8>,
     #[serde(default)]
     pub mods: Vec<sh_assets::mod_manager::ModVersion>,
 }
@@ -208,6 +211,7 @@ pub fn prepare_save_payload(
         town_tier: world.town_progression.tier,
         saved_unix_secs: now,
         is_autosave,
+        thumbnail: Vec::new(),
         mods: world.resources.active_mods.clone(),
     };
 
@@ -277,8 +281,9 @@ pub fn prepare_save_payload(
 pub fn write_save_files_atomic(
     project_root: &Path,
     blob: &SavedWorldBlob,
+    thumbnail: Vec<u8>,
 ) -> Result<(), String> {
-    let meta = &blob.meta;
+    let meta = SaveSlotMeta { thumbnail, ..blob.meta.clone() };
     let slot_id = &meta.slot_id;
     validate_slot(slot_id)?;
     let dir = saves_dir(project_root);
@@ -286,7 +291,7 @@ pub fn write_save_files_atomic(
 
     let storage = regions::store(&dir, slot_id, blob.world_seed);
     let index = regions::write(&storage, blob)?;
-    FORMAT.write_atomic(&dir.join(format!("{slot_id}.shsave")), meta, &(blob, &index)).map_err(archive_error)?;
+    FORMAT.write_atomic(&dir.join(format!("{slot_id}.shsave")), &meta, &(blob, &index)).map_err(archive_error)?;
     //主索引已经提交，清理失败只留下未引用的旧版本。
     if let Err(e) = storage.retain_snapshots(&index) {
         log::warn!("{}", regions::diagnostic(e));

@@ -154,6 +154,12 @@ impl GameWorld {
         self.installation_problem(kind, cell, yaw, moving, face, pending).is_none()
     }
 
+    //水面拾取与安装支撑使用相同的浮水规则。
+    pub fn floats_on_water(&self, kind: ResourceId) -> bool {
+        self.resources.fixtures.rules.get(&kind).is_some_and(|rule| rule.floating_mm.is_some())
+            || self.resources.activities.aquatic.iter().any(|s| s.captive == self.resources.get(kind).uri)
+    }
+
     //预览需要具体原因。施工复核时忽略本单占地，搬迁时扣除旧位置自身的碰撞。
     pub fn installation_problem(&self, kind: ResourceId, cell: IVec3, yaw: f32,
         moving: Option<u32>, face: Option<IVec3>, pending: Option<u32>) -> Option<&'static str> {
@@ -176,8 +182,7 @@ impl GameWorld {
             let Some(previous) = f.shape(&self.resources) else { return Some(lang::tr("sim.installation.i_t_find_original_furniture")) };
             Some((f, previous))
         } else { None };
-        let floating = (self.resources.fixtures.rules.get(&kind).is_some_and(|rule| rule.floating_mm.is_some())
-            || self.resources.activities.aquatic.iter().any(|s| s.captive == self.resources.get(kind).uri))
+        let floating = self.floats_on_water(kind)
             && face.is_none_or(|n| n == IVec3::Y)
             && (self.terrain.get(cell.x, cell.y, cell.z).is_water() || self.terrain.get(cell.x, cell.y - 1, cell.z).is_water());
         let supported = |n| face.is_none_or(|normal| normal == n)
@@ -249,7 +254,8 @@ impl GameWorld {
         let mut stands = Vec::new();
         let mut add = |x, z| {
             let start = stands.len();
-            crate::scheduler::try_push_stand_cell(&self.terrain, x, z, lo.y, &mut stands);
+            let y = self.terrain.water_stand(IVec3::new(x, lo.y, z)).y;
+            crate::scheduler::try_push_stand_cell(&self.terrain, x, z, y, &mut stands);
             if start == stands.len() && spec.placeable_on_walls {
                 crate::scheduler::try_push_stand_cell(&self.terrain, x, z, lo.y - 2, &mut stands);
             }

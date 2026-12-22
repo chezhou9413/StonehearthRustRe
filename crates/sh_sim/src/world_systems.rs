@@ -574,27 +574,23 @@ impl GameWorld {
         Some(id)
     }
 
-    //标记框内散货，保留正在接货的居民和货位预约。
+    //只给本城的地面物资提高拾取优先级，跨城框选不改变归属和预约。
     pub fn loot_items_rect(&mut self, owner: u8, a: IVec2, b: IVec2) -> usize {
         let min_x = a.x.min(b.x);
         let max_x = a.x.max(b.x);
         let min_z = a.y.min(b.y);
         let max_z = a.y.max(b.y);
         let mut count = 0usize;
-        for item in &mut self.dropped_items {
-            if item.stored_slot.is_none()
-                && item.cell.x >= min_x
-                && item.cell.x <= max_x
-                && item.cell.z >= min_z
-                && item.cell.z <= max_z
-            {
-                if item.loot_requested_by.is_none() && item.clear_requested_by.is_none() {
-                    item.loot_requested_by = Some(owner);
-                    self.spatial.layout.items += 1;
-                    item.haul_retry_at = 0.0;
-                    count += 1;
-                }
-            }
+        for i in 0..self.dropped_items.len() {
+            let item = &self.dropped_items[i];
+            if item.stored_slot.is_some() || item.loot_requested_by.is_some() || item.clear_requested_by.is_some()
+                || !(min_x..=max_x).contains(&item.cell.x) || !(min_z..=max_z).contains(&item.cell.z)
+                || self.drop_owner(item) != owner { continue; }
+            let item = &mut self.dropped_items[i];
+            item.loot_requested_by = Some(owner);
+            item.haul_retry_at = 0.0;
+            self.spatial.layout.items += 1;
+            count += 1;
         }
         count
     }

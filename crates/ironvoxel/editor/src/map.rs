@@ -41,6 +41,7 @@ pub struct Scene {
 
 //历史记录使用绝对格坐标，各地图有自己的焦点和撤销栈。
 pub struct Level {
+    id: MapId,
     pub stream: Stream<u8>,
     pub scene: Scene,
     pub objects: objects::Objects,
@@ -52,7 +53,9 @@ pub struct Level {
     pub actors: Entities<Parts>,
     pub regions: EntityRegions,
     pub notice: String,
-    routes: routes::Routes,
+    routes: [routes::Routes; 4],
+    planning: ironvoxel::ai::Decisions,
+    route_tick: u64,
     pub(crate) dirty: bool,
     history: Vec<(IVec3, u8)>,
     undo_pending: bool,
@@ -60,6 +63,9 @@ pub struct Level {
 }
 
 impl Level {
+    //深井使用独立的垂直视距和光照。
+    pub fn is_depth(&self) -> bool { self.id > BELOW }
+
     //以焦点所在区域作为渲染原点，绝对坐标不直接转为单精度。
     pub fn anchor(&self) -> IVec3 {
         RegionKey::at(self.focus.floor().as_ivec3()).origin()
@@ -81,16 +87,30 @@ impl Level {
         let mut sources = Vec::new();
         if visible || self.undo_pending {
             let center = RegionKey::at(self.focus.floor().as_ivec3());
-            sources.push(Interest { center, radius: 1, vertical: 0, priority: 0 });
+            sources.push(Interest { center, radius: 1, vertical: 1, priority: 0 });
             let radius = (self.distance / REGION_SIZE as f32).ceil() as i32 + 1;
+            if self.is_depth() {
+                //先保留井壁和视线下方的通道，避免远处水平分区挤掉井底。
+                let [x, y, z] = RegionKey::at(self.focus.floor().as_ivec3() - IVec3::new(32, 0, 32)).0;
+                for dx in 0..=1 {
+                    for dz in 0..=1 {
+                        let shaft = RegionKey([x + dx, y - 2, z + dz]);
+                        sources.push(Interest { center: shaft, radius: 1, vertical: 4, priority: 3 });
+                    }
+                }
+            }
             sources.push(Interest { center, radius, vertical: 0, priority: u8::MAX });
         }
         if let Some(pos) = selected.and_then(|id| self.actors.position(id)) {
             sources.push(Interest { center: RegionKey::at(pos), radius: 0, vertical: 0, priority: 0 });
         }
-        for (i, id) in self.actors.column::<Motion>().keys().enumerate() {
+        let mut centers = std::collections::BTreeSet::new();
+        for id in self.actors.column::<Motion>().keys() {
             let center = RegionKey::at(self.actors.positions()[id]);
-            sources.push(Interest { center, radius: 1, vertical: 0, priority: i.min(253) as u8 + 1 });
+            if centers.insert(center) {
+                sources.push(Interest { center, radius: 1, vertical: 1, priority: centers.len().min(254) as u8 });
+                if centers.len() == REGION_LIMIT { break; }
+            }
         }
         let changed = self.requested != sources;
         if changed {
@@ -142,8 +162,7 @@ impl Level {
             self.history.pop();
             self.undo_pending = false;
         } else {
-            self.focus.x = f64::from(pos.x);
-            self.focus.z = f64::from(pos.z);
+            self.focus = pos.as_dvec3();
             self.undo_pending = true;
         }
     }
@@ -177,10 +196,15 @@ impl Project {
 
     //切换前台不销毁原来的模拟、视角和区域任务。
     pub fn switch(&mut self) {
-        self.active = if self.active == BELOW { MapId::HOME } else { BELOW };
+        self.active = self.maps.iter().map(|(id, _)| id).find(|&id| id > self.active).unwrap_or(MapId::HOME);
     }
 
-    //前台 20 Hz，后台每四步合并一次，没有移动任务的后台地图休眠。
+    //面板可直接选择地图，跨图迁移保留原来的选中实体。
+    pub fn scenes(&self) -> impl Iterator<Item = (MapId, &str)> {
+        self.maps.iter().map(|(id, level)| (id, level.scene.name.as_str()))
+    }
+
+    //前台 20 Hz，后台每四步集中逐步执行，没有移动任务的后台地图休眠。
     pub fn update(&mut self, seconds: f32) -> Result<bool, String> {
         for (id, level) in self.maps.iter_mut() {
             let selected = self.selected.filter(|(map, _)| *map == id).map(|(_, id)| id);
@@ -193,7 +217,7 @@ impl Project {
         }
         let elapsed = if std::mem::take(&mut self.single_step) { TICK.seconds } else { self.elapsed + seconds };
         let (remaining, _) = TICK.advance(elapsed, |_| {
-            self.systems.run(&mut self.maps, TICK.seconds, |map, level| {
+            self.systems.run_fixed(&mut self.maps, TICK.seconds, |map, level| {
                 if map == self.active {
                     SimulationRate::Full
                 } else if level.actors.column::<Motion>().is_empty() {

@@ -935,7 +935,11 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
                 placement::show_error(state, problem);
                 return;
             }
-            placement::submit(state, target);
+            if state.tool == ToolMode::PlaceFurniture {
+                state.begin_furniture_drag(cursor, target);
+            } else {
+                placement::submit(state, target);
+            }
         }
         ToolMode::Place => {
             if let Some(hit) = state.hover_hit {
@@ -1041,6 +1045,7 @@ fn finish_left_drag(state: &mut RunningState, assets: &AssetDatabase) {
                 PlayerCommand::MarkHarvestRect {
                     a: a.to_array(),
                     b: b.to_array(),
+                    floor_y: area.min.y + 1,
                 },
             );
         }
@@ -1588,7 +1593,7 @@ fn tick_and_render(
     }
     if state.screen == ScreenState::InGame && state.walk.is_none() {
         state.update_world_pointer();
-        if state.furniture_drag.is_some() { state.update_furniture_drag(assets); }
+        if state.furniture_drag.is_some() { state.update_furniture_drag(); }
         state.preview_drag(assets);
     }
     let report_modal_open = state.stress_bench.phase == StressBenchPhase::ReportOpen;
@@ -1676,9 +1681,7 @@ fn tick_and_render(
         state.audio.reset_world_audio();
         state.world = synced_world;
         dispatch_player_command(state, PlayerCommand::SetAutoRescue { enabled: state.settings.auto_rescue });
-        if state.world.ace_enabled() {
-            dispatch_player_command(state, PlayerCommand::SetTownPreferences { preferences: state.settings.ace });
-        }
+        dispatch_player_command(state, PlayerCommand::SetTownPreferences { preferences: state.settings.ace });
         state.ui_state.active_shop_trader_id = None;
         state.ui_state.shop = Default::default();
         state.renderer.scene = Default::default();
@@ -1879,6 +1882,13 @@ fn tick_and_render(
     if state.screen != ScreenState::InGame || state.tool != ToolMode::Select {
         state.ui_state.mod_picker = None;
     }
+    if state.screen == ScreenState::InGame && state.ui_state.editing_draft(state.tool, state.selected) {
+        let draft = state.ui_state.draft_preview.as_ref().unwrap_or(&state.ui_state.active_draft);
+        if draft.mesh_dirty {
+            state.ui_state.custom_build.dimensions = draft.bounds(&state.world.resources).map(|(_, size)|
+                lang::trf("client.app.draft_dimensions", &[format_args!("{}", size.x), format_args!("{}", size.z), format_args!("{}", size.y)]));
+        }
+    }
     let ui_start = Instant::now();
     let mut full_output = state.egui_ctx.run(raw_input, |ctx| {
         let town = state.screen == ScreenState::InGame && crate::ui_mods::active_scene(&state.scripts, &state.ui_state).is_none();
@@ -1912,9 +1922,15 @@ fn tick_and_render(
                 let tip = if let Some(reason) = drag.error {
                     Some((reason.to_string(), egui::Color32::LIGHT_RED))
                 } else {
-                    state.ui_state.draft_preview.as_ref().and_then(|draft| draft.selected_heights()).map(|(lo, hi)| {
-                        let label = if lo == hi { lang::trf("client.app.wall_high_blocks_2", &[format_args!("{lo}")]) } else { lang::trf("client.app.wall_high_blocks", &[format_args!("{lo}"), format_args!("{hi}")]) };
-                        (label, egui::Color32::WHITE)
+                    state.ui_state.draft_preview.as_ref().and_then(|draft| {
+                        let mut label = state.ui_state.custom_build.dimensions.clone()?;
+                        if let Some((lo, hi)) = draft.selected_heights() {
+                            let height = if lo == hi { lang::trf("client.app.wall_high_blocks_2", &[format_args!("{lo}")]) }
+                                else { lang::trf("client.app.wall_high_blocks", &[format_args!("{lo}"), format_args!("{hi}")]) };
+                            label.push('\n');
+                            label.push_str(&height);
+                        }
+                        Some((label, egui::Color32::WHITE))
                     })
                 };
                 if let Some((text, color)) = tip {
@@ -2082,8 +2098,7 @@ fn tick_and_render(
         || ui_actions.connect_remote_server.is_some() {
         apply_live_settings(state);
         state.settings.save(&state.project_root);
-        if state.screen == ScreenState::InGame && state.world.ace_enabled()
-            && state.world.town(local_player_id).preferences != state.settings.ace {
+        if state.screen == ScreenState::InGame && state.world.town(local_player_id).preferences != state.settings.ace {
             dispatch_player_command(state, PlayerCommand::SetTownPreferences { preferences: state.settings.ace });
         }
         if state.screen == ScreenState::InGame && state.world.town(local_player_id).auto_rescue != state.settings.auto_rescue {
@@ -2648,9 +2663,12 @@ fn tick_and_render(
     });
     let party_banner_preview = state.hover_hit.filter(|_| state.screen == ScreenState::InGame).and_then(|hit| {
         if state.tool == ToolMode::PartyAttack && hovered.is_some() { return None; }
-        let cell = hit.cell + hit.normal;
+        let mut cell = hit.cell + hit.normal;
         let marker = match state.tool {
-            ToolMode::PartyDefend | ToolMode::PartyAttack | ToolMode::PartyMove => state.ui_state.selected_party_idx,
+            ToolMode::PartyDefend | ToolMode::PartyAttack | ToolMode::PartyMove => {
+                cell = state.world.terrain.water_stand(cell);
+                state.ui_state.selected_party_idx
+            }
             ToolMode::Teleport(id) if hit.normal == IVec3::Y
                 && state.world.teleport_target(state.world.viewer, id, cell).is_some() => 0,
             _ => return None,

@@ -116,8 +116,8 @@ impl GameWorld {
         Some(Warband::new(owner, wave, destination, self.sim_time, rules))
     }
 
-    //阵亡使用所属波次的完整掉落表，首领的旗帜与装备分组独立抽取。
-    pub(crate) fn drop_army_loot(&mut self, wave: u32, unit: MonsterKind, pos: Vec3, owner: u8) -> bool {
+    //从遇袭城镇查询波次和剧情，按击杀归属发放该波次的装备和旗帜。
+    pub(crate) fn drop_army_loot(&mut self, wave: u32, unit: MonsterKind, pos: Vec3, owner: u8, loot_owner: u8) -> bool {
         let state = &self.towns[owner as usize].story.tribute.invasion;
         let main = state.main.as_ref().is_some_and(|b| b.wave == wave);
         if !main && !state.revenge.as_ref().is_some_and(|b| b.wave == wave) { return false; }
@@ -125,7 +125,7 @@ impl GameWorld {
         let rules = &data.tribute.aftermath.invasion;
         let army = if main { &rules.main } else { &rules.revenge };
         let Some(group) = army.groups.iter().find(|g| kind(g.rank) == unit) else { return false; };
-        self.drop_campaign_loot(owner, &group.loot, pos);
+        self.drop_campaign_loot(loot_owner, &group.loot, pos);
         if main && unit == MonsterKind::OgoSkullbonker {
             self.post_scout_letter(owner, super::scout_letters::Story::Dying, pos.to_array(), None);
             self.win_expedition(owner, rules);

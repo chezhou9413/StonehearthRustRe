@@ -112,6 +112,10 @@ impl RunningState {
         if self.tool.is_building_draft_tool() && self.tool != ToolMode::BuildEyedropper {
             self.ui_state.custom_build.close_drawer(crate::ui_build::BuildDrawer::Materials);
         }
+        if matches!(self.tool, ToolMode::PartyAttack | ToolMode::PartyMove | ToolMode::PartyDefend) {
+            self.ui_state.ordering_citizen = None;
+            self.selected = None;
+        }
         if self.tool == ToolMode::PlaceFurniture {
             self.ui_state.selected_furniture_source = None;
             self.ui_state.placement_notice = None;

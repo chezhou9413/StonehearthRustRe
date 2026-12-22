@@ -25,6 +25,15 @@ impl Navigation for VoxelWorld {
 
     //检查台阶上方是否有足够净空。
     fn is_blocked(&self, x: i32, y: i32, z: i32) -> bool { self.is_blocked(x, y, z) }
+
+    //仅允许从水层顶格跨到有支撑的岸边，低桥下不能穿过桥面上岸。
+    fn can_climb_bank(&self, water: IVec3, bank: IVec3) -> bool {
+        self.get(water.x, water.y, water.z).is_water()
+            && self.get(water.x, water.y + 1, water.z).is_air()
+            && self.is_solid_support(bank.x, bank.y - 1, bank.z)
+            && !self.is_blocked(water.x, water.y + 2, water.z)
+            && !self.is_blocked(water.x, water.y + 3, water.z)
+    }
 }
 
 //细搜使用引擎队列，世界的宏观路线还要考虑水域与山地。

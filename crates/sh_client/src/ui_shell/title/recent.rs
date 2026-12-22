@@ -36,11 +36,15 @@ pub(super) fn draw(
     let kingdom = slot.kingdom_name.as_deref().or_else(|| KingdomKind::ALL.get(slot.kingdom_idx as usize).map(|k| k.short_label())).unwrap_or(lang::tr("ui.shell.recent_town"));
     paint_outlined_text(&painter, rect(100.0, 28.0, 300.0, 30.0).left_center(),
         Align2::LEFT_CENTER, kingdom, stage.font(20.0), Color32::WHITE, s);
-    let name = rect(100.0, 66.0, 550.0, 48.0);
+    let text_width = if let Some(texture) = crate::ui_save::thumbnail(ctx, slot) {
+        paint_icon_contain(&painter, rect(551.0, 72.0, 136.0, 76.5), &texture, Color32::WHITE);
+        441.0
+    } else { 550.0 };
+    let name = rect(100.0, 66.0, text_width, 48.0);
     paint_outlined_text(&painter.with_clip_rect(name), name.left_center(), Align2::LEFT_CENTER,
         &slot.town_name, stage.font(36.0), Color32::WHITE, 1.5 * s);
     ui.allocate_rect(name, Sense::hover()).on_hover_text(format!("{} · {}", slot.town_name, slot.slot_id));
-    paint_outlined_text(&painter, rect(100.0, 116.0, 550.0, 28.0).left_center(),
+    paint_outlined_text(&painter, rect(100.0, 116.0, text_width, 28.0).left_center(),
         Align2::LEFT_CENTER, &slot.date_text, stage.font(17.0), Color32::WHITE, s);
 
     for (i, (name, label, count)) in [

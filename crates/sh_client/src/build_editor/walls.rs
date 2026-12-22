@@ -190,6 +190,7 @@ impl BuildingDraft {
         {
             next.floor_offset += new - old;
         }
+        next.layout.merge_room_splits(y, |id| affected.contains(&id));
         let shifts = self.lift_supported(&mut next, y, assets, cache)?;
         self.rebuild_walls(&mut next, y, None, assets, cache)?;
         let mut selected = Vec::new();
@@ -200,6 +201,7 @@ impl BuildingDraft {
         }
         self.finish_part_edit(next, id, terrain, assets, cache)?;
         self.selected_walls = selected;
+        self.merge_free_wall(assets, cache);
         Ok(())
     }
 }

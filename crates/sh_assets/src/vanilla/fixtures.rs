@@ -121,8 +121,9 @@ impl ResourceCatalog {
     pub fn fixture_position(&self, uri: &str, center: Vec3, yaw: f32) -> Vec3 {
         let Some(meta) = self.find(uri).map(|id| &self.get(id).meta) else { return center };
         let Some(spec) = &meta.furniture else { return center };
-        //静态箱柜及其替换模型以底面中心建网格，按当前朝向直接落在实际占地中央。
-        if meta.storage.is_some() && spec.workshop.is_none() && !spec.is_portal && meta.siege_gizmo.is_none() {
+        //静态网格的原点在底面中央，按旋转后的实际占地对齐。带骨架和门轴的模型保留原始枢轴。
+        if spec.workshop.is_none() && !spec.is_portal && spec.door.is_none() && meta.siege_gizmo.is_none()
+            && !self.vanilla.as_ref().is_some_and(|v| v.tribute.aftermath.invasion.chime == uri) {
             let angle = (yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
             let (lo, hi) = spec.fixture_bounds(angle);
             return center - MIDDLE + (lo + hi).as_vec3().with_y(0.0) * 0.5;

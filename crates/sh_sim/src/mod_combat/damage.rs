@@ -41,6 +41,8 @@ impl GameWorld {
     //近战、箭矢、技能和持续伤害共享实际扣血与击杀归属。护甲只在上游计算一次。
     pub(crate) fn monster_hit(&mut self, j: usize, source: u32, kind: u32, amount: f32) -> f32 {
         let m = &self.hostiles[j];
+        //同一步的后续命中不能改写已经结算的致命一击。
+        if m.hp <= 0.0 { return 0.0; }
         let catalog = &self.resources.native;
         let mut damage = amount * m.buffs.trap_damage_multiplier() * self.status_factor(Unit::citizen(source), true)
             * self.status_factor(Unit::hostile(m.id), false);

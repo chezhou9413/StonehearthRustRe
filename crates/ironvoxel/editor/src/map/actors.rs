@@ -43,40 +43,40 @@ pub(super) fn schedule() -> Schedule<Level> {
 
 //每步限制新搜索数，等待分区时不预支行走进度。
 fn plan(level: &mut Level, _: Step) {
-    let pending = level
-        .actors
-        .query::<Motion, Traveler>()
-        .filter_map(|(id, m, _)| m.path.is_empty().then_some((id, m.target)))
-        .collect::<Vec<_>>();
+    level.route_tick += 1;
     let ground = Ground(level.stream.loaded());
-    let mut searches = 0;
-    for (id, goal) in pending {
-        let start = level.actors.position(id).unwrap();
-        if !RegionKey::at(start).around(1, 0).iter().all(|&k| level.stream.requested(k) && ground.0.contains(k)) {
-            continue;
+    let requested = level.stream.requested_regions();
+    let depth = level.is_depth();
+    let actors = &level.actors;
+    let batch = level.planning.plan(level.route_tick, &mut level.routes, |id, routes| {
+        let start = actors.positions()[&id];
+        let goal = actors.column::<Motion>()[&id].target;
+        if !RegionKey::at(start).around(1, 1).iter().all(|k| requested.contains(k) && ground.0.contains(*k)) {
+            return None;
         }
-        if let Some(path) = level.routes.plan(&ground, start, goal)
-            && !path.is_empty()
-        {
+        Some(routes.plan(&ground, start, goal, depth).unwrap_or_default())
+    });
+    for (id, result) in batch {
+        let Some(path) = result else {
+            level.planning.schedule(id, level.route_tick + 1);
+            continue;
+        };
+        if !path.is_empty() {
             level.actors.get_mut::<Motion>(id).unwrap().path = path.into();
         } else {
             level.actors.detach::<Motion>(id);
             level.notice = format!("实体 {id} 找不到可通行路线");
             level.dirty = true;
         }
-        searches += 1;
-        if searches == 4 {
-            break;
-        }
     }
 }
 
-//后台低频地图按累计时间移动。每一步都检查占位，不越过尚未接入的区域。
+//每一步都检查占位，不越过尚未接入的区域。
 fn walk(level: &mut Level, step: Step) {
     if level.actors.column::<Motion>().is_empty() {
         return;
     }
-    let mut occupied = level.actors.positions().values().copied().collect::<ironvoxel::coords::FastSet<_>>();
+    let mut occupied = None;
     let ids = level.actors.column::<Motion>().keys().copied().collect::<Vec<_>>();
     for id in ids {
         let mut pos = level.actors.position(id).unwrap();
@@ -86,6 +86,10 @@ fn walk(level: &mut Level, step: Step) {
         }
         motion.progress += step.seconds * 5.0;
         level.dirty = true;
+        if motion.progress < 1.0 { continue; }
+        let occupied = occupied.get_or_insert_with(|| {
+            level.actors.positions().values().copied().collect::<ironvoxel::coords::FastSet<_>>()
+        });
         loop {
             let motion = level.actors.get_mut::<Motion>(id).unwrap();
             let Some(&to) = motion.path.front() else { break };
@@ -94,11 +98,13 @@ fn walk(level: &mut Level, step: Step) {
             }
             if !level.stream.requested(RegionKey::at(to)) || !level.stream.loaded().contains(RegionKey::at(to)) {
                 motion.path.clear();
+                level.planning.schedule(id, level.route_tick + 1);
                 break;
             }
             motion.progress -= 1.0;
             motion.path.pop_front();
             let arrived = to == motion.target;
+            let segment_end = motion.path.is_empty();
             if !occupied.insert(to) {
                 level.actors.detach::<Motion>(id);
                 level.notice = format!("实体 {id} 前方有其他实体，已停止");
@@ -114,6 +120,10 @@ fn walk(level: &mut Level, step: Step) {
                 let traveler = level.actors.get_mut::<Traveler>(id).unwrap();
                 level.registry.emit(&mut traveler.fields, "arrive", traveler.steps as i64);
                 level.actors.detach::<Motion>(id);
+                break;
+            }
+            if segment_end {
+                level.planning.schedule(id, level.route_tick + 1);
                 break;
             }
         }
@@ -145,6 +155,7 @@ impl Level {
         let ids = self.actors.column::<Motion>().keys().copied().collect::<Vec<_>>();
         for id in ids {
             self.actors.get_mut::<Motion>(id).unwrap().path.clear();
+            self.planning.wake(id, self.route_tick);
         }
     }
 
@@ -189,11 +200,13 @@ impl Project {
         let level = self.level_mut();
         if level.actors.position(id) == Some(pos) {
             level.actors.detach::<Motion>(id);
+            level.planning.cancel(id);
         } else {
             if !level.available(pos) {
                 return Err("目的地不可站立或已被占用".into());
             }
             level.actors.attach(id, Motion { target: pos, progress: 0.0, path: VecDeque::new() }).unwrap();
+            level.planning.wake(id, level.route_tick);
         }
         level.dirty = true;
         Ok(())
@@ -202,12 +215,16 @@ impl Project {
     //跨图失败不取消旧路线。成功后只清空绑定原地图的移动指令。
     pub fn transfer(&mut self, pos: IVec3) -> Result<(), String> {
         let (from, id) = self.selected.ok_or("请先用 E 选择实体，再用 Tab 切换地图")?;
+        if from == self.active { return Err("请先用 Tab 切换到目的地图".into()); }
+        self.systems.flush(&mut self.maps, from);
+        self.systems.flush(&mut self.maps, self.active);
         let (a, b) = self.maps.pair_mut(from, self.active).ok_or("请先用 Tab 切换到目的地图")?;
         let valid = b.available(pos);
         a.actors
             .transfer(&mut b.actors, &[(id, pos)], |_, _| valid)
             .map_err(|id| format!("实体 {id} 无法迁移，请检查目标位置"))?;
         b.actors.detach::<Motion>(id);
+        a.planning.cancel(id);
         let traveler = b.actors.get_mut::<Traveler>(id).unwrap();
         b.registry.emit(&mut traveler.fields, "transfer", self.active.0 as i64);
         a.dirty = true;
@@ -221,6 +238,7 @@ impl Project {
         let id = self.local_selection().ok_or("请先在当前地图选择要移除的实体")?;
         let level = self.level_mut();
         level.actors.despawn(id);
+        level.planning.cancel(id);
         level.dirty = true;
         self.selected = None;
         Ok(())

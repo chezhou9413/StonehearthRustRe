@@ -266,11 +266,20 @@ impl GameWorld {
             } else if invite_due {
                 let mut goals = self.free_party_cells(party);
                 let spread = party.instruments.len();
-                for c in &mut self.citizens {
+                for i in 0..self.citizens.len() {
                     if goals.is_empty() { break; }
+                    let c = &self.citizens[i];
+                    //城镇晋升可打断闲逛和普通劳作，保留战斗、救援、个人指令和已取货的任务。
+                    let band = crate::ai::active_task_band(&c.task);
+                    let routine = party.town_upgrade()
+                        && (band == crate::ai::TaskUtilityBand::GENERAL_LABOR || band == crate::ai::TaskUtilityBand::JOB_SPECIALTY)
+                        && !matches!(c.task, CitizenTask::HealPatient { .. } | CitizenTask::ClericCare { .. }
+                            | CitizenTask::CollectTool(_) | CitizenTask::CollectGear(_));
                     if c.owner != owner || c.working_for.is_some() || c.race == crate::CitizenRace::Construct
-                        || !matches!(c.task, CitizenTask::Idle) || c.is_incapacitated()
-                        || !c.backpack.is_empty() || c.conversation.is_some() || !c.path.is_empty() { continue; }
+                        || !(matches!(c.task, CitizenTask::Idle | CitizenTask::AdmireFire { .. }) || routine)
+                        || c.is_incapacitated() || c.carrying.is_some() || c.carrying_reserve.is_some()
+                        || !c.backpack.is_empty() || c.conversation.is_some() || self.on_expedition(c)
+                        || self.current_order(c).0 != crate::PartyOrder::None { continue; }
                     let start = c.cell_pos();
                     let region = self.topology.region_of(start);
                     if region == 0 { continue; }
@@ -280,6 +289,8 @@ impl GameWorld {
                         .min_by_key(|(_, p)| (**p - focus).length_squared()) else { continue };
                     let Some(path) = find_path(&self.terrain, start, spot) else { continue };
                     goals.swap_remove(index);
+                    crate::scheduler::interrupt_citizen_task(self, i, false);
+                    let c = &mut self.citizens[i];
                     c.task = CitizenTask::VictoryParty { next: 0.0 };
                     c.held_tool = None;
                     c.path = path.into();

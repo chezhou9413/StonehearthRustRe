@@ -171,7 +171,7 @@ impl View {
         let terrain = self.monitor.active.then(std::time::Instant::now);
         self.terrain.sync(device, queue, &mut map.stream, anchor, eye, vp, Some(light_vp), 0, |n| self.colors[n as usize]);
         if self.terrain.has_pending() { self.window.request_redraw(); }
-        if let Some(t) = terrain { self.monitor.terrain(performance::elapsed(t)); }
+        if let Some(t) = terrain { self.monitor.terrain(performance::elapsed(t), self.terrain.detail_counts()); }
         let mut instances = Vec::with_capacity(map.stream.loaded().iter().len());
         let mut shadows = Vec::new();
         let mut draws = self.terrain.draws(anchor, &mut instances, &mut shadows);
@@ -180,16 +180,20 @@ impl View {
         self.objects.sync(device, map);
         self.objects.append(map, &mut instances, &mut draws);
         shadows.extend(draws[start..].iter().map(|d| ironvoxel_render::InstancedDraw::new(d.mesh, d.instances.clone())));
-        let sky = Vec3::new(0.47, 0.68, 0.93);
+        let depth = map.is_depth();
+        let sky = if depth { Vec3::new(0.34, 0.66, 0.78) } else { Vec3::new(0.47, 0.68, 0.93) };
         let mut frame = FrameUniforms {
             light_view_proj: light_vp.to_cols_array_2d(),
             sun_dir: sun.extend(1.0).to_array(),
             sun_color: (Vec3::new(1.0, 0.9, 0.78) * map.scene.sun).extend(1.0).to_array(),
             point_light_meta: [0.0, 1.0, 0.0, 0.0],
             sky_color: sky.extend(16.0).to_array(),
-            ground_color: [0.35, 0.30, 0.23, 0.0],
+            ground_color: if depth { [0.029, 0.064, 0.13, 0.0] } else { [0.35, 0.30, 0.23, 0.0] },
             weather_extra: [0.0, 0.0, 0.0, 1.0],
-            fog_params: [240.0, 500.0, 0.0, 0.0],
+            fog_params: if depth { [190.0, 360.0, 0.0, 0.0] } else { [240.0, 500.0, 0.0, 0.0] },
+            fog_top: 12.0 - anchor.y as f32,
+            fog_depth: 180.0,
+            fog_extinction: if depth { 0.008 } else { 0.0 },
             terrain_size: [REGION_SIZE as u32; 2],
             static_instances: instances.len() as u32,
             ..FrameUniforms::camera(vp, projection, eye, -1.0)

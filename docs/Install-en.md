@@ -1,9 +1,9 @@
-# Stonehearth Rust Playtest 0.1.16 for Windows x64
+# Stonehearth Rust Playtest 0.1.17 for Windows x64
 
-Use `StonehearthRustRe-0.1.16-win64-Setup.exe` to install or update the client and dedicated server. For mods, choose **one** of the following bundles. Check downloads against `SHA256SUMS.txt` with PowerShell's `Get-FileHash`.
+Use `StonehearthRustRe-0.1.17-win64-Setup.exe` to install or update the client and dedicated server. For mods, choose **one** of the following bundles. Check downloads against `SHA256SUMS.txt` with PowerShell's `Get-FileHash`.
 
-- `StonehearthRustRe-0.1.16-Mods-win64.zip` includes ACE, Extra Map Options, Firefly Clan and Reedfolk of Reedwick.
-- `StonehearthRustRe-0.1.16-Mods-Plus-DragonRider-win64.zip` includes all four mods plus Dragon Rider and its Windroost Isles map.
+- `StonehearthRustRe-0.1.17-Mods-win64.zip` includes ACE, Extra Map Options, Firefly Clan and Reedfolk of Reedwick.
+- `StonehearthRustRe-0.1.17-Mods-Plus-DragonRider-win64.zip` includes all four mods plus Dragon Rider and its Windroost Isles map.
 
 Install Stonehearth first. The playtest reads models, audio, dictionaries and building templates from your local game. Keep both installations in separate folders.
 
@@ -14,7 +14,7 @@ Install Stonehearth first. The playtest reads models, audio, dictionaries and bu
 3. Choose a separate folder for the playtest. For an existing installation, confirm the location and use **Update** or **Repair**. Setup preserves saves, settings, mods and trust preferences.
 4. Open **Stonehearth Rust Playtest** from the Start menu. To change languages, go to **Settings → System → Language**, select a language and confirm. Updates keep your existing language preference. If the menus are in Chinese, choose **设置 → 系统 → 界面语言 → English** and confirm.
 
-For a portable installation without the setup wizard or ModSDK, extract `StonehearthRustRe-0.1.16-x86_64-pc-windows-gnullvm.zip` into a separate folder. If the game cannot locate Stonehearth, save [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.16/asset_paths.example.json) as `asset_paths.json` next to `StonehearthRustRe.exe` and set `game_assets` to the folder containing `mods/stonehearth.smod`.
+For a portable installation without the setup wizard or ModSDK, extract `StonehearthRustRe-0.1.17-x86_64-pc-windows-gnullvm.zip` into a separate folder. If the game cannot locate Stonehearth, save [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.17/asset_paths.example.json) as `asset_paths.json` next to `StonehearthRustRe.exe` and set `game_assets` to the folder containing `mods/stonehearth.smod`.
 
 The Windows installer and portable build include [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) by law. The game reads only its Simplified Chinese dictionaries. Personal dictionaries in `locales` still take priority.
 
@@ -42,6 +42,6 @@ Hover over the bar above the speed controls to see timings for each stage. Press
 
 ## Multiplayer
 
-Use the same 0.1.16 build, mod bundle and load order on every computer, including dedicated servers. This release uses network protocol 33 and mod API level 11. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
+Use the same 0.1.17 build, mod bundle and load order on every computer, including dedicated servers. This release uses network protocol 34 and mod API level 11. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
 
 Client-hosted rooms support 2 to 16 players including the host. A dedicated server has no configured online limit by default (`--max-players 0`). Use `--max-players 16` to allow up to 16 players online. Each world has 255 player town IDs in addition to the server town. Offline towns keep their IDs. Reconnect with your original name to return to your town.

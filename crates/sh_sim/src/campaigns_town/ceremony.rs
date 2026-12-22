@@ -38,6 +38,9 @@ pub struct TownCeremony {
 }
 
 impl TownCeremony {
+    //城镇晋升时居民优先前来观礼。
+    pub(super) fn town_upgrade(&self) -> bool { self.upgrade.is_some() }
+
     //王国及选择的路线决定嘉宾、庆祝时长和播放的效果。
     pub(super) fn rules<'a>(&self, world: &'a GameWorld) -> &'a Celebration {
         if let Some(key) = &self.festival {

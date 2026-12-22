@@ -346,8 +346,8 @@ impl BuildingDraft {
         self.mesh_dirty = true;
     }
 
-    //编译多层草图，保留构件编号、配件和世界落点。
-    pub fn compile(&self, world: &sh_sim::GameWorld) -> Option<(IVec3, CompiledBlueprint)> {
+    //设计器和编译器共用同一组包含外伸配件的起点和长宽高。
+    pub fn bounds(&self, catalog: &sh_assets::defs::ResourceCatalog) -> Option<(IVec3, IVec3)> {
         if self.is_empty() {
             return None;
         }
@@ -359,12 +359,18 @@ impl BuildingDraft {
         }
         //独立配件和挑出墙外的装饰也计入框选、旋转与模板落点的范围。
         for f in &self.fixtures {
-            let spec = world.resources.find(&f.uri).and_then(|id| world.resources.get(id).meta.furniture.as_ref());
+            let spec = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref());
             let (lo, hi) = spec.map_or((IVec3::ZERO, IVec3::ONE), |s| s.fixture_bounds(f.rotation_deg));
             min_p = min_p.min(f.local_pos + lo);
             max_p = max_p.max(f.local_pos + hi - IVec3::ONE);
         }
         let size = (max_p - min_p) + IVec3::ONE;
+        Some((min_p, size))
+    }
+
+    //编译多层草图，保留构件编号、配件和世界落点。
+    pub fn compile(&self, world: &sh_sim::GameWorld) -> Option<(IVec3, CompiledBlueprint)> {
+        let (min_p, size) = self.bounds(&world.resources)?;
         let cx = min_p.x + size.x / 2;
         let cz = min_p.z + size.z / 2;
         let surf_y = world.terrain.surface_y(cx, cz).unwrap_or(min_p.y);

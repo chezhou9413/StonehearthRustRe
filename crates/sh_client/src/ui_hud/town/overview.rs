@@ -122,7 +122,7 @@ pub(super) fn draw(
         format_args!("{}", report.net_worth),
         format_args!("{}", report.net_worth_target),
         format_args!("{}", met_or(worth_gap))]);
-    let inv_tip = lang::trf("ui.hud.enter_net_urban_value_contains", &[format_args!("{}", scores.items), format_args!("{}", town.inventory_capacity())]);
+    let inv_tip = lang::trf("ui.hud.enter_net_urban_value_contains", &[format_args!("{}", scores.items), format_args!("{}", super::inventory_limit(town))]);
     let food_tip = lang::trf("ui.hud.daily_immigration_check_independent_counting", &[format_args!("{}", report.food_available),
                             format_args!("{}", report.food_target),
                             format_args!("{}", met_or(food_gap))]);

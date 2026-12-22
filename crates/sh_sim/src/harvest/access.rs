@@ -35,10 +35,14 @@ impl GameWorld {
         self.cooldowns.is_cooling(FailureCooldowns::pack_id(1, id), self.tick_count)
     }
 
+    //只暂停自动采摘，玩家指定的采集、移栽和清障始终可以派工。
+    pub(crate) fn harvest_waits_for_space(&self, node: &HarvestNode) -> bool {
+        node.auto_harvest && !node.clear_permanently && node.harvest_owner.is_some_and(|owner| self.town(owner).inventory_full())
+    }
+
     //不要求工人此刻空闲，忙完后仍可接手。农夫只能协助清障。
     fn eligible_harvest_workers(&self, owner: u8, clearing: bool) -> Result<impl Iterator<Item = Worker> + '_, HarvestBlock> {
         let town = self.town(owner);
-        if town.inventory_full() { return Err(HarvestBlock::InventoryFull); }
         if town.town_alert { return Err(HarvestBlock::Alert); }
         let labor = self.resources.labor_rules();
         let enabled = town.work_enabled.allows(labor.harvest.order)
@@ -66,6 +70,7 @@ impl GameWorld {
 
     //只在有人处于工作半径内时枚举站位，资源定位不发起逐棵寻路。
     fn check_harvest_access(&self, node: &HarvestNode, crew: &[Worker]) -> Result<(), HarvestBlock> {
+        if self.harvest_waits_for_space(node) { return Err(HarvestBlock::InventoryFull); }
         let mut nearby = crew.iter().filter(|c| node.pos.distance_squared(c.pos) < c.radius_sq).peekable();
         if nearby.peek().is_none() { return Err(HarvestBlock::TooFar); }
         let goals = collect_adjacent_cells_for_node(&self.terrain, node);
@@ -98,7 +103,6 @@ impl GameWorld {
         }
         let crew = match self.harvest_workers(site.owner, true) {
             Ok(crew) => crew,
-            Err(HarvestBlock::InventoryFull) => return Some(lang::tr("sim.harvest.stock_full_please_make_room")),
             Err(HarvestBlock::Alert) => return Some(lang::tr("sim.harvest.town_alert_we_ll_clear")),
             Err(HarvestBlock::WorkDisabled) => return Some(lang::tr("sim.harvest.towns_have_suspended_collection_division")),
             Err(_) => return Some(lang::tr("sim.harvest.one_clear_up_check_porter")),

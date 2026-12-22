@@ -1,0 +1,9 @@
+{
+  "entity_data": {
+    "stonehearth:bed": { "pet": true },
+    "stonehearth:catalog": {
+      "display_name": "i18n(sh_core:pet_beds.ornate_bed_pet)",
+      "description": "i18n(sh_core:pet_beds.description)"
+    }
+  }
+}

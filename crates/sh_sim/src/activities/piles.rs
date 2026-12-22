@@ -56,12 +56,13 @@ impl GameWorld {
     }
 
     //框选采集与撤销共用单体操作的所有权、拆除与搬迁检查。
-    pub(crate) fn order_piles_in_rect(&mut self, owner: Option<u8>, a: glam::IVec2, b: glam::IVec2, open: bool) -> usize {
+    pub(crate) fn order_piles_in_rect(&mut self, owner: Option<u8>, a: glam::IVec2, b: glam::IVec2,
+        open: bool, layer: std::ops::Range<i32>) -> usize {
         let defs = &self.resources.activities.piles;
         if defs.is_empty() { return 0; }
         let ids: Vec<_> = self.furniture.iter().enumerate().filter_map(|(idx, f)| {
             (f.built && !f.should_restock && f.opening_pile() != open && owner.is_none_or(|id| f.owner == id)
-                && (a.x.min(b.x)..=a.x.max(b.x)).contains(&f.cell.x)
+                && layer.contains(&f.cell.y) && (a.x.min(b.x)..=a.x.max(b.x)).contains(&f.cell.x)
                 && (a.y.min(b.y)..=a.y.max(b.y)).contains(&f.cell.z)
                 && defs.contains_key(&f.uri) && (!open || f.reserved_by.is_none() && f.activity.is_none())
                 && !self.fixture_relocating(f.id) && !self.dismantling_fixture(f)).then_some(idx)

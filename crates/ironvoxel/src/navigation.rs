@@ -24,6 +24,8 @@ pub trait Navigation {
     fn walk_costs(&self, cell: IVec3) -> Option<(u8, u8)>;
     fn is_ladder(&self, x: i32, y: i32, z: i32) -> bool;
     fn is_blocked(&self, x: i32, y: i32, z: i32) -> bool;
+    //游泳站位在水面下方一格，出入水时允许额外跨过这一格。
+    fn can_climb_bank(&self, _water: IVec3, _bank: IVec3) -> bool { false }
 }
 
 //以预计总代价优先，平分时优先取离起点较远的节点。
@@ -208,6 +210,15 @@ pub fn search_open(
                     level_open[side] = true;
                 }
                 let step_cost = i32::from(from.unwrap_or(costs).0) + if ny != cy { search.rates.step } else { 0 };
+                search.visit(next, current.pos, current.g_score + step_cost, goal_min, goal_max);
+            }
+            if level_open[side] { continue; }
+            for dy in [2, -2] {
+                let next = IVec3::new(nx, cy + dy, nz);
+                let (water, bank) = if dy > 0 { (current.pos, next) } else { (next, current.pos) };
+                if !world.can_climb_bank(water, bank) || !allowed_step(current.pos, next) { continue; }
+                let Some(costs) = search.costs(world, next) else { continue };
+                let step_cost = i32::from(from.unwrap_or(costs).0) + 2 * search.rates.step;
                 search.visit(next, current.pos, current.g_score + step_cost, goal_min, goal_max);
             }
         }

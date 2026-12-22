@@ -136,7 +136,8 @@ fn collect_sites(bp: &VanillaWorldBlueprint, tile: IVec2, height: i32, sites: &m
         for x in 0..TILE / STEP {
             let p = tile + IVec2::new(x, z) * STEP + IVec2::splat(STEP / 2);
             let elevation = bp.underground_rock_at(p.x, p.y);
-            let bottom = bp.micro_elevation_at(p.x, p.y) + 1 - i32::from(bp.thickness_at(p.x, p.y));
+            let bottom = bp.micro_elevation_at(p.x, p.y) + i32::from(bp.rock_layers != super::RockLayers::Aligned)
+                - i32::from(bp.thickness_at(p.x, p.y));
             let levels = ((elevation - minimum.max(bottom)) / height).min(DEPTH);
             let end = elevation / height;
             for slice in end - levels..end {

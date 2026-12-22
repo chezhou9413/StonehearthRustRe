@@ -60,10 +60,22 @@ impl HarvestIndex {
         }
     }
 
+    //手动框选可以接管本城尚未派工的自动采摘，保留其他城镇和工地的标记。
+    pub(crate) fn request_pick(&mut self, node: &mut HarvestNode, owner: u8) -> bool {
+        if let Some(town) = node.harvest_owner {
+            if town != owner || !node.auto_harvest || node.clear_permanently || node.reserved_by.is_some() { return false; }
+            node.auto_harvest = false;
+        } else {
+            self.set_marked(node, Some(owner));
+        }
+        true
+    }
+
     //撤销采集时释放预约和永久清除标记，避免后续采摘误拔植株。
     pub(crate) fn set_marked(&mut self, node: &mut HarvestNode, owner: Option<u8>) {
         node.harvest_owner = owner;
         if owner.is_none() {
+            node.auto_harvest = false;
             node.reserved_by = None;
             node.clear_permanently = false;
             node.plan = None;
@@ -242,6 +254,7 @@ impl GameWorld {
             spread: None,
             planted_by: None,
             harvest_owner: None,
+            auto_harvest: false,
             uproot: false,
             clear_permanently: false,
             plan: None,

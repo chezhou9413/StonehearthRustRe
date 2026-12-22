@@ -105,11 +105,12 @@ impl Objects {
 impl Level {
     //新实例放在当前视野中央的地面上，未加载时提示等待。
     pub fn add_object(&mut self, key: &str, name: String, shape: Arc<Shape>) -> Result<(), String> {
-        let mut p = self.focus.floor().as_ivec3();
-        let y = (0..REGION_SIZE).rev().find(|&y| {
-            p.y = y;
-            self.stream.loaded().cell(p).is_some_and(|v| v != 0)
-        }).ok_or("请等当前地形加载完成后再放置")?;
+        let p = self.focus.floor().as_ivec3();
+        let y = (p.y - REGION_SIZE..=p.y + REGION_SIZE).filter(|&y| {
+            let ground = p.with_y(y);
+            self.stream.loaded().cell(ground).is_some_and(|v| v != 0)
+                && self.stream.loaded().cell(ground + IVec3::Y) == Some(0)
+        }).min_by_key(|y| y.abs_diff(p.y)).ok_or("焦点附近没有已加载的地面")?;
         let at = DVec3::new(p.x as f64 + 0.5, y as f64 + 1.0, p.z as f64 + 0.5);
         self.objects.models.entry(key.into()).or_insert(shape);
         self.objects.push(Object { model: key.into(), name, at, angle: 0.0, span: 4.0,
@@ -132,8 +133,7 @@ pub(super) fn simulate(level: &mut Level, step: Step) {
             + transform.z_axis.abs().truncate() * size.z) * 0.5;
         let mut body = Body { center: transform.transform_point3(size * 0.5), half, velocity: Vec3::Y * item.velocity };
         let normal = body.advance(step.seconds, Vec3::NEG_Y * 18.0, 0.28, |p| {
-            let world = p + anchor;
-            world.y < 0 || (world.y < REGION_SIZE && loaded.cell(world) != Some(0))
+            loaded.cell(p + anchor) != Some(0)
         });
         item.velocity = if normal.y != 0 && body.velocity.y.abs() < 0.5 { 0.0 } else { body.velocity.y };
         item.at.y = f64::from(body.center.y - half.y) + f64::from(anchor.y);

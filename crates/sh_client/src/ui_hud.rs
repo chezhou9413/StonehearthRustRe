@@ -1218,6 +1218,24 @@ pub fn draw_original_unit_frame(
             }
             let origin = egui::pos2(outer.right() - span - 8.0, outer.bottom() - button_w);
             let mut i = 0usize;
+            const MOVE: &str = "stonehearth/data/commands/move_item/move_item.png";
+            const PACK: &str = "stonehearth/data/commands/undeploy_item/undeploy_item.png";
+            const HARVEST: &str = "stonehearth/ui/game/start_menu/images/harvest.png";
+            const REMOVE: &str = "stonehearth/data/commands/destroy_item/destroy_item.png";
+            //待办按钮保留动作图案，只在右上角标注可取消。
+            let cancel_icon = match target {
+                SelectedTarget::HarvestNode(id) => world.harvest_node(id).filter(|n| n.harvest_owner == Some(owner))
+                    .map(|n| if n.transplant_target().is_some() { MOVE } else if n.uproot { PACK }
+                        else if n.clear_permanently { REMOVE } else { HARVEST }),
+                SelectedTarget::Furniture(id) => world.furniture.iter().find(|f| f.id == id).and_then(|f| {
+                    use sh_sim::installation::Delivery;
+                    if f.should_restock { Some(PACK) }
+                    else if f.built { None }
+                    else if matches!(f.delivery, Delivery::Relocating(_) | Delivery::AwaitingPlant(_)) { Some(MOVE) }
+                    else { Some("stonehearth/data/commands/place_item/place_item.png") }
+                }),
+                _ => None,
+            };
             let mut command = |ui: &mut Ui, tex: &mut UiTextures, path: &str, tip: &str| {
                 let r = Rect::from_min_size(
                     origin + egui::vec2(i as f32 * (button_w + 3.0), 0.0),
@@ -1234,12 +1252,20 @@ pub fn draw_original_unit_frame(
                 if let Some(t) = tex.get_or_load_icon(ctx, assets, path) {
                     skin::icon(ui, &t, r.shrink(5.0), Color32::WHITE);
                 }
+                let cancel = cancel_icon == Some(path);
+                if cancel {
+                    let center = r.right_top() + egui::vec2(-7.0, 7.0);
+                    ui.painter().circle_filled(center, 7.0, Color32::from_rgb(176, 38, 27));
+                    for dy in [-3.0, 3.0] {
+                        let d = egui::vec2(3.0, dy);
+                        ui.painter().line_segment([center - d, center + d], (1.8, Color32::WHITE));
+                    }
+                }
                 use crate::settings::hotkeys::{Command, MAP};
                 let key = match path {
-                    "stonehearth/data/commands/move_item/move_item.png"
-                        if matches!(target, SelectedTarget::Furniture(_) | SelectedTarget::HarvestNode(_)) =>
-                            settings.command_label(MAP, Command::MoveSelected),
-                    "stonehearth/data/commands/undeploy_item/undeploy_item.png" => settings.command_label(MAP, Command::PackSelected),
+                    MOVE if !cancel && matches!(target, SelectedTarget::Furniture(_) | SelectedTarget::HarvestNode(_)) =>
+                        settings.command_label(MAP, Command::MoveSelected),
+                    PACK if !cancel => settings.command_label(MAP, Command::PackSelected),
                     _ => "",
                 };
                 ui.interact(r, ui.id().with(tip), Sense::click())
@@ -1486,41 +1512,36 @@ pub fn draw_original_unit_frame(
                 }
                 SelectedTarget::HarvestNode(id) => {
                     let node = world.harvest_node(id).expect_text("ui.hud.selected_acquisition_target_should_exist");
-                    if node.harvest_owner == Some(owner) {
+                    if let Some(icon) = cancel_icon {
                         let tip = if node.clear_permanently && world.buildings.iter().any(|site|
                             site.phase == sh_sim::ConstructionPhase::Clearing && site.clear_nodes.contains(&id)) {
                             lang::tr("ui.hud.reassign_work_resume_work")
                         } else if node.transplant_target().is_some() { lang::tr("ui.hud.unplant_target_blueprints") }
                         else if node.uproot { lang::tr("ui.hud.unlock_whole_plant") }
                         else if node.clear_permanently { lang::tr("ui.hud.cancel_clear") } else { lang::tr("ui.hud.cancel_collection") };
-                        if command(
-                            ui,
-                            tex,
-                            "stonehearth/data/commands/cancel_marker/cancel_marker.png",
-                            tip,
-                        ) {
+                        if command(ui, tex, icon, tip) {
                             actions.cancel_harvest_node = Some(id);
                         }
                     } else if node.harvest_owner.is_none() {
                         if node.can_harvest(&world.resources)
-                            && command(ui, tex, "stonehearth/ui/game/start_menu/images/harvest.png", lang::tr("ui.hud.gathering")) {
+                            && command(ui, tex, HARVEST, lang::tr("ui.hud.gathering")) {
                             actions.request_harvest_node = Some(id);
                         }
                         if let Some(item) = world.movable_plant(owner, id)
-                            && command(ui, tex, "stonehearth/data/commands/move_item/move_item.png",
+                            && command(ui, tex, MOVE,
                                 lang::tr("ui.hud.moves_given_open_space_emptied")) {
                             state.begin_move(tool, ToolMode::MovePlant(id), &world.resources.get(item).uri, node.yaw);
                             actions.clear_selection = true;
                             actions.clicked_ui = true;
                         }
                         if node.transplant_item(&world.resources, world.biome, owner).is_some()
-                            && command(ui, tex, "stonehearth/data/commands/undeploy_item/undeploy_item.png",
+                            && command(ui, tex, PACK,
                                 lang::tr("ui.hud.collect_whole_plant_workshop_acquisition")) {
                             actions.uproot_plant = Some(id);
                         }
                     }
                     if node.can_clear(owner) && !node.clear_permanently && !node.uproot
-                        && command(ui, tex, "stonehearth/data/commands/destroy_item/destroy_item.png",
+                        && command(ui, tex, REMOVE,
                             lang::tr("ui.hud.clean_up_when_worker_arrives")) {
                         actions.player_commands.push(sh_sim::PlayerCommand::ClearHarvestNode { node_id: id });
                         actions.small_click = true;
@@ -1798,7 +1819,7 @@ pub fn draw_original_unit_frame(
                             actions.clicked_ui = true;
                         }
                         if world.can_move_furniture(owner, f)
-                            && command(ui, tex, "stonehearth/data/commands/move_item/move_item.png", lang::tr("ui.hud.move_furniture_workers_will_send"))
+                            && command(ui, tex, MOVE, lang::tr("ui.hud.move_furniture_workers_will_send"))
                         {
                             state.begin_move(tool, ToolMode::MoveFurniture(id), &f.uri, f.yaw);
                             actions.clear_selection = true;
@@ -1808,7 +1829,7 @@ pub fn draw_original_unit_frame(
                             && command(
                                 ui,
                                 tex,
-                                "stonehearth/data/commands/undeploy_item/undeploy_item.png",
+                                PACK,
                                 if f.should_restock { lang::tr("ui.hud.unlock_keep_furniture_position") }
                                 else if f.storage.is_some() { lang::tr("ui.hud.pack_up_lockers_hearthlings_will") }
                                 else { lang::tr("ui.hud.let_hearthlings_collect_furniture_move") },
@@ -1823,14 +1844,11 @@ pub fn draw_original_unit_frame(
                             });
                             actions.sfx.push(crate::audio::SfxKind::BulletinPopup);
                         }
-                    }
-                    if command(
-                        ui,
-                        tex,
-                        "stonehearth/data/commands/destroy_item/destroy_item.png",
-                        if world.furniture.iter().any(|f| f.id == id && !f.built) { lang::tr("ui.hud.cancel_installation_relocation") } else { lang::tr("ui.hud.remove_furniture") },
-                    ) {
-                        actions.remove_furniture = Some(id);
+                        let (icon, tip) = if f.built { (REMOVE, lang::tr("ui.hud.remove_furniture")) }
+                            else { (cancel_icon.unwrap(), lang::tr("ui.hud.cancel_installation_relocation")) };
+                        if command(ui, tex, icon, tip) {
+                            actions.remove_furniture = Some(id);
+                        }
                     }
                 }
                 SelectedTarget::MiningZone(id) => {

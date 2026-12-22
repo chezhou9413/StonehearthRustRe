@@ -128,23 +128,24 @@ impl HaulOffers {
                 loose[slot] = loose[slot].saturating_add(1);
             }
             if item.ready_for_haul(world.sim_time) && !item.food.expired(world.tick_count) {
-                ground.push((index, world.drop_owner(item)));
+                ground.push((index, world.drop_owner(item), false));
             }
         }
         let loose_len = ground.len();
-        for (&(_, kind), entries) in &cargo.stored {
+        for (&(zone, kind), entries) in &cargo.stored {
             let owner = world.drop_owner(&world.dropped_items[*entries.first().unwrap()]);
             add(owner, kind, entries.len() as u32);
-            if !accepts_input(owner, kind) { continue; }
+            let input_only = world.stockpile_accepts(zone, kind);
+            if input_only && !accepts_input(owner, kind) { continue; }
             for &index in entries {
                 let item = &world.dropped_items[index];
                 if item.reserved_by.is_none() && item.haul_retry_at <= world.sim_time && !item.food.expired(world.tick_count) {
-                    ground.push((index, owner));
+                    ground.push((index, owner, input_only));
                 }
             }
         }
         //散货和补货同分时保留物品数组的原有顺序。
-        if ground.len() != loose_len { ground.sort_unstable_by_key(|&(i, _)| i); }
+        if ground.len() != loose_len { ground.sort_unstable_by_key(|&(i, ..)| i); }
         let zones = open_stockpiles(world, &loose, &receiving);
         if zones.is_empty() && containers.is_empty() { return Self::default(); }
         //统计库存时顺便排除整城没有可搬箱货的情况，免去对工单和居民预约的复核。
@@ -166,10 +167,10 @@ impl HaulOffers {
             rules.item_score(n, novel, plenty, loot)
         };
         let mut pickups = Vec::with_capacity(ground.len());
-        for (index, owner) in ground {
+        for (index, owner, input_only) in ground {
             let item = &world.dropped_items[index];
             pickups.push(Pickup { source: HaulSource::Ground(item.id), index, owner, kind: item.kind, cell: item.cell,
-                accepts_input: accepts_input(owner, item.kind), input_only: item.stored_slot.is_some(),
+                accepts_input: accepts_input(owner, item.kind), input_only,
                 rating: rating(owner, item.kind, item.loot_requested_by.is_some()) });
         }
         //收起家具也要先分配货位，同时排除拆除中、宝箱和地形石等无法取走的实体。

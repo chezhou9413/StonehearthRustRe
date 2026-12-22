@@ -47,7 +47,7 @@ impl AnimalSocial {
 
 //宠物所在格与居民站位一致，跨台阶时按脚底高度四舍五入。
 fn pet_cell(pos: [f32; 3]) -> IVec3 {
-    IVec3::new(pos[0].floor() as i32, pos[1].round() as i32, pos[2].floor() as i32)
+    crate::world_gameplay::standing_cell(Vec3::from_array(pos))
 }
 
 //居民上床或入座时位于家具碰撞格内，跟随和拜访改用记录的落脚点。
@@ -89,7 +89,8 @@ impl PetState {
     //落地后从新位置找食物或跟随主人，不再走向悬空的旧目标。
     pub(crate) fn landed(&mut self) {
         self.next_search = 0.0;
-        if !matches!(self.action, PetAction::Eating(_) | PetAction::Sleeping(_)) {
+        self.next_visit = 0.0;
+        if !matches!(self.action, PetAction::Eating(_) | PetAction::Sleeping(_) | PetAction::SeekingOwner) {
             self.action = PetAction::Follow;
         }
     }
@@ -283,6 +284,14 @@ impl GameWorld {
                 PetAction::Follow | PetAction::SeekingOwner if pet.awake_hours >= tired
                     || (pet.awake_hours >= tired * 0.5 && sleeping) =>
                 {
+                    //每张宠物床只留给一只宠物，走在路上的也占用目的地。
+                    let beds: Vec<_> = self.furniture.iter().filter(|f| f.owner == owner && f.built && !f.should_restock
+                        && f.shape(&self.resources).is_some_and(|s| s.is_pet_bed) && !self.fixture_relocating(f.id)
+                        && !self.wild_critters.iter().any(|other| other.pet.is_some_and(|p| match p.action {
+                            PetAction::ToBed { cell } => cell == f.cell,
+                            PetAction::Sleeping(_) => pet_cell(other.pos) == f.cell,
+                            _ => false,
+                        }))).map(|f| f.cell).collect();
                     let sleep_bed = ci.and_then(|i| match self.citizens[i].task {
                         CitizenTask::Sleep { bed_id, .. } => bed_id,
                         _ => None,
@@ -291,9 +300,9 @@ impl GameWorld {
                         .and_then(|id| self.furniture.iter().find(|f| f.id == id && f.built && f.owner == owner && f.is_bed))
                         .or_else(|| self.furniture.iter().find(|f| f.built && f.owner == owner && f.is_bed
                             && (f.owner_citizen == Some(who) || f.occupant_citizen == Some(who))));
-                    if let Some(f) = bed
-                        && let Some(path) = find_path_to_any(&self.terrain, at, &self.installation_stands(f))
-                    {
+                    let path = find_path_to_any(&self.terrain, at, &beds)
+                        .or_else(|| find_path_to_any(&self.terrain, at, &self.installation_stands(bed?)));
+                    if let Some(path) = path {
                         let cell = path.last().copied().unwrap_or(at);
                         self.wild_critters[wi].path = path.into();
                         pet.action = PetAction::ToBed { cell };

@@ -1,4 +1,10 @@
 {
+  "pet_beds": {
+    "simple_bed_pet": "Simple Pet Bed",
+    "comfy_bed_pet": "Comfy Pet Bed",
+    "ornate_bed_pet": "Ornate Pet Bed",
+    "description": "Pets prefer to sleep here."
+  },
   "info": {
     "description": "Base items, building materials, workshops, hauling rules and town events. Mods can customize these through manifest patches or native DLLs.",
     "name": "Stonehearth Rust Core"

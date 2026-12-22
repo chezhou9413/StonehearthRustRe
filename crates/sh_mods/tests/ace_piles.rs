@@ -78,7 +78,7 @@ fn ace_piles() {
         assert_eq!(f.quality, original[..15].iter().map(|item| item.quality).max().unwrap());
     }
     let corner = IVec2::new(target.x, target.z);
-    assert_eq!(w.mark_harvest_rect(0, corner, corner), 1);
+    assert_eq!(w.mark_harvest_rect(0, corner, corner, target.y), 1);
     until(&mut w, |w| w.furniture[find(w)].reserved_by.is_some());
     w.apply_player_command(0, order(Order::CancelUnpack));
     let f = &w.furniture[find(&w)];

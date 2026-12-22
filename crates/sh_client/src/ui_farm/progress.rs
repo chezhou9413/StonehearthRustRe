@@ -40,7 +40,7 @@ pub(super) fn draw(
     tool: &mut ToolMode, actions: &mut UiActions,
 ) {
     let town = world.town(zone.owner);
-    let full = town.inventory_full() && ((!zone.harvest_disabled && stats.mature_cells > 0) || stats.obstructed_cells > 0);
+    let full = town.inventory_full() && !zone.harvest_disabled && stats.mature_cells > 0;
     let urgent = stats.first_rot_hours.is_some_and(|t| t <= world.resources.farming.urgent_rot_hours);
     let needs_crew = if !zone.harvest_disabled && stats.mature_cells + stats.withered_cells > 0 { stats.harvesters == 0 }
         else { stats.waiting_cells > 0 && stats.tillers == 0 };

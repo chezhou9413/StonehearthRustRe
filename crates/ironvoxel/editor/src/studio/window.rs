@@ -19,7 +19,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-//两张地图共用窗口和画笔，区域任务与撤销栈彼此隔离。
+//各地图共用窗口和画笔，区域任务与撤销栈彼此隔离。
 struct Editor {
     studio: Option<Studio>,
     project: Project,
@@ -308,6 +308,11 @@ impl ApplicationHandler for Editor {
                     KeyCode::Digit4 => self.material = 4,
                     KeyCode::Digit5 => self.material = 5,
                     KeyCode::Digit6 => self.material = 6,
+                    KeyCode::PageUp | KeyCode::PageDown => {
+                        let level = self.project.level_mut();
+                        let sign = if key == KeyCode::PageUp { 1.0 } else { -1.0 };
+                        level.pan(glam::Vec3::Y * (sign * level.distance * 0.12));
+                    }
                     KeyCode::KeyA | KeyCode::KeyD | KeyCode::KeyW | KeyCode::KeyS => {
                         let dir = match key {
                             KeyCode::KeyA => Vec2::X,

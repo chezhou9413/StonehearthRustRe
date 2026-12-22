@@ -64,7 +64,10 @@ fn pickup(world: &GameWorld, i: usize, source: HaulSource, slot: usize) -> Optio
     let (kind, pos, goals) = match source {
         HaulSource::Ground(id) => {
             let d = world.dropped_items.iter().find(|d| d.id == id && d.reserved_by == Some(c.id))?;
-            if d.stored_slot.is_some() && !input || world.drop_owner(d) != owner || d.food.expired(world.tick_count) { return None; }
+            if world.drop_owner(d) != owner || d.food.expired(world.tick_count)
+                || !input && d.stored_slot.is_some_and(|s| world.stockpile_accepts(world.stockpile_slots[s].zone_id, d.kind)) {
+                return None;
+            }
             (d.kind, d.pos, adjacent_or_self_cells(&world.terrain, d.cell))
         }
         HaulSource::Deployed { id, kind } => {

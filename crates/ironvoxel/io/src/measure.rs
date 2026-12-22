@@ -1,3 +1,4 @@
+mod expedition;
 use ironvoxel::{ecs::Dense, maps::Entity, stream::{Journal, RegionBatch}};
 use std::{hint::black_box, time::Instant};
 
@@ -67,5 +68,6 @@ pub fn report() -> Result<(), String> {
         count
     });
     if cells != 131_072 { return Err("区域同步数量不符".into()); }
+    expedition::report();
     Ok(())
 }

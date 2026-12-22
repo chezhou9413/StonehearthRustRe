@@ -259,8 +259,8 @@ impl ModRegistry {
         }).collect();
         let fixtures: Vec<_> = resources.items.iter().filter_map(|def| {
             let f = def.meta.furniture.as_ref()?;
-            (f.is_bed || f.is_chair || f.safety_point || f.is_window || f.placeable_on_windows || f.build_on_site).then_some((
-                &def.uri, f.build_on_site, f.is_bed, f.is_chair, f.safety_point, f.mount_offset.to_array(), &f.mounted_qb,
+            (f.is_bed || f.is_pet_bed || f.is_chair || f.safety_point || f.is_window || f.placeable_on_windows || f.build_on_site).then_some((
+                &def.uri, f.build_on_site, (f.is_bed, f.is_pet_bed), f.is_chair, f.safety_point, f.mount_offset.to_array(), &f.mounted_qb,
                 f.bed_score, f.sleeping_cover, f.shelter_threshold, f.footprint.to_array(), f.is_window, f.placeable_on_windows,
                 f.portal_cut.map(|(lo, hi)| (lo.to_array(), hi.to_array()))))
         }).collect();

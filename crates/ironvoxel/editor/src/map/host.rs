@@ -20,7 +20,7 @@ impl Project {
             level.sync(false, None, &self.ids, true)?;
         }
         let (remaining, _) = TICK.advance(self.elapsed + elapsed, |_| {
-            self.systems.run(&mut self.maps, TICK.seconds, |_, level| {
+            self.systems.run_fixed(&mut self.maps, TICK.seconds, |_, level| {
                 if level.actors.column::<Motion>().is_empty() { SimulationRate::Sleeping }
                 else { SimulationRate::Full }
             });
@@ -36,7 +36,7 @@ impl Project {
         for &address in wanted {
             let Address { map, key } = address;
             let level = self.maps.get(map).ok_or("订阅的地图不存在")?;
-            if key.0[1] != 0 { return Err("此工程仅有一层区域".into()); }
+            if key.cell(0).is_none() { return Err("订阅区域超出世界格范围".into()); }
             let store = RegionStore::new(&root, map, self.seed);
             let edits = store.edits::<Edits<u8>>(key)?.unwrap_or_default();
             let mut actors = BTreeMap::new();

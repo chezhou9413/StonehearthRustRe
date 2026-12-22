@@ -19,6 +19,7 @@ struct Sample {
     shadows: usize,
     triangles: usize,
     regions: usize,
+    terrain_lod: [usize; 3],
     pending: usize,
     actors: usize,
     objects: usize,
@@ -61,8 +62,9 @@ impl Monitor {
     }
 
     //等待交换链与地形网格同步分别计时。
-    pub fn terrain(&mut self, terrain_ms: f32) {
+    pub fn terrain(&mut self, terrain_ms: f32, lod: [usize; 3]) {
         self.current.terrain_ms = terrain_ms;
+        self.current.terrain_lod = lod;
     }
 
     //统计主视图几何量，设备支持时记录三维场景和后处理命令的时间戳。
@@ -143,6 +145,8 @@ impl Monitor {
                 ui.label(format!("主视图 {} 批    阴影 {} 批", last.draws, last.shadows));
                 ui.label(format!("主视图 {} 三角形    物体 {}    实体 {}", last.triangles, last.objects, last.actors));
                 ui.label(format!("驻留 {} 区    排队 {}", last.regions, last.pending));
+                let [near, middle, far] = last.terrain_lod;
+                ui.label(format!("地形分区    近 {near}    中 {middle}    远 {far}"));
             } else { ui.label("等待连续帧…"); }
             let stats = map.stream.stats();
             ui.collapsing("当前分区与模拟", |ui| {

@@ -1,3 +1,6 @@
+mod calendar;
+pub use calendar::{Calendar, EventId};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, num::NonZeroU32};
 
@@ -34,7 +37,7 @@ struct Instance<T> {
 
 impl<T> Instance<T> {
     //休眠时冻结时钟，恢复满频时并入尚未消费的时间。
-    fn tick(&mut self, dt: f32, rate: SimulationRate) -> Option<f32> {
+    fn tick(&mut self, dt: f32, rate: SimulationRate) -> Option<Clock> {
         if rate == SimulationRate::Sleeping {
             return None;
         }
@@ -45,7 +48,7 @@ impl<T> Instance<T> {
         {
             return None;
         }
-        Some(std::mem::take(&mut self.clock).elapsed as f32)
+        Some(std::mem::take(&mut self.clock))
     }
 }
 
@@ -123,8 +126,8 @@ impl<T> WorldManager<T> {
     //推进单张地图。
     pub fn advance(&mut self, id: MapId, dt: f32, rate: SimulationRate, step: impl FnOnce(&mut T, f32)) {
         let map = self.maps.get_mut(&id).expect("调度前必须挂载地图");
-        if let Some(elapsed) = map.tick(dt, rate) {
-            step(&mut map.state, elapsed);
+        if let Some(clock) = map.tick(dt, rate) {
+            step(&mut map.state, clock.elapsed as f32);
         }
     }
 
@@ -136,9 +139,44 @@ impl<T> WorldManager<T> {
         mut step: impl FnMut(MapId, &mut T, f32),
     ) {
         for (&id, map) in &mut self.maps {
-            if let Some(elapsed) = map.tick(dt, rate(id, &map.state)) {
-                step(id, &mut map.state, elapsed);
+            if let Some(clock) = map.tick(dt, rate(id, &map.state)) {
+                step(id, &mut map.state, clock.elapsed as f32);
             }
+        }
+    }
+
+    //只并行处理互不借用的地图。低频图按原步数补算，避免把多次碰撞或交易合成一大步。
+    pub fn advance_fixed(
+        &mut self,
+        dt: f32,
+        mut rate: impl FnMut(MapId, &T) -> SimulationRate,
+        step: impl Fn(MapId, &mut T, f32) + Sync,
+    ) where T: Send {
+        let due = self.maps.iter_mut().filter_map(|(&id, map)| {
+            let clock = map.tick(dt, rate(id, &map.state))?;
+            Some((id, &mut map.state, clock))
+        });
+        let run = |(id, state, clock): (MapId, &mut T, Clock)| {
+            let seconds = (clock.elapsed / f64::from(clock.steps)) as f32;
+            for _ in 0..clock.steps { step(id, state, seconds); }
+        };
+        //通常只有前台图活跃，不为单张地图分配任务或唤醒线程。
+        let mut due = due.peekable();
+        let Some(first) = due.next() else { return };
+        if due.peek().is_none() {
+            run(first);
+        } else {
+            let batch: Vec<_> = std::iter::once(first).chain(due).collect();
+            batch.into_par_iter().for_each(run);
+        }
+    }
+
+    //交接实体或接收跨图事件前，先清算该图尚未执行的步数，不推进额外时间。
+    pub fn flush_steps(&mut self, id: MapId, mut step: impl FnMut(&mut T, f32)) {
+        let map = self.maps.get_mut(&id).expect("清算前必须挂载地图");
+        let clock = std::mem::take(&mut map.clock);
+        for _ in 0..clock.steps {
+            step(&mut map.state, (clock.elapsed / f64::from(clock.steps)) as f32);
         }
     }
 }

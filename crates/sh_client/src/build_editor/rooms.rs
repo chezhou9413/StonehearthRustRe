@@ -139,6 +139,7 @@ pub fn apply_room_stroke(
         height, brush: wall.into(), column: column.into(),
     };
     next.layout.outline_with_origins(y, &hint, &origins);
+    next.layout.merge_room_splits(y, |id| id == owner);
     draft.rebuild_floors_with_maps(&mut next, y, floor, &origins, &merged, assets, cache)?;
     draft.rebuild_walls_with_maps(&mut next, y, None, &origins, &merged, assets, cache)?;
     if with_door && let Some(spec) = assets.resources.find(door_uri)

@@ -200,6 +200,17 @@ pub fn draw_settings_window(
                                     }
                                 }).response.on_hover_text(lang::tr("ui.settings.population_limit_tip"));
                                 ui.add_space(12.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(lang::tr("ui.settings.inventory_limit"));
+                                    let mut unlimited = draft.ace.inventory_limit.is_none();
+                                    if checkbox(ui, tex, assets, lang::tr("ui.settings.inventory_unlimited"), &mut unlimited).changed() {
+                                        draft.ace.inventory_limit = (!unlimited).then_some(100_000);
+                                    }
+                                    if let Some(limit) = &mut draft.ace.inventory_limit {
+                                        ui.add(egui::Slider::new(limit, 1_200..=1_000_000_000).logarithmic(true));
+                                    }
+                                }).response.on_hover_text(lang::tr("ui.settings.inventory_limit_tip"));
+                                ui.add_space(12.0);
                                 ui.label(lang::tr("ui.settings.starting_population"));
                                 ui.horizontal_wrapped(|ui| {
                                     for count in [5, 20, 50] {

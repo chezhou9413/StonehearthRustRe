@@ -99,6 +99,28 @@ impl GameWorld {
         unreachable!("{}", lang::tr("sim.pets.extraction_value_conversation_should_fall"))
     }
 
+    //跟随和拜访只去能从当前楼层走到的邻格。目标没离开原落点时沿用当前路线。
+    fn approach_resident(&mut self, wi: usize, target: IVec3) -> bool {
+        let w = &self.wild_critters[wi];
+        let start = pet_cell(w.pos);
+        let mut goals = adjacent_preferred_cells(&self.terrain, target);
+        goals.retain(|&p| self.topology.are_connected(start, p)
+            && crate::nav::topology::can_step_between(&self.terrain, p, target)
+            && !self.terrain.is_ladder(p.x, p.y, p.z));
+        if goals.is_empty() && self.topology.are_connected(start, target) {
+            goals.push(target);
+        }
+        if w.path.back().is_some_and(|end| goals.contains(end)) { return true; }
+        //远途沿连通分块寻路，矿道和上下楼不能按地表高度选路标。
+        if !goals.is_empty() && let Some(path) = crate::pathfinder::work_path(self, start, &goals)
+            && path.last() != Some(&start) {
+            self.wild_critters[wi].path = path.into();
+            return true;
+        }
+        self.wild_critters[wi].path.clear();
+        false
+    }
+
     //正式问候在移动之前发起，单纯陪伴时宠物自行接近，不占用居民任务。
     fn visit_friend(&mut self, wi: usize, friend: u32, talk: bool, pet: &mut PetState) {
         if talk {
@@ -107,7 +129,6 @@ impl GameWorld {
         }
         let raw_pos = self.wild_critters[wi].pos;
         let p = Vec3::from_array(raw_pos);
-        let start = pet_cell(raw_pos);
         let Some(ci) = self.citizens.iter().position(|c| c.id == friend && !c.is_incapacitated()) else {
             self.wild_critters[wi].path.clear();
             pet.action = PetAction::Follow;
@@ -134,16 +155,9 @@ impl GameWorld {
             self.wild_critters[wi].path.clear();
             pet.action = PetAction::Follow;
         } else if self.wild_critters[wi].path.is_empty() || self.wild_critters[wi].idle_timer <= 0.0 {
-            let goals = adjacent_preferred_cells(&self.terrain, target_cell);
-            let path = self.topology.any_connected(start, &goals)
-                .then(|| find_path_to_any(&self.terrain, start, &goals)).flatten();
-            let w = &mut self.wild_critters[wi];
-            if let Some(path) = path && !(path.len() == 1 && path[0] == start) {
-                w.path = path.into();
-                w.idle_timer = 1.5;
+            if self.approach_resident(wi, target_cell) {
+                self.wild_critters[wi].idle_timer = 1.5;
             } else {
-                //已到达目标旁却仍无视线，或目标不可达时立即结束拜访。
-                w.path.clear();
                 pet.action = PetAction::Follow;
             }
         }
@@ -229,7 +243,12 @@ impl GameWorld {
     //先看是否需要跟上主人，再根据社交需要选择玩耍或陪伴。
     pub(super) fn step_pet_social(&mut self, wi: usize, ci: Option<usize>, owner: u8, who: u32,
                                   pet: &mut PetState, hours: f32) {
-        self.wild_critters[wi].idle_timer -= hours * SIM_SECONDS_PER_HOUR;
+        let w = &mut self.wild_critters[wi];
+        w.idle_timer -= hours * SIM_SECONDS_PER_HOUR;
+        if !matches!(pet.action, PetAction::Chat { .. })
+            && crate::world_gameplay::resume_step(&self.terrain, Vec3::from_array(w.pos), &mut w.path) {
+            return;
+        }
         match pet.action {
             PetAction::Chat { friend, stage, left } => {
                 self.advance_pet_chat(wi, pet, friend, stage, left - hours * SIM_SECONDS_PER_HOUR);
@@ -243,38 +262,34 @@ impl GameWorld {
         }
         let raw_pos = self.wild_critters[wi].pos;
         let p = Vec3::from_array(raw_pos);
-        let resident = ci.map(|i| &self.citizens[i]);
+        let resident = ci.map(|i| &self.citizens[i]).filter(|c| !matches!(c.task, CitizenTask::DepartTown { .. }));
         let following = matches!(pet.action, PetAction::SeekingOwner);
-        if following && resident.is_none_or(|c| p.distance_squared(c.pos) <= 64.0
-            || matches!(c.task, CitizenTask::DepartTown { .. })) {
+        //隔着楼板或还在梯子上时不能仅凭直线距离判定已追上主人。主人入座后检查座位旁的落脚点。
+        if following && resident.is_none_or(|c| {
+            let at = pet_cell(raw_pos);
+            let target = citizen_stand_cell(c);
+            let stand = target.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+            p.distance_squared(stand) <= 64.0 && (at.y - target.y).abs() <= 1
+                && !self.terrain.is_ladder(at.x, at.y, at.z)
+                && self.terrain.has_line_of_sight(p + Vec3::Y * 0.5, stand + Vec3::Y)
+        }) {
             pet.action = PetAction::Follow;
             self.wild_critters[wi].path.clear();
             return;
         }
-        if following && self.wild_critters[wi].idle_timer > 0.0 && !self.wild_critters[wi].path.is_empty() { return; }
+        if following && self.wild_critters[wi].idle_timer > 0.0 { return; }
         if !following && pet.next_visit > 0.0 { return; }
         //主人外派时不追赶离场位置，仍可在本城与其他居民互动。
-        let seek = resident.is_some_and(|c| !matches!(c.task, CitizenTask::DepartTown { .. })
-            && p.distance_squared(c.pos) > 16.0 * 16.0
+        let seek = !following && resident.is_some_and(|c| p.distance_squared(c.pos) > 16.0 * 16.0
             && self.pet_home(owner, who).is_some_and(|home| {
                 p.distance_squared(home.as_vec3()) >= 64.0 * 64.0
                     || (pet.social.value < self.resources.social_rules().follow && c.pos.distance_squared(home.as_vec3()) < 64.0 * 64.0)
             }));
         if let Some(c) = resident && (following || seek) {
-            let start = pet_cell(raw_pos);
-            let goals = adjacent_preferred_cells(&self.terrain, citizen_stand_cell(c));
-            let path = self.topology.any_connected(start, &goals)
-                .then(|| find_path_to_any(&self.terrain, start, &goals)).flatten();
-            let w = &mut self.wild_critters[wi];
-            if let Some(path) = path && !(path.len() == 1 && path[0] == start) {
-                w.path = path.into();
-                pet.action = PetAction::SeekingOwner;
-            } else {
-                w.path.clear();
-                pet.action = PetAction::Follow;
-                pet.next_visit = 0.25;
-            }
-            w.idle_timer = 1.5;
+            //主人跨层或通道临时堵塞时保留跟随意图，按寻路间隔重新取主人的站位。
+            pet.action = PetAction::SeekingOwner;
+            self.approach_resident(wi, citizen_stand_cell(c));
+            self.wild_critters[wi].idle_timer = 1.5;
         } else {
             let talk = pet.social.value < self.resources.social_rules().pet_talk;
             pet.next_visit = 1.0;

@@ -10,7 +10,8 @@ impl GameWorld {
         for idx in 0..self.dropped_items.len() {
             let item = &self.dropped_items[idx];
             if item.haul_retry_at <= self.sim_time || item.reserved_by.is_some()
-                || (!allow_stored && item.stored_slot.is_some()) || self.drop_owner(item) != owner
+                || self.drop_owner(item) != owner
+                || !allow_stored && item.stored_slot.is_some_and(|s| self.stockpile_accepts(self.stockpile_slots[s].zone_id, item.kind))
                 || !accepts(self, item.kind) { continue; }
             self.cooldowns.forget(FailureCooldowns::pack_id(2, item.id));
             self.dropped_items[idx].haul_retry_at = 0.0;

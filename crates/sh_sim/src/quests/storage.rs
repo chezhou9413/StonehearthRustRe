@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TownPreferences {
+    //所有城镇都可选用的自动采收上限，留空时不按物品总数停工。
+    pub inventory_limit: Option<u32>,
     pub use_quest_storage: bool,
     pub auto_enable_quest_storage: bool,
     pub auto_craft_recipe_dependencies: bool,
@@ -40,6 +42,7 @@ impl Default for TownPreferences {
     //沿用 ACE 交货任务的默认启用方式。
     fn default() -> Self {
         Self {
+            inventory_limit: None,
             use_quest_storage: true, auto_enable_quest_storage: true,
             auto_craft_recipe_dependencies: true,
             update_maintain_orders: false,
@@ -151,13 +154,30 @@ impl GameWorld {
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
-    //关闭专仓时不遗失已有物资，重新开启时也处理已接取的交货任务。
+    //库存上限独立于 ACE。解除满仓时唤醒等候的采收和捕猎任务。
     pub fn apply_town_preferences(&mut self, owner: u8, prefs: TownPreferences) {
-        if !self.ace_enabled() { return; }
-        if !(-1..=1).contains(&prefs.default_fertilizer) || !(1..=10).contains(&prefs.water_signal_update_frequency) { return; }
-        let old = self.town(owner).preferences;
+        let town = self.town(owner);
+        let old = town.preferences;
+        let prefs = if self.ace_enabled() {
+            if !(-1..=1).contains(&prefs.default_fertilizer) || !(1..=10).contains(&prefs.water_signal_update_frequency) { return; }
+            prefs
+        } else {
+            TownPreferences { inventory_limit: prefs.inventory_limit, ..old }
+        };
+        if old == prefs { return; }
+        let was_full = town.inventory_full();
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
         self.town_mut(owner).preferences = prefs;
+        if was_full && !self.town(owner).inventory_full() {
+            let i = owner as usize;
+            self.farm_requests[i] = true;
+            self.job_requests[i].insert(crate::JobId::Trapper);
+            self.labor_requests[i].harvest += self.harvest_index.marked_indices().filter(|&index| {
+                let node = &self.harvest_nodes[index];
+                node.harvest_owner == Some(owner) && node.auto_harvest && !node.clear_permanently
+                    && node.reserved_by.is_none() && node.ready_for_work()
+            }).count();
+        }
         if old.use_quest_storage == prefs.use_quest_storage { return; }
         for index in 0..self.campaigns.active_quests.len() {
             let q = &self.campaigns.active_quests[index];

@@ -106,10 +106,14 @@ impl RunningState {
     //悬停、按下与松开鼠标共用地形及建筑的遮挡规则。
     pub(super) fn pointer_terrain_hit(&self, origin: Vec3, dir: Vec3) -> Option<sh_sim::VoxelRayHit> {
         let subtract = self.subtracting_mine();
-        let mining = matches!(self.tool, ToolMode::MineTunnel | ToolMode::MineCustom);
+        let float = match self.tool {
+            ToolMode::PlaceFurniture => self.ui_state.selected_furniture_uri.as_deref(),
+            ToolMode::MoveFurniture(id) => self.world.furniture.iter().find(|f| f.id == id).map(|f| f.uri.as_str()),
+            _ => None,
+        }.and_then(|uri| self.world.resources.find(uri)).is_some_and(|kind| self.world.floats_on_water(kind));
         self.world.terrain.raycast_visible(origin, dir, self.camera.far,
             |cell| self.renderer.mining_cut.hidden_for_pointer(cell, subtract)
-                || mining && self.world.terrain.get(cell.x, cell.y, cell.z).is_water(),
+                || !float && self.world.terrain.get(cell.x, cell.y, cell.z).is_water(),
             |cell| self.renderer.building_cut.hidden(&self.world, cell))
     }
 
@@ -236,11 +240,6 @@ impl RunningState {
         match (button, edge) {
             (MouseButton::Right, ElementState::Pressed) if in_world => {
                 self.clear_marquee();
-                if self.tool == ToolMode::PlaceFurniture || (self.tool == ToolMode::Select && self.ui_state.show_furniture_panel) {
-                    self.update_world_pointer();
-                    self.begin_furniture_drag(assets);
-                    return;
-                }
                 //按下时记住正在瞄准的敌人，松开时再区分点选和旋转镜头。
                 self.pointer_gesture.right_attack = if self.combat_selection().is_some() {
                     self.update_world_pointer();
@@ -250,12 +249,6 @@ impl RunningState {
                 self.right_drag_dist = 0.0;
             }
             (MouseButton::Right, ElementState::Released) => {
-                if self.furniture_drag.is_some() {
-                    self.update_world_pointer();
-                    self.update_furniture_drag(assets);
-                    self.finish_furniture_drag();
-                    return;
-                }
                 let was_down = std::mem::take(&mut self.right_dragging);
                 let click = self.right_drag_dist < self.drag_threshold();
                 if !was_down || !in_world || !click {
@@ -266,7 +259,9 @@ impl RunningState {
                     self.audio.play_ui(SfxKind::UiCancel);
                     return;
                 }
-                if self.tool != ToolMode::Select && self.tool != ToolMode::PlaceCampBanner {
+                if self.tool == ToolMode::PlaceFurniture || (self.tool == ToolMode::Select && self.ui_state.show_furniture_panel) {
+                    self.furniture_right_click(assets);
+                } else if self.tool != ToolMode::Select && self.tool != ToolMode::PlaceCampBanner {
                     self.cancel_map_tool();
                 } else if let Some((party, citizen)) = self.combat_selection() {
                     let enemy = self.pointer_gesture.right_attack.take();
@@ -298,6 +293,11 @@ impl RunningState {
                 if !self.draft_drag.as_ref().is_some_and(|d| d.waiting_for_end) {
                     begin_left_action(self, assets);
                 }
+            }
+            (MouseButton::Left, ElementState::Released) if self.furniture_drag.is_some() => {
+                self.update_world_pointer();
+                self.update_furniture_drag();
+                self.finish_furniture_drag();
             }
             (MouseButton::Left, ElementState::Released) if self.drag_start_cell.is_some() => {
                 self.update_world_pointer();

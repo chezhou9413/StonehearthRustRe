@@ -46,8 +46,7 @@ pub(super) fn panel(ui: &mut Ui, level: &mut Level, playing: bool) {
     ui.label("位置");
     ui.horizontal_wrapped(|ui| {
         for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
-            let bounds = if k == 1 { 0.0..=63.0 } else { -2147480000.0..=2147480000.0 };
-            ui.add(DragValue::new(&mut item.at[k]).prefix(format!("{axis} ")).speed(0.1).range(bounds));
+            ui.add(DragValue::new(&mut item.at[k]).prefix(format!("{axis} ")).speed(0.1).range(-2147480000.0..=2147480000.0));
         }
     });
     ui.add(egui::Slider::new(&mut item.angle, 0.0..=360.0).text("旋转").suffix("°"));

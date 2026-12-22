@@ -210,7 +210,7 @@ impl Default for GameSettings {
             load_paused: true, auto_save_unique_files: false, auto_save_max_files: 3, auto_save_interval: 5,
             reduced_notifications: false,
             building_auto_queue_crafters: true,
-            building_grid: false,
+            building_grid: true,
             mp_player_name: String::new(),
             mp_town_name: String::new(),
             mp_host_name: String::new(),

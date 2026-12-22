@@ -31,7 +31,10 @@ pub struct FrameUniforms {
     pub effects: [u32; 3],
     pub reflection_mix: f32,
     pub preview_start: u32,
-    pub padding: [u32; 3],
+    //局部坐标系的雾顶、向下增密的高度范围和单位距离消光系数。
+    pub fog_top: f32,
+    pub fog_depth: f32,
+    pub fog_extinction: f32,
 }
 
 impl FrameUniforms {

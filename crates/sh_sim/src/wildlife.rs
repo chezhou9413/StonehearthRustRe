@@ -52,9 +52,10 @@ impl GameWorld {
     //挖空地面或拆掉楼板后，动物从落点重新找路。空降中的波约沿用自己的落地动作。
     pub(crate) fn settle_animals(&mut self, stands: Option<&HashSet<IVec3>>) {
         let land = |pos: &mut [f32; 3], stationary: bool| {
-            let cell = Vec3::from_array(*pos).floor().as_ivec3();
-            //道路中断或读档后没有开挖事件，只检查已停步的动物，避免打断跨阶。
+            let cell = crate::world_gameplay::standing_cell(Vec3::from_array(*pos));
+            //跨阶中断时按脚底选择楼层，不能从台面内部向下穿过楼板。
             if !stands.map_or(stationary, |cells| cells.contains(&cell))
+                || self.terrain.is_solid_support(cell.x, cell.y, cell.z)
                 || self.terrain.is_ladder(cell.x, cell.y, cell.z)
                 || self.terrain.is_deep_water_swim(cell.x, cell.y, cell.z) { return false; }
             let y = self.terrain.landing_y(cell);

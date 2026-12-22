@@ -46,14 +46,9 @@ impl TownState {
         kind != TownBannerBuff::None && (self.banner_buff == kind || self.scores.banner_tokens & (1 << kind as u8) != 0)
     }
 
-    //人口减少、居民外派或箱柜拆除都不会降低城镇的历史上限。
-    pub fn inventory_capacity(&self) -> u32 {
-        (self.peak_population * 150).max(1200)
-    }
-
-    //满仓时保留已有任务和标记，腾出空间后可继续采收。
+    //只有玩家主动设置的上限才会暂停自动采收，箱柜和仓储区仍各有货位。
     pub fn inventory_full(&self) -> bool {
-        self.scores.items >= self.inventory_capacity()
+        self.preferences.inventory_limit.is_some_and(|limit| self.scores.items >= limit)
     }
 }
 

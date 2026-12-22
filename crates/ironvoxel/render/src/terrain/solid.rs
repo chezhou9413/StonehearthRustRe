@@ -12,7 +12,61 @@ pub fn solid_mesh<T: Copy + Eq>(
     air: T,
     color: impl Fn(T) -> [f32; 3],
 ) -> MeshData {
-    mesh_with_border(world, index, air, color, false, |pos| world.cell(pos))
+    mesh_with_border(world, index, air, color, Detail::Near, |pos| world.cell(pos))
+}
+
+//只简化绘制快照，存档、寻路和碰撞始终读取原始体素。
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Detail {
+    #[default]
+    Near,
+    Middle,
+    Far,
+}
+
+impl Detail {
+    //跨越整段滞回带才换档，快速跳转可以直接越过中景。
+    pub(super) fn at(self, distance: f32) -> Self {
+        if distance > if self == Self::Far { 272.0 } else { 304.0 } {
+            Self::Far
+        } else if distance > if self == Self::Near { 176.0 } else { 144.0 } {
+            Self::Middle
+        } else {
+            Self::Near
+        }
+    }
+}
+
+//远景按 2³ 或 4³ 格合并内部体素，保留外壳一格，邻块换档时边界采样仍然一致。
+fn simplify<T: Copy + Eq>(samples: &mut ChunkSamples<T>, air: T, stride: usize) {
+    const END: usize = CHUNK_SIZE - 1;
+    let ranges = || (1..END).step_by(stride).map(|i| i..(i + stride).min(END));
+    for y in ranges() {
+        for z in ranges() {
+            for x in ranges() {
+                let mut solid = 0;
+                let mut material = air;
+                for j in y.clone() {
+                    for k in z.clone() {
+                        for i in x.clone() {
+                            let m = samples.get(i as i32, j as i32, k as i32);
+                            if m != air {
+                                material = m;
+                                solid += 1;
+                            }
+                        }
+                    }
+                }
+                if solid * 2 < x.len() * y.len() * z.len() { material = air; }
+                for j in y.clone() {
+                    for k in z.clone() {
+                        let base = ((j + 1) * ironvoxel::mesh::SAMPLE_SIDE + k + 1) * ironvoxel::mesh::SAMPLE_SIDE + 1;
+                        samples.cells[base + x.start..base + x.end].fill(material);
+                    }
+                }
+            }
+        }
+    }
 }
 
 //使用区域局部坐标输出顶点，外圈采样交给完整地图或驻留区域集合。
@@ -21,7 +75,7 @@ pub(super) fn mesh_with_border<T: Copy + Eq>(
     index: usize,
     air: T,
     color: impl Fn(T) -> [f32; 3],
-    distant: bool,
+    detail: Detail,
     cell: impl Fn(IVec3) -> Option<T>,
 ) -> MeshData {
     let mut mesh = MeshData::default();
@@ -29,7 +83,12 @@ pub(super) fn mesh_with_border<T: Copy + Eq>(
         return mesh;
     }
     let origin = IVec3::from_array(world.grid().coords(index).map(|n| (n * CHUNK_SIZE) as i32));
-    let samples = ChunkSamples::from_chunk(&world[index], |x, y, z| cell(origin + IVec3::new(x, y, z)).unwrap_or(air));
+    let mut samples = ChunkSamples::from_chunk(&world[index], |x, y, z| cell(origin + IVec3::new(x, y, z)).unwrap_or(air));
+    if matches!(world[index], Chunk::Uniform(_)) {
+        if !samples.cells.contains(&air) { return mesh; }
+    } else if detail != Detail::Near {
+        simplify(&mut samples, air, if detail == Detail::Middle { 2 } else { 4 });
+    }
     let filled = |p: IVec3| samples.get(p.x, p.y, p.z) != air;
     greedy_mesh(
         |face, cell| {
@@ -39,8 +98,8 @@ pub(super) fn mesh_with_border<T: Copy + Eq>(
             if material == air || filled(adjacent) {
                 return None;
             }
-            //远景不按四角遮蔽切碎同材质平面，边界几何和拾取位置保持一致。
-            let ao = if distant { [0; 4] } else { face.ao_levels(|off| filled(adjacent + off)) };
+            //只在近景按四角遮蔽拆分同材质平面。
+            let ao = if detail == Detail::Near { face.ao_levels(|off| filled(adjacent + off)) } else { [0; 4] };
             Some((material, ao))
         },
         |_, (_, ao)| ao == [ao[0]; 4],

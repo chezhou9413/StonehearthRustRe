@@ -397,15 +397,23 @@ pub fn step_citizens_and_jobs(
             continue;
         }
 
-        //脚下失去支撑时只向下找落点，保留头顶的洞穴和楼板。
-        let cur_c = world.citizens[i].cell_pos();
-        if !world.terrain.is_ladder(cur_c.x, cur_c.y, cur_c.z)
+        //静止时由水面托住。水位升高后先回到连通的水面，再继续派工。
+        let mut cur_c = world.citizens[i].cell_pos();
+        let surface = world.terrain.water_stand(cur_c);
+        if surface.y > cur_c.y && world.terrain.is_walkable(surface.x, surface.y, surface.z) {
+            world.citizens[i].pos.y = surface.y as f32;
+            cur_c = surface;
+        }
+        if !world.terrain.is_deep_water_swim(cur_c.x, cur_c.y, cur_c.z)
+            && !world.terrain.is_ladder(cur_c.x, cur_c.y, cur_c.z)
             && !world.terrain.is_solid_support(cur_c.x, cur_c.y - 1, cur_c.z)
         {
             let mut landed = false;
             for wy in (1..cur_c.y).rev() {
-                if world.terrain.is_solid_support(cur_c.x, wy - 1, cur_c.z)
-                    && !world.terrain.is_blocked(cur_c.x, wy, cur_c.z)
+                if world.terrain.is_deep_water_swim(cur_c.x, wy, cur_c.z)
+                    && world.terrain.is_walkable(cur_c.x, wy, cur_c.z)
+                    || world.terrain.is_solid_support(cur_c.x, wy - 1, cur_c.z)
+                        && !world.terrain.is_blocked(cur_c.x, wy, cur_c.z)
                 {
                     world.citizens[i].pos.y = wy as f32;
                     landed = true;
@@ -831,7 +839,10 @@ pub fn step_citizens_and_jobs(
     let mut labor = labor::Labor::collect(world, has_haul_items && has_free_slots, build_search);
     //本轮派工只变更预约，直到下一次模拟推进才移除采集点。
     let harvest_candidates: Vec<_> = world.harvest_index.marked_indices()
-        .filter(|&i| world.harvest_nodes[i].reserved_by.is_none() && world.harvest_nodes[i].ready_for_work())
+        .filter(|&i| {
+            let node = &world.harvest_nodes[i];
+            node.reserved_by.is_none() && node.ready_for_work() && !world.harvest_waits_for_space(node)
+        })
         .collect();
     let has_marked_nodes = !harvest_candidates.is_empty();
     let has_farm_obstacles = harvest_candidates.iter().any(|&i| world.harvest_nodes[i].clear_permanently);
@@ -937,7 +948,7 @@ pub fn step_citizens_and_jobs(
             let stations = activity_stations.get_or_insert_with(|| world.available_stations());
             if !stations.is_empty() && world.dispatch_activity(c_idx, pathfind_budget, stations, true) { continue; }
         }
-        let farm_clear = caps.farm && has_farm_obstacles && !world.town(c_owner).inventory_full();
+        let farm_clear = caps.farm && has_farm_obstacles;
         let fertilize = caps.farm && !farm_jobs.fertilizer[owner as usize].is_empty()
             && world.job_benefits(&world.citizens[c_idx]).fertilize;
         let field = if caps.harvest_field { farm_jobs.priority(owner, !caps.farm).or((farm_clear || fertilize).then_some(0.0)) } else { None };
@@ -1031,7 +1042,7 @@ pub fn step_citizens_and_jobs(
                 }
                 Work::Simple => {
                     //只有前面的工作都未能开工，才按本城缺口计算野外资源评分。
-                    let choices = if has_marked_nodes && (caps.harvest || caps.clear) && !world.town(c_owner).inventory_full() {
+                    let choices = if has_marked_nodes && (caps.harvest || caps.clear) {
                         let choices = harvest_choices.entry(c_owner)
                             .or_insert_with(|| crate::harvest::HarvestChoices::collect(world, c_owner, &harvest_candidates));
                         if !choices.is_empty() {
@@ -1086,9 +1097,8 @@ pub fn step_citizens_and_jobs(
             c_idx
         };
         if matches!(world.citizens[c_idx].task, CitizenTask::AdmireFire { .. }) { continue; }
-        //只为自己能接的工种短等。满仓、停工和无关工种等到新通知再派工。
-        let busy = labor.busy(caps) || field.is_some()
-            || (caps.harvest || caps.clear) && has_marked_nodes && !world.town(c_owner).inventory_full();
+        //只为自己能接的工种短等，停工和无关工种等到新通知再派工。
+        let busy = labor.busy(caps) || field.is_some() || (caps.harvest || caps.clear) && has_marked_nodes;
         if busy && world.citizens[c_idx].idle_rounds < 5 {
             world.citizens[c_idx].idle_rounds = world.citizens[c_idx].idle_rounds.saturating_add(1);
             world.citizens[c_idx].idle_timer = 0.16 + world.next_rand_f32() * 0.28;
@@ -1569,10 +1579,7 @@ pub(crate) fn collect_adjacent_cells_for_node(terrain: &VoxelWorld, node: &Harve
     if terrain.fixture_support_at(node.cell) { return Vec::new(); }
     let mut cells = Vec::new();
     let Some((mn, mx)) = node.collision_bounds() else {
-        //水下采集点从水面旁的岸边收取，陆生植株可直接站在原地或四周。
-        let mut cell = node.cell;
-        while terrain.get(cell.x, cell.y, cell.z).is_water() { cell.y += 1; }
-        return adjacent_or_self_cells(terrain, cell);
+        return adjacent_or_self_cells(terrain, terrain.water_stand(node.cell));
     };
 
     // 扫描 [mn.x, mx.x) x [mn.z, mx.z) 外圈 4 条正交邻边

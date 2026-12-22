@@ -75,7 +75,7 @@ fn ace_world() -> Result<(), Box<dyn std::error::Error>> {
     let temp = std::env::temp_dir().join(format!("sh-ace-{}", std::process::id()));
     std::fs::create_dir(&temp)?;
     let blob = save::prepare_save_payload(&world, "ace", false);
-    save::write_save_files_atomic(&temp, &blob)?;
+    save::write_save_files_atomic(&temp, &blob, Vec::new())?;
     let result = save::load_world_from_slot(&temp, "ace", db.resources.clone(), db.crops.clone());
     std::fs::remove_file(temp.join("saves/ace.shsave"))?;
     std::fs::remove_dir(temp.join("saves"))?;

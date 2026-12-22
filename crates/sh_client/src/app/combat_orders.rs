@@ -47,7 +47,10 @@ impl RunningState {
                 .find(|c| c.id == id && c.owner == self.world.viewer).map(|c| (id, c.pos.to_array())),
             _ => None,
         };
-        let ground = self.hover_hit.map(|hit| ((hit.cell + hit.normal).as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array());
+        let ground = self.hover_hit.map(|hit| {
+            let cell = self.world.terrain.water_stand(hit.cell + hit.normal);
+            (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array()
+        });
         let Some(target_pos) = entity.map(|(_, pos)| pos).or(ground) else { return };
         let order_kind = match mode {
             ToolMode::PartyDefend => 1,
@@ -60,12 +63,14 @@ impl RunningState {
         });
     }
 
-    //下令后保留施令者，继续右键可以直接切换目标。
+    //显式进攻保留瞄准状态，右键退出时不会把刚下达的进攻覆盖成移动。
     fn submit_order(&mut self, party_idx: u8, citizen_id: Option<u32>, command: PlayerCommand) {
         dispatch_player_command(self, command);
         self.selected = Some(citizen_id.map(SelectedTarget::Citizen).unwrap_or(SelectedTarget::Party(party_idx)));
-        self.ui_state.ordering_citizen = None;
-        self.tool = ToolMode::Select;
+        if self.tool != ToolMode::PartyAttack {
+            self.ui_state.ordering_citizen = None;
+            self.tool = ToolMode::Select;
+        }
         self.audio.play_ui(SfxKind::BannerGrab);
     }
 }

@@ -6,7 +6,20 @@ use ironvoxel::{
 };
 use ironvoxel_io::regions::RegionStore;
 
-//同一世界的地表与地下采用不同的生成规则和独立的区域目录。
+//井壁每转一周下降 64 格，分区边缘的高度由相同的角度函数决定。
+fn ramp_top(angle: f32) -> i32 {
+    18 - (angle.rem_euclid(std::f32::consts::TAU) * 64.0 / std::f32::consts::TAU) as i32
+}
+
+//只对实际落在井壁栈道上的起终点使用螺旋路标，手工改造后的路径仍逐格验证。
+pub(super) fn on_ramp(feet: IVec3) -> bool {
+    let (x, z) = (feet.x as f32, feet.z as f32);
+    (56.0..=86.0).contains(&x.hypot(z))
+        && (-2047..=19).contains(&feet.y)
+        && (ramp_top(z.atan2(x)) + 1 - feet.y).rem_euclid(64) == 0
+}
+
+//各地图采用独立的生成规则和区域目录。
 pub(super) struct Source {
     pub id: MapId,
     pub seed: u64,
@@ -46,6 +59,10 @@ impl Source {
         if origin.y >= 32 {
             return Chunk::Uniform(0);
         }
+        if self.id > super::BELOW {
+            return self.shaft(origin);
+        }
+        if origin.y < 0 { return Chunk::Uniform(3); }
         let mut chunk = Chunk::Uniform(0);
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
@@ -66,6 +83,48 @@ impl Source {
             }
         }
         chunk.compact();
+        chunk
+    }
+
+    //用绝对高度生成连续的螺旋栈道。每圈下降一个区域，岩壁、石桥和中央石柱可跨分区。
+    fn shaft(&self, origin: IVec3) -> Chunk<u8> {
+        const FLOOR: i32 = -2048;
+        let side = CHUNK_SIZE as i32;
+        if origin.y < FLOOR { return Chunk::Uniform(3); }
+        let radial = origin.x.unsigned_abs().max(origin.z.unsigned_abs());
+        if radial > 112 && origin.y < 0 { return Chunk::Uniform(3); }
+        let mut chunk = Chunk::Uniform(0);
+        let phase = self.sample(self.id.0 as i32, 0) * std::f32::consts::TAU;
+        for z in 0..CHUNK_SIZE {
+            for x in 0..CHUNK_SIZE {
+                let (wx, wz) = (origin.x + x as i32, origin.z + z as i32);
+                let r = (wx as f32).hypot(wz as f32);
+                let angle = (wz as f32).atan2(wx as f32);
+                let ramp = ramp_top(angle);
+                let ridge = self.sample(wx.div_euclid(5), wz.div_euclid(5));
+                let wall = 76.0 + 6.0 * (angle * 7.0 + phase).sin() + 4.0 * ridge;
+                let rim = 18 + (ridge * 4.0) as i32;
+                for y in 0..side {
+                    let h = origin.y + y;
+                    if h > rim { break; }
+                    let layer = (-h).rem_euclid(64);
+                    let road = (ramp - h).rem_euclid(64);
+                    let material = if h == FLOOR || r >= wall - (layer - 32).unsigned_abs() as f32 * 0.25 {
+                        if h == rim { 1 } else if layer < 3 { 2 } else { 3 }
+                    } else if (56.0..=86.0).contains(&r) && road <= 3 {
+                        if road == 0 { 2 } else { 6 }
+                    } else if h <= -14 && r < 8.0 + 0.22 * (layer - 24).abs() as f32 + ridge * 2.0 {
+                        if layer == 14 { 5 } else { 4 }
+                    } else if h <= -46 && (h + 47).rem_euclid(128) < 2 && wz.unsigned_abs() <= 3 && (0..=60).contains(&wx) {
+                        6
+                    } else {
+                        continue;
+                    };
+                    chunk.replace(cell_index(x, y as usize, z), material);
+                }
+            }
+        }
+        chunk.pack_rows();
         chunk
     }
 }

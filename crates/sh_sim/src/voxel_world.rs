@@ -328,8 +328,9 @@ struct Occupancy {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum RockLayers {
     Original,
-    #[default]
     Subsoil,
+    #[default]
+    Aligned,
 }
 
 //分块地形、实体占地和导航标记共用同一格坐标。
@@ -381,8 +382,10 @@ impl VoxelWorld {
         let size_x = chunks_x * CHUNK_SIZE;
         let size_y = (chunks_y * CHUNK_SIZE) as i32;
         let size_z = chunks_z * CHUNK_SIZE;
-        let profile = bp.profile;
-        let water_level = bp.isles.as_ref().map_or(profile.water_level(), |a| a.layout.sea - 1);
+        //生成表给出柱顶的格线，体素数组记录最后一格的下标。旧地图仍按存档里的岩层规则重建。
+        let offset = i32::from(bp.rock_layers == RockLayers::Aligned);
+        let mut profile = bp.profile;
+        let water_level = bp.isles.as_ref().map_or(profile.water_level(), |a| a.layout.sea - 1) - offset;
         let ceiling_y = if bp.is_cavern() { size_y - CHUNK_SIZE as i32 } else { size_y };
 
         //细化悬崖和缓坡高度。
@@ -394,6 +397,7 @@ impl VoxelWorld {
             (openings, gates, lifts)
         } else { Default::default() };
 
+        profile.height_base -= offset;
         //深浅只决定湖底高度，同一高程的天然水面统一留半格余量。
         let cell_count = size_x * size_z;
         let mut solid_heights = vec![0i32; cell_count];
@@ -408,7 +412,7 @@ impl VoxelWorld {
                 let river = bp.cavern.map(|r| r.row(wz));
                 for x in 0..size_x {
                     let wx = x as i32 + landing_offset.x;
-                    let h = detailed_heights[row_off + x].clamp(2, ceiling_y - 4);
+                    let h = (detailed_heights[row_off + x] - offset).clamp(2, ceiling_y - 4);
                     if bp.isles.is_some() {
                         s_row[x] = h;
                         if h <= water_level { w_row[x] = water_level; }
@@ -435,7 +439,7 @@ impl VoxelWorld {
                     let feat = bp.feature_at(wx, wz);
                     if feat == FeatureCell::Void { continue; }
                     if feat.is_water() {
-                        let lake_top = bp.micro_elevation_at(wx, wz).clamp(4, size_y - 3);
+                        let lake_top = (bp.micro_elevation_at(wx, wz) - offset).clamp(4, size_y - 3);
                         // 若邻近丘陵岩突凸入水体边缘，保留凸崖实体，仅在平缓盆地内下挖湖底
                         if h <= lake_top {
                             let deep = matches!(feat, FeatureCell::WaterDeep);
@@ -517,7 +521,7 @@ impl VoxelWorld {
                             (solid_h + 1 - i32::from(bp.thickness_at(world_x, world_z))).max(0)
                         };
                         let water_top = water_tops[col];
-                        let arch = if bp.isles.is_some() { openings[col] } else { 0 };
+                        let arch = if bp.isles.is_some() { openings[col] - offset } else { 0 };
                         let edge_dist = edge_dists[col];
                         //海边陡坡露出岩壁，平缓的低地保留草甸，只有潮线附近露出沙滩。
                         let sea_cliff = bp.isles.is_some() && solid_h > water_level + 3 && edge_dist == 1
@@ -530,8 +534,8 @@ impl VoxelWorld {
                         let mut under_rock = bp.underground_rock_at(world_x, world_z);
                         if bp.isles.is_some() {
                             under_rock = solid_h - 3;
-                        } else if bp.rock_layers == RockLayers::Subsoil && !is_mountain && !bp.is_cavern() && water_top == 0 {
-                            under_rock = under_rock.min(solid_h - profile.mountains.step_size);
+                        } else if bp.rock_layers != RockLayers::Original && !is_mountain && !bp.is_cavern() && water_top == 0 {
+                            under_rock = under_rock.min(solid_h + offset - profile.mountains.step_size);
                         }
 
                         for ly in (bottom - base_y).max(0) as usize..CHUNK_SIZE {
@@ -1028,8 +1032,8 @@ impl VoxelWorld {
     fn mark_nav_dirty_around(&mut self, cell: IVec3) {
         let x = cell.x as usize / CHUNK_SIZE;
         let z = cell.z as usize / CHUNK_SIZE;
-        //一格变动会影响本列下方两格的净空和上方一格的支撑。
-        let first = (cell.y - 2).max(0) as usize / CHUNK_SIZE;
+        //上下岸还要复核水面上方第三格，支撑只影响上方一格。
+        let first = (cell.y - 3).max(0) as usize / CHUNK_SIZE;
         let last = ((cell.y + 1) as usize / CHUNK_SIZE).min(self.grid().y - 1);
         for y in first..=last {
             let i = self.grid().index(x, y, z);
@@ -1255,6 +1259,15 @@ impl VoxelWorld {
             && self.get(x, y - 1, z).is_solid()
     }
 
+    //沿连通水柱找到脚下的游泳格，途中不能穿过建筑或实体。
+    pub fn water_stand(&self, mut p: IVec3) -> IVec3 {
+        while self.get(p.x, p.y, p.z).is_water() && self.get(p.x, p.y + 1, p.z).is_water()
+            && !self.is_blocked(p.x, p.y + 1, p.z) {
+            p.y += 1;
+        }
+        p
+    }
+
     //判断当前格是否位于可游泳的水面。
     #[inline]
     pub fn is_deep_water_swim(&self, x: i32, y: i32, z: i32) -> bool {
@@ -1331,7 +1344,7 @@ impl VoxelWorld {
         }
         let foot = self.get(x, y, z);
         let swimming = foot.is_water() && self.get(x, y + 1, z).is_air();
-        if !(foot.is_air() || foot == VoxelMaterial::WaterShallow || swimming) {
+        if !(foot.is_air() || swimming) {
             return false;
         }
         let on_ladder = (foot_flags & ladder) != 0;

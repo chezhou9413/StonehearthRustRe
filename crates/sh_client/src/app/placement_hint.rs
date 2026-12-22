@@ -18,7 +18,8 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
         let bp = ghost.bp;
         let angle = ui.placement_rot_steps.rem_euclid(4) * 90;
         let floor = if bp.sunk_floor { lang::tr("client.app.sink") } else { "" };
-        let title = format!("{}  {}×{} · {angle}°{floor}", bp.display_name, bp.size.x, bp.size.z);
+        let size = lang::trf("client.app.draft_dimensions", &[format_args!("{}", bp.size.x), format_args!("{}", bp.size.z), format_args!("{}", bp.size.y)]);
+        let title = format!("{}  {size} · {angle}°{floor}", bp.display_name);
         let hint = if let Some(reason) = &ui.blueprint_problem {
             (format!("{title}\n{reason}"), Color32::LIGHT_RED)
         } else if state.pending_blueprint.is_some() {
@@ -38,8 +39,7 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
             Err(reason) => return (None, Some((reason.to_owned(), Color32::LIGHT_RED))),
         }
     } else if let Some(gesture) = &state.furniture_drag {
-        let Some(f) = gesture.preview() else { return (None, None) };
-        f.clone()
+        gesture.target.clone()
     } else {
         let Some(f) = state.furniture_target() else { return (None, None) };
         f

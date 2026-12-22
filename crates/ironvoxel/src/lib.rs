@@ -8,6 +8,7 @@ pub mod animation;
 mod chunk;
 pub mod coords;
 pub mod ecs;
+pub mod economy;
 mod grid;
 pub mod loading;
 pub mod maps;

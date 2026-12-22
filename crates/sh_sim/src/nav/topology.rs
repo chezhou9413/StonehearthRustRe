@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use glam::IVec3;
-use ironvoxel::{CHUNK_SIZE, CHUNK_VOLUME, ChunkGrid, cell_index};
+use ironvoxel::{CHUNK_SIZE, CHUNK_VOLUME, ChunkGrid, cell_index, navigation::Navigation};
 use rayon::prelude::*;
 
 use crate::voxel_world::VoxelWorld;
@@ -199,6 +199,8 @@ pub(crate) fn can_step_between(world: &VoxelWorld, a: IVec3, b: IVec3) -> bool {
         !world.is_blocked(a.x, a.y + 2, a.z)
     } else if dy == -1 {
         !world.is_blocked(b.x, a.y + 1, b.z)
+    } else if dy.abs() == 2 && (a.x - b.x).abs() + (a.z - b.z).abs() == 1 {
+        if dy > 0 { world.can_climb_bank(a, b) } else { world.can_climb_bank(b, a) }
     } else {
         false
     }
@@ -271,8 +273,8 @@ fn build_chunk_regions(world: &VoxelWorld, cidx: usize) -> ChunkRegions {
                         }
                     }
 
-                    // 块内四向水平与上下 1 格台阶
-                    let up_ok = !world.is_blocked(wx, wy + 2, wz);
+                    //与寻路共用四向台阶和上下岸的净空检查。
+                    let from = IVec3::new(wx, wy, wz);
                     for (dx, dz) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
                         let nlx = cx as i32 + dx;
                         let nlz = cz as i32 + dz;
@@ -281,16 +283,14 @@ fn build_chunk_regions(world: &VoxelWorld, cidx: usize) -> ChunkRegions {
                         }
                         let nx = wx + dx;
                         let nz = wz + dz;
-                        for (dy, head_ok) in [(0, true), (1, up_ok), (-1, !world.is_blocked(nx, wy + 1, nz))] {
-                            if !head_ok {
-                                continue;
-                            }
+                        for dy in [0, 1, -1, 2, -2] {
                             let nly = cy as i32 + dy;
                             if nly < 0 || nly >= CHUNK_SIZE as i32 {
                                 continue;
                             }
                             let ni = cell_index(nlx as usize, nly as usize, nlz as usize);
-                            if walkable_mask[ni] && comp[ni] == 0 {
+                            if walkable_mask[ni] && comp[ni] == 0
+                                && can_step_between(world, from, IVec3::new(nx, wy + dy, nz)) {
                                 comp[ni] = next_id;
                                 queue.push((nlx as usize, nly as usize, nlz as usize));
                             }

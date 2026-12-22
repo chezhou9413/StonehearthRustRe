@@ -171,6 +171,7 @@ pub struct CustomBuildConfig {
     pub pending_restock: Option<u32>,
     pub restock_notice: Option<(u32, f64, String)>,
     pub wall_hint: Option<WallHint>,
+    pub dimensions: Option<String>,
 }
 
 //只在选中的墙块刚换方向时绘制提示，不能拖拽。
@@ -222,6 +223,7 @@ impl Default for CustomBuildConfig {
             pending_restock: None,
             restock_notice: None,
             wall_hint: None,
+            dimensions: None,
         }
     }
 }

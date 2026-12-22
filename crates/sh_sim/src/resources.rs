@@ -198,6 +198,9 @@ pub struct HarvestNode {
     pub(crate) spread: Option<crate::vines::Spread>,
     pub planted_by: Option<u8>,
     pub harvest_owner: Option<u8>,
+    //自动续采和伐树后附带的树桩可等到库存有空位再收。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) auto_harvest: bool,
     pub uproot: bool,
     pub clear_permanently: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

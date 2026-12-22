@@ -7,31 +7,86 @@ use super::draft::{BuildingDraft, DraftSnapshot};
 use super::layout::Wall;
 
 impl BuildingDraft {
-    //分墙光标和实际落柱一起检查两侧宽度及整根柱子的空间。
-    pub fn split_target(&self, hit: IVec3) -> Result<(usize, IVec3, IVec3), &'static str> {
+    //分墙工具再次点到直墙的分段柱时合并两侧，真实转角和门窗不参与。
+    pub fn split_target(&self, hit: IVec3) -> Result<(usize, Option<usize>, IVec3, IVec3), &'static str> {
         let i = self.wall_index(hit, IVec3::ZERO).ok_or(lang::tr("client.build_editor.please_select_flat_wall"))?;
-        let w = &self.layout.walls[i];
+        let walls = &self.layout.walls;
+        let w = &walls[i];
         let foot = hit.with_y(w.a.y);
+        let top = foot + IVec3::Y * (w.height - 1);
         if foot == w.a || foot == w.b {
+            let mut adjacent = walls.iter().enumerate().filter(|(j, side)| *j != i && side.contains(foot));
+            if let Some((j, _)) = adjacent.next() && adjacent.next().is_none() {
+                let (left, right) = if foot == w.a { (j, i) } else { (i, j) };
+                if super::layout::Layout::can_join(&walls[left], &walls[right])
+                    && (0..w.height).all(|y| self.voxels.get(&(foot + IVec3::Y * y)).is_some_and(|v| v.kind == Kind::Column))
+                {
+                    return Ok((left, Some(right), foot, top));
+                }
+            }
             return Err(lang::tr("client.build_editor.keep_wall_both_sides_column"));
         }
         if (0..w.height).any(|y| self.voxels.get(&(foot + IVec3::Y * y)).is_none_or(|v| v.kind != Kind::Wall || !w.belongs(v.structure))) {
             return Err(lang::tr("client.build_editor.t_go_through_door_window"));
         }
-        Ok((i, foot, foot + IVec3::Y * (w.height - 1)))
+        Ok((i, None, foot, top))
+    }
+
+    //去掉共用的分段柱，独立墙的墙格及门窗背衬一起归回左段。
+    fn join_wall(&mut self, i: usize, j: usize, assets: &AssetDatabase, cache: &mut BrushCache) {
+        let left = &self.layout.walls[i];
+        let foot = left.b;
+        let owner = left.owner;
+        let span = left.length();
+        let wall_brush = left.brush.clone();
+        let right = &self.layout.walls[j];
+        if right.free {
+            for v in self.voxels.values_mut().chain(self.layout.portal_fill.values_mut()) {
+                if v.structure == right.owner { v.structure = owner; }
+            }
+        }
+        let mat = assets.brushes.material_for_brush(&wall_brush, Kind::Wall);
+        for y in 0..right.height {
+            let v = self.voxels.get_mut(&(foot + IVec3::Y * y)).unwrap();
+            v.kind = Kind::Wall;
+            v.brush.clone_from(&wall_brush);
+            v.mat = mat;
+            v.color = cache.sample_color(&assets.vfs, &assets.registry, &wall_brush, span, y, 0, v.color);
+        }
+        self.layout.walls[i].b = right.b;
+        self.layout.walls.remove(j);
+        self.mesh_dirty = true;
+    }
+
+    //独立墙不经过房间轮廓重建，复位或调回等高时从两端收回分段柱。
+    pub(super) fn merge_free_wall(&mut self, assets: &AssetDatabase, cache: &mut BrushCache) {
+        if !self.selected_others.is_empty() || self.selected_walls.len() > 1 { return; }
+        while let Some(wall) = self.layout.walls.iter().find(|w| w.free && Some(w.owner) == self.selected_structure) {
+            let Some((i, j)) = [wall.a, wall.b].into_iter().find_map(|p| {
+                let (i, j, ..) = self.split_target(p).ok()?;
+                Some((i, j?))
+            }) else { break };
+            self.selected_structure = Some(self.layout.walls[i].owner);
+            self.join_wall(i, j, assets, cache);
+            if let Some(selected) = self.selected_walls.first_mut() { *selected = i - usize::from(j < i); }
+        }
     }
 
     //分开的两段墙可以独立调高、刷漆和推拉。
     pub fn split_wall(&mut self, hit: IVec3, assets: &AssetDatabase, cache: &mut BrushCache, brush: &str)
         -> Result<&'static str, &'static str>
     {
-        let (i, foot, _) = self.split_target(hit)?;
-        let mut right = self.layout.walls[i].clone();
+        let (i, join, foot, _) = self.split_target(hit)?;
+        self.push_undo();
+        if let Some(j) = join {
+            self.join_wall(i, j, assets, cache);
+            return Ok(lang::tr("client.build_editor.wall_joined"));
+        }
+        let left = &mut self.layout.walls[i];
+        let mut right = left.clone();
         right.a = foot;
         right.column = brush.to_owned();
-        self.push_undo();
-        self.select_part(None);
-        self.layout.walls[i].b = foot;
+        left.b = foot;
         //独立墙按构件平移，分开的墙身和被门窗遮住的墙格必须一起换归属。
         if right.free {
             let owner = self.next_structure();
@@ -156,6 +211,7 @@ impl BuildingDraft {
         let mut origins = HashMap::new();
         next.layout.split_disconnected(w.a.y, &mut next_id, &mut origins);
         next.layout.outline_with_origins(w.a.y, &moved, &origins);
+        next.layout.merge_room_splits(w.a.y, |id| w.belongs(id));
         let floor = self.voxels.get(&(w.a - IVec3::Y)).ok_or(lang::tr("client.build_editor.pushing_wall_requires_complete_edge"))?;
         self.rebuild_floors_with_origins(&mut next, w.a.y, &floor.brush, &origins, assets, cache)?;
         self.rebuild_walls_with_origins(&mut next, w.a.y, Some((w, offset)), &origins, assets, cache)?;

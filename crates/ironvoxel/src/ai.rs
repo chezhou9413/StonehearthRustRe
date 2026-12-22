@@ -1,3 +1,8 @@
+mod decisions;
+mod social;
+pub use decisions::Decisions;
+pub use social::{Memories, Memory, form_team};
+
 //响应式行为树每次从根重新检查条件，长任务的进度由执行动作的组件保存。
 pub enum Behavior<'a, A> {
     Leaf(A),

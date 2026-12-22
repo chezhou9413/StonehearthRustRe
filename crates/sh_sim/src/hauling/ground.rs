@@ -56,13 +56,20 @@ impl GameWorld {
         })
     }
 
-    //只有输入箱可以要求将已经入库的实物再次搬走。
+    //仍符合源堆场筛选的物资只允许补给输入箱。
+    pub(super) fn stockpile_accepts(&self, zone: u32, kind: ResourceId) -> bool {
+        self.stockpile_zones.iter().any(|z| z.id == zone && z.filter.accepts(kind, &self.resources))
+    }
+
+    //散货和被原堆场排除的货物均可转入普通仓库。
     pub(crate) fn has_ground_cargo(&self, input: bool) -> bool {
         let cargo = self.ground_cargo();
         cargo.loose.iter().any(|&i| self.dropped_items[i].ready_for_haul(self.sim_time))
-            || input && cargo.stored.values().flatten().any(|&i| {
-                let item = &self.dropped_items[i];
-                item.reserved_by.is_none() && item.haul_retry_at <= self.sim_time
+            || cargo.stored.iter().any(|(&(zone, kind), entries)| {
+                (input || !self.stockpile_accepts(zone, kind)) && entries.iter().any(|&i| {
+                    let item = &self.dropped_items[i];
+                    item.reserved_by.is_none() && item.haul_retry_at <= self.sim_time
+                })
             })
     }
 

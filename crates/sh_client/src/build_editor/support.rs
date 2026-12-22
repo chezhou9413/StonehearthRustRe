@@ -134,6 +134,7 @@ impl BuildingDraft {
             face.cells = face.cells.drain().map(|p| p + delta).collect();
         }
         self.block_faces = faces;
+        self.merge_free_wall(assets, cache);
         Ok(if parts.len() > count { lang::tr("client.build_editor.moved_along_supported_floors_roofs") } else { lang::tr("client.build_editor.moved_selected_structures_accessories") })
     }
 

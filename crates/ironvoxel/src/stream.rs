@@ -199,6 +199,9 @@ impl<T: Copy + Eq + Send + 'static> Stream<T> {
         self.wanted.contains(&key)
     }
 
+    //供并行寻路检查整段路线的驻留需求，不共享后台接收队列。
+    pub fn requested_regions(&self) -> &BTreeSet<RegionKey> { &self.wanted }
+
     //只读地图快照不包含工作队列，可直接用于并行生成网格。
     pub fn loaded(&self) -> &Loaded<T> {
         &self.loaded

@@ -17,6 +17,11 @@ use sh_sim::{CitizenRace, GameWorld, MoodBand, PlayerCommand};
 const GOLD: Color32 = Color32::from_rgb(254, 219, 23);
 const FULL_TIP: &str = "ui.hud.town_storage_full_use_sell";
 
+//概览和库存页统一显示本城的采收上限。
+fn inventory_limit(town: &sh_sim::TownState) -> String {
+    town.preferences.inventory_limit.map_or_else(|| lang::t("ui.settings.inventory_unlimited"), |n| n.to_string())
+}
+
 //概览短时复用上次口粮统计，切换城镇或回到更早的存档时重算。
 fn food_outlook(ui: &Ui, world: &GameWorld, owner: u8) -> sh_sim::survival::FoodOutlook {
     let key = egui::Id::new(("town_meals", world.world_seed, owner));

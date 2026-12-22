@@ -55,20 +55,14 @@ impl WorkHelp {
         Self { title, tip, command: Command::Panel(ManagementPanel::Citizens) }
     }
 
-    //沿用底栏的窗口切换与音效，查看库存时清除上一次的过滤条件。
+    //从施工提示打开相应的防御菜单或居民名册。
     pub fn draw(self, ui: &mut egui::Ui, state: &mut UiState, tool: &mut ToolMode, actions: &mut UiActions) {
         let label = match self.command {
-            Command::Panel(ManagementPanel::Town) => lang::tr("ui.build_designer.urban_inventory"),
             Command::Menu(StartSubMenu::Fight) => lang::tr("ui.build_designer.defence_menu"),
             _ => lang::tr("ui.build_designer.hearthlings"),
         };
         if paper_btn(ui, label, false, Vec2::new(76.0, 21.0)).on_hover_text(self.tip).clicked() {
             crate::ui_menu::activate(self.command, state, tool, actions);
-            if self.command == Command::Panel(ManagementPanel::Town) {
-                state.town_tab = 1;
-                state.town_inv_filter = 0;
-                state.town_inv_search.clear();
-            }
             actions.clicked_ui = true;
         }
     }
@@ -82,10 +76,6 @@ pub(super) fn work_help(world: &GameWorld, site: &ConstructionSite) -> Option<Wo
         && let Some(block) = world.clearing_block(site)
     {
         return match block {
-            sh_sim::HarvestBlock::InventoryFull => Some(WorkHelp {
-                title: lang::tr("ui.build_designer.we_re_full_we_re"), tip: lang::tr("ui.build_designer.check_stock_capacity_make_room"),
-                command: Command::Panel(ManagementPanel::Town),
-            }),
             sh_sim::HarvestBlock::Alert => Some(alert),
             sh_sim::HarvestBlock::WorkDisabled => Some(WorkHelp::roster(lang::tr("ui.build_designer.whole_town_collection_suspended"),
                 lang::tr("ui.build_designer.please_return_roster_clear_farmers"))),

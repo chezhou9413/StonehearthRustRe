@@ -284,6 +284,7 @@ impl GameWorld {
             0,
             IVec2::new(cx - 188, cz - 188),
             IVec2::new(cx + 188, cz + 188),
+            camp_y,
         );
 
         //按采集、农耕和施工分组安排居民。

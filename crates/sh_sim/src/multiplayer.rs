@@ -268,6 +268,7 @@ pub enum PlayerCommand {
     MarkHarvestRect {
         a: [i32; 2],
         b: [i32; 2],
+        floor_y: i32,
     },
     CreateStockpileRect {
         a: [i32; 2],

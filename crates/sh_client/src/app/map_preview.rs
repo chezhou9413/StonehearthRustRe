@@ -14,24 +14,21 @@ impl RunningState {
     fn draft_marks(&self, marks: &mut MapMarks, preview: Option<&super::FurniturePreview>, hit: Option<DraftHit>) {
         if self.tool == ToolMode::BuildSplitWall
             && let Some(cell) = self.cursor_ray().and_then(|(o, d)| self.draft_cell(o, d))
-            && let Ok((_, foot, top)) = self.ui_state.active_draft.split_target(cell)
+            && let Ok((_, join, foot, top)) = self.ui_state.active_draft.split_target(cell)
         {
-            marks.draft_box(foot, top, Paint::new([255, 199, 49], 85, 250, 0.085));
+            let color = if join.is_some() { [82, 226, 173] } else { [255, 199, 49] };
+            marks.draft_box(foot, top, Paint::new(color, 85, 250, 0.085));
         }
         let catalog = &self.world.resources;
         if let Some(f) = preview
             && let Some(spec) = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
         {
             let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
-            for (uri, cell) in f.pieces() {
-                let Some(piece) = catalog.find(uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { continue };
-                let (lo, hi) = piece.fixture_bounds(angle);
-                if piece.door.is_some() {
-                    marks.door_facing(cell + lo, cell + hi, angle, f.problem.is_some());
-                } else {
-                    marks.fixture_footprint(cell + lo, cell + hi, angle, f.problem.is_some());
-                }
-            }
+            let pieces = f.pieces().filter_map(|(uri, cell)| {
+                let piece = if uri == f.uri { spec } else { catalog.get(catalog.find(uri)?).meta.furniture.as_ref()? };
+                Some((piece, cell))
+            });
+            marks.fixture_row(pieces, angle, f.problem.is_some());
             if f.problem.is_some() {
                 let paint = Paint::new([255, 55, 38], 30, 185, 0.0);
                 for (a, b) in spec.rotated_regions(angle) {
@@ -127,11 +124,13 @@ impl RunningState {
             }
             scene.terrain_previews.draw(&mut marks, &self.world, kind, f.cell, angle, Some(f.owner));
         }
-        if self.tool == ToolMode::PlaceFurniture && let Some(hit) = self.hover_hit
-            && let Some(kind) = self.ui_state.selected_furniture_uri.as_deref().and_then(|s| self.world.resources.find(s)) {
-            let angle = self.ui_state.placement_rot_steps * 90;
-            scene.terrain_previews.draw(&mut marks, &self.world, kind, hit.cell + hit.normal, angle,
-                preview.map(|_| self.world.viewer));
+        if self.tool == ToolMode::PlaceFurniture && let Some(f) = preview {
+            let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
+            for (uri, cell) in f.pieces() {
+                if let Some(kind) = self.world.resources.find(uri) {
+                    scene.terrain_previews.draw(&mut marks, &self.world, kind, cell, angle, Some(self.world.viewer));
+                }
+            }
         }
         let cut = &self.renderer.mining_cut;
         if self.world.ace_enabled() && self.settings.show_farm_water_regions
@@ -200,9 +199,24 @@ impl RunningState {
             && self.world.ore_name(self.world.terrain.get(p.x, p.y, p.z)).is_some() {
             marks.draft_box(p, p, Paint::new([255, 224, 98], 24, 255, 0.08));
         }
-        marks.voxel_grid = mine_tool || self.settings.building_grid && self.ui_state.designing(self.tool);
+        let building = self.ui_state.designing(self.tool);
+        let placing = self.ui_state.show_furniture_panel || matches!(self.tool,
+            ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_)
+            | ToolMode::MoveCampProp(_) | ToolMode::PlaceCampBanner | ToolMode::BuildLadder);
+        marks.voxel_grid = mining_view || placing || building && self.settings.building_grid;
+        //家具已有占地和正面箭头，不再叠加鼠标单格、表面法线和大格边界。
+        let face = match draft_hit {
+            _ if preview.is_some() => None,
+            Some(DraftHit::Voxel(hit)) => Some(hit),
+            Some(DraftHit::Fixture(_)) => None,
+            None => self.hover_hit,
+        };
+        if (mining_view || placing || building) && let Some(hit) = face {
+            let draft = self.ui_state.draft_preview.as_ref().unwrap_or(&self.ui_state.active_draft);
+            marks.face_normal(hit.cell, hit.normal, |p| self.world.terrain.fixture_support_at(p) || draft.voxels.contains_key(&p));
+        }
         //保留单格细线，额外标出鼠标所在的大网格边界。
-        if self.world.ace_enabled() && marks.voxel_grid && !mine_tool && let Some(hit) = self.hover_hit {
+        if self.world.ace_enabled() && building && self.settings.building_grid && let Some(hit) = face {
             let side = i32::from(self.settings.building_grid_size.clamp(1, 64));
             let lo = IVec2::new(hit.cell.x.div_euclid(side), hit.cell.z.div_euclid(side)) * side;
             marks.ground(lo, lo + IVec2::splat(side - 1), hit.cell.y as f32 + 1.02,
@@ -244,7 +258,7 @@ impl RunningState {
             && !(self.tool == ToolMode::PartyAttack && hovered.is_some())
             && let Some(hit) = self.hover_hit
         {
-            let cell = hit.cell + hit.normal;
+            let cell = self.world.terrain.water_stand(hit.cell + hit.normal);
             let c = IVec2::new(cell.x, cell.z);
             let rgb = self
                 .world
@@ -288,10 +302,6 @@ impl RunningState {
         let max = IVec2::new(area.max.x, area.max.z);
         match self.tool {
             ToolMode::MineTunnel | ToolMode::MineCustom => {
-                //大刷印悬停时标出落点，单格和拖动中的选区只画一次。
-                if area.min != area.max && self.drag_start_cell.is_none() && let Some(hit) = self.hover_hit {
-                    marks.draft_box(hit.cell, hit.cell, Paint::new([255, 224, 98], 24, 255, 0.08));
-                }
                 map_marks::mining_preview(
                     &mut marks,
                     area.min,
@@ -359,6 +369,13 @@ impl RunningState {
                     ToolMode::Cancel => [180, 180, 180],
                     _ => [82, 193, 255],
                 };
+                if self.tool == ToolMode::Harvest && self.drag_start_cell.is_some() {
+                    let layer = self.world.harvest_layer(area.min.y + 1);
+                    let top = (layer.end - 1).min(clip.unwrap_or(i32::MAX));
+                    if top >= layer.start {
+                        marks.draft_box(area.min.with_y(layer.start), area.max.with_y(top), Paint::new(rgb, 12, 185, 0.055));
+                    }
+                }
                 marks.ground(
                     min,
                     max,

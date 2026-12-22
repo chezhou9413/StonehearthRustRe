@@ -31,6 +31,9 @@ struct FrameUniforms {
     effects: vec3<u32>,          //体积雾、光束、增强光照
     reflection_mix: f32,         //负值关闭水反，零到一为平面倒影权重
     preview_start: u32,          //首个预览实例，零表示没有预览
+    fog_top: f32,
+    fog_depth: f32,
+    fog_extinction: f32,
 }
 
 @group(0) @binding(0)
@@ -97,11 +100,21 @@ fn hash31(p: vec3<f32>) -> f32 {
     return fract(sin(h) * 43758.5453123);
 }
 
-// 大气渐变天空、太阳圆盘与日晕、月亮圆盘及夜间闪烁星空
+//同一条视线的天空和远处岩壁使用相同的雾色，换区时高度相对雾顶保持不变。
+fn depth_color(dir_y: f32) -> vec3<f32> {
+    let height = frame.camera_pos.y - frame.fog_top + dir_y * frame.fog_params.y;
+    let opening = smoothstep(-frame.fog_depth, 0.0, height);
+    return mix(frame.ground_color.rgb, frame.sky_color.rgb, opening);
+}
+
+//大气渐变天空、太阳圆盘与日晕、月亮圆盘及夜间闪烁星空
 @fragment
 fn fs_sky(in: SkyVsOut) -> @location(0) vec4<f32> {
     let far_ray = frame.inv_relative_vp * vec4<f32>(in.ndc, 1.0, 1.0);
     let dir = normalize(far_ray.xyz);
+    if frame.fog_extinction > 0.0 {
+        return vec4<f32>(depth_color(dir.y), 1.0);
+    }
 
     //视线越过岩脊时看见晶层和岩顶，不再显示日月和云。
     if frame.ground_color.w > 0.0 {
@@ -376,6 +389,21 @@ fn atmosphere(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
     let faded = mix(lit, vec3<f32>(luma), 0.40 * veil) * (1.0 - 0.60 * veil);
     let haze = horizon * vec3<f32>(0.074, 0.063, 0.092) * veil;
     let dist = length(frame.camera_pos.xyz - world_pos);
+    if frame.fog_extinction > 0.0 {
+        //沿视线积分线性增密的雾层，跨过井口时保留上部清晰轮廓。
+        let start = (frame.fog_top - frame.camera_pos.y) / frame.fog_depth;
+        let end = (frame.fog_top - world_pos.y) / frame.fog_depth;
+        let lo = min(start, end);
+        let hi = max(start, end);
+        let a = clamp(lo, 0.0, 1.0);
+        let b = clamp(hi, 0.0, 1.0);
+        let area = 0.5 * (b * b - a * a) + max(hi - max(lo, 1.0), 0.0);
+        let density = select(a, area / max(hi - lo, 0.0001), hi - lo > 0.0001);
+        let trans = exp(-dist * frame.fog_extinction * density);
+        let fade = smoothstep(frame.fog_params.x, frame.fog_params.y, dist);
+        let color = depth_color((world_pos.y - frame.camera_pos.y) / max(dist, 0.001));
+        return mix(color, faded + haze, trans * (1.0 - fade));
+    }
     let far_fog = smoothstep(frame.fog_params.x, frame.fog_params.y, dist) * 0.68;
     let height_factor = exp(-max(world_pos.y - 10.0, 0.0) * 0.038);
     let low_fog = (1.0 - exp(-max(dist - 8.0, 0.0) * frame.weather_extra.y * height_factor)) * 0.78;
@@ -388,14 +416,13 @@ fn atmosphere(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
     return mix(faded + haze, horizon * 1.05, min(fog, 0.88));
 }
 
-// 实体表面使用材质色、冬季积雪、面法线与顶点环境遮蔽着色
-//以世界格为单位，滤掉面法线方向的常量坐标。远处格线小于像素时渐隐。
+//沿表面的两个坐标轴绘制世界格线。掠射角和远景下在相邻线挤到一起之前渐隐。
 fn voxel_grid(in: MainVsOut) -> f32 {
     let pixel = max(fwidth(in.world_pos), vec3<f32>(0.0001));
     let edge = abs(fract(in.world_pos + 0.5) - 0.5) / pixel;
-    let lines = (vec3<f32>(1.0) - smoothstep(vec3<f32>(0.12), vec3<f32>(0.84), edge))
+    let lines = (vec3<f32>(1.0) - smoothstep(vec3<f32>(0.12), vec3<f32>(1.0), edge))
         * (vec3<f32>(1.0) - abs(normalize(in.world_normal)))
-        * (vec3<f32>(1.0) - smoothstep(vec3<f32>(0.065), vec3<f32>(0.18), pixel));
+        * (vec3<f32>(1.0) - smoothstep(vec3<f32>(0.12), vec3<f32>(0.25), pixel));
     return max(lines.x, max(lines.y, lines.z)) * f32(in.grid_surface);
 }
 
@@ -491,9 +518,10 @@ fn shade_voxel(in: MainVsOut, mirrored: bool) -> vec4<f32> {
     }
 
     if !mirrored && frame.grid_instance != 0u {
-        //网格随地表明暗变化，暗处只提亮少许，避免白线盖住矿脉。
-        let grid_color = lit * 0.56 + vec3<f32>(0.022, 0.027, 0.034);
-        lit = mix(lit, grid_color, voxel_grid(in) * 0.68);
+        //跨越阴影时平滑过渡，避免同一条格线突然黑白反转。
+        let brightness = dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let grid_color = mix(vec3<f32>(0.32, 0.48, 0.58), lit * 0.19, smoothstep(0.08, 0.22, brightness));
+        lit = mix(lit, grid_color, voxel_grid(in) * 0.76);
     }
 
     let final_rgb = atmosphere(lit, in.world_pos);
@@ -579,7 +607,10 @@ fn fs_water(in: MainVsOut) -> @location(0) vec4<f32> {
     var lit = water * (ambient + direct + 0.72 * accumulate_point_lights(pixel, in.world_pos, n, max(frame.point_light_meta.y, 1.0 - shadow)));
     let absorption = 1.0 - exp2(-0.58 * thickness);
     var alpha = min(0.94, 0.20 + 0.72 * absorption + 0.21 * shore + 0.08 * skim * skim);
-    if reflect_water && top > 0.9 {
+    //编辑时透出河床上的格线、放置预览和工作目标。
+    if frame.grid_instance != 0u {
+        alpha = min(alpha, 0.36);
+    } else if reflect_water && top > 0.9 {
         let ray = reflect(-v, n);
         let reflected = river_reflection(in.world_pos, ndc, ray, shadow, slope, thickness);
         let fresnel = (0.16 + 0.67 * pow(skim, 2.5) + 0.12 * deep) * smoothstep(0.02, 0.42, thickness);
@@ -608,10 +639,6 @@ fn fs_water(in: MainVsOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_overlay(in: MainVsOut) -> @location(0) vec4<f32> {
     let shaded = shade_voxel(in, false).rgb;
-    var edge = 0.0;
-    if frame.grid_instance != 0u {
-        edge = voxel_grid(in);
-    }
     //负透明度标识漫步幽灵。保留发色与衣物明暗，轮廓泛光，迎面相遇时淡出。
     if in.tint.a < 0.0 {
         let eye = frame.camera_pos.xyz - in.world_pos;
@@ -623,7 +650,7 @@ fn fs_overlay(in: MainVsOut) -> @location(0) vec4<f32> {
     }
     //施工预览接收场景阴影和灯光，同时保留用于辨认工序的提示色。
     let color = mix(shaded, in.color * in.tint.rgb, 0.24);
-    return vec4<f32>(mix(color, in.tint.rgb, edge * 0.65), mix(in.tint.a, 0.88, edge));
+    return vec4<f32>(color, in.tint.a);
 }
 
 //场景颜色和粒子泛光在同一深度测试下输出。

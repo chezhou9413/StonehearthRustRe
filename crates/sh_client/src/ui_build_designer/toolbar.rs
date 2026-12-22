@@ -16,7 +16,13 @@ pub(super) fn draw(
         skin::picture(ui, tex, assets, &format!("{BD3}/tool_status/images/tool-status-linework.png"), r);
         let at = |x: f32, y: f32, size| Rect::from_min_size(r.min + egui::vec2(x, y), size);
         skin::picture(ui, tex, assets, tool_icon, at(17.0, 25.0, icon));
-        line(ui, at(84.0, 36.0, Vec2::new(154.0, 32.0)), title, 16.0, Color32::WHITE);
+        if editable && let Some(size) = &state.custom_build.dimensions {
+            line(ui, at(84.0, 26.0, Vec2::new(154.0, 26.0)), title, 16.0, Color32::WHITE);
+            skin::fitted_caption(ui, at(84.0, 52.0, Vec2::new(154.0, 26.0)), egui::Align2::LEFT_CENTER,
+                size, 14.0, 10.0, Color32::from_rgb(255, 226, 152));
+        } else {
+            line(ui, at(84.0, 36.0, Vec2::new(154.0, 32.0)), title, 16.0, Color32::WHITE);
+        }
         skin::region(ui, at(246.0, 25.0, Vec2::new(171.0, 55.0)), |ui| ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             //移除工具只针对红框内的构件，整张草图的清空由下方拆除按钮确认。

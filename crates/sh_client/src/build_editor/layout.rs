@@ -148,6 +148,35 @@ impl Layout {
         }
     }
 
+    //只合并同一条直线上的等高墙面，保留转角、邻室分界和共墙另一侧的高差。
+    pub fn can_join(left: &Wall, right: &Wall) -> bool {
+        left.b == right.a && left.a != left.b && right.a != right.b
+            && left.normal == right.normal && left.height == right.height
+            && left.free == right.free && (left.free || left.owner == right.owner)
+            && left.peer == right.peer
+            && left.peer_side.as_ref().map(|s| s.height) == right.peer_side.as_ref().map(|s| s.height)
+    }
+
+    //房间尺寸变化时撤掉同一房间多余的分段柱，不影响同层其他房间。
+    pub fn merge_room_splits(&mut self, y: i32, affected: impl Fn(u32) -> bool) {
+        let starts: HashMap<_, _> = self.walls.iter().enumerate()
+            .filter(|(_, w)| !w.free && w.a.y == y && (affected(w.owner) || w.peer.is_some_and(&affected)))
+            .map(|(i, w)| ((w.a, w.normal), i)).collect();
+        let mut removed = HashSet::new();
+        for i in 0..self.walls.len() {
+            let w = &self.walls[i];
+            if w.free || w.a.y != y || removed.contains(&(w.a, w.normal)) { continue; }
+            while let Some(&j) = starts.get(&(self.walls[i].b, self.walls[i].normal))
+                && Self::can_join(&self.walls[i], &self.walls[j])
+            {
+                let right = &self.walls[j];
+                removed.insert((right.a, right.normal));
+                self.walls[i].b = right.b;
+            }
+        }
+        self.walls.retain(|w| w.free || !removed.contains(&(w.a, w.normal)));
+    }
+
     //先取出变动的房间。平移允许调整邻室，旋转不能挤掉邻室的楼板。
     pub fn transform(
         &mut self,

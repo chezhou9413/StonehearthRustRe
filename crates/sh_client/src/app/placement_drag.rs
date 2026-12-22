@@ -1,23 +1,16 @@
-use std::collections::HashSet;
 use glam::{IVec3, Vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{PlayerCommand, installation::{PlacementError, StockSelection, line_cells}};
 use super::{FurniturePreview, RunningState, SfxKind, ToolMode, dispatch_player_command, picking::ray_box_hit, placement};
 
-//按下时锁定操作，取消途中划过空地也不会切换成摆放。
-pub(super) enum Gesture {
-    Cancel { last: Vec2, seen: HashSet<u32> },
-    Line { start: Vec2, target: Option<FurniturePreview>, normal: IVec3, end: Option<IVec3>, limit: usize, dragged: bool },
-}
-
-impl Gesture {
-    //取消时隐藏手中待放的模型。
-    pub(super) fn preview(&self) -> Option<&FurniturePreview> {
-        match self {
-            Self::Line { target, .. } => target.as_ref(),
-            Self::Cancel { .. } => None,
-        }
-    }
+//左键锁定首件和安装面，松开时按实际拖动距离提交单件或整排。
+pub(super) struct Gesture {
+    start: Vec2,
+    pub target: FurniturePreview,
+    normal: IVec3,
+    end: Option<IVec3>,
+    limit: usize,
+    dragged: bool,
 }
 
 impl RunningState {
@@ -107,21 +100,25 @@ impl RunningState {
         }
     }
 
-    //待放家具立即取消，空地要等到松开才能区分退出与成排摆放。
-    pub(super) fn begin_furniture_drag(&mut self, assets: &AssetDatabase) {
-        let Some(start) = self.cursor_pixels() else { return };
+    //只在右键单击完成后拾取并撤销一单，拖动镜头不触发撤单。
+    pub(super) fn furniture_right_click(&mut self, assets: &AssetDatabase) {
+        let Some(cursor) = self.cursor_pixels() else { return };
         self.renderer.scene.sync(&self.world, assets, &self.models);
-        if let Some(furniture_id) = self.pending_at(start) {
+        if let Some(furniture_id) = self.pending_at(cursor) {
             dispatch_player_command(self, PlayerCommand::CancelPlacement { furniture_id });
             self.audio.play_ui(SfxKind::UiCancel);
-            self.furniture_drag = Some(Gesture::Cancel { last: start, seen: HashSet::from([furniture_id]) });
-            return;
+        } else {
+            self.cancel_map_tool();
+            self.ui_state.show_furniture_panel = false;
         }
-        let mut target = if self.tool == ToolMode::PlaceFurniture { self.furniture_target() } else { None };
+    }
+
+    //从鼠标按下的位置开始排布。
+    pub(super) fn begin_furniture_drag(&mut self, start: Vec2, mut target: FurniturePreview) {
         let normal = self.hover_hit.map_or(IVec3::Y, |h| h.normal);
-        let limit = target.as_ref().map_or(0, |f| self.line_stock(&f.uri));
-        if limit == 0 && let Some(f) = &mut target && f.problem.is_none() { f.problem = Some(PlacementError::Unavailable.message()); }
-        self.furniture_drag = Some(Gesture::Line { start, target, normal, end: None, limit, dragged: false });
+        let limit = self.line_stock(&target.uri);
+        if limit == 0 { target.problem = Some(PlacementError::Unavailable.message()); }
+        self.furniture_drag = Some(Gesture { start, target, normal, end: None, limit, dragged: false });
     }
 
     //贴墙家具沿起点所在墙面水平延伸，其余家具沿起点高度投影。
@@ -137,72 +134,45 @@ impl RunningState {
         else { Some(IVec3::new(hit.cell.x, anchor.y, anchor.z)) }
     }
 
-    //快速划过时在相邻帧之间补采样，已发过的取消命令不重复发送。
-    pub(super) fn update_furniture_drag(&mut self, assets: &AssetDatabase) {
+    //鼠标只改变末端，转向后按新宽度重排。
+    pub(super) fn update_furniture_drag(&mut self) {
         let Some(mut gesture) = self.furniture_drag.take() else { return };
         let Some(cursor) = self.cursor_pixels() else { return };
-        if self.tool != ToolMode::PlaceFurniture && !(self.tool == ToolMode::Select && self.ui_state.show_furniture_panel) { return; }
-        match &mut gesture {
-            Gesture::Cancel { last, seen } => {
-                let steps = (last.distance(cursor) / self.drag_threshold()).ceil() as usize;
-                if steps != 0 {
-                    self.renderer.scene.sync(&self.world, assets, &self.models);
-                    //先完成拾取，避免本地撤单交换实体下标后继续使用旧索引。
-                    let picked: Vec<_> = (1..=steps)
-                        .filter_map(|i| self.pending_at(last.lerp(cursor, i as f32 / steps as f32)))
-                        .filter(|id| seen.insert(*id)).collect();
-                    if !picked.is_empty() { self.audio.play_ui(SfxKind::UiCancel); }
-                    for furniture_id in picked {
-                        dispatch_player_command(self, PlayerCommand::CancelPlacement { furniture_id });
-                    }
-                }
-                *last = cursor;
-            }
-            Gesture::Line { start, target, normal, end, limit, dragged } => {
-                *dragged |= start.distance(cursor) >= self.drag_threshold();
-                if let Some(f) = target {
-                    if self.tool != ToolMode::PlaceFurniture || self.ui_state.selected_furniture_uri.as_ref() != Some(&f.uri) { return; }
-                    let Some(kind) = self.world.resources.find(&f.uri) else { return };
-                    let Some(spec) = &self.world.resources.get(kind).meta.furniture else { return };
-                    //拖动中旋转时也从原点按新宽度重排。
-                    let yaw = self.ui_state.placement_rot_steps.rem_euclid(4) as f32 * std::f32::consts::FRAC_PI_2;
-                    if f.yaw != yaw && normal.y != 0 && *limit > 0 {
-                        f.yaw = yaw;
-                        f.extra.clear();
-                        f.variants.clear();
-                        *end = None;
-                        f.problem = self.world.installation_problem(kind, f.cell, yaw, None, Some(*normal), None);
-                    }
-                    let next = if *dragged && f.problem.is_none() { self.line_end(f.cell, *normal) } else { None };
-                    if *end != next {
-                        *end = next;
-                        f.extra.clear();
-                        f.variants.clear();
-                        if let Some(to) = next && self.ui_state.placing_fence
-                            && self.ui_state.fence_pattern.first() == Some(&f.uri) && self.ui_state.selected_furniture_source.is_none() {
-                            self.fence_line(f, to, *normal);
-                        } else if let Some(to) = next {
-                            for cell in line_cells(spec, f.cell, to, f.yaw).take(*limit).skip(1) {
-                                if self.world.installation_problem(kind, cell, f.yaw, None, Some(*normal), None).is_some() { break; }
-                                f.extra.push(cell);
-                            }
-                        }
-                    }
+        let Gesture { start, target: f, normal, end, limit, dragged } = &mut gesture;
+        *dragged |= start.distance(cursor) >= self.drag_threshold();
+        if self.tool != ToolMode::PlaceFurniture || self.ui_state.selected_furniture_uri.as_ref() != Some(&f.uri) { return; }
+        let Some(kind) = self.world.resources.find(&f.uri) else { return };
+        let Some(spec) = &self.world.resources.get(kind).meta.furniture else { return };
+        let yaw = self.ui_state.placement_rot_steps.rem_euclid(4) as f32 * std::f32::consts::FRAC_PI_2;
+        if f.yaw != yaw && normal.y != 0 && *limit > 0 {
+            f.yaw = yaw;
+            f.extra.clear();
+            f.variants.clear();
+            *end = None;
+            f.problem = self.world.installation_problem(kind, f.cell, yaw, None, Some(*normal), None);
+        }
+        let next = if *dragged && f.problem.is_none() { self.line_end(f.cell, *normal) } else { None };
+        if *end != next {
+            *end = next;
+            f.extra.clear();
+            f.variants.clear();
+            if let Some(to) = next && self.ui_state.placing_fence
+                && self.ui_state.fence_pattern.first() == Some(&f.uri) && self.ui_state.selected_furniture_source.is_none() {
+                self.fence_line(f, to, *normal);
+            } else if let Some(to) = next {
+                for cell in line_cells(spec, f.cell, to, f.yaw).take(*limit).skip(1) {
+                    if self.world.installation_problem(kind, cell, f.yaw, None, Some(*normal), None).is_some() { break; }
+                    f.extra.push(cell);
                 }
             }
         }
         self.furniture_drag = Some(gesture);
     }
 
-    //只在地图上松开才提交预览，空地单击同时关闭目录。
+    //保持单击首格与拖动首格一致。
     pub(super) fn finish_furniture_drag(&mut self) {
-        let Some(Gesture::Line { target, dragged, end, .. }) = self.furniture_drag.take() else { return };
-        if !dragged {
-            self.cancel_map_tool();
-            self.ui_state.show_furniture_panel = false;
-        } else if let Some(f) = target {
-            if let Some(reason) = f.problem { placement::show_error(self, reason); }
-            else if end.is_some() { placement::submit(self, f); }
-        }
+        let Some(Gesture { target, dragged, end, .. }) = self.furniture_drag.take() else { return };
+        if let Some(reason) = target.problem { placement::show_error(self, reason); }
+        else if !dragged || end.is_some() { placement::submit(self, target); }
     }
 }

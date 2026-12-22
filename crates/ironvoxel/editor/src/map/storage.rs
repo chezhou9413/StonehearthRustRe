@@ -7,7 +7,7 @@ use glam::DVec3;
 use ironvoxel::{
     MapId, WorldManager,
     ecs::{Entities, Ids},
-    stream::{REGION_SIZE, Stream},
+    stream::Stream,
 };
 use ironvoxel_io::{
     archive::{Archive, ArchiveError},
@@ -41,32 +41,81 @@ struct SavedProject {
     maps: WorldManager<SavedLevel>,
 }
 
+impl SavedLevel {
+    //深井从崖口斜向下看，各图独立设置镜头和调色板。
+    fn new(id: MapId) -> Self {
+        let (name, height, sun) = match id {
+            MapId::HOME => ("地表".into(), 16.0, 1.0),
+            BELOW => ("地下".into(), 8.0, 0.45),
+            _ => (format!("深井 {}", id.0 - 1), -28.0, 0.80),
+        };
+        Self {
+            scene: super::Scene { name, colors: super::MATERIALS.map(|(_, color)| color), sun },
+            objects: Default::default(),
+            focus: DVec3::new(0.0, height, 0.0),
+            yaw: 0.66,
+            pitch: if id > BELOW { 1.12 } else { 0.64 },
+            distance: 95.0,
+            actors: Entities::default(),
+            regions: Vec::new(),
+        }
+    }
+
+    //场景和试运行副本共用区域来源，只有试运行把编辑保存在内存中。
+    fn open(&self, id: MapId, root: &Path, seed: u64, registry: std::sync::Arc<ironvoxel_io::sdk::Registry>,
+        regions: EntityRegions, source: Option<&Project>) -> Level {
+        let store = RegionStore::new(root, id, seed);
+        let preview = source.map(|p| std::sync::Mutex::new(p.maps.get(id).unwrap().stream.pending_edits()));
+        let mut planning = ironvoxel::ai::Decisions::default();
+        for &actor in self.actors.column::<actors::Motion>().keys() { planning.schedule(actor, 0); }
+        Level {
+            id, registry, regions,
+            scene: self.scene.clone(),
+            objects: self.objects.clone(),
+            stream: Stream::new(terrain::Source { id, seed, store, preview }),
+            focus: self.focus,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            distance: self.distance,
+            actors: self.actors.clone(),
+            routes: Default::default(),
+            planning,
+            route_tick: 0,
+            notice: String::new(),
+            dirty: false,
+            history: Vec::new(),
+            undo_pending: false,
+            requested: Vec::new(),
+        }
+    }
+}
+
 impl SavedProject {
-    //两张图采用独立焦点和镜头，地下通道的中心高度较低。
+    //初始保留地表和地下，其他地图按需创建。
     fn new() -> Self {
         let mut maps = WorldManager::default();
         for id in [MapId::HOME, BELOW] {
-            let level = SavedLevel {
-                scene: super::Scene {
-                    name: if id == BELOW { "地下" } else { "地表" }.into(),
-                    colors: super::MATERIALS.map(|(_, color)| color),
-                    sun: if id == BELOW { 0.45 } else { 1.0 },
-                },
-                objects: Default::default(),
-                focus: DVec3::new(0.0, if id == BELOW { 8.0 } else { 16.0 }, 0.0),
-                yaw: 0.66,
-                pitch: 0.64,
-                distance: 95.0,
-                actors: Entities::default(),
-                regions: Vec::new(),
-            };
-            assert!(maps.mount(id, level).is_ok());
+            assert!(maps.mount(id, SavedLevel::new(id)).is_ok());
         }
         Self { active: MapId::HOME, ids: Ids::default(), maps }
     }
 }
 
 impl Project {
+    //持久地图编号同时确定生成种子和分区目录，旧地图不重排。
+    pub fn add_depth(&mut self) -> Result<(), String> {
+        if self.playing() { return Err("请结束模拟后再添加深井".into()); }
+        let last = self.maps.iter().last().unwrap().0;
+        let id = MapId(last.0.checked_add(1).ok_or("地图编号已用尽")?);
+        let root = self.path.with_extension("regions");
+        let regions = EntityRegions::open(&root, id, self.seed, &[], &self.ids, &mut BTreeSet::new())?;
+        let mut level = SavedLevel::new(id).open(id, &root, self.seed, self.level().registry.clone(), regions, None);
+        level.dirty = true;
+        self.maps.mount(id, level).map_err(|_| "地图编号已使用")?;
+        self.active = id;
+        Ok(())
+    }
+
     //恢复每张地图的独立时钟，打开文件时不把历史探索过的地形全部加载进来。
     pub fn open(path: &Path) -> Result<Self, String> {
         let exists = path.try_exists().map_err(|e| e.to_string())?;
@@ -82,8 +131,7 @@ impl Project {
                 SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos() as u64;
             (seed, SavedProject::new())
         };
-        if saved.maps.iter().len() != 2
-            || saved.maps.get(MapId::HOME).is_none()
+        if saved.maps.get(MapId::HOME).is_none()
             || saved.maps.get(BELOW).is_none()
             || saved.maps.get(saved.active).is_none()
         {
@@ -109,32 +157,13 @@ impl Project {
             }
             level.actors.validate(&saved.ids, &mut seen)?;
             if level.actors.positions().len() != level.actors.column::<Traveler>().len()
-                || level.actors.positions().values().any(|p| !(1..REGION_SIZE - 1).contains(&p.y))
+                || level.actors.positions().values().any(|p| p.to_array().iter().any(|v| v.unsigned_abs() > i32::MAX as u32 - 2048))
             {
                 return Err(format!("地图 {} 的角色数据无效", id.0));
             }
             let regions = EntityRegions::open(&root, id, seed, &level.regions, &saved.ids, &mut seen)?;
-            let store = RegionStore::new(&root, id, seed);
-            let preview = source.map(|p| std::sync::Mutex::new(p.maps.get(id).unwrap().stream.pending_edits()));
             level.objects.validate()?;
-            Ok(Level {
-                registry: registry.clone(),
-                scene: level.scene.clone(),
-                objects: level.objects.clone(),
-                stream: Stream::new(terrain::Source { id, seed, store, preview }),
-                focus: level.focus,
-                yaw: level.yaw,
-                pitch: level.pitch,
-                distance: level.distance,
-                actors: level.actors.clone(),
-                regions,
-                routes: Default::default(),
-                notice: String::new(),
-                dirty: false,
-                history: Vec::new(),
-                undo_pending: false,
-                requested: Vec::new(),
-            })
+            Ok(level.open(id, &root, seed, registry.clone(), regions, source))
         })?;
         Ok(Self {
             path: path.to_owned(),

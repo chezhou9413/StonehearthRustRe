@@ -204,6 +204,11 @@ pub(super) fn draw_save_row(
             Color32::from_rgba_unmultiplied(44, 38, 32, 185)
         },
     );
+    let left = if let Some(texture) = super::thumbnail(ui.ctx(), meta) {
+        let frame = Rect::from_min_size(row_r.min + Vec2::splat(4.0), Vec2::new(96.0, 54.0));
+        crate::ui_shell_kit::paint_icon_contain(ui.painter(), frame, &texture, Color32::WHITE);
+        110.0
+    } else { 14.0 };
     let k = KingdomKind::ALL
         .get(meta.kingdom_idx as usize)
         .copied()
@@ -226,7 +231,7 @@ pub(super) fn draw_save_row(
         String::new()
     };
     ui.painter().with_clip_rect(row_r.intersect(ui.clip_rect())).text(
-        row_r.min + Vec2::new(14.0, 10.0),
+        row_r.min + Vec2::new(left, 10.0),
         Align2::LEFT_TOP,
         lang::trf("ui.save.day_town_tier", &[format_args!("{tag}"),
                 format_args!("{}", meta.town_name),
@@ -237,7 +242,7 @@ pub(super) fn draw_save_row(
         Color32::from_rgb(255, 234, 158),
     );
     ui.painter().with_clip_rect(row_r.intersect(ui.clip_rect())).text(
-        row_r.min + Vec2::new(14.0, 36.0),
+        row_r.min + Vec2::new(left, 36.0),
         Align2::LEFT_TOP,
         lang::trf("ui.save.hearthlings_net_worth_slot", &[format_args!("{}", meta.kingdom_name.as_deref().unwrap_or(k.short_label())),
                 format_args!("{}", meta.biome_label),

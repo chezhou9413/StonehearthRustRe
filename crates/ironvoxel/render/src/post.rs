@@ -180,26 +180,39 @@ impl Post {
             if (i < 2 && !glow) || ((i == 3 || i == 4) && !aa) {
                 continue;
             }
-            let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
-                label: Some("scene_post"),
-                color_attachments: &[Some(gpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target: None,
-                    ops: gpu::Operations { load: gpu::LoadOp::Clear(gpu::Color::BLACK), store: gpu::StoreOp::Store },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            pass.set_pipeline(&self.pipelines[i]);
-            let group = match i {
-                4 => t.weight_group.as_ref().expect("开启 SMAA 需要在创建场景时提供查找表"),
-                5 => &t.groups[4],
-                _ => &t.groups[i],
-            };
-            pass.set_bind_group(0, group, &[]);
-            pass.draw(0..3, 0..1);
+            self.draw_pass(encoder, i, view);
         }
+    }
+
+    //用最后一次合成的场景缩放输出，不绘制窗口界面。
+    pub fn thumbnail(&mut self, queue: &gpu::Queue, encoder: &mut gpu::CommandEncoder, output: &gpu::Texture) {
+        self.options.output = [output.width() as f32, output.height() as f32, 0.0, 0.0];
+        queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&self.options));
+        self.draw_pass(encoder, 5, &output.create_view(&Default::default()));
+    }
+
+    //全屏和缩略图共用同一条后处理管线。
+    fn draw_pass(&self, encoder: &mut gpu::CommandEncoder, i: usize, view: &gpu::TextureView) {
+        let t = &self.targets;
+        let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
+            label: Some("scene_post"),
+            color_attachments: &[Some(gpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: gpu::Operations { load: gpu::LoadOp::Clear(gpu::Color::BLACK), store: gpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.pipelines[i]);
+        let group = match i {
+            4 => t.weight_group.as_ref().expect("开启 SMAA 需要在创建场景时提供查找表"),
+            5 => &t.groups[4],
+            _ => &t.groups[i],
+        };
+        pass.set_bind_group(0, group, &[]);
+        pass.draw(0..3, 0..1);
     }
 }
 

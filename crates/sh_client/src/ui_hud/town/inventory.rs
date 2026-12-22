@@ -52,7 +52,7 @@ pub(super) fn draw(
     let body_top = (header_bottom + 3.0).min(footer.top());
     let body = Rect::from_min_max(pos2(area.left(), body_top), pos2(area.right(), footer.top()));
     let cap_color = if full { Color32::LIGHT_RED } else { GOLD };
-    let label = lang::trf("ui.hud.total_number_items", &[format_args!("{}", town.scores.items), format_args!("{}", town.inventory_capacity())]);
+    let label = lang::trf("ui.hud.total_number_items", &[format_args!("{}", town.scores.items), format_args!("{}", super::inventory_limit(town))]);
     let gold = lang::trf("ui.hud.gold", &[format_args!("{}", world.shop_gold(owner))]);
     let split = footer.left() + avail_w * 0.62;
     let left = Rect::from_min_max(footer.min, pos2(split - 3.0, footer.bottom()));

@@ -460,7 +460,8 @@ impl GameWorld {
         let goal = standing_cell(destination);
         let CitizenTask::Fight { target, supporting, swing_timer } = &mut c.task else { return };
         *swing_timer -= dt;
-        if *swing_timer <= 0.0 {
+        //梯口换令时先完成跨阶，站稳后再用新起点查询连通区域。
+        if *swing_timer <= 0.0 && !resume_step(&self.terrain, c.pos, &mut c.path) {
             *swing_timer = 0.7 + (c.id % 6) as f32 * 0.08;
             let target = *target;
             let marching = target.is_none() && supporting.is_none();
@@ -883,8 +884,13 @@ impl GameWorld {
                 let pose = self.citizens[i].combat_idle_anim();
                 self.citizens[i].set_anim(pose, false);
             } else if let Some(goal) = party_target {
-                //按各自的落点完成行军，驻防和警戒则继续保留旗帜。
-                if goal.distance_squared(cpos) > arrival_sq {
+                //靠近旗帜时先跨完梯口，不能在梯子上或台阶中间提前结束行军。
+                let feet = standing_cell(cpos);
+                let end = standing_cell(goal);
+                let leaving_ladder = self.terrain.is_ladder(feet.x, feet.y, feet.z)
+                    && !self.terrain.is_ladder(end.x, end.y, end.z) && self.topology.are_connected(feet, end);
+                if goal.distance_squared(cpos) > arrival_sq || leaving_ladder
+                    || (cpos.y - feet.y as f32).abs() > 0.001 || !self.terrain.is_walkable(feet.x, feet.y, feet.z) {
                     self.begin_fighter_task(i, None);
                     self.move_fighter(i, goal, dt, None);
                 } else {
@@ -1509,18 +1515,20 @@ impl GameWorld {
             if let Some(item) = stolen_drop {
                 crate::scheduler::drop_carried_for(self, pos.floor().as_ivec3(), item, town);
             }
-            //战役奖励和进度归发起遭遇的城镇，击杀经验仍归实际参战者。
+            //战役进度归遭遇城镇，实物、金币和击杀奖励优先归击杀者。被盗货物已归还原主。
             let credit = attacker.and_then(|source| self.combat_credit(source));
             let raid = self.raid_loot_owner(wave);
-            let owner = raid.or(town).or_else(|| credit.map(|c| c.0)).unwrap_or_else(|| self.territory_at(pos));
+            let killer = credit.map(|c| c.0);
+            let owner = raid.or(town).or(killer).unwrap_or_else(|| self.territory_at(pos));
+            let loot_owner = killer.unwrap_or(owner);
             let def = tuning.map(|key| &combat_data.monsters_gm.monsters[key]);
-            if !self.drop_army_loot(wave, mk, pos, owner) {
+            if !self.drop_army_loot(wave, mk, pos, owner, loot_owner) {
                 let khan = self.resolve_khan_casualty(owner, id, pos);
                 if raid.is_none() && !khan {
-                    self.grant_event_drops(owner, Trigger::EnemyDefeated, pos, None);
+                    self.grant_event_drops(loot_owner, Trigger::EnemyDefeated, pos, None);
                 }
                 if let Some(table) = def.and_then(|d| d.loot_drops.as_ref()) {
-                    let (items, gold) = self.drop_loot_table(owner, pos.floor().as_ivec3(), table);
+                    let (items, gold) = self.drop_loot_table(loot_owner, pos.floor().as_ivec3(), table);
                     if items > 0 || gold > 0 {
                         self.ledger.mark_dirty();
                         self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -2122,6 +2130,36 @@ impl GameWorld {
 //站立坐标水平取整，跨台阶时按最近的脚底高度选层。
 pub(crate) fn standing_cell(pos: Vec3) -> IVec3 {
     IVec3::new(pos.x.floor() as i32, pos.y.round() as i32, pos.z.floor() as i32)
+}
+
+//跨阶中途换目标时，水平格与脚底高度可能分属两端。保留有效的下一步，旧路已清空时只走回相邻落脚点。
+pub(crate) fn resume_step(terrain: &crate::VoxelWorld, pos: Vec3, path: &mut VecDeque<IVec3>) -> bool {
+    let cell = standing_cell(pos);
+    let open = |p: IVec3| terrain.is_walkable(p.x, p.y, p.z);
+    let walkable = open(cell);
+    if walkable && (pos.y - cell.y as f32).abs() <= 0.001 { return false; }
+    if path.front().is_some_and(|&next| open(next)) { return true; }
+    path.clear();
+    if walkable {
+        path.push_back(cell);
+        return true;
+    }
+
+    //台面内向上一格，梯顶外向下一格。不能越过实心楼板。
+    let solid = terrain.is_solid_support(cell.x, cell.y, cell.z);
+    let stand = if solid { cell + IVec3::Y } else { cell - IVec3::Y };
+    if open(stand) && (solid || !terrain.is_blocked(cell.x, cell.y, cell.z)) {
+        path.push_back(stand);
+        return true;
+    }
+    //家具挡住原站位时沿地面退出，不跨墙或悬空寻找远处的格子。
+    if solid || !terrain.is_solid_support(cell.x, cell.y - 1, cell.z) { return false; }
+    let distance = |p: IVec3| pos.distance_squared(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    let exit = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].into_iter()
+        .map(|dir| cell + dir).filter(|&p| open(p))
+        .min_by(|&a, &b| distance(a).total_cmp(&distance(b)));
+    if let Some(next) = exit { path.push_back(next); }
+    !path.is_empty()
 }
 
 //驻防按地图标注的方形范围判断。大营地先用外接半径筛选，再逐件核对。

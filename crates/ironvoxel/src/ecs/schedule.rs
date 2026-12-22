@@ -45,4 +45,15 @@ impl<W> Schedule<W> {
     pub fn run(&self, maps: &mut WorldManager<W>, dt: f32, rate: impl FnMut(MapId, &W) -> SimulationRate) {
         maps.advance_all(dt, rate, |map, world, seconds| self.run_one(world, Step { map, seconds }));
     }
+
+    //独立地图之间并行，各图内部仍然逐步按准备、模拟和收尾的顺序结算。
+    pub fn run_fixed(&self, maps: &mut WorldManager<W>, dt: f32, rate: impl FnMut(MapId, &W) -> SimulationRate)
+    where W: Send {
+        maps.advance_fixed(dt, rate, |map, world, seconds| self.run_one(world, Step { map, seconds }));
+    }
+
+    //跨图交接之前排空目标地图的低频积压。
+    pub fn flush(&self, maps: &mut WorldManager<W>, map: MapId) {
+        maps.flush_steps(map, |world, seconds| self.run_one(world, Step { map, seconds }));
+    }
 }

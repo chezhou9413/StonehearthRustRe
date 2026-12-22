@@ -866,8 +866,7 @@ impl GameWorld {
     pub fn request_harvest_node(&mut self, owner: u8, node_id: u32) -> bool {
         let Some(i) = self.harvest_index.ids.get(node_id) else { return false; };
         let node = &mut self.harvest_nodes[i];
-        if !node.can_harvest(&self.resources) || node.harvest_owner.is_some() { return false; }
-        self.harvest_index.set_marked(node, Some(owner));
+        if !node.can_harvest(&self.resources) || !self.harvest_index.request_pick(node, owner) { return false; }
         self.labor_requests[owner as usize].harvest += 1;
         true
     }
@@ -886,27 +885,31 @@ impl GameWorld {
         true
     }
 
-    //框选采集标记可收获的植株、矿石和本城已部署的资源堆。
-    pub fn mark_harvest_rect(&mut self, owner: u8, a: IVec2, b: IVec2) -> usize {
+    //以采集物根部的站立格划分地层，树冠跨层不影响归属。
+    pub fn harvest_layer(&self, floor_y: i32) -> std::ops::Range<i32> {
+        let height = self.resources.construction_rules().mine_cell_height;
+        let bottom = floor_y.div_euclid(height) * height;
+        bottom..bottom + height
+    }
+
+    //框选只标记起点所在层的植株、矿石和本城已部署的资源堆。
+    pub fn mark_harvest_rect(&mut self, owner: u8, a: IVec2, b: IVec2, floor_y: i32) -> usize {
+        if !(0..self.terrain.size_y()).contains(&floor_y) { return 0; }
+        let layer = self.harvest_layer(floor_y);
         let min_x = a.x.min(b.x);
         let max_x = a.x.max(b.x);
         let min_z = a.y.min(b.y);
         let max_z = a.y.max(b.y);
         let mut marked = 0usize;
         for node in &mut self.harvest_nodes {
-            if node.can_harvest(&self.resources)
-                && node.harvest_owner.is_none()
-                && node.cell.x >= min_x
-                && node.cell.x <= max_x
-                && node.cell.z >= min_z
-                && node.cell.z <= max_z
+            if (min_x..=max_x).contains(&node.cell.x) && (min_z..=max_z).contains(&node.cell.z)
+                && layer.contains(&node.cell.y) && node.can_harvest(&self.resources) && self.harvest_index.request_pick(node, owner)
             {
-                self.harvest_index.set_marked(node, Some(owner));
                 marked += 1;
             }
         }
         self.labor_requests[owner as usize].harvest += marked;
-        marked + self.order_piles_in_rect(Some(owner), a, b, true)
+        marked + self.order_piles_in_rect(Some(owner), a, b, true, layer)
     }
 
     // 框选取消采集指令
@@ -921,7 +924,7 @@ impl GameWorld {
                 && (min_z..=max_z).contains(&node.cell.z)).then_some((town, node.id))
         }).collect();
         for &(town, id) in &orders { self.cancel_harvest_node(town, id); }
-        orders.len() + self.order_piles_in_rect(owner, a, b, false)
+        orders.len() + self.order_piles_in_rect(owner, a, b, false, 0..self.terrain.size_y())
     }
 
     //地面分区按地表楼层互斥，地下和楼上的仓位不占用这块地。
@@ -930,7 +933,7 @@ impl GameWorld {
             .is_some_and(|y| self.stockpile_lookup.contains_key(&IVec3::new(x, y + 1, z)))
     }
 
-    //按收货规则释放已入库物资，以及正在前往本仓库的失效预约。
+    //筛选只决定收货和转运。实物离开前保留源货位和库存归属。
     pub fn update_stockpile_filter(&mut self, zone_id: u32, filter: StockpileFilter) {
         let Some(zone) = self.stockpile_zones.iter_mut().find(|z| z.id == zone_id) else { return };
         let owner = zone.owner;
@@ -938,18 +941,10 @@ impl GameWorld {
         if previous == filter { return; }
         if filter.mask & !previous.mask != 0 { self.stockpile_opened(owner, filter); }
         else { self.request_hauling(owner); }
-        self.spatial.cargo.take();
         for item in &mut self.dropped_items {
-            if filter.accepts(item.kind, &self.resources) {
-                continue;
-            }
-            if let Some(idx) = item.stored_slot
-                && self.stockpile_slots[idx].zone_id == zone_id
-            {
-                self.stockpile_slots[idx].occupied_by = None;
-                item.harvest_owner = Some(owner);
+            if let Some(idx) = item.stored_slot && self.stockpile_slots[idx].zone_id == zone_id
+                && !filter.accepts(item.kind, &self.resources) {
                 item.haul_retry_at = 0.0;
-                item.stored_slot = None;
             }
         }
         for i in 0..self.citizens.len() {
@@ -1652,6 +1647,7 @@ impl GameWorld {
             return false;
         };
         let Some(start) = self.departure_cell(idx) else { return false };
+        let target_cell = self.terrain.water_stand(target_cell);
         if let Some(path) = find_path(&self.terrain, start, target_cell) {
             interrupt_citizen_task(self, idx, false);
             self.citizens[idx].path = path.into();

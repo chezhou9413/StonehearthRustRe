@@ -6,6 +6,11 @@
 @vertex
 fn vs_mirror(in: VertexIn, inst: InstanceIn, @builtin(instance_index) instance: u32) -> MainVsOut {
     var out = scene_vertex(in, inst, instance);
+    //水中的角色与装备紧贴水线，排除自身镜像。
+    if instance >= frame.static_instances && inst.tint.a == 2.0 {
+        out.clip_pos = vec4<f32>(0.0, 0.0, -1.0, 1.0);
+        return out;
+    }
     var pos = out.world_pos;
     pos.y = 2.0 * frame.camera_pos.w - pos.y;
     out.clip_pos = project_world(pos);

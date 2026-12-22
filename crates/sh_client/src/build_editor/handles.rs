@@ -137,6 +137,7 @@ impl BuildingDraft {
                 self.rebuild_walls(&mut next, y, None, assets, cache)?;
                 self.finish_part_edit(next, id, terrain, assets, cache)?;
                 self.selected_walls.push(i);
+                self.merge_free_wall(assets, cache);
                 lang::tr("client.build_editor.length_wall_adjusted")
             }
             Offset => return Err(lang::tr("client.build_editor.selected_structure_slope_height")),

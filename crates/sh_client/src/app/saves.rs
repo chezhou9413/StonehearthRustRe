@@ -79,7 +79,14 @@ pub(super) fn report_error(state: &mut RunningState, error: String) {
 pub(super) fn start(state: &mut RunningState, slot: String, automatic: bool) {
     let blob = prepare_save_payload(&state.world, &slot, automatic);
     let root = state.project_root.clone();
-    let task = std::thread::spawn(move || write_save_files_atomic(&root, &blob));
+    let capture = state.renderer.save_thumbnail();
+    let task = std::thread::spawn(move || {
+        let thumbnail = capture.and_then(|read| read()).unwrap_or_else(|e| {
+            log::warn!("存档缩略图生成失败，继续保存地图。{e}");
+            Vec::new()
+        });
+        write_save_files_atomic(&root, &blob, thumbnail)
+    });
     if !automatic { state.ui_state.save_feedback = Some(lang::trf("client.app.saving", &[format_args!("{slot}")])); }
     state.save_job = Some(PendingSave { slot, automatic, task });
 }

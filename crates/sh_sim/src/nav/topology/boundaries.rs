@@ -65,18 +65,24 @@ impl TopologyRegions {
         for u in 0..CHUNK_SIZE {
             for v in 0..CHUNK_SIZE {
                 let end = CHUNK_SIZE - 1;
-                for (x, y, z, dir) in [(end, u, v, IVec3::X), (u, v, end, IVec3::Z), (u, end, v, IVec3::Y)] {
+                //跨两格上岸的下端也可能位于分块顶面下方一格。
+                for (x, y, z, dir) in [(end, u, v, IVec3::X), (u, v, end, IVec3::Z),
+                    (u, end, v, IVec3::Y), (u, end - 1, v, IVec3::Y)] {
                     let from = cr.comp[cell_index(x, y, z)];
                     if from == 0 { continue; }
                     let a = origin + IVec3::new(x as i32, y as i32, z as i32);
                     if dir == IVec3::Y {
-                        for offset in [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
-                            connect(from, a, a + dir + offset);
+                        if y == end { connect(from, a, a + dir); }
+                        for offset in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+                            if y == end { connect(from, a, a + dir + offset); }
+                            connect(from, a, a + dir * 2 + offset);
                         }
                     } else {
                         connect(from, a, a + dir);
                         if y > 0 { connect(from, a, a + dir - IVec3::Y); }
                         if y < end { connect(from, a, a + dir + IVec3::Y); }
+                        if y >= 2 { connect(from, a, a + dir - IVec3::Y * 2); }
+                        if y + 2 <= end { connect(from, a, a + dir + IVec3::Y * 2); }
                     }
                 }
             }

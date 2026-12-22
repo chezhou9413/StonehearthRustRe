@@ -1,5 +1,6 @@
 use sh_assets::i18n::ExpectText as _;
 mod selection;
+mod thumbnail;
 mod diagnostics;
 pub(crate) mod display;
 mod buildings;
@@ -1299,7 +1300,11 @@ impl VulkanRenderer {
 
         let mut visible_citizens = 0usize;
         let mut reused = 0;
-        for (prep, body) in prepared.into_iter().zip(matrices.iter()) {
+        for ((prep, body), citizen) in prepared.into_iter().zip(matrices.iter()).zip(visible) {
+            //动态实例的材质不使用自发光通道，标记浸水角色供镜像通道剔除。
+            let p = citizen.pose.pos.floor().as_ivec3();
+            let wet = citizen.pose.swimming || world.terrain.get(p.x, p.y, p.z).is_water();
+            let tint = [1.0, 1.0, 1.0, if wet { 2.0 } else { 0.0 }];
             reused += usize::from(prep.reused);
             if prep.in_main {
                 visible_citizens += 1;
@@ -1317,7 +1322,7 @@ impl VulkanRenderer {
                 }
                 push_body(part.mesh, InstanceRaw {
                     model: mat.to_cols_array_2d(),
-                    tint: [1.0, 1.0, 1.0, 0.0],
+                    tint,
                 });
             }
             for (qb, mode, emat) in prep.equips {
@@ -1326,11 +1331,11 @@ impl VulkanRenderer {
                 }
                 equip_buckets.entry((qb, mode)).or_default().push(InstanceRaw {
                     model: emat.to_cols_array_2d(),
-                    tint: [1.0, 1.0, 1.0, 0.0],
+                    tint,
                 });
             }
             if let Some((res_id, serving, carry_mat)) = prep.carry {
-                let instance = InstanceRaw { model: carry_mat.to_cols_array_2d(), tint: [1.0, 1.0, 1.0, 0.0] };
+                let instance = InstanceRaw { model: carry_mat.to_cols_array_2d(), tint };
                 if let Some(qb) = serving {
                     if let Some(color) = prep.highlight && let Some(mesh) = models.entity_mesh(qb) {
                         highlighted.push(mesh, carry_mat, color);
@@ -1349,7 +1354,7 @@ impl VulkanRenderer {
                 }
                 tool_buckets[tool as usize].push(InstanceRaw {
                     model: hand_mat.to_cols_array_2d(),
-                    tint: [1.0, 1.0, 1.0, 0.0],
+                    tint,
                 });
             }
         }

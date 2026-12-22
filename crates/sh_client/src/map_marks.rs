@@ -173,20 +173,76 @@ impl MapMarks {
         }
     }
 
-    //按占地框的半透明黑线和前向箭头标注已旋转的半开包围盒。
+    //用两个交叉的箭头面指示当前格的外法线，从侧面观察时仍能看清指向。
+    pub fn face_normal(&mut self, cell: IVec3, normal: IVec3, solid: impl Fn(IVec3) -> bool) {
+        let Some((corner, u, v, _)) = FACES.into_iter().find(|face| face.3 == normal) else { return };
+        //关闭全图格线时仅标出落点旁同一平面上的可见格，不跨过墙角或悬空画格。
+        if !self.voxel_grid {
+            let grid = Paint::new([183, 226, 255], 0, 145, 0.035);
+            for x in -2..=2 {
+                for y in -2..=2 {
+                    let p = cell + x * u + y * v;
+                    if p != cell && solid(p) && !solid(p + normal) {
+                        let origin = (p + corner).as_vec3() + normal.as_vec3() * 0.008;
+                        self.visible.push(MarkFace::new(origin, u.as_vec3(), v.as_vec3(), 15, grid));
+                    }
+                }
+            }
+        }
+        let (u, v, n) = (u.as_vec3(), v.as_vec3(), normal.as_vec3());
+        let origin = (cell + corner).as_vec3() + n * 0.012;
+        let rgb = [255, 225, 76];
+        self.visible.push(MarkFace::new(origin, u, v, 15, Paint::new(rgb, 44, 255, 0.085)));
+        let center = origin + (u + v) * 0.5;
+        let ink = Paint::new(rgb, 250, 0, 0.0);
+        for axis in [u, v] {
+            self.visible.push(MarkFace::new(center - axis * 0.05, axis * 0.1, n * 0.5, 0, ink));
+            self.visible.push(MarkFace::new(center + n * 0.5 - axis * 0.21, axis * 0.42, n * 0.32, 16, ink));
+        }
+    }
+
+    //同一高度首尾相接的家具共用外框和箭头，混排围栏的缺口和拐角保留各自的边界。
+    pub fn fixture_row<'a>(&mut self, pieces: impl Iterator<Item = (&'a sh_assets::vanilla::items::FurnitureSpec, IVec3)>,
+        degrees: i32, invalid: bool) {
+        let mut row: Option<(IVec3, IVec3)> = None;
+        for (spec, cell) in pieces {
+            let (lo, hi) = spec.fixture_bounds(degrees);
+            let (min, end) = (cell + lo, cell + hi);
+            if spec.door.is_some() {
+                self.door_facing(min, end, degrees, invalid);
+                continue;
+            }
+            if let Some((a, b)) = row {
+                let along_x = a.z == min.z && b.z == end.z && (b.x == min.x || end.x == a.x);
+                let along_z = a.x == min.x && b.x == end.x && (b.z == min.z || end.z == a.z);
+                if a.y == min.y && (along_x || along_z) {
+                    row = Some((a.min(min), b.max(end)));
+                    continue;
+                }
+                self.fixture_footprint(a, b, degrees, invalid);
+            }
+            row = Some((min, end));
+        }
+        if let Some((min, end)) = row {
+            self.fixture_footprint(min, end, degrees, invalid);
+        }
+    }
+
+    //底框贴住整数格边界，只用深度偏移压住地表，格内分隔线由地形绘制。
     pub fn fixture_footprint(&mut self, min: IVec3, end: IVec3, degrees: i32, invalid: bool) {
         let front = sh_assets::vanilla::fixtures::wall_normal(degrees).as_vec3();
         let right = Vec3::Y.cross(front);
         let size = (end - min).as_vec3().with_y(0.0);
-        let base = min.as_vec3() + Vec3::Y * 0.01;
-        let border = if invalid { Paint::new([255, 55, 38], 38, 235, 0.15) }
-            else { Paint::new([0; 3], 0, 128, 0.15) };
+        let base = min.as_vec3();
+        let border = if invalid { Paint::new([255, 55, 38], 38, 235, 0.0) }
+            else { Paint::new([93, 225, 255], 32, 235, 0.0) };
         self.visible.push(MarkFace::new(base, Vec3::X * size.x, Vec3::Z * size.z, 15, border));
-        let depth = size.dot(front.abs());
-        let center = base + size * 0.5 + front * (depth * 0.5 + 0.15);
-        let ink = if invalid { Paint::new([255, 85, 50], 225, 0, 0.0) }
-            else { Paint::new([0; 3], 128, 0, 0.0) };
-        self.visible.push(MarkFace::new(center - right * 0.7, right * 1.4, front * 0.8, 16, ink));
+        //箭头从正面中点向外，单格家具的箭头不伸到相邻列。
+        let center = base + size * 0.5 + front * (size.dot(front.abs()) * 0.5 + 0.12);
+        let width = (size.dot(right.abs()) * 0.82).min(1.4);
+        let color = if invalid { [255, 85, 50] } else { [255, 203, 56] };
+        self.visible.push(MarkFace::new(center - right * (width * 0.5), right * width, front * 0.72,
+            16, Paint::new(color, 245, 0, 0.0)));
     }
 
     //门的正面用金色箭头，背面用蓝色短横。两侧门框即使在低视角下也能区分。
