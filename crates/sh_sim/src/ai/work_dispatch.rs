@@ -43,7 +43,7 @@ impl WorkOrderFlags {
     }
 
     //多个任务组共用一个开关时，任一可用就允许居民勾选这一列。
-    fn enable(&mut self, tag: WorkOrderTag) {
+    pub(crate) fn enable(&mut self, tag: WorkOrderTag) {
         match tag {
             WorkOrderTag::Haul => self.haul = true,
             WorkOrderTag::Mine => self.mine = true,

@@ -1,6 +1,6 @@
 # 穗灯谷鼠族 / Reedfolk of Reedwick
 
-适用 Stonehearth Rust 0.1.15。把整个 `reedfolk` 目录放进游戏的 `mods`，在模组管理器启用，开新地图时选「穗灯谷」。只依赖本体，无需 DLL、原生信任或其他工坊包。联机时所有人使用相同的内容和加载顺序。
+适用 Stonehearth Rust 0.1.16。把整个 `reedfolk` 目录放进游戏的 `mods`，在模组管理器启用，开新地图时选「穗灯谷」。只依赖本体，无需 DLL、原生信任或其他工坊包。联机时所有人使用相同的内容和加载顺序。
 
 启用本包后，所有王国都能选择「星穹溶洞」，这是「穗灯谷」的推荐家园。接顶山体将洞厅分隔开，岩柱下方的低台和宽河岸适合扎营。沿着浅滩横越地下河，在菌林采集木材、食物和药草，往岩脊寻找晶矿。十种野生动物分布在河岸、菌林和岩脊。普通和困难模式下，远离营地的巢穴还可能出现五种守卫。
 
@@ -18,7 +18,7 @@
 
 ## English
 
-Copy the entire `reedfolk` folder to `mods` in Stonehearth Rust 0.1.15. Enable it and choose **Reedwick** in a new game. It requires only the core game. Multiplayer participants need matching versions and load order.
+Copy the entire `reedfolk` folder to `mods` in Stonehearth Rust 0.1.16. Enable it and choose **Reedwick** in a new game. It requires only the core game. Multiplayer participants need matching versions and load order.
 
 Promote Hearthhands with the Harvest Fork, Copper Pick, Watch Bell and Reed Crossbow in the starting supplies. A carpenter can replace the fork and pick.
 

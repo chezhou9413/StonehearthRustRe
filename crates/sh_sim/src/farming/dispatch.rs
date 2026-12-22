@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
-use glam::{IVec2, IVec3, Vec3};
+use glam::IVec3;
 
 use super::{FarmPlotState, FarmWorkKind};
 use super::work::work_priority;
@@ -13,7 +13,6 @@ use crate::{GameWorld, ResourceId};
 
 //同一块田的所有候选格共用选种结果和已领任务人数。
 struct Field {
-    origin: IVec2,
     workers: u32,
     zone: usize,
     ready: Option<bool>,
@@ -54,7 +53,7 @@ impl FieldJobs {
         let mut plans = HashMap::new();
         for (zone, z) in world.farm_zones.iter().enumerate() {
             if basket.is_some_and(|(owner, _)| z.owner != owner) { continue; }
-            jobs.fields.insert(z.id, Field { origin: z.origin_xz, workers: 0, zone, ready: None });
+            jobs.fields.insert(z.id, Field { workers: 0, zone, ready: None });
         }
         for (idx, plot) in world.farm_plots.iter().enumerate() {
             if matches!(plot.state, FarmPlotState::TilledFurrow) { continue; }
@@ -135,14 +134,15 @@ impl FieldJobs {
     }
 }
 
-//临近枯萎先抢收，其余成熟作物按缺口分配，同级再比较农田人手和距离。
+//抢收和口粮缺口优先。翻土播种先选伸手可及的格子，再按续作步数逐圈比较人手和距离。
 pub(crate) fn pick_field(
     world: &GameWorld, worker: &crate::Citizen, jobs: &FieldJobs, harvest_only: bool,
 ) -> Option<(usize, FarmWorkKind, Vec<IVec3>)> {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::pick_field"));
     let (owner, start, pos) = (worker.owner, worker.cell_pos(), worker.pos);
     let mut best = None;
-    let mut rank = (u8::MAX, f32::INFINITY, Reverse(0), f32::INFINITY, f32::INFINITY);
+    let mut rank = (u8::MAX, f32::INFINITY, Reverse(0), i32::MAX, f32::INFINITY, f32::INFINITY);
+    let steps = i32::from(world.resources.farming.row_steps);
     let needs = &jobs.needs[owner as usize];
     let limit = u32::from(world.resources.harvesting.demand_limit);
     let full = worker.carrying.is_none() && world.town(owner).inventory_full();
@@ -158,17 +158,22 @@ pub(crate) fn pick_field(
         let need = if needs.len() > 1 && let FarmPlotState::Mature { crop, .. } = p.state {
             needs[&world.crops.get(crop).drop_resource].min(limit)
         } else { 0 };
-        let cost = match last_field {
-            Some((id, y, cost)) if id == p.zone_id && y == p.cell.y => cost,
+        let band = if kind == FarmWorkKind::Harvest { 0 } else {
+            let d = (p.cell - start).abs();
+            let walk = (d.x + d.z - 1).max(d.y - 1).max(0);
+            (walk + steps - 1) / steps
+        };
+        if (tier, rot, Reverse(need), band) > (rank.0, rank.1, rank.2, rank.3) { continue; }
+        let workers = match last_field {
+            Some((id, workers)) if id == p.zone_id => workers,
             _ => {
-                let Field { origin, workers, .. } = jobs.fields[&p.zone_id];
-                let field = Vec3::new(origin.x as f32 + 0.5, p.cell.y as f32, origin.y as f32 + 0.5);
-                let cost = scoring.cost(workers, field.distance(pos));
-                last_field = Some((p.zone_id, p.cell.y, cost));
-                cost
+                let workers = jobs.fields[&p.zone_id].workers;
+                last_field = Some((p.zone_id, workers));
+                workers
             }
         };
-        let key = (tier, rot, Reverse(need), cost, p.world_center().distance_squared(pos));
+        let distance = p.world_center().distance_squared(pos);
+        let key = (tier, rot, Reverse(need), band, scoring.cost(workers, distance.sqrt()), distance);
         if key >= rank { continue; }
         let goals = reachable_stands(world, start, p.cell);
         if !goals.is_empty() {
@@ -179,9 +184,9 @@ pub(crate) fn pick_field(
     best
 }
 
-//站在田格内时可以就地作业，其余情况优先选择能走到的正交邻格。
+//已经够得到就留在原地，否则只选择连通的作业站位。
 pub(super) fn reachable_stands(world: &GameWorld, start: IVec3, target: IVec3) -> Vec<IVec3> {
-    if start == target && world.terrain.is_walkable(start.x, start.y, start.z) {
+    if super::work::within_reach(start, target) && world.terrain.is_walkable(start.x, start.y, start.z) {
         return vec![start];
     }
     let mut goals = adjacent_preferred_cells(&world.terrain, target);

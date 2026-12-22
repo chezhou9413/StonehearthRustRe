@@ -1,4 +1,4 @@
-# Stonehearth Rust 试玩版 0.1.15 安装指南
+# Stonehearth Rust 试玩版 0.1.16 安装指南
 
 适用于 Windows x64。请先在本机安装正版《石炉》（Stonehearth），试玩版会从原版目录读取美术、音频、词典和建筑蓝图。原版和试玩版各自保留独立目录。
 
@@ -8,10 +8,10 @@
 
 | 下载 | 用途 |
 | --- | --- |
-| `StonehearthRustRe-0.1.15-win64-Setup.exe` | 安装或更新客户端和独立服务端 |
-| `StonehearthRustRe-0.1.15-x86_64-pc-windows-gnullvm.zip` | 便携版客户端和独立服务端，不含安装向导和 ModSDK |
-| `StonehearthRustRe-0.1.15-Mods-win64.zip` | ACE 社区扩展、自定义地图、萤火虫氏族和穗灯谷鼠族 |
-| `StonehearthRustRe-0.1.15-Mods-Plus-DragonRider-win64.zip` | 上述四个模组和龙骑士，含风栖群岛地图 |
+| `StonehearthRustRe-0.1.16-win64-Setup.exe` | 安装或更新客户端和独立服务端 |
+| `StonehearthRustRe-0.1.16-x86_64-pc-windows-gnullvm.zip` | 便携版客户端和独立服务端，不含安装向导和 ModSDK |
+| `StonehearthRustRe-0.1.16-Mods-win64.zip` | ACE 社区扩展、自定义地图、萤火虫氏族和穗灯谷鼠族 |
+| `StonehearthRustRe-0.1.16-Mods-Plus-DragonRider-win64.zip` | 上述四个模组和龙骑士，含风栖群岛地图 |
 
 ## 安装或更新试玩版
 
@@ -20,7 +20,7 @@
 3. 首次安装时，给试玩版选一个单独的文件夹。升级时核对原来的试玩版位置，选择「覆盖更新」。安装程序会保留已有的语言偏好。进入游戏后，可在「设置 → 系统 → 界面语言」切换简体中文和英文。
 4. 记下安装目录。下文的「试玩版目录」就是放有 `StonehearthRustRe.exe` 和 `sh_server.exe` 的文件夹。安装程序会保留存档、设置和玩家模组。如需更新模组，请继续下一步。
 
-使用便携版时，将压缩包解压到单独的目录。若没有自动识别原版，在 `StonehearthRustRe.exe` 旁创建 `asset_paths.json`，参照[配置示例](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.15/asset_paths.example.json)将 `game_assets` 设为含有 `mods/stonehearth.smod` 的原版目录。
+使用便携版时，将压缩包解压到单独的目录。若没有自动识别原版，在 `StonehearthRustRe.exe` 旁创建 `asset_paths.json`，参照[配置示例](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.16/asset_paths.example.json)将 `game_assets` 设为含有 `mods/stonehearth.smod` 的原版目录。
 
 ## 图形接口与帧率
 

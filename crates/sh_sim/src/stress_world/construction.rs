@@ -28,6 +28,11 @@ impl GameWorld {
         world.populate_camp_props(0, camp, camp + IVec3::Z * 5, 0);
 
         progress(0.30, lang::tr("sim.stress_world.we_re_middle_builder"));
+        //工地砌筑和配件安装分别读取核心包的分工，门窗与家具需要安装权限。
+        let rules = world.resources.labor_rules();
+        let mut orders = WorkOrderFlags { build: false, haul: false, mine: false, job: false };
+        orders.enable(rules.build.order);
+        orders.enable(rules.placement.order);
         for i in 0..crew {
             world.spawn_single_citizen(0, lang::trf("sim.stress_world.construction_workers", &[format_args!("{:02}", i + 1)]), lang::tr("sim.stress_world.worker").to_owned())
                 .ok_or(lang::tr("sim.stress_world.s_ground_around_camp_workers"))?;
@@ -43,7 +48,7 @@ impl GameWorld {
             }
             c.pos = (camp + IVec3::new(i as i32 % 10 - 5, 0, i as i32 / 10 - 3 - crew as i32 / 10)).as_vec3()
                 + Vec3::new(0.5, 0.0, 0.5);
-            c.work_orders = WorkOrderFlags { build: true, haul: false, mine: false, job: false };
+            c.work_orders = orders;
         }
 
         progress(0.52, lang::tr("sim.stress_world.validation_buildings_doors_windows_furniture"));

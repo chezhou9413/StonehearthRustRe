@@ -75,7 +75,7 @@ impl TowerLayout {
                 plan.fixture(&self.brazier, IVec3::new(x, top, z), 0, false)?;
             }
         }
-        finalize_blueprint(TOWER, &self.name, None, false, plan.blocks, plan.fixtures)
+        finalize_blueprint(TOWER, lang::label(&self.name), None, false, plan.blocks, plan.fixtures)
             .ok_or_else(|| lang::tr("assets.building_template.lack_constructionable_structures_artillery_build").into())
     }
 

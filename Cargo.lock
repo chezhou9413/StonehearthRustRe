@@ -2299,7 +2299,7 @@ dependencies = [
 
 [[package]]
 name = "sh_assets"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "glam",
  "ironvoxel",
@@ -2315,7 +2315,7 @@ dependencies = [
 
 [[package]]
 name = "sh_client"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "bytemuck",
  "egui",
@@ -2345,18 +2345,18 @@ dependencies = [
 
 [[package]]
 name = "sh_core"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "sh_mod_api",
 ]
 
 [[package]]
 name = "sh_mod_api"
-version = "0.1.15"
+version = "0.1.16"
 
 [[package]]
 name = "sh_mods"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "glam",
  "log",
@@ -2369,7 +2369,7 @@ dependencies = [
 
 [[package]]
 name = "sh_net"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "glam",
  "ironvoxel",
@@ -2383,7 +2383,7 @@ dependencies = [
 
 [[package]]
 name = "sh_patch"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "find-msvc-tools",
  "proc-macro2",
@@ -2396,7 +2396,7 @@ dependencies = [
 
 [[package]]
 name = "sh_server"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "find-msvc-tools",
  "glam",
@@ -2410,7 +2410,7 @@ dependencies = [
 
 [[package]]
 name = "sh_sim"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "glam",
  "ironvoxel",

@@ -68,9 +68,40 @@ fn available(world: &GameWorld, p: &FarmPlotCell, i: usize, kind: FarmWorkKind, 
     }
 }
 
+//能在原地翻土或播种就先做完。已有工人到位、快到了或正在挥锄时不转派。
+fn tend_here(world: &mut GameWorld, i: usize, zone: u32, kind: FarmWorkKind, increment: u16) -> bool {
+    let start = world.citizens[i].cell_pos();
+    let mut best = None;
+    for idx in super::plot_indices(&world.farm_plots, zone) {
+        let p = &world.farm_plots[idx];
+        if !within_reach(start, p.cell) { continue; }
+        let next = match p.state {
+            FarmPlotState::Untilled => FarmWorkKind::Till,
+            FarmPlotState::TilledEmpty if !p.is_furrow => FarmWorkKind::Plant,
+            _ => continue,
+        };
+        let rank = (p.reserved_by.is_some(), next != kind, start != p.cell);
+        if best.is_some_and(|(key, _, _, _)| key <= rank) || !available(world, p, i, next, increment)
+            || (next == FarmWorkKind::Plant && sowing_crop(world, p).is_none()) { continue; }
+        let previous = if let Some(id) = p.reserved_by {
+            //只接手同城尚在远处赶路的预约，不动采收、施肥和本轮尚未提交的派工。
+            let Some(other) = world.citizens.iter().position(|c| c.id == id && c.owner == p.owner
+                && c.path.len() > 2 && !within_reach(c.cell_pos(), p.cell)
+                && matches!(c.task, CitizenTask::FarmWork { plot_idx, kind, elapsed: 0.0, .. }
+                    if plot_idx == idx && kind == next)) else { continue };
+            Some(other)
+        } else { None };
+        best = Some((rank, idx, next, previous));
+    }
+    let Some((_, idx, next, previous)) = best else { return false };
+    if let Some(other) = previous { interrupt_citizen_task(world, other, false); }
+    begin(world, i, idx, next, increment, Vec::new())
+}
+
 //在同一工作层内按步数限制寻找下一格，只预约实际到达的目标。
 fn continue_row(world: &mut GameWorld, i: usize, zone: u32, kind: FarmWorkKind, increment: u16,
                 budget: &mut usize) -> bool {
+    if kind != FarmWorkKind::Harvest && tend_here(world, i, zone, kind, increment) { return true; }
     let start = world.citizens[i].cell_pos();
     let steps = i32::from(world.resources.farming.row_steps);
     let plan = world.growth_plan(world.citizens[i].owner);
@@ -81,6 +112,7 @@ fn continue_row(world: &mut GameWorld, i: usize, zone: u32, kind: FarmWorkKind, 
     for idx in super::plot_indices(&world.farm_plots, zone) {
         let p = &world.farm_plots[idx];
         if p.reserved_by.is_some() || (p.cell - start).abs().max_element() > steps + 1
+            || (kind != FarmWorkKind::Harvest && within_reach(start, p.cell))
             || !available(world, p, i, kind, increment) { continue; }
         let prio = work_priority(world, p, kind, &plan);
         if best_here.is_some_and(|(_, best)| prio >= best) { continue; }
@@ -90,9 +122,6 @@ fn continue_row(world: &mut GameWorld, i: usize, zone: u32, kind: FarmWorkKind, 
         }
         for stand in super::dispatch::reachable_stands(world, start, p.cell) {
             if stand == start {
-                if kind != FarmWorkKind::Harvest {
-                    return begin(world, i, idx, kind, increment, Vec::new());
-                }
                 best_here = Some((idx, prio));
                 break;
             }
