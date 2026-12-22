@@ -22,6 +22,14 @@
 
 使用便携版时，将压缩包解压到单独的目录。若没有自动识别原版，在 `StonehearthRustRe.exe` 旁创建 `asset_paths.json`，参照[配置示例](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.16/asset_paths.example.json)将 `game_assets` 设为含有 `mods/stonehearth.smod` 的原版目录。
 
+安装包和便携版附带的 [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) 由 law 制作。游戏只使用包内的简体中文词典，无需单独启用。个人词典仍可放在 `locales` 目录。
+
+## 导入原版建筑蓝图
+
+在建造界面打开「建筑模板 → 导入原版」，勾选蓝图，点击「导入所选」。默认读取原版目录下的 `saved_objects/stonehearth/building_templates`。也可以拖入一个 JSON 文件或目录，或粘贴路径后点击「读取」。
+
+导入的副本保存在试玩版的 `saves/templates`，从「自定义」中选用。删除副本不会影响原图。旧建造系统的图纸请先用原版的新建造工具打开并重新保存。提示缺少资源时，请先启用提供对应资源的重制版模组。
+
 ## 图形接口与帧率
 
 Windows 默认使用 Vulkan。要直接用 DirectX 12 启动，可在开始菜单打开「Stonehearth Rust 试玩版 (DirectX 12)」。便携版可在游戏目录的 PowerShell 中运行 `.\StonehearthRustRe.exe --dx12` 或 `.\StonehearthRustRe.exe --vulkan`。这两种参数只影响当次运行。

@@ -101,6 +101,38 @@ pub(super) fn reload_templates(state: &mut RunningState) {
     }
 }
 
+//导入只改本机模板库，放置时仍由房主按普通自定义蓝图校验。
+pub(super) fn import_templates(state: &mut RunningState, assets: &sh_assets::AssetDatabase,
+    paths: &sh_assets::AssetPaths, action: crate::build_editor::import::ImportAction) {
+    use crate::build_editor::import::{ImportAction, TemplateImport};
+    use crate::ui_build_designer::BuildConfirmation;
+    let picker = match action {
+        ImportAction::Open => Box::new(TemplateImport::open(paths, &state.ui_state.saved_templates)),
+        ImportAction::Save(mut picker) => {
+            let selected = picker.entries.iter().filter(|e| e.selected).count();
+            let count = picker.save(&paths.root, assets, &mut state.brush_cache);
+            if count != 0 {
+                reload_templates(state);
+                let ui = &mut state.ui_state;
+                ui.template_search.clear();
+                ui.template_kingdom_filter = 1;
+                ui.custom_build.template_materials_ready = false;
+                ui.custom_build.template_fixtures_ready = false;
+                state.audio.play_ui(SfxKind::BuildSave);
+                if count == selected {
+                    let message = lang::trf("ui.build_templates.import_done", &[format_args!("{count}")]);
+                    ui.custom_build.notice = Some((state.egui_ctx.input(|i| i.time) + 3.0, message));
+                    return;
+                }
+            } else {
+                state.audio.play_ui(SfxKind::BuildError);
+            }
+            picker
+        }
+    };
+    state.ui_state.build_confirmation = Some(BuildConfirmation::Import(picker));
+}
+
 //在本地副本上改名，不带入施工进度、工人预约或脚手架。
 pub(super) fn save_template(state: &mut RunningState, site_id: Option<u32>, name: String) {
     let design = if let Some(id) = site_id {

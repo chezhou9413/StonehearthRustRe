@@ -600,6 +600,7 @@ pub struct UiActions {
     pub save_building_template: Option<(Option<u32>, String)>,
     pub delete_custom_template: Option<String>,
     pub refresh_saved_templates: bool,
+    pub(crate) import_templates: Option<crate::build_editor::import::ImportAction>,
     pub export_reembark: bool,
     pub recover_reembark: bool,
     pub select_reembark: bool,

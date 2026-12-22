@@ -12,7 +12,24 @@ if ($LASTEXITCODE -ne 0) { throw '无法读取工作区版本' }
 $version = ($metadata | ConvertFrom-Json).packages.Where({ $_.name -eq 'sh_client' }).version
 $setup = Join-Path "$root-Release" "StonehearthRustRe-$version-win64-Setup.exe"
 
-# 复用源码构建流程，确保程序、DLL 和安装包来自同一次构建。
+#从原版所在的 Steam 库同步汉化包，安装程序和便携版共用同一份只读词典。
+$translation = 'assets\base\locales\chinese_translation.smod'
+$game = $env:STONEHEARTH_STEAM_DIR
+if (!$game -and (Test-Path -LiteralPath "$root\asset_paths.json")) {
+    $game = (Get-Content -LiteralPath "$root\asset_paths.json" -Encoding UTF8 -Raw | ConvertFrom-Json).game_assets
+}
+if ($game) {
+    $game = [IO.Path]::GetFullPath($game, $root)
+    if ([IO.Path]::GetExtension($game) -eq '.smod') { $game = Split-Path -Parent $game }
+    if ((Split-Path -Leaf $game) -eq 'mods') { $game = Split-Path -Parent $game }
+    $pack = [IO.Path]::GetFullPath('..\..\workshop\content\253250\1359505430\chinese_translation.smod', $game)
+    if (Test-Path -LiteralPath $pack -PathType Leaf) {
+        Copy-Item -LiteralPath $pack -Destination "$root\$translation" -Force
+    }
+}
+if (Test-Path -LiteralPath "$root\$translation") { Write-Host "包含中文翻译包 $translation" }
+
+#复用源码构建流程，确保程序、DLL 和安装包来自同一次构建。
 & "$PSScriptRoot\build.ps1"
 & $compiler /Q "/DSourceRoot=$root" "/DReleaseVersion=$version" "$PSScriptRoot\installer\StonehearthRustRe.iss"
 if ($LASTEXITCODE -ne 0) { throw "安装包编译失败，退出码 $LASTEXITCODE" }
@@ -38,10 +55,12 @@ if ($process.ExitCode -ne 0) { throw "覆盖安装失败，退出码 $($process.
 if ((Get-ItemPropertyValue -LiteralPath $key -Name DisplayVersion) -ne $version) {
     throw "安装版本与 $version 不符，日志 $log"
 }
-foreach ($file in 'StonehearthRustRe.exe','sh_server.exe','assets\core\bin\sh_core.dll',
+$files = 'StonehearthRustRe.exe','sh_server.exe','assets\core\bin\sh_core.dll',
     'assets\core\definitions\stonehearth.zip','assets\core\definitions\rayyas_children.zip',
     'assets\core\definitions\northern_alliance.zip',
-    'ModSDK\gunner\bin\sh_gunner.dll','ModSDK\tools\sh_patch.exe') {
+    'ModSDK\gunner\bin\sh_gunner.dll','ModSDK\tools\sh_patch.exe'
+if (Test-Path -LiteralPath "$root\$translation") { $files += $translation }
+foreach ($file in $files) {
     if ((Get-FileHash -LiteralPath "$root\$file").Hash -ne (Get-FileHash -LiteralPath "$destination\$file").Hash) {
         throw "安装文件与构建结果不一致 $file"
     }

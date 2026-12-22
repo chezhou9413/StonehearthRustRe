@@ -96,7 +96,7 @@ pub(crate) fn prepare(
     for pack in vfs.mounted_packs().iter().filter(|p| p.namespace == "stonehearth" && p.is_smod) {
         load_archive_locales(pack, vfs, registry, &mut locales)?;
     }
-    if let Some(path) = paths.workshop_translation() {
+    if let Some(path) = paths.chinese_translation() {
         load_workshop_chinese_pack(&path, &mut locales)?;
     }
     load_locales_from_dir(&paths.root.join("assets/base/locales"), None, &mut locales);

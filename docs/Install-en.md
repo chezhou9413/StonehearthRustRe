@@ -16,6 +16,14 @@ Install Stonehearth first. The playtest reads models, audio, dictionaries and bu
 
 For a portable installation without the setup wizard or ModSDK, extract `StonehearthRustRe-0.1.16-x86_64-pc-windows-gnullvm.zip` into a separate folder. If the game cannot locate Stonehearth, save [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.16/asset_paths.example.json) as `asset_paths.json` next to `StonehearthRustRe.exe` and set `game_assets` to the folder containing `mods/stonehearth.smod`.
 
+The Windows installer and portable build include [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) by law. The game reads only its Simplified Chinese dictionaries. Personal dictionaries in `locales` still take priority.
+
+## Import Stonehearth blueprints
+
+Open the template list in the building designer and click **Import**. Select templates and confirm. The list opens at `saved_objects/stonehearth/building_templates` in your Stonehearth installation. Drop a JSON file or folder into the dialog, or paste a path and click **Scan**.
+
+Find imported copies under **Custom**. They are saved in `saves/templates`. Deleting a copy leaves the original intact. For legacy designs, open and save them again in Stonehearth’s newer building designer. If a resource is missing, enable the corresponding mod for the Rust edition before importing.
+
 ## Graphics and frame rate
 
 Windows defaults to Vulkan. Choose **Stonehearth Rust Playtest (DirectX 12)** in the Start menu to launch with DirectX 12. For a portable installation, run `.\StonehearthRustRe.exe --dx12` or `.\StonehearthRustRe.exe --vulkan` in PowerShell from the game folder. These flags apply only to the current launch.

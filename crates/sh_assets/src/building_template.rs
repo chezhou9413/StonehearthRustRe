@@ -5,6 +5,8 @@ mod design_transform;
 pub use design_transform::GridTransform;
 mod preset_design;
 mod preset_fixtures;
+mod import;
+pub use import::{import_player_template, player_template_name};
 mod brushes;
 mod roof;
 mod blocks;

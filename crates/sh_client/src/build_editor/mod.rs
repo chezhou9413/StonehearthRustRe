@@ -1,5 +1,6 @@
 use sh_assets::i18n as lang;
 pub mod draft;
+pub(crate) mod import;
 mod blocks;
 mod extrude;
 mod design;
@@ -107,22 +108,38 @@ impl SavedTemplateFile {
     }
 }
 
-// 返回自定义建筑模板存储目录
+//返回自定义建筑模板存储目录。
 pub fn custom_templates_dir(project_root: &Path) -> PathBuf {
     project_root.join("saves").join("templates")
 }
 
-// 将当前编排完成的草图导出为可复用的玩家自定义建筑模板
+//同名设计各自保留独立文件标识。
 pub fn save_custom_template(
     project_root: &Path,
     bp: &CompiledBlueprint,
     resources: &ResourceCatalog,
 ) -> Result<PathBuf, String> {
+    let safe_stem: String = bp
+        .display_name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| lang::trf("client.build_editor.failed_read_template_save_time", &[format_args!("{e}")]))?.as_nanos();
+    write_template(project_root, bp, resources, format!("custom_{}_{}", safe_stem.trim_matches('_'), stamp))
+}
+
+//手绘图和原版导入都保存为可编辑的独立副本，文件名只由客户端生成。
+fn write_template(project_root: &Path, bp: &CompiledBlueprint, resources: &ResourceCatalog, id: String) -> Result<PathBuf, String> {
+    let dir = custom_templates_dir(project_root);
+    fs::create_dir_all(&dir).map_err(|e| lang::trf("client.build_editor.failed_create_building_template_directory", &[format_args!("{e}")]))?;
+    let path = dir.join(format!("{id}.json"));
     let doc = SavedTemplateFile {
         material_tags: resources.building_materials().skip(BuildMaterial::CORE.len())
             .map(|mat| resources.building_resource(mat).tag.clone()).collect(),
         design: bp.design.clone(),
-        id: String::new(),
+        id,
         display_name: bp.display_name.clone(),
         size: bp.size.to_array(),
         sunk_floor: bp.sunk_floor,
@@ -150,23 +167,6 @@ pub fn save_custom_template(
             })
             .collect(),
     };
-    write_template(project_root, doc)
-}
-
-//同名设计各自保留独立文件标识。
-fn write_template(project_root: &Path, mut doc: SavedTemplateFile) -> Result<PathBuf, String> {
-    let dir = custom_templates_dir(project_root);
-    fs::create_dir_all(&dir).map_err(|e| lang::trf("client.build_editor.failed_create_building_template_directory", &[format_args!("{e}")]))?;
-    let safe_stem: String = doc
-        .display_name
-        .chars()
-        .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
-        .collect();
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| lang::trf("client.build_editor.failed_read_template_save_time", &[format_args!("{e}")]))?.as_nanos();
-    doc.id = format!("custom_{}_{}", safe_stem.trim_matches('_'), stamp);
-    let path = dir.join(format!("{}.json", doc.id));
     let json = serde_json::to_string_pretty(&doc).map_err(|e| lang::trf("client.build_editor.sequencing_template_failed", &[format_args!("{e}")]))?;
     let mut file = fs::File::create_new(&path).map_err(|e| lang::trf("client.build_editor.failed_create_template_file", &[format_args!("{e}")]))?;
     file.write_all(json.as_bytes()).map_err(|e| lang::trf("client.build_editor.failed_write_template_file", &[format_args!("{e}")]))?;

@@ -133,7 +133,17 @@ pub(crate) fn draw_template_list_panel(
         });
     }
     let search = Rect::from_min_size(header.left_bottom() + egui::vec2(0.0, 4.0), Vec2::new(panel.width(), 28.0));
-    let (search_id, step) = paper_search(ui, tex, assets, search, &mut state.template_search,
+    let import = search.with_min_x(search.right() - 92.0);
+    skin::region(ui, import, |ui| {
+        if paper_btn(ui, lang::tr("ui.build_templates.import"), false, import.size())
+            .on_hover_text(lang::tr("ui.build_templates.import_title")).clicked() {
+            ctx.memory_mut(|m| m.stop_text_input());
+            actions.import_templates = Some(crate::build_editor::import::ImportAction::Open);
+            actions.clicked_ui = true;
+            actions.sfx.push(crate::audio::SfxKind::BuildButton);
+        }
+    });
+    let (search_id, step) = paper_search(ui, tex, assets, search.with_max_x(import.left() - 4.0), &mut state.template_search,
         lang::tr("ui.build_templates.search_templates_factions_accessories_quality"), ICON_SEARCH, crate::ui_build::BuildDrawer::Templates);
     let filters = Rect::from_min_size(search.left_bottom() + egui::vec2(0.0, 4.0), header.size());
     filters::draw(ui, filters, state, actions);

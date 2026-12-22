@@ -2291,6 +2291,9 @@ fn tick_and_render(
     if ui_actions.refresh_saved_templates {
         blueprints::reload_templates(state);
     }
+    if let Some(action) = ui_actions.import_templates {
+        blueprints::import_templates(state, assets, paths, action);
+    }
     expedition::process(state, ui_actions.export_reembark, ui_actions.recover_reembark);
     if let Some(del_id) = ui_actions.delete_custom_template {
         match crate::build_editor::delete_custom_template(&state.project_root, &del_id) {

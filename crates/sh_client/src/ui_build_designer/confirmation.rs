@@ -3,6 +3,7 @@ use super::*;
 use crate::ui_game_skin::{SkinButtonStyle, fitted_modal, skin_button_variant, window_content};
 
 mod supply;
+mod import;
 
 //确认时沿用点击按钮时的对象，避免选中目标变化导致保存或删除错房屋。
 pub(crate) enum BuildConfirmation {
@@ -14,6 +15,7 @@ pub(crate) enum BuildConfirmation {
     Save { site: Option<u32>, name: String },
     Remove(u32),
     DeleteTemplate(String),
+    Import(Box<crate::build_editor::import::TemplateImport>),
     Supply(Box<crate::ui_workshop::plan::Preview>),
 }
 
@@ -37,6 +39,10 @@ pub(crate) fn confirm_action(ctx: &Context, tex: &mut UiTextures, assets: &Asset
     let site_name = |id| world.buildings.iter().find(|s| s.id == id && s.owner == owner
         && s.phase != ConstructionPhase::Demolishing).map(|s| s.name.as_str());
     let (title, question, accept, destructive) = match &request {
+        Import(_) => {
+            if let Import(picker) = request { import::draw(ctx, tex, assets, state, actions, picker); }
+            return;
+        }
         Supply(_) => {
             if let Supply(preview) = request { supply::draw(ctx, world, owner, state, tool, actions, preview); }
             return;
@@ -133,6 +139,6 @@ pub(crate) fn confirm_action(ctx: &Context, tex: &mut UiTextures, assets: &Asset
         Save { site, name } => actions.save_building_template = Some((site, name.trim().to_owned())),
         Remove(id) => actions.remove_building = Some(id),
         DeleteTemplate(id) => actions.delete_custom_template = Some(id),
-        Supply(_) => unreachable!("{}", lang::tr("ui.build_designer.site_preparation_handled_independent_validation")),
+        Import(_) | Supply(_) => unreachable!(),
     }
 }

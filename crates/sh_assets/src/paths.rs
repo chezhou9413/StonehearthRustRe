@@ -73,8 +73,10 @@ impl AssetPaths {
         Ok(Self { root, game_pack })
     }
 
-    //只查找当前安装所属库的可选翻译包，避免与另一个安装混用。
-    pub(crate) fn workshop_translation(&self) -> Option<PathBuf> {
+    //安装包自带的词典优先，开发目录未带词典时读取原版所在库的订阅。
+    pub(crate) fn chinese_translation(&self) -> Option<PathBuf> {
+        let bundled = self.root.join("assets/base/locales/chinese_translation.smod");
+        if bundled.is_file() { return Some(bundled); }
         let library = self.game_pack.as_ref()?.parent()?.parent()?.parent()?.parent()?;
         let path = library.join("workshop/content/253250/1359505430/chinese_translation.smod");
         path.is_file().then_some(path)

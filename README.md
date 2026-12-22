@@ -20,7 +20,11 @@ An unofficial Rust reimplementation for Windows x64. Building requires no game d
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 反馈问题时附上主菜单左下角的版本号、复现步骤和截图。出现闪退时，请在再次启动前保存安装目录里的 `logs/Player.log`。如果已经重启过一次，请一并保留 `logs/Player.prev.log`。分享日志前先移除私人信息。性能问题可附上同一次采集的 `profile-*.json` 和 `profile-*.jsonl`。
 
-### 试玩版 0.1.16 · 炮楼配件安装与农田派工
+### 试玩版 0.1.16 · 原版蓝图导入、炮楼配件与农田派工
+
+第二次构建仍显示 0.1.16。打开「建造 → 建筑模板 → 导入原版」，勾选玩家蓝图后即可从「自定义」中选用。可直接拖入 JSON 文件或文件夹。副本保存在 `saves/templates`，原图保持不变。
+
+Windows 安装包和便携版附带 law 制作的 [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430)。游戏只加载简体中文词典。自行打包时，`scripts/package.ps1` 会从 `STONEHEARTH_STEAM_DIR` 或 `asset_paths.json` 指向的 Steam 库读取已订阅的汉化包。
 
 炮楼和旅店压测的施工队可以接手门窗与家具安装。更新后点击「重新测试」，让施工队按新分工进场。选中炮楼时，名称会按当前语言显示。
 

@@ -90,6 +90,7 @@ Source: "{#SourceRoot}\assets\core\definitions\stonehearth.zip"; DestDir: "{app}
 Source: "{#SourceRoot}\assets\core\definitions\rayyas_children.zip"; DestDir: "{app}\assets\core\definitions"; Flags: ignoreversion
 Source: "{#SourceRoot}\assets\core\definitions\northern_alliance.zip"; DestDir: "{app}\assets\core\definitions"; Flags: ignoreversion
 Source: "{#SourceRoot}\assets\base\locales\zh-CN.json"; DestDir: "{app}\assets\base\locales"; Flags: ignoreversion
+Source: "{#SourceRoot}\assets\base\locales\chinese_translation.smod"; DestDir: "{app}\assets\base\locales"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceRoot}\assets\base\locales\en.json"; DestDir: "{app}\assets\base\locales"; Flags: ignoreversion
 Source: "{#SourceRoot}\locales\README.md"; DestDir: "{app}\locales"; Flags: ignoreversion
 Source: "{tmp}\asset_paths.json"; DestDir: "{app}"; ExternalSize: 1024; Flags: external ignoreversion; Check: WriteAssetPaths
