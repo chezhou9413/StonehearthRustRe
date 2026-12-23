@@ -207,7 +207,7 @@ impl Monitor {
     fn table(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase) {
         let sampling = self.tab == 4;
         ui.horizontal(|ui| {
-            crate::ui_hud::skin::search(ui, tex, assets, &mut self.search, lang::tr("client.profiler.search_name_resident_number"), 242.0);
+            crate::ui_hud::skin::search(ui, tex, &mut self.search, lang::tr("client.profiler.search_name_resident_number"), 242.0);
             if !sampling && skin_tab(ui, tex, assets, if self.by_peak { lang::tr("client.profiler.peak_2") } else { lang::tr("client.profiler.cumulative_2") },
                 vec2(106.0, 30.0), self.by_peak).clicked() { self.by_peak = !self.by_peak; }
             let help = if sampling { lang::tr("client.profiler.samples_estimate_length_main_route") }

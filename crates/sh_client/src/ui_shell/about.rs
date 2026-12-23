@@ -1,4 +1,4 @@
-use egui::{Align, Align2, Color32, Context, Frame, Layout, Pos2, Rect, ScrollArea, Sense, Ui, UiBuilder, vec2};
+use egui::{Align, Align2, Color32, Context, Frame, Layout, Rect, ScrollArea, Sense, Ui, UiBuilder, vec2};
 use serde::Deserialize;
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::{current_language, resolve_text, t};
@@ -144,19 +144,7 @@ pub(super) fn draw_about(
                 );
             }
             let close = stage.rect(1417.0, 79.0, 33.0, 33.0);
-            let close_resp = ui
-                .allocate_rect(close, Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if let Some(icon) =
-                tex.get_or_load_icon(ctx, assets, "stonehearth/ui/root/css/images/gui/close_button.png")
-            {
-                ui.painter().image(
-                    icon.id(),
-                    close,
-                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-            }
+            let closed = crate::ui_shell_kit::sh_close_button(ui, tex, close);
             let body = stage.rect(450.0, 111.0, 960.0, 780.0);
             sh_clipped_child(ui, body, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -231,7 +219,7 @@ pub(super) fn draw_about(
                     actions.small_click = true;
                 }
             }
-            close_resp.on_hover_text(t("ui.about.close")).clicked()
+            closed
         });
     if response.inner || (response.is_top_modal && response.should_close()) {
         state.show_about_panel = false;

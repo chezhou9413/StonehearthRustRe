@@ -61,6 +61,41 @@ fn transition(world: &GameWorld, assets: &AssetDatabase) -> (f32, u32) {
     ((age.max(0.0) / duration) as f32, (leaf_age.max(0.0) / duration * f64::from(u32::MAX)) as u32)
 }
 
+pub(super) const BERRY: [&str; 2] = [
+    "stonehearth/entities/plants/berry_bush/berry_bush.qb",
+    "stonehearth/entities/plants/berry_bush/berry_bush_empty.qb",
+];
+pub(super) const SILKWEED: [&str; 2] = [
+    "stonehearth/entities/plants/silkweed/silkweed/silkweed.qb",
+    "stonehearth/entities/plants/silkweed/silkweed/silkweed_harvested.qb",
+];
+
+//场景中使用预载网格的任务植株也要显示当前采集状态。
+pub(crate) fn harvest_portrait<'a>(assets: &'a AssetDatabase, world: &GameWorld, node: &HarvestNode) -> Option<&'a str> {
+    landscape_model(assets, node.kind, world.biome, world.season, node.depleted).or_else(|| match node.kind {
+        HarvestKind::GiftBerry | HarvestKind::BerryBush => Some(BERRY[node.depleted as usize]),
+        HarvestKind::Sugarbell | HarvestKind::Silkweed => Some(SILKWEED[node.depleted as usize]),
+        _ => None,
+    })
+}
+
+//选中框和场景共用同一份植株、季节和采空外观。
+fn landscape_model(assets: &AssetDatabase, kind: HarvestKind, biome: BiomeKind,
+    season: Season, depleted: bool) -> Option<&str> {
+    let entity = kind.landscape(&assets.resources, biome);
+    match kind {
+        HarvestKind::EvilRoot => Some("stonehearth/entities/corruption/root_of_evil/root_of_evil.qb"),
+        HarvestKind::Bramble(0) => Some("stonehearth/entities/corruption/bramble/sprout/bramble_sprout.qb"),
+        HarvestKind::Bramble(1) => Some("stonehearth/entities/corruption/bramble/stem/bramble_stem_1.qb"),
+        HarvestKind::Bramble(2) => Some("stonehearth/entities/corruption/bramble/stem/bramble_stem_2.qb"),
+        HarvestKind::Bramble(3) => Some("stonehearth/entities/corruption/bramble/bramble_1.qb"),
+        HarvestKind::Bramble(4) => Some("stonehearth/entities/corruption/bramble/bramble_2.qb"),
+        HarvestKind::OakTree(v) => Some(entity.and_then(|e| e.appearance(biome, season, depleted))
+            .unwrap_or_else(|| super::oak_tree_qb_path(season, v % 3))),
+        _ => entity.and_then(|e| e.appearance(biome, season, depleted)),
+    }
+}
+
 impl ModelCache {
     //缓存两季模型的共享引用，普通帧只更新全图换季比例。
     pub fn sync_landscape(&mut self, device: &wgpu::Device, assets: &AssetDatabase, world: &GameWorld) {
@@ -91,18 +126,7 @@ impl ModelCache {
         let mut previous_indices = Vec::with_capacity(self.harvest_models.len());
         for i in 0..self.harvest_models.len() {
             let (kind, depleted) = self.harvest_models[i];
-            let entity = kind.landscape(&assets.resources, biome);
-            let path = |season| match kind {
-                HarvestKind::EvilRoot => Some("stonehearth/entities/corruption/root_of_evil/root_of_evil.qb"),
-                HarvestKind::Bramble(0) => Some("stonehearth/entities/corruption/bramble/sprout/bramble_sprout.qb"),
-                HarvestKind::Bramble(1) => Some("stonehearth/entities/corruption/bramble/stem/bramble_stem_1.qb"),
-                HarvestKind::Bramble(2) => Some("stonehearth/entities/corruption/bramble/stem/bramble_stem_2.qb"),
-                HarvestKind::Bramble(3) => Some("stonehearth/entities/corruption/bramble/bramble_1.qb"),
-                HarvestKind::Bramble(4) => Some("stonehearth/entities/corruption/bramble/bramble_2.qb"),
-                HarvestKind::OakTree(v) => Some(entity.and_then(|e| e.appearance(biome, season, depleted))
-                    .unwrap_or_else(|| super::oak_tree_qb_path(season, v % 3))),
-                _ => entity.and_then(|e| e.appearance(biome, season, depleted)),
-            };
+            let path = |season| landscape_model(assets, kind, biome, season, depleted);
             let current = path(season);
             let previous = path(last);
             for path in [current, previous].into_iter().flatten() {

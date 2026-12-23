@@ -100,7 +100,7 @@ pub fn draw_dev_log_window(
 
                 checkbox(ui, tex, assets, lang::tr("ui.dev_log.automatically_scroll_bottom"), &mut state.log_auto_scroll);
 
-                skin::search(ui, tex, assets, &mut state.log_search, lang::tr("ui.dev_log.filter_keywords"), 184.0);
+                skin::search(ui, tex, &mut state.log_search, lang::tr("ui.dev_log.filter_keywords"), 184.0);
 
                 if skin_button_variant(ui, tex, assets, lang::tr("ui.dev_log.clear"), Vec2::new(66.0, 32.0), SkinButtonStyle::Red).clicked() {
                     logger::clear_logs();

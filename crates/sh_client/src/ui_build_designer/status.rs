@@ -155,12 +155,19 @@ pub(super) fn draw(
     let issue = if *tool == ToolMode::PlaceTemplate { None } else {
         selected_site.map_or_else(|| state.active_draft.unsupported.first(), |s| s.unreachable_cells.first()).copied()
     };
+    let can_edit = selected_site.filter(|s| s.owner == owner && s.editable() && (state.site_edit.is_none() || state.revising_site(s.id)));
+    let revising = state.site_edit.is_some() && selected_site.is_none() && *tool != ToolMode::PlaceTemplate;
+    let can_plan = selected_site.is_none() && !revising && *tool != ToolMode::PlaceTemplate
+        && !state.active_draft.is_empty() && issue.is_none();
     let ink = Color32::from_rgb(47, 55, 57);
     layout.status_area(ctx, panels, |ui| {
         let r = ui.max_rect();
         background(ui, tex, assets, r, expanded);
         let block = |x, y, w, h| Rect::from_min_size(r.min + egui::vec2(x, y), Vec2::new(w, h));
-        let name = block(24.0, 5.0, 252.0, 27.0);
+        //蓝图和开工操作并排，左侧两行留给名称和当前施工状态。
+        let plan = block(181.0, 11.0, 97.0, 32.0);
+        let paired = can_plan || can_edit.is_some();
+        let name = block(24.0, 5.0, if paired { 152.0 } else { 252.0 }, 27.0);
         if let Some(site) = selected_site.filter(|s| s.owner != owner || s.phase == ConstructionPhase::Demolishing) {
             state.custom_build.name_edit = None;
             super::line(ui, name, &site.name, 17.0, ink);
@@ -173,15 +180,15 @@ pub(super) fn draw(
         skin::region(ui, block(283.0, 11.0, 104.0, 32.0), |ui| {
             let size = Vec2::new(104.0, 32.0);
             if let Some(site) = selected_site {
-                let label = match site.phase {
-                    ConstructionPhase::Designing => lang::tr("ui.build_designer.start_building"),
-                    ConstructionPhase::Demolishing => lang::tr("ui.build_designer.dismantling"),
-                    ConstructionPhase::Completed => lang::tr("ui.build_designer.completed"),
-                    ConstructionPhase::Paused => lang::tr("ui.build_designer.resume_construction"),
-                    _ => lang::tr("ui.build_designer.pause_construction"),
+                let (icon, label) = match site.phase {
+                    ConstructionPhase::Designing => (ToolIcon::Build, lang::tr("ui.build_designer.start_building")),
+                    ConstructionPhase::Demolishing => (ToolIcon::Delete, lang::tr("ui.build_designer.dismantling")),
+                    ConstructionPhase::Completed => (ToolIcon::Check, lang::tr("ui.build_designer.completed")),
+                    ConstructionPhase::Paused => (ToolIcon::Resume, lang::tr("ui.build_designer.resume_construction")),
+                    _ => (ToolIcon::Pause, lang::tr("ui.build_designer.pause_construction")),
                 };
                 let enabled = site.owner == owner && !matches!(site.phase, ConstructionPhase::Demolishing | ConstructionPhase::Completed);
-                let button = ui.add_enabled_ui(enabled, |ui| paper_btn(ui, label, enabled, size)).inner;
+                let button = ui.add_enabled_ui(enabled, |ui| icon.labeled(ui, tex, label, enabled, size)).inner;
                 let button = match site.phase {
                     ConstructionPhase::Designing => button.on_hover_text(order_tip),
                     ConstructionPhase::Paused => button.on_hover_text(crew::resume_tip(site)),
@@ -197,7 +204,9 @@ pub(super) fn draw(
                     }
                 }
             } else if let Some(sunk) = template_sunk {
-                let button = paper_btn(ui, if sunk { lang::tr("ui.build_designer.raise_foundation") } else { lang::tr("ui.build_designer.lower_foundation") }, false, size);
+                let (icon, label) = if sunk { (ToolIcon::Up, lang::tr("ui.build_designer.raise_foundation")) }
+                    else { (ToolIcon::Down, lang::tr("ui.build_designer.lower_foundation")) };
+                let button = icon.labeled(ui, tex, label, false, size);
                 if layout.triggered(button, BuildKey::Foundation(!sunk)) {
                     state.template_sunk = Some(!sunk);
                     actions.sfx.push(crate::audio::SfxKind::BuildRotate);
@@ -207,7 +216,7 @@ pub(super) fn draw(
                 let label = if *tool == ToolMode::PlaceTemplate { lang::tr("ui.build_designer.organisation") }
                     else if remodel_counts.is_some() { lang::tr("ui.build_designer.start_remodel") }
                     else { lang::tr("ui.build_designer.start_building") };
-                if ui.add_enabled_ui(can_build, |ui| paper_btn(ui, label, can_build, size)).inner
+                if ui.add_enabled_ui(can_build, |ui| ToolIcon::Build.labeled(ui, tex, label, can_build, size)).inner
                     .on_hover_text(order_tip).clicked() {
                     if let Some((id, removed, added)) = remodel_counts {
                         state.build_confirmation = Some(BuildConfirmation::Remodel {
@@ -274,12 +283,9 @@ pub(super) fn draw(
                 tool.tip().map_or(lang::tr("ui.build_designer.select_template_draw_sketches_bottom"), |(title, _)| title).into()
             })
         };
-        let can_edit = selected_site.filter(|s| s.owner == owner && s.editable() && (state.site_edit.is_none() || state.revising_site(s.id)));
-        let revising = state.site_edit.is_some() && selected_site.is_none() && *tool != ToolMode::PlaceTemplate;
-        let can_plan = selected_site.is_none() && !revising && *tool != ToolMode::PlaceTemplate
-            && !state.active_draft.is_empty() && issue.is_none();
         let info_width = if revising { 127.0 }
-            else if can_plan || can_edit.is_some() || issue.is_some() || team.is_some() || work_help.is_some() { 174.0 } else { 254.0 };
+            else if paired { 152.0 }
+            else if issue.is_some() || team.is_some() || work_help.is_some() { 174.0 } else { 254.0 };
         let info_rect = block(24.0, 32.0, info_width, 21.0);
         let info_ink = if issue.is_some() || work_help.is_some() { Color32::from_rgb(161, 42, 21) } else { ink };
         super::list_text(ui, info_rect, &info, 13.0, info_ink);
@@ -335,18 +341,18 @@ pub(super) fn draw(
                 });
             }
         } else if can_plan {
-            skin::region(ui, block(200.0, 32.0, 76.0, 22.0), |ui| {
-                if paper_btn(ui, lang::tr("ui.build_designer.place_blueprints"), true, Vec2::new(76.0, 22.0))
+            skin::region(ui, plan, |ui| {
+                if ToolIcon::Templates.labeled(ui, tex, lang::tr("ui.build_designer.place_blueprints"), false, plan.size())
                     .on_hover_text(lang::tr("ui.build_designer.retain_design_original_location_continue")).clicked() {
                     actions.site_edit = Some(crate::ui_build::SiteEditAction::Plan);
                 }
             });
         } else if let Some(site) = can_edit {
-            skin::region(ui, block(200.0, 32.0, 76.0, 22.0), |ui| {
+            skin::region(ui, plan, |ui| {
                 let action = if state.site_edit.is_some() { lang::tr("ui.build_designer.back_change") }
                     else if site.phase == ConstructionPhase::Completed { lang::tr("ui.build_designer.remodel") }
                     else { lang::tr("ui.build_designer.edit_blueprint") };
-                if paper_btn(ui, action, true, Vec2::new(76.0, 22.0)).clicked() {
+                if ToolIcon::Templates.labeled(ui, tex, action, false, plan.size()).clicked() {
                     actions.site_edit = Some(crate::ui_build::SiteEditAction::Open(site.id));
                 }
             });
@@ -410,8 +416,8 @@ pub(super) fn draw(
         }
         let arrow = block(327.0, 61.0, 34.0, 35.0);
         let response = ui.interact(arrow, ui.id().with("cost"), Sense::click());
-        let down = if response.hovered() { &ICON_DOWN.replace("down.png", "down_hover.png") } else { ICON_DOWN };
-        skin::picture(ui, tex, assets, down, arrow);
+        let toggle = if expanded { ToolIcon::Up } else { ToolIcon::Down };
+        toggle.paint_button(ui, tex, &response, expanded, true);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(lang::tr("ui.build_designer.expand_close_price_details")).clicked() {
             state.custom_build.toggle_drawer(BuildDrawer::Costs, tool);
             actions.sfx.push(BuildDrawer::Costs.sound());

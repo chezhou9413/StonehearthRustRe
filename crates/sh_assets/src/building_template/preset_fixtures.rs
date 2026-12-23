@@ -4,23 +4,15 @@ use serde_json::Value;
 use super::{BlueprintFixture, BuildVoxelKind as Kind, VoxelMap, parse_ivec3};
 use crate::defs::ResourceCatalog;
 
-//原版保存的占地已经转过方向。只用完整的整数格对齐锚点，半格装饰保留模型原点。
+//原版保存的边界已经转过方向，只有同尺寸且整格平移的配件才需要校正锚点。
 pub(super) fn anchor_offset(catalog: &ResourceCatalog, uri: &str, data: &Value, angle: i32) -> IVec3 {
     if parse_ivec3(data.get("direction")) != IVec3::Y { return IVec3::ZERO; }
     let Some(spec) = catalog.find(uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { return IVec3::ZERO };
-    let Some(boxes) = data["bounds"].as_array() else { return IVec3::ZERO };
-    let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
-    for b in boxes {
-        for key in ["min", "max"] {
-            let p = &b[key];
-            if ["x", "y", "z"].iter().any(|&axis| !p[axis].is_i64()) { return IVec3::ZERO; }
-            let corner = parse_ivec3(Some(p));
-            lo = lo.min(corner);
-            hi = hi.max(corner);
-        }
-    }
-    let (min, max) = spec.fixture_bounds(angle);
-    if !boxes.is_empty() && hi - lo == max - min { lo - min } else { IVec3::ZERO }
+    let Some((lo, hi)) = crate::vanilla::items::region_boxes(data.get("bounds"))
+        .reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b))) else { return IVec3::ZERO };
+    let (min, max) = spec.exact_bounds(angle);
+    let shift = (lo - min).round();
+    if lo == min + shift && hi == max + shift { shift.as_ivec3() } else { IVec3::ZERO }
 }
 
 //仅在导入预设时处理与墙柱相交的落地家具。平移后仍须留在原楼面，避开门窗和其他家具。

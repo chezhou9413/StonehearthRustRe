@@ -96,6 +96,7 @@ fn matches_save_filter(meta: &SaveSlotMeta, kind: SaveFilterKind, query: &str) -
 //绘制存档检索框、清空按钮及全部/手动/自动档快速筛选栏，并返回当前可见槽位。
 pub(super) fn draw_filter_bar<'a>(
     ui: &mut Ui,
+    tex: &UiTextures,
     rect: Rect,
     slots: &'a [SaveSlotMeta],
     filter: &mut SaveFilterState,
@@ -109,15 +110,13 @@ pub(super) fn draw_filter_bar<'a>(
     sh_clipped_child(ui, rect, |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            ui.add(
-                TextEdit::singleline(&mut filter.query)
-                    .char_limit(60)
-                    .hint_text(lang::tr("ui.save.search_save_town_biome_slot"))
-                    .desired_width(224.0),
-            );
-            let clear_enabled = !filter.query.is_empty();
-            if ui.add_enabled(clear_enabled, Button::new(lang::tr("ui.save.clear"))).clicked() {
+            let (search, _) = ui.allocate_exact_size(Vec2::new(244.0, 30.0), Sense::hover());
+            let id = ui.id().with("save_search");
+            tools::search_field(ui, tex, search, id, TextEdit::singleline(&mut filter.query).char_limit(60),
+                lang::tr("ui.save.search_save_town_biome_slot"));
+            if ToolIcon::Clear.button(ui, tex, Vec2::splat(30.0), false, !filter.query.is_empty(), lang::tr("ui.save.clear")).clicked() {
                 filter.query.clear();
+                TextEdit::store_state(ui.ctx(), id, Default::default());
                 actions.small_click = true;
             }
             ui.add_space(4.0);
@@ -127,30 +126,7 @@ pub(super) fn draw_filter_bar<'a>(
                 (SaveFilterKind::Autosave, lang::trf("ui.save.auto", &[format_args!("{auto}")])),
             ] {
                 let active = filter.kind == kind;
-                let fill = if active {
-                    Color32::from_rgba_unmultiplied(112, 92, 54, 225)
-                } else {
-                    Color32::from_rgba_unmultiplied(44, 38, 32, 195)
-                };
-                let text = if active {
-                    Color32::from_rgb(255, 234, 158)
-                } else {
-                    Color32::from_rgb(206, 214, 198)
-                };
-                let stroke = if active {
-                    Stroke::new(1.0_f32, Color32::from_rgb(212, 180, 96))
-                } else {
-                    Stroke::new(1.0_f32, Color32::from_rgb(88, 76, 62))
-                };
-                if ui
-                    .add(
-                        Button::new(RichText::new(label).size(12.5).color(text))
-                            .fill(fill)
-                            .stroke(stroke),
-                    )
-                    .clicked()
-                    && !active
-                {
+                if tools::text_button(ui, &label, active, Vec2::new(94.0, 30.0)).clicked() && !active {
                     filter.kind = kind;
                     actions.small_click = true;
                 }

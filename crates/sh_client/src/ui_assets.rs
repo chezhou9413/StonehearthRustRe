@@ -22,6 +22,8 @@ pub struct UiTextures {
     pub(crate) whistle: status::StatusEffect,
     pub(crate) alert: status::StatusEffect,
     pub build_menu: TextureHandle,
+    pub(crate) building_icons: [TextureHandle; 7],
+    pub(crate) tool_icons: TextureHandle,
     pub(crate) extra_workshops: Arc<[(JobId, Option<String>)]>,
     crop_fallow: TextureHandle,
     berry: TextureHandle,
@@ -87,11 +89,26 @@ impl UiTextures {
 
         let berry_path = "stonehearth/entities/food/berries/berry_basket/berry_basket.png";
         let berry = load("res_berry", berry_path)?;
+        //建造栏已有的图标由原版挂载提供，其他操作共用随客户端分发的图集。
+        let building_icon = |name: &str| load(name, &format!("{}/{name}.png", crate::ui_build_designer::BD3));
+        let tools = image::load_from_memory(include_bytes!("../assets/tool_icons.png"))
+            .map_err(|e| format!("无法读取工具图标 tool_icons.png，{e}"))?.into_rgba8();
+        let tools = ColorImage::from_rgba_unmultiplied([tools.width() as usize, tools.height() as usize], tools.as_raw());
         Ok(Self {
             sleep: status::StatusEffect::load(assets, "stonehearth/data/rigs/entities/humans/effects/sleep.json", &load)?,
             whistle: status::StatusEffect::load(assets, "stonehearth/data/rigs/entities/humans/effects/whistle.json", &load)?,
             alert: status::StatusEffect::load(assets, &assets.vanilla.constants.melee.taunt_effect, &load)?,
             build_menu: load("ui_build", "stonehearth/ui/game/start_menu/images/build.png")?,
+            building_icons: [
+                building_icon("system_menu/images/new_icon")?,
+                building_icon("system_menu/images/save_icon")?,
+                building_icon("system_menu/images/template_icon")?,
+                building_icon("system_menu/images/delete_icon")?,
+                building_icon("tool_status/images/clear")?,
+                building_icon("tool_status/images/undo")?,
+                building_icon("tool_status/images/redo")?,
+            ],
+            tool_icons: ctx.load_texture("tool_icons", tools, TextureOptions::LINEAR),
             extra_workshops: extra_workshops(assets)?,
             crop_fallow: load("ui_crop_fallow", "stonehearth/services/server/farming/data/fallow.png")?,
             active_kingdom: sh_sim::KingdomKind::Ascendancy,
@@ -136,8 +153,9 @@ impl UiTextures {
 
     //只为可见的物品加载贴图，避免启动时解压整个物品目录。
     pub fn resource_icon(&mut self, ctx: &Context, assets: &AssetDatabase, res: ResourceId) -> TextureHandle {
-        assets.resources.get(res).icon_path.as_deref()
-            .and_then(|path| self.get_or_load_icon(ctx, assets, path))
+        let def = assets.resources.get(res);
+        def.icon_path.as_deref().and_then(|path| self.subject_icon(ctx, assets, path))
+            .or_else(|| self.subject_icon(ctx, assets, &def.qb_path))
             .unwrap_or_else(|| self.berry.clone())
     }
 
@@ -262,12 +280,33 @@ impl UiTextures {
 
     //话题模型只在首次出现时绘制，天气贴图和物品图标沿用原有缓存。
     pub fn subject_icon(&mut self, ctx: &Context, assets: &AssetDatabase, path: &str) -> Option<TextureHandle> {
-        if !path.ends_with(".qb") {
+        self.unit_icon(ctx, assets, path, None)
+    }
+
+    //模型、独立矩阵和装束组合分别缓存，不与图片解码缓存混用。
+    pub fn unit_icon(&mut self, ctx: &Context, assets: &AssetDatabase, path: &str, outfit: Option<&str>) -> Option<TextureHandle> {
+        let file = path.split_once('#').map_or(path, |(file, _)| file);
+        if !file.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("qb")) {
             return self.get_or_load_icon(ctx, assets, path);
         }
-        if let Some(cached) = self.dynamic_icons.get(path) { return cached.clone(); }
-        let image = self.portrait_renderer.render_subject(ctx, assets, path);
-        self.dynamic_icons.insert(path.to_owned(), image.clone());
+        let key = format!("model/{path}/{}", outfit.unwrap_or_default());
+        if let Some(cached) = self.dynamic_icons.get(&key) { return cached.clone(); }
+        let image = self.portrait_renderer.render_subject(ctx, assets, path, outfit);
+        self.dynamic_icons.insert(key, image.clone());
+        image
+    }
+
+    //旅客和行商用本人脸型、帽饰及随身服装，空衣物列表沿用旅商服。
+    pub fn traveler_portrait(&mut self, ctx: &Context, assets: &AssetDatabase, appearance: usize,
+        hat: Option<u8>, layers: &[String]) -> Option<TextureHandle> {
+        let key = format!("traveler/{appearance}/{hat:?}/{layers:?}");
+        if let Some(cached) = self.dynamic_icons.get(&key) { return cached.clone(); }
+        let female = sh_sim::HumanAppearanceSpec::decode(appearance).is_female;
+        let model = hat.and_then(|id| assets.resources.encounters.traveler_hats.get(usize::from(id)))
+            .and_then(|h| h.models.as_ref()).map(|m| m[usize::from(female)].as_str());
+        let image = self.portrait_renderer.render(ctx, assets, sh_sim::CitizenRace::Human,
+            sh_sim::OutfitStyle::JobDefault, appearance, false, Some(layers), model);
+        self.dynamic_icons.insert(key, image.clone());
         image
     }
 
@@ -292,6 +331,8 @@ impl UiTextures {
             outfit_style,
             appearance_id,
             epic_beard,
+            None,
+            None,
         );
         if self.citizen_portraits.len() >= MAX_PORTRAIT_TEXTURES
             && let Some(evicted) = self.portrait_order.pop_front()

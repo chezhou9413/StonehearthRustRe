@@ -80,11 +80,11 @@ pub struct LampSpec {
     pub is_firepit: bool,
 }
 
-//普通配件保留各段方盒，植株直接按朝向取栽下后的碰撞范围。
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum FixtureRegions {
-    Boxes(Vec<(IVec3, IVec3)>),
-    Plant(Box<[(IVec3, IVec3); 4]>),
+//普通配件保留原始小数边界，植株直接按朝向取栽下后的碰撞范围。
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub(crate) enum FixtureRegions {
+    Boxes(Vec<(Vec3, Vec3)>),
+    Plant(Box<[(Vec3, Vec3); 4]>),
 }
 
 //可放置家具与建筑配件属性。
@@ -94,6 +94,8 @@ pub struct FurnitureSpec {
     pub mount_offset: Vec3,
     pub mounted_qb: Option<String>,
     pub model_origin: Vec3,
+    //没有骨架的偏心模型直接使用实体定义的挂点。
+    pub static_pivot: bool,
     pub model_yaw: f32,
     pub placeable_on_ground: bool,
     pub placeable_on_walls: bool,
@@ -123,8 +125,8 @@ pub struct FurnitureSpec {
     pub collision_min: IVec3,
     pub collision_max: IVec3,
     //摆放检查保留各段碰撞盒及模型的体素旋转中心。
-    pub(super) regions: FixtureRegions,
-    pub(super) region_origin: Vec3,
+    pub(crate) regions: FixtureRegions,
+    pub(crate) region_origin: Vec3,
     pub workshop: Option<WorkshopSpec>,
     pub portal_cut: Option<(IVec2, IVec2)>,
 }
@@ -936,30 +938,26 @@ fn parse_furniture_spec(
         && root_doc.pointer("/components/region_collision_shape").is_some();
     let raw_regions = root_doc.pointer("/components/region_collision_shape/region")
         .or_else(|| ghost_doc.and_then(|g| g.pointer("/components/region_collision_shape/region")));
-    let mut regions = collision_regions(raw_regions);
-    if regions.is_empty() { regions.push((IVec3::ZERO, IVec3::ONE)); }
-    let (collision_min, collision_max) = region_bounds(&regions).unwrap();
-    let footprint = IVec3::new(
-        (collision_max.x - collision_min.x).max(1),
-        (collision_max.y - collision_min.y).max(1),
-        (collision_max.z - collision_min.z).max(1),
-    );
-    let workshop = WorkshopSpec::read(root_doc, (collision_min, collision_max));
     let portal_cut = root_doc.pointer("/components/stonehearth:portal/cutter").and_then(portal_cut_bounds);
-    let (min, max) = if let Some((lo, hi)) = portal_cut {
-        let bounds = (lo.extend(0), hi.extend(1));
-        regions = vec![bounds];
-        bounds
-    } else { (collision_min, collision_max) };
+    let mut regions = if let Some((lo, hi)) = portal_cut {
+        vec![(lo.extend(0).as_vec3(), hi.extend(1).as_vec3())]
+    } else { region_boxes(raw_regions).collect() };
+    if regions.is_empty() { regions.push((Vec3::ZERO, Vec3::ONE)); }
+    let (min, max) = regions.iter().copied().reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b))).unwrap();
+    let (collision_min, collision_max) = grid_box((min, max));
+    let footprint = (max - min).ceil().as_ivec3();
+    let workshop = WorkshopSpec::read(root_doc, (collision_min, collision_max));
     let region_origin = extract_vec3(root_doc.pointer("/components/mob/region_origin"))
         .or_else(|| ghost_doc.and_then(|g| extract_vec3(g.pointer("/components/mob/region_origin"))))
-        .unwrap_or_else(|| ((min + max).as_vec3() * 0.5).with_y(0.0));
+        .unwrap_or_else(|| ((min + max) * 0.5).with_y(0.0));
 
     Some(FurnitureSpec {
         placed_qb: qb,
         mount_offset: extract_vec3(root_doc.pointer("/components/stonehearth:mount/mount_offset")).unwrap_or(Vec3::ZERO),
         mounted_qb: None,
         model_origin,
+        static_pivot: model_origin != Vec3::ZERO && !is_portal
+            && root_doc.pointer("/components/render_info/animation_table").is_none(),
         //模型正面相对摆放方向的偏角，不影响碰撞格和蓝图挂点。
         model_yaw: root_doc.pointer("/components/mob/model_yaw_degrees")
             .and_then(Value::as_f64).unwrap_or(0.0).to_radians() as f32,
@@ -1151,15 +1149,23 @@ fn region_bounds(regions: &[(IVec3, IVec3)]) -> Option<(IVec3, IVec3)> {
     regions.iter().copied().reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b)))
 }
 
-//以格心划分半开区间，保留箱柜等物品的半格边界和独立方盒。
+//先保留原始的半开区间，薄地毯和挂毯在任一方向都不能退化成空盒。
+pub(crate) fn region_boxes(v: Option<&Value>) -> impl Iterator<Item = (Vec3, Vec3)> + '_ {
+    v.and_then(Value::as_array).into_iter().flatten().filter_map(|b| {
+        let (lo, hi) = (extract_vec3(b.get("min"))?, extract_vec3(b.get("max"))?);
+        lo.cmplt(hi).all().then_some((lo, hi))
+    })
+}
+
+//寻路按格心采样。比一格薄且未覆盖格心的部分归到其实际所在格。
+pub(super) fn grid_box((lo, hi): (Vec3, Vec3)) -> (IVec3, IVec3) {
+    let a = (lo + 0.5).floor();
+    let b = (hi + 0.5).floor();
+    let min = Vec3::select(a.cmplt(b), a, ((lo + hi) * 0.5).floor()).as_ivec3();
+    (min, b.as_ivec3().max(min + IVec3::ONE))
+}
+
+//工位和捕猎区域直接使用整数格。
 pub(super) fn collision_regions(v: Option<&Value>) -> Vec<(IVec3, IVec3)> {
-    let mut regions = Vec::new();
-    if let Some(boxes) = v.and_then(Value::as_array) {
-        for b in boxes {
-            let point = |key| extract_vec3(b.get(key)).map(|v| (v + Vec3::splat(0.5)).floor().as_ivec3());
-            let (Some(lo), Some(hi)) = (point("min"), point("max")) else { continue };
-            if lo.cmplt(hi).all() { regions.push((lo, hi)); }
-        }
-    }
-    regions
+    region_boxes(v).map(grid_box).collect()
 }

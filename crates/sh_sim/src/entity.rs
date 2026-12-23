@@ -995,6 +995,9 @@ pub struct Citizen {
     //按职业保存不足一次经验奖励的值勤步数。
     pub protection_ticks: Vec<u32>,
     pub job_levels_history: Vec<u8>,
+    //只保留离岗职业尚未用于升级的经验。
+    #[serde(default)]
+    pub job_xp_history: std::collections::BTreeMap<usize, f32>,
     //外来居民保留加入事件允许的职业位，其余居民沿用本族规则。
     pub allowed_jobs: Option<Vec<JobId>>,
     pub work_orders: WorkOrderFlags,

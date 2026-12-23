@@ -2,7 +2,7 @@ use sh_assets::i18n as lang;
 use crate::audio::SfxKind;
 use crate::ui::{ToolMode, UiActions, UiState};
 use crate::ui_assets::UiTextures;
-use crate::ui_game_skin::{WindowPosition, game_window, hover_sound, selection_frame, skin_button};
+use crate::ui_game_skin::{WindowPosition, game_window, hover_sound, selection_frame, tools::{self, ToolIcon}};
 use crate::ui_hud::{item, skin};
 use egui::{Align2, Color32, Context, Rect, Sense, Ui, Vec2, pos2, vec2};
 use sh_assets::{AssetDatabase, catalog::CatalogEntry, i18n::t_or};
@@ -233,17 +233,17 @@ pub fn draw_furniture_catalog_window(
                 };
                 //固定输入框标识和编辑状态，允许输入法持续组词及在文本中移动光标。
                 let search_id = placement_search_id();
-                let edit = ui.add_sized(
-                    vec2(edit_w, 30.0),
-                    egui::TextEdit::singleline(&mut state.furniture_search)
-                        .id(search_id)
-                        .desired_width(edit_w)
-                        .hint_text(hint),
-                ).on_hover_text(lang::tr("ui.build.ctrl_f_search"));
+                let (field, _) = ui.allocate_exact_size(vec2(edit_w, 30.0), Sense::hover());
+                let (edit, lens) = tools::search_field(ui, tex, field, search_id,
+                    egui::TextEdit::singleline(&mut state.furniture_search), &hint);
+                lens.on_hover_text(lang::tr("ui.build.ctrl_f_search"));
+                let edit = edit.on_hover_text(lang::tr("ui.build.ctrl_f_search"));
                 if edit.has_focus() && !edit.contains_pointer() && ui.input(|i| i.pointer.any_pressed()) {
                     edit.surrender_focus();
                 }
-                let clear = ui.add_sized(vec2(clear_w, 30.0), egui::Button::new("×")).on_hover_text(lang::tr("ui.build.empty_search_workspace_filter")).clicked();
+                let can_clear = !state.furniture_search.is_empty() || matches!(catalog_filter, CatalogFilter::Workbench(_));
+                let clear = ToolIcon::Clear.button(ui, tex, vec2(clear_w, 30.0), false, can_clear,
+                    lang::tr("ui.build.empty_search_workspace_filter")).clicked();
                 if clear {
                     state.furniture_search.clear();
                     egui::TextEdit::store_state(ui.ctx(), search_id, Default::default());
@@ -262,7 +262,7 @@ pub fn draw_furniture_catalog_window(
                     let gap = ui.spacing().item_spacing.x;
                     let btn_width = ((ui.available_width() - gap) * 0.5).floor().max(1.0);
                     let size = vec2(btn_width, 32.0);
-                    let stock_btn = skin_button(ui, tex, assets, lang::tr("ui.build.inventory"), size, catalog_filter != CatalogFilter::Craftable)
+                    let stock_btn = ToolIcon::Stock.labeled(ui, tex, lang::tr("ui.build.inventory"), catalog_filter != CatalogFilter::Craftable, size)
                         .on_hover_text(lang::tr("ui.build.displays_currently_available_inventory_items"));
                     hover_sound(&stock_btn, actions);
                     stock_rect = Some(stock_btn.rect);
@@ -271,7 +271,7 @@ pub fn draw_furniture_catalog_window(
                         ui.ctx().data_mut(|data| data.insert_temp(filter_id, catalog_filter));
                         actions.small_click = true;
                     }
-                    let craft_btn = skin_button(ui, tex, assets, lang::tr("ui.build.craftable"), size, catalog_filter == CatalogFilter::Craftable)
+                    let craft_btn = ToolIcon::Build.labeled(ui, tex, lang::tr("ui.build.craftable"), catalog_filter == CatalogFilter::Craftable, size)
                         .on_hover_text(lang::tr("ui.build.browse_available_formulas_stock_click"));
                     hover_sound(&craft_btn, actions);
                     if craft_btn.clicked() && catalog_filter != CatalogFilter::Craftable {
@@ -283,7 +283,7 @@ pub fn draw_furniture_catalog_window(
             }
             let query = state.furniture_search.trim().to_lowercase();
             if assets.vanilla.constants.heatmaps.is_some() && !teach {
-                fences::draw(ui, world, &stock, state, tool, actions, settings);
+                fences::draw(ui, tex, world, &stock, state, tool, actions, settings);
             }
             let groups = categories(world, assets, owner, &stock, &query, god, catalog_filter, teach);
             let has_bench = groups.iter().flat_map(|(_, _, list)| list)

@@ -467,7 +467,7 @@ pub fn draw_settlement_screen(
                     ui.label(
                         RichText::new(lang::trf("ui.settlement.hearthlings_flatness", &[format_args!("{}", embark.kingdom_name(&assets.vanilla)),
                                 format_args!("{}", assets.resources.biome_label(embark.biome)),
-                                format_args!("{}", embark.colony_scale),
+                                format_args!("{}", embark.roster.len()),
                                 format_args!("{}", r.flat_score)]))
                         .size(stage.px(16.5))
                         .color(Color32::from_rgb(64, 48, 22)),

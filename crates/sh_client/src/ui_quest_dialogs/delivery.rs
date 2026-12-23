@@ -147,7 +147,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
         let heading = Rect::from_min_size(win.min + vec2(14.0, 8.0), vec2(575.0, 46.0));
         let close = Rect::from_min_size(win.right_top() + vec2(-42.0, 13.0), Vec2::splat(26.0));
         paint_quest_title(ui.painter(), ctx, tex, assets, heading, close.left(), &lang::resolve_text(&quest.title), 26.0);
-        if sh_close_button(ui, ctx, tex, assets, close) {
+        if sh_close_button(ui, tex, close) {
             state.active_quest_id = None;
             actions.extra_sfx.push(SfxKind::BulletinPageUp);
             return;

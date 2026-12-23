@@ -253,9 +253,9 @@ impl HostNetworkServer {
                             }
                         }
                     }
-                    ClientPacket::Command(_, sh_sim::PlayerCommand::PlaceGuestCamp { cell, loadout_key, members, turns }) => {
+                    ClientPacket::Command(_, sh_sim::PlayerCommand::PlaceGuestCamp { cell, loadout_key, members, supplies, turns }) => {
                         if let Some(peer) = self.peers.get(&player_id)
-                            && let Err(reason) = world.place_guest_camp(player_id, glam::IVec3::from_array(cell), &loadout_key, members, turns)
+                            && let Err(reason) = world.place_guest_camp(player_id, glam::IVec3::from_array(cell), &loadout_key, members, supplies, turns)
                             && peer.tx_out.send(ServerPacket::CampDeclined(reason.into())).is_err()
                         {
                             log::warn!("{}", lang::trf("net.server.could_initialise_bonobo_sending_reason", &[format_args!("{player_id}")]));
@@ -559,6 +559,7 @@ pub fn build_full_snapshot(world: &GameWorld) -> WorldSnapshotPacket {
         }).collect(),
         hostiles: world.hostiles.clone(),
         projectiles: world.projectiles.clone(),
+        fireballs: world.fireballs.clone(),
         enemy_camps: world.enemy_camps.clone(),
         campaigns: world.campaigns.clone(),
         wild_critters: world.wild_critters.clone(),

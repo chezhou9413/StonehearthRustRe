@@ -21,6 +21,7 @@ pub(super) enum PointerOwner {
 pub(super) struct PointerGesture {
     buttons: HashSet<MouseButton>,
     owner: PointerOwner,
+    right_click_origin: Option<Vec2>,
     right_attack: Option<SelectedTarget>,
 }
 
@@ -177,22 +178,27 @@ impl RunningState {
         }
     }
 
-    //右键越过阈值后旋转，按住平移键或中键时移动视野。
-    pub(super) fn camera_mouse_motion(&mut self, dx: f32, dy: f32) {
-        if self.walk.is_some() {
-            self.walk_mouse(dx, dy);
-            return;
-        }
-        if !self.world_input_enabled() || self.popup_open() || self.last_cursor.is_none() {
-            return;
-        }
-        if self.right_dragging {
-            self.right_drag_dist += dx.hypot(dy);
-            if self.right_drag_dist >= self.drag_threshold() {
-                self.camera.rotate_mouse(dx, dy);
+    //远控设备可能上报绝对坐标，地图只按同一窗口内相邻光标位置的差值拖动。
+    pub(super) fn drag_camera(&mut self, previous: Vec2, current: Vec2) {
+        if self.right_dragging || self.middle_dragging {
+            if self.walk.is_some() || !self.world_input_enabled() || self.popup_open() {
+                return;
             }
-        } else if self.middle_dragging || (held(&self.keys_down, Hold::Drag) && self.pointer_in_world()) {
-            self.camera.pan_mouse(dx, dy);
+        } else if !held(&self.keys_down, Hold::Drag) || !self.pointer_in_world() {
+            return;
+        }
+        let delta = (current - previous) / self.window.scale_factor() as f32;
+        if self.right_dragging {
+            //按下点附近的抖动不累计，开始旋转后即使拖回原点也不再触发右键指令。
+            if let Some(origin) = self.pointer_gesture.right_click_origin {
+                if current.distance(origin) < self.drag_threshold() {
+                    return;
+                }
+                self.pointer_gesture.right_click_origin = None;
+            }
+            self.camera.rotate_mouse(delta.x, delta.y);
+        } else {
+            self.camera.pan_mouse(delta.x, delta.y);
         }
     }
 
@@ -246,11 +252,11 @@ impl RunningState {
                     self.cursor_ray().and_then(|(origin, dir)| self.aim_attack(assets, origin, dir))
                 } else { None };
                 self.right_dragging = true;
-                self.right_drag_dist = 0.0;
+                self.pointer_gesture.right_click_origin = self.cursor_pixels();
             }
             (MouseButton::Right, ElementState::Released) => {
                 let was_down = std::mem::take(&mut self.right_dragging);
-                let click = self.right_drag_dist < self.drag_threshold();
+                let click = self.pointer_gesture.right_click_origin.take().is_some();
                 if !was_down || !in_world || !click {
                     return;
                 }

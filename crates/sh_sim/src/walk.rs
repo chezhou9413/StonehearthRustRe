@@ -106,10 +106,14 @@ impl GameWorld {
         })
     }
 
-    //客机短暂断流时继续按现实时间收尾，不能让居民永久停工。
+    //客机短暂断流时按现实时间收尾，停止喷火并释放互动居民。
     pub fn advance_remote_reactions(&mut self, dt: f32) {
         for (&id, pose) in &mut self.walkers {
             if id == self.viewer { continue; }
+            if let Some(m) = &mut pose.mount && m.breath_pitch.is_some() {
+                m.breath_age += dt;
+                if m.breath_age >= 0.5 { m.breath_pitch = None; }
+            }
             if let Some(r) = &mut pose.reaction {
                 r.age += dt;
                 if r.age >= RESPONSE_SECS { pose.reaction = None; }

@@ -72,27 +72,18 @@ pub(super) fn tabs(layout: &Layout, ctx: &Context, tex: &mut UiTextures, assets:
         (0, ICON_DOOR, lang::tr("ui.build_designer.doors")), (1, ICON_WINDOW, lang::tr("ui.build_designer.windows")),
     ];
     layout.area(ctx, "building3_drawer_tabs", layout.tabs(), 4.0, |ui| {
-        let start = ui.min_rect().min;
-        for (i, (tab, image, label)) in icons.into_iter().enumerate() {
-            let selected = state.custom_build.drawers.contains(&BuildDrawer::Fixtures(tab));
-            let rect = Rect::from_min_size(start + vec2(i as f32 * 66.0, 0.0), Vec2::splat(66.0));
-            let response = ui.interact(rect, ui.id().with(("fixture_tab", tab)), Sense::click());
-            let hover;
-            let path = if response.hovered() {
-                hover = format!("{}_hover.png", image.trim_end_matches(".png"));
-                &hover
-            } else { image };
-            skin::picture(ui, tex, assets, path, Rect::from_center_size(rect.center(), Vec2::splat(55.0)));
-            if selected {
-                skin::picture(ui, tex, assets, "stonehearth/ui/root/css/images/input/paper/select.png", rect);
-            }
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label);
-            if layout.triggered(response, BuildKey::Fixtures(tab)) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (tab, image, label) in icons {
                 let drawer = BuildDrawer::Fixtures(tab);
-                state.custom_build.toggle_drawer(drawer, tool);
-                actions.sfx.push(drawer.sound());
+                let selected = state.custom_build.drawers.contains(&drawer);
+                let response = paper_icon_btn(ui, tex, assets, image, Vec2::splat(66.0), selected, true, label);
+                if layout.triggered(response, BuildKey::Fixtures(tab)) {
+                    state.custom_build.toggle_drawer(drawer, tool);
+                    actions.sfx.push(drawer.sound());
+                }
             }
-        }
+        });
     });
 }
 
@@ -243,7 +234,7 @@ pub(super) fn fixtures(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets:
                         _ => lang::tr("ui.build_designer.reset_search_inventory_only"),
                     };
                     let btn_w = if !q.is_empty() && stock_only { 148.0 } else { 96.0 };
-                    if paper_btn(ui, label, false, vec2(width.min(btn_w), SEARCH_HEIGHT))
+                    if ToolIcon::Clear.labeled(ui, tex, label, false, vec2(width.min(btn_w), SEARCH_HEIGHT))
                         .on_hover_text(lang::tr("ui.build_designer.reset_current_page_search_inventory"))
                         .clicked()
                     {
@@ -268,7 +259,7 @@ pub(super) fn fixtures(ui: &mut Ui, ctx: &Context, tex: &mut UiTextures, assets:
                 if header_height > 0.0 {
                     let y = view.top().clamp(top, group_end - header_height);
                     let header = Rect::from_min_size(origin + vec2(0.0, y), vec2(width, header_height - ROW_GAP));
-                    if let Some(change) = sections::header(ui, header, tab_idx, group_idx, label, items.len(),
+                    if let Some(change) = sections::header(ui, tex, header, tab_idx, group_idx, label, items.len(),
                         n, groups.len(), collapsed, q.is_empty(), scrolled)
                     {
                         //折叠时标题留在当前高度，前后翻组时把目标标题移到列表顶部。

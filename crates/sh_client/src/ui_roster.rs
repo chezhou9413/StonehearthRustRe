@@ -1,5 +1,6 @@
 use sh_assets::i18n as lang;
 mod loadout;
+pub(crate) mod preparation;
 mod veterans;
 pub use loadout::draw_loadout_screen;
 
@@ -70,14 +71,18 @@ pub fn draw_roster_screen(
                 }
             });
 
-            //新人和远征队员共用同一套卡片位置，远征队占用末尾的名额。
+            //右下空位显示队伍规模和翻页键，只为当前页生成肖像。
+            let selected = &mut ui_state.selected_roster_idx;
+            let controls = stage.rect(596.0, 655.0, 476.0, 197.0);
+            roster_controls(ui, tex, assets, controls, embark, guest, selected, actions);
             let veterans = embark.reembark_crew.as_ref().map_or(&[][..], |crew| crew.citizens.as_slice());
             let newcomers = embark.roster.len().saturating_sub(veterans.len());
             ui_state.selected_roster_idx = ui_state.selected_roster_idx.min(newcomers.saturating_sub(1));
             let mut reroll_target: Option<usize> = None;
-            for idx in 0..embark.roster.len() {
-                let col = (idx % 2) as f32;
-                let row = (idx / 2) as f32;
+            let first = ui_state.selected_roster_idx / PAGE_SIZE * PAGE_SIZE;
+            for idx in first..(first + PAGE_SIZE).min(embark.roster.len()) {
+                let col = ((idx - first) % 2) as f32;
+                let row = ((idx - first) / 2) as f32;
                 let cx = 76.0 + col * 520.0;
                 let cy = 153.0 + row * 251.0;
                 let card_rect = stage.rect(cx, cy, 476.0, 197.0);
@@ -156,6 +161,10 @@ pub fn draw_roster_screen(
                 }
                 let name_rect = stage.rect(1359.0,135.0,417.0,42.0);
                 edit_name(ui, name_rect, ("detail_name",sel_idx), m, 24.0*s);
+                if preparation::button(ui, tex, assets, stage.rect(1180.0, 960.0, 354.0, 65.0), "prepare_carefully.person") {
+                    ui_state.preparation = Some(preparation::Editor::Member { index: sel_idx, draft: m.clone(), search: String::new() });
+                    actions.small_click = true;
+                }
                 if option_lock(ui,ctx,tex,assets,stage.rect(1782.0,143.0,24.0,31.0),&mut m.option_locks.name,m.locked,lang::tr("ui.roster.name")) {
                     actions.small_click = true;
                 }
@@ -331,18 +340,10 @@ pub fn draw_roster_screen(
                     }
                 }
 
-                //底部精简拓展栏：初始人口规模、种族、派系/衣甲装束与当前属性预览（y=362..444 <= 454）。
+                //当前居民的种族、装束及属性预览。
                 let extra_box = stage.rect(1352.0, 362.0, 468.0, 82.0);
                 sh_clipped_child(ui, extra_box, |ui| {
                     ui.horizontal(|ui| {
-                        let scales = [5usize, 20, 50];
-                        let cur_idx = scales.iter().position(|&v| v == embark.colony_scale).unwrap_or(0);
-                        if guest {
-                            ui.label(lang::trf("ui.roster.party", &[format_args!("{}", embark.colony_scale)]));
-                        } else if ui.small_button(lang::trf("ui.roster.size", &[format_args!("{}", embark.colony_scale)])).clicked() {
-                            embark.colony_scale = scales[(cur_idx + 1) % scales.len()];
-                            actions.small_click = true;
-                        }
                         ui.add_enabled_ui(!m.locked, |ui| {
                             if ui.small_button(lang::trf("ui.roster.race", &[format_args!("{}", m.race.label(&assets.vanilla))])).clicked() {
                                 let race = assets.vanilla.races.choices().find(|r| r.index() > m.race.index())
@@ -461,8 +462,56 @@ pub fn draw_roster_screen(
                 actions.extra_sfx.push(crate::audio::SfxKind::UiEmbark);
             }
         });
+    preparation::draw(ctx, tex, assets, ui_state, embark, actions);
 }
 
+const PAGE_SIZE: usize = 5;
+
+//切换规模不动保留的成员，翻页后选中该页首名开拓者。
+#[allow(clippy::too_many_arguments)]
+fn roster_controls(ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rect,
+    embark: &mut EmbarkConfig, guest: bool, selected: &mut usize, actions: &mut UiActions) {
+    use crate::ui_game_skin::skin_button;
+    crate::ui_shell_kit::paint_gui_well(ui.painter(), ui.ctx(), tex, assets, rect);
+    sh_clipped_child(ui, rect.shrink2(egui::vec2(18.0, 12.0)), |ui| {
+        ui.vertical_centered(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+            let count = embark.roster.len();
+            ui.label(RichText::new(lang::trf("ui.roster.party", &[format_args!("{count}")]))
+                .size(23.0).strong().color(Color32::from_rgb(255, 220, 136)));
+            if !guest {
+                ui.horizontal(|ui| {
+                    for size in EmbarkConfig::SIZES {
+                        let label = lang::trf("ui.settings.hearthlings", &[format_args!("{size}")]);
+                        if skin_button(ui, tex, assets, &label, Vec2::new(140.0, 52.0), count == size).clicked() && count != size {
+                            embark.set_colony_scale(size, Some(&assets.vanilla));
+                            *selected = (*selected).min(size - 1);
+                            actions.small_click = true;
+                        }
+                    }
+                });
+            }
+            let pages = embark.roster.len().div_ceil(PAGE_SIZE);
+            if pages > 1 {
+                let page = *selected / PAGE_SIZE;
+                ui.horizontal(|ui| {
+                    let button = Vec2::new(140.0, 48.0);
+                    if ui.add_enabled_ui(page > 0, |ui| skin_button(ui, tex, assets, lang::tr("ui.roster.previous_page"), button, false)).inner.clicked() {
+                        *selected = (page - 1) * PAGE_SIZE;
+                        actions.small_click = true;
+                    }
+                    ui.add_sized([140.0, 48.0], egui::Label::new(RichText::new(format!("{} / {pages}", page + 1)).size(20.0)));
+                    if ui.add_enabled_ui(page + 1 < pages, |ui| skin_button(ui, tex, assets, lang::tr("ui.roster.next_page"), button, false)).inner.clicked() {
+                        *selected = (page + 1) * PAGE_SIZE;
+                        actions.small_click = true;
+                    }
+                });
+            }
+        });
+    });
+}
+
+//单张居民名片按全队索引保存名字和重掷状态。
 #[allow(clippy::too_many_arguments)]
 fn draw_roster_entry_card(
     ui: &mut egui::Ui,

@@ -26,6 +26,7 @@ pub struct Rules {
     pub morning: [f32; 2],
     pub first: [f32; 2],
     pub interval: f32,
+    pub game_mode_tuning: bool,
     pub threshold: [u32; 2],
     pub resources: Vec<ResourceId>,
     pub fraction: [f64; 2],
@@ -67,7 +68,9 @@ impl Rules {
             .filter(|t| *t > 0.0).ok_or_else(|| invalid(key));
         let morning = crypt::clock(&read("wait_for_8_am_encounter")?)?;
         let first = hours(&read("wait_to_start_resource_check")?["wait_info"]["duration"])?;
-        let interval = time(&read("resource_check_encounter")?["generator_info"]["delay"], "resource_check_encounter")?;
+        let generator = &read("resource_check_encounter")?["generator_info"];
+        let interval = time(&generator["delay"], "resource_check_encounter")?;
+        let game_mode_tuning = generator["game_mode_tuning"] == true;
         let check = &read("log_check")?["item_threshold_info"];
         if check["check"] != "greater_than" { return Err(invalid("log_check.check")); }
         let threshold = range(&check["threshold"], "log_check.threshold")?;
@@ -97,7 +100,7 @@ impl Rules {
         let mission = read("ent_wrath")?;
         let wrath = party(reader, gm, orcs, profiles, "ent_wrath", 1, &mission)?;
         let departure = Departure::load(&read, mission["out_edge"].as_str().ok_or_else(|| invalid("ent_wrath"))?)?;
-        Ok(Self { morning, first, interval, threshold, resources, fraction: src.tribute_fraction,
+        Ok(Self { morning, first, interval, game_mode_tuning, threshold, resources, fraction: src.tribute_fraction,
             variation: src.gold_variation, revenge, letters, gift_choice, gift_timeout, gift, wait, wrath, departure })
     }
 }

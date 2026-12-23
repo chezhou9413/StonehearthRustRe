@@ -132,7 +132,7 @@ impl GameWorld {
         blocked: &[[i32; 2]]) -> Option<(u32, usize)> {
         let town = self.players.iter().find(|p| p.player_id == owner)?;
         let home = Vec3::from_array(town.camp_center);
-        let worth = town.net_worth;
+        let worth = self.town(owner).scores.net_worth();
         let region = self.topology.region_of(origin);
         let mut squad = Vec::new();
         let mut members = Vec::new();
@@ -161,6 +161,9 @@ impl GameWorld {
         let start = self.hostiles.len();
         let wave = self.spawn_town_squad(Some(owner), center, &squad, squad.len());
         let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns_raids.field_team_needs_monster_template");
+        //军力成长的成员只计算一次本城军力，其余怪物沿用出场时的城镇净值。
+        let military = groups.iter().any(|g| data.monsters_gm.monsters[&g.template].military.is_some())
+            .then(|| self.town_military_strength(owner));
         for (h, (pos, group)) in self.hostiles.iter_mut().skip(start).zip(members) {
             let key = &group.template;
             h.guard = group.leash.map(|leash| crate::combat::Guard { leash, leave: None });
@@ -169,7 +172,8 @@ impl GameWorld {
             h.pos = pos;
             h.spawn_pos = pos;
             h.yaw = (home.x - pos[0]).atan2(home.z - pos[2]);
-            h.assign_template(unit, worth, self.game_mode, data);
+            let score = if unit.military.is_some() { military.unwrap() } else { worth };
+            h.assign_template(unit, score, self.game_mode, data);
         }
         Some((wave, squad.len()))
     }

@@ -293,7 +293,7 @@ pub(super) fn draw(
                 ui.interact(tip_rect, ui.id().with("heading_tip"), Sense::hover()).on_hover_text(heading);
             }
             let close = Rect::from_min_size(frame.right_top() + vec2(-38.0, 12.0), Vec2::splat(24.0));
-            if sh_close_button(ui, ctx, tex, assets, close) && !just_switched {
+            if sh_close_button(ui, tex, close) && !just_switched {
                 state.active_bulletin_id = None;
                 state.story_reveal = None;
                 state.pending_visit_dialog = None;

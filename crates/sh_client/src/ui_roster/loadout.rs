@@ -3,6 +3,7 @@ use egui::{Align2, Color32, Context, CursorIcon, Pos2, Rect, RichText, Sense, Ui
 use sh_assets::vanilla::LoadoutPackDef;
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::EmbarkConfig;
+use super::preparation;
 
 use crate::audio::SfxKind;
 use crate::ui::{UiActions, UiState};
@@ -111,7 +112,9 @@ fn details(ui: &mut Ui, stage: &Stage1080, tex: &mut UiTextures, assets: &AssetD
     });
     ui.push_id(&pack.key, |ui| {
         let area = stage.rect(1200.0, 620.0, 610.0, 232.0);
-        if pack.items.len() <= 12 {
+        if let Some(supplies) = &embark.supplies {
+            preparation::supplies::summary(ui, tex, assets, area, supplies);
+        } else if pack.items.len() <= 12 {
             contents(ui, tex, assets, pack, area, 6, true);
         } else {
             sh_scrolling_child(ui, area, |ui| {
@@ -151,6 +154,11 @@ pub fn draw_loadout_screen(ctx: &Context, tex: &mut UiTextures, assets: &AssetDa
         });
         let selected = packs.iter().find(|p| p.key == embark.loadout_key).unwrap();
         details(ui, &stage, tex, assets, embark, selected);
+        if preparation::button(ui, tex, assets, stage.rect(1220.0, 960.0, 410.0, 66.0), "prepare_carefully.goods") {
+            let draft = embark.supplies.clone().unwrap_or_else(|| sh_sim::embark::Supplies::from_pack(selected, &assets.resources));
+            state.preparation = Some(preparation::Editor::Supplies { draft, search: String::new() });
+            actions.small_click = true;
+        }
         if let Some(coins) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/shell/loadout_screen/images/coins.png") {
             let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
             ui.painter().image(coins.id(), stage.rect(10.0, 803.0, 281.0, 228.0), uv, Color32::WHITE);
@@ -166,4 +174,5 @@ pub fn draw_loadout_screen(ctx: &Context, tex: &mut UiTextures, assets: &AssetDa
             actions.extra_sfx.push(SfxKind::UiEmbark);
         }
     });
+    preparation::draw(ctx, tex, assets, state, embark, actions);
 }

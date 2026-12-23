@@ -174,40 +174,23 @@ pub(super) fn draw_toolbar(
     skin::region(ui, left_rect, |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let (sr, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-            if let Some(ic) = tex.get_or_load_icon(ui.ctx(), assets, ICON_SEARCH) {
-                skin::icon(ui, &ic, sr, Color32::WHITE);
-            }
-            let search_w = (left_rect.width() - 252.0).clamp(140.0, 320.0);
-            if ui
-                .push_id("roster_search_input", |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut view.query)
-                            .hint_text(lang::tr("ui.jobs.retrieving_name_occupation_current_job"))
-                            .desired_width(search_w),
-                    )
-                })
-                .inner
-                .changed()
-            {
-                changed = true;
-            }
+            let search_w = (left_rect.width() - 186.0).clamp(140.0, 380.0);
+            let (field, _) = ui.allocate_exact_size(vec2(search_w, 30.0), Sense::hover());
+            let id = ui.id().with("roster_search_input");
+            let (edit, _) = tools::search_field(ui, tex, field, id, egui::TextEdit::singleline(&mut view.query),
+                lang::tr("ui.jobs.retrieving_name_occupation_current_job"));
+            changed = edit.changed();
             let has_filter = !view.query.is_empty() || view.idle_only;
-            let clear = ui
-                .add_enabled_ui(has_filter, |ui| {
-                    skin_button_variant(ui, tex, assets, lang::tr("ui.jobs.clear"), vec2(64.0, 30.0), SkinButtonStyle::Metal)
-                })
-                .inner
-                .on_hover_text(lang::tr("ui.jobs.empty_search_words_free_filters"))
-                .on_disabled_hover_text(lang::tr("ui.jobs.search_filter_currently_enabled"));
-            if clear.clicked() {
+            let tip = if has_filter { lang::tr("ui.jobs.empty_search_words_free_filters") }
+                else { lang::tr("ui.jobs.search_filter_currently_enabled") };
+            if ToolIcon::Clear.button(ui, tex, Vec2::splat(30.0), false, has_filter, tip).clicked() {
+                egui::TextEdit::store_state(ui.ctx(), id, Default::default());
                 view.query.clear();
                 view.idle_only = false;
                 changed = true;
                 actions.clicked_ui = true;
             }
-            let idle_style = if view.idle_only { SkinButtonStyle::Gold } else { SkinButtonStyle::Metal };
-            let idle_btn = skin_button_variant(ui, tex, assets, lang::tr("ui.jobs.just_watch_free_stand"), vec2(144.0, 30.0), idle_style)
+            let idle_btn = tools::text_button(ui, lang::tr("ui.jobs.just_watch_free_stand"), view.idle_only, vec2(144.0, 30.0))
                 .on_hover_text(lang::trf("ui.jobs.show_only_those_hearthlings_city", &[format_args!("{idle_count}")]));
             if idle_btn.clicked() {
                 view.idle_only = !view.idle_only;

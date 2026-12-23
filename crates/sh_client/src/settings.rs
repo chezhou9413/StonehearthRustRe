@@ -6,6 +6,7 @@ pub(crate) mod hotkeys;
 
 //零值只取消应用层限帧，交换链仍使用垂直同步。
 pub const FRAME_LIMITS: [u16; 8] = [30, 60, 90, 120, 144, 165, 240, 0];
+pub(crate) const UI_SCALE: std::ops::RangeInclusive<u16> = 60..=200;
 pub(crate) const SOLO_POPULATION: std::ops::RangeInclusive<usize> = 5..=1000;
 const DEFAULT_FRAME_LIMIT: u16 = 120;
 
@@ -258,7 +259,7 @@ impl GameSettings {
     }
     //缩放为 100% 时使用逻辑像素，窗口后端统一处理系统 DPI。
     pub fn hud_zoom(&self) -> f32 {
-        f32::from(self.hud_scale_percent.clamp(75, 150)) / 100.0
+        f32::from(self.hud_scale_percent) / 100.0
     }
 
     pub fn settings_path(project_root: &Path) -> PathBuf {
@@ -282,6 +283,7 @@ impl GameSettings {
                 return Self::default();
             }
         };
+        settings.hud_scale_percent = settings.hud_scale_percent.clamp(*UI_SCALE.start(), *UI_SCALE.end());
         if !FRAME_LIMITS.contains(&settings.frame_limit) {
             log::warn!("不支持的帧率上限 {}，使用 {DEFAULT_FRAME_LIMIT} FPS", settings.frame_limit);
             settings.frame_limit = DEFAULT_FRAME_LIMIT;

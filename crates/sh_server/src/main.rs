@@ -93,7 +93,7 @@ fn serve(root: PathBuf) -> Result<(), String> {
     let paths = AssetPaths::resolve(root, cli).map_err(|e| e.to_string())?;
     let assets = AssetDatabase::open(&paths, &language).map_err(|e| e.to_string())?;
 
-    let mut cfg = EmbarkConfig::new(seed, 7);
+    let mut cfg = EmbarkConfig::new(seed, EmbarkConfig::SIZES[0]);
     if let Some(id) = kingdom {
         let slot = assets.vanilla.ecology.kingdoms.iter().map(|k| &k.kingdom_uri)
             .chain(assets.vanilla.kingdoms.iter().map(|k| &k.id))

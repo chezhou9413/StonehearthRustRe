@@ -2,5 +2,6 @@
   "mod": "Dragon Rider",
   "isles": "Windroost Isles",
   "species": "Tideshear",
-  "about": "Ride Tideshear on any map or explore the sea arches and snowy ridges of the randomly generated Windroost Isles. After placing camp, press F6, call with Q on open ground, mount with E and change views with V."
+  "emberhorn": "Emberhorn",
+  "about": "Ride Tideshear or Emberhorn on any map. Explore the sea arches and snowy ridges of the Windroost Isles. Press F6 to walk, then Q for Tideshear or Shift+Q for Emberhorn. Mount Emberhorn with E, switch between flame breath and fireballs with R, and left-click to fire. Beware of damaging your own buildings."
 }

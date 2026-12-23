@@ -232,7 +232,7 @@ pub fn draw_immigration_report_dialog(
         paint_gui_title(ui.painter(), ctx, tex, assets, title,
             &t("stonehearth.ui.game.bulletin.immigration_report.title"), 17.0, 1.0);
         let close = Rect::from_min_size(origin + vec2(758.0, 12.0), Vec2::splat(26.0));
-        if sh_close_button(ui, ctx, tex, assets, close) {
+        if sh_close_button(ui, tex, close) {
             state.show_immigration_dialog = false;
             actions.extra_sfx.push(SfxKind::BulletinPageUp);
             return;

@@ -276,6 +276,7 @@ impl VulkanRenderer {
         self.scene.buildings.sync(world, &self.device, &self.queue, &mut self.building_cut, &self.mining_cut, mode, eye, self.edited_site);
     }
 
+    //提交场景和界面，加载画面下同时检查本次取景需要的地形是否就绪。
     #[allow(clippy::too_many_arguments)]
     pub fn render_frame(
         &mut self,
@@ -295,9 +296,10 @@ impl VulkanRenderer {
         overlays: &[OverlayBox],
         map_marks: &crate::map_marks::MapMarks,
         vision: &crate::terrain_vision::TerrainVision,
+        entering: bool,
         egui_output: egui::FullOutput,
         egui_ctx: &egui::Context,
-    ) -> Result<(), wgpu::SurfaceError> {
+    ) -> Result<bool, wgpu::SurfaceError> {
         let _timing = sh_assets::profile::subsystem("client.renderer.render_submission", concat!(module_path!(), "::render_frame"));
         let frame_tex = self.ui_surface().begin(&egui_output)?;
         let color_view = frame_tex
@@ -374,6 +376,7 @@ impl VulkanRenderer {
                 },
             );
         }
+        let ready = !entering || self.terrain.view_ready(world.terrain.map(), views);
         self.sync_cut_meshes(world, assets, views);
         let mut terrain_stats = self.terrain.stats();
         if let Some(start) = mesh_start { terrain_stats.mesh_ms = start.elapsed().as_secs_f32() * 1000.0; }
@@ -426,6 +429,19 @@ impl VulkanRenderer {
             add_light(light.offset, light.radius, light.color, None);
         }
         let flicker = 1.0 + (scene_time * 7.3).sin() * 0.055 + (scene_time * 13.1).cos() * 0.035;
+        //口焰和落点共用本帧的遮挡结果，旁观者按插值后的龙头位置绘制。
+        let mut flames = Vec::new();
+        for &id in world.walkers.keys() {
+            let Some(m) = motion.walker_mount(world, id) else { continue };
+            let Some(fire) = m.flame(world) else { continue };
+            if !view_frustum.intersects_sphere(fire.origin, fire.range + fire.radius) { continue; }
+            add_light(fire.origin, 5.0, [1.0, 0.31, 0.045, 1.55 * flicker], None);
+            add_light(fire.origin + fire.dir * (fire.length - 0.4).max(0.0), 7.5, [1.0, 0.19, 0.03, 1.9 * flicker], None);
+            flames.push((fire, m.ride_time));
+        }
+        for b in &world.fireballs {
+            add_light(b.pos, 6.0, [1.0, 0.23, 0.035, 2.1 * flicker], None);
+        }
         let is_dark = world.is_dark_for_lamps();
         for prop in &world.props {
             if prop.kind == PropKind::Firepit && prop.fire.is_lit() {
@@ -1115,8 +1131,8 @@ impl VulkanRenderer {
                 });
                 continue;
             }
-            if let Some(color) = color {
-                highlighted.push(models.resource_mesh(item.kind), model, color);
+            if let Some(color) = color && let Some(mesh) = models.loaded_resource_mesh(item.kind) {
+                highlighted.push(mesh, model, color);
             }
             push_res_instance(
                 item.kind,
@@ -1357,8 +1373,8 @@ impl VulkanRenderer {
                     }
                     creature_buckets.entry(qb).or_default().push(instance);
                 } else {
-                    if let Some(color) = prep.highlight {
-                        highlighted.push(models.resource_mesh(res_id), carry_mat, color);
+                    if let Some(color) = prep.highlight && let Some(mesh) = models.loaded_resource_mesh(res_id) {
+                        highlighted.push(mesh, carry_mat, color);
                     }
                     push_res_instance(res_id, instance);
                 }
@@ -1567,10 +1583,11 @@ impl VulkanRenderer {
         drop(hostile_time);
         active_resources.sort_unstable_by_key(|rid| rid.0);
         for rid in active_resources.iter() {
+            let Some(mesh) = models.loaded_resource_mesh(*rid) else { continue };
             push_bucket(
                 &mut self.instance_staging,
                 &res_buckets[rid.0 as usize],
-                models.resource_mesh(*rid),
+                mesh,
                 &mut main_draws,
                 &mut shadow_draws,
             );
@@ -1906,7 +1923,7 @@ impl VulkanRenderer {
         }
 
         //云层和透明粒子共用场景实例缓冲，保留各材质的网格及混合方式。
-        particles.collect_instances(&self.mining_cut, &self.scene.visible_lamps);
+        particles.collect_instances(&self.mining_cut, &self.scene.visible_lamps, &flames, world);
         if !water_draws.is_empty() {
             let residents = self.moving.citizens.iter()
                 .filter(|v| v.main && v.grabbed.is_none()
@@ -1952,7 +1969,7 @@ impl VulkanRenderer {
             for mesh in self.scene.buildings.planned(site.id) {
                 if designing { designed.push(mesh, Mat4::IDENTITY, tint); }
                 else { planned.push(mesh, Mat4::IDENTITY, tint); }
-                if let Some(color) = selection.color(target) { highlighted.push(mesh, Mat4::IDENTITY, color); }
+                if let Some(color) = selection.color(target) { highlighted.push_preview(mesh, Mat4::IDENTITY, color); }
             }
             for fx in site.fixtures.iter().filter(|f| !f.placed && self.mining_cut.entity_visible(f.cell)) {
                 let entry = assets.catalog.get(&fx.uri);
@@ -1963,7 +1980,7 @@ impl VulkanRenderer {
                     let fixture_tint = if fx.delivered_to_site() { [0.54, 0.96, 0.67, 0.46] } else { tint };
                     if designing { designed.push(mesh, mat, design_tint(&fx.uri)); }
                     else { planned.push(mesh, mat, fixture_tint); }
-                    if let Some(color) = selection.color(target) { highlighted.push(mesh, mat, color); }
+                    if let Some(color) = selection.color(target) { highlighted.push_preview(mesh, mat, color); }
                 }
             }
         }
@@ -2081,7 +2098,7 @@ impl VulkanRenderer {
         if sample_gpu && let Some(timer) = &self.gpu_timer { timer.end(&mut encoder); }
         self.ui_surface().present(egui_ctx, egui_output, encoder, frame_tex, &color_view, wgpu::LoadOp::Load);
         if sample_gpu && !self.diagnostics.failed() && let Some(timer) = &mut self.gpu_timer { timer.submitted(); }
-        Ok(())
+        Ok(ready)
     }
 }
 

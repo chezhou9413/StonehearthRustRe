@@ -212,8 +212,10 @@ impl ActivityOverlays {
         for item in scene.marked_items.iter().map(|&i| &world.dropped_items[i])
             .filter(|item| (item.clear_requested_by.is_some() || item.stored_slot.is_none()) && cut.entity_visible(item.cell))
         {
-            let height =
-                (models.resource_mesh(item.kind).model_height + 4.0) * world.resources.get(item.kind).iconic_scale;
+            let Some(mesh) = world.decay_stage(item.kind, item.food).and_then(|d| d.model.as_deref())
+                .and_then(|path| models.entity_mesh(path)).or_else(|| models.loaded_resource_mesh(item.kind))
+                else { continue };
+            let height = (mesh.model_height + 4.0) * world.resources.get(item.kind).iconic_scale;
             let layer = if item.clear_requested_by.is_some() { layer_for(4, item.clear_requested_by) }
                 else { layer_for(5, item.loot_requested_by) };
             add(item.pos + Vec3::Y * height, -10.0, layer, SelectedTarget::DroppedItem(item.id));

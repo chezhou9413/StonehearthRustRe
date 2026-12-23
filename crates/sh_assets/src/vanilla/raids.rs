@@ -34,13 +34,14 @@ pub struct RaidBand {
     pub earlier: Option<(u32, u32)>,
 }
 
-//等待时间由固定段和随机段组成。困难模式先分别乘倍率再四舍五入。
+//原版只对带随机段的时间分别取整，固定时间和未调速的等待保留原精度。
 pub(super) fn duration(value: &Value, modifier: f32) -> Result<[f32; 2]> {
     let invalid = || AssetError::InvalidEvent(lang::trf("assets.vanilla.waiting_time_attack_valid", &[format_args!("{value}")]));
     let raw = value.as_str().ok_or_else(invalid)?;
-    let (base, extra) = raw.split_once('+').unwrap_or((raw, "0h"));
-    let scaled = |part| parse_duration_hours(part).map(|h| (h * modifier).round()).ok_or_else(invalid);
-    Ok([scaled(base)?, scaled(extra)?])
+    let parse = |part| parse_duration_hours(part).ok_or_else(invalid);
+    let Some((base, extra)) = raw.split_once('+') else { return Ok([parse(raw)? * modifier, 0.0]); };
+    let hours = [parse(base)?, parse(extra)?];
+    Ok(if modifier == 1.0 { hours } else { hours.map(|h| (h * modifier).round()) })
 }
 
 //解析数值或闭区间，最高军力档只规定下限。
@@ -61,18 +62,18 @@ impl AmbientRaids {
         let defaults = &overrides["default"];
         let encounter = |name: &str| registry.load_merged_json(vfs, &format!("{ROOT}/{name}.json"));
         let wait = |name: &str| {
+            let node = encounter(name)?;
+            let info = &node["wait_info"];
             let adjusted = &defaults["wait_encounter_adjustment"][name]["delay"];
-            if adjusted.is_null() {
-                duration(&encounter(name)?["wait_info"]["duration"], 1.0)
-            } else {
-                duration(adjusted, 1.0)
-            }
+            duration(if info["game_mode_tuning"] == true && !adjusted.is_null() { adjusted } else { &info["duration"] }, 1.0)
         };
         let before_first = [wait("wait_for_day_two")?, wait("wait_to_start_raiding_parties")?];
         let generator = encounter("generate_random_raiding_party")?;
         let info = &generator["generator_info"];
         let modifier = defaults["generator_delay_modifier"].as_f64().unwrap_or(1.0) as f32;
-        let interval = duration(&info["delay"], modifier)?;
+        let delay = |generator: &Value| duration(&generator["delay"],
+            if generator["game_mode_tuning"] == true { modifier } else { 1.0 });
+        let interval = delay(info)?;
         let edges = info["spawn_edge"]["out_edges"].as_array()
             .ok_or_else(|| AssetError::InvalidEvent(lang::tr("assets.vanilla.environmental_attacks_have_difficulty_branch").into()))?;
         let mut bands = [RaidBand::default(); 9];
@@ -89,7 +90,7 @@ impl AmbientRaids {
             let earlier = tests["test_2"].pointer("/citizens_check_fallback/value").map(limits).transpose()?;
             bands[i] = RaidBand { weight, minimum, maximum, days, earlier };
         }
-        let daily = duration(&encounter("generate_daily_threat")?["generator_info"]["delay"], modifier)?;
+        let daily = delay(&encounter("generate_daily_threat")?["generator_info"])?;
         Ok(Self { before_first, interval, daily, generator_modifier: modifier, bands })
     }
 }

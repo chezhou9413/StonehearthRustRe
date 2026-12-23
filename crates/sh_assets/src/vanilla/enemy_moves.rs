@@ -105,8 +105,8 @@ pub struct EnemyMoves {
 
 impl EnemyMoves {
     //主手按个体选取，职业和附加装备的动作对同模板的所有主手生效。
-    pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, template: &str, doc: &Value, entity: Option<&str>) -> Result<Self> {
-        let rig = entity.map(|uri| AttackRig::load(vfs, registry, uri)).transpose()?;
+    pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, template: &str, doc: &Value, entity: Option<(&str, &Value)>) -> Result<Self> {
+        let rig = entity.map(|(uri, base)| AttackRig::load(vfs, registry, uri, base)).transpose()?;
         let equipment = &doc["equipment"];
         let mut out = Self::default();
         //职业和装备都可以授予动作，解析后只保留模拟所需的数据。

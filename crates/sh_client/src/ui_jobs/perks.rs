@@ -59,7 +59,7 @@ fn draw_perk_tile(
     });
 }
 
-//先展示现职，再列出曾任职业和离任时的等级。工人没有职业专长。
+//先展示现职，再列出曾任职业的等级和保留经验。工人没有职业专长。
 pub(crate) fn abilities(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     c: &Citizen,
@@ -83,6 +83,10 @@ pub(crate) fn abilities(
                 format!("{} ", t("stonehearth.ui.game.citizen_character_sheet.retired"))
             } else { String::new() };
             title.push_str(&format!("  ({prefix}{level}, {rank})"));
+            if retired && let Some(xp) = c.job_xp_history.get(&job.index()) {
+                title.push_str("  ");
+                title.push_str(&lang::trf("ui.jobs.saved_xp", &[format_args!("{xp:.1}")]));
+            }
         }
         if shown { ui.separator(); }
         shown = true;

@@ -60,14 +60,14 @@ impl GameWorld {
     //普通等待按时长计算，指定时刻从当前游戏时钟起算。
     fn wild_due(&mut self, [base, extra]: [f32; 2], clock: bool) -> f32 {
         let hours = if clock { (base - self.calendar.hour).rem_euclid(24.0) } else { base };
-        self.sim_time + (hours + self.next_rand_f32() * extra) * SIM_SECONDS_PER_HOUR
+        self.sim_time + self.encounter_delay([hours, extra]) * SIM_SECONDS_PER_HOUR
     }
 
     //第一层包含空事件。第二层只在符合活动数量要求的分支之间抽签。
     fn choose_wild(&mut self, owner: u8, rules: &Rules, worth: u32) {
         let [mut basic, mut advanced, empty] = rules.weights;
         //原版天数读取世界日历，军力和财富才按遭遇所属的城镇计算。
-        if self.calendar.elapsed_days < rules.days && self.town_military_strength(owner) < rules.military { basic = 0; }
+        if self.encounter_days() < rules.days && self.town_military_strength(owner) < rules.military { basic = 0; }
         if worth < rules.worth { advanced = 0; }
         let roll = self.loot_count([1, basic + advanced + empty]);
         if roll > basic + advanced { return; }
@@ -168,14 +168,15 @@ impl GameWorld {
     //每座城镇单独抽取野外事件，未落营和离线期间暂停计时。
     pub(crate) fn step_wild(&mut self, owner: u8, dt: f32, waves: &mut Vec<CampRaider>) {
         let Some(threats) = self.raid_rules() else { return };
-        let ([base, spread], modifier) = (threats.daily, threats.generator_modifier);
+        let (daily, modifier) = (threats.daily, threats.generator_modifier);
         let Some(remaining) = self.towns[owner as usize].story.wild.remaining else { return };
         let data = self.resources.vanilla.clone().expect_text("sim.campaigns_wild.field_missions_require_battle_data");
         let rules = &data.raid_parties.wild;
         let left = remaining - dt / SIM_SECONDS_PER_HOUR;
         self.towns[owner as usize].story.wild.remaining = Some(if left > 0.0 { left } else {
+            let delay = self.encounter_delay(daily);
             self.choose_wild(owner, rules, self.town(owner).scores.net_worth());
-            base + self.next_rand_f32() * spread
+            delay + left
         });
         if self.tick_count % 5 != 0 { return; }
         while let Some(i) = self.towns[owner as usize].story.wild.pending.iter().position(|&(_, due)| self.sim_time >= due) {
@@ -215,7 +216,10 @@ impl Live {
             return;
         }
         if world.sim_time < self.sortie_at { return; }
-        self.sortie_at = world.wild_due(rules.interval.map(|h| (h * modifier).round()), false);
+        let interval = if rules.game_mode_tuning && modifier != 1.0 {
+            rules.interval.map(|h| (h * modifier).round())
+        } else { rules.interval };
+        self.sortie_at = world.wild_due(interval, false);
         let available: Vec<_> = rules.missions.iter().enumerate().filter(|(_, (clock, raid))| {
             (clock.is_none() || self.night.is_none()) && !raid.denied_hours.is_some_and(|hours| world.calendar.in_encounter_hours(hours))
         }).collect();

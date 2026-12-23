@@ -20,7 +20,7 @@ use crate::pathfinder::find_path;
 use crate::resources::SimEvent;
 use crate::survival::{
     BubbleKind,
-    add_vanilla_thought, compute_town_net_worth,
+    add_vanilla_thought,
     recompute_happiness_with_catalog, upsert_thought,
 };
 use sh_assets::event_rules::Trigger;
@@ -532,6 +532,7 @@ impl GameWorld {
 
         //按城镇独立推进普通和困难模式的自然袭击。
         self.step_ambient_threats(dt);
+        self.step_mount_fire();
 
         //架子被拆除时原站位会失效。正在跨阶的单位先走完当前一步。
         for m in &mut self.hostiles {
@@ -884,12 +885,13 @@ impl GameWorld {
                 let pose = self.citizens[i].combat_idle_anim();
                 self.citizens[i].set_anim(pose, false);
             } else if let Some(goal) = party_target {
-                //靠近旗帜时先跨完梯口，不能在梯子上或台阶中间提前结束行军。
+                //旗帜在岸上时先完成登岸或离梯，避免隔着高度差提前结束行军。
                 let feet = standing_cell(cpos);
                 let end = standing_cell(goal);
-                let leaving_ladder = self.terrain.is_ladder(feet.x, feet.y, feet.z)
-                    && !self.terrain.is_ladder(end.x, end.y, end.z) && self.topology.are_connected(feet, end);
-                if goal.distance_squared(cpos) > arrival_sq || leaving_ladder
+                let leaving = (self.terrain.is_ladder(feet.x, feet.y, feet.z) && !self.terrain.is_ladder(end.x, end.y, end.z)
+                    || self.terrain.get(feet.x, feet.y, feet.z).is_water() && self.terrain.get(end.x, end.y, end.z).is_air())
+                    && self.topology.are_connected(feet, end);
+                if goal.distance_squared(cpos) > arrival_sq || leaving
                     || (cpos.y - feet.y as f32).abs() > 0.001 || !self.terrain.is_walkable(feet.x, feet.y, feet.z) {
                     self.begin_fighter_task(i, None);
                     self.move_fighter(i, goal, dt, None);
@@ -1603,8 +1605,7 @@ impl GameWorld {
     pub(crate) fn spawn_town_squad(&mut self, target_town: Option<u8>, center: [f32; 3], squad: &[MonsterKind], count: usize) -> u32 {
         self.wave_counter += 1;
         let wid = self.wave_counter;
-        let nw = self.players.iter().find(|p| p.player_id == target_town.unwrap_or(0))
-            .map_or_else(|| compute_town_net_worth(self), |p| p.net_worth);
+        let nw = self.town(target_town.unwrap_or(0)).scores.net_worth();
         for i in 0..count {
             let kind = squad[i % squad.len()];
             let [x, y, z] = self
@@ -2045,6 +2046,7 @@ impl GameWorld {
             attributes: Default::default(),
             protection_ticks: vec![0; hist.len()],
             job_levels_history: hist,
+            job_xp_history: Default::default(),
             allowed_jobs: None,
             work_orders: Default::default(),
             working_for: None,

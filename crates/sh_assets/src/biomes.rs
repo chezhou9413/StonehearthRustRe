@@ -44,11 +44,44 @@ pub struct Mount {
     pub seat: [f32; 3],
     pub flap_seconds: f32,
     pub sounds: [String; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fire_drake: Option<FireDrake>,
+}
+
+//喷火伙伴与普通坐骑共用骨架和飞行参数，头部和嘴尖使用骨架的体素坐标。
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FireDrake {
+    #[serde(skip_serializing)]
+    pub name: String,
+    #[serde(skip_serializing)]
+    pub icon: String,
+    pub model: String,
+    pub head: [f32; 3],
+    pub mouth: [f32; 3],
+    pub range: f32,
+    pub radius: f32,
+    pub power: f32,
+    pub interval_ticks: u16,
+    pub fireball: FireballSpec,
+}
+
+//火球的射程、飞行速度和两种爆炸半径由坐骑模组提供。
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FireballSpec {
+    pub range: f32,
+    pub speed: f32,
+    pub radius: f32,
+    pub crater: f32,
+    pub power: f32,
+    pub cooldown_ticks: u16,
 }
 
 impl Mount {
     //选中面板和骑乘提示共用模组指定的物种名。
-    pub fn display_name(&self) -> &str {
+    pub fn display_name(&self, fire_drake: bool) -> &str {
+        if fire_drake && let Some(d) = &self.fire_drake { return lang::label(&d.name); }
         lang::label(self.name.as_deref().unwrap_or("@client.walk.mount"))
     }
 }
@@ -150,7 +183,21 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Vec<Biome>> {
                 if !(10.0..=50.0).contains(&m.cruise) || !(m.cruise..=80.0).contains(&m.dive)
                     || !(0.05..=0.2).contains(&m.scale) || !(0.4..=3.0).contains(&m.flap_seconds)
                     || m.seat.iter().any(|v| !v.is_finite() || v.abs() > 8.0) { return Err(invalid("mount")); }
-                for file in [&mut m.model, &mut m.rig].into_iter().chain(&mut m.sounds).chain(&mut m.icon) {
+                if let Some(drake) = &m.fire_drake
+                    && (drake.name.trim().is_empty() || !(1.0..=64.0).contains(&drake.range)
+                        || !(0.1..=drake.range).contains(&drake.radius)
+                        || !drake.power.is_finite() || drake.power <= 0.0 || drake.interval_ticks == 0
+                        || drake.head.iter().chain(&drake.mouth).any(|v| !v.is_finite() || v.abs() * m.scale > 12.0)) {
+                    return Err(invalid("mount.fire_drake"));
+                }
+                if let Some(b) = m.fire_drake.as_ref().map(|d| d.fireball)
+                    && (!(1.0..=128.0).contains(&b.range) || !(1.0..=150.0).contains(&b.speed)
+                        || !(0.5..=12.0).contains(&b.radius) || !(0.5..=b.radius.min(5.0)).contains(&b.crater)
+                        || !b.power.is_finite() || b.power <= 0.0 || b.cooldown_ticks == 0) {
+                    return Err(invalid("mount.fire_drake.fireball"));
+                }
+                let drake_files = m.fire_drake.iter_mut().flat_map(|d| [&mut d.model, &mut d.icon]);
+                for file in [&mut m.model, &mut m.rig].into_iter().chain(&mut m.sounds).chain(&mut m.icon).chain(drake_files) {
                     *file = registry.resolve_uri(file, path)?;
                     if !vfs.contains_file(file) { return Err(invalid(file)); }
                 }

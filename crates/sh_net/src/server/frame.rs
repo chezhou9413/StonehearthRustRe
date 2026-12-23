@@ -112,6 +112,7 @@ impl HostNetworkServer {
                     paused: world.paused, time_scale: world.time_scale,
                     gold: world.gold, rtt_ms: rtt_ms.clone(), walkers: world.walkers.clone(), poses, progress,
                     hostiles: peer.pending.hostile_update(world, tick, elapsed), projectiles: world.projectiles.clone(),
+                    fireballs: world.fireballs.clone(),
                     animals: peer.pending.animal_update(world, tick, elapsed),
                     travelers: travelers(world), signal_pings: world.signal_pings.clone(),
                 }))

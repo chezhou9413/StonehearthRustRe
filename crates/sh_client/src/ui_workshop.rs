@@ -17,7 +17,7 @@ use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{WindowPosition, fitted_area, hover_sound, skin_tab};
 use crate::ui_hud::skin;
-use egui::{Align2, Color32, Context, Rect, Sense, Ui};
+use egui::{Align2, Color32, Context, Rect, Ui};
 use sh_assets::AssetDatabase;
 use sh_sim::{GameWorld, JobId};
 
@@ -202,18 +202,7 @@ pub fn draw_original_workshop_window(
             let teach_bench = teaching && job == JobId::Carpenter;
             let page = state.workshop_pages.entry(job).or_default();
             let close = at(967.0, 48.0, 25.0, 27.0);
-            skin::picture(
-                ui,
-                tex,
-                assets,
-                "stonehearth/ui/game/show_workshop/images/close_button.png",
-                close,
-            );
-            if ui
-                .interact(close.expand(3.0), ui.id().with("close_workshop"), Sense::click())
-                .on_hover_text(lang::tr("ui.workshop.close"))
-                .clicked()
-            {
+            if crate::ui_shell_kit::sh_close_button(ui, tex, close.expand(3.0)) {
                 open = false;
             }
             let queue = &world.workshops[job.index()];
@@ -276,7 +265,7 @@ pub fn draw_original_workshop_window(
                 let shift = if job == JobId::Geomancer { 7.0 } else { 0.0 };
                 let mut search_changed = false;
                 skin::region(ui, at(47.0 + shift, 140.0, 693.0, 50.0), |ui| {
-                    search_changed = recipes::draw_search(ui, tex, assets, page);
+                    search_changed = recipes::draw_search(ui, tex, page);
                 });
                 let recipes = recipes::matching(&view, page);
                 if teach_bench && !bench_queued && !page.search.is_empty()

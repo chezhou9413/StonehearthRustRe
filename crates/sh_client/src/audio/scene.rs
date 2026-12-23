@@ -21,6 +21,7 @@ enum Entity {
     Citizen(u32),
     Hostile(u32),
     Animal(u32),
+    Mount(u8),
     Traveler(u32),
     Guest(u32),
     Prop(u32),
@@ -570,6 +571,12 @@ impl Scene {
         }
         for &(id, pos, _) in &motion.burning_wildlife {
             add(Entity::Animal(id), Cue::Burning, pos, None);
+        }
+        //持续的燃烧声跟着龙嘴移动，收火或下鞍后撤掉声源。
+        for &id in world.walkers.keys() {
+            if let Some(fire) = motion.walker_mount(world, id).and_then(|m| m.flame(world)) {
+                add(Entity::Mount(id), Cue::Burning, fire.origin, None);
+            }
         }
         for m in &world.hostiles {
             let entling_mage = m.kind == MonsterKind::EntlingMage;

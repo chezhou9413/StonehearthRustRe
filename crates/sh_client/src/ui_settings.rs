@@ -15,7 +15,7 @@ mod ace;
 mod quit;
 pub use quit::{QuitTarget, draw_quit_confirm};
 
-//按 settingsDiv 布局，内容在窗内滚动，五个页签紧贴窗框下沿。
+//设置内容独立滚动，界面放大时保留底部确认区和全部页签。
 pub fn draw_settings_window(
     ctx: &Context,
     tex: &mut UiTextures,
@@ -34,14 +34,12 @@ pub fn draw_settings_window(
         settings.language = sh_assets::i18n::current_language();
         settings.clone()
     });
-    let available = ctx.screen_rect().size();
-    let tab_height = 49.0_f32.min(available.y * 0.15);
-    let size = vec2(660.0_f32.min(available.x), 845.0_f32.min(available.y - tab_height));
+    let tab_height = 49.0;
+    let size = vec2(660.0, (ctx.screen_rect().height() - tab_height).clamp(420.0, 845.0));
     let mut apply = false;
     let mut cancel = false;
-    let response = egui::Modal::new("game_settings".into())
-        .frame(egui::Frame::NONE)
-        .show(ctx, |ui| {
+    let dismiss = crate::ui_game_skin::fitted_modal(
+        ctx, "game_settings", size + vec2(0.0, tab_height), |ui, _| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let close = window_content(ui, tex, assets, &t("ui.settings.title"), size, true, |ui, tex| {
                 let bounds = ui.available_rect_before_wrap();
@@ -60,23 +58,6 @@ pub fn draw_settings_window(
                                 graphics::draw(ui, tex, assets, &mut draft);
                                 checkbox(ui, tex, assets, lang::tr("ui.settings.borderless_fullscreen"), &mut draft.fullscreen);
                                 checkbox(ui, tex, assets, lang::tr("ui.settings.show_frame_rate_rendering_stats"), &mut draft.show_perf_hud);
-                                ui.label(lang::tr("ui.settings.ui_scale"));
-                                ui.horizontal_wrapped(|ui| {
-                                    for percent in [75, 90, 100, 110, 125, 150] {
-                                        if skin_button(
-                                            ui,
-                                            tex,
-                                            assets,
-                                            &format!("{percent}%"),
-                                            vec2(66.0, 36.0),
-                                            draft.hud_scale_percent == percent,
-                                        )
-                                        .clicked()
-                                        {
-                                            draft.hud_scale_percent = percent;
-                                        }
-                                    }
-                                });
                                 checkbox(ui, tex, assets, lang::tr("ui.settings.citizen_paths"), &mut draft.show_citizen_paths);
                                 ui.label(lang::tr("ui.settings.always_show_zone_borders"));
                                 for (label, enabled) in [
@@ -213,7 +194,7 @@ pub fn draw_settings_window(
                                 ui.add_space(12.0);
                                 ui.label(lang::tr("ui.settings.starting_population"));
                                 ui.horizontal_wrapped(|ui| {
-                                    for count in [5, 20, 50] {
+                                    for count in sh_sim::EmbarkConfig::SIZES {
                                         if skin_button(
                                             ui,
                                             tex,
@@ -291,9 +272,8 @@ pub fn draw_settings_window(
                     }
                 }
             });
-            close
+            cancel |= close;
         });
-    let dismiss = response.is_top_modal && response.should_close();
     controls::dialog(ctx, tex, assets, &mut draft, state, actions);
     if apply {
         //物品、建筑和职业名称在内容加载时编译，等新目录就绪后再保存语言。
@@ -302,7 +282,7 @@ pub fn draw_settings_window(
         }
         *settings = draft;
         actions.save_settings = true;
-    } else if !(cancel || response.inner || dismiss) {
+    } else if !(cancel || dismiss) {
         state.settings_draft = Some(draft);
         return;
     }

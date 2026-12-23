@@ -43,7 +43,7 @@ pub fn draw_original_party_editor(
                 1.0,
             );
             let close_r = Rect::from_min_size(Pos2::new(win_r.right() - 42.0, win_r.top() + 12.0), Vec2::splat(26.0));
-            if sh_close_button(ui, ctx, tex, assets, close_r) {
+            if sh_close_button(ui, tex, close_r) {
                 ui_state.show_party_editor = false;
                 actions.closed_menu = true;
             }

@@ -216,9 +216,13 @@ impl RunningState {
                         if walk.riding.mounted() { walk.riding.held = Some(code); }
                     }
                     Some(Command::Interact) => walk.action = Some(Action::Use),
-                    Some(Command::Ask) => walk.action = Some(Action::Ask),
+                    Some(Command::Ask) => {
+                        walk.riding.call_drake = self.modifiers.shift_key();
+                        walk.action = Some(Action::Ask);
+                    }
                     Some(Command::Pat) => walk.action = Some(Action::Pat),
                     Some(Command::RideView) if walk.riding.mounted() => walk.riding.third_person ^= true,
+                    Some(Command::DrakeAttack) => walk.riding.toggle_attack(),
                     Some(Command::Held(_)) | None => {
                         self.keys_down.insert(code, self.settings.held_actions(code, self.modifiers, true));
                     }
@@ -227,6 +231,12 @@ impl RunningState {
                 true
             }
             WindowEvent::MouseInput { button, state, .. } => {
+                if *button == MouseButton::Left && walk.riding.pose.is_some_and(|m| m.ridden && m.fire_drake) {
+                    walk.using_pad = false;
+                    walk.riding.mouse_fire = *state == ElementState::Pressed;
+                    if walk.riding.mouse_fire { walk.riding.press_fire(); }
+                    return true;
+                }
                 if *button == MouseButton::Right && walk.riding.mounted() {
                     walk.riding.looking = *state == ElementState::Pressed;
                     return true;
@@ -266,9 +276,13 @@ impl RunningState {
             return;
         }
         if pad.ride_view && walk.riding.mounted() { walk.riding.third_person ^= true; }
-        if pad.toggle || pad.jump || pad.ride_view || pad.action.is_some() || pad.movement != Vec2::ZERO || pad.look != Vec2::ZERO {
+        if pad.drake_attack { walk.riding.toggle_attack(); }
+        if pad.fire && !walk.riding.pad_fire { walk.riding.press_fire(); }
+        if pad.toggle || pad.jump || pad.ride_view || pad.drake_attack || pad.fire || pad.action.is_some() || pad.movement != Vec2::ZERO || pad.look != Vec2::ZERO {
             walk.using_pad = true;
         }
+        if pad.action == Some(Action::Ask) { walk.riding.call_drake = pad.sprint; }
+        walk.riding.pad_fire = pad.fire;
         let axis = |a, b| (i8::from(held(&self.keys_down, a)) - i8::from(held(&self.keys_down, b))) as f32;
         let turn = Vec2::new(axis(Hold::TurnRight, Hold::TurnLeft), axis(Hold::LookDown, Hold::LookUp));
         let delta = (turn + Vec2::new(pad.look.x, -pad.look.y)) * (dt * 2.65);

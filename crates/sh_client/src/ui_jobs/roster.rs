@@ -6,11 +6,10 @@ use sh_sim::{Citizen, CitizenRace, CitizenTask, GameWorld, PlayerCommand, WorkOr
 use crate::audio::SfxKind;
 use crate::ui::{SelectedTarget, UiActions, UiState};
 use crate::ui_assets::UiTextures;
-use crate::ui_game_skin::{SkinButtonStyle, checkbox, skin_button, skin_button_variant, skin_icon_button};
+use crate::ui_game_skin::{SkinButtonStyle, checkbox, skin_button, skin_icon_button, tools::{self, ToolIcon}};
 use crate::ui_hud::{mood_icon, skin};
 
 const TASKS: [&str; 4] = ["ui.jobs.hauling", "ui.jobs.design_build", "ui.jobs.mining", "ui.jobs.job"];
-const ICON_SEARCH: &str = "stonehearth/ui/game/modes/build_mode/building_templates/images/search_icon.png";
 const FILTER_H: f32 = 42.0;
 const HEAD_H: f32 = 46.0;
 const FOOT_H: f32 = 50.0;
@@ -313,7 +312,7 @@ pub(super) fn draw(
             if total_count > 0 {
                 let btn = Rect::from_center_size(center + vec2(0.0, 20.0), vec2(124.0, 36.0));
                 let mut sub = ui.new_child(egui::UiBuilder::new().id_salt("roster_empty_clear").max_rect(btn));
-                if skin_button(&mut sub, tex, assets, lang::tr("ui.jobs.empty_filter"), btn.size(), false).clicked() {
+                if ToolIcon::Clear.labeled(&mut sub, tex, lang::tr("ui.jobs.empty_filter"), false, btn.size()).clicked() {
                     clear_from_empty = true;
                     actions.clicked_ui = true;
                 }

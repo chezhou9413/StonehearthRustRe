@@ -27,7 +27,7 @@ pub(crate) use town::{mood_icon, town_mood};
 use crate::ui::{SelectedTarget, ToolMode, UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_farm::draw_farm_window;
-use egui::{Align2, Color32, Context, Order, Rect, Sense, Ui, Vec2};
+use egui::{Align2, Color32, Context, Order, Rect, Sense, Stroke, Ui, Vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::installation::{ItemSource, StockSelection};
 use sh_sim::GameWorld;
@@ -70,6 +70,7 @@ pub fn draw_original_unit_frame(
     let mut bill = None;
     let mut care_tip = None;
     let mut active_citizen = None;
+    let mut local_citizen = None;
     let mut arrow_command = None;
     let player = target.command_owner(world);
     let remote = player.is_some_and(|p| p.player_id != owner);
@@ -102,6 +103,7 @@ pub fn draw_original_unit_frame(
                 )
             };
             if c.owner == owner && golem.is_none() {
+                local_citizen = Some(c);
                 arrow_command = c.arrow_command(&assets.vanilla.constants.archery.arrows);
             }
             let buttons = if golem.is_some() { usize::from(c.owner == owner) }
@@ -123,7 +125,12 @@ pub fn draw_original_unit_frame(
                 c.name.clone(),
                 details,
                 activity,
-                tex.get_or_render_member_portrait(ctx, assets, c.race, c.outfit_style, c.appearance_id, c.has_trait_uri("stonehearth:traits:magnificent_beard")),
+                if let Some(item) = c.golem {
+                    let def = world.resources.get(item.kind);
+                    def.meta.furniture.as_ref().and_then(|s| tex.subject_icon(ctx, assets, &s.placed_qb))
+                } else {
+                    tex.get_or_render_member_portrait(ctx, assets, c.race, c.outfit_style, c.appearance_id, c.has_trait_uri("stonehearth:traits:magnificent_beard"))
+                },
                 buttons,
             )
         }
@@ -138,10 +145,12 @@ pub fn draw_original_unit_frame(
             let fixed = node.kind.harvest_products(&world.resources, world.biome).next();
             let extras = plant.map_or(&[][..], |p| p.extra_items.as_slice());
             let gold = plant.is_some_and(|p| p.extra_gold);
-            let (mut detail, icon) = if node.uproot && let Some(id) = whole {
-                (lang::trf("ui.hud.put_whole_plant_away", &[format_args!("{}", world.resources.get(id).display_name)]), Some(tex.resource_icon(ctx, assets, id)))
+            let icon = crate::model_cache::harvest_portrait(assets, world, node)
+                .and_then(|path| tex.subject_icon(ctx, assets, path));
+            let mut detail = if node.uproot && let Some(id) = whole {
+                lang::trf("ui.hud.put_whole_plant_away", &[format_args!("{}", world.resources.get(id).display_name)])
             } else if !ready && next.is_some() {
-                (lang::tr("ui.hud.growing_yet_able_collect").to_owned(), None)
+                lang::tr("ui.hud.growing_yet_able_collect").to_owned()
             } else if fixed.is_some() || !extras.is_empty() || gold {
                 let mut detail = node.kind.harvest_products(&world.resources, world.biome)
                     .map(|id| world.resources.get(id).display_name.as_str()).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
@@ -158,19 +167,17 @@ pub fn draw_original_unit_frame(
                     }
                     detail.push_str(name);
                 }
-                let icon = fixed.or_else(|| extras.first().copied()).map(|id| tex.resource_icon(ctx, assets, id));
-                (detail, icon)
+                detail
             } else if matches!(node.kind, sh_sim::HarvestKind::Flora { .. }) {
-                (lang::tr("ui.hud.clearable_plants").to_owned(), None)
+                lang::tr("ui.hud.clearable_plants").to_owned()
             } else {
                 use sh_sim::HarvestKind::*;
-                let (tip, file) = match node.kind {
-                    EvilRoot => (lang::tr("ui.hud.dig_tunnel_collect_weaken_titan"), "root_of_evil/root_of_evil"),
-                    Bramble(0) => (lang::tr("ui.hud.four_hours_later_ll_grow"), "bramble/sprout/bramble_sprout"),
-                    Bramble(1 | 2) => (lang::tr("ui.hud.blocked_access_four_hours_later"), "bramble/stem/bramble_stem"),
-                    _ => (lang::tr("ui.hud.blocking_access_cleaning_up_mood"), "bramble/bramble"),
-                };
-                (tip.to_owned(), tex.get_or_load_icon(ctx, assets, &format!("stonehearth/entities/corruption/{file}.png")))
+                match node.kind {
+                    EvilRoot => lang::tr("ui.hud.dig_tunnel_collect_weaken_titan"),
+                    Bramble(0) => lang::tr("ui.hud.four_hours_later_ll_grow"),
+                    Bramble(1 | 2) => lang::tr("ui.hud.blocked_access_four_hours_later"),
+                    _ => lang::tr("ui.hud.blocking_access_cleaning_up_mood"),
+                }.to_owned()
             };
             if node.pollinated_until > world.tick_count { detail.push_str(lang::tr("ui.hud.pollination")); }
             if node.quality as u8 > 1 { detail.push_str(&format!(" · {}", node.quality.label())); }
@@ -248,7 +255,7 @@ pub fn draw_original_unit_frame(
                         format_args!("{:.0}", m.armor),
                         format_args!("{:.0}", world.hostile_menace(m))]),
                 if m.hit_stunned() { lang::trf("ui.hud.hard_s", &[format_args!("{:.1}", m.attack_anim_timer), format_args!("{camp_info}")]) } else { camp_info },
-                tex.subject_icon(ctx, assets, world.hostile_model(m)),
+                tex.unit_icon(ctx, assets, world.hostile_model(m), world.expedition_outfit(m)),
                 0,
             )
         }
@@ -400,7 +407,9 @@ pub fn draw_original_unit_frame(
                 lang::resolve_text(v.name),
                 lang::resolve_text(v.activity),
                 v.notice.map_or_else(String::new, |b| lang::resolve_text(&b.title)),
-                tex.subject_icon(ctx, assets, v.model),
+                if let Some(look) = v.outfit {
+                    tex.traveler_portrait(ctx, assets, look.appearance, None, &look.layers)
+                } else { tex.subject_icon(ctx, assets, v.model) },
                 usize::from(v.notice.is_some()) + usize::from(world.find_action(owner, id).is_some()),
             )
         }
@@ -421,7 +430,7 @@ pub fn draw_original_unit_frame(
                 lang::trf("ui.hud.travelers", &[format_args!("{}", t.name)]),
                 status,
                 description.to_owned(),
-                None,
+                tex.traveler_portrait(ctx, assets, t.appearance_id, t.hat, &[]),
                 0,
             )
         }
@@ -438,7 +447,7 @@ pub fn draw_original_unit_frame(
                 } else {
                     lang::tr("ui.hud.hearthlings_cross_cliffs_walls_mines").to_owned()
                 },
-                None,
+                tex.subject_icon(ctx, assets, "stonehearth/data/build/prototypes/ladder/ladder.qb"),
                 usize::from(!lad.teardown),
             )
         }
@@ -479,7 +488,8 @@ pub fn draw_original_unit_frame(
                 else if placeable { lang::tr("ui.hud.click_put_directly_right") }
                 else if d.stored_slot.is_some() { lang::tr("ui.hud.in_stockpile") }
                 else { lang::tr("ui.hud.waiting_move_storage_area_use") }.to_owned(),
-                Some(tex.resource_icon(ctx, assets, d.kind)),
+                world.decay_stage(d.kind, d.food).and_then(|s| s.model.as_deref())
+                    .and_then(|p| tex.subject_icon(ctx, assets, p)).or_else(|| Some(tex.resource_icon(ctx, assets, d.kind))),
                 usize::from((placeable || seed || tonic.is_some()) && d.reserved_by.is_none() && world.drop_owner(d) == owner),
             )
         }
@@ -623,7 +633,8 @@ pub fn draw_original_unit_frame(
             let item = assets.catalog.get(&b.uri);
             let image = item
                 .and_then(|e| e.icon_path.as_deref())
-                .and_then(|p| tex.get_or_load_icon(ctx, assets, p));
+                .and_then(|p| tex.subject_icon(ctx, assets, p))
+                .or_else(|| item.and_then(|e| tex.subject_icon(ctx, assets, &e.qb_path)));
             let is_door = world.can_lock_door(owner, b);
             let is_bed = b.is_bed;
             let is_lamp = b.lamp_mode != sh_sim::building::LampMode::None && !b.fire.is_pit();
@@ -884,12 +895,15 @@ pub fn draw_original_unit_frame(
             use crate::settings::hotkeys::{Command, WALK, WALKING};
             let biome = &world.resources.biomes[world.mount_slot() as usize];
             let Some(spec) = &biome.mount else { return };
-            let name = spec.display_name();
-            let icon = spec.icon.as_deref().unwrap_or(&biome.card);
+            let perch = world.players.iter().find(|p| p.player_id == id).and_then(|p| p.perch);
+            let drake = world.walkers.get(&id).and_then(|w| w.mount)
+                .map_or_else(|| perch.is_some_and(|p| p.fire_drake), |m| m.fire_drake);
+            let name = spec.display_name(drake);
+            let icon = spec.fire_drake.as_ref().filter(|_| drake).map(|d| d.icon.as_str())
+                .or(spec.icon.as_deref()).unwrap_or(&biome.card);
             let mount = settings.shown_key(WALKING, Command::Interact);
             let walk = settings.key_label(WALK);
-            let circling = world.players.iter().find(|p| p.player_id == id)
-                .is_some_and(|p| p.perch.is_some_and(|anchor| anchor.circling));
+            let circling = perch.is_some_and(|anchor| anchor.circling);
             (name.to_owned(),
                 lang::trf("client.walk.mount_now", &[format_args!("{mount}")]),
                 if circling { lang::tr("client.walk.circling").to_owned() }
@@ -1086,9 +1100,18 @@ pub fn draw_original_unit_frame(
                     actions.opened_menu = true;
                 }
             }
-            skin::fitted_caption(ui, name_space, Align2::LEFT_CENTER, &name, 22.0, 13.0, name_color);
-            if measure(&name, 22.0) > name_space.width() {
-                ui.interact(name_space, ui.id().with("entity_name"), Sense::hover()).on_hover_text(&name);
+            if let Some(c) = local_citizen {
+                let size = (22.0 * name_space.width() / measure(&name, 22.0).max(1.0)).clamp(14.0, 22.0);
+                let field = crate::ui_character_sheet::name_field(ui, name_space, c, true, actions, size, name_color);
+                if field.has_focus() || field.hovered() {
+                    ui.painter().hline(name_space.x_range(), name_space.bottom() - 3.0, Stroke::new(1.0_f32, Color32::GOLD));
+                }
+                field.on_hover_text(format!("{}\n{}", name, lang::tr("ui.hud.edit_citizen_name")));
+            } else {
+                skin::fitted_caption(ui, name_space, Align2::LEFT_CENTER, &name, 22.0, 13.0, name_color);
+                if measure(&name, 22.0) > name_space.width() {
+                    ui.interact(name_space, ui.id().with("entity_name"), Sense::hover()).on_hover_text(&name);
+                }
             }
             if let Some((cur_v, max_v, is_downed, is_hostile)) = health_info {
                 let hp_bubble = Rect::from_min_max(

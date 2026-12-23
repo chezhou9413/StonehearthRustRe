@@ -169,7 +169,8 @@ impl GameWorld {
     //首次入房时按玩家自己的派系生成名册。
     pub fn guest_roster(&self, owner: u8, seed: u32) -> EmbarkConfig {
         let profile = self.players.iter().find(|p| p.player_id == owner).and_then(|p| p.kingdom_profile);
-        let mut party = EmbarkConfig::guest(seed, self.player_kingdom(owner), profile, self.resources.vanilla.as_deref());
+        let mut party = EmbarkConfig::guest(seed, self.mp_settings.starting_population,
+            self.player_kingdom(owner), profile, self.resources.vanilla.as_deref());
         party.biome = self.biome;
         party.game_mode = self.game_mode;
         party
@@ -177,19 +178,20 @@ impl GameWorld {
 
     //只准在本人未落营时从本王国可用的物资包中选择一次。
     pub fn place_guest_camp(&mut self, owner: u8, cell: IVec3, key: &str, members: Vec<crate::embark::GuestMember>,
-        turns: u8) -> Result<(), &'static str> {
+        supplies: Option<crate::embark::Supplies>, turns: u8) -> Result<(), &'static str> {
         let player = self.players.iter().find(|p| p.player_id == owner && owner != 0 && !p.is_camp_placed)
             .ok_or(lang::tr("sim.world_mp_ops.camps_place_current_player"))?;
         let kingdom = player.kingdom();
         let hearth = self.camp_hearth_cell(cell, turns)?;
         let data = self.resources.vanilla.as_deref().ok_or(lang::tr("sim.world_mp_ops.lack_definition_starting_material"))?;
-        if !data.loadouts(player.kingdom_idx, player.kingdom_profile).iter().any(|p| p.key == key) {
+        if !data.loadouts(player.kingdom_idx, player.kingdom_profile).iter().any(|p| p.key == key)
+            || supplies.as_ref().is_some_and(|s| !s.valid(&self.resources)) {
             return Err(lang::tr("sim.world_mp_ops.selection_starters_does_belong_current"));
         }
-        let mut party = EmbarkConfig::new(self.world_seed, 5);
+        let mut party = EmbarkConfig::new(self.world_seed, self.mp_settings.starting_population);
         party.kingdom = kingdom;
         party.kingdom_profile = player.kingdom_profile;
-        party.replay_guest(members, data)?;
+        party.replay_guest(members, data, self.resources.embark_editor)?;
         let camp = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
         if let Some(p) = self.players.iter_mut().find(|p| p.player_id == owner) {
             p.is_camp_placed = true;
@@ -205,7 +207,7 @@ impl GameWorld {
         for (member, pos) in party.roster.iter().zip(positions) {
             self.spawn_member_at(owner, pos, member);
         }
-        self.seed_starting_pack_for_town(owner, kingdom, key, first);
+        self.seed_starting_pack_for_town(owner, kingdom, key, first, supplies.as_ref());
         self.refresh_terrain_visibility();
         self.discover_scenery();
         self.start_town_story(owner);
@@ -727,6 +729,7 @@ impl GameWorld {
             PlayerCommand::UpdateMpSettings(mut cfg) => {
                 if sender == 0 && !self.mp_settings.dedicated {
                     cfg.dedicated = false;
+                    cfg.starting_population = self.mp_settings.starting_population;
                     cfg.max_players = cfg.max_players.clamp(2, crate::MAX_MULTIPLAYER_PLAYERS);
                     self.mp_settings = cfg;
                 }
@@ -831,8 +834,8 @@ impl GameWorld {
                     self.remove_furniture(furniture_id);
                 }
             }
-            PlayerCommand::PlaceGuestCamp { cell, loadout_key, members, turns } => {
-                if let Err(reason) = self.place_guest_camp(sender, IVec3::from_array(cell), &loadout_key, members, turns) {
+            PlayerCommand::PlaceGuestCamp { cell, loadout_key, members, supplies, turns } => {
+                if let Err(reason) = self.place_guest_camp(sender, IVec3::from_array(cell), &loadout_key, members, supplies, turns) {
                     log::warn!("{}", lang::trf("sim.world_mp_ops.player_location_selection_failed", &[format_args!("{sender}"), format_args!("{reason}")]));
                 }
             }

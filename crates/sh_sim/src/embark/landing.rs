@@ -177,7 +177,8 @@ impl GameWorld {
     }
 
     //物资包和王国自带的信物都是实物，金币只记入对应玩家的账户。
-    pub(crate) fn seed_starting_pack_for_town(&mut self, owner: u8, kingdom: KingdomKind, key: &str, first: usize) {
+    pub(crate) fn seed_starting_pack_for_town(&mut self, owner: u8, kingdom: KingdomKind, key: &str, first: usize,
+        supplies: Option<&super::Supplies>) {
         let data = self.resources.vanilla.clone().expect_text("sim.embark.camping_needs_kingdom_package_catalogue");
         let start = &data.ecology.kingdoms[kingdom as usize];
         let slot = self.players.iter().find(|p| p.player_id == owner).unwrap().kingdom_profile;
@@ -194,16 +195,25 @@ impl GameWorld {
             items.push((talisman, 1, ItemQuality::Normal));
             if amount > carried { items.push((material, amount - carried, ItemQuality::Normal)); }
         }
-        for entry in &pack.items {
-            if let Some(id) = entry.resource {
-                items.push((id, entry.amount, ItemQuality::Normal));
+        let gold = if let Some(custom) = supplies {
+            for (key, &amount) in &custom.items {
+                let id = self.resources.find(key).expect_text("sim.embark.material_packages_checked_site_selection");
+                items.push((id, amount as usize, ItemQuality::Normal));
             }
-        }
+            custom.gold
+        } else {
+            for entry in &pack.items {
+                if let Some(id) = entry.resource {
+                    items.push((id, entry.amount, ItemQuality::Normal));
+                }
+            }
+            pack.starting_gold()
+        };
         if let Some(profile) = profile {
             items.extend(profile.supplies.iter().map(|&(id, n)| (id, n as usize, ItemQuality::Normal)));
         }
         self.land_supplies(owner, data.embark.pack_radius, &items);
-        self.set_player_gold(owner, pack.starting_gold());
+        self.set_player_gold(owner, gold);
         self.ledger.mark_dirty();
     }
 

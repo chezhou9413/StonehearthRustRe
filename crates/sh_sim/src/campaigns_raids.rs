@@ -60,6 +60,19 @@ impl GameWorld {
         self.resources.vanilla.as_ref()?.monsters_gm.raids[mode].as_ref()
     }
 
+    //原版遭遇条件从日历起点计日，保留开局季节的日期差，跨年后继续累计。
+    pub(crate) fn encounter_days(&self) -> u32 {
+        let offset = self.resources.vanilla.as_ref().unwrap().constants.encounter_day_offset;
+        let years = self.calendar.year - crate::calendar::VANILLA_START_YEAR;
+        (years * crate::calendar::DAYS_PER_YEAR + self.calendar.day_in_year).saturating_add_signed(offset)
+    }
+
+    //原版带加号的等待时间从一秒到随机段上限等概率取整，固定时间不消耗随机数。
+    pub(crate) fn encounter_delay(&mut self, [base, spread]: [f32; 2]) -> f32 {
+        let seconds = (spread * 3600.0).round() as u32;
+        if seconds == 0 { base } else { base + self.loot_count([1, seconds]) as f32 / 3600.0 }
+    }
+
     //生成器决定档位，队伍在等待节点结束后才检查实际出发时段。
     pub(crate) fn step_ambient_threats(&mut self, dt: f32) {
         let Some(rules) = self.raid_rules() else { return };
@@ -91,17 +104,17 @@ impl GameWorld {
                 Some(hours) => hours,
                 None => {
                     //到达同一开局节点后，野外事件和进攻队伍各自计时。
-                    let gate = first[0] + first[1] * self.next_rand_f32();
+                    let gate = self.encounter_delay(first);
                     self.town_mut(owner).story.wild.remaining = Some(gate);
-                    gate + start[0] + start[1] * self.next_rand_f32()
+                    gate + self.encounter_delay(start)
                 }
             } - dt / SIM_SECONDS_PER_HOUR;
             if remaining > 0.0 {
                 self.town_mut(owner).raid_hours_left = Some(remaining);
                 continue;
             }
-            let delay = interval[0] + interval[1] * self.next_rand_f32();
-            self.town_mut(owner).raid_hours_left = Some(delay);
+            let delay = self.encounter_delay(interval);
+            self.town_mut(owner).raid_hours_left = Some(delay + remaining);
             self.spawn_ambient_raid_for(owner, false);
         }
         self.advance_raid_search();
@@ -117,7 +130,7 @@ impl GameWorld {
         let Some(rules) = self.raid_rules() else { return };
         let bands = rules.bands;
         let hard = self.game_mode == GameModeKind::Hard;
-        let days = self.calendar.elapsed_days;
+        let days = self.encounter_days();
         let pop = self.citizens.iter().filter(|c| c.owner == owner && c.race != CitizenRace::Construct).count() as u32;
         let value = if hard { pop } else { self.town_military_strength(owner) };
         let weights = bands.map(|b| {
@@ -135,7 +148,7 @@ impl GameWorld {
             }
             return;
         }
-        let mut roll = self.next_rand_u32() % total;
+        let mut roll = self.loot_count([0, total - 1]);
         let Some(tier) = weights.iter().position(|&weight| {
             if roll < weight { return true; }
             roll -= weight;

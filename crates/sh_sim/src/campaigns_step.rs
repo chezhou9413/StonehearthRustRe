@@ -472,6 +472,7 @@ impl GameWorld {
             attributes: self.roll_attributes(),
             protection_ticks: vec![0; hist.len()],
             job_levels_history: hist,
+            job_xp_history: Default::default(),
             allowed_jobs: None,
             work_orders: WorkOrderFlags::default(),
             working_for: None,

@@ -205,6 +205,7 @@ impl Walker {
 pub struct VisitorInfo<'a> {
     pub owner: u8,
     pub model: &'a str,
+    pub outfit: Option<&'a ShopOutfit>,
     pub name: &'a str,
     pub activity: &'static str,
     pub notice: Option<&'a crate::BulletinItem>,
@@ -245,7 +246,7 @@ impl GameWorld {
             Meeting::Lingering(_) => (lang::tr("sim.campaigns_visitors.visitor"), lang::tr("sim.campaigns_visitors.staying_city"), None),
         };
         let notice = notice.filter(|b| owner == self.viewer && b.visible_for(owner));
-        Some(VisitorInfo { owner, model: &actor.model, name, activity, notice })
+        Some(VisitorInfo { owner, model: &actor.model, outfit: actor.outfit.as_ref(), name, activity, notice })
     }
 
     //只在入场时搜索同一连通区域。封闭小地图允许在接待点会面。

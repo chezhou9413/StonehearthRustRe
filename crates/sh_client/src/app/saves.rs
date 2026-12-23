@@ -148,8 +148,8 @@ pub(super) fn load(state: &mut RunningState, assets: &AssetDatabase, slot: Strin
             .map(|world| LoadedWorldPayload { world, debug_init: None })
     });
     state.loader = Some(AsyncWorldLoader {
-        title, task, ready_payload: None, restore_from: Some(state.screen),
-        display_progress: 0.0, elapsed: 0.0, bg_seed: 0,
+        title, task: Some(task), restore_from: Some(state.screen),
+        display_progress: 0.0, bg_seed: 0,
     });
     state.screen = ScreenState::Loading;
     state.ui_state.show_save_panel = false;

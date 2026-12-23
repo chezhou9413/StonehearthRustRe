@@ -1,7 +1,7 @@
 use sh_assets::i18n as lang;
 use super::*;
 use crate::ui_build_designer::{card_clicked, list_text};
-use crate::ui_build_templates::{ICON_SEARCH, paper_search};
+use crate::ui_build_templates::paper_search;
 
 //名称和画刷标识允许组合检索，色号也支持没有井号的写法。
 fn matches(brush: &BrushDef, query: &str) -> bool {
@@ -54,7 +54,7 @@ pub(super) fn search(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, 
     let header = palette.with_max_y(palette.top() + 28.0);
     let field = header.with_max_x(header.right() - 76.0);
     *palette = palette.with_min_y(header.bottom() + 8.0);
-    let (_, step) = paper_search(ui, tex, assets, field, query, lang::tr("ui.build_designer.draw_name_colour_number"), ICON_SEARCH, BuildDrawer::Materials);
+    let (_, step) = paper_search(ui, tex, field, query, lang::tr("ui.build_designer.draw_name_colour_number"), BuildDrawer::Materials);
     let text = query.trim().to_lowercase();
     let result = (!text.is_empty()).then(|| Matches::find(ui, assets, tab, current, sample, &text));
     let total = assets.brushes.palette(tab.kind(), filter).len() + usize::from(current == filter && sample.is_some());

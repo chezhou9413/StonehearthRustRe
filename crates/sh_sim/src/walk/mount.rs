@@ -4,6 +4,9 @@ use sh_assets::biomes::Mount;
 use crate::{GameWorld, VoxelWorld};
 use super::WalkPose;
 pub mod flight;
+mod fire;
+mod destruction;
+pub use fire::{Fireball, Flame};
 
 //记录停驻点或最后离鞍的位置，盘旋动作由各端在该点附近连续播放。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -12,10 +15,12 @@ pub struct Perch {
     pub yaw: f32,
     pub bonded: bool,
     #[serde(default)]
+    pub fire_drake: bool,
+    #[serde(default)]
     pub circling: bool,
 }
 
-//姿态只用于漫步和联机显示，不向模拟提交任何居民移动。
+//姿态携带骑手的喷火方向，命中与伤害由房主统一计算。
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct MountPose {
     //本次骑乘的实际秒数，旁观端据此还原两次输入间隔。
@@ -33,6 +38,14 @@ pub struct MountPose {
     pub ridden: bool,
     pub bonded: bool,
     pub airborne: bool,
+    #[serde(default)]
+    pub fire_drake: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breath_pitch: Option<f32>,
+    #[serde(default)]
+    pub fireball: bool,
+    #[serde(skip)]
+    pub breath_age: f32,
 }
 
 impl MountPose {
@@ -48,7 +61,9 @@ impl MountPose {
 
     //客户端和房主都检查动作范围及伙伴所在的空间。
     pub(super) fn valid(self, world: &GameWorld) -> bool {
-        world.mount_spec().is_some() && self.ride_time.is_finite() && self.ride_time >= 0.0
+        world.mount_spec().is_some_and(|s| !self.fire_drake || s.fire_drake.is_some())
+            && self.breath_pitch.is_none_or(|p| self.ridden && self.fire_drake && p.abs() <= Self::AIM_LIMIT)
+            && self.ride_time.is_finite() && self.ride_time >= 0.0
             && self.pos.is_finite() && self.yaw.is_finite()
             && self.phase.is_finite() && self.bank.abs() <= 1.1 && self.pitch.abs() <= 1.3
             && [self.spread, self.flap, self.tuck, self.brake, self.pet].into_iter().all(|v| (0.0..=1.0).contains(&v))
@@ -59,7 +74,7 @@ impl MountPose {
 
 impl From<Perch> for MountPose {
     fn from(p: Perch) -> Self {
-        Self { pos: p.pos, yaw: p.yaw, bonded: p.bonded, ..Self::default() }
+        Self { pos: p.pos, yaw: p.yaw, bonded: p.bonded, fire_drake: p.fire_drake, ..Self::default() }
     }
 }
 
@@ -88,7 +103,8 @@ impl GameWorld {
         };
         if let Some(p) = self.players.iter_mut().find(|p| p.player_id == owner) {
             p.perch = Some(Perch {
-                pos: anchor.pos, yaw: anchor.yaw, bonded: anchor.bonded, circling: current.is_none(),
+                pos: anchor.pos, yaw: anchor.yaw, bonded: anchor.bonded, fire_drake: anchor.fire_drake,
+                circling: current.is_none(),
             });
         }
     }

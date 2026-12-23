@@ -87,7 +87,7 @@ pub(super) fn draw(
         let rect = Rect::from_min_size(origin + vec2(14.0, 8.0), vec2(655.0, 46.0));
         paint_gui_title(ui.painter(), ctx, tex, assets, rect, &heading, 26.0, 1.0);
         let close = Rect::from_min_size(origin + vec2(636.0, 13.0), Vec2::splat(30.0));
-        if sh_close_button(ui, ctx, tex, assets, close) {
+        if sh_close_button(ui, tex, close) {
             state.town_tier_success_tier = None;
             actions.extra_sfx.push(SfxKind::BulletinPageUp);
             return;

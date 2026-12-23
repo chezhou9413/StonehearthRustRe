@@ -43,6 +43,12 @@ impl<'a> SelectionInstances<'a> {
         self.push_range(mesh, 0..mesh.index_count, model, color);
     }
 
+    //负透明度通知蒙版顶点着色器沿用蓝图的深度偏移，已建成的部分仍按实体描边。
+    pub fn push_preview(&mut self, mesh: &'a GpuMesh, model: Mat4, mut color: [f32; 4]) {
+        color[3] = -color[3];
+        self.push(mesh, model, color);
+    }
+
     //合批后的建筑仅提交选中楼栋的索引范围，邻楼不参与描边。
     pub fn push_range(&mut self, mesh: &'a GpuMesh, indices: std::ops::Range<u32>, model: Mat4, color: [f32; 4]) {
         let instance = InstanceRaw {

@@ -31,8 +31,8 @@ impl RunningState {
             marks.fixture_row(pieces, angle, f.problem.is_some());
             if f.problem.is_some() {
                 let paint = Paint::new([255, 55, 38], 30, 185, 0.0);
-                for (a, b) in spec.rotated_regions(angle) {
-                    marks.draft_box(f.cell + a, f.cell + b - IVec3::ONE, paint);
+                for (a, b) in spec.exact_regions(angle) {
+                    marks.region_box(f.cell.as_vec3() + a, f.cell.as_vec3() + b, paint);
                 }
             }
         }
@@ -40,9 +40,9 @@ impl RunningState {
         let mark_door = |marks: &mut MapMarks, f: &sh_assets::building_template::BlueprintFixture, origin: IVec3| {
             let Some(spec) = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { return };
             if spec.door.is_none() { return; }
-            let (lo, hi) = spec.fixture_bounds(f.rotation_deg);
+            let (lo, hi) = spec.exact_bounds(f.rotation_deg);
             let p = origin + f.local_pos;
-            marks.door_facing(p + lo, p + hi, f.rotation_deg, false);
+            marks.door_facing(p.as_vec3() + lo, p.as_vec3() + hi, f.rotation_deg, false);
         };
         if self.tool == ToolMode::PlaceTemplate && let Some(t) = self.template_preview.as_ref().and_then(|p| p.drawing()) {
             for f in &t.bp.fixtures { mark_door(marks, f, t.origin); }
@@ -73,17 +73,17 @@ impl RunningState {
             let f = &draft.fixtures[i];
             if !draft.visible_fixture(f, ceiling) { continue; }
             let Some(spec) = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { continue };
-            let (lo, hi) = spec.fixture_bounds(f.rotation_deg);
+            let (lo, hi) = spec.exact_bounds(f.rotation_deg);
             if spec.door.is_some() {
-                marks.door_facing(f.local_pos + lo, f.local_pos + hi, f.rotation_deg, invalid);
+                marks.door_facing(f.local_pos.as_vec3() + lo, f.local_pos.as_vec3() + hi, f.rotation_deg, invalid);
                 continue;
             }
-            marks.fixture_footprint(f.local_pos + lo, f.local_pos + hi, f.rotation_deg, invalid);
+            marks.fixture_footprint(f.local_pos.as_vec3() + lo, f.local_pos.as_vec3() + hi, f.rotation_deg, invalid);
             let paint = if invalid { Paint::new([255, 0, 0], 128, 128, 0.0) }
                 else if selected.contains(&i) { Paint::new([255, 255, 0], 16, 128, 0.0) }
                 else { Paint::new([255, 255, 192], 16, 128, 0.0) };
-            for (a, b) in spec.rotated_regions(f.rotation_deg) {
-                marks.draft_box(f.local_pos + a, f.local_pos + b - IVec3::ONE, paint);
+            for (a, b) in spec.exact_regions(f.rotation_deg) {
+                marks.region_box(f.local_pos.as_vec3() + a, f.local_pos.as_vec3() + b, paint);
             }
         }
     }
@@ -106,10 +106,10 @@ impl RunningState {
                 let Some(kind) = self.world.resources.find(&f.uri) else { continue };
                 let Some(spec) = &self.world.resources.get(kind).meta.furniture else { continue };
                 let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
-                let (lo, hi) = spec.fixture_bounds(angle);
-                if !frustum.intersects_aabb((f.cell + lo).as_vec3(), (f.cell + hi).as_vec3()) { continue; }
+                let (lo, hi) = spec.exact_bounds(angle);
+                if !frustum.intersects_aabb(f.cell.as_vec3() + lo, f.cell.as_vec3() + hi) { continue; }
                 let rgb = if f.id == links.anchor { [255, 207, 62] } else { [91, 226, 130] };
-                marks.draft_box(f.cell + lo, f.cell + hi - IVec3::ONE, Paint::new(rgb, 38, 225, 0.055));
+                marks.region_box(f.cell.as_vec3() + lo, f.cell.as_vec3() + hi, Paint::new(rgb, 38, 225, 0.055));
             }
         }
         let mining_view = self.mining_view();
@@ -119,8 +119,8 @@ impl RunningState {
             if f.built { continue; }
             let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
             if let Some(spec) = &self.world.resources.get(kind).meta.furniture {
-                let (lo, hi) = spec.fixture_bounds(angle);
-                if !frustum.intersects_aabb((f.cell + lo).as_vec3(), (f.cell + hi).as_vec3()) { continue; }
+                let (lo, hi) = spec.exact_bounds(angle);
+                if !frustum.intersects_aabb(f.cell.as_vec3() + lo, f.cell.as_vec3() + hi) { continue; }
             }
             scene.terrain_previews.draw(&mut marks, &self.world, kind, f.cell, angle, Some(f.owner));
         }

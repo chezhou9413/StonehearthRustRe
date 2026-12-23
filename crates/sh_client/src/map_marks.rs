@@ -166,10 +166,15 @@ impl MapMarks {
 
     //选框共用整数格角点，贴面偏移只作用于深度，避免边线伸进相邻体素。
     pub fn draft_box(&mut self, min: glam::IVec3, max: glam::IVec3, paint: Paint) {
-        let size = max - min + IVec3::ONE;
+        self.region_box(min.as_vec3(), (max + IVec3::ONE).as_vec3(), paint);
+    }
+
+    //配件保留小数边界，薄地毯的选框不会抬到桌面。
+    pub fn region_box(&mut self, min: Vec3, end: Vec3, paint: Paint) {
+        let size = end - min;
         for (corner, u, v, _) in FACES {
-            self.visible.push(MarkFace::new((min + corner * size).as_vec3(),
-                (u * size).as_vec3(), (v * size).as_vec3(), 15, paint));
+            self.visible.push(MarkFace::new(min + corner.as_vec3() * size,
+                u.as_vec3() * size, v.as_vec3() * size, 15, paint));
         }
     }
 
@@ -204,10 +209,10 @@ impl MapMarks {
     //同一高度首尾相接的家具共用外框和箭头，混排围栏的缺口和拐角保留各自的边界。
     pub fn fixture_row<'a>(&mut self, pieces: impl Iterator<Item = (&'a sh_assets::vanilla::items::FurnitureSpec, IVec3)>,
         degrees: i32, invalid: bool) {
-        let mut row: Option<(IVec3, IVec3)> = None;
+        let mut row: Option<(Vec3, Vec3)> = None;
         for (spec, cell) in pieces {
-            let (lo, hi) = spec.fixture_bounds(degrees);
-            let (min, end) = (cell + lo, cell + hi);
+            let (lo, hi) = spec.exact_bounds(degrees);
+            let (min, end) = (cell.as_vec3() + lo, cell.as_vec3() + hi);
             if spec.door.is_some() {
                 self.door_facing(min, end, degrees, invalid);
                 continue;
@@ -228,12 +233,11 @@ impl MapMarks {
         }
     }
 
-    //底框贴住整数格边界，只用深度偏移压住地表，格内分隔线由地形绘制。
-    pub fn fixture_footprint(&mut self, min: IVec3, end: IVec3, degrees: i32, invalid: bool) {
+    //底框与箭头共用旋转后的真实边缘，格内分隔线由地形绘制。
+    pub fn fixture_footprint(&mut self, base: Vec3, end: Vec3, degrees: i32, invalid: bool) {
         let front = sh_assets::vanilla::fixtures::wall_normal(degrees).as_vec3();
         let right = Vec3::Y.cross(front);
-        let size = (end - min).as_vec3().with_y(0.0);
-        let base = min.as_vec3();
+        let size = (end - base).with_y(0.0);
         let border = if invalid { Paint::new([255, 55, 38], 38, 235, 0.0) }
             else { Paint::new([93, 225, 255], 32, 235, 0.0) };
         self.visible.push(MarkFace::new(base, Vec3::X * size.x, Vec3::Z * size.z, 15, border));
@@ -246,12 +250,12 @@ impl MapMarks {
     }
 
     //门的正面用金色箭头，背面用蓝色短横。两侧门框即使在低视角下也能区分。
-    pub fn door_facing(&mut self, min: IVec3, end: IVec3, degrees: i32, invalid: bool) {
+    pub fn door_facing(&mut self, min: Vec3, end: Vec3, degrees: i32, invalid: bool) {
         let front = sh_assets::vanilla::fixtures::wall_normal(degrees).as_vec3();
         let side = Vec3::Y.cross(front);
-        let size = (end - min).as_vec3();
+        let size = end - min;
         let width = size.dot(side.abs());
-        let base = min.as_vec3() + size.with_y(0.0) * 0.5;
+        let base = min + size.with_y(0.0) * 0.5;
         for (sign, color) in [(1.0, [255, 196, 38]), (-1.0, [80, 195, 255])] {
             let rgb = if invalid { [255, 65, 42] } else { color };
             let dir = front * sign;

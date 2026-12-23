@@ -433,6 +433,7 @@ impl RemoteClientSession {
         world.walkers = d.walkers;
         self.update_rtt(world, &d.rtt_ms);
         world.projectiles = d.projectiles;
+        world.fireballs = d.fireballs;
         world.travelers = d.travelers;
         world.signal_pings = d.signal_pings;
 
@@ -499,6 +500,7 @@ impl RemoteClientSession {
             c.protection_ticks = meta.protection_ticks.clone();
             c.teleport_day = meta.teleport_day;
             c.job_levels_history = meta.job_levels_history.clone();
+            c.job_xp_history = meta.job_xp_history.clone();
             c.allowed_jobs = meta.allowed_jobs.clone();
             c.gear = meta.gear;
             if c.traits != meta.traits || c.extra_traits != meta.extra_traits {
@@ -576,6 +578,7 @@ pub fn apply_world_snapshot(
     }
     world.hostiles = snap.hostiles;
     world.projectiles = snap.projectiles;
+    world.fireballs = snap.fireballs;
     world.enemy_camps = snap.enemy_camps;
     world.campaigns = snap.campaigns;
     world.wild_critters = snap.wild_critters;
@@ -620,6 +623,7 @@ fn citizen_from_meta(m: &NetCitizenMeta, resources: &ResourceCatalog) -> Citizen
         attributes: m.attributes,
         protection_ticks: m.protection_ticks.clone(),
         job_levels_history: m.job_levels_history.clone(),
+        job_xp_history: m.job_xp_history.clone(),
         allowed_jobs: m.allowed_jobs.clone(),
         work_orders: m.work_orders,
         avoid_taming: m.avoid_taming,

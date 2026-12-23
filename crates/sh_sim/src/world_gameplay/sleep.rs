@@ -100,6 +100,10 @@ pub(super) fn step(world: &mut GameWorld, i: usize, dt: f32, rules: &SleepRules)
             finish_personal_activity(world, i);
             return;
         }
+    } else if !world.terrain.is_dry_stand(c.cell_pos()) {
+        //涨水或地面被挖掉时立即起身，按已睡时长结算。
+        finish_personal_activity(world, i);
+        return;
     }
     let gender = usize::from(c.gender == CitizenGender::Female);
     match c.anim_state {

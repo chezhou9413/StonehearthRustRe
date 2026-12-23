@@ -5,7 +5,7 @@ use sh_assets::building_template::{
     BlueprintFixture, BlueprintVoxel, BuildMaterial, BuildVoxelKind, CompiledBlueprint, WallView,
 };
 
-use crate::embark::KingdomKind;
+use crate::embark::{EmbarkConfig, KingdomKind};
 
 mod player_set;
 pub use player_set::PlayerSet;
@@ -51,11 +51,12 @@ pub enum ConnectionState {
 
 //房主可以调整的房间选项。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MultiplayerSettings {
     pub allow_remote_connections: bool,
-    #[serde(default)]
     pub dedicated: bool,
     pub max_players: u8,
+    pub starting_population: usize,
     pub game_speed_anarchy: bool,
     pub server_port: u16,
     pub room_name: String,
@@ -67,6 +68,7 @@ impl Default for MultiplayerSettings {
             allow_remote_connections: false,
             dedicated: false,
             max_players: 4,
+            starting_population: EmbarkConfig::SIZES[0],
             game_speed_anarchy: false,
             server_port: DEFAULT_SERVER_PORT,
             room_name: lang::tr("sim.multiplayer.stonehearth_opens_room").to_string(),
@@ -517,6 +519,7 @@ pub enum PlayerCommand {
         cell: [i32; 3],
         loadout_key: String,
         members: Vec<crate::embark::GuestMember>,
+        supplies: Option<crate::embark::Supplies>,
         turns: u8,
     },
     PlaceCampBanner {

@@ -42,9 +42,11 @@ impl GameWorld {
     }
 
     //家具、分区、梯子和站在楼板上的居民不能随局部拆墙一起失去支撑。
-    fn check_removal(&self, site: &ConstructionSite, removed: &HashSet<IVec3>) -> Result<(), &'static str> {
+    pub(crate) fn check_removal(&self, removed: &HashSet<IVec3>) -> Result<(), &'static str> {
         if removed.is_empty() { return Ok(()); }
-        let (min, max) = site.bounds_xz();
+        let min = removed.iter().copied().reduce(IVec3::min).unwrap();
+        let max = removed.iter().copied().reduce(IVec3::max).unwrap();
+        let (min, max) = (glam::IVec2::new(min.x, min.z), glam::IVec2::new(max.x, max.z));
         if let Some(error) = self.zone_placement_error(Area { min, max }, true, |p| removed.contains(&(p - IVec3::Y))) {
             return Err(error);
         }
@@ -99,7 +101,7 @@ impl GameWorld {
             return Err(lang::tr("sim.blueprint_site.remodel_unchanged"));
         }
         let removed = remaining.into_keys().collect();
-        self.check_removal(original, &removed)?;
+        self.check_removal(&removed)?;
         shape.check_remodel(self, bp, &site, &old)?;
         self.remove_remodel_cells(i, removed);
         site.original_ground = std::mem::take(&mut self.buildings[i].original_ground);

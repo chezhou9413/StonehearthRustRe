@@ -62,7 +62,7 @@ struct MarkPixel {
     let color = mix(fill, in.line_color, edge);
     let linear = select(pow((color.rgb + vec3(0.055)) / 1.055, vec3(2.4)),
                         color.rgb / 12.92, color.rgb <= vec3(0.04045));
-    //沿视线分离共面像素，偏移略大于蓝图地板的 0.008 格，保持底框和地板格线重合。
-    let bias = max((1.0 - in.position.z) * in.position.w * 0.012, 4.0 / 16777216.0);
+    //蓝图至少前移四个深度单位，拖选框多留四个，远景下也保持两层分离。
+    let bias = max((1.0 - in.position.z) * in.position.w * 0.012, 8.0 / 16777216.0);
     return MarkPixel(vec4(linear, color.a), max(in.position.z - bias, 0.0));
 }

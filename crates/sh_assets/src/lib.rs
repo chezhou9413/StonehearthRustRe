@@ -129,6 +129,13 @@ impl AssetDatabase {
         resources_raw.native = native;
         resources_raw.biomes = biomes;
         resources_raw.map_options = map_options::load(&vfs, &registry)?;
+        for path in registry.summaries().iter().filter_map(|m| m.embark_editor.as_deref()) {
+            let rules: defs::EmbarkEditor = registry.definition(&vfs, path)?;
+            if !(1..=8).contains(&rules.max_traits) || rules.max_items == 0 {
+                return Err(crate::error::AssetError::Definition(format!("{path} 的特性上限须为 1 到 8，物资上限须大于 0")));
+            }
+            resources_raw.embark_editor = Some(rules);
+        }
         resources_raw.creatures = registry.definition(&vfs, "sh_core:creature_combat")?;
         for biome in &resources_raw.biomes {
             if let Some(cave) = &biome.cavern {

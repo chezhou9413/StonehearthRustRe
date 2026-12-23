@@ -169,13 +169,15 @@ impl GameWorld {
             && spec.rotated_regions(angle).any(|(a, b)| (p - cell).cmpge(a).all() && (p - cell).cmplt(b).all());
         if let Some(e) = self.zone_placement_error(area, false, contains) { return Some(e); }
         if let Some(e) = self.site_placement_error(area, replacing, None, contains) { return Some(e); }
+        let (start, end) = spec.exact_bounds(angle);
         for f in self.furniture.iter().filter(|f| Some(f.id) != moving && Some(f.id) != pending) {
             let blocked = if let Some(other) = f.shape(&self.resources) {
                 let yaw = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
-                other.rotated_regions(yaw).any(|(a, b)| {
-                    let (a, b) = (f.cell + a, f.cell + b);
-                    a.cmplt(max).all() && b.cmpgt(min).all() && spec.rotated_regions(angle)
-                        .any(|(lo, hi)| a.cmplt(cell + hi).all() && b.cmpgt(cell + lo).all())
+                let delta = (f.cell - cell).as_vec3();
+                other.exact_regions(yaw).any(|(a, b)| {
+                    let (a, b) = (delta + a, delta + b);
+                    a.cmplt(end).all() && b.cmpgt(start).all() && spec.exact_regions(angle)
+                        .any(|(lo, hi)| a.cmplt(hi).all() && b.cmpgt(lo).all())
                 })
             } else { contains(f.cell) };
             if blocked { return Some(lang::tr("sim.blueprint_site.overlap_existing_furniture_workstations")); }

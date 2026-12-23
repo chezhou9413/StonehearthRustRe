@@ -16,6 +16,7 @@ use crate::ui_shell_kit::{
 mod appeal;
 mod equipment;
 mod header;
+pub(crate) use header::name_field;
 mod morale;
 mod titles;
 pub(crate) mod pet;
@@ -133,7 +134,7 @@ pub fn draw_citizen_character_sheet(
                 1.0,
             );
             let close_r = Rect::from_min_size(Pos2::new(win_r.right() - 42.0, win_r.top() + 12.0), Vec2::splat(26.0));
-            if sh_close_button(ui, ctx, tex, assets, close_r) {
+            if sh_close_button(ui, tex, close_r) {
                 ui_state.character_sheet_citizen_id = None;
                 actions.closed_menu = true;
             }

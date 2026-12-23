@@ -106,8 +106,8 @@ pub fn wall_normal(degrees: i32) -> IVec3 {
     [IVec3::NEG_Z, IVec3::NEG_X, IVec3::Z, IVec3::X][(degrees.rem_euclid(360) / 90) as usize]
 }
 
-//绕竖轴作整格旋转，负方向的半开区间按最后一格计算。
-pub(super) fn rotate(p: Vec3, degrees: i32) -> Vec3 {
+//用坐标交换精确旋转原始边界，避免直角旋转带入三角函数误差。
+pub(crate) fn rotate(p: Vec3, degrees: i32) -> Vec3 {
     match degrees.rem_euclid(360) {
         90 => Vec3::new(p.z, p.y, -p.x),
         180 => Vec3::new(-p.x, p.y, -p.z),
@@ -122,11 +122,11 @@ impl ResourceCatalog {
         let Some(meta) = self.find(uri).map(|id| &self.get(id).meta) else { return center };
         let Some(spec) = &meta.furniture else { return center };
         //静态网格的原点在底面中央，按旋转后的实际占地对齐。带骨架和门轴的模型保留原始枢轴。
-        if spec.workshop.is_none() && !spec.is_portal && spec.door.is_none() && meta.siege_gizmo.is_none()
+        if !spec.static_pivot && spec.workshop.is_none() && !spec.is_portal && spec.door.is_none() && meta.siege_gizmo.is_none()
             && !self.vanilla.as_ref().is_some_and(|v| v.tribute.aftermath.invasion.chime == uri) {
             let angle = (yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
-            let (lo, hi) = spec.fixture_bounds(angle);
-            return center - MIDDLE + (lo + hi).as_vec3().with_y(0.0) * 0.5;
+            let (lo, hi) = spec.exact_bounds(angle);
+            return center - MIDDLE + (lo + hi).with_y(0.0) * 0.5;
         }
         spec.fixture_position(center, yaw)
     }
@@ -143,7 +143,7 @@ impl FurnitureSpec {
         (self.collision_min, self.collision_max) = bounds[0];
         self.footprint = self.collision_max - self.collision_min;
         self.blocks_walk = true;
-        self.regions = FixtureRegions::Plant(Box::new(bounds));
+        self.regions = FixtureRegions::Plant(Box::new(bounds.map(|(a, b)| (a.as_vec3(), b.as_vec3()))));
     }
 
     //已安装的窗和草图上的窗使用相同的格子范围。
@@ -165,18 +165,35 @@ impl FurnitureSpec {
         (rotate(self.region_origin, degrees) - MIDDLE + Vec3::splat(0.5)).floor()
     }
 
-    //围绕区域原点转向，再把各格中心对齐到放置点。偶数宽度不能只交换长和宽。
-    pub fn rotated_regions(&self, degrees: i32) -> impl Iterator<Item = (IVec3, IVec3)> + '_ {
+    //原版先旋转碰撞盒的两个角，再平移到锚点，半格边界不会随朝向跳到另一侧。
+    pub fn exact_regions(&self, degrees: i32) -> impl Iterator<Item = (Vec3, Vec3)> + '_ {
         let (regions, shift) = match &self.regions {
             FixtureRegions::Plant(bounds) => (std::slice::from_ref(&bounds[(degrees.rem_euclid(360) / 90) as usize]), None),
-            FixtureRegions::Boxes(boxes) => (boxes.as_slice(), Some(rotate(MIDDLE, degrees) - MIDDLE - self.grid_origin(degrees))),
+            FixtureRegions::Boxes(boxes) => (boxes.as_slice(), Some(self.grid_origin(degrees))),
         };
         regions.iter().map(move |&(lo, hi)| {
             let Some(shift) = shift else { return (lo, hi) };
-            let a = (rotate(lo.as_vec3(), degrees) + shift).as_ivec3();
-            let b = (rotate((hi - IVec3::ONE).as_vec3(), degrees) + shift).as_ivec3();
-            (a.min(b), a.max(b) + IVec3::ONE)
+            let (a, b) = (rotate(lo, degrees), rotate(hi, degrees));
+            (a.min(b) - shift, a.max(b) - shift)
         })
+    }
+
+    //模型、底框和蓝图转向共用连续坐标，只有登记体素时才换算为格子。
+    pub fn exact_bounds(&self, degrees: i32) -> (Vec3, Vec3) {
+        self.exact_regions(degrees).reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b))).unwrap()
+    }
+
+    //将配件绕所在格的中心转动，偶数宽度的门窗和半格家具使用同一个基准。
+    pub(crate) fn rotation_offset(&self, from: i32, to: i32) -> IVec3 {
+        let (lo, hi) = self.exact_bounds(from);
+        let a = rotate(lo - MIDDLE, to - from);
+        let b = rotate(hi - MIDDLE, to - from);
+        (a.min(b) + MIDDLE - self.exact_bounds(to).0).round().as_ivec3()
+    }
+
+    //地形支撑和通行格沿用整数坐标。
+    pub fn rotated_regions(&self, degrees: i32) -> impl Iterator<Item = (IVec3, IVec3)> + '_ {
+        self.exact_regions(degrees).map(super::items::grid_box)
     }
 
     //支撑面取旋转后整体包围盒的底面或背面，上界不占格。

@@ -471,6 +471,8 @@ pub enum SimEvent {
     ItemPickedUp { pos: Vec3 },
     ItemDelivered { pos: Vec3, kind: ResourceId, animated: bool },
     TerrainDug { pos: Vec3 },
+    //命中表面保留法线，破碎粒子沿外侧喷出，半径为零表示持续龙息。
+    DrakeImpact { pos: Vec3, normal: Vec3, radius: f32, shattered: bool },
     Waterfall { pos: Vec3, drop: f32, mass: u8 },
     StockpileCreated { owner: u8, zone_id: Option<u32> },
     FarmCreated { owner: u8, zone_id: Option<u32> },
@@ -571,6 +573,7 @@ impl SimEvent {
             Self::Combat(effect) | Self::FlightImpact { effect, .. } => Some(effect.origin()),
             Self::HarvestHit { pos, .. } | Self::HarvestComplete { pos, .. }
             | Self::ItemPickedUp { pos } | Self::ItemDelivered { pos, .. } | Self::TerrainDug { pos }
+            | Self::DrakeImpact { pos, .. }
             | Self::GearEquipped { pos, .. } | Self::GizmoAction { pos, .. } | Self::Waterfall { pos, .. }
             | Self::FlightStart { pos, .. } | Self::FlightTurn { pos, .. } | Self::FlightEnd { pos, .. }
             | Self::FarmHoeSwing { pos, .. } | Self::FarmSoilTilled { pos } | Self::FarmCropPlanted { pos, .. }

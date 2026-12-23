@@ -3,53 +3,17 @@ use super::{WorkshopPage, RecipeView, SfxKind, hover_sound, label};
 use crate::ui::UiActions;
 use crate::ui_assets::UiTextures;
 use crate::ui_hud::skin;
+use crate::ui_game_skin::tools::{self, ToolIcon};
 use egui::{Align2, Color32, Rect, Sense, Ui, Vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{CraftOrderMode, ResolvedRecipe};
 
-//搜索框保留原图背景和输入法可编辑的文本框，有输入时提供快捷清空按钮。
-pub(super) fn draw_search(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, state: &mut WorkshopPage) -> bool {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 50.0), Sense::hover());
-    skin::picture(
-        ui,
-        tex,
-        assets,
-        "stonehearth/ui/game/show_workshop/images/craftSearchBar.png",
-        rect,
-    );
-    let has_text = !state.search.is_empty();
-    let right_pad = if has_text { 78.0 } else { 50.0 };
+//清空检索后仍可直接输入配方，搜索提示保留在放大镜上。
+pub(super) fn draw_search(ui: &mut Ui, tex: &UiTextures, state: &mut WorkshopPage) -> bool {
+    let rect = ui.max_rect().shrink2(egui::vec2(0.0, 4.0));
     let id = ui.id().with("recipe_search_input");
-    let mut changed = ui.put(
-        Rect::from_min_max(rect.min + egui::vec2(10.0, 5.0), rect.max - egui::vec2(right_pad, 5.0)),
-        egui::TextEdit::singleline(&mut state.search)
-            .id(id)
-            .hint_text(label("placeholder"))
-            .text_color(Color32::WHITE)
-            .frame(false),
-    ).changed();
-    if has_text {
-        let clear_rect = Rect::from_center_size(egui::pos2(rect.max.x - 62.0, rect.center().y), egui::vec2(24.0, 24.0));
-        let clear = ui
-            .interact(clear_rect, ui.id().with("recipe_search_clear"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(lang::tr("ui.workshop.empty_search"));
-        let bg = if clear.hovered() {
-            Color32::from_rgba_unmultiplied(210, 172, 90, 90)
-        } else {
-            Color32::from_rgba_unmultiplied(0, 0, 0, 90)
-        };
-        let fg = if clear.hovered() { Color32::WHITE } else { Color32::from_gray(205) };
-        ui.painter().rect_filled(clear_rect, 4.0, bg);
-        skin::caption(ui, clear_rect, Align2::CENTER_CENTER, "×", 16.0, fg);
-        if clear.clicked() {
-            state.search.clear();
-            changed = true;
-        }
-    }
-    let icon_rect = Rect::from_min_max(egui::pos2(rect.max.x - 46.0, rect.min.y + 4.0), rect.max - egui::vec2(4.0, 4.0));
-    ui.interact(icon_rect, ui.id().with("recipe_search_tip"), Sense::hover())
-        .on_hover_text(lang::tr("ui.workshop.searchable_formulation_finished_product_material"));
+    let (changed, lens) = tools::search_with_clear(ui, tex, rect, id, &mut state.search, &label("placeholder"));
+    lens.on_hover_text(lang::tr("ui.workshop.searchable_formulation_finished_product_material"));
     changed
 }
 
@@ -106,7 +70,7 @@ pub(super) fn grid(
         if state.search.trim().is_empty() { ui.label(lang::tr("ui.workshop.workshop_unlocked_recipe")); }
         else {
             ui.label(lang::tr("ui.workshop.eligible_formulations_try_shorter_finished"));
-            if ui.button(lang::tr("ui.workshop.empty_search")).clicked() {
+            if ToolIcon::Clear.labeled(ui, tex, lang::tr("ui.workshop.empty_search"), false, egui::vec2(142.0, 32.0)).clicked() {
                 state.search.clear();
                 state.focus_recipe = true;
                 actions.small_click = true;

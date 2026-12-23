@@ -18,8 +18,7 @@ pub(super) struct AttackRig {
 
 impl AttackRig {
     //按实际实体读取臂展、动作表及其继承的资源目录。
-    pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, entity: &str) -> Result<Self> {
-        let doc = registry.load_merged_json(vfs, entity)?;
+    pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, entity: &str, doc: &Value) -> Result<Self> {
         let invalid = |field: &str| AssetError::Definition(lang::trf("assets.vanilla.monster_entity_s_invalid", &[format_args!("{entity}"), format_args!("{field}")]));
         let info = &doc["components"]["render_info"];
         let path = registry.resolve_uri(info["animation_table"].as_str().ok_or_else(|| invalid("animation_table"))?, "")?;
@@ -33,7 +32,7 @@ impl AttackRig {
         };
         let reach = size("stonehearth:entity_reach", 1.0)?;
         let radius = size("stonehearth:entity_radius", 0.5)?;
-        let sight = crate::vanilla::jobs::BattleRules::sight(&doc, entity)?;
+        let sight = crate::vanilla::jobs::BattleRules::sight(doc, entity)?;
         //从物种继承的命中效果取概率，骸骨狼只继承普通怪物的能力。
         let infection = &doc["entity_data"]["stonehearth:buffs"]["inflictable_debuffs"]["infection"];
         let infection_chance = if infection["uri"] == crate::vanilla::jobs::UNDEAD_INFECTION {

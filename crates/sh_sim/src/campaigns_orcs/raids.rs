@@ -93,7 +93,7 @@ impl GameWorld {
             let config = &rules.challenges[&tier].raids;
             self.towns[owner as usize].story.khan.sent += 1;
             if self.towns[owner as usize].story.khan.sent < config.limit {
-                let delay = if self.game_mode == GameModeKind::Hard {
+                let delay = if config.game_mode_tuning && self.game_mode == GameModeKind::Hard {
                     config.delay.map(|h| (h * rules.hard_delay_modifier).round())
                 } else { config.delay };
                 self.towns[owner as usize].story.khan.raid_at = Some(self.khan_deadline(delay));

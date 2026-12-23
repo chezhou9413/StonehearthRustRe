@@ -149,6 +149,8 @@ impl PortraitRenderer {
         outfit_style: OutfitStyle,
         appearance_id: usize,
         epic_beard: bool,
+        trader_layers: Option<&[String]>,
+        hat: Option<&str>,
     ) -> Option<TextureHandle> {
         let spec = HumanAppearanceSpec::decode(appearance_id);
         let gdir = if spec.is_female { "female" } else { "male" };
@@ -166,7 +168,10 @@ impl PortraitRenderer {
                         spec.eyes_material_path(),
                     ],
                 );
-                let outfit_path = portrait_outfit_path(outfit_style, spec.is_female);
+                let outfit_path = match trader_layers {
+                    Some(layers) => layers.first().map_or_else(|| crate::model_cache::trader_outfit(spec.is_female), String::as_str),
+                    None => portrait_outfit_path(outfit_style, spec.is_female),
+                };
                 let fallback_outfit = if spec.is_female {
                     "stonehearth/jobs/worker/worker_outfit/worker_outfit_female.qb"
                 } else {
@@ -206,6 +211,9 @@ impl PortraitRenderer {
                     && let Some(p) = self.get_or_load_part(assets, fhp, MatrixFilter::All)
                 {
                     parts.push(p);
+                }
+                for path in trader_layers.into_iter().flatten().skip(1).map(String::as_str).chain(hat) {
+                    if let Some(p) = self.get_or_load_part(assets, path, MatrixFilter::All) { parts.push(p); }
                 }
             }
             CitizenRace::Rabbit => {
@@ -247,10 +255,12 @@ impl PortraitRenderer {
                 let body = &race.bodies[spec.hair_style as usize % race.bodies.len()];
                 let outfit = &race.outfits["stonehearth:jobs:worker"];
                 let coat = if spec.is_female { outfit.female.as_ref().unwrap_or(&outfit.body) } else { &outfit.body };
-                parts.push(self.get_or_load_part(assets, body, MatrixFilter::HeadEarTorso)?);
-                parts.push(self.get_or_load_part(assets, coat, MatrixFilter::HumanOutfit)?);
-                if let Some(path) = &outfit.helmet {
-                    parts.push(self.get_or_load_part(assets, path, MatrixFilter::All)?);
+                //模组种族可能使用一体式身体，缺少独立肩甲或上衣时仍绘制本体。
+                parts.push(self.get_or_load_part(assets, body, MatrixFilter::HeadEarTorso)
+                    .or_else(|| self.get_or_load_part(assets, body, MatrixFilter::Subject))?);
+                if let Some(p) = self.get_or_load_part(assets, coat, MatrixFilter::HumanOutfit) { parts.push(p); }
+                if let Some(path) = &outfit.helmet && let Some(p) = self.get_or_load_part(assets, path, MatrixFilter::All) {
+                    parts.push(p);
                 }
             }
             CitizenRace::Goblin => {
@@ -281,9 +291,13 @@ impl PortraitRenderer {
     }
 
     //用话题实体的完整体素模型生成前景，不做人物肖像的部件筛选。
-    pub fn render_subject(&mut self, ctx: &Context, assets: &AssetDatabase, path: &str) -> Option<TextureHandle> {
+    pub fn render_subject(&mut self, ctx: &Context, assets: &AssetDatabase, path: &str, outfit: Option<&str>) -> Option<TextureHandle> {
         let part = self.get_or_load_part(assets, path, MatrixFilter::Subject)?;
-        self.render_parts(ctx, vec![part], None, path.to_owned())
+        let mut parts = vec![part];
+        if let Some(layer) = outfit && let Some(p) = self.get_or_load_part(assets, layer, MatrixFilter::Subject) {
+            parts.push(p);
+        }
+        self.render_parts(ctx, parts, None, path.to_owned())
     }
 
     //共用投影、深度缓冲与面光照，最后上传到界面纹理。
@@ -392,10 +406,12 @@ impl PortraitRenderer {
         if let Some(cached) = self.part_cache.get(&key) {
             return cached.clone();
         }
-        let extracted = assets
-            .load_qb(path)
-            .ok()
-            .and_then(|model| extract_surface_part(&model, filter));
+        let (file, matrix) = path.rsplit_once('#').map_or((path, None), |(file, name)| (file, Some(name)));
+        let extracted = assets.load_qb(file).inspect_err(|e| log::warn!("无法加载肖像模型 {path}，{e}"))
+            .ok().and_then(|mut model| {
+                if let Some(name) = matrix { model.matrices.retain(|m| m.name.eq_ignore_ascii_case(name)); }
+                extract_surface_part(&model, filter)
+            });
         self.part_cache.insert(key, extracted.clone());
         extracted
     }

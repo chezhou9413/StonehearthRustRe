@@ -14,7 +14,7 @@ use sh_sim::{
 };
 
 //客户端与服务端在进入同一世界前核对协议。
-pub const NET_PROTOCOL_VERSION: u32 = 35;
+pub const NET_PROTOCOL_VERSION: u32 = 37;
 pub mod terrain;
 //常规姿态快照的发送间隔，以实际时间计。
 pub const SNAPSHOT_SECS: f32 = 0.10;
@@ -232,6 +232,7 @@ pub struct NetCitizenMeta {
     pub working_for: Option<u8>,
     pub work_speed: f32,
     pub job_levels_history: Vec<u8>,
+    pub job_xp_history: std::collections::BTreeMap<usize, f32>,
     pub allowed_jobs: Option<Vec<JobId>>,
     pub female: bool,
     pub mind: u8,
@@ -292,6 +293,7 @@ impl NetCitizenMeta {
             working_for: c.working_for,
             work_speed: c.work_speed,
             job_levels_history: c.job_levels_history.clone(),
+            job_xp_history: c.job_xp_history.clone(),
             allowed_jobs: c.allowed_jobs.clone(),
             female: c.gender == sh_sim::CitizenGender::Female,
             mind: c.mind,
@@ -385,6 +387,8 @@ pub struct WorldSnapshotPacket {
     pub citizens: Vec<NetCitizenMeta>,
     pub hostiles: ironvoxel::ecs::Dense<HostileUnit>,
     pub projectiles: Vec<CombatProjectile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fireballs: Vec<sh_sim::walk::mount::Fireball>,
     #[serde(default)]
     pub enemy_camps: Vec<EnemyCamp>,
     #[serde(default)]
@@ -482,6 +486,8 @@ pub struct TickDeltaPacket {
     pub hostiles: HostileUpdate,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projectiles: Vec<CombatProjectile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fireballs: Vec<sh_sim::walk::mount::Fireball>,
     pub animals: AnimalUpdate,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub travelers: Vec<sh_sim::Traveler>,

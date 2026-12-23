@@ -74,6 +74,7 @@ Source: "{#SourceRoot}\crates\ironvoxel\README.md"; DestDir: "{app}\ModSDK\sourc
 Source: "{#SourceRoot}\crates\ironvoxel\template\*"; DestDir: "{app}\ModSDK\source\crates\ironvoxel\template"; Excludes: "*.rs,*.toml,target\*"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\crates\ironvoxel\LICENSE"; DestDir: "{app}\ModSDK\source\crates\ironvoxel"; Flags: ignoreversion
 Source: "{#SourceRoot}\crates\sh_client\assets\qq_feedback.jpg"; DestDir: "{app}\ModSDK\source\crates\sh_client\assets"; Flags: ignoreversion
+Source: "{#SourceRoot}\crates\sh_client\assets\tool_icons.png"; DestDir: "{app}\ModSDK\source\crates\sh_client\assets"; Flags: ignoreversion
 Source: "{#SourceRoot}\crates\windows\icon.rc"; DestDir: "{app}\ModSDK\source\crates\windows"; Flags: ignoreversion
 Source: "{#SourceRoot}\crates\windows\StonehearthRustRe.ico"; DestDir: "{app}\ModSDK\source\crates\windows"; Flags: ignoreversion
 Source: "{#SourceRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion

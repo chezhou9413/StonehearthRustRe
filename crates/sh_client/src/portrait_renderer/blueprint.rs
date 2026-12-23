@@ -20,9 +20,9 @@ impl PortraitRenderer {
                 continue;
             };
             if let Some(spec) = entry.resource_id.and_then(|id| assets.resources.get(id).meta.furniture.as_ref()) {
-                let (lo, hi) = spec.fixture_bounds(f.rotation_deg);
-                min = min.min((f.local_pos + lo).as_vec3());
-                max = max.max((f.local_pos + hi).as_vec3());
+                let (lo, hi) = spec.exact_bounds(f.rotation_deg);
+                min = min.min(f.local_pos.as_vec3() + lo);
+                max = max.max(f.local_pos.as_vec3() + hi);
             }
             let yaw = (f.rotation_deg as f32).to_radians();
             let center = f.local_pos.as_vec3() + Vec3::new(0.5, 0.0, 0.5);

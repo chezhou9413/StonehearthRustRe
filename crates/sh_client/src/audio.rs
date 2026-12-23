@@ -746,6 +746,13 @@ impl AudioEngine {
             SimEvent::ItemDelivered { animated: true, .. } => return,
             SimEvent::ItemDelivered { pos, .. } => (SfxKind::DropWood, pos, 0.56, 0.14),
             SimEvent::TerrainDug { .. } => return,
+            SimEvent::DrakeImpact { pos, radius, .. } => {
+                if radius > 0.0 {
+                    self.scene.trigger(Cue::FireHit, pos, 0.0, self.tx.as_ref());
+                    self.scene.trigger(Cue::SupportRemoved, pos, 0.0, self.tx.as_ref());
+                }
+                return;
+            }
             SimEvent::FarmHoeSwing { pos, race, .. } => {
                 let cue = Cue::Hoe(crate::model_cache::CitizenRigKind::hoe_index(race));
                 return self.scene.trigger(cue, pos, 0.0, self.tx.as_ref());

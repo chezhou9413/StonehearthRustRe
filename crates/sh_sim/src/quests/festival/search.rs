@@ -156,7 +156,7 @@ impl GameWorld {
         self.players.iter().find_map(|p| {
             let find = self.town(p.player_id).story.gm.festivals.values().filter_map(|s| s.hunt.as_ref())
                 .flat_map(|h| &h.items).find(|i| i.id == id)?;
-            Some(VisitorInfo { owner: p.player_id, model: &find.model, notice: None,
+            Some(VisitorInfo { owner: p.player_id, model: &find.model, outfit: None, notice: None,
                 name: if find.hidden { lang::tr("sim.quests.s_suspicious_collection") } else { lang::tr("sim.quests.s_holiday_collection") },
                 activity: if find.requested { lang::tr("sim.quests.waiting_hearthlings_pick_up") } else if find.hidden { lang::tr("sim.quests.unmask_disguise") } else { lang::tr("sim.quests.designated_hearthlings_collect") } })
         })

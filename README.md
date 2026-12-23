@@ -14,13 +14,20 @@ An unofficial Rust reimplementation for Windows x64. Building requires no game d
 
 **[下载最新版安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [安装指南和可选模组](docs/Install-zh-CN.md) · [反馈问题](https://github.com/chezhou9413/StonehearthRustRe/issues)
 
-运行以 `win64-Setup.exe` 结尾的 Windows x64 安装包。可选模组包二选一，`Mods-win64.zip` 包含 ACE 社区扩展、自定义地图、萤火虫氏族和穗灯谷鼠族，`Mods-Plus-DragonRider-win64.zip` 还包含龙骑士和风栖群岛。直接解压到 `StonehearthRustRe.exe` 所在目录，压缩包已包含 `mods` 文件夹。
+运行以 `win64-Setup.exe` 结尾的 Windows x64 安装包。可选模组包二选一，`Mods-win64.zip` 包含 ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族和[精心准备](mods/prepare_carefully/README.md)，`Mods-Plus-DragonRider-win64.zip` 还包含龙骑士和风栖群岛。直接解压到 `StonehearthRustRe.exe` 所在目录，压缩包已包含 `mods` 文件夹。
 
 1. 准备 Windows x64 和本机安装的 Stonehearth，运行试玩版安装包。向导中先选择含有 `mods/stonehearth.smod` 的原版目录，再单独选择试玩版安装目录。
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 反馈问题时附上主菜单左下角的版本号、复现步骤和截图。出现闪退时，请在再次启动前保存安装目录里的 `logs/Player.log`。如果已经重启过一次，请一并保留 `logs/Player.prev.log`。分享日志前先移除私人信息。性能问题可附上同一次采集的 `profile-*.json` 和 `profile-*.jsonl`。
 
-### 试玩版 0.1.18 · 远距离搬运、资源堆与建筑回填
+### 试玩版 0.1.18 · 建筑对齐、单位头像与龙骑士
+
+**已安装 0.1.18 的玩家请在「关于 → 版本声明」核对联机协议。** 此次更新使用协议 37，房主、客户端和独立服务端请一起更新。使用龙骑士的玩家还需将模组更新到 0.6.0。
+
+- 建筑蓝图、落地模型和放置框共用家具的实际尺寸和旋转基准，修正了桌椅、货架等配件的偏移和格线重叠。选中旅客、商人、魔像和植物时显示对应外观。
+- 在「设置 → 画面」可将界面缩放至 60% 至 200%。调整联机大厅排版，改善远程控制时的视角漂移和进入地图时的闪烁。
+- 开局人数按名册生效。[精心准备](mods/prepare_carefully/README.md) 支持调整开局物资、金币、炉民外观、属性与特性。回到以前的职业时会恢复该职业的等级和剩余经验。
+- 启用[龙骑士](ModSDK/examples/windroost/README.md)后，按 F6 漫步，面向开阔平地按 Shift + Q 呼唤烬角龙，按 E 上鞍。按 R 切换扇形喷火和火球，鼠标左键攻击。两种攻击都能点燃敌人、破坏地形和己方已完工建筑。
 
 远距离搬移家具时，工人会沿梯子和跨层通路送达。用采集工具框选已放置的木材、石料、黏土或麦捆堆，工人会分批拆出原料。货架和篮筐会显示实际存放的物品。
 
@@ -28,7 +35,7 @@ An unofficial Rust reimplementation for Windows x64. Building requires no game d
 
 取消工程或拆除整栋建筑后，工人挖掉的地块会按原材质回填。地基挖出的土石留作回填，普通采矿仍会掉落物资。
 
-**升级前请备份存档，升级后请新建城镇。** 本版使用存档格式 13、联机协议 35，模组接口等级仍为 11。格式 12 的城镇请用对应旧版继续游玩。联机时请同步更新客户端和独立服务端。
+**升级前请备份存档，升级后请新建城镇。** 本版使用存档格式 13，模组接口等级仍为 11。格式 12 的城镇请用对应旧版继续游玩。
 
 ### 试玩版 0.1.17 · 家具摆放、分层采集与寻路
 

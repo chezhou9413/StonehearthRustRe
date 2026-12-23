@@ -143,12 +143,12 @@ impl TowerPlan<'_> {
     fn fixture(&mut self, uri: &str, center: IVec3, yaw: i32, wall_mounted: bool) -> Result<(), String> {
         let spec = self.resources.find(uri).and_then(|id| self.resources.get(id).meta.furniture.as_ref())
             .ok_or_else(|| lang::trf("assets.building_template.lack_definition_placement_artillery_building", &[format_args!("{uri}")]))?;
-        let (lo, hi) = spec.fixture_bounds(yaw);
-        let size = hi - lo;
+        let (lo, hi) = spec.exact_bounds(yaw);
+        let size = (hi - lo).ceil().as_ivec3();
         if !wall_mounted && size.max_element() >= RISE {
             return Err(lang::trf("assets.building_template.artillery_building_facilities_exceed_reserved", &[format_args!("{uri}")]));
         }
-        let local_pos = center - IVec3::new(size.x / 2, 0, size.z / 2) - lo;
+        let local_pos = center - ((lo + hi) * 0.5).with_y(lo.y).floor().as_ivec3();
         if wall_mounted && spec.portal_cut.is_some() {
             for d in spec.fixture_cells(yaw) {
                 if self.blocks.remove(&(local_pos + d)).is_none() {

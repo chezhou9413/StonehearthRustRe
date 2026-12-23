@@ -96,14 +96,14 @@ pub(crate) fn draw_template_list_panel(
     let kingdom = world.kingdom_id(owner).expect_text("ui.build_templates.towns_established_royal_numbers");
     let city_tier = world.city_tier(owner);
     let panel = ui.available_rect_before_wrap();
-    let header = panel.with_max_y(panel.top() + 26.0);
+    let header = panel.with_max_y(panel.top() + 28.0);
     let expanded = matches!(state.custom_build.expanded_drawer, Some(crate::ui_build::BuildDrawer::Templates));
-    //标题、放大、排序和关闭各自使用精确矩形，放大态省略放大和关闭按钮。
-    let close_rect = Rect::from_min_size(egui::pos2(header.right() - 26.0, header.top()), Vec2::splat(26.0));
-    let sort_right = if expanded { header.right() } else { close_rect.left() - 4.0 };
-    let sort_rect = Rect::from_min_size(egui::pos2(sort_right - 82.0, header.top()), Vec2::new(82.0, 26.0));
-    let expand_rect = Rect::from_min_size(egui::pos2(sort_rect.left() - 4.0 - 54.0, header.top()), Vec2::new(54.0, 26.0));
-    let title_rect = header.with_max_x(((if expanded { sort_rect } else { expand_rect }).left() - 6.0).max(header.left()));
+    //伸缩和关闭并排靠右，排序按钮始终留出图标与当前顺序的宽度。
+    let close_rect = header.with_min_x(header.right() - header.height());
+    let expand_rect = close_rect.translate(egui::vec2(-header.height() - 4.0, 0.0));
+    let sort_right = if expanded { header.right() } else { expand_rect.left() - 6.0 };
+    let sort_rect = header.with_max_x(sort_right).with_min_x(sort_right - 108.0);
+    let title_rect = header.with_max_x(sort_rect.left() - 6.0);
     let mut sort_changed = false;
     skin::region(ui, sort_rect, |ui| {
         let sort = state.custom_build.template_sort;
@@ -111,7 +111,7 @@ pub(crate) fn draw_template_list_panel(
         if sort == TemplateSortMode::ShortageFirst || sort.next() == TemplateSortMode::ShortageFirst {
             tip.push_str(lang::tr("ui.build_templates.shortfall_based_total_number_pieces"));
         }
-        if paper_btn(ui, sort.label(), false, sort_rect.size()).on_hover_text(tip).clicked() {
+        if ToolIcon::Sort.labeled(ui, tex, sort.label(), false, sort_rect.size()).on_hover_text(tip).clicked() {
             state.custom_build.template_sort = sort.next();
             sort_changed = true;
             actions.sfx.push(crate::audio::SfxKind::BuildButton);
@@ -119,23 +119,23 @@ pub(crate) fn draw_template_list_panel(
     });
     if !expanded {
         skin::region(ui, expand_rect, |ui| {
-            if paper_btn(ui, lang::tr("ui.build_templates.zoom"), false, expand_rect.size()).on_hover_text(lang::tr("ui.build_templates.multiple_columns_large_panels_view")).clicked() {
+            if ToolIcon::Expand.button(ui, tex, expand_rect.size(), false, true, lang::tr("ui.build_templates.multiple_columns_large_panels_view")).clicked() {
                 state.custom_build.expanded_drawer = Some(crate::ui_build::BuildDrawer::Templates);
                 actions.sfx.push(crate::audio::SfxKind::BuildButton);
                 actions.clicked_ui = true;
             }
         });
         skin::region(ui, close_rect, |ui| {
-            if paper_btn(ui, "×", false, close_rect.size()).on_hover_text(lang::tr("ui.build_templates.close_template_list")).clicked() {
+            if ToolIcon::Close.button(ui, tex, close_rect.size(), false, true, lang::tr("ui.build_templates.close_template_list")).clicked() {
                 state.custom_build.close_drawer(crate::ui_build::BuildDrawer::Templates);
                 actions.sfx.push(crate::ui_build::BuildDrawer::Templates.sound());
             }
         });
     }
-    let search = Rect::from_min_size(header.left_bottom() + egui::vec2(0.0, 4.0), Vec2::new(panel.width(), 28.0));
-    let import = search.with_min_x(search.right() - 92.0);
+    let search = header.translate(egui::vec2(0.0, header.height() + 5.0));
+    let import = search.with_min_x(search.right() - 100.0);
     skin::region(ui, import, |ui| {
-        if paper_btn(ui, lang::tr("ui.build_templates.import"), false, import.size())
+        if ToolIcon::Import.labeled(ui, tex, lang::tr("ui.build_templates.import"), false, import.size())
             .on_hover_text(lang::tr("ui.build_templates.import_title")).clicked() {
             ctx.memory_mut(|m| m.stop_text_input());
             actions.import_templates = Some(crate::build_editor::import::ImportAction::Open);
@@ -143,9 +143,9 @@ pub(crate) fn draw_template_list_panel(
             actions.sfx.push(crate::audio::SfxKind::BuildButton);
         }
     });
-    let (search_id, step) = paper_search(ui, tex, assets, search.with_max_x(import.left() - 4.0), &mut state.template_search,
-        lang::tr("ui.build_templates.search_templates_factions_accessories_quality"), ICON_SEARCH, crate::ui_build::BuildDrawer::Templates);
-    let filters = Rect::from_min_size(search.left_bottom() + egui::vec2(0.0, 4.0), header.size());
+    let (search_id, step) = paper_search(ui, tex, search.with_max_x(import.left() - 4.0), &mut state.template_search,
+        lang::tr("ui.build_templates.search_templates_factions_accessories_quality"), crate::ui_build::BuildDrawer::Templates);
+    let filters = search.translate(egui::vec2(0.0, header.height() + 5.0));
     filters::draw(ui, filters, state, actions);
     let query = state.template_search.trim().to_lowercase();
     let rows = templates(assets, world, owner, state, kingdom, city_tier, &query, stock);
@@ -194,7 +194,7 @@ pub(crate) fn draw_template_list_panel(
         if filter_empty {
             let reset_rect = Rect::from_min_size(egui::pos2(viewport.left(), msg_rect.bottom() + 6.0), Vec2::new(96.0, 26.0));
             skin::region(&mut list, reset_rect, |ui| {
-                if paper_btn(ui, lang::tr("ui.build_templates.clear_filters"), false, reset_rect.size())
+                if ToolIcon::Clear.labeled(ui, tex, lang::tr("ui.build_templates.clear_filters"), false, reset_rect.size())
                     .on_hover_text(lang::tr("ui.build_templates.empty_search_show_all_templates")).clicked() {
                     state.template_search.clear();
                     egui::TextEdit::store_state(ui.ctx(), search_id, Default::default());

@@ -32,21 +32,12 @@ use crate::ui_build_templates::{
     PAPER_BORDER, PAPER_DARK, PAPER_DARK_BORDER, PAPER_GOLD, paper_btn,
     paper_icon_btn,
 };
+use crate::ui_game_skin::tools::ToolIcon;
 use crate::ui_hud::skin;
 
-const BD3: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3";
+pub(crate) const BD3: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3";
 const ICON_COST: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/building_status/images/cost_icon.png";
 const ICON_ITEMS: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/building_status/images/item_count_icon.png";
-const ICON_DOWN: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/building_status/images/down.png";
-const ICON_CLEAR: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/tool_status/images/clear.png";
-const ICON_UNDO: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/tool_status/images/undo.png";
-const ICON_REDO: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/tool_status/images/redo.png";
-const ICON_NEW: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/system_menu/images/new_icon.png";
-const ICON_SAVE: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/system_menu/images/save_icon.png";
-const ICON_TEMPLATES: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/system_menu/images/template_icon.png";
-const ICON_DESTROY: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/system_menu/images/delete_icon.png";
-const ICON_LEVEL_UP: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/height_menu/images/levelup.png";
-const ICON_LEVEL_DOWN: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/height_menu/images/leveldown.png";
 const ICON_ROOF_SHOW: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/height_menu/images/roof_show.png";
 const ICON_ROOF_HIDE: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/height_menu/images/roof_hide.png";
 const ICON_EYEDROPPER: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/material_list/images/eyedropper.png";
@@ -166,7 +157,7 @@ fn draw_height_menu(
             let button = Vec2::new(55.0, 43.0);
             let roof = if roof_hidden { ICON_ROOF_HIDE } else { ICON_ROOF_SHOW };
             let tip = if roof_hidden { lang::tr("ui.build_designer.show_sketch_roof") } else { lang::tr("ui.build_designer.hide_roof_upper_room_make") };
-            if paper_icon_btn(ui, tex, assets, roof, button, false, true, tip).clicked() {
+            if paper_icon_btn(ui, tex, assets, roof, button, roof_hidden, true, tip).clicked() {
                 let count = state.active_draft.selected_fixtures.len();
                 state.active_draft.toggle_hide_roof();
                 if count != state.active_draft.selected_fixtures.len() {
@@ -174,7 +165,7 @@ fn draw_height_menu(
                 }
                 actions.sfx.push(crate::audio::SfxKind::BuildCheckbox);
             }
-            let up = paper_icon_btn(ui, tex, assets, ICON_LEVEL_UP, button, false, true, lang::tr("ui.build_designer.switch_first_floor"));
+            let up = ToolIcon::Up.button(ui, tex, button, false, true, lang::tr("ui.build_designer.switch_first_floor"));
             if layout.triggered(up, BuildKey::Level(true)) {
                 state.active_draft.step_floor(1, height);
                 actions.sfx.push(crate::audio::SfxKind::BuildLevel);
@@ -182,7 +173,7 @@ fn draw_height_menu(
             let (r, _) = ui.allocate_exact_size(Vec2::new(55.0, 20.0), Sense::hover());
             ui.painter().text(r.center(), Align2::CENTER_CENTER, level.to_string(),
                 crate::ui_game_skin::drawing_font(16.0), Color32::WHITE);
-            let down = paper_icon_btn(ui, tex, assets, ICON_LEVEL_DOWN, button, false, true, lang::tr("ui.build_designer.switch_next_floor"));
+            let down = ToolIcon::Down.button(ui, tex, button, false, true, lang::tr("ui.build_designer.switch_next_floor"));
             if layout.triggered(down, BuildKey::Level(false)) {
                 state.active_draft.step_floor(-1, height);
                 actions.sfx.push(crate::audio::SfxKind::BuildLevel);
@@ -216,8 +207,6 @@ fn draw_tool_palette(
     tool: &mut ToolMode,
     actions: &mut UiActions,
 ) {
-
-
     layout.area(ctx, "building3_tool_palette", layout.palette(TOOLS.len()), 4.0, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;

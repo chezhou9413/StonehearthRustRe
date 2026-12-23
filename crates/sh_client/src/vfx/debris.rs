@@ -53,6 +53,21 @@ impl Debris {
 }
 
 impl ParticleSystem {
+    //冲击碎屑朝命中面的外侧飞散，碰地后沿用建筑碎块的弹跳和淡出。
+    pub(super) fn scatter_chips(&mut self, pos: Vec3, normal: Vec3, count: usize) {
+        for _ in 0..count {
+            let scatter = Vec3::new(self.rand_f32() - 0.5, self.rand_f32(), self.rand_f32() - 0.5);
+            let size = Vec3::splat(0.08 + 0.18 * self.rand_f32());
+            let velocity = normal * (1.0 + self.rand_f32() * 3.0) + scatter * 6.0;
+            let heat = self.rand_f32();
+            let color = [0.20 + heat * 0.65, 0.07 + heat * 0.13, 0.025];
+            self.debris.push(Debris {
+                parts: vec![Part { offset: Vec3::ZERO, size, color }], pos, velocity,
+                spin: scatter * 12.0, rotation: Quat::IDENTITY, age: 0.0, alpha: 1.0,
+            });
+        }
+    }
+
     //同一分区的各段在事件流中连续排列，共用尘雾、初始角速度和重心。
     pub(super) fn scatter(&mut self, pos: Vec3, first: bool, offset: [i16; 3], size: [u8; 3], color: [f32; 3]) {
         if first {

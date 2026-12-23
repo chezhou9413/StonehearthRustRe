@@ -91,11 +91,10 @@ struct LoadedWorldPayload {
 //开局和读档共用异步加载界面。读档失败时保留之前的世界和界面。
 struct AsyncWorldLoader {
     title: String,
-    task: LoadTask<Result<LoadedWorldPayload, String>>,
+    //任务完成后保留标题和背景，直到首屏地形已上传。
+    task: Option<LoadTask<Result<LoadedWorldPayload, String>>>,
     restore_from: Option<ScreenState>,
-    ready_payload: Option<LoadedWorldPayload>,
     display_progress: f32,
-    elapsed: f32,
     bg_seed: usize,
 }
 
@@ -186,7 +185,6 @@ struct RunningState {
     last_draft_click: Option<(Instant, IVec3, IVec3, Vec2)>,
     mine_brush_width: i32,
     right_dragging: bool,
-    right_drag_dist: f32,
     middle_dragging: bool,
     last_frame: Instant,
     motion: crate::motion::RenderMotion,
@@ -325,7 +323,6 @@ impl GameApp {
             last_draft_click: None,
             mine_brush_width: 1,
             right_dragging: false,
-            right_drag_dist: 0.0,
             middle_dragging: false,
             last_frame: Instant::now(),
             motion: Default::default(),
@@ -377,6 +374,7 @@ impl ApplicationHandler for GameApp {
         }
     }
 
+    //只有隐藏光标的漫步模式需要原始鼠标位移。
     fn device_event(
         &mut self,
         _event_loop: &ActiveEventLoop,
@@ -385,7 +383,7 @@ impl ApplicationHandler for GameApp {
     ) {
         let Some(state) = self.state.as_mut() else { return; };
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-            state.camera_mouse_motion(dx as f32, dy as f32);
+            state.walk_mouse(dx as f32, dy as f32);
         }
     }
 
@@ -510,13 +508,16 @@ impl ApplicationHandler for GameApp {
                 }
             }
             WindowEvent::CursorMoved { device_id, position } => {
-                let previous = state.cursor_pixels();
-                state.last_cursor = Some((device_id, position));
-                if state.tool == ToolMode::BuildPaint && state.drag_start_cell.is_some()
-                    && let Some(start) = previous && state.pointer_in_world()
-                    && !held(&state.keys_down, Hold::Drag)
+                if let Some((previous_id, previous)) = state.last_cursor.replace((device_id, position))
+                    && previous_id == device_id
                 {
-                    state.paint_to_cursor(start);
+                    let start = Vec2::new(previous.x as f32, previous.y as f32);
+                    state.drag_camera(start, Vec2::new(position.x as f32, position.y as f32));
+                    if state.tool == ToolMode::BuildPaint && state.drag_start_cell.is_some()
+                        && state.pointer_in_world() && !held(&state.keys_down, Hold::Drag)
+                    {
+                        state.paint_to_cursor(start);
+                    }
                 }
             }
             WindowEvent::CursorLeft { .. } => state.pointer_left_window(),
@@ -603,11 +604,9 @@ fn begin_async_embark_loading(cfg: EmbarkConfig, state: &mut RunningState, asset
     state.stress_bench.reset();
     state.loader = Some(AsyncWorldLoader {
         title,
-        task,
-        ready_payload: None,
+        task: Some(task),
         restore_from: None,
         display_progress: 0.04,
-        elapsed: 0.0,
         bg_seed,
     });
     state.screen = ScreenState::Loading;
@@ -678,11 +677,9 @@ fn begin_async_debug_loading(
     state.stress_bench.reset();
     state.loader = Some(AsyncWorldLoader {
         title: loader_title.to_string(),
-        task,
-        ready_payload: None,
+        task: Some(task),
         restore_from: None,
         display_progress: 0.04,
-        elapsed: 0.0,
         bg_seed,
     });
     state.screen = ScreenState::Loading;
@@ -1298,7 +1295,7 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
                     state.particles.harvest_impact(&state.models, &state.world, c, pos, yaw, pickaxe);
                 }
             }
-            _ => state.particles.handle_sim_event(event),
+            _ => state.particles.handle_sim_event(event, &state.world.terrain),
         }
         //保留居民身上的晋升特效，精简通知时不播放额外的升级提示音。
         if state.settings.reduced_notifications && matches!(event, SimEvent::CitizenLevelUp { .. } | SimEvent::CitizenPromoted { .. }) {
@@ -1364,8 +1361,9 @@ fn leave_session(state: &mut RunningState, assets: &AssetDatabase, target: crate
     }
     if let Some(mut r) = state.remote_client.take() {
         r.disconnect();
-        state.embark = EmbarkConfig::new(state.embark.world_seed, state.settings.default_colony_scale);
     }
+    //返回主菜单时释放上一局的自选物资、锁定成员和客机名额。
+    state.embark = EmbarkConfig::new(state.embark.world_seed, state.settings.default_colony_scale);
     state.host_embark = None;
     state.save_slots = list_save_slots(&state.project_root);
     state.screen = ScreenState::Title;
@@ -1449,7 +1447,7 @@ fn tick_and_render(
         }
     }
 
-    // 轮询后台异步世界生成线程，驱动平滑加载进度条并在就绪后无缝进入 3D 世界
+    //后台地图完成后立即开始上传首屏，加载界面保留到可见地形提交完毕。
     let mut loading_progress = 0.0_f32;
     let mut loading_stage = String::new();
     let mut loading_title = state.embark.town_name.clone();
@@ -1459,31 +1457,22 @@ fn tick_and_render(
     if state.screen == ScreenState::Loading
         && let Some(loader) = state.loader.as_mut()
     {
-        loader.elapsed += raw_dt;
         loading_title = loader.title.clone();
-        if loader.ready_payload.is_none() {
-            match loader.task.poll() {
-                Ok(Ok(payload)) => loader.ready_payload = Some(payload),
+        loading_bg_seed = loader.bg_seed;
+        if let Some(task) = &mut loader.task {
+            let (target, stage) = task.progress();
+            loader.display_progress = (loader.display_progress + raw_dt * 0.65).min(target.min(0.94));
+            loading_progress = loader.display_progress;
+            loading_stage = stage.to_owned();
+            match task.poll() {
+                Ok(Ok(payload)) => {
+                    finished_payload = Some(payload);
+                    loader.task = None;
+                }
                 Ok(Err(reason)) => load_error = Some(reason),
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => load_error = Some(lang::tr("client.app.backstage_map_loads_abnormally").into()),
             }
-        }
-        let (target_p, stage) = loader.task.progress();
-        let effective_target = if loader.ready_payload.is_some() { 1.0 } else { target_p.min(0.94) };
-        let step_rate = if loader.ready_payload.is_some() { 0.85 } else { 0.65 };
-        loader.display_progress = (loader.display_progress + raw_dt * step_rate).min(effective_target);
-        loading_progress = loader.display_progress;
-        loading_stage = if loader.ready_payload.is_some() && loader.display_progress > 0.95 {
-            lang::tr("client.app.uploading_terrain_meshes").to_string()
-        } else {
-            stage.to_owned()
-        };
-        loading_bg_seed = loader.bg_seed;
-
-        if loader.ready_payload.is_some() && (loader.restore_from.is_some()
-            || (loader.display_progress >= 0.995 && loader.elapsed >= 1.15)) {
-            finished_payload = loader.ready_payload.take();
         }
     }
     if let Some(reason) = load_error {
@@ -1496,7 +1485,7 @@ fn tick_and_render(
         state.audio.play_ui(SfxKind::UiCancel);
     }
     if let Some(payload) = finished_payload {
-        let restored = state.loader.take().is_some_and(|l| l.restore_from.is_some());
+        let restored = state.loader.as_ref().is_some_and(|l| l.restore_from.is_some());
         if restored || payload.debug_init.is_some() {
             state.selected = None;
             state.template_preview = None;
@@ -1523,7 +1512,6 @@ fn tick_and_render(
         state.world.terrain.mark_all_dirty();
         let t_up = Instant::now();
         state.renderer.sync_dirty_chunks(&mut state.world);
-        state.renderer.sync_dirty_buildings(&mut state.world,Default::default(),state.camera.eye_position());
         let upload_ms = t_up.elapsed().as_secs_f32() * 1000.0;
         state.particles.reset_world_emitters();
         state.renderer.reset_titan();
@@ -1534,7 +1522,7 @@ fn tick_and_render(
                 if test == ConstructionTest::Tower {
                     state.camera.set_stress_overview(center, 0.52, 0.48, 122.0);
                 } else {
-                    state.camera.reset(center);
+                    state.camera.enter_world(center, &state.world.terrain);
                 }
                 state.selected = Some(SelectedTarget::Building(id));
             }
@@ -1547,7 +1535,7 @@ fn tick_and_render(
             }
             None => {
                 state.stress_bench.reset();
-                state.camera.reset(state.world.camp_center);
+                state.camera.enter_world(state.world.camp_center, &state.world.terrain);
             }
         }
         state.scripts = ModRuntime::load(assets);
@@ -1564,9 +1552,6 @@ fn tick_and_render(
             ToolMode::PlaceCampBanner
         };
         state.reset_world_input();
-        state.screen = ScreenState::InGame;
-        state.audio.play_ui(SfxKind::LoadingSuccess);
-        state.audio.sync_world_audio(&state.world, &state.motion, assets, 0);
     }
 
     match state.screen {
@@ -1577,6 +1562,8 @@ fn tick_and_render(
                 state.update_camera_input(cam_dt);
             }
         }
+        ScreenState::Loading => state.hover_hit = None,
+        _ if state.remote_client.is_some() => state.hover_hit = None,
         _ => {
             state.camera.orbit_demo(cam_dt, state.world.camp_center);
             state.hover_hit = None;
@@ -1649,7 +1636,7 @@ fn tick_and_render(
             log::warn!("{}", lang::trf("client.app.online_failure", &[format_args!("{err}")]));
             state.ui_state.mp_status_error = Some(err);
             //选人或选物资时断线也要退回加入窗口，不能继续用已失效的客机会话落营。
-            if matches!(state.screen, ScreenState::SelectRoster | ScreenState::SelectLoadout) {
+            if matches!(state.screen, ScreenState::SelectRoster | ScreenState::SelectLoadout | ScreenState::Loading) {
                 let reason = state.ui_state.mp_status_error.take();
                 leave_session(state, assets, crate::ui_settings::QuitTarget::Menu);
                 state.ui_state.mp_status_error = reason;
@@ -1688,9 +1675,10 @@ fn tick_and_render(
         state.particles.reset_world_emitters();
         state.renderer.reset_titan();
         state.motion = Default::default();
-        state.camera.reset(my_camp);
+        state.camera.enter_world(my_camp, &state.world.terrain);
+        state.reset_world_input();
         state.tool = ToolMode::Select;
-        state.screen = ScreenState::InGame;
+        state.screen = ScreenState::Loading;
         if state.world.players.iter().any(|p| p.player_id == my_pid && !p.is_camp_placed) {
             let seed = state.world.world_seed.wrapping_add(u32::from(my_pid));
             state.embark = state.world.guest_roster(my_pid, seed);
@@ -1699,8 +1687,6 @@ fn tick_and_render(
             state.screen = ScreenState::SelectRoster;
         }
         state.ui_state.show_mp_join_modal = false;
-        state.audio.play_ui(SfxKind::LoadingSuccess);
-        state.audio.sync_world_audio(&state.world, &state.motion, assets, my_pid);
     }
 
     //确认落营与重新编辑可能交错到达，已落营时以房主的名册为准。
@@ -1708,11 +1694,17 @@ fn tick_and_render(
         && let Some(remote) = &state.remote_client
         && state.world.players.iter().any(|p| p.player_id == remote.local_player_id && p.is_camp_placed)
     {
-        state.screen = ScreenState::InGame;
+        state.screen = ScreenState::Loading;
         state.tool = ToolMode::Select;
         state.reset_world_input();
     }
 
+    let entering = state.screen == ScreenState::Loading && state.loader.as_ref().is_none_or(|l| l.task.is_none());
+    if entering {
+        loading_progress = 0.98;
+        loading_stage = lang::tr("client.app.uploading_terrain_meshes").to_owned();
+        if state.loader.is_none() { loading_title.clone_from(&state.world.town_name); }
+    }
     let is_remote_client = state.remote_client.is_some();
     //回传的姿态比当前输入晚一轮，本人始终使用这帧的漫步目标。
     if state.remote_client.as_ref().is_some_and(|r| r.state == sh_sim::ConnectionState::Disconnected) {
@@ -1819,9 +1811,12 @@ fn tick_and_render(
     let drag_ruler = if state.tool == ToolMode::BuildStairs { state.stair_area() }
         else { state.drag_start_cell.filter(|_| state.tool != ToolMode::Select).and_then(|_| state.active_area()) }
         .map(|area| area.ruler(state.tool));
-    let zoom = if state.screen == ScreenState::InGame { state.settings.hud_zoom() } else { 1.0 };
     let previous_density = state.egui_ctx.pixels_per_point();
-    state.egui_ctx.set_zoom_factor(zoom);
+    //拖动时锁住滑轨位置，松手后预览草稿。取消或退出设置会回到已保存的比例。
+    let preview = state.ui_state.settings_draft.as_ref().filter(|_| state.ui_state.show_settings_panel);
+    if preview.is_none() || !state.egui_ctx.input(|i| i.pointer.any_down()) {
+        state.egui_ctx.set_zoom_factor(preview.unwrap_or(&state.settings).hud_zoom());
+    }
     let raw_input = state.egui_winit.take_egui_input(&state.window);
     let previous_workshop = state.ui_state.show_workshop_panel.then_some(state.ui_state.workshop_job);
     //重新打开设计器时接着编辑原来的草图，避免对未更新的工地直接开工或拆除。
@@ -2111,14 +2106,14 @@ fn tick_and_render(
     if ui_actions.start_host_story || ui_actions.start_host_multiplayer {
         let mut room = state.embark.clone();
         room.reembark_crew = None;
-        room.colony_scale = state.settings.default_colony_scale;
         state.host_embark = Some(room);
         state.ui_state.selected_roster_idx = 0;
     }
     if ui_actions.start_new_story {
         state.embark.reembark_crew = None;
         state.embark.roster_kingdom = None;
-        state.embark.colony_scale = state.settings.default_colony_scale;
+        state.embark.set_colony_scale(state.settings.default_colony_scale, Some(&assets.vanilla));
+        state.ui_state.selected_roster_idx = 0;
     }
     if ui_actions.start_new_story || ui_actions.start_host_story {
         state.ui_state.story_step = crate::ui::StoryStep::PickKingdom;
@@ -2143,7 +2138,7 @@ fn tick_and_render(
         begin_async_embark_loading(cfg, state, assets);
     } else if ui_actions.quick_embark {
         state.embark.reembark_crew = None;
-        state.embark.colony_scale = state.settings.default_colony_scale;
+        state.embark.set_colony_scale(state.settings.default_colony_scale, Some(&assets.vanilla));
         state.embark.ensure_roster_matches_kingdom(assets.resources.vanilla.as_deref());
         begin_async_embark_loading(state.embark.clone(), state, assets);
     }
@@ -2187,7 +2182,7 @@ fn tick_and_render(
         state.screen = ScreenState::SelectLoadout;
     }
     if ui_actions.goto_settlement && is_remote_client {
-        state.screen = ScreenState::InGame;
+        state.screen = ScreenState::Loading;
         state.tool = ToolMode::PlaceCampBanner;
         state.reset_world_input();
     } else if ui_actions.goto_settlement {
@@ -2620,7 +2615,7 @@ fn tick_and_render(
         template_preview::update_preview(state, assets);
     }
     //世界模拟和联机指令已结算，独立场景只提交自己的视口与界面。
-    if ui_actions.scene_frame {
+    if ui_actions.scene_frame || state.screen == ScreenState::Loading && !entering {
         state.reset_world_input();
         state.renderer.ui_surface().loading(&state.egui_ctx, full_output);
         return false;
@@ -2697,10 +2692,18 @@ fn tick_and_render(
         &overlays,
         &map_marks,
         &state.ui_state.vision,
+        entering,
         full_output,
         &state.egui_ctx,
     ) {
-        Ok(()) => {
+        Ok(ready) => {
+            if entering && ready {
+                state.loader = None;
+                state.screen = ScreenState::InGame;
+                state.audio.play_ui(SfxKind::LoadingSuccess);
+                state.audio.sync_world_audio(&state.world, &state.motion, assets, local_player_id);
+                state.last_frame = Instant::now();
+            }
             let render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
             state.renderer.diagnostics.record(render_ms, state.renderer.stats, state.settings.frame_limit);
             //与帧率使用相同的平滑系数，避免高速下每帧模拟步数不同造成读数跳动。

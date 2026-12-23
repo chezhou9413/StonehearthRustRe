@@ -61,7 +61,7 @@ impl GameWorld {
         if let Some(p) = &mut pending {
             let veterans = p.reembark_crew.as_ref().map_or(0, |crew| crew.citizens.len());
             let newcomers = p.roster.len().saturating_sub(veterans);
-            let positions = self.embark_positions(cell, p.colony_scale.max(newcomers + veterans));
+            let positions = self.embark_positions(cell, p.roster.len());
             for (member, &pos) in p.roster[..newcomers].iter().zip(&positions) {
                 self.spawn_member_at(0, pos, member);
             }
@@ -92,6 +92,7 @@ impl GameWorld {
                         attributes,
                         protection_ticks: vet.protection_ticks.clone(),
                         job_levels_history: vet.job_levels_history.clone(),
+                        job_xp_history: vet.job_xp_history,
                         allowed_jobs: vet.allowed_jobs.clone(),
                         work_orders: vet.work_orders,
                         working_for: None,
@@ -174,9 +175,9 @@ impl GameWorld {
                     self.restore_titles(self.citizens.len() - 1, vet.titles, vet.item_titles);
                 }
             }
-            self.spawn_extra_colonists(&positions[newcomers + veterans..]);
         }
-        self.seed_starting_pack_for_town(0, self.kingdom, &loadout_key, first_resident);
+        let supplies = pending.as_ref().and_then(|p| p.supplies.as_ref());
+        self.seed_starting_pack_for_town(0, self.kingdom, &loadout_key, first_resident, supplies);
         if let Some(crew) = pending.and_then(|p| p.reembark_crew) {
             self.land_reembark_cargo(crew);
         }
@@ -262,7 +263,7 @@ impl GameWorld {
         self.return_job_tool(idx);
         //只在实际换岗后退出旧编队，取信物时撤回委任仍能继续原来的分工。
         if !target.is_combat() { self.clear_party_duties(idx); }
-        let previous_level = self.citizens[idx].job_levels_history[target.index()];
+        let previous_level = self.citizens[idx].highest_level_for(target);
         let restored_lv = if previous_level == 0 && target != JobId::Worker && let Some(shrine) = self.custom_shrine(owner) {
             shrine.job_start_level.min(self.job_definition(owner, target).unwrap().max_level.max(1))
         } else { previous_level.max(1) };
@@ -273,6 +274,11 @@ impl GameWorld {
         c.gear.promotion_tool_quality = tool.map(|it| it.quality).unwrap_or_default();
         c.gear.promotion_tool_maker = tool.and_then(|it| it.maker);
         c.gear.promotion_component = tool.and_then(|it| it.component_id);
+        //只在换岗成功时封存原职业进度，回到旧职业后取回当时的剩余经验。
+        c.job_levels_history[previous_job.index()] = c.highest_level_for(previous_job);
+        if c.job_xp > 0.0 {
+            c.job_xp_history.insert(previous_job.index(), c.job_xp);
+        }
         c.job = target;
         c.attack_recovery = 0.0;
         c.melee = Default::default();
@@ -289,7 +295,7 @@ impl GameWorld {
         if target == JobId::Cleric {
             c.food_energy = c.food_energy.max(self.resources.meal_rules().famished);
         }
-        c.job_xp = 0.0;
+        c.job_xp = c.job_xp_history.remove(&target.index()).unwrap_or_default();
         c.job_levels_history[target.index()] = restored_lv;
         c.outfit_style = OutfitStyle::JobDefault;
         c.idle_timer = 0.05;

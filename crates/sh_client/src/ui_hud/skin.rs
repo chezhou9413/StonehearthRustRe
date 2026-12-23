@@ -68,17 +68,10 @@ pub fn well(ui: &Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rect) {
     );
 }
 
-//日志和分析器共用搜索图标与凹槽，输入长名称时只滚动文字区域。
-pub fn search(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, query: &mut String, hint: &str, width: f32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 34.0), Sense::hover());
-    well(ui, tex, assets, rect);
-    let icon = Rect::from_center_size(rect.left_center() + egui::vec2(17.0, 0.0), Vec2::splat(18.0));
-    picture(ui, tex, assets, "stonehearth/ui/game/modes/build_mode/building_templates/images/search_icon.png", icon);
-    let field = rect.shrink2(egui::vec2(7.0, 4.0)).with_min_x(icon.right() + 5.0);
-    region(ui, field, |ui| {
-        ui.add_sized(field.size(), egui::TextEdit::singleline(query).frame(false).hint_text(hint)
-            .font(egui::FontId::proportional(14.0)).text_color(Color32::WHITE).desired_width(field.width()));
-    });
+//图鉴、日志和库存共用检索栏，清空后保留键盘焦点。
+pub fn search(ui: &mut Ui, tex: &UiTextures, query: &mut String, hint: &str, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 32.0), Sense::hover());
+    crate::ui_game_skin::tools::search_with_clear(ui, tex, rect, ui.id().with("search"), query, hint);
 }
 
 //文字与边界对齐，使用硬黑描边确保数字与标题在深色及浅色面板上均清晰锐利。

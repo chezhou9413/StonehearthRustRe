@@ -354,25 +354,12 @@ pub fn paint_parchment_bg(
     painter.rect_stroke(rect, 2.0, Stroke::new(1.5_f32, Color32::from_rgb(138, 108, 68)), egui::StrokeKind::Inside);
 }
 
-//窗口右上角关闭叉按钮（懒加载 close_button.png）
-pub fn sh_close_button(
-    ui: &mut Ui,
-    ctx: &Context,
-    tex: &mut UiTextures,
-    assets: &AssetDatabase,
-    rect: Rect,
-) -> bool {
-    let resp = ui.allocate_rect(rect, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if let Some(ic) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/game/start_menu/images/close_button.png") {
-        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-        let sz = ic.size_vec2();
-        let sc = (rect.width() / sz.x).min(rect.height() / sz.y);
-        let tint = if resp.hovered() { Color32::from_rgb(255, 240, 210) } else { Color32::WHITE };
-        ui.painter().image(ic.id(), Rect::from_center_size(rect.center(), sz * sc), uv, tint);
-    } else {
-        paint_outlined_text(ui.painter(), rect.center(), Align2::CENTER_CENTER, "×", FontId::proportional(16.0), Color32::WHITE, 1.0);
-    }
-    resp.clicked()
+//固定窗口和弹窗用同一个关闭图标，命中区由各自的标题栏分配。
+pub fn sh_close_button(ui: &mut Ui, tex: &UiTextures, rect: Rect) -> bool {
+    let response = ui.interact(rect, ui.id().with("close"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::ui_game_skin::tools::ToolIcon::Close.paint_button(ui, tex, &response, false, true);
+    response.on_hover_text(sh_assets::i18n::tr("ui.about.close")).clicked()
 }
 
 //绘制四角金色选中高亮（.highlightBorderBox / highlight_*.png）

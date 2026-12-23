@@ -24,6 +24,7 @@ mod workshop;
 mod craft;
 mod mood;
 mod landscape;
+pub(crate) use landscape::harvest_portrait;
 mod mount;
 mod tentacles;
 mod fixture;
@@ -169,7 +170,6 @@ pub struct ModelCache {
     //居中家具与保留原点的地面物品使用不同的顶点坐标，分别按解析后的路径复用。
     resource_paths: HashMap<String, Option<Arc<GpuMesh>>>,
     pub(crate) resource_revision: u64,
-    fallback_resource_mesh: Arc<GpuMesh>,
     pub farm_plantable_dirt: GpuMesh,
     pub farm_furrow_dirt: GpuMesh,
     pub fertilizer_models: HashMap<(sh_assets::defs::ResourceId, u8), usize>,
@@ -278,36 +278,31 @@ impl ModelCache {
         let berry_bush_full = load_static_qb_mesh(
             device,
             assets,
-            "stonehearth/entities/plants/berry_bush/berry_bush.qb",
+            landscape::BERRY[0],
             "berry_bush_full",
         )?;
         let berry_bush_empty = load_static_qb_mesh(
             device,
             assets,
-            "stonehearth/entities/plants/berry_bush/berry_bush_empty.qb",
+            landscape::BERRY[1],
             "berry_bush_empty",
         )?;
         let silkweed_full = load_static_qb_mesh(
             device,
             assets,
-            "stonehearth/entities/plants/silkweed/silkweed/silkweed.qb",
+            landscape::SILKWEED[0],
             "silkweed_full",
         )?;
         let silkweed_empty = load_static_qb_mesh(
             device,
             assets,
-            "stonehearth/entities/plants/silkweed/silkweed/silkweed_harvested.qb",
+            landscape::SILKWEED[1],
             "silkweed_empty",
         )?;
 
-        //原木既是常驻占位模型，也是普通物品，两个索引共用同一次上传。
-        let wood = assets.resources.wood;
-        let def = assets.resources.get(wood);
-        let wood_path = assets.registry.resolve_uri(&def.qb_path, "").map_err(|e| e.to_string())?;
-        let fallback_resource_mesh = Arc::new(load_static_qb_mesh(device, assets, &def.qb_path, &def.key)?);
-        let mut resource_meshes = vec![None; assets.resources.len()];
-        resource_meshes[wood.0 as usize] = Some(Some(fallback_resource_mesh.clone()));
-        let resource_paths = HashMap::from([(wood_path, Some(fallback_resource_mesh.clone()))]);
+        //地面和手持物共用实际模型，等待上传的物品不借用其他资源的外观。
+        let resource_meshes = vec![None; assets.resources.len()];
+        let resource_paths = HashMap::new();
 
         let farm_plantable_dirt = load_static_qb_mesh(
             device,
@@ -642,7 +637,6 @@ impl ModelCache {
             reserve_models: HashMap::new(),
             resource_paths,
             resource_revision: 0,
-            fallback_resource_mesh,
             farm_plantable_dirt,
             farm_furrow_dirt,
             fertilizer_models,
@@ -834,14 +828,9 @@ impl ModelCache {
         uploaded
     }
 
-    //货架只绘制已经加载的实物，不用原木填满暂时缺少模型的货位。
+    //地面、手持和货架只绘制已经加载的实物。
     pub fn loaded_resource_mesh(&self, kind: ResourceId) -> Option<&GpuMesh> {
         self.resource_meshes[kind.0 as usize].as_ref()?.as_deref()
-    }
-
-    //网格上传前共用常驻占位模型，上传后按真实模型边界拾取。
-    pub fn resource_mesh(&self, kind: ResourceId) -> &GpuMesh {
-        self.loaded_resource_mesh(kind).unwrap_or(&self.fallback_resource_mesh)
     }
 
     pub fn crop_model(&self, crop: CropId) -> &CropModel {
@@ -1055,7 +1044,7 @@ impl ModelCache {
         let animated = if uri == invasion.chime {
             Some((Some(invasion.chime_rig.as_str()), Some(invasion.chime_effect.as_str()), None))
         } else {
-            spec.and_then(|s| s.workshop.as_ref()).map(|b| (
+            spec.filter(|s| !s.static_pivot).and_then(|s| s.workshop.as_ref()).map(|b| (
                 b.animation_table.as_deref(), b.idle_effect.as_deref(), b.work_effect.as_deref(),
             ))
         };
@@ -1078,10 +1067,11 @@ impl ModelCache {
         }
         let lamp = entry.resource_id.is_some_and(|id| assets.resources.get(id).meta.lamp.is_some());
         let storage = entry.resource_id.and_then(|id| assets.resources.get(id).meta.storage.as_ref());
-        if entry.is_portal || lamp || storage.is_some() {
-            let data = if let Some(display) = storage.and_then(|s| s.display.as_ref()) && let Some(spec) = spec {
-                fixture::storage_mesh(assets, entry, spec).map(|(mesh, center, fit)| {
-                    match fixture::storage_slots(assets, display, center, fit) {
+        if entry.is_portal || lamp || storage.is_some() || spec.is_some_and(|s| s.static_pivot) {
+            let data = if let Some(display) = storage.and_then(|s| s.display.as_ref()) {
+                //货架和货位保留原模型比例，装饰包边可以超出碰撞格。
+                centered_geometry(assets, &entry.qb_path).map(|(mesh, center)| {
+                    match fixture::storage_slots(assets, display, center) {
                         Ok(slots) => { self.storage_slots.insert(uri.to_owned(), slots); }
                         Err(e) => log::warn!("无法读取容器 {uri} 的货位，{e}"),
                     }
@@ -1325,8 +1315,7 @@ fn build_citizen_template(
         .map_err(|e| lang::trf("client.model_cache.failed_construct_colour_map_resident", &[format_args!("{e}")]))?;
 
     let outfit_path = match (trader, appearance.is_female) {
-        (true, true) => "stonehearth/entities/outfits/trader_outfit/trader_outfit_female.qb",
-        (true, false) => "stonehearth/entities/outfits/trader_outfit/trader_outfit.qb",
+        (true, female) => trader_outfit(female),
         (false, true) => "stonehearth/jobs/worker/worker_outfit/worker_outfit_female.qb",
         (false, false) => "stonehearth/jobs/worker/worker_outfit/worker_outfit.qb",
     };
@@ -1402,6 +1391,12 @@ fn build_citizen_template(
 
     let rig_kind = if appearance.is_female { CitizenRigKind::HumanFemale } else { CitizenRigKind::HumanMale };
     Ok(CitizenTemplate { rig_kind, render_scale: 0.1, parts })
+}
+
+//旅客的场景模型和肖像使用同一套男女装束。
+pub(crate) fn trader_outfit(female: bool) -> &'static str {
+    if female { "stonehearth/entities/outfits/trader_outfit/trader_outfit_female.qb" }
+    else { "stonehearth/entities/outfits/trader_outfit/trader_outfit.qb" }
 }
 
 //将部件的局部三角形索引接到目标网格的顶点之后。

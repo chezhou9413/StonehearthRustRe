@@ -156,7 +156,7 @@ impl SceneIndex {
         self.sync_nodes(world, models);
         let layout = &world.spatial.layout;
         if self.items.sync(&world.dropped_items, layout.items, models.resource_revision, |item| {
-            let mesh = models.resource_mesh(item.kind);
+            let Some(mesh) = models.loaded_resource_mesh(item.kind) else { return (item.pos, 1.5) };
             let scale = world.resources.get(item.kind).iconic_scale;
             let radius = mesh.model_min.abs().max(mesh.model_max.abs()).length() * scale;
             (item.pos, radius.max(1.5))

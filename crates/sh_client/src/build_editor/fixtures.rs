@@ -22,13 +22,33 @@ pub(crate) fn check_geometry(voxels: &HashMap<IVec3, DraftVoxel>, fixtures: &[Bl
     check_fixtures(voxels, fixtures, terrain, catalog)
 }
 
+//沿横轴扫描原始方盒，贴边允许相邻，同一件家具的多个方盒可以相交。
+pub(super) fn check_fixture_overlap<'a>(fixtures: impl IntoIterator<Item = &'a BlueprintFixture>,
+    catalog: &ResourceCatalog) -> Result<(), &'static str> {
+    let mut regions = Vec::new();
+    for (i, f) in fixtures.into_iter().enumerate() {
+        let Some(spec) = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { continue };
+        let pos = f.local_pos.as_vec3();
+        regions.extend(spec.exact_regions(f.rotation_deg).map(|(a, b)| (pos + a, pos + b, i)));
+    }
+    regions.sort_unstable_by(|a, b| a.0.x.total_cmp(&b.0.x));
+    for (index, &(lo, hi, i)) in regions.iter().enumerate() {
+        for &(a, b, j) in &regions[index + 1..] {
+            if a.x >= hi.x { break; }
+            if i != j && a.cmplt(hi).all() && b.cmpgt(lo).all() {
+                return Err(lang::tr("client.build_editor.overlay_spare_parts_existing_doors"));
+            }
+        }
+    }
+    Ok(())
+}
+
 //用安装后的实际碰撞区域检查配件与整座草图。门窗占开口内部，普通配件须有完整的背板或底面。
 fn check_fixtures<'a>(voxels: &HashMap<IVec3, DraftVoxel>,
     fixtures: impl IntoIterator<Item = &'a BlueprintFixture> + Clone, terrain: &VoxelWorld, catalog: &ResourceCatalog,
 ) -> Result<(), &'static str> {
     let windows: Vec<_> = fixtures.clone().into_iter().filter_map(|f| f.window_frame(catalog)).collect();
-    let mut occupied = HashSet::new();
-    for f in fixtures {
+    for f in fixtures.clone() {
         let spec = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
             .ok_or(lang::tr("client.build_editor.lack_positioning_data_accessories"))?;
         let normal = f.support_normal();
@@ -38,17 +58,13 @@ fn check_fixtures<'a>(voxels: &HashMap<IVec3, DraftVoxel>,
         {
             return Err(if f.wall_mounted { lang::tr("client.build_editor.back_wall_enough_carry_whole") } else { lang::tr("client.build_editor.continuous_floor_floor_bottom_furniture") });
         }
-        //同一件家具的多个方盒可能彼此交叠。
-        let mut cells = HashSet::new();
         for d in spec.fixture_cells(f.rotation_deg) {
             let p = f.local_pos + d;
-            if !cells.insert(p) { continue; }
             if !terrain.in_bounds(p.x, p.y, p.z) { return Err(lang::tr("client.build_editor.parts_beyond_map")); }
             if voxels.contains_key(&p) { return Err(lang::tr("client.build_editor.structure_will_pass_through_doors")); }
-            if !occupied.insert(p) { return Err(lang::tr("client.build_editor.overlay_spare_parts_existing_doors")); }
         }
     }
-    Ok(())
+    check_fixture_overlap(fixtures, catalog)
 }
 
 //翻转门扇时保持原洞口不变，双扇门的挂点可能需要移动一格。

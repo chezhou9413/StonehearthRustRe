@@ -139,10 +139,9 @@ impl MonstersAndGmCatalog {
         }
         out.load_gm_campaigns(vfs, registry, resources, materials);
         for (index, hard) in [false, true].into_iter().enumerate() {
-            match super::raids::AmbientRaids::load(vfs, registry, hard) {
-                Ok(rules) => out.raids[index] = Some(rules),
-                Err(err) => log::error!("{}", lang::trf("assets.vanilla.failed_load_environmental_attack_rules", &[format_args!("{hard}"), format_args!("{err}")])),
-            }
+            out.raids[index] = Some(super::raids::AmbientRaids::load(vfs, registry, hard)
+                .map_err(|err| crate::error::AssetError::InvalidEvent(lang::trf(
+                    "assets.vanilla.failed_load_environmental_attack_rules", &[format_args!("{hard}"), format_args!("{err}")])))?);
         }
         Ok(out)
     }
@@ -173,8 +172,10 @@ impl MonstersAndGmCatalog {
                 .unwrap_or(path)
                 .trim_end_matches(".json"))
                 .to_string();
-            let body = spawn.map(|uri| registry.load_merged_json(vfs, uri)).transpose()?;
-            let display_name = body.as_ref().and_then(|v| v.pointer("/entity_data/stonehearth:catalog/display_name"))
+            let entity = spawn.or_else(|| rigs.get(&key).map(String::as_str));
+            let base = entity.map(|uri| registry.load_merged_json(vfs, uri)).transpose()?;
+            let body = spawn.and(base.as_ref());
+            let display_name = body.and_then(|v| v.pointer("/entity_data/stonehearth:catalog/display_name"))
                 .or_else(|| doc.pointer("/unit_info/display_name"))
                 .and_then(|v| v.as_str())
                 .map(resolve_text)
@@ -186,33 +187,32 @@ impl MonstersAndGmCatalog {
             if by_army && scaled_by("net_worth_effect") {
                 return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.we_t_grow_net_military", &[format_args!("{key}")])));
             }
-            let scaled = |id, base| parse_scaled(attrs.get(id), base, by_army);
+            //原版先生成物种，再覆盖遭遇模板里明确指定的属性。零值也必须保留。
+            let intrinsic = |id: &str| base.as_ref()?["components"]["stonehearth:attributes"][id]["value"].as_f64();
+            let number = |id: &str, default| attrs[id].as_f64().or_else(|| intrinsic(id)).unwrap_or(default) as f32;
+            let scaled = |id: &str, default| parse_scaled(attrs.get(id), intrinsic(id).unwrap_or(default) as f32, by_army);
             let military = by_army.then(|| (scaled("menace", 10.0), scaled("additive_armor_modifier", 0.0)));
             let max_health = scaled("max_health", 100.0);
             let muscle = scaled("muscle", 10.0);
             let exp_reward = scaled("exp_reward", 0.0);
-            let menace = attrs.get("menace").and_then(|v| v.as_f64()).unwrap_or(10.0) as f32;
+            let menace = number("menace", 10.0);
             let courage = scaled("courage", 100.0);
             let target_armor = attrs.get("multiplicative_target_armor_modifier").map(|v| {
                 v.as_f64().map(|n| n as f32).filter(|n| n.is_finite() && *n >= 0.0)
                     .ok_or_else(|| crate::error::AssetError::Definition(lang::trf("assets.vanilla.target_s_ax_rate_working", &[format_args!("{key}")])))
-            }).transpose()?.unwrap_or(1.0);
+            }).transpose()?.unwrap_or_else(|| intrinsic("multiplicative_target_armor_modifier").unwrap_or(1.0) as f32);
             let difficulty = std::array::from_fn(|i| modes[i].for_template(&key));
-            let speed = attrs.get("speed").and_then(|v| v.as_f64()).unwrap_or(80.0) as f32;
-            let armor = attrs
-                .get("additive_armor_modifier")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0) as f32;
-            let armor_multiplier = attrs["multiplicative_armor_modifier"].as_f64().unwrap_or(1.0) as f32;
-            let scale = doc["scale"].as_f64().or_else(|| body.as_ref()?["components"]["render_info"]["scale"].as_f64()).map(|n| n as f32);
+            let speed = number("speed", 80.0);
+            let armor = number("additive_armor_modifier", 0.0);
+            let armor_multiplier = number("multiplicative_armor_modifier", 1.0);
+            let scale = doc["scale"].as_f64().or_else(|| body?["components"]["render_info"]["scale"].as_f64()).map(|n| n as f32);
             //战役和普通战斗都要保留空奖、分组、次数与嵌套战利品袋。
-            let loot_drops = doc.get("loot_drops").or_else(|| body.as_ref()?["components"].get("stonehearth:loot_drops"))
+            let loot_drops = doc.get("loot_drops").or_else(|| body?["components"].get("stonehearth:loot_drops"))
                 .map(|table| reader.read(path, table)).transpose()?;
 
-            let entity = spawn.or_else(|| rigs.get(&key).map(String::as_str));
-            let moves = super::enemy_moves::EnemyMoves::read(vfs, registry, &key, &doc, entity)
+            let moves = super::enemy_moves::EnemyMoves::read(vfs, registry, &key, &doc, entity.zip(base.as_ref()))
                 .map_err(|err| crate::error::AssetError::Definition(lang::trf("assets.vanilla.monster_template_invalid_action_definition", &[format_args!("{key}"), format_args!("{err}")])))?;
-            if let (Some(uri), Some(body)) = (spawn, body.as_ref())
+            if let (Some(uri), Some(body)) = (spawn, body)
                 && reader.resources.creatures.spawns[uri].entity_model {
                 self.read_spawn_model(reader, uri, body, moves.rig_table.as_deref())?;
             }

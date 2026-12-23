@@ -1,13 +1,14 @@
-use super::{GameWorld, ToolMode, UiActions, UiState, Ui, lang};
+use super::{GameWorld, ToolIcon, ToolMode, UiActions, UiState, UiTextures, Ui, lang, tools};
+use egui::{Vec2, vec2};
 
 //预设只存款式顺序，品质和存货在本局重新检查。
-pub(super) fn draw(ui: &mut Ui, world: &GameWorld, stock: &[[u32; 4]], state: &mut UiState,
+pub(super) fn draw(ui: &mut Ui, tex: &UiTextures, world: &GameWorld, stock: &[[u32; 4]], state: &mut UiState,
     tool: &mut ToolMode, actions: &mut UiActions, settings: &mut crate::settings::GameSettings) {
     let name = |uri: &String| world.resources.find(uri)
         .map(|id| world.resources.get(id).display_name.as_str()).unwrap_or("?");
     let title = |pattern: &[String]| pattern.iter().map(name).collect::<Vec<_>>().join(" → ");
     ui.horizontal(|ui| {
-        if ui.selectable_label(state.editing_fence, lang::tr("ace_pattern")).clicked() {
+        if tools::text_button(ui, lang::tr("ace_pattern"), state.editing_fence, vec2(94.0, 26.0)).clicked() {
             state.editing_fence = !state.editing_fence;
             state.placing_fence = false;
             if *tool == ToolMode::PlaceFurniture { *tool = ToolMode::Select; }
@@ -17,7 +18,7 @@ pub(super) fn draw(ui: &mut Ui, world: &GameWorld, stock: &[[u32; 4]], state: &m
                 let mut remove = None;
                 for (index, pattern) in settings.fence_presets.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        if ui.small_button("×").clicked() { remove = Some(index); }
+                        if ToolIcon::Delete.button(ui, tex, Vec2::splat(24.0), false, true, lang::tr("ui.build_designer.delete")).clicked() { remove = Some(index); }
                         if ui.add(egui::Button::new(title(pattern)).wrap()).clicked() {
                             state.fence_pattern.clone_from(pattern);
                             state.editing_fence = true;
@@ -57,7 +58,8 @@ pub(super) fn draw(ui: &mut Ui, world: &GameWorld, stock: &[[u32; 4]], state: &m
             .is_some_and(|s| s.fence.is_some()) && (state.dev_god_mode || stock[id.0 as usize].iter().any(|&n| n > 0)))
     });
     ui.horizontal(|ui| {
-        if ui.add_enabled(available, egui::Button::new(lang::tr("ace_fence_place")))
+        let size = vec2(((ui.available_width() - 2.0 * ui.spacing().item_spacing.x - 28.0) * 0.5).floor(), 28.0);
+        if ui.add_enabled_ui(available, |ui| ToolIcon::Build.labeled(ui, tex, lang::tr("ace_fence_place"), false, size)).inner
             .on_disabled_hover_text(lang::tr("ace_fence_missing")).clicked() {
             state.selected_furniture_uri = pattern.first().cloned();
             state.selected_furniture_source = None;
@@ -67,11 +69,11 @@ pub(super) fn draw(ui: &mut Ui, world: &GameWorld, stock: &[[u32; 4]], state: &m
             *tool = ToolMode::PlaceFurniture;
             actions.clear_selection = true;
         }
-        if ui.add_enabled(!pattern.is_empty() && !settings.fence_presets.contains(pattern),
-            egui::Button::new(lang::tr("ace_save_pattern"))).clicked() {
+        let save = !pattern.is_empty() && !settings.fence_presets.contains(pattern);
+        if ui.add_enabled_ui(save, |ui| ToolIcon::Save.labeled(ui, tex, lang::tr("ace_save_pattern"), false, size)).inner.clicked() {
             settings.fence_presets.push(pattern.clone());
             actions.save_settings = true;
         }
-        if ui.button(lang::tr("ace_clear")).clicked() { pattern.clear(); }
+        if ToolIcon::Clear.button(ui, tex, Vec2::splat(28.0), false, !pattern.is_empty(), lang::tr("ace_clear")).clicked() { pattern.clear(); }
     });
 }

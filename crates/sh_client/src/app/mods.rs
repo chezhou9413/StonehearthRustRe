@@ -135,7 +135,11 @@ pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded
     state.ui_state.mod_windows.retain(|id| scripts.native.hooks(sh_assets::native::Point::Ui)
         .iter().any(|hook| hook.def.id == *id));
     state.ui_state.blueprint_problem = None;
-    if state.embark.kingdom_profile.is_some() || state.embark.biome.slot >= 3 {
+    state.ui_state.preparation = None;
+    if state.embark.supplies.is_some() || state.embark.roster.iter().any(|m| m.prepared) {
+        state.embark = sh_sim::EmbarkConfig::new(state.embark.world_seed, state.settings.default_colony_scale);
+        state.ui_state.selected_roster_idx = 0;
+    } else if state.embark.kingdom_profile.is_some() || state.embark.biome.slot >= 3 {
         state.embark.select_kingdom(sh_sim::KingdomKind::Ascendancy as usize, &db.vanilla, false);
     }
     state.ui_state.mp_join_kingdom = 0;

@@ -147,7 +147,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
         let title = Rect::from_min_size(window.min + vec2(14.0, 8.0), vec2(610.0, 46.0));
         let close = Rect::from_min_size(window.right_top() + vec2(-42.0, 13.0), Vec2::splat(26.0));
         paint_quest_title(ui.painter(), ctx, tex, assets, title, close.left(), &lang::resolve_text(&b.title), 26.0);
-        if sh_close_button(ui, ctx, tex, assets, close) {
+        if sh_close_button(ui, tex, close) {
             state.show_city_tier_dialog = false;
             actions.extra_sfx.push(SfxKind::BulletinPageUp);
             return;

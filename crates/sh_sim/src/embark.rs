@@ -15,7 +15,9 @@ mod kingdoms;
 mod props;
 mod population;
 mod guest;
+mod preparation;
 pub use guest::GuestMember;
+pub use preparation::Supplies;
 pub(crate) use population::{adapt_traits, distribution, roll_attributes, roll_traits};
 
 //三大可游玩派系（优势王国 / 瑞亚之子 / 北方联盟）
@@ -520,6 +522,8 @@ pub struct RosterMember {
     pub spirit: u8,
     pub traits: Vec<TraitId>,
     pub extra_traits: Vec<String>,
+    #[serde(default)]
+    pub prepared: bool,
     pub locked: bool,
     pub option_locks: RosterLocks,
 }
@@ -565,7 +569,7 @@ impl RosterMember {
     }
 }
 
-// 开局完整配置（贯穿 故事板 -> 小人选择 -> 物资包 -> 选址大地图 -> 异步加载）
+//故事书、选人、物资和落营共用一份开局名册。
 #[derive(Debug, Clone)]
 pub struct EmbarkConfig {
     pub kingdom: KingdomKind,
@@ -575,13 +579,13 @@ pub struct EmbarkConfig {
     pub game_mode: GameModeKind,
     pub loadout: LoadoutKind,
     pub loadout_key: String,
+    pub supplies: Option<Supplies>,
     pub roster_kingdom: Option<KingdomKind>,
     pub world_seed: u32,
     pub map_options: MapSettings,
     pub landing_norm: [f32; 2],
     pub town_name: String,
     pub roster: Vec<RosterMember>,
-    pub colony_scale: usize,
     pub banner_buff_idx: u8,
     pub reembark_crew: Option<crate::reembark::ReEmbarkCrew>,
     prime_traits: std::collections::HashSet<String>,
@@ -590,10 +594,12 @@ pub struct EmbarkConfig {
 }
 
 impl EmbarkConfig {
+    pub const SIZES: [usize; 3] = [5, 20, 50];
+
     //只有新开局需要抽取居民，读档和客机入房直接恢复名册。
     pub fn new(seed: u32, default_colony_scale: usize) -> Self {
-        let mut cfg = Self::settings(seed, default_colony_scale);
-        cfg.init_roster();
+        let mut cfg = Self::settings(seed);
+        cfg.set_colony_scale(default_colony_scale, None);
         cfg
     }
 
@@ -608,12 +614,12 @@ impl EmbarkConfig {
             landing_norm,
             map_options,
             town_name,
-            ..Self::settings(seed, 7)
+            ..Self::settings(seed)
         })
     }
 
     //初始化开局选项，名册由调用方填充。
-    fn settings(seed: u32, default_colony_scale: usize) -> Self {
+    fn settings(seed: u32) -> Self {
         Self {
             kingdom: KingdomKind::Ascendancy,
             kingdom_profile: None,
@@ -622,13 +628,13 @@ impl EmbarkConfig {
             game_mode: GameModeKind::Normal,
             loadout: LoadoutKind::FoodForDays,
             loadout_key: LoadoutKind::FoodForDays.key().to_string(),
+            supplies: None,
             roster_kingdom: None,
             world_seed: seed,
             map_options: MapSettings::new(),
             landing_norm: [0.5, 0.5],
             town_name: lang::tr("sim.embark.oak_creek").to_string(),
             roster: Vec::new(),
-            colony_scale: default_colony_scale.clamp(5, 50),
             banner_buff_idx: 0,
             reembark_crew: None,
             prime_traits: Default::default(),
@@ -639,12 +645,14 @@ impl EmbarkConfig {
 
     //同步更新当前选择的物资包键与内置枚举。
     pub fn set_loadout(&mut self, key: &str) {
+        if self.loadout_key != key { self.supplies = None; }
         self.loadout_key = key.to_string();
         self.loadout = LoadoutKind::from_key(key);
     }
 
     //切换派系时同时更新名册来源，避免沿用相同基础王国的另一支居民。
     pub(super) fn choose_party(&mut self, kingdom: KingdomKind, profile: Option<u8>, vanilla: Option<&VanillaData>) {
+        self.supplies = None;
         self.kingdom = kingdom;
         self.kingdom_profile = profile;
         if let Some(first_pack) = vanilla.and_then(|v| v.loadouts(kingdom as u8, profile).first()) {
@@ -667,7 +675,7 @@ impl EmbarkConfig {
     //按当前派系属性池、姓名库与默认服装重建未锁定的开局名册。
     pub fn rebuild_roster_for_kingdom(&mut self, vanilla: Option<&sh_assets::vanilla::VanillaData>) {
         if self.roster.is_empty() {
-            self.init_roster();
+            self.set_colony_scale(Self::SIZES[0], None);
         }
         self.prime_traits.clear();
         let default_outfit = self.kingdom.default_outfit_style();
@@ -688,11 +696,14 @@ impl EmbarkConfig {
         self.rng
     }
 
-    pub fn init_roster(&mut self) {
-        self.roster.clear();
+    //人数由名册长度决定，扩编保留已编辑的成员，额外名额沿用所选派系的工人配置。
+    pub fn set_colony_scale(&mut self, count: usize, vanilla: Option<&VanillaData>) {
+        let count = count.clamp(Self::SIZES[0], Self::SIZES[2]);
+        self.roster.truncate(count);
         let roles = [lang::tr("sim.embark.farmer"), lang::tr("sim.embark.carpenter_apprentice"), lang::tr("sim.embark.land_masons"), lang::tr("sim.embark.lumberjacks"), lang::tr("sim.embark.logistics_porters")];
-        for role in roles {
-            let member = self.roll_member(role);
+        for i in self.roster.len()..count {
+            let role = roles.get(i).copied().unwrap_or_else(|| crate::JobId::Worker.label());
+            let member = self.roll_member_for_gender_vanilla(role, None, vanilla);
             self.roster.push(member);
         }
     }
@@ -806,11 +817,6 @@ impl EmbarkConfig {
         self.town_name = names[idx].to_string();
     }
 
-    //生成一名随机居民。
-    pub fn roll_member(&mut self, role: &str) -> RosterMember {
-        self.roll_member_for_gender(role, None, None)
-    }
-
     //保留外观时沿用原性别，使模型和姓名使用一致的取样范围。
     fn roll_member_for_gender(
         &mut self,
@@ -869,6 +875,7 @@ impl EmbarkConfig {
             spirit,
             traits,
             extra_traits,
+            prepared: false,
             locked: false,
             option_locks: RosterLocks::default(),
         }

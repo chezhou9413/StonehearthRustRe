@@ -10,6 +10,8 @@ pub(super) struct Input {
     pub jump: bool,
     pub ride_view: bool,
     pub flapping: bool,
+    pub fire: bool,
+    pub drake_attack: bool,
     pub toggle: bool,
     pub exit: bool,
     pub action: Option<Action>,
@@ -83,6 +85,8 @@ impl Gamepad {
             jump: pressed & XINPUT_GAMEPAD_A != 0,
             ride_view: pressed & XINPUT_GAMEPAD_RIGHT_THUMB != 0,
             flapping: pad.wButtons & XINPUT_GAMEPAD_A != 0,
+            fire: u16::from(pad.bRightTrigger) > XINPUT_GAMEPAD_TRIGGER_THRESHOLD,
+            drake_attack: pressed & XINPUT_GAMEPAD_LEFT_SHOULDER != 0,
             toggle: pressed & XINPUT_GAMEPAD_BACK != 0,
             exit: pressed & XINPUT_GAMEPAD_B != 0,
             action: if pressed & XINPUT_GAMEPAD_X != 0 { Some(Action::Use) }

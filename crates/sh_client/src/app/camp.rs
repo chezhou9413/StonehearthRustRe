@@ -41,6 +41,7 @@ impl RunningState {
                     PlayerCommand::PlaceGuestCamp {
                         cell, turns,
                         loadout_key: self.embark.loadout_key.clone(), members: self.embark.guest_members(),
+                        supplies: self.embark.supplies.clone(),
                     }
                 };
                 dispatch_player_command(self, cmd);

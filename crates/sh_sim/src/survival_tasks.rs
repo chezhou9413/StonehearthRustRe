@@ -194,11 +194,18 @@ pub(crate) fn reroute_bed(world: &mut GameWorld, i: usize) {
         c.task = CitizenTask::SeekBed { bed_id, bed_cell, for_injury };
     } else {
         interrupt_citizen_task(world, i, false);
-        if !for_injury && world.citizens[i].effective_sleepiness(&world.resources) >= world.resources.sleep_rules().thresholds.min_sleepiness_to_sleep_on_ground {
+        if !for_injury && can_sleep_here(world, i) {
             crate::world_gameplay::sleep::begin(world, i, None, false);
         }
     }
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
+}
+
+//找不到床时只在干燥的落脚点露宿，不能打断正在进行的攀爬或涉水。
+fn can_sleep_here(world: &GameWorld, i: usize) -> bool {
+    let c = &world.citizens[i];
+    c.effective_sleepiness(&world.resources) >= world.resources.sleep_rules().thresholds.min_sleepiness_to_sleep_on_ground
+        && world.terrain.is_dry_stand(c.cell_pos())
 }
 
 //先确认床位路径，再释放工作预约与手中货物，避免找不到床时反复放弃工作。
@@ -209,7 +216,6 @@ pub(crate) fn try_begin_sleep(world: &mut GameWorld, i: usize, for_injury: bool)
         }
         if !world.can_request_medic(i) { return false; }
     }
-    let ground_threshold = world.resources.sleep_rules().thresholds.min_sleepiness_to_sleep_on_ground;
     let cid = world.citizens[i].id;
     let start = world.citizens[i].cell_pos();
     if let Some((bed_id, bed_cell, path)) = available_bed(world, start, i, for_injury, None) {
@@ -219,7 +225,7 @@ pub(crate) fn try_begin_sleep(world: &mut GameWorld, i: usize, for_injury: bool)
         if for_injury { world.commit_medic_request(i); }
         world.citizens[i].path = path.into();
         world.citizens[i].task = CitizenTask::SeekBed { bed_id, bed_cell, for_injury };
-    } else if !for_injury && world.citizens[i].effective_sleepiness(&world.resources) >= ground_threshold {
+    } else if !for_injury && can_sleep_here(world, i) {
         interrupt_citizen_task(world, i, false);
         drop_held_item_now(world, i);
         crate::world_gameplay::sleep::begin(world, i, None, false);

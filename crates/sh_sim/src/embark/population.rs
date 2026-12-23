@@ -47,7 +47,7 @@ pub(crate) fn roll_attributes(d: AttrDistribution, mut random: impl FnMut() -> u
 }
 
 //同组特质只取一个。显式互斥表在任一方向命中都要排除。
-fn compatible(first: &VanillaTraitDef, next: &VanillaTraitDef) -> bool {
+pub(super) fn compatible(first: &VanillaTraitDef, next: &VanillaTraitDef) -> bool {
     first.uri != next.uri
         && (first.group.is_empty() || first.group != next.group)
         && !first.excludes.contains(&next.uri)

@@ -263,12 +263,14 @@ pub(super) fn pick_world_target(
             && world.farm_zone_at(node.cell).is_none()).map(|g| g.distance);
         consider(SelectedTarget::HarvestNode(node.id), hit.or(root));
     }
-    // 拾取全部地面实体物品（含家具成品、原材料、食物与装备，仍以实际模型包围盒精确判定）
+    //拾取按实际显示的模型计算，腐败物品使用当前阶段的外观。
     for index in renderer.scene.items.ray_candidates(within_ray) {
         let drop = &world.dropped_items[index];
         if !renderer.mining_cut.entity_visible(drop.cell) { continue; }
         let def = world.resources.get(drop.kind);
-        let mesh = models.resource_mesh(drop.kind);
+        let Some(mesh) = world.decay_stage(drop.kind, drop.food).and_then(|d| d.model.as_deref())
+            .and_then(|path| models.entity_mesh(path)).or_else(|| models.loaded_resource_mesh(drop.kind))
+            else { continue };
         let min = drop.pos + mesh.model_min * def.iconic_scale;
         let max = (drop.pos + mesh.model_max * def.iconic_scale).max(min + Vec3::splat(0.45));
         consider(SelectedTarget::DroppedItem(drop.id), ray_box_hit(origin, dir, min, max));
@@ -295,8 +297,8 @@ pub(super) fn pick_world_target(
         }
         let Some(spec) = entry.resource_id.and_then(|id| world.resources.get(id).meta.furniture.as_ref()) else { continue };
         let degrees = (furniture.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
-        for (lo, hi) in spec.rotated_regions(degrees) {
-            let hit = ray_box_hit(origin, dir, (furniture.cell + lo).as_vec3(), (furniture.cell + hi).as_vec3());
+        for (lo, hi) in spec.exact_regions(degrees) {
+            let hit = ray_box_hit(origin, dir, furniture.cell.as_vec3() + lo, furniture.cell.as_vec3() + hi);
             consider(SelectedTarget::Furniture(furniture.id), hit);
         }
     }
@@ -309,8 +311,8 @@ pub(super) fn pick_world_target(
             if !renderer.building_cut.planned_fixture_visible(building.id, f.cell, entry) { continue; }
             let Some(spec) = world.resources.find(&f.uri).and_then(|id| world.resources.get(id).meta.furniture.as_ref()) else { continue };
             let angle = (f.yaw.to_degrees() / 90.0).round() as i32 * 90;
-            for (lo, hi) in spec.rotated_regions(angle) {
-                let hit = ray_box_hit(origin, dir, (f.cell + lo).as_vec3(), (f.cell + hi).as_vec3());
+            for (lo, hi) in spec.exact_regions(angle) {
+                let hit = ray_box_hit(origin, dir, f.cell.as_vec3() + lo, f.cell.as_vec3() + hi);
                 consider(SelectedTarget::Building(building.id), hit);
             }
         }

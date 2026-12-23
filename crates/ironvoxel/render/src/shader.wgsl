@@ -186,13 +186,23 @@ struct SelectionOut {
     @location(0) @interpolate(flat) color: vec4<f32>,
 }
 
-//蒙版复用当前帧的同一套几何、动画和相机矩阵。
+//贴地蓝图与描边蒙版共用深度，避免路面和地形交错裁出零碎的内部轮廓。
+fn project_surface(pos: vec3<f32>, preview: bool) -> vec4<f32> {
+    var clip = project_world(pos);
+    if preview && clip.w > 0.0 {
+        let bias = max((clip.w - clip.z) * 0.008 / clip.w, clip.w * (4.0 / 16777216.0));
+        clip.z -= bias;
+    }
+    return clip;
+}
+
+//蒙版实例用透明度的符号区分施工预览和实体，输出时恢复实际描边颜色。
 @vertex fn vs_selection(in: VertexIn, inst: InstanceIn) -> SelectionOut {
     let model = mat4x4<f32>(inst.m0, inst.m1, inst.m2, inst.m3);
     var out: SelectionOut;
     let world_pos = model * vec4<f32>(in.position, 1.0);
-    out.position = project_world(world_pos.xyz);
-    out.color = inst.tint;
+    out.position = project_surface(world_pos.xyz, inst.tint.a < 0.0);
+    out.color = vec4<f32>(inst.tint.rgb, abs(inst.tint.a));
     return out;
 }
 
@@ -227,13 +237,7 @@ fn scene_vertex(in: VertexIn, inst: InstanceIn, instance: u32) -> MainVsOut {
     var out: MainVsOut;
     let world_pos = model * vec4<f32>(in.position, 1.0);
     let world_normal = normalize((model * vec4<f32>(in.normal, 0.0)).xyz);
-    out.clip_pos = project_world(world_pos.xyz);
-    //贴地道路与半透明预览只前移深度，不挪动世界坐标、投影或采光位置。
-    if frame.preview_start != 0u && instance >= frame.preview_start && out.clip_pos.w > 0.0 {
-        let clip = out.clip_pos;
-        let bias = max((clip.w - clip.z) * 0.008 / clip.w, clip.w * (4.0 / 16777216.0));
-        out.clip_pos.z -= bias;
-    }
+    out.clip_pos = project_surface(world_pos.xyz, frame.preview_start != 0u && instance >= frame.preview_start);
     out.world_pos = world_pos.xyz;
     out.world_normal = world_normal;
     out.color = in.color;

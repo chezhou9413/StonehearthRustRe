@@ -108,23 +108,7 @@ pub(crate) fn window_content(
         Color32::from_rgb(255, 192, 0),
         Color32::BLACK,
     );
-    let mut closed = false;
-    if with_close {
-        let response = ui
-            .interact(close, ui.id().with("close"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if let Some(image) =
-            tex.get_or_load_icon(ui.ctx(), assets, "stonehearth/ui/root/css/images/gui/close_button.png")
-        {
-            ui.painter().image(
-                image.id(),
-                close,
-                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
-        closed = response.clicked();
-    }
+    let closed = with_close && crate::ui_shell_kit::sh_close_button(ui, tex, close);
     let min = pos2(outer.left() + 19.0, title_rect.bottom() + 10.0);
     let body = Rect::from_min_max(min, (outer.right_bottom() - vec2(19.0, 23.0)).max(min));
     let mut child = ui.new_child(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));

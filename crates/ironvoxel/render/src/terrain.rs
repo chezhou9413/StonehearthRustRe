@@ -232,6 +232,15 @@ impl Terrain {
         !self.pending.is_empty() || !self.ready.is_empty()
     }
 
+    //进场时只等主视图、投影和倒影所需的网格，外围预取留在后续帧。
+    pub fn view_ready<T>(&self, world: &World<T>, views: Views<'_>) -> bool {
+        let side = Vec3::splat(CHUNK_SIZE as f32);
+        self.pending.iter().chain(self.ready.iter().map(|(i, ..)| i)).all(|&i| {
+            let lo = Vec3::from_array(world.grid().coords(i).map(|n| n as f32)) * side;
+            !views.intersects(lo, lo + side)
+        })
+    }
+
     //按稳定的区块编号提交实体，避免每帧重排。
     pub fn solids(&self) -> &BTreeMap<usize, GpuMesh> {
         &self.solids

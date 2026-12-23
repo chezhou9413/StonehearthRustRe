@@ -80,9 +80,9 @@ impl RunningState {
             if !draft.visible_fixture(f, ceiling) { continue; }
             let Some(spec) = self.world.resources.find(&f.uri)
                 .and_then(|id| self.world.resources.get(id).meta.furniture.as_ref()) else { continue };
-            for (lo, hi) in spec.rotated_regions(f.rotation_deg) {
+            for (lo, hi) in spec.exact_regions(f.rotation_deg) {
                 if let Some(dist) = super::picking::ray_box_hit(origin, dir,
-                    (f.local_pos + lo).as_vec3(), (f.local_pos + hi).as_vec3())
+                    f.local_pos.as_vec3() + lo, f.local_pos.as_vec3() + hi)
                     && dist < near
                 {
                     near = dist;

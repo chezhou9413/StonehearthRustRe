@@ -23,6 +23,8 @@ struct Joint {
     sway: Vec3,
     pet: Vec3,
     blink: Vec3,
+    fire: Option<Vec3>,
+    aim: bool,
     rider_only: bool,
 }
 
@@ -31,6 +33,7 @@ struct Part {
     joint: Joint,
     parent: Option<usize>,
     mesh: GpuMesh,
+    fire_mesh: Option<GpuMesh>,
 }
 
 pub(crate) struct MountRig(Vec<Part>);
@@ -40,7 +43,10 @@ impl MountRig {
     pub fn load(device: &wgpu::Device, assets: &AssetDatabase, spec: &Mount) -> Result<Self, String> {
         let joints: Vec<Joint> = assets.registry.definition(&assets.vfs, &spec.rig).map_err(|e| e.to_string())?;
         let mut model = assets.load_qb(&spec.model).map_err(|e| e.to_string())?;
-        if joints.is_empty() || joints.len() > 64 || joints.len() != model.matrices.len() {
+        let mut drake = spec.fire_drake.as_ref().map(|d| assets.load_qb(&d.model))
+            .transpose().map_err(|e| e.to_string())?;
+        if joints.is_empty() || joints.len() > 64 || joints.len() != model.matrices.len()
+            || drake.as_ref().is_some_and(|d| d.matrices.len() != joints.len()) {
             return Err(format!("{} · {} / {}", spec.rig, joints.len(), model.matrices.len()));
         }
         let mut parts: Vec<Part> = Vec::with_capacity(joints.len());
@@ -49,10 +55,14 @@ impl MountRig {
             let find = |name: &str| parts.iter().position(|p| p.joint.name == name);
             if find(&joint.name).is_some() || !(0.0..1.0).contains(&joint.compress) { return Err(invalid()); }
             let parent = joint.parent.as_ref().map(|p| find(p).ok_or_else(invalid)).transpose()?;
-            let i = model.matrices.iter().position(|m| m.name == joint.name).ok_or_else(invalid)?;
-            let data = build_qb_matrix_mesh(&model.matrices.swap_remove(i), Vec3::ZERO);
-            let mesh = GpuMesh::upload(device, &data, &joint.name);
-            parts.push(Part { joint, parent, mesh });
+            let upload = |model: &mut sh_assets::qb::QbModel| {
+                let i = model.matrices.iter().position(|m| m.name == joint.name).ok_or_else(invalid)?;
+                let data = build_qb_matrix_mesh(&model.matrices.swap_remove(i), Vec3::ZERO);
+                Ok::<_, String>(GpuMesh::upload(device, &data, &joint.name))
+            };
+            let mesh = upload(&mut model)?;
+            let fire_mesh = drake.as_mut().map(upload).transpose()?;
+            parts.push(Part { joint, parent, mesh, fire_mesh });
         }
         Ok(Self(parts))
     }
@@ -80,14 +90,18 @@ impl MountRig {
                 + j.sway * (time * 2.7 - j.delay).sin()
                 + j.beat * ((m.phase - j.delay).sin() * m.flap)
                 + j.pet * m.pet + j.turn * (attention-m.bank) + j.brake * m.brake + j.tuck * m.tuck;
-            let r = rotation * (std::f32::consts::PI / 180.0);
+            //喷火时稳住颈部，头和下颚跟随实际射线，翅膀和长尾继续飞行动作。
+            let r = if let (Some(pitch), Some(fire)) = (m.breath_pitch, j.fire) {
+                fire * (std::f32::consts::PI / 180.0) - if j.aim { Vec3::X * pitch } else { Vec3::ZERO }
+            } else { rotation * (std::f32::consts::PI / 180.0) };
             let pivot = j.pivot + j.blink;
             let at = if j.absolute { Mat4::from_translation(parent.transform_point3(pivot)) }
                 else { parent * Mat4::from_translation(pivot) };
             let fold = 1.0 - j.compress * (1.0 - m.spread);
             local[i] = at * Mat4::from_quat(Quat::from_euler(EulerRot::ZYX, r.z, r.y, r.x))
                 * Mat4::from_scale(Vec3::new(1.0, 1.0, fold)) * Mat4::from_translation(-j.pivot);
-            draw(&part.mesh, root * local[i]);
+            let mesh = if m.fire_drake { part.fire_mesh.as_ref().unwrap() } else { &part.mesh };
+            draw(mesh, root * local[i]);
         }
     }
 }

@@ -67,6 +67,7 @@ pub struct Site {
 #[derive(Clone, Debug, Serialize)]
 pub struct Sorties {
     pub interval: [f32; 2],
+    pub game_mode_tuning: bool,
     pub missions: Vec<(Option<[f32; 2]>, Raid)>,
     pub cleanup: f32,
 }
@@ -112,7 +113,8 @@ impl Scenes<'_> {
             cleanup = Some(hours(&end["wait_info"]["duration"])?[0]);
             missions.push((at, raid(doc)?));
         }
-        Ok(Sorties { interval: hours(&info["delay"])?, missions, cleanup: cleanup.ok_or_else(|| invalid(edge))? })
+        Ok(Sorties { interval: hours(&info["delay"])?, game_mode_tuning: info["game_mode_tuning"] == true,
+            missions, cleanup: cleanup.ok_or_else(|| invalid(edge))? })
     }
 }
 

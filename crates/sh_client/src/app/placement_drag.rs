@@ -28,8 +28,8 @@ impl RunningState {
             let Some(kind) = self.world.resources.find(&f.uri) else { continue };
             let Some(spec) = &self.world.resources.get(kind).meta.furniture else { continue };
             let angle = (f.yaw.to_degrees().round() as i32).rem_euclid(360);
-            for (a, b) in spec.rotated_regions(angle) {
-                if let Some(t) = ray_box_hit(origin, dir, (f.cell + a).as_vec3(), (f.cell + b).as_vec3())
+            for (a, b) in spec.exact_regions(angle) {
+                if let Some(t) = ray_box_hit(origin, dir, f.cell.as_vec3() + a, f.cell.as_vec3() + b)
                     && t < limit {
                     picked = (!f.built && f.building_id.is_none() && f.owner == self.world.viewer).then_some(f.id);
                     limit = t;

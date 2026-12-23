@@ -286,8 +286,7 @@ impl GameWorld {
         let score = if self.resources.vanilla.as_ref().unwrap().monsters_gm.monsters[entity].military.is_some() {
             self.town_military_strength(owner)
         } else {
-            self.players.iter().find(|p| p.player_id == owner)
-                .map_or_else(|| crate::survival::compute_town_net_worth(self), |p| p.net_worth)
+            self.town(owner).scores.net_worth()
         };
         let mut enemy = self.make_tuned_hostile(kind, pos.to_array(), score, Some(entity.to_owned()));
         let name = self.resources.vanilla.as_ref().unwrap().monsters_gm.monsters[entity].display_name.clone();

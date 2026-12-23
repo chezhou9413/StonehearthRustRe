@@ -14,6 +14,7 @@ pub struct Raid {
 #[derive(Clone, Debug, Serialize)]
 pub struct Raids {
     pub delay: [f32; 2],
+    pub game_mode_tuning: bool,
     pub limit: u8,
     pub cleanup: f32,
     pub departure: [u32; 2],
@@ -53,6 +54,7 @@ impl Raids {
         let destroy = &scene(arc, &format!("destroy_{key}_raids"))?["destroy_entity_info"];
         Ok(Self {
             delay: duration(&generator["delay"], 1.0)?,
+            game_mode_tuning: generator["game_mode_tuning"] == true,
             limit: generator["max_spawns"].as_u64().and_then(|v| v.try_into().ok()).filter(|v| *v > 0)
                 .ok_or_else(|| invalid(key))?,
             cleanup: hours(wait, key)?, departure: range(&destroy["random_delay"], key)?, choices,

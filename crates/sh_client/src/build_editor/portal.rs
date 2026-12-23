@@ -138,16 +138,7 @@ impl DraftSnapshot {
         }
 
         //挤在一起的两件配件须由玩家处理，不能因其中一件失去承托就把它静默移除。
-        let mut occupied = HashMap::new();
-        for (i, f) in self.fixtures.iter().enumerate() {
-            let Some(spec) = assets.resources.find(&f.uri).and_then(|id| assets.resources.get(id).meta.furniture.as_ref())
-                else { continue };
-            for d in spec.fixture_cells(f.rotation_deg) {
-                if occupied.insert(f.local_pos + d, i).is_some_and(|other| other != i) {
-                    return Err(lang::tr("client.build_editor.overlay_spare_parts_existing_doors"));
-                }
-            }
-        }
+        super::fixtures::check_fixture_overlap(&self.fixtures, &assets.resources)?;
 
         //只保留仍由墙面或有效窗框承托的挂件。
         let windows: Vec<_> = self.fixtures.iter().filter_map(|f| f.window_frame(&assets.resources)).collect();
@@ -207,7 +198,9 @@ impl BuildingDraft {
         for f in &self.fixtures {
             let Some(other) = resources.find(&f.uri).and_then(|id| resources.get(id).meta.furniture.as_ref())
                 else { return Err(lang::tr("client.build_editor.existing_parts_lacked_set_data")) };
-            if other.fixture_cells(f.rotation_deg).any(|d| cuts.contains(&(f.local_pos + d))) {
+            let delta = (f.local_pos - hit.cell).as_vec3();
+            if other.exact_regions(f.rotation_deg).any(|(a, b)| spec.exact_regions(rotation_deg)
+                .any(|(lo, hi)| (delta + a).cmplt(hi).all() && (delta + b).cmpgt(lo).all())) {
                 return Err(lang::tr("client.build_editor.s_fitting_door_window"));
             }
             if !(f.wall_mounted && other.portal_cut.is_some())

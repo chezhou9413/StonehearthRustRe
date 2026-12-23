@@ -10,6 +10,10 @@ pub(super) struct Riding {
     pub pose: Option<MountPose>,
     pub flight: Flight,
     pub held: Option<KeyCode>,
+    pub call_drake: bool,
+    pub mouse_fire: bool,
+    pub pad_fire: bool,
+    shot_press: f32,
     pub looking: bool,
     pub third_person: bool,
     pub rush: f32,
@@ -19,6 +23,22 @@ pub(super) struct Riding {
 }
 
 impl Riding {
+    //切换攻击后清掉上一种攻击的短按，保留环顾和转向输入。
+    pub(super) fn toggle_attack(&mut self) {
+        if let Some(m) = self.pose.as_mut().filter(|m| m.ridden && m.fire_drake) {
+            m.fireball ^= true;
+            m.breath_pitch = None;
+            self.shot_press = 0.0;
+        }
+    }
+
+    //短按火球跨过一次输入上报间隔，长按的连发间隔仍由房主控制。
+    pub(super) fn press_fire(&mut self) {
+        if self.pose.is_some_and(|m| m.ridden && m.fire_drake && m.fireball) {
+            self.shot_press = 0.14;
+        }
+    }
+
     //漫步时只带回地面伙伴，选中盘旋中的伙伴可在空中接管。
     pub fn new(world: &GameWorld, motion: &crate::motion::RenderMotion, visiting: bool) -> Self {
         let pose = world.players.iter().find(|p| p.player_id == world.viewer)
@@ -78,7 +98,9 @@ impl Riding {
             }
         }
         let Some((pos, yaw)) = spot else { self.blocked = 2.0; return false; };
-        self.pose = Some(MountPose { pos, yaw, bonded: self.pose.is_some_and(|m| m.bonded), ..Default::default() });
+        let fire_drake = self.call_drake && world.mount_spec().is_some_and(|s| s.fire_drake.is_some());
+        let bonded = self.pose.is_some_and(|m| m.fire_drake == fire_drake && m.bonded);
+        self.pose = Some(MountPose { pos, yaw, bonded, fire_drake, ..Default::default() });
         let delta = eye - (pos + Vec3::Y * 2.0);
         camera.yaw = delta.x.atan2(delta.z);
         camera.pitch = (delta.y / delta.length()).asin();
@@ -155,6 +177,10 @@ impl Walk {
             m.yaw = r.flight.aim.x;
             r.flight.aim.y = r.flight.aim.y.clamp(-0.5,0.7);
         }
+        //环顾不改变龙头的方向，松开扳机或鼠标左键就收火。
+        m.breath_pitch = (m.fire_drake && (r.mouse_fire || r.pad_fire || r.shot_press > 0.0))
+            .then(|| m.aim_pitch(r.flight.aim.y));
+        r.shot_press = (r.shot_press - dt).max(0.0);
         r.follow(camera, space, spec, self.walker.eye(), dt);
         if r.flight.speed > 0.0 { audio.play_mount(world.mount_slot(), 2, 0.14 + r.rush * 0.79); }
         true

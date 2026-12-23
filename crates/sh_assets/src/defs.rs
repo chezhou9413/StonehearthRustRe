@@ -69,6 +69,14 @@ pub struct ResourceDef {
     pub meta: ItemMeta,
 }
 
+//启用开局编辑时，由模组给出每名居民的特性上限和每座城镇的物资额度。
+#[derive(Debug, Clone, Copy, serde::Deserialize, serde::Serialize)]
+pub struct EmbarkEditor {
+    pub max_traits: u8,
+    pub max_items: u16,
+    pub max_gold: u32,
+}
+
 //合并实体别名和模组补丁后的物品目录。
 #[derive(Debug, Clone)]
 pub struct ResourceCatalog {
@@ -83,6 +91,7 @@ pub struct ResourceCatalog {
     pub fuels: crate::fuel::Catalog,
     pub biomes: Vec<crate::biomes::Biome>,
     pub map_options: Vec<crate::map_options::MapOption>,
+    pub embark_editor: Option<EmbarkEditor>,
     pub mod_schedule: crate::native::automation::Schedule,
     pub mechanical: crate::mechanical::Catalog,
     pub encounters: crate::encounters::Catalog,
@@ -162,6 +171,7 @@ impl ResourceCatalog {
             fuels: Default::default(),
             biomes: Vec::new(),
             map_options: Vec::new(),
+            embark_editor: None,
             mod_schedule: Default::default(),
             mechanical: Default::default(),
             encounters: Default::default(),

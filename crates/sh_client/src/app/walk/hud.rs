@@ -47,17 +47,22 @@ impl Walk {
                     if f.danger > 0.0 { return Some(lang::tr("client.walk.avoid").into()); }
                     if !m.airborne {
                         return Some(lang::trf("client.walk.saddle", &[
-                            format_args!("{key}"), format_args!("{pat}"), format_args!("{}", spec.display_name()),
+                            format_args!("{key}"), format_args!("{pat}"), format_args!("{}", spec.display_name(m.fire_drake)),
                         ]));
                     }
-                    if f.tired > 0.8 { return Some(lang::trf("client.walk.tired", &[format_args!("{}", spec.display_name())])); }
+                    if f.tired > 0.8 { return Some(lang::trf("client.walk.tired", &[format_args!("{}", spec.display_name(m.fire_drake))])); }
                     if f.lift > 0.12 { return Some(lang::tr("client.walk.lift").into()); }
                     return None;
                 }
             }
             if self.target.is_none() {
                 let call = if self.using_pad { "Y" } else { settings.shown_key(WALKING, Command::Ask) };
-                return Some(lang::trf("client.walk.call", &[format_args!("{call}"), format_args!("{}", spec.display_name())]));
+                if spec.fire_drake.is_some() {
+                    let modifier = if self.using_pad { "LT" } else { "Shift" };
+                    return Some(lang::trf("client.walk.call_pair", &[format_args!("{call}"), format_args!("{}", spec.display_name(false)),
+                        format_args!("{modifier}"), format_args!("{}", spec.display_name(true))]));
+                }
+                return Some(lang::trf("client.walk.call", &[format_args!("{call}"), format_args!("{}", spec.display_name(false))]));
             }
         }
         match self.target? {
@@ -121,6 +126,7 @@ impl Walk {
         ctx.set_cursor_icon(egui::CursorIcon::None);
         let screen = ctx.screen_rect();
         let center = screen.center();
+        let scale = (screen.width() / 760.0).min(1.0);
         let p = ctx.layer_painter(egui::LayerId::background());
         //高速气流只掠过视野外围，环顾时淡出，避免遮住前方航道。
         let strength = ((self.riding.rush - 0.42) / 0.58).clamp(0.0, 1.0);
@@ -137,9 +143,27 @@ impl Walk {
                     (1.4, Color32::from_rgba_unmultiplied(199, 237, 255, (92.0 * opacity) as u8)));
             }
         }
-        let tint = if self.target.is_some() { GOLD } else { Color32::WHITE };
+        //按实际火线末端校准准星，第三人称下也能看清俯冲落点。
+        let mut aim = center;
+        let mut tint = if self.target.is_some() { GOLD } else { Color32::WHITE };
+        if let Some(mut m) = self.riding.pose.filter(|m| m.ridden && m.fire_drake) {
+            let hint = match (self.using_pad, m.fireball) {
+                (true, true) => lang::tr("client.walk.pad_fireball").to_owned(),
+                (true, false) => lang::tr("client.walk.pad_breathe_fire").to_owned(),
+                (false, ball) => lang::trf(if ball { "client.walk.fireball" } else { "client.walk.breathe_fire" },
+                    &[format_args!("{}", settings.shown_key(WALKING, Command::DrakeAttack))]),
+            };
+            let at = screen.center_bottom() - vec2(0.0, 54.0 * scale);
+            outlined(&p, at, Align2::CENTER_CENTER, &hint, control_font(15.0 * scale), GOLD, Color32::BLACK);
+            tint = if m.breath_pitch.is_some() { Color32::from_rgb(255, 107, 42) } else { GOLD };
+            m.breath_pitch = Some(m.aim_pitch(self.riding.flight.aim.y));
+            if !self.riding.looking && let Some(fire) = m.aim_ray(world)
+                && let Some(at) = project_to_screen(camera.view_proj(), fire.origin + fire.dir * fire.length, screen) {
+                aim = at;
+            }
+        }
         for dir in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
-            let line = [center + dir * 4.0, center + dir * 9.0];
+            let line = [aim + dir * 4.0, aim + dir * 9.0];
             p.line_segment(line, (3.5, Color32::from_black_alpha(180)));
             p.line_segment(line, (1.5, tint));
         }
@@ -159,7 +183,6 @@ impl Walk {
                     skin::fitted_caption(ui, line.with_min_y(line.center().y), Align2::CENTER_CENTER, &self.reply, 17.0, 13.0, Color32::WHITE);
                 });
         }
-        let scale = (screen.width() / 760.0).min(1.0);
         let bottom = screen.center_bottom();
         if let Some(prompt) = self.prompt(world, settings) {
             let font = control_font(19.0 * scale);

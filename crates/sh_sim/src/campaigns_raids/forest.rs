@@ -45,7 +45,7 @@ impl GameWorld {
         (hours * TICKS_PER_HOUR as f32).round() as u64
     }
 
-    //首次检查从清晨节点起算，后续检查使用当前难度的生成器倍率。
+    //首次检查从清晨起算，仅在生成器声明调速时应用难度倍率。
     pub(super) fn step_forest_tribute(&mut self, owner: u8, modifier: f32) {
         let schedule = &mut self.town_mut(owner).forest;
         let before = schedule.wrath.len();
@@ -70,7 +70,8 @@ impl GameWorld {
                 + self.forest_delay(rules.first);
             self.town_mut(owner).forest.check = Some(delay);
         } else if remaining == Some(0) {
-            self.town_mut(owner).forest.check = Some(((rules.interval * modifier).round() * TICKS_PER_HOUR as f32) as u64);
+            let interval = if rules.game_mode_tuning { rules.interval * modifier } else { rules.interval };
+            self.town_mut(owner).forest.check = Some((interval * TICKS_PER_HOUR as f32).round() as u64);
             self.check_forest_stock(owner, rules);
         }
     }

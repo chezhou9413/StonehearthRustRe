@@ -11,13 +11,14 @@ use crate::ui_shell_kit::{paint_icon_contain, paint_outlined_text};
 
 const WHEAT: Color32 = Color32::from_rgb(232, 196, 133);
 
-//提交合法的新名字。失去焦点或回车确认，取消时恢复服务器上的名字。
-fn name(ui: &mut Ui, rect: Rect, c: &Citizen, owned: bool, actions: &mut UiActions) {
+//档案和左下角姓名栏共用提交逻辑，回车或失焦确认，Esc 放弃草稿。
+pub(crate) fn name_field(ui: &mut Ui, rect: Rect, c: &Citizen, owned: bool, actions: &mut UiActions,
+    size: f32, color: Color32) -> egui::Response {
     let id = ui.id().with(("rename", c.id));
     let mut draft = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| c.name.clone());
     let field = ui.put(rect, egui::TextEdit::singleline(&mut draft).id(id.with("input"))
-        .interactive(owned).char_limit(40).font(control_font(30.0)).frame(false)
-        .text_color(Color32::from_rgb(255, 192, 0)).desired_width(rect.width()));
+        .interactive(owned).char_limit(40).font(control_font(size)).frame(false)
+        .text_color(color).desired_width(rect.width()));
     if field.lost_focus() {
         if owned && !ui.input(|i| i.key_pressed(egui::Key::Escape)) && !draft.trim().is_empty()
             && draft.trim() != c.name {
@@ -27,6 +28,12 @@ fn name(ui: &mut Ui, rect: Rect, c: &Citizen, owned: bool, actions: &mut UiActio
     } else if field.changed() {
         ui.data_mut(|d| d.insert_temp(id, draft));
     }
+    field
+}
+
+//档案的姓名栏在未编辑时可查看最近的日记。
+fn name(ui: &mut Ui, rect: Rect, c: &Citizen, owned: bool, actions: &mut UiActions) {
+    let field = name_field(ui, rect, c, owned, actions, 30.0, Color32::from_rgb(255, 192, 0));
     if owned && !field.has_focus() && let Some(page) = &c.journal.latest {
         field.on_hover_ui(|ui| {
             ui.set_max_width(360.0);

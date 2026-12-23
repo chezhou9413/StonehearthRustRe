@@ -1,7 +1,7 @@
 use sh_assets::i18n as lang;
 use egui::{
-    Align, Align2, Button, Color32, Context, FontId, Id, Layout, Pos2, Rect, RichText, Sense,
-    Stroke, TextEdit, Ui, Vec2,
+    Align, Align2, Color32, Context, FontId, Id, Layout, Pos2, Rect, RichText, Sense,
+    TextEdit, Ui, Vec2,
 };
 use sh_assets::AssetDatabase;
 use sh_assets::i18n::t;
@@ -15,6 +15,7 @@ pub(crate) use mods::ModReview;
 
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
+use crate::ui_game_skin::tools::{self, ToolIcon};
 use crate::ui_shell_kit::{
     paint_gui_title, paint_gui_well, paint_gui_window, sh_clipped_child, sh_close_button,
     sh_flat_button, sh_green_button,
@@ -92,7 +93,7 @@ pub fn draw_original_save_view(
             1.0,
         );
         let close_r = Rect::from_min_size(Pos2::new(win_r.right() - 42.0, win_r.top() + 12.0), Vec2::splat(26.0));
-        if sh_close_button(ui, ctx, tex, assets, close_r) {
+        if sh_close_button(ui, tex, close_r) {
             ui_state.show_save_panel = false;
             ui_state.save_mod_review = None;
             ui_state.save_confirmation = None;
@@ -128,7 +129,7 @@ pub fn draw_original_save_view(
         );
         let previous_query = filter.query.clone();
         let previous_kind = filter.kind;
-        let visible_slots = draw_filter_bar(ui, toolbar_r, slots, &mut filter, actions);
+        let visible_slots = draw_filter_bar(ui, tex, toolbar_r, slots, &mut filter, actions);
 
         //筛选或检索隐藏旧选中项时立即清除选中与待确认状态，防止误操作不可见存档。
         if ui_state
@@ -163,7 +164,7 @@ pub fn draw_original_save_view(
                 );
                 if filter.is_active() {
                     ui.add_space(8.0);
-                    if ui.button(lang::tr("ui.save.clear_filters")).clicked() {
+                    if ToolIcon::Clear.labeled(ui, tex, lang::tr("ui.save.clear_filters"), false, Vec2::new(140.0, 30.0)).clicked() {
                         filter.query.clear();
                         filter.kind = SaveFilterKind::All;
                         actions.small_click = true;

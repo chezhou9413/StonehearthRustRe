@@ -54,14 +54,14 @@ pub type TerrainEdits = ironvoxel::stream::Journal<(VoxelMaterial,Option<[u8;3]>
 mod systems;
 mod vegetation;
 
-// 开局等待 3D 落营旗帜确认前的待部署营地配置
+//等待玩家确认落营旗帜的队伍和物资。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PendingEmbarkData {
     pub roster: Vec<RosterMember>,
     pub loadout: LoadoutKind,
     #[serde(default)]
     pub loadout_key: String,
-    pub colony_scale: usize,
+    pub supplies: Option<crate::embark::Supplies>,
     pub banner_buff_idx: u8,
     pub reembark_crew: Option<ReEmbarkCrew>,
 }
@@ -122,6 +122,9 @@ pub struct GameWorld {
     pub players: Vec<ConnectedPlayer>,
     //漫步和回应只在当前会话生效，读档时居民直接接着原任务工作。
     pub walkers: crate::walk::Walkers,
+    //离鞍后已经离口的火球继续飞行，发射间隔按骑手编号独立计算。
+    pub fireballs: Vec<crate::walk::mount::Fireball>,
+    pub(crate) drake_ready: HashMap<u8, u64>,
     pub chat_log: Vec<ChatMessage>,
     pub signal_pings: Vec<MapSignalPing>,
     pub pending_trades: Vec<PlayerTradeOffer>,
@@ -324,6 +327,8 @@ impl GameWorld {
             single_player_limit: None,
             players: vec![host_player],
             walkers: Default::default(),
+            fireballs: Vec::new(),
+            drake_ready: HashMap::new(),
             chat_log: Vec::new(),
             signal_pings: Vec::new(),
             pending_trades: Vec::new(),
@@ -434,6 +439,9 @@ impl GameWorld {
         crops: Arc<CropCatalog>,
         on_progress: impl Fn(f32, &'static str),
     ) -> Result<Self, String> {
+        if cfg.supplies.as_ref().is_some_and(|s| !s.valid(&resources)) {
+            return Err(lang::tr("sim.world_mp_ops.selection_starters_does_belong_current").into());
+        }
         on_progress(0.08, lang::tr("sim.world.s_producing_hulls_water_systems"));
         let bp = VanillaWorldBlueprint::generate(cfg, &resources)?;
         let ores = bp.plan_ores(cfg, &resources);
@@ -442,21 +450,13 @@ impl GameWorld {
         world.is_camp_placed = false;
         world.paused = true;
         world.players[0].is_camp_placed = false;
-        //扩展派系的扩编居民也从同一名册生成，保留末尾老兵的顺序。
-        let mut roster = cfg.roster.clone();
-        if cfg.kingdom_profile.is_some() && cfg.colony_scale > roster.len() {
-            let mut party = cfg.clone();
-            let veterans = cfg.reembark_crew.as_ref().map_or(0, |crew| crew.citizens.len());
-            let at = roster.len() - veterans;
-            let count = cfg.colony_scale - roster.len();
-            roster.splice(at..at, (0..count).map(|_| party.roll_member_for_gender_vanilla(
-                JobId::Worker.label(), None, world.resources.vanilla.as_deref())));
-        }
+        //各玩家新建城镇时使用房主确认的开局人数，已有城镇不再补人。
+        world.mp_settings.starting_population = cfg.roster.len();
         world.pending_embark = Some(PendingEmbarkData {
-            roster,
+            roster: cfg.roster.clone(),
             loadout: cfg.loadout,
             loadout_key: cfg.loadout_key.clone(),
-            colony_scale: cfg.colony_scale,
+            supplies: cfg.supplies.clone(),
             banner_buff_idx: cfg.banner_buff_idx,
             reembark_crew: cfg.reembark_crew.clone(),
         });
@@ -642,6 +642,7 @@ impl GameWorld {
             attributes,
             protection_ticks: vec![0; hist.len()],
             job_levels_history: hist,
+            job_xp_history: Default::default(),
             allowed_jobs: None,
             work_orders: WorkOrderFlags::default(),
             working_for: None,
@@ -717,149 +718,6 @@ impl GameWorld {
             courage_pulse: None,
             tonic_cd_hours: 0.0,
         });
-    }
-
-    //扩编队员使用名册和老兵落位后剩余的站位。
-    pub(crate) fn spawn_extra_colonists(&mut self, cells: &[IVec3]) {
-        let baseline = self.happiness_baseline();
-        const FIRST_NAMES: [&str; 16] = [
-            "sim.world.aaron", "sim.world.bran", "sim.world.cedric", "sim.world.doreen", "sim.world.eric", "sim.world.finn", "sim.world.gareth", "sim.world.harold",
-            "sim.world.ivan", "sim.world.jonah", "sim.world.kyle", "sim.world.leon", "sim.world.marcus", "sim.world.noah", "sim.world.oliver", "sim.world.roland",
-        ];
-
-        for (spawned, &home_cell) in cells.iter().enumerate() {
-            let id = self.alloc_entity_id();
-            let name = format!("{} {}", lang::tr(FIRST_NAMES[spawned % FIRST_NAMES.len()]), spawned + 1);
-            let gender = if (spawned & 1) == 0 {
-                CitizenGender::Male
-            } else {
-                CitizenGender::Female
-            };
-            let appearance_id = match gender {
-                CitizenGender::Male => spawned % 8,
-                CitizenGender::Female => 8 + (spawned % 8),
-            };
-            let (mind, body, spirit) = self.roll_kingdom_attributes(self.kingdom);
-            let tr = TraitId::ALL[(self.next_rand_u32() as usize) % TraitId::ALL.len()];
-            let yaw = std::f32::consts::PI;
-            let speed = self.resources.careers.hearthling_move_speed;
-            let work_speed = 1.0;
-            let anim_time = self.next_rand_f32() * 4.0;
-            let idle_timer = 0.2 + self.next_rand_f32() * 4.0;
-            let race = match spawned % 10 {
-                7 => CitizenRace::Rabbit,
-                8 => CitizenRace::Orc,
-                9 => CitizenRace::Goblin,
-                _ => CitizenRace::Human,
-            };
-            let job = JobId::Worker;
-            let outfit_style = if job == JobId::Worker {
-                match spawned % 5 {
-                    0 => Self::default_kingdom_outfit(self.kingdom),
-                    1 => OutfitStyle::Fine,
-                    2 => OutfitStyle::Winter,
-                    _ => OutfitStyle::JobDefault,
-                }
-            } else {
-                OutfitStyle::JobDefault
-            };
-            let mut hist = vec![0u8; self.workshops.len()];
-            hist[JobId::Worker.index()] = 1;
-            hist[job.index()] = 1;
-
-            let attributes = self.roll_attributes();
-            let max_hp = citizen_max_hp(body, &hist, attributes, self.benefits_at(0, job, hist[job.index()]).battle.stamina);
-            self.add_pioneer(Citizen {
-                id,
-                owner: 0,
-                name,
-                role: job.label().to_string(),
-                race,
-                outfit_style,
-                job,
-                job_level: 1,
-                job_xp: 0.0,
-                attributes,
-                protection_ticks: vec![0; hist.len()],
-                job_levels_history: hist,
-                allowed_jobs: None,
-                work_orders: WorkOrderFlags::default(),
-                working_for: None,
-                saved_work_orders: Default::default(),
-                avoid_taming: false,
-                avoid_training: false,
-                promotion_order: None,
-                gender,
-                mind,
-                body,
-                spirit,
-                trait_effects: crate::entity::TraitEffects::collect(&self.resources, &[tr], &[]),
-                traits: vec![tr],
-                work_speed,
-                appearance_id,
-                golem: None,
-                home_cell,
-                pos: home_cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5),
-                yaw,
-                anim_state: AnimState::Idle,
-                anim_time,
-                prev_anim_state: AnimState::Idle,
-                prev_anim_time: anim_time,
-                anim_blend: 1.0,
-                path: Default::default(),
-                move_speed: speed,
-                idle_timer,
-                path_fail_streak: 0,
-                idle_rounds: 0,
-                carrying: None,
-                carrying_quality: Default::default(),
-                carrying_maker: None,
-                carrying_component: None,
-                carrying_food: Default::default(),
-                carrying_voxels: 0,
-                fertilizer_bags: Vec::new(),
-                carrying_reserve: None,
-                backpack: Vec::new(),
-                craft_pack: Vec::new(),
-                haul_stops: Vec::new(),
-                held_tool: None,
-                task: CitizenTask::Idle,
-                party: if job.is_combat() { Some(0) } else { None },
-                hp: max_hp,
-                max_hp,
-                guts_ticks: 0,
-                guts: self.resources.max_guts(),
-                rescue_reserved_by: None,
-                rescue_requested: false,
-                recuperating_on_ground: false,
-                gear: EquippedGear::default(),
-                attack_cd: 0.0,
-                cleric: Default::default(),
-                food_energy: self.resources.meal_rules().initial,
-                sleepiness: self.resources.sleep_rules().initial_sleepiness(id),
-                happiness: baseline,
-                morale_target: baseline,
-                journal: Default::default(),
-                environment: Default::default(),
-                teleport_day: None,
-                thoughts: Vec::new(),
-                bubble: None,
-                extra_traits: Vec::new(),
-                social_satisfaction: self.resources.social_rules().human.initial(id),
-                prayer_need: 0,
-                social_timer: 0.0,
-                prayer_timer: 1.0,
-                preferences: crate::survival::ItemPreferences::generate(&self.resources, self.world_seed ^ id.wrapping_mul(2654435761)),
-                last_appeal_pos: [0.0; 3],
-                last_appeal_score: 0.0,
-                conversation: None,
-                buffs: Default::default(),
-                melee: Default::default(),
-                attack_recovery: 0.0,
-                courage_pulse: None,
-                tonic_cd_hours: 0.0,
-            });
-        }
     }
 
     //给指定的可用采集点派发任务。
@@ -1547,6 +1405,7 @@ impl GameWorld {
                             attributes,
                             protection_ticks: vec![0; hist.len()],
                             job_levels_history: hist,
+                            job_xp_history: Default::default(),
                             allowed_jobs: None,
                             work_orders: WorkOrderFlags::default(),
                             working_for: None,
@@ -1647,7 +1506,11 @@ impl GameWorld {
             return false;
         };
         let Some(start) = self.departure_cell(idx) else { return false };
-        let target_cell = self.terrain.water_stand(target_cell);
+        //可沿池底或木梯抵达时保留点选高度，悬空的水格仍选取水面。
+        let surface = self.terrain.water_stand(target_cell);
+        let target_cell = if surface != target_cell && self.topology.are_connected(start, target_cell) {
+            target_cell
+        } else { surface };
         if let Some(path) = find_path(&self.terrain, start, target_cell) {
             interrupt_citizen_task(self, idx, false);
             self.citizens[idx].path = path.into();

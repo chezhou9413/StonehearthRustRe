@@ -2,13 +2,13 @@ use sh_assets::i18n as lang;
 use super::{drawers, layout, materials, skin, paper_btn, BuildDrawer, ToolMode, UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_build_templates::{MaterialStock, PAPER_BLUE, PAPER_DARK};
-use crate::ui_game_skin::fitted_modal;
+use crate::ui_game_skin::{fitted_modal, tools::ToolIcon};
 use egui::{Context, Rect, Ui, vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::GameWorld;
 
 //切换清单只影响放大视图。材质页始终跟随当前可用的绘图工具。
-fn navigation(ui: &mut Ui, rect: Rect, drawer: BuildDrawer, state: &mut UiState, actions: &mut UiActions) -> bool {
+fn navigation(ui: &mut Ui, tex: &UiTextures, rect: Rect, drawer: BuildDrawer, state: &mut UiState, actions: &mut UiActions) -> bool {
     use BuildDrawer::*;
     let tabs = [
         (Templates, lang::tr("ui.build_designer.template")), (Fixtures(2), lang::tr("ui.build_designer.furniture")), (Fixtures(3), lang::tr("ui.build_designer.decorations")),
@@ -35,7 +35,7 @@ fn navigation(ui: &mut Ui, rect: Rect, drawer: BuildDrawer, state: &mut UiState,
     }
     let mut close = false;
     skin::region(ui, back, |ui| {
-        close = paper_btn(ui, lang::tr("ui.build_designer.back"), false, back.size()).on_hover_text(lang::tr("ui.build_designer.return_architect_esc")).clicked();
+        close = ToolIcon::Back.labeled(ui, tex, lang::tr("ui.build_designer.back"), false, back.size()).on_hover_text(lang::tr("ui.build_designer.return_architect_esc")).clicked();
     });
     close
 }
@@ -54,7 +54,7 @@ pub(super) fn draw(
         layout::paper_frame(ui, canvas, if matches!(drawer, BuildDrawer::Fixtures(_)) { PAPER_DARK } else { PAPER_BLUE });
         let inner = canvas.shrink(10.0);
         let header = inner.with_max_y(inner.top() + 36.0);
-        back = navigation(ui, header, drawer, state, actions);
+        back = navigation(ui, tex, header, drawer, state, actions);
         if back || state.custom_build.expanded_drawer != Some(drawer) { return; }
         let list = inner.with_min_y(header.bottom() + 10.0);
         skin::region(ui, list, |ui| match drawer {

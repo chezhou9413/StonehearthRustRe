@@ -75,6 +75,7 @@ enum Removal {
     Immediate,
     Layer,
     Remodel(HashSet<IVec3>),
+    Burn(HashSet<IVec3>),
     OpenExit { feet: i32, protected: HashSet<IVec3> },
 }
 
@@ -210,6 +211,27 @@ impl GameWorld {
         remove_structures(self, index, &Removal::Remodel(cells), &mut stands);
         super::teardown::settle_drops(self, &stands, first_new);
     }
+
+    //烧毁的构件只留下碎片，部分破坏与改建共用网格更新和落物处理。
+    pub(crate) fn burn_structure(&mut self, index: usize, cells: HashSet<IVec3>) {
+        let mut stands = HashSet::new();
+        let first = self.next_entity_id;
+        remove_structures(self, index, &Removal::Burn(cells), &mut stands);
+        super::teardown::settle_drops(self, &stands, first);
+        let site = &mut self.buildings[index];
+        if site.voxels.is_empty() && site.fixtures.is_empty() {
+            self.restore_building_ground(index);
+            self.buildings.remove(index);
+            self.rebuild_building_index();
+        } else {
+            site.remodels = site.remodels.wrapping_add(1);
+            site.refresh_territory();
+            site.mesh_dirty = true;
+            self.recount_building(index);
+            self.spatial.layout.buildings += 1;
+        }
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
 }
 
 //每个构件单独结算回收比例，拆前与拆后的可回收量之差就是本轮实际返料。
@@ -258,7 +280,7 @@ fn remove_structures(world: &mut GameWorld, index: usize, mode: &Removal, stands
         let s = groups.get_mut(&v.structure).unwrap();
         match mode {
             Removal::Layer if s.min.y != layer => return true,
-            Removal::Remodel(cells) if !cells.contains(&v.world_cell) => return true,
+            Removal::Remodel(cells) | Removal::Burn(cells) if !cells.contains(&v.world_cell) => return true,
             Removal::OpenExit { .. } if !mode.opens(v) => return true,
             _ => {}
         }
@@ -278,7 +300,7 @@ fn remove_structures(world: &mut GameWorld, index: usize, mode: &Removal, stands
     });
     world.buildings[index].voxels = voxels;
     sections.emit(&mut world.events);
-    if free { return; }
+    if free || matches!(mode, Removal::Burn(_)) { return; }
     let mut refunds = BTreeMap::<i32, Vec<usize>>::new();
     for s in groups.values() {
         if s.removed.iter().all(|&n| n == 0) { continue; }

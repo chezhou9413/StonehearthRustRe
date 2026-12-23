@@ -64,6 +64,8 @@ fn load_crew(path: &Path, resources: &ResourceCatalog) -> Result<ReEmbarkCrew, S
         veteran.race_idx = race.index();
         let n = crate::JobId::count(resources);
         if veteran.job_levels_history.len() != n || veteran.protection_ticks.len() != n
+            || veteran.job_xp_history.iter().any(|(&job, &xp)| job >= n || job == veteran.job().index()
+                || veteran.job_levels_history[job] == 0 || !xp.is_finite() || xp <= 0.0)
             || crate::JobId::from_index(resources, veteran.job().index()) != Some(veteran.job()) {
             return Err(lang::trf("sim.reembark.professional_experience_consistent_current_direc", &[format_args!("{}", veteran.name)]));
         }

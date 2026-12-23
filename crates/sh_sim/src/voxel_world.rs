@@ -1251,12 +1251,11 @@ impl VoxelWorld {
             .is_some_and(|y| y > 0 && !self.get(x, y + 1, z).is_water())
     }
 
-    //判断指定格是否属于 1 格深可涉水区（浅水可通行但减速、寻路权重提高）
+    //只有脚下有支撑且上方露出水面的格子按浅水计费。
     #[inline]
     pub fn is_shallow_water_stand(&self, x: i32, y: i32, z: i32) -> bool {
-        self.in_bounds(x, y, z)
-            && self.get(x, y, z) == VoxelMaterial::WaterShallow
-            && self.get(x, y - 1, z).is_solid()
+        self.get(x, y, z).is_water() && self.get(x, y + 1, z).is_air()
+            && self.is_solid_support(x, y - 1, z)
     }
 
     //沿连通水柱找到脚下的游泳格，途中不能穿过建筑或实体。
@@ -1274,7 +1273,7 @@ impl VoxelWorld {
         self.in_bounds(x, y + 1, z)
             && self.get(x, y, z).is_water()
             && self.get(x, y + 1, z).is_air()
-            && !self.get(x, y - 1, z).is_solid()
+            && !self.is_solid_support(x, y - 1, z)
     }
 
     //检查十五格内的遮蔽。镂空屋顶允许借用四邻的顶盖，隔墙的屋檐不算。
@@ -1291,7 +1290,7 @@ impl VoxelWorld {
         })
     }
 
-    //居民可涉浅水或在深水表层游泳，站板、梯子和门洞允许两格净空。
+    //水面可游泳，水下沿有支撑的池底、站板或梯段通行。
     #[inline]
     pub fn is_walkable(&self, x: i32, y: i32, z: i32) -> bool {
         let Some((i, [lx, ly, lz])) = self.grid().locate(IVec3::new(x, y, z)) else { return false; };
@@ -1302,16 +1301,20 @@ impl VoxelWorld {
         chunk.stands.as_ref().is_some_and(|cells| cells[VoxelChunk::idx(lx, ly, lz)] != 0)
     }
 
+    //闲逛落脚和露宿都要离开水域和梯段。
+    pub(crate) fn is_dry_stand(&self, p: IVec3) -> bool {
+        self.is_walkable(p.x, p.y, p.z) && self.get(p.x, p.y, p.z).is_air()
+            && !self.is_ladder(p.x, p.y, p.z)
+    }
+
     //先查连通分块的站位结果，只有可走格才查询道路和水深。
     pub(crate) fn walk_costs(&self, p: IVec3) -> Option<(u8, u8)> {
         let IVec3 { x, y, z } = p;
         if !self.is_walkable(x, y, z) { return None; }
         let (straight, diagonal) = if self.is_road(x, y, z) { (8, 11) } else { (10, 14) };
-        let foot = self.get(x, y, z);
-        if foot.is_water() {
-            let solid = self.get(x, y - 1, z).is_solid();
-            if !solid && self.get(x, y + 1, z).is_air() { return Some((straight + 55, diagonal + 70)); }
-            if foot == VoxelMaterial::WaterShallow && solid { return Some((straight + 28, diagonal + 36)); }
+        if self.get(x, y, z).is_water() {
+            if self.is_shallow_water_stand(x, y, z) { return Some((straight + 28, diagonal + 36)); }
+            return Some((straight + 55, diagonal + 70));
         }
         Some((straight, diagonal))
     }
@@ -1339,17 +1342,13 @@ impl VoxelWorld {
             return false;
         }
         let foot_flags = self.nav_flags(x, y, z);
-        if (foot_flags & (NAV_BUILT_SOLID | NAV_ENTITY_BLOCKED)) != 0 {
+        if foot_flags & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_ENTITY_BLOCKED) != 0 {
             return false;
         }
-        let foot = self.get(x, y, z);
-        let swimming = foot.is_water() && self.get(x, y + 1, z).is_air();
-        if !(foot.is_air() || swimming) {
-            return false;
-        }
-        let on_ladder = (foot_flags & ladder) != 0;
         let support_flags = self.nav_flags(x, y - 1, z);
-        if !on_ladder && !swimming && (support_flags & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | scaffold)) == 0 {
+        //没有梯段和地面时，只有水柱的顶格能托住居民。
+        if foot_flags & ladder == 0 && support_flags & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | scaffold) == 0
+            && !(self.get(x, y, z).is_water() && self.get(x, y + 1, z).is_air()) {
             return false;
         }
         let head1_flags = self.nav_flags(x, y + 1, z);

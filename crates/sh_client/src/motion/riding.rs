@@ -41,6 +41,11 @@ impl Ride {
             self.frames.push_back(m);
             self.age = 0.0;
         } else {
+            //断流时房主会收火，此时骑乘时间没有新采样。
+            if last.breath_pitch.is_some() && m.breath_pitch.is_none() {
+                self.frames.back_mut().unwrap().breath_pitch = None;
+                self.pose.breath_pitch = None;
+            }
             if self.frames.len() == 1 { return; }
             self.age += dt;
         }

@@ -55,7 +55,7 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
         };
         let mut title = format!("{action}{}  {angle}°", entry.display_name);
         if let Some(spec) = &entry.meta.furniture {
-            let (min, end) = spec.fixture_bounds(angle);
+            let (min, end) = spec.exact_bounds(angle);
             let size = end - min;
             title.push_str(&format!(" · {}×{}", size.x, size.z));
         }

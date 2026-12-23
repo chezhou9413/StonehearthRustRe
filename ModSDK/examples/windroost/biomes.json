@@ -10,6 +10,25 @@
       "name": "@windroost.species",
       "icon": "file(cover.png)",
       "model": "file(tideshear.qb)",
+      "fire_drake": {
+        "name": "@windroost.emberhorn",
+        "icon": "file(emberhorn.png)",
+        "model": "file(emberhorn.qb)",
+        "head": [0, 17, -36],
+        "mouth": [0, 13.5, -59],
+        "range": 30,
+        "radius": 9,
+        "power": 12,
+        "interval_ticks": 5,
+        "fireball": {
+          "range": 64,
+          "speed": 36,
+          "radius": 4.5,
+          "crater": 2.25,
+          "power": 42,
+          "cooldown_ticks": 24
+        }
+      },
       "rig": "file(rig.json)",
       "sounds": ["file(beat.ogg)", "file(call.ogg)", "file(wind.ogg)"],
       "scale": 0.1,

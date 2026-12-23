@@ -85,6 +85,17 @@ impl OrbitCamera {
         self.desired_distance = 58.0;
     }
 
+    //切换世界时直接对准新地表，避免从菜单或上一张地图的镜头位置插值。
+    pub fn enter_world(&mut self, center: Vec3, terrain: &VoxelWorld) {
+        self.reset(center);
+        self.update(0.0, terrain, false, None);
+        self.target = self.desired_target;
+        self.yaw = self.desired_yaw;
+        self.pitch = self.desired_pitch;
+        self.distance = self.desired_distance;
+        self.roll = 0.0;
+    }
+
     //从面板定位目标时保留玩家当前的朝向和缩放。
     pub fn focus_on(&mut self, pos: Vec3) {
         self.flight_focus = None;
@@ -176,14 +187,14 @@ impl OrbitCamera {
         self.yaw_velocity = 0.0;
     }
 
-    // 原始鼠标位移旋转视角
+    //按窗口逻辑像素位移旋转视角。
     pub fn rotate_mouse(&mut self, dx: f32, dy: f32) {
         self.transition = None;
         self.desired_yaw -= dx * 0.0042 * self.rot_speed_mult;
         self.desired_pitch = (self.desired_pitch + dy * 0.0036 * self.rot_speed_mult).clamp(0.22, 1.40);
     }
 
-    // 原始鼠标中键拖拽平移
+    //按窗口逻辑像素位移平移视角。
     pub fn pan_mouse(&mut self, dx: f32, dy: f32) {
         self.transition = None;
         let scale = self.distance * 0.00145 * self.pan_speed_mult;

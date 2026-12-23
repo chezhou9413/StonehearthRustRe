@@ -108,9 +108,7 @@ impl GridTransform {
         if !self.rotates() { return; }
         let angle = (f.rotation_deg + self.steps * 90).rem_euclid(360);
         if let Some(spec) = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) {
-            let (lo, hi) = spec.fixture_bounds(f.rotation_deg);
-            let min = self.direction(lo).min(self.direction(hi - IVec3::ONE));
-            f.local_pos += min - spec.fixture_bounds(angle).0;
+            f.local_pos += spec.rotation_offset(f.rotation_deg, angle);
         }
         f.rotation_deg = angle;
     }

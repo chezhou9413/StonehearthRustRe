@@ -9,14 +9,20 @@ pub(super) fn draw(
     state: &mut crate::ui::UiState,
     actions: &mut crate::ui::UiActions,
 ) {
-    //六个按钮和五个间隔在侧栏中刚好占用 380 点，展开后保留固定槽位。
+    //派系按钮保持原位，隐藏解锁筛选时把空位平分给两个库存筛选。
     let wide = filters.width() >= 480.0;
     let labels = if wide { [lang::tr("ui.build_templates.city_template"), lang::tr("ui.build_templates.custom"), lang::tr("ui.build_templates.all_factions")] } else { [lang::tr("ui.build_templates.city"), lang::tr("ui.build_templates.custom"), lang::tr("ui.build_templates.whole_faction")] };
-    let widths = if wide { [74.0, 66.0, 74.0, 66.0, 66.0, 96.0] } else { [48.0, 60.0, 60.0, 60.0, 60.0, 72.0] };
+    let mut widths = if wide { [74.0, 66.0, 74.0, 66.0, 66.0, 96.0] } else { [48.0, 60.0, 60.0, 60.0, 60.0, 72.0] };
+    let gap = if wide { 6.0 } else { 4.0 };
+    let local = state.template_kingdom_filter == 0;
+    if !local {
+        widths[3] += (widths[5] + gap) * 0.5;
+        widths[4] = widths[3];
+    }
     let mut x = filters.left();
     let mut slot = |i: usize| {
         let rect = Rect::from_min_size(egui::pos2(x, filters.top()), Vec2::new(widths[i], filters.height()));
-        x += widths[i] + if wide { 6.0 } else { 4.0 };
+        x += widths[i] + gap;
         rect
     };
     let kingdom_tips = [
@@ -67,7 +73,7 @@ pub(super) fn draw(
         actions,
     );
 
-    if state.template_kingdom_filter == 0 {
+    if local {
         let locked_rect = slot(5);
         skin::region(ui, locked_rect, |ui| {
             let show_l = state.custom_build.show_locked_templates;

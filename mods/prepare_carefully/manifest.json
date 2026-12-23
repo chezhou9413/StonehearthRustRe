@@ -1,0 +1,11 @@
+{
+  "info": {
+    "namespace": "prepare_carefully",
+    "name": "i18n(prepare_carefully:info.name)",
+    "version": "0.1.0",
+    "author": "chezhou9413",
+    "description": "i18n(prepare_carefully:info.description)",
+    "dependencies": ["sh_core"]
+  },
+  "embark_editor": "file(data/preparation.json)"
+}

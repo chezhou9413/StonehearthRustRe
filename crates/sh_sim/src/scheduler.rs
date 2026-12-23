@@ -167,11 +167,26 @@ pub fn step_citizens_and_jobs(
         }
         let citizen = &world.citizens[i];
         if citizen.is_incapacitated() || (citizen.anim_state.is_defense() && citizen.attack_cd > 0.0)
-            || matches!(citizen.task, CitizenTask::Sleep { .. } | CitizenTask::AwaitExit { .. } | CitizenTask::Fight { .. })
+            || matches!(citizen.task, CitizenTask::Sleep { .. } | CitizenTask::AwaitExit { .. })
             || (matches!(citizen.task, CitizenTask::Eat { .. }) && citizen.path.is_empty())
         {
             continue;
         }
+        //水位上涨后，悬空或无路上浮的居民回到同一水柱的表面。保留梯段和水下工位。
+        if citizen.path.is_empty() {
+            let p = citizen.cell_pos();
+            if world.terrain.get(p.x, p.y, p.z).is_water() && !world.terrain.is_ladder(p.x, p.y, p.z)
+                && (matches!(citizen.task, CitizenTask::Idle | CitizenTask::Fight { .. })
+                    || !world.terrain.is_walkable(p.x, p.y, p.z)) {
+                let surface = world.terrain.water_stand(p);
+                if surface != p && world.terrain.is_walkable(surface.x, surface.y, surface.z)
+                    && !world.topology.are_connected(p, surface) {
+                    world.citizens[i].pos.y = surface.y as f32;
+                }
+            }
+        }
+        let citizen = &world.citizens[i];
+        if matches!(citizen.task, CitizenTask::Fight { .. }) { continue; }
         //警戒撤回普通作业，保留救援和由牧师防区规则约束的战地治疗。
         if world.town(world.citizens[i].owner).town_alert
             && citizen.responds_to_alert(world)
@@ -227,10 +242,8 @@ pub fn step_citizens_and_jobs(
             }
             world.citizens[i].held_tool = None;
             let cur_cell = world.citizens[i].cell_pos();
-            let water_mult = if world.terrain.is_deep_water_swim(cur_cell.x, cur_cell.y, cur_cell.z) {
-                0.35
-            } else if world.terrain.is_shallow_water_stand(cur_cell.x, cur_cell.y, cur_cell.z) {
-                0.6
+            let water_mult = if world.terrain.get(cur_cell.x, cur_cell.y, cur_cell.z).is_water() {
+                if world.terrain.is_shallow_water_stand(cur_cell.x, cur_cell.y, cur_cell.z) { 0.6 } else { 0.35 }
             } else if world.terrain.is_road(cur_cell.x, cur_cell.y, cur_cell.z) {
                 //道路提速 +20%，巧思之旗将道路加成放大 3 倍（+60%）
                 1.0 + 0.20 * world.town(world.citizens[i].owner).road_speed_bonus_mult()
@@ -397,20 +410,16 @@ pub fn step_citizens_and_jobs(
             continue;
         }
 
-        //静止时由水面托住。水位升高后先回到连通的水面，再继续派工。
-        let mut cur_c = world.citizens[i].cell_pos();
-        let surface = world.terrain.water_stand(cur_c);
-        if surface.y > cur_c.y && world.terrain.is_walkable(surface.x, surface.y, surface.z) {
-            world.citizens[i].pos.y = surface.y as f32;
-            cur_c = surface;
-        }
+        //静止时只有离开水面、梯段和支撑物才会下落。
+        let cur_c = world.citizens[i].cell_pos();
         if !world.terrain.is_deep_water_swim(cur_c.x, cur_c.y, cur_c.z)
             && !world.terrain.is_ladder(cur_c.x, cur_c.y, cur_c.z)
             && !world.terrain.is_solid_support(cur_c.x, cur_c.y - 1, cur_c.z)
         {
             let mut landed = false;
             for wy in (1..cur_c.y).rev() {
-                if world.terrain.is_deep_water_swim(cur_c.x, wy, cur_c.z)
+                //在梯口被打断时先抓住下方的有效梯段，避免直接落到梯脚。
+                if (world.terrain.is_ladder(cur_c.x, wy, cur_c.z) || world.terrain.is_deep_water_swim(cur_c.x, wy, cur_c.z))
                     && world.terrain.is_walkable(cur_c.x, wy, cur_c.z)
                     || world.terrain.is_solid_support(cur_c.x, wy - 1, cur_c.z)
                         && !world.terrain.is_blocked(cur_c.x, wy, cur_c.z)
@@ -1127,6 +1136,23 @@ pub fn step_citizens_and_jobs(
         }
         let _resident = sh_assets::profile::citizen(world.citizens[c_idx].id, "sim.scheduler.patrol_leisure");
         let start = world.citizens[c_idx].cell_pos();
+        //离水和下梯可能跨越多层，不能只在当前高度上下各一格挑选散步终点。
+        if world.terrain.get(start.x, start.y, start.z).is_water() || world.terrain.is_ladder(start.x, start.y, start.z) {
+            *pathfind_budget -= 1;
+            let path = crate::pathfinder::nearby_path(&world.terrain, start, |_, _| true,
+                |p| world.terrain.is_dry_stand(p) && !world.terrain.is_portal(p.x, p.y, p.z) && !occupied.contains(&p));
+            let c = &mut world.citizens[c_idx];
+            if let Some(path) = path {
+                let goal = *path.last().unwrap();
+                occupied.insert(goal);
+                seats.retain(|s| s.cell != goal);
+                c.path = path.into();
+                c.path_fail_streak = 0;
+            } else {
+                c.idle_timer = 2.4;
+            }
+            continue;
+        }
         if let Some(radius) = world.citizens[c_idx].buffs.dance_radius(&world.resources) {
             if let Some(goal) = wander_goal(world, c_idx, &occupied, Some(radius)) {
                 occupied.insert(goal);
@@ -1181,9 +1207,7 @@ fn wander_goal(world: &mut GameWorld, i: usize, occupied: &HashSet<IVec3>, dance
             if (goal - start).abs().max_element() < min || occupied.contains(&goal)
                 || !near_home && offset.abs().max_element() > max && (goal - home).length_squared() > offset.length_squared()
                 || !world.topology.are_connected(start, goal)
-                || !world.terrain.is_walkable(goal.x, y, goal.z)
-                || world.terrain.is_ladder(goal.x, y, goal.z) || world.terrain.is_portal(goal.x, y, goal.z)
-                || !world.terrain.get(goal.x, y, goal.z).is_air() { continue; }
+                || !world.terrain.is_dry_stand(goal) || world.terrain.is_portal(goal.x, y, goal.z) { continue; }
             return Some(goal);
         }
     }

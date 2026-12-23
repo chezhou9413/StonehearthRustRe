@@ -5,6 +5,7 @@
 /mods/*
 !/mods/emberdeep/
 !/mods/frontier/
+!/mods/prepare_carefully/
 /logs/
 /saves/
 /locales/*.json

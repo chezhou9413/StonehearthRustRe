@@ -38,6 +38,9 @@ pub struct ReEmbarkCitizen {
     #[serde(default = "default_work_speed")]
     pub work_speed: f32,
     pub job_levels_history: Vec<u8>,
+    //只保留离岗职业尚未用于升级的经验。
+    #[serde(default)]
+    pub job_xp_history: std::collections::BTreeMap<usize, f32>,
     pub allowed_jobs: Option<Vec<JobId>>,
     pub female: bool,
     pub mind: u8,
@@ -181,6 +184,7 @@ fn assemble_crew(
                 protection_ticks: c.protection_ticks.clone(),
                 work_speed: c.work_speed,
                 job_levels_history: c.job_levels_history.clone(),
+                job_xp_history: c.job_xp_history.clone(),
                 allowed_jobs: c.allowed_jobs.clone(),
                 female: c.gender == CitizenGender::Female,
                 //神龛祝福归原城镇所有，带走的是居民基础属性。

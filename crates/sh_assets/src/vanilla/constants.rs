@@ -53,6 +53,7 @@ pub struct VanillaConstants {
     pub days_per_month: u8,
     pub months_per_year: u8,
     pub start_year: u32,
+    pub encounter_day_offset: i32,
     pub start_hour: f32,
     pub sunrise_start: f32,
     pub sunrise_hour: f32,
@@ -130,6 +131,7 @@ impl VanillaConstants {
             days_per_month: 7,
             months_per_year: 12,
             start_year: 1000,
+            encounter_day_offset: 0,
             start_hour: 8.0,
             sunrise_start: 5.0,
             sunrise_hour: 6.0,
@@ -203,7 +205,7 @@ impl VanillaConstants {
             }
             out.heatmaps = Some((ore, wild));
         }
-        out.load_calendar(vfs, registry);
+        out.load_calendar(vfs, registry)?;
         out.load_constants(c);
         out.load_base_human(&human);
         out.load_resource_constants(vfs, registry)?;
@@ -215,10 +217,9 @@ impl VanillaConstants {
         Ok(out)
     }
 
-    fn load_calendar(&mut self, vfs: &ModVfs, registry: &ModRegistry) {
-        let Ok(doc) = registry.load_merged_json(vfs, "stonehearth/data/calendar/calendar_constants.json") else {
-            return;
-        };
+    //原版选址从季节过渡结束时起算，遭遇的天数以日历定义中的起始月、日为零点。
+    fn load_calendar(&mut self, vfs: &ModVfs, registry: &ModRegistry) -> crate::error::Result<()> {
+        let doc = registry.load_merged_json(vfs, "stonehearth/data/calendar/calendar_constants.json")?;
         if let Some(tps) = doc.get("ticks_per_second").and_then(|v| v.as_f64()) {
             let tps = (tps as f32).max(1.0);
             self.ticks_per_second = tps;
@@ -237,6 +238,10 @@ impl VanillaConstants {
         if let Some(m) = doc.get("months_per_year").and_then(|v| v.as_u64()) {
             self.months_per_year = m.max(1) as u8;
         }
+        let start = |key: &str| doc["start"][key].as_u64().and_then(|v| i32::try_from(v).ok())
+            .ok_or_else(|| crate::error::AssetError::Definition(format!("日历起点 start.{key} 必须是非负整数")));
+        self.encounter_day_offset = (self.season_transition.duration / 24.0) as i32
+            - (start("month")? * i32::from(self.days_per_month) + start("day")?);
         if let Some(y) = doc.pointer("/start/year").and_then(|v| v.as_u64()) {
             self.start_year = y as u32;
         }
@@ -249,6 +254,7 @@ impl VanillaConstants {
         ] {
             if let Some(v) = doc["event_times"][key].as_f64() { *hour = v as f32; }
         }
+        Ok(())
     }
 
     //解析人口和仓储的共用数值。

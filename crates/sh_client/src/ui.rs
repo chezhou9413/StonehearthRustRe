@@ -211,6 +211,7 @@ pub struct UiState {
     pub story_popup: Option<StoryPickerTab>,
     pub story_biome_warning: bool,
     pub selected_roster_idx: usize,
+    pub(crate) preparation: Option<crate::ui_roster::preparation::Editor>,
     pub settlement_pinned: bool,
     pub settlement_roll_anim: f32,
     pub show_crop_palette_for: Option<u32>,
@@ -385,6 +386,7 @@ impl Default for UiState {
             story_popup: None,
             story_biome_warning: false,
             selected_roster_idx: 0,
+            preparation: None,
             settlement_pinned: false,
             settlement_roll_anim: 0.0,
             show_crop_palette_for: None,
@@ -656,7 +658,11 @@ pub fn build_ui(
 
     match screen {
         ScreenState::Title => {
+            let room_open = ui_state.show_mp_join_modal;
             draw_title_screen(ctx, tex, assets, scripts, audio, ui_state, embark, gpu_name, mods, save_slots, shell_time, &mut actions);
+            if !room_open && ui_state.show_mp_join_modal {
+                embark.set_colony_scale(settings.default_colony_scale, Some(&assets.vanilla));
+            }
             draw_title_multiplayer_modal(ctx, tex, assets, ui_state, settings, embark, remote_status.map(|r| r.0), &mut actions);
             draw_original_save_view(ctx, tex, assets, save_slots, &mut settings.autosave_enabled, false, false, ui_state, &mut actions);
             draw_settings_window(ctx, tex, assets, audio, settings, ui_state, screen, &mut actions);

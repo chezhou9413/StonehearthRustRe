@@ -5,10 +5,10 @@ use crate::GameWorld;
 
 //沿拖动较长的水平轴排布，间距取家具旋转后的实际占地。
 pub fn line_cells(spec: &FurnitureSpec, start: IVec3, end: IVec3, yaw: f32) -> impl Iterator<Item = IVec3> {
-    let (lo, hi) = spec.fixture_bounds(super::placement::degrees(yaw));
+    let (lo, hi) = spec.exact_bounds(super::placement::degrees(yaw));
     let delta = end - start;
     let axis = if delta.x.abs() >= delta.z.abs() { IVec3::X } else { IVec3::Z };
-    let stride = (hi - lo).dot(axis).max(1);
+    let stride = (hi - lo).dot(axis.as_vec3()).ceil() as i32;
     let distance = delta.dot(axis);
     let step = axis * (distance.signum() * stride);
     (0..=distance.abs() / stride).map(move |i| start + step * i)

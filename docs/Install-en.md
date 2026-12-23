@@ -2,8 +2,8 @@
 
 Use `StonehearthRustRe-0.1.18-win64-Setup.exe` to install or update the client and dedicated server. For mods, choose **one** of the following bundles. Check downloads against `SHA256SUMS.txt` with PowerShell's `Get-FileHash`.
 
-- `StonehearthRustRe-0.1.18-Mods-win64.zip` includes ACE, Extra Map Options, Firefly Clan and Reedfolk of Reedwick.
-- `StonehearthRustRe-0.1.18-Mods-Plus-DragonRider-win64.zip` includes all four mods plus Dragon Rider and its Windroost Isles map.
+- `StonehearthRustRe-0.1.18-Mods-win64.zip` includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick and Prepare Carefully.
+- `StonehearthRustRe-0.1.18-Mods-Plus-DragonRider-win64.zip` includes all five mods plus Dragon Rider and its Windroost Isles map.
 
 Install Stonehearth first. The playtest reads models, audio, dictionaries and building templates from your local game. Keep both installations in separate folders.
 
@@ -34,14 +34,14 @@ Hover over the bar above the speed controls to see timings for each stage. Press
 
 ## Optional mods
 
-1. Close the game and server. If updating, move the old folders for the mods you are replacing outside the playtest's `mods` folder. The folder names are `stonehearth_ace`, `extra_map_options`, `swamp_goblins`, `reedfolk` and, for Dragon Rider, `windroost`.
+1. Close the game and server. If updating, move the old folders for the mods you are replacing outside the playtest's `mods` folder. The folder names are `stonehearth_ace`, `extra_map_options`, `swamp_goblins`, `reedfolk`, `prepare_carefully` and, for Dragon Rider, `windroost`.
 2. Extract the mod bundle **directly into the folder containing `StonehearthRustRe.exe`**. The ZIP includes the `mods` folder. Check that you have `mods\stonehearth_ace\manifest.json` and `mods\stonehearth_ace\bin\stonehearth_ace.dll`.
-3. Open **Mod Manager**, rescan and enable the mods you want. Keep the core packages first, followed by **Dragon Rider → ACE → Extra Map Options → Firefly Clan → Reedfolk of Reedwick**. Skip any you don't use.
-4. ACE, Extra Map Options and Firefly Clan are version **0.1.1** and run native code. Verify each source before trusting its DLL, including when replacing an existing mod. Reedfolk **0.3.1** and Dragon Rider **0.4.0** require no DLL. Save and reload the configuration, then restart the game and create a world.
-5. With Dragon Rider enabled, press F6 on any map, look at open ground and press Q to call Tideshear. Approach and press E to mount. Start a new Windroost Isles map if upgrading from an earlier version of the islands. See `mods\windroost\README.md` for controls.
+3. Open **Mod Manager**, rescan and enable the mods you want. Keep the core packages first, followed by **Dragon Rider → ACE → Extra Map Options → Firefly Clan → Reedfolk of Reedwick → Prepare Carefully**. Skip any you don't use.
+4. ACE, Extra Map Options and Firefly Clan are version **0.1.1** and run native code. Verify each source before trusting its DLL, including when replacing an existing mod. Reedfolk **0.3.1**, Prepare Carefully **0.1.0** and Dragon Rider **0.6.0** require no DLL. Save and reload the configuration, then restart the game and create a world. With Prepare Carefully enabled, edit looks, attributes and traits on the roster and choose items and gold on the loadout page.
+5. Use Dragon Rider 0.6.0 with the client and server in this build. Press F6, face open ground and press Q for Tideshear or Shift + Q for Emberhorn. Press E to mount Emberhorn. Press R to switch between flame breath and fireballs, then use the left mouse button to attack. Both attacks can destroy terrain and blocks in your own finished buildings. Start a new Windroost Isles map when upgrading from a version older than 0.4.0. See `mods\windroost\README.md` for controls.
 
 ## Multiplayer
 
-Use the same 0.1.18 build, mod bundle and load order on every computer, including dedicated servers. This release uses network protocol 35 and mod API level 11. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
+Use the same 0.1.18 build, mod bundle and load order on every computer, including dedicated servers. This release uses network protocol 37 and mod API level 11. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
 
 Client-hosted rooms support 2 to 16 players including the host. A dedicated server has no configured online limit by default (`--max-players 0`). Use `--max-players 16` to allow up to 16 players online. Each world has 255 player town IDs in addition to the server town. Offline towns keep their IDs. Reconnect with your original name to return to your town.

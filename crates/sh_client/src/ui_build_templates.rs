@@ -1,5 +1,5 @@
 use sh_assets::i18n as lang;
-use egui::{Align2, Color32, Context, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{Align2, Color32, Context, Pos2, Rect, Sense, Ui, Vec2};
 use sh_assets::AssetDatabase;
 use sh_assets::building_template::CompiledBlueprint;
 use sh_sim::GameWorld;
@@ -14,13 +14,15 @@ use requirements::Requirements;
 pub(crate) use library::{choose_template, draw_template_list_panel};
 
 //标题、搜索和筛选三行下方各留四点间距。
-pub(crate) const LIST_HEADER: f32 = 26.0 + 28.0 + 26.0 + 3.0 * 4.0;
+pub(crate) const LIST_HEADER: f32 = 3.0 * (28.0 + 5.0);
 pub(crate) const MIN_CARD: f32 = 56.0;
 
 use crate::ui::{ToolMode, UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_build::TemplateSortMode;
 use crate::ui_hud::skin;
+use crate::ui_game_skin::tools::{self, ToolIcon};
+pub(crate) use tools::text_button as paper_btn;
 
 //建筑列表和按钮共用原包蓝图纸色板。
 pub const PAPER_BLUE: Color32 = Color32::from_rgb(40, 76, 95);
@@ -29,9 +31,6 @@ pub const PAPER_BORDER: Color32 = Color32::from_rgb(114, 149, 165);
 pub const PAPER_DARK_BORDER: Color32 = Color32::from_rgb(63, 101, 118);
 pub const PAPER_ACTIVE: Color32 = Color32::from_rgb(76, 134, 162);
 pub const PAPER_GOLD: Color32 = Color32::from_rgb(245, 206, 94);
-
-pub(crate) const ICON_SEARCH: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/template_list/images/search_icon.png";
-const ICON_DELETE: &str = "stonehearth/ui/game/modes/build_mode/building_designer_3/template_list/images/delete_icon.png";
 
 //预设随资源库加载，自建文件可单独刷新。只缓存固定需求，不缓存库存。
 #[derive(Default)]
@@ -96,61 +95,19 @@ pub(crate) fn focus_search(ctx: &Context, id: egui::Id, query: &str) {
 }
 
 //搜索图标、输入框和清空键固定在列表上方，长文本只沿输入框内部滚动。
-pub(crate) fn paper_search(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
-                           rect: Rect, query: &mut String, hint: &'static str, icon_path: &str,
+pub(crate) fn paper_search(ui: &mut Ui, tex: &UiTextures, rect: Rect, query: &mut String, hint: &'static str,
                            drawer: crate::ui_build::BuildDrawer) -> (egui::Id, Option<crate::ui_build_designer::search::results::Step>) {
     let id = crate::ui_build_designer::search::id(drawer);
     let step = crate::ui_build_designer::search::capture(ui, id, query);
-    let clear = rect.with_min_x(rect.right() - 40.0);
-    let border = rect.with_max_x(clear.left() - 4.0);
-    let icon = Rect::from_center_size(border.left_center() + egui::vec2(13.5, 0.0), Vec2::splat(17.0));
-    let field = border.with_min_x(border.left() + 25.0).with_max_x(border.right() - 4.0);
-    let color = if ui.memory(|m| m.has_focus(id)) { Color32::WHITE } else { PAPER_BORDER };
-    ui.painter().rect_stroke(border, 0.0, (2.0, color), egui::StrokeKind::Inside);
-    skin::picture(ui, tex, assets, icon_path, icon);
-    skin::region(ui, field, |ui| {
-        ui.add_sized(field.size(), egui::TextEdit::singleline(query).id(id).frame(false).desired_width(field.width())
-            .font(crate::ui_game_skin::drawing_font(16.0)).hint_text(egui::RichText::new(hint).color(PAPER_BORDER)));
-    });
-    if ui.interact(icon, id.with("icon"), Sense::click()).on_hover_cursor(egui::CursorIcon::Text)
-        .on_hover_ui(|ui| {
-            ui.label(crate::ui_build_designer::search::hint(drawer));
-            ui.weak(lang::tr("ui.build_templates.browse_item_item_pageup_pagedown"));
-        }).clicked() {
-        ui.memory_mut(|m| m.request_focus(id));
-    }
-    skin::region(ui, clear, |ui| {
-        ui.add_enabled_ui(!query.is_empty(), |ui| {
-            if paper_btn(ui, lang::tr("ui.build_templates.clear"), false, clear.size()).on_hover_text(lang::tr("ui.build_templates.empty_search_words")).clicked() {
-                query.clear();
-                egui::TextEdit::store_state(ui.ctx(), id, Default::default());
-                ui.memory_mut(|m| m.request_focus(id));
-            }
-        });
+    let (_, lens) = tools::search_with_clear(ui, tex, rect, id, query, hint);
+    lens.on_hover_ui(|ui| {
+        ui.label(crate::ui_build_designer::search::hint(drawer));
+        ui.weak(lang::tr("ui.build_templates.browse_item_item_pageup_pagedown"));
     });
     (id, step)
 }
 
-//文本从按钮内部裁剪，避免长标签盖住相邻的点击区。
-pub fn paper_btn(ui: &mut Ui, label: &str, active: bool, min_size: Vec2) -> egui::Response {
-    let bg = if active { PAPER_ACTIVE } else { PAPER_DARK };
-    let border = if active { Color32::WHITE } else { PAPER_BORDER };
-    let text_col = if active { Color32::WHITE } else { Color32::from_rgb(214, 232, 240) };
-    let (rect, resp) = ui.allocate_exact_size(min_size, Sense::click());
-    let fill = if resp.hovered() && !active { PAPER_DARK_BORDER } else { bg };
-    ui.painter().rect_filled(rect, 2.0, fill);
-    ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.2_f32, border), egui::StrokeKind::Inside);
-    ui.painter().with_clip_rect(ui.clip_rect().intersect(rect)).text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        crate::ui_game_skin::blueprint_font(14.0),
-        text_col,
-    );
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-//工具和原料按钮在指针移入时切换到专用图案。
+//建筑工具和配件保留各自的素材，底框、按下与选中反馈跟随工具栏。
 #[allow(clippy::too_many_arguments)]
 pub fn paper_icon_btn(
     ui: &mut Ui,
@@ -163,66 +120,13 @@ pub fn paper_icon_btn(
     tooltip: &str,
 ) -> egui::Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(size, sense);
-    let hover;
-    let image = if resp.hovered() && enabled
-        && let Some(rule) = assets.vanilla.construction.rules.iter().find(|r| r.builder_icon == icon_path) {
-        rule.builder_icon_hover.as_str()
-    } else if resp.hovered() && enabled && icon_path.contains("/building_designer_3/") {
-        hover = format!("{}_hover.png", icon_path.trim_end_matches(".png"));
-        &hover
-    } else { icon_path };
-    let floor_button = icon_path.contains("/height_menu/images/");
-    if floor_button || icon_path.contains("/material_list/images/") || icon_path.contains("/tool_palette/images/")
-        || icon_path.contains("/tool_status/images/") || icon_path.contains("/system_menu/images/") {
-        let gray = if enabled { 0 } else { 100 };
-        if let Some(handle) = tex.load_icon_variant(ui.ctx(), assets, image, gray) {
-            //楼层箭头只占原图中部，按原尺寸居中。吸管按材质栏的 40 像素按钮缩放。
-            let size = if floor_button { handle.size_vec2() } else { handle.size_vec2().min(rect.size()) };
-            let icon = Rect::from_center_size(rect.center(), size);
-            skin::icon(ui, &handle, icon, Color32::from_white_alpha(if enabled { 255 } else { 115 }));
-        }
-        if active {
-            skin::picture(ui, tex, assets, "stonehearth/ui/root/css/images/input/paper/select.png", rect);
-        }
-        let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
-        return resp.on_hover_text(tooltip);
+    let (_, response) = ui.allocate_exact_size(size, sense);
+    let inner = tools::face(ui, &response, active, enabled);
+    if let Some(handle) = tex.load_icon_variant(ui.ctx(), assets, icon_path, if enabled { 0 } else { 100 }) {
+        skin::icon(ui, &handle, inner, Color32::from_white_alpha(if enabled { 255 } else { 115 }));
     }
-    let fill = if active {
-        PAPER_ACTIVE
-    } else if enabled && resp.hovered() {
-        PAPER_DARK_BORDER
-    } else {
-        PAPER_DARK
-    };
-    let border = if active {
-        PAPER_GOLD
-    } else if enabled && resp.hovered() {
-        Color32::WHITE
-    } else {
-        PAPER_DARK_BORDER
-    };
-    ui.painter().rect_filled(rect, 2.0, fill);
-    ui.painter().rect_stroke(
-        rect,
-        2.0,
-        Stroke::new(if active { 1.8_f32 } else { 1.0_f32 }, border),
-        egui::StrokeKind::Inside,
-    );
-    let tint = if enabled {
-        Color32::WHITE
-    } else {
-        Color32::from_rgba_unmultiplied(150, 170, 180, 110)
-    };
-    if let Some(handle) = tex.get_or_load_icon(ui.ctx(), assets, image) {
-        skin::icon(ui, &handle, rect.shrink(3.0), tint);
-    }
-    let resp = if enabled {
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        resp
-    };
-    resp.on_hover_text(tooltip)
+    let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
+    response.on_hover_text(tooltip)
 }
 
 //目录内不同王国可共用文件短名，最近使用和缩略图都要带上来源。
@@ -302,9 +206,13 @@ fn draw_template_card(
     let text_left = if thumb_side >= 20.0 {
         let side = (thumb_side - 8.0).min(height - 4.0).max(0.0);
         let img = Rect::from_min_size(Pos2::new(card.left() + 4.0, card.center().y - side * 0.5), Vec2::splat(side));
-        let tint = if locked.is_some() { Color32::from_white_alpha(105) } else { Color32::WHITE };
+        let tint = if locked.is_some() { Color32::from_white_alpha(162) } else { Color32::WHITE };
         if let Some(icon) = tex.template_icon(ctx, assets, bp) {
             skin::icon(ui, &icon, img, tint);
+            if locked.is_some() {
+                let lock = Rect::from_min_size(img.left_bottom() - egui::vec2(0.0, 20.0), Vec2::splat(20.0));
+                ToolIcon::Lock.paint(ui, tex, lock, Color32::WHITE);
+            }
         } else {
             ui.painter().with_clip_rect(ui.clip_rect().intersect(img)).text(
                 img.center(), Align2::CENTER_CENTER, lang::tr("ui.build_templates.preview"),
@@ -325,7 +233,7 @@ fn draw_template_card(
     let top = ((height - if compact { 46.0 } else { 72.0 }) * 0.5).max(0.0);
     let title = band(top, 24.0);
     let name = readiness::badge(ui, title, row.material_missing, row.fixture_missing);
-    list_text(ui, name, &bp.display_name, 17.0, if locked.is_some() { PAPER_BORDER } else { Color32::WHITE });
+    list_text(ui, name, &bp.display_name, 17.0, if locked.is_some() { Color32::from_rgb(172, 200, 213) } else { Color32::WHITE });
     let second = band(top + 26.0, 20.0);
     if compact && let Some(reason) = locked {
         list_text(ui, second, reason, 13.0, PAPER_GOLD);
@@ -346,10 +254,8 @@ fn draw_template_card(
             list_text(ui, band(top + 50.0, 22.0), locked.unwrap_or(&footprint), 13.0, PAPER_GOLD);
         }
     }
-    if let (Some(hit), Some(del_resp)) = (del_hit, del_resp) {
-        let icon_rect = Rect::from_center_size(hit.center(), Vec2::splat(28.0_f32.min(hit.width()).min(hit.height())));
-        if over_delete { ui.painter().rect_filled(hit, 2.0, PAPER_DARK_BORDER); }
-        skin::picture(ui, tex, assets, ICON_DELETE, icon_rect);
+    if let Some(del_resp) = del_resp {
+        ToolIcon::Delete.paint_button(ui, tex, &del_resp, false, can_delete);
         if !can_delete && over_delete {
             del_resp.on_hover_text(lang::tr("ui.build_templates.scroll_full_display_after_deleting"));
             return (false, false);

@@ -36,6 +36,7 @@ pub struct ModSummary {
     pub race_defs: Option<String>,
     pub kingdom_defs: Option<String>,
     pub map_options: Option<String>,
+    pub embark_editor: Option<String>,
     pub combat_defs: Option<String>,
     pub mechanical_defs: Option<String>,
     pub encounter_defs: Option<String>,
@@ -65,6 +66,7 @@ struct RawManifest {
     race_defs: Option<String>,
     kingdom_defs: Option<String>,
     map_options: Option<String>,
+    embark_editor: Option<String>,
     combat_defs: Option<String>,
     mechanical_defs: Option<String>,
     encounter_defs: Option<String>,
@@ -166,6 +168,7 @@ impl ModRegistry {
                     kingdom_defs: manifest.kingdom_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     biome_defs: manifest.biome_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     map_options: manifest.map_options.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    embark_editor: manifest.embark_editor.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     event_rules: manifest.event_rules.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     namespace: ns,
                     display_name,
@@ -259,9 +262,9 @@ impl ModRegistry {
         }).collect();
         let fixtures: Vec<_> = resources.items.iter().filter_map(|def| {
             let f = def.meta.furniture.as_ref()?;
-            (f.is_bed || f.is_pet_bed || f.is_chair || f.safety_point || f.is_window || f.placeable_on_windows || f.build_on_site).then_some((
+            Some((
                 &def.uri, f.build_on_site, (f.is_bed, f.is_pet_bed), f.is_chair, f.safety_point, f.mount_offset.to_array(), &f.mounted_qb,
-                f.bed_score, f.sleeping_cover, f.shelter_threshold, f.footprint.to_array(), f.is_window, f.placeable_on_windows,
+                f.bed_score, f.sleeping_cover, f.shelter_threshold, (&f.regions, f.region_origin.to_array()), f.is_window, f.placeable_on_windows,
                 f.portal_cut.map(|(lo, hi)| (lo.to_array(), hi.to_array()))))
         }).collect();
         let lamps: Vec<_> = resources.items.iter().filter_map(|def| {
@@ -362,7 +365,7 @@ impl ModRegistry {
             (&resources.herding, &resources.animal_work, &vanilla.constants.animal_care, &vanilla.animal_products,
                 &vanilla.ecology.pasture_animals, pets),
             (&resources.careers, &vanilla.promotion, &vanilla.geomancer_cast, &c.hydrology, &resources.water, &resources.fixtures, &resources.habitats, &resources.activities, &resources.titles),
-            (&c.healing, &c.battle, &c.melee, (enemy_moves, &vanilla.monsters_gm.raids, &vanilla.raid_parties, &vanilla.tentacles,
+            (&c.healing, &c.battle, &c.melee, (enemy_moves, c.encounter_day_offset, &vanilla.monsters_gm.raids, &vanilla.raid_parties, &vanilla.tentacles,
                 &resources.creatures.spawns, resources.creatures.spawn_chance), &c.cleric_spell, equipment, medicines, &c.archery, &c.engineer, gizmos, doors, wards),
             &vanilla.constants.experience,
             (&vanilla.constants.shop, &vanilla.caravans, shops, trade_items, &resources.encounters),
@@ -372,7 +375,7 @@ impl ModRegistry {
                 vanilla.traits_thoughts.simulation_data()), vanilla.recipes.simulation_data(),
             (&resources.settlement_events, &resources.components, &resources.needs, &resources.abilities.skills, &resources.abilities.statuses,
                 &resources.abilities.training, &resources.abilities.tastes, &resources.abilities.by_food, resources.native.stamp, crate::native::source::BUILD), &self.definition_patches, golems, stones, markers,
-            (scenery, &world.flora, &world.saplings, &vanilla.landscape_entities, &vanilla.vegetation, &vanilla.terrain, &resources.map_options, &vanilla.kingdoms, &vanilla.races),
+            (scenery, &world.flora, &world.saplings, &vanilla.landscape_entities, &vanilla.vegetation, &vanilla.terrain, &resources.map_options, &vanilla.kingdoms, &vanilla.races, &resources.embark_editor),
             (&vanilla.treasure, (&vanilla.town_trials, &vanilla.town_bonuses, &vanilla.celebrations), &vanilla.embark, starts, (promotions, &vanilla.jobs.weaknesses),
                 (&vanilla.constants.meals, &vanilla.meal_thoughts), servings, decay, biomes, &vanilla.constants.sleep, fixtures, &vanilla.firepit, lamps,
                 (&vanilla.tribute, &vanilla.crypt, &vanilla.hestia, &vanilla.visits), &vanilla.orc_war, &vanilla.amberstone)))

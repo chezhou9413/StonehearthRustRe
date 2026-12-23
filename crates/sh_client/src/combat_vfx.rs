@@ -86,6 +86,56 @@ impl CombatVisuals {
     }
 }
 
+//宽扇面的每束火焰都从嘴尖发出，内层亮黄，外焰向两侧翻卷并逐渐飘起。
+pub(crate) fn flame(out: &mut Vec<InstanceRaw>, fire: sh_sim::walk::mount::Flame, time: f32, terrain: &sh_sim::VoxelWorld) {
+    let up = fire.right.cross(fire.dir);
+    for (index, (dir, length, _)) in fire.streams(terrain).enumerate() {
+        if length < 0.01 { continue; }
+        let side = (index as f32 - 6.0) / 6.0;
+        let count = (length * 1.25).ceil() as usize;
+        for i in 0..count {
+            let phase = i as f32 * 2.39996 + index as f32 * 1.618;
+            let distance = (time * (42.0 + 3.0 * side) + i as f32 * length / count as f32 + side).rem_euclid(length);
+            let t = (distance / fire.range).min(1.0);
+            let hot = (1.0 - side.abs() * 0.5) * (1.0 - t);
+            let angle = phase + t * 6.0 + time * 2.2;
+            let width = fire.width(distance.min(fire.range));
+            let spread = up * (angle.sin() * 0.23 + t * 0.07) + fire.right * (angle.cos() * 0.08);
+            let spark = i % 5 == 4;
+            let (offset, size, trail, color) = if spark {
+                (spread * 1.4, 0.085, 0.42, [1.0, 0.56, 0.08])
+            } else if i % 2 == 0 {
+                (spread * 0.38, 0.18 + width * 0.16, 1.75, [1.0, 0.19 + hot * 0.64, hot * 0.18])
+            } else {
+                (spread, 0.14 + width * 0.18, 2.1, [1.0, 0.05 + hot * 0.21, 0.012])
+            };
+            let tip = fire.origin + dir * distance + offset * width;
+            let tail = tip - dir * distance.min(trail) - offset * width * 0.32;
+            streak(out, tail, tip, size.min(distance + 0.025), color, 0.34 + 0.48 * t * t);
+        }
+    }
+}
+
+//火球由白热内核、旋转外焰和向后散开的火星组成，尾迹始终沿弹道延伸。
+pub(crate) fn fireball(out: &mut Vec<InstanceRaw>, ball: &sh_sim::walk::mount::Fireball, time: f32) {
+    let (side, up) = ball.dir.any_orthonormal_pair();
+    let pos = ball.pos;
+    streak(out, pos - ball.dir * 0.55, pos + ball.dir * 0.55, 0.92, [1.0, 0.89, 0.39], 0.0);
+    for i in 0..22 {
+        let angle = i as f32 * 2.39996 + time * 6.0;
+        let axis = side * angle.cos() + up * angle.sin();
+        let phase = (time * 4.0 + i as f32 * 0.31).fract();
+        if i < 14 {
+            let tip = pos + axis * 0.49 + ball.dir * 0.33;
+            let base = pos + axis * (0.25 + phase * 0.3) - ball.dir * (1.2 + 1.8 * phase);
+            streak(out, base, tip, 0.46, [1.0, 0.13 + 0.31 * phase, 0.018], 0.25);
+        } else {
+            let spark = pos + axis * (0.6 + 0.75 * phase) - ball.dir * (phase * 4.1);
+            streak(out, spark - ball.dir * 0.42, spark, 0.12, [1.0, 0.54, 0.08], phase);
+        }
+    }
+}
+
 //返回额外绘制的持续时间，零表示由实体和资源轨道直接表现。
 fn duration(effect: CombatEffect) -> f32 {
     match effect {

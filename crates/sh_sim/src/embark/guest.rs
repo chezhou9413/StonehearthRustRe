@@ -10,10 +10,11 @@ pub(super) struct GuestRoll {
     excluded: Vec<u32>,
 }
 
-//客机只提交骰子和可编辑的外观，职业、属性和特质均由房主生成。
+//房主重放客机的骰子，启用开局编辑器时再校验手动选择的属性和特性。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GuestMember {
     roll: GuestRoll,
+    choices: Option<super::preparation::MemberChoices>,
     name: String,
     race: CitizenRace,
     outfit: OutfitStyle,
@@ -21,10 +22,10 @@ pub struct GuestMember {
 }
 
 impl EmbarkConfig {
-    //队员使用与单人一致的五张开局卡，整个选人过程不改变共享地图。
-    pub(crate) fn guest(seed: u32, kingdom: KingdomKind, profile: Option<u8>, data: Option<&VanillaData>) -> Self {
-        let mut party = Self::new(seed, 5);
-        party.guest_rolls = vec![GuestRoll::default(); party.colony_scale];
+    //按房主核定的名额记录每张开局卡，客机编辑时不改变共享地图。
+    pub(crate) fn guest(seed: u32, count: usize, kingdom: KingdomKind, profile: Option<u8>, data: Option<&VanillaData>) -> Self {
+        let mut party = Self::new(seed, count);
+        party.guest_rolls = vec![GuestRoll::default(); party.roster.len()];
         party.choose_party(kingdom, profile, data);
         party
     }
@@ -47,13 +48,15 @@ impl EmbarkConfig {
     //只在确认营地时组装名册，编辑中的姓名和未锁定选项不会提前发给房主。
     pub fn guest_members(&self) -> Vec<GuestMember> {
         self.roster.iter().zip(&self.guest_rolls).map(|(m, roll)| GuestMember {
+            choices: m.choices(),
             roll: roll.clone(), name: m.name.trim().to_owned(), race: m.race,
             outfit: m.outfit_style, appearance: m.appearance_id() as u32,
         }).collect()
     }
 
     //逐张按本房间的派系和特质表重放，整队通过才允许落营。
-    pub(crate) fn replay_guest(&mut self, members: Vec<GuestMember>, data: &VanillaData) -> Result<(), &'static str> {
+    pub(crate) fn replay_guest(&mut self, members: Vec<GuestMember>, data: &VanillaData,
+        rules: Option<sh_assets::defs::EmbarkEditor>) -> Result<(), &'static str> {
         if members.len() != self.roster.len() { return Err(lang::tr("sim.embark.s_match_number_starters")); }
         let traits = &data.traits_thoughts.traits;
         for (i, member) in members.into_iter().enumerate() {
@@ -83,6 +86,9 @@ impl EmbarkConfig {
             m.hair_color = a.hair_color;
             m.skin_color = a.skin_color;
             m.eye_color = a.eye_color;
+            if let Some(choices) = member.choices {
+                m.apply_choices(choices, data, rules)?;
+            }
             self.roster[i] = m;
         }
         Ok(())

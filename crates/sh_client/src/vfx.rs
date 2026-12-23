@@ -312,7 +312,7 @@ impl ParticleSystem {
     }
 
     //分发场景事件，附着在居民骨骼的动作由客户端按姿态单独采样。
-    pub fn handle_sim_event(&mut self, event: SimEvent) {
+    pub fn handle_sim_event(&mut self, event: SimEvent, terrain: &sh_sim::VoxelWorld) {
         match event {
             SimEvent::HarvestComplete { pos, kind: HarvestKind::OakTree(_), .. } => {
                 self.effects.tree_harvest.attach(&mut self.active_emitters, pos, 0.0, false);
@@ -330,6 +330,27 @@ impl ParticleSystem {
             }
             //扬尘随挥镐动作挂在主手，地形变更不重复喷发。
             SimEvent::TerrainDug { .. } => {}
+            SimEvent::DrakeImpact { pos, normal, radius, shattered } => {
+                let blast = radius > 0.0;
+                let at = pos + normal * 0.1;
+                if shattered {
+                    self.scatter_chips(at, normal, if blast { 14 } else { 3 });
+                    self.spawn_burst_from_def(self.idx_dust_poof, at, if blast { 10 } else { 2 }, 0.85);
+                }
+                self.spawn_burst_from_def(self.idx_trap_spark, at, if blast { 24 } else { 3 }, 0.8);
+                if blast {
+                    self.spawn_burst_from_def(self.idx_firework_orange, at, 32, radius * 0.7);
+                    self.spawn_burst_from_def(self.idx_torch_fire, at, 16, radius);
+                }
+                //余焰贴着破坏后露出的表面，水中和空爆处不留悬空火苗。
+                if let Some(hit) = terrain.raycast(at, -normal, radius.max(1.3))
+                    && terrain.fixture_support_at(hit.cell) {
+                    let surface = at - normal * hit.distance + hit.normal.as_vec3() * 0.08;
+                    let mut fire = ActiveEmitter::new(self.idx_torch_fire, surface, if blast { 2.4 } else { 0.85 });
+                    fire.remaining = Some(if blast { 2.6 } else { 1.25 });
+                    self.active_emitters.push(fire);
+                }
+            }
             SimEvent::FarmHoeSwing { pos, yaw, race, same_cell } => {
                 let hoe = &self.effects.hoe[crate::model_cache::CitizenRigKind::hoe_index(race)];
                 let first = self.active_emitters.len();
@@ -749,10 +770,17 @@ impl ParticleSystem {
     }
 
     //按材质与网格提交实例。切层使用粒子所在位置，避免用长条模型的端点判定可见性。
-    pub fn collect_instances(&mut self, cut: &crate::map_marks::MiningCut, visible_lamps: &std::collections::HashSet<u32>) {
+    pub fn collect_instances(&mut self, cut: &crate::map_marks::MiningCut, visible_lamps: &std::collections::HashSet<u32>,
+                             flames: &[(sh_sim::walk::mount::Flame, f32)], world: &sh_sim::GameWorld) {
         let _timing = sh_assets::profile::subsystem("client.vfx.particle_preparation", concat!(module_path!(), "::collect_instances"));
         self.geometry.clear();
         self.combat.collect(self.geometry.combat());
+        for &(fire, time) in flames {
+            crate::combat_vfx::flame(self.geometry.combat(), fire, time, &world.terrain);
+        }
+        for ball in &world.fireballs {
+            crate::combat_vfx::fireball(self.geometry.combat(), ball, world.sim_time);
+        }
         Self::collect_debris(&self.debris, self.geometry.shaded());
         let sliced = !cut.unrestricted();
         if sliced {

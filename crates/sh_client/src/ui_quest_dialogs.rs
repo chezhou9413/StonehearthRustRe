@@ -234,7 +234,7 @@ pub fn draw_active_quest_dialog(
             &lang::resolve_text(&quest.title),
             16.5,
         );
-        if sh_close_button(ui, ctx, tex, assets, close_r) {
+        if sh_close_button(ui, tex, close_r) {
             ui_state.active_quest_id = None;
             actions.extra_sfx.push(SfxKind::BulletinPageUp);
             return;

@@ -159,14 +159,11 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     //构件类型决定可见范围，页签始终按界面的顺序排布。
     for (n, tab) in Tab::ALL.into_iter().filter(|tab| available.contains(tab)).enumerate() {
         let rect = Rect::from_min_size(start + vec2(n as f32 * tab_step, 0.0), vec2(tab_step - 2.0, 40.0));
-        let response = ui.interact(rect, ui.id().with(("structure", tab)), Sense::click());
-        let selected = displayed == tab;
-        let color = if selected { Color32::WHITE } else if response.hovered() { PAPER_GOLD } else { Color32::from_rgb(180, 205, 218) };
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, tab.label(), crate::ui_game_skin::blueprint_font(16.0), color);
-        if selected {
-            ui.painter().hline(rect.shrink(7.0).x_range(), rect.bottom() - 3.0, (2.0, Color32::WHITE));
-        }
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        let mut clicked = false;
+        skin::region(ui, rect, |ui| {
+            clicked = paper_btn(ui, tab.label(), displayed == tab, rect.size()).clicked();
+        });
+        if clicked {
             *tool = previous;
             if selected_count <= 1 { state.custom_build.remember_tab(available, tab); }
             select_tab(state, previous, tab, assets);
@@ -242,7 +239,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     if !expanded {
         let button = Rect::from_min_size(pipette.left_top() - vec2(44.0, 0.0), vec2(40.0, 40.0));
         skin::region(ui, button, |ui| {
-            if paper_btn(ui, lang::tr("ui.build_designer.zoom"), false, button.size()).on_hover_text(lang::tr("ui.build_designer.magnifying_materials_selector_search_brushes")).clicked() {
+            if ToolIcon::Expand.button(ui, tex, button.size(), false, true, lang::tr("ui.build_designer.magnifying_materials_selector_search_brushes")).clicked() {
                 state.custom_build.expanded_drawer = Some(BuildDrawer::Materials);
                 actions.sfx.push(crate::audio::SfxKind::BuildButton);
                 actions.clicked_ui = true;

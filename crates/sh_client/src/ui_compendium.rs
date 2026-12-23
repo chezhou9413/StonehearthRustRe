@@ -192,7 +192,7 @@ impl Compendium {
         self.navigation(ui, tex, assets, actions);
         let old = self.page.query.clone();
         let width = ui.available_width();
-        skin::search(ui, tex, assets, &mut self.page.query, lang::tr("ui.compendium.search"), width);
+        skin::search(ui, tex, &mut self.page.query, lang::tr("ui.compendium.search"), width);
         if old != self.page.query {
             self.page.selected = None;
             self.page.section = Section::Overview;

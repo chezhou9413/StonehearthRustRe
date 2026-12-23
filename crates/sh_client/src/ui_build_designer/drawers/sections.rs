@@ -1,5 +1,7 @@
 use sh_assets::i18n as lang;
-use crate::ui_build_templates::{PAPER_DARK, PAPER_DARK_BORDER, PAPER_GOLD};
+use crate::ui_build_templates::{PAPER_DARK_BORDER, PAPER_GOLD};
+use crate::ui_assets::UiTextures;
+use crate::ui_game_skin::tools::ToolIcon;
 use crate::ui_build_designer::{card_clicked, list_text};
 use egui::{Color32, CursorIcon, Rect, Sense, Ui, vec2};
 
@@ -34,6 +36,7 @@ pub(super) fn title(ui: &mut Ui, rect: Rect, label: &str, target: Option<(&str, 
 //绘制家具目录分组的吸顶标题栏并处理折叠与翻组交互
 pub(super) fn header(
     ui: &mut Ui,
+    tex: &UiTextures,
     rect: Rect,
     tab: u8,
     group: usize,
@@ -56,10 +59,10 @@ pub(super) fn header(
         let number = format!("{}/{}", index + 1, groups);
         crate::ui_hud::skin::fitted_caption(ui, counter, egui::Align2::CENTER_CENTER, &number, 12.0, 10.0, PAPER_GOLD);
         let id = ui.id().with(("fixture_nav", tab, group));
-        if nav_button(ui, prev, id.with("prev"), true, index > 0, scrolled) {
+        if nav_button(ui, tex, prev, id.with("prev"), true, index > 0, scrolled) {
             change = Some(Change::Previous);
         }
-        if nav_button(ui, next, id.with("next"), false, index + 1 < groups, scrolled) {
+        if nav_button(ui, tex, next, id.with("next"), false, index + 1 < groups, scrolled) {
             change = Some(Change::Next);
         }
     }
@@ -81,7 +84,7 @@ pub(super) fn header(
 }
 
 //前后翻组按钮各占独立点击区，首组和末组禁用相应方向。
-fn nav_button(ui: &mut Ui, rect: Rect, id: egui::Id, up: bool, enabled: bool, scrolled: bool) -> bool {
+fn nav_button(ui: &mut Ui, tex: &UiTextures, rect: Rect, id: egui::Id, up: bool, enabled: bool, scrolled: bool) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(rect, id, sense);
     let tip = match (up, enabled) {
@@ -90,14 +93,8 @@ fn nav_button(ui: &mut Ui, rect: Rect, id: egui::Id, up: bool, enabled: bool, sc
         (false, true) => lang::tr("ui.build_designer.next_category"),
         (false, false) => lang::tr("ui.build_designer.other_organiser"),
     };
-    let color = if !enabled { PAPER_GOLD.gamma_multiply(0.35) }
-        else if resp.hovered() { Color32::WHITE } else { PAPER_GOLD };
-    ui.painter().rect_filled(rect.shrink2(vec2(0.0, 2.0)), 1.0, PAPER_DARK);
-    let y = if up { 2.5 } else { -2.5 };
-    let point = rect.center() - vec2(0.0, y);
-    for x in [-4.5, 4.5] {
-        ui.painter().line_segment([rect.center() + vec2(x, y), point], (1.6, color));
-    }
+    let arrow = if up { ToolIcon::Up } else { ToolIcon::Down };
+    arrow.paint_button(ui, tex, &resp, false, enabled);
     let resp = resp.on_hover_text(tip);
     enabled && card_clicked(&resp.on_hover_cursor(CursorIcon::PointingHand), scrolled)
 }

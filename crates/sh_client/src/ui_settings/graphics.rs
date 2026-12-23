@@ -1,10 +1,11 @@
-use crate::settings::{FRAME_LIMITS, GameSettings, GraphicsSettings};
+use crate::settings::{FRAME_LIMITS, GameSettings, GraphicsSettings, UI_SCALE};
 use crate::ui_assets::UiTextures;
-use crate::ui_game_skin::{checkbox, skin_button, slider};
+use crate::ui_game_skin::{checkbox, skin_button, slider, tools};
 use sh_assets::{AssetDatabase, i18n as lang};
 
 //按窗口物理像素预览各档实际尺寸，选项由设置窗口统一应用或取消。
 pub(super) fn draw(ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase, settings: &mut GameSettings) {
+    ui_scale(ui, &mut settings.hud_scale_percent);
     #[cfg(windows)]
     ui.horizontal_wrapped(|ui| {
         use crate::settings::GraphicsBackend;
@@ -65,4 +66,22 @@ pub(super) fn draw(ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDataba
         }
     });
     ui.small(lang::tr("ui.settings.effects_hint"));
+}
+
+//滑块和常用档位共用一个整数百分比，100% 对应系统默认大小。
+fn ui_scale(ui: &mut egui::Ui, percent: &mut u16) {
+    let mut value = f32::from(*percent);
+    let range = f32::from(*UI_SCALE.start())..=f32::from(*UI_SCALE.end());
+    if slider(ui, lang::tr("ui.settings.ui_scale"), &mut value, range, 1.0, |v| format!("{v:.0}%")).changed() {
+        *percent = value as u16;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        for preset in [60, 75, 90, 100, 110, 125, 150, 175, 200] {
+            if tools::text_button(ui, &format!("{preset}%"), *percent == preset, egui::vec2(60.0, 30.0)).clicked() {
+                *percent = preset;
+            }
+        }
+    });
+    ui.small(lang::tr("ui.settings.ui_scale_hint"));
 }

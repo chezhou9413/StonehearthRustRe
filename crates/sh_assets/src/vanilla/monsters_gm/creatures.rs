@@ -169,7 +169,7 @@ impl MonsterTuningDef {
         }
         let weapon = main.ok_or_else(|| invalid("mainhand"))?;
         let gear = serde_json::json!({ "equipment": { "weapon": weapon } });
-        let moves = EnemyMoves::read(vfs, registry, uri, &gear, Some(uri))?;
+        let moves = EnemyMoves::read(vfs, registry, uri, &gear, Some((uri, doc)))?;
         if moves.melee(0).is_none() || moves.clips().next().is_none() {
             return Err(invalid(lang::tr("assets.vanilla.melee_action")));
         }

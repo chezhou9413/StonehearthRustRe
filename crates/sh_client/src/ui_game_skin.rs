@@ -1,6 +1,7 @@
 mod fonts;
 mod input;
 mod surface;
+pub(crate) mod tools;
 mod window;
 
 use egui::{Align2, Color32, Context, FontId, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};

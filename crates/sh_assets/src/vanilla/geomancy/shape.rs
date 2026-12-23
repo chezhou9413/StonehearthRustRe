@@ -146,7 +146,7 @@ pub(crate) fn compile_shapes(resources: &mut ResourceCatalog, data: &Landmarks) 
         hi.y = hi.y.max(lo.y + 1);
         spec.blocks_walk = false;
         spec.region_origin = Vec3::new(0.5, 0.0, 0.5);
-        spec.regions = crate::vanilla::items::FixtureRegions::Boxes(vec![(lo, hi)]);
+        spec.regions = crate::vanilla::items::FixtureRegions::Boxes(vec![(lo.as_vec3(), hi.as_vec3())]);
         spec.collision_min = lo;
         spec.collision_max = hi;
         spec.footprint = hi - lo;

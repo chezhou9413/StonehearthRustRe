@@ -21,7 +21,6 @@ pub(crate) use units::UnitTools;
 
 const ICON_ALERT: &str = "stonehearth/ui/game/bulletin/bulletin_notification/images/alert_icon.png";
 const ICON_QUEST: &str = "stonehearth/ui/game/bulletin/bulletin_notification/images/quest_icon.png";
-const ICON_SEARCH: &str = "stonehearth/ui/game/modes/build_mode/building_templates/images/search_icon.png";
 
 const BAR_Y: f32 = 6.0;
 const BAR_HEIGHT: f32 = 46.0;
@@ -181,7 +180,7 @@ pub fn draw_dev_tools(
                     }
 
                     let (close_r, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-                    if sh_close_button(ui, ctx, tex, assets, close_r) {
+                    if sh_close_button(ui, tex, close_r) {
                         settings.dev_mode = false;
                         actions.save_settings = true;
                         actions.closed_menu = true;
@@ -224,15 +223,7 @@ fn draw_dev_actions_palette(
         &mut open,
         |ui, tex| {
             ui.horizontal(|ui| {
-                let (sr, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-                if let Some(ic) = tex.get_or_load_icon(ctx, assets, ICON_SEARCH) {
-                    skin::icon(ui, &ic, sr, Color32::WHITE);
-                }
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.dev_action_search)
-                        .hint_text(lang::tr("ui.dev_tools.search_debug_command_golds_experiences"))
-                        .desired_width(340.0),
-                );
+                skin::search(ui, tex, &mut state.dev_action_search, lang::tr("ui.dev_tools.search_debug_command_golds_experiences"), 368.0);
                 state.dev_units.buttons(ui, tex, assets, actions);
             });
             state.dev_units.feedback(ui);

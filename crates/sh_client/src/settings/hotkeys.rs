@@ -56,6 +56,7 @@ pub(crate) enum Command {
     Ask,
     Pat,
     RideView,
+    DrakeAttack,
     MoveSelected,
     PackSelected,
     PackGolem,

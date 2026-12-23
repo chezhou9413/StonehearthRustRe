@@ -18,7 +18,6 @@ const ICON_OK: &str = "stonehearth/ui/game/bulletin/bulletin_dialog/city_tier_di
 const ICON_ERR: &str = "stonehearth/ui/game/bulletin/bulletin_dialog/city_tier_dialog/images/redXSmaller.png";
 const ICON_WARN: &str = "stonehearth/ui/game/bulletin/bulletin_notification/images/alert_icon.png";
 const ICON_MOD: &str = "stonehearth/ui/shell/mods/images/edit_template_mod.png";
-const ICON_SEARCH: &str = "stonehearth/ui/game/modes/build_mode/building_templates/images/search_icon.png";
 const ICON_UP: &str = "stonehearth/ui/shell/mods/images/up_arrow.png";
 const ICON_DOWN: &str = "stonehearth/ui/shell/mods/images/down_arrow.png";
 const ICON_LEFT: &str = "stonehearth/ui/shell/mods/images/left_arrow.png";
@@ -192,10 +191,10 @@ pub fn draw_mods_panel(
             let dirty = draft.active_order != assets.mod_config.active_order
                 || draft.disabled != assets.mod_config.disabled || draft.trusted_native != assets.mod_config.trusted_native;
 
-            // 顶部石炉凹槽状态与搜索条
+            //顶部凹槽并排显示模组状态与检索栏。
             let top_r = Rect::from_min_size(
                 ui.available_rect_before_wrap().min,
-                Vec2::new(ui.available_width(), 38.0),
+                Vec2::new(ui.available_width(), 42.0),
             );
             ui.allocate_rect(top_r, Sense::hover());
             skin::border(
@@ -243,15 +242,7 @@ pub fn draw_mods_panel(
                     };
                     ui.label(RichText::new(summary).font(control_font(14.5)).color(summary_col));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut ui_state.mod_search)
-                                .hint_text(lang::tr("ui.mods.search_name_namespace_author"))
-                                .desired_width(230.0),
-                        );
-                        let (sr, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                        if let Some(ic) = tex.get_or_load_icon(ctx, assets, ICON_SEARCH) {
-                            skin::icon(ui, &ic, sr, Color32::WHITE);
-                        }
+                        skin::search(ui, tex, &mut ui_state.mod_search, lang::tr("ui.mods.search_name_namespace_author"), 272.0);
                     });
                 });
             });

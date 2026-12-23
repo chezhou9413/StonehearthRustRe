@@ -6,7 +6,6 @@ use crate::settings::{GameSettings, hotkeys::BuildKey};
 
 //原图尺寸包含两层边框，工具状态和系统菜单分占顶栏的两块蓝图纸。
 const TOOLS_WIDTH: f32 = 438.0;
-const MENU_WIDTH: f32 = 351.0;
 const PANEL_WIDTH: f32 = 400.0;
 const GAP: f32 = 8.0;
 const CLOCK: f32 = 136.0;
@@ -67,17 +66,15 @@ impl<'a> Layout<'a> {
         self.width - CLOCK / self.scale - PANEL_WIDTH
     }
 
-    //菜单居中对齐模板列，按钮仍使用自身的设计尺寸。
+    //六个系统按钮与下方模板列表共用左右边线。
     pub fn system(&self) -> Rect {
-        let x = self.right_column() + (PANEL_WIDTH - MENU_WIDTH) * 0.5;
-        Rect::from_min_size(pos2(x, 12.0), vec2(MENU_WIDTH, 74.0))
+        Rect::from_min_size(pos2(self.right_column(), GAP), vec2(PANEL_WIDTH, 74.0))
     }
 
     //顶栏居中，变窄时先向左移动，始终给两侧清单留出完整宽度。
     pub fn tools(&self) -> Rect {
         let x = ((self.width - TOOLS_WIDTH) * 0.5).min(self.right_column() - GAP - TOOLS_WIDTH);
-        let y = if self.origin.y > 0.0 { 0.0 } else { -12.0 };
-        Rect::from_min_size(pos2(x, y), vec2(TOOLS_WIDTH, 98.0))
+        Rect::from_min_size(pos2(x, GAP), vec2(TOOLS_WIDTH, 74.0))
     }
 
     //造价单和配件栏使用同一条左边线，实际可用宽度决定能排下几列。
@@ -101,7 +98,7 @@ impl<'a> Layout<'a> {
         self.scaled_area(ctx, "building3_status", rect, rect.width() / PANEL_WIDTH, 0.0, draw);
     }
 
-    //每个按钮占 66 像素，图标保持原图的 55 像素大小。
+    //四个配件分类与底部工具使用相同的格宽。
     pub fn tabs(&self) -> Rect {
         let slot = self.fixture_slot();
         slot.with_min_x(slot.right() - 4.0 * 66.0 - GAP)

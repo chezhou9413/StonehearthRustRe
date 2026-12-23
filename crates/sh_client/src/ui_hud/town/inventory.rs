@@ -5,7 +5,7 @@ mod tooltip;
 use super::{FULL_TIP, GOLD, skin};
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
-use crate::ui_game_skin::skin_tab;
+use crate::ui_game_skin::tools::{self, ToolIcon};
 use crate::ui_shell_kit::ui_icon_contain;
 use egui::{Align2, Color32, CursorIcon, Id, Rect, Sense, StrokeKind, TextWrapMode, Ui, Vec2, pos2, vec2};
 use sh_assets::AssetDatabase;
@@ -44,7 +44,7 @@ pub(super) fn draw(
     let base_id = ui.id();
     let sort_id = base_id.with(("food_sort_expiring", owner));
     let mut sort_expiring = ui.data(|d| d.get_temp::<bool>(sort_id).unwrap_or(false));
-    let header_bottom = draw_header(ui, tex, assets, area, state, actions, sort_id, &mut sort_expiring);
+    let header_bottom = draw_header(ui, tex, area, state, actions, sort_id, &mut sort_expiring);
     let town = world.town(owner);
     let full = town.inventory_full();
     let footer_top = (area.bottom() - 34.0).max(area.top());
@@ -169,7 +169,7 @@ pub(super) fn draw(
 
 //按可用宽度排布顶栏分类、搜索框与食物页临期排序按钮，返回实际底边。
 fn draw_header(
-    ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, area: Rect,
+    ui: &mut Ui, tex: &UiTextures, area: Rect,
     state: &mut UiState, actions: &mut UiActions, sort_id: Id, sort_expiring: &mut bool,
 ) -> f32 {
     let avail_w = area.width().max(1.0);
@@ -181,14 +181,14 @@ fn draw_header(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
         for (idx, label, width) in tabs {
-            if skin_tab(ui, tex, assets, label, vec2(width, 36.0), state.town_inv_filter == idx).clicked() {
+            if tools::text_button(ui, label, state.town_inv_filter == idx, vec2(width, 32.0)).clicked() {
                 state.town_inv_filter = idx;
                 actions.small_click = true;
             }
         }
         if state.town_inv_filter == 3 {
-            let sort = egui::Button::new(lang::tr("ui.hud.interim_priority")).selected(*sort_expiring);
-            if ui.add_sized(vec2(90.0, 30.0), sort).on_hover_text(lang::tr("ui.hud.sort_short_long_remaining_shelf")).clicked() {
+            let sort = ToolIcon::Sort.labeled(ui, tex, lang::tr("ui.hud.interim_priority"), *sort_expiring, vec2(102.0, 32.0));
+            if sort.on_hover_text(lang::tr("ui.hud.sort_short_long_remaining_shelf")).clicked() {
                 *sort_expiring = !*sort_expiring;
                 ui.data_mut(|d| d.insert_temp(sort_id, *sort_expiring));
                 actions.small_click = true;
@@ -196,8 +196,7 @@ fn draw_header(
         }
         let space = ui.available_width();
         let width = if space < 110.0 { avail_w } else { space };
-        ui.add(egui::TextEdit::singleline(&mut state.town_inv_search).hint_text(lang::tr("ui.hud.search_item_name"))
-            .desired_width((width - 12.0).clamp(1.0, 194.0)));
+        skin::search(ui, tex, &mut state.town_inv_search, lang::tr("ui.hud.search_item_name"), width.min(226.0));
     }).response.rect.bottom()
 }
 
