@@ -190,7 +190,7 @@ begin
       InstalledDir + #13#10#13#10 +
       CustomMessage('Keep') + #13#10#13#10 +
       CustomMessage('ClosePrograms');
-    Hint := CustomMessage('UseLocation');
+    Hint := CustomMessage('UseLocation') + #13#10 + InstalledDir;
   end;
   AssetsPage := CreateInputDirPage(wpWelcome, CustomMessage('FindAssets'), CustomMessage('SelectGame'),
     CustomMessage('AssetInfo') + #13#10#13#10 +
@@ -216,23 +216,41 @@ begin
   end;
 end;
 
-//避免误装进原版目录、开发项目或其他独立解压的试玩版。
+//原版程序既可能在根目录，也可能位于 x64 子目录。
+function HasOriginalGame(Dir: String): Boolean;
+begin
+  Result := FileExists(AddBackslash(Dir) + 'Stonehearth.exe') or
+            FileExists(AddBackslash(Dir) + 'x64\Stonehearth.exe');
+end;
+
+//原版只读资源包可以单独存放，不能把名为 mods 的资源目录的整个上级盘符都视为原版。
 function CheckDestination(): String;
 var
   Base, Target: String;
 begin
   Result := '';
   Base := OriginalRoot(AssetsPage.Values[0]);
-  if CompareText(ExtractFileName(Base), 'mods') = 0 then Base := ExtractFileDir(Base);
+  if (CompareText(ExtractFileName(Base), 'mods') = 0) and HasOriginalGame(ExtractFileDir(Base)) then
+    Base := ExtractFileDir(Base);
   Target := AddBackslash(ExpandFileName(WizardDirValue));
-  if (InstalledDir <> '') and (CompareText(Target, AddBackslash(InstalledDir)) <> 0) then begin
-    Result := CustomMessage('WrongFolder');
-    Exit;
+  if (InstalledDir <> '') and (CompareText(Target, AddBackslash(InstalledDir)) <> 0) then
+    Result := CustomMessage('WrongFolder')
+  else if (Pos(Lowercase(AddBackslash(Base)), Lowercase(Target)) = 1) or HasOriginalGame(Target) then
+    Result := CustomMessage('OriginalFolder')
+  else if FileExists(Target + 'Cargo.toml') then
+    Result := CustomMessage('WorkspaceFolder')
+  else if FileExists(Target + 'StonehearthRustRe.exe') and not FileExists(Target + 'uninstall\unins000.exe') then
+    Result := CustomMessage('PortableFolder')
+  //已登记的试玩版可以保留玩家另存的资源包，安装程序不会写入 mods。
+  else if (InstalledDir = '') and FileExists(Target + 'mods\stonehearth.smod') then
+    Result := CustomMessage('ResourceFolder');
+  if Result <> '' then begin
+    Result := Result + #13#10#13#10 + CustomMessage('GamePath') + #13#10 + Base + #13#10 +
+      CustomMessage('PlaytestPath') + #13#10 + RemoveBackslashUnlessRoot(Target) + #13#10#13#10;
+    if InstalledDir = '' then Result := Result + CustomMessage('ChooseSeparate')
+    else Result := Result + CustomMessage('CheckExisting');
+    Log(Result);
   end;
-  if (Pos(Lowercase(AddBackslash(Base)), Lowercase(Target)) = 1) or
-     FileExists(Target + 'mods\stonehearth.smod') or FileExists(Target + 'Cargo.toml') or
-     (FileExists(Target + 'StonehearthRustRe.exe') and not FileExists(Target + 'uninstall\unins000.exe')) then
-    Result := CustomMessage('SeparateFolder');
 end;
 
 //在离开对应页面之前检查资源包和目标目录。
@@ -247,11 +265,13 @@ begin
     Exit;
   end;
   Reason := '';
-  if (CurPageID = AssetsPage.ID) and (OriginalRoot(AssetsPage.Values[0]) = '') then
-    Reason := CustomMessage('MissingGame');
+  if CurPageID = AssetsPage.ID then begin
+    if OriginalRoot(AssetsPage.Values[0]) = '' then Reason := CustomMessage('MissingGame')
+    else if InstalledDir <> '' then Reason := CheckDestination();
+  end;
   if CurPageID = wpSelectDir then Reason := CheckDestination();
   Result := Reason = '';
-  if not Result then MsgBox(Reason, mbError, MB_OK);
+  if not Result and not WizardSilent then MsgBox(Reason, mbError, MB_OK);
 end;
 
 //沿用原资源目录时不改写玩家的路径配置。

@@ -1823,16 +1823,18 @@ impl VulkanRenderer {
                 //居民开始观察后动物继续表演，非循环动作到达末帧就恢复普通待机。
                 let gasping = matches!(w.kind, sh_sim::CritterKind::Aquatic { dry, .. } if dry > 0);
                 let action = if guardian {
-                    scratch.and_then(|state| rc.melee.get(&state)).map(|clip| (clip, false))
+                    scratch.and_then(|state| rc.melee.get(&state)).map(|clip| (clip, pose.anim_time, false))
+                } else if let Some(combat) = rc.summon_clip(w, world, pose.anim_time) {
+                    Some(combat)
                 } else {
                     w.lure_animation().or_else(|| w.pet.and_then(|pet| pet.animation()))
                         .and_then(|name| rc.pet_actions.get(name))
                         .filter(|(clip, looping)| *looping || pose.anim_time < clip.duration_sec())
-                        .map(|(clip, looping)| (clip, *looping))
+                        .map(|(clip, looping)| (clip, pose.anim_time, *looping))
                 };
                 for (pi, part) in rc.parts.iter().enumerate() {
-                    let mat = if let Some((clip, looping)) = action {
-                        rc.sample_clip(entity_mat, &part.bone_name, clip, pose.anim_time, looping)
+                    let mat = if let Some((clip, time, looping)) = action {
+                        rc.sample_clip(entity_mat, &part.bone_name, clip, time, looping)
                     } else {
                         rc.sample_part_matrix(entity_mat, &part.bone_name, pose.anim_time, w.moving, gasping)
                     };

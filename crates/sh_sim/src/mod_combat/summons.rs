@@ -19,6 +19,20 @@ pub(crate) struct BoundBeast {
 }
 
 impl crate::WildCritter {
+    //召唤物锁定目标后开始追击，丢失目标就恢复普通动作。
+    pub fn summon_in_combat(&self) -> bool {
+        self.summon.is_some_and(|beast| beast.target != 0)
+    }
+
+    //从下一击的冷却时间推回本次出手时刻，刚召唤和追击中都不播放攻击。
+    pub fn summon_attack_age(&self, world: &GameWorld) -> Option<f32> {
+        let beast = self.summon?;
+        if self.moving || beast.target == 0 || beast.next_hit <= world.tick_count { return None; }
+        let interval = self.summon_spec(&world.resources)?.interval_ticks.get();
+        let elapsed = u64::from(interval) - (beast.next_hit - world.tick_count);
+        Some(elapsed as f32 * crate::calendar::FIXED_TICK_DT)
+    }
+
     //粒子按实际存续时间播放，和居民交谈重置的动作时钟相互独立。
     pub fn summon_effect(&self, world: &GameWorld) -> Option<(usize, f32)> {
         let binding = self.summon?;

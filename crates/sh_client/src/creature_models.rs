@@ -9,6 +9,8 @@ use std::ops::Range;
 use crate::model_cache::RiggedPart;
 mod body;
 
+const ACE_DRAGON_RIG: &str = "stonehearth_ace/data/rigs/entities/monster/dragon/dragon.json";
+
 //生物的共用骨架、动作和按骨骼拆分的网格。
 pub struct RiggedCreature {
     pub rig: RigSkeleton,
@@ -18,6 +20,7 @@ pub struct RiggedCreature {
     pub anim_idle: RigAnimation,
     pub anim_combat_idle: Option<RigAnimation>,
     pub anim_run: RigAnimation,
+    anim_combat_run: Option<RigAnimation>,
     pub anim_attack: Option<RigAnimation>,
     pub melee: HashMap<sh_sim::AnimState, RigAnimation>,
     pub pet_actions: HashMap<&'static str, (RigAnimation, bool)>,
@@ -68,10 +71,12 @@ impl RiggedCreature {
         (clip, pose.anim_time, looping)
     }
 
-    //基础攻击优先于跑动，静止时按交战状态选择待机动作。
+    //基础攻击优先于跑动，接敌时使用本物种的战斗跑动和待机动作。
     fn motion_clip(&self, moving: bool, attacking: bool, in_combat: bool) -> (&RigAnimation, bool) {
         if attacking && let Some(atk) = &self.anim_attack {
             (atk, false)
+        } else if moving && in_combat && let Some(run) = &self.anim_combat_run {
+            (run, true)
         } else if moving {
             (&self.anim_run, true)
         } else if in_combat && let Some(cidle) = &self.anim_combat_idle {
@@ -79,6 +84,18 @@ impl RiggedCreature {
         } else {
             (&self.anim_idle, true)
         }
+    }
+
+    //有专属战斗动作的召唤物按实际出手时刻播放，冷却期间回到战斗待机。
+    pub fn summon_clip(&self, w: &sh_sim::WildCritter, world: &sh_sim::GameWorld, time: f32)
+        -> Option<(&RigAnimation, f32, bool)> {
+        if self.anim_combat_run.is_none() || !w.summon_in_combat() { return None; }
+        if let Some(attack) = &self.anim_attack && let Some(age) = w.summon_attack_age(world)
+            && age < attack.duration_sec() {
+            return Some((attack, age, false));
+        }
+        let (clip, looping) = self.motion_clip(w.moving, false, true);
+        Some((clip, time, looping))
     }
 
     //演出和常规移动共用骨骼原点及缺省姿态。
@@ -132,6 +149,17 @@ pub fn creature_rig_spec(
     }
     //各物种使用实体的 animation_table，蛋仍以静态模型绘制。
     if qb_path.contains("/pets/") && !qb_path.contains("/egg/") {
+        //ACE 的成熟龙和成龙共用模型，目录名沿用幼龙，但翼根、下颚和躯干的关节不同。
+        if matches!(qb_path.strip_prefix("stonehearth_ace/entities/pets/dragon_whelp_"),
+            Some("copper/dragon_copper.qb" | "fire/dragon_fire.qb" | "ice/dragon_ice.qb" | "nature/dragon_nature.qb"))
+        {
+            return Some((
+                ACE_DRAGON_RIG,
+                "stonehearth_ace/data/rigs/entities/monster/dragon/animations/idle_breathe.json",
+                "stonehearth_ace/data/rigs/entities/monster/dragon/animations/run.json",
+                Some("stonehearth_ace/data/rigs/entities/monster/dragon/animations/combat_scratch.json"),
+            ));
+        }
         macro_rules! pet_rig {
             ($species:literal) => {
                 if qb_path.contains(concat!("/pets/", $species, "/")) {
@@ -538,7 +566,7 @@ pub fn build_rigged_creature(
     }
     //宠物的动作名由效果表映射到具体动画，部分物种共用其它骨架的动画目录。
     let mut pet_actions = HashMap::new();
-    if (idle_path.contains("/pets/") || idle_path.contains("/critters/") || idle_path.contains("/avian/ostrich/"))
+    if (rig_path == ACE_DRAGON_RIG || idle_path.contains("/pets/") || idle_path.contains("/critters/") || idle_path.contains("/avian/ostrich/"))
         && let Some((root, _)) = idle_path.rsplit_once('/')
         && let Some((folder, _)) = rig_path.rsplit_once('/')
     {
@@ -559,7 +587,9 @@ pub fn build_rigged_creature(
             }
         }
     }
-    let combat_idle_path = if qb_path.contains("/kobolds/kobold/") || qb_path.contains("/kobolds/outfits/") {
+    let combat_idle_path = if rig_path == ACE_DRAGON_RIG {
+        Some("stonehearth_ace/data/rigs/entities/monster/dragon/animations/combat_idle.json")
+    } else if qb_path.contains("/kobolds/kobold/") || qb_path.contains("/kobolds/outfits/") {
         Some("stonehearth/data/rigs/entities/humans/animations/male/archer_combat_1h_idle.json")
     } else if qb_path.contains("/goblins/goblin/")
         || qb_path.contains("/undead/necromancer/")
@@ -590,6 +620,9 @@ pub fn build_rigged_creature(
         None
     };
     let anim_combat_idle = combat_idle_path.and_then(|p| assets.load_animation("combat_idle", p).ok());
+    let anim_combat_run = if rig_path == ACE_DRAGON_RIG {
+        Some(assets.load_animation("combat_run", "stonehearth_ace/data/rigs/entities/monster/dragon/animations/combat_run.json").ok()?)
+    } else { None };
     let mut parts = Vec::new();
     let base = body::append(device, assets, &rig, qb_path, &mut parts)?;
     let mut variants = Vec::new();
@@ -611,6 +644,7 @@ pub fn build_rigged_creature(
         anim_combat_idle,
         pet_actions,
         anim_run,
+        anim_combat_run,
         anim_attack,
         melee,
     })
